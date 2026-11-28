@@ -4775,6 +4775,43 @@ describe('navigation cross-links', () => {
     );
   });
 
+  test('renders per-turn bank increment for singles live battles', async () => {
+    const battlesHtml = await h.getText('/arena/battles/');
+    expect(battlesHtml).toContain(
+      'Bank: <strong id="bank-p1">144s</strong> <span class="muted">(+15s/turn)</span>'
+    );
+    expect(battlesHtml).toContain(
+      'Bank: <strong id="bank-p2">150s</strong> <span class="muted">(+15s/turn)</span>'
+    );
+  });
+
+  test('omits per-turn bank suffix for VGC live battles', async () => {
+    const prev = h.arenaHandle.getState();
+    try {
+      h.arenaHandle.setLiveState({
+        stale: false,
+        updatedAt: 1_760_000_045,
+        live: {
+          ...prev.live!,
+          matchId: 'gen9vgc2026regf-0000010',
+          ladderId: 'gen9vgc2026regf20261109',
+          slot: 'vgc',
+          format: 'gen9vgc2026regf',
+          turnBudgetSeconds: 55,
+          incrementSeconds: 0,
+          p1: {...prev.live!.p1, bankSeconds: 420},
+          p2: {...prev.live!.p2, bankSeconds: 400},
+        },
+      });
+      const battlesHtml = await h.getText('/arena/battles/');
+      expect(battlesHtml).toContain('Bank: <strong id="bank-p1">414s</strong></span>');
+      expect(battlesHtml).toContain('Bank: <strong id="bank-p2">400s</strong></span>');
+      expect(battlesHtml).not.toContain('(55s/turn)');
+    } finally {
+      h.arenaHandle.setLiveState(prev);
+    }
+  });
+
   test('links expanded battle history metadata to the ladder on /arena/battles/', async () => {
     const battlesHtml = await h.getText('/arena/battles/');
     expect(battlesHtml).toContain(

@@ -1345,7 +1345,7 @@ function buildBattlesScript(
           '55s/turn'
         : '60s /ready init grace + Pokémon Showdown RoomBattleTimer: 150s max bank, ' +
           '60s grace, +' + inc + 's/turn';
-      const bankMeta = inc > 0 ? ('(+' + inc + 's/turn)') : ('(' + maxTurnSec + 's/turn)');
+      const bankMeta = inc > 0 ? ' <span class="muted">(+' + inc + 's/turn)</span>' : '';
       const stepLabel = isInit ? 'Init' : 'Turn';
       const teamHtml = renderTeamSpanHtml(slotData.team);
       const orbsHtml = renderPokemonOrbsHtml(slotData.pokemon);
@@ -1363,8 +1363,8 @@ function buildBattlesScript(
         '<span>' + stepLabel + ': <strong id="turn-' + key + '" class="' +
         (isRunning ? 'yes' : 'muted') + '">' +
         elapsed + 's</strong> <span class="muted">/ ' + budget + 's</span></span>' +
-        '<span>Bank: <strong id="bank-' + key + '">' + bank + 's</strong> ' +
-        '<span class="muted">' + bankMeta + '</span></span></div>' +
+        '<span>Bank: <strong id="bank-' + key + '">' + bank + 's</strong>' +
+        bankMeta + '</span></div>' +
         '<div class="slot-telemetry">' +
         '<span>Last: <tt>' + Math.round(slotData.lastTurnMillis) + ' ms</tt></span>' +
         '<span>Mean: <tt>' + Math.round(slotData.meanTurnMillis) + ' ms/turn</tt></span>' +
@@ -3812,7 +3812,6 @@ function renderLiveSlotCard(
       `${timer.maxFirstTurnSeconds}s preview, ${timer.maxPerTurnSeconds}s/turn`
     : `60s /ready init grace + Pokémon Showdown RoomBattleTimer: ${timer.startingSeconds}s ` +
       `max bank, ${timer.graceSeconds}s grace, +${inc}s/turn`;
-  const bankMeta = inc > 0 ? `(+${inc}s/turn)` : `(${timer.maxPerTurnSeconds}s/turn)`;
   const stepLabel = isInit ? 'Init' : 'Turn';
 
   const turnCls = isRunning ? 'yes' : 'muted';
@@ -3833,8 +3832,8 @@ function renderLiveSlotCard(
           <span className='muted'>/ {budget}s</span>
         </span>
         <span>
-          Bank: <strong id={`bank-${key}`}>{bank}s</strong>{' '}
-          <span className='muted'>{bankMeta}</span>
+          Bank: <strong id={`bank-${key}`}>{bank}s</strong>
+          {inc > 0 && <>{' '}<span className='muted'>(+{inc}s/turn)</span></>}
         </span>
       </div>
       <div className='slot-telemetry'>
