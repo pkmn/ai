@@ -995,7 +995,7 @@ describe('account routes', () => {
       expect(db.computeAgentSubmissionStatus(agent.id, currentNow + 10).label).toBe('Eligible');
     });
 
-    test('enforces 14-day cooldown plus rating settlement after smoke pass', async () => {
+    test('enforces per-ladder 14-day cooldown and settlement after smoke pass', async () => {
       const agent = db.getAgentBySlug('foul-play')!;
       const sub = await postSubmission('pmariglia', {
         version: '1.0.0',
@@ -1007,6 +1007,41 @@ describe('account routes', () => {
       const {versionId} = await sub.json() as {versionId: number};
       db.applySubmissionStatus({versionId, smokeStatus: 'passed', now: currentNow + 5});
 
+      // RBY is on 14-day cooldown, while other qualified open ladders (e.g. SV) remain eligible.
+      const partialStatus = db.computeAgentSubmissionStatus(agent.id, currentNow + 86400);
+      expect(partialStatus.label).toBe('Eligible');
+      expect(partialStatus.canSubmit).toBe(true);
+      expect(partialStatus.reason).toContain('14-day cooldown active on RBY');
+      const rbyBlocked = await postSubmission('pmariglia', {
+        version: '1.0.1',
+        package: 'oci',
+        url: 'ghcr.io/pmariglia/foul-play:1.0.1',
+        sha256: SHA_B,
+        ladders: ['RBY'],
+      });
+      expect(rbyBlocked.status).toBe(429);
+      expect((await rbyBlocked.json() as {error: string}).error).toContain(
+        '14-day cooldown active on RBY'
+      );
+
+      const svAllowed = await postSubmission('pmariglia', {
+        version: '1.0.0-sv',
+        package: 'oci',
+        url: 'ghcr.io/pmariglia/foul-play:1.0.0-sv',
+        sha256: SHA_B,
+        ladders: ['SV'],
+      });
+      expect(svAllowed.status).toBe(201);
+      const {versionId: svVersionId} = await svAllowed.json() as {versionId: number};
+      db.applySubmissionStatus({
+        versionId: svVersionId,
+        smokeStatus: 'failed',
+        smokeError: 'cancel sv test build',
+        now: currentNow + 10,
+      });
+
+      // Restrict to RBY only -> aggregate status becomes Ineligible until cooldown + settlement.
+      db.setAgentLadders('foul-play', ['rby'], currentNow + 10);
       expect(db.computeAgentSubmissionStatus(agent.id, currentNow + 86400).label)
         .toBe('Ineligible');
 
@@ -1023,6 +1058,48 @@ describe('account routes', () => {
         canSubmit: true,
       });
     });
+
+    test('renders per-ladder cooldown hints on /account and exposes canSubmit in /account.json',
+      async () => {
+        const sub = await postSubmission('pmariglia', {
+          version: '1.0.0',
+          package: 'oci',
+          url: 'ghcr.io/pmariglia/foul-play:1.0.0',
+          sha256: SHA_A,
+          ladders: ['RBY'],
+        });
+        const {versionId} = await sub.json() as {versionId: number};
+        db.applySubmissionStatus({versionId, smokeStatus: 'passed', now: currentNow + 5});
+        currentNow += 10;
+
+        const html = await (await realFetch(`${baseUrl}/account`, {
+          headers: {Cookie: cookieFor('pmariglia')},
+        })).text();
+        expect(html).toContain('>Eligible<');
+        expect(html).toContain('(14d cooldown)');
+        expect(html).toContain('id="pool-teams-panel"');
+        expect(html).toMatch(
+          /<input[^>]*name="ladders"[^>]*value="gen1ou20261109"[^>]*disabled/
+        );
+        expect(html).not.toMatch(
+          /<input[^>]*name="ladders"[^>]*value="gen9ou20261109"[^>]*disabled/
+        );
+
+        const jsonRes = await realFetch(`${baseUrl}/account.json`, {
+          headers: {Cookie: cookieFor('pmariglia')},
+        });
+        const body = await jsonRes.json() as {
+          submissionStatus: {label: string; canSubmit: boolean; reason?: string};
+          currentLadders: Array<{id: string; canSubmit: boolean; reason?: string}>;
+        };
+        expect(body.submissionStatus.label).toBe('Eligible');
+        expect(body.submissionStatus.canSubmit).toBe(true);
+        const byId = new Map(body.currentLadders.map(l => [l.id, l]));
+        expect(byId.get('gen1ou20261109')?.canSubmit).toBe(false);
+        expect(byId.get('gen1ou20261109')?.reason).toContain('14-day cooldown active on RBY');
+        expect(byId.get('gen9ou20261109')?.canSubmit).toBe(true);
+        expect(byId.get('gen9championsvgc2026regmc')?.canSubmit).toBe(true);
+      });
   });
 
   describe('VGC pools team validation', () => {
@@ -1383,6 +1460,7 @@ describe('account routes', () => {
     test('allows tournament OCI submissions while project is on 14-day ladder cooldown',
       async () => {
         openLadders(['gen1ou20261109']);
+        db.setAgentLadders('0-error', ['rby'], currentNow);
         const ladderSub = await postSubmission('pre', {
           version: '1.1.0',
           package: 'bundle',

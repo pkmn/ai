@@ -1596,8 +1596,12 @@ function renderStagedSection(opts: {
             </div>
             <div className='staged-meta muted'>
               Review the diagnostic replay and <tt>STDERR</tt> log in History below before putting
-              this version live. Activating archives the artifact and starts the 14-day ladder
-              cooldown;{' '}
+              this version live.{' '}
+              {v.ladders.length > 0
+                ? `Activating archives the artifact and starts the 14-day cooldown for ${
+                  v.ladders.length === 1 ? 'this ladder' : 'the targeted ladders'
+                }; `
+                : 'Activating archives the artifact and enters the tournament; '}
               {opts.unlimitedSmokeTests
                 ? 'discarding deletes the staged build and frees the version label.'
                 : 'discarding deletes the staged build, frees the version label, and counts ' +
@@ -1848,6 +1852,7 @@ export function renderAccountPage(opts: {
   developer: db.DeveloperRow;
   agent: db.AgentRow;
   status: db.SubmissionStatus;
+  ladderStatuses?: db.LadderSubmissionStatus[];
   qualifiedSlots?: ReadonlySet<db.LadderSlot>;
   tournamentStatuses?: db.TournamentSubmissionStatus[];
   currentLadders: db.LadderRow[];
@@ -1864,6 +1869,7 @@ export function renderAccountPage(opts: {
     developer,
     agent,
     status,
+    ladderStatuses = [],
     qualifiedSlots = new Set<db.LadderSlot>(),
     tournamentStatuses = [],
     currentLadders,
@@ -1949,6 +1955,14 @@ export function renderAccountPage(opts: {
 
   const projectHref = `/projects/${encodeURIComponent(agent.slug)}/`;
 
+  const ladderStatusById = new Map(ladderStatuses.map(s => [s.ladderId, s]));
+  const isLadderCheckable = (l: db.LadderRow) => {
+    const isOpen = l.status === 'upcoming' || l.status === 'active';
+    if (!isOpen || !qualifiedSlots.has(l.slot)) return false;
+    const ls = ladderStatusById.get(l.id);
+    return ls ? ls.canSubmit : status.canSubmit;
+  };
+
   // 'pending' projects cannot submit to continuous ladders (`status.canSubmit === false`), but are
   // intentionally allowed to enter scheduled tournaments (`canSubmitTourney === true`).
   const canSubmitTourney = tournamentStatuses.some(t => t.canSubmit);
@@ -1961,14 +1975,7 @@ export function renderAccountPage(opts: {
   );
   const lastVersion = versions[0];
   const checkableLadderIds = new Set(
-    currentLadders
-      .filter(
-        l =>
-          (l.status === 'upcoming' || l.status === 'active') &&
-          qualifiedSlots.has(l.slot) &&
-          status.canSubmit
-      )
-      .map(l => l.id)
+    currentLadders.filter(isLadderCheckable).map(l => l.id)
   );
   const checkableTourneyIds = new Set(
     tournamentStatuses.filter(t => t.canSubmit).map(t => t.tournamentId)
@@ -2021,14 +2028,16 @@ export function renderAccountPage(opts: {
   const statusClass = status.label === 'Eligible'
     ? 'yes'
     : status.label === 'Ineligible' ? 'no' : 'muted';
-  const statusTitle =
-    status.reason ?? 'Submission status: Pending / Qualified / Eligible / Ineligible';
+  const eligibleLadderNames = currentLadders.filter(isLadderCheckable).map(l => l.name);
+  const statusTitle = status.canSubmit && status.reason && eligibleLadderNames.length > 0
+    ? `Eligible for ${eligibleLadderNames.join(', ')} · ${status.reason}`
+    : (status.reason ?? 'Submission status: Pending / Qualified / Eligible / Ineligible');
 
   const needsTeamsIds = new Set(needsTeamsLadders.map(l => l.id));
 
-  const firstPoolLadder = needsTeamsLadders[0];
+  const firstPoolLadder = needsTeamsLadders.find(isLadderCheckable);
   let poolTeamsRow: util.Child = undefined;
-  if (firstPoolLadder?.teams && status.canSubmit) {
+  if (firstPoolLadder?.teams) {
     const count = firstPoolLadder.teams;
     const saved = savedTeamsByLadder.get(firstPoolLadder.id) ?? 0;
     const remaining = Math.max(0, count - saved);
@@ -2295,9 +2304,10 @@ export function renderAccountPage(opts: {
                 <div className='ladders-submit-row'>
                   <div className='check-group'>
                     {currentLadders.length === 0 ? ' ' : currentLadders.map(l => {
+                      const ls = ladderStatusById.get(l.id);
                       const isOpen = l.status === 'upcoming' || l.status === 'active';
                       const isQualified = qualifiedSlots.has(l.slot);
-                      const canCheck = isOpen && isQualified && status.canSubmit;
+                      const canCheck = isLadderCheckable(l);
                       const checked = canCheck && prefillLadderIds.has(l.id);
                       const needsTeams = needsTeamsIds.has(l.id);
                       const savedCount = savedTeamsByLadder.get(l.id) ?? 0;
@@ -2310,16 +2320,25 @@ export function renderAccountPage(opts: {
                       } else if (!isQualified) {
                         labelClass = 'upcoming';
                         labelTitle = 'Not qualified for this ladder';
-                      } else if (!status.canSubmit) {
+                      } else if (!canCheck) {
                         labelClass = 'upcoming';
-                        labelTitle = status.reason ?? 'Not currently eligible for ladders';
+                        labelTitle =
+                          ls?.reason ?? status.reason ?? 'Not currently eligible for this ladder';
                       } else if (l.status === 'upcoming') {
                         labelTitle =
                           'Upcoming — accepting initial entries before matchmaking begins';
                       }
                       const statusParts: string[] = [];
                       if (l.status === 'upcoming') statusParts.push('upcoming');
-                      if (needsTeams && requiredCount > 0 && savedCount > 0) {
+                      if (isOpen && isQualified && !canCheck) {
+                        if (ls?.cooldownVersion && ls.nextEligibleAt !== undefined) {
+                          const daysLeft = Math.ceil((ls.nextEligibleAt - now) / 86400);
+                          statusParts.push(`${daysLeft}d cooldown`);
+                        } else if (ls?.unsettledVersion) {
+                          statusParts.push('unsettled');
+                        }
+                      }
+                      if (canCheck && needsTeams && requiredCount > 0 && savedCount > 0) {
                         statusParts.push(`${savedCount}/${requiredCount} saved`);
                       }
                       const hintText = statusParts.length ? ` (${statusParts.join(' · ')})` : '';
@@ -2678,6 +2697,8 @@ export function register(app: polka.Polka, options: Options) {
 
     const now = getNow();
     const status = db.computeAgentSubmissionStatus(agent.id, now);
+    const ladderStatuses = db.computeAgentLadderStatuses(agent.id, now);
+    const ladderStatusById = new Map(ladderStatuses.map(s => [s.ladderId, s]));
     const qualifiedLadders = db.getAgentLadders(agent.id);
     const qualifiedSlots = new Set(qualifiedLadders);
     const tournamentStatuses = db.computeAgentTournamentStatuses(agent.id, now);
@@ -2754,19 +2775,25 @@ export function register(app: polka.Polka, options: Options) {
         submissionStatus: status,
         tournamentStatuses,
         savedTeams: savedTeamsJson,
-        currentLadders: currentLadders.map(l => ({
-          id: l.id,
-          slot: l.slot,
-          name: l.name,
-          format: l.format,
-          team: l.team,
-          teams: l.teams,
-          status: l.status,
-          qualified: qualifiedSlots.has(l.slot),
-          needsTeams: needsTeamsIds.has(l.id),
-          savedCount: savedTeamsJson[l.id]?.savedCount ?? 0,
-          remainingTeams: savedTeamsJson[l.id]?.remainingCount ?? 0,
-        })),
+        currentLadders: currentLadders.map(l => {
+          const ls = ladderStatusById.get(l.id);
+          return {
+            id: l.id,
+            slot: l.slot,
+            name: l.name,
+            format: l.format,
+            team: l.team,
+            teams: l.teams,
+            status: l.status,
+            qualified: qualifiedSlots.has(l.slot),
+            canSubmit: ls?.canSubmit ?? false,
+            ...(ls?.reason ? {reason: ls.reason} : {}),
+            ...(ls?.nextEligibleAt !== undefined ? {nextEligibleAt: ls.nextEligibleAt} : {}),
+            needsTeams: needsTeamsIds.has(l.id),
+            savedCount: savedTeamsJson[l.id]?.savedCount ?? 0,
+            remainingTeams: savedTeamsJson[l.id]?.remainingCount ?? 0,
+          };
+        }),
         activeEntries,
         ...(liveDiagnostic
           ? {
@@ -2834,6 +2861,7 @@ export function register(app: polka.Polka, options: Options) {
       developer,
       agent,
       status,
+      ladderStatuses,
       qualifiedSlots,
       tournamentStatuses,
       currentLadders,
@@ -3200,6 +3228,18 @@ export function register(app: polka.Polka, options: Options) {
           error: `${agent.name} is not qualified for ${names}.`,
         });
         return;
+      }
+      const ladderStatusById = new Map(
+        db.computeAgentLadderStatuses(agent.id, now).map(s => [s.ladderId, s])
+      );
+      for (const ladder of selectedLadders) {
+        const ls = ladderStatusById.get(ladder.id);
+        if (!ls?.canSubmit) {
+          sendJson(res, 429, {
+            error: ls?.reason ?? `Not currently eligible for ${ladder.name}.`,
+          });
+          return;
+        }
       }
     }
 
