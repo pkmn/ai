@@ -1302,6 +1302,27 @@ export function recomputeLadderRatings(
     }
   }
 
+  persistComputedEntries(db, ladderId, entries);
+  updatePairAggregateLos(db, ladderId, pairKeys, res);
+  stats.upsertAgentLadderStatsMap(db, ladderId, families);
+
+  if (bucketAt !== undefined) {
+    upsertRatingSnapshots(
+      db,
+      ladderId,
+      bucketAt,
+      entries.filter(v => v.role === 'champion' || v.role === 'challenger')
+    );
+  }
+
+  return res;
+}
+
+function persistComputedEntries(
+  db: DatabaseSync,
+  ladderId: string,
+  entries: readonly EditableLadderEntry[]
+) {
   const updateEntry = db.prepare(`
     UPDATE ladder_entries
     SET role = ?,
@@ -1365,20 +1386,226 @@ export function recomputeLadderRatings(
       v.versionId
     );
   }
+}
 
-  updatePairAggregateLos(db, ladderId, pairKeys, res);
-  stats.upsertAgentLadderStatsMap(db, ladderId, families);
+export interface ReplayLadderRatingsResult {
+  ladderId: string;
+  matchesReplayed: number;
+  snapshotsWritten: number;
+}
 
-  if (bucketAt !== undefined) {
-    upsertRatingSnapshots(
-      db,
-      ladderId,
-      bucketAt,
-      entries.filter(v => v.role === 'champion' || v.role === 'challenger')
-    );
-  }
+// Rebuilds derived rating, rank, peak, Top-K reign clock, pairwise LOS, and 4-hourly
+// `rating_snapshots` state for a non-archived ladder by replaying its immutable `matches` ledger
+// chronologically while preserving match counts, streaks, faults, telemetry, and retired/
+// quarantined status.
+export function replayLadderRatings(
+  db: DatabaseSync,
+  inTransaction: TransactionRunner,
+  ladderId: string
+): ReplayLadderRatingsResult {
+  return inTransaction(() => {
+    const ladder = getLadder(db, ladderId);
+    if (!ladder) throw new Error(`Ladder "${ladderId}" not found`);
+    if (ladder.status === 'archived') {
+      throw new Error(`Cannot replay ratings on archived ladder "${ladderId}"`);
+    }
 
-  return res;
+    const rawEntries = db.prepare(`
+      SELECT
+        le.version_id,
+        av.agent_id,
+        le.role,
+        le.is_anchor,
+        le.retired_at
+      FROM ladder_entries le
+      JOIN agent_versions av ON av.id = le.version_id
+      WHERE le.ladder_id = ?
+      ORDER BY le.version_id ASC
+    `).all(ladderId) as Array<{
+      version_id: number;
+      agent_id: number;
+      role: EntryRole;
+      is_anchor: number;
+      retired_at: number | null;
+    }>;
+
+    const entries: EditableLadderEntry[] = [];
+    const finalRoles: EntryRole[] = [];
+    const retiredAtByIdx: Array<number | undefined> = [];
+    const indexByVersionId = new Map<number, number>();
+    let anchorIndex = -1;
+
+    for (let i = 0; i < rawEntries.length; i++) {
+      const r = rawEntries[i];
+      indexByVersionId.set(r.version_id, i);
+      if (r.is_anchor === 1 && anchorIndex === -1) anchorIndex = i;
+      finalRoles.push(r.role);
+      retiredAtByIdx.push(r.retired_at ?? undefined);
+      entries.push({
+        versionId: r.version_id,
+        agentId: r.agent_id,
+        role: r.role === 'quarantined'
+          ? 'quarantined'
+          : r.role === 'retired' && r.retired_at === null
+            ? 'retired'
+            : 'challenger',
+        isAnchor: r.is_anchor,
+        elo: 1500,
+        se: 350,
+        lcb: 1500 - 1.96 * 350,
+        gxe: 50,
+        matches: 0,
+        top1MaxStreakSeconds: 0,
+        top1TotalSeconds: 0,
+        top10MaxStreakSeconds: 0,
+        top10TotalSeconds: 0,
+        top100MaxStreakSeconds: 0,
+        top100TotalSeconds: 0,
+      });
+    }
+
+    const existingFamilies = stats.loadAgentLadderStatsMap(db, ladderId);
+    const families = new Map<number, stats.AgentLadderStatsRow>();
+    for (const [agentId, existing] of existingFamilies) {
+      families.set(agentId, {
+        ...stats.createEmptyAgentLadderStats(agentId),
+        currentWinStreak: existing.currentWinStreak,
+        currentLossStreak: existing.currentLossStreak,
+        maxWinStreak: existing.maxWinStreak,
+        maxLossStreak: existing.maxLossStreak,
+      });
+    }
+
+    db.prepare('DELETE FROM rating_snapshots WHERE ladder_id = ?').run(ladderId);
+
+    const matchRows = db.prepare(`
+      SELECT p1_version_id, p2_version_id, category, completed_at
+      FROM matches
+      WHERE ladder_id = ?
+      ORDER BY completed_at ASC, id ASC
+    `).all(ladderId) as Array<{
+      p1_version_id: number;
+      p2_version_id: number;
+      category: ratings.MatchCategory;
+      completed_at: number;
+    }>;
+
+    const pairMap = new Map<
+      string,
+      ratings.PairMatchCounts & {lowVersionId: number; highVersionId: number}
+    >();
+    const warmStartTheta = new Float64Array(entries.length);
+    let prevMatchSec: number | undefined;
+    let lastRes: ratings.RatingResult | undefined;
+    let snapshotsWritten = 0;
+
+    for (let idx = 0; idx < matchRows.length; idx++) {
+      const m = matchRows[idx];
+      const idx1 = indexByVersionId.get(m.p1_version_id);
+      const idx2 = indexByVersionId.get(m.p2_version_id);
+      if (idx1 === undefined || idx2 === undefined) continue;
+
+      entries[idx1].matches++;
+      entries[idx2].matches++;
+
+      const lowVersionId = Math.min(m.p1_version_id, m.p2_version_id);
+      const highVersionId = Math.max(m.p1_version_id, m.p2_version_id);
+      const p1IsLow = m.p1_version_id === lowVersionId;
+      const lowIdx = p1IsLow ? idx1 : idx2;
+      const highIdx = p1IsLow ? idx2 : idx1;
+      const key = `${lowIdx}:${highIdx}`;
+      let pair = pairMap.get(key);
+      if (!pair) {
+        pair = {
+          i: lowIdx,
+          j: highIdx,
+          lowVersionId,
+          highVersionId,
+          ww: 0,
+          wt: 0,
+          split: 0,
+          tl: 0,
+          ll: 0,
+        };
+        pairMap.set(key, pair);
+      }
+
+      const cat = m.category;
+      if (cat === 'WW') {
+        if (p1IsLow) pair.ww++; else pair.ll++;
+      } else if (cat === 'LL') {
+        if (p1IsLow) pair.ll++; else pair.ww++;
+      } else if (cat === 'WT' || cat === 'TW') {
+        if (p1IsLow) pair.wt++; else pair.tl++;
+      } else if (cat === 'TL' || cat === 'LT') {
+        if (p1IsLow) pair.tl++; else pair.wt++;
+      } else {
+        pair.split++;
+      }
+
+      for (let eIdx = 0; eIdx < entries.length; eIdx++) {
+        if (finalRoles[eIdx] === 'retired' && retiredAtByIdx[eIdx] !== undefined) {
+          entries[eIdx].role = m.completed_at >= retiredAtByIdx[eIdx]! ? 'retired' : 'challenger';
+        }
+      }
+
+      lastRes = applyRatingsToEntriesAndFamilies({
+        entries,
+        pairs: [...pairMap.values()],
+        anchorIndex,
+        nowSec: m.completed_at,
+        prevMatchSec,
+        families,
+        warmStartTheta,
+      });
+      warmStartTheta.set(lastRes.theta);
+      prevMatchSec = m.completed_at;
+
+      const curBucket = snapshotBucketAt(m.completed_at);
+      const nextBucket = idx + 1 < matchRows.length
+        ? snapshotBucketAt(matchRows[idx + 1].completed_at)
+        : undefined;
+      if (nextBucket !== curBucket) {
+        const active = entries.filter(
+          v => (v.role === 'champion' || v.role === 'challenger') && v.matches > 0
+        );
+        if (active.length > 0) {
+          upsertRatingSnapshots(db, ladderId, curBucket, active);
+          snapshotsWritten += active.length;
+        }
+      }
+    }
+
+    let roleChanged = false;
+    for (let i = 0; i < entries.length; i++) {
+      if (
+        (finalRoles[i] === 'retired' || finalRoles[i] === 'quarantined') &&
+        entries[i].role !== finalRoles[i]
+      ) {
+        entries[i].role = finalRoles[i];
+        roleChanged = true;
+      }
+    }
+
+    const allPairs = [...pairMap.values()];
+    if (!lastRes || roleChanged) {
+      lastRes = applyRatingsToEntriesAndFamilies({
+        entries,
+        pairs: allPairs,
+        anchorIndex,
+        nowSec: prevMatchSec ?? Math.floor(Date.now() / 1000),
+        prevMatchSec: undefined,
+        families,
+        warmStartTheta,
+      });
+    }
+
+    persistComputedEntries(db, ladderId, entries);
+    updatePairAggregateLos(db, ladderId, allPairs, lastRes);
+    stats.upsertAgentLadderStatsMap(db, ladderId, families);
+
+    return {ladderId, matchesReplayed: matchRows.length, snapshotsWritten};
+  });
 }
 
 export function setLadderAnchor(

@@ -6964,4 +6964,151 @@ describe('ranked gate and Top-K reign invariants', () => {
       db.close();
     }
   });
+
+  test('replayLadderRatings clears stale ranks, peaks, or Top-K clocks on small ladders', () => {
+    const {db, versionIds, now} = createRankedField(3);
+    try {
+      let seq = 1;
+      for (let k = 0; k < 12; k++) {
+        recordPair(
+          db, `stale-${seq++}`, versionIds[0], versionIds[1], 'WL', now + 100 + k * 5 * 3600
+        );
+      }
+      // Simulate pre-migration stale ranks, max_lcb, and Top-10/Top-100 clocks from old rules.
+      db.db.prepare(`
+        UPDATE ladder_entries
+        SET rank_current = 1, rank_min = 1, rank_max = 1, max_lcb = 1403,
+            top10_entered_at = ?, top10_max_streak_seconds = 7200, top10_total_seconds = 7200,
+            top100_entered_at = ?, top100_max_streak_seconds = 7200, top100_total_seconds = 7200
+        WHERE ladder_id = 'gen9randombattle' AND version_id = ?
+      `).run(now + 100, now + 100, versionIds[0]);
+      db.db.prepare(`
+        UPDATE agent_ladder_stats
+        SET max_lcb = 1403,
+            top10_entered_at = ?, top10_max_streak_seconds = 7200, top10_total_seconds = 7200,
+            top100_entered_at = ?, top100_max_streak_seconds = 7200, top100_total_seconds = 7200
+        WHERE ladder_id = 'gen9randombattle'
+      `).run(now + 100, now + 100);
+
+      const res = db.replayLadderRatings('gen9randombattle');
+      expect(res.matchesReplayed).toBe(12);
+      expect(res.snapshotsWritten).toBeGreaterThan(2);
+
+      const entry = db.db.prepare(`
+        SELECT rank_current, max_lcb, top10_entered_at, top10_total_seconds,
+               top100_entered_at, top100_total_seconds
+        FROM ladder_entries
+        WHERE ladder_id = 'gen9randombattle' AND version_id = ?
+      `).get(versionIds[0]) as Record<string, unknown>;
+      expect(entry).toEqual({
+        rank_current: null,
+        max_lcb: null,
+        top10_entered_at: null,
+        top10_total_seconds: 0,
+        top100_entered_at: null,
+        top100_total_seconds: 0,
+      });
+
+      const fam = db.db.prepare(`
+        SELECT max_lcb, top10_entered_at, top10_total_seconds,
+               top100_entered_at, top100_total_seconds
+        FROM agent_ladder_stats
+        WHERE ladder_id = 'gen9randombattle'
+        LIMIT 1
+      `).get() as Record<string, unknown>;
+      expect(fam).toEqual({
+        max_lcb: null,
+        top10_entered_at: null,
+        top10_total_seconds: 0,
+        top100_entered_at: null,
+        top100_total_seconds: 0,
+      });
+    } finally {
+      db.close();
+    }
+  });
+
+  test('replayLadderRatings matches live ratings, Top-1 clocks, or 4-hourly snapshots', () => {
+    const {db, versionIds, now} = createRankedField(3);
+    try {
+      let seq = 1;
+      for (let round = 0; round < 35; round++) {
+        for (const [i, j] of [[0, 1], [0, 2], [1, 2]] as const) {
+          const cat = i === 0
+            ? (round % 4 === 0 ? 'LL' : round % 4 === 1 ? 'WL' : 'WW')
+            : round % 3 === 0 ? 'WW' : round % 3 === 1 ? 'LL' : 'WL';
+          recordPair(
+            db, `live-${seq++}`, versionIds[i], versionIds[j], cat, now + 100 + seq * 1800
+          );
+        }
+      }
+      const beforeEntries = db.db.prepare(`
+        SELECT version_id, role, elo, se, lcb, gxe, rank_current, rank_min, rank_max,
+               best_rank, max_lcb, max_elo, settled_at, top1_entered_at, top1_total_seconds
+        FROM ladder_entries
+        WHERE ladder_id = 'gen9randombattle'
+        ORDER BY version_id ASC
+      `).all();
+      const beforeSnaps = db.getRatingSnapshotsForLadder('gen9randombattle');
+
+      db.replayLadderRatings('gen9randombattle');
+
+      const afterEntries = db.db.prepare(`
+        SELECT version_id, role, elo, se, lcb, gxe, rank_current, rank_min, rank_max,
+               best_rank, max_lcb, max_elo, settled_at, top1_entered_at, top1_total_seconds
+        FROM ladder_entries
+        WHERE ladder_id = 'gen9randombattle'
+        ORDER BY version_id ASC
+      `).all() as Array<Record<string, unknown>>;
+      const afterSnaps = db.getRatingSnapshotsForLadder('gen9randombattle');
+      expect(afterEntries).toHaveLength(beforeEntries.length);
+      for (let i = 0; i < beforeEntries.length; i++) {
+        const b = beforeEntries[i] as Record<string, unknown>;
+        const a = afterEntries[i];
+        expect(a.version_id).toBe(b.version_id);
+        expect(a.role).toBe(b.role);
+        expect(a.rank_current).toBe(b.rank_current);
+        expect(a.rank_min).toBe(b.rank_min);
+        expect(a.rank_max).toBe(b.rank_max);
+        expect(a.best_rank).toBe(b.best_rank);
+        expect(a.settled_at).toBe(b.settled_at);
+        expect(a.top1_entered_at).toBe(b.top1_entered_at);
+        expect(a.top1_total_seconds).toBe(b.top1_total_seconds);
+        expect(a.elo as number).toBeCloseTo(b.elo as number, 8);
+        expect(a.se as number).toBeCloseTo(b.se as number, 8);
+        expect(a.lcb as number).toBeCloseTo(b.lcb as number, 8);
+        expect(a.gxe as number).toBeCloseTo(b.gxe as number, 8);
+      }
+      expect(afterSnaps).toHaveLength(beforeSnaps.length);
+      for (let i = 0; i < beforeSnaps.length; i++) {
+        expect(afterSnaps[i].versionId).toBe(beforeSnaps[i].versionId);
+        expect(afterSnaps[i].bucketAt).toBe(beforeSnaps[i].bucketAt);
+        expect(afterSnaps[i].matches).toBe(beforeSnaps[i].matches);
+        expect(afterSnaps[i].rankCurrent).toBe(beforeSnaps[i].rankCurrent);
+        expect(afterSnaps[i].elo).toBeCloseTo(beforeSnaps[i].elo, 8);
+        expect(afterSnaps[i].se).toBeCloseTo(beforeSnaps[i].se, 8);
+      }
+    } finally {
+      db.close();
+    }
+  });
+
+  test('pkmn replay-ratings replays active ladders via CLI', async () => {
+    const {db, versionIds, now} = createRankedField(2);
+    try {
+      recordPair(db, 'cli-1', versionIds[0], versionIds[1], 'WW', now + 100);
+      recordPair(db, 'cli-2', versionIds[0], versionIds[1], 'WL', now + 6 * 3600);
+      const logs: string[] = [];
+      await runPkmnCli(['replay-ratings'], {db, now: now + 7 * 3600, log: line => logs.push(line)});
+      expect(logs).toEqual([
+        'Replayed gen9randombattle: 2 matches, 4 snapshot rows',
+      ]);
+      db.setLadderStatus('gen9randombattle', 'archived', now + 8 * 3600);
+      await expect(
+        runPkmnCli(['replay-ratings', 'gen9randombattle'], {db, now: now + 9 * 3600})
+      ).rejects.toThrow(/Cannot replay ratings on archived ladder/);
+    } finally {
+      db.close();
+    }
+  });
 });

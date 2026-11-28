@@ -40,6 +40,7 @@ const USAGE = [
   '  set-ladders <agent-slug> <slot...|all|none>',
   '  set-anchor <ladder_id> <agent-slug> <version>',
   '  set-ladder-status <ladder_id> <upcoming|active|settling|archived>',
+  '  replay-ratings [ladder_id]',
   '  upload-ladder-teams <ladder_id> <teams-file>',
   '  rotate-ladder <old_ladder_id> --name "..." [--new <new_ladder_id>] ' +
     '[--new-name "..."] [--format <format>] [--version <sim_version>] [--team <mode>] ' +
@@ -73,6 +74,7 @@ const ALLOWED_FLAGS_BY_CMD: Record<string, ReadonlySet<string>> = {
   'set-ladders': new Set(),
   'set-anchor': new Set(),
   'set-ladder-status': new Set(),
+  'replay-ratings': new Set(),
   'upload-ladder-teams': new Set(),
   'rotate-ladder': new Set([
     'name',
@@ -535,6 +537,27 @@ export async function runPkmnCli(argv: string[], options: Options = {}): Promise
           arena.promoteArchivedPoolsLogs(options.publicDir ?? render.PUBLIC_DIR, updated.id);
         }
         log(`Ladder ${updated.id} (${updated.name}) -> status=${updated.status}`);
+        return;
+      }
+      case 'replay-ratings': {
+        const [ladderId] = positional.slice(1);
+        const targetIds = ladderId
+          ? [ladderId]
+          : database
+            .getLadders()
+            .filter(l => l.status === 'active' || l.status === 'settling')
+            .map(l => l.id);
+        if (targetIds.length === 0) {
+          log('No active or settling ladders to replay');
+          return;
+        }
+        for (const id of targetIds) {
+          const res = database.replayLadderRatings(id);
+          log(
+            `Replayed ${res.ladderId}: ${res.matchesReplayed} matches, ` +
+            `${res.snapshotsWritten} snapshot rows`
+          );
+        }
         return;
       }
       case 'upload-ladder-teams': {

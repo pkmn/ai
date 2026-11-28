@@ -807,6 +807,10 @@ export class Database extends SqliteDatabase {
     return entries.recomputeLadderRatings(this.db, ladderId, nowSec, prevMatchSec, bucketAt);
   }
 
+  replayLadderRatings(ladderId: string): entries.ReplayLadderRatingsResult {
+    return entries.replayLadderRatings(this.db, this.txRunner, ladderId);
+  }
+
   setLadderAnchor(ladderId: string, agentSlug: string, version: string, now?: number) {
     const ver = this.getVersionBySlugAndLabel(agentSlug, version);
     if (!ver) {
