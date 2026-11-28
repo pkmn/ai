@@ -341,6 +341,27 @@ describe('Generalized Davidson MAP rating solver', () => {
       expect(Math.hypot(res.eloStd[0], res.eloStd[1])).toBeCloseTo(pairSeElo, 2);
     }
   });
+
+  test('prevents low-match newcomers from inflating settled veterans marginal SE', () => {
+    const basePairs: ratings.PairMatchCounts[] = [
+      {i: 0, j: 1, ww: 20, wt: 0, split: 20, tl: 0, ll: 20},
+      {i: 0, j: 2, ww: 20, wt: 0, split: 20, tl: 0, ll: 20},
+      {i: 0, j: 3, ww: 20, wt: 0, split: 20, tl: 0, ll: 20},
+      {i: 1, j: 2, ww: 20, wt: 0, split: 20, tl: 0, ll: 20},
+      {i: 1, j: 3, ww: 20, wt: 0, split: 20, tl: 0, ll: 20},
+      {i: 2, j: 3, ww: 20, wt: 0, split: 20, tl: 0, ll: 20},
+    ];
+    const withoutNewcomer = ratings.computeDavidsonRatings(4, basePairs, {anchorIndex: 0});
+    const withNewcomer = ratings.computeDavidsonRatings(
+      5,
+      [...basePairs, {i: 4, j: 0, ww: 3, wt: 0, split: 0, tl: 0, ll: 0}],
+      {anchorIndex: 0}
+    );
+    for (let i = 0; i < 4; i++) {
+      expect(Math.abs(withNewcomer.eloStd[i] - withoutNewcomer.eloStd[i])).toBeLessThan(0.5);
+    }
+    expect(withNewcomer.eloStd[4]).toBeGreaterThan(150);
+  });
 });
 
 describe('normalCdf, LOS, expectedMatchScore, and rank bounds', () => {

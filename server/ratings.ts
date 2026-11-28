@@ -238,6 +238,7 @@ function solvePairwiseLaplace<T extends PairDerivativeTerm>(
   // Assemble the exact negative Hessian at the converged MAP optimum for Laplace covariance.
   H.fill(0);
   const hasPlayed = new Uint8Array(M);
+  const degree = new Float64Array(M);
   for (let i = 0; i < M; i++) H[i * M + i] = priorPrecision;
 
   for (const p of pairs) {
@@ -248,6 +249,8 @@ function solvePairwiseLaplace<T extends PairDerivativeTerm>(
     H[j * M + j] += w;
     H[i * M + j] -= w;
     H[j * M + i] -= w;
+    degree[i] += w;
+    degree[j] += w;
     hasPlayed[i] = 1;
     hasPlayed[j] = 1;
   }
@@ -271,7 +274,61 @@ function solvePairwiseLaplace<T extends PairDerivativeTerm>(
     }
   }
 
-  return {covariance: invertSPDMatrix(H, M), hasPlayed, playedCount};
+  return {covariance: invertSPDMatrix(H, M), hasPlayed, playedCount, degree};
+}
+
+// Converts the exact mean-pinned Laplace covariance `Sigma` into an independent-equivalent
+// marginal Elo SE for each entrant without modifying `Sigma` (so pairwise `computeLOS` stays
+// 100% exact). Reading `Var(theta_i - w^(-i)^T theta) / (1 + ||w^(-i)||^2)` with Fisher-degree
+// leave-one-out weights `w^(-i)_k = degree[k] / (D - degree[i])` simultaneously:
+//   1. Compensates `(K - 1) / K` small-field mean-pinning shrinkage (matching `Var(theta_i -
+//      theta_j) = SE_i^2 + SE_j^2` on symmetric K-cliques and staying continuous with the 350 Elo
+//      prior as matches -> 0).
+//   2. Prevents a noisy low-match newcomer (`degree << D`) from polluting settled veterans' SEs
+//      the way unweighted mean-pinning does.
+// Using `e_i - w^(-i) = (D / (D - d_i)) * (e_i - w)` computes all M entries in O(M^2).
+function computeEffectiveEloStd(
+  covariance: Float64Array,
+  degree: Float64Array,
+  M: number
+): Float64Array {
+  const eloStd = new Float64Array(M);
+  let D = 0;
+  let S2 = 0;
+  for (let i = 0; i < M; i++) {
+    const d = degree[i];
+    D += d;
+    S2 += d * d;
+  }
+
+  const Sw = new Float64Array(M);
+  let wSw = 0;
+  if (D > 0) {
+    const invD = 1 / D;
+    for (let i = 0; i < M; i++) {
+      let sum = 0;
+      const row = i * M;
+      for (let k = 0; k < M; k++) {
+        const dk = degree[k];
+        if (dk > 0) sum += covariance[row + k] * (dk * invD);
+      }
+      Sw[i] = sum;
+      if (degree[i] > 0) wSw += (degree[i] * invD) * sum;
+    }
+  }
+
+  for (let i = 0; i < M; i++) {
+    const d = degree[i];
+    const rem = D - d;
+    if (d > 0 && rem > 0) {
+      const quad = covariance[i * M + i] - 2 * Sw[i] + wSw;
+      const denom = rem * rem + Math.max(0, S2 - d * d);
+      eloStd[i] = ELO_SCALE * Math.sqrt(Math.max(0, (D * D * quad) / denom));
+    } else {
+      eloStd[i] = ELO_SCALE * Math.sqrt(Math.max(0, covariance[i * M + i]));
+    }
+  }
+  return eloStd;
 }
 
 export interface DavidsonOptions {
@@ -340,7 +397,7 @@ export function computeDavidsonRatings(
     activePairs.push({i: p.i, j: p.j, n, y: p.ww + 0.5 * p.wt - 0.5 * p.tl - p.ll});
   }
 
-  const {covariance, hasPlayed, playedCount} = solvePairwiseLaplace({
+  const {covariance, hasPlayed, degree} = solvePairwiseLaplace({
     count: M,
     priorPrecision,
     theta,
@@ -365,15 +422,9 @@ export function computeDavidsonRatings(
     },
   });
   const anchorOffset = anchorIndex >= 0 && anchorIndex < M ? theta[anchorIndex] : 0;
-  // Pinning the uniform mean across `playedCount` active-graph versions projects out 1 shift
-  // dimension and compresses marginal variance by `(K - 1) / K`. Scaling played-version marginal
-  // variance by `K / (K - 1)` restores the exact independent-equivalent marginal SE (continuous
-  // with the 350 Elo prior as matches -> 0 and matching `Var(theta_i - theta_j) = SE_i^2 + SE_j^2`
-  // on a symmetric K-clique) while leaving `covariance` untouched so `computeLOS` stays exact.
-  const gaugeVarianceScale = playedCount >= 2 ? playedCount / (playedCount - 1) : 1;
 
   const elo = new Float64Array(M);
-  const eloStd = new Float64Array(M);
+  const eloStd = computeEffectiveEloStd(covariance, degree, M);
   const ci95 = new Float64Array(M);
   const eloLcb = new Float64Array(M);
   const eloUcb = new Float64Array(M);
@@ -385,8 +436,6 @@ export function computeDavidsonRatings(
     const centeredTheta = hasPlayed[i] ? theta[i] - anchorOffset : 0;
     theta[i] = centeredTheta;
     elo[i] = anchorElo + ELO_SCALE * centeredTheta;
-    const varianceScale = hasPlayed[i] ? gaugeVarianceScale : 1;
-    eloStd[i] = ELO_SCALE * Math.sqrt(Math.max(0, covariance[i * M + i] * varianceScale));
     ci95[i] = 1.96 * eloStd[i];
     eloLcb[i] = elo[i] - ci95[i];
     eloUcb[i] = elo[i] + ci95[i];
@@ -779,7 +828,7 @@ export function computeTournamentRatings(
   const pairs = Array.from(pairMap.values());
 
   const theta = new Float64Array(M);
-  const {covariance, hasPlayed, playedCount} = solvePairwiseLaplace({
+  const {covariance, hasPlayed, playedCount, degree} = solvePairwiseLaplace({
     count: M,
     priorPrecision,
     theta,
@@ -811,15 +860,12 @@ export function computeTournamentRatings(
     offset = sum / playedCount;
   }
 
-  const gaugeVarianceScale = playedCount >= 2 ? playedCount / (playedCount - 1) : 1;
   const elo = new Float64Array(M);
-  const eloStd = new Float64Array(M);
+  const eloStd = computeEffectiveEloStd(covariance, degree, M);
   for (let i = 0; i < M; i++) {
     const centered = theta[i] - offset;
     theta[i] = centered;
     elo[i] = centerElo + ELO_SCALE * centered;
-    const varianceScale = hasPlayed[i] ? gaugeVarianceScale : 1;
-    eloStd[i] = ELO_SCALE * Math.sqrt(Math.max(0, covariance[i * M + i] * varianceScale));
   }
 
   return {theta, elo, eloStd, covariance, nu};
