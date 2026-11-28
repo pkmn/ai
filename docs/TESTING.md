@@ -128,8 +128,8 @@ persona picker minting real HMAC-signed `pkmn_session` cookies:
 | 2. `Qualified` pre-launch | Plain `DEV_AUTH=1 npm start` (or `set-ladder-status ... upcoming`) | Pre-launch `Qualified` state before ladders open. |
 | 3. `Eligible` new (`CynthiAI`) | `?github=sisyphus25&return_to=/account` | Empty tables; check `VGC` & paste `pbcopy < .mock/vgc-teams.txt` to submit `1.0.0`. |
 | 4. `Eligible` settled (`Foul Play`) | `?github=pmariglia&return_to=/account` | Submit `1.5.0` -> `PENDING`, then `MOCK=1 npm run mock -- smoke all && ... play 1 && ... render`. |
-| 5. `Ineligible` cooldown + Wiki Admin (`0 ERROR`) | `?github=scheibo&discord=513513270670262284&return_to=/account` | `1.2.0`/`1.1.0` active, `0.9.0-rc1` failed stderr, 14d cooldown (waive via `refund-cooldown 0-error`), Tournament `#3` open. |
-| 6. `Ineligible` provisional (`pokerus`) | `?github=pokerusdev&return_to=/account` | Past 14d cooldown, blocked until `1.0.2` settles (`>= 25` matches). |
+| 5. `Eligible` partial cooldown + Wiki Admin (`0 ERROR`) | `?github=scheibo&discord=513513270670262284&return_to=/account` | `1.2.0`/`1.1.0` active, `0.9.0-rc1` failed stderr, 14d cooldown on `RBY`/`SV` (waive via `refund-cooldown 0-error`) while `ADV`/`RAND`/`VGC` & Tournament `#3` remain open. |
+| 6. `Eligible` partial provisional (`pokerus`) | `?github=pokerusdev&return_to=/account` | Past 14d cooldown, `RBY`/`SV` blocked until `1.0.2` settles (`>= 25` matches) while `ADV`/`RAND`/`VGC` remain open. |
 
 **CLI cookies, control-plane `curl`, and real OAuth:**
 

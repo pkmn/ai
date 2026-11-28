@@ -1833,8 +1833,21 @@ export function buildScenarios(wikiSha: string): Scenario[] {
     {
       name: 'account',
       section: 'account',
-      title: 'Cooldown',
+      title: 'Cooldown (Partial)',
       path: '/account/',
+    },
+    {
+      name: 'account-ineligible-cooldown',
+      section: 'account',
+      title: 'Cooldown (All)',
+      path: '/account/',
+      setup: fixture => withSavepoint(fixture, raw => {
+        raw.exec(
+          'DELETE FROM agent_ladders ' +
+          "WHERE agent_id = (SELECT id FROM agents WHERE slug = '0-error') " +
+          "AND slot NOT IN ('rby', 'sv')"
+        );
+      }),
     },
     {
       name: 'account-ineligible-provisional',
@@ -1842,6 +1855,13 @@ export function buildScenarios(wikiSha: string): Scenario[] {
       title: 'Unsettled',
       path: '/account/',
       githubUser: 'pokerusdev',
+      setup: fixture => withSavepoint(fixture, raw => {
+        raw.exec(
+          'DELETE FROM agent_ladders ' +
+          "WHERE agent_id = (SELECT id FROM agents WHERE slug = 'pokerus') " +
+          "AND slot NOT IN ('rby', 'sv')"
+        );
+      }),
     },
     {
       name: 'account-ineligible-quarantined',

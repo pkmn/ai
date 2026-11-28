@@ -118,12 +118,14 @@ archive root. OCI containers must contain at most 32 OCI layers and the containe
 Tournaments close at `00:00:00 UTC` strictly before start time and accept only the first activated
 entry for a project (resubmissions are allowed after a failed or discarded diagnostic test until the
 cutoff, and activation must also occur before cutoff). Ladder competitors may run *up to 2 versions*
-concurrently and may submit a new version once both hold:
+concurrently per ladder, and may target one or multiple eligible ladders with a single submission
+(with at most one ladder submission pending or awaiting activation per project at a time). A new
+submission may target a given ladder once both hold *for that ladder*:
 
-  - *14 days* have elapsed since their last activated ladder submission.
-  - all of their *previous submissions have settled* to $`\text{SE}(R) \le 30\text{ Elo}`
-    ($`\hat{\sigma} \le 0.173` nats, 95% CI $`\approx \pm 59\text{ Elo}`) and at least 25
-    [blind-pair matches](#Matchmaking) (50 games).
+  - *14 days* have elapsed since the project's last activated submission targeting that ladder.
+  - all of the project's *active versions on that ladder have settled* to
+    $`\text{SE}(R) \le 30\text{ Elo}` ($`\hat{\sigma} \le 0.173` nats, 95% CI
+    $`\approx \pm 59\text{ Elo}`) and at least 25 [blind-pair matches](#Matchmaking) (50 games).
 
 Before going live, every submission undergoes a full-game self-play *diagnostic test* (`vX` vs `vX`
 using two distinct public sample teams, own roster teams on `pools`, or generated random teams on
@@ -137,13 +139,13 @@ available privately on [account](/account). Failed diagnostic artifacts are dele
 never archived. Passing transitions the build to *staged* (held locally on the ladder runner,
 unarchived) rather than entering matchmaking automatically: the developer reviews the replay and
 `stderr` log and explicitly clicks *Activate* (archiving the artifact, reserving the version string,
-entering the ladder/tournament, and starting the 14-day ladder cooldown) or *Discard* (deleting the
-staged build, leaving ladders untouched, freeing the version string for reuse, and restoring any
-staged VGC team paste back to saved). Neither failed nor discarded diagnostic tests trigger the
-14-day cooldown, but each project is limited to at most *3 failed or discarded diagnostic tests per
-24 hours* (tracked separately for ladders and tournaments). If 2 versions are already active on a
-ladder when a new version is activated, the weaker is automatically retired, leaving the *strongest
-version and the latest submission*.
+entering the ladder/tournament, and starting the 14-day cooldown for the targeted ladders) or
+*Discard* (deleting the staged build, leaving ladders untouched, freeing the version string for
+reuse, and restoring any staged VGC team paste back to saved). Neither failed nor discarded
+diagnostic tests trigger the 14-day cooldown, but each project is limited to at most *3 failed or
+discarded diagnostic tests per 24 hours* (tracked separately for ladders and tournaments). If 2
+versions are already active on a ladder when a new version is activated, the weaker is automatically
+retired, leaving the *strongest version and the latest submission*.
 
 ### Format
 
