@@ -1,8 +1,8 @@
 ---
-name: review
+name: deploy
 description: >-
   Pre-deploy code review, atomic remediation, and deployment planning for pkmn.ai
-  and the arena Mac mini (`/review`). Compares live deployed commits on `pkmn.ai`
+  and the arena Mac mini (`/deploy`). Compares live deployed commits on `pkmn.ai`
   and `arena` against local `HEAD`, audits every un-deployed commit for security,
   competition exploits/exfiltration, `AGENTS.md` style/architecture, simplification,
   performance, test hygiene, and operational deploy risks; stops for feedback;
@@ -10,7 +10,7 @@ description: >-
   produces an ordered, verifiable deploy and rollback plan.
 ---
 
-# Pre-Deploy Code Review & Release Runbook (`/review`)
+# Pre-Deploy Code Review & Release Runbook (`/deploy`)
 
 End-to-end review, atomic fixup, and deployment-planning workflow comparing what is
 currently running in production (`pkmn.ai` VPS and `arena` Mac mini) against local `HEAD`.
