@@ -690,6 +690,10 @@ export class Database extends SqliteDatabase {
     return versions.computeAgentSubmissionStatus(this.db, agentId, now);
   }
 
+  computeAgentLadderStatuses(agentId: number, now?: number): versions.LadderSubmissionStatus[] {
+    return versions.computeAgentLadderStatuses(this.db, agentId, now);
+  }
+
   computeAgentTournamentStatuses(
     agentId: number,
     now?: number

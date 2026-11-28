@@ -7,7 +7,13 @@ import * as teams from './agent-ladder-teams';
 import {getAgentLadders} from './agent-ladders';
 import {AgentRow, getAgentById} from './agents';
 import * as entries from './ladder-entries';
-import {archiveLadderInPlace, canSettleLadder, getCurrentLadders, getLadder} from './ladders';
+import {
+  LadderSlot,
+  archiveLadderInPlace,
+  canSettleLadder,
+  getCurrentLadders,
+  getLadder,
+} from './ladders';
 import {snapshotBucketAt} from './rating-snapshots';
 import * as smokeDiagnostics from './smoke-diagnostics';
 import {upsertTournamentEntrant} from './tournament-entrants';
@@ -63,6 +69,18 @@ export interface SubmissionStatus {
   canSubmit: boolean;
   reason?: string;
   nextEligibleAt?: number;
+  queueAhead?: number;
+}
+
+export interface LadderSubmissionStatus {
+  ladderId: string;
+  slot: LadderSlot;
+  name: string;
+  canSubmit: boolean;
+  reason?: string;
+  nextEligibleAt?: number;
+  cooldownVersion?: string;
+  unsettledVersion?: string;
   queueAhead?: number;
 }
 
@@ -601,28 +619,96 @@ export function computeAgentTournamentStatuses(
   });
 }
 
-// Evaluates project-wide ladder submission eligibility:
+function summarizeBlockedLadders(
+  blocked: readonly LadderSubmissionStatus[],
+  now: number
+): string | undefined {
+  if (!blocked.length) return undefined;
+  if (blocked.length === 1) return blocked[0].reason;
+
+  const parts: string[] = [];
+  const cooldowns = blocked.filter(s => s.nextEligibleAt !== undefined);
+  if (cooldowns.length === 1) {
+    if (cooldowns[0].reason) parts.push(cooldowns[0].reason);
+  } else if (cooldowns.length > 1) {
+    const daysList = cooldowns.map(s => Math.ceil((s.nextEligibleAt! - now) / 86400));
+    const sameDays = daysList.every(d => d === daysList[0]);
+    const ver = cooldowns[0].cooldownVersion;
+    const sameVersion = Boolean(ver) && cooldowns.every(s => s.cooldownVersion === ver);
+    if (sameDays && sameVersion) {
+      parts.push(
+        `14-day cooldown active on ${cooldowns.map(s => s.name).join(', ')} ` +
+        `(${daysList[0]}d remaining after ${ver}).`
+      );
+    } else {
+      const items = cooldowns.map((s, i) => `${s.name} (${daysList[i]}d)`).join(', ');
+      parts.push(`14-day cooldown active on ${items}.`);
+    }
+  }
+
+  const unsettled = blocked.filter(
+    s => s.nextEligibleAt === undefined && s.unsettledVersion !== undefined
+  );
+  if (unsettled.length === 1) {
+    if (unsettled[0].reason) parts.push(unsettled[0].reason);
+  } else if (unsettled.length > 1) {
+    const ver = unsettled[0].unsettledVersion;
+    const sameVersion = Boolean(ver) && unsettled.every(s => s.unsettledVersion === ver);
+    if (sameVersion) {
+      parts.push(
+        `Active version ${ver} on ${unsettled.map(s => s.name).join(', ')} has not settled.`
+      );
+    } else {
+      const items = unsettled.map(s => `${s.name} (${s.unsettledVersion})`).join(', ');
+      parts.push(`Active versions on ${items} have not settled.`);
+    }
+  }
+
+  if (parts.length > 0) return parts.join(' ');
+  return blocked[0].reason;
+}
+
+// Evaluates per-ladder and aggregate ladder submission eligibility:
+//   Project-wide gates:
 //   1. Project must be qualified for at least one open (`'upcoming'` or `'active'`) ladder slot.
-//   2. No ladder version (`ladders_json != '[]'`) may currently be queued in `'pending'`.
-//   3. At least 14 days (`COOLDOWN_SECONDS`) must have elapsed since the latest `'passed'` ladder
-//      submission (unless staff waived it via `cooldown_refunded_at`). Tournament-only submissions
-//      and failed smoke tests never trigger the 14-day ladder cooldown.
-//   4. Every active ladder entry must have settled (`matches >= 25` and `se <= 30`) so projects
-//      cannot churn unsettled Challengers before the rating graph absorbs them.
-//   5. Fewer than `MAX_FAILED_SMOKE_TESTS` (3) ladder smoke tests may have failed in the rolling
-//      24-hour window (`FAILED_SMOKE_WINDOW_SECONDS`), unless cleared via `cooldown_refunded_at`
-//      or bypassed via `unlimited_smoke_tests`.
-export function computeAgentSubmissionStatus(
+//   2. No ladder version (`ladders_json != '[]'`) may currently be queued in `'pending'` or
+//      awaiting activation in `'staged'`.
+//   3. Fewer than `MAX_FAILED_SMOKE_TESTS` (3) ladder smoke tests may have failed or been
+//      discarded in the rolling 24-hour window (`FAILED_SMOKE_WINDOW_SECONDS`), unless cleared
+//      via `cooldown_refunded_at` or bypassed via `unlimited_smoke_tests`.
+//   Per-ladder gates:
+//   4. At least 14 days (`COOLDOWN_SECONDS`) must have elapsed since the latest `'passed'` (or
+//      activated `'quarantined'`) submission targeting that ladder (unless staff waived it via
+//      `cooldown_refunded_at`). Tournament-only submissions and failed/discarded smoke tests
+//      never trigger the 14-day cooldown.
+//   5. Every active entry on that ladder must have settled (`matches >= 25` and `se <= 30`) so
+//      projects cannot churn unsettled Challengers before the rating graph absorbs them.
+function evaluateLadderEligibility(
   db: DatabaseSync,
   agentId: number,
-  now = Math.floor(Date.now() / 1000)
-): SubmissionStatus {
+  now: number
+): {summary: SubmissionStatus; ladders: LadderSubmissionStatus[]} {
+  const openLadders = getCurrentLadders(db);
+  const blockAll = (
+    reason: string,
+    extra?: {nextEligibleAt?: number; queueAhead?: number}
+  ): LadderSubmissionStatus[] =>
+    openLadders.map(l => ({
+      ladderId: l.id,
+      slot: l.slot,
+      name: l.name,
+      canSubmit: false,
+      reason,
+      ...(extra?.nextEligibleAt !== undefined ? {nextEligibleAt: extra.nextEligibleAt} : {}),
+      ...(extra?.queueAhead !== undefined ? {queueAhead: extra.queueAhead} : {}),
+    }));
+
   const agent = getAgentById(db, agentId);
   if (!agent || agent.status === 'disabled') {
+    const reason = 'Project is disabled.';
     return {
-      label: 'Ineligible',
-      canSubmit: false,
-      reason: 'Project is disabled.',
+      summary: {label: 'Ineligible', canSubmit: false, reason},
+      ladders: blockAll(reason),
     };
   }
 
@@ -630,37 +716,73 @@ export function computeAgentSubmissionStatus(
     "SELECT 1 FROM developers WHERE agent_id = ? AND smogon_standing = 'bad' LIMIT 1"
   ).get(agentId);
   if (badSmogon) {
+    const reason = 'Smogon account for this project is not in good standing.';
     return {
-      label: 'Ineligible',
-      canSubmit: false,
-      reason: 'Smogon account for this project is not in good standing.',
+      summary: {label: 'Ineligible', canSubmit: false, reason},
+      ladders: blockAll(reason),
     };
   }
 
   const qualifiedSlots = new Set(getAgentLadders(db, agentId));
   if (agent.status === 'pending' || qualifiedSlots.size === 0) {
+    const reason = 'Project qualification is pending staff review.';
     return {
-      label: 'Pending',
-      canSubmit: false,
-      reason: 'Project qualification is pending staff review.',
+      summary: {label: 'Pending', canSubmit: false, reason},
+      ladders: blockAll(reason),
     };
   }
 
-  const openLadders = getCurrentLadders(db);
   if (!openLadders.length) {
     return {
-      label: 'Qualified',
-      canSubmit: false,
-      reason: 'Ladders are not open for submissions yet.',
+      summary: {
+        label: 'Qualified',
+        canSubmit: false,
+        reason: 'Ladders are not open for submissions yet.',
+      },
+      ladders: [],
     };
   }
   if (!openLadders.some(l => qualifiedSlots.has(l.slot))) {
     return {
-      label: 'Qualified',
-      canSubmit: false,
-      reason: 'None of your qualified ladders are open for submissions yet.',
+      summary: {
+        label: 'Qualified',
+        canSubmit: false,
+        reason: 'None of your qualified ladders are open for submissions yet.',
+      },
+      ladders: openLadders.map(l => ({
+        ladderId: l.id,
+        slot: l.slot,
+        name: l.name,
+        canSubmit: false,
+        reason: `${agent.name} is not qualified for the ${l.name} ladder.`,
+      })),
     };
   }
+
+  const blockQualified = (
+    reason: string,
+    extra?: {nextEligibleAt?: number; queueAhead?: number}
+  ): LadderSubmissionStatus[] =>
+    openLadders.map(l => {
+      if (!qualifiedSlots.has(l.slot)) {
+        return {
+          ladderId: l.id,
+          slot: l.slot,
+          name: l.name,
+          canSubmit: false,
+          reason: `${agent.name} is not qualified for the ${l.name} ladder.`,
+        };
+      }
+      return {
+        ladderId: l.id,
+        slot: l.slot,
+        name: l.name,
+        canSubmit: false,
+        reason,
+        ...(extra?.nextEligibleAt !== undefined ? {nextEligibleAt: extra.nextEligibleAt} : {}),
+        ...(extra?.queueAhead !== undefined ? {queueAhead: extra.queueAhead} : {}),
+      };
+    });
 
   const pendingRow = db.prepare(
     `SELECT id, version, submitted_at FROM agent_versions
@@ -670,13 +792,12 @@ export function computeAgentSubmissionStatus(
   ).get(agentId) as {id: number; version: string; submitted_at: number} | undefined;
   if (pendingRow) {
     const queueAhead = countPendingAhead(db, 'ladder', pendingRow.submitted_at, pendingRow.id);
+    const reason =
+      `Version ${pendingRow.version} is currently awaiting Arena smoke testing ` +
+      `(${formatQueueAhead(queueAhead)}).`;
     return {
-      label: 'Ineligible',
-      canSubmit: false,
-      reason:
-        `Version ${pendingRow.version} is currently awaiting Arena smoke testing ` +
-        `(${formatQueueAhead(queueAhead)}).`,
-      queueAhead,
+      summary: {label: 'Ineligible', canSubmit: false, reason, queueAhead},
+      ladders: blockQualified(reason, {queueAhead}),
     };
   }
 
@@ -687,78 +808,173 @@ export function computeAgentSubmissionStatus(
      LIMIT 1`
   ).get(agentId) as {version: string} | undefined;
   if (stagedRow) {
+    const reason =
+      `Version ${stagedRow.version} passed diagnostic testing; ` +
+      'activate or discard it before submitting another.';
     return {
-      label: 'Ineligible',
-      canSubmit: false,
-      reason:
-        `Version ${stagedRow.version} passed diagnostic testing; ` +
-        'activate or discard it before submitting another.',
+      summary: {label: 'Ineligible', canSubmit: false, reason},
+      ladders: blockQualified(reason),
     };
   }
 
   const refundedAt = agent.cooldownRefundedAt ?? 0;
-  // Include `'quarantined'` versions that previously activated (`activated_at IS NOT NULL`) so a
-  // competitor cannot intentionally crash/auto-quarantine an unsettled version to evade the 14-day
-  // submission cooldown (staff can still explicitly waive infra glitches via `refundCooldown`).
-  // The cooldown starts when the version is activated (`COALESCE(activated_at, submitted_at)`).
-  const latestPassed = db.prepare(
-    `SELECT COALESCE(activated_at, submitted_at) AS cooldown_start, version FROM agent_versions
-     WHERE agent_id = ?
-       AND (smoke_status = 'passed' OR (smoke_status = 'quarantined' AND activated_at IS NOT NULL))
-       AND ladders_json != '[]'
-       AND COALESCE(activated_at, submitted_at) > ?
-     ORDER BY COALESCE(activated_at, submitted_at) DESC, id DESC
-     LIMIT 1`
-  ).get(agentId, refundedAt) as {cooldown_start: number; version: string} | undefined;
-
-  if (latestPassed) {
-    const nextEligibleAt = latestPassed.cooldown_start + COOLDOWN_SECONDS;
-    if (now < nextEligibleAt) {
-      const daysLeft = Math.ceil((nextEligibleAt - now) / 86400);
-      return {
-        label: 'Ineligible',
-        canSubmit: false,
-        reason:
-          `14-day cooldown active (${daysLeft}d remaining after ${latestPassed.version}).`,
-        nextEligibleAt,
-      };
-    }
-  }
-
-  const activeEntries = entries.getActiveEntriesForAgent(db, agentId);
-  for (const entry of activeEntries) {
-    if (entry.ladderStatus === 'upcoming') continue;
-    const settled = entry.settledAt !== undefined || (
-      entry.se <= entries.SETTLED_MAX_SE && entry.matches >= entries.SETTLED_MIN_MATCHES
-    );
-    if (!settled) {
-      return {
-        label: 'Ineligible',
-        canSubmit: false,
-        reason:
-          `Active version ${entry.version} on ${entry.ladderName} has not settled ` +
-          `(SE=${entry.se.toFixed(1)}, ` +
-          `matches=${entry.matches}/${entries.SETTLED_MIN_MATCHES}).`,
-      };
-    }
-  }
-
   const failedSmokeBlock = agent.unlimitedSmokeTests
     ? undefined
     : checkFailedSmokeBudget(db, agentId, 'ladder', refundedAt, now);
   if (failedSmokeBlock) {
     return {
-      label: 'Ineligible',
-      canSubmit: false,
-      reason: failedSmokeBlock.reason,
-      nextEligibleAt: failedSmokeBlock.nextEligibleAt,
+      summary: {
+        label: 'Ineligible',
+        canSubmit: false,
+        reason: failedSmokeBlock.reason,
+        nextEligibleAt: failedSmokeBlock.nextEligibleAt,
+      },
+      ladders: blockQualified(failedSmokeBlock.reason, {
+        nextEligibleAt: failedSmokeBlock.nextEligibleAt,
+      }),
     };
   }
 
+  // Include `'quarantined'` versions that previously activated (`activated_at IS NOT NULL`) so a
+  // competitor cannot intentionally crash/auto-quarantine an unsettled version to evade the 14-day
+  // submission cooldown (staff can still explicitly waive infra glitches via `refundCooldown`).
+  // The cooldown starts when the version is activated (`COALESCE(activated_at, submitted_at)`).
+  const passedRows = db.prepare(
+    `SELECT COALESCE(activated_at, submitted_at) AS cooldown_start, version, ladders_json
+     FROM agent_versions
+     WHERE agent_id = ?
+       AND (smoke_status = 'passed' OR (smoke_status = 'quarantined' AND activated_at IS NOT NULL))
+       AND ladders_json != '[]'
+       AND COALESCE(activated_at, submitted_at) > ?
+     ORDER BY COALESCE(activated_at, submitted_at) DESC, id DESC`
+  ).all(agentId, refundedAt) as Array<{
+    cooldown_start: number;
+    version: string;
+    ladders_json: string;
+  }>;
+
+  const latestCooldownByLadder = new Map<string, {cooldownStart: number; version: string}>();
+  for (const row of passedRows) {
+    const lids = JSON.parse(row.ladders_json) as string[];
+    for (const lid of lids) {
+      if (!latestCooldownByLadder.has(lid)) {
+        latestCooldownByLadder.set(lid, {
+          cooldownStart: row.cooldown_start,
+          version: row.version,
+        });
+      }
+    }
+  }
+
+  const activeEntries = entries.getActiveEntriesForAgent(db, agentId);
+  const unsettledByLadder = new Map<string, entries.ActiveEntryView>();
+  for (const entry of activeEntries) {
+    if (entry.ladderStatus === 'upcoming') continue;
+    const settled = entry.settledAt !== undefined || (
+      entry.se <= entries.SETTLED_MAX_SE && entry.matches >= entries.SETTLED_MIN_MATCHES
+    );
+    if (!settled && !unsettledByLadder.has(entry.ladderId)) {
+      unsettledByLadder.set(entry.ladderId, entry);
+    }
+  }
+
+  const ladders: LadderSubmissionStatus[] = openLadders.map(l => {
+    if (!qualifiedSlots.has(l.slot)) {
+      return {
+        ladderId: l.id,
+        slot: l.slot,
+        name: l.name,
+        canSubmit: false,
+        reason: `${agent.name} is not qualified for the ${l.name} ladder.`,
+      };
+    }
+
+    const latest = latestCooldownByLadder.get(l.id);
+    if (latest) {
+      const nextEligibleAt = latest.cooldownStart + COOLDOWN_SECONDS;
+      if (now < nextEligibleAt) {
+        const daysLeft = Math.ceil((nextEligibleAt - now) / 86400);
+        return {
+          ladderId: l.id,
+          slot: l.slot,
+          name: l.name,
+          canSubmit: false,
+          reason:
+            `14-day cooldown active on ${l.name} ` +
+            `(${daysLeft}d remaining after ${latest.version}).`,
+          nextEligibleAt,
+          cooldownVersion: latest.version,
+        };
+      }
+    }
+
+    const unsettled = unsettledByLadder.get(l.id);
+    if (unsettled) {
+      return {
+        ladderId: l.id,
+        slot: l.slot,
+        name: l.name,
+        canSubmit: false,
+        reason:
+          `Active version ${unsettled.version} on ${unsettled.ladderName} has not settled ` +
+          `(SE=${unsettled.se.toFixed(1)}, ` +
+          `matches=${unsettled.matches}/${entries.SETTLED_MIN_MATCHES}).`,
+        unsettledVersion: unsettled.version,
+      };
+    }
+
+    return {
+      ladderId: l.id,
+      slot: l.slot,
+      name: l.name,
+      canSubmit: true,
+    };
+  });
+
+  const qualifiedStatuses = ladders.filter(l => qualifiedSlots.has(l.slot));
+  const blocked = qualifiedStatuses.filter(s => !s.canSubmit);
+  if (!blocked.length) {
+    return {
+      summary: {label: 'Eligible', canSubmit: true},
+      ladders,
+    };
+  }
+
+  let earliestCooldownAt: number | undefined;
+  for (const s of blocked) {
+    if (s.nextEligibleAt !== undefined) {
+      earliestCooldownAt = earliestCooldownAt === undefined
+        ? s.nextEligibleAt
+        : Math.min(earliestCooldownAt, s.nextEligibleAt);
+    }
+  }
+  const reason = summarizeBlockedLadders(blocked, now);
+  const anyEligible = qualifiedStatuses.some(s => s.canSubmit);
   return {
-    label: 'Eligible',
-    canSubmit: true,
+    summary: {
+      label: anyEligible ? 'Eligible' : 'Ineligible',
+      canSubmit: anyEligible,
+      ...(reason ? {reason} : {}),
+      ...(earliestCooldownAt !== undefined ? {nextEligibleAt: earliestCooldownAt} : {}),
+    },
+    ladders,
   };
+}
+
+export function computeAgentLadderStatuses(
+  db: DatabaseSync,
+  agentId: number,
+  now = Math.floor(Date.now() / 1000)
+): LadderSubmissionStatus[] {
+  return evaluateLadderEligibility(db, agentId, now).ladders;
+}
+
+export function computeAgentSubmissionStatus(
+  db: DatabaseSync,
+  agentId: number,
+  now = Math.floor(Date.now() / 1000)
+): SubmissionStatus {
+  return evaluateLadderEligibility(db, agentId, now).summary;
 }
 
 export function createSubmission(
@@ -815,7 +1031,11 @@ export function createSubmission(
     }
 
     if (input.ladderIds.length > 0) {
-      const status = computeAgentSubmissionStatus(db, input.agentId, now);
+      const {summary: status, ladders: ladderStatuses} = evaluateLadderEligibility(
+        db,
+        input.agentId,
+        now
+      );
       if (!status.canSubmit) {
         const code = status.label === 'Pending' || status.label === 'Qualified' ? 403 : 429;
         throw Object.assign(
@@ -824,6 +1044,7 @@ export function createSubmission(
         );
       }
       const qualifiedSlots = new Set(getAgentLadders(db, input.agentId));
+      const ladderStatusById = new Map(ladderStatuses.map(s => [s.ladderId, s]));
       for (const ladderId of input.ladderIds) {
         const ladder = getLadder(db, ladderId);
         if (!ladder) {
@@ -839,6 +1060,16 @@ export function createSubmission(
           throw Object.assign(
             new Error(`${agent.name} is not qualified for the ${ladder.name} ladder.`),
             {status: 403}
+          );
+        }
+        const ladderStatus = ladderStatusById.get(ladderId);
+        if (!ladderStatus?.canSubmit) {
+          throw Object.assign(
+            new Error(
+              ladderStatus?.reason ??
+                `Project is not currently eligible to submit to ${ladder.name}.`
+            ),
+            {status: 429}
           );
         }
       }

@@ -4200,13 +4200,20 @@ describe('per-ladder qualification & migrations', () => {
         expect(db.getActivatedLadderVersionIds()).toEqual([v4.id]);
         expect(db.getActiveEntriesForAgent(agent.id)).toHaveLength(1);
 
-        // Cooldown is 14d from activateAt (not submittedAt!)
-        const checkCooldown = db.computeAgentSubmissionStatus(
-          agent.id,
-          dayLater + database.COOLDOWN_SECONDS + 10
-        );
-        expect(checkCooldown.canSubmit).toBe(false);
+        // Cooldown is 14d from activateAt (not submittedAt!) on the targeted ladder (RBY),
+        // while VGC remains immediately eligible.
+        const checkAt = dayLater + database.COOLDOWN_SECONDS + 10;
+        const checkCooldown = db.computeAgentSubmissionStatus(agent.id, checkAt);
+        expect(checkCooldown.canSubmit).toBe(true);
         expect(checkCooldown.nextEligibleAt).toBe(activateAt + database.COOLDOWN_SECONDS);
+        const perLadder = new Map(
+          db.computeAgentLadderStatuses(agent.id, checkAt).map(s => [s.ladderId, s])
+        );
+        expect(perLadder.get('gen1ou20261109')?.canSubmit).toBe(false);
+        expect(perLadder.get('gen1ou20261109')?.nextEligibleAt).toBe(
+          activateAt + database.COOLDOWN_SECONDS
+        );
+        expect(perLadder.get('gen9championsvgc2026regmc')?.canSubmit).toBe(true);
 
         // Tournament activation is rejected once now >= closesAt
         const tourStart = activateAt + 3 * 86400;
@@ -4759,6 +4766,112 @@ describe('discord watches', () => {
       const status = db.computeAgentSubmissionStatus(alpha.id, 1_760_000_200);
       expect(status.canSubmit).toBe(false);
       expect(status.reason).toContain('14-day cooldown active');
+    } finally {
+      db.close();
+    }
+  });
+
+  test('enforces per-ladder cooldown and settlement with project-wide in-flight lock', () => {
+    const db = new database.Database(':memory:', {now: 1_760_000_000});
+    try {
+      db.syncLadders(undefined, 1_760_000_000);
+      db.db.prepare("UPDATE ladders SET status = 'active'").run();
+      db.syncProjectsFromYaml(sampleProjects, undefined, 1_760_000_000);
+      db.setAgentLadders('alpha', ['rby', 'sv', 'vgc'], 1_760_000_000);
+      const alpha = db.getAgentBySlug('alpha')!;
+      const t0 = 1_760_000_100;
+
+      const v1 = db.createSubmission({
+        agentId: alpha.id,
+        version: '1.0.0',
+        package: 'bundle',
+        url: 'https://example.com/v1.tar.zst',
+        sha256: 'a'.repeat(64),
+        ladderIds: ['gen1ou20261109'],
+        now: t0,
+      });
+
+      // Pending build blocks all ladders project-wide.
+      expect(db.computeAgentSubmissionStatus(alpha.id, t0 + 5).canSubmit).toBe(false);
+      expect(() => db.createSubmission({
+        agentId: alpha.id,
+        version: '1.0.0-vgc',
+        package: 'bundle',
+        url: 'https://example.com/vgc.tar.zst',
+        sha256: 'b'.repeat(64),
+        ladderIds: ['gen9championsvgc2026regmc'],
+        now: t0 + 5,
+      })).toThrow(/awaiting Arena smoke testing/);
+
+      // Staged build also blocks all ladders until activated or discarded.
+      db.applySubmissionStatus({versionId: v1.id, smokeStatus: 'staged', now: t0 + 10});
+      expect(db.computeAgentSubmissionStatus(alpha.id, t0 + 15).canSubmit).toBe(false);
+
+      // Activating on RBY puts RBY on 14-day cooldown while SV and VGC remain eligible.
+      db.activateStagedVersion({versionId: v1.id, agentId: alpha.id, now: t0 + 20});
+      const afterRby = db.computeAgentSubmissionStatus(alpha.id, t0 + 30);
+      expect(afterRby.label).toBe('Eligible');
+      expect(afterRby.canSubmit).toBe(true);
+      expect(afterRby.nextEligibleAt).toBe(t0 + 20 + database.COOLDOWN_SECONDS);
+      expect(afterRby.reason).toContain('14-day cooldown active on RBY');
+
+      const statuses1 = new Map(
+        db.computeAgentLadderStatuses(alpha.id, t0 + 30).map(s => [s.ladderId, s])
+      );
+      expect(statuses1.get('gen1ou20261109')?.canSubmit).toBe(false);
+      expect(statuses1.get('gen9ou20261109')?.canSubmit).toBe(true);
+      expect(statuses1.get('gen9championsvgc2026regmc')?.canSubmit).toBe(true);
+
+      // Re-submitting to RBY (alone or combined with VGC) is rejected with 429.
+      expect(() => db.createSubmission({
+        agentId: alpha.id,
+        version: '1.0.1',
+        package: 'bundle',
+        url: 'https://example.com/v101.tar.zst',
+        sha256: 'b'.repeat(64),
+        ladderIds: ['gen1ou20261109', 'gen9championsvgc2026regmc'],
+        now: t0 + 30,
+      })).toThrow(/14-day cooldown active on RBY/);
+
+      // Submitting to VGC succeeds immediately!
+      const vVgc = db.createSubmission({
+        agentId: alpha.id,
+        version: '1.0.0-vgc',
+        package: 'bundle',
+        url: 'https://example.com/vgc.tar.zst',
+        sha256: 'b'.repeat(64),
+        ladderIds: ['gen9championsvgc2026regmc'],
+        now: t0 + 35,
+      });
+      db.applySubmissionStatus({versionId: vVgc.id, smokeStatus: 'passed', now: t0 + 40});
+
+      // After RBY's 14-day cooldown expires, RBY is still blocked by unsettled active entry,
+      // VGC is still unsettled, while SV (never entered) remains eligible.
+      const afterCooldown = t0 + 40 + database.COOLDOWN_SECONDS + 10;
+      const statuses2 = new Map(
+        db.computeAgentLadderStatuses(alpha.id, afterCooldown).map(s => [s.ladderId, s])
+      );
+      expect(statuses2.get('gen1ou20261109')?.canSubmit).toBe(false);
+      expect(statuses2.get('gen1ou20261109')?.reason).toContain('has not settled');
+      expect(statuses2.get('gen9championsvgc2026regmc')?.canSubmit).toBe(false);
+      expect(statuses2.get('gen9ou20261109')?.canSubmit).toBe(true);
+
+      // Settling RBY unblocks RBY while VGC remains blocked.
+      db.db.prepare(
+        'UPDATE ladder_entries SET se = 24, matches = 30 WHERE ladder_id = ? AND version_id = ?'
+      ).run('gen1ou20261109', v1.id);
+      const statuses3 = new Map(
+        db.computeAgentLadderStatuses(alpha.id, afterCooldown).map(s => [s.ladderId, s])
+      );
+      expect(statuses3.get('gen1ou20261109')?.canSubmit).toBe(true);
+      expect(statuses3.get('gen9championsvgc2026regmc')?.canSubmit).toBe(false);
+
+      // Restricting qualification to VGC only makes aggregate status Ineligible.
+      db.setAgentLadders('alpha', ['vgc'], afterCooldown);
+      const allBlocked = db.computeAgentSubmissionStatus(alpha.id, afterCooldown);
+      expect(allBlocked.label).toBe('Ineligible');
+      expect(allBlocked.canSubmit).toBe(false);
+      expect(allBlocked.reason).toContain('has not settled');
     } finally {
       db.close();
     }
