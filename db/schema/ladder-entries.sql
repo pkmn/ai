@@ -26,8 +26,8 @@ CREATE TABLE IF NOT EXISTS ladder_entries (
   --     `pkmn unquarantine` can restore its active role without reviving previously retired entries
   role TEXT NOT NULL DEFAULT 'champion'
     CHECK (role IN ('champion', 'challenger', 'retired', 'quarantined')),
-  -- 1 if this version pins the ladder's 1500.0 Elo translation gauge (theta_anchor = 0 shift; UI
-  -- displays ±0 CI relative to the anchor while `se` retains inverse-Hessian curvature), else 0.
+  -- 1 if this version pins the ladder's 1500.0 Elo translation gauge (`theta_anchor = 0` shift;
+  -- `se` and displayed ±CI95 retain full inverse-Hessian uncertainty), else 0.
   -- Orthogonal to `role`: an anchor is never retired by the 2-version per-agent cap and stays in
   -- the Davidson solve at exact 1500 Elo forever (even after season archival).
   is_anchor INTEGER NOT NULL DEFAULT 0 CHECK (is_anchor IN (0, 1)),
@@ -40,7 +40,7 @@ CREATE TABLE IF NOT EXISTS ladder_entries (
   lcb REAL NOT NULL DEFAULT 814.0,
   -- Expected win percentage (0..100) against the prior population N(1500, 350^2), marginalizing SE.
   gxe REAL NOT NULL DEFAULT 50.0,
-  -- Peak Conservative Rating achieved once `matches >= 10` (LCB already penalizes wide SE), or NULL.
+  -- Peak Conservative Rating achieved once `matches >= 20` (LCB already penalizes wide SE), or NULL.
   -- Retained alongside `max_elo_at`, `max_gxe_at`, and `best_rank_at` for future profile/account
   -- peak timeline displays (do not delete).
   max_lcb REAL,
@@ -65,7 +65,7 @@ CREATE TABLE IF NOT EXISTS ladder_entries (
   current_loss_streak INTEGER NOT NULL DEFAULT 0,
   max_win_streak INTEGER NOT NULL DEFAULT 0,
   max_loss_streak INTEGER NOT NULL DEFAULT 0,
-  -- Official 1-based rank among non-provisional active agents (`matches >= 10 && se <= 60`), or NULL.
+  -- Official 1-based rank among non-provisional active agents (`matches >= 20 && se <= 40`), or NULL.
   rank_current INTEGER,
   -- Best (lowest number) plausible rank at 95% confidence (optimistic UCB vs rivals' LCB).
   rank_min INTEGER,
@@ -78,8 +78,9 @@ CREATE TABLE IF NOT EXISTS ladder_entries (
   -- `se <= 30.0`), unlocking new submissions (after 14d cooldown), peak stats, and #1 crown eligibility.
   settled_at INTEGER,
   -- Cumulative and longest continuous wall-clock reign durations (in seconds, capped at 3600s per
-  -- match interval so runner downtime never inflates reigns). Top-1 requires `settled_at IS NOT NULL`
-  -- and `rank_current = 1`; Top-10 / Top-100 require guaranteed 95% confidence (`rank_max <= K`).
+  -- match interval so runner downtime never inflates reigns). All Top-K reigns require settlement
+  -- (`settled_at IS NOT NULL`) and strictly more than K ranked projects on the ladder; Top-1 checks
+  -- `rank_current = 1`, while Top-10 / Top-100 require guaranteed 95% confidence (`rank_max <= K`).
   top1_entered_at INTEGER,
   top1_max_streak_seconds INTEGER NOT NULL DEFAULT 0,
   top1_total_seconds INTEGER NOT NULL DEFAULT 0,

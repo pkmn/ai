@@ -44,14 +44,14 @@ erDiagram
     ladders ||--o{ agent_ladder_stats : "scopes career"
     ladders ||--o{ matches : "records blind pairs"
     ladders ||--o{ pair_aggregates : "aggregates H2H"
-    ladders ||--o{ rating_snapshots : "tracks daily Elo"
+    ladders ||--o{ rating_snapshots : "tracks 4h Elo"
     ladders ||--o{ discord_watches : "scopes watch"
 
     agent_versions ||--o{ ladder_entries : "competes in"
     agent_versions ||--o{ smoke_diagnostics : "stores diagnostics"
     agent_versions ||--o{ matches : "plays p1 / p2"
     agent_versions ||--o{ pair_aggregates : "low / high pair"
-    agent_versions ||--o{ rating_snapshots : "daily snapshot"
+    agent_versions ||--o{ rating_snapshots : "4h snapshot"
     agent_versions ||--o{ agent_ladder_stats : "max_elo_version_id"
     agent_versions ||--o{ tournament_entrants : "frozen version"
     agent_versions ||--o{ tournament_matches : "plays p1 / p2"
@@ -81,7 +81,7 @@ erDiagram
 | `agent_ladder_stats` | [`agent-ladder-stats.sql`](agent-ladder-stats.sql) | Cross-version career peaks, streaks, and unbroken Top-$K$ reigns per ladder. |
 | `matches` | [`matches.sql`](matches.sql) | Append-only ledger of 2-game swapped-team blind-pair matches and telemetry. |
 | `pair_aggregates` | [`pair-aggregates.sql`](pair-aggregates.sql) | Canonical `low < high` 5-category Davidson counts (`ww/wt/split/tl/ll`), H2H streaks, LOS. |
-| `rating_snapshots` | [`rating-snapshots.sql`](rating-snapshots.sql) | Daily UTC Elo/SE/LCB/GXE/rank snapshots for rating charts. |
+| `rating_snapshots` | [`rating-snapshots.sql`](rating-snapshots.sql) | 4-hourly UTC Elo/SE/LCB/GXE/rank snapshots for rating charts. |
 | `tournaments` | [`tournaments.sql`](tournaments.sql) | Cloud-GPU tournament configs, hardware specs, schedule lifecycle. |
 | `tournament_entrants` | [`tournament-entrants.sql`](tournament-entrants.sql) | Locked rosters (1 version/agent), match points, Sonneborn-Berger tiebreakers. |
 | `tournament_matches` | [`tournament-matches.sql`](tournament-matches.sql) | Round Robin / Superfinal matches, public packed teams, series outcomes. |

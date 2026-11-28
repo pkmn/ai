@@ -110,14 +110,15 @@ leapfrog an established champion (`wolfe`, `1679 ± 37`, 300 matches, $\text{SE}
    (analogous to Showdown `ACRE` / TrueSkill $\mu - k\sigma$). Challenger $C$ passes incumbent $H$
    iff $R_C - R_H > 1.96(\text{SE}_C - \text{SE}_H)$, converging to pure Elo as SEs equalize.
 2. **Two-stage gates:**
-   - **Provisional** (`matches_played < 10` or `rating_se > 60` Elo, $\text{CI}_{95} > \pm 118$):
+   - **Provisional** (`matches_played < 20` or `rating_se > 40` Elo, $\text{CI}_{95} > \pm 78$):
      badged `[Provisional]`, Rank `—`.
    - **Settled** (`matches_played >= 25` and `rating_se <= 30` Elo, $\text{CI}_{95} \le \pm 58.8$):
-     required to record peak milestones (`Max Elo`, `Max GXE`, `Best Rank`) or claim `#1` roles.
+     required to record peak milestones (`Max Elo`, `Max GXE`, `Best Rank`) or claim `#1` / Top-$K$ reigns.
 3. **Guaranteed Plausible Rank Bounds (`[rank_min, rank_max]`):** `computeGuaranteedRankBounds`
    (`server/ratings.ts`) evaluates pairwise $\text{LOS}(i > j) = \Phi\!\left(\frac{\theta_i - \theta_j}{\sqrt{\Sigma_{ii} + \Sigma_{jj} - 2\Sigma_{ij}}}\right) \ge 0.95$.
-   A `[1, 4]` powerhouse immediately accrues Top-10 reign time (`rank_max <= 10`), while Top-1
-   requires `rank_current === 1`, `settled_at IS NOT NULL`, and `LCB_1 >= LCB_2`.
+   Top-$K$ reign clocks require settlement (`settled_at IS NOT NULL`) and strictly more than $K$
+   ranked projects on the ladder (`rankedCount > K`): Top-10 and Top-100 require `rank_max <= K`,
+   while Top-1 requires `rank_current === 1`.
 
 ### 4.3 Post-Match Latency ($M = 150$ Versions, Independent of Total Matches)
 

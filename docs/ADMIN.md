@@ -211,6 +211,17 @@ Atomically renames the outgoing ladder, transitions it to `settling` if enough a
 settled—or directly to `archived` (`retired` entries), and stages the successor as `upcoming` under
 the same URL slot. Commit the updated `config/ladders.yml` and deploy.
 
+### Replaying Ladder Ratings
+
+After changing rating math, provisional/settled thresholds, Top-$K$ reign rules, or snapshot
+bucketing, rebuild derived ratings, ranks, peaks, Top-$K$ clocks, pairwise LOS, and 4-hourly
+`rating_snapshots` chronologically from the immutable `matches` ledger (skipping archived ladders):
+
+```sh
+npm run pkmn -- replay-ratings            # all active/settling ladders
+npm run pkmn -- replay-ratings gen3ou20261109
+```
+
 ### Publishing Retired `pools` Archives (`<ladder_id>-logs.tar`)
 
 `harvested` ladders never publish logs/teams; `random` ladders publish live `.log` replays and

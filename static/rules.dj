@@ -299,7 +299,7 @@ scale](https://en.wikipedia.org/wiki/Elo_rating_system), and one specific agent 
 This anchor will always be eligible for matchmaking and prevents the rating scale from drifting
 over time. Leaderboards order entries by 95% conservative rating
 ($`\text{Elo} - 1.96 \times \text{SE}`), assigning an official rank to at most one active version
-per project once past the provisional gate ($`\ge 10` matches and $`\text{SE} \le 60`).
+per project once past the provisional gate ($`\ge 20` matches and $`\text{SE} \le 40`).
 
 The arena matchmaking algorithm aims to maximize [Shannon information
 gain](https://en.wikipedia.org/wiki/Information_gain_(decision_tree)) over competitor ratings across

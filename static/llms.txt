@@ -164,7 +164,7 @@ All current ladders run Pokémon Showdown rules as of Nov 9th 2026 (`a78551b0` /
   model (ties modeled explicitly), mapped to Elo with an anchor representing the top of the
   Showdown human ladder pinned at **1500**. Leaderboards rank by 95% conservative rating
   (`Elo - 1.96 * SE`), assigning an official rank to at most one active version per project once
-  past the provisional gate (`≥ 10` matches and `SE ≤ 60`).
+  past the provisional gate (`≥ 20` matches and `SE ≤ 40`).
 - **Tournaments:** Event formats and rules (e.g., Open vs. Closed Team Sheets, Best-of-N sets,
   pre-assigned vs. BYOT teams, timer rules) depend on the specific tournament page
   (`/arena/tournaments/<id>/`), defaulting to a Round Robin followed by an extended Superfinal
