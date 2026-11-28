@@ -21,6 +21,11 @@ import {TransactionRunner} from './index';
 
 export type EntryRole = 'champion' | 'challenger' | 'retired' | 'quarantined';
 
+export const RANKED_MIN_MATCHES = 20;
+export const RANKED_MAX_SE = 40;
+export const SETTLED_MIN_MATCHES = 25;
+export const SETTLED_MAX_SE = 30;
+
 export interface ActiveEntryView {
   ladderId: string;
   slot: LadderSlot;
@@ -711,14 +716,14 @@ export function getLadderHubSummaries(db: DatabaseSync): Map<string, LadderHubSu
     WHERE av.smoke_status = 'passed'
       AND l.status != 'upcoming'
       AND le.rank_current = 1
-      AND le.matches >= 10
-      AND le.se <= 60
+      AND le.matches >= ?
+      AND le.se <= ?
       AND (
         (l.status = 'archived' AND le.role IN ('champion', 'challenger', 'retired'))
         OR le.role IN ('champion', 'challenger')
       )
     ORDER BY le.lcb DESC, le.elo DESC, le.version_id ASC
-  `).all() as Array<{
+  `).all(RANKED_MIN_MATCHES, RANKED_MAX_SE) as Array<{
     ladder_id: string;
     slug: string;
     name: string;
@@ -828,7 +833,8 @@ export function getProjectArenaSummaries(db: DatabaseSync): ProjectArenaSummary[
     if (seenAgentLadder.has(key)) continue;
     seenAgentLadder.add(key);
 
-    const provisional = r.rank_current === null || r.matches < 10 || r.se > 60;
+    const provisional =
+      r.rank_current === null || r.matches < RANKED_MIN_MATCHES || r.se > RANKED_MAX_SE;
     const list = badgesByAgent.get(r.agent_id) ?? [];
     list.push({
       ladderId: r.ladder_id,
@@ -941,7 +947,7 @@ function applyRatingsToEntriesAndFamilies(opts: {
     v.se = res.eloStd[i];
     v.lcb = res.eloLcb[i];
     v.gxe = res.gxe[i];
-    if (v.settledAt === undefined && v.matches >= 25 && v.se <= 30.0) {
+    if (v.settledAt === undefined && v.matches >= SETTLED_MIN_MATCHES && v.se <= SETTLED_MAX_SE) {
       v.settledAt = nowSec;
     }
     if (v.role === 'champion' || v.role === 'challenger') {
@@ -963,14 +969,13 @@ function applyRatingsToEntriesAndFamilies(opts: {
     }
   }
 
-  // Only one representative active version per agent (highest LCB meeting the 10-match / SE <= 60
-  // provisional gate) receives an official rank so an agent's Challenger cannot occupy a second
-  // leaderboard rank slot.
+  // Only one representative active version per agent (highest LCB meeting the ranked gate)
+  // receives an official rank so an agent's Challenger cannot occupy a second leaderboard slot.
   const repByAgent = new Map<number, number>();
   for (let i = 0; i < M; i++) {
     const v = entries[i];
     const isActive = v.role === 'champion' || v.role === 'challenger';
-    const passesProvisionalGate = v.matches >= 10 && v.se <= 60.0;
+    const passesProvisionalGate = v.matches >= RANKED_MIN_MATCHES && v.se <= RANKED_MAX_SE;
     if (!isActive || !passesProvisionalGate) {
       v.rankCurrent = undefined;
       v.rankMin = undefined;
@@ -1004,11 +1009,12 @@ function applyRatingsToEntriesAndFamilies(opts: {
     entries[idx].rankMax = rankMax[r];
   }
 
+  const rankedCount = repIndices.length;
   const agentIds = new Set<number>();
   for (const v of entries) {
     agentIds.add(v.agentId);
 
-    if (v.matches >= 10 && (v.maxLcb === undefined || v.lcb > v.maxLcb)) {
+    if (v.matches >= RANKED_MIN_MATCHES && (v.maxLcb === undefined || v.lcb > v.maxLcb)) {
       v.maxLcb = v.lcb;
     }
 
@@ -1028,12 +1034,15 @@ function applyRatingsToEntriesAndFamilies(opts: {
       }
     }
 
-    // Reign clock asymmetry: Top-1 requires `settledAt !== undefined && rankCurrent === 1`
-    // (otherwise two close contenders with overlapping 95% CIs would leave #1 permanently empty),
-    // whereas Top-10 and Top-100 require guaranteed 95% confidence (`rankMax <= K`).
-    const inTop1 = v.settledAt !== undefined && v.rankCurrent === 1;
-    const inTop10 = v.rankMax !== undefined && v.rankMax <= 10;
-    const inTop100 = v.rankMax !== undefined && v.rankMax <= 100;
+    // Top-K reign clocks require both settlement (`settledAt`) and strictly more than K ranked
+    // projects on the ladder (`rankedCount > K`) so uncontested small fields never accrue reigns.
+    // Top-1 uses `rankCurrent === 1` (since two close contenders with overlapping 95% CIs would
+    // otherwise leave #1 permanently empty), while Top-10 and Top-100 require `rankMax <= K`.
+    const inTop1 = v.settledAt !== undefined && v.rankCurrent === 1 && rankedCount > 1;
+    const inTop10 =
+      v.settledAt !== undefined && v.rankMax !== undefined && v.rankMax <= 10 && rankedCount > 10;
+    const inTop100 =
+      v.settledAt !== undefined && v.rankMax !== undefined && v.rankMax <= 100 && rankedCount > 100;
 
     const c1 = ratings.advanceTopKClock(
       {
@@ -1105,9 +1114,17 @@ function applyRatingsToEntriesAndFamilies(opts: {
 
     const repIdx = repByAgent.get(agentId);
     const rep = repIdx !== undefined ? entries[repIdx] : undefined;
-    const inTop1 = rep?.settledAt !== undefined && rep.rankCurrent === 1;
-    const inTop10 = rep?.rankMax !== undefined && rep.rankMax <= 10;
-    const inTop100 = rep?.rankMax !== undefined && rep.rankMax <= 100;
+    const inTop1 = rep?.settledAt !== undefined && rep.rankCurrent === 1 && rankedCount > 1;
+    const inTop10 =
+      rep?.settledAt !== undefined &&
+      rep.rankMax !== undefined &&
+      rep.rankMax <= 10 &&
+      rankedCount > 10;
+    const inTop100 =
+      rep?.settledAt !== undefined &&
+      rep.rankMax !== undefined &&
+      rep.rankMax <= 100 &&
+      rankedCount > 100;
 
     const c1 = ratings.advanceTopKClock(
       {
@@ -1499,6 +1516,17 @@ export function getArenaLadderRoleTargets(db: DatabaseSync): ArenaLadderRoleTarg
     ORDER BY le.lcb DESC, le.elo DESC, le.version_id ASC
     LIMIT 1
   `);
+  const countRanked = db.prepare(`
+    SELECT COUNT(*) AS cnt
+    FROM ladder_entries le
+    JOIN agent_versions av ON av.id = le.version_id
+    JOIN agents a ON a.id = av.agent_id
+    WHERE le.ladder_id = ?
+      AND le.rank_current IS NOT NULL
+      AND le.role IN ('champion', 'challenger')
+      AND av.smoke_status = 'passed'
+      AND a.status != 'disabled'
+  `);
   const selectOwnerDiscordIds = db.prepare(`
     SELECT DISTINCT discord_id
     FROM developers
@@ -1524,11 +1552,14 @@ export function getArenaLadderRoleTargets(db: DatabaseSync): ArenaLadderRoleTarg
       continue;
     }
 
-    const leader = selectLeader.get(l.id) as {
-      agent_id: number;
-      agent_slug: string;
-      agent_name: string;
-    } | undefined;
+    const rankedCnt = (countRanked.get(l.id) as {cnt: number}).cnt;
+    const leader = rankedCnt > 1
+      ? (selectLeader.get(l.id) as {
+        agent_id: number;
+        agent_slug: string;
+        agent_name: string;
+      } | undefined)
+      : undefined;
     if (!leader) {
       targets.push({
         ladderId: l.id,

@@ -697,10 +697,10 @@ describe('Arena live heartbeats & match completion', () => {
     expect((await fetchLive()).doc.stale).toBe(true);
   });
 
-  test('settles ratings, Top-1 reign time, streaks, or snapshots across 45 matches', async () => {
-    for (let mIdx = 1; mIdx <= 45; mIdx++) {
+  test('settles ratings, Top-1 reign time, streaks, or snapshots across 90 matches', async () => {
+    for (let mIdx = 1; mIdx <= 90; mIdx++) {
       fakeNow = 1_760_001_000 + mIdx * 300;
-      const isLoss = mIdx === 14 || mIdx === 28;
+      const isLoss = mIdx % 14 === 0;
       const isSplit = !isLoss && mIdx % 5 === 0;
       const mc = await apiJson(
         srv.baseUrl,
@@ -748,10 +748,10 @@ describe('Arena live heartbeats & match completion', () => {
       'SELECT * FROM ladder_entries WHERE ladder_id = ? AND version_id = ?'
     ).get('gen1ou20261109', vZeroId) as Record<string, unknown>;
 
-    expect(zeroEntry.matches).toBe(45);
-    expect(zeroEntry.ww).toBe(34);
-    expect(zeroEntry.split).toBe(9);
-    expect(zeroEntry.ll).toBe(2);
+    expect(zeroEntry.matches).toBe(90);
+    expect(zeroEntry.ww).toBe(67);
+    expect(zeroEntry.split).toBe(17);
+    expect(zeroEntry.ll).toBe(6);
     expect(zeroRaw.timeouts).toBe(1);
     expect(fpEntry.elo).toBeCloseTo(1500, 4);
     expect(zeroEntry.elo).toBeGreaterThan(1650);
@@ -774,7 +774,7 @@ describe('Arena live heartbeats & match completion', () => {
     const {doc} = await fetchLive();
     expect(doc.live).toBeUndefined();
     expect(doc.recentMatches).toHaveLength(25);
-    expect(doc.totalMatches).toBe(45);
+    expect(doc.totalMatches).toBe(90);
     expect(doc.pageSize).toBe(25);
   });
 

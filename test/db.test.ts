@@ -1789,7 +1789,7 @@ describe('ladder activation invariants', () => {
     db.setLadderAnchor('gen1ou20261109', 'beta', '1.0.0', 1_760_000_040);
 
     const recordSeries = (idPrefix: string, p1: number, p2: number, baseTs: number) => {
-      for (let i = 0; i < 65; i++) {
+      for (let i = 0; i < 110; i++) {
         const g2 = i % 3 === 0 ? 'L' : 'W';
         const cat = g2 === 'W' ? 'WW' : 'WL';
         db.recordCompletedMatch({
@@ -1993,7 +1993,7 @@ describe('quarantine invariants', () => {
       [0, 2],
       [1, 2],
     ] as const) {
-      for (let k = 0; k < 30; k++) {
+      for (let k = 0; k < 45; k++) {
         db.recordCompletedMatch({
           match: {
             id: `rand-${mSeq++}`,
@@ -2002,8 +2002,8 @@ describe('quarantine invariants', () => {
             p2VersionId: versionIds[j],
             seed: '1,2,3,4',
             game1Outcome: 'W',
-            game2Outcome: k < 20 ? 'W' : 'L',
-            category: k < 20 ? 'WW' : 'WL',
+            game2Outcome: k < 30 ? 'W' : 'L',
+            category: k < 30 ? 'WW' : 'WL',
             game1Turns: 10,
             game2Turns: 10,
             game1EndReason: 'normal',
@@ -2939,13 +2939,13 @@ describe('tournament standings', () => {
       telDb.db.prepare("UPDATE ladders SET status = 'active' WHERE id = 'gen1ou20261109'").run();
       telDb.db.prepare(`
         UPDATE ladder_entries
-        SET matches = 12, ww = 8, ll = 4, elo = 1640, se = 35,
+        SET matches = 20, ww = 14, ll = 6, elo = 1640, se = 35,
             lcb = 1571, gxe = 68.4, rank_current = 1
         WHERE ladder_id = 'gen1ou20261109' AND version_id = ?
       `).run(vA.id);
       telDb.db.prepare(`
         UPDATE ladder_entries
-        SET matches = 12, ww = 4, ll = 8, elo = 1360, se = 35,
+        SET matches = 20, ww = 6, ll = 14, elo = 1360, se = 35,
             lcb = 1291, gxe = 31.6, rank_current = 2
         WHERE ladder_id = 'gen1ou20261109' AND version_id = ?
       `).run(vB.id);
@@ -2953,7 +2953,7 @@ describe('tournament standings', () => {
       const summary = telDb.getLadderHubSummaries().get('gen1ou20261109');
       expect(summary).toEqual({
         entrantCount: 2,
-        matchCount: 12,
+        matchCount: 20,
         hasActiveEntries: true,
         top1: {
           slug: 'alpha',
@@ -2962,8 +2962,8 @@ describe('tournament standings', () => {
           elo: 1640,
           ci95: 69,
           gxe: 68.4,
-          wins: 8,
-          losses: 4,
+          wins: 14,
+          losses: 6,
           ties: 0,
         },
       });
@@ -6700,6 +6700,244 @@ describe('getSubmissionAdminSummary', () => {
       expect(summary.smokeRuns24h).toBe(0);
       expect(summary.smokePassed24h).toBe(0);
       expect(summary.smokeFailed24h).toBe(0);
+    } finally {
+      db.close();
+    }
+  });
+});
+
+describe('ranked gate and Top-K reign invariants', () => {
+  function createRankedField(count: number, now = 1_760_000_000) {
+    const db = new database.Database(':memory:');
+    db.syncLaddersFromYaml(`
+- name: RAND
+  format: gen9randombattle
+  version: '0.11.0'
+  id: gen9randombattle
+  team: random
+  status: upcoming
+  discord: '999000111'
+`, now);
+    const yamlLines: string[] = [];
+    for (let i = 0; i < count; i++) {
+      const name = `Agent${String(i + 1).padStart(2, '0')}`;
+      yamlLines.push(
+        `- name: ${name}`,
+        '  active: 2026',
+        '  arena:',
+        '    owners:',
+        `      dev${i + 1}: dev${i + 1}.${i + 1}`
+      );
+    }
+    db.syncProjectsFromYaml(yamlLines.join('\n'), undefined, now);
+    const versionIds: number[] = [];
+    for (let i = 0; i < count; i++) {
+      const slug = `agent${String(i + 1).padStart(2, '0')}`;
+      db.setAgentLadders(slug, database.ALL_SLOTS, now);
+      const ag = db.getAgentBySlug(slug)!;
+      const dev = db.db.prepare('SELECT id FROM developers WHERE agent_id = ?').get(ag.id) as {
+        id: number;
+      };
+      db.db.prepare('UPDATE developers SET discord_id = ? WHERE id = ?')
+        .run(`100000000${i + 1}`, dev.id);
+      const sub = db.createSubmission({
+        agentId: ag.id,
+        version: '1.0.0',
+        package: 'bundle',
+        url: `https://github.com/pkmn/${slug}.tar.zst`,
+        sha256: (i + 1).toString(16).padStart(2, '0').repeat(32),
+        ladderIds: ['gen9randombattle'],
+        now: now + 10 + i,
+      });
+      db.applySubmissionStatus({versionId: sub.id, smokeStatus: 'passed', now: now + 20 + i});
+      versionIds.push(sub.id);
+    }
+    db.setLadderAnchor('gen9randombattle', 'agent01', '1.0.0', now + 50);
+    db.setLadderStatus('gen9randombattle', 'active', now + 60);
+    return {db, versionIds, now};
+  }
+
+  function recordPair(
+    db: database.Database,
+    id: string,
+    p1: number,
+    p2: number,
+    cat: 'WW' | 'WL' | 'LL',
+    completedAt: number
+  ) {
+    db.recordCompletedMatch({
+      match: {
+        id,
+        ladderId: 'gen9randombattle',
+        p1VersionId: p1,
+        p2VersionId: p2,
+        seed: '1,2,3,4',
+        game1Outcome: cat === 'LL' ? 'L' : 'W',
+        game2Outcome: cat === 'WW' ? 'W' : 'L',
+        category: cat,
+        game1Turns: 12,
+        game2Turns: 12,
+        game1EndReason: 'normal',
+        game2EndReason: 'normal',
+        p1Game1PeakRam: 128,
+        p1Game2PeakRam: 128,
+        p2Game1PeakRam: 128,
+        p2Game2PeakRam: 128,
+        p1Game1BankSeconds: 120,
+        p1Game2BankSeconds: 120,
+        p2Game1BankSeconds: 120,
+        p2Game2BankSeconds: 120,
+        p1Game1MeanTurnMillis: 100,
+        p1Game2MeanTurnMillis: 100,
+        p2Game1MeanTurnMillis: 100,
+        p2Game2MeanTurnMillis: 100,
+        completedAt,
+      },
+    });
+  }
+
+  test('withholds official rank below 20 matches', () => {
+    const {db, versionIds, now} = createRankedField(3);
+    try {
+      let seq = 1;
+      for (let k = 0; k < 19; k++) {
+        recordPair(db, `m-${seq++}`, versionIds[0], versionIds[1], 'WL', now + 100 + seq * 60);
+      }
+      const entries = db.getLeaderboardEntries('gen9randombattle');
+      expect(entries.every(e => e.rankCurrent === undefined)).toBe(true);
+    } finally {
+      db.close();
+    }
+  });
+
+  test('withholds official rank above SE 40', () => {
+    const {db, versionIds, now} = createRankedField(2);
+    try {
+      let seq = 1;
+      for (let k = 0; k < 20; k++) {
+        recordPair(db, `m-${seq++}`, versionIds[0], versionIds[1], 'WL', now + 100 + seq * 60);
+      }
+      const entries = db.getLeaderboardEntries('gen9randombattle');
+      expect(entries[0].matches).toBe(20);
+      expect(entries[0].se).toBeGreaterThan(database.RANKED_MAX_SE);
+      expect(entries.every(e => e.rankCurrent === undefined)).toBe(true);
+    } finally {
+      db.close();
+    }
+  });
+
+  test('withholds Top-1 reign when only one project is ranked', () => {
+    const field = createRankedField(7);
+    try {
+      let seq = 1;
+      for (let s = 1; s < 7; s++) {
+        for (let k = 0; k < 15; k++) {
+          recordPair(
+            field.db,
+            `hub-${seq++}`,
+            field.versionIds[0],
+            field.versionIds[s],
+            k % 3 === 0 ? 'WW' : k % 3 === 1 ? 'LL' : 'WL',
+            field.now + 100 + seq * 120
+          );
+        }
+      }
+      const entries = field.db.getLeaderboardEntries('gen9randombattle');
+      const hub = entries.find(e => e.versionId === field.versionIds[0])!;
+      expect(hub.settledAt).toBeDefined();
+      expect(hub.rankCurrent).toBe(1);
+      expect(entries.filter(e => e.rankCurrent !== undefined)).toHaveLength(1);
+      const raw = field.db.db.prepare(
+        'SELECT top1_entered_at, top1_total_seconds FROM ladder_entries WHERE version_id = ?'
+      ).get(hub.versionId) as {top1_entered_at: number | null; top1_total_seconds: number};
+      expect(raw.top1_entered_at).toBeNull();
+      expect(raw.top1_total_seconds).toBe(0);
+    } finally {
+      field.db.close();
+    }
+  });
+
+  test('withholds Discord #1 role when only one project is ranked', () => {
+    const field = createRankedField(7);
+    try {
+      let seq = 1;
+      for (let s = 1; s < 7; s++) {
+        for (let k = 0; k < 15; k++) {
+          recordPair(
+            field.db,
+            `hub-d-${seq++}`,
+            field.versionIds[0],
+            field.versionIds[s],
+            k % 3 === 0 ? 'WW' : k % 3 === 1 ? 'LL' : 'WL',
+            field.now + 100 + seq * 120
+          );
+        }
+      }
+      const discordTargets = field.db.getArenaLadderRoleTargets();
+      expect(discordTargets[0].discordIds).toEqual([]);
+    } finally {
+      field.db.close();
+    }
+  });
+
+  test('withholds Top-10 reign when 10 or fewer projects are ranked', () => {
+    const {db, versionIds, now} = createRankedField(10);
+    try {
+      let seq = 1;
+      for (let round = 0; round < 9; round++) {
+        for (let i = 0; i < 10; i++) {
+          for (let j = i + 1; j < 10; j++) {
+            const cat = i === 0
+              ? (round % 4 === 0 ? 'LL' : round % 4 === 1 ? 'WL' : 'WW')
+              : round % 3 === 0 ? 'WW' : round % 3 === 1 ? 'LL' : 'WL';
+            recordPair(db, `t10-${seq++}`, versionIds[i], versionIds[j], cat, now + 100 + seq * 60);
+          }
+        }
+      }
+      const entries = db.getLeaderboardEntries('gen9randombattle');
+      expect(entries.filter(e => e.rankCurrent !== undefined)).toHaveLength(10);
+      const leader = entries.find(e => e.versionId === versionIds[0])!;
+      expect(leader.settledAt).toBeDefined();
+      const raw = db.db.prepare(
+        'SELECT top1_total_seconds, top10_entered_at, top10_total_seconds ' +
+        'FROM ladder_entries WHERE version_id = ?'
+      ).get(leader.versionId) as {
+        top1_total_seconds: number;
+        top10_entered_at: number | null;
+        top10_total_seconds: number;
+      };
+      expect(raw.top1_total_seconds).toBeGreaterThan(0);
+      expect(raw.top10_entered_at).toBeNull();
+      expect(raw.top10_total_seconds).toBe(0);
+    } finally {
+      db.close();
+    }
+  });
+
+  test('accrues Top-10 reign for settled leaders once 11 projects are ranked', () => {
+    const {db, versionIds, now} = createRankedField(11);
+    try {
+      let seq = 1;
+      for (let round = 0; round < 9; round++) {
+        for (let i = 0; i < 11; i++) {
+          for (let j = i + 1; j < 11; j++) {
+            const cat = j === 10
+              ? (round % 4 === 0 ? 'WL' : 'WW')
+              : round % 3 === 0 ? 'WW' : round % 3 === 1 ? 'LL' : 'WL';
+            recordPair(db, `t11-${seq++}`, versionIds[i], versionIds[j], cat, now + 100 + seq * 60);
+          }
+        }
+      }
+      const entries = db.getLeaderboardEntries('gen9randombattle');
+      expect(entries.filter(e => e.rankCurrent !== undefined)).toHaveLength(11);
+      const leader = entries.find(e => e.versionId === versionIds[0])!;
+      expect(leader.settledAt).toBeDefined();
+      expect(leader.rankMax).toBeLessThanOrEqual(10);
+      const raw = db.db.prepare(
+        'SELECT top10_entered_at, top10_total_seconds FROM ladder_entries WHERE version_id = ?'
+      ).get(leader.versionId) as {top10_entered_at: number | null; top10_total_seconds: number};
+      expect(raw.top10_entered_at).not.toBeNull();
+      expect(raw.top10_total_seconds).toBeGreaterThan(0);
     } finally {
       db.close();
     }

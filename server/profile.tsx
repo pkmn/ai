@@ -2,7 +2,7 @@ import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 
-import {AVATARS_DIR} from '../db';
+import {AVATARS_DIR, RANKED_MAX_SE, RANKED_MIN_MATCHES} from '../db';
 import type * as db from '../db';
 import {Renderer, header, injectLiveBanner} from '../static/build';
 import * as util from '../static/util';
@@ -87,9 +87,9 @@ function buildReignRowsHtml(
 
   if (!has1 && !has10 && !has100) return '';
 
-  const t1Tip = 'Guaranteed #1 (rank = 1 & settled)';
-  const t10Tip = 'Guaranteed Top 10 at 95% confidence';
-  const t100Tip = 'Guaranteed Top 100 at 95% confidence';
+  const t1Tip = 'Guaranteed #1 (rank = 1, settled, > 1 ranked)';
+  const t10Tip = 'Guaranteed Top 10 at 95% confidence (settled, > 10 ranked)';
+  const t100Tip = 'Guaranteed Top 100 at 95% confidence (settled, > 100 ranked)';
 
   return String(
     <>
@@ -141,7 +141,8 @@ function buildVersionDynamicStats(
   ladder: LadderLink
 ): VersionDynamicStats {
   const isProvisional =
-    entry.role !== 'retired' && (entry.matches < 10 || entry.se > 60);
+    entry.role !== 'retired' &&
+    (entry.matches < RANKED_MIN_MATCHES || entry.se > RANKED_MAX_SE);
   const ladderTip = `View ${ladder.name} ladder`;
   let rank: string;
   if (entry.role === 'retired') {

@@ -637,10 +637,11 @@ describe('populated Arena leaderboard views', () => {
     );
     db.setLadderAnchor('gen1ou20261109', 'metamon', '1.0.0', DAY_1 + 10);
 
-    for (let i = 0; i < 36; i++) {
-      const g2: ratings.GameOutcome = i % 4 === 0 ? 'L' : 'W';
-      playMatch(db, 'gen1ou20261109', jaxV1, metaAnchor, 'W', g2, DAY_1 + 100 + i * 5);
-      playMatch(db, 'gen1ou20261109', jaxV1, foulV1, 'W', g2, DAY_1 + 400 + i * 5);
+    for (let i = 0; i < 45; i++) {
+      const g1: ratings.GameOutcome = i % 5 === 0 ? 'L' : 'W';
+      const g2: ratings.GameOutcome = i % 3 === 0 ? 'L' : 'W';
+      playMatch(db, 'gen1ou20261109', jaxV1, metaAnchor, g1, g2, DAY_1 + 100 + i * 5);
+      playMatch(db, 'gen1ou20261109', jaxV1, foulV1, g1, g2, DAY_1 + 400 + i * 5);
       playMatch(db, 'gen1ou20261109', metaAnchor, foulV1, 'W', 'L', DAY_1 + 700 + i * 5);
     }
 
@@ -655,16 +656,21 @@ describe('populated Arena leaderboard views', () => {
       'WHERE ladder_id = ? AND version_id = ?'
     ).run(DAY_2 + 20, 'gen1ou20261109', jaxV1);
 
-    for (let i = 0; i < 28; i++) {
-      const g2: ratings.GameOutcome = i % 6 === 0 ? 'L' : 'W';
-      playMatch(db, 'gen1ou20261109', metaV2, foulV1, 'W', g2, DAY_2 + 100 + i * 5);
-      playMatch(db, 'gen1ou20261109', metaV2, metaAnchor, 'W', g2, DAY_2 + 300 + i * 5);
-      playMatch(db, 'gen3ou20261109', metaV2, foulV1, 'W', g2, DAY_2 + 500 + i * 5);
+    for (let i = 0; i < 45; i++) {
+      const g1: ratings.GameOutcome = i % 5 === 0 ? 'L' : 'W';
+      const g2: ratings.GameOutcome = i % 3 === 0 ? 'L' : 'W';
+      playMatch(db, 'gen1ou20261109', metaV2, foulV1, g1, g2, DAY_2 + 100 + i * 5);
+      playMatch(db, 'gen1ou20261109', metaV2, metaAnchor, g1, g2, DAY_2 + 300 + i * 5);
+    }
+    for (let i = 0; i < 80; i++) {
+      const g1: ratings.GameOutcome = i % 5 === 0 ? 'L' : 'W';
+      const g2: ratings.GameOutcome = i % 3 === 0 ? 'L' : 'W';
+      playMatch(db, 'gen3ou20261109', metaV2, foulV1, g1, g2, DAY_2 + 500 + i * 5);
     }
 
-    for (let i = 0; i < 32; i++) {
-      const g1: ratings.GameOutcome = i < 2 ? 'L' : 'W';
-      const g2: ratings.GameOutcome = i < 2 ? 'L' : (i < 28 && i % 4 === 0 ? 'L' : 'W');
+    for (let i = 0; i < 45; i++) {
+      const g1: ratings.GameOutcome = i < 2 ? 'L' : (i < 35 && i % 6 === 0 ? 'L' : 'W');
+      const g2: ratings.GameOutcome = i < 2 ? 'L' : (i < 41 && i % 4 === 0 ? 'L' : 'W');
       playMatch(db, 'gen1ou20261109', jaxV2, metaV2, g1, g2, DAY_3 + 100 + i * 5);
       playMatch(db, 'gen1ou20261109', jaxV2, foulV1, 'W', g2, DAY_3 + 300 + i * 5);
     }
@@ -875,7 +881,7 @@ describe('populated Arena leaderboard views', () => {
     expect(metaProfileHtml).toContain('1.0.0 (1500 ±0)');
     expect(metaProfileHtml).toContain('<td class="num">1500 <span class="muted">±0</span></td>');
     expect(metaProfileHtml).toContain('class="h2h-table"');
-    expect(metaProfileHtml).toContain('Top 10');
+    expect(metaProfileHtml).toContain('Top 1');
     expect(metaProfileHtml).toContain(
       '<link rel="preconnect" href="https://play.pokemonshowdown.com">'
     );
@@ -888,8 +894,8 @@ describe('populated Arena leaderboard views', () => {
   test('gates profile Best Matchup or Nemesis callouts on at least 10 matches', async () => {
     const foulProfileHtml = await h.getText('/projects/foul-play/');
     expect(foulProfileHtml).not.toMatch(/Athena[\s\S]{0,80}Nemesis/);
-    expect(foulProfileHtml).toContain('Page 1 of 6 (135 matches)');
-    expect(foulProfileHtml).not.toContain('Page 1 of 2 (28 matches)');
+    expect(foulProfileHtml).toContain('Page 1 of 8 (183 matches)');
+    expect(foulProfileHtml).not.toContain('Page 1 of 4 (80 matches)');
     expect((foulProfileHtml.match(/class="battle-row" data-ver=/g) ?? [])).toHaveLength(25);
 
     const advPane = await h.getJson<{
@@ -897,17 +903,17 @@ describe('populated Arena leaderboard views', () => {
       matchesPaneHtml: string;
     }>('/projects/foul-play/ladders/adv.json');
     expect(advPane.ladderKey).toBe('adv');
-    expect(advPane.matchesPaneHtml).toContain('Page 1 of 2 (28 matches)');
+    expect(advPane.matchesPaneHtml).toContain('Page 1 of 4 (80 matches)');
     expect((advPane.matchesPaneHtml.match(/class="battle-row"/g) ?? [])).toHaveLength(25);
 
-    const page6 = await h.getJson<{
+    const page8 = await h.getJson<{
       total: number;
       page: number;
       matches: Array<{id: string}>;
-    }>('/api/battles.json?ladder=gen1ou20261109&agent=foul-play&page=6&limit=25');
-    expect(page6.total).toBe(135);
-    expect(page6.page).toBe(6);
-    expect(page6.matches).toHaveLength(10);
+    }>('/api/battles.json?ladder=gen1ou20261109&agent=foul-play&page=8&limit=25');
+    expect(page8.total).toBe(183);
+    expect(page8.page).toBe(8);
+    expect(page8.matches).toHaveLength(8);
 
     const metaV120 = await h.getJson<{
       total: number;
@@ -915,7 +921,7 @@ describe('populated Arena leaderboard views', () => {
       matches: Array<{p1: {slug: string; version: string}; p2: {slug: string; version: string}}>;
     }>('/api/battles.json?ladder=gen1ou20261109&agent=metamon&version=1.2.0&limit=25');
     expect(metaV120.agentVersion).toBe('1.2.0');
-    expect(metaV120.total).toBe(88);
+    expect(metaV120.total).toBe(135);
     for (const m of metaV120.matches) {
       expect(
         (m.p1.slug === 'metamon' && m.p1.version === '1.2.0') ||
@@ -1861,7 +1867,7 @@ describe('SSR cache invalidation', () => {
     const vAnchor = createVersionAndPassSmoke(db, 'metamon', '1.0.0', ['gen1ou20261109'], DAY_1);
     db.setLadderAnchor('gen1ou20261109', 'metamon', '1.0.0', DAY_1 + 10);
 
-    for (let i = 0; i < 65; i++) {
+    for (let i = 0; i < 110; i++) {
       const g2: ratings.GameOutcome = i % 3 === 0 ? 'L' : 'W';
       playMatch(db, 'gen1ou20261109', vAnchor, vFoul, 'W', g2, DAY_1 + 50 + i);
     }
@@ -1871,7 +1877,7 @@ describe('SSR cache invalidation', () => {
   const addTwoStrongerVersions = (vFoul: number, vAnchor: number) => {
     db.refundCooldown('metamon', DAY_2);
     const v15 = createVersionAndPassSmoke(db, 'metamon', '1.5.0', ['gen1ou20261109'], DAY_2);
-    for (let i = 0; i < 42; i++) {
+    for (let i = 0; i < 65; i++) {
       const g2: ratings.GameOutcome = i % 4 === 0 ? 'L' : 'W';
       playMatch(db, 'gen1ou20261109', v15, vAnchor, 'W', g2, DAY_2 + 50 + i);
       playMatch(db, 'gen1ou20261109', v15, vFoul, 'W', g2, DAY_2 + 200 + i);
@@ -1894,7 +1900,7 @@ describe('SSR cache invalidation', () => {
       now: DAY_3 + 5,
     });
 
-    for (let i = 0; i < 55; i++) {
+    for (let i = 0; i < 80; i++) {
       const g2: ratings.GameOutcome = i % 4 === 0 ? 'L' : 'W';
       playMatch(db, 'gen1ou20261109', v20Sub.id, v15, 'W', g2, DAY_3 + 50 + i);
       playMatch(db, 'gen1ou20261109', v20Sub.id, vAnchor, 'W', g2, DAY_3 + 200 + i);
@@ -4121,18 +4127,22 @@ describe('JSON route parity & retired pool archives', () => {
       losDb.setLadderAnchor('gen1ou20261109', 'athena', '1.0.0', DAY_1 + 10);
 
       let ts = DAY_1 + 100;
-      for (let i = 0; i < 20; i++) {
-        playMatch(losDb, 'gen1ou20261109', vFp, vJax, 'W', i < 4 ? 'L' : 'W', ts++);
-        playMatch(losDb, 'gen1ou20261109', vFp, vAth, 'W', i < 2 ? 'L' : 'W', ts++);
-        playMatch(losDb, 'gen1ou20261109', vMeta, vJax, 'W', i < 6 ? 'L' : 'W', ts++);
-        playMatch(losDb, 'gen1ou20261109', vMeta, vAth, 'W', i < 4 ? 'L' : 'W', ts++);
+      for (let i = 0; i < 30; i++) {
+        playMatch(losDb, 'gen1ou20261109', vFp, vJax, i < 4 ? 'L' : 'W', i < 12 ? 'L' : 'W', ts++);
+        playMatch(losDb, 'gen1ou20261109', vFp, vAth, i < 3 ? 'L' : 'W', i < 9 ? 'L' : 'W', ts++);
+        playMatch(
+          losDb, 'gen1ou20261109', vMeta, vJax, i < 6 ? 'L' : 'W', i < 15 ? 'L' : 'W', ts++
+        );
+        playMatch(
+          losDb, 'gen1ou20261109', vMeta, vAth, i < 5 ? 'L' : 'W', i < 12 ? 'L' : 'W', ts++
+        );
         playMatch(
           losDb,
           'gen1ou20261109',
           vJax,
           vAth,
-          i < 4 ? 'L' : 'W',
-          i < 8 ? 'L' : 'W',
+          i < 6 ? 'L' : 'W',
+          i < 12 ? 'L' : 'W',
           ts++
         );
       }
@@ -4170,12 +4180,18 @@ describe('JSON route parity & retired pool archives', () => {
       losDb.setLadderAnchor('gen1ou20261109', 'athena', '1.0.0', DAY_1 + 10);
 
       let ts = DAY_1 + 100;
-      for (let i = 0; i < 20; i++) {
-        playMatch(losDb, 'gen1ou20261109', vFp, vMeta, 'W', i < 8 ? 'L' : 'W', ts++);
-        playMatch(losDb, 'gen1ou20261109', vFp, vJax, 'W', i < 5 ? 'L' : 'W', ts++);
-        playMatch(losDb, 'gen1ou20261109', vMeta, vJax, 'W', i < 8 ? 'L' : 'W', ts++);
-        playMatch(losDb, 'gen1ou20261109', vMeta, vAth, 'W', i < 4 ? 'L' : 'W', ts++);
-        playMatch(losDb, 'gen1ou20261109', vJax, vAth, 'W', i < 6 ? 'L' : 'W', ts++);
+      for (let i = 0; i < 30; i++) {
+        playMatch(
+          losDb, 'gen1ou20261109', vFp, vMeta, i < 5 ? 'L' : 'W', i < 14 ? 'L' : 'W', ts++
+        );
+        playMatch(losDb, 'gen1ou20261109', vFp, vJax, i < 4 ? 'L' : 'W', i < 10 ? 'L' : 'W', ts++);
+        playMatch(
+          losDb, 'gen1ou20261109', vMeta, vJax, i < 6 ? 'L' : 'W', i < 14 ? 'L' : 'W', ts++
+        );
+        playMatch(
+          losDb, 'gen1ou20261109', vMeta, vAth, i < 4 ? 'L' : 'W', i < 10 ? 'L' : 'W', ts++
+        );
+        playMatch(losDb, 'gen1ou20261109', vJax, vAth, i < 6 ? 'L' : 'W', i < 12 ? 'L' : 'W', ts++);
       }
 
       const allEntries = losDb.getLeaderboardEntries('gen1ou20261109');

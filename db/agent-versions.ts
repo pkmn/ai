@@ -23,8 +23,6 @@ export const COOLDOWN_SECONDS = 14 * 24 * 60 * 60;
 export const FAILED_SMOKE_WINDOW_SECONDS = 24 * 60 * 60;
 export const MAX_FAILED_SMOKE_TESTS = 3;
 export const MAX_RETAINED_FAILED_VERSIONS = 5;
-export const SETTLED_MAX_SE = 30;
-export const SETTLED_MIN_MATCHES = 25;
 
 export interface AgentVersionRow {
   id: number;
@@ -730,7 +728,7 @@ export function computeAgentSubmissionStatus(
   for (const entry of activeEntries) {
     if (entry.ladderStatus === 'upcoming') continue;
     const settled = entry.settledAt !== undefined || (
-      entry.se <= SETTLED_MAX_SE && entry.matches >= SETTLED_MIN_MATCHES
+      entry.se <= entries.SETTLED_MAX_SE && entry.matches >= entries.SETTLED_MIN_MATCHES
     );
     if (!settled) {
       return {
@@ -739,7 +737,7 @@ export function computeAgentSubmissionStatus(
         reason:
           `Active version ${entry.version} on ${entry.ladderName} has not settled ` +
           `(SE=${entry.se.toFixed(1)}, ` +
-          `matches=${entry.matches}/${SETTLED_MIN_MATCHES}).`,
+          `matches=${entry.matches}/${entries.SETTLED_MIN_MATCHES}).`,
       };
     }
   }

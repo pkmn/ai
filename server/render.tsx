@@ -8,7 +8,7 @@ import polka from 'polka';
 import * as site from 'site';
 import * as yaml from 'yaml';
 
-import {AVATARS_DIR} from '../db';
+import {AVATARS_DIR, RANKED_MAX_SE, RANKED_MIN_MATCHES} from '../db';
 import type * as db from '../db';
 import * as build from '../static/build';
 import * as projects from '../static/projects';
@@ -2431,9 +2431,11 @@ function renderHistorySection(
 
   for (const agent of topAgents) {
     const raw = snapsByAgent.get(agent.agentId) ?? [];
-    const hasSettledDay = raw.some(r => r.matches >= 10 || r.se <= 60);
-    const filtered = hasSettledDay
-      ? raw.filter(r => r.matches >= 10 || r.se <= 60)
+    const hasRankedDay = raw.some(
+      r => r.matches >= RANKED_MIN_MATCHES && r.se <= RANKED_MAX_SE
+    );
+    const filtered = hasRankedDay
+      ? raw.filter(r => r.matches >= RANKED_MIN_MATCHES && r.se <= RANKED_MAX_SE)
       : raw;
 
     const byDay = new Map<string, PlottedPoint>();
@@ -2825,7 +2827,8 @@ function buildStandingsLadder(
       const isEffectiveActive = isArchived
         ? (hasFrozenRanked ? e.rankCurrent !== undefined : isFirstForAgent)
         : (e.role === 'champion' || e.role === 'challenger');
-      const isProvisional = isEffectiveActive && (e.matches < 10 || e.se > 60);
+      const isProvisional =
+        isEffectiveActive && (e.matches < RANKED_MIN_MATCHES || e.se > RANKED_MAX_SE);
       const isBestActive = isEffectiveActive && !seenPrimaryAgent.has(e.agentId);
       if (isBestActive) seenPrimaryAgent.add(e.agentId);
       const isRankedPrimary =
@@ -3066,7 +3069,8 @@ function renderLadderHtml(opts: {
         ? (hasFrozenRanked ? e.rankCurrent !== undefined : isFirstForAgent)
         : (e.role === 'champion' || e.role === 'challenger');
       const isRetired = !isEffectiveActive;
-      const isProvisional = isEffectiveActive && (e.matches < 10 || e.se > 60);
+      const isProvisional =
+        isEffectiveActive && (e.matches < RANKED_MIN_MATCHES || e.se > RANKED_MAX_SE);
       const isBestActive = isEffectiveActive && !seenPrimaryAgent.has(e.agentId);
       if (isBestActive) seenPrimaryAgent.add(e.agentId);
       const isBestOverall = isBestActive || (isArchived && isFirstForAgent);
@@ -3084,7 +3088,8 @@ function renderLadderHtml(opts: {
         if (isProvisional) {
           classes.push('provisional');
           if (isSecondaryActive) classes.push('secondary');
-          rowTitle = 'Provisional (< 10 matches or SE > 60 Elo)';
+          rowTitle =
+            `Provisional (< ${RANKED_MIN_MATCHES} matches or SE > ${RANKED_MAX_SE} Elo)`;
         } else if (isSecondaryActive) {
           classes.push('secondary');
         }
