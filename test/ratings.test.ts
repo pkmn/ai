@@ -325,6 +325,22 @@ describe('Generalized Davidson MAP rating solver', () => {
       expect(anchored.elo[i]).toBeGreaterThan(anchored.elo[i + 1]);
     }
   });
+
+  test('compensates small-field mean-pinning shrinkage in marginal SE', () => {
+    for (const K of [2, 3, 4]) {
+      const pairs: ratings.PairMatchCounts[] = [];
+      for (let i = 0; i < K; i++) {
+        for (let j = i + 1; j < K; j++) {
+          pairs.push({i, j, ww: 4, wt: 0, split: 6, tl: 0, ll: 4});
+        }
+      }
+      const res = ratings.computeDavidsonRatings(K, pairs, {anchorIndex: 0});
+      const pairVar =
+        res.covariance[0 * K + 0] + res.covariance[1 * K + 1] - 2 * res.covariance[0 * K + 1];
+      const pairSeElo = ratings.ELO_SCALE * Math.sqrt(pairVar);
+      expect(Math.hypot(res.eloStd[0], res.eloStd[1])).toBeCloseTo(pairSeElo, 2);
+    }
+  });
 });
 
 describe('normalCdf, LOS, expectedMatchScore, and rank bounds', () => {

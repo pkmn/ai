@@ -340,7 +340,7 @@ export function computeDavidsonRatings(
     activePairs.push({i: p.i, j: p.j, n, y: p.ww + 0.5 * p.wt - 0.5 * p.tl - p.ll});
   }
 
-  const {covariance, hasPlayed} = solvePairwiseLaplace({
+  const {covariance, hasPlayed, playedCount} = solvePairwiseLaplace({
     count: M,
     priorPrecision,
     theta,
@@ -365,6 +365,12 @@ export function computeDavidsonRatings(
     },
   });
   const anchorOffset = anchorIndex >= 0 && anchorIndex < M ? theta[anchorIndex] : 0;
+  // Pinning the uniform mean across `playedCount` active-graph versions projects out 1 shift
+  // dimension and compresses marginal variance by `(K - 1) / K`. Scaling played-version marginal
+  // variance by `K / (K - 1)` restores the exact independent-equivalent marginal SE (continuous
+  // with the 350 Elo prior as matches -> 0 and matching `Var(theta_i - theta_j) = SE_i^2 + SE_j^2`
+  // on a symmetric K-clique) while leaving `covariance` untouched so `computeLOS` stays exact.
+  const gaugeVarianceScale = playedCount >= 2 ? playedCount / (playedCount - 1) : 1;
 
   const elo = new Float64Array(M);
   const eloStd = new Float64Array(M);
@@ -379,7 +385,8 @@ export function computeDavidsonRatings(
     const centeredTheta = hasPlayed[i] ? theta[i] - anchorOffset : 0;
     theta[i] = centeredTheta;
     elo[i] = anchorElo + ELO_SCALE * centeredTheta;
-    eloStd[i] = ELO_SCALE * Math.sqrt(Math.max(0, covariance[i * M + i]));
+    const varianceScale = hasPlayed[i] ? gaugeVarianceScale : 1;
+    eloStd[i] = ELO_SCALE * Math.sqrt(Math.max(0, covariance[i * M + i] * varianceScale));
     ci95[i] = 1.96 * eloStd[i];
     eloLcb[i] = elo[i] - ci95[i];
     eloUcb[i] = elo[i] + ci95[i];
@@ -804,13 +811,15 @@ export function computeTournamentRatings(
     offset = sum / playedCount;
   }
 
+  const gaugeVarianceScale = playedCount >= 2 ? playedCount / (playedCount - 1) : 1;
   const elo = new Float64Array(M);
   const eloStd = new Float64Array(M);
   for (let i = 0; i < M; i++) {
     const centered = theta[i] - offset;
     theta[i] = centered;
     elo[i] = centerElo + ELO_SCALE * centered;
-    eloStd[i] = ELO_SCALE * Math.sqrt(Math.max(0, covariance[i * M + i]));
+    const varianceScale = hasPlayed[i] ? gaugeVarianceScale : 1;
+    eloStd[i] = ELO_SCALE * Math.sqrt(Math.max(0, covariance[i * M + i] * varianceScale));
   }
 
   return {theta, elo, eloStd, covariance, nu};
