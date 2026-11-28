@@ -4323,14 +4323,21 @@ export class Runner {
               }
             }
           } else if (roll < 0.11) {
-            const eligible = allAgents.filter(
-              a => this.db.computeAgentSubmissionStatus(a.id, this.state.now).canSubmit
-            );
             const activeLadders = this.db.getActiveLadders();
-            if (eligible.length > 0 && activeLadders.length > 0) {
-              const chosen = eligible[this.nextInt(eligible.length)];
+            const activeById = new Map(activeLadders.map(l => [l.id, l]));
+            const eligible = allAgents
+              .map(a => ({
+                agent: a,
+                ladders: this.db.computeAgentLadderStatuses(a.id, this.state.now)
+                  .filter(s => s.canSubmit && activeById.has(s.ladderId))
+                  .map(s => activeById.get(s.ladderId)!),
+              }))
+              .filter(item => item.ladders.length > 0);
+            if (eligible.length > 0) {
+              const {agent: chosen, ladders: chosenLadders} =
+                eligible[this.nextInt(eligible.length)];
               const nextVer = this.nextAutoVersion(chosen.id);
-              const targetLadder = activeLadders[this.nextInt(activeLadders.length)];
+              const targetLadder = chosenLadders[this.nextInt(chosenLadders.length)];
               const prevElo = this.getExpectedRating(0, chosen.slug, targetLadder.id);
               const nextElo = Math.max(1250, Math.min(1850, prevElo - 10 + this.nextInt(35)));
               await runGenerated(

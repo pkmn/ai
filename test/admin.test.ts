@@ -310,7 +310,17 @@ describe('/admin dashboard & API', () => {
     });
     db.applySubmissionStatus({versionId: v1.id, smokeStatus: 'passed', now: now + 5});
     now += 10;
-    expect(db.computeAgentSubmissionStatus(zero.id, now).nextEligibleAt).toBeDefined();
+    const partialStatus = db.computeAgentSubmissionStatus(zero.id, now);
+    expect(partialStatus.label).toBe('Eligible');
+    expect(partialStatus.nextEligibleAt).toBeDefined();
+    expect(partialStatus.reason).toContain('14-day cooldown active on RBY');
+
+    const adminHtml = await (await fetch(`${baseUrl}/admin/`, {
+      headers: {Cookie: cookieFor('scheibo')},
+    })).text();
+    expect(adminHtml).toContain('RBY: 14d cooldown.');
+    expect(adminHtml).toContain('data-action="refund"');
+
     const refundRes = await fetch(`${baseUrl}/api/admin/agents/0-error/refund-cooldown`, {
       method: 'POST',
       headers: {Cookie: cookieFor('scheibo'), 'Content-Type': 'application/json'},
@@ -318,6 +328,7 @@ describe('/admin dashboard & API', () => {
     });
     expect(refundRes.status).toBe(200);
     expect(db.getAgentById(zero.id)?.cooldownRefundedAt).toBe(now);
+    expect(db.computeAgentSubmissionStatus(zero.id, now + 1).nextEligibleAt).toBeUndefined();
   });
 
   test('disables 3/24h smoke-test rate limit via admin API', async () => {

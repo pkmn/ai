@@ -211,18 +211,32 @@ const ADMIN_SCRIPT = `
       feedback.className = isError ? 'admin-feedback no' : 'admin-feedback';
     };
 
-    const formatAdminReason = (reason) => {
-      if (!reason) return '';
-      let m = /^14-day cooldown active \\((\\d+d) remaining after .+\\)\\.$/.exec(reason);
+    const formatAdminReasonPart = (part) => {
+      let m = /^14-day cooldown active on (.+) \\((\\d+d) remaining after .+\\)\\.$/.exec(part);
+      if (m) return m[1] + ': ' + m[2] + ' cooldown.';
+      m = /^14-day cooldown active on (.+)\\.$/.exec(part);
+      if (m) return 'Cooldown: ' + m[1] + '.';
+      m = /^14-day cooldown active \\((\\d+d) remaining after .+\\)\\.$/.exec(part);
       if (m) return m[1] + ' cooldown remaining.';
-      m = /^Active version (\\S+) on (\\S+) has not settled \\((.+)\\)\\.$/.exec(reason);
+      m = /^Active version (\\S+) on (\\S+) has not settled \\((.+)\\)\\.$/.exec(part);
       if (m) return 'Unsettled ' + m[2] + ' ' + m[1] + ' (' + m[3] + ').';
-      m = /^Version (\\S+) passed diagnostic testing; activate or discard/.exec(reason);
+      m = /^Active version (\\S+) on (.+) has not settled\\.$/.exec(part);
+      if (m) return 'Unsettled ' + m[2] + ' ' + m[1] + '.';
+      m = /^Active versions on (.+) have not settled\\.$/.exec(part);
+      if (m) return 'Unsettled ' + m[1] + '.';
+      m = /^Version (\\S+) passed diagnostic testing; activate or discard/.exec(part);
       if (m) return 'Staged ' + m[1] + ' awaiting activation.';
-      if (reason === 'Project qualification is pending staff review.') {
+      if (part === 'Project qualification is pending staff review.') {
         return 'Pending staff review.';
       }
-      return reason;
+      return part;
+    };
+
+    const formatAdminReason = (reason) => {
+      if (!reason) return '';
+      return reason.split(/\\. (?=[A-Z0-9])/).map((p, i, arr) =>
+        formatAdminReasonPart(i < arr.length - 1 ? p + '.' : p)
+      ).join(' ');
     };
 
     const postJson = async (url, body) => {
@@ -864,18 +878,33 @@ function formatRate(bytesPerSec: number): string {
   return `${bytesPerSec} B/s`;
 }
 
-function formatAdminReason(reason?: string): string {
-  if (!reason) return '';
-  let m = /^14-day cooldown active \((\d+d) remaining after .+\)\.$/.exec(reason);
+function formatAdminReasonPart(part: string): string {
+  let m = /^14-day cooldown active on (.+) \((\d+d) remaining after .+\)\.$/.exec(part);
+  if (m) return `${m[1]}: ${m[2]} cooldown.`;
+  m = /^14-day cooldown active on (.+)\.$/.exec(part);
+  if (m) return `Cooldown: ${m[1]}.`;
+  m = /^14-day cooldown active \((\d+d) remaining after .+\)\.$/.exec(part);
   if (m) return `${m[1]} cooldown remaining.`;
-  m = /^Active version (\S+) on (\S+) has not settled \((.+)\)\.$/.exec(reason);
+  m = /^Active version (\S+) on (\S+) has not settled \((.+)\)\.$/.exec(part);
   if (m) return `Unsettled ${m[2]} ${m[1]} (${m[3]}).`;
-  m = /^Version (\S+) passed diagnostic testing; activate or discard/.exec(reason);
+  m = /^Active version (\S+) on (.+) has not settled\.$/.exec(part);
+  if (m) return `Unsettled ${m[2]} ${m[1]}.`;
+  m = /^Active versions on (.+) have not settled\.$/.exec(part);
+  if (m) return `Unsettled ${m[1]}.`;
+  m = /^Version (\S+) passed diagnostic testing; activate or discard/.exec(part);
   if (m) return `Staged ${m[1]} awaiting activation.`;
-  if (reason === 'Project qualification is pending staff review.') {
+  if (part === 'Project qualification is pending staff review.') {
     return 'Pending staff review.';
   }
-  return reason;
+  return part;
+}
+
+function formatAdminReason(reason?: string): string {
+  if (!reason) return '';
+  return reason
+    .split(/\. (?=[A-Z0-9])/)
+    .map((p, i, arr) => formatAdminReasonPart(i < arr.length - 1 ? `${p}.` : p))
+    .join(' ');
 }
 
 function formatFaultCounts(
