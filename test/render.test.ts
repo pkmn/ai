@@ -766,9 +766,11 @@ describe('populated Arena leaderboard views', () => {
     const anchorRow = rbyRows.find(r => r.slug === 'metamon' && r.version === '1.0.0')!;
     expect(anchorRow.isAnchor).toBe(true);
     expect(anchorRow.elo).toBe(1500);
-    expect(anchorRow.ci95).toBe(0);
+    expect(anchorRow.ci95).toBeGreaterThan(0);
     expect(anchorRow.rank).toBeUndefined();
-    expect(lbHtml).toContain('<td class="num">1500 <span class="muted">±0</span></td>');
+    expect(lbHtml).toContain(
+      `<td class="num">1500 <span class="muted">±${anchorRow.ci95}</span></td>`
+    );
   });
 
   test('marks unsettled entries provisional while hiding retired entries by default', async () => {
@@ -878,8 +880,10 @@ describe('populated Arena leaderboard views', () => {
     expect(metaProfileHtml).toContain('id="ver-select"');
     expect(metaProfileHtml).toContain('1.2.0 (active)');
     expect(metaProfileHtml).toContain('1.0.0 (active)');
-    expect(metaProfileHtml).toContain('1.0.0 (1500 ±0)');
-    expect(metaProfileHtml).toContain('<td class="num">1500 <span class="muted">±0</span></td>');
+    expect(metaProfileHtml).toMatch(/1\.0\.0 \(1500 ±[1-9]\d*\)/);
+    expect(metaProfileHtml).toMatch(
+      /<td class="num">1500 <span class="muted">±[1-9]\d*<\/span><\/td>/
+    );
     expect(metaProfileHtml).toContain('class="h2h-table"');
     expect(metaProfileHtml).toContain('Top 1');
     expect(metaProfileHtml).toContain(
@@ -1855,7 +1859,7 @@ describe('SSR cache invalidation', () => {
       const foulAnchor = updated.ladders.rby.standings.find(s => s.slug === 'foul-play');
       expect(foulAnchor?.isAnchor).toBe(true);
       expect(foulAnchor?.elo).toBe(1500);
-      expect(foulAnchor?.ci95).toBe(0);
+      expect(foulAnchor?.ci95).toBeGreaterThan(0);
     } finally {
       await h.close();
     }
@@ -1908,13 +1912,13 @@ describe('SSR cache invalidation', () => {
     return {metaAgent, v15, v20Res};
   };
 
-  test('renders solo anchor version as bold primary 1500 ±0', async () => {
+  test('renders solo anchor version as bold primary with real CI', async () => {
     setupAnchorBase();
     const h = await startRenderHarness({db, publicDir: tmpPublic, now: NOW});
     try {
       const initialHtml = await h.getText('/arena/ladders/rby/');
-      expect(initialHtml).toContain(
-        '<td class="num"><strong>1500</strong> <span class="muted">±0</span></td>'
+      expect(initialHtml).toMatch(
+        /<td class="num"><strong>1500<\/strong> <span class="muted">±[1-9]\d*<\/span><\/td>/
       );
     } finally {
       await h.close();
@@ -1957,7 +1961,7 @@ describe('SSR cache invalidation', () => {
       expect(tr10).toContain('data-active="true"');
       expect(tr10).not.toContain('data-best="true"');
       expect(tr10).not.toContain('data-retired="true"');
-      expect(tr10).toContain('<td class="num">1500 <span class="muted">±0</span></td>');
+      expect(tr10).toMatch(/<td class="num">1500 <span class="muted">±[1-9]\d*<\/span><\/td>/);
     } finally {
       await h.close();
     }

@@ -1242,7 +1242,7 @@ function renderActiveSection(entries: db.ActiveEntryView[]): util.Html {
               const l = e.ll + e.tl;
               const t = e.split;
               const elo = Math.round(e.elo);
-              const ci = e.isAnchor ? 0 : Math.round(1.96 * e.se);
+              const ci = Math.round(1.96 * e.se);
               const settled = e.settledAt !== undefined || (
                 e.se <= SETTLED_MAX_SE && e.matches >= SETTLED_MIN_MATCHES
               );

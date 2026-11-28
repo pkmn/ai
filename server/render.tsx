@@ -2575,7 +2575,7 @@ function renderHistorySection(
       ]
       : pts.map(pt => ({x: mapX(pt.day), y: mapY(pt.elo), pt}));
 
-    if (aIdx === 0 && coords.length >= 2 && !agent.isAnchor) {
+    if (aIdx === 0 && coords.length >= 2) {
       const upper = coords.map(c => `${c.x},${mapY(c.pt.elo + 1.96 * c.pt.se)}`);
       const lower = [...coords].reverse().map(c => `${c.x},${mapY(c.pt.elo - 1.96 * c.pt.se)}`);
       svgElements.push(
@@ -2808,7 +2808,7 @@ function buildStandingsLadder(
         settled: false,
         elo: Math.round(e.elo),
         se: Math.round(e.se * 10) / 10,
-        ci95: e.isAnchor ? 0 : Math.round(1.96 * e.se),
+        ci95: Math.round(1.96 * e.se),
         lcb: Math.round(e.lcb),
         gxe: Math.round(e.gxe * 10) / 10,
         wins: e.ww + e.wt,
@@ -2848,7 +2848,7 @@ function buildStandingsLadder(
         settled: e.settledAt !== undefined,
         elo: Math.round(e.elo),
         se: Math.round(e.se * 10) / 10,
-        ci95: e.isAnchor ? 0 : Math.round(1.96 * e.se),
+        ci95: Math.round(1.96 * e.se),
         lcb: Math.round(e.lcb),
         gxe: Math.round(e.gxe * 10) / 10,
         wins: e.ww + e.wt,
@@ -3134,7 +3134,7 @@ function renderLadderHtml(opts: {
       );
 
       const eloRounded = Math.round(e.elo);
-      const ci95 = e.isAnchor ? 0 : Math.round(1.96 * e.se);
+      const ci95 = Math.round(1.96 * e.se);
       const eloCell = (
         <td className='num'>
           {isRankedPrimary ? <strong>{eloRounded}</strong> : eloRounded}{' '}

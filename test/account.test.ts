@@ -727,7 +727,7 @@ describe('account routes', () => {
         expect(coHtml).toContain('1.1.0-rc1');
       });
 
-    test('renders anchor active entries as 1500 ±0 on /account', async () => {
+    test('renders anchor active entries with real CI on /account', async () => {
       openLadders(['gen1ou20261109']);
       const agent = db.getAgentBySlug('0-error')!;
       const v1 = db.createSubmission({
@@ -753,7 +753,7 @@ describe('account routes', () => {
       const html = await (await realFetch(`${baseUrl}/account`, {
         headers: {Cookie: cookieFor('pre')},
       })).text();
-      expect(html).toContain('<strong>1500</strong> <span class="muted">±0</span>');
+      expect(html).toContain('<strong>1500</strong> <span class="muted">±36</span>');
     });
 
     test('updates project ownership across /account or wiki on developer reassignment',

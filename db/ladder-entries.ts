@@ -747,7 +747,7 @@ export function getLadderHubSummaries(db: DatabaseSync): Map<string, LadderHubSu
       name: r.name,
       version: r.version,
       elo: Math.round(r.elo),
-      ci95: r.is_anchor === 1 ? 0 : Math.round(1.96 * r.se),
+      ci95: Math.round(1.96 * r.se),
       gxe: Math.round(r.gxe * 10) / 10,
       wins: r.ww + r.wt,
       losses: r.ll + r.tl,

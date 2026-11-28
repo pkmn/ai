@@ -193,15 +193,13 @@ function buildVersionDynamicStats(
   }
 
   const eloRounded = Math.round(entry.elo);
-  const ci = entry.isAnchor ? 0 : Math.round(1.96 * entry.se);
+  const ci = Math.round(1.96 * entry.se);
   const elo = String(<><strong>{eloRounded}</strong> <span className='muted'>±{ci}</span></>);
   const gxe = `${entry.gxe.toFixed(1)}%`;
 
   let peak: string;
   if (entry.settledAt !== undefined && entry.maxElo !== undefined) {
-    const pCi = entry.isAnchor
-      ? 0
-      : Math.round(1.96 * (entry.maxEloSe ?? entry.se));
+    const pCi = Math.round(1.96 * (entry.maxEloSe ?? entry.se));
     const pGxe = (entry.maxGxe ?? entry.gxe).toFixed(1);
     peak = String(
       <>
@@ -273,11 +271,7 @@ function buildAllVersionsDynamicStats(
 
   let peak = base.peak;
   if (familyStats?.maxElo !== undefined) {
-    const isPeakAnchor = Boolean(
-      familyStats.maxEloVersionId !== undefined &&
-      entries.find(e => e.versionId === familyStats.maxEloVersionId)?.isAnchor
-    );
-    const pCi = isPeakAnchor ? 0 : Math.round(1.96 * (familyStats.maxEloSe ?? rep.se));
+    const pCi = Math.round(1.96 * (familyStats.maxEloSe ?? rep.se));
     const pGxe = (familyStats.maxGxe ?? rep.gxe).toFixed(1);
     peak = String(
       <>
@@ -444,11 +438,11 @@ function renderVersionsLineageSvg(
       : pts.map(pt => ({x: mapX(pt.day), y: mapY(pt.elo), pt}));
 
     const isPrimary = e.versionId === primaryVerId;
-    const ci = e.isAnchor ? 0 : Math.round(1.96 * e.se);
-    const upper = coords.map(c => `${c.x},${mapY(c.pt.elo + (e.isAnchor ? 0 : 1.96 * c.pt.se))}`);
+    const ci = Math.round(1.96 * e.se);
+    const upper = coords.map(c => `${c.x},${mapY(c.pt.elo + 1.96 * c.pt.se)}`);
     const lower = [...coords]
       .reverse()
-      .map(c => `${c.x},${mapY(c.pt.elo - (e.isAnchor ? 0 : 1.96 * c.pt.se))}`);
+      .map(c => `${c.x},${mapY(c.pt.elo - 1.96 * c.pt.se)}`);
     const polyPts = [...upper, ...lower].join(' ');
     const linePts = coords.map(c => `${c.x},${c.y}`).join(' ');
     const last = coords[coords.length - 1];
@@ -458,7 +452,7 @@ function renderVersionsLineageSvg(
 
     if (isPrimary) {
       const lcbPts = coords
-        .map(c => `${c.x},${mapY(c.pt.elo - (e.isAnchor ? 0 : 1.96 * c.pt.se))}`)
+        .map(c => `${c.x},${mapY(c.pt.elo - 1.96 * c.pt.se)}`)
         .join(' ');
       seriesEls.push(
         <polygon points={polyPts} fill='var(--hl-symbol)' fill-opacity='0.1' />,
@@ -620,7 +614,7 @@ function renderVersionsPane(opts: {
           const isPrimary = activePrimary?.versionId === e.versionId;
           const isRetired = e.role === 'retired';
           const eloRounded = Math.round(e.elo);
-          const ci = e.isAnchor ? 0 : Math.round(1.96 * e.se);
+          const ci = Math.round(1.96 * e.se);
           const prevElo = prevEloByVer.get(e.versionId);
 
           let deltaCell: util.Html;
@@ -836,7 +830,7 @@ function renderHeadToHeadPane(opts: {
     const oppHref = render.resolveAgentHref(links, opp.agentSlug, opp.agentName);
     const oppLink = render.formatAgentLink(opp.agentName, oppHref, true);
     const oppElo = Math.round(opp.elo);
-    const oppCi = opp.isAnchor ? 0 : Math.round(1.96 * opp.se);
+    const oppCi = Math.round(1.96 * opp.se);
 
     const scorePct = ((wins + 0.5 * ties) / total) * 100;
     const deltaTheta = (rep.elo - opp.elo) / ratings.ELO_SCALE;

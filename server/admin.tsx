@@ -2121,7 +2121,7 @@ function renderProjectDetailPanel(
                   const settled = e.settledAt !== undefined || (
                     e.se <= SETTLED_MAX_SE && e.matches >= SETTLED_MIN_MATCHES
                   );
-                  const ci = e.isAnchor ? 0 : Math.round(1.96 * e.se);
+                  const ci = Math.round(1.96 * e.se);
                   const gameFaults = e.crashes + e.timeouts + e.ooms + e.invalidChoices;
                   const protoErrs = totalProtocolErrors(e);
                   const faultTip = formatEntryFaultTooltip(e) ?? 'No recorded faults';
