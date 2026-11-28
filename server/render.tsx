@@ -3309,7 +3309,7 @@ function renderLadderHtml(opts: {
 
   const liveTournament = db.getRunningTournament();
   const ladderHeader = build.injectLiveBanner(
-    build.header('Ladders'),
+    build.header(<a href='/arena/' className='subtle'>Ladders</a>),
     liveTournament,
     restarting
   );
@@ -4466,7 +4466,7 @@ function renderBattlesPage(opts: {
     id: 'battles',
     title: 'Arena — Battles | pkmn.ai',
     header: build.injectLiveBanner(
-      build.header('Battles'),
+      build.header(<a href='/arena/' className='subtle'>Battles</a>),
       db.getRunningTournament(),
       Boolean(liveDoc && !liveDoc.stale && liveDoc.restarting)
     ),

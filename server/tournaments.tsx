@@ -3480,7 +3480,7 @@ export function renderTournamentPage(opts: {
   );
 
   const pageHeader = injectLiveBanner(
-    header('Tournaments'),
+    header(<a href='/arena/' className='subtle'>Tournaments</a>),
     liveTournament ?? db.getRunningTournament(),
     arenaRestarting
   );

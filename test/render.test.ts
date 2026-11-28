@@ -4794,18 +4794,15 @@ describe('navigation cross-links', () => {
     expect(profileHtml).toContain('<tt>T#1 #1</tt>');
   });
 
-  test('renders plain section headings without Arena links across subpages', async () => {
+  test('links Ladders, Battles, and Tournaments headings back to /arena/', async () => {
     const ladderHtml = await h.getText('/arena/ladders/rby/');
-    expect(ladderHtml).toContain('<h2>Ladders</h2>');
-    expect(ladderHtml).not.toContain('<h2><a href="/arena/"');
+    expect(ladderHtml).toContain('<h2><a href="/arena/" class="subtle">Ladders</a></h2>');
 
     const battlesHtml = await h.getText('/arena/battles/');
-    expect(battlesHtml).toContain('<h2>Battles</h2>');
-    expect(battlesHtml).not.toContain('<h2><a href="/arena/"');
+    expect(battlesHtml).toContain('<h2><a href="/arena/" class="subtle">Battles</a></h2>');
 
     const tourHtml = await h.getText('/arena/tournaments/1/');
-    expect(tourHtml).toContain('<h2>Tournaments</h2>');
-    expect(tourHtml).not.toContain('<h2><a href="/arena/"');
+    expect(tourHtml).toContain('<h2><a href="/arena/" class="subtle">Tournaments</a></h2>');
   });
 });
 
