@@ -73,7 +73,13 @@ CREATE TABLE IF NOT EXISTS matches (
   p1_game1_cpu_cores REAL,
   p1_game2_cpu_cores REAL,
   p2_game1_cpu_cores REAL,
-  p2_game2_cpu_cores REAL
+  p2_game2_cpu_cores REAL,
+  -- Sanitized final party health (`[{"percent":0..100,"color":"green"|"yellow"|"red"|"fainted"}]`,
+  -- alive first, fainted last) at the end of Game 1 and Game 2 for each player, or NULL when unavailable.
+  p1_game1_pokemon TEXT,
+  p1_game2_pokemon TEXT,
+  p2_game1_pokemon TEXT,
+  p2_game2_pokemon TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_matches_ladder_completed

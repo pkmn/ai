@@ -17,5 +17,7 @@ CREATE TABLE IF NOT EXISTS tournament_games (
   p2_mean_turn_millis REAL,
   p1_peak_ram INTEGER,
   p2_peak_ram INTEGER,
+  p1_pokemon TEXT,
+  p2_pokemon TEXT,
   PRIMARY KEY (match_id, game_number)
 );

@@ -3123,12 +3123,16 @@ describe('per-ladder qualification & migrations', () => {
         sql = sql.split('\n').filter(line => !addedCols.test(line)).join('\n');
       }
       if (file === 'matches.sql') {
-        const addedCols = /^\s*(p1|p2)_game[12]_cpu_cores\b/;
+        const addedCols = /^\s*(p1|p2)_game[12]_(cpu_cores|pokemon)\b/;
         sql = sql
           .split('\n')
           .filter(line => !addedCols.test(line))
           .join('\n')
           .replace(/completed_at INTEGER NOT NULL,/, 'completed_at INTEGER NOT NULL');
+      }
+      if (file === 'tournament-games.sql') {
+        const addedCols = /^\s*(p1|p2)_pokemon\b/;
+        sql = sql.split('\n').filter(line => !addedCols.test(line)).join('\n');
       }
       if (file === 'agent-versions.sql') {
         sql = sql.replace(
@@ -3248,6 +3252,7 @@ describe('per-ladder qualification & migrations', () => {
         '0010-unlimited-smoke-tests.sql',
         '0011-developer-api-tokens.sql',
         '0012-rating-snapshot-buckets.sql',
+        '0013-match-pokemon-health.sql',
       ]);
       expect(migratedDb.getRatingSnapshotsForLadder('gen1ou20261109')).toEqual([
         expect.objectContaining({
@@ -4558,6 +4563,138 @@ describe('discord watches', () => {
         );
         expect(migrated.getDeveloperByApiTokenHash('a'.repeat(64))).toBeUndefined();
         expect(migrated.getDeveloperByGitHub('alice')?.apiTokenPrefix).toBeUndefined();
+      } finally {
+        migrated.close();
+        fresh.close();
+      }
+    } finally {
+      fs.rmSync(tmpDir, {recursive: true, force: true});
+    }
+  });
+
+  test('migration 0013-match-pokemon-health.sql is additive matching declarative schema', () => {
+    const sql = fs.readFileSync(
+      root('db', 'migration', '0013-match-pokemon-health.sql'),
+      'utf8'
+    );
+    expect(database.classifyMigrationSql(sql)).toBe('additive');
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-pokemon-health-mig-'));
+    try {
+      const preSchemaDir = path.join(tmpDir, 'pre-schema');
+      const preMigrationDir = path.join(tmpDir, 'pre-migration');
+      fs.mkdirSync(preSchemaDir, {recursive: true});
+      fs.mkdirSync(preMigrationDir, {recursive: true});
+      for (const file of fs.readdirSync(database.SCHEMA_DIR)) {
+        if (!file.endsWith('.sql')) continue;
+        let schemaSql = fs.readFileSync(path.join(database.SCHEMA_DIR, file), 'utf8');
+        if (file === 'matches.sql') {
+          schemaSql = schemaSql
+            .split('\n')
+            .filter(line => !/^\s*(p[12]_game[12]_pokemon)\b/.test(line))
+            .join('\n')
+            .replace(/p2_game2_cpu_cores REAL,/, 'p2_game2_cpu_cores REAL');
+        } else if (file === 'tournament-games.sql') {
+          schemaSql = schemaSql
+            .split('\n')
+            .filter(line => !/^\s*(p[12]_pokemon)\b/.test(line))
+            .join('\n');
+        }
+        fs.writeFileSync(path.join(preSchemaDir, file), schemaSql);
+      }
+      for (const file of fs.readdirSync(database.MIGRATION_DIR)) {
+        if (file === '0013-match-pokemon-health.sql') continue;
+        fs.copyFileSync(
+          path.join(database.MIGRATION_DIR, file),
+          path.join(preMigrationDir, file)
+        );
+      }
+
+      const dbFile = path.join(tmpDir, 'arena.sqlite');
+      const preDb = new database.Database(dbFile, {
+        schemaDir: preSchemaDir,
+        migrationDir: preMigrationDir,
+        now: 1000,
+      });
+      preDb.close();
+
+      const migrated = new database.Database(dbFile, {now: 2000});
+      const fresh = new database.Database(':memory:', {now: 2000});
+      try {
+        expect(compareDatabaseSchemas(migrated.db, fresh.db)).toEqual([]);
+        migrated.syncLadders(undefined, 2000);
+        migrated.db.prepare("UPDATE ladders SET status = 'active'").run();
+        migrated.syncProjectsFromYaml(sampleProjects, undefined, 2000);
+        migrated.db.prepare("UPDATE agents SET status = 'qualified'").run();
+        migrated.setAgentLadders('alpha', ['rby'], 2000);
+        migrated.setAgentLadders('beta', ['rby'], 2000);
+        const alpha = migrated.getAgentBySlug('alpha')!;
+        const beta = migrated.getAgentBySlug('beta')!;
+        const rby = migrated.getLadders().find(l => l.slot === 'rby')!;
+        const v1 = migrated.createSubmission({
+          agentId: alpha.id,
+          version: '1.0.0',
+          package: 'bundle',
+          url: 'https://github.com/pkmn/alpha.tar.zst',
+          sha256: '',
+          ladderIds: [rby.id],
+          now: 2000,
+        });
+        const v2 = migrated.createSubmission({
+          agentId: beta.id,
+          version: '1.0.0',
+          package: 'bundle',
+          url: 'https://github.com/pkmn/beta.tar.zst',
+          sha256: '',
+          ladderIds: [rby.id],
+          now: 2000,
+        });
+        const g1P1: database.PokemonHealth[] = [
+          {percent: 78, color: 'green'},
+          {percent: 18, color: 'red'},
+          {percent: 0, color: 'fainted'},
+        ];
+        const g1P2: database.PokemonHealth[] = [
+          {percent: 0, color: 'fainted'},
+          {percent: 0, color: 'fainted'},
+          {percent: 0, color: 'fainted'},
+        ];
+        migrated.recordCompletedMatch({
+          match: {
+            id: 'gen1ou-0000001',
+            ladderId: rby.id,
+            p1VersionId: v1.id,
+            p2VersionId: v2.id,
+            seed: '1,2,3,4',
+            game1Outcome: 'W',
+            game2Outcome: 'L',
+            category: 'WL',
+            game1Turns: 30,
+            game2Turns: 28,
+            game1EndReason: 'win',
+            game2EndReason: 'win',
+            p1Game1PeakRam: 256,
+            p1Game2PeakRam: 256,
+            p2Game1PeakRam: 256,
+            p2Game2PeakRam: 256,
+            p1Game1BankSeconds: 140,
+            p1Game2BankSeconds: 135,
+            p2Game1BankSeconds: 130,
+            p2Game2BankSeconds: 142,
+            p1Game1MeanTurnMillis: 120,
+            p1Game2MeanTurnMillis: 125,
+            p2Game1MeanTurnMillis: 130,
+            p2Game2MeanTurnMillis: 115,
+            p1Game1Pokemon: g1P1,
+            p2Game1Pokemon: g1P2,
+            completedAt: 2100,
+          },
+        });
+        const saved = migrated.getMatch('gen1ou-0000001');
+        expect(saved?.games[0].p1.pokemon).toEqual(g1P1);
+        expect(saved?.games[0].p2.pokemon).toEqual(g1P2);
+        expect(saved?.games[1].p1.pokemon).toBeUndefined();
+        expect(saved?.games[1].p2.pokemon).toBeUndefined();
       } finally {
         migrated.close();
         fresh.close();

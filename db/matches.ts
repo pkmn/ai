@@ -11,6 +11,47 @@ import {snapshotBucketAt} from './rating-snapshots';
 
 import {TransactionRunner} from './index';
 
+export type PokemonColor = 'green' | 'yellow' | 'red' | 'fainted';
+
+export interface PokemonHealth {
+  percent: number;
+  color: PokemonColor;
+}
+
+const VALID_POKEMON_COLORS = new Set<PokemonColor>(['green', 'yellow', 'red', 'fainted']);
+
+export function serializePokemonHealth(
+  pokemon: readonly PokemonHealth[] | undefined
+): string | null {
+  return pokemon && pokemon.length > 0 ? JSON.stringify(pokemon) : null;
+}
+
+export function parsePokemonHealthJson(raw: unknown): PokemonHealth[] | undefined {
+  if (typeof raw !== 'string' || !raw) return undefined;
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed) || parsed.length === 0) return undefined;
+    const out: PokemonHealth[] = [];
+    for (const item of parsed) {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+      const obj = item as Record<string, unknown>;
+      if (
+        typeof obj.percent === 'number' &&
+        Number.isInteger(obj.percent) &&
+        obj.percent >= 0 &&
+        obj.percent <= 100 &&
+        typeof obj.color === 'string' &&
+        VALID_POKEMON_COLORS.has(obj.color as PokemonColor)
+      ) {
+        out.push({percent: obj.percent, color: obj.color as PokemonColor});
+      }
+    }
+    return out.length > 0 ? out : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export interface CompletedMatchPayload {
   id: string;
   ladderId: string;
@@ -50,6 +91,10 @@ export interface CompletedMatchPayload {
   p1Game2CpuCores?: number;
   p2Game1CpuCores?: number;
   p2Game2CpuCores?: number;
+  p1Game1Pokemon?: PokemonHealth[];
+  p1Game2Pokemon?: PokemonHealth[];
+  p2Game1Pokemon?: PokemonHealth[];
+  p2Game2Pokemon?: PokemonHealth[];
   p1CpuCores?: number;
   p2CpuCores?: number;
   p1Errors?: {
@@ -92,6 +137,7 @@ export interface RecentMatchGameStats {
   bankSeconds: number;
   peakRam: number;
   cpuCores?: number;
+  pokemon?: PokemonHealth[];
 }
 
 export interface RecentMatchGame {
@@ -276,11 +322,13 @@ export function recordCompletedMatch(
         p2_game1_mean_turn_millis, p2_game2_mean_turn_millis,
         p1_game1_cpu_cores, p1_game2_cpu_cores,
         p2_game1_cpu_cores, p2_game2_cpu_cores,
+        p1_game1_pokemon, p1_game2_pokemon,
+        p2_game1_pokemon, p2_game2_pokemon,
         completed_at
       )
       VALUES (
         ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-        ?, ?, ?, ?, ?, ?, ?, ?, ?
+        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
       )
     `).run(
       m.id,
@@ -321,6 +369,10 @@ export function recordCompletedMatch(
       p1.g2.cpuCores ?? null,
       p2.g1.cpuCores ?? null,
       p2.g2.cpuCores ?? null,
+      serializePokemonHealth(m.p1Game1Pokemon),
+      serializePokemonHealth(m.p1Game2Pokemon),
+      serializePokemonHealth(m.p2Game1Pokemon),
+      serializePokemonHealth(m.p2Game2Pokemon),
       m.completedAt
     );
 
@@ -553,6 +605,7 @@ function mapRecentMatchRow(r: Record<string, unknown>): RecentMatchView {
     const prefix = `${side}_game${game}`;
     const teamPreviewMillis = (r[`${prefix}_team_preview_millis`] as number | null) ?? undefined;
     const cpuCores = readRawCpu(side, game);
+    const pokemon = parsePokemonHealthJson(r[`${prefix}_pokemon`]);
     return {
       initMillis: r[`${prefix}_init_millis`] as number,
       ...(teamPreviewMillis !== undefined ? {teamPreviewMillis} : {}),
@@ -560,6 +613,7 @@ function mapRecentMatchRow(r: Record<string, unknown>): RecentMatchView {
       bankSeconds: r[`${prefix}_bank_seconds`] as number,
       peakRam: r[`${prefix}_peak_ram`] as number,
       ...(cpuCores !== undefined ? {cpuCores: Math.round(cpuCores * 10) / 10} : {}),
+      ...(pokemon !== undefined ? {pokemon} : {}),
     };
   };
   const g1P1 = readGameSide('p1', 1);
@@ -679,6 +733,10 @@ const RECENT_MATCH_SELECT_SQL = `
     m.p1_game2_cpu_cores,
     m.p2_game1_cpu_cores,
     m.p2_game2_cpu_cores,
+    m.p1_game1_pokemon,
+    m.p1_game2_pokemon,
+    m.p2_game1_pokemon,
+    m.p2_game2_pokemon,
     m.completed_at
   FROM matches m
   JOIN ladders l ON l.id = m.ladder_id
