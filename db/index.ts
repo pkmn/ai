@@ -802,9 +802,9 @@ export class Database extends SqliteDatabase {
     ladderId: string,
     nowSec?: number,
     prevMatchSec?: number,
-    dayUtc?: string
+    bucketAt?: number
   ): RatingResult {
-    return entries.recomputeLadderRatings(this.db, ladderId, nowSec, prevMatchSec, dayUtc);
+    return entries.recomputeLadderRatings(this.db, ladderId, nowSec, prevMatchSec, bucketAt);
   }
 
   setLadderAnchor(ladderId: string, agentSlug: string, version: string, now?: number) {

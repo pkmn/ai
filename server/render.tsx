@@ -8,7 +8,13 @@ import polka from 'polka';
 import * as site from 'site';
 import * as yaml from 'yaml';
 
-import {AVATARS_DIR, RANKED_MAX_SE, RANKED_MIN_MATCHES} from '../db';
+import {
+  AVATARS_DIR,
+  RANKED_MAX_SE,
+  RANKED_MIN_MATCHES,
+  SNAPSHOT_BUCKET_SECONDS,
+  snapshotBucketAt,
+} from '../db';
 import type * as db from '../db';
 import * as build from '../static/build';
 import * as projects from '../static/projects';
@@ -1987,7 +1993,7 @@ export interface LadderPairingSummary {
 }
 
 export interface LadderSnapshotPoint {
-  dayUtc: string;
+  bucketAt: number;
   slug: string;
   name: string;
   version: string;
@@ -2394,6 +2400,61 @@ function selectTopHistoryAgents(
     .slice(0, SERIES_COLORS.length);
 }
 
+const DAY_SECONDS = 86_400;
+const MAX_CHART_POINTS = 96;
+
+export function downsampleHistorySeries<T extends {bucketAt: number; versionId?: number}>(
+  pts: readonly T[],
+  spanSeconds: number
+): T[] {
+  if (pts.length <= 2) return [...pts];
+  // Preserve full 4-hourly resolution up to 14 days (~84 points); above that, step cleanly to
+  // daily or multi-day display buckets while keeping endpoints and version-change markers intact.
+  let stride = SNAPSHOT_BUCKET_SECONDS;
+  if (spanSeconds > 14 * DAY_SECONDS) {
+    const days = Math.max(1, Math.ceil(spanSeconds / (MAX_CHART_POINTS * DAY_SECONDS)));
+    stride = days * DAY_SECONDS;
+  }
+  if (stride <= SNAPSHOT_BUCKET_SECONDS) return [...pts];
+
+  const out: T[] = [];
+  let currentBucket = -1;
+  for (let i = 0; i < pts.length; i++) {
+    const pt = pts[i];
+    const isEdge = i === 0 || i === pts.length - 1;
+    const isVersionSwitch =
+      i > 0 && pt.versionId !== undefined && pt.versionId !== pts[i - 1].versionId;
+    const bucket = Math.floor(pt.bucketAt / stride);
+    if (isEdge || isVersionSwitch || out.length === 0) {
+      out.push(pt);
+      currentBucket = bucket;
+    } else if (bucket === currentBucket) {
+      const prev = out[out.length - 1];
+      const prevIsStart = out.length === 1;
+      const prevIsSwitch =
+        out.length >= 2 &&
+        prev.versionId !== undefined &&
+        prev.versionId !== out[out.length - 2].versionId;
+      if (prevIsStart || prevIsSwitch) {
+        out.push(pt);
+      } else {
+        out[out.length - 1] = pt;
+      }
+    } else {
+      out.push(pt);
+      currentBucket = bucket;
+    }
+  }
+  return out;
+}
+
+function formatHistoryTick(epochSeconds: number, showTime: boolean): string {
+  const day = formatShortDay(util.formatUtcDate(epochSeconds));
+  if (!showTime) return day;
+  const hh = String(new Date(epochSeconds * 1000).getUTCHours()).padStart(2, '0');
+  return `${day} ${hh}:00`;
+}
+
 function renderHistorySection(
   ladder: db.LadderRow,
   topAgents: db.LeaderboardEntryView[],
@@ -2409,7 +2470,7 @@ function renderHistorySection(
   }
 
   const endRefSec = isArchived ? (ladder.archivedAt ?? nowSec) : nowSec;
-  const todayUtc = util.formatUtcDate(endRefSec);
+  const nowBucket = snapshotBucketAt(endRefSec);
   const snapsByAgent = new Map<number, db.LadderSnapshotHistoryRow[]>();
   for (const s of snapshots) {
     if (s.matches <= 0) continue;
@@ -2419,31 +2480,31 @@ function renderHistorySection(
   }
 
   interface PlottedPoint {
-    day: string;
+    bucketAt: number;
     versionId: number;
     version: string;
     elo: number;
     se: number;
   }
 
-  const seriesByAgent = new Map<number, PlottedPoint[]>();
-  const allDaysSet = new Set<string>();
+  const rawSeriesByAgent = new Map<number, PlottedPoint[]>();
+  const allBucketsSet = new Set<number>();
 
   for (const agent of topAgents) {
     const raw = snapsByAgent.get(agent.agentId) ?? [];
-    const hasRankedDay = raw.some(
+    const hasRankedPoint = raw.some(
       r => r.matches >= RANKED_MIN_MATCHES && r.se <= RANKED_MAX_SE
     );
-    const filtered = hasRankedDay
+    const filtered = hasRankedPoint
       ? raw.filter(r => r.matches >= RANKED_MIN_MATCHES && r.se <= RANKED_MAX_SE)
       : raw;
 
-    const byDay = new Map<string, PlottedPoint>();
+    const byBucket = new Map<number, PlottedPoint>();
     for (const r of filtered) {
-      const prev = byDay.get(r.dayUtc);
+      const prev = byBucket.get(r.bucketAt);
       if (!prev || r.elo > prev.elo) {
-        byDay.set(r.dayUtc, {
-          day: r.dayUtc,
+        byBucket.set(r.bucketAt, {
+          bucketAt: r.bucketAt,
           versionId: r.versionId,
           version: r.version,
           elo: r.elo,
@@ -2452,9 +2513,9 @@ function renderHistorySection(
       }
     }
 
-    if (!byDay.has(todayUtc)) {
-      byDay.set(todayUtc, {
-        day: todayUtc,
+    if (!byBucket.has(nowBucket)) {
+      byBucket.set(nowBucket, {
+        bucketAt: nowBucket,
         versionId: agent.versionId,
         version: agent.version,
         elo: agent.elo,
@@ -2462,15 +2523,21 @@ function renderHistorySection(
       });
     }
 
-    const pts = [...byDay.values()].sort((a, b) => a.day.localeCompare(b.day));
-    for (const pt of pts) allDaysSet.add(pt.day);
-    seriesByAgent.set(agent.agentId, pts);
+    const pts = [...byBucket.values()].sort((a, b) => a.bucketAt - b.bucketAt);
+    for (const pt of pts) allBucketsSet.add(pt.bucketAt);
+    rawSeriesByAgent.set(agent.agentId, pts);
   }
 
-  const allDays = [...allDaysSet].sort((a, b) => a.localeCompare(b));
-  const minDayMillis = allDays.length > 0 ? util.parseUtcDayMillis(allDays[0]) : 0;
-  const maxDayMillis =
-    allDays.length > 0 ? util.parseUtcDayMillis(allDays[allDays.length - 1]) : 0;
+  const allBuckets = [...allBucketsSet].sort((a, b) => a - b);
+  const minBucket = allBuckets.length > 0 ? allBuckets[0] : nowBucket;
+  const maxBucket = allBuckets.length > 0 ? allBuckets[allBuckets.length - 1] : nowBucket;
+  const spanSeconds = Math.max(0, maxBucket - minBucket);
+  const showTime = spanSeconds > 0 && spanSeconds < 48 * 3600;
+
+  const seriesByAgent = new Map<number, PlottedPoint[]>();
+  for (const [agentId, pts] of rawSeriesByAgent) {
+    seriesByAgent.set(agentId, downsampleHistorySeries(pts, spanSeconds));
+  }
 
   let minElo = 1350;
   let maxElo = 1800;
@@ -2487,11 +2554,11 @@ function renderHistorySection(
   const xLeft = 45;
   const xRight = 625;
 
-  // Map YYYY-MM-DD dates proportionally by UTC timestamp so irregular snapshot gaps reflect true
-  // elapsed days rather than stretching sparse early days to equal pixel widths.
-  const mapX = (day: string): number => {
-    if (maxDayMillis <= minDayMillis) return xRight;
-    const frac = (util.parseUtcDayMillis(day) - minDayMillis) / (maxDayMillis - minDayMillis);
+  // Map bucket timestamps proportionally by UTC seconds so irregular snapshot gaps reflect true
+  // elapsed time rather than stretching sparse early intervals to equal pixel widths.
+  const mapX = (bucketAt: number): number => {
+    if (maxBucket <= minBucket) return xRight;
+    const frac = (bucketAt - minBucket) / (maxBucket - minBucket);
     return Math.round((xLeft + frac * (xRight - xLeft)) * 10) / 10;
   };
   const mapY = (elo: number): number => {
@@ -2523,30 +2590,33 @@ function renderHistorySection(
   gridLines.push(<line x1={xLeft} y1='215' x2={xRight} y2='215' />);
 
   const xLabels: util.Child[] = [];
-  if (maxDayMillis <= minDayMillis) {
-    xLabels.push(<text x={xLeft} y='234'>{formatShortDay(allDays[0])}</text>);
-    const endLabel = isArchived ? formatShortDay(todayUtc) : 'Today';
+  if (maxBucket <= minBucket) {
+    xLabels.push(<text x={xLeft} y='234'>{formatHistoryTick(minBucket, false)}</text>);
+    const endLabel = isArchived ? formatHistoryTick(nowBucket, false) : 'Today';
     xLabels.push(<text x={xRight} y='234'>{endLabel}</text>);
   } else {
     const seenTickX = new Set<number>();
-    const tickCount = Math.min(5, allDays.length);
+    const minTickGap = showTime ? 95 : 55;
+    const tickCount = Math.min(5, allBuckets.length);
     for (let k = 0; k < tickCount; k++) {
-      const targetMillis = minDayMillis + (k / (tickCount - 1)) * (maxDayMillis - minDayMillis);
-      let bestDay = allDays[0];
+      const targetSec = minBucket + (k / (tickCount - 1)) * (maxBucket - minBucket);
+      let bestBucket = allBuckets[0];
       let bestDist = Infinity;
-      for (const d of allDays) {
-        const dist = Math.abs(util.parseUtcDayMillis(d) - targetMillis);
+      for (const b of allBuckets) {
+        const dist = Math.abs(b - targetSec);
         if (dist < bestDist) {
           bestDist = dist;
-          bestDay = d;
+          bestBucket = b;
         }
       }
-      const x = mapX(bestDay);
-      if ([...seenTickX].some(prevX => Math.abs(prevX - x) < 55)) continue;
+      const x = mapX(bestBucket);
+      if ([...seenTickX].some(prevX => Math.abs(prevX - x) < minTickGap)) continue;
       seenTickX.add(x);
-      const label = !isArchived && bestDay === todayUtc && bestDay === allDays[allDays.length - 1]
-        ? 'Today'
-        : formatShortDay(bestDay);
+      const isEndNow =
+        !isArchived && bestBucket === nowBucket && bestBucket === allBuckets[allBuckets.length - 1];
+      const label = isEndNow
+        ? (showTime ? 'Now' : 'Today')
+        : formatHistoryTick(bestBucket, showTime);
       xLabels.push(<text x={x} y='234'>{label}</text>);
     }
   }
@@ -2573,7 +2643,7 @@ function renderHistorySection(
         {x: xLeft, y: mapY(pts[0].elo), pt: pts[0]},
         {x: xRight, y: mapY(pts[0].elo), pt: pts[0]},
       ]
-      : pts.map(pt => ({x: mapX(pt.day), y: mapY(pt.elo), pt}));
+      : pts.map(pt => ({x: mapX(pt.bucketAt), y: mapY(pt.elo), pt}));
 
     if (aIdx === 0 && coords.length >= 2) {
       const upper = coords.map(c => `${c.x},${mapY(c.pt.elo + 1.96 * c.pt.se)}`);
@@ -2591,7 +2661,7 @@ function renderHistorySection(
 
     for (let k = 1; k < pts.length; k++) {
       if (pts[k].versionId !== pts[k - 1].versionId) {
-        const cx = mapX(pts[k].day);
+        const cx = mapX(pts[k].bucketAt);
         const cy = mapY(pts[k].elo);
         svgElements.push(
           <circle cx={cx} cy={cy} r='2.5' fill={color} title={pts[k].version} />
@@ -2891,7 +2961,7 @@ function buildLadderDocument(opts: {
   const entries = db.getLeaderboardEntries(l.id);
   const pairs = db.getPairAggregatesForLadder(l.id);
   const snapshots = db.getRatingSnapshotsForLadder(l.id).sort((a, b) => (
-    a.dayUtc < b.dayUtc ? -1 : a.dayUtc > b.dayUtc ? 1 : a.versionId - b.versionId
+    a.bucketAt - b.bucketAt || a.versionId - b.versionId
   ));
   const standingsLadder = buildStandingsLadder(l, entries, pairs, urlKey, publicDir);
   const entryByVer = new Map(entries.map(e => [e.versionId, e]));
@@ -2921,7 +2991,7 @@ function buildLadderDocument(opts: {
       };
     }),
     snapshots: snapshots.map(s => ({
-      dayUtc: s.dayUtc,
+      bucketAt: s.bucketAt,
       slug: s.agentSlug,
       name: s.agentName,
       version: s.version,

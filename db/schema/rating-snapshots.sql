@@ -1,21 +1,22 @@
--- End-of-day UTC rating and rank time-series snapshots for every version on a ladder.
+-- 4-hourly UTC rating and rank time-series snapshots for every version on a ladder.
 --
--- Features: Multi-agent rating history SVG charts on ladder pages (`/arena/<slot>#history`) and
---   version lineage trajectories on agent profile pages (`/projects/<slug>#versions`).
+-- Features: Multi-agent rating history SVG charts on ladder pages (`/arena/ladders/<slot>#history`)
+--   and version lineage trajectories on agent profile pages (`/projects/<slug>#versions`).
 -- Relationships: Joins `ladders` and `agent_versions`; upserted idempotently per `(ladder_id,
---   version_id, day_utc)` whenever `recomputeLadderRatings` runs.
+--   version_id, bucket_at)` whenever `recomputeLadderRatings` runs.
 -- Why standalone: `ladder_entries` only stores the latest posterior rating (retroactively updated
---   across the entire connected graph as opponents recalibrate). Recording one compact daily row per
---   active version preserves historical Elo/SE/LCB/rank trajectories for charts without bloating the
---   database with a per-match rating log.
+--   across the entire connected graph as opponents recalibrate). Recording one compact row per
+--   4-hour UTC bucket preserves historical Elo/SE/LCB/rank trajectories for charts without bloating
+--   the database with a per-match rating log; SVG renderers downsample longer spans automatically.
 CREATE TABLE IF NOT EXISTS rating_snapshots (
   -- Ladder epoch for this snapshot.
   ladder_id TEXT NOT NULL REFERENCES ladders(id),
-  -- Agent version whose end-of-day rating is recorded.
+  -- Agent version whose bucket-end rating is recorded.
   version_id INTEGER NOT NULL REFERENCES agent_versions(id),
-  -- ISO-8601 UTC calendar date ('YYYY-MM-DD'). Multiple matches on the same UTC day overwrite that
-  -- day's row so storage grows at most 365 rows/version/year.
-  day_utc TEXT NOT NULL,
+  -- UTC Unix timestamp (seconds) floored to 4-hour boundaries (`floor(ts / 14400) * 14400`).
+  -- Multiple matches in the same 4-hour window overwrite that bucket's row so storage stays
+  -- bounded at <= 2,190 rows/version/year while early ladders show rich intraday trajectories.
+  bucket_at INTEGER NOT NULL,
   -- Cumulative 2-game matches completed by `version_id` on `ladder_id` as of this snapshot.
   matches INTEGER NOT NULL,
   -- Snapshot MAP Generalized Davidson Elo, Standard Error, Conservative LCB, and GXE.
@@ -29,7 +30,7 @@ CREATE TABLE IF NOT EXISTS rating_snapshots (
   rank_min INTEGER,
   rank_max INTEGER,
   rank_best INTEGER,
-  PRIMARY KEY (ladder_id, version_id, day_utc)
+  PRIMARY KEY (ladder_id, version_id, bucket_at)
 );
 
 CREATE INDEX IF NOT EXISTS idx_rating_snapshots_version ON rating_snapshots(version_id);

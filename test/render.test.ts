@@ -4230,28 +4230,90 @@ describe('JSON route parity & retired pool archives', () => {
     const vFp = createVersionAndPassSmoke(snapDb, 'foul-play', '1.0.0', ['gen1ou20261109'], DAY_1);
     const vMeta = createVersionAndPassSmoke(snapDb, 'metamon', '1.0.0', ['gen1ou20261109'], DAY_1);
     const ins = snapDb.db.prepare(`
-      INSERT INTO rating_snapshots (ladder_id, version_id, day_utc, matches, elo, se, lcb, gxe)
+      INSERT INTO rating_snapshots (ladder_id, version_id, bucket_at, matches, elo, se, lcb, gxe)
       VALUES ('gen1ou20261109', ?, ?, 20, 1500, 30, 1441, 50)
     `);
-    ins.run(vFp, '2026-11-10');
-    ins.run(vFp, '2026-11-12');
-    ins.run(vMeta, '2026-11-10');
-    ins.run(vMeta, '2026-11-11');
+    const t10 = Math.floor(Date.UTC(2026, 10, 10, 0) / 1000);
+    const t11 = Math.floor(Date.UTC(2026, 10, 11, 4) / 1000);
+    const t12 = Math.floor(Date.UTC(2026, 10, 12, 8) / 1000);
+    ins.run(vFp, t10);
+    ins.run(vFp, t12);
+    ins.run(vMeta, t10);
+    ins.run(vMeta, t11);
 
     const h = await startRenderHarness({db: snapDb, publicDir: tmpPublic, now: NOW});
     try {
       const doc = JSON.parse(await h.getText('/arena/ladders/rby.json')) as {
-        snapshots: Array<{dayUtc: string; slug: string}>;
+        snapshots: Array<{bucketAt: number; slug: string}>;
       };
-      expect(doc.snapshots.map(s => `${s.dayUtc}:${s.slug}`)).toEqual([
-        '2026-11-10:foul-play',
-        '2026-11-10:metamon',
-        '2026-11-11:metamon',
-        '2026-11-12:foul-play',
+      expect(doc.snapshots.map(s => `${s.bucketAt}:${s.slug}`)).toEqual([
+        `${t10}:foul-play`,
+        `${t10}:metamon`,
+        `${t11}:metamon`,
+        `${t12}:foul-play`,
       ]);
     } finally {
       await h.close();
       snapDb.close();
+    }
+  });
+
+  test('preserves 4-hourly snapshots within 14 days in downsampleHistorySeries', () => {
+    const start = Math.floor(Date.UTC(2026, 10, 1, 0) / 1000);
+    const pts = Array.from({length: 30}, (_, i) => ({
+      bucketAt: start + i * 4 * 3600,
+      versionId: 1,
+      elo: 1500 + i,
+    }));
+    const out = render.downsampleHistorySeries(pts, pts[pts.length - 1].bucketAt - pts[0].bucketAt);
+    expect(out).toHaveLength(30);
+  });
+
+  test('downsamples multi-month 4-hourly series while keeping version switches', () => {
+    const start = Math.floor(Date.UTC(2026, 0, 1, 0) / 1000);
+    const totalBuckets = 120 * 6; // 120 days of 4-hourly points
+    const pts = Array.from({length: totalBuckets}, (_, i) => ({
+      bucketAt: start + i * 4 * 3600,
+      versionId: i >= 300 ? 2 : 1,
+      elo: 1500 + (i % 50),
+    }));
+    const span = pts[pts.length - 1].bucketAt - pts[0].bucketAt;
+    const out = render.downsampleHistorySeries(pts, span);
+    expect(out.length).toBeLessThan(120);
+    expect(out[0]).toEqual(pts[0]);
+    expect(out[out.length - 1]).toEqual(pts[pts.length - 1]);
+    expect(out.some((pt, idx) => idx > 0 && pt.versionId !== out[idx - 1].versionId)).toBe(true);
+  });
+
+  test('renders intraday HH:00 ticks on sub-48h ladder history charts', async () => {
+    const dayStart = Math.floor(Date.UTC(2026, 10, 28, 0) / 1000);
+    const shortDb = new Database(':memory:', {now: dayStart + 16 * 3600});
+    shortDb.syncLadders(undefined, dayStart);
+    syncTestProjects(shortDb, path.join(tmpDir, 'avatars'), dayStart);
+    forceLadderActive(shortDb, 'gen1ou20261109');
+    const vFp = createVersionAndPassSmoke(
+      shortDb, 'foul-play', '1.0.0', ['gen1ou20261109'], dayStart
+    );
+    const vMeta = createVersionAndPassSmoke(
+      shortDb, 'metamon', '1.0.0', ['gen1ou20261109'], dayStart
+    );
+    playMatch(shortDb, 'gen1ou20261109', vFp, vMeta, 'W', 'W', dayStart + 3600);
+    playMatch(shortDb, 'gen1ou20261109', vFp, vMeta, 'W', 'L', dayStart + 5 * 3600);
+    playMatch(shortDb, 'gen1ou20261109', vFp, vMeta, 'L', 'L', dayStart + 9 * 3600);
+    playMatch(shortDb, 'gen1ou20261109', vFp, vMeta, 'W', 'W', dayStart + 13 * 3600);
+
+    const h = await startRenderHarness({
+      db: shortDb,
+      publicDir: tmpPublic,
+      now: dayStart + 16 * 3600,
+    });
+    try {
+      const html = await h.getText('/arena/ladders/rby/');
+      expect(html).toContain('Nov 28 00:00');
+      expect(html).toContain('>Now</text>');
+    } finally {
+      await h.close();
+      shortDb.close();
     }
   });
 

@@ -1,7 +1,6 @@
 import {DatabaseSync} from 'node:sqlite';
 
 import * as ratings from '../server/ratings';
-import {formatUtcDate} from '../static/util';
 
 import * as stats from './agent-ladder-stats';
 import {
@@ -14,7 +13,7 @@ import {
   getLadder,
 } from './ladders';
 import {loadPairAggregates, updatePairAggregateLos} from './pair-aggregates';
-import {upsertDailyRatingSnapshots} from './rating-snapshots';
+import {snapshotBucketAt, upsertRatingSnapshots} from './rating-snapshots';
 import {InfoStatus, MIN_INFO_STATUS_SQL} from './smoke-diagnostics';
 
 import {TransactionRunner} from './index';
@@ -1174,7 +1173,7 @@ export function recomputeLadderRatings(
   ladderId: string,
   nowSec = Math.floor(Date.now() / 1000),
   prevMatchSec?: number,
-  dayUtc?: string
+  bucketAt?: number
 ): ratings.RatingResult {
   const ladder = getLadder(db, ladderId);
   const isArchived = ladder?.status === 'archived';
@@ -1370,11 +1369,11 @@ export function recomputeLadderRatings(
   updatePairAggregateLos(db, ladderId, pairKeys, res);
   stats.upsertAgentLadderStatsMap(db, ladderId, families);
 
-  if (dayUtc) {
-    upsertDailyRatingSnapshots(
+  if (bucketAt !== undefined) {
+    upsertRatingSnapshots(
       db,
       ladderId,
-      dayUtc,
+      bucketAt,
       entries.filter(v => v.role === 'champion' || v.role === 'challenger')
     );
   }
@@ -1465,8 +1464,7 @@ export function setLadderAnchor(
       }
     }
 
-    const dayUtc = formatUtcDate(now);
-    recomputeLadderRatings(db, ladderId, now, undefined, dayUtc);
+    recomputeLadderRatings(db, ladderId, now, undefined, snapshotBucketAt(now));
   });
 }
 
@@ -1956,7 +1954,7 @@ export function retireLadderEntry(
     `).run(versionId);
 
     if (ladder.status !== 'archived') {
-      recomputeLadderRatings(db, ladderId, now, undefined, formatUtcDate(now));
+      recomputeLadderRatings(db, ladderId, now, undefined, snapshotBucketAt(now));
     }
     if (ladder.status === 'settling' && !canSettleLadder(db, ladder)) {
       archiveLadderInPlace(db, ladder.id, now);

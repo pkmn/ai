@@ -12,6 +12,7 @@ import * as agentLadders from './agent-ladders';
 import * as developers from './developers';
 import {recomputeLadderRatings} from './ladder-entries';
 import * as ladders from './ladders';
+import {snapshotBucketAt} from './rating-snapshots';
 
 import {TransactionRunner} from './index';
 
@@ -332,11 +333,11 @@ function applyResolvedProjects(
         ).run(agentId);
       }
 
-      const dayUtc = util.formatUtcDate(now);
+      const bucketAt = snapshotBucketAt(now);
       for (const ladderId of affectedLadders) {
         const l = ladders.getLadder(db, ladderId);
         if (l && l.status !== 'archived') {
-          recomputeLadderRatings(db, ladderId, now, undefined, dayUtc);
+          recomputeLadderRatings(db, ladderId, now, undefined, bucketAt);
         }
         if (l?.status === 'settling' && !ladders.canSettleLadder(db, l)) {
           ladders.archiveLadderInPlace(db, l.id, now);

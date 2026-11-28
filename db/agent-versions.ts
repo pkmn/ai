@@ -1,6 +1,6 @@
 import {DatabaseSync} from 'node:sqlite';
 
-import {formatUtcDate, formatUtcDateTime, validateVersion} from '../static/util';
+import {formatUtcDateTime, validateVersion} from '../static/util';
 
 import {ensureAgentLadderStats} from './agent-ladder-stats';
 import * as teams from './agent-ladder-teams';
@@ -8,6 +8,7 @@ import {getAgentLadders} from './agent-ladders';
 import {AgentRow, getAgentById} from './agents';
 import * as entries from './ladder-entries';
 import {archiveLadderInPlace, canSettleLadder, getCurrentLadders, getLadder} from './ladders';
+import {snapshotBucketAt} from './rating-snapshots';
 import * as smokeDiagnostics from './smoke-diagnostics';
 import {upsertTournamentEntrant} from './tournament-entrants';
 import {getScheduledTournaments, getTournament, getTournamentClosesAt} from './tournaments';
@@ -1349,12 +1350,12 @@ export function applySubmissionStatus(
         SET role = 'quarantined', rank_current = NULL, rank_min = NULL, rank_max = NULL
         WHERE version_id = ? AND role IN ('champion', 'challenger')
       `).run(prev.id);
-      const dayUtc = formatUtcDate(now);
+      const bucketAt = snapshotBucketAt(now);
       for (const row of affected) {
         entries.promoteRemainingActiveToChampion(db, row.ladder_id, prev.agentId);
         const l = getLadder(db, row.ladder_id);
         if (l && l.status !== 'archived') {
-          entries.recomputeLadderRatings(db, row.ladder_id, now, undefined, dayUtc);
+          entries.recomputeLadderRatings(db, row.ladder_id, now, undefined, bucketAt);
         }
         if (l?.status === 'settling' && !canSettleLadder(db, l)) {
           archiveLadderInPlace(db, l.id, now);
@@ -1764,10 +1765,10 @@ export function wipeVersion(
       }
     }
 
-    const dayUtc = formatUtcDate(now);
+    const bucketAt = snapshotBucketAt(now);
     for (const row of entryRows) {
       entries.promoteRemainingActiveToChampion(db, row.ladder_id, ver.agentId);
-      entries.recomputeLadderRatings(db, row.ladder_id, now, undefined, dayUtc);
+      entries.recomputeLadderRatings(db, row.ladder_id, now, undefined, bucketAt);
       const remainingEntries = db.prepare(`
         SELECT 1 FROM ladder_entries le
         JOIN agent_versions av ON av.id = le.version_id
@@ -1858,7 +1859,7 @@ export function unquarantineVersion(
       ? quarantinedRows.map(r => r.ladder_id)
       : ver.ladders;
 
-    const dayUtc = formatUtcDate(now);
+    const bucketAt = snapshotBucketAt(now);
     for (const ladderId of ladderIds) {
       const ladder = getLadder(db, ladderId);
       if (!ladder) continue;
@@ -1914,7 +1915,7 @@ export function unquarantineVersion(
       ensureAgentLadderStats(db, ladderId, ver.agentId);
 
       if (nextRole !== 'retired') {
-        entries.recomputeLadderRatings(db, ladderId, now, undefined, dayUtc);
+        entries.recomputeLadderRatings(db, ladderId, now, undefined, bucketAt);
       }
     }
 

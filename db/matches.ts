@@ -1,13 +1,13 @@
 import {DatabaseSync} from 'node:sqlite';
 
 import * as ratings from '../server/ratings';
-import {formatUtcDate} from '../static/util';
 
 import {ensureAgentLadderStats, updateFamilyStreaksForMatch} from './agent-ladder-stats';
 import {getVersionById} from './agent-versions';
 import {recomputeLadderRatings} from './ladder-entries';
 import * as ladders from './ladders';
 import {upsertPairAggregateForMatch} from './pair-aggregates';
+import {snapshotBucketAt} from './rating-snapshots';
 
 import {TransactionRunner} from './index';
 
@@ -531,8 +531,8 @@ export function recordCompletedMatch(
       lowOutcome
     );
 
-    const dayUtc = formatUtcDate(m.completedAt);
-    recomputeLadderRatings(db, m.ladderId, m.completedAt, prevMatchSeconds, dayUtc);
+    const bucketAt = snapshotBucketAt(m.completedAt);
+    recomputeLadderRatings(db, m.ladderId, m.completedAt, prevMatchSeconds, bucketAt);
 
     let archivedLadder = false;
     if (ladder.status === 'settling' && !ladders.canSettleLadder(db, ladder)) {

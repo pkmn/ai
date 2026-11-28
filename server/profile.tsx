@@ -2,7 +2,7 @@ import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 
-import {AVATARS_DIR, RANKED_MAX_SE, RANKED_MIN_MATCHES} from '../db';
+import {AVATARS_DIR, RANKED_MAX_SE, RANKED_MIN_MATCHES, snapshotBucketAt} from '../db';
 import type * as db from '../db';
 import {Renderer, header, injectLiveBanner} from '../static/build';
 import * as util from '../static/util';
@@ -316,7 +316,7 @@ function renderVersionsLineageSvg(
   nowSec: number
 ): util.Html {
   const entriesChron = [...entriesDesc].reverse();
-  const todayUtc = util.formatUtcDate(nowSec);
+  const nowBucket = snapshotBucketAt(nowSec);
   const snapsByVer = new Map<number, db.LadderSnapshotHistoryRow[]>();
   for (const s of snapshots) {
     const list = snapsByVer.get(s.versionId) ?? [];
@@ -324,28 +324,34 @@ function renderVersionsLineageSvg(
     snapsByVer.set(s.versionId, list);
   }
 
-  const allDaysSet = new Set<string>();
-  const ptsByVer = new Map<number, Array<{day: string; elo: number; se: number}>>();
+  const allBucketsSet = new Set<number>();
+  const rawPtsByVer = new Map<number, Array<{bucketAt: number; elo: number; se: number}>>();
 
   for (const e of entriesChron) {
     const rawSnaps = (snapsByVer.get(e.versionId) ?? []).filter(r => r.matches > 0);
-    const pts = rawSnaps.map(r => ({day: r.dayUtc, elo: r.elo, se: r.se}));
-    const startDay = util.formatUtcDate(e.submittedAt);
+    const pts = rawSnaps.map(r => ({bucketAt: r.bucketAt, elo: r.elo, se: r.se}));
+    const startBucket = snapshotBucketAt(e.submittedAt);
     if (pts.length === 0) {
-      pts.push({day: startDay, elo: e.elo, se: e.se});
-      if (e.role !== 'retired' && todayUtc > startDay) {
-        pts.push({day: todayUtc, elo: e.elo, se: e.se});
+      pts.push({bucketAt: startBucket, elo: e.elo, se: e.se});
+      if (e.role !== 'retired' && nowBucket > startBucket) {
+        pts.push({bucketAt: nowBucket, elo: e.elo, se: e.se});
       }
-    } else if (e.role !== 'retired' && pts[pts.length - 1].day < todayUtc) {
-      pts.push({day: todayUtc, elo: e.elo, se: e.se});
+    } else if (e.role !== 'retired' && pts[pts.length - 1].bucketAt < nowBucket) {
+      pts.push({bucketAt: nowBucket, elo: e.elo, se: e.se});
     }
-    for (const pt of pts) allDaysSet.add(pt.day);
-    ptsByVer.set(e.versionId, pts);
+    for (const pt of pts) allBucketsSet.add(pt.bucketAt);
+    rawPtsByVer.set(e.versionId, pts);
   }
 
-  const allDays = [...allDaysSet].sort((a, b) => a.localeCompare(b));
-  const minDayMillis = allDays.length > 0 ? util.parseUtcDayMillis(allDays[0]) : 0;
-  const maxDayMillis = allDays.length > 0 ? util.parseUtcDayMillis(allDays[allDays.length - 1]) : 0;
+  const allBuckets = [...allBucketsSet].sort((a, b) => a - b);
+  const minBucket = allBuckets.length > 0 ? allBuckets[0] : nowBucket;
+  const maxBucket = allBuckets.length > 0 ? allBuckets[allBuckets.length - 1] : nowBucket;
+  const spanSeconds = Math.max(0, maxBucket - minBucket);
+
+  const ptsByVer = new Map<number, Array<{bucketAt: number; elo: number; se: number}>>();
+  for (const [verId, pts] of rawPtsByVer) {
+    ptsByVer.set(verId, render.downsampleHistorySeries(pts, spanSeconds));
+  }
 
   let minElo = 1500;
   let maxElo = 1750;
@@ -362,11 +368,11 @@ function renderVersionsLineageSvg(
   const yTop = 25;
   const yBottom = 185;
 
-  // Map YYYY-MM-DD dates proportionally by UTC timestamp rather than array index so irregular
+  // Map bucket timestamps proportionally by UTC seconds rather than array index so irregular
   // release cadence (e.g. rapid patch followed by weeks of steady play) is true to calendar time.
-  const mapX = (day: string): number => {
-    if (maxDayMillis <= minDayMillis) return xRight;
-    const frac = (util.parseUtcDayMillis(day) - minDayMillis) / (maxDayMillis - minDayMillis);
+  const mapX = (bucketAt: number): number => {
+    if (maxBucket <= minBucket) return xRight;
+    const frac = (bucketAt - minBucket) / (maxBucket - minBucket);
     return Math.round((xLeft + frac * (xRight - xLeft)) * 10) / 10;
   };
   const mapY = (elo: number): number => {
@@ -406,14 +412,15 @@ function renderVersionsLineageSvg(
     const e = entriesChron[i];
     const pts = ptsByVer.get(e.versionId) ?? [];
     if (pts.length === 0) continue;
-    const x0 = pts.length === 1 && entriesChron.length === 1 ? xLeft : mapX(pts[0].day);
+    const x0 = pts.length === 1 && entriesChron.length === 1 ? xLeft : mapX(pts[0].bucketAt);
     if (i > 0 && x0 > xLeft + 25 && x0 < xRight - 25) {
       releaseDividers.push(<line x1={x0} y1='18' x2={x0} y2='195' />);
     }
     const nearExisting = [...seenLabelX].some(prevX => Math.abs(prevX - x0) < 75);
     if (!nearExisting && x0 < xRight - 55) {
       seenLabelX.add(x0);
-      const dayLabel = `${render.formatShortDay(pts[0].day)} (${e.version})`;
+      const dayLabel =
+        `${render.formatShortDay(util.formatUtcDate(pts[0].bucketAt))} (${e.version})`;
       xLabels.push(<text x={x0} y='212'>{dayLabel}</text>);
     }
   }
@@ -435,7 +442,7 @@ function renderVersionsLineageSvg(
         {x: xLeft, y: mapY(pts[0].elo), pt: pts[0]},
         {x: xRight, y: mapY(pts[0].elo), pt: pts[0]},
       ]
-      : pts.map(pt => ({x: mapX(pt.day), y: mapY(pt.elo), pt}));
+      : pts.map(pt => ({x: mapX(pt.bucketAt), y: mapY(pt.elo), pt}));
 
     const isPrimary = e.versionId === primaryVerId;
     const ci = Math.round(1.96 * e.se);

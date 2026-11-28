@@ -2843,17 +2843,20 @@ describe('tournament standings', () => {
     const {telDb, alpha, vA, vB} = createTelemetryDb();
     try {
       const ins = telDb.db.prepare(`
-        INSERT INTO rating_snapshots (ladder_id, version_id, day_utc, matches, elo, se, lcb, gxe)
+        INSERT INTO rating_snapshots (ladder_id, version_id, bucket_at, matches, elo, se, lcb, gxe)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
       `);
-      ins.run('gen1ou20261109', vA.id, '2026-11-12', 12, 1620, 40, 1540, 62);
-      ins.run('gen1ou20261109', vA.id, '2026-11-10', 4, 1550, 60, 1430, 55);
-      ins.run('gen1ou20261109', vB.id, '2026-11-11', 8, 1480, 50, 1380, 48);
+      const t10 = Math.floor(Date.UTC(2026, 10, 10, 0) / 1000);
+      const t11 = Math.floor(Date.UTC(2026, 10, 11, 4) / 1000);
+      const t12 = Math.floor(Date.UTC(2026, 10, 12, 8) / 1000);
+      ins.run('gen1ou20261109', vA.id, t12, 12, 1620, 40, 1540, 62);
+      ins.run('gen1ou20261109', vA.id, t10, 4, 1550, 60, 1430, 55);
+      ins.run('gen1ou20261109', vB.id, t11, 8, 1480, 50, 1380, 48);
 
       const alphaSnaps = telDb.getRatingSnapshotsForLadder('gen1ou20261109', alpha.id);
-      expect(alphaSnaps.map(s => `${s.versionId}:${s.dayUtc}`)).toEqual([
-        `${vA.id}:2026-11-10`,
-        `${vA.id}:2026-11-12`,
+      expect(alphaSnaps.map(s => `${s.versionId}:${s.bucketAt}`)).toEqual([
+        `${vA.id}:${t10}`,
+        `${vA.id}:${t12}`,
       ]);
     } finally {
       telDb.close();
@@ -2865,16 +2868,18 @@ describe('tournament standings', () => {
     try {
       const beta = telDb.getAgentBySlug('beta')!;
       const ins = telDb.db.prepare(`
-        INSERT INTO rating_snapshots (ladder_id, version_id, day_utc, matches, elo, se, lcb, gxe)
+        INSERT INTO rating_snapshots (ladder_id, version_id, bucket_at, matches, elo, se, lcb, gxe)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
       `);
-      ins.run('gen1ou20261109', vA.id, '2026-11-10', 4, 1550, 60, 1430, 55);
-      ins.run('gen1ou20261109', vB.id, '2026-11-11', 8, 1480, 50, 1380, 48);
+      const t10 = Math.floor(Date.UTC(2026, 10, 10, 0) / 1000);
+      const t11 = Math.floor(Date.UTC(2026, 10, 11, 4) / 1000);
+      ins.run('gen1ou20261109', vA.id, t10, 4, 1550, 60, 1430, 55);
+      ins.run('gen1ou20261109', vB.id, t11, 8, 1480, 50, 1380, 48);
 
       const filtered = telDb.getRatingSnapshotsForLadder('gen1ou20261109', [alpha.id, beta.id]);
-      expect(filtered.map(s => `${s.agentId}:${s.dayUtc}`)).toEqual([
-        `${alpha.id}:2026-11-10`,
-        `${beta.id}:2026-11-11`,
+      expect(filtered.map(s => `${s.agentId}:${s.bucketAt}`)).toEqual([
+        `${alpha.id}:${t10}`,
+        `${beta.id}:${t11}`,
       ]);
     } finally {
       telDb.close();
@@ -3139,6 +3144,14 @@ describe('per-ladder qualification & migrations', () => {
           ''
         );
       }
+      if (file === 'rating-snapshots.sql') {
+        sql = sql
+          .replace('bucket_at INTEGER NOT NULL,', 'day_utc TEXT NOT NULL,')
+          .replace(
+            'PRIMARY KEY (ladder_id, version_id, bucket_at)',
+            'PRIMARY KEY (ladder_id, version_id, day_utc)'
+          );
+      }
       fs.writeFileSync(path.join(preSchemaDir, file), sql);
     }
 
@@ -3234,6 +3247,15 @@ describe('per-ladder qualification & migrations', () => {
         '0009-info-status.sql',
         '0010-unlimited-smoke-tests.sql',
         '0011-developer-api-tokens.sql',
+        '0012-rating-snapshot-buckets.sql',
+      ]);
+      expect(migratedDb.getRatingSnapshotsForLadder('gen1ou20261109')).toEqual([
+        expect.objectContaining({
+          versionId: 1,
+          bucketAt: Math.floor(Date.UTC(2025, 9, 9, 0) / 1000),
+          matches: 1,
+          elo: 1500,
+        }),
       ]);
       expect(migratedDb.getVersionBySlugAndLabel('magpie', '1.0.0')?.notified).toBe(true);
       expect(migratedDb.getPendingVersionDms()).toEqual([]);

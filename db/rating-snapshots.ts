@@ -1,5 +1,11 @@
 import {DatabaseSync} from 'node:sqlite';
 
+export const SNAPSHOT_BUCKET_SECONDS = 4 * 3600;
+
+export function snapshotBucketAt(epochSeconds: number): number {
+  return Math.floor(epochSeconds / SNAPSHOT_BUCKET_SECONDS) * SNAPSHOT_BUCKET_SECONDS;
+}
+
 export interface RatingSnapshotInput {
   versionId: number;
   matches: number;
@@ -20,7 +26,7 @@ export interface LadderSnapshotHistoryRow {
   agentSlug: string;
   agentName: string;
   version: string;
-  dayUtc: string;
+  bucketAt: number;
   matches: number;
   elo: number;
   se: number;
@@ -52,12 +58,12 @@ export function getRatingSnapshotsForLadder(
       agent_name: string;
     }>;
     if (versions.length === 0) return [];
-    // Seek PK (ladder_id, version_id, day_utc) per version instead of scanning all ladder rows.
+    // Seek PK (ladder_id, version_id, bucket_at) per version instead of scanning all ladder rows.
     const stmt = db.prepare(`
-      SELECT day_utc, matches, elo, se, lcb, gxe, rank_current
+      SELECT bucket_at, matches, elo, se, lcb, gxe, rank_current
       FROM rating_snapshots
       WHERE ladder_id = ? AND version_id = ?
-      ORDER BY day_utc ASC
+      ORDER BY bucket_at ASC
     `);
     const out: LadderSnapshotHistoryRow[] = [];
     for (const v of versions) {
@@ -70,7 +76,7 @@ export function getRatingSnapshotsForLadder(
           agentSlug: v.agent_slug,
           agentName: v.agent_name,
           version: v.version,
-          dayUtc: r.day_utc as string,
+          bucketAt: r.bucket_at as number,
           matches: r.matches as number,
           elo: r.elo as number,
           se: r.se as number,
@@ -83,7 +89,7 @@ export function getRatingSnapshotsForLadder(
     return out;
   }
 
-  // Order by (version_id, day_utc) to follow PK (ladder_id, version_id, day_utc) without a temp
+  // Order by (version_id, bucket_at) to follow PK (ladder_id, version_id, bucket_at) without a temp
   // B-tree sort; callers group by agent/version before plotting chronological series.
   const rows = db.prepare(`
     SELECT
@@ -93,7 +99,7 @@ export function getRatingSnapshotsForLadder(
       a.slug AS agent_slug,
       a.name AS agent_name,
       av.version,
-      rs.day_utc,
+      rs.bucket_at,
       rs.matches,
       rs.elo,
       rs.se,
@@ -105,7 +111,7 @@ export function getRatingSnapshotsForLadder(
     JOIN agents a ON a.id = av.agent_id
     WHERE rs.ladder_id = ?
       AND av.smoke_status = 'passed'
-    ORDER BY rs.version_id ASC, rs.day_utc ASC
+    ORDER BY rs.version_id ASC, rs.bucket_at ASC
   `).all(ladderId) as Array<Record<string, unknown>>;
 
   return rows.map(r => ({
@@ -115,7 +121,7 @@ export function getRatingSnapshotsForLadder(
     agentSlug: r.agent_slug as string,
     agentName: r.agent_name as string,
     version: r.version as string,
-    dayUtc: r.day_utc as string,
+    bucketAt: r.bucket_at as number,
     matches: r.matches as number,
     elo: r.elo as number,
     se: r.se as number,
@@ -125,22 +131,22 @@ export function getRatingSnapshotsForLadder(
   }));
 }
 
-// Overwrites each version's row for `dayUtc` on every post-match solve so historical SVG charts
-// retain end-of-day UTC ratings without storing per-match snapshots.
-export function upsertDailyRatingSnapshots(
+// Overwrites each version's row for `bucketAt` (4-hour UTC window) on every post-match solve so
+// historical SVG charts show early intraday curves without storing per-match snapshots.
+export function upsertRatingSnapshots(
   db: DatabaseSync,
   ladderId: string,
-  dayUtc: string,
+  bucketAt: number,
   entries: RatingSnapshotInput[]
 ) {
   const upsert = db.prepare(`
     INSERT INTO rating_snapshots (
-      ladder_id, version_id, day_utc, matches,
+      ladder_id, version_id, bucket_at, matches,
       elo, se, lcb, gxe,
       rank_current, rank_min, rank_max, rank_best
     )
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT(ladder_id, version_id, day_utc) DO UPDATE SET
+    ON CONFLICT(ladder_id, version_id, bucket_at) DO UPDATE SET
       matches = excluded.matches,
       elo = excluded.elo,
       se = excluded.se,
@@ -155,7 +161,7 @@ export function upsertDailyRatingSnapshots(
     upsert.run(
       ladderId,
       v.versionId,
-      dayUtc,
+      bucketAt,
       v.matches,
       v.elo,
       v.se,

@@ -769,7 +769,7 @@ describe('Arena live heartbeats & match completion', () => {
     const snapshots = db.db.prepare(
       'SELECT COUNT(*) AS cnt FROM rating_snapshots WHERE ladder_id = ?'
     ).get('gen1ou20261109') as {cnt: number};
-    expect(snapshots.cnt).toBe(2);
+    expect(snapshots.cnt).toBeGreaterThanOrEqual(4);
 
     const {doc} = await fetchLive();
     expect(doc.live).toBeUndefined();
