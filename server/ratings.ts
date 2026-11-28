@@ -160,7 +160,7 @@ interface LaplaceSolveOptions<T extends PairDerivativeTerm> {
 
 function solvePairwiseLaplace<T extends PairDerivativeTerm>(
   opts: LaplaceSolveOptions<T>
-): {covariance: Float64Array; hasPlayed: Uint8Array; playedCount: number} {
+): {covariance: Float64Array; hasPlayed: Uint8Array; playedCount: number; degree: Float64Array} {
   const {
     count: M,
     priorPrecision,
