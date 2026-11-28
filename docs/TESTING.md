@@ -76,7 +76,7 @@ substrings) to capture only affected states, and `--tolerance <px>` to relax pix
    `settling` season (`#season-select`), `archived` season (`<id>-logs.tar`), `upcoming` ladder.
 4. **`battles`:** Live VGC (`Initializing (/ready)`, `Team Preview` 6 HP circles, mid-battle 4
    brought, `Game 2 / 2` w/ Game 1 summary + swapped hashes), live Singles `Game 2 / 2` w/ Game 1
-   `[Timeout]` (default minimal orbs & opted-in `Show HP %` dedicated row), live `RAND` + Showdown
+   `[Timeout]` (default minimal orbs & opted-in `Show HP %` across live + expanded history), live `RAND` + Showdown
    viewer, expanded `RAND` & archived `VGC` replay rows (`Game 1`/`2`), expanded
    `[Timeout]`/`[Crash]`/clean rows, format filter, Page 2, `Idle`, `Smoke Testing`, `Stale`, empty
    history.

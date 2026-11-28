@@ -1245,6 +1245,30 @@ describe('mock scenarios & E2E lifecycle', () => {
             p1Game2MeanTurnMillis: 305,
             p2Game1MeanTurnMillis: 405,
             p2Game2MeanTurnMillis: 405,
+            p1Game1Pokemon: [
+              {percent: 84, color: 'green'},
+              {percent: 27, color: 'yellow'},
+              {percent: 0, color: 'fainted'},
+              {percent: 0, color: 'fainted'},
+            ],
+            p2Game1Pokemon: [
+              {percent: 0, color: 'fainted'},
+              {percent: 0, color: 'fainted'},
+              {percent: 0, color: 'fainted'},
+              {percent: 0, color: 'fainted'},
+            ],
+            p1Game2Pokemon: [
+              {percent: 61, color: 'green'},
+              {percent: 0, color: 'fainted'},
+              {percent: 0, color: 'fainted'},
+              {percent: 0, color: 'fainted'},
+            ],
+            p2Game2Pokemon: [
+              {percent: 0, color: 'fainted'},
+              {percent: 0, color: 'fainted'},
+              {percent: 0, color: 'fainted'},
+              {percent: 0, color: 'fainted'},
+            ],
             completedAt: nowSeconds,
           },
         });
@@ -1290,6 +1314,63 @@ describe('mock scenarios & E2E lifecycle', () => {
             '#battles-tbody tr[data-detail-for="vgc-sse-live-001"]:not(.hide)'
           ).textContent()
         ).toContain('42,43,44,45');
+
+        // Post-match expanded history row renders HP orbs and obeys the Show HP % toggle
+        const readDetailHpPct = () => livePage.evaluate(() => {
+          const detail = document.querySelector(
+            '#battles-tbody tr[data-detail-for="vgc-sse-live-001"] .battle-detail'
+          );
+          const pct = detail?.querySelector('.hp-pct');
+          return {
+            orbCount: detail?.querySelectorAll('.hp-orb').length ?? 0,
+            pctText: pct?.textContent ?? '',
+            pctVisible: pct ? getComputedStyle(pct).display !== 'none' : false,
+            checked: (document.getElementById('live-hp-pct') as HTMLInputElement | undefined)
+              ?.checked,
+          };
+        });
+        expect(await readDetailHpPct()).toEqual({
+          orbCount: 16,
+          pctText: '84%',
+          pctVisible: false,
+          checked: false,
+        });
+        await livePage.locator('#live-hp-pct').click();
+        expect(await readDetailHpPct()).toEqual({
+          orbCount: 16,
+          pctText: '84%',
+          pctVisible: true,
+          checked: true,
+        });
+        // Clicking orbs inside the expanded history row toggles Show HP % back off
+        await livePage
+          .locator('#battles-tbody tr[data-detail-for="vgc-sse-live-001"] .hp-orbs')
+          .first()
+          .click();
+        expect(await readDetailHpPct()).toEqual({
+          orbCount: 16,
+          pctText: '84%',
+          pctVisible: false,
+          checked: false,
+        });
+
+        // Re-enable Show HP % and verify it carries over to /projects/:slug/ match history and
+        // /arena/tournaments/2/ game history too!
+        await livePage.locator('#live-hp-pct').click();
+        await livePage.goto(`${viewBaseUrl}/projects/${p1Entry.agentSlug}/`, {
+          waitUntil: 'domcontentloaded',
+        });
+        await livePage.locator('label[for="lad-vgc"]').click();
+        await livePage.locator('#matches .profile-pane:not(.hide) tr.battle-row td')
+          .first()
+          .click({timeout: 5000});
+        const profileHpPctVisible = await livePage.evaluate(() => {
+          const pct = document.querySelector(
+            '#matches tr.battle-detail-row:not(.hide) .battle-detail .hp-pct'
+          );
+          return pct ? getComputedStyle(pct).display !== 'none' : false;
+        });
+        expect(profileHpPctVisible).toBe(true);
 
         // Part B: `/arena/tournaments/2/` multi-table spectating, live game-complete & next!
         const t2Entrants = sseDb.getTournamentEntrants('2');
@@ -1505,8 +1586,24 @@ describe('mock scenarios & E2E lifecycle', () => {
                 outcome: 'W',
                 turns: 12,
                 endReason: 'normal',
-                p1: {bankSeconds: 118, meanTurnMillis: 310, peakRam: 4096},
-                p2: {bankSeconds: 105, meanTurnMillis: 420, peakRam: 3072},
+                p1: {
+                  bankSeconds: 118,
+                  meanTurnMillis: 310,
+                  peakRam: 4096,
+                  pokemon: [
+                    {percent: 73, color: 'green'},
+                    {percent: 0, color: 'fainted'},
+                  ],
+                },
+                p2: {
+                  bankSeconds: 105,
+                  meanTurnMillis: 420,
+                  peakRam: 3072,
+                  pokemon: [
+                    {percent: 0, color: 'fainted'},
+                    {percent: 0, color: 'fainted'},
+                  ],
+                },
               },
             ],
             completedAt: nowSeconds + 10,
@@ -1530,6 +1627,16 @@ describe('mock scenarios & E2E lifecycle', () => {
         expect(detailText).toContain('12 turns');
         expect(detailText).toContain('310 ms/turn');
         expect(detailText).toContain('4,096 MiB');
+        expect(await livePage.evaluate(() => {
+          const pct = document.querySelector(
+            '#games-tbody tr[data-detail-for="t2-e2e-live-2"] .battle-detail .hp-pct'
+          );
+          return {
+            text: pct?.textContent ?? '',
+            visible: pct ? getComputedStyle(pct).display !== 'none' : false,
+          };
+        })).toEqual({text: '73%', visible: true});
+        await livePage.evaluate(() => localStorage.removeItem('pkmn-live-hp-percent'));
         await livePage.waitForSelector(
           '#games-tbody tr[data-detail-for="t2-e2e-live-2"] iframe.replay-viewer-frame'
         );

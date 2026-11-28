@@ -685,6 +685,55 @@ function buildSampleSidePokemon(slot: 'p1' | 'p2', mons: string[], isRandom: boo
   }));
 }
 
+function buildMockFinishedGamePokemon(
+  format: string,
+  outcome: ratings.GameOutcome,
+  endReason: string,
+  salt: number
+): {p1: arena.PokemonHealth[]; p2: arena.PokemonHealth[]} {
+  const size = format.toLowerCase().includes('vgc') ? 4 : 6;
+  const hpPool: ReadonlyArray<readonly [number, number]> = [
+    [250, 250],
+    [186, 240],
+    [142, 220],
+    [101, 201],
+    [98, 220],
+    [64, 210],
+    [36, 200],
+    [21, 195],
+  ];
+  const makeSide = (aliveCount: number, offset: number): arena.PokemonHealth[] => {
+    const mons: arena.PokemonHealth[] = [];
+    const clamped = Math.max(0, Math.min(size, aliveCount));
+    for (let i = 0; i < clamped; i++) {
+      const [hp, maxhp] = hpPool[(Math.abs(salt) + offset + i * 3) % hpPool.length];
+      mons.push(arena.computePokemonHealth(hp, maxhp, format));
+    }
+    while (mons.length < size) {
+      mons.push({percent: 0, color: 'fainted'});
+    }
+    return mons;
+  };
+
+  if (outcome === 'T') {
+    const p1Alive = 1 + (Math.abs(salt) % Math.min(2, size));
+    const p2Alive = 1 + (Math.abs(salt + 1) % Math.min(2, size));
+    return {p1: makeSide(p1Alive, 1), p2: makeSide(p2Alive, 4)};
+  }
+
+  const isFault = endReason !== 'win' && endReason !== 'normal';
+  const winnerAlive = isFault
+    ? Math.min(size, 2 + (Math.abs(salt) % Math.max(1, size - 1)))
+    : 1 + (Math.abs(salt) % Math.min(4, size));
+  const loserAlive = isFault
+    ? Math.min(size, 1 + (Math.abs(salt >> 2) % Math.max(1, size - 1)))
+    : 0;
+
+  return outcome === 'W'
+    ? {p1: makeSide(winnerAlive, 0), p2: makeSide(loserAlive, 5)}
+    : {p1: makeSide(loserAlive, 2), p2: makeSide(winnerAlive, 3)};
+}
+
 function buildShowdownTournamentLog(opts: {
   format: string;
   p1Name: string;
@@ -2700,6 +2749,18 @@ export class Runner {
     }
 
     const cpuDelta = ((this.state.matchSeq % 3) - 1) * 0.1;
+    const g1Pokemon = buildMockFinishedGamePokemon(
+      ladder.format,
+      g1,
+      g1Reason,
+      this.state.matchSeq * 2
+    );
+    const g2Pokemon = buildMockFinishedGamePokemon(
+      ladder.format,
+      g2,
+      g2Reason,
+      this.state.matchSeq * 2 + 1
+    );
     const matchPayload: db.CompletedMatchPayload = {
       id: matchId,
       ladderId: ladder.id,
@@ -2749,6 +2810,10 @@ export class Runner {
       p1Game2CpuCores: Math.max(0.1, Math.round((p1Cpu - cpuDelta) * 10) / 10),
       p2Game1CpuCores: Math.max(0.1, Math.round((p2Cpu - cpuDelta) * 10) / 10),
       p2Game2CpuCores: Math.max(0.1, Math.round((p2Cpu + cpuDelta) * 10) / 10),
+      p1Game1Pokemon: g1Pokemon.p1,
+      p1Game2Pokemon: g2Pokemon.p1,
+      p2Game1Pokemon: g1Pokemon.p2,
+      p2Game2Pokemon: g2Pokemon.p2,
       ...(p1CantMove > 0 || p1Target > 0 || p1Unavail > 0
         ? {
           p1Errors: {
@@ -3687,31 +3752,42 @@ export class Runner {
           const p1Init = 420 + ((p1Ent.versionId * 59 + opts.seq * 19) % 360);
           const p2Init = 440 + ((p2Ent.versionId * 61 + opts.seq * 23) % 360);
 
-          games = outcomes.map((out, idx) => ({
-            gameNumber: idx + 1,
-            seed: idx === 0 ? opts.baseSeed : `10,${20 + idx},${id},${opts.seq}`,
-            outcome: out,
-            turns: turnsList[idx],
-            endReason: out === 'T' ? 'tie-100-turns' : 'win',
-            p1: {
-              bankSeconds: p1Banks[idx],
-              initMillis: idx === 0 ? p1Init : 0,
-              ...(tourHasPreview
-                ? {teamPreviewMillis: Math.max(40, Math.round(baseP1Mean * 1.4) + idx * 7)}
-                : {}),
-              meanTurnMillis: Math.max(10, baseP1Mean + (idx === 0 ? -12 : idx === 1 ? 10 : 4)),
-              peakRam: Math.max(128, baseP1Ram - (idx === 0 ? 64 : idx === 1 ? 24 : 0)),
-            },
-            p2: {
-              bankSeconds: p2Banks[idx],
-              initMillis: idx === 0 ? p2Init : 0,
-              ...(tourHasPreview
-                ? {teamPreviewMillis: Math.max(40, Math.round(baseP2Mean * 1.4) - idx * 5)}
-                : {}),
-              meanTurnMillis: Math.max(10, baseP2Mean + (idx === 0 ? 8 : idx === 1 ? -10 : 3)),
-              peakRam: Math.max(128, baseP2Ram - (idx === 0 ? 52 : idx === 1 ? 18 : 0)),
-            },
-          }));
+          games = outcomes.map((out, idx) => {
+            const endReason = out === 'T' ? 'tie-100-turns' : 'win';
+            const health = buildMockFinishedGamePokemon(
+              tour.format,
+              out,
+              endReason,
+              opts.seq * 7 + idx
+            );
+            return {
+              gameNumber: idx + 1,
+              seed: idx === 0 ? opts.baseSeed : `10,${20 + idx},${id},${opts.seq}`,
+              outcome: out,
+              turns: turnsList[idx],
+              endReason,
+              p1: {
+                bankSeconds: p1Banks[idx],
+                initMillis: idx === 0 ? p1Init : 0,
+                ...(tourHasPreview
+                  ? {teamPreviewMillis: Math.max(40, Math.round(baseP1Mean * 1.4) + idx * 7)}
+                  : {}),
+                meanTurnMillis: Math.max(10, baseP1Mean + (idx === 0 ? -12 : idx === 1 ? 10 : 4)),
+                peakRam: Math.max(128, baseP1Ram - (idx === 0 ? 64 : idx === 1 ? 24 : 0)),
+                pokemon: health.p1,
+              },
+              p2: {
+                bankSeconds: p2Banks[idx],
+                initMillis: idx === 0 ? p2Init : 0,
+                ...(tourHasPreview
+                  ? {teamPreviewMillis: Math.max(40, Math.round(baseP2Mean * 1.4) - idx * 5)}
+                  : {}),
+                meanTurnMillis: Math.max(10, baseP2Mean + (idx === 0 ? 8 : idx === 1 ? -10 : 3)),
+                peakRam: Math.max(128, baseP2Ram - (idx === 0 ? 52 : idx === 1 ? 18 : 0)),
+                pokemon: health.p2,
+              },
+            };
+          });
 
           if (opts.shouldEmitLog) {
             logs = outcomes.map(out => buildShowdownTournamentLog({
@@ -3733,12 +3809,19 @@ export class Runner {
           const p2Mean = isSf
             ? 270 + ((p2Ent.versionId * 41 + g * 23) % 340)
             : 240 + ((p2Ent.versionId * 41 + opts.seq * 17) % 380);
+          const endReason = outcome === 'T' ? 'tie-100-turns' : 'win';
+          const health = buildMockFinishedGamePokemon(
+            tour.format,
+            outcome,
+            endReason,
+            opts.seq * 5 + g
+          );
           games = [
             {
               gameNumber: 1,
               seed: opts.baseSeed,
               outcome,
-              endReason: outcome === 'T' ? 'tie-100-turns' : 'win',
+              endReason,
               turns: isSf ? (isVgc ? 10 : 34) : sampleTurns(outcome),
               p1: {
                 bankSeconds: isSf ? tourBankBase + 18 : tourBankBase + this.nextInt(50),
@@ -3750,6 +3833,7 @@ export class Runner {
                 peakRam: isSf
                   ? 2400 + ((p1Ent.versionId * 431 + g * 107) % 8200)
                   : 1850 + ((p1Ent.versionId * 431 + opts.seq * 97) % 8600),
+                pokemon: health.p1,
               },
               p2: {
                 bankSeconds: isSf
@@ -3763,6 +3847,7 @@ export class Runner {
                 peakRam: isSf
                   ? 2600 + ((p2Ent.versionId * 479 + g * 127) % 8200)
                   : 2100 + ((p2Ent.versionId * 479 + opts.seq * 113) % 8600),
+                pokemon: health.p2,
               },
             },
           ];

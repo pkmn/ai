@@ -1030,9 +1030,12 @@ export function buildScenarios(wikiSha: string): Scenario[] {
     {
       name: 'arena-battles-singles-hp-pct',
       section: 'battles',
-      title: 'Live (6v6 Singles HP %)',
+      title: 'Live + History (6v6 Singles HP %)',
       path: '/arena/battles/',
-      click: '#live-hp-pct',
+      act: async page => {
+        await page.locator('#live-hp-pct').click();
+        await page.locator('tr.battle-row[data-fmt="sv"] td:first-child').first().click();
+      },
       setup: fixture => {
         fixture.arenaHandle.setLiveState(singlesLiveState([
           {percent: 100, color: 'green'},
