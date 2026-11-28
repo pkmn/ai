@@ -1785,6 +1785,18 @@ export class Coordinator {
 
     const p1 = {g1: summarizeGameStats(game1.p1), g2: summarizeGameStats(g2Res.p2)};
     const p2 = {g1: summarizeGameStats(game1.p2), g2: summarizeGameStats(g2Res.p1)};
+    const g1Health = arena.extractBattlePokemonHealth({
+      format: match.format,
+      p1Pokemon: game1.p1.pokemon,
+      p2Pokemon: game1.p2.pokemon,
+      finished: true,
+    });
+    const g2Health = arena.extractBattlePokemonHealth({
+      format: match.format,
+      p1Pokemon: g2Res.p2.pokemon,
+      p2Pokemon: g2Res.p1.pokemon,
+      finished: true,
+    });
     const p1CpuCores = meanOptionalCores(p1.g1.cpuCores, p1.g2.cpuCores);
     const p2CpuCores = meanOptionalCores(p2.g1.cpuCores, p2.g2.cpuCores);
     const p1Errors = sumProtocolErrors(p1.g1.errors, p1.g2.errors);
@@ -1838,6 +1850,10 @@ export class Coordinator {
         ...(p1.g2.cpuCores !== undefined ? {p1Game2CpuCores: p1.g2.cpuCores} : {}),
         ...(p2.g1.cpuCores !== undefined ? {p2Game1CpuCores: p2.g1.cpuCores} : {}),
         ...(p2.g2.cpuCores !== undefined ? {p2Game2CpuCores: p2.g2.cpuCores} : {}),
+        ...(g1Health.p1.length > 0 ? {p1Game1Pokemon: g1Health.p1} : {}),
+        ...(g2Health.p1.length > 0 ? {p1Game2Pokemon: g2Health.p1} : {}),
+        ...(g1Health.p2.length > 0 ? {p2Game1Pokemon: g1Health.p2} : {}),
+        ...(g2Health.p2.length > 0 ? {p2Game2Pokemon: g2Health.p2} : {}),
         ...(p1CpuCores !== undefined ? {p1CpuCores} : {}),
         ...(p2CpuCores !== undefined ? {p2CpuCores} : {}),
         ...(p1Errors ? {p1Errors} : {}),
@@ -1950,6 +1966,7 @@ export class Coordinator {
           initMillis: g1.p1.initMillis,
           teamPreviewMillis: g1.p1.teamPreviewMillis,
           meanTurnMillis: g1.p1.turnMillis,
+          ...(g1.p1.pokemon ? {pokemon: g1.p1.pokemon} : {}),
         },
         p2: {
           bankSeconds: g1.p2.bankSeconds,
@@ -1957,6 +1974,7 @@ export class Coordinator {
           initMillis: g1.p2.initMillis,
           teamPreviewMillis: g1.p2.teamPreviewMillis,
           meanTurnMillis: g1.p2.turnMillis,
+          ...(g1.p2.pokemon ? {pokemon: g1.p2.pokemon} : {}),
         },
       });
       return aborted ? 'aborted' : 'resumed';
@@ -2268,6 +2286,12 @@ export class Coordinator {
         ...(isRandom && g1Res.winHistory ? {winHistory: g1Res.winHistory} : {}),
       });
 
+      const g1FinalHealth = arena.extractBattlePokemonHealth({
+        format: ladder.format,
+        p1Pokemon: g1Res.p1.pokemon,
+        p2Pokemon: g1Res.p2.pokemon,
+        finished: true,
+      });
       this.stateDb.checkpointGame1Complete({
         id: matchId,
         outcome: g1Res.outcome,
@@ -2279,6 +2303,7 @@ export class Coordinator {
           initMillis: g1Res.p1.initMillis,
           teamPreviewMillis: g1Res.p1.teamPreviewMillis,
           turnMillis: g1Res.p1.meanTurnMillis,
+          ...(g1FinalHealth.p1.length > 0 ? {pokemon: g1FinalHealth.p1} : {}),
         },
         p2: {
           bankSeconds: g1Res.p2.bankSeconds,
@@ -2286,6 +2311,7 @@ export class Coordinator {
           initMillis: g1Res.p2.initMillis,
           teamPreviewMillis: g1Res.p2.teamPreviewMillis,
           turnMillis: g1Res.p2.meanTurnMillis,
+          ...(g1FinalHealth.p2.length > 0 ? {pokemon: g1FinalHealth.p2} : {}),
         },
       });
       g1Checkpointed = true;

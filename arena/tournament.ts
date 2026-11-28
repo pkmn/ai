@@ -86,6 +86,7 @@ export interface GamePlayerStats {
   teamPreviewMillis?: number;
   meanTurnMillis: number;
   peakRam: number;
+  pokemon?: arena.PokemonHealth[];
   infoCompliance?: engine.InfoCompliance;
   errors?: engine.ProtocolErrorCounts;
   stderr?: string;
@@ -1106,6 +1107,13 @@ export class ConcurrentGame {
             ? 'T'
             : undefined;
 
+    const finalHealth = arena.extractBattlePokemonHealth({
+      format: this.format,
+      p1Pokemon: this.battle?.getPokemon('p1'),
+      p2Pokemon: this.battle?.getPokemon('p2'),
+      finished: true,
+    });
+
     return {
       winner: this.winner,
       outcome,
@@ -1113,12 +1121,15 @@ export class ConcurrentGame {
       turns: this.currentTurn,
       endReason: this.endReason,
       omniscientLog: this.getFullLog(),
-      p1: this.buildSingleBattleStats(this.p1),
-      p2: this.buildSingleBattleStats(this.p2),
+      p1: this.buildSingleBattleStats(this.p1, finalHealth.p1),
+      p2: this.buildSingleBattleStats(this.p2, finalHealth.p2),
     };
   }
 
-  private buildSingleBattleStats(player: RemoteTournamentPlayer) {
+  private buildSingleBattleStats(
+    player: RemoteTournamentPlayer,
+    pokemon?: arena.PokemonHealth[]
+  ) {
     const teamPreviewMillis = player.telemetry.teamPreviewCount > 0
       ? Math.max(
         1,
@@ -1141,6 +1152,7 @@ export class ConcurrentGame {
         )
         : 1,
       peakRam: player.telemetry.peakRam,
+      ...(pokemon && pokemon.length > 0 ? {pokemon} : {}),
       infoCompliance: this.infoCoalescer.getCompliance(player.slot),
     };
   }
@@ -1389,6 +1401,7 @@ export class ConcurrentGame {
               : {}),
             meanTurnMillis: g.p1.meanTurnMillis,
             peakRam: g.p1.peakRam > 1 ? g.p1.peakRam : p1PeakRam,
+            ...(g.p1.pokemon ? {pokemon: g.p1.pokemon} : {}),
             infoCompliance: g.p1.infoCompliance,
           },
           p2: {
@@ -1399,6 +1412,7 @@ export class ConcurrentGame {
               : {}),
             meanTurnMillis: g.p2.meanTurnMillis,
             peakRam: g.p2.peakRam > 1 ? g.p2.peakRam : p2PeakRam,
+            ...(g.p2.pokemon ? {pokemon: g.p2.pokemon} : {}),
             infoCompliance: g.p2.infoCompliance,
           },
         });

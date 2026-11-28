@@ -1,6 +1,7 @@
 import {DatabaseSync} from 'node:sqlite';
 
 import {SIM_VERSION, TeamMode} from '../../db/ladders';
+import {PokemonHealth, parsePokemonHealthJson, serializePokemonHealth} from '../../db/matches';
 import {GameOutcome} from '../../server/ratings';
 
 import {ExecutionMode} from './local-agents';
@@ -26,6 +27,7 @@ export interface CheckpointGameStats {
   initMillis?: number;
   teamPreviewMillis?: number;
   turnMillis: number;
+  pokemon?: PokemonHealth[];
 }
 
 export interface CheckpointGame1 {
@@ -116,10 +118,14 @@ interface RawLocalMatchRow {
   g1_p2_init_millis: number | null;
   g1_p1_team_preview_millis: number | null;
   g1_p2_team_preview_millis: number | null;
+  g1_p1_pokemon: string | null;
+  g1_p2_pokemon: string | null;
 }
 
 function mapLocalMatchRow(raw: RawLocalMatchRow): LocalMatchCheckpoint {
   const hasG1 = raw.g1_outcome !== null;
+  const g1P1Pokemon = parsePokemonHealthJson(raw.g1_p1_pokemon);
+  const g1P2Pokemon = parsePokemonHealthJson(raw.g1_p2_pokemon);
   return {
     id: raw.id,
     ladderId: raw.ladder_id,
@@ -162,6 +168,7 @@ function mapLocalMatchRow(raw: RawLocalMatchRow): LocalMatchCheckpoint {
             initMillis: raw.g1_p1_init_millis ?? undefined,
             teamPreviewMillis: raw.g1_p1_team_preview_millis ?? undefined,
             turnMillis: raw.g1_p1_turn_millis!,
+            ...(g1P1Pokemon !== undefined ? {pokemon: g1P1Pokemon} : {}),
           },
           p2: {
             bankSeconds: raw.g1_p2_bank_seconds!,
@@ -169,6 +176,7 @@ function mapLocalMatchRow(raw: RawLocalMatchRow): LocalMatchCheckpoint {
             initMillis: raw.g1_p2_init_millis ?? undefined,
             teamPreviewMillis: raw.g1_p2_team_preview_millis ?? undefined,
             turnMillis: raw.g1_p2_turn_millis!,
+            ...(g1P2Pokemon !== undefined ? {pokemon: g1P2Pokemon} : {}),
           },
           completedAt: raw.g1_completed_at ?? undefined,
         },
@@ -238,6 +246,8 @@ export function checkpointGame1Complete(db: DatabaseSync, input: CompleteGame1In
         g1_p2_team_preview_millis = ?,
         g1_p1_turn_millis = ?,
         g1_p2_turn_millis = ?,
+        g1_p1_pokemon = ?,
+        g1_p2_pokemon = ?,
         g1_completed_at = ?
     WHERE id = ?
   `).run(
@@ -254,6 +264,8 @@ export function checkpointGame1Complete(db: DatabaseSync, input: CompleteGame1In
     input.p2.teamPreviewMillis !== undefined ? Math.round(input.p2.teamPreviewMillis) : null,
     input.p1.turnMillis,
     input.p2.turnMillis,
+    serializePokemonHealth(input.p1.pokemon),
+    serializePokemonHealth(input.p2.pokemon),
     completedAt,
     input.id
   );

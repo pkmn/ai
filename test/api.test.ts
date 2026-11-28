@@ -3568,6 +3568,202 @@ describe('createServerApp production HTTP hardening', () => {
     }
   });
 
+  test('sanitizes and persists final pokemon health on match-complete and tournament game-complete',
+    async () => {
+      db.syncLaddersFromYaml(LADDERS_YAML, 1_760_000_000);
+      syncQualifiedProjects(db, tmpDir, 1_760_000_000);
+      const zero = db.getAgentBySlug('0-error')!;
+      const foul = db.getAgentBySlug('foul-play')!;
+      const dev = db.getDeveloperByGitHub('pre')!;
+      const vgcLadderId = 'gen9championsvgc2026regmc';
+      const vgcTeams = Array.from({length: 20}, (_, idx) => `packed-team-${idx + 1}`);
+      const v1 = db.createSubmission({
+        agentId: zero.id,
+        developerId: dev.id,
+        version: '1.0.0',
+        package: 'bundle',
+        url: 'https://github.com/pkmn/0-error.tar.zst',
+        sha256: SHA,
+        ladderIds: [vgcLadderId],
+        teamsByLadder: {[vgcLadderId]: vgcTeams},
+        now: 1_760_000_010,
+      });
+      const v2 = db.createSubmission({
+        agentId: foul.id,
+        developerId: dev.id,
+        version: '1.0.0',
+        package: 'bundle',
+        url: 'https://github.com/pkmn/foul-play.tar.zst',
+        sha256: SHA,
+        ladderIds: [vgcLadderId],
+        teamsByLadder: {[vgcLadderId]: vgcTeams},
+        now: 1_760_000_010,
+      });
+      db.upsertTournament({
+        id: '1',
+        name: 'Tour 1',
+        format: 'gen9ou',
+        version: '0.11.0',
+        startsAt: 1_760_000_000,
+        status: 'running',
+        gamesPerMatchup: 4,
+        parallelTables: 2,
+        hardware: 'L4',
+      });
+      db.upsertTournamentEntrant({
+        tournamentId: '1',
+        agentId: zero.id,
+        versionId: v1.id,
+        seed: 1,
+      });
+      db.upsertTournamentEntrant({
+        tournamentId: '1',
+        agentId: foul.id,
+        versionId: v2.id,
+        seed: 2,
+      });
+      const app = polka();
+      const ctrl = arena.register(app, {
+        db,
+        arenaSecret: ARENA_SECRET,
+        publicDir: tmpDir,
+      });
+      const srv = await startTestServer(app);
+      try {
+        const res = await fetch(`${srv.baseUrl}/api/arena/match-complete`, {
+          method: 'POST',
+          headers: {
+            authorization: `Bearer ${ARENA_SECRET}`,
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify({
+            match: {
+              id: 'gen9championsvgc2026regmc-0000088',
+              ladderId: vgcLadderId,
+              p1VersionId: v1.id,
+              p2VersionId: v2.id,
+              seed: '7,8,9,10',
+              game1Outcome: 'W',
+              game2Outcome: 'L',
+              category: 'WL',
+              game1Turns: 11,
+              game2Turns: 12,
+              game1EndReason: 'win',
+              game2EndReason: 'win',
+              p1Game1PeakRam: 900,
+              p1Game2PeakRam: 920,
+              p2Game1PeakRam: 880,
+              p2Game2PeakRam: 870,
+              p1Game1BankSeconds: 390,
+              p1Game2BankSeconds: 380,
+              p2Game1BankSeconds: 375,
+              p2Game2BankSeconds: 385,
+              p1Game1MeanTurnMillis: 240,
+              p1Game2MeanTurnMillis: 260,
+              p2Game1MeanTurnMillis: 280,
+              p2Game2MeanTurnMillis: 250,
+              // Raw sim party entries should be sanitized to `{percent, color}` with alive first
+              p1Game1Pokemon: [
+                {ident: 'p1: Incineroar', condition: '0 fnt', active: true},
+                {ident: 'p1: Flutter Mane', condition: '101/201', active: false},
+                {ident: 'p1: Rillaboom', condition: '200/200', active: false},
+                {ident: 'p1: Urshifu', condition: '0 fnt', active: false},
+              ],
+              p2Game1Pokemon: [
+                {percent: 0, color: 'fainted'},
+                {percent: 0, color: 'fainted'},
+                {percent: 0, color: 'fainted'},
+                {percent: 0, color: 'fainted'},
+              ],
+              completedAt: 1_760_000_250,
+            },
+          }),
+        });
+        expect(res.status).toBe(200);
+
+        const battlesRes = await fetch(`${srv.baseUrl}/api/battles.json?slot=vgc`);
+        expect(battlesRes.status).toBe(200);
+        const battlesJson = await battlesRes.json() as {
+          matches: arena.BattleHistoryEntry[];
+        };
+        const rawBody = JSON.stringify(battlesJson);
+        expect(rawBody).not.toContain('Incineroar');
+        expect(rawBody).not.toContain('Flutter Mane');
+        const saved = battlesJson.matches.find(m => m.id === 'gen9championsvgc2026regmc-0000088');
+        expect(saved?.games[0].p1.pokemon).toEqual([
+          {percent: 50, color: 'green'},
+          {percent: 100, color: 'green'},
+          {percent: 0, color: 'fainted'},
+          {percent: 0, color: 'fainted'},
+        ]);
+        expect(saved?.games[0].p2.pokemon).toEqual([
+          {percent: 0, color: 'fainted'},
+          {percent: 0, color: 'fainted'},
+          {percent: 0, color: 'fainted'},
+          {percent: 0, color: 'fainted'},
+        ]);
+        expect(saved?.games[1].p1.pokemon).toBeUndefined();
+
+        const tourRes = await fetch(`${srv.baseUrl}/api/arena/tournaments/1/game-complete`, {
+          method: 'POST',
+          headers: {
+            authorization: `Bearer ${ARENA_SECRET}`,
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify({
+            game: {
+              id: 't1-rr-1-2-g001',
+              stage: 'Round Robin',
+              cycle: 1,
+              matchupGame: 1,
+              outcome: 'W',
+              p1: {versionId: v1.id, team: ''},
+              p2: {versionId: v2.id, team: ''},
+              games: [{
+                gameNumber: 1,
+                seed: '1,2,3,4',
+                outcome: 'W',
+                turns: 28,
+                endReason: 'win',
+                p1: {
+                  bankSeconds: 130,
+                  meanTurnMillis: 190,
+                  peakRam: 1200,
+                  pokemon: [
+                    {ident: 'p1: Great Tusk', condition: '0 fnt', active: true},
+                    {ident: 'p1: Kingambit', condition: '64/200', active: false},
+                  ],
+                },
+                p2: {
+                  bankSeconds: 118,
+                  meanTurnMillis: 210,
+                  peakRam: 1150,
+                  pokemon: [
+                    {percent: 0, color: 'fainted'},
+                    {percent: 0, color: 'fainted'},
+                  ],
+                },
+              }],
+              completedAt: 1_760_000_260,
+            },
+          }),
+        });
+        expect(tourRes.status).toBe(200);
+        const savedTour = db.getTournamentGame('t1-rr-1-2-g001');
+        expect(savedTour?.games[0].p1.pokemon).toEqual([
+          {percent: 32, color: 'yellow'},
+          {percent: 0, color: 'fainted'},
+        ]);
+        expect(savedTour?.games[0].p2.pokemon).toEqual([
+          {percent: 0, color: 'fainted'},
+          {percent: 0, color: 'fainted'},
+        ]);
+      } finally {
+        ctrl.close();
+        await srv.close();
+      }
+    });
+
   test('nginx upstream keepalive_timeout stays below Node keepAliveTimeout', () => {
     const conf = fs.readFileSync(root('config', 'nginx.conf'), 'utf8');
     const upstreamIdx = conf.indexOf('upstream pkmn_node {');

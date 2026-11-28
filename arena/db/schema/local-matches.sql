@@ -72,7 +72,10 @@ CREATE TABLE IF NOT EXISTS local_matches (
   g1_p1_init_millis INTEGER,
   g1_p2_init_millis INTEGER,
   g1_p1_team_preview_millis INTEGER,
-  g1_p2_team_preview_millis INTEGER
+  g1_p2_team_preview_millis INTEGER,
+  -- Sanitized final party health (`[{"percent":0..100,"color":...}]`) at the end of Game 1.
+  g1_p1_pokemon TEXT,
+  g1_p2_pokemon TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_local_matches_status

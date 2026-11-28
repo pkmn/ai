@@ -107,14 +107,10 @@ const MAX_GAME_COMPLETE_BODY_BYTES = 8 * 1024 * 1024;
 const MAX_ARCHIVE_BYTES = 512 * 1024 * 1024;
 const RECENT_MATCHES_LIMIT = 25;
 
-const VALID_POKEMON_COLORS = new Set<PokemonColor>(['green', 'yellow', 'red', 'fainted']);
+const VALID_POKEMON_COLORS = new Set<db.PokemonColor>(['green', 'yellow', 'red', 'fainted']);
 
-export type PokemonColor = 'green' | 'yellow' | 'red' | 'fainted';
-
-export interface PokemonHealth {
-  percent: number;
-  color: PokemonColor;
-}
+export type PokemonColor = db.PokemonColor;
+export type PokemonHealth = db.PokemonHealth;
 
 export type LivePhase = 'init' | 'preview' | 'battle';
 
@@ -2684,7 +2680,31 @@ export function register(app: polka.Polka, options: Options): Handle {
       const rawG1Log = checkLog('game1Log', body.game1Log);
       const rawG2Log = checkLog('game2Log', body.game2Log);
 
-      const {duplicate, archivedLadder} = db.recordCompletedMatch({match});
+      const g1Health = match.p1Game1Pokemon || match.p2Game1Pokemon
+        ? extractBattlePokemonHealth({
+          format: targetLadder?.format,
+          p1Pokemon: match.p1Game1Pokemon,
+          p2Pokemon: match.p2Game1Pokemon,
+          finished: true,
+        })
+        : undefined;
+      const g2Health = match.p1Game2Pokemon || match.p2Game2Pokemon
+        ? extractBattlePokemonHealth({
+          format: targetLadder?.format,
+          p1Pokemon: match.p1Game2Pokemon,
+          p2Pokemon: match.p2Game2Pokemon,
+          finished: true,
+        })
+        : undefined;
+      const sanitizedMatch: db.CompletedMatchPayload = {
+        ...match,
+        p1Game1Pokemon: g1Health && g1Health.p1.length > 0 ? g1Health.p1 : undefined,
+        p2Game1Pokemon: g1Health && g1Health.p2.length > 0 ? g1Health.p2 : undefined,
+        p1Game2Pokemon: g2Health && g2Health.p1.length > 0 ? g2Health.p1 : undefined,
+        p2Game2Pokemon: g2Health && g2Health.p2.length > 0 ? g2Health.p2 : undefined,
+      };
+
+      const {duplicate, archivedLadder} = db.recordCompletedMatch({match: sanitizedMatch});
 
       const ladderRow = db.getLadder(match.ladderId);
       if (
@@ -2998,6 +3018,24 @@ export function register(app: polka.Polka, options: Options): Handle {
       const game: db.CompletedTournamentGamePayload = {
         ...body.game,
         tournamentId: tournament.id,
+        games: body.game.games.map(gm => {
+          if (!gm.p1?.pokemon && !gm.p2?.pokemon) return gm;
+          const health = extractBattlePokemonHealth({
+            format: tournament.format,
+            p1Pokemon: gm.p1?.pokemon,
+            p2Pokemon: gm.p2?.pokemon,
+            finished: true,
+          });
+          return {
+            ...gm,
+            ...(gm.p1
+              ? {p1: {...gm.p1, pokemon: health.p1.length > 0 ? health.p1 : undefined}}
+              : {}),
+            ...(gm.p2
+              ? {p2: {...gm.p2, pokemon: health.p2.length > 0 ? health.p2 : undefined}}
+              : {}),
+          };
+        }),
       };
 
       const nextStatus = body.tournamentStatus;

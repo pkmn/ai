@@ -545,6 +545,13 @@ describe('Coordinator', () => {
       expect(g2Beats[0].game1Summary?.p1?.initMillis).toBeGreaterThan(0);
       expect(g2Beats[0].game1Summary?.p2?.bankSeconds).toBeGreaterThanOrEqual(0);
       expect(g2Beats[0].game1Summary?.viewer?.p1?.pokemon).toHaveLength(6);
+      expect(h.completedMatches[0].match.p1Game1Pokemon).toHaveLength(6);
+      expect(h.completedMatches[0].match.p2Game1Pokemon).toHaveLength(6);
+      expect(h.completedMatches[0].match.p1Game2Pokemon).toHaveLength(6);
+      expect(h.completedMatches[0].match.p2Game2Pokemon).toHaveLength(6);
+      for (const mon of h.completedMatches[0].match.p1Game1Pokemon!) {
+        expect(Object.keys(mon).sort()).toEqual(['color', 'percent']);
+      }
     } finally {
       if (prevUtmLog === undefined) delete process.env.PKMN_TEST_UTM_LOG;
       else process.env.PKMN_TEST_UTM_LOG = prevUtmLog;
@@ -1669,6 +1676,12 @@ describe('Coordinator', () => {
             "CHECK (residency IN ('staged', 'hot', 'cold'))",
             "CHECK (residency IN ('hot', 'cold'))"
           );
+        } else if (file === 'local-matches.sql') {
+          sql = sql
+            .split('\n')
+            .filter(line => !/^\s*(g1_p[12]_pokemon)\b/.test(line))
+            .join('\n')
+            .replace(/g1_p2_team_preview_millis INTEGER,/, 'g1_p2_team_preview_millis INTEGER');
         }
         fs.writeFileSync(path.join(preSchemaDir, file), sql, 'utf8');
       }
@@ -1707,6 +1720,67 @@ describe('Coordinator', () => {
           now: 1_760_000_010,
         });
         expect(migrated.getLocalAgent(8)?.residency).toBe('staged');
+        migrated.createMatchCheckpoint({
+          id: 'gen9ou-0000010',
+          ladderId: 'gen9ou20261109',
+          format: 'gen9ou',
+          teamMode: 'harvested',
+          seed: '1,2,3,4',
+          p1: {
+            versionId: 7,
+            agentId: 1,
+            slug: 'alpha',
+            name: 'Alpha',
+            version: '1.0',
+            mode: 'native',
+            target: 'alpha-1.0-v7',
+            teamPacked: 'pikachu',
+          },
+          p2: {
+            versionId: 8,
+            agentId: 1,
+            slug: 'alpha',
+            name: 'Alpha',
+            version: '1.1',
+            mode: 'native',
+            target: 'alpha-1.1-v8',
+            teamPacked: 'raichu',
+          },
+          startedAt: 1_760_000_010,
+        });
+        migrated.checkpointGame1Complete({
+          id: 'gen9ou-0000010',
+          outcome: 'W',
+          turns: 22,
+          endReason: 'win',
+          p1: {
+            bankSeconds: 140,
+            ram: 512,
+            turnMillis: 120,
+            pokemon: [
+              {percent: 82, color: 'green'},
+              {percent: 0, color: 'fainted'},
+            ],
+          },
+          p2: {
+            bankSeconds: 130,
+            ram: 512,
+            turnMillis: 140,
+            pokemon: [
+              {percent: 0, color: 'fainted'},
+              {percent: 0, color: 'fainted'},
+            ],
+          },
+        });
+        const cp = migrated.getMatchCheckpoint('gen9ou-0000010');
+        expect(cp?.g1?.p1.pokemon).toEqual([
+          {percent: 82, color: 'green'},
+          {percent: 0, color: 'fainted'},
+        ]);
+        expect(cp?.g1?.p2.pokemon).toEqual([
+          {percent: 0, color: 'fainted'},
+          {percent: 0, color: 'fainted'},
+        ]);
       } finally {
         migrated.close();
       }
