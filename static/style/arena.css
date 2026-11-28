@@ -375,15 +375,18 @@ table.matrix td.diag {
   margin-top: 0.1rem;
 }
 
-.live-panel.show-hp-pct .hp-orb-item {
+.live-panel.show-hp-pct .hp-orb-item,
+:root.show-hp-pct .battle-detail .hp-orb-item {
   gap: 0.35ch;
 }
 
-.live-panel.show-hp-pct .hp-orb {
+.live-panel.show-hp-pct .hp-orb,
+:root.show-hp-pct .battle-detail .hp-orb {
   font-size: 0.9em;
 }
 
-.live-panel.show-hp-pct .hp-pct {
+.live-panel.show-hp-pct .hp-pct,
+:root.show-hp-pct .battle-detail .hp-pct {
   display: inline;
   color: rgb(var(--fg-base) / 85%);
   font-size: 0.78em;
@@ -392,7 +395,8 @@ table.matrix td.diag {
   white-space: nowrap;
 }
 
-.live-panel.show-hp-pct .hp-orb.fainted + .hp-pct {
+.live-panel.show-hp-pct .hp-orb.fainted + .hp-pct,
+:root.show-hp-pct .battle-detail .hp-orb.fainted + .hp-pct {
   color: rgb(var(--fg-base) / 48%);
 }
 
@@ -644,6 +648,23 @@ tr.battle-row.expanded .battle-toggle {
   padding: 0.2rem 0;
 }
 
+.battle-detail-side {
+  display: flex;
+  flex: 1 0 100%;
+  flex-wrap: wrap;
+  gap: 0.2rem 0.75ch;
+  align-items: center;
+  justify-content: space-between;
+  min-width: 0;
+}
+
+:root.show-hp-pct .battle-detail .hp-orbs {
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  gap: 0.22rem 0.85ch;
+  max-width: 100%;
+}
+
 .battle-detail-line tt {
   white-space: nowrap;
 }
@@ -786,7 +807,8 @@ tr.battle-row.expanded .battle-toggle {
   }
 
   .live-panel.show-hp-pct .hp-orbs,
-  .live-panel.show-hp-pct .live-g1 .hp-orbs {
+  .live-panel.show-hp-pct .live-g1 .hp-orbs,
+  :root.show-hp-pct .battle-detail .hp-orbs {
     gap: 0.24rem 0.72ch;
   }
 

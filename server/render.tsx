@@ -748,6 +748,71 @@ export function buildBattleDetailClientJs(): string {
         cpuHtml + '</span>';
     };
 
+    const renderPokemonOrbsHtml = pokemon => {
+      if (!Array.isArray(pokemon) || pokemon.length === 0) return '';
+      let orbs = '';
+      for (let i = 0; i < pokemon.length; i++) {
+        const m = pokemon[i];
+        if (!m || typeof m !== 'object') continue;
+        const pct = Math.max(0, Math.min(100, Math.round(Number(m.percent) || 0)));
+        const color = (
+          m.color === 'yellow' || m.color === 'red' || m.color === 'fainted'
+        )
+          ? m.color
+          : 'green';
+        const tip = pct + '%';
+        orbs += '<span class="hp-orb-item"><span class="hp-orb ' + color + '" title="' + tip +
+          '" role="img" aria-label="' + tip + '">&#9679;</span>' +
+          '<span class="hp-pct" aria-hidden="true">' + tip + '</span></span>';
+      }
+      return orbs ? '<span class="hp-orbs" aria-label="Pokémon health">' + orbs + '</span>' : '';
+    };
+
+    const HP_PCT_KEY = 'pkmn-live-hp-percent';
+    const setShowHpPercent = show => {
+      document.documentElement.classList.toggle('show-hp-pct', show);
+      const wrap = document.getElementById('live-panel-wrap');
+      if (wrap) wrap.classList.toggle('show-hp-pct', show);
+      const toggle = document.getElementById('live-hp-pct');
+      if (toggle) toggle.checked = show;
+      try {
+        if (show) localStorage.setItem(HP_PCT_KEY, '1');
+        else localStorage.removeItem(HP_PCT_KEY);
+      } catch {}
+    };
+    {
+      let showHp = false;
+      try {
+        showHp = localStorage.getItem(HP_PCT_KEY) === '1';
+      } catch {}
+      document.documentElement.classList.toggle('show-hp-pct', showHp);
+      const wrap = document.getElementById('live-panel-wrap');
+      if (wrap) wrap.classList.toggle('show-hp-pct', showHp);
+      const toggle = document.getElementById('live-hp-pct');
+      if (toggle) {
+        toggle.checked = showHp;
+        toggle.addEventListener('change', () => {
+          setShowHpPercent(toggle.checked);
+        });
+      }
+      document.addEventListener('click', e => {
+        if (e.target && e.target.closest && e.target.closest('.hp-orbs')) {
+          setShowHpPercent(!document.documentElement.classList.contains('show-hp-pct'));
+        }
+      });
+    }
+
+    const renderMatchDetailSideLineHtml = (labelHtml, side) => {
+      const orbsHtml = renderPokemonOrbsHtml(side && side.pokemon);
+      const headHtml = orbsHtml
+        ? '<div class="battle-detail-side">' + labelHtml + orbsHtml + '</div>'
+        : labelHtml;
+      return '<div class="battle-detail-line">' +
+        headHtml +
+        formatGamePlayerTelemetryHtml(side) +
+      '</div>';
+    };
+
     const renderMatchDetailHtml = (m, perspectiveSlug) => {
       const omitOutcome = Boolean(perspectiveSlug);
       const p1IsUs = Boolean(perspectiveSlug && m.p1 && m.p1.slug === perspectiveSlug);
@@ -798,14 +863,14 @@ export function buildBattleDetailClientJs(): string {
                 '<tt>' + g1.turns + ' turns</tt>' + g1EndSuffix +
               '</span>' +
             '</div>' +
-            '<div class="battle-detail-line">' +
-              '<span><tt>' + p1Label + '</tt>' + (showPools ? ' ' + t1Code : '') + '</span>' +
-              formatGamePlayerTelemetryHtml(g1.p1) +
-            '</div>' +
-            '<div class="battle-detail-line">' +
-              '<span><tt>' + p2Label + '</tt>' + (showPools ? ' ' + t2Code : '') + '</span>' +
-              formatGamePlayerTelemetryHtml(g1.p2) +
-            '</div>' +
+            renderMatchDetailSideLineHtml(
+              '<span><tt>' + p1Label + '</tt>' + (showPools ? ' ' + t1Code : '') + '</span>',
+              g1.p1
+            ) +
+            renderMatchDetailSideLineHtml(
+              '<span><tt>' + p2Label + '</tt>' + (showPools ? ' ' + t2Code : '') + '</span>',
+              g1.p2
+            ) +
           '</div>' +
           '<div class="battle-detail-card">' +
             '<div class="battle-detail-title">' +
@@ -814,14 +879,14 @@ export function buildBattleDetailClientJs(): string {
                 '<tt>' + g2.turns + ' turns</tt>' + g2EndSuffix +
               '</span>' +
             '</div>' +
-            '<div class="battle-detail-line">' +
-              '<span><tt>' + p1Label + '</tt>' + (showPools ? ' ' + t2Code : '') + '</span>' +
-              formatGamePlayerTelemetryHtml(g2.p1) +
-            '</div>' +
-            '<div class="battle-detail-line">' +
-              '<span><tt>' + p2Label + '</tt>' + (showPools ? ' ' + t1Code : '') + '</span>' +
-              formatGamePlayerTelemetryHtml(g2.p2) +
-            '</div>' +
+            renderMatchDetailSideLineHtml(
+              '<span><tt>' + p1Label + '</tt>' + (showPools ? ' ' + t2Code : '') + '</span>',
+              g2.p1
+            ) +
+            renderMatchDetailSideLineHtml(
+              '<span><tt>' + p2Label + '</tt>' + (showPools ? ' ' + t1Code : '') + '</span>',
+              g2.p2
+            ) +
           '</div>' +
         '</div>' +
       '</div>';
@@ -1068,6 +1133,7 @@ function buildBattlesScript(
     try {
       show = localStorage.getItem(HP_PCT_KEY) === '1';
     } catch {}
+    document.documentElement.classList.toggle('show-hp-pct', show);
     if (wrap) wrap.classList.toggle('show-hp-pct', show);
     if (toggle) toggle.checked = show;
   })();
@@ -1075,30 +1141,7 @@ function buildBattlesScript(
     let state = ${initialLiveJson} || {};
     const agentLinks = ${agentLinksJson};
     const ladderMeta = ${ladderMetaJson};
-    const HP_PCT_KEY = 'pkmn-live-hp-percent';
-    const livePanelWrap = document.getElementById('live-panel-wrap');
-    const liveHpToggle = document.getElementById('live-hp-pct');
     const livePanel = document.getElementById('live-panel');
-    const setShowHpPercent = show => {
-      if (livePanelWrap) livePanelWrap.classList.toggle('show-hp-pct', show);
-      if (liveHpToggle) liveHpToggle.checked = show;
-      try {
-        if (show) localStorage.setItem(HP_PCT_KEY, '1');
-        else localStorage.removeItem(HP_PCT_KEY);
-      } catch {}
-    };
-    if (liveHpToggle) {
-      liveHpToggle.addEventListener('change', () => {
-        setShowHpPercent(liveHpToggle.checked);
-      });
-    }
-    if (livePanel) {
-      livePanel.addEventListener('click', e => {
-        if (e.target.closest('.hp-orbs')) {
-          setShowHpPercent(!(livePanelWrap && livePanelWrap.classList.contains('show-hp-pct')));
-        }
-      });
-    }
     const battleViewerWrap = document.getElementById('battle-viewer-wrap');
     const liveViewerFrame = document.getElementById('ps-viewer-frame');
     ${util.UPDATE_TABLE_PAGER_SCRIPT}
@@ -1238,26 +1281,6 @@ function buildBattlesScript(
           ? 'Known to Match P2 (drawn from P2 seasonal pool)'
           : 'Unknown to both players (drawn from a third-party competitor pool)';
       return '<span title="' + esc(teamTip) + '">Team: <code>' + esc(team) + '</code></span>';
-    };
-
-    const renderPokemonOrbsHtml = pokemon => {
-      if (!Array.isArray(pokemon) || pokemon.length === 0) return '';
-      let orbs = '';
-      for (let i = 0; i < pokemon.length; i++) {
-        const m = pokemon[i];
-        if (!m || typeof m !== 'object') continue;
-        const pct = Math.max(0, Math.min(100, Math.round(Number(m.percent) || 0)));
-        const color = (
-          m.color === 'yellow' || m.color === 'red' || m.color === 'fainted'
-        )
-          ? m.color
-          : 'green';
-        const tip = pct + '%';
-        orbs += '<span class="hp-orb-item"><span class="hp-orb ' + color + '" title="' + tip +
-          '" role="img" aria-label="' + tip + '">&#9679;</span>' +
-          '<span class="hp-pct" aria-hidden="true">' + tip + '</span></span>';
-      }
-      return orbs ? '<span class="hp-orbs" aria-label="Pokémon health">' + orbs + '</span>' : '';
     };
 
     const renderGame1SideHtml = (key, slotMeta, side, won) => {
@@ -3738,7 +3761,9 @@ function renderTeamSpanNode(team: string | undefined): util.Child {
   );
 }
 
-function renderPokemonOrbsNode(pokemon: readonly arena.PokemonHealth[] | undefined): util.Child {
+export function renderPokemonOrbsNode(
+  pokemon: readonly arena.PokemonHealth[] | undefined
+): util.Child {
   if (!pokemon || pokemon.length === 0) return undefined;
   return (
     <span className='hp-orbs' aria-label='Pokémon health'>
@@ -4204,6 +4229,31 @@ export function battleInlineDetailHtml(
 
   const hasReplay = Boolean(g1.logHref || g2.logHref);
 
+  const renderDetailLine = (
+    label: string,
+    teamCode: util.Child,
+    side: db.RecentMatchGameStats
+  ): util.Child => {
+    const labelNode = (
+      <span>
+        <tt>{label}</tt>
+        {showPools ? <> {teamCode}</> : undefined}
+      </span>
+    );
+    const orbsNode = renderPokemonOrbsNode(side.pokemon);
+    return (
+      <div className='battle-detail-line'>
+        {orbsNode ? (
+          <div className='battle-detail-side'>
+            {labelNode}
+            {orbsNode}
+          </div>
+        ) : labelNode}
+        {formatGamePlayerTelemetryNode(side)}
+      </div>
+    );
+  };
+
   return String(
     <div
       className='battle-detail'
@@ -4239,20 +4289,8 @@ export function battleInlineDetailHtml(
               {end1.show ? <> · {end1.node}</> : undefined}
             </span>
           </div>
-          <div className='battle-detail-line'>
-            <span>
-              <tt>{p1Label}</tt>
-              {showPools ? <> {t1Code}</> : undefined}
-            </span>
-            {formatGamePlayerTelemetryNode(g1.p1)}
-          </div>
-          <div className='battle-detail-line'>
-            <span>
-              <tt>{p2Label}</tt>
-              {showPools ? <> {t2Code}</> : undefined}
-            </span>
-            {formatGamePlayerTelemetryNode(g1.p2)}
-          </div>
+          {renderDetailLine(p1Label, t1Code, g1.p1)}
+          {renderDetailLine(p2Label, t2Code, g1.p2)}
         </div>
         <div className='battle-detail-card'>
           <div className='battle-detail-title'>
@@ -4263,20 +4301,8 @@ export function battleInlineDetailHtml(
               {end2.show ? <> · {end2.node}</> : undefined}
             </span>
           </div>
-          <div className='battle-detail-line'>
-            <span>
-              <tt>{p1Label}</tt>
-              {showPools ? <> {t2Code}</> : undefined}
-            </span>
-            {formatGamePlayerTelemetryNode(g2.p1)}
-          </div>
-          <div className='battle-detail-line'>
-            <span>
-              <tt>{p2Label}</tt>
-              {showPools ? <> {t1Code}</> : undefined}
-            </span>
-            {formatGamePlayerTelemetryNode(g2.p2)}
-          </div>
+          {renderDetailLine(p1Label, t2Code, g2.p1)}
+          {renderDetailLine(p2Label, t1Code, g2.p2)}
         </div>
       </div>
     </div>

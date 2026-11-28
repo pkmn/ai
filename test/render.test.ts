@@ -3696,6 +3696,61 @@ describe('JSON route parity & retired pool archives', () => {
       expect(html).toContain('<span class="hp-pct" aria-hidden="true">98%</span>');
       expect(html).toContain('<span class="hp-pct" aria-hidden="true">0%</span>');
       expect(html).not.toContain('orb-svg');
+
+      // Also verify post-match expanded history rows render final HP orbs on battles and profiles
+      // when present.
+      const rbyId = db.getLadders().find(l => l.slot === 'rby')!.id;
+      const v1 = db.getVersionBySlugAndLabel('foul-play', '1.0.0')!.id;
+      const v2 = createVersionAndPassSmoke(db, 'metamon', '1.0.0', [rbyId], DAY_1);
+      db.recordCompletedMatch({
+        match: {
+          id: 'gen1ou-0000991',
+          ladderId: rbyId,
+          p1VersionId: v1,
+          p2VersionId: v2,
+          seed: '9,8,7,6',
+          game1Outcome: 'W',
+          game2Outcome: 'L',
+          category: 'WL',
+          game1Turns: 41,
+          game2Turns: 37,
+          game1EndReason: 'win',
+          game2EndReason: 'win',
+          p1Game1PeakRam: 500,
+          p1Game2PeakRam: 510,
+          p2Game1PeakRam: 480,
+          p2Game2PeakRam: 490,
+          p1Game1BankSeconds: 140,
+          p1Game2BankSeconds: 135,
+          p2Game1BankSeconds: 130,
+          p2Game2BankSeconds: 138,
+          p1Game1MeanTurnMillis: 150,
+          p1Game2MeanTurnMillis: 160,
+          p2Game1MeanTurnMillis: 170,
+          p2Game2MeanTurnMillis: 155,
+          p1Game1Pokemon: [
+            {percent: 87, color: 'green'},
+            {percent: 14, color: 'red'},
+            {percent: 0, color: 'fainted'},
+          ],
+          p2Game1Pokemon: [
+            {percent: 0, color: 'fainted'},
+            {percent: 0, color: 'fainted'},
+            {percent: 0, color: 'fainted'},
+          ],
+          completedAt: NOW + 10,
+        },
+      });
+      const battlesWithOrbs = await h.getText('/arena/battles/');
+      expect(battlesWithOrbs).toContain('data-detail-for="gen1ou-0000991"');
+      expect(battlesWithOrbs).toContain('class="battle-detail-side"');
+      expect(battlesWithOrbs).toContain('<span class="hp-pct" aria-hidden="true">87%</span>');
+      expect(battlesWithOrbs).toContain('<span class="hp-pct" aria-hidden="true">14%</span>');
+
+      const profileHtml = await h.getText('/projects/foul-play/');
+      expect(profileHtml).toContain('data-detail-for="gen1ou-0000991"');
+      expect(profileHtml).toContain('<span class="hp-pct" aria-hidden="true">87%</span>');
+      expect(profileHtml).toContain('pkmn-live-hp-percent');
     } finally {
       await h.close();
     }

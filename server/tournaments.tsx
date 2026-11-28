@@ -1235,6 +1235,21 @@ function renderTournamentResultNode(
 
 function renderSeriesGameCardNode(gm: db.TournamentGameRow, showGameNum: boolean): util.Html {
   const end = render.formatEndReasonNode(gm.endReason ?? 'normal');
+  const renderLine = (label: 'P1' | 'P2', side: db.TournamentGamePlayerStats): util.Child => {
+    const labelNode = <span><tt>{label}</tt></span>;
+    const orbsNode = render.renderPokemonOrbsNode(side.pokemon);
+    return (
+      <div className='battle-detail-line'>
+        {orbsNode ? (
+          <div className='battle-detail-side'>
+            {labelNode}
+            {orbsNode}
+          </div>
+        ) : labelNode}
+        {render.formatGamePlayerTelemetryNode(side)}
+      </div>
+    );
+  };
   return (
     <div className='battle-detail-card'>
       <div className='battle-detail-title'>
@@ -1245,14 +1260,8 @@ function renderSeriesGameCardNode(gm: db.TournamentGameRow, showGameNum: boolean
           {end.show ? <> · {end.node}</> : undefined}
         </span>
       </div>
-      <div className='battle-detail-line'>
-        <span><tt>P1</tt></span>
-        {render.formatGamePlayerTelemetryNode(gm.p1)}
-      </div>
-      <div className='battle-detail-line'>
-        <span><tt>P2</tt></span>
-        {render.formatGamePlayerTelemetryNode(gm.p2)}
-      </div>
+      {renderLine('P1', gm.p1)}
+      {renderLine('P2', gm.p2)}
     </div>
   );
 }
@@ -2502,14 +2511,8 @@ function buildTournamentScript(viewerInit: unknown, pageInit: unknown): string {
             outcomePrefix + '<tt>' + (gm.turns || 0) + ' turns</tt>' + endSuffix +
           '</span>' +
         '</div>' +
-        '<div class="battle-detail-line">' +
-          '<span><tt>P1</tt></span>' +
-          formatGamePlayerTelemetryHtml(p1) +
-        '</div>' +
-        '<div class="battle-detail-line">' +
-          '<span><tt>P2</tt></span>' +
-          formatGamePlayerTelemetryHtml(p2) +
-        '</div>' +
+        renderMatchDetailSideLineHtml('<span><tt>P1</tt></span>', p1) +
+        renderMatchDetailSideLineHtml('<span><tt>P2</tt></span>', p2) +
       '</div>';
     };
 
