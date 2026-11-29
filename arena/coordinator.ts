@@ -1561,6 +1561,7 @@ export class Coordinator {
       ...(frame.phase ? {phase: frame.phase} : {}),
       turn: frame.turn,
       activeSlot: frame.activeSlot,
+      startedAt: match.startedAt,
       turnStartedAt: frame.turnStartedAt,
       turnBudgetSeconds: frame.turnBudgetSeconds,
       incrementSeconds: frame.incrementSeconds,

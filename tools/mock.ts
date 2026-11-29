@@ -3386,6 +3386,7 @@ export class Runner {
         game,
         turn,
         activeSlot,
+        startedAt: this.state.now - (game === 2 ? 195 : 75),
         turnStartedAt: this.state.now - 4,
         turnBudgetSeconds: Math.min(timer.maxPerTurnSeconds, activeBank),
         incrementSeconds: inc,

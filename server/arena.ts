@@ -186,6 +186,7 @@ export interface LiveMatch {
   phase?: LivePhase;
   turn: number;
   activeSlot?: 'p1' | 'p2';
+  startedAt?: number;
   turnStartedAt: number;
   turnBudgetSeconds: number;
   incrementSeconds: number;
@@ -943,6 +944,7 @@ export interface Options {
     at: number;
     system?: system.ArenaSystemInfo;
     live?: LiveMatch;
+    transition?: boolean;
   }) => void;
   onUpdate?: (
     reason:
@@ -1018,6 +1020,7 @@ export interface Handle {
     lastSeenAt?: number;
     lastContactAt?: number;
     lastHeartbeatAt?: number;
+    liveUpdatedAt?: number;
     arenaSystem?: system.ArenaSystemInfo;
     sseViewers: {battles: number; tournaments: number};
     watchdogTriggered: boolean;
@@ -2569,6 +2572,7 @@ export function register(app: polka.Polka, options: Options): Handle {
       if (body.system) {
         lastArenaSystem = body.system;
       }
+      const prevLive = currentLive;
       if ('idle' in body && body.idle === true) {
         currentLive = undefined;
         liveStale = false;
@@ -2592,7 +2596,11 @@ export function register(app: polka.Polka, options: Options): Handle {
         liveUpdatedAt = nowSec;
         armWatchdog(nowSec);
         pushBattleEvent('live', buildLiveEventPayload(nowSec));
-        options.onHeartbeat?.({at: nowSec, system: lastArenaSystem});
+        options.onHeartbeat?.({
+          at: nowSec,
+          system: lastArenaSystem,
+          transition: prevLive !== undefined,
+        });
         sendJson(res, 200, {ok: true, updatedAt: nowSec});
         return;
       }
@@ -2615,6 +2623,11 @@ export function register(app: polka.Polka, options: Options): Handle {
         currentLive.turn === frame.turn &&
         currentLive.activeSlot === frame.activeSlot
       );
+      const startedAt = frame.startedAt && frame.startedAt > 0
+        ? frame.startedAt
+        : currentLive?.matchId === frame.matchId && currentLive.startedAt !== undefined
+          ? currentLive.startedAt
+          : nowSec;
       const turnStartedAt = frame.turnStartedAt && frame.turnStartedAt > 0
         ? frame.turnStartedAt
         : sameActiveTurn
@@ -2622,7 +2635,7 @@ export function register(app: polka.Polka, options: Options): Handle {
           : nowSec;
 
       currentLive = sanitizeLiveMatch(
-        {...frame, turnStartedAt},
+        {...frame, startedAt, turnStartedAt},
         ladder?.team === 'random',
         ladder?.slot
       );
@@ -2640,7 +2653,9 @@ export function register(app: polka.Polka, options: Options): Handle {
           console.error('Error in onLiveMatch callback:', err);
         });
       }
-      options.onHeartbeat?.({at: nowSec, system: lastArenaSystem, live: currentLive});
+      const transition = prevLive?.matchId !== currentLive.matchId ||
+        prevLive?.game !== currentLive.game;
+      options.onHeartbeat?.({at: nowSec, system: lastArenaSystem, live: currentLive, transition});
       sendJson(res, 200, {ok: true, updatedAt: nowSec});
     } catch (err) {
       const status = (err as {status?: number}).status ?? 500;
@@ -3682,6 +3697,7 @@ export function register(app: polka.Polka, options: Options): Handle {
         lastSeenAt,
         lastContactAt,
         lastHeartbeatAt,
+        liveUpdatedAt,
         arenaSystem: lastArenaSystem,
         sseViewers: {
           battles: battleStreamClients.size,

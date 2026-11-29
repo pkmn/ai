@@ -624,6 +624,27 @@ describe('Arena live heartbeats & match completion', () => {
     expect((await fetchLive()).doc.live?.turnStartedAt).toBe(1_760_001_009);
   });
 
+  test('tracks startedAt from heartbeat payload or preserves first-seen match start', async () => {
+    await apiJson(srv.baseUrl, 'POST', '/api/arena/heartbeat', ARENA_SECRET, baseHeartbeat);
+    expect((await fetchLive()).doc.live?.startedAt).toBe(1_760_001_000);
+
+    fakeNow = 1_760_001_040;
+    await apiJson(srv.baseUrl, 'POST', '/api/arena/heartbeat', ARENA_SECRET, {
+      ...baseHeartbeat,
+      heartbeatSeq: 2,
+      turn: 9,
+    });
+    expect((await fetchLive()).doc.live?.startedAt).toBe(1_760_001_000);
+
+    await apiJson(srv.baseUrl, 'POST', '/api/arena/heartbeat', ARENA_SECRET, {
+      ...baseHeartbeat,
+      matchId: 'match-explicit-start',
+      heartbeatSeq: 1,
+      startedAt: 1_760_000_950,
+    });
+    expect((await fetchLive()).doc.live?.startedAt).toBe(1_760_000_950);
+  });
+
   test('preserves optional pool team short hashes on live heartbeat slots', async () => {
     const hbOk = await apiJson(
       srv.baseUrl,
