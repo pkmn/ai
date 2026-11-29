@@ -68,8 +68,9 @@ $\ge \mathbf{0.005\text{ nats/match}}$ (paired bootstrap $p < 0.01$).
 
 ## 3. Active Matchmaking Benchmarks (52 Agents, 20 Trials)
 
-`selectNextArenaMatch` (`server/matchmaker.ts`) combines Fisher information gain, adjacent-rank LCB
-overlap, and UCB challenger triage:
+`selectNextArenaMatch` (`server/ratings.ts`) combines exact correlated Laplace information gain
+($\frac{1}{2}\ln(1 + v(\Delta_{ij}; \nu_0, \nu_1)\,(\Sigma_{ii} + \Sigma_{jj} - 2\Sigma_{ij}))$),
+top-of-ladder focus (`topWeight`), and a pairwise repeat damper ($\frac{1}{1 + 0.15\,m_{ij}}$):
 
 | Strategy | New Top-10 Latency | Top-3 Exact | Top-10 Stable | Full-52 $\tau \ge 0.95$ | Top-5 Rank Err @ 12k |
 | :--- | :---: | :---: | :---: | :---: | :---: |
@@ -81,8 +82,8 @@ overlap, and UCB challenger triage:
 When active versions exceed the Mac mini's internal SSD hot budget (~150–170 GB), cold versions swap
 from `/Volumes/Archive` (~0.8–1.5s). Multiplying pair scores by $\rho_{ij} = 1.15$ (both resident),
 $1.05$ (one resident), or $1.00$ (neither) cuts cold swap-ins by `>80%` without starving cold agents
-(since $\text{IG}(i,j)$, `triageBonus` up to $3.0\times$, and repeat damper $\frac{1}{1 + 0.25 m_{ij}}$
-vary by $2\times\text{–}10\times$).
+(since correlated Laplace $\text{IG}(i,j)$, `topWeight`, and repeat damper
+$\frac{1}{1 + 0.15 m_{ij}}$ vary by $2\times\text{–}10\times$).
 
 ## 4. Ranking, Challenger Usurpation & Post-Match Complexity
 
