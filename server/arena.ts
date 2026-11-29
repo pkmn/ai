@@ -1985,6 +1985,21 @@ export function jitterLiveWinProbability(rawWin: number, random: () => number): 
   return Math.round(noisy * 100) / 100;
 }
 
+function getOrJitterWin(
+  cache: Map<string, number> | undefined,
+  turn: number,
+  side: 'p1' | 'p2',
+  rawWin: number,
+  random: () => number
+): number {
+  const key = `${turn}:${side}`;
+  const cached = cache?.get(key);
+  if (cached !== undefined) return cached;
+  const jittered = jitterLiveWinProbability(rawWin, random);
+  cache?.set(key, jittered);
+  return jittered;
+}
+
 export function sanitizeWinHistory(
   rawWinHistory: readonly WinHistoryPoint[] | undefined,
   privacyState?: LivePrivacyState,
@@ -1992,18 +2007,14 @@ export function sanitizeWinHistory(
 ): WinHistoryPoint[] | undefined {
   if (!rawWinHistory || rawWinHistory.length === 0) return undefined;
   const cache = privacyState?.winByTurnSlot;
-  const getWin = (turn: number, side: 'p1' | 'p2', rawWin: number): number => {
-    const key = `${turn}:${side}`;
-    const cached = cache?.get(key);
-    if (cached !== undefined) return cached;
-    const jittered = jitterLiveWinProbability(rawWin, random);
-    cache?.set(key, jittered);
-    return jittered;
-  };
   const nextHistory: WinHistoryPoint[] = [];
   for (const pt of rawWinHistory) {
-    const j1 = pt.p1 !== undefined ? getWin(pt.turn, 'p1', pt.p1) : undefined;
-    const j2 = pt.p2 !== undefined ? getWin(pt.turn, 'p2', pt.p2) : undefined;
+    const j1 = pt.p1 !== undefined
+      ? getOrJitterWin(cache, pt.turn, 'p1', pt.p1, random)
+      : undefined;
+    const j2 = pt.p2 !== undefined
+      ? getOrJitterWin(cache, pt.turn, 'p2', pt.p2, random)
+      : undefined;
     if (j1 === undefined && j2 === undefined) continue;
     nextHistory.push({
       turn: pt.turn,
@@ -2160,15 +2171,6 @@ export function sanitizeLiveMatch(
     winHistory = rawWinHistory && rawWinHistory.length > 0 ? rawWinHistory : undefined;
   } else {
     const state = privacyState ?? createLivePrivacyState(rest.matchId, rest.game, random);
-    const getWin = (turn: number, side: 'p1' | 'p2', rawWin: number): number => {
-      const k = `${turn}:${side}`;
-      const cached = state.winByTurnSlot.get(k);
-      if (cached !== undefined) return cached;
-      const jittered = jitterLiveWinProbability(rawWin, random);
-      state.winByTurnSlot.set(k, jittered);
-      return jittered;
-    };
-
     winHistory = sanitizeWinHistory(rawWinHistory, state, random);
     let latestP1Win: number | undefined;
     let latestP2Win: number | undefined;
@@ -2227,7 +2229,7 @@ export function sanitizeLiveMatch(
       const cpuCores = roundLiveCpuCores(slotData.cpuCores);
       const win = latestHistoryWin ?? (
         slotData.info?.win !== undefined
-          ? getWin(rest.turn, side, slotData.info.win)
+          ? getOrJitterWin(state.winByTurnSlot, rest.turn, side, slotData.info.win, random)
           : undefined
       );
       const next: LiveSlot = {
