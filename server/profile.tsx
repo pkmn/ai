@@ -214,7 +214,11 @@ function buildVersionDynamicStats(
   const wins = entry.ww + entry.wt;
   const losses = entry.ll + entry.tl;
   const ties = entry.split;
-  const record = `${wins}–${losses}–${ties}`;
+  const record = String(
+    <span title={render.formatMatchRecordTooltip(entry)}>
+      {wins}–{losses}–{ties}
+    </span>
+  );
 
   const curNode = formatCurStreakNode(
     entry.currentWinStreak,
@@ -258,16 +262,19 @@ function buildAllVersionsDynamicStats(
   const rep = activeEntries[0] ?? entries[0];
   const base = buildVersionDynamicStats(rep, adjacentLos, ladder);
 
-  let totalW = 0;
-  let totalL = 0;
-  let totalT = 0;
+  const totals: render.MatchRecordCounts = {ww: 0, wt: 0, split: 0, tl: 0, ll: 0};
   let totalPlayed = 0;
   for (const e of entries) {
-    totalW += e.ww + e.wt;
-    totalL += e.ll + e.tl;
-    totalT += e.split;
+    totals.ww += e.ww;
+    totals.wt += e.wt;
+    totals.split += e.split;
+    totals.tl += e.tl;
+    totals.ll += e.ll;
     totalPlayed += e.matches;
   }
+  const totalW = totals.ww + totals.wt;
+  const totalL = totals.ll + totals.tl;
+  const totalT = totals.split;
 
   let peak = base.peak;
   if (familyStats?.maxElo !== undefined) {
@@ -303,7 +310,11 @@ function buildAllVersionsDynamicStats(
     elo: base.elo,
     gxe: base.gxe,
     peak,
-    record: `${totalW}–${totalL}–${totalT}`,
+    record: String(
+      <span title={render.formatMatchRecordTooltip(totals)}>
+        {totalW}–{totalL}–{totalT}
+      </span>
+    ),
     streak,
     telemetry: base.telemetry,
   };
@@ -595,7 +606,7 @@ function renderVersionsPane(opts: {
               {'\u0394'} Elo
             </th>
             <th className='num'>GXE</th>
-            <th className='num'>W–L–T</th>
+            <th className='num' title={render.WLT_HEADER_TITLE}>W–L–T</th>
             <th className='num' title='Mean /ready initialization time'>Init</th>
             {hasTeamPreview && (
               <th className='num' title='Mean team preview selection time'>Preview</th>
@@ -679,7 +690,9 @@ function renderVersionsPane(opts: {
               </td>
               {deltaCell}
               <td className='num'>{e.gxe.toFixed(1)}%</td>
-              <td className='num'>{wins}–{losses}–{ties}</td>
+              <td className='num' title={render.formatMatchRecordTooltip(e)}>
+                {wins}–{losses}–{ties}
+              </td>
               <td className='num'>{initText}</td>
               {hasTeamPreview && <td className='num'>{tpText}</td>}
               <td className='num'>{turnText}</td>
@@ -826,9 +839,10 @@ function renderHeadToHeadPane(opts: {
     if (!pair) continue;
 
     const isLow = rep.versionId === lowId;
-    const wins = isLow ? pair.ww + pair.wt : pair.ll + pair.tl;
-    const losses = isLow ? pair.ll + pair.tl : pair.ww + pair.wt;
-    const ties = pair.split;
+    const counts = render.perspectiveMatchCounts(pair, isLow);
+    const wins = counts.ww + counts.wt;
+    const losses = counts.ll + counts.tl;
+    const ties = counts.split;
     const total = wins + losses + ties;
     if (total === 0) continue;
 
@@ -886,7 +900,7 @@ function renderHeadToHeadPane(opts: {
     }
     const losPct = losVal !== undefined ? losVal * 100 : 50;
 
-    const wltTip = `${wins} W, ${ties} (WL/LW/TT), ${losses} L`;
+    const wltTip = render.formatMatchRecordTooltip(counts);
     const rowCls = h2hRows.length >= util.TABLE_PAGE_SIZE ? 'opp-row hide' : 'opp-row';
 
     h2hRows.push(
@@ -929,7 +943,7 @@ function renderHeadToHeadPane(opts: {
     return {pane: emptyPane, empty: true};
   }
 
-  const thWlt = 'Match Wins – Losses – Ties';
+  const thWlt = render.WLT_HEADER_TITLE;
   const thExp = 'Expected Score %';
   const thDelta = 'Actual Score % - Expected Score %';
   const thStr = 'Current streak (Longest Win / Loss streak vs. Opponent)';
@@ -1278,10 +1292,10 @@ function buildProfileScript(
     const invertCat = cat => {
       if (cat === 'WW') return 'LL';
       if (cat === 'LL') return 'WW';
-      if (cat === 'WT') return 'TL';
-      if (cat === 'TW') return 'LT';
-      if (cat === 'TL') return 'WT';
-      if (cat === 'LT') return 'TW';
+      if (cat === 'WT') return 'LT';
+      if (cat === 'TW') return 'TL';
+      if (cat === 'TL') return 'TW';
+      if (cat === 'LT') return 'WT';
       if (cat === 'WL') return 'LW';
       if (cat === 'LW') return 'WL';
       return 'TT';
@@ -2431,7 +2445,14 @@ export function renderAgentProfileHtml(opts: {
               </tr>
               <tr>
                 <td><strong>Matches</strong></td>
-                <td id='stat-record'><span className='muted'>0–0–0</span></td>
+                <td id='stat-record'>
+                  <span
+                    className='muted'
+                    title={render.formatMatchRecordTooltip({ww: 0, wt: 0, split: 0, tl: 0, ll: 0})}
+                  >
+                    0–0–0
+                  </span>
+                </td>
               </tr>
               <tr>
                 <td><strong>Streak</strong></td>

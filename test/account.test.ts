@@ -703,7 +703,7 @@ describe('account routes', () => {
           `INSERT INTO ladder_entries (
              ladder_id, version_id, role, elo, se, rank_current,
              matches, ww, wt, split, tl, ll, settled_at
-           ) VALUES (?, ?, 'champion', 1748, 14.3, 1, 180, 118, 0, 38, 0, 24, ?)`
+           ) VALUES (?, ?, 'champion', 1748, 14.3, 1, 180, 115, 3, 38, 2, 22, ?)`
         ).run('gen1ou20261109', v2.id, currentNow - 10 * 86400);
 
         const preHtml = await (await realFetch(`${baseUrl}/account`, {
@@ -712,7 +712,9 @@ describe('account routes', () => {
         expect(preHtml).toContain('<strong>pre</strong>');
         expect(preHtml).toContain('href="/projects/0-error/"');
         expect(preHtml).toContain('@scheibo');
-        expect(preHtml).toContain('118–24–38');
+        expect(preHtml).toContain(
+          'title="W: 115 WW, 3 WT/TW · L: 22 LL, 2 TL/LT · T: 38 WL/LW/TT">118–24–38</td>'
+        );
         expect(preHtml).toContain('Seatbelt EPERM');
         expect(preHtml).toContain('(DM sent)');
         expect(preHtml).toContain('>Retired<');

@@ -4224,6 +4224,91 @@ describe('JSON route parity & retired pool archives', () => {
       }
     });
 
+  test('renders W-L-T breakdown tooltips across ladder and profile surfaces', async () => {
+    expect(render.formatMatchRecordTooltip({ww: 80, wt: 20, split: 400, tl: 5, ll: 15})).toBe(
+      'W: 80 WW, 20 WT/TW · L: 15 LL, 5 TL/LT · T: 400 WL/LW/TT'
+    );
+    expect(
+      render.perspectiveMatchCounts({ww: 8, wt: 2, split: 5, tl: 1, ll: 4}, false)
+    ).toEqual({ww: 4, wt: 1, split: 5, tl: 2, ll: 8});
+
+    const tipDb = new Database(':memory:', {now: NOW});
+    tipDb.syncLadders(undefined, NOW);
+    syncTestProjects(tipDb, path.join(tmpDir, 'avatars'), NOW);
+    forceLadderActive(tipDb, 'gen1ou20261109');
+    const vFp1 = createVersionAndPassSmoke(tipDb, 'foul-play', '1.0.0', ['gen1ou20261109'], DAY_1);
+    const vMeta = createVersionAndPassSmoke(tipDb, 'metamon', '1.0.0', ['gen1ou20261109'], DAY_1);
+    tipDb.setLadderAnchor('gen1ou20261109', 'metamon', '1.0.0', DAY_1 + 20);
+
+    let ts = DAY_1 + 100;
+    // vFp1 vs vMeta: 2 WW, 1 WT, 1 TW, 1 WL, 1 LW, 1 TT, 1 TL, 1 LT, 3 LL (4W-5L-3T, 12 matches)
+    const fp1Outcomes: Array<[ratings.GameOutcome, ratings.GameOutcome]> = [
+      ['W', 'W'], ['W', 'W'],
+      ['W', 'T'], ['T', 'W'],
+      ['W', 'L'], ['L', 'W'], ['T', 'T'],
+      ['T', 'L'], ['L', 'T'],
+      ['L', 'L'], ['L', 'L'], ['L', 'L'],
+    ];
+    for (const [g1, g2] of fp1Outcomes) {
+      playMatch(tipDb, 'gen1ou20261109', vFp1, vMeta, g1, g2, ts++);
+    }
+    tipDb.db.prepare(
+      'UPDATE ladder_entries SET settled_at = ? WHERE ladder_id = ? AND version_id = ?'
+    ).run(ts, 'gen1ou20261109', vFp1);
+    const vFp2 = createVersionAndPassSmoke(
+      tipDb, 'foul-play', '2.0.0', ['gen1ou20261109'], DAY_1 + 15 * 86400
+    );
+    ts = DAY_1 + 15 * 86400 + 100;
+    // vFp2 vs vMeta: 3 WW, 1 WT, 1 WL, 1 LL (4W-1L-1T, 6 matches)
+    const fp2Outcomes: Array<[ratings.GameOutcome, ratings.GameOutcome]> = [
+      ['W', 'W'], ['W', 'W'], ['W', 'W'],
+      ['W', 'T'],
+      ['W', 'L'],
+      ['L', 'L'],
+    ];
+    for (const [g1, g2] of fp2Outcomes) {
+      playMatch(tipDb, 'gen1ou20261109', vFp2, vMeta, g1, g2, ts++);
+    }
+
+    const h = await startRenderHarness({db: tipDb, publicDir: tmpPublic, now: ts + 60});
+    try {
+      const fp1Tip = 'W: 2 WW, 2 WT/TW · L: 3 LL, 2 TL/LT · T: 3 WL/LW/TT';
+      const fp2Tip = 'W: 3 WW, 1 WT/TW · L: 1 LL, 0 TL/LT · T: 1 WL/LW/TT';
+      const fpAllTip = 'W: 5 WW, 3 WT/TW · L: 4 LL, 2 TL/LT · T: 4 WL/LW/TT';
+      const metaTip = 'W: 4 WW, 2 WT/TW · L: 5 LL, 3 TL/LT · T: 4 WL/LW/TT';
+      const metaVsFp2Tip = 'W: 1 WW, 0 WT/TW · L: 3 LL, 1 TL/LT · T: 1 WL/LW/TT';
+
+      const ladderHtml = await h.getText('/arena/ladders/rby/');
+      expect(ladderHtml).toContain(`title="${fp1Tip}">4–5–3</td>`);
+      expect(ladderHtml).toContain(`title="${fp2Tip}">4–1–1</td>`);
+      expect(ladderHtml).toContain(`title="${metaTip}">6–8–4</td>`);
+      // Matchups heatmap includes total matches + breakdown for both perspectives.
+      expect(ladderHtml).toContain(`title="6 matches · ${fp2Tip}`);
+      expect(ladderHtml).toContain(`title="6 matches · ${metaVsFp2Tip}`);
+
+      const fpHtml = await h.getText('/projects/foul-play/');
+      // Summary card defaults to all versions summed across v1.0.0 + v2.0.0.
+      expect(fpHtml).toContain(
+        `<td id="stat-record"><span title="${fpAllTip}">8–6–4</span></td>`
+      );
+      // Versions table rows carry each version's own breakdown.
+      expect(fpHtml).toContain(`title="${fp1Tip}">4–5–3</td>`);
+      expect(fpHtml).toContain(`title="${fp2Tip}">4–1–1</td>`);
+      // Head-to-Head row for champion v2.0.0 vs metamon carries the pairwise breakdown.
+      expect(fpHtml).toContain(`data-val="4" title="${fp2Tip}">4–1–1</td>`);
+      // Client-side invertCat flips WT->LT and TW->TL to match SSR invertCategory.
+      expect(fpHtml).toContain("if (cat === 'WT') return 'LT';");
+      expect(fpHtml).toContain("if (cat === 'TW') return 'TL';");
+
+      // High-versionId perspective (metamon > foul-play) inverts WW<->LL and WT<->TL on H2H.
+      const metaHtml = await h.getText('/projects/metamon/');
+      expect(metaHtml).toContain(`data-val="1" title="${metaVsFp2Tip}">1–4–1</td>`);
+    } finally {
+      await h.close();
+      tipDb.close();
+    }
+  });
+
   test('skips loadAllPairs in computeAdjacentLosMap when target agent has direct lowLos', () => {
     const losDb = new Database(':memory:', {now: NOW});
     try {

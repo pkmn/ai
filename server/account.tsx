@@ -13,7 +13,7 @@ import * as util from '../static/util';
 import * as arena from './arena';
 import {Auth, REGISTER_ISSUE_URL, isAdmin, isCrossSiteRequest} from './auth';
 import {extractPerspectiveLogs} from './protocol';
-import {AI_PANEL_STYLE, buildAiPanelClientJs, renderAiPanelHtml} from './render';
+import * as render from './render';
 import * as serverTeams from './teams';
 
 const GITHUB_RELEASE_ASSET_API_RE = /^\/repos\/[^/]+\/[^/]+\/releases\/assets\/\d+$/;
@@ -154,8 +154,8 @@ export function sanitizePrefillUrl(url: string): string {
   return trimmed.slice(0, qIdx);
 }
 
-const STYLE =
-  `${AI_PANEL_STYLE}\n${fs.readFileSync(util.root('static', 'style', 'account.css'), 'utf8')}`;
+const ACCOUNT_CSS = fs.readFileSync(util.root('static', 'style', 'account.css'), 'utf8');
+const STYLE = `${render.AI_PANEL_STYLE}\n${ACCOUNT_CSS}`;
 
 export function buildDiagnosticReplayClientJs(opts: {
   apiPrefix: string;
@@ -166,7 +166,7 @@ export function buildDiagnosticReplayClientJs(opts: {
   const frameSel = opts.frameSelector ?? 'iframe.replay-viewer-frame';
   const liveReadyBlock = opts.onLiveFrameReady ?? '';
   return `
-    ${buildAiPanelClientJs()}
+    ${render.buildAiPanelClientJs()}
 
     const SPEED_KEY = 'pkmn-viewer-speed';
     const VALID_SPEEDS = {slow: 1, normal: 1, fast: 1, hyperfast: 1};
@@ -1231,7 +1231,7 @@ function renderActiveSection(entries: db.ActiveEntryView[]): util.Html {
               <th>Version</th>
               <th className='num'>Rank</th>
               <th className='num'>Elo</th>
-              <th className='num'>W–L–T</th>
+              <th className='num' title={render.WLT_HEADER_TITLE}>W–L–T</th>
               <th>Status</th>
             </tr>
           </thead>
@@ -1241,6 +1241,7 @@ function renderActiveSection(entries: db.ActiveEntryView[]): util.Html {
               const w = e.ww + e.wt;
               const l = e.ll + e.tl;
               const t = e.split;
+              const wltTip = render.formatMatchRecordTooltip(e);
               const elo = Math.round(e.elo);
               const ci = Math.round(1.96 * e.se);
               const settled = e.settledAt !== undefined || (
@@ -1276,7 +1277,7 @@ function renderActiveSection(entries: db.ActiveEntryView[]): util.Html {
                     <td className='num'>
                       <strong>{elo}</strong> <span className='muted'>±{ci}</span>
                     </td>
-                    <td className='num'>{w}–{l}–{t}</td>
+                    <td className='num' title={wltTip}>{w}–{l}–{t}</td>
                     <td>
                       {settled
                         ? <span className='yes'>Settled</span>
@@ -1295,7 +1296,7 @@ function renderActiveSection(entries: db.ActiveEntryView[]): util.Html {
                   </td>
                   <td className='num muted'>—</td>
                   <td className='num'>{elo} <span className='muted'>±{ci}</span></td>
-                  <td className='num'>{w}–{l}–{t}</td>
+                  <td className='num' title={wltTip}>{w}–{l}–{t}</td>
                   <td>{settled ? 'Settled' : 'Provisional'}</td>
                 </tr>
               );
@@ -1313,7 +1314,7 @@ function renderLiveDiagnosticSection(
 ): util.Child {
   if (!liveDiagnostic && !hasPending) return undefined;
   const aiHtml = liveDiagnostic
-    ? renderAiPanelHtml(
+    ? render.renderAiPanelHtml(
       liveDiagnostic.p1.name,
       liveDiagnostic.p2.name,
       liveDiagnostic.p1.info,

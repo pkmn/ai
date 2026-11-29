@@ -2397,6 +2397,34 @@ export function heatmapClass(scorePct: number): string {
   return '';
 }
 
+export interface MatchRecordCounts {
+  ww: number;
+  wt: number;
+  split: number;
+  tl: number;
+  ll: number;
+}
+
+export const WLT_HEADER_TITLE =
+  '2-game blind-pair Match Wins (WW, WT/TW) – Losses (LL, TL/LT) – Ties (WL/LW/TT)';
+
+export function perspectiveMatchCounts(
+  pair: MatchRecordCounts,
+  isLow: boolean
+): MatchRecordCounts {
+  return isLow
+    ? {ww: pair.ww, wt: pair.wt, split: pair.split, tl: pair.tl, ll: pair.ll}
+    : {ww: pair.ll, wt: pair.tl, split: pair.split, tl: pair.wt, ll: pair.ww};
+}
+
+export function formatMatchRecordTooltip(counts: MatchRecordCounts): string {
+  return (
+    `W: ${counts.ww} WW, ${counts.wt} WT/TW · ` +
+    `L: ${counts.ll} LL, ${counts.tl} TL/LT · ` +
+    `T: ${counts.split} WL/LW/TT`
+  );
+}
+
 function selectTopHistoryAgents(
   ladder: db.LadderRow,
   entries: db.LeaderboardEntryView[]
@@ -2826,9 +2854,10 @@ function renderMatchupsSection(
         return <td className='muted'>—</td>;
       }
       const isLow = rowEntry.versionId === lowId;
-      const wins = isLow ? pair.ww + pair.wt : pair.ll + pair.tl;
-      const losses = isLow ? pair.ll + pair.tl : pair.ww + pair.wt;
-      const ties = pair.split;
+      const counts = perspectiveMatchCounts(pair, isLow);
+      const wins = counts.ww + counts.wt;
+      const losses = counts.ll + counts.tl;
+      const ties = counts.split;
       const total = wins + losses + ties;
       if (total === 0) {
         return <td className='muted'>—</td>;
@@ -2839,7 +2868,7 @@ function renderMatchupsSection(
       const losPart = pair.lowLos !== undefined
         ? ` · LOS ${((isLow ? pair.lowLos : 1 - pair.lowLos) * 100).toFixed(1)}%`
         : '';
-      const tip = `${wins}W–${losses}L–${ties}T (${total} matches)${losPart}`;
+      const tip = `${total} matches · ${formatMatchRecordTooltip(counts)}${losPart}`;
       return (
         <td className={cls || undefined} title={tip}>
           {scorePct > 50 ? <strong>{scoreStr}</strong> : scoreStr}
@@ -3244,7 +3273,11 @@ function renderLadderHtml(opts: {
       const wins = e.ww + e.wt;
       const losses = e.ll + e.tl;
       const ties = e.split;
-      const wltCell = <td className='num'>{wins}–{losses}–{ties}</td>;
+      const wltCell = (
+        <td className='num' title={formatMatchRecordTooltip(e)}>
+          {wins}–{losses}–{ties}
+        </td>
+      );
 
       const streak = computeStreakLabel(e);
       const streakCell = <td className='center'>{streak.node}</td>;
@@ -3274,7 +3307,7 @@ function renderLadderHtml(opts: {
     });
 
     const thGxe = 'Expected win percentage against prior N(1500, 350^2)';
-    const thWlt = '2-game blind-pair Match Wins – Losses – Ties';
+    const thWlt = WLT_HEADER_TITLE;
     const thStreak = 'Current consecutive outright match win/loss streak';
     const thLos = 'Pairwise Likelihood of Superiority over the next-ranked settled agent';
     standingsPane = (
