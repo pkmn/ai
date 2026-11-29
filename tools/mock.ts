@@ -743,7 +743,9 @@ function buildMockGameWinHistory(
   coarse: boolean
 ): arena.WinHistoryPoint[] | undefined {
   if (turns <= 0) return undefined;
-  const hasPreview = format.toLowerCase().includes('vgc') || format.toLowerCase().includes('gen9');
+  const lowerFmt = format.toLowerCase();
+  const hasPreview = !lowerFmt.includes('random') &&
+    (lowerFmt.includes('vgc') || lowerFmt.includes('gen9'));
   const startTurn = hasPreview ? 0 : 1;
   const isFault = endReason !== 'win' && endReason !== 'normal';
   const target = outcome === 'T'
