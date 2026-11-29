@@ -350,15 +350,15 @@ export function createServerApp(options: ServerAppOptions): ServerAppHandle {
       getLiveMatch: () => getLiveMatch(),
       getLiveTournamentGames: () => getLiveTournamentGames(),
     });
-  let notifyAdminHeartbeat = () => {};
+  let notifyAdminHeartbeat: (immediate?: boolean) => void = () => {};
   let notifyAdminSmokeQueue: (immediate?: boolean) => void = () => {};
   const arenaHandle = arena.register(app, {
     db,
     auth: wikiInstance.auth,
     publicDir,
     armWatchdogOnStart: options.armWatchdogOnStart,
-    onHeartbeat: () => {
-      notifyAdminHeartbeat();
+    onHeartbeat: info => {
+      notifyAdminHeartbeat(info.transition);
     },
     onDiagnosticLive: (_payload, transition) => {
       notifyAdminSmokeQueue(transition);
@@ -378,11 +378,10 @@ export function createServerApp(options: ServerAppOptions): ServerAppHandle {
         await discordHandle.notifySubmissionStatus(result);
       }
       : undefined,
-    onWatchdogTimeout: discordHandle
-      ? async alert => {
-        await discordHandle.notifyWatchdogTimeout(alert);
-      }
-      : undefined,
+    onWatchdogTimeout: async alert => {
+      notifyAdminHeartbeat(true);
+      await discordHandle?.notifyWatchdogTimeout(alert);
+    },
     onStaffAlert: discordHandle
       ? async alert => {
         if (alert.resolved) {
@@ -395,6 +394,7 @@ export function createServerApp(options: ServerAppOptions): ServerAppHandle {
     onUpdate: reason => {
       if (reason === 'tournament-status') syncBannerFor(db, publicDir);
       if (reason === 'submission-status') notifyAdminSmokeQueue(true);
+      if (reason === 'match-complete') notifyAdminHeartbeat(true);
     },
   });
   account.register(app, {
@@ -421,7 +421,7 @@ export function createServerApp(options: ServerAppOptions): ServerAppHandle {
       ? () => discordHandle.getAgentDiscordMembers()
       : undefined,
   });
-  notifyAdminHeartbeat = () => adminHandle.notifyHeartbeat();
+  notifyAdminHeartbeat = immediate => adminHandle.notifyHeartbeat(immediate);
   notifyAdminSmokeQueue = immediate => adminHandle.notifySmokeQueue(immediate);
 
   if (isMock) {

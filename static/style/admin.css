@@ -89,6 +89,22 @@ td.wrap {
   border-top: 1px dashed rgb(var(--fg-base) / 15%);
 }
 
+.ladder-live-detail td {
+  padding: 0.75rem 1.25ch 0.85rem;
+}
+
+.ladder-live-detail .live-panel {
+  position: sticky;
+  left: 0;
+  box-sizing: border-box;
+  max-width: min(100%, calc(100vw - 4ch - 4vh - 2.5ch));
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+}
+
 .diag-replay-row td {
   padding: 0.75rem 0.85rem;
   white-space: normal;
@@ -109,11 +125,13 @@ tr.secondary td {
   color: rgb(var(--fg-base) / 55%);
 }
 
-tr.project-row {
+tr.project-row,
+tr.ladder-live-row {
   cursor: pointer;
 }
 
-tr.project-row:hover td {
+tr.project-row:hover td,
+tr.ladder-live-row:hover td {
   background-color: rgb(var(--fg-base) / 4%);
 }
 
@@ -169,6 +187,21 @@ tr.project-row.expanded .row-toggle {
   background-color: var(--aside-bg-color);
   border: 1px solid var(--aside-border-color);
   border-radius: var(--border-radius);
+}
+
+.ladder-live-pill {
+  margin-left: 0.65ch;
+  vertical-align: 1px;
+}
+
+.ladder-live-pill.hide {
+  display: none;
+}
+
+tr.ladder-live-row:hover .ladder-live-pill,
+tr.ladder-live-row.expanded .ladder-live-pill {
+  background-color: color-mix(in oklab, var(--hl-string) 22%, var(--bg-color));
+  border-color: color-mix(in oklab, var(--hl-string) 70%, transparent);
 }
 
 .sys-grid {
@@ -537,5 +570,10 @@ tr.battle-row.expanded .battle-toggle {
 
   .viewer-frame {
     height: 360px;
+  }
+
+  .ladder-live-detail .live-panel {
+    max-width: min(100%, calc(100vw - 4ch));
+    padding: 0;
   }
 }

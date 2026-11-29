@@ -344,6 +344,7 @@ function singlesLiveState(
       game: 2,
       turn: 24,
       activeSlot: 'p1',
+      startedAt: NOW_SECONDS - 252,
       turnStartedAt: NOW_SECONDS - 5,
       turnBudgetSeconds: 132,
       incrementSeconds: 10,
@@ -2000,6 +2001,11 @@ export function buildScenarios(wikiSha: string): Scenario[] {
             NOW_SECONDS - 60
           );
         });
+        fixture.arenaHandle.setLiveState({
+          stale: false,
+          updatedAt: NOW_SECONDS,
+          smokeTesting: {slug: zero.slug, name: zero.name},
+        });
         fixture.arenaHandle.setLiveDiagnostic({
           versionId: zeroVersionId,
           agentId: zero.id,
@@ -2063,6 +2069,7 @@ export function buildScenarios(wikiSha: string): Scenario[] {
           startedAt: NOW_SECONDS - 12,
         });
         return () => {
+          fixture.arenaHandle.setLiveState(fixture.defaultLiveState);
           fixture.arenaHandle.setLiveDiagnostic({
             done: true,
             agentId: zero.id,
@@ -2094,7 +2101,10 @@ export function buildScenarios(wikiSha: string): Scenario[] {
              updated_at = excluded.updated_at`
         ).run(NOW_SECONDS);
       }),
-      click: 'tr[data-agent-row="0-error"] .row-toggle',
+      act: async page => {
+        await page.locator('tr.ladder-live-row .ladder-live-pill').click();
+        await page.locator('tr[data-agent-row="0-error"] .row-toggle').click();
+      },
     },
     {
       name: 'admin-pool-wipe',

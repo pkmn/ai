@@ -12,7 +12,7 @@ import * as account from './account';
 import * as arena from './arena';
 import {Auth, isAdmin, isCrossSiteRequest} from './auth';
 import type {AgentDiscordMember} from './discord';
-import {AI_PANEL_STYLE} from './render';
+import {AI_PANEL_STYLE, LIVE_PANEL_STYLE, renderLivePanelInner} from './render';
 import * as system from './system';
 import {formatTournamentName} from './tournaments';
 import * as wiki from './wiki';
@@ -59,7 +59,7 @@ export interface Options {
 }
 
 export interface Handle {
-  notifyHeartbeat: () => void;
+  notifyHeartbeat: (immediate?: boolean) => void;
   notifySmokeQueue: (immediate?: boolean) => void;
   getAdminStreamCount: () => number;
   close: () => void;
@@ -70,6 +70,8 @@ export interface AdminSystemSnapshot {
   arena?: system.ArenaSystemInfo;
   lastHeartbeatAt?: number;
 }
+
+export type AdminLiveBattle = Omit<arena.LiveMatch, 'viewer'>;
 
 export interface RunnerHealth {
   status: 'online' | 'stale' | 'idle';
@@ -152,6 +154,8 @@ export interface AdminSnapshot {
     discordMemberCount: number;
     smokeCadence: db.SmokeCadence;
   };
+  liveBattle?: AdminLiveBattle;
+  liveUpdatedAt?: number;
   ladders: AdminLadderItem[];
   matches24h: number;
   totalMatches: number;
@@ -200,7 +204,8 @@ const SLOT_LABELS: Record<db.LadderSlot, string> = {
 };
 
 const STYLE =
-  `${AI_PANEL_STYLE}\n${fs.readFileSync(util.root('static', 'style', 'admin.css'), 'utf8')}`;
+  `${AI_PANEL_STYLE}\n${LIVE_PANEL_STYLE}\n` +
+  fs.readFileSync(util.root('static', 'style', 'admin.css'), 'utf8');
 
 const ADMIN_SCRIPT = `
   document.addEventListener('DOMContentLoaded', () => {
@@ -699,6 +704,7 @@ const ADMIN_SCRIPT = `
     };
 
     const sysCards = document.getElementById('system-cards');
+    const laddersTbody = document.getElementById('ladders-tbody');
     const smokeSection = document.getElementById('smoke-queue');
     const regSection = document.getElementById('registrations');
     let lastHbAt = sysCards && sysCards.dataset.heartbeatAt
@@ -710,6 +716,15 @@ const ADMIN_SCRIPT = `
     let clockOffsetSec = sysCards && sysCards.dataset.generatedAt
       ? Number(sysCards.dataset.generatedAt) - Math.floor(Date.now() / 1000)
       : 0;
+    let liveMeta = null;
+    if (laddersTbody) {
+      const initialLiveDetail = laddersTbody.querySelector('tr[data-live-meta]');
+      if (initialLiveDetail && initialLiveDetail.dataset.liveMeta) {
+        try {
+          liveMeta = JSON.parse(initialLiveDetail.dataset.liveMeta);
+        } catch {}
+      }
+    }
 
     const tickAges = () => {
       const nowSec = Math.floor(Date.now() / 1000) + clockOffsetSec;
@@ -724,6 +739,31 @@ const ADMIN_SCRIPT = `
         const ageSec = Math.max(0, nowSec - lastRegAt);
         regEl.textContent = formatAge(ageSec) + ' ago';
       }
+      if (liveMeta && laddersTbody) {
+        const openDetail = laddersTbody.querySelector('tr.ladder-live-detail:not(.hide)');
+        if (openDetail) {
+          const liveHbEl = openDetail.querySelector('#hb-age');
+          if (liveHbEl && typeof liveMeta.updatedAt === 'number') {
+            liveHbEl.textContent = Math.max(0, nowSec - liveMeta.updatedAt) + 's';
+          }
+          if (liveMeta.activeSlot) {
+            const key = liveMeta.activeSlot;
+            const dt = Math.max(0, nowSec - liveMeta.turnStartedAt);
+            const turnEl = openDetail.querySelector('#turn-' + key);
+            const bankEl = openDetail.querySelector('#bank-' + key);
+            const fmtId = String(liveMeta.format || '').toLowerCase();
+            const isVgcPreview =
+              liveMeta.phase === 'preview' &&
+              (fmtId.includes('vgc') || fmtId.includes('bss'));
+            if (turnEl) turnEl.textContent = dt + 's';
+            const bankBase = key === 'p1' ? liveMeta.p1Bank : liveMeta.p2Bank;
+            if (bankEl && liveMeta.phase !== 'init' && !isVgcPreview &&
+              typeof bankBase === 'number') {
+              bankEl.textContent = Math.max(0, Math.round(bankBase - dt)) + 's';
+            }
+          }
+        }
+      }
       if (smokeSection) {
         smokeSection.querySelectorAll('[data-age-epoch]').forEach(el => {
           const epoch = Number(el.dataset.ageEpoch);
@@ -732,6 +772,97 @@ const ADMIN_SCRIPT = `
           el.textContent = formatAge(Math.max(0, nowSec - epoch)) + suffix;
         });
       }
+    };
+
+    const toggleLadderRow = (row) => {
+      const id = row.dataset.ladderId;
+      if (!id || !laddersTbody || !row.classList.contains('ladder-live-row')) return;
+      const detailRow = laddersTbody.querySelector('tr[data-ladder-detail="' + id + '"]');
+      if (!detailRow) return;
+      const open = detailRow.classList.contains('hide');
+      detailRow.classList.toggle('hide', !open);
+      row.classList.toggle('expanded', open);
+      row.setAttribute('aria-expanded', open ? 'true' : 'false');
+      if (open) tickAges();
+    };
+
+    if (laddersTbody) {
+      laddersTbody.addEventListener('click', (ev) => {
+        const orbs = ev.target && ev.target.closest ? ev.target.closest('.hp-orbs') : null;
+        if (orbs) {
+          const panel = orbs.closest('.live-panel');
+          if (panel) panel.classList.toggle('show-hp-pct');
+          return;
+        }
+        if (ev.target && ev.target.closest && ev.target.closest('a, button, input, label')) return;
+        const row = ev.target && ev.target.closest ? ev.target.closest('tr.ladder-live-row') : null;
+        if (row) toggleLadderRow(row);
+      });
+      laddersTbody.addEventListener('keydown', (ev) => {
+        if (ev.key !== 'Enter' && ev.key !== ' ') return;
+        if (ev.target && ev.target.closest && ev.target.closest('a, button, input, label')) return;
+        const row = ev.target && ev.target.closest ? ev.target.closest('tr.ladder-live-row') : null;
+        if (row) {
+          ev.preventDefault();
+          toggleLadderRow(row);
+        }
+      });
+    }
+
+    const applyLiveBattle = (liveBattle, liveUpdatedAt, liveBattleHtml) => {
+      if (!laddersTbody) return;
+      const activeLadderId = liveBattle && liveBattleHtml ? liveBattle.ladderId : '';
+      const liveTitle = liveBattle
+        ? liveBattle.p1.name + ' vs. ' + liveBattle.p2.name +
+          ' \u2014 click row to toggle live details'
+        : '';
+      liveMeta = activeLadderId
+        ? {
+          updatedAt: typeof liveUpdatedAt === 'number'
+            ? liveUpdatedAt
+            : Math.floor(Date.now() / 1000) + clockOffsetSec,
+          format: liveBattle.format,
+          phase: liveBattle.phase,
+          activeSlot: liveBattle.activeSlot,
+          turnStartedAt: liveBattle.turnStartedAt,
+          p1Bank: liveBattle.p1.bankSeconds,
+          p2Bank: liveBattle.p2.bankSeconds,
+        }
+        : null;
+      laddersTbody.querySelectorAll('tr[data-ladder-id]').forEach(row => {
+        const id = row.dataset.ladderId;
+        const isLive = Boolean(activeLadderId && id === activeLadderId);
+        const pill = row.querySelector('.ladder-live-pill');
+        const detailRow = laddersTbody.querySelector('tr[data-ladder-detail="' + id + '"]');
+        const detailCell = detailRow ? detailRow.querySelector('td') : null;
+        const prevPanel = detailCell ? detailCell.querySelector('.live-panel') : null;
+        const showHpPct = Boolean(prevPanel && prevPanel.classList.contains('show-hp-pct'));
+        if (pill) {
+          pill.classList.toggle('hide', !isLive);
+          if (liveTitle) pill.title = liveTitle;
+          else pill.removeAttribute('title');
+        }
+        row.classList.toggle('ladder-live-row', isLive);
+        if (isLive) {
+          row.tabIndex = 0;
+          const expanded = row.classList.contains('expanded');
+          row.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+          if (detailCell) {
+            detailCell.innerHTML = liveBattleHtml;
+            const nextPanel = detailCell.querySelector('.live-panel');
+            if (nextPanel && showHpPct) nextPanel.classList.add('show-hp-pct');
+            pkmnTime.localize(detailCell);
+          }
+          if (detailRow) detailRow.classList.toggle('hide', !expanded);
+          if (expanded) tickAges();
+        } else {
+          row.removeAttribute('tabindex');
+          row.removeAttribute('aria-expanded');
+          row.classList.remove('expanded');
+          if (detailRow) detailRow.classList.add('hide');
+          if (detailCell) detailCell.innerHTML = '';
+        }
+      });
     };
 
     setInterval(tickAges, 1000);
@@ -789,6 +920,9 @@ const ADMIN_SCRIPT = `
           if (typeof payload.cardsHtml === 'string') {
             sysCards.innerHTML = payload.cardsHtml;
             pkmnTime.localize(sysCards);
+          }
+          if (typeof payload.liveBattleHtml === 'string') {
+            applyLiveBattle(payload.liveBattle, payload.liveUpdatedAt, payload.liveBattleHtml);
           }
           if (typeof payload.smokeQueueHtml === 'string') {
             applySmokeQueue(payload.smokeQueueHtml);
@@ -1607,6 +1741,20 @@ function computeRunnerHealth(arenaHandle: arena.Handle | undefined, now: number)
   return {status: liveMatch ? 'online' : 'idle', liveMatch};
 }
 
+function extractAdminLiveBattle(
+  arenaHandle?: arena.Handle,
+  now?: number
+): {liveBattle?: AdminLiveBattle; liveUpdatedAt?: number} {
+  const state = arenaHandle?.getState();
+  if (!state?.live || state.stale) return {};
+  const live = {...state.live};
+  delete live.viewer;
+  return {
+    liveBattle: live,
+    liveUpdatedAt: state.liveUpdatedAt ?? state.lastHeartbeatAt ?? now,
+  };
+}
+
 function parseIsoEpochSeconds(raw: unknown): number | undefined {
   if (typeof raw !== 'string' || !raw.trim()) return undefined;
   const millis = Date.parse(raw);
@@ -1968,6 +2116,7 @@ export function buildAdminSnapshot(
   const totalMatches = ladders.reduce((acc, item) => acc + item.summary.totalMatches, 0);
   const submissions = database.getSubmissionAdminSummary(now);
   const smokeCadence = database.getSmokeCadence();
+  const {liveBattle, liveUpdatedAt} = extractAdminLiveBattle(arenaHandle, now);
 
   return {
     generatedAt: now,
@@ -1982,6 +2131,7 @@ export function buildAdminSnapshot(
       discordMemberCount: database.countDiscordMembers(),
       smokeCadence,
     },
+    ...(liveBattle ? {liveBattle, liveUpdatedAt} : {}),
     ladders,
     matches24h,
     totalMatches,
@@ -1995,10 +2145,36 @@ export function buildAdminSnapshot(
   };
 }
 
+function renderAdminLivePanel(
+  live: AdminLiveBattle,
+  updatedAt: number,
+  now: number
+): util.Html {
+  const links = {
+    publicDir: '',
+    projectMeta: new Map(),
+    profileSlugs: new Set([live.p1.slug, live.p2.slug]),
+  };
+  const liveDoc: arena.LiveDocument = {
+    updatedAt,
+    stale: false,
+    live,
+    recentMatches: [],
+  };
+  return (
+    <div className='live-panel'>
+      {renderLivePanelInner(liveDoc, now, links, {}, {matchIdHref: '/arena/battles/'})}
+    </div>
+  );
+}
+
 function renderLaddersSection(
   ladders: AdminLadderItem[],
   matches24h: number,
-  totalMatches: number
+  totalMatches: number,
+  liveBattle: AdminLiveBattle | undefined,
+  liveUpdatedAt: number | undefined,
+  now: number
 ): util.Child {
   return (
     <section id='ladders'>
@@ -2023,7 +2199,7 @@ function renderLaddersSection(
               <th className='num' title='Matches completed in last 24h / all-time'>Matches</th>
             </tr>
           </thead>
-          <tbody>
+          <tbody id='ladders-tbody'>
             {ladders.map(({ladder, summary}) => {
               const statusClass = ladder.status === 'active'
                 ? 'yes'
@@ -2035,44 +2211,85 @@ function renderLaddersSection(
                   `?v=${encodeURIComponent(summary.anchor.version)}` +
                   `#${encodeURIComponent(ladder.slot)}`
                 : undefined;
+              const isLive = liveBattle?.ladderId === ladder.id;
+              const updatedAt = liveUpdatedAt ?? now;
               return (
-                <tr>
-                  <td title={`${ladder.id} · ${ladder.format}`}>
-                    <a
-                      href={`/arena/ladders/${encodeURIComponent(ladder.slot)}/`}
-                      className='subtle'
-                    >
-                      <strong>{ladder.name}</strong>
-                    </a>
-                  </td>
-                  <td><span className={statusClass}>{ladder.status}</span></td>
-                  <td title={ladder.format}>
-                    <tt>{ladder.version}</tt>
-                  </td>
-                  <td
-                    className='num'
-                    title={
-                      `${settled} settled of ${total} active entries ` +
-                      `(${summary.eligibleAgents} eligible)`
-                    }
+                <>
+                  <tr
+                    className={isLive ? 'ladder-row ladder-live-row' : 'ladder-row'}
+                    data-ladder-id={ladder.id}
+                    tabIndex={isLive ? 0 : undefined}
+                    aria-expanded={isLive ? 'false' : undefined}
                   >
-                    {settled}/{total}
-                  </td>
-                  <td>
-                    {summary.anchor && anchorHref ? (
-                      <a href={anchorHref} className='subtle'>
-                        {summary.anchor.agentName}{' '}
-                        <code className='muted'>{summary.anchor.version}</code>
+                    <td title={`${ladder.id} · ${ladder.format}`}>
+                      <a
+                        href={`/arena/ladders/${encodeURIComponent(ladder.slot)}/`}
+                        className='subtle'
+                      >
+                        <strong>{ladder.name}</strong>
                       </a>
-                    ) : (
-                      <span className='muted'>—</span>
-                    )}
-                  </td>
-                  <td className='num'>
-                    {summary.matches24h.toLocaleString('en-US')}/
-                    {summary.totalMatches.toLocaleString('en-US')}
-                  </td>
-                </tr>
+                      <span
+                        className={isLive
+                          ? 'live-pill ladder-live-pill'
+                          : 'live-pill ladder-live-pill hide'}
+                        title={isLive && liveBattle
+                          ? `${liveBattle.p1.name} vs. ${liveBattle.p2.name} ` +
+                            '— click row to toggle live details'
+                          : undefined}
+                      >
+                        {'\u25cf'} LIVE
+                      </span>
+                    </td>
+                    <td><span className={statusClass}>{ladder.status}</span></td>
+                    <td title={ladder.format}>
+                      <tt>{ladder.version}</tt>
+                    </td>
+                    <td
+                      className='num'
+                      title={
+                        `${settled} settled of ${total} active entries ` +
+                        `(${summary.eligibleAgents} eligible)`
+                      }
+                    >
+                      {settled}/{total}
+                    </td>
+                    <td>
+                      {summary.anchor && anchorHref ? (
+                        <a href={anchorHref} className='subtle'>
+                          {summary.anchor.agentName}{' '}
+                          <code className='muted'>{summary.anchor.version}</code>
+                        </a>
+                      ) : (
+                        <span className='muted'>—</span>
+                      )}
+                    </td>
+                    <td className='num'>
+                      {summary.matches24h.toLocaleString('en-US')}/
+                      {summary.totalMatches.toLocaleString('en-US')}
+                    </td>
+                  </tr>
+                  <tr
+                    className='detail-row ladder-live-detail hide'
+                    data-ladder-detail={ladder.id}
+                    data-live-meta={isLive && liveBattle
+                      ? JSON.stringify({
+                        updatedAt,
+                        format: liveBattle.format,
+                        phase: liveBattle.phase,
+                        activeSlot: liveBattle.activeSlot,
+                        turnStartedAt: liveBattle.turnStartedAt,
+                        p1Bank: liveBattle.p1.bankSeconds,
+                        p2Bank: liveBattle.p2.bankSeconds,
+                      })
+                      : undefined}
+                  >
+                    <td colSpan={6}>
+                      {isLive && liveBattle
+                        ? renderAdminLivePanel(liveBattle, updatedAt, now)
+                        : undefined}
+                    </td>
+                  </tr>
+                </>
               );
             })}
           </tbody>
@@ -3221,7 +3438,14 @@ export function renderAdminPage(opts: {
         unsentDms: unsentDmCount,
         smokeCadence,
       })}
-      {renderLaddersSection(snapshot.ladders, snapshot.matches24h, snapshot.totalMatches)}
+      {renderLaddersSection(
+        snapshot.ladders,
+        snapshot.matches24h,
+        snapshot.totalMatches,
+        snapshot.liveBattle,
+        snapshot.liveUpdatedAt,
+        snapshot.generatedAt
+      )}
       {renderRegistrationsSection(snapshot.registrations, snapshot.generatedAt, authorProjects)}
       {renderSmokeQueueSection({
         runningSmokeTests,
@@ -3388,12 +3612,14 @@ export function register(app: polka.Polka, options: Options): Handle {
   const buildSystemEventPayload = (now: number) => {
     const sys = collectSystemSnapshot(now);
     const runner = computeRunnerHealth(arenaHandle, now);
+    const {liveBattle, liveUpdatedAt} = extractAdminLiveBattle(arenaHandle, now);
     const view = collectSmokeQueueView(now);
     const unsentDms = db.getPendingVersionDms().length;
     return {
       generatedAt: now,
       ...(sys.lastHeartbeatAt !== undefined ? {lastHeartbeatAt: sys.lastHeartbeatAt} : {}),
       runner,
+      ...(liveBattle ? {liveBattle, liveUpdatedAt} : {}),
       smokeCadence: view.smokeCadence,
       runningSmokeTests: view.runningSmokeTests,
       pendingSubmissions: view.pendingSubmissions,
@@ -3406,6 +3632,9 @@ export function register(app: polka.Polka, options: Options): Handle {
         unsentDms,
         smokeCadence: view.smokeCadence,
       }).toString(),
+      liveBattleHtml: liveBattle
+        ? renderAdminLivePanel(liveBattle, liveUpdatedAt ?? now, now).toString()
+        : '',
       smokeQueueHtml: view.smokeQueueHtml,
     };
   };
@@ -3502,10 +3731,10 @@ export function register(app: polka.Polka, options: Options): Handle {
 
   const unsubscribeRegistrations = options.registrationMonitor?.onUpdate(pushRegistrationsEventNow);
 
-  const notifyHeartbeat = () => {
+  const notifyHeartbeat = (immediate = false) => {
     if (adminStreamClients.size === 0) return;
     const elapsed = Date.now() - lastBroadcastMillis;
-    if (elapsed >= HEARTBEAT_PUSH_THROTTLE_MILLIS) {
+    if (immediate || elapsed >= HEARTBEAT_PUSH_THROTTLE_MILLIS) {
       if (pendingBroadcastTimer) {
         clearTimeout(pendingBroadcastTimer);
         pendingBroadcastTimer = undefined;

@@ -79,17 +79,18 @@ describe('/admin dashboard & API', () => {
     traffic = new system.TrafficTracker(() => now);
     app.use(traffic.middleware());
     authHandler.register(app);
-    let notifyHb = () => {};
+    let notifyHb: (immediate?: boolean) => void = () => {};
     let notifyQueue: (immediate?: boolean) => void = () => {};
     arenaHandle = arena.register(app, {
       db,
       auth: authHandler,
       arenaSecret: ARENA_SECRET,
       now: () => now,
-      onHeartbeat: () => notifyHb(),
+      onHeartbeat: info => notifyHb(info.transition),
       onDiagnosticLive: (_payload, transition) => notifyQueue(transition),
       onUpdate: reason => {
         if (reason === 'submission-status') notifyQueue(true);
+        if (reason === 'match-complete') notifyHb(true);
       },
     });
     const vpsMonitor = new system.VpsHostMonitor({
@@ -106,7 +107,7 @@ describe('/admin dashboard & API', () => {
       getDiscordRoleMembers: () => discordRoleMembers,
       now: () => now,
     });
-    notifyHb = () => adminHandle.notifyHeartbeat();
+    notifyHb = immediate => adminHandle.notifyHeartbeat(immediate);
     notifyQueue = immediate => adminHandle.notifySmokeQueue(immediate);
 
     server = http.createServer((req, res) => app.handler(req as polka.Request, res));
@@ -1854,6 +1855,295 @@ describe('/admin dashboard & API', () => {
       const discardEv = await stream.readNextEvent();
       expect(discardEv.event).toBe('smoke-queue');
       expect(String(discardEv.data.queueLineHtml)).not.toContain('staged');
+    } finally {
+      stream.close();
+    }
+  });
+
+  test('renders LIVE chip and expandable detail row on active ladder in /admin', async () => {
+    const sv = db.getCurrentLadders().find(l => l.slot === 'sv')!;
+    const rby = db.getCurrentLadders().find(l => l.slot === 'rby')!;
+    arenaHandle.setLiveState({
+      stale: false,
+      updatedAt: now,
+      live: {
+        heartbeatSeq: 64,
+        matchId: 'gen9ou-0009997',
+        ladderId: sv.id,
+        slot: 'sv',
+        format: sv.format,
+        game: 2,
+        phase: 'battle',
+        turn: 24,
+        activeSlot: 'p1',
+        startedAt: now - 252,
+        turnStartedAt: now - 5,
+        turnBudgetSeconds: 132,
+        incrementSeconds: 10,
+        game1Summary: {
+          winnerSlot: 'p2',
+          turns: 34,
+          endReason: 'timeout',
+        },
+        p1: {
+          slug: '0-error',
+          name: '0 ERROR',
+          version: '1.2.0',
+          bankSeconds: 132,
+          lastTurnMillis: 390,
+          meanTurnMillis: 415,
+          ram: 1090,
+          cpuCores: 2.9,
+        },
+        p2: {
+          slug: 'foul-play',
+          name: 'Foul Play',
+          version: '1.4.0',
+          bankSeconds: 126,
+          lastTurnMillis: 360,
+          meanTurnMillis: 375,
+          ram: 920,
+          cpuCores: 2.2,
+        },
+      },
+    });
+
+    const adminCookie = cookieFor('scheibo');
+    const html = await (await fetch(`${baseUrl}/admin/`, {
+      headers: {Cookie: adminCookie},
+    })).text();
+    const tbodyIdx = html.indexOf('<tbody id="ladders-tbody">');
+    const tbodyEnd = html.indexOf('</tbody>', tbodyIdx);
+    expect(tbodyIdx).toBeGreaterThan(-1);
+    const laddersHtml = html.slice(tbodyIdx, tbodyEnd);
+
+    // Non-live ladder row has hidden LIVE chip and no toggle arrow or expandable attributes.
+    expect(laddersHtml).toContain(`class="ladder-row" data-ladder-id="${rby.id}"`);
+    expect(laddersHtml).not.toContain('row-toggle');
+
+    // Live ladder row is expandable with visible LIVE chip and hidden detail row.
+    const svRowIdx = laddersHtml.indexOf(`data-ladder-id="${sv.id}"`);
+    const svDetailIdx = laddersHtml.indexOf(`data-ladder-detail="${sv.id}"`);
+    expect(svRowIdx).toBeGreaterThan(-1);
+    expect(svDetailIdx).toBeGreaterThan(svRowIdx);
+    const svRowHtml = laddersHtml.slice(svRowIdx, svDetailIdx);
+    expect(svRowHtml).toContain('aria-expanded="false"');
+    expect(svRowHtml).toContain('class="live-pill ladder-live-pill"');
+    expect(svRowHtml).toContain('LIVE');
+    expect(svRowHtml).toContain('/arena/ladders/sv/');
+
+    const svDetailEnd = laddersHtml.indexOf('</tr>', svDetailIdx);
+    const liveBox = laddersHtml.slice(svDetailIdx, svDetailEnd);
+    expect(liveBox).toContain('class="live-panel"');
+    expect(liveBox).toContain('class="live-header"');
+    expect(liveBox).toContain('class="live-g1"');
+    expect(liveBox).toContain('class="slots-grid"');
+    expect(liveBox).toContain('class="slot-card running"');
+    expect(liveBox).toContain('class="slot-card paused"');
+    expect(liveBox).toContain('0 ERROR');
+    expect(liveBox).toContain('1.2.0');
+    expect(liveBox).toContain('Foul Play');
+    expect(liveBox).toContain('1.4.0');
+    expect(liveBox).toContain('Game 2 / 2');
+    expect(liveBox).toContain('Turn 24');
+    expect(liveBox).toContain('Heartbeat <tt>#64</tt>');
+    expect(liveBox).toContain('href="/arena/battles/"');
+    expect(liveBox).toContain('gen9ou-0009997');
+    expect(liveBox).toContain('● RUNNING');
+    expect(liveBox).toContain('PAUSED');
+    expect(liveBox).toContain('1,090 MiB');
+    expect(liveBox).toContain('<tt>2.9</tt> CPU');
+    expect(liveBox).toContain('415 ms/turn');
+    expect(liveBox).toContain('id="bank-p1">127s</strong>');
+    expect(liveBox).toContain('920 MiB');
+    expect(liveBox).toContain('<tt>2.2</tt> CPU');
+    expect(liveBox).toContain('375 ms/turn');
+    expect(liveBox).toContain('id="bank-p2">126s</strong>');
+    expect(liveBox).toContain('34 turns');
+
+    const snap = await (await fetch(`${baseUrl}/admin.json`, {
+      headers: {Cookie: adminCookie},
+    })).json() as admin.AdminSnapshot;
+    expect(snap.liveBattle).toMatchObject({
+      matchId: 'gen9ou-0009997',
+      ladderId: sv.id,
+      slot: 'sv',
+      game: 2,
+      turn: 24,
+      activeSlot: 'p1',
+      startedAt: now - 252,
+      game1Summary: {winnerSlot: 'p2', turns: 34, endReason: 'timeout'},
+      p1: {slug: '0-error', ram: 1090, cpuCores: 2.9, meanTurnMillis: 415},
+      p2: {slug: 'foul-play', ram: 920, cpuCores: 2.2, meanTurnMillis: 375},
+    });
+  });
+
+  test('hides LIVE chips when idle or stale and renders init phase', () => {
+    const idleSnap = admin.buildAdminSnapshot(db, 'scheibo', arenaHandle, now);
+    expect(idleSnap.liveBattle).toBeUndefined();
+    const idleHtml = admin.renderAdminPage({snapshot: idleSnap, allLadders: db.getLadders()});
+    const idleTbodyStart = idleHtml.indexOf('<tbody id="ladders-tbody">');
+    const idleTbody = idleHtml.slice(idleTbodyStart, idleHtml.indexOf('</tbody>', idleTbodyStart));
+    expect(idleTbody).not.toContain('ladder-live-row');
+    expect(idleTbody).not.toContain('class="live-pill ladder-live-pill"');
+    expect(idleTbody).not.toContain('class="live-panel"');
+
+    const vgc = db.getCurrentLadders().find(l => l.slot === 'vgc')!;
+    arenaHandle.setLiveState({
+      stale: true,
+      updatedAt: now - 1000,
+      live: {
+        heartbeatSeq: 3,
+        matchId: 'vgc-stale',
+        ladderId: vgc.id,
+        format: vgc.format,
+        game: 1,
+        turn: 5,
+        turnStartedAt: now - 1000,
+        turnBudgetSeconds: 45,
+        incrementSeconds: 0,
+        p1: {
+          slug: '0-error',
+          name: '0 ERROR',
+          version: '1.0.0',
+          bankSeconds: 400,
+          lastTurnMillis: 100,
+          meanTurnMillis: 100,
+          ram: 500,
+        },
+        p2: {
+          slug: 'foul-play',
+          name: 'Foul Play',
+          version: '1.0.0',
+          bankSeconds: 400,
+          lastTurnMillis: 100,
+          meanTurnMillis: 100,
+          ram: 500,
+        },
+      },
+    });
+    const staleSnap = admin.buildAdminSnapshot(db, 'scheibo', arenaHandle, now);
+    expect(staleSnap.liveBattle).toBeUndefined();
+
+    // Init phase: renders INITIALIZING badge, /ready label, and preserves bankSeconds.
+    arenaHandle.setLiveState({
+      stale: false,
+      updatedAt: now,
+      live: {
+        heartbeatSeq: 1,
+        matchId: 'vgc-init-1',
+        ladderId: vgc.id,
+        format: vgc.format,
+        game: 1,
+        phase: 'init',
+        turn: 0,
+        activeSlot: 'p2',
+        startedAt: now - 12,
+        turnStartedAt: now - 10,
+        turnBudgetSeconds: 60,
+        incrementSeconds: 0,
+        p1: {
+          slug: '0-error',
+          name: '0 ERROR',
+          version: '1.0.0',
+          bankSeconds: 420,
+          lastTurnMillis: 0,
+          meanTurnMillis: 0,
+          ram: 512,
+        },
+        p2: {
+          slug: 'foul-play',
+          name: 'Foul Play',
+          version: '1.0.0',
+          bankSeconds: 420,
+          lastTurnMillis: 0,
+          meanTurnMillis: 0,
+          ram: 640,
+        },
+      },
+    });
+    const initSnap = admin.buildAdminSnapshot(db, 'scheibo', arenaHandle, now);
+    const initHtml = admin.renderAdminPage({snapshot: initSnap, allLadders: db.getLadders()});
+    expect(initHtml).toContain('Game 1 / 2');
+    expect(initHtml).toContain('Initializing (<code>/ready</code>)');
+    expect(initHtml).toContain('● INITIALIZING');
+    expect(initHtml).toContain('id="turn-p2" class="yes">10s</strong>');
+    expect(initHtml).toContain('id="bank-p2">420s</strong>');
+  });
+
+  test('streams live battle HTML on /api/admin/stream heartbeat transitions', async () => {
+    const rby = db.getCurrentLadders().find(l => l.slot === 'rby')!;
+    const stream = await openAdminStream(cookieFor('scheibo'));
+    try {
+      const initEv = await stream.readNextEvent();
+      expect(initEv.event).toBe('system');
+      expect(initEv.data.liveBattleHtml).toBe('');
+      expect(initEv.data.liveBattle).toBeUndefined();
+
+      const liveRes = await fetch(`${baseUrl}/api/arena/heartbeat`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${ARENA_SECRET}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          heartbeatSeq: 1,
+          matchId: 'rby-live-sse',
+          ladderId: rby.id,
+          format: rby.format,
+          game: 1,
+          phase: 'battle',
+          turn: 7,
+          activeSlot: 'p1',
+          startedAt: now - 42,
+          turnStartedAt: now - 3,
+          turnBudgetSeconds: 150,
+          incrementSeconds: 15,
+          p1: {
+            slug: '0-error',
+            name: '0 ERROR',
+            version: '1.0.0',
+            bankSeconds: 145,
+            lastTurnMillis: 120,
+            meanTurnMillis: 110,
+            ram: 640,
+            cpuCores: 1.5,
+          },
+          p2: {
+            slug: 'foul-play',
+            name: 'Foul Play',
+            version: '1.0.0',
+            bankSeconds: 150,
+            lastTurnMillis: 90,
+            meanTurnMillis: 95,
+            ram: 512,
+          },
+        }),
+      });
+      expect(liveRes.status).toBe(200);
+
+      const startEv = await stream.readNextEvent();
+      expect(startEv.event).toBe('system');
+      expect(String(startEv.data.liveBattleHtml)).toContain('class="live-panel"');
+      expect(String(startEv.data.liveBattleHtml)).toContain('rby-live-sse');
+      expect(String(startEv.data.liveBattleHtml)).toContain('Turn 7');
+      expect(String(startEv.data.liveBattleHtml)).toContain('640 MiB');
+      expect(String(startEv.data.liveBattleHtml)).toContain('<tt>1.5</tt> CPU');
+
+      const idleRes = await fetch(`${baseUrl}/api/arena/heartbeat`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${ARENA_SECRET}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({idle: true}),
+      });
+      expect(idleRes.status).toBe(200);
+
+      const idleEv = await stream.readNextEvent();
+      expect(idleEv.event).toBe('system');
+      expect(idleEv.data.liveBattleHtml).toBe('');
+      expect(idleEv.data.liveBattle).toBeUndefined();
     } finally {
       stream.close();
     }
