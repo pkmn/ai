@@ -18,8 +18,6 @@ export interface PokemonHealth {
   color: PokemonColor;
 }
 
-const VALID_POKEMON_COLORS = new Set<PokemonColor>(['green', 'yellow', 'red', 'fainted']);
-
 export function serializePokemonHealth(
   pokemon: readonly PokemonHealth[] | undefined
 ): string | null {
@@ -28,28 +26,8 @@ export function serializePokemonHealth(
 
 export function parsePokemonHealthJson(raw: unknown): PokemonHealth[] | undefined {
   if (typeof raw !== 'string' || !raw) return undefined;
-  try {
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed) || parsed.length === 0) return undefined;
-    const out: PokemonHealth[] = [];
-    for (const item of parsed) {
-      if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
-      const obj = item as Record<string, unknown>;
-      if (
-        typeof obj.percent === 'number' &&
-        Number.isInteger(obj.percent) &&
-        obj.percent >= 0 &&
-        obj.percent <= 100 &&
-        typeof obj.color === 'string' &&
-        VALID_POKEMON_COLORS.has(obj.color as PokemonColor)
-      ) {
-        out.push({percent: obj.percent, color: obj.color as PokemonColor});
-      }
-    }
-    return out.length > 0 ? out : undefined;
-  } catch {
-    return undefined;
-  }
+  const parsed = JSON.parse(raw) as PokemonHealth[];
+  return parsed.length > 0 ? parsed : undefined;
 }
 
 export interface CompletedMatchPayload {
