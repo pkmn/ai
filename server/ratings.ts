@@ -395,6 +395,7 @@ export function computeDavidsonRatings(
 
   const activePairs: Array<{i: number; j: number; n: number; y: number}> = [];
   for (const p of pairs) {
+    if (p.i === p.j || p.i < 0 || p.i >= M || p.j < 0 || p.j >= M) continue;
     const n = p.ww + p.wt + p.split + p.tl + p.ll;
     if (n === 0) continue;
     activePairs.push({i: p.i, j: p.j, n, y: p.ww + 0.5 * p.wt - 0.5 * p.tl - p.ll});
@@ -520,16 +521,12 @@ export function computeGuaranteedRankBounds(
       const losAB = computeLOS(theta, cov, M, i, j);
       const losBA = 1 - losAB;
 
+      const aDefAboveB = losAB >= losThreshold && eloLcb[i] > eloUcb[j];
       const bDefAboveA = losBA >= losThreshold && eloLcb[j] > eloUcb[i];
       if (bDefAboveA) definitelyAbove[a]++;
-      if (bDefAboveA || losAB < losThreshold || eloUcb[j] >= eloLcb[i]) {
-        plausiblyAbove[a]++;
-      }
-
-      if (losAB >= losThreshold && eloLcb[i] > eloUcb[j]) {
-        definitelyAbove[b]++;
-      }
-      plausiblyAbove[b]++;
+      if (!aDefAboveB) plausiblyAbove[a]++;
+      if (aDefAboveB) definitelyAbove[b]++;
+      if (!bDefAboveA) plausiblyAbove[b]++;
     }
   }
 

@@ -925,11 +925,11 @@ const ACCOUNT_SCRIPT = `
         if (!statusEl) return;
         const ladders = [];
         ladderChecks.forEach(cb => {
-          if (cb.checked) ladders.push(cb.value);
+          if (cb.checked && !cb.disabled) ladders.push(cb.value);
         });
         const tournaments = [];
         tourneyChecks.forEach(cb => {
-          if (cb.checked) tournaments.push(cb.value);
+          if (cb.checked && !cb.disabled) tournaments.push(cb.value);
         });
         const payload = {
           version: verInput.value.trim(),
@@ -2356,7 +2356,10 @@ export function renderAccountPage(opts: {
                       if (l.status === 'upcoming') statusParts.push('upcoming');
                       if (isOpen && isQualified && !canCheck) {
                         if (ls?.cooldownVersion && ls.nextEligibleAt !== undefined) {
-                          const daysLeft = Math.ceil((ls.nextEligibleAt - now) / 86400);
+                          const daysLeft = Math.max(
+                            1,
+                            Math.ceil((ls.nextEligibleAt - now) / 86400)
+                          );
                           statusParts.push(`${daysLeft}d cooldown`);
                         } else if (ls?.unsettledVersion) {
                           statusParts.push('unsettled');

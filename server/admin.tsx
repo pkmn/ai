@@ -1719,7 +1719,7 @@ function renderSystemSection(
 function computeRunnerHealth(arenaHandle: arena.Handle | undefined, now: number): RunnerHealth {
   if (!arenaHandle) return {status: 'idle'};
   const state = arenaHandle.getState();
-  const live = state.live;
+  const live = state.stale ? undefined : state.live;
   const liveMatch = live
     ? {
       ladderId: live.ladderId,

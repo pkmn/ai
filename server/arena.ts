@@ -3004,6 +3004,7 @@ export function register(app: polka.Polka, options: Options): Handle {
         });
       } else if (clearedLive) {
         pushBattleEvent('live', buildLiveEventPayload(nowSec));
+        options.onHeartbeat?.({at: nowSec, system: lastArenaSystem, transition: true});
       }
 
       sendJson(res, 200, {ok: true, duplicate, archivedLadder});
