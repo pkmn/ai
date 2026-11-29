@@ -5336,4 +5336,56 @@ describe('project profile wiki visibility gating', () => {
     expect(memberHtml).toContain('<strong>Wiki</strong>');
     expect(memberHtml).toContain('href="/wiki/projects/Discord_Only"');
   });
+
+  test('omits HP orbs cleanly on historical matches with NULL pokemon health', () => {
+    const html = render.battleInlineDetailHtml({
+      id: 'hist-null-1',
+      ladderId: 'gen1ou20261109',
+      slot: 'rby',
+      ladderName: 'RBY',
+      ladderHref: '/arena/ladders/rby/',
+      ladderStatus: 'active',
+      format: 'gen1ou',
+      teamMode: 'harvested',
+      seed: '1,2,3,4',
+      p1: {
+        slug: 'alpha',
+        name: 'Alpha',
+        version: '1.0',
+        initMillis: 50,
+        meanTurnMillis: 10,
+        peakRam: 100,
+      },
+      p2: {
+        slug: 'beta',
+        name: 'Beta',
+        version: '1.0',
+        initMillis: 50,
+        meanTurnMillis: 10,
+        peakRam: 100,
+      },
+      category: 'WW',
+      completedAt: NOW,
+      games: [
+        {
+          gameNumber: 1,
+          outcome: 'W',
+          turns: 20,
+          endReason: 'win',
+          p1: {bankSeconds: 120, peakRam: 100, initMillis: 50, meanTurnMillis: 10},
+          p2: {bankSeconds: 110, peakRam: 100, initMillis: 50, meanTurnMillis: 10},
+        },
+        {
+          gameNumber: 2,
+          outcome: 'W',
+          turns: 25,
+          endReason: 'win',
+          p1: {bankSeconds: 115, peakRam: 100, initMillis: 50, meanTurnMillis: 10},
+          p2: {bankSeconds: 105, peakRam: 100, initMillis: 50, meanTurnMillis: 10},
+        },
+      ],
+    });
+    expect(html).not.toContain('hp-orbs');
+    expect(html).not.toContain('battle-detail-side');
+  });
 });

@@ -2071,6 +2071,64 @@ describe('/admin dashboard & API', () => {
     expect(initHtml).toContain('id="bank-p2">420s</strong>');
   });
 
+  test('strips pools viewer/info on /admin live panel while showing HP orbs', async () => {
+    const vgc = db.getCurrentLadders().find(l => l.slot === 'vgc')!;
+    const res = await fetch(`${baseUrl}/api/arena/heartbeat`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${ARENA_SECRET}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        heartbeatSeq: 99,
+        matchId: 'vgc-privacy-1',
+        ladderId: vgc.id,
+        format: vgc.format,
+        game: 1,
+        phase: 'battle',
+        turn: 4,
+        activeSlot: 'p1',
+        startedAt: now - 30,
+        turnStartedAt: now - 2,
+        turnBudgetSeconds: 45,
+        incrementSeconds: 0,
+        viewer: {
+          lines: ['|poke|p1|SecretSpecies, L50|'],
+          p1: {pokemon: [{condition: '100/200', active: true}]},
+          p2: {pokemon: [{condition: '0 fnt', active: true}]},
+        },
+        p1: {
+          slug: '0-error',
+          name: '0 ERROR',
+          version: '1.0.0',
+          bankSeconds: 420,
+          lastTurnMillis: 100,
+          meanTurnMillis: 100,
+          ram: 512,
+          info: {win: 0.99},
+        },
+        p2: {
+          slug: 'foul-play',
+          name: 'Foul Play',
+          version: '1.0.0',
+          bankSeconds: 420,
+          lastTurnMillis: 100,
+          meanTurnMillis: 100,
+          ram: 512,
+        },
+      }),
+    });
+    expect(res.status).toBe(200);
+    const snap = admin.buildAdminSnapshot(db, 'scheibo', arenaHandle, now);
+    expect(snap.liveBattle?.p1.pokemon).toEqual([{percent: 50, color: 'yellow'}]);
+    expect(snap.liveBattle?.p2.pokemon).toEqual([{percent: 0, color: 'fainted'}]);
+    expect(snap.liveBattle?.p1.info).toBeUndefined();
+    const html = admin.renderAdminPage({snapshot: snap, allLadders: db.getLadders()});
+    expect(html).not.toContain('SecretSpecies');
+    expect(html).toContain('class="hp-orb yellow"');
+    expect(html).toContain('class="hp-orb fainted"');
+  });
+
   test('streams live battle HTML on /api/admin/stream heartbeat transitions', async () => {
     const rby = db.getCurrentLadders().find(l => l.slot === 'rby')!;
     const stream = await openAdminStream(cookieFor('scheibo'));

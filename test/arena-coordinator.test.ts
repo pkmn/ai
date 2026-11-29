@@ -681,6 +681,7 @@ describe('Coordinator', () => {
             initMillis: 345,
             teamPreviewMillis: 812,
             turnMillis: 15,
+            pokemon: [{percent: 75, color: 'green'}],
           },
           p2: {
             bankSeconds: 138,
@@ -688,6 +689,7 @@ describe('Coordinator', () => {
             initMillis: 456,
             teamPreviewMillis: 923,
             turnMillis: 15,
+            pokemon: [{percent: 0, color: 'fainted'}],
           },
         });
 
@@ -695,6 +697,10 @@ describe('Coordinator', () => {
         expect(recovered.aborted).toEqual(['gen9customgame-0000098']);
         expect(recovered.resumed).toEqual(['gen9customgame-0000099']);
         expect(h.completedMatches).toHaveLength(1);
+        expect(h.completedMatches[0].match.p1Game1Pokemon).toEqual([{percent: 75, color: 'green'}]);
+        expect(h.completedMatches[0].match.p2Game1Pokemon).toEqual([
+          {percent: 0, color: 'fainted'},
+        ]);
         expect(h.completedMatches[0].match.p1Game1InitMillis).toBe(345);
         expect(h.completedMatches[0].match.p1Game1TeamPreviewMillis).toBe(812);
         expect(h.completedMatches[0].match.p2Game1InitMillis).toBe(456);

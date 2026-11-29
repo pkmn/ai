@@ -7570,6 +7570,101 @@ describe('ranked gate and Top-K reign invariants', () => {
       db.close();
     }
   });
+
+  test('replayLadderRatings is idempotent, handles 0-match ladders, and isolates seasons', () => {
+    const {db, versionIds, now} = createRankedField(2);
+    try {
+      // 0-match replay leaves prior ratings and writes 0 snapshots.
+      const zeroRes = db.replayLadderRatings('gen9randombattle');
+      expect(zeroRes.matchesReplayed).toBe(0);
+      expect(zeroRes.snapshotsWritten).toBe(0);
+
+      recordPair(db, 'idem-1', versionIds[0], versionIds[1], 'WW', now + 1000);
+      recordPair(db, 'idem-2', versionIds[0], versionIds[1], 'WL', now + 20_000);
+
+      const first = db.replayLadderRatings('gen9randombattle');
+      const snapAfterFirst = db.getRatingSnapshotsForLadder('gen9randombattle');
+      const second = db.replayLadderRatings('gen9randombattle');
+      const snapAfterSecond = db.getRatingSnapshotsForLadder('gen9randombattle');
+      expect(second).toEqual(first);
+      expect(snapAfterSecond).toEqual(snapAfterFirst);
+
+      // Replaying another ladder leaves gen9randombattle snapshots untouched.
+      db.syncLaddersFromYaml(
+        '- id: gen9randombattle\n  name: RAND\n  format: gen9randombattle\n  team: random\n' +
+        '- id: gen1ou20261109\n  name: RBY\n  format: gen1ou\n  team: harvested\n',
+        now + 25_000
+      );
+      db.replayLadderRatings('gen1ou20261109');
+      expect(db.getRatingSnapshotsForLadder('gen9randombattle')).toEqual(snapAfterFirst);
+    } finally {
+      db.close();
+    }
+  });
+
+  test('per-ladder eligibility isolates rotated seasons and summarizes multi-ladder blocks', () => {
+    const db = new database.Database(':memory:', {now: 1_760_000_000});
+    try {
+      const now = 1_760_000_000;
+      db.syncLaddersFromYaml(
+        '- id: gen1ou20261109\n  name: RBY\n  format: gen1ou\n  team: random\n' +
+        '- id: gen3ou20261109\n  name: ADV\n  format: gen3ou\n  team: random\n' +
+        '- id: gen9ou20261109\n  name: SV\n  format: gen9ou\n  team: random\n',
+        now
+      );
+      db.syncProjectsFromYaml(
+        '- name: MultiAgent\n  active: 2026\n  arena:\n    owners:\n      mdev: mdev.1\n' +
+        '- name: Rival\n  active: 2026\n  arena:\n    owners:\n      rdev: rdev.2\n',
+        undefined,
+        now
+      );
+      db.setAgentLadders('multiagent', ['rby', 'adv', 'sv'], now);
+      db.setAgentLadders('rival', ['rby', 'adv', 'sv'], now);
+      const mb = db.getAgentBySlug('multiagent')!;
+      const rv = db.getAgentBySlug('rival')!;
+
+      // Activate v1 on RBY + ADV simultaneously -> same-version multi-ladder cooldown summary.
+      const v1 = db.createSubmission({
+        agentId: mb.id,
+        version: '1.0',
+        package: 'bundle',
+        url: 'https://github.com/pkmn/mb1.tar.zst',
+        sha256: 'a'.repeat(64),
+        ladderIds: ['gen1ou20261109', 'gen3ou20261109'],
+        now,
+      });
+      db.applySubmissionStatus({versionId: v1.id, smokeStatus: 'passed', now: now + 10});
+
+      const multiCd = db.evaluateLadderEligibility(mb.id, now + 86400);
+      expect(multiCd.summary.canSubmit).toBe(true);
+      expect(multiCd.summary.reason).toContain('14-day cooldown active on RBY, ADV');
+
+      // Rotate RBY to a new season: cooldown on outgoing RBY does not block the new season.
+      const r1 = db.createSubmission({
+        agentId: rv.id,
+        version: '1.0',
+        package: 'bundle',
+        url: 'https://github.com/pkmn/rv1.tar.zst',
+        sha256: 'b'.repeat(64),
+        ladderIds: ['gen1ou20261109'],
+        now: now + 15,
+      });
+      db.applySubmissionStatus({versionId: r1.id, smokeStatus: 'passed', now: now + 20});
+      db.setLadderAnchor('gen1ou20261109', 'multiagent', '1.0', now + 25);
+      db.setLadderStatus('gen1ou20261109', 'active', now + 30);
+      db.rotateLadder({
+        oldLadderId: 'gen1ou20261109',
+        archivedName: 'RBY S1',
+        next: {id: 'gen1ou20261201', name: 'RBY', format: 'gen1ou', team: 'random'},
+        now: now + 100,
+      });
+      const afterRotate = db.evaluateLadderEligibility(mb.id, now + 200);
+      const newRby = afterRotate.ladders.find(l => l.ladderId === 'gen1ou20261201');
+      expect(newRby?.canSubmit).toBe(true);
+    } finally {
+      db.close();
+    }
+  });
 });
 
 describe('match health log extraction & backfill', () => {

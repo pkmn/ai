@@ -4549,4 +4549,91 @@ describe('createServerApp production HTTP hardening', () => {
       ctrl.close();
     }
   });
+
+  test('reports onHeartbeat transition flag accurately across live match lifecycle', async () => {
+    const app = polka();
+    const transitions: Array<boolean | undefined> = [];
+    const ctrl = arena.register(app, {
+      db,
+      arenaSecret: ARENA_SECRET,
+      onHeartbeat: info => transitions.push(info.transition),
+    });
+    const localSrv = await startTestServer(app);
+    try {
+      const client = new arena.Client({serverUrl: localSrv.baseUrl, arenaSecret: ARENA_SECRET});
+      const p1 = {
+        slug: '0-error',
+        name: '0 ERROR',
+        version: '1.0.0',
+        bankSeconds: 140,
+        lastTurnMillis: 100,
+        meanTurnMillis: 100,
+        ram: 512,
+      };
+      const p2 = {
+        slug: 'foul-play',
+        name: 'Foul Play',
+        version: '1.0.0',
+        bankSeconds: 140,
+        lastTurnMillis: 100,
+        meanTurnMillis: 100,
+        ram: 512,
+      };
+      // idle -> live (true)
+      await client.sendHeartbeat({
+        heartbeatSeq: 1,
+        matchId: 'hb-trans-1',
+        ladderId: 'gen1ou20261109',
+        format: 'gen1ou',
+        game: 1,
+        phase: 'battle',
+        turn: 1,
+        activeSlot: 'p1',
+        turnStartedAt: 1_760_000_000,
+        turnBudgetSeconds: 150,
+        incrementSeconds: 15,
+        p1,
+        p2,
+      });
+      // same game, next turn (false)
+      await client.sendHeartbeat({
+        heartbeatSeq: 2,
+        matchId: 'hb-trans-1',
+        ladderId: 'gen1ou20261109',
+        format: 'gen1ou',
+        game: 1,
+        phase: 'battle',
+        turn: 2,
+        activeSlot: 'p2',
+        turnStartedAt: 1_760_000_005,
+        turnBudgetSeconds: 150,
+        incrementSeconds: 15,
+        p1,
+        p2,
+      });
+      // game 1 -> game 2 (true)
+      await client.sendHeartbeat({
+        heartbeatSeq: 3,
+        matchId: 'hb-trans-1',
+        ladderId: 'gen1ou20261109',
+        format: 'gen1ou',
+        game: 2,
+        phase: 'battle',
+        turn: 1,
+        activeSlot: 'p1',
+        turnStartedAt: 1_760_000_010,
+        turnBudgetSeconds: 150,
+        incrementSeconds: 15,
+        p1,
+        p2,
+      });
+      // live -> idle (true)
+      await client.sendHeartbeat({heartbeatSeq: 4, idle: true});
+
+      expect(transitions).toEqual([true, false, true, true]);
+    } finally {
+      ctrl.close();
+      await localSrv.close();
+    }
+  });
 });

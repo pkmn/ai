@@ -972,4 +972,25 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
       summaries[0].topContenderMatchShare
     );
   });
+
+  test('computeGuaranteedRankBounds is invariant to unsorted repIndices order', () => {
+    const res = ratings.computeDavidsonRatings(3, [
+      {i: 0, j: 1, ww: 30, wt: 0, split: 5, tl: 0, ll: 0},
+      {i: 0, j: 2, ww: 35, wt: 0, split: 0, tl: 0, ll: 0},
+      {i: 1, j: 2, ww: 30, wt: 0, split: 5, tl: 0, ll: 0},
+    ]);
+    const sorted = ratings.computeGuaranteedRankBounds([0, 1, 2], res);
+    const reversed = ratings.computeGuaranteedRankBounds([2, 1, 0], res);
+    expect([...reversed.rankMin].reverse()).toEqual([...sorted.rankMin]);
+    expect([...reversed.rankMax].reverse()).toEqual([...sorted.rankMax]);
+  });
+
+  test('computeDavidsonRatings ignores self-pairs and handles M = 1 cleanly', () => {
+    const solo = ratings.computeDavidsonRatings(1, [
+      {i: 0, j: 0, ww: 5, wt: 0, split: 0, tl: 0, ll: 0},
+    ]);
+    expect(solo.elo[0]).toBe(1500);
+    expect(Number.isFinite(solo.eloStd[0])).toBe(true);
+    expect(solo.eloStd[0]).toBeCloseTo(350, 4);
+  });
 });
