@@ -13,7 +13,11 @@ import {
   getLadder,
 } from './ladders';
 import {loadPairAggregates, updatePairAggregateLos} from './pair-aggregates';
-import {snapshotBucketAt, upsertRatingSnapshots} from './rating-snapshots';
+import {
+  RatingSnapshotInput,
+  snapshotBucketAt,
+  upsertRatingSnapshots,
+} from './rating-snapshots';
 import {InfoStatus, MIN_INFO_STATUS_SQL} from './smoke-diagnostics';
 
 import {TransactionRunner} from './index';
@@ -1397,19 +1401,19 @@ export interface ReplayLadderRatingsResult {
 // Rebuilds derived rating, rank, peak, Top-K reign clock, pairwise LOS, and 4-hourly
 // `rating_snapshots` state for a non-archived ladder by replaying its immutable `matches` ledger
 // chronologically while preserving match counts, streaks, faults, telemetry, and retired/
-// quarantined status.
+// quarantined status. Computes the O(N * M^3) replay outside the write lock and acquires
+// `BEGIN IMMEDIATE` only to verify no concurrent changes arrived and commit derived tables.
 export function replayLadderRatings(
   db: DatabaseSync,
   inTransaction: TransactionRunner,
   ladderId: string
 ): ReplayLadderRatingsResult {
-  return inTransaction(() => {
+  const readSnapshot = () => {
     const ladder = getLadder(db, ladderId);
     if (!ladder) throw new Error(`Ladder "${ladderId}" not found`);
     if (ladder.status === 'archived') {
       throw new Error(`Cannot replay ratings on archived ladder "${ladderId}"`);
     }
-
     const rawEntries = db.prepare(`
       SELECT
         le.version_id,
@@ -1428,7 +1432,35 @@ export function replayLadderRatings(
       is_anchor: number;
       retired_at: number | null;
     }>;
+    const matchRows = db.prepare(`
+      SELECT id, p1_version_id, p2_version_id, category, completed_at
+      FROM matches
+      WHERE ladder_id = ?
+      ORDER BY completed_at ASC, id ASC
+    `).all(ladderId) as Array<{
+      id: string;
+      p1_version_id: number;
+      p2_version_id: number;
+      category: ratings.MatchCategory;
+      completed_at: number;
+    }>;
+    const existingFamilies = stats.loadAgentLadderStatsMap(db, ladderId);
+    const fingerprint = rawEntries
+      .map(r => `${r.version_id}:${r.role}:${r.is_anchor}:${r.retired_at ?? ''}`)
+      .join(',');
+    const lastMatch = matchRows[matchRows.length - 1];
+    return {
+      rawEntries,
+      matchRows,
+      existingFamilies,
+      fingerprint,
+      matchCount: matchRows.length,
+      lastMatchKey: lastMatch ? `${lastMatch.completed_at}:${lastMatch.id}` : '',
+    };
+  };
 
+  const computeReplay = (snap: ReturnType<typeof readSnapshot>) => {
+    const {rawEntries, matchRows, existingFamilies} = snap;
     const entries: EditableLadderEntry[] = [];
     const finalRoles: EntryRole[] = [];
     const retiredAtByIdx: Array<number | undefined> = [];
@@ -1444,11 +1476,7 @@ export function replayLadderRatings(
       entries.push({
         versionId: r.version_id,
         agentId: r.agent_id,
-        role: r.role === 'quarantined'
-          ? 'quarantined'
-          : r.role === 'retired' && r.retired_at === null
-            ? 'retired'
-            : 'challenger',
+        role: r.role === 'retired' && r.retired_at === null ? 'retired' : 'challenger',
         isAnchor: r.is_anchor,
         elo: 1500,
         se: 350,
@@ -1464,7 +1492,21 @@ export function replayLadderRatings(
       });
     }
 
-    const existingFamilies = stats.loadAgentLadderStatsMap(db, ladderId);
+    // Track each quarantined version's last played match so it remains active (accruing ranks,
+    // reigns, and snapshots) during its played career and transitions to 'quarantined' afterward.
+    const lastMatchAtByIdx = new Map<number, number>();
+    for (const m of matchRows) {
+      const i1 = indexByVersionId.get(m.p1_version_id);
+      const i2 = indexByVersionId.get(m.p2_version_id);
+      if (i1 !== undefined) lastMatchAtByIdx.set(i1, m.completed_at);
+      if (i2 !== undefined) lastMatchAtByIdx.set(i2, m.completed_at);
+    }
+    for (let i = 0; i < entries.length; i++) {
+      if (finalRoles[i] === 'quarantined' && !lastMatchAtByIdx.has(i)) {
+        entries[i].role = 'quarantined';
+      }
+    }
+
     const families = new Map<number, stats.AgentLadderStatsRow>();
     for (const [agentId, existing] of existingFamilies) {
       families.set(agentId, {
@@ -1476,31 +1518,39 @@ export function replayLadderRatings(
       });
     }
 
-    db.prepare('DELETE FROM rating_snapshots WHERE ladder_id = ?').run(ladderId);
-
-    const matchRows = db.prepare(`
-      SELECT p1_version_id, p2_version_id, category, completed_at
-      FROM matches
-      WHERE ladder_id = ?
-      ORDER BY completed_at ASC, id ASC
-    `).all(ladderId) as Array<{
-      p1_version_id: number;
-      p2_version_id: number;
-      category: ratings.MatchCategory;
-      completed_at: number;
-    }>;
-
-    const pairMap = new Map<
-      string,
-      ratings.PairMatchCounts & {lowVersionId: number; highVersionId: number}
-    >();
+    type ReplayPair = ratings.PairMatchCounts & {lowVersionId: number; highVersionId: number};
+    const pairMap = new Map<string, ReplayPair>();
+    const pairsList: ReplayPair[] = [];
     const warmStartTheta = new Float64Array(entries.length);
+    const snapshotsByBucket = new Map<number, Map<number, RatingSnapshotInput>>();
     let prevMatchSec: number | undefined;
     let lastRes: ratings.RatingResult | undefined;
-    let snapshotsWritten = 0;
 
-    for (let idx = 0; idx < matchRows.length; idx++) {
-      const m = matchRows[idx];
+    const recordActiveSnapshots = (bucketAt: number) => {
+      let bucketMap = snapshotsByBucket.get(bucketAt);
+      if (!bucketMap) {
+        bucketMap = new Map();
+        snapshotsByBucket.set(bucketAt, bucketMap);
+      }
+      for (const v of entries) {
+        if ((v.role === 'champion' || v.role === 'challenger') && v.matches > 0) {
+          bucketMap.set(v.versionId, {
+            versionId: v.versionId,
+            matches: v.matches,
+            elo: v.elo,
+            se: v.se,
+            lcb: v.lcb,
+            gxe: v.gxe,
+            rankCurrent: v.rankCurrent,
+            rankMin: v.rankMin,
+            rankMax: v.rankMax,
+            bestRank: v.bestRank,
+          });
+        }
+      }
+    };
+
+    for (const m of matchRows) {
       const idx1 = indexByVersionId.get(m.p1_version_id);
       const idx2 = indexByVersionId.get(m.p2_version_id);
       if (idx1 === undefined || idx2 === undefined) continue;
@@ -1528,6 +1578,7 @@ export function replayLadderRatings(
           ll: 0,
         };
         pairMap.set(key, pair);
+        pairsList.push(pair);
       }
 
       const cat = m.category;
@@ -1546,12 +1597,17 @@ export function replayLadderRatings(
       for (let eIdx = 0; eIdx < entries.length; eIdx++) {
         if (finalRoles[eIdx] === 'retired' && retiredAtByIdx[eIdx] !== undefined) {
           entries[eIdx].role = m.completed_at >= retiredAtByIdx[eIdx]! ? 'retired' : 'challenger';
+        } else if (finalRoles[eIdx] === 'quarantined') {
+          const lastAt = lastMatchAtByIdx.get(eIdx);
+          entries[eIdx].role = lastAt !== undefined && m.completed_at <= lastAt
+            ? 'challenger'
+            : 'quarantined';
         }
       }
 
       lastRes = applyRatingsToEntriesAndFamilies({
         entries,
-        pairs: [...pairMap.values()],
+        pairs: pairsList,
         anchorIndex,
         nowSec: m.completed_at,
         prevMatchSec,
@@ -1560,20 +1616,7 @@ export function replayLadderRatings(
       });
       warmStartTheta.set(lastRes.theta);
       prevMatchSec = m.completed_at;
-
-      const curBucket = snapshotBucketAt(m.completed_at);
-      const nextBucket = idx + 1 < matchRows.length
-        ? snapshotBucketAt(matchRows[idx + 1].completed_at)
-        : undefined;
-      if (nextBucket !== curBucket) {
-        const active = entries.filter(
-          v => (v.role === 'champion' || v.role === 'challenger') && v.matches > 0
-        );
-        if (active.length > 0) {
-          upsertRatingSnapshots(db, ladderId, curBucket, active);
-          snapshotsWritten += active.length;
-        }
-      }
+      recordActiveSnapshots(snapshotBucketAt(m.completed_at));
     }
 
     let roleChanged = false;
@@ -1587,24 +1630,61 @@ export function replayLadderRatings(
       }
     }
 
-    const allPairs = [...pairMap.values()];
     if (!lastRes || roleChanged) {
       lastRes = applyRatingsToEntriesAndFamilies({
         entries,
-        pairs: allPairs,
+        pairs: pairsList,
         anchorIndex,
         nowSec: prevMatchSec ?? Math.floor(Date.now() / 1000),
         prevMatchSec: undefined,
         families,
         warmStartTheta,
       });
+      if (roleChanged && prevMatchSec !== undefined) {
+        recordActiveSnapshots(snapshotBucketAt(prevMatchSec));
+      }
     }
 
-    persistComputedEntries(db, ladderId, entries);
-    updatePairAggregateLos(db, ladderId, allPairs, lastRes);
-    stats.upsertAgentLadderStatsMap(db, ladderId, families);
+    return {
+      entries,
+      pairsList,
+      families,
+      lastRes,
+      snapshotsByBucket,
+      matchesReplayed: matchRows.length,
+    };
+  };
 
-    return {ladderId, matchesReplayed: matchRows.length, snapshotsWritten};
+  const preSnap = readSnapshot();
+  const preComputed = computeReplay(preSnap);
+
+  return inTransaction(() => {
+    const liveSnap = readSnapshot();
+    const unchanged =
+      liveSnap.fingerprint === preSnap.fingerprint &&
+      liveSnap.matchCount === preSnap.matchCount &&
+      liveSnap.lastMatchKey === preSnap.lastMatchKey;
+    const computed = unchanged ? preComputed : computeReplay(liveSnap);
+
+    db.prepare('DELETE FROM rating_snapshots WHERE ladder_id = ?').run(ladderId);
+    let snapshotsWritten = 0;
+    for (const [bucketAt, bucketMap] of computed.snapshotsByBucket) {
+      const rows = [...bucketMap.values()];
+      if (rows.length > 0) {
+        upsertRatingSnapshots(db, ladderId, bucketAt, rows);
+        snapshotsWritten += rows.length;
+      }
+    }
+
+    persistComputedEntries(db, ladderId, computed.entries);
+    updatePairAggregateLos(db, ladderId, computed.pairsList, computed.lastRes);
+    stats.upsertAgentLadderStatsMap(db, ladderId, computed.families);
+
+    return {
+      ladderId,
+      matchesReplayed: computed.matchesReplayed,
+      snapshotsWritten,
+    };
   });
 }
 

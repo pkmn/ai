@@ -7389,6 +7389,60 @@ describe('ranked gate and Top-K reign invariants', () => {
       db.close();
     }
   });
+
+  test('replayLadderRatings preserves mid-bucket retired and quarantined career snapshots', () => {
+    const {db, versionIds, now} = createRankedField(3);
+    try {
+      const bucketBase = database.snapshotBucketAt(now + 1000) + database.SNAPSHOT_BUCKET_SECONDS;
+      // Match 1 in bucket B: v0 vs v1 (all 3 active; v1 plays in bucket B)
+      recordPair(db, 'ret-1', versionIds[0], versionIds[1], 'WW', bucketBase + 60);
+      // v1 retires mid-bucket B before Match 2 closes bucket B
+      db.retireLadderEntry('gen9randombattle', 'agent02', '1.0.0', bucketBase + 120);
+      // Match 2 in the SAME bucket B: v0 vs v2
+      recordPair(db, 'ret-2', versionIds[0], versionIds[2], 'WL', bucketBase + 180);
+      // Match 3 in bucket B+1: v0 vs v2, then v2 is quarantined after playing
+      recordPair(
+        db,
+        'ret-3',
+        versionIds[0],
+        versionIds[2],
+        'WW',
+        bucketBase + database.SNAPSHOT_BUCKET_SECONDS + 60
+      );
+      db.quarantineVersion(
+        'agent03',
+        '1.0.0',
+        'crash',
+        bucketBase + database.SNAPSHOT_BUCKET_SECONDS + 120
+      );
+
+      db.replayLadderRatings('gen9randombattle');
+
+      const snaps = db.getRatingSnapshotsForLadder('gen9randombattle');
+      // v1 retained its bucket B snapshot even though it retired before bucket B closed.
+      expect(
+        snaps.some(s => s.versionId === versionIds[1] && s.bucketAt === bucketBase)
+      ).toBe(true);
+      // v2 retained snapshots in rating_snapshots for both buckets during its active career
+      // before quarantine (so unquarantining later restores its full historical chart).
+      const v2Snaps = db.db.prepare(
+        'SELECT bucket_at FROM rating_snapshots ' +
+        'WHERE ladder_id = ? AND version_id = ? ORDER BY bucket_at'
+      ).all('gen9randombattle', versionIds[2]) as Array<{bucket_at: number}>;
+      expect(v2Snaps.map(r => r.bucket_at)).toEqual([
+        bucketBase,
+        bucketBase + database.SNAPSHOT_BUCKET_SECONDS,
+      ]);
+      // Final roles are still retired / quarantined after replay.
+      const roles = db.db.prepare(
+        'SELECT version_id, role FROM ladder_entries WHERE ladder_id = ? ORDER BY version_id'
+      ).all('gen9randombattle') as Array<{version_id: number; role: string}>;
+      expect(roles.find(r => r.version_id === versionIds[1])?.role).toBe('retired');
+      expect(roles.find(r => r.version_id === versionIds[2])?.role).toBe('quarantined');
+    } finally {
+      db.close();
+    }
+  });
 });
 
 describe('match health log extraction & backfill', () => {
