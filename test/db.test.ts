@@ -7873,7 +7873,7 @@ describe('match health log extraction & backfill', () => {
     ]);
   });
 
-  test('handles Illusion disguise change across teammates and Dynamax switch-out revert', () => {
+  test('reconciles Illusion disguise changing to an active teammate in doubles', () => {
     const log = [
       '|gen|8',
       '|tier|[Gen 8] VGC 2022',
@@ -7888,24 +7888,16 @@ describe('match health log extraction & backfill', () => {
       '|switch|p1a: Rillaboom|Rillaboom, L50|135/135',
       '|switch|p1a: Rillaboom|Rillaboom, L50|100/100',
       '|split|p1',
-      '|switch|p1b: Incineroar|Incineroar, L50|200/200',
-      '|switch|p1b: Incineroar|Incineroar, L50|100/100',
-      '|-start|p1b: Incineroar|Dynamax',
-      '|split|p1',
-      '|-heal|p1b: Incineroar|400/400|[silent]',
-      '|-heal|p1b: Incineroar|100/100|[silent]',
-      // Both switch out: Zoroark unrevealed, Incineroar while Dynamaxed (reverts silently)
+      '|switch|p1b: Amoonguss|Amoonguss, L50|210/210',
+      '|switch|p1b: Amoonguss|Amoonguss, L50|100/100',
       '|split|p1',
       '|switch|p1a: Rillaboom|Rillaboom, L50|175/175',
       '|switch|p1a: Rillaboom|Rillaboom, L50|100/100',
       '|split|p1',
-      '|switch|p1b: Amoonguss|Amoonguss, L50|210/210',
-      '|switch|p1b: Amoonguss|Amoonguss, L50|100/100',
-      // Real Rillaboom faints, so Zoroark re-enters disguised as Amoonguss (still active in p1b!)
-      '|split|p1',
       '|-damage|p1a: Rillaboom|0 fnt',
       '|-damage|p1a: Rillaboom|0 fnt',
       '|faint|p1a: Rillaboom',
+      // Zoroark re-enters disguised as Amoonguss while real Amoonguss is still active in p1b.
       '|split|p1',
       '|switch|p1a: Amoonguss|Amoonguss, L50|135/135',
       '|switch|p1a: Amoonguss|Amoonguss, L50|100/100',
@@ -7914,7 +7906,42 @@ describe('match health log extraction & backfill', () => {
       '|-damage|p1a: Amoonguss|0 fnt',
       '|replace|p1a: Zoroark|Zoroark, L50',
       '|faint|p1a: Zoroark',
-      // Incineroar returns at baseMaxhp 200 (after Dynamax reverted on switch-out)
+      '|win|P1',
+    ].join('\n');
+
+    const health = arena.extractFinalPokemonHealthFromLog(log);
+    expect(health.p1).toEqual([
+      {percent: 100, color: 'green'},
+      {percent: 100, color: 'green'},
+      {percent: 0, color: 'fainted'},
+      {percent: 0, color: 'fainted'},
+    ]);
+  });
+
+  test('restores base maxhp when a Dynamaxed Pokémon switches out', () => {
+    const log = [
+      '|gen|8',
+      '|tier|[Gen 8] VGC 2022',
+      '|poke|p1|Incineroar, L50|',
+      '|poke|p1|Rillaboom, L50|',
+      '|poke|p1|Amoonguss, L50|',
+      '|poke|p1|Garchomp, L50|',
+      '|teamsize|p1|4',
+      '|teamsize|p2|4',
+      '|start',
+      '|split|p1',
+      '|switch|p1a: Rillaboom|Rillaboom, L50|175/175',
+      '|switch|p1a: Rillaboom|Rillaboom, L50|100/100',
+      '|split|p1',
+      '|switch|p1b: Incineroar|Incineroar, L50|200/200',
+      '|switch|p1b: Incineroar|Incineroar, L50|100/100',
+      '|-start|p1b: Incineroar|Dynamax',
+      '|split|p1',
+      '|-heal|p1b: Incineroar|400/400|[silent]',
+      '|-heal|p1b: Incineroar|100/100|[silent]',
+      '|split|p1',
+      '|switch|p1b: Amoonguss|Amoonguss, L50|210/210',
+      '|switch|p1b: Amoonguss|Amoonguss, L50|100/100',
       '|split|p1',
       '|switch|p1a: Incineroar|Incineroar, L50|150/200',
       '|switch|p1a: Incineroar|Incineroar, L50|75/100',
@@ -7923,10 +7950,10 @@ describe('match health log extraction & backfill', () => {
 
     const health = arena.extractFinalPokemonHealthFromLog(log);
     expect(health.p1).toEqual([
+      {percent: 100, color: 'green'},
       {percent: 75, color: 'green'},
       {percent: 100, color: 'green'},
-      {percent: 0, color: 'fainted'},
-      {percent: 0, color: 'fainted'},
+      {percent: 100, color: 'green'},
     ]);
   });
 
