@@ -2388,13 +2388,16 @@ describe('SSR cache invalidation', () => {
     return {unknownHash, p1OwnedHash, liveDoc};
   }
 
-  test('renders inline expandable battle details with pool team hashes', async () => {
+  test('redacts active pool team hashes to muted P1/P2 Known text', async () => {
     const {unknownHash, p1OwnedHash, liveDoc} = seedInlineVgcBattleFixture();
+    const p1RawHash = p1OwnedHash.slice(3);
     const h = await startRenderHarness({db, publicDir: tmpPublic, liveDoc, now: NOW});
     try {
       const battlesIndex = await h.getText('/arena/battles/');
-      expect(battlesIndex).toContain(`Team: <code>${unknownHash}</code>`);
-      expect(battlesIndex).toContain(`Team: <code>${p1OwnedHash}</code>`);
+      expect(battlesIndex).toContain('Team: P1 Known</span>');
+      expect(battlesIndex).not.toContain(unknownHash);
+      expect(battlesIndex).not.toContain(p1RawHash);
+      expect(battlesIndex).not.toContain(p1OwnedHash);
       expect(battlesIndex).toContain('data-detail-for="vgc-0000001"');
       expect(battlesIndex).toContain('<span>Game 1</span>');
       expect(battlesIndex).toContain('<span>Game 2</span>');
@@ -2412,10 +2415,10 @@ describe('SSR cache invalidation', () => {
       const g2End = battlesIndex.indexOf('</div></div></div></td>', g2Start);
       const g2Html = battlesIndex.slice(g2Start, g2End);
       expect(g2Html).toMatch(
-        new RegExp(`<tt>P1</tt> <code[^>]*>${p1OwnedHash}</code></span><span><tt>325 ms/turn</tt>`)
+        /<tt>P1<\/tt> <span class="muted"[^>]*>P1 Known<\/span><\/span><span><tt>325 ms\/turn<\/tt>/
       );
       expect(g2Html).toMatch(
-        new RegExp(`<tt>P2</tt> <code[^>]*>${unknownHash}</code></span><span><tt>690 ms/turn</tt>`)
+        /<tt>P2<\/tt><\/span><span><tt>690 ms\/turn<\/tt>/
       );
 
       const fpProfile = await h.getText('/projects/foul-play/');
@@ -2428,10 +2431,15 @@ describe('SSR cache invalidation', () => {
       expect(fpProfile).not.toContain('<tt>(P2)</tt>');
       expect(fpProfile).not.toContain('Client Telemetry');
       expect(fpProfile).toContain('99,88,77,66');
+      expect(fpProfile).toContain('P1 Known');
+      expect(fpProfile).not.toContain(unknownHash);
+      expect(fpProfile).not.toContain(p1RawHash);
 
       const jaxProfile = await h.getText('/projects/jaxcalibur/');
       expect(jaxProfile.match(/<tt>\(P2\)<\/tt>/g)).toHaveLength(2);
       expect(jaxProfile).not.toContain('<tt>(P1)</tt>');
+      expect(jaxProfile).not.toContain(unknownHash);
+      expect(jaxProfile).not.toContain(p1RawHash);
     } finally {
       await h.close();
     }
@@ -2681,6 +2689,25 @@ describe('JSON route parity & retired pool archives', () => {
   test('publishes teams.json plus log archives once a pools ladder is archived', async () => {
     const h = await startRenderHarness({db, publicDir: tmpPublic, now: NOW});
     try {
+      const fpHash = hashTeam(PACKED_VGC_FP[0]);
+      const jaxHash = hashTeam(PACKED_VGC_JAX[0]);
+
+      // Before archival: public battles JSON/HTML redact hashes and authors.
+      const activeBattlesJson = await h.getJson<{
+        recentMatches: Array<{
+          p1: {teamLabel?: string; teamAuthor?: string};
+          p2: {teamLabel?: string; teamAuthor?: string};
+        }>;
+      }>('/arena/battles.json');
+      expect(activeBattlesJson.recentMatches[0].p1.teamLabel).toBe('P1');
+      expect(activeBattlesJson.recentMatches[0].p1.teamAuthor).toBeUndefined();
+      expect(activeBattlesJson.recentMatches[0].p2.teamLabel).toBeUndefined();
+      expect(activeBattlesJson.recentMatches[0].p2.teamAuthor).toBeUndefined();
+      const activeHtml = await h.getText('/arena/battles/');
+      expect(activeHtml).toContain('P1 Known');
+      expect(activeHtml).not.toContain(fpHash);
+      expect(activeHtml).not.toContain(jaxHash);
+
       db.setLadderStatus('gen9championsvgc2026regmc', 'archived', NOW);
       const dummyArchive = path.join(tmpDir, 'source-archive.7z');
       fs.writeFileSync(dummyArchive, 'mock-7z-full-battle-logs', 'utf8');
@@ -2692,6 +2719,29 @@ describe('JSON route parity & retired pool archives', () => {
       await runPkmnCli(
         ['publish-ladder-archive', 'gen9championsvgc2026regmc', dummyArchive],
         {db, publicDir: tmpPublic, now: NOW, log: () => undefined}
+      );
+
+      // After archival: public battles JSON/HTML reveal hashes and project names.
+      const archivedBattlesJson = await h.getJson<{
+        recentMatches: Array<{
+          p1: {teamLabel?: string; teamAuthor?: string};
+          p2: {teamLabel?: string; teamAuthor?: string};
+        }>;
+      }>('/arena/battles.json');
+      expect(archivedBattlesJson.recentMatches[0].p1.teamLabel).toBe(VGC_FP_LABEL);
+      expect(archivedBattlesJson.recentMatches[0].p1.teamAuthor).toBe('Foul Play');
+      expect(archivedBattlesJson.recentMatches[0].p2.teamLabel).toBe(VGC_JAX_LABEL);
+      expect(archivedBattlesJson.recentMatches[0].p2.teamAuthor).toBe('Jaxcalibur');
+
+      const archivedHtml = await h.getText('/arena/battles/');
+      expect(archivedHtml).toMatch(
+        new RegExp(
+          `<span class="muted">Foul Play</span> <code[^>]*>${fpHash}</code> ` +
+            '<span class="muted">\\(P1 Known\\)</span>'
+        )
+      );
+      expect(archivedHtml).toMatch(
+        new RegExp(`<span class="muted">Jaxcalibur</span> <code[^>]*>${jaxHash}</code>`)
       );
 
       const teamsDoc = await h.getJson<{

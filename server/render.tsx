@@ -24,6 +24,7 @@ import {getDex, hashTeam} from '../teams';
 import * as arena from './arena';
 import * as profile from './profile';
 import * as ratings from './ratings';
+import {parsePoolTeamLabel} from './teams';
 import * as tournaments from './tournaments';
 import type * as wiki from './wiki';
 
@@ -697,19 +698,37 @@ export function buildBattleDetailClientJs(): string {
       };
     };
 
-    const formatPoolCode = (label, p1Name, p2Name) => {
-      if (!label) return '<span class="muted">—</span>';
+    const formatPoolCode = (label, author, p1Name, p2Name) => {
+      if (!label) return '';
+      if (label === 'P1' || label === 'P2') {
+        const ownerName = label === 'P1' ? p1Name : p2Name;
+        const otherName = label === 'P1' ? p2Name : p1Name;
+        const tip = 'Known to ' + label + ' (' + ownerName + ') — drawn from ' + ownerName +
+          "'s submitted seasonal pool (unknown to " + otherName + ')';
+        return '<span class="muted" title="' + esc(tip) + '">' + label + ' Known</span>';
+      }
+      const knownTo = label.startsWith('P1:')
+        ? 'P1'
+        : label.startsWith('P2:')
+          ? 'P2'
+          : '';
+      const hash = knownTo ? label.slice(3) : label;
       let tip;
-      if (label.startsWith('P1:')) {
+      if (knownTo === 'P1') {
         tip = 'Known to P1 (' + p1Name + ') — drawn from ' + p1Name +
           "'s submitted seasonal pool (unknown to " + p2Name + ')';
-      } else if (label.startsWith('P2:')) {
+      } else if (knownTo === 'P2') {
         tip = 'Known to P2 (' + p2Name + ') — drawn from ' + p2Name +
           "'s submitted seasonal pool (unknown to " + p1Name + ')';
+      } else if (author) {
+        tip = 'Submitted by ' + author + ' — unknown to both players (drawn from ' + author +
+          "'s submitted seasonal pool)";
       } else {
         tip = 'Unknown to both players — drawn from a third-party competitor seasonal pool';
       }
-      return '<code title="' + esc(tip) + '">' + esc(label) + '</code>';
+      const authorPrefix = author ? '<span class="muted">' + esc(author) + '</span> ' : '';
+      const knownSuffix = knownTo ? ' <span class="muted">(' + knownTo + ' Known)</span>' : '';
+      return authorPrefix + '<code title="' + esc(tip) + '">' + esc(hash) + '</code>' + knownSuffix;
     };
 
     const resultParts = cat => {
@@ -825,9 +844,8 @@ export function buildBattleDetailClientJs(): string {
       const end1 = formatEndReason(g1.endReason);
       const end2 = formatEndReason(g2.endReason);
 
-      const showPools = m.teamMode === 'pools' || Boolean(m.p1.teamLabel || m.p2.teamLabel);
-      const t1Code = formatPoolCode(m.p1.teamLabel, m.p1.name, m.p2.name);
-      const t2Code = formatPoolCode(m.p2.teamLabel, m.p1.name, m.p2.name);
+      const t1Code = formatPoolCode(m.p1.teamLabel, m.p1.teamAuthor, m.p1.name, m.p2.name);
+      const t2Code = formatPoolCode(m.p2.teamLabel, m.p2.teamAuthor, m.p1.name, m.p2.name);
 
       const replayAttrs = (g1.logHref || g2.logHref)
         ? ' data-match-id="' + esc(m.id) +
@@ -865,11 +883,11 @@ export function buildBattleDetailClientJs(): string {
               '</span>' +
             '</div>' +
             renderMatchDetailSideLineHtml(
-              '<span><tt>' + p1Label + '</tt>' + (showPools ? ' ' + t1Code : '') + '</span>',
+              '<span><tt>' + p1Label + '</tt>' + (t1Code ? ' ' + t1Code : '') + '</span>',
               g1.p1
             ) +
             renderMatchDetailSideLineHtml(
-              '<span><tt>' + p2Label + '</tt>' + (showPools ? ' ' + t2Code : '') + '</span>',
+              '<span><tt>' + p2Label + '</tt>' + (t2Code ? ' ' + t2Code : '') + '</span>',
               g1.p2
             ) +
           '</div>' +
@@ -881,11 +899,11 @@ export function buildBattleDetailClientJs(): string {
               '</span>' +
             '</div>' +
             renderMatchDetailSideLineHtml(
-              '<span><tt>' + p1Label + '</tt>' + (showPools ? ' ' + t2Code : '') + '</span>',
+              '<span><tt>' + p1Label + '</tt>' + (t2Code ? ' ' + t2Code : '') + '</span>',
               g2.p1
             ) +
             renderMatchDetailSideLineHtml(
-              '<span><tt>' + p2Label + '</tt>' + (showPools ? ' ' + t1Code : '') + '</span>',
+              '<span><tt>' + p2Label + '</tt>' + (t1Code ? ' ' + t1Code : '') + '</span>',
               g2.p2
             ) +
           '</div>' +
@@ -1274,12 +1292,16 @@ function buildBattlesScript(
 
     const renderTeamSpanHtml = team => {
       if (!team) return '';
-      const teamTip = team.startsWith('P1:')
+      const knownTo = (team === 'P1' || team.startsWith('P1:'))
+        ? 'P1'
+        : (team === 'P2' || team.startsWith('P2:'))
+          ? 'P2'
+          : '';
+      if (!knownTo) return '';
+      const teamTip = knownTo === 'P1'
         ? 'Known to Match P1 (drawn from P1 seasonal pool)'
-        : team.startsWith('P2:')
-          ? 'Known to Match P2 (drawn from P2 seasonal pool)'
-          : 'Unknown to both players (drawn from a third-party competitor pool)';
-      return '<span title="' + esc(teamTip) + '">Team: <code>' + esc(team) + '</code></span>';
+        : 'Known to Match P2 (drawn from P2 seasonal pool)';
+      return '<span title="' + esc(teamTip) + '">Team: ' + knownTo + ' Known</span>';
     };
 
     const renderGame1SideHtml = (key, slotMeta, side, won) => {
@@ -3780,17 +3802,12 @@ function renderArenaHubHtml(opts: {
 }
 
 function renderTeamSpanNode(team: string | undefined): util.Child {
-  if (!team) return undefined;
-  const teamTip = team.startsWith('P1:')
+  const {knownTo} = parsePoolTeamLabel(team);
+  if (!knownTo) return undefined;
+  const teamTip = knownTo === 'P1'
     ? 'Known to Match P1 (drawn from P1 seasonal pool)'
-    : team.startsWith('P2:')
-      ? 'Known to Match P2 (drawn from P2 seasonal pool)'
-      : 'Unknown to both players (drawn from a third-party competitor pool)';
-  return (
-    <span title={teamTip}>
-      Team: <code>{team}</code>
-    </span>
-  );
+    : 'Known to Match P2 (drawn from P2 seasonal pool)';
+  return <span title={teamTip}>Team: {knownTo} Known</span>;
 }
 
 export function renderPokemonOrbsNode(
@@ -4179,21 +4196,40 @@ export function formatEndReasonNode(reason: string): {
 
 function formatPoolTeamCode(
   label: string | undefined,
+  author: string | undefined,
   p1Name: string,
   p2Name: string
 ): util.Child {
-  if (!label) return <span className='muted'>—</span>;
+  if (!label) return undefined;
+  const {knownTo, hash} = parsePoolTeamLabel(label);
+  if (!hash) {
+    if (!knownTo) return undefined;
+    const ownerName = knownTo === 'P1' ? p1Name : p2Name;
+    const otherName = knownTo === 'P1' ? p2Name : p1Name;
+    const tip = `Known to ${knownTo} (${ownerName}) — drawn from ${ownerName}'s submitted ` +
+      `seasonal pool (unknown to ${otherName})`;
+    return <span className='muted' title={tip}>{`${knownTo} Known`}</span>;
+  }
   let tip: string;
-  if (label.startsWith('P1:')) {
+  if (knownTo === 'P1') {
     tip = `Known to P1 (${p1Name}) — drawn from ${p1Name}'s submitted seasonal pool ` +
       `(unknown to ${p2Name})`;
-  } else if (label.startsWith('P2:')) {
+  } else if (knownTo === 'P2') {
     tip = `Known to P2 (${p2Name}) — drawn from ${p2Name}'s submitted seasonal pool ` +
       `(unknown to ${p1Name})`;
+  } else if (author) {
+    tip = `Submitted by ${author} — unknown to both players ` +
+      `(drawn from ${author}'s submitted seasonal pool)`;
   } else {
     tip = 'Unknown to both players — drawn from a third-party competitor seasonal pool';
   }
-  return <code title={tip}>{label}</code>;
+  return (
+    <>
+      {author ? <><span className='muted'>{author}</span>{' '}</> : undefined}
+      <code title={tip}>{hash}</code>
+      {knownTo ? <>{' '}<span className='muted'>({knownTo} Known)</span></> : undefined}
+    </>
+  );
 }
 
 export function formatGameOutcomeNode(outcome: 'W' | 'L' | 'T'): util.Child {
@@ -4266,9 +4302,8 @@ export function battleInlineDetailHtml(
   const end1 = formatEndReasonNode(g1.endReason);
   const end2 = formatEndReasonNode(g2.endReason);
 
-  const showPools = m.teamMode === 'pools' || Boolean(m.p1.teamLabel || m.p2.teamLabel);
-  const t1Code = formatPoolTeamCode(m.p1.teamLabel, m.p1.name, m.p2.name);
-  const t2Code = formatPoolTeamCode(m.p2.teamLabel, m.p1.name, m.p2.name);
+  const t1Code = formatPoolTeamCode(m.p1.teamLabel, m.p1.teamAuthor, m.p1.name, m.p2.name);
+  const t2Code = formatPoolTeamCode(m.p2.teamLabel, m.p2.teamAuthor, m.p1.name, m.p2.name);
 
   const hasReplay = Boolean(g1.logHref || g2.logHref);
 
@@ -4280,7 +4315,7 @@ export function battleInlineDetailHtml(
     const labelNode = (
       <span>
         <tt>{label}</tt>
-        {showPools ? <> {teamCode}</> : undefined}
+        {teamCode ? <> {teamCode}</> : undefined}
       </span>
     );
     const orbsNode = renderPokemonOrbsNode(side.pokemon);
@@ -4395,7 +4430,7 @@ function renderBattlesPage(opts: {
   }
   const recentMatches = liveDoc && (liveDoc.pageSize ?? recentMatchesLimit) === recentMatchesLimit
     ? liveDoc.recentMatches
-    : db.getRecentMatches(recentMatchesLimit).map(m => arena.enrichMatchView(publicDir, m));
+    : arena.enrichMatchViews(publicDir, db, db.getRecentMatches(recentMatchesLimit));
   const totalMatches = countsBySlot.all ?? recentMatches.length;
 
   const formatFilterItems = filterSlots.map(s => (

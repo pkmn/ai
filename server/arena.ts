@@ -15,7 +15,7 @@ import {PublicAgentInfo, extractPerspectiveLogs} from './protocol';
 import * as ratings from './ratings';
 import * as simOps from './sim-ops';
 import type * as system from './system';
-import {SAMPLES_DIR, sampleSmokePair} from './teams';
+import * as teams from './teams';
 
 export {extractPerspectiveLogs};
 export type {PublicAgentInfo};
@@ -207,7 +207,13 @@ export interface BattleHistoryGameEntry extends db.RecentMatchGame {
   logHref?: string;
 }
 
-export interface BattleHistoryEntry extends Omit<db.RecentMatchView, 'games'> {
+export interface BattleHistoryPlayer extends db.RecentMatchPlayer {
+  teamAuthor?: string;
+}
+
+export interface BattleHistoryEntry extends Omit<db.RecentMatchView, 'p1' | 'p2' | 'games'> {
+  p1: BattleHistoryPlayer;
+  p2: BattleHistoryPlayer;
   ladderHref: string;
   games: [BattleHistoryGameEntry, BattleHistoryGameEntry];
 }
@@ -1081,15 +1087,54 @@ export function ladderHref(ladder: {id: string; slot: string; status: db.LadderS
   return `/arena/ladders/${encodeURIComponent(key)}/`;
 }
 
-export function enrichMatchView(publicDir: string, m: db.RecentMatchView): BattleHistoryEntry {
+function sanitizeMatchPlayer(
+  player: db.RecentMatchPlayer,
+  teamMode: db.TeamMode,
+  revealed: boolean,
+  p1Name: string,
+  p2Name: string,
+  authorsByHash?: ReadonlyMap<string, string>
+): BattleHistoryPlayer {
+  if (teamMode !== 'pools' && player.teamLabel === undefined) return {...player};
+  if (!revealed) {
+    const redacted = teams.redactPoolTeamLabel(player.teamLabel);
+    const next: BattleHistoryPlayer = {...player};
+    if (redacted !== undefined) {
+      next.teamLabel = redacted;
+    } else {
+      delete next.teamLabel;
+    }
+    return next;
+  }
+  const parsed = teams.parsePoolTeamLabel(player.teamLabel);
+  const author = (parsed.hash ? authorsByHash?.get(parsed.hash) : undefined) ??
+    (parsed.knownTo === 'P1' ? p1Name : parsed.knownTo === 'P2' ? p2Name : undefined);
+  return {
+    ...player,
+    ...(author !== undefined ? {teamAuthor: author} : {}),
+  };
+}
+
+export function enrichMatchView(
+  publicDir: string,
+  m: db.RecentMatchView,
+  authorsByHash?: ReadonlyMap<string, string>
+): BattleHistoryEntry {
   const href = ladderHref({id: m.ladderId, slot: m.slot, status: m.ladderStatus});
   const [g1, g2] = m.games;
-  const canExposeLogs =
-    m.teamMode === 'random' ||
-    (m.teamMode === 'pools' && m.ladderStatus === 'archived');
+  const archivedPools = m.teamMode === 'pools' && m.ladderStatus === 'archived';
+  const p1 = sanitizeMatchPlayer(
+    m.p1, m.teamMode, archivedPools, m.p1.name, m.p2.name, authorsByHash
+  );
+  const p2 = sanitizeMatchPlayer(
+    m.p2, m.teamMode, archivedPools, m.p1.name, m.p2.name, authorsByHash
+  );
+  const canExposeLogs = m.teamMode === 'random' || archivedPools;
   if (!canExposeLogs) {
     return {
       ...m,
+      p1,
+      p2,
       ladderHref: href,
       games: [{...g1}, {...g2}],
     };
@@ -1109,12 +1154,41 @@ export function enrichMatchView(publicDir: string, m: db.RecentMatchView): Battl
     : undefined;
   return {
     ...m,
+    p1,
+    p2,
     ladderHref: href,
     games: [
       {...g1, ...(game1LogHref !== undefined ? {logHref: game1LogHref} : {})},
       {...g2, ...(game2LogHref !== undefined ? {logHref: game2LogHref} : {})},
     ],
   };
+}
+
+// Enriches a batch of match rows while querying each archived `pools` ladder's roster at most
+// once to resolve team hashes to submitting project names.
+export function enrichMatchViews(
+  publicDir: string,
+  database: db.Database,
+  matches: readonly db.RecentMatchView[]
+): BattleHistoryEntry[] {
+  let authorsByLadder: Map<string, Map<string, string>> | undefined;
+  for (const m of matches) {
+    if (
+      m.teamMode !== 'pools' ||
+      m.ladderStatus !== 'archived' ||
+      (m.p1.teamLabel === undefined && m.p2.teamLabel === undefined)
+    ) {
+      continue;
+    }
+    if (!authorsByLadder) authorsByLadder = new Map();
+    if (!authorsByLadder.has(m.ladderId)) {
+      authorsByLadder.set(
+        m.ladderId,
+        teams.buildPoolAuthorsByHash(database.getActiveRosterForLadder(m.ladderId), m.format)
+      );
+    }
+  }
+  return matches.map(m => enrichMatchView(publicDir, m, authorsByLadder?.get(m.ladderId)));
 }
 
 export interface WatchdogAlert {
@@ -2082,8 +2156,21 @@ function buildDefaultTableHeaders(tb: BroadcastTable): {left: string; right: str
   return {left, right: parts.join(' · ')};
 }
 
-// Projects raw `@pkmn/sim` party telemetry into anti-scouting `{percent, color}` health pips and
-// strips spectator log lines on non-`random` ladders so private/harvested sets are never exposed.
+function sanitizeLiveTeam<T extends {team?: string}>(side: T): T {
+  if (side.team === undefined) return side;
+  const redacted = teams.redactPoolTeamLabel(side.team);
+  const next = {...side};
+  if (redacted !== undefined) {
+    next.team = redacted;
+  } else {
+    delete next.team;
+  }
+  return next;
+}
+
+// Projects raw `@pkmn/sim` party telemetry into anti-scouting `{percent, color}` health pips,
+// redacts `pools` team hashes while ladders are active (keeping only `'P1'`/`'P2'` provenance),
+// and strips spectator log lines on non-`random` ladders so private/harvested sets stay hidden.
 function sanitizeLiveMatch(
   input: LiveMatchInput,
   allowViewer: boolean,
@@ -2091,8 +2178,8 @@ function sanitizeLiveMatch(
 ): LiveMatch {
   const {viewer: rawViewer, game1Summary: rawG1, winHistory: rawWinHistory, ...rest} = input;
   delete (rest as {system?: unknown}).system;
-  let p1 = allowViewer ? rest.p1 : {...rest.p1, info: undefined};
-  let p2 = allowViewer ? rest.p2 : {...rest.p2, info: undefined};
+  let p1 = sanitizeLiveTeam(allowViewer ? rest.p1 : {...rest.p1, info: undefined});
+  let p2 = sanitizeLiveTeam(allowViewer ? rest.p2 : {...rest.p2, info: undefined});
   if (!allowViewer) {
     delete p1.info;
     delete p2.info;
@@ -2110,8 +2197,8 @@ function sanitizeLiveMatch(
   let game1Summary: LiveGameSummary | undefined;
   if (rawG1) {
     const {viewer: g1Viewer, ...g1Rest} = rawG1;
-    let g1P1 = g1Rest.p1;
-    let g1P2 = g1Rest.p2;
+    let g1P1 = g1Rest.p1 ? sanitizeLiveTeam(g1Rest.p1) : undefined;
+    let g1P2 = g1Rest.p2 ? sanitizeLiveTeam(g1Rest.p2) : undefined;
     if (g1Viewer) {
       const g1Health = extractBattlePokemonHealth({
         lines: g1Viewer.lines ?? [],
@@ -2185,7 +2272,7 @@ export function register(app: polka.Polka, options: Options): Handle {
   util.installHeadSupport(app);
   const {db} = options;
   const publicDir = options.publicDir ?? PUBLIC_DIR;
-  const samplesDir = options.samplesDir ?? SAMPLES_DIR;
+  const samplesDir = options.samplesDir ?? teams.SAMPLES_DIR;
   const watchdogMillis = options.watchdogTimeoutMillis ?? WATCHDOG_TIMEOUT_MILLIS;
   const getNowSec = options.now ?? (() => Math.floor(Date.now() / 1000));
 
@@ -2432,8 +2519,9 @@ export function register(app: polka.Polka, options: Options): Handle {
 
   const getLiveDocument = (): LiveDocument => {
     const countsBySlot = db.getMatchCountsBySlot();
-    const recentMatches = db.getRecentMatches(RECENT_MATCHES_LIMIT)
-      .map(m => enrichMatchView(publicDir, m));
+    const recentMatches = enrichMatchViews(
+      publicDir, db, db.getRecentMatches(RECENT_MATCHES_LIMIT)
+    );
     return {
       ...buildLiveEventPayload(liveUpdatedAt ?? recentMatches[0]?.completedAt ?? 0),
       pageSize: RECENT_MATCHES_LIMIT,
@@ -2574,7 +2662,7 @@ export function register(app: polka.Polka, options: Options): Handle {
         version?: string
       ): Promise<[string, string] | undefined> => {
         try {
-          const pair = await sampleSmokePair(
+          const pair = await teams.sampleSmokePair(
             format,
             max => crypto.randomInt(0, max),
             version,
@@ -2996,7 +3084,7 @@ export function register(app: polka.Polka, options: Options): Handle {
         const countsBySlot = db.getMatchCountsBySlot();
         pushBattleEvent('match', {
           ...buildLiveEventPayload(nowSec),
-          match: saved ? enrichMatchView(publicDir, saved) : undefined,
+          match: saved ? enrichMatchViews(publicDir, db, [saved])[0] : undefined,
           totalMatches: countsBySlot.all ?? 0,
           countsBySlot,
         });
@@ -3643,13 +3731,13 @@ export function register(app: polka.Polka, options: Options): Handle {
       return;
     }
 
-    const teams = db.getLadderTeams(ladder.id);
-    if (teams.length === 0) {
+    const ladderTeams = db.getLadderTeams(ladder.id);
+    if (ladderTeams.length === 0) {
       sendJson(res, 404, {error: `No harvested teams uploaded for ladder "${ladder.id}".`});
       return;
     }
 
-    const sha256 = crypto.createHash('sha256').update(teams.join('\n')).digest('hex');
+    const sha256 = crypto.createHash('sha256').update(ladderTeams.join('\n')).digest('hex');
     const etag = `"${sha256}"`;
     res.setHeader('Cache-Control', 'no-cache');
     res.setHeader('ETag', etag);
@@ -3664,9 +3752,9 @@ export function register(app: polka.Polka, options: Options): Handle {
     res.end(JSON.stringify({
       ladderId: ladder.id,
       format: ladder.format,
-      count: teams.length,
+      count: ladderTeams.length,
       sha256,
-      teams,
+      teams: ladderTeams,
     }));
   });
 
@@ -3798,7 +3886,7 @@ export function register(app: polka.Polka, options: Options): Handle {
       }
       sendJson(res, 200, {
         updatedAt: nowSec,
-        match: enrichMatchView(publicDir, match),
+        match: enrichMatchViews(publicDir, db, [match])[0],
       });
       return;
     }
@@ -3859,7 +3947,7 @@ export function register(app: polka.Polka, options: Options): Handle {
       agentVersion,
       opponentSlug,
       countsBySlot,
-      matches: matches.map(m => enrichMatchView(publicDir, m)),
+      matches: enrichMatchViews(publicDir, db, matches),
     });
     sendJsonWithEtag(req, res, payload);
   };

@@ -121,6 +121,40 @@ describe('pools team sampling', () => {
     }
   });
 
+  test('parsePoolTeamLabel, redactPoolTeamLabel, and buildPoolAuthorsByHash', () => {
+    expect(teams.parsePoolTeamLabel(undefined)).toEqual({});
+    expect(teams.parsePoolTeamLabel('P1')).toEqual({knownTo: 'P1'});
+    expect(teams.parsePoolTeamLabel('P2')).toEqual({knownTo: 'P2'});
+    expect(teams.parsePoolTeamLabel('P1:16d479804e3d')).toEqual({
+      knownTo: 'P1',
+      hash: '16d479804e3d',
+    });
+    expect(teams.parsePoolTeamLabel('P2:16d479804e3d')).toEqual({
+      knownTo: 'P2',
+      hash: '16d479804e3d',
+    });
+    expect(teams.parsePoolTeamLabel('b7b8bb1cbc73')).toEqual({hash: 'b7b8bb1cbc73'});
+
+    expect(teams.redactPoolTeamLabel('P1:16d479804e3d')).toBe('P1');
+    expect(teams.redactPoolTeamLabel('P2:16d479804e3d')).toBe('P2');
+    expect(teams.redactPoolTeamLabel('P1')).toBe('P1');
+    expect(teams.redactPoolTeamLabel('b7b8bb1cbc73')).toBeUndefined();
+    expect(teams.redactPoolTeamLabel(undefined)).toBeUndefined();
+
+    const pool = teams.buildCanonicalTeamPool([
+      {agentId: 1, agentName: 'Foul Play', teams: [agent1Teams[0]]},
+      {agentId: 2, agentName: '0 ERROR', teams: [agent1Teams[0], agent2Teams[0]]},
+    ]);
+    const sharedHash = teams.hashTeam(pool[0].canonicalPacked);
+    const secondHash = teams.hashTeam(pool[1].canonicalPacked);
+    const authors = teams.buildPoolAuthorsByHash([
+      {agentName: 'Foul Play', teams: [{packed: agent1Teams[0]}]},
+      {agentName: '0 ERROR', teams: [{packed: agent1Teams[0]}, {packed: agent2Teams[0]}]},
+    ]);
+    expect(authors.get(sharedHash)).toBe('0 ERROR, Foul Play');
+    expect(authors.get(secondHash)).toBe('0 ERROR');
+  });
+
   test('buildCanonicalTeamPool deduplicates cosmetic forme, shiny, gender, or Lv100 sets', () => {
     const gastroWest =
       'Gastrodon|gastrodon|leftovers|stormdrain|earthpower,icebeam,protect,recover|' +
@@ -1309,11 +1343,13 @@ describe('mock scenarios & E2E lifecycle', () => {
             ?.includes('rby-sse-next-002')
         );
         await livePage.locator('#battles-tbody tr#vgc-sse-live-001 td').first().click();
-        expect(
-          await livePage.locator(
-            '#battles-tbody tr[data-detail-for="vgc-sse-live-001"]:not(.hide)'
-          ).textContent()
-        ).toContain('42,43,44,45');
+        const sseVgcDetail = await livePage.locator(
+          '#battles-tbody tr[data-detail-for="vgc-sse-live-001"]:not(.hide)'
+        ).textContent();
+        expect(sseVgcDetail).toContain('42,43,44,45');
+        expect(sseVgcDetail).toContain('P1 Known');
+        expect(sseVgcDetail).not.toContain('aabbccddeeff');
+        expect(sseVgcDetail).not.toContain('112233445566');
 
         // Post-match expanded history row renders HP orbs and obeys the Show HP % toggle
         const readDetailHpPct = () => livePage.evaluate(() => {

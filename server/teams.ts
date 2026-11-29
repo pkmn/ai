@@ -116,6 +116,53 @@ export function formatPoolTeamLabel(packedCanonicalTeam: string, owner?: 'P1' | 
   return owner ? `${owner}:${shortHash}` : shortHash;
 }
 
+export interface ParsedPoolTeamLabel {
+  knownTo?: 'P1' | 'P2';
+  hash?: string;
+}
+
+export function parsePoolTeamLabel(label: string | undefined): ParsedPoolTeamLabel {
+  if (!label) return {};
+  if (label === 'P1' || label === 'P2') return {knownTo: label};
+  if (label.startsWith('P1:')) return {knownTo: 'P1', hash: label.slice(3) || undefined};
+  if (label.startsWith('P2:')) return {knownTo: 'P2', hash: label.slice(3) || undefined};
+  return {hash: label};
+}
+
+// Redacts team short-hashes on active `pools` ladders so public feeds cannot cluster or
+// deanonymize third-party rosters mid-season: `'P1:<hash>'` -> `'P1'`, `'P2:<hash>'` -> `'P2'`,
+// and third-party `'<hash>'` -> `undefined`.
+export function redactPoolTeamLabel(label: string | undefined): 'P1' | 'P2' | undefined {
+  return parsePoolTeamLabel(label).knownTo;
+}
+
+// Maps each canonical packed team short-hash in an archived ladder's roster to its submitting
+// project name(s), matching the hashes produced by `buildCanonicalTeamPool` and `teams.json`.
+export function buildPoolAuthorsByHash(
+  roster: ReadonlyArray<{agentName: string; teams: ReadonlyArray<{packed: string}>}>,
+  format = 'gen9championsvgc2026regmc'
+): Map<string, string> {
+  const namesByHash = new Map<string, Set<string>>();
+  for (const entry of roster) {
+    for (const t of entry.teams) {
+      const canonicalPacked = normalizeCanonicalPacked(t.packed, format);
+      if (!canonicalPacked) continue;
+      const hash = teams.hashTeam(canonicalPacked);
+      let names = namesByHash.get(hash);
+      if (!names) {
+        names = new Set();
+        namesByHash.set(hash, names);
+      }
+      names.add(entry.agentName);
+    }
+  }
+  const out = new Map<string, string>();
+  for (const [hash, names] of namesByHash) {
+    out.set(hash, [...names].sort().join(', '));
+  }
+  return out;
+}
+
 export function extractSpeciesIdsFromPacked(packed: string, format: string): string[] {
   const cacheKey = `${format}:${packed}`;
   const cached = speciesCache.get(cacheKey);

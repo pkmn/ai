@@ -645,7 +645,7 @@ describe('Arena live heartbeats & match completion', () => {
     expect((await fetchLive()).doc.live?.startedAt).toBe(1_760_000_950);
   });
 
-  test('preserves optional pool team short hashes on live heartbeat slots', async () => {
+  test('redacts pool team hashes on live heartbeat slots to P1/P2 provenance only', async () => {
     const hbOk = await apiJson(
       srv.baseUrl,
       'POST',
@@ -653,14 +653,35 @@ describe('Arena live heartbeats & match completion', () => {
       ARENA_SECRET,
       {
         ...baseHeartbeat,
+        game: 2,
+        game1Summary: {
+          winnerSlot: 'p1',
+          turns: 9,
+          p1: {
+            meanTurnMillis: 250,
+            bankSeconds: 140,
+            ram: 900,
+            team: 'P1:16d479804e3d',
+          },
+          p2: {
+            meanTurnMillis: 310,
+            bankSeconds: 135,
+            ram: 1100,
+            team: 'b7b8bb1cbc73',
+          },
+        },
         p1: {...baseHeartbeat.p1, team: 'b7b8bb1cbc73'},
         p2: {...baseHeartbeat.p2, team: 'P1:16d479804e3d'},
       }
     );
     expect(hbOk.status).toBe(200);
     const {doc} = await fetchLive();
-    expect(doc.live?.p1.team).toBe('b7b8bb1cbc73');
-    expect(doc.live?.p2.team).toBe('P1:16d479804e3d');
+    expect(doc.live?.p1.team).toBeUndefined();
+    expect(doc.live?.p2.team).toBe('P1');
+    expect(doc.live?.game1Summary?.p1?.team).toBe('P1');
+    expect(doc.live?.game1Summary?.p2?.team).toBeUndefined();
+    expect(JSON.stringify(doc)).not.toContain('b7b8bb1cbc73');
+    expect(JSON.stringify(doc)).not.toContain('16d479804e3d');
   });
 
   test('extracts p1Lines or p2Lines via extractChannelMessages on random ladder heartbeats',
@@ -2195,10 +2216,20 @@ describe('Arena binary archive uploads', () => {
     expect(fs.existsSync(pubDir)).toBe(false);
     expect(fs.existsSync(path.join(privDir, 'vgc-0000077a.log'))).toBe(true);
     expect(fs.existsSync(path.join(privDir, 'vgc-0000077b.log'))).toBe(true);
-    expect(ctrl.getLiveDocument(1_700_000_760).recentMatches[0].games[0].logHref).toBeUndefined();
+    const activeDoc = ctrl.getLiveDocument(1_700_000_760);
+    expect(activeDoc.recentMatches[0].games[0].logHref).toBeUndefined();
+    expect(activeDoc.recentMatches[0].p1.teamLabel).toBe('P1');
+    expect(activeDoc.recentMatches[0].p1.teamAuthor).toBeUndefined();
+    expect(activeDoc.recentMatches[0].p2.teamLabel).toBeUndefined();
+    expect(activeDoc.recentMatches[0].p2.teamAuthor).toBeUndefined();
+    expect(JSON.stringify(activeDoc)).not.toContain('aabbccddeeff');
+    expect(JSON.stringify(activeDoc)).not.toContain('112233445566');
 
     db.setLadderStatus('gen9championsvgc2026regmc', 'archived', 1_700_000_800);
     const doc = ctrl.getLiveDocument(1_700_000_810);
+    expect(doc.recentMatches[0].p1.teamLabel).toBe('P1:aabbccddeeff');
+    expect(doc.recentMatches[0].p1.teamAuthor).toBe('Foul Play');
+    expect(doc.recentMatches[0].p2.teamLabel).toBe('112233445566');
     expect(doc.recentMatches[0].games[0].logHref).toBe(
       '/arena/ladders/gen9championsvgc2026regmc/vgc-0000077a.log'
     );

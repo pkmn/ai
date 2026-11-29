@@ -1955,8 +1955,9 @@ export function buildAgentProfileDocument(opts: {
   const ladderJsonList = ladders.map((l, i) => {
     const agentEntries = db.getAgentLadderProfileEntries(agent.id, l.id);
     const familyStats = db.getAgentLadderStats(l.id, agent.id);
-    const recentMatches = db.getRecentMatchesForAgentOnLadder(agent.id, l.id)
-      .map(m => arena.enrichMatchView(publicDir, m));
+    const recentMatches = arena.enrichMatchViews(
+      publicDir, db, db.getRecentMatchesForAgentOnLadder(agent.id, l.id)
+    );
     const statsJson = familyStats
       ? {
         bestRank: familyStats.bestRank,
@@ -2120,7 +2121,7 @@ function buildLadderProfileBundle(opts: {
     registerAgentLink(m.p2.slug, m.p2.name);
   }
 
-  const enrichedMatches = recentMatches.map(m => arena.enrichMatchView(publicDir, m));
+  const enrichedMatches = arena.enrichMatchViews(publicDir, db, recentMatches);
 
   const optNodes = (
     <>
