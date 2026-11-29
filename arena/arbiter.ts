@@ -524,7 +524,7 @@ export class TimeSlicedArenaGame {
       try {
         if (fs.existsSync(stateFile)) {
           const val = Number(fs.readFileSync(stateFile, 'utf8').trim());
-          if (Number.isFinite(val) && val > 0) return Math.round(val);
+          if (Number.isFinite(val) && val >= 0) return Math.round(val);
         }
       } catch {}
     }
