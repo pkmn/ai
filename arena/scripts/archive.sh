@@ -138,6 +138,17 @@ if [[ -f "$STATE_DB" ]]; then
   find "$BACKUP_DIR" -name "arena-state-*.sqlite.zst" -mtime +30 -delete
 fi
 
+# 1b. Run optional private telemetry audit script before any 1st-of-month `.tar` rollup deletes
+# previous-month `YYYY-MM/*.7z` directories (writes `/opt/arena/state/audit-status.json`).
+if [[ -x "/opt/arena/repo/private/audit" ]]; then
+  "/opt/arena/repo/private/audit" \
+    --logs "$LOG_ROOT" \
+    --db "$STATE_DB" \
+    --staging "$STAGE_DIR" \
+    --out "/opt/arena/state/audit-status.json" \
+    --alert || true
+fi
+
 # 2. On the 1st of each month, bundle the previous month's .7z files into a single .tar
 if [[ "$(date -u +%d)" == "01" ]]; then
   PREV_MONTH="$(date -u -v-1m +%Y-%m 2>/dev/null || date -u -d 'last month' +%Y-%m)"
@@ -156,16 +167,6 @@ if [[ "$(date -u +%d)" == "01" ]]; then
       fi
     fi
   done
-fi
-
-# 2b. Run optional private telemetry audit script (writes /opt/arena/state/audit-status.json)
-if [[ -x "/opt/arena/repo/private/audit" ]]; then
-  "/opt/arena/repo/private/audit" \
-    --logs "$LOG_ROOT" \
-    --db "$STATE_DB" \
-    --staging "$STAGE_DIR" \
-    --out "/opt/arena/state/audit-status.json" \
-    --alert || true
 fi
 
 # 3. Sync archives, cold agent bundles, and database backups to Google Cloud Storage
