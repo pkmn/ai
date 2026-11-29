@@ -2121,8 +2121,7 @@ function sanitizeLiveMatch(
       });
       if (g1P1 && !g1P1.pokemon && g1Health.p1.length > 0) g1P1 = {...g1P1, pokemon: g1Health.p1};
       if (g1P2 && !g1P2.pokemon && g1Health.p2.length > 0) g1P2 = {...g1P2, pokemon: g1Health.p2};
-    }
-    if (g1P1?.pokemon || g1P2?.pokemon) {
+    } else if (g1P1?.pokemon || g1P2?.pokemon) {
       const projected = extractBattlePokemonHealth({
         format: rest.format,
         p1Pokemon: g1P1?.pokemon,

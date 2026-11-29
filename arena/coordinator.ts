@@ -73,7 +73,7 @@ interface MirrorGameStats {
   teamPreviewMillis?: number;
   meanTurnMillis: number;
   errors?: engine.ProtocolErrorCounts;
-  pokemon?: unknown[];
+  pokemon?: arena.PokemonHealth[];
 }
 
 function summarizeGameStats(g: MirrorGameStats) {
@@ -1636,6 +1636,7 @@ export class Coordinator {
         ram: game1.p1.peakRam,
         ...(game1.p1.cpuCores !== undefined ? {cpuCores: game1.p1.cpuCores} : {}),
         ...(match.p1.teamLabel ? {team: match.p1.teamLabel} : {}),
+        ...(game1.p1.pokemon?.length ? {pokemon: game1.p1.pokemon} : {}),
       },
       p2: {
         bankSeconds: game1.p2.bankSeconds,
@@ -1647,15 +1648,8 @@ export class Coordinator {
         ram: game1.p2.peakRam,
         ...(game1.p2.cpuCores !== undefined ? {cpuCores: game1.p2.cpuCores} : {}),
         ...(match.p2.teamLabel ? {team: match.p2.teamLabel} : {}),
+        ...(game1.p2.pokemon?.length ? {pokemon: game1.p2.pokemon} : {}),
       },
-      ...(game1.p1.pokemon || game1.p2.pokemon
-        ? {
-          viewer: {
-            ...(game1.p1.pokemon ? {p1: {pokemon: game1.p1.pokemon}} : {}),
-            ...(game1.p2.pokemon ? {p2: {pokemon: game1.p2.pokemon}} : {}),
-          },
-        }
-        : {}),
     };
 
     // Game 2 swaps sides and teams: P2 sits in slot p1 with T1, P1 sits in slot p2 with T2
@@ -1786,12 +1780,6 @@ export class Coordinator {
 
     const p1 = {g1: summarizeGameStats(game1.p1), g2: summarizeGameStats(g2Res.p2)};
     const p2 = {g1: summarizeGameStats(game1.p2), g2: summarizeGameStats(g2Res.p1)};
-    const g1Health = arena.extractBattlePokemonHealth({
-      format: match.format,
-      p1Pokemon: game1.p1.pokemon,
-      p2Pokemon: game1.p2.pokemon,
-      finished: true,
-    });
     const g2Health = arena.extractBattlePokemonHealth({
       format: match.format,
       p1Pokemon: g2Res.p2.pokemon,
@@ -1851,9 +1839,9 @@ export class Coordinator {
         ...(p1.g2.cpuCores !== undefined ? {p1Game2CpuCores: p1.g2.cpuCores} : {}),
         ...(p2.g1.cpuCores !== undefined ? {p2Game1CpuCores: p2.g1.cpuCores} : {}),
         ...(p2.g2.cpuCores !== undefined ? {p2Game2CpuCores: p2.g2.cpuCores} : {}),
-        ...(g1Health.p1.length > 0 ? {p1Game1Pokemon: g1Health.p1} : {}),
+        ...(game1.p1.pokemon?.length ? {p1Game1Pokemon: game1.p1.pokemon} : {}),
         ...(g2Health.p1.length > 0 ? {p1Game2Pokemon: g2Health.p1} : {}),
-        ...(g1Health.p2.length > 0 ? {p2Game1Pokemon: g1Health.p2} : {}),
+        ...(game1.p2.pokemon?.length ? {p2Game1Pokemon: game1.p2.pokemon} : {}),
         ...(g2Health.p2.length > 0 ? {p2Game2Pokemon: g2Health.p2} : {}),
         ...(p1CpuCores !== undefined ? {p1CpuCores} : {}),
         ...(p2CpuCores !== undefined ? {p2CpuCores} : {}),
@@ -2336,7 +2324,7 @@ export class Coordinator {
           initMillis: g1Res.p1.initMillis,
           teamPreviewMillis: g1Res.p1.teamPreviewMillis,
           meanTurnMillis: g1Res.p1.meanTurnMillis,
-          pokemon: g1Res.p1.pokemon,
+          ...(g1FinalHealth.p1.length > 0 ? {pokemon: g1FinalHealth.p1} : {}),
           ...(g1Res.p1.errors ? {errors: g1Res.p1.errors} : {}),
         },
         p2: {
@@ -2346,7 +2334,7 @@ export class Coordinator {
           initMillis: g1Res.p2.initMillis,
           teamPreviewMillis: g1Res.p2.teamPreviewMillis,
           meanTurnMillis: g1Res.p2.meanTurnMillis,
-          pokemon: g1Res.p2.pokemon,
+          ...(g1FinalHealth.p2.length > 0 ? {pokemon: g1FinalHealth.p2} : {}),
           ...(g1Res.p2.errors ? {errors: g1Res.p2.errors} : {}),
         },
         log: g1Log,

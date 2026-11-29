@@ -544,7 +544,12 @@ describe('Coordinator', () => {
       expect(g2Beats[0].game1Summary?.p1?.bankSeconds).toBeGreaterThanOrEqual(0);
       expect(g2Beats[0].game1Summary?.p1?.initMillis).toBeGreaterThan(0);
       expect(g2Beats[0].game1Summary?.p2?.bankSeconds).toBeGreaterThanOrEqual(0);
-      expect(g2Beats[0].game1Summary?.viewer?.p1?.pokemon).toHaveLength(6);
+      expect(g2Beats[0].game1Summary?.viewer).toBeUndefined();
+      expect(g2Beats[0].game1Summary?.p1?.pokemon).toHaveLength(6);
+      expect(g2Beats[0].game1Summary?.p2?.pokemon).toHaveLength(6);
+      for (const mon of g2Beats[0].game1Summary?.p1?.pokemon ?? []) {
+        expect(Object.keys(mon).sort()).toEqual(['color', 'percent']);
+      }
       expect(h.completedMatches[0].match.p1Game1Pokemon).toHaveLength(6);
       expect(h.completedMatches[0].match.p2Game1Pokemon).toHaveLength(6);
       expect(h.completedMatches[0].match.p1Game2Pokemon).toHaveLength(6);
