@@ -669,55 +669,110 @@ describe('/admin dashboard & API', () => {
     }
   );
 
-  test('renders Arena telemetry audit flags in /admin System section', async () => {
-    const arenaSys: system.ArenaSystemInfo = {
-      collectedAt: now,
-      hostname: 'arena-mini',
-      platform: 'Darwin 25.0.0 (arm64)',
-      nodeVersion: 'v22.21.0',
-      load: {load1: 1.0, load5: 1.0, load15: 1.0, cpus: 10, uptimeSeconds: 1000,
-        processUptimeSeconds: 1000},
-      memory: {totalBytes: 16e9, usedBytes: 8e9, availableBytes: 8e9, swapTotalBytes: 0,
-        swapUsedBytes: 0, processRssBytes: 1e8},
-      disks: [{mount: '/', label: 'Internal', mounted: true, totalBytes: 256e9, usedBytes: 64e9,
-        availableBytes: 192e9}],
-      network: {},
-      backups: {backupCount: 5, checkedAt: now},
-      audit: {
-        completedAt: now - 300,
-        gamesScanned: 410,
-        flags: [{
-          versionId: 7,
-          slug: '0-error',
-          version: '1.0.0',
-          ladderId: 'gen1ou20261109',
-          severity: 'high',
-          summary: 'telemetry anomaly',
-          detail: 'flagged across 25 games',
-          games: 25,
-        }],
-      },
-      outboxPending: 0,
-      daemonErrors: 0,
-    };
+  const makeAuditArenaSys = (audit: system.TelemetryAuditStatus): system.ArenaSystemInfo => ({
+    collectedAt: now,
+    hostname: 'arena-mini',
+    platform: 'Darwin 25.0.0 (arm64)',
+    nodeVersion: 'v22.21.0',
+    load: {load1: 1.0, load5: 1.0, load15: 1.0, cpus: 10, uptimeSeconds: 1000,
+      processUptimeSeconds: 1000},
+    memory: {totalBytes: 16e9, usedBytes: 8e9, availableBytes: 8e9, swapTotalBytes: 0,
+      swapUsedBytes: 0, processRssBytes: 1e8},
+    disks: [{mount: '/', label: 'Internal', mounted: true, totalBytes: 256e9, usedBytes: 64e9,
+      availableBytes: 192e9}],
+    network: {},
+    backups: {backupCount: 5, checkedAt: now},
+    audit,
+    outboxPending: 0,
+    daemonErrors: 0,
+  });
 
+  test('renders clean Arena audit summary in /admin System header', async () => {
     const hbRes = await fetch(`${baseUrl}/api/arena/heartbeat`, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${ARENA_SECRET}`,
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({idle: true, system: arenaSys}),
+      body: JSON.stringify({
+        idle: true,
+        system: makeAuditArenaSys({completedAt: now - 59, gamesScanned: 201, flags: []}),
+      }),
     });
     expect(hbRes.status).toBe(200);
 
     const html = await (await fetch(`${baseUrl}/admin/`, {
       headers: {Cookie: cookieFor('scheibo')},
     })).text();
-    expect(html).toContain('Telemetry Audit');
-    expect(html).toContain('1 flag (1 high)');
+    expect(html).toContain('Audit: 201 battles · <span id="admin-audit-age">59s ago</span>');
+    expect(html).not.toContain('<dt>Audit</dt>');
+    expect(html).not.toContain('sys-card sys-wide');
+  });
+
+  test('renders flagged Audit card below /admin System host cards', async () => {
+    const hbRes = await fetch(`${baseUrl}/api/arena/heartbeat`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${ARENA_SECRET}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        idle: true,
+        system: makeAuditArenaSys({
+          completedAt: now - 300,
+          gamesScanned: 410,
+          flags: [{
+            versionId: 7,
+            slug: '0-error',
+            version: '1.0.0',
+            ladderId: 'gen1ou20261109',
+            severity: 'high',
+            summary: 'telemetry anomaly',
+            detail: 'flagged across 25 battles',
+            games: 25,
+          }],
+        }),
+      }),
+    });
+    expect(hbRes.status).toBe(200);
+
+    const html = await (await fetch(`${baseUrl}/admin/`, {
+      headers: {Cookie: cookieFor('scheibo')},
+    })).text();
+    expect(html).toContain('Audit: 410 battles · <span id="admin-audit-age">5m ago</span>');
+    expect(html).toContain('<span class="sys-title">Audit</span>');
+    expect(html).toContain('<th class="num">Battles</th>');
+    expect(html).not.toContain('Telemetry Audit');
+    expect(html).not.toContain('1 flag');
+    expect(html).not.toContain('<dt>Audit</dt>');
     expect(html).toContain('telemetry anomaly');
-    expect(html).toContain('title="flagged across 25 games"');
+    expect(html).toContain('title="flagged across 25 battles"');
+  });
+
+  test('renders Audit card when Arena audit reports an error', async () => {
+    const hbRes = await fetch(`${baseUrl}/api/arena/heartbeat`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${ARENA_SECRET}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        idle: true,
+        system: makeAuditArenaSys({
+          completedAt: now - 60,
+          gamesScanned: 0,
+          flags: [],
+          error: 'audit script exited 1',
+        }),
+      }),
+    });
+    expect(hbRes.status).toBe(200);
+
+    const html = await (await fetch(`${baseUrl}/admin/`, {
+      headers: {Cookie: cookieFor('scheibo')},
+    })).text();
+    expect(html).toContain('<span class="sys-title">Audit</span>');
+    expect(html).toContain('audit script exited 1');
   });
 
   test(

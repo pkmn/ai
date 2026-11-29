@@ -701,12 +701,16 @@ const ADMIN_SCRIPT = `
       return Math.floor(s / 86400) + 'd';
     };
 
+    const sysHead = document.getElementById('system-head');
     const sysCards = document.getElementById('system-cards');
     const laddersTbody = document.getElementById('ladders-tbody');
     const smokeSection = document.getElementById('smoke-queue');
     const regSection = document.getElementById('registrations');
     let lastHbAt = sysCards && sysCards.dataset.heartbeatAt
       ? Number(sysCards.dataset.heartbeatAt)
+      : NaN;
+    let lastAuditAt = sysCards && sysCards.dataset.auditAt
+      ? Number(sysCards.dataset.auditAt)
       : NaN;
     let lastRegAt = regSection && regSection.dataset.checkedAt
       ? Number(regSection.dataset.checkedAt)
@@ -731,6 +735,11 @@ const ADMIN_SCRIPT = `
         const ageSec = Math.max(0, nowSec - lastHbAt);
         hbEl.textContent = formatAge(ageSec) + ' ago';
         hbEl.className = ageSec > 900 ? 'no' : 'yes';
+      }
+      const auditEl = document.getElementById('admin-audit-age');
+      if (auditEl && Number.isFinite(lastAuditAt)) {
+        const ageSec = Math.max(0, nowSec - lastAuditAt);
+        auditEl.textContent = formatAge(ageSec) + ' ago';
       }
       const regEl = document.getElementById('admin-reg-age');
       if (regEl && Number.isFinite(lastRegAt)) {
@@ -919,6 +928,25 @@ const ADMIN_SCRIPT = `
           if (typeof payload.lastHeartbeatAt === 'number') {
             lastHbAt = payload.lastHeartbeatAt;
             sysCards.dataset.heartbeatAt = String(lastHbAt);
+          }
+          const auditAt = payload.arena && payload.arena.audit && payload.arena.audit.completedAt;
+          if (typeof auditAt === 'number') {
+            lastAuditAt = auditAt;
+            sysCards.dataset.auditAt = String(lastAuditAt);
+          } else {
+            lastAuditAt = NaN;
+            sysCards.dataset.auditAt = '';
+          }
+          if (typeof payload.auditMetaHtml === 'string') {
+            const existing = document.getElementById('admin-audit-meta');
+            if (payload.auditMetaHtml) {
+              if (existing) existing.outerHTML = payload.auditMetaHtml;
+              else if (sysHead) sysHead.insertAdjacentHTML('beforeend', payload.auditMetaHtml);
+              const updated = document.getElementById('admin-audit-meta');
+              if (updated) pkmnTime.localize(updated);
+            } else if (existing) {
+              existing.remove();
+            }
           }
           if (typeof payload.cardsHtml === 'string') {
             sysCards.innerHTML = payload.cardsHtml;
@@ -1690,80 +1718,77 @@ function renderSystemCards(
 
             <dt>Updates</dt>
             <dd>{renderUpdatesRow(arenaSys.updates)}</dd>
-
-            {arenaSys.audit && (() => {
-              const audit = arenaSys.audit;
-              const highCount = audit.flags.filter(f => f.severity === 'high').length;
-              const flagCls = highCount > 0 ? 'no' : audit.flags.length > 0 ? 'warn' : 'yes';
-              const flagLabel = audit.flags.length === 0
-                ? '0 flags'
-                : `${audit.flags.length} ${audit.flags.length === 1 ? 'flag' : 'flags'}` +
-                  (highCount > 0 ? ` (${highCount} high)` : '');
-              return (
-                <>
-                  <dt>Audit</dt>
-                  <dd {...util.localizedTitle([{prefix: 'Checked ', epoch: audit.completedAt}])}>
-                    <span className={flagCls}>{flagLabel}</span>
-                    {' · '}
-                    <span className='muted'>
-                      {audit.gamesScanned.toLocaleString('en-US')} games ·{' '}
-                      {formatAge(now - audit.completedAt)} ago
-                    </span>
-                    {audit.error && <span className='sys-line no'>{audit.error}</span>}
-                  </dd>
-                </>
-              );
-            })()}
           </dl>
         )}
       </div>
 
-      {arenaSys?.audit && arenaSys.audit.flags.length > 0 && (
+      {arenaSys?.audit && (arenaSys.audit.flags.length > 0 || arenaSys.audit.error) && (
         <div className='sys-card sys-wide'>
           <div className='sys-head'>
-            <span className='sys-title'>Telemetry Audit</span>
-            <span className='sys-meta muted'>
-              {arenaSys.audit.flags.length}{' '}
-              {arenaSys.audit.flags.length === 1 ? 'flag' : 'flags'} ·{' '}
-              {arenaSys.audit.gamesScanned.toLocaleString('en-US')} games
-            </span>
+            <span className='sys-title'>Audit</span>
           </div>
-          <div className='table-wrap'>
-            <table className='sub-table'>
-              <thead>
-                <tr>
-                  <th>Agent</th>
-                  <th>Ladder</th>
-                  <th>Severity</th>
-                  <th>Signal</th>
-                  <th className='num'>Games</th>
-                </tr>
-              </thead>
-              <tbody>
-                {arenaSys.audit.flags.map(flag => (
+          {arenaSys.audit.error && (
+            <p className='no audit-error'>{arenaSys.audit.error}</p>
+          )}
+          {arenaSys.audit.flags.length > 0 && (
+            <div className='table-wrap'>
+              <table className='sub-table'>
+                <thead>
                   <tr>
-                    <td>
-                      <a href={`/projects/${encodeURIComponent(flag.slug)}/`} className='subtle'>
-                        <strong>{flag.slug}</strong>
-                      </a>{' '}
-                      <code className='muted'>{flag.version}</code>
-                    </td>
-                    <td><code>{flag.ladderId}</code></td>
-                    <td>
-                      <span className={flag.severity === 'high' ? 'no' : 'warn'}>
-                        {flag.severity}
-                      </span>
-                    </td>
-                    <td className='wrap' title={flag.detail}>{flag.summary}</td>
-                    <td className='num'>{flag.games}</td>
+                    <th>Agent</th>
+                    <th>Ladder</th>
+                    <th>Severity</th>
+                    <th>Signal</th>
+                    <th className='num'>Battles</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody>
+                  {arenaSys.audit.flags.map(flag => (
+                    <tr>
+                      <td>
+                        <a
+                          href={`/projects/${encodeURIComponent(flag.slug)}/`}
+                          className='subtle'
+                        >
+                          <strong>{flag.slug}</strong>
+                        </a>{' '}
+                        <code className='muted'>{flag.version}</code>
+                      </td>
+                      <td><code>{flag.ladderId}</code></td>
+                      <td>
+                        <span className={flag.severity === 'high' ? 'no' : 'warn'}>
+                          {flag.severity}
+                        </span>
+                      </td>
+                      <td className='wrap' title={flag.detail}>{flag.summary}</td>
+                      <td className='num'>{flag.games}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       )}
     </>
+  );
+}
+
+function renderSystemAuditMeta(
+  audit: system.TelemetryAuditStatus | undefined,
+  now: number
+): util.Html | undefined {
+  if (!audit) return undefined;
+  return (
+    <span
+      id='admin-audit-meta'
+      className='section-meta muted'
+      {...util.localizedTitle([{prefix: 'Checked ', epoch: audit.completedAt}])}
+    >
+      Audit: {audit.gamesScanned.toLocaleString('en-US')}{' '}
+      {audit.gamesScanned === 1 ? 'battle' : 'battles'} ·{' '}
+      <span id='admin-audit-age'>{formatAge(now - audit.completedAt)} ago</span>
+    </span>
   );
 }
 
@@ -1772,14 +1797,19 @@ function renderSystemSection(
   now: number,
   extras: SystemCardExtras
 ): util.Child {
+  const auditCompletedAt = sys.arena?.audit?.completedAt;
   return (
     <section id='system'>
-      <h3><a href='#system' className='subtle'>System</a></h3>
+      <div id='system-head' className='section-head'>
+        <h3><a href='#system' className='subtle'>System</a></h3>
+        {renderSystemAuditMeta(sys.arena?.audit, now)}
+      </div>
       <div
         id='system-cards'
         className='sys-grid'
         data-generated-at={String(now)}
         data-heartbeat-at={sys.lastHeartbeatAt !== undefined ? String(sys.lastHeartbeatAt) : ''}
+        data-audit-at={auditCompletedAt !== undefined ? String(auditCompletedAt) : ''}
       >
         {renderSystemCards(sys, now, extras)}
       </div>
@@ -3696,6 +3726,7 @@ export function register(app: polka.Polka, options: Options): Handle {
       pendingSubmissions: view.pendingSubmissions,
       vps: sys.vps,
       ...(sys.arena ? {arena: sys.arena} : {}),
+      auditMetaHtml: renderSystemAuditMeta(sys.arena?.audit, now)?.toString() ?? '',
       cardsHtml: renderSystemCards(sys, now, {
         runningSmoke: view.runningSmokeTests.length,
         queuedSmoke: view.queuedCount,

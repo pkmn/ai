@@ -176,7 +176,16 @@ tr.project-row.expanded .row-toggle {
   font-size: 0.9em;
 }
 
-#system h3 {
+.audit-error {
+  margin: 0;
+  font-size: 0.9em;
+}
+
+.audit-error + .table-wrap {
+  margin-top: 0.5rem;
+}
+
+#system .section-head {
   margin-top: 0.4rem;
 }
 

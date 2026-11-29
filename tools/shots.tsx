@@ -2149,7 +2149,7 @@ export function buildScenarios(wikiSha: string): Scenario[] {
                   ladderId: VGC_LADDER_ID,
                   severity: 'high',
                   summary: 'telemetry anomaly A',
-                  detail: 'flagged across 38 recent games',
+                  detail: 'flagged across 38 recent battles',
                   games: 38,
                 },
                 {
@@ -2159,7 +2159,7 @@ export function buildScenarios(wikiSha: string): Scenario[] {
                   ladderId: SV_LADDER_ID,
                   severity: 'warn',
                   summary: 'telemetry anomaly B',
-                  detail: 'flagged across 29 recent games',
+                  detail: 'flagged across 29 recent battles',
                   games: 29,
                 },
               ],
