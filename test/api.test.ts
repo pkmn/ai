@@ -4245,203 +4245,248 @@ describe('createServerApp production HTTP hardening', () => {
     }
   });
 
-  test('persists exact live-jittered winHistory across Game 1 & Game 2 on match-complete',
-    async () => {
-      db.syncLaddersFromYaml(
-        `${LADDERS_YAML}\n- name: RAND\n  format: gen9randombattle\n  version: '0.11.0'\n` +
-        '  id: gen9randombattle20261109\n  team: random\n  status: active\n',
-        1_760_000_000
-      );
-      const app = polka();
-      let seed = 42;
-      const seededRandom = () => {
-        seed = (seed * 1_664_525 + 1_013_904_223) >>> 0;
-        return seed / 0x1_0000_0000;
-      };
-      const ctrl = arena.register(app, {
-        db,
-        arenaSecret: ARENA_SECRET,
-        publicDir: tmpDir,
-        liveBroadcastDelayMaxMillis: 0,
-        random: seededRandom,
-      });
-      const srv = await startTestServer(app);
-      try {
-        const client = new arena.Client({serverUrl: srv.baseUrl, arenaSecret: ARENA_SECRET});
-        const rby = db.getLadders().find(l => l.slot === 'rby')!;
-        const rand = db.getLadders().find(l => l.slot === 'rand')!;
-        const a1 = db.getAgentBySlug('0-error')!;
-        const a2 = db.getAgentBySlug('foul-play')!;
-        const v1 = db.createSubmission({
-          agentId: a1.id,
-          version: '9.0.0',
-          package: 'bundle',
-          url: 'https://github.com/pkmn/0-error-9.tar.zst',
-          sha256: '1'.repeat(64),
-          ladderIds: [rby.id, rand.id],
-          now: 1_760_000_800,
-        });
-        const v2 = db.createSubmission({
-          agentId: a2.id,
-          version: '9.0.0',
-          package: 'bundle',
-          url: 'https://github.com/pkmn/fp-9.tar.zst',
-          sha256: '2'.repeat(64),
-          ladderIds: [rby.id, rand.id],
-          now: 1_760_000_800,
-        });
-        db.applySubmissionStatus({versionId: v1.id, smokeStatus: 'passed', now: 1_760_000_801});
-        db.applySubmissionStatus({versionId: v2.id, smokeStatus: 'passed', now: 1_760_000_801});
-
-        const rawG1History: arena.WinHistoryPoint[] = [
-          {turn: 1, p1: 0.512, p2: 0.488},
-          {turn: 2, p1: 0.674, p2: 0.341},
-        ];
-        const rawG2History: arena.WinHistoryPoint[] = [
-          {turn: 1, p1: 0.443, p2: 0.562},
-          {turn: 2, p1: 0.289, p2: 0.724},
-        ];
-        const baseSlot = (slug: string, name: string) => ({
-          slug,
-          name,
-          version: '9.0.0',
-          bankSeconds: 140,
-          lastTurnMillis: 120,
-          meanTurnMillis: 120,
-          ram: 600,
-        });
-
-        await client.sendHeartbeat({
-          heartbeatSeq: 1,
-          matchId: 'gen1ou-0000801',
-          ladderId: rby.id,
-          format: 'gen1ou',
-          game: 1,
-          turn: 2,
-          activeSlot: 'p1',
-          turnStartedAt: 1_760_000_810,
-          turnBudgetSeconds: 150,
-          incrementSeconds: 10,
-          p1: {...baseSlot('0-error', '0 ERROR'), info: {win: 0.674}},
-          p2: {...baseSlot('foul-play', 'Foul Play'), info: {win: 0.341}},
-          winHistory: rawG1History,
-        });
-        const liveG1 = ctrl.getLiveDocument(1_760_000_811).live!.winHistory!;
-        expect(liveG1).toHaveLength(2);
-        expect(liveG1).not.toEqual(rawG1History);
-
-        await client.sendHeartbeat({
-          heartbeatSeq: 2,
-          matchId: 'gen1ou-0000801',
-          ladderId: rby.id,
-          format: 'gen1ou',
-          game: 2,
-          turn: 2,
-          activeSlot: 'p2',
-          turnStartedAt: 1_760_000_820,
-          turnBudgetSeconds: 150,
-          incrementSeconds: 10,
-          p1: {...baseSlot('0-error', '0 ERROR'), info: {win: 0.289}},
-          p2: {...baseSlot('foul-play', 'Foul Play'), info: {win: 0.724}},
-          winHistory: rawG2History,
-        });
-        const liveG2 = ctrl.getLiveDocument(1_760_000_821).live!.winHistory!;
-        expect(liveG2).toHaveLength(2);
-        expect(liveG2).not.toEqual(rawG2History);
-
-        // Include an extra final turn on Game 2 that wasn't seen in live heartbeats to verify it
-        // still gets jittered once while turns 1-2 match live bit-for-bit.
-        await client.completeMatch({
-          match: {
-            id: 'gen1ou-0000801',
-            ladderId: rby.id,
-            p1VersionId: v1.id,
-            p2VersionId: v2.id,
-            seed: '1,2,3,4',
-            game1Outcome: 'W',
-            game2Outcome: 'L',
-            category: 'WL',
-            game1Turns: 2,
-            game2Turns: 3,
-            game1EndReason: 'win',
-            game2EndReason: 'win',
-            p1Game1PeakRam: 600,
-            p1Game2PeakRam: 600,
-            p2Game1PeakRam: 600,
-            p2Game2PeakRam: 600,
-            p1Game1BankSeconds: 140,
-            p1Game2BankSeconds: 135,
-            p2Game1BankSeconds: 138,
-            p2Game2BankSeconds: 132,
-            p1Game1MeanTurnMillis: 120,
-            p1Game2MeanTurnMillis: 120,
-            p2Game1MeanTurnMillis: 120,
-            p2Game2MeanTurnMillis: 120,
-            game1WinHistory: rawG1History,
-            game2WinHistory: [...rawG2History, {turn: 3, p1: 0.114, p2: 0.892}],
-            completedAt: 1_760_000_830,
-          },
-        });
-
-        const saved = db.getMatch('gen1ou-0000801')!;
-        expect(saved.games[0].winHistory).toEqual(liveG1);
-        expect(saved.games[1].winHistory?.slice(0, 2)).toEqual(liveG2);
-        expect(saved.games[1].winHistory?.[2]?.turn).toBe(3);
-        const t3p1 = saved.games[1].winHistory![2].p1!;
-        expect(Math.round(t3p1 * 100)).toBeCloseTo(t3p1 * 100, 6);
-        expect(Math.abs(t3p1 - 0.114)).toBeLessThanOrEqual(0.085);
-
-        // Repeated /api/battles.json reads must return identical persisted values (no re-jitter).
-        const res1 = await fetch(`${srv.baseUrl}/api/battles.json?slot=rby`);
-        const json1 = (await res1.json()) as {matches: arena.BattleHistoryEntry[]};
-        const res2 = await fetch(`${srv.baseUrl}/api/battles.json?slot=rby`);
-        const json2 = (await res2.json()) as {matches: arena.BattleHistoryEntry[]};
-        const m1 = json1.matches.find(m => m.id === 'gen1ou-0000801')!;
-        const m2 = json2.matches.find(m => m.id === 'gen1ou-0000801')!;
-        expect(m1.games[0].winHistory).toEqual(liveG1);
-        expect(m2.games[0].winHistory).toEqual(liveG1);
-        expect(m1.games[1].winHistory).toEqual(m2.games[1].winHistory);
-
-        // Random ladder matches persist exact unjittered winHistory verbatim.
-        await client.completeMatch({
-          match: {
-            id: 'gen9randombattle-0000802',
-            ladderId: rand.id,
-            p1VersionId: v1.id,
-            p2VersionId: v2.id,
-            seed: '5,6,7,8',
-            game1Outcome: 'W',
-            game2Outcome: 'W',
-            category: 'WW',
-            game1Turns: 2,
-            game2Turns: 2,
-            game1EndReason: 'win',
-            game2EndReason: 'win',
-            p1Game1PeakRam: 600,
-            p1Game2PeakRam: 600,
-            p2Game1PeakRam: 600,
-            p2Game2PeakRam: 600,
-            p1Game1BankSeconds: 140,
-            p1Game2BankSeconds: 135,
-            p2Game1BankSeconds: 138,
-            p2Game2BankSeconds: 132,
-            p1Game1MeanTurnMillis: 120,
-            p1Game2MeanTurnMillis: 120,
-            p2Game1MeanTurnMillis: 120,
-            p2Game2MeanTurnMillis: 120,
-            game1WinHistory: rawG1History,
-            game2WinHistory: rawG2History,
-            completedAt: 1_760_000_840,
-          },
-        });
-        const randSaved = db.getMatch('gen9randombattle-0000802')!;
-        expect(randSaved.games[0].winHistory).toEqual(rawG1History);
-        expect(randSaved.games[1].winHistory).toEqual(rawG2History);
-      } finally {
-        ctrl.close();
-        await srv.close();
-      }
+  test('reuses live-jittered winHistory from both games on match-complete', async () => {
+    const app = polka();
+    let seed = 42;
+    const seededRandom = () => {
+      seed = (seed * 1_664_525 + 1_013_904_223) >>> 0;
+      return seed / 0x1_0000_0000;
+    };
+    const ctrl = arena.register(app, {
+      db,
+      arenaSecret: ARENA_SECRET,
+      publicDir: tmpDir,
+      liveBroadcastDelayMaxMillis: 0,
+      random: seededRandom,
     });
+    const srv = await startTestServer(app);
+    try {
+      const client = new arena.Client({serverUrl: srv.baseUrl, arenaSecret: ARENA_SECRET});
+      const rby = db.getLadders().find(l => l.slot === 'rby')!;
+      const a1 = db.getAgentBySlug('0-error')!;
+      const a2 = db.getAgentBySlug('foul-play')!;
+      const v1 = db.createSubmission({
+        agentId: a1.id,
+        version: '9.0.0',
+        package: 'bundle',
+        url: 'https://github.com/pkmn/0-error-9.tar.zst',
+        sha256: '1'.repeat(64),
+        ladderIds: [rby.id],
+        now: 1_760_000_800,
+      });
+      const v2 = db.createSubmission({
+        agentId: a2.id,
+        version: '9.0.0',
+        package: 'bundle',
+        url: 'https://github.com/pkmn/fp-9.tar.zst',
+        sha256: '2'.repeat(64),
+        ladderIds: [rby.id],
+        now: 1_760_000_800,
+      });
+      db.applySubmissionStatus({versionId: v1.id, smokeStatus: 'passed', now: 1_760_000_801});
+      db.applySubmissionStatus({versionId: v2.id, smokeStatus: 'passed', now: 1_760_000_801});
+
+      const rawG1History: arena.WinHistoryPoint[] = [
+        {turn: 1, p1: 0.512, p2: 0.488},
+        {turn: 2, p1: 0.674, p2: 0.341},
+      ];
+      const rawG2History: arena.WinHistoryPoint[] = [
+        {turn: 1, p1: 0.443, p2: 0.562},
+        {turn: 2, p1: 0.289, p2: 0.724},
+      ];
+      const baseSlot = (slug: string, name: string) => ({
+        slug,
+        name,
+        version: '9.0.0',
+        bankSeconds: 140,
+        lastTurnMillis: 120,
+        meanTurnMillis: 120,
+        ram: 600,
+      });
+
+      await client.sendHeartbeat({
+        heartbeatSeq: 1,
+        matchId: 'gen1ou-0000801',
+        ladderId: rby.id,
+        format: 'gen1ou',
+        game: 1,
+        turn: 2,
+        activeSlot: 'p1',
+        turnStartedAt: 1_760_000_810,
+        turnBudgetSeconds: 150,
+        incrementSeconds: 10,
+        p1: {...baseSlot('0-error', '0 ERROR'), info: {win: 0.674}},
+        p2: {...baseSlot('foul-play', 'Foul Play'), info: {win: 0.341}},
+        winHistory: rawG1History,
+      });
+      const liveG1 = ctrl.getLiveDocument(1_760_000_811).live!.winHistory!;
+      expect(liveG1).toHaveLength(2);
+      expect(liveG1).not.toEqual(rawG1History);
+
+      await client.sendHeartbeat({
+        heartbeatSeq: 2,
+        matchId: 'gen1ou-0000801',
+        ladderId: rby.id,
+        format: 'gen1ou',
+        game: 2,
+        turn: 2,
+        activeSlot: 'p2',
+        turnStartedAt: 1_760_000_820,
+        turnBudgetSeconds: 150,
+        incrementSeconds: 10,
+        p1: {...baseSlot('0-error', '0 ERROR'), info: {win: 0.289}},
+        p2: {...baseSlot('foul-play', 'Foul Play'), info: {win: 0.724}},
+        winHistory: rawG2History,
+      });
+      const liveG2 = ctrl.getLiveDocument(1_760_000_821).live!.winHistory!;
+      expect(liveG2).toHaveLength(2);
+      expect(liveG2).not.toEqual(rawG2History);
+
+      // Include an extra final turn on Game 2 that wasn't seen in live heartbeats to verify it
+      // still gets jittered once while turns 1-2 match live bit-for-bit.
+      await client.completeMatch({
+        match: {
+          id: 'gen1ou-0000801',
+          ladderId: rby.id,
+          p1VersionId: v1.id,
+          p2VersionId: v2.id,
+          seed: '1,2,3,4',
+          game1Outcome: 'W',
+          game2Outcome: 'L',
+          category: 'WL',
+          game1Turns: 2,
+          game2Turns: 3,
+          game1EndReason: 'win',
+          game2EndReason: 'win',
+          p1Game1PeakRam: 600,
+          p1Game2PeakRam: 600,
+          p2Game1PeakRam: 600,
+          p2Game2PeakRam: 600,
+          p1Game1BankSeconds: 140,
+          p1Game2BankSeconds: 135,
+          p2Game1BankSeconds: 138,
+          p2Game2BankSeconds: 132,
+          p1Game1MeanTurnMillis: 120,
+          p1Game2MeanTurnMillis: 120,
+          p2Game1MeanTurnMillis: 120,
+          p2Game2MeanTurnMillis: 120,
+          game1WinHistory: rawG1History,
+          game2WinHistory: [...rawG2History, {turn: 3, p1: 0.114, p2: 0.892}],
+          completedAt: 1_760_000_830,
+        },
+      });
+
+      const saved = db.getMatch('gen1ou-0000801')!;
+      expect(saved.games[0].winHistory).toEqual(liveG1);
+      expect(saved.games[1].winHistory?.slice(0, 2)).toEqual(liveG2);
+      expect(saved.games[1].winHistory?.[2]?.turn).toBe(3);
+      const t3p1 = saved.games[1].winHistory![2].p1!;
+      expect(Math.round(t3p1 * 100)).toBeCloseTo(t3p1 * 100, 6);
+      expect(Math.abs(t3p1 - 0.114)).toBeLessThanOrEqual(0.085);
+
+      // Repeated /api/battles.json reads must return identical persisted values (no re-jitter).
+      const res1 = await fetch(`${srv.baseUrl}/api/battles.json?slot=rby`);
+      const json1 = (await res1.json()) as {matches: arena.BattleHistoryEntry[]};
+      const res2 = await fetch(`${srv.baseUrl}/api/battles.json?slot=rby`);
+      const json2 = (await res2.json()) as {matches: arena.BattleHistoryEntry[]};
+      const m1 = json1.matches.find(m => m.id === 'gen1ou-0000801')!;
+      const m2 = json2.matches.find(m => m.id === 'gen1ou-0000801')!;
+      expect(m1.games[0].winHistory).toEqual(liveG1);
+      expect(m2.games[0].winHistory).toEqual(liveG1);
+      expect(m1.games[1].winHistory).toEqual(m2.games[1].winHistory);
+    } finally {
+      ctrl.close();
+      await srv.close();
+    }
+  });
+
+  test('persists exact unjittered winHistory for random ladder match-complete', async () => {
+    db.syncLaddersFromYaml(
+      `${LADDERS_YAML}\n- name: RAND\n  format: gen9randombattle\n  version: '0.11.0'\n` +
+      '  id: gen9randombattle20261109\n  team: random\n  status: active\n',
+      1_760_000_000
+    );
+    const app = polka();
+    const ctrl = arena.register(app, {
+      db,
+      arenaSecret: ARENA_SECRET,
+      publicDir: tmpDir,
+      liveBroadcastDelayMaxMillis: 0,
+    });
+    const srv = await startTestServer(app);
+    try {
+      const client = new arena.Client({serverUrl: srv.baseUrl, arenaSecret: ARENA_SECRET});
+      const rand = db.getLadders().find(l => l.slot === 'rand')!;
+      const a1 = db.getAgentBySlug('0-error')!;
+      const a2 = db.getAgentBySlug('foul-play')!;
+      const v1 = db.createSubmission({
+        agentId: a1.id,
+        version: '9.0.1',
+        package: 'bundle',
+        url: 'https://github.com/pkmn/0-error-91.tar.zst',
+        sha256: '3'.repeat(64),
+        ladderIds: [rand.id],
+        now: 1_760_000_800,
+      });
+      const v2 = db.createSubmission({
+        agentId: a2.id,
+        version: '9.0.1',
+        package: 'bundle',
+        url: 'https://github.com/pkmn/fp-91.tar.zst',
+        sha256: '4'.repeat(64),
+        ladderIds: [rand.id],
+        now: 1_760_000_800,
+      });
+      db.applySubmissionStatus({versionId: v1.id, smokeStatus: 'passed', now: 1_760_000_801});
+      db.applySubmissionStatus({versionId: v2.id, smokeStatus: 'passed', now: 1_760_000_801});
+
+      const rawG1History: arena.WinHistoryPoint[] = [
+        {turn: 1, p1: 0.512, p2: 0.488},
+        {turn: 2, p1: 0.674, p2: 0.341},
+      ];
+      const rawG2History: arena.WinHistoryPoint[] = [
+        {turn: 1, p1: 0.443, p2: 0.562},
+        {turn: 2, p1: 0.289, p2: 0.724},
+      ];
+      await client.completeMatch({
+        match: {
+          id: 'gen9randombattle-0000802',
+          ladderId: rand.id,
+          p1VersionId: v1.id,
+          p2VersionId: v2.id,
+          seed: '5,6,7,8',
+          game1Outcome: 'W',
+          game2Outcome: 'W',
+          category: 'WW',
+          game1Turns: 2,
+          game2Turns: 2,
+          game1EndReason: 'win',
+          game2EndReason: 'win',
+          p1Game1PeakRam: 600,
+          p1Game2PeakRam: 600,
+          p2Game1PeakRam: 600,
+          p2Game2PeakRam: 600,
+          p1Game1BankSeconds: 140,
+          p1Game2BankSeconds: 135,
+          p2Game1BankSeconds: 138,
+          p2Game2BankSeconds: 132,
+          p1Game1MeanTurnMillis: 120,
+          p1Game2MeanTurnMillis: 120,
+          p2Game1MeanTurnMillis: 120,
+          p2Game2MeanTurnMillis: 120,
+          game1WinHistory: rawG1History,
+          game2WinHistory: rawG2History,
+          completedAt: 1_760_000_840,
+        },
+      });
+      const randSaved = db.getMatch('gen9randombattle-0000802')!;
+      expect(randSaved.games[0].winHistory).toEqual(rawG1History);
+      expect(randSaved.games[1].winHistory).toEqual(rawG2History);
+    } finally {
+      ctrl.close();
+      await srv.close();
+    }
+  });
 
   test('nginx upstream keepalive_timeout stays below Node keepAliveTimeout', () => {
     const conf = fs.readFileSync(root('config', 'nginx.conf'), 'utf8');

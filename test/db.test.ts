@@ -4735,7 +4735,7 @@ describe('discord watches', () => {
     }
   });
 
-  test('migration 0014-match-win-history.sql is additive and persists per-game winHistory', () => {
+  test('migration 0014-match-win-history.sql adds per-game winHistory columns', () => {
     const sql = fs.readFileSync(
       root('db', 'migration', '0014-match-win-history.sql'),
       'utf8'
