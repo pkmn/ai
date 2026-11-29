@@ -20,11 +20,7 @@ import * as teams from './teams';
 export {extractPerspectiveLogs};
 export type {PublicAgentInfo};
 
-export interface WinHistoryPoint {
-  turn: number;
-  p1?: number;
-  p2?: number;
-}
+export type WinHistoryPoint = db.WinHistoryPoint;
 
 export const PUBLIC_DIR = util.root('public');
 // If the Mac Mini Arena worker stops heartbeating for 15 minutes (network drop, power loss,

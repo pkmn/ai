@@ -1705,7 +1705,7 @@ describe('Coordinator', () => {
         } else if (file === 'local-matches.sql') {
           sql = sql
             .split('\n')
-            .filter(line => !/^\s*(g1_p[12]_pokemon)\b/.test(line))
+            .filter(line => !/^\s*(g1_p[12]_pokemon|g1_win_history)\b/.test(line))
             .join('\n')
             .replace(/g1_p2_team_preview_millis INTEGER,/, 'g1_p2_team_preview_millis INTEGER');
         }
@@ -1797,6 +1797,7 @@ describe('Coordinator', () => {
               {percent: 0, color: 'fainted'},
             ],
           },
+          winHistory: [{turn: 1, p1: 0.61, p2: 0.39}],
         });
         const cp = migrated.getMatchCheckpoint('gen9ou-0000010');
         expect(cp?.g1?.p1.pokemon).toEqual([
@@ -1807,6 +1808,7 @@ describe('Coordinator', () => {
           {percent: 0, color: 'fainted'},
           {percent: 0, color: 'fainted'},
         ]);
+        expect(cp?.g1?.winHistory).toEqual([{turn: 1, p1: 0.61, p2: 0.39}]);
       } finally {
         migrated.close();
       }

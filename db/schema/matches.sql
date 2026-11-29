@@ -79,7 +79,13 @@ CREATE TABLE IF NOT EXISTS matches (
   p1_game1_pokemon TEXT,
   p1_game2_pokemon TEXT,
   p2_game1_pokemon TEXT,
-  p2_game2_pokemon TEXT
+  p2_game2_pokemon TEXT,
+  -- Per-turn win probability history (`[{"turn":0,"p1":0.52,"p2":0.48},...]`, Match P1/P2
+  -- perspective; jittered and integer-rounded on non-`random` ladders so post-match expanded
+  -- charts match the final live chart without exposing exact private-team search evaluations),
+  -- or NULL when neither agent emitted `/info` win probabilities.
+  game1_win_history TEXT,
+  game2_win_history TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_matches_ladder_completed

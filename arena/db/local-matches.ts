@@ -1,7 +1,14 @@
 import {DatabaseSync} from 'node:sqlite';
 
 import {SIM_VERSION, TeamMode} from '../../db/ladders';
-import {PokemonHealth, parsePokemonHealthJson, serializePokemonHealth} from '../../db/matches';
+import {
+  PokemonHealth,
+  WinHistoryPoint,
+  parsePokemonHealthJson,
+  parseWinHistoryJson,
+  serializePokemonHealth,
+  serializeWinHistory,
+} from '../../db/matches';
 import {GameOutcome} from '../../server/ratings';
 
 import {ExecutionMode} from './local-agents';
@@ -36,6 +43,7 @@ export interface CheckpointGame1 {
   endReason: string;
   p1: CheckpointGameStats;
   p2: CheckpointGameStats;
+  winHistory?: WinHistoryPoint[];
   completedAt?: number;
 }
 
@@ -73,6 +81,7 @@ export interface CompleteGame1Input {
   endReason: string;
   p1: CheckpointGameStats;
   p2: CheckpointGameStats;
+  winHistory?: WinHistoryPoint[];
   completedAt?: number;
 }
 
@@ -120,12 +129,14 @@ interface RawLocalMatchRow {
   g1_p2_team_preview_millis: number | null;
   g1_p1_pokemon: string | null;
   g1_p2_pokemon: string | null;
+  g1_win_history: string | null;
 }
 
 function mapLocalMatchRow(raw: RawLocalMatchRow): LocalMatchCheckpoint {
   const hasG1 = raw.g1_outcome !== null;
   const g1P1Pokemon = parsePokemonHealthJson(raw.g1_p1_pokemon);
   const g1P2Pokemon = parsePokemonHealthJson(raw.g1_p2_pokemon);
+  const g1WinHistory = parseWinHistoryJson(raw.g1_win_history);
   return {
     id: raw.id,
     ladderId: raw.ladder_id,
@@ -178,6 +189,7 @@ function mapLocalMatchRow(raw: RawLocalMatchRow): LocalMatchCheckpoint {
             turnMillis: raw.g1_p2_turn_millis!,
             ...(g1P2Pokemon !== undefined ? {pokemon: g1P2Pokemon} : {}),
           },
+          ...(g1WinHistory !== undefined ? {winHistory: g1WinHistory} : {}),
           completedAt: raw.g1_completed_at ?? undefined,
         },
       }
@@ -248,6 +260,7 @@ export function checkpointGame1Complete(db: DatabaseSync, input: CompleteGame1In
         g1_p2_turn_millis = ?,
         g1_p1_pokemon = ?,
         g1_p2_pokemon = ?,
+        g1_win_history = ?,
         g1_completed_at = ?
     WHERE id = ?
   `).run(
@@ -266,6 +279,7 @@ export function checkpointGame1Complete(db: DatabaseSync, input: CompleteGame1In
     input.p2.turnMillis,
     serializePokemonHealth(input.p1.pokemon),
     serializePokemonHealth(input.p2.pokemon),
+    serializeWinHistory(input.winHistory),
     completedAt,
     input.id
   );

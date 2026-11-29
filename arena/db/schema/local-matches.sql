@@ -75,7 +75,9 @@ CREATE TABLE IF NOT EXISTS local_matches (
   g1_p2_team_preview_millis INTEGER,
   -- Sanitized final party health (`[{"percent":0..100,"color":...}]`) at the end of Game 1.
   g1_p1_pokemon TEXT,
-  g1_p2_pokemon TEXT
+  g1_p2_pokemon TEXT,
+  -- Per-turn Game 1 win probability history (`[{"turn":N,"p1":...,"p2":...}]`) for crash recovery.
+  g1_win_history TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_local_matches_status

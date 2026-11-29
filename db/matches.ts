@@ -18,6 +18,12 @@ export interface PokemonHealth {
   color: PokemonColor;
 }
 
+export interface WinHistoryPoint {
+  turn: number;
+  p1?: number;
+  p2?: number;
+}
+
 export function serializePokemonHealth(
   pokemon: readonly PokemonHealth[] | undefined
 ): string | null {
@@ -27,6 +33,18 @@ export function serializePokemonHealth(
 export function parsePokemonHealthJson(raw: unknown): PokemonHealth[] | undefined {
   if (typeof raw !== 'string' || !raw) return undefined;
   const parsed = JSON.parse(raw) as PokemonHealth[];
+  return parsed.length > 0 ? parsed : undefined;
+}
+
+export function serializeWinHistory(
+  history: readonly WinHistoryPoint[] | undefined
+): string | null {
+  return history && history.length > 0 ? JSON.stringify(history) : null;
+}
+
+export function parseWinHistoryJson(raw: unknown): WinHistoryPoint[] | undefined {
+  if (typeof raw !== 'string' || !raw) return undefined;
+  const parsed = JSON.parse(raw) as WinHistoryPoint[];
   return parsed.length > 0 ? parsed : undefined;
 }
 
@@ -73,6 +91,8 @@ export interface CompletedMatchPayload {
   p1Game2Pokemon?: PokemonHealth[];
   p2Game1Pokemon?: PokemonHealth[];
   p2Game2Pokemon?: PokemonHealth[];
+  game1WinHistory?: WinHistoryPoint[];
+  game2WinHistory?: WinHistoryPoint[];
   p1CpuCores?: number;
   p2CpuCores?: number;
   p1Errors?: {
@@ -125,6 +145,7 @@ export interface RecentMatchGame {
   endReason: string;
   p1: RecentMatchGameStats;
   p2: RecentMatchGameStats;
+  winHistory?: WinHistoryPoint[];
 }
 
 export interface RecentMatchView {
@@ -302,11 +323,12 @@ export function recordCompletedMatch(
         p2_game1_cpu_cores, p2_game2_cpu_cores,
         p1_game1_pokemon, p1_game2_pokemon,
         p2_game1_pokemon, p2_game2_pokemon,
+        game1_win_history, game2_win_history,
         completed_at
       )
       VALUES (
         ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
       )
     `).run(
       m.id,
@@ -351,6 +373,8 @@ export function recordCompletedMatch(
       serializePokemonHealth(m.p1Game2Pokemon),
       serializePokemonHealth(m.p2Game1Pokemon),
       serializePokemonHealth(m.p2Game2Pokemon),
+      serializeWinHistory(m.game1WinHistory),
+      serializeWinHistory(m.game2WinHistory),
       m.completedAt
     );
 
@@ -604,6 +628,8 @@ function mapRecentMatchRow(r: Record<string, unknown>): RecentMatchView {
   const p2CpuCores = meanOptional(readRawCpu('p2', 1), readRawCpu('p2', 2));
   const p1TeamLabel = (r.p1_team_label as string | null) ?? undefined;
   const p2TeamLabel = (r.p2_team_label as string | null) ?? undefined;
+  const game1WinHistory = parseWinHistoryJson(r.game1_win_history);
+  const game2WinHistory = parseWinHistoryJson(r.game2_win_history);
   return {
     id: r.id as string,
     ladderId: r.ladder_id as string,
@@ -648,6 +674,7 @@ function mapRecentMatchRow(r: Record<string, unknown>): RecentMatchView {
         endReason: r.game1_end_reason as string,
         p1: g1P1,
         p2: g1P2,
+        ...(game1WinHistory !== undefined ? {winHistory: game1WinHistory} : {}),
       },
       {
         gameNumber: 2,
@@ -656,6 +683,7 @@ function mapRecentMatchRow(r: Record<string, unknown>): RecentMatchView {
         endReason: r.game2_end_reason as string,
         p1: g2P1,
         p2: g2P2,
+        ...(game2WinHistory !== undefined ? {winHistory: game2WinHistory} : {}),
       },
     ],
     completedAt: r.completed_at as number,
@@ -715,6 +743,8 @@ const RECENT_MATCH_SELECT_SQL = `
     m.p1_game2_pokemon,
     m.p2_game1_pokemon,
     m.p2_game2_pokemon,
+    m.game1_win_history,
+    m.game2_win_history,
     m.completed_at
   FROM matches m
   JOIN ladders l ON l.id = m.ladder_id
