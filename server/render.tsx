@@ -35,8 +35,13 @@ export const AI_PANEL_STYLE = fs.readFileSync(
   util.root('static', 'style', 'ai-panel.css'),
   'utf8'
 );
+export const LIVE_PANEL_STYLE = fs.readFileSync(
+  util.root('static', 'style', 'live-panel.css'),
+  'utf8'
+);
 export const ARENA_STYLE =
-  `${AI_PANEL_STYLE}\n${fs.readFileSync(util.root('static', 'style', 'arena.css'), 'utf8')}`;
+  `${AI_PANEL_STYLE}\n${LIVE_PANEL_STYLE}\n` +
+  fs.readFileSync(util.root('static', 'style', 'arena.css'), 'utf8');
 
 const SERIES_COLORS = [
   'var(--hl-symbol)',
@@ -3956,11 +3961,12 @@ function renderLiveSlotCard(
   );
 }
 
-function renderLivePanelInner(
+export function renderLivePanelInner(
   liveDoc: arena.LiveDocument | undefined,
   nowSec: number,
   links: AgentLinkContext,
-  ladderMeta: Readonly<Record<string, {name: string; href: string}>> = {}
+  ladderMeta: Readonly<Record<string, {name: string; href: string}>> = {},
+  opts: {matchIdHref?: string} = {}
 ): util.Child {
   if (!liveDoc?.live || liveDoc.stale) {
     const smoke = liveDoc?.smokeTesting;
@@ -4006,7 +4012,17 @@ function renderLivePanelInner(
               {' · '}
             </>
           )}
-          <code>{l.matchId}</code> · <strong>Game {l.game} / 2</strong>
+          {opts.matchIdHref ? (
+            <a
+              href={opts.matchIdHref}
+              className='subtle'
+              title='Open full live view on /arena/battles/'
+            >
+              <code>{l.matchId}</code>
+            </a>
+          ) : (
+            <code>{l.matchId}</code>
+          )} · <strong>Game {l.game} / 2</strong>
           {l.phase === 'init'
             ? <> · Initializing (<code>/ready</code>)</>
             : (l.phase === 'preview' || l.turn === 0)
