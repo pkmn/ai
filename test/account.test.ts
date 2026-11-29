@@ -2670,6 +2670,46 @@ describe('account routes', () => {
         ).toBe(401);
       });
 
+    test('supports deterministic token bytes for mock and screenshot fixtures', async () => {
+      const fixedBytes = Buffer.alloc(32, 0x42);
+      const expected = account.generateApiToken(fixedBytes);
+      expect(expected).toEqual(account.generateApiToken(Buffer.alloc(32, 0x42)));
+
+      const detApp = polka();
+      const detAuth = new auth.Auth({config: AUTH_CFG, db});
+      account.register(detApp, {
+        db,
+        auth: detAuth,
+        now: () => currentNow,
+        randomTokenBytes: () => fixedBytes,
+      });
+      const detServer = http.createServer(
+        (req, res) => detApp.handler(req as polka.Request, res)
+      );
+      await new Promise<void>(resolve => detServer.listen(0, '127.0.0.1', resolve));
+      const detPort = (detServer.address() as {port: number}).port;
+      try {
+        const cookie = cookieFor('pmariglia');
+        const res1 = await realFetch(`http://127.0.0.1:${detPort}/api/account/token`, {
+          method: 'POST',
+          headers: {Cookie: cookie, Accept: 'application/json'},
+        });
+        const res2 = await realFetch(`http://127.0.0.1:${detPort}/api/account/token`, {
+          method: 'POST',
+          headers: {Cookie: cookie, Accept: 'application/json'},
+        });
+        expect(res1.status).toBe(200);
+        expect(res2.status).toBe(200);
+        const body1 = await res1.json() as {token: string; prefix: string};
+        const body2 = await res2.json() as {token: string; prefix: string};
+        expect(body1.token).toBe(expected.token);
+        expect(body1.prefix).toBe(expected.prefix);
+        expect(body2.token).toBe(expected.token);
+      } finally {
+        await new Promise<void>(resolve => detServer.close(() => resolve()));
+      }
+    });
+
     test('notifies onSubmissionChanged when a submission is created', async () => {
       openLadders(['gen1ou20261109']);
       const res = await postSubmission('pmariglia', {

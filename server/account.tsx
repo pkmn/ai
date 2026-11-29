@@ -104,8 +104,10 @@ export function hashApiToken(token: string): string {
   return crypto.createHash('sha256').update(token).digest('hex');
 }
 
-export function generateApiToken(): {token: string; hash: string; prefix: string} {
-  const token = `${API_TOKEN_PREFIX}${crypto.randomBytes(32).toString('base64url')}`;
+export function generateApiToken(
+  bytes: Buffer = crypto.randomBytes(32)
+): {token: string; hash: string; prefix: string} {
+  const token = `${API_TOKEN_PREFIX}${bytes.toString('base64url')}`;
   return {
     token,
     hash: hashApiToken(token),
@@ -1177,6 +1179,7 @@ export interface Options {
   poolsByLadder?: Map<string, string[]>;
   rateLimitMaxAttempts?: number;
   now?: () => number;
+  randomTokenBytes?: () => Buffer;
   onSubmissionChanged?: () => void;
 }
 
@@ -2907,7 +2910,7 @@ export function register(app: polka.Polka, options: Options) {
     const session = requireAccountSession(req, res, false);
     if (!session) return;
     const now = getNow();
-    const generated = generateApiToken();
+    const generated = generateApiToken(options.randomTokenBytes?.());
     db.setDeveloperApiToken(session.developer.githubLogin, generated.hash, generated.prefix, now);
     sendJson(res, 200, {
       ok: true,

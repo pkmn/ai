@@ -8,6 +8,7 @@
 // to `.shots/index.html`.
 
 import {execFileSync} from 'child_process';
+import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as fsp from 'fs/promises';
 import * as http from 'http';
@@ -2708,11 +2709,13 @@ async function startFixture(): Promise<Fixture> {
     getDiscordRoleMembers: () => discordRoleMembers,
     now: () => NOW_SECONDS,
   });
+  const mockApiTokenBytes = crypto.createHash('sha256').update('pkmn.ai-shots-api-token').digest();
   account.register(app, {
     db,
     auth: wikiInstance.auth,
     arena: arenaHandle,
     now: () => NOW_SECONDS,
+    randomTokenBytes: () => mockApiTokenBytes,
     poolsByLadder: new Map([[VGC_LADDER_ID, []]]),
     rateLimitMaxAttempts: 1000,
   });
