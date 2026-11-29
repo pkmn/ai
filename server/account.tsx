@@ -3075,6 +3075,11 @@ export function register(app: polka.Polka, options: Options) {
     if (!session) return;
     const {developer, agent, viaApiToken} = session;
 
+    if (db.getDevelopersForAgent(agent.id).some(d => d.smogonStanding === 'bad')) {
+      sendJson(res, 403, {error: 'Smogon account for this project is not in good standing.'});
+      return;
+    }
+
     const now = getNow();
     const eligibility = db.computeAgentSubmissionStatus(agent.id, now);
     const tournamentStatuses = db.computeAgentTournamentStatuses(agent.id, now);

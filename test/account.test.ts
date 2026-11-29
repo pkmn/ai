@@ -2917,5 +2917,42 @@ describe('account routes', () => {
       expect(html).toContain('>Provisional<');
       expect(html).toContain('>Unsettled<');
     });
+
+    test('returns 403 on POST /api/submissions for Smogon-banned projects', async () => {
+      openLadders(['gen1ou20261109']);
+      db.upsertTournament({
+        id: 't-smogon',
+        name: 'Smogon Standing Cup',
+        format: 'gen9ou',
+        version: '0.11.0',
+        gamesPerMatchup: 10,
+        parallelTables: 2,
+        hardware: 'L4',
+        startsAt: currentNow + 7 * 86400,
+        status: 'scheduled',
+      });
+      const fp = db.getAgentBySlug('foul-play')!;
+      db.db.prepare("UPDATE developers SET smogon_standing = 'bad' WHERE agent_id = ?").run(fp.id);
+
+      const ladderRes = await postSubmission('pmariglia', {
+        version: '3.7.0',
+        package: 'bundle',
+        url: 'https://github.com/pkmn/fp.tar.zst',
+        sha256: SHA_A,
+        ladders: ['RBY'],
+      });
+      expect(ladderRes.status).toBe(403);
+      expect((await ladderRes.json() as {error: string}).error).toMatch(/Smogon account/i);
+
+      const tourneyRes = await postSubmission('pmariglia', {
+        version: '3.7.0',
+        package: 'oci',
+        url: 'ghcr.io/pkmn/fp:3.7.0',
+        sha256: SHA_A,
+        tournaments: ['t-smogon'],
+      });
+      expect(tourneyRes.status).toBe(403);
+      expect((await tourneyRes.json() as {error: string}).error).toMatch(/Smogon account/i);
+    });
   });
 });
