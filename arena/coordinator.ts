@@ -76,7 +76,7 @@ interface MirrorGameStats {
   pokemon?: arena.PokemonHealth[];
 }
 
-function summarizeGameStats(g: MirrorGameStats) {
+function summarizeGameStats(g: Omit<MirrorGameStats, 'pokemon'>) {
   return {
     bankSeconds: g.bankSeconds,
     peakRam: g.peakRam,
