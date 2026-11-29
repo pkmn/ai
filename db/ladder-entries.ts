@@ -972,12 +972,13 @@ function applyRatingsToEntriesAndFamilies(opts: {
     }
   }
 
+  const compareEntryStandings = (a: number, b: number) =>
+    entries[b].lcb - entries[a].lcb ||
+    entries[b].elo - entries[a].elo ||
+    entries[a].versionId - entries[b].versionId;
+
   for (const indices of activeIndicesByAgent.values()) {
-    indices.sort((a, b) => (
-      entries[b].lcb - entries[a].lcb ||
-      entries[b].elo - entries[a].elo ||
-      entries[a].versionId - entries[b].versionId
-    ));
+    indices.sort(compareEntryStandings);
     entries[indices[0]].role = 'champion';
     for (let k = 1; k < indices.length; k++) {
       entries[indices[k]].role = 'challenger';
@@ -998,7 +999,7 @@ function applyRatingsToEntriesAndFamilies(opts: {
       continue;
     }
     const prevIdx = repByAgent.get(v.agentId);
-    if (prevIdx === undefined || v.lcb > entries[prevIdx].lcb) {
+    if (prevIdx === undefined || compareEntryStandings(i, prevIdx) < 0) {
       if (prevIdx !== undefined) {
         entries[prevIdx].rankCurrent = undefined;
         entries[prevIdx].rankMin = undefined;
@@ -1012,9 +1013,7 @@ function applyRatingsToEntriesAndFamilies(opts: {
     }
   }
 
-  const repIndices = [...repByAgent.values()].sort(
-    (a, b) => entries[b].lcb - entries[a].lcb
-  );
+  const repIndices = [...repByAgent.values()].sort(compareEntryStandings);
   const {rankMin, rankMax} = ratings.computeGuaranteedRankBounds(repIndices, res);
 
   for (let r = 0; r < repIndices.length; r++) {
