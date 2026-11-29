@@ -116,6 +116,7 @@ interface MirrorGame1Summary {
   endReason: string;
   p1: MirrorGameStats;
   p2: MirrorGameStats;
+  winHistory?: arena.WinHistoryPoint[];
   log?: string;
 }
 
@@ -1856,6 +1857,8 @@ export class Coordinator {
         ...(g2Health.p1.length > 0 ? {p1Game2Pokemon: g2Health.p1} : {}),
         ...(game1.p2.pokemon?.length ? {p2Game1Pokemon: game1.p2.pokemon} : {}),
         ...(g2Health.p2.length > 0 ? {p2Game2Pokemon: g2Health.p2} : {}),
+        ...(game1.winHistory?.length ? {game1WinHistory: game1.winHistory} : {}),
+        ...(g2WinHistory?.length ? {game2WinHistory: g2WinHistory} : {}),
         ...(p1CpuCores !== undefined ? {p1CpuCores} : {}),
         ...(p2CpuCores !== undefined ? {p2CpuCores} : {}),
         ...(p1Errors ? {p1Errors} : {}),
@@ -1978,6 +1981,7 @@ export class Coordinator {
           meanTurnMillis: g1.p2.turnMillis,
           ...(g1.p2.pokemon ? {pokemon: g1.p2.pokemon} : {}),
         },
+        ...(g1.winHistory?.length ? {winHistory: g1.winHistory} : {}),
       });
       return aborted ? 'aborted' : 'resumed';
     } finally {
@@ -2328,6 +2332,7 @@ export class Coordinator {
           turnMillis: g1Res.p2.meanTurnMillis,
           ...(g1FinalHealth.p2.length > 0 ? {pokemon: g1FinalHealth.p2} : {}),
         },
+        ...(g1Res.winHistory?.length ? {winHistory: g1Res.winHistory} : {}),
       });
       g1Checkpointed = true;
 
@@ -2355,6 +2360,7 @@ export class Coordinator {
           ...(g1FinalHealth.p2.length > 0 ? {pokemon: g1FinalHealth.p2} : {}),
           ...(g1Res.p2.errors ? {errors: g1Res.p2.errors} : {}),
         },
+        ...(g1Res.winHistory?.length ? {winHistory: g1Res.winHistory} : {}),
         log: g1Log,
       });
       return {matchId, ladderId: ladder.id, archivedLadder};

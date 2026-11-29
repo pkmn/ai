@@ -706,6 +706,10 @@ describe('Coordinator', () => {
             turnMillis: 15,
             pokemon: [{percent: 0, color: 'fainted'}],
           },
+          winHistory: [
+            {turn: 1, p1: 0.54, p2: 0.46},
+            {turn: 2, p1: 0.88, p2: 0.14},
+          ],
         });
 
         const recovered = await h.coord.recoverIncompleteMatches();
@@ -715,6 +719,10 @@ describe('Coordinator', () => {
         expect(h.completedMatches[0].match.p1Game1Pokemon).toEqual([{percent: 75, color: 'green'}]);
         expect(h.completedMatches[0].match.p2Game1Pokemon).toEqual([
           {percent: 0, color: 'fainted'},
+        ]);
+        expect(h.completedMatches[0].match.game1WinHistory).toEqual([
+          {turn: 1, p1: 0.54, p2: 0.46},
+          {turn: 2, p1: 0.88, p2: 0.14},
         ]);
         expect(h.completedMatches[0].match.p1Game1InitMillis).toBe(345);
         expect(h.completedMatches[0].match.p1Game1TeamPreviewMillis).toBe(812);
