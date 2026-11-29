@@ -734,6 +734,40 @@ function buildMockFinishedGamePokemon(
     : {p1: makeSide(loserAlive, 2), p2: makeSide(winnerAlive, 3)};
 }
 
+function buildMockGameWinHistory(
+  format: string,
+  turns: number,
+  outcome: ratings.GameOutcome,
+  endReason: string,
+  salt: number,
+  coarse: boolean
+): arena.WinHistoryPoint[] | undefined {
+  if (turns <= 0) return undefined;
+  const hasPreview = format.toLowerCase().includes('vgc') || format.toLowerCase().includes('gen9');
+  const startTurn = hasPreview ? 0 : 1;
+  const isFault = endReason !== 'win' && endReason !== 'normal';
+  const target = outcome === 'T'
+    ? 0.5
+    : isFault
+      ? (outcome === 'W' ? 0.56 : 0.44)
+      : (outcome === 'W' ? 0.94 : 0.06);
+  const clamp = (v: number) => Math.max(0.01, Math.min(0.99, v));
+  const round = (v: number) => (coarse ? Math.round(v * 100) / 100 : Math.round(v * 1000) / 1000);
+  const points: arena.WinHistoryPoint[] = [];
+  const span = Math.max(1, turns - startTurn);
+  for (let turn = startTurn; turn <= turns; turn++) {
+    const progress = (turn - startTurn) / span;
+    const wave =
+      Math.sin((turn + salt * 1.7) * 0.65) * 0.14 * (1 - progress * 0.6) +
+      Math.cos((turn * 0.35) + salt) * 0.06 * (1 - progress * 0.4);
+    const p1 = clamp(0.5 + (target - 0.5) * Math.pow(progress, 1.35) + wave);
+    const bias = Math.sin(turn * 0.9 + salt * 2.3) * 0.05;
+    const p2 = clamp(1 - p1 + bias);
+    points.push({turn, p1: round(p1), p2: round(p2)});
+  }
+  return points;
+}
+
 function buildShowdownTournamentLog(opts: {
   format: string;
   p1Name: string;
@@ -2761,6 +2795,23 @@ export class Runner {
       g2Reason,
       this.state.matchSeq * 2 + 1
     );
+    const coarseWinHistory = ladder.team !== 'random';
+    const game1WinHistory = buildMockGameWinHistory(
+      ladder.format,
+      g1Turns,
+      g1,
+      g1Reason,
+      this.state.matchSeq * 2,
+      coarseWinHistory
+    );
+    const game2WinHistory = buildMockGameWinHistory(
+      ladder.format,
+      g2Turns,
+      g2,
+      g2Reason,
+      this.state.matchSeq * 2 + 1,
+      coarseWinHistory
+    );
     const matchPayload: db.CompletedMatchPayload = {
       id: matchId,
       ladderId: ladder.id,
@@ -2814,6 +2865,8 @@ export class Runner {
       p1Game2Pokemon: g2Pokemon.p1,
       p2Game1Pokemon: g1Pokemon.p2,
       p2Game2Pokemon: g2Pokemon.p2,
+      ...(game1WinHistory ? {game1WinHistory} : {}),
+      ...(game2WinHistory ? {game2WinHistory} : {}),
       ...(p1CantMove > 0 || p1Target > 0 || p1Unavail > 0
         ? {
           p1Errors: {
