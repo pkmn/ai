@@ -7443,6 +7443,20 @@ describe('ranked gate and Top-K reign invariants', () => {
       db.close();
     }
   });
+
+  test('recomputeLadderRatings omits 0-match entries from rating_snapshots', () => {
+    const {db, versionIds, now} = createRankedField(3);
+    try {
+      recordPair(db, 'zero-snap-1', versionIds[0], versionIds[1], 'WW', now + 200);
+      const snaps = db.getRatingSnapshotsForLadder('gen9randombattle');
+      expect(snaps.map(s => s.versionId).sort((a, b) => a - b)).toEqual(
+        [versionIds[0], versionIds[1]].sort((a, b) => a - b)
+      );
+      expect(snaps.some(s => s.versionId === versionIds[2])).toBe(false);
+    } finally {
+      db.close();
+    }
+  });
 });
 
 describe('match health log extraction & backfill', () => {

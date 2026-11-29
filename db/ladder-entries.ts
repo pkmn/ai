@@ -1311,12 +1311,12 @@ export function recomputeLadderRatings(
   stats.upsertAgentLadderStatsMap(db, ladderId, families);
 
   if (bucketAt !== undefined) {
-    upsertRatingSnapshots(
-      db,
-      ladderId,
-      bucketAt,
-      entries.filter(v => v.role === 'champion' || v.role === 'challenger')
+    const active = entries.filter(
+      v => (v.role === 'champion' || v.role === 'challenger') && v.matches > 0
     );
+    if (active.length > 0) {
+      upsertRatingSnapshots(db, ladderId, bucketAt, active);
+    }
   }
 
   return res;
