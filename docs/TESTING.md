@@ -40,10 +40,10 @@ Run [`tools/shots.tsx`](../tools/shots.tsx) whenever editing TSX views, CSS, Djo
 scripts:
 
 ```sh
-npm run shots -- --list                          # list all 7 sections and 114 scenario names
+npm run shots -- --list                          # list all 7 sections and 115 scenario names
 npm run shots -- --baseline --only ladders,battles  # snapshot only affected states before edits
 npm run build && npm run shots -- --only ladders,battles # capture & diff targeted states (4 viewports x 2 themes)
-npm run shots -- --baseline && npm run shots     # full 114-state capture (for shared layout/global CSS)
+npm run shots -- --baseline && npm run shots     # full 115-state capture (for shared layout/global CSS)
 open .shots/index.html                           # inspect Visual Atlas
 npm run clean && npm test                        # remove mock artifacts from public/ afterward
 ```
@@ -62,7 +62,7 @@ substrings) to capture only affected states, and `--tolerance <px>` to relax pix
   is strict `0`-pixel outside viewers (unless `--tolerance` is passed) and tolerates up to `25%`
   sprite/animation variance inside unchanged viewer frames.
 
-**7 Atlas Sections (114 states):**
+**7 Atlas Sections (115 states):**
 1. **`static`:** Home (normal, signed-out default profile icon, manual Light/Dark theme overrides,
    `● LIVE` `#topbar`, and opened `#site-menu` dropdown), Background (`Under Construction`),
    Concepts + 5 subpages (`baselines`, `complexity`, `engines`, `protocol`, `variants`), Glossary,
@@ -72,7 +72,7 @@ substrings) to capture only affected states, and `--tolerance <px>` to relax pix
    (`/projects/pokerus/`), qualified w/ 0 entries (`/projects/cynthiai/`), pending
    (`/projects/asterai/`).
 3. **`ladders`:** Active hub, expandable past seasons, pre-launch hub, restarting `#topbar` hub,
-   RBY (`Active`/`Best`/`All`, secondary `1500 ±0` anchor), VGC `pools`, RAND (`<id>-logs.tar`),
+   RBY (`Active`/`Best`/`All`, secondary `1500` anchor with real 95% CI), VGC `pools`, RAND (`<id>-logs.tar`),
    `settling` season (`#season-select`), `archived` season (`<id>-logs.tar`), `upcoming` ladder.
 4. **`battles`:** Live VGC (`Initializing (/ready)`, `Team Preview` 6 HP circles, mid-battle 4
    brought, `Game 2 / 2` w/ Game 1 summary + swapped hashes), live Singles `Game 2 / 2` w/ Game 1
@@ -92,10 +92,10 @@ substrings) to capture only affected states, and `--tolerance <px>` to relax pix
    `Ineligible`
    (`PENDING` smoke test, `Diagnostic Live` running self-play viewer + `/info`, `Staged Diagnostic`
    awaiting Activate/Discard w/ arrow-expanded replay + `/info` panel + `STDERR`/`log` links, 24h
-   failed/discarded smoke-test limit reusing version labels, 14d cooldown w/ Tournament `#3` open
-   (and `●`/`◑`/`○` full/partial/none `/info` status dots),
-   unsettled provisional w/ `○` non-`/info` dot, `QUARANTINED (DM sent)`, Smogon-banned
-   `smogon_standing = 'bad'`), and `/admin/` dashboard (`403` non-admin, overview w/ 24h match &
+   failed/discarded smoke-test limit reusing version labels, 14d cooldown (partial & all ladders) w/
+   Tournament `#3` open (and `●`/`◑`/`○` full/partial/none `/info` status dots), unsettled
+   provisional w/ `○` non-`/info` dot, `QUARANTINED (DM sent)` banner (with remaining open ladders
+   still selectable), Smogon-banned `smogon_standing = 'bad'`), and `/admin/` dashboard (`403` non-admin, overview w/ 24h match &
    diagnostic run totals, configured smoke cadence, open `registration` issues, and manually-linked
    vs. role-inferred Discord handles, live ladder row pill & inline expandable live battle tracker,
    live smoke queue table w/ running & FIFO queued ladder/tournament

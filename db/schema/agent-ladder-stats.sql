@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS agent_ladder_stats (
   -- for future `/projects/<slug>` & `/account` career peak timeline displays; do not delete.)
   best_rank INTEGER,
   best_rank_at INTEGER,
-  -- Highest Conservative Rating (`elo - 1.96 * se`) achieved across versions with `matches >= 10`.
+  -- Highest Conservative Rating (`elo - 1.96 * se`) achieved across versions with `matches >= 20`.
   max_lcb REAL,
   -- Highest settled MAP Elo achieved by any version of this agent, its concurrent SE, timestamp,
   -- and responsible version.

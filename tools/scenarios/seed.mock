@@ -123,7 +123,7 @@ time now-4d
 play 160 --ladder sv --over 3d
 settle rby,sv
 
-# 7. Provisional entrants (< 10 matches, past 14-day cooldown window)
+# 7. Provisional entrants (< 20 matches, past 14-day cooldown window)
 time now-15d
 submit pokerus 1.0.2 rby=1340 sv=1340 \
   --bytes 152mb --duration-millis 2050 --turn-millis 330 --ram 780

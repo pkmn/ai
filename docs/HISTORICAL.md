@@ -115,7 +115,8 @@ leapfrog an established champion (`wolfe`, `1679 ± 37`, 300 matches, $\text{SE}
    - **Settled** (`matches_played >= 25` and `rating_se <= 30` Elo, $\text{CI}_{95} \le \pm 58.8$):
      required to record peak milestones (`Max Elo`, `Max GXE`, `Best Rank`) or claim `#1` / Top-$K$ reigns.
 3. **Guaranteed Plausible Rank Bounds (`[rank_min, rank_max]`):** `computeGuaranteedRankBounds`
-   (`server/ratings.ts`) evaluates pairwise $\text{LOS}(i > j) = \Phi\!\left(\frac{\theta_i - \theta_j}{\sqrt{\Sigma_{ii} + \Sigma_{jj} - 2\Sigma_{ij}}}\right) \ge 0.95$.
+   (`server/ratings.ts`) evaluates pairwise $\text{LOS}(i > j) = \Phi\!\left(\frac{\theta_i - \theta_j}{\sqrt{\Sigma_{ii} + \Sigma_{jj} - 2\Sigma_{ij}}}\right) \ge 0.95$
+   together with non-overlapping 95% marginal intervals ($\text{LCB}_i > \text{UCB}_j$).
    Top-$K$ reign clocks require settlement (`settled_at IS NOT NULL`) and strictly more than $K$
    ranked projects on the ladder (`rankedCount > K`): Top-10 and Top-100 require `rank_max <= K`,
    while Top-1 requires `rank_current === 1`.
@@ -127,7 +128,7 @@ leapfrog an established champion (`wolfe`, `1679 ± 37`, 300 matches, $\text{SE}
 | 1. `W/L/T` & streaks | 2 `ladder_entries`, 2 `agent_ladder_stats`, 1 `pair_aggregates` | $O(1)$ | `< 0.03 ms` | In-place count & streak updates. |
 | 2. Davidson MAP + Cholesky | $\le \binom{M}{2}$ pairs, $M \times M$ `Float64Array` | $O(M^2 + \tfrac{1}{6}M^3)$ | `~0.75 ms` | Warm-started: 3–5 Newton steps (`~0.15 ms`) + Cholesky inv (`~0.60 ms`). |
 | 3. Rank bounds | $B \le 85$ active families | $O(B^2)$ | `~0.04 ms` | 7,225 inline `normalCdf` checks over $\boldsymbol{\Sigma}$. |
-| 4. Peaks & Top-$K$ clocks | $M$ entries + $B$ stats | $O(M)$ | `~0.02 ms` | Adds $\Delta t$ to `top{1,10,100}_total_seconds` when `rank_max <= K`. |
+| 4. Peaks & Top-$K$ clocks | $M$ entries + $B$ stats | $O(M)$ | `~0.02 ms` | Adds $\Delta t$ to `top{1,10,100}_total_seconds` when settled & `rankedCount > K` (`rank_current === 1` for Top-1, `rank_max <= K` for Top-10/100). |
 | 5. WAL commit + HTML/JSON | 1 `BEGIN IMMEDIATE` + atomic writes | $O(M)$ | `~1.5–4.0 ms` | Batch update + atomic rename. |
 | **Total** | — | **$O(M^3)$** | **`~2.3–4.8 ms`** | **0.00% overhead** vs. 1–25 min matches. |
 
