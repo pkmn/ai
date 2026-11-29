@@ -889,6 +889,36 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
     expect(topClique.has(pick.agentI) && topClique.has(pick.agentJ)).toBe(false);
   });
 
+  test('avoids pairing two 0-match newcomers when a played active entrant exists', () => {
+    // Entrant 0 has played; entrants 1 and 2 are both 0-match newcomers.
+    const withPlayed = ratings.selectNextArenaMatch([{
+      id: 'rby',
+      activeAgentIndices: [0, 1, 2],
+      agentIds: new Int32Array([1, 2, 3]),
+      minAgents: 2,
+      theta: new Float64Array([0, 0, 0]),
+      sigma: new Float64Array([0.3, 2.0, 2.0]),
+      agentMatches: new Int32Array([10, 0, 0]),
+      pairMatches: new Int32Array(9),
+      lastMatchNumber: 5,
+    }], 6);
+    expect([withPlayed.agentI, withPlayed.agentJ]).toContain(0);
+
+    // When no active entrant has played yet, 0-match newcomers can pair with each other.
+    const freshLadder = ratings.selectNextArenaMatch([{
+      id: 'rby',
+      activeAgentIndices: [0, 1],
+      agentIds: new Int32Array([1, 2]),
+      minAgents: 2,
+      theta: new Float64Array([0, 0]),
+      sigma: new Float64Array([2.0, 2.0]),
+      agentMatches: new Int32Array([0, 0]),
+      pairMatches: new Int32Array(4),
+      lastMatchNumber: 0,
+    }], 1);
+    expect([freshLadder.agentI, freshLadder.agentJ].sort()).toEqual([0, 1]);
+  });
+
   test('computeTournamentRatings solves single-game MAP while preserving unplayed priors', () => {
     expect(ratings.computeTournamentRatings(0, []).elo).toHaveLength(0);
 
