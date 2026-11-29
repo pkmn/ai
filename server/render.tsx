@@ -776,8 +776,6 @@ export function buildBattleDetailClientJs(): string {
     const HP_PCT_KEY = 'pkmn-live-hp-percent';
     const setShowHpPercent = show => {
       document.documentElement.classList.toggle('show-hp-pct', show);
-      const wrap = document.getElementById('live-panel-wrap');
-      if (wrap) wrap.classList.toggle('show-hp-pct', show);
       const toggle = document.getElementById('live-hp-pct');
       if (toggle) toggle.checked = show;
       try {
@@ -791,8 +789,6 @@ export function buildBattleDetailClientJs(): string {
         showHp = localStorage.getItem(HP_PCT_KEY) === '1';
       } catch {}
       document.documentElement.classList.toggle('show-hp-pct', showHp);
-      const wrap = document.getElementById('live-panel-wrap');
-      if (wrap) wrap.classList.toggle('show-hp-pct', showHp);
       const toggle = document.getElementById('live-hp-pct');
       if (toggle) {
         toggle.checked = showHp;
@@ -1132,14 +1128,12 @@ function buildBattlesScript(
   return `
   (() => {
     const HP_PCT_KEY = 'pkmn-live-hp-percent';
-    const wrap = document.getElementById('live-panel-wrap');
     const toggle = document.getElementById('live-hp-pct');
     let show = false;
     try {
       show = localStorage.getItem(HP_PCT_KEY) === '1';
     } catch {}
     document.documentElement.classList.toggle('show-hp-pct', show);
-    if (wrap) wrap.classList.toggle('show-hp-pct', show);
     if (toggle) toggle.checked = show;
   })();
   document.addEventListener('DOMContentLoaded', () => {

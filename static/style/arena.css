@@ -292,27 +292,6 @@ table.matrix td.diag {
   accent-color: var(--link-color);
 }
 
-:root.show-hp-pct .battle-detail .hp-orb-item {
-  gap: 0.35ch;
-}
-
-:root.show-hp-pct .battle-detail .hp-orb {
-  font-size: 0.9em;
-}
-
-:root.show-hp-pct .battle-detail .hp-pct {
-  display: inline;
-  color: rgb(var(--fg-base) / 85%);
-  font-size: 0.78em;
-  font-family: var(--monospace);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-:root.show-hp-pct .battle-detail .hp-orb.fainted + .hp-pct {
-  color: rgb(var(--fg-base) / 48%);
-}
-
 .broadcast .ai-panel {
   margin: 0 0 0.6rem;
 }

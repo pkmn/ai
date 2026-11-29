@@ -1104,7 +1104,7 @@ describe('mock scenarios & E2E lifecycle', () => {
         const readHpPctUi = () => livePage.evaluate(() => ({
           checked: (document.getElementById('live-hp-pct') as HTMLInputElement | undefined)
             ?.checked,
-          expanded: document.getElementById('live-panel-wrap')?.classList.contains('show-hp-pct'),
+          expanded: document.documentElement.classList.contains('show-hp-pct'),
           saved: localStorage.getItem('pkmn-live-hp-percent'),
           pctVisible: getComputedStyle(document.querySelector('#live-panel .hp-pct')!).display !==
             'none',

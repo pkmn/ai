@@ -71,7 +71,7 @@
   display: none;
 }
 
-.live-panel.show-hp-pct .hp-orbs {
+:root.show-hp-pct .live-panel .hp-orbs {
   flex: 1 0 100%;
   flex-wrap: wrap;
   gap: 0.28rem 0.95ch;
@@ -79,20 +79,20 @@
   margin-top: 0.15rem;
 }
 
-.live-panel.show-hp-pct .live-g1 .hp-orbs {
+:root.show-hp-pct .live-panel .live-g1 .hp-orbs {
   gap: 0.22rem 0.85ch;
   margin-top: 0.1rem;
 }
 
-.live-panel.show-hp-pct .hp-orb-item {
+:root.show-hp-pct .hp-orb-item {
   gap: 0.35ch;
 }
 
-.live-panel.show-hp-pct .hp-orb {
+:root.show-hp-pct .hp-orb {
   font-size: 0.9em;
 }
 
-.live-panel.show-hp-pct .hp-pct {
+:root.show-hp-pct .hp-pct {
   display: inline;
   color: rgb(var(--fg-base) / 85%);
   font-size: 0.78em;
@@ -101,7 +101,7 @@
   white-space: nowrap;
 }
 
-.live-panel.show-hp-pct .hp-orb.fainted + .hp-pct {
+:root.show-hp-pct .hp-orb.fainted + .hp-pct {
   color: rgb(var(--fg-base) / 48%);
 }
 
@@ -311,8 +311,8 @@
     padding: 1.1ch 1.25ch;
   }
 
-  .live-panel.show-hp-pct .hp-orbs,
-  .live-panel.show-hp-pct .live-g1 .hp-orbs {
+  :root.show-hp-pct .live-panel .hp-orbs,
+  :root.show-hp-pct .live-panel .live-g1 .hp-orbs {
     gap: 0.24rem 0.72ch;
   }
 }

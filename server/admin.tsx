@@ -786,12 +786,21 @@ const ADMIN_SCRIPT = `
       if (open) tickAges();
     };
 
+    const HP_PCT_KEY = 'pkmn-live-hp-percent';
+    try {
+      if (localStorage.getItem(HP_PCT_KEY) === '1') {
+        document.documentElement.classList.add('show-hp-pct');
+      }
+    } catch {}
     if (laddersTbody) {
       laddersTbody.addEventListener('click', (ev) => {
         const orbs = ev.target && ev.target.closest ? ev.target.closest('.hp-orbs') : null;
         if (orbs) {
-          const panel = orbs.closest('.live-panel');
-          if (panel) panel.classList.toggle('show-hp-pct');
+          const next = document.documentElement.classList.toggle('show-hp-pct');
+          try {
+            if (next) localStorage.setItem(HP_PCT_KEY, '1');
+            else localStorage.removeItem(HP_PCT_KEY);
+          } catch {}
           return;
         }
         if (ev.target && ev.target.closest && ev.target.closest('a, button, input, label')) return;
@@ -835,8 +844,6 @@ const ADMIN_SCRIPT = `
         const pill = row.querySelector('.ladder-live-pill');
         const detailRow = laddersTbody.querySelector('tr[data-ladder-detail="' + id + '"]');
         const detailCell = detailRow ? detailRow.querySelector('td') : null;
-        const prevPanel = detailCell ? detailCell.querySelector('.live-panel') : null;
-        const showHpPct = Boolean(prevPanel && prevPanel.classList.contains('show-hp-pct'));
         if (pill) {
           pill.classList.toggle('hide', !isLive);
           if (isLive && liveTitle) pill.title = liveTitle;
@@ -849,8 +856,6 @@ const ADMIN_SCRIPT = `
           row.setAttribute('aria-expanded', expanded ? 'true' : 'false');
           if (detailCell) {
             detailCell.innerHTML = liveBattleHtml;
-            const nextPanel = detailCell.querySelector('.live-panel');
-            if (nextPanel && showHpPct) nextPanel.classList.add('show-hp-pct');
             pkmnTime.localize(detailCell);
           }
           if (detailRow) detailRow.classList.toggle('hide', !expanded);
