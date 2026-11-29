@@ -121,7 +121,7 @@ describe('pools team sampling', () => {
     }
   });
 
-  test('parsePoolTeamLabel, redactPoolTeamLabel, and buildPoolAuthorsByHash', () => {
+  test('parsePoolTeamLabel extracts optional P1/P2 owner prefix from pool labels', () => {
     expect(teams.parsePoolTeamLabel(undefined)).toEqual({});
     expect(teams.parsePoolTeamLabel('P1')).toEqual({knownTo: 'P1'});
     expect(teams.parsePoolTeamLabel('P2')).toEqual({knownTo: 'P2'});
@@ -134,13 +134,17 @@ describe('pools team sampling', () => {
       hash: '16d479804e3d',
     });
     expect(teams.parsePoolTeamLabel('b7b8bb1cbc73')).toEqual({hash: 'b7b8bb1cbc73'});
+  });
 
+  test('redactPoolTeamLabel strips hashes while preserving P1/P2 provenance', () => {
     expect(teams.redactPoolTeamLabel('P1:16d479804e3d')).toBe('P1');
     expect(teams.redactPoolTeamLabel('P2:16d479804e3d')).toBe('P2');
     expect(teams.redactPoolTeamLabel('P1')).toBe('P1');
     expect(teams.redactPoolTeamLabel('b7b8bb1cbc73')).toBeUndefined();
     expect(teams.redactPoolTeamLabel(undefined)).toBeUndefined();
+  });
 
+  test('buildPoolAuthorsByHash maps canonical team hashes to sorted submitter names', () => {
     const pool = teams.buildCanonicalTeamPool([
       {agentId: 1, agentName: 'Foul Play', teams: [agent1Teams[0]]},
       {agentId: 2, agentName: '0 ERROR', teams: [agent1Teams[0], agent2Teams[0]]},

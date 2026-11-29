@@ -1006,7 +1006,7 @@ export class Runner {
       totalMatches: countsBySlot.all ?? recentRaw.length,
       countsBySlot,
       historyEndpoint: '/api/battles.json',
-      recentMatches: recentRaw.map(m => arena.enrichMatchView(targetPublic, m)),
+      recentMatches: arena.enrichMatchViews(targetPublic, this.db, recentRaw),
     };
   }
 

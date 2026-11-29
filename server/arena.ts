@@ -1089,13 +1089,12 @@ export function ladderHref(ladder: {id: string; slot: string; status: db.LadderS
 
 function sanitizeMatchPlayer(
   player: db.RecentMatchPlayer,
-  teamMode: db.TeamMode,
   revealed: boolean,
   p1Name: string,
   p2Name: string,
   authorsByHash?: ReadonlyMap<string, string>
 ): BattleHistoryPlayer {
-  if (teamMode !== 'pools' && player.teamLabel === undefined) return {...player};
+  if (player.teamLabel === undefined) return {...player};
   if (!revealed) {
     const redacted = teams.redactPoolTeamLabel(player.teamLabel);
     const next: BattleHistoryPlayer = {...player};
@@ -1123,12 +1122,8 @@ export function enrichMatchView(
   const href = ladderHref({id: m.ladderId, slot: m.slot, status: m.ladderStatus});
   const [g1, g2] = m.games;
   const archivedPools = m.teamMode === 'pools' && m.ladderStatus === 'archived';
-  const p1 = sanitizeMatchPlayer(
-    m.p1, m.teamMode, archivedPools, m.p1.name, m.p2.name, authorsByHash
-  );
-  const p2 = sanitizeMatchPlayer(
-    m.p2, m.teamMode, archivedPools, m.p1.name, m.p2.name, authorsByHash
-  );
+  const p1 = sanitizeMatchPlayer(m.p1, archivedPools, m.p1.name, m.p2.name, authorsByHash);
+  const p2 = sanitizeMatchPlayer(m.p2, archivedPools, m.p1.name, m.p2.name, authorsByHash);
   const canExposeLogs = m.teamMode === 'random' || archivedPools;
   if (!canExposeLogs) {
     return {
