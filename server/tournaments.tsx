@@ -1294,20 +1294,11 @@ function renderTournamentGameDetailNode(
     >
       <div className='battle-detail-meta'>
         <util.Time epoch={completedAt} className='muted' />
-        <span>
-          {g.preemptions > 0 ? (
-            <>
-              <span className='muted'>Preemptions:</span> <code>{g.preemptions}</code> ·{' '}
-            </>
-          ) : undefined}
-          <span className='muted'>{isMulti ? 'Seeds:' : 'Seed:'}</span>{' '}
-          {g.games.map((gm, idx) => (
-            <>
-              {idx > 0 ? ' · ' : undefined}
-              <code>{gm.seed}</code>
-            </>
-          ))}
-        </span>
+        {g.preemptions > 0 ? (
+          <span>
+            <span className='muted'>Preemptions:</span> <code>{g.preemptions}</code>
+          </span>
+        ) : undefined}
       </div>
       {isMulti ? (
         <div className={g.games.length >= 3 ? 'battle-detail-grid bo3-grid' : 'battle-detail-grid'}>
@@ -2517,8 +2508,8 @@ function buildTournamentScript(viewerInit: unknown, pageInit: unknown): string {
     };
 
     const renderTournamentGameDetailHtml = g => {
-      const preemptPrefix = g.preemptions > 0
-        ? '<span class="muted">Preemptions:</span> <code>' + g.preemptions + '</code> · '
+      const preemptHtml = g.preemptions > 0
+        ? '<span><span class="muted">Preemptions:</span> <code>' + g.preemptions + '</code></span>'
         : '';
       const games = Array.isArray(g.games) ? g.games : [];
       const isMulti = isMultiGame || games.length > 1;
@@ -2540,7 +2531,6 @@ function buildTournamentScript(viewerInit: unknown, pageInit: unknown): string {
         }
       }
 
-      const seedsHtml = games.map(gm => '<code>' + esc(gm.seed) + '</code>').join(' · ');
       const cardsHtml = games.map(gm => renderSeriesGameCardHtml(gm, isMulti)).join('');
       const gridCls = games.length >= 3 ? 'battle-detail-grid bo3-grid' : 'battle-detail-grid';
       const bodyHtml = isMulti ? '<div class="' + gridCls + '">' + cardsHtml + '</div>' : cardsHtml;
@@ -2550,9 +2540,7 @@ function buildTournamentScript(viewerInit: unknown, pageInit: unknown): string {
           '<time class="muted" data-epoch="' + g.completedAt + '">' +
             esc(localTimestamp(g.completedAt)) +
           '</time>' +
-          '<span>' + preemptPrefix +
-            '<span class="muted">' + (isMulti ? 'Seeds:' : 'Seed:') + '</span> ' + seedsHtml +
-          '</span>' +
+          preemptHtml +
         '</div>' +
         bodyHtml +
       '</div>';

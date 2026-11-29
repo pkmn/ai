@@ -1350,7 +1350,8 @@ describe('mock scenarios & E2E lifecycle', () => {
         const sseVgcDetail = await livePage.locator(
           '#battles-tbody tr[data-detail-for="vgc-sse-live-001"]:not(.hide)'
         ).textContent();
-        expect(sseVgcDetail).toContain('42,43,44,45');
+        expect(sseVgcDetail).not.toContain('Seed:');
+        expect(sseVgcDetail).not.toContain('42,43,44,45');
         expect(sseVgcDetail).toContain('P1 Known');
         expect(sseVgcDetail).not.toContain('aabbccddeeff');
         expect(sseVgcDetail).not.toContain('112233445566');
@@ -1663,7 +1664,8 @@ describe('mock scenarios & E2E lifecycle', () => {
           '#games-tbody tr[data-detail-for="t2-e2e-live-2"]:not(.hide)'
         );
         const detailText = await expandedGameDetail.textContent();
-        expect(detailText).toContain('9,8,7,6');
+        expect(detailText).not.toContain('Seed:');
+        expect(detailText).not.toContain('9,8,7,6');
         expect(detailText).toContain('12 turns');
         expect(detailText).toContain('310 ms/turn');
         expect(detailText).toContain('4,096 MiB');

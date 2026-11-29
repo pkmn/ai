@@ -1745,10 +1745,9 @@ describe('tournament SSR views', () => {
       expect(tourney4Html).toContain('<strong>2</strong>–1');
       expect(tourney4Html).toContain('class="battle-detail-grid bo3-grid"');
       expect(tourney4Html).toContain('<span>Game 3</span>');
-      expect(tourney4Html).toContain(
-        '<span class="muted">Seeds:</span> <code>1,2,3,4</code> · ' +
-        '<code>5,6,7,8</code> · <code>9,10,11,12</code>'
-      );
+      expect(tourney4Html).not.toContain('Seeds:');
+      expect(tourney4Html).not.toContain('Seed:');
+      expect(tourney4Html).not.toContain('1,2,3,4');
       expect(tourney4Html).toContain('/arena/tournaments/4/vgc-bo3-0001-g1.log');
       expect(tourney4Html).toContain('/arena/tournaments/4/vgc-bo3-0001-g2.log');
       expect(tourney4Html).toContain('/arena/tournaments/4/vgc-bo3-0001-g3.log');
@@ -2403,7 +2402,10 @@ describe('SSR cache invalidation', () => {
       expect(battlesIndex).toContain('<span>Game 2</span>');
       expect(battlesIndex).not.toContain('Client Telemetry');
       expect(battlesIndex).not.toContain('Outcome:</span>');
-      expect(battlesIndex).toContain('99,88,77,66');
+      expect(battlesIndex).not.toContain('Seed:');
+      const detailStart = battlesIndex.indexOf('data-detail-for="vgc-0000001"');
+      const detailEnd = battlesIndex.indexOf('</tr>', detailStart);
+      expect(battlesIndex.slice(detailStart, detailEnd)).not.toContain('99,88,77,66');
       expect(battlesIndex).toContain('295 ms/turn');
       expect(battlesIndex).toContain('1,180 MiB');
       expect(battlesIndex).toContain('Timeout');
@@ -2433,7 +2435,8 @@ describe('SSR cache invalidation', () => {
       expect(fpProfile.match(/<tt>\(P1\)<\/tt>/g)).toHaveLength(2);
       expect(fpProfile).not.toContain('<tt>(P2)</tt>');
       expect(fpProfile).not.toContain('Client Telemetry');
-      expect(fpProfile).toContain('99,88,77,66');
+      expect(fpProfile).not.toContain('Seed:');
+      expect(fpProfile).not.toContain('99,88,77,66');
       expect(fpProfile).toContain('P1 Known');
       expect(fpProfile).not.toContain(unknownHash);
       expect(fpProfile).not.toContain(p1RawHash);

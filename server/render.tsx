@@ -944,7 +944,6 @@ export function buildBattleDetailClientJs(): string {
               esc(localTimestamp(m.completedAt)) +
             '</time>' +
           '</span>' +
-          '<span><span class="muted">Seed:</span> <code>' + esc(m.seed) + '</code></span>' +
         '</div>' +
         '<div class="battle-detail-grid">' +
           '<div class="battle-detail-card">' +
@@ -4469,9 +4468,6 @@ export function battleInlineDetailHtml(
             </>
           )}
           <util.Time epoch={m.completedAt} className='muted' />
-        </span>
-        <span>
-          <span className='muted'>Seed:</span> <code>{m.seed}</code>
         </span>
       </div>
       <div className='battle-detail-grid'>
