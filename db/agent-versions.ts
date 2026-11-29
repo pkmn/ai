@@ -668,6 +668,102 @@ function summarizeBlockedLadders(
   return blocked[0].reason;
 }
 
+interface PerLadderBlockInfo {
+  cooldownByLadder: Map<string, {cooldownStart: number; version: string}>;
+  unsettledByLadder: Map<string, entries.ActiveEntryView>;
+}
+
+function loadPerLadderBlocks(
+  db: DatabaseSync,
+  agentId: number,
+  refundedAt: number
+): PerLadderBlockInfo {
+  // Include `'quarantined'` versions that previously activated (`activated_at IS NOT NULL`) so a
+  // competitor cannot intentionally crash/auto-quarantine an unsettled version to evade the 14-day
+  // submission cooldown (staff can still explicitly waive infra glitches via `refundCooldown`).
+  // The cooldown starts when the version is activated (`COALESCE(activated_at, submitted_at)`).
+  const passedRows = db.prepare(
+    `SELECT COALESCE(activated_at, submitted_at) AS cooldown_start, version, ladders_json
+     FROM agent_versions
+     WHERE agent_id = ?
+       AND (smoke_status = 'passed' OR (smoke_status = 'quarantined' AND activated_at IS NOT NULL))
+       AND ladders_json != '[]'
+       AND COALESCE(activated_at, submitted_at) > ?
+     ORDER BY COALESCE(activated_at, submitted_at) DESC, id DESC`
+  ).all(agentId, refundedAt) as Array<{
+    cooldown_start: number;
+    version: string;
+    ladders_json: string;
+  }>;
+
+  const cooldownByLadder = new Map<string, {cooldownStart: number; version: string}>();
+  for (const row of passedRows) {
+    const lids = JSON.parse(row.ladders_json) as string[];
+    for (const lid of lids) {
+      if (!cooldownByLadder.has(lid)) {
+        cooldownByLadder.set(lid, {
+          cooldownStart: row.cooldown_start,
+          version: row.version,
+        });
+      }
+    }
+  }
+
+  const activeEntries = entries.getActiveEntriesForAgent(db, agentId);
+  const unsettledByLadder = new Map<string, entries.ActiveEntryView>();
+  for (const entry of activeEntries) {
+    if (entry.ladderStatus === 'upcoming') continue;
+    const settled = entry.settledAt !== undefined || (
+      entry.se <= entries.SETTLED_MAX_SE && entry.matches >= entries.SETTLED_MIN_MATCHES
+    );
+    if (!settled && !unsettledByLadder.has(entry.ladderId)) {
+      unsettledByLadder.set(entry.ladderId, entry);
+    }
+  }
+
+  return {cooldownByLadder, unsettledByLadder};
+}
+
+function getPerLadderBlockReason(
+  ladderId: string,
+  ladderName: string,
+  blocks: PerLadderBlockInfo,
+  now: number
+): {
+  reason: string;
+  nextEligibleAt?: number;
+  cooldownVersion?: string;
+  unsettledVersion?: string;
+} | undefined {
+  const latest = blocks.cooldownByLadder.get(ladderId);
+  if (latest) {
+    const nextEligibleAt = latest.cooldownStart + COOLDOWN_SECONDS;
+    if (now < nextEligibleAt) {
+      const daysLeft = Math.ceil((nextEligibleAt - now) / 86400);
+      return {
+        reason:
+          `14-day cooldown active on ${ladderName} ` +
+          `(${daysLeft}d remaining after ${latest.version}).`,
+        nextEligibleAt,
+        cooldownVersion: latest.version,
+      };
+    }
+  }
+
+  const unsettled = blocks.unsettledByLadder.get(ladderId);
+  if (unsettled) {
+    return {
+      reason:
+        `Active version ${unsettled.version} on ${unsettled.ladderName} has not settled ` +
+        `(SE=${unsettled.se.toFixed(1)}, ` +
+        `matches=${unsettled.matches}/${entries.SETTLED_MIN_MATCHES}).`,
+      unsettledVersion: unsettled.version,
+    };
+  }
+
+  return undefined;
+}
+
 // Evaluates per-ladder and aggregate ladder submission eligibility:
 //   Project-wide gates:
 //   1. Project must be qualified for at least one open (`'upcoming'` or `'active'`) ladder slot.
@@ -835,48 +931,7 @@ function evaluateLadderEligibility(
     };
   }
 
-  // Include `'quarantined'` versions that previously activated (`activated_at IS NOT NULL`) so a
-  // competitor cannot intentionally crash/auto-quarantine an unsettled version to evade the 14-day
-  // submission cooldown (staff can still explicitly waive infra glitches via `refundCooldown`).
-  // The cooldown starts when the version is activated (`COALESCE(activated_at, submitted_at)`).
-  const passedRows = db.prepare(
-    `SELECT COALESCE(activated_at, submitted_at) AS cooldown_start, version, ladders_json
-     FROM agent_versions
-     WHERE agent_id = ?
-       AND (smoke_status = 'passed' OR (smoke_status = 'quarantined' AND activated_at IS NOT NULL))
-       AND ladders_json != '[]'
-       AND COALESCE(activated_at, submitted_at) > ?
-     ORDER BY COALESCE(activated_at, submitted_at) DESC, id DESC`
-  ).all(agentId, refundedAt) as Array<{
-    cooldown_start: number;
-    version: string;
-    ladders_json: string;
-  }>;
-
-  const latestCooldownByLadder = new Map<string, {cooldownStart: number; version: string}>();
-  for (const row of passedRows) {
-    const lids = JSON.parse(row.ladders_json) as string[];
-    for (const lid of lids) {
-      if (!latestCooldownByLadder.has(lid)) {
-        latestCooldownByLadder.set(lid, {
-          cooldownStart: row.cooldown_start,
-          version: row.version,
-        });
-      }
-    }
-  }
-
-  const activeEntries = entries.getActiveEntriesForAgent(db, agentId);
-  const unsettledByLadder = new Map<string, entries.ActiveEntryView>();
-  for (const entry of activeEntries) {
-    if (entry.ladderStatus === 'upcoming') continue;
-    const settled = entry.settledAt !== undefined || (
-      entry.se <= entries.SETTLED_MAX_SE && entry.matches >= entries.SETTLED_MIN_MATCHES
-    );
-    if (!settled && !unsettledByLadder.has(entry.ladderId)) {
-      unsettledByLadder.set(entry.ladderId, entry);
-    }
-  }
+  const blocks = loadPerLadderBlocks(db, agentId, refundedAt);
 
   const ladders: LadderSubmissionStatus[] = openLadders.map(l => {
     if (!qualifiedSlots.has(l.slot)) {
@@ -889,37 +944,19 @@ function evaluateLadderEligibility(
       };
     }
 
-    const latest = latestCooldownByLadder.get(l.id);
-    if (latest) {
-      const nextEligibleAt = latest.cooldownStart + COOLDOWN_SECONDS;
-      if (now < nextEligibleAt) {
-        const daysLeft = Math.ceil((nextEligibleAt - now) / 86400);
-        return {
-          ladderId: l.id,
-          slot: l.slot,
-          name: l.name,
-          canSubmit: false,
-          reason:
-            `14-day cooldown active on ${l.name} ` +
-            `(${daysLeft}d remaining after ${latest.version}).`,
-          nextEligibleAt,
-          cooldownVersion: latest.version,
-        };
-      }
-    }
-
-    const unsettled = unsettledByLadder.get(l.id);
-    if (unsettled) {
+    const block = getPerLadderBlockReason(l.id, l.name, blocks, now);
+    if (block) {
       return {
         ladderId: l.id,
         slot: l.slot,
         name: l.name,
         canSubmit: false,
-        reason:
-          `Active version ${unsettled.version} on ${unsettled.ladderName} has not settled ` +
-          `(SE=${unsettled.se.toFixed(1)}, ` +
-          `matches=${unsettled.matches}/${entries.SETTLED_MIN_MATCHES}).`,
-        unsettledVersion: unsettled.version,
+        reason: block.reason,
+        ...(block.nextEligibleAt !== undefined ? {nextEligibleAt: block.nextEligibleAt} : {}),
+        ...(block.cooldownVersion !== undefined ? {cooldownVersion: block.cooldownVersion} : {}),
+        ...(block.unsettledVersion !== undefined
+          ? {unsettledVersion: block.unsettledVersion}
+          : {}),
       };
     }
 
@@ -959,6 +996,26 @@ function evaluateLadderEligibility(
     },
     ladders,
   };
+}
+
+export function getPerLadderActivationBlocks(
+  db: DatabaseSync,
+  agentId: number,
+  ladderIds: readonly string[],
+  now = Math.floor(Date.now() / 1000)
+): Map<string, string> {
+  const out = new Map<string, string>();
+  if (!ladderIds.length) return out;
+  const agent = getAgentById(db, agentId);
+  if (!agent) return out;
+  const blocks = loadPerLadderBlocks(db, agentId, agent.cooldownRefundedAt ?? 0);
+  for (const ladderId of ladderIds) {
+    const ladder = getLadder(db, ladderId);
+    if (!ladder) continue;
+    const block = getPerLadderBlockReason(ladderId, ladder.name, blocks, now);
+    if (block) out.set(ladderId, block.reason);
+  }
+  return out;
 }
 
 export function computeAgentLadderStatuses(
@@ -1668,6 +1725,14 @@ export function activateStagedVersion(
           ),
           {status: hadQualifiedTarget ? 400 : 403}
         );
+      }
+      const blocks = loadPerLadderBlocks(db, prev.agentId, agent.cooldownRefundedAt ?? 0);
+      for (const ladderId of openLadderIds) {
+        const ladder = getLadder(db, ladderId)!;
+        const block = getPerLadderBlockReason(ladderId, ladder.name, blocks, now);
+        if (block) {
+          throw Object.assign(new Error(block.reason), {status: 429});
+        }
       }
     }
 

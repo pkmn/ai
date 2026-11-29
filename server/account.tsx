@@ -1519,6 +1519,7 @@ function renderStagedSection(opts: {
   ladderNameById: Map<string, string>;
   openLadderIds: ReadonlySet<string>;
   qualifiedOpenLadderIds: ReadonlySet<string>;
+  stagedLadderBlocks?: ReadonlyMap<string, string>;
   agentQualified: boolean;
   unlimitedSmokeTests: boolean;
   tournamentById: Map<string, db.TournamentSubmissionStatus>;
@@ -1538,12 +1539,20 @@ function renderStagedSection(opts: {
         const statsText = formatSmokeStatsText(v);
         let activateDisabledAttrs: util.LocalizedTitleAttrs | Record<string, never> = {};
         if (v.ladders.length > 0) {
+          const openTargets = v.ladders.filter(id => opts.qualifiedOpenLadderIds.has(id));
           if (!opts.agentQualified) {
             activateDisabledAttrs = {title: 'Project qualification is pending staff review.'};
-          } else if (!v.ladders.some(id => opts.qualifiedOpenLadderIds.has(id))) {
+          } else if (!openTargets.length) {
             activateDisabledAttrs = v.ladders.some(id => opts.openLadderIds.has(id))
               ? {title: 'Project is no longer qualified for the target ladders of this version.'}
               : {title: 'All target ladders for this version have closed.'};
+          } else if (opts.stagedLadderBlocks) {
+            const blockedReason = openTargets
+              .map(id => opts.stagedLadderBlocks!.get(id))
+              .find(Boolean);
+            if (blockedReason) {
+              activateDisabledAttrs = {title: blockedReason};
+            }
           }
         } else if (v.tournaments.length > 0) {
           for (const tid of v.tournaments) {
@@ -1865,6 +1874,7 @@ export function renderAccountPage(opts: {
   agent: db.AgentRow;
   status: db.SubmissionStatus;
   ladderStatuses?: db.LadderSubmissionStatus[];
+  stagedLadderBlocks?: ReadonlyMap<string, string>;
   qualifiedSlots?: ReadonlySet<db.LadderSlot>;
   tournamentStatuses?: db.TournamentSubmissionStatus[];
   currentLadders: db.LadderRow[];
@@ -1882,6 +1892,7 @@ export function renderAccountPage(opts: {
     agent,
     status,
     ladderStatuses = [],
+    stagedLadderBlocks,
     qualifiedSlots = new Set<db.LadderSlot>(),
     tournamentStatuses = [],
     currentLadders,
@@ -2170,6 +2181,7 @@ export function renderAccountPage(opts: {
         ladderNameById,
         openLadderIds,
         qualifiedOpenLadderIds,
+        stagedLadderBlocks,
         agentQualified: agent.status === 'qualified',
         unlimitedSmokeTests: agent.unlimitedSmokeTests,
         tournamentById,
@@ -2869,11 +2881,19 @@ export function register(app: polka.Polka, options: Options) {
       return;
     }
 
+    const stagedLadderIds = [
+      ...new Set(versions.filter(v => v.smokeStatus === 'staged').flatMap(v => v.ladders)),
+    ];
+    const stagedLadderBlocks = stagedLadderIds.length > 0
+      ? db.getPerLadderActivationBlocks(agent.id, stagedLadderIds, now)
+      : undefined;
+
     const html = renderAccountPage({
       developer,
       agent,
       status,
       ladderStatuses,
+      stagedLadderBlocks,
       qualifiedSlots,
       tournamentStatuses,
       currentLadders,

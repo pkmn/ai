@@ -694,6 +694,14 @@ export class Database extends SqliteDatabase {
     return versions.computeAgentLadderStatuses(this.db, agentId, now);
   }
 
+  getPerLadderActivationBlocks(
+    agentId: number,
+    ladderIds: readonly string[],
+    now?: number
+  ): Map<string, string> {
+    return versions.getPerLadderActivationBlocks(this.db, agentId, ladderIds, now);
+  }
+
   computeAgentTournamentStatuses(
     agentId: number,
     now?: number

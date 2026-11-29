@@ -5448,6 +5448,77 @@ describe('discord watches', () => {
     }
   });
 
+  test('activateStagedVersion re-checks per-ladder settlement and cooldown', () => {
+    const db = new database.Database(':memory:', {now: 1_700_000_000});
+    try {
+      db.syncLaddersFromYaml(sampleLadders, 1_700_000_000);
+      db.setLadderStatus('gen1ou20261109', 'upcoming', 1_700_000_000);
+      db.syncProjectsFromYaml(sampleProjects, undefined, 1_700_000_000);
+      const alpha = db.getAgentBySlug('alpha')!;
+      const beta = db.getAgentBySlug('beta')!;
+      db.setAgentLadders(alpha.id, ['rby'], 1_700_000_000);
+      db.setAgentLadders(beta.id, ['rby'], 1_700_000_000);
+
+      // v1 passes while RBY is upcoming; staff refunds cooldown so v2 can stage pre-launch.
+      const v1 = db.createSubmission({
+        agentId: alpha.id,
+        version: '1.0',
+        package: 'bundle',
+        url: 'https://example.com/alpha-1.0.tar.zst',
+        sha256: 'a'.repeat(64),
+        ladderIds: ['gen1ou20261109'],
+        now: 1_700_000_000,
+      });
+      db.applySubmissionStatus({versionId: v1.id, smokeStatus: 'passed', now: 1_700_000_010});
+      const b1 = db.createSubmission({
+        agentId: beta.id,
+        version: '1.0',
+        package: 'bundle',
+        url: 'https://example.com/beta-1.0.tar.zst',
+        sha256: 'b'.repeat(64),
+        ladderIds: ['gen1ou20261109'],
+        now: 1_700_000_015,
+      });
+      db.applySubmissionStatus({versionId: b1.id, smokeStatus: 'passed', now: 1_700_000_020});
+      db.refundCooldown('alpha', 1_700_000_030);
+
+      const v2 = db.createSubmission({
+        agentId: alpha.id,
+        version: '2.0',
+        package: 'bundle',
+        url: 'https://example.com/alpha-2.0.tar.zst',
+        sha256: 'c'.repeat(64),
+        ladderIds: ['gen1ou20261109'],
+        now: 1_700_000_040,
+      });
+      db.applySubmissionStatus({versionId: v2.id, smokeStatus: 'staged', now: 1_700_000_050});
+
+      // Ladder opens (upcoming -> active) while v2 is staged: v1 is now active and unsettled.
+      db.replaceLadderTeams(
+        'gen1ou20261109',
+        ['Tauros|||Body Slam', 'Starmie|||Blizzard'],
+        1_700_000_055
+      );
+      db.setLadderAnchor('gen1ou20261109', 'alpha', '1.0', 1_700_000_056);
+      db.setLadderStatus('gen1ou20261109', 'active', 1_700_000_060);
+
+      let caught: {status?: number; message?: string} | undefined;
+      try {
+        db.activateStagedVersion({
+          versionId: v2.id,
+          agentId: alpha.id,
+          now: 1_700_000_070,
+        });
+      } catch (err: any) {
+        caught = err;
+      }
+      expect(caught?.status).toBe(429);
+      expect(caught?.message).toMatch(/has not settled/);
+    } finally {
+      db.close();
+    }
+  });
+
   test('activateStagedVersion reverts pending pools teams on closed target ladder', () => {
     const db = new database.Database(':memory:', {now: 1_700_000_000});
     try {
