@@ -195,16 +195,25 @@ export function renderAiWinBarHtml(
   '</div>';
 }
 
+export interface AiWinChartOptions {
+  activeTurn?: number;
+  interactive?: boolean;
+  tooltips?: boolean;
+  integerWinPct?: boolean;
+  compact?: boolean;
+  title?: string;
+}
+
 export function renderAiWinChartHtml(
   points: readonly arena.WinHistoryPoint[] | undefined,
-  opts?: {activeTurn?: number; interactive?: boolean; integerWinPct?: boolean}
+  opts?: AiWinChartOptions
 ): string {
   if (!points || points.length === 0) return '';
   const hasP1 = points.some(pt => pt.p1 !== undefined);
   const hasP2 = points.some(pt => pt.p2 !== undefined);
   if (!hasP1 && !hasP2) return '';
 
-  const W = 560;
+  const W = opts?.compact ? 360 : 560;
   const H = 84;
   const padL = 28;
   const padR = 8;
@@ -256,9 +265,11 @@ export function renderAiWinChartHtml(
     );
   }
   const heading = 'Win probability';
+  const interactive = Boolean(opts?.interactive);
+  const showTooltips = interactive || Boolean(opts?.tooltips);
 
   let hits = '';
-  if (opts?.interactive) {
+  if (showTooltips) {
     const step = points.length <= 1 ? plotW : plotW / (points.length - 1);
     for (let i = 0; i < points.length; i++) {
       const pt = points[i];
@@ -266,9 +277,12 @@ export function renderAiWinChartHtml(
       const tipParts = [`Turn ${pt.turn}`];
       if (pt.p1 !== undefined) tipParts.push(`P1 ${formatWinPct(pt.p1, opts?.integerWinPct)}`);
       if (pt.p2 !== undefined) tipParts.push(`P2 ${formatWinPct(pt.p2, opts?.integerWinPct)}`);
-      hits += `<rect class="ai-chart-hit" x="${rx.toFixed(1)}" y="${padT}" ` +
-        `width="${step.toFixed(1)}" height="${plotH}" fill="transparent" ` +
-        `data-seek-turn="${pt.turn}"><title>${tipParts.join(' · ')}</title></rect>`;
+      const hitAttrs = interactive
+        ? ` class="ai-chart-hit" data-seek-turn="${pt.turn}"`
+        : '';
+      hits += `<rect${hitAttrs} x="${rx.toFixed(1)}" y="${padT}" ` +
+        `width="${step.toFixed(1)}" height="${plotH}" fill="transparent">` +
+        `<title>${tipParts.join(' · ')}</title></rect>`;
     }
   }
 
@@ -276,8 +290,9 @@ export function renderAiWinChartHtml(
   const lastLabel = `T${points[points.length - 1].turn}`;
   const curLabel = `T${curPt.turn}`;
   const showCurLabel = points.length > 2 && activeIdx > 0 && activeIdx < points.length - 1;
+  const titleAttr = opts?.title ? ` title="${util.escapeHtml(opts.title)}"` : '';
 
-  return '<div class="ai-chart">' +
+  return `<div class="ai-chart"${titleAttr}>` +
     '<div class="ai-chart-head">' +
       `<span>${heading}</span>` +
       `<span class="ai-chart-legend">${legendParts.join('')}</span>` +
@@ -438,7 +453,8 @@ export function buildAiPanelClientJs(): string {
       const hasP1 = points.some(pt => typeof pt.p1 === 'number');
       const hasP2 = points.some(pt => typeof pt.p2 === 'number');
       if (!hasP1 && !hasP2) return '';
-      const W = 560, H = 84, padL = 28, padR = 8, padT = 8, padB = 18;
+      const W = opts && opts.compact ? 360 : 560;
+      const H = 84, padL = 28, padR = 8, padT = 8, padB = 18;
       const plotW = W - padL - padR;
       const plotH = H - padT - padB;
       const xFor = i => padL + (points.length <= 1 ? plotW / 2 : (i / (points.length - 1)) * plotW);
@@ -482,9 +498,10 @@ export function buildAiPanelClientJs(): string {
         );
       }
       const interactive = Boolean(opts && opts.interactive);
+      const showTooltips = interactive || Boolean(opts && opts.tooltips);
       const heading = 'Win probability';
       let hits = '';
-      if (interactive) {
+      if (showTooltips) {
         const integer = Boolean(opts && opts.integerWinPct);
         const step = points.length <= 1 ? plotW : plotW / (points.length - 1);
         for (let i = 0; i < points.length; i++) {
@@ -493,14 +510,18 @@ export function buildAiPanelClientJs(): string {
           const tips = ['Turn ' + pt.turn];
           if (typeof pt.p1 === 'number') tips.push('P1 ' + formatWinPct(pt.p1, integer));
           if (typeof pt.p2 === 'number') tips.push('P2 ' + formatWinPct(pt.p2, integer));
-          hits += '<rect class="ai-chart-hit" x="' + rx.toFixed(1) + '" y="' + padT +
+          const hitAttrs = interactive
+            ? ' class="ai-chart-hit" data-seek-turn="' + pt.turn + '"'
+            : '';
+          hits += '<rect' + hitAttrs + ' x="' + rx.toFixed(1) + '" y="' + padT +
             '" width="' + step.toFixed(1) + '" height="' + plotH +
-            '" fill="transparent" data-seek-turn="' + pt.turn + '"><title>' +
+            '" fill="transparent"><title>' +
             escAi(tips.join(' · ')) + '</title></rect>';
         }
       }
       const showCurLabel = points.length > 2 && activeIdx > 0 && activeIdx < points.length - 1;
-      return '<div class="ai-chart">' +
+      const titleAttr = opts && opts.title ? ' title="' + escAi(opts.title) + '"' : '';
+      return '<div class="ai-chart"' + titleAttr + '>' +
         '<div class="ai-chart-head">' +
           '<span>' + heading + '</span>' +
           '<span class="ai-chart-legend">' + legendParts.join('') + '</span>' +
@@ -866,6 +887,8 @@ export function buildBattleDetailClientJs(): string {
       '</div>';
     };
 
+    ${buildAiPanelClientJs()}
+
     const renderMatchDetailHtml = (m, perspectiveSlug) => {
       const omitOutcome = Boolean(perspectiveSlug);
       const p1IsUs = Boolean(perspectiveSlug && m.p1 && m.p1.slug === perspectiveSlug);
@@ -898,6 +921,22 @@ export function buildBattleDetailClientJs(): string {
           esc(m.ladderName) + '</strong></tt></a> · '
         : '';
 
+      const coarseChart = m.teamMode !== 'random';
+      const chartTitle = coarseChart
+        ? (m.teamMode === 'pools' && m.ladderStatus !== 'archived'
+          ? 'Win probability is rounded and slightly jittered on private-team ladders; ' +
+            'exact replays are published after ladder retirement'
+          : 'Win probability is rounded and slightly jittered on private-team ladders')
+        : undefined;
+      const chartOpts = {
+        integerWinPct: coarseChart,
+        compact: true,
+        tooltips: true,
+        title: chartTitle,
+      };
+      const g1ChartHtml = !g1.logHref ? renderAiWinChartHtml(g1.winHistory, chartOpts) : '';
+      const g2ChartHtml = !g2.logHref ? renderAiWinChartHtml(g2.winHistory, chartOpts) : '';
+
       return '<div class="battle-detail"' + replayAttrs + '>' +
         '<div class="battle-detail-meta">' +
           '<span>' + ladderMetaPrefix +
@@ -923,6 +962,7 @@ export function buildBattleDetailClientJs(): string {
               '<span><tt>' + p2Label + '</tt>' + (t2Code ? ' · ' + t2Code : '') + '</span>',
               g1.p2
             ) +
+            g1ChartHtml +
           '</div>' +
           '<div class="battle-detail-card">' +
             '<div class="battle-detail-title">' +
@@ -939,12 +979,11 @@ export function buildBattleDetailClientJs(): string {
               '<span><tt>' + p2Label + '</tt>' + (t1Code ? ' · ' + t1Code : '') + '</span>',
               g2.p2
             ) +
+            g2ChartHtml +
           '</div>' +
         '</div>' +
       '</div>';
     };
-
-    ${buildAiPanelClientJs()}
 
     const renderReplayAiPanel = (slot, activeTurn) => {
       const panel = slot && slot.querySelector('.replay-ai-panel');
@@ -4369,6 +4408,21 @@ export function battleInlineDetailHtml(
   const t2Code = formatPoolTeamCode(m.p2.teamLabel, m.p2.teamAuthor, m.p1.name, m.p2.name);
 
   const hasReplay = Boolean(g1.logHref || g2.logHref);
+  const coarseChart = m.teamMode !== 'random';
+  const chartTitle = coarseChart
+    ? (m.teamMode === 'pools' && m.ladderStatus !== 'archived'
+      ? 'Win probability is rounded and slightly jittered on private-team ladders; ' +
+        'exact replays are published after ladder retirement'
+      : 'Win probability is rounded and slightly jittered on private-team ladders')
+    : undefined;
+  const chartOpts: AiWinChartOptions = {
+    integerWinPct: coarseChart,
+    compact: true,
+    tooltips: true,
+    title: chartTitle,
+  };
+  const g1ChartHtml = !g1.logHref ? renderAiWinChartHtml(g1.winHistory, chartOpts) : '';
+  const g2ChartHtml = !g2.logHref ? renderAiWinChartHtml(g2.winHistory, chartOpts) : '';
 
   const renderDetailLine = (
     label: string,
@@ -4432,6 +4486,7 @@ export function battleInlineDetailHtml(
           </div>
           {renderDetailLine(p1Label, t1Code, g1.p1)}
           {renderDetailLine(p2Label, t2Code, g1.p2)}
+          {g1ChartHtml ? util.raw(g1ChartHtml) : undefined}
         </div>
         <div className='battle-detail-card'>
           <div className='battle-detail-title'>
@@ -4444,6 +4499,7 @@ export function battleInlineDetailHtml(
           </div>
           {renderDetailLine(p1Label, t2Code, g2.p1)}
           {renderDetailLine(p2Label, t1Code, g2.p2)}
+          {g2ChartHtml ? util.raw(g2ChartHtml) : undefined}
         </div>
       </div>
     </div>

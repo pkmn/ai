@@ -5460,5 +5460,93 @@ describe('project profile wiki visibility gating', () => {
     });
     expect(html).not.toContain('hp-orbs');
     expect(html).not.toContain('battle-detail-side');
+    expect(html).not.toContain('ai-chart');
+  });
+
+  test('renders compact win% charts in expanded battle cards when no log replay is exposed', () => {
+    const baseMatch: arena.BattleHistoryEntry = {
+      id: 'gen1ou-0000901',
+      ladderId: 'gen1ou20261109',
+      slot: 'rby',
+      ladderName: 'RBY',
+      ladderHref: '/arena/ladders/rby/',
+      ladderStatus: 'active',
+      format: 'gen1ou',
+      teamMode: 'harvested',
+      seed: '1,2,3,4',
+      p1: {
+        slug: 'alpha',
+        name: 'Alpha',
+        version: '1.0',
+        initMillis: 50,
+        meanTurnMillis: 10,
+        peakRam: 100,
+      },
+      p2: {
+        slug: 'beta',
+        name: 'Beta',
+        version: '1.0',
+        initMillis: 50,
+        meanTurnMillis: 10,
+        peakRam: 100,
+      },
+      category: 'WL',
+      completedAt: NOW,
+      games: [
+        {
+          gameNumber: 1,
+          outcome: 'W',
+          turns: 20,
+          endReason: 'win',
+          p1: {bankSeconds: 120, peakRam: 100, initMillis: 50, meanTurnMillis: 10},
+          p2: {bankSeconds: 110, peakRam: 100, initMillis: 50, meanTurnMillis: 10},
+          winHistory: [{turn: 1, p1: 0.54, p2: 0.47}, {turn: 2, p1: 0.89, p2: 0.13}],
+        },
+        {
+          gameNumber: 2,
+          outcome: 'L',
+          turns: 25,
+          endReason: 'win',
+          p1: {bankSeconds: 115, peakRam: 100, initMillis: 50, meanTurnMillis: 10},
+          p2: {bankSeconds: 105, peakRam: 100, initMillis: 50, meanTurnMillis: 10},
+          winHistory: [{turn: 1, p1: 0.42, p2: 0.59}, {turn: 2, p1: 0.18, p2: 0.84}],
+        },
+      ],
+    };
+
+    const harvestedHtml = render.battleInlineDetailHtml(baseMatch);
+    expect(harvestedHtml.match(/class="ai-chart"/g)).toHaveLength(2);
+    expect(harvestedHtml).toContain('viewBox="0 0 360 84"');
+    expect(harvestedHtml).toContain('Turn 1 · P1 54% · P2 47%');
+    expect(harvestedHtml).toContain('Turn 2 · P1 18% · P2 84%');
+    expect(harvestedHtml).toContain('rounded and slightly jittered on private-team ladders');
+    expect(harvestedHtml).not.toContain('data-seek-turn');
+    expect(harvestedHtml).not.toContain('54.0%');
+
+    const activePoolsHtml = render.battleInlineDetailHtml({
+      ...baseMatch,
+      id: 'vgc-0000902',
+      slot: 'vgc',
+      ladderName: 'VGC',
+      teamMode: 'pools',
+      ladderStatus: 'active',
+    });
+    expect(activePoolsHtml.match(/class="ai-chart"/g)).toHaveLength(2);
+    expect(activePoolsHtml).toContain('exact replays are published after ladder retirement');
+
+    // When public `.log` replays are exposed, omit duplicate card charts (the replay viewer panel
+    // renders the exact interactive chart from the log).
+    const withReplayHtml = render.battleInlineDetailHtml({
+      ...baseMatch,
+      id: 'gen9randombattle-0000903',
+      slot: 'rand',
+      ladderName: 'RAND',
+      teamMode: 'random',
+      games: [
+        {...baseMatch.games[0], logHref: '/arena/ladders/rand/gen9randombattle-0000903a.log'},
+        {...baseMatch.games[1], logHref: '/arena/ladders/rand/gen9randombattle-0000903b.log'},
+      ],
+    });
+    expect(withReplayHtml).not.toContain('ai-chart');
   });
 });
