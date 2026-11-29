@@ -283,13 +283,14 @@ describe('account routes', () => {
   let projectsFile: string;
   let db: db.Database;
   let server: http.Server | undefined;
+  let currentApp: polka.Polka | undefined;
   let baseUrl: string;
   let currentNow: number;
   let wikiDirty = false;
   let submissionChanges = 0;
   const realFetch = globalThis.fetch;
 
-  beforeAll(() => {
+  beforeAll(async () => {
     suiteTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-account-suite-'));
     templateWikiDir = path.join(suiteTmpDir, 'wiki-template');
     fs.mkdirSync(templateWikiDir, {recursive: true});
@@ -319,9 +320,32 @@ describe('account routes', () => {
     fs.writeFileSync(projectsFile, PROJECTS_YAML, 'utf8');
     fs.writeFileSync(path.join(poolDir, 'public000001'), PUBLIC_CLONE_VGC, 'utf8');
     clearReferencePoolCache();
+
+    // Reuse one listening socket across tests to avoid ephemeral port churn / TIME_WAIT
+    // collisions under parallel Vitest runs while still swapping a fresh app & DB per test.
+    const nextServer = http.createServer((req, res) => {
+      if (!currentApp) {
+        res.statusCode = 503;
+        res.end();
+        return;
+      }
+      void currentApp.handler(req as polka.Request, res);
+    });
+    server = nextServer;
+    await new Promise<void>(resolve => nextServer.listen(0, '127.0.0.1', resolve));
+    const addr = nextServer.address() as {port: number};
+    baseUrl = `http://127.0.0.1:${addr.port}`;
   });
 
-  afterAll(() => {
+  afterAll(async () => {
+    currentApp = undefined;
+    if (server) {
+      server.closeAllConnections();
+      if (server.listening) {
+        await new Promise<void>(resolve => server!.close(() => resolve()));
+      }
+      server = undefined;
+    }
     clearReferencePoolCache();
     if (suiteTmpDir) fs.rmSync(suiteTmpDir, {recursive: true, force: true});
   });
@@ -331,7 +355,7 @@ describe('account routes', () => {
     for (const id of ids) stmt.run(id);
   };
 
-  beforeEach(async () => {
+  beforeEach(() => {
     if (wikiDirty) {
       fs.rmSync(wikiDir, {recursive: true, force: true});
       copyDirSync(templateWikiDir, wikiDir);
@@ -373,23 +397,12 @@ describe('account routes', () => {
       },
     });
     wiki.register(app, wikiInstance);
-
-    const nextServer = http.createServer((req, res) => app.handler(req as polka.Request, res));
-    server = nextServer;
-    await new Promise<void>(resolve => nextServer.listen(0, '127.0.0.1', resolve));
-    const addr = nextServer.address() as {port: number};
-    baseUrl = `http://127.0.0.1:${addr.port}`;
+    currentApp = app;
   });
 
-  afterEach(async () => {
+  afterEach(() => {
     globalThis.fetch = realFetch;
-    if (server) {
-      server.closeAllConnections();
-      if (server.listening) {
-        await new Promise<void>(resolve => server!.close(() => resolve()));
-      }
-      server = undefined;
-    }
+    currentApp = undefined;
     (db as db.Database | undefined)?.close();
   });
 
