@@ -6,7 +6,6 @@ require('source-map-support').install();
 
 import {execFileSync} from 'child_process';
 import * as fs from 'fs';
-import * as os from 'os';
 import * as path from 'path';
 
 import * as db from '../db';
@@ -42,7 +41,6 @@ const USAGE = [
   '  set-anchor <ladder_id> <agent-slug> <version>',
   '  set-ladder-status <ladder_id> <upcoming|active|settling|archived>',
   '  replay-ratings [ladder_id]',
-  '  backfill-match-health [--logs <dir>] [--extract] [--overwrite]',
   '  upload-ladder-teams <ladder_id> <teams-file>',
   '  rotate-ladder <old_ladder_id> --name "..." [--new <new_ladder_id>] ' +
     '[--new-name "..."] [--format <format>] [--version <sim_version>] [--team <mode>] ' +
@@ -66,7 +64,7 @@ const USAGE = [
   '  session [--github <login>] [--github-id <id>] [--discord <id>:<username>] [--ttl <seconds>]',
 ].join('\n');
 
-const BOOLEAN_FLAGS = new Set(['help', 'offline', 'none', 'dry-run', 'extract', 'overwrite']);
+const BOOLEAN_FLAGS = new Set(['help', 'offline', 'none', 'dry-run']);
 const ALLOWED_FLAGS_BY_CMD: Record<string, ReadonlySet<string>> = {
   quarantine: new Set(['reason']),
   unquarantine: new Set(),
@@ -77,7 +75,6 @@ const ALLOWED_FLAGS_BY_CMD: Record<string, ReadonlySet<string>> = {
   'set-anchor': new Set(),
   'set-ladder-status': new Set(),
   'replay-ratings': new Set(),
-  'backfill-match-health': new Set(['logs', 'extract', 'overwrite']),
   'upload-ladder-teams': new Set(),
   'rotate-ladder': new Set([
     'name',
@@ -158,78 +155,6 @@ async function readStdin(): Promise<string> {
     chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
   }
   return Buffer.concat(chunks).toString('utf8');
-}
-
-const MATCH_LOG_NAME_RE = /^(.+?)([ab])\.log$/;
-
-function find7zBinary(): string {
-  for (const candidate of ['/opt/homebrew/bin/7zz', '/usr/local/bin/7zz']) {
-    if (fs.existsSync(candidate)) return candidate;
-  }
-  return '7zz';
-}
-
-export function extractMatchHealthFromLogsDir(logsDir: string): db.MatchPokemonHealthUpdate[] {
-  const byId = new Map<string, db.MatchPokemonHealthUpdate>();
-
-  const recordLog = (fileName: string, content: string) => {
-    const m = MATCH_LOG_NAME_RE.exec(path.basename(fileName));
-    if (!m) return;
-    const matchId = m[1];
-    const game = m[2];
-    const dashIdx = matchId.indexOf('-');
-    const formatHint = dashIdx > 0 ? matchId.slice(0, dashIdx) : '';
-    const health = arena.extractFinalPokemonHealthFromLog(content, formatHint);
-    if (health.p1.length === 0 && health.p2.length === 0) return;
-
-    let entry = byId.get(matchId);
-    if (!entry) {
-      entry = {id: matchId};
-      byId.set(matchId, entry);
-    }
-    if (game === 'a') {
-      if (health.p1.length > 0) entry.p1Game1Pokemon = health.p1;
-      if (health.p2.length > 0) entry.p2Game1Pokemon = health.p2;
-    } else {
-      // Game 2 swaps sides: match P1 sits in log slot p2 and match P2 sits in log slot p1.
-      if (health.p2.length > 0) entry.p1Game2Pokemon = health.p2;
-      if (health.p1.length > 0) entry.p2Game2Pokemon = health.p1;
-    }
-  };
-
-  const scanDir = (dir: string) => {
-    for (const ent of fs.readdirSync(dir, {withFileTypes: true})) {
-      const full = path.join(dir, ent.name);
-      if (ent.isDirectory()) {
-        scanDir(full);
-      } else if (ent.isFile() && ent.name.endsWith('.log')) {
-        recordLog(ent.name, fs.readFileSync(full, 'utf8'));
-      } else if (ent.isFile() && ent.name.endsWith('.7z')) {
-        const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-health-'));
-        try {
-          execFileSync(find7zBinary(), ['x', '-y', `-o${tmp}`, full, '*.log'], {
-            stdio: 'pipe',
-          });
-          scanDir(tmp);
-        } finally {
-          fs.rmSync(tmp, {recursive: true, force: true});
-        }
-      }
-    }
-  };
-
-  scanDir(logsDir);
-  return [...byId.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-}
-
-function parseMatchHealthJsonl(raw: string): db.MatchPokemonHealthUpdate[] {
-  const updates: db.MatchPokemonHealthUpdate[] = [];
-  for (const line of raw.split(/\r?\n/)) {
-    const trimmed = line.trim();
-    if (!trimmed) continue;
-    updates.push(JSON.parse(trimmed) as db.MatchPokemonHealthUpdate);
-  }
-  return updates;
 }
 
 export async function runPkmnCli(argv: string[], options: Options = {}): Promise<void> {
@@ -472,20 +397,6 @@ export async function runPkmnCli(argv: string[], options: Options = {}): Promise
     return;
   }
 
-  if (cmd === 'backfill-match-health' && flags.has('extract')) {
-    const logsDir = flags.get('logs');
-    if (!logsDir || logsDir === 'true') {
-      throw new Error('Usage: pkmn backfill-match-health --extract --logs <dir>');
-    }
-    if (!fs.existsSync(logsDir) || !fs.statSync(logsDir).isDirectory()) {
-      throw new Error(`Logs directory not found: ${logsDir}`);
-    }
-    for (const update of extractMatchHealthFromLogsDir(logsDir)) {
-      log(JSON.stringify(update));
-    }
-    return;
-  }
-
   const ownsDb = !options.db;
   const database = options.db ?? new db.Database(db.DB_PATH);
   const now = options.now ?? Math.floor(Date.now() / 1000);
@@ -647,28 +558,6 @@ export async function runPkmnCli(argv: string[], options: Options = {}): Promise
             `${res.snapshotsWritten} snapshot rows`
           );
         }
-        return;
-      }
-      case 'backfill-match-health': {
-        const logsDir = flags.get('logs');
-        if (flags.has('logs') && (!logsDir || logsDir === 'true')) {
-          throw new Error('Usage: pkmn backfill-match-health [--logs <dir>] [--overwrite]');
-        }
-        let updates: db.MatchPokemonHealthUpdate[];
-        if (logsDir) {
-          if (!fs.existsSync(logsDir) || !fs.statSync(logsDir).isDirectory()) {
-            throw new Error(`Logs directory not found: ${logsDir}`);
-          }
-          updates = extractMatchHealthFromLogsDir(logsDir);
-        } else {
-          const raw = options.stdin !== undefined ? options.stdin : await readStdin();
-          updates = parseMatchHealthJsonl(raw);
-        }
-        const res = database.backfillMatchPokemonHealth(updates, flags.has('overwrite'));
-        log(
-          `Backfilled match health: ${res.updated} updated, ` +
-          `${res.skipped} skipped, ${res.missing} missing`
-        );
         return;
       }
       case 'upload-ladder-teams': {

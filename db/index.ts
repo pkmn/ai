@@ -863,13 +863,6 @@ export class Database extends SqliteDatabase {
     return matches.recordCompletedMatch(this.db, this.txRunner, input);
   }
 
-  backfillMatchPokemonHealth(
-    updates: readonly matches.MatchPokemonHealthUpdate[],
-    overwrite = false
-  ): matches.BackfillMatchHealthResult {
-    return matches.backfillMatchPokemonHealth(this.db, this.txRunner, updates, overwrite);
-  }
-
   getRecentMatches(limit?: number): matches.RecentMatchView[] {
     return matches.getRecentMatches(this.db, limit);
   }

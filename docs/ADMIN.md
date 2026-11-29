@@ -39,7 +39,6 @@ concurrent use alongside `pkmn.ai-server`, which auto-invalidates its ETag cache
 | `set-anchor <ladder_id> <slug> <ver>` | Pin `<slug>@<ver>` to `1500` Elo on `<ladder_id>` and recompute ratings. |
 | `set-ladder-status <ladder_id> <status>` | Set `<ladder_id>` to `upcoming`, `active`, `settling`, or `archived`. |
 | `replay-ratings [ladder_id]` | Rebuild derived ratings, ranks, peaks, Top-K reigns, LOS, and 4-hourly snapshots chronologically. |
-| `backfill-match-health [--logs <dir>] [--extract] [--overwrite]` | Extract or import sanitized final party HP orbs from archived Showdown battle logs. |
 | `upload-ladder-teams <ladder_id> <file>` | Validate and atomically replace `harvested` teams in `ladder_teams`. |
 | `rotate-ladder <old_id> --name "..." [--new <id> ...]` | Transition `<old_id>` to `settling`/`archived` and optionally stage `<new_id>`. |
 | `install-sim <ver> [--sim <spec> ...]` | Install isolated `@pkmn/sim` under `sim/<ver>/` and verify worker boot. |
@@ -222,17 +221,6 @@ bucketing, rebuild derived ratings, ranks, peaks, Top-$K$ clocks, pairwise LOS, 
 ```sh
 npm run pkmn -- replay-ratings            # all active/settling ladders
 npm run pkmn -- replay-ratings gen3ou20261109
-```
-
-### Backfilling Historical Match Health
-
-To populate sanitized final party health (`p*_game*_pokemon`) on historical `matches` rows from
-archived Showdown battle logs without moving private logs off the Mac mini, extract JSONL on
-`arena` and pipe it to `pkmn.ai` (only `NULL` columns are filled unless `--overwrite` is passed):
-
-```sh
-ssh arena 'cd /opt/arena/repo && npm run --silent pkmn -- backfill-match-health --extract --logs /Volumes/Archive/logs' \
-  | ssh pkmn@pkmn.ai 'cd /home/pkmn/ai && npm run --silent pkmn -- backfill-match-health'
 ```
 
 ### Publishing Retired `pools` Archives (`<ladder_id>-logs.tar`)
