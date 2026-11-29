@@ -557,6 +557,21 @@ describe('Coordinator', () => {
       for (const mon of h.completedMatches[0].match.p1Game1Pokemon!) {
         expect(Object.keys(mon).sort()).toEqual(['color', 'percent']);
       }
+
+      // Archived game logs include unified per-decision |ai| lines (with host timing/RAM).
+      const logsLadderDir = path.join(h.dirs.logs, 'gen9customgame');
+      const dayDirs = fs.readdirSync(logsLadderDir).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d));
+      expect(dayDirs).toHaveLength(1);
+      const dayDir = path.join(logsLadderDir, dayDirs[0]);
+      const logFiles = fs.readdirSync(dayDir).filter(f => f.endsWith('.log')).sort();
+      expect(logFiles).toHaveLength(2);
+      for (const lf of logFiles) {
+        const aiLines = fs.readFileSync(path.join(dayDir, lf), 'utf8')
+          .split('\n')
+          .filter(l => l.startsWith('|ai|'));
+        expect(aiLines.length).toBeGreaterThan(0);
+        expect(aiLines.some(l => l.includes('"wall":') && l.includes('"ram":'))).toBe(true);
+      }
     } finally {
       if (prevUtmLog === undefined) delete process.env.PKMN_TEST_UTM_LOG;
       else process.env.PKMN_TEST_UTM_LOG = prevUtmLog;

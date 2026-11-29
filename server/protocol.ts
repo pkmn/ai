@@ -202,10 +202,41 @@ export function toPublicAgentInfo(info: AgentInfo): PublicAgentInfo | undefined 
   return hasField ? pub : undefined;
 }
 
-export function formatAiLogLine(slot: 'p1' | 'p2', info: PublicAgentInfo): string | undefined {
-  const pub = toPublicAgentInfo(info);
-  if (!pub) return undefined;
-  return `|ai|${slot}|${JSON.stringify(pub)}`;
+export interface AiLogHostTelemetry {
+  wall?: number;
+  cpu?: number;
+  ram?: number;
+  choices?: number;
+  timedOut?: boolean;
+}
+
+export type AiLogEntry = PublicAgentInfo & AiLogHostTelemetry;
+
+export function formatAiLogLine(slot: 'p1' | 'p2', info: AiLogEntry): string | undefined {
+  const payload: AiLogEntry = {...(toPublicAgentInfo(info) ?? {})};
+  let hasField = Object.keys(payload).length > 0;
+  if (info.wall !== undefined) {
+    payload.wall = info.wall;
+    hasField = true;
+  }
+  if (info.cpu !== undefined) {
+    payload.cpu = info.cpu;
+    hasField = true;
+  }
+  if (info.ram !== undefined) {
+    payload.ram = info.ram;
+    hasField = true;
+  }
+  if (info.choices !== undefined) {
+    payload.choices = info.choices;
+    hasField = true;
+  }
+  if (info.timedOut) {
+    payload.timedOut = true;
+    hasField = true;
+  }
+  if (!hasField) return undefined;
+  return `|ai|${slot}|${JSON.stringify(payload)}`;
 }
 
 export function parseAiLogLine(
@@ -222,20 +253,33 @@ export function parseAiLogLine(
 
 export function injectAiLogLines(
   rawLog: string,
-  byTurn: ReadonlyMap<number, {p1?: PublicAgentInfo; p2?: PublicAgentInfo}>
+  byTurn: ReadonlyMap<
+    number,
+    {p1?: AiLogEntry | readonly AiLogEntry[]; p2?: AiLogEntry | readonly AiLogEntry[]}
+  >
 ): string {
   if (!rawLog || byTurn.size === 0) return rawLog;
+  const emitSlot = (
+    out: string[],
+    slot: 'p1' | 'p2',
+    val: AiLogEntry | readonly AiLogEntry[] | undefined
+  ) => {
+    if (!val) return;
+    if (Array.isArray(val)) {
+      for (const item of val) {
+        const line = formatAiLogLine(slot, item);
+        if (line) out.push(line);
+      }
+      return;
+    }
+    const line = formatAiLogLine(slot, val as AiLogEntry);
+    if (line) out.push(line);
+  };
   const emitTurn = (out: string[], turn: number) => {
     const entry = byTurn.get(turn);
     if (!entry) return;
-    if (entry.p1) {
-      const line = formatAiLogLine('p1', entry.p1);
-      if (line) out.push(line);
-    }
-    if (entry.p2) {
-      const line = formatAiLogLine('p2', entry.p2);
-      if (line) out.push(line);
-    }
+    emitSlot(out, 'p1', entry.p1);
+    emitSlot(out, 'p2', entry.p2);
   };
 
   const out: string[] = [];

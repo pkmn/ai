@@ -573,6 +573,7 @@ export class InfoCoalescer {
   private readonly now: () => number;
   private readonly onBroadcast?: (slot: PlayerSlot, info: protocol.PublicAgentInfo) => void;
   private readonly live: Record<PlayerSlot, protocol.PublicAgentInfo | undefined>;
+  private readonly committedLatest: Record<PlayerSlot, protocol.PublicAgentInfo | undefined>;
   private readonly pending: Record<PlayerSlot, protocol.PublicAgentInfo | undefined>;
   private readonly pendingRaw: Record<PlayerSlot, protocol.AgentInfo | undefined>;
   private readonly compliance: Record<PlayerSlot, InfoCompliance>;
@@ -590,6 +591,7 @@ export class InfoCoalescer {
     this.now = options.now ?? (() => Date.now());
     this.onBroadcast = options.onBroadcast;
     this.live = {p1: undefined, p2: undefined};
+    this.committedLatest = {p1: undefined, p2: undefined};
     this.pending = {p1: undefined, p2: undefined};
     this.pendingRaw = {p1: undefined, p2: undefined};
     this.compliance = {p1: emptyInfoCompliance(), p2: emptyInfoCompliance()};
@@ -649,6 +651,7 @@ export class InfoCoalescer {
     this.pending[slot] = undefined;
     if (!finalInfo) return undefined;
     this.live[slot] = finalInfo;
+    this.committedLatest[slot] = finalInfo;
     let entry = this.committedByTurn.get(turn);
     if (!entry) {
       entry = {};
@@ -672,6 +675,10 @@ export class InfoCoalescer {
 
   getLive(slot: PlayerSlot): protocol.PublicAgentInfo | undefined {
     return this.live[slot];
+  }
+
+  getCommittedLatest(slot: PlayerSlot): protocol.PublicAgentInfo | undefined {
+    return this.committedLatest[slot];
   }
 
   getCommittedByTurn(): ReadonlyMap<
@@ -700,6 +707,8 @@ export class InfoCoalescer {
     this.dispose();
     this.live.p1 = undefined;
     this.live.p2 = undefined;
+    this.committedLatest.p1 = undefined;
+    this.committedLatest.p2 = undefined;
     this.pending.p1 = undefined;
     this.pending.p2 = undefined;
     this.pendingRaw.p1 = undefined;

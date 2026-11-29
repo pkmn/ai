@@ -105,6 +105,11 @@ fi
 
 git merge --ff-only origin/main
 
+# Pull private ops/audit repo if cloned into gitignored `private/`
+if [[ -d private/.git ]]; then
+    git -C private pull --ff-only origin main
+fi
+
 if [ "$NEEDS_COMPILE" -ne 0 ]; then
     # Update dependencies if package.json has changed (`npm_config_allow_git=all` for npm 12+)
     git diff --quiet "$HEAD" package.json teams/package.json >/dev/null ||

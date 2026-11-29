@@ -279,6 +279,65 @@ describe('system telemetry parsers & TrafficTracker', () => {
     }
   });
 
+  test('ArenaHostMonitor reloads audit-status.json when file mtime changes', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-audit-mon-'));
+    try {
+      const stateDbPath = path.join(tmpDir, 'arena.sqlite');
+      const auditStatusPath = path.join(tmpDir, 'audit-status.json');
+      fs.writeFileSync(stateDbPath, 'sqlite');
+      let now = 1_760_000_000;
+      const monitor = new system.ArenaHostMonitor({
+        stateDbPath,
+        getOutboxCount: () => 0,
+        isArchiveMounted: () => false,
+        archiveStatusPath: path.join(tmpDir, 'archive-status.json'),
+        updatesStatusPath: path.join(tmpDir, 'updates-status.json'),
+        auditStatusPath,
+        now: () => now,
+      });
+
+      const before = await monitor.refreshFast(false);
+      expect(before.audit).toBeUndefined();
+
+      fs.writeFileSync(
+        auditStatusPath,
+        JSON.stringify({
+          completedAt: now,
+          gamesScanned: 120,
+          flags: [],
+        })
+      );
+      now += 65;
+      const clean = await monitor.refreshFast(false);
+      expect(clean.audit).toEqual({completedAt: 1_760_000_000, gamesScanned: 120, flags: []});
+
+      fs.writeFileSync(
+        auditStatusPath,
+        JSON.stringify({
+          completedAt: now,
+          gamesScanned: 240,
+          flags: [{
+            versionId: 9,
+            slug: 'shady',
+            version: '1.0.0',
+            ladderId: 'gen1ou20261109',
+            severity: 'high',
+            summary: 'telemetry anomaly',
+            games: 24,
+          }],
+        })
+      );
+      const bumped = new Date(Date.now() + 2000);
+      fs.utimesSync(auditStatusPath, bumped, bumped);
+      now += 65;
+      const flagged = await monitor.refreshFast(false);
+      expect(flagged.audit?.flags).toHaveLength(1);
+      expect(flagged.audit?.flags[0].slug).toBe('shady');
+    } finally {
+      fs.rmSync(tmpDir, {recursive: true, force: true});
+    }
+  });
+
   test('Database.getRecentFaultSummary counts faulted matches within the 24h window', () => {
     const now = 1_760_000_000;
     const db = new Database(':memory:', {now});

@@ -174,6 +174,15 @@ function swapWinHistory(
   }));
 }
 
+function heartbeatSlotInfo(
+  info: arena.PublicAgentInfo | undefined,
+  isRandom: boolean
+): arena.PublicAgentInfo | undefined {
+  if (!info) return undefined;
+  if (isRandom) return info;
+  return info.win !== undefined ? {win: info.win} : undefined;
+}
+
 export interface Options {
   client: arena.Client;
   stateDb: db.Database;
@@ -1661,7 +1670,7 @@ export class Coordinator {
       p1: {spec: match.p2.spec, teamPacked: match.p1.teamPacked},
       p2: {spec: match.p1.spec, teamPacked: match.p2.teamPacked},
       sendUtm: !isRandom,
-      recordAiLogs: match.teamMode !== 'harvested',
+      recordAiLogs: true,
       liveInfo: isRandom,
       maxTurns: this.maxTurns,
       devMode: this.devMode,
@@ -1670,7 +1679,9 @@ export class Coordinator {
           ? arbiter.rewriteBlindPlayerNames(info.omniscientLog, match.p2.name, match.p1.name)
             .split('\n')
           : undefined;
-        const winHistory = isRandom ? swapWinHistory(info.winHistory) : undefined;
+        const winHistory = swapWinHistory(info.winHistory);
+        const p1Info = heartbeatSlotInfo(info.p2.info, isRandom);
+        const p2Info = heartbeatSlotInfo(info.p1.info, isRandom);
         await this.sendMatchHeartbeat(match, {
           game: 2,
           phase: info.phase,
@@ -1690,7 +1701,7 @@ export class Coordinator {
             ram: info.p2.ram,
             ...(info.p2.cpuCores !== undefined ? {cpuCores: info.p2.cpuCores} : {}),
             team: match.p2.teamLabel,
-            ...(isRandom && info.p2.info ? {info: info.p2.info} : {}),
+            ...(p1Info ? {info: p1Info} : {}),
           },
           p2: {
             bankSeconds: info.p1.bankSeconds,
@@ -1701,7 +1712,7 @@ export class Coordinator {
             ram: info.p1.ram,
             ...(info.p1.cpuCores !== undefined ? {cpuCores: info.p1.cpuCores} : {}),
             team: match.p1.teamLabel,
-            ...(isRandom && info.p1.info ? {info: info.p1.info} : {}),
+            ...(p2Info ? {info: p2Info} : {}),
           },
           ...(lines || info.p1.pokemon || info.p2.pokemon
             ? {
@@ -1734,7 +1745,9 @@ export class Coordinator {
     this.writeArchivedGameLog(match.ladderId, match.id, 'b', g2Log, match.startedAt);
 
     const matchTimers = await sim.getTimerSettings(match.format, match.version);
-    const g2WinHistory = isRandom ? swapWinHistory(g2Res.winHistory) : undefined;
+    const g2WinHistory = swapWinHistory(g2Res.winHistory);
+    const g2P1Info = heartbeatSlotInfo(g2Res.p2.info, isRandom);
+    const g2P2Info = heartbeatSlotInfo(g2Res.p1.info, isRandom);
     await this.sendMatchHeartbeat(match, {
       game: 2,
       turn: g2Res.turns,
@@ -1750,7 +1763,7 @@ export class Coordinator {
         ram: g2Res.p2.peakRam,
         ...(g2Res.p2.cpuCores !== undefined ? {cpuCores: g2Res.p2.cpuCores} : {}),
         team: match.p2.teamLabel,
-        ...(isRandom && g2Res.p2.info ? {info: g2Res.p2.info} : {}),
+        ...(g2P1Info ? {info: g2P1Info} : {}),
       },
       p2: {
         bankSeconds: g2Res.p1.bankSeconds,
@@ -1759,7 +1772,7 @@ export class Coordinator {
         ram: g2Res.p1.peakRam,
         ...(g2Res.p1.cpuCores !== undefined ? {cpuCores: g2Res.p1.cpuCores} : {}),
         team: match.p1.teamLabel,
-        ...(isRandom && g2Res.p1.info ? {info: g2Res.p1.info} : {}),
+        ...(g2P2Info ? {info: g2P2Info} : {}),
       },
       ...(isRandom || g2Res.p1.pokemon || g2Res.p2.pokemon
         ? {
@@ -2180,7 +2193,7 @@ export class Coordinator {
         p1: {spec: p1Spec, teamPacked: sampled.t1},
         p2: {spec: p2Spec, teamPacked: sampled.t2},
         sendUtm: !isRandom,
-        recordAiLogs: ladder.team !== 'harvested',
+        recordAiLogs: true,
         liveInfo: isRandom,
         maxTurns: this.maxTurns,
         devMode: this.devMode,
@@ -2189,6 +2202,8 @@ export class Coordinator {
             ? arbiter.rewriteBlindPlayerNames(info.omniscientLog, e1.agentName, e2.agentName)
               .split('\n')
             : undefined;
+          const p1Info = heartbeatSlotInfo(info.p1.info, isRandom);
+          const p2Info = heartbeatSlotInfo(info.p2.info, isRandom);
           await this.sendMatchHeartbeat(match, {
             game: 1,
             phase: info.phase,
@@ -2207,7 +2222,7 @@ export class Coordinator {
               ram: info.p1.ram,
               ...(info.p1.cpuCores !== undefined ? {cpuCores: info.p1.cpuCores} : {}),
               team: sampled.t1Label,
-              ...(isRandom && info.p1.info ? {info: info.p1.info} : {}),
+              ...(p1Info ? {info: p1Info} : {}),
             },
             p2: {
               bankSeconds: info.p2.bankSeconds,
@@ -2218,7 +2233,7 @@ export class Coordinator {
               ram: info.p2.ram,
               ...(info.p2.cpuCores !== undefined ? {cpuCores: info.p2.cpuCores} : {}),
               team: sampled.t2Label,
-              ...(isRandom && info.p2.info ? {info: info.p2.info} : {}),
+              ...(p2Info ? {info: p2Info} : {}),
             },
             ...(lines || info.p1.pokemon || info.p2.pokemon
               ? {
@@ -2229,7 +2244,7 @@ export class Coordinator {
                 },
               }
               : {}),
-            ...(isRandom && info.winHistory ? {winHistory: info.winHistory} : {}),
+            ...(info.winHistory ? {winHistory: info.winHistory} : {}),
           });
         },
       });
@@ -2245,12 +2260,15 @@ export class Coordinator {
         e2.agentName
       );
       this.writeArchivedGameLog(ladder.id, matchId, 'a', g1Log, now);
+      const g1CompletedAt = Math.floor(Date.now() / 1000);
       const ladderTimers = await sim.getTimerSettings(ladder.format, ladder.version);
+      const g1P1Info = heartbeatSlotInfo(g1Res.p1.info, isRandom);
+      const g1P2Info = heartbeatSlotInfo(g1Res.p2.info, isRandom);
       await this.sendMatchHeartbeat(match, {
         game: 1,
         turn: g1Res.turns,
         activeSlot: 'p1',
-        turnStartedAt: Math.floor(Date.now() / 1000),
+        turnStartedAt: g1CompletedAt,
         turnBudgetSeconds: ladderTimers.maxPerTurnSeconds,
         incrementSeconds: ladderTimers.addPerTurnSeconds,
         p1: {
@@ -2260,7 +2278,7 @@ export class Coordinator {
           ram: g1Res.p1.peakRam,
           ...(g1Res.p1.cpuCores !== undefined ? {cpuCores: g1Res.p1.cpuCores} : {}),
           team: sampled.t1Label,
-          ...(isRandom && g1Res.p1.info ? {info: g1Res.p1.info} : {}),
+          ...(g1P1Info ? {info: g1P1Info} : {}),
         },
         p2: {
           bankSeconds: g1Res.p2.bankSeconds,
@@ -2269,7 +2287,7 @@ export class Coordinator {
           ram: g1Res.p2.peakRam,
           ...(g1Res.p2.cpuCores !== undefined ? {cpuCores: g1Res.p2.cpuCores} : {}),
           team: sampled.t2Label,
-          ...(isRandom && g1Res.p2.info ? {info: g1Res.p2.info} : {}),
+          ...(g1P2Info ? {info: g1P2Info} : {}),
         },
         ...(isRandom || g1Res.p1.pokemon || g1Res.p2.pokemon
           ? {
@@ -2280,7 +2298,7 @@ export class Coordinator {
             },
           }
           : {}),
-        ...(isRandom && g1Res.winHistory ? {winHistory: g1Res.winHistory} : {}),
+        ...(g1Res.winHistory ? {winHistory: g1Res.winHistory} : {}),
       });
 
       const g1FinalHealth = arena.extractBattlePokemonHealth({

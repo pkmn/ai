@@ -349,6 +349,7 @@ function singlesLiveState(
       turnStartedAt: NOW_SECONDS - 5,
       turnBudgetSeconds: 132,
       incrementSeconds: 10,
+      coarseTelemetry: true,
       game1Summary: {
         winnerSlot: 'p2',
         turns: 34,
@@ -392,9 +393,10 @@ function singlesLiveState(
         version: '1.4.0',
         bankSeconds: 132,
         lastTurnMillis: 390,
-        meanTurnMillis: 415,
-        ram: 1090,
-        cpuCores: 2.9,
+        meanTurnMillis: 410,
+        ram: 1088,
+        cpuCores: 3.0,
+        info: {win: 0.72},
         pokemon: p1Pokemon,
       },
       p2: {
@@ -403,9 +405,9 @@ function singlesLiveState(
         version: '1.0.2',
         bankSeconds: 126,
         lastTurnMillis: 360,
-        meanTurnMillis: 375,
-        ram: 920,
-        cpuCores: 2.2,
+        meanTurnMillis: 380,
+        ram: 912,
+        cpuCores: 2.0,
         pokemon: [
           {percent: 45, color: 'yellow'},
           {percent: 0, color: 'fainted'},
@@ -415,6 +417,13 @@ function singlesLiveState(
           {percent: 16, color: 'red'},
         ],
       },
+      winHistory: [
+        {turn: 0, p1: 0.51},
+        {turn: 6, p1: 0.46},
+        {turn: 12, p1: 0.58},
+        {turn: 18, p1: 0.65},
+        {turn: 24, p1: 0.72},
+      ],
     },
   };
 }
@@ -973,14 +982,16 @@ export function buildScenarios(wikiSha: string): Scenario[] {
             turnStartedAt: NOW_SECONDS - 3,
             turnBudgetSeconds: 55,
             incrementSeconds: base.incrementSeconds,
+            coarseTelemetry: true,
             p1: {
               ...base.p1,
               bankSeconds: 382,
-              lastTurnMillis: 265,
-              meanTurnMillis: 262,
-              ram: 840,
-              cpuCores: 2.9,
+              lastTurnMillis: 260,
+              meanTurnMillis: 260,
+              ram: 848,
+              cpuCores: 3.0,
               team: base.p2.team,
+              info: {win: 0.64},
               pokemon: [
                 {percent: 98, color: 'green'},
                 {percent: 42, color: 'yellow'},
@@ -992,10 +1003,11 @@ export function buildScenarios(wikiSha: string): Scenario[] {
               ...base.p2,
               bankSeconds: 365,
               lastTurnMillis: 310,
-              meanTurnMillis: 298,
-              ram: 1860,
-              cpuCores: 4.1,
+              meanTurnMillis: 300,
+              ram: 1856,
+              cpuCores: 4.0,
               team: base.p1.team,
+              info: {win: 0.39},
               pokemon: [
                 {percent: 0, color: 'fainted'},
                 {percent: 14, color: 'red'},
@@ -1003,6 +1015,14 @@ export function buildScenarios(wikiSha: string): Scenario[] {
                 {percent: 35, color: 'yellow'},
               ],
             },
+            winHistory: [
+              {turn: 0, p1: 0.52, p2: 0.48},
+              {turn: 1, p1: 0.49, p2: 0.53},
+              {turn: 2, p1: 0.56, p2: 0.46},
+              {turn: 3, p1: 0.61, p2: 0.41},
+              {turn: 4, p1: 0.58, p2: 0.44},
+              {turn: 5, p1: 0.64, p2: 0.39},
+            ],
           },
         });
         return () => {
@@ -2108,6 +2128,50 @@ export function buildScenarios(wikiSha: string): Scenario[] {
       },
     },
     {
+      name: 'admin-audit',
+      section: 'account',
+      title: 'Admin (Audit Flags)',
+      path: '/admin/',
+      githubUser: 'scheibo',
+      setup: fixture => {
+        const prev = fixture.arenaHandle.getState().arenaSystem;
+        if (prev) {
+          fixture.arenaHandle.setArenaSystem({
+            ...prev,
+            audit: {
+              completedAt: NOW_SECONDS - 1800,
+              gamesScanned: 4120,
+              flags: [
+                {
+                  versionId: 12,
+                  slug: '0-error',
+                  version: '1.2.0',
+                  ladderId: VGC_LADDER_ID,
+                  severity: 'high',
+                  summary: 'telemetry anomaly A',
+                  detail: 'flagged across 38 recent games',
+                  games: 38,
+                },
+                {
+                  versionId: 19,
+                  slug: 'foul-play',
+                  version: '1.4.0',
+                  ladderId: SV_LADDER_ID,
+                  severity: 'warn',
+                  summary: 'telemetry anomaly B',
+                  detail: 'flagged across 29 recent games',
+                  games: 29,
+                },
+              ],
+            },
+          }, NOW_SECONDS - 14);
+        }
+        return () => {
+          if (prev) fixture.arenaHandle.setArenaSystem(prev, NOW_SECONDS - 14);
+        };
+      },
+    },
+    {
       name: 'admin-pool-wipe',
       section: 'account',
       title: 'Admin (Saved Pool Wipe)',
@@ -2663,6 +2727,11 @@ async function startFixture(): Promise<Fixture> {
       backupCount: 30,
       lastArchiveUploadAt: NOW_SECONDS - 4 * 3600 + 180,
       checkedAt: NOW_SECONDS - 4 * 3600 + 200,
+    },
+    audit: {
+      completedAt: NOW_SECONDS - 4 * 3600 + 240,
+      gamesScanned: 4120,
+      flags: [],
     },
     database: {
       dbBytes: 12 * MIB,

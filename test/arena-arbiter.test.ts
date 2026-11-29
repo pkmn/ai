@@ -916,11 +916,19 @@ describe('TimeSlicedArenaGame', () => {
         liveInfo: true,
       }).run();
       const aiLines = recorded.omniscientLog.split('\n').filter(l => l.startsWith('|ai|'));
-      expect(aiLines.length).toBeGreaterThanOrEqual(2);
-      expect(aiLines.every(l => l.startsWith('|ai|p1|'))).toBe(true);
-      expect(aiLines.some(l => l.includes('"depth":4'))).toBe(false);
-      expect(aiLines.some(l => l.includes('policy'))).toBe(false);
-      expect(aiLines[0]).toContain('"depth":6,"seldepth":12,"nodes":2000,"nps":10000');
+      expect(aiLines.length).toBeGreaterThanOrEqual(4);
+      const p1AiLines = aiLines.filter(l => l.startsWith('|ai|p1|'));
+      const p2AiLines = aiLines.filter(l => l.startsWith('|ai|p2|'));
+      expect(p1AiLines.length).toBeGreaterThanOrEqual(2);
+      expect(p2AiLines.length).toBeGreaterThanOrEqual(2);
+      expect(p1AiLines.some(l => l.includes('"depth":4'))).toBe(false);
+      expect(p1AiLines.some(l => l.includes('policy'))).toBe(false);
+      expect(p1AiLines[0]).toContain('"depth":6,"seldepth":12,"nodes":2000,"nps":10000');
+      expect(p1AiLines[0]).toContain('"wall":');
+      expect(p1AiLines[0]).toContain('"ram":');
+      // Silent p2 still records host timing/RAM on |ai|p2| without any /info fields.
+      expect(p2AiLines[0]).toContain('"wall":');
+      expect(p2AiLines[0]).not.toContain('"win":');
       expect(recorded.p1.info?.depth).toBe(6);
       expect(recorded.p2.info).toBeUndefined();
       expect(recorded.p1.infoCompliance?.decisions).toBeGreaterThanOrEqual(2);
@@ -942,6 +950,45 @@ describe('TimeSlicedArenaGame', () => {
     } finally {
       fs.rmSync(dir, {recursive: true, force: true});
     }
+  });
+
+  test('countLegalChoices distinguishes forced single-choice turns', () => {
+    expect(arbiter.countLegalChoices({teamPreview: true})).toBeUndefined();
+    expect(
+      arbiter.countLegalChoices({
+        active: [{moves: [{disabled: false}, {disabled: true}], trapped: true}],
+        side: {
+          pokemon: [
+            {active: true, condition: '100/100'},
+            {active: false, condition: '100/100'},
+          ],
+        },
+      })
+    ).toBe(1);
+    expect(
+      arbiter.countLegalChoices({
+        forceSwitch: [true],
+        side: {
+          pokemon: [
+            {active: true, condition: '0 fnt'},
+            {active: false, condition: '80/100'},
+            {active: false, condition: '0 fnt'},
+          ],
+        },
+      })
+    ).toBe(1);
+    expect(
+      arbiter.countLegalChoices({
+        active: [{moves: [{disabled: false}, {disabled: false}, {disabled: false}]}],
+        side: {
+          pokemon: [
+            {active: true, condition: '100/100'},
+            {active: false, condition: '100/100'},
+            {active: false, condition: '50/100'},
+          ],
+        },
+      })
+    ).toBe(5);
   });
 
   test('InfoCoalescer classifies full, partial, and none per-choice compliance', () => {

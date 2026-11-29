@@ -158,6 +158,16 @@ if [[ "$(date -u +%d)" == "01" ]]; then
   done
 fi
 
+# 2b. Run optional private telemetry audit script (writes /opt/arena/state/audit-status.json)
+if [[ -x "/opt/arena/repo/private/audit" ]]; then
+  "/opt/arena/repo/private/audit" \
+    --logs "$LOG_ROOT" \
+    --db "$STATE_DB" \
+    --staging "$STAGE_DIR" \
+    --out "/opt/arena/state/audit-status.json" \
+    --alert || true
+fi
+
 # 3. Sync archives, cold agent bundles, and database backups to Google Cloud Storage
 if command -v gcloud >/dev/null 2>&1 && [[ -n "${ARENA_GCS_SYNC:-}" ]]; then
   gcloud storage rsync -r "$LOG_ROOT" "${GCS_BUCKET}/archives"

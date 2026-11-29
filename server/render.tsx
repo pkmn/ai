@@ -130,18 +130,22 @@ function formatCompactCount(n: number): string {
   return String(Math.round(n));
 }
 
-function formatWinPct(win: number): string {
-  return `${(win * 100).toFixed(1)}%`;
+function formatWinPct(win: number, integer?: boolean): string {
+  return integer ? `${Math.round(win * 100)}%` : `${(win * 100).toFixed(1)}%`;
 }
 
 export function renderAiStatsHtml(
   slot: 'p1' | 'p2',
-  info: arena.PublicAgentInfo | undefined
+  info: arena.PublicAgentInfo | undefined,
+  opts?: {integerWinPct?: boolean}
 ): string {
   if (!info) return '<span class="ai-silent">no /info telemetry</span>';
   const parts: string[] = [];
   if (info.win !== undefined) {
-    parts.push(`<span>Win <span class="ai-win-${slot}">${formatWinPct(info.win)}</span></span>`);
+    parts.push(
+      `<span>Win <span class="ai-win-${slot}">${formatWinPct(info.win, opts?.integerWinPct)}` +
+      '</span></span>'
+    );
   }
   if (info.depth !== undefined) {
     const depthText = info.seldepth !== undefined
@@ -166,21 +170,23 @@ export function renderAiWinBarHtml(
   p1Name: string,
   p2Name: string,
   p1Info: arena.PublicAgentInfo | undefined,
-  p2Info: arena.PublicAgentInfo | undefined
+  p2Info: arena.PublicAgentInfo | undefined,
+  opts?: {integerWinPct?: boolean}
 ): string {
   const p1WinRaw = p1Info?.win;
   const p2WinRaw = p2Info?.win;
   if (p1WinRaw === undefined && p2WinRaw === undefined) return '';
+  const integer = opts?.integerWinPct;
   const p1Win = p1WinRaw ?? (1 - p2WinRaw!);
   const p2ViewOfP1 = p2WinRaw !== undefined ? 1 - p2WinRaw : undefined;
   const fillPct = Math.max(3, Math.min(97, p1Win * 100));
   const tipParts: string[] = [];
-  if (p1WinRaw !== undefined) tipParts.push(`${p1Name} (P1): ${formatWinPct(p1WinRaw)}`);
-  if (p2WinRaw !== undefined) tipParts.push(`${p2Name} (P2): ${formatWinPct(p2WinRaw)}`);
+  if (p1WinRaw !== undefined) tipParts.push(`${p1Name} (P1): ${formatWinPct(p1WinRaw, integer)}`);
+  if (p2WinRaw !== undefined) tipParts.push(`${p2Name} (P2): ${formatWinPct(p2WinRaw, integer)}`);
   const markHtml = p1WinRaw !== undefined && p2ViewOfP1 !== undefined
     ? `<div class="ai-winbar-mark" style="left:calc(${(p2ViewOfP1 * 100).toFixed(1)}% - 1.5px)" ` +
       `title="${util.escapeHtml(p2Name)} estimate of ${util.escapeHtml(p1Name)} win%: ` +
-      `${formatWinPct(p2ViewOfP1)}"></div>`
+      `${formatWinPct(p2ViewOfP1, integer)}"></div>`
     : '';
   return `<div class="ai-winbar-track" title="${util.escapeHtml(tipParts.join(' · '))}">` +
     `<div class="ai-winbar-fill" style="width:${fillPct.toFixed(1)}%"></div>` +
@@ -191,7 +197,7 @@ export function renderAiWinBarHtml(
 
 export function renderAiWinChartHtml(
   points: readonly arena.WinHistoryPoint[] | undefined,
-  opts?: {activeTurn?: number; interactive?: boolean}
+  opts?: {activeTurn?: number; interactive?: boolean; integerWinPct?: boolean}
 ): string {
   if (!points || points.length === 0) return '';
   const hasP1 = points.some(pt => pt.p1 !== undefined);
@@ -258,8 +264,8 @@ export function renderAiWinChartHtml(
       const pt = points[i];
       const rx = Math.max(padL, xFor(i) - step / 2);
       const tipParts = [`Turn ${pt.turn}`];
-      if (pt.p1 !== undefined) tipParts.push(`P1 ${formatWinPct(pt.p1)}`);
-      if (pt.p2 !== undefined) tipParts.push(`P2 ${formatWinPct(pt.p2)}`);
+      if (pt.p1 !== undefined) tipParts.push(`P1 ${formatWinPct(pt.p1, opts?.integerWinPct)}`);
+      if (pt.p2 !== undefined) tipParts.push(`P2 ${formatWinPct(pt.p2, opts?.integerWinPct)}`);
       hits += `<rect class="ai-chart-hit" x="${rx.toFixed(1)}" y="${padT}" ` +
         `width="${step.toFixed(1)}" height="${plotH}" fill="transparent" ` +
         `data-seek-turn="${pt.turn}"><title>${tipParts.join(' · ')}</title></rect>`;
@@ -329,7 +335,12 @@ export function renderAiPanelHtml(
   p1Info: arena.PublicAgentInfo | undefined,
   p2Info: arena.PublicAgentInfo | undefined,
   winHistory: readonly arena.WinHistoryPoint[] | undefined,
-  opts?: {showStrip?: boolean; activeTurn?: number; interactive?: boolean}
+  opts?: {
+    showStrip?: boolean;
+    activeTurn?: number;
+    interactive?: boolean;
+    integerWinPct?: boolean;
+  }
 ): string {
   const showStrip = opts?.showStrip !== false;
   const hasInfo = Boolean(p1Info || p2Info);
@@ -338,12 +349,12 @@ export function renderAiPanelHtml(
   const stripHtml = showStrip && hasInfo
     ? '<div class="ai-strip">' +
         '<div class="ai-strip-side"><span class="ai-slot-tag">P1</span>' +
-          `${renderAiStatsHtml('p1', p1Info)}</div>` +
+          `${renderAiStatsHtml('p1', p1Info, opts)}</div>` +
         '<div class="ai-strip-side"><span class="ai-slot-tag">P2</span>' +
-          `${renderAiStatsHtml('p2', p2Info)}</div>` +
+          `${renderAiStatsHtml('p2', p2Info, opts)}</div>` +
       '</div>'
     : '';
-  const barHtml = renderAiWinBarHtml(p1Name, p2Name, p1Info, p2Info);
+  const barHtml = renderAiWinBarHtml(p1Name, p2Name, p1Info, p2Info, opts);
   const chartHtml = renderAiWinChartHtml(winHistory, opts);
   return stripHtml + barHtml + chartHtml;
 }
@@ -363,14 +374,17 @@ export function buildAiPanelClientJs(): string {
       return String(Math.round(n));
     };
 
-    const formatWinPct = w => (w * 100).toFixed(1) + '%';
+    const formatWinPct = (w, integer) =>
+      integer ? (Math.round(w * 100) + '%') : ((w * 100).toFixed(1) + '%');
 
-    const renderAiStatsHtml = (slot, info) => {
+    const renderAiStatsHtml = (slot, info, opts) => {
       if (!info) return '<span class="ai-silent">no /info telemetry</span>';
+      const integer = Boolean(opts && opts.integerWinPct);
       const parts = [];
       if (typeof info.win === 'number') {
         parts.push(
-          '<span>Win <span class="ai-win-' + slot + '">' + formatWinPct(info.win) + '</span></span>'
+          '<span>Win <span class="ai-win-' + slot + '">' + formatWinPct(info.win, integer) +
+          '</span></span>'
         );
       }
       if (typeof info.depth === 'number') {
@@ -396,20 +410,21 @@ export function buildAiPanelClientJs(): string {
       return parts.join('<span class="muted">·</span>');
     };
 
-    const renderAiWinBarHtml = (p1Name, p2Name, p1Info, p2Info) => {
+    const renderAiWinBarHtml = (p1Name, p2Name, p1Info, p2Info, opts) => {
       const hasP1 = Boolean(p1Info && typeof p1Info.win === 'number');
       const hasP2 = Boolean(p2Info && typeof p2Info.win === 'number');
       if (!hasP1 && !hasP2) return '';
+      const integer = Boolean(opts && opts.integerWinPct);
       const p1Win = hasP1 ? p1Info.win : (1 - p2Info.win);
       const p2ViewOfP1 = hasP2 ? (1 - p2Info.win) : undefined;
       const fillPct = Math.max(3, Math.min(97, p1Win * 100));
       const tipParts = [];
-      if (hasP1) tipParts.push(p1Name + ' (P1): ' + formatWinPct(p1Info.win));
-      if (hasP2) tipParts.push(p2Name + ' (P2): ' + formatWinPct(p2Info.win));
+      if (hasP1) tipParts.push(p1Name + ' (P1): ' + formatWinPct(p1Info.win, integer));
+      if (hasP2) tipParts.push(p2Name + ' (P2): ' + formatWinPct(p2Info.win, integer));
       const markHtml = (hasP1 && hasP2 && p2ViewOfP1 !== undefined)
         ? '<div class="ai-winbar-mark" style="left:calc(' + (p2ViewOfP1 * 100).toFixed(1) +
           '% - 1.5px)" title="' + escAi(p2Name) + ' estimate of ' + escAi(p1Name) + ' win%: ' +
-          formatWinPct(p2ViewOfP1) + '"></div>'
+          formatWinPct(p2ViewOfP1, integer) + '"></div>'
         : '';
       return '<div class="ai-winbar-track" title="' + escAi(tipParts.join(' · ')) + '">' +
         '<div class="ai-winbar-fill" style="width:' + fillPct.toFixed(1) + '%"></div>' +
@@ -470,13 +485,14 @@ export function buildAiPanelClientJs(): string {
       const heading = 'Win probability';
       let hits = '';
       if (interactive) {
+        const integer = Boolean(opts && opts.integerWinPct);
         const step = points.length <= 1 ? plotW : plotW / (points.length - 1);
         for (let i = 0; i < points.length; i++) {
           const pt = points[i];
           const rx = Math.max(padL, xFor(i) - step / 2);
           const tips = ['Turn ' + pt.turn];
-          if (typeof pt.p1 === 'number') tips.push('P1 ' + formatWinPct(pt.p1));
-          if (typeof pt.p2 === 'number') tips.push('P2 ' + formatWinPct(pt.p2));
+          if (typeof pt.p1 === 'number') tips.push('P1 ' + formatWinPct(pt.p1, integer));
+          if (typeof pt.p2 === 'number') tips.push('P2 ' + formatWinPct(pt.p2, integer));
           hits += '<rect class="ai-chart-hit" x="' + rx.toFixed(1) + '" y="' + padT +
             '" width="' + step.toFixed(1) + '" height="' + plotH +
             '" fill="transparent" data-seek-turn="' + pt.turn + '"><title>' +
@@ -550,13 +566,13 @@ export function buildAiPanelClientJs(): string {
       const stripHtml = (showStrip && hasInfo)
         ? '<div class="ai-strip">' +
             '<div class="ai-strip-side"><span class="ai-slot-tag">P1</span>' +
-              renderAiStatsHtml('p1', p1Info) + '</div>' +
+              renderAiStatsHtml('p1', p1Info, opts) + '</div>' +
             '<div class="ai-strip-side"><span class="ai-slot-tag">P2</span>' +
-              renderAiStatsHtml('p2', p2Info) + '</div>' +
+              renderAiStatsHtml('p2', p2Info, opts) + '</div>' +
           '</div>'
         : '';
       return stripHtml +
-        renderAiWinBarHtml(p1Name, p2Name, p1Info, p2Info) +
+        renderAiWinBarHtml(p1Name, p2Name, p1Info, p2Info, opts) +
         renderAiWinChartHtml(winHistory, opts);
     };
 
@@ -575,8 +591,17 @@ export function buildAiPanelClientJs(): string {
         const slot = line.slice(4, 6);
         if ((slot !== 'p1' && slot !== 'p2') || line[6] !== '|') continue;
         try {
-          const info = JSON.parse(line.slice(7));
-          if (!info || typeof info !== 'object' || Array.isArray(info)) continue;
+          const parsed = JSON.parse(line.slice(7));
+          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) continue;
+          const info = {};
+          let hasDisplayField = false;
+          for (const k of ['win', 'depth', 'seldepth', 'nodes', 'nps']) {
+            if (typeof parsed[k] === 'number') {
+              info[k] = parsed[k];
+              hasDisplayField = true;
+            }
+          }
+          if (!hasDisplayField) continue;
           let entry = byTurn.get(curTurn);
           if (!entry) {
             entry = {turn: curTurn};
@@ -1400,8 +1425,14 @@ function buildBattlesScript(
       const teamHtml = renderTeamSpanHtml(slotData.team);
       const orbsHtml = renderPokemonOrbsHtml(slotData.pokemon);
       const showAi = Boolean((live.p1 && live.p1.info) || (live.p2 && live.p2.info));
+      const aiTitle = live.coarseTelemetry
+        ? ' title="Live telemetry is rounded and slightly jittered on private-team ladders; ' +
+          'exact stats are recorded after the game"'
+        : '';
       const aiHtml = showAi
-        ? '<div class="slot-ai">' + renderAiStatsHtml(key, slotData.info) + '</div>'
+        ? '<div class="slot-ai"' + aiTitle + '>' +
+          renderAiStatsHtml(key, slotData.info, {integerWinPct: Boolean(live.coarseTelemetry)}) +
+          '</div>'
         : '';
       return '<div class="slot-card ' + (isRunning ? 'running' : 'paused') +
         '" id="slot-' + key + '">' +
@@ -1487,7 +1518,7 @@ function buildBattlesScript(
         l.p1.info,
         l.p2.info,
         l.winHistory,
-        {showStrip: false, activeTurn: l.turn}
+        {showStrip: false, activeTurn: l.turn, integerWinPct: Boolean(l.coarseTelemetry)}
       );
       const livePanelAiHtml = liveAiHtml
         ? '<div class="ai-panel">' + liveAiHtml + '</div>'
@@ -3999,7 +4030,17 @@ function renderLiveSlotCard(
         {renderTeamSpanNode(slotData.team)}
       </div>
       {(live.p1.info || live.p2.info) && (
-        <div className='slot-ai'>{util.raw(renderAiStatsHtml(key, slotData.info))}</div>
+        <div
+          className='slot-ai'
+          title={live.coarseTelemetry
+            ? 'Live telemetry is rounded and slightly jittered on private-team ladders; ' +
+              'exact stats are recorded after the game'
+            : undefined}
+        >
+          {util.raw(
+            renderAiStatsHtml(key, slotData.info, {integerWinPct: Boolean(live.coarseTelemetry)})
+          )}
+        </div>
       )}
     </div>
   );
@@ -4089,7 +4130,7 @@ export function renderLivePanelInner(
           l.p1.info,
           l.p2.info,
           l.winHistory,
-          {showStrip: false, activeTurn: l.turn}
+          {showStrip: false, activeTurn: l.turn, integerWinPct: Boolean(l.coarseTelemetry)}
         );
         return liveAiHtml ? <div className='ai-panel'>{util.raw(liveAiHtml)}</div> : undefined;
       })()}

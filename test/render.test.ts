@@ -4574,6 +4574,26 @@ describe('JSON route parity & retired pool archives', () => {
     expect(withoutStrip).toContain('ai-chart');
   });
 
+  test('formats integer win percentages when integerWinPct is enabled', () => {
+    const html = render.renderAiPanelHtml(
+      'Hydra',
+      'Vertex',
+      {win: 0.64},
+      {win: 0.39},
+      [{turn: 0, p1: 0.52, p2: 0.48}, {turn: 1, p1: 0.64, p2: 0.39}],
+      {interactive: true, integerWinPct: true}
+    );
+    expect(html).toContain('>64%<');
+    expect(html).toContain('>39%<');
+    expect(html).toContain('Hydra (P1): 64%');
+    expect(html).toContain('Vertex (P2): 39%');
+    expect(html).toContain('Turn 0 · P1 52% · P2 48%');
+    expect(html).not.toContain('>64.0%<');
+    expect(html).not.toContain('>39.0%<');
+    expect(html).not.toContain('P1): 64.0%');
+    expect(html).not.toContain('P2): 39.0%');
+  });
+
   test('battle viewer strips |ai| lines while supporting turn sync / seek messages', () => {
     const viewerDir = path.join(tmpDir, 'viewer-check');
     tournaments.renderBattleViewerPage(viewerDir);

@@ -3816,6 +3816,321 @@ describe('createServerApp production HTTP hardening', () => {
       }
     });
 
+  test('jitters non-random live win% to integer precision once per turn', async () => {
+    const app = polka();
+    const draws = [0.2, 0.1, 0.8, 0.3, 0.4, 0.7, 0.15, 0.25, 0.6, 0.35, 0.5, 0.9];
+    let drawIdx = 0;
+    const ctrl = arena.register(app, {
+      db,
+      arenaSecret: ARENA_SECRET,
+      publicDir: tmpDir,
+      random: () => draws[drawIdx++ % draws.length],
+    });
+    const srv = await startTestServer(app);
+    try {
+      const client = new arena.Client({serverUrl: srv.baseUrl, arenaSecret: ARENA_SECRET});
+      await client.sendHeartbeat({
+        heartbeatSeq: 1,
+        matchId: 'gen1ou-0000501',
+        ladderId: 'gen1ou20261109',
+        format: 'gen1ou',
+        game: 1,
+        turn: 1,
+        activeSlot: 'p1',
+        turnStartedAt: 1_760_000_300,
+        turnBudgetSeconds: 150,
+        incrementSeconds: 10,
+        p1: {
+          slug: '0-error',
+          name: '0 ERROR',
+          version: '1.0.0',
+          bankSeconds: 145,
+          lastTurnMillis: 420,
+          meanTurnMillis: 410,
+          ram: 812,
+          cpuCores: 2.3,
+          info: {win: 0.634, depth: 8, seldepth: 16, nodes: 50000, nps: 90000},
+        },
+        p2: {
+          slug: 'foul-play',
+          name: 'Foul Play',
+          version: '1.0.0',
+          bankSeconds: 142,
+          lastTurnMillis: 17,
+          meanTurnMillis: 17,
+          ram: 519,
+          cpuCores: 0.8,
+          info: {win: 0.382, nodes: 12000},
+        },
+        winHistory: [
+          {turn: 0, p1: 0.505, p2: 0.495},
+          {turn: 1, p1: 0.634, p2: 0.382},
+        ],
+      });
+
+      const first = ctrl.getLiveDocument(1_760_000_302).live!;
+      expect(first.coarseTelemetry).toBe(true);
+      expect(first.viewer).toBeUndefined();
+      expect(first.p1.info).toEqual({win: first.winHistory![1].p1});
+      expect(first.p2.info).toEqual({win: first.winHistory![1].p2});
+      expect(first.p1.info!.depth).toBeUndefined();
+      expect(first.p1.info!.nodes).toBeUndefined();
+      expect(first.p2.info!.nodes).toBeUndefined();
+      const allWins = first.winHistory!
+        .flatMap(pt => [pt.p1, pt.p2])
+        .filter((w): w is number => w !== undefined);
+      expect(allWins).toHaveLength(4);
+      for (const w of allWins) {
+        expect(Math.round(w * 100)).toBeCloseTo(w * 100, 6);
+      }
+      expect(Math.abs(first.winHistory![1].p1! - 0.634)).toBeLessThanOrEqual(0.085);
+      expect(Math.abs(first.winHistory![1].p2! - 0.382)).toBeLessThanOrEqual(0.085);
+      expect(first.p1.ram % 16).toBe(0);
+      expect(first.p2.ram % 16).toBe(0);
+      expect(first.p1.cpuCores).toBe(2.5);
+      expect(first.p2.cpuCores).toBe(1);
+      expect(first.p2.lastTurnMillis).toBeGreaterThanOrEqual(14);
+      expect(first.p2.lastTurnMillis).toBeLessThanOrEqual(20);
+
+      // Next turn heartbeat must reuse previously jittered Turn 0/1 values without resampling.
+      await client.sendHeartbeat({
+        heartbeatSeq: 2,
+        matchId: 'gen1ou-0000501',
+        ladderId: 'gen1ou20261109',
+        format: 'gen1ou',
+        game: 1,
+        turn: 2,
+        activeSlot: 'p2',
+        turnStartedAt: 1_760_000_305,
+        turnBudgetSeconds: 150,
+        incrementSeconds: 10,
+        p1: {
+          slug: '0-error',
+          name: '0 ERROR',
+          version: '1.0.0',
+          bankSeconds: 144,
+          lastTurnMillis: 450,
+          meanTurnMillis: 430,
+          ram: 816,
+          cpuCores: 2.4,
+          info: {win: 0.71},
+        },
+        p2: {
+          slug: 'foul-play',
+          name: 'Foul Play',
+          version: '1.0.0',
+          bankSeconds: 142,
+          lastTurnMillis: 17,
+          meanTurnMillis: 17,
+          ram: 519,
+          cpuCores: 0.8,
+          info: {win: 0.382},
+        },
+        winHistory: [
+          {turn: 0, p1: 0.505, p2: 0.495},
+          {turn: 1, p1: 0.634, p2: 0.382},
+          {turn: 2, p1: 0.71},
+        ],
+      });
+
+      const second = ctrl.getLiveDocument(1_760_000_306).live!;
+      expect(second.winHistory!.slice(0, 2)).toEqual(first.winHistory);
+      expect(second.p2.lastTurnMillis).toBe(first.p2.lastTurnMillis);
+      expect(second.p1.ram).toBeGreaterThanOrEqual(first.p1.ram);
+    } finally {
+      ctrl.close();
+      await srv.close();
+    }
+  });
+
+  test('preserves timeout boundaries in jitterLiveTurnMillis', () => {
+    // Force extreme positive and negative Box-Muller draws.
+    const positiveExtreme = () => 1e-9; // cos(2*pi*1e-9) ~= +1 -> +limit
+    let toggle = 0;
+    const negativeExtreme = () => (toggle++ % 2 === 0 ? 1e-9 : 0.5); // cos(pi) = -1 -> -limit
+
+    // Fast agent (17 ms) stays realistically fast.
+    expect(arena.jitterLiveTurnMillis(17, 150, positiveExtreme)).toBeLessThanOrEqual(20);
+    expect(arena.jitterLiveTurnMillis(17, 150, negativeExtreme)).toBeGreaterThanOrEqual(14);
+
+    // Near-timeout non-timed-out turn never crosses into >= budgetMillis.
+    expect(arena.jitterLiveTurnMillis(54_950, 55, positiveExtreme)).toBeLessThan(55_000);
+
+    // Actually timed-out turn never drops below budgetMillis.
+    expect(arena.jitterLiveTurnMillis(55_000, 55, negativeExtreme)).toBeGreaterThanOrEqual(55_000);
+  });
+
+  test('quantizes peak RAM monotonically in 16 MiB steps', () => {
+    const offset = 7.3;
+    let prev = 0;
+    for (const raw of [120, 128, 130, 512, 1024, 14_335]) {
+      const q = arena.quantizeLivePeakRam(raw, offset);
+      expect(q % 16).toBe(0);
+      expect(q).toBeGreaterThanOrEqual(prev);
+      expect(Math.abs(q - raw)).toBeLessThanOrEqual(16);
+      expect(q).toBeLessThan(14_336);
+      prev = q;
+    }
+    expect(arena.quantizeLivePeakRam(14_336, 0)).toBeGreaterThanOrEqual(14_336);
+  });
+
+  test('keeps random ladder live telemetry exact without coarseTelemetry', async () => {
+    db.syncLaddersFromYaml(
+      `${LADDERS_YAML}\n- name: RAND\n  format: gen9randombattle\n  version: '0.11.0'\n` +
+      '  id: gen9randombattle20261109\n  team: random\n  status: active\n',
+      1_760_000_000
+    );
+    const app = polka();
+    const ctrl = arena.register(app, {
+      db,
+      arenaSecret: ARENA_SECRET,
+      publicDir: tmpDir,
+      liveBroadcastDelayMaxMillis: 100,
+    });
+    const srv = await startTestServer(app);
+    try {
+      const client = new arena.Client({serverUrl: srv.baseUrl, arenaSecret: ARENA_SECRET});
+      await client.sendHeartbeat({
+        heartbeatSeq: 1,
+        matchId: 'gen9randombattle-0000502',
+        ladderId: 'gen9randombattle20261109',
+        format: 'gen9randombattle',
+        game: 1,
+        turn: 2,
+        activeSlot: 'p1',
+        turnStartedAt: 1_760_000_400,
+        turnBudgetSeconds: 150,
+        incrementSeconds: 10,
+        viewer: {lines: ['|player|p1|0 ERROR|1', '|turn|2']},
+        p1: {
+          slug: '0-error',
+          name: '0 ERROR',
+          version: '1.0.0',
+          bankSeconds: 148,
+          lastTurnMillis: 173,
+          meanTurnMillis: 169,
+          ram: 813,
+          cpuCores: 2.3,
+          info: {win: 0.634, depth: 6, nodes: 142000, nps: 95000},
+        },
+        p2: {
+          slug: 'foul-play',
+          name: 'Foul Play',
+          version: '1.0.0',
+          bankSeconds: 147,
+          lastTurnMillis: 211,
+          meanTurnMillis: 205,
+          ram: 719,
+          cpuCores: 1.7,
+          info: {win: 0.412, nodes: 31500},
+        },
+        winHistory: [{turn: 2, p1: 0.634, p2: 0.412}],
+      });
+
+      const live = ctrl.getLiveDocument(1_760_000_401).live!;
+      expect(live.coarseTelemetry).toBeUndefined();
+      expect(live.p1.lastTurnMillis).toBe(173);
+      expect(live.p1.meanTurnMillis).toBe(169);
+      expect(live.p1.ram).toBe(813);
+      expect(live.p1.cpuCores).toBe(2.3);
+      expect(live.p1.info).toEqual({win: 0.634, depth: 6, nodes: 142000, nps: 95000});
+      expect(live.winHistory).toEqual([{turn: 2, p1: 0.634, p2: 0.412}]);
+      expect(live.viewer?.lines).toEqual(['|player|p1|0 ERROR|1', '|turn|2']);
+    } finally {
+      ctrl.close();
+      await srv.close();
+    }
+  });
+
+  test('delays non-random live publication when liveBroadcastDelayMaxMillis is configured',
+    async () => {
+      const app = polka();
+      const ctrl = arena.register(app, {
+        db,
+        arenaSecret: ARENA_SECRET,
+        publicDir: tmpDir,
+        liveBroadcastDelayMaxMillis: 80,
+        random: () => 0.9,
+      });
+      const srv = await startTestServer(app);
+      try {
+        const client = new arena.Client({serverUrl: srv.baseUrl, arenaSecret: ARENA_SECRET});
+        await client.sendHeartbeat({
+          heartbeatSeq: 1,
+          matchId: 'gen1ou-0000503',
+          ladderId: 'gen1ou20261109',
+          format: 'gen1ou',
+          game: 1,
+          turn: 1,
+          activeSlot: 'p1',
+          turnStartedAt: 1_760_000_500,
+          turnBudgetSeconds: 150,
+          incrementSeconds: 10,
+          p1: {
+            slug: '0-error',
+            name: '0 ERROR',
+            version: '1.0.0',
+            bankSeconds: 148,
+            lastTurnMillis: 150,
+            meanTurnMillis: 150,
+            ram: 600,
+          },
+          p2: {
+            slug: 'foul-play',
+            name: 'Foul Play',
+            version: '1.0.0',
+            bankSeconds: 148,
+            lastTurnMillis: 150,
+            meanTurnMillis: 150,
+            ram: 600,
+          },
+        });
+        // Not yet publicly visible before the random delay elapses.
+        expect(ctrl.getLiveDocument(1_760_000_500).live).toBeUndefined();
+
+        await new Promise(r => setTimeout(r, 120));
+        expect(ctrl.getLiveDocument(1_760_000_501).live?.matchId).toBe('gen1ou-0000503');
+
+        // A pending delayed frame is cancelled immediately when idle arrives.
+        await client.sendHeartbeat({
+          heartbeatSeq: 2,
+          matchId: 'gen1ou-0000503',
+          ladderId: 'gen1ou20261109',
+          format: 'gen1ou',
+          game: 1,
+          turn: 2,
+          activeSlot: 'p2',
+          turnStartedAt: 1_760_000_502,
+          turnBudgetSeconds: 150,
+          incrementSeconds: 10,
+          p1: {
+            slug: '0-error',
+            name: '0 ERROR',
+            version: '1.0.0',
+            bankSeconds: 147,
+            lastTurnMillis: 150,
+            meanTurnMillis: 150,
+            ram: 600,
+          },
+          p2: {
+            slug: 'foul-play',
+            name: 'Foul Play',
+            version: '1.0.0',
+            bankSeconds: 148,
+            lastTurnMillis: 150,
+            meanTurnMillis: 150,
+            ram: 600,
+          },
+        });
+        await client.sendHeartbeat({idle: true});
+        await new Promise(r => setTimeout(r, 120));
+        expect(ctrl.getLiveDocument(1_760_000_503).live).toBeUndefined();
+      } finally {
+        ctrl.close();
+        await srv.close();
+      }
+    });
+
   test('nginx upstream keepalive_timeout stays below Node keepAliveTimeout', () => {
     const conf = fs.readFileSync(root('config', 'nginx.conf'), 'utf8');
     const upstreamIdx = conf.indexOf('upstream pkmn_node {');

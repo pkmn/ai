@@ -133,6 +133,26 @@ export interface VpsSystemInfo {
   arenaFaults24h: ArenaFaultsSummary;
 }
 
+export type TelemetryAuditSeverity = 'warn' | 'high';
+
+export interface TelemetryAuditFlag {
+  versionId: number;
+  slug: string;
+  version: string;
+  ladderId: string;
+  severity: TelemetryAuditSeverity;
+  summary: string;
+  detail?: string;
+  games: number;
+}
+
+export interface TelemetryAuditStatus {
+  completedAt: number;
+  gamesScanned: number;
+  flags: TelemetryAuditFlag[];
+  error?: string;
+}
+
 export interface ArenaSystemInfo {
   collectedAt: number;
   hostname: string;
@@ -145,6 +165,7 @@ export interface ArenaSystemInfo {
   network: NetworkMetrics;
   updates?: UpdateStatus;
   backups: BackupStatus;
+  audit?: TelemetryAuditStatus;
   database?: DatabaseStorageMetrics;
   outboxPending: number;
   daemonErrors: number;
@@ -178,6 +199,7 @@ export interface MacIostatSample {
 const ARCHIVE_MOUNT = '/Volumes/Archive';
 const ARCHIVE_STATUS_FILE = '/opt/arena/state/archive-status.json';
 const UPDATES_STATUS_FILE = '/opt/arena/state/updates-status.json';
+const AUDIT_STATUS_FILE = '/opt/arena/state/audit-status.json';
 const VPS_BACKUP_DIR = '/var/lib/pkmn/backups';
 const VPS_TLS_CERT_PATH = '/etc/letsencrypt/live/pkmn.ai/fullchain.pem';
 const VPS_UPDATES_PATH = '/var/lib/update-notifier/updates-available';
@@ -1223,6 +1245,7 @@ export interface ArenaMonitorOptions {
   archiveMount?: string;
   archiveStatusPath?: string;
   updatesStatusPath?: string;
+  auditStatusPath?: string;
   requireGcsSync?: boolean;
   now?: () => number;
 }
@@ -1243,6 +1266,7 @@ export class ArenaHostMonitor {
   private readonly archiveMount: string;
   private readonly archiveStatusPath: string;
   private readonly updatesStatusPath: string;
+  private readonly auditStatusPath: string;
   private readonly requireGcsSync: boolean;
   private readonly now: () => number;
 
@@ -1251,6 +1275,8 @@ export class ArenaHostMonitor {
   private externalProbe: NetworkProbe | undefined;
   private cachedUpdates: UpdateStatus | undefined;
   private cachedBackups: BackupStatus | undefined;
+  private cachedAudit: TelemetryAuditStatus | undefined;
+  private cachedAuditMtimeMillis: number | undefined;
   private cachedPodmanState: string | undefined;
   private cachedPodmanCheckedAt: number | undefined;
   private daemonErrors: number;
@@ -1275,6 +1301,7 @@ export class ArenaHostMonitor {
     this.archiveMount = opts.archiveMount ?? ARCHIVE_MOUNT;
     this.archiveStatusPath = opts.archiveStatusPath ?? ARCHIVE_STATUS_FILE;
     this.updatesStatusPath = opts.updatesStatusPath ?? UPDATES_STATUS_FILE;
+    this.auditStatusPath = opts.auditStatusPath ?? AUDIT_STATUS_FILE;
     this.requireGcsSync = opts.requireGcsSync ?? Boolean(process.env.ARENA_GCS_SYNC);
     this.now = opts.now ?? (() => Math.floor(Date.now() / 1000));
     this.latest = undefined;
@@ -1282,6 +1309,8 @@ export class ArenaHostMonitor {
     this.externalProbe = undefined;
     this.cachedUpdates = undefined;
     this.cachedBackups = undefined;
+    this.cachedAudit = undefined;
+    this.cachedAuditMtimeMillis = undefined;
     this.cachedPodmanState = undefined;
     this.cachedPodmanCheckedAt = undefined;
     this.daemonErrors = 0;
@@ -1416,6 +1445,23 @@ export class ArenaHostMonitor {
       if (!fs.existsSync(this.updatesStatusPath)) return undefined;
       return JSON.parse(fs.readFileSync(this.updatesStatusPath, 'utf8')) as UpdateStatus;
     } catch {
+      return undefined;
+    }
+  }
+
+  private readAuditStatus(): TelemetryAuditStatus | undefined {
+    try {
+      const stat = fs.statSync(this.auditStatusPath);
+      if (this.cachedAuditMtimeMillis === stat.mtimeMs) return this.cachedAudit;
+      const parsed = JSON.parse(
+        fs.readFileSync(this.auditStatusPath, 'utf8')
+      ) as TelemetryAuditStatus;
+      this.cachedAudit = parsed;
+      this.cachedAuditMtimeMillis = stat.mtimeMs;
+      return parsed;
+    } catch {
+      this.cachedAudit = undefined;
+      this.cachedAuditMtimeMillis = undefined;
       return undefined;
     }
   }
@@ -1607,6 +1653,7 @@ export class ArenaHostMonitor {
     }
 
     const backups = this.cachedBackups ?? this.refreshBackups(nowSeconds);
+    const audit = this.readAuditStatus();
     this.latest = {
       collectedAt: nowSeconds,
       hostname: os.hostname(),
@@ -1619,6 +1666,7 @@ export class ArenaHostMonitor {
       network,
       ...(this.cachedUpdates ? {updates: this.cachedUpdates} : {}),
       backups,
+      ...(audit ? {audit} : {}),
       database: statDatabaseFiles(this.stateDbPath),
       outboxPending: this.safeOutboxCount(),
       daemonErrors: this.daemonErrors,

@@ -191,6 +191,7 @@ export interface LiveMatch {
   turnStartedAt: number;
   turnBudgetSeconds: number;
   incrementSeconds: number;
+  coarseTelemetry?: boolean;
   game1Summary?: LiveGameSummary;
   p1: LiveSlot;
   p2: LiveSlot;
@@ -1219,6 +1220,8 @@ export interface Options {
   samplesDir?: string;
   watchdogTimeoutMillis?: number;
   armWatchdogOnStart?: boolean;
+  liveBroadcastDelayMaxMillis?: number;
+  random?: () => number;
   now?: () => number;
   onSubmissionStatus?: (result: db.ApplySubmissionStatusResult) => void | Promise<void>;
   onWatchdogTimeout?: (alert: WatchdogAlert) => void | Promise<void>;
@@ -2163,22 +2166,121 @@ function sanitizeLiveTeam<T extends {team?: string}>(side: T): T {
   return next;
 }
 
+const LIVE_WIN_JITTER_SIGMA = 0.03;
+const LIVE_WIN_JITTER_LIMIT = 0.08;
+const LIVE_TURN_JITTER_SIGMA = 0.06;
+const LIVE_TURN_JITTER_LIMIT = 0.10;
+const LIVE_RAM_STEP_MIB = 16;
+const LIVE_RAM_LIMIT_MIB = 14_336;
+const LIVE_BROADCAST_DELAY_MAX_MILLIS = 500;
+
+interface LivePrivacySlotState {
+  ramOffset: number;
+  lastRawTurnMillis?: number;
+  lastJitteredTurnMillis?: number;
+  lastRawMeanMillis?: number;
+  lastJitteredMeanMillis?: number;
+  lastTurnKey?: string;
+}
+
+export interface LivePrivacyState {
+  key: string;
+  p1: LivePrivacySlotState;
+  p2: LivePrivacySlotState;
+  // Keyed by `${turn}:${slot}` so each committed win% is jittered once and cannot be averaged
+  // across subsequent heartbeats of the same game.
+  winByTurnSlot: Map<string, number>;
+}
+
+function sampleTruncatedNormal(random: () => number, sigma: number, limit: number): number {
+  const u1 = Math.max(1e-12, random());
+  const u2 = random();
+  const z = Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
+  return Math.max(-limit, Math.min(limit, z * sigma));
+}
+
+export function jitterLiveWinProbability(rawWin: number, random: () => number): number {
+  const delta = sampleTruncatedNormal(random, LIVE_WIN_JITTER_SIGMA, LIVE_WIN_JITTER_LIMIT);
+  const noisy = Math.max(0, Math.min(1, rawWin + delta));
+  return Math.round(noisy * 100) / 100;
+}
+
+// Relative truncated Gaussian jitter (`±10%`, with a small absolute floor for sub-50 ms agents)
+// that strictly preserves timeout boundaries so jitter never makes a valid turn look timed out or
+// masks an actual turn-budget expiration.
+export function jitterLiveTurnMillis(
+  rawMillis: number,
+  budgetSeconds: number,
+  random: () => number
+): number {
+  if (rawMillis <= 0) return 0;
+  const sigma = Math.max(rawMillis * LIVE_TURN_JITTER_SIGMA, 1.5);
+  const limit = Math.max(rawMillis * LIVE_TURN_JITTER_LIMIT, 3);
+  const noisy = Math.max(1, rawMillis + sampleTruncatedNormal(random, sigma, limit));
+  const step = rawMillis < 50 ? 1 : rawMillis < 1000 ? 10 : 50;
+  let rounded = Math.max(1, Math.round(noisy / step) * step);
+  if (budgetSeconds > 0) {
+    const budgetMillis = budgetSeconds * 1000;
+    if (rawMillis < budgetMillis) {
+      rounded = Math.min(rounded, Math.max(1, budgetMillis - 100));
+    } else {
+      rounded = Math.max(rounded, budgetMillis);
+    }
+  }
+  return rounded;
+}
+
+// Monotonic per-game `16 MiB` randomized quantization that preserves the 14 GiB OOM boundary.
+export function quantizeLivePeakRam(rawRam: number, phaseOffsetMib: number): number {
+  if (rawRam <= 0) return 0;
+  let quantized = Math.max(
+    LIVE_RAM_STEP_MIB,
+    Math.floor((rawRam + phaseOffsetMib) / LIVE_RAM_STEP_MIB) * LIVE_RAM_STEP_MIB
+  );
+  if (rawRam < LIVE_RAM_LIMIT_MIB) {
+    quantized = Math.min(quantized, LIVE_RAM_LIMIT_MIB - LIVE_RAM_STEP_MIB);
+  } else {
+    quantized = Math.max(quantized, LIVE_RAM_LIMIT_MIB);
+  }
+  return quantized;
+}
+
+export function roundLiveCpuCores(rawCores: number | undefined): number | undefined {
+  if (rawCores === undefined) return undefined;
+  if (rawCores <= 0) return 0;
+  return Math.max(0.5, Math.round(rawCores * 2) / 2);
+}
+
+export function createLivePrivacyState(
+  matchId: string,
+  game: 1 | 2,
+  random: () => number
+): LivePrivacyState {
+  return {
+    key: `${matchId}:${game}`,
+    p1: {ramOffset: random() * LIVE_RAM_STEP_MIB},
+    p2: {ramOffset: random() * LIVE_RAM_STEP_MIB},
+    winByTurnSlot: new Map(),
+  };
+}
+
 // Projects raw `@pkmn/sim` party telemetry into anti-scouting `{percent, color}` health pips,
 // redacts `pools` team hashes while ladders are active (keeping only `'P1'`/`'P2'` provenance),
 // and strips spectator log lines on non-`random` ladders so private/harvested sets stay hidden.
-function sanitizeLiveMatch(
+// On non-`random` ladders, live per-turn telemetry (`lastTurnMillis`, `meanTurnMillis`, `ram`,
+// `cpuCores`) and committed `win%` are also rounded/jittered once per decision to shrink covert
+// exfiltration channels while leaving `random` ladders, tournaments, and post-game records exact.
+export function sanitizeLiveMatch(
   input: LiveMatchInput,
   allowViewer: boolean,
-  slot?: db.LadderSlot
+  slot?: db.LadderSlot,
+  privacyState?: LivePrivacyState,
+  random: () => number = Math.random
 ): LiveMatch {
   const {viewer: rawViewer, game1Summary: rawG1, winHistory: rawWinHistory, ...rest} = input;
   delete (rest as {system?: unknown}).system;
-  let p1 = sanitizeLiveTeam(allowViewer ? rest.p1 : {...rest.p1, info: undefined});
-  let p2 = sanitizeLiveTeam(allowViewer ? rest.p2 : {...rest.p2, info: undefined});
-  if (!allowViewer) {
-    delete p1.info;
-    delete p2.info;
-  }
+  let p1: LiveSlot = sanitizeLiveTeam({...rest.p1});
+  let p2: LiveSlot = sanitizeLiveTeam({...rest.p2});
   if (p1.pokemon || p2.pokemon) {
     const projected = extractBattlePokemonHealth({
       format: rest.format,
@@ -2244,13 +2346,113 @@ function sanitizeLiveMatch(
     }
   }
 
-  const winHistory = allowViewer && rawWinHistory && rawWinHistory.length > 0
-    ? rawWinHistory
-    : undefined;
+  let winHistory: WinHistoryPoint[] | undefined;
+  if (allowViewer) {
+    winHistory = rawWinHistory && rawWinHistory.length > 0 ? rawWinHistory : undefined;
+  } else {
+    const state = privacyState ?? createLivePrivacyState(rest.matchId, rest.game, random);
+    const getWin = (turn: number, side: 'p1' | 'p2', rawWin: number): number => {
+      const k = `${turn}:${side}`;
+      const cached = state.winByTurnSlot.get(k);
+      if (cached !== undefined) return cached;
+      const jittered = jitterLiveWinProbability(rawWin, random);
+      state.winByTurnSlot.set(k, jittered);
+      return jittered;
+    };
+
+    let latestP1Win: number | undefined;
+    let latestP2Win: number | undefined;
+    if (rawWinHistory && rawWinHistory.length > 0) {
+      const nextHistory: WinHistoryPoint[] = [];
+      for (const pt of rawWinHistory) {
+        const j1 = pt.p1 !== undefined ? getWin(pt.turn, 'p1', pt.p1) : undefined;
+        const j2 = pt.p2 !== undefined ? getWin(pt.turn, 'p2', pt.p2) : undefined;
+        if (j1 === undefined && j2 === undefined) continue;
+        if (j1 !== undefined) latestP1Win = j1;
+        if (j2 !== undefined) latestP2Win = j2;
+        nextHistory.push({
+          turn: pt.turn,
+          ...(j1 !== undefined ? {p1: j1} : {}),
+          ...(j2 !== undefined ? {p2: j2} : {}),
+        });
+      }
+      if (nextHistory.length > 0) winHistory = nextHistory;
+    }
+
+    const sanitizeSlotTelemetry = (
+      side: 'p1' | 'p2',
+      slotData: LiveSlot,
+      latestHistoryWin: number | undefined
+    ): LiveSlot => {
+      const slotState = state[side];
+      const turnKey = `${rest.phase ?? 'battle'}:${rest.turn}`;
+      // Only resample a slot's timing when its decision counter advances (value changed or turn
+      // advanced while this slot is no longer active) so unchanged slots never leak extra draws.
+      const shouldResampleTurn =
+        slotState.lastJitteredTurnMillis === undefined ||
+        slotState.lastRawTurnMillis !== slotData.lastTurnMillis ||
+        (slotState.lastTurnKey !== turnKey && rest.activeSlot !== side);
+      let lastTurnMillis: number;
+      if (shouldResampleTurn) {
+        lastTurnMillis = jitterLiveTurnMillis(
+          slotData.lastTurnMillis,
+          rest.turnBudgetSeconds,
+          random
+        );
+        slotState.lastRawTurnMillis = slotData.lastTurnMillis;
+        slotState.lastJitteredTurnMillis = lastTurnMillis;
+      } else {
+        lastTurnMillis = slotState.lastJitteredTurnMillis!;
+      }
+
+      const shouldResampleMean =
+        slotState.lastJitteredMeanMillis === undefined ||
+        slotState.lastRawMeanMillis !== slotData.meanTurnMillis ||
+        (slotState.lastTurnKey !== turnKey && rest.activeSlot !== side);
+      let meanTurnMillis: number;
+      if (shouldResampleMean) {
+        meanTurnMillis = jitterLiveTurnMillis(
+          slotData.meanTurnMillis,
+          rest.turnBudgetSeconds,
+          random
+        );
+        slotState.lastRawMeanMillis = slotData.meanTurnMillis;
+        slotState.lastJitteredMeanMillis = meanTurnMillis;
+      } else {
+        meanTurnMillis = slotState.lastJitteredMeanMillis!;
+      }
+      slotState.lastTurnKey = turnKey;
+
+      const ram = quantizeLivePeakRam(slotData.ram, slotState.ramOffset);
+      const cpuCores = roundLiveCpuCores(slotData.cpuCores);
+      const win = latestHistoryWin ?? (
+        slotData.info?.win !== undefined
+          ? getWin(rest.turn, side, slotData.info.win)
+          : undefined
+      );
+      const next: LiveSlot = {
+        ...slotData,
+        lastTurnMillis,
+        meanTurnMillis,
+        ram,
+        ...(cpuCores !== undefined ? {cpuCores} : {}),
+      };
+      if (win !== undefined) {
+        next.info = {win};
+      } else {
+        delete next.info;
+      }
+      return next;
+    };
+
+    p1 = sanitizeSlotTelemetry('p1', p1, latestP1Win);
+    p2 = sanitizeSlotTelemetry('p2', p2, latestP2Win);
+  }
 
   return {
     ...rest,
     slot: slot ?? rest.slot,
+    ...(!allowViewer || rest.coarseTelemetry ? {coarseTelemetry: true} : {}),
     ...(game1Summary !== undefined ? {game1Summary} : {}),
     p1,
     p2,
@@ -2269,9 +2471,16 @@ export function register(app: polka.Polka, options: Options): Handle {
   const publicDir = options.publicDir ?? PUBLIC_DIR;
   const samplesDir = options.samplesDir ?? teams.SAMPLES_DIR;
   const watchdogMillis = options.watchdogTimeoutMillis ?? WATCHDOG_TIMEOUT_MILLIS;
+  const liveBroadcastDelayMaxMillis =
+    options.liveBroadcastDelayMaxMillis ??
+    (process.env.NODE_ENV === 'production' ? LIVE_BROADCAST_DELAY_MAX_MILLIS : 0);
+  const random = options.random ?? Math.random;
   const getNowSec = options.now ?? (() => Math.floor(Date.now() / 1000));
 
   let currentLive: LiveMatch | undefined;
+  let latestReceivedLive: LiveMatch | undefined;
+  let livePrivacyState: LivePrivacyState | undefined;
+  let livePublishTimer: ReturnType<typeof setTimeout> | undefined;
   let liveUpdatedAt: number | undefined;
   let liveStale = false;
   let liveRestarting = false;
@@ -2534,8 +2743,16 @@ export function register(app: polka.Polka, options: Options): Handle {
     }
   };
 
+  const clearLivePublishTimer = () => {
+    if (livePublishTimer) {
+      clearTimeout(livePublishTimer);
+      livePublishTimer = undefined;
+    }
+  };
+
   const closeAll = () => {
     clearWatchdog();
+    clearLivePublishTimer();
     clearInterval(keepaliveTimer);
     for (const client of battleStreamClients) {
       if (!client.writableEnded && !client.destroyed) client.end();
@@ -2566,8 +2783,11 @@ export function register(app: polka.Polka, options: Options): Handle {
       watchdogTimer = undefined;
       if (watchdogTriggered || lastSeenAt === undefined) return;
       watchdogTriggered = true;
-      const stalledMatchId = currentLive?.matchId ?? lastMatchId;
+      clearLivePublishTimer();
+      const stalledMatchId = latestReceivedLive?.matchId ?? currentLive?.matchId ?? lastMatchId;
       currentLive = undefined;
+      latestReceivedLive = undefined;
+      livePrivacyState = undefined;
       liveStale = true;
       liveRestarting = false;
       liveSmokeTesting = undefined;
@@ -2883,6 +3103,21 @@ export function register(app: polka.Polka, options: Options): Handle {
     }
   });
 
+  const publishLiveFrame = (nextLive: LiveMatch, updatedAt: number, restarting: boolean) => {
+    currentLive = nextLive;
+    liveStale = false;
+    liveRestarting = restarting;
+    liveSmokeTesting = undefined;
+    liveUpdatedAt = updatedAt;
+    pushBattleEvent('live', buildLiveEventPayload(updatedAt));
+    if (currentLive.matchId !== lastNotifiedMatchId) {
+      lastNotifiedMatchId = currentLive.matchId;
+      Promise.resolve(options.onLiveMatch?.(currentLive)).catch(err => {
+        console.error('Error in onLiveMatch callback:', err);
+      });
+    }
+  };
+
   app.post('/api/arena/heartbeat', async (req, res) => {
     if (!authenticateArena(req, res)) return;
 
@@ -2895,7 +3130,10 @@ export function register(app: polka.Polka, options: Options): Handle {
       }
       const prevLive = currentLive;
       if ('idle' in body && body.idle === true) {
+        clearLivePublishTimer();
         currentLive = undefined;
+        latestReceivedLive = undefined;
+        livePrivacyState = undefined;
         liveStale = false;
         liveRestarting = Boolean(body.restarting);
         liveSmokeTesting = body.smokeTesting
@@ -2929,54 +3167,80 @@ export function register(app: polka.Polka, options: Options): Handle {
       const frame = {...body} as LiveMatchInput & {system?: unknown; restarting?: unknown};
       delete frame.system;
       delete frame.restarting;
-      if (currentLive?.matchId === frame.matchId && frame.heartbeatSeq < currentLive.heartbeatSeq) {
+      if (
+        latestReceivedLive?.matchId === frame.matchId &&
+        frame.heartbeatSeq < latestReceivedLive.heartbeatSeq
+      ) {
         armWatchdog(nowSec);
-        options.onHeartbeat?.({at: nowSec, system: lastArenaSystem, live: currentLive});
+        options.onHeartbeat?.({at: nowSec, system: lastArenaSystem, live: latestReceivedLive});
         sendJson(res, 200, {ok: true, updatedAt: liveUpdatedAt ?? nowSec});
         return;
       }
 
       const ladder = db.getLadder(frame.ladderId);
+      const allowViewer = ladder?.team === 'random';
       const sameActiveTurn = (
-        currentLive?.matchId === frame.matchId &&
-        currentLive.game === frame.game &&
-        currentLive.phase === frame.phase &&
-        currentLive.turn === frame.turn &&
-        currentLive.activeSlot === frame.activeSlot
+        latestReceivedLive?.matchId === frame.matchId &&
+        latestReceivedLive.game === frame.game &&
+        latestReceivedLive.phase === frame.phase &&
+        latestReceivedLive.turn === frame.turn &&
+        latestReceivedLive.activeSlot === frame.activeSlot
       );
+      const prevMatchStartedAt = latestReceivedLive?.matchId === frame.matchId
+        ? latestReceivedLive.startedAt
+        : undefined;
       const startedAt = frame.startedAt && frame.startedAt > 0
         ? frame.startedAt
-        : currentLive?.matchId === frame.matchId && currentLive.startedAt !== undefined
-          ? currentLive.startedAt
-          : nowSec;
+        : prevMatchStartedAt ?? nowSec;
       const turnStartedAt = frame.turnStartedAt && frame.turnStartedAt > 0
         ? frame.turnStartedAt
         : sameActiveTurn
-          ? currentLive!.turnStartedAt
+          ? latestReceivedLive!.turnStartedAt
           : nowSec;
 
-      currentLive = sanitizeLiveMatch(
-        {...frame, startedAt, turnStartedAt},
-        ladder?.team === 'random',
-        ladder?.slot
-      );
-      lastMatchId = frame.matchId;
-      liveStale = false;
-      liveRestarting = Boolean(body.restarting);
-      liveSmokeTesting = undefined;
-      liveUpdatedAt = nowSec;
-
-      armWatchdog(nowSec);
-      pushBattleEvent('live', buildLiveEventPayload(nowSec));
-      if (currentLive.matchId !== lastNotifiedMatchId) {
-        lastNotifiedMatchId = currentLive.matchId;
-        Promise.resolve(options.onLiveMatch?.(currentLive)).catch(err => {
-          console.error('Error in onLiveMatch callback:', err);
-        });
+      let privacyState: LivePrivacyState | undefined;
+      if (allowViewer) {
+        livePrivacyState = undefined;
+      } else {
+        const privacyKey = `${frame.matchId}:${frame.game}`;
+        if (livePrivacyState?.key !== privacyKey) {
+          livePrivacyState = createLivePrivacyState(frame.matchId, frame.game, random);
+        }
+        privacyState = livePrivacyState;
       }
-      const transition = prevLive?.matchId !== currentLive.matchId ||
-        prevLive?.game !== currentLive.game;
-      options.onHeartbeat?.({at: nowSec, system: lastArenaSystem, live: currentLive, transition});
+
+      const prevReceived = latestReceivedLive ?? prevLive;
+      const nextLive = sanitizeLiveMatch(
+        {...frame, startedAt, turnStartedAt},
+        allowViewer,
+        ladder?.slot,
+        privacyState,
+        random
+      );
+      latestReceivedLive = nextLive;
+      lastMatchId = frame.matchId;
+      const nextRestarting = Boolean(body.restarting);
+      armWatchdog(nowSec);
+
+      // Delay non-`random` publication (both SSE and `/api/live.json`) by a small random window in
+      // production so spectator arrival-time polling cannot bypass live turn-duration jitter.
+      clearLivePublishTimer();
+      const delayMillis = !allowViewer && liveBroadcastDelayMaxMillis > 0
+        ? Math.floor(random() * (liveBroadcastDelayMaxMillis + 1))
+        : 0;
+      if (delayMillis > 0) {
+        livePublishTimer = setTimeout(() => {
+          livePublishTimer = undefined;
+          publishLiveFrame(nextLive, nowSec, nextRestarting);
+        }, delayMillis);
+        livePublishTimer.unref();
+      } else {
+        publishLiveFrame(nextLive, nowSec, nextRestarting);
+      }
+
+      const transition = prevReceived?.matchId !== nextLive.matchId ||
+        prevReceived?.game !== nextLive.game;
+      options.onHeartbeat?.({at: nowSec, system: lastArenaSystem, live: nextLive, transition});
       sendJson(res, 200, {ok: true, updatedAt: nowSec});
     } catch (err) {
       const status = (err as {status?: number}).status ?? 500;
@@ -3066,9 +3330,13 @@ export function register(app: polka.Polka, options: Options): Handle {
 
       const nowSec = getNowSec();
       lastMatchId = match.id;
-      const clearedLive = currentLive?.matchId === match.id;
+      const clearedLive =
+        currentLive?.matchId === match.id || latestReceivedLive?.matchId === match.id;
       if (clearedLive) {
+        clearLivePublishTimer();
         currentLive = undefined;
+        latestReceivedLive = undefined;
+        livePrivacyState = undefined;
       }
       liveStale = false;
       liveUpdatedAt = nowSec;
@@ -3953,7 +4221,10 @@ export function register(app: polka.Polka, options: Options): Handle {
     close: closeAll,
     getLiveDocument,
     setLiveState: state => {
+      clearLivePublishTimer();
       currentLive = state.live ? sanitizeLiveMatch(state.live, true) : undefined;
+      latestReceivedLive = currentLive;
+      livePrivacyState = undefined;
       liveStale = state.stale ?? false;
       liveRestarting = state.restarting ?? false;
       liveSmokeTesting = state.smokeTesting

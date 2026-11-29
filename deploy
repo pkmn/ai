@@ -11,6 +11,11 @@ git fetch origin main
 git merge-base --is-ancestor "$HEAD" origin/main
 git merge --ff-only origin/main
 
+# Pull private ops/audit repo if cloned into gitignored `private/`
+if [ -d private/.git ]; then
+    git -C private pull --ff-only origin main
+fi
+
 rollback() {
     echo "Deploy failed; rolling back to $HEAD" >&2
     trap - ERR

@@ -219,6 +219,10 @@ tr.ladder-live-row.expanded .ladder-live-pill {
   border-radius: var(--border-radius);
 }
 
+.sys-wide {
+  grid-column: 1 / -1;
+}
+
 .sys-head {
   display: flex;
   flex-wrap: wrap;

@@ -6,6 +6,7 @@ import type {PRNGSeed} from '@pkmn/sim';
 import {SIM_VERSION} from '../db/ladders';
 import * as arena from '../server/arena';
 import {
+  AiLogEntry,
   PublicAgentInfo,
   filterPlayerProtocolChunk,
   injectAiLogLines,
@@ -137,6 +138,49 @@ export function computeEffectiveCpuCores(
   return cores > 0 ? cores : undefined;
 }
 
+interface ShowdownRequestLike {
+  teamPreview?: boolean;
+  active?: Array<{
+    moves?: Array<{disabled?: boolean | string}>;
+    trapped?: boolean;
+    maybeTrapped?: boolean;
+  } | null>;
+  forceSwitch?: boolean[];
+  side?: {
+    pokemon?: Array<{active?: boolean; condition?: string}>;
+  };
+}
+
+// Counts approximate legal actions in a `@pkmn/sim` battle request for archived decision logs.
+export function countLegalChoices(req: ShowdownRequestLike): number | undefined {
+  if (req.teamPreview) return undefined;
+  const party = Array.isArray(req.side?.pokemon) ? req.side.pokemon : [];
+  const aliveBench = party.filter(
+    p => !p.active && typeof p.condition === 'string' && !p.condition.endsWith(' fnt')
+  ).length;
+  if (Array.isArray(req.forceSwitch)) {
+    const needed = req.forceSwitch.filter(Boolean).length;
+    if (needed === 0) return undefined;
+    return Math.max(1, aliveBench);
+  }
+  if (Array.isArray(req.active) && req.active.length > 0) {
+    let total = 1;
+    let counted = false;
+    for (const slot of req.active) {
+      if (!slot) continue;
+      const moves = Array.isArray(slot.moves)
+        ? slot.moves.filter(m => !m.disabled).length
+        : 0;
+      const switches = slot.trapped || slot.maybeTrapped ? 0 : aliveBench;
+      const slotChoices = Math.max(1, moves + switches);
+      total *= slotChoices;
+      counted = true;
+    }
+    return counted ? total : undefined;
+  }
+  return undefined;
+}
+
 export class TimeSlicedArenaGame {
   private readonly version: string;
   private format: string;
@@ -156,6 +200,7 @@ export class TimeSlicedArenaGame {
   private readonly devMode: boolean;
   private readonly onTurn?: (info: TurnHeartbeatInfo) => Promise<void> | void;
   private readonly infoCoalescer: engine.InfoCoalescer;
+  private readonly aiLogByTurn: Map<number, {p1?: AiLogEntry[]; p2?: AiLogEntry[]}>;
 
   private battle: sim.BattleHandle | undefined = undefined;
   private battleStartedAtNs: bigint | undefined = undefined;
@@ -209,6 +254,7 @@ export class TimeSlicedArenaGame {
       (options.timers?.readyGraceSeconds ?? arena.READY_GRACE_SECONDS) * 1000;
     this.devMode = options.devMode ?? process.env.ARENA_DEV === '1';
     this.onTurn = options.onTurn;
+    this.aiLogByTurn = new Map();
     this.infoCoalescer = new engine.InfoCoalescer({
       onBroadcast: () => {
         if (!this.liveInfo || !this.onTurn || this.ended) return;
@@ -234,7 +280,7 @@ export class TimeSlicedArenaGame {
   private getOmniscientLog(): string {
     const rawLog = this.battle?.getLog().join('\n') ?? '';
     return this.recordAiLogs
-      ? injectAiLogLines(rawLog, this.infoCoalescer.getCommittedByTurn())
+      ? injectAiLogLines(rawLog, this.aiLogByTurn)
       : rawLog;
   }
 
@@ -673,12 +719,9 @@ export class TimeSlicedArenaGame {
   ): Promise<boolean> {
     if (!player.io.pendingRequestJson || this.ended) return false;
 
-    const req = JSON.parse(player.io.pendingRequestJson) as {
-      teamPreview?: boolean;
-      active?: unknown;
-      forceSwitch?: unknown;
-    };
+    const req = JSON.parse(player.io.pendingRequestJson) as ShowdownRequestLike;
     player.io.pendingRequestJson = undefined;
+    const legalChoices = countLegalChoices(req);
 
     const {totalBudgetMillis, incrementMillis, inactiveLine} = engine.beginTurnClockStep(
       player.turn,
@@ -726,11 +769,39 @@ export class TimeSlicedArenaGame {
     let remainingBudgetMillis = totalBudgetMillis;
     let totalElapsedThisDecisionMillis: number;
     let linesReadThisDecision = 0;
+    const cpuBeforeMillis = this.readCpuMillis(player);
     player.io.lineQueue.length = 0;
     this.resumeSlot(player);
     let slotPaused = false;
     const decisionStartNs = process.hrtime.bigint();
     this.activeTurnState.decisionStartNs = decisionStartNs;
+
+    const recordDecisionLog = (
+      wallMillis: number,
+      committedInfo?: PublicAgentInfo,
+      timedOut?: boolean
+    ) => {
+      const cpuAfterMillis = this.readCpuMillis(player);
+      const cpuMillis = cpuBeforeMillis !== undefined && cpuAfterMillis !== undefined
+        ? Math.max(0, Math.round(cpuAfterMillis - cpuBeforeMillis))
+        : undefined;
+      const entry: AiLogEntry = {
+        ...(committedInfo ?? {}),
+        wall: wallMillis,
+        ...(cpuMillis !== undefined ? {cpu: cpuMillis} : {}),
+        ram: this.readPeakRam(player),
+        ...(legalChoices !== undefined ? {choices: legalChoices} : {}),
+        ...(timedOut ? {timedOut: true} : {}),
+      };
+      let turnEntry = this.aiLogByTurn.get(this.currentTurn);
+      if (!turnEntry) {
+        turnEntry = {};
+        this.aiLogByTurn.set(this.currentTurn, turnEntry);
+      }
+      const list = turnEntry[player.slot] ?? [];
+      list.push(entry);
+      turnEntry[player.slot] = list;
+    };
 
     try {
       while (!this.ended) {
@@ -772,10 +843,14 @@ export class TimeSlicedArenaGame {
             this.infoCoalescer.clearPending(player.slot);
             this.pauseSlot(player);
             slotPaused = true;
+            recordDecisionLog(Math.max(1, Math.round(totalBudgetMillis)), undefined, true);
             if (this.ended) return false;
             await this.battle!.write(`>${player.slot} default`);
             return true;
           }
+          this.pauseSlot(player);
+          slotPaused = true;
+          recordDecisionLog(Math.max(1, Math.round(totalBudgetMillis)), undefined, true);
           this.forceLose(player.slot, 'timeout');
           return false;
         }
@@ -803,7 +878,8 @@ export class TimeSlicedArenaGame {
         this.pauseSlot(player);
         slotPaused = true;
         if (this.ended) return false;
-        this.infoCoalescer.commitTurn(player.slot, this.currentTurn);
+        const committedInfo = this.infoCoalescer.commitTurn(player.slot, this.currentTurn);
+        recordDecisionLog(decisionElapsedMillis, committedInfo);
         const choiceCmd = engine.formatChoiceCommand(parsed.choice, req.teamPreview);
         await this.battle!.write(`>${player.slot} ${choiceCmd}`);
         return true;
@@ -1046,7 +1122,9 @@ export class TimeSlicedArenaGame {
     }
     const slot = sideIdx === 0 ? 'p1' : 'p2';
     const pokemon = this.battle?.getPokemon(slot);
-    const info = this.infoCoalescer.getLive(slot);
+    const info = this.liveInfo
+      ? this.infoCoalescer.getLive(slot)
+      : this.infoCoalescer.getCommittedLatest(slot);
     const teamPreviewMillis = player.telemetry.teamPreviewCount > 0
       ? Math.round(player.telemetry.totalTeamPreviewMillis / player.telemetry.teamPreviewCount)
       : undefined;
@@ -1086,7 +1164,9 @@ export class TimeSlicedArenaGame {
       };
     }
     const pokemon = this.battle?.getPokemon(slot);
-    const info = this.infoCoalescer.getLive(slot);
+    const info = this.liveInfo
+      ? this.infoCoalescer.getLive(slot)
+      : this.infoCoalescer.getCommittedLatest(slot);
     const teamPreviewMillis = player.telemetry.teamPreviewCount > 0
       ? Math.round(player.telemetry.totalTeamPreviewMillis / player.telemetry.teamPreviewCount)
       : undefined;

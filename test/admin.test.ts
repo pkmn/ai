@@ -669,6 +669,57 @@ describe('/admin dashboard & API', () => {
     }
   );
 
+  test('renders Arena telemetry audit flags in /admin System section', async () => {
+    const arenaSys: system.ArenaSystemInfo = {
+      collectedAt: now,
+      hostname: 'arena-mini',
+      platform: 'Darwin 25.0.0 (arm64)',
+      nodeVersion: 'v22.21.0',
+      load: {load1: 1.0, load5: 1.0, load15: 1.0, cpus: 10, uptimeSeconds: 1000,
+        processUptimeSeconds: 1000},
+      memory: {totalBytes: 16e9, usedBytes: 8e9, availableBytes: 8e9, swapTotalBytes: 0,
+        swapUsedBytes: 0, processRssBytes: 1e8},
+      disks: [{mount: '/', label: 'Internal', mounted: true, totalBytes: 256e9, usedBytes: 64e9,
+        availableBytes: 192e9}],
+      network: {},
+      backups: {backupCount: 5, checkedAt: now},
+      audit: {
+        completedAt: now - 300,
+        gamesScanned: 410,
+        flags: [{
+          versionId: 7,
+          slug: '0-error',
+          version: '1.0.0',
+          ladderId: 'gen1ou20261109',
+          severity: 'high',
+          summary: 'telemetry anomaly',
+          detail: 'flagged across 25 games',
+          games: 25,
+        }],
+      },
+      outboxPending: 0,
+      daemonErrors: 0,
+    };
+
+    const hbRes = await fetch(`${baseUrl}/api/arena/heartbeat`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${ARENA_SECRET}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({idle: true, system: arenaSys}),
+    });
+    expect(hbRes.status).toBe(200);
+
+    const html = await (await fetch(`${baseUrl}/admin/`, {
+      headers: {Cookie: cookieFor('scheibo')},
+    })).text();
+    expect(html).toContain('Telemetry Audit');
+    expect(html).toContain('1 flag (1 high)');
+    expect(html).toContain('telemetry anomaly');
+    expect(html).toContain('title="flagged across 25 games"');
+  });
+
   test(
     'exposes diagnostics, /info dots, CPU/faults, staged discard via /admin endpoints',
     async () => {
@@ -2105,7 +2156,7 @@ describe('/admin dashboard & API', () => {
           lastTurnMillis: 100,
           meanTurnMillis: 100,
           ram: 512,
-          info: {win: 0.99},
+          info: {win: 0.64, depth: 8, nodes: 50000},
         },
         p2: {
           slug: 'foul-play',
@@ -2120,11 +2171,16 @@ describe('/admin dashboard & API', () => {
     });
     expect(res.status).toBe(200);
     const snap = admin.buildAdminSnapshot(db, 'scheibo', arenaHandle, now);
+    expect(snap.liveBattle?.coarseTelemetry).toBe(true);
     expect(snap.liveBattle?.p1.pokemon).toEqual([{percent: 50, color: 'yellow'}]);
     expect(snap.liveBattle?.p2.pokemon).toEqual([{percent: 0, color: 'fainted'}]);
-    expect(snap.liveBattle?.p1.info).toBeUndefined();
+    expect(snap.liveBattle?.p1.info?.depth).toBeUndefined();
+    expect(snap.liveBattle?.p1.info?.nodes).toBeUndefined();
+    expect(snap.liveBattle?.p1.info?.win).toBeGreaterThanOrEqual(0.55);
+    expect(snap.liveBattle?.p1.info?.win).toBeLessThanOrEqual(0.73);
     const html = admin.renderAdminPage({snapshot: snap, allLadders: db.getLadders()});
     expect(html).not.toContain('SecretSpecies');
+    expect(html).not.toContain('50.0k');
     expect(html).toContain('class="hp-orb yellow"');
     expect(html).toContain('class="hp-orb fainted"');
   });

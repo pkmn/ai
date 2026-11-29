@@ -1690,9 +1690,79 @@ function renderSystemCards(
 
             <dt>Updates</dt>
             <dd>{renderUpdatesRow(arenaSys.updates)}</dd>
+
+            {arenaSys.audit && (() => {
+              const audit = arenaSys.audit;
+              const highCount = audit.flags.filter(f => f.severity === 'high').length;
+              const flagCls = highCount > 0 ? 'no' : audit.flags.length > 0 ? 'warn' : 'yes';
+              const flagLabel = audit.flags.length === 0
+                ? '0 flags'
+                : `${audit.flags.length} ${audit.flags.length === 1 ? 'flag' : 'flags'}` +
+                  (highCount > 0 ? ` (${highCount} high)` : '');
+              return (
+                <>
+                  <dt>Audit</dt>
+                  <dd {...util.localizedTitle([{prefix: 'Checked ', epoch: audit.completedAt}])}>
+                    <span className={flagCls}>{flagLabel}</span>
+                    {' · '}
+                    <span className='muted'>
+                      {audit.gamesScanned.toLocaleString('en-US')} games ·{' '}
+                      {formatAge(now - audit.completedAt)} ago
+                    </span>
+                    {audit.error && <span className='sys-line no'>{audit.error}</span>}
+                  </dd>
+                </>
+              );
+            })()}
           </dl>
         )}
       </div>
+
+      {arenaSys?.audit && arenaSys.audit.flags.length > 0 && (
+        <div className='sys-card sys-wide'>
+          <div className='sys-head'>
+            <span className='sys-title'>Telemetry Audit</span>
+            <span className='sys-meta muted'>
+              {arenaSys.audit.flags.length}{' '}
+              {arenaSys.audit.flags.length === 1 ? 'flag' : 'flags'} ·{' '}
+              {arenaSys.audit.gamesScanned.toLocaleString('en-US')} games
+            </span>
+          </div>
+          <div className='table-wrap'>
+            <table className='sub-table'>
+              <thead>
+                <tr>
+                  <th>Agent</th>
+                  <th>Ladder</th>
+                  <th>Severity</th>
+                  <th>Signal</th>
+                  <th className='num'>Games</th>
+                </tr>
+              </thead>
+              <tbody>
+                {arenaSys.audit.flags.map(flag => (
+                  <tr>
+                    <td>
+                      <a href={`/projects/${encodeURIComponent(flag.slug)}/`} className='subtle'>
+                        <strong>{flag.slug}</strong>
+                      </a>{' '}
+                      <code className='muted'>{flag.version}</code>
+                    </td>
+                    <td><code>{flag.ladderId}</code></td>
+                    <td>
+                      <span className={flag.severity === 'high' ? 'no' : 'warn'}>
+                        {flag.severity}
+                      </span>
+                    </td>
+                    <td className='wrap' title={flag.detail}>{flag.summary}</td>
+                    <td className='num'>{flag.games}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
     </>
   );
 }
