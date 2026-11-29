@@ -7780,6 +7780,156 @@ describe('match health log extraction & backfill', () => {
     ]);
   });
 
+  test('reconciles Illusion switches without duplicating Pokémon or exceeding VGC teamsize', () => {
+    // Repro: Zoroark leads disguised as Rillaboom, switches out cleanly at 100%, real Rillaboom
+    // and teammates faint, then Zoroark returns undisguised as the last Pokémon and faints.
+    // Meanwhile p2's Zoroark breaks Illusion via |replace|, switches out damaged, re-enters
+    // disguised as an active teammate, and survives at 49% alongside a teammate with identical
+    // maxhp.
+    const log = [
+      '|gen|9',
+      '|tier|[Gen 9 Champions] VGC 2026 Reg M-C',
+      '|poke|p1|Zoroark, L50|',
+      '|poke|p1|Incineroar, L50|',
+      '|poke|p1|Pawmot, L50|',
+      '|poke|p1|Rillaboom, L50|',
+      '|poke|p1|Garchomp, L50|',
+      '|poke|p1|Amoonguss, L50|',
+      '|poke|p2|Zoroark-Hisui, L50|',
+      '|poke|p2|Flutter Mane, L50|',
+      '|poke|p2|Incineroar, L50|',
+      '|poke|p2|Rillaboom, L50|',
+      '|poke|p2|Garchomp, L50|',
+      '|poke|p2|Amoonguss, L50|',
+      '|teamsize|p1|4',
+      '|teamsize|p2|4',
+      '|start',
+      '|split|p1',
+      '|switch|p1a: Rillaboom|Rillaboom, L50|135/135',
+      '|switch|p1a: Rillaboom|Rillaboom, L50|100/100',
+      '|split|p1',
+      '|switch|p1b: Pawmot|Pawmot, L50|145/145',
+      '|switch|p1b: Pawmot|Pawmot, L50|100/100',
+      '|split|p2',
+      '|switch|p2a: Flutter Mane|Flutter Mane, L50|130/130',
+      '|switch|p2a: Flutter Mane|Flutter Mane, L50|100/100',
+      '|split|p2',
+      '|switch|p2b: Flutter Mane|Flutter Mane, L50|130/130',
+      '|switch|p2b: Flutter Mane|Flutter Mane, L50|100/100',
+      // p1 Zoroark switches out cleanly at 100% without breaking Illusion
+      '|split|p1',
+      '|switch|p1a: Incineroar|Incineroar, L50|170/170',
+      '|switch|p1a: Incineroar|Incineroar, L50|100/100',
+      // p2a Zoroark-Hisui takes damage and breaks Illusion, then switches out and back in disguised
+      '|split|p2',
+      '|-damage|p2a: Flutter Mane|64/130',
+      '|-damage|p2a: Flutter Mane|49/100',
+      '|replace|p2a: Zoroark|Zoroark-Hisui, L50',
+      '|split|p2',
+      '|switch|p2a: Incineroar|Incineroar, L50|170/170',
+      '|switch|p2a: Incineroar|Incineroar, L50|100/100',
+      '|split|p2',
+      '|switch|p2a: Flutter Mane|Flutter Mane, L50|64/130',
+      '|switch|p2a: Flutter Mane|Flutter Mane, L50|49/100',
+      // Real Rillaboom enters for p1 and all 3 non-Zoroark mons faint
+      '|split|p1',
+      '|-damage|p1a: Incineroar|0 fnt',
+      '|-damage|p1a: Incineroar|0 fnt',
+      '|faint|p1a: Incineroar',
+      '|split|p1',
+      '|switch|p1a: Rillaboom|Rillaboom, L50|175/175',
+      '|switch|p1a: Rillaboom|Rillaboom, L50|100/100',
+      '|split|p1',
+      '|-damage|p1a: Rillaboom|0 fnt',
+      '|-damage|p1a: Rillaboom|0 fnt',
+      '|faint|p1a: Rillaboom',
+      '|split|p1',
+      '|-damage|p1b: Pawmot|0 fnt',
+      '|-damage|p1b: Pawmot|0 fnt',
+      '|faint|p1b: Pawmot',
+      // p1 Zoroark enters undisguised as the final remaining Pokémon and faints
+      '|split|p1',
+      '|switch|p1a: Zoroark|Zoroark, L50|135/135',
+      '|switch|p1a: Zoroark|Zoroark, L50|100/100',
+      '|split|p1',
+      '|-damage|p1a: Zoroark|0 fnt',
+      '|-damage|p1a: Zoroark|0 fnt',
+      '|faint|p1a: Zoroark',
+      '|win|P2',
+    ].join('\n');
+
+    const health = arena.extractFinalPokemonHealthFromLog(log);
+    expect(health.p1).toEqual([
+      {percent: 0, color: 'fainted'},
+      {percent: 0, color: 'fainted'},
+      {percent: 0, color: 'fainted'},
+      {percent: 0, color: 'fainted'},
+    ]);
+    expect(health.p2).toEqual([
+      {percent: 49, color: 'yellow'},
+      {percent: 100, color: 'green'},
+      {percent: 100, color: 'green'},
+      {percent: 100, color: 'green'},
+    ]);
+  });
+
+  test('handles Illusion disguise change across teammates and Dynamax switch-out revert', () => {
+    const log = [
+      '|gen|8',
+      '|tier|[Gen 8] VGC 2022',
+      '|poke|p1|Zoroark, L50|',
+      '|poke|p1|Incineroar, L50|',
+      '|poke|p1|Rillaboom, L50|',
+      '|poke|p1|Amoonguss, L50|',
+      '|teamsize|p1|4',
+      '|teamsize|p2|4',
+      '|start',
+      '|split|p1',
+      '|switch|p1a: Rillaboom|Rillaboom, L50|135/135',
+      '|switch|p1a: Rillaboom|Rillaboom, L50|100/100',
+      '|split|p1',
+      '|switch|p1b: Incineroar|Incineroar, L50|200/200',
+      '|switch|p1b: Incineroar|Incineroar, L50|100/100',
+      '|-start|p1b: Incineroar|Dynamax',
+      '|split|p1',
+      '|-heal|p1b: Incineroar|400/400|[silent]',
+      '|-heal|p1b: Incineroar|100/100|[silent]',
+      // Both switch out: Zoroark unrevealed, Incineroar while Dynamaxed (reverts silently)
+      '|split|p1',
+      '|switch|p1a: Rillaboom|Rillaboom, L50|175/175',
+      '|switch|p1a: Rillaboom|Rillaboom, L50|100/100',
+      '|split|p1',
+      '|switch|p1b: Amoonguss|Amoonguss, L50|210/210',
+      '|switch|p1b: Amoonguss|Amoonguss, L50|100/100',
+      // Real Rillaboom faints, so Zoroark re-enters disguised as Amoonguss (still active in p1b!)
+      '|split|p1',
+      '|-damage|p1a: Rillaboom|0 fnt',
+      '|-damage|p1a: Rillaboom|0 fnt',
+      '|faint|p1a: Rillaboom',
+      '|split|p1',
+      '|switch|p1a: Amoonguss|Amoonguss, L50|135/135',
+      '|switch|p1a: Amoonguss|Amoonguss, L50|100/100',
+      '|split|p1',
+      '|-damage|p1a: Amoonguss|0 fnt',
+      '|-damage|p1a: Amoonguss|0 fnt',
+      '|replace|p1a: Zoroark|Zoroark, L50',
+      '|faint|p1a: Zoroark',
+      // Incineroar returns at baseMaxhp 200 (after Dynamax reverted on switch-out)
+      '|split|p1',
+      '|switch|p1a: Incineroar|Incineroar, L50|150/200',
+      '|switch|p1a: Incineroar|Incineroar, L50|75/100',
+      '|win|P1',
+    ].join('\n');
+
+    const health = arena.extractFinalPokemonHealthFromLog(log);
+    expect(health.p1).toEqual([
+      {percent: 75, color: 'green'},
+      {percent: 100, color: 'green'},
+      {percent: 0, color: 'fainted'},
+      {percent: 0, color: 'fainted'},
+    ]);
+  });
+
   test('pkmn backfill-match-health extracts with Game 2 swap and updates NULL rows', async () => {
     const db = new database.Database(':memory:');
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-backfill-health-'));

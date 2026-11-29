@@ -779,21 +779,29 @@ export function buildBattleDetailClientJs(): string {
       const bankSeconds = Math.round(p.bankSeconds || 0);
       const ramStr = Math.round(p.peakRam || 0).toLocaleString('en-US') + ' MiB';
       const cpuHtml = (typeof p.cpuCores === 'number' && p.cpuCores > 0)
-        ? ' · <span title="Host-measured CPU utilization (effective cores)"><tt>' +
+        ? ' · <span class="battle-detail-metric"' +
+          ' title="Host-measured CPU utilization (effective cores)"><tt>' +
           p.cpuCores.toFixed(1) + '</tt> CPU</span>'
         : '';
       const parenParts = [];
       if (p.initMillis !== undefined) {
-        parenParts.push('<tt>' + Math.round(p.initMillis) + ' ms</tt> init');
+        parenParts.push(
+          '<span class="battle-detail-metric"><tt>' + Math.round(p.initMillis) +
+          ' ms</tt> init</span>'
+        );
       }
       if (p.teamPreviewMillis !== undefined) {
-        parenParts.push('<tt>' + Math.round(p.teamPreviewMillis) + ' ms</tt> preview');
+        parenParts.push(
+          '<span class="battle-detail-metric"><tt>' + Math.round(p.teamPreviewMillis) +
+          ' ms</tt> preview</span>'
+        );
       }
       const parenHtml = parenParts.length > 0
         ? ' <span class="muted">(' + parenParts.join(' · ') + ')</span>'
         : '';
       return '<span><tt>' + meanMillis + ' ms/turn</tt>' + parenHtml +
-        ' · Bank <tt>' + bankSeconds + 's</tt> · RAM <tt>' + ramStr + '</tt>' +
+        ' · <span class="battle-detail-metric">Bank <tt>' + bankSeconds + 's</tt></span>' +
+        ' · <span class="battle-detail-metric">RAM <tt>' + ramStr + '</tt></span>' +
         cpuHtml + '</span>';
     };
 
@@ -908,11 +916,11 @@ export function buildBattleDetailClientJs(): string {
               '</span>' +
             '</div>' +
             renderMatchDetailSideLineHtml(
-              '<span><tt>' + p1Label + '</tt>' + (t1Code ? ' ' + t1Code : '') + '</span>',
+              '<span><tt>' + p1Label + '</tt>' + (t1Code ? ' · ' + t1Code : '') + '</span>',
               g1.p1
             ) +
             renderMatchDetailSideLineHtml(
-              '<span><tt>' + p2Label + '</tt>' + (t2Code ? ' ' + t2Code : '') + '</span>',
+              '<span><tt>' + p2Label + '</tt>' + (t2Code ? ' · ' + t2Code : '') + '</span>',
               g1.p2
             ) +
           '</div>' +
@@ -924,11 +932,11 @@ export function buildBattleDetailClientJs(): string {
               '</span>' +
             '</div>' +
             renderMatchDetailSideLineHtml(
-              '<span><tt>' + p1Label + '</tt>' + (t2Code ? ' ' + t2Code : '') + '</span>',
+              '<span><tt>' + p1Label + '</tt>' + (t2Code ? ' · ' + t2Code : '') + '</span>',
               g2.p1
             ) +
             renderMatchDetailSideLineHtml(
-              '<span><tt>' + p2Label + '</tt>' + (t1Code ? ' ' + t1Code : '') + '</span>',
+              '<span><tt>' + p2Label + '</tt>' + (t1Code ? ' · ' + t1Code : '') + '</span>',
               g2.p2
             ) +
           '</div>' +
@@ -4303,18 +4311,32 @@ export function formatGamePlayerTelemetryNode(p: GamePlayerTelemetry): util.Chil
           {' '}
           <span className='muted'>
             (
-            {hasInit && <><tt>{Math.round(p.initMillis!)} ms</tt> init</>}
+            {hasInit && (
+              <span className='battle-detail-metric'>
+                <tt>{Math.round(p.initMillis!)} ms</tt> init
+              </span>
+            )}
             {hasInit && hasTp && ' · '}
-            {hasTp && <><tt>{Math.round(p.teamPreviewMillis!)} ms</tt> preview</>}
+            {hasTp && (
+              <span className='battle-detail-metric'>
+                <tt>{Math.round(p.teamPreviewMillis!)} ms</tt> preview
+              </span>
+            )}
             )
           </span>
         </>
       )}
-      {' · '}Bank <tt>{bankSeconds}s</tt> · RAM <tt>{ramStr}</tt>
+      {' · '}
+      <span className='battle-detail-metric'>Bank <tt>{bankSeconds}s</tt></span>
+      {' · '}
+      <span className='battle-detail-metric'>RAM <tt>{ramStr}</tt></span>
       {hasCpu && (
         <>
           {' · '}
-          <span title='Host-measured CPU utilization (effective cores)'>
+          <span
+            className='battle-detail-metric'
+            title='Host-measured CPU utilization (effective cores)'
+          >
             <tt>{p.cpuCores!.toFixed(1)}</tt> CPU
           </span>
         </>
@@ -4356,7 +4378,7 @@ export function battleInlineDetailHtml(
     const labelNode = (
       <span>
         <tt>{label}</tt>
-        {teamCode ? <> {teamCode}</> : undefined}
+        {teamCode ? <> · {teamCode}</> : undefined}
       </span>
     );
     const orbsNode = renderPokemonOrbsNode(side.pokemon);

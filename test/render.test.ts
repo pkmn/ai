@@ -2415,7 +2415,10 @@ describe('SSR cache invalidation', () => {
       const g2End = battlesIndex.indexOf('</div></div></div></td>', g2Start);
       const g2Html = battlesIndex.slice(g2Start, g2End);
       expect(g2Html).toMatch(
-        /<tt>P1<\/tt> <span class="muted"[^>]*>P1 Known<\/span><\/span><span><tt>325 ms\/turn<\/tt>/
+        new RegExp(
+          '<tt>P1</tt> · <span class="muted"[^>]*>P1 Known</span></span>' +
+          '<span><tt>325 ms/turn</tt>'
+        )
       );
       expect(g2Html).toMatch(
         /<tt>P2<\/tt><\/span><span><tt>690 ms\/turn<\/tt>/

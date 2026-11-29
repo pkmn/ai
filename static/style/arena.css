@@ -400,7 +400,8 @@ tr.battle-row.expanded .battle-toggle {
   max-width: 100%;
 }
 
-.battle-detail-line tt {
+.battle-detail-line tt,
+.battle-detail-metric {
   white-space: nowrap;
 }
 

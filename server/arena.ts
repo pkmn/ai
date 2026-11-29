@@ -778,21 +778,33 @@ function parseLogIdent(
   };
 }
 
-function parseExactMaxHp(condition: string): number | undefined {
+function parseExactHpAndMaxHp(condition: string): {hp?: number; maxhp?: number} {
   const token = condition.trim().split(/\s+/)[0];
   const slash = token.indexOf('/');
-  if (slash <= 0) return undefined;
+  if (slash <= 0) return {};
+  const curStr = token.slice(0, slash);
   let maxStr = token.slice(slash + 1);
   const tail = maxStr.slice(-1);
   if (tail === 'g' || tail === 'y' || tail === 'r') maxStr = maxStr.slice(0, -1);
+  const hp = Number(curStr);
   const maxhp = Number(maxStr);
-  return Number.isFinite(maxhp) && maxhp > 0 && maxhp !== 100 ? maxhp : undefined;
+  if (!Number.isFinite(maxhp) || maxhp <= 0 || maxhp === 100) return {};
+  return {
+    ...(Number.isFinite(hp) && hp >= 0 ? {hp} : {}),
+    maxhp,
+  };
+}
+
+function isIllusionSpeciesName(name: string): boolean {
+  const lower = name.toLowerCase();
+  return lower === 'zoroark' || lower.startsWith('zoroark-') ||
+    lower === 'zorua' || lower.startsWith('zorua-');
 }
 
 // Reconstructs sanitized final party health (alive first, fainted last) from an omniscient or
 // public Showdown battle log (`battle.getLog()`). Uses the exact private line after `|split|` when
-// present, respects `|teamsize|` (bring-4 VGC vs 6v6 Singles), handles Illusion `|replace|` and
-// doubles `|swap|`, and pads unrevealed team slots at 100% green.
+// present, respects `|teamsize|` (bring-4 VGC vs 6v6 Singles), reconciles Illusion disguises and
+// `|replace|` across switches, handles doubles `|swap|`, and pads unrevealed team slots at 100%.
 export function extractFinalPokemonHealthFromLog(
   log: string,
   format = ''
@@ -800,19 +812,26 @@ export function extractFinalPokemonHealthFromLog(
   interface TrackedMon {
     name: string;
     health: PokemonHealth;
+    hp?: number;
     maxhp?: number;
+    baseMaxhp?: number;
+    dynamaxed?: boolean;
+    isIllusion?: boolean;
+    lastSeenSeq: number;
   }
   interface SideTracker {
     mons: TrackedMon[];
     active: Map<string, TrackedMon>;
     teamSize?: number;
     pokeCount: number;
+    hasIllusion: boolean;
   }
 
   const sides: Record<'p1' | 'p2', SideTracker> = {
-    p1: {mons: [], active: new Map(), pokeCount: 0},
-    p2: {mons: [], active: new Map(), pokeCount: 0},
+    p1: {mons: [], active: new Map(), pokeCount: 0, hasIllusion: false},
+    p2: {mons: [], active: new Map(), pokeCount: 0, hasIllusion: false},
   };
+  let seq = 0;
 
   const lines = log.split(/\r?\n/);
   let resolvedFormat = format;
@@ -829,6 +848,23 @@ export function extractFinalPokemonHealthFromLog(
     }
     if (gen) resolvedFormat = `gen${gen}${champions ? 'champions' : ''}`;
   }
+
+  const targetTeamSize = (side: SideTracker): number =>
+    Math.min(6, side.teamSize ?? side.pokeCount);
+
+  const isActiveInOtherSlot = (
+    side: SideTracker,
+    slot: string | undefined,
+    mon: TrackedMon
+  ): boolean => {
+    for (const [s, active] of side.active) {
+      if (s !== slot && active === mon) return true;
+    }
+    return false;
+  };
+
+  const hasDuplicateName = (side: SideTracker, mon: TrackedMon): boolean =>
+    side.mons.some(other => other !== mon && other.name === mon.name);
 
   const findTarget = (
     side: SideTracker,
@@ -847,6 +883,19 @@ export function extractFinalPokemonHealthFromLog(
     return side.mons.find(m => m.name === name);
   };
 
+  const applyCondition = (mon: TrackedMon, cond: string) => {
+    const parsed = parseHealthCondition(cond, resolvedFormat);
+    if (parsed) mon.health = parsed;
+    const {hp, maxhp} = parseExactHpAndMaxHp(cond);
+    if (hp !== undefined) mon.hp = hp;
+    else if (parsed?.color === 'fainted') mon.hp = 0;
+    if (maxhp !== undefined) {
+      mon.maxhp = maxhp;
+      if (!mon.dynamaxed) mon.baseMaxhp = maxhp;
+    }
+    mon.lastSeenSeq = ++seq;
+  };
+
   const processLine = (line: string) => {
     if (!line.startsWith('|')) return;
     const parts = line.split('|');
@@ -861,28 +910,110 @@ export function extractFinalPokemonHealthFromLog(
     }
     if (cmd === 'poke') {
       const s = parts[2];
-      if (s === 'p1' || s === 'p2') sides[s].pokeCount++;
+      if (s === 'p1' || s === 'p2') {
+        sides[s].pokeCount++;
+        const species = (parts[3] ?? '').split(',')[0].trim();
+        if (isIllusionSpeciesName(species)) sides[s].hasIllusion = true;
+      }
+      return;
+    }
+    if (cmd === '-start' && parts[3] === 'Dynamax') {
+      const ident = parseLogIdent(parts[2] ?? '');
+      const mon = ident ? findTarget(sides[ident.side], ident.slot, ident.name) : undefined;
+      if (mon) {
+        if (mon.maxhp !== undefined && mon.baseMaxhp === undefined) mon.baseMaxhp = mon.maxhp;
+        mon.dynamaxed = true;
+      }
+      return;
+    }
+    if (cmd === '-end' && parts[3] === 'Dynamax') {
+      const ident = parseLogIdent(parts[2] ?? '');
+      const mon = ident ? findTarget(sides[ident.side], ident.slot, ident.name) : undefined;
+      if (mon) {
+        mon.dynamaxed = false;
+        if (mon.baseMaxhp !== undefined) mon.maxhp = mon.baseMaxhp;
+      }
       return;
     }
     if (cmd === 'switch' || cmd === 'drag') {
       const ident = parseLogIdent(parts[2] ?? '');
       if (!ident) return;
       const side = sides[ident.side];
+      const prevActive = ident.slot ? side.active.get(ident.slot) : undefined;
+      if (prevActive?.dynamaxed) {
+        prevActive.dynamaxed = false;
+        if (prevActive.baseMaxhp !== undefined) prevActive.maxhp = prevActive.baseMaxhp;
+      }
       const cond = parts[4] ?? '';
       const health = parseHealthCondition(cond, resolvedFormat) ?? {percent: 100, color: 'green'};
-      const maxhp = parseExactMaxHp(cond);
-      let mon = side.mons.find(
-        m =>
-          m.name === ident.name &&
-          m.health.color !== 'fainted' &&
-          (maxhp === undefined || m.maxhp === undefined || m.maxhp === maxhp)
+      const {hp, maxhp} = parseExactHpAndMaxHp(cond);
+      const detailsSpecies = (parts[3] ?? '').split(',')[0].trim();
+      const incomingIsIllusion =
+        isIllusionSpeciesName(ident.name) || isIllusionSpeciesName(detailsSpecies);
+      if (incomingIsIllusion) side.hasIllusion = true;
+
+      const benched = side.mons.filter(
+        m => m.health.color !== 'fainted' && !isActiveInOtherSlot(side, ident.slot, m)
       );
+      const maxhpCompatible = (m: TrackedMon) =>
+        maxhp === undefined || m.maxhp === undefined || m.maxhp === maxhp;
+      const hpExactMatch = (m: TrackedMon) =>
+        hp !== undefined && m.hp !== undefined && m.hp === hp;
+      const pickBest = (candidates: TrackedMon[]): TrackedMon | undefined =>
+        candidates.find(hpExactMatch) ??
+        candidates.find(m => m.health.percent === health.percent) ??
+        candidates[0];
+
+      let mon = pickBest(benched.filter(m => m.name === ident.name && maxhpCompatible(m)));
+
+      const targetSize = targetTeamSize(side);
+      const atCapacity = targetSize > 0 && side.mons.length >= targetSize;
+
+      if (!mon && (side.hasIllusion || atCapacity)) {
+        const nameAlreadySeen = side.mons.some(m => m.name === ident.name);
+        const isDamagedEntry = hp !== undefined && maxhp !== undefined && hp < maxhp;
+        mon = pickBest(
+          benched.filter(
+            m =>
+              m.isIllusion &&
+              maxhpCompatible(m) &&
+              (incomingIsIllusion || nameAlreadySeen || atCapacity ||
+                (isDamagedEntry && hpExactMatch(m)))
+          )
+        );
+        if (!mon && (incomingIsIllusion || nameAlreadySeen || atCapacity)) {
+          mon = pickBest(benched.filter(m => hasDuplicateName(side, m) && maxhpCompatible(m)));
+        }
+        if (!mon && atCapacity) {
+          mon = pickBest(benched.filter(maxhpCompatible)) ?? pickBest(benched);
+        }
+      }
+
       if (!mon) {
-        mon = {name: ident.name, health, ...(maxhp !== undefined ? {maxhp} : {})};
+        if (side.mons.some(m => m.name === ident.name)) side.hasIllusion = true;
+        mon = {
+          name: ident.name,
+          health,
+          ...(hp !== undefined ? {hp} : {}),
+          ...(maxhp !== undefined ? {maxhp, baseMaxhp: maxhp} : {}),
+          ...(incomingIsIllusion ? {isIllusion: true} : {}),
+          lastSeenSeq: ++seq,
+        };
         side.mons.push(mon);
       } else {
+        if (incomingIsIllusion) {
+          mon.name = ident.name;
+          mon.isIllusion = true;
+        } else if (!mon.isIllusion) {
+          mon.name = ident.name;
+        }
         mon.health = health;
-        if (maxhp !== undefined) mon.maxhp = maxhp;
+        if (hp !== undefined) mon.hp = hp;
+        if (maxhp !== undefined) {
+          mon.maxhp = maxhp;
+          if (!mon.dynamaxed) mon.baseMaxhp = maxhp;
+        }
+        mon.lastSeenSeq = ++seq;
       }
       if (ident.slot) side.active.set(ident.slot, mon);
       return;
@@ -891,15 +1022,30 @@ export function extractFinalPokemonHealthFromLog(
       const ident = parseLogIdent(parts[2] ?? '');
       if (!ident) return;
       const side = sides[ident.side];
+      side.hasIllusion = true;
       const activeMon = ident.slot ? side.active.get(ident.slot) : undefined;
       if (activeMon) {
         activeMon.name = ident.name;
+        activeMon.isIllusion = true;
         if (parts[4]) {
-          const parsed = parseHealthCondition(parts[4], resolvedFormat);
-          if (parsed) activeMon.health = parsed;
-          const maxhp = parseExactMaxHp(parts[4]);
-          if (maxhp !== undefined) activeMon.maxhp = maxhp;
+          applyCondition(activeMon, parts[4]);
+        } else {
+          activeMon.lastSeenSeq = ++seq;
         }
+        // Merge any earlier benched entry that belonged to this same Illusion Pokémon.
+        const maxhpCompatible = (m: TrackedMon) =>
+          activeMon.maxhp === undefined || m.maxhp === undefined || m.maxhp === activeMon.maxhp;
+        const dupIdx = side.mons.findIndex(
+          m =>
+            m !== activeMon &&
+            m.health.color !== 'fainted' &&
+            !isActiveInOtherSlot(side, ident.slot, m) &&
+            maxhpCompatible(m) &&
+            (m.isIllusion || m.name === ident.name ||
+              (targetTeamSize(side) > 0 && side.mons.length > targetTeamSize(side) &&
+                hasDuplicateName(side, m)))
+        );
+        if (dupIdx >= 0) side.mons.splice(dupIdx, 1);
       }
       return;
     }
@@ -923,10 +1069,7 @@ export function extractFinalPokemonHealthFromLog(
       const side = sides[ident.side];
       const mon = findTarget(side, ident.slot, ident.name, cmd === '-heal');
       if (!mon) return;
-      const parsed = parseHealthCondition(parts[3] ?? '', resolvedFormat);
-      if (parsed) mon.health = parsed;
-      const maxhp = parseExactMaxHp(parts[3] ?? '');
-      if (maxhp !== undefined) mon.maxhp = maxhp;
+      applyCondition(mon, parts[3] ?? '');
       return;
     }
     if (cmd === '-sethp') {
@@ -936,16 +1079,21 @@ export function extractFinalPokemonHealthFromLog(
         const side = sides[ident.side];
         const mon = findTarget(side, ident.slot, ident.name);
         if (!mon) continue;
-        const parsed = parseHealthCondition(parts[k + 1] ?? '', resolvedFormat);
-        if (parsed) mon.health = parsed;
+        applyCondition(mon, parts[k + 1] ?? '');
       }
       return;
     }
     if (cmd === 'faint') {
       const ident = parseLogIdent(parts[2] ?? '');
       if (!ident) return;
-      const mon = findTarget(sides[ident.side], ident.slot, ident.name);
-      if (mon) mon.health = {percent: 0, color: 'fainted'};
+      const side = sides[ident.side];
+      const mon = findTarget(side, ident.slot, ident.name);
+      if (mon) {
+        mon.health = {percent: 0, color: 'fainted'};
+        mon.hp = 0;
+        mon.lastSeenSeq = ++seq;
+      }
+      if (ident.slot) side.active.delete(ident.slot);
     }
   };
 
@@ -960,17 +1108,32 @@ export function extractFinalPokemonHealthFromLog(
   }
 
   const finalizeSide = (side: SideTracker): PokemonHealth[] => {
-    const targetSize = Math.min(6, side.teamSize ?? side.pokeCount);
-    const all = side.mons.map(m => m.health);
-    while (all.length < targetSize) {
-      all.push({percent: 100, color: 'green'});
+    const targetSize = targetTeamSize(side);
+    const maxSize = targetSize > 0 ? targetSize : 6;
+    const fainted = side.mons.filter(m => m.health.color === 'fainted');
+    let alive = side.mons.filter(m => m.health.color !== 'fainted');
+    if (fainted.length + alive.length > maxSize) {
+      const keepAlive = Math.max(0, maxSize - fainted.length);
+      const activeSet = new Set(side.active.values());
+      alive = [...alive]
+        .sort((a, b) => {
+          const aAct = activeSet.has(a) ? 1 : 0;
+          const bAct = activeSet.has(b) ? 1 : 0;
+          if (aAct !== bAct) return bAct - aAct;
+          const aDup = hasDuplicateName(side, a) ? 1 : 0;
+          const bDup = hasDuplicateName(side, b) ? 1 : 0;
+          if (aDup !== bDup) return aDup - bDup;
+          return b.lastSeenSeq - a.lastSeenSeq;
+        })
+        .slice(0, keepAlive);
     }
-    const capped = all.slice(0, 6);
-    if (capped.length === 0) return [];
-    return [
-      ...capped.filter(m => m.color !== 'fainted'),
-      ...capped.filter(m => m.color === 'fainted'),
-    ];
+    const keptAlive = alive.map(m => m.health);
+    const keptFainted = fainted.slice(0, maxSize).map(m => m.health);
+    while (keptAlive.length + keptFainted.length < targetSize) {
+      keptAlive.push({percent: 100, color: 'green'});
+    }
+    if (keptAlive.length + keptFainted.length === 0) return [];
+    return [...keptAlive, ...keptFainted];
   };
 
   return {
