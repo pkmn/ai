@@ -2876,5 +2876,46 @@ describe('account routes', () => {
       expect(html.match(/class="account-bar-row"/g)).toHaveLength(2);
       expect(html).toContain('<a href="/rules/#submission" class="section-link">Rules</a>');
     });
+
+    test('gates /account active rank on ranked threshold and labels ranked-unsettled', async () => {
+      openLadders(['gen1ou20261109', 'gen3ou20261109']);
+      const fp = db.getAgentBySlug('foul-play')!;
+      const created = db.createSubmission({
+        agentId: fp.id,
+        version: '3.6.0',
+        package: 'bundle',
+        url: 'https://github.com/pkmn/fp.tar.zst',
+        sha256: SHA_A,
+        ladderIds: ['gen1ou20261109', 'gen3ou20261109'],
+        now: currentNow,
+      });
+      db.applySubmissionStatus({
+        versionId: created.id,
+        smokeStatus: 'passed',
+        sha256: SHA_A,
+        unpackedBytes: 1024,
+        now: currentNow + 5,
+      });
+      // Stale pre-replay rank on RBY (< 20 matches -> withheld, Provisional)
+      db.db.prepare(
+        'UPDATE ladder_entries SET matches = 15, se = 50, rank_current = 1 ' +
+        "WHERE ladder_id = 'gen1ou20261109' AND version_id = ?"
+      ).run(created.id);
+      // Ranked but unsettled on ADV (>= 20 matches, SE <= 40, < 25 matches -> #2, Unsettled)
+      db.db.prepare(
+        'UPDATE ladder_entries SET matches = 22, se = 35, rank_current = 2 ' +
+        "WHERE ladder_id = 'gen3ou20261109' AND version_id = ?"
+      ).run(created.id);
+
+      const res = await fetch(`${baseUrl}/account/`, {
+        headers: {Cookie: cookieFor('pmariglia')},
+      });
+      expect(res.status).toBe(200);
+      const html = await res.text();
+      expect(html).not.toContain('<strong>#1</strong>');
+      expect(html).toContain('<strong>#2</strong>');
+      expect(html).toContain('>Provisional<');
+      expect(html).toContain('>Unsettled<');
+    });
   });
 });

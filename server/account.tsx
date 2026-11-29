@@ -5,7 +5,13 @@ import * as querystring from 'querystring';
 
 import polka from 'polka';
 
-import {SETTLED_MAX_SE, SETTLED_MIN_MATCHES, loadLadderPools} from '../db';
+import {
+  RANKED_MAX_SE,
+  RANKED_MIN_MATCHES,
+  SETTLED_MAX_SE,
+  SETTLED_MIN_MATCHES,
+  loadLadderPools,
+} from '../db';
 import type * as db from '../db';
 import {header, injectLiveBanner, renderErrorPage, renderer} from '../static/build';
 import * as util from '../static/util';
@@ -1250,6 +1256,8 @@ function renderActiveSection(entries: db.ActiveEntryView[]): util.Html {
               const settled = e.settledAt !== undefined || (
                 e.se <= SETTLED_MAX_SE && e.matches >= SETTLED_MIN_MATCHES
               );
+              const ranked = e.matches >= RANKED_MIN_MATCHES && e.se <= RANKED_MAX_SE;
+              const statusLabel = settled ? 'Settled' : ranked ? 'Unsettled' : 'Provisional';
 
               const href = arena.ladderHref({
                 id: e.ladderId,
@@ -1273,7 +1281,7 @@ function renderActiveSection(entries: db.ActiveEntryView[]): util.Html {
                       {util.renderInfoDot(e.smokeInfoStatus)}
                     </td>
                     <td className='num'>
-                      {e.rankCurrent !== undefined
+                      {ranked && e.rankCurrent !== undefined
                         ? <strong>#{e.rankCurrent}</strong>
                         : <span className='muted'>—</span>}
                     </td>
@@ -1284,7 +1292,7 @@ function renderActiveSection(entries: db.ActiveEntryView[]): util.Html {
                     <td>
                       {settled
                         ? <span className='yes'>Settled</span>
-                        : <span className='muted'>Provisional</span>}
+                        : <span className='muted'>{statusLabel}</span>}
                     </td>
                   </tr>
                 );
@@ -1300,7 +1308,7 @@ function renderActiveSection(entries: db.ActiveEntryView[]): util.Html {
                   <td className='num muted'>—</td>
                   <td className='num'>{elo} <span className='muted'>±{ci}</span></td>
                   <td className='num' title={wltTip}>{w}–{l}–{t}</td>
-                  <td>{settled ? 'Settled' : 'Provisional'}</td>
+                  <td>{statusLabel}</td>
                 </tr>
               );
             })}
