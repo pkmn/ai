@@ -4131,6 +4131,120 @@ describe('createServerApp production HTTP hardening', () => {
       }
     });
 
+  test('coalesces rapid non-random heartbeats without starving delayed publication', async () => {
+    const app = polka();
+    const ctrl = arena.register(app, {
+      db,
+      arenaSecret: ARENA_SECRET,
+      publicDir: tmpDir,
+      liveBroadcastDelayMaxMillis: 80,
+      random: () => 0.9,
+    });
+    const srv = await startTestServer(app);
+    try {
+      const client = new arena.Client({serverUrl: srv.baseUrl, arenaSecret: ARENA_SECRET});
+      // Send 6 heartbeats spaced 25 ms apart (150 ms total > 72 ms delay). If each heartbeat
+      // reset the timer, none would publish until after the loop ended.
+      for (let seq = 1; seq <= 6; seq++) {
+        await client.sendHeartbeat({
+          heartbeatSeq: seq,
+          matchId: 'gen1ou-0000504',
+          ladderId: 'gen1ou20261109',
+          format: 'gen1ou',
+          game: 1,
+          turn: seq,
+          activeSlot: seq % 2 === 1 ? 'p1' : 'p2',
+          turnStartedAt: 1_760_000_600 + seq,
+          turnBudgetSeconds: 150,
+          incrementSeconds: 10,
+          p1: {
+            slug: '0-error',
+            name: '0 ERROR',
+            version: '1.0.0',
+            bankSeconds: 150 - seq,
+            lastTurnMillis: 25,
+            meanTurnMillis: 25,
+            ram: 600,
+          },
+          p2: {
+            slug: 'foul-play',
+            name: 'Foul Play',
+            version: '1.0.0',
+            bankSeconds: 150 - seq,
+            lastTurnMillis: 25,
+            meanTurnMillis: 25,
+            ram: 600,
+          },
+        });
+        if (seq < 6) await new Promise(r => setTimeout(r, 25));
+      }
+      // At least one frame must already have published mid-stream (not starved until idle).
+      expect(ctrl.getLiveDocument(1_760_000_610).live?.matchId).toBe('gen1ou-0000504');
+      await new Promise(r => setTimeout(r, 120));
+      expect(ctrl.getLiveDocument(1_760_000_611).live?.turn).toBe(6);
+    } finally {
+      ctrl.close();
+      await srv.close();
+    }
+  });
+
+  test('marks idle heartbeat as transition when initial frame is still delayed', async () => {
+    const app = polka();
+    const transitions: Array<{live?: string; transition?: boolean}> = [];
+    const ctrl = arena.register(app, {
+      db,
+      arenaSecret: ARENA_SECRET,
+      publicDir: tmpDir,
+      liveBroadcastDelayMaxMillis: 200,
+      random: () => 0.9,
+      onHeartbeat: info => {
+        transitions.push({live: info.live?.matchId, transition: info.transition});
+      },
+    });
+    const srv = await startTestServer(app);
+    try {
+      const client = new arena.Client({serverUrl: srv.baseUrl, arenaSecret: ARENA_SECRET});
+      await client.sendHeartbeat({
+        heartbeatSeq: 1,
+        matchId: 'gen1ou-0000505',
+        ladderId: 'gen1ou20261109',
+        format: 'gen1ou',
+        game: 1,
+        turn: 1,
+        activeSlot: 'p1',
+        turnStartedAt: 1_760_000_700,
+        turnBudgetSeconds: 150,
+        incrementSeconds: 10,
+        p1: {
+          slug: '0-error',
+          name: '0 ERROR',
+          version: '1.0.0',
+          bankSeconds: 150,
+          lastTurnMillis: 50,
+          meanTurnMillis: 50,
+          ram: 600,
+        },
+        p2: {
+          slug: 'foul-play',
+          name: 'Foul Play',
+          version: '1.0.0',
+          bankSeconds: 150,
+          lastTurnMillis: 50,
+          meanTurnMillis: 50,
+          ram: 600,
+        },
+      });
+      await client.sendHeartbeat({idle: true});
+      expect(transitions).toEqual([
+        {live: 'gen1ou-0000505', transition: true},
+        {live: undefined, transition: true},
+      ]);
+    } finally {
+      ctrl.close();
+      await srv.close();
+    }
+  });
+
   test('nginx upstream keepalive_timeout stays below Node keepAliveTimeout', () => {
     const conf = fs.readFileSync(root('config', 'nginx.conf'), 'utf8');
     const upstreamIdx = conf.indexOf('upstream pkmn_node {');

@@ -2644,6 +2644,7 @@ export function register(app: polka.Polka, options: Options): Handle {
   let latestReceivedLive: LiveMatch | undefined;
   let livePrivacyState: LivePrivacyState | undefined;
   let livePublishTimer: ReturnType<typeof setTimeout> | undefined;
+  let pendingLivePublish: {frame: LiveMatch; updatedAt: number; restarting: boolean} | undefined;
   let liveUpdatedAt: number | undefined;
   let liveStale = false;
   let liveRestarting = false;
@@ -2911,6 +2912,7 @@ export function register(app: polka.Polka, options: Options): Handle {
       clearTimeout(livePublishTimer);
       livePublishTimer = undefined;
     }
+    pendingLivePublish = undefined;
   };
 
   const closeAll = () => {
@@ -3291,7 +3293,7 @@ export function register(app: polka.Polka, options: Options): Handle {
       if (body.system) {
         lastArenaSystem = body.system;
       }
-      const prevLive = currentLive;
+      const prevLive = latestReceivedLive ?? currentLive;
       if ('idle' in body && body.idle === true) {
         clearLivePublishTimer();
         currentLive = undefined;
@@ -3372,7 +3374,6 @@ export function register(app: polka.Polka, options: Options): Handle {
         privacyState = livePrivacyState;
       }
 
-      const prevReceived = latestReceivedLive ?? prevLive;
       const nextLive = sanitizeLiveMatch(
         {...frame, startedAt, turnStartedAt},
         allowViewer,
@@ -3387,22 +3388,32 @@ export function register(app: polka.Polka, options: Options): Handle {
 
       // Delay non-`random` publication (both SSE and `/api/live.json`) by a small random window in
       // production so spectator arrival-time polling cannot bypass live turn-duration jitter.
-      clearLivePublishTimer();
-      const delayMillis = !allowViewer && liveBroadcastDelayMaxMillis > 0
-        ? Math.floor(random() * (liveBroadcastDelayMaxMillis + 1))
-        : 0;
-      if (delayMillis > 0) {
-        livePublishTimer = setTimeout(() => {
-          livePublishTimer = undefined;
-          publishLiveFrame(nextLive, nowSec, nextRestarting);
-        }, delayMillis);
-        livePublishTimer.unref();
-      } else {
+      // When a timer is already armed, update the pending frame in place instead of resetting the
+      // timer so rapid sub-500 ms turns coalesce rather than starving live updates indefinitely.
+      if (allowViewer || liveBroadcastDelayMaxMillis <= 0) {
+        clearLivePublishTimer();
         publishLiveFrame(nextLive, nowSec, nextRestarting);
+      } else {
+        pendingLivePublish = {frame: nextLive, updatedAt: nowSec, restarting: nextRestarting};
+        if (!livePublishTimer) {
+          const delayMillis = Math.floor(random() * (liveBroadcastDelayMaxMillis + 1));
+          if (delayMillis > 0) {
+            livePublishTimer = setTimeout(() => {
+              livePublishTimer = undefined;
+              const pending = pendingLivePublish;
+              pendingLivePublish = undefined;
+              if (pending) publishLiveFrame(pending.frame, pending.updatedAt, pending.restarting);
+            }, delayMillis);
+            livePublishTimer.unref();
+          } else {
+            pendingLivePublish = undefined;
+            publishLiveFrame(nextLive, nowSec, nextRestarting);
+          }
+        }
       }
 
-      const transition = prevReceived?.matchId !== nextLive.matchId ||
-        prevReceived?.game !== nextLive.game;
+      const transition = prevLive?.matchId !== nextLive.matchId ||
+        prevLive?.game !== nextLive.game;
       options.onHeartbeat?.({at: nowSec, system: lastArenaSystem, live: nextLive, transition});
       sendJson(res, 200, {ok: true, updatedAt: nowSec});
     } catch (err) {
