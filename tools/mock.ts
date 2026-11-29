@@ -4410,25 +4410,27 @@ export class Runner {
             }
           } else if (roll < 0.11) {
             const activeLadders = this.db.getActiveLadders();
-            const activeById = new Map(activeLadders.map(l => [l.id, l]));
-            const eligible = allAgents
-              .map(a => ({
-                agent: a,
-                ladders: this.db.computeAgentLadderStatuses(a.id, this.state.now)
-                  .filter(s => s.canSubmit && activeById.has(s.ladderId))
-                  .map(s => activeById.get(s.ladderId)!),
-              }))
-              .filter(item => item.ladders.length > 0);
-            if (eligible.length > 0) {
-              const {agent: chosen, ladders: chosenLadders} =
-                eligible[this.nextInt(eligible.length)];
-              const nextVer = this.nextAutoVersion(chosen.id);
-              const targetLadder = chosenLadders[this.nextInt(chosenLadders.length)];
-              const prevElo = this.getExpectedRating(0, chosen.slug, targetLadder.id);
-              const nextElo = Math.max(1250, Math.min(1850, prevElo - 10 + this.nextInt(35)));
-              await runGenerated(
-                `submit ${chosen.slug} ${nextVer} ${targetLadder.slot}=${nextElo}`
-              );
+            if (activeLadders.length > 0) {
+              const activeById = new Map(activeLadders.map(l => [l.id, l]));
+              const eligible = allAgents
+                .map(a => ({
+                  agent: a,
+                  ladders: this.db.computeAgentLadderStatuses(a.id, this.state.now)
+                    .filter(s => s.canSubmit && activeById.has(s.ladderId))
+                    .map(s => activeById.get(s.ladderId)!),
+                }))
+                .filter(item => item.ladders.length > 0);
+              if (eligible.length > 0) {
+                const {agent: chosen, ladders: chosenLadders} =
+                  eligible[this.nextInt(eligible.length)];
+                const nextVer = this.nextAutoVersion(chosen.id);
+                const targetLadder = chosenLadders[this.nextInt(chosenLadders.length)];
+                const prevElo = this.getExpectedRating(0, chosen.slug, targetLadder.id);
+                const nextElo = Math.max(1250, Math.min(1850, prevElo - 10 + this.nextInt(35)));
+                await runGenerated(
+                  `submit ${chosen.slug} ${nextVer} ${targetLadder.slot}=${nextElo}`
+                );
+              }
             } else {
               await runGenerated('play 1');
             }

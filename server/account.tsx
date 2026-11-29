@@ -2720,8 +2720,7 @@ export function register(app: polka.Polka, options: Options) {
     const {developer, agent} = authRes;
 
     const now = getNow();
-    const status = db.computeAgentSubmissionStatus(agent.id, now);
-    const ladderStatuses = db.computeAgentLadderStatuses(agent.id, now);
+    const {summary: status, ladders: ladderStatuses} = db.evaluateLadderEligibility(agent.id, now);
     const ladderStatusById = new Map(ladderStatuses.map(s => [s.ladderId, s]));
     const qualifiedLadders = db.getAgentLadders(agent.id);
     const qualifiedSlots = new Set(qualifiedLadders);
@@ -3101,7 +3100,10 @@ export function register(app: polka.Polka, options: Options) {
     }
 
     const now = getNow();
-    const eligibility = db.computeAgentSubmissionStatus(agent.id, now);
+    const {summary: eligibility, ladders: ladderStatuses} = db.evaluateLadderEligibility(
+      agent.id,
+      now
+    );
     const tournamentStatuses = db.computeAgentTournamentStatuses(agent.id, now);
     if (!eligibility.canSubmit && !tournamentStatuses.length) {
       const code = eligibility.label === 'Pending' || eligibility.label === 'Qualified'
@@ -3266,9 +3268,7 @@ export function register(app: polka.Polka, options: Options) {
         });
         return;
       }
-      const ladderStatusById = new Map(
-        db.computeAgentLadderStatuses(agent.id, now).map(s => [s.ladderId, s])
-      );
+      const ladderStatusById = new Map(ladderStatuses.map(s => [s.ladderId, s]));
       for (const ladder of selectedLadders) {
         const ls = ladderStatusById.get(ladder.id);
         if (!ls?.canSubmit) {

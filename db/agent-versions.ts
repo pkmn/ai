@@ -676,12 +676,14 @@ interface PerLadderBlockInfo {
 function loadPerLadderBlocks(
   db: DatabaseSync,
   agentId: number,
-  refundedAt: number
+  refundedAt: number,
+  now: number
 ): PerLadderBlockInfo {
   // Include `'quarantined'` versions that previously activated (`activated_at IS NOT NULL`) so a
   // competitor cannot intentionally crash/auto-quarantine an unsettled version to evade the 14-day
   // submission cooldown (staff can still explicitly waive infra glitches via `refundCooldown`).
   // The cooldown starts when the version is activated (`COALESCE(activated_at, submitted_at)`).
+  const cooldownCutoff = Math.max(now - COOLDOWN_SECONDS, refundedAt);
   const passedRows = db.prepare(
     `SELECT COALESCE(activated_at, submitted_at) AS cooldown_start, version, ladders_json
      FROM agent_versions
@@ -690,7 +692,7 @@ function loadPerLadderBlocks(
        AND ladders_json != '[]'
        AND COALESCE(activated_at, submitted_at) > ?
      ORDER BY COALESCE(activated_at, submitted_at) DESC, id DESC`
-  ).all(agentId, refundedAt) as Array<{
+  ).all(agentId, cooldownCutoff) as Array<{
     cooldown_start: number;
     version: string;
     ladders_json: string;
@@ -779,10 +781,10 @@ function getPerLadderBlockReason(
 //      never trigger the 14-day cooldown.
 //   5. Every active entry on that ladder must have settled (`matches >= 25` and `se <= 30`) so
 //      projects cannot churn unsettled Challengers before the rating graph absorbs them.
-function evaluateLadderEligibility(
+export function evaluateLadderEligibility(
   db: DatabaseSync,
   agentId: number,
-  now: number
+  now = Math.floor(Date.now() / 1000)
 ): {summary: SubmissionStatus; ladders: LadderSubmissionStatus[]} {
   const openLadders = getCurrentLadders(db);
   const blockAll = (
@@ -931,7 +933,7 @@ function evaluateLadderEligibility(
     };
   }
 
-  const blocks = loadPerLadderBlocks(db, agentId, refundedAt);
+  const blocks = loadPerLadderBlocks(db, agentId, refundedAt, now);
 
   const ladders: LadderSubmissionStatus[] = openLadders.map(l => {
     if (!qualifiedSlots.has(l.slot)) {
@@ -1008,7 +1010,7 @@ export function getPerLadderActivationBlocks(
   if (!ladderIds.length) return out;
   const agent = getAgentById(db, agentId);
   if (!agent) return out;
-  const blocks = loadPerLadderBlocks(db, agentId, agent.cooldownRefundedAt ?? 0);
+  const blocks = loadPerLadderBlocks(db, agentId, agent.cooldownRefundedAt ?? 0, now);
   for (const ladderId of ladderIds) {
     const ladder = getLadder(db, ladderId);
     if (!ladder) continue;
@@ -1726,7 +1728,7 @@ export function activateStagedVersion(
           {status: hadQualifiedTarget ? 400 : 403}
         );
       }
-      const blocks = loadPerLadderBlocks(db, prev.agentId, agent.cooldownRefundedAt ?? 0);
+      const blocks = loadPerLadderBlocks(db, prev.agentId, agent.cooldownRefundedAt ?? 0, now);
       for (const ladderId of openLadderIds) {
         const ladder = getLadder(db, ladderId)!;
         const block = getPerLadderBlockReason(ladderId, ladder.name, blocks, now);

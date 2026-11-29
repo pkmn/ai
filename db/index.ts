@@ -686,6 +686,13 @@ export class Database extends SqliteDatabase {
     return versions.getVersionsForAgent(this.db, agentId);
   }
 
+  evaluateLadderEligibility(
+    agentId: number,
+    now?: number
+  ): {summary: versions.SubmissionStatus; ladders: versions.LadderSubmissionStatus[]} {
+    return versions.evaluateLadderEligibility(this.db, agentId, now);
+  }
+
   computeAgentSubmissionStatus(agentId: number, now?: number): versions.SubmissionStatus {
     return versions.computeAgentSubmissionStatus(this.db, agentId, now);
   }
