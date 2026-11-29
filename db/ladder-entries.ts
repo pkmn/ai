@@ -927,15 +927,27 @@ function applyRatingsToEntriesAndFamilies(opts: {
   anchorIndex: number;
   nowSec: number;
   prevMatchSec?: number;
+  creditClock?: boolean;
   families: Map<number, stats.AgentLadderStatsRow>;
   warmStartTheta: Float64Array;
 }): ratings.RatingResult {
-  const {entries, pairs, anchorIndex, nowSec, prevMatchSec, families, warmStartTheta} = opts;
+  const {
+    entries,
+    pairs,
+    anchorIndex,
+    nowSec,
+    prevMatchSec,
+    creditClock = true,
+    families,
+    warmStartTheta,
+  } = opts;
   const M = entries.length;
   // Cap per-match wall-clock increments at 3600s so runner maintenance or downtime never inflates
-  // an incumbent's Top-K reign duration.
+  // an incumbent's Top-K reign duration. Zero-credit admin recomputes (`creditClock = false`)
+  // still advance `uncountedSeconds` by the idle gap since the last match so multi-reign clocks
+  // never inflate `maxStreakSeconds`.
   const rawElapsed = prevMatchSec !== undefined ? Math.max(0, nowSec - prevMatchSec) : 0;
-  const deltaSeconds = Math.min(3600, rawElapsed);
+  const deltaSeconds = creditClock ? Math.min(3600, rawElapsed) : 0;
   const uncountedSeconds = rawElapsed - deltaSeconds;
   const tick: ratings.ClockTick = {nowSeconds: nowSec, deltaSeconds, uncountedSeconds};
   const res = ratings.computeDavidsonRatings(M, pairs, {
@@ -1283,12 +1295,18 @@ export function recomputeLadderRatings(
     )
     : undefined;
 
+  const lastMatchSec = prevMatchSec ?? (
+    db.prepare('SELECT MAX(completed_at) AS ts FROM matches WHERE ladder_id = ?')
+      .get(ladderId) as {ts: number | null} | undefined
+  )?.ts ?? undefined;
+
   const res = applyRatingsToEntriesAndFamilies({
     entries,
     pairs,
     anchorIndex,
     nowSec,
-    prevMatchSec: isArchived ? undefined : prevMatchSec,
+    prevMatchSec: lastMatchSec,
+    creditClock: !isArchived && prevMatchSec !== undefined,
     families,
     warmStartTheta: warmStart,
   });

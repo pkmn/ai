@@ -7457,6 +7457,48 @@ describe('ranked gate and Top-K reign invariants', () => {
       db.close();
     }
   });
+
+  test('admin recompute with prevMatchSec undefined does not inflate multi-reign maxStreak', () => {
+    const {db, versionIds, now} = createRankedField(3);
+    try {
+      let ts = now + 1000;
+      for (let round = 0; round < 35; round++) {
+        for (const [i, j] of [[0, 1], [0, 2], [1, 2]] as const) {
+          const cat = i === 0
+            ? (round % 4 === 0 ? 'LL' : round % 4 === 1 ? 'WL' : 'WW')
+            : round % 3 === 0 ? 'WW' : round % 3 === 1 ? 'LL' : 'WL';
+          ts += 600;
+          recordPair(db, `reign-${round}-${i}-${j}`, versionIds[i], versionIds[j], cat, ts);
+        }
+      }
+      const lastMatchAt = ts;
+
+      // Seed a completed first reign (50,000s) plus an active 600s second reign at lastMatchAt.
+      db.db.prepare(`
+        UPDATE ladder_entries
+        SET top1_entered_at = ?, top1_max_streak_seconds = 50000, top1_total_seconds = 50600
+        WHERE ladder_id = 'gen9randombattle' AND version_id = ?
+      `).run(lastMatchAt - 600, versionIds[0]);
+
+      // Admin recompute 55,000s later with prevMatchSec = undefined.
+      db.recomputeLadderRatings('gen9randombattle', lastMatchAt + 55_000);
+
+      const row = db.db.prepare(`
+        SELECT top1_entered_at, top1_max_streak_seconds, top1_total_seconds
+        FROM ladder_entries
+        WHERE ladder_id = 'gen9randombattle' AND version_id = ?
+      `).get(versionIds[0]) as {
+        top1_entered_at: number | null;
+        top1_max_streak_seconds: number;
+        top1_total_seconds: number;
+      };
+      expect(row.top1_max_streak_seconds).toBe(50000);
+      expect(row.top1_total_seconds).toBe(50600);
+      expect(row.top1_entered_at).toBe(lastMatchAt + 55_000 - 600);
+    } finally {
+      db.close();
+    }
+  });
 });
 
 describe('match health log extraction & backfill', () => {
