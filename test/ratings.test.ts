@@ -803,6 +803,92 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
     expect([choice.agentI, choice.agentJ].sort()).toEqual([0, 1]);
   });
 
+  test('does not starve a dominant provisional #1 on a small ladder', () => {
+    const pairs: ratings.PairMatchCounts[] = [
+      {i: 0, j: 1, ww: 1, wt: 0, split: 7, tl: 0, ll: 3},
+      {i: 0, j: 2, ww: 0, wt: 0, split: 0, tl: 0, ll: 1},
+      {i: 1, j: 2, ww: 0, wt: 0, split: 1, tl: 0, ll: 2},
+    ];
+    const solved = ratings.computeDavidsonRatings(3, pairs, {anchorIndex: 0});
+    const pairMatches = new Int32Array(9);
+    const agentMatches = new Int32Array(3);
+    for (const p of pairs) {
+      const n = p.ww + p.wt + p.split + p.tl + p.ll;
+      pairMatches[p.i * 3 + p.j] = n;
+      pairMatches[p.j * 3 + p.i] = n;
+      agentMatches[p.i] += n;
+      agentMatches[p.j] += n;
+    }
+    const sigma = new Float64Array(3);
+    for (let i = 0; i < 3; i++) sigma[i] = solved.eloStd[i] / ratings.ELO_SCALE;
+
+    const pick = ratings.selectNextArenaMatch([{
+      id: 'rby',
+      activeAgentIndices: [0, 1, 2],
+      agentIds: new Int32Array([1, 2, 3]),
+      minAgents: 2,
+      theta: solved.theta,
+      sigma,
+      covariance: solved.covariance,
+      nu0: solved.nu0,
+      nu1: solved.nu1,
+      agentMatches,
+      pairMatches,
+      lastMatchNumber: 15,
+    }], 16);
+    expect([pick.agentI, pick.agentJ]).toContain(2);
+  });
+
+  test('uses correlated covariance to break isolated top-tier cliques', () => {
+    // Top 3 (0, 1, 2) have played 29 matches inside their clique vs sparse bridges to 3..6
+    const pairs: ratings.PairMatchCounts[] = [
+      {i: 0, j: 1, ww: 5, wt: 0, split: 5, tl: 0, ll: 3},
+      {i: 0, j: 2, ww: 3, wt: 0, split: 5, tl: 0, ll: 1},
+      {i: 1, j: 2, ww: 4, wt: 0, split: 2, tl: 0, ll: 1},
+      {i: 4, j: 3, ww: 0, wt: 0, split: 3, tl: 0, ll: 1},
+      {i: 5, j: 6, ww: 2, wt: 0, split: 2, tl: 0, ll: 0},
+      {i: 3, j: 5, ww: 2, wt: 0, split: 1, tl: 0, ll: 0},
+      {i: 3, j: 2, ww: 0, wt: 0, split: 2, tl: 0, ll: 1},
+      {i: 4, j: 5, ww: 1, wt: 0, split: 1, tl: 0, ll: 0},
+      {i: 4, j: 0, ww: 0, wt: 0, split: 0, tl: 0, ll: 1},
+      {i: 4, j: 1, ww: 0, wt: 0, split: 0, tl: 0, ll: 1},
+      {i: 4, j: 6, ww: 0, wt: 0, split: 1, tl: 0, ll: 0},
+      {i: 4, j: 2, ww: 0, wt: 0, split: 0, tl: 0, ll: 1},
+      {i: 0, j: 6, ww: 1, wt: 0, split: 0, tl: 0, ll: 0},
+      {i: 1, j: 3, ww: 1, wt: 0, split: 0, tl: 0, ll: 0},
+      {i: 3, j: 6, ww: 0, wt: 0, split: 1, tl: 0, ll: 0},
+    ];
+    const solved = ratings.computeDavidsonRatings(7, pairs, {anchorIndex: 4});
+    const pairMatches = new Int32Array(49);
+    const agentMatches = new Int32Array(7);
+    for (const p of pairs) {
+      const n = p.ww + p.wt + p.split + p.tl + p.ll;
+      pairMatches[p.i * 7 + p.j] = n;
+      pairMatches[p.j * 7 + p.i] = n;
+      agentMatches[p.i] += n;
+      agentMatches[p.j] += n;
+    }
+    const sigma = new Float64Array(7);
+    for (let i = 0; i < 7; i++) sigma[i] = solved.eloStd[i] / ratings.ELO_SCALE;
+
+    const pick = ratings.selectNextArenaMatch([{
+      id: 'vgc',
+      activeAgentIndices: [0, 1, 2, 3, 4, 5, 6],
+      agentIds: new Int32Array([1, 2, 3, 4, 5, 6, 7]),
+      minAgents: 4,
+      theta: solved.theta,
+      sigma,
+      covariance: solved.covariance,
+      nu0: solved.nu0,
+      nu1: solved.nu1,
+      agentMatches,
+      pairMatches,
+      lastMatchNumber: 52,
+    }], 53);
+    const topClique = new Set([0, 1, 2]);
+    expect(topClique.has(pick.agentI) && topClique.has(pick.agentJ)).toBe(false);
+  });
+
   test('computeTournamentRatings solves single-game MAP while preserving unplayed priors', () => {
     expect(ratings.computeTournamentRatings(0, []).elo).toHaveLength(0);
 

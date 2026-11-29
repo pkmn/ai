@@ -183,6 +183,9 @@ export function runMatchmakingSimulation(options: SimulationOptions = {}): Simul
       minAgents: 2,
       theta,
       sigma,
+      covariance,
+      nu0: 2.0,
+      nu1: 0,
       agentMatches,
       pairMatches,
       lastMatchNumber: 0,
@@ -224,11 +227,12 @@ export function runMatchmakingSimulation(options: SimulationOptions = {}): Simul
     const j = Math.max(choice.agentI, choice.agentJ);
 
     const diffEst = ls.matchState.theta[i] - ls.matchState.theta[j];
-    const varSum =
-      ls.matchState.sigma[i] * ls.matchState.sigma[i] +
-      ls.matchState.sigma[j] * ls.matchState.sigma[j];
-    const pEst = 1 / (1 + Math.exp(-diffEst));
-    totalInfoGain += 0.5 * Math.log(1 + 4 * pEst * (1 - pEst) * varSum);
+    const varDiff = Math.max(
+      1e-12,
+      ls.covariance[i * ls.M + i] + ls.covariance[j * ls.M + j] - 2 * ls.covariance[i * ls.M + j]
+    );
+    const curvEst = ratings.matchScoreVariance(diffEst, ls.matchState.nu0, ls.matchState.nu1);
+    totalInfoGain += 0.5 * Math.log(1 + curvEst * varDiff);
 
     if (ls.trueTop5.has(i) && ls.trueTop5.has(j)) {
       topContenderMatches++;
@@ -265,6 +269,8 @@ export function runMatchmakingSimulation(options: SimulationOptions = {}): Simul
     ls.eloLcb.set(solved.eloLcb);
     ls.eloUcb.set(solved.eloUcb);
     ls.covariance.set(solved.covariance);
+    ls.matchState.nu0 = solved.nu0;
+    ls.matchState.nu1 = solved.nu1;
 
     if (matchesToSettleAll === undefined) {
       const allSettled = ladderStates.every(l => {

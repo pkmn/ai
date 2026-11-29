@@ -2024,34 +2024,42 @@ export class Coordinator {
     }> = [];
 
     for (const ladder of ladders) {
-      // Filter out playable entries that are not yet registered in `local_agents` on this runner
+      // Exclude playable entries that are not yet registered in `local_agents` on this runner
       // or are cooling down after a broken cold-archive restore so a single missing artifact
-      // cannot wedge scheduling across all other healthy competitors and ladders.
-      const availableEntries = ladder.entries.filter(e => {
-        if (e.role !== 'champion' && e.role !== 'challenger') return true;
+      // cannot wedge scheduling across all other healthy competitors and ladders, while keeping
+      // the full `ladder.entries` graph intact for exact Laplace covariance.
+      const unavailableVersionIds = new Set<number>();
+      for (const e of ladder.entries) {
+        if (e.role !== 'champion' && e.role !== 'challenger') continue;
         const brokenUntil = this.brokenUntilByVersion.get(e.versionId);
         if (brokenUntil !== undefined) {
-          if (nowSeconds < brokenUntil) return false;
+          if (nowSeconds < brokenUntil) {
+            unavailableVersionIds.add(e.versionId);
+            continue;
+          }
           this.brokenUntilByVersion.delete(e.versionId);
         }
         const local = this.stateDb.getLocalAgent(e.versionId);
-        return local !== undefined && local.residency !== 'staged';
-      });
+        if (local === undefined || local.residency === 'staged') {
+          unavailableVersionIds.add(e.versionId);
+        }
+      }
       const rosterIds = ladder.team === 'pools' && ladder.roster
         ? new Set(ladder.roster.map(r => r.agentId))
         : undefined;
       const state = arena.buildLadderMatchState({
         ladder,
-        entries: availableEntries,
+        entries: ladder.entries,
         pairs: ladder.pairAggregates,
         lastMatchNumber: this.stateDb.getLastGlobalMatchSequence(ladder.id),
         rosterAgentIds: rosterIds,
+        unavailableVersionIds,
         residencyMultipliers: packages.computeResidencyMultipliers(
-          availableEntries.map(e => e.versionId),
+          ladder.entries.map(e => e.versionId),
           this.stateDb
         ),
       });
-      if (state) candidates.push({ladder, entries: availableEntries, state});
+      if (state) candidates.push({ladder, entries: ladder.entries, state});
     }
 
     if (candidates.length === 0) return undefined;

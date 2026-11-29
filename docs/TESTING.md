@@ -252,9 +252,9 @@ simulate [--interval <millis>]     # real-time daemon (+/-40% jitter)
 [`tools/simulate.ts`](../tools/simulate.ts) runs multi-seed Monte Carlo trials against production
 `selectNextArenaMatch`, `computeDavidsonRatings`, and `computeGuaranteedRankBounds`
 ([`server/ratings.ts`](../server/ratings.ts)) to tune the tradeoff between **exploration**
-(Fisher IG $\frac{1}{2}\ln(1 + 4\hat{p}(1-\hat{p})(\sigma_i^2 + \sigma_j^2))$), **exploitation**
-(top-LCB podium separation via `exploit`), and **anti-starvation** (`agingRate`, `maxWaitCycles`,
-and pairwise repeat penalty $1/(1 + 0.25\,m_{ij})$):
+(correlated Laplace IG $\frac{1}{2}\ln(1 + v(\Delta_{ij}; \nu_0, \nu_1)\,(\Sigma_{ii} + \Sigma_{jj} - 2\Sigma_{ij}))$),
+**exploitation** (top-of-ladder focus via `exploit`), and **anti-starvation** (`agingRate`,
+`maxWaitCycles`, and pairwise repeat penalty $1/(1 + 0.15\,m_{ij})$):
 
 ```sh
 npm run simulate

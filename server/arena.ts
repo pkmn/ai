@@ -1251,6 +1251,7 @@ export interface LadderMatchStateInput {
   }>;
   lastMatchNumber?: number;
   rosterAgentIds?: ReadonlySet<number>;
+  unavailableVersionIds?: ReadonlySet<number>;
   residencyMultipliers?: Float64Array;
 }
 
@@ -1263,12 +1264,14 @@ export function buildLadderMatchState(
     pairs,
     lastMatchNumber = 0,
     rosterAgentIds,
+    unavailableVersionIds,
     residencyMultipliers,
   } = input;
   if (ladder.status !== 'active' && ladder.status !== 'settling') return undefined;
   const isPlayableEntry = (e: (typeof entries)[number]) =>
     e.role !== 'retired' && e.role !== 'quarantined' &&
-    (!rosterAgentIds || rosterAgentIds.has(e.agentId));
+    (!rosterAgentIds || rosterAgentIds.has(e.agentId)) &&
+    !unavailableVersionIds?.has(e.versionId);
   const activeEntries = entries.filter(isPlayableEntry);
   const distinctAgents = new Set(activeEntries.map(e => e.agentId));
   const minActiveAgents = ladder.status === 'settling' ? 2 : Math.max(2, ladder.min);
@@ -1297,6 +1300,7 @@ export function buildLadderMatchState(
     agentMatches[i] = e.matches;
   }
 
+  const pairCounts: ratings.PairMatchCounts[] = [];
   for (const pair of pairs) {
     const i = indexByVersion.get(pair.lowVersionId);
     const j = indexByVersion.get(pair.highVersionId);
@@ -1304,8 +1308,23 @@ export function buildLadderMatchState(
       const count = pair.ww + pair.wt + pair.split + pair.tl + pair.ll;
       pairMatches[i * M + j] = count;
       pairMatches[j * M + i] = count;
+      if (count > 0) {
+        pairCounts.push({
+          i,
+          j,
+          ww: pair.ww,
+          wt: pair.wt,
+          split: pair.split,
+          tl: pair.tl,
+          ll: pair.ll,
+        });
+      }
     }
   }
+
+  const solved = pairCounts.length > 0
+    ? ratings.computeDavidsonRatings(M, pairCounts, {warmStartTheta: theta})
+    : undefined;
 
   return {
     id: ladder.id,
@@ -1314,6 +1333,9 @@ export function buildLadderMatchState(
     minAgents: minActiveAgents,
     theta,
     sigma,
+    covariance: solved?.covariance,
+    nu0: solved?.nu0,
+    nu1: solved?.nu1,
     agentMatches,
     pairMatches,
     lastMatchNumber,

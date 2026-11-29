@@ -63,6 +63,9 @@ export interface LadderMatchState {
   minAgents: number;
   theta: Float64Array;
   sigma: Float64Array;
+  covariance?: Float64Array;
+  nu0?: number;
+  nu1?: number;
   agentMatches: Int32Array;
   pairMatches: Int32Array;
   lastMatchNumber: number;
@@ -403,19 +406,9 @@ export function computeDavidsonRatings(
     theta,
     pairs: activePairs,
     evalTerm: (p, delta) => {
-      const e1 = Math.exp(delta);
-      const em1 = 1 / e1;
-      const eh = Math.exp(0.5 * delta);
-      const emh = 1 / eh;
-      const Z = e1 + nu1 * eh + nu0 + nu1 * emh + em1;
-      const p1 = e1 / Z;
-      const pm1 = em1 / Z;
-      const ph = (nu1 * eh) / Z;
-      const pmh = (nu1 * emh) / Z;
-      const mu = (p1 - pm1) + 0.5 * (ph - pmh);
-      const v = (p1 + pm1) + 0.25 * (ph + pmh) - mu * mu;
+      const {logZ, mu, v} = davidsonMatchMoments(delta, nu0, nu1);
       return {
-        ll: p.y * delta - p.n * Math.log(Z),
+        ll: p.y * delta - p.n * logZ,
         g: p.y - p.n * mu,
         w: p.n * v,
       };
@@ -446,14 +439,31 @@ export function computeDavidsonRatings(
   return {theta, elo, eloStd, ci95, eloLcb, eloUcb, gxe, covariance, nu0, nu1};
 }
 
-export function expectedMatchScore(delta: number, nu0 = 2.0, nu1 = 0): number {
+function davidsonMatchMoments(
+  delta: number,
+  nu0: number,
+  nu1: number
+): {logZ: number; mu: number; v: number} {
   const e1 = Math.exp(delta);
   const em1 = 1 / e1;
   const eh = Math.exp(0.5 * delta);
   const emh = 1 / eh;
   const Z = e1 + nu1 * eh + nu0 + nu1 * emh + em1;
-  const mu = ((e1 - em1) + 0.5 * nu1 * (eh - emh)) / Z;
-  return 0.5 + 0.5 * mu;
+  const p1 = e1 / Z;
+  const pm1 = em1 / Z;
+  const ph = (nu1 * eh) / Z;
+  const pmh = (nu1 * emh) / Z;
+  const mu = (p1 - pm1) + 0.5 * (ph - pmh);
+  const v = (p1 + pm1) + 0.25 * (ph + pmh) - mu * mu;
+  return {logZ: Math.log(Z), mu, v};
+}
+
+export function expectedMatchScore(delta: number, nu0 = 2.0, nu1 = 0): number {
+  return 0.5 + 0.5 * davidsonMatchMoments(delta, nu0, nu1).mu;
+}
+
+export function matchScoreVariance(delta: number, nu0 = 2.0, nu1 = 0): number {
+  return davidsonMatchMoments(delta, nu0, nu1).v;
 }
 
 export function normalCdf(z: number): number {
@@ -624,22 +634,18 @@ export function advanceTopKClock(
 // Active-learning cross-ladder match scheduler.
 //
 // Scores every candidate `(ladder, agentI, agentJ)` pair by:
-//   `score = infoGain * withinWeight * repeatDamper * agingBoost * residency`
+//   `score = infoGain * sqrt(topWeight[i] * topWeight[j]) * repeatDamper * agingBoost * residency`
 // where:
-//   - `infoGain = 0.5 * ln(1 + 4 p (1 - p) (sigma_i^2 + sigma_j^2))` is expected Shannon
-//     information gain on `theta_i - theta_j`.
-//   - `withinWeight` combines:
-//     * `topWeight`: exponential top-of-ladder focus using `min(rank, ucbRank)` normalized over
-//       `max(20, k - 1)` so small ladders (k < 20) do not compress ranks 4-6 straight to the floor.
-//     * `overlap`: posterior rating proximity.
-//     * `triageBonus`: steers 0- and 1-match newcomers against established opponents (`>= 2`
-//       matches, even before anyone has settled) and provisional Top-10 contenders (`< 10`
-//       matches, `sigma > 0.36`) against settled anchors, damped by `1 / (1 + mij)` so settling
-//       at the top never causes a repeat-match cliff.
-//     * `underplay`: provisional per-agent anti-starvation floor boosting agents lagging behind
-//       `min(medianMatches, 8)` (capped at 2.5x, decaying to 1.0x once past 8 matches so
-//       settled low-tier agents do not siphon steady-state Top-K bandwidth).
-//   - `repeatDamper = 1 / (1 + 0.25 * mij)` spreads games across distinct pairs.
+//   - `infoGain = 0.5 * ln(1 + v(delta; nu0, nu1) * varDiff)` is exact Laplace Shannon
+//     information gain (D-optimal log-determinant gain) using correlated pairwise variance
+//     `varDiff = cov[i,i] + cov[j,j] - 2 * cov[i,j]` when `covariance` is provided (falling
+//     back to `sigma[i]^2 + sigma[j]^2` otherwise) and exact Davidson match-score variance `v`.
+//   - Two 0-match newcomers are not paired against each other while any active entrant has
+//     played (`agentMatches > 0`), ensuring newcomers anchor into the existing rating graph.
+//   - `topWeight`: top-of-ladder focus using `min(rank, ucbRank)` normalized over
+//     `max(12, k - 1)` (4.3x peak-to-floor at `exploit = 0.45`, tuned for 3–20 active versions).
+//   - `repeatDamper = 1 / (1 + 0.15 * mij)` spreads games across distinct opponents beyond
+//     what correlated covariance already self-damps.
 //   - `agingBoost` + hard starvation filtering (`>= maxWaitCycles * K`) guarantees no active
 //     ladder goes unscheduled even when another ladder has a burst of new submissions.
 export function countDistinctActiveAgents(ladder: LadderMatchState): number {
@@ -682,7 +688,9 @@ export function selectNextArenaMatch(
     const M = ladder.theta.length;
     const act = ladder.activeAgentIndices;
     const k = act.length;
-    const {theta, sigma, agentMatches, pairMatches} = ladder;
+    const {theta, sigma, covariance, agentMatches, pairMatches} = ladder;
+    const nu0 = ladder.nu0 ?? 2.0;
+    const nu1 = ladder.nu1 ?? 0;
 
     const byTheta = act.slice().sort((a, b) => theta[b] - theta[a]);
     const byUCB = act.slice().sort(
@@ -695,32 +703,13 @@ export function selectNextArenaMatch(
       ucbRank[byUCB[r]] = r;
     }
 
-    const rankSpan = Math.max(20, k - 1);
+    const rankSpan = Math.max(12, k - 1);
     const topWeight = new Float64Array(M);
+    let hasPlayed = false;
     for (const i of act) {
+      if (agentMatches[i] > 0) hasPlayed = true;
       const q = Math.min(rank[i], ucbRank[i]) / rankSpan;
-      topWeight[i] = (1 - exploit) + exploit * 20.0 * Math.exp(-5.5 * q);
-    }
-
-    const thetaTop10 = theta[byTheta[Math.min(k - 1, 9)]];
-    const thetaTop5 = theta[byTheta[Math.min(k - 1, 4)]];
-    const unsettledTop = new Uint8Array(M);
-    for (const i of act) {
-      const ucb90 = theta[i] + 1.28 * sigma[i];
-      if (exploit > 0 && sigma[i] > 0.36 && ucb90 >= thetaTop10) {
-        unsettledTop[i] = 1;
-      }
-    }
-
-    const sortedMatches = act.map(i => agentMatches[i]).sort((a, b) => a - b);
-    const medianMatches = sortedMatches[Math.floor(k / 2)];
-    const calibrationTarget = Math.min(medianMatches, 8);
-    const underplayBoost = new Float64Array(M);
-    for (const i of act) {
-      const deficit = calibrationTarget - agentMatches[i];
-      underplayBoost[i] = deficit > 0
-        ? Math.min(2.5, 1 + 0.8 * (deficit / (agentMatches[i] + 2)))
-        : 1.0;
+      topWeight[i] = (1 - exploit) + exploit * 4.0 * Math.exp(-3.5 * q);
     }
 
     const matchesWaiting = Math.max(0, globalMatchCount - ladder.lastMatchNumber);
@@ -730,45 +719,23 @@ export function selectNextArenaMatch(
       const i = act[a];
       for (let b = a + 1; b < k; b++) {
         const j = act[b];
+        if (hasPlayed && agentMatches[i] === 0 && agentMatches[j] === 0) continue;
+
         const diff = theta[i] - theta[j];
-        const varSum = sigma[i] * sigma[i] + sigma[j] * sigma[j];
-
-        const p = 1 / (1 + Math.exp(-diff));
-        const infoGain = 0.5 * Math.log(1 + 4 * p * (1 - p) * varSum);
-        const overlap = 0.20 + 3.5 * Math.exp(-(diff * diff) / (2 * (varSum + 0.04)));
+        const varDiff = covariance
+          ? Math.max(
+            1e-12,
+            covariance[i * M + i] + covariance[j * M + j] - 2 * covariance[i * M + j]
+          )
+          : sigma[i] * sigma[i] + sigma[j] * sigma[j];
+        const infoGain = 0.5 * Math.log(1 + matchScoreVariance(diff, nu0, nu1) * varDiff);
         const mij = pairMatches[i * M + j];
-
-        let triageBonus = 1.0;
-        const isNewI = agentMatches[i] < 2;
-        const isNewJ = agentMatches[j] < 2;
-        let challenger = -1;
-        let anchor = -1;
-        if (isNewI !== isNewJ) {
-          challenger = isNewI ? i : j;
-          anchor = isNewI ? j : i;
-        } else if (!isNewI && !isNewJ && unsettledTop[i] !== unsettledTop[j]) {
-          const candidate = unsettledTop[i] ? i : j;
-          if (agentMatches[candidate] < 10) {
-            challenger = candidate;
-            anchor = unsettledTop[i] ? j : i;
-          }
-        }
-        if (challenger !== -1) {
-          const target =
-            agentMatches[challenger] === 0 ? thetaTop5
-            : agentMatches[challenger] === 1 ? thetaTop10
-            : Math.max(thetaTop10, theta[challenger]);
-          triageBonus = 1.0 + (2.0 * Math.exp(-Math.abs(theta[anchor] - target))) / (1 + mij);
-        }
-
-        const underplay = Math.max(underplayBoost[i], underplayBoost[j]);
-        const withinWeight =
-          Math.sqrt(topWeight[i] * topWeight[j]) * overlap * triageBonus * underplay;
-        const repeatDamper = 1 / (1 + 0.25 * mij);
+        const repeatDamper = 1 / (1 + 0.15 * mij);
         const residency = ladder.residencyMultipliers
           ? ladder.residencyMultipliers[i * M + j]
           : 1.0;
-        const score = infoGain * withinWeight * repeatDamper * agingBoost * residency;
+        const score =
+          infoGain * Math.sqrt(topWeight[i] * topWeight[j]) * repeatDamper * agingBoost * residency;
 
         if (!best || score > best.priorityScore) {
           best = {ladderId: ladder.id, agentI: i, agentJ: j, priorityScore: score};

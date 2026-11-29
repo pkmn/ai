@@ -6,6 +6,7 @@ import {Teams} from '@pkmn/sim';
 
 import * as database from '../db';
 import * as arena from '../server/arena';
+import * as ratings from '../server/ratings';
 import * as smogon from '../server/smogon';
 import {validateHarvestedTeams} from '../server/teams';
 import {root, validateAgentName, validateVersion} from '../static/util';
@@ -860,6 +861,33 @@ describe('ladders configuration', () => {
     } finally {
       db.close();
     }
+  });
+
+  test('populates full-graph covariance while excluding unavailable versions', () => {
+    const entries = [
+      {versionId: 10, agentId: 1, role: 'champion', elo: 1500, se: 80, matches: 4},
+      {versionId: 20, agentId: 2, role: 'champion', elo: 1550, se: 80, matches: 4},
+      {versionId: 30, agentId: 3, role: 'champion', elo: 1600, se: 80, matches: 4},
+    ];
+    const pairs = [
+      {lowVersionId: 10, highVersionId: 30, ww: 1, wt: 0, split: 2, tl: 0, ll: 1},
+      {lowVersionId: 20, highVersionId: 30, ww: 1, wt: 0, split: 2, tl: 0, ll: 1},
+    ];
+    const state = arena.buildLadderMatchState({
+      ladder: {id: 'gen1ou20261109', status: 'active', min: 2},
+      entries,
+      pairs,
+      unavailableVersionIds: new Set([30]),
+    });
+    expect(state).toBeDefined();
+    expect(state!.activeAgentIndices).toEqual([0, 1]);
+    expect(state!.covariance).toHaveLength(9);
+    expect(state!.nu0).toBeGreaterThanOrEqual(2.0);
+    // Version 10 and 20 have 0 direct games, so covariance[0, 1] is strictly tighter via bridge 30
+    // than their independent prior variance.
+    const varDiff = state!.covariance![0] + state!.covariance![4] - 2 * state!.covariance![1];
+    const priorVar = 2 * Math.pow(350 / ratings.ELO_SCALE, 2);
+    expect(varDiff).toBeLessThan(priorVar * 0.5);
   });
 });
 
