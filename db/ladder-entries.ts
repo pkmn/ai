@@ -703,7 +703,6 @@ export function getLadderHubSummaries(db: DatabaseSync): Map<string, LadderHubSu
       a.slug,
       a.name,
       av.version,
-      le.is_anchor,
       le.elo,
       le.se,
       le.gxe,
@@ -731,7 +730,6 @@ export function getLadderHubSummaries(db: DatabaseSync): Map<string, LadderHubSu
     slug: string;
     name: string;
     version: string;
-    is_anchor: number;
     elo: number;
     se: number;
     gxe: number;

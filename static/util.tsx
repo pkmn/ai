@@ -246,10 +246,6 @@ export function copyFileAtomic(srcPath: string, destPath: string) {
   }
 }
 
-export function parseUtcDayMillis(dayUtc: string): number {
-  return Date.parse(`${dayUtc}T00:00:00Z`);
-}
-
 export function formatUtcDate(epochSeconds: number): string {
   return new Date(epochSeconds * 1000).toISOString().slice(0, 10);
 }

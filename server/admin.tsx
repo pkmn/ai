@@ -221,8 +221,6 @@ const ADMIN_SCRIPT = `
       if (m) return m[1] + ': ' + m[2] + ' cooldown.';
       m = /^14-day cooldown active on (.+)\\.$/.exec(part);
       if (m) return 'Cooldown: ' + m[1] + '.';
-      m = /^14-day cooldown active \\((\\d+d) remaining after .+\\)\\.$/.exec(part);
-      if (m) return m[1] + ' cooldown remaining.';
       m = /^Active version (\\S+) on (.+) has not settled \\((.+)\\)\\.$/.exec(part);
       if (m) return 'Unsettled ' + m[2] + ' ' + m[1] + ' (' + m[3] + ').';
       m = /^Active version (\\S+) on (.+) has not settled\\.$/.exec(part);
@@ -1022,8 +1020,6 @@ function formatAdminReasonPart(part: string): string {
   if (m) return `${m[1]}: ${m[2]} cooldown.`;
   m = /^14-day cooldown active on (.+)\.$/.exec(part);
   if (m) return `Cooldown: ${m[1]}.`;
-  m = /^14-day cooldown active \((\d+d) remaining after .+\)\.$/.exec(part);
-  if (m) return `${m[1]} cooldown remaining.`;
   m = /^Active version (\S+) on (.+) has not settled \((.+)\)\.$/.exec(part);
   if (m) return `Unsettled ${m[2]} ${m[1]} (${m[3]}).`;
   m = /^Active version (\S+) on (.+) has not settled\.$/.exec(part);

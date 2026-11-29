@@ -186,6 +186,7 @@ export interface LiveMatch {
   phase?: LivePhase;
   turn: number;
   activeSlot?: 'p1' | 'p2';
+  // TODO: surface live match elapsed duration (`startedAt`) in the live battle panel UI.
   startedAt?: number;
   turnStartedAt: number;
   turnBudgetSeconds: number;
