@@ -292,6 +292,51 @@ describe('agent info public formatting and |ai| log helpers', () => {
     ]);
     expect(protocol.injectAiLogLines(rawLog, new Map())).toBe(rawLog);
   });
+
+  test('formatAiLogLine preserves host telemetry while parseAiLogLine ignores host-only lines',
+    () => {
+      const hostOnly = protocol.formatAiLogLine('p2', {
+        wall: 120,
+        cpu: 95,
+        ram: 512,
+        choices: 4,
+        timedOut: true,
+      });
+      expect(hostOnly).toBe('|ai|p2|{"wall":120,"cpu":95,"ram":512,"choices":4,"timedOut":true}');
+      expect(protocol.parseAiLogLine(hostOnly!)).toBeUndefined();
+
+      const combined = protocol.formatAiLogLine('p1', {
+        win: 0.62,
+        wall: 45,
+        ram: 256,
+        choices: 1,
+      });
+      expect(combined).toBe('|ai|p1|{"win":0.62,"wall":45,"ram":256,"choices":1}');
+      expect(protocol.parseAiLogLine(combined!)).toEqual({slot: 'p1', info: {win: 0.62}});
+    });
+
+  test('injectAiLogLines emits multi-decision arrays without clobbering /info telemetry', () => {
+    const rawLog = ['|player|p1|Hydra|', '|turn|1', '|win|Hydra'].join('\n');
+    const byTurn = new Map<number, {p1?: protocol.AiLogEntry[]; p2?: protocol.AiLogEntry[]}>([
+      [1, {
+        p1: [
+          {win: 0.65, depth: 6, wall: 350, ram: 800, choices: 5},
+          {wall: 12, ram: 800, choices: 1},
+        ],
+        p2: [{wall: 20, ram: 400, choices: 4}],
+      }],
+    ]);
+    const lines = protocol.injectAiLogLines(rawLog, byTurn).split('\n');
+    const aiLines = lines.filter(l => l.startsWith('|ai|'));
+    expect(aiLines).toEqual([
+      '|ai|p1|{"win":0.65,"depth":6,"wall":350,"ram":800,"choices":5}',
+      '|ai|p1|{"wall":12,"ram":800,"choices":1}',
+      '|ai|p2|{"wall":20,"ram":400,"choices":4}',
+    ]);
+    expect(protocol.extractAiTelemetry(lines)).toEqual([
+      {turn: 1, p1: {win: 0.65, depth: 6}},
+    ]);
+  });
 });
 
 describe('player protocol stream filtering', () => {
