@@ -223,7 +223,7 @@ const ADMIN_SCRIPT = `
       if (m) return 'Cooldown: ' + m[1] + '.';
       m = /^14-day cooldown active \\((\\d+d) remaining after .+\\)\\.$/.exec(part);
       if (m) return m[1] + ' cooldown remaining.';
-      m = /^Active version (\\S+) on (\\S+) has not settled \\((.+)\\)\\.$/.exec(part);
+      m = /^Active version (\\S+) on (.+) has not settled \\((.+)\\)\\.$/.exec(part);
       if (m) return 'Unsettled ' + m[2] + ' ' + m[1] + ' (' + m[3] + ').';
       m = /^Active version (\\S+) on (.+) has not settled\\.$/.exec(part);
       if (m) return 'Unsettled ' + m[2] + ' ' + m[1] + '.';
@@ -839,7 +839,7 @@ const ADMIN_SCRIPT = `
         const showHpPct = Boolean(prevPanel && prevPanel.classList.contains('show-hp-pct'));
         if (pill) {
           pill.classList.toggle('hide', !isLive);
-          if (liveTitle) pill.title = liveTitle;
+          if (isLive && liveTitle) pill.title = liveTitle;
           else pill.removeAttribute('title');
         }
         row.classList.toggle('ladder-live-row', isLive);
@@ -1019,7 +1019,7 @@ function formatAdminReasonPart(part: string): string {
   if (m) return `Cooldown: ${m[1]}.`;
   m = /^14-day cooldown active \((\d+d) remaining after .+\)\.$/.exec(part);
   if (m) return `${m[1]} cooldown remaining.`;
-  m = /^Active version (\S+) on (\S+) has not settled \((.+)\)\.$/.exec(part);
+  m = /^Active version (\S+) on (.+) has not settled \((.+)\)\.$/.exec(part);
   if (m) return `Unsettled ${m[2]} ${m[1]} (${m[3]}).`;
   m = /^Active version (\S+) on (.+) has not settled\.$/.exec(part);
   if (m) return `Unsettled ${m[2]} ${m[1]}.`;
