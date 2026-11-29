@@ -755,6 +755,222 @@ export function extractBattlePokemonHealth(opts: {
   };
 }
 
+function parseLogIdent(
+  ident: string
+): {side: 'p1' | 'p2'; slot?: string; name: string} | undefined {
+  const colon = ident.indexOf(': ');
+  if (colon < 2) return undefined;
+  const pos = ident.slice(0, colon);
+  const side = pos.slice(0, 2);
+  if (side !== 'p1' && side !== 'p2') return undefined;
+  return {
+    side,
+    slot: pos.length >= 3 ? pos : undefined,
+    name: ident.slice(colon + 2),
+  };
+}
+
+function parseExactMaxHp(condition: string): number | undefined {
+  const token = condition.trim().split(/\s+/)[0];
+  const slash = token.indexOf('/');
+  if (slash <= 0) return undefined;
+  let maxStr = token.slice(slash + 1);
+  const tail = maxStr.slice(-1);
+  if (tail === 'g' || tail === 'y' || tail === 'r') maxStr = maxStr.slice(0, -1);
+  const maxhp = Number(maxStr);
+  return Number.isFinite(maxhp) && maxhp > 0 && maxhp !== 100 ? maxhp : undefined;
+}
+
+// Reconstructs sanitized final party health (alive first, fainted last) from an omniscient or
+// public Showdown battle log (`battle.getLog()`). Uses the exact private line after `|split|` when
+// present, respects `|teamsize|` (bring-4 VGC vs 6v6 Singles), handles Illusion `|replace|` and
+// doubles `|swap|`, and pads unrevealed team slots at 100% green.
+export function extractFinalPokemonHealthFromLog(
+  log: string,
+  format = ''
+): {p1: PokemonHealth[]; p2: PokemonHealth[]} {
+  interface TrackedMon {
+    name: string;
+    health: PokemonHealth;
+    maxhp?: number;
+  }
+  interface SideTracker {
+    mons: TrackedMon[];
+    active: Map<string, TrackedMon>;
+    teamSize?: number;
+    pokeCount: number;
+  }
+
+  const sides: Record<'p1' | 'p2', SideTracker> = {
+    p1: {mons: [], active: new Map(), pokeCount: 0},
+    p2: {mons: [], active: new Map(), pokeCount: 0},
+  };
+
+  const lines = log.split(/\r?\n/);
+  let resolvedFormat = format;
+  if (!resolvedFormat) {
+    let gen = '';
+    let champions = false;
+    for (const line of lines) {
+      if (line.startsWith('|gen|')) {
+        gen = line.slice(5).trim();
+      } else if (line.startsWith('|tier|') && line.toLowerCase().includes('champions')) {
+        champions = true;
+      }
+      if (gen && line.startsWith('|start')) break;
+    }
+    if (gen) resolvedFormat = `gen${gen}${champions ? 'champions' : ''}`;
+  }
+
+  const findTarget = (
+    side: SideTracker,
+    slot: string | undefined,
+    name: string,
+    preferFainted = false
+  ): TrackedMon | undefined => {
+    if (slot) {
+      const bySlot = side.active.get(slot);
+      if (bySlot) return bySlot;
+    }
+    if (preferFainted) {
+      const fainted = side.mons.find(m => m.name === name && m.health.color === 'fainted');
+      if (fainted) return fainted;
+    }
+    return side.mons.find(m => m.name === name);
+  };
+
+  const processLine = (line: string) => {
+    if (!line.startsWith('|')) return;
+    const parts = line.split('|');
+    const cmd = parts[1];
+    if (cmd === 'teamsize') {
+      const s = parts[2];
+      const n = Number(parts[3]);
+      if ((s === 'p1' || s === 'p2') && Number.isInteger(n) && n >= 0) {
+        sides[s].teamSize = n;
+      }
+      return;
+    }
+    if (cmd === 'poke') {
+      const s = parts[2];
+      if (s === 'p1' || s === 'p2') sides[s].pokeCount++;
+      return;
+    }
+    if (cmd === 'switch' || cmd === 'drag') {
+      const ident = parseLogIdent(parts[2] ?? '');
+      if (!ident) return;
+      const side = sides[ident.side];
+      const cond = parts[4] ?? '';
+      const health = parseHealthCondition(cond, resolvedFormat) ?? {percent: 100, color: 'green'};
+      const maxhp = parseExactMaxHp(cond);
+      let mon = side.mons.find(
+        m =>
+          m.name === ident.name &&
+          m.health.color !== 'fainted' &&
+          (maxhp === undefined || m.maxhp === undefined || m.maxhp === maxhp)
+      );
+      if (!mon) {
+        mon = {name: ident.name, health, ...(maxhp !== undefined ? {maxhp} : {})};
+        side.mons.push(mon);
+      } else {
+        mon.health = health;
+        if (maxhp !== undefined) mon.maxhp = maxhp;
+      }
+      if (ident.slot) side.active.set(ident.slot, mon);
+      return;
+    }
+    if (cmd === 'replace') {
+      const ident = parseLogIdent(parts[2] ?? '');
+      if (!ident) return;
+      const side = sides[ident.side];
+      const activeMon = ident.slot ? side.active.get(ident.slot) : undefined;
+      if (activeMon) {
+        activeMon.name = ident.name;
+        if (parts[4]) {
+          const parsed = parseHealthCondition(parts[4], resolvedFormat);
+          if (parsed) activeMon.health = parsed;
+          const maxhp = parseExactMaxHp(parts[4]);
+          if (maxhp !== undefined) activeMon.maxhp = maxhp;
+        }
+      }
+      return;
+    }
+    if (cmd === 'swap') {
+      const ident = parseLogIdent(parts[2] ?? '');
+      const posIdx = Number(parts[3]);
+      if (!ident?.slot || !Number.isInteger(posIdx) || posIdx < 0 || posIdx > 5) return;
+      const side = sides[ident.side];
+      const targetSlot = `${ident.side}${String.fromCharCode(97 + posIdx)}`;
+      const a = side.active.get(ident.slot);
+      const b = side.active.get(targetSlot);
+      if (b) side.active.set(ident.slot, b);
+      else side.active.delete(ident.slot);
+      if (a) side.active.set(targetSlot, a);
+      else side.active.delete(targetSlot);
+      return;
+    }
+    if (cmd === '-damage' || cmd === '-heal') {
+      const ident = parseLogIdent(parts[2] ?? '');
+      if (!ident) return;
+      const side = sides[ident.side];
+      const mon = findTarget(side, ident.slot, ident.name, cmd === '-heal');
+      if (!mon) return;
+      const parsed = parseHealthCondition(parts[3] ?? '', resolvedFormat);
+      if (parsed) mon.health = parsed;
+      const maxhp = parseExactMaxHp(parts[3] ?? '');
+      if (maxhp !== undefined) mon.maxhp = maxhp;
+      return;
+    }
+    if (cmd === '-sethp') {
+      for (let k = 2; k + 1 < parts.length; k += 2) {
+        const ident = parseLogIdent(parts[k] ?? '');
+        if (!ident) break;
+        const side = sides[ident.side];
+        const mon = findTarget(side, ident.slot, ident.name);
+        if (!mon) continue;
+        const parsed = parseHealthCondition(parts[k + 1] ?? '', resolvedFormat);
+        if (parsed) mon.health = parsed;
+      }
+      return;
+    }
+    if (cmd === 'faint') {
+      const ident = parseLogIdent(parts[2] ?? '');
+      if (!ident) return;
+      const mon = findTarget(sides[ident.side], ident.slot, ident.name);
+      if (mon) mon.health = {percent: 0, color: 'fainted'};
+    }
+  };
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (line.startsWith('|split|')) {
+      if (i + 1 < lines.length) processLine(lines[i + 1]);
+      i += 2;
+      continue;
+    }
+    processLine(line);
+  }
+
+  const finalizeSide = (side: SideTracker): PokemonHealth[] => {
+    const targetSize = Math.min(6, side.teamSize ?? side.pokeCount);
+    const all = side.mons.map(m => m.health);
+    while (all.length < targetSize) {
+      all.push({percent: 100, color: 'green'});
+    }
+    const capped = all.slice(0, 6);
+    if (capped.length === 0) return [];
+    return [
+      ...capped.filter(m => m.color !== 'fainted'),
+      ...capped.filter(m => m.color === 'fainted'),
+    ];
+  };
+
+  return {
+    p1: finalizeSide(sides.p1),
+    p2: finalizeSide(sides.p2),
+  };
+}
+
 function isViewerSeatSwapped(
   lines: readonly string[],
   game: 1 | 2,

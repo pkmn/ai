@@ -7390,3 +7390,279 @@ describe('ranked gate and Top-K reign invariants', () => {
     }
   });
 });
+
+describe('match health log extraction & backfill', () => {
+  test('extracts final HP orbs from omniscient Gen 1 Singles log with unrevealed bench', () => {
+    const log = [
+      '|gen|1',
+      '|tier|[Gen 1] OU',
+      '|teamsize|p1|6',
+      '|teamsize|p2|6',
+      '|start',
+      '|split|p1',
+      '|switch|p1a: Exeggutor|Exeggutor|393/393',
+      '|switch|p1a: Exeggutor|Exeggutor|100/100',
+      '|split|p2',
+      '|switch|p2a: Starmie|Starmie|323/323',
+      '|switch|p2a: Starmie|Starmie|100/100',
+      '|turn|1',
+      '|split|p1',
+      '|-damage|p1a: Exeggutor|101/201',
+      '|-damage|p1a: Exeggutor|50/100',
+      '|split|p2',
+      '|-damage|p2a: Starmie|0 fnt',
+      '|-damage|p2a: Starmie|0 fnt',
+      '|faint|p2a: Starmie',
+      '|split|p2',
+      '|switch|p2a: Tauros|Tauros|353/353',
+      '|switch|p2a: Tauros|Tauros|100/100',
+      '|split|p2',
+      '|-damage|p2a: Tauros|50/353',
+      '|-damage|p2a: Tauros|14/100',
+      '|win|P1',
+    ].join('\n');
+
+    const health = arena.extractFinalPokemonHealthFromLog(log, 'gen1ou');
+    expect(health.p1).toEqual([
+      {percent: 50, color: 'green'},
+      {percent: 100, color: 'green'},
+      {percent: 100, color: 'green'},
+      {percent: 100, color: 'green'},
+      {percent: 100, color: 'green'},
+      {percent: 100, color: 'green'},
+    ]);
+    expect(health.p2).toEqual([
+      {percent: 14, color: 'red'},
+      {percent: 100, color: 'green'},
+      {percent: 100, color: 'green'},
+      {percent: 100, color: 'green'},
+      {percent: 100, color: 'green'},
+      {percent: 0, color: 'fainted'},
+    ]);
+  });
+
+  test('handles VGC bring-4, Champions rounding, Illusion replace, and bench heal', () => {
+    const log = [
+      '|gen|9',
+      '|tier|[Gen 9 Champions] VGC 2026 Reg M-C',
+      '|poke|p1|Gholdengo, L50|',
+      '|poke|p1|Garchomp, L50|',
+      '|poke|p1|Incineroar, L50|',
+      '|poke|p1|Zoroark, L50|',
+      '|poke|p1|Raichu, L50|',
+      '|poke|p1|Rillaboom, L50|',
+      '|poke|p2|Basculegion, L50|',
+      '|poke|p2|Sylveon, L50|',
+      '|poke|p2|Charizard, L50|',
+      '|poke|p2|Staraptor, L50|',
+      '|poke|p2|Armarouge, L50|',
+      '|poke|p2|Glimmora, L50|',
+      '|teamsize|p1|4',
+      '|teamsize|p2|4',
+      '|start',
+      '|split|p1',
+      '|switch|p1a: Garchomp|Garchomp, L50|135/135',
+      '|switch|p1a: Garchomp|Garchomp, L50|100/100',
+      '|split|p1',
+      '|switch|p1b: Gholdengo|Gholdengo, L50|164/164',
+      '|switch|p1b: Gholdengo|Gholdengo, L50|100/100',
+      '|split|p2',
+      '|switch|p2a: Basculegion|Basculegion, L50|195/195',
+      '|switch|p2a: Basculegion|Basculegion, L50|100/100',
+      '|split|p2',
+      '|switch|p2b: Sylveon|Sylveon, L50|200/200',
+      '|switch|p2b: Sylveon|Sylveon, L50|100/100',
+      '|replace|p1a: Zoroark|Zoroark, L50',
+      '|split|p1',
+      '|-damage|p1a: Zoroark|67/135',
+      '|-damage|p1a: Zoroark|49/100',
+      '|split|p2',
+      '|-damage|p2a: Basculegion|0 fnt',
+      '|-damage|p2a: Basculegion|0 fnt',
+      '|faint|p2a: Basculegion',
+      '|split|p2',
+      '|-heal|p2: Basculegion|97/195|[from] move: Revival Blessing',
+      '|-heal|p2: Basculegion|49/100|[from] move: Revival Blessing',
+      '|split|p1',
+      '|switch|p1a: Garchomp|Garchomp, L50|183/183',
+      '|switch|p1a: Garchomp|Garchomp, L50|100/100',
+      '|win|P1',
+    ].join('\n');
+
+    const health = arena.extractFinalPokemonHealthFromLog(log);
+    expect(health.p1).toEqual([
+      {percent: 49, color: 'yellow'},
+      {percent: 100, color: 'green'},
+      {percent: 100, color: 'green'},
+      {percent: 100, color: 'green'},
+    ]);
+    expect(health.p2).toEqual([
+      {percent: 49, color: 'yellow'},
+      {percent: 100, color: 'green'},
+      {percent: 100, color: 'green'},
+      {percent: 100, color: 'green'},
+    ]);
+  });
+
+  test('pkmn backfill-match-health extracts with Game 2 swap and updates NULL rows', async () => {
+    const db = new database.Database(':memory:');
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-backfill-health-'));
+    try {
+      const now = 1_795_900_000;
+      db.syncLaddersFromYaml(
+        '- id: gen1ou20261109\n  name: RBY\n  format: gen1ou\n  team: harvested\n',
+        now
+      );
+      db.syncProjectsFromYaml(
+        [
+          '- name: Alpha',
+          '  active: 2026',
+          '  arena:',
+          '    owners:',
+          '      dev1: dev1.1',
+          '- name: Beta',
+          '  active: 2026',
+          '  arena:',
+          '    owners:',
+          '      dev2: dev2.2',
+        ].join('\n'),
+        undefined,
+        now
+      );
+      db.setAgentLadders('alpha', ['rby'], now);
+      db.setAgentLadders('beta', ['rby'], now);
+      const a1 = db.getAgentBySlug('alpha')!;
+      const a2 = db.getAgentBySlug('beta')!;
+      const v1 = db.createSubmission({
+        agentId: a1.id,
+        version: 'v1',
+        package: 'bundle',
+        url: 'https://github.com/pkmn/a.tar.zst',
+        sha256: 'a'.repeat(64),
+        ladderIds: ['gen1ou20261109'],
+        now,
+      });
+      const v2 = db.createSubmission({
+        agentId: a2.id,
+        version: 'v1',
+        package: 'bundle',
+        url: 'https://github.com/pkmn/b.tar.zst',
+        sha256: 'b'.repeat(64),
+        ladderIds: ['gen1ou20261109'],
+        now,
+      });
+      db.applySubmissionStatus({versionId: v1.id, smokeStatus: 'passed', now});
+      db.applySubmissionStatus({versionId: v2.id, smokeStatus: 'passed', now});
+      db.replaceLadderTeams('gen1ou20261109', ['Tauros|||Body Slam', 'Starmie|||Blizzard'], now);
+      db.setLadderAnchor('gen1ou20261109', 'alpha', 'v1', now);
+      db.setLadderStatus('gen1ou20261109', 'active', now);
+      db.recordCompletedMatch({
+        match: {
+          id: 'gen1ou20261109-0000001',
+          ladderId: 'gen1ou20261109',
+          p1VersionId: v1.id,
+          p2VersionId: v2.id,
+          seed: '1,2,3,4',
+          game1Outcome: 'W',
+          game2Outcome: 'L',
+          category: 'WL',
+          game1Turns: 10,
+          game2Turns: 12,
+          game1EndReason: 'win',
+          game2EndReason: 'win',
+          p1Game1PeakRam: 100,
+          p1Game2PeakRam: 100,
+          p2Game1PeakRam: 100,
+          p2Game2PeakRam: 100,
+          p1Game1BankSeconds: 100,
+          p1Game2BankSeconds: 100,
+          p2Game1BankSeconds: 100,
+          p2Game2BankSeconds: 100,
+          p1Game1MeanTurnMillis: 10,
+          p1Game2MeanTurnMillis: 10,
+          p2Game1MeanTurnMillis: 10,
+          p2Game2MeanTurnMillis: 10,
+          completedAt: now + 60,
+        },
+      });
+
+      const subDir = path.join(tmpDir, 'gen1ou20261109', '2026-11-29');
+      fs.mkdirSync(subDir, {recursive: true});
+      // Game 1: P1 (Alpha) survives with 1 mon at 80%, P2 (Beta) loses 1 mon.
+      fs.writeFileSync(
+        path.join(subDir, 'gen1ou20261109-0000001a.log'),
+        [
+          '|gen|1',
+          '|teamsize|p1|2',
+          '|teamsize|p2|2',
+          '|split|p1',
+          '|switch|p1a: Tauros|Tauros|200/250',
+          '|switch|p1a: Tauros|Tauros|80/100',
+          '|split|p2',
+          '|switch|p2a: Starmie|Starmie|0 fnt',
+          '|switch|p2a: Starmie|Starmie|0 fnt',
+        ].join('\n')
+      );
+      // Game 2 (seats swapped: log p1 = match P2 Beta, log p2 = match P1 Alpha).
+      fs.writeFileSync(
+        path.join(subDir, 'gen1ou20261109-0000001b.log'),
+        [
+          '|gen|1',
+          '|teamsize|p1|2',
+          '|teamsize|p2|2',
+          '|split|p1',
+          '|switch|p1a: Chansey|Chansey|300/600',
+          '|switch|p1a: Chansey|Chansey|50/100',
+          '|split|p2',
+          '|switch|p2a: Snorlax|Snorlax|50/500',
+          '|switch|p2a: Snorlax|Snorlax|10/100',
+        ].join('\n')
+      );
+
+      const extracted: string[] = [];
+      await runPkmnCli(['backfill-match-health', '--extract', '--logs', tmpDir], {
+        log: line => extracted.push(line),
+      });
+      expect(extracted).toHaveLength(1);
+
+      const applyLogs: string[] = [];
+      await runPkmnCli(['backfill-match-health'], {
+        db,
+        stdin: extracted.join('\n'),
+        log: line => applyLogs.push(line),
+      });
+      expect(applyLogs).toEqual(['Backfilled match health: 1 updated, 0 skipped, 0 missing']);
+
+      const match = db.getMatch('gen1ou20261109-0000001')!;
+      expect(match.games[0].p1.pokemon).toEqual([
+        {percent: 80, color: 'green'},
+        {percent: 100, color: 'green'},
+      ]);
+      expect(match.games[0].p2.pokemon).toEqual([
+        {percent: 100, color: 'green'},
+        {percent: 0, color: 'fainted'},
+      ]);
+      // Game 2 swapped: match P1 gets log p2 (Snorlax 10%), match P2 gets log p1 (Chansey 50%).
+      expect(match.games[1].p1.pokemon).toEqual([
+        {percent: 10, color: 'red'},
+        {percent: 100, color: 'green'},
+      ]);
+      expect(match.games[1].p2.pokemon).toEqual([
+        {percent: 50, color: 'yellow'},
+        {percent: 100, color: 'green'},
+      ]);
+
+      // Re-running without --overwrite skips already populated rows.
+      const rerunLogs: string[] = [];
+      await runPkmnCli(['backfill-match-health'], {
+        db,
+        stdin: extracted.join('\n'),
+        log: line => rerunLogs.push(line),
+      });
+      expect(rerunLogs).toEqual(['Backfilled match health: 0 updated, 1 skipped, 0 missing']);
+    } finally {
+      db.close();
+      fs.rmSync(tmpDir, {recursive: true, force: true});
+    }
+  });
+});

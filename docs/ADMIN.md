@@ -222,6 +222,17 @@ npm run pkmn -- replay-ratings            # all active/settling ladders
 npm run pkmn -- replay-ratings gen3ou20261109
 ```
 
+### Backfilling Historical Match Health
+
+To populate sanitized final party health (`p*_game*_pokemon`) on historical `matches` rows from
+archived Showdown battle logs without moving private logs off the Mac mini, extract JSONL on
+`arena` and pipe it to `pkmn.ai` (only `NULL` columns are filled unless `--overwrite` is passed):
+
+```sh
+ssh arena 'cd /opt/arena/repo && npm run --silent pkmn -- backfill-match-health --extract --logs /Volumes/Archive/logs' \
+  | ssh pkmn@pkmn.ai 'cd /home/pkmn/ai && npm run --silent pkmn -- backfill-match-health'
+```
+
 ### Publishing Retired `pools` Archives (`<ladder_id>-logs.tar`)
 
 `harvested` ladders never publish logs/teams; `random` ladders publish live `.log` replays and
