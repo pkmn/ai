@@ -765,6 +765,16 @@
   platform:
     - name: Pokémon Showdown!
       url: https://github.com/smogon/pokemon-showdown
+- name: ABRA
+  site: https://willhoop.github.io/abra/app/
+  active: 2026 # July 23
+  license: MIT
+  source: https://github.com/willhoop/abra
+  engine: Custom
+  language: [JavaScript, Python]
+  platform:
+    - name: Pokémon Showdown!
+      url: https://github.com/smogon/pokemon-showdown
 - name: PokaiTrainer
   paper: Yu:2026
   site: https://x.com/waxhn/status/2093142369923412145 # TODO
