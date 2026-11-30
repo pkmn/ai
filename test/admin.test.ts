@@ -709,6 +709,38 @@ describe('/admin dashboard & API', () => {
     expect(html).not.toContain('sys-card sys-wide');
   });
 
+  test('renders archiveErrorAt age and failure tooltip in /admin Arena backups', async () => {
+    const errAt = now - 14 * 60;
+    const hbRes = await fetch(`${baseUrl}/api/arena/heartbeat`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${ARENA_SECRET}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        idle: true,
+        system: {
+          ...makeAuditArenaSys({completedAt: now - 30, gamesScanned: 10, flags: []}),
+          backups: {
+            lastBackupAt: now - 3600,
+            backupCount: 5,
+            archiveError: 'gcloud rsync failed',
+            archiveErrorAt: errAt,
+            checkedAt: now,
+          },
+        },
+      }),
+    });
+    expect(hbRes.status).toBe(200);
+
+    const html = await (await fetch(`${baseUrl}/admin/`, {
+      headers: {Cookie: cookieFor('scheibo')},
+    })).text();
+    expect(html).toContain('gcloud rsync failed');
+    expect(html).toContain('(14m ago)');
+    expect(html).toContain(`data-title-tmpl="Failed {0}" data-title-epochs="${errAt}"`);
+  });
+
   test('renders flagged Audit card below /admin System host cards', async () => {
     const hbRes = await fetch(`${baseUrl}/api/arena/heartbeat`, {
       method: 'POST',

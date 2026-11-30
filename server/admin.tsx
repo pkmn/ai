@@ -1260,6 +1260,9 @@ function buildBackupTooltip(
   if (b.lastArchiveUploadAt !== undefined) {
     parts.push({prefix: 'GCS sync: ', epoch: b.lastArchiveUploadAt});
   }
+  if (b.archiveError && b.archiveErrorAt !== undefined) {
+    parts.push({prefix: 'Failed: ', epoch: b.archiveErrorAt});
+  }
   if (b.checkedAt !== undefined) parts.push({prefix: 'Checked: ', epoch: b.checkedAt});
   return util.localizedTitle(parts);
 }
@@ -1727,7 +1730,24 @@ function renderSystemCards(
                 <span className='warn'>GCS none</span>
               )}
               {arenaSys.backups.archiveError && (
-                <span className='sys-line no'>{arenaSys.backups.archiveError}</span>
+                <span
+                  className='sys-line no'
+                  {...(arenaSys.backups.archiveErrorAt !== undefined
+                    ? util.localizedTitle([
+                      {prefix: 'Failed ', epoch: arenaSys.backups.archiveErrorAt},
+                    ])
+                    : {})}
+                >
+                  {arenaSys.backups.archiveError}
+                  {arenaSys.backups.archiveErrorAt !== undefined && (
+                    <>
+                      {' '}
+                      <span className='muted'>
+                        ({formatAge(now - arenaSys.backups.archiveErrorAt)} ago)
+                      </span>
+                    </>
+                  )}
+                </span>
               )}
             </dd>
 

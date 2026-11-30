@@ -73,6 +73,7 @@ export interface BackupStatus {
   backupCount?: number;
   lastArchiveUploadAt?: number;
   archiveError?: string;
+  archiveErrorAt?: number;
   checkedAt?: number;
 }
 
@@ -1510,6 +1511,9 @@ export class ArenaHostMonitor {
       backupCount: scannedBackup.backupCount,
       ...(archiveStatus?.gcsSyncedAt ? {lastArchiveUploadAt: archiveStatus.gcsSyncedAt} : {}),
       ...(archiveStatus?.error ? {archiveError: archiveStatus.error} : {}),
+      ...(archiveStatus?.error && archiveStatus.errorAt !== undefined
+        ? {archiveErrorAt: archiveStatus.errorAt}
+        : {}),
       checkedAt: nowSeconds,
     };
     this.cachedBackups = backups;

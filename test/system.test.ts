@@ -222,6 +222,8 @@ describe('system telemetry parsers & TrafficTracker', () => {
         backupAt: after,
         backupBytes: 1234,
         gcsSyncedAt: after + 30,
+        error: 'rsync failed',
+        errorAt: after + 45,
       }));
       fs.writeFileSync(updatesFile, JSON.stringify({
         pending: 1,
@@ -243,6 +245,8 @@ describe('system telemetry parsers & TrafficTracker', () => {
       const first = await monitor.takePendingSnapshot();
       expect(first?.updates?.pending).toBe(1);
       expect(first?.backups.lastArchiveUploadAt).toBe(after + 30);
+      expect(first?.backups.archiveError).toBe('rsync failed');
+      expect(first?.backups.archiveErrorAt).toBe(after + 45);
 
       // Failed heartbeat does not mark revision sent -> retries on next takePendingSnapshot.
       monitor.recordHeartbeatRtt(50, false, 'timeout');
