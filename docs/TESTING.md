@@ -72,7 +72,8 @@ substrings) to capture only affected states, and `--tolerance <px>` to relax pix
    (`/projects/pokerus/`), qualified w/ 0 entries (`/projects/cynthiai/`), pending
    (`/projects/asterai/`).
 3. **`ladders`:** Active hub, expandable past seasons, pre-launch hub, restarting `#topbar` hub,
-   RBY (`Active`/`Best`/`All`, secondary `1500` anchor with real 95% CI), VGC `pools`, RAND (`<id>-logs.tar`),
+   RBY (`Active`/`Best`/`All` with filter-responsive top-10 History chart & capped 10×10 Matchups
+   matrix, secondary `1500` anchor with real 95% CI), VGC `pools`, RAND (`<id>-logs.tar`),
    `settling` season (`#season-select`), `archived` season (`<id>-logs.tar`), `upcoming` ladder.
 4. **`battles`:** Live VGC (`Initializing (/ready)`, `Team Preview` 6 HP circles, mid-battle 4
    brought, `Game 2 / 2` w/ Game 1 summary, coarse integer live win%, + redacted `P1`/`P2 Known`
@@ -92,7 +93,7 @@ substrings) to capture only affected states, and `--tolerance <px>` to relax pix
    rejections, `10/20`, `20/20`), form error, `Eligible` settled w/ locked VGC pool & prefilled
    artifact URL/targets, generated Submission API token banner (`rotate`/`revoke` + `curl` snippet),
    `Ineligible`
-   (`PENDING` smoke test, `Diagnostic Live` running self-play viewer + `/info`, `Staged Diagnostic`
+   (`PENDING` smoke test, `Diagnostic Live` running self-play viewer + `/info` + live clocks/RAM/elapsed, `Staged Diagnostic`
    awaiting Activate/Discard w/ arrow-expanded replay + `/info` panel + `STDERR`/`log` links, 24h
    failed/discarded smoke-test limit reusing version labels, 14d cooldown (partial & all ladders) w/
    Tournament `#3` open (and `●`/`◑`/`○` full/partial/none `/info` status dots), unsettled
@@ -102,7 +103,7 @@ substrings) to capture only affected states, and `--tolerance <px>` to relax pix
    vs. role-inferred Discord handles, live ladder row pill & inline expandable live battle tracker,
    live smoke queue table w/ running & FIFO queued ladder/tournament
    submissions, expanded project detail panel w/ 3/24h smoke-limit toggle &
-   throttled smoke cadence, telemetry audit flags card (`admin-audit`), upcoming saved-pool wipe button, staged diagnostic replay + discard
+   throttled smoke cadence, telemetry audit flags + Arena backup error age (`admin-audit`), upcoming saved-pool wipe button, staged diagnostic replay + discard
    view, and paginated Projects/Wiki page 2).
 7. **`wiki`:** Index, `/wiki/pages`, `/wiki/projects`, `developers`/`discord` project pages, public & project editors
    (visibility bar, live Djot preview), revision history/snapshot/diff, owner redirect & non-owner

@@ -4,8 +4,8 @@
 
 ## 9. Global Ladder History Chart Controls (`30d` / `90d` / `All`, Version Markers & KotH Banner)
 
-`server/render.tsx` currently renders one static SVG history chart for the top 6 agents on
-`/arena/ladders/:name/`. Add:
+`server/render.tsx` currently renders filter-responsive static SVG history charts for the top 10
+entries on `/arena/ladders/:name/`. Add:
 
 1. **Range tabs (`30d` / `90d` / `All`):** Client-side tabs toggling pre-rendered SVG `<g>` layers
    (or filtering snapshot points).

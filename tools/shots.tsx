@@ -2195,6 +2195,11 @@ export function buildScenarios(wikiSha: string): Scenario[] {
         if (prev) {
           fixture.arenaHandle.setArenaSystem({
             ...prev,
+            backups: {
+              ...prev.backups,
+              archiveError: 'gcloud rsync failed',
+              archiveErrorAt: NOW_SECONDS - 14 * 60,
+            },
             audit: {
               completedAt: NOW_SECONDS - 1800,
               gamesScanned: 4120,
