@@ -709,7 +709,7 @@ describe('/admin dashboard & API', () => {
     expect(html).not.toContain('sys-card sys-wide');
   });
 
-  test('renders archiveErrorAt age and failure tooltip in /admin Arena backups', async () => {
+  test('renders archiveErrorAt age with failure tooltip in /admin Arena backups', async () => {
     const errAt = now - 14 * 60;
     const hbRes = await fetch(`${baseUrl}/api/arena/heartbeat`, {
       method: 'POST',
@@ -739,6 +739,7 @@ describe('/admin dashboard & API', () => {
     expect(html).toContain('gcloud rsync failed');
     expect(html).toContain('(14m ago)');
     expect(html).toContain(`data-title-tmpl="Failed {0}" data-title-epochs="${errAt}"`);
+    expect(html).toContain('Failed: {1}');
   });
 
   test('renders flagged Audit card below /admin System host cards', async () => {
@@ -2084,6 +2085,8 @@ describe('/admin dashboard & API', () => {
     expect(liveBox).toContain('1.4.0');
     expect(liveBox).toContain('Game 2 / 2');
     expect(liveBox).toContain('Turn 24');
+    expect(liveBox).toContain('Elapsed <tt id="live-elapsed">4m 12s</tt>');
+    expect(liveBox).toContain(`&quot;startedAt&quot;:${now - 252}`);
     expect(liveBox).toContain('Heartbeat <tt>#64</tt>');
     expect(liveBox).toContain('href="/arena/battles/"');
     expect(liveBox).toContain('gen9ou-0009997');

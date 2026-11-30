@@ -920,15 +920,41 @@ describe('populated Arena leaderboard views', () => {
     expect(athenaProfileHtml).toContain('id="ver-picker" class="ver-picker hide"');
   });
 
+  test('renders career peak tooltips across all-versions or single-version views', async () => {
+    const foulProfileHtml = await h.getText('/projects/foul-play/');
+    expect(foulProfileHtml).toContain('Best rank #1 achieved ');
+    expect(foulProfileHtml).toContain('Peak Elo achieved on ');
+    expect(foulProfileHtml).toContain('Peak GXE achieved ');
+    // Single-version dynamic stats omit the `on <version>` suffix in their Peak Elo tooltip.
+    expect(foulProfileHtml).toContain('Peak Elo achieved {0:date}');
+  });
+
+  test('renders active or retired version tenure tooltips on project profiles', async () => {
+    const foulProfileHtml = await h.getText('/projects/foul-play/');
+    expect(foulProfileHtml).toContain('Entered ladder ');
+    expect(foulProfileHtml).toContain('d on ladder');
+
+    const jaxProfileHtml = await h.getText('/projects/jaxcalibur/');
+    expect(jaxProfileHtml).toContain('Entered ladder ');
+    expect(jaxProfileHtml).toContain('Retired ');
+    expect(jaxProfileHtml).toContain('d on ladder');
+  });
+
+  test('exposes maxEloVersion in /projects/:slug.json career stats', async () => {
+    const foulJson = await h.getJson<{
+      ladders: Array<{
+        slot: string;
+        stats?: {maxEloVersion?: string};
+      }>;
+    }>('/projects/foul-play.json');
+    const rby = foulJson.ladders.find(l => l.slot === 'rby')!;
+    expect(rby.stats?.maxEloVersion).toBe('1.4.0');
+  });
+
   test('gates profile Best Matchup or Nemesis callouts on at least 10 matches', async () => {
     const foulProfileHtml = await h.getText('/projects/foul-play/');
     expect(foulProfileHtml).not.toMatch(/Athena[\s\S]{0,80}Nemesis/);
     expect(foulProfileHtml).toContain('Page 1 of 8 (183 matches)');
-    expect(foulProfileHtml).toContain('Best rank #1 achieved ');
-    expect(foulProfileHtml).toContain('Peak Elo achieved on ');
-    expect(foulProfileHtml).toContain('Peak GXE achieved ');
-    expect(foulProfileHtml).toContain('Entered ladder ');
-    expect(foulProfileHtml).toContain('d on ladder');
     expect(foulProfileHtml).not.toContain('Page 1 of 4 (80 matches)');
     expect((foulProfileHtml.match(/class="battle-row" data-ver=/g) ?? [])).toHaveLength(25);
 
@@ -5663,143 +5689,185 @@ describe('project profile wiki visibility gating', () => {
     });
     expect(withReplayHtml).not.toContain('ai-chart');
   });
+});
 
-  test('renders LiveMatch.startedAt elapsed duration and localized Started tooltip', () => {
+describe('live battle panel elapsed formatting', () => {
+  const sampleLiveMatch = {
+    heartbeatSeq: 12,
+    matchId: 'gen9ou-0000123',
+    ladderId: 'gen9ou20261109',
+    slot: 'sv' as const,
+    format: 'gen9ou',
+    game: 2 as const,
+    phase: 'battle' as const,
+    turn: 14,
+    activeSlot: 'p1' as const,
+    startedAt: NOW - 222,
+    turnStartedAt: NOW - 6,
+    turnBudgetSeconds: 150,
+    incrementSeconds: 15,
+    p1: {
+      slug: 'alpha',
+      name: 'Alpha',
+      version: '1.0',
+      bankSeconds: 130,
+      ram: 200,
+      lastTurnMillis: 45,
+      meanTurnMillis: 50,
+    },
+    p2: {
+      slug: 'beta',
+      name: 'Beta',
+      version: '1.0',
+      bankSeconds: 125,
+      ram: 250,
+      lastTurnMillis: 60,
+      meanTurnMillis: 55,
+    },
+  };
+
+  test('formatElapsedSeconds formats seconds, padded minutes, hours, clamped negatives', () => {
+    expect(util.formatElapsedSeconds(-5)).toBe('0s');
+    expect(util.formatElapsedSeconds(42.9)).toBe('42s');
+    expect(util.formatElapsedSeconds(65)).toBe('1m 05s');
+    expect(util.formatElapsedSeconds(222)).toBe('3m 42s');
+    expect(util.formatElapsedSeconds(3665)).toBe('1h 1m');
+  });
+
+  test('renders LiveMatch.startedAt elapsed duration with localized Started tooltip', () => {
     const html = String(render.renderLivePanelInner({
       updatedAt: NOW - 2,
       stale: false,
-      live: {
-        heartbeatSeq: 12,
-        matchId: 'gen9ou-0000123',
-        ladderId: 'gen9ou20261109',
-        slot: 'sv',
-        format: 'gen9ou',
-        game: 2,
-        phase: 'battle',
-        turn: 14,
-        activeSlot: 'p1',
-        startedAt: NOW - 222,
-        turnStartedAt: NOW - 6,
-        turnBudgetSeconds: 150,
-        incrementSeconds: 15,
-        p1: {
-          slug: 'alpha',
-          name: 'Alpha',
-          version: '1.0',
-          bankSeconds: 130,
-          ram: 200,
-          lastTurnMillis: 45,
-          meanTurnMillis: 50,
-        },
-        p2: {
-          slug: 'beta',
-          name: 'Beta',
-          version: '1.0',
-          bankSeconds: 125,
-          ram: 250,
-          lastTurnMillis: 60,
-          meanTurnMillis: 55,
-        },
-      },
+      live: sampleLiveMatch,
       recentMatches: [],
     }, NOW, {publicDir: '', projectMeta: new Map(), profileSlugs: new Set()}));
     expect(html).toContain('Elapsed <tt id="live-elapsed">3m 42s</tt>');
     expect(html).toContain(`data-title-tmpl="Started {0}" data-title-epochs="${NOW - 222}"`);
   });
 
-  test('truncates history and matchups to top 10 per filter and uses compact matrix', async () => {
-    const capDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-ai-cap-'));
+  test('omits Elapsed indicator when LiveMatch.startedAt is absent', () => {
+    const html = String(render.renderLivePanelInner({
+      updatedAt: NOW - 2,
+      stale: false,
+      live: {...sampleLiveMatch, startedAt: undefined},
+      recentMatches: [],
+    }, NOW, {publicDir: '', projectMeta: new Map(), profileSlugs: new Set()}));
+    expect(html).not.toContain('live-elapsed');
+    expect(html).not.toContain('Elapsed ');
+  });
+});
+
+describe('ladder history & matchups top-10 cap', () => {
+  let capDir: string;
+  let capDb: Database;
+  let capH: RenderHarness;
+  let lbHtml: string;
+  let historySection: string;
+  let matchupsSection: string;
+
+  beforeAll(async () => {
+    capDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-ai-cap-'));
     const capPublic = path.join(capDir, 'public');
     fs.mkdirSync(capPublic, {recursive: true});
-    const capDb = new Database(':memory:', {now: NOW});
-    try {
-      capDb.syncLadders(undefined, NOW);
-      forceLadderActive(capDb, 'gen1ou20261109');
-      // Seed 12 distinct active projects (> 10 cap) plus 1 retired version.
-      const capProjects = [
-        {name: 'Foul Play', slug: 'foul-play'},
-        {name: 'Metamon', slug: 'metamon'},
-        {name: 'Jaxcalibur', slug: 'jaxcalibur'},
-        {name: 'Athena', slug: 'athena'},
-        {name: 'Eevenator', slug: 'eevenator'},
-        {name: 'CynthiAI', slug: 'cynthiai'},
-        {name: 'PokeML', slug: 'pokeml'},
-        {name: 'Metagrok', slug: 'metagrok'},
-        {name: 'PokeChamp', slug: 'pokechamp'},
-        {name: 'Dolly', slug: 'dolly'},
-        {name: 'Meloetta', slug: 'meloetta'},
-        {name: 'Shanai', slug: 'shanai'},
-      ];
-      const capYaml = capProjects.map((p, i) => (
-        `- name: ${p.name}\n  active: 2026\n  arena:\n    owners:\n` +
-        `      dev${i}: dev${i}.${10000 + i}\n`
-      )).join('');
-      capDb.syncProjectsFromYaml(capYaml, path.join(capDir, 'avatars'), NOW);
-      const versionIds: number[] = [];
-      for (const p of capProjects) {
-        capDb.setAgentLadders(p.slug, ALL_SLOTS, NOW);
-        const vid = createVersionAndPassSmoke(capDb, p.slug, '1.0.0', ['gen1ou20261109'], DAY_1);
-        versionIds.push(vid);
-      }
-      let ts = DAY_1 + 300;
-      for (let i = 1; i < versionIds.length; i++) {
-        playMatch(capDb, 'gen1ou20261109', versionIds[0], versionIds[i], 'W', 'W', ts++);
-      }
-      // Retire foul-play 1.0.0 and submit 2.0.0 after cooldown so Active/Best/All differ.
-      const fpNewAt = DAY_1 + 15 * 86400;
-      capDb.db.prepare(
-        "UPDATE ladder_entries SET role = 'retired', retired_at = ? " +
-        'WHERE ladder_id = ? AND version_id = ?'
-      ).run(fpNewAt - 10, 'gen1ou20261109', versionIds[0]);
-      const fpNew = createVersionAndPassSmoke(
-        capDb, 'foul-play', '2.0.0', ['gen1ou20261109'], fpNewAt
-      );
-
-      ts = fpNewAt + 100;
-      for (let i = 1; i < versionIds.length; i++) {
-        playMatch(capDb, 'gen1ou20261109', fpNew, versionIds[i], 'W', 'W', ts++);
-      }
-
-      const capH = await startRenderHarness({db: capDb, publicDir: capPublic, now: ts + 60});
-      try {
-        const lbHtml = await capH.getText('/arena/ladders/rby/');
-        const historySection =
-          /<section id="history">([\s\S]*?)<\/section>/.exec(lbHtml)?.[1] ?? '';
-        const matchupsSection =
-          /<section id="matchups">([\s\S]*?)<\/section>/.exec(lbHtml)?.[1] ?? '';
-
-        for (const mode of ['active', 'best', 'all'] as const) {
-          const hPane = new RegExp(
-            `data-mode="${mode}"[^>]*>([\\s\\S]*?)<\\/figure>`
-          ).exec(historySection);
-          expect(hPane).not.toBeNull();
-          expect(hPane![1].match(/<text x="597"/g) ?? []).toHaveLength(10);
-          // Single-bucket versions plot as a dot on multi-bucket charts instead of stretching.
-          const expectedPolylines = mode === 'best' ? 10 : mode === 'active' ? 9 : 8;
-          expect(hPane![1].match(/<polyline\b/g) ?? []).toHaveLength(expectedPolylines);
-
-          const mPane = new RegExp(
-            `data-mode="${mode}"[^>]*>[\\s\\S]*?` +
-            '<table class="matrix compact">\\s*<thead>\\s*<tr>([\\s\\S]*?)<\\/tr>'
-          ).exec(matchupsSection);
-          expect(mPane).not.toBeNull();
-          // 1 corner header + 10 capped participant columns.
-          expect(mPane![1].match(/<th\b/g) ?? []).toHaveLength(11);
-        }
-
-        // Retired foul-play 1.0.0 appears in `all` matchups, not in `active` or `best`.
-        const activeMatchups =
-          /data-mode="active"[^>]*>([\s\S]*?)<\/table>/.exec(matchupsSection)![1];
-        const allMatchups =
-          /data-mode="all"[^>]*>([\s\S]*?)<\/table>/.exec(matchupsSection)![1];
-        expect(activeMatchups).not.toContain('Foul Play 1.0.0');
-        expect(allMatchups).toContain('Foul Play 1.0.0 (retired)');
-      } finally {
-        await capH.close();
-      }
-    } finally {
-      capDb.close();
-      fs.rmSync(capDir, {recursive: true, force: true});
+    capDb = new Database(':memory:', {now: NOW});
+    capDb.syncLadders(undefined, NOW);
+    forceLadderActive(capDb, 'gen1ou20261109');
+    // Seed 12 distinct active projects (> 10 cap) plus 1 retired version.
+    const capProjects = [
+      {name: 'Foul Play', slug: 'foul-play'},
+      {name: 'Metamon', slug: 'metamon'},
+      {name: 'Jaxcalibur', slug: 'jaxcalibur'},
+      {name: 'Athena', slug: 'athena'},
+      {name: 'Eevenator', slug: 'eevenator'},
+      {name: 'CynthiAI', slug: 'cynthiai'},
+      {name: 'PokeML', slug: 'pokeml'},
+      {name: 'Metagrok', slug: 'metagrok'},
+      {name: 'PokeChamp', slug: 'pokechamp'},
+      {name: 'Dolly', slug: 'dolly'},
+      {name: 'Meloetta', slug: 'meloetta'},
+      {name: 'Shanai', slug: 'shanai'},
+    ];
+    const capYaml = capProjects.map((p, i) => (
+      `- name: ${p.name}\n  active: 2026\n  arena:\n    owners:\n` +
+      `      dev${i}: dev${i}.${10000 + i}\n`
+    )).join('');
+    capDb.syncProjectsFromYaml(capYaml, path.join(capDir, 'avatars'), NOW);
+    const versionIds: number[] = [];
+    for (const p of capProjects) {
+      capDb.setAgentLadders(p.slug, ALL_SLOTS, NOW);
+      const vid = createVersionAndPassSmoke(capDb, p.slug, '1.0.0', ['gen1ou20261109'], DAY_1);
+      versionIds.push(vid);
     }
+    let ts = DAY_1 + 300;
+    for (let i = 1; i < versionIds.length; i++) {
+      playMatch(capDb, 'gen1ou20261109', versionIds[0], versionIds[i], 'W', 'W', ts++);
+    }
+    // Retire foul-play 1.0.0 and submit 2.0.0 after cooldown so Active/Best/All differ.
+    const fpNewAt = DAY_1 + 15 * 86400;
+    capDb.db.prepare(
+      "UPDATE ladder_entries SET role = 'retired', retired_at = ? " +
+      'WHERE ladder_id = ? AND version_id = ?'
+    ).run(fpNewAt - 10, 'gen1ou20261109', versionIds[0]);
+    const fpNew = createVersionAndPassSmoke(
+      capDb, 'foul-play', '2.0.0', ['gen1ou20261109'], fpNewAt
+    );
+
+    ts = fpNewAt + 100;
+    for (let i = 1; i < versionIds.length; i++) {
+      playMatch(capDb, 'gen1ou20261109', fpNew, versionIds[i], 'W', 'W', ts++);
+    }
+
+    capH = await startRenderHarness({db: capDb, publicDir: capPublic, now: ts + 60});
+    lbHtml = await capH.getText('/arena/ladders/rby/');
+    historySection = /<section id="history">([\s\S]*?)<\/section>/.exec(lbHtml)?.[1] ?? '';
+    matchupsSection = /<section id="matchups">([\s\S]*?)<\/section>/.exec(lbHtml)?.[1] ?? '';
+  });
+
+  afterAll(async () => {
+    await capH.close();
+    capDb.close();
+    fs.rmSync(capDir, {recursive: true, force: true});
+  });
+
+  test('caps History chart series to top 10 per version filter', () => {
+    for (const mode of ['active', 'best', 'all'] as const) {
+      const hPane = new RegExp(`data-mode="${mode}"[^>]*>([\\s\\S]*?)<\\/figure>`)
+        .exec(historySection);
+      expect(hPane).not.toBeNull();
+      expect(hPane![1].match(/<text x="597"/g) ?? []).toHaveLength(10);
+      // Single-bucket versions plot as a dot on multi-bucket charts instead of stretching.
+      const expectedPolylines = mode === 'best' ? 10 : mode === 'active' ? 9 : 8;
+      expect(hPane![1].match(/<polyline\b/g) ?? []).toHaveLength(expectedPolylines);
+    }
+  });
+
+  test('styles retired History versions distinctly from stitched Best curves', () => {
+    const bestHistory = /data-mode="best"[^>]*>([\s\S]*?)<\/figure>/.exec(historySection)![1];
+    const allHistory = /data-mode="all"[^>]*>([\s\S]*?)<\/figure>/.exec(historySection)![1];
+    expect(bestHistory).toContain('title="2.0.0"');
+    expect(allHistory).toContain('fill-opacity="0.72"');
+    expect(allHistory).toContain('fill-opacity="0.75"');
+    expect(allHistory).toContain('Foul Play 1.0.0');
+    expect(allHistory).toContain('Foul Play 2.0.0');
+  });
+
+  test('caps Matchups matrix to top 10 per filter with retired entries only in All', () => {
+    for (const mode of ['active', 'best', 'all'] as const) {
+      const mPane = new RegExp(
+        `data-mode="${mode}"[^>]*>[\\s\\S]*?` +
+        '<table class="matrix compact">\\s*<thead>\\s*<tr>([\\s\\S]*?)<\\/tr>'
+      ).exec(matchupsSection);
+      expect(mPane).not.toBeNull();
+      // 1 corner header + 10 capped participant columns.
+      expect(mPane![1].match(/<th\b/g) ?? []).toHaveLength(11);
+    }
+    const activeMatchups =
+      /data-mode="active"[^>]*>([\s\S]*?)<\/table>/.exec(matchupsSection)![1];
+    const allMatchups =
+      /data-mode="all"[^>]*>([\s\S]*?)<\/table>/.exec(matchupsSection)![1];
+    expect(activeMatchups).not.toContain('Foul Play 1.0.0');
+    expect(allMatchups).toContain('Foul Play 1.0.0 (retired)');
+    expect(allMatchups).toContain('<tr class="secondary">');
+    expect(activeMatchups).toContain('<tr class="provisional">');
   });
 });

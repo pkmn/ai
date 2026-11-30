@@ -9,7 +9,7 @@ import polka from 'polka';
 import {Database} from '../db';
 import * as auth from '../server/auth';
 import * as wiki from '../server/wiki';
-import {slugify} from '../static/util';
+import {root, slugify} from '../static/util';
 import * as mock from '../tools/mock';
 
 const AUTH_CFG: auth.Config = {
@@ -554,7 +554,7 @@ describe('wiki server routes', () => {
     expect(fs.existsSync(path.join(wikiDir, 'gen9ou.dj'))).toBe(false);
   });
 
-  test('scopes scaled wiki heading styles to rendered content blocks', async () => {
+  test('wraps rendered wiki view or snapshot HTML in .wiki-content', async () => {
     await postWiki('gen9ou', 'scheibo', {
       content: [
         '# Gen 9 OU',
@@ -562,12 +562,6 @@ describe('wiki server routes', () => {
         '## Setup',
         '',
         '### Details',
-        '',
-        '#### Notes',
-        '',
-        '##### Minor',
-        '',
-        '###### Foot',
       ].join('\n'),
       message: 'Add nested headings',
       action: 'save',
@@ -585,8 +579,10 @@ describe('wiki server routes', () => {
 
     const pagesHtml = await (await realFetch(`${baseUrl}/wiki/pages`)).text();
     expect(pagesHtml).not.toContain('class="wiki-content"');
+  });
 
-    const css = fs.readFileSync(path.join(__dirname, '..', 'static', 'style', 'wiki.css'), 'utf8');
+  test('scales .wiki-content headings strictly below the page title in wiki.css', () => {
+    const css = fs.readFileSync(root('static', 'style', 'wiki.css'), 'utf8');
     const sizeOf = (selector: string) => {
       const m = new RegExp(`${selector}[^{]*\\{[^}]*font-size:\\s*([0-9.]+)em;`).exec(css);
       expect(m).not.toBeNull();

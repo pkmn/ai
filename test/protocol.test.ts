@@ -212,30 +212,6 @@ describe('parseAgentStdoutLine', () => {
 });
 
 describe('agent info public formatting and |ai| log helpers', () => {
-  const extractAiTelemetry = (lines: readonly string[]) => {
-    const byTurn = new Map<
-      number,
-      {turn: number; p1?: protocol.PublicAgentInfo; p2?: protocol.PublicAgentInfo}
-    >();
-    let currentTurn = 0;
-    for (const line of lines) {
-      if (line.startsWith('|turn|')) {
-        const turn = parseInt(line.slice('|turn|'.length), 10);
-        if (Number.isInteger(turn) && turn >= 0) currentTurn = turn;
-        continue;
-      }
-      if (!line.startsWith('|ai|')) continue;
-      const parsed = protocol.parseAiLogLine(line);
-      if (!parsed) continue;
-      let entry = byTurn.get(currentTurn);
-      if (!entry) {
-        entry = {turn: currentTurn};
-        byTurn.set(currentTurn, entry);
-      }
-      entry[parsed.slot] = parsed.info;
-    }
-    return [...byTurn.values()].sort((a, b) => a.turn - b.turn);
-  };
   test('toPublicAgentInfo strips policy while rounding win to 4 decimal places', () => {
     expect(
       protocol.toPublicAgentInfo({
@@ -277,7 +253,7 @@ describe('agent info public formatting and |ai| log helpers', () => {
     expect(protocol.parseAiLogLine('|turn|1')).toBeUndefined();
   });
 
-  test('injectAiLogLines aligns per-turn snapshots extracted by extractAiTelemetry', () => {
+  test('injectAiLogLines places per-turn |ai| lines after matching |turn| markers', () => {
     const rawLog = [
       '|player|p1|Hydra|',
       '|player|p2|Vertex|',
@@ -296,21 +272,16 @@ describe('agent info public formatting and |ai| log helpers', () => {
 
     const injected = protocol.injectAiLogLines(rawLog, byTurn);
     const lines = injected.split('\n');
-    expect(lines.indexOf('|ai|p1|{"win":0.51,"nodes":1000}')).toBeLessThan(
-      lines.indexOf('|turn|1')
-    );
-    expect(lines.indexOf('|ai|p2|{"win":0.41}')).toBeGreaterThan(lines.indexOf('|turn|1'));
-    expect(lines.indexOf('|ai|p2|{"win":0.41}')).toBeLessThan(lines.indexOf('|turn|2'));
-
-    expect(extractAiTelemetry(lines)).toEqual([
-      {turn: 0, p1: {win: 0.51, nodes: 1000}},
-      {
-        turn: 1,
-        p1: {win: 0.64, depth: 6, seldepth: 14, nodes: 142000, nps: 95000},
-        p2: {win: 0.41},
-      },
-      {turn: 2, p1: {win: 0.92, depth: 8, nodes: 200000}},
-    ]);
+    const p1T0 = '|ai|p1|{"win":0.51,"nodes":1000}';
+    const p1T1 = '|ai|p1|{"win":0.64,"depth":6,"seldepth":14,"nodes":142000,"nps":95000}';
+    const p2T1 = '|ai|p2|{"win":0.41}';
+    const p1T2 = '|ai|p1|{"win":0.92,"depth":8,"nodes":200000}';
+    expect(lines.indexOf(p1T0)).toBeLessThan(lines.indexOf('|turn|1'));
+    expect(lines.indexOf(p1T1)).toBeGreaterThan(lines.indexOf('|turn|1'));
+    expect(lines.indexOf(p2T1)).toBeGreaterThan(lines.indexOf('|turn|1'));
+    expect(lines.indexOf(p2T1)).toBeLessThan(lines.indexOf('|turn|2'));
+    expect(lines.indexOf(p1T2)).toBeGreaterThan(lines.indexOf('|turn|2'));
+    expect(lines.filter(l => l.startsWith('|ai|'))).toEqual([p1T0, p1T1, p2T1, p1T2]);
     expect(protocol.injectAiLogLines(rawLog, new Map())).toBe(rawLog);
   });
 
@@ -353,9 +324,6 @@ describe('agent info public formatting and |ai| log helpers', () => {
       '|ai|p1|{"win":0.65,"depth":6,"wall":350,"ram":800,"choices":5}',
       '|ai|p1|{"wall":12,"ram":800,"choices":1}',
       '|ai|p2|{"wall":20,"ram":400,"choices":4}',
-    ]);
-    expect(extractAiTelemetry(lines)).toEqual([
-      {turn: 1, p1: {win: 0.65, depth: 6}},
     ]);
   });
 });
