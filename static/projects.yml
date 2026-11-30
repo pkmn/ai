@@ -852,6 +852,9 @@
   platform:
     - name: Pokémon Showdown!
       url: https://github.com/smogon/pokemon-showdown
+- identifier: Weber et al.
+  paper: Weber:2026
+  active: [2026, 2026] # September 2
 - name: pokeuraou
   active: 2026 # September 10
   source: https://github.com/Ikazuchisdiary/pokeuraou
