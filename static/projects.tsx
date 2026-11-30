@@ -68,6 +68,7 @@ const RANKING = [
   'Porygon', // beats Foul Play 59.2% (gen4randbats) & 58.2% (gen9randbats)
   'Foul Play', // reached #2 in gen9randbats (~92% GXE) & #10 CG OU (~83% GXE)
   'Metamon', // reached #1 gen1ou, 83.6% GXE/1743 Elo/82.4%
+  'Team LittleStar', // reached #21 & #22 in gen9ou (1867 Elo, 79-28)
   'PokeCHAD', // 2000+ gen9randbats Elo, ~par with Foul Play
   'RotomDotExe', // 16th on VGC, 1833 Elo/75.6% GXE/1713 Glicko
   'Springtime Haze', // 27th on VGC Bo3, 1639 Elo/75.9% GXE/1716 Glicko & #5 vgc.bot OTS

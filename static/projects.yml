@@ -1052,3 +1052,9 @@
   platform:
     - name: Pokémon Showdown!
       url: https://github.com/smogon/pokemon-showdown
+- name: Team LittleStar
+  paper: Ho:2026
+  active: 2026 # November 21
+  platform:
+    - name: Pokémon Showdown!
+      url: https://github.com/smogon/pokemon-showdown
