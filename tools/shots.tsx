@@ -704,6 +704,12 @@ export function buildScenarios(wikiSha: string): Scenario[] {
       path: '/nonexistent-page',
       expectHttpError: 404,
     },
+    {
+      name: 'maintenance',
+      section: 'static',
+      title: 'Maintenance',
+      path: '/maintenance.html',
+    },
 
     // =========================================================================
     // 2. Projects

@@ -650,6 +650,42 @@ export function renderErrorPage(
   }).replace(/<link\b[^>]*rel="canonical"[^>]*>/, '');
 }
 
+export function renderMaintenancePage(): string {
+  return renderer.render({
+    title: 'Maintenance | pkmn.ai',
+    header: (
+      <>
+        <div id='topbar' className='restarting'>
+          Scheduled maintenance — back shortly
+        </div>
+        <h1><a href='/' className='subtle'>pkmn.ai</a></h1>
+      </>
+    ),
+    path: '',
+    id: 'maintenance',
+    topControls: false,
+    content: (
+      <>
+        <p>
+          <strong>pkmn.ai</strong> is briefly down for a planned update. Please try again in a
+          moment.
+        </p>
+        <p className='note'>
+          See <a href='/chat'>Discord</a> for updates.
+        </p>
+      </>
+    ),
+    style: `
+      #maintenance main {
+        text-align: center;
+      }
+      #maintenance p.note {
+        color: rgb(var(--fg-base) / 60%);
+        font-size: 0.9em;
+      }`,
+  }).replace(/<link\b[^>]*rel="canonical"[^>]*>/, '');
+}
+
 const build = async (rebuild?: boolean) => {
   fs.mkdir(path.join(PUBLIC));
 
@@ -687,6 +723,8 @@ const build = async (rebuild?: boolean) => {
       fs.write(path.join(PUBLIC, page), renderErrorPage(code));
       expected.add(page);
     }
+    fs.write(path.join(PUBLIC, 'maintenance.html'), renderMaintenancePage());
+    expected.add('maintenance.html');
 
     // `@untitaker/hyperlink` (`hyperlink public --check-anchors`) has no CLI flag or config option
     // to ignore non-static routes (`--help` only exposes `--check-anchors`, `--sources`, `-j`, and

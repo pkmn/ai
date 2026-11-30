@@ -16,11 +16,40 @@ if [ -d private/.git ]; then
     git -C private pull --ff-only origin main
 fi
 
+MAINTENANCE_CREATED=0
+enable_maintenance() {
+    if [ ! -e .maintenance ]; then
+        : > .maintenance
+        MAINTENANCE_CREATED=1
+    fi
+}
+clear_maintenance() {
+    if [ "$MAINTENANCE_CREATED" -eq 1 ]; then
+        rm -f .maintenance
+        MAINTENANCE_CREATED=0
+    fi
+}
+trap clear_maintenance EXIT
+
+# Post-deploy HTTP smoke verification with automatic rollback on failure
+verify_server() {
+    test -s public/index.html || return 1
+    for _ in $(seq 1 60); do
+        if curl -fsS "http://127.0.0.1:1234/arena.json" >/dev/null 2>&1 &&
+           curl -fsS "http://127.0.0.1:1234/arena/" >/dev/null 2>&1; then
+            return 0
+        fi
+        sleep 0.5
+    done
+    return 1
+}
+
 rollback() {
     echo "Deploy failed; rolling back to $HEAD" >&2
     trap - ERR
     FAILED_HEAD=$(git rev-parse HEAD)
     if [ "$FAILED_HEAD" != "$HEAD" ]; then
+        enable_maintenance
         sudo service pkmn.ai-server stop || true
         git reset --hard "$HEAD"
         git diff --quiet "$FAILED_HEAD" -- package.json teams/package.json ||
@@ -29,7 +58,9 @@ rollback() {
         npm run compile
         npm run build
         sudo service pkmn.ai-server restart
+        verify_server || true
     fi
+    clear_maintenance
 }
 trap rollback ERR
 
@@ -59,28 +90,18 @@ mkdir -p public wiki chat/logs
 # Always do a rebuild to regenerate the static pages
 npm run build
 
-# Restart server if there have been changes
-[ "${command}" != "restart" ] && git diff --quiet "$HEAD" server/ db/ teams/ config/ static/ ||
+# Restart server if there have been changes (serving nginx's 503 maintenance page while down)
+if [ "${command}" = "restart" ] || ! git diff --quiet "$HEAD" server/ db/ teams/ config/ static/; then
+    enable_maintenance
     sudo service pkmn.ai-server restart
-
-# Post-deploy HTTP smoke verification with automatic rollback on failure
-verify_server() {
-    test -s public/index.html || return 1
-    for _ in $(seq 1 60); do
-        if curl -fsS "http://127.0.0.1:1234/arena.json" >/dev/null 2>&1 &&
-           curl -fsS "http://127.0.0.1:1234/arena/" >/dev/null 2>&1; then
-            return 0
-        fi
-        sleep 0.5
-    done
-    return 1
-}
+fi
 
 if ! verify_server; then
     rollback
     exit 1
 fi
 
+clear_maintenance
 trap - ERR
 
 if [ -x private/deploy ]; then

@@ -16,7 +16,12 @@ npm run deploy:arena    # pull main on Mac mini arena, compile, verify build/are
 
 On `pkmn.ai`, `./deploy` pulls `origin/main`, updates sparse submodules (`teams/teams`,
 `teams/pkmn_stuff`), runs `npm install --omit=dev` if `package.json` changed, reloads `systemd`/
-`nginx` on `config/` changes, builds `public/`, and restarts `pkmn.ai-server` as needed.
+`nginx` on `config/` changes, builds `public/`, and restarts `pkmn.ai-server` as needed. Whenever
+`pkmn.ai-server` restarts, `./deploy` creates `/home/pkmn/ai/.maintenance` and removes it once HTTP
+smoke checks pass so `nginx` serves `503` `/maintenance.html` (and JSON `503` on `/api/*` and
+`*.json`) with `Retry-After: 30` — passed through by Cloudflare instead of a generic `502` error
+page. For manual maintenance windows, `touch /home/pkmn/ai/.maintenance` and `rm -f` it afterward
+(`./deploy` preserves a pre-existing `.maintenance` file).
 
 ### `pkmn` CLI
 

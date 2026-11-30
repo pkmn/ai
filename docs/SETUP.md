@@ -198,13 +198,15 @@ journalctl -fu pkmn.ai-server             # or: journalctl -xeu 'pkmn.ai*' / --v
 # Backup
 systemctl start pkmn.ai-backup.service && ls -lh /var/lib/pkmn/backups/
 
-# Restore (stop server first so WAL/SHM close cleanly)
+# Restore (enable maintenance page and stop server first so WAL/SHM close cleanly)
+touch /home/pkmn/ai/.maintenance
 service pkmn.ai-server stop
 zstd -d -f /var/lib/pkmn/backups/arena-YYYYMMDDTHHMMSSZ.sqlite.zst -o /var/lib/pkmn/arena.sqlite.restore
 chown pkmn:pkmn /var/lib/pkmn/arena.sqlite.restore && chmod 0600 /var/lib/pkmn/arena.sqlite.restore
 mv -f /var/lib/pkmn/arena.sqlite.restore /var/lib/pkmn/arena.sqlite
 rm -f /var/lib/pkmn/arena.sqlite-wal /var/lib/pkmn/arena.sqlite-shm
 service pkmn.ai-server start
+rm -f /home/pkmn/ai/.maintenance
 ```
 
 ## nginx
