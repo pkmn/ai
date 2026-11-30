@@ -339,6 +339,62 @@ describe('schema migrations', () => {
       dbB.close();
     }
   });
+
+  test('migration 0017-drop-developer-verified-at.sql drops legacy verified_at column', () => {
+    const sql17 = fs.readFileSync(
+      root('db', 'migration', '0017-drop-developer-verified-at.sql'),
+      'utf8'
+    );
+    expect(database.classifyMigrationSql(sql17)).toBe('destructive');
+
+    const preSchemaDir = path.join(tmpDir, 'pre-schema-0017');
+    const preMigrationDir = path.join(tmpDir, 'pre-migration-0017');
+    fs.mkdirSync(preSchemaDir, {recursive: true});
+    fs.mkdirSync(preMigrationDir, {recursive: true});
+    for (const file of fs.readdirSync(database.SCHEMA_DIR)) {
+      if (!file.endsWith('.sql')) continue;
+      let schemaSql = fs.readFileSync(path.join(database.SCHEMA_DIR, file), 'utf8');
+      if (file === 'developers.sql') {
+        schemaSql = schemaSql.replace(
+          /created_at INTEGER NOT NULL,/,
+          'verified_at INTEGER,\n  created_at INTEGER NOT NULL,'
+        );
+      }
+      fs.writeFileSync(path.join(preSchemaDir, file), schemaSql);
+    }
+    for (const file of fs.readdirSync(database.MIGRATION_DIR)) {
+      if (file === '0017-drop-developer-verified-at.sql') continue;
+      fs.copyFileSync(
+        path.join(database.MIGRATION_DIR, file),
+        path.join(preMigrationDir, file)
+      );
+    }
+
+    const dbFile = path.join(tmpDir, 'drop-verified-at.sqlite');
+    const preDb = new database.Database(dbFile, {
+      schemaDir: preSchemaDir,
+      migrationDir: preMigrationDir,
+      now: 1000,
+    });
+    preDb.db.exec(
+      'INSERT INTO agents (slug, name, status, updated_at) ' +
+      "VALUES ('alpha', 'Alpha', 'qualified', 1000);" +
+      'INSERT INTO developers ' +
+      '(agent_id, github_login, smogon_id, smogon_username, verified_at, created_at) ' +
+      "VALUES (1, 'alice', 101, 'alice', 1500, 1000);"
+    );
+    preDb.close();
+
+    const migrated = new database.Database(dbFile, {now: 2000});
+    const fresh = new database.Database(':memory:', {now: 2000});
+    try {
+      expect(compareDatabaseSchemas(migrated.db, fresh.db)).toEqual([]);
+      expect(migrated.getDeveloperByGitHub('alice')?.smogonId).toBe(101);
+    } finally {
+      migrated.close();
+      fresh.close();
+    }
+  });
 });
 
 describe('competitor saved teams lifecycle', () => {
@@ -3143,7 +3199,10 @@ describe('per-ladder qualification & migrations', () => {
               !/^CREATE UNIQUE INDEX IF NOT EXISTS idx_developers_api_token_hash\b/.test(line)
           )
           .join('\n')
-          .replace(/created_at INTEGER NOT NULL,/, 'created_at INTEGER NOT NULL');
+          .replace(
+            /created_at INTEGER NOT NULL,/,
+            'verified_at INTEGER,\n  created_at INTEGER NOT NULL'
+          );
       }
       if (file === 'ladder-entries.sql') {
         const addedCols = new RegExp(
@@ -3292,6 +3351,7 @@ describe('per-ladder qualification & migrations', () => {
         '0014-match-win-history.sql',
         '0015-pools-balance.sql',
         '0016-backfill-pools-known.sql',
+        '0017-drop-developer-verified-at.sql',
       ]);
       expect(migratedDb.getRatingSnapshotsForLadder('gen1ou20261109')).toEqual([
         expect.objectContaining({
