@@ -5134,6 +5134,119 @@ describe('discord watches', () => {
       }
     });
 
+  test('recordPoolsMatchExposure preserves expected == actual across mid-match quarantine and ' +
+    'roster swap',
+  () => {
+    const db = new database.Database(':memory:', {now: 1_760_000_000});
+    try {
+      db.syncLadders(undefined, 1_760_000_000);
+      db.db.prepare("UPDATE ladders SET status = 'active'").run();
+      const vgc = db.getLadders().find(l => l.slot === 'vgc')!;
+      for (let i = 1; i <= 4; i++) {
+        db.db.prepare(
+          `INSERT INTO agents (id, slug, name, status, updated_at)
+           VALUES (?, ?, ?, 'qualified', 1760000000)`
+        ).run(i, `p${i}`, `P${i}`);
+        db.db.prepare(
+          `INSERT INTO agent_versions (
+             id, agent_id, version, package, url, sha256, smoke_status, submitted_at, activated_at
+           ) VALUES (?, ?, '1.0', 'bundle', ?, ?, 'passed', 1760000000, 1760000000)`
+        ).run(i * 10, i, `https://example.com/${i}`, `sha-${i}`);
+        db.db.prepare(
+          `INSERT INTO ladder_entries (ladder_id, version_id, role, started_at)
+           VALUES (?, ?, 'champion', 1760000000)`
+        ).run(vgc.id, i * 10);
+        db.replaceSavedTeams(vgc.id, i, [`team-${i}-1`, `team-${i}-2`], 1_760_000_000);
+        db.db.prepare(
+          `UPDATE agent_ladder_teams SET status = 'active'
+           WHERE ladder_id = ? AND agent_id = ?`
+        ).run(vgc.id, i);
+      }
+      // Agent 1 also holds a team identical to an unprefixed third-party hash that Agent 3 later
+      // drops, verifying we never misattribute a third-party label to P1.
+      db.db.prepare(
+        `INSERT INTO agent_ladder_teams (
+           agent_id, ladder_id, team_index, packed_team, status, submitted_at
+         ) VALUES (1, ?, 3, 'shared-third-party-team', 'active', 1760000000)`
+      ).run(vgc.id);
+
+      const baseMatch = {
+        ladderId: vgc.id,
+        seed: '1,2,3,4',
+        game1Outcome: 'W' as const,
+        game2Outcome: 'L' as const,
+        category: 'WL' as const,
+        game1Turns: 10,
+        game2Turns: 10,
+        game1EndReason: 'normal',
+        game2EndReason: 'normal',
+        p1Game1PeakRam: 100,
+        p1Game2PeakRam: 100,
+        p2Game1PeakRam: 100,
+        p2Game2PeakRam: 100,
+        p1Game1BankSeconds: 100,
+        p1Game2BankSeconds: 100,
+        p2Game1BankSeconds: 100,
+        p2Game2BankSeconds: 100,
+        p1Game1MeanTurnMillis: 50,
+        p1Game2MeanTurnMillis: 50,
+        p2Game1MeanTurnMillis: 50,
+        p2Game2MeanTurnMillis: 50,
+      };
+
+      // 1. Mid-match quarantine of third-party agent 3: uses still increments and
+      //    SUM(expected_uses) == SUM(actual_uses) holds.
+      db.db.prepare(
+        `UPDATE ladder_entries SET role = 'quarantined' WHERE ladder_id = ? AND version_id = 30`
+      ).run(vgc.id);
+      db.recordCompletedMatch({
+        match: {
+          ...baseMatch,
+          id: 'vgc-race-1',
+          p1VersionId: 10,
+          p2VersionId: 20,
+          p1TeamLabel: `P1:${hashTeam('team-1-1')}`,
+          p2TeamLabel: hashTeam('team-3-1'),
+          completedAt: 1_760_000_100,
+        },
+      });
+      const r3Uses = db.getActiveRosterForLadder(vgc.id)
+        .find(r => r.agentId === 3)!.teams.find(t => t.index === 1)!.uses;
+      expect(r3Uses).toBe(1);
+      const sumAfterRace1 = db.db.prepare(
+        `SELECT SUM(expected_uses) AS exp, SUM(actual_uses) AS act
+         FROM pool_roster_exposure WHERE ladder_id = ?`
+      ).get(vgc.id) as {exp: number; act: number};
+      expect(sumAfterRace1.exp).toBeCloseTo(4);
+      expect(sumAfterRace1.act).toBe(4);
+
+      // 2. Unprefixed third-party hash whose team was swapped out (only P1 still holds it):
+      //    must NOT misattribute to P1 and must NOT drift SUM(expected_uses) above actual.
+      db.recordCompletedMatch({
+        match: {
+          ...baseMatch,
+          id: 'vgc-race-2',
+          p1VersionId: 10,
+          p2VersionId: 20,
+          p1TeamLabel: `P2:${hashTeam('team-2-1')}`,
+          p2TeamLabel: hashTeam('shared-third-party-team'),
+          completedAt: 1_760_000_200,
+        },
+      });
+      const p1SharedUses = db.getActiveRosterForLadder(vgc.id)
+        .find(r => r.agentId === 1)!.teams.find(t => t.index === 3)!.uses;
+      expect(p1SharedUses).toBe(0);
+      const sumAfterRace2 = db.db.prepare(
+        `SELECT SUM(expected_uses) AS exp, SUM(actual_uses) AS act
+         FROM pool_roster_exposure WHERE ladder_id = ?`
+      ).get(vgc.id) as {exp: number; act: number};
+      expect(sumAfterRace2.exp).toBeCloseTo(4);
+      expect(sumAfterRace2.act).toBe(4);
+    } finally {
+      db.close();
+    }
+  });
+
   test('applySubmissionStatus backfills omitted sha256 without overwriting an explicit digest',
     () => {
       const db = new database.Database(':memory:', {now: 1_760_000_000});

@@ -1,7 +1,11 @@
 import * as crypto from 'crypto';
 import {DatabaseSync} from 'node:sqlite';
 
-import {getPlayableRosterForLadder, incrementActiveTeamUses} from './agent-ladder-teams';
+import {
+  getActiveRosterForLadder,
+  getPlayableRosterForLadder,
+  incrementActiveTeamUses,
+} from './agent-ladder-teams';
 import {LadderStatus} from './ladders';
 
 export interface PoolRosterExposureRow {
@@ -64,11 +68,14 @@ export function recordPoolsMatchExposure(
   } = input;
   if (!p1TeamLabel && !p2TeamLabel) return;
 
-  const roster = getPlayableRosterForLadder(db, ladderId, ladderStatus);
-  if (!roster.length) return;
+  const allActive = getActiveRosterForLadder(db, ladderId);
+  if (!allActive.length) return;
+  const playableRoster = ladderStatus === 'settling'
+    ? allActive
+    : getPlayableRosterForLadder(db, ladderId, ladderStatus);
 
   const byHash = new Map<string, Array<{agentId: number; teamIndex: number}>>();
-  for (const r of roster) {
+  for (const r of allActive) {
     for (const t of r.teams) {
       const hash = hashPackedTeam(t.packed.trim());
       let list = byHash.get(hash);
@@ -91,14 +98,12 @@ export function recordPoolsMatchExposure(
     let picked: {agentId: number; teamIndex: number} | undefined;
     if (knownTo === 'P1') {
       playedRosterIds.add(p1AgentId);
-      picked = candidates?.find(c => c.agentId === p1AgentId) ?? candidates?.[0];
+      picked = candidates?.find(c => c.agentId === p1AgentId);
     } else if (knownTo === 'P2') {
       playedRosterIds.add(p2AgentId);
-      picked = candidates?.find(c => c.agentId === p2AgentId) ?? candidates?.[0];
+      picked = candidates?.find(c => c.agentId === p2AgentId);
     } else {
-      picked =
-        candidates?.find(c => c.agentId !== p1AgentId && c.agentId !== p2AgentId) ??
-        candidates?.[0];
+      picked = candidates?.find(c => c.agentId !== p1AgentId && c.agentId !== p2AgentId);
       if (picked) playedRosterIds.add(picked.agentId);
     }
     if (picked) {
@@ -112,10 +117,25 @@ export function recordPoolsMatchExposure(
 
   incrementActiveTeamUses(db, ladderId, matchedTeams);
 
-  if (playedRosterIds.size === 0) return;
+  if (p1VersionId === p2VersionId) return;
+
+  // Include any active roster that participated in this match (competing or dealt) alongside
+  // currently playable rosters so a mid-match quarantine/retirement never drifts
+  // `SUM(expected_uses)` away from `SUM(actual_uses)`.
+  const eligibleIds = new Set(playableRoster.map(r => r.agentId));
+  for (const id of playedRosterIds) eligibleIds.add(id);
+  eligibleIds.add(p1AgentId);
+  eligibleIds.add(p2AgentId);
+  const eligibleRoster = allActive.filter(r => eligibleIds.has(r.agentId));
+
   const sameAgent = p1AgentId === p2AgentId;
-  const totalRosters = roster.length;
-  if (sameAgent ? totalRosters < 3 : totalRosters < 2) return;
+  const eligibleDenom = sameAgent
+    ? eligibleRoster.filter(r => r.agentId !== p1AgentId).length
+    : eligibleRoster.length;
+  const matchedInEligible = eligibleRoster.filter(
+    r => playedRosterIds.has(r.agentId) && (!sameAgent || r.agentId !== p1AgentId)
+  ).length;
+  if (matchedInEligible !== 2 || eligibleDenom < 2) return;
 
   const upsert = db.prepare(`
     INSERT INTO pool_roster_exposure (
@@ -127,15 +147,13 @@ export function recordPoolsMatchExposure(
       actual_uses = pool_roster_exposure.actual_uses + excluded.actual_uses
   `);
 
-  const versions = p1VersionId === p2VersionId ? [p1VersionId] : [p1VersionId, p2VersionId];
-  for (const r of roster) {
+  for (const r of eligibleRoster) {
     const expectedDelta = sameAgent
-      ? (r.agentId === p1AgentId ? 0 : 2 / (totalRosters - 1))
-      : 2 / totalRosters;
+      ? (r.agentId === p1AgentId ? 0 : 2 / eligibleDenom)
+      : 2 / eligibleDenom;
     const actualDelta = playedRosterIds.has(r.agentId) ? 1 : 0;
-    for (const versionId of versions) {
-      upsert.run(ladderId, versionId, r.agentId, expectedDelta, actualDelta);
-    }
+    upsert.run(ladderId, p1VersionId, r.agentId, expectedDelta, actualDelta);
+    upsert.run(ladderId, p2VersionId, r.agentId, expectedDelta, actualDelta);
   }
 }
 
