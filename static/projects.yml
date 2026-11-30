@@ -668,6 +668,10 @@
   platform:
     - name: Pokémon Showdown!
       url: https://github.com/smogon/pokemon-showdown
+- identifier: Jain et al.
+  paper: Jain:2025
+  active: [2025, 2025] # December 19
+  engine: Custom
 - identifier: PokeJAX
   paper: Karten:2026
   active: 2026 # March 12
