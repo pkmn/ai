@@ -5564,4 +5564,47 @@ describe('project profile wiki visibility gating', () => {
     });
     expect(withReplayHtml).not.toContain('ai-chart');
   });
+
+  test('renders LiveMatch.startedAt elapsed duration and localized Started tooltip', () => {
+    const html = String(render.renderLivePanelInner({
+      updatedAt: NOW - 2,
+      stale: false,
+      live: {
+        heartbeatSeq: 12,
+        matchId: 'gen9ou-0000123',
+        ladderId: 'gen9ou20261109',
+        slot: 'sv',
+        format: 'gen9ou',
+        game: 2,
+        phase: 'battle',
+        turn: 14,
+        activeSlot: 'p1',
+        startedAt: NOW - 222,
+        turnStartedAt: NOW - 6,
+        turnBudgetSeconds: 150,
+        incrementSeconds: 15,
+        p1: {
+          slug: 'alpha',
+          name: 'Alpha',
+          version: '1.0',
+          bankSeconds: 130,
+          ram: 200,
+          lastTurnMillis: 45,
+          meanTurnMillis: 50,
+        },
+        p2: {
+          slug: 'beta',
+          name: 'Beta',
+          version: '1.0',
+          bankSeconds: 125,
+          ram: 250,
+          lastTurnMillis: 60,
+          meanTurnMillis: 55,
+        },
+      },
+      recentMatches: [],
+    }, NOW, {publicDir: '', projectMeta: new Map(), profileSlugs: new Set()}));
+    expect(html).toContain('Elapsed <tt id="live-elapsed">3m 42s</tt>');
+    expect(html).toContain(`data-title-tmpl="Started {0}" data-title-epochs="${NOW - 222}"`);
+  });
 });

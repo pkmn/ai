@@ -654,6 +654,15 @@ export function buildBattleDetailClientJs(): string {
     };
 
     const localTimestamp = ts => pkmnTime.timestamp(ts);
+    const formatElapsed = sec => {
+      const s = Math.max(0, Math.floor(sec));
+      const h = Math.floor(s / 3600);
+      const m = Math.floor((s % 3600) / 60);
+      const r = s % 60;
+      if (h > 0) return h + 'h ' + m + 'm';
+      if (m > 0) return m + 'm ' + (r < 10 ? '0' : '') + r + 's';
+      return r + 's';
+    };
 
     const resolveAgentHref = slug => {
       if (!slug) return '';
@@ -1701,6 +1710,11 @@ function buildBattlesScript(
 
       if (livePanelWrap) livePanelWrap.classList.remove('replay-locked');
       const hbAge = Math.max(0, nowSec - state.updatedAt);
+      const elapsedHtml = (typeof l.startedAt === 'number' && l.startedAt > 0)
+        ? '<span title="Started ' + esc(localTimestamp(l.startedAt)) +
+          '">Elapsed <tt id="live-elapsed">' +
+          formatElapsed(Math.max(0, nowSec - l.startedAt)) + '</tt></span> · '
+        : '';
       const liveAiHtml = renderAiPanelHtml(
         l.p1.name,
         l.p2.name,
@@ -1716,8 +1730,8 @@ function buildBattlesScript(
         '<code>' + esc(l.matchId) +
         '</code> · <strong>Game ' + l.game +
         ' / 2</strong>' + formatLiveStepText(l) + '</span>' +
-        '<span class="muted">Heartbeat <tt>#' + l.heartbeatSeq + '</tt> (<tt id="hb-age">' +
-        hbAge + 's</tt> ago)</span></div>' +
+        '<span class="muted">' + elapsedHtml + 'Heartbeat <tt>#' + l.heartbeatSeq +
+        '</tt> (<tt id="hb-age">' + hbAge + 's</tt> ago)</span></div>' +
         renderGame1SummaryHtml(l) +
         '<div class="slots-grid">' +
         renderSlot('p1', l.p1, l, nowSec) +
@@ -2087,6 +2101,13 @@ function buildBattlesScript(
       const hbEl = document.getElementById('hb-age');
       if (hbEl && state) {
         hbEl.textContent = Math.max(0, nowSec - state.updatedAt) + 's';
+      }
+      const elEl = document.getElementById('live-elapsed');
+      if (
+        elEl && !replayLocked && state && state.live && !state.stale &&
+        typeof state.live.startedAt === 'number' && state.live.startedAt > 0
+      ) {
+        elEl.textContent = formatElapsed(Math.max(0, nowSec - state.live.startedAt));
       }
       if (!replayLocked && state && state.live && !state.stale && state.live.activeSlot) {
         const key = state.live.activeSlot;
@@ -4326,6 +4347,16 @@ export function renderLivePanelInner(
               : <>, Turn {l.turn}</>}
         </span>
         <span className='muted'>
+          {l.startedAt !== undefined && l.startedAt > 0 && (
+            <>
+              <span {...util.localizedTitle([{prefix: 'Started ', epoch: l.startedAt}])}>
+                Elapsed <tt id='live-elapsed'>
+                  {util.formatElapsedSeconds(Math.max(0, nowSec - l.startedAt))}
+                </tt>
+              </span>
+              {' · '}
+            </>
+          )}
           Heartbeat <tt>#{l.heartbeatSeq}</tt> (<tt id='hb-age'>{hbAge}s</tt> ago)
         </span>
       </div>

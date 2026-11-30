@@ -701,6 +701,16 @@ const ADMIN_SCRIPT = `
       return Math.floor(s / 86400) + 'd';
     };
 
+    const formatElapsed = (sec) => {
+      const s = Math.max(0, Math.floor(sec));
+      const h = Math.floor(s / 3600);
+      const m = Math.floor((s % 3600) / 60);
+      const r = s % 60;
+      if (h > 0) return h + 'h ' + m + 'm';
+      if (m > 0) return m + 'm ' + (r < 10 ? '0' : '') + r + 's';
+      return r + 's';
+    };
+
     const sysHead = document.getElementById('system-head');
     const sysCards = document.getElementById('system-cards');
     const laddersTbody = document.getElementById('ladders-tbody');
@@ -752,6 +762,10 @@ const ADMIN_SCRIPT = `
           const liveHbEl = openDetail.querySelector('#hb-age');
           if (liveHbEl && typeof liveMeta.updatedAt === 'number') {
             liveHbEl.textContent = Math.max(0, nowSec - liveMeta.updatedAt) + 's';
+          }
+          const liveElapsedEl = openDetail.querySelector('#live-elapsed');
+          if (liveElapsedEl && typeof liveMeta.startedAt === 'number' && liveMeta.startedAt > 0) {
+            liveElapsedEl.textContent = formatElapsed(Math.max(0, nowSec - liveMeta.startedAt));
           }
           if (liveMeta.activeSlot) {
             const key = liveMeta.activeSlot;
@@ -840,6 +854,7 @@ const ADMIN_SCRIPT = `
           format: liveBattle.format,
           phase: liveBattle.phase,
           activeSlot: liveBattle.activeSlot,
+          startedAt: liveBattle.startedAt,
           turnStartedAt: liveBattle.turnStartedAt,
           p1Bank: liveBattle.p1.bankSeconds,
           p2Bank: liveBattle.p2.bankSeconds,
@@ -2378,6 +2393,7 @@ function renderLaddersSection(
                         format: liveBattle.format,
                         phase: liveBattle.phase,
                         activeSlot: liveBattle.activeSlot,
+                        startedAt: liveBattle.startedAt,
                         turnStartedAt: liveBattle.turnStartedAt,
                         p1Bank: liveBattle.p1.bankSeconds,
                         p2Bank: liveBattle.p2.bankSeconds,

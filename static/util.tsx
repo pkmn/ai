@@ -290,6 +290,16 @@ export function formatUtc(epochSeconds: number, format: TimeFormat = 'timestamp'
   return formatUtcTimestamp(epochSeconds);
 }
 
+export function formatElapsedSeconds(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
+  const hrs = Math.floor(s / 3600);
+  const mins = Math.floor((s % 3600) / 60);
+  const rem = s % 60;
+  if (hrs > 0) return `${hrs}h ${mins}m`;
+  if (mins > 0) return `${mins}m ${String(rem).padStart(2, '0')}s`;
+  return `${rem}s`;
+}
+
 export interface LocalizedTitleAttrs {
   title: string;
   'data-title-tmpl'?: string;
