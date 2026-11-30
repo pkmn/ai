@@ -67,6 +67,7 @@ const RANKING = [
   'Numbrion', // top gen9randomdoublesbattle (2136 Elo/88.5% GXE/1829 Glicko)
   'Porygon', // beats Foul Play 59.2% (gen4randbats) & 58.2% (gen9randbats)
   'Foul Play', // reached #2 in gen9randbats (~92% GXE) & #10 CG OU (~83% GXE)
+  'MetapodV0', // #1 gen1ou & beats Metamon 62.3% (26.7k games)
   'Metamon', // reached #1 gen1ou, 83.6% GXE/1743 Elo/82.4%
   'Team LittleStar', // reached #21 & #22 in gen9ou (1867 Elo, 79-28)
   'PokeCHAD', // 2000+ gen9randbats Elo, ~par with Foul Play
