@@ -35,6 +35,8 @@ CREATE TABLE IF NOT EXISTS developers (
   discord_id TEXT UNIQUE,
   -- Discord username captured at link time for display on /account.
   discord_username TEXT,
+  -- Deprecated unused column; retained nullable until follow-up drop migration.
+  verified_at INTEGER,
   -- Unix timestamp (seconds) when this developer row was created.
   created_at INTEGER NOT NULL,
   -- SHA-256 hex hash of the developer's revocable Submission API Bearer token, or NULL.
