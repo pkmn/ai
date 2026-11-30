@@ -99,8 +99,11 @@ export function getPlayableRosterForLadder(
     SELECT DISTINCT av.agent_id
     FROM ladder_entries le
     JOIN agent_versions av ON av.id = le.version_id
+    JOIN agents a ON a.id = av.agent_id
     WHERE le.ladder_id = ?
       AND le.role IN ('champion', 'challenger')
+      AND av.smoke_status = 'passed'
+      AND a.status != 'disabled'
   `).all(ladderId) as Array<{agent_id: number}>;
   const playable = new Set(rows.map(r => r.agent_id));
   return active.filter(r => playable.has(r.agentId));
