@@ -462,7 +462,7 @@
     - name: Pokémon Showdown!
       url: https://github.com/smogon/pokemon-showdown
 - name: Pokesim
-  active: 2023 # October 2
+  active: [2023, 2024] # October 2
   source: https://github.com/spktrm/pokesim
   engine:
     - name: "@pkmn/sim"
