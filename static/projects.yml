@@ -885,6 +885,18 @@
   arena:
     owners:
       tinywaterfall: tinywater.767396
+- name: Champions Sims
+  active: 2026 # October 5
+  license: MIT
+  source: https://github.com/abnew123/champions-sims
+  engine:
+    - Custom
+    - name: pokemon-showdown
+      url: https://github.com/smogon/pokemon-showdown
+  language: [Python, JavaScript, Rust]
+  platform:
+    - name: Pokémon Showdown!
+      url: https://github.com/smogon/pokemon-showdown
 - name: Xatu Zero
   active: 2026 # October 6
   engine: Custom
