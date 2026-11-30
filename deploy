@@ -19,9 +19,12 @@ fi
 rollback() {
     echo "Deploy failed; rolling back to $HEAD" >&2
     trap - ERR
-    if [ "$(git rev-parse HEAD)" != "$HEAD" ]; then
+    FAILED_HEAD=$(git rev-parse HEAD)
+    if [ "$FAILED_HEAD" != "$HEAD" ]; then
         sudo service pkmn.ai-server stop || true
         git reset --hard "$HEAD"
+        git diff --quiet "$FAILED_HEAD" -- package.json teams/package.json ||
+            npm_config_allow_git=all npm install --omit=dev --silent
         sudo systemctl daemon-reload || true
         npm run compile
         npm run build
