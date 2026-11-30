@@ -1218,10 +1218,15 @@ const ACCOUNT_SCRIPT = `
           }
         } catch {}
       });
-      es.addEventListener('done', () => {
+      const finishLiveDiag = () => {
         clearInterval(diagTickTimer);
         es.close();
         window.location.reload();
+      };
+      es.addEventListener('done', finishLiveDiag);
+      es.addEventListener('idle', () => {
+        if (!liveSnap) return;
+        finishLiveDiag();
       });
     }
 
