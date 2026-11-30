@@ -684,15 +684,7 @@ export function buildBattleDetailClientJs(): string {
     };
 
     const localTimestamp = ts => pkmnTime.timestamp(ts);
-    const formatElapsed = sec => {
-      const s = Math.max(0, Math.floor(sec));
-      const h = Math.floor(s / 3600);
-      const m = Math.floor((s % 3600) / 60);
-      const r = s % 60;
-      if (h > 0) return h + 'h ' + m + 'm';
-      if (m > 0) return m + 'm ' + (r < 10 ? '0' : '') + r + 's';
-      return r + 's';
-    };
+    ${util.FORMAT_ELAPSED_SCRIPT}
 
     const resolveAgentHref = slug => {
       if (!slug) return '';
@@ -3187,7 +3179,7 @@ function renderHistorySection(
 
 function renderMatchupsSection(
   selected: readonly ClassifiedLadderEntry[],
-  pairs: readonly db.PairAggregateRow[],
+  pairMap: ReadonlyMap<string, db.PairAggregateRow>,
   links: AgentLinkContext
 ): {node: util.Child; isEmpty: boolean} {
   if (selected.length < 2) {
@@ -3195,11 +3187,6 @@ function renderMatchupsSection(
       node: <p className='empty-state muted'>Not enough entrants for matchups yet.</p>,
       isEmpty: true,
     };
-  }
-
-  const pairMap = new Map<string, db.PairAggregateRow>();
-  for (const p of pairs) {
-    pairMap.set(`${p.lowVersionId}:${p.highVersionId}`, p);
   }
 
   const isCompact = selected.length >= 9;
@@ -3301,8 +3288,6 @@ function buildStandingsLadder(
   publicDir: string
 ): StandingsLadder {
   const adjacentLos = computeAdjacentLosMap(entries, pairs, l.status);
-  const isArchived = l.status === 'archived';
-  const hasFrozenRanked = isArchived && entries.some(e => e.rankCurrent !== undefined);
   const jsonRows: StandingsEntry[] = [];
 
   if (l.status === 'upcoming') {
@@ -3331,20 +3316,10 @@ function buildStandingsLadder(
       });
     }
   } else {
-    const seenPrimaryAgent = new Set<number>();
-    const seenAnyAgent = new Set<number>();
-    for (const e of entries) {
-      const isFirstForAgent = !seenAnyAgent.has(e.agentId);
-      if (isFirstForAgent) seenAnyAgent.add(e.agentId);
-      const isEffectiveActive = isArchived
-        ? (hasFrozenRanked ? e.rankCurrent !== undefined : isFirstForAgent)
-        : (e.role === 'champion' || e.role === 'challenger');
-      const isProvisional =
-        isEffectiveActive && (e.matches < RANKED_MIN_MATCHES || e.se > RANKED_MAX_SE);
-      const isBestActive = isEffectiveActive && !seenPrimaryAgent.has(e.agentId);
-      if (isBestActive) seenPrimaryAgent.add(e.agentId);
-      const isRankedPrimary =
-        isEffectiveActive && !isProvisional && isBestActive && e.rankCurrent !== undefined;
+    for (const {entry: e, isProvisional, isRankedPrimary} of classifyLadderEntries(
+      entries,
+      l.status
+    )) {
       const streak = computeStreakLabel(e);
       const adjLos = isRankedPrimary ? adjacentLos.get(e.versionId) : undefined;
       jsonRows.push({
@@ -3756,10 +3731,14 @@ function renderLadderHtml(opts: {
     best: renderHistorySection(l, selectedByMode.best, snapshots, nowSec, 'best'),
     all: renderHistorySection(l, selectedByMode.all, snapshots, nowSec, 'all'),
   };
+  const pairMap = new Map<string, db.PairAggregateRow>();
+  for (const p of pairs) {
+    pairMap.set(`${p.lowVersionId}:${p.highVersionId}`, p);
+  }
   const matchupsByMode = {
-    active: renderMatchupsSection(selectedByMode.active, pairs, links),
-    best: renderMatchupsSection(selectedByMode.best, pairs, links),
-    all: renderMatchupsSection(selectedByMode.all, pairs, links),
+    active: renderMatchupsSection(selectedByMode.active, pairMap, links),
+    best: renderMatchupsSection(selectedByMode.best, pairMap, links),
+    all: renderMatchupsSection(selectedByMode.all, pairMap, links),
   };
 
   const ladderContent = String(

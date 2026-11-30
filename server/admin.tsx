@@ -700,17 +700,7 @@ const ADMIN_SCRIPT = `
       if (s < 86400) return Math.floor(s / 3600) + 'h';
       return Math.floor(s / 86400) + 'd';
     };
-
-    const formatElapsed = (sec) => {
-      const s = Math.max(0, Math.floor(sec));
-      const h = Math.floor(s / 3600);
-      const m = Math.floor((s % 3600) / 60);
-      const r = s % 60;
-      if (h > 0) return h + 'h ' + m + 'm';
-      if (m > 0) return m + 'm ' + (r < 10 ? '0' : '') + r + 's';
-      return r + 's';
-    };
-
+    ${util.FORMAT_ELAPSED_SCRIPT}
     const sysHead = document.getElementById('system-head');
     const sysCards = document.getElementById('system-cards');
     const laddersTbody = document.getElementById('ladders-tbody');

@@ -300,6 +300,18 @@ export function formatElapsedSeconds(seconds: number): string {
   return `${rem}s`;
 }
 
+export const FORMAT_ELAPSED_SCRIPT = `
+  const formatElapsed = seconds => {
+    const s = Math.max(0, Math.floor(seconds));
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const r = s % 60;
+    if (h > 0) return h + 'h ' + m + 'm';
+    if (m > 0) return m + 'm ' + (r < 10 ? '0' : '') + r + 's';
+    return r + 's';
+  };
+`;
+
 export interface LocalizedTitleAttrs {
   title: string;
   'data-title-tmpl'?: string;
