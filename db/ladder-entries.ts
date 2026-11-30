@@ -2062,16 +2062,11 @@ export function getAdminEntriesByAgent(db: DatabaseSync): Map<number, AdminEntry
 export interface LadderAdminSummary {
   ladderId: string;
   eligibleAgents: number;
-  activeAgents: number;
   activeEntries: number;
   unsettledEntries: number;
-  quarantinedEntries: number;
   anchor?: {agentSlug: string; agentName: string; version: string};
   totalMatches: number;
   matches24h: number;
-  harvestedTeams: number;
-  lockedPools: number;
-  savedPools: number;
 }
 
 export function getLadderAdminSummaries(
@@ -2082,28 +2077,21 @@ export function getLadderAdminSummaries(
   const entryRows = db.prepare(`
     SELECT
       le.ladder_id,
-      COUNT(DISTINCT CASE
-        WHEN le.role IN ('champion', 'challenger') THEN av.agent_id
-      END) AS active_agents,
       SUM(CASE WHEN le.role IN ('champion', 'challenger') THEN 1 ELSE 0 END) AS active_entries,
       SUM(CASE
         WHEN le.role IN ('champion', 'challenger')
           AND le.settled_at IS NULL
           AND (le.matches < 25 OR le.se > 30.0)
         THEN 1 ELSE 0
-      END) AS unsettled_entries,
-      SUM(CASE WHEN le.role = 'quarantined' THEN 1 ELSE 0 END) AS quarantined_entries
+      END) AS unsettled_entries
     FROM ladder_entries le
-    JOIN agent_versions av ON av.id = le.version_id
     JOIN ladders l ON l.id = le.ladder_id
     WHERE l.status != 'archived'
     GROUP BY le.ladder_id
   `).all() as Array<{
     ladder_id: string;
-    active_agents: number;
     active_entries: number;
     unsettled_entries: number;
-    quarantined_entries: number;
   }>;
 
   const anchorRows = db.prepare(`
@@ -2152,23 +2140,6 @@ export function getLadderAdminSummaries(
     recentMatchRows.map(r => [r.ladder_id, r.matches_24h])
   );
 
-  const harvestedRows = db.prepare(`
-    SELECT ladder_id, COUNT(*) AS count
-    FROM ladder_teams
-    GROUP BY ladder_id
-  `).all() as Array<{ladder_id: string; count: number}>;
-  const harvestedByLadder = new Map(harvestedRows.map(r => [r.ladder_id, r.count]));
-
-  const poolRows = db.prepare(`
-    SELECT
-      ladder_id,
-      COUNT(DISTINCT CASE WHEN status = 'active' THEN agent_id END) AS locked_pools,
-      COUNT(DISTINCT CASE WHEN status = 'saved' THEN agent_id END) AS saved_pools
-    FROM agent_ladder_teams
-    GROUP BY ladder_id
-  `).all() as Array<{ladder_id: string; locked_pools: number; saved_pools: number}>;
-  const poolsByLadder = new Map(poolRows.map(r => [r.ladder_id, r]));
-
   const eligibleRows = db.prepare(`
     SELECT al.slot, COUNT(DISTINCT al.agent_id) AS count
     FROM agent_ladders al
@@ -2189,20 +2160,14 @@ export function getLadderAdminSummaries(
 
   for (const {id, slot} of ladders) {
     const e = entriesByLadder.get(id);
-    const p = poolsByLadder.get(id);
     out.set(id, {
       ladderId: id,
       eligibleAgents: eligibleBySlot.get(slot) ?? 0,
-      activeAgents: e?.active_agents ?? 0,
       activeEntries: e?.active_entries ?? 0,
       unsettledEntries: e?.unsettled_entries ?? 0,
-      quarantinedEntries: e?.quarantined_entries ?? 0,
       anchor: anchorByLadder.get(id),
       totalMatches: totalMatchesByLadder.get(id) ?? 0,
       matches24h: recentMatchesByLadder.get(id) ?? 0,
-      harvestedTeams: harvestedByLadder.get(id) ?? 0,
-      lockedPools: p?.locked_pools ?? 0,
-      savedPools: p?.saved_pools ?? 0,
     });
   }
   return out;

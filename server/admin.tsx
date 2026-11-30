@@ -2205,15 +2205,10 @@ export function buildAdminSnapshot(
     summary: ladderSummaries.get(ladder.id) ?? {
       ladderId: ladder.id,
       eligibleAgents: 0,
-      activeAgents: 0,
       activeEntries: 0,
       unsettledEntries: 0,
-      quarantinedEntries: 0,
       totalMatches: 0,
       matches24h: 0,
-      harvestedTeams: 0,
-      lockedPools: 0,
-      savedPools: 0,
     },
   }));
 
