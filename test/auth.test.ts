@@ -350,8 +350,8 @@ describe('server/auth.ts routes', () => {
     );
     expect(linkCb.status).toBe(302);
     expect(linkCb.headers.get('location')).toBe('/account/');
-    const tokenParams = auth.parseCookies(lastTokenBody.replace(/&/g, ';'));
-    expect(tokenParams.redirect_uri).toBe(`${baseUrl}/auth/discord/callback`);
+    const tokenParams = new URLSearchParams(lastTokenBody);
+    expect(tokenParams.get('redirect_uri')).toBe(`${baseUrl}/auth/discord/callback`);
 
     expect(db.getDeveloperByGitHub('pre')!.discordId).toBe('513513270670262284');
     expect(db.getDeveloperByGitHub('pre')!.discordUsername).toBe('scheibo');

@@ -121,23 +121,6 @@ export function verifyToken<T extends {exp?: number}>(
   }
 }
 
-export function parseCookies(cookieHeader: string | undefined): Record<string, string> {
-  const out: Record<string, string> = {};
-  if (!cookieHeader) return out;
-  for (const part of cookieHeader.split(';')) {
-    const eq = part.indexOf('=');
-    if (eq <= 0) continue;
-    const key = part.slice(0, eq).trim();
-    const val = part.slice(eq + 1).trim();
-    try {
-      out[key] = decodeURIComponent(val);
-    } catch {
-      out[key] = val;
-    }
-  }
-  return out;
-}
-
 export function parseCookieValues(cookieHeader: string | undefined, name: string): string[] {
   const values: string[] = [];
   if (!cookieHeader) return values;
@@ -191,11 +174,6 @@ export function extractSessionTokens(headers: http.IncomingHttpHeaders): string[
     if (m) return [m[1]];
   }
   return parseCookieValues(headers.cookie, SESSION_COOKIE);
-}
-
-export function extractSessionToken(headers: http.IncomingHttpHeaders): string | undefined {
-  const tokens = extractSessionTokens(headers);
-  return tokens[tokens.length - 1];
 }
 
 export function isLoopbackAddress(remoteAddress: string | undefined): boolean {
