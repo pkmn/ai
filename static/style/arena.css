@@ -573,7 +573,9 @@ tr.battle-row.expanded .battle-toggle {
   table.matrix.compact th,
   table.matrix.compact td {
     padding: 0.34rem 0.24rem;
+    overflow: hidden;
     font-size: 0.87em;
+    text-overflow: ellipsis;
   }
 
   table.matrix.compact th:first-child,
@@ -632,6 +634,11 @@ tr.battle-row.expanded .battle-toggle {
   table.matrix td {
     padding: 0.3rem 0.45rem;
     font-size: 0.84em;
+  }
+
+  table.matrix th:first-child,
+  table.matrix td:first-child {
+    max-width: 136px;
   }
 
   #battles-table th,
