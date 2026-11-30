@@ -3101,6 +3101,49 @@ describe('JSON route parity & retired pool archives', () => {
     }
   });
 
+  test('marks at most one Best entry per agent on archived ladders with frozen ranks', async () => {
+    const existing = db.getLeaderboardEntries('gen1ou20261109');
+    const v1 = existing.find(e => e.agentSlug === 'foul-play')!.versionId;
+    const opp = existing.find(e => e.agentSlug !== 'foul-play')!.versionId;
+    db.db.prepare(
+      'UPDATE ladder_entries SET matches = 30, elo = 1900, se = 20, lcb = 1860, ' +
+      "settled_at = ?, role = 'retired', retired_at = ? WHERE ladder_id = ? AND version_id = ?"
+    ).run(DAY_1 + 100, DAY_1 + 200, 'gen1ou20261109', v1);
+    const v2 = createVersionAndPassSmoke(
+      db, 'foul-play', '1.9.0', ['gen1ou20261109'], NOW + 15 * 86400
+    );
+    db.setLadderStatus('gen1ou20261109', 'archived', NOW + 16 * 86400);
+    // Simulate retired v1 outranking frozen-ranked v2 in LCB on an archived season.
+    db.db.prepare(
+      'UPDATE ladder_entries SET rank_current = NULL WHERE ladder_id = ? AND version_id = ?'
+    ).run('gen1ou20261109', v1);
+    db.db.prepare(
+      'UPDATE ladder_entries SET matches = 30, elo = 1750, se = 20, lcb = 1710, ' +
+      'rank_current = 1 WHERE ladder_id = ? AND version_id = ?'
+    ).run('gen1ou20261109', v2);
+    db.db.prepare(
+      'UPDATE ladder_entries SET matches = 30, elo = 1700, se = 20, lcb = 1660, ' +
+      'rank_current = 2 WHERE ladder_id = ? AND version_id = ?'
+    ).run('gen1ou20261109', opp);
+
+    const h = await startRenderHarness({db, publicDir: tmpPublic, now: NOW + 17 * 86400});
+    try {
+      const html = await h.getText('/arena/ladders/gen1ou20261109/');
+      const bestRows = [...html.matchAll(/<tr[^>]*data-best="true"[^>]*>[\s\S]*?<\/tr>/g)]
+        .map(m => m[0])
+        .filter(r => r.includes('Foul Play'));
+      expect(bestRows).toHaveLength(1);
+      expect(bestRows[0]).toContain('1.9.0');
+
+      const bestMatchups =
+        /<section id="matchups">[\s\S]*?data-mode="best"[^>]*>([\s\S]*?)<\/table>/.exec(html)![1];
+      expect(bestMatchups).toContain('Foul Play 1.9.0');
+      expect(bestMatchups).not.toContain('Foul Play 1.0.0');
+    } finally {
+      await h.close();
+    }
+  });
+
   test('retains slot filter on battles page when all ladders in a slot are archived', async () => {
     db.setLadderStatus('gen9championsvgc2026regmc', 'archived', NOW + 10);
     const h = await startRenderHarness({db, publicDir: tmpPublic, now: NOW + 60});

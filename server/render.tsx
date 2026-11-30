@@ -2751,6 +2751,9 @@ function classifyLadderEntries(
 ): ClassifiedLadderEntry[] {
   const isArchived = ladderStatus === 'archived';
   const hasFrozenRanked = isArchived && entries.some(e => e.rankCurrent !== undefined);
+  const agentsWithFrozenRank = hasFrozenRanked
+    ? new Set(entries.filter(e => e.rankCurrent !== undefined).map(e => e.agentId))
+    : undefined;
   const seenPrimaryAgent = new Set<number>();
   const seenAnyAgent = new Set<number>();
   return entries.map(entry => {
@@ -2765,7 +2768,8 @@ function classifyLadderEntries(
       isEffectiveActive && (entry.matches < RANKED_MIN_MATCHES || entry.se > RANKED_MAX_SE);
     const isBestActive = isEffectiveActive && !seenPrimaryAgent.has(entry.agentId);
     if (isBestActive) seenPrimaryAgent.add(entry.agentId);
-    const isBestOverall = isBestActive || (isArchived && isFirstForAgent);
+    const isBestOverall = isBestActive ||
+      (isArchived && isFirstForAgent && !agentsWithFrozenRank?.has(entry.agentId));
     const isSecondaryActive = isEffectiveActive && !isBestActive;
     const isRankedPrimary =
       isEffectiveActive && !isProvisional && isBestActive && entry.rankCurrent !== undefined;
@@ -2789,14 +2793,10 @@ function selectLadderEntriesForMode(
   limit = LADDER_VISUAL_LIMIT
 ): ClassifiedLadderEntry[] {
   const out: ClassifiedLadderEntry[] = [];
-  const seenBestAgent = mode === 'best' ? new Set<number>() : undefined;
   for (const item of classified) {
     if (item.entry.matches <= 0) continue;
     if (mode === 'active' && !item.isEffectiveActive) continue;
-    if (mode === 'best') {
-      if (!item.isBestOverall || seenBestAgent!.has(item.entry.agentId)) continue;
-      seenBestAgent!.add(item.entry.agentId);
-    }
+    if (mode === 'best' && !item.isBestOverall) continue;
     out.push(item);
     if (out.length >= limit) break;
   }
