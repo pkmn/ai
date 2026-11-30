@@ -1211,7 +1211,9 @@ export class Coordinator {
 
   private async sampleMatchTeams(
     ladder: LadderSnapshot,
+    p1VersionId: number,
     p1AgentId: number,
+    p2VersionId: number,
     p2AgentId: number
   ): Promise<{
     t1: string;
@@ -1221,12 +1223,21 @@ export class Coordinator {
   }> {
     if (ladder.team === 'pools') {
       const pool = teams.buildCanonicalTeamPool(ladder.roster ?? [], ladder.format);
+      const balance = teams.buildPoolsBalance({
+        p1VersionId,
+        p2VersionId,
+        pairAggregates: ladder.pairAggregates,
+        poolExposure: ladder.poolExposure,
+        roster: ladder.roster,
+        format: ladder.format,
+      });
       const sampled = teams.samplePoolsPair(
         pool,
         p1AgentId,
         p2AgentId,
         randomInt,
-        ladder.min
+        ladder.min,
+        balance
       );
       return {
         t1: sampled.t1Packed,
@@ -2118,7 +2129,13 @@ export class Coordinator {
     const seq = this.stateDb.nextMatchSequence(ladder.id);
     const matchId = `${ladder.id}-${String(seq).padStart(7, '0')}`;
     const seedStr = this.randomPrngSeed();
-    const sampled = await this.sampleMatchTeams(ladder, e1.agentId, e2.agentId);
+    const sampled = await this.sampleMatchTeams(
+      ladder,
+      e1.versionId,
+      e1.agentId,
+      e2.versionId,
+      e2.agentId
+    );
 
     const p1Spec = this.resolveLaunchSpec(a1.mode, a1.target);
     const p2Spec = this.resolveLaunchSpec(a2.mode, a2.target);

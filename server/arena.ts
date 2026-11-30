@@ -1442,6 +1442,7 @@ export interface ActiveRosterEntry {
   agentId: number;
   agentName: string;
   teams: string[];
+  teamUses?: number[];
 }
 
 export interface PlayableLadderSnapshot {
@@ -1473,8 +1474,11 @@ export interface PlayableLadderSnapshot {
     split: number;
     tl: number;
     ll: number;
+    lowKnown?: number;
+    highKnown?: number;
   }>;
   roster?: ActiveRosterEntry[];
+  poolExposure?: db.PoolRosterExposureSnapshot;
 }
 
 export interface ActivatedArtifact {
@@ -3685,22 +3689,22 @@ export function register(app: polka.Polka, options: Options): Handle {
         ...(e.settledAt !== undefined ? {settledAt: e.settledAt} : {}),
         role: e.role,
       }));
-      const playableAgents = new Set(
-        entries
-          .filter(e => e.role !== 'retired')
-          .map(e => e.agentId)
-      );
+      const playableEntries = entries.filter(e => e.role !== 'retired');
+      const playableAgents = new Set(playableEntries.map(e => e.agentId));
       // On a `settling` `pools` ladder, retain all locked seasonal rosters in `agent_ladder_teams`
       // (matching `canSettleLadder`) so 2-3 remaining active agents can finish settling without
       // deadlocking when another competitor is quarantined or disabled.
       const roster = l.team === 'pools'
-        ? db.getActiveRosterForLadder(l.id)
-          .filter(r => l.status === 'settling' || playableAgents.has(r.agentId))
+        ? db.getPlayableRosterForLadder(l.id, l.status, playableAgents)
           .map(r => ({
             agentId: r.agentId,
             agentName: r.agentName,
             teams: r.teams.map(t => t.packed),
+            teamUses: r.teams.map(t => t.uses),
           }))
+        : undefined;
+      const poolExposure = l.team === 'pools'
+        ? db.getPoolRosterExposureForLadder(l.id, playableEntries.map(e => e.versionId))
         : undefined;
 
       return {
@@ -3720,8 +3724,10 @@ export function register(app: polka.Polka, options: Options): Handle {
           split: p.split,
           tl: p.tl,
           ll: p.ll,
+          ...(l.team === 'pools' ? {lowKnown: p.lowKnown, highKnown: p.highKnown} : {}),
         })),
         ...(roster !== undefined ? {roster} : {}),
+        ...(poolExposure !== undefined ? {poolExposure} : {}),
       };
     });
 

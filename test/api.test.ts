@@ -4800,6 +4800,103 @@ describe('createServerApp production HTTP hardening', () => {
       }
     });
 
+  test('exposes L1/L2/L3 pools balance state on GET /api/arena/ladders', async () => {
+    const vgcId = 'gen9championsvgc2026regmc';
+    db.db.prepare("UPDATE ladders SET status = 'active' WHERE id = ?").run(vgcId);
+    const hash = (s: string) => crypto.createHash('sha256').update(s).digest('hex').slice(0, 12);
+    const now = 1_760_000_000;
+    const versions: Array<{agentId: number; versionId: number}> = [];
+    for (let i = 1; i <= 4; i++) {
+      db.db.prepare(
+        `INSERT INTO agents (id, slug, name, status, updated_at)
+         VALUES (?, ?, ?, 'qualified', ?)`
+      ).run(100 + i, `vgc-a${i}`, `VgcAgent${i}`, now);
+      db.db.prepare(
+        `INSERT INTO agent_versions (
+           id, agent_id, version, package, url, sha256, smoke_status, submitted_at, activated_at
+         ) VALUES (?, ?, '1.0', 'bundle', ?, ?, 'passed', ?, ?)`
+      ).run(200 + i, 100 + i, `https://example.com/a${i}`, SHA, now, now);
+      db.db.prepare(
+        `INSERT INTO ladder_entries (ladder_id, version_id, role, started_at)
+         VALUES (?, ?, 'champion', ?)`
+      ).run(vgcId, 200 + i, now);
+      db.replaceSavedTeams(vgcId, 100 + i, [`vgc-team-${i}-1`, `vgc-team-${i}-2`], now);
+      db.db.prepare(
+        `UPDATE agent_ladder_teams SET status = 'active'
+         WHERE ladder_id = ? AND agent_id = ?`
+      ).run(vgcId, 100 + i);
+      versions.push({agentId: 100 + i, versionId: 200 + i});
+    }
+
+    db.recordCompletedMatch({
+      match: {
+        id: 'vgc-api-1',
+        ladderId: vgcId,
+        p1VersionId: versions[0].versionId,
+        p2VersionId: versions[1].versionId,
+        seed: '1,2,3,4',
+        p1TeamLabel: `P1:${hash('vgc-team-1-1')}`,
+        p2TeamLabel: hash('vgc-team-3-2'),
+        game1Outcome: 'W',
+        game2Outcome: 'L',
+        category: 'WL',
+        game1Turns: 10,
+        game2Turns: 10,
+        game1EndReason: 'win',
+        game2EndReason: 'win',
+        p1Game1PeakRam: 100,
+        p1Game2PeakRam: 100,
+        p2Game1PeakRam: 100,
+        p2Game2PeakRam: 100,
+        p1Game1BankSeconds: 100,
+        p1Game2BankSeconds: 100,
+        p2Game1BankSeconds: 100,
+        p2Game2BankSeconds: 100,
+        p1Game1MeanTurnMillis: 50,
+        p1Game2MeanTurnMillis: 50,
+        p2Game1MeanTurnMillis: 50,
+        p2Game2MeanTurnMillis: 50,
+        completedAt: now + 60,
+      },
+    });
+
+    const app = polka();
+    const ctrl = arena.register(app, {
+      db,
+      arenaSecret: ARENA_SECRET,
+      publicDir: tmpDir,
+      auth: new auth.Auth({db, config: AUTH_CFG}),
+    });
+    const srv = await startTestServer(app);
+    try {
+      const client = new arena.Client({serverUrl: srv.baseUrl, arenaSecret: ARENA_SECRET});
+      const snap = await client.getPlayableLadders();
+      const vgcSnap = snap.ladders.find(l => l.id === vgcId);
+      expect(vgcSnap).toBeDefined();
+      expect(vgcSnap!.pairAggregates).toEqual([
+        expect.objectContaining({
+          lowVersionId: versions[0].versionId,
+          highVersionId: versions[1].versionId,
+          lowKnown: 1,
+          highKnown: 0,
+        }),
+      ]);
+      const r1 = vgcSnap!.roster!.find(r => r.agentId === versions[0].agentId);
+      const r3 = vgcSnap!.roster!.find(r => r.agentId === versions[2].agentId);
+      expect(r1?.teamUses).toEqual([1, 0]);
+      expect(r3?.teamUses).toEqual([0, 1]);
+      expect(vgcSnap!.poolExposure?.byVersion[versions[0].versionId][versions[0].agentId])
+        .toBeCloseTo(-0.5);
+      expect(vgcSnap!.poolExposure?.byVersion[versions[0].versionId][versions[1].agentId])
+        .toBeCloseTo(0.5);
+      expect(vgcSnap!.poolExposure?.byRoster[versions[2].agentId]).toBeCloseTo(-0.5);
+      expect(vgcSnap!.poolExposure?.byRoster[versions[3].agentId]).toBeCloseTo(0.5);
+    } finally {
+      ctrl.close();
+      await srv.close();
+    }
+  });
+
   test('serves activated tournament OCI authToken until scrubbed by archived callback',
     async () => {
       db.upsertTournament({
