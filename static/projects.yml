@@ -341,6 +341,7 @@
       url: https://github.com/smogon/pokemon-showdown
 - name: BigBoy
   active: [2021, 2022] # April 21
+  license: MIT
   source: https://github.com/attraylor/poke-env
   engine:
     - name: pokemon-showdown
