@@ -155,7 +155,7 @@
   paper: Kalose:2018
   engine: Custom
   language: Python
-- active: 2018 # August 21
+- active: [2018, 2024] # August 21
   license: MIT
   source: https://github.com/taylorhansen/pokemonshowdown-ai
   engine:
