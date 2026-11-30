@@ -1278,6 +1278,7 @@ function buildBattlesScript(
       const lines = Array.isArray(v.lines) ? v.lines : [];
       const p1Lines = v.p1 && Array.isArray(v.p1.lines) ? v.p1.lines : undefined;
       const p2Lines = v.p2 && Array.isArray(v.p2.lines) ? v.p2.lines : undefined;
+      viewerPlaybackState = 'waiting';
       sentLineCount = lines.length;
       sentP1Count = p1Lines ? p1Lines.length : 0;
       sentP2Count = p2Lines ? p2Lines.length : 0;
@@ -1333,6 +1334,20 @@ function buildBattlesScript(
       if (liveViewerReady && !sentEnd) {
         postToFrame(liveViewerFrame, {type: 'end'});
         sentEnd = true;
+      }
+    };
+
+    const clearLiveViewer = () => {
+      const hadBattle = sentLineCount > 0 || Boolean(shownLive);
+      shownLive = undefined;
+      viewerPlaybackState = 'waiting';
+      sentLineCount = 0;
+      sentP1Count = 0;
+      sentP2Count = 0;
+      sentEnd = false;
+      if (battleViewerWrap) battleViewerWrap.classList.add('hide');
+      if (liveViewerReady && hadBattle) {
+        postToFrame(liveViewerFrame, {type: 'load', lines: []});
       }
     };
 
@@ -1589,12 +1604,9 @@ function buildBattlesScript(
       if (state && !state.stale && hasViewerLines(state.live)) {
         const sameMatch = Boolean(prevMatchId && state.live.matchId === prevMatchId);
         shownLive = {...state.live, ended: false, seekEnd: !sameMatch};
-        viewerPlaybackState = 'waiting';
         loadShownIntoViewer();
       } else {
-        shownLive = undefined;
-        viewerPlaybackState = 'waiting';
-        if (battleViewerWrap) battleViewerWrap.classList.add('hide');
+        clearLiveViewer();
       }
       flushDeferredMatches(nowSec);
       renderLive(nowSec);
@@ -1613,10 +1625,8 @@ function buildBattlesScript(
       if (!state || !state.live || state.stale) {
         if (state && state.stale) {
           replayLocked = false;
-          shownLive = undefined;
-          viewerPlaybackState = 'waiting';
+          clearLiveViewer();
           if (livePanelWrap) livePanelWrap.classList.remove('replay-locked');
-          if (battleViewerWrap) battleViewerWrap.classList.add('hide');
           livePanel.innerHTML = '<div class="live-idle muted">' +
             renderIdleMessageHtml() + '</div>';
           flushDeferredMatches(nowSec);
@@ -1629,9 +1639,8 @@ function buildBattlesScript(
           return;
         }
         replayLocked = false;
-        shownLive = undefined;
+        clearLiveViewer();
         if (livePanelWrap) livePanelWrap.classList.remove('replay-locked');
-        if (battleViewerWrap) battleViewerWrap.classList.add('hide');
         livePanel.innerHTML = '<div class="live-idle muted">' +
           renderIdleMessageHtml() + '</div>';
         flushDeferredMatches(nowSec);
@@ -1674,8 +1683,7 @@ function buildBattlesScript(
         renderFocusLockedLive();
         return;
       } else {
-        shownLive = undefined;
-        if (battleViewerWrap) battleViewerWrap.classList.add('hide');
+        clearLiveViewer();
         flushDeferredMatches(nowSec);
       }
 
