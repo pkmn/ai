@@ -648,6 +648,10 @@
 - identifier: Nguyen et al.
   paper: Nguyen:2025
   active: [2025, 2025] # July 12
+- name: LLM Pokemon League
+  paper: Yashwanth:2025
+  active: [2025, 2025] # August 3
+  engine: Custom
 - name: Algorithmic Pokémon Teambuilding
   paper: Sahovic:2025
   active: [2025, 2025] # August 19
