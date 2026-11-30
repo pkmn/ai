@@ -704,6 +704,18 @@
   platform:
     - name: Pokémon Showdown!
       url: https://github.com/smogon/pokemon-showdown
+- name: Crystal Battle
+  active: 2026 # March 22
+  source: https://github.com/Hugh-ONeill/crystal-battle
+  engine:
+    - name: poke-engine
+      url: https://github.com/pmariglia/poke-engine
+    - name: poke-env
+      url: https://github.com/hsahovic/poke-env
+  language: [Python, Rust]
+  platform:
+    - name: Pokémon Showdown!
+      url: https://github.com/smogon/pokemon-showdown
 - name: Gen3AI
   site: https://prober.g5d.io
   active: 2026 # May 10
