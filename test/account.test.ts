@@ -2429,6 +2429,124 @@ describe('account routes', () => {
         currentApp = prevApp;
       }
     });
+
+    const renderAccountWithLiveDiagnostic = async (
+      overrides: Record<string, unknown>
+    ): Promise<string> => {
+      const liveApp = polka();
+      const liveAuth = new auth.Auth({config: AUTH_CFG, db});
+      const liveArena = arena.register(liveApp, {
+        db,
+        publicDir: path.join(tmpDir, 'public'),
+        arenaSecret: 'diag-ssr-secret',
+        now: () => currentNow,
+      });
+      account.register(liveApp, {db, auth: liveAuth, arena: liveArena, now: () => currentNow});
+      const prevApp = currentApp;
+      currentApp = liveApp;
+      try {
+        const zero = db.getAgentBySlug('0-error')!;
+        const pushRes = await realFetch(`${baseUrl}/api/arena/diagnostic-live`, {
+          method: 'POST',
+          headers: {
+            Authorization: 'Bearer diag-ssr-secret',
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            versionId: 42,
+            agentId: zero.id,
+            agentSlug: '0-error',
+            agentName: '0 ERROR',
+            version: '3.2.0',
+            format: 'gen1ou',
+            targetName: 'RBY',
+            phase: 'battle',
+            turn: 4,
+            activeSlot: 'p1',
+            startedAt: currentNow - 125,
+            turnStartedAt: currentNow - 12,
+            turnBudgetSeconds: 150,
+            incrementSeconds: 15,
+            p1: {
+              name: '0 ERROR (P1)',
+              version: '3.2.0',
+              bankSeconds: 120,
+              thinking: true,
+              peakRam: 1280,
+            },
+            p2: {
+              name: '0 ERROR (P2)',
+              version: '3.2.0',
+              bankSeconds: 115,
+              thinking: false,
+              peakRam: 640,
+            },
+            lines: ['|turn|4'],
+            ...overrides,
+          }),
+        });
+        expect(pushRes.status).toBe(200);
+        const pageRes = await realFetch(`${baseUrl}/account/`, {
+          headers: {Cookie: cookieFor('pre')},
+        });
+        expect(pageRes.status).toBe(200);
+        return await pageRes.text();
+      } finally {
+        liveArena.close();
+        currentApp = prevApp;
+      }
+    };
+
+    test('renders live battle diagnostic clocks, peak RAM, elapsed duration on /account',
+      async () => {
+        const html = await renderAccountWithLiveDiagnostic({});
+        expect(html).toContain('● P1 thinking');
+        expect(html).toContain('Turn 4');
+        expect(html).toContain('<tt id="diag-turn">12s</tt>/150s');
+        expect(html).toContain('title="+15s/turn increment"');
+        expect(html).toContain('P1 <tt id="diag-p1-bank">108s</tt>');
+        expect(html).toContain('P2 <tt id="diag-p2-bank">115s</tt>');
+        expect(html).toContain('<tt>1,280 MiB</tt>');
+        expect(html).toContain('<tt id="diag-elapsed">2m 05s</tt>');
+        expect(html).toContain(
+          `data-title-tmpl="Started {0}" data-title-epochs="${currentNow - 125}"`
+        );
+        expect(html).toContain(`data-server-now="${currentNow}"`);
+        expect(html).toContain('data-initial-meta="');
+        expect(html).toContain("es.addEventListener('idle'");
+      });
+
+    test('renders live init diagnostic without deducting bank clocks', async () => {
+      const html = await renderAccountWithLiveDiagnostic({
+        phase: 'init',
+        turn: 0,
+        activeSlot: 'p1',
+        turnStartedAt: currentNow - 10,
+        p1: {name: '0 ERROR (P1)', version: '3.2.0', bankSeconds: 120, thinking: true},
+        p2: {name: '0 ERROR (P2)', version: '3.2.0', bankSeconds: 120, thinking: false},
+      });
+      expect(html).toContain('Initializing');
+      expect(html).toContain('P1 <tt id="diag-p1-bank">120s</tt>');
+      expect(html).toContain('P2 <tt id="diag-p2-bank">120s</tt>');
+    });
+
+    test('renders VGC Team Preview diagnostic without deducting bank clocks', async () => {
+      const html = await renderAccountWithLiveDiagnostic({
+        format: 'gen9championsvgc2026regmc',
+        targetName: 'VGC',
+        phase: 'preview',
+        turn: 0,
+        activeSlot: 'p2',
+        turnStartedAt: currentNow - 20,
+        incrementSeconds: 0,
+        p1: {name: '0 ERROR (P1)', version: '3.2.0', bankSeconds: 420, thinking: false},
+        p2: {name: '0 ERROR (P2)', version: '3.2.0', bankSeconds: 420, thinking: true},
+      });
+      expect(html).toContain('● P2 thinking');
+      expect(html).toContain('Team Preview');
+      expect(html).toContain('P1 <tt id="diag-p1-bank">420s</tt>');
+      expect(html).toContain('P2 <tt id="diag-p2-bank">420s</tt>');
+    });
   });
 
   describe('streamlined submission form & Submission API tokens', () => {
