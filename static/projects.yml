@@ -448,6 +448,17 @@
   engine: Custom
   source: https://github.com/FredodaFred/pokemon-battle-ai
   language: Python
+- name: p2lab-pokemon
+  active: 2023 # June 10
+  license: BSD-3-Clause
+  source: https://github.com/alan-turing-institute/p2lab-pokemon
+  engine:
+    - name: pokemon-showdown
+      url: https://github.com/smogon/pokemon-showdown
+  language: Python
+  platform:
+    - name: Pokémon Showdown!
+      url: https://github.com/smogon/pokemon-showdown
 - name: Pokesim
   active: 2023 # October 2
   source: https://github.com/spktrm/pokesim
