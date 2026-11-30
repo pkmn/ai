@@ -5324,18 +5324,20 @@ describe('navigation cross-links', () => {
     expect(ladderHtml).toContain('Alpha vs. Beta');
   });
 
-  test('links ladder Battles heading above history to /arena/battles/#:slot', async () => {
+  test('links ladder Battles subtle link below standings to /arena/battles/#:slot', async () => {
     const ladderHtml = await h.getText('/arena/ladders/rby/');
     expect(ladderHtml).toContain(
-      '<h3 id="battles"><a href="/arena/battles/#rby" class="subtle">Battles<svg'
+      '<p class="ladder-battles"><a href="/arena/battles/#rby" class="subtle">Battles →</a></p>'
     );
-    expect(ladderHtml).toContain('class="heading-arrow"');
-    expect(ladderHtml.indexOf('id="battles"')).toBeGreaterThan(
-      ladderHtml.indexOf('id="standings"')
-    );
-    expect(ladderHtml.indexOf('id="battles"')).toBeLessThan(
-      ladderHtml.indexOf('id="history"')
-    );
+    expect(ladderHtml).not.toContain('<h3 id="battles">');
+    expect(ladderHtml).not.toContain('class="heading-arrow"');
+    const standingsIdx = ladderHtml.indexOf('id="standings"');
+    const linkIdx = ladderHtml.indexOf('class="ladder-battles"');
+    const standingsEndIdx = ladderHtml.indexOf('</section>', standingsIdx);
+    const historyIdx = ladderHtml.indexOf('id="history"');
+    expect(linkIdx).toBeGreaterThan(standingsIdx);
+    expect(linkIdx).toBeLessThan(standingsEndIdx);
+    expect(linkIdx).toBeLessThan(historyIdx);
   });
 
   test('renders format filter inside the History section header on /arena/battles/', async () => {

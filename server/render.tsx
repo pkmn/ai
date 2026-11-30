@@ -3820,26 +3820,14 @@ function renderLadderHtml(opts: {
       {ladderLiveNote}
       <section id='standings'>
         {standingsPane}
+        {!isUpcoming && (
+          <p className='ladder-battles'>
+            <a href={`/arena/battles/#${encodeURIComponent(l.slot)}`} className='subtle'>
+              Battles →
+            </a>
+          </p>
+        )}
       </section>
-      {!isUpcoming && (
-        <h3 id='battles'>
-          <a href={`/arena/battles/#${encodeURIComponent(l.slot)}`} className='subtle'>
-            Battles
-            <svg
-              className='heading-arrow'
-              viewBox='0 0 14 14'
-              fill='none'
-              stroke='currentColor'
-              strokeWidth='2'
-              strokeLinecap='round'
-              strokeLinejoin='round'
-              aria-hidden='true'
-            >
-              <path d='M2.5 7h8.5M7.5 3.5 11 7l-3.5 3.5' />
-            </svg>
-          </a>
-        </h3>
-      )}
       <section
         id='history'
         className={historyByMode.active.isEmpty || isUpcoming ? 'hide' : undefined}
