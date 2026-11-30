@@ -1722,6 +1722,7 @@ export function buildScenarios(wikiSha: string): Scenario[] {
           turn: 2,
           activeSlot: 'p1',
           turnStartedAt: NOW_SECONDS - 4,
+          startedAt: NOW_SECONDS - 68,
           turnBudgetSeconds: 150,
           incrementSeconds: 15,
           p1: {

@@ -1082,18 +1082,120 @@ const ACCOUNT_SCRIPT = `
       const titleEl = document.getElementById('diag-live-title');
       const metaEl = document.getElementById('diag-live-meta');
       const aiEl = document.getElementById('diag-live-ai');
+      const serverNow = Number(liveBox.dataset.serverNow || 0);
+      const clockOffsetSec = serverNow > 0 ? serverNow - Math.floor(Date.now() / 1000) : 0;
+      const diagNowSec = () => Math.floor(Date.now() / 1000) + clockOffsetSec;
+      const formatElapsed = sec => {
+        const s = Math.max(0, Math.floor(sec));
+        const h = Math.floor(s / 3600);
+        const m = Math.floor((s % 3600) / 60);
+        const r = s % 60;
+        if (h > 0) return h + 'h ' + m + 'm';
+        if (m > 0) return m + 'm ' + (r < 10 ? '0' : '') + r + 's';
+        return r + 's';
+      };
+      let liveSnap = null;
+      if (liveBox.dataset.initialMeta) {
+        try {
+          liveSnap = JSON.parse(liveBox.dataset.initialMeta);
+        } catch {}
+      }
+      const diagStepLabel = snap => {
+        if (snap.phase === 'init') return 'Initializing';
+        if (snap.phase === 'preview') return 'Team Preview';
+        return 'Turn ' + snap.turn;
+      };
+      const diagActiveSlot = snap => {
+        if (snap.activeSlot === 'p1' || snap.activeSlot === 'p2') return snap.activeSlot;
+        if (snap.p1 && snap.p1.thinking) return 'p1';
+        if (snap.p2 && snap.p2.thinking) return 'p2';
+        return undefined;
+      };
+      const diagIsVgcPreview = snap => {
+        const fmt = String(snap.format || '').toLowerCase();
+        return snap.phase === 'preview' && (fmt.includes('vgc') || fmt.includes('bss'));
+      };
+      const renderDiagMetaHtml = (snap, nowSec) => {
+        const active = diagActiveSlot(snap);
+        const turnDt = active && typeof snap.turnStartedAt === 'number' && snap.turnStartedAt > 0
+          ? Math.max(0, nowSec - snap.turnStartedAt)
+          : 0;
+        const deductBank = Boolean(active && snap.phase !== 'init' && !diagIsVgcPreview(snap));
+        const p1Base = Number(snap.p1 && snap.p1.bankSeconds) || 0;
+        const p2Base = Number(snap.p2 && snap.p2.bankSeconds) || 0;
+        const p1Bank = Math.max(
+          0,
+          Math.round(p1Base - (deductBank && active === 'p1' ? turnDt : 0))
+        );
+        const p2Bank = Math.max(
+          0,
+          Math.round(p2Base - (deductBank && active === 'p2' ? turnDt : 0))
+        );
+        const inc = Math.round(Number(snap.incrementSeconds) || 0);
+        const bankTitle = inc > 0 ? ' title="+' + inc + 's/turn increment"' : '';
+        const parts = [];
+        if (active) {
+          parts.push('<span class="yes">&#9679; ' + active.toUpperCase() + ' thinking</span>');
+        }
+        parts.push(diagStepLabel(snap));
+        if (active && typeof snap.turnBudgetSeconds === 'number' && snap.turnBudgetSeconds > 0) {
+          parts.push(
+            '<tt id="diag-turn">' + turnDt + 's</tt>/' + Math.round(snap.turnBudgetSeconds) + 's'
+          );
+        }
+        parts.push(
+          '<span' + bankTitle + '>P1 <tt id="diag-p1-bank">' + p1Bank +
+          's</tt> · P2 <tt id="diag-p2-bank">' + p2Bank + 's</tt></span>'
+        );
+        const maxRam = Math.max(
+          Number(snap.p1 && snap.p1.peakRam) || 0,
+          Number(snap.p2 && snap.p2.peakRam) || 0
+        );
+        if (maxRam > 0) {
+          parts.push('<tt>' + Math.round(maxRam).toLocaleString('en-US') + ' MiB</tt>');
+        }
+        if (typeof snap.startedAt === 'number' && snap.startedAt > 0) {
+          parts.push(
+            '<span title="Started ' + pkmnTime.timestamp(snap.startedAt) +
+            '"><tt id="diag-elapsed">' + formatElapsed(Math.max(0, nowSec - snap.startedAt)) +
+            '</tt></span>'
+          );
+        }
+        return parts.join(' · ');
+      };
+      const tickDiagClocks = () => {
+        if (!liveSnap || !metaEl) return;
+        const nowSec = diagNowSec();
+        const active = diagActiveSlot(liveSnap);
+        const turnDt = active &&
+          typeof liveSnap.turnStartedAt === 'number' &&
+          liveSnap.turnStartedAt > 0
+          ? Math.max(0, nowSec - liveSnap.turnStartedAt)
+          : 0;
+        const turnEl = document.getElementById('diag-turn');
+        if (turnEl && active) turnEl.textContent = turnDt + 's';
+        if (active && liveSnap.phase !== 'init' && !diagIsVgcPreview(liveSnap)) {
+          const bankEl = document.getElementById(active === 'p1' ? 'diag-p1-bank' : 'diag-p2-bank');
+          const base = Number(liveSnap[active] && liveSnap[active].bankSeconds) || 0;
+          if (bankEl) bankEl.textContent = Math.max(0, Math.round(base - turnDt)) + 's';
+        }
+        const elapsedEl = document.getElementById('diag-elapsed');
+        if (elapsedEl && typeof liveSnap.startedAt === 'number' && liveSnap.startedAt > 0) {
+          elapsedEl.textContent = formatElapsed(Math.max(0, nowSec - liveSnap.startedAt));
+        }
+      };
+      const diagTickTimer = setInterval(tickDiagClocks, 1000);
       const es = new EventSource('/api/account/diagnostic/stream');
       es.addEventListener('diagnostic', ev => {
         try {
           const snap = JSON.parse(ev.data);
+          liveSnap = snap;
           liveBox.classList.remove('hide');
           if (titleEl) {
             titleEl.textContent = snap.version + ' — ' + snap.targetName;
           }
           if (metaEl) {
-            const p1Bank = Math.max(0, Math.round(snap.p1.bankSeconds || 0));
-            const p2Bank = Math.max(0, Math.round(snap.p2.bankSeconds || 0));
-            metaEl.textContent = 'Turn ' + snap.turn + ' · P1 ' + p1Bank + 's · P2 ' + p2Bank + 's';
+            metaEl.innerHTML = renderDiagMetaHtml(snap, diagNowSec());
           }
           if (aiEl) {
             const html = renderAiPanelHtml(
@@ -1117,6 +1219,7 @@ const ACCOUNT_SCRIPT = `
         } catch {}
       });
       es.addEventListener('done', () => {
+        clearInterval(diagTickTimer);
         es.close();
         window.location.reload();
       });
@@ -1319,9 +1422,73 @@ function renderActiveSection(entries: db.ActiveEntryView[]): util.Html {
   );
 }
 
+function renderLiveDiagnosticMeta(
+  d: arena.LiveDiagnostic,
+  now: number
+): util.Child {
+  const active: 'p1' | 'p2' | undefined = d.activeSlot ??
+    (d.p1.thinking ? 'p1' : d.p2.thinking ? 'p2' : undefined);
+  const fmt = d.format.toLowerCase();
+  const isVgcPreview = d.phase === 'preview' && (fmt.includes('vgc') || fmt.includes('bss'));
+  const turnDt = active && d.turnStartedAt > 0 ? Math.max(0, now - d.turnStartedAt) : 0;
+  const deductBank = Boolean(active && d.phase !== 'init' && !isVgcPreview);
+  const p1Bank = Math.max(
+    0,
+    Math.round(d.p1.bankSeconds - (deductBank && active === 'p1' ? turnDt : 0))
+  );
+  const p2Bank = Math.max(
+    0,
+    Math.round(d.p2.bankSeconds - (deductBank && active === 'p2' ? turnDt : 0))
+  );
+  const stepLabel = d.phase === 'init'
+    ? 'Initializing'
+    : d.phase === 'preview'
+      ? 'Team Preview'
+      : `Turn ${d.turn}`;
+  const inc = Math.round(d.incrementSeconds);
+  const maxRam = Math.max(d.p1.peakRam ?? 0, d.p2.peakRam ?? 0);
+
+  return (
+    <>
+      {active && (
+        <>
+          <span className='yes'>{'\u25cf'} {active.toUpperCase()} thinking</span>
+          {' · '}
+        </>
+      )}
+      {stepLabel}
+      {active && d.turnBudgetSeconds > 0 && (
+        <>
+          {' · '}
+          <tt id='diag-turn'>{turnDt}s</tt>/{Math.round(d.turnBudgetSeconds)}s
+        </>
+      )}
+      {' · '}
+      <span title={inc > 0 ? `+${inc}s/turn increment` : undefined}>
+        P1 <tt id='diag-p1-bank'>{p1Bank}s</tt> · P2 <tt id='diag-p2-bank'>{p2Bank}s</tt>
+      </span>
+      {maxRam > 0 && (
+        <>
+          {' · '}
+          <tt>{Math.round(maxRam).toLocaleString('en-US')} MiB</tt>
+        </>
+      )}
+      {d.startedAt > 0 && (
+        <>
+          {' · '}
+          <span {...util.localizedTitle([{prefix: 'Started ', epoch: d.startedAt}])}>
+            <tt id='diag-elapsed'>{util.formatElapsedSeconds(Math.max(0, now - d.startedAt))}</tt>
+          </span>
+        </>
+      )}
+    </>
+  );
+}
+
 function renderLiveDiagnosticSection(
   liveDiagnostic: arena.LiveDiagnostic | undefined,
-  hasPending: boolean
+  hasPending: boolean,
+  now: number
 ): util.Child {
   if (!liveDiagnostic && !hasPending) return undefined;
   const aiHtml = liveDiagnostic
@@ -1334,10 +1501,34 @@ function renderLiveDiagnosticSection(
       {interactive: false}
     )
     : '';
+  const initialMeta = liveDiagnostic
+    ? JSON.stringify({
+      format: liveDiagnostic.format,
+      phase: liveDiagnostic.phase,
+      turn: liveDiagnostic.turn,
+      activeSlot: liveDiagnostic.activeSlot,
+      turnStartedAt: liveDiagnostic.turnStartedAt,
+      turnBudgetSeconds: liveDiagnostic.turnBudgetSeconds,
+      incrementSeconds: liveDiagnostic.incrementSeconds,
+      startedAt: liveDiagnostic.startedAt,
+      p1: {
+        bankSeconds: liveDiagnostic.p1.bankSeconds,
+        thinking: liveDiagnostic.p1.thinking,
+        peakRam: liveDiagnostic.p1.peakRam,
+      },
+      p2: {
+        bankSeconds: liveDiagnostic.p2.bankSeconds,
+        thinking: liveDiagnostic.p2.thinking,
+        peakRam: liveDiagnostic.p2.peakRam,
+      },
+    })
+    : undefined;
   return (
     <section
       id='live-diagnostic'
       className={liveDiagnostic ? 'live-diag-box' : 'live-diag-box hide'}
+      data-server-now={String(now)}
+      data-initial-meta={initialMeta}
       data-initial-key={liveDiagnostic
         ? `${liveDiagnostic.versionId}:${liveDiagnostic.format}`
         : undefined}
@@ -1359,9 +1550,7 @@ function renderLiveDiagnosticSection(
         </strong>
         <span id='diag-live-meta' className='muted'>
           {liveDiagnostic
-            ? `Turn ${liveDiagnostic.turn} · ` +
-              `P1 ${Math.max(0, Math.round(liveDiagnostic.p1.bankSeconds))}s · ` +
-              `P2 ${Math.max(0, Math.round(liveDiagnostic.p2.bankSeconds))}s`
+            ? renderLiveDiagnosticMeta(liveDiagnostic, now)
             : 'Waiting for diagnostic run…'}
         </span>
       </div>
@@ -2174,7 +2363,7 @@ export function renderAccountPage(opts: {
 
       <div id='api-token-banner' className='staged-box hide' />
 
-      {renderLiveDiagnosticSection(liveDiagnostic, hasPending)}
+      {renderLiveDiagnosticSection(liveDiagnostic, hasPending, now)}
 
       {renderStagedSection({
         versions,
