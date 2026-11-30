@@ -3056,7 +3056,7 @@ function renderHistorySection(
     const pts = seriesByKey.get(key) ?? [];
     if (pts.length === 0) continue;
 
-    const coords = pts.length === 1
+    const coords = pts.length === 1 && maxBucket <= minBucket
       ? [
         {x: xLeft, y: mapY(pts[0].elo), pt: pts[0]},
         {x: xRight, y: mapY(pts[0].elo), pt: pts[0]},
@@ -3073,17 +3073,29 @@ function renderHistorySection(
 
     const strokeW = aIdx === 0 ? '2.25' : aIdx === 1 ? '1.85' : '1.65';
     const isRetiredLine = !isArchived && item.isRetired;
-    const polyPts = coords.map(c => `${c.x},${c.y}`).join(' ');
-    svgElements.push(
-      <polyline
-        fill='none'
-        stroke={color}
-        stroke-width={strokeW}
-        stroke-dasharray={isRetiredLine ? '4,3' : undefined}
-        stroke-opacity={isRetiredLine ? '0.72' : undefined}
-        points={polyPts}
-      />
-    );
+    if (coords.length >= 2) {
+      const polyPts = coords.map(c => `${c.x},${c.y}`).join(' ');
+      svgElements.push(
+        <polyline
+          fill='none'
+          stroke={color}
+          stroke-width={strokeW}
+          stroke-dasharray={isRetiredLine ? '4,3' : undefined}
+          stroke-opacity={isRetiredLine ? '0.72' : undefined}
+          points={polyPts}
+        />
+      );
+    } else {
+      svgElements.push(
+        <circle
+          cx={coords[0].x}
+          cy={coords[0].y}
+          r='3'
+          fill={color}
+          fill-opacity={isRetiredLine ? '0.72' : undefined}
+        />
+      );
+    }
 
     if (stitchByAgent) {
       for (let k = 1; k < pts.length; k++) {
@@ -3098,7 +3110,7 @@ function renderHistorySection(
     }
 
     const lastCoord = coords[coords.length - 1];
-    if (aIdx === 0) {
+    if (aIdx === 0 && coords.length >= 2) {
       svgElements.push(<circle cx={lastCoord.x} cy={lastCoord.y} r='3' fill={color} />);
     }
 
