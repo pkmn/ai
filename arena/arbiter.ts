@@ -81,7 +81,6 @@ export interface ArenaGameOptions {
 export interface PlayerGameResult {
   bankSeconds: number;
   peakRam: number;
-  cpuMillis?: number;
   cpuCores?: number;
   initMillis: number;
   teamPreviewMillis?: number;
@@ -1085,9 +1084,7 @@ export class TimeSlicedArenaGame {
     }
   }
 
-  private computeCpuCores(
-    player: SandboxedPlayer
-  ): {cpuMillis?: number; cpuCores?: number} {
+  private computeCpuCores(player: SandboxedPlayer): number | undefined {
     const cpuMillis = this.readCpuMillis(player);
     let activeWallMillis =
       player.telemetry.initMillis +
@@ -1100,11 +1097,7 @@ export class TimeSlicedArenaGame {
       const elapsedNs = process.hrtime.bigint() - this.activeTurnState.decisionStartNs;
       activeWallMillis += Number(elapsedNs) / 1e6;
     }
-    const cpuCores = computeEffectiveCpuCores(cpuMillis, activeWallMillis);
-    return {
-      ...(cpuMillis !== undefined ? {cpuMillis} : {}),
-      ...(cpuCores !== undefined ? {cpuCores} : {}),
-    };
+    return computeEffectiveCpuCores(cpuMillis, activeWallMillis);
   }
 
   private buildTurnSlotInfo(
@@ -1128,7 +1121,7 @@ export class TimeSlicedArenaGame {
     const teamPreviewMillis = player.telemetry.teamPreviewCount > 0
       ? Math.round(player.telemetry.totalTeamPreviewMillis / player.telemetry.teamPreviewCount)
       : undefined;
-    const {cpuCores} = this.computeCpuCores(player);
+    const cpuCores = this.computeCpuCores(player);
     return {
       bankSeconds: Math.max(
         0,
@@ -1170,7 +1163,7 @@ export class TimeSlicedArenaGame {
     const teamPreviewMillis = player.telemetry.teamPreviewCount > 0
       ? Math.round(player.telemetry.totalTeamPreviewMillis / player.telemetry.teamPreviewCount)
       : undefined;
-    const {cpuMillis, cpuCores} = this.computeCpuCores(player);
+    const cpuCores = this.computeCpuCores(player);
     const stderr = player.io.stderrBuf.format();
     return {
       bankSeconds: Math.max(
@@ -1178,7 +1171,6 @@ export class TimeSlicedArenaGame {
         Math.round(Math.min(player.turn.bankMillis, this.timers.startingBankMillis) / 1000)
       ),
       peakRam: this.readPeakRam(player),
-      ...(cpuMillis !== undefined ? {cpuMillis} : {}),
       ...(cpuCores !== undefined ? {cpuCores} : {}),
       initMillis: Math.round(player.telemetry.initMillis),
       ...(teamPreviewMillis !== undefined ? {teamPreviewMillis} : {}),

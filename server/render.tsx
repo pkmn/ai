@@ -2957,7 +2957,6 @@ function renderHistorySection(
   }
 
   interface LabelSpec {
-    agentIndex: number;
     y: number;
     text: string;
     color: string;
@@ -3010,7 +3009,6 @@ function renderHistorySection(
     }
 
     labelSpecs.push({
-      agentIndex: aIdx,
       y: lastCoord.y + 3,
       text: `${agent.agentName} (${Math.round(agent.elo)})`,
       color,

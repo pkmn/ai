@@ -42,7 +42,6 @@ export interface ServerAppOptions {
 export interface ServerAppHandle {
   app: polka.Polka;
   arenaHandle: arena.Handle;
-  discordHandle?: discord.Handle;
   close: () => void;
 }
 
@@ -459,7 +458,6 @@ export function createServerApp(options: ServerAppOptions): ServerAppHandle {
   return {
     app,
     arenaHandle,
-    discordHandle,
     close: () => {
       vpsMonitor.stop();
       registrationMonitor.stop();

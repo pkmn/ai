@@ -108,7 +108,6 @@ export interface GuildChannel {
 export interface GuildRole {
   id: string;
   name: string;
-  managed?: boolean;
   tags?: {bot_id?: string};
 }
 

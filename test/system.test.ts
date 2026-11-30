@@ -92,8 +92,8 @@ describe('system telemetry parsers & TrafficTracker', () => {
       '    KB/t xfrs   MB     KB/t xfrs   MB \n' +
       '   25.94 1000 25.50    64.00 200 12.25 \n'
     );
-    expect(io.get('disk0')).toEqual({disk: 'disk0', transfers: 1000, megabytes: 25.5});
-    expect(io.get('disk4')).toEqual({disk: 'disk4', transfers: 200, megabytes: 12.25});
+    expect(io.get('disk0')).toEqual({transfers: 1000, megabytes: 25.5});
+    expect(io.get('disk4')).toEqual({transfers: 200, megabytes: 12.25});
 
     expect(system.parseDiskutilPhysicalDisk('   APFS Physical Store:       disk4s2\n')).toBe(
       'disk4'

@@ -60,10 +60,8 @@ export function dirsForRoot(rootDir: string): Dirs {
 }
 
 export interface OciManifestInspection {
-  compressedBytes: number;
   layerCount: number;
   manifestSha256: string;
-  configSha256?: string;
   indexSha256?: string;
 }
 
@@ -301,10 +299,6 @@ export function verifyOciManifestDigest(
   }
 
   const manifestSha256 = crypto.createHash('sha256').update(rawManifestJson).digest('hex');
-  const rawConfigDigest = manifest.config?.digest ?? '';
-  const configSha256 = rawConfigDigest.startsWith('sha256:')
-    ? rawConfigDigest.slice(7).toLowerCase()
-    : undefined;
 
   if (expectedSha256) {
     const cleanExpected = expectedSha256.trim().toLowerCase().replace(/^sha256:/, '');
@@ -316,10 +310,8 @@ export function verifyOciManifestDigest(
   }
 
   return {
-    compressedBytes,
     layerCount: manifest.layers.length,
     manifestSha256,
-    configSha256,
   };
 }
 

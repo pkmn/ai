@@ -192,7 +192,6 @@ export interface NetCounterSample {
 }
 
 export interface MacIostatSample {
-  disk: string;
   transfers: number;
   megabytes: number;
 }
@@ -437,7 +436,7 @@ export function parseMacIostat(text: string): Map<string, MacIostatSample> {
     const transfers = values[base + 1];
     const megabytes = values[base + 2];
     if (Number.isFinite(transfers) && Number.isFinite(megabytes)) {
-      out.set(disks[i], {disk: disks[i], transfers, megabytes});
+      out.set(disks[i], {transfers, megabytes});
     }
   }
   return out;

@@ -1249,7 +1249,7 @@ describe('Arena Discord roles', () => {
         {id: 'r-retired', name: '🤖 RetiredBot'},
         {id: 'r-newcomer', name: '🤖 Newcomer'},
         {id: 'r-plain', name: 'Pokérus'},
-        {id: 'r-managed', name: '🤖 Pokérus', managed: true, tags: {bot_id: 'bot-1'}},
+        {id: 'r-managed', name: '🤖 Pokérus', tags: {bot_id: 'bot-1'}},
       ];
       const members: discord.GuildMember[] = [
         {user: {id: '2001', username: 'pokerus_owner'}, roles: ['r-pokerus']},
@@ -2208,7 +2208,7 @@ describe('announce and mention resolution', () => {
       {id: '1568629775122309210', name: '⚔️ Competitor'},
       {id: '1563716887131459685', name: '🏛️ RBY'},
       {id: '1564121022213398710', name: '⚡ RBY'},
-      {id: '1563713523069091903', name: 'pkmn', managed: true, tags: {bot_id: '100'}},
+      {id: '1563713523069091903', name: 'pkmn', tags: {bot_id: '100'}},
       {id: '9001', name: '🤖 Foul Play'},
       {id: '9002', name: 'Gen 9 OU'},
       {id: '9003', name: '🤖 pre'},

@@ -90,7 +90,6 @@ export const SAMPLES_DIR = root('teams', 'teams');
 
 export interface CanonicalPoolOwner {
   agentName: string;
-  slotIndex: number;
 }
 
 export interface CanonicalPoolEntry {
@@ -315,8 +314,8 @@ export function buildCanonicalTeamPool(
 ): CanonicalPoolEntry[] {
   const byPacked = new Map<string, CanonicalPoolEntry>();
   for (const {agentId, agentName, teams: rawTeams} of teamsByAgent) {
-    for (let idx = 0; idx < rawTeams.length; idx++) {
-      const canonicalPacked = normalizeCanonicalPacked(rawTeams[idx], format);
+    for (const rawTeam of rawTeams) {
+      const canonicalPacked = normalizeCanonicalPacked(rawTeam, format);
       if (!canonicalPacked) continue;
       const dedupeKey = canonicalDedupeKey(canonicalPacked, format);
       let entry = byPacked.get(dedupeKey);
@@ -329,7 +328,7 @@ export function buildCanonicalTeamPool(
         byPacked.set(dedupeKey, entry);
       }
       if (!entry.owners.has(agentId)) {
-        entry.owners.set(agentId, {agentName, slotIndex: idx + 1});
+        entry.owners.set(agentId, {agentName});
       }
     }
   }

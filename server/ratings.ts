@@ -90,7 +90,6 @@ export interface TournamentRatingResult {
   elo: Float64Array;
   eloStd: Float64Array;
   covariance: Float64Array;
-  nu: number;
 }
 
 function choleskyDecompose(A: Float64Array, M: number, L: Float64Array): void {
@@ -759,7 +758,6 @@ export function computeTournamentRatings(
       elo: new Float64Array(0),
       eloStd: new Float64Array(0),
       covariance: new Float64Array(0),
-      nu: 0,
     };
   }
 
@@ -832,7 +830,7 @@ export function computeTournamentRatings(
     elo[i] = centerElo + ELO_SCALE * centered;
   }
 
-  return {theta, elo, eloStd, covariance, nu};
+  return {theta, elo, eloStd, covariance};
 }
 
 export function solveIndexedDavidson(
