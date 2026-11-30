@@ -377,7 +377,7 @@
       url: https://github.com/smogon/pokemon-showdown
 - name: alphaPoke
   site: https://matteoh2o1999.github.io/en-us/projects/alphaPoke-project-delivery
-  active: 2021 # November 22
+  active: [2021, 2024] # November 22
   paper: Dell’Acqua:2022
   license: GPL-3.0
   source: https://github.com/MatteoH2O1999/alphaPoke
