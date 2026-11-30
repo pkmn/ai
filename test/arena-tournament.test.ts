@@ -5,7 +5,6 @@ import * as path from 'path';
 import * as engine from '../arena/engine';
 import * as tournament from '../arena/tournament';
 import * as sim from '../server/sim';
-import {sampleRandomPair} from '../server/teams';
 
 import {
   OU_TEAM_ONE,
@@ -162,7 +161,7 @@ describe('ConcurrentTournamentGame', () => {
       {mode: 0o755}
     );
 
-    const pair = sampleRandomPair('gen9randombattle', '1,2,3,4', '5,6,7,8');
+    const pair = await sim.sampleRandomPair('gen9randombattle', '1,2,3,4', '5,6,7,8');
     const randRes = await new tournament.ConcurrentGame({
       format: 'gen9randombattle',
       seed: '1,2,3,4',
@@ -748,7 +747,7 @@ describe('ConcurrentTournamentGame', () => {
         'utf8'
       );
 
-      const pair = sampleRandomPair('gen9randombattle', '1,2,3,4', '5,6,7,8');
+      const pair = await sim.sampleRandomPair('gen9randombattle', '1,2,3,4', '5,6,7,8');
       const snaps: tournament.TurnBroadcastInfo[] = [];
       const res = await new tournament.ConcurrentGame({
         format: 'gen9randombattle',

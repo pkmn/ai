@@ -687,14 +687,6 @@ export function sampleHarvestedPair(
   return {t1Packed: t1.canonicalPacked, t2Packed: t2.canonicalPacked};
 }
 
-export function sampleRandomPair(
-  format: string,
-  seed1: sim.PRNGSeed,
-  seed2: sim.PRNGSeed
-): {t1Packed: string; t2Packed: string} {
-  return simOps.sampleRandomPairWithSim(sim, format, seed1, seed2);
-}
-
 export function loadReferencePool(format: string, pools: string[]): PoolEntry[] {
   const cleanFormat = toID(format);
   const resolvedDirs = pools.map(d => path.resolve(d));

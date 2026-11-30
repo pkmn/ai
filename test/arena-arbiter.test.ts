@@ -10,7 +10,6 @@ import * as engine from '../arena/engine';
 import * as tournament from '../arena/tournament';
 import * as serverArena from '../server/arena';
 import * as sim from '../server/sim';
-import {sampleRandomPair} from '../server/teams';
 
 import {
   OU_TEAM_ONE,
@@ -90,7 +89,7 @@ describe('TimeSlicedArenaGame', () => {
       {mode: 0o755}
     );
 
-    const pair = sampleRandomPair('gen9randombattle', '1,2,3,4', '5,6,7,8');
+    const pair = await sim.sampleRandomPair('gen9randombattle', '1,2,3,4', '5,6,7,8');
     const res = await new arbiter.TimeSlicedArenaGame({
       format: 'gen9randombattle',
       seed: '1,2,3,4',
@@ -270,8 +269,8 @@ describe('TimeSlicedArenaGame', () => {
     expect(res.endReason).toBe('smoke-complete');
   });
 
-  test('sampleRandomPair generates distinct 6-Pokémon Gen 9 Random Battle teams', () => {
-    const randTeams = sampleRandomPair('gen9randombattle', '1,2,3,4', '5,6,7,8');
+  test('sampleRandomPair generates distinct 6-Pokémon Gen 9 Random Battle teams', async () => {
+    const randTeams = await sim.sampleRandomPair('gen9randombattle', '1,2,3,4', '5,6,7,8');
     expect(Teams.unpack(randTeams.t1Packed)).toHaveLength(6);
     expect(Teams.unpack(randTeams.t2Packed)).toHaveLength(6);
     expect(randTeams.t1Packed).not.toBe(randTeams.t2Packed);
