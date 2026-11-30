@@ -84,7 +84,8 @@ const LADDER_SCRIPT = `
     const pageSize = (pager && Number(pager.dataset.pageSize)) || ${util.TABLE_PAGE_SIZE};
     const historySec = document.getElementById('history');
     const matchupsSec = document.getElementById('matchups');
-    let mode = 'active';
+    const checked = Array.from(verRadios).find(r => r.checked);
+    let mode = checked ? checked.value : 'active';
     let page = 1;
 
     const syncVerSection = sec => {
@@ -111,14 +112,20 @@ const LADDER_SCRIPT = `
       rows.forEach(row => {
         row.classList.toggle('hide', !visible.has(row));
       });
+    };
+
+    const applyMode = () => {
+      applyStandings();
       syncVerSection(historySec);
       syncVerSection(matchupsSec);
     };
 
+    if (mode !== 'active') applyMode();
+
     verRadios.forEach(r => r.addEventListener('change', () => {
       mode = r.value;
       page = 1;
-      applyStandings();
+      applyMode();
     }));
 
     if (prevBtn) {
