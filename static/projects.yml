@@ -764,6 +764,22 @@
   platform:
     - name: Pokémon Showdown!
       url: https://github.com/smogon/pokemon-showdown
+- name: Nidozo
+  active: 2026 # June 5
+  license: MIT
+  source: https://github.com/haggyroth/nidozo
+  engine:
+    - name: pokemon-showdown
+      url: https://github.com/smogon/pokemon-showdown
+    - name: poke-env
+      url: https://github.com/hsahovic/poke-env
+  language: TypeScript
+  platform:
+    - name: Pokémon Showdown!
+      url: https://github.com/smogon/pokemon-showdown
+  release:
+    name: "0.46.2"
+    url: https://github.com/haggyroth/nidozo/releases/tag/v0.46.2
 - name: laplacestheorems
   active: 2026 # July 15
   source: https://github.com/Nolelle/pokemon-vgc-ai
