@@ -5065,6 +5065,18 @@ describe('navigation cross-links', () => {
     );
   });
 
+  test('renders format filter inside the History section header on /arena/battles/', async () => {
+    const battlesHtml = await h.getText('/arena/battles/');
+    const liveIdx = battlesHtml.indexOf('<section id="live">');
+    const historyIdx = battlesHtml.indexOf('<section id="history">');
+    const filterIdx = battlesHtml.indexOf('<nav aria-label="Format filter">');
+    const tableIdx = battlesHtml.indexOf('id="battles-table"');
+    expect(liveIdx).toBeGreaterThan(-1);
+    expect(historyIdx).toBeGreaterThan(liveIdx);
+    expect(filterIdx).toBeGreaterThan(historyIdx);
+    expect(filterIdx).toBeLessThan(tableIdx);
+  });
+
   test('links live battle header to the active ladder on /arena/battles/', async () => {
     const battlesHtml = await h.getText('/arena/battles/');
     expect(battlesHtml).toContain(

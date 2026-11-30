@@ -270,7 +270,20 @@ table.matrix td.diag {
   margin: 1.75rem 0 0.6rem;
 }
 
+main > #live:first-child .section-head {
+  margin-top: 0.4rem;
+}
+
 .section-head h3 {
+  margin: 0;
+}
+
+.section-head nav {
+  font-size: 0.95em;
+  text-align: left;
+}
+
+.section-head nav ul {
   margin: 0;
 }
 

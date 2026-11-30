@@ -2016,6 +2016,35 @@ describe('mock scenarios & E2E lifecycle', () => {
             Boolean(document.getElementById('battle-viewer-wrap')?.classList.contains('hide'))
         );
 
+        // Deep-linking to `/arena/battles/#vgc` selects the VGC history filter and scrolls to
+        // `#history` so users arriving from a ladder page see filtered history instead of `#live`.
+        const prevViewport = livePage.viewportSize() ?? {width: 1280, height: 720};
+        await livePage.setViewportSize({width: prevViewport.width, height: 400});
+        await livePage.evaluate(() => { window.scrollTo(0, 0); });
+        expect(await livePage.evaluate(
+          () => document.getElementById('history')!.getBoundingClientRect().top > window.innerHeight
+        )).toBe(true);
+        const hashFiltered = livePage.waitForResponse(
+          r => r.url().includes('/api/battles.json') && r.url().includes('slot=vgc')
+        );
+        await livePage.evaluate(() => { location.hash = '#vgc'; });
+        await hashFiltered;
+        await livePage.waitForFunction(() => {
+          const input = document.getElementById('bf-vgc') as HTMLInputElement | null;
+          const hist = document.getElementById('history');
+          return Boolean(
+            input?.checked &&
+            hist &&
+            window.scrollY > 0 &&
+            hist.getBoundingClientRect().top < window.innerHeight
+          );
+        });
+        await livePage.setViewportSize(prevViewport);
+        await livePage.locator('label[for="bf-all"]').click();
+        await livePage.waitForFunction(
+          () => (document.getElementById('bf-all') as HTMLInputElement | undefined)?.checked
+        );
+
         // Arena going idle (not stale) holds focus-lock; stale heartbeat exits focus-lock and
         // flushes any deferred match in descending chronological order.
         await liveClient.sendHeartbeat({

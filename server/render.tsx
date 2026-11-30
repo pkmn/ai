@@ -2008,6 +2008,10 @@ function buildBattlesScript(
             ? Math.max(0, state.countsBySlot[fmt] - deferredCountFor(fmt))
             : filtered.length;
           updatePager(1, fallbackTotal);
+          if (scrollHistory) {
+            const hist = document.getElementById('history');
+            if (hist) hist.scrollIntoView();
+          }
         }
       }
     };
@@ -2040,7 +2044,7 @@ function buildBattlesScript(
       if (fmtRadio && fmtRadio.tagName === 'INPUT' && fmtRadio.name === 'bformat') {
         fmtRadio.checked = true;
         currentFmt = fmtRadio.value;
-        loadHistoryPage(currentFmt, 1, false);
+        loadHistoryPage(currentFmt, 1, true);
         return;
       }
       const el = document.getElementById(id);
@@ -4838,15 +4842,6 @@ function renderBattlesPage(opts: {
 
   const content = String(
     <>
-      <nav aria-label='Format filter'>
-        <ul>
-          <li>
-            <input type='radio' name='bformat' id='bf-all' value='all' checked />
-            <label htmlFor='bf-all'>All</label>
-          </li>
-          {formatFilterItems}
-        </ul>
-      </nav>
       <section id='live'>
         <div className='section-head'>
           <h3><a href='#live' className='subtle'>Live</a></h3>
@@ -4876,7 +4871,18 @@ function renderBattlesPage(opts: {
         </div>
       </section>
       <section id='history'>
-        <h3><a href='#history' className='subtle'>History</a></h3>
+        <div className='section-head'>
+          <h3><a href='#history' className='subtle'>History</a></h3>
+          <nav aria-label='Format filter'>
+            <ul>
+              <li>
+                <input type='radio' name='bformat' id='bf-all' value='all' checked />
+                <label htmlFor='bf-all'>All</label>
+              </li>
+              {formatFilterItems}
+            </ul>
+          </nav>
+        </div>
         <util.PaginatedTable
           id='battles-table'
           tbodyId='battles-tbody'
