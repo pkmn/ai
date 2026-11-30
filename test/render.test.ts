@@ -3075,6 +3075,32 @@ describe('JSON route parity & retired pool archives', () => {
       }
     });
 
+  test('freezes profile version tenure at archivedAt on archived ladders', async () => {
+    const archivedAt = NOW + 10;
+    db.setLadderStatus('gen9championsvgc2026regmc', 'archived', archivedAt);
+    const fpId = db.getAgentBySlug('foul-play')!.id;
+    const vgcEntries = db.getAgentLadderProfileEntries(fpId, 'gen9championsvgc2026regmc');
+    const expectedDays = Math.max(0, Math.floor((archivedAt - vgcEntries[0].startedAt) / 86400));
+
+    // Render 45 days after archival: tenure stays frozen at archivedAt even if retired_at is null.
+    db.db.prepare(
+      "UPDATE ladder_entries SET role = 'champion', retired_at = NULL " +
+      'WHERE ladder_id = ? AND version_id = ?'
+    ).run('gen9championsvgc2026regmc', vgcEntries[0].versionId);
+
+    const h = await startRenderHarness({db, publicDir: tmpPublic, now: archivedAt + 45 * 86400});
+    try {
+      const vgcPane = await h.getJson<{versionsPaneHtml: string}>(
+        '/projects/foul-play/ladders/gen9championsvgc2026regmc.json'
+      );
+      expect(vgcPane.versionsPaneHtml).toContain('Archived ');
+      expect(vgcPane.versionsPaneHtml).toContain(`${expectedDays}d on ladder`);
+      expect(vgcPane.versionsPaneHtml).not.toContain(`${expectedDays + 45}d on ladder`);
+    } finally {
+      await h.close();
+    }
+  });
+
   test('retains slot filter on battles page when all ladders in a slot are archived', async () => {
     db.setLadderStatus('gen9championsvgc2026regmc', 'archived', NOW + 10);
     const h = await startRenderHarness({db, publicDir: tmpPublic, now: NOW + 60});

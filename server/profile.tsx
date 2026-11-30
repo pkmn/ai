@@ -630,8 +630,10 @@ function renderVersionsPane(opts: {
   entriesDesc: db.AgentLadderProfileEntry[];
   snapshots: db.LadderSnapshotHistoryRow[];
   nowSec: number;
+  archivedAt?: number;
 }): util.Html {
-  const {agentName, ladderKey, isDefault, entriesDesc, snapshots, nowSec} = opts;
+  const {agentName, ladderKey, isDefault, entriesDesc, snapshots, nowSec, archivedAt} = opts;
+  const endRefSec = archivedAt ?? nowSec;
   const entriesChron = [...entriesDesc].reverse();
   const prevEloByVer = new Map<number, number>();
   for (let i = 1; i < entriesChron.length; i++) {
@@ -653,7 +655,7 @@ function renderVersionsPane(opts: {
 
   return (
     <div className={isDefault ? 'profile-pane' : 'profile-pane hide'} data-ladder={ladderKey}>
-      {renderVersionsLineageSvg(agentName, entriesDesc, snapshots, nowSec)}
+      {renderVersionsLineageSvg(agentName, entriesDesc, snapshots, endRefSec)}
       <util.PaginatedTable
         head={(
           <tr>
@@ -729,10 +731,15 @@ function renderVersionsPane(opts: {
           const tenureParts: util.LocalizedTitlePart[] = [];
           if (e.startedAt > 0) {
             tenureParts.push({prefix: 'Entered ladder ', epoch: e.startedAt, format: 'date'});
+            let tenureEnd = endRefSec;
             if (isRetired && e.retiredAt) {
               tenureParts.push({prefix: 'Retired ', epoch: e.retiredAt, format: 'date'});
+              tenureEnd = archivedAt !== undefined
+                ? Math.min(e.retiredAt, archivedAt)
+                : e.retiredAt;
+            } else if (archivedAt !== undefined) {
+              tenureParts.push({prefix: 'Archived ', epoch: archivedAt, format: 'date'});
             }
-            const tenureEnd = isRetired && e.retiredAt ? e.retiredAt : nowSec;
             const tenureDays = Math.max(0, Math.floor((tenureEnd - e.startedAt) / 86400));
             tenureParts.push(`${tenureDays}d on ladder`);
           }
@@ -2350,6 +2357,7 @@ function buildLadderProfileBundle(opts: {
     entriesDesc: agentEntries,
     snapshots,
     nowSec,
+    archivedAt: l.status === 'archived' ? l.archivedAt : undefined,
   });
   const h2hRes = renderHeadToHeadPane({
     agentId: agent.id,
