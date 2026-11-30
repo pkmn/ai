@@ -1033,3 +1033,12 @@
     logo: {width: 480, height: 480}
     owners:
       nickgreenquist: AlphaStaryu.764554
+- name: Tactigon
+  site: https://tactigon-bot.github.io/
+  active: 2026 # November 16
+  engine:
+    - name: openVGCengine
+      url: https://github.com/HibikiDev/openVGCengine
+  platform:
+    - name: Pokémon Showdown!
+      url: https://github.com/smogon/pokemon-showdown
