@@ -35,6 +35,65 @@
   border-bottom: 1px solid rgb(var(--fg-base) / 15%);
 }
 
+.live-ticker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem 1ch;
+  align-items: center;
+  justify-content: space-between;
+  margin: -1.5ch -2ch 0.7rem;
+  padding: 0.55rem 2ch;
+  font-size: 0.9em;
+  background-color: color-mix(in oklab, var(--bg-color) 60%, var(--aside-bg-color));
+  border-bottom: 1px solid rgb(var(--fg-base) / 15%);
+  border-radius: var(--border-radius) var(--border-radius) 0 0;
+}
+
+.live-ticker-info {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.7ch;
+  align-items: baseline;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.live-ticker-btn {
+  flex: none;
+  margin: 0;
+  padding: 0.2rem 0.7rem;
+  color: var(--fg-accent-color);
+  font: inherit;
+  font-weight: 500;
+  font-size: 0.88em;
+  line-height: 1.25;
+  white-space: nowrap;
+  background-color: var(--code-bg-color);
+  border: 1px solid var(--code-border-color);
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.live-ticker-btn:hover,
+.live-ticker-btn:focus-visible {
+  background-color: color-mix(in oklab, var(--fg-color) 8%, var(--code-bg-color));
+  border-color: rgb(var(--fg-base) / 35%);
+}
+
+.live-replay-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1ch;
+  align-items: baseline;
+  justify-content: space-between;
+  font-size: 0.92em;
+}
+
+.live-panel.replay-locked .battle-viewer-wrap {
+  margin-top: 0.55rem;
+}
+
 .hp-orbs {
   display: inline-flex;
   gap: 0.2rem;
@@ -309,6 +368,11 @@
 @media (width < 480px) {
   .live-panel {
     padding: 1.1ch 1.25ch;
+  }
+
+  .live-ticker {
+    margin: -1.1ch -1.25ch 0.6rem;
+    padding: 0.5rem 1.25ch;
   }
 
   :root.show-hp-pct .live-panel .hp-orbs,

@@ -1229,6 +1229,7 @@ function buildBattlesScript(
     let state = ${initialLiveJson} || {};
     const agentLinks = ${agentLinksJson};
     const ladderMeta = ${ladderMetaJson};
+    const livePanelWrap = document.getElementById('live-panel-wrap');
     const livePanel = document.getElementById('live-panel');
     const battleViewerWrap = document.getElementById('battle-viewer-wrap');
     const liveViewerFrame = document.getElementById('ps-viewer-frame');
@@ -1245,17 +1246,17 @@ function buildBattlesScript(
     let fetchSeq = 0;
     let liveViewerReady = false;
     let viewerPlaybackState = 'waiting';
-    let shownLive = (
-      state &&
-      state.live &&
-      !state.stale &&
-      state.live.viewer &&
-      Array.isArray(state.live.viewer.lines) &&
-      state.live.viewer.lines.length > 0
-    )
+    const hasViewerLines = l => Boolean(
+      l && l.viewer && Array.isArray(l.viewer.lines) && l.viewer.lines.length > 0
+    );
+    const sameLiveGame = (a, b) => Boolean(
+      a && b && a.matchId === b.matchId && a.game === b.game
+    );
+    let shownLive = (state && !state.stale && hasViewerLines(state.live))
       ? {...state.live, ended: false, seekEnd: true}
       : undefined;
-    let queuedLive = undefined;
+    let replayLocked = false;
+    let deferredMatches = [];
     let sentLineCount = 0;
     let sentP1Count = 0;
     let sentP2Count = 0;
@@ -1326,6 +1327,15 @@ function buildBattlesScript(
       }
     };
 
+    const endShownViewer = () => {
+      if (!shownLive) return;
+      shownLive.ended = true;
+      if (liveViewerReady && !sentEnd) {
+        postToFrame(liveViewerFrame, {type: 'end'});
+        sentEnd = true;
+      }
+    };
+
     window.addEventListener('message', ev => {
       const data = ev.data;
       if (!data || typeof data !== 'object') return;
@@ -1334,20 +1344,13 @@ function buildBattlesScript(
         liveViewerFrame &&
         ev.source === liveViewerFrame.contentWindow
       ) {
+        const prevPlayback = viewerPlaybackState;
         viewerPlaybackState = data.state || 'waiting';
         if (viewerPlaybackState === 'finished') {
-          if (queuedLive) {
-            shownLive = queuedLive;
-            queuedLive = undefined;
-            loadShownIntoViewer();
-          } else if (
-            state &&
-            state.live &&
-            !(state.live.viewer && Array.isArray(state.live.viewer.lines))
-          ) {
-            if (battleViewerWrap) battleViewerWrap.classList.add('hide');
-            shownLive = undefined;
-          }
+          flushDeferredMatches(Math.floor(Date.now() / 1000));
+        }
+        if (replayLocked && prevPlayback !== viewerPlaybackState) {
+          renderLive(Math.floor(Date.now() / 1000));
         }
         return;
       }
@@ -1505,59 +1508,179 @@ function buildBattlesScript(
         '</div>' + aiHtml + '</div>';
     };
 
+    const formatLiveStepText = l => l.phase === 'init'
+      ? ' · Initializing (<code>/ready</code>)'
+      : (l.phase === 'preview' || l.turn === 0)
+        ? ' · Team Preview'
+        : ', Turn ' + l.turn;
+
+    const formatLadderPrefix = l => {
+      const lm = l && (ladderMeta[l.ladderId] || (l.slot && ladderMeta[l.slot]));
+      return lm
+        ? '<a href="' + esc(lm.href) + '" class="subtle"><tt><strong>' +
+          esc(lm.name) + '</strong></tt></a> · '
+        : '';
+    };
+
+    const renderIdleMessageHtml = () => {
+      let idleBody;
+      if (state && state.stale) {
+        idleBody = 'No active heartbeat — Arena is offline or idle.';
+      } else if (state && state.smokeTesting && state.smokeTesting.name) {
+        const href = resolveAgentHref(state.smokeTesting.slug);
+        const nameHtml = '<strong>' + esc(state.smokeTesting.name) + '</strong>';
+        const agentHtml = href
+          ? '<a href="' + esc(href) + '" class="subtle">' + nameHtml + '</a>'
+          : nameHtml;
+        idleBody = '<span class="yes">&#9679;</span> Testing a submission for ' +
+          agentHtml + ' — ladder battles will resume shortly.';
+      } else {
+        idleBody = 'No battle currently running — Arena is idle.';
+      }
+      const tourSuffix = state && state.runningTournament
+        ? ' · <a href="' + esc(state.runningTournament.href) + '" class="subtle">' +
+          '<strong>&#9679; Watch ' + esc(state.runningTournament.name) + ' live</strong></a>'
+        : '';
+      return idleBody + tourSuffix;
+    };
+
+    const renderFocusLockedLive = () => {
+      if (!livePanel || !shownLive) return;
+      if (livePanelWrap) livePanelWrap.classList.add('replay-locked');
+      const l = state && !state.stale ? state.live : undefined;
+      let tickerInfoHtml;
+      let btnLabel;
+      if (l) {
+        const sameMatch = l.matchId === shownLive.matchId;
+        tickerInfoHtml = '<span class="live-pill">&#9679; LIVE</span>' +
+          '<span>' + formatLadderPrefix(l) +
+          '<code>' + esc(l.matchId) + '</code> · <strong>Game ' + l.game + ' / 2</strong>' +
+          formatLiveStepText(l) + ' <span class="muted">(' +
+          esc(l.p1.name) + ' vs ' + esc(l.p2.name) + ')</span></span>';
+        btnLabel = hasViewerLines(l)
+          ? (sameMatch ? 'Jump to live (Game ' + l.game + ') &#8594;' : 'Jump to live &#8594;')
+          : 'Return to live &#8594;';
+      } else {
+        tickerInfoHtml = '<span class="muted">' + renderIdleMessageHtml() + '</span>';
+        btnLabel = 'Return to live &#8594;';
+      }
+      const seat1 = shownLive.game === 2 ? shownLive.p2.name : shownLive.p1.name;
+      const seat2 = shownLive.game === 2 ? shownLive.p1.name : shownLive.p2.name;
+      const replayLabel = viewerPlaybackState === 'finished' ? 'Replay finished' : 'Replay';
+      livePanel.innerHTML =
+        '<div class="live-ticker">' +
+          '<div class="live-ticker-info">' + tickerInfoHtml + '</div>' +
+          '<button type="button" class="live-ticker-btn" id="live-return-btn">' +
+            btnLabel +
+          '</button>' +
+        '</div>' +
+        '<div class="live-replay-head"><span><strong>' + replayLabel + '</strong> · ' +
+          formatLadderPrefix(shownLive) +
+          '<code>' + esc(shownLive.matchId) + '</code> · <strong>Game ' + shownLive.game +
+          ' / 2</strong> <span class="muted">(<tt>P1</tt> ' + esc(seat1) +
+          ' vs <tt>P2</tt> ' + esc(seat2) + ')</span></span></div>';
+      if (battleViewerWrap) battleViewerWrap.classList.remove('hide');
+    };
+
+    const returnToLive = () => {
+      const nowSec = Math.floor(Date.now() / 1000);
+      const prevMatchId = shownLive ? shownLive.matchId : undefined;
+      replayLocked = false;
+      if (state && !state.stale && hasViewerLines(state.live)) {
+        const sameMatch = Boolean(prevMatchId && state.live.matchId === prevMatchId);
+        shownLive = {...state.live, ended: false, seekEnd: !sameMatch};
+        viewerPlaybackState = 'waiting';
+        loadShownIntoViewer();
+      } else {
+        shownLive = undefined;
+        viewerPlaybackState = 'waiting';
+        if (battleViewerWrap) battleViewerWrap.classList.add('hide');
+      }
+      flushDeferredMatches(nowSec);
+      renderLive(nowSec);
+    };
+
+    if (livePanel) {
+      livePanel.addEventListener('click', e => {
+        if (e.target && e.target.closest && e.target.closest('#live-return-btn')) {
+          returnToLive();
+        }
+      });
+    }
+
     const renderLive = nowSec => {
       if (!livePanel) return;
       if (!state || !state.live || state.stale) {
-        let idleBody;
         if (state && state.stale) {
-          idleBody = 'No active heartbeat — Arena is offline or idle.';
-        } else if (state && state.smokeTesting && state.smokeTesting.name) {
-          const href = resolveAgentHref(state.smokeTesting.slug);
-          const nameHtml = '<strong>' + esc(state.smokeTesting.name) + '</strong>';
-          const agentHtml = href
-            ? '<a href="' + esc(href) + '" class="subtle">' + nameHtml + '</a>'
-            : nameHtml;
-          idleBody = '<span class="yes">&#9679;</span> Testing a submission for ' +
-            agentHtml + ' — ladder battles will resume shortly.';
-        } else {
-          idleBody = 'No battle currently running — Arena is idle.';
-        }
-        const tourSuffix = state && state.runningTournament
-          ? ' · <a href="' + esc(state.runningTournament.href) + '" class="subtle">' +
-            '<strong>&#9679; Watch ' + esc(state.runningTournament.name) + ' live</strong></a>'
-          : '';
-        livePanel.innerHTML = '<div class="live-idle muted">' + idleBody + tourSuffix + '</div>';
-        if (state && state.stale) {
-          if (battleViewerWrap) battleViewerWrap.classList.add('hide');
+          replayLocked = false;
           shownLive = undefined;
-          queuedLive = undefined;
+          viewerPlaybackState = 'waiting';
+          if (livePanelWrap) livePanelWrap.classList.remove('replay-locked');
+          if (battleViewerWrap) battleViewerWrap.classList.add('hide');
+          livePanel.innerHTML = '<div class="live-idle muted">' +
+            renderIdleMessageHtml() + '</div>';
+          flushDeferredMatches(nowSec);
           return;
         }
-        if (shownLive) {
-          shownLive.ended = true;
-          if (liveViewerReady && !sentEnd) {
-            postToFrame(liveViewerFrame, {type: 'end'});
-            sentEnd = true;
-          }
-          if (queuedLive && viewerPlaybackState === 'finished') {
-            shownLive = {...queuedLive, ended: true};
-            queuedLive = undefined;
-            loadShownIntoViewer();
-          } else if (battleViewerWrap) {
-            battleViewerWrap.classList.remove('hide');
-          }
-        } else if (battleViewerWrap) {
-          battleViewerWrap.classList.add('hide');
+        if (shownLive && (replayLocked || viewerPlaybackState !== 'waiting')) {
+          endShownViewer();
+          replayLocked = true;
+          renderFocusLockedLive();
+          return;
         }
+        replayLocked = false;
+        shownLive = undefined;
+        if (livePanelWrap) livePanelWrap.classList.remove('replay-locked');
+        if (battleViewerWrap) battleViewerWrap.classList.add('hide');
+        livePanel.innerHTML = '<div class="live-idle muted">' +
+          renderIdleMessageHtml() + '</div>';
+        flushDeferredMatches(nowSec);
         return;
       }
+
       const l = state.live;
+      if (replayLocked && shownLive) {
+        endShownViewer();
+        renderFocusLockedLive();
+        return;
+      }
+
+      if (hasViewerLines(l)) {
+        if (!shownLive) {
+          shownLive = {...l, ended: false, seekEnd: true};
+          loadShownIntoViewer();
+        } else if (sameLiveGame(shownLive, l)) {
+          const prevLen = shownLive.viewer && Array.isArray(shownLive.viewer.lines)
+            ? shownLive.viewer.lines.length
+            : 0;
+          shownLive = {...l, ended: false, seekEnd: shownLive.seekEnd};
+          if (l.viewer.lines.length < prevLen) {
+            loadShownIntoViewer();
+          } else {
+            appendShownToViewer();
+          }
+        } else if (viewerPlaybackState !== 'waiting') {
+          endShownViewer();
+          replayLocked = true;
+          renderFocusLockedLive();
+          return;
+        } else {
+          shownLive = {...l, ended: false, seekEnd: true};
+          loadShownIntoViewer();
+        }
+      } else if (shownLive && viewerPlaybackState !== 'waiting') {
+        endShownViewer();
+        replayLocked = true;
+        renderFocusLockedLive();
+        return;
+      } else {
+        shownLive = undefined;
+        if (battleViewerWrap) battleViewerWrap.classList.add('hide');
+        flushDeferredMatches(nowSec);
+      }
+
+      if (livePanelWrap) livePanelWrap.classList.remove('replay-locked');
       const hbAge = Math.max(0, nowSec - state.updatedAt);
-      const stepText = l.phase === 'init'
-        ? ' · Initializing (<code>/ready</code>)'
-        : (l.phase === 'preview' || l.turn === 0)
-          ? ' · Team Preview'
-          : ', Turn ' + l.turn;
       const liveAiHtml = renderAiPanelHtml(
         l.p1.name,
         l.p2.name,
@@ -1569,15 +1692,10 @@ function buildBattlesScript(
       const livePanelAiHtml = liveAiHtml
         ? '<div class="ai-panel">' + liveAiHtml + '</div>'
         : '';
-      const lm = ladderMeta[l.ladderId] || (l.slot && ladderMeta[l.slot]);
-      const liveLadderPrefix = lm
-        ? '<a href="' + esc(lm.href) + '" class="subtle"><tt><strong>' +
-          esc(lm.name) + '</strong></tt></a> · '
-        : '';
-      livePanel.innerHTML = '<div class="live-header"><span>' + liveLadderPrefix +
+      livePanel.innerHTML = '<div class="live-header"><span>' + formatLadderPrefix(l) +
         '<code>' + esc(l.matchId) +
         '</code> · <strong>Game ' + l.game +
-        ' / 2</strong>' + stepText + '</span>' +
+        ' / 2</strong>' + formatLiveStepText(l) + '</span>' +
         '<span class="muted">Heartbeat <tt>#' + l.heartbeatSeq + '</tt> (<tt id="hb-age">' +
         hbAge + 's</tt> ago)</span></div>' +
         renderGame1SummaryHtml(l) +
@@ -1585,51 +1703,6 @@ function buildBattlesScript(
         renderSlot('p1', l.p1, l, nowSec) +
         renderSlot('p2', l.p2, l, nowSec) +
         '</div>' + livePanelAiHtml;
-
-      if (l.viewer && Array.isArray(l.viewer.lines) && l.viewer.lines.length > 0) {
-        const gameKey = l.matchId + ':' + l.game;
-        const shownKey = shownLive ? (shownLive.matchId + ':' + shownLive.game) : '';
-        if (!shownLive) {
-          shownLive = {...l, ended: false, seekEnd: true};
-          queuedLive = undefined;
-          loadShownIntoViewer();
-        } else if (gameKey === shownKey) {
-          const prevLen = shownLive.viewer && Array.isArray(shownLive.viewer.lines)
-            ? shownLive.viewer.lines.length
-            : 0;
-          shownLive = {...l, ended: false, seekEnd: shownLive.seekEnd};
-          if (l.viewer.lines.length < prevLen) {
-            loadShownIntoViewer();
-          } else {
-            appendShownToViewer();
-          }
-        } else {
-          shownLive.ended = true;
-          if (liveViewerReady && !sentEnd) {
-            postToFrame(liveViewerFrame, {type: 'end'});
-            sentEnd = true;
-          }
-          if (viewerPlaybackState === 'watching') {
-            queuedLive = {...l, ended: false, seekEnd: false};
-            if (battleViewerWrap) battleViewerWrap.classList.remove('hide');
-          } else {
-            shownLive = {...l, ended: false, seekEnd: false};
-            queuedLive = undefined;
-            loadShownIntoViewer();
-          }
-        }
-      } else if (shownLive && viewerPlaybackState === 'watching') {
-        shownLive.ended = true;
-        if (liveViewerReady && !sentEnd) {
-          postToFrame(liveViewerFrame, {type: 'end'});
-          sentEnd = true;
-        }
-        if (battleViewerWrap) battleViewerWrap.classList.remove('hide');
-      } else {
-        if (battleViewerWrap) battleViewerWrap.classList.add('hide');
-        shownLive = undefined;
-        queuedLive = undefined;
-      }
     };
 
     const renderMatchPair = (m, nowSec, expanded) => {
@@ -1743,21 +1816,43 @@ function buildBattlesScript(
       });
     };
 
+    const shouldDeferMatch = m => Boolean(
+      m &&
+      m.id &&
+      shownLive &&
+      shownLive.matchId === m.id &&
+      viewerPlaybackState !== 'finished'
+    );
+
+    const deferredCountFor = fmt => deferredMatches.filter(
+      m => fmt === 'all' || m.slot === fmt
+    ).length;
+
     const refreshCurrentPagerCount = () => {
       if (!state) return;
       const counts = state.countsBySlot;
+      const hidden = deferredCountFor(currentFmt);
       if (currentFmt === 'all') {
         const total = (counts && counts.all !== undefined)
           ? counts.all
           : (state.totalMatches || (state.recentMatches ? state.recentMatches.length : 0));
-        updatePager(currentPage, total);
+        updatePager(currentPage, Math.max(0, total - hidden));
       } else if (counts && counts[currentFmt] !== undefined) {
-        updatePager(currentPage, counts[currentFmt]);
+        updatePager(currentPage, Math.max(0, counts[currentFmt] - hidden));
       }
     };
 
     const prependMatchIfVisible = (m, nowSec) => {
       if (!m || !m.id) return;
+      if (shouldDeferMatch(m)) {
+        if (!deferredMatches.some(existing => existing.id === m.id)) {
+          deferredMatches.push(m);
+        }
+        if (Array.isArray(state.recentMatches)) {
+          state.recentMatches = state.recentMatches.filter(existing => existing.id !== m.id);
+        }
+        return;
+      }
       if (!Array.isArray(state.recentMatches)) state.recentMatches = [];
       if (!state.recentMatches.some(existing => existing.id === m.id)) {
         state.recentMatches.unshift(m);
@@ -1778,6 +1873,17 @@ function buildBattlesScript(
         tbody.insertBefore(pair[0], pair[1]);
         trimHistoryRows();
       }
+    };
+
+    const flushDeferredMatches = nowSec => {
+      if (deferredMatches.length === 0) return;
+      const pending = deferredMatches;
+      deferredMatches = [];
+      for (const m of pending) {
+        prependMatchIfVisible(m, nowSec);
+      }
+      refreshCurrentPagerCount();
+      refreshTimestamps(nowSec);
     };
 
     const renderHistoryList = (matches, nowSec) => {
@@ -1809,10 +1915,7 @@ function buildBattlesScript(
 
       if (fmt === 'all' && page === 1 && state && Array.isArray(state.recentMatches)) {
         renderHistoryList(state.recentMatches, nowSec);
-        const total = (state.countsBySlot && state.countsBySlot.all !== undefined)
-          ? state.countsBySlot.all
-          : (state.totalMatches || state.recentMatches.length);
-        updatePager(1, total);
+        refreshCurrentPagerCount();
         if (scrollHistory) {
           const hist = document.getElementById('history');
           if (hist) hist.scrollIntoView();
@@ -1923,7 +2026,7 @@ function buildBattlesScript(
       if (hbEl && state) {
         hbEl.textContent = Math.max(0, nowSec - state.updatedAt) + 's';
       }
-      if (state && state.live && !state.stale && state.live.activeSlot) {
+      if (!replayLocked && state && state.live && !state.stale && state.live.activeSlot) {
         const key = state.live.activeSlot;
         const slot = state.live[key];
         if (slot) {
