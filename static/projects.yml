@@ -920,6 +920,14 @@
   platform:
     - name: Pokémon Showdown!
       url: https://github.com/smogon/pokemon-showdown
+- name: toodlebot
+  active: 2026 # October 8
+  source: https://github.com/KevinToodlepoot/pokemon_ml
+  engine: Custom
+  language: [Rust, Python]
+  platform:
+    - name: Pokémon Showdown!
+      url: https://github.com/smogon/pokemon-showdown
 - name: RotomDotExe
   site: https://www.smogon.com/forums/threads/3789518/
   active: 2026 # October 9
