@@ -128,6 +128,7 @@ export interface Fixture {
   cynthiaiId: number;
   rawVgcTeams: string[];
   canonicalVgcTeams: string[];
+  setStreamBattles: (enabled: boolean) => void;
   setShowLiveBanner: (show: boolean) => void;
   setDiscordRoleMembers: (members: ReadonlyMap<number, discord.AgentDiscordMember[]>) => void;
   close: () => Promise<void>;
@@ -429,6 +430,122 @@ function singlesLiveState(
 }
 
 export function buildScenarios(wikiSha: string): Scenario[] {
+  const randLiveState = {
+    stale: false,
+    updatedAt: NOW_SECONDS,
+    live: {
+      heartbeatSeq: 42,
+      matchId: 'gen9randombattle-0009998',
+      ladderId: 'gen9randombattle20261109',
+      slot: 'rand' as const,
+      format: 'gen9randombattle',
+      game: 1 as const,
+      turn: 6,
+      activeSlot: 'p1' as const,
+      turnStartedAt: NOW_SECONDS - 3,
+      turnBudgetSeconds: 145,
+      incrementSeconds: 10,
+      viewer: {
+        lines: [
+          '|player|p1|MissingNo.Zero|1',
+          '|player|p2|0 ERROR|2',
+          '|gametype|singles',
+          '|gen|9',
+          '|tier|[Gen 9] Random Battle',
+          '|teamsize|p1|6',
+          '|teamsize|p2|6',
+          '|start',
+          '|switch|p1a: Great Tusk|Great Tusk, L80|260/260',
+          '|switch|p2a: Dragapult|Dragapult, L78|245/245',
+          '|turn|1',
+          '|move|p2a: Dragapult|Draco Meteor|p1a: Great Tusk',
+          '|-damage|p1a: Great Tusk|92/260',
+          '|move|p1a: Great Tusk|Knock Off|p2a: Dragapult',
+          '|-damage|p2a: Dragapult|0 fnt',
+          '|faint|p2a: Dragapult',
+          '|switch|p2a: Corviknight|Corviknight, L80|288/288',
+          '|turn|2',
+          '|switch|p1a: Kingambit|Kingambit, L74|270/270',
+          '|move|p2a: Corviknight|Body Press|p1a: Kingambit',
+          '|-damage|p1a: Kingambit|48/270',
+          '|turn|6',
+        ],
+        p1: {
+          pokemon: [
+            ['Kingambit', 'Kingambit, L74', '48/270', true],
+            ['Great Tusk', 'Great Tusk, L80', '92/260', false],
+            ['Gholdengo', 'Gholdengo, L80', '250/250', false],
+            ['Dragonite', 'Dragonite, L80', '268/268', false],
+            ['Glimmora', 'Glimmora, L80', '244/244', false],
+            ['Iron Valiant', 'Iron Valiant, L80', '238/238', false],
+          ].map(([sp, details, condition, active]) => ({
+            ident: `p1: ${sp}`,
+            details: String(details),
+            condition: String(condition),
+            active: Boolean(active),
+            stats: {atk: 210, def: 195, spa: 170, spd: 175, spe: 205},
+            moves: ['protect', 'uturn', 'earthquake', 'knockoff'],
+            baseAbility: 'defiant',
+            item: 'leftovers',
+            pokeball: 'pokeball',
+            ability: 'defiant',
+          })),
+        },
+        p2: {
+          pokemon: [
+            ['Corviknight', 'Corviknight, L80', '288/288', true],
+            ['Dragapult', 'Dragapult, L78', '0 fnt', false],
+            ['Ting-Lu', 'Ting-Lu, L80', '380/380', false],
+            ['Ogerpon', 'Ogerpon, L80', '247/247', false],
+            ['Raging Bolt', 'Raging Bolt, L80', '320/320', false],
+            ['Slowking', 'Slowking, L80', '310/310', false],
+          ].map(([sp, details, condition, active]) => ({
+            ident: `p2: ${sp}`,
+            details: String(details),
+            condition: String(condition),
+            active: Boolean(active),
+            stats: {atk: 210, def: 195, spa: 170, spd: 175, spe: 205},
+            moves: ['protect', 'uturn', 'earthquake', 'knockoff'],
+            baseAbility: 'pressure',
+            item: 'leftovers',
+            pokeball: 'pokeball',
+            ability: 'pressure',
+          })),
+        },
+      },
+      p1: {
+        slug: 'missingnozero',
+        name: 'MissingNo.Zero',
+        version: '2.1.0',
+        bankSeconds: 144,
+        lastTurnMillis: 260,
+        meanTurnMillis: 255,
+        ram: 980,
+        cpuCores: 3.4,
+        info: {win: 0.634, depth: 6, seldepth: 14, nodes: 142000, nps: 95000},
+      },
+      p2: {
+        slug: '0-error',
+        name: '0 ERROR',
+        version: '1.0.0',
+        bankSeconds: 140,
+        lastTurnMillis: 290,
+        meanTurnMillis: 280,
+        ram: 820,
+        cpuCores: 1.9,
+        info: {win: 0.412, nodes: 31500, nps: 52000},
+      },
+      winHistory: [
+        {turn: 1, p1: 0.51, p2: 0.49},
+        {turn: 2, p1: 0.58, p2: 0.44},
+        {turn: 3, p1: 0.55, p2: 0.48},
+        {turn: 4, p1: 0.47, p2: 0.56},
+        {turn: 5, p1: 0.59, p2: 0.45},
+        {turn: 6, p1: 0.634, p2: 0.412},
+      ],
+    },
+  };
+
   return [
     // =========================================================================
     // 1. Static
@@ -1078,124 +1195,53 @@ export function buildScenarios(wikiSha: string): Scenario[] {
       title: 'Live (RAND)',
       path: '/arena/battles/',
       setup: fixture => {
-        fixture.arenaHandle.setLiveState({
-          stale: false,
-          updatedAt: NOW_SECONDS,
-          live: {
-            heartbeatSeq: 42,
-            matchId: 'gen9randombattle-0009998',
-            ladderId: 'gen9randombattle20261109',
-            slot: 'rand',
-            format: 'gen9randombattle',
-            game: 1,
-            turn: 6,
-            activeSlot: 'p1',
-            turnStartedAt: NOW_SECONDS - 3,
-            turnBudgetSeconds: 145,
-            incrementSeconds: 10,
-            viewer: {
-              lines: [
-                '|player|p1|MissingNo.Zero|1',
-                '|player|p2|0 ERROR|2',
-                '|gametype|singles',
-                '|gen|9',
-                '|tier|[Gen 9] Random Battle',
-                '|teamsize|p1|6',
-                '|teamsize|p2|6',
-                '|start',
-                '|switch|p1a: Great Tusk|Great Tusk, L80|260/260',
-                '|switch|p2a: Dragapult|Dragapult, L78|245/245',
-                '|turn|1',
-                '|move|p2a: Dragapult|Draco Meteor|p1a: Great Tusk',
-                '|-damage|p1a: Great Tusk|92/260',
-                '|move|p1a: Great Tusk|Knock Off|p2a: Dragapult',
-                '|-damage|p2a: Dragapult|0 fnt',
-                '|faint|p2a: Dragapult',
-                '|switch|p2a: Corviknight|Corviknight, L80|288/288',
-                '|turn|2',
-                '|switch|p1a: Kingambit|Kingambit, L74|270/270',
-                '|move|p2a: Corviknight|Body Press|p1a: Kingambit',
-                '|-damage|p1a: Kingambit|48/270',
-                '|turn|6',
-              ],
-              p1: {
-                pokemon: [
-                  ['Kingambit', 'Kingambit, L74', '48/270', true],
-                  ['Great Tusk', 'Great Tusk, L80', '92/260', false],
-                  ['Gholdengo', 'Gholdengo, L80', '250/250', false],
-                  ['Dragonite', 'Dragonite, L80', '268/268', false],
-                  ['Glimmora', 'Glimmora, L80', '244/244', false],
-                  ['Iron Valiant', 'Iron Valiant, L80', '238/238', false],
-                ].map(([sp, details, condition, active]) => ({
-                  ident: `p1: ${sp}`,
-                  details,
-                  condition,
-                  active,
-                  stats: {atk: 210, def: 195, spa: 170, spd: 175, spe: 205},
-                  moves: ['protect', 'uturn', 'earthquake', 'knockoff'],
-                  baseAbility: 'defiant',
-                  item: 'leftovers',
-                  pokeball: 'pokeball',
-                  ability: 'defiant',
-                })),
-              },
-              p2: {
-                pokemon: [
-                  ['Corviknight', 'Corviknight, L80', '288/288', true],
-                  ['Dragapult', 'Dragapult, L78', '0 fnt', false],
-                  ['Ting-Lu', 'Ting-Lu, L80', '380/380', false],
-                  ['Ogerpon', 'Ogerpon, L80', '247/247', false],
-                  ['Raging Bolt', 'Raging Bolt, L80', '320/320', false],
-                  ['Slowking', 'Slowking, L80', '310/310', false],
-                ].map(([sp, details, condition, active]) => ({
-                  ident: `p2: ${sp}`,
-                  details,
-                  condition,
-                  active,
-                  stats: {atk: 210, def: 195, spa: 170, spd: 175, spe: 205},
-                  moves: ['protect', 'uturn', 'earthquake', 'knockoff'],
-                  baseAbility: 'pressure',
-                  item: 'leftovers',
-                  pokeball: 'pokeball',
-                  ability: 'pressure',
-                })),
-              },
-            },
-            p1: {
-              slug: 'missingnozero',
-              name: 'MissingNo.Zero',
-              version: '2.1.0',
-              bankSeconds: 144,
-              lastTurnMillis: 260,
-              meanTurnMillis: 255,
-              ram: 980,
-              cpuCores: 3.4,
-              info: {win: 0.634, depth: 6, seldepth: 14, nodes: 142000, nps: 95000},
-            },
-            p2: {
-              slug: '0-error',
-              name: '0 ERROR',
-              version: '1.0.0',
-              bankSeconds: 140,
-              lastTurnMillis: 290,
-              meanTurnMillis: 280,
-              ram: 820,
-              cpuCores: 1.9,
-              info: {win: 0.412, nodes: 31500, nps: 52000},
-            },
-            winHistory: [
-              {turn: 1, p1: 0.51, p2: 0.49},
-              {turn: 2, p1: 0.58, p2: 0.44},
-              {turn: 3, p1: 0.55, p2: 0.48},
-              {turn: 4, p1: 0.47, p2: 0.56},
-              {turn: 5, p1: 0.59, p2: 0.45},
-              {turn: 6, p1: 0.634, p2: 0.412},
-            ],
-          },
-        });
+        fixture.arenaHandle.setLiveState(randLiveState);
         return () => {
           fixture.arenaHandle.setLiveState(fixture.defaultLiveState);
         };
+      },
+    },
+    {
+      name: 'arena-battles-rand-focus-lock',
+      section: 'battles',
+      title: 'Live (RAND Focus-Lock)',
+      path: '/arena/battles/',
+      serial: true,
+      setup: fixture => {
+        fixture.setStreamBattles(true);
+        return () => {
+          fixture.setStreamBattles(false);
+          fixture.arenaHandle.setLiveState(fixture.defaultLiveState);
+        };
+      },
+      beforePage: fixture => {
+        fixture.arenaHandle.setLiveState(randLiveState);
+      },
+      act: async (page, fixture) => {
+        const frameHandle = await page.locator('#ps-viewer-frame').elementHandle();
+        const frame = frameHandle ? await frameHandle.contentFrame() : undefined;
+        if (frame) {
+          await frame.waitForFunction(
+            () => {
+              const status = document.getElementById('status');
+              if (!status) return false;
+              if (status.textContent === 'Loading battle viewer…') return false;
+              if (status.dataset.offline === 'true') {
+                return document.body?.dataset.settled === 'true';
+              }
+              return status.hidden && Boolean(document.querySelector('#battle .innerbattle'));
+            },
+            undefined,
+            {timeout: 10000}
+          );
+        }
+        for (let i = 0; i < 100 && fixture.arenaHandle.getState().sseViewers.battles === 0; i++) {
+          await new Promise(resolve => setTimeout(resolve, 20));
+        }
+        fixture.arenaHandle.setLiveState(fixture.defaultLiveState);
+        await page.waitForSelector('#live-panel-wrap.replay-locked #live-return-btn', {
+          timeout: 5000,
+        });
       },
     },
     {
@@ -2809,10 +2855,11 @@ async function startFixture(): Promise<Fixture> {
   });
   wiki.register(app, wikiInstance);
 
+  let streamBattles = false;
   const server = http.createServer((req, res) => {
     const parsed = new URL(req.url || '/', 'http://127.0.0.1');
     if (
-      parsed.pathname === '/api/battles/stream' ||
+      (parsed.pathname === '/api/battles/stream' && !streamBattles) ||
       parsed.pathname === '/api/admin/stream' ||
       parsed.pathname === '/api/account/diagnostic/stream' ||
       /^\/api\/tournaments\/[^/]+\/stream$/.test(parsed.pathname)
@@ -2874,6 +2921,9 @@ async function startFixture(): Promise<Fixture> {
     cynthiaiId,
     rawVgcTeams,
     canonicalVgcTeams,
+    setStreamBattles: (enabled: boolean) => {
+      streamBattles = enabled;
+    },
     setShowLiveBanner: (show: boolean) => {
       showLiveBanner = show;
       syncStaticLiveBanner(publicDir, show ? origGetRunningTournament() : undefined);
@@ -4604,6 +4654,7 @@ async function createSlotWorkers(
         if (message.type() === 'error') problems.push(message.text());
       });
       page.on('request', req => {
+        if (req.url().includes('/api/battles/stream')) return;
         pendingRequests.add(req);
         if (quietTimer !== undefined) {
           clearTimeout(quietTimer);
