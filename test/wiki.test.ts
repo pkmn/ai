@@ -548,8 +548,60 @@ describe('wiki server routes', () => {
       action: 'preview',
     });
     expect(res.status).toBe(200);
-    expect(await res.text()).toContain('Preview <strong>content</strong>.');
+    const html = await res.text();
+    expect(html).toContain('<section id="wiki-preview" class="wiki-content">');
+    expect(html).toContain('Preview <strong>content</strong>.');
     expect(fs.existsSync(path.join(wikiDir, 'gen9ou.dj'))).toBe(false);
+  });
+
+  test('scopes scaled wiki heading styles to rendered content blocks', async () => {
+    await postWiki('gen9ou', 'scheibo', {
+      content: [
+        '# Gen 9 OU',
+        '',
+        '## Setup',
+        '',
+        '### Details',
+        '',
+        '#### Notes',
+        '',
+        '##### Minor',
+        '',
+        '###### Foot',
+      ].join('\n'),
+      message: 'Add nested headings',
+      action: 'save',
+    });
+
+    const viewHtml = await (await realFetch(`${baseUrl}/wiki/gen9ou`)).text();
+    expect(viewHtml).toContain('<div class="wiki-content"><section id="setup">');
+    expect(viewHtml).toContain('.wiki-content h1,');
+    expect(viewHtml).toContain('text-decoration: none;');
+
+    const histHtml = await (await realFetch(`${baseUrl}/wiki/gen9ou/history`)).text();
+    const sha = /href="\/wiki\/gen9ou\/([0-9a-f]{40})"/.exec(histHtml)![1];
+    const snapHtml = await (await realFetch(`${baseUrl}/wiki/gen9ou/${sha}`)).text();
+    expect(snapHtml).toContain('<div class="wiki-content"><section id="setup">');
+
+    const pagesHtml = await (await realFetch(`${baseUrl}/wiki/pages`)).text();
+    expect(pagesHtml).not.toContain('class="wiki-content"');
+
+    const css = fs.readFileSync(path.join(__dirname, '..', 'static', 'style', 'wiki.css'), 'utf8');
+    const sizeOf = (selector: string) => {
+      const m = new RegExp(`${selector}[^{]*\\{[^}]*font-size:\\s*([0-9.]+)em;`).exec(css);
+      expect(m).not.toBeNull();
+      return Number(m![1]);
+    };
+    const h2 = sizeOf('\\.wiki-content h2');
+    const h3 = sizeOf('\\.wiki-content h3');
+    const h4 = sizeOf('\\.wiki-content h4');
+    const h5 = sizeOf('\\.wiki-content h5');
+    const h6 = sizeOf('\\.wiki-content h6');
+    expect(h2).toBeLessThan(2);
+    expect(h2).toBeGreaterThan(h3);
+    expect(h3).toBeGreaterThan(h4);
+    expect(h4).toBeGreaterThan(h5);
+    expect(h5).toBeGreaterThan(h6);
   });
 
   test('commits saved edits to git with history, snapshots, and unified diffs', async () => {

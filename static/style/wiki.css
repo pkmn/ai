@@ -7,6 +7,45 @@ main img {
   height: auto;
 }
 
+.wiki-content h1,
+.wiki-content h2,
+.wiki-content h3,
+.wiki-content h4,
+.wiki-content h5,
+.wiki-content h6 {
+  color: var(--fg-color);
+  font-weight: bold;
+  line-height: 1.3;
+  text-decoration: none;
+}
+
+.wiki-content h1,
+.wiki-content h2 {
+  margin: 1.5rem 0 0.5rem;
+  font-size: 1.5em;
+}
+
+.wiki-content h3 {
+  margin: 1.25rem 0 0.4rem;
+  font-size: 1.25em;
+}
+
+.wiki-content h4 {
+  margin: 1rem 0 0.35rem;
+  font-size: 1.1em;
+}
+
+.wiki-content h5 {
+  margin: 0.9rem 0 0.3rem;
+  font-size: 1em;
+}
+
+.wiki-content h6 {
+  margin: 0.85rem 0 0.25rem;
+  color: rgb(var(--fg-base) / 65%);
+  font-size: 0.9em;
+}
+
 #wiki-nav {
   margin-top: auto;
   padding-top: 2rem;

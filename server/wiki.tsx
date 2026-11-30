@@ -1683,7 +1683,7 @@ export function register(app: polka.Polka, wiki: Wiki): Wiki {
         logoutReturnTo(viewPath, vis),
         canShowEdit(slug, req, loggedIn)
       ),
-      content: util.raw(renderedHtml),
+      content: <div className='wiki-content'>{util.raw(renderedHtml)}</div>,
     }), isPublic);
   };
 
@@ -1799,7 +1799,9 @@ export function register(app: polka.Polka, wiki: Wiki): Wiki {
     );
     const form = (
       <>
-        {previewHtml !== undefined && <section id='wiki-preview'>{util.raw(previewHtml)}</section>}
+        {previewHtml !== undefined && (
+          <section id='wiki-preview' className='wiki-content'>{util.raw(previewHtml)}</section>
+        )}
         <form id='wiki-editor' method='post' action={actionUrl}>
           <input type='hidden' name='baseSha' value={baseSha} />
           <textarea name='content' spellcheck={true} autofocus={true}>{content}</textarea>
@@ -2165,7 +2167,7 @@ export function register(app: polka.Polka, wiki: Wiki): Wiki {
             <p className='wiki-meta'>
               <a href={`/wiki/${encoded}/${sha}?diff=1`}>View diff</a>
             </p>
-            {util.raw(html)}
+            <div className='wiki-content'>{util.raw(html)}</div>
           </>
         ),
       }), isPublic);
