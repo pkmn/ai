@@ -109,6 +109,7 @@ export interface AgentLadderProfileEntry {
   submittedAt: number;
   role: 'champion' | 'challenger' | 'retired';
   isAnchor: boolean;
+  startedAt: number;
   retiredAt?: number;
   elo: number;
   se: number;
@@ -351,6 +352,7 @@ export function getAgentLadderProfileEntries(
       av.submitted_at,
       le.role,
       le.is_anchor,
+      le.started_at,
       le.retired_at,
       le.elo,
       le.se,
@@ -433,6 +435,7 @@ export function getAgentLadderProfileEntries(
     submittedAt: r.submitted_at as number,
     role: r.role as 'champion' | 'challenger' | 'retired',
     isAnchor: (r.is_anchor as number) === 1,
+    startedAt: r.started_at as number,
     retiredAt: (r.retired_at as number | null) ?? undefined,
     elo: r.elo as number,
     se: r.se as number,

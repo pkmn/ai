@@ -899,6 +899,11 @@ describe('populated Arena leaderboard views', () => {
     const foulProfileHtml = await h.getText('/projects/foul-play/');
     expect(foulProfileHtml).not.toMatch(/Athena[\s\S]{0,80}Nemesis/);
     expect(foulProfileHtml).toContain('Page 1 of 8 (183 matches)');
+    expect(foulProfileHtml).toContain('Best rank #1 achieved ');
+    expect(foulProfileHtml).toContain('Peak Elo achieved on ');
+    expect(foulProfileHtml).toContain('Peak GXE achieved ');
+    expect(foulProfileHtml).toContain('Entered ladder ');
+    expect(foulProfileHtml).toContain('d on ladder');
     expect(foulProfileHtml).not.toContain('Page 1 of 4 (80 matches)');
     expect((foulProfileHtml.match(/class="battle-row" data-ver=/g) ?? [])).toHaveLength(25);
 

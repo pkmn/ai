@@ -135,6 +135,57 @@ interface LadderLink {
   name: string;
 }
 
+function formatPeakHtml(opts: {
+  bestRank?: number;
+  bestRankAt?: number;
+  maxElo: number;
+  maxEloSe: number;
+  maxEloAt?: number;
+  maxEloVersion?: string;
+  maxGxe: number;
+  maxGxeAt?: number;
+}): string {
+  const pCi = Math.round(1.96 * opts.maxEloSe);
+  const pGxe = opts.maxGxe.toFixed(1);
+  const rankTip = opts.bestRank !== undefined && opts.bestRankAt !== undefined
+    ? util.localizedTitle([
+      {prefix: `Best rank #${opts.bestRank} achieved `, epoch: opts.bestRankAt, format: 'date'},
+    ])
+    : {};
+  const eloParts: util.LocalizedTitlePart[] = [];
+  if (opts.maxEloVersion) {
+    eloParts.push(
+      opts.maxEloAt !== undefined
+        ? {
+          prefix: `Peak Elo achieved on ${opts.maxEloVersion} · `,
+          epoch: opts.maxEloAt,
+          format: 'date',
+        }
+        : `Peak Elo achieved on ${opts.maxEloVersion}`
+    );
+  } else if (opts.maxEloAt !== undefined) {
+    eloParts.push({prefix: 'Peak Elo achieved ', epoch: opts.maxEloAt, format: 'date'});
+  }
+  const eloTip = util.localizedTitle(eloParts);
+  const gxeTip = opts.maxGxeAt !== undefined
+    ? util.localizedTitle([{prefix: 'Peak GXE achieved ', epoch: opts.maxGxeAt, format: 'date'}])
+    : {};
+  return String(
+    <>
+      {opts.bestRank !== undefined && (
+        <>
+          <span {...rankTip}><strong>#{opts.bestRank}</strong></span>
+          {' · '}
+        </>
+      )}
+      <span {...eloTip}>
+        {Math.round(opts.maxElo)} <span className='muted'>±{pCi}</span>
+      </span>{' '}
+      <span className='muted' {...gxeTip}>({pGxe}% GXE)</span>
+    </>
+  );
+}
+
 function buildVersionDynamicStats(
   entry: db.AgentLadderProfileEntry,
   adjacentLos: ReadonlyMap<number, number>,
@@ -199,14 +250,15 @@ function buildVersionDynamicStats(
 
   let peak: string;
   if (entry.settledAt !== undefined && entry.maxElo !== undefined) {
-    const pCi = Math.round(1.96 * (entry.maxEloSe ?? entry.se));
-    const pGxe = (entry.maxGxe ?? entry.gxe).toFixed(1);
-    peak = String(
-      <>
-        {entry.bestRank !== undefined && <><strong>#{entry.bestRank}</strong> · </>}
-        {Math.round(entry.maxElo)} <span className='muted'>±{pCi} ({pGxe}% GXE)</span>
-      </>
-    );
+    peak = formatPeakHtml({
+      bestRank: entry.bestRank,
+      bestRankAt: entry.bestRankAt,
+      maxElo: entry.maxElo,
+      maxEloSe: entry.maxEloSe ?? entry.se,
+      maxEloAt: entry.maxEloAt,
+      maxGxe: entry.maxGxe ?? entry.gxe,
+      maxGxeAt: entry.maxGxeAt,
+    });
   } else {
     peak = String(<span className='muted'>Unsettled</span>);
   }
@@ -278,14 +330,19 @@ function buildAllVersionsDynamicStats(
 
   let peak = base.peak;
   if (familyStats?.maxElo !== undefined) {
-    const pCi = Math.round(1.96 * (familyStats.maxEloSe ?? rep.se));
-    const pGxe = (familyStats.maxGxe ?? rep.gxe).toFixed(1);
-    peak = String(
-      <>
-        {familyStats.bestRank !== undefined && <><strong>#{familyStats.bestRank}</strong> · </>}
-        {Math.round(familyStats.maxElo)} <span className='muted'>±{pCi} ({pGxe}% GXE)</span>
-      </>
-    );
+    const maxEloVersion = familyStats.maxEloVersionId !== undefined
+      ? entries.find(e => e.versionId === familyStats.maxEloVersionId)?.version
+      : undefined;
+    peak = formatPeakHtml({
+      bestRank: familyStats.bestRank,
+      bestRankAt: familyStats.bestRankAt,
+      maxElo: familyStats.maxElo,
+      maxEloSe: familyStats.maxEloSe ?? rep.se,
+      maxEloAt: familyStats.maxEloAt,
+      maxEloVersion,
+      maxGxe: familyStats.maxGxe ?? rep.gxe,
+      maxGxeAt: familyStats.maxGxeAt,
+    });
   }
 
   let streak = base.streak;
@@ -669,6 +726,21 @@ function renderVersionsPane(opts: {
           if (isRetired) classes.push('secondary');
           if (idx >= util.TABLE_PAGE_SIZE) classes.push('hide');
 
+          const tenureParts: util.LocalizedTitlePart[] = [];
+          if (e.startedAt > 0) {
+            tenureParts.push({prefix: 'Entered ladder ', epoch: e.startedAt, format: 'date'});
+            if (isRetired && e.retiredAt) {
+              tenureParts.push({prefix: 'Retired ', epoch: e.retiredAt, format: 'date'});
+            }
+            const tenureEnd = isRetired && e.retiredAt ? e.retiredAt : nowSec;
+            const tenureDays = Math.max(0, Math.floor((tenureEnd - e.startedAt) / 86400));
+            tenureParts.push(`${tenureDays}d on ladder`);
+          }
+          const submittedTitle: util.LocalizedTitlePart[] = [
+            {prefix: 'Submitted ', epoch: e.submittedAt},
+            ...tenureParts,
+          ];
+
           return [
             <tr
               className={classes.join(' ')}
@@ -676,7 +748,7 @@ function renderVersionsPane(opts: {
               data-vrow={e.version}
               aria-expanded='false'
             >
-              <td>
+              <td {...util.localizedTitle(tenureParts)}>
                 <span className='battle-toggle' aria-hidden='true'>▸</span>
                 {isPrimary
                   ? <code><strong>{e.version}</strong></code>
@@ -704,7 +776,7 @@ function renderVersionsPane(opts: {
                 <util.Time
                   epoch={e.submittedAt}
                   format='date'
-                  title={[{prefix: 'Submitted ', epoch: e.submittedAt}]}
+                  title={submittedTitle}
                 />
               </td>
             </tr>,
@@ -1575,7 +1647,9 @@ function buildProfileScript(
         pkmnTime.localize(rankEl);
         document.getElementById('stat-elo').innerHTML = s.elo;
         document.getElementById('stat-gxe').innerHTML = s.gxe;
-        document.getElementById('stat-peak').innerHTML = s.peak;
+        const peakEl = document.getElementById('stat-peak');
+        peakEl.innerHTML = s.peak;
+        pkmnTime.localize(peakEl);
         document.getElementById('stat-record').innerHTML = s.record;
         document.getElementById('stat-streak').innerHTML = s.streak;
         document.getElementById('stat-telemetry').innerHTML = s.telemetry;
@@ -1968,6 +2042,9 @@ export function buildAgentProfileDocument(opts: {
           ? Math.round(familyStats.maxEloSe * 10) / 10
           : undefined,
         maxEloAt: familyStats.maxEloAt,
+        maxEloVersion: familyStats.maxEloVersionId !== undefined
+          ? agentEntries.find(e => e.versionId === familyStats.maxEloVersionId)?.version
+          : undefined,
         maxGxe: familyStats.maxGxe !== undefined
           ? Math.round(familyStats.maxGxe * 10) / 10
           : undefined,
