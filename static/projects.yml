@@ -797,6 +797,17 @@
   platform:
     - name: Pokémon Showdown!
       url: https://github.com/smogon/pokemon-showdown
+- name: pokeuraou
+  active: 2026 # September 10
+  source: https://github.com/Ikazuchisdiary/pokeuraou
+  engine:
+    - Custom
+    - name: pokemon-showdown
+      url: https://github.com/smogon/pokemon-showdown
+  language: [Python, Rust]
+  platform:
+    - name: Pokémon Showdown!
+      url: https://github.com/smogon/pokemon-showdown
 - name: mikumiku
   site: https://www.smogon.com/forums/threads/3789199/
   active: 2026 # September 24
