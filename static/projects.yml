@@ -720,7 +720,7 @@
 - name: Laplace
   site: https://www.smogon.com/forums/threads/3785303/
   active: 2026 # June 5
-  license: Apache-2.0
+  license: MIT
   source: https://github.com/influxtion/Laplace-Pokemon-Showdown-AI
   engine:
     - name: poke-engine
