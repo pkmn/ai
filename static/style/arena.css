@@ -196,7 +196,7 @@ table.matrix {
 
 table.matrix th,
 table.matrix td {
-  padding: 0.4rem 0.65rem;
+  padding: 0.4rem 0.5rem;
   text-align: center;
   border-top: 1px solid rgb(var(--fg-base) / 12%);
   border-right: 1px solid rgb(var(--fg-base) / 8%);
@@ -206,6 +206,8 @@ table.matrix thead th {
   color: rgb(var(--fg-base) / 75%);
   font-weight: 600;
   font-size: 0.8em;
+  line-height: 1.15;
+  vertical-align: bottom;
   border-top: none;
   border-bottom: 1px solid rgb(var(--fg-base) / 20%);
 }
@@ -215,7 +217,10 @@ table.matrix td:first-child {
   position: sticky;
   left: 0;
   z-index: 1;
+  max-width: 188px;
+  overflow: hidden;
   text-align: left;
+  text-overflow: ellipsis;
   background-color: var(--bg-color);
   border-right: 1px solid rgb(var(--fg-base) / 20%);
 }
@@ -231,6 +236,37 @@ table.matrix tbody td:first-child {
 table.matrix td.diag {
   color: rgb(var(--fg-base) / 25%);
   background-color: rgb(var(--fg-base) / 4%);
+}
+
+table.matrix .th-name {
+  display: block;
+  max-width: 82px;
+  margin: 0 auto;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+table.matrix .th-name.can-wrap {
+  display: -webkit-box;
+  white-space: normal;
+  word-break: normal;
+  overflow-wrap: normal;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+table.matrix .th-ver {
+  display: block;
+  max-width: 82px;
+  margin: 2px auto 0;
+  overflow: hidden;
+  color: rgb(var(--fg-base) / 50%);
+  font-weight: 400;
+  font-size: 0.85em;
+  font-family: var(--monospace);
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .sub {
@@ -517,6 +553,45 @@ tr.battle-row.expanded .battle-toggle {
 }
 
 /* clean-css ignore:end */
+
+@media (width >= 940px) {
+  table.matrix {
+    width: 100%;
+    table-layout: fixed;
+  }
+
+  table.matrix th:first-child,
+  table.matrix td:first-child {
+    width: 188px;
+  }
+
+  table.matrix .th-name,
+  table.matrix .th-ver {
+    max-width: none;
+  }
+
+  table.matrix.compact th,
+  table.matrix.compact td {
+    padding: 0.34rem 0.24rem;
+    font-size: 0.87em;
+  }
+
+  table.matrix.compact th:first-child,
+  table.matrix.compact td:first-child {
+    width: 178px;
+    padding: 0.34rem 0.5rem;
+    font-size: 0.88em;
+  }
+
+  table.matrix.compact thead th:not(:first-child) {
+    padding: 0.32rem 0.22rem;
+    font-size: 0.75em;
+  }
+
+  table.matrix.compact .sub {
+    font-size: 0.76em;
+  }
+}
 
 @media (width < 768px) {
   .ai-strip,

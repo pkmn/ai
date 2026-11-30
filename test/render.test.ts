@@ -803,12 +803,37 @@ describe('populated Arena leaderboard views', () => {
     expect(threePoint![1] - threePoint![0]).toBeGreaterThan((threePoint![2] - threePoint![1]) * 5);
   });
 
-  test('renders head-to-head matchup matrix across active entries', async () => {
+  test('renders filter-responsive head-to-head matchup matrices with version headers', async () => {
     const lbHtml = await h.getText('/arena/ladders/rby/');
-    const matrixHeadMatch =
-      /<table class="matrix">\s*<thead>\s*<tr>([\s\S]*?)<\/tr>\s*<\/thead>/.exec(lbHtml);
-    expect(matrixHeadMatch).not.toBeNull();
-    expect(matrixHeadMatch![1].match(/<th\b/g) ?? []).toHaveLength(4);
+    const matchupsMatch = /<section id="matchups">([\s\S]*?)<\/section>/.exec(lbHtml);
+    expect(matchupsMatch).not.toBeNull();
+    const matchupsHtml = matchupsMatch![1];
+
+    const paneHeaderCount = (mode: string) => {
+      const paneRe = new RegExp(
+        `data-mode="${mode}"[^>]*>[\\s\\S]*?` +
+        '<table class="matrix">\\s*<thead>\\s*<tr>([\\s\\S]*?)<\\/tr>'
+      );
+      const m = paneRe.exec(matchupsHtml);
+      expect(m).not.toBeNull();
+      return (m![1].match(/<th\b/g) ?? []).length;
+    };
+
+    // Active: 5 active entries (including secondary anchor + provisional) -> 1 corner + 5 cols.
+    expect(paneHeaderCount('active')).toBe(6);
+    // Best: 4 distinct agents -> 1 corner + 4 cols.
+    expect(paneHeaderCount('best')).toBe(5);
+    // All: 6 entries (including retired jaxcalibur 1.0.0) -> 1 corner + 6 cols.
+    expect(paneHeaderCount('all')).toBe(7);
+
+    // Every column header always renders independent name + version lines; multi-word names wrap.
+    expect(matchupsHtml).toContain(
+      '<span class="th-name can-wrap">Foul Play</span><span class="th-ver">1.4.0</span>'
+    );
+    expect(matchupsHtml).toContain(
+      '<span class="th-name">Metamon</span><span class="th-ver">1.2.0</span>'
+    );
+    expect(matchupsHtml).not.toContain('matrix compact');
     expect(lbHtml).toContain('<td class="diag">—</td>');
     expect(lbHtml).toContain('hm-w4');
     expect(lbHtml).toContain('hm-l4');
@@ -5611,5 +5636,98 @@ describe('project profile wiki visibility gating', () => {
     }, NOW, {publicDir: '', projectMeta: new Map(), profileSlugs: new Set()}));
     expect(html).toContain('Elapsed <tt id="live-elapsed">3m 42s</tt>');
     expect(html).toContain(`data-title-tmpl="Started {0}" data-title-epochs="${NOW - 222}"`);
+  });
+
+  test('truncates history and matchups to top 10 per filter and uses compact matrix', async () => {
+    const capDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-ai-cap-'));
+    const capPublic = path.join(capDir, 'public');
+    fs.mkdirSync(capPublic, {recursive: true});
+    const capDb = new Database(':memory:', {now: NOW});
+    try {
+      capDb.syncLadders(undefined, NOW);
+      forceLadderActive(capDb, 'gen1ou20261109');
+      // Seed 12 distinct active projects (> 10 cap) plus 1 retired version.
+      const capProjects = [
+        {name: 'Foul Play', slug: 'foul-play'},
+        {name: 'Metamon', slug: 'metamon'},
+        {name: 'Jaxcalibur', slug: 'jaxcalibur'},
+        {name: 'Athena', slug: 'athena'},
+        {name: 'Eevenator', slug: 'eevenator'},
+        {name: 'CynthiAI', slug: 'cynthiai'},
+        {name: 'PokeML', slug: 'pokeml'},
+        {name: 'Metagrok', slug: 'metagrok'},
+        {name: 'PokeChamp', slug: 'pokechamp'},
+        {name: 'Dolly', slug: 'dolly'},
+        {name: 'Meloetta', slug: 'meloetta'},
+        {name: 'Shanai', slug: 'shanai'},
+      ];
+      const capYaml = capProjects.map((p, i) => (
+        `- name: ${p.name}\n  active: 2026\n  arena:\n    owners:\n` +
+        `      dev${i}: dev${i}.${10000 + i}\n`
+      )).join('');
+      capDb.syncProjectsFromYaml(capYaml, path.join(capDir, 'avatars'), NOW);
+      const versionIds: number[] = [];
+      for (const p of capProjects) {
+        capDb.setAgentLadders(p.slug, ALL_SLOTS, NOW);
+        const vid = createVersionAndPassSmoke(capDb, p.slug, '1.0.0', ['gen1ou20261109'], DAY_1);
+        versionIds.push(vid);
+      }
+      let ts = DAY_1 + 300;
+      for (let i = 1; i < versionIds.length; i++) {
+        playMatch(capDb, 'gen1ou20261109', versionIds[0], versionIds[i], 'W', 'W', ts++);
+      }
+      // Retire foul-play 1.0.0 and submit 2.0.0 after cooldown so Active/Best/All differ.
+      const fpNewAt = DAY_1 + 15 * 86400;
+      capDb.db.prepare(
+        "UPDATE ladder_entries SET role = 'retired', retired_at = ? " +
+        'WHERE ladder_id = ? AND version_id = ?'
+      ).run(fpNewAt - 10, 'gen1ou20261109', versionIds[0]);
+      const fpNew = createVersionAndPassSmoke(
+        capDb, 'foul-play', '2.0.0', ['gen1ou20261109'], fpNewAt
+      );
+
+      ts = fpNewAt + 100;
+      for (let i = 1; i < versionIds.length; i++) {
+        playMatch(capDb, 'gen1ou20261109', fpNew, versionIds[i], 'W', 'W', ts++);
+      }
+
+      const capH = await startRenderHarness({db: capDb, publicDir: capPublic, now: ts + 60});
+      try {
+        const lbHtml = await capH.getText('/arena/ladders/rby/');
+        const historySection =
+          /<section id="history">([\s\S]*?)<\/section>/.exec(lbHtml)?.[1] ?? '';
+        const matchupsSection =
+          /<section id="matchups">([\s\S]*?)<\/section>/.exec(lbHtml)?.[1] ?? '';
+
+        for (const mode of ['active', 'best', 'all'] as const) {
+          const hPane = new RegExp(
+            `data-mode="${mode}"[^>]*>([\\s\\S]*?)<\\/figure>`
+          ).exec(historySection);
+          expect(hPane).not.toBeNull();
+          expect(hPane![1].match(/<polyline\b/g) ?? []).toHaveLength(10);
+
+          const mPane = new RegExp(
+            `data-mode="${mode}"[^>]*>[\\s\\S]*?` +
+            '<table class="matrix compact">\\s*<thead>\\s*<tr>([\\s\\S]*?)<\\/tr>'
+          ).exec(matchupsSection);
+          expect(mPane).not.toBeNull();
+          // 1 corner header + 10 capped participant columns.
+          expect(mPane![1].match(/<th\b/g) ?? []).toHaveLength(11);
+        }
+
+        // Retired foul-play 1.0.0 appears in `all` matchups, not in `active` or `best`.
+        const activeMatchups =
+          /data-mode="active"[^>]*>([\s\S]*?)<\/table>/.exec(matchupsSection)![1];
+        const allMatchups =
+          /data-mode="all"[^>]*>([\s\S]*?)<\/table>/.exec(matchupsSection)![1];
+        expect(activeMatchups).not.toContain('Foul Play 1.0.0');
+        expect(allMatchups).toContain('Foul Play 1.0.0 (retired)');
+      } finally {
+        await capH.close();
+      }
+    } finally {
+      capDb.close();
+      fs.rmSync(capDir, {recursive: true, force: true});
+    }
   });
 });

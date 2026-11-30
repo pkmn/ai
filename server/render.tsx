@@ -83,6 +83,7 @@ const LADDER_SCRIPT = `
     const nextBtn = document.getElementById('standings-pager-next');
     const pageSize = (pager && Number(pager.dataset.pageSize)) || ${util.TABLE_PAGE_SIZE};
     const historySec = document.getElementById('history');
+    const matchupsSec = document.getElementById('matchups');
     let mode = 'active';
     let page = 1;
 
@@ -111,6 +112,7 @@ const LADDER_SCRIPT = `
         row.classList.toggle('hide', !visible.has(row));
       });
       syncVerSection(historySec);
+      syncVerSection(matchupsSec);
     };
 
     verRadios.forEach(r => r.addEventListener('change', () => {
@@ -3165,40 +3167,11 @@ function renderHistorySection(
 }
 
 function renderMatchupsSection(
-  entries: db.LeaderboardEntryView[],
-  pairs: db.PairAggregateRow[],
-  links: AgentLinkContext,
-  ladderStatus?: db.LadderStatus
+  selected: readonly ClassifiedLadderEntry[],
+  pairs: readonly db.PairAggregateRow[],
+  links: AgentLinkContext
 ): {node: util.Child; isEmpty: boolean} {
-  const isArchived = ladderStatus === 'archived';
-  const ranked = entries
-    .filter(e => (
-      isArchived
-        ? e.rankCurrent !== undefined
-        : (e.role === 'champion' || e.role === 'challenger') && e.rankCurrent !== undefined
-    ))
-    .sort((a, b) => a.rankCurrent! - b.rankCurrent!)
-    .slice(0, 20);
-
-  let participants = ranked;
-  if (participants.length < 2) {
-    if (isArchived) {
-      const seenAgent = new Set<number>();
-      participants = [];
-      for (const e of entries) {
-        if (e.matches <= 0 || seenAgent.has(e.agentId)) continue;
-        seenAgent.add(e.agentId);
-        participants.push(e);
-        if (participants.length >= 20) break;
-      }
-    } else {
-      participants = entries
-        .filter(e => e.role === 'champion' && e.matches > 0)
-        .slice(0, 20);
-    }
-  }
-
-  if (participants.length < 2) {
+  if (selected.length < 2) {
     return {
       node: <p className='empty-state muted'>Not enough entrants for matchups yet.</p>,
       isEmpty: true,
@@ -3210,14 +3183,33 @@ function renderMatchupsSection(
     pairMap.set(`${p.lowVersionId}:${p.highVersionId}`, p);
   }
 
+  const isCompact = selected.length >= 9;
+
   // Note: `&nbsp;` prevents `site`'s `html-minifier` (`removeEmptyElements: true`)
   // from stripping the top-left corner `<th>` cell.
-  const colHeaders = participants.map(p => <th>{p.agentName}</th>);
+  const colHeaders = selected.map(item => {
+    const p = item.entry;
+    const canWrap = p.agentName.includes(' ');
+    const tip = `${p.agentName} ${p.version}${item.isRetired ? ' (retired)' : ''}`;
+    return (
+      <th title={tip}>
+        <span className={canWrap ? 'th-name can-wrap' : 'th-name'}>{p.agentName}</span>
+        <span className='th-ver'>{p.version}</span>
+      </th>
+    );
+  });
 
-  const bodyRows = participants.map(rowEntry => {
+  const bodyRows = selected.map(rowItem => {
+    const rowEntry = rowItem.entry;
     const rowHref = resolveAgentHref(links, rowEntry.agentSlug, rowEntry.agentName);
+    const rowClasses: string[] = [];
+    if (rowItem.isRetired || rowItem.isSecondaryActive) rowClasses.push('secondary');
+    if (rowItem.isProvisional) rowClasses.push('provisional');
+    const rowTip =
+      `${rowEntry.agentName} ${rowEntry.version}${rowItem.isRetired ? ' (retired)' : ''}`;
 
-    const cells = participants.map(colEntry => {
+    const cells = selected.map(colItem => {
+      const colEntry = colItem.entry;
       if (rowEntry.versionId === colEntry.versionId) {
         return <td className='diag'>—</td>;
       }
@@ -3252,9 +3244,9 @@ function renderMatchupsSection(
     });
 
     return (
-      <tr>
-        <td>
-          {renderAgentLink(rowEntry.agentName, rowHref, true)}{' '}
+      <tr className={rowClasses.length > 0 ? rowClasses.join(' ') : undefined}>
+        <td title={rowTip}>
+          {renderAgentLink(rowEntry.agentName, rowHref, rowItem.isRankedPrimary)}{' '}
           <code className='muted'>{rowEntry.version}</code>
         </td>
         {cells}
@@ -3265,7 +3257,7 @@ function renderMatchupsSection(
   return {
     node: (
       <div className='table-wrap'>
-        <table className='matrix'>
+        <table className={isCompact ? 'matrix compact' : 'matrix'}>
           <thead>
             <tr>
               <th>{util.raw('&nbsp;')}</th>
@@ -3745,7 +3737,11 @@ function renderLadderHtml(opts: {
     best: renderHistorySection(l, selectedByMode.best, snapshots, nowSec, 'best'),
     all: renderHistorySection(l, selectedByMode.all, snapshots, nowSec, 'all'),
   };
-  const matchupsRes = renderMatchupsSection(entries, pairs, links, l.status);
+  const matchupsByMode = {
+    active: renderMatchupsSection(selectedByMode.active, pairs, links),
+    best: renderMatchupsSection(selectedByMode.best, pairs, links),
+    all: renderMatchupsSection(selectedByMode.all, pairs, links),
+  };
 
   const ladderContent = String(
     <>
@@ -3823,9 +3819,20 @@ function renderLadderHtml(opts: {
           </div>
         ))}
       </section>
-      <section id='matchups' className={matchupsRes.isEmpty || isUpcoming ? 'hide' : undefined}>
+      <section
+        id='matchups'
+        className={matchupsByMode.active.isEmpty || isUpcoming ? 'hide' : undefined}
+      >
         <h3><a href='#matchups' className='subtle'>Matchups</a></h3>
-        {matchupsRes.node}
+        {LADDER_VERSION_MODES.map(m => (
+          <div
+            className={m === 'active' ? 'ver-pane' : 'ver-pane hide'}
+            data-mode={m}
+            data-empty={matchupsByMode[m].isEmpty ? 'true' : undefined}
+          >
+            {matchupsByMode[m].node}
+          </div>
+        ))}
       </section>
       {ladderBottomNote}
       <script>{util.raw(LADDER_SCRIPT)}</script>
