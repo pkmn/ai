@@ -1352,6 +1352,38 @@ describe('Coordinator', () => {
     }
   });
 
+  test('maintenance.sh loads compiled parseMacSoftwareUpdate without hiding errors', () => {
+    const script = fs.readFileSync(root('arena', 'scripts', 'maintenance.sh'), 'utf8');
+    expect(script).toContain(
+      'export PATH="/opt/arena/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"'
+    );
+    expect(script).toContain('path.join(process.env.REPO_DIR, "build", "server", "system")');
+    expect(script).toContain('if (res.error || !/No new software available');
+    expect(script).toContain("' >/dev/null || true");
+    expect(script).not.toContain('>/dev/null 2>&1 || true');
+
+    const rawOut = execFileSync(process.execPath, [
+      '-e',
+      'const path = require("path");' +
+        'const {parseMacSoftwareUpdate} = require(' +
+        '  path.join(process.env.REPO_DIR, "build", "server", "system")' +
+        ');' +
+        'process.stdout.write(JSON.stringify([' +
+        '  parseMacSoftwareUpdate("No new software available.\\n", 1000),' +
+        '  parseMacSoftwareUpdate(' +
+        '    "* Label: macOS 15.6\\n\\tTitle: macOS 15.6, Action: restart\\n", 2000' +
+        '  )' +
+        ']));',
+    ], {
+      encoding: 'utf8',
+      env: {...process.env, REPO_DIR: root()},
+    });
+    expect(JSON.parse(rawOut)).toEqual([
+      {pending: 0, rebootRequired: false, checkedAt: 1000},
+      {pending: 1, rebootRequired: true, checkedAt: 2000, summary: 'macOS 15.6'},
+    ]);
+  });
+
   test('timerSettingsForFormat respects custom VGC Timer rules', () => {
     const customVgc = serverArena.timerSettingsForFormat('gen9doublesou', ['VGC Timer']);
     expect(customVgc.startingSeconds).toBe(420);

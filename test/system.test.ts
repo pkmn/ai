@@ -124,6 +124,22 @@ describe('system telemetry parsers & TrafficTracker', () => {
       checkedAt: 2000,
       summary: 'macOS Sequoia 15.5-24F74',
     });
+
+    expect(system.parseMacSoftwareUpdate('No new software available.\n', 2100)).toEqual({
+      pending: 0,
+      rebootRequired: false,
+      checkedAt: 2100,
+    });
+
+    expect(system.parseMacSoftwareUpdate(
+      '* Label: Update A\n* Label: Update B\n* Label: Update C\n* Label: Update D\n',
+      2200
+    )).toEqual({
+      pending: 4,
+      rebootRequired: false,
+      checkedAt: 2200,
+      summary: 'Update A, Update B, Update C',
+    });
   });
 
   test('TrafficTracker aggregates visitors, requests, error rates, latency', () => {

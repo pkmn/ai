@@ -9,6 +9,8 @@
 #      `/opt/arena/state/updates-status.json` so `softwareupdated` never wakes mid-match.
 set -euo pipefail
 
+export PATH="/opt/arena/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 STATE_DIR="/opt/arena/state"
 MAINT_LOCK="${STATE_DIR}/maintenance.lock"
@@ -84,13 +86,13 @@ if [[ "$(uname -s)" == "Darwin" ]] && [[ -x /usr/sbin/softwareupdate ]] && comma
       killSignal: "SIGKILL",
     });
     const sw = `${res.stdout || ""}\n${res.stderr || ""}`;
-    if (!/No new software available|\*\s*Label:/i.test(sw)) process.exit(0);
+    if (res.error || !/No new software available|\*\s*Label:/i.test(sw)) process.exit(0);
     const payload = parseMacSoftwareUpdate(sw, Math.floor(Date.now() / 1000));
     const file = process.env.UPDATES_FILE;
     const tmp = `${file}.tmp.${process.pid}`;
     fs.writeFileSync(tmp, JSON.stringify(payload) + "\n", {mode: 0o600});
     fs.renameSync(tmp, file);
-  ' >/dev/null 2>&1 || true
+  ' >/dev/null || true
 fi
 
 exit "$ARCHIVE_RC"
