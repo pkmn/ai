@@ -21,12 +21,6 @@ export interface AgentInfo extends PublicAgentInfo {
   policy?: Record<string, number>;
 }
 
-export interface TurnAiTelemetry {
-  turn: number;
-  p1?: PublicAgentInfo;
-  p2?: PublicAgentInfo;
-}
-
 export type ParsedAgentStdout =
   {kind: 'ready'} |
   {kind: 'info'; info: AgentInfo} |
@@ -306,41 +300,12 @@ export function injectAiLogLines(
   return out.join('\n');
 }
 
-export function extractAiTelemetry(lines: readonly string[]): TurnAiTelemetry[] {
-  const byTurn = new Map<number, TurnAiTelemetry>();
-  let currentTurn = 0;
-  for (const line of lines) {
-    if (line.startsWith('|turn|')) {
-      const turn = parseInt(line.slice('|turn|'.length), 10);
-      if (Number.isInteger(turn) && turn >= 0) currentTurn = turn;
-      continue;
-    }
-    if (!line.startsWith('|ai|')) continue;
-    const parsed = parseAiLogLine(line);
-    if (!parsed) continue;
-    let entry = byTurn.get(currentTurn);
-    if (!entry) {
-      entry = {turn: currentTurn};
-      byTurn.set(currentTurn, entry);
-    }
-    entry[parsed.slot] = parsed.info;
-  }
-  return [...byTurn.values()].sort((a, b) => a.turn - b.turn);
-}
-
 function stripOptionalRoomPrefix(trimmed: string): string {
   if (!trimmed.startsWith('|')) return trimmed;
   const secondPipe = trimmed.indexOf('|', 1);
   return secondPipe >= 0 && trimmed.slice(1, secondPipe).startsWith('battle-')
     ? trimmed.slice(secondPipe + 1).trim()
     : trimmed.slice(1).trim();
-}
-
-export function isAgentInfoLine(rawLine: string): boolean {
-  const withoutCr = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
-  if (hasEmbeddedControlChars(withoutCr)) return false;
-  const body = stripOptionalRoomPrefix(withoutCr.trim()).toLowerCase();
-  return body === '/info' || body.startsWith('/info ');
 }
 
 export function parseAgentInfoLine(rawLine: string): AgentInfo | undefined {

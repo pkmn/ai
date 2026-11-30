@@ -174,9 +174,6 @@ describe('parseAgentStdoutLine', () => {
       kind: 'info',
       info: {policy: {'team 1234': 1}},
     });
-    expect(protocol.isAgentInfoLine('|battle-gen9ou-1|/info {"win":0.5}')).toBe(true);
-    expect(protocol.isAgentInfoLine('/info bad')).toBe(true);
-    expect(protocol.isAgentInfoLine('move 1')).toBe(false);
     expect(protocol.parseAgentInfoLine('|battle-gen9ou-1|/info {"win":0.5}')).toEqual({win: 0.5});
     expect(protocol.parseAgentInfoLine('/info bad')).toBeUndefined();
     const oversized = `/info {"win":0.5,"pad":"${'x'.repeat(protocol.MAX_INFO_LINE_CHARS)}"}`;
@@ -215,6 +212,30 @@ describe('parseAgentStdoutLine', () => {
 });
 
 describe('agent info public formatting and |ai| log helpers', () => {
+  const extractAiTelemetry = (lines: readonly string[]) => {
+    const byTurn = new Map<
+      number,
+      {turn: number; p1?: protocol.PublicAgentInfo; p2?: protocol.PublicAgentInfo}
+    >();
+    let currentTurn = 0;
+    for (const line of lines) {
+      if (line.startsWith('|turn|')) {
+        const turn = parseInt(line.slice('|turn|'.length), 10);
+        if (Number.isInteger(turn) && turn >= 0) currentTurn = turn;
+        continue;
+      }
+      if (!line.startsWith('|ai|')) continue;
+      const parsed = protocol.parseAiLogLine(line);
+      if (!parsed) continue;
+      let entry = byTurn.get(currentTurn);
+      if (!entry) {
+        entry = {turn: currentTurn};
+        byTurn.set(currentTurn, entry);
+      }
+      entry[parsed.slot] = parsed.info;
+    }
+    return [...byTurn.values()].sort((a, b) => a.turn - b.turn);
+  };
   test('toPublicAgentInfo strips policy while rounding win to 4 decimal places', () => {
     expect(
       protocol.toPublicAgentInfo({
@@ -281,7 +302,7 @@ describe('agent info public formatting and |ai| log helpers', () => {
     expect(lines.indexOf('|ai|p2|{"win":0.41}')).toBeGreaterThan(lines.indexOf('|turn|1'));
     expect(lines.indexOf('|ai|p2|{"win":0.41}')).toBeLessThan(lines.indexOf('|turn|2'));
 
-    expect(protocol.extractAiTelemetry(lines)).toEqual([
+    expect(extractAiTelemetry(lines)).toEqual([
       {turn: 0, p1: {win: 0.51, nodes: 1000}},
       {
         turn: 1,
@@ -333,7 +354,7 @@ describe('agent info public formatting and |ai| log helpers', () => {
       '|ai|p1|{"wall":12,"ram":800,"choices":1}',
       '|ai|p2|{"wall":20,"ram":400,"choices":4}',
     ]);
-    expect(protocol.extractAiTelemetry(lines)).toEqual([
+    expect(extractAiTelemetry(lines)).toEqual([
       {turn: 1, p1: {win: 0.65, depth: 6}},
     ]);
   });
