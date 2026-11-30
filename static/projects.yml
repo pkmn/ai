@@ -1042,3 +1042,13 @@
   platform:
     - name: Pokémon Showdown!
       url: https://github.com/smogon/pokemon-showdown
+- identifier: Mamun
+  paper: Mamun:2026
+  # paper: Mamun:2026b
+  # paper: Mamun:2026c
+  active: 2026 # November 19
+  engine: Custom
+  language: [Rust, Python]
+  platform:
+    - name: Pokémon Showdown!
+      url: https://github.com/smogon/pokemon-showdown

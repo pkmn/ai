@@ -76,6 +76,7 @@ const RANKING = [
   'Chimera', // #6 vgc.bot OTS Random & #10 OTS
   'hotpot01', // #4 vgc.bot CTS Random & #12 CTS
   'CalmMindAI', // VGC 1627 Elo/70.5% GXE/1664 Glicko & #8 vgc.bot CTS
+  'Mamun', // top 500 on 7 gen9 singles ladders (#7 UU, #24 LC, #49 Ubers, #348 OU)
   'IHTFP Abra', // reached #8 in gen4randombattle, ~1693 Elo
   'Athena', // reached #33 in gen7randombattle, ~1800 Elo
   'Future Sight', // reached top 1000 in gen8ou, ~1550-1650 Elo
