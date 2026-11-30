@@ -562,7 +562,7 @@
     owners:
       spktrm: spktrm.620853
 - name: Optimal Pokémon Battler
-  active: 2024 # November 18
+  active: [2024, 2025] # November 18
   source: https://github.com/Siddapa/optimal-pkmn-battler
   engine:
     - name: pkmn
