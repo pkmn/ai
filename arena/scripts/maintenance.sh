@@ -69,10 +69,15 @@ CHILD_PID=""
 
 # Non-fatal macOS Software Update check (separated from archive.sh; never fails the archive job).
 # Bounded to 120s so a hanging Apple CDN never wedges maintenance.lock.
+REPO_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 if [[ "$(uname -s)" == "Darwin" ]] && [[ -x /usr/sbin/softwareupdate ]] && command -v node >/dev/null 2>&1; then
-  UPDATES_FILE="$UPDATES_FILE" node -e '
+  REPO_DIR="$REPO_DIR" UPDATES_FILE="$UPDATES_FILE" node -e '
     const {spawnSync} = require("child_process");
     const fs = require("fs");
+    const path = require("path");
+    const {parseMacSoftwareUpdate} = require(
+      path.join(process.env.REPO_DIR, "build", "server", "system")
+    );
     const res = spawnSync("/usr/sbin/softwareupdate", ["--list"], {
       encoding: "utf8",
       timeout: 120_000,
@@ -80,19 +85,7 @@ if [[ "$(uname -s)" == "Darwin" ]] && [[ -x /usr/sbin/softwareupdate ]] && comma
     });
     const sw = `${res.stdout || ""}\n${res.stderr || ""}`;
     if (!/No new software available|\*\s*Label:/i.test(sw)) process.exit(0);
-    const labels = [];
-    let rebootRequired = false;
-    for (const line of sw.split("\n")) {
-      const m = /^\s*\*\s*Label:\s*(.+)$/.exec(line);
-      if (m) labels.push(m[1].trim());
-      if (/Action:\s*restart/i.test(line)) rebootRequired = true;
-    }
-    const payload = {
-      pending: labels.length,
-      rebootRequired,
-      checkedAt: Math.floor(Date.now() / 1000),
-      ...(labels.length > 0 ? {summary: labels.slice(0, 3).join(", ")} : {}),
-    };
+    const payload = parseMacSoftwareUpdate(sw, Math.floor(Date.now() / 1000));
     const file = process.env.UPDATES_FILE;
     const tmp = `${file}.tmp.${process.pid}`;
     fs.writeFileSync(tmp, JSON.stringify(payload) + "\n", {mode: 0o600});
