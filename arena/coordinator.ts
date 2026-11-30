@@ -24,7 +24,6 @@ import * as db from './db';
 import * as engine from './engine';
 import * as packages from './packages';
 
-export type ActiveRosterEntry = arena.ActiveRosterEntry;
 export type LadderSnapshot = arena.PlayableLadderSnapshot;
 
 export class SmokeCadenceTracker {

@@ -14,7 +14,6 @@ function defaultDbPath(): string {
     : root('db', 'data', 'arena-state.sqlite');
 }
 
-export const DB_PATH = defaultDbPath();
 export const SCHEMA_DIR = root('arena', 'db', 'schema');
 export const MIGRATION_DIR = root('arena', 'db', 'migration');
 export const SCHEMA_FILES = baseDb.listSqlFiles(SCHEMA_DIR);

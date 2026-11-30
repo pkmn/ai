@@ -7,12 +7,6 @@ import {TransactionRunner} from './index';
 
 export const ALL_SLOTS: readonly LadderSlot[] = ['rby', 'adv', 'sv', 'rand', 'vgc'];
 
-export interface AgentLadderRow {
-  agentId: number;
-  slot: LadderSlot;
-  updatedAt: number;
-}
-
 export interface SetAgentLaddersResult {
   agent: AgentRow;
   slots: LadderSlot[];

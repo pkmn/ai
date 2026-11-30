@@ -7204,7 +7204,7 @@ describe('diagnostic version pruning', () => {
     }
   });
 
-  test('getSmokeDiagnosticSummariesForAgent detects empty vs non-empty logs', () => {
+  test('getVersionsForAgent smoke diagnostic summaries detect empty vs non-empty logs', () => {
     const {db, alpha, now} = setupDb();
     try {
       const v = db.createSubmission({
@@ -7231,19 +7231,15 @@ describe('diagnostic version pruning', () => {
         now: now + 20,
       });
 
-      const summaries = db.getSmokeDiagnosticSummariesForAgent(alpha.id).get(v.id)!;
+      const summaries = db.getVersionsForAgent(alpha.id).find(h => h.id === v.id)!.diagnostics!;
       expect(summaries).toHaveLength(2);
       expect(summaries[0]).toMatchObject({
         hasLog: false,
         hasStderr: false,
-        hasP1Stderr: false,
-        hasP2Stderr: false,
       });
       expect(summaries[1]).toMatchObject({
         hasLog: true,
         hasStderr: true,
-        hasP1Stderr: true,
-        hasP2Stderr: false,
       });
     } finally {
       db.close();

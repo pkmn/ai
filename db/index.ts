@@ -190,7 +190,6 @@ export function loadSchema(schemaDir: string, migrationDir: string): Schema {
 export const DB_PATH = defaultDbPath();
 export const SCHEMA_DIR = root('db', 'schema');
 export const MIGRATION_DIR = root('db', 'migration');
-export const SCHEMA_FILES = listSqlFiles(SCHEMA_DIR);
 const SCHEMA = loadSchema(SCHEMA_DIR, MIGRATION_DIR);
 
 const MIGRATION_FILE_RE = /^\d{4}-[a-z0-9-]+\.sql$/;
@@ -804,12 +803,6 @@ export class Database extends SqliteDatabase {
     return smokeDiagnostics.getForVersion(this.db, versionId);
   }
 
-  getSmokeDiagnosticSummariesForAgent(
-    agentId: number
-  ): Map<number, smokeDiagnostics.Summary[]> {
-    return smokeDiagnostics.getSummariesForAgent(this.db, agentId);
-  }
-
   getSmokeDiagnosticById(id: number): smokeDiagnostics.Row | undefined {
     return smokeDiagnostics.getById(this.db, id);
   }
@@ -1079,10 +1072,6 @@ export {
   MAX_WATCHES_PER_USER,
   WATCH_TTL_SECONDS,
 } from './discord-watches';
-export type DiscordWatchAddInput = discordWatches.AddInput;
-export type DiscordWatchAddResult = discordWatches.AddResult;
-export type DiscordWatchMatchTarget = discordWatches.MatchTarget;
-export type DiscordWatchRow = discordWatches.Row;
 export type DiscordWatchView = discordWatches.View;
 export type WatchableAgent = discordWatches.WatchableAgent;
 export * from './ladder-entries';

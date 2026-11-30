@@ -65,8 +65,6 @@ export interface Summary {
   durationMillis: number;
   hasLog: boolean;
   hasStderr: boolean;
-  hasP1Stderr: boolean;
-  hasP2Stderr: boolean;
   infoStatus: InfoStatus;
   p1CpuCores?: number;
   p2CpuCores?: number;
@@ -107,8 +105,7 @@ interface RawSummaryRow {
   end_reason: string;
   duration_millis: number;
   has_log: number;
-  has_p1_stderr: number;
-  has_p2_stderr: number;
+  has_stderr: number;
   info_status: InfoStatus;
   p1_cpu_cores: number | null;
   p2_cpu_cores: number | null;
@@ -142,8 +139,6 @@ function mapRow(raw: RawRow): Row {
 }
 
 function mapSummary(raw: RawSummaryRow): Summary {
-  const hasP1Stderr = raw.has_p1_stderr === 1;
-  const hasP2Stderr = raw.has_p2_stderr === 1;
   return {
     id: raw.id,
     versionId: raw.version_id,
@@ -154,9 +149,7 @@ function mapSummary(raw: RawSummaryRow): Summary {
     endReason: raw.end_reason,
     durationMillis: raw.duration_millis,
     hasLog: raw.has_log === 1,
-    hasStderr: hasP1Stderr || hasP2Stderr,
-    hasP1Stderr,
-    hasP2Stderr,
+    hasStderr: raw.has_stderr === 1,
     infoStatus: raw.info_status,
     p1CpuCores: raw.p1_cpu_cores ?? undefined,
     p2CpuCores: raw.p2_cpu_cores ?? undefined,
@@ -227,8 +220,7 @@ export function getSummariesForAgent(db: DatabaseSync, agentId: number): Map<num
       sd.end_reason,
       sd.duration_millis,
       CASE WHEN sd.battle_log != '' THEN 1 ELSE 0 END AS has_log,
-      CASE WHEN sd.p1_stderr != '' THEN 1 ELSE 0 END AS has_p1_stderr,
-      CASE WHEN sd.p2_stderr != '' THEN 1 ELSE 0 END AS has_p2_stderr,
+      CASE WHEN sd.p1_stderr != '' OR sd.p2_stderr != '' THEN 1 ELSE 0 END AS has_stderr,
       sd.info_status,
       sd.p1_cpu_cores,
       sd.p2_cpu_cores,
