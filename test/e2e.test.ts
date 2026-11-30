@@ -1750,6 +1750,21 @@ describe('mock scenarios & E2E lifecycle', () => {
         expect(g2ReplayHead).toContain(`P1 ${rP2.agentName} vs P2 ${rP1.agentName}`);
         expect(await livePage.locator('#battles-tbody tr#rand-sse-001').count()).toBe(0);
 
+        // Switching History filter to RAND while focus-locked must not spoil deferred match
+        const randFilterResp = livePage.waitForResponse(
+          r => r.url().includes('/api/battles.json') && r.url().includes('slot=rand')
+        );
+        await livePage.locator('label[for="bf-rand"]').click();
+        await randFilterResp;
+        await livePage.waitForFunction(
+          () => (document.getElementById('bf-rand') as HTMLInputElement | undefined)?.checked
+        );
+        expect(await livePage.locator('#battles-tbody tr#rand-sse-001').count()).toBe(0);
+        await livePage.locator('label[for="bf-all"]').click();
+        await livePage.waitForFunction(
+          () => (document.getElementById('bf-all') as HTMLInputElement | undefined)?.checked
+        );
+
         // Clicking Return to live hides viewer, shows live VGC, and flushes deferred History row
         await livePage.locator('#live-return-btn').click();
         await livePage.waitForFunction(

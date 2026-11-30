@@ -1933,8 +1933,22 @@ function buildBattlesScript(
         const data = await res.json();
         if (seq !== fetchSeq) return;
         if (state && data.countsBySlot) state.countsBySlot = data.countsBySlot;
-        renderHistoryList(data.matches || [], Math.floor(Date.now() / 1000));
-        updatePager(data.page || page, data.total || 0);
+        const fetched = Array.isArray(data.matches) ? data.matches : [];
+        const visible = [];
+        for (const m of fetched) {
+          if (shouldDeferMatch(m)) {
+            if (!deferredMatches.some(existing => existing.id === m.id)) {
+              deferredMatches.push(m);
+            }
+            continue;
+          }
+          visible.push(m);
+        }
+        renderHistoryList(visible, Math.floor(Date.now() / 1000));
+        updatePager(
+          data.page || page,
+          Math.max(0, (data.total || 0) - deferredCountFor(fmt))
+        );
         if (scrollHistory) {
           const hist = document.getElementById('history');
           if (hist) hist.scrollIntoView();
@@ -1947,7 +1961,7 @@ function buildBattlesScript(
             : state.recentMatches.filter(m => m.slot === fmt);
           renderHistoryList(filtered, nowSec);
           const fallbackTotal = (state.countsBySlot && state.countsBySlot[fmt] !== undefined)
-            ? state.countsBySlot[fmt]
+            ? Math.max(0, state.countsBySlot[fmt] - deferredCountFor(fmt))
             : filtered.length;
           updatePager(1, fallbackTotal);
         }
