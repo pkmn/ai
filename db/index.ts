@@ -663,12 +663,8 @@ export class Database extends SqliteDatabase {
   getPoolRosterExposureForLadder(
     ladderId: string,
     activeVersionIds: readonly number[]
-  ): poolExposure.PoolRosterExposureSnapshot {
-    return poolExposure.getPoolRosterExposureForLadder(this.db, ladderId, activeVersionIds);
-  }
-
-  getPoolRosterExposureRows(ladderId: string): poolExposure.PoolRosterExposureRow[] {
-    return poolExposure.getPoolRosterExposureRows(this.db, ladderId);
+  ): poolExposure.Snapshot {
+    return poolExposure.getForLadder(this.db, ladderId, activeVersionIds);
   }
 
   getTeamPoolCountsByAgent(): Map<number, Map<string, teams.TeamPoolCounts>> {
@@ -1096,7 +1092,7 @@ export * from './ladder-teams';
 export * from './ladders';
 export * from './matches';
 export * from './pair-aggregates';
-export * from './pool-roster-exposure';
+export type PoolRosterExposureSnapshot = poolExposure.Snapshot;
 export * from './rating-snapshots';
 export type InfoStatus = smokeDiagnostics.InfoStatus;
 export const combineInfoStatus = smokeDiagnostics.combineInfoStatus;

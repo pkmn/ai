@@ -8,7 +8,7 @@ import {getVersionById} from './agent-versions';
 import {recomputeLadderRatings} from './ladder-entries';
 import * as ladders from './ladders';
 import {upsertPairAggregateForMatch} from './pair-aggregates';
-import {recordPoolsMatchExposure} from './pool-roster-exposure';
+import * as poolExposure from './pool-roster-exposure';
 import {snapshotBucketAt} from './rating-snapshots';
 
 import {TransactionRunner} from './index';
@@ -596,7 +596,7 @@ export function recordCompletedMatch(
     );
 
     if (ladder.team === 'pools') {
-      recordPoolsMatchExposure(db, {
+      poolExposure.recordMatch(db, {
         ladderId: m.ladderId,
         ladderStatus: ladder.status,
         p1VersionId: m.p1VersionId,

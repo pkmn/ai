@@ -9,15 +9,7 @@ import {
 } from './agent-ladder-teams';
 import {LadderStatus} from './ladders';
 
-export interface PoolRosterExposureRow {
-  ladderId: string;
-  versionId: number;
-  rosterAgentId: number;
-  expectedUses: number;
-  actualUses: number;
-}
-
-export interface PoolRosterExposureSnapshot {
+export interface Snapshot {
   // Per-active-version exposure deficits (`expected_uses - actual_uses`) keyed by
   // `versionId -> rosterAgentId -> deficit`.
   byVersion: Record<number, Record<number, number>>;
@@ -25,7 +17,7 @@ export interface PoolRosterExposureSnapshot {
   byRoster: Record<number, number>;
 }
 
-export interface RecordPoolsMatchExposureInput {
+export interface RecordMatchInput {
   ladderId: string;
   ladderStatus: LadderStatus;
   p1VersionId: number;
@@ -38,9 +30,9 @@ export interface RecordPoolsMatchExposureInput {
 
 // Updates materialized L3 (`agent_ladder_teams.uses`) and L2 (`pool_roster_exposure`) statistics
 // inside `recordCompletedMatch`'s transaction for a completed `team = 'pools'` match.
-export function recordPoolsMatchExposure(
+export function recordMatch(
   db: DatabaseSync,
-  input: RecordPoolsMatchExposureInput
+  input: RecordMatchInput
 ) {
   const {
     ladderId,
@@ -143,11 +135,11 @@ export function recordPoolsMatchExposure(
   }
 }
 
-export function getPoolRosterExposureForLadder(
+export function getForLadder(
   db: DatabaseSync,
   ladderId: string,
   activeVersionIds: readonly number[]
-): PoolRosterExposureSnapshot {
+): Snapshot {
   const byVersion: Record<number, Record<number, number>> = {};
   if (activeVersionIds.length > 0) {
     const placeholders = activeVersionIds.map(() => '?').join(', ');
@@ -186,29 +178,4 @@ export function getPoolRosterExposureForLadder(
   }
 
   return {byVersion, byRoster};
-}
-
-export function getPoolRosterExposureRows(
-  db: DatabaseSync,
-  ladderId: string
-): PoolRosterExposureRow[] {
-  const rows = db.prepare(`
-    SELECT ladder_id, version_id, roster_agent_id, expected_uses, actual_uses
-    FROM pool_roster_exposure
-    WHERE ladder_id = ?
-    ORDER BY version_id ASC, roster_agent_id ASC
-  `).all(ladderId) as Array<{
-    ladder_id: string;
-    version_id: number;
-    roster_agent_id: number;
-    expected_uses: number;
-    actual_uses: number;
-  }>;
-  return rows.map(r => ({
-    ladderId: r.ladder_id,
-    versionId: r.version_id,
-    rosterAgentId: r.roster_agent_id,
-    expectedUses: r.expected_uses,
-    actualUses: r.actual_uses,
-  }));
 }
