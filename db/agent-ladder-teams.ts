@@ -1,7 +1,7 @@
 import {DatabaseSync} from 'node:sqlite';
 
 import {getAgentBySlug} from './agents';
-import {getLadder} from './ladders';
+import {LadderStatus, getLadder} from './ladders';
 
 import {TransactionRunner} from './index';
 
@@ -29,6 +29,7 @@ export interface LadderRosterEntry {
   teams: Array<{
     index: number;
     packed: string;
+    uses: number;
   }>;
 }
 
@@ -43,7 +44,8 @@ export function getActiveRosterForLadder(
       a.name AS agent_name,
       alt.team_index,
       alt.packed_team,
-      alt.submitted_at
+      alt.submitted_at,
+      alt.uses
     FROM agent_ladder_teams alt
     JOIN agents a ON a.id = alt.agent_id
     WHERE alt.ladder_id = ?
@@ -56,6 +58,7 @@ export function getActiveRosterForLadder(
     team_index: number;
     packed_team: string;
     submitted_at: number;
+    uses: number;
   }>;
 
   const byAgent = new Map<number, LadderRosterEntry>();
@@ -71,9 +74,52 @@ export function getActiveRosterForLadder(
       };
       byAgent.set(r.agent_id, entry);
     }
-    entry.teams.push({index: r.team_index, packed: r.packed_team});
+    entry.teams.push({index: r.team_index, packed: r.packed_team, uses: r.uses});
   }
   return [...byAgent.values()];
+}
+
+// Returns the active competitor rosters eligible for team sampling on a `pools` ladder:
+//   - On `'settling'` ladders, retains all locked seasonal rosters so 2-3 remaining active agents
+//     can finish settling without deadlocking when another competitor is quarantined or disabled.
+//   - On `'active'` (or other non-settling) ladders, restricts to agents with at least one playable
+//     `'champion'` or `'challenger'` entry on `ladderId`.
+export function getPlayableRosterForLadder(
+  db: DatabaseSync,
+  ladderId: string,
+  ladderStatus: LadderStatus,
+  playableAgentIds?: ReadonlySet<number>
+): LadderRosterEntry[] {
+  const active = getActiveRosterForLadder(db, ladderId);
+  if (ladderStatus === 'settling') return active;
+  if (playableAgentIds) {
+    return active.filter(r => playableAgentIds.has(r.agentId));
+  }
+  const rows = db.prepare(`
+    SELECT DISTINCT av.agent_id
+    FROM ladder_entries le
+    JOIN agent_versions av ON av.id = le.version_id
+    WHERE le.ladder_id = ?
+      AND le.role IN ('champion', 'challenger')
+  `).all(ladderId) as Array<{agent_id: number}>;
+  const playable = new Set(rows.map(r => r.agent_id));
+  return active.filter(r => playable.has(r.agentId));
+}
+
+export function incrementActiveTeamUses(
+  db: DatabaseSync,
+  ladderId: string,
+  targets: ReadonlyArray<{agentId: number; teamIndex: number}>
+) {
+  if (!targets.length) return;
+  const stmt = db.prepare(`
+    UPDATE agent_ladder_teams
+    SET uses = uses + 1
+    WHERE ladder_id = ? AND agent_id = ? AND status = 'active' AND team_index = ?
+  `);
+  for (const {agentId, teamIndex} of targets) {
+    stmt.run(ladderId, agentId, teamIndex);
+  }
 }
 
 export function hasActiveLadderTeams(

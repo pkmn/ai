@@ -7,6 +7,7 @@ import {getVersionById} from './agent-versions';
 import {recomputeLadderRatings} from './ladder-entries';
 import * as ladders from './ladders';
 import {upsertPairAggregateForMatch} from './pair-aggregates';
+import {parsePoolLabel, recordPoolsMatchExposure} from './pool-roster-exposure';
 import {snapshotBucketAt} from './rating-snapshots';
 
 import {TransactionRunner} from './index';
@@ -576,14 +577,35 @@ export function recordCompletedMatch(
     const p1IsLow = m.p1VersionId === lowVersionId;
     const pairDelta = categoryDeltas(m.category, !p1IsLow);
     const lowOutcome = p1IsLow ? ternary.p1 : ternary.p2;
+    const label1Known = parsePoolLabel(m.p1TeamLabel).knownTo;
+    const label2Known = parsePoolLabel(m.p2TeamLabel).knownTo;
+    const p1Known = label1Known === 'P1' || label2Known === 'P1';
+    const p2Known = label1Known === 'P2' || label2Known === 'P2';
     upsertPairAggregateForMatch(
       db,
       m.ladderId,
       lowVersionId,
       highVersionId,
       pairDelta,
-      lowOutcome
+      lowOutcome,
+      {
+        low: (p1IsLow ? p1Known : p2Known) ? 1 : 0,
+        high: (p1IsLow ? p2Known : p1Known) ? 1 : 0,
+      }
     );
+
+    if (ladder.team === 'pools') {
+      recordPoolsMatchExposure(db, {
+        ladderId: m.ladderId,
+        ladderStatus: ladder.status,
+        p1VersionId: m.p1VersionId,
+        p1AgentId: v1.agentId,
+        p2VersionId: m.p2VersionId,
+        p2AgentId: v2.agentId,
+        p1TeamLabel: m.p1TeamLabel,
+        p2TeamLabel: m.p2TeamLabel,
+      });
+    }
 
     const bucketAt = snapshotBucketAt(m.completedAt);
     recomputeLadderRatings(db, m.ladderId, m.completedAt, prevMatchSeconds, bucketAt);

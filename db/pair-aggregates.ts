@@ -15,6 +15,8 @@ export interface PairAggregateRow {
   lowMaxWinStreak: number;
   highMaxWinStreak: number;
   lowLos?: number;
+  lowKnown: number;
+  highKnown: number;
 }
 
 export interface IndexedPairKey {
@@ -64,7 +66,8 @@ export function upsertPairAggregateForMatch(
   lowVersionId: number,
   highVersionId: number,
   delta: {ww: number; wt: number; split: number; tl: number; ll: number},
-  lowOutcome: ratings.TernaryMatchOutcome
+  lowOutcome: ratings.TernaryMatchOutcome,
+  knownDelta: {low: number; high: number} = {low: 0, high: 0}
 ) {
   const existingPair = db.prepare(`
     SELECT current_streak, low_max_win_streak, high_max_win_streak
@@ -86,9 +89,9 @@ export function upsertPairAggregateForMatch(
   db.prepare(`
     INSERT INTO pair_aggregates (
       ladder_id, low_version_id, high_version_id, ww, wt, split, tl, ll,
-      current_streak, low_max_win_streak, high_max_win_streak
+      current_streak, low_max_win_streak, high_max_win_streak, low_known, high_known
     )
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(ladder_id, low_version_id, high_version_id) DO UPDATE SET
       ww = pair_aggregates.ww + excluded.ww,
       wt = pair_aggregates.wt + excluded.wt,
@@ -97,7 +100,9 @@ export function upsertPairAggregateForMatch(
       ll = pair_aggregates.ll + excluded.ll,
       current_streak = excluded.current_streak,
       low_max_win_streak = excluded.low_max_win_streak,
-      high_max_win_streak = excluded.high_max_win_streak
+      high_max_win_streak = excluded.high_max_win_streak,
+      low_known = pair_aggregates.low_known + excluded.low_known,
+      high_known = pair_aggregates.high_known + excluded.high_known
   `).run(
     ladderId,
     lowVersionId,
@@ -109,7 +114,9 @@ export function upsertPairAggregateForMatch(
     delta.ll,
     pairStreaks.currentStreak,
     pairStreaks.lowMaxWinStreak,
-    pairStreaks.highMaxWinStreak
+    pairStreaks.highMaxWinStreak,
+    knownDelta.low,
+    knownDelta.high
   );
 }
 
@@ -144,7 +151,9 @@ const PAIR_AGGREGATE_COLS = `
   current_streak,
   low_max_win_streak,
   high_max_win_streak,
-  low_los
+  low_los,
+  low_known,
+  high_known
 `;
 
 function mapPairAggregateRow(r: Record<string, unknown>): PairAggregateRow {
@@ -161,6 +170,8 @@ function mapPairAggregateRow(r: Record<string, unknown>): PairAggregateRow {
     lowMaxWinStreak: r.low_max_win_streak as number,
     highMaxWinStreak: r.high_max_win_streak as number,
     lowLos: (r.low_los as number | null) ?? undefined,
+    lowKnown: r.low_known as number,
+    highKnown: r.high_known as number,
   };
 }
 

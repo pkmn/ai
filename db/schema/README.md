@@ -13,9 +13,10 @@ synchronously via Node's `node:sqlite` (`DatabaseSync`) in WAL mode.
    flags) lives only in SQLite.
 2. **Bounded $O(M^3)$ Reads:** Completed ladder matches write to [`matches`](matches.sql) and
    atomically update materialized summaries in [`ladder_entries`](ladder-entries.sql),
-   [`pair_aggregates`](pair-aggregates.sql), [`agent_ladder_stats`](agent-ladder-stats.sql), and
-   [`rating_snapshots`](rating-snapshots.sql). Rating solves and page renders read only those compact
-   tables ($M$ entries, $\le \binom{M}{2}$ pairs), never scanning `matches`.
+   [`pair_aggregates`](pair-aggregates.sql), [`agent_ladder_stats`](agent-ladder-stats.sql),
+   [`pool_roster_exposure`](pool-roster-exposure.sql), and
+   [`rating_snapshots`](rating-snapshots.sql). Rating solves, match scheduling, and page renders
+   read only those compact tables ($M$ entries, $\le \binom{M}{2}$ pairs), never scanning `matches`.
 3. **Anti-Scouting Boundary:** Public ladder rows store no battle logs, replays, or raw species
    ([`agent_ladder_teams`](agent-ladder-teams.sql) is internal; [`matches`](matches.sql) stores
    anonymized provenance like `'0 ERROR Team #4'`). Conversely, [`tournament_matches`](tournament-matches.sql)
@@ -34,6 +35,7 @@ erDiagram
     agents ||--o{ agent_versions : "submits"
     agents ||--o{ agent_ladder_teams : "stages/activates pool"
     agents ||--o{ agent_ladder_stats : "accumulates career"
+    agents ||--o{ pool_roster_exposure : "roster dealt to versions"
     agents ||--o{ tournament_entrants : "enters (max 1)"
     agents ||--o{ discord_watches : "watched by Discord users"
 
@@ -44,6 +46,7 @@ erDiagram
     ladders ||--o{ agent_ladder_stats : "scopes career"
     ladders ||--o{ matches : "records blind pairs"
     ladders ||--o{ pair_aggregates : "aggregates H2H"
+    ladders ||--o{ pool_roster_exposure : "tracks pools exposure"
     ladders ||--o{ rating_snapshots : "tracks 4h Elo"
     ladders ||--o{ discord_watches : "scopes watch"
 
@@ -51,6 +54,7 @@ erDiagram
     agent_versions ||--o{ smoke_diagnostics : "stores diagnostics"
     agent_versions ||--o{ matches : "plays p1 / p2"
     agent_versions ||--o{ pair_aggregates : "low / high pair"
+    agent_versions ||--o{ pool_roster_exposure : "sees competitor rosters"
     agent_versions ||--o{ rating_snapshots : "4h snapshot"
     agent_versions ||--o{ agent_ladder_stats : "max_elo_version_id"
     agent_versions ||--o{ tournament_entrants : "frozen version"
@@ -76,11 +80,12 @@ erDiagram
 | `discord_watches` | [`discord-watches.sql`](discord-watches.sql) | One-shot Discord `/watch` live match/tournament DM subscriptions. |
 | `agent_versions` | [`agent-versions.sql`](agent-versions.sql) | Bundles/OCI images, one-time encrypted pull tokens, diagnostic/staged/activation lifecycle, DM state. |
 | `smoke_diagnostics` | [`smoke-diagnostics.sql`](smoke-diagnostics.sql) | Private per-format self-play diagnostic replays (with `|ai|`), bounded 64 KiB `p1`/`p2` `stderr`, and CPU/RAM metrics. |
-| `agent_ladder_teams` | [`agent-ladder-teams.sql`](agent-ladder-teams.sql) | Saved/pending/active 20-team rosters per `(agent_id, ladder_id)` for `pools` ladders. |
+| `agent_ladder_teams` | [`agent-ladder-teams.sql`](agent-ladder-teams.sql) | Saved/pending/active 20-team rosters and per-team play counts per `(agent_id, ladder_id)` for `pools` ladders. |
 | `ladder_entries` | [`ladder-entries.sql`](ladder-entries.sql) | Per-version MAP Davidson ratings, roles (`champion`/`challenger`/`retired`/`quarantined`), 1500 anchors, CPU/fault aggregates, streaks, reigns. |
 | `agent_ladder_stats` | [`agent-ladder-stats.sql`](agent-ladder-stats.sql) | Cross-version career peaks, streaks, and unbroken Top-$K$ reigns per ladder. |
 | `matches` | [`matches.sql`](matches.sql) | Append-only ledger of 2-game swapped-team blind-pair matches and telemetry. |
-| `pair_aggregates` | [`pair-aggregates.sql`](pair-aggregates.sql) | Canonical `low < high` 5-category Davidson counts (`ww/wt/split/tl/ll`), H2H streaks, LOS. |
+| `pair_aggregates` | [`pair-aggregates.sql`](pair-aggregates.sql) | Canonical `low < high` 5-category Davidson counts (`ww/wt/split/tl/ll`), H2H streaks, LOS, and `pools` own-team counts (`low_known`/`high_known`). |
+| `pool_roster_exposure` | [`pool-roster-exposure.sql`](pool-roster-exposure.sql) | Per-`(version_id, roster_agent_id)` expected vs. actual roster exposure counts for balanced `pools` team selection. |
 | `rating_snapshots` | [`rating-snapshots.sql`](rating-snapshots.sql) | 4-hourly UTC Elo/SE/LCB/GXE/rank snapshots for rating charts. |
 | `tournaments` | [`tournaments.sql`](tournaments.sql) | Cloud-GPU tournament configs, hardware specs, schedule lifecycle. |
 | `tournament_entrants` | [`tournament-entrants.sql`](tournament-entrants.sql) | Locked rosters (1 version/agent), match points, Sonneborn-Berger tiebreakers. |

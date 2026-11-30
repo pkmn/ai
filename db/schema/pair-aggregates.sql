@@ -39,6 +39,12 @@ CREATE TABLE IF NOT EXISTS pair_aggregates (
   -- covariance matrix (`Phi((theta_low - theta_high) / sqrt(Var_low + Var_high - 2*Cov_low_high))`).
   -- Complement `1 - low_los` gives `high_version_id`'s LOS.
   low_los REAL,
+  -- Count of completed `pools` matches between this pair where `low_version_id`'s project authored
+  -- one of the two teams (used for L1 online `own` vs `opp` balancing).
+  low_known INTEGER NOT NULL DEFAULT 0,
+  -- Count of completed `pools` matches between this pair where `high_version_id`'s project authored
+  -- one of the two teams (used for L1 online `own` vs `opp` balancing).
+  high_known INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (ladder_id, low_version_id, high_version_id),
   CHECK (low_version_id < high_version_id)
 );

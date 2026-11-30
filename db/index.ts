@@ -19,6 +19,7 @@ import * as ladderTeams from './ladder-teams';
 import * as ladders from './ladders';
 import * as matches from './matches';
 import * as pairs from './pair-aggregates';
+import * as poolExposure from './pool-roster-exposure';
 import * as snapshots from './rating-snapshots';
 import * as smokeDiagnostics from './smoke-diagnostics';
 import * as entrants from './tournament-entrants';
@@ -651,6 +652,25 @@ export class Database extends SqliteDatabase {
     return teams.getActiveRosterForLadder(this.db, ladderId);
   }
 
+  getPlayableRosterForLadder(
+    ladderId: string,
+    ladderStatus: ladders.LadderStatus,
+    playableAgentIds?: ReadonlySet<number>
+  ): teams.LadderRosterEntry[] {
+    return teams.getPlayableRosterForLadder(this.db, ladderId, ladderStatus, playableAgentIds);
+  }
+
+  getPoolRosterExposureForLadder(
+    ladderId: string,
+    activeVersionIds: readonly number[]
+  ): poolExposure.PoolRosterExposureSnapshot {
+    return poolExposure.getPoolRosterExposureForLadder(this.db, ladderId, activeVersionIds);
+  }
+
+  getPoolRosterExposureRows(ladderId: string): poolExposure.PoolRosterExposureRow[] {
+    return poolExposure.getPoolRosterExposureRows(this.db, ladderId);
+  }
+
   getTeamPoolCountsByAgent(): Map<number, Map<string, teams.TeamPoolCounts>> {
     return teams.getTeamPoolCountsByAgent(this.db);
   }
@@ -1076,6 +1096,7 @@ export * from './ladder-teams';
 export * from './ladders';
 export * from './matches';
 export * from './pair-aggregates';
+export * from './pool-roster-exposure';
 export * from './rating-snapshots';
 export type InfoStatus = smokeDiagnostics.InfoStatus;
 export const combineInfoStatus = smokeDiagnostics.combineInfoStatus;

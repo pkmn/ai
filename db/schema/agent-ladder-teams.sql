@@ -25,6 +25,9 @@ CREATE TABLE IF NOT EXISTS agent_ladder_teams (
   status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('saved', 'pending', 'active')),
   -- Unix timestamp (seconds) when this team roster was submitted.
   submitted_at INTEGER NOT NULL,
+  -- Count of completed `pools` matches in which this team was dealt (used for L3 intra-roster
+  -- without-replacement cycling).
+  uses INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (agent_id, ladder_id, status, team_index)
 );
 
