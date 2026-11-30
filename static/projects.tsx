@@ -30,7 +30,6 @@ export type Logo = string | {file?: string; width: number; height: number};
 export interface Project {
   name?: string;
   identifier?: string;
-  framework?: true;
   site?: string;
   paper?: string;
   company?: Company;

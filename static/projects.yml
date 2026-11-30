@@ -41,7 +41,6 @@
     - name: Pokémon Showdown!
       url: https://github.com/smogon/pokemon-showdown
 - name: Leftovers Again
-  framework: true
   active: [2015, 2021] # September 1
   source: https://github.com/dramamine/leftovers-again
   engine:
@@ -85,7 +84,6 @@
     - name: Pokémon Showdown!
       url: https://github.com/smogon/pokemon-showdown
 - name: Showdown AI Competition
-  framework: true
   active: [2017, 2018] # February 28
   paper: Lee:2017
   source: https://github.com/scotchkorean27/showdownaiclient
@@ -256,7 +254,6 @@
   paper: Norström:2020
   language: Python
 - name: poke-env
-  framework: true
   site: https://poke-env.readthedocs.io/en/latest/
   active: 2019 # August 6
   license: MIT
@@ -277,7 +274,6 @@
   source: https://gitlab.com/DracoStriker/simplified-pokemon-environment
   engine: Custom
 - name: VGC AI Framework
-  framework: true
   active: 2019 # October 31
   paper: Reis:2021
   # paper: Reis:2025
@@ -420,7 +416,6 @@
     - name: Pokémon Showdown!
       url: https://github.com/smogon/pokemon-showdown
 - name: Meloetta
-  framework: true
   active: [2022, 2023] # December 21
   source: https://github.com/spktrm/meloetta
   engine:
@@ -454,7 +449,6 @@
   source: https://github.com/FredodaFred/pokemon-battle-ai
   language: Python
 - name: Pokesim
-  framework: true
   active: 2023 # October 2
   source: https://github.com/spktrm/pokesim
   engine:
@@ -632,7 +626,6 @@
 - identifier: PokeJAX
   paper: Karten:2026
   active: 2026 # March 12
-  framework: true
   language: Python
 - identifier: Xia
   paper: Xia:2026
