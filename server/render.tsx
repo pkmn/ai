@@ -1573,27 +1573,43 @@ function buildBattlesScript(
           formatLiveStepText(l) + ' <span class="muted">(' +
           esc(l.p1.name) + ' vs ' + esc(l.p2.name) + ')</span></span>';
         btnLabel = hasViewerLines(l)
-          ? (sameMatch ? 'Jump to live (Game ' + l.game + ') &#8594;' : 'Jump to live &#8594;')
-          : 'Return to live &#8594;';
+          ? (sameMatch ? 'Jump to live (Game ' + l.game + ') →' : 'Jump to live →')
+          : 'Return to live →';
       } else {
         tickerInfoHtml = '<span class="muted">' + renderIdleMessageHtml() + '</span>';
-        btnLabel = 'Return to live &#8594;';
+        btnLabel = 'Return to live →';
       }
       const seat1 = shownLive.game === 2 ? shownLive.p2.name : shownLive.p1.name;
       const seat2 = shownLive.game === 2 ? shownLive.p1.name : shownLive.p2.name;
       const replayLabel = viewerPlaybackState === 'finished' ? 'Replay finished' : 'Replay';
-      livePanel.innerHTML =
-        '<div class="live-ticker">' +
-          '<div class="live-ticker-info">' + tickerInfoHtml + '</div>' +
-          '<button type="button" class="live-ticker-btn" id="live-return-btn">' +
-            btnLabel +
-          '</button>' +
-        '</div>' +
-        '<div class="live-replay-head"><span><strong>' + replayLabel + '</strong> · ' +
-          formatLadderPrefix(shownLive) +
-          '<code>' + esc(shownLive.matchId) + '</code> · <strong>Game ' + shownLive.game +
-          ' / 2</strong> <span class="muted">(<tt>P1</tt> ' + esc(seat1) +
-          ' vs <tt>P2</tt> ' + esc(seat2) + ')</span></span></div>';
+      const replayHeadHtml = '<span><strong>' + replayLabel + '</strong> · ' +
+        formatLadderPrefix(shownLive) +
+        '<code>' + esc(shownLive.matchId) + '</code> · <strong>Game ' + shownLive.game +
+        ' / 2</strong> <span class="muted">(<tt>P1</tt> ' + esc(seat1) +
+        ' vs <tt>P2</tt> ' + esc(seat2) + ')</span></span>';
+      const existingInfo = livePanel.querySelector('.live-ticker-info');
+      const existingBtn = livePanel.querySelector('#live-return-btn');
+      const existingHead = livePanel.querySelector('.live-replay-head');
+      if (existingInfo && existingBtn && existingHead) {
+        if (existingInfo.innerHTML !== tickerInfoHtml) {
+          existingInfo.innerHTML = tickerInfoHtml;
+        }
+        if (existingBtn.textContent !== btnLabel) {
+          existingBtn.textContent = btnLabel;
+        }
+        if (existingHead.innerHTML !== replayHeadHtml) {
+          existingHead.innerHTML = replayHeadHtml;
+        }
+      } else {
+        livePanel.innerHTML =
+          '<div class="live-ticker">' +
+            '<div class="live-ticker-info">' + tickerInfoHtml + '</div>' +
+            '<button type="button" class="live-ticker-btn" id="live-return-btn">' +
+              esc(btnLabel) +
+            '</button>' +
+          '</div>' +
+          '<div class="live-replay-head">' + replayHeadHtml + '</div>';
+      }
       if (battleViewerWrap) battleViewerWrap.classList.remove('hide');
     };
 
