@@ -87,7 +87,7 @@ describe('pools team sampling', () => {
       expect(e1.speciesIds).not.toEqual(e2.speciesIds);
       expect(e1.owners.has(1) && e1.owners.has(2)).toBe(false);
       expect(e2.owners.has(1) && e2.owners.has(2)).toBe(false);
-      for (const owner of e1.owners.keys()) {
+      for (const owner of e1.owners) {
         expect(e2.owners.has(owner)).toBe(false);
       }
 
@@ -171,7 +171,7 @@ describe('pools team sampling', () => {
       {agentId: 2, agentName: 'A2', teams: [gastroEast]},
     ], 'gen9ou');
     expect(cosmeticPool).toHaveLength(1);
-    expect([...cosmeticPool[0].owners.keys()]).toEqual([1, 2]);
+    expect([...cosmeticPool[0].owners]).toEqual([1, 2]);
 
     const vgcL50 = agent1Teams[0];
     const vgcL100ShinyF = vgcL50
@@ -182,7 +182,7 @@ describe('pools team sampling', () => {
       {agentId: 2, agentName: 'A2', teams: [vgcL100ShinyF]},
     ], 'gen9championsvgc2026regmc');
     expect(vgcDedupePool).toHaveLength(1);
-    expect([...vgcDedupePool[0].owners.keys()]).toEqual([1, 2]);
+    expect([...vgcDedupePool[0].owners]).toEqual([1, 2]);
   });
 
   test('canonSpecies collapses cosmetic formes while preserving distinct ability formes', () => {
@@ -338,7 +338,7 @@ describe('pools team sampling', () => {
               `sp-${agentId}-${slot}-1`, `sp-${agentId}-${slot}-2`, `sp-${agentId}-${slot}-3`,
               `sp-${agentId}-${slot}-4`, `sp-${agentId}-${slot}-5`, `sp-${agentId}-${slot}-6`,
             ],
-            owners: new Map([[agentId, {agentName: `Agent ${agentId}`, slotIndex: slot}]]),
+            owners: new Set([agentId]),
           });
         }
       }
@@ -353,7 +353,7 @@ describe('pools team sampling', () => {
         t1Counts.set(sampled.t1Packed, (t1Counts.get(sampled.t1Packed) ?? 0) + 1);
         t2Counts.set(sampled.t2Packed, (t2Counts.get(sampled.t2Packed) ?? 0) + 1);
         for (const packed of [sampled.t1Packed, sampled.t2Packed]) {
-          const ownerId = [...lookup.get(packed)!.owners.keys()][0];
+          const ownerId = [...lookup.get(packed)!.owners][0];
           agentCounts.set(ownerId, (agentCounts.get(ownerId) ?? 0) + 1);
         }
       }
@@ -459,7 +459,7 @@ describe('pools team sampling', () => {
       teams: [makeTeam(id)],
     })));
     const ownersOf = (packed: string) =>
-      [...pool.find(e => e.canonicalPacked === packed)!.owners.keys()][0];
+      [...pool.find(e => e.canonicalPacked === packed)!.owners][0];
 
     // vDef tie within DEFICIT_EPS (1e-6) between rosters 3 and 4 -> globalRosterDeficit picks 4.
     const seq = [4, 0, 0, 0, 0, 0]; // roll=4 => {C1, C2} at N=5
@@ -646,8 +646,8 @@ describe('pools team sampling', () => {
           const sampled = teams.samplePoolsPair(pool, p1.agentId, p2.agentId, rng, 4, balance);
 
           const lookup = new Map(pool.map(e => [e.canonicalPacked, e]));
-          const r1Owner = [...lookup.get(sampled.t1Packed)!.owners.keys()][0];
-          const r2Owner = [...lookup.get(sampled.t2Packed)!.owners.keys()][0];
+          const r1Owner = [...lookup.get(sampled.t1Packed)!.owners][0];
+          const r2Owner = [...lookup.get(sampled.t2Packed)!.owners][0];
           if (m >= 50 && m < 70 && (r1Owner === 5 || r2Owner === 5)) {
             lateJoinerFirst20Uses++;
           }

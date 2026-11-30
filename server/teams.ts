@@ -88,14 +88,10 @@ export {TEAM_HASH_LEN, hashTeam, parsePoolTeamLabel};
 export type {ParsedPoolTeamLabel};
 export const SAMPLES_DIR = root('teams', 'teams');
 
-export interface CanonicalPoolOwner {
-  agentName: string;
-}
-
 export interface CanonicalPoolEntry {
   canonicalPacked: string;
   speciesIds: string[];
-  owners: Map<number, CanonicalPoolOwner>;
+  owners: Set<number>;
 }
 
 export interface SampledPoolPair {
@@ -313,7 +309,7 @@ export function buildCanonicalTeamPool(
   format = 'gen9championsvgc2026regmc'
 ): CanonicalPoolEntry[] {
   const byPacked = new Map<string, CanonicalPoolEntry>();
-  for (const {agentId, agentName, teams: rawTeams} of teamsByAgent) {
+  for (const {agentId, teams: rawTeams} of teamsByAgent) {
     for (const rawTeam of rawTeams) {
       const canonicalPacked = normalizeCanonicalPacked(rawTeam, format);
       if (!canonicalPacked) continue;
@@ -323,13 +319,11 @@ export function buildCanonicalTeamPool(
         entry = {
           canonicalPacked,
           speciesIds: extractSpeciesIdsFromPacked(canonicalPacked, format),
-          owners: new Map(),
+          owners: new Set(),
         };
         byPacked.set(dedupeKey, entry);
       }
-      if (!entry.owners.has(agentId)) {
-        entry.owners.set(agentId, {agentName});
-      }
+      entry.owners.add(agentId);
     }
   }
   return [...byPacked.values()];
@@ -352,7 +346,7 @@ function isValidPoolsPair(
   const activeOwnsT1 = t1.owners.has(agentAId) || t1.owners.has(agentBId);
   const activeOwnsT2 = t2.owners.has(agentAId) || t2.owners.has(agentBId);
   if (activeOwnsT1 && activeOwnsT2) return false;
-  for (const ownerId of t1.owners.keys()) {
+  for (const ownerId of t1.owners) {
     if (t2.owners.has(ownerId)) return false;
   }
   return true;
@@ -419,7 +413,7 @@ export function samplePoolsPair(
 ): SampledPoolPair {
   const rosters = new Map<number, CanonicalPoolEntry[]>();
   for (const entry of pool) {
-    for (const ownerId of entry.owners.keys()) {
+    for (const ownerId of entry.owners) {
       let list = rosters.get(ownerId);
       if (!list) {
         list = [];
