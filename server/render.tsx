@@ -2963,7 +2963,7 @@ function renderHistorySection(
   const yTop = 25;
   const yBottom = 205;
   const xLeft = 45;
-  const xRight = 610;
+  const xRight = 590;
 
   // Map bucket timestamps proportionally by UTC seconds so irregular snapshot gaps reflect true
   // elapsed time rather than stretching sparse early intervals to equal pixel widths.
@@ -3115,8 +3115,8 @@ function renderHistorySection(
     }
 
     const hasDupAgent = !stitchByAgent && (agentCounts.get(e.agentId) ?? 0) > 1;
-    const displayName = truncateHistoryLabel(e.agentName, hasDupAgent ? 12 : 16);
-    const verSuffix = hasDupAgent ? ` ${truncateHistoryLabel(e.version, 8)}` : '';
+    const displayName = truncateHistoryLabel(e.agentName, hasDupAgent ? 10 : 14);
+    const verSuffix = hasDupAgent ? ` ${truncateHistoryLabel(e.version, 6)}` : '';
     labelSpecs.push({
       y: lastCoord.y + 3,
       text: `${displayName}${verSuffix} (${Math.round(e.elo)})`,
@@ -3144,7 +3144,7 @@ function renderHistorySection(
 
   const labelEls = labelSpecs.map(l => (
     <text
-      x='617'
+      x='597'
       y={Math.round(l.y * 10) / 10}
       fill={l.color}
       fill-opacity={l.retired ? '0.75' : undefined}

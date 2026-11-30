@@ -5730,7 +5730,7 @@ describe('project profile wiki visibility gating', () => {
             `data-mode="${mode}"[^>]*>([\\s\\S]*?)<\\/figure>`
           ).exec(historySection);
           expect(hPane).not.toBeNull();
-          expect(hPane![1].match(/<text x="617"/g) ?? []).toHaveLength(10);
+          expect(hPane![1].match(/<text x="597"/g) ?? []).toHaveLength(10);
           // Single-bucket versions plot as a dot on multi-bucket charts instead of stretching.
           const expectedPolylines = mode === 'best' ? 10 : mode === 'active' ? 9 : 8;
           expect(hPane![1].match(/<polyline\b/g) ?? []).toHaveLength(expectedPolylines);
