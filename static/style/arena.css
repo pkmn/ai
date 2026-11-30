@@ -1,5 +1,16 @@
 :root {
   --monospace: monospace;
+  --chart-7: #c93b76;
+  --chart-8: #2e8b7a;
+  --chart-9: #6b5ce7;
+  --chart-10: #7a6a53;
+}
+
+:root[data-theme="dark"] {
+  --chart-7: #f0719b;
+  --chart-8: #58c9a8;
+  --chart-9: #9a8cff;
+  --chart-10: #b0a089;
 }
 
 [id] {

@@ -51,7 +51,15 @@ const SERIES_COLORS = [
   'var(--hl-keyword)',
   'var(--hl-number)',
   'var(--hl-literal)',
+  'var(--chart-7)',
+  'var(--chart-8)',
+  'var(--chart-9)',
+  'var(--chart-10)',
 ];
+
+type LadderVersionMode = 'active' | 'best' | 'all';
+const LADDER_VERSION_MODES: readonly LadderVersionMode[] = ['active', 'best', 'all'];
+const LADDER_VISUAL_LIMIT = SERIES_COLORS.length;
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -74,8 +82,20 @@ const LADDER_SCRIPT = `
     const prevBtn = document.getElementById('standings-pager-prev');
     const nextBtn = document.getElementById('standings-pager-next');
     const pageSize = (pager && Number(pager.dataset.pageSize)) || ${util.TABLE_PAGE_SIZE};
+    const historySec = document.getElementById('history');
     let mode = 'active';
     let page = 1;
+
+    const syncVerSection = sec => {
+      if (!sec) return;
+      let activeEmpty = true;
+      sec.querySelectorAll('.ver-pane').forEach(pane => {
+        const show = pane.dataset.mode === mode;
+        pane.classList.toggle('hide', !show);
+        if (show) activeEmpty = pane.dataset.empty === 'true';
+      });
+      sec.classList.toggle('hide', activeEmpty);
+    };
 
     const applyStandings = () => {
       const matching = rows.filter(row => {
@@ -90,6 +110,7 @@ const LADDER_SCRIPT = `
       rows.forEach(row => {
         row.classList.toggle('hide', !visible.has(row));
       });
+      syncVerSection(historySec);
     };
 
     verRadios.forEach(r => r.addEventListener('change', () => {
@@ -2704,35 +2725,77 @@ export function formatMatchRecordTooltip(counts: MatchRecordCounts): string {
   );
 }
 
-function selectTopHistoryAgents(
-  ladder: db.LadderRow,
-  entries: db.LeaderboardEntryView[]
-): db.LeaderboardEntryView[] {
-  const isArchived = ladder.status === 'archived';
-  const hasFrozenRanked = isArchived && entries.some(e => e.rankCurrent !== undefined);
-  const bestActiveByAgent = new Map<number, db.LeaderboardEntryView>();
-  for (const e of entries) {
-    if (isArchived) {
-      if (hasFrozenRanked && e.rankCurrent === undefined) continue;
-    } else if (e.role !== 'champion' && e.role !== 'challenger') {
-      continue;
-    }
-    if (e.matches <= 0) continue;
-    if (!bestActiveByAgent.has(e.agentId)) {
-      bestActiveByAgent.set(e.agentId, e);
-    }
-  }
+interface ClassifiedLadderEntry {
+  entry: db.LeaderboardEntryView;
+  isEffectiveActive: boolean;
+  isRetired: boolean;
+  isProvisional: boolean;
+  isBestActive: boolean;
+  isBestOverall: boolean;
+  isSecondaryActive: boolean;
+  isRankedPrimary: boolean;
+}
 
-  return [...bestActiveByAgent.values()]
-    .sort((a, b) => {
-      if (a.rankCurrent !== undefined && b.rankCurrent !== undefined) {
-        return a.rankCurrent - b.rankCurrent;
-      }
-      if (a.rankCurrent !== undefined) return -1;
-      if (b.rankCurrent !== undefined) return 1;
-      return b.lcb - a.lcb || b.elo - a.elo;
-    })
-    .slice(0, SERIES_COLORS.length);
+function classifyLadderEntries(
+  entries: readonly db.LeaderboardEntryView[],
+  ladderStatus: db.LadderStatus
+): ClassifiedLadderEntry[] {
+  const isArchived = ladderStatus === 'archived';
+  const hasFrozenRanked = isArchived && entries.some(e => e.rankCurrent !== undefined);
+  const seenPrimaryAgent = new Set<number>();
+  const seenAnyAgent = new Set<number>();
+  return entries.map(entry => {
+    const isFirstForAgent = !seenAnyAgent.has(entry.agentId);
+    if (isFirstForAgent) seenAnyAgent.add(entry.agentId);
+
+    const isEffectiveActive = isArchived
+      ? (hasFrozenRanked ? entry.rankCurrent !== undefined : isFirstForAgent)
+      : (entry.role === 'champion' || entry.role === 'challenger');
+    const isRetired = !isEffectiveActive;
+    const isProvisional =
+      isEffectiveActive && (entry.matches < RANKED_MIN_MATCHES || entry.se > RANKED_MAX_SE);
+    const isBestActive = isEffectiveActive && !seenPrimaryAgent.has(entry.agentId);
+    if (isBestActive) seenPrimaryAgent.add(entry.agentId);
+    const isBestOverall = isBestActive || (isArchived && isFirstForAgent);
+    const isSecondaryActive = isEffectiveActive && !isBestActive;
+    const isRankedPrimary =
+      isEffectiveActive && !isProvisional && isBestActive && entry.rankCurrent !== undefined;
+
+    return {
+      entry,
+      isEffectiveActive,
+      isRetired,
+      isProvisional,
+      isBestActive,
+      isBestOverall,
+      isSecondaryActive,
+      isRankedPrimary,
+    };
+  });
+}
+
+function selectLadderEntriesForMode(
+  classified: readonly ClassifiedLadderEntry[],
+  mode: LadderVersionMode,
+  limit = LADDER_VISUAL_LIMIT
+): ClassifiedLadderEntry[] {
+  const out: ClassifiedLadderEntry[] = [];
+  const seenBestAgent = mode === 'best' ? new Set<number>() : undefined;
+  for (const item of classified) {
+    if (item.entry.matches <= 0) continue;
+    if (mode === 'active' && !item.isEffectiveActive) continue;
+    if (mode === 'best') {
+      if (!item.isBestOverall || seenBestAgent!.has(item.entry.agentId)) continue;
+      seenBestAgent!.add(item.entry.agentId);
+    }
+    out.push(item);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+function truncateHistoryLabel(name: string, maxChars: number): string {
+  return name.length > maxChars ? `${name.slice(0, maxChars - 1)}…` : name;
 }
 
 const DAY_SECONDS = 86_400;
@@ -2792,26 +2855,29 @@ function formatHistoryTick(epochSeconds: number, showTime: boolean): string {
 
 function renderHistorySection(
   ladder: db.LadderRow,
-  topAgents: db.LeaderboardEntryView[],
-  snapshots: db.LadderSnapshotHistoryRow[],
-  nowSec: number
+  selected: readonly ClassifiedLadderEntry[],
+  snapshots: readonly db.LadderSnapshotHistoryRow[],
+  nowSec: number,
+  mode: LadderVersionMode
 ): {node: util.Child; isEmpty: boolean} {
   const isArchived = ladder.status === 'archived';
-  if (topAgents.length === 0) {
+  if (selected.length === 0) {
     return {
       node: <p className='empty-state muted'>No rating history yet.</p>,
       isEmpty: true,
     };
   }
 
+  const stitchByAgent = mode === 'best';
   const endRefSec = isArchived ? (ladder.archivedAt ?? nowSec) : nowSec;
   const nowBucket = snapshotBucketAt(endRefSec);
-  const snapsByAgent = new Map<number, db.LadderSnapshotHistoryRow[]>();
+  const snapsByKey = new Map<number, db.LadderSnapshotHistoryRow[]>();
   for (const s of snapshots) {
     if (s.matches <= 0) continue;
-    const list = snapsByAgent.get(s.agentId) ?? [];
+    const key = stitchByAgent ? s.agentId : s.versionId;
+    const list = snapsByKey.get(key) ?? [];
     list.push(s);
-    snapsByAgent.set(s.agentId, list);
+    snapsByKey.set(key, list);
   }
 
   interface PlottedPoint {
@@ -2822,11 +2888,13 @@ function renderHistorySection(
     se: number;
   }
 
-  const rawSeriesByAgent = new Map<number, PlottedPoint[]>();
+  const rawSeriesByKey = new Map<number, PlottedPoint[]>();
   const allBucketsSet = new Set<number>();
 
-  for (const agent of topAgents) {
-    const raw = snapsByAgent.get(agent.agentId) ?? [];
+  for (const item of selected) {
+    const e = item.entry;
+    const key = stitchByAgent ? e.agentId : e.versionId;
+    const raw = snapsByKey.get(key) ?? [];
     const hasRankedPoint = raw.some(
       r => r.matches >= RANKED_MIN_MATCHES && r.se <= RANKED_MAX_SE
     );
@@ -2848,19 +2916,25 @@ function renderHistorySection(
       }
     }
 
-    if (!byBucket.has(nowBucket)) {
-      byBucket.set(nowBucket, {
-        bucketAt: nowBucket,
-        versionId: agent.versionId,
-        version: agent.version,
-        elo: agent.elo,
-        se: agent.se,
+    // Keep live/stitched curves reaching `nowBucket`, but let retired versions end at their last
+    // recorded snapshot instead of drawing a flat tail to Today.
+    const shouldExtendToNow = stitchByAgent || isArchived || !item.isRetired || byBucket.size === 0;
+    if (shouldExtendToNow && !byBucket.has(nowBucket)) {
+      const fallbackBucket = !isArchived && item.isRetired && e.retiredAt !== undefined
+        ? snapshotBucketAt(e.retiredAt)
+        : nowBucket;
+      byBucket.set(fallbackBucket, {
+        bucketAt: fallbackBucket,
+        versionId: e.versionId,
+        version: e.version,
+        elo: e.elo,
+        se: e.se,
       });
     }
 
     const pts = [...byBucket.values()].sort((a, b) => a.bucketAt - b.bucketAt);
     for (const pt of pts) allBucketsSet.add(pt.bucketAt);
-    rawSeriesByAgent.set(agent.agentId, pts);
+    rawSeriesByKey.set(key, pts);
   }
 
   const allBuckets = [...allBucketsSet].sort((a, b) => a - b);
@@ -2869,14 +2943,14 @@ function renderHistorySection(
   const spanSeconds = Math.max(0, maxBucket - minBucket);
   const showTime = spanSeconds > 0 && spanSeconds < 48 * 3600;
 
-  const seriesByAgent = new Map<number, PlottedPoint[]>();
-  for (const [agentId, pts] of rawSeriesByAgent) {
-    seriesByAgent.set(agentId, downsampleHistorySeries(pts, spanSeconds));
+  const seriesByKey = new Map<number, PlottedPoint[]>();
+  for (const [key, pts] of rawSeriesByKey) {
+    seriesByKey.set(key, downsampleHistorySeries(pts, spanSeconds));
   }
 
   let minElo = 1350;
   let maxElo = 1800;
-  for (const pts of seriesByAgent.values()) {
+  for (const pts of seriesByKey.values()) {
     for (const pt of pts) {
       if (pt.elo - 40 < minElo) minElo = pt.elo - 40;
       if (pt.elo + 40 > maxElo) maxElo = pt.elo + 40;
@@ -2887,7 +2961,7 @@ function renderHistorySection(
   const yTop = 25;
   const yBottom = 205;
   const xLeft = 45;
-  const xRight = 625;
+  const xRight = 610;
 
   // Map bucket timestamps proportionally by UTC seconds so irregular snapshot gaps reflect true
   // elapsed time rather than stretching sparse early intervals to equal pixel widths.
@@ -2956,20 +3030,28 @@ function renderHistorySection(
     }
   }
 
+  const agentCounts = new Map<number, number>();
+  for (const item of selected) {
+    agentCounts.set(item.entry.agentId, (agentCounts.get(item.entry.agentId) ?? 0) + 1);
+  }
+
   interface LabelSpec {
     y: number;
     text: string;
     color: string;
     bold: boolean;
+    retired: boolean;
   }
 
   const labelSpecs: LabelSpec[] = [];
   const svgElements: util.Child[] = [];
 
-  for (let aIdx = topAgents.length - 1; aIdx >= 0; aIdx--) {
-    const agent = topAgents[aIdx];
-    const color = SERIES_COLORS[aIdx];
-    const pts = seriesByAgent.get(agent.agentId) ?? [];
+  for (let aIdx = selected.length - 1; aIdx >= 0; aIdx--) {
+    const item = selected[aIdx];
+    const e = item.entry;
+    const key = stitchByAgent ? e.agentId : e.versionId;
+    const color = SERIES_COLORS[aIdx % SERIES_COLORS.length];
+    const pts = seriesByKey.get(key) ?? [];
     if (pts.length === 0) continue;
 
     const coords = pts.length === 1
@@ -2987,19 +3069,29 @@ function renderHistorySection(
       );
     }
 
-    const strokeW = aIdx === 0 ? '2.25' : aIdx === 1 ? '1.85' : '1.75';
+    const strokeW = aIdx === 0 ? '2.25' : aIdx === 1 ? '1.85' : '1.65';
+    const isRetiredLine = !isArchived && item.isRetired;
     const polyPts = coords.map(c => `${c.x},${c.y}`).join(' ');
     svgElements.push(
-      <polyline fill='none' stroke={color} stroke-width={strokeW} points={polyPts} />
+      <polyline
+        fill='none'
+        stroke={color}
+        stroke-width={strokeW}
+        stroke-dasharray={isRetiredLine ? '4,3' : undefined}
+        stroke-opacity={isRetiredLine ? '0.72' : undefined}
+        points={polyPts}
+      />
     );
 
-    for (let k = 1; k < pts.length; k++) {
-      if (pts[k].versionId !== pts[k - 1].versionId) {
-        const cx = mapX(pts[k].bucketAt);
-        const cy = mapY(pts[k].elo);
-        svgElements.push(
-          <circle cx={cx} cy={cy} r='2.5' fill={color} title={pts[k].version} />
-        );
+    if (stitchByAgent) {
+      for (let k = 1; k < pts.length; k++) {
+        if (pts[k].versionId !== pts[k - 1].versionId) {
+          const cx = mapX(pts[k].bucketAt);
+          const cy = mapY(pts[k].elo);
+          svgElements.push(
+            <circle cx={cx} cy={cy} r='2.5' fill={color} title={pts[k].version} />
+          );
+        }
       }
     }
 
@@ -3008,16 +3100,20 @@ function renderHistorySection(
       svgElements.push(<circle cx={lastCoord.x} cy={lastCoord.y} r='3' fill={color} />);
     }
 
+    const hasDupAgent = !stitchByAgent && (agentCounts.get(e.agentId) ?? 0) > 1;
+    const displayName = truncateHistoryLabel(e.agentName, hasDupAgent ? 12 : 16);
+    const verSuffix = hasDupAgent ? ` ${truncateHistoryLabel(e.version, 8)}` : '';
     labelSpecs.push({
       y: lastCoord.y + 3,
-      text: `${agent.agentName} (${Math.round(agent.elo)})`,
+      text: `${displayName}${verSuffix} (${Math.round(e.elo)})`,
       color,
       bold: aIdx <= 1,
+      retired: isRetiredLine,
     });
   }
 
   labelSpecs.sort((a, b) => a.y - b.y);
-  const minGap = 13;
+  const minGap = 12.5;
   for (let i = 1; i < labelSpecs.length; i++) {
     if (labelSpecs[i].y - labelSpecs[i - 1].y < minGap) {
       labelSpecs[i].y = labelSpecs[i - 1].y + minGap;
@@ -3027,17 +3123,18 @@ function renderHistorySection(
     labelSpecs[labelSpecs.length - 1].y = 214;
     for (let i = labelSpecs.length - 2; i >= 0; i--) {
       if (labelSpecs[i + 1].y - labelSpecs[i].y < minGap) {
-        labelSpecs[i].y = Math.max(20, labelSpecs[i + 1].y - minGap);
+        labelSpecs[i].y = Math.max(18, labelSpecs[i + 1].y - minGap);
       }
     }
   }
 
   const labelEls = labelSpecs.map(l => (
     <text
-      x='632'
+      x='617'
       y={Math.round(l.y * 10) / 10}
       fill={l.color}
-      font-size='11'
+      fill-opacity={l.retired ? '0.75' : undefined}
+      font-size='10.5'
       font-weight={l.bold ? 'bold' : undefined}
     >
       {l.text}
@@ -3364,13 +3461,21 @@ function renderLadderHtml(opts: {
   const {publicDir, projectMeta} = links;
   const entries = db.getLeaderboardEntries(l.id);
   const pairs = db.getPairAggregatesForLadder(l.id);
-  const topHistoryAgents = selectTopHistoryAgents(l, entries);
-  const snapshots = topHistoryAgents.length > 0
-    ? db.getRatingSnapshotsForLadder(l.id, topHistoryAgents.map(a => a.agentId))
+  const classified = classifyLadderEntries(entries, l.status);
+  const selectedByMode: Record<LadderVersionMode, ClassifiedLadderEntry[]> = {
+    active: selectLadderEntriesForMode(classified, 'active'),
+    best: selectLadderEntriesForMode(classified, 'best'),
+    all: selectLadderEntriesForMode(classified, 'all'),
+  };
+  const historyAgentIds = new Set<number>();
+  for (const mode of LADDER_VERSION_MODES) {
+    for (const item of selectedByMode[mode]) historyAgentIds.add(item.entry.agentId);
+  }
+  const snapshots = historyAgentIds.size > 0
+    ? db.getRatingSnapshotsForLadder(l.id, [...historyAgentIds])
     : [];
   const adjacentLos = computeAdjacentLosMap(entries, pairs, l.status);
   const isArchived = l.status === 'archived';
-  const hasFrozenRanked = isArchived && entries.some(e => e.rankCurrent !== undefined);
 
   const seasonRank: Record<db.LadderStatus, number> = {
     active: 0,
@@ -3402,8 +3507,6 @@ function renderLadderHtml(opts: {
     );
   });
 
-  const seenPrimaryAgent = new Set<number>();
-  const seenAnyAgent = new Set<number>();
   let standingsPane: util.Child;
 
   const upcomingEmptyMsg =
@@ -3465,22 +3568,16 @@ function renderLadderHtml(opts: {
     );
   } else {
     let activeCount = 0;
-    const rows = entries.map(e => {
-      const isFirstForAgent = !seenAnyAgent.has(e.agentId);
-      if (isFirstForAgent) seenAnyAgent.add(e.agentId);
-
-      const isEffectiveActive = isArchived
-        ? (hasFrozenRanked ? e.rankCurrent !== undefined : isFirstForAgent)
-        : (e.role === 'champion' || e.role === 'challenger');
-      const isRetired = !isEffectiveActive;
-      const isProvisional =
-        isEffectiveActive && (e.matches < RANKED_MIN_MATCHES || e.se > RANKED_MAX_SE);
-      const isBestActive = isEffectiveActive && !seenPrimaryAgent.has(e.agentId);
-      if (isBestActive) seenPrimaryAgent.add(e.agentId);
-      const isBestOverall = isBestActive || (isArchived && isFirstForAgent);
-      const isSecondaryActive = isEffectiveActive && !isBestActive;
-      const isRankedPrimary =
-        isEffectiveActive && !isProvisional && isBestActive && e.rankCurrent !== undefined;
+    const rows = classified.map(item => {
+      const {
+        entry: e,
+        isRetired,
+        isProvisional,
+        isBestActive,
+        isBestOverall,
+        isSecondaryActive,
+        isRankedPrimary,
+      } = item;
 
       const classes: string[] = [];
       let rowTitle: string | undefined;
@@ -3643,7 +3740,11 @@ function renderLadderHtml(opts: {
     </p>
   ) : undefined;
 
-  const historyRes = renderHistorySection(l, topHistoryAgents, snapshots, nowSec);
+  const historyByMode = {
+    active: renderHistorySection(l, selectedByMode.active, snapshots, nowSec, 'active'),
+    best: renderHistorySection(l, selectedByMode.best, snapshots, nowSec, 'best'),
+    all: renderHistorySection(l, selectedByMode.all, snapshots, nowSec, 'all'),
+  };
   const matchupsRes = renderMatchupsSection(entries, pairs, links, l.status);
 
   const ladderContent = String(
@@ -3707,9 +3808,20 @@ function renderLadderHtml(opts: {
           </a>
         </h3>
       )}
-      <section id='history' className={historyRes.isEmpty || isUpcoming ? 'hide' : undefined}>
+      <section
+        id='history'
+        className={historyByMode.active.isEmpty || isUpcoming ? 'hide' : undefined}
+      >
         <h3><a href='#history' className='subtle'>History</a></h3>
-        {historyRes.node}
+        {LADDER_VERSION_MODES.map(m => (
+          <div
+            className={m === 'active' ? 'ver-pane' : 'ver-pane hide'}
+            data-mode={m}
+            data-empty={historyByMode[m].isEmpty ? 'true' : undefined}
+          >
+            {historyByMode[m].node}
+          </div>
+        ))}
       </section>
       <section id='matchups' className={matchupsRes.isEmpty || isUpcoming ? 'hide' : undefined}>
         <h3><a href='#matchups' className='subtle'>Matchups</a></h3>
