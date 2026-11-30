@@ -114,10 +114,10 @@ export interface PoolsBalance {
   p1KnownDelta: number;
   p2KnownDelta: number;
   // Per-version roster exposure deficits (`expected_uses - actual_uses`) keyed by `rosterAgentId`.
-  p1RosterDeficit?: ReadonlyMap<number, number>;
-  p2RosterDeficit?: ReadonlyMap<number, number>;
+  p1RosterDeficit?: Readonly<Record<number, number>>;
+  p2RosterDeficit?: Readonly<Record<number, number>>;
   // Ladder-wide roster deficits (`expected - actual`) keyed by `rosterAgentId` for tie-breaking.
-  globalRosterDeficit?: ReadonlyMap<number, number>;
+  globalRosterDeficit?: Readonly<Record<number, number>>;
   // Per-team play counts keyed by 12-char canonical team hash for intra-roster L3 cycling.
   teamUses?: ReadonlyMap<string, number>;
 }
@@ -165,27 +165,16 @@ export function buildPoolsBalance(input: PoolsBalanceInput): PoolsBalance {
     else if (p.highVersionId === p2VersionId) p2KnownDelta -= diff;
   }
 
-  const toNumberMap = (
-    rec: Record<number, number> | undefined
-  ): Map<number, number> | undefined => {
-    if (!rec) return undefined;
-    const map = new Map<number, number>();
-    for (const [k, v] of Object.entries(rec)) {
-      map.set(Number(k), v);
-    }
-    return map;
-  };
-
   let teamUses: Map<string, number> | undefined;
   if (roster) {
-    teamUses = new Map();
     const fmt = format ?? 'gen9championsvgc2026regmc';
     for (const r of roster) {
       if (!r.teamUses) continue;
+      teamUses ??= new Map();
       for (let i = 0; i < r.teams.length; i++) {
         const canonical = normalizeCanonicalPacked(r.teams[i], fmt);
         if (!canonical) continue;
-        const hash = teams.hashTeam(canonical);
+        const hash = hashTeam(canonical);
         const uses = r.teamUses[i] ?? 0;
         const prev = teamUses.get(hash);
         if (prev === undefined || uses > prev) {
@@ -199,10 +188,10 @@ export function buildPoolsBalance(input: PoolsBalanceInput): PoolsBalance {
     pairKnownDelta,
     p1KnownDelta,
     p2KnownDelta,
-    p1RosterDeficit: toNumberMap(poolExposure?.byVersion[p1VersionId]),
-    p2RosterDeficit: toNumberMap(poolExposure?.byVersion[p2VersionId]),
-    globalRosterDeficit: toNumberMap(poolExposure?.byRoster),
-    teamUses,
+    p1RosterDeficit: poolExposure?.byVersion[p1VersionId],
+    p2RosterDeficit: poolExposure?.byVersion[p2VersionId],
+    globalRosterDeficit: poolExposure?.byRoster,
+    teamUses: teamUses && teamUses.size > 0 ? teamUses : undefined,
   };
 }
 
@@ -473,18 +462,11 @@ export function samplePoolsPair(
     balance?.p1RosterDeficit || balance?.p2RosterDeficit || balance?.globalRosterDeficit
   );
 
-  const pickThirdParties = (count: 1 | 2, useDeficit: boolean): [number, number] | [number] => {
-    if (!useDeficit || !hasDeficitL2) {
-      const i1 = rngNextInt(thirdParties.length);
-      if (count === 1) return [thirdParties[i1]];
-      let i2 = rngNextInt(thirdParties.length - 1);
-      if (i2 >= i1) i2++;
-      return [thirdParties[i1], thirdParties[i2]];
-    }
+  const rankThirdParties = (): number[] => {
     const scored = thirdParties.map(id => ({
       id,
-      vDef: (balance?.p1RosterDeficit?.get(id) ?? 0) + (balance?.p2RosterDeficit?.get(id) ?? 0),
-      gDef: balance?.globalRosterDeficit?.get(id) ?? 0,
+      vDef: (balance?.p1RosterDeficit?.[id] ?? 0) + (balance?.p2RosterDeficit?.[id] ?? 0),
+      gDef: balance?.globalRosterDeficit?.[id] ?? 0,
       tie: rngNextInt(1_000_000_000),
     }));
     scored.sort((a, b) => {
@@ -492,7 +474,23 @@ export function samplePoolsPair(
       if (Math.abs(b.gDef - a.gDef) > DEFICIT_EPS) return b.gDef - a.gDef;
       return a.tie - b.tie;
     });
-    return count === 1 ? [scored[0].id] : [scored[0].id, scored[1].id];
+    return scored.map(s => s.id);
+  };
+
+  const pickOneThirdParty = (useDeficit: boolean): number => {
+    if (useDeficit && hasDeficitL2) return rankThirdParties()[0];
+    return thirdParties[rngNextInt(thirdParties.length)];
+  };
+
+  const pickTwoThirdParties = (useDeficit: boolean): [number, number] => {
+    if (useDeficit && hasDeficitL2) {
+      const ranked = rankThirdParties();
+      return [ranked[0], ranked[1]];
+    }
+    const i1 = rngNextInt(thirdParties.length);
+    let i2 = rngNextInt(thirdParties.length - 1);
+    if (i2 >= i1) i2++;
+    return [thirdParties[i1], thirdParties[i2]];
   };
 
   for (let attempt = 0; attempt < 256; attempt++) {
@@ -500,7 +498,7 @@ export function samplePoolsPair(
     let firstAgentId: number;
     let secondAgentId: number;
     if (sameAgent) {
-      [firstAgentId, secondAgentId] = pickThirdParties(2, useBalanced) as [number, number];
+      [firstAgentId, secondAgentId] = pickTwoThirdParties(useBalanced);
     } else {
       const roll = rngNextInt(totalAgents);
       if (roll < 4) {
@@ -515,9 +513,9 @@ export function samplePoolsPair(
           aKnown = roll < 2;
         }
         firstAgentId = aKnown ? agentAId : agentBId;
-        [secondAgentId] = pickThirdParties(1, useBalanced);
+        secondAgentId = pickOneThirdParty(useBalanced);
       } else {
-        [firstAgentId, secondAgentId] = pickThirdParties(2, useBalanced) as [number, number];
+        [firstAgentId, secondAgentId] = pickTwoThirdParties(useBalanced);
       }
     }
     if (rngNextInt(2) === 1) {
