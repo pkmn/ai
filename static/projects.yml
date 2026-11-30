@@ -277,6 +277,8 @@
   active: 2019 # October 31
   paper: Reis:2021
   # paper: Reis:2025
+  # paper: Reis:2026
+  # paper: Reis:2026b
   license: MIT
   source: https://gitlab.com/DracoStriker/pokemon-vgc-engine
   engine:
