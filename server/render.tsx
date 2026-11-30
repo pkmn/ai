@@ -1246,6 +1246,7 @@ function buildBattlesScript(
     let fetchSeq = 0;
     let liveViewerReady = false;
     let viewerPlaybackState = 'waiting';
+    let viewerLoaded = false;
     const hasViewerLines = l => Boolean(
       l && l.viewer && Array.isArray(l.viewer.lines) && l.viewer.lines.length > 0
     );
@@ -1279,6 +1280,7 @@ function buildBattlesScript(
       const p1Lines = v.p1 && Array.isArray(v.p1.lines) ? v.p1.lines : undefined;
       const p2Lines = v.p2 && Array.isArray(v.p2.lines) ? v.p2.lines : undefined;
       viewerPlaybackState = 'waiting';
+      viewerLoaded = false;
       sentLineCount = lines.length;
       sentP1Count = p1Lines ? p1Lines.length : 0;
       sentP2Count = p2Lines ? p2Lines.length : 0;
@@ -1341,6 +1343,7 @@ function buildBattlesScript(
       const hadBattle = sentLineCount > 0 || Boolean(shownLive);
       shownLive = undefined;
       viewerPlaybackState = 'waiting';
+      viewerLoaded = false;
       sentLineCount = 0;
       sentP1Count = 0;
       sentP2Count = 0;
@@ -1361,6 +1364,9 @@ function buildBattlesScript(
       ) {
         const prevPlayback = viewerPlaybackState;
         viewerPlaybackState = data.state || 'waiting';
+        if (shownLive && viewerPlaybackState !== 'waiting') {
+          viewerLoaded = true;
+        }
         if (viewerPlaybackState === 'finished') {
           flushDeferredMatches(Math.floor(Date.now() / 1000));
         }
@@ -1648,7 +1654,7 @@ function buildBattlesScript(
           flushDeferredMatches(nowSec);
           return;
         }
-        if (shownLive && (replayLocked || viewerPlaybackState !== 'waiting')) {
+        if (shownLive && (replayLocked || viewerLoaded)) {
           endShownViewer();
           replayLocked = true;
           renderFocusLockedLive();
@@ -1684,7 +1690,7 @@ function buildBattlesScript(
           } else {
             appendShownToViewer();
           }
-        } else if (viewerPlaybackState !== 'waiting') {
+        } else if (viewerLoaded) {
           endShownViewer();
           replayLocked = true;
           renderFocusLockedLive();
@@ -1693,7 +1699,7 @@ function buildBattlesScript(
           shownLive = {...l, ended: false, seekEnd: true};
           loadShownIntoViewer();
         }
-      } else if (shownLive && viewerPlaybackState !== 'waiting') {
+      } else if (shownLive && viewerLoaded) {
         endShownViewer();
         replayLocked = true;
         renderFocusLockedLive();
