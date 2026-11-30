@@ -1642,22 +1642,17 @@ function buildBattlesScript(
       });
     }
 
+    const lockShownReplay = () => {
+      endShownViewer();
+      replayLocked = true;
+      renderFocusLockedLive();
+    };
+
     const renderLive = nowSec => {
       if (!livePanel) return;
       if (!state || !state.live || state.stale) {
-        if (state && state.stale) {
-          replayLocked = false;
-          clearLiveViewer();
-          if (livePanelWrap) livePanelWrap.classList.remove('replay-locked');
-          livePanel.innerHTML = '<div class="live-idle muted">' +
-            renderIdleMessageHtml() + '</div>';
-          flushDeferredMatches(nowSec);
-          return;
-        }
-        if (shownLive && (replayLocked || viewerLoaded)) {
-          endShownViewer();
-          replayLocked = true;
-          renderFocusLockedLive();
+        if (!(state && state.stale) && shownLive && (replayLocked || viewerLoaded)) {
+          lockShownReplay();
           return;
         }
         replayLocked = false;
@@ -1671,8 +1666,7 @@ function buildBattlesScript(
 
       const l = state.live;
       if (replayLocked && shownLive) {
-        endShownViewer();
-        renderFocusLockedLive();
+        lockShownReplay();
         return;
       }
 
@@ -1691,18 +1685,14 @@ function buildBattlesScript(
             appendShownToViewer();
           }
         } else if (viewerLoaded) {
-          endShownViewer();
-          replayLocked = true;
-          renderFocusLockedLive();
+          lockShownReplay();
           return;
         } else {
           shownLive = {...l, ended: false, seekEnd: true};
           loadShownIntoViewer();
         }
       } else if (shownLive && viewerLoaded) {
-        endShownViewer();
-        replayLocked = true;
-        renderFocusLockedLive();
+        lockShownReplay();
         return;
       } else {
         clearLiveViewer();
