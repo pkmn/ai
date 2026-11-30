@@ -510,7 +510,7 @@
       url: https://github.com/smogon/pokemon-showdown
 - name: PokéLLMon
   paper: Hu:2024
-  active: 2024
+  active: [2024, 2024]
   source: https://github.com/git-disl/PokeLLMon
   engine:
     - name: poke-env
