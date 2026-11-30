@@ -1083,10 +1083,10 @@ const ACCOUNT_SCRIPT = `
       const metaEl = document.getElementById('diag-live-meta');
       const aiEl = document.getElementById('diag-live-ai');
       const serverNow = Number(liveBox.dataset.serverNow || 0);
-      const clockOffsetSec = serverNow > 0 ? serverNow - Math.floor(Date.now() / 1000) : 0;
-      const diagNowSec = () => Math.floor(Date.now() / 1000) + clockOffsetSec;
+      const clockOffsetSeconds = serverNow > 0 ? serverNow - Math.floor(Date.now() / 1000) : 0;
+      const diagNowSeconds = () => Math.floor(Date.now() / 1000) + clockOffsetSeconds;
       ${util.FORMAT_ELAPSED_SCRIPT}
-      let liveSnap = null;
+      let liveSnap;
       if (liveBox.dataset.initialMeta) {
         try {
           liveSnap = JSON.parse(liveBox.dataset.initialMeta);
@@ -1107,10 +1107,10 @@ const ACCOUNT_SCRIPT = `
         const fmt = String(snap.format || '').toLowerCase();
         return snap.phase === 'preview' && (fmt.includes('vgc') || fmt.includes('bss'));
       };
-      const renderDiagMetaHtml = (snap, nowSec) => {
+      const renderDiagMetaHtml = (snap, nowSeconds) => {
         const active = diagActiveSlot(snap);
         const turnDt = active && typeof snap.turnStartedAt === 'number' && snap.turnStartedAt > 0
-          ? Math.max(0, nowSec - snap.turnStartedAt)
+          ? Math.max(0, nowSeconds - snap.turnStartedAt)
           : 0;
         const deductBank = Boolean(active && snap.phase !== 'init' && !diagIsVgcPreview(snap));
         const p1Base = Number(snap.p1 && snap.p1.bankSeconds) || 0;
@@ -1148,8 +1148,8 @@ const ACCOUNT_SCRIPT = `
         }
         if (typeof snap.startedAt === 'number' && snap.startedAt > 0) {
           parts.push(
-            '<span title="Started ' + pkmnTime.timestamp(snap.startedAt) +
-            '"><tt id="diag-elapsed">' + formatElapsed(Math.max(0, nowSec - snap.startedAt)) +
+            '<span title="Started ' + escAi(pkmnTime.timestamp(snap.startedAt)) +
+            '"><tt id="diag-elapsed">' + formatElapsed(Math.max(0, nowSeconds - snap.startedAt)) +
             '</tt></span>'
           );
         }
@@ -1157,12 +1157,12 @@ const ACCOUNT_SCRIPT = `
       };
       const tickDiagClocks = () => {
         if (!liveSnap || !metaEl) return;
-        const nowSec = diagNowSec();
+        const nowSeconds = diagNowSeconds();
         const active = diagActiveSlot(liveSnap);
         const turnDt = active &&
           typeof liveSnap.turnStartedAt === 'number' &&
           liveSnap.turnStartedAt > 0
-          ? Math.max(0, nowSec - liveSnap.turnStartedAt)
+          ? Math.max(0, nowSeconds - liveSnap.turnStartedAt)
           : 0;
         const turnEl = document.getElementById('diag-turn');
         if (turnEl && active) turnEl.textContent = turnDt + 's';
@@ -1173,7 +1173,7 @@ const ACCOUNT_SCRIPT = `
         }
         const elapsedEl = document.getElementById('diag-elapsed');
         if (elapsedEl && typeof liveSnap.startedAt === 'number' && liveSnap.startedAt > 0) {
-          elapsedEl.textContent = formatElapsed(Math.max(0, nowSec - liveSnap.startedAt));
+          elapsedEl.textContent = formatElapsed(Math.max(0, nowSeconds - liveSnap.startedAt));
         }
       };
       const diagTickTimer = setInterval(tickDiagClocks, 1000);
@@ -1187,7 +1187,7 @@ const ACCOUNT_SCRIPT = `
             titleEl.textContent = snap.version + ' — ' + snap.targetName;
           }
           if (metaEl) {
-            metaEl.innerHTML = renderDiagMetaHtml(snap, diagNowSec());
+            metaEl.innerHTML = renderDiagMetaHtml(snap, diagNowSeconds());
           }
           if (aiEl) {
             const html = renderAiPanelHtml(
