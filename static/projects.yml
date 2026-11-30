@@ -824,6 +824,18 @@
   platform:
     - name: Pokémon Showdown!
       url: https://github.com/smogon/pokemon-showdown
+- name: RotomArena
+  site: https://rotomarena.org/
+  active: 2026 # August 29
+  license: MIT-0
+  source: https://github.com/vibrunazo/rotomarena
+  engine:
+    - name: pokemon-showdown
+      url: https://github.com/smogon/pokemon-showdown
+  language: Python
+  platform:
+    - name: Pokémon Showdown!
+      url: https://github.com/smogon/pokemon-showdown
 - name: pokeuraou
   active: 2026 # September 10
   source: https://github.com/Ikazuchisdiary/pokeuraou
