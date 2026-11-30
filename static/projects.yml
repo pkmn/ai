@@ -775,6 +775,19 @@
   platform:
     - name: Pokémon Showdown!
       url: https://github.com/smogon/pokemon-showdown
+- name: antonius1
+  active: 2026 # August 27
+  license: MIT
+  source: https://github.com/philmantatsky/VGC-Pokemon-Showdown-AI
+  engine:
+    - name: pokemon-showdown
+      url: https://github.com/smogon/pokemon-showdown
+    - name: poke-env
+      url: https://github.com/hsahovic/poke-env
+  language: Python
+  platform:
+    - name: Pokémon Showdown!
+      url: https://github.com/smogon/pokemon-showdown
 - name: PokaiTrainer
   paper: Yu:2026
   site: https://x.com/waxhn/status/2093142369923412145 # TODO

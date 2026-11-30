@@ -86,6 +86,7 @@ const RANKING = [
   'Metagrok', // beat pmariglia 61.2% of the time in gen7randombattle
   'laplacestheorems', // VGC Reg M-C 1477 peak Elo
   'Technical Machine', // ??? (1300-1400 Elo?), even record against weaker version of pmariglia
+  'antonius1', // VGC Reg M-B 1365 peak Elo (55-45)
   'Tse', // 96.6% vs. RandomPlayer, 78.2% vs. MaxDamage. ~1350 Elo (VGC)
   'leolellisr/poke_RL', // 99.5%* vs. RandomPlayer, 60-85%* vs MaxDamage
   'reuniclusVGC', // "like 98%* vs RandomPlayer and 90%* against MaxDamage"
