@@ -875,6 +875,12 @@
   platform:
     - name: Pokémon Showdown!
       url: https://github.com/smogon/pokemon-showdown
+- name: minimon
+  active: 2026 # September 27
+  license: MIT
+  source: https://github.com/spktrm/minimon
+  engine: Custom
+  language: Python
 - name: Nashirisu
   active: 2026 # September 29
   engine:
