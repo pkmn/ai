@@ -1470,7 +1470,7 @@ export class Runner {
       if (spec === 'none') continue;
       if (discordSpecs.length > 0 && idx > 0 && discordSpecs[idx] === undefined) continue;
       const identity = this.nextDiscordIdentity(gh, spec);
-      this.db.linkDeveloperDiscord(gh, identity.id, identity.username, this.state.now);
+      this.db.linkDeveloperDiscord(gh, identity.id, identity.username);
       if (!noGuild) {
         this.syncGuildMember(identity.id, identity.username);
       }
@@ -1590,7 +1590,7 @@ export class Runner {
       const gh = cmd.positional[2]?.toLowerCase();
       if (!gh) throw new Error('Usage: discord link <github> [<id>:<username>] [--no-guild]');
       const identity = this.nextDiscordIdentity(gh, cmd.positional[3]);
-      this.db.linkDeveloperDiscord(gh, identity.id, identity.username, this.state.now);
+      this.db.linkDeveloperDiscord(gh, identity.id, identity.username);
       if (!hasFlag(cmd, 'no-guild')) {
         this.syncGuildMember(identity.id, identity.username);
       }
@@ -1599,7 +1599,7 @@ export class Runner {
     if (sub === 'unlink') {
       const gh = cmd.positional[2]?.toLowerCase();
       if (!gh) throw new Error('Usage: discord unlink <github>');
-      this.db.unlinkDeveloperDiscord(gh, this.state.now);
+      this.db.unlinkDeveloperDiscord(gh);
       return;
     }
     if (sub === 'sync') {

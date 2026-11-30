@@ -1270,8 +1270,8 @@ describe('project ownership sync', () => {
       expect(db.getAgentBySlug('good-proj')).toBeDefined();
       db.setAgentLadders('bad-proj', ['rby'], 1_760_000_105);
       db.setAgentLadders('good-proj', ['rby'], 1_760_000_105);
-      db.linkDeveloperDiscord('badgh', '111111', 'baduser', 1_760_000_110);
-      db.linkDeveloperDiscord('goodgh', '222222', 'gooduser', 1_760_000_110);
+      db.linkDeveloperDiscord('badgh', '111111', 'baduser');
+      db.linkDeveloperDiscord('goodgh', '222222', 'gooduser');
       expect(db.getCompetitorDiscordIds()).toEqual(['222222']);
     } finally {
       db.close();
@@ -1414,8 +1414,8 @@ describe('project ownership sync', () => {
     owners:
       PMariglia: pmariglia.535629
 `, tmpDir, 1_760_000_000);
-      db.linkDeveloperGitHubId('PMariglia', 4242, 1_760_000_100);
-      db.linkDeveloperDiscord('PMariglia', '283674461268344832', 'pmariglia', 1_760_000_100);
+      db.linkDeveloperGitHubId('PMariglia', 4242);
+      db.linkDeveloperDiscord('PMariglia', '283674461268344832', 'pmariglia');
 
       db.syncProjectsFromYaml(`
 - name: Foul Play
@@ -1430,7 +1430,7 @@ describe('project ownership sync', () => {
       expect(dev.githubId).toBe(4242);
       expect(dev.discordId).toBe('283674461268344832');
 
-      db.unlinkDeveloperDiscord('pmariglia', 1_760_000_300);
+      db.unlinkDeveloperDiscord('pmariglia');
       expect(db.getDeveloperByGitHub('pmariglia')!.discordId).toBeUndefined();
     } finally {
       db.close();
@@ -1531,8 +1531,8 @@ describe('project ownership sync', () => {
       db.setAgentLadders('0-error', ['rby'], 1_760_000_100);
       db.setAgentLadders('foul-play', ['rby'], 1_760_000_100);
 
-      db.linkDeveloperGitHubId('scheibo', 1001, 1_760_000_110);
-      db.linkDeveloperDiscord('scheibo', '513513270670262284', 'scheibo', 1_760_000_110);
+      db.linkDeveloperGitHubId('scheibo', 1001);
+      db.linkDeveloperDiscord('scheibo', '513513270670262284', 'scheibo');
 
       const zeroAgent = db.getAgentBySlug('0-error')!;
       const fpAgent = db.getAgentBySlug('foul-play')!;
@@ -3143,7 +3143,10 @@ describe('per-ladder qualification & migrations', () => {
               !/^CREATE UNIQUE INDEX IF NOT EXISTS idx_developers_api_token_hash\b/.test(line)
           )
           .join('\n')
-          .replace(/created_at INTEGER NOT NULL,/, 'created_at INTEGER NOT NULL');
+          .replace(
+            /created_at INTEGER NOT NULL,/,
+            'verified_at INTEGER,\n  created_at INTEGER NOT NULL'
+          );
       }
       if (file === 'ladder-entries.sql') {
         const addedCols = new RegExp(
@@ -3292,6 +3295,7 @@ describe('per-ladder qualification & migrations', () => {
         '0014-match-win-history.sql',
         '0015-pools-balance.sql',
         '0016-backfill-pools-known.sql',
+        '0017-drop-developer-verified-at.sql',
       ]);
       expect(migratedDb.getRatingSnapshotsForLadder('gen1ou20261109')).toEqual([
         expect.objectContaining({
@@ -5020,6 +5024,67 @@ describe('discord watches', () => {
         expect(rbyPairs).toHaveLength(1);
         expect(rbyPairs[0].lowKnown).toBe(0);
         expect(rbyPairs[0].highKnown).toBe(0);
+      } finally {
+        migrated.close();
+        fresh.close();
+      }
+    } finally {
+      fs.rmSync(tmpDir, {recursive: true, force: true});
+    }
+  });
+
+  test('migration 0017-drop-developer-verified-at.sql drops legacy verified_at column', () => {
+    const sql17 = fs.readFileSync(
+      root('db', 'migration', '0017-drop-developer-verified-at.sql'),
+      'utf8'
+    );
+    expect(database.classifyMigrationSql(sql17)).toBe('destructive');
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-drop-verified-at-'));
+    try {
+      const preSchemaDir = path.join(tmpDir, 'pre-schema');
+      const preMigrationDir = path.join(tmpDir, 'pre-migration');
+      fs.mkdirSync(preSchemaDir, {recursive: true});
+      fs.mkdirSync(preMigrationDir, {recursive: true});
+      for (const file of fs.readdirSync(database.SCHEMA_DIR)) {
+        if (!file.endsWith('.sql')) continue;
+        let schemaSql = fs.readFileSync(path.join(database.SCHEMA_DIR, file), 'utf8');
+        if (file === 'developers.sql') {
+          schemaSql = schemaSql.replace(
+            /created_at INTEGER NOT NULL,/,
+            'verified_at INTEGER,\n  created_at INTEGER NOT NULL,'
+          );
+        }
+        fs.writeFileSync(path.join(preSchemaDir, file), schemaSql);
+      }
+      for (const file of fs.readdirSync(database.MIGRATION_DIR)) {
+        if (file === '0017-drop-developer-verified-at.sql') continue;
+        fs.copyFileSync(
+          path.join(database.MIGRATION_DIR, file),
+          path.join(preMigrationDir, file)
+        );
+      }
+
+      const dbFile = path.join(tmpDir, 'arena.sqlite');
+      const preDb = new database.Database(dbFile, {
+        schemaDir: preSchemaDir,
+        migrationDir: preMigrationDir,
+        now: 1000,
+      });
+      preDb.db.exec(
+        'INSERT INTO agents (slug, name, status, updated_at) ' +
+        "VALUES ('alpha', 'Alpha', 'qualified', 1000);" +
+        'INSERT INTO developers ' +
+        '(agent_id, github_login, smogon_id, smogon_username, verified_at, created_at) ' +
+        "VALUES (1, 'alice', 101, 'alice', 1500, 1000);"
+      );
+      preDb.close();
+
+      const migrated = new database.Database(dbFile, {now: 2000});
+      const fresh = new database.Database(':memory:', {now: 2000});
+      try {
+        expect(compareDatabaseSchemas(migrated.db, fresh.db)).toEqual([]);
+        expect(migrated.getDeveloperByGitHub('alice')?.smogonId).toBe(101);
       } finally {
         migrated.close();
         fresh.close();

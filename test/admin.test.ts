@@ -71,7 +71,7 @@ describe('/admin dashboard & API', () => {
     db.syncProjectsFromYaml(PROJECTS_YAML, undefined, now);
     db.setAgentLadders('0-error', ['rby', 'adv'], now);
     db.setAgentLadders('foul-play', ALL_SLOTS, now);
-    db.linkDeveloperDiscord('scheibo', '513513270670262284', 'scheibo', now);
+    db.linkDeveloperDiscord('scheibo', '513513270670262284', 'scheibo');
     db.syncDiscordMembers([{id: '513513270670262284', username: 'scheibo'}], now);
 
     const authHandler = new auth.Auth({config: AUTH_CFG, db});

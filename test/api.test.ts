@@ -1948,7 +1948,7 @@ describe('pkmn CLI commands', () => {
   });
 
   test('session mints valid cookie bound to developer numeric GitHub ID', async () => {
-    db.linkDeveloperGitHubId('pre', 987654, 1_760_000_605);
+    db.linkDeveloperGitHubId('pre', 987654);
     const prevSecret = process.env.SESSION_SECRET;
     process.env.SESSION_SECRET = AUTH_CFG.sessionSecret;
     try {

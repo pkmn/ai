@@ -1047,8 +1047,8 @@ function createSeededArenaDb() {
   db.syncProjectsFromYaml(PROJECTS_YAML, undefined, 1_760_000_000);
   db.setAgentLadders('foul-play', ['rby', 'adv', 'sv', 'rand', 'vgc'], 1_760_000_000);
   db.setAgentLadders('metamon', ['rby', 'adv', 'sv', 'rand', 'vgc'], 1_760_000_000);
-  db.linkDeveloperDiscord('pmariglia', '1001', 'pmariglia', 1_760_000_010);
-  db.linkDeveloperDiscord('coauthor', '1002', 'coauthor', 1_760_000_010);
+  db.linkDeveloperDiscord('pmariglia', '1001', 'pmariglia');
+  db.linkDeveloperDiscord('coauthor', '1002', 'coauthor');
   return db;
 }
 
@@ -1063,8 +1063,8 @@ describe('Arena Discord roles', () => {
   });
 
   function seedRankedMatchHistory(db: Database, count: number) {
-    db.linkDeveloperDiscord('jakegrigsby', '1003', 'jake', 1_760_000_010);
-    db.linkDeveloperDiscord('newcomer', '1004', 'newcomer', 1_760_000_010);
+    db.linkDeveloperDiscord('jakegrigsby', '1003', 'jake');
+    db.linkDeveloperDiscord('newcomer', '1004', 'newcomer');
     const fpAgent = db.getAgentBySlug('foul-play')!;
     const mmAgent = db.getAgentBySlug('metamon')!;
 
@@ -1729,7 +1729,7 @@ describe('Arena Discord notifications', () => {
     const warnSpy = console.warn;
     console.warn = () => undefined;
     try {
-      db.linkDeveloperDiscord('jakegrigsby', '1003', 'jake', 1_760_000_010);
+      db.linkDeveloperDiscord('jakegrigsby', '1003', 'jake');
       const mmAgent = db.getAgentBySlug('metamon')!;
       const sentMessages: Array<{recipientOrChannel: string; content: string}> = [];
       stubDmFetch(sentMessages, new Set(['1003']));

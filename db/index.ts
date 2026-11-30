@@ -541,28 +541,26 @@ export class Database extends SqliteDatabase {
     return developers.getCompetitorDiscordIds(this.db);
   }
 
-  linkDeveloperGitHubId(githubLogin: string, githubId: number, now?: number): boolean {
-    return developers.linkDeveloperGitHubId(this.db, githubLogin, githubId, now);
+  linkDeveloperGitHubId(githubLogin: string, githubId: number): boolean {
+    return developers.linkDeveloperGitHubId(this.db, githubLogin, githubId);
   }
 
   linkDeveloperDiscord(
     githubLogin: string,
     discordId: string,
-    discordUsername: string,
-    now?: number
+    discordUsername: string
   ) {
     developers.linkDeveloperDiscord(
       this.db,
       this.txRunner,
       githubLogin,
       discordId,
-      discordUsername,
-      now
+      discordUsername
     );
   }
 
-  unlinkDeveloperDiscord(githubLogin: string, now?: number) {
-    developers.unlinkDeveloperDiscord(this.db, githubLogin, now);
+  unlinkDeveloperDiscord(githubLogin: string) {
+    developers.unlinkDeveloperDiscord(this.db, githubLogin);
   }
 
   getDeveloperByApiTokenHash(tokenHash: string): developers.DeveloperRow | undefined {

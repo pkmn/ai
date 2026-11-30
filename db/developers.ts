@@ -14,7 +14,6 @@ export interface DeveloperRow {
   smogonStanding: SmogonStanding;
   discordId?: string;
   discordUsername?: string;
-  verifiedAt?: number;
   createdAt: number;
   apiTokenHash?: string;
   apiTokenPrefix?: string;
@@ -39,7 +38,6 @@ interface RawDeveloperRow {
   smogon_standing: SmogonStanding;
   discord_id: string | null;
   discord_username: string | null;
-  verified_at: number | null;
   created_at: number;
   api_token_hash: string | null;
   api_token_prefix: string | null;
@@ -58,7 +56,6 @@ function mapDeveloperRow(raw: RawDeveloperRow): DeveloperRow {
     smogonStanding: raw.smogon_standing,
     discordId: raw.discord_id ?? undefined,
     discordUsername: raw.discord_username ?? undefined,
-    verifiedAt: raw.verified_at ?? undefined,
     createdAt: raw.created_at,
     apiTokenHash: raw.api_token_hash ?? undefined,
     apiTokenPrefix: raw.api_token_prefix ?? undefined,
@@ -136,8 +133,7 @@ export function getCompetitorDiscordIds(db: DatabaseSync): string[] {
 export function linkDeveloperGitHubId(
   db: DatabaseSync,
   githubLogin: string,
-  githubId: number,
-  now = Math.floor(Date.now() / 1000)
+  githubId: number
 ): boolean {
   const cleanLogin = githubLogin.trim().toLowerCase();
   const existing = getDeveloperByGitHub(db, cleanLogin);
@@ -146,9 +142,9 @@ export function linkDeveloperGitHubId(
   }
   db.prepare(
     `UPDATE developers
-     SET github_id = ?, verified_at = ?
+     SET github_id = ?
      WHERE github_login = ? AND (github_id IS NULL OR github_id = ?)`
-  ).run(githubId, now, cleanLogin, githubId);
+  ).run(githubId, cleanLogin, githubId);
   return true;
 }
 
@@ -159,8 +155,7 @@ export function linkDeveloperDiscord(
   inTransaction: TransactionRunner,
   githubLogin: string,
   discordId: string,
-  discordUsername: string,
-  now = Math.floor(Date.now() / 1000)
+  discordUsername: string
 ) {
   const cleanLogin = githubLogin.trim().toLowerCase();
   const cleanDiscordId = discordId.trim();
@@ -174,22 +169,18 @@ export function linkDeveloperDiscord(
 
     db.prepare(
       `UPDATE developers
-       SET discord_id = ?, discord_username = ?, verified_at = ?
+       SET discord_id = ?, discord_username = ?
        WHERE github_login = ?`
-    ).run(cleanDiscordId, discordUsername, now, cleanLogin);
+    ).run(cleanDiscordId, discordUsername, cleanLogin);
   });
 }
 
-export function unlinkDeveloperDiscord(
-  db: DatabaseSync,
-  githubLogin: string,
-  now = Math.floor(Date.now() / 1000)
-) {
+export function unlinkDeveloperDiscord(db: DatabaseSync, githubLogin: string) {
   db.prepare(
     `UPDATE developers
-     SET discord_id = NULL, discord_username = NULL, verified_at = ?
+     SET discord_id = NULL, discord_username = NULL
      WHERE github_login = ?`
-  ).run(now, githubLogin.trim().toLowerCase());
+  ).run(githubLogin.trim().toLowerCase());
 }
 
 export function getDeveloperByApiTokenHash(
@@ -289,15 +280,14 @@ export function upsertProjectDevelopers(
         github_login = ?,
         smogon_id = ?,
         smogon_username = ?,
-        smogon_standing = COALESCE(?, smogon_standing),
-        verified_at = CASE WHEN ? IS NOT NULL THEN ? ELSE verified_at END
+        smogon_standing = COALESCE(?, smogon_standing)
     WHERE id = ?
   `);
   const insertDev = db.prepare(`
     INSERT INTO developers (
-      agent_id, github_login, smogon_id, smogon_username, smogon_standing, verified_at, created_at
+      agent_id, github_login, smogon_id, smogon_username, smogon_standing, created_at
     )
-    VALUES (?, ?, ?, ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?)
   `);
 
   for (const owner of owners) {
@@ -316,8 +306,6 @@ export function upsertProjectDevelopers(
         owner.smogonId,
         owner.smogonUsername,
         owner.smogonStanding ?? null,
-        owner.smogonStanding ?? null,
-        now,
         existing.id
       );
     } else {
@@ -327,7 +315,6 @@ export function upsertProjectDevelopers(
         owner.smogonId,
         owner.smogonUsername,
         owner.smogonStanding ?? 'unknown',
-        owner.smogonStanding ? now : null,
         now
       );
     }

@@ -372,7 +372,7 @@ describe('account routes', () => {
     nextDb.syncProjectsFromYaml(PROJECTS_YAML, path.join(tmpDir, 'avatars'), currentNow);
     nextDb.setAgentLadders('0-error', ALL_SLOTS, currentNow);
     nextDb.setAgentLadders('foul-play', ALL_SLOTS, currentNow);
-    nextDb.linkDeveloperDiscord('pre', '513513270670262284', 'scheibo', currentNow);
+    nextDb.linkDeveloperDiscord('pre', '513513270670262284', 'scheibo');
 
     const wikiInstance = new wiki.Wiki({
       wikiDir,
@@ -507,7 +507,7 @@ describe('account routes', () => {
     });
 
     test('redirects sessions whose numeric GitHub ID disagrees with the database', async () => {
-      db.linkDeveloperGitHubId('pre', githubIdFor('pre'), currentNow);
+      db.linkDeveloperGitHubId('pre', githubIdFor('pre'));
       const res = await realFetch(`${baseUrl}/account`, {
         headers: {Cookie: cookieFor('pre', 999_999)},
         redirect: 'manual',
@@ -516,7 +516,7 @@ describe('account routes', () => {
     });
 
     test('preserves /account access across GitHub handle renames via numeric ID', async () => {
-      db.linkDeveloperGitHubId('pre', githubIdFor('pre'), currentNow);
+      db.linkDeveloperGitHubId('pre', githubIdFor('pre'));
       const res = await realFetch(`${baseUrl}/account`, {
         headers: {Cookie: cookieFor('pre-renamed', githubIdFor('pre'))},
       });
