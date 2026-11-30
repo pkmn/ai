@@ -99,6 +99,106 @@ export interface SampledPoolPair {
   t2Label: string;
 }
 
+export interface PoolsBalance {
+  // Signed pairwise own-team skew for `(p1VersionId, p2VersionId)` from P1's perspective:
+  // `p1KnownInPair - p2KnownInPair`. Positive means P1 has had more own-team matches vs P2.
+  pairKnownDelta: number;
+  // Signed overall own-team skew across all opponents (`own - opp`) for P1 and P2.
+  p1KnownDelta: number;
+  p2KnownDelta: number;
+  // Per-version roster exposure deficits (`expected_uses - actual_uses`) keyed by `rosterAgentId`.
+  p1RosterDeficit?: ReadonlyMap<number, number>;
+  p2RosterDeficit?: ReadonlyMap<number, number>;
+  // Ladder-wide roster deficits (`expected - actual`) keyed by `rosterAgentId` for tie-breaking.
+  globalRosterDeficit?: ReadonlyMap<number, number>;
+  // Per-team play counts keyed by 12-char canonical team hash for intra-roster L3 cycling.
+  teamUses?: ReadonlyMap<string, number>;
+}
+
+export interface PoolsBalanceInput {
+  p1VersionId: number;
+  p2VersionId: number;
+  pairAggregates: ReadonlyArray<{
+    lowVersionId: number;
+    highVersionId: number;
+    lowKnown?: number;
+    highKnown?: number;
+  }>;
+  poolExposure?: {
+    byVersion: Record<number, Record<number, number>>;
+    byRoster: Record<number, number>;
+  };
+  roster?: ReadonlyArray<{
+    teams: readonly string[];
+    teamUses?: readonly number[];
+  }>;
+  format?: string;
+}
+
+export function buildPoolsBalance(input: PoolsBalanceInput): PoolsBalance {
+  const {p1VersionId, p2VersionId, pairAggregates, poolExposure, roster, format} = input;
+  const lowId = Math.min(p1VersionId, p2VersionId);
+  const highId = Math.max(p1VersionId, p2VersionId);
+  const p1IsLow = p1VersionId === lowId;
+
+  let pairKnownDelta = 0;
+  let p1KnownDelta = 0;
+  let p2KnownDelta = 0;
+  for (const p of pairAggregates) {
+    const lowK = p.lowKnown ?? 0;
+    const highK = p.highKnown ?? 0;
+    if (lowK === 0 && highK === 0) continue;
+    const diff = lowK - highK;
+    if (p.lowVersionId === lowId && p.highVersionId === highId) {
+      pairKnownDelta = p1IsLow ? diff : -diff;
+    }
+    if (p.lowVersionId === p1VersionId) p1KnownDelta += diff;
+    else if (p.highVersionId === p1VersionId) p1KnownDelta -= diff;
+    if (p.lowVersionId === p2VersionId) p2KnownDelta += diff;
+    else if (p.highVersionId === p2VersionId) p2KnownDelta -= diff;
+  }
+
+  const toNumberMap = (
+    rec: Record<number, number> | undefined
+  ): Map<number, number> | undefined => {
+    if (!rec) return undefined;
+    const map = new Map<number, number>();
+    for (const [k, v] of Object.entries(rec)) {
+      map.set(Number(k), v);
+    }
+    return map;
+  };
+
+  let teamUses: Map<string, number> | undefined;
+  if (roster) {
+    teamUses = new Map();
+    const fmt = format ?? 'gen9championsvgc2026regmc';
+    for (const r of roster) {
+      if (!r.teamUses) continue;
+      for (let i = 0; i < r.teams.length; i++) {
+        const canonical = normalizeCanonicalPacked(r.teams[i], fmt);
+        if (!canonical) continue;
+        const hash = teams.hashTeam(canonical);
+        const uses = r.teamUses[i] ?? 0;
+        const prev = teamUses.get(hash);
+        if (prev === undefined || uses > prev) {
+          teamUses.set(hash, uses);
+        }
+      }
+    }
+  }
+
+  return {
+    pairKnownDelta,
+    p1KnownDelta,
+    p2KnownDelta,
+    p1RosterDeficit: toNumberMap(poolExposure?.byVersion[p1VersionId]),
+    p2RosterDeficit: toNumberMap(poolExposure?.byVersion[p2VersionId]),
+    globalRosterDeficit: toNumberMap(poolExposure?.byRoster),
+    teamUses,
+  };
+}
+
 export interface RosterEntry {
   agentId: number;
   agentName: string;
@@ -276,25 +376,64 @@ function isValidPoolsPair(
   return true;
 }
 
-// Uniform pseudo-blind-pair sampler for `team: pools` ladders (e.g. VGC):
+// Floating-point tie tolerance when comparing accumulated `expected_uses - actual_uses`
+// deficits (sums of `2 / N` floats) so equal deficits always break ties uniformly at random.
+const DEFICIT_EPS = 1e-6;
+
+function orderRosterByUses(
+  entries: readonly CanonicalPoolEntry[],
+  teamUses: ReadonlyMap<string, number>,
+  rngNextInt: (max: number) => number
+): CanonicalPoolEntry[] {
+  const byTier = new Map<number, CanonicalPoolEntry[]>();
+  for (const entry of entries) {
+    const uses = teamUses.get(teams.hashTeam(entry.canonicalPacked)) ?? 0;
+    let bucket = byTier.get(uses);
+    if (!bucket) {
+      bucket = [];
+      byTier.set(uses, bucket);
+    }
+    bucket.push(entry);
+  }
+  const ordered: CanonicalPoolEntry[] = [];
+  const tiers = [...byTier.keys()].sort((a, b) => a - b);
+  for (const tier of tiers) {
+    const bucket = byTier.get(tier)!;
+    for (let i = bucket.length - 1; i > 0; i--) {
+      const j = rngNextInt(i + 1);
+      [bucket[i], bucket[j]] = [bucket[j], bucket[i]];
+    }
+    ordered.push(...bucket);
+  }
+  return ordered;
+}
+
+// Balanced pseudo-blind-pair sampler for `team: pools` ladders (e.g. VGC):
 //   - Requires `N >= 4` distinct active agent rosters (`min >= 4`).
 //   - When `agentAId !== agentBId`, samples unordered distinct roster pair `{I, J}` with exact
 //     marginal `2 / N` per agent (`2/N` `{A, C}`, `2/N` `{B, C}`, `(N-4)/N` `{C1, C2}`).
 //     Allowing at most one active competitor per match to receive a team from their own submitted
 //     roster is INTENTIONAL: never dealing competitors their own teams would remove
 //     skin-in-the-game and incentivize poisoning the shared pool with weak/sabotage teams that
-//     the author never has to pilot themselves. Because every ladder match is a 2-game mirror pair
-//     where P1 and P2 swap teams in Game 2, any single-game hidden-information asymmetry cancels
-//     across the pair.
+//     the author never has to pilot themselves. The 2-game team swap cancels team-matchup strength
+//     asymmetry, while optional online `balance` eliminates finite-sample skew across 3 layers:
+//       - L1 (`own` vs `opp`): keeps pairwise `|d_AB| <= 1` and breaks `d_AB === 0` ties using
+//         per-version `D_A - D_B` so Closed Team Sheets author-knowledge skew cancels rapidly.
+//       - L2 (Per-Version Deficit): picks third-party roster(s) maximizing combined
+//         `(expected - actual)` deficit for `(v1, v2)` (tie-breaking on global roster deficit),
+//         staying exact across late joiners and quarantine/unquarantine transitions.
+//       - L3 (intra-roster cycling): draws uniformly from the least-used teams within each chosen
+//         roster so all 20 teams cycle without replacement.
 //   - When `agentAId === agentBId` (Champion vs Challenger of the same project), both versions
-//     share that project's seasonal pool, so `{C1, C2}` is drawn uniformly from distinct third
-//     parties (`N - 1 >= 3`) to keep both teams blind to both sides.
+//     share that project's seasonal pool, so `{C1, C2}` is drawn from distinct third parties
+//     (`N - 1 >= 3`) to keep both teams blind to both sides.
 export function samplePoolsPair(
   pool: CanonicalPoolEntry[],
   agentAId: number,
   agentBId: number,
   rngNextInt: (max: number) => number,
-  minAgents = 4
+  minAgents = 4,
+  balance?: PoolsBalance
 ): SampledPoolPair {
   const rosters = new Map<number, CanonicalPoolEntry[]>();
   for (const entry of pool) {
@@ -336,29 +475,55 @@ export function samplePoolsPair(
     return formatPoolTeamLabel(entry.canonicalPacked, owner);
   };
 
+  const hasDeficitL2 = Boolean(
+    balance?.p1RosterDeficit || balance?.p2RosterDeficit || balance?.globalRosterDeficit
+  );
+
+  const pickThirdParties = (count: 1 | 2, useDeficit: boolean): [number, number] | [number] => {
+    if (!useDeficit || !hasDeficitL2) {
+      const i1 = rngNextInt(thirdParties.length);
+      if (count === 1) return [thirdParties[i1]];
+      let i2 = rngNextInt(thirdParties.length - 1);
+      if (i2 >= i1) i2++;
+      return [thirdParties[i1], thirdParties[i2]];
+    }
+    const scored = thirdParties.map(id => ({
+      id,
+      vDef: (balance?.p1RosterDeficit?.get(id) ?? 0) + (balance?.p2RosterDeficit?.get(id) ?? 0),
+      gDef: balance?.globalRosterDeficit?.get(id) ?? 0,
+      tie: rngNextInt(1_000_000_000),
+    }));
+    scored.sort((a, b) => {
+      if (Math.abs(b.vDef - a.vDef) > DEFICIT_EPS) return b.vDef - a.vDef;
+      if (Math.abs(b.gDef - a.gDef) > DEFICIT_EPS) return b.gDef - a.gDef;
+      return a.tie - b.tie;
+    });
+    return count === 1 ? [scored[0].id] : [scored[0].id, scored[1].id];
+  };
+
   for (let attempt = 0; attempt < 256; attempt++) {
+    const useBalanced = Boolean(balance) && attempt === 0;
     let firstAgentId: number;
     let secondAgentId: number;
     if (sameAgent) {
-      const i1 = rngNextInt(thirdParties.length);
-      let i2 = rngNextInt(thirdParties.length - 1);
-      if (i2 >= i1) i2++;
-      firstAgentId = thirdParties[i1];
-      secondAgentId = thirdParties[i2];
+      [firstAgentId, secondAgentId] = pickThirdParties(2, useBalanced) as [number, number];
     } else {
       const roll = rngNextInt(totalAgents);
-      if (roll < 2) {
-        firstAgentId = agentAId;
-        secondAgentId = thirdParties[rngNextInt(thirdParties.length)];
-      } else if (roll < 4) {
-        firstAgentId = agentBId;
-        secondAgentId = thirdParties[rngNextInt(thirdParties.length)];
+      if (roll < 4) {
+        let aKnown: boolean;
+        if (useBalanced && balance) {
+          if (balance.pairKnownDelta > 0) aKnown = false;
+          else if (balance.pairKnownDelta < 0) aKnown = true;
+          else if (balance.p1KnownDelta > balance.p2KnownDelta) aKnown = false;
+          else if (balance.p1KnownDelta < balance.p2KnownDelta) aKnown = true;
+          else aKnown = rngNextInt(2) === 0;
+        } else {
+          aKnown = roll < 2;
+        }
+        firstAgentId = aKnown ? agentAId : agentBId;
+        [secondAgentId] = pickThirdParties(1, useBalanced);
       } else {
-        const i1 = rngNextInt(thirdParties.length);
-        let i2 = rngNextInt(thirdParties.length - 1);
-        if (i2 >= i1) i2++;
-        firstAgentId = thirdParties[i1];
-        secondAgentId = thirdParties[i2];
+        [firstAgentId, secondAgentId] = pickThirdParties(2, useBalanced) as [number, number];
       }
     }
     if (rngNextInt(2) === 1) {
@@ -367,6 +532,23 @@ export function samplePoolsPair(
 
     const r1 = rosters.get(firstAgentId)!;
     const r2 = rosters.get(secondAgentId)!;
+    if (useBalanced && balance?.teamUses) {
+      const c1 = orderRosterByUses(r1, balance.teamUses, rngNextInt);
+      const c2 = orderRosterByUses(r2, balance.teamUses, rngNextInt);
+      for (const t1 of c1) {
+        for (const t2 of c2) {
+          if (!isValidPoolsPair(t1, t2, agentAId, agentBId)) continue;
+          return {
+            t1Packed: t1.canonicalPacked,
+            t2Packed: t2.canonicalPacked,
+            t1Label: formatProvenanceLabel(t1),
+            t2Label: formatProvenanceLabel(t2),
+          };
+        }
+      }
+      continue;
+    }
+
     for (let pairTry = 0; pairTry < 16; pairTry++) {
       const t1 = r1[rngNextInt(r1.length)];
       const t2 = r2[rngNextInt(r2.length)];

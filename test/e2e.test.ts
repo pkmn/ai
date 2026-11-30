@@ -371,6 +371,200 @@ describe('pools team sampling', () => {
       }
     }
   });
+
+  test('samplePoolsPair L1+L2+L3 balances own/opp, third-party exposure, and 20-team cycling',
+    () => {
+      const db = new Database(':memory:', {now: 1_760_000_000});
+      try {
+        db.syncLadders(undefined, 1_760_000_000);
+        db.db.prepare("UPDATE ladders SET status = 'active'").run();
+        const vgc = db.getLadders().find(l => l.slot === 'vgc')!;
+
+        const addAgent = (id: number, slug: string, vId: number, now: number) => {
+          db.db.prepare(
+            `INSERT INTO agents (id, slug, name, status, updated_at)
+             VALUES (?, ?, ?, 'qualified', ?)`
+          ).run(id, slug, `Agent ${id}`, now);
+          db.db.prepare(
+            `INSERT INTO agent_versions (
+               id, agent_id, version, package, url, sha256, smoke_status,
+               submitted_at, activated_at
+             ) VALUES (?, ?, '1.0', 'bundle', ?, ?, 'passed', ?, ?)`
+          ).run(vId, id, `https://example.com/${slug}`, `sha-${id}`, now, now);
+          db.db.prepare(
+            `INSERT INTO ladder_entries (ladder_id, version_id, role, started_at)
+             VALUES (?, ?, 'champion', ?)`
+          ).run(vgc.id, vId, now);
+          const rosterTeams: string[] = [];
+          for (let k = 1; k <= 10; k++) {
+            // Packed strings with distinct species so isSameSpeciesSix never collides across slots.
+            const mons = Array.from(
+              {length: 6},
+              (_, s) => `Sp${id}_${k}_${s}|||overgrow|tackle|||||||50|`
+            );
+            rosterTeams.push(mons.join(']'));
+          }
+          db.replaceSavedTeams(vgc.id, id, rosterTeams, now);
+          db.db.prepare(
+            `UPDATE agent_ladder_teams SET status = 'active'
+             WHERE ladder_id = ? AND agent_id = ?`
+          ).run(vgc.id, id);
+        };
+
+        const versions: Array<{vId: number; agentId: number}> = [];
+        for (let i = 1; i <= 4; i++) {
+          addAgent(i, `a${i}`, i * 10, 1_760_000_000);
+          versions.push({vId: i * 10, agentId: i});
+        }
+
+        const rng = mock.createRng(202611);
+        let postUnquarantineUses = 0;
+        let lateJoinerFirst20Uses = 0;
+
+        for (let m = 1; m <= 160; m++) {
+          const ts = 1_760_000_000 + m * 60;
+          // Late joiner #5 enters at match 50.
+          if (m === 50) {
+            addAgent(5, 'a5', 50, ts);
+            versions.push({vId: 50, agentId: 5});
+          }
+          // Agent 2 quarantined at match 80, unquarantined at match 120.
+          if (m === 80) {
+            db.db.prepare(
+              `UPDATE ladder_entries SET role = 'quarantined'
+               WHERE ladder_id = ? AND version_id = 20`
+            ).run(vgc.id);
+            db.db.prepare(
+              'UPDATE agent_versions SET smoke_status = \'quarantined\' WHERE id = 20'
+            ).run();
+          }
+          if (m === 120) {
+            db.db.prepare(
+              `UPDATE ladder_entries SET role = 'champion'
+               WHERE ladder_id = ? AND version_id = 20`
+            ).run(vgc.id);
+            db.db.prepare(
+              'UPDATE agent_versions SET smoke_status = \'passed\' WHERE id = 20'
+            ).run();
+          }
+
+          const playable = versions.filter(v => !(m >= 80 && m < 120 && v.agentId === 2));
+          const i1 = rng(playable.length);
+          let i2 = rng(playable.length - 1);
+          if (i2 >= i1) i2++;
+          const p1 = playable[i1];
+          const p2 = playable[i2];
+
+          const playableRoster = db.getPlayableRosterForLadder(vgc.id, 'active');
+          const snapRoster = playableRoster.map(r => ({
+            agentId: r.agentId,
+            agentName: r.agentName,
+            teams: r.teams.map(t => t.packed),
+            teamUses: r.teams.map(t => t.uses),
+          }));
+          const pool = teams.buildCanonicalTeamPool(snapRoster, vgc.format);
+          const pairAggs = db.getPairAggregatesForLadder(vgc.id);
+          const exposure = db.getPoolRosterExposureForLadder(
+            vgc.id,
+            playable.map(v => v.vId)
+          );
+          const balance = teams.buildPoolsBalance({
+            p1VersionId: p1.vId,
+            p2VersionId: p2.vId,
+            pairAggregates: pairAggs,
+            poolExposure: exposure,
+            roster: snapRoster,
+            format: vgc.format,
+          });
+          const sampled = teams.samplePoolsPair(pool, p1.agentId, p2.agentId, rng, 4, balance);
+
+          const lookup = new Map(pool.map(e => [e.canonicalPacked, e]));
+          const r1Owner = [...lookup.get(sampled.t1Packed)!.owners.keys()][0];
+          const r2Owner = [...lookup.get(sampled.t2Packed)!.owners.keys()][0];
+          if (m >= 50 && m < 70 && (r1Owner === 5 || r2Owner === 5)) {
+            lateJoinerFirst20Uses++;
+          }
+          if (m >= 120 && m < 140 && (r1Owner === 2 || r2Owner === 2)) {
+            postUnquarantineUses++;
+          }
+
+          db.recordCompletedMatch({
+            match: {
+              id: `vgc-bal-${m}`,
+              ladderId: vgc.id,
+              p1VersionId: p1.vId,
+              p2VersionId: p2.vId,
+              seed: '1,2,3,4',
+              p1TeamLabel: sampled.t1Label,
+              p2TeamLabel: sampled.t2Label,
+              game1Outcome: 'W',
+              game2Outcome: 'L',
+              category: 'WL',
+              game1Turns: 10,
+              game2Turns: 10,
+              game1EndReason: 'win',
+              game2EndReason: 'win',
+              p1Game1PeakRam: 100,
+              p1Game2PeakRam: 100,
+              p2Game1PeakRam: 100,
+              p2Game2PeakRam: 100,
+              p1Game1BankSeconds: 100,
+              p1Game2BankSeconds: 100,
+              p2Game1BankSeconds: 100,
+              p2Game2BankSeconds: 100,
+              p1Game1MeanTurnMillis: 50,
+              p1Game2MeanTurnMillis: 50,
+              p2Game1MeanTurnMillis: 50,
+              p2Game2MeanTurnMillis: 50,
+              completedAt: ts,
+            },
+          });
+        }
+
+        // L1: hard |d_AB| <= 1 on every H2H pair and tight |own - opp| per version.
+        const finalPairs = db.getPairAggregatesForLadder(vgc.id);
+        const verSkew = new Map<number, number>();
+        for (const p of finalPairs) {
+          expect(Math.abs(p.lowKnown - p.highKnown)).toBeLessThanOrEqual(1);
+          verSkew.set(
+            p.lowVersionId,
+            (verSkew.get(p.lowVersionId) ?? 0) + p.lowKnown - p.highKnown
+          );
+          verSkew.set(
+            p.highVersionId,
+            (verSkew.get(p.highVersionId) ?? 0) + p.highKnown - p.lowKnown
+          );
+        }
+        for (const skew of verSkew.values()) {
+          expect(Math.abs(skew)).toBeLessThanOrEqual(2);
+        }
+
+        // L2: zero catch-up spike for late joiner (expected ~8 in 20m at N=5) or post-unquarantine
+        // (expected ~8 in 20m at N=5), and tight per-version & global exposure deficits.
+        expect(lateJoinerFirst20Uses).toBeLessThanOrEqual(12);
+        expect(postUnquarantineUses).toBeLessThanOrEqual(12);
+        const finalExposure = db.getPoolRosterExposureForLadder(
+          vgc.id,
+          versions.map(v => v.vId)
+        );
+        for (const deficit of Object.values(finalExposure.byRoster)) {
+          expect(Math.abs(deficit)).toBeLessThanOrEqual(3);
+        }
+        for (const byR of Object.values(finalExposure.byVersion)) {
+          for (const deficit of Object.values(byR)) {
+            expect(Math.abs(deficit)).toBeLessThanOrEqual(3);
+          }
+        }
+
+        // L3: within every roster, all 10 teams stay within +-1 play of each other.
+        for (const r of db.getActiveRosterForLadder(vgc.id)) {
+          const uses = r.teams.map(t => t.uses);
+          expect(Math.max(...uses) - Math.min(...uses)).toBeLessThanOrEqual(1);
+        }
+      } finally {
+        db.close();
+      }
+    });
 });
 
 describe('mock scenarios & E2E lifecycle', () => {

@@ -162,6 +162,17 @@ $\frac{2}{N(N-1)(N-2)}$, incentivizing pool poisoning):
   $T_2 \sim \text{Unif}(\mathcal{R}_J)$, and rejection-resample if: all 6 species match,
   $\text{Owners}(T_1) \cap \text{Owners}(T_2) \neq \emptyset$, either team is jointly owned by $P_A$
   and $P_B$, or $|(\text{Owners}(T_1) \cup \text{Owners}(T_2)) \cap \{P_A, P_B\}| > 1$.
+- **3-layer online variance reduction** (materialized in `pair_aggregates.{low,high}_known`,
+  `pool_roster_exposure`, and `agent_ladder_teams.uses`):
+  1. **L1 (`own` vs `opp`):** On asymmetric matches (`4/N`), choose $\{A, C\}$ vs $\{B, C\}$
+     lexicographically to enforce $|d_{AB}| \le 1$ per version pair, breaking $d_{AB} = 0$ ties on
+     per-version $D_A - D_B$, then 50/50 — preserving exact $2/N$ marginals while cutting
+     Closed Team Sheets own-team skew.
+  2. **L2 (Per-Version Deficit):** Pick third-party roster(s) $C \notin \{A, B\}$ maximizing
+     combined `(expected - actual)` deficit for $(v_A, v_B)$ (tie-breaking on ladder-wide
+     `SUM(expected - actual)/2`), staying exact across late joiners and quarantine/unquarantine.
+  3. **L3 (Intra-roster cycling):** Draw uniformly among the minimum-`uses` teams inside each
+     chosen roster so all 20 teams play evenly without replacement.
 
 ## 6. Cloud GPU Tournaments (TCEC / CCC Mode)
 
