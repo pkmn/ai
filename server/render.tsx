@@ -2802,13 +2802,16 @@ function truncateHistoryLabel(name: string, maxChars: number): string {
 const DAY_SECONDS = 86_400;
 const MAX_CHART_POINTS = 96;
 
-export function downsampleHistorySeries<T extends {bucketAt: number; versionId?: number}>(
+export function downsampleHistorySeries<
+  T extends {bucketAt: number; versionId?: number; provisional?: boolean}
+>(
   pts: readonly T[],
   spanSeconds: number
 ): T[] {
   if (pts.length <= 2) return [...pts];
   // Preserve full 4-hourly resolution up to 14 days (~84 points); above that, step cleanly to
-  // daily or multi-day display buckets while keeping endpoints and version-change markers intact.
+  // daily or multi-day display buckets while keeping endpoints, version-change markers, and
+  // provisional-to-ranked transitions intact.
   let stride = SNAPSHOT_BUCKET_SECONDS;
   if (spanSeconds > 14 * DAY_SECONDS) {
     const days = Math.max(1, Math.ceil(spanSeconds / (MAX_CHART_POINTS * DAY_SECONDS)));
@@ -2821,20 +2824,24 @@ export function downsampleHistorySeries<T extends {bucketAt: number; versionId?:
   for (let i = 0; i < pts.length; i++) {
     const pt = pts[i];
     const isEdge = i === 0 || i === pts.length - 1;
-    const isVersionSwitch =
-      i > 0 && pt.versionId !== undefined && pt.versionId !== pts[i - 1].versionId;
+    const isTransition =
+      i > 0 && (
+        (pt.versionId !== undefined && pt.versionId !== pts[i - 1].versionId) ||
+        (pt.provisional !== undefined && pt.provisional !== pts[i - 1].provisional)
+      );
     const bucket = Math.floor(pt.bucketAt / stride);
-    if (isEdge || isVersionSwitch || out.length === 0) {
+    if (isEdge || isTransition || out.length === 0) {
       out.push(pt);
       currentBucket = bucket;
     } else if (bucket === currentBucket) {
       const prev = out[out.length - 1];
       const prevIsStart = out.length === 1;
-      const prevIsSwitch =
-        out.length >= 2 &&
-        prev.versionId !== undefined &&
-        prev.versionId !== out[out.length - 2].versionId;
-      if (prevIsStart || prevIsSwitch) {
+      const prevIsTransition =
+        out.length >= 2 && (
+          (prev.versionId !== undefined && prev.versionId !== out[out.length - 2].versionId) ||
+          (prev.provisional !== undefined && prev.provisional !== out[out.length - 2].provisional)
+        );
+      if (prevIsStart || prevIsTransition) {
         out.push(pt);
       } else {
         out[out.length - 1] = pt;
@@ -2887,7 +2894,11 @@ function renderHistorySection(
     version: string;
     elo: number;
     se: number;
+    provisional: boolean;
   }
+
+  const isProvisionalPoint = (matches: number, se: number): boolean =>
+    matches < RANKED_MIN_MATCHES || se > RANKED_MAX_SE;
 
   const rawSeriesByKey = new Map<number, PlottedPoint[]>();
   const allBucketsSet = new Set<number>();
@@ -2896,23 +2907,24 @@ function renderHistorySection(
     const e = item.entry;
     const key = stitchByAgent ? e.agentId : e.versionId;
     const raw = snapsByKey.get(key) ?? [];
-    const hasRankedPoint = raw.some(
-      r => r.matches >= RANKED_MIN_MATCHES && r.se <= RANKED_MAX_SE
-    );
-    const filtered = hasRankedPoint
-      ? raw.filter(r => r.matches >= RANKED_MIN_MATCHES && r.se <= RANKED_MAX_SE)
-      : raw;
 
     const byBucket = new Map<number, PlottedPoint>();
-    for (const r of filtered) {
+    for (const r of raw) {
+      const provisional = isProvisionalPoint(r.matches, r.se);
       const prev = byBucket.get(r.bucketAt);
-      if (!prev || r.elo > prev.elo) {
+      // In stitched `best` mode, prefer ranked snapshots over a newly submitted provisional
+      // version in the same bucket so early low-match spikes don't override a settled curve.
+      const beatsPrev =
+        !prev ||
+        (prev.provisional !== provisional ? !provisional : r.elo > prev.elo);
+      if (beatsPrev) {
         byBucket.set(r.bucketAt, {
           bucketAt: r.bucketAt,
           versionId: r.versionId,
           version: r.version,
           elo: r.elo,
           se: r.se,
+          provisional,
         });
       }
     }
@@ -2930,6 +2942,7 @@ function renderHistorySection(
         version: e.version,
         elo: e.elo,
         se: e.se,
+        provisional: isProvisionalPoint(e.matches, e.se),
       });
     }
 
@@ -3073,17 +3086,42 @@ function renderHistorySection(
     const strokeW = aIdx === 0 ? '2.25' : aIdx === 1 ? '1.85' : '1.65';
     const isRetiredLine = !isArchived && item.isRetired;
     if (coords.length >= 2) {
-      const polyPts = coords.map(c => `${c.x},${c.y}`).join(' ');
-      svgElements.push(
-        <polyline
-          fill='none'
-          stroke={color}
-          stroke-width={strokeW}
-          stroke-dasharray={isRetiredLine ? '4,3' : undefined}
-          stroke-opacity={isRetiredLine ? '0.72' : undefined}
-          points={polyPts}
-        />
-      );
+      const runs: Array<{provisional: boolean; coords: typeof coords}> = [];
+      for (let k = 1; k < coords.length; k++) {
+        const segProvisional = coords[k - 1].pt.provisional || coords[k].pt.provisional;
+        const lastRun = runs[runs.length - 1];
+        if (lastRun?.provisional === segProvisional) {
+          lastRun.coords.push(coords[k]);
+        } else {
+          runs.push({provisional: segProvisional, coords: [coords[k - 1], coords[k]]});
+        }
+      }
+      for (const run of runs) {
+        const polyPts = run.coords.map(c => `${c.x},${c.y}`).join(' ');
+        // Dotted (`0.1,4.5` with round caps) marks provisional segments; dashed (`5,3`) marks
+        // retired versions so the two states remain visually distinct when both appear.
+        const dashArray = run.provisional
+          ? '0.1,4.5'
+          : isRetiredLine
+            ? '5,3'
+            : undefined;
+        const strokeOpacity = isRetiredLine
+          ? '0.65'
+          : run.provisional
+            ? '0.8'
+            : undefined;
+        svgElements.push(
+          <polyline
+            fill='none'
+            stroke={color}
+            stroke-width={strokeW}
+            stroke-dasharray={dashArray}
+            stroke-linecap={run.provisional ? 'round' : undefined}
+            stroke-opacity={strokeOpacity}
+            points={polyPts}
+          />
+        );
+      }
     } else {
       svgElements.push(
         <circle
@@ -3091,7 +3129,7 @@ function renderHistorySection(
           cy={coords[0].y}
           r='3'
           fill={color}
-          fill-opacity={isRetiredLine ? '0.72' : undefined}
+          fill-opacity={isRetiredLine ? '0.65' : coords[0].pt.provisional ? '0.8' : undefined}
         />
       );
     }

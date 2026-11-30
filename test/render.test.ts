@@ -4638,6 +4638,154 @@ describe('JSON route parity & retired pool archives', () => {
     }
   });
 
+  test('downsamples multi-month series while preserving provisional-to-ranked transitions', () => {
+    const start = Math.floor(Date.UTC(2026, 0, 1, 0) / 1000);
+    const totalBuckets = 60 * 6; // 60 days of 4-hourly points
+    const pts = Array.from({length: totalBuckets}, (_, i) => ({
+      bucketAt: start + i * 4 * 3600,
+      versionId: 1,
+      provisional: i < 15,
+      elo: 1500 + (i % 40),
+    }));
+    const span = pts[pts.length - 1].bucketAt - pts[0].bucketAt;
+    const out = render.downsampleHistorySeries(pts, span);
+    const transitionIdx = out.findIndex(
+      (pt, idx) => idx > 0 && pt.provisional !== out[idx - 1].provisional
+    );
+    expect(transitionIdx).toBeGreaterThan(0);
+    expect(out[transitionIdx].bucketAt).toBe(pts[15].bucketAt);
+  });
+
+  test('renders provisional history dotted with solid ranked and dashed retired runs', async () => {
+    const dayStart = Math.floor(Date.UTC(2026, 10, 28, 0) / 1000);
+    const oldSubAt = dayStart - 15 * 86400;
+    const nowSec = dayStart + 16 * 3600;
+    const histDb = new Database(':memory:', {now: nowSec});
+    histDb.syncLadders(undefined, oldSubAt);
+    syncTestProjects(histDb, path.join(tmpDir, 'avatars'), oldSubAt);
+    forceLadderActive(histDb, 'gen1ou20261109');
+
+    const vFpOld = createVersionAndPassSmoke(
+      histDb, 'foul-play', '1.0.0', ['gen1ou20261109'], oldSubAt
+    );
+    const vMeta = createVersionAndPassSmoke(
+      histDb, 'metamon', '1.0.0', ['gen1ou20261109'], oldSubAt
+    );
+    playMatch(histDb, 'gen1ou20261109', vFpOld, vMeta, 'W', 'L', oldSubAt + 100);
+
+    // Retire foul-play 1.0.0 and submit 1.1.0 after cooldown to test retired dashes + Best mode.
+    histDb.db.prepare(
+      "UPDATE ladder_entries SET role = 'retired', retired_at = ?, " +
+      'matches = 30, elo = 1600, se = 30, lcb = 1541 WHERE ladder_id = ? AND version_id = ?'
+    ).run(dayStart + 12 * 3600, 'gen1ou20261109', vFpOld);
+    const vFpNew = createVersionAndPassSmoke(
+      histDb, 'foul-play', '1.1.0', ['gen1ou20261109'], dayStart + 4 * 3600
+    );
+    playMatch(histDb, 'gen1ou20261109', vFpNew, vMeta, 'W', 'W', dayStart + 4 * 3600 + 100);
+    histDb.db.prepare(
+      'UPDATE ladder_entries SET matches = 26, elo = 1670, se = 34, lcb = 1603 ' +
+      'WHERE ladder_id = ? AND version_id = ?'
+    ).run('gen1ou20261109', vFpNew);
+    histDb.db.prepare(
+      'UPDATE ladder_entries SET matches = 40, elo = 1500, se = 28, lcb = 1445 ' +
+      'WHERE ladder_id = ? AND version_id = ?'
+    ).run('gen1ou20261109', vMeta);
+
+    const b0 = dayStart;
+    const b1 = dayStart + 4 * 3600;
+    const b2 = dayStart + 8 * 3600;
+    const b3 = dayStart + 12 * 3600;
+    const b4 = dayStart + 16 * 3600;
+    histDb.db.prepare('DELETE FROM rating_snapshots WHERE ladder_id = ?').run('gen1ou20261109');
+    const ins = histDb.db.prepare(`
+      INSERT INTO rating_snapshots (ladder_id, version_id, bucket_at, matches, elo, se, lcb, gxe)
+      VALUES ('gen1ou20261109', ?, ?, ?, ?, ?, ?, 0.5)
+    `);
+    // foul-play 1.1.0: provisional at b1 (spike 1900) and b2, then ranked at b3 and b4.
+    ins.run(vFpNew, b1, 4, 1900, 120, 1665);
+    ins.run(vFpNew, b2, 12, 1640, 58, 1526);
+    ins.run(vFpNew, b3, 21, 1655, 38, 1581);
+    ins.run(vFpNew, b4, 26, 1670, 34, 1603);
+    // foul-play 1.0.0 (retired): provisional at b0, ranked at b1..b3.
+    ins.run(vFpOld, b0, 8, 1560, 65, 1433);
+    ins.run(vFpOld, b1, 22, 1590, 36, 1519);
+    ins.run(vFpOld, b2, 26, 1605, 33, 1540);
+    ins.run(vFpOld, b3, 30, 1600, 30, 1541);
+    // metamon 1.0.0: ranked throughout.
+    ins.run(vMeta, b0, 22, 1500, 35, 1431);
+    ins.run(vMeta, b4, 40, 1500, 28, 1445);
+
+    const h = await startRenderHarness({
+      db: histDb,
+      publicDir: tmpPublic,
+      now: nowSec,
+    });
+    try {
+      const html = await h.getText('/arena/ladders/rby/');
+      const historySection = /<section id="history">([\s\S]*?)<\/section>/.exec(html)?.[1] ?? '';
+      const activePane =
+        /data-mode="active"[^>]*>([\s\S]*?)<\/figure>/.exec(historySection)?.[1] ?? '';
+      const bestPane =
+        /data-mode="best"[^>]*>([\s\S]*?)<\/figure>/.exec(historySection)?.[1] ?? '';
+      const allPane =
+        /data-mode="all"[^>]*>([\s\S]*?)<\/figure>/.exec(historySection)?.[1] ?? '';
+
+      // Active: foul-play 1.1.0 (#1, stroke var(--hl-symbol)) retains its provisional buckets
+      // as a dotted polyline (`0.1,4.5` + round caps) that meets its solid ranked polyline.
+      const activeFpPolys = Array.from(
+        activePane.matchAll(/<polyline[^>]*stroke="var\(--hl-symbol\)"[^>]*>/g),
+        m => m[0]
+      );
+      expect(activeFpPolys).toHaveLength(2);
+      const dottedFp = activeFpPolys.find(p => p.includes('stroke-dasharray="0.1,4.5"'));
+      const solidFp = activeFpPolys.find(p => !p.includes('stroke-dasharray='));
+      expect(dottedFp).toBeDefined();
+      expect(dottedFp).toContain('stroke-linecap="round"');
+      expect(dottedFp).toContain('stroke-opacity="0.8"');
+      expect(solidFp).toBeDefined();
+      const dottedPts = /points="([^"]+)"/.exec(dottedFp!)![1].split(' ');
+      const solidPts = /points="([^"]+)"/.exec(solidFp!)![1].split(' ');
+      expect(dottedPts).toHaveLength(3); // b1 -> b2 -> b3 (first ranked point)
+      expect(solidPts).toHaveLength(2); // b3 -> b4
+      expect(dottedPts[dottedPts.length - 1]).toBe(solidPts[0]);
+
+      // All: retired foul-play 1.0.0 renders provisional b0->b1 dotted and ranked b1->b3
+      // dashed (`5,3`), both at retired opacity `0.65`.
+      const allRetiredPolys = Array.from(
+        allPane.matchAll(/<polyline[^>]*stroke-opacity="0\.65"[^>]*>/g),
+        m => m[0]
+      );
+      expect(allRetiredPolys).toHaveLength(2);
+      expect(
+        allRetiredPolys.some(
+          p => p.includes('stroke-dasharray="0.1,4.5"') && p.includes('stroke-linecap="round"')
+        )
+      ).toBe(true);
+      expect(allRetiredPolys.some(p => p.includes('stroke-dasharray="5,3"'))).toBe(true);
+
+      // Best: at b1/b2 foul-play 1.0.0 (ranked) takes precedence over foul-play 1.1.0
+      // (provisional 1900 spike), so the stitched curve stays ranked from b1 onward without
+      // switching to the provisional spike.
+      const bestFpPolys = Array.from(
+        bestPane.matchAll(/<polyline[^>]*stroke="var\(--hl-symbol\)"[^>]*>/g),
+        m => m[0]
+      );
+      expect(bestFpPolys).toHaveLength(2);
+      const bestDottedPts = /points="([^"]+)"/.exec(
+        bestFpPolys.find(p => p.includes('stroke-dasharray="0.1,4.5"'))!
+      )![1].split(' ');
+      const bestSolidPts = /points="([^"]+)"/.exec(
+        bestFpPolys.find(p => !p.includes('stroke-dasharray='))!
+      )![1].split(' ');
+      expect(bestDottedPts).toHaveLength(2); // only b0 -> b1 (before 1.0.0 graduated)
+      expect(bestSolidPts).toHaveLength(4); // b1 -> b2 -> b3 -> b4 (all ranked, no 1900 spike)
+      expect(bestPane).toContain('title="1.1.0"');
+    } finally {
+      await h.close();
+      histDb.close();
+    }
+  });
+
   test('renders agent /info telemetry panels across both, one-sided, silent games', () => {
     expect(
       render.renderAiPanelHtml('Hydra', 'Vertex', undefined, undefined, undefined)
@@ -5845,7 +5993,7 @@ describe('ladder history & matchups top-10 cap', () => {
     const bestHistory = /data-mode="best"[^>]*>([\s\S]*?)<\/figure>/.exec(historySection)![1];
     const allHistory = /data-mode="all"[^>]*>([\s\S]*?)<\/figure>/.exec(historySection)![1];
     expect(bestHistory).toContain('title="2.0.0"');
-    expect(allHistory).toContain('fill-opacity="0.72"');
+    expect(allHistory).toContain('fill-opacity="0.65"');
     expect(allHistory).toContain('fill-opacity="0.75"');
     expect(allHistory).toContain('Foul Play 1.0.0');
     expect(allHistory).toContain('Foul Play 2.0.0');
