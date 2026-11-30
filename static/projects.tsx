@@ -79,6 +79,7 @@ const RANKING = [
   'IHTFP Abra', // reached #8 in gen4randombattle, ~1693 Elo
   'Athena', // reached #33 in gen7randombattle, ~1800 Elo
   'Future Sight', // reached top 1000 in gen8ou, ~1550-1650 Elo
+  'Gen3AI', // beats Metamon Kakuna 59.8% (home teams) / ~46% (unfamiliar) in gen3ou
   'Metagrok', // beat pmariglia 61.2% of the time in gen7randombattle
   'Technical Machine', // ??? (1300-1400 Elo?), even record against weaker version of pmariglia
   'Tse', // 96.6% vs. RandomPlayer, 78.2% vs. MaxDamage. ~1350 Elo (VGC)

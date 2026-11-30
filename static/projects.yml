@@ -704,6 +704,16 @@
   platform:
     - name: Pokémon Showdown!
       url: https://github.com/smogon/pokemon-showdown
+- name: Gen3AI
+  site: https://prober.g5d.io
+  active: 2026 # May 10
+  license: MIT
+  source: https://github.com/JGoodlad/gen3ai
+  engine: Custom
+  language: [Python, Rust]
+  platform:
+    - name: Pokémon Showdown!
+      url: https://github.com/smogon/pokemon-showdown
 - name: Safari
   site: https://www.smogon.com/forums/threads/3784980/
   active: 2026 # May 23
