@@ -1142,6 +1142,18 @@
     logo: {width: 168, height: 168}
     owners:
       ScottehMax: Scotteh.65398
+- name: vgc.bot
+  site: https://vgc.bot
+  active: 2026 # October 25
+  license: MIT
+  source: https://github.com/lucaspellegrinelli/vgc.bot
+  engine:
+    - name: pokemon-showdown
+      url: https://github.com/smogon/pokemon-showdown
+  language: TypeScript
+  platform:
+    - name: Pokémon Showdown!
+      url: https://github.com/smogon/pokemon-showdown
 - name: xTimeCrystal
   site: https://www.smogon.com/forums/threads/3791538/
   active: 2026 # October 27
