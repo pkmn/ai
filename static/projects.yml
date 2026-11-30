@@ -327,7 +327,7 @@
     - name: Pokémon Showdown!
       url: https://github.com/smogon/pokemon-showdown
 - name: reuniclusVGC
-  active: 2020 # November 23
+  active: [2020, 2024] # November 23
   license: MIT
   source: https://github.com/caymansimpson/reuniclusVGC
   engine:
