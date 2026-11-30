@@ -65,6 +65,7 @@ const RANKING = [
   'Mocca', // #1 vgc.bot OTS, CTS & CTS Random
   'AsterAI', // #1 vgc.bot CTS (1700+ Glicko)
   'Numbrion', // top gen9randomdoublesbattle (2136 Elo/88.5% GXE/1829 Glicko)
+  'Porygon', // beats Foul Play 59.2% (gen4randbats) & 58.2% (gen9randbats)
   'Foul Play', // reached #2 in gen9randbats (~92% GXE) & #10 CG OU (~83% GXE)
   'Metamon', // reached #1 gen1ou, 83.6% GXE/1743 Elo/82.4%
   'PokeCHAD', // 2000+ gen9randbats Elo, ~par with Foul Play

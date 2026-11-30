@@ -557,6 +557,19 @@
   paper: Ferrero:2025
   source: https://github.com/Alfedi/PokeHit
   language: Python
+- name: Porygon
+  active: 2025 # March 2
+  license: MIT
+  source: https://github.com/femito1/porygon
+  engine:
+    - name: poke-engine
+      url: https://github.com/pmariglia/poke-engine
+    - name: poke-env
+      url: https://github.com/hsahovic/poke-env
+  language: Python
+  platform:
+    - name: Pokémon Showdown!
+      url: https://github.com/smogon/pokemon-showdown
 - name: PokéChamp
   site: https://sites.google.com/view/pokechamp-llm
   paper: Karten:2025
