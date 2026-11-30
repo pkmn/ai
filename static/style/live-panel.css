@@ -43,10 +43,9 @@
   justify-content: space-between;
   margin: -1.5ch -2ch 0.7rem;
   padding: 0.55rem 2ch;
-  font-size: 0.9em;
   background-color: color-mix(in oklab, var(--bg-color) 60%, var(--aside-bg-color));
   border-bottom: 1px solid rgb(var(--fg-base) / 15%);
-  border-radius: var(--border-radius) var(--border-radius) 0 0;
+  border-radius: calc(var(--border-radius) - 1px) calc(var(--border-radius) - 1px) 0 0;
 }
 
 .live-ticker-info {
@@ -56,6 +55,7 @@
   gap: 0.25rem 0.7ch;
   align-items: baseline;
   min-width: 0;
+  font-size: 0.9em;
   overflow-wrap: anywhere;
 }
 
@@ -66,7 +66,7 @@
   color: var(--fg-accent-color);
   font: inherit;
   font-weight: 500;
-  font-size: 0.88em;
+  font-size: 0.8em;
   line-height: 1.25;
   white-space: nowrap;
   background-color: var(--code-bg-color);
