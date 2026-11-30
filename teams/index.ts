@@ -13,7 +13,6 @@
  *   bun index.ts <team-file> <pool-dir...> --format=<format>
  */
 
-import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -21,6 +20,10 @@ import {Dex, ID, ModData, ModdedDex, Nature, StatID, toID} from '@pkmn/dex';
 import * as champions from '@pkmn/mods/champions';
 import * as championsregmb from '@pkmn/mods/championsregmb';
 import {PokemonSet, Team} from '@pkmn/sets';
+
+import {TEAM_HASH_LEN, hashTeam} from '../static/util';
+
+export {TEAM_HASH_LEN, hashTeam};
 
 // Minimum required 1-NN distance D(A, B) in [0, 6] to every team in the blocklist pool.
 // Chosen just above the bottom of the IQR (Q1 = 1.20, ~28th percentile) on the initial
@@ -111,15 +114,6 @@ const ENTRY_ABILITIES = new Set([
   'snowwarning', 'supersweetsyrup', 'supremeoverlord', 'teravolt', 'trace',
   'turboblaze', 'unnerve',
 ]);
-
-// Matches `pkmn/teams` content-addressed filenames (`[0-9a-f]{12}`, 48-bit SHA-256 prefix over the
-// canonical packed team string).
-export const TEAM_HASH_LEN = 12;
-
-export function hashTeam(packedCanonicalTeam: string): string {
-  return crypto.createHash('sha256').update(packedCanonicalTeam).digest('hex')
-    .slice(0, TEAM_HASH_LEN);
-}
 
 const CHAMPIONS_DEX = Dex.mod('champions' as ID, champions as unknown as ModData);
 const CHAMPIONS_REGMB_DEX =

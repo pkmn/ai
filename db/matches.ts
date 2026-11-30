@@ -1,13 +1,14 @@
 import {DatabaseSync} from 'node:sqlite';
 
 import * as ratings from '../server/ratings';
+import {parsePoolTeamLabel} from '../static/util';
 
 import {ensureAgentLadderStats, updateFamilyStreaksForMatch} from './agent-ladder-stats';
 import {getVersionById} from './agent-versions';
 import {recomputeLadderRatings} from './ladder-entries';
 import * as ladders from './ladders';
 import {upsertPairAggregateForMatch} from './pair-aggregates';
-import {parsePoolLabel, recordPoolsMatchExposure} from './pool-roster-exposure';
+import {recordPoolsMatchExposure} from './pool-roster-exposure';
 import {snapshotBucketAt} from './rating-snapshots';
 
 import {TransactionRunner} from './index';
@@ -577,8 +578,8 @@ export function recordCompletedMatch(
     const p1IsLow = m.p1VersionId === lowVersionId;
     const pairDelta = categoryDeltas(m.category, !p1IsLow);
     const lowOutcome = p1IsLow ? ternary.p1 : ternary.p2;
-    const label1Known = parsePoolLabel(m.p1TeamLabel).knownTo;
-    const label2Known = parsePoolLabel(m.p2TeamLabel).knownTo;
+    const label1Known = parsePoolTeamLabel(m.p1TeamLabel).knownTo;
+    const label2Known = parsePoolTeamLabel(m.p2TeamLabel).knownTo;
     const p1Known = label1Known === 'P1' || label2Known === 'P1';
     const p2Known = label1Known === 'P2' || label2Known === 'P2';
     upsertPairAggregateForMatch(

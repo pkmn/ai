@@ -13,7 +13,7 @@ import {encryptSecret} from '../server/account';
 import * as arena from '../server/arena';
 import * as auth from '../server/auth';
 import * as sim from '../server/sim';
-import {root} from '../static/util';
+import {hashTeam, root} from '../static/util';
 import {generateValidHarvestedTeams} from '../tools/mock';
 import {parseArgs, runPkmnCli} from '../tools/pkmn';
 
@@ -4803,7 +4803,6 @@ describe('createServerApp production HTTP hardening', () => {
   test('exposes L1/L2/L3 pools balance state on GET /api/arena/ladders', async () => {
     const vgcId = 'gen9championsvgc2026regmc';
     db.db.prepare("UPDATE ladders SET status = 'active' WHERE id = ?").run(vgcId);
-    const hash = (s: string) => crypto.createHash('sha256').update(s).digest('hex').slice(0, 12);
     const now = 1_760_000_000;
     const versions: Array<{agentId: number; versionId: number}> = [];
     for (let i = 1; i <= 4; i++) {
@@ -4835,8 +4834,8 @@ describe('createServerApp production HTTP hardening', () => {
         p1VersionId: versions[0].versionId,
         p2VersionId: versions[1].versionId,
         seed: '1,2,3,4',
-        p1TeamLabel: `P1:${hash('vgc-team-1-1')}`,
-        p2TeamLabel: hash('vgc-team-3-2'),
+        p1TeamLabel: `P1:${hashTeam('vgc-team-1-1')}`,
+        p2TeamLabel: hashTeam('vgc-team-3-2'),
         game1Outcome: 'W',
         game2Outcome: 'L',
         category: 'WL',

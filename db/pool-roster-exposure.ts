@@ -1,5 +1,6 @@
-import * as crypto from 'crypto';
 import {DatabaseSync} from 'node:sqlite';
+
+import {hashTeam, parsePoolTeamLabel} from '../static/util';
 
 import {
   getActiveRosterForLadder,
@@ -35,21 +36,6 @@ export interface RecordPoolsMatchExposureInput {
   p2TeamLabel?: string;
 }
 
-export function parsePoolLabel(label: string | undefined): {
-  knownTo?: 'P1' | 'P2';
-  hash?: string;
-} {
-  if (!label) return {};
-  if (label === 'P1' || label === 'P2') return {knownTo: label};
-  if (label.startsWith('P1:')) return {knownTo: 'P1', hash: label.slice(3) || undefined};
-  if (label.startsWith('P2:')) return {knownTo: 'P2', hash: label.slice(3) || undefined};
-  return {hash: label};
-}
-
-function hashPackedTeam(packed: string): string {
-  return crypto.createHash('sha256').update(packed).digest('hex').slice(0, 12);
-}
-
 // Updates materialized L3 (`agent_ladder_teams.uses`) and L2 (`pool_roster_exposure`) statistics
 // inside `recordCompletedMatch`'s transaction for a completed `team = 'pools'` match.
 export function recordPoolsMatchExposure(
@@ -77,7 +63,7 @@ export function recordPoolsMatchExposure(
   const byHash = new Map<string, Array<{agentId: number; teamIndex: number}>>();
   for (const r of allActive) {
     for (const t of r.teams) {
-      const hash = hashPackedTeam(t.packed.trim());
+      const hash = hashTeam(t.packed.trim());
       let list = byHash.get(hash);
       if (!list) {
         list = [];
@@ -93,7 +79,7 @@ export function recordPoolsMatchExposure(
 
   for (const rawLabel of [p1TeamLabel, p2TeamLabel]) {
     if (!rawLabel) continue;
-    const {knownTo, hash} = parsePoolLabel(rawLabel);
+    const {knownTo, hash} = parsePoolTeamLabel(rawLabel);
     const candidates = hash ? byHash.get(hash) : undefined;
     let picked: {agentId: number; teamIndex: number} | undefined;
     if (knownTo === 'P1') {

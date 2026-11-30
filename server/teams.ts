@@ -20,7 +20,14 @@ import {PokemonSet, Team} from '@pkmn/sets';
 import * as sim from '@pkmn/sim';
 
 import {SIM_VERSION} from '../db/ladders';
-import {root, toID} from '../static/util';
+import {
+  ParsedPoolTeamLabel,
+  TEAM_HASH_LEN,
+  hashTeam,
+  parsePoolTeamLabel,
+  root,
+  toID,
+} from '../static/util';
 import * as teams from '../teams';
 
 import {validateTeam} from './sim';
@@ -77,8 +84,8 @@ export function clearReferencePoolCache() {
   speciesCache.clear();
 }
 
-export const TEAM_HASH_LEN = teams.TEAM_HASH_LEN;
-export const hashTeam = teams.hashTeam;
+export {TEAM_HASH_LEN, hashTeam, parsePoolTeamLabel};
+export type {ParsedPoolTeamLabel};
 export const SAMPLES_DIR = root('teams', 'teams');
 
 export interface CanonicalPoolOwner {
@@ -212,21 +219,8 @@ export interface HarvestedPoolEntry {
 }
 
 export function formatPoolTeamLabel(packedCanonicalTeam: string, owner?: 'P1' | 'P2'): string {
-  const shortHash = teams.hashTeam(packedCanonicalTeam);
+  const shortHash = hashTeam(packedCanonicalTeam);
   return owner ? `${owner}:${shortHash}` : shortHash;
-}
-
-export interface ParsedPoolTeamLabel {
-  knownTo?: 'P1' | 'P2';
-  hash?: string;
-}
-
-export function parsePoolTeamLabel(label: string | undefined): ParsedPoolTeamLabel {
-  if (!label) return {};
-  if (label === 'P1' || label === 'P2') return {knownTo: label};
-  if (label.startsWith('P1:')) return {knownTo: 'P1', hash: label.slice(3) || undefined};
-  if (label.startsWith('P2:')) return {knownTo: 'P2', hash: label.slice(3) || undefined};
-  return {hash: label};
 }
 
 // Redacts team short-hashes on active `pools` ladders so public feeds cannot cluster or

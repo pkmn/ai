@@ -27,6 +27,28 @@ export const slugify = (s: string) =>
 
 export const toID = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, '');
 
+// Matches `pkmn/teams` content-addressed filenames (`[0-9a-f]{12}`, 48-bit SHA-256 prefix over the
+// canonical packed team string).
+export const TEAM_HASH_LEN = 12;
+
+export function hashTeam(packedCanonicalTeam: string): string {
+  return crypto.createHash('sha256').update(packedCanonicalTeam).digest('hex')
+    .slice(0, TEAM_HASH_LEN);
+}
+
+export interface ParsedPoolTeamLabel {
+  knownTo?: 'P1' | 'P2';
+  hash?: string;
+}
+
+export function parsePoolTeamLabel(label: string | undefined): ParsedPoolTeamLabel {
+  if (!label) return {};
+  if (label === 'P1' || label === 'P2') return {knownTo: label};
+  if (label.startsWith('P1:')) return {knownTo: 'P1', hash: label.slice(3) || undefined};
+  if (label.startsWith('P2:')) return {knownTo: 'P2', hash: label.slice(3) || undefined};
+  return {hash: label};
+}
+
 // Version labels are capped at 12 characters and must start with an ASCII alphanumeric character
 // (preventing `.` / `..` path traversal segments when mounting version directories on the runner).
 export const VERSION_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,11}$/;
