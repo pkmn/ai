@@ -84,6 +84,7 @@ const RANKING = [
   'Future Sight', // reached top 1000 in gen8ou, ~1550-1650 Elo
   'Gen3AI', // beats Metamon Kakuna 59.8% (home teams) / ~46% (unfamiliar) in gen3ou
   'Metagrok', // beat pmariglia 61.2% of the time in gen7randombattle
+  'laplacestheorems', // VGC Reg M-C 1477 peak Elo
   'Technical Machine', // ??? (1300-1400 Elo?), even record against weaker version of pmariglia
   'Tse', // 96.6% vs. RandomPlayer, 78.2% vs. MaxDamage. ~1350 Elo (VGC)
   'leolellisr/poke_RL', // 99.5%* vs. RandomPlayer, 60-85%* vs MaxDamage

@@ -753,6 +753,18 @@
   platform:
     - name: Pokémon Showdown!
       url: https://github.com/smogon/pokemon-showdown
+- name: laplacestheorems
+  active: 2026 # July 15
+  source: https://github.com/Nolelle/pokemon-vgc-ai
+  engine:
+    - name: pikapro-engine
+      url: https://github.com/spedr/pikapro-engine
+    - name: poke-env
+      url: https://github.com/hsahovic/poke-env
+  language: Python
+  platform:
+    - name: Pokémon Showdown!
+      url: https://github.com/smogon/pokemon-showdown
 - name: PokaiTrainer
   paper: Yu:2026
   site: https://x.com/waxhn/status/2093142369923412145 # TODO
