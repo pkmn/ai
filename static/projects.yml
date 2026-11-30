@@ -496,7 +496,7 @@
     - name: Pokémon Showdown!
       url: https://github.com/smogon/pokemon-showdown
 - name: Battle Master
-  active: 2023 # December 15
+  active: [2023, 2024] # December 15
   license: MIT
   source: https://github.com/SirSkaro/battle-master
   engine:
