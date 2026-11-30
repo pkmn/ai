@@ -4890,6 +4890,16 @@ describe('createServerApp production HTTP hardening', () => {
         .toBeCloseTo(0.5);
       expect(vgcSnap!.poolExposure?.byRoster[versions[2].agentId]).toBeCloseTo(-0.5);
       expect(vgcSnap!.poolExposure?.byRoster[versions[3].agentId]).toBeCloseTo(0.5);
+
+      // Non-pools ladders must omit pools-only balance fields.
+      const rbySnap = snap.ladders.find(l => l.id === 'gen1ou20261109');
+      expect(rbySnap).toBeDefined();
+      expect(rbySnap!.roster).toBeUndefined();
+      expect(rbySnap!.poolExposure).toBeUndefined();
+      for (const p of rbySnap!.pairAggregates) {
+        expect(p.lowKnown).toBeUndefined();
+        expect(p.highKnown).toBeUndefined();
+      }
     } finally {
       ctrl.close();
       await srv.close();

@@ -372,7 +372,174 @@ describe('pools team sampling', () => {
     }
   });
 
-  test('samplePoolsPair L1+L2+L3 balances own/opp, third-party exposure, and 20-team cycling',
+  test('buildPoolsBalance computes signed L1 deltas across version order and merges teamUses',
+    () => {
+      const pairs = [
+        {lowVersionId: 10, highVersionId: 20, lowKnown: 3, highKnown: 1},
+        {lowVersionId: 10, highVersionId: 30, lowKnown: 0, highKnown: 1},
+        {lowVersionId: 20, highVersionId: 30, lowKnown: 2, highKnown: 0},
+      ];
+      const fwd = teams.buildPoolsBalance({
+        p1VersionId: 10,
+        p2VersionId: 20,
+        pairAggregates: pairs,
+        roster: [
+          {teams: ['team-dup', 'team-a'], teamUses: [1, 4]},
+          {teams: ['team-dup'], teamUses: [3]},
+        ],
+      });
+      // Pair (10,20): +2; v10 overall = (3-1) + (0-1) = +1; v20 overall = -(3-1) + (2-0) = 0.
+      expect(fwd.pairKnownDelta).toBe(2);
+      expect(fwd.p1KnownDelta).toBe(1);
+      expect(fwd.p2KnownDelta).toBe(0);
+      expect(fwd.teamUses?.get(teams.hashTeam('team-dup'))).toBe(3);
+      expect(fwd.teamUses?.get(teams.hashTeam('team-a'))).toBe(4);
+
+      // Reversed (p1VersionId > p2VersionId) flips pairKnownDelta sign and swaps p1/p2 deltas.
+      const rev = teams.buildPoolsBalance({
+        p1VersionId: 20,
+        p2VersionId: 10,
+        pairAggregates: pairs,
+        roster: [{teams: ['team-a']}],
+      });
+      expect(rev.pairKnownDelta).toBe(-2);
+      expect(rev.p1KnownDelta).toBe(0);
+      expect(rev.p2KnownDelta).toBe(1);
+      expect(rev.teamUses).toBeUndefined();
+    });
+
+  test('samplePoolsPair L1 breaks pairwise and global own/opp skew deterministically', () => {
+    const makeTeam = (id: number) =>
+      Array.from({length: 6}, (_, s) => `L1Sp${id}_${s}|||overgrow|tackle|||||||50|`).join(']');
+    const pool = teams.buildCanonicalTeamPool([1, 2, 3, 4].map(id => ({
+      agentId: id,
+      agentName: `Agent ${id}`,
+      teams: [makeTeam(id)],
+    })));
+    const fixedZero = () => 0;
+
+    // pairKnownDelta > 0 -> B gets own team (P2:...), never A.
+    const bFavored = teams.samplePoolsPair(pool, 1, 2, fixedZero, 4, {
+      pairKnownDelta: 1,
+      p1KnownDelta: -5,
+      p2KnownDelta: 5,
+    });
+    expect(bFavored.t1Label.startsWith('P2:')).toBe(true);
+
+    // pairKnownDelta < 0 -> A gets own team (P1:...).
+    const aFavored = teams.samplePoolsPair(pool, 1, 2, fixedZero, 4, {
+      pairKnownDelta: -1,
+      p1KnownDelta: 5,
+      p2KnownDelta: -5,
+    });
+    expect(aFavored.t1Label.startsWith('P1:')).toBe(true);
+
+    // pairKnownDelta === 0 -> tie-break on p1KnownDelta vs p2KnownDelta.
+    const globalAFavored = teams.samplePoolsPair(pool, 1, 2, fixedZero, 4, {
+      pairKnownDelta: 0,
+      p1KnownDelta: -1,
+      p2KnownDelta: 1,
+    });
+    expect(globalAFavored.t1Label.startsWith('P1:')).toBe(true);
+
+    const globalBFavored = teams.samplePoolsPair(pool, 1, 2, fixedZero, 4, {
+      pairKnownDelta: 0,
+      p1KnownDelta: 2,
+      p2KnownDelta: 1,
+    });
+    expect(globalBFavored.t1Label.startsWith('P2:')).toBe(true);
+  });
+
+  test('samplePoolsPair L2 prioritizes per-version and global deficits including sameAgent', () => {
+    const makeTeam = (id: number) =>
+      Array.from({length: 6}, (_, s) => `L2Sp${id}_${s}|||overgrow|tackle|||||||50|`).join(']');
+    const pool = teams.buildCanonicalTeamPool([1, 2, 3, 4, 5].map(id => ({
+      agentId: id,
+      agentName: `Agent ${id}`,
+      teams: [makeTeam(id)],
+    })));
+    const ownersOf = (packed: string) =>
+      [...pool.find(e => e.canonicalPacked === packed)!.owners.keys()][0];
+
+    // vDef tie within DEFICIT_EPS (1e-6) between rosters 3 and 4 -> globalRosterDeficit picks 4.
+    const seq = [4, 0, 0, 0, 0, 0]; // roll=4 => {C1, C2} at N=5
+    let idx = 0;
+    const picked = teams.samplePoolsPair(pool, 1, 2, () => seq[idx++] ?? 0, 4, {
+      pairKnownDelta: 0,
+      p1KnownDelta: 0,
+      p2KnownDelta: 0,
+      p1RosterDeficit: {3: 0.5, 4: 0.5, 5: 0.9},
+      p2RosterDeficit: {3: 0.5, 4: 0.5 + 1e-9, 5: 0.2},
+      globalRosterDeficit: {3: -1, 4: 2, 5: 0},
+    });
+    expect([ownersOf(picked.t1Packed), ownersOf(picked.t2Packed)].sort()).toEqual([4, 5]);
+
+    // sameAgent=true excludes agent 1 and picks top-2 third parties (3 and 5).
+    const mirror = teams.samplePoolsPair(pool, 1, 1, () => 0, 4, {
+      pairKnownDelta: 0,
+      p1KnownDelta: 0,
+      p2KnownDelta: 0,
+      p1RosterDeficit: {1: 10, 2: -1, 3: 2, 4: 0, 5: 3},
+      p2RosterDeficit: {1: 10, 2: -1, 3: 2, 4: 0, 5: 3},
+    });
+    expect([ownersOf(mirror.t1Packed), ownersOf(mirror.t2Packed)].sort()).toEqual([3, 5]);
+    expect(mirror.t1Label).not.toContain(':');
+    expect(mirror.t2Label).not.toContain(':');
+  });
+
+  test('samplePoolsPair L3 prefers least-used teams and falls through on species collision', () => {
+    const teamWith = (prefix: string) =>
+      Array.from({length: 6}, (_, s) => `${prefix}${s}|||overgrow|tackle|||||||50|`).join(']');
+    const sharedSpecies = teamWith('Collide');
+    const aLow = `${sharedSpecies}`;
+    const aHigh = teamWith('AHigh');
+    const cLow = sharedSpecies.replace('tackle', 'scratch'); // same 6 species -> collides with aLow
+    const cHigh = teamWith('CHigh');
+    const pool = teams.buildCanonicalTeamPool([
+      {agentId: 1, agentName: 'A1', teams: [aLow, aHigh]},
+      {agentId: 2, agentName: 'A2', teams: [teamWith('B')]},
+      {agentId: 3, agentName: 'A3', teams: [cLow, cHigh]},
+      {agentId: 4, agentName: 'A4', teams: [teamWith('D')]},
+    ]);
+    const teamUses = new Map<string, number>([
+      [teams.hashTeam(aLow), 0],
+      [teams.hashTeam(aHigh), 2],
+      [teams.hashTeam(cLow), 0],
+      [teams.hashTeam(cHigh), 1],
+    ]);
+
+    // roll=0 + pairKnownDelta=-1 picks A (agent 1) + C (agent 3). aLow & cLow both have 0 uses
+    // but share all 6 species, so L3 falls through to cHigh (1 use) paired with aLow (0 uses).
+    const sampled = teams.samplePoolsPair(pool, 1, 2, () => 0, 4, {
+      pairKnownDelta: -1,
+      p1KnownDelta: 0,
+      p2KnownDelta: 0,
+      p1RosterDeficit: {3: 5, 4: 0},
+      p2RosterDeficit: {3: 5, 4: 0},
+      teamUses,
+    });
+    expect([sampled.t1Packed, sampled.t2Packed].sort()).toEqual([aLow, cHigh].sort());
+
+    // When balanced rosters have zero valid pairs (all 6 species collide), fall back to
+    // randomized `attempt >= 1`.
+    const degPool = teams.buildCanonicalTeamPool([
+      {agentId: 1, agentName: 'A1', teams: [aLow]},
+      {agentId: 2, agentName: 'A2', teams: [teamWith('B')]},
+      {agentId: 3, agentName: 'A3', teams: [cLow]},
+      {agentId: 4, agentName: 'A4', teams: [teamWith('D')]},
+    ]);
+    const fallback = teams.samplePoolsPair(degPool, 1, 2, mock.createRng(7), 4, {
+      pairKnownDelta: -1,
+      p1KnownDelta: 0,
+      p2KnownDelta: 0,
+      p1RosterDeficit: {3: 5, 4: 0},
+      p2RosterDeficit: {3: 5, 4: 0},
+      teamUses,
+    });
+    expect(fallback.t1Packed).not.toBe(fallback.t2Packed);
+  });
+
+  test('samplePoolsPair L1+L2+L3 balances own/opp, third-party exposure, and 10-team cycling',
     () => {
       const db = new Database(':memory:', {now: 1_760_000_000});
       try {
@@ -1848,6 +2015,112 @@ describe('mock scenarios & E2E lifecycle', () => {
           () => !document.getElementById('live-panel-wrap')?.classList.contains('replay-locked') &&
             Boolean(document.getElementById('battle-viewer-wrap')?.classList.contains('hide'))
         );
+
+        // Arena going idle (not stale) holds focus-lock; stale heartbeat exits focus-lock and
+        // flushes any deferred match in descending chronological order.
+        await liveClient.sendHeartbeat({
+          heartbeatSeq: 605,
+          matchId: 'rand-sse-003',
+          ladderId: randLadder.id,
+          format: randLadder.format,
+          game: 1,
+          turn: 1,
+          activeSlot: 'p1',
+          turnStartedAt: nowSeconds + 5,
+          turnBudgetSeconds: 150,
+          incrementSeconds: 10,
+          viewer: {lines: randWatchingLines},
+          p1: makeRandSlot(rP1),
+          p2: makeRandSlot(rP2),
+        });
+        await livePage.waitForFunction(
+          () => !document.getElementById('battle-viewer-wrap')?.classList.contains('hide') &&
+            Boolean(document.getElementById('live-panel')?.textContent?.includes('rand-sse-003'))
+        );
+        await randFrame!.waitForFunction(
+          () => Boolean(document.getElementById('log')?.textContent?.includes('Thunderbolt'))
+        );
+        await liveClient.completeMatch({
+          match: {
+            id: 'rand-sse-003',
+            ladderId: randLadder.id,
+            p1VersionId: rP1.versionId,
+            p2VersionId: rP2.versionId,
+            seed: '9,10,11,12',
+            game1Outcome: 'W',
+            game2Outcome: 'L',
+            category: 'WL',
+            game1Turns: 10,
+            game2Turns: 12,
+            game1EndReason: 'normal',
+            game2EndReason: 'normal',
+            p1Game1PeakRam: 640,
+            p1Game2PeakRam: 640,
+            p2Game1PeakRam: 640,
+            p2Game2PeakRam: 640,
+            p1Game1BankSeconds: 140,
+            p1Game2BankSeconds: 140,
+            p2Game1BankSeconds: 140,
+            p2Game2BankSeconds: 140,
+            p1Game1MeanTurnMillis: 115,
+            p1Game2MeanTurnMillis: 115,
+            p2Game1MeanTurnMillis: 115,
+            p2Game2MeanTurnMillis: 115,
+            completedAt: nowSeconds + 6,
+          },
+        });
+        await liveClient.completeMatch({
+          match: {
+            id: 'vgc-sse-005',
+            ladderId: vgcLadder.id,
+            p1VersionId: p1Entry.versionId,
+            p2VersionId: p2Entry.versionId,
+            seed: '13,14,15,16',
+            game1Outcome: 'W',
+            game2Outcome: 'W',
+            category: 'WW',
+            game1Turns: 8,
+            game2Turns: 9,
+            game1EndReason: 'normal',
+            game2EndReason: 'normal',
+            p1Game1PeakRam: 640,
+            p1Game2PeakRam: 640,
+            p2Game1PeakRam: 640,
+            p2Game2PeakRam: 640,
+            p1Game1BankSeconds: 50,
+            p1Game2BankSeconds: 50,
+            p2Game1BankSeconds: 50,
+            p2Game2BankSeconds: 50,
+            p1Game1MeanTurnMillis: 90,
+            p1Game2MeanTurnMillis: 90,
+            p2Game1MeanTurnMillis: 90,
+            p2Game2MeanTurnMillis: 90,
+            p1Game1Pokemon: [{percent: 80, color: 'green'}],
+            p2Game1Pokemon: [{percent: 0, color: 'fainted'}],
+            completedAt: nowSeconds + 7,
+          },
+        });
+        await liveClient.sendHeartbeat({heartbeatSeq: 606, idle: true});
+        await livePage.waitForSelector('#live-panel-wrap.replay-locked #live-return-btn');
+        expect(await livePage.locator('.live-ticker').textContent())
+          .toContain('No battle currently running');
+        expect(await livePage.locator('#battles-tbody tr#rand-sse-003').count()).toBe(0);
+        await livePage.waitForSelector('#battles-tbody tr#vgc-sse-005');
+
+        // Stale heartbeat unlocks focus-lock, hides viewer, and flushes rand-sse-003 AFTER
+        // newer vgc-sse-005 in descending chronological order.
+        viewArena.setLiveState({stale: true, updatedAt: nowSeconds - 300});
+        await livePage.waitForFunction(
+          () => !document.getElementById('live-panel-wrap')?.classList.contains('replay-locked') &&
+            Boolean(document.getElementById('battle-viewer-wrap')?.classList.contains('hide')) &&
+            Boolean(document.getElementById('live-panel')?.textContent
+              ?.includes('No active heartbeat'))
+        );
+        await livePage.waitForSelector('#battles-tbody tr#rand-sse-003');
+        const topRowIds = await livePage.locator('#battles-tbody tr.battle-row').evaluateAll(
+          rows => rows.slice(0, 2).map(r => r.id)
+        );
+        expect(topRowIds).toEqual(['vgc-sse-005', 'rand-sse-003']);
 
         // Re-enable Show HP % and verify it carries over to /projects/:slug/ match history and
         // /arena/tournaments/2/ game history too!

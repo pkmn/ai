@@ -4898,241 +4898,316 @@ describe('discord watches', () => {
     }
   });
 
-  test('migrations 0015 & 0016 add pools balance schema, backfill known counts, and track L1/L2/L3',
-    () => {
-      const sql15 = fs.readFileSync(
-        root('db', 'migration', '0015-pools-balance.sql'),
-        'utf8'
-      );
-      const sql16 = fs.readFileSync(
-        root('db', 'migration', '0016-backfill-pools-known.sql'),
-        'utf8'
-      );
-      expect(database.classifyMigrationSql(sql15)).toBe('additive');
-      expect(database.classifyMigrationSql(sql16)).toBe('destructive');
+  test('migrations 0015 & 0016 add pools balance schema and backfill known counts', () => {
+    const sql15 = fs.readFileSync(
+      root('db', 'migration', '0015-pools-balance.sql'),
+      'utf8'
+    );
+    const sql16 = fs.readFileSync(
+      root('db', 'migration', '0016-backfill-pools-known.sql'),
+      'utf8'
+    );
+    expect(database.classifyMigrationSql(sql15)).toBe('additive');
+    expect(database.classifyMigrationSql(sql16)).toBe('destructive');
 
-      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-mig-0015-'));
-      try {
-        const preSchemaDir = path.join(tmpDir, 'schema');
-        const preMigrationDir = path.join(tmpDir, 'migration');
-        fs.mkdirSync(preSchemaDir);
-        fs.mkdirSync(preMigrationDir);
-        for (const file of fs.readdirSync(database.SCHEMA_DIR)) {
-          if (!file.endsWith('.sql') || file === 'pool-roster-exposure.sql') continue;
-          let schemaSql = fs.readFileSync(path.join(database.SCHEMA_DIR, file), 'utf8');
-          if (file === 'pair-aggregates.sql') {
-            schemaSql = schemaSql
-              .split('\n')
-              .filter(line => !/^\s*(low_known|high_known)\b/.test(line))
-              .join('\n');
-          } else if (file === 'agent-ladder-teams.sql') {
-            schemaSql = schemaSql
-              .split('\n')
-              .filter(line => !/^\s*uses\b/.test(line))
-              .join('\n');
-          }
-          fs.writeFileSync(path.join(preSchemaDir, file), schemaSql);
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-mig-0015-'));
+    try {
+      const preSchemaDir = path.join(tmpDir, 'schema');
+      const preMigrationDir = path.join(tmpDir, 'migration');
+      fs.mkdirSync(preSchemaDir);
+      fs.mkdirSync(preMigrationDir);
+      for (const file of fs.readdirSync(database.SCHEMA_DIR)) {
+        if (!file.endsWith('.sql') || file === 'pool-roster-exposure.sql') continue;
+        let schemaSql = fs.readFileSync(path.join(database.SCHEMA_DIR, file), 'utf8');
+        if (file === 'pair-aggregates.sql') {
+          schemaSql = schemaSql
+            .split('\n')
+            .filter(line => !/^\s*(low_known|high_known)\b/.test(line))
+            .join('\n');
+        } else if (file === 'agent-ladder-teams.sql') {
+          schemaSql = schemaSql
+            .split('\n')
+            .filter(line => !/^\s*uses\b/.test(line))
+            .join('\n');
         }
-        for (const file of fs.readdirSync(database.MIGRATION_DIR)) {
-          if (
-            file === '0015-pools-balance.sql' ||
-            file === '0016-backfill-pools-known.sql'
-          ) {
-            continue;
-          }
-          fs.copyFileSync(
-            path.join(database.MIGRATION_DIR, file),
-            path.join(preMigrationDir, file)
-          );
-        }
-
-        const dbFile = path.join(tmpDir, 'arena.sqlite');
-        const preDb = new database.Database(dbFile, {
-          schemaDir: preSchemaDir,
-          migrationDir: preMigrationDir,
-          now: 1000,
-        });
-        preDb.syncLadders(undefined, 1000);
-        preDb.db.prepare("UPDATE ladders SET status = 'active'").run();
-        const vgc = preDb.getLadders().find(l => l.slot === 'vgc')!;
-        preDb.db.exec(`
-          INSERT INTO agents (id, slug, name, status, updated_at) VALUES
-            (1, 'alpha', 'Alpha', 'qualified', 1000),
-            (2, 'beta', 'Beta', 'qualified', 1000),
-            (3, 'gamma', 'Gamma', 'qualified', 1000),
-            (4, 'delta', 'Delta', 'qualified', 1000);
-          INSERT INTO agent_versions (
-            id, agent_id, version, package, url, sha256, smoke_status, submitted_at, activated_at
-          ) VALUES
-            (10, 1, '1.0', 'bundle', 'https://example.com/a', 'a', 'passed', 1000, 1000),
-            (20, 2, '1.0', 'bundle', 'https://example.com/b', 'b', 'passed', 1000, 1000),
-            (30, 3, '1.0', 'bundle', 'https://example.com/c', 'c', 'passed', 1000, 1000),
-            (40, 4, '1.0', 'bundle', 'https://example.com/d', 'd', 'passed', 1000, 1000);
-          INSERT INTO ladder_entries (ladder_id, version_id, role, started_at) VALUES
-            ('${vgc.id}', 10, 'champion', 1000),
-            ('${vgc.id}', 20, 'champion', 1000),
-            ('${vgc.id}', 30, 'champion', 1000),
-            ('${vgc.id}', 40, 'champion', 1000);
-          INSERT INTO pair_aggregates (ladder_id, low_version_id, high_version_id, split) VALUES
-            ('${vgc.id}', 10, 20, 4);
-          INSERT INTO matches (
-            id, ladder_id, p1_version_id, p2_version_id, seed, p1_team_label, p2_team_label,
-            game1_outcome, game2_outcome, category, game1_turns, game2_turns,
-            game1_end_reason, game2_end_reason,
-            p1_game1_peak_ram, p1_game2_peak_ram, p2_game1_peak_ram, p2_game2_peak_ram,
-            p1_game1_bank_seconds, p1_game2_bank_seconds,
-            p2_game1_bank_seconds, p2_game2_bank_seconds,
-            p1_game1_mean_turn_millis, p1_game2_mean_turn_millis,
-            p2_game1_mean_turn_millis, p2_game2_mean_turn_millis, completed_at
-          ) VALUES
-            ('vgc-1', '${vgc.id}', 10, 20, '1,2,3,4', 'P1:aaaa1111bbbb', 'cccc2222dddd',
-              'W', 'L', 'WL', 10, 10, 'win', 'win',
-              100, 100, 100, 100, 100, 100, 100, 100, 50, 50, 50, 50, 1100),
-            ('vgc-2', '${vgc.id}', 20, 10, '1,2,3,4', 'cccc2222dddd', 'P2:aaaa1111bbbb',
-              'W', 'L', 'WL', 10, 10, 'win', 'win',
-              100, 100, 100, 100, 100, 100, 100, 100, 50, 50, 50, 50, 1200),
-            ('vgc-3', '${vgc.id}', 20, 10, '1,2,3,4', 'P1:eeee3333ffff', 'cccc2222dddd',
-              'W', 'L', 'WL', 10, 10, 'win', 'win',
-              100, 100, 100, 100, 100, 100, 100, 100, 50, 50, 50, 50, 1300),
-            ('vgc-4', '${vgc.id}', 10, 20, '1,2,3,4', 'cccc2222dddd', '999988887777',
-              'W', 'L', 'WL', 10, 10, 'win', 'win',
-              100, 100, 100, 100, 100, 100, 100, 100, 50, 50, 50, 50, 1400);
-        `);
-        preDb.close();
-
-        const migrated = new database.Database(dbFile, {now: 2000});
-        const fresh = new database.Database(':memory:', {now: 2000});
-        try {
-          expect(compareDatabaseSchemas(migrated.db, fresh.db)).toEqual([]);
-          const pairsAfterMig = migrated.getPairAggregatesForLadder(vgc.id);
-          expect(pairsAfterMig).toHaveLength(1);
-          // vgc-1 (P1=10 known) + vgc-2 (P2=10 known) => lowKnown=2;
-          // vgc-3 (P1=20 known) => highKnown=1; vgc-4 (both third-party) => 0.
-          expect(pairsAfterMig[0].lowKnown).toBe(2);
-          expect(pairsAfterMig[0].highKnown).toBe(1);
-
-          // Seed active rosters (2 teams/agent) and record inter- & intra-project matches.
-          for (const id of [1, 2, 3, 4]) {
-            migrated.db.prepare(`
-              INSERT INTO agent_ladder_teams (
-                agent_id, ladder_id, team_index, packed_team, status, submitted_at
-              ) VALUES (?, ?, 1, ?, 'active', 2000), (?, ?, 2, ?, 'active', 2000)
-            `).run(id, vgc.id, `team-${id}-1`, id, vgc.id, `team-${id}-2`);
-          }
-
-          migrated.recordCompletedMatch({
-            match: {
-              id: 'vgc-5',
-              ladderId: vgc.id,
-              p1VersionId: 10,
-              p2VersionId: 20,
-              seed: '1,2,3,4',
-              p1TeamLabel: `P1:${hashTeam('team-1-1')}`,
-              p2TeamLabel: hashTeam('team-3-2'),
-              game1Outcome: 'W',
-              game2Outcome: 'L',
-              category: 'WL',
-              game1Turns: 10,
-              game2Turns: 10,
-              game1EndReason: 'win',
-              game2EndReason: 'win',
-              p1Game1PeakRam: 100,
-              p1Game2PeakRam: 100,
-              p2Game1PeakRam: 100,
-              p2Game2PeakRam: 100,
-              p1Game1BankSeconds: 100,
-              p1Game2BankSeconds: 100,
-              p2Game1BankSeconds: 100,
-              p2Game2BankSeconds: 100,
-              p1Game1MeanTurnMillis: 50,
-              p1Game2MeanTurnMillis: 50,
-              p2Game1MeanTurnMillis: 50,
-              p2Game2MeanTurnMillis: 50,
-              completedAt: 2100,
-            },
-          });
-
-          const pairNow = migrated.getPairAggregatesForLadder(vgc.id)[0];
-          expect(pairNow.lowKnown).toBe(3);
-          expect(pairNow.highKnown).toBe(1);
-
-          // L3: team-1-1 and team-3-2 each incremented to 1, others remain 0.
-          const rosterNow = migrated.getActiveRosterForLadder(vgc.id);
-          const usesOf = (agentId: number, idx: number) =>
-            rosterNow.find(r => r.agentId === agentId)!.teams.find(t => t.index === idx)!.uses;
-          expect(usesOf(1, 1)).toBe(1);
-          expect(usesOf(1, 2)).toBe(0);
-          expect(usesOf(3, 2)).toBe(1);
-          expect(usesOf(3, 1)).toBe(0);
-
-          // L2: N=4 inter-project => expected +0.5 for all 4 rosters; actual +1 for agents 1 & 3.
-          const exp = migrated.getPoolRosterExposureForLadder(vgc.id, [10, 20]);
-          expect(exp.byVersion[10][1]).toBeCloseTo(-0.5);
-          expect(exp.byVersion[10][2]).toBeCloseTo(0.5);
-          expect(exp.byVersion[10][3]).toBeCloseTo(-0.5);
-          expect(exp.byVersion[10][4]).toBeCloseTo(0.5);
-          expect(exp.byRoster[1]).toBeCloseTo(-0.5);
-          expect(exp.byRoster[2]).toBeCloseTo(0.5);
-          expect(exp.byRoster[3]).toBeCloseTo(-0.5);
-          expect(exp.byRoster[4]).toBeCloseTo(0.5);
-
-          // Intra-project match (Agent 1 v10 vs Challenger v11): agent 1 gets +0 expected,
-          // other 3 rosters get +2/3 expected.
-          migrated.db.exec(`
-            INSERT INTO agent_versions (
-              id, agent_id, version, package, url, sha256, smoke_status, submitted_at, activated_at
-            ) VALUES (
-              11, 1, '1.1', 'bundle', 'https://example.com/a2', 'a2', 'passed', 2150, 2150
-            );
-            INSERT INTO ladder_entries (ladder_id, version_id, role, started_at) VALUES
-              ('${vgc.id}', 11, 'challenger', 2150);
-          `);
-          migrated.recordCompletedMatch({
-            match: {
-              id: 'vgc-6',
-              ladderId: vgc.id,
-              p1VersionId: 10,
-              p2VersionId: 11,
-              seed: '1,2,3,4',
-              p1TeamLabel: hashTeam('team-2-1'),
-              p2TeamLabel: hashTeam('team-4-1'),
-              game1Outcome: 'W',
-              game2Outcome: 'L',
-              category: 'WL',
-              game1Turns: 10,
-              game2Turns: 10,
-              game1EndReason: 'win',
-              game2EndReason: 'win',
-              p1Game1PeakRam: 100,
-              p1Game2PeakRam: 100,
-              p2Game1PeakRam: 100,
-              p2Game2PeakRam: 100,
-              p1Game1BankSeconds: 100,
-              p1Game2BankSeconds: 100,
-              p2Game1BankSeconds: 100,
-              p2Game2BankSeconds: 100,
-              p1Game1MeanTurnMillis: 50,
-              p1Game2MeanTurnMillis: 50,
-              p2Game1MeanTurnMillis: 50,
-              p2Game2MeanTurnMillis: 50,
-              completedAt: 2200,
-            },
-          });
-          const exp2 = migrated.getPoolRosterExposureForLadder(vgc.id, [10, 11]);
-          expect(exp2.byVersion[11][1]).toBeCloseTo(0);
-          expect(exp2.byVersion[11][2]).toBeCloseTo(2 / 3 - 1);
-          expect(exp2.byVersion[11][3]).toBeCloseTo(2 / 3);
-          expect(exp2.byVersion[11][4]).toBeCloseTo(2 / 3 - 1);
-          expect(exp2.byRoster[1]).toBeCloseTo(-0.5);
-          expect(exp2.byRoster[3]).toBeCloseTo(-0.5 + 2 / 3);
-        } finally {
-          migrated.close();
-          fresh.close();
-        }
-      } finally {
-        fs.rmSync(tmpDir, {recursive: true, force: true});
+        fs.writeFileSync(path.join(preSchemaDir, file), schemaSql);
       }
-    });
+      for (const file of fs.readdirSync(database.MIGRATION_DIR)) {
+        if (
+          file === '0015-pools-balance.sql' ||
+          file === '0016-backfill-pools-known.sql'
+        ) {
+          continue;
+        }
+        fs.copyFileSync(
+          path.join(database.MIGRATION_DIR, file),
+          path.join(preMigrationDir, file)
+        );
+      }
+
+      const dbFile = path.join(tmpDir, 'arena.sqlite');
+      const preDb = new database.Database(dbFile, {
+        schemaDir: preSchemaDir,
+        migrationDir: preMigrationDir,
+        now: 1000,
+      });
+      preDb.syncLadders(undefined, 1000);
+      preDb.db.prepare("UPDATE ladders SET status = 'active'").run();
+      const vgc = preDb.getLadders().find(l => l.slot === 'vgc')!;
+      const rby = preDb.getLadders().find(l => l.slot === 'rby')!;
+      preDb.db.exec(`
+        INSERT INTO agents (id, slug, name, status, updated_at) VALUES
+          (1, 'alpha', 'Alpha', 'qualified', 1000),
+          (2, 'beta', 'Beta', 'qualified', 1000);
+        INSERT INTO agent_versions (
+          id, agent_id, version, package, url, sha256, smoke_status, submitted_at, activated_at
+        ) VALUES
+          (10, 1, '1.0', 'bundle', 'https://example.com/a', 'a', 'passed', 1000, 1000),
+          (20, 2, '1.0', 'bundle', 'https://example.com/b', 'b', 'passed', 1000, 1000);
+        INSERT INTO ladder_entries (ladder_id, version_id, role, started_at) VALUES
+          ('${vgc.id}', 10, 'champion', 1000),
+          ('${vgc.id}', 20, 'champion', 1000),
+          ('${rby.id}', 10, 'champion', 1000),
+          ('${rby.id}', 20, 'champion', 1000);
+        INSERT INTO pair_aggregates (ladder_id, low_version_id, high_version_id, split) VALUES
+          ('${vgc.id}', 10, 20, 5),
+          ('${rby.id}', 10, 20, 1);
+        INSERT INTO matches (
+          id, ladder_id, p1_version_id, p2_version_id, seed, p1_team_label, p2_team_label,
+          game1_outcome, game2_outcome, category, game1_turns, game2_turns,
+          game1_end_reason, game2_end_reason,
+          p1_game1_peak_ram, p1_game2_peak_ram, p2_game1_peak_ram, p2_game2_peak_ram,
+          p1_game1_bank_seconds, p1_game2_bank_seconds,
+          p2_game1_bank_seconds, p2_game2_bank_seconds,
+          p1_game1_mean_turn_millis, p1_game2_mean_turn_millis,
+          p2_game1_mean_turn_millis, p2_game2_mean_turn_millis, completed_at
+        ) VALUES
+          ('vgc-1', '${vgc.id}', 10, 20, '1,2,3,4', 'P1:aaaa1111bbbb', 'cccc2222dddd',
+            'W', 'L', 'WL', 10, 10, 'win', 'win',
+            100, 100, 100, 100, 100, 100, 100, 100, 50, 50, 50, 50, 1100),
+          ('vgc-2', '${vgc.id}', 20, 10, '1,2,3,4', 'cccc2222dddd', 'P2:aaaa1111bbbb',
+            'W', 'L', 'WL', 10, 10, 'win', 'win',
+            100, 100, 100, 100, 100, 100, 100, 100, 50, 50, 50, 50, 1200),
+          ('vgc-3', '${vgc.id}', 20, 10, '1,2,3,4', 'P1', 'cccc2222dddd',
+            'W', 'L', 'WL', 10, 10, 'win', 'win',
+            100, 100, 100, 100, 100, 100, 100, 100, 50, 50, 50, 50, 1300),
+          ('vgc-4', '${vgc.id}', 10, 20, '1,2,3,4', 'cccc2222dddd', 'P2',
+            'W', 'L', 'WL', 10, 10, 'win', 'win',
+            100, 100, 100, 100, 100, 100, 100, 100, 50, 50, 50, 50, 1350),
+          ('vgc-5', '${vgc.id}', 10, 20, '1,2,3,4', 'cccc2222dddd', '999988887777',
+            'W', 'L', 'WL', 10, 10, 'win', 'win',
+            100, 100, 100, 100, 100, 100, 100, 100, 50, 50, 50, 50, 1400),
+          ('rby-1', '${rby.id}', 10, 20, '1,2,3,4', 'P1', 'P2',
+            'W', 'L', 'WL', 10, 10, 'win', 'win',
+            100, 100, 100, 100, 100, 100, 100, 100, 50, 50, 50, 50, 1450);
+      `);
+      preDb.close();
+
+      const migrated = new database.Database(dbFile, {now: 2000});
+      const fresh = new database.Database(':memory:', {now: 2000});
+      try {
+        expect(compareDatabaseSchemas(migrated.db, fresh.db)).toEqual([]);
+        const vgcPairs = migrated.getPairAggregatesForLadder(vgc.id);
+        expect(vgcPairs).toHaveLength(1);
+        // vgc-1 (P1:hash -> 10) + vgc-2 (P2:hash -> 10) => lowKnown=2;
+        // vgc-3 (bare P1 -> 20) + vgc-4 (bare P2 -> 20) => highKnown=2;
+        // vgc-5 (third-party) => 0.
+        expect(vgcPairs[0].lowKnown).toBe(2);
+        expect(vgcPairs[0].highKnown).toBe(2);
+
+        // Non-pools ladders are never touched by 0016 backfill.
+        const rbyPairs = migrated.getPairAggregatesForLadder(rby.id);
+        expect(rbyPairs).toHaveLength(1);
+        expect(rbyPairs[0].lowKnown).toBe(0);
+        expect(rbyPairs[0].highKnown).toBe(0);
+      } finally {
+        migrated.close();
+        fresh.close();
+      }
+    } finally {
+      fs.rmSync(tmpDir, {recursive: true, force: true});
+    }
+  });
+
+  test('recordCompletedMatch tracks pools L1 known, L2 exposure, and L3 team uses', () => {
+    const db = new database.Database(':memory:', {now: 1_760_000_000});
+    try {
+      db.syncLadders(undefined, 1_760_000_000);
+      db.db.prepare("UPDATE ladders SET status = 'active'").run();
+      const vgc = db.getLadders().find(l => l.slot === 'vgc')!;
+      for (const id of [1, 2, 3, 4]) {
+        db.db.prepare(
+          `INSERT INTO agents (id, slug, name, status, updated_at)
+           VALUES (?, ?, ?, 'qualified', 1760000000)`
+        ).run(id, `agent-${id}`, `Agent ${id}`);
+        db.db.prepare(
+          `INSERT INTO agent_versions (
+             id, agent_id, version, package, url, sha256, smoke_status, submitted_at, activated_at
+           ) VALUES (?, ?, '1.0', 'bundle', ?, ?, 'passed', 1760000000, 1760000000)`
+        ).run(id * 10, id, `https://example.com/${id}`, `sha-${id}`);
+        db.db.prepare(
+          `INSERT INTO ladder_entries (ladder_id, version_id, role, started_at)
+           VALUES (?, ?, 'champion', 1760000000)`
+        ).run(vgc.id, id * 10);
+        db.db.prepare(`
+          INSERT INTO agent_ladder_teams (
+            agent_id, ladder_id, team_index, packed_team, status, submitted_at
+          ) VALUES (?, ?, 1, ?, 'active', 1760000000), (?, ?, 2, ?, 'active', 1760000000)
+        `).run(id, vgc.id, `team-${id}-1`, id, vgc.id, `team-${id}-2`);
+      }
+
+      db.recordCompletedMatch({
+        match: {
+          id: 'vgc-5',
+          ladderId: vgc.id,
+          p1VersionId: 10,
+          p2VersionId: 20,
+          seed: '1,2,3,4',
+          p1TeamLabel: `P1:${hashTeam('team-1-1')}`,
+          p2TeamLabel: hashTeam('team-3-2'),
+          game1Outcome: 'W',
+          game2Outcome: 'L',
+          category: 'WL',
+          game1Turns: 10,
+          game2Turns: 10,
+          game1EndReason: 'win',
+          game2EndReason: 'win',
+          p1Game1PeakRam: 100,
+          p1Game2PeakRam: 100,
+          p2Game1PeakRam: 100,
+          p2Game2PeakRam: 100,
+          p1Game1BankSeconds: 100,
+          p1Game2BankSeconds: 100,
+          p2Game1BankSeconds: 100,
+          p2Game2BankSeconds: 100,
+          p1Game1MeanTurnMillis: 50,
+          p1Game2MeanTurnMillis: 50,
+          p2Game1MeanTurnMillis: 50,
+          p2Game2MeanTurnMillis: 50,
+          completedAt: 1_760_000_100,
+        },
+      });
+
+      const pairNow = db.getPairAggregatesForLadder(vgc.id)[0];
+      expect(pairNow.lowKnown).toBe(1);
+      expect(pairNow.highKnown).toBe(0);
+
+      // L3: team-1-1 and team-3-2 each incremented to 1, others remain 0.
+      const rosterNow = db.getActiveRosterForLadder(vgc.id);
+      const usesOf = (agentId: number, idx: number) =>
+        rosterNow.find(r => r.agentId === agentId)!.teams.find(t => t.index === idx)!.uses;
+      expect(usesOf(1, 1)).toBe(1);
+      expect(usesOf(1, 2)).toBe(0);
+      expect(usesOf(3, 2)).toBe(1);
+      expect(usesOf(3, 1)).toBe(0);
+
+      // L2: N=4 inter-project => expected +0.5 for all 4 rosters; actual +1 for agents 1 & 3.
+      const exp = db.getPoolRosterExposureForLadder(vgc.id, [10, 20]);
+      expect(exp.byVersion[10][1]).toBeCloseTo(-0.5);
+      expect(exp.byVersion[10][2]).toBeCloseTo(0.5);
+      expect(exp.byVersion[10][3]).toBeCloseTo(-0.5);
+      expect(exp.byVersion[10][4]).toBeCloseTo(0.5);
+      expect(exp.byRoster[1]).toBeCloseTo(-0.5);
+      expect(exp.byRoster[2]).toBeCloseTo(0.5);
+      expect(exp.byRoster[3]).toBeCloseTo(-0.5);
+      expect(exp.byRoster[4]).toBeCloseTo(0.5);
+
+      // Intra-project match (Agent 1 v10 vs Challenger v11): agent 1 gets +0 expected,
+      // other 3 rosters get +2/3 expected.
+      db.db.exec(`
+        INSERT INTO agent_versions (
+          id, agent_id, version, package, url, sha256, smoke_status, submitted_at, activated_at
+        ) VALUES (
+          11, 1, '1.1', 'bundle', 'https://example.com/a2', 'a2', 'passed', 1760000150, 1760000150
+        );
+        INSERT INTO ladder_entries (ladder_id, version_id, role, started_at) VALUES
+          ('${vgc.id}', 11, 'challenger', 1760000150);
+      `);
+      db.recordCompletedMatch({
+        match: {
+          id: 'vgc-6',
+          ladderId: vgc.id,
+          p1VersionId: 10,
+          p2VersionId: 11,
+          seed: '1,2,3,4',
+          p1TeamLabel: hashTeam('team-2-1'),
+          p2TeamLabel: hashTeam('team-4-1'),
+          game1Outcome: 'W',
+          game2Outcome: 'L',
+          category: 'WL',
+          game1Turns: 10,
+          game2Turns: 10,
+          game1EndReason: 'win',
+          game2EndReason: 'win',
+          p1Game1PeakRam: 100,
+          p1Game2PeakRam: 100,
+          p2Game1PeakRam: 100,
+          p2Game2PeakRam: 100,
+          p1Game1BankSeconds: 100,
+          p1Game2BankSeconds: 100,
+          p2Game1BankSeconds: 100,
+          p2Game2BankSeconds: 100,
+          p1Game1MeanTurnMillis: 50,
+          p1Game2MeanTurnMillis: 50,
+          p2Game1MeanTurnMillis: 50,
+          p2Game2MeanTurnMillis: 50,
+          completedAt: 1_760_000_200,
+        },
+      });
+      const exp2 = db.getPoolRosterExposureForLadder(vgc.id, [10, 11]);
+      expect(exp2.byVersion[11][1]).toBeCloseTo(0);
+      expect(exp2.byVersion[11][2]).toBeCloseTo(2 / 3 - 1);
+      expect(exp2.byVersion[11][3]).toBeCloseTo(2 / 3);
+      expect(exp2.byVersion[11][4]).toBeCloseTo(2 / 3 - 1);
+      expect(exp2.byRoster[1]).toBeCloseTo(-0.5);
+      expect(exp2.byRoster[3]).toBeCloseTo(-0.5 + 2 / 3);
+    } finally {
+      db.close();
+    }
+  });
+
+  test('getPlayableRosterForLadder excludes inactive agents when active but retains them when ' +
+    'settling',
+  () => {
+    const db = new database.Database(':memory:', {now: 1_760_000_000});
+    try {
+      db.syncLadders(undefined, 1_760_000_000);
+      db.db.prepare("UPDATE ladders SET status = 'active'").run();
+      const vgc = db.getLadders().find(l => l.slot === 'vgc')!;
+      const specs = [
+        {id: 1, status: 'qualified', smoke: 'passed', role: 'champion'},
+        {id: 2, status: 'qualified', smoke: 'passed', role: 'quarantined'},
+        {id: 3, status: 'disabled', smoke: 'passed', role: 'champion'},
+        {id: 4, status: 'qualified', smoke: 'quarantined', role: 'champion'},
+      ];
+      for (const s of specs) {
+        db.db.prepare(
+          `INSERT INTO agents (id, slug, name, status, updated_at)
+           VALUES (?, ?, ?, ?, 1760000000)`
+        ).run(s.id, `roster-${s.id}`, `Roster ${s.id}`, s.status);
+        db.db.prepare(
+          `INSERT INTO agent_versions (
+             id, agent_id, version, package, url, sha256, smoke_status, submitted_at, activated_at
+           ) VALUES (?, ?, '1.0', 'bundle', ?, ?, ?, 1760000000, 1760000000)`
+        ).run(s.id * 10, s.id, `https://example.com/${s.id}`, `sha-${s.id}`, s.smoke);
+        db.db.prepare(
+          `INSERT INTO ladder_entries (ladder_id, version_id, role, started_at)
+           VALUES (?, ?, ?, 1760000000)`
+        ).run(vgc.id, s.id * 10, s.role);
+        db.db.prepare(`
+          INSERT INTO agent_ladder_teams (
+            agent_id, ladder_id, team_index, packed_team, status, submitted_at
+          ) VALUES (?, ?, 1, ?, 'active', 1760000000)
+        `).run(s.id, vgc.id, `team-${s.id}-1`);
+      }
+
+      expect(db.getPlayableRosterForLadder(vgc.id, 'active').map(r => r.agentId)).toEqual([1]);
+      expect(db.getPlayableRosterForLadder(vgc.id, 'settling').map(r => r.agentId))
+        .toEqual([1, 2, 3, 4]);
+    } finally {
+      db.close();
+    }
+  });
 
   test('recordPoolsMatchExposure preserves expected == actual across mid-match quarantine and ' +
     'roster swap',
@@ -5197,7 +5272,7 @@ describe('discord watches', () => {
       // 1. Mid-match quarantine of third-party agent 3: uses still increments and
       //    SUM(expected_uses) == SUM(actual_uses) holds.
       db.db.prepare(
-        `UPDATE ladder_entries SET role = 'quarantined' WHERE ladder_id = ? AND version_id = 30`
+        "UPDATE ladder_entries SET role = 'quarantined' WHERE ladder_id = ? AND version_id = 30"
       ).run(vgc.id);
       db.recordCompletedMatch({
         match: {

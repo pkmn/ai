@@ -2195,4 +2195,111 @@ describe('Coordinator', () => {
       h.stateDb.close();
     }
   });
+
+  test('wires pools L1/L2/L3 balance snapshot into sampleMatchTeams', async () => {
+    const h = createMockCoordHarness('pools-balance');
+    const makeTeam = (prefix: string) =>
+      Array.from({length: 6}, (_, s) => `${prefix}${s}|||overgrow|tackle|||||||50|`).join(']');
+    const a1Low = makeTeam('A1Low');
+    const a1High = makeTeam('A1High');
+    const a2Team = makeTeam('A2Team');
+    const a3Low = makeTeam('A3Low');
+    const a3High = makeTeam('A3High');
+    const a4Team = makeTeam('A4Team');
+
+    const fakeResult: arbiter.ArenaGameResult = {
+      outcome: 'W',
+      winner: 'p1',
+      turns: 1,
+      endReason: 'win',
+      omniscientLog: '|turn|1\n|win|Agent A\n',
+      p1: {
+        bankSeconds: 50,
+        peakRam: 128,
+        initMillis: 50,
+        lastTurnMillis: 10,
+        meanTurnMillis: 10,
+      },
+      p2: {
+        bankSeconds: 50,
+        peakRam: 64,
+        initMillis: 40,
+        lastTurnMillis: 10,
+        meanTurnMillis: 10,
+      },
+    };
+    const origRunDesc = Object.getOwnPropertyDescriptor(
+      arbiter.TimeSlicedArenaGame.prototype,
+      'run'
+    )!;
+    Object.defineProperty(arbiter.TimeSlicedArenaGame.prototype, 'run', {
+      ...origRunDesc,
+      value: () => Promise.resolve(fakeResult),
+    });
+    try {
+      // Only v30 (agent 1) and v31 (agent 1, challenger) are installed locally, so the scheduler
+      // schedules an intra-project (sameAgent) pools match where L2 picks top-2 third parties
+      // (agents 3 and 4) and L3 picks agent 3's least-used team (a3Low, uses=0 vs a3High, uses=5).
+      installLocalAgent(h, {versionId: 30, agentId: 1, slug: 'foul-play', version: '3.0.0'});
+      installLocalAgent(h, {versionId: 31, agentId: 1, slug: 'foul-play', version: '3.1.0'});
+      const poolsSnap: coordinator.LadderSnapshot = {
+        id: 'gen9championsvgc2026regmc',
+        slot: 'vgc',
+        format: 'gen9championsvgc2026regmc',
+        team: 'pools',
+        min: 4,
+        status: 'active',
+        entries: [
+          {
+            versionId: 30,
+            agentId: 1,
+            agentSlug: 'foul-play',
+            agentName: 'Foul Play',
+            version: '3.0.0',
+            matches: 5,
+            elo: 1500,
+            se: 80,
+            lcb: 1340,
+            role: 'champion',
+          },
+          {
+            versionId: 31,
+            agentId: 1,
+            agentSlug: 'foul-play',
+            agentName: 'Foul Play',
+            version: '3.1.0',
+            matches: 0,
+            elo: 1500,
+            se: 120,
+            lcb: 1260,
+            role: 'challenger',
+          },
+        ],
+        pairAggregates: [],
+        roster: [
+          {agentId: 1, agentName: 'Foul Play', teams: [a1Low, a1High], teamUses: [0, 3]},
+          {agentId: 2, agentName: 'Beta', teams: [a2Team], teamUses: [0]},
+          {agentId: 3, agentName: 'Gamma', teams: [a3Low, a3High], teamUses: [0, 5]},
+          {agentId: 4, agentName: 'Delta', teams: [a4Team], teamUses: [0]},
+        ],
+        poolExposure: {
+          byVersion: {
+            30: {2: -3, 3: 4, 4: 3},
+            31: {2: -3, 3: 4, 4: 3},
+          },
+          byRoster: {2: -2, 3: 2, 4: 2},
+        },
+      };
+
+      await h.coord.executeMirrorPair(poolsSnap, poolsSnap.entries[0], poolsSnap.entries[1]);
+      expect(h.completedMatches).toHaveLength(1);
+      const {p1TeamLabel, p2TeamLabel} = h.completedMatches[0].match;
+      expect([p1TeamLabel, p2TeamLabel].sort()).toEqual(
+        [serverTeams.hashTeam(a3Low), serverTeams.hashTeam(a4Team)].sort()
+      );
+    } finally {
+      Object.defineProperty(arbiter.TimeSlicedArenaGame.prototype, 'run', origRunDesc);
+      h.stateDb.close();
+    }
+  });
 });
