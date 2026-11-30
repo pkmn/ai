@@ -788,9 +788,16 @@
       url: https://github.com/smogon/pokemon-showdown
 - name: Springtime Haze
   active: 2026 # October 7
+  license: MIT
+  source: https://github.com/HibikiDev/openVGCengine
+  engine: Custom
+  language: [Rust, Python]
   platform:
     - name: Pokémon Showdown!
       url: https://github.com/smogon/pokemon-showdown
+  release:
+    name: "0.2.5"
+    url: https://github.com/HibikiDev/openVGCengine/releases/tag/v0.2.5
 - name: Porygoned
   active: 2026 # October 8
   platform:
