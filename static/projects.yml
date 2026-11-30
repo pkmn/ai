@@ -421,6 +421,7 @@
       url: https://github.com/smogon/pokemon-showdown
 - name: Meloetta
   active: [2022, 2023] # December 21
+  license: GPL-2.0
   source: https://github.com/spktrm/meloetta
   engine:
     - name: pokemon-showdown
