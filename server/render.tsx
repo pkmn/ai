@@ -2925,15 +2925,15 @@ function renderHistorySection(
       }
     }
 
-    // Keep live/stitched curves reaching `nowBucket`, but let retired versions end at their last
-    // recorded snapshot instead of drawing a flat tail to Today.
+    // Keep live/stitched curves reaching `nowBucket` at current Elo, while letting retired
+    // versions end at their last recorded snapshot instead of drawing a flat tail to Today.
     const shouldExtendToNow = stitchByAgent || isArchived || !item.isRetired || byBucket.size === 0;
-    if (shouldExtendToNow && !byBucket.has(nowBucket)) {
-      const fallbackBucket = !isArchived && item.isRetired && e.retiredAt !== undefined
+    if (shouldExtendToNow) {
+      const targetBucket = !isArchived && item.isRetired && e.retiredAt !== undefined
         ? snapshotBucketAt(e.retiredAt)
         : nowBucket;
-      byBucket.set(fallbackBucket, {
-        bucketAt: fallbackBucket,
+      byBucket.set(targetBucket, {
+        bucketAt: targetBucket,
         versionId: e.versionId,
         version: e.version,
         elo: e.elo,
@@ -3126,7 +3126,7 @@ function renderHistorySection(
     const verSuffix = hasDupAgent ? ` ${truncateHistoryLabel(e.version, 6)}` : '';
     labelSpecs.push({
       y: lastCoord.y + 3,
-      text: `${displayName}${verSuffix} (${Math.round(e.elo)})`,
+      text: `${displayName}${verSuffix} (${Math.round(lastCoord.pt.elo)})`,
       color,
       bold: aIdx <= 1,
       retired: isRetiredLine,
