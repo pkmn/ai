@@ -2339,26 +2339,25 @@ describe('account routes', () => {
         now: () => currentNow,
       });
       account.register(liveApp, {db, auth: liveAuth, arena: liveArena, now: () => currentNow});
-      const liveSrv = http.createServer((req, res) => liveApp.handler(req as polka.Request, res));
-      await new Promise<void>(resolve => liveSrv.listen(0, '127.0.0.1', resolve));
-      const liveBase = `http://127.0.0.1:${(liveSrv.address() as {port: number}).port}`;
+      const prevApp = currentApp;
+      currentApp = liveApp;
       const ownerAc = new AbortController();
       const rivalAc = new AbortController();
       try {
         const zero = db.getAgentBySlug('0-error')!;
         // Unauthenticated POST to /api/arena/diagnostic-live is rejected with 401.
-        expect((await realFetch(`${liveBase}/api/arena/diagnostic-live`, {
+        expect((await realFetch(`${baseUrl}/api/arena/diagnostic-live`, {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
           body: JSON.stringify({agentId: zero.id}),
         })).status).toBe(401);
 
         const [ownerRes, rivalRes] = await Promise.all([
-          realFetch(`${liveBase}/api/account/diagnostic/stream`, {
+          realFetch(`${baseUrl}/api/account/diagnostic/stream`, {
             headers: {Cookie: cookieFor('pre')},
             signal: ownerAc.signal,
           }),
-          realFetch(`${liveBase}/api/account/diagnostic/stream`, {
+          realFetch(`${baseUrl}/api/account/diagnostic/stream`, {
             headers: {Cookie: cookieFor('pmariglia')},
             signal: rivalAc.signal,
           }),
@@ -2379,7 +2378,7 @@ describe('account routes', () => {
           if (chunk.value) rivalReceived += dec.decode(chunk.value);
         }).catch(() => undefined);
 
-        const pushRes = await realFetch(`${liveBase}/api/arena/diagnostic-live`, {
+        const pushRes = await realFetch(`${baseUrl}/api/arena/diagnostic-live`, {
           method: 'POST',
           headers: {
             Authorization: 'Bearer diag-live-secret',
@@ -2427,8 +2426,7 @@ describe('account routes', () => {
         ownerAc.abort();
         rivalAc.abort();
         liveArena.close();
-        liveSrv.closeAllConnections();
-        await new Promise<void>(resolve => liveSrv.close(() => resolve()));
+        currentApp = prevApp;
       }
     });
   });
@@ -2696,18 +2694,15 @@ describe('account routes', () => {
         now: () => currentNow,
         randomTokenBytes: () => fixedBytes,
       });
-      const detServer = http.createServer(
-        (req, res) => detApp.handler(req as polka.Request, res)
-      );
-      await new Promise<void>(resolve => detServer.listen(0, '127.0.0.1', resolve));
-      const detPort = (detServer.address() as {port: number}).port;
+      const prevApp = currentApp;
+      currentApp = detApp;
       try {
         const cookie = cookieFor('pmariglia');
-        const res1 = await realFetch(`http://127.0.0.1:${detPort}/api/account/token`, {
+        const res1 = await realFetch(`${baseUrl}/api/account/token`, {
           method: 'POST',
           headers: {Cookie: cookie, Accept: 'application/json'},
         });
-        const res2 = await realFetch(`http://127.0.0.1:${detPort}/api/account/token`, {
+        const res2 = await realFetch(`${baseUrl}/api/account/token`, {
           method: 'POST',
           headers: {Cookie: cookie, Accept: 'application/json'},
         });
@@ -2719,7 +2714,7 @@ describe('account routes', () => {
         expect(body1.prefix).toBe(expected.prefix);
         expect(body2.token).toBe(expected.token);
       } finally {
-        await new Promise<void>(resolve => detServer.close(() => resolve()));
+        currentApp = prevApp;
       }
     });
 
