@@ -636,6 +636,17 @@
   active: [2025, 2025] # August 19
   source: https://github.com/hsahovic/algorithmic-pokemon-teambuilding
   language: Python
+- name: PokemonTransformer
+  active: 2025 # December 18
+  license: MIT
+  source: https://github.com/Nebraskinator/ps-ppo
+  engine:
+    - name: pokemon-showdown
+      url: https://github.com/smogon/pokemon-showdown
+  language: Python
+  platform:
+    - name: Pokémon Showdown!
+      url: https://github.com/smogon/pokemon-showdown
 - identifier: PokeJAX
   paper: Karten:2026
   active: 2026 # March 12
