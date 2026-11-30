@@ -529,6 +529,9 @@
   platform:
     - name: Pokémon Showdown!
       url: https://github.com/smogon/pokemon-showdown
+- identifier: Rodriguez et al.
+  paper: Rodriguez:2024
+  active: [2024, 2024] # June 1
 - name: VGC-Bench
   active: 2024 # June 11
   paper: Angliss:2025
