@@ -353,6 +353,7 @@
     - name: Pokémon Showdown!
       url: https://github.com/smogon/pokemon-showdown
 - active: [2021, 2021] # October 15
+  license: MIT
   source: https://github.com/leolellisr/poke_RL
   engine:
     - name: pokemon-showdown
