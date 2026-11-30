@@ -1006,6 +1006,17 @@
   arena:
     owners:
       SKAllred: dogs.767330
+- name: Areneon
+  active: 2026 # October 17
+  license: Apache-2.0
+  source: https://github.com/piglor/areneon
+  engine:
+    - name: pokemon-showdown
+      url: https://github.com/smogon/pokemon-showdown
+  language: [TypeScript, Python, Rust]
+  platform:
+    - name: Pokémon Showdown!
+      url: https://github.com/smogon/pokemon-showdown
 - name: CalmMindAI
   active: 2026 # October 17
   platform:
