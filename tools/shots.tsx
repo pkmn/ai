@@ -18,7 +18,7 @@ import * as path from 'path';
 import {parseArgs, promisify} from 'util';
 import * as zlib from 'zlib';
 
-import {Browser, BrowserContext, Page, Request, Route, chromium} from 'playwright-core';
+import {Browser, BrowserContext, Frame, Page, Request, Route, chromium} from 'playwright-core';
 import polka from 'polka';
 
 import {Database} from '../db';
@@ -429,7 +429,26 @@ function singlesLiveState(
   };
 }
 
+async function waitForViewerReady(frame: Frame, expectIdle = false) {
+  await frame.waitForFunction(
+    idle => {
+      const status = document.getElementById('status');
+      if (!status) return false;
+      if (status.textContent === 'Loading battle viewer…') return false;
+      if (status.dataset.offline === 'true') {
+        if (document.body?.dataset.settled !== 'true') return false;
+        return idle || document.documentElement.dataset.hasLog === 'true';
+      }
+      if (idle) return status.textContent === 'Waiting for battle…';
+      return status.hidden && Boolean(document.querySelector('#battle .innerbattle'));
+    },
+    expectIdle,
+    {timeout: 10000}
+  );
+}
+
 export function buildScenarios(wikiSha: string): Scenario[] {
+  let prevBattlesViewers = 0;
   const randLiveState = {
     stale: false,
     updatedAt: NOW_SECONDS,
@@ -1215,27 +1234,18 @@ export function buildScenarios(wikiSha: string): Scenario[] {
         };
       },
       beforePage: fixture => {
+        prevBattlesViewers = fixture.arenaHandle.getState().sseViewers.battles;
         fixture.arenaHandle.setLiveState(randLiveState);
       },
       act: async (page, fixture) => {
         const frameHandle = await page.locator('#ps-viewer-frame').elementHandle();
         const frame = frameHandle ? await frameHandle.contentFrame() : undefined;
-        if (frame) {
-          await frame.waitForFunction(
-            () => {
-              const status = document.getElementById('status');
-              if (!status) return false;
-              if (status.textContent === 'Loading battle viewer…') return false;
-              if (status.dataset.offline === 'true') {
-                return document.body?.dataset.settled === 'true';
-              }
-              return status.hidden && Boolean(document.querySelector('#battle .innerbattle'));
-            },
-            undefined,
-            {timeout: 10000}
-          );
-        }
-        for (let i = 0; i < 100 && fixture.arenaHandle.getState().sseViewers.battles === 0; i++) {
+        if (frame) await waitForViewerReady(frame);
+        const deadline = Date.now() + 5000;
+        while (fixture.arenaHandle.getState().sseViewers.battles <= prevBattlesViewers) {
+          if (Date.now() >= deadline) {
+            throw new Error('Timed out waiting for /api/battles/stream SSE connection');
+          }
           await new Promise(resolve => setTimeout(resolve, 20));
         }
         fixture.arenaHandle.setLiveState(fixture.defaultLiveState);
@@ -4798,20 +4808,7 @@ async function waitForViewerFrames(page: Page): Promise<FrameOverlay[]> {
     await page.evaluate((sy: number) => window.scrollTo(0, sy), scrollTargetY);
     const frame = await handle.contentFrame();
     if (!frame) continue;
-    await frame.waitForFunction(
-      expectIdle => {
-        const status = document.getElementById('status');
-        if (!status) return false;
-        if (status.textContent === 'Loading battle viewer…') return false;
-        if (status.dataset.offline === 'true') {
-          return document.body?.dataset.settled === 'true';
-        }
-        if (expectIdle) return status.textContent === 'Waiting for battle…';
-        return status.hidden && Boolean(document.querySelector('#battle .innerbattle'));
-      },
-      info.isIdleTable,
-      {timeout: 10000}
-    );
+    await waitForViewerReady(frame, info.isIdleTable);
     await frame.evaluate(WAIT_IMAGES_EXPR);
     await frame.evaluate(SETTLE_VIEWER_EXPR);
     await page.waitForTimeout(VIEWER_SETTLE_MILLIS);
