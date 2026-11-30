@@ -1863,7 +1863,11 @@ function buildBattlesScript(
       }
       if (!Array.isArray(state.recentMatches)) state.recentMatches = [];
       if (!state.recentMatches.some(existing => existing.id === m.id)) {
-        state.recentMatches.unshift(m);
+        const idx = state.recentMatches.findIndex(
+          existing => (existing.completedAt || 0) <= (m.completedAt || 0)
+        );
+        if (idx === -1) state.recentMatches.push(m);
+        else state.recentMatches.splice(idx, 0, m);
         if (state.recentMatches.length > pageSize) {
           state.recentMatches.length = pageSize;
         }
@@ -1876,10 +1880,30 @@ function buildBattlesScript(
       ) {
         const emptyRow = tbody.querySelector('.empty-row');
         if (emptyRow) emptyRow.remove();
-        const pair = renderMatchPair(m, nowSec, false);
-        tbody.insertBefore(pair[1], tbody.firstChild);
-        tbody.insertBefore(pair[0], pair[1]);
-        trimHistoryRows();
+        const existingRows = Array.from(tbody.querySelectorAll('tr.battle-row'));
+        const mTs = m.completedAt || 0;
+        let beforeRow;
+        let newerCount = 0;
+        for (const row of existingRows) {
+          const td = row.querySelector('td[data-ts]');
+          const rowTs = td ? Number(td.getAttribute('data-ts')) : 0;
+          if (rowTs <= mTs) {
+            beforeRow = row;
+            break;
+          }
+          newerCount++;
+        }
+        if (newerCount < pageSize) {
+          const pair = renderMatchPair(m, nowSec, false);
+          if (beforeRow) {
+            tbody.insertBefore(pair[1], beforeRow);
+            tbody.insertBefore(pair[0], pair[1]);
+          } else {
+            tbody.appendChild(pair[0]);
+            tbody.appendChild(pair[1]);
+          }
+          trimHistoryRows();
+        }
       }
     };
 
