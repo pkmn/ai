@@ -1674,7 +1674,7 @@ describe('wiki recent edits', () => {
   });
 
   test('lists commits newest-first with canonical wiki hrefs', async () => {
-    const edits = await wikiInstance.getRecentEdits();
+    const {edits} = await wikiInstance.getRecentEditsPage();
     expect(edits.map(e => e.subject)).toEqual([
       'Delete Temp Page',
       'Create Temp Page',
@@ -1693,7 +1693,7 @@ describe('wiki recent edits', () => {
   });
 
   test('resolves project page titles from projects.yml metadata', async () => {
-    const edits = await wikiInstance.getRecentEdits();
+    const {edits} = await wikiInstance.getRecentEditsPage();
     const proj = edits.find(e => e.slug === 'projects/0_ERROR')!;
     expect(proj.title).toBe('0 ERROR');
     expect(proj.displayAuthor).toBe('pmariglia');
@@ -1703,7 +1703,7 @@ describe('wiki recent edits', () => {
   });
 
   test('marks deleted page revisions with deleted flag', async () => {
-    const edits = await wikiInstance.getRecentEdits();
+    const {edits} = await wikiInstance.getRecentEditsPage();
     expect(edits[0].slug).toBe('Temp_Page');
     expect(edits[0].deleted).toBe(true);
     expect(edits[0].historyHref).toBe('/wiki/Temp_Page/history');
@@ -1712,7 +1712,7 @@ describe('wiki recent edits', () => {
   });
 
   test('caps returned edits to the requested limit', async () => {
-    const edits = await wikiInstance.getRecentEdits(2);
+    const {edits} = await wikiInstance.getRecentEditsPage(2, 0);
     expect(edits).toHaveLength(2);
     expect(edits.map(e => e.subject)).toEqual(['Delete Temp Page', 'Create Temp Page']);
   });

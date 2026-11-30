@@ -1041,12 +1041,6 @@ export class Wiki {
     return this.auth.getGitHubUser(req);
   }
 
-  pagePath(slug: string): string {
-    const canonical = this.resolveSlug(slug);
-    if (!isValidSlug(canonical)) throw new Error(`Invalid slug: ${slug}`);
-    return path.join(this.wikiDir, `${canonical}.dj`);
-  }
-
   readPageRecord(slug: string): PageRecord | undefined {
     const canonical = this.resolveSlug(slug);
     if (!isValidSlug(canonical)) throw new Error(`Invalid slug: ${slug}`);
@@ -1447,10 +1441,6 @@ export class Wiki {
     } catch {
       return {edits: [], total: 0};
     }
-  }
-
-  async getRecentEdits(limit = util.TABLE_PAGE_SIZE): Promise<RecentEdit[]> {
-    return (await this.getRecentEditsPage(limit, 0)).edits;
   }
 
   async getRevisionRecord(
