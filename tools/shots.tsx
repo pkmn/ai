@@ -3194,11 +3194,6 @@ function unfilterPng(parsed: ParsedPngChunks, inflated: Buffer): PngImage {
   return {width, height, data: rgba};
 }
 
-export function decodePng(buf: Buffer): PngImage {
-  const parsed = parsePngChunks(buf);
-  return unfilterPng(parsed, zlib.inflateSync(parsed.idat));
-}
-
 async function decodePngAsync(buf: Buffer): Promise<PngImage> {
   const parsed = parsePngChunks(buf);
   return unfilterPng(parsed, await inflateAsync(parsed.idat));
