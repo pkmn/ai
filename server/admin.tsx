@@ -2494,7 +2494,7 @@ function renderProjectDetailPanel(
                   const protoErrs = totalProtocolErrors(e);
                   const faultTip = formatEntryFaultTooltip(e) ?? 'No recorded faults';
                   const hasCpu = e.cpuMatches > 0 && e.meanCpuCores > 0;
-                  const hasGpu = e.gpuMatches > 0 && e.meanGpuPercent > 0;
+                  const hasGpu = e.gpuMatches > 0 && Math.round(e.meanGpuPercent) > 0;
                   return (
                     <tr>
                       <td>{e.ladderName}</td>

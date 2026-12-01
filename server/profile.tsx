@@ -288,7 +288,7 @@ function buildVersionDynamicStats(
   const meanRamText = Math.round(entry.meanRam).toLocaleString('en-US');
   const hasTp = entry.meanTeamPreviewMillis !== undefined;
   const hasCpu = entry.cpuMatches > 0 && entry.meanCpuCores > 0;
-  const hasGpu = entry.gpuMatches > 0 && entry.meanGpuPercent > 0;
+  const hasGpu = entry.gpuMatches > 0 && Math.round(entry.meanGpuPercent) > 0;
   const telemetry = String(
     <span className='telemetry-summary'>
       <span className='telemetry-group'>
@@ -654,7 +654,7 @@ function renderVersionsPane(opts: {
     .sort((a, b) => b.lcb - a.lcb)[0];
   const hasTeamPreview = entriesDesc.some(e => e.meanTeamPreviewMillis !== undefined);
   const hasCpu = entriesDesc.some(e => e.cpuMatches > 0 && e.meanCpuCores > 0);
-  const hasGpu = entriesDesc.some(e => e.gpuMatches > 0 && e.meanGpuPercent > 0);
+  const hasGpu = entriesDesc.some(e => e.gpuMatches > 0 && Math.round(e.meanGpuPercent) > 0);
   const colCount = 9 + (hasTeamPreview ? 1 : 0) + (hasCpu ? 1 : 0) + (hasGpu ? 1 : 0);
 
   const renderCount = (n: number, isFault = true): util.Html => (
@@ -733,12 +733,10 @@ function renderVersionsPane(opts: {
           const turnText = `${Math.round(e.meanTurnMillis)} ms`;
           const meanRamText = `${Math.round(e.meanRam).toLocaleString('en-US')} MiB`;
           const peakRamTip = `Peak: ${Math.round(e.peakRam).toLocaleString('en-US')} MiB`;
-          const cpuText = e.cpuMatches > 0 && e.meanCpuCores > 0
-            ? e.meanCpuCores.toFixed(1)
-            : '—';
-          const gpuText = e.gpuMatches > 0 && e.meanGpuPercent > 0
-            ? `${Math.round(e.meanGpuPercent)}%`
-            : '—';
+          const hasRowCpu = e.cpuMatches > 0 && e.meanCpuCores > 0;
+          const hasRowGpu = e.gpuMatches > 0 && Math.round(e.meanGpuPercent) > 0;
+          const cpuText = hasRowCpu ? e.meanCpuCores.toFixed(1) : '—';
+          const gpuText = hasRowGpu ? `${Math.round(e.meanGpuPercent)}%` : '—';
           const totalFaults = e.crashes + e.timeouts + e.ooms + e.invalidChoices;
           const invalidTotal =
             e.invalidCantMove + e.invalidCantSwitch + e.invalidTarget + e.invalidOther;
@@ -795,10 +793,10 @@ function renderVersionsPane(opts: {
               <td className='num'>{turnText}</td>
               <td className='num' title={peakRamTip}>{meanRamText}</td>
               {hasCpu && (
-                <td className={e.cpuMatches > 0 ? 'num' : 'num muted'}>{cpuText}</td>
+                <td className={hasRowCpu ? 'num' : 'num muted'}>{cpuText}</td>
               )}
               {hasGpu && (
-                <td className={e.gpuMatches > 0 && e.meanGpuPercent > 0 ? 'num' : 'num muted'}>
+                <td className={hasRowGpu ? 'num' : 'num muted'}>
                   {gpuText}
                 </td>
               )}

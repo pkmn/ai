@@ -836,7 +836,7 @@ export function buildBattleDetailClientJs(): string {
           ' title="Host-measured CPU utilization (effective cores)"><tt>' +
           p.cpuCores.toFixed(1) + '</tt> CPU</span>'
         : '';
-      const gpuHtml = (typeof p.gpuPercent === 'number' && p.gpuPercent > 0)
+      const gpuHtml = (typeof p.gpuPercent === 'number' && Math.round(p.gpuPercent) > 0)
         ? '<span>·</span><span class="battle-detail-metric"' +
           ' title="Host-measured Metal GPU utilization"><tt>' +
           Math.round(p.gpuPercent) + '%</tt> GPU</span>'
@@ -1470,7 +1470,7 @@ function buildBattlesScript(
           ? '<span title="Host-measured CPU utilization (effective cores)"><tt>' +
             side.cpuCores.toFixed(1) + '</tt> CPU</span>'
           : '') +
-        ((typeof side.gpuPercent === 'number' && side.gpuPercent > 0)
+        ((typeof side.gpuPercent === 'number' && Math.round(side.gpuPercent) > 0)
           ? '<span title="Host-measured Metal GPU utilization"><tt>' +
             Math.round(side.gpuPercent) + '%</tt> GPU</span>'
           : '') +
@@ -1577,7 +1577,7 @@ function buildBattlesScript(
           ? '<span title="Host-measured CPU utilization (effective cores)"><tt>' +
             slotData.cpuCores.toFixed(1) + '</tt> CPU</span>'
           : '') +
-        ((typeof slotData.gpuPercent === 'number' && slotData.gpuPercent > 0)
+        ((typeof slotData.gpuPercent === 'number' && Math.round(slotData.gpuPercent) > 0)
           ? '<span title="Host-measured Metal GPU utilization"><tt>' +
             Math.round(slotData.gpuPercent) + '%</tt> GPU</span>'
           : '') +
@@ -1818,8 +1818,8 @@ function buildBattlesScript(
         ? ' · ' + m.p1.cpuCores.toFixed(1) + '/' + m.p2.cpuCores.toFixed(1) + ' CPU'
         : '';
       const hasGpu =
-        (typeof m.p1.gpuPercent === 'number' && m.p1.gpuPercent > 0) ||
-        (typeof m.p2.gpuPercent === 'number' && m.p2.gpuPercent > 0);
+        (typeof m.p1.gpuPercent === 'number' && Math.round(m.p1.gpuPercent) > 0) ||
+        (typeof m.p2.gpuPercent === 'number' && Math.round(m.p2.gpuPercent) > 0);
       const gpuSuffix = hasGpu
         ? ' · ' + Math.round(m.p1.gpuPercent || 0) + '%/' +
           Math.round(m.p2.gpuPercent || 0) + '% GPU'
@@ -4368,7 +4368,7 @@ function renderLiveGame1Side(
               <tt>{side.cpuCores.toFixed(1)}</tt> CPU
             </span>
           )}
-          {side.gpuPercent !== undefined && side.gpuPercent > 0 && (
+          {side.gpuPercent !== undefined && Math.round(side.gpuPercent) > 0 && (
             <span title='Host-measured Metal GPU utilization'>
               <tt>{Math.round(side.gpuPercent)}%</tt> GPU
             </span>
@@ -4497,7 +4497,7 @@ function renderLiveSlotCard(
               <tt>{slotData.cpuCores.toFixed(1)}</tt> CPU
             </span>
           )}
-          {slotData.gpuPercent !== undefined && slotData.gpuPercent > 0 && (
+          {slotData.gpuPercent !== undefined && Math.round(slotData.gpuPercent) > 0 && (
             <span title='Host-measured Metal GPU utilization'>
               <tt>{Math.round(slotData.gpuPercent)}%</tt> GPU
             </span>
@@ -4780,7 +4780,7 @@ export function formatGamePlayerTelemetryNode(p: GamePlayerTelemetry): util.Chil
   const hasInit = p.initMillis !== undefined;
   const hasTp = p.teamPreviewMillis !== undefined;
   const hasCpu = p.cpuCores !== undefined && p.cpuCores > 0;
-  const hasGpu = p.gpuPercent !== undefined && p.gpuPercent > 0;
+  const hasGpu = p.gpuPercent !== undefined && Math.round(p.gpuPercent) > 0;
   return (
     <span className='battle-detail-telemetry'>
       <span className='telemetry-group'>
@@ -5060,8 +5060,8 @@ function renderBattlesPage(opts: {
         ? ` · ${m.p1.cpuCores.toFixed(1)}/${m.p2.cpuCores.toFixed(1)} CPU`
         : '';
       const hasGpu =
-        (m.p1.gpuPercent !== undefined && m.p1.gpuPercent > 0) ||
-        (m.p2.gpuPercent !== undefined && m.p2.gpuPercent > 0);
+        (m.p1.gpuPercent !== undefined && Math.round(m.p1.gpuPercent) > 0) ||
+        (m.p2.gpuPercent !== undefined && Math.round(m.p2.gpuPercent) > 0);
       const gpuSuffix = hasGpu
         ? ` · ${Math.round(m.p1.gpuPercent ?? 0)}%/${Math.round(m.p2.gpuPercent ?? 0)}% GPU`
         : '';

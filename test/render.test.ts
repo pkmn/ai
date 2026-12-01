@@ -6161,3 +6161,24 @@ describe('ladder history & matchups top-10 cap', () => {
     expect(activeMatchups).toContain('<tr class="provisional">');
   });
 });
+
+describe('GPU telemetry display threshold', () => {
+  test('hides sub-0.5% Metal GPU values instead of rendering 0% GPU', () => {
+    const low = String(render.formatGamePlayerTelemetryNode({
+      meanTurnMillis: 40,
+      bankSeconds: 120,
+      peakRam: 512,
+      gpuPercent: 0.4,
+    }));
+    expect(low).not.toContain('GPU');
+    expect(low).not.toContain('0%');
+
+    const visible = String(render.formatGamePlayerTelemetryNode({
+      meanTurnMillis: 40,
+      bankSeconds: 120,
+      peakRam: 512,
+      gpuPercent: 0.5,
+    }));
+    expect(visible).toContain('<tt>1%</tt> GPU');
+  });
+});
