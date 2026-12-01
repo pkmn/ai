@@ -2012,6 +2012,9 @@ describe('account routes', () => {
         expect(html).toContain('>STDERR</a>');
         expect(html).toContain('>log</a>');
         expect(html).toContain('class="info-dot full yes"');
+        expect(html).toContain('<code>/info</code> telemetry: full');
+        expect(html).toContain('/rules/#protocol');
+        expect(html).not.toContain('class="staged-info staged-info-encourage"');
         expect(html).not.toContain('>/info</span>');
         expect(html).not.toContain('gen1ou (14t');
         expect(html).not.toContain('>Close</button>');
@@ -2121,11 +2124,53 @@ describe('account routes', () => {
         expect(noInfoHtml).not.toContain('smoke-log');
         expect(noInfoHtml).not.toContain('Sandbox');
 
-        // Reusing 2.1.0 again after failure succeeds, then activating permanently claims it.
-        const retryAfterFail = await postSubmission('pre', {
+        // Reusing 2.1.0 after failure succeeds; staged 'none' / 'partial' notices appear.
+        const retryNone = await postSubmission('pre', {
           version: '2.1.0',
           package: 'bundle',
           url: 'https://github.com/pkmn/0-error-2.1.0-r3.tar.zst',
+          sha256: SHA_B,
+          ladders: ['RBY'],
+        });
+        expect(retryNone.status).toBe(201);
+        const vNoneId = (await retryNone.json() as {versionId: number}).versionId;
+        db.applySubmissionStatus({
+          versionId: vNoneId,
+          smokeStatus: 'staged',
+          diagnostics: [{
+            ladderId: 'gen1ou20261109',
+            format: 'gen1ou',
+            turns: 10,
+            endReason: 'win',
+            durationMillis: 4000,
+            battleLog: '|turn|1\n|win|0 ERROR',
+            infoStatus: 'none',
+          }],
+          now: currentNow + 70,
+        });
+        const stagedNoneHtml = await (await realFetch(`${baseUrl}/account`, {
+          headers: {Cookie: cookieFor('pre')},
+        })).text();
+        expect(stagedNoneHtml).toContain('class="staged-info staged-info-encourage"');
+        expect(stagedNoneHtml).toContain('<code>/info</code> telemetry: none');
+        expect(stagedNoneHtml).toContain('<code>win</code> probability');
+        expect(stagedNoneHtml).toContain('<code>policy</code>');
+        expect(stagedNoneHtml).toContain('spectating');
+        expect(stagedNoneHtml).toContain('anti-cheat');
+        expect(stagedNoneHtml).toContain('/rules/#protocol');
+        expect(
+          (await realFetch(`${baseUrl}/api/account/versions/${vNoneId}/discard`, {
+            method: 'POST',
+            headers: {Cookie: cookieFor('pre'), Accept: 'application/json'},
+          })).status
+        ).toBe(200);
+        // Advance past the 24h failed/discarded retry window before the next staged submission.
+        currentNow += 86_500;
+
+        const retryAfterFail = await postSubmission('pre', {
+          version: '2.1.0',
+          package: 'bundle',
+          url: 'https://github.com/pkmn/0-error-2.1.0-r4.tar.zst',
           sha256: SHA_B,
           ladders: ['RBY'],
         });
@@ -2145,6 +2190,16 @@ describe('account routes', () => {
           }],
           now: currentNow + 90,
         });
+        const stagedPartialHtml = await (await realFetch(`${baseUrl}/account`, {
+          headers: {Cookie: cookieFor('pre')},
+        })).text();
+        expect(stagedPartialHtml).toContain('class="staged-info staged-info-encourage"');
+        expect(stagedPartialHtml).toContain('<code>/info</code> telemetry: partial');
+        expect(stagedPartialHtml).toContain('<code>win</code> probability');
+        expect(stagedPartialHtml).toContain('<code>policy</code>');
+        expect(stagedPartialHtml).toContain('spectating');
+        expect(stagedPartialHtml).toContain('anti-cheat');
+        expect(stagedPartialHtml).toContain('/rules/#protocol');
         const actRes = await realFetch(`${baseUrl}/api/account/versions/${v2Id}/activate`, {
           method: 'POST',
           headers: {Cookie: cookieFor('pre'), Accept: 'application/json'},

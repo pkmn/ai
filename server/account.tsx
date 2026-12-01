@@ -1702,6 +1702,46 @@ export function sendDiagnosticStderrResponse(
   res.end(body);
 }
 
+function renderStagedInfoNotice(status?: util.InfoStatus): util.Child {
+  if (status === undefined) return undefined;
+  if (status === 'full') {
+    return (
+      <div className='staged-info muted'>
+        {util.renderInfoDot(status)}
+        <strong><code>/info</code> telemetry: full</strong> — emits <code>win</code> and{' '}
+        <code>policy</code> before every choice. If your agent also tracks <code>depth</code>,{' '}
+        <code>seldepth</code>, <code>nodes</code>, or <code>nps</code>, reporting them via{' '}
+        <a href='/rules/#protocol'><code>/info</code></a> further improves spectating and replays.
+      </div>
+    );
+  }
+  if (status === 'partial') {
+    return (
+      <div className='staged-info staged-info-encourage'>
+        {util.renderInfoDot(status)}
+        <strong><code>/info</code> telemetry: partial</strong> — emits <code>/info</code> before
+        every choice, but is missing <code>win</code> or <code>policy</code> on at least one
+        choice. We strongly encourage adding <code>win</code> probability,{' '}
+        <code>policy</code> (kept private), and any other search stats your agent can report (
+        <code>depth</code>, <code>seldepth</code>, <code>nodes</code>, <code>nps</code>) before
+        activating to improve spectating and aid anti-cheat (
+        <a href='/rules/#protocol'>Protocol</a>).
+      </div>
+    );
+  }
+  return (
+    <div className='staged-info staged-info-encourage'>
+      {util.renderInfoDot(status)}
+      <strong><code>/info</code> telemetry: none</strong> — no consistent <code>/info</code>{' '}
+      output was detected before every choice. We strongly encourage adding{' '}
+      <a href='/rules/#protocol'><code>/info</code></a> with <code>win</code> probability,{' '}
+      <code>policy</code> (kept private), and any other search stats your agent can report (
+      <code>depth</code>, <code>seldepth</code>, <code>nodes</code>, <code>nps</code>) before
+      activating to improve spectating and aid anti-cheat.
+    </div>
+  );
+}
+
 function renderStagedSection(opts: {
   versions: db.VersionHistoryView[];
   ladderNameById: Map<string, string>;
@@ -1816,6 +1856,7 @@ function renderStagedSection(opts: {
                 : 'discarding deletes the staged build, frees the version label, and counts ' +
                   'toward the 3-per-24h retry limit.'}
             </div>
+            {renderStagedInfoNotice(v.smokeInfoStatus)}
             {renderDiagnosticLinks(v.diagnostics, opts.ladderNameById)}
             <div className='staged-feedback hide' />
           </div>

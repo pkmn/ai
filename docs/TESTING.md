@@ -94,7 +94,7 @@ substrings) to capture only affected states, and `--tolerance <px>` to relax pix
    artifact URL/targets, generated Submission API token banner (`rotate`/`revoke` + `curl` snippet),
    `Ineligible`
    (`PENDING` smoke test, `Diagnostic Live` running self-play viewer + `/info` + live clocks/RAM/elapsed, `Staged Diagnostic`
-   awaiting Activate/Discard w/ arrow-expanded replay + `/info` panel + `STDERR`/`log` links, 24h
+   awaiting Activate/Discard w/ arrow-expanded replay + `/info` panel + `STDERR`/`log` links + `/info` status notice (`full` vs `partial`/`none` encouragement in `account-staged-no-info`), 24h
    failed/discarded smoke-test limit reusing version labels, 14d cooldown (partial & all ladders) w/
    Tournament `#3` open (and `●`/`◑`/`○` full/partial/none `/info` status dots), unsettled
    provisional w/ `○` non-`/info` dot, `QUARANTINED (DM sent)` banner (with remaining open ladders

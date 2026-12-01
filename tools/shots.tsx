@@ -1835,6 +1835,64 @@ export function buildScenarios(wikiSha: string): Scenario[] {
       }),
     },
     {
+      name: 'account-staged-no-info',
+      section: 'account',
+      title: 'Staged (Missing /info)',
+      path: '/account/',
+      githubUser: 'sisyphus25',
+      setup: fixture => withSavepoint(fixture, raw => {
+        const insertVer = raw.prepare(
+          `INSERT INTO agent_versions (
+            agent_id, version, package, url, sha256, ladders_json, tournaments_json,
+            unpacked_bytes, smoke_status, smoke_duration_millis, smoke_init_millis,
+            smoke_turn_millis, smoke_peak_ram, submitted_at, notified
+          ) VALUES (?, ?, 'bundle',
+            'https://github.com/sisyphus25/cynthiai/releases/download/v1.0.0/agent.tar.zst',
+            ?, ?, ?, 248000000, 'staged', 18400, 142, 34, 412, ?, 1)`
+        );
+        const insertDiag = raw.prepare(
+          `INSERT INTO smoke_diagnostics (
+            version_id, ladder_id, tournament_id, format, turns, end_reason, duration_millis,
+            battle_log, p1_stderr, p2_stderr, p1_cpu_cores, p2_cpu_cores,
+            p1_peak_ram, p2_peak_ram, info_status, created_at
+          ) VALUES (?, ?, ?, ?, 2, 'win', 18400, '|turn|1\n|win|CynthiAI (P1)',
+            'init ok', 'init ok', 4.2, 4.1, 412, 398, ?, ?)`
+        );
+        const ladderVer = insertVer.run(
+          fixture.cynthiaiId,
+          '1.0.0',
+          'b'.repeat(64),
+          JSON.stringify([RBY_LADDER_ID]),
+          '[]',
+          NOW_SECONDS - 90
+        );
+        insertDiag.run(
+          Number(ladderVer.lastInsertRowid),
+          RBY_LADDER_ID,
+          null,
+          'gen1ou',
+          'none',
+          NOW_SECONDS - 60
+        );
+        const tourneyVer = insertVer.run(
+          fixture.cynthiaiId,
+          't1.0',
+          'c'.repeat(64),
+          '[]',
+          JSON.stringify(['3']),
+          NOW_SECONDS - 80
+        );
+        insertDiag.run(
+          Number(tourneyVer.lastInsertRowid),
+          null,
+          '3',
+          'gen9ou',
+          'partial',
+          NOW_SECONDS - 50
+        );
+      }),
+    },
+    {
       name: 'account-ineligible-smoke-limit',
       section: 'account',
       title: 'Smoke Limit',
