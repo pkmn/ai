@@ -348,6 +348,7 @@ export class Coordinator {
   private heartbeatSeq = 0;
   private draining = false;
   private podmanRecycleAlerted = false;
+  private archiveLogWriteAlerted: boolean;
 
   constructor(options: Options) {
     this.client = options.client;
@@ -363,6 +364,7 @@ export class Coordinator {
     this.isRestarting = options.isRestarting;
     this.diagnosticWallCapMillis = options.diagnosticWallCapMillis;
     this.recyclePodmanVmFn = options.recyclePodmanVm;
+    this.archiveLogWriteAlerted = false;
   }
 
   private async maybeRecyclePodmanVm(): Promise<void> {
@@ -1286,7 +1288,27 @@ export class Coordinator {
         encoding: 'utf8',
         mode: 0o600,
       });
-    } catch {}
+      if (this.archiveLogWriteAlerted) {
+        this.archiveLogWriteAlerted = false;
+        this.notifyAlert({
+          key: 'archive-log-write',
+          message: 'Battle log archive writes recovered.',
+          resolved: true,
+        });
+      }
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      console.error(
+        `Failed writing battle log to archive (${ladderId}/${matchId}${suffix}.log):`,
+        err
+      );
+      this.archiveLogWriteAlerted = true;
+      this.notifyAlert({
+        key: 'archive-log-write',
+        message: `Failed writing battle log to archive (${ladderId}/${matchId}${suffix}.log)`,
+        detail: errMsg,
+      });
+    }
   }
 
   private readArchivedGameLog(
