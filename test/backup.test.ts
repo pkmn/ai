@@ -171,6 +171,13 @@ describe('backups and verification', () => {
     expect(service).toContain('-maxdepth 1 -name "arena-*.sqlite.zst" -mtime +30 -delete');
   });
 
+  test('archive.sh traps SIGTERM/SIGINT so on_exit records failures', () => {
+    const script = fs.readFileSync(root('arena', 'scripts', 'archive.sh'), 'utf8');
+    expect(script).toContain('trap on_exit EXIT');
+    expect(script).toContain("trap 'exit 143' TERM");
+    expect(script).toContain("trap 'exit 130' INT");
+  });
+
   test('GET /api/arena/backup rejects unauthenticated requests with 401', async () => {
     const tmpDir = makeTempDir('pkmn-api-backup-401-');
     const backupDir = path.join(tmpDir, 'backups');

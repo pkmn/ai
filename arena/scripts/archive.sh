@@ -151,6 +151,8 @@ on_exit() {
 }
 exec 3>&2 2>"$ERR_LOG"
 trap on_exit EXIT
+trap 'exit 143' TERM
+trap 'exit 130' INT
 
 # Guard against silently writing into the internal rootfs if the external APFS drive is unmounted
 if [[ "$(uname -s)" == "Darwin" ]]; then
