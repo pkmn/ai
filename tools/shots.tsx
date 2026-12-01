@@ -936,6 +936,38 @@ export function buildScenarios(wikiSha: string): Scenario[] {
       path: '/arena/ladders/vgc/',
     },
     {
+      name: 'arena-ladder-vgc-matchmaking-queue',
+      section: 'ladders',
+      title: 'VGC (Matchmaking Queue)',
+      path: '/arena/ladders/vgc/',
+      act: async page => {
+        await page.locator('#matchmaking-details > summary').click();
+        await page.locator('#mm-queue-tbody button[data-wtl-step="0"][data-wtl="W"]').click();
+        await page.locator('#mm-queue-tbody tr.battle-row[data-mm-step="0"] td:first-child')
+          .click();
+      },
+    },
+    {
+      name: 'arena-ladder-vgc-matchmaking-entrants',
+      section: 'ladders',
+      title: 'VGC (Matchmaking Entrants)',
+      path: '/arena/ladders/vgc/',
+      act: async page => {
+        await page.locator('#matchmaking-details > summary').click();
+        await page.locator('label[for="mm-tab-entrants"]').click();
+      },
+    },
+    {
+      name: 'arena-ladder-vgc-matchmaking-pairs',
+      section: 'ladders',
+      title: 'VGC (Matchmaking Pairs)',
+      path: '/arena/ladders/vgc/',
+      act: async page => {
+        await page.locator('#matchmaking-details > summary').click();
+        await page.locator('label[for="mm-tab-pairs"]').click();
+      },
+    },
+    {
       name: 'arena-ladder-settling',
       section: 'ladders',
       title: 'VGC (Settling)',
@@ -1022,6 +1054,29 @@ export function buildScenarios(wikiSha: string): Scenario[] {
       section: 'battles',
       title: 'Live',
       path: '/arena/battles/',
+    },
+    {
+      name: 'arena-battles-matchmaking',
+      section: 'battles',
+      title: 'Matchmaking (All)',
+      path: '/arena/battles/',
+      act: async page => {
+        await page.locator('#matchmaking-details > summary').click();
+        await page.locator('.mm-formula-box > summary').click();
+        await page.locator('#mm-queue-tbody tr.battle-row[data-mm-step="0"] td:first-child')
+          .click();
+      },
+    },
+    {
+      name: 'arena-battles-matchmaking-scoped',
+      section: 'battles',
+      title: 'Matchmaking (VGC Projection)',
+      path: '/arena/battles/',
+      act: async page => {
+        await page.locator('#matchmaking-details > summary').click();
+        await page.locator('label[for="mms-vgc"]').click();
+        await page.locator('#mm-queue-tbody button[data-wtl-step="0"][data-wtl="W"]').click();
+      },
     },
     {
       name: 'arena-battles-init-live',
@@ -2284,6 +2339,7 @@ export function buildScenarios(wikiSha: string): Scenario[] {
       }),
       act: async page => {
         await page.locator('tr.ladder-live-row .ladder-live-pill').click();
+        await page.locator('tr.ladder-row:not(.ladder-live-row) .row-toggle').first().click();
         await page.locator('tr[data-agent-row="0-error"] .row-toggle').click();
       },
     },
@@ -2962,6 +3018,22 @@ async function startFixture(): Promise<Fixture> {
     updatedAt: seeded.liveDoc.updatedAt,
   };
   arenaHandle.setLiveState(defaultLiveState);
+  const seq = db.getLadderMatchSequenceSummary();
+  const hotVersionIds = new Set<number>();
+  for (const ladder of db.getCurrentLadders()) {
+    const entries = db.getLeaderboardEntries(ladder.id)
+      .filter(e => e.role === 'champion' || e.role === 'challenger');
+    for (const e of entries) {
+      // Mark ~2/3 of active versions hot on SSD so shots show 1.15x, 1.05x, and 1.00x residency.
+      if (e.versionId % 3 !== 2) hotVersionIds.add(e.versionId);
+    }
+  }
+  arenaHandle.setSchedulerSnapshot({
+    globalMatchCount: seq.globalMatchCount,
+    lastMatchByLadder: seq.lastMatchByLadder,
+    hotVersionIds: [...hotVersionIds],
+    unavailableVersionIds: [],
+  });
   arenaHandle.setArenaSystem(mockArenaSystem, NOW_SECONDS - 14);
   if (seeded.tournamentBroadcast) {
     arenaHandle.setTournamentBroadcast(seeded.tournamentBroadcast);

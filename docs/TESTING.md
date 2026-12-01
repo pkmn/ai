@@ -62,7 +62,7 @@ substrings) to capture only affected states, and `--tolerance <px>` to relax pix
   is strict `0`-pixel outside viewers (unless `--tolerance` is passed) and tolerates up to `25%`
   sprite/animation variance inside unchanged viewer frames.
 
-**7 Atlas Sections (124 states):**
+**7 Atlas Sections (129 states):**
 1. **`static`:** Home (normal, signed-out default profile icon, manual Light/Dark theme overrides,
    `● LIVE` `#topbar`, and opened `#site-menu` dropdown), Background (`Under Construction`),
    Concepts + 5 subpages (`baselines`, `complexity`, `engines`, `protocol`, `variants`), Glossary,
@@ -73,13 +73,15 @@ substrings) to capture only affected states, and `--tolerance <px>` to relax pix
    (`/projects/asterai/`).
 3. **`ladders`:** Active hub, expandable past seasons, pre-launch hub, restarting `#topbar` hub,
    RBY (`Active`/`Best`/`All` with filter-responsive top-10 History chart & capped 10×10 Matchups
-   matrix, secondary `1500` anchor with real 95% CI), VGC `pools`, RAND (`<id>-logs.tar.zst`),
+   matrix, secondary `1500` anchor with real 95% CI), VGC `pools` (plus collapsed/expanded
+   Matchmaking `Queue` w/ interactive `E/W/T/L` projection, `Entrants`, and `Pairs`), RAND (`<id>-logs.tar.zst`),
    `settling` season (`#season-select`), `archived` season (`<id>-logs.tar.zst`), `upcoming` ladder,
    and `/arena/survey/` (signed-out Discord gate, non-guild `403`, competitor form with locked
    `Already Entered` formats, community `Results`, and admin `Responses`).
 4. **`battles`:** Live VGC (`Initializing (/ready)`, `Team Preview` 6 HP circles, mid-battle 4
-   brought, `Game 2 / 2` w/ Game 1 summary, coarse integer live win%, + redacted `P1`/`P2 Known`
-   provenance), live Singles
+   brought, `Game 2 / 2` w/ Game 1 summary, coarse integer live win%, picked-by factor breakdown, + redacted `P1`/`P2 Known`
+   provenance), expanded Matchmaking (`All` cross-ladder `Ladders` + `1`…`10` `Queue` + expanded
+   formula definitions and format-scoped `VGC` `W/T/L` projection), live Singles
    `Game 2 / 2` w/ Game 1 `[Timeout]` & coarse live win% (default minimal orbs & opted-in `Show HP %` across live +
    expanded history), live `RAND` + Showdown viewer, `RAND` focus-lock replay w/ 1-line `● LIVE`
    ticker & `Return to live` button, expanded `RAND` & archived `VGC` replay rows
@@ -102,7 +104,7 @@ substrings) to capture only affected states, and `--tolerance <px>` to relax pix
    provisional w/ `○` non-`/info` dot, `QUARANTINED (DM sent)` banner (with remaining open ladders
    still selectable), Smogon-banned `smogon_standing = 'bad'`), and `/admin/` dashboard (`403` non-admin, overview w/ 24h match &
    diagnostic run totals, configured smoke cadence, open `registration` issues, manually-linked
-   vs. role-inferred Discord handles, and `●`/`◑`/`○` `/info` indicator orbs on `Entered` pills, live ladder row pill & inline expandable live battle tracker,
+   vs. role-inferred Discord handles, and `●`/`◑`/`○` `/info` indicator orbs on `Entered` pills, condensed 5-column Ladders table (`Wait`, `Next`, expandable `Status`/`Sim`/`Anchor`/`Cache`/`Next` + live battle tracker),
    live smoke queue table w/ running & FIFO queued ladder/tournament
    submissions, expanded project detail panel w/ 3/24h smoke-limit toggle &
    throttled smoke cadence, telemetry audit flags + Arena backup error age (`admin-audit`), upcoming saved-pool wipe button, staged diagnostic replay + discard

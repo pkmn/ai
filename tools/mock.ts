@@ -3457,6 +3457,29 @@ export class Runner {
       const p1Bank = Number(getFlag(cmd, 'p1-bank') ?? Math.max(0, timer.startingSeconds - 8));
       const p2Bank = Number(getFlag(cmd, 'p2-bank') ?? Math.max(0, timer.startingSeconds - 22));
       const activeBank = activeSlot === 'p1' ? p1Bank : p2Bank;
+      let pick: ratings.MatchPickBreakdown | undefined;
+      const mmSnap = arena.buildMatchmakingSnapshot(this.db);
+      const mmLadder = mmSnap.playableLadders.find(l => l.id === ladder.id);
+      if (mmLadder?.evaluation) {
+        const idx1 = mmLadder.agents.findIndex(a => a.versionId === p1.id);
+        const idx2 = mmLadder.agents.findIndex(a => a.versionId === p2.id);
+        const pair = mmLadder.evaluation.pairs.find(
+          p => (p.agentI === idx1 && p.agentJ === idx2) || (p.agentI === idx2 && p.agentJ === idx1)
+        );
+        if (pair) {
+          pick = {
+            info: pair.info,
+            focus: pair.focus,
+            repeat: pair.repeat,
+            aging: mmLadder.aging,
+            residency: pair.residency,
+            score: pair.score * mmLadder.aging,
+            pairMatches: pair.pairMatches,
+            seDiffElo: pair.seDiffElo,
+            variance: pair.variance,
+          };
+        }
+      }
       const liveMatch: arena.LiveMatch = {
         heartbeatSeq: this.state.heartbeatSeq,
         matchId,
@@ -3466,6 +3489,7 @@ export class Runner {
         game,
         turn,
         activeSlot,
+        ...(pick ? {pick} : {}),
         startedAt: this.state.now - (game === 2 ? 195 : 75),
         turnStartedAt: this.state.now - 4,
         turnBudgetSeconds: Math.min(timer.maxPerTurnSeconds, activeBank),
