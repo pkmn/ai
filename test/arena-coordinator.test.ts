@@ -1433,6 +1433,10 @@ describe('Coordinator', () => {
     );
     expect(rsyncIdx).toBeGreaterThan(0);
     expect(lsIdx).toBeGreaterThan(rsyncIdx);
+  });
+
+  test('archive.sh runs PRAGMA quick_check and verify_zst_node before atomic publish', () => {
+    const script = fs.readFileSync(root('arena', 'scripts', 'archive.sh'), 'utf8');
     expect(script).toContain('PRAGMA quick_check;');
     expect(script.indexOf('verify_zst_node "$TMP_ZST"')).toBeLessThan(
       script.indexOf('mv -f "$TMP_ZST" "$OUT_ZST"')
@@ -1440,10 +1444,17 @@ describe('Coordinator', () => {
     expect(script.indexOf('verify_zst_node "$TMP_VPS_DEST"')).toBeLessThan(
       script.indexOf('mv -f "$TMP_VPS_DEST" "$VPS_OUT_ZST"')
     );
+  });
+
+  test('archive.sh pulls VPS backup with SHA-256 verification and checks GCS uploads', () => {
+    const script = fs.readFileSync(root('arena', 'scripts', 'archive.sh'), 'utf8');
     expect(script).toContain('/api/arena/backup');
     expect(script).toContain('x-content-sha256');
     expect(script).toMatch(/db-backups\/vps\/\$\{VPS_BACKUP_NAME\}/);
     expect(script).toMatch(/archives\/\$\{LATEST_LOG_REL\}/);
+  });
+
+  test('archive.sh passes bash syntax check', () => {
     expect(
       () => execFileSync('bash', ['-n', root('arena', 'scripts', 'archive.sh')])
     ).not.toThrow();
@@ -1460,8 +1471,8 @@ describe('Coordinator', () => {
     expect(script).toMatch(/\[\[ "\$VPS_PULL_RC" -eq 0 && -n "\$\{VPS_OUT_ZST:-\}"/);
   });
 
-  test('writeArchivedGameLog sends archive-log-write alert on failure and resolves', () => {
-    const h = createMockCoordHarness('log-write-alert');
+  test('writeArchivedGameLog sends archive-log-write alert on failure', () => {
+    const h = createMockCoordHarness('log-write-alert-fail');
     try {
       const writeLog = (h.coord as unknown as {
         writeArchivedGameLog: (
@@ -1473,7 +1484,38 @@ describe('Coordinator', () => {
         ) => void;
       }).writeArchivedGameLog.bind(h.coord);
 
-      // Block directory creation by placing a regular file where logs/ladderId expects a directory.
+      fs.mkdirSync(h.archiveLogsDir, {recursive: true});
+      fs.writeFileSync(path.join(h.archiveLogsDir, 'gen9customgame'), 'not-a-dir');
+
+      const origError = console.error;
+      console.error = () => {};
+      try {
+        writeLog('gen9customgame', 'gen9customgame-0000001', 'a', '|start\n', 1_760_000_000);
+      } finally {
+        console.error = origError;
+      }
+      expect(h.alerts).toHaveLength(1);
+      expect(h.alerts[0]).toMatchObject({key: 'archive-log-write'});
+      expect(h.alerts[0].resolved).toBeUndefined();
+      expect(h.alerts[0].message).toContain('gen9customgame-0000001a.log');
+    } finally {
+      h.stateDb.close();
+    }
+  });
+
+  test('writeArchivedGameLog sends resolved archive-log-write alert on recovery', () => {
+    const h = createMockCoordHarness('log-write-alert-recover');
+    try {
+      const writeLog = (h.coord as unknown as {
+        writeArchivedGameLog: (
+          ladderId: string,
+          matchId: string,
+          suffix: 'a' | 'b',
+          log: string,
+          daySeconds: number
+        ) => void;
+      }).writeArchivedGameLog.bind(h.coord);
+
       fs.mkdirSync(h.archiveLogsDir, {recursive: true});
       const blocker = path.join(h.archiveLogsDir, 'gen9customgame');
       fs.writeFileSync(blocker, 'not-a-dir');
@@ -1485,14 +1527,6 @@ describe('Coordinator', () => {
       } finally {
         console.error = origError;
       }
-      expect(h.alerts).toHaveLength(1);
-      expect(h.alerts[0]).toMatchObject({
-        key: 'archive-log-write',
-      });
-      expect(h.alerts[0].resolved).toBeUndefined();
-      expect(h.alerts[0].message).toContain('gen9customgame-0000001a.log');
-
-      // Remove blocker and verify recovery sends resolved: true.
       fs.rmSync(blocker, {force: true});
       writeLog('gen9customgame', 'gen9customgame-0000001', 'b', '|start\n', 1_760_000_000);
       expect(h.alerts).toHaveLength(2);

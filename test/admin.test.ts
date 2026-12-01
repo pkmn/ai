@@ -956,70 +956,6 @@ describe('/admin dashboard & API', () => {
       });
       const stagedDiag = db.getSmokeDiagnosticsForVersion(staged.id)[0];
 
-      // Add a quarantined RBY entry and a scheduled tournament entry for newcomer to cover all
-      // Entered column pill types.
-      const newcomer = db.getAgentBySlug('newcomer')!;
-      db.setAgentLadders('newcomer', ['rby'], now);
-      const qSub = db.createSubmission({
-        agentId: newcomer.id,
-        version: '0.9.0',
-        package: 'bundle',
-        url: 'https://github.com/rookie/newcomer-0.9.0.tar.zst',
-        sha256: SHA_A,
-        ladderIds: ['gen1ou20261109'],
-        now: now + 1,
-      });
-      db.applySubmissionStatus({
-        versionId: qSub.id,
-        smokeStatus: 'passed',
-        diagnostics: [{
-          ladderId: 'gen1ou20261109',
-          format: 'gen1ou',
-          turns: 8,
-          endReason: 'win',
-          durationMillis: 6000,
-          battleLog: '|turn|1\n|win|Newcomer',
-          infoStatus: 'none',
-        }],
-        now: now + 2,
-      });
-      db.quarantineVersion('newcomer', '0.9.0', 'Spot check', now + 3);
-      db.upsertTournament({
-        id: 't-orb',
-        name: 'Tournament #9',
-        format: 'gen9ou',
-        version: '0.11.0',
-        startsAt: now + 86_400,
-        status: 'scheduled',
-        gamesPerMatchup: 4,
-        parallelTables: 2,
-        hardware: 'L4',
-      });
-      const tSub = db.createSubmission({
-        agentId: newcomer.id,
-        version: '0.9.1',
-        package: 'oci',
-        url: 'ghcr.io/rookie/newcomer:0.9.1',
-        sha256: SHA_B,
-        ladderIds: [],
-        tournamentIds: ['t-orb'],
-        now: now + 4,
-      });
-      db.applySubmissionStatus({
-        versionId: tSub.id,
-        smokeStatus: 'passed',
-        diagnostics: [{
-          tournamentId: 't-orb',
-          format: 'gen9ou',
-          turns: 10,
-          endReason: 'win',
-          durationMillis: 7000,
-          battleLog: '|turn|1\n|ai|p1|{"win":0.5}\n|win|Newcomer',
-          infoStatus: 'partial',
-        }],
-        now: now + 5,
-      });
-
       // 1. HTML renders /info dots, CPU telemetry, invalid-choice + proto err, staged state, links.
       const html = await (await fetch(`${baseUrl}/admin/`, {
         headers: {Cookie: adminCookie},
@@ -1037,10 +973,6 @@ describe('/admin dashboard & API', () => {
         'title="Staged version 1.1.0 awaiting owner activation or discard">' +
         '1.1.0<span class="info-dot partial yes"';
       expect(html).toContain(stagedChipPrefix);
-      expect(html).toContain('RBY 1.0.0<span class="info-dot full yes"');
-      expect(html).toContain('RBY 1.0.0<span class="info-dot none muted"');
-      expect(html).toContain('RBY 0.9.0 [Q]<span class="info-dot none muted"');
-      expect(html).toContain('Tournament #9<span class="info-dot partial yes"');
       expect(html).toContain('PASS</span> <span class="warn">(staged)</span>');
       expect(html).toContain('data-action="discard"');
       expect(html).toContain(`/api/admin/diagnostics/${stagedDiag.id}/stderr`);
@@ -1138,6 +1070,144 @@ describe('/admin dashboard & API', () => {
       })).text();
       expect(afterHtml).toContain('Discarded');
       expect(afterHtml).not.toContain(stagedChipPrefix);
+    }
+  );
+
+  test(
+    'renders /info orbs on Entered pills, tournament sub-table, and /admin.json',
+    async () => {
+      const adminCookie = cookieFor('scheibo');
+      const zero = db.getAgentBySlug('0-error')!;
+      const newcomer = db.getAgentBySlug('newcomer')!;
+      db.setAgentLadders('newcomer', ['rby'], now);
+
+      const activeSub = db.createSubmission({
+        agentId: zero.id,
+        version: '1.0.0',
+        package: 'bundle',
+        url: 'https://github.com/pkmn/0-error-1.0.0.tar.zst',
+        sha256: SHA_A,
+        ladderIds: ['gen1ou20261109'],
+        now,
+      });
+      db.applySubmissionStatus({
+        versionId: activeSub.id,
+        smokeStatus: 'passed',
+        diagnostics: [{
+          ladderId: 'gen1ou20261109',
+          format: 'gen1ou',
+          turns: 10,
+          endReason: 'win',
+          durationMillis: 5000,
+          battleLog: '|turn|1\n|ai|p1|{"win":0.6}\n|win|0 ERROR',
+          infoStatus: 'full',
+        }],
+        now: now + 1,
+      });
+
+      db.refundCooldown('0-error', now + 2);
+      db.db.prepare(
+        'UPDATE ladder_entries SET settled_at = ?, matches = 25, se = 20 WHERE version_id = ?'
+      ).run(now + 2, activeSub.id);
+      const stagedSub = db.createSubmission({
+        agentId: zero.id,
+        version: '1.1.0',
+        package: 'bundle',
+        url: 'https://github.com/pkmn/0-error-1.1.0.tar.zst',
+        sha256: SHA_B,
+        ladderIds: ['gen1ou20261109'],
+        now: now + 2,
+      });
+      db.applySubmissionStatus({
+        versionId: stagedSub.id,
+        smokeStatus: 'staged',
+        diagnostics: [{
+          ladderId: 'gen1ou20261109',
+          format: 'gen1ou',
+          turns: 10,
+          endReason: 'win',
+          durationMillis: 5000,
+          battleLog: '|turn|1\n|ai|p1|{"win":0.5}\n|win|0 ERROR',
+          infoStatus: 'partial',
+        }],
+        now: now + 3,
+      });
+
+      const qSub = db.createSubmission({
+        agentId: newcomer.id,
+        version: '0.9.0',
+        package: 'bundle',
+        url: 'https://github.com/rookie/newcomer-0.9.0.tar.zst',
+        sha256: SHA_A,
+        ladderIds: ['gen1ou20261109'],
+        now: now + 4,
+      });
+      db.applySubmissionStatus({
+        versionId: qSub.id,
+        smokeStatus: 'passed',
+        diagnostics: [{
+          ladderId: 'gen1ou20261109',
+          format: 'gen1ou',
+          turns: 8,
+          endReason: 'win',
+          durationMillis: 4000,
+          battleLog: '|turn|1\n|win|Newcomer',
+          infoStatus: 'none',
+        }],
+        now: now + 5,
+      });
+      db.quarantineVersion('newcomer', '0.9.0', 'Spot check', now + 6);
+
+      db.upsertTournament({
+        id: 't-orb',
+        name: 'Tournament #9',
+        format: 'gen9ou',
+        version: '0.11.0',
+        startsAt: now + 86_400,
+        status: 'scheduled',
+        gamesPerMatchup: 4,
+        parallelTables: 2,
+        hardware: 'L4',
+      });
+      const tSub = db.createSubmission({
+        agentId: newcomer.id,
+        version: '0.9.1',
+        package: 'oci',
+        url: 'ghcr.io/rookie/newcomer:0.9.1',
+        sha256: SHA_B,
+        ladderIds: [],
+        tournamentIds: ['t-orb'],
+        now: now + 7,
+      });
+      db.applySubmissionStatus({
+        versionId: tSub.id,
+        smokeStatus: 'passed',
+        diagnostics: [{
+          tournamentId: 't-orb',
+          format: 'gen9ou',
+          turns: 10,
+          endReason: 'win',
+          durationMillis: 5000,
+          battleLog: '|turn|1\n|ai|p1|{"win":0.5}\n|win|Newcomer',
+          infoStatus: 'partial',
+        }],
+        now: now + 8,
+      });
+
+      const html = await (await fetch(`${baseUrl}/admin/`, {
+        headers: {Cookie: adminCookie},
+      })).text();
+      expect(html).toContain('RBY 1.0.0<span class="info-dot full yes"');
+      expect(html).toContain('1.1.0<span class="info-dot partial yes"');
+      expect(html).toContain('RBY 0.9.0 [Q]<span class="info-dot none muted"');
+      expect(html).toContain('Tournament #9<span class="info-dot partial yes"');
+      expect(html).toContain('<code>0.9.1</code><span class="info-dot partial yes"');
+
+      const snap = await (await fetch(`${baseUrl}/admin.json`, {
+        headers: {Cookie: adminCookie},
+      })).json() as admin.AdminSnapshot;
+      const newcomerSnap = snap.agents.find(a => a.agent.slug === 'newcomer')!;
+      expect(newcomerSnap.tournaments[0].smokeInfoStatus).toBe('partial');
     }
   );
 

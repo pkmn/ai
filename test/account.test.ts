@@ -2012,9 +2012,6 @@ describe('account routes', () => {
         expect(html).toContain('>STDERR</a>');
         expect(html).toContain('>log</a>');
         expect(html).toContain('class="info-dot full yes"');
-        expect(html).toContain('<code>/info</code> telemetry: full');
-        expect(html).toContain('/rules/#Protocol');
-        expect(html).not.toContain('class="staged-info staged-info-encourage"');
         expect(html).not.toContain('>/info</span>');
         expect(html).not.toContain('gen1ou (14t');
         expect(html).not.toContain('>Close</button>');
@@ -2124,53 +2121,11 @@ describe('account routes', () => {
         expect(noInfoHtml).not.toContain('smoke-log');
         expect(noInfoHtml).not.toContain('Sandbox');
 
-        // Reusing 2.1.0 after failure succeeds; staged 'none' / 'partial' notices appear.
-        const retryNone = await postSubmission('pre', {
-          version: '2.1.0',
-          package: 'bundle',
-          url: 'https://github.com/pkmn/0-error-2.1.0-r3.tar.zst',
-          sha256: SHA_B,
-          ladders: ['RBY'],
-        });
-        expect(retryNone.status).toBe(201);
-        const vNoneId = (await retryNone.json() as {versionId: number}).versionId;
-        db.applySubmissionStatus({
-          versionId: vNoneId,
-          smokeStatus: 'staged',
-          diagnostics: [{
-            ladderId: 'gen1ou20261109',
-            format: 'gen1ou',
-            turns: 10,
-            endReason: 'win',
-            durationMillis: 4000,
-            battleLog: '|turn|1\n|win|0 ERROR',
-            infoStatus: 'none',
-          }],
-          now: currentNow + 70,
-        });
-        const stagedNoneHtml = await (await realFetch(`${baseUrl}/account`, {
-          headers: {Cookie: cookieFor('pre')},
-        })).text();
-        expect(stagedNoneHtml).toContain('class="staged-info staged-info-encourage"');
-        expect(stagedNoneHtml).toContain('<code>/info</code> telemetry: none');
-        expect(stagedNoneHtml).toContain('<code>win</code> probability');
-        expect(stagedNoneHtml).toContain('<code>policy</code>');
-        expect(stagedNoneHtml).toContain('spectating');
-        expect(stagedNoneHtml).toContain('anti-cheat');
-        expect(stagedNoneHtml).toContain('/rules/#Protocol');
-        expect(
-          (await realFetch(`${baseUrl}/api/account/versions/${vNoneId}/discard`, {
-            method: 'POST',
-            headers: {Cookie: cookieFor('pre'), Accept: 'application/json'},
-          })).status
-        ).toBe(200);
-        // Advance past the 24h failed/discarded retry window before the next staged submission.
-        currentNow += 86_500;
-
+        // Reusing 2.1.0 again after failure succeeds, then activating permanently claims it.
         const retryAfterFail = await postSubmission('pre', {
           version: '2.1.0',
           package: 'bundle',
-          url: 'https://github.com/pkmn/0-error-2.1.0-r4.tar.zst',
+          url: 'https://github.com/pkmn/0-error-2.1.0-r3.tar.zst',
           sha256: SHA_B,
           ladders: ['RBY'],
         });
@@ -2190,16 +2145,6 @@ describe('account routes', () => {
           }],
           now: currentNow + 90,
         });
-        const stagedPartialHtml = await (await realFetch(`${baseUrl}/account`, {
-          headers: {Cookie: cookieFor('pre')},
-        })).text();
-        expect(stagedPartialHtml).toContain('class="staged-info staged-info-encourage"');
-        expect(stagedPartialHtml).toContain('<code>/info</code> telemetry: partial');
-        expect(stagedPartialHtml).toContain('<code>win</code> probability');
-        expect(stagedPartialHtml).toContain('<code>policy</code>');
-        expect(stagedPartialHtml).toContain('spectating');
-        expect(stagedPartialHtml).toContain('anti-cheat');
-        expect(stagedPartialHtml).toContain('/rules/#Protocol');
         const actRes = await realFetch(`${baseUrl}/api/account/versions/${v2Id}/activate`, {
           method: 'POST',
           headers: {Cookie: cookieFor('pre'), Accept: 'application/json'},
@@ -2224,6 +2169,79 @@ describe('account routes', () => {
         });
         expect(dupActivated.status).toBe(409);
       });
+
+    async function renderStagedNoticeHtml(
+      infoStatus?: 'full' | 'partial' | 'none'
+    ): Promise<string> {
+      openLadders(['gen1ou20261109']);
+      db.setAgentLadders('0-error', ['rby'], currentNow);
+      const zero = db.getAgentBySlug('0-error')!;
+      const staged = db.createSubmission({
+        agentId: zero.id,
+        version: '3.0.0',
+        package: 'bundle',
+        url: 'https://github.com/pkmn/0-error-3.0.0.tar.zst',
+        sha256: SHA_A,
+        ladderIds: ['gen1ou20261109'],
+        now: currentNow,
+      });
+      db.applySubmissionStatus({
+        versionId: staged.id,
+        smokeStatus: 'staged',
+        diagnostics: infoStatus === undefined
+          ? []
+          : [{
+            ladderId: 'gen1ou20261109',
+            format: 'gen1ou',
+            turns: 10,
+            endReason: 'win',
+            durationMillis: 4000,
+            battleLog: '|turn|1\n|win|0 ERROR',
+            infoStatus,
+          }],
+        now: currentNow + 30,
+      });
+      return (await realFetch(`${baseUrl}/account`, {
+        headers: {Cookie: cookieFor('pre')},
+      })).text();
+    }
+
+    test('renders muted /info telemetry: full notice on staged review', async () => {
+      const html = await renderStagedNoticeHtml('full');
+      expect(html).toContain('class="staged-info muted"');
+      expect(html).toContain('<code>/info</code> telemetry: full');
+      expect(html).toContain('/rules/#Protocol');
+      expect(html).not.toContain('class="staged-info staged-info-encourage"');
+    });
+
+    test('renders encouragement notice for /info telemetry: partial on staged review', async () => {
+      const html = await renderStagedNoticeHtml('partial');
+      expect(html).toContain('class="staged-info staged-info-encourage"');
+      expect(html).toContain('<code>/info</code> telemetry: partial');
+      expect(html).toContain('<code>win</code> probability');
+      expect(html).toContain('<code>policy</code>');
+      expect(html).toContain('spectating');
+      expect(html).toContain('anti-cheat');
+      expect(html).toContain('/rules/#Protocol');
+    });
+
+    test('renders encouragement notice for /info telemetry: none on staged review', async () => {
+      const html = await renderStagedNoticeHtml('none');
+      expect(html).toContain('class="staged-info staged-info-encourage"');
+      expect(html).toContain('<code>/info</code> telemetry: none');
+      expect(html).toContain('<code>win</code> probability');
+      expect(html).toContain('<code>policy</code>');
+      expect(html).toContain('spectating');
+      expect(html).toContain('anti-cheat');
+      expect(html).toContain('/rules/#Protocol');
+    });
+
+    test('omits staged /info telemetry notice when diagnostics are absent', async () => {
+      const html = await renderStagedNoticeHtml(undefined);
+      expect(html).toContain('id="staged-review"');
+      expect(html).not.toContain('class="staged-info');
+      expect(html).not.toContain('/info</code> telemetry:');
+    });
 
     test('HEAD /api/account/diagnostic/stream closes with private no-store', async () => {
       const res = await realFetch(`${baseUrl}/api/account/diagnostic/stream`, {

@@ -134,12 +134,32 @@ function makeSampleLogArchive(dir: string, filename: string): string {
   return dest;
 }
 
-describe('backups and verification', () => {
-  test('systemd backup timer and service enforce schedule and inline verification', () => {
-    const timer = fs.readFileSync(root('config', 'pkmn.ai-backup.timer'), 'utf8');
-    const service = fs.readFileSync(root('config', 'pkmn.ai-backup.service'), 'utf8');
+function populateSampleBackups(backupDir: string): {newerPayload: Buffer; expectedSha: string} {
+  const older = path.join(backupDir, 'arena-20261130T095000Z.sqlite.zst');
+  const newer = path.join(backupDir, 'arena-20261201T095000Z.sqlite.zst');
+  const tempDot = path.join(backupDir, '.arena-20261202T095000Z.sqlite.zst');
+  const olderPayload = zlib.zstdCompressSync(Buffer.from('older-db'));
+  const newerPayload = zlib.zstdCompressSync(Buffer.from('newer-db'));
+  fs.writeFileSync(older, olderPayload);
+  fs.writeFileSync(newer, newerPayload);
+  fs.writeFileSync(tempDot, zlib.zstdCompressSync(Buffer.from('partial-temp')));
+  fs.utimesSync(older, 1_700_000_000, 1_700_000_000);
+  fs.utimesSync(newer, 1_700_086_400, 1_700_086_400);
+  fs.utimesSync(tempDot, 1_700_172_800, 1_700_172_800);
+  return {
+    newerPayload,
+    expectedSha: crypto.createHash('sha256').update(newerPayload).digest('hex'),
+  };
+}
 
+describe('backups and verification', () => {
+  test('pkmn.ai-backup.timer runs daily at 09:50 UTC', () => {
+    const timer = fs.readFileSync(root('config', 'pkmn.ai-backup.timer'), 'utf8');
     expect(timer).toContain('OnCalendar=*-*-* 09:50:00 UTC');
+  });
+
+  test('pkmn.ai-backup.service stages, quick-checks, verifies zstd, and prunes', () => {
+    const service = fs.readFileSync(root('config', 'pkmn.ai-backup.service'), 'utf8');
     expect(service).toContain('/var/lib/pkmn/backups/.arena-$ts.sqlite');
     expect(service).toContain('PRAGMA quick_check;');
     expect(service).toContain('ERROR: SQLite quick_check failed: $check');
@@ -148,8 +168,26 @@ describe('backups and verification', () => {
     expect(service).toContain('-maxdepth 1 -name "arena-*.sqlite.zst" -mtime +30 -delete');
   });
 
-  test('GET /api/arena/backup checks auth, 404s when empty, and streams newest', async () => {
-    const tmpDir = makeTempDir('pkmn-api-backup-');
+  test('GET /api/arena/backup rejects unauthenticated requests with 401', async () => {
+    const tmpDir = makeTempDir('pkmn-api-backup-401-');
+    const backupDir = path.join(tmpDir, 'backups');
+    const publicDir = path.join(tmpDir, 'public');
+    fs.mkdirSync(backupDir, {recursive: true});
+    fs.mkdirSync(publicDir, {recursive: true});
+
+    const database = new db.Database(':memory:');
+    const srv = await startTestServer(database, backupDir, publicDir, 'test-arena-secret-value');
+    try {
+      const res = await fetch(`${srv.baseUrl}/api/arena/backup`);
+      expect(res.status).toBe(401);
+    } finally {
+      await srv.close();
+      database.close();
+    }
+  });
+
+  test('GET /api/arena/backup returns 404 when no backups exist', async () => {
+    const tmpDir = makeTempDir('pkmn-api-backup-404-');
     const backupDir = path.join(tmpDir, 'backups');
     const publicDir = path.join(tmpDir, 'public');
     fs.mkdirSync(backupDir, {recursive: true});
@@ -159,71 +197,95 @@ describe('backups and verification', () => {
     const secret = 'test-arena-secret-value';
     const srv = await startTestServer(database, backupDir, publicDir, secret);
     try {
-      const unauth = await fetch(`${srv.baseUrl}/api/arena/backup`);
-      expect(unauth.status).toBe(401);
-
-      const empty = await fetch(`${srv.baseUrl}/api/arena/backup`, {
-        headers: {authorization: `Bearer ${secret}`},
-      });
-      expect(empty.status).toBe(404);
-
-      const older = path.join(backupDir, 'arena-20261130T095000Z.sqlite.zst');
-      const newer = path.join(backupDir, 'arena-20261201T095000Z.sqlite.zst');
-      const tempDot = path.join(backupDir, '.arena-20261202T095000Z.sqlite.zst');
-      const olderPayload = zlib.zstdCompressSync(Buffer.from('older-db'));
-      const newerPayload = zlib.zstdCompressSync(Buffer.from('newer-db'));
-      fs.writeFileSync(older, olderPayload);
-      fs.writeFileSync(newer, newerPayload);
-      fs.writeFileSync(tempDot, zlib.zstdCompressSync(Buffer.from('partial-temp')));
-      fs.utimesSync(older, 1_700_000_000, 1_700_000_000);
-      fs.utimesSync(newer, 1_700_086_400, 1_700_086_400);
-      fs.utimesSync(tempDot, 1_700_172_800, 1_700_172_800);
-
       const res = await fetch(`${srv.baseUrl}/api/arena/backup`, {
         headers: {authorization: `Bearer ${secret}`},
       });
-      expect(res.status).toBe(200);
-      expect(res.headers.get('content-type')).toBe('application/zstd');
-      expect(res.headers.get('x-backup-filename')).toBe('arena-20261201T095000Z.sqlite.zst');
-      const expectedSha = crypto.createHash('sha256').update(newerPayload).digest('hex');
-      expect(res.headers.get('x-content-sha256')).toBe(expectedSha);
-      const body = Buffer.from(await res.arrayBuffer());
-      expect(body.equals(newerPayload)).toBe(true);
-
-      const headRes = await fetch(`${srv.baseUrl}/api/arena/backup`, {
-        method: 'HEAD',
-        headers: {authorization: `Bearer ${secret}`},
-      });
-      expect(headRes.status).toBe(200);
-      expect(headRes.headers.get('x-backup-filename')).toBe('arena-20261201T095000Z.sqlite.zst');
-      expect(headRes.headers.get('x-content-sha256')).toBe(expectedSha);
-      expect(headRes.headers.get('content-length')).toBe(String(newerPayload.length));
-      expect((await headRes.arrayBuffer()).byteLength).toBe(0);
+      expect(res.status).toBe(404);
     } finally {
       await srv.close();
       database.close();
     }
   });
 
-  test('verifyTarZstEntries validates multi-log archives and rejects bad inputs', async () => {
-    const tmpDir = makeTempDir('pkmn-tar-verify-');
+  test('GET /api/arena/backup streams newest finalized backup ignoring dot temps', async () => {
+    const tmpDir = makeTempDir('pkmn-api-backup-get-');
+    const backupDir = path.join(tmpDir, 'backups');
+    const publicDir = path.join(tmpDir, 'public');
+    fs.mkdirSync(backupDir, {recursive: true});
+    fs.mkdirSync(publicDir, {recursive: true});
+    const {newerPayload, expectedSha} = populateSampleBackups(backupDir);
+
+    const database = new db.Database(':memory:');
+    const secret = 'test-arena-secret-value';
+    const srv = await startTestServer(database, backupDir, publicDir, secret);
+    try {
+      const res = await fetch(`${srv.baseUrl}/api/arena/backup`, {
+        headers: {authorization: `Bearer ${secret}`},
+      });
+      expect(res.status).toBe(200);
+      expect(res.headers.get('content-type')).toBe('application/zstd');
+      expect(res.headers.get('x-backup-filename')).toBe('arena-20261201T095000Z.sqlite.zst');
+      expect(res.headers.get('x-content-sha256')).toBe(expectedSha);
+      const body = Buffer.from(await res.arrayBuffer());
+      expect(body.equals(newerPayload)).toBe(true);
+    } finally {
+      await srv.close();
+      database.close();
+    }
+  });
+
+  test('HEAD /api/arena/backup returns digest headers with an empty body', async () => {
+    const tmpDir = makeTempDir('pkmn-api-backup-head-');
+    const backupDir = path.join(tmpDir, 'backups');
+    const publicDir = path.join(tmpDir, 'public');
+    fs.mkdirSync(backupDir, {recursive: true});
+    fs.mkdirSync(publicDir, {recursive: true});
+    const {newerPayload, expectedSha} = populateSampleBackups(backupDir);
+
+    const database = new db.Database(':memory:');
+    const secret = 'test-arena-secret-value';
+    const srv = await startTestServer(database, backupDir, publicDir, secret);
+    try {
+      const res = await fetch(`${srv.baseUrl}/api/arena/backup`, {
+        method: 'HEAD',
+        headers: {authorization: `Bearer ${secret}`},
+      });
+      expect(res.status).toBe(200);
+      expect(res.headers.get('x-backup-filename')).toBe('arena-20261201T095000Z.sqlite.zst');
+      expect(res.headers.get('x-content-sha256')).toBe(expectedSha);
+      expect(res.headers.get('content-length')).toBe(String(newerPayload.length));
+      expect((await res.arrayBuffer()).byteLength).toBe(0);
+    } finally {
+      await srv.close();
+      database.close();
+    }
+  });
+
+  test('verifyTarZstEntries counts entries in valid multi-log archives', async () => {
+    const tmpDir = makeTempDir('pkmn-tar-valid-');
     const valid = makeSampleLogArchive(tmpDir, 'valid.tar.zst');
     const stats = await archive.verifyTarZstEntries(valid);
     expect(stats.entries).toBe(2);
     expect(stats.logEntries).toBe(2);
     expect(stats.uncompressedBytes).toBeGreaterThan(0);
+  });
 
+  test('verifyTarZstEntries rejects corrupt tar headers', async () => {
+    const tmpDir = makeTempDir('pkmn-tar-corrupt-');
     const corrupt = path.join(tmpDir, 'corrupt.tar.zst');
     fs.writeFileSync(corrupt, zlib.zstdCompressSync(Buffer.from('not-a-valid-tar-header')));
     await expect(archive.verifyTarZstEntries(corrupt)).rejects.toThrow();
+  });
 
+  test('verifyTarZstEntries rejects empty tar archives', async () => {
+    const tmpDir = makeTempDir('pkmn-tar-empty-');
     const emptyTar = path.join(tmpDir, 'empty.tar.zst');
     fs.writeFileSync(emptyTar, zlib.zstdCompressSync(Buffer.alloc(1024)));
     await expect(archive.verifyTarZstEntries(emptyTar)).rejects.toThrow(/no file entries/i);
   });
 
-  test('verify-backups validates local backups + HTTP smoke server and GCS discovery', async () => {
-    const tmpDir = makeTempDir('pkmn-verify-cli-');
+  test('verify-backups validates local backups with HTTP smoke server', async () => {
+    const tmpDir = makeTempDir('pkmn-verify-local-');
     const nowSeconds = Math.floor(Date.UTC(2026, 11, 1, 12, 0, 0) / 1000);
     const {zstPath: vpsZst, firstLadderId} = makeSeededVpsBackupZst(
       tmpDir,
@@ -258,9 +320,19 @@ describe('backups and verification', () => {
     ).toBe(true);
     expect(lines.some(l => l.startsWith('PASS [arena]:') && l.includes('seq=1'))).toBe(true);
     expect(lines.some(l => l.startsWith('PASS [logs]:') && l.includes('logs=2/2'))).toBe(true);
+  });
 
-    // Exercise GCS listing/download path via injected mock handlers (zero network) and verify
-    // GCS updatedAtMillis keeps 10:13Z Arena backups fresh past 26h even > 26h after 00:00Z.
+  test('verify-backups discovers GCS objects using updatedAtMillis for freshness', async () => {
+    const tmpDir = makeTempDir('pkmn-verify-gcs-');
+    const seedNow = Math.floor(Date.UTC(2026, 11, 1, 12, 0, 0) / 1000);
+    const {zstPath: vpsZst} = makeSeededVpsBackupZst(
+      tmpDir,
+      'arena-20261201T095015Z.sqlite.zst',
+      seedNow
+    );
+    const arenaZst = makeSeededArenaBackupZst(tmpDir, 'arena-state-2026-12-01.sqlite.zst');
+    const logsZst = makeSampleLogArchive(tmpDir, '2026-12-01.tar.zst');
+
     const gcsNow = Math.floor(Date.UTC(2026, 11, 2, 11, 0, 0) / 1000);
     const gcsLines: string[] = [];
     await verifyBackups.runVerifyBackups(['--skip-server', '--max-age-hours', '26'], {
@@ -296,14 +368,15 @@ describe('backups and verification', () => {
     expect(gcsLines.filter(l => l.startsWith('PASS ['))).toHaveLength(3);
   });
 
-  test('verify-backups fails on corrupt SQLite, zstd, stale backups, and bad flags', async () => {
-    const tmpDir = makeTempDir('pkmn-verify-fail-');
-    const nowSeconds = Math.floor(Date.UTC(2026, 11, 1, 12, 0, 0) / 1000);
-
+  test('verify-backups rejects unknown CLI flags', async () => {
     await expect(verifyBackups.runVerifyBackups(['--bogus-flag'])).rejects.toThrow(
       /Unknown flag "--bogus-flag"/
     );
+  });
 
+  test('verify-backups fails on corrupt SQLite database payload', async () => {
+    const tmpDir = makeTempDir('pkmn-verify-bad-sqlite-');
+    const nowSeconds = Math.floor(Date.UTC(2026, 11, 1, 12, 0, 0) / 1000);
     const corruptSqliteZst = path.join(tmpDir, 'arena-20261201T095000Z.sqlite.zst');
     fs.writeFileSync(corruptSqliteZst, zlib.zstdCompressSync(Buffer.from('not-a-sqlite-db')));
     await expect(
@@ -312,7 +385,11 @@ describe('backups and verification', () => {
         {now: nowSeconds, log: () => {}}
       )
     ).rejects.toThrow(/Backup verification failed/);
+  });
 
+  test('verify-backups fails on corrupt zstd stream', async () => {
+    const tmpDir = makeTempDir('pkmn-verify-bad-zst-');
+    const nowSeconds = Math.floor(Date.UTC(2026, 11, 1, 12, 0, 0) / 1000);
     const corruptZst = path.join(tmpDir, 'arena-state-2026-12-01.sqlite.zst');
     fs.writeFileSync(corruptZst, Buffer.from('not-zstd-bytes'));
     await expect(
@@ -321,7 +398,11 @@ describe('backups and verification', () => {
         {now: nowSeconds, log: () => {}}
       )
     ).rejects.toThrow(/Backup verification failed/);
+  });
 
+  test('verify-backups fails on stale backups exceeding --max-age-hours', async () => {
+    const tmpDir = makeTempDir('pkmn-verify-stale-');
+    const nowSeconds = Math.floor(Date.UTC(2026, 11, 1, 12, 0, 0) / 1000);
     const {zstPath: staleVpsZst} = makeSeededVpsBackupZst(
       tmpDir,
       'arena-20261129T095000Z.sqlite.zst',

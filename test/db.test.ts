@@ -3180,6 +3180,205 @@ describe('tournament standings', () => {
       telDb.close();
     }
   });
+
+  test('tournament entry queries expose smokeInfoStatus preferring tournament diagnostics', () => {
+    const infoDb = new database.Database(':memory:');
+    try {
+      const now = 1_760_000_000;
+      infoDb.syncLadders(undefined, now);
+      infoDb.syncProjectsFromYaml(
+        '- name: Alpha\n  active: 2026\n  arena:\n    owners:\n      a: a.1\n' +
+        '- name: Beta\n  active: 2026\n  arena:\n    owners:\n      b: b.2\n',
+        undefined,
+        now
+      );
+      const alpha = infoDb.getAgentBySlug('alpha')!;
+      const beta = infoDb.getAgentBySlug('beta')!;
+      infoDb.upsertTournament({
+        id: 't-info',
+        name: 'Tournament #11',
+        format: 'gen9ou',
+        version: '0.11.0',
+        startsAt: now + 7 * 86_400,
+        status: 'scheduled',
+        gamesPerMatchup: 4,
+        parallelTables: 2,
+        hardware: 'L4',
+      });
+
+      const vAlpha = infoDb.createSubmission({
+        agentId: alpha.id,
+        version: '1.0.0',
+        package: 'oci',
+        url: 'ghcr.io/pkmn/alpha:1.0.0',
+        sha256: 'a'.repeat(64),
+        ladderIds: [],
+        tournamentIds: ['t-info'],
+        now,
+      });
+      infoDb.applySubmissionStatus({
+        versionId: vAlpha.id,
+        smokeStatus: 'passed',
+        diagnostics: [{
+          tournamentId: 't-info',
+          format: 'gen9ou',
+          turns: 5,
+          endReason: 'win',
+          durationMillis: 2000,
+          battleLog: '|turn|1\n|win|Alpha',
+          infoStatus: 'full',
+        }, {
+          ladderId: 'gen1ou20261109',
+          format: 'gen1ou',
+          turns: 5,
+          endReason: 'win',
+          durationMillis: 2000,
+          battleLog: '|turn|1\n|win|Alpha',
+          infoStatus: 'none',
+        }],
+        now: now + 10,
+      });
+
+      const vBeta = infoDb.createSubmission({
+        agentId: beta.id,
+        version: '1.0.0',
+        package: 'oci',
+        url: 'ghcr.io/pkmn/beta:1.0.0',
+        sha256: 'b'.repeat(64),
+        ladderIds: [],
+        tournamentIds: ['t-info'],
+        now,
+      });
+      infoDb.applySubmissionStatus({
+        versionId: vBeta.id,
+        smokeStatus: 'passed',
+        diagnostics: [{
+          format: 'gen9ou',
+          turns: 5,
+          endReason: 'win',
+          durationMillis: 2000,
+          battleLog: '|turn|1\n|win|Beta',
+          infoStatus: 'partial',
+        }],
+        now: now + 10,
+      });
+
+      const byAgent = infoDb.getTournamentEntrantsByAgent();
+      expect(byAgent.get(alpha.id)?.[0].smokeInfoStatus).toBe('full');
+      expect(byAgent.get(beta.id)?.[0].smokeInfoStatus).toBe('partial');
+
+      expect(infoDb.getTournamentEntriesForAgent(alpha.id)[0].smokeInfoStatus).toBe('full');
+      expect(infoDb.getTournamentEntriesForAgent(beta.id)[0].smokeInfoStatus).toBe('partial');
+
+      infoDb.db.prepare('DELETE FROM smoke_diagnostics WHERE version_id = ?').run(vBeta.id);
+      expect(infoDb.getTournamentEntriesForAgent(beta.id)[0].smokeInfoStatus).toBeUndefined();
+      expect('smokeInfoStatus' in infoDb.getTournamentEntriesForAgent(beta.id)[0]).toBe(false);
+    } finally {
+      infoDb.close();
+    }
+  });
+
+  test('tournament entry queries aggregate minimum info_status across multiple diagnostics', () => {
+    const infoDb = new database.Database(':memory:');
+    try {
+      const now = 1_760_000_000;
+      infoDb.syncLadders(undefined, now);
+      infoDb.syncProjectsFromYaml(
+        '- name: Alpha\n  active: 2026\n  arena:\n    owners:\n      a: a.1\n' +
+        '- name: Beta\n  active: 2026\n  arena:\n    owners:\n      b: b.2\n',
+        undefined,
+        now
+      );
+      const alpha = infoDb.getAgentBySlug('alpha')!;
+      const beta = infoDb.getAgentBySlug('beta')!;
+      infoDb.upsertTournament({
+        id: 't-agg',
+        name: 'Tournament #12',
+        format: 'gen9ou',
+        version: '0.11.0',
+        startsAt: now + 7 * 86_400,
+        status: 'scheduled',
+        gamesPerMatchup: 4,
+        parallelTables: 2,
+        hardware: 'L4',
+      });
+
+      const vAlpha = infoDb.createSubmission({
+        agentId: alpha.id,
+        version: '1.0.0',
+        package: 'oci',
+        url: 'ghcr.io/pkmn/alpha:1.0.0',
+        sha256: 'a'.repeat(64),
+        ladderIds: [],
+        tournamentIds: ['t-agg'],
+        now,
+      });
+      infoDb.applySubmissionStatus({
+        versionId: vAlpha.id,
+        smokeStatus: 'passed',
+        diagnostics: [{
+          tournamentId: 't-agg',
+          format: 'gen9ou',
+          turns: 5,
+          endReason: 'win',
+          durationMillis: 2000,
+          battleLog: '|turn|1\n|win|Alpha',
+          infoStatus: 'full',
+        }, {
+          tournamentId: 't-agg',
+          format: 'gen9ou',
+          turns: 5,
+          endReason: 'win',
+          durationMillis: 2000,
+          battleLog: '|turn|1\n|win|Alpha',
+          infoStatus: 'partial',
+        }],
+        now: now + 10,
+      });
+
+      const vBeta = infoDb.createSubmission({
+        agentId: beta.id,
+        version: '1.0.0',
+        package: 'oci',
+        url: 'ghcr.io/pkmn/beta:1.0.0',
+        sha256: 'b'.repeat(64),
+        ladderIds: [],
+        tournamentIds: ['t-agg'],
+        now,
+      });
+      infoDb.applySubmissionStatus({
+        versionId: vBeta.id,
+        smokeStatus: 'passed',
+        diagnostics: [{
+          tournamentId: 't-agg',
+          format: 'gen9ou',
+          turns: 5,
+          endReason: 'win',
+          durationMillis: 2000,
+          battleLog: '|turn|1\n|win|Beta',
+          infoStatus: 'partial',
+        }, {
+          tournamentId: 't-agg',
+          format: 'gen9ou',
+          turns: 5,
+          endReason: 'win',
+          durationMillis: 2000,
+          battleLog: '|turn|1\n|win|Beta',
+          infoStatus: 'none',
+        }],
+        now: now + 10,
+      });
+
+      expect(infoDb.getTournamentEntrantsByAgent().get(alpha.id)?.[0].smokeInfoStatus).toBe(
+        'partial'
+      );
+      expect(infoDb.getTournamentEntrantsByAgent().get(beta.id)?.[0].smokeInfoStatus).toBe('none');
+      expect(infoDb.getTournamentEntriesForAgent(alpha.id)[0].smokeInfoStatus).toBe('partial');
+      expect(infoDb.getTournamentEntriesForAgent(beta.id)[0].smokeInfoStatus).toBe('none');
+    } finally {
+      infoDb.close();
+    }
+  });
 });
 
 describe('per-ladder qualification & migrations', () => {
@@ -8407,103 +8606,6 @@ describe('ranked gate and Top-K reign invariants', () => {
       const afterRotate = db.evaluateLadderEligibility(mb.id, now + 200);
       const newRby = afterRotate.ladders.find(l => l.ladderId === 'gen1ou20261201');
       expect(newRby?.canSubmit).toBe(true);
-    } finally {
-      db.close();
-    }
-  });
-
-  test('tournament entry queries expose smokeInfoStatus preferring tournament diagnostics', () => {
-    const db = new database.Database(':memory:');
-    try {
-      const now = 1_760_000_000;
-      db.syncLadders(undefined, now);
-      db.syncProjectsFromYaml(
-        '- name: Alpha\n  active: 2026\n  arena:\n    owners:\n      a: a.1\n' +
-        '- name: Beta\n  active: 2026\n  arena:\n    owners:\n      b: b.2\n',
-        undefined,
-        now
-      );
-      const alpha = db.getAgentBySlug('alpha')!;
-      const beta = db.getAgentBySlug('beta')!;
-      db.upsertTournament({
-        id: 't-info',
-        name: 'Tournament #11',
-        format: 'gen9ou',
-        version: '0.11.0',
-        startsAt: now + 7 * 86_400,
-        status: 'scheduled',
-        gamesPerMatchup: 4,
-        parallelTables: 2,
-        hardware: 'L4',
-      });
-
-      const vAlpha = db.createSubmission({
-        agentId: alpha.id,
-        version: '1.0.0',
-        package: 'oci',
-        url: 'ghcr.io/pkmn/alpha:1.0.0',
-        sha256: 'a'.repeat(64),
-        ladderIds: [],
-        tournamentIds: ['t-info'],
-        now,
-      });
-      db.applySubmissionStatus({
-        versionId: vAlpha.id,
-        smokeStatus: 'passed',
-        diagnostics: [{
-          tournamentId: 't-info',
-          format: 'gen9ou',
-          turns: 5,
-          endReason: 'win',
-          durationMillis: 2000,
-          battleLog: '|turn|1\n|win|Alpha',
-          infoStatus: 'full',
-        }, {
-          ladderId: 'gen1ou20261109',
-          format: 'gen1ou',
-          turns: 5,
-          endReason: 'win',
-          durationMillis: 2000,
-          battleLog: '|turn|1\n|win|Alpha',
-          infoStatus: 'none',
-        }],
-        now: now + 10,
-      });
-
-      const vBeta = db.createSubmission({
-        agentId: beta.id,
-        version: '1.0.0',
-        package: 'oci',
-        url: 'ghcr.io/pkmn/beta:1.0.0',
-        sha256: 'b'.repeat(64),
-        ladderIds: [],
-        tournamentIds: ['t-info'],
-        now,
-      });
-      db.applySubmissionStatus({
-        versionId: vBeta.id,
-        smokeStatus: 'passed',
-        diagnostics: [{
-          format: 'gen9ou',
-          turns: 5,
-          endReason: 'win',
-          durationMillis: 2000,
-          battleLog: '|turn|1\n|win|Beta',
-          infoStatus: 'partial',
-        }],
-        now: now + 10,
-      });
-
-      const byAgent = db.getTournamentEntrantsByAgent();
-      expect(byAgent.get(alpha.id)?.[0].smokeInfoStatus).toBe('full');
-      expect(byAgent.get(beta.id)?.[0].smokeInfoStatus).toBe('partial');
-
-      expect(db.getTournamentEntriesForAgent(alpha.id)[0].smokeInfoStatus).toBe('full');
-      expect(db.getTournamentEntriesForAgent(beta.id)[0].smokeInfoStatus).toBe('partial');
-
-      db.db.prepare('DELETE FROM smoke_diagnostics WHERE version_id = ?').run(vBeta.id);
-      expect(db.getTournamentEntriesForAgent(beta.id)[0].smokeInfoStatus).toBeUndefined();
-      expect('smokeInfoStatus' in db.getTournamentEntriesForAgent(beta.id)[0]).toBe(false);
     } finally {
       db.close();
     }
