@@ -4405,9 +4405,9 @@ describe('JSON route parity & retired pool archives', () => {
       }
     });
 
-  test('renders W-L-T breakdown tooltips across ladder and profile surfaces', async () => {
+  test('renders W-T-L breakdown tooltips across ladder and profile surfaces', async () => {
     expect(render.formatMatchRecordTooltip({ww: 80, wt: 20, split: 400, tl: 5, ll: 15})).toBe(
-      'W: 80 WW, 20 WT/TW · L: 15 LL, 5 TL/LT · T: 400 WL/LW/TT'
+      'W: 80 WW, 20 WT/TW · T: 400 WL/LW/TT · L: 15 LL, 5 TL/LT'
     );
     expect(
       render.perspectiveMatchCounts({ww: 8, wt: 2, split: 5, tl: 1, ll: 4}, false)
@@ -4422,7 +4422,7 @@ describe('JSON route parity & retired pool archives', () => {
     tipDb.setLadderAnchor('gen1ou20261109', 'metamon', '1.0.0', DAY_1 + 20);
 
     let ts = DAY_1 + 100;
-    // vFp1 vs vMeta: 2 WW, 1 WT, 1 TW, 1 WL, 1 LW, 1 TT, 1 TL, 1 LT, 3 LL (4W-5L-3T, 12 matches)
+    // vFp1 vs vMeta: 2 WW, 1 WT, 1 TW, 1 WL, 1 LW, 1 TT, 1 TL, 1 LT, 3 LL (4W-3T-5L, 12 matches)
     const fp1Outcomes: Array<[ratings.GameOutcome, ratings.GameOutcome]> = [
       ['W', 'W'], ['W', 'W'],
       ['W', 'T'], ['T', 'W'],
@@ -4440,7 +4440,7 @@ describe('JSON route parity & retired pool archives', () => {
       tipDb, 'foul-play', '2.0.0', ['gen1ou20261109'], DAY_1 + 15 * 86400
     );
     ts = DAY_1 + 15 * 86400 + 100;
-    // vFp2 vs vMeta: 3 WW, 1 WT, 1 WL, 1 LL (4W-1L-1T, 6 matches)
+    // vFp2 vs vMeta: 3 WW, 1 WT, 1 WL, 1 LL (4W-1T-1L, 6 matches)
     const fp2Outcomes: Array<[ratings.GameOutcome, ratings.GameOutcome]> = [
       ['W', 'W'], ['W', 'W'], ['W', 'W'],
       ['W', 'T'],
@@ -4453,16 +4453,16 @@ describe('JSON route parity & retired pool archives', () => {
 
     const h = await startRenderHarness({db: tipDb, publicDir: tmpPublic, now: ts + 60});
     try {
-      const fp1Tip = 'W: 2 WW, 2 WT/TW · L: 3 LL, 2 TL/LT · T: 3 WL/LW/TT';
-      const fp2Tip = 'W: 3 WW, 1 WT/TW · L: 1 LL, 0 TL/LT · T: 1 WL/LW/TT';
-      const fpAllTip = 'W: 5 WW, 3 WT/TW · L: 4 LL, 2 TL/LT · T: 4 WL/LW/TT';
-      const metaTip = 'W: 4 WW, 2 WT/TW · L: 5 LL, 3 TL/LT · T: 4 WL/LW/TT';
-      const metaVsFp2Tip = 'W: 1 WW, 0 WT/TW · L: 3 LL, 1 TL/LT · T: 1 WL/LW/TT';
+      const fp1Tip = 'W: 2 WW, 2 WT/TW · T: 3 WL/LW/TT · L: 3 LL, 2 TL/LT';
+      const fp2Tip = 'W: 3 WW, 1 WT/TW · T: 1 WL/LW/TT · L: 1 LL, 0 TL/LT';
+      const fpAllTip = 'W: 5 WW, 3 WT/TW · T: 4 WL/LW/TT · L: 4 LL, 2 TL/LT';
+      const metaTip = 'W: 4 WW, 2 WT/TW · T: 4 WL/LW/TT · L: 5 LL, 3 TL/LT';
+      const metaVsFp2Tip = 'W: 1 WW, 0 WT/TW · T: 1 WL/LW/TT · L: 3 LL, 1 TL/LT';
 
       const ladderHtml = await h.getText('/arena/ladders/rby/');
-      expect(ladderHtml).toContain(`title="${fp1Tip}">4–5–3</td>`);
+      expect(ladderHtml).toContain(`title="${fp1Tip}">4–3–5</td>`);
       expect(ladderHtml).toContain(`title="${fp2Tip}">4–1–1</td>`);
-      expect(ladderHtml).toContain(`title="${metaTip}">6–8–4</td>`);
+      expect(ladderHtml).toContain(`title="${metaTip}">6–4–8</td>`);
       // Matchups heatmap includes total matches + breakdown for both perspectives.
       expect(ladderHtml).toContain(`title="6 matches · ${fp2Tip}`);
       expect(ladderHtml).toContain(`title="6 matches · ${metaVsFp2Tip}`);
@@ -4470,10 +4470,10 @@ describe('JSON route parity & retired pool archives', () => {
       const fpHtml = await h.getText('/projects/foul-play/');
       // Summary card defaults to all versions summed across v1.0.0 + v2.0.0.
       expect(fpHtml).toContain(
-        `<td id="stat-record"><span title="${fpAllTip}">8–6–4</span></td>`
+        `<td id="stat-record"><span title="${fpAllTip}">8–4–6</span></td>`
       );
       // Versions table rows carry each version's own breakdown.
-      expect(fpHtml).toContain(`title="${fp1Tip}">4–5–3</td>`);
+      expect(fpHtml).toContain(`title="${fp1Tip}">4–3–5</td>`);
       expect(fpHtml).toContain(`title="${fp2Tip}">4–1–1</td>`);
       // Head-to-Head row for champion v2.0.0 vs metamon carries the pairwise breakdown.
       expect(fpHtml).toContain(`data-val="4" title="${fp2Tip}">4–1–1</td>`);
@@ -4483,7 +4483,7 @@ describe('JSON route parity & retired pool archives', () => {
 
       // High-versionId perspective (metamon > foul-play) inverts WW<->LL and WT<->TL on H2H.
       const metaHtml = await h.getText('/projects/metamon/');
-      expect(metaHtml).toContain(`data-val="1" title="${metaVsFp2Tip}">1–4–1</td>`);
+      expect(metaHtml).toContain(`data-val="1" title="${metaVsFp2Tip}">1–1–4</td>`);
     } finally {
       await h.close();
       tipDb.close();

@@ -2706,8 +2706,8 @@ export interface MatchRecordCounts {
   ll: number;
 }
 
-export const WLT_HEADER_TITLE =
-  '2-game blind-pair Match Wins (WW, WT/TW) – Losses (LL, TL/LT) – Ties (WL/LW/TT)';
+export const WTL_HEADER_TITLE =
+  '2-game blind-pair Match Wins (WW, WT/TW) – Ties (WL/LW/TT) – Losses (LL, TL/LT)';
 
 export function perspectiveMatchCounts(
   pair: MatchRecordCounts,
@@ -2721,8 +2721,8 @@ export function perspectiveMatchCounts(
 export function formatMatchRecordTooltip(counts: MatchRecordCounts): string {
   return (
     `W: ${counts.ww} WW, ${counts.wt} WT/TW · ` +
-    `L: ${counts.ll} LL, ${counts.tl} TL/LT · ` +
-    `T: ${counts.split} WL/LW/TT`
+    `T: ${counts.split} WL/LW/TT · ` +
+    `L: ${counts.ll} LL, ${counts.tl} TL/LT`
   );
 }
 
@@ -3282,7 +3282,7 @@ function renderMatchupsSection(
       return (
         <td className={cls || undefined} title={tip}>
           {scorePct > 50 ? <strong>{scoreStr}</strong> : scoreStr}
-          <span className='sub'>{wins}–{losses}–{ties}</span>
+          <span className='sub'>{wins}–{ties}–{losses}</span>
         </td>
       );
     });
@@ -3671,9 +3671,9 @@ function renderLadderHtml(opts: {
       const wins = e.ww + e.wt;
       const losses = e.ll + e.tl;
       const ties = e.split;
-      const wltCell = (
+      const wtlCell = (
         <td className='num' title={formatMatchRecordTooltip(e)}>
-          {wins}–{losses}–{ties}
+          {wins}–{ties}–{losses}
         </td>
       );
 
@@ -3697,7 +3697,7 @@ function renderLadderHtml(opts: {
           {agentCell}
           {eloCell}
           {gxeCell}
-          {wltCell}
+          {wtlCell}
           {streakCell}
           {losCell}
         </tr>
@@ -3705,7 +3705,7 @@ function renderLadderHtml(opts: {
     });
 
     const thGxe = 'Expected win percentage against prior N(1500, 350^2)';
-    const thWlt = WLT_HEADER_TITLE;
+    const thWtl = WTL_HEADER_TITLE;
     const thStreak = 'Current consecutive outright match win/loss streak';
     const thLos = 'Pairwise Likelihood of Superiority over the next-ranked settled agent';
     standingsPane = (
@@ -3717,7 +3717,7 @@ function renderLadderHtml(opts: {
             <th>Agent</th>
             <th className='num' title='MAP Davidson Elo ± 95% Confidence Interval'>Elo</th>
             <th className='num' title={thGxe}>GXE</th>
-            <th className='num' title={thWlt}>W–L–T</th>
+            <th className='num' title={thWtl}>W–T–L</th>
             <th className='center' title={thStreak}>Streak</th>
             <th className='num' title={thLos}>LOS</th>
           </tr>

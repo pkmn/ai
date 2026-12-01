@@ -2591,15 +2591,14 @@ function renderProjectDetailPanel(
                   <th>Name</th>
                   <th>Version</th>
                   <th className='num'>Rating</th>
-                  <th className='num'>Record</th>
+                  <th className='num'>W–T–L</th>
                   <th>Status</th>
                 </tr>
               </thead>
               <tbody>
                 {tournaments.map(t => {
-                  const games = t.gameWins + t.gameLosses + t.gameTies;
-                  const record = `${t.gameWins}-${t.gameLosses}` +
-                    (t.gameTies > 0 ? `-${t.gameTies}` : '');
+                  const games = t.gameWins + t.gameTies + t.gameLosses;
+                  const record = `${t.gameWins}–${t.gameTies}–${t.gameLosses}`;
                   const statusClass = t.tournamentStatus === 'running' ? 'yes' : 'muted';
                   return (
                     <tr>

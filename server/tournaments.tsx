@@ -1007,9 +1007,9 @@ function renderTournamentStandingsNode(opts: {
   const maxRrGames = Math.max(1, (entrants.length - 1) * tournament.gamesPerMatchup);
   const ptsTitle =
     `Round-Robin points out of ${maxRrGames} ${unitPlural} (+1.0 per win, +0.5 per tie)`;
-  const wltTitle = isMultiGame
-    ? `Best-of-${tournament.bestOf} match Wins – Losses – Ties`
-    : 'Standalone individual game Wins – Losses – Ties';
+  const wtlTitle = isMultiGame
+    ? `Best-of-${tournament.bestOf} match Wins – Ties – Losses`
+    : 'Standalone individual game Wins – Ties – Losses';
 
   return (
     <div id='standings-body'>
@@ -1019,8 +1019,8 @@ function renderTournamentStandingsNode(opts: {
             <th>#</th>
             <th>Agent</th>
             <th className='num' title='Tournament MAP Elo ± 95% CI'>Elo</th>
-            <th className='num' title={wltTitle}>
-              W–L–T
+            <th className='num' title={wtlTitle}>
+              W–T–L
             </th>
             <th className='num' title={ptsTitle}>Points</th>
             <th className='num' title='Sonneborn-Berger tiebreak score'>S–B</th>
@@ -1069,7 +1069,7 @@ function renderTournamentStandingsNode(opts: {
               <td className='num'>
                 <strong>{elo}</strong> <span className='muted'>±{ci}</span>
               </td>
-              <td className='num'>{e.gameWins}–{e.gameLosses}–{e.gameTies}</td>
+              <td className='num'>{e.gameWins}–{e.gameTies}–{e.gameLosses}</td>
               <td className='num'>
                 <strong>{ptsStr}</strong> <span className='muted'>/ {maxRrGames}</span>
               </td>
@@ -1175,7 +1175,7 @@ function renderTournamentCrosstableNode(opts: {
                         <td className={cls} title={tip}>
                           {scorePct > 50 ? <strong>{scoreStr}</strong> : scoreStr}
                           <span className='sub'>
-                            {wins}–{losses}–{ties}
+                            {wins}–{ties}–{losses}
                             {livePill && <> · {livePill}</>}
                           </span>
                         </td>
@@ -2351,7 +2351,7 @@ function buildTournamentScript(viewerInit: unknown, pageInit: unknown): string {
           '<td>' + agentHtml + '</td>' +
           '<td class="num"><strong>' + elo +
           '</strong> <span class="muted">±' + ci + '</span></td>' +
-          '<td class="num">' + e.wins + '–' + e.losses + '–' + e.ties + '</td>' +
+          '<td class="num">' + e.wins + '–' + e.ties + '–' + e.losses + '</td>' +
           '<td class="num"><strong>' + ptsStr + '</strong> <span class="muted">/ ' +
           maxRrGames + '</span></td>' +
           '<td class="num">' + sbStr + '</td>' +
@@ -2360,13 +2360,13 @@ function buildTournamentScript(viewerInit: unknown, pageInit: unknown): string {
 
       const ptsTitle = 'Round-Robin points out of ' + maxRrGames +
         ' ' + unitPlural + ' (+1.0 per win, +0.5 per tie)';
-      const wltTitle = isMultiGame
-        ? ('Best-of-' + bestOf + ' match Wins – Losses – Ties')
-        : 'Standalone individual game Wins – Losses – Ties';
+      const wtlTitle = isMultiGame
+        ? ('Best-of-' + bestOf + ' match Wins – Ties – Losses')
+        : 'Standalone individual game Wins – Ties – Losses';
       bodyEl.innerHTML = '<div class="table-wrap"><table><thead><tr>' +
         '<th>#</th><th>Agent</th>' +
         '<th class="num" title="Tournament MAP Elo ± 95% CI">Elo</th>' +
-        '<th class="num" title="' + esc(wltTitle) + '">W–L–T</th>' +
+        '<th class="num" title="' + esc(wtlTitle) + '">W–T–L</th>' +
         '<th class="num" title="' + esc(ptsTitle) + '">Points</th>' +
         '<th class="num" title="Sonneborn-Berger tiebreak score">S–B</th>' +
         '</tr></thead><tbody>' + rows + '</tbody></table></div>' +
@@ -2445,8 +2445,8 @@ function buildTournamentScript(viewerInit: unknown, pageInit: unknown): string {
           const clsAttr = cls ? ' class="' + cls + '"' : '';
           const tip = pts.toFixed(1) + ' / ' + total + ' pts';
           const subInner = livePill
-            ? (wins + '–' + losses + '–' + ties + ' · ' + livePill)
-            : (wins + '–' + losses + '–' + ties);
+            ? (wins + '–' + ties + '–' + losses + ' · ' + livePill)
+            : (wins + '–' + ties + '–' + losses);
           return '<td' + clsAttr + ' title="' + esc(tip) + '">' + scoreHtml +
             '<span class="sub">' + subInner + '</span></td>';
         }).join('');

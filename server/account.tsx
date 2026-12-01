@@ -1340,7 +1340,7 @@ function renderActiveSection(entries: db.ActiveEntryView[]): util.Html {
               <th>Version</th>
               <th className='num'>Rank</th>
               <th className='num'>Elo</th>
-              <th className='num' title={render.WLT_HEADER_TITLE}>W–L–T</th>
+              <th className='num' title={render.WTL_HEADER_TITLE}>W–T–L</th>
               <th>Status</th>
             </tr>
           </thead>
@@ -1350,7 +1350,7 @@ function renderActiveSection(entries: db.ActiveEntryView[]): util.Html {
               const w = e.ww + e.wt;
               const l = e.ll + e.tl;
               const t = e.split;
-              const wltTip = render.formatMatchRecordTooltip(e);
+              const wtlTip = render.formatMatchRecordTooltip(e);
               const elo = Math.round(e.elo);
               const ci = Math.round(1.96 * e.se);
               const settled = e.settledAt !== undefined || (
@@ -1388,7 +1388,7 @@ function renderActiveSection(entries: db.ActiveEntryView[]): util.Html {
                     <td className='num'>
                       <strong>{elo}</strong> <span className='muted'>±{ci}</span>
                     </td>
-                    <td className='num' title={wltTip}>{w}–{l}–{t}</td>
+                    <td className='num' title={wtlTip}>{w}–{t}–{l}</td>
                     <td>
                       {settled
                         ? <span className='yes'>Settled</span>
@@ -1407,7 +1407,7 @@ function renderActiveSection(entries: db.ActiveEntryView[]): util.Html {
                   </td>
                   <td className='num muted'>—</td>
                   <td className='num'>{elo} <span className='muted'>±{ci}</span></td>
-                  <td className='num' title={wltTip}>{w}–{l}–{t}</td>
+                  <td className='num' title={wtlTip}>{w}–{t}–{l}</td>
                   <td>{statusLabel}</td>
                 </tr>
               );

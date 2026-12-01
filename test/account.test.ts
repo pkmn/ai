@@ -726,7 +726,7 @@ describe('account routes', () => {
         expect(preHtml).toContain('href="/projects/0-error/"');
         expect(preHtml).toContain('@scheibo');
         expect(preHtml).toContain(
-          'title="W: 115 WW, 3 WT/TW · L: 22 LL, 2 TL/LT · T: 38 WL/LW/TT">118–24–38</td>'
+          'title="W: 115 WW, 3 WT/TW · T: 38 WL/LW/TT · L: 22 LL, 2 TL/LT">118–38–24</td>'
         );
         expect(preHtml).toContain('Seatbelt EPERM');
         expect(preHtml).toContain('(DM sent)');
@@ -738,7 +738,7 @@ describe('account routes', () => {
         expect(coHtml).toContain('<strong>coauthor</strong>');
         expect(coHtml).not.toContain('@scheibo');
         expect(coHtml).toContain('>link<');
-        expect(coHtml).toContain('118–24–38');
+        expect(coHtml).toContain('118–38–24');
         expect(coHtml).toContain('1.1.0-rc1');
       });
 

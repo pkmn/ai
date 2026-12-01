@@ -268,7 +268,7 @@ function buildVersionDynamicStats(
   const ties = entry.split;
   const record = String(
     <span title={render.formatMatchRecordTooltip(entry)}>
-      {wins}–{losses}–{ties}
+      {wins}–{ties}–{losses}
     </span>
   );
 
@@ -369,7 +369,7 @@ function buildAllVersionsDynamicStats(
     peak,
     record: String(
       <span title={render.formatMatchRecordTooltip(totals)}>
-        {totalW}–{totalL}–{totalT}
+        {totalW}–{totalT}–{totalL}
       </span>
     ),
     streak,
@@ -665,7 +665,7 @@ function renderVersionsPane(opts: {
               {'\u0394'} Elo
             </th>
             <th className='num'>GXE</th>
-            <th className='num' title={render.WLT_HEADER_TITLE}>W–L–T</th>
+            <th className='num' title={render.WTL_HEADER_TITLE}>W–T–L</th>
             <th className='num' title='Mean /ready initialization time'>Init</th>
             {hasTeamPreview && (
               <th className='num' title='Mean team preview selection time'>Preview</th>
@@ -770,7 +770,7 @@ function renderVersionsPane(opts: {
               {deltaCell}
               <td className='num'>{e.gxe.toFixed(1)}%</td>
               <td className='num' title={render.formatMatchRecordTooltip(e)}>
-                {wins}–{losses}–{ties}
+                {wins}–{ties}–{losses}
               </td>
               <td className='num'>{initText}</td>
               {hasTeamPreview && <td className='num'>{tpText}</td>}
@@ -979,7 +979,7 @@ function renderHeadToHeadPane(opts: {
     }
     const losPct = losVal !== undefined ? losVal * 100 : 50;
 
-    const wltTip = render.formatMatchRecordTooltip(counts);
+    const wtlTip = render.formatMatchRecordTooltip(counts);
     const rowCls = h2hRows.length >= util.TABLE_PAGE_SIZE ? 'opp-row hide' : 'opp-row';
 
     h2hRows.push(
@@ -994,8 +994,8 @@ function renderHeadToHeadPane(opts: {
         <td className='num' data-val={oppElo}>
           {oppElo} <span className='muted'>±{oppCi}</span>
         </td>
-        <td className='num' data-val={wins} title={wltTip}>
-          {wins}–{losses}–{ties}
+        <td className='num' data-val={wins} title={wtlTip}>
+          {wins}–{ties}–{losses}
         </td>
         <td className='num' data-val={scorePct.toFixed(1)}>
           {scorePct >= 50
@@ -1022,7 +1022,7 @@ function renderHeadToHeadPane(opts: {
     return {pane: emptyPane, empty: true};
   }
 
-  const thWlt = render.WLT_HEADER_TITLE;
+  const thWtl = render.WTL_HEADER_TITLE;
   const thExp = 'Expected Score %';
   const thDelta = 'Actual Score % - Expected Score %';
   const thStr = 'Current streak (Longest Win / Loss streak vs. Opponent)';
@@ -1038,8 +1038,8 @@ function renderHeadToHeadPane(opts: {
             <tr>
               <th className='sortable' data-col='0' data-type='str'>Opponent</th>
               <th className='num sortable' data-col='1' data-type='num'>Elo</th>
-              <th className='num sortable' data-col='2' data-type='num' title={thWlt}>
-                W–L–T
+              <th className='num sortable' data-col='2' data-type='num' title={thWtl}>
+                W–T–L
               </th>
               <th className='num sortable' data-col='3' data-type='num'>Score</th>
               <th className='num sortable' data-col='4' data-type='num' title={thExp}>
