@@ -349,6 +349,38 @@ describe('system telemetry parsers & TrafficTracker', () => {
     }
   });
 
+  test('ArenaHostMonitor ignores legacy gcsSyncedAt fallback when vpsError is set', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-vps-gcs-err-'));
+    try {
+      const statusFile = path.join(tmpDir, 'archive-status.json');
+      const now = Math.floor(Date.UTC(2026, 11, 1, 10, 5, 0) / 1000);
+      fs.writeFileSync(statusFile, JSON.stringify({
+        completedAt: now,
+        backupAt: now - 10,
+        vpsBackupAt: now - 86_400,
+        gcsSyncedAt: now - 5,
+        vpsError: 'GCS sync did not upload vps/arena.sqlite.zst',
+        vpsErrorAt: now - 2,
+      }));
+      const monitor = new system.ArenaHostMonitor({
+        stateDbPath: ':memory:',
+        getOutboxCount: () => 0,
+        isArchiveMounted: () => false,
+        archiveStatusPath: statusFile,
+        requireGcsSync: true,
+        now: () => now,
+      });
+      const snap = await monitor.refreshFast(false);
+      expect(snap.backups.lastArchiveUploadAt).toBe(now - 5);
+      expect(snap.vpsBackup).toEqual({
+        archiveError: 'GCS sync did not upload vps/arena.sqlite.zst',
+        archiveErrorAt: now - 2,
+      });
+    } finally {
+      fs.rmSync(tmpDir, {recursive: true, force: true});
+    }
+  });
+
   test('ArenaHostMonitor reloads audit-status.json when file mtime changes', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-audit-mon-'));
     try {
