@@ -164,7 +164,8 @@ body {
   fill: currentcolor;
 }
 
-.arena-btn svg .stroke {
+.arena-btn svg .stroke,
+.arena-speed svg .stroke {
   fill: none;
   stroke: currentcolor;
   stroke-width: 2;
@@ -191,26 +192,48 @@ body {
 }
 
 .arena-speed {
-  height: 28px;
-  padding: 0 6px;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
   color: var(--ink-soft);
+}
+
+.arena-speed select {
+  height: 28px;
+  padding: 0 24px 0 8px;
+  color: inherit;
   font: inherit;
   font-size: 12px;
   background: var(--paper);
   border: 1px solid var(--rule);
   border-radius: 4px;
   cursor: pointer;
+  appearance: none;
+}
+
+.arena-speed svg {
+  position: absolute;
+  right: 5px;
+  width: 14px;
+  height: 14px;
+  pointer-events: none;
 }
 
 .arena-btn:disabled,
-.arena-speed:disabled {
+.arena-speed select:disabled,
+.arena-speed select:disabled + svg {
   cursor: default;
   opacity: 0.45;
 }
 
-.arena-btn:hover:not(:disabled) {
+.arena-btn:hover:not(:disabled),
+.arena-speed select:hover:not(:disabled) {
   color: var(--ink);
   border-color: var(--ink-muted);
+}
+
+.arena-speed select:hover:not(:disabled) + svg {
+  color: var(--ink);
 }
 
 .arena-turn {

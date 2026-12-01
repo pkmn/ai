@@ -1626,12 +1626,17 @@ export function renderBattleViewerPage(publicDir: string) {
                 />
               </svg>
             </button>
-            <select className='arena-speed' id='speed' aria-label='Playback speed' disabled={true}>
-              <option value='slow'>Slow</option>
-              <option value='normal' selected={true}>Normal</option>
-              <option value='fast'>Fast</option>
-              <option value='hyperfast'>Hyperfast</option>
-            </select>
+            <span className='arena-speed'>
+              <select id='speed' aria-label='Playback speed' disabled={true}>
+                <option value='slow'>Slow</option>
+                <option value='normal' selected={true}>Normal</option>
+                <option value='fast'>Fast</option>
+                <option value='hyperfast'>Hyperfast</option>
+              </select>
+              <svg viewBox='0 0 24 24' aria-hidden='true'>
+                <path className='stroke' d='M6.5 9.5L12 15l5.5-5.5' />
+              </svg>
+            </span>
             <button
               type='button'
               className='arena-btn'
