@@ -2249,13 +2249,13 @@ export function buildAdminSnapshot(
     const mm: AdminLadderMatchmaking | undefined = ml ? {
       activeCount: ml.activeCount,
       hasResidency: mmSnap.hasResidency,
-      hotCount: ml.hotCount,
-      coldCount: ml.coldCount,
-      unavailableAgents: ml.unavailableAgents,
-      wait: ml.wait,
-      maxWait: ml.maxWait,
-      aging: ml.aging,
-      starved: ml.starved,
+      hotCount: ml.residency.hotCount,
+      coldCount: ml.residency.coldCount,
+      unavailableAgents: ml.residency.unavailableAgents,
+      wait: ml.aging.wait,
+      maxWait: ml.aging.maxWait,
+      aging: ml.aging.multiplier,
+      starved: ml.aging.starved,
       isNextGlobal: mmSnap.nextGlobalLadderId === ladder.id,
       ...(tp ? {
         next: {

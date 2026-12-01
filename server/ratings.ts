@@ -120,7 +120,6 @@ export interface ProjectedMatchStep {
   agentI: number;
   agentJ: number;
   breakdown: MatchPickBreakdown;
-  starved?: boolean;
 }
 
 export interface TournamentGameInput {
@@ -1055,7 +1054,6 @@ export function projectExpectedMatchQueue(
         seDiffElo: pair.seDiffElo,
         variance: pair.variance,
       },
-      ...(starved.length > 0 ? {starved: true} : {}),
     });
 
     if (s + 1 >= steps) break;

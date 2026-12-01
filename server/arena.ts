@@ -1448,17 +1448,13 @@ export const MATCHMAKING_MAX_WAIT_CYCLES = 4;
 
 export interface MatchmakingAgentData {
   versionId: number;
-  agentId: number;
-  slug: string;
   name: string;
   version: string;
   href?: string;
   elo: number;
   se: number;
   matches: number;
-  isAnchor: boolean;
   hot: boolean;
-  available: boolean;
   playable: boolean;
 }
 
@@ -1472,22 +1468,28 @@ export interface MatchmakingPairData {
   ll: number;
 }
 
+export interface MatchmakingLadderAging {
+  lastMatchNumber: number;
+  wait: number;
+  maxWait: number;
+  multiplier: number;
+  starved: boolean;
+}
+
+export interface MatchmakingLadderResidency {
+  hotCount: number;
+  coldCount: number;
+  unavailableAgents: Array<{name: string; version: string}>;
+}
+
 export interface MatchmakingLadderSummary {
   id: string;
   slot: db.LadderSlot;
   name: string;
-  format: string;
   status: db.LadderStatus;
-  minAgents: number;
   activeCount: number;
-  hotCount: number;
-  coldCount: number;
-  unavailableAgents: Array<{name: string; version: string}>;
-  lastMatchNumber: number;
-  wait: number;
-  maxWait: number;
-  aging: number;
-  starved: boolean;
+  aging: MatchmakingLadderAging;
+  residency: MatchmakingLadderResidency;
   anchorIndex: number;
   agents: MatchmakingAgentData[];
   pairs: MatchmakingPairData[];
@@ -1598,17 +1600,13 @@ export function buildMatchmakingSnapshot(
       }
       return {
         versionId: e.versionId,
-        agentId: e.agentId,
-        slug: e.agentSlug,
         name: e.agentName,
         version: e.version,
         ...(resolveHref ? {href: resolveHref(e.agentSlug, e.agentName)} : {}),
         elo: e.elo,
         se: e.se,
         matches: e.matches,
-        isAnchor: e.isAnchor,
         hot,
-        available,
         playable,
       };
     });
@@ -1643,18 +1641,20 @@ export function buildMatchmakingSnapshot(
       id: ladder.id,
       slot: ladder.slot,
       name: ladder.name,
-      format: ladder.format,
       status: ladder.status,
-      minAgents: matchState?.minAgents ?? Math.max(2, ladder.min),
       activeCount: matchState ? matchState.activeAgentIndices.length : 0,
-      hotCount,
-      coldCount,
-      unavailableAgents,
-      lastMatchNumber,
-      wait: 0,
-      maxWait: 0,
-      aging: 1.0,
-      starved: false,
+      aging: {
+        lastMatchNumber,
+        wait: 0,
+        maxWait: 0,
+        multiplier: 1.0,
+        starved: false,
+      },
+      residency: {
+        hotCount,
+        coldCount,
+        unavailableAgents,
+      },
       anchorIndex,
       agents,
       pairs,
@@ -1667,12 +1667,12 @@ export function buildMatchmakingSnapshot(
   const K = playableLadders.length;
   const maxWait = MATCHMAKING_MAX_WAIT_CYCLES * K;
   for (const l of playableLadders) {
-    const wait = Math.max(0, globalMatchCount - l.lastMatchNumber);
+    const wait = Math.max(0, globalMatchCount - l.aging.lastMatchNumber);
     const aging = K > 0 ? 1 + MATCHMAKING_AGING_RATE * (wait / K) : 1.0;
-    l.wait = wait;
-    l.maxWait = maxWait;
-    l.aging = aging;
-    l.starved = K > 0 && wait >= maxWait;
+    l.aging.wait = wait;
+    l.aging.maxWait = maxWait;
+    l.aging.multiplier = aging;
+    l.aging.starved = K > 0 && wait >= maxWait;
     const bestPair = l.evaluation!.pairs.find(p => !p.guarded);
     if (bestPair) {
       l.topPair = {
@@ -1695,7 +1695,7 @@ export function buildMatchmakingSnapshot(
 
   let nextGlobalLadderId: string | undefined;
   if (includeAging && playableLadders.length > 0) {
-    const starved = playableLadders.filter(l => l.starved);
+    const starved = playableLadders.filter(l => l.aging.starved);
     const pool = starved.length > 0 ? starved : playableLadders;
     let bestScore = -1;
     for (const l of pool) {

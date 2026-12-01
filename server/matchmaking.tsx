@@ -183,7 +183,6 @@ function renderFormulaBox(includeAging: boolean): util.Child {
 
 interface SerializedLadderPayload {
   id: string;
-  slot: db.LadderSlot;
   name: string;
   lastMatchNumber: number;
   anchorIndex: number;
@@ -191,9 +190,6 @@ interface SerializedLadderPayload {
     name: string;
     version: string;
     href?: string;
-    elo: number;
-    se: number;
-    matches: number;
     hot: boolean;
     playable: boolean;
   }>;
@@ -214,17 +210,13 @@ interface ClientPayload {
 function serializeLadder(l: arena.MatchmakingLadderSummary): SerializedLadderPayload {
   return {
     id: l.id,
-    slot: l.slot,
     name: l.name,
-    lastMatchNumber: l.lastMatchNumber,
+    lastMatchNumber: l.aging.lastMatchNumber,
     anchorIndex: l.anchorIndex,
     agents: l.agents.map(a => ({
       name: a.name,
       version: a.version,
       ...(a.href ? {href: a.href} : {}),
-      elo: a.elo,
-      se: a.se,
-      matches: a.matches,
       hot: a.hot,
       playable: a.playable,
     })),
@@ -345,8 +337,8 @@ export function renderBattlesSection(
       : l.name;
 
   const sortedSummaries = playable.slice().sort((a, b) => {
-    const sa = a.starved ? 1 : 0;
-    const sb = b.starved ? 1 : 0;
+    const sa = a.aging.starved ? 1 : 0;
+    const sb = b.aging.starved ? 1 : 0;
     if (sa !== sb) return sb - sa;
     return (b.topPair?.breakdown.score ?? 0) - (a.topPair?.breakdown.score ?? 0);
   });
@@ -471,10 +463,11 @@ export function renderBattlesSection(
                 </thead>
                 <tbody id='mm-cross-tbody'>
                   {sortedSummaries.map((l, idx) => {
-                    const pct =
-                      l.maxWait > 0 ? Math.min(100, Math.round((l.wait / l.maxWait) * 100)) : 0;
+                    const pct = l.aging.maxWait > 0
+                      ? Math.min(100, Math.round((l.aging.wait / l.aging.maxWait) * 100))
+                      : 0;
                     const fillCls =
-                      l.starved || pct >= 80 ? 'danger' : pct >= 50 ? 'warn' : 'ok';
+                      l.aging.starved || pct >= 80 ? 'danger' : pct >= 50 ? 'warn' : 'ok';
                     const tp = l.topPair;
                     return (
                       <tr>
@@ -488,10 +481,10 @@ export function renderBattlesSection(
                                 style={`width:${pct}%`}
                               />
                             </span>
-                            <tt>{l.wait}/{l.maxWait}</tt>
+                            <tt>{l.aging.wait}/{l.aging.maxWait}</tt>
                           </span>
                         </td>
-                        <td className='num col-age'>{l.aging.toFixed(2)}×</td>
+                        <td className='num col-age'>{l.aging.multiplier.toFixed(2)}×</td>
                         <td>
                           {tp
                             ? renderMatchupInline(l.agents[tp.agentI], l.agents[tp.agentJ])
