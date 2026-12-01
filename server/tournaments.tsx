@@ -367,7 +367,7 @@ const VIEWER_SCRIPT = `
       end: () => {
         if (!battle) return;
         battle.seekTurn(Infinity);
-        if (live && battle.paused) battle.play();
+        if (live && battle.paused && !(battle.ended && battle.atQueueEnd)) battle.play();
       },
       toggle: () => (isPlaying() ? battle.pause() : play()),
       switch: () => {
@@ -534,7 +534,7 @@ const VIEWER_SCRIPT = `
       enableControls();
       showStatus('');
       el.start.hidden = live;
-      if (live && msg.seekEnd !== false) battle.seekTurn(Infinity);
+      if (live && msg.seekEnd !== false) actions.end();
       render();
     };
 
@@ -596,6 +596,13 @@ const VIEWER_SCRIPT = `
           applyTeam();
         } else {
           battle.seekTurn(target);
+        }
+        render();
+      } else if (msg.type === 'seekEnd' && (battle || offline)) {
+        if (offline) {
+          el.log.scrollTop = el.log.scrollHeight;
+        } else {
+          actions.end();
         }
         render();
       }

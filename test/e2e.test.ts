@@ -2702,6 +2702,137 @@ describe('mock scenarios & E2E lifecycle', () => {
           await viewerPage.close();
         }
 
+        // Part C2: `/arena/viewer/` `seekEnd` message fast-forwards live PS `Battle` and resumes
+        // playback if paused (used when returning from a backgrounded tab on `/arena/battles/`).
+        const seekViewerPage = await liveCtx.newPage();
+        try {
+          await seekViewerPage.route('https://play.pokemonshowdown.com/**', async route => {
+            const url = route.request().url();
+            if (url.endsWith('/js/battle.js?a7')) {
+              await route.fulfill({
+                status: 200,
+                contentType: 'application/javascript',
+                body: `
+                  window.$ = el => el;
+                  window.BattleSound = { setMute() {} };
+                  window.Battle = class {
+                    constructor(opts) {
+                      this.stepQueue = opts.log.slice();
+                      this.paused = Boolean(opts.paused);
+                      this.started = false;
+                      this.ended = false;
+                      this.atQueueEnd = false;
+                      this.seeking = null;
+                      this.turn = 0;
+                      this.scene = { updateAcceleration() {} };
+                      this.seekTurns = [];
+                      this.playCalls = 0;
+                      this.subs = [];
+                      window.__stubBattle = this;
+                    }
+                    subscribe(fn) { this.subs.push(fn); }
+                    setViewpoint() {}
+                    setMute() {}
+                    add(line) { this.stepQueue.push(line); this.atQueueEnd = false; }
+                    seekTurn(t) {
+                      this.seekTurns.push(t);
+                      this.started = true;
+                      this.paused = true;
+                      if (t === Infinity) {
+                        for (const line of this.stepQueue) {
+                          if (line.startsWith('|turn|')) this.turn = Number(line.slice(6));
+                        }
+                        this.atQueueEnd = true;
+                      }
+                    }
+                    pause() { this.paused = true; }
+                    play() { this.playCalls++; this.paused = false; }
+                    destroy() {}
+                  };
+                `,
+              });
+              return;
+            }
+            await route.fulfill({
+              status: 200,
+              contentType: url.includes('.css') ? 'text/css' : 'application/javascript',
+              body: '',
+            });
+          });
+          await seekViewerPage.goto(`${viewBaseUrl}/arena/`, {waitUntil: 'domcontentloaded'});
+          await seekViewerPage.evaluate(() => new Promise<void>((resolve, reject) => {
+            const iframe = document.createElement('iframe');
+            iframe.id = 'seek-viewer';
+            iframe.src = '/arena/viewer/';
+            iframe.setAttribute('sandbox', 'allow-scripts allow-same-origin');
+            document.body.appendChild(iframe);
+            const timer = setTimeout(() => reject(new Error('Seek viewer timed out')), 8000);
+            const onMsg = (ev: MessageEvent) => {
+              if (ev.source !== iframe.contentWindow) return;
+              const data = ev.data as {type?: string};
+              if (data?.type === 'ready') {
+                iframe.contentWindow!.postMessage({
+                  type: 'load',
+                  lines: ['|start', '|turn|1'],
+                  live: true,
+                  seekEnd: true,
+                  side: 'p1',
+                }, '*');
+              } else if (data?.type === 'playback') {
+                window.removeEventListener('message', onMsg);
+                clearTimeout(timer);
+                resolve();
+              }
+            };
+            window.addEventListener('message', onMsg);
+          }));
+          const seekFrameHandle = await seekViewerPage.locator('#seek-viewer').elementHandle();
+          const seekFrame = (await seekFrameHandle.contentFrame())!;
+          await seekFrame.evaluate(() => {
+            const b = (window as unknown as {
+              __stubBattle: {
+                paused: boolean;
+                seekTurns: number[];
+                playCalls: number;
+              };
+            }).__stubBattle;
+            b.paused = true;
+            b.seekTurns = [];
+            b.playCalls = 0;
+          });
+          await seekViewerPage.evaluate(() => {
+            const iframe = document.getElementById('seek-viewer') as HTMLIFrameElement;
+            iframe.contentWindow!.postMessage({type: 'append', lines: ['|turn|5']}, '*');
+            iframe.contentWindow!.postMessage({type: 'seekEnd'}, '*');
+          });
+          await seekFrame.waitForFunction(
+            () => (document.getElementById('turn')?.textContent || '') === 'Turn 5'
+          );
+          const stubState = await seekFrame.evaluate(() => {
+            const b = (window as unknown as {
+              __stubBattle: {
+                paused: boolean;
+                seekTurns: number[];
+                playCalls: number;
+              };
+            }).__stubBattle;
+            return {
+              paused: b.paused,
+              seekTurns: b.seekTurns,
+              playCalls: b.playCalls,
+              following: document.getElementById('live')?.dataset.following,
+            };
+          });
+          expect(stubState).toEqual({
+            paused: false,
+            seekTurns: [Infinity],
+            playCalls: 1,
+            following: 'true',
+          });
+        } finally {
+          await seekViewerPage.close();
+        }
+
         // Part D: Single `HttpOnly` `pkmn_session` cookie SSRs `#account-link` at 0 ms on both
         // pre-built essays (`/`) and dynamic pages (`/arena/`), with `Vary: Cookie`, image-error
         // fallback to `.account-icon`, and immediate signed-out render after logout
