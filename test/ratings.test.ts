@@ -1024,32 +1024,49 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
     expect(solo.eloStd[0]).toBeCloseTo(350, 4);
   });
 
-  test('evaluateLadderMatchmaking returns exact factor breakdown and guards 0-match pairs', () => {
-    const state: ratings.LadderMatchState = {
-      id: 'rby',
-      activeAgentIndices: [0, 1, 2],
-      agentIds: new Int32Array([1, 2, 3]),
-      minAgents: 2,
-      theta: new Float64Array([0.5, 0.0, -0.2]),
-      sigma: new Float64Array([0.3, 1.8, 1.8]),
-      agentMatches: new Int32Array([8, 0, 0]),
-      pairMatches: new Int32Array(9),
-      residencyMultipliers: new Float64Array([
-        1.00, 1.15, 1.05,
-        1.15, 1.00, 1.05,
-        1.05, 1.05, 1.00,
-      ]),
-      lastMatchNumber: 4,
-    };
-    const ev = ratings.evaluateLadderMatchmaking(state, 0.45);
+  const buildNewcomerState = (): ratings.LadderMatchState => ({
+    id: 'rby',
+    activeAgentIndices: [0, 1, 2],
+    agentIds: new Int32Array([1, 2, 3]),
+    minAgents: 2,
+    theta: new Float64Array([0.5, 0.0, -0.2]),
+    sigma: new Float64Array([0.3, 1.8, 1.8]),
+    agentMatches: new Int32Array([8, 0, 0]),
+    pairMatches: new Int32Array(9),
+    residencyMultipliers: new Float64Array([
+      1.00, 1.15, 1.05,
+      1.15, 1.00, 1.05,
+      1.05, 1.05, 1.00,
+    ]),
+    lastMatchNumber: 4,
+  });
+
+  test('evaluateLadderMatchmaking guards 0-match newcomer pairs once any entrant played', () => {
+    const ev = ratings.evaluateLadderMatchmaking(buildNewcomerState(), 0.45);
     expect(ev.pairs).toHaveLength(3);
     const newcomerPair = ev.pairs.find(p => p.agentI === 1 && p.agentJ === 2)!;
     expect(newcomerPair.guarded).toBe(true);
+    expect(newcomerPair.score).toBe(0);
+  });
+
+  test('evaluateLadderMatchmaking allows 0-match pairs when no active entrant has played', () => {
+    const state = buildNewcomerState();
+    state.agentMatches.fill(0);
+    const ev = ratings.evaluateLadderMatchmaking(state, 0.45);
+    expect(ev.pairs.every(p => !p.guarded)).toBe(true);
+    expect(ev.pairs[0].score).toBeGreaterThan(0);
+  });
+
+  test('evaluateLadderMatchmaking multiplies info, focus, repeat, residency into score', () => {
+    const ev = ratings.evaluateLadderMatchmaking(buildNewcomerState(), 0.45);
     const best = ev.pairs.find(p => !p.guarded)!;
     expect(best.score).toBeCloseTo(best.info * best.focus * best.repeat * best.residency, 10);
+  });
 
+  test('selectNextArenaMatch propagates cross-ladder aging breakdown onto chosen pair', () => {
+    const state = buildNewcomerState();
+    const best = ratings.evaluateLadderMatchmaking(state, 0.45).pairs.find(p => !p.guarded)!;
     const choice = ratings.selectNextArenaMatch([state], 6, 0.45, 0.5, 4);
-    expect(choice.breakdown).toBeDefined();
     expect(choice.breakdown.aging).toBeCloseTo(1 + 0.5 * (2 / 1), 10);
     expect(choice.breakdown.score).toBeCloseTo(best.score * choice.breakdown.aging, 10);
     expect(choice.breakdown.residency).toBeCloseTo(best.residency, 10);
@@ -1081,6 +1098,7 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
       theta: solved.theta,
       sigma,
       covariance: solved.covariance,
+      degree: solved.degree,
       nu0: solved.nu0,
       nu1: solved.nu1,
       agentMatches,
@@ -1092,10 +1110,123 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
     expect(steps[0].ladderId).toBe('vgc');
     expect(steps[0].breakdown.score).toBeGreaterThan(0);
     expect(steps[9].breakdown.score).toBeGreaterThan(0);
-    // Step 1 picks the unplayed entrant 3; subsequent steps spread matches across pairs rather
-    // than repeating the exact same pair 10 times in a row.
     expect([steps[0].agentI, steps[0].agentJ]).toContain(3);
     const distinctPairs = new Set(steps.map(s => `${s.agentI}-${s.agentJ}`));
     expect(distinctPairs.size).toBeGreaterThanOrEqual(3);
+  });
+
+  test('projectExpectedMatchQueue matches direct Hessian re-inversion on newcomer entry', () => {
+    const pairs: ratings.PairMatchCounts[] = [
+      {i: 0, j: 1, ww: 3, wt: 0, split: 2, tl: 0, ll: 1},
+      {i: 1, j: 2, ww: 2, wt: 0, split: 2, tl: 0, ll: 2},
+      {i: 0, j: 2, ww: 4, wt: 0, split: 1, tl: 0, ll: 0},
+    ];
+    const M = 4;
+    const solved = ratings.computeDavidsonRatings(M, pairs, {anchorIndex: 0});
+    const pairMatches = new Int32Array(M * M);
+    const agentMatches = new Int32Array(M);
+    for (const p of pairs) {
+      const n = p.ww + p.wt + p.split + p.tl + p.ll;
+      pairMatches[p.i * M + p.j] = n;
+      pairMatches[p.j * M + p.i] = n;
+      agentMatches[p.i] += n;
+      agentMatches[p.j] += n;
+    }
+    const sigma = new Float64Array(M);
+    for (let i = 0; i < M; i++) sigma[i] = solved.eloStd[i] / ratings.ELO_SCALE;
+    const state: ratings.LadderMatchState = {
+      id: 'rby',
+      activeAgentIndices: [0, 1, 2, 3],
+      agentIds: new Int32Array([1, 2, 3, 4]),
+      minAgents: 2,
+      theta: solved.theta,
+      sigma,
+      covariance: solved.covariance,
+      degree: solved.degree,
+      nu0: solved.nu0,
+      nu1: solved.nu1,
+      agentMatches,
+      pairMatches,
+      lastMatchNumber: 15,
+    };
+    const steps = ratings.projectExpectedMatchQueue([state], 15, 2, 0.45, 0.5, 4);
+    expect([steps[0].agentI, steps[0].agentJ]).toContain(3);
+
+    // Direct 1-step Fisher precision update + gauge re-pin across all 4 now-played entrants.
+    const step0 = steps[0];
+    const priorSigma = 350 / ratings.ELO_SCALE;
+    const priorPrec = 1 / (priorSigma * priorSigma);
+    const H = new Float64Array(M * M);
+    const deg = new Float64Array(M);
+    for (let i = 0; i < M; i++) H[i * M + i] = priorPrec;
+    for (const p of pairs) {
+      const n = p.ww + p.wt + p.split + p.tl + p.ll;
+      const w = n * ratings.matchScoreVariance(
+        solved.theta[p.i] - solved.theta[p.j],
+        solved.nu0,
+        solved.nu1
+      );
+      H[p.i * M + p.i] += w;
+      H[p.j * M + p.j] += w;
+      H[p.i * M + p.j] -= w;
+      H[p.j * M + p.i] -= w;
+      deg[p.i] += w;
+      deg[p.j] += w;
+    }
+    const w0 = step0.breakdown.variance;
+    H[step0.agentI * M + step0.agentI] += w0;
+    H[step0.agentJ * M + step0.agentJ] += w0;
+    H[step0.agentI * M + step0.agentJ] -= w0;
+    H[step0.agentJ * M + step0.agentI] -= w0;
+    deg[step0.agentI] += w0;
+    deg[step0.agentJ] += w0;
+    const gauge = 1e6 / (M * M);
+    for (let i = 0; i < M; i++) {
+      for (let j = 0; j < M; j++) H[i * M + j] += gauge;
+    }
+    // Invert 4x4 H via Gaussian elimination to cross-check Sherman-Morrison + gauge shift.
+    const aug = Array.from({length: M}, (_, r) => [
+      ...Array.from({length: M}, (__, c) => H[r * M + c]),
+      ...Array.from({length: M}, (__, c) => (r === c ? 1 : 0)),
+    ]);
+    for (let col = 0; col < M; col++) {
+      const piv = aug[col][col];
+      for (let c = 0; c < 2 * M; c++) aug[col][c] /= piv;
+      for (let r = 0; r < M; r++) {
+        if (r === col) continue;
+        const f = aug[r][col];
+        for (let c = 0; c < 2 * M; c++) aug[r][c] -= f * aug[col][c];
+      }
+    }
+    const directCov = new Float64Array(M * M);
+    for (let r = 0; r < M; r++) {
+      for (let c = 0; c < M; c++) directCov[r * M + c] = aug[r][M + c];
+    }
+    const s1 = steps[1];
+    const directVar =
+      directCov[s1.agentI * M + s1.agentI] +
+      directCov[s1.agentJ * M + s1.agentJ] -
+      2 * directCov[s1.agentI * M + s1.agentJ];
+    expect(s1.breakdown.seDiffElo).toBeCloseTo(ratings.ELO_SCALE * Math.sqrt(directVar), 6);
+  });
+
+  test('projectExpectedMatchQueue prioritizes starved ladder at maxWaitCycles*K', () => {
+    const mkState = (id: string, lastMatchNumber: number, sigmaVal: number) => ({
+      id,
+      activeAgentIndices: [0, 1],
+      agentIds: new Int32Array([1, 2]),
+      minAgents: 2,
+      theta: new Float64Array([0, 0]),
+      sigma: new Float64Array([sigmaVal, sigmaVal]),
+      agentMatches: new Int32Array([4, 4]),
+      pairMatches: new Int32Array([0, 4, 4, 0]),
+      lastMatchNumber,
+    });
+    // K = 2, maxWaitCycles = 4 => starvation limit is 8. Ladder 'cold' has wait = 8.
+    const hot = mkState('hot', 10, 1.5);
+    const cold = mkState('cold', 2, 0.2);
+    const steps = ratings.projectExpectedMatchQueue([hot, cold], 10, 2, 0.45, 0.5, 4);
+    expect(steps[0].ladderId).toBe('cold');
+    expect(steps[1].ladderId).toBe('hot');
   });
 });

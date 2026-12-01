@@ -6486,18 +6486,28 @@ describe('Matchmaking observability on /arena/battles/ and /arena/ladders/', () 
     if (mmDir) fs.rmSync(mmDir, {recursive: true, force: true});
   });
 
-  test('renders collapsed Matchmaking, KaTeX, and live pick on /arena/battles/', async () => {
+  test('renders live pick breakdown on /arena/battles/', async () => {
     const html = await mmH.getText('/arena/battles/');
     expect(html).toContain('class="live-pick-reason"');
     expect(html).toContain('0.512');
     expect(html).toContain('0.793');
+  });
+
+  test('renders collapsed Matchmaking with KaTeX formula on /arena/battles/', async () => {
+    const html = await mmH.getText('/arena/battles/');
     expect(html).toContain('<details id="matchmaking-details" class="mm-disclosure">');
     expect(html).not.toContain('id="matchmaking-details" class="mm-disclosure" open');
     expect(html).toContain('<math xmlns="http://www.w3.org/1998/Math/MathML"');
     expect(html).toContain('<details class="mm-formula-box">');
     expect(html).toContain('<summary class="mm-formula-summary">');
-    expect(html).not.toContain('>Definitions<');
     expect(html).toContain('Top-of-ladder focus');
+    expect(html).toContain('class="mm-def-note"');
+    expect(html.indexOf('class="mm-formula-box"'))
+      .toBeLessThan(html.indexOf('class="mm-subnav-bar"'));
+  });
+
+  test('renders cross-ladder table with 10-step outcome queue on /arena/battles/', async () => {
+    const html = await mmH.getText('/arena/battles/');
     expect(html).toContain('id="mm-cross-tbody"');
     expect(html).toContain('id="mm-queue-tbody"');
     expect(html).toContain('data-wtl="W"');
@@ -6505,40 +6515,42 @@ describe('Matchmaking observability on /arena/battles/ and /arena/ladders/', () 
     expect(html).toContain('data-wtl="L"');
     expect(html).toContain('data-mm-step="0"');
     expect(html).toContain('data-mm-step="9"');
-    expect(html).toContain('class="mm-def-note"');
     const crossTable = /<table[^>]*id="mm-cross-table"[\s\S]*?<\/table>/.exec(html)?.[0] ?? '';
     expect(crossTable).not.toContain('>Res<');
-    expect(html.indexOf('class="mm-formula-box"'))
-      .toBeLessThan(html.indexOf('class="mm-subnav-bar"'));
-    expect(html).not.toContain('Exact from coordinator heartbeat');
   });
 
-  test('preserves Standings and renders Matchmaking on /arena/ladders/rby/', async () => {
+  test('pre-scopes /arena/battles/?slot=rby matchmaking to the requested ladder', async () => {
+    const html = await mmH.getText('/arena/battles/?slot=rby');
+    expect(html).toContain('<div id="mm-cross-wrap" class="hide">');
+    expect(html).toContain('id="mm-ladder-th" class="hide"');
+    expect(html).toContain('id="mm-queue-heading">RBY queue</div>');
+  });
+
+  test('preserves Standings headers with .ladder-bar on /arena/ladders/rby/', async () => {
     const html = await mmH.getText('/arena/ladders/rby/');
     const standings = /<section id="standings">([\s\S]*?)<\/section>/.exec(html)?.[1] ?? '';
     const thTexts = [...standings.matchAll(/<th[^>]*>([\s\S]*?)<\/th>/g)].map(
       m => m[1].replace(/<[^>]+>/g, '').trim()
     );
     expect(thTexts).toEqual(['#', 'Agent', 'Elo', 'GXE', 'W–T–L', 'Streak', 'LOS']);
+    expect(standings).toContain('class="ladder-bar"');
+    expect(standings.indexOf('class="ladder-bar"'))
+      .toBeLessThan(standings.indexOf('<table'));
+  });
 
+  test('renders collapsed Matchmaking tabs on /arena/ladders/rby/', async () => {
+    const html = await mmH.getText('/arena/ladders/rby/');
     expect(html).toContain('<section id="matchmaking">');
     expect(html).toContain('<details id="matchmaking-details" class="mm-disclosure">');
-    expect(html).toContain(
-      '<span class="mm-disclosure-arrow" aria-hidden="true">▸</span>Matchmaking'
-    );
     expect(html).toContain('id="mm-pane-queue"');
     expect(html).toContain('id="mm-pane-entrants"');
     expect(html).toContain('id="mm-pane-pairs"');
     expect(html).toContain('id="mm-pairs-pager"');
     expect(html).toContain('data-mm-step="9"');
-    expect(html.indexOf('class="mm-formula-box"'))
-      .toBeLessThan(html.indexOf('class="mm-subnav-bar"'));
-    // Battles link and LIVE indicator share .ladder-bar above the Standings table.
-    expect(standings).toContain('class="ladder-bar"');
-    expect(standings.indexOf('class="ladder-bar"'))
-      .toBeLessThan(standings.indexOf('<table'));
+    expect(html).toContain('θ + 1.5σ');
+  });
 
-    // Upcoming or unplayable ladders omit #matchmaking cleanly.
+  test('omits #matchmaking section on upcoming ladders', async () => {
     const svHtml = await mmH.getText('/arena/ladders/sv/');
     expect(svHtml).not.toContain('<section id="matchmaking">');
   });

@@ -697,7 +697,26 @@ describe('Arena live heartbeats & match completion', () => {
     expect((await fetchLive()).doc.live?.startedAt).toBe(1_760_000_950);
   });
 
-  test('persists scheduler snapshot on heartbeat without leaking to /api/live.json', async () => {
+  test('persists scheduler snapshot without leaking to /api/live.json', async () => {
+    const scheduler = {
+      globalMatchCount: 42,
+      lastMatchByLadder: {gen1ou20261109: 40},
+      hotVersionIds: [1, 2],
+      unavailableVersionIds: [3],
+    };
+    const res = await apiJson(srv.baseUrl, 'POST', '/api/arena/heartbeat', ARENA_SECRET, {
+      ...baseHeartbeat,
+      heartbeatSeq: 10,
+      scheduler,
+    });
+    expect(res.status).toBe(200);
+    expect(ctrl.getState().scheduler).toEqual(scheduler);
+
+    const live = (await fetchLive()).doc.live as unknown as Record<string, unknown>;
+    expect(live.scheduler).toBeUndefined();
+  });
+
+  test('exposes pick breakdown from match heartbeat on /api/live.json', async () => {
     const pick = {
       info: 0.412,
       focus: 1.24,
@@ -709,24 +728,28 @@ describe('Arena live heartbeats & match completion', () => {
       seDiffElo: 88,
       variance: 0.25,
     };
-    const scheduler = {
-      globalMatchCount: 42,
-      lastMatchByLadder: {gen1ou20261109: 40},
-      hotVersionIds: [1, 2],
-      unavailableVersionIds: [3],
-    };
     const res = await apiJson(srv.baseUrl, 'POST', '/api/arena/heartbeat', ARENA_SECRET, {
       ...baseHeartbeat,
-      heartbeatSeq: 10,
+      heartbeatSeq: 11,
       pick,
+    });
+    expect(res.status).toBe(200);
+    expect((await fetchLive()).doc.live?.pick).toEqual(pick);
+  });
+
+  test('persists scheduler snapshot on idle heartbeat', async () => {
+    const scheduler = {
+      globalMatchCount: 50,
+      lastMatchByLadder: {gen1ou20261109: 50},
+      hotVersionIds: [2],
+      unavailableVersionIds: [],
+    };
+    const res = await apiJson(srv.baseUrl, 'POST', '/api/arena/heartbeat', ARENA_SECRET, {
+      idle: true,
       scheduler,
     });
     expect(res.status).toBe(200);
     expect(ctrl.getState().scheduler).toEqual(scheduler);
-
-    const live = (await fetchLive()).doc.live as unknown as Record<string, unknown>;
-    expect(live.pick).toEqual(pick);
-    expect(live.scheduler).toBeUndefined();
   });
 
   test('redacts pool team hashes on live heartbeat slots to P1/P2 provenance only', async () => {
@@ -5743,5 +5766,81 @@ describe('nginx & deploy maintenance config', () => {
     expect(html).not.toContain('<h2');
     expect(html).not.toContain('rel="canonical"');
     expect(html).not.toContain('id="top-nav"');
+  });
+});
+
+describe('buildMatchmakingSnapshot', () => {
+  function seedThreeEntrantLadder(status: 'active' | 'settling') {
+    const db = new Database(':memory:');
+    db.syncLaddersFromYaml(LADDERS_YAML, 1000);
+    syncQualifiedProjects(db, undefined, 1000);
+    const rby = db.getCurrentLadders().find(l => l.slot === 'rby')!;
+    const agents = db.getAllActiveAgents().slice(0, 3);
+    const versions = agents.map((ag, idx) => {
+      const dev = db.getDevelopersForAgent(ag.id)[0];
+      const sub = db.createSubmission({
+        agentId: ag.id,
+        developerId: dev.id,
+        version: `1.0.${idx}`,
+        package: 'bundle',
+        url: `https://example.com/${idx}.tar.zst`,
+        sha256: `${idx + 1}`.repeat(64),
+        ladderIds: [rby.id],
+        now: 1000 + idx,
+      });
+      db.applySubmissionStatus({versionId: sub.id, smokeStatus: 'passed', now: 1010 + idx});
+      return {agent: ag, version: sub};
+    });
+    if (status === 'settling') db.setLadderStatus(rby.id, 'settling', 1020);
+    return {db, rby, versions};
+  }
+
+  test('falls back to DB sequence counts without a scheduler snapshot', () => {
+    const {db, rby} = seedThreeEntrantLadder('active');
+    try {
+      const snap = arena.buildMatchmakingSnapshot(db);
+      expect(snap.hasResidency).toBe(false);
+      expect(snap.globalMatchCount).toBe(0);
+      const rbySnap = snap.playableLadders.find(l => l.id === rby.id)!;
+      expect(rbySnap.residency.hotCount).toBe(0);
+      expect(rbySnap.residency.coldCount).toBe(0);
+      expect(rbySnap.topPair?.breakdown.residency).toBe(1.0);
+    } finally {
+      db.close();
+    }
+  });
+
+  test('includes settling ladders in playableLadders by default', () => {
+    const {db, rby} = seedThreeEntrantLadder('settling');
+    try {
+      const snap = arena.buildMatchmakingSnapshot(db);
+      expect(snap.playableLadders.map(l => l.id)).toContain(rby.id);
+    } finally {
+      db.close();
+    }
+  });
+
+  test('excludes unavailableVersionIds from playable matchmaking entrants', () => {
+    const {db, rby, versions} = seedThreeEntrantLadder('active');
+    try {
+      const [first, , third] = versions;
+      const snap = arena.buildMatchmakingSnapshot(db, {
+        scheduler: {
+          globalMatchCount: 4,
+          lastMatchByLadder: {[rby.id]: 2},
+          hotVersionIds: [first.version.id],
+          unavailableVersionIds: [third.version.id],
+        },
+      });
+      const rbySnap = snap.playableLadders.find(l => l.id === rby.id)!;
+      expect(rbySnap.activeCount).toBe(2);
+      expect(rbySnap.residency.hotCount).toBe(1);
+      expect(rbySnap.residency.coldCount).toBe(1);
+      expect(rbySnap.residency.unavailableAgents).toEqual([
+        {name: third.agent.name, version: third.version.version},
+      ]);
+    } finally {
+      db.close();
+    }
   });
 });

@@ -2701,8 +2701,8 @@ describe('Coordinator', () => {
     }
   });
 
-  test('attaches pick breakdown and scheduler snapshot on scheduled match heartbeats', async () => {
-    const h = createMockCoordHarness('scheduler-snapshot');
+  async function runScheduledMatchWithFakeTurn(prefix: string, emitMidTurnInfo = false) {
+    const h = createMockCoordHarness(prefix);
     const fakeResult: arbiter.ArenaGameResult = {
       outcome: 'W',
       winner: 'p1',
@@ -2730,48 +2730,76 @@ describe('Coordinator', () => {
     )!;
     Object.defineProperty(arbiter.TimeSlicedArenaGame.prototype, 'run', {
       ...origRunDesc,
-      value(this: {opts?: {onTurn?: (info: unknown) => void}}) {
-        this.opts?.onTurn?.({
+      value(this: {onTurn?: (info: unknown) => Promise<void> | void}) {
+        const baseTurn = {
           turn: 1,
           activeSlot: 'p1',
-          p1BankSeconds: 50,
-          p2BankSeconds: 50,
-          p1Ram: 128,
-          p2Ram: 64,
-          p1LastTurnMillis: 10,
-          p2LastTurnMillis: 10,
-          p1MeanTurnMillis: 10,
-          p2MeanTurnMillis: 10,
+          turnStartedAt: 1_760_000_000,
           turnBudgetSeconds: 60,
           incrementSeconds: 10,
-        });
-        return Promise.resolve(fakeResult);
+          omniscientLog: '|turn|1\n',
+          p1: {bankSeconds: 50, lastTurnMillis: 10, meanTurnMillis: 10, ram: 128},
+          p2: {bankSeconds: 50, lastTurnMillis: 10, meanTurnMillis: 10, ram: 64},
+        };
+        const p1 = this.onTurn?.(baseTurn);
+        const p2 = emitMidTurnInfo
+          ? this.onTurn?.({
+            ...baseTurn,
+            midTurnInfo: true,
+            p1: {...baseTurn.p1, info: {win: 0.55}},
+          })
+          : undefined;
+        return Promise.all([p1, p2]).then(() => fakeResult);
       },
     });
     try {
       installLocalAgent(h, {versionId: 30, agentId: 1, slug: 'foul-play', version: '3.0.0'});
       installLocalAgent(h, {versionId: 25, agentId: 2, slug: 'pokechamp', version: '1.0.0'});
       await h.coord.playNextScheduledMatch([h.ladderSnap]);
-
-      const snap = h.coord.getSchedulerSnapshot();
-      expect(snap.globalMatchCount).toBe(1);
-      expect(snap.lastMatchByLadder[h.ladderSnap.id]).toBe(1);
-      expect(snap.hotVersionIds).toEqual(expect.arrayContaining([25, 30]));
-      expect(snap.unavailableVersionIds).toEqual([]);
-
-      const hbWithPick = h.heartbeats.find(
-        (hb): hb is serverArena.LiveMatch & {scheduler?: serverArena.SchedulerSnapshot} =>
-          'pick' in hb && hb.pick !== undefined
-      );
-      expect(hbWithPick).toBeDefined();
-      expect(hbWithPick!.pick!.score).toBeGreaterThan(0);
-      expect(hbWithPick!.pick!.residency).toBeCloseTo(1.15, 6);
-      expect(hbWithPick!.scheduler).toBeDefined();
-      expect(hbWithPick!.scheduler!.hotVersionIds).toEqual(expect.arrayContaining([25, 30]));
+      return {
+        snap: h.coord.getSchedulerSnapshot(),
+        heartbeats: h.heartbeats,
+        ladderId: h.ladderSnap.id,
+      };
     } finally {
       Object.defineProperty(arbiter.TimeSlicedArenaGame.prototype, 'run', origRunDesc);
       h.stateDb.close();
     }
+  }
+
+  test('attaches pick breakdown onto scheduled match heartbeats', async () => {
+    const {heartbeats} = await runScheduledMatchWithFakeTurn('pick-breakdown');
+    const hbWithPick = heartbeats.find(
+      (hb): hb is serverArena.LiveMatch => 'pick' in hb && hb.pick !== undefined
+    );
+    expect(hbWithPick).toBeDefined();
+    expect(hbWithPick!.pick!.score).toBeGreaterThan(0);
+    expect(hbWithPick!.pick!.residency).toBeCloseTo(1.15, 6);
+  });
+
+  test('attaches scheduler snapshot onto turn-boundary match heartbeats', async () => {
+    const {snap, heartbeats, ladderId} = await runScheduledMatchWithFakeTurn('scheduler-hb');
+    expect(snap.globalMatchCount).toBe(1);
+    expect(snap.lastMatchByLadder[ladderId]).toBe(1);
+    expect(snap.hotVersionIds).toEqual(expect.arrayContaining([25, 30]));
+    expect(snap.unavailableVersionIds).toEqual([]);
+
+    const hbWithSched = heartbeats.find(
+      (hb): hb is serverArena.LiveMatch & {scheduler?: serverArena.SchedulerSnapshot} =>
+        'scheduler' in hb && hb.scheduler !== undefined
+    );
+    expect(hbWithSched).toBeDefined();
+    expect(hbWithSched!.scheduler!.hotVersionIds).toEqual(expect.arrayContaining([25, 30]));
+  });
+
+  test('omits scheduler snapshot from mid-turn /info heartbeats', async () => {
+    const {heartbeats} = await runScheduledMatchWithFakeTurn('scheduler-midturn', true);
+    const infoHb = heartbeats.find(
+      (hb): hb is serverArena.LiveMatch & {scheduler?: serverArena.SchedulerSnapshot} =>
+        'p1' in hb && hb.p1.info !== undefined
+    );
+    expect(infoHb).toBeDefined();
+    expect(infoHb!.scheduler).toBeUndefined();
   });
 
   test('getSchedulerSnapshot reads persisted ladder_counters before first scheduling pass', () => {

@@ -2492,7 +2492,7 @@ describe('/admin dashboard & API', () => {
     expect(html).toContain('class="hp-orb fainted"');
   });
 
-  test('renders condensed 5-column Ladders table with matchmaking details', async () => {
+  function seedRbyPairWithScheduler(withScheduler = true) {
     const rby = db.getCurrentLadders().find(l => l.slot === 'rby')!;
     const zero = db.getAgentBySlug('0-error')!;
     const fp = db.getAgentBySlug('foul-play')!;
@@ -2520,13 +2520,19 @@ describe('/admin dashboard & API', () => {
     });
     db.applySubmissionStatus({versionId: v1.id, smokeStatus: 'passed', now: now - 40});
     db.applySubmissionStatus({versionId: v2.id, smokeStatus: 'passed', now: now - 40});
-    arenaHandle.setSchedulerSnapshot({
-      globalMatchCount: 5,
-      lastMatchByLadder: {[rby.id]: 3},
-      hotVersionIds: [v1.id],
-      unavailableVersionIds: [],
-    });
+    if (withScheduler) {
+      arenaHandle.setSchedulerSnapshot({
+        globalMatchCount: 5,
+        lastMatchByLadder: {[rby.id]: 3},
+        hotVersionIds: [v1.id],
+        unavailableVersionIds: [],
+      });
+    }
+    return {rby, v1, v2};
+  }
 
+  test('renders condensed 5-column Ladders table with matchmaking details', async () => {
+    seedRbyPairWithScheduler(true);
     const cookie = cookieFor('scheibo');
     const html = await (await fetch(`${baseUrl}/admin/`, {headers: {Cookie: cookie}})).text();
     const secIdx = html.indexOf('<section id="ladders">');
@@ -2545,16 +2551,31 @@ describe('/admin dashboard & API', () => {
       '<span class="muted">Cache:</span> <tt>1</tt> hot / <tt>1</tt> cold'
     );
     expect(laddersSec).toContain('<span class="muted">Next:</span>');
+  });
 
+  test('exposes ladder matchmaking metadata on /admin.json', async () => {
+    const {rby} = seedRbyPairWithScheduler(true);
+    const cookie = cookieFor('scheibo');
     const snap = await (await fetch(`${baseUrl}/admin.json`, {
       headers: {Cookie: cookie},
     })).json() as admin.AdminSnapshot;
     const rbyItem = snap.ladders.find(l => l.ladder.id === rby.id)!;
     expect(rbyItem.matchmaking).toBeDefined();
+    expect(rbyItem.matchmaking!.hasResidency).toBe(true);
     expect(rbyItem.matchmaking!.wait).toBe(2);
     expect(rbyItem.matchmaking!.hotCount).toBe(1);
     expect(rbyItem.matchmaking!.coldCount).toBe(1);
     expect(rbyItem.matchmaking!.next?.breakdown.residency).toBeCloseTo(1.05, 6);
+  });
+
+  test('omits Cache residency counts on /admin/ before runner heartbeat arrives', async () => {
+    seedRbyPairWithScheduler(false);
+    const cookie = cookieFor('scheibo');
+    const html = await (await fetch(`${baseUrl}/admin/`, {headers: {Cookie: cookie}})).text();
+    const secIdx = html.indexOf('<section id="ladders">');
+    const secEnd = html.indexOf('</section>', secIdx);
+    const laddersSec = html.slice(secIdx, secEnd);
+    expect(laddersSec).not.toContain('<span class="muted">Cache:</span>');
   });
 
   test('streams live battle HTML on /api/admin/stream heartbeat transitions', async () => {
