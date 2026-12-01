@@ -1433,6 +1433,15 @@ describe('Coordinator', () => {
     );
     expect(rsyncIdx).toBeGreaterThan(0);
     expect(lsIdx).toBeGreaterThan(rsyncIdx);
+    expect(script).toContain('PRAGMA quick_check;');
+    expect(script).toContain('zstd -q -t');
+    expect(script).toContain('/api/arena/backup');
+    expect(script).toContain('x-content-sha256');
+    expect(script).toMatch(/db-backups\/vps\/\$\{VPS_BACKUP_NAME\}/);
+    expect(script).toMatch(/archives\/\$\{LATEST_LOG_REL\}/);
+    expect(
+      () => execFileSync('bash', ['-n', root('arena', 'scripts', 'archive.sh')])
+    ).not.toThrow();
   });
 
   test('writeArchivedGameLog sends archive-log-write alert on failure and resolves', () => {

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # arena/scripts/archive.sh
-# Daily SQLite WAL-safe .backup + zstd, 1st-of-month .tar.zst rollup, and GCS rsync on the Mac mini.
+# Daily SQLite WAL-safe .backup + zstd, VPS backup pull, 1st-of-month .tar.zst rollup, and GCS rsync on the Mac mini.
 # (Daily `.tar.zst` log compression and `<ladderId>-logs.tar.zst` upload are owned by `arena/coordinator.ts`.)
 set -euo pipefail
 shopt -s nullglob
@@ -16,6 +16,7 @@ ARCHIVE_ROOT="/Volumes/Archive"
 LOG_ROOT="${ARCHIVE_ROOT}/logs"
 COLD_DIR="${ARCHIVE_ROOT}/cold-agents"
 BACKUP_DIR="${ARCHIVE_ROOT}/db-backups"
+VPS_BACKUP_DIR="${BACKUP_DIR}/vps"
 STATE_DB="/opt/arena/state/arena.sqlite"
 STATUS_FILE="/opt/arena/state/archive-status.json"
 GCS_BUCKET="gs://pkmn-arena"
@@ -26,14 +27,21 @@ umask 077
 ERR_LOG="${STAGE_DIR}/archive-err.$$.log"
 TMP_DB=""
 TMP_ZST=""
+TMP_VPS_ZST=""
+TMP_VPS_DEST=""
 BACKUP_AT=""
 BACKUP_BYTES=""
+VPS_BACKUP_AT=""
+VPS_BACKUP_BYTES=""
+VPS_BACKUP_NAME=""
+VPS_OUT_ZST=""
 GCS_SYNCED_AT=""
 write_status() {
   local err_msg="${1:-}"
   [[ -d "$(dirname "$STATUS_FILE")" ]] || return 0
   command -v node >/dev/null 2>&1 || return 0
   STATUS_FILE="$STATUS_FILE" BACKUP_AT="$BACKUP_AT" BACKUP_BYTES="$BACKUP_BYTES" \
+    VPS_BACKUP_AT="$VPS_BACKUP_AT" VPS_BACKUP_BYTES="$VPS_BACKUP_BYTES" \
     GCS_SYNCED_AT="$GCS_SYNCED_AT" ERR_MSG="$err_msg" node -e '
       const fs = require("fs");
       const file = process.env.STATUS_FILE;
@@ -45,6 +53,8 @@ write_status() {
         completedAt: now,
         ...(process.env.BACKUP_AT ? {backupAt: Number(process.env.BACKUP_AT)} : {}),
         ...(process.env.BACKUP_BYTES ? {backupBytes: Number(process.env.BACKUP_BYTES)} : {}),
+        ...(process.env.VPS_BACKUP_AT ? {vpsBackupAt: Number(process.env.VPS_BACKUP_AT)} : {}),
+        ...(process.env.VPS_BACKUP_BYTES ? {vpsBackupBytes: Number(process.env.VPS_BACKUP_BYTES)} : {}),
         ...(process.env.GCS_SYNCED_AT ? {gcsSyncedAt: Number(process.env.GCS_SYNCED_AT)} : {}),
       };
       if (process.env.ERR_MSG) {
@@ -58,6 +68,27 @@ write_status() {
       fs.writeFileSync(tmp, JSON.stringify(next) + "\n", {mode: 0o600});
       fs.renameSync(tmp, file);
     ' >/dev/null 2>&1 || true
+}
+verify_zst_node() {
+  local target="$1"
+  command -v node >/dev/null 2>&1 || return 0
+  TARGET="$target" node -e '
+    const fs = require("fs");
+    const zlib = require("zlib");
+    const stream = require("stream");
+    (async () => {
+      let bytes = 0;
+      const src = fs.createReadStream(process.env.TARGET);
+      const dec = zlib.createZstdDecompress();
+      src.on("error", err => dec.destroy(err));
+      dec.on("data", chunk => { bytes += chunk.length; });
+      await stream.promises.pipeline(src, dec);
+      if (bytes === 0) throw new Error("Decompressed backup is empty");
+    })().catch(err => {
+      console.error(err instanceof Error ? err.message : String(err));
+      process.exit(1);
+    });
+  '
 }
 on_exit() {
   local rc=$?
@@ -96,6 +127,8 @@ on_exit() {
   fi
   [[ -n "$TMP_DB" ]] && rm -f "$TMP_DB" "${TMP_DB}.zst"
   [[ -n "$TMP_ZST" ]] && rm -f "$TMP_ZST"
+  [[ -n "$TMP_VPS_ZST" ]] && rm -f "$TMP_VPS_ZST"
+  [[ -n "$TMP_VPS_DEST" ]] && rm -f "$TMP_VPS_DEST"
   rm -f "$ERR_LOG"
 }
 exec 3>&2 2>"$ERR_LOG"
@@ -113,7 +146,7 @@ if [[ "$(uname -s)" == "Darwin" ]]; then
   fi
 fi
 
-mkdir -p "$LOG_ROOT" "$COLD_DIR" "$BACKUP_DIR"
+mkdir -p "$LOG_ROOT" "$COLD_DIR" "$BACKUP_DIR" "$VPS_BACKUP_DIR"
 
 # 1. Daily SQLite backup of local Mac mini state DB (/opt/arena/state/arena.sqlite).
 # Stage `.backup` + `zstd` on internal `/Volumes/Staging` so non-Apple Homebrew `zstd` never
@@ -125,15 +158,76 @@ if [[ -f "$STATE_DB" ]]; then
   TMP_ZST="${OUT_ZST}.tmp.$$"
   ESCAPED_TMP_DB="${TMP_DB//\'/\'\'}"
   sqlite3 -cmd ".timeout 10000" "$STATE_DB" ".backup '${ESCAPED_TMP_DB}'"
+  DB_CHECK="$(sqlite3 "$TMP_DB" "PRAGMA quick_check;")"
+  if [[ "$DB_CHECK" != "ok" ]]; then
+    echo "ERROR: SQLite quick_check failed for ${TMP_DB}: ${DB_CHECK}" >&2
+    exit 1
+  fi
   zstd -19 --rm -f "$TMP_DB"
+  zstd -q -t "${TMP_DB}.zst"
   cp "${TMP_DB}.zst" "$TMP_ZST"
   mv -f "$TMP_ZST" "$OUT_ZST"
   rm -f "${TMP_DB}.zst"
   TMP_DB=""
   TMP_ZST=""
+  verify_zst_node "$OUT_ZST"
   BACKUP_AT="$(date -u +%s)"
   BACKUP_BYTES="$(stat -f%z "$OUT_ZST" 2>/dev/null || stat -c%s "$OUT_ZST" 2>/dev/null || echo "")"
-  find "$BACKUP_DIR" -name "arena-state-*.sqlite.zst" -mtime +30 -delete
+  find "$BACKUP_DIR" -maxdepth 1 -name "arena-state-*.sqlite.zst" -mtime +30 -delete
+fi
+
+# 1a. Pull the latest verified pkmn.ai VPS SQLite backup over the authenticated tunnel so
+# an off-site copy lands on `/Volumes/Archive/db-backups/vps/` and syncs to GCS.
+if [[ -n "${ARENA_SECRET:-}" ]] && command -v node >/dev/null 2>&1; then
+  TMP_VPS_ZST="${STAGE_DIR}/vps-backup.$$.sqlite.zst"
+  VPS_BACKUP_NAME="$(TMP_VPS_ZST="$TMP_VPS_ZST" node -e '
+    const crypto = require("crypto");
+    const fs = require("fs");
+    (async () => {
+      const base = (process.env.ARENA_SERVER_URL || "http://127.0.0.1:1234").replace(/\/+$/, "");
+      const res = await fetch(`${base}/api/arena/backup`, {
+        headers: {authorization: `Bearer ${process.env.ARENA_SECRET}`},
+        signal: AbortSignal.timeout(120000),
+      });
+      if (!res.ok) {
+        const body = await res.text().catch(() => "");
+        throw new Error(`GET /api/arena/backup returned ${res.status}: ${body.slice(0, 200)}`);
+      }
+      const filename = (res.headers.get("x-backup-filename") || "").trim();
+      const expectedSha = (res.headers.get("x-content-sha256") || "").trim().toLowerCase();
+      if (!/^arena-[A-Za-z0-9._-]+\.sqlite\.zst$/.test(filename)) {
+        throw new Error(`Invalid X-Backup-Filename header: ${filename}`);
+      }
+      if (!/^[0-9a-f]{64}$/.test(expectedSha)) {
+        throw new Error(`Invalid X-Content-SHA256 header: ${expectedSha}`);
+      }
+      const buf = Buffer.from(await res.arrayBuffer());
+      if (buf.length === 0) {
+        throw new Error("Downloaded VPS backup is empty");
+      }
+      const actualSha = crypto.createHash("sha256").update(buf).digest("hex");
+      if (actualSha !== expectedSha) {
+        throw new Error(`VPS backup SHA-256 mismatch (expected ${expectedSha}, got ${actualSha})`);
+      }
+      fs.writeFileSync(process.env.TMP_VPS_ZST, buf, {mode: 0o600});
+      process.stdout.write(filename);
+    })().catch(err => {
+      console.error(err instanceof Error ? err.message : String(err));
+      process.exit(1);
+    });
+  ')"
+  zstd -q -t "$TMP_VPS_ZST"
+  VPS_OUT_ZST="${VPS_BACKUP_DIR}/${VPS_BACKUP_NAME}"
+  TMP_VPS_DEST="${VPS_OUT_ZST}.tmp.$$"
+  cp "$TMP_VPS_ZST" "$TMP_VPS_DEST"
+  mv -f "$TMP_VPS_DEST" "$VPS_OUT_ZST"
+  rm -f "$TMP_VPS_ZST"
+  TMP_VPS_ZST=""
+  TMP_VPS_DEST=""
+  verify_zst_node "$VPS_OUT_ZST"
+  VPS_BACKUP_AT="$(date -u +%s)"
+  VPS_BACKUP_BYTES="$(stat -f%z "$VPS_OUT_ZST" 2>/dev/null || stat -c%s "$VPS_OUT_ZST" 2>/dev/null || echo "")"
+  find "$VPS_BACKUP_DIR" -maxdepth 1 -name "arena-*.sqlite.zst" -mtime +30 -delete
 fi
 
 # 1b. Run optional private telemetry audit script before any 1st-of-month `.tar.zst` rollup
@@ -177,6 +271,44 @@ if command -v gcloud >/dev/null 2>&1 && [[ -n "${ARENA_GCS_SYNC:-}" ]]; then
     if ! gcloud storage ls "${GCS_BUCKET}/db-backups/${BACKUP_NAME}" >/dev/null 2>&1; then
       echo "ERROR: GCS sync did not upload ${BACKUP_NAME} (check macOS Full Disk Access for gcloud's Python binary)" >&2
       exit 1
+    fi
+  fi
+  if [[ -n "${VPS_OUT_ZST:-}" && -f "$VPS_OUT_ZST" ]]; then
+    if ! gcloud storage ls "${GCS_BUCKET}/db-backups/vps/${VPS_BACKUP_NAME}" >/dev/null 2>&1; then
+      echo "ERROR: GCS sync did not upload vps/${VPS_BACKUP_NAME} (check macOS Full Disk Access for gcloud's Python binary)" >&2
+      exit 1
+    fi
+  fi
+  if command -v node >/dev/null 2>&1; then
+    LATEST_LOG_REL="$(LOG_ROOT="$LOG_ROOT" node -e '
+      const fs = require("fs");
+      const path = require("path");
+      const rootDir = process.env.LOG_ROOT;
+      let latestRel = "";
+      let latestMtime = -1;
+      const walk = (dir, relBase) => {
+        for (const entry of fs.readdirSync(dir, {withFileTypes: true})) {
+          const full = path.join(dir, entry.name);
+          const rel = relBase ? `${relBase}/${entry.name}` : entry.name;
+          if (entry.isDirectory()) {
+            walk(full, rel);
+          } else if (entry.isFile() && (entry.name.endsWith(".tar.zst") || entry.name.endsWith(".log"))) {
+            const st = fs.statSync(full);
+            if (st.mtimeMs > latestMtime) {
+              latestMtime = st.mtimeMs;
+              latestRel = rel;
+            }
+          }
+        }
+      };
+      if (fs.existsSync(rootDir)) walk(rootDir, "");
+      if (latestRel) process.stdout.write(latestRel);
+    ')"
+    if [[ -n "$LATEST_LOG_REL" ]]; then
+      if ! gcloud storage ls "${GCS_BUCKET}/archives/${LATEST_LOG_REL}" >/dev/null 2>&1; then
+        echo "ERROR: GCS sync did not upload archives/${LATEST_LOG_REL} (check macOS Full Disk Access for gcloud's Python binary)" >&2
+        exit 1
+      fi
     fi
   fi
   GCS_SYNCED_AT="$(date -u +%s)"
