@@ -313,6 +313,14 @@ describe('wiki helpers', () => {
     expect(html).toContain('Camo proxy');
   });
 
+  test('renderDjot strips ephemeral private-user-images.githubusercontent.com URIs', () => {
+    const html = wiki.renderDjot(
+      '![Ephemeral JWT](https://private-user-images.githubusercontent.com/123/456-abc.png?jwt=tok)'
+    );
+    expect(html).not.toContain('<img');
+    expect(html).toContain('Ephemeral JWT');
+  });
+
   test('renderDjot escapes oversized code blocks without invoking syntax highlighting', () => {
     const bigLine = 'const x = 1; // <script>\n';
     const bigCode = bigLine.repeat(Math.ceil((65 * 1024) / bigLine.length));

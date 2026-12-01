@@ -332,11 +332,13 @@ function resolveWikiHref(rawHref: string | undefined): string {
   return `/wiki/${encodeSlug(clean)}${hash ? `#${hash}` : ''}`;
 }
 
+// Deliberately excludes `camo.githubusercontent.com` (open image proxy) and
+// `private-user-images.githubusercontent.com` (5-minute expiring JWT URLs copied from GitHub's
+// rendered DOM; authors should link the permanent `github.com/user-attachments/assets/...` URL).
 const ALLOWED_IMAGE_HOSTS = new Map<string, RegExp | true>([
   ['avatars.githubusercontent.com', true],
   ['gist.githubusercontent.com', true],
   ['media.githubusercontent.com', true],
-  ['private-user-images.githubusercontent.com', true],
   ['raw.githubusercontent.com', true],
   ['user-images.githubusercontent.com', true],
   ['github.com', /^\/(?:user-attachments|[^/]+\/[^/]+)\/assets\//],
