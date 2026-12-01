@@ -84,10 +84,10 @@ Repo-specific style, naming, and architecture rules alongside `@pkmn/eslint-conf
   - Hardcode prod paths (`packages.PROD_DIRS`, `/opt/arena/state/arena.sqlite`, `/Volumes/Archive`,
     `gs://pkmn-arena`); isolate tests via one `rootDir` (`packages.dirsForRoot(rootDir)`).
   - One pathway per op: admin mutations (`upload-ladder-teams`, `publish-tournament-archive`) via
-    `npm run pkmn` only; `arena/coordinator.ts` owns daily `.7z` log compression + `<ladderId>-logs.tar`
-    upload while `arena/scripts/archive.sh` owns mount checks, daily SQLite `.backup`/zstd, 1st-of-month
-    `.tar` rollups, and `gcloud storage rsync`; `arena/bin/limit.c` is strictly root-only fail-closed
-    (`exit 126`).
+    `npm run pkmn` only; `arena/coordinator.ts` owns daily `.tar.zst` log compression +
+    `<ladderId>-logs.tar.zst` upload while `arena/scripts/archive.sh` owns mount checks, daily
+    SQLite `.backup`/zstd, 1st-of-month `.tar.zst` rollups, and `gcloud storage rsync`;
+    `arena/bin/limit.c` is strictly root-only fail-closed (`exit 126`).
   - Explicit CLI flags in `teams/` and `tools/` (no magic inference). Never canonicalize static human
     team files on disk; canonicalize at runtime.
 - **Trusted control plane vs. untrusted boundaries:**

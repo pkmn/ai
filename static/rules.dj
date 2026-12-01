@@ -106,7 +106,7 @@ DIR="$(cd "$(dirname "$0")" && pwd)"
 exec "${DIR}/.venv/bin/python" -u "${DIR}/src/main.py" --weights "${DIR}/weights"
 EOF
 chmod +x dist/run
-tar -czf agent-bundle.tar.gz -C dist .
+tar --zstd -cf agent-bundle.tar.zst -C dist .
 ```
 :::
 
@@ -203,7 +203,7 @@ disabled on ladders and enabled by default in tournaments.
 
 Logs or team information from the ladders using harvested human team data will never be made public.
 *RAND* ladder games and tournament matches (logs and teams) are broadcast live --- with full
-tournament replay archives (`.7z`) published upon completion --- and *VGC* ladder logs and teams
+tournament replay archives (`.tar.zst`) published upon completion --- and *VGC* ladder logs and teams
 will be made available after the ladder is retired and rotated out for a new season.
 
 ### Protocol
@@ -343,10 +343,10 @@ Superfinal between the top two entrants.
 
 {summary="*Uploading*"}
 ::: details
-  - upload `.tar.gz` to a private Cloudflare R2 (10 GB/mo free tier, zero egress), AWS S3, Backblaze
+  - upload `.tar.zst` to a private Cloudflare R2 (10 GB/mo free tier, zero egress), AWS S3, Backblaze
     B2, or GCS bucket and generate a 24-hour presigned `GET` URL (`rclone link` or `aws s3 presign
     --expires-in 86400`).
-  - host the `.tar.gz` on a private GitHub repository release and pass a fine-grained PAT scoped
+  - host the `.tar.zst` on a private GitHub repository release and pass a fine-grained PAT scoped
     strictly to that single repo with `Contents: Read-only` (expiring in 7 days).
   - host the bundle in a private Hugging Face repo and provide a read-only token (`hf_...`) scoped
     to that repo.

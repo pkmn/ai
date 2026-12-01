@@ -47,11 +47,11 @@ concurrent use alongside `pkmn.ai-server`, which auto-invalidates its ETag cache
 | `upload-ladder-teams <ladder_id> <file>` | Validate and atomically replace `harvested` teams in `ladder_teams`. |
 | `rotate-ladder <old_id> --name "..." [--new <id> ...]` | Transition `<old_id>` to `settling`/`archived` and optionally stage `<new_id>`. |
 | `install-sim <ver> [--sim <spec> ...]` | Install isolated `@pkmn/sim` under `sim/<ver>/` and verify worker boot. |
-| `publish-ladder-archive <ladder_id> <file>` | Publish `<ladder_id>-logs.tar` (`random` or `archived` `pools` ladders). |
+| `publish-ladder-archive <ladder_id> <file>` | Publish `<ladder_id>-logs.tar.zst` (`random` or `archived` `pools` ladders). |
 | `create-tournament <id> --name "..." --format <fmt> --version <ver> ...` | Create/update a tournament (`scheduled`/`running`/`completed`). |
 | `seed-tournament <id>` | Lock entrants and assign 1-based Berger seeds by conservative rating. |
 | `set-tournament-status <id> <status>` | Set tournament to `scheduled`, `running` (`#topbar` `● LIVE`), or `completed`. |
-| `publish-tournament-archive <id> <archive.7z>` | Publish `<id>-replays.7z` for a `completed` tournament. |
+| `publish-tournament-archive <id> <archive.tar.zst>` | Publish `<id>-replays.tar.zst` for a `completed` tournament. |
 | `announce [--dry-run] [--channel <id>]` | Validate/resolve `@` mentions and post a stdin announcement to Discord (`--dry-run` DMs `staff:`). |
 | `session [--github <login>] [--discord <id>:<name>]` | Mint a signed `pkmn_session` cookie using `SESSION_SECRET`. |
 
@@ -228,22 +228,22 @@ npm run pkmn -- replay-ratings            # all active/settling ladders
 npm run pkmn -- replay-ratings gen3ou20261109
 ```
 
-### Publishing Retired `pools` Archives (`<ladder_id>-logs.tar`)
+### Publishing Retired `pools` Archives (`<ladder_id>-logs.tar.zst`)
 
 `harvested` ladders never publish logs/teams; `random` ladders publish live `.log` replays and
-`<id>-logs.tar`; `pools` ladders stage `.log` files in `public/arena/ladders/.private/<id>/` and
-promote them—alongside `<id>-logs.tar` and dynamic `/arena/ladders/<id>/teams.json`—**strictly
+`<id>-logs.tar.zst`; `pools` ladders stage `.log` files in `public/arena/ladders/.private/<id>/` and
+promote them—alongside `<id>-logs.tar.zst` and dynamic `/arena/ladders/<id>/teams.json`—**strictly
 after** `status = 'archived'`:
 
 ```sh
 # Local on pkmn.ai:
-npm run pkmn -- publish-ladder-archive gen9championsvgc2026regmc /tmp/gen9championsvgc2026regmc-logs.tar
+npm run pkmn -- publish-ladder-archive gen9championsvgc2026regmc /tmp/gen9championsvgc2026regmc-logs.tar.zst
 
 # Remote upload from Mac mini:
 curl -fsS -X PUT "https://pkmn.ai/api/arena/ladders/gen9championsvgc2026regmc/archive" \
   -H "Authorization: Bearer $ARENA_SECRET" \
-  -H "X-Content-SHA256: $(shasum -a 256 gen9championsvgc2026regmc-logs.tar | awk '{print $1}')" \
-  --data-binary @gen9championsvgc2026regmc-logs.tar
+  -H "X-Content-SHA256: $(shasum -a 256 gen9championsvgc2026regmc-logs.tar.zst | awk '{print $1}')" \
+  --data-binary @gen9championsvgc2026regmc-logs.tar.zst
 ```
 
 ## 6. Discord Sync & Wiki Admin
@@ -256,7 +256,7 @@ In production (`NODE_ENV=production`), `server/discord.ts` runs every 60s to:
 - Enforce `pins:`, archive `#general` to `chat/logs/YYYY-MM-DD.txt`, and DM developers on smoke-test
   pass/failure or quarantine.
 - DM `staff:` (6h per-key dedup) on quarantines, stale Arena heartbeats (`> 15m` + recovery), low
-  VPS/Arena disk, backup failures, `/Volumes/Archive` unmounts, `.7z`/archive failures, smoke infra
+  VPS/Arena disk, backup failures, `/Volumes/Archive` unmounts, `.tar.zst`/archive failures, smoke infra
   errors, repeated sync failures, and unexpected `pkmn.ai-server` exits (`ExecStopPost` ->
   `pkmn notify-staff`). Mac mini relays alerts via `POST /api/arena/alert` (`Bearer $ARENA_SECRET`).
 
@@ -360,7 +360,7 @@ PRNG `seed` (no forfeit) on a replacement VM.
 
 ```sh
 npm run pkmn -- set-tournament-status 3 completed
-npm run pkmn -- publish-tournament-archive 3 /tmp/3-replays.7z
+npm run pkmn -- publish-tournament-archive 3 /tmp/3-replays.tar.zst
 
 gcloud compute instances list --filter="name~'^pkmn-t3-'" \
   --format="csv[no-heading](name,zone)" | while IFS=, read -r name zone; do

@@ -26,7 +26,7 @@ Step-by-step provisioning, verification, and ops for the dedicated **Apple M6 Ma
 | Seatbelt & stats | `/opt/arena/etc/sandbox.sb`, `/opt/arena/stats/` | Native MAC profile; RO `data.pkmn.cc` stats (`PKMN_STATS_DIR=/opt/arena/stats`). |
 | Agents, DB, logs | `/opt/arena/{agents,cas/sha256,state/arena.sqlite,logs}` | Unpacked bundles (`<= 500 MiB`, CoW CAS), local WAL DB, daemon logs. |
 | Scratch / Staging | `/Volumes/P{1,2}` (`4G`), `/Volumes/Staging` (`6G`) | Quota-capped APFS volumes; `P{1,2}/scratch` (`0700` + ACLs) wiped every game. |
-| External Archive | `/Volumes/Archive` (`1 TB` APFS) | Cold agents (`cold-agents/`), daily `.7z` logs (`logs/`), DB backups (`db-backups/`). |
+| External Archive | `/Volumes/Archive` (`1 TB` APFS) | Cold agents (`cold-agents/`), daily `.tar.zst` logs (`logs/`), DB backups (`db-backups/`). |
 
 ---
 
@@ -198,7 +198,7 @@ grep -q "/opt/homebrew/bin/brew" ~/.zprofile 2>/dev/null || echo '\''eval "$(/op
 '
 ssh arena '
 eval "$(/opt/homebrew/bin/brew shellenv)"
-brew install node git jq zstd xz sevenzip skopeo podman sqlite
+brew install node git jq zstd xz skopeo podman sqlite
 brew install --cask gcloud-cli
 '
 ```
@@ -211,15 +211,15 @@ brew install --cask gcloud-cli
 >   on `gcloud info --format='value(basic.python_location)'`, so `ai.pkmn.maintenance` `gcloud storage rsync`
 >   doesn't silently skip `/Volumes/Archive` on TCC `EPERM`)
 >
-> alongside `/usr/sbin/taskpolicy`, `/bin/bash`, and `/usr/bin/tar`. (`zstd`/`7z` stage through
-> `/Volumes/Staging` and `/bin/bash`, so they don't need FDA. You can unplug the display afterward.)
+> alongside `/usr/sbin/taskpolicy`, `/bin/bash`, and `/usr/bin/tar`. (`zstd` stages through
+> `/Volumes/Staging` and `/bin/bash`, so it doesn't need FDA. You can unplug the display afterward.)
 
 **Verify Phase 3:**
 
 ```sh
 ssh arena '
 export PATH="/opt/homebrew/bin:$PATH"
-for b in clang codesign git node npm jq zstd 7z skopeo podman sqlite3 gcloud; do printf "%-10s -> %s\n" "$b" "$(command -v "$b")"; done
+for b in clang codesign git node npm jq zstd skopeo podman sqlite3 gcloud; do printf "%-10s -> %s\n" "$b" "$(command -v "$b")"; done
 /opt/homebrew/bin/node -v
 /opt/homebrew/bin/node -e "const {DatabaseSync} = require(\"node:sqlite\"); console.log(\"node:sqlite OK\", new DatabaseSync(\":memory:\").prepare(\"SELECT 1 AS ok\").get());"
 '
@@ -399,13 +399,13 @@ curl -fsS https://pkmn.ai/api/live.json | jq '{updatedAt, stale, live}'   # expe
 ## Phase 7: GCS (`gs://pkmn-arena`), Nightly Archival & Backups
 
 - `arena/coordinator.ts`: compresses completed past-day `.log` dirs into
-  `/Volumes/Archive/logs/<ladder_id>/<YYYY-MM>/<YYYY-MM-DD>.7z` on UTC rollover and builds/uploads
-  `<ladder_id>-logs.tar` for `random` and retired `pools` ladders.
+  `/Volumes/Archive/logs/<ladder_id>/<YYYY-MM>/<YYYY-MM-DD>.tar.zst` on UTC rollover and
+  stream-merges/uploads flat `<ladder_id>-logs.tar.zst` for `random` and retired `pools` ladders.
 - `arena/scripts/maintenance.sh` (`ai.pkmn.maintenance.plist`, daily `10:00 UTC`): acquires
   `/opt/arena/state/maintenance.lock` so `ai.pkmn.arena` pauses new matches (waiting for any
   in-flight `match.lock` to clear), invokes `arena/scripts/archive.sh` (verifies `/Volumes/Archive`
   mount, runs online SQLite `.backup` -> `/Volumes/Archive/db-backups/arena-state-YYYY-MM-DD.sqlite.zst`
-  with 30d retention, 1st-of-month `.tar` rollups, and `gs://pkmn-arena` rsync when
+  with 30d retention, 1st-of-month `.tar.zst` rollups, and `gs://pkmn-arena` rsync when
   `ARENA_GCS_SYNC=1`), then runs a non-fatal `softwareupdate --list` check into
   `/opt/arena/state/updates-status.json`.
 

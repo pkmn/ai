@@ -73,8 +73,8 @@ substrings) to capture only affected states, and `--tolerance <px>` to relax pix
    (`/projects/asterai/`).
 3. **`ladders`:** Active hub, expandable past seasons, pre-launch hub, restarting `#topbar` hub,
    RBY (`Active`/`Best`/`All` with filter-responsive top-10 History chart & capped 10×10 Matchups
-   matrix, secondary `1500` anchor with real 95% CI), VGC `pools`, RAND (`<id>-logs.tar`),
-   `settling` season (`#season-select`), `archived` season (`<id>-logs.tar`), `upcoming` ladder.
+   matrix, secondary `1500` anchor with real 95% CI), VGC `pools`, RAND (`<id>-logs.tar.zst`),
+   `settling` season (`#season-select`), `archived` season (`<id>-logs.tar.zst`), `upcoming` ladder.
 4. **`battles`:** Live VGC (`Initializing (/ready)`, `Team Preview` 6 HP circles, mid-battle 4
    brought, `Game 2 / 2` w/ Game 1 summary, coarse integer live win%, + redacted `P1`/`P2 Known`
    provenance), live Singles
@@ -83,7 +83,7 @@ substrings) to capture only affected states, and `--tolerance <px>` to relax pix
    ticker & `Return to live` button, expanded `RAND` & archived `VGC` replay rows
    (`Game 1`/`2`, revealed project authors + hashes), expanded `[Timeout]`/`[Crash]`/clean rows,
    format filter, Page 2, `Idle`, `Smoke Testing`, `Stale`, empty history.
-5. **`tournaments`:** Completed `#1` (`SF` badges, `1-replays.7z`, expanded game replay), live Bo3
+5. **`tournaments`:** Completed `#1` (`SF` badges, `1-replays.tar.zst`, expanded game replay), live Bo3
    `#2` multi-table (`Table 1` dual-thinking, `Table 2` P1 committed / P2 thinking, idle `● Watch T1`,
    expanded Bo3 `Game 1`/`2`/`3` switcher, offline log fallback), scheduled `#3` (with & without
    entrants).
