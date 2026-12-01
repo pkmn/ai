@@ -158,8 +158,10 @@ if [[ "$(date -u +%d)" == "01" ]]; then
       DAY_ARCHIVES=("${LADDER_DIR}/${PREV_MONTH}"/*.tar.zst)
       if (( ${#DAY_ARCHIVES[@]} > 0 )); then
         node /opt/arena/repo/build/arena/archive merge --preset=solid "$MONTH_ARCHIVE" "${DAY_ARCHIVES[@]}"
+        if [[ -f "$MONTH_ARCHIVE" ]]; then
+          rm -rf "${LADDER_DIR:?}/${PREV_MONTH}"
+        fi
       fi
-      rm -rf "${LADDER_DIR:?}/${PREV_MONTH}"
     fi
   done
 fi

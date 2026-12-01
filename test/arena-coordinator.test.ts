@@ -1360,13 +1360,17 @@ describe('Coordinator', () => {
   test('archive.sh merges monthly .tar.zst archives atomically via arena/archive CLI', () => {
     const script = fs.readFileSync(root('arena', 'scripts', 'archive.sh'), 'utf8');
     const monthIdx = script.search(/MONTH_ARCHIVE=".*LADDER_DIR.*PREV_MONTH.*\.tar\.zst"/);
+    const guardIdx = script.search(/if \(\( \$\{#DAY_ARCHIVES\[@\]\} > 0 \)\); then/);
     const mergeIdx = script.search(
       /node \/opt\/arena\/repo\/build\/arena\/archive merge --preset=solid "\$MONTH_ARCHIVE"/
     );
     const rmIdx = script.search(/rm -rf ".*LADDER_DIR.*PREV_MONTH.*"/);
+    const closeGuardIdx = script.indexOf('\n      fi', guardIdx);
     expect(monthIdx).toBeGreaterThan(0);
-    expect(mergeIdx).toBeGreaterThan(monthIdx);
+    expect(guardIdx).toBeGreaterThan(monthIdx);
+    expect(mergeIdx).toBeGreaterThan(guardIdx);
     expect(rmIdx).toBeGreaterThan(mergeIdx);
+    expect(rmIdx).toBeLessThan(closeGuardIdx);
   });
 
   test('archive.sh stages SQLite backup and zstd compression outside /Volumes/Archive', () => {
