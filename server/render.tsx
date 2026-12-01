@@ -49,7 +49,7 @@ const SERIES_COLORS = [
   'var(--hl-string)',
   'var(--hl-name)',
   'var(--hl-keyword)',
-  'var(--hl-number)',
+  'var(--orb-yellow)',
   'var(--hl-literal)',
   'var(--chart-7)',
   'var(--chart-8)',
