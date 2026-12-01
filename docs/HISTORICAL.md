@@ -186,7 +186,7 @@ $\frac{2}{N(N-1)(N-2)}$, incentivizing pool poisoning):
 | **Execution** | Sequential (`ponder = false`; `SIGSTOP` / `podman pause`). | Concurrent (`ponder = true`; overlapping simultaneous turns + pondering). |
 | **Sandbox** | macOS Seatbelt + `limit.c` + `pf` (or `krunkit`). | Rootless `bwrap --unshare-all` (RO rootfs + `/tmp` tmpfs) + KVM hypervisor isolation. |
 | **Clock** | Local `performance.now()`. | Measured on-VM in `/opt/arena/bin/tourney-agent` (`ARENA_TURN_MS`), excluding SSH RTT. |
-| **Teams & Replays** | 2-game swapped-team (`\|utm\|`) blind pairs; logs hidden (`pools` published once `archived`). | Standalone BYOT (`/utm`) or locked $2M$-team blind-pair book; public live broadcast & replays. |
+| **Teams & Replays** | 2-game swapped-team (`\|utm\|`) blind pairs; logs hidden (`pools` published once `settling`/`archived`). | Standalone BYOT (`/utm`) or locked $2M$-team blind-pair book; public live broadcast & replays. |
 
 ### 6.2 Cloud GPU Sizing (`2× g2-custom-24-49152` Spot)
 

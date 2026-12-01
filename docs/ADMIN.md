@@ -47,7 +47,7 @@ concurrent use alongside `pkmn.ai-server`, which auto-invalidates its ETag cache
 | `upload-ladder-teams <ladder_id> <file>` | Validate and atomically replace `harvested` teams in `ladder_teams`. |
 | `rotate-ladder <old_id> --name "..." [--new <id> ...]` | Transition `<old_id>` to `settling`/`archived` and optionally stage `<new_id>`. |
 | `install-sim <ver> [--sim <spec> ...]` | Install isolated `@pkmn/sim` under `sim/<ver>/` and verify worker boot. |
-| `publish-ladder-archive <ladder_id> <file>` | Publish `<ladder_id>-logs.tar.zst` (`random` or `archived` `pools` ladders). |
+| `publish-ladder-archive <ladder_id> <file>` | Publish `<ladder_id>-logs.tar.zst` (`random` or `settling`/`archived` `pools` ladders). |
 | `create-tournament <id> --name "..." --format <fmt> --version <ver> ...` | Create/update a tournament (`scheduled`/`running`/`completed`). |
 | `seed-tournament <id>` | Lock entrants and assign 1-based Berger seeds by conservative rating. |
 | `set-tournament-status <id> <status>` | Set tournament to `scheduled`, `running` (`#topbar` `● LIVE`), or `completed`. |
@@ -182,9 +182,10 @@ npm run pkmn -- set-anchor gen1ou20261109 metamon 1.0.0   # e.g. foul-play 1.0.0
 npm run pkmn -- set-ladder-status gen1ou20261109 active
 ```
 
-Statuses flow `upcoming -> active -> settling -> archived`. Commit the matching `status:` in
-`config/ladders.yml` (`syncLadders` never downgrades `active`/`settling`/`archived` -> `upcoming` or
-`archived` -> `settling`).
+Statuses flow `upcoming -> active -> settling -> archived` (`settling` and `archived` are one-way and
+cannot be transitioned backwards via `set-ladder-status` or `rotate-ladder`). Commit the matching
+`status:` in `config/ladders.yml` (`syncLadders` never downgrades `active`/`settling`/`archived` ->
+`upcoming` or `archived` -> `settling`).
 
 ### Installing a New `@pkmn/sim` Version
 
@@ -228,12 +229,13 @@ npm run pkmn -- replay-ratings            # all active/settling ladders
 npm run pkmn -- replay-ratings gen3ou20261109
 ```
 
-### Publishing Retired `pools` Archives (`<ladder_id>-logs.tar.zst`)
+### Publishing Closed `pools` Archives (`<ladder_id>-logs.tar.zst`)
 
-`harvested` ladders never publish logs/teams; `random` ladders publish live `.log` replays and
-`<id>-logs.tar.zst`; `pools` ladders stage `.log` files in `public/arena/ladders/.private/<id>/` and
-promote them—alongside `<id>-logs.tar.zst` and dynamic `/arena/ladders/<id>/teams.json`—**strictly
-after** `status = 'archived'`:
+`harvested` ladders never publish logs/teams; `random` ladders publish live `.log` replays and daily
+rolling `<id>-logs.tar.zst`; `pools` ladders stage `.log` files in
+`public/arena/ladders/.private/<id>/` while open (`upcoming`/`active`) and promote them—alongside
+live battle broadcasts, daily rolling `<id>-logs.tar.zst` (finalized on `archived`), and dynamic
+`/arena/ladders/<id>/teams.json`—once `status IN ('settling', 'archived')`:
 
 ```sh
 # Local on pkmn.ai:

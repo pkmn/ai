@@ -107,8 +107,9 @@ Repo-specific style, naming, and architecture rules alongside `@pkmn/eslint-conf
   `/arena/battles/` (live + paginated history via `GET /api/battles.json`), `/projects/:slug/`. Emit
   `.json` (`/<path>.json` === `/<path>/index.json`) **only** for SQLite-backed pages (`/arena`,
   `/arena/ladders/*`, `/arena/tournaments/*`, `/arena/battles`, `/projects/:slug`, `/account`), never
-  static YAML/BibTeX/Djot/git pages. Publish `pools` battle logs and `teams.json` **only** after
-  `status = 'archived'`.
+  static YAML/BibTeX/Djot/git pages. Publish `pools` live details, battle logs, `teams.json`, and
+  rolling `.tar.zst` archives once `status IN ('settling', 'archived')` (and disallow backward status
+  transitions from `settling` or `archived`).
 - **Qualification (`pending` vs `qualified`):** `qualified: false` (`agents.status = 'pending'`)
   intentionally grants `/wiki*` editing and scheduled tournament submissions (`/account/`), gating
   only continuous ladders behind `qualified: true`. Only `disabled` accounts are blocked from

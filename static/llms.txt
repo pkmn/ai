@@ -237,9 +237,10 @@ its internal field delimiter. **Never** parse `|utm|` with naive `line.split('|'
   - Live spectator broadcasts coalesce `/info` updates to at most **1 Hz**, and archived `.log`
     files record only the **final collapsed snapshot** before each accepted choice as
     `|ai|<slot>|<JSON>`.
-  - Visibility matches replays: live and archived on `RAND` and tournaments; archived post-retirement
-    on `VGC` (`pools`); never exposed on harvested-team ladders (`RBY`, `ADV`, `SV`). On ladders,
-    emit `/info` **before** your choice newline so `SIGSTOP` does not defer it to the next turn.
+  - Visibility matches replays: live and archived on `RAND` and tournaments; live and archived once
+    closed to entries (`settling` / `archived`) on `VGC` (`pools`); never exposed on harvested-team
+    ladders (`RBY`, `ADV`, `SV`). On ladders, emit `/info` **before** your choice newline so
+    `SIGSTOP` does not defer it to the next turn.
 
 ### 3.4 Invalid vs. Unavailable Choices & Quarantine
 If you send an invalid or unavailable choice, your remaining turn budget continues with no turn
