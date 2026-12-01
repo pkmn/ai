@@ -2242,6 +2242,7 @@ function buildBattlesScript(
     let es;
     let pollLive;
     let catchUpNextSnapshot = false;
+    let lastForegroundAt = 0;
 
     const applySnapshot = next => {
       if (!next) return;
@@ -2274,7 +2275,9 @@ function buildBattlesScript(
     if (typeof EventSource !== 'undefined') {
       es = new EventSource('/api/battles/stream');
       es.addEventListener('error', () => {
-        if (document.hidden) catchUpNextSnapshot = true;
+        if (document.hidden || Date.now() - lastForegroundAt < 10000) {
+          catchUpNextSnapshot = true;
+        }
       });
       es.addEventListener('snapshot', ev => {
         try {
@@ -2332,13 +2335,14 @@ function buildBattlesScript(
     }
 
     const onReturnFromBackground = () => {
+      lastForegroundAt = Date.now();
       if (es && es.readyState !== EventSource.OPEN) {
         catchUpNextSnapshot = true;
-      }
-      catchUpAfterBackground();
-      if (pollLive) {
+      } else if (pollLive) {
         catchUpNextSnapshot = true;
         void pollLive();
+      } else {
+        catchUpAfterBackground();
       }
     };
     document.addEventListener('visibilitychange', () => {
