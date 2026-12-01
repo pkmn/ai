@@ -29,6 +29,7 @@ export interface TournamentEntrantView extends TournamentEntrantRow {
 export interface AgentTournamentEntryView {
   tournamentId: string;
   tournamentName: string;
+  tournamentFormat: string;
   tournamentStatus: 'scheduled' | 'running' | 'completed';
   startsAt: number;
   version: string;
@@ -141,6 +142,7 @@ interface RawAgentTournamentEntryRow {
   agent_id?: number;
   tournament_id: string;
   tournament_name: string;
+  tournament_format: string;
   tournament_status: 'scheduled' | 'running' | 'completed';
   starts_at: number;
   version: string;
@@ -158,6 +160,7 @@ interface RawAgentTournamentEntryRow {
 const AGENT_TOURNAMENT_ENTRY_COLS = `
   te.tournament_id,
   t.name AS tournament_name,
+  t.format AS tournament_format,
   t.status AS tournament_status,
   t.starts_at,
   av.version,
@@ -186,6 +189,7 @@ function mapAgentTournamentEntry(r: RawAgentTournamentEntryRow): AgentTournament
   return {
     tournamentId: r.tournament_id,
     tournamentName: r.tournament_name,
+    tournamentFormat: r.tournament_format,
     tournamentStatus: r.tournament_status,
     startsAt: r.starts_at,
     version: r.version,

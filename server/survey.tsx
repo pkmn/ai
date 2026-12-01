@@ -363,8 +363,7 @@ function resolveUserContext(
     if (tourEntry.tournamentStatus !== 'scheduled' && tourEntry.tournamentStatus !== 'running') {
       continue;
     }
-    const tour = database.getTournament(tourEntry.tournamentId);
-    const mapped = tour ? mapSimFormatToSurveyId(tour.format) : undefined;
+    const mapped = mapSimFormatToSurveyId(tourEntry.tournamentFormat);
     if (mapped) enteredSet.add(mapped);
   }
 
