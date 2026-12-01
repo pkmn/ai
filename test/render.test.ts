@@ -5367,7 +5367,7 @@ describe('navigation cross-links', () => {
     expect(linkIdx).toBeLessThan(historyIdx);
   });
 
-  test('pre-filters /arena/battles/?slot=:slot on SSR and falls back on unknown slot', async () => {
+  test('pre-filters /arena/battles/?slot=:slot on SSR', async () => {
     const rbyHtml = await h.getText('/arena/battles/?slot=rby');
     expect(rbyHtml).toContain('id="bf-rby" value="rby" checked');
     expect(rbyHtml).not.toContain('id="bf-all" value="all" checked');
@@ -5378,7 +5378,9 @@ describe('navigation cross-links', () => {
     expect(vgcHtml).not.toContain('id="bf-all" value="all" checked');
     expect(vgcHtml).not.toContain('data-fmt="rby"');
     expect(vgcHtml).toContain('No completed battles yet.');
+  });
 
+  test('falls back to all formats on unknown /arena/battles/?slot=', async () => {
     const fallbackHtml = await h.getText('/arena/battles/?slot=nonexistent');
     expect(fallbackHtml).toContain('id="bf-all" value="all" checked');
     expect(fallbackHtml).toContain('data-fmt="rby"');
