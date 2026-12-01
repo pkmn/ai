@@ -3467,17 +3467,7 @@ export class Runner {
           p => (p.agentI === idx1 && p.agentJ === idx2) || (p.agentI === idx2 && p.agentJ === idx1)
         );
         if (pair) {
-          pick = {
-            info: pair.info,
-            focus: pair.focus,
-            repeat: pair.repeat,
-            aging: mmLadder.aging.multiplier,
-            residency: pair.residency,
-            score: pair.score * mmLadder.aging.multiplier,
-            pairMatches: pair.pairMatches,
-            seDiffElo: pair.seDiffElo,
-            variance: pair.variance,
-          };
+          pick = ratings.toPickBreakdown(pair, mmLadder.aging.multiplier);
         }
       }
       const liveMatch: arena.LiveMatch = {

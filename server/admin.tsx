@@ -2565,22 +2565,7 @@ function renderLaddersSection(
                         {nextPair && (
                           <span>
                             <span className='muted'>Next:</span>{' '}
-                            <tt className='c-info'>
-                              Info {nextPair.breakdown.info.toFixed(3)}
-                            </tt>{' × '}
-                            <tt className='c-focus'>
-                              Focus {nextPair.breakdown.focus.toFixed(2)}
-                            </tt>{' × '}
-                            <tt className='c-rep'>
-                              Repeat {nextPair.breakdown.repeat.toFixed(2)}
-                            </tt>{' × '}
-                            <tt className='c-age'>
-                              Aging {nextPair.breakdown.aging.toFixed(2)}
-                            </tt>{' × '}
-                            <tt className='c-res'>
-                              Res {nextPair.breakdown.residency.toFixed(2)}
-                            </tt>{' = '}
-                            <strong><tt>{nextPair.breakdown.score.toFixed(3)}</tt></strong>
+                            {matchmaking.renderPickFactors(nextPair.breakdown)}
                           </span>
                         )}
                       </div>

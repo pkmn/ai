@@ -38,10 +38,6 @@ const MATH = {
   ),
 };
 
-function safeJson(value: unknown): string {
-  return JSON.stringify(value).replace(/</g, '\\u003c').replace(/-->/g, '--\\u003e');
-}
-
 function renderAgentCell(
   agent: Pick<arena.MatchmakingAgentData, 'name' | 'version' | 'href'>,
   bold = false
@@ -69,18 +65,24 @@ export function renderMatchupInline(
   );
 }
 
+export function renderPickFactors(pick: ratings.MatchPickBreakdown): util.Child {
+  return (
+    <>
+      <tt className='c-info'>Info {pick.info.toFixed(3)}</tt>{' × '}
+      <tt className='c-focus'>Focus {pick.focus.toFixed(2)}</tt>{' × '}
+      <tt className='c-rep'>Repeat {pick.repeat.toFixed(2)}</tt>{' × '}
+      <tt className='c-age'>Aging {pick.aging.toFixed(2)}</tt>{' × '}
+      <tt className='c-res'>Res {pick.residency.toFixed(2)}</tt>
+      {' = '}
+      <strong><tt>{pick.score.toFixed(3)}</tt></strong>
+    </>
+  );
+}
+
 export function renderPickReason(pick: ratings.MatchPickBreakdown): util.Child {
   return (
     <div className='live-pick-reason'>
-      <span>
-        <tt className='c-info'>Info {pick.info.toFixed(3)}</tt>{' × '}
-        <tt className='c-focus'>Focus {pick.focus.toFixed(2)}</tt>{' × '}
-        <tt className='c-rep'>Repeat {pick.repeat.toFixed(2)}</tt>{' × '}
-        <tt className='c-age'>Aging {pick.aging.toFixed(2)}</tt>{' × '}
-        <tt className='c-res'>Res {pick.residency.toFixed(2)}</tt>
-        {' = '}
-        <strong><tt>{pick.score.toFixed(3)}</tt></strong>
-      </span>
+      <span>{renderPickFactors(pick)}</span>
     </div>
   );
 }
@@ -193,7 +195,7 @@ interface SerializedLadderPayload {
     hot: boolean;
     playable: boolean;
   }>;
-  pairs: arena.MatchmakingPairData[];
+  pairs: ratings.PairMatchCounts[];
 }
 
 interface ClientPayload {
@@ -315,6 +317,106 @@ function renderSsrQueueRows(
   });
 }
 
+function renderQueueTable(
+  steps: readonly ratings.ProjectedMatchStep[],
+  laddersById: ReadonlyMap<string, arena.MatchmakingLadderSummary>,
+  opts: {hasCrossColumns: boolean; showCross: boolean}
+): util.Child {
+  const {hasCrossColumns, showCross} = opts;
+  return (
+    <div className='table-wrap'>
+      <table className='mm-table' id='mm-queue-table'>
+        <thead>
+          <tr>
+            <th title='Projected match order (1 = next scheduled match)'>#</th>
+            {hasCrossColumns && (
+              <th
+                id='mm-ladder-th'
+                className={showCross ? undefined : 'hide'}
+                title='Ladder selected for this projected match'
+              >
+                Ladder
+              </th>
+            )}
+            <th>Player 1</th>
+            <th>Player 2</th>
+            <th
+              className='center'
+              title='E: Expected Fisher · W: 2–0 P1 · T: 1–1 · L: 0–2 P2'
+            >
+              Outcome
+            </th>
+            <th
+              className='num col-info c-info'
+              title='Expected Shannon information gain (nats) from Davidson MAP covariance'
+            >
+              Info
+            </th>
+            <th
+              className='num col-focus c-focus'
+              title='Top-of-ladder focus weight √(w_i w_j) (α = 0.45)'
+            >
+              Focus
+            </th>
+            <th
+              className='num col-rep c-rep'
+              title='Pairwise repeat damper 1 / (1 + 0.15 m_ij)'
+            >
+              Repeat
+            </th>
+            {hasCrossColumns && (
+              <th
+                id='mm-age-th'
+                className={`num col-age c-age${showCross ? '' : ' hide'}`}
+                title='Cross-ladder aging multiplier 1 + 0.50 × (wait / K)'
+              >
+                Aging
+              </th>
+            )}
+            <th
+              className='num col-res c-res'
+              title='Runner SSD residency bonus (1.15× both hot, 1.05× one hot, 1.00× cold)'
+            >
+              Res
+            </th>
+            <th className='num' title='Effective matchmaking priority score'>Score</th>
+          </tr>
+        </thead>
+        <tbody id='mm-queue-tbody'>
+          {renderSsrQueueRows(steps, laddersById, showCross)}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function renderDisclosureShell(opts: {
+  summary: util.Child;
+  includeAging: boolean;
+  payload: ClientPayload;
+  children: util.Child;
+}): util.Child {
+  return (
+    <section id='matchmaking'>
+      <details id='matchmaking-details' className='mm-disclosure'>
+        <summary>
+          <span className='mm-summary-title'>
+            <span className='mm-disclosure-arrow' aria-hidden='true'>{'\u25b8'}</span>
+            Matchmaking
+          </span>
+          <span id='mm-summary' className='mm-summary-meta'>{opts.summary}</span>
+        </summary>
+        <div className='mm-disclosure-body'>
+          {renderFormulaBox(opts.includeAging)}
+          {opts.children}
+        </div>
+      </details>
+      <script type='application/json' id='mm-data'>{util.raw(util.safeJson(opts.payload))}</script>
+      <script>{util.raw(CLIENT_SCRIPT)}</script>
+    </section>
+  );
+}
+
 export function renderBattlesSection(
   snapshot: arena.MatchmakingSnapshot,
   initialSlot: 'all' | db.LadderSlot = 'all'
@@ -377,201 +479,134 @@ export function renderBattlesSection(
     ladders: playable.map(serializeLadder),
   };
 
-  return (
-    <section id='matchmaking'>
-      <details id='matchmaking-details' className='mm-disclosure'>
-        <summary>
-          <span className='mm-summary-title'>
-            <span className='mm-disclosure-arrow' aria-hidden='true'>{'\u25b8'}</span>
-            Matchmaking
-          </span>
-          <span id='mm-summary' className='mm-summary-meta'>{summaryNode}</span>
-        </summary>
-        <div className='mm-disclosure-body'>
-          {renderFormulaBox(showCross)}
-          <div className='mm-subnav-bar'>
-            {playable.length > 1 ? (
-              <nav className='subnav mm-tab-nav' aria-label='Matchmaking format'>
-                <ul>
-                  <li>
-                    <input
-                      type='radio'
-                      name='mmscope'
-                      id='mms-all'
-                      value='all'
-                      checked={scope === 'all'}
-                    />
-                    <label htmlFor='mms-all'>All</label>
-                  </li>
-                  {playable.map(l => (
-                    <>
-                      {' — '}
-                      <li>
-                        <input
-                          type='radio'
-                          name='mmscope'
-                          id={`mms-${l.id}`}
-                          value={l.id}
-                          data-slot={l.slot}
-                          checked={scope === l.id}
-                        />
-                        <label htmlFor={`mms-${l.id}`}>{labelFor(l)}</label>
-                      </li>
-                    </>
-                  ))}
-                </ul>
-              </nav>
-            ) : undefined}
-            <button id='mm-reset' type='button' className='link-btn hide'>Reset</button>
-          </div>
-          <div id='mm-cross-wrap' className={showCross ? undefined : 'hide'}>
-            <div className='sub-heading'>Ladders</div>
-            <div className='table-wrap'>
-              <table className='mm-table' id='mm-cross-table'>
-                <thead>
-                  <tr>
-                    <th title='Active or settling ladder'>Ladder</th>
-                    <th className='num' title='Eligible active entrants competing on this ladder'>
-                      Active
-                    </th>
-                    <th
-                      className='num'
-                      title={
-                        'Global matches since this ladder last played / starvation limit (4K); ' +
-                        'forced next at 4K'
-                      }
-                    >
-                      Wait
-                    </th>
-                    <th
-                      className='num col-age c-age'
-                      title='Cross-ladder aging multiplier: 1 + 0.50 × (wait / K)'
-                    >
-                      Aging
-                    </th>
-                    <th title='Highest-scoring next matchup on this ladder'>Top Candidate</th>
-                    <th
-                      className='num'
-                      title={
-                        'Top candidate effective priority score ' +
-                        '(Info × Focus × Repeat × Aging × Res)'
-                      }
-                    >
-                      Score
-                    </th>
-                  </tr>
-                </thead>
-                <tbody id='mm-cross-tbody'>
-                  {sortedSummaries.map((l, idx) => {
-                    const pct = l.aging.maxWait > 0
-                      ? Math.min(100, Math.round((l.aging.wait / l.aging.maxWait) * 100))
-                      : 0;
-                    const fillCls =
-                      l.aging.starved || pct >= 80 ? 'danger' : pct >= 50 ? 'warn' : 'ok';
-                    const tp = l.topPair;
-                    return (
-                      <tr>
-                        <td>{idx === 0 ? <strong>{labelFor(l)}</strong> : labelFor(l)}</td>
-                        <td className='num'>{l.activeCount}</td>
-                        <td className='num'>
-                          <span className='mini-bar-wrap'>
-                            <span className='mini-bar'>
-                              <span
-                                className={`mini-bar-fill ${fillCls}`}
-                                style={`width:${pct}%`}
-                              />
-                            </span>
-                            <tt>{l.aging.wait}/{l.aging.maxWait}</tt>
-                          </span>
-                        </td>
-                        <td className='num col-age'>{l.aging.multiplier.toFixed(2)}×</td>
-                        <td>
-                          {tp
-                            ? renderMatchupInline(l.agents[tp.agentI], l.agents[tp.agentJ])
-                            : <span className='muted'>—</span>}
-                        </td>
-                        <td className='num'>
-                          {tp
-                            ? (idx === 0
-                              ? <strong>{tp.breakdown.score.toFixed(3)}</strong>
-                              : tp.breakdown.score.toFixed(3))
-                            : '—'}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </div>
-          <div className='sub-heading' id='mm-queue-heading'>
-            {showCross ? 'Queue' : `${scopedLadder!.name} queue`}
-          </div>
+  return renderDisclosureShell({
+    summary: summaryNode,
+    includeAging: showCross,
+    payload,
+    children: (
+      <>
+        <div className='mm-subnav-bar'>
+          {playable.length > 1 ? (
+            <nav className='subnav mm-tab-nav' aria-label='Matchmaking format'>
+              <ul>
+                <li>
+                  <input
+                    type='radio'
+                    name='mmscope'
+                    id='mms-all'
+                    value='all'
+                    checked={scope === 'all'}
+                  />
+                  <label htmlFor='mms-all'>All</label>
+                </li>
+                {playable.map(l => (
+                  <>
+                    {' — '}
+                    <li>
+                      <input
+                        type='radio'
+                        name='mmscope'
+                        id={`mms-${l.id}`}
+                        value={l.id}
+                        data-slot={l.slot}
+                        checked={scope === l.id}
+                      />
+                      <label htmlFor={`mms-${l.id}`}>{labelFor(l)}</label>
+                    </li>
+                  </>
+                ))}
+              </ul>
+            </nav>
+          ) : undefined}
+          <button id='mm-reset' type='button' className='link-btn hide'>Reset</button>
+        </div>
+        <div id='mm-cross-wrap' className={showCross ? undefined : 'hide'}>
+          <div className='sub-heading'>Ladders</div>
           <div className='table-wrap'>
-            <table className='mm-table' id='mm-queue-table'>
+            <table className='mm-table' id='mm-cross-table'>
               <thead>
                 <tr>
-                  <th title='Projected match order (1 = next scheduled match)'>#</th>
-                  <th
-                    id='mm-ladder-th'
-                    className={showCross ? undefined : 'hide'}
-                    title='Ladder selected for this projected match'
-                  >
-                    Ladder
-                  </th>
-                  <th>Player 1</th>
-                  <th>Player 2</th>
-                  <th
-                    className='center'
-                    title='E: Expected Fisher · W: 2–0 P1 · T: 1–1 · L: 0–2 P2'
-                  >
-                    Outcome
+                  <th title='Active or settling ladder'>Ladder</th>
+                  <th className='num' title='Eligible active entrants competing on this ladder'>
+                    Active
                   </th>
                   <th
-                    className='num col-info c-info'
-                    title='Expected Shannon information gain (nats) from Davidson MAP covariance'
+                    className='num'
+                    title={
+                      'Global matches since this ladder last played / starvation limit (4K); ' +
+                      'forced next at 4K'
+                    }
                   >
-                    Info
+                    Wait
                   </th>
                   <th
-                    className='num col-focus c-focus'
-                    title='Top-of-ladder focus weight √(w_i w_j) (α = 0.45)'
-                  >
-                    Focus
-                  </th>
-                  <th
-                    className='num col-rep c-rep'
-                    title='Pairwise repeat damper 1 / (1 + 0.15 m_ij)'
-                  >
-                    Repeat
-                  </th>
-                  <th
-                    id='mm-age-th'
-                    className={`num col-age c-age${showCross ? '' : ' hide'}`}
-                    title='Cross-ladder aging multiplier 1 + 0.50 × (wait / K)'
+                    className='num col-age c-age'
+                    title='Cross-ladder aging multiplier: 1 + 0.50 × (wait / K)'
                   >
                     Aging
                   </th>
+                  <th title='Highest-scoring next matchup on this ladder'>Top Candidate</th>
                   <th
-                    className='num col-res c-res'
-                    title='Runner SSD residency bonus (1.15× both hot, 1.05× one hot, 1.00× cold)'
+                    className='num'
+                    title={
+                      'Top candidate effective priority score ' +
+                      '(Info × Focus × Repeat × Aging × Res)'
+                    }
                   >
-                    Res
+                    Score
                   </th>
-                  <th className='num' title='Effective matchmaking priority score'>Score</th>
                 </tr>
               </thead>
-              <tbody id='mm-queue-tbody'>
-                {renderSsrQueueRows(steps, laddersById, showCross)}
+              <tbody id='mm-cross-tbody'>
+                {sortedSummaries.map((l, idx) => {
+                  const pct = l.aging.maxWait > 0
+                    ? Math.min(100, Math.round((l.aging.wait / l.aging.maxWait) * 100))
+                    : 0;
+                  const fillCls =
+                    l.aging.starved || pct >= 80 ? 'danger' : pct >= 50 ? 'warn' : 'ok';
+                  const tp = l.topPair;
+                  return (
+                    <tr>
+                      <td>{idx === 0 ? <strong>{labelFor(l)}</strong> : labelFor(l)}</td>
+                      <td className='num'>{l.activeCount}</td>
+                      <td className='num'>
+                        <span className='mini-bar-wrap'>
+                          <span className='mini-bar'>
+                            <span
+                              className={`mini-bar-fill ${fillCls}`}
+                              style={`width:${pct}%`}
+                            />
+                          </span>
+                          <tt>{l.aging.wait}/{l.aging.maxWait}</tt>
+                        </span>
+                      </td>
+                      <td className='num col-age'>{l.aging.multiplier.toFixed(2)}×</td>
+                      <td>
+                        {tp
+                          ? renderMatchupInline(l.agents[tp.agentI], l.agents[tp.agentJ])
+                          : <span className='muted'>—</span>}
+                      </td>
+                      <td className='num'>
+                        {tp
+                          ? (idx === 0
+                            ? <strong>{tp.breakdown.score.toFixed(3)}</strong>
+                            : tp.breakdown.score.toFixed(3))
+                          : '—'}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
         </div>
-      </details>
-      <script type='application/json' id='mm-data'>{util.raw(safeJson(payload))}</script>
-      <script>{util.raw(CLIENT_SCRIPT)}</script>
-    </section>
-  );
+        <div className='sub-heading' id='mm-queue-heading'>
+          {showCross ? 'Queue' : `${scopedLadder!.name} queue`}
+        </div>
+        {renderQueueTable(steps, laddersById, {hasCrossColumns: true, showCross})}
+      </>
+    ),
+  });
 }
 
 export function renderLadderSection(
@@ -630,303 +665,250 @@ export function renderLadderSection(
     ladders: [serializeLadder(ladder)],
   };
 
-  return (
-    <section id='matchmaking'>
-      <details id='matchmaking-details' className='mm-disclosure'>
-        <summary>
-          <span className='mm-summary-title'>
-            <span className='mm-disclosure-arrow' aria-hidden='true'>{'\u25b8'}</span>
-            Matchmaking
-          </span>
-          <span id='mm-summary' className='mm-summary-meta'>{summaryNode}</span>
-        </summary>
-        <div className='mm-disclosure-body'>
-          {renderFormulaBox(false)}
-          <div className='mm-subnav-bar'>
-            <nav className='subnav mm-tab-nav' aria-label='Matchmaking view'>
-              <ul>
-                <li>
-                  <input type='radio' name='mmtab' id='mm-tab-queue' value='queue' checked />
-                  <label htmlFor='mm-tab-queue'>Queue</label>
-                </li>
-                {' — '}
-                <li>
-                  <input type='radio' name='mmtab' id='mm-tab-entrants' value='entrants' />
-                  <label htmlFor='mm-tab-entrants'>Entrants</label>
-                </li>
-                {' — '}
-                <li>
-                  <input type='radio' name='mmtab' id='mm-tab-pairs' value='pairs' />
-                  <label htmlFor='mm-tab-pairs'>Pairs</label>
-                </li>
-              </ul>
-            </nav>
-            <button id='mm-reset' type='button' className='link-btn hide'>Reset</button>
-          </div>
-          <div id='mm-pane-queue'>
-            <div className='table-wrap'>
-              <table className='mm-table' id='mm-queue-table'>
-                <thead>
-                  <tr>
-                    <th title='Projected match order (1 = next scheduled match)'>#</th>
-                    <th>Player 1</th>
-                    <th>Player 2</th>
-                    <th
-                      className='center'
-                      title='E: Expected Fisher · W: 2–0 P1 · T: 1–1 · L: 0–2 P2'
-                    >
-                      Outcome
-                    </th>
-                    <th
-                      className='num col-info c-info'
-                      title='Expected Shannon information gain (nats) from Davidson MAP covariance'
-                    >
-                      Info
-                    </th>
-                    <th
-                      className='num col-focus c-focus'
-                      title='Top-of-ladder focus weight √(w_i w_j) (α = 0.45)'
-                    >
-                      Focus
-                    </th>
-                    <th
-                      className='num col-rep c-rep'
-                      title='Pairwise repeat damper 1 / (1 + 0.15 m_ij)'
-                    >
-                      Repeat
-                    </th>
-                    <th
-                      className='num col-res c-res'
-                      title='Runner SSD residency bonus (1.15× both hot, 1.05× one hot, 1.00× cold)'
-                    >
-                      Res
-                    </th>
-                    <th className='num' title='Effective matchmaking priority score'>Score</th>
-                  </tr>
-                </thead>
-                <tbody id='mm-queue-tbody'>
-                  {renderSsrQueueRows(queueSteps, laddersById, false)}
-                </tbody>
-              </table>
-            </div>
-          </div>
-          <div id='mm-pane-entrants' className='hide'>
-            <util.PaginatedTable
-              className='mm-table'
-              tbodyId='mm-entrants-tbody'
-              head={
-                <tr>
-                  <th>Agent</th>
-                  <th className='num' title='Current Davidson MAP Elo and 95% confidence interval'>
-                    Elo
-                  </th>
-                  <th className='num' title='Completed matches on this ladder'>Matches</th>
-                  <th
-                    className='num'
-                    title='Current rating rank / optimistic upper-confidence-bound rank (θ + 1.96σ)'
-                  >
-                    Rank / UCB
-                  </th>
-                  <th
-                    className='num col-focus c-focus'
-                    title='Per-entrant top-of-ladder focus weight w_i (α = 0.45)'
-                  >
-                    Focus
-                  </th>
-                  <th
-                    className='num'
-                    title={
-                      `First projected match slot (1–${ENTRANT_ROLLOUT_STEPS}) featuring this ` +
-                      `entrant (— if not in next ${ENTRANT_ROLLOUT_STEPS})`
-                    }
-                  >
-                    Next
-                  </th>
-                  <th
-                    title={
-                      `Projected appearances in the next ${ENTRANT_ROLLOUT_STEPS} matches on ` +
-                      `this ladder (share of ${ENTRANT_ROLLOUT_STEPS * 2} player slots)`
-                    }
-                  >
-                    Next {ENTRANT_ROLLOUT_STEPS}
-                  </th>
-                </tr>
-              }
-              pager={{
-                id: 'mm-entrants-pager',
-                label: 'Entrants pagination',
-                total: playableIndices.length,
-                singular: 'entrant',
-                plural: 'entrants',
-              }}
-            >
-              {playableIndices.map((i, idx) => {
-                const a = ladder.agents[i];
-                const nextSlot = firstSeen[i];
-                const added = addedCounts[i];
-                const sharePct = Math.round((added / (ENTRANT_ROLLOUT_STEPS * 2)) * 100);
-                const pctWidth = Math.round((added / maxAdded) * 100);
-                return (
-                  <tr className={idx >= util.TABLE_PAGE_SIZE ? 'hide' : undefined}>
-                    <td>{renderAgentCell(a)}</td>
-                    <td className='num'>
-                      {Math.round(a.elo)}{' '}
-                      <span className='muted'>±{Math.round(1.96 * a.se)}</span>
-                    </td>
-                    <td className='num'>{a.matches}</td>
-                    <td className='num'>
-                      #{ladder.evaluation!.rank[i] + 1} / #{ladder.evaluation!.ucbRank[i] + 1}
-                    </td>
-                    <td className='num col-focus'>
-                      {ladder.evaluation!.topWeight[i].toFixed(2)}×
-                    </td>
-                    <td className='num'>
-                      {nextSlot === 1
-                        ? <strong>1</strong>
-                        : nextSlot !== undefined
-                          ? String(nextSlot)
-                          : (
-                            <span
-                              className='muted'
-                              title={
-                                `Not projected within the next ${ENTRANT_ROLLOUT_STEPS} matches`
-                              }
-                            >
-                              —
-                            </span>
-                          )}
-                    </td>
-                    <td>
-                      <span className='mini-bar-wrap'>
-                        <span className='mini-bar'>
-                          <span className='mini-bar-fill' style={`width:${pctWidth}%`} />
-                        </span>
-                        <tt>+{added}</tt> <span className='muted'>({sharePct}%)</span>
-                      </span>
-                    </td>
-                  </tr>
-                );
-              })}
-            </util.PaginatedTable>
-          </div>
-          <div id='mm-pane-pairs' className='hide'>
-            <div className='mm-pairs-filter'>
-              <select
-                id='mm-pair-filter'
-                className='min-select'
-                aria-label='Filter pairs by agent'
-              >
-                <option value='all'>All agents</option>
-                {playableIndices.map(i => {
-                  const a = ladder.agents[i];
-                  return <option value={String(i)}>{a.name} {a.version}</option>;
-                })}
-              </select>
-            </div>
-            <util.PaginatedTable
-              className='mm-table'
-              tbodyId='mm-pairs-tbody'
-              head={
-                <tr>
-                  <th title='Priority rank among eligible pairs'>#</th>
-                  <th>Pair</th>
-                  <th className='num' title='Completed head-to-head matches between these versions'>
-                    m<sub>ij</sub>
-                  </th>
-                  <th className='num' title='Absolute Elo difference between the two versions'>
-                    ΔElo
-                  </th>
-                  <th
-                    className='num'
-                    title='Correlated standard error of the pairwise Elo difference'
-                  >
-                    SE(Δ)
-                  </th>
-                  <th
-                    className='num'
-                    title='Expected Davidson Fisher information per match at Δ_ij'
-                  >
-                    v(Δ)
-                  </th>
-                  <th
-                    className='num col-info c-info'
-                    title='Expected Shannon information gain (nats) from Davidson MAP covariance'
-                  >
-                    Info
-                  </th>
-                  <th
-                    className='num col-focus c-focus'
-                    title='Top-of-ladder focus weight √(w_i w_j) (α = 0.45)'
-                  >
-                    Focus
-                  </th>
-                  <th
-                    className='num col-rep c-rep'
-                    title='Pairwise repeat damper 1 / (1 + 0.15 m_ij)'
-                  >
-                    Repeat
-                  </th>
-                  <th
-                    className='num col-res c-res'
-                    title='Runner SSD residency bonus (1.15× both hot, 1.05× one hot, 1.00× cold)'
-                  >
-                    Res
-                  </th>
-                  <th className='num' title='Effective matchmaking priority score'>Score</th>
-                </tr>
-              }
-              pager={{
-                id: 'mm-pairs-pager',
-                label: 'Pairs pagination',
-                total: ladder.evaluation.pairs.length,
-                singular: 'pair',
-                plural: 'pairs',
-                server: true,
-              }}
-            >
-              {ladder.evaluation.pairs.map((p, idx) => {
-                const a = ladder.agents[p.agentI];
-                const b = ladder.agents[p.agentJ];
-                const diffElo = Math.abs(Math.round(a.elo - b.elo));
-                const cls = [
-                  p.guarded ? 'secondary' : '',
-                  idx >= util.TABLE_PAGE_SIZE ? 'hide' : '',
-                ].filter(Boolean).join(' ') || undefined;
-                return (
-                  <tr
-                    className={cls}
-                    data-pair-a={String(p.agentI)}
-                    data-pair-b={String(p.agentJ)}
-                  >
-                    <td className='muted'>{p.guarded ? '—' : idx + 1}</td>
-                    <td>
-                      {renderMatchupInline(a, b)}
-                      {p.guarded ? <> <span className='warn'>0m</span></> : undefined}
-                    </td>
-                    <td className='num'>{p.pairMatches}</td>
-                    <td className='num'>{diffElo}</td>
-                    <td className='num'>±{Math.round(p.seDiffElo)}</td>
-                    <td className='num'>{p.variance.toFixed(2)}</td>
-                    <td className='num col-info'>{p.info.toFixed(3)}</td>
-                    <td className='num col-focus'>{p.focus.toFixed(2)}×</td>
-                    <td className='num col-rep'>{p.repeat.toFixed(2)}×</td>
-                    <td className='num col-res'>{p.residency.toFixed(2)}×</td>
-                    <td className='num'>
-                      {p.guarded
-                        ? <span className='muted'>—</span>
-                        : <strong>{p.score.toFixed(3)}</strong>}
-                    </td>
-                  </tr>
-                );
-              })}
-            </util.PaginatedTable>
-          </div>
+  return renderDisclosureShell({
+    summary: summaryNode,
+    includeAging: false,
+    payload,
+    children: (
+      <>
+        <div className='mm-subnav-bar'>
+          <nav className='subnav mm-tab-nav' aria-label='Matchmaking view'>
+            <ul>
+              <li>
+                <input type='radio' name='mmtab' id='mm-tab-queue' value='queue' checked />
+                <label htmlFor='mm-tab-queue'>Queue</label>
+              </li>
+              {' — '}
+              <li>
+                <input type='radio' name='mmtab' id='mm-tab-entrants' value='entrants' />
+                <label htmlFor='mm-tab-entrants'>Entrants</label>
+              </li>
+              {' — '}
+              <li>
+                <input type='radio' name='mmtab' id='mm-tab-pairs' value='pairs' />
+                <label htmlFor='mm-tab-pairs'>Pairs</label>
+              </li>
+            </ul>
+          </nav>
+          <button id='mm-reset' type='button' className='link-btn hide'>Reset</button>
         </div>
-      </details>
-      <script type='application/json' id='mm-data'>{util.raw(safeJson(payload))}</script>
-      <script>{util.raw(CLIENT_SCRIPT)}</script>
-    </section>
-  );
+        <div id='mm-pane-queue'>
+          {renderQueueTable(queueSteps, laddersById, {hasCrossColumns: false, showCross: false})}
+        </div>
+        <div id='mm-pane-entrants' className='hide'>
+          <util.PaginatedTable
+            className='mm-table'
+            tbodyId='mm-entrants-tbody'
+            head={
+              <tr>
+                <th>Agent</th>
+                <th className='num' title='Current Davidson MAP Elo and 95% confidence interval'>
+                  Elo
+                </th>
+                <th className='num' title='Completed matches on this ladder'>Matches</th>
+                <th
+                  className='num'
+                  title='Current rating rank / optimistic upper-confidence-bound rank (θ + 1.96σ)'
+                >
+                  Rank / UCB
+                </th>
+                <th
+                  className='num col-focus c-focus'
+                  title='Per-entrant top-of-ladder focus weight w_i (α = 0.45)'
+                >
+                  Focus
+                </th>
+                <th
+                  className='num'
+                  title={
+                    `First projected match slot (1–${ENTRANT_ROLLOUT_STEPS}) featuring this ` +
+                      `entrant (— if not in next ${ENTRANT_ROLLOUT_STEPS})`
+                  }
+                >
+                  Next
+                </th>
+                <th
+                  title={
+                    `Projected appearances in the next ${ENTRANT_ROLLOUT_STEPS} matches on ` +
+                      `this ladder (share of ${ENTRANT_ROLLOUT_STEPS * 2} player slots)`
+                  }
+                >
+                  Next {ENTRANT_ROLLOUT_STEPS}
+                </th>
+              </tr>
+            }
+            pager={{
+              id: 'mm-entrants-pager',
+              label: 'Entrants pagination',
+              total: playableIndices.length,
+              singular: 'entrant',
+              plural: 'entrants',
+            }}
+          >
+            {playableIndices.map((i, idx) => {
+              const a = ladder.agents[i];
+              const nextSlot = firstSeen[i];
+              const added = addedCounts[i];
+              const sharePct = Math.round((added / (ENTRANT_ROLLOUT_STEPS * 2)) * 100);
+              const pctWidth = Math.round((added / maxAdded) * 100);
+              return (
+                <tr className={idx >= util.TABLE_PAGE_SIZE ? 'hide' : undefined}>
+                  <td>{renderAgentCell(a)}</td>
+                  <td className='num'>
+                    {Math.round(a.elo)}{' '}
+                    <span className='muted'>±{Math.round(1.96 * a.se)}</span>
+                  </td>
+                  <td className='num'>{a.matches}</td>
+                  <td className='num'>
+                    #{ladder.evaluation!.rank[i] + 1} / #{ladder.evaluation!.ucbRank[i] + 1}
+                  </td>
+                  <td className='num col-focus'>
+                    {ladder.evaluation!.topWeight[i].toFixed(2)}×
+                  </td>
+                  <td className='num'>
+                    {nextSlot === 1
+                      ? <strong>1</strong>
+                      : nextSlot !== undefined
+                        ? String(nextSlot)
+                        : (
+                          <span
+                            className='muted'
+                            title={
+                              `Not projected within the next ${ENTRANT_ROLLOUT_STEPS} matches`
+                            }
+                          >
+                            —
+                          </span>
+                        )}
+                  </td>
+                  <td>
+                    <span className='mini-bar-wrap'>
+                      <span className='mini-bar'>
+                        <span className='mini-bar-fill' style={`width:${pctWidth}%`} />
+                      </span>
+                      <tt>+{added}</tt> <span className='muted'>({sharePct}%)</span>
+                    </span>
+                  </td>
+                </tr>
+              );
+            })}
+          </util.PaginatedTable>
+        </div>
+        <div id='mm-pane-pairs' className='hide'>
+          <div className='mm-pairs-filter'>
+            <select
+              id='mm-pair-filter'
+              className='min-select'
+              aria-label='Filter pairs by agent'
+            >
+              <option value='all'>All agents</option>
+              {playableIndices.map(i => {
+                const a = ladder.agents[i];
+                return <option value={String(i)}>{a.name} {a.version}</option>;
+              })}
+            </select>
+          </div>
+          <util.PaginatedTable
+            className='mm-table'
+            tbodyId='mm-pairs-tbody'
+            head={
+              <tr>
+                <th title='Priority rank among eligible pairs'>#</th>
+                <th>Pair</th>
+                <th className='num' title='Completed head-to-head matches between these versions'>
+                  m<sub>ij</sub>
+                </th>
+                <th className='num' title='Absolute Elo difference between the two versions'>
+                  ΔElo
+                </th>
+                <th
+                  className='num'
+                  title='Correlated standard error of the pairwise Elo difference'
+                >
+                  SE(Δ)
+                </th>
+                <th
+                  className='num'
+                  title='Expected Davidson Fisher information per match at Δ_ij'
+                >
+                  v(Δ)
+                </th>
+                <th
+                  className='num col-info c-info'
+                  title='Expected Shannon information gain (nats) from Davidson MAP covariance'
+                >
+                  Info
+                </th>
+                <th
+                  className='num col-focus c-focus'
+                  title='Top-of-ladder focus weight √(w_i w_j) (α = 0.45)'
+                >
+                  Focus
+                </th>
+                <th
+                  className='num col-rep c-rep'
+                  title='Pairwise repeat damper 1 / (1 + 0.15 m_ij)'
+                >
+                  Repeat
+                </th>
+                <th
+                  className='num col-res c-res'
+                  title='Runner SSD residency bonus (1.15× both hot, 1.05× one hot, 1.00× cold)'
+                >
+                  Res
+                </th>
+                <th className='num' title='Effective matchmaking priority score'>Score</th>
+              </tr>
+            }
+            pager={{
+              id: 'mm-pairs-pager',
+              label: 'Pairs pagination',
+              total: ladder.evaluation.pairs.length,
+              singular: 'pair',
+              plural: 'pairs',
+              server: true,
+            }}
+          >
+            {ladder.evaluation.pairs.map((p, idx) => {
+              const a = ladder.agents[p.agentI];
+              const b = ladder.agents[p.agentJ];
+              const diffElo = Math.abs(Math.round(a.elo - b.elo));
+              const cls = [
+                p.guarded ? 'secondary' : '',
+                idx >= util.TABLE_PAGE_SIZE ? 'hide' : '',
+              ].filter(Boolean).join(' ') || undefined;
+              return (
+                <tr
+                  className={cls}
+                  data-pair-a={String(p.agentI)}
+                  data-pair-b={String(p.agentJ)}
+                >
+                  <td className='muted'>{p.guarded ? '—' : idx + 1}</td>
+                  <td>
+                    {renderMatchupInline(a, b)}
+                    {p.guarded ? <> <span className='warn'>0m</span></> : undefined}
+                  </td>
+                  <td className='num'>{p.pairMatches}</td>
+                  <td className='num'>{diffElo}</td>
+                  <td className='num'>±{Math.round(p.seDiffElo)}</td>
+                  <td className='num'>{p.variance.toFixed(2)}</td>
+                  <td className='num col-info'>{p.info.toFixed(3)}</td>
+                  <td className='num col-focus'>{p.focus.toFixed(2)}×</td>
+                  <td className='num col-rep'>{p.repeat.toFixed(2)}×</td>
+                  <td className='num col-res'>{p.residency.toFixed(2)}×</td>
+                  <td className='num'>
+                    {p.guarded
+                      ? <span className='muted'>—</span>
+                      : <strong>{p.score.toFixed(3)}</strong>}
+                  </td>
+                </tr>
+              );
+            })}
+          </util.PaginatedTable>
+        </div>
+      </>
+    ),
+  });
 }
 
 const CLIENT_SCRIPT = `
@@ -1533,7 +1515,6 @@ const CLIENT_SCRIPT = `
   let activeTab = 'queue';
   let lastOverrideCount = 0;
   function syncResetVisibility() {
-    const resetBtn = document.getElementById('mm-reset');
     if (resetBtn) {
       resetBtn.classList.toggle('hide', lastOverrideCount === 0 || activeTab !== 'queue');
     }

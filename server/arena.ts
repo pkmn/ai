@@ -1442,10 +1442,6 @@ export function buildLadderMatchState(
   };
 }
 
-export const MATCHMAKING_EXPLOIT = 0.45;
-export const MATCHMAKING_AGING_RATE = 0.50;
-export const MATCHMAKING_MAX_WAIT_CYCLES = 4;
-
 export interface MatchmakingAgentData {
   versionId: number;
   name: string;
@@ -1456,16 +1452,6 @@ export interface MatchmakingAgentData {
   matches: number;
   hot: boolean;
   playable: boolean;
-}
-
-export interface MatchmakingPairData {
-  i: number;
-  j: number;
-  ww: number;
-  wt: number;
-  split: number;
-  tl: number;
-  ll: number;
 }
 
 export interface MatchmakingLadderAging {
@@ -1492,7 +1478,7 @@ export interface MatchmakingLadderSummary {
   residency: MatchmakingLadderResidency;
   anchorIndex: number;
   agents: MatchmakingAgentData[];
-  pairs: MatchmakingPairData[];
+  pairs: ratings.PairMatchCounts[];
   matchState?: ratings.LadderMatchState;
   evaluation?: ratings.LadderPairEvaluation;
   topPair?: {
@@ -1511,22 +1497,6 @@ export interface MatchmakingSnapshot {
   ladders: MatchmakingLadderSummary[];
   playableLadders: MatchmakingLadderSummary[];
   nextGlobalLadderId?: string;
-}
-
-export function computeResidencyMatrix(hotFlags: readonly boolean[]): Float64Array {
-  const n = hotFlags.length;
-  const out = new Float64Array(n * n);
-  for (let i = 0; i < n; i++) {
-    out[i * n + i] = 1.0;
-    for (let j = i + 1; j < n; j++) {
-      const bonus = hotFlags[i] && hotFlags[j]
-        ? 1.15
-        : (hotFlags[i] || hotFlags[j]) ? 1.05 : 1.00;
-      out[i * n + j] = bonus;
-      out[j * n + i] = bonus;
-    }
-  }
-  return out;
 }
 
 export function buildMatchmakingSnapshot(
@@ -1571,7 +1541,7 @@ export function buildMatchmakingSnapshot(
       : undefined;
     const rosterIds = ladder.team === 'pools'
       ? new Set(
-        database.getPlayableRosterForLadder(ladder.id, ladder.status, playableAgents!)
+        database.getPlayableRosterForLadder(ladder.id, ladder.status, playableAgents)
           .map(r => r.agentId)
       )
       : undefined;
@@ -1611,7 +1581,7 @@ export function buildMatchmakingSnapshot(
       };
     });
 
-    const pairs: MatchmakingPairData[] = [];
+    const pairs: ratings.PairMatchCounts[] = [];
     for (const p of pairAggs) {
       const i = indexByVersion.get(p.lowVersionId);
       const j = indexByVersion.get(p.highVersionId);
@@ -1622,7 +1592,7 @@ export function buildMatchmakingSnapshot(
 
     const lastMatchNumber = lastMatchByLadder[ladder.id] ?? 0;
     const residencyMultipliers = hotSet
-      ? computeResidencyMatrix(agents.map(a => a.hot))
+      ? ratings.computeResidencyMatrix(agents.map(a => a.hot))
       : undefined;
     const matchState = buildLadderMatchState({
       ladder,
@@ -1634,7 +1604,7 @@ export function buildMatchmakingSnapshot(
       residencyMultipliers,
     });
     const evaluation = matchState
-      ? ratings.evaluateLadderMatchmaking(matchState, MATCHMAKING_EXPLOIT)
+      ? ratings.evaluateLadderMatchmaking(matchState, ratings.MATCHMAKING_EXPLOIT)
       : undefined;
 
     ladders.push({
@@ -1665,10 +1635,10 @@ export function buildMatchmakingSnapshot(
 
   const playableLadders = ladders.filter(l => l.matchState && l.evaluation);
   const K = playableLadders.length;
-  const maxWait = MATCHMAKING_MAX_WAIT_CYCLES * K;
+  const maxWait = ratings.MATCHMAKING_MAX_WAIT_CYCLES * K;
   for (const l of playableLadders) {
     const wait = Math.max(0, globalMatchCount - l.aging.lastMatchNumber);
-    const aging = K > 0 ? 1 + MATCHMAKING_AGING_RATE * (wait / K) : 1.0;
+    const aging = K > 0 ? 1 + ratings.MATCHMAKING_AGING_RATE * (wait / K) : 1.0;
     l.aging.wait = wait;
     l.aging.maxWait = maxWait;
     l.aging.multiplier = aging;
@@ -1678,17 +1648,7 @@ export function buildMatchmakingSnapshot(
       l.topPair = {
         agentI: bestPair.agentI,
         agentJ: bestPair.agentJ,
-        breakdown: {
-          info: bestPair.info,
-          focus: bestPair.focus,
-          repeat: bestPair.repeat,
-          aging,
-          residency: bestPair.residency,
-          score: bestPair.score * aging,
-          pairMatches: bestPair.pairMatches,
-          seDiffElo: bestPair.seDiffElo,
-          variance: bestPair.variance,
-        },
+        breakdown: ratings.toPickBreakdown(bestPair, aging),
       };
     }
   }
@@ -1709,9 +1669,9 @@ export function buildMatchmakingSnapshot(
 
   return {
     globalMatchCount,
-    exploit: MATCHMAKING_EXPLOIT,
-    agingRate: MATCHMAKING_AGING_RATE,
-    maxWaitCycles: MATCHMAKING_MAX_WAIT_CYCLES,
+    exploit: ratings.MATCHMAKING_EXPLOIT,
+    agingRate: ratings.MATCHMAKING_AGING_RATE,
+    maxWaitCycles: ratings.MATCHMAKING_MAX_WAIT_CYCLES,
     hasResidency: hotSet !== undefined,
     ladders,
     playableLadders,

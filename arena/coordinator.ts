@@ -208,7 +208,6 @@ interface LadderFaultCounter {
 const {FAULT_REASONS, INFRA_VOID_REASONS} = engine;
 const BROKEN_AGENT_COOLDOWN_SECONDS = 300;
 const FINALIZED_ARCHIVE_MARKER = '.archive-finalized';
-const EXPLOIT_PROBABILITY = 0.45;
 const PODMAN_MACHINE_NAME = 'podman-machine-default';
 const PODMAN_READY_TIMEOUT_MILLIS = 30_000;
 const PODMAN_READY_POLL_MILLIS = 500;
@@ -2241,7 +2240,7 @@ export class Coordinator {
     const choice = ratings.selectNextArenaMatch(
       candidates.map(c => c.state),
       globalSeq,
-      EXPLOIT_PROBABILITY
+      ratings.MATCHMAKING_EXPLOIT
     );
 
     const chosen = candidates.find(c => c.ladder.id === choice.ladderId)!;

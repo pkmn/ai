@@ -4,6 +4,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 
 import * as account from '../server/account';
+import * as ratings from '../server/ratings';
 
 import * as db from './db';
 import * as unpack from './unpack';
@@ -1362,24 +1363,8 @@ export function computeResidencyMultipliers(
   versionIds: readonly number[],
   stateDb: db.Database
 ): Float64Array {
-  const n = versionIds.length;
-  const out = new Float64Array(n * n);
   const hotSet = new Set(stateDb.listLocalAgents('hot').map(a => a.versionId));
-  const hotFlags = versionIds.map(vid => hotSet.has(vid));
-
-  for (let i = 0; i < n; i++) {
-    out[i * n + i] = 1.0;
-    for (let j = i + 1; j < n; j++) {
-      const bonus = hotFlags[i] && hotFlags[j]
-        ? 1.15
-        : (hotFlags[i] || hotFlags[j])
-          ? 1.05
-          : 1.00;
-      out[i * n + j] = bonus;
-      out[j * n + i] = bonus;
-    }
-  }
-  return out;
+  return ratings.computeResidencyMatrix(versionIds.map(vid => hotSet.has(vid)));
 }
 
 function sanitizeOciToken(raw: string, fallback: string): string {

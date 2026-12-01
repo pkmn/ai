@@ -27,6 +27,10 @@ export const slugify = (s: string) =>
 
 export const toID = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, '');
 
+export function safeJson(value: unknown): string {
+  return JSON.stringify(value).replace(/</g, '\\u003c').replace(/-->/g, '--\\u003e');
+}
+
 // Matches `pkmn/teams` content-addressed filenames (`[0-9a-f]{12}`, 48-bit SHA-256 prefix over the
 // canonical packed team string).
 export const TEAM_HASH_LEN = 12;

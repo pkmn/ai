@@ -1751,6 +1751,8 @@ function buildBattlesScript(
       renderFocusLockedLive();
     };
 
+    ${matchmaking.PICK_REASON_CLIENT_FN}
+
     const renderLive = nowSec => {
       if (!livePanel) return;
       if (!state || !state.live || state.stale) {
@@ -1817,7 +1819,6 @@ function buildBattlesScript(
         l.winHistory,
         {showStrip: false, activeTurn: l.turn, integerWinPct: Boolean(l.coarseTelemetry)}
       );
-      ${matchmaking.PICK_REASON_CLIENT_FN}
       const livePanelAiHtml = liveAiHtml
         ? '<div class="ai-panel">' + liveAiHtml + '</div>'
         : '';

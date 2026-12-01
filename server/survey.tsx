@@ -414,10 +414,6 @@ function sendHtml(res: http.ServerResponse, status: number, html: string) {
   res.end(html);
 }
 
-function safeJsonForScript(value: unknown): string {
-  return JSON.stringify(value).replace(/</g, '\\u003c');
-}
-
 function renderFormatNameNode(fmt: Format) {
   if (fmt.ladderHref) {
     return <a href={fmt.ladderHref}><strong>{fmt.name}</strong></a>;
@@ -1183,7 +1179,7 @@ function renderSurveyPage(params: RenderSurveyPageParams): string {
       {isSurveyAdmin && renderResponsesPane(responses)}
 
       <script id='survey-data' type='application/json'>
-        {util.raw(safeJsonForScript(clientPayload))}
+        {util.raw(util.safeJson(clientPayload))}
       </script>
       <script>{util.raw(SURVEY_SCRIPT)}</script>
     </>

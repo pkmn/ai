@@ -796,9 +796,43 @@ function findTopMatchmakingPair(
   return best;
 }
 
+export const MATCHMAKING_EXPLOIT = 0.45;
+export const MATCHMAKING_AGING_RATE = 0.50;
+export const MATCHMAKING_MAX_WAIT_CYCLES = 4;
+
+export function computeResidencyMatrix(hotFlags: readonly boolean[]): Float64Array {
+  const n = hotFlags.length;
+  const out = new Float64Array(n * n);
+  for (let i = 0; i < n; i++) {
+    out[i * n + i] = 1.0;
+    for (let j = i + 1; j < n; j++) {
+      const bonus = hotFlags[i] && hotFlags[j]
+        ? 1.15
+        : (hotFlags[i] || hotFlags[j]) ? 1.05 : 1.00;
+      out[i * n + j] = bonus;
+      out[j * n + i] = bonus;
+    }
+  }
+  return out;
+}
+
+export function toPickBreakdown(pair: ScoredPair, aging = 1.0): MatchPickBreakdown {
+  return {
+    info: pair.info,
+    focus: pair.focus,
+    repeat: pair.repeat,
+    aging,
+    residency: pair.residency,
+    score: pair.score * aging,
+    pairMatches: pair.pairMatches,
+    seDiffElo: pair.seDiffElo,
+    variance: pair.variance,
+  };
+}
+
 export function evaluateLadderMatchmaking(
   ladder: LadderMatchState,
-  exploit = 0.45
+  exploit = MATCHMAKING_EXPLOIT
 ): LadderPairEvaluation {
   const act = ladder.activeAgentIndices;
   const k = act.length;
@@ -828,9 +862,9 @@ export function evaluateLadderMatchmaking(
 export function selectNextArenaMatch(
   ladders: LadderMatchState[],
   globalMatchCount: number,
-  exploit = 0.45,
-  agingRate = 0.50,
-  maxWaitCycles = 4
+  exploit = MATCHMAKING_EXPLOIT,
+  agingRate = MATCHMAKING_AGING_RATE,
+  maxWaitCycles = MATCHMAKING_MAX_WAIT_CYCLES
 ): NextMatchChoice {
   const activeLadders = ladders.filter(
     l => countDistinctActiveAgents(l) >= Math.max(2, l.minAgents)
@@ -852,24 +886,14 @@ export function selectNextArenaMatch(
     if (!pair) continue;
     const matchesWaiting = Math.max(0, globalMatchCount - ladder.lastMatchNumber);
     const agingBoost = 1 + agingRate * (matchesWaiting / K);
-    const score = pair.score * agingBoost;
-    if (!best || score > best.priorityScore) {
+    const breakdown = toPickBreakdown(pair, agingBoost);
+    if (!best || breakdown.score > best.priorityScore) {
       best = {
         ladderId: ladder.id,
         agentI: pair.agentI,
         agentJ: pair.agentJ,
-        priorityScore: score,
-        breakdown: {
-          info: pair.info,
-          focus: pair.focus,
-          repeat: pair.repeat,
-          aging: agingBoost,
-          residency: pair.residency,
-          score,
-          pairMatches: pair.pairMatches,
-          seDiffElo: pair.seDiffElo,
-          variance: pair.variance,
-        },
+        priorityScore: breakdown.score,
+        breakdown,
       };
     }
   }
@@ -958,9 +982,9 @@ export function projectExpectedMatchQueue(
   ladders: readonly LadderMatchState[],
   globalMatchCount: number,
   steps: number,
-  exploit = 0.45,
-  agingRate = 0.50,
-  maxWaitCycles = 4
+  exploit = MATCHMAKING_EXPLOIT,
+  agingRate = MATCHMAKING_AGING_RATE,
+  maxWaitCycles = MATCHMAKING_MAX_WAIT_CYCLES
 ): ProjectedMatchStep[] {
   const clones = ladders
     .filter(l => countDistinctActiveAgents(l) >= Math.max(2, l.minAgents))
@@ -1037,23 +1061,13 @@ export function projectExpectedMatchQueue(
       }
     }
     if (!best) break;
-    const {entry, pair, aging, score} = best;
+    const {entry, pair, aging} = best;
     const chosen = entry.state;
     out.push({
       ladderId: chosen.id,
       agentI: pair.agentI,
       agentJ: pair.agentJ,
-      breakdown: {
-        info: pair.info,
-        focus: pair.focus,
-        repeat: pair.repeat,
-        aging,
-        residency: pair.residency,
-        score,
-        pairMatches: pair.pairMatches,
-        seDiffElo: pair.seDiffElo,
-        variance: pair.variance,
-      },
+      breakdown: toPickBreakdown(pair, aging),
     });
 
     if (s + 1 >= steps) break;
