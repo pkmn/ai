@@ -241,8 +241,6 @@ async function decompressZstdFile(srcPath: string, destPath: string): Promise<vo
   const src = fs.createReadStream(srcPath);
   const dec = zlib.createZstdDecompress();
   const dst = fs.createWriteStream(destPath, {mode: 0o600});
-  src.on('error', err => dec.destroy(err));
-  dec.on('error', err => dst.destroy(err));
   await stream.promises.pipeline(src, dec, dst);
   const st = fs.statSync(destPath);
   if (st.size === 0) {

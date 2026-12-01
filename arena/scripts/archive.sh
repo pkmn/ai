@@ -78,11 +78,17 @@ verify_zst_node() {
     const stream = require("stream");
     (async () => {
       let bytes = 0;
-      const src = fs.createReadStream(process.env.TARGET);
-      const dec = zlib.createZstdDecompress();
-      src.on("error", err => dec.destroy(err));
-      dec.on("data", chunk => { bytes += chunk.length; });
-      await stream.promises.pipeline(src, dec);
+      const sink = new stream.Writable({
+        write(chunk, _enc, cb) {
+          bytes += chunk.length;
+          cb();
+        },
+      });
+      await stream.promises.pipeline(
+        fs.createReadStream(process.env.TARGET),
+        zlib.createZstdDecompress(),
+        sink
+      );
       if (bytes === 0) throw new Error("Decompressed backup is empty");
     })().catch(err => {
       console.error(err instanceof Error ? err.message : String(err));
