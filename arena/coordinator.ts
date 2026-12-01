@@ -1660,8 +1660,14 @@ export class Coordinator {
     const hotVersionIds: number[] = [];
     const unavailable = new Set<number>(this.lastUnavailableVersions);
     for (const {versionId, residency} of this.stateDb.listLocalAgentResidencies()) {
-      if (residency === 'hot') hotVersionIds.push(versionId);
-      else if (residency === 'staged') unavailable.add(versionId);
+      if (residency === 'hot') {
+        hotVersionIds.push(versionId);
+        unavailable.delete(versionId);
+      } else if (residency === 'cold') {
+        unavailable.delete(versionId);
+      } else if (residency === 'staged') {
+        unavailable.add(versionId);
+      }
     }
     for (const [vid, until] of this.brokenUntilByVersion) {
       if (nowSeconds < until) unavailable.add(vid);

@@ -2236,7 +2236,7 @@ export function buildAdminSnapshot(
   const ladderSummaries = database.getLadderAdminSummaries(now);
   const arenaState = arenaHandle?.getState();
   const mmSnap = arena.buildMatchmakingSnapshot(database, {
-    scheduler: arenaState?.scheduler,
+    scheduler: arenaState && !arenaState.stale ? arenaState.scheduler : undefined,
     ladders: currentLadders,
     resolveHref: slug => `/projects/${encodeURIComponent(slug)}/`,
   });

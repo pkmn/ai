@@ -2791,4 +2791,21 @@ describe('Coordinator', () => {
       h.stateDb.close();
     }
   });
+
+  test('getSchedulerSnapshot drops newly resident version from unavailableVersionIds', async () => {
+    const h = createMockCoordHarness('scheduler-resident');
+    try {
+      // First scheduling pass sees version 30 missing locally -> records it in lastUnavailable.
+      await h.coord.playNextScheduledMatch([h.ladderSnap]);
+      expect(h.coord.getSchedulerSnapshot().unavailableVersionIds).toContain(30);
+
+      // Version 30 is installed hot before another scheduling pass runs.
+      installLocalAgent(h, {versionId: 30, agentId: 1, slug: 'foul-play', version: '3.0.0'});
+      const snap = h.coord.getSchedulerSnapshot();
+      expect(snap.hotVersionIds).toContain(30);
+      expect(snap.unavailableVersionIds).not.toContain(30);
+    } finally {
+      h.stateDb.close();
+    }
+  });
 });
