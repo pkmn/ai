@@ -534,6 +534,19 @@ describe('backups and verification', () => {
         unpackedBytes: 2048,
         now: nowSeconds,
       });
+      // Inactive retired container entry whose slash-separated target would fail cold eviction
+      // with ENOENT unless normalized to a flat target name.
+      arenaState.upsertLocalAgent({
+        versionId: 9999,
+        agentId: a2Id,
+        slug: a2Slug,
+        version: '0.9.0',
+        mode: 'container',
+        target: `localhost/arena-${a2Slug}-0.9.0-v9999`,
+        residency: 'cold',
+        unpackedBytes: 200 * 1024 * 1024 * 1024,
+        now: nowSeconds - 86_400,
+      });
     } finally {
       arenaState.close();
     }
@@ -548,7 +561,7 @@ describe('backups and verification', () => {
       turnDelayMillis: 0,
       log: () => {},
     });
-    expect(res.mappedAgents).toBe(2);
+    expect(res.mappedAgents).toBe(3);
     expect(res.matchesPlayed).toHaveLength(1);
 
     const checkVps = new db.Database(vpsSqlite, {readOnly: true});

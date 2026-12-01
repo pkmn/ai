@@ -638,12 +638,16 @@ export function prepareBaselineArenaRoot(
   }
   const baselineBin = writeBaselineEntrypoint(rootDir, turnDelayMillis);
   const stateDb = new arenaDb.Database(arenaSqlitePath, {backupBeforeMigrate: false});
-  // Remap all non-staged agents and in-flight checkpoints to native baseline so no third-party
-  // binaries or Podman containers ever execute locally.
+  // Remap all non-staged agents and in-flight checkpoints to flat native baseline targets so no
+  // third-party binaries or Podman containers ever execute locally and cold eviction never fails
+  // on slash-separated container image refs.
   stateDb.db.exec(`
-    UPDATE local_agents SET mode = 'native', residency = 'hot' WHERE residency != 'staged';
+    UPDATE local_agents
+      SET mode = 'native', target = 'v-' || version_id, residency = 'hot', unpacked_bytes = 0
+      WHERE residency != 'staged';
     UPDATE local_matches
-      SET p1_mode = 'native', p2_mode = 'native'
+      SET p1_mode = 'native', p1_target = 'v-' || p1_version_id,
+          p2_mode = 'native', p2_target = 'v-' || p2_version_id
       WHERE status IN ('in-progress', 'g1-complete');
   `);
 
@@ -659,6 +663,10 @@ export function prepareBaselineArenaRoot(
   const agents = stateDb.listLocalAgents('hot');
   for (const agent of agents) {
     linkBaseline(agent.target);
+  }
+  for (const match of stateDb.listIncompleteMatchCheckpoints()) {
+    linkBaseline(match.p1.target);
+    linkBaseline(match.p2.target);
   }
   return {stateDb, mappedAgents: agents.length, baselineBin};
 }
