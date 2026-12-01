@@ -3206,13 +3206,15 @@ describe('per-ladder qualification & migrations', () => {
       }
       if (file === 'ladder-entries.sql') {
         const addedCols = new RegExp(
-          '^\\s*(mean_cpu_cores|cpu_matches|invalid_choices|invalid_cant_move|' +
-          'invalid_cant_switch|invalid_target|invalid_other|unavailable_choices)\\b'
+          '^\\s*(mean_cpu_cores|cpu_matches|mean_gpu_percent|gpu_matches|' +
+          'invalid_choices|invalid_cant_move|invalid_cant_switch|invalid_target|' +
+          'invalid_other|unavailable_choices)\\b'
         );
         sql = sql.split('\n').filter(line => !addedCols.test(line)).join('\n');
       }
       if (file === 'matches.sql') {
-        const addedCols = /^\s*((?:p1|p2)_game[12]_(?:cpu_cores|pokemon)|game[12]_win_history)\b/;
+        const addedCols =
+          /^\s*((?:p1|p2)_game[12]_(?:cpu_cores|gpu_percent|pokemon)|game[12]_win_history)\b/;
         sql = sql
           .split('\n')
           .filter(line => !addedCols.test(line))
@@ -3352,6 +3354,7 @@ describe('per-ladder qualification & migrations', () => {
         '0015-pools-balance.sql',
         '0016-backfill-pools-known.sql',
         '0017-drop-developer-verified-at.sql',
+        '0018-gpu-telemetry.sql',
       ]);
       expect(migratedDb.getRatingSnapshotsForLadder('gen1ou20261109')).toEqual([
         expect.objectContaining({
@@ -4454,14 +4457,27 @@ describe('discord watches', () => {
       fs.mkdirSync(preMigrationDir, {recursive: true});
       for (const file of fs.readdirSync(database.SCHEMA_DIR)) {
         if (file === 'smoke-diagnostics.sql') continue;
-        fs.copyFileSync(path.join(database.SCHEMA_DIR, file), path.join(preSchemaDir, file));
+        let schemaSql = fs.readFileSync(path.join(database.SCHEMA_DIR, file), 'utf8');
+        if (file === 'ladder-entries.sql') {
+          schemaSql = schemaSql
+            .split('\n')
+            .filter(line => !/^\s*(mean_gpu_percent|gpu_matches)\b/.test(line))
+            .join('\n');
+        } else if (file === 'matches.sql') {
+          schemaSql = schemaSql
+            .split('\n')
+            .filter(line => !/^\s*p[12]_game[12]_gpu_percent\b/.test(line))
+            .join('\n')
+            .replace(/game2_win_history TEXT,/, 'game2_win_history TEXT');
+        }
+        fs.writeFileSync(path.join(preSchemaDir, file), schemaSql);
       }
       fs.copyFileSync(
         path.join(database.MIGRATION_DIR, '0006-smoke-diagnostics.sql'),
         path.join(preSchemaDir, 'smoke-diagnostics.sql')
       );
       for (const file of fs.readdirSync(database.MIGRATION_DIR)) {
-        if (file === '0009-info-status.sql') continue;
+        if (file === '0009-info-status.sql' || file === '0018-gpu-telemetry.sql') continue;
         fs.copyFileSync(
           path.join(database.MIGRATION_DIR, file),
           path.join(preMigrationDir, file)
@@ -4688,11 +4704,24 @@ describe('discord watches', () => {
         if (!file.endsWith('.sql') || file === 'pool-roster-exposure.sql') continue;
         let schemaSql = fs.readFileSync(path.join(database.SCHEMA_DIR, file), 'utf8');
         if (file === 'matches.sql') {
+          const addedCols =
+            /^\s*(p[12]_game[12]_(pokemon|gpu_percent)|game[12]_win_history)\b/;
           schemaSql = schemaSql
             .split('\n')
-            .filter(line => !/^\s*(p[12]_game[12]_pokemon|game[12]_win_history)\b/.test(line))
+            .filter(line => !addedCols.test(line))
             .join('\n')
             .replace(/p2_game2_cpu_cores REAL,/, 'p2_game2_cpu_cores REAL');
+        } else if (file === 'ladder-entries.sql') {
+          schemaSql = schemaSql
+            .split('\n')
+            .filter(line => !/^\s*(mean_gpu_percent|gpu_matches)\b/.test(line))
+            .join('\n');
+        } else if (file === 'smoke-diagnostics.sql') {
+          schemaSql = schemaSql
+            .split('\n')
+            .filter(line => !/^\s*p[12]_gpu_percent\b/.test(line))
+            .join('\n')
+            .replace(/created_at INTEGER NOT NULL,/, 'created_at INTEGER NOT NULL');
         } else if (file === 'tournament-games.sql') {
           schemaSql = schemaSql
             .split('\n')
@@ -4716,7 +4745,8 @@ describe('discord watches', () => {
           file === '0013-match-pokemon-health.sql' ||
           file === '0014-match-win-history.sql' ||
           file === '0015-pools-balance.sql' ||
-          file === '0016-backfill-pools-known.sql'
+          file === '0016-backfill-pools-known.sql' ||
+          file === '0018-gpu-telemetry.sql'
         ) {
           continue;
         }
@@ -4839,9 +4869,20 @@ describe('discord watches', () => {
         if (file === 'matches.sql') {
           schemaSql = schemaSql
             .split('\n')
-            .filter(line => !/^\s*game[12]_win_history\b/.test(line))
+            .filter(line => !/^\s*(game[12]_win_history|p[12]_game[12]_gpu_percent)\b/.test(line))
             .join('\n')
             .replace(/p2_game2_pokemon TEXT,/, 'p2_game2_pokemon TEXT');
+        } else if (file === 'ladder-entries.sql') {
+          schemaSql = schemaSql
+            .split('\n')
+            .filter(line => !/^\s*(mean_gpu_percent|gpu_matches)\b/.test(line))
+            .join('\n');
+        } else if (file === 'smoke-diagnostics.sql') {
+          schemaSql = schemaSql
+            .split('\n')
+            .filter(line => !/^\s*p[12]_gpu_percent\b/.test(line))
+            .join('\n')
+            .replace(/created_at INTEGER NOT NULL,/, 'created_at INTEGER NOT NULL');
         } else if (file === 'pair-aggregates.sql') {
           schemaSql = schemaSql
             .split('\n')
@@ -4859,7 +4900,8 @@ describe('discord watches', () => {
         if (
           file === '0014-match-win-history.sql' ||
           file === '0015-pools-balance.sql' ||
-          file === '0016-backfill-pools-known.sql'
+          file === '0016-backfill-pools-known.sql' ||
+          file === '0018-gpu-telemetry.sql'
         ) {
           continue;
         }
@@ -4989,13 +5031,31 @@ describe('discord watches', () => {
             .split('\n')
             .filter(line => !/^\s*uses\b/.test(line))
             .join('\n');
+        } else if (file === 'matches.sql') {
+          schemaSql = schemaSql
+            .split('\n')
+            .filter(line => !/^\s*p[12]_game[12]_gpu_percent\b/.test(line))
+            .join('\n')
+            .replace(/game2_win_history TEXT,/, 'game2_win_history TEXT');
+        } else if (file === 'ladder-entries.sql') {
+          schemaSql = schemaSql
+            .split('\n')
+            .filter(line => !/^\s*(mean_gpu_percent|gpu_matches)\b/.test(line))
+            .join('\n');
+        } else if (file === 'smoke-diagnostics.sql') {
+          schemaSql = schemaSql
+            .split('\n')
+            .filter(line => !/^\s*p[12]_gpu_percent\b/.test(line))
+            .join('\n')
+            .replace(/created_at INTEGER NOT NULL,/, 'created_at INTEGER NOT NULL');
         }
         fs.writeFileSync(path.join(preSchemaDir, file), schemaSql);
       }
       for (const file of fs.readdirSync(database.MIGRATION_DIR)) {
         if (
           file === '0015-pools-balance.sql' ||
-          file === '0016-backfill-pools-known.sql'
+          file === '0016-backfill-pools-known.sql' ||
+          file === '0018-gpu-telemetry.sql'
         ) {
           continue;
         }
@@ -6408,12 +6468,16 @@ describe('discord watches', () => {
           p1Game2BankSeconds: 100,
           p2Game1BankSeconds: 100,
           p2Game2BankSeconds: 100,
-          // Zero game2 cpuCores must be ignored instead of halving to 1.0.
+          // Zero game2 cpuCores/gpuPercent must be ignored instead of halving.
           p1Game1CpuCores: 2.0,
           p1Game2CpuCores: 0,
           // Raw mean (1.06 + 1.16) / 2 = 1.11 -> 1.1 (double-rounding would yield 1.2).
           p2Game1CpuCores: 1.06,
           p2Game2CpuCores: 1.16,
+          p1Game1GpuPercent: 92.4,
+          p1Game2GpuPercent: 0,
+          p2Game1GpuPercent: 40.06,
+          p2Game2GpuPercent: 40.16,
           completedAt: 1_700_000_020,
         },
       });
@@ -6421,6 +6485,12 @@ describe('discord watches', () => {
       expect(recent[0].p1.cpuCores).toBe(2);
       expect(recent[0].games[1].p1.cpuCores).toBeUndefined();
       expect(recent[0].p2.cpuCores).toBe(1.1);
+      expect(recent[0].p1.gpuPercent).toBe(92.4);
+      expect(recent[0].games[1].p1.gpuPercent).toBeUndefined();
+      expect(recent[0].p2.gpuPercent).toBe(40.1);
+      const alphaEntry = db.getAgentLadderProfileEntries(alpha.id, 'gen1ou20261109')[0];
+      expect(alphaEntry.gpuMatches).toBe(1);
+      expect(alphaEntry.meanGpuPercent).toBeCloseTo(92.4, 5);
     } finally {
       db.close();
     }

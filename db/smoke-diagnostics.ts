@@ -27,6 +27,8 @@ export interface Input {
   p2Stderr?: string;
   p1CpuCores?: number;
   p2CpuCores?: number;
+  p1GpuPercent?: number;
+  p2GpuPercent?: number;
   p1PeakRam?: number;
   p2PeakRam?: number;
   infoStatus?: InfoStatus;
@@ -48,6 +50,8 @@ export interface Row {
   p2Stderr?: string;
   p1CpuCores?: number;
   p2CpuCores?: number;
+  p1GpuPercent?: number;
+  p2GpuPercent?: number;
   p1PeakRam?: number;
   p2PeakRam?: number;
   infoStatus: InfoStatus;
@@ -68,6 +72,8 @@ export interface Summary {
   infoStatus: InfoStatus;
   p1CpuCores?: number;
   p2CpuCores?: number;
+  p1GpuPercent?: number;
+  p2GpuPercent?: number;
   p1PeakRam?: number;
   p2PeakRam?: number;
   createdAt: number;
@@ -89,6 +95,8 @@ interface RawRow {
   p2_stderr: string | null;
   p1_cpu_cores: number | null;
   p2_cpu_cores: number | null;
+  p1_gpu_percent: number | null;
+  p2_gpu_percent: number | null;
   p1_peak_ram: number | null;
   p2_peak_ram: number | null;
   info_status: InfoStatus;
@@ -109,6 +117,8 @@ interface RawSummaryRow {
   info_status: InfoStatus;
   p1_cpu_cores: number | null;
   p2_cpu_cores: number | null;
+  p1_gpu_percent: number | null;
+  p2_gpu_percent: number | null;
   p1_peak_ram: number | null;
   p2_peak_ram: number | null;
   created_at: number;
@@ -131,6 +141,8 @@ function mapRow(raw: RawRow): Row {
     p2Stderr: raw.p2_stderr ?? undefined,
     p1CpuCores: raw.p1_cpu_cores ?? undefined,
     p2CpuCores: raw.p2_cpu_cores ?? undefined,
+    p1GpuPercent: raw.p1_gpu_percent ?? undefined,
+    p2GpuPercent: raw.p2_gpu_percent ?? undefined,
     p1PeakRam: raw.p1_peak_ram ?? undefined,
     p2PeakRam: raw.p2_peak_ram ?? undefined,
     infoStatus: raw.info_status,
@@ -153,6 +165,8 @@ function mapSummary(raw: RawSummaryRow): Summary {
     infoStatus: raw.info_status,
     p1CpuCores: raw.p1_cpu_cores ?? undefined,
     p2CpuCores: raw.p2_cpu_cores ?? undefined,
+    p1GpuPercent: raw.p1_gpu_percent ?? undefined,
+    p2GpuPercent: raw.p2_gpu_percent ?? undefined,
     p1PeakRam: raw.p1_peak_ram ?? undefined,
     p2PeakRam: raw.p2_peak_ram ?? undefined,
     createdAt: raw.created_at,
@@ -171,9 +185,10 @@ export function replaceForVersion(
     INSERT INTO smoke_diagnostics (
       version_id, ladder_id, tournament_id, format, turns, end_reason, duration_millis,
       battle_log, p1_stderr, p2_stderr, p1_cpu_cores, p2_cpu_cores,
+      p1_gpu_percent, p2_gpu_percent,
       p1_peak_ram, p2_peak_ram, info_status, created_at
     )
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   for (const d of diagnostics) {
     insert.run(
@@ -189,6 +204,8 @@ export function replaceForVersion(
       d.p2Stderr && d.p2Stderr.length > 0 ? d.p2Stderr : null,
       d.p1CpuCores ?? null,
       d.p2CpuCores ?? null,
+      d.p1GpuPercent ?? null,
+      d.p2GpuPercent ?? null,
       d.p1PeakRam ?? null,
       d.p2PeakRam ?? null,
       d.infoStatus ?? 'none',
@@ -224,6 +241,8 @@ export function getSummariesForAgent(db: DatabaseSync, agentId: number): Map<num
       sd.info_status,
       sd.p1_cpu_cores,
       sd.p2_cpu_cores,
+      sd.p1_gpu_percent,
+      sd.p2_gpu_percent,
       sd.p1_peak_ram,
       sd.p2_peak_ram,
       sd.created_at

@@ -68,6 +68,7 @@ interface MirrorGameStats {
   bankSeconds: number;
   peakRam: number;
   cpuCores?: number;
+  gpuPercent?: number;
   initMillis?: number;
   teamPreviewMillis?: number;
   meanTurnMillis: number;
@@ -80,6 +81,7 @@ function summarizeGameStats(g: Omit<MirrorGameStats, 'pokemon'>) {
     bankSeconds: g.bankSeconds,
     peakRam: g.peakRam,
     cpuCores: g.cpuCores,
+    gpuPercent: g.gpuPercent,
     initMillis: Math.round(g.initMillis ?? 0),
     teamPreviewMillis: g.teamPreviewMillis,
     meanTurnMillis: Math.round(g.meanTurnMillis),
@@ -87,7 +89,7 @@ function summarizeGameStats(g: Omit<MirrorGameStats, 'pokemon'>) {
   };
 }
 
-function meanOptionalCores(a?: number, b?: number): number | undefined {
+function meanOptionalMetric(a?: number, b?: number): number | undefined {
   if (a !== undefined && b !== undefined) return Math.round(((a + b) / 2) * 10) / 10;
   return a ?? b;
 }
@@ -139,6 +141,7 @@ interface MirrorHeartbeatSide {
   meanTurnMillis: number;
   ram: number;
   cpuCores?: number;
+  gpuPercent?: number;
   team?: string;
   info?: arena.PublicAgentInfo;
 }
@@ -1006,6 +1009,8 @@ export class Coordinator {
               ...(res.p2.stderr ? {p2Stderr: res.p2.stderr} : {}),
               ...(res.p1.cpuCores !== undefined ? {p1CpuCores: res.p1.cpuCores} : {}),
               ...(res.p2.cpuCores !== undefined ? {p2CpuCores: res.p2.cpuCores} : {}),
+              ...(res.p1.gpuPercent !== undefined ? {p1GpuPercent: res.p1.gpuPercent} : {}),
+              ...(res.p2.gpuPercent !== undefined ? {p2GpuPercent: res.p2.gpuPercent} : {}),
               ...(res.p1.peakRam > 0 ? {p1PeakRam: Math.round(res.p1.peakRam)} : {}),
               ...(res.p2.peakRam > 0 ? {p2PeakRam: Math.round(res.p2.peakRam)} : {}),
             });
@@ -1599,6 +1604,7 @@ export class Coordinator {
         meanTurnMillis: frame.p1.meanTurnMillis,
         ram: frame.p1.ram,
         ...(frame.p1.cpuCores !== undefined ? {cpuCores: frame.p1.cpuCores} : {}),
+        ...(frame.p1.gpuPercent !== undefined ? {gpuPercent: frame.p1.gpuPercent} : {}),
         ...(frame.p1.team ? {team: frame.p1.team} : {}),
         ...(frame.p1.info ? {info: frame.p1.info} : {}),
       },
@@ -1615,6 +1621,7 @@ export class Coordinator {
         meanTurnMillis: frame.p2.meanTurnMillis,
         ram: frame.p2.ram,
         ...(frame.p2.cpuCores !== undefined ? {cpuCores: frame.p2.cpuCores} : {}),
+        ...(frame.p2.gpuPercent !== undefined ? {gpuPercent: frame.p2.gpuPercent} : {}),
         ...(frame.p2.team ? {team: frame.p2.team} : {}),
         ...(frame.p2.info ? {info: frame.p2.info} : {}),
       },
@@ -1655,6 +1662,7 @@ export class Coordinator {
         meanTurnMillis: Math.round(game1.p1.meanTurnMillis),
         ram: game1.p1.peakRam,
         ...(game1.p1.cpuCores !== undefined ? {cpuCores: game1.p1.cpuCores} : {}),
+        ...(game1.p1.gpuPercent !== undefined ? {gpuPercent: game1.p1.gpuPercent} : {}),
         ...(match.p1.teamLabel ? {team: match.p1.teamLabel} : {}),
         ...(game1.p1.pokemon?.length ? {pokemon: game1.p1.pokemon} : {}),
       },
@@ -1667,6 +1675,7 @@ export class Coordinator {
         meanTurnMillis: Math.round(game1.p2.meanTurnMillis),
         ram: game1.p2.peakRam,
         ...(game1.p2.cpuCores !== undefined ? {cpuCores: game1.p2.cpuCores} : {}),
+        ...(game1.p2.gpuPercent !== undefined ? {gpuPercent: game1.p2.gpuPercent} : {}),
         ...(match.p2.teamLabel ? {team: match.p2.teamLabel} : {}),
         ...(game1.p2.pokemon?.length ? {pokemon: game1.p2.pokemon} : {}),
       },
@@ -1711,6 +1720,7 @@ export class Coordinator {
             meanTurnMillis: info.p2.meanTurnMillis,
             ram: info.p2.ram,
             ...(info.p2.cpuCores !== undefined ? {cpuCores: info.p2.cpuCores} : {}),
+            ...(info.p2.gpuPercent !== undefined ? {gpuPercent: info.p2.gpuPercent} : {}),
             team: match.p2.teamLabel,
             ...(p1Info ? {info: p1Info} : {}),
           },
@@ -1722,6 +1732,7 @@ export class Coordinator {
             meanTurnMillis: info.p1.meanTurnMillis,
             ram: info.p1.ram,
             ...(info.p1.cpuCores !== undefined ? {cpuCores: info.p1.cpuCores} : {}),
+            ...(info.p1.gpuPercent !== undefined ? {gpuPercent: info.p1.gpuPercent} : {}),
             team: match.p1.teamLabel,
             ...(p2Info ? {info: p2Info} : {}),
           },
@@ -1773,6 +1784,7 @@ export class Coordinator {
         meanTurnMillis: g2Res.p2.meanTurnMillis,
         ram: g2Res.p2.peakRam,
         ...(g2Res.p2.cpuCores !== undefined ? {cpuCores: g2Res.p2.cpuCores} : {}),
+        ...(g2Res.p2.gpuPercent !== undefined ? {gpuPercent: g2Res.p2.gpuPercent} : {}),
         team: match.p2.teamLabel,
         ...(g2P1Info ? {info: g2P1Info} : {}),
       },
@@ -1782,6 +1794,7 @@ export class Coordinator {
         meanTurnMillis: g2Res.p1.meanTurnMillis,
         ram: g2Res.p1.peakRam,
         ...(g2Res.p1.cpuCores !== undefined ? {cpuCores: g2Res.p1.cpuCores} : {}),
+        ...(g2Res.p1.gpuPercent !== undefined ? {gpuPercent: g2Res.p1.gpuPercent} : {}),
         team: match.p1.teamLabel,
         ...(g2P2Info ? {info: g2P2Info} : {}),
       },
@@ -1810,8 +1823,10 @@ export class Coordinator {
       p2Pokemon: g2Res.p1.pokemon,
       finished: true,
     });
-    const p1CpuCores = meanOptionalCores(p1.g1.cpuCores, p1.g2.cpuCores);
-    const p2CpuCores = meanOptionalCores(p2.g1.cpuCores, p2.g2.cpuCores);
+    const p1CpuCores = meanOptionalMetric(p1.g1.cpuCores, p1.g2.cpuCores);
+    const p2CpuCores = meanOptionalMetric(p2.g1.cpuCores, p2.g2.cpuCores);
+    const p1GpuPercent = meanOptionalMetric(p1.g1.gpuPercent, p1.g2.gpuPercent);
+    const p2GpuPercent = meanOptionalMetric(p2.g1.gpuPercent, p2.g2.gpuPercent);
     const p1Errors = sumProtocolErrors(p1.g1.errors, p1.g2.errors);
     const p2Errors = sumProtocolErrors(p2.g1.errors, p2.g2.errors);
 
@@ -1863,6 +1878,10 @@ export class Coordinator {
         ...(p1.g2.cpuCores !== undefined ? {p1Game2CpuCores: p1.g2.cpuCores} : {}),
         ...(p2.g1.cpuCores !== undefined ? {p2Game1CpuCores: p2.g1.cpuCores} : {}),
         ...(p2.g2.cpuCores !== undefined ? {p2Game2CpuCores: p2.g2.cpuCores} : {}),
+        ...(p1.g1.gpuPercent !== undefined ? {p1Game1GpuPercent: p1.g1.gpuPercent} : {}),
+        ...(p1.g2.gpuPercent !== undefined ? {p1Game2GpuPercent: p1.g2.gpuPercent} : {}),
+        ...(p2.g1.gpuPercent !== undefined ? {p2Game1GpuPercent: p2.g1.gpuPercent} : {}),
+        ...(p2.g2.gpuPercent !== undefined ? {p2Game2GpuPercent: p2.g2.gpuPercent} : {}),
         ...(game1.p1.pokemon?.length ? {p1Game1Pokemon: game1.p1.pokemon} : {}),
         ...(g2Health.p1.length > 0 ? {p1Game2Pokemon: g2Health.p1} : {}),
         ...(game1.p2.pokemon?.length ? {p2Game1Pokemon: game1.p2.pokemon} : {}),
@@ -1871,6 +1890,8 @@ export class Coordinator {
         ...(g2WinHistory?.length ? {game2WinHistory: g2WinHistory} : {}),
         ...(p1CpuCores !== undefined ? {p1CpuCores} : {}),
         ...(p2CpuCores !== undefined ? {p2CpuCores} : {}),
+        ...(p1GpuPercent !== undefined ? {p1GpuPercent} : {}),
+        ...(p2GpuPercent !== undefined ? {p2GpuPercent} : {}),
         ...(p1Errors ? {p1Errors} : {}),
         ...(p2Errors ? {p2Errors} : {}),
         completedAt,
@@ -2241,6 +2262,7 @@ export class Coordinator {
               meanTurnMillis: info.p1.meanTurnMillis,
               ram: info.p1.ram,
               ...(info.p1.cpuCores !== undefined ? {cpuCores: info.p1.cpuCores} : {}),
+              ...(info.p1.gpuPercent !== undefined ? {gpuPercent: info.p1.gpuPercent} : {}),
               team: sampled.t1Label,
               ...(p1Info ? {info: p1Info} : {}),
             },
@@ -2252,6 +2274,7 @@ export class Coordinator {
               meanTurnMillis: info.p2.meanTurnMillis,
               ram: info.p2.ram,
               ...(info.p2.cpuCores !== undefined ? {cpuCores: info.p2.cpuCores} : {}),
+              ...(info.p2.gpuPercent !== undefined ? {gpuPercent: info.p2.gpuPercent} : {}),
               team: sampled.t2Label,
               ...(p2Info ? {info: p2Info} : {}),
             },
@@ -2297,6 +2320,7 @@ export class Coordinator {
           meanTurnMillis: g1Res.p1.meanTurnMillis,
           ram: g1Res.p1.peakRam,
           ...(g1Res.p1.cpuCores !== undefined ? {cpuCores: g1Res.p1.cpuCores} : {}),
+          ...(g1Res.p1.gpuPercent !== undefined ? {gpuPercent: g1Res.p1.gpuPercent} : {}),
           team: sampled.t1Label,
           ...(g1P1Info ? {info: g1P1Info} : {}),
         },
@@ -2306,6 +2330,7 @@ export class Coordinator {
           meanTurnMillis: g1Res.p2.meanTurnMillis,
           ram: g1Res.p2.peakRam,
           ...(g1Res.p2.cpuCores !== undefined ? {cpuCores: g1Res.p2.cpuCores} : {}),
+          ...(g1Res.p2.gpuPercent !== undefined ? {gpuPercent: g1Res.p2.gpuPercent} : {}),
           team: sampled.t2Label,
           ...(g1P2Info ? {info: g1P2Info} : {}),
         },
@@ -2360,6 +2385,7 @@ export class Coordinator {
           bankSeconds: g1Res.p1.bankSeconds,
           peakRam: g1Res.p1.peakRam,
           ...(g1Res.p1.cpuCores !== undefined ? {cpuCores: g1Res.p1.cpuCores} : {}),
+          ...(g1Res.p1.gpuPercent !== undefined ? {gpuPercent: g1Res.p1.gpuPercent} : {}),
           initMillis: g1Res.p1.initMillis,
           teamPreviewMillis: g1Res.p1.teamPreviewMillis,
           meanTurnMillis: g1Res.p1.meanTurnMillis,
@@ -2370,6 +2396,7 @@ export class Coordinator {
           bankSeconds: g1Res.p2.bankSeconds,
           peakRam: g1Res.p2.peakRam,
           ...(g1Res.p2.cpuCores !== undefined ? {cpuCores: g1Res.p2.cpuCores} : {}),
+          ...(g1Res.p2.gpuPercent !== undefined ? {gpuPercent: g1Res.p2.gpuPercent} : {}),
           initMillis: g1Res.p2.initMillis,
           teamPreviewMillis: g1Res.p2.teamPreviewMillis,
           meanTurnMillis: g1Res.p2.meanTurnMillis,

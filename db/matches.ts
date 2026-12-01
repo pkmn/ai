@@ -89,6 +89,10 @@ export interface CompletedMatchPayload {
   p1Game2CpuCores?: number;
   p2Game1CpuCores?: number;
   p2Game2CpuCores?: number;
+  p1Game1GpuPercent?: number;
+  p1Game2GpuPercent?: number;
+  p2Game1GpuPercent?: number;
+  p2Game2GpuPercent?: number;
   p1Game1Pokemon?: PokemonHealth[];
   p1Game2Pokemon?: PokemonHealth[];
   p2Game1Pokemon?: PokemonHealth[];
@@ -97,6 +101,8 @@ export interface CompletedMatchPayload {
   game2WinHistory?: WinHistoryPoint[];
   p1CpuCores?: number;
   p2CpuCores?: number;
+  p1GpuPercent?: number;
+  p2GpuPercent?: number;
   p1Errors?: {
     invalidCantMove: number;
     invalidCantSwitch: number;
@@ -128,6 +134,7 @@ export interface RecentMatchPlayer {
   meanTurnMillis: number;
   peakRam: number;
   cpuCores?: number;
+  gpuPercent?: number;
 }
 
 export interface RecentMatchGameStats {
@@ -137,6 +144,7 @@ export interface RecentMatchGameStats {
   bankSeconds: number;
   peakRam: number;
   cpuCores?: number;
+  gpuPercent?: number;
   pokemon?: PokemonHealth[];
 }
 
@@ -234,11 +242,18 @@ function resolvePayloadSideTelemetry(m: CompletedMatchPayload, side: 'p1' | 'p2'
   const g2Tp = side === 'p1' ? m.p1Game2TeamPreviewMillis : m.p2Game2TeamPreviewMillis;
   const g1Turn = side === 'p1' ? m.p1Game1MeanTurnMillis : m.p2Game1MeanTurnMillis;
   const g2Turn = side === 'p1' ? m.p1Game2MeanTurnMillis : m.p2Game2MeanTurnMillis;
-  const positiveCpu = (v?: number) =>
+  const positiveMetric = (v?: number) =>
     (v !== undefined && Number.isFinite(v) && v > 0 ? v : undefined);
-  const fallbackCpu = positiveCpu(side === 'p1' ? m.p1CpuCores : m.p2CpuCores);
-  const g1Cpu = positiveCpu(side === 'p1' ? m.p1Game1CpuCores : m.p2Game1CpuCores) ?? fallbackCpu;
-  const g2Cpu = positiveCpu(side === 'p1' ? m.p1Game2CpuCores : m.p2Game2CpuCores) ?? fallbackCpu;
+  const fallbackCpu = positiveMetric(side === 'p1' ? m.p1CpuCores : m.p2CpuCores);
+  const g1Cpu =
+    positiveMetric(side === 'p1' ? m.p1Game1CpuCores : m.p2Game1CpuCores) ?? fallbackCpu;
+  const g2Cpu =
+    positiveMetric(side === 'p1' ? m.p1Game2CpuCores : m.p2Game2CpuCores) ?? fallbackCpu;
+  const fallbackGpu = positiveMetric(side === 'p1' ? m.p1GpuPercent : m.p2GpuPercent);
+  const g1Gpu =
+    positiveMetric(side === 'p1' ? m.p1Game1GpuPercent : m.p2Game1GpuPercent) ?? fallbackGpu;
+  const g2Gpu =
+    positiveMetric(side === 'p1' ? m.p1Game2GpuPercent : m.p2Game2GpuPercent) ?? fallbackGpu;
   return {
     g1: {
       ram: g1Ram,
@@ -246,6 +261,7 @@ function resolvePayloadSideTelemetry(m: CompletedMatchPayload, side: 'p1' | 'p2'
       teamPreviewMillis: g1Tp,
       meanTurnMillis: g1Turn,
       cpuCores: g1Cpu,
+      gpuPercent: g1Gpu,
     },
     g2: {
       ram: g2Ram,
@@ -253,6 +269,7 @@ function resolvePayloadSideTelemetry(m: CompletedMatchPayload, side: 'p1' | 'p2'
       teamPreviewMillis: g2Tp,
       meanTurnMillis: g2Turn,
       cpuCores: g2Cpu,
+      gpuPercent: g2Gpu,
     },
     peakRam: Math.max(g1Ram, g2Ram),
     meanRam: (g1Ram + g2Ram) / 2,
@@ -260,6 +277,7 @@ function resolvePayloadSideTelemetry(m: CompletedMatchPayload, side: 'p1' | 'p2'
     teamPreviewMillis: meanOptional(g1Tp, g2Tp),
     meanTurnMillis: Math.round((g1Turn + g2Turn) / 2),
     cpuCores: meanOptional(g1Cpu, g2Cpu),
+    gpuPercent: meanOptional(g1Gpu, g2Gpu),
   };
 }
 
@@ -323,6 +341,8 @@ export function recordCompletedMatch(
         p2_game1_mean_turn_millis, p2_game2_mean_turn_millis,
         p1_game1_cpu_cores, p1_game2_cpu_cores,
         p2_game1_cpu_cores, p2_game2_cpu_cores,
+        p1_game1_gpu_percent, p1_game2_gpu_percent,
+        p2_game1_gpu_percent, p2_game2_gpu_percent,
         p1_game1_pokemon, p1_game2_pokemon,
         p2_game1_pokemon, p2_game2_pokemon,
         game1_win_history, game2_win_history,
@@ -330,7 +350,7 @@ export function recordCompletedMatch(
       )
       VALUES (
         ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
       )
     `).run(
       m.id,
@@ -371,6 +391,10 @@ export function recordCompletedMatch(
       p1.g2.cpuCores ?? null,
       p2.g1.cpuCores ?? null,
       p2.g2.cpuCores ?? null,
+      p1.g1.gpuPercent ?? null,
+      p1.g2.gpuPercent ?? null,
+      p2.g1.gpuPercent ?? null,
+      p2.g2.gpuPercent ?? null,
       serializePokemonHealth(m.p1Game1Pokemon),
       serializePokemonHealth(m.p1Game2Pokemon),
       serializePokemonHealth(m.p2Game1Pokemon),
@@ -395,7 +419,8 @@ export function recordCompletedMatch(
       SELECT matches, current_win_streak, current_loss_streak,
              max_win_streak, max_loss_streak,
              mean_init_millis, mean_team_preview_millis, team_preview_matches,
-             mean_turn_millis, mean_ram, peak_ram, mean_cpu_cores, cpu_matches
+             mean_turn_millis, mean_ram, peak_ram, mean_cpu_cores, cpu_matches,
+             mean_gpu_percent, gpu_matches
       FROM ladder_entries
       WHERE ladder_id = ? AND version_id = ?
     `);
@@ -427,7 +452,9 @@ export function recordCompletedMatch(
           mean_ram = ?,
           peak_ram = ?,
           mean_cpu_cores = ?,
-          cpu_matches = ?
+          cpu_matches = ?,
+          mean_gpu_percent = ?,
+          gpu_matches = ?
       WHERE ladder_id = ? AND version_id = ?
     `);
 
@@ -441,6 +468,7 @@ export function recordCompletedMatch(
       meanRam: number;
       peakRam: number;
       cpuCores?: number;
+      gpuPercent?: number;
       faults: {crashes: number; timeouts: number; ooms: number; invalidChoices: number};
       errors?: CompletedMatchPayload['p1Errors'];
     }) => {
@@ -454,6 +482,7 @@ export function recordCompletedMatch(
         meanRam,
         peakRam,
         cpuCores,
+        gpuPercent,
         faults,
         errors,
       } = side;
@@ -471,6 +500,8 @@ export function recordCompletedMatch(
         peak_ram: number;
         mean_cpu_cores: number;
         cpu_matches: number;
+        mean_gpu_percent: number;
+        gpu_matches: number;
       };
       const streaks: ratings.StreakState = {
         currentWinStreak: cur.current_win_streak,
@@ -497,6 +528,11 @@ export function recordCompletedMatch(
       const nextMeanCpu = hasCpu
         ? (cur.mean_cpu_cores * cur.cpu_matches + cpuCores) / nextCpuMatches
         : cur.mean_cpu_cores;
+      const hasGpu = gpuPercent !== undefined && Number.isFinite(gpuPercent) && gpuPercent > 0;
+      const nextGpuMatches = hasGpu ? cur.gpu_matches + 1 : cur.gpu_matches;
+      const nextMeanGpu = hasGpu
+        ? (cur.mean_gpu_percent * cur.gpu_matches + gpuPercent) / nextGpuMatches
+        : cur.mean_gpu_percent;
 
       updateEntryCounters.run(
         nextPlayed,
@@ -526,6 +562,8 @@ export function recordCompletedMatch(
         nextPeakRam,
         nextMeanCpu,
         nextCpuMatches,
+        nextMeanGpu,
+        nextGpuMatches,
         m.ladderId,
         versionId
       );
@@ -541,6 +579,7 @@ export function recordCompletedMatch(
       meanRam: p1.meanRam,
       peakRam: p1.peakRam,
       cpuCores: p1.cpuCores,
+      gpuPercent: p1.gpuPercent,
       faults: countSideFaults(
         m.game1Outcome === 'L',
         m.game2Outcome === 'L',
@@ -559,6 +598,7 @@ export function recordCompletedMatch(
       meanRam: p2.meanRam,
       peakRam: p2.peakRam,
       cpuCores: p2.cpuCores,
+      gpuPercent: p2.gpuPercent,
       faults: countSideFaults(
         m.game1Outcome === 'W',
         m.game2Outcome === 'W',
@@ -622,14 +662,19 @@ export function recordCompletedMatch(
 }
 
 function mapRecentMatchRow(r: Record<string, unknown>): RecentMatchView {
-  const readRawCpu = (side: 'p1' | 'p2', game: 1 | 2): number | undefined => {
-    const v = (r[`${side}_game${game}_cpu_cores`] as number | null) ?? undefined;
+  const readRawMetric = (
+    side: 'p1' | 'p2',
+    game: 1 | 2,
+    suffix: 'cpu_cores' | 'gpu_percent'
+  ): number | undefined => {
+    const v = (r[`${side}_game${game}_${suffix}`] as number | null) ?? undefined;
     return v !== undefined && v > 0 ? v : undefined;
   };
   const readGameSide = (side: 'p1' | 'p2', game: 1 | 2) => {
     const prefix = `${side}_game${game}`;
     const teamPreviewMillis = (r[`${prefix}_team_preview_millis`] as number | null) ?? undefined;
-    const cpuCores = readRawCpu(side, game);
+    const cpuCores = readRawMetric(side, game, 'cpu_cores');
+    const gpuPercent = readRawMetric(side, game, 'gpu_percent');
     const pokemon = parsePokemonHealthJson(r[`${prefix}_pokemon`]);
     return {
       initMillis: r[`${prefix}_init_millis`] as number,
@@ -638,6 +683,7 @@ function mapRecentMatchRow(r: Record<string, unknown>): RecentMatchView {
       bankSeconds: r[`${prefix}_bank_seconds`] as number,
       peakRam: r[`${prefix}_peak_ram`] as number,
       ...(cpuCores !== undefined ? {cpuCores: Math.round(cpuCores * 10) / 10} : {}),
+      ...(gpuPercent !== undefined ? {gpuPercent: Math.round(gpuPercent * 10) / 10} : {}),
       ...(pokemon !== undefined ? {pokemon} : {}),
     };
   };
@@ -647,8 +693,22 @@ function mapRecentMatchRow(r: Record<string, unknown>): RecentMatchView {
   const g2P2 = readGameSide('p2', 2);
   const p1TeamPreviewMillis = meanOptional(g1P1.teamPreviewMillis, g2P1.teamPreviewMillis);
   const p2TeamPreviewMillis = meanOptional(g1P2.teamPreviewMillis, g2P2.teamPreviewMillis);
-  const p1CpuCores = meanOptional(readRawCpu('p1', 1), readRawCpu('p1', 2));
-  const p2CpuCores = meanOptional(readRawCpu('p2', 1), readRawCpu('p2', 2));
+  const p1CpuCores = meanOptional(
+    readRawMetric('p1', 1, 'cpu_cores'),
+    readRawMetric('p1', 2, 'cpu_cores')
+  );
+  const p2CpuCores = meanOptional(
+    readRawMetric('p2', 1, 'cpu_cores'),
+    readRawMetric('p2', 2, 'cpu_cores')
+  );
+  const p1GpuPercent = meanOptional(
+    readRawMetric('p1', 1, 'gpu_percent'),
+    readRawMetric('p1', 2, 'gpu_percent')
+  );
+  const p2GpuPercent = meanOptional(
+    readRawMetric('p2', 1, 'gpu_percent'),
+    readRawMetric('p2', 2, 'gpu_percent')
+  );
   const p1TeamLabel = (r.p1_team_label as string | null) ?? undefined;
   const p2TeamLabel = (r.p2_team_label as string | null) ?? undefined;
   const game1WinHistory = parseWinHistoryJson(r.game1_win_history);
@@ -675,6 +735,7 @@ function mapRecentMatchRow(r: Record<string, unknown>): RecentMatchView {
       meanTurnMillis: Math.round((g1P1.meanTurnMillis + g2P1.meanTurnMillis) / 2),
       peakRam: Math.max(g1P1.peakRam, g2P1.peakRam),
       ...(p1CpuCores !== undefined ? {cpuCores: Math.round(p1CpuCores * 10) / 10} : {}),
+      ...(p1GpuPercent !== undefined ? {gpuPercent: Math.round(p1GpuPercent * 10) / 10} : {}),
     },
     p2: {
       slug: r.p2_slug as string,
@@ -688,6 +749,7 @@ function mapRecentMatchRow(r: Record<string, unknown>): RecentMatchView {
       meanTurnMillis: Math.round((g1P2.meanTurnMillis + g2P2.meanTurnMillis) / 2),
       peakRam: Math.max(g1P2.peakRam, g2P2.peakRam),
       ...(p2CpuCores !== undefined ? {cpuCores: Math.round(p2CpuCores * 10) / 10} : {}),
+      ...(p2GpuPercent !== undefined ? {gpuPercent: Math.round(p2GpuPercent * 10) / 10} : {}),
     },
     games: [
       {
@@ -762,6 +824,10 @@ const RECENT_MATCH_SELECT_SQL = `
     m.p1_game2_cpu_cores,
     m.p2_game1_cpu_cores,
     m.p2_game2_cpu_cores,
+    m.p1_game1_gpu_percent,
+    m.p1_game2_gpu_percent,
+    m.p2_game1_gpu_percent,
+    m.p2_game2_gpu_percent,
     m.p1_game1_pokemon,
     m.p1_game2_pokemon,
     m.p2_game1_pokemon,

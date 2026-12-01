@@ -1659,6 +1659,8 @@ export function sendDiagnosticLogResponse(
     p2Lines,
     ...(diag.p1CpuCores !== undefined ? {p1CpuCores: diag.p1CpuCores} : {}),
     ...(diag.p2CpuCores !== undefined ? {p2CpuCores: diag.p2CpuCores} : {}),
+    ...(diag.p1GpuPercent !== undefined ? {p1GpuPercent: diag.p1GpuPercent} : {}),
+    ...(diag.p2GpuPercent !== undefined ? {p2GpuPercent: diag.p2GpuPercent} : {}),
     ...(diag.p1PeakRam !== undefined ? {p1PeakRam: diag.p1PeakRam} : {}),
     ...(diag.p2PeakRam !== undefined ? {p2PeakRam: diag.p2PeakRam} : {}),
   });
@@ -3055,6 +3057,8 @@ export function register(app: polka.Polka, options: Options) {
                 stderrHref: `/api/account/diagnostics/${d.id}/stderr`,
                 ...(d.p1CpuCores !== undefined ? {p1CpuCores: d.p1CpuCores} : {}),
                 ...(d.p2CpuCores !== undefined ? {p2CpuCores: d.p2CpuCores} : {}),
+                ...(d.p1GpuPercent !== undefined ? {p1GpuPercent: d.p1GpuPercent} : {}),
+                ...(d.p2GpuPercent !== undefined ? {p2GpuPercent: d.p2GpuPercent} : {}),
                 ...(d.p1PeakRam !== undefined ? {p1PeakRam: d.p1PeakRam} : {}),
                 ...(d.p2PeakRam !== undefined ? {p2PeakRam: d.p2PeakRam} : {}),
               })),

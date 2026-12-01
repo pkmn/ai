@@ -38,7 +38,11 @@ CREATE TABLE IF NOT EXISTS smoke_diagnostics (
   -- at least one), or 'full' (`win` and `policy` before every choice).
   info_status TEXT NOT NULL DEFAULT 'none' CHECK (info_status IN ('none', 'partial', 'full')),
   -- Unix timestamp (seconds) when this diagnostic record was persisted.
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  -- Host-measured Metal GPU utilization (0..100%) used by p1 during active thinking, or NULL.
+  p1_gpu_percent REAL,
+  -- Host-measured Metal GPU utilization (0..100%) used by p2 during active thinking, or NULL.
+  p2_gpu_percent REAL
 );
 
 CREATE INDEX IF NOT EXISTS idx_smoke_diagnostics_version

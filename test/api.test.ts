@@ -3895,6 +3895,7 @@ describe('createServerApp production HTTP hardening', () => {
           meanTurnMillis: 410,
           ram: 812,
           cpuCores: 2.3,
+          gpuPercent: 93.2,
           info: {win: 0.634, depth: 8, seldepth: 16, nodes: 50000, nps: 90000},
         },
         p2: {
@@ -3906,6 +3907,7 @@ describe('createServerApp production HTTP hardening', () => {
           meanTurnMillis: 17,
           ram: 519,
           cpuCores: 0.8,
+          gpuPercent: 0,
           info: {win: 0.382, nodes: 12000},
         },
         winHistory: [
@@ -3935,6 +3937,9 @@ describe('createServerApp production HTTP hardening', () => {
       expect(first.p2.ram % 16).toBe(0);
       expect(first.p1.cpuCores).toBe(2.5);
       expect(first.p2.cpuCores).toBe(1);
+      expect(first.p1.gpuPercent! % 5).toBe(0);
+      expect(Math.abs(first.p1.gpuPercent! - 93.2)).toBeLessThanOrEqual(8.2);
+      expect(first.p2.gpuPercent).toBe(0);
       expect(first.p2.lastTurnMillis).toBeGreaterThanOrEqual(14);
       expect(first.p2.lastTurnMillis).toBeLessThanOrEqual(20);
 
@@ -3959,6 +3964,7 @@ describe('createServerApp production HTTP hardening', () => {
           meanTurnMillis: 430,
           ram: 816,
           cpuCores: 2.4,
+          gpuPercent: 93.2,
           info: {win: 0.71},
         },
         p2: {
@@ -3970,6 +3976,7 @@ describe('createServerApp production HTTP hardening', () => {
           meanTurnMillis: 17,
           ram: 519,
           cpuCores: 0.8,
+          gpuPercent: 0,
           info: {win: 0.382},
         },
         winHistory: [
@@ -3983,6 +3990,7 @@ describe('createServerApp production HTTP hardening', () => {
       expect(second.winHistory!.slice(0, 2)).toEqual(first.winHistory);
       expect(second.p2.lastTurnMillis).toBe(first.p2.lastTurnMillis);
       expect(second.p1.ram).toBeGreaterThanOrEqual(first.p1.ram);
+      expect(second.p2.gpuPercent).toBe(0);
     } finally {
       ctrl.close();
       await srv.close();
@@ -4057,6 +4065,7 @@ describe('createServerApp production HTTP hardening', () => {
           meanTurnMillis: 169,
           ram: 813,
           cpuCores: 2.3,
+          gpuPercent: 87.4,
           info: {win: 0.634, depth: 6, nodes: 142000, nps: 95000},
         },
         p2: {
@@ -4079,6 +4088,7 @@ describe('createServerApp production HTTP hardening', () => {
       expect(live.p1.meanTurnMillis).toBe(169);
       expect(live.p1.ram).toBe(813);
       expect(live.p1.cpuCores).toBe(2.3);
+      expect(live.p1.gpuPercent).toBe(87.4);
       expect(live.p1.info).toEqual({win: 0.634, depth: 6, nodes: 142000, nps: 95000});
       expect(live.winHistory).toEqual([{turn: 2, p1: 0.634, p2: 0.412}]);
       expect(live.viewer?.lines).toEqual(['|player|p1|0 ERROR|1', '|turn|2']);

@@ -1974,6 +1974,8 @@ describe('account routes', () => {
             p2Stderr: 'p2 trace line',
             p1CpuCores: 3.2,
             p2CpuCores: 3.1,
+            p1GpuPercent: 88.5,
+            p2GpuPercent: 86.0,
             p1PeakRam: 312,
             p2PeakRam: 290,
           }],
@@ -2039,10 +2041,18 @@ describe('account routes', () => {
 
         const logJson = await (await realFetch(`${baseUrl}/api/account/diagnostics/${diagId}/log`, {
           headers: {Cookie: cookieFor('pre')},
-        })).json() as {format: string; lines: string[]; p1CpuCores?: number};
+        })).json() as {
+          format: string;
+          lines: string[];
+          p1CpuCores?: number;
+          p1GpuPercent?: number;
+          p2GpuPercent?: number;
+        };
         expect(logJson.format).toBe('gen1ou');
         expect(logJson.lines).toContain('|ai|p1|{"win":0.62,"depth":8}');
         expect(logJson.p1CpuCores).toBe(3.2);
+        expect(logJson.p1GpuPercent).toBe(88.5);
+        expect(logJson.p2GpuPercent).toBe(86);
 
         const dlRes = await realFetch(
           `${baseUrl}/api/account/diagnostics/${diagId}/log?download=1`,

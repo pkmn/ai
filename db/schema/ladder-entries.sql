@@ -122,6 +122,10 @@ CREATE TABLE IF NOT EXISTS ladder_entries (
   invalid_target INTEGER NOT NULL DEFAULT 0,
   invalid_other INTEGER NOT NULL DEFAULT 0,
   unavailable_choices INTEGER NOT NULL DEFAULT 0,
+  -- Running mean host-measured Metal GPU utilization (0..100%) across matches reporting GPU time.
+  mean_gpu_percent REAL NOT NULL DEFAULT 0.0,
+  -- Number of matches on this ladder that reported GPU utilization for this entry.
+  gpu_matches INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (ladder_id, version_id)
 );
 

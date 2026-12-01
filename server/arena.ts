@@ -121,6 +121,7 @@ export interface LiveSlot {
   meanTurnMillis: number;
   ram: number;
   cpuCores?: number;
+  gpuPercent?: number;
   team?: string;
   pokemon?: PokemonHealth[];
   info?: PublicAgentInfo;
@@ -133,6 +134,7 @@ export interface LiveGameSummarySide {
   meanTurnMillis: number;
   ram: number;
   cpuCores?: number;
+  gpuPercent?: number;
   team?: string;
   pokemon?: PokemonHealth[];
 }
@@ -1955,6 +1957,9 @@ const LIVE_TURN_JITTER_SIGMA = 0.06;
 const LIVE_TURN_JITTER_LIMIT = 0.10;
 const LIVE_RAM_STEP_MIB = 16;
 const LIVE_RAM_LIMIT_MIB = 14_336;
+const LIVE_GPU_JITTER_SIGMA = 2.5;
+const LIVE_GPU_JITTER_LIMIT = 5;
+const LIVE_GPU_STEP_PERCENT = 5;
 const LIVE_BROADCAST_DELAY_MAX_MILLIS = 500;
 
 interface LivePrivacySlotState {
@@ -1963,6 +1968,8 @@ interface LivePrivacySlotState {
   lastJitteredTurnMillis?: number;
   lastRawMeanMillis?: number;
   lastJitteredMeanMillis?: number;
+  lastRawGpuPercent?: number;
+  lastJitteredGpuPercent?: number;
   lastTurnKey?: string;
 }
 
@@ -2072,6 +2079,23 @@ export function roundLiveCpuCores(rawCores: number | undefined): number | undefi
   if (rawCores === undefined) return undefined;
   if (rawCores <= 0) return 0;
   return Math.max(0.5, Math.round(rawCores * 2) / 2);
+}
+
+// Truncated Gaussian jitter (`±5%`) plus 5% quantization on non-`random` ladders so live GPU
+// telemetry reflects utilization without providing an exact per-turn side channel.
+export function jitterLiveGpuPercent(
+  rawPercent: number | undefined,
+  random: () => number
+): number | undefined {
+  if (rawPercent === undefined) return undefined;
+  if (rawPercent <= 0) return 0;
+  const noisy = rawPercent + sampleTruncatedNormal(
+    random,
+    LIVE_GPU_JITTER_SIGMA,
+    LIVE_GPU_JITTER_LIMIT
+  );
+  const rounded = Math.round(noisy / LIVE_GPU_STEP_PERCENT) * LIVE_GPU_STEP_PERCENT;
+  return Math.max(LIVE_GPU_STEP_PERCENT, Math.min(100, rounded));
 }
 
 export function createLivePrivacyState(
@@ -2226,6 +2250,22 @@ export function sanitizeLiveMatch(
       } else {
         meanTurnMillis = slotState.lastJitteredMeanMillis!;
       }
+      const shouldResampleGpu =
+        slotData.gpuPercent !== undefined && (
+          slotState.lastJitteredGpuPercent === undefined ||
+          slotState.lastRawGpuPercent !== slotData.gpuPercent ||
+          (slotState.lastTurnKey !== turnKey && rest.activeSlot !== side)
+        );
+      let gpuPercent: number | undefined;
+      if (slotData.gpuPercent === undefined) {
+        gpuPercent = undefined;
+      } else if (shouldResampleGpu) {
+        gpuPercent = jitterLiveGpuPercent(slotData.gpuPercent, random);
+        slotState.lastRawGpuPercent = slotData.gpuPercent;
+        slotState.lastJitteredGpuPercent = gpuPercent;
+      } else {
+        gpuPercent = slotState.lastJitteredGpuPercent;
+      }
       slotState.lastTurnKey = turnKey;
 
       const ram = quantizeLivePeakRam(slotData.ram, slotState.ramOffset);
@@ -2241,6 +2281,7 @@ export function sanitizeLiveMatch(
         meanTurnMillis,
         ram,
         ...(cpuCores !== undefined ? {cpuCores} : {}),
+        ...(gpuPercent !== undefined ? {gpuPercent} : {}),
       };
       if (win !== undefined) {
         next.info = {win};

@@ -85,7 +85,12 @@ CREATE TABLE IF NOT EXISTS matches (
   -- charts match the final live chart without exposing exact private-team search evaluations),
   -- or NULL when neither agent emitted `/info` win probabilities.
   game1_win_history TEXT,
-  game2_win_history TEXT
+  game2_win_history TEXT,
+  -- Mean host-measured Metal GPU utilization (0..100%) in Game 1 and Game 2, or NULL when unused.
+  p1_game1_gpu_percent REAL,
+  p1_game2_gpu_percent REAL,
+  p2_game1_gpu_percent REAL,
+  p2_game2_gpu_percent REAL
 );
 
 CREATE INDEX IF NOT EXISTS idx_matches_ladder_completed

@@ -152,6 +152,8 @@ export interface AgentLadderProfileEntry {
   peakRam: number;
   meanCpuCores: number;
   cpuMatches: number;
+  meanGpuPercent: number;
+  gpuMatches: number;
   crashes: number;
   timeouts: number;
   ooms: number;
@@ -395,6 +397,8 @@ export function getAgentLadderProfileEntries(
       le.peak_ram,
       le.mean_cpu_cores,
       le.cpu_matches,
+      le.mean_gpu_percent,
+      le.gpu_matches,
       le.crashes,
       le.timeouts,
       le.ooms,
@@ -478,6 +482,8 @@ export function getAgentLadderProfileEntries(
     peakRam: r.peak_ram as number,
     meanCpuCores: r.mean_cpu_cores as number,
     cpuMatches: r.cpu_matches as number,
+    meanGpuPercent: r.mean_gpu_percent as number,
+    gpuMatches: r.gpu_matches as number,
     crashes: r.crashes as number,
     timeouts: r.timeouts as number,
     ooms: r.ooms as number,
@@ -1939,6 +1945,8 @@ export interface AdminEntryView {
   peakRam: number;
   meanCpuCores: number;
   cpuMatches: number;
+  meanGpuPercent: number;
+  gpuMatches: number;
   crashes: number;
   timeouts: number;
   ooms: number;
@@ -1990,6 +1998,8 @@ export function getAdminEntriesByAgent(db: DatabaseSync): Map<number, AdminEntry
       le.peak_ram,
       le.mean_cpu_cores,
       le.cpu_matches,
+      le.mean_gpu_percent,
+      le.gpu_matches,
       le.crashes,
       le.timeouts,
       le.ooms,
@@ -2048,6 +2058,8 @@ export function getAdminEntriesByAgent(db: DatabaseSync): Map<number, AdminEntry
       peakRam: r.peak_ram as number,
       meanCpuCores: r.mean_cpu_cores as number,
       cpuMatches: r.cpu_matches as number,
+      meanGpuPercent: r.mean_gpu_percent as number,
+      gpuMatches: r.gpu_matches as number,
       crashes: r.crashes as number,
       timeouts: r.timeouts as number,
       ooms: r.ooms as number,
