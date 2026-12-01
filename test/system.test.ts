@@ -834,4 +834,50 @@ describe('system telemetry parsers & TrafficTracker', () => {
         fs.rmSync(tmpDir, {recursive: true, force: true});
       }
     });
+
+  test('ArenaHostMonitor rescans when vpsBackup arrives after initial backup scan', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-arena-vps-rescan-'));
+    try {
+      const statusFile = path.join(tmpDir, 'archive-status.json');
+      const updatesFile = path.join(tmpDir, 'updates-status.json');
+      const windowStart = Math.floor(Date.UTC(2026, 4, 10, 10, 0, 0) / 1000);
+      fs.writeFileSync(statusFile, JSON.stringify({
+        completedAt: windowStart + 30,
+        backupAt: windowStart + 30,
+        backupBytes: 2048,
+        gcsSyncedAt: windowStart + 60,
+      }));
+      fs.writeFileSync(updatesFile, JSON.stringify({
+        pending: 0,
+        rebootRequired: false,
+        checkedAt: windowStart + 60,
+      }));
+      let nowSec = windowStart + 90;
+      const monitor = new system.ArenaHostMonitor({
+        stateDbPath: ':memory:',
+        getOutboxCount: () => 0,
+        isArchiveMounted: () => false,
+        archiveStatusPath: statusFile,
+        updatesStatusPath: updatesFile,
+        requireGcsSync: true,
+        now: () => nowSec,
+      });
+      await monitor.refreshFast();
+      expect(monitor.getSnapshot()?.vpsBackup).toBeUndefined();
+
+      fs.writeFileSync(statusFile, JSON.stringify({
+        completedAt: windowStart + 120,
+        backupAt: windowStart + 30,
+        backupBytes: 2048,
+        gcsSyncedAt: windowStart + 60,
+        vpsBackupAt: windowStart + 100,
+        vpsGcsSyncedAt: windowStart + 120,
+      }));
+      nowSec = windowStart + 90 + 360;
+      await monitor.maybeRefresh();
+      expect(monitor.getSnapshot()?.vpsBackup?.lastArchiveUploadAt).toBe(windowStart + 120);
+    } finally {
+      fs.rmSync(tmpDir, {recursive: true, force: true});
+    }
+  });
 });

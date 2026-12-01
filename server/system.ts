@@ -1506,8 +1506,7 @@ export class ArenaHostMonitor {
       (cur?.lastArchiveUploadAt !== undefined && cur.lastArchiveUploadAt >= windowStart);
     const vpsGood = !this.cachedVpsBackup?.archiveError && (
       !this.requireGcsSync ||
-      this.cachedVpsBackup === undefined ||
-      (this.cachedVpsBackup.lastArchiveUploadAt !== undefined &&
+      (this.cachedVpsBackup?.lastArchiveUploadAt !== undefined &&
         this.cachedVpsBackup.lastArchiveUploadAt >= windowStart)
     );
     const updatesGood =
