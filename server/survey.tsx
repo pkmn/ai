@@ -232,7 +232,6 @@ export function validateSubmissionPayload(
     }
   }
 
-  const submittedModsByFormat = new Map<string, Modifier[]>();
   const picks: Record<string, StoredPick> = {};
 
   for (const [formatId, rawPick] of Object.entries(rec.picks as Record<string, unknown>)) {
@@ -269,7 +268,6 @@ export function validateSubmissionPayload(
       }
     }
     const mods = MODIFIER_ORDER.filter(m => modSet.has(m));
-    submittedModsByFormat.set(formatId, mods);
 
     if (isLocked) {
       picks[formatId] = {level: 'entered', mods};
@@ -281,7 +279,7 @@ export function validateSubmissionPayload(
   // Always enforce locked formats as `entered` even if omitted from the submitted payload.
   for (const formatId of lockedFormats) {
     if (!picks[formatId]) {
-      picks[formatId] = {level: 'entered', mods: submittedModsByFormat.get(formatId) ?? []};
+      picks[formatId] = {level: 'entered', mods: []};
     }
   }
 
@@ -1280,7 +1278,6 @@ export function register(app: polka.Polka, options: Options) {
     }
     handleGetSurvey(req, res, false);
   });
-  app.get('/arena/survey/', (req, res) => handleGetSurvey(req, res, false));
   app.get('/arena/survey.json', (req, res) => handleGetSurvey(req, res, true));
   app.get('/arena/survey/index.json', (req, res) => handleGetSurvey(req, res, true));
 
