@@ -1175,11 +1175,13 @@ describe('Arena Discord roles', () => {
     }
   });
 
-  test('assigns #1 ladder role to all co-owners once top entry is settled', async () => {
+  test('assigns #1 ladder role to co-owners once non-provisional before settlement', async () => {
     const db = createSeededArenaDb();
     try {
-      seedRankedMatchHistory(db, 50);
-      expect(db.getLeaderboardEntries('gen1ou20261109')[0].settledAt).toBeDefined();
+      seedRankedMatchHistory(db, 30);
+      const top = db.getLeaderboardEntries('gen1ou20261109')[0];
+      expect(top.rankCurrent).toBe(1);
+      expect(top.settledAt).toBeUndefined();
 
       const actions: Array<{method: string; url: string}> = [];
       globalThis.fetch = ((url: string, init?: RequestInit) => {

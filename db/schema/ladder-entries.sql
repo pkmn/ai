@@ -44,11 +44,11 @@ CREATE TABLE IF NOT EXISTS ladder_entries (
   -- Retained alongside `max_elo_at`, `max_gxe_at`, and `best_rank_at` for future profile/account
   -- peak timeline displays (do not delete).
   max_lcb REAL,
-  -- Peak settled MAP Elo (`settled_at IS NOT NULL`), its concurrent SE, and timestamp when achieved.
+  -- Peak non-provisional MAP Elo (`matches >= 20 && se <= 40`), its concurrent SE, and timestamp.
   max_elo REAL,
   max_elo_se REAL,
   max_elo_at INTEGER,
-  -- Peak settled GXE (`settled_at IS NOT NULL`) and Unix timestamp (seconds) when achieved.
+  -- Peak non-provisional GXE (`matches >= 20 && se <= 40`) and Unix timestamp (seconds).
   max_gxe REAL,
   max_gxe_at INTEGER,
   -- Total 2-game blind-pair matches completed on this ladder (`ww + wt + split + tl + ll`).
@@ -71,16 +71,16 @@ CREATE TABLE IF NOT EXISTS ladder_entries (
   rank_min INTEGER,
   -- Worst (highest number) guaranteed rank at 95% confidence (LCB vs rivals' optimistic UCB).
   rank_max INTEGER,
-  -- Highest (lowest number) official settled rank achieved (`settled_at IS NOT NULL`) and timestamp.
+  -- Highest (lowest number) official non-provisional rank achieved and timestamp.
   best_rank INTEGER,
   best_rank_at INTEGER,
   -- Unix timestamp (seconds) when this entry first met both settlement criteria (`matches >= 25` and
-  -- `se <= 30.0`), unlocking new submissions (after 14d cooldown), peak stats, and #1 crown eligibility.
+  -- `se <= 30.0`), unlocking new submissions (after 14d cooldown) and `'settling'` ladder archiving.
   settled_at INTEGER,
   -- Cumulative and longest continuous wall-clock reign durations (in seconds, capped at 3600s per
-  -- match interval so runner downtime never inflates reigns). All Top-K reigns require settlement
-  -- (`settled_at IS NOT NULL`) and strictly more than K ranked projects on the ladder; Top-1 checks
-  -- `rank_current = 1`, while Top-10 / Top-100 require guaranteed 95% confidence (`rank_max <= K`).
+  -- match interval so runner downtime never inflates reigns). All Top-K reigns require non-provisional
+  -- rank (`matches >= 20 && se <= 40`) and strictly more than K ranked projects on the ladder; Top-1
+  -- checks `rank_current = 1`, while Top-10 / Top-100 require guaranteed 95% confidence (`rank_max <= K`).
   top1_entered_at INTEGER,
   top1_max_streak_seconds INTEGER NOT NULL DEFAULT 0,
   top1_total_seconds INTEGER NOT NULL DEFAULT 0,

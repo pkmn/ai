@@ -8128,7 +8128,7 @@ describe('ranked gate and Top-K reign invariants', () => {
     }
   });
 
-  test('withholds official rank above SE 40', () => {
+  test('withholds official rank, peaks, reigns, and crown above SE 40', () => {
     const {db, versionIds, now} = createRankedField(2);
     try {
       let seq = 1;
@@ -8139,6 +8139,85 @@ describe('ranked gate and Top-K reign invariants', () => {
       expect(entries[0].matches).toBe(20);
       expect(entries[0].se).toBeGreaterThan(database.RANKED_MAX_SE);
       expect(entries.every(e => e.rankCurrent === undefined)).toBe(true);
+      const raw = db.db.prepare(
+        'SELECT best_rank, max_elo, max_gxe, top1_entered_at, top1_total_seconds ' +
+        'FROM ladder_entries WHERE version_id = ?'
+      ).get(versionIds[0]) as {
+        best_rank: number | null;
+        max_elo: number | null;
+        max_gxe: number | null;
+        top1_entered_at: number | null;
+        top1_total_seconds: number;
+      };
+      expect(raw.best_rank).toBeNull();
+      expect(raw.max_elo).toBeNull();
+      expect(raw.max_gxe).toBeNull();
+      expect(raw.top1_entered_at).toBeNull();
+      expect(raw.top1_total_seconds).toBe(0);
+      expect(db.getArenaLadderRoleTargets()[0].discordIds).toEqual([]);
+    } finally {
+      db.close();
+    }
+  });
+
+  test('accrues peaks, Top-1 reign, and crown once non-provisional before settlement', () => {
+    const {db, versionIds, now} = createRankedField(2);
+    try {
+      let seq = 1;
+      let rankedAt: number | undefined;
+      for (let k = 0; k < 60; k++) {
+        const cat = k % 3 === 0 ? 'LL' : 'WW';
+        const ts = now + 100 + seq * 120;
+        recordPair(db, `np-${seq++}`, versionIds[0], versionIds[1], cat, ts);
+        const cur = db.getLeaderboardEntries('gen9randombattle');
+        if (cur.every(e => e.rankCurrent !== undefined)) {
+          if (rankedAt === undefined) {
+            rankedAt = seq;
+          } else {
+            break;
+          }
+        }
+      }
+      const entries = db.getLeaderboardEntries('gen9randombattle');
+      const leader = entries.find(e => e.rankCurrent === 1)!;
+      const runnerUp = entries.find(e => e.rankCurrent === 2)!;
+      expect(leader).toBeDefined();
+      expect(runnerUp).toBeDefined();
+      expect(leader.settledAt).toBeUndefined();
+      expect(leader.se).toBeLessThanOrEqual(database.RANKED_MAX_SE);
+      expect(leader.se).toBeGreaterThan(database.SETTLED_MAX_SE);
+
+      const entryRaw = db.db.prepare(
+        'SELECT best_rank, max_elo, max_gxe, top1_entered_at, top1_total_seconds ' +
+        'FROM ladder_entries WHERE version_id = ?'
+      ).get(leader.versionId) as {
+        best_rank: number | null;
+        max_elo: number | null;
+        max_gxe: number | null;
+        top1_entered_at: number | null;
+        top1_total_seconds: number;
+      };
+      expect(entryRaw.best_rank).toBe(1);
+      expect(entryRaw.max_elo).not.toBeNull();
+      expect(entryRaw.max_gxe).not.toBeNull();
+      expect(entryRaw.top1_entered_at).not.toBeNull();
+      expect(entryRaw.top1_total_seconds).toBeGreaterThan(0);
+
+      const fam = db.getAgentLadderStats('gen9randombattle', leader.agentId)!;
+      expect(fam.bestRank).toBe(1);
+      expect(fam.maxElo).toBeDefined();
+      expect(fam.top1EnteredAt).toBeDefined();
+      expect(fam.top1TotalSeconds).toBeGreaterThan(0);
+
+      const targets = db.getArenaLadderRoleTargets();
+      expect(targets[0].agentId).toBe(leader.agentId);
+      expect(targets[0].discordIds).toEqual(['1000000001']);
+
+      // Operational submission gating still requires settlement (`settled_at IS NOT NULL`).
+      const elig = db.evaluateLadderEligibility(leader.agentId, now + 20 * 86_400);
+      const randSlot = elig.ladders.find(l => l.ladderId === 'gen9randombattle')!;
+      expect(randSlot.canSubmit).toBe(false);
+      expect(randSlot.unsettledVersion).toBe('1.0.0');
     } finally {
       db.close();
     }

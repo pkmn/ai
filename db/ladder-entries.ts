@@ -1039,7 +1039,8 @@ function applyRatingsToEntriesAndFamilies(opts: {
       v.maxLcb = v.lcb;
     }
 
-    if (v.settledAt !== undefined) {
+    const isNonProvisional = v.matches >= RANKED_MIN_MATCHES && v.se <= RANKED_MAX_SE;
+    if (isNonProvisional) {
       if (v.maxElo === undefined || v.elo > v.maxElo) {
         v.maxElo = v.elo;
         v.maxEloSe = v.se;
@@ -1055,15 +1056,14 @@ function applyRatingsToEntriesAndFamilies(opts: {
       }
     }
 
-    // Top-K reign clocks require both settlement (`settledAt`) and strictly more than K ranked
-    // projects on the ladder (`rankedCount > K`) so uncontested small fields never accrue reigns.
-    // Top-1 uses `rankCurrent === 1` (since two close contenders with overlapping 95% CIs would
-    // otherwise leave #1 permanently empty), while Top-10 and Top-100 require `rankMax <= K`.
-    const inTop1 = v.settledAt !== undefined && v.rankCurrent === 1 && rankedCount > 1;
-    const inTop10 =
-      v.settledAt !== undefined && v.rankMax !== undefined && v.rankMax <= 10 && rankedCount > 10;
-    const inTop100 =
-      v.settledAt !== undefined && v.rankMax !== undefined && v.rankMax <= 100 && rankedCount > 100;
+    // Top-K reign clocks require non-provisional rank (`matches >= 20 && se <= 40`) and strictly
+    // more than K ranked projects on the ladder (`rankedCount > K`) so uncontested small fields
+    // never accrue reigns. Top-1 uses `rankCurrent === 1` (since two close contenders with
+    // overlapping 95% CIs would otherwise leave #1 permanently empty), while Top-10 and Top-100
+    // require `rankMax <= K`.
+    const inTop1 = v.rankCurrent === 1 && rankedCount > 1;
+    const inTop10 = v.rankMax !== undefined && v.rankMax <= 10 && rankedCount > 10;
+    const inTop100 = v.rankMax !== undefined && v.rankMax <= 100 && rankedCount > 100;
 
     const c1 = ratings.advanceTopKClock(
       {
@@ -1135,17 +1135,9 @@ function applyRatingsToEntriesAndFamilies(opts: {
 
     const repIdx = repByAgent.get(agentId);
     const rep = repIdx !== undefined ? entries[repIdx] : undefined;
-    const inTop1 = rep?.settledAt !== undefined && rep.rankCurrent === 1 && rankedCount > 1;
-    const inTop10 =
-      rep?.settledAt !== undefined &&
-      rep.rankMax !== undefined &&
-      rep.rankMax <= 10 &&
-      rankedCount > 10;
-    const inTop100 =
-      rep?.settledAt !== undefined &&
-      rep.rankMax !== undefined &&
-      rep.rankMax <= 100 &&
-      rankedCount > 100;
+    const inTop1 = rep?.rankCurrent === 1 && rankedCount > 1;
+    const inTop10 = rep?.rankMax !== undefined && rep.rankMax <= 10 && rankedCount > 10;
+    const inTop100 = rep?.rankMax !== undefined && rep.rankMax <= 100 && rankedCount > 100;
 
     const c1 = ratings.advanceTopKClock(
       {
@@ -1799,8 +1791,9 @@ export function setLadderAnchor(
   });
 }
 
-// Resolves the settled #1-ranked active agent on each active ladder with a configured `discord`
-// role Snowflake so `server/discord.ts` can synchronize #1 crown roles automatically.
+// Resolves the #1-ranked active agent (non-provisional, when > 1 ranked) on each active ladder
+// with a configured `discord` role Snowflake so `server/discord.ts` can synchronize #1 crown roles
+// automatically.
 export function getArenaLadderRoleTargets(db: DatabaseSync): ArenaLadderRoleTarget[] {
   const ladders = db.prepare(`
     SELECT id, slot, name, discord, status
@@ -1838,7 +1831,8 @@ export function getArenaLadderRoleTargets(db: DatabaseSync): ArenaLadderRoleTarg
     JOIN agents a ON a.id = av.agent_id
     WHERE le.ladder_id = ?
       AND le.rank_current = 1
-      AND le.settled_at IS NOT NULL
+      AND le.matches >= ?
+      AND le.se <= ?
       AND le.role IN ('champion', 'challenger')
       AND av.smoke_status = 'passed'
       AND a.status != 'disabled'
@@ -1852,6 +1846,8 @@ export function getArenaLadderRoleTargets(db: DatabaseSync): ArenaLadderRoleTarg
     JOIN agents a ON a.id = av.agent_id
     WHERE le.ladder_id = ?
       AND le.rank_current IS NOT NULL
+      AND le.matches >= ?
+      AND le.se <= ?
       AND le.role IN ('champion', 'challenger')
       AND av.smoke_status = 'passed'
       AND a.status != 'disabled'
@@ -1881,9 +1877,11 @@ export function getArenaLadderRoleTargets(db: DatabaseSync): ArenaLadderRoleTarg
       continue;
     }
 
-    const rankedCnt = (countRanked.get(l.id) as {cnt: number}).cnt;
+    const rankedCnt = (
+      countRanked.get(l.id, RANKED_MIN_MATCHES, RANKED_MAX_SE) as {cnt: number}
+    ).cnt;
     const leader = rankedCnt > 1
-      ? (selectLeader.get(l.id) as {
+      ? (selectLeader.get(l.id, RANKED_MIN_MATCHES, RANKED_MAX_SE) as {
         agent_id: number;
         agent_slug: string;
         agent_name: string;

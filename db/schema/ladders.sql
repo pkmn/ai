@@ -33,7 +33,7 @@ CREATE TABLE IF NOT EXISTS ladders (
   -- Required number of unique teams each competitor must submit when `team = 'pools'` (e.g. 20);
   -- NULL for 'harvested' and 'random' ladders.
   teams INTEGER,
-  -- Discord role Snowflake granted to owners of the settled #1-ranked agent on this ladder, or NULL.
+  -- Discord role Snowflake granted to owners of the #1-ranked active agent on this ladder, or NULL.
   discord TEXT,
   -- Lifecycle state:
   --   'upcoming': open for initial competitor submissions before matchmaking begins
