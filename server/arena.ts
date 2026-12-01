@@ -1432,6 +1432,7 @@ export function buildLadderMatchState(
     theta,
     sigma,
     covariance: solved?.covariance,
+    degree: solved?.degree,
     nu0: solved?.nu0,
     nu1: solved?.nu1,
     agentMatches,

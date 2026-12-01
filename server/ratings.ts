@@ -39,6 +39,7 @@ export interface RatingResult {
   eloUcb: Float64Array;
   gxe: Float64Array;
   covariance: Float64Array;
+  degree: Float64Array;
   nu0: number;
   nu1: number;
 }
@@ -64,6 +65,7 @@ export interface LadderMatchState {
   theta: Float64Array;
   sigma: Float64Array;
   covariance?: Float64Array;
+  degree?: Float64Array;
   nu0?: number;
   nu1?: number;
   agentMatches: Int32Array;
@@ -402,6 +404,7 @@ export function computeDavidsonRatings(
       eloUcb: new Float64Array(0),
       gxe: new Float64Array(0),
       covariance: new Float64Array(0),
+      degree: new Float64Array(0),
       nu0: 2.0,
       nu1: 0,
     };
@@ -478,7 +481,7 @@ export function computeDavidsonRatings(
     gxe[i] = 100 / (1 + Math.pow(10, -(elo[i] - anchorElo) / denom));
   }
 
-  return {theta, elo, eloStd, ci95, eloLcb, eloUcb, gxe, covariance, nu0, nu1};
+  return {theta, elo, eloStd, ci95, eloLcb, eloUcb, gxe, covariance, degree, nu0, nu1};
 }
 
 function davidsonMatchMoments(
@@ -835,8 +838,7 @@ export function selectNextArenaMatch(
 }
 
 // Applies an exact Sherman-Morrison rank-1 expected-Fisher precision update
-// `H_new = H + w (e_i - e_j)(e_i - e_j)^T` directly to the Laplace covariance `Sigma = H^{-1}`,
-// keeping pairwise variances `Var(theta_a - theta_b)` exact without re-inverting `H`.
+// `H_new = H + w (e_i - e_j)(e_i - e_j)^T` directly to the unpinned Laplace covariance `H_0^{-1}`.
 function applyExpectedFisherCovarianceUpdate(
   cov: Float64Array,
   M: number,
@@ -861,6 +863,58 @@ function applyExpectedFisherCovarianceUpdate(
   }
 }
 
+const PRIOR_PRECISION = 1 / ((350 / ELO_SCALE) * (350 / ELO_SCALE));
+
+// Because the played-set indicator `u` is an exact eigenvector of the unpinned Hessian `H_0` with
+// eigenvalue `PRIOR_PRECISION`, pinning `H_pin = H_0 + (1e6 / P^2) u u^T` shifts its inverse by
+// exactly `-c * u u^T` where `c = (1e6 / P^2) / (PRIOR_PRECISION * (PRIOR_PRECISION + 1e6 / P))`.
+// This lets expected-Fisher rollouts unpin `Sigma_pin -> Sigma_0`, apply exact rank-1 updates even
+// as 0-match newcomers enter `u`, and re-pin `Sigma_0 -> Sigma_pin'` in O(M^2) without inverting.
+function gaugeShift(playedCount: number): number {
+  if (playedCount <= 0) return 0;
+  return (1e6 / (playedCount * playedCount)) /
+    (PRIOR_PRECISION * (PRIOR_PRECISION + 1e6 / playedCount));
+}
+
+function writeGaugeAdjustedCovariance(
+  src: Float64Array,
+  dst: Float64Array,
+  M: number,
+  hasPlayed: Uint8Array,
+  delta: number
+): void {
+  dst.set(src);
+  if (delta === 0) return;
+  for (let i = 0; i < M; i++) {
+    if (!hasPlayed[i]) continue;
+    const row = i * M;
+    for (let j = i; j < M; j++) {
+      if (!hasPlayed[j]) continue;
+      const v = dst[row + j] + delta;
+      dst[row + j] = v;
+      dst[j * M + i] = v;
+    }
+  }
+}
+
+function initialFisherDegree(l: LadderMatchState): Float64Array {
+  if (l.degree) return new Float64Array(l.degree);
+  const M = l.theta.length;
+  const deg = new Float64Array(M);
+  const nu0 = l.nu0 ?? 2.0;
+  const nu1 = l.nu1 ?? 0;
+  for (let i = 0; i < M; i++) {
+    for (let j = i + 1; j < M; j++) {
+      const n = l.pairMatches[i * M + j];
+      if (n <= 0) continue;
+      const w = n * matchScoreVariance(l.theta[i] - l.theta[j], nu0, nu1);
+      deg[i] += w;
+      deg[j] += w;
+    }
+  }
+  return deg;
+}
+
 export function projectExpectedMatchQueue(
   ladders: readonly LadderMatchState[],
   globalMatchCount: number,
@@ -873,36 +927,64 @@ export function projectExpectedMatchQueue(
     .filter(l => countDistinctActiveAgents(l) >= Math.max(2, l.minAgents))
     .map(l => {
       const M = l.theta.length;
-      let cov: Float64Array;
-      if (l.covariance) {
-        cov = new Float64Array(l.covariance);
-      } else {
-        cov = new Float64Array(M * M);
-        for (let i = 0; i < M; i++) cov[i * M + i] = l.sigma[i] * l.sigma[i];
+      const hasPlayed = new Uint8Array(M);
+      let playedCount = 0;
+      for (let i = 0; i < M; i++) {
+        if (l.agentMatches[i] > 0) {
+          hasPlayed[i] = 1;
+          playedCount++;
+        }
       }
+      const unpinnedCov = new Float64Array(M * M);
+      const cov = new Float64Array(M * M);
+      if (l.covariance) {
+        cov.set(l.covariance);
+        writeGaugeAdjustedCovariance(
+          l.covariance,
+          unpinnedCov,
+          M,
+          hasPlayed,
+          gaugeShift(playedCount)
+        );
+      } else {
+        for (let i = 0; i < M; i++) {
+          const v = l.sigma[i] * l.sigma[i];
+          unpinnedCov[i * M + i] = v;
+          cov[i * M + i] = v;
+        }
+      }
+      const degree = initialFisherDegree(l);
       return {
-        ...l,
-        theta: new Float64Array(l.theta),
-        sigma: new Float64Array(l.sigma),
-        covariance: cov,
-        agentMatches: new Int32Array(l.agentMatches),
-        pairMatches: new Int32Array(l.pairMatches),
+        state: {
+          ...l,
+          theta: new Float64Array(l.theta),
+          sigma: new Float64Array(l.sigma),
+          covariance: cov,
+          degree,
+          agentMatches: new Int32Array(l.agentMatches),
+          pairMatches: new Int32Array(l.pairMatches),
+        },
+        unpinnedCov,
+        hasPlayed,
+        playedCount,
+        degree,
       };
     });
   if (clones.length === 0 || steps <= 0) return [];
 
-  const byId = new Map(clones.map(c => [c.id, c]));
+  const byId = new Map(clones.map(c => [c.state.id, c]));
+  const states = clones.map(c => c.state);
   const K = clones.length;
   const out: ProjectedMatchStep[] = [];
   let seq = globalMatchCount;
 
   for (let s = 0; s < steps; s++) {
     const starvedSet = new Set(
-      clones
+      states
         .filter(l => seq - l.lastMatchNumber >= maxWaitCycles * K)
         .map(l => l.id)
     );
-    const choice = selectNextArenaMatch(clones, seq, exploit, agingRate, maxWaitCycles);
+    const choice = selectNextArenaMatch(states, seq, exploit, agingRate, maxWaitCycles);
     out.push({
       ladderId: choice.ladderId,
       agentI: choice.agentI,
@@ -911,13 +993,32 @@ export function projectExpectedMatchQueue(
       ...(starvedSet.has(choice.ladderId) ? {starved: true} : {}),
     });
 
-    const chosen = byId.get(choice.ladderId)!;
+    const entry = byId.get(choice.ladderId)!;
+    const chosen = entry.state;
     const M = chosen.theta.length;
     const i = choice.agentI;
     const j = choice.agentJ;
-    applyExpectedFisherCovarianceUpdate(chosen.covariance, M, i, j, choice.breakdown.variance);
-    chosen.sigma[i] = Math.sqrt(Math.max(1e-12, chosen.covariance[i * M + i]));
-    chosen.sigma[j] = Math.sqrt(Math.max(1e-12, chosen.covariance[j * M + j]));
+    const w = choice.breakdown.variance;
+    applyExpectedFisherCovarianceUpdate(entry.unpinnedCov, M, i, j, w);
+    if (!entry.hasPlayed[i]) {
+      entry.hasPlayed[i] = 1;
+      entry.playedCount++;
+    }
+    if (!entry.hasPlayed[j]) {
+      entry.hasPlayed[j] = 1;
+      entry.playedCount++;
+    }
+    entry.degree[i] += w;
+    entry.degree[j] += w;
+    writeGaugeAdjustedCovariance(
+      entry.unpinnedCov,
+      chosen.covariance,
+      M,
+      entry.hasPlayed,
+      -gaugeShift(entry.playedCount)
+    );
+    const nextStd = computeEffectiveEloStd(chosen.covariance, entry.degree, M);
+    for (let k = 0; k < M; k++) chosen.sigma[k] = nextStd[k] / ELO_SCALE;
     chosen.agentMatches[i] += 1;
     chosen.agentMatches[j] += 1;
     chosen.pairMatches[i * M + j] += 1;
