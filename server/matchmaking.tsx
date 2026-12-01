@@ -948,7 +948,6 @@ const CLIENT_SCRIPT = `
   const PRIOR_SIGMA = 350 / ELO_SCALE;
   const PRIOR_PREC = 1 / (PRIOR_SIGMA * PRIOR_SIGMA);
   const STEPS = ${QUEUE_STEPS};
-  const ENTRANT_STEPS = ${ENTRANT_ROLLOUT_STEPS};
 
   const details = document.getElementById('matchmaking-details');
   if (details && (location.hash === '#matchmaking' || location.hash === '#queue')) {
@@ -1066,7 +1065,53 @@ const CLIENT_SCRIPT = `
     return out;
   }
 
-  function solveLadder(M, pairCounts, expectedEdges, anchorIdx) {
+  function gaugeShift(playedCount) {
+    if (playedCount <= 0) return 0;
+    return (1e6 / (playedCount * playedCount)) /
+      (PRIOR_PREC * (PRIOR_PREC + 1e6 / playedCount));
+  }
+
+  function applyGaugePin(unpinnedCov, dstCov, M, hasPlayed, playedCount) {
+    dstCov.set(unpinnedCov);
+    const shift = gaugeShift(playedCount);
+    if (shift === 0) return;
+    for (let i = 0; i < M; i++) {
+      if (!hasPlayed[i]) continue;
+      const row = i * M;
+      for (let j = i; j < M; j++) {
+        if (!hasPlayed[j]) continue;
+        const v = dstCov[row + j] - shift;
+        dstCov[row + j] = v;
+        dstCov[j * M + i] = v;
+      }
+    }
+  }
+
+  function applyExpectedFisherUpdate(solved, M, i, j, w) {
+    const cov = solved.unpinnedCov;
+    const u = new Float64Array(M);
+    for (let k = 0; k < M; k++) u[k] = cov[k * M + i] - cov[k * M + j];
+    const d = Math.max(1e-12, u[i] - u[j]);
+    const scale = w / (1 + w * d);
+    for (let r = 0; r < M; r++) {
+      const ur = scale * u[r];
+      const row = r * M;
+      for (let c = r; c < M; c++) {
+        const next = cov[row + c] - ur * u[c];
+        cov[row + c] = next;
+        cov[c * M + r] = next;
+      }
+    }
+    if (!solved.hasPlayed[i]) { solved.hasPlayed[i] = 1; solved.playedCount += 1; }
+    if (!solved.hasPlayed[j]) { solved.hasPlayed[j] = 1; solved.playedCount += 1; }
+    solved.deg[i] += w;
+    solved.deg[j] += w;
+    applyGaugePin(cov, solved.cov, M, solved.hasPlayed, solved.playedCount);
+    const eloStd = effEloStd(solved.cov, solved.deg, M);
+    for (let k = 0; k < M; k++) solved.sigma[k] = eloStd[k] / ELO_SCALE;
+  }
+
+  function solveLadder(M, pairCounts, expectedEdges, anchorIdx, warmTheta) {
     let sweeps = 0, half = 0, splits = 0;
     const active = [];
     for (let idx = 0; idx < pairCounts.length; idx++) {
@@ -1080,7 +1125,15 @@ const CLIENT_SCRIPT = `
     }
     const nu0 = Math.max(2.0, (2 * (splits + 1)) / (sweeps + 1));
     const nu1 = half / (sweeps + 1);
-    const theta = new Float64Array(M);
+    const theta = warmTheta && warmTheta.length === M
+      ? new Float64Array(warmTheta)
+      : new Float64Array(M);
+    if (warmTheta && M > 0) {
+      let mean = 0;
+      for (let i = 0; i < M; i++) mean += theta[i];
+      mean /= M;
+      for (let i = 0; i < M; i++) theta[i] -= mean;
+    }
     const grad = new Float64Array(M);
     const H = new Float64Array(M * M);
     const L = new Float64Array(M * M);
@@ -1135,16 +1188,17 @@ const CLIENT_SCRIPT = `
       if (maxS < 1e-12) break;
     }
 
-    const Hpin = new Float64Array(M * M);
+    const rawTheta = new Float64Array(theta);
+    const H0 = new Float64Array(M * M);
     const actualPlayed = new Uint8Array(M);
     const hasPlayed = new Uint8Array(M);
     const deg = new Float64Array(M);
-    for (let i = 0; i < M; i++) Hpin[i * M + i] = PRIOR_PREC;
+    for (let i = 0; i < M; i++) H0[i * M + i] = PRIOR_PREC;
     for (let k = 0; k < active.length; k++) {
       const p = active[k];
       const w = p.n * davidsonMoments(theta[p.i] - theta[p.j], nu0, nu1).v;
-      Hpin[p.i * M + p.i] += w; Hpin[p.j * M + p.j] += w;
-      Hpin[p.i * M + p.j] -= w; Hpin[p.j * M + p.i] -= w;
+      H0[p.i * M + p.i] += w; H0[p.j * M + p.j] += w;
+      H0[p.i * M + p.j] -= w; H0[p.j * M + p.i] -= w;
       actualPlayed[p.i] = 1; actualPlayed[p.j] = 1;
       hasPlayed[p.i] = 1; hasPlayed[p.j] = 1;
       deg[p.i] += w; deg[p.j] += w;
@@ -1156,21 +1210,16 @@ const CLIENT_SCRIPT = `
     for (let k = 0; k < expectedEdges.length; k++) {
       const e = expectedEdges[k];
       const w = davidsonMoments(theta[e.i] - theta[e.j], nu0, nu1).v;
-      Hpin[e.i * M + e.i] += w; Hpin[e.j * M + e.j] += w;
-      Hpin[e.i * M + e.j] -= w; Hpin[e.j * M + e.i] -= w;
+      H0[e.i * M + e.i] += w; H0[e.j * M + e.j] += w;
+      H0[e.i * M + e.j] -= w; H0[e.j * M + e.i] -= w;
       hasPlayed[e.i] = 1; hasPlayed[e.j] = 1;
       deg[e.i] += w; deg[e.j] += w;
     }
     let playedCount = 0;
     for (let i = 0; i < M; i++) playedCount += hasPlayed[i];
-    if (playedCount > 0) {
-      const gauge = 1e6 / (playedCount * playedCount);
-      for (let i = 0; i < M; i++) {
-        if (!hasPlayed[i]) continue;
-        for (let j = 0; j < M; j++) if (hasPlayed[j]) Hpin[i * M + j] += gauge;
-      }
-    }
-    const cov = invertSPD(Hpin, M);
+    const unpinnedCov = invertSPD(H0, M);
+    const cov = new Float64Array(M * M);
+    applyGaugePin(unpinnedCov, cov, M, hasPlayed, playedCount);
     const eloStd = effEloStd(cov, deg, M);
     const elo = new Float64Array(M);
     const sigma = new Float64Array(M);
@@ -1178,10 +1227,14 @@ const CLIENT_SCRIPT = `
       elo[i] = 1500 + ELO_SCALE * theta[i];
       sigma[i] = eloStd[i] / ELO_SCALE;
     }
-    return {theta: theta, elo: elo, eloStd: eloStd, sigma: sigma, cov: cov, nu0: nu0, nu1: nu1};
+    return {
+      theta: theta, rawTheta: rawTheta, elo: elo, sigma: sigma,
+      cov: cov, unpinnedCov: unpinnedCov, hasPlayed: hasPlayed, playedCount: playedCount,
+      deg: deg, nu0: nu0, nu1: nu1,
+    };
   }
 
-  function tallyMatches(M, pairCounts, expectedEdges) {
+  function tallyMatches(M, pairCounts) {
     const am = new Int32Array(M);
     const pm = new Int32Array(M * M);
     for (let k = 0; k < pairCounts.length; k++) {
@@ -1190,15 +1243,10 @@ const CLIENT_SCRIPT = `
       am[p.i] += c; am[p.j] += c;
       pm[p.i * M + p.j] += c; pm[p.j * M + p.i] += c;
     }
-    for (let k = 0; k < expectedEdges.length; k++) {
-      const e = expectedEdges[k];
-      am[e.i] += 1; am[e.j] += 1;
-      pm[e.i * M + e.j] += 1; pm[e.j * M + e.i] += 1;
-    }
     return {am: am, pm: pm};
   }
 
-  function evalLadder(ladder, solved, am, pm) {
+  function pickTopPair(ladder, solved, am, pm) {
     const agents = ladder.agents;
     const M = agents.length;
     const act = [];
@@ -1220,7 +1268,7 @@ const CLIENT_SCRIPT = `
       const q = Math.min(rank[i], ucbRank[i]) / span;
       topW[i] = (1 - DATA.exploit) + DATA.exploit * 4.0 * Math.exp(-3.5 * q);
     }
-    const scored = [];
+    let best = null;
     for (let a = 0; a < k; a++) {
       const i = act[a];
       for (let b = a + 1; b < k; b++) {
@@ -1239,17 +1287,18 @@ const CLIENT_SCRIPT = `
         const res = DATA.hasResidency
           ? (agents[i].hot && agents[j].hot ? 1.15 : (agents[i].hot || agents[j].hot ? 1.05 : 1.00))
           : 1.00;
-        scored.push({
-          a: i, b: j, mij: mij,
-          diffElo: Math.abs(Math.round(solved.elo[i] - solved.elo[j])),
-          seDiffElo: Math.round(ELO_SCALE * Math.sqrt(varDiff)),
-          v: v, info: info, focus: focus, rep: rep, res: res,
-          score: info * focus * rep * res,
-        });
+        const score = info * focus * rep * res;
+        if (!best || score > best.score) {
+          best = {
+            a: i, b: j, mij: mij,
+            diffElo: Math.abs(Math.round(solved.elo[i] - solved.elo[j])),
+            seDiffElo: Math.round(ELO_SCALE * Math.sqrt(varDiff)),
+            v: v, info: info, focus: focus, rep: rep, res: res, score: score,
+          };
+        }
       }
     }
-    scored.sort(function(x, y) { return y.score - x.score; });
-    return {rank: rank, ucbRank: ucbRank, topW: topW, scored: scored};
+    return best;
   }
 
   function addOutcome(pairCounts, i, j, mode) {
@@ -1271,95 +1320,88 @@ const CLIENT_SCRIPT = `
   const overrides = Array(STEPS).fill('E');
   const expanded = new Set();
 
-  function runProjection(targetScope, totalSteps) {
+  function runProjection(targetScope) {
     const list = targetScope === 'all'
       ? DATA.ladders
       : DATA.ladders.filter(function(l) { return l.id === targetScope; });
     const K = list.length;
     const sims = list.map(function(l) {
+      const M = l.agents.length;
+      const pairCounts = l.pairs.map(function(p) { return Object.assign({}, p); });
+      const solved = solveLadder(M, pairCounts, [], l.anchorIndex);
+      const t = tallyMatches(M, pairCounts);
       return {
         spec: l,
-        M: l.agents.length,
-        pairCounts: l.pairs.map(function(p) { return Object.assign({}, p); }),
+        M: M,
+        pairCounts: pairCounts,
         expected: [],
         lastMatchNumber: l.lastMatchNumber,
+        solved: solved,
+        am: t.am,
+        pm: t.pm,
+        top: pickTopPair(l, solved, t.am, t.pm),
       };
     });
     let seq = DATA.globalMatchCount;
     const schedule = [];
     let overrideCount = 0;
-    const firstSeen = list.length === 1 ? Array(list[0].agents.length).fill(null) : null;
-    const addedCounts = list.length === 1 ? new Int32Array(list[0].agents.length) : null;
 
-    for (let s = 0; s < totalSteps; s++) {
+    for (let s = 0; s < STEPS; s++) {
       const maxWait = DATA.maxWaitCycles * K;
       const starved = sims.filter(function(sl) { return seq - sl.lastMatchNumber >= maxWait; });
       const pool = starved.length > 0 ? starved : sims;
       let best = null;
       for (let idx = 0; idx < pool.length; idx++) {
         const sl = pool[idx];
-        const solved = solveLadder(sl.M, sl.pairCounts, sl.expected, sl.spec.anchorIndex);
-        const t = tallyMatches(sl.M, sl.pairCounts, sl.expected);
-        const ev = evalLadder(sl.spec, solved, t.am, t.pm);
-        const top = ev.scored[0];
+        const top = sl.top;
         if (!top) continue;
         const wait = Math.max(0, seq - sl.lastMatchNumber);
         const aging = targetScope === 'all' ? 1 + DATA.agingRate * (wait / K) : 1.0;
         const eff = top.score * aging;
         if (!best || eff > best.eff) {
-          best = {sl: sl, solved: solved, pick: top, aging: aging, eff: eff};
+          best = {sl: sl, pick: top, aging: aging, eff: eff};
         }
       }
       if (!best) break;
-      const mode = s < STEPS ? overrides[s] : 'E';
-      const preA = Math.round(best.solved.elo[best.pick.a]);
-      const preB = Math.round(best.solved.elo[best.pick.b]);
+      const sl = best.sl;
+      const i = best.pick.a, j = best.pick.b;
+      const mode = overrides[s];
+      const preA = Math.round(sl.solved.elo[i]);
+      const preB = Math.round(sl.solved.elo[j]);
+      let postA = preA, postB = preB;
+
+      sl.am[i] += 1; sl.am[j] += 1;
+      sl.pm[i * sl.M + j] += 1; sl.pm[j * sl.M + i] += 1;
+      seq += 1;
+      sl.lastMatchNumber = seq;
+
       if (mode === 'E') {
-        best.sl.expected.push({i: best.pick.a, j: best.pick.b});
+        sl.expected.push({i: i, j: j});
+        if (s + 1 < STEPS) applyExpectedFisherUpdate(sl.solved, sl.M, i, j, best.pick.v);
       } else {
         overrideCount += 1;
-        addOutcome(best.sl.pairCounts, best.pick.a, best.pick.b, mode);
-      }
-      seq += 1;
-      best.sl.lastMatchNumber = seq;
-
-      let postA = preA, postB = preB;
-      if (s < STEPS && mode !== 'E') {
-        const after = solveLadder(
-          best.sl.M, best.sl.pairCounts, best.sl.expected, best.sl.spec.anchorIndex
+        addOutcome(sl.pairCounts, i, j, mode);
+        sl.solved = solveLadder(
+          sl.M, sl.pairCounts, sl.expected, sl.spec.anchorIndex, sl.solved.rawTheta
         );
-        postA = Math.round(after.elo[best.pick.a]);
-        postB = Math.round(after.elo[best.pick.b]);
+        postA = Math.round(sl.solved.elo[i]);
+        postB = Math.round(sl.solved.elo[j]);
       }
+      if (s + 1 < STEPS) sl.top = pickTopPair(sl.spec, sl.solved, sl.am, sl.pm);
 
-      if (firstSeen && addedCounts) {
-        if (firstSeen[best.pick.a] === null) firstSeen[best.pick.a] = s + 1;
-        if (firstSeen[best.pick.b] === null) firstSeen[best.pick.b] = s + 1;
-        addedCounts[best.pick.a] += 1;
-        addedCounts[best.pick.b] += 1;
-      }
-
-      if (s < STEPS) {
-        schedule.push({
-          step: s, ladder: best.sl.spec, pick: best.pick, aging: best.aging, eff: best.eff,
-          mode: mode, preA: preA, preB: preB, postA: postA, postB: postB,
-          agentA: best.sl.spec.agents[best.pick.a],
-          agentB: best.sl.spec.agents[best.pick.b],
-        });
-      }
+      schedule.push({
+        step: s, ladder: sl.spec, pick: best.pick, aging: best.aging, eff: best.eff,
+        mode: mode, preA: preA, preB: preB, postA: postA, postB: postB,
+        agentA: sl.spec.agents[i],
+        agentB: sl.spec.agents[j],
+      });
     }
-    return {
-      schedule: schedule,
-      overrideCount: overrideCount,
-      firstSeen: firstSeen,
-      addedCounts: addedCounts,
-    };
+    return {schedule: schedule, overrideCount: overrideCount};
   }
 
   function renderQueue() {
     const showCross = DATA.page === 'battles' && scope === 'all';
-    const stepsToRun = DATA.page === 'ladder' ? ENTRANT_STEPS : STEPS;
-    const res = runProjection(scope, stepsToRun);
+    const res = runProjection(scope);
     const tbody = document.getElementById('mm-queue-tbody');
     if (!tbody) return;
     const colSpan = showCross ? 11 : 9;
