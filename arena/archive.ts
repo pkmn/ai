@@ -309,10 +309,15 @@ export async function mergeTarZst(
   const tmpPath = `${destArchive}.tmp.${process.pid}.${Date.now()}`;
   const compressor = zlib.createZstdCompress({params: zstdParams(opts.preset ?? 'solid')});
   const outStream = fs.createWriteStream(tmpPath);
-  const donePromise = stream.promises.pipeline(compressor, outStream);
+  let pipelineErr: Error | undefined;
+  const donePromise = stream.promises.pipeline(compressor, outStream).catch(err => {
+    pipelineErr = err instanceof Error ? err : new Error(String(err));
+  });
 
   const writeOut = async (chunk: Buffer): Promise<void> => {
     if (chunk.length === 0) return;
+    if (pipelineErr !== undefined) throw pipelineErr;
+    if (compressor.destroyed) throw new Error(`Archive output stream closed: ${destArchive}`);
     if (!compressor.write(chunk)) {
       await new Promise<void>((resolve, reject) => {
         const onDrain = () => {
@@ -323,12 +328,18 @@ export async function mergeTarZst(
           cleanup();
           reject(err);
         };
+        const onClose = () => {
+          cleanup();
+          reject(pipelineErr ?? new Error(`Archive output stream closed: ${destArchive}`));
+        };
         const cleanup = () => {
           compressor.off('drain', onDrain);
           compressor.off('error', onError);
+          compressor.off('close', onClose);
         };
         compressor.once('drain', onDrain);
         compressor.once('error', onError);
+        compressor.once('close', onClose);
       });
     }
   };
@@ -337,46 +348,51 @@ export async function mergeTarZst(
   try {
     for (const inputPath of inputPaths) {
       const dec = openZstdStream(inputPath);
-      const reader = new ChunkReader(dec);
-      let nextPaxSize: number | undefined;
-      for (;;) {
-        const hdr = await reader.readExact(TAR_BLOCK);
-        if (!hdr) break;
-        if (isZeroBlock(hdr)) {
-          await reader.drain();
-          break;
-        }
-        verifyHeaderChecksum(hdr);
-        const typeFlag = hdr[156] === 0 ? '0' : String.fromCharCode(hdr[156]);
-        let size = parseTarNumber(hdr, 124, 12);
-        if (nextPaxSize !== undefined && typeFlag !== 'x' && typeFlag !== 'g') {
-          size = nextPaxSize;
-        }
-        const paddedSize = Math.ceil(size / TAR_BLOCK) * TAR_BLOCK;
-        if (typeFlag === 'x') {
-          const paxBuf = await reader.readExact(paddedSize);
-          if (!paxBuf) throw new Error(`Truncated PAX header in ${inputPath}`);
-          nextPaxSize = parsePaxSize(paxBuf.subarray(0, size)) ?? nextPaxSize;
+      try {
+        const reader = new ChunkReader(dec);
+        let nextPaxSize: number | undefined;
+        for (;;) {
+          const hdr = await reader.readExact(TAR_BLOCK);
+          if (!hdr) break;
+          if (isZeroBlock(hdr)) {
+            await reader.drain();
+            break;
+          }
+          verifyHeaderChecksum(hdr);
+          const typeFlag = hdr[156] === 0 ? '0' : String.fromCharCode(hdr[156]);
+          let size = parseTarNumber(hdr, 124, 12);
+          if (nextPaxSize !== undefined && typeFlag !== 'x' && typeFlag !== 'g') {
+            size = nextPaxSize;
+          }
+          const paddedSize = Math.ceil(size / TAR_BLOCK) * TAR_BLOCK;
+          if (typeFlag === 'x') {
+            const paxBuf = await reader.readExact(paddedSize);
+            if (!paxBuf) throw new Error(`Truncated PAX header in ${inputPath}`);
+            nextPaxSize = parsePaxSize(paxBuf.subarray(0, size)) ?? nextPaxSize;
+            await writeOut(hdr);
+            await writeOut(paxBuf);
+            continue;
+          }
+          if (typeFlag !== 'g') nextPaxSize = undefined;
           await writeOut(hdr);
-          await writeOut(paxBuf);
-          continue;
+          if (paddedSize > 0) await reader.pipeExact(paddedSize, writeOut);
+          if (typeFlag === '0') fileCount++;
         }
-        if (typeFlag !== 'g') nextPaxSize = undefined;
-        await writeOut(hdr);
-        if (paddedSize > 0) await reader.pipeExact(paddedSize, writeOut);
-        if (typeFlag === '0') fileCount++;
+      } finally {
+        dec.destroy();
       }
     }
 
     await writeOut(TAR_EOF);
     compressor.end();
     await donePromise;
+    if (pipelineErr !== undefined) throw pipelineErr;
     await verifyTarZst(tmpPath);
     fs.renameSync(tmpPath, destArchive);
     return fileCount;
   } catch (err) {
     compressor.destroy();
-    await donePromise.catch(() => undefined);
+    await donePromise;
     fs.rmSync(tmpPath, {force: true});
     throw err;
   }

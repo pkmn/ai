@@ -856,6 +856,26 @@ describe('Coordinator', () => {
     await expect(archive.verifyTarZst(out)).rejects.toThrow();
   });
 
+  test('mergeTarZst rejects cleanly on unwritable output directory', async () => {
+    const dir = fs.mkdtempSync(path.join(tmpDir, 'bad-out-'));
+    const logDir = path.join(dir, '2026-11-01');
+    const roDir = path.join(dir, 'readonly');
+    fs.mkdirSync(logDir, {recursive: true});
+    fs.mkdirSync(roDir, {recursive: true});
+    fs.writeFileSync(path.join(logDir, 'm1a.log'), '|start\n|win|A\n'.repeat(2048));
+    const src = path.join(dir, '2026-11-01.tar.zst');
+    archive.packDirectoryLogs(logDir, src, {prefix: '2026-11-01', preset: 'fast'});
+
+    fs.chmodSync(roDir, 0o500);
+    try {
+      await expect(
+        archive.mergeTarZst([src], path.join(roDir, 'merged.tar.zst'), {preset: 'fast'})
+      ).rejects.toThrow();
+    } finally {
+      fs.chmodSync(roDir, 0o700);
+    }
+  });
+
   test('retains 401 outbox items while skipping unregistered local agents', async () => {
     const stateDb = new arenaDb.Database(':memory:');
     try {
