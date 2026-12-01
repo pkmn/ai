@@ -3979,10 +3979,12 @@ export function register(app: polka.Polka, options: Options): Handle {
     }
 
     const filePath = path.join(backupDir, latestName);
+    let fh: fs.promises.FileHandle | undefined;
     try {
+      fh = await fs.promises.open(filePath, 'r');
       const hash = crypto.createHash('sha256');
       let bytes = 0;
-      for await (const chunk of fs.createReadStream(filePath)) {
+      for await (const chunk of fh.createReadStream({start: 0, autoClose: false})) {
         const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
         hash.update(buf);
         bytes += buf.length;
@@ -3996,7 +3998,11 @@ export function register(app: polka.Polka, options: Options): Handle {
       res.setHeader('X-Backup-Filename', latestName);
       res.setHeader('X-Content-SHA256', sha256);
       res.setHeader('Cache-Control', 'no-store');
-      await stream.promises.pipeline(fs.createReadStream(filePath), res);
+      if (req.method === 'HEAD') {
+        res.end();
+        return;
+      }
+      await stream.promises.pipeline(fh.createReadStream({start: 0, autoClose: false}), res);
     } catch (err) {
       if (!res.headersSent && !res.writableEnded && !res.destroyed) {
         const message = err instanceof Error ? err.message : 'Failed streaming database backup.';
@@ -4004,6 +4010,8 @@ export function register(app: polka.Polka, options: Options): Handle {
       } else if (!res.writableEnded && !res.destroyed) {
         res.destroy();
       }
+    } finally {
+      await fh?.close().catch(() => {});
     }
   });
 

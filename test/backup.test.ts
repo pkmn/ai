@@ -12,7 +12,7 @@ import * as archive from '../arena/archive';
 import * as arenaDb from '../arena/db';
 import * as db from '../db';
 import * as serverArena from '../server/arena';
-import {root} from '../static/util';
+import {installHeadSupport, root} from '../static/util';
 import * as verifyBackups from '../tools/verify-backups';
 
 const tempDirs: string[] = [];
@@ -37,6 +37,7 @@ async function startTestServer(
   arenaSecret: string
 ): Promise<{baseUrl: string; close: () => Promise<void>}> {
   const app = polka();
+  installHeadSupport(app);
   const handle = serverArena.register(app, {
     db: database,
     publicDir,
@@ -187,6 +188,16 @@ describe('backups and verification', () => {
       expect(res.headers.get('x-content-sha256')).toBe(expectedSha);
       const body = Buffer.from(await res.arrayBuffer());
       expect(body.equals(newerPayload)).toBe(true);
+
+      const headRes = await fetch(`${srv.baseUrl}/api/arena/backup`, {
+        method: 'HEAD',
+        headers: {authorization: `Bearer ${secret}`},
+      });
+      expect(headRes.status).toBe(200);
+      expect(headRes.headers.get('x-backup-filename')).toBe('arena-20261201T095000Z.sqlite.zst');
+      expect(headRes.headers.get('x-content-sha256')).toBe(expectedSha);
+      expect(headRes.headers.get('content-length')).toBe(String(newerPayload.length));
+      expect((await headRes.arrayBuffer()).byteLength).toBe(0);
     } finally {
       await srv.close();
       database.close();
