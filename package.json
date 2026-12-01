@@ -39,7 +39,7 @@
     "build": "npm run compile && node --env-file-if-exists=.env build/static/build",
     "shots": "npm run compile && node build/tools/shots",
     "pkmn": "node --env-file-if-exists=.env build/tools/pkmn",
-    "verify:backups": "npm run compile && node build/tools/verify-backups",
+    "verify": "npm run compile && node build/tools/verify",
     "simulate": "node build/tools/simulate",
     "arena": "node --env-file-if-exists=.env build/arena",
     "mock": "node --env-file-if-exists=.env build/tools/mock",

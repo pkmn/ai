@@ -12,7 +12,7 @@ import * as arenaDb from '../arena/db';
 import * as db from '../db';
 import * as serverArena from '../server/arena';
 import {installHeadSupport, root} from '../static/util';
-import * as verifyBackups from '../tools/verify-backups';
+import * as verify from '../tools/verify';
 
 const tempDirs: string[] = [];
 
@@ -287,7 +287,20 @@ describe('backups and verification', () => {
     await expect(archive.verifyTarZstEntries(emptyTar)).rejects.toThrow(/no file entries/i);
   });
 
-  test('verify-backups validates local backups with HTTP smoke server', async () => {
+  test('verify prints usage when invoked without a subcommand', async () => {
+    const lines: string[] = [];
+    await verify.run([], {log: line => lines.push(line)});
+    expect(lines.join('\n')).toContain('Usage: verify <command> [options]');
+    expect(lines.join('\n')).toContain('backup [options]');
+  });
+
+  test('verify rejects unknown subcommands', async () => {
+    await expect(verify.run(['bogus'], {log: () => {}})).rejects.toThrow(
+      /Unknown verify command "bogus"/
+    );
+  });
+
+  test('verify backup validates local backups with HTTP smoke server', async () => {
     const tmpDir = makeTempDir('pkmn-verify-local-');
     const nowSeconds = Math.floor(Date.UTC(2026, 11, 1, 12, 0, 0) / 1000);
     const {zstPath: vpsZst, firstLadderId} = makeSeededVpsBackupZst(
@@ -300,8 +313,9 @@ describe('backups and verification', () => {
     const logsZst = makeSampleLogArchive(tmpDir, '2026-12-01.tar.zst');
 
     const lines: string[] = [];
-    await verifyBackups.runVerifyBackups(
+    await verify.run(
       [
+        'backup',
         '--vps-backup',
         vpsZst,
         '--arena-backup',
@@ -325,7 +339,7 @@ describe('backups and verification', () => {
     expect(lines.some(l => l.startsWith('PASS [logs]:') && l.includes('logs=2/2'))).toBe(true);
   });
 
-  test('verify-backups discovers GCS objects using updatedAtMillis for freshness', async () => {
+  test('verify backup discovers GCS objects using updatedAtMillis for freshness', async () => {
     const tmpDir = makeTempDir('pkmn-verify-gcs-');
     const seedNow = Math.floor(Date.UTC(2026, 11, 1, 12, 0, 0) / 1000);
     const {zstPath: vpsZst} = makeSeededVpsBackupZst(
@@ -338,7 +352,7 @@ describe('backups and verification', () => {
 
     const gcsNow = Math.floor(Date.UTC(2026, 11, 2, 11, 0, 0) / 1000);
     const gcsLines: string[] = [];
-    await verifyBackups.runVerifyBackups(['--skip-server', '--max-age-hours', '26'], {
+    await verify.run(['backup', '--skip-server', '--max-age-hours', '26'], {
       now: gcsNow,
       log: line => gcsLines.push(line),
       listGcs: prefix => {
@@ -371,39 +385,39 @@ describe('backups and verification', () => {
     expect(gcsLines.filter(l => l.startsWith('PASS ['))).toHaveLength(3);
   });
 
-  test('verify-backups rejects unknown CLI flags', async () => {
-    await expect(verifyBackups.runVerifyBackups(['--bogus-flag'])).rejects.toThrow(
+  test('verify backup rejects unknown CLI flags', async () => {
+    await expect(verify.run(['backup', '--bogus-flag'])).rejects.toThrow(
       /Unknown flag "--bogus-flag"/
     );
   });
 
-  test('verify-backups fails on corrupt SQLite database payload', async () => {
+  test('verify backup fails on corrupt SQLite database payload', async () => {
     const tmpDir = makeTempDir('pkmn-verify-bad-sqlite-');
     const nowSeconds = Math.floor(Date.UTC(2026, 11, 1, 12, 0, 0) / 1000);
     const corruptSqliteZst = path.join(tmpDir, 'arena-20261201T095000Z.sqlite.zst');
     fs.writeFileSync(corruptSqliteZst, zlib.zstdCompressSync(Buffer.from('not-a-sqlite-db')));
     await expect(
-      verifyBackups.runVerifyBackups(
-        ['--vps-backup', corruptSqliteZst, '--skip-arena', '--skip-logs'],
+      verify.run(
+        ['backup', '--vps-backup', corruptSqliteZst, '--skip-arena', '--skip-logs'],
         {now: nowSeconds, log: () => {}}
       )
     ).rejects.toThrow(/Backup verification failed/);
   });
 
-  test('verify-backups fails on corrupt zstd stream', async () => {
+  test('verify backup fails on corrupt zstd stream', async () => {
     const tmpDir = makeTempDir('pkmn-verify-bad-zst-');
     const nowSeconds = Math.floor(Date.UTC(2026, 11, 1, 12, 0, 0) / 1000);
     const corruptZst = path.join(tmpDir, 'arena-state-2026-12-01.sqlite.zst');
     fs.writeFileSync(corruptZst, Buffer.from('not-zstd-bytes'));
     await expect(
-      verifyBackups.runVerifyBackups(
-        ['--arena-backup', corruptZst, '--skip-vps', '--skip-logs'],
+      verify.run(
+        ['backup', '--arena-backup', corruptZst, '--skip-vps', '--skip-logs'],
         {now: nowSeconds, log: () => {}}
       )
     ).rejects.toThrow(/Backup verification failed/);
   });
 
-  test('verify-backups fails on stale backups exceeding --max-age-hours', async () => {
+  test('verify backup fails on stale backups exceeding --max-age-hours', async () => {
     const tmpDir = makeTempDir('pkmn-verify-stale-');
     const nowSeconds = Math.floor(Date.UTC(2026, 11, 1, 12, 0, 0) / 1000);
     const {zstPath: staleVpsZst} = makeSeededVpsBackupZst(
@@ -412,16 +426,24 @@ describe('backups and verification', () => {
       nowSeconds
     );
     await expect(
-      verifyBackups.runVerifyBackups(
-        ['--vps-backup', staleVpsZst, '--skip-arena', '--skip-logs', '--max-age-hours', '36'],
+      verify.run(
+        [
+          'backup',
+          '--vps-backup',
+          staleVpsZst,
+          '--skip-arena',
+          '--skip-logs',
+          '--max-age-hours',
+          '36',
+        ],
         {now: nowSeconds, log: () => {}}
       )
     ).rejects.toThrow(/Backup verification failed/);
   });
 
-  test('verify-backups rejects --serve when --skip-vps or --skip-arena is set', async () => {
+  test('verify backup rejects --serve when --skip-vps or --skip-arena is set', async () => {
     await expect(
-      verifyBackups.runVerifyBackups(['--serve', '--skip-vps'], {log: () => {}})
+      verify.run(['backup', '--serve', '--skip-vps'], {log: () => {}})
     ).rejects.toThrow(/--serve requires both VPS and Arena backups/);
   });
 
@@ -509,7 +531,7 @@ describe('backups and verification', () => {
       arenaState.close();
     }
 
-    const res = await verifyBackups.serveRestoredArena({
+    const res = await verify.serveRestoredArena({
       vpsSqlitePath: vpsSqlite,
       arenaSqlitePath: arenaSqlite,
       workDir: tmpDir,

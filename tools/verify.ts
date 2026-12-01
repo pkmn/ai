@@ -1,7 +1,8 @@
-// On-demand backup restore verification (`npm run verify:backups`) that fetches the latest
-// VPS DB backup, Arena state DB backup, and battle log `.tar.zst` archive from GCS (or checks
-// local paths), validates zstd/tar/SQLite integrity, and smoke-boots the web server against the
-// restored VPS database.
+// On-demand verification CLI (`npm run verify -- <command> [options]`).
+// Currently supports `backup`: fetches the latest VPS DB backup, Arena state DB backup, and battle
+// log `.tar.zst` archive from GCS (or checks local paths), validates zstd/tar/SQLite integrity,
+// smoke-boots the web server against the restored VPS database, and optionally serves a live
+// baseline-backed local Arena (`--serve`).
 
 require('source-map-support').install();
 
@@ -47,7 +48,16 @@ const ARENA_REQUIRED_TABLES = [
 ];
 
 const USAGE = [
-  'Usage: verify-backups [options]',
+  'Usage: verify <command> [options]',
+  '',
+  'Commands:',
+  '  backup [options]        Verify VPS DB, Arena state DB, and log archive backups',
+  '',
+  'Run `verify <command> --help` for command-specific options.',
+].join('\n');
+
+const BACKUP_USAGE = [
+  'Usage: verify backup [options]',
   '',
   'Options:',
   `  --bucket <gs://...>     GCS bucket to inspect (default: ${GCS_BUCKET})`,
@@ -728,14 +738,14 @@ export async function serveRestoredArena(
   }
 }
 
-export async function runVerifyBackups(
+export async function runBackup(
   argv: readonly string[],
   options: VerifyOptions = {}
 ): Promise<void> {
   const log = options.log ?? ((line: string) => console.log(line));
   const parsed = parseCliArgs(argv);
   if (parsed.help) {
-    log(USAGE);
+    log(BACKUP_USAGE);
     return;
   }
   if (parsed.serve && (parsed.skipVps || parsed.skipArena)) {
@@ -747,7 +757,7 @@ export async function runVerifyBackups(
 
   const listGcs = options.listGcs ?? defaultListGcs;
   const downloadGcs = options.downloadGcs ?? defaultDownloadGcs;
-  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-verify-backups-'));
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-verify-backup-'));
   const failures: string[] = [];
 
   try {
@@ -879,8 +889,26 @@ export async function runVerifyBackups(
   }
 }
 
+export async function run(
+  argv: readonly string[],
+  options: VerifyOptions = {}
+): Promise<void> {
+  const log = options.log ?? ((line: string) => console.log(line));
+  const [command, ...rest] = argv;
+  if (!command || command === '--help' || command === '-h') {
+    log(USAGE);
+    return;
+  }
+  switch (command) {
+    case 'backup':
+      return runBackup(rest, options);
+    default:
+      throw new Error(`Unknown verify command "${command}". Expected: backup`);
+  }
+}
+
 if (require.main === module) {
-  runVerifyBackups(process.argv.slice(2)).catch(err => {
+  run(process.argv.slice(2)).catch(err => {
     console.error(err instanceof Error ? err.message : err);
     process.exit(1);
   });

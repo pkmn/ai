@@ -195,7 +195,7 @@ journalctl -fu pkmn.ai-server             # or: journalctl -xeu 'pkmn.ai*' / --v
 `zstd -q -t`, and writing `/var/lib/pkmn/backups/arena-<ts>.sqlite.zst` (30-day retention) ahead
 of the Mac mini's `10:00 UTC` pull via `GET /api/arena/backup` ->
 `/Volumes/Archive/db-backups/vps/` -> `gs://pkmn-arena/db-backups/vps/`. On-demand backup,
-restore, and verification (`npm run verify:backups` on an admin machine with `gcloud` access):
+restore, and verification (`npm run verify -- backup` on an admin machine with `gcloud` access; pass `--serve` for a local baseline-backed Arena):
 
 ```sh
 # Backup
