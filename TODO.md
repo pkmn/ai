@@ -184,18 +184,24 @@ Move match selection, `matchId` minting, and team sampling off the Mac mini onto
 
 ---
 
-## 12. Optional: Migrate `pkmn.ai` to a New VPS
+## 12. Optional: Migrate `pkmn.ai` VPS to OVHcloud US (`VPS-2 2027`, Vint Hill, VA)
 
-Runbook for moving `pkmn.ai` off the current VPS (`1 vCPU` / `1.9 GiB` RAM / `0 B` swap / `49 GB`
-disk) to a new Ubuntu LTS VPS (e.g., if upgrading RAM/CPU or switching providers). *(Note: as of
-Dec 2026, Hetzner US `CPX11` 2 GB is €17.99 / \$21.09/mo and `CPX21` 4 GB is €32.49 / \$38.09/mo,
-while cheaper EU `CX23`/`CAX11` 4 GB plans at \$7.09–\$7.59/mo are EU-only and often out of stock —
-so compare live provider pricing before migrating.)*
+Migrating the current VPS (`1 vCPU` / `1.9 GiB` RAM / `0 B` swap / `49 GB` disk, \$12/mo) to
+**OVHcloud US `VPS-2 2027`** in **`US - East - Vint Hill` (VA)** gives **4× the CPU and 4× the
+RAM** for less per month:
 
-### Phase 1: Provision & Bootstrap the New VPS (Zero Downtime)
+- **Specs:** 4 vCores / 8 GB RAM / 75 GB NVMe SSD / 1 Gbps unlimited traffic / IPv4 + IPv6 / daily
+  automatic backup included / \$0 setup fee.
+- **Pricing (verified Dec 2026 on `us.ovhcloud.com`):** **\$10.00/mo** month-to-month (no
+  commitment), **\$9.50/mo** on 6-month (\$57.00), or **\$8.50/mo** on 12-month (\$102.00/yr).
+  *(Note: `VPS-1` and `VPS-3` are EU-only; select `VPS-2 2027` in `US - East - Vint Hill`.)*
 
-1. **Create server** (Ubuntu 24.04 LTS, IPv4 + IPv6, attach your admin SSH key). Add a temporary
-   `~/.ssh/config` alias `Host pkmn-new` pointing at `<NEW_IP>`.
+### Phase 1: Provision & Bootstrap the New OVHcloud VPS (Zero Downtime)
+
+1. **Order `VPS-2 2027`** on `us.ovhcloud.com` (`US - East - Vint Hill`, Ubuntu 24.04 LTS, attach
+   your admin SSH key). Add a temporary `~/.ssh/config` alias `Host pkmn-new` pointing at
+   `<NEW_IP>` (OVHcloud Ubuntu images default to the `ubuntu` sudo user; run `sudo -i` for the root
+   bootstrap steps in [docs/SETUP.md](docs/SETUP.md)).
 2. **Base OS, `pkmn` user, `ufw`, `tunnel` user, Node, `nginx`, `certbot`:**
    Follow [docs/SETUP.md](docs/SETUP.md) on `pkmn-new` (`adduser pkmn`, key-only SSH, `ufw`,
    `sqlite3`/`zstd`/`git`/`build-essential`, `arena-blacklist.conf`, `tunnel` user + copy
