@@ -2809,17 +2809,19 @@ describe('/admin registration issue polling', () => {
         expect(html).not.toContain('Open registration issues on GitHub');
         expect(html).toContain('id="registrations-pager"');
         expect(html).toContain('class="pager hide"');
-        expect(html).toContain('#47');
-        expect(html).toContain('[Arena] Noctowl');
+        expect(html).toContain('<code>#47</code> <strong>Noctowl</strong>');
+        expect(html).not.toContain('[Arena] Noctowl');
         expect(html).toContain('https://github.com/pkmn/ai/issues/47');
         expect(html).toContain('noctowldev');
-        expect(html).toContain('#19');
+        expect(html).toContain('<code>#19</code> <strong>Foul Play</strong>');
+        expect(html).not.toContain('[Arena] Foul Play');
         expect(html).toContain('href="/projects/foul-play/"');
 
         const snap = await (await fetch(`${baseUrl}/admin.json`, {
           headers: {Cookie: adminCookie},
         })).json() as admin.AdminSnapshot;
         expect(snap.registrations.issues.map(i => i.number)).toEqual([47, 19]);
+        expect(snap.registrations.issues[0].title).toBe('[Arena] Noctowl');
         expect(snap.registrations.checkedAt).toBe(now);
 
         // 2. Connect SSE stream, then trigger a poll update and verify live `registrations` event.
@@ -2863,7 +2865,8 @@ describe('/admin registration issue polling', () => {
 
         const regEv = await readNextEvent();
         expect(regEv.event).toBe('registrations');
-        expect(String(regEv.data.innerHtml)).toContain('[Arena] Breloom');
+        expect(String(regEv.data.innerHtml)).toContain('<code>#48</code> <strong>Breloom</strong>');
+        expect(String(regEv.data.innerHtml)).not.toContain('[Arena] Breloom');
         ctrl.abort();
 
         // 3. Transient error preserves last known issues and shows warning banner.
@@ -2874,7 +2877,8 @@ describe('/admin registration issue polling', () => {
           headers: {Cookie: adminCookie},
         })).text();
         expect(errHtml).toContain('Last poll failed: GitHub API returned HTTP 502');
-        expect(errHtml).toContain('[Arena] Breloom');
+        expect(errHtml).toContain('<code>#48</code> <strong>Breloom</strong>');
+        expect(errHtml).not.toContain('[Arena] Breloom');
 
         // 4. >25 issues reveal TablePager and hide rows past TABLE_PAGE_SIZE.
         phase = 'many';

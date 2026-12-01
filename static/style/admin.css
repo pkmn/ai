@@ -33,7 +33,6 @@ h4:first-child {
 
 .yes {
   color: var(--hl-string);
-  font-weight: bold;
 }
 
 .no {

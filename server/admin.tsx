@@ -1539,8 +1539,8 @@ function renderSystemCards(
           <dt>Traffic</dt>
           <dd>
             <span className='sys-line'>
-              <strong>{vps.traffic.activeVisitors5m}</strong> active (5m) ·{' '}
-              <strong>{totalSse}</strong> SSE{' '}
+              {vps.traffic.activeVisitors5m} active (5m) ·{' '}
+              {totalSse} SSE{' '}
               <span className='muted'>
                 ({vps.traffic.sse.battles} battles, {vps.traffic.sse.tournaments} tourney)
               </span>
@@ -1775,7 +1775,7 @@ function renderSystemCards(
                           href={`/projects/${encodeURIComponent(flag.slug)}/`}
                           className='subtle'
                         >
-                          <strong>{flag.slug}</strong>
+                          {flag.slug}
                         </a>{' '}
                         <code className='muted'>{flag.version}</code>
                       </td>
@@ -2496,7 +2496,7 @@ function renderProjectDetailPanel(
                   const hasCpu = e.cpuMatches > 0 && e.meanCpuCores > 0;
                   return (
                     <tr>
-                      <td><strong>{e.ladderName}</strong></td>
+                      <td>{e.ladderName}</td>
                       <td>
                         <code>{e.version}</code>
                         {util.renderInfoDot(e.smokeInfoStatus)}
@@ -2506,7 +2506,7 @@ function renderProjectDetailPanel(
                         {e.isAnchor && <> <span className='muted'>(anchor)</span></>}
                       </td>
                       <td className='num'>
-                        <strong>{Math.round(e.elo)}</strong>{' '}
+                        {Math.round(e.elo)}{' '}
                         <span className='muted'>±{ci}</span>
                       </td>
                       <td className='num'>
@@ -2614,14 +2614,14 @@ function renderProjectDetailPanel(
                           href={`/arena/tournaments/${encodeURIComponent(t.tournamentId)}/`}
                           className='subtle'
                         >
-                          <strong>{formatTournamentName(t.tournamentName)}</strong>
+                          {formatTournamentName(t.tournamentName)}
                         </a>
                       </td>
                       <td><code>{t.version}</code></td>
                       <td className='num'>
                         {games > 0 ? (
                           <>
-                            <strong>{Math.round(t.elo)}</strong>{' '}
+                            {Math.round(t.elo)}{' '}
                             <span className='muted'>±{Math.round(1.96 * t.se)}</span>
                           </>
                         ) : (
@@ -2634,7 +2634,7 @@ function renderProjectDetailPanel(
                       <td>
                         {t.finalRank !== undefined ? (
                           <>
-                            <strong>#{t.finalRank}</strong>{' '}
+                            #{t.finalRank}{' '}
                             <span className='muted'>({t.tournamentStatus})</span>
                           </>
                         ) : (
@@ -3217,6 +3217,13 @@ function buildAuthorProjectsFromDb(database: db.Database): Map<string, AuthorPro
   return out;
 }
 
+const ARENA_REGISTRATION_PREFIX = /^\[Arena\]\s*/i;
+
+function formatRegistrationTitle(title: string): string {
+  const stripped = title.replace(ARENA_REGISTRATION_PREFIX, '').trim();
+  return stripped || title;
+}
+
 function renderRegistrationsInner(
   registrations: RegistrationIssuesSnapshot,
   now: number,
@@ -3285,7 +3292,8 @@ function renderRegistrationsInner(
                     rel='noopener noreferrer'
                     className='subtle'
                   >
-                    <code>#{issue.number}</code> <strong>{issue.title}</strong>
+                    <code>#{issue.number}</code>{' '}
+                    <strong>{formatRegistrationTitle(issue.title)}</strong>
                   </a>
                 </td>
                 <td>
@@ -3426,7 +3434,7 @@ function renderSmokeQueueInner(opts: {
         </td>
         <td>
           <a href={`/projects/${encodeURIComponent(r.agentSlug)}/`} className='subtle'>
-            <strong>{r.agentName}</strong>
+            {r.agentName}
           </a>
         </td>
         <td>
@@ -3458,7 +3466,7 @@ function renderSmokeQueueInner(opts: {
         </td>
         <td>
           <a href={`/projects/${encodeURIComponent(item.agentSlug)}/`} className='subtle'>
-            <strong>{item.agentName}</strong>
+            {item.agentName}
           </a>
         </td>
         <td>
