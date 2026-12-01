@@ -2151,6 +2151,215 @@ describe('mock scenarios & E2E lifecycle', () => {
         );
         expect(topRowIds).toEqual(['vgc-sse-005', 'rand-sse-003']);
 
+        // Tabbing away / backgrounding: (a) returning while the same game is still live seeks
+        // the viewer to the latest turn; (b) if the arena switched games/matches or went idle
+        // while backgrounded (or if already focus-locked when tabbed away), returning immediately
+        // jumps to the latest battle at its latest turn and flushes any deferred history rows.
+        const setPageHidden = (hidden: boolean) => livePage.evaluate(h => {
+          Object.defineProperty(document, 'hidden', {value: h, configurable: true});
+          document.dispatchEvent(new Event('visibilitychange'));
+        }, hidden);
+        await randFrame!.evaluate(() => {
+          const w = window as unknown as {
+            __msgs?: Array<{type?: string; seekEnd?: boolean}>;
+          };
+          w.__msgs = [];
+          window.addEventListener('message', ev => {
+            const d = ev.data as {type?: string; seekEnd?: boolean} | null;
+            if (d && typeof d === 'object') w.__msgs!.push({type: d.type, seekEnd: d.seekEnd});
+          });
+        });
+
+        await liveClient.sendHeartbeat({
+          heartbeatSeq: 607,
+          matchId: 'rand-sse-004',
+          ladderId: randLadder.id,
+          format: randLadder.format,
+          game: 1,
+          turn: 1,
+          activeSlot: 'p1',
+          turnStartedAt: nowSeconds + 8,
+          turnBudgetSeconds: 150,
+          incrementSeconds: 10,
+          viewer: {lines: randWatchingLines},
+          p1: makeRandSlot(rP1),
+          p2: makeRandSlot(rP2),
+        });
+        await livePage.waitForFunction(
+          () => !document.getElementById('battle-viewer-wrap')?.classList.contains('hide') &&
+            Boolean(document.getElementById('live-panel')?.textContent?.includes('rand-sse-004'))
+        );
+        await randFrame!.waitForFunction(
+          () => Boolean(document.getElementById('log')?.textContent?.includes('Thunderbolt'))
+        );
+        await randFrame!.evaluate(() => {
+          (window as unknown as {__msgs: unknown[]}).__msgs.length = 0;
+        });
+
+        // (a) Same game progresses while backgrounded -> returning sends `seekEnd`.
+        await setPageHidden(true);
+        await liveClient.sendHeartbeat({
+          heartbeatSeq: 608,
+          matchId: 'rand-sse-004',
+          ladderId: randLadder.id,
+          format: randLadder.format,
+          game: 1,
+          turn: 2,
+          activeSlot: 'p2',
+          turnStartedAt: nowSeconds + 8,
+          turnBudgetSeconds: 150,
+          incrementSeconds: 10,
+          viewer: {
+            lines: [
+              ...randWatchingLines,
+              '|turn|2',
+              '|move|p2a: Charizard|Flamethrower|p1a: Pikachu',
+              '|-damage|p1a: Pikachu|10/210',
+            ],
+          },
+          p1: makeRandSlot(rP1),
+          p2: makeRandSlot(rP2),
+        });
+        await randFrame!.waitForFunction(
+          () => Boolean(document.getElementById('log')?.textContent?.includes('Flamethrower'))
+        );
+        await setPageHidden(false);
+        await randFrame!.waitForFunction(() => (
+          window as unknown as {__msgs: Array<{type?: string}>}
+        ).__msgs.some(m => m.type === 'seekEnd'));
+        expect(await livePage.locator('#live-panel-wrap.replay-locked').count()).toBe(0);
+
+        // (b1) Arena moves to Game 2 while backgrounded -> returning loads Game 2 with
+        // `seekEnd: true` instead of staying frozen in focus-lock on Game 1.
+        await randFrame!.evaluate(() => {
+          (window as unknown as {__msgs: unknown[]}).__msgs.length = 0;
+        });
+        await setPageHidden(true);
+        await liveClient.sendHeartbeat({
+          heartbeatSeq: 609,
+          matchId: 'rand-sse-004',
+          ladderId: randLadder.id,
+          format: randLadder.format,
+          game: 2,
+          turn: 1,
+          activeSlot: 'p2',
+          turnStartedAt: nowSeconds + 8,
+          turnBudgetSeconds: 150,
+          incrementSeconds: 10,
+          game1Summary: {winnerSlot: 'p1', turns: 22},
+          viewer: {lines: randG2Lines},
+          p1: makeRandSlot(rP1),
+          p2: makeRandSlot(rP2),
+        });
+        await livePage.waitForSelector('#live-panel-wrap.replay-locked .live-ticker');
+        await setPageHidden(false);
+        await livePage.waitForFunction(
+          () => !document.getElementById('live-panel-wrap')?.classList.contains('replay-locked') &&
+            Boolean(document.getElementById('live-g1'))
+        );
+        await randFrame!.waitForFunction(
+          () => Boolean(document.getElementById('log')?.textContent?.includes('Hurricane'))
+        );
+        const g2LoadMsgs = await randFrame!.evaluate(() => (
+          window as unknown as {__msgs: Array<{type?: string; seekEnd?: boolean}>}
+        ).__msgs.filter(m => m.type === 'load'));
+        expect(g2LoadMsgs.some(m => m.seekEnd === true)).toBe(true);
+
+        // (b2) Match finishes and arena switches to VGC while backgrounded -> returning shows
+        // live VGC, hides viewer, and flushes completed RAND match to History.
+        await setPageHidden(true);
+        await liveClient.completeMatch({
+          match: {
+            id: 'rand-sse-004',
+            ladderId: randLadder.id,
+            p1VersionId: rP1.versionId,
+            p2VersionId: rP2.versionId,
+            seed: '17,18,19,20',
+            game1Outcome: 'W',
+            game2Outcome: 'W',
+            category: 'WW',
+            game1Turns: 22,
+            game2Turns: 16,
+            game1EndReason: 'normal',
+            game2EndReason: 'normal',
+            p1Game1PeakRam: 640,
+            p1Game2PeakRam: 640,
+            p2Game1PeakRam: 640,
+            p2Game2PeakRam: 640,
+            p1Game1BankSeconds: 140,
+            p1Game2BankSeconds: 140,
+            p2Game1BankSeconds: 140,
+            p2Game2BankSeconds: 140,
+            p1Game1MeanTurnMillis: 115,
+            p1Game2MeanTurnMillis: 115,
+            p2Game1MeanTurnMillis: 115,
+            p2Game2MeanTurnMillis: 115,
+            completedAt: nowSeconds + 9,
+          },
+        });
+        await liveClient.sendHeartbeat({
+          heartbeatSeq: 610,
+          matchId: 'vgc-sse-006',
+          ladderId: vgcLadder.id,
+          format: vgcLadder.format,
+          game: 1,
+          turn: 2,
+          activeSlot: 'p1',
+          turnStartedAt: nowSeconds + 9,
+          turnBudgetSeconds: 55,
+          incrementSeconds: 0,
+          p1: makeRandSlot(p1Entry),
+          p2: makeRandSlot(p2Entry),
+        });
+        await livePage.waitForFunction(
+          () => Boolean(document.querySelector('.live-ticker')?.textContent
+            ?.includes('vgc-sse-006'))
+        );
+        await setPageHidden(false);
+        await livePage.waitForFunction(
+          () => !document.getElementById('live-panel-wrap')?.classList.contains('replay-locked') &&
+            Boolean(document.getElementById('battle-viewer-wrap')?.classList.contains('hide')) &&
+            Boolean(document.getElementById('live-panel')?.textContent?.includes('vgc-sse-006'))
+        );
+        await livePage.waitForSelector('#battles-tbody tr#rand-sse-004');
+
+        // (b3) Already focus-locked before tabbing away -> returning unlocks to current idle state.
+        await liveClient.sendHeartbeat({
+          heartbeatSeq: 611,
+          matchId: 'rand-sse-005',
+          ladderId: randLadder.id,
+          format: randLadder.format,
+          game: 1,
+          turn: 1,
+          activeSlot: 'p1',
+          turnStartedAt: nowSeconds + 10,
+          turnBudgetSeconds: 150,
+          incrementSeconds: 10,
+          viewer: {lines: randWatchingLines},
+          p1: makeRandSlot(rP1),
+          p2: makeRandSlot(rP2),
+        });
+        await livePage.waitForFunction(
+          () => !document.getElementById('battle-viewer-wrap')?.classList.contains('hide') &&
+            Boolean(document.getElementById('live-panel')?.textContent?.includes('rand-sse-005'))
+        );
+        await randFrame!.waitForFunction(
+          () => Boolean(document.getElementById('log')?.textContent?.includes('Thunderbolt'))
+        );
+        await liveClient.sendHeartbeat({heartbeatSeq: 612, idle: true});
+        await livePage.waitForSelector('#live-panel-wrap.replay-locked #live-return-btn');
+        await setPageHidden(true);
+        await setPageHidden(false);
+        await livePage.waitForFunction(
+          () => !document.getElementById('live-panel-wrap')?.classList.contains('replay-locked') &&
+            Boolean(document.getElementById('battle-viewer-wrap')?.classList.contains('hide')) &&
+            Boolean(document.getElementById('live-panel')?.textContent
+              ?.includes('No battle currently running'))
+        );
+        await livePage.evaluate(() => {
+          delete (document as unknown as {hidden?: boolean}).hidden;
+        });
+
         // Re-enable Show HP % and verify it carries over to /projects/:slug/ match history and
         // /arena/tournaments/2/ game history too!
         await livePage.locator('#live-hp-pct').click();

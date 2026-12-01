@@ -1649,19 +1649,38 @@ function buildBattlesScript(
       if (battleViewerWrap) battleViewerWrap.classList.remove('hide');
     };
 
-    const returnToLive = () => {
+    const returnToLive = (forceSeekEnd = false) => {
       const nowSec = Math.floor(Date.now() / 1000);
       const prevMatchId = shownLive ? shownLive.matchId : undefined;
       replayLocked = false;
       if (state && !state.stale && hasViewerLines(state.live)) {
         const sameMatch = Boolean(prevMatchId && state.live.matchId === prevMatchId);
-        shownLive = {...state.live, ended: false, seekEnd: !sameMatch};
+        shownLive = {...state.live, ended: false, seekEnd: forceSeekEnd || !sameMatch};
         loadShownIntoViewer();
       } else {
         clearLiveViewer();
       }
       flushDeferredMatches(nowSec);
       renderLive(nowSec);
+    };
+
+    const needsReturnToLive = () => {
+      if (replayLocked) return true;
+      if (!shownLive) return false;
+      const liveMatch = state && !state.stale ? state.live : undefined;
+      return !hasViewerLines(liveMatch) || !sameLiveGame(shownLive, liveMatch);
+    };
+
+    const catchUpAfterBackground = () => {
+      if (needsReturnToLive()) {
+        returnToLive(true);
+        return;
+      }
+      if (!shownLive) return;
+      shownLive.seekEnd = true;
+      if (liveViewerReady) {
+        postToFrame(liveViewerFrame, {type: 'seekEnd'});
+      }
     };
 
     if (livePanel) {
@@ -2186,15 +2205,28 @@ function buildBattlesScript(
       return 'idle:' + Boolean(doc && doc.stale) + ':' + smokeKey + ':' + tourId;
     };
 
+    let es;
+    let pollLive;
+    let catchUpNextSnapshot = false;
+
     const applySnapshot = next => {
       if (!next) return;
+      const shouldCatchUp = catchUpNextSnapshot;
+      catchUpNextSnapshot = false;
       const nowSec = Math.floor(Date.now() / 1000);
       const prevKey = liveKey(state);
       const nextKey = liveKey(next);
       state = next;
       syncRestartBanner();
-      if (prevKey !== nextKey) {
-        renderLive(nowSec);
+      if (shouldCatchUp && needsReturnToLive()) {
+        returnToLive(true);
+      } else {
+        if (prevKey !== nextKey) {
+          renderLive(nowSec);
+        }
+        if (shouldCatchUp) {
+          catchUpAfterBackground();
+        }
       }
       if (Array.isArray(next.recentMatches) && next.recentMatches.length > 0) {
         for (let i = next.recentMatches.length - 1; i >= 0; i--) {
@@ -2206,7 +2238,10 @@ function buildBattlesScript(
     };
 
     if (typeof EventSource !== 'undefined') {
-      const es = new EventSource('/api/battles/stream');
+      es = new EventSource('/api/battles/stream');
+      es.addEventListener('error', () => {
+        if (document.hidden) catchUpNextSnapshot = true;
+      });
       es.addEventListener('snapshot', ev => {
         try {
           applySnapshot(JSON.parse(ev.data));
@@ -2248,7 +2283,7 @@ function buildBattlesScript(
         } catch {}
       });
     } else {
-      const pollLive = async () => {
+      pollLive = async () => {
         try {
           const res = await fetch('/api/live.json', {
             cache: 'no-cache',
@@ -2261,6 +2296,23 @@ function buildBattlesScript(
       pollLive();
       setInterval(pollLive, 3000);
     }
+
+    const onReturnFromBackground = () => {
+      if (es && es.readyState !== EventSource.OPEN) {
+        catchUpNextSnapshot = true;
+      }
+      catchUpAfterBackground();
+      if (pollLive) {
+        catchUpNextSnapshot = true;
+        void pollLive();
+      }
+    };
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) onReturnFromBackground();
+    });
+    window.addEventListener('pageshow', ev => {
+      if (ev.persisted) onReturnFromBackground();
+    });
   });
 `;
 }
