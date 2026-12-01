@@ -215,10 +215,6 @@ if [[ "$(stat -f '%Su' /dev/console 2>/dev/null || true)" == "root" ]]; then
   sudo killall -STOP audiomxd 2>/dev/null || true
 fi
 
-if [[ -x /opt/homebrew/bin/7zz && ! -e /opt/homebrew/bin/7z ]]; then
-  ln -sf /opt/homebrew/bin/7zz /opt/homebrew/bin/7z
-fi
-
 echo "==> Step 7: Initializing Podman libkrun VM (10 vCPUs, 30 GiB RAM, 48 GB disk, zero swap)"
 if command -v podman >/dev/null 2>&1; then
   if ! podman machine inspect podman-machine-default >/dev/null 2>&1; then
