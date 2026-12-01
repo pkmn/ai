@@ -140,6 +140,7 @@ describe('backups and verification', () => {
     expect(timer).toContain('OnCalendar=*-*-* 09:50:00 UTC');
     expect(service).toContain('/var/lib/pkmn/backups/.arena-$ts.sqlite');
     expect(service).toContain('PRAGMA quick_check;');
+    expect(service).toContain('ERROR: SQLite quick_check failed: $check');
     expect(service).toContain('zstd -q -t "$tmp_zst"');
     expect(service).toContain('mv -f "$tmp_zst" "/var/lib/pkmn/backups/arena-$ts.sqlite.zst"');
     expect(service).toContain('-maxdepth 1 -name "arena-*.sqlite.zst" -mtime +30 -delete');
