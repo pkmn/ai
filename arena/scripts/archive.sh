@@ -142,7 +142,6 @@ if [[ -x "/opt/arena/repo/private/audit" ]]; then
   "/opt/arena/repo/private/audit" \
     --logs "$LOG_ROOT" \
     --db "$STATE_DB" \
-    --staging "$STAGE_DIR" \
     --out "/opt/arena/state/audit-status.json" \
     --alert || true
 fi
