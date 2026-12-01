@@ -104,9 +104,10 @@ Apply the **threat-actor boundary** from [AGENTS.md](../../../AGENTS.md):
     `raw(...)` XSS, SQL injection, rate limits, wiki Djot/slug/git safety, Smogon
     redirect allowlist, team paste validation.
 - **Competition privacy & fairness invariants:**
-  - **`pools` privacy:** Never leak `pools` (`VGC`) battle logs, raw team pastes, or
-    `teams.json` before `status = 'archived'`, and never leak `ladder_teams` /
-    `agent_ladder_teams` to public HTML, `.json`, SSE, or other agents.
+  - **`pools` privacy:** Never leak `pools` (`VGC`) live battle details, battle logs, raw team
+    pastes, or `teams.json` while open (`upcoming` / `active`, i.e. before `status IN ('settling',
+    'archived')`), and never leak `ladder_teams` / `agent_ladder_teams` to public HTML, `.json`,
+    SSE, or other agents.
   - **Telemetry privacy:** Never leak host `system` telemetry or private diagnostic
     logs/stderr to public `/api/live*`, `/arena/battles`, or non-owner requests.
   - **Fairness & anti-cheat:** Preserve `samplePoolsPair` `2/N` marginal probability,

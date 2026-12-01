@@ -29,7 +29,7 @@ entries separately). **Use Sections 4–6 for Ladders; use Section 7 for Tournam
 | **Subprocess Lifetime** | **1 subprocess = 1 single game** (scratch wiped before every game, including between Game 1 & Game 2 of a pair) | **1 subprocess = 1 full match** (in Best-of-N series, same subprocess & scratch persist across Games 1..N) |
 | **Teams & Startup** | Always arena-assigned or random → emit `/ready` (receives `|utm|<packed_team>` on non-Random formats) | Event-specific: pre-assigned (`/ready` → `|utm|`), random (`/ready`), or BYOT (`/utm <packed_team>` once at startup; no `/ready`, no `|utm|` back) |
 | **Env Vars & Limits** | `OMP/MKL/TORCH/RAYON_NUM_THREADS=10`, `ARENA_MEMORY_LIMIT_MB=14336`, `XDG_CACHE_HOME`, 256-process cap (`RLIMIT_NPROC` / `--pids-limit`) | `HOME`, `TMPDIR`, `PKMN_STATS_DIR`, `ARENA_PONDER=1` (when enabled); does **not** set ladder thread/RAM env vars or `XDG_CACHE_HOME` |
-| **Publication** | Fixed harvested-team ladders: never public; RAND: live; VGC: published after ladder retirement | Always broadcast live (logs & teams), with full `.tar.zst` replay archives published upon completion |
+| **Publication** | Fixed harvested-team ladders: never public; RAND: live; VGC: live & published once closed to entries (`settling` / `archived`) | Always broadcast live (logs & teams), with full `.tar.zst` replay archives published upon completion |
 
 ---
 
@@ -150,7 +150,8 @@ All current ladders run Pokémon Showdown rules as of Nov 9th 2026 (`a78551b0` /
   **enabled by default in tournaments** (`ARENA_PONDER=1` when enabled).
 - **Privacy:** Logs/teams from harvested-human-team ladders are never published. RAND ladder games
   and tournament matches (logs and teams) are broadcast live — with full tournament replay archives
-  (`.tar.zst`) published upon completion — and VGC logs/teams are published only after ladder retirement.
+  (`.tar.zst`) published upon completion — and VGC live details, logs, rolling archives, and
+  `teams.json` are published once the ladder closes to new entries (`settling` / `archived`).
 
 ### Hardware
 - **Ladders:** Apple M6 Mac mini — **10 cores (2 Super + 4 Performance + 4 Efficiency)**, **14 GiB
