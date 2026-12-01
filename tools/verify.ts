@@ -582,6 +582,7 @@ export interface ServeRestoredOptions {
   maxMatches?: number;
   matchDelayMillis?: number;
   turnDelayMillis?: number;
+  keepTemp?: boolean;
   log?: (line: string) => void;
 }
 
@@ -638,37 +639,42 @@ export function prepareBaselineArenaRoot(
   }
   const baselineBin = writeBaselineEntrypoint(rootDir, turnDelayMillis);
   const stateDb = new arenaDb.Database(arenaSqlitePath, {backupBeforeMigrate: false});
-  // Remap all non-staged agents and in-flight checkpoints to flat native baseline targets so no
-  // third-party binaries or Podman containers ever execute locally and cold eviction never fails
-  // on slash-separated container image refs.
-  stateDb.db.exec(`
-    UPDATE local_agents
-      SET mode = 'native', target = 'v-' || version_id, residency = 'hot', unpacked_bytes = 0
-      WHERE residency != 'staged';
-    UPDATE local_matches
-      SET p1_mode = 'native', p1_target = 'v-' || p1_version_id,
-          p2_mode = 'native', p2_target = 'v-' || p2_version_id
-      WHERE status IN ('in-progress', 'g1-complete');
-  `);
+  try {
+    // Remap all non-staged agents and in-flight checkpoints to flat native baseline targets so no
+    // third-party binaries or Podman containers ever execute locally and cold eviction never fails
+    // on slash-separated container image refs.
+    stateDb.db.exec(`
+      UPDATE local_agents
+        SET mode = 'native', target = 'v-' || version_id, residency = 'hot', unpacked_bytes = 0
+        WHERE residency != 'staged';
+      UPDATE local_matches
+        SET p1_mode = 'native', p1_target = 'v-' || p1_version_id,
+            p2_mode = 'native', p2_target = 'v-' || p2_version_id
+        WHERE status IN ('in-progress', 'g1-complete');
+    `);
 
-  const linkBaseline = (target: string) => {
-    const dir = path.join(dirs.agents, target);
-    fs.mkdirSync(dir, {recursive: true});
-    const runPath = path.join(dir, 'run');
-    fs.rmSync(runPath, {force: true});
-    fs.symlinkSync(baselineBin, runPath);
-  };
+    const linkBaseline = (target: string) => {
+      const dir = path.join(dirs.agents, target);
+      fs.mkdirSync(dir, {recursive: true});
+      const runPath = path.join(dir, 'run');
+      fs.rmSync(runPath, {force: true});
+      fs.symlinkSync(baselineBin, runPath);
+    };
 
-  linkBaseline('_baseline');
-  const agents = stateDb.listLocalAgents('hot');
-  for (const agent of agents) {
-    linkBaseline(agent.target);
+    linkBaseline('_baseline');
+    const agents = stateDb.listLocalAgents('hot');
+    for (const agent of agents) {
+      linkBaseline(agent.target);
+    }
+    for (const match of stateDb.listIncompleteMatchCheckpoints()) {
+      linkBaseline(match.p1.target);
+      linkBaseline(match.p2.target);
+    }
+    return {stateDb, mappedAgents: agents.length, baselineBin};
+  } catch (err) {
+    stateDb.close();
+    throw err;
   }
-  for (const match of stateDb.listIncompleteMatchCheckpoints()) {
-    linkBaseline(match.p1.target);
-    linkBaseline(match.p2.target);
-  }
-  return {stateDb, mappedAgents: agents.length, baselineBin};
 }
 
 export async function serveRestoredArena(
@@ -699,12 +705,8 @@ export async function serveRestoredArena(
   }
 
   const arenaSecret = crypto.randomBytes(16).toString('hex');
-  const restoredVpsDb = new db.Database(opts.vpsSqlitePath, {backupBeforeMigrate: false});
-  const {stateDb, mappedAgents, baselineBin} = prepareBaselineArenaRoot(
-    opts.arenaSqlitePath,
-    rootDir,
-    turnDelayMillis
-  );
+  let restoredVpsDb: db.Database | undefined;
+  let stateDb: arenaDb.Database | undefined;
   let server: http.Server | undefined;
   let closeApp: (() => void) | undefined;
   let wakeSleep: (() => void) | undefined;
@@ -728,8 +730,20 @@ export async function serveRestoredArena(
     });
 
   let coord: coordinator.Coordinator | undefined;
-  const onSignal = () => {
-    log('Draining restored local Arena...');
+  let drainRequested = false;
+  const onSignal = (sig: NodeJS.Signals) => {
+    if (drainRequested) {
+      log('Force-exiting restored local Arena...');
+      server?.closeAllConnections();
+      server?.close();
+      closeApp?.();
+      restoredVpsDb?.close();
+      stateDb?.close();
+      if (!opts.keepTemp) fs.rmSync(opts.workDir, {recursive: true, force: true});
+      process.exit(sig === 'SIGINT' ? 130 : 143);
+    }
+    drainRequested = true;
+    log('Draining restored local Arena... (press Ctrl+C again to exit immediately)');
     coord?.requestDrain();
     wakeSleep?.();
   };
@@ -737,6 +751,14 @@ export async function serveRestoredArena(
   process.on('SIGTERM', onSignal);
 
   try {
+    restoredVpsDb = new db.Database(opts.vpsSqlitePath, {backupBeforeMigrate: false});
+    const prepared = prepareBaselineArenaRoot(
+      opts.arenaSqlitePath,
+      rootDir,
+      turnDelayMillis
+    );
+    stateDb = prepared.stateDb;
+    const {mappedAgents, baselineBin} = prepared;
     const appHandle = createServerApp({
       db: restoredVpsDb,
       publicDir,
@@ -809,8 +831,8 @@ export async function serveRestoredArena(
       }
     });
     closeApp?.();
-    restoredVpsDb.close();
-    stateDb.close();
+    restoredVpsDb?.close();
+    stateDb?.close();
   }
 }
 
@@ -948,6 +970,7 @@ export async function runBackup(
         workDir,
         maxMatches: parsed.matches,
         turnDelayMillis: parsed.turnDelayMillis,
+        keepTemp: parsed.keepTemp,
         log,
       });
     }
