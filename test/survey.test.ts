@@ -2,7 +2,6 @@ import * as http from 'http';
 import * as net from 'net';
 
 import polka from 'polka';
-import {afterEach, describe, expect, test} from 'vitest';
 
 import {Database} from '../db';
 import {Auth, SESSION_COOKIE, signToken} from '../server/auth';
