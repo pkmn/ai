@@ -51,9 +51,10 @@ AlphaGo: |
   An influential artificial intelligence agent that achieved superhuman
   [Go](https://en.wikipedia.org/wiki/Go_(game)) performance using a combination of [Monte Carlo tree
   search](#MCTS) and [neural networks](#NN) [(Silver 2016)](/research#Silver:2016){.subtle}. Along
-  with AlphaZero [(Silver 2017)](/research#Silver:2017){.subtle} and MuZero [(Silver
-  2018)](/research#Silver:2018){.subtle}, the AlphaGo architecture serves as the modern foundation
-  for many perfect information game-playing agents (_e.g._, [Lc0](#Lc0)).
+  with [AlphaGo Zero]{.dfn} [(Silver 2017)](/research#Silver:2017){.subtle}, [AlphaZero]{.dfn}
+  [(Silver 2018)](/research#Silver:2018){.subtle}, and [MuZero]{.dfn} [(Schrittwieser
+  2019)](/research#Schrittwieser:2019){.subtle}, the AlphaGo architecture serves as the modern
+  foundation for many perfect information game-playing agents (_e.g._, [Lc0](#Lc0)).
 anytime: |
   An algorithm that can return a valid solution to a problem even if it's interrupted before it
   ends.
@@ -90,7 +91,10 @@ belief: |
   hidden [states](#state). Players update their beliefs based on available observations and the
   [actions](#action) of others, and these beliefs crucially influence their decision-making process,
   as they attempt to choose actions that maximize their expected [payoff](#payoff) given their
-  understanding of the game's true state.
+  understanding of the game's true state. A [belief network]{.dfn} (or [belief net]{.dfn}) is a
+  [neural network](#NN) trained to predict this distribution over hidden information (_e.g._,
+  unrevealed opponent Pokémon, moves, items, or [spreads](#spread)) so that a search algorithm can
+  sample plausible worlds at test time.
 bigram: |
   A sequence of two adjacent symbols in particular order. The concept can be generalized to an
   arbitrary number of symbols ([n-gram]{.dfn}), though sometimes the term bigram is (incorrectly)
@@ -442,6 +446,12 @@ inference: |
   explicitly stated information, using prior knowledge, experience, and logic to reach a likely or
   plausible conclusion. [Deduction]{.dfn} is a form of inference where the conclusions are logically
   guaranteed given a set of premises.
+
+  In [machine learning](#learning), inference also refers to executing a trained [model's](#model)
+  forward pass on new inputs at evaluation or play time (as opposed to training). Because
+  [neural network](#NN) inference speed directly constrains how many nodes an [online](#online)
+  [search](#search) algorithm can evaluate per turn, optimizing inference latency and throughput is
+  a major engineering concern.
 information: |
   All the [knowledge](#knowledge) and [observations](#observation) available to players at any given
   point in a game (_e.g_, the [rules](#format), the current [state](#state), and the past
@@ -544,14 +554,14 @@ learning: |
     2. [unsupervised learning]{.dfn}, only the inputs are provided, and
     3. [[reinforcement learning](#RL)]{.dfn}, where an agent aims to perform a certain goal and is
     given feedback along the way that it attempts to maximize
-Libratus:
+Libratus: |
   The first computer agent to achieve superhuman performance in [no-limit Texas hold 'em
-  poker](https://en.wikipedia.org/wiki/Go_(game)), using a new variant of [counterfactual regret
-  minimization](#CFR) dubbed CFR+ [(Brown 2017)](/research#Brown:2017){.subtle}. Libratus was later
-  followed by Modicum [(Brown 2018)](/research#Brown:2018){.subtle}, Pluribus [(Brown
-  2019)](/research#Brown:2019){.subtle}, and ReBeL [(Brown 2020)](/research#Brown:2020){.subtle} ---
-  state-of-the-art agents which are similarly foundational as [AlphaGo](#AlphaGo) but for imperfect
-  information games.
+  poker](https://en.wikipedia.org/wiki/Texas_hold_%27em), using a new variant of [counterfactual
+  regret minimization](#CFR) dubbed CFR+ [(Brown 2017)](/research#Brown:2017){.subtle}. Libratus was
+  later followed by [Modicum]{.dfn} [(Brown 2018)](/research#Brown:2018){.subtle}, [Pluribus]{.dfn}
+  [(Brown 2019)](/research#Brown:2019){.subtle}, and [ReBeL]{.dfn} [(Brown
+  2020)](/research#Brown:2020){.subtle} --- state-of-the-art agents which are similarly foundational
+  as [AlphaGo](#AlphaGo) but for imperfect information games.
 linear programming: |
   Linear programming ([LP]{.dfn}), also called linear optimization, is a method to achieve the best
   outcome (such as maximum profit or lowest cost) in a mathematical model whose requirements are
@@ -653,13 +663,16 @@ MVP: |
   The [minimal viable product]{.dfn}, a version with the bare-minimum number of features to be
   usable / demonstrate enough of a solution that feedback becomes relevant.
 NE: |
-   The [Nash equilibrium]{.dfn}, a stable state of a system involving the interaction of different
-   participants, in which no participant can gain by a unilateral change of [strategy](#strategy) if
-   the strategies of the others remain unchanged. A mixed strategy Nash equilibrium or mixed Nash
-   equilibrium ([MNE]{.dfn}) is a Nash equilibrium that requires a mixed strategy (a probability
-   distribution over pure strategies), and every n-player game has at least one mixed Nash
-   equilibrium. In competitive Pokémon, Nash equilibrium is used interchangeably with mixed Nash
-   equilibrium.
+  The [Nash equilibrium]{.dfn}, a stable state of a system involving the interaction of different
+  participants, in which no participant can gain by a unilateral change of [strategy](#strategy) if
+  the strategies of the others remain unchanged. A mixed strategy Nash equilibrium or mixed Nash
+  equilibrium ([MNE]{.dfn}) is a Nash equilibrium that requires a mixed strategy (a probability
+  distribution over pure strategies), and every finite game has at least one mixed Nash
+  equilibrium. In competitive Pokémon, Nash equilibrium is used interchangeably with mixed Nash
+  equilibrium. In [incomplete information](#information) games where players hold private
+  [beliefs](#belief) over hidden types or states, the corresponding generalization is a [Bayesian
+  Nash equilibrium]{.dfn} ([BNE]{.dfn} or [Bayes-Nash]{.dfn}), where each player maximizes expected
+  [payoff](#payoff) given their beliefs and the other players' strategies.
 NMH: |
   The null move heuristic (alternatively [null move pruning]{.dfn}) is a [pruning](#pruning)
   technique in [alpha-beta](#alpha-beta) search where the agent performs a reduced-[depth](#depth)
@@ -684,8 +697,9 @@ NNUE: |
   chess engines such as [Stockfish](https://stockfishchess.org/) to achieve high ratings.
 node type: |
   Search tree nodes in [alpha-beta search](#alpha-beta) are often classified into one of three
-  types. These types are then stored in a [transition table](#TT) which indicates whether the score
-  (an approximation of the nodes [value](#value)) for a node is exact, lower or upper bounded.
+  types. These types are then stored in a [transposition table](#TT) which indicates whether the
+  score (an approximation of the node's [value](#value)) for a node is exact, lower or upper
+  bounded.
 
   1. [PV-nodes]{.dfn} (or Type 1 nodes) have a score that lies between the α (lower) and β (upper)
   bounds. These nodes all have moves searched and the value returned is exact, which propagates up
@@ -804,15 +818,21 @@ playout: |
   an [evaluation function](#value) is used instead. Playouts may be classified as light (faster,
   shallower, relying on simpler evaluation functions and focusing on exploration) or heavy (slower,
   deeper, more accurate, and featuring stronger evaluation)
-PoG:
-  Player of Games, the original name of a general game-playing agent that utilized improved
-  [counterfactual regret minimization](#CFR) to achieve superhuman performance in a variety of games
+PoG: |
+  Player of Games, the original name of [Student of Games]{.dfn} ([SoG]{.dfn}), a general
+  game-playing agent that utilized growing-tree [counterfactual regret minimization](#CFR) to
+  achieve superhuman performance in both perfect and imperfect [information](#information) games
   [(Schmid 2021)](/research#Schmid:2021){.subtle}.
 policy: |
   A [state](#state) to [action](#action) mapping --- for each action possible from a given state, a
   policy returns the probability of taking the action. Ultimately, the objective of a competitive
   Pokémon AI is to determine the optimal policy for any given state. [Reinforcement learning](#RL)
-  aims to accomplish this by learning a [policy network]{.dfn}.
+  aims to accomplish this by learning a [policy network]{.dfn} (or the [policy head]{.dfn} of a
+  shared policy--[value](#value) network). Playing directly from a network's output without
+  test-time [search](#search) is called [pure policy]{.dfn} (or [raw policy]{.dfn}) play. During
+  [self-play](#self-play) training, [policy collapse]{.dfn} refers to a failure mode where the
+  policy prematurely degenerates onto a narrow or deterministic set of actions, losing strategic
+  diversity and becoming highly [exploitable](#exploitability).
 POMDP: |
   Partially observable Markov decision process, a generalization of a [Markov decision
   process](#MDP) which models an agent decision process in which it's assumed that the system
@@ -873,7 +893,7 @@ quiescence search: |
   further moves are being generated). It specifically focuses on volatile positions where
   significant [value](#value) changes may occur in the immediate next moves (eg. due to knocking out
   an opponent's Pokémon). The idea is to extend the search [depth](#depth) selectively only in these
-  volatile positions until a relatively stable [queiscent]{.dfn} position is reached, preventing
+  volatile positions until a relatively stable [quiescent]{.dfn} position is reached, preventing
   premature [cutoffs](#cutoff) due to the [horizon effect](#horizon-effect) and leading to a more
   reliable evaluation.
 RandomPlayer: |
@@ -915,11 +935,11 @@ reward shaping: |
   A technique used in [reinforcement learning](#RL) where small intermediate rewards are given to
   the algorithm to help reshape [sparse](#sparse) reward functions to denser ones to help the
   algorithm converge more quickly.
-RNG:
+RNG: |
   A random number generator, though almost always in the context of competitive Pokémon this refers
   to a pseudo-random number generator ([PRNG]{.dfn}). The term RNG can also simply refer to random
   events in general. RNGs usually produce a stream of random numbers that depend on the initial
-  starting state of the generator, known as its [seed]{.seed}.
+  starting state of the generator, known as its [seed]{.dfn}.
 RL: |
   Reinforcement learning is a form of [machine learning](#learning) where an [agent](#agent) learns
   to take actions to maximize a cumulative reward. [Q-learning](#Q-learning), [PPO](#PPO), and
@@ -1160,11 +1180,12 @@ usage stats: |
 value: |
   The expected [payoff](#payoff) from a given [state](#state), produced by an [evaluation
   function]{.dfn}. Evaluation functions are usually difficult to produce accurately in Pokémon and
-  are often approximated with [reinforcement learning](#RL) via a [value network]{.dfn} that assigns
-  a value to each state of the game by calculating an expected cumulative score. Evaluation
-  functions can be classified as either light (simple and fast) or heavy (complex and detailed),
-  with the former being more commonly used in addition to search whereas the latter is intended to
-  be used on its own.
+  are often approximated with [reinforcement learning](#RL) via a [value network]{.dfn} (or the
+  [value head]{.dfn} of a shared [policy](#policy)--value network) that assigns a value to each
+  state of the game by calculating an expected cumulative score. Evaluation functions can be
+  classified as either light (simple and fast) or heavy (complex and detailed), with the former
+  being more commonly used in addition to search whereas the latter is intended to be used on its
+  own.
 vaporware: |
   Software that has been advertised but isn't yet available to use / buy, either because it's only a
   concept or because it's still being written or designed. See also [pkmn](#pkmn).
