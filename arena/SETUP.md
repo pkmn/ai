@@ -404,10 +404,13 @@ curl -fsS https://pkmn.ai/api/live.json | jq '{updatedAt, stale, live}'   # expe
 - `arena/scripts/maintenance.sh` (`ai.pkmn.maintenance.plist`, daily `10:00 UTC`): acquires
   `/opt/arena/state/maintenance.lock` so `ai.pkmn.arena` pauses new matches (waiting for any
   in-flight `match.lock` to clear), invokes `arena/scripts/archive.sh` (verifies `/Volumes/Archive`
-  mount, runs online SQLite `.backup` -> `/Volumes/Archive/db-backups/arena-state-YYYY-MM-DD.sqlite.zst`
-  with 30d retention, 1st-of-month `.tar.zst` rollups, and `gs://pkmn-arena` rsync when
-  `ARENA_GCS_SYNC=1`), then runs a non-fatal `softwareupdate --list` check into
-  `/opt/arena/state/updates-status.json`.
+  mount, runs online SQLite `.backup` + `PRAGMA quick_check` + `zstd -t` ->
+  `/Volumes/Archive/db-backups/arena-state-YYYY-MM-DD.sqlite.zst` with 30d retention, pulls the
+  latest `09:50 UTC` VPS DB backup via `GET /api/arena/backup` into
+  `/Volumes/Archive/db-backups/vps/`, runs 1st-of-month `.tar.zst` rollups, and syncs/verifies
+  `gs://pkmn-arena` when `ARENA_GCS_SYNC=1`), then runs a non-fatal `softwareupdate --list` check
+  into `/opt/arena/state/updates-status.json`. Run `npm run verify:backups` from an admin laptop to
+  download and restore-verify the latest VPS DB, Arena DB, and log `.tar.zst` from GCS.
 
 ### 7.1 Least-Privilege GCS Service Account & Bootstrap
 

@@ -8,9 +8,12 @@ import * as zlib from 'zlib';
 import polka from 'polka';
 import {afterEach, describe, expect, test} from 'vitest';
 
+import * as archive from '../arena/archive';
+import * as arenaDb from '../arena/db';
 import * as db from '../db';
 import * as serverArena from '../server/arena';
 import {root} from '../static/util';
+import * as verifyBackups from '../tools/verify-backups';
 
 const tempDirs: string[] = [];
 
@@ -56,6 +59,77 @@ async function startTestServer(
       await new Promise<void>(resolve => server.close(() => resolve()));
     },
   };
+}
+
+function makeSeededVpsBackupZst(
+  dir: string,
+  filename: string,
+  nowSec: number
+): {zstPath: string; firstLadderId: string} {
+  const rawPath = path.join(dir, 'seed-vps.sqlite');
+  const database = new db.Database(rawPath, {now: nowSec});
+  let firstLadderId: string;
+  try {
+    database.syncLadders(undefined, nowSec);
+    database.syncProjects(undefined, undefined, nowSec);
+    const ladders = database.getLadders();
+    const firstLadder = ladders[0];
+    firstLadderId = firstLadder.id;
+    const agent = database.getAgentBySlug('foul-play');
+    if (agent) {
+      database.setAgentLadder('foul-play', firstLadder.slot, true, nowSec);
+      database.createSubmission({
+        agentId: agent.id,
+        version: '1.0.0',
+        package: 'bundle',
+        url: 'https://example.com/fp.tar.zst',
+        sha256: 'a'.repeat(64),
+        ladderIds: [firstLadderId],
+        now: nowSec,
+      });
+    }
+  } finally {
+    database.close();
+  }
+  const zstPath = path.join(dir, filename);
+  fs.writeFileSync(zstPath, zlib.zstdCompressSync(fs.readFileSync(rawPath)));
+  fs.rmSync(rawPath, {force: true});
+  return {zstPath, firstLadderId};
+}
+
+function makeSeededArenaBackupZst(dir: string, filename: string): string {
+  const rawPath = path.join(dir, 'seed-arena.sqlite');
+  const database = new arenaDb.Database(rawPath);
+  try {
+    database.nextMatchSequence('gen9ou');
+    database.upsertLocalAgent({
+      versionId: 1,
+      agentId: 1,
+      slug: 'foul-play',
+      version: '1.0.0',
+      mode: 'native',
+      target: 'foul-play-1.0.0-v1',
+      residency: 'hot',
+      unpackedBytes: 1024,
+      now: 1_760_000_000,
+    });
+  } finally {
+    database.close();
+  }
+  const zstPath = path.join(dir, filename);
+  fs.writeFileSync(zstPath, zlib.zstdCompressSync(fs.readFileSync(rawPath)));
+  fs.rmSync(rawPath, {force: true});
+  return zstPath;
+}
+
+function makeSampleLogArchive(dir: string, filename: string): string {
+  const logDir = path.join(dir, 'raw-logs');
+  fs.mkdirSync(logDir, {recursive: true});
+  fs.writeFileSync(path.join(logDir, 'gen9ou-0000001a.log'), '|start\n|turn|1\n|win|P1\n');
+  fs.writeFileSync(path.join(logDir, 'gen9ou-0000001b.log'), '|start\n|turn|1\n|win|P2\n');
+  const dest = path.join(dir, filename);
+  archive.packDirectoryLogs(logDir, dest, {prefix: '2026-12-01', preset: 'fast'});
+  return dest;
 }
 
 describe('backups and verification', () => {
@@ -116,5 +190,132 @@ describe('backups and verification', () => {
       await srv.close();
       database.close();
     }
+  });
+
+  test('verifyTarZstEntries validates multi-log archives and rejects bad inputs', async () => {
+    const tmpDir = makeTempDir('pkmn-tar-verify-');
+    const valid = makeSampleLogArchive(tmpDir, 'valid.tar.zst');
+    const stats = await archive.verifyTarZstEntries(valid);
+    expect(stats.entries).toBe(2);
+    expect(stats.logEntries).toBe(2);
+    expect(stats.uncompressedBytes).toBeGreaterThan(0);
+
+    const corrupt = path.join(tmpDir, 'corrupt.tar.zst');
+    fs.writeFileSync(corrupt, zlib.zstdCompressSync(Buffer.from('not-a-valid-tar-header')));
+    await expect(archive.verifyTarZstEntries(corrupt)).rejects.toThrow();
+
+    const emptyTar = path.join(tmpDir, 'empty.tar.zst');
+    fs.writeFileSync(emptyTar, zlib.zstdCompressSync(Buffer.alloc(1024)));
+    await expect(archive.verifyTarZstEntries(emptyTar)).rejects.toThrow(/no file entries/i);
+  });
+
+  test('verify-backups validates local backups + HTTP smoke server and GCS discovery', async () => {
+    const tmpDir = makeTempDir('pkmn-verify-cli-');
+    const nowSec = Math.floor(Date.UTC(2026, 11, 1, 12, 0, 0) / 1000);
+    const {zstPath: vpsZst, firstLadderId} = makeSeededVpsBackupZst(
+      tmpDir,
+      'arena-20261201T095015Z.sqlite.zst',
+      nowSec
+    );
+    const arenaZst = makeSeededArenaBackupZst(tmpDir, 'arena-state-2026-12-01.sqlite.zst');
+    const logsZst = makeSampleLogArchive(tmpDir, '2026-12-01.tar.zst');
+
+    const lines: string[] = [];
+    await verifyBackups.runVerifyBackups(
+      [
+        '--vps-backup',
+        vpsZst,
+        '--arena-backup',
+        arenaZst,
+        '--log-archive',
+        logsZst,
+        '--max-age-hours',
+        '36',
+      ],
+      {
+        now: nowSec,
+        log: line => lines.push(line),
+      }
+    );
+    expect(
+      lines.some(
+        l => l.startsWith('PASS [vps]:') && l.includes(`server OK (${firstLadderId})`)
+      )
+    ).toBe(true);
+    expect(lines.some(l => l.startsWith('PASS [arena]:') && l.includes('seq=1'))).toBe(true);
+    expect(lines.some(l => l.startsWith('PASS [logs]:') && l.includes('logs=2/2'))).toBe(true);
+
+    // Exercise GCS listing/download path via injected mock handlers (zero network).
+    const gcsLines: string[] = [];
+    await verifyBackups.runVerifyBackups(['--skip-server'], {
+      now: nowSec,
+      log: line => gcsLines.push(line),
+      listGcs: prefix => {
+        if (prefix.endsWith('/db-backups/vps/')) {
+          return [
+            '  100  2026-11-30T09:50:15Z  ' +
+              'gs://pkmn-arena/db-backups/vps/arena-20261130T095015Z.sqlite.zst',
+            '  200  2026-12-01T09:50:15Z  ' +
+              'gs://pkmn-arena/db-backups/vps/arena-20261201T095015Z.sqlite.zst',
+          ].join('\n');
+        }
+        if (prefix.endsWith('/db-backups/')) {
+          return [
+            '  150  2026-12-01T10:00:15Z  ' +
+              'gs://pkmn-arena/db-backups/arena-state-2026-12-01.sqlite.zst',
+          ].join('\n');
+        }
+        return [
+          'gs://pkmn-arena/archives/gen9ou202612/2026-12/:',
+          '  120  2026-12-01T10:01:00Z  ' +
+            'gs://pkmn-arena/archives/gen9ou202612/2026-12/2026-12-01.tar.zst',
+        ].join('\n');
+      },
+      downloadGcs: (uri, destPath) => {
+        if (uri.includes('/db-backups/vps/')) fs.copyFileSync(vpsZst, destPath);
+        else if (uri.includes('arena-state-')) fs.copyFileSync(arenaZst, destPath);
+        else fs.copyFileSync(logsZst, destPath);
+      },
+    });
+    expect(gcsLines.filter(l => l.startsWith('PASS ['))).toHaveLength(3);
+  });
+
+  test('verify-backups fails on corrupt SQLite, zstd, stale backups, and bad flags', async () => {
+    const tmpDir = makeTempDir('pkmn-verify-fail-');
+    const nowSec = Math.floor(Date.UTC(2026, 11, 1, 12, 0, 0) / 1000);
+
+    await expect(verifyBackups.runVerifyBackups(['--bogus-flag'])).rejects.toThrow(
+      /Unknown flag "--bogus-flag"/
+    );
+
+    const corruptSqliteZst = path.join(tmpDir, 'arena-20261201T095000Z.sqlite.zst');
+    fs.writeFileSync(corruptSqliteZst, zlib.zstdCompressSync(Buffer.from('not-a-sqlite-db')));
+    await expect(
+      verifyBackups.runVerifyBackups(
+        ['--vps-backup', corruptSqliteZst, '--skip-arena', '--skip-logs'],
+        {now: nowSec, log: () => {}}
+      )
+    ).rejects.toThrow(/Backup verification failed/);
+
+    const corruptZst = path.join(tmpDir, 'arena-state-2026-12-01.sqlite.zst');
+    fs.writeFileSync(corruptZst, Buffer.from('not-zstd-bytes'));
+    await expect(
+      verifyBackups.runVerifyBackups(
+        ['--arena-backup', corruptZst, '--skip-vps', '--skip-logs'],
+        {now: nowSec, log: () => {}}
+      )
+    ).rejects.toThrow(/Backup verification failed/);
+
+    const {zstPath: staleVpsZst} = makeSeededVpsBackupZst(
+      tmpDir,
+      'arena-20261129T095000Z.sqlite.zst',
+      nowSec
+    );
+    await expect(
+      verifyBackups.runVerifyBackups(
+        ['--vps-backup', staleVpsZst, '--skip-arena', '--skip-logs', '--max-age-hours', '36'],
+        {now: nowSec, log: () => {}}
+      )
+    ).rejects.toThrow(/Backup verification failed/);
   });
 });

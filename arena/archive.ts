@@ -258,6 +258,59 @@ export async function verifyTarZst(archivePath: string): Promise<void> {
   if (bytes === 0) throw new Error(`Empty tar.zst archive: ${archivePath}`);
 }
 
+const DISCARD_CHUNK = async () => {};
+
+export async function verifyTarZstEntries(
+  archivePath: string
+): Promise<{entries: number; logEntries: number; uncompressedBytes: number}> {
+  const dec = openZstdStream(archivePath);
+  let entries = 0;
+  let logEntries = 0;
+  let uncompressedBytes = 0;
+  try {
+    const reader = new ChunkReader(dec);
+    let nextPaxSize: number | undefined;
+    for (;;) {
+      const hdr = await reader.readExact(TAR_BLOCK);
+      if (!hdr) break;
+      if (isZeroBlock(hdr)) {
+        await reader.drain();
+        break;
+      }
+      verifyHeaderChecksum(hdr);
+      const typeFlag = hdr[156] === 0 ? '0' : String.fromCharCode(hdr[156]);
+      let size = parseTarNumber(hdr, 124, 12);
+      if (nextPaxSize !== undefined && typeFlag !== 'x' && typeFlag !== 'g') {
+        size = nextPaxSize;
+      }
+      const paddedSize = Math.ceil(size / TAR_BLOCK) * TAR_BLOCK;
+      if (typeFlag === 'x') {
+        const paxBuf = await reader.readExact(paddedSize);
+        if (!paxBuf) throw new Error(`Truncated PAX header in ${archivePath}`);
+        nextPaxSize = parsePaxSize(paxBuf.subarray(0, size)) ?? nextPaxSize;
+        continue;
+      }
+      if (typeFlag !== 'g') nextPaxSize = undefined;
+      if (paddedSize > 0) await reader.pipeExact(paddedSize, DISCARD_CHUNK);
+      if (typeFlag === '0') {
+        const rawName = readCString(hdr, 0, 100);
+        const magic = readCString(hdr, 257, 263);
+        const prefix = magic.startsWith('ustar') ? readCString(hdr, 345, 500) : '';
+        const name = prefix ? `${prefix}/${rawName}` : rawName;
+        entries++;
+        uncompressedBytes += size;
+        if (name.endsWith('.log')) logEntries++;
+      }
+    }
+    if (entries === 0) {
+      throw new Error(`Archive contains no file entries: ${archivePath}`);
+    }
+    return {entries, logEntries, uncompressedBytes};
+  } finally {
+    dec.destroy();
+  }
+}
+
 export function packDirectoryLogs(
   srcDir: string,
   destArchive: string,

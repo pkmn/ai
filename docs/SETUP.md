@@ -190,9 +190,12 @@ systemctl daemon-reload && systemctl reset-failed
 journalctl -fu pkmn.ai-server             # or: journalctl -xeu 'pkmn.ai*' / --vacuum-time=7d
 ```
 
-`pkmn.ai-backup.timer` runs daily at `10:00 UTC` (randomized delay), backing up
-`/var/lib/pkmn/arena.sqlite` via SQLite `.backup` to `/var/lib/pkmn/backups/arena-<ts>.sqlite.zst`
-(30-day retention). On-demand backup and restore:
+`pkmn.ai-backup.timer` runs daily at `09:50 UTC` (randomized delay up to 120s), backing up
+`/var/lib/pkmn/arena.sqlite` via SQLite `.backup`, validating `PRAGMA quick_check;` and
+`zstd -q -t`, and writing `/var/lib/pkmn/backups/arena-<ts>.sqlite.zst` (30-day retention) ahead
+of the Mac mini's `10:00 UTC` pull via `GET /api/arena/backup` ->
+`/Volumes/Archive/db-backups/vps/` -> `gs://pkmn-arena/db-backups/vps/`. On-demand backup,
+restore, and verification (`npm run verify:backups` on an admin machine with `gcloud` access):
 
 ```sh
 # Backup
