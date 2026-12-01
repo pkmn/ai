@@ -2,6 +2,7 @@ import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as http from 'http';
 import * as path from 'path';
+import * as stream from 'stream';
 
 import polka from 'polka';
 
@@ -14,7 +15,7 @@ import {Auth} from './auth';
 import {PublicAgentInfo, extractPerspectiveLogs} from './protocol';
 import * as ratings from './ratings';
 import * as simOps from './sim-ops';
-import type * as system from './system';
+import * as system from './system';
 import * as teams from './teams';
 
 export {extractPerspectiveLogs};
@@ -1010,6 +1011,7 @@ export interface Options {
   sessionSecret?: string;
   publicDir?: string;
   samplesDir?: string;
+  backupDir?: string;
   watchdogTimeoutMillis?: number;
   armWatchdogOnStart?: boolean;
   liveBroadcastDelayMaxMillis?: number;
@@ -2372,6 +2374,7 @@ export function register(app: polka.Polka, options: Options): Handle {
   const {db} = options;
   const publicDir = options.publicDir ?? PUBLIC_DIR;
   const samplesDir = options.samplesDir ?? teams.SAMPLES_DIR;
+  const backupDir = options.backupDir ?? system.VPS_BACKUP_DIR;
   const watchdogMillis = options.watchdogTimeoutMillis ?? WATCHDOG_TIMEOUT_MILLIS;
   const liveBroadcastDelayMaxMillis =
     options.liveBroadcastDelayMaxMillis ??
@@ -3964,6 +3967,44 @@ export function register(app: polka.Polka, options: Options): Handle {
       sha256,
       teams: ladderTeams,
     }));
+  });
+
+  app.get('/api/arena/backup', async (req, res) => {
+    if (!authenticateArena(req, res)) return;
+
+    const {latestName} = system.scanLatestBackup(backupDir, system.VPS_BACKUP_FILE_RE);
+    if (!latestName) {
+      sendJson(res, 404, {error: 'No server database backup found.'});
+      return;
+    }
+
+    const filePath = path.join(backupDir, latestName);
+    try {
+      const hash = crypto.createHash('sha256');
+      let bytes = 0;
+      for await (const chunk of fs.createReadStream(filePath)) {
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        hash.update(buf);
+        bytes += buf.length;
+      }
+      const sha256 = hash.digest('hex');
+
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'application/zstd');
+      res.setHeader('Content-Length', String(bytes));
+      res.setHeader('Content-Disposition', `attachment; filename="${latestName}"`);
+      res.setHeader('X-Backup-Filename', latestName);
+      res.setHeader('X-Content-SHA256', sha256);
+      res.setHeader('Cache-Control', 'no-store');
+      await stream.promises.pipeline(fs.createReadStream(filePath), res);
+    } catch (err) {
+      if (!res.headersSent && !res.writableEnded && !res.destroyed) {
+        const message = err instanceof Error ? err.message : 'Failed streaming database backup.';
+        sendJson(res, 500, {error: message});
+      } else if (!res.writableEnded && !res.destroyed) {
+        res.destroy();
+      }
+    }
   });
 
   app.get('/api/live.json', (req, res) => {

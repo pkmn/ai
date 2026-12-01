@@ -35,7 +35,9 @@ export interface ServerAppOptions {
   db: Database;
   app?: polka.Polka;
   publicDir?: string;
+  backupDir?: string;
   enableDiscord?: boolean;
+  enableMonitors?: boolean;
   armWatchdogOnStart?: boolean;
 }
 
@@ -265,10 +267,11 @@ export function createServerApp(options: ServerAppOptions): ServerAppHandle {
   app.use(traffic.middleware());
   const vpsMonitor = new system.VpsHostMonitor({
     dbPath: db.dbPath,
+    backupDir: options.backupDir,
     traffic,
   });
   const registrationMonitor = new admin.RegistrationIssueMonitor();
-  if (!isMock && !process.env.VITEST) {
+  if (options.enableMonitors !== false && !isMock && !process.env.VITEST) {
     vpsMonitor.start();
     registrationMonitor.start();
   }
@@ -350,6 +353,7 @@ export function createServerApp(options: ServerAppOptions): ServerAppHandle {
     db,
     auth: wikiInstance.auth,
     publicDir,
+    backupDir: options.backupDir,
     armWatchdogOnStart: options.armWatchdogOnStart,
     onHeartbeat: info => {
       notifyAdminHeartbeat(info.transition);
