@@ -2731,7 +2731,7 @@ describe('JSON route parity & retired pool archives', () => {
     }
   });
 
-  test('blocks teams.json or archive publication while pools ladder is active or settling',
+  test('blocks teams.json or archive publication while pools ladder is active',
     async () => {
       const h = await startRenderHarness({db, publicDir: tmpPublic, now: NOW});
       try {
@@ -2743,15 +2743,44 @@ describe('JSON route parity & retired pool archives', () => {
         await expect(runPkmnCli(
           ['publish-ladder-archive', 'gen9championsvgc2026regmc', dummyArchive],
           {db, publicDir: tmpPublic, now: NOW, log: () => undefined}
-        )).rejects.toThrow(/must be retired \("archived"\)/);
-
-        db.setLadderStatus('gen9championsvgc2026regmc', 'settling', DAY_3);
-        expect((await h.getRaw('/arena/ladders/gen9championsvgc2026regmc/teams.json')).status)
-          .toBe(404);
+        )).rejects.toThrow(/must be settling or archived/);
       } finally {
         await h.close();
       }
     });
+
+  test('publishes teams.json plus log archives once a pools ladder is settling', async () => {
+    const h = await startRenderHarness({db, publicDir: tmpPublic, now: NOW});
+    try {
+      const fpHash = hashTeam(PACKED_VGC_FP[0]);
+      const jaxHash = hashTeam(PACKED_VGC_JAX[0]);
+
+      db.setLadderStatus('gen9championsvgc2026regmc', 'settling', DAY_3);
+      const dummyArchive = path.join(tmpDir, 'source-archive.tar.zst');
+      fs.writeFileSync(dummyArchive, 'mock-tar-zst-full-battle-logs', 'utf8');
+      await runPkmnCli(
+        ['publish-ladder-archive', 'gen9championsvgc2026regmc', dummyArchive],
+        {db, publicDir: tmpPublic, now: DAY_3, log: () => undefined}
+      );
+
+      expect((await h.getRaw('/arena/ladders/gen9championsvgc2026regmc/teams.json')).status)
+        .toBe(200);
+      const settlingBattlesJson = await h.getJson<{
+        recentMatches: Array<{
+          p1: {teamLabel?: string; teamAuthor?: string};
+          p2: {teamLabel?: string; teamAuthor?: string};
+        }>;
+      }>('/arena/battles.json');
+      expect(settlingBattlesJson.recentMatches[0].p1.teamLabel).toBe(`P1:${fpHash}`);
+      expect(settlingBattlesJson.recentMatches[0].p1.teamAuthor).toBe('Foul Play');
+      expect(settlingBattlesJson.recentMatches[0].p2.teamLabel).toBe(jaxHash);
+      expect(settlingBattlesJson.recentMatches[0].p2.teamAuthor).toBe('Jaxcalibur');
+      const ladderHtml = await h.getText('/arena/ladders/gen9championsvgc2026regmc/');
+      expect(ladderHtml).toContain('gen9championsvgc2026regmc-logs.tar.zst');
+    } finally {
+      await h.close();
+    }
+  });
 
   test('rejects full log archive publication on non-pools ladders even after retirement',
     async () => {
@@ -5868,7 +5897,9 @@ describe('project profile wiki visibility gating', () => {
       ladderStatus: 'active',
     });
     expect(activePoolsHtml.match(/class="ai-chart"/g)).toHaveLength(2);
-    expect(activePoolsHtml).toContain('exact replays are published after ladder retirement');
+    expect(activePoolsHtml).toContain(
+      'exact replays are published once the ladder stops accepting entries'
+    );
 
     // When public `.log` replays are exposed, omit duplicate card charts (the replay viewer panel
     // renders the exact interactive chart from the log).

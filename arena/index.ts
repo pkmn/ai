@@ -321,14 +321,18 @@ export async function runDaemon(opts: {
             });
           }
           if (
-            initialSnap.unpublishedArchivedPoolsLadders?.length &&
+            initialSnap.unpublishedPoolsLadders?.length &&
             !coord.isDraining() &&
             !shouldYieldForPause?.()
           ) {
-            await coord.publishArchivedPoolsLadders(
-              initialSnap.unpublishedArchivedPoolsLadders,
+            const settlingIds = new Set(
+              ladders.filter(l => l.status === 'settling').map(l => l.id)
+            );
+            await coord.publishPoolsLadders(
+              initialSnap.unpublishedPoolsLadders,
               undefined,
-              shouldYieldForPause
+              shouldYieldForPause,
+              settlingIds
             );
           }
           const byId = new Map(ladders.map(l => [l.id, l]));

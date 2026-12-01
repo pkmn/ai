@@ -160,9 +160,9 @@ function setupRotatedSeasons(
   const archiveDir = path.join(fixture.publicDir, 'arena', 'ladders', VGC_LADDER_ID);
   const privateDir = path.join(fixture.publicDir, 'arena', 'ladders', '.private', VGC_LADDER_ID);
   const archiveFile = path.join(archiveDir, `${VGC_LADDER_ID}-logs.tar.zst`);
-  const writeArchive = mode === 'archived';
+  const writeArchive = mode === 'settling' || mode === 'archived';
   if (writeArchive) {
-    arena.promoteArchivedPoolsLogs(fixture.publicDir, VGC_LADDER_ID);
+    arena.promotePoolsLogs(fixture.publicDir, VGC_LADDER_ID);
     fs.mkdirSync(archiveDir, {recursive: true});
     fs.writeFileSync(archiveFile, zlib.zstdCompressSync(Buffer.alloc(1024)));
   }
@@ -240,7 +240,7 @@ function setupRotatedSeasons(
         `UPDATE ladders
          SET name = 'VGC (Reg M-C)', status = ?, archived_at = ?
          WHERE id = ?`
-      ).run(targetStatus, NOW_SECONDS - 3600, VGC_LADDER_ID);
+      ).run(targetStatus, mode === 'archived' ? NOW_SECONDS - 3600 : null, VGC_LADDER_ID);
       if (mode === 'archived') {
         raw.prepare(
           `UPDATE ladder_entries

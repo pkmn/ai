@@ -1692,10 +1692,9 @@ export class Runner {
         if (
           !this.serverUrl &&
           this.publicDir &&
-          updated.team === 'pools' &&
-          status === 'archived'
+          arena.isPoolsLadderPublic(updated)
         ) {
-          arena.promoteArchivedPoolsLogs(this.publicDir, updated.id);
+          arena.promotePoolsLogs(this.publicDir, updated.id);
         }
       }
       this.syncLadderFileStatuses();
@@ -1768,10 +1767,9 @@ export class Runner {
       if (
         !this.serverUrl &&
         this.publicDir &&
-        rotated.oldLadder.team === 'pools' &&
-        rotated.oldLadder.status === 'archived'
+        arena.isPoolsLadderPublic(rotated.oldLadder)
       ) {
-        arena.promoteArchivedPoolsLogs(this.publicDir, rotated.oldLadder.id);
+        arena.promotePoolsLogs(this.publicDir, rotated.oldLadder.id);
       }
       this.syncLadderFileStatuses();
       return;
@@ -1820,7 +1818,7 @@ export class Runner {
         const pubDir = this.publicDir ?? render.PUBLIC_DIR;
         const dstDir = path.join(pubDir, 'arena', 'ladders', ladder.id);
         if (ladder.team === 'pools') {
-          arena.promoteArchivedPoolsLogs(pubDir, ladder.id);
+          arena.promotePoolsLogs(pubDir, ladder.id);
         }
         fs.mkdirSync(dstDir, {recursive: true});
         fs.writeFileSync(path.join(dstDir, `${ladder.id}-logs.tar.zst`), bytes);
@@ -2928,9 +2926,9 @@ export class Runner {
       })).archivedLadder
       : this.db.recordCompletedMatch({match: matchPayload}).archivedLadder;
     if (!this.serverUrl && shouldEmitLogs && this.publicDir && game1Log && game2Log) {
-      const isPublic = ladder.team === 'random' || archivedLadder || ladder.status === 'archived';
+      const isPublic = archivedLadder || arena.isLadderPublic(ladder);
       if (ladder.team === 'pools' && isPublic) {
-        arena.promoteArchivedPoolsLogs(this.publicDir, ladder.id);
+        arena.promotePoolsLogs(this.publicDir, ladder.id);
       }
       const ladderDir = isPublic
         ? path.join(this.publicDir, 'arena', 'ladders', ladder.id)

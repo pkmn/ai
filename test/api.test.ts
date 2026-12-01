@@ -2185,26 +2185,30 @@ describe('Arena binary archive uploads', () => {
     expect(String(badHarvested.data.error)).toMatch(/team-pool \(pools\)/);
   });
 
-  test('gates PUT /api/arena/ladders/:id/archive on archived pools status', async () => {
-    expect((await putBinary('/api/arena/ladders/gen9championsvgc2026regmc/archive')).status)
-      .toBe(409);
-    db.setLadderStatus('gen9championsvgc2026regmc', 'settling', 1_700_000_700);
+  test('gates PUT /api/arena/ladders/:id/archive on closed pools status', async () => {
     expect((await putBinary('/api/arena/ladders/gen9championsvgc2026regmc/archive')).status)
       .toBe(409);
 
-    db.setLadderStatus('gen9championsvgc2026regmc', 'archived', 1_700_000_800);
-    const okLadder = await putBinary(
+    db.setLadderStatus('gen9championsvgc2026regmc', 'settling', 1_700_000_700);
+    const okSettling = await putBinary(
       '/api/arena/ladders/gen9championsvgc2026regmc/archive',
       expectedSha
     );
-    expect(okLadder.status).toBe(200);
-    expect(okLadder.data.archiveHref).toBe(
+    expect(okSettling.status).toBe(200);
+    expect(okSettling.data.archiveHref).toBe(
       '/arena/ladders/gen9championsvgc2026regmc/gen9championsvgc2026regmc-logs.tar.zst'
     );
-    expect(events).toEqual(['archive-published']);
+
+    db.setLadderStatus('gen9championsvgc2026regmc', 'archived', 1_700_000_800);
+    const okArchived = await putBinary(
+      '/api/arena/ladders/gen9championsvgc2026regmc/archive',
+      expectedSha
+    );
+    expect(okArchived.status).toBe(200);
+    expect(events).toEqual(['archive-published', 'archive-published']);
   });
 
-  test('stages pools match logs privately until the ladder is archived', async () => {
+  test('stages pools match logs privately until the ladder enters settling', async () => {
     const fp = db.getAgentBySlug('foul-play')!;
     const zero = db.getAgentBySlug('0-error')!;
     const vFp = db.createSubmission({
@@ -2277,7 +2281,7 @@ describe('Arena binary archive uploads', () => {
     expect(JSON.stringify(activeDoc)).not.toContain('aabbccddeeff');
     expect(JSON.stringify(activeDoc)).not.toContain('112233445566');
 
-    db.setLadderStatus('gen9championsvgc2026regmc', 'archived', 1_700_000_800);
+    db.setLadderStatus('gen9championsvgc2026regmc', 'settling', 1_700_000_800);
     const doc = ctrl.getLiveDocument(1_700_000_810);
     expect(doc.recentMatches[0].p1.teamLabel).toBe('P1:aabbccddeeff');
     expect(doc.recentMatches[0].p1.teamAuthor).toBe('Foul Play');
@@ -2292,17 +2296,70 @@ describe('Arena binary archive uploads', () => {
     expect(fs.existsSync(path.join(pubDir, 'vgc-0000077a.log'))).toBe(true);
   });
 
-  test('reports unpublished archived pools ladders on GET /api/arena/ladders', async () => {
+  test('streams live viewer with team labels on settling pools heartbeats', async () => {
     const client = new arena.Client({serverUrl: srv.baseUrl, arenaSecret: ARENA_SECRET});
-    expect((await client.getPlayableLadders()).unpublishedArchivedPoolsLadders).toEqual([]);
+    db.setLadderStatus('gen9championsvgc2026regmc', 'settling', 1_700_000_700);
+    await client.sendHeartbeat({
+      heartbeatSeq: 1,
+      matchId: 'vgc-live-settling',
+      ladderId: 'gen9championsvgc2026regmc',
+      format: 'gen9championsvgc2026regmc',
+      game: 1,
+      phase: 'battle',
+      turn: 3,
+      activeSlot: 'p1',
+      startedAt: 1_700_000_710,
+      turnStartedAt: 1_700_000_720,
+      turnBudgetSeconds: 55,
+      incrementSeconds: 0,
+      p1: {
+        slug: 'foul-play',
+        name: 'Foul Play',
+        version: '1.0.0',
+        bankSeconds: 400,
+        lastTurnMillis: 123,
+        meanTurnMillis: 111,
+        ram: 513,
+        team: 'P1:aabbccddeeff',
+        info: {win: 0.6123, depth: 8},
+      },
+      p2: {
+        slug: '0-error',
+        name: '0 ERROR',
+        version: '1.0.0',
+        bankSeconds: 390,
+        lastTurnMillis: 234,
+        meanTurnMillis: 222,
+        ram: 615,
+        team: '112233445566',
+        info: {win: 0.3877, depth: 6},
+      },
+      viewer: {
+        lines: ['|player|p1|Foul Play|1', '|player|p2|0 ERROR|2', '|turn|3'],
+      },
+      winHistory: [{turn: 3, p1: 0.6123, p2: 0.3877}],
+    });
+    const doc = ctrl.getLiveDocument(1_700_000_725);
+    expect(doc.live?.coarseTelemetry).toBeUndefined();
+    expect(doc.live?.viewer?.lines).toContain('|turn|3');
+    expect(doc.live?.p1.team).toBe('P1:aabbccddeeff');
+    expect(doc.live?.p1.teamAuthor).toBe('Foul Play');
+    expect(doc.live?.p2.team).toBe('112233445566');
+    expect(doc.live?.p1.lastTurnMillis).toBe(123);
+    expect(doc.live?.p1.info).toEqual({win: 0.6123, depth: 8});
+  });
 
-    db.setLadderStatus('gen9championsvgc2026regmc', 'archived', 1_700_000_800);
-    expect((await client.getPlayableLadders()).unpublishedArchivedPoolsLadders).toEqual([
+  test('reports unpublished settling pools ladders on GET /api/arena/ladders', async () => {
+    const client = new arena.Client({serverUrl: srv.baseUrl, arenaSecret: ARENA_SECRET});
+    expect((await client.getPlayableLadders()).unpublishedPoolsLadders).toEqual([]);
+
+    db.setLadderStatus('gen9championsvgc2026regmc', 'settling', 1_700_000_700);
+    expect((await client.getPlayableLadders()).unpublishedPoolsLadders).toEqual([
       'gen9championsvgc2026regmc',
     ]);
 
     await putBinary('/api/arena/ladders/gen9championsvgc2026regmc/archive', expectedSha);
-    expect((await client.getPlayableLadders()).unpublishedArchivedPoolsLadders).toEqual([]);
+    expect((await client.getPlayableLadders()).unpublishedPoolsLadders).toEqual([]);
   });
 
   test('accepts PUT /api/arena/ladders/:id/archive on active random ladders', async () => {

@@ -59,6 +59,7 @@ describe('Coordinator', () => {
     const completedMatches: serverArena.MatchCompletePayload[] = [];
     const heartbeats: serverArena.HeartbeatPayload[] = [];
     const alerts: serverArena.StaffAlertPayload[] = [];
+    const uploadedArchives: Array<{ladderId: string; bytes: number}> = [];
     let getLadderTeamsCalls = 0;
 
     const mockClient = {
@@ -120,6 +121,16 @@ describe('Coordinator', () => {
           count: 2,
           sha256: 'abc',
           teams: [TEAM_ONE, TEAM_TWO],
+        });
+      },
+      uploadLadderArchive: (ladderId: string, bytes: Buffer) => {
+        uploadedArchives.push({ladderId, bytes: bytes.length});
+        return Promise.resolve({
+          ok: true as const,
+          ladderId,
+          archiveHref: `/arena/ladders/${ladderId}/${ladderId}-logs.tar.zst`,
+          bytes: bytes.length,
+          sha256: '0'.repeat(64),
         });
       },
     } as unknown as serverArena.Client;
@@ -188,6 +199,7 @@ describe('Coordinator', () => {
       completedMatches,
       heartbeats,
       alerts,
+      uploadedArchives,
       getLadderTeamsCalls: () => getLadderTeamsCalls,
     };
   }
@@ -1682,14 +1694,14 @@ describe('Coordinator', () => {
     expect(script).not.toContain('kickstart -k system/ai.pkmn.arena');
   });
 
-  test('publishArchivedPoolsLadders skips upload when coordinator is draining', async () => {
+  test('publishPoolsLadders skips upload when coordinator is draining', async () => {
     const h = createMockCoordHarness('publish-drain');
     try {
       const ladderDir = path.join(h.dirs.logs, 'gen9vgc2026regf20260401');
       fs.mkdirSync(ladderDir, {recursive: true});
       fs.writeFileSync(path.join(ladderDir, '2026-04.tar.zst'), 'dummy-zst');
       h.coord.requestDrain();
-      expect(await h.coord.publishArchivedPoolsLadders(
+      expect(await h.coord.publishPoolsLadders(
         ['gen9vgc2026regf20260401'],
         1_760_000_000
       )).toBe(0);
@@ -1701,13 +1713,13 @@ describe('Coordinator', () => {
     }
   });
 
-  test('publishArchivedPoolsLadders stops when shouldYield returns true', async () => {
+  test('publishPoolsLadders stops when shouldYield returns true', async () => {
     const h = createMockCoordHarness('publish-pause');
     try {
       const ladderDir = path.join(h.dirs.logs, 'gen9vgc2026regf20260402');
       fs.mkdirSync(ladderDir, {recursive: true});
       fs.writeFileSync(path.join(ladderDir, '2026-04.tar.zst'), 'dummy-zst');
-      expect(await h.coord.publishArchivedPoolsLadders(
+      expect(await h.coord.publishPoolsLadders(
         ['gen9vgc2026regf20260402'],
         1_760_000_000,
         () => true
@@ -1719,6 +1731,69 @@ describe('Coordinator', () => {
       h.stateDb.close();
     }
   });
+
+  test('publishPoolsLadders excludes today directory for settling pools ladders', async () => {
+    const h = createMockCoordHarness('publish-settling');
+    try {
+      const ladderId = 'gen9vgc2026regf20260403';
+      const ladderDir = path.join(h.dirs.logs, ladderId);
+      const yesterdayDir = path.join(ladderDir, '2025-10-08');
+      const todayDir = path.join(ladderDir, '2025-10-09');
+      fs.mkdirSync(yesterdayDir, {recursive: true});
+      fs.mkdirSync(todayDir, {recursive: true});
+      fs.writeFileSync(path.join(yesterdayDir, 'match1a.log'), '|turn|1\n');
+      fs.writeFileSync(path.join(todayDir, 'match2a.log'), '|turn|2\n');
+
+      // 2025-10-09T12:00:00Z
+      const nowSec = Math.floor(Date.UTC(2025, 9, 9, 12, 0, 0) / 1000);
+      const published = await h.coord.publishPoolsLadders(
+        [ladderId],
+        nowSec,
+        undefined,
+        new Set([ladderId])
+      );
+      expect(published).toBe(1);
+      expect(h.uploadedArchives.map(u => u.ladderId)).toEqual([ladderId]);
+      expect(fs.existsSync(yesterdayDir)).toBe(false);
+      expect(fs.existsSync(path.join(todayDir, 'match2a.log'))).toBe(true);
+    } finally {
+      h.stateDb.close();
+    }
+  });
+
+  test('playNextScheduledMatch finalizes archive when a settling pools ladder archives',
+    async () => {
+      const h = createMockCoordHarness('publish-settling-outofband');
+      try {
+        const ladderId = 'gen9vgc2026regf20260404';
+        const ladderDir = path.join(h.dirs.logs, ladderId);
+        const today = new Date().toISOString().slice(0, 10);
+        const todayDir = path.join(ladderDir, today);
+        fs.mkdirSync(todayDir, {recursive: true});
+        fs.writeFileSync(path.join(todayDir, 'finala.log'), '|turn|1\n');
+
+        const settlingSnap: coordinator.LadderSnapshot = {
+          id: ladderId,
+          slot: 'vgc',
+          format: 'gen9championsvgc2026regmc',
+          team: 'pools',
+          status: 'settling',
+          min: 4,
+          entries: [],
+          pairAggregates: [],
+        };
+        await h.coord.playNextScheduledMatch([settlingSnap]);
+        expect(h.uploadedArchives).toEqual([]);
+        expect(fs.existsSync(path.join(todayDir, 'finala.log'))).toBe(true);
+
+        // Next poll omits the ladder (archived out-of-band): finalize solid archive with today.
+        await h.coord.playNextScheduledMatch([]);
+        expect(h.uploadedArchives.map(u => u.ladderId)).toEqual([ladderId]);
+        expect(fs.existsSync(todayDir)).toBe(false);
+      } finally {
+        h.stateDb.close();
+      }
+    });
 
   test('syncActivatedAgents prunes discarded staged builds while keeping outbox-pending ones',
     async () => {

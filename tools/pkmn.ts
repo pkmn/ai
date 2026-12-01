@@ -422,8 +422,8 @@ export async function runPkmnCli(argv: string[], options: Options = {}): Promise
         const res = database.quarantineVersion(slug, version, reason, now);
         const pub = options.publicDir ?? render.PUBLIC_DIR;
         for (const id of activePoolsIds) {
-          if (database.getLadder(id)?.status === 'archived') {
-            arena.promoteArchivedPoolsLogs(pub, id);
+          if (arena.isPoolsLadderPublic(database.getLadder(id))) {
+            arena.promotePoolsLogs(pub, id);
           }
         }
         const suffix = reason ? `: ${reason}` : '';
@@ -451,8 +451,8 @@ export async function runPkmnCli(argv: string[], options: Options = {}): Promise
         database.retireLadderEntry(ladderId, slug, version, now);
         if (before?.team === 'pools' && before.status !== 'archived') {
           const after = database.getLadder(ladderId);
-          if (after?.status === 'archived') {
-            arena.promoteArchivedPoolsLogs(options.publicDir ?? render.PUBLIC_DIR, ladderId);
+          if (arena.isPoolsLadderPublic(after)) {
+            arena.promotePoolsLogs(options.publicDir ?? render.PUBLIC_DIR, ladderId);
           }
         }
         log(`Retired ${slug} version ${version} on ${ladderId}`);
@@ -533,8 +533,8 @@ export async function runPkmnCli(argv: string[], options: Options = {}): Promise
           );
         }
         const updated = database.setLadderStatus(ladderId, status as db.LadderStatus, now);
-        if (updated.team === 'pools' && updated.status === 'archived') {
-          arena.promoteArchivedPoolsLogs(options.publicDir ?? render.PUBLIC_DIR, updated.id);
+        if (arena.isPoolsLadderPublic(updated)) {
+          arena.promotePoolsLogs(options.publicDir ?? render.PUBLIC_DIR, updated.id);
         }
         log(`Ladder ${updated.id} (${updated.name}) -> status=${updated.status}`);
         return;
@@ -620,8 +620,8 @@ export async function runPkmnCli(argv: string[], options: Options = {}): Promise
             : {}),
           now,
         });
-        if (rotated.oldLadder.team === 'pools' && rotated.oldLadder.status === 'archived') {
-          arena.promoteArchivedPoolsLogs(
+        if (arena.isPoolsLadderPublic(rotated.oldLadder)) {
+          arena.promotePoolsLogs(
             options.publicDir ?? render.PUBLIC_DIR,
             rotated.oldLadder.id
           );
@@ -835,9 +835,9 @@ export async function runPkmnCli(argv: string[], options: Options = {}): Promise
             `("${ladder.id}" has team="${ladder.team}")`
           );
         }
-        if (ladder.team === 'pools' && ladder.status !== 'archived') {
+        if (ladder.team === 'pools' && !arena.isPoolsLadderPublic(ladder)) {
           throw new Error(
-            `Ladder "${ladder.id}" must be retired ("archived") before publishing full battle ` +
+            `Ladder "${ladder.id}" must be settling or archived before publishing full battle ` +
             `logs (current status="${ladder.status}")`
           );
         }
@@ -845,7 +845,7 @@ export async function runPkmnCli(argv: string[], options: Options = {}): Promise
         const fileName = `${ladder.id}-logs.tar.zst`;
         const dest = path.join(pub, 'arena', 'ladders', ladder.id, fileName);
         if (ladder.team === 'pools') {
-          arena.promoteArchivedPoolsLogs(pub, ladder.id);
+          arena.promotePoolsLogs(pub, ladder.id);
         }
         copyFileAtomic(srcFile, dest);
         log(`Published ladder archive -> /arena/ladders/${ladder.id}/${fileName}`);

@@ -1093,10 +1093,17 @@ describe('mock scenarios & E2E lifecycle', () => {
               `${baseUrl}/api/battles.json?ladder=gen9championsvgc2026regmc&limit=5`
             );
             const settlingBattles = await settlingBattlesRes.json() as {
-              matches: Array<{games: Array<{logHref?: string}>}>;
+              matches: Array<{id: string; games: Array<{logHref?: string}>}>;
             };
             expect(settlingBattles.matches.length).toBeGreaterThan(0);
-            expect(settlingBattles.matches[0].games[0].logHref).toBeUndefined();
+            const firstSettling = settlingBattles.matches[0];
+            expect(firstSettling.games[0].logHref).toBe(
+              `/arena/ladders/gen9championsvgc2026regmc/${firstSettling.id}a.log`
+            );
+            const settlingTeamsRes = await realFetch(
+              `${baseUrl}/arena/ladders/gen9championsvgc2026regmc/teams.json`
+            );
+            expect(settlingTeamsRes.status).toBe(200);
           },
           'vgc-archived': async () => {
             expect(db.getLadder('gen9championsvgc2026regmc')?.status).toBe('archived');

@@ -123,6 +123,7 @@ interface MirrorMatchContext {
   format: string;
   version?: string;
   teamMode: db.TeamMode;
+  ladderStatus?: LadderSnapshot['status'];
   seed: PRNGSeed;
   startedAt: number;
   p1: MirrorPlayer;
@@ -175,10 +176,10 @@ function swapWinHistory(
 
 function heartbeatSlotInfo(
   info: arena.PublicAgentInfo | undefined,
-  isRandom: boolean
+  isPublicLive: boolean
 ): arena.PublicAgentInfo | undefined {
   if (!info) return undefined;
-  if (isRandom) return info;
+  if (isPublicLive) return info;
   return info.win !== undefined ? {win: info.win} : undefined;
 }
 
@@ -335,6 +336,8 @@ export class Coordinator {
     Promise<PodmanRecycleResult | void> | PodmanRecycleResult | void;
   private readonly versionByLadderId = new Map<string, string>();
   private readonly teamModeByLadderId = new Map<string, db.TeamMode>();
+  private readonly statusByLadderId = new Map<string, LadderSnapshot['status']>();
+  private readonly settlingPoolsLadders = new Set<string>();
   private readonly harvestedCache = new Map<string, teams.HarvestedPoolEntry[]>();
   private readonly lastArchivedDayByLadder = new Map<string, string>();
   private readonly archivePublishCooldownByLadder = new Map<string, number>();
@@ -692,6 +695,7 @@ export class Coordinator {
         this.stateDb.deleteOutbox(entry.id);
         flushed++;
         if (publishArchivedLadderId) {
+          this.settlingPoolsLadders.delete(publishArchivedLadderId);
           await this.publishLadderArchive(publishArchivedLadderId);
         }
       } catch (err) {
@@ -1296,9 +1300,9 @@ export class Coordinator {
   }
 
   // The coordinator owns daily `.tar.zst` log compression for all ladders on UTC day rollover
-  // (plus flat `<ladderId>-logs.tar.zst` assembly/upload for `random` and retired `pools`).
-  // `archive.sh` owns `/Volumes/Archive` mount checks, SQLite `.backup`/zstd, monthly `.tar.zst`
-  // rollups, and GCS.
+  // (plus flat `<ladderId>-logs.tar.zst` assembly/upload for `random`, `settling` `pools`, and
+  // `archived` `pools`). `archive.sh` owns `/Volumes/Archive` mount checks, SQLite `.backup`/zstd,
+  // monthly `.tar.zst` rollups, and GCS.
   compressCompletedDays(ladderId: string, excludeDay?: string): boolean {
     const ladderDir = path.join(this.dirs.logs, ladderId);
     if (!fs.existsSync(ladderDir)) return false;
@@ -1390,24 +1394,32 @@ export class Coordinator {
     }
   }
 
-  async publishArchivedPoolsLadders(
+  async publishPoolsLadders(
     ladderIds: readonly string[],
     nowSeconds = Math.floor(Date.now() / 1000),
-    shouldYield?: () => boolean
+    shouldYield?: () => boolean,
+    settlingIds?: ReadonlySet<string>
   ): Promise<number> {
     if (this.draining || shouldYield?.()) return 0;
+    const today = formatUtcDate(nowSeconds);
     let published = 0;
     for (const ladderId of ladderIds) {
       if (this.draining || shouldYield?.()) break;
       const retryAfter = this.archivePublishCooldownByLadder.get(ladderId);
       if (retryAfter !== undefined && nowSeconds < retryAfter) continue;
-      const ok = await this.publishLadderArchive(
-        ladderId,
-        undefined,
-        this.devMode ? 'fast' : 'solid'
-      );
+      const isSettling = Boolean(settlingIds?.has(ladderId));
+      // For `settling` ladders, exclude today's active log directory so ongoing matches are never
+      // packed-and-deleted before UTC rollover; `archived` ladders pack all remaining days solid.
+      const excludeDay = isSettling ? today : undefined;
+      const preset: archive.CompressionPreset = this.devMode
+        ? 'fast'
+        : isSettling ? 'rolling' : 'solid';
+      const ok = await this.publishLadderArchive(ladderId, excludeDay, preset);
       if (ok) {
         published++;
+        if (isSettling) {
+          this.lastArchivedDayByLadder.set(ladderId, today);
+        }
       } else {
         this.archivePublishCooldownByLadder.set(
           ladderId,
@@ -1421,6 +1433,7 @@ export class Coordinator {
   private async maybeArchiveOnDayRollover(
     ladderId: string,
     teamMode: db.TeamMode,
+    ladderStatus: LadderSnapshot['status'],
     nowSeconds: number
   ): Promise<void> {
     const today = formatUtcDate(nowSeconds);
@@ -1428,7 +1441,9 @@ export class Coordinator {
     if (prev === today) return;
     this.lastArchivedDayByLadder.set(ladderId, today);
     const compressed = this.compressCompletedDays(ladderId, today);
-    if (teamMode === 'random' && (compressed || prev !== undefined)) {
+    const isRollingPublic =
+      teamMode === 'random' || (teamMode === 'pools' && ladderStatus === 'settling');
+    if (isRollingPublic && (compressed || prev !== undefined)) {
       await this.publishLadderArchive(ladderId, today, this.devMode ? 'fast' : 'rolling');
     }
   }
@@ -1666,6 +1681,9 @@ export class Coordinator {
 
     // Game 2 swaps sides and teams: P2 sits in slot p1 with T1, P1 sits in slot p2 with T2
     const isRandom = match.teamMode === 'random';
+    const ladderStatus =
+      match.ladderStatus ?? this.statusByLadderId.get(match.ladderId) ?? 'active';
+    const isPublicLive = arena.isLadderPublic({team: match.teamMode, status: ladderStatus});
     const g2Game = new arbiter.TimeSlicedArenaGame({
       format: match.format,
       version: match.version ?? this.versionByLadderId.get(match.ladderId),
@@ -1674,17 +1692,17 @@ export class Coordinator {
       p2: {spec: match.p1.spec, teamPacked: match.p2.teamPacked},
       sendUtm: !isRandom,
       recordAiLogs: true,
-      liveInfo: isRandom,
+      liveInfo: isPublicLive,
       maxTurns: this.maxTurns,
       devMode: this.devMode,
       onTurn: async info => {
-        const lines = isRandom && info.omniscientLog
+        const lines = isPublicLive && info.omniscientLog
           ? arbiter.rewriteBlindPlayerNames(info.omniscientLog, match.p2.name, match.p1.name)
             .split('\n')
           : undefined;
         const winHistory = swapWinHistory(info.winHistory);
-        const p1Info = heartbeatSlotInfo(info.p2.info, isRandom);
-        const p2Info = heartbeatSlotInfo(info.p1.info, isRandom);
+        const p1Info = heartbeatSlotInfo(info.p2.info, isPublicLive);
+        const p2Info = heartbeatSlotInfo(info.p1.info, isPublicLive);
         await this.sendMatchHeartbeat(match, {
           game: 2,
           phase: info.phase,
@@ -1885,9 +1903,15 @@ export class Coordinator {
     this.stateDb.markMatchCheckpointStatus(match.id, 'complete', completedAt);
 
     if (archivedLadder && sendLogs) {
+      this.settlingPoolsLadders.delete(match.ladderId);
       await this.publishLadderArchive(match.ladderId);
     } else {
-      await this.maybeArchiveOnDayRollover(match.ladderId, match.teamMode, completedAt);
+      await this.maybeArchiveOnDayRollover(
+        match.ladderId,
+        match.teamMode,
+        ladderStatus,
+        completedAt
+      );
     }
 
     const g1Fault = FAULT_REASONS.has(game1.endReason);
@@ -1941,6 +1965,7 @@ export class Coordinator {
       format: cp.format,
       version: cp.version,
       teamMode: cp.teamMode,
+      ladderStatus: this.statusByLadderId.get(cp.ladderId),
       seed: parsePrngSeed(cp.seed),
       startedAt: cp.startedAt || Math.floor(Date.now() / 1000),
       p1: {
@@ -2001,12 +2026,29 @@ export class Coordinator {
     ladders: readonly LadderSnapshot[],
     quarantinedVersionIds: readonly number[] = []
   ): Promise<{matchId: string; ladderId: string; archivedLadder: boolean} | undefined> {
+    const currentSettlingPools = new Set<string>();
     for (const ladder of ladders) {
       if (ladder.version) this.versionByLadderId.set(ladder.id, ladder.version);
       this.teamModeByLadderId.set(ladder.id, ladder.team);
+      this.statusByLadderId.set(ladder.id, ladder.status);
+      if (ladder.team === 'pools' && ladder.status === 'settling') {
+        currentSettlingPools.add(ladder.id);
+      }
     }
     await this.flushOutbox();
     if (this.draining) return undefined;
+
+    // If a `settling` `pools` ladder disappeared from playable ladders without a local
+    // `archivedLadder` trigger (e.g. archived via admin CLI or quarantine), finalize its solid
+    // archive now so any remaining same-day settling logs are included.
+    for (const prevSettlingId of [...this.settlingPoolsLadders]) {
+      if (currentSettlingPools.has(prevSettlingId)) continue;
+      this.settlingPoolsLadders.delete(prevSettlingId);
+      if (!this.draining) {
+        await this.publishLadderArchive(prevSettlingId);
+      }
+    }
+    for (const id of currentSettlingPools) this.settlingPoolsLadders.add(id);
 
     this.syncQuarantineResets(ladders, quarantinedVersionIds);
     const nowSeconds = Math.floor(Date.now() / 1000);
@@ -2015,7 +2057,7 @@ export class Coordinator {
       const activeVersionIds = new Set<number>();
       for (const ladder of ladders) {
         if (ladder.status !== 'active' && ladder.status !== 'settling') continue;
-        await this.maybeArchiveOnDayRollover(ladder.id, ladder.team, nowSeconds);
+        await this.maybeArchiveOnDayRollover(ladder.id, ladder.team, ladder.status, nowSeconds);
         for (const e of ladder.entries) {
           if (e.role === 'champion' || e.role === 'challenger') {
             activeVersionIds.add(e.versionId);
@@ -2140,6 +2182,7 @@ export class Coordinator {
       format: ladder.format,
       version: ladder.version,
       teamMode: ladder.team,
+      ladderStatus: ladder.status,
       seed: seedStr,
       startedAt: now,
       p1: {
@@ -2202,6 +2245,7 @@ export class Coordinator {
     try {
       // Game 1: P1 in slot p1 with T1, P2 in slot p2 with T2
       const isRandom = ladder.team === 'random';
+      const isPublicLive = arena.isLadderPublic(ladder);
       const g1Game = new arbiter.TimeSlicedArenaGame({
         format: ladder.format,
         version: ladder.version,
@@ -2210,16 +2254,16 @@ export class Coordinator {
         p2: {spec: p2Spec, teamPacked: sampled.t2},
         sendUtm: !isRandom,
         recordAiLogs: true,
-        liveInfo: isRandom,
+        liveInfo: isPublicLive,
         maxTurns: this.maxTurns,
         devMode: this.devMode,
         onTurn: async info => {
-          const lines = isRandom && info.omniscientLog
+          const lines = isPublicLive && info.omniscientLog
             ? arbiter.rewriteBlindPlayerNames(info.omniscientLog, e1.agentName, e2.agentName)
               .split('\n')
             : undefined;
-          const p1Info = heartbeatSlotInfo(info.p1.info, isRandom);
-          const p2Info = heartbeatSlotInfo(info.p2.info, isRandom);
+          const p1Info = heartbeatSlotInfo(info.p1.info, isPublicLive);
+          const p2Info = heartbeatSlotInfo(info.p2.info, isPublicLive);
           await this.sendMatchHeartbeat(match, {
             game: 1,
             phase: info.phase,

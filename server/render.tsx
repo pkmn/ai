@@ -963,9 +963,9 @@ export function buildBattleDetailClientJs(): string {
 
       const coarseChart = m.teamMode !== 'random';
       const chartTitle = coarseChart
-        ? (m.teamMode === 'pools' && m.ladderStatus !== 'archived'
+        ? (m.teamMode === 'pools' && m.ladderStatus !== 'settling' && m.ladderStatus !== 'archived'
           ? 'Win probability is rounded and slightly jittered on private-team ladders; ' +
-            'exact replays are published after ladder retirement'
+            'exact replays are published once the ladder stops accepting entries'
           : 'Win probability is rounded and slightly jittered on private-team ladders')
         : undefined;
       const chartOpts = {
@@ -1426,23 +1426,44 @@ function buildBattlesScript(
       }
     });
 
-    const renderTeamSpanHtml = team => {
+    const renderTeamSpanHtml = (team, author, p1Name, p2Name) => {
       if (!team) return '';
       const knownTo = (team === 'P1' || team.startsWith('P1:'))
         ? 'P1'
         : (team === 'P2' || team.startsWith('P2:'))
           ? 'P2'
           : '';
-      if (!knownTo) return '';
-      const teamTip = knownTo === 'P1'
-        ? 'Known to Match P1 (drawn from P1 seasonal pool)'
-        : 'Known to Match P2 (drawn from P2 seasonal pool)';
-      return '<span title="' + esc(teamTip) + '">Team: ' + knownTo + ' Known</span>';
+      const hash = knownTo
+        ? (team.length > 3 ? team.slice(3) : '')
+        : team;
+      if (!hash) {
+        if (!knownTo) return '';
+        const teamTip = knownTo === 'P1'
+          ? 'Known to Match P1 (drawn from P1 seasonal pool)'
+          : 'Known to Match P2 (drawn from P2 seasonal pool)';
+        return '<span title="' + esc(teamTip) + '">Team: ' + knownTo + ' Known</span>';
+      }
+      let tip;
+      if (knownTo === 'P1') {
+        tip = 'Known to P1 (' + p1Name + ') — drawn from ' + p1Name +
+          "'s submitted seasonal pool (unknown to " + p2Name + ')';
+      } else if (knownTo === 'P2') {
+        tip = 'Known to P2 (' + p2Name + ') — drawn from ' + p2Name +
+          "'s submitted seasonal pool (unknown to " + p1Name + ')';
+      } else if (author) {
+        tip = 'Submitted by ' + author + ' — unknown to both players (drawn from ' + author +
+          "'s submitted seasonal pool)";
+      } else {
+        tip = 'Unknown to both players — drawn from a third-party competitor seasonal pool';
+      }
+      const authorPart = author ? esc(author) + ' ' : '';
+      return '<span title="' + esc(tip) + '">Team: ' + authorPart +
+        '<code>' + esc(hash) + '</code></span>';
     };
 
-    const renderGame1SideHtml = (key, slotMeta, side, won) => {
+    const renderGame1SideHtml = (key, slotMeta, side, won, p1Name, p2Name) => {
       const orbs = renderPokemonOrbsHtml(side.pokemon);
-      const teamHtml = renderTeamSpanHtml(side.team);
+      const teamHtml = renderTeamSpanHtml(side.team, side.teamAuthor, p1Name, p2Name);
       const parenParts = [];
       if (side.initMillis !== undefined) {
         parenParts.push('<tt>' + Math.round(side.initMillis) + ' ms</tt> init');
@@ -1491,8 +1512,8 @@ function buildBattlesScript(
       const endSuffix = (end && end.show) ? (' · ' + end.html) : '';
       const sidesHtml = (g1.p1 && g1.p2)
         ? '<div class="live-g1-grid">' +
-          renderGame1SideHtml('p1', l.p1, g1.p1, g1.winnerSlot === 'p1') +
-          renderGame1SideHtml('p2', l.p2, g1.p2, g1.winnerSlot === 'p2') +
+          renderGame1SideHtml('p1', l.p1, g1.p1, g1.winnerSlot === 'p1', l.p1.name, l.p2.name) +
+          renderGame1SideHtml('p2', l.p2, g1.p2, g1.winnerSlot === 'p2', l.p1.name, l.p2.name) +
           '</div>'
         : '';
       return '<div class="live-g1" id="live-g1">' +
@@ -1541,7 +1562,12 @@ function buildBattlesScript(
           '60s grace, +' + inc + 's/turn';
       const bankMeta = inc > 0 ? ' <span class="muted">(+' + inc + 's/turn)</span>' : '';
       const stepLabel = isInit ? 'Init' : 'Turn';
-      const teamHtml = renderTeamSpanHtml(slotData.team);
+      const teamHtml = renderTeamSpanHtml(
+        slotData.team,
+        slotData.teamAuthor,
+        live.p1.name,
+        live.p2.name
+      );
       const orbsHtml = renderPokemonOrbsHtml(slotData.pokemon);
       const showAi = Boolean((live.p1 && live.p1.info) || (live.p2 && live.p2.info));
       const aiTitle = live.coarseTelemetry
@@ -3508,7 +3534,7 @@ function buildStandingsLadder(
 
   const archive = arena.resolveLadderArchive(publicDir, l);
   const urlEnc = encodeURIComponent(urlKey);
-  const teamsHref = l.team === 'pools' && l.status === 'archived'
+  const teamsHref = arena.isPoolsLadderPublic(l)
     ? `/arena/ladders/${urlEnc}/teams.json`
     : undefined;
 
@@ -3856,8 +3882,7 @@ function renderLadderHtml(opts: {
   }
 
   const archive = arena.resolveLadderArchive(publicDir, l);
-  const showArchive =
-    Boolean(((l.team === 'pools' && l.status === 'archived') || l.team === 'random') && archive);
+  const showArchive = Boolean(arena.isLadderPublic(l) && archive);
   const isUpcoming = l.status === 'upcoming';
 
   let ladderBottomNote: util.Child;
@@ -4041,7 +4066,7 @@ function buildStandingsDocument(opts: {
     bumpLatest(l.archivedAt);
     const urlEnc = encodeURIComponent(l.id);
     const archive = arena.resolveLadderArchive(publicDir, l);
-    const teamsHref = l.team === 'pools' && l.status === 'archived'
+    const teamsHref = arena.isPoolsLadderPublic(l)
       ? `/arena/ladders/${urlEnc}/teams.json`
       : undefined;
     return {
@@ -4328,13 +4353,38 @@ function renderArenaHubHtml(opts: {
   });
 }
 
-function renderTeamSpanNode(team: string | undefined): util.Child {
-  const {knownTo} = parsePoolTeamLabel(team);
-  if (!knownTo) return undefined;
-  const teamTip = knownTo === 'P1'
-    ? 'Known to Match P1 (drawn from P1 seasonal pool)'
-    : 'Known to Match P2 (drawn from P2 seasonal pool)';
-  return <span title={teamTip}>Team: {knownTo} Known</span>;
+function renderTeamSpanNode(
+  team: string | undefined,
+  author: string | undefined,
+  p1Name: string,
+  p2Name: string
+): util.Child {
+  const {knownTo, hash} = parsePoolTeamLabel(team);
+  if (!hash) {
+    if (!knownTo) return undefined;
+    const teamTip = knownTo === 'P1'
+      ? 'Known to Match P1 (drawn from P1 seasonal pool)'
+      : 'Known to Match P2 (drawn from P2 seasonal pool)';
+    return <span title={teamTip}>Team: {knownTo} Known</span>;
+  }
+  let tip: string;
+  if (knownTo === 'P1') {
+    tip = `Known to P1 (${p1Name}) — drawn from ${p1Name}'s submitted seasonal pool ` +
+      `(unknown to ${p2Name})`;
+  } else if (knownTo === 'P2') {
+    tip = `Known to P2 (${p2Name}) — drawn from ${p2Name}'s submitted seasonal pool ` +
+      `(unknown to ${p1Name})`;
+  } else if (author) {
+    tip = `Submitted by ${author} — unknown to both players ` +
+      `(drawn from ${author}'s submitted seasonal pool)`;
+  } else {
+    tip = 'Unknown to both players — drawn from a third-party competitor seasonal pool';
+  }
+  return (
+    <span title={tip}>
+      Team: {author ? `${author} ` : undefined}<code>{hash}</code>
+    </span>
+  );
 }
 
 export function renderPokemonOrbsNode(
@@ -4363,7 +4413,9 @@ function renderLiveGame1Side(
   slotMeta: arena.LiveSlot,
   side: arena.LiveGameSummarySide,
   won: boolean,
-  links: AgentLinkContext
+  links: AgentLinkContext,
+  p1Name: string,
+  p2Name: string
 ): util.Child {
   const ramText = `${Math.round(side.ram).toLocaleString('en-US')} MiB`;
   const href = resolveAgentHref(links, slotMeta.slug, slotMeta.name);
@@ -4412,7 +4464,7 @@ function renderLiveGame1Side(
             </span>
           )}
         </span>
-        {renderTeamSpanNode(side.team)}
+        {renderTeamSpanNode(side.team, side.teamAuthor, p1Name, p2Name)}
       </div>
     </div>
   );
@@ -4440,8 +4492,12 @@ function renderLiveGame1Summary(live: arena.LiveMatch, links: AgentLinkContext):
       </div>
       {g1.p1 && g1.p2 ? (
         <div className='live-g1-grid'>
-          {renderLiveGame1Side('p1', live.p1, g1.p1, g1.winnerSlot === 'p1', links)}
-          {renderLiveGame1Side('p2', live.p2, g1.p2, g1.winnerSlot === 'p2', links)}
+          {renderLiveGame1Side(
+            'p1', live.p1, g1.p1, g1.winnerSlot === 'p1', links, live.p1.name, live.p2.name
+          )}
+          {renderLiveGame1Side(
+            'p2', live.p2, g1.p2, g1.winnerSlot === 'p2', links, live.p1.name, live.p2.name
+          )}
         </div>
       ) : undefined}
     </div>
@@ -4541,7 +4597,7 @@ function renderLiveSlotCard(
             </span>
           )}
         </span>
-        {renderTeamSpanNode(slotData.team)}
+        {renderTeamSpanNode(slotData.team, slotData.teamAuthor, live.p1.name, live.p2.name)}
       </div>
       {(live.p1.info || live.p2.info) && (
         <div
@@ -4894,9 +4950,9 @@ export function battleInlineDetailHtml(
   const hasReplay = Boolean(g1.logHref || g2.logHref);
   const coarseChart = m.teamMode !== 'random';
   const chartTitle = coarseChart
-    ? (m.teamMode === 'pools' && m.ladderStatus !== 'archived'
+    ? (m.teamMode === 'pools' && m.ladderStatus !== 'settling' && m.ladderStatus !== 'archived'
       ? 'Win probability is rounded and slightly jittered on private-team ladders; ' +
-        'exact replays are published after ladder retirement'
+        'exact replays are published once the ladder stops accepting entries'
       : 'Win probability is rounded and slightly jittered on private-team ladders')
     : undefined;
   const chartOpts: AiWinChartOptions = {
@@ -5497,12 +5553,12 @@ export function register(app: polka.Polka, options: Options) {
   app.get('/arena/ladders/:id/teams.json', (req, res) => {
     const id = paramStr(req.params.id);
     const ladder = db.getLadder(id);
-    if (ladder?.team !== 'pools' || ladder.status !== 'archived') {
+    if (!arena.isPoolsLadderPublic(ladder)) {
       sendJsonNotFound(res, `Published teams.json is not available for "${id}".`);
       return;
     }
     sendWithEtag(req, res, {
-      body: `${JSON.stringify(buildLadderTeamsDocument(db, ladder), undefined, 2)}\n`,
+      body: `${JSON.stringify(buildLadderTeamsDocument(db, ladder!), undefined, 2)}\n`,
       contentType: 'application/json; charset=utf-8',
     });
   });
@@ -5576,18 +5632,12 @@ export function register(app: polka.Polka, options: Options) {
     }
     if (subdir === 'ladders') {
       const ladder = db.getLadder(rawId);
-      const canServe = Boolean(
-        ladder && (
-          ladder.team === 'random' ||
-          (ladder.team === 'pools' && ladder.status === 'archived')
-        )
-      );
-      if (!canServe) {
+      if (!arena.isLadderPublic(ladder)) {
         sendHtmlNotFound(res);
         return;
       }
       if (ladder?.team === 'pools') {
-        arena.promoteArchivedPoolsLogs(publicDir, ladder.id);
+        arena.promotePoolsLogs(publicDir, ladder.id);
       }
     } else if (!db.getTournament(rawId)) {
       sendHtmlNotFound(res);

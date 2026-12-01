@@ -123,6 +123,7 @@ export interface LiveSlot {
   cpuCores?: number;
   gpuPercent?: number;
   team?: string;
+  teamAuthor?: string;
   pokemon?: PokemonHealth[];
   info?: PublicAgentInfo;
 }
@@ -136,6 +137,7 @@ export interface LiveGameSummarySide {
   cpuCores?: number;
   gpuPercent?: number;
   team?: string;
+  teamAuthor?: string;
   pokemon?: PokemonHealth[];
 }
 
@@ -168,12 +170,12 @@ export interface LiveViewerInput {
   p2?: {lines?: string[]; pokemon?: unknown[]};
 }
 
-// Live telemetry enforces a strict zero-log anti-scouting policy on `harvested` and `pools`
+// Live telemetry enforces a strict zero-log anti-scouting policy on `harvested` and open `pools`
 // ladders (spectators see turn numbers, Showdown chess clocks, SIGSTOP/SIGCONT slot state,
 // XNU physical footprint RAM, and sanitized per-Pokémon HP% + bar color — never teams, Pokémon
-// species, move choices, raw max HP, or battle logs). On `random` ladders, `viewer` streams the
-// live Showdown battle log because teams are generated randomly per game and agents execute in an
-// airgapped sandbox without internet access.
+// species, move choices, raw max HP, or battle logs). On `random` ladders and closed (`settling`)
+// `pools` ladders, `viewer` streams the live Showdown battle log because no further submissions
+// or roster changes are accepted and agents execute in an airgapped sandbox without network access.
 export interface LiveMatch {
   heartbeatSeq: number;
   matchId: string;
@@ -366,19 +368,29 @@ export interface TournamentDocument {
   games: TournamentGameEntry[];
 }
 
+export function isPoolsLadderPublic(
+  ladder: Pick<db.LadderRow, 'team' | 'status'> | undefined
+): boolean {
+  return ladder?.team === 'pools' &&
+    (ladder.status === 'settling' || ladder.status === 'archived');
+}
+
+export function isLadderPublic(
+  ladder: Pick<db.LadderRow, 'team' | 'status'> | undefined
+): boolean {
+  return Boolean(ladder && (ladder.team === 'random' || isPoolsLadderPublic(ladder)));
+}
+
 // Full battle logs (containing unpacked team sheets, real agent identities, and telemetry) are
 // published as flat `<ladder_id>-logs.tar.zst` archives (streamable without unpacking) for
 // random-battle (`random`) ladders (updated daily, as there are no proprietary team rosters)
-// and for competitor team-pool (`pools`) ladders strictly AFTER the ladder has been retired
-// (`status === 'archived'`).
+// and for competitor team-pool (`pools`) ladders once closed to new entries (`settling` daily
+// rolling archive, finalized on `archived`).
 export function resolveLadderArchive(
   publicDir: string,
   ladder: Pick<db.LadderRow, 'id' | 'team' | 'status'>
 ): {name: string; href: string} | undefined {
-  const canExpose =
-    ladder.team === 'random' ||
-    (ladder.team === 'pools' && ladder.status === 'archived');
-  if (!canExpose) return undefined;
+  if (!isLadderPublic(ladder)) return undefined;
   const name = `${ladder.id}-logs.tar.zst`;
   const diskPath = path.join(publicDir, 'arena', 'ladders', ladder.id, name);
   if (!fs.existsSync(diskPath)) return undefined;
@@ -413,15 +425,15 @@ export function resolveTournamentTeamPool(
       allLadders.find(l => l.team === 'harvested');
     return harvestedLadder ? db.getLadderTeams(harvestedLadder.id) : [];
   }
-  // Competitor-submitted `pools` rosters remain private while a ladder is active/settling/upcoming;
-  // only retired (`status === 'archived'`) ladder pools may be reused in live-replay tournaments.
-  const archivedPoolsLadder = allLadders.find(
-    l => l.team === 'pools' && l.status === 'archived'
-  );
-  if (!archivedPoolsLadder) return [];
+  // Competitor-submitted `pools` rosters stay private while open (`upcoming`/`active`);
+  // closed (`settling`/`archived`) ladder pools may be reused in live-replay tournaments.
+  const publicPoolsLadder =
+    allLadders.find(l => l.team === 'pools' && l.status === 'archived') ??
+    allLadders.find(l => l.team === 'pools' && l.status === 'settling');
+  if (!publicPoolsLadder) return [];
   const seen = new Set<string>();
   const pool: string[] = [];
-  for (const r of db.getActiveRosterForLadder(archivedPoolsLadder.id)) {
+  for (const r of db.getActiveRosterForLadder(publicPoolsLadder.id)) {
     for (const t of r.teams) {
       if (!seen.has(t.packed)) {
         seen.add(t.packed);
@@ -903,10 +915,10 @@ export function enrichMatchView(
 ): BattleHistoryEntry {
   const href = ladderHref({id: m.ladderId, slot: m.slot, status: m.ladderStatus});
   const [g1, g2] = m.games;
-  const archivedPools = m.teamMode === 'pools' && m.ladderStatus === 'archived';
-  const p1 = sanitizeMatchPlayer(m.p1, archivedPools, m.p1.name, m.p2.name, authorsByHash);
-  const p2 = sanitizeMatchPlayer(m.p2, archivedPools, m.p1.name, m.p2.name, authorsByHash);
-  const canExposeLogs = m.teamMode === 'random' || archivedPools;
+  const publicPools = isPoolsLadderPublic({team: m.teamMode, status: m.ladderStatus});
+  const p1 = sanitizeMatchPlayer(m.p1, publicPools, m.p1.name, m.p2.name, authorsByHash);
+  const p2 = sanitizeMatchPlayer(m.p2, publicPools, m.p1.name, m.p2.name, authorsByHash);
+  const canExposeLogs = m.teamMode === 'random' || publicPools;
   if (!canExposeLogs) {
     return {
       ...m,
@@ -917,7 +929,7 @@ export function enrichMatchView(
     };
   }
   if (m.teamMode === 'pools') {
-    promoteArchivedPoolsLogs(publicDir, m.ladderId);
+    promotePoolsLogs(publicDir, m.ladderId);
   }
   const idEnc = encodeURIComponent(m.ladderId);
   const ladderDir = path.join(publicDir, 'arena', 'ladders', m.ladderId);
@@ -941,8 +953,8 @@ export function enrichMatchView(
   };
 }
 
-// Enriches a batch of match rows while querying each archived `pools` ladder's roster at most
-// once to resolve team hashes to submitting project names.
+// Enriches a batch of match rows while querying each public (`settling` or `archived`) `pools`
+// ladder's roster at most once to resolve team hashes to submitting project names.
 export function enrichMatchViews(
   publicDir: string,
   database: db.Database,
@@ -951,8 +963,7 @@ export function enrichMatchViews(
   let authorsByLadder: Map<string, Map<string, string>> | undefined;
   for (const m of matches) {
     if (
-      m.teamMode !== 'pools' ||
-      m.ladderStatus !== 'archived' ||
+      !isPoolsLadderPublic({team: m.teamMode, status: m.ladderStatus}) ||
       (m.p1.teamLabel === undefined && m.p2.teamLabel === undefined)
     ) {
       continue;
@@ -1496,7 +1507,7 @@ export interface ActivatedArtifact {
 
 export interface PlayableLaddersResponse {
   ladders: PlayableLadderSnapshot[];
-  unpublishedArchivedPoolsLadders?: string[];
+  unpublishedPoolsLadders?: string[];
   quarantinedVersionIds?: number[];
   activatedVersionIds?: number[];
   stagedVersionIds?: number[];
@@ -1863,9 +1874,9 @@ const MAX_TABLE_LINES = 10_000;
 const MAX_TOURNAMENT_LOG_BYTES = 512 * 1024;
 
 // Moves staged per-game `.log` files for a `pools` ladder from `public/arena/ladders/.private/<id>`
-// (blocked by nginx's dot-path rule while the season is live) into `public/arena/ladders/<id>`
-// once the ladder transitions to `status === 'archived'`.
-export function promoteArchivedPoolsLogs(publicDir: string, ladderId: string): boolean {
+// (blocked by nginx's dot-path rule while the season is open) into `public/arena/ladders/<id>`
+// once the ladder transitions to `status === 'settling'` or `'archived'`.
+export function promotePoolsLogs(publicDir: string, ladderId: string): boolean {
   if (!SAFE_ID_RE.test(ladderId)) return false;
   const privateRoot = path.join(publicDir, 'arena', 'ladders', '.private');
   const stagedDir = path.join(privateRoot, ladderId);
@@ -1939,14 +1950,35 @@ function buildDefaultTableHeaders(tb: BroadcastTable): {left: string; right: str
   return {left, right: parts.join(' · ')};
 }
 
-function sanitizeLiveTeam<T extends {team?: string}>(side: T): T {
-  if (side.team === undefined) return side;
-  const redacted = teams.redactPoolTeamLabel(side.team);
+function sanitizeLiveTeam<T extends {team?: string; teamAuthor?: string}>(
+  side: T,
+  revealed: boolean,
+  p1Name: string,
+  p2Name: string,
+  authorsByHash?: ReadonlyMap<string, string>
+): T {
   const next = {...side};
-  if (redacted !== undefined) {
-    next.team = redacted;
+  if (next.team === undefined) {
+    delete next.teamAuthor;
+    return next;
+  }
+  if (!revealed) {
+    const redacted = teams.redactPoolTeamLabel(next.team);
+    if (redacted !== undefined) {
+      next.team = redacted;
+    } else {
+      delete next.team;
+    }
+    delete next.teamAuthor;
+    return next;
+  }
+  const parsed = teams.parsePoolTeamLabel(next.team);
+  const author = (parsed.hash ? authorsByHash?.get(parsed.hash) : undefined) ??
+    (parsed.knownTo === 'P1' ? p1Name : parsed.knownTo === 'P2' ? p2Name : undefined);
+  if (author !== undefined) {
+    next.teamAuthor = author;
   } else {
-    delete next.team;
+    delete next.teamAuthor;
   }
   return next;
 }
@@ -2112,23 +2144,41 @@ export function createLivePrivacyState(
 }
 
 // Projects raw `@pkmn/sim` party telemetry into anti-scouting `{percent, color}` health pips,
-// redacts `pools` team hashes while ladders are active (keeping only `'P1'`/`'P2'` provenance),
-// and strips spectator log lines on non-`random` ladders so private/harvested sets stay hidden.
-// On non-`random` ladders, live per-turn telemetry (`lastTurnMillis`, `meanTurnMillis`, `ram`,
-// `cpuCores`, `gpuPercent`) and committed `win%` are also rounded/jittered once per decision to
-// shrink covert exfiltration channels while leaving `random` ladders, tournaments, and post-game
-// records exact.
+// redacts `pools` team hashes while ladders are open (keeping only `'P1'`/`'P2'` provenance),
+// and strips spectator log lines on private ladders so private/harvested sets stay hidden.
+// On private ladders (`harvested` and open `pools`), live per-turn telemetry (`lastTurnMillis`,
+// `meanTurnMillis`, `ram`, `cpuCores`, `gpuPercent`) and committed `win%` are also rounded/jittered
+// once per decision to shrink covert exfiltration channels while leaving `random` ladders,
+// closed (`settling`) `pools` ladders, tournaments, and post-game records exact.
 export function sanitizeLiveMatch(
   input: LiveMatchInput,
   allowViewer: boolean,
-  slot?: db.LadderSlot,
-  privacyState?: LivePrivacyState,
-  random: () => number = Math.random
+  opts: {
+    slot?: db.LadderSlot;
+    privacyState?: LivePrivacyState;
+    random?: () => number;
+    revealTeams?: boolean;
+    authorsByHash?: ReadonlyMap<string, string>;
+  } = {}
 ): LiveMatch {
+  const {slot, privacyState, random = Math.random, authorsByHash} = opts;
   const {viewer: rawViewer, game1Summary: rawG1, winHistory: rawWinHistory, ...rest} = input;
   delete (rest as {system?: unknown}).system;
-  let p1: LiveSlot = sanitizeLiveTeam({...rest.p1});
-  let p2: LiveSlot = sanitizeLiveTeam({...rest.p2});
+  const revealTeams = opts.revealTeams ?? (allowViewer && !rest.coarseTelemetry);
+  let p1: LiveSlot = sanitizeLiveTeam(
+    {...rest.p1},
+    revealTeams,
+    rest.p1.name,
+    rest.p2.name,
+    authorsByHash
+  );
+  let p2: LiveSlot = sanitizeLiveTeam(
+    {...rest.p2},
+    revealTeams,
+    rest.p1.name,
+    rest.p2.name,
+    authorsByHash
+  );
   if (p1.pokemon || p2.pokemon) {
     const projected = extractBattlePokemonHealth({
       format: rest.format,
@@ -2142,8 +2192,12 @@ export function sanitizeLiveMatch(
   let game1Summary: LiveGameSummary | undefined;
   if (rawG1) {
     const {viewer: g1Viewer, ...g1Rest} = rawG1;
-    let g1P1 = g1Rest.p1 ? sanitizeLiveTeam(g1Rest.p1) : undefined;
-    let g1P2 = g1Rest.p2 ? sanitizeLiveTeam(g1Rest.p2) : undefined;
+    let g1P1 = g1Rest.p1
+      ? sanitizeLiveTeam(g1Rest.p1, revealTeams, rest.p1.name, rest.p2.name, authorsByHash)
+      : undefined;
+    let g1P2 = g1Rest.p2
+      ? sanitizeLiveTeam(g1Rest.p2, revealTeams, rest.p1.name, rest.p2.name, authorsByHash)
+      : undefined;
     if (g1Viewer) {
       const g1Health = extractBattlePokemonHealth({
         lines: g1Viewer.lines ?? [],
@@ -3047,7 +3101,10 @@ export function register(app: polka.Polka, options: Options): Handle {
       }
 
       const ladder = db.getLadder(frame.ladderId);
-      const allowViewer = ladder?.team === 'random';
+      const allowViewer = isLadderPublic(ladder);
+      const authorsByHash = allowViewer && ladder?.team === 'pools'
+        ? teams.buildPoolAuthorsByHash(db.getActiveRosterForLadder(ladder.id), ladder.format)
+        : undefined;
       const sameActiveTurn = (
         latestReceivedLive?.matchId === frame.matchId &&
         latestReceivedLive.game === frame.game &&
@@ -3074,9 +3131,7 @@ export function register(app: polka.Polka, options: Options): Handle {
       const nextLive = sanitizeLiveMatch(
         {...frame, startedAt, turnStartedAt},
         allowViewer,
-        ladder?.slot,
-        privacyState,
-        random
+        {slot: ladder?.slot, privacyState, random, authorsByHash}
       );
       latestReceivedLive = nextLive;
       lastMatchId = frame.matchId;
@@ -3167,7 +3222,7 @@ export function register(app: polka.Polka, options: Options): Handle {
           finished: true,
         })
         : undefined;
-      const allowExactWinHistory = targetLadder?.team === 'random';
+      const allowExactWinHistory = isLadderPublic(targetLadder);
       const matchPrivacy = livePrivacyByMatch.get(match.id);
       const game1WinHistory = allowExactWinHistory
         ? (match.game1WinHistory?.length ? match.game1WinHistory : undefined)
@@ -3193,9 +3248,9 @@ export function register(app: polka.Polka, options: Options): Handle {
         (ladderRow?.team === 'random' || ladderRow?.team === 'pools') &&
         SAFE_ID_RE.test(match.id)
       ) {
-        const isPublic = ladderRow.team === 'random' || ladderRow.status === 'archived';
+        const isPublic = isLadderPublic(ladderRow);
         if (ladderRow.team === 'pools' && isPublic) {
-          promoteArchivedPoolsLogs(publicDir, ladderRow.id);
+          promotePoolsLogs(publicDir, ladderRow.id);
         }
         const ladderDir = isPublic
           ? path.join(publicDir, 'arena', 'ladders', ladderRow.id)
@@ -3672,10 +3727,11 @@ export function register(app: polka.Polka, options: Options): Handle {
       });
       return;
     }
-    if (ladder.team === 'pools' && ladder.status !== 'archived') {
+    if (ladder.team === 'pools' && !isPoolsLadderPublic(ladder)) {
       req.resume();
       sendJson(res, 409, {
-        error: 'Full battle log archives can only be published after the ladder is archived.',
+        error:
+          'Full battle log archives can only be published once the ladder is settling or archived.',
       });
       return;
     }
@@ -3693,7 +3749,7 @@ export function register(app: polka.Polka, options: Options): Handle {
     const destPath = path.join(publicDir, 'arena', 'ladders', ladder.id, fileName);
     try {
       if (ladder.team === 'pools') {
-        promoteArchivedPoolsLogs(publicDir, ladder.id);
+        promotePoolsLogs(publicDir, ladder.id);
       }
       const {bytes, sha256} = await streamBinaryArchive(req, destPath, expectedSha);
       await Promise.resolve(options.onUpdate?.('archive-published'));
@@ -3772,10 +3828,10 @@ export function register(app: polka.Polka, options: Options): Handle {
       };
     });
 
-    const unpublishedArchivedPoolsLadders = db.getLadders()
+    const unpublishedPoolsLadders = db.getLadders()
       .filter(l => {
-        if (l.team !== 'pools' || l.status !== 'archived') return false;
-        promoteArchivedPoolsLogs(publicDir, l.id);
+        if (!isPoolsLadderPublic(l)) return false;
+        promotePoolsLogs(publicDir, l.id);
         return !resolveLadderArchive(publicDir, l);
       })
       .map(l => l.id);
@@ -3787,7 +3843,7 @@ export function register(app: polka.Polka, options: Options): Handle {
     const smokeCadence = db.getSmokeCadence();
     sendJson(res, 200, {
       ladders,
-      unpublishedArchivedPoolsLadders,
+      unpublishedPoolsLadders,
       quarantinedVersionIds,
       activatedVersionIds,
       stagedVersionIds,
@@ -4105,7 +4161,16 @@ export function register(app: polka.Polka, options: Options): Handle {
     getLiveDocument,
     setLiveState: state => {
       clearLivePublishTimer();
-      currentLive = state.live ? sanitizeLiveMatch(state.live, true) : undefined;
+      const ladder = state.live ? db.getLadder(state.live.ladderId) : undefined;
+      const revealTeams = Boolean(
+        state.live && !state.live.coarseTelemetry && (!ladder || isLadderPublic(ladder))
+      );
+      const authorsByHash = revealTeams && ladder?.team === 'pools'
+        ? teams.buildPoolAuthorsByHash(db.getActiveRosterForLadder(ladder.id), ladder.format)
+        : undefined;
+      currentLive = state.live
+        ? sanitizeLiveMatch(state.live, true, {random, revealTeams, authorsByHash})
+        : undefined;
       latestReceivedLive = currentLive;
       livePrivacyByMatch.clear();
       liveStale = state.stale ?? false;

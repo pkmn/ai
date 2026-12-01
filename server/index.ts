@@ -292,18 +292,13 @@ export function createServerApp(options: ServerAppOptions): ServerAppHandle {
         ladderId = decodeURIComponent(ladderId);
       } catch {}
       const ladder = db.getLadder(ladderId);
-      const canServe = Boolean(
-        ladder && (
-          ladder.team === 'random' ||
-          (ladder.team === 'pools' && ladder.status === 'archived')
-        )
-      );
+      const canServe = arena.isLadderPublic(ladder);
       if (!canServe || (/\.log$/i.test(ladderAssetMatch[2]) && Boolean(query))) {
         next();
         return;
       }
       if (ladder?.team === 'pools') {
-        arena.promoteArchivedPoolsLogs(publicDir, ladder.id);
+        arena.promotePoolsLogs(publicDir, ladder.id);
       }
       staticWare(req, res, next);
       return;

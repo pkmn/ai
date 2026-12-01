@@ -4299,8 +4299,8 @@ export function register(app: polka.Polka, options: Options): Handle {
       const result = db.quarantineVersion(slug, version, reason, now);
       const pubDir = options.publicDir ?? arena.PUBLIC_DIR;
       for (const id of activePoolsIds) {
-        if (db.getLadder(id)?.status === 'archived') {
-          arena.promoteArchivedPoolsLogs(pubDir, id);
+        if (arena.isPoolsLadderPublic(db.getLadder(id))) {
+          arena.promotePoolsLogs(pubDir, id);
         }
       }
       const safe = {...result.version};
@@ -4343,8 +4343,8 @@ export function register(app: polka.Polka, options: Options): Handle {
       db.retireLadderEntry(ladderId, slug, version, now);
       if (before?.team === 'pools' && before.status !== 'archived') {
         const after = db.getLadder(ladderId);
-        if (after?.status === 'archived') {
-          arena.promoteArchivedPoolsLogs(options.publicDir ?? arena.PUBLIC_DIR, ladderId);
+        if (arena.isPoolsLadderPublic(after)) {
+          arena.promotePoolsLogs(options.publicDir ?? arena.PUBLIC_DIR, ladderId);
         }
       }
       sendJson(res, 200, {ok: true});
