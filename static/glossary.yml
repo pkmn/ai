@@ -600,6 +600,15 @@ interior equilibria: |
   disrupted by small changes in the game's [payoffs](#payoff). This is because if one player
   deviates from an interior equilibrium by playing a different strategy with a small probability,
   the other player won't have a strong incentive to change their strategy in response.
+IS-MCTS: |
+  [Information Set Monte Carlo Tree Search]{.dfn} ([ISMCTS]{.dfn}), a family of [MCTS](#MCTS)
+  algorithms for imperfect-[information](#information) games that builds a single search tree whose
+  nodes represent [information sets](#information-set) rather than fully specified states [(Cowling
+  2012)](/research#Cowling:2012){.subtle}. On each iteration, a compatible
+  [determinization](#determinization) is sampled and only branches consistent with it are traversed,
+  reducing the duplicated search effort of [PIMC](#PIMC) (with single-observer, [SO-ISMCTS]{.dfn},
+  and multiple-observer, [MO-ISMCTS]{.dfn}, variants), though it can still exhibit strategy fusion
+  and non-locality.
 iterative deepening: |
   A technique where a [depth](#depth)-limited search algorithm is performed multiple times with the
   depth increased with each iteration. While originally used as a form of timer management to allow
@@ -704,6 +713,14 @@ matrix node: |
   In [simultaneous move](#SM) games, a matrix node represents a specific combination of actions
   chosen by all players. Each node in the game's [matrix representation](#bimatrix-game) corresponds
   to an outcome of the game.
+MatrixUCB: |
+  A [simultaneous move](#SM) [bandit](#bandit) algorithm for [bimatrix games](#bimatrix-game)
+  [(O'Donoghue 2020)](/research#O'Donoghue:2020){.subtle} that maintains upper confidence bounds on
+  each entry of the empirical [payoff](#payoff) matrix and selects [joint actions](#joint-action)
+  from a [Nash equilibrium](#NE) of the optimistic payoff matrix. Unlike decoupled [UCT](#UCT)
+  ([DUCT]{.dfn}) [(Lanctot 2013)](/research#Lanctot:2013){.subtle} or independent [Exp3](#Exp3)
+  bandits, MatrixUCB explicitly exploits matrix structure to stop wasting simulations on strictly
+  dominated actions, at the cost of solving a matrix game at each step.
 MaxDamagePlayer:
   A simple competitive Pokémon playing [agent](#agent) that chooses to use whichever `move` action
   is expected to do the most damage the [next turn](#OTL) to the opponent, commonly seen in the
@@ -714,6 +731,12 @@ MaxDamagePlayer:
   and type effectiveness. A fully featured $`MaxDamagePlayer` can achieve a much higher level of
   play than a $`RandomPlayer`, though is extremely [exploitable](#exploitability) (this can be
   somewhat mitigated by the addition of some randomness or certain [heuristics](#heuristic)).
+MCGS: |
+  [Monte Carlo Graph Search]{.dfn}, a generalization of [MCTS](#MCTS) from trees to directed acyclic
+  graphs that merges [transpositions](#transposition) into shared nodes rather than re-expanding
+  identical positions [(Wu 2024)](/research#Wu:2024){.subtle}. Sharing statistics across multiple
+  parents requires separating node values from edge values so backpropagation doesn't corrupt
+  ancestor estimates.
 MCTS: |
   [Monte Carlo tree search]{.dfn} is a [heuristic](#heuristic) search algorithm that combines tree
   search with the Monte Carlo method, a broad class of algorithms that rely on repeated random
@@ -916,6 +939,14 @@ perspective: |
 piloting: |
   The component of competitive Pokémon that involves playing out a battle [online](#online) _after_
   each players' teams have already been chosen.
+PIMC: |
+  [Perfect Information Monte Carlo]{.dfn} search, a [determinization](#determinization) technique
+  for imperfect-[information](#information) games that samples complete game [states](#state)
+  consistent with the player's current [belief](#belief), runs a perfect-information
+  [search](#search) independently on each sampled world, and aggregates the resulting action
+  evaluations at the root. Simple to implement and widely used as a baseline, PIMC suffers from
+  _strategy fusion_ and _non-locality_ because each world is solved as if hidden information were
+  public.
 Pinyon: |
   A [C++ library](https://github.com/baskuit/pinyon) that builds on top of [`lrslib`](#lrsnash) and
   provides a collection of search and planning utilities for simultaneous move stochastic games.
@@ -1003,6 +1034,13 @@ pruning: |
 PS: |
   [Pokémon Showdown](https://pokemonshowdown.com), the most popular and influential Pokemon battle
   [simulator](#sim).
+PUCT: |
+  [Predictor Upper Confidence bounds applied to Trees]{.dfn} (based on [PUCB]{.dfn}, Predictor Upper
+  Confidence Bound [(Rosin 2011)](/research#Rosin:2011){.subtle}), a variant of [UCT](#UCT)
+  popularized by [AlphaGo](#AlphaGo) [(Silver 2016)](/research#Silver:2016){.subtle} that weights the
+  exploration bonus of each child [action](#action) by a [policy network's](#policy) prior
+  probability. Incorporating the learned prior focuses [MCTS](#MCTS) [playouts](#playout) on
+  promising branches immediately rather than having to try every legal action uniformly first.
 PV: |
   The principal variation is a sequence of moves that programs consider best and therefore expect to
   be played. [Principal Variation Search (PVS)]{.dfn} is an enhancement to [alpha-beta](#alpha-beta)
@@ -1375,3 +1413,11 @@ zero-sum: |
   example of a [constant-sum game]{.dfn}, a concept when the sum of the players' gains and losses is
   a fixed constant $`C`. Constant-sum games can be trivially transformed into a zero-sum game by
   subtracting $`C` from every [payoff](#payoff).
+Zobrist hashing: |
+  A fast, incremental [hash function](https://en.wikipedia.org/wiki/Zobrist_hashing) widely used in
+  game-tree [transposition tables](#TT) that assigns a random bitstring to each atomic feature of a
+  [state](#state) and combines active features via bitwise XOR. Because XOR is self-inverse,
+  updating a hash across a [transition](#transition) only requires XORing out changed features and
+  XORing in new ones, though Pokémon's large, continuous, and hidden state spaces make Zobrist
+  hashing harder to apply cleanly than in board games unless paired with [abstraction](#abstraction)
+  or [information set](#information-set) keys.
