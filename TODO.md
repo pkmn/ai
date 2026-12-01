@@ -304,3 +304,62 @@ RAM** for less per month:
    `127.0.0.1:2222` tunnel status, TLS expiry), and Discord sync (`journalctl -fu pkmn.ai-server`).
 8. **Decommission old VPS** after 48–72 hours of clean operation (remove `/tmp/arena-migrate.sqlite`
    first, revoke old deploy keys on GitHub, and cancel the old droplet).
+
+---
+
+## 13. Admin Cookie Detection & "View As Public" Toggle on Public Pages
+
+For public pages that want to surface additional admin-only controls or diagnostics inline when an
+admin is signed in, detect the admin session cookie server-side and render a third `1.5rem × 1.5rem`
+SVG icon button directly to the left of `#theme-toggle` inside `#top-controls` (`static/build.tsx`,
+`static/style/index.css`) so admins can toggle between admin view and an exact public preview.
+
+### Behavior & Caching
+
+- **Server-side gate:** Check the signed admin session cookie on dynamically rendered routes.
+  Never emit admin-only markup or data to unauthenticated / non-admin requests.
+- **Cache safety:** Set `Vary: Cookie` and `Cache-Control: private, no-store` on admin-rendered
+  responses so admin-only DOM never enters shared proxies or caches.
+- **Client toggle (`#view-as-toggle`):** Placed immediately before `#theme-toggle` in
+  `#top-controls`, inheriting plain `var(--fg-color)` (no color change on toggle — the open vs.
+  slashed eye glyph communicates state). Toggles `aria-pressed`, updates `title`/`aria-label`
+  (`Viewing as admin — click to view as public` / `Viewing as public — click to return to admin
+  view`), and hides/shows `.admin-only` elements (optionally persisted in `sessionStorage`).
+
+### Exact SVGs (`20 × 20` viewBox, `strokeWidth='2'`, matching `#theme-toggle` and `#account-link`)
+
+**Viewing as admin (open eye):**
+
+```tsx
+<svg className='view-as-icon view-as-admin' viewBox='0 0 20 20' aria-hidden='true'>
+  <path
+    d='M2 10s3-5.5 8-5.5S18 10 18 10s-3 5.5-8 5.5S2 10 2 10Z'
+    fill='none'
+    stroke='currentColor'
+    strokeWidth='2'
+    strokeLinejoin='round'
+  />
+  <circle cx='10' cy='10' r='2.2' fill='currentColor' />
+</svg>
+```
+
+**Viewing as public (slashed eye):**
+
+```tsx
+<svg className='view-as-icon view-as-public' viewBox='0 0 20 20' aria-hidden='true'>
+  <path
+    d='M2 10s3-5.5 8-5.5S18 10 18 10s-3 5.5-8 5.5S2 10 2 10Z'
+    fill='none'
+    stroke='currentColor'
+    strokeWidth='2'
+    strokeLinejoin='round'
+  />
+  <path
+    d='M3.5 16.5L16.5 3.5'
+    fill='none'
+    stroke='currentColor'
+    strokeWidth='2'
+    strokeLinecap='round'
+  />
+</svg>
+```
