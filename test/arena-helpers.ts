@@ -147,7 +147,7 @@ export function buildTestTarGz(entries: Array<{
 
 const TEST_BINS_DIR = root('build', 'test-bins');
 
-export function buildTestBin(name: string, srcPath: string): string {
+export function buildTestBin(name: string, srcPath: string, extraArgs: string[] = []): string {
   fs.mkdirSync(TEST_BINS_DIR, {recursive: true});
   const outPath = path.join(TEST_BINS_DIR, name);
   const srcMtime = fs.statSync(srcPath).mtimeMs;
@@ -156,7 +156,9 @@ export function buildTestBin(name: string, srcPath: string): string {
   }
   const tmpBin = `${outPath}.${process.pid}.tmp`;
   try {
-    execFileSync('clang', ['-O1', '-Wall', '-Wextra', '-Werror', '-o', tmpBin, srcPath]);
+    execFileSync('clang', [
+      '-O1', '-Wall', '-Wextra', '-Werror', ...extraArgs, '-o', tmpBin, srcPath,
+    ]);
     try {
       fs.renameSync(tmpBin, outPath);
     } catch {
@@ -197,7 +199,9 @@ export function getArenaTestBins(
   let limitBin = '';
   let sandboxProbeBin = '';
   if (opts.darwinBins && process.platform === 'darwin') {
-    limitBin = buildTestBin('limit', root('arena', 'bin', 'limit.c'));
+    limitBin = buildTestBin('limit', root('arena', 'bin', 'limit.c'), [
+      '-framework', 'IOKit', '-framework', 'CoreFoundation',
+    ]);
     sandboxProbeBin = buildTestBin(
       'sandbox-probe',
       root('test', 'fixtures', 'sandbox-probe.c')

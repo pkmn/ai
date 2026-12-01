@@ -33,6 +33,7 @@ export interface TurnSlotInfo {
   bankSeconds: number;
   ram: number;
   cpuCores?: number;
+  gpuPercent?: number;
   initMillis?: number;
   teamPreviewMillis?: number;
   lastTurnMillis: number;
@@ -82,6 +83,7 @@ export interface PlayerGameResult {
   bankSeconds: number;
   peakRam: number;
   cpuCores?: number;
+  gpuPercent?: number;
   initMillis: number;
   teamPreviewMillis?: number;
   meanTurnMillis: number;
@@ -135,6 +137,15 @@ export function computeEffectiveCpuCores(
   if (cpuMillis === undefined || activeWallMillis <= 0) return undefined;
   const cores = Math.min(10, Math.round((cpuMillis / activeWallMillis) * 10) / 10);
   return cores > 0 ? cores : undefined;
+}
+
+export function computeEffectiveGpuPercent(
+  gpuMillis: number | undefined,
+  activeWallMillis: number
+): number | undefined {
+  if (gpuMillis === undefined || gpuMillis <= 0 || activeWallMillis <= 0) return undefined;
+  const percent = Math.min(100, Math.round((gpuMillis / activeWallMillis) * 1000) / 10);
+  return percent > 0 ? percent : undefined;
 }
 
 interface ShowdownRequestLike {
@@ -530,6 +541,19 @@ export class TimeSlicedArenaGame {
     return undefined;
   }
 
+  private readGpuMillis(player: SandboxedPlayer): number | undefined {
+    if (!this.devMode) {
+      const stateFile = `/opt/arena/state/gpu_millis_${player.slot}`;
+      try {
+        if (fs.existsSync(stateFile)) {
+          const val = Number(fs.readFileSync(stateFile, 'utf8').trim());
+          if (Number.isFinite(val) && val >= 0) return Math.round(val);
+        }
+      } catch {}
+    }
+    return undefined;
+  }
+
   private readLineWithTimeout(
     player: SandboxedPlayer,
     budgetMillis: number
@@ -769,6 +793,7 @@ export class TimeSlicedArenaGame {
     let totalElapsedThisDecisionMillis: number;
     let linesReadThisDecision = 0;
     const cpuBeforeMillis = this.readCpuMillis(player);
+    const gpuBeforeMillis = this.readGpuMillis(player);
     player.io.lineQueue.length = 0;
     this.resumeSlot(player);
     let slotPaused = false;
@@ -784,10 +809,15 @@ export class TimeSlicedArenaGame {
       const cpuMillis = cpuBeforeMillis !== undefined && cpuAfterMillis !== undefined
         ? Math.max(0, Math.round(cpuAfterMillis - cpuBeforeMillis))
         : undefined;
+      const gpuAfterMillis = this.readGpuMillis(player);
+      const gpuMillis = gpuAfterMillis !== undefined
+        ? Math.max(0, Math.round(gpuAfterMillis - (gpuBeforeMillis ?? 0)))
+        : undefined;
       const entry: AiLogEntry = {
         ...(committedInfo ?? {}),
         wall: wallMillis,
         ...(cpuMillis !== undefined ? {cpu: cpuMillis} : {}),
+        ...(gpuMillis !== undefined && gpuMillis > 0 ? {gpu: gpuMillis} : {}),
         ram: this.readPeakRam(player),
         ...(legalChoices !== undefined ? {choices: legalChoices} : {}),
         ...(timedOut ? {timedOut: true} : {}),
@@ -1084,8 +1114,7 @@ export class TimeSlicedArenaGame {
     }
   }
 
-  private computeCpuCores(player: SandboxedPlayer): number | undefined {
-    const cpuMillis = this.readCpuMillis(player);
+  private activeWallMillis(player: SandboxedPlayer): number {
     let activeWallMillis =
       player.telemetry.initMillis +
       player.telemetry.totalTeamPreviewMillis +
@@ -1097,7 +1126,15 @@ export class TimeSlicedArenaGame {
       const elapsedNs = process.hrtime.bigint() - this.activeTurnState.decisionStartNs;
       activeWallMillis += Number(elapsedNs) / 1e6;
     }
-    return computeEffectiveCpuCores(cpuMillis, activeWallMillis);
+    return activeWallMillis;
+  }
+
+  private computeCpuCores(player: SandboxedPlayer): number | undefined {
+    return computeEffectiveCpuCores(this.readCpuMillis(player), this.activeWallMillis(player));
+  }
+
+  private computeGpuPercent(player: SandboxedPlayer): number | undefined {
+    return computeEffectiveGpuPercent(this.readGpuMillis(player), this.activeWallMillis(player));
   }
 
   private buildTurnSlotInfo(
@@ -1122,6 +1159,7 @@ export class TimeSlicedArenaGame {
       ? Math.round(player.telemetry.totalTeamPreviewMillis / player.telemetry.teamPreviewCount)
       : undefined;
     const cpuCores = this.computeCpuCores(player);
+    const gpuPercent = this.computeGpuPercent(player);
     return {
       bankSeconds: Math.max(
         0,
@@ -1129,6 +1167,7 @@ export class TimeSlicedArenaGame {
       ),
       ram: this.readPeakRam(player),
       ...(cpuCores !== undefined ? {cpuCores} : {}),
+      ...(gpuPercent !== undefined ? {gpuPercent} : {}),
       initMillis: Math.round(player.telemetry.initMillis),
       ...(teamPreviewMillis !== undefined ? {teamPreviewMillis} : {}),
       lastTurnMillis: Math.round(player.telemetry.lastDecisionMillis),
@@ -1164,6 +1203,7 @@ export class TimeSlicedArenaGame {
       ? Math.round(player.telemetry.totalTeamPreviewMillis / player.telemetry.teamPreviewCount)
       : undefined;
     const cpuCores = this.computeCpuCores(player);
+    const gpuPercent = this.computeGpuPercent(player);
     const stderr = player.io.stderrBuf.format();
     return {
       bankSeconds: Math.max(
@@ -1172,6 +1212,7 @@ export class TimeSlicedArenaGame {
       ),
       peakRam: this.readPeakRam(player),
       ...(cpuCores !== undefined ? {cpuCores} : {}),
+      ...(gpuPercent !== undefined ? {gpuPercent} : {}),
       initMillis: Math.round(player.telemetry.initMillis),
       ...(teamPreviewMillis !== undefined ? {teamPreviewMillis} : {}),
       meanTurnMillis: player.telemetry.turnDecisionCount > 0

@@ -1221,6 +1221,14 @@ describe('TimeSlicedArenaGame', () => {
     expect(arbiter.computeEffectiveCpuCores(15000, 1000)).toBe(10);
   });
 
+  test('computeEffectiveGpuPercent caps at 100% while ignoring non-positive inputs', () => {
+    expect(arbiter.computeEffectiveGpuPercent(undefined, 1000)).toBeUndefined();
+    expect(arbiter.computeEffectiveGpuPercent(0, 1000)).toBeUndefined();
+    expect(arbiter.computeEffectiveGpuPercent(500, 0)).toBeUndefined();
+    expect(arbiter.computeEffectiveGpuPercent(5050, 5140)).toBe(98.2);
+    expect(arbiter.computeEffectiveGpuPercent(1500, 1000)).toBe(100);
+  });
+
   test('spawns p2 only after p1 emits /ready and skips spawning p2 when p1 crashes on init',
     async () => {
       const events: string[] = [];

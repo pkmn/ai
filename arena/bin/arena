@@ -129,7 +129,8 @@ case "$ACTION" in
       exit 2
     fi
     wipe_scratch
-    rm -f "/opt/arena/state/peak_ram_${SLOT}" "/opt/arena/state/cpu_millis_${SLOT}" 2>/dev/null || true
+    rm -f "/opt/arena/state/peak_ram_${SLOT}" "/opt/arena/state/cpu_millis_${SLOT}" \
+      "/opt/arena/state/gpu_millis_${SLOT}" 2>/dev/null || true
 
     if [[ "$MODE" == "container" ]]; then
       exec podman run --rm -i \

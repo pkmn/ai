@@ -1,5 +1,5 @@
 // /opt/arena/bin/limit.c
-// Compile on macOS: clang -O2 -Wall -Wextra -o /opt/arena/bin/limit arena/bin/limit.c
+// Compile on macOS: clang -O2 -Wall -Wextra -framework IOKit -framework CoreFoundation -o /opt/arena/bin/limit arena/bin/limit.c
 //
 // Runs strictly as `root` via sudoers on the Mac mini (intentionally fail-closed exit 126 with no
 // unprivileged dev/test mode) so `proc_pid_rusage(RUSAGE_INFO_V4)` can measure and enforce the
@@ -7,6 +7,8 @@
 // child clears `PRIO_DARWIN_BG`, drops privileges directly to `p1`/`p2` via `initgroups` +
 // `setgid` + `setuid`, scrubs `environ`, and `execvp`s `sandbox-exec` without an intermediate
 // `sudo` or `env` wrapper.
+#include <CoreFoundation/CoreFoundation.h>
+#include <IOKit/IOKitLib.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <grp.h>
@@ -61,9 +63,126 @@ static uint64_t rusage_cpu_millis(const struct rusage *ru) {
   return user_ms + sys_ms;
 }
 
-static void sum_uid_usage(uid_t target_uid, uint64_t *out_bytes, uint64_t *out_cpu_millis) {
+// Track peak `accumulatedGPUTime` (ns) per IORegistry `AGXDeviceUserClient` entry ID so closed
+// clients or exited helper subprocesses never cause the slot's cumulative GPU total to drop.
+#define MAX_GPU_CLIENTS 256
+
+typedef struct {
+  uint64_t entry_id;
+  uint64_t peak_ns;
+} gpu_client_entry;
+
+static gpu_client_entry gpu_clients[MAX_GPU_CLIENTS];
+static size_t gpu_client_count = 0;
+
+static void record_gpu_client_ns(uint64_t entry_id, uint64_t ns) {
+  if (ns == 0) return;
+  for (size_t i = 0; i < gpu_client_count; i++) {
+    if (gpu_clients[i].entry_id == entry_id) {
+      if (ns > gpu_clients[i].peak_ns) gpu_clients[i].peak_ns = ns;
+      return;
+    }
+  }
+  if (gpu_client_count < MAX_GPU_CLIENTS) {
+    gpu_clients[gpu_client_count].entry_id = entry_id;
+    gpu_clients[gpu_client_count].peak_ns = ns;
+    gpu_client_count++;
+  }
+}
+
+static uint64_t total_tracked_gpu_millis(void) {
+  uint64_t total_ns = 0;
+  for (size_t i = 0; i < gpu_client_count; i++) {
+    total_ns += gpu_clients[i].peak_ns;
+  }
+  return total_ns / 1000000ULL;
+}
+
+static int pid_in_kinfo(pid_t pid, const struct kinfo_proc *procs, size_t count, pid_t self_pid) {
+  if (pid <= 0 || pid == self_pid) return 0;
+  for (size_t i = 0; i < count; i++) {
+    if (procs[i].kp_proc.p_pid == pid) return 1;
+  }
+  return 0;
+}
+
+static uint64_t read_client_gpu_ns(io_registry_entry_t child) {
+  CFTypeRef usage_ref =
+      IORegistryEntryCreateCFProperty(child, CFSTR("AppUsage"), kCFAllocatorDefault, 0);
+  if (!usage_ref) return 0;
+  uint64_t total_ns = 0;
+  if (CFGetTypeID(usage_ref) == CFArrayGetTypeID()) {
+    CFArrayRef arr = (CFArrayRef)usage_ref;
+    CFIndex n = CFArrayGetCount(arr);
+    for (CFIndex i = 0; i < n; i++) {
+      CFTypeRef item = CFArrayGetValueAtIndex(arr, i);
+      if (!item || CFGetTypeID(item) != CFDictionaryGetTypeID()) continue;
+      CFTypeRef gpu_ref = CFDictionaryGetValue((CFDictionaryRef)item, CFSTR("accumulatedGPUTime"));
+      if (!gpu_ref || CFGetTypeID(gpu_ref) != CFNumberGetTypeID()) continue;
+      int64_t ns = 0;
+      if (CFNumberGetValue((CFNumberRef)gpu_ref, kCFNumberSInt64Type, &ns) && ns > 0) {
+        total_ns += (uint64_t)ns;
+      }
+    }
+  }
+  CFRelease(usage_ref);
+  return total_ns;
+}
+
+// `AGXDeviceUserClient` entries are `!registered` in IORegistry, so match registered
+// `IOAccelerator` parents and walk their child iterators (the same source Activity Monitor uses).
+static uint64_t sum_uid_gpu_millis(const struct kinfo_proc *procs, size_t count, pid_t self_pid) {
+  if (count == 0) return total_tracked_gpu_millis();
+  CFMutableDictionaryRef matching = IOServiceMatching("IOAccelerator");
+  if (!matching) return total_tracked_gpu_millis();
+  io_iterator_t accel_iter = IO_OBJECT_NULL;
+  if (IOServiceGetMatchingServices(kIOMainPortDefault, matching, &accel_iter) != KERN_SUCCESS) {
+    return total_tracked_gpu_millis();
+  }
+  io_registry_entry_t accel = IO_OBJECT_NULL;
+  while ((accel = IOIteratorNext(accel_iter)) != IO_OBJECT_NULL) {
+    io_iterator_t child_iter = IO_OBJECT_NULL;
+    if (IORegistryEntryGetChildIterator(accel, kIOServicePlane, &child_iter) == KERN_SUCCESS) {
+      io_registry_entry_t child = IO_OBJECT_NULL;
+      while ((child = IOIteratorNext(child_iter)) != IO_OBJECT_NULL) {
+        CFTypeRef creator_ref = IORegistryEntryCreateCFProperty(
+            child, CFSTR("IOUserClientCreator"), kCFAllocatorDefault, 0);
+        if (creator_ref) {
+          if (CFGetTypeID(creator_ref) == CFStringGetTypeID()) {
+            char creator[128];
+            long creator_pid = 0;
+            if (CFStringGetCString((CFStringRef)creator_ref, creator, sizeof(creator),
+                                   kCFStringEncodingUTF8) &&
+                sscanf(creator, "pid %ld,", &creator_pid) == 1 &&
+                pid_in_kinfo((pid_t)creator_pid, procs, count, self_pid)) {
+              uint64_t client_ns = read_client_gpu_ns(child);
+              if (client_ns > 0) {
+                uint64_t entry_id = 0;
+                if (IORegistryEntryGetRegistryEntryID(child, &entry_id) == KERN_SUCCESS) {
+                  record_gpu_client_ns(entry_id, client_ns);
+                }
+              }
+            }
+          }
+          CFRelease(creator_ref);
+        }
+        IOObjectRelease(child);
+      }
+      IOObjectRelease(child_iter);
+    }
+    IOObjectRelease(accel);
+  }
+  IOObjectRelease(accel_iter);
+  return total_tracked_gpu_millis();
+}
+
+static void sum_uid_usage(uid_t target_uid,
+                          uint64_t *out_bytes,
+                          uint64_t *out_cpu_millis,
+                          uint64_t *out_gpu_millis) {
   *out_bytes = 0;
   *out_cpu_millis = 0;
+  *out_gpu_millis = total_tracked_gpu_millis();
   int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_UID, (int)target_uid};
   size_t buf_size = 0;
   if (sysctl(mib, 4, NULL, &buf_size, NULL, 0) < 0 || buf_size == 0) {
@@ -108,6 +227,7 @@ static void sum_uid_usage(uid_t target_uid, uint64_t *out_bytes, uint64_t *out_c
     }
   }
 
+  *out_gpu_millis = sum_uid_gpu_millis(procs, count, self_pid);
   free(procs);
   *out_bytes = total_bytes;
   *out_cpu_millis = mach_ticks_to_millis(total_cpu_ticks);
@@ -195,6 +315,10 @@ static void write_peak_ram(const char *slot, uint64_t peak_bytes) {
 
 static void write_cpu_millis(const char *slot, uint64_t cpu_millis) {
   write_state_u64("cpu_millis", slot, (unsigned long long)cpu_millis);
+}
+
+static void write_gpu_millis(const char *slot, uint64_t gpu_millis) {
+  write_state_u64("gpu_millis", slot, (unsigned long long)gpu_millis);
 }
 
 static char proc_state_char(char p_stat) {
@@ -387,6 +511,8 @@ int main(int argc, char **argv) {
   uint64_t last_written_mib = 0;
   uint64_t peak_cpu_millis = 0;
   uint64_t last_written_cpu = 0;
+  uint64_t peak_gpu_millis = 0;
+  uint64_t last_written_gpu = 0;
 
   while (1) {
     if (terminate_requested) {
@@ -402,6 +528,7 @@ int main(int argc, char **argv) {
       kill_all_target_procs(target_uid, child_pgid);
       write_peak_ram(slot, peak_bytes);
       write_cpu_millis(slot, peak_cpu_millis);
+      if (peak_gpu_millis > 0) write_gpu_millis(slot, peak_gpu_millis);
       return 1;
     }
     if (w == pid) {
@@ -413,6 +540,7 @@ int main(int argc, char **argv) {
       kill_all_target_procs(target_uid, child_pgid);
       write_peak_ram(slot, peak_bytes);
       write_cpu_millis(slot, peak_cpu_millis);
+      if (peak_gpu_millis > 0) write_gpu_millis(slot, peak_gpu_millis);
       if (WIFEXITED(status)) return WEXITSTATUS(status);
       if (WIFSIGNALED(status)) return 128 + WTERMSIG(status);
       return 1;
@@ -420,7 +548,8 @@ int main(int argc, char **argv) {
 
     uint64_t used = 0;
     uint64_t cpu_ms = 0;
-    sum_uid_usage(target_uid, &used, &cpu_ms);
+    uint64_t gpu_ms = 0;
+    sum_uid_usage(target_uid, &used, &cpu_ms, &gpu_ms);
     if (used > peak_bytes) {
       peak_bytes = used;
       uint64_t current_mib = (peak_bytes + (1024ULL * 1024ULL - 1ULL)) / (1024ULL * 1024ULL);
@@ -434,6 +563,13 @@ int main(int argc, char **argv) {
       if (peak_cpu_millis >= last_written_cpu + 50) {
         last_written_cpu = peak_cpu_millis;
         write_cpu_millis(slot, peak_cpu_millis);
+      }
+    }
+    if (gpu_ms > peak_gpu_millis) {
+      peak_gpu_millis = gpu_ms;
+      if (last_written_gpu == 0 || peak_gpu_millis >= last_written_gpu + 50) {
+        last_written_gpu = peak_gpu_millis;
+        write_gpu_millis(slot, peak_gpu_millis);
       }
     }
     if (used > MAX_FOOTPRINT_BYTES) {
@@ -452,6 +588,7 @@ int main(int argc, char **argv) {
       }
       write_peak_ram(slot, peak_bytes);
       write_cpu_millis(slot, peak_cpu_millis);
+      if (peak_gpu_millis > 0) write_gpu_millis(slot, peak_gpu_millis);
       return 137; // Standard SIGKILL / OOM exit code (128 + 9)
     }
 

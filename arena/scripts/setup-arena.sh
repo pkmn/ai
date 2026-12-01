@@ -92,7 +92,8 @@ sudo visudo -cf /etc/sudoers.d/arena
 echo "==> Step 5: Compiling limit.c and installing /opt/arena/bin helpers and _baseline agent"
 BUILD_TMP="$(mktemp -d /tmp/arena-limit-build.XXXXXX)"
 chmod 0700 "$BUILD_TMP"
-clang -O2 -Wall -Wextra -o "${BUILD_TMP}/limit" "${REPO_DIR}/arena/bin/limit.c"
+clang -O2 -Wall -Wextra -framework IOKit -framework CoreFoundation \
+  -o "${BUILD_TMP}/limit" "${REPO_DIR}/arena/bin/limit.c"
 sudo install -o root -g wheel -m 0755 "${BUILD_TMP}/limit" /opt/arena/bin/limit
 rm -rf "$BUILD_TMP"
 sudo install -o root -g wheel -m 0755 "${REPO_DIR}/arena/bin/arena" /opt/arena/bin/arena

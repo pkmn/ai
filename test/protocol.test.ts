@@ -290,11 +290,14 @@ describe('agent info public formatting and |ai| log helpers', () => {
       const hostOnly = protocol.formatAiLogLine('p2', {
         wall: 120,
         cpu: 95,
+        gpu: 110,
         ram: 512,
         choices: 4,
         timedOut: true,
       });
-      expect(hostOnly).toBe('|ai|p2|{"wall":120,"cpu":95,"ram":512,"choices":4,"timedOut":true}');
+      expect(hostOnly).toBe(
+        '|ai|p2|{"wall":120,"cpu":95,"gpu":110,"ram":512,"choices":4,"timedOut":true}'
+      );
       expect(protocol.parseAiLogLine(hostOnly!)).toBeUndefined();
 
       const combined = protocol.formatAiLogLine('p1', {

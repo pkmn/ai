@@ -199,6 +199,7 @@ export function toPublicAgentInfo(info: AgentInfo): PublicAgentInfo | undefined 
 export interface AiLogHostTelemetry {
   wall?: number;
   cpu?: number;
+  gpu?: number;
   ram?: number;
   choices?: number;
   timedOut?: boolean;
@@ -215,6 +216,10 @@ export function formatAiLogLine(slot: 'p1' | 'p2', info: AiLogEntry): string | u
   }
   if (info.cpu !== undefined) {
     payload.cpu = info.cpu;
+    hasField = true;
+  }
+  if (info.gpu !== undefined) {
+    payload.gpu = info.gpu;
     hasField = true;
   }
   if (info.ram !== undefined) {
