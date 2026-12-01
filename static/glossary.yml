@@ -146,6 +146,13 @@ binding: |
   moves]{.dfn}](https://bulbapedia.bulbagarden.net/wiki/Bound) which prevent their target from
   switching and causes damage for multiple turns (also known as _wrapping_ or _partial-trapping_
   moves).
+blind pair: |
+  A matched pair of games played between two [agents](#agent) using the same two teams with sides
+  swapped (also called a [mirror match]{.dfn} or [team swap]{.dfn}), where neither agent knows it is
+  playing the reverse match. Playing blind pairs cancels out team [match-up](#match-up) variance and
+  side asymmetry, dramatically reducing the number of games needed to measure true
+  [piloting](#piloting) skill difference --- as used on [**pkmn.ai** arena](#OM) ladders and in
+  [SPRT](#SPRT) testing.
 BoN: |
   Abbreviation for Best-of-$`N`, where $`N` refers to the number of games used to decide the winner
   of a set of battles between two players (usually 1 or 3, _e.g._, _BO3_).
@@ -162,6 +169,18 @@ bucketing: |
   representative of that interval. This is a form of [abstraction](#abstraction), the canonical
   examples of bucketing in competitive Pokémon AI research are reducing the range of possible HP
   values or shrinking the number of damage [rolls](#roll).
+BYOT: |
+  [Bring Your Own Team]{.dfn}, a competition mode where each [agent](#agent) supplies its own
+  team(s) for battles (coupling [team-building](#team-building) with [piloting](#piloting)), as
+  opposed to ladders or benchmarks where agents are assigned teams from a shared pool or generated
+  randomly.
+calibration: |
+  The degree to which a [model's](#model) predicted probabilities match true empirical frequencies
+  --- _e.g._, positions assigned a 70% win probability by a [value network](#value) should actually
+  be won 70% of the time, and predicted opponent [action](#action) probabilities should match true
+  action frequencies. Calibration is commonly measured with log loss or the [Brier score]{.dfn}
+  (mean squared error of probabilistic predictions) and can be adjusted post hoc via
+  [temperature](#temperature) scaling.
 cartridge: |
   The game of Pokémon as it exists on the original Nintendo console hardware (due to the earliest
   [generations](#generation) of Pokémon being played on Game Boy ROM cartridges).
@@ -213,6 +232,11 @@ CSP: |
   search, inference, and specialized heuristics to explore the space of possible variable
   assignments and identify the combinations that fulfill all the constraints.
   [OR-Tools](https://github.com/google/or-tools) is a best-in-class open-source CSP solver.
+CTS: |
+  [Closed Team Sheets]{.dfn}, a ruleset in which players only see the opponent's six Pokémon species
+  (and limited public metadata) during [Team Preview](#Team-Preview), keeping moves, items,
+  abilities, Tera Types, and [spreads](#spread) hidden until revealed during battle. Contrast with
+  [OTS](#OTS).
 cutoff: |
   The point at which search determines a particular branch of the game tree cannot possibly
   influence the final outcome and thus doesn't need to be explored further. In [negamax](#minimax)
@@ -881,8 +905,8 @@ offline RL: |
   logs.
 OM: |
   _Olympus Mons_, the colloquial name for the [**pkmn.ai** arena](/arena) featuring battles on
-  sandboxed, dedicated hardware and ladders which utilize blind-pair matches to eliminate team
-  variance.
+  sandboxed, dedicated hardware and ladders which utilize [blind-pair](#blind-pair) matches to
+  eliminate team variance.
 online: |
    An online algorithm is one that can serially process its input piece-by-piece, _i.e._, in the
    order that the input is fed to the algorithm, without having the entire input available from the
@@ -914,6 +938,11 @@ OTL: |
   conventional name for an agent that leverages only a single turn of look-ahead. _$`N`TL_ can be
   used to generalize this shorthand for describing the [depth](#depth) an agent searches to (_e.g._,
   _3TL_ for three turns worth of look-ahead).
+OTS: |
+  [Open Team Sheets]{.dfn}, a ruleset used in official Video Game Championships (VGC) tournaments
+  and some [arena](/arena) ladders in which both players' moves, items, abilities, and Tera Types
+  are disclosed before the battle begins, leaving primarily stat [spreads](#spread) (EVs, IVs, and
+  natures) hidden. Substantially reduces hidden [information](#information) compared to [CTS](#CTS).
 pathology: |
   Game tree pathology is a phenomenon where searching a [game tree](#game-tree) [deeper](#depth)
   results in worse decisions.
@@ -1249,6 +1278,12 @@ spread: |
   values)](https://bulbapedia.bulbagarden.net/wiki/Individual_values) and
   [nature](https://bulbapedia.bulbagarden.net/wiki/Nature). Depending on the context, spread can
   also refer to Pokémon moves that target more than one Pokémon in certain [formats](#format).
+SPRT: |
+  [Sequential Probability Ratio Test]{.dfn}, a statistical hypothesis test that evaluates match
+  results incrementally after each game (or [blind pair](#blind-pair)) and stops as soon as enough
+  evidence accumulates to accept or reject a target [Elo](#Elo) gain within configured error bounds.
+  Widely used in computer chess and Pokémon agent development to gate changes far faster than
+  fixed-sample tests while controlling false positives.
 STAB: |
   An abbreviation for same-type attack bonus, a game mechanic where a damage boost gets applied to
   attacking moves used by a Pokémon of the same type.
