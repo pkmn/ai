@@ -2660,7 +2660,7 @@ export class Runner {
       const g1P2Bank = Math.max(0, timer.startingSeconds - 8);
       const g2P1Bank = Math.max(0, timer.startingSeconds - 12);
       const g2P2Bank = Math.max(0, timer.startingSeconds - 14);
-      const emitLiveLines = ladder.team === 'random';
+      const emitLiveLines = arena.isLadderPublic(ladder);
       const hbT1 = sampledT1Packed ??
         samplePackedTournamentTeam(ladder.format, this.state.matchSeq);
       const hbT2 = sampledT2Packed ??
@@ -2811,7 +2811,7 @@ export class Runner {
       g2Reason,
       this.state.matchSeq * 2 + 1
     );
-    const coarseWinHistory = ladder.team !== 'random';
+    const coarseWinHistory = !arena.isLadderPublic(ladder);
     const game1WinHistory = buildMockGameWinHistory(
       ladder.format,
       g1Turns,
@@ -3424,7 +3424,8 @@ export class Runner {
       let liveLines: string[] | undefined;
       let p1Pokemon: unknown[] | undefined;
       let p2Pokemon: unknown[] | undefined;
-      if (ladder.team === 'random') {
+      const isPublicLive = arena.isLadderPublic(ladder);
+      if (isPublicLive) {
         const seat1Name = game === 2 ? p2.agentName : p1.agentName;
         const seat2Name = game === 2 ? p1.agentName : p2.agentName;
         const t1Packed = samplePackedTournamentTeam(ladder.format, p1.agentId);
@@ -3533,7 +3534,7 @@ export class Runner {
           cpuCores: 2.9,
           gpuPercent: 90,
           ...(p1Team ? {team: p1Team} : {}),
-          ...(ladder.team !== 'random' ? {pokemon: buildLivePokemon('p1')} : {}),
+          ...(!isPublicLive ? {pokemon: buildLivePokemon('p1')} : {}),
         },
         p2: {
           slug: p2.agentSlug,
@@ -3545,7 +3546,7 @@ export class Runner {
           ram: p2Ram,
           cpuCores: 3.5,
           ...(p2Team ? {team: p2Team} : {}),
-          ...(ladder.team !== 'random' ? {pokemon: buildLivePokemon('p2')} : {}),
+          ...(!isPublicLive ? {pokemon: buildLivePokemon('p2')} : {}),
         },
       };
 
