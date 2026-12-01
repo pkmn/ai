@@ -367,8 +367,8 @@ export interface TournamentDocument {
 }
 
 // Full battle logs (containing unpacked team sheets, real agent identities, and telemetry) are
-// published as `<ladder_id>-logs.tar` (wrapping daily `.7z` archives and monthly `.tar` rollups)
-// for random-battle (`random`) ladders (updated daily, as there are no proprietary team rosters)
+// published as flat `<ladder_id>-logs.tar.zst` archives (streamable without unpacking) for
+// random-battle (`random`) ladders (updated daily, as there are no proprietary team rosters)
 // and for competitor team-pool (`pools`) ladders strictly AFTER the ladder has been retired
 // (`status === 'archived'`).
 export function resolveLadderArchive(
@@ -379,7 +379,7 @@ export function resolveLadderArchive(
     ladder.team === 'random' ||
     (ladder.team === 'pools' && ladder.status === 'archived');
   if (!canExpose) return undefined;
-  const name = `${ladder.id}-logs.tar`;
+  const name = `${ladder.id}-logs.tar.zst`;
   const diskPath = path.join(publicDir, 'arena', 'ladders', ladder.id, name);
   if (!fs.existsSync(diskPath)) return undefined;
   return {
@@ -392,7 +392,7 @@ export function resolveTournamentArchive(
   publicDir: string,
   tournamentId: string
 ): {name: string; href: string} | undefined {
-  const name = `${tournamentId}-replays.7z`;
+  const name = `${tournamentId}-replays.tar.zst`;
   const diskPath = path.join(publicDir, 'arena', 'tournaments', tournamentId, name);
   if (!fs.existsSync(diskPath)) return undefined;
   return {
@@ -3689,7 +3689,7 @@ export function register(app: polka.Polka, options: Options): Handle {
       return;
     }
 
-    const fileName = `${ladder.id}-logs.tar`;
+    const fileName = `${ladder.id}-logs.tar.zst`;
     const destPath = path.join(publicDir, 'arena', 'ladders', ladder.id, fileName);
     try {
       if (ladder.team === 'pools') {

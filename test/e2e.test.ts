@@ -1101,7 +1101,7 @@ describe('mock scenarios & E2E lifecycle', () => {
           'vgc-archived': async () => {
             expect(db.getLadder('gen9championsvgc2026regmc')?.status).toBe('archived');
             const oldVgcDir = path.join(publicDir, 'arena', 'ladders', 'gen9championsvgc2026regmc');
-            expect(fs.existsSync(path.join(oldVgcDir, 'gen9championsvgc2026regmc-logs.tar')))
+            expect(fs.existsSync(path.join(oldVgcDir, 'gen9championsvgc2026regmc-logs.tar.zst')))
               .toBe(true);
             const archivedBattlesRes = await realFetch(
               `${baseUrl}/api/battles.json?ladder=gen9championsvgc2026regmc&limit=5`

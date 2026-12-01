@@ -2855,7 +2855,7 @@ function buildTournamentScript(viewerInit: unknown, pageInit: unknown): string {
       if (archiveHref) {
         const parts = archiveHref.split('/');
         const archiveName = decodeURIComponent(
-          parts[parts.length - 1] || (tournamentId + '-replays.7z')
+          parts[parts.length - 1] || (tournamentId + '-replays.tar.zst')
         );
         gamesArchiveMeta.innerHTML = 'Archive: <a href="' + esc(archiveHref) + '"><code>' +
           esc(archiveName) + '</code></a> (<span id="games-count">' + countStr +

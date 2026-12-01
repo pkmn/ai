@@ -1813,7 +1813,7 @@ export class Runner {
       const srcFile = getFlag(cmd, 'file');
       const bytes = srcFile && fs.existsSync(srcFile)
         ? fs.readFileSync(srcFile)
-        : Buffer.from('mock-tar-ladder-logs');
+        : zlib.zstdCompressSync(Buffer.alloc(1024));
       if (this.serverUrl) {
         await this.getArenaClient().uploadLadderArchive(ladder.id, bytes);
       } else {
@@ -1823,7 +1823,7 @@ export class Runner {
           arena.promoteArchivedPoolsLogs(pubDir, ladder.id);
         }
         fs.mkdirSync(dstDir, {recursive: true});
-        fs.writeFileSync(path.join(dstDir, `${ladder.id}-logs.tar`), bytes);
+        fs.writeFileSync(path.join(dstDir, `${ladder.id}-logs.tar.zst`), bytes);
       }
       return;
     }
@@ -4286,9 +4286,9 @@ export class Runner {
         syncStaticLiveBanner(this.publicDir, this.db.getRunningTournament());
       }
       if (hasFlag(cmd, 'archive') && this.publicDir) {
-        const archiveBytes = Buffer.from([0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c, 0x00, 0x04]);
+        const archiveBytes = zlib.zstdCompressSync(Buffer.alloc(1024));
         writeFileAtomic(
-          path.join(this.publicDir, 'arena', 'tournaments', id, `${id}-replays.7z`),
+          path.join(this.publicDir, 'arena', 'tournaments', id, `${id}-replays.tar.zst`),
           archiveBytes
         );
       }

@@ -3,7 +3,7 @@
 # Populates 14 catalog projects across all 6 developer onboarding personas, 5 active ladders
 # (each with 10 settled competitors + 1 provisional challenger, multi-week daily snapshots,
 # H2H matchup residuals, streaks, and abnormal-termination examples), 3 Tournaments
-# (completed w/ Superfinal + .7z archive, live w/ broadcast, and scheduled), and developer wiki
+# (completed w/ Superfinal + .tar.zst archive, live w/ broadcast, and scheduled), and developer wiki
 # history.
 
 reset --seed 20261110

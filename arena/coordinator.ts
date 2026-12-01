@@ -17,9 +17,10 @@ import * as ratings from '../server/ratings';
 import * as sim from '../server/sim';
 import type * as system from '../server/system';
 import * as teams from '../server/teams';
-import {copyFileAtomic, formatUtcDate, root, toID, writeFileAtomic} from '../static/util';
+import {formatUtcDate, root, toID, writeFileAtomic} from '../static/util';
 
 import * as arbiter from './arbiter';
+import * as archive from './archive';
 import * as db from './db';
 import * as engine from './engine';
 import * as packages from './packages';
@@ -1294,9 +1295,10 @@ export class Coordinator {
     return undefined;
   }
 
-  // The coordinator owns daily `.7z` log compression for all ladders on UTC day rollover (plus
-  // `<ladderId>-logs.tar` assembly/upload for `random` and retired `pools`). `archive.sh` owns
-  // only `/Volumes/Archive` mount checks, SQLite `.backup`/zstd, monthly `.tar` rollups, and GCS.
+  // The coordinator owns daily `.tar.zst` log compression for all ladders on UTC day rollover
+  // (plus flat `<ladderId>-logs.tar.zst` assembly/upload for `random` and retired `pools`).
+  // `archive.sh` owns `/Volumes/Archive` mount checks, SQLite `.backup`/zstd, monthly `.tar.zst`
+  // rollups, and GCS.
   compressCompletedDays(ladderId: string, excludeDay?: string): boolean {
     const ladderDir = path.join(this.dirs.logs, ladderId);
     if (!fs.existsSync(ladderDir)) return false;
@@ -1316,44 +1318,32 @@ export class Coordinator {
 
       const monthDir = path.join(ladderDir, yearMonth);
       fs.mkdirSync(monthDir, {recursive: true, mode: 0o700});
-      const dayArchive = path.join(monthDir, `${day}.7z`);
-      // Stage `.log` files in internal `this.dirs.staging` so non-Apple Homebrew `7z` never
-      // opens external USB `/Volumes/Archive` directly under macOS TCC.
-      const stageDir = path.join(this.dirs.staging, `7z-${process.pid}-${Date.now()}`);
-      const stageArchive = path.join(stageDir, `${day}.7z`);
-      fs.rmSync(stageDir, {recursive: true, force: true});
+      const dayArchive = path.join(monthDir, `${day}.tar.zst`);
       try {
-        fs.mkdirSync(stageDir, {recursive: true, mode: 0o700});
-        for (const f of logFiles) {
-          fs.copyFileSync(path.join(dayDir, f), path.join(stageDir, f));
-        }
-        const sevenZipArgs = this.devMode
-          ? ['a', '-t7z', '-m0=lzma2', '-mx=1', '-md=64k', stageArchive, '*.log']
-          : [
-            'a', '-t7z', '-m0=lzma2', '-mx=9', '-mfb=64', '-md=64m', '-ms=on',
-            stageArchive, '*.log',
-          ];
-        execFileSync('7z', sevenZipArgs, {cwd: stageDir, stdio: 'ignore', timeout: 60_000});
-        execFileSync('7z', ['t', stageArchive], {stdio: 'ignore', timeout: 30_000});
-        copyFileAtomic(stageArchive, dayArchive);
+        archive.packDirectoryLogs(dayDir, dayArchive, {
+          prefix: day,
+          preset: this.devMode ? 'fast' : 'solid',
+        });
         fs.rmSync(dayDir, {recursive: true, force: true});
         compressedAny = true;
       } catch (err) {
         const errMsg = err instanceof Error ? err.message : String(err);
         console.error(`Failed to compress daily archive ${dayArchive}:`, err);
         this.notifyAlert({
-          key: `archive-7z:${ladderId}`,
+          key: `archive-zst:${ladderId}`,
           message: `Daily log compression failed for ${ladderId} (${day})`,
           detail: errMsg,
         });
-      } finally {
-        fs.rmSync(stageDir, {recursive: true, force: true});
       }
     }
     return compressedAny;
   }
 
-  async publishLadderArchive(ladderId: string, excludeDay?: string): Promise<boolean> {
+  async publishLadderArchive(
+    ladderId: string,
+    excludeDay?: string,
+    preset: archive.CompressionPreset = this.devMode ? 'fast' : 'solid'
+  ): Promise<boolean> {
     const ladderDir = path.join(this.dirs.logs, ladderId);
     if (!fs.existsSync(ladderDir)) return false;
 
@@ -1363,7 +1353,7 @@ export class Coordinator {
     const archivedMonths = new Set<string>();
     const archiveMembers: string[] = [];
     for (const entry of entries) {
-      if (entry.isFile() && /^\d{4}-\d{2}\.tar$/.test(entry.name)) {
+      if (entry.isFile() && /^\d{4}-\d{2}\.tar\.zst$/.test(entry.name)) {
         archivedMonths.add(entry.name.slice(0, 7));
         archiveMembers.push(entry.name);
       }
@@ -1373,30 +1363,24 @@ export class Coordinator {
       if (archivedMonths.has(entry.name)) continue;
       const monthDir = path.join(ladderDir, entry.name);
       for (const f of fs.readdirSync(monthDir).sort()) {
-        if (f.endsWith('.7z')) archiveMembers.push(path.join(entry.name, f));
+        if (f.endsWith('.tar.zst')) archiveMembers.push(path.join(entry.name, f));
       }
     }
     if (archiveMembers.length === 0) return false;
     archiveMembers.sort();
 
-    const tarPath = path.join(ladderDir, `${ladderId}-logs.tar`);
-    const tmpTar = `${tarPath}.tmp.${process.pid}`;
+    const archivePath = path.join(ladderDir, `${ladderId}-logs.tar.zst`);
     try {
-      fs.rmSync(tmpTar, {force: true});
-      execFileSync(
-        'tar',
-        ['-cf', tmpTar, '-C', ladderDir, ...archiveMembers],
-        {stdio: 'ignore', timeout: 60_000}
-      );
-      fs.renameSync(tmpTar, tarPath);
-      const bytes = fs.readFileSync(tarPath);
+      const inputPaths = archiveMembers.map(rel => path.join(ladderDir, rel));
+      const count = await archive.mergeTarZst(inputPaths, archivePath, {preset});
+      if (count === 0) return false;
+      const bytes = fs.readFileSync(archivePath);
       await this.client.uploadLadderArchive(ladderId, bytes);
       this.archivePublishCooldownByLadder.delete(ladderId);
       return true;
     } catch (err) {
-      fs.rmSync(tmpTar, {force: true});
       const errMsg = err instanceof Error ? err.message : String(err);
-      console.error(`Failed to build/upload ${ladderId}-logs.tar:`, err);
+      console.error(`Failed to build/upload ${ladderId}-logs.tar.zst:`, err);
       this.notifyAlert({
         key: `archive-upload:${ladderId}`,
         message: `Ladder archive upload failed for ${ladderId}`,
@@ -1417,7 +1401,11 @@ export class Coordinator {
       if (this.draining || shouldYield?.()) break;
       const retryAfter = this.archivePublishCooldownByLadder.get(ladderId);
       if (retryAfter !== undefined && nowSeconds < retryAfter) continue;
-      const ok = await this.publishLadderArchive(ladderId);
+      const ok = await this.publishLadderArchive(
+        ladderId,
+        undefined,
+        this.devMode ? 'fast' : 'solid'
+      );
       if (ok) {
         published++;
       } else {
@@ -1441,7 +1429,7 @@ export class Coordinator {
     this.lastArchivedDayByLadder.set(ladderId, today);
     const compressed = this.compressCompletedDays(ladderId, today);
     if (teamMode === 'random' && (compressed || prev !== undefined)) {
-      await this.publishLadderArchive(ladderId, today);
+      await this.publishLadderArchive(ladderId, today, this.devMode ? 'fast' : 'rolling');
     }
   }
 

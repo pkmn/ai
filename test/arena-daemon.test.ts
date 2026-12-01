@@ -190,7 +190,7 @@ describe('Coordinator HTTP & TournamentCoordinator', () => {
 
           expect(await coord.publishLadderArchive('gen9randombattle202611')).toBe(true);
           expect(
-            fs.existsSync(path.join(randLogDir, 'gen9randombattle202611-logs.tar'))
+            fs.existsSync(path.join(randLogDir, 'gen9randombattle202611-logs.tar.zst'))
           ).toBe(true);
         } finally {
           stateDb.close();
@@ -199,7 +199,7 @@ describe('Coordinator HTTP & TournamentCoordinator', () => {
     );
   }, 15_000);
 
-  test('executes pools ladder VGC matches and publishes retired tar archive via runDaemon',
+  test('executes pools ladder VGC matches and publishes retired .tar.zst archive via runDaemon',
     async () => {
       await withRealArenaServer(
         tmpDir,
@@ -319,7 +319,7 @@ describe('Coordinator HTTP & TournamentCoordinator', () => {
 
             expect(fs.existsSync(vgcPrivDir)).toBe(false);
             expect(
-              fs.existsSync(path.join(vgcPubDir, 'gen9championsvgc2026regmc-logs.tar'))
+              fs.existsSync(path.join(vgcPubDir, 'gen9championsvgc2026regmc-logs.tar.zst'))
             ).toBe(true);
             expect(
               fs.existsSync(path.join(vgcPubDir, 'gen9championsvgc2026regmc-0000001a.log'))

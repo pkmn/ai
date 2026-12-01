@@ -2124,7 +2124,7 @@ describe('Arena binary archive uploads', () => {
   let ctrl: ReturnType<typeof arena.register>;
   let srv: {baseUrl: string; close: () => Promise<void>};
   let events: string[];
-  const archiveBytes = Buffer.from('377abcaf271c-mock-7z-archive-payload', 'utf8');
+  const archiveBytes = Buffer.from('28b52ffd-mock-tar-zst-archive-payload', 'utf8');
   const expectedSha = crypto.createHash('sha256').update(archiveBytes).digest('hex');
 
   beforeEach(async () => {
@@ -2171,7 +2171,7 @@ describe('Arena binary archive uploads', () => {
   const putBinary = async (route: string, shaHeader?: string) => {
     const headers: Record<string, string> = {
       Authorization: `Bearer ${ARENA_SECRET}`,
-      'Content-Type': 'application/x-7z-compressed',
+      'Content-Type': 'application/zstd',
     };
     if (shaHeader) headers['X-Content-SHA256'] = shaHeader;
     const res = await fetch(`${srv.baseUrl}${route}`, {method: 'PUT', headers, body: archiveBytes});
@@ -2199,7 +2199,7 @@ describe('Arena binary archive uploads', () => {
     );
     expect(okLadder.status).toBe(200);
     expect(okLadder.data.archiveHref).toBe(
-      '/arena/ladders/gen9championsvgc2026regmc/gen9championsvgc2026regmc-logs.tar'
+      '/arena/ladders/gen9championsvgc2026regmc/gen9championsvgc2026regmc-logs.tar.zst'
     );
     expect(events).toEqual(['archive-published']);
   });
@@ -2312,7 +2312,7 @@ describe('Arena binary archive uploads', () => {
     );
     expect(okRand.status).toBe(200);
     expect(okRand.data.archiveHref).toBe(
-      '/arena/ladders/gen9randombattle20261109/gen9randombattle20261109-logs.tar'
+      '/arena/ladders/gen9randombattle20261109/gen9randombattle20261109-logs.tar.zst'
     );
     expect(okRand.data.teamsHref).toBeUndefined();
     expect(
@@ -2322,7 +2322,7 @@ describe('Arena binary archive uploads', () => {
           'arena',
           'ladders',
           'gen9randombattle20261109',
-          'gen9randombattle20261109-logs.tar'
+          'gen9randombattle20261109-logs.tar.zst'
         )
       )
     ).toEqual(archiveBytes);
@@ -4703,17 +4703,22 @@ describe('createServerApp production HTTP hardening', () => {
     expect(missingHsts).toEqual([]);
   });
 
-  test('nginx disables 30d caching on daily-overwritten .tar archives', () => {
+  test('nginx disables 30d caching on daily-overwritten ladder .tar.zst archives', () => {
     const conf = fs.readFileSync(root('config', 'nginx.conf'), 'utf8');
-    const tarIdx = conf.indexOf('location ~* \\.tar$ {');
-    const sevenZIdx = conf.indexOf('location ~* \\.7z$ {');
-    expect(tarIdx).toBeGreaterThan(0);
-    expect(sevenZIdx).toBeGreaterThan(0);
-    const tarBlock = conf.slice(tarIdx, conf.indexOf('}', tarIdx) + 1);
-    const sevenZBlock = conf.slice(sevenZIdx, conf.indexOf('}', sevenZIdx) + 1);
-    expect(tarBlock).toContain('expires -1;');
-    expect(tarBlock).not.toContain('add_header');
-    expect(sevenZBlock).toContain('expires 30d;');
+    const ladderIdx = conf.indexOf(
+      'location ~* ^/arena/ladders/[^/]+/[^/]+\\.tar\\.zst$ {'
+    );
+    const tourneyIdx = conf.indexOf(
+      'location ~* ^/arena/tournaments/[^/]+/[^/]+\\.tar\\.zst$ {'
+    );
+    expect(ladderIdx).toBeGreaterThan(0);
+    expect(tourneyIdx).toBeGreaterThan(0);
+    const ladderBlock = conf.slice(ladderIdx, conf.indexOf('}', ladderIdx) + 1);
+    const tourneyBlock = conf.slice(tourneyIdx, conf.indexOf('}', tourneyIdx) + 1);
+    expect(ladderBlock).toContain('expires -1;');
+    expect(ladderBlock).not.toContain('add_header');
+    expect(tourneyBlock).toContain('expires 30d;');
+    expect(tourneyBlock).not.toContain('add_header');
   });
 
   test('nginx hardens /arena/viewer/ CSP directives', () => {

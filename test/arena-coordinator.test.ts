@@ -6,6 +6,7 @@ import * as path from 'path';
 
 import * as arenaIndex from '../arena';
 import * as arbiter from '../arena/arbiter';
+import * as archive from '../arena/archive';
 import * as coordinator from '../arena/coordinator';
 import * as arenaDb from '../arena/db';
 import * as engine from '../arena/engine';
@@ -731,7 +732,7 @@ describe('Coordinator', () => {
         expect(h.heartbeats.length).toBeGreaterThan(0);
         expect(
           fs.existsSync(path.join(
-            h.archiveLogsDir, 'gen9customgame', '1970-01', '1970-01-01.7z'
+            h.archiveLogsDir, 'gen9customgame', '1970-01', '1970-01-01.tar.zst'
           ))
         ).toBe(true);
         expect(h.stateDb.getMatchCheckpoint('gen9customgame-0000098')?.status).toBe('aborted');
@@ -741,7 +742,7 @@ describe('Coordinator', () => {
       }
     });
 
-  test('compressCompletedDays compresses past days into YYYY-MM/YYYY-MM-DD.7z', () => {
+  test('compressCompletedDays compresses past days into YYYY-MM/YYYY-MM-DD.tar.zst', () => {
     const h = createMockCoordHarness('compress-days');
     try {
       const pastDayDir = path.join(h.archiveLogsDir, 'gen1ou', '2026-11-18');
@@ -752,14 +753,107 @@ describe('Coordinator', () => {
       fs.writeFileSync(path.join(todayDir, 'gen1ou-0000002a.log'), '|start\n|win|B\n');
 
       expect(h.coord.compressCompletedDays('gen1ou', '2026-11-19')).toBe(true);
-      expect(
-        fs.existsSync(path.join(h.archiveLogsDir, 'gen1ou', '2026-11', '2026-11-18.7z'))
-      ).toBe(true);
+      const dayArchive = path.join(h.archiveLogsDir, 'gen1ou', '2026-11', '2026-11-18.tar.zst');
+      expect(fs.existsSync(dayArchive)).toBe(true);
       expect(fs.existsSync(pastDayDir)).toBe(false);
       expect(fs.existsSync(path.join(todayDir, 'gen1ou-0000002a.log'))).toBe(true);
+      expect(archive.listTarZstEntries(dayArchive).map(e => ({
+        name: e.name,
+        text: e.data.toString('utf8'),
+      }))).toEqual([
+        {name: '2026-11-18/gen1ou-0000001a.log', text: '|start\n|win|A\n'},
+      ]);
     } finally {
       h.stateDb.close();
     }
+  });
+
+  test('publishLadderArchive stream-merges monthly and daily .tar.zst into one flat .tar.zst',
+    async () => {
+      const h = createMockCoordHarness('merge-flat-zst');
+      try {
+        let uploadedBytes: Uint8Array | undefined;
+        h.coord = new coordinator.Coordinator({
+          client: {
+            uploadLadderArchive: (_id: string, bytes: Uint8Array) => {
+              uploadedBytes = bytes;
+              return Promise.resolve({
+                ok: true,
+                ladderId: _id,
+                archiveHref: '',
+                bytes: bytes.length,
+                sha256: '',
+              });
+            },
+          } as unknown as serverArena.Client,
+          stateDb: h.stateDb,
+          baselineSpec: {mode: 'native', target: defaultAgentScript},
+          rootDir: path.dirname(h.dirs.logs),
+          devMode: true,
+        });
+
+        const ladderDir = path.join(h.archiveLogsDir, 'gen9rand');
+        const octDay1 = path.join(ladderDir, '2026-10-30');
+        const octDay2 = path.join(ladderDir, '2026-10-31');
+        const novDay1 = path.join(ladderDir, '2026-11-01');
+        fs.mkdirSync(octDay1, {recursive: true});
+        fs.mkdirSync(octDay2, {recursive: true});
+        fs.mkdirSync(novDay1, {recursive: true});
+        fs.writeFileSync(path.join(octDay1, 'm1a.log'), '|win|Oct1\n');
+        fs.writeFileSync(path.join(octDay2, 'm2a.log'), '|win|Oct2\n');
+        fs.writeFileSync(path.join(novDay1, 'm3a.log'), '|win|Nov1\n');
+
+        // Pack October days and roll them into a monthly 2026-10.tar.zst archive.
+        expect(h.coord.compressCompletedDays('gen9rand', '2026-11-02')).toBe(true);
+        const octMonthArchive = path.join(ladderDir, '2026-10.tar.zst');
+        const octInputs = [
+          path.join(ladderDir, '2026-10', '2026-10-30.tar.zst'),
+          path.join(ladderDir, '2026-10', '2026-10-31.tar.zst'),
+        ];
+        expect(await archive.mergeTarZst(octInputs, octMonthArchive, {preset: 'fast'})).toBe(2);
+        fs.rmSync(path.join(ladderDir, '2026-10'), {recursive: true, force: true});
+
+        // Publish combines rolled-up 2026-10.tar.zst + current-month 2026-11/2026-11-01.tar.zst.
+        expect(await h.coord.publishLadderArchive('gen9rand', '2026-11-02')).toBe(true);
+        const published = path.join(ladderDir, 'gen9rand-logs.tar.zst');
+        expect(fs.existsSync(published)).toBe(true);
+        expect(uploadedBytes).toEqual(fs.readFileSync(published));
+
+        // Verify flat entries in-process AND via system `tar -tf`.
+        expect(archive.listTarZstEntries(published).map(e => ({
+          name: e.name,
+          text: e.data.toString('utf8'),
+        }))).toEqual([
+          {name: '2026-10-30/m1a.log', text: '|win|Oct1\n'},
+          {name: '2026-10-31/m2a.log', text: '|win|Oct2\n'},
+          {name: '2026-11-01/m3a.log', text: '|win|Nov1\n'},
+        ]);
+        const tarList = execFileSync('tar', ['-tf', published], {encoding: 'utf8'})
+          .trim()
+          .split('\n');
+        expect(tarList).toEqual([
+          '2026-10-30/m1a.log',
+          '2026-10-31/m2a.log',
+          '2026-11-01/m3a.log',
+        ]);
+      } finally {
+        h.stateDb.close();
+      }
+    });
+
+  test('verifyTarZst rejects corrupted zstd frames', async () => {
+    const dir = fs.mkdtempSync(path.join(tmpDir, 'bad-zst-'));
+    const logDir = path.join(dir, '2026-11-01');
+    fs.mkdirSync(logDir, {recursive: true});
+    fs.writeFileSync(path.join(logDir, 'm1a.log'), '|start\n|win|A\n');
+    const out = path.join(dir, '2026-11-01.tar.zst');
+    archive.packDirectoryLogs(logDir, out, {prefix: '2026-11-01', preset: 'fast'});
+    await expect(archive.verifyTarZst(out)).resolves.toBeUndefined();
+
+    const buf = fs.readFileSync(out);
+    buf[buf.length - 1] ^= 0xff;
+    fs.writeFileSync(out, buf);
+    await expect(archive.verifyTarZst(out)).rejects.toThrow();
   });
 
   test('retains 401 outbox items while skipping unregistered local agents', async () => {
@@ -1253,7 +1347,9 @@ describe('Coordinator', () => {
       const played = await h.coord.playNextScheduledMatch([h.ladderSnap]);
       expect(played).toBeUndefined();
       expect(
-        fs.existsSync(path.join(h.archiveLogsDir, 'gen9customgame', '2020-01', '2020-01-01.7z'))
+        fs.existsSync(
+          path.join(h.archiveLogsDir, 'gen9customgame', '2020-01', '2020-01-01.tar.zst')
+        )
       ).toBe(true);
       expect(fs.existsSync(pastDayDir)).toBe(false);
     } finally {
@@ -1261,16 +1357,16 @@ describe('Coordinator', () => {
     }
   });
 
-  test('archive.sh writes monthly tarballs atomically via temporary file', () => {
+  test('archive.sh merges monthly .tar.zst archives atomically via arena/archive CLI', () => {
     const script = fs.readFileSync(root('arena', 'scripts', 'archive.sh'), 'utf8');
-    const tmpIdx = script.search(/TMP_TAR=".*TAR_PATH.*\.tmp\.\$\$"/);
-    const tarIdx = script.indexOf('tar -cf "$TMP_TAR" -C "$LADDER_DIR" "$PREV_MONTH"');
-    const mvIdx = script.indexOf('mv -f "$TMP_TAR" "$TAR_PATH"');
+    const monthIdx = script.search(/MONTH_ARCHIVE=".*LADDER_DIR.*PREV_MONTH.*\.tar\.zst"/);
+    const mergeIdx = script.search(
+      /node \/opt\/arena\/repo\/build\/arena\/archive merge --preset=solid "\$MONTH_ARCHIVE"/
+    );
     const rmIdx = script.search(/rm -rf ".*LADDER_DIR.*PREV_MONTH.*"/);
-    expect(tmpIdx).toBeGreaterThan(0);
-    expect(tarIdx).toBeGreaterThan(tmpIdx);
-    expect(mvIdx).toBeGreaterThan(tarIdx);
-    expect(rmIdx).toBeGreaterThan(mvIdx);
+    expect(monthIdx).toBeGreaterThan(0);
+    expect(mergeIdx).toBeGreaterThan(monthIdx);
+    expect(rmIdx).toBeGreaterThan(mergeIdx);
   });
 
   test('archive.sh stages SQLite backup and zstd compression outside /Volumes/Archive', () => {
@@ -1567,13 +1663,15 @@ describe('Coordinator', () => {
     try {
       const ladderDir = path.join(h.dirs.logs, 'gen9vgc2026regf20260401');
       fs.mkdirSync(ladderDir, {recursive: true});
-      fs.writeFileSync(path.join(ladderDir, '2026-04.tar'), 'dummy-tar');
+      fs.writeFileSync(path.join(ladderDir, '2026-04.tar.zst'), 'dummy-zst');
       h.coord.requestDrain();
       expect(await h.coord.publishArchivedPoolsLadders(
         ['gen9vgc2026regf20260401'],
         1_760_000_000
       )).toBe(0);
-      expect(fs.existsSync(path.join(ladderDir, 'gen9vgc2026regf20260401-logs.tar'))).toBe(false);
+      expect(
+        fs.existsSync(path.join(ladderDir, 'gen9vgc2026regf20260401-logs.tar.zst'))
+      ).toBe(false);
     } finally {
       h.stateDb.close();
     }
@@ -1584,13 +1682,15 @@ describe('Coordinator', () => {
     try {
       const ladderDir = path.join(h.dirs.logs, 'gen9vgc2026regf20260402');
       fs.mkdirSync(ladderDir, {recursive: true});
-      fs.writeFileSync(path.join(ladderDir, '2026-04.tar'), 'dummy-tar');
+      fs.writeFileSync(path.join(ladderDir, '2026-04.tar.zst'), 'dummy-zst');
       expect(await h.coord.publishArchivedPoolsLadders(
         ['gen9vgc2026regf20260402'],
         1_760_000_000,
         () => true
       )).toBe(0);
-      expect(fs.existsSync(path.join(ladderDir, 'gen9vgc2026regf20260402-logs.tar'))).toBe(false);
+      expect(
+        fs.existsSync(path.join(ladderDir, 'gen9vgc2026regf20260402-logs.tar.zst'))
+      ).toBe(false);
     } finally {
       h.stateDb.close();
     }

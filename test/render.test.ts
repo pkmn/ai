@@ -2737,8 +2737,8 @@ describe('JSON route parity & retired pool archives', () => {
       try {
         expect((await h.getRaw('/arena/ladders/gen9championsvgc2026regmc/teams.json')).status)
           .toBe(404);
-        const dummyArchive = path.join(tmpDir, 'source-archive.7z');
-        fs.writeFileSync(dummyArchive, 'mock-7z-full-battle-logs', 'utf8');
+        const dummyArchive = path.join(tmpDir, 'source-archive.tar.zst');
+        fs.writeFileSync(dummyArchive, 'mock-tar-zst-full-battle-logs', 'utf8');
 
         await expect(runPkmnCli(
           ['publish-ladder-archive', 'gen9championsvgc2026regmc', dummyArchive],
@@ -2758,8 +2758,8 @@ describe('JSON route parity & retired pool archives', () => {
       const h = await startRenderHarness({db, publicDir: tmpPublic, now: NOW});
       try {
         db.setLadderStatus('gen1ou20261109', 'archived', NOW);
-        const dummyArchive = path.join(tmpDir, 'source-archive.7z');
-        fs.writeFileSync(dummyArchive, 'mock-7z-full-battle-logs', 'utf8');
+        const dummyArchive = path.join(tmpDir, 'source-archive.tar.zst');
+        fs.writeFileSync(dummyArchive, 'mock-tar-zst-full-battle-logs', 'utf8');
 
         await expect(runPkmnCli(
           ['publish-ladder-archive', 'gen1ou20261109', dummyArchive],
@@ -2794,8 +2794,8 @@ describe('JSON route parity & retired pool archives', () => {
       expect(activeHtml).not.toContain(jaxHash);
 
       db.setLadderStatus('gen9championsvgc2026regmc', 'archived', NOW);
-      const dummyArchive = path.join(tmpDir, 'source-archive.7z');
-      fs.writeFileSync(dummyArchive, 'mock-7z-full-battle-logs', 'utf8');
+      const dummyArchive = path.join(tmpDir, 'source-archive.tar.zst');
+      fs.writeFileSync(dummyArchive, 'mock-tar-zst-full-battle-logs', 'utf8');
 
       await runPkmnCli(
         ['publish-tournament-archive', '1', dummyArchive],
@@ -2848,7 +2848,7 @@ describe('JSON route parity & retired pool archives', () => {
         '/arena/ladders/gen9championsvgc2026regmc/index.json'
       );
       expect(vgcLadderJson.archiveHref).toBe(
-        '/arena/ladders/gen9championsvgc2026regmc/gen9championsvgc2026regmc-logs.tar'
+        '/arena/ladders/gen9championsvgc2026regmc/gen9championsvgc2026regmc-logs.tar.zst'
       );
       expect(vgcLadderJson.teamsHref).toBe(
         '/arena/ladders/gen9championsvgc2026regmc/teams.json'
@@ -2857,7 +2857,7 @@ describe('JSON route parity & retired pool archives', () => {
       const tour1Json = await h.getJson<{archiveHref?: string}>(
         '/arena/tournaments/1/index.json'
       );
-      expect(tour1Json.archiveHref).toBe('/arena/tournaments/1/1-replays.7z');
+      expect(tour1Json.archiveHref).toBe('/arena/tournaments/1/1-replays.tar.zst');
     } finally {
       await h.close();
     }
@@ -2866,8 +2866,8 @@ describe('JSON route parity & retired pool archives', () => {
   test('publishes log archives on active random ladders via publish-ladder-archive', async () => {
     const h = await startRenderHarness({db, publicDir: tmpPublic, now: NOW});
     try {
-      const dummyArchive = path.join(tmpDir, 'rand-archive.7z');
-      fs.writeFileSync(dummyArchive, 'mock-7z-rand-battle-logs', 'utf8');
+      const dummyArchive = path.join(tmpDir, 'rand-archive.tar.zst');
+      fs.writeFileSync(dummyArchive, 'mock-tar-zst-rand-battle-logs', 'utf8');
 
       await runPkmnCli(
         ['publish-ladder-archive', 'gen9randombattle20261109', dummyArchive],
@@ -2878,13 +2878,13 @@ describe('JSON route parity & retired pool archives', () => {
         '/arena/ladders/rand/index.json'
       );
       expect(randJson.archiveHref).toBe(
-        '/arena/ladders/gen9randombattle20261109/gen9randombattle20261109-logs.tar'
+        '/arena/ladders/gen9randombattle20261109/gen9randombattle20261109-logs.tar.zst'
       );
       expect(randJson.teamsHref).toBeUndefined();
 
       const randHtml = await h.getText('/arena/ladders/rand/');
       expect(randHtml).toContain('Data:');
-      expect(randHtml).toContain('gen9randombattle20261109-logs.tar');
+      expect(randHtml).toContain('gen9randombattle20261109-logs.tar.zst');
       expect(randHtml).not.toContain('index.json');
     } finally {
       await h.close();
@@ -2981,8 +2981,8 @@ describe('JSON route parity & retired pool archives', () => {
     );
     fs.writeFileSync(path.join(randDir, `${recent.id}b.log`), '|win|Jaxcalibur\n', 'utf8');
     fs.writeFileSync(
-      path.join(randDir, 'gen9randombattle20261109-logs.tar'),
-      Buffer.from('tar'),
+      path.join(randDir, 'gen9randombattle20261109-logs.tar.zst'),
+      Buffer.from('zst'),
       'utf8'
     );
 
@@ -3015,7 +3015,7 @@ describe('JSON route parity & retired pool archives', () => {
       expect(p1Text).not.toContain('250/250');
       const randLadderHtml = await h.getText('/arena/ladders/rand/');
       const matchupsIdx = randLadderHtml.indexOf('<section id="matchups"');
-      const archiveIdx = randLadderHtml.indexOf('gen9randombattle20261109-logs.tar');
+      const archiveIdx = randLadderHtml.indexOf('gen9randombattle20261109-logs.tar.zst');
       expect(matchupsIdx).toBeGreaterThan(0);
       expect(archiveIdx).toBeGreaterThan(matchupsIdx);
     } finally {

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # arena/scripts/archive.sh
-# Daily SQLite WAL-safe .backup + zstd, 1st-of-month .tar rollup, and GCS rsync on the Mac mini.
-# (Daily `.7z` log compression and `<ladderId>-logs.tar` upload are owned by `arena/coordinator.ts`.)
+# Daily SQLite WAL-safe .backup + zstd, 1st-of-month .tar.zst rollup, and GCS rsync on the Mac mini.
+# (Daily `.tar.zst` log compression and `<ladderId>-logs.tar.zst` upload are owned by `arena/coordinator.ts`.)
 set -euo pipefail
 shopt -s nullglob
 
@@ -26,7 +26,6 @@ umask 077
 ERR_LOG="${STAGE_DIR}/archive-err.$$.log"
 TMP_DB=""
 TMP_ZST=""
-TMP_TAR=""
 BACKUP_AT=""
 BACKUP_BYTES=""
 GCS_SYNCED_AT=""
@@ -97,7 +96,6 @@ on_exit() {
   fi
   [[ -n "$TMP_DB" ]] && rm -f "$TMP_DB" "${TMP_DB}.zst"
   [[ -n "$TMP_ZST" ]] && rm -f "$TMP_ZST"
-  [[ -n "$TMP_TAR" ]] && rm -f "$TMP_TAR"
   rm -f "$ERR_LOG"
 }
 exec 3>&2 2>"$ERR_LOG"
@@ -138,8 +136,8 @@ if [[ -f "$STATE_DB" ]]; then
   find "$BACKUP_DIR" -name "arena-state-*.sqlite.zst" -mtime +30 -delete
 fi
 
-# 1b. Run optional private telemetry audit script before any 1st-of-month `.tar` rollup deletes
-# previous-month `YYYY-MM/*.7z` directories (writes `/opt/arena/state/audit-status.json`).
+# 1b. Run optional private telemetry audit script before any 1st-of-month `.tar.zst` rollup
+# compacts previous-month `YYYY-MM/*.tar.zst` directories (writes `/opt/arena/state/audit-status.json`).
 if [[ -x "/opt/arena/repo/private/audit" ]]; then
   "/opt/arena/repo/private/audit" \
     --logs "$LOG_ROOT" \
@@ -149,22 +147,19 @@ if [[ -x "/opt/arena/repo/private/audit" ]]; then
     --alert || true
 fi
 
-# 2. On the 1st of each month, bundle the previous month's .7z files into a single .tar
+# 2. On the 1st of each month, stream-merge the previous month's daily `.tar.zst` files into one
+# solid `<YYYY-MM>.tar.zst` via Node's built-in libzstd (TCC-safe on `/Volumes/Archive`).
 if [[ "$(date -u +%d)" == "01" ]]; then
   PREV_MONTH="$(date -u -v-1m +%Y-%m 2>/dev/null || date -u -d 'last month' +%Y-%m)"
   for LADDER_DIR in "$LOG_ROOT"/*; do
     [[ -d "${LADDER_DIR}/${PREV_MONTH}" ]] || continue
-    TAR_PATH="${LADDER_DIR}/${PREV_MONTH}.tar"
-    if [[ ! -f "$TAR_PATH" ]]; then
-      TMP_TAR="${TAR_PATH}.tmp.$$"
-      rm -f "$TMP_TAR"
-      if tar -cf "$TMP_TAR" -C "$LADDER_DIR" "$PREV_MONTH"; then
-        mv -f "$TMP_TAR" "$TAR_PATH"
-        rm -rf "${LADDER_DIR:?}/${PREV_MONTH}"
-      else
-        rm -f "$TMP_TAR"
-        exit 1
+    MONTH_ARCHIVE="${LADDER_DIR}/${PREV_MONTH}.tar.zst"
+    if [[ ! -f "$MONTH_ARCHIVE" ]]; then
+      DAY_ARCHIVES=("${LADDER_DIR}/${PREV_MONTH}"/*.tar.zst)
+      if (( ${#DAY_ARCHIVES[@]} > 0 )); then
+        node /opt/arena/repo/build/arena/archive merge --preset=solid "$MONTH_ARCHIVE" "${DAY_ARCHIVES[@]}"
       fi
+      rm -rf "${LADDER_DIR:?}/${PREV_MONTH}"
     fi
   done
 fi

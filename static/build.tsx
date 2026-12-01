@@ -802,7 +802,7 @@ const build = async (rebuild?: boolean) => {
           rel === 'battles/index.html' ||
           (runningTournament !== undefined &&
             rel === `tournaments/${runningTournament.id}/index.html`) ||
-          /\.(?:7z|log|tar)$/i.test(entry.name);
+          /(?:\.tar\.zst|\.log)$/i.test(entry.name);
         if (!keep) nodeFs.unlinkSync(full);
       }
     };

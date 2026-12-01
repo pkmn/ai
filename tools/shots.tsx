@@ -159,12 +159,12 @@ function setupRotatedSeasons(
 ): () => void {
   const archiveDir = path.join(fixture.publicDir, 'arena', 'ladders', VGC_LADDER_ID);
   const privateDir = path.join(fixture.publicDir, 'arena', 'ladders', '.private', VGC_LADDER_ID);
-  const archiveFile = path.join(archiveDir, `${VGC_LADDER_ID}-logs.tar`);
+  const archiveFile = path.join(archiveDir, `${VGC_LADDER_ID}-logs.tar.zst`);
   const writeArchive = mode === 'archived';
   if (writeArchive) {
     arena.promoteArchivedPoolsLogs(fixture.publicDir, VGC_LADDER_ID);
     fs.mkdirSync(archiveDir, {recursive: true});
-    fs.writeFileSync(archiveFile, Buffer.from('mock-tar-vgc-logs'));
+    fs.writeFileSync(archiveFile, zlib.zstdCompressSync(Buffer.alloc(1024)));
   }
   return withSavepoint(
     fixture,
@@ -2896,7 +2896,7 @@ async function startFixture(): Promise<Fixture> {
     const isStaticArenaAsset = (
       parsed.pathname === '/arena/viewer' ||
       parsed.pathname.startsWith('/arena/viewer/') ||
-      /\.(?:7z|tar)$/i.test(parsed.pathname) ||
+      /\.tar\.zst$/i.test(parsed.pathname) ||
       (/\.log$/i.test(parsed.pathname) && !parsed.search)
     );
     if (isStaticArenaAsset) {

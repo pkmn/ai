@@ -55,8 +55,8 @@ const USAGE = [
     '[--status <scheduled|running|completed>]',
   '  set-tournament-status <id> <scheduled|running|completed>',
   '  seed-tournament <id>',
-  '  publish-tournament-archive <id> <archive.7z>',
-  '  publish-ladder-archive <ladder_id> <archive.tar>',
+  '  publish-tournament-archive <id> <archive.tar.zst>',
+  '  publish-ladder-archive <ladder_id> <archive.tar.zst>',
   '  lookup-smogon <username|slug.id|id|url>',
   '  announce [--dry-run] [--channel <id>]',
   '  notify-staff <message> [--key <key>] [--cooldown <seconds>] [--detail <text>] ' +
@@ -795,7 +795,7 @@ export async function runPkmnCli(argv: string[], options: Options = {}): Promise
       case 'publish-tournament-archive': {
         const [tourneyId, srcFile] = positional.slice(1);
         if (!tourneyId || !srcFile) {
-          throw new Error('Usage: pkmn publish-tournament-archive <id> <archive.7z>');
+          throw new Error('Usage: pkmn publish-tournament-archive <id> <archive.tar.zst>');
         }
         if (!fs.existsSync(srcFile) || !fs.statSync(srcFile).isFile()) {
           throw new Error(`Archive file not found: ${srcFile}`);
@@ -811,7 +811,7 @@ export async function runPkmnCli(argv: string[], options: Options = {}): Promise
           );
         }
         const pub = options.publicDir ?? render.PUBLIC_DIR;
-        const fileName = `${tournament.id}-replays.7z`;
+        const fileName = `${tournament.id}-replays.tar.zst`;
         const dest = path.join(pub, 'arena', 'tournaments', tournament.id, fileName);
         copyFileAtomic(srcFile, dest);
         log(`Published tournament archive -> /arena/tournaments/${tournament.id}/${fileName}`);
@@ -820,7 +820,7 @@ export async function runPkmnCli(argv: string[], options: Options = {}): Promise
       case 'publish-ladder-archive': {
         const [ladderId, srcFile] = positional.slice(1);
         if (!ladderId || !srcFile) {
-          throw new Error('Usage: pkmn publish-ladder-archive <ladder_id> <archive.tar>');
+          throw new Error('Usage: pkmn publish-ladder-archive <ladder_id> <archive.tar.zst>');
         }
         if (!fs.existsSync(srcFile) || !fs.statSync(srcFile).isFile()) {
           throw new Error(`Archive file not found: ${srcFile}`);
@@ -842,7 +842,7 @@ export async function runPkmnCli(argv: string[], options: Options = {}): Promise
           );
         }
         const pub = options.publicDir ?? render.PUBLIC_DIR;
-        const fileName = `${ladder.id}-logs.tar`;
+        const fileName = `${ladder.id}-logs.tar.zst`;
         const dest = path.join(pub, 'arena', 'ladders', ladder.id, fileName);
         if (ladder.team === 'pools') {
           arena.promoteArchivedPoolsLogs(pub, ladder.id);
