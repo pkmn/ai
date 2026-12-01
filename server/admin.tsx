@@ -1276,6 +1276,39 @@ function renderBackupDbPart(b: system.BackupStatus, now: number): util.Child {
   );
 }
 
+function renderBackupGcsPart(b: system.BackupStatus, now: number): util.Child {
+  const stale =
+    b.lastArchiveUploadAt === undefined ||
+    now - b.lastArchiveUploadAt > ARCHIVE_STALE_SECONDS;
+  return (
+    <>
+      {b.lastArchiveUploadAt !== undefined ? (
+        <span className={stale ? 'warn' : 'yes'}>
+          GCS {formatAge(now - b.lastArchiveUploadAt)} ago
+        </span>
+      ) : (
+        <span className='warn'>GCS none</span>
+      )}
+      {b.archiveError && (
+        <span
+          className='sys-line no'
+          {...(b.archiveErrorAt !== undefined
+            ? util.localizedTitle([{prefix: 'Failed ', epoch: b.archiveErrorAt}])
+            : {})}
+        >
+          {b.archiveError}
+          {b.archiveErrorAt !== undefined && (
+            <>
+              {' '}
+              <span className='muted'>({formatAge(now - b.archiveErrorAt)} ago)</span>
+            </>
+          )}
+        </span>
+      )}
+    </>
+  );
+}
+
 function renderHostMeta(info: {
   gitCommit?: string;
   nodeVersion: string;
@@ -1474,12 +1507,6 @@ function renderSystemCards(
   const arenaNetErrs = arenaSys
     ? (arenaSys.network.rxErrors ?? 0) + (arenaSys.network.txErrors ?? 0)
     : 0;
-  const gcsStale = Boolean(
-    arenaSys && (
-      arenaSys.backups.lastArchiveUploadAt === undefined ||
-      now - arenaSys.backups.lastArchiveUploadAt > ARCHIVE_STALE_SECONDS
-    )
-  );
 
   return (
     <>
@@ -1593,7 +1620,11 @@ function renderSystemCards(
           </dd>
 
           <dt>Backups</dt>
-          <dd {...buildBackupTooltip(vps.backups)}>{renderBackupDbPart(vps.backups, now)}</dd>
+          <dd {...buildBackupTooltip(vps.backups)}>
+            {renderBackupDbPart(vps.backups, now)}
+            {' · '}
+            {renderBackupGcsPart(vps.backups, now)}
+          </dd>
 
           <dt>Updates</dt>
           <dd>{renderUpdatesRow(vps.updates)}</dd>
@@ -1712,33 +1743,7 @@ function renderSystemCards(
             <dd {...buildBackupTooltip(arenaSys.backups)}>
               {renderBackupDbPart(arenaSys.backups, now)}
               {' · '}
-              {arenaSys.backups.lastArchiveUploadAt !== undefined ? (
-                <span className={gcsStale ? 'warn' : 'yes'}>
-                  GCS {formatAge(now - arenaSys.backups.lastArchiveUploadAt)} ago
-                </span>
-              ) : (
-                <span className='warn'>GCS none</span>
-              )}
-              {arenaSys.backups.archiveError && (
-                <span
-                  className='sys-line no'
-                  {...(arenaSys.backups.archiveErrorAt !== undefined
-                    ? util.localizedTitle([
-                      {prefix: 'Failed ', epoch: arenaSys.backups.archiveErrorAt},
-                    ])
-                    : {})}
-                >
-                  {arenaSys.backups.archiveError}
-                  {arenaSys.backups.archiveErrorAt !== undefined && (
-                    <>
-                      {' '}
-                      <span className='muted'>
-                        ({formatAge(now - arenaSys.backups.archiveErrorAt)} ago)
-                      </span>
-                    </>
-                  )}
-                </span>
-              )}
+              {renderBackupGcsPart(arenaSys.backups, now)}
             </dd>
 
             <dt>Updates</dt>
@@ -3702,8 +3707,24 @@ export function register(app: polka.Polka, options: Options): Handle {
         arenaFaults24h: db.getRecentFaultSummary(now),
         lastHeartbeatAt: arenaState?.lastHeartbeatAt,
       });
+    const arenaVpsBackup = arenaState?.arenaSystem?.vpsBackup;
+    const vpsWithGcs: system.VpsSystemInfo = arenaVpsBackup
+      ? {
+        ...vps,
+        backups: {
+          ...vps.backups,
+          ...(arenaVpsBackup.lastArchiveUploadAt !== undefined
+            ? {lastArchiveUploadAt: arenaVpsBackup.lastArchiveUploadAt}
+            : {}),
+          ...(arenaVpsBackup.archiveError ? {archiveError: arenaVpsBackup.archiveError} : {}),
+          ...(arenaVpsBackup.archiveError && arenaVpsBackup.archiveErrorAt !== undefined
+            ? {archiveErrorAt: arenaVpsBackup.archiveErrorAt}
+            : {}),
+        },
+      }
+      : vps;
     return {
-      vps,
+      vps: vpsWithGcs,
       ...(arenaState?.arenaSystem ? {arena: arenaState.arenaSystem} : {}),
       ...(arenaState?.lastHeartbeatAt !== undefined
         ? {lastHeartbeatAt: arenaState.lastHeartbeatAt}

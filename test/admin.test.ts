@@ -742,6 +742,63 @@ describe('/admin dashboard & API', () => {
     expect(html).toContain('Failed: {1}');
   });
 
+  test('renders independent GCS status on pkmn.ai vs Arena cards in /admin', async () => {
+    const vpsSyncAt = now - 2 * 3600;
+    const arenaSyncAt = now - 5 * 3600;
+    const vpsErrAt = now - 12 * 60;
+    const hbRes = await fetch(`${baseUrl}/api/arena/heartbeat`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${ARENA_SECRET}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        idle: true,
+        system: {
+          ...makeAuditArenaSys({completedAt: now - 30, gamesScanned: 10, flags: []}),
+          backups: {
+            lastBackupAt: now - 5 * 3600,
+            backupCount: 10,
+            lastArchiveUploadAt: arenaSyncAt,
+            checkedAt: now,
+          },
+          vpsBackup: {
+            lastArchiveUploadAt: vpsSyncAt,
+            archiveError: 'VPS backup pull timed out',
+            archiveErrorAt: vpsErrAt,
+          },
+        },
+      }),
+    });
+    expect(hbRes.status).toBe(200);
+
+    const jsonRes = await fetch(`${baseUrl}/admin.json`, {
+      headers: {Cookie: cookieFor('scheibo')},
+    });
+    const doc = await jsonRes.json() as {
+      system: {
+        vps: {backups: {lastArchiveUploadAt?: number; archiveError?: string}};
+        arena?: {backups: {lastArchiveUploadAt?: number; archiveError?: string}};
+      };
+    };
+    expect(doc.system.vps.backups.lastArchiveUploadAt).toBe(vpsSyncAt);
+    expect(doc.system.vps.backups.archiveError).toBe('VPS backup pull timed out');
+    expect(doc.system.arena?.backups.lastArchiveUploadAt).toBe(arenaSyncAt);
+    expect(doc.system.arena?.backups.archiveError).toBeUndefined();
+
+    const html = await (await fetch(`${baseUrl}/admin/`, {
+      headers: {Cookie: cookieFor('scheibo')},
+    })).text();
+    const vpsCardEnd = html.indexOf('<span class="sys-title">Arena</span>');
+    expect(vpsCardEnd).toBeGreaterThan(0);
+    const vpsCard = html.slice(0, vpsCardEnd);
+    const arenaCard = html.slice(vpsCardEnd);
+    expect(vpsCard).toContain('GCS 2h ago');
+    expect(vpsCard).toContain('VPS backup pull timed out');
+    expect(arenaCard).toContain('GCS 5h ago');
+    expect(arenaCard).not.toContain('VPS backup pull timed out');
+  });
+
   test('renders flagged Audit card below /admin System host cards', async () => {
     const hbRes = await fetch(`${baseUrl}/api/arena/heartbeat`, {
       method: 'POST',

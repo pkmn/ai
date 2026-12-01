@@ -2893,6 +2893,9 @@ async function startFixture(): Promise<Fixture> {
       lastArchiveUploadAt: NOW_SECONDS - 4 * 3600 + 180,
       checkedAt: NOW_SECONDS - 4 * 3600 + 200,
     },
+    vpsBackup: {
+      lastArchiveUploadAt: NOW_SECONDS - 4 * 3600 + 185,
+    },
     audit: {
       completedAt: NOW_SECONDS - 4 * 3600 + 240,
       gamesScanned: 4120,
