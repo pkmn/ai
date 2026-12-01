@@ -458,10 +458,6 @@ function renderFormatSubNode(fmt: Format) {
 }
 
 function renderResultsPane(results: ResultsSummary) {
-  const sorted = [...results.formats].sort(
-    (a, b) => (b.total - a.total) || ((b.entered + b.support) - (a.entered + a.support))
-  );
-  const maxTotal = Math.max(1, ...results.formats.map(f => f.total));
   const respondentLabel =
     results.respondentCount === 1 ? '1 respondent' : `${results.respondentCount} respondents`;
 
@@ -493,39 +489,7 @@ function renderResultsPane(results: ResultsSummary) {
               <th className='num'>Limited</th>
             </tr>
           </thead>
-          <tbody id='results-tbody'>
-            {sorted.map(c => {
-              const fmt = FORMAT_BY_ID.get(c.id)!;
-              const wEntered = (c.entered / maxTotal) * 100;
-              const wSupport = (c.support / maxTotal) * 100;
-              const wInterested = (c.interested / maxTotal) * 100;
-              return (
-                <tr>
-                  <td>{renderFormatNameNode(fmt)}</td>
-                  <td className={c.entered ? 'num yes' : 'num muted'}>{c.entered || '—'}</td>
-                  <td className={c.support ? 'num' : 'num muted'}>{c.support || '—'}</td>
-                  <td className={c.interested ? 'num' : 'num muted'}>{c.interested || '—'}</td>
-                  <td className='num'><strong>{c.total}</strong></td>
-                  <td>
-                    <div className='dist-bar'>
-                      {wEntered > 0 && (
-                        <div className='dist-entered' style={`width:${wEntered}%`} />
-                      )}
-                      {wSupport > 0 && (
-                        <div className='dist-support' style={`width:${wSupport}%`} />
-                      )}
-                      {wInterested > 0 && (
-                        <div className='dist-interested' style={`width:${wInterested}%`} />
-                      )}
-                    </div>
-                  </td>
-                  <td className={c.blitz ? 'num' : 'num muted'}>{c.blitz || '—'}</td>
-                  <td className={c.draft ? 'num' : 'num muted'}>{c.draft || '—'}</td>
-                  <td className={c.limited ? 'num' : 'num muted'}>{c.limited || '—'}</td>
-                </tr>
-              );
-            })}
-          </tbody>
+          <tbody id='results-tbody' />
         </table>
       </div>
       <p className='legend-line muted'>
@@ -566,59 +530,7 @@ function renderResponsesPane(responses: readonly AdminResponseItem[]) {
               <th>Notes</th>
             </tr>
           </thead>
-          <tbody id='responses-tbody'>
-            {responses.length === 0 ? (
-              <tr>
-                <td colSpan={4} className='muted'>No responses yet.</td>
-              </tr>
-            ) : (
-              responses.map(r => {
-                const selectedItems = ALL_FORMATS.filter(f => Boolean(r.picks[f.id]));
-                return (
-                  <tr>
-                    <td><code>@{r.discordUsername}</code></td>
-                    <td className={r.project ? undefined : 'muted'}>
-                      {r.project ? (
-                        <a href={`/projects/${encodeURIComponent(r.project.slug)}/`}>
-                          {r.project.name}
-                        </a>
-                      ) : '—'}
-                    </td>
-                    <td className='wrap'>
-                      <div className='resp-list'>
-                        {selectedItems.length === 0 ? (
-                          <span className='muted'>—</span>
-                        ) : (
-                          selectedItems.map((f, idx) => {
-                            const pick = r.picks[f.id];
-                            const lvlNode = pick.level === 'entered'
-                              ? <span className='yes'>Entered</span>
-                              : pick.level === 'support'
-                                ? 'Support'
-                                : <span className='muted'>Interested</span>;
-                            const modsText = pick.mods.length > 0
-                              ? ` + ${pick.mods
-                                .map(m => m.charAt(0).toUpperCase() + m.slice(1))
-                                .join(', ')}`
-                              : '';
-                            return (
-                              <>
-                                {idx > 0 && ' · '}
-                                <span className='resp-item'>
-                                  <strong>{f.name}</strong> ({lvlNode}{modsText})
-                                </span>
-                              </>
-                            );
-                          })
-                        )}
-                      </div>
-                    </td>
-                    <td className={r.notes ? 'wrap' : 'wrap muted'}>{r.notes || '—'}</td>
-                  </tr>
-                );
-              })
-            )}
-          </tbody>
+          <tbody id='responses-tbody' />
         </table>
       </div>
     </section>
@@ -765,8 +677,10 @@ const SURVEY_SCRIPT = `
     var tbody = document.getElementById('responses-tbody');
     if (!tbody) return;
     if (filtered.length === 0) {
-      tbody.innerHTML =
-        '<tr><td colspan="4" class="muted">No responses match this filter.</td></tr>';
+      var emptyMsg = all.length === 0
+        ? 'No responses yet.'
+        : 'No responses match this filter.';
+      tbody.innerHTML = '<tr><td colspan="4" class="muted">' + emptyMsg + '</td></tr>';
       return;
     }
     tbody.innerHTML = filtered.map(function(r) {
@@ -835,6 +749,8 @@ const SURVEY_SCRIPT = `
     else setTab('form');
   }
 
+  renderResultsTable();
+  renderResponsesTable();
   syncTabFromHash();
   window.addEventListener('hashchange', syncTabFromHash);
 
@@ -962,9 +878,23 @@ const SURVEY_SCRIPT = `
 })();
 `;
 
+function renderPage(content: util.Html | string, liveTournament?: db.TournamentRow): string {
+  return renderer.render({
+    id: 'survey',
+    title: 'Arena — Survey | pkmn.ai',
+    header: injectLiveBanner(
+      header(<a href='/arena/' className='subtle'>Survey</a>),
+      liveTournament
+    ),
+    path: '/arena/survey/',
+    style: SURVEY_STYLE,
+    content,
+  });
+}
+
 function renderSignedOutPage(liveTournament?: db.TournamentRow): string {
   const loginHref = '/auth/discord?return_to=%2Farena%2Fsurvey%2F';
-  const content = (
+  return renderPage(
     <>
       <p className='arena-blurb'>
         Community interest survey for upcoming <strong>pkmn.ai</strong> continuous ladders and
@@ -978,20 +908,9 @@ function renderSignedOutPage(liveTournament?: db.TournamentRow): string {
         </p>
         <a href={loginHref} className='btn'>Sign in with Discord</a>
       </div>
-    </>
+    </>,
+    liveTournament
   );
-
-  return renderer.render({
-    id: 'survey',
-    title: 'Arena — Survey | pkmn.ai',
-    header: injectLiveBanner(
-      header(<a href='/arena/' className='subtle'>Survey</a>),
-      liveTournament
-    ),
-    path: '/arena/survey/',
-    style: SURVEY_STYLE,
-    content,
-  });
 }
 
 interface RenderSurveyPageParams {
@@ -1271,17 +1190,7 @@ function renderSurveyPage(params: RenderSurveyPageParams): string {
     </>
   );
 
-  return renderer.render({
-    id: 'survey',
-    title: 'Arena — Survey | pkmn.ai',
-    header: injectLiveBanner(
-      header(<a href='/arena/' className='subtle'>Survey</a>),
-      liveTournament
-    ),
-    path: '/arena/survey/',
-    style: SURVEY_STYLE,
-    content,
-  });
+  return renderPage(content, liveTournament);
 }
 
 export function register(app: polka.Polka, options: Options) {
