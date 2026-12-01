@@ -189,7 +189,7 @@ function mapAgentTournamentEntry(r: RawAgentTournamentEntryRow): AgentTournament
     tournamentStatus: r.tournament_status,
     startsAt: r.starts_at,
     version: r.version,
-    ...(r.smoke_info_status === null || r.smoke_info_status === undefined
+    ...(r.smoke_info_status === null
       ? {}
       : {smokeInfoStatus: r.smoke_info_status}),
     seed: r.seed,

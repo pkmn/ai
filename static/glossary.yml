@@ -257,11 +257,11 @@ damage coalition: |
 Deep Sets: |
   A [neural network](#NN) architecture designed to operate on unordered sets rather than fixed-order
   sequences [(Zaheer 2018)](/research#Zaheer:2018){.subtle}, built around [permutation
-  invariance]{.dfn} (output unchanged when inputs are reordered) and [permutation equivariance]{.dfn}
-  (output reorders in lockstep with inputs) [(Bronstein 2021)](/research#Bronstein:2021){.subtle}.
-  These inductive biases are natural for Pokémon representations such as bench Pokémon, movesets, or
-  [Team Preview](#Team-Preview) rosters, where arbitrary [slot](#slot) orderings carry little or no
-  strategic meaning.
+  invariance]{.dfn} (output unchanged when inputs are reordered) and [permutation
+  equivariance]{.dfn} (output reorders in lockstep with inputs) [(Bronstein
+  2021)](/research#Bronstein:2021){.subtle}. These inductive biases are natural for Pokémon
+  representations such as bench Pokémon, movesets, or [Team Preview](#Team-Preview) rosters, where
+  arbitrary [slot](#slot) orderings carry little or no strategic meaning.
 depth: |
   The depth of a node is the number of edges from the node to the [tree's](#game-tree) root node. A
   root node will have a depth of 0.
@@ -361,11 +361,11 @@ engine: |
   specifically to the [pkmn](#pkmn) [engine](https://pkmn.cc/engine).
 entropy: |
   In information theory and [reinforcement learning](#RL), Shannon entropy measures the uncertainty
-  or spread of a probability distribution --- for a [policy](#policy), high entropy means probability
-  mass is spread across many [actions](#action), whereas zero entropy means a deterministic choice.
-  [Entropy regularization]{.dfn} (or an [entropy bonus]{.dfn}) adds a term rewarding higher policy
-  entropy to the training objective (as in [PPO](#PPO) and [SAC](#SAC)), encouraging exploration
-  and helping prevent [policy collapse](#policy).
+  or spread of a probability distribution --- for a [policy](#policy), high entropy means
+  probability mass is spread across many [actions](#action), whereas zero entropy means a
+  deterministic choice. [Entropy regularization]{.dfn} (or an [entropy bonus]{.dfn}) adds a term
+  rewarding higher policy entropy to the training objective (as in [PPO](#PPO) and [SAC](#SAC)),
+  encouraging exploration and helping prevent [policy collapse](#policy).
 EPOké: |
   A [pkmn](#pkmn) [client](#client) library that parses [protocol](#protocol) and builds up a
   representation of the perceived battle state ([information set](#information-set)) using
@@ -382,10 +382,6 @@ Exp3: |
   commonly used in [tree bandit search](#TBS). Exp3 provides weaker theoretical guarantees with
   respect to convergence compared to [UCB](#UCB) though it is effective in practice and is
   well-suited to non-stationary environments where the best choice might change over time.
-expectiminimax: |
-  An extension of the [minimax](#minimax) algorithm to games of perfect but incomplete
-  [information](#information) in which the outcome depends on a combination of the player's skill
-  and [chance](#chance) elements.
 Expected SARSA: |
   An on-policy [TD-learning](#TD-learning) algorithm that updates action-value (Q-value) estimates
   toward the expected value over all next [actions](#action) weighted by the current
@@ -393,6 +389,10 @@ Expected SARSA: |
   maximum ([Q-learning](#Q-learning)). Taking the expectation lowers update variance in
   [stochastic](#stochastic) and [simultaneous move](#SM) environments, and the resulting Q-value
   head can also be used for lightweight test-time policy updates.
+expectiminimax: |
+  An extension of the [minimax](#minimax) algorithm to games of perfect but incomplete
+  [information](#information) in which the outcome depends on a combination of the player's skill
+  and [chance](#chance) elements.
 exploitability: |
   A measure of the advantage an opponent can gain by deviating from their strategy to specifically
   counter the player's. Exploitability is important for assessing the quality of strategies ---
@@ -535,9 +535,9 @@ history heuristic: |
 HL-Gauss: |
   [Histogram Loss with Gaussian targets]{.dfn}, a method for training a [value network](#value) via
   classification rather than scalar mean-squared error regression [(Farebrother
-  2024)](/research#Farebrother:2024){.subtle} [(Zhou 2026)](/research#Zhou:2026){.subtle}. Continuous
-  value targets are projected onto a discrete set of bins using a truncated Gaussian distribution
-  and trained with cross-entropy loss, forming a [categorical value]{.dfn} (related to
+  2024)](/research#Farebrother:2024){.subtle} [(Zhou 2026)](/research#Zhou:2026){.subtle}.
+  Continuous value targets are projected onto a discrete set of bins using a truncated Gaussian
+  distribution and trained with cross-entropy loss, forming a [categorical value]{.dfn} (related to
   [two-hot]{.dfn} encodings and Win/Draw/Loss, or [WDL]{.dfn}, heads) that tends to optimize more
   cleanly and express outcome uncertainty better under noisy, [stochastic](#stochastic) targets.
 horizon effect: |
@@ -555,8 +555,9 @@ importance sampling: |
   samples drawn from a different proposal (or behavior) distribution, by reweighting each sample by
   the likelihood ratio of the two distributions. In [reinforcement learning](#RL) and
   [MCCFR](#CFR), importance sampling corrects for off-policy data collection [(Espeholt
-  2018)](/research#Espeholt:2018){.subtle}, though high-variance weights over long trajectories often
-  require clipping or variance-reduction methods [(McAleer 2023)](/research#McAleer:2023){.subtle}.
+  2018)](/research#Espeholt:2018){.subtle}, though high-variance weights over long trajectories
+  often require clipping or variance-reduction methods [(McAleer
+  2023)](/research#McAleer:2023){.subtle}.
 inference: |
   The process of drawing conclusions from evidence and reasoning. Inferences go beyond the
   explicitly stated information, using prior knowledge, experience, and logic to reach a likely or
@@ -867,7 +868,7 @@ node type: |
   1. [PV-nodes]{.dfn} (or Type 1 nodes) have a score that lies between the α (lower) and β (upper)
   bounds. These nodes all have moves searched and the value returned is exact, which propagates up
   to the root along with a [principal variation](#PV).
-  2. [Cut-nodes]{.dfn} (also know as Type 2 or [fail-high](#failure-type) nodes) are nodes in which a
+  2. [Cut-nodes]{.dfn} (also known as Type 2 or [fail-high](#failure-type) nodes) are nodes in which a
   [beta-cutoff](#cutoff) was performed. A minimum of one move of a cut-node needs to be searched and
   the score returned is a lower bound on the exact score of the node.
   3. [All-nodes]{.dfn} (also known as Type 3 or fail-low nodes) are nodes in which no move's score
@@ -1067,8 +1068,8 @@ PS: |
 PUCT: |
   [Predictor Upper Confidence bounds applied to Trees]{.dfn} (based on [PUCB]{.dfn}, Predictor Upper
   Confidence Bound [(Rosin 2011)](/research#Rosin:2011){.subtle}), a variant of [UCT](#UCT)
-  popularized by [AlphaGo](#AlphaGo) [(Silver 2016)](/research#Silver:2016){.subtle} that weights the
-  exploration bonus of each child [action](#action) by a [policy network's](#policy) prior
+  popularized by [AlphaGo](#AlphaGo) [(Silver 2016)](/research#Silver:2016){.subtle} that weights
+  the exploration bonus of each child [action](#action) by a [policy network's](#policy) prior
   probability. Incorporating the learned prior focuses [MCTS](#MCTS) [playouts](#playout) on
   promising branches immediately rather than having to try every legal action uniformly first.
 PV: |
@@ -1089,14 +1090,15 @@ Q-learning: |
 quantization: |
   The process of converting a [neural network's](#NN) weights and/or activations from higher
   precision (_e.g._, 32-bit floating point) to lower-precision formats such as `FP16`, `BF16`, or
-  `INT8`. Quantization reduces memory footprint and can substantially speed up [inference](#inference)
-  on CPUs and GPUs, allowing [online](#online) [search](#search) agents to evaluate more positions
-  within strict hardware and time limits at the cost of a small potential drop in accuracy.
+  `INT8`. Quantization reduces memory footprint and can substantially speed up
+  [inference](#inference) on CPUs and GPUs, allowing [online](#online) [search](#search) agents to
+  evaluate more positions within strict hardware and time limits at the cost of a small potential
+  drop in accuracy.
 quiescence search: |
   A technique used to improve the accuracy of position evaluations at leaf nodes (positions where no
   further moves are being generated). It specifically focuses on volatile positions where
-  significant [value](#value) changes may occur in the immediate next moves (eg. due to knocking out
-  an opponent's Pokémon). The idea is to extend the search [depth](#depth) selectively only in these
+  significant [value](#value) changes may occur in the immediate next moves (_e.g._, due to knocking
+  out an opponent's Pokémon). The idea is to extend the search [depth](#depth) selectively only in these
   volatile positions until a relatively stable [quiescent]{.dfn} position is reached, preventing
   premature [cutoffs](#cutoff) due to the [horizon effect](#horizon-effect) and leading to a more
   reliable evaluation.

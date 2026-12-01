@@ -1846,9 +1846,7 @@ export function buildScenarios(wikiSha: string): Scenario[] {
             agent_id, version, package, url, sha256, ladders_json, tournaments_json,
             unpacked_bytes, smoke_status, smoke_duration_millis, smoke_init_millis,
             smoke_turn_millis, smoke_peak_ram, submitted_at, notified
-          ) VALUES (?, ?, 'bundle',
-            'https://github.com/sisyphus25/cynthiai/releases/download/v1.0.0/agent.tar.zst',
-            ?, ?, ?, 248000000, 'staged', 18400, 142, 34, 412, ?, 1)`
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, 248000000, 'staged', 18400, 142, 34, 412, ?, 1)`
         );
         const insertDiag = raw.prepare(
           `INSERT INTO smoke_diagnostics (
@@ -1861,6 +1859,8 @@ export function buildScenarios(wikiSha: string): Scenario[] {
         const ladderVer = insertVer.run(
           fixture.cynthiaiId,
           '1.0.0',
+          'bundle',
+          'https://github.com/sisyphus25/cynthiai/releases/download/v1.0.0/agent.tar.zst',
           'b'.repeat(64),
           JSON.stringify([RBY_LADDER_ID]),
           '[]',
@@ -1877,6 +1877,8 @@ export function buildScenarios(wikiSha: string): Scenario[] {
         const tourneyVer = insertVer.run(
           fixture.cynthiaiId,
           't1.0',
+          'oci',
+          'ghcr.io/sisyphus25/cynthiai:t1.0',
           'c'.repeat(64),
           '[]',
           JSON.stringify(['3']),
