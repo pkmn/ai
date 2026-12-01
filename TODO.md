@@ -184,18 +184,18 @@ Move match selection, `matchId` minting, and team sampling off the Mac mini onto
 
 ---
 
-## 12. Optional: Migrate `pkmn.ai` VPS to US Hetzner Cloud
+## 12. Optional: Migrate `pkmn.ai` to a New VPS
 
-Migrating the current VPS (`1 vCPU` / `1.9 GiB` RAM / `0 B` swap / `49 GB` disk) to a **US Hetzner
-Cloud** instance (**Ashburn `ash`** or **Hillsboro `hil`**) provides 2–3× the CPU/RAM and NVMe disk
-at lower monthly cost (e.g. `CPX11` 2 vCPU / 2 GB / 40 GB ~\$4.50/mo or `CPX21` 3 vCPU / 4 GB /
-80 GB ~\$8.50/mo, 20 TB egress, Ubuntu 24.04 LTS).
+Runbook for moving `pkmn.ai` off the current VPS (`1 vCPU` / `1.9 GiB` RAM / `0 B` swap / `49 GB`
+disk) to a new Ubuntu LTS VPS (e.g., if upgrading RAM/CPU or switching providers). *(Note: as of
+Dec 2026, Hetzner US `CPX11` 2 GB is €17.99 / \$21.09/mo and `CPX21` 4 GB is €32.49 / \$38.09/mo,
+while cheaper EU `CX23`/`CAX11` 4 GB plans at \$7.09–\$7.59/mo are EU-only and often out of stock —
+so compare live provider pricing before migrating.)*
 
-### Phase 1: Provision & Bootstrap the New Hetzner VPS (Zero Downtime)
+### Phase 1: Provision & Bootstrap the New VPS (Zero Downtime)
 
-1. **Create server** in Hetzner Cloud (`ash` or `hil`, Ubuntu 24.04 LTS, x86_64, IPv4 + IPv6,
-   attach your admin SSH key). Add a temporary `~/.ssh/config` alias `Host pkmn-new` pointing at
-   `<NEW_IP>`.
+1. **Create server** (Ubuntu 24.04 LTS, IPv4 + IPv6, attach your admin SSH key). Add a temporary
+   `~/.ssh/config` alias `Host pkmn-new` pointing at `<NEW_IP>`.
 2. **Base OS, `pkmn` user, `ufw`, `tunnel` user, Node, `nginx`, `certbot`:**
    Follow [docs/SETUP.md](docs/SETUP.md) on `pkmn-new` (`adduser pkmn`, key-only SSH, `ufw`,
    `sqlite3`/`zstd`/`git`/`build-essential`, `arena-blacklist.conf`, `tunnel` user + copy
