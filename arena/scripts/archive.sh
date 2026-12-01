@@ -40,6 +40,10 @@ GCS_SYNCED_AT=""
 VPS_GCS_SYNCED_AT=""
 VPS_ERR_MSG=""
 ARENA_OK=0
+GCS_SYNC_ENABLED=0
+if command -v gcloud >/dev/null 2>&1 && [[ "${ARENA_GCS_SYNC:-}" == "1" ]]; then
+  GCS_SYNC_ENABLED=1
+fi
 write_status() {
   local err_msg="${1:-}"
   [[ -d "$(dirname "$STATUS_FILE")" ]] || return 0
@@ -47,6 +51,7 @@ write_status() {
   STATUS_FILE="$STATUS_FILE" BACKUP_AT="$BACKUP_AT" BACKUP_BYTES="$BACKUP_BYTES" \
     VPS_BACKUP_AT="$VPS_BACKUP_AT" VPS_BACKUP_BYTES="$VPS_BACKUP_BYTES" \
     GCS_SYNCED_AT="$GCS_SYNCED_AT" VPS_GCS_SYNCED_AT="$VPS_GCS_SYNCED_AT" \
+    GCS_SYNC_ENABLED="$GCS_SYNC_ENABLED" \
     VPS_ERR_MSG="$VPS_ERR_MSG" ERR_MSG="$err_msg" node -e '
       const fs = require("fs");
       const file = process.env.STATUS_FILE;
@@ -77,7 +82,10 @@ write_status() {
       if (process.env.VPS_ERR_MSG) {
         next.vpsError = process.env.VPS_ERR_MSG;
         next.vpsErrorAt = now;
-      } else if (process.env.VPS_GCS_SYNCED_AT) {
+      } else if (
+        process.env.VPS_GCS_SYNCED_AT ||
+        (process.env.GCS_SYNC_ENABLED !== "1" && process.env.VPS_BACKUP_AT)
+      ) {
         delete next.vpsError;
         delete next.vpsErrorAt;
       }
@@ -313,7 +321,7 @@ if [[ "$(date -u +%d)" == "01" ]]; then
 fi
 
 # 3. Sync archives, cold agent bundles, and database backups to Google Cloud Storage
-if command -v gcloud >/dev/null 2>&1 && [[ -n "${ARENA_GCS_SYNC:-}" ]]; then
+if [[ "$GCS_SYNC_ENABLED" -eq 1 ]]; then
   LATEST_LOG_REL=""
   if command -v node >/dev/null 2>&1; then
     LATEST_LOG_REL="$(LOG_ROOT="$LOG_ROOT" node -e '

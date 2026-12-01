@@ -880,4 +880,44 @@ describe('system telemetry parsers & TrafficTracker', () => {
       fs.rmSync(tmpDir, {recursive: true, force: true});
     }
   });
+
+  test('ArenaHostMonitor treats ARENA_GCS_SYNC=0 as disabled', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-arena-gcs-zero-'));
+    const prevEnv = process.env.ARENA_GCS_SYNC;
+    process.env.ARENA_GCS_SYNC = '0';
+    try {
+      const statusFile = path.join(tmpDir, 'archive-status.json');
+      const updatesFile = path.join(tmpDir, 'updates-status.json');
+      const windowStart = Math.floor(Date.UTC(2026, 4, 10, 10, 0, 0) / 1000);
+      fs.writeFileSync(statusFile, JSON.stringify({
+        completedAt: windowStart + 30,
+        backupAt: windowStart + 30,
+        backupBytes: 2048,
+      }));
+      fs.writeFileSync(updatesFile, JSON.stringify({
+        pending: 0,
+        rebootRequired: false,
+        checkedAt: windowStart + 60,
+      }));
+      let nowSec = windowStart + 90;
+      const monitor = new system.ArenaHostMonitor({
+        stateDbPath: ':memory:',
+        getOutboxCount: () => 0,
+        isArchiveMounted: () => false,
+        archiveStatusPath: statusFile,
+        updatesStatusPath: updatesFile,
+        now: () => nowSec,
+      });
+      await monitor.refreshFast();
+      const checkedBefore = monitor.getSnapshot()?.backups.checkedAt;
+      // Without GCS sync required, a fresh backup + updates skips rescanning until next window.
+      nowSec = windowStart + 90 + 600;
+      await monitor.maybeRefresh();
+      expect(monitor.getSnapshot()?.backups.checkedAt).toBe(checkedBefore);
+    } finally {
+      if (prevEnv === undefined) delete process.env.ARENA_GCS_SYNC;
+      else process.env.ARENA_GCS_SYNC = prevEnv;
+      fs.rmSync(tmpDir, {recursive: true, force: true});
+    }
+  });
 });

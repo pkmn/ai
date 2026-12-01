@@ -1328,7 +1328,7 @@ export class ArenaHostMonitor {
     this.archiveStatusPath = opts.archiveStatusPath ?? ARCHIVE_STATUS_FILE;
     this.updatesStatusPath = opts.updatesStatusPath ?? UPDATES_STATUS_FILE;
     this.auditStatusPath = opts.auditStatusPath ?? AUDIT_STATUS_FILE;
-    this.requireGcsSync = opts.requireGcsSync ?? Boolean(process.env.ARENA_GCS_SYNC);
+    this.requireGcsSync = opts.requireGcsSync ?? process.env.ARENA_GCS_SYNC === '1';
     this.now = opts.now ?? (() => Math.floor(Date.now() / 1000));
     this.latest = undefined;
     this.internalProbe = undefined;
