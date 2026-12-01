@@ -1415,7 +1415,7 @@ describe('Coordinator', () => {
     const script = fs.readFileSync(root('arena', 'scripts', 'archive.sh'), 'utf8');
     const stageIdx = script.indexOf('STAGE_DIR="/Volumes/Staging"');
     const backupIdx = script.search(/\.backup '.*ESCAPED_TMP_DB.*'/);
-    const zstdIdx = script.indexOf('zstd -19 --rm -f "$TMP_DB"');
+    const zstdIdx = script.indexOf('zstd -19 -q --rm -f "$TMP_DB"');
     const cpIdx = script.search(/cp ".*TMP_DB.*\.zst" "\$TMP_ZST"/);
     const mvIdx = script.indexOf('mv -f "$TMP_ZST" "$OUT_ZST"');
     expect(stageIdx).toBeGreaterThan(0);

@@ -133,6 +133,8 @@ on_exit() {
 }
 exec 3>&2 2>"$ERR_LOG"
 trap on_exit EXIT
+trap 'exit 143' TERM
+trap 'exit 130' INT
 
 # Guard against silently writing into the internal rootfs if the external APFS drive is unmounted
 if [[ "$(uname -s)" == "Darwin" ]]; then
@@ -163,7 +165,7 @@ if [[ -f "$STATE_DB" ]]; then
     echo "ERROR: SQLite quick_check failed for ${TMP_DB}: ${DB_CHECK}" >&2
     exit 1
   fi
-  zstd -19 --rm -f "$TMP_DB"
+  zstd -19 -q --rm -f "$TMP_DB"
   cp "${TMP_DB}.zst" "$TMP_ZST"
   verify_zst_node "$TMP_ZST"
   mv -f "$TMP_ZST" "$OUT_ZST"
@@ -273,24 +275,7 @@ fi
 
 # 3. Sync archives, cold agent bundles, and database backups to Google Cloud Storage
 if command -v gcloud >/dev/null 2>&1 && [[ -n "${ARENA_GCS_SYNC:-}" ]]; then
-  gcloud storage rsync -r "$LOG_ROOT" "${GCS_BUCKET}/archives"
-  gcloud storage rsync -r "$COLD_DIR" "${GCS_BUCKET}/agents"
-  gcloud storage rsync -r "$BACKUP_DIR" "${GCS_BUCKET}/db-backups"
-  # Verify today's backup actually reached GCS: Python's `os.walk` inside `gcloud storage rsync`
-  # silently ignores macOS TCC `EPERM` on `/Volumes/Archive` and exits 0 after uploading nothing.
-  if [[ -n "${OUT_ZST:-}" && -f "$OUT_ZST" ]]; then
-    BACKUP_NAME="$(basename "$OUT_ZST")"
-    if ! gcloud storage ls "${GCS_BUCKET}/db-backups/${BACKUP_NAME}" >/dev/null 2>&1; then
-      echo "ERROR: GCS sync did not upload ${BACKUP_NAME} (check macOS Full Disk Access for gcloud's Python binary)" >&2
-      exit 1
-    fi
-  fi
-  if [[ "$VPS_PULL_RC" -eq 0 && -n "${VPS_OUT_ZST:-}" && -f "$VPS_OUT_ZST" ]]; then
-    if ! gcloud storage ls "${GCS_BUCKET}/db-backups/vps/${VPS_BACKUP_NAME}" >/dev/null 2>&1; then
-      echo "ERROR: GCS sync did not upload vps/${VPS_BACKUP_NAME} (check macOS Full Disk Access for gcloud's Python binary)" >&2
-      exit 1
-    fi
-  fi
+  LATEST_LOG_REL=""
   if command -v node >/dev/null 2>&1; then
     LATEST_LOG_REL="$(LOG_ROOT="$LOG_ROOT" node -e '
       const fs = require("fs");
@@ -316,11 +301,29 @@ if command -v gcloud >/dev/null 2>&1 && [[ -n "${ARENA_GCS_SYNC:-}" ]]; then
       if (fs.existsSync(rootDir)) walk(rootDir, "");
       if (latestRel) process.stdout.write(latestRel);
     ')"
-    if [[ -n "$LATEST_LOG_REL" ]]; then
-      if ! gcloud storage ls "${GCS_BUCKET}/archives/${LATEST_LOG_REL}" >/dev/null 2>&1; then
-        echo "ERROR: GCS sync did not upload archives/${LATEST_LOG_REL} (check macOS Full Disk Access for gcloud's Python binary)" >&2
-        exit 1
-      fi
+  fi
+  gcloud storage rsync -r "$LOG_ROOT" "${GCS_BUCKET}/archives"
+  gcloud storage rsync -r "$COLD_DIR" "${GCS_BUCKET}/agents"
+  gcloud storage rsync -r "$BACKUP_DIR" "${GCS_BUCKET}/db-backups"
+  # Verify today's backup actually reached GCS: Python's `os.walk` inside `gcloud storage rsync`
+  # silently ignores macOS TCC `EPERM` on `/Volumes/Archive` and exits 0 after uploading nothing.
+  if [[ -n "${OUT_ZST:-}" && -f "$OUT_ZST" ]]; then
+    BACKUP_NAME="$(basename "$OUT_ZST")"
+    if ! gcloud storage ls "${GCS_BUCKET}/db-backups/${BACKUP_NAME}" >/dev/null 2>&1; then
+      echo "ERROR: GCS sync did not upload ${BACKUP_NAME} (check macOS Full Disk Access for gcloud's Python binary)" >&2
+      exit 1
+    fi
+  fi
+  if [[ "$VPS_PULL_RC" -eq 0 && -n "${VPS_OUT_ZST:-}" && -f "$VPS_OUT_ZST" ]]; then
+    if ! gcloud storage ls "${GCS_BUCKET}/db-backups/vps/${VPS_BACKUP_NAME}" >/dev/null 2>&1; then
+      echo "ERROR: GCS sync did not upload vps/${VPS_BACKUP_NAME} (check macOS Full Disk Access for gcloud's Python binary)" >&2
+      exit 1
+    fi
+  fi
+  if [[ -n "$LATEST_LOG_REL" ]]; then
+    if ! gcloud storage ls "${GCS_BUCKET}/archives/${LATEST_LOG_REL}" >/dev/null 2>&1; then
+      echo "ERROR: GCS sync did not upload archives/${LATEST_LOG_REL} (check macOS Full Disk Access for gcloud's Python binary)" >&2
+      exit 1
     fi
   fi
   GCS_SYNCED_AT="$(date -u +%s)"
