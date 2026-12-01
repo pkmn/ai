@@ -219,7 +219,10 @@ const SITE_MENU_PRIMARY: readonly SiteMenuItem[] = [
     href: '/arena/',
     label: 'Arena',
     match: p =>
-      p === '/arena' || p.startsWith('/arena/ladders/') || p.startsWith('/arena/tournaments/'),
+      p === '/arena' ||
+      p === '/arena/survey' ||
+      p.startsWith('/arena/ladders/') ||
+      p.startsWith('/arena/tournaments/'),
   },
   {
     href: '/arena/battles/',
@@ -735,7 +738,9 @@ const build = async (rebuild?: boolean) => {
     // runtime.
     const projectsDir = path.join(PUBLIC, 'projects');
     if (fs.exists(projectsDir)) fs.remove(projectsDir);
-    for (const placeholder of ['chat', 'account', 'arena', 'arena/battles', 'projects', 'wiki']) {
+    for (const placeholder of [
+      'chat', 'account', 'arena', 'arena/battles', 'arena/survey', 'projects', 'wiki',
+    ]) {
       const file = path.join(PUBLIC, placeholder, 'index.html');
       fs.mkdir(path.dirname(file));
       fs.write(file, '');
@@ -800,6 +805,7 @@ const build = async (rebuild?: boolean) => {
         const keep =
           rel === 'index.html' ||
           rel === 'battles/index.html' ||
+          rel === 'survey/index.html' ||
           (runningTournament !== undefined &&
             rel === `tournaments/${runningTournament.id}/index.html`) ||
           /(?:\.tar\.zst|\.log)$/i.test(entry.name);

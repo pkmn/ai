@@ -19,6 +19,7 @@ import * as arena from './arena';
 import {Auth} from './auth';
 import * as discord from './discord';
 import * as render from './render';
+import * as survey from './survey';
 import * as system from './system';
 import * as wiki from './wiki';
 
@@ -446,6 +447,10 @@ export function createServerApp(options: ServerAppOptions): ServerAppHandle {
     }
   }
 
+  survey.register(app, {
+    db,
+    auth: wikiInstance.auth,
+  });
   render.register(app, {
     db,
     arena: arenaHandle,
