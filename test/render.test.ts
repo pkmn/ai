@@ -2507,6 +2507,56 @@ describe('SSR cache invalidation', () => {
     }
   });
 
+  test('parenthesizes only the non-opponent seat on intra-project profile matches', async () => {
+    const vOld = createVersionAndPassSmoke(
+      db, 'foul-play', '1.3.0', ['gen9ou20261109'], DAY_1 - 15 * 86400
+    );
+    const vNew = createVersionAndPassSmoke(
+      db, 'foul-play', '1.4.0', ['gen9ou20261109'], DAY_1
+    );
+    db.recordCompletedMatch({
+      match: {
+        id: 'gen9ou-0000101',
+        ladderId: 'gen9ou20261109',
+        p1VersionId: vNew,
+        p2VersionId: vOld,
+        seed: '1,2,3,4',
+        game1Outcome: 'W',
+        game2Outcome: 'W',
+        category: 'WW',
+        game1Turns: 20,
+        game2Turns: 18,
+        game1EndReason: 'normal',
+        game2EndReason: 'normal',
+        p1Game1PeakRam: 400,
+        p1Game2PeakRam: 410,
+        p2Game1PeakRam: 390,
+        p2Game2PeakRam: 395,
+        p1Game1BankSeconds: 120,
+        p1Game2BankSeconds: 118,
+        p2Game1BankSeconds: 115,
+        p2Game2BankSeconds: 112,
+        p1Game1MeanTurnMillis: 150,
+        p1Game2MeanTurnMillis: 145,
+        p2Game1MeanTurnMillis: 160,
+        p2Game2MeanTurnMillis: 155,
+        completedAt: NOW - 30,
+      },
+    });
+    const h = await startRenderHarness({db, publicDir: tmpPublic, now: NOW});
+    try {
+      const fpProfile = await h.getText('/projects/foul-play/');
+      const start = fpProfile.indexOf('data-detail-for="gen9ou-0000101"');
+      const end = fpProfile.indexOf('</tr>', start);
+      const detail = fpProfile.slice(start, end);
+      expect(detail.match(/<tt>\(P1\)<\/tt>/g)).toHaveLength(2);
+      expect(detail.match(/<tt>P2<\/tt>/g)).toHaveLength(2);
+      expect(detail).not.toContain('<tt>(P2)</tt>');
+    } finally {
+      await h.close();
+    }
+  });
+
   test('returns 404 on per-battle subroutes while redirecting /battles', async () => {
     const {liveDoc} = seedInlineVgcBattleFixture();
     const h = await startRenderHarness({db, publicDir: tmpPublic, liveDoc, now: NOW});
@@ -5841,6 +5891,70 @@ describe('project profile wiki visibility gating', () => {
       ],
     });
     expect(withReplayHtml).not.toContain('ai-chart');
+  });
+
+  test('parenthesizes only perspectiveSlot on self-matches in battleInlineDetailHtml', () => {
+    const selfMatch: arena.BattleHistoryEntry = {
+      id: 'gen9ou-0000904',
+      ladderId: 'gen9ou20261109',
+      slot: 'sv',
+      ladderName: 'SV',
+      ladderHref: '/arena/ladders/sv/',
+      format: 'gen9ou',
+      seed: '1,2,3,4',
+      teamMode: 'harvested',
+      ladderStatus: 'active',
+      p1: {
+        slug: 'mocca',
+        name: 'Mocca',
+        version: '0.1.0',
+        peakRam: 120,
+        initMillis: 50,
+        meanTurnMillis: 15,
+      },
+      p2: {
+        slug: 'mocca',
+        name: 'Mocca',
+        version: '0.0.1',
+        peakRam: 110,
+        initMillis: 50,
+        meanTurnMillis: 14,
+      },
+      category: 'WW',
+      completedAt: NOW,
+      games: [
+        {
+          gameNumber: 1,
+          outcome: 'W',
+          turns: 18,
+          endReason: 'win',
+          p1: {bankSeconds: 120, peakRam: 120, initMillis: 50, meanTurnMillis: 15},
+          p2: {bankSeconds: 115, peakRam: 110, initMillis: 50, meanTurnMillis: 14},
+        },
+        {
+          gameNumber: 2,
+          outcome: 'W',
+          turns: 22,
+          endReason: 'win',
+          p1: {bankSeconds: 118, peakRam: 120, initMillis: 50, meanTurnMillis: 16},
+          p2: {bankSeconds: 110, peakRam: 110, initMillis: 50, meanTurnMillis: 13},
+        },
+      ],
+    };
+
+    const asP1 = render.battleInlineDetailHtml(selfMatch, 'p1');
+    expect(asP1.match(/<tt>\(P1\)<\/tt>/g)).toHaveLength(2);
+    expect(asP1.match(/<tt>P2<\/tt>/g)).toHaveLength(2);
+    expect(asP1).not.toContain('<tt>(P2)</tt>');
+
+    const asP2 = render.battleInlineDetailHtml(selfMatch, 'p2');
+    expect(asP2.match(/<tt>P1<\/tt>/g)).toHaveLength(2);
+    expect(asP2.match(/<tt>\(P2\)<\/tt>/g)).toHaveLength(2);
+    expect(asP2).not.toContain('<tt>(P1)</tt>');
+
+    const neutral = render.battleInlineDetailHtml(selfMatch);
+    expect(neutral).not.toContain('<tt>(P1)</tt>');
+    expect(neutral).not.toContain('<tt>(P2)</tt>');
   });
 });
 

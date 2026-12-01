@@ -921,12 +921,10 @@ export function buildBattleDetailClientJs(): string {
 
     ${buildAiPanelClientJs()}
 
-    const renderMatchDetailHtml = (m, perspectiveSlug) => {
-      const omitOutcome = Boolean(perspectiveSlug);
-      const p1IsUs = Boolean(perspectiveSlug && m.p1 && m.p1.slug === perspectiveSlug);
-      const p2IsUs = Boolean(perspectiveSlug && m.p2 && m.p2.slug === perspectiveSlug);
-      const p1Label = p1IsUs ? '(P1)' : 'P1';
-      const p2Label = p2IsUs ? '(P2)' : 'P2';
+    const renderMatchDetailHtml = (m, perspectiveSlot) => {
+      const omitOutcome = Boolean(perspectiveSlot);
+      const p1Label = perspectiveSlot === 'p1' ? '(P1)' : 'P1';
+      const p2Label = perspectiveSlot === 'p2' ? '(P2)' : 'P2';
 
       const [g1, g2] = m.games;
       const end1 = formatEndReason(g1.endReason);
@@ -4727,13 +4725,11 @@ export function formatGamePlayerTelemetryNode(p: GamePlayerTelemetry): util.Chil
 // Game 2.
 export function battleInlineDetailHtml(
   m: arena.BattleHistoryEntry,
-  perspectiveSlug?: string
+  perspectiveSlot?: 'p1' | 'p2'
 ): string {
-  const omitOutcome = Boolean(perspectiveSlug);
-  const p1IsUs = Boolean(perspectiveSlug && m.p1.slug === perspectiveSlug);
-  const p2IsUs = Boolean(perspectiveSlug && m.p2.slug === perspectiveSlug);
-  const p1Label = p1IsUs ? '(P1)' : 'P1';
-  const p2Label = p2IsUs ? '(P2)' : 'P2';
+  const omitOutcome = Boolean(perspectiveSlot);
+  const p1Label = perspectiveSlot === 'p1' ? '(P1)' : 'P1';
+  const p2Label = perspectiveSlot === 'p2' ? '(P2)' : 'P2';
 
   const [g1, g2] = m.games;
   const end1 = formatEndReasonNode(g1.endReason);

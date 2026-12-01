@@ -2169,6 +2169,78 @@ describe('mock scenarios & E2E lifecycle', () => {
         });
         expect(profileHpPctVisible).toBe(true);
 
+        // Intra-project self-match on /projects/0-error/: only the non-opponent seat gets parens,
+        // flipping from (P1) to (P2) when filtering to the P2 version.
+        const zeroAgent = sseDb.getAgentBySlug('0-error')!;
+        sseDb.db.prepare(
+          'UPDATE ladder_entries SET settled_at = ? WHERE version_id = ?'
+        ).run(nowSeconds + 2, versions[0]);
+        const v11Sub = sseDb.createSubmission({
+          agentId: zeroAgent.id,
+          version: '1.1.0',
+          package: 'bundle',
+          url: 'https://github.com/pkmn/0-error-110.tar.zst',
+          sha256: 'a'.repeat(64),
+          ladderIds: ['gen1ou20261109'],
+          now: nowSeconds + 15 * 86400,
+        });
+        sseDb.applySubmissionStatus({
+          versionId: v11Sub.id,
+          smokeStatus: 'passed',
+          now: nowSeconds + 15 * 86400 + 1,
+        });
+        sseDb.recordCompletedMatch({
+          match: {
+            id: 'gen1ou-self-e2e-001',
+            ladderId: 'gen1ou20261109',
+            p1VersionId: v11Sub.id,
+            p2VersionId: versions[0],
+            seed: '5,6,7,8',
+            game1Outcome: 'W',
+            game2Outcome: 'L',
+            category: 'WL',
+            game1Turns: 25,
+            game2Turns: 27,
+            game1EndReason: 'normal',
+            game2EndReason: 'normal',
+            p1Game1PeakRam: 400,
+            p1Game2PeakRam: 405,
+            p2Game1PeakRam: 390,
+            p2Game2PeakRam: 395,
+            p1Game1BankSeconds: 120,
+            p1Game2BankSeconds: 118,
+            p2Game1BankSeconds: 115,
+            p2Game2BankSeconds: 112,
+            p1Game1MeanTurnMillis: 150,
+            p1Game2MeanTurnMillis: 145,
+            p2Game1MeanTurnMillis: 160,
+            p2Game2MeanTurnMillis: 155,
+            completedAt: nowSeconds + 15 * 86400 + 20,
+          },
+        });
+        await livePage.goto(`${viewBaseUrl}/projects/0-error/`, {
+          waitUntil: 'domcontentloaded',
+        });
+        const readSelfDetailHtml = async () => livePage.locator(
+          '#matches .profile-pane:not(.hide) tr[data-detail-for="gen1ou-self-e2e-001"]'
+        ).innerHTML();
+        const ssrSelfDetail = await readSelfDetailHtml();
+        expect(ssrSelfDetail.match(/<tt>\(P1\)<\/tt>/g)).toHaveLength(2);
+        expect(ssrSelfDetail.match(/<tt>P2<\/tt>/g)).toHaveLength(2);
+        expect(ssrSelfDetail).not.toContain('<tt>(P2)</tt>');
+
+        await livePage.selectOption('#ver-select', '1.0.0');
+        await livePage.waitForFunction(() => {
+          const row = document.querySelector(
+            '#matches .profile-pane:not(.hide) tr[data-detail-for="gen1ou-self-e2e-001"]'
+          );
+          return Boolean(row?.innerHTML.includes('<tt>(P2)</tt>'));
+        }, {timeout: 5000});
+        const filteredSelfDetail = await readSelfDetailHtml();
+        expect(filteredSelfDetail.match(/<tt>P1<\/tt>/g)).toHaveLength(2);
+        expect(filteredSelfDetail.match(/<tt>\(P2\)<\/tt>/g)).toHaveLength(2);
+        expect(filteredSelfDetail).not.toContain('<tt>(P1)</tt>');
+
         // Part B: `/arena/tournaments/2/` multi-table spectating, live game-complete & next!
         const t2Entrants = sseDb.getTournamentEntrants('2');
         const eA = t2Entrants[0];
