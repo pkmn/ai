@@ -114,6 +114,15 @@ export function listLocalAgents(db: DatabaseSync, residency?: ResidencyState): L
   return rows.map(mapLocalAgentRow);
 }
 
+export function listLocalAgentResidencies(
+  db: DatabaseSync
+): Array<{versionId: number; residency: ResidencyState}> {
+  const rows = db.prepare(
+    'SELECT version_id, residency FROM local_agents'
+  ).all() as Array<{version_id: number; residency: ResidencyState}>;
+  return rows.map(r => ({versionId: r.version_id, residency: r.residency}));
+}
+
 export function setAgentResidency(
   db: DatabaseSync,
   versionId: number,

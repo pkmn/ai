@@ -36,6 +36,10 @@ export class Database extends baseDb.SqliteDatabase {
     return localAgents.listLocalAgents(this.db, residency);
   }
 
+  listLocalAgentResidencies(): Array<{versionId: number; residency: localAgents.ResidencyState}> {
+    return localAgents.listLocalAgentResidencies(this.db);
+  }
+
   setAgentResidency(versionId: number, residency: localAgents.ResidencyState, now?: number) {
     localAgents.setAgentResidency(this.db, versionId, residency, now);
   }

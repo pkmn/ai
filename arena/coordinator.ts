@@ -129,6 +129,7 @@ interface MirrorMatchContext {
   p1: MirrorPlayer;
   p2: MirrorPlayer;
   pick?: ratings.MatchPickBreakdown;
+  scheduler?: arena.SchedulerSnapshot;
 }
 
 interface MirrorHeartbeatSide {
@@ -1656,14 +1657,15 @@ export class Coordinator {
 
   getSchedulerSnapshot(nowSeconds = Math.floor(Date.now() / 1000)): arena.SchedulerSnapshot {
     const {globalMatchCount, lastMatchByLadder} = this.stateDb.getLadderSequenceSummary();
-    const hotVersionIds = this.stateDb.listLocalAgents('hot').map(a => a.versionId);
+    const hotVersionIds: number[] = [];
     const unavailable = new Set<number>(this.lastUnavailableVersions);
+    for (const {versionId, residency} of this.stateDb.listLocalAgentResidencies()) {
+      if (residency === 'hot') hotVersionIds.push(versionId);
+      else if (residency === 'staged') unavailable.add(versionId);
+    }
     for (const [vid, until] of this.brokenUntilByVersion) {
       if (nowSeconds < until) unavailable.add(vid);
       else unavailable.delete(vid);
-    }
-    for (const staged of this.stateDb.listLocalAgents('staged')) {
-      unavailable.add(staged.versionId);
     }
     return {
       globalMatchCount,
@@ -1681,7 +1683,9 @@ export class Coordinator {
     // Never spawn host probe subprocesses during mid-turn `/info` broadcasts while an agent
     // is actively thinking on the clock.
     const sysInfo = frame.midTurnInfo ? undefined : await this.getSystemInfo?.();
-    const scheduler = frame.midTurnInfo ? undefined : this.getSchedulerSnapshot();
+    const scheduler = frame.midTurnInfo
+      ? undefined
+      : (match.scheduler ?? this.getSchedulerSnapshot());
     await this.client.sendHeartbeat({
       heartbeatSeq: this.heartbeatSeq,
       matchId: match.id,
@@ -2096,6 +2100,7 @@ export class Coordinator {
         teamPacked: cp.p2.teamPacked,
         teamLabel: cp.p2.teamLabel,
       },
+      scheduler: this.getSchedulerSnapshot(),
     };
 
     const usedContainer = cp.p1.mode === 'container' || cp.p2.mode === 'container';
@@ -2316,6 +2321,7 @@ export class Coordinator {
         teamLabel: sampled.t2Label,
       },
       ...(pick ? {pick} : {}),
+      scheduler: this.getSchedulerSnapshot(now),
     };
 
     this.stateDb.createMatchCheckpoint({
