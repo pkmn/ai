@@ -66,20 +66,20 @@ async function startTestServer(
 function makeSeededVpsBackupZst(
   dir: string,
   filename: string,
-  nowSec: number
+  nowSeconds: number
 ): {zstPath: string; firstLadderId: string} {
   const rawPath = path.join(dir, 'seed-vps.sqlite');
-  const database = new db.Database(rawPath, {now: nowSec});
+  const database = new db.Database(rawPath, {now: nowSeconds});
   let firstLadderId: string;
   try {
-    database.syncLadders(undefined, nowSec);
-    database.syncProjects(undefined, undefined, nowSec);
+    database.syncLadders(undefined, nowSeconds);
+    database.syncProjects(undefined, undefined, nowSeconds);
     const ladders = database.getLadders();
     const firstLadder = ladders[0];
     firstLadderId = firstLadder.id;
     const agent = database.getAgentBySlug('foul-play');
     if (agent) {
-      database.setAgentLadder('foul-play', firstLadder.slot, true, nowSec);
+      database.setAgentLadder('foul-play', firstLadder.slot, true, nowSeconds);
       database.createSubmission({
         agentId: agent.id,
         version: '1.0.0',
@@ -87,7 +87,7 @@ function makeSeededVpsBackupZst(
         url: 'https://example.com/fp.tar.zst',
         sha256: 'a'.repeat(64),
         ladderIds: [firstLadderId],
-        now: nowSec,
+        now: nowSeconds,
       });
     }
   } finally {
@@ -224,14 +224,14 @@ describe('backups and verification', () => {
 
   test('verify-backups validates local backups + HTTP smoke server and GCS discovery', async () => {
     const tmpDir = makeTempDir('pkmn-verify-cli-');
-    const nowSec = Math.floor(Date.UTC(2026, 11, 1, 12, 0, 0) / 1000);
+    const nowSeconds = Math.floor(Date.UTC(2026, 11, 1, 12, 0, 0) / 1000);
     const {zstPath: vpsZst, firstLadderId} = makeSeededVpsBackupZst(
       tmpDir,
       'arena-20261201T095015Z.sqlite.zst',
-      nowSec
+      nowSeconds
     );
     const arenaZst = makeSeededArenaBackupZst(tmpDir, 'arena-state-2026-12-01.sqlite.zst');
-    fs.utimesSync(arenaZst, nowSec - 2 * 3600, nowSec - 2 * 3600);
+    fs.utimesSync(arenaZst, nowSeconds - 2 * 3600, nowSeconds - 2 * 3600);
     const logsZst = makeSampleLogArchive(tmpDir, '2026-12-01.tar.zst');
 
     const lines: string[] = [];
@@ -247,7 +247,7 @@ describe('backups and verification', () => {
         '36',
       ],
       {
-        now: nowSec,
+        now: nowSeconds,
         log: line => lines.push(line),
       }
     );
@@ -298,7 +298,7 @@ describe('backups and verification', () => {
 
   test('verify-backups fails on corrupt SQLite, zstd, stale backups, and bad flags', async () => {
     const tmpDir = makeTempDir('pkmn-verify-fail-');
-    const nowSec = Math.floor(Date.UTC(2026, 11, 1, 12, 0, 0) / 1000);
+    const nowSeconds = Math.floor(Date.UTC(2026, 11, 1, 12, 0, 0) / 1000);
 
     await expect(verifyBackups.runVerifyBackups(['--bogus-flag'])).rejects.toThrow(
       /Unknown flag "--bogus-flag"/
@@ -309,7 +309,7 @@ describe('backups and verification', () => {
     await expect(
       verifyBackups.runVerifyBackups(
         ['--vps-backup', corruptSqliteZst, '--skip-arena', '--skip-logs'],
-        {now: nowSec, log: () => {}}
+        {now: nowSeconds, log: () => {}}
       )
     ).rejects.toThrow(/Backup verification failed/);
 
@@ -318,19 +318,19 @@ describe('backups and verification', () => {
     await expect(
       verifyBackups.runVerifyBackups(
         ['--arena-backup', corruptZst, '--skip-vps', '--skip-logs'],
-        {now: nowSec, log: () => {}}
+        {now: nowSeconds, log: () => {}}
       )
     ).rejects.toThrow(/Backup verification failed/);
 
     const {zstPath: staleVpsZst} = makeSeededVpsBackupZst(
       tmpDir,
       'arena-20261129T095000Z.sqlite.zst',
-      nowSec
+      nowSeconds
     );
     await expect(
       verifyBackups.runVerifyBackups(
         ['--vps-backup', staleVpsZst, '--skip-arena', '--skip-logs', '--max-age-hours', '36'],
-        {now: nowSec, log: () => {}}
+        {now: nowSeconds, log: () => {}}
       )
     ).rejects.toThrow(/Backup verification failed/);
   });

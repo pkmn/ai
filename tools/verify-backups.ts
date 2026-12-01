@@ -19,8 +19,8 @@ import * as arenaDb from '../arena/db';
 import * as db from '../db';
 import {createServerApp} from '../server';
 
-const DEFAULT_BUCKET = 'gs://pkmn-arena';
-const DEFAULT_MAX_AGE_HOURS = 36;
+const GCS_BUCKET = 'gs://pkmn-arena';
+const MAX_AGE_HOURS = 36;
 
 const VPS_REQUIRED_TABLES = [
   'ladders',
@@ -43,11 +43,11 @@ const USAGE = [
   'Usage: verify-backups [options]',
   '',
   'Options:',
-  `  --bucket <gs://...>     GCS bucket to inspect (default: ${DEFAULT_BUCKET})`,
+  `  --bucket <gs://...>     GCS bucket to inspect (default: ${GCS_BUCKET})`,
   '  --vps-backup <path>     Local VPS .sqlite.zst backup path (skip GCS pull)',
   '  --arena-backup <path>   Local Arena .sqlite.zst backup path (skip GCS pull)',
   '  --log-archive <path>    Local battle log .tar.zst path (skip GCS pull)',
-  `  --max-age-hours <n>     Max backup age in hours (default: ${DEFAULT_MAX_AGE_HOURS}, 0=off)`,
+  `  --max-age-hours <n>     Max backup age in hours (default: ${MAX_AGE_HOURS}, 0=off)`,
   '  --skip-vps              Skip VPS database backup verification',
   '  --skip-arena            Skip Arena state database backup verification',
   '  --skip-logs             Skip battle log .tar.zst archive verification',
@@ -171,13 +171,13 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
   }
 
   const maxAgeRaw = flags.get('max-age-hours');
-  const maxAgeHours = maxAgeRaw !== undefined ? Number(maxAgeRaw) : DEFAULT_MAX_AGE_HOURS;
+  const maxAgeHours = maxAgeRaw !== undefined ? Number(maxAgeRaw) : MAX_AGE_HOURS;
   if (!Number.isFinite(maxAgeHours) || maxAgeHours < 0) {
     throw new Error(`Invalid --max-age-hours value: ${maxAgeRaw}`);
   }
 
   return {
-    bucket: (flags.get('bucket') ?? DEFAULT_BUCKET).replace(/\/+$/, ''),
+    bucket: (flags.get('bucket') ?? GCS_BUCKET).replace(/\/+$/, ''),
     vpsBackup: flags.get('vps-backup'),
     arenaBackup: flags.get('arena-backup'),
     logArchive: flags.get('log-archive'),
@@ -285,10 +285,10 @@ function assertIntegrityAndTables(
 function assertFreshness(
   backupAt: number,
   maxAgeHours: number,
-  nowSec: number,
+  nowSeconds: number,
   label: string
 ): number {
-  const ageHours = Math.max(0, (nowSec - backupAt) / 3600);
+  const ageHours = Math.max(0, (nowSeconds - backupAt) / 3600);
   if (maxAgeHours > 0 && ageHours > maxAgeHours) {
     throw new Error(
       `${label} is stale (${ageHours.toFixed(1)}h old; limit ${maxAgeHours}h)`
@@ -390,10 +390,10 @@ export async function verifyVpsBackup(
   if (!fs.existsSync(backupPath)) {
     throw new Error(`VPS backup not found: ${backupPath}`);
   }
-  const nowSec = opts.now ?? Math.floor(Date.now() / 1000);
-  const maxAgeHours = opts.maxAgeHours ?? DEFAULT_MAX_AGE_HOURS;
+  const nowSeconds = opts.now ?? Math.floor(Date.now() / 1000);
+  const maxAgeHours = opts.maxAgeHours ?? MAX_AGE_HOURS;
   const backupAt = opts.backupAt ?? parseBackupTimestampSeconds(backupPath);
-  const ageHours = assertFreshness(backupAt, maxAgeHours, nowSec, 'VPS backup');
+  const ageHours = assertFreshness(backupAt, maxAgeHours, nowSeconds, 'VPS backup');
 
   const sqlitePath = path.join(workDir, 'vps-restored.sqlite');
   await decompressZstdFile(backupPath, sqlitePath);
@@ -447,10 +447,10 @@ export async function verifyArenaBackup(
   if (!fs.existsSync(backupPath)) {
     throw new Error(`Arena backup not found: ${backupPath}`);
   }
-  const nowSec = opts.now ?? Math.floor(Date.now() / 1000);
-  const maxAgeHours = opts.maxAgeHours ?? DEFAULT_MAX_AGE_HOURS;
+  const nowSeconds = opts.now ?? Math.floor(Date.now() / 1000);
+  const maxAgeHours = opts.maxAgeHours ?? MAX_AGE_HOURS;
   const backupAt = opts.backupAt ?? parseBackupTimestampSeconds(backupPath);
-  const ageHours = assertFreshness(backupAt, maxAgeHours, nowSec, 'Arena state backup');
+  const ageHours = assertFreshness(backupAt, maxAgeHours, nowSeconds, 'Arena state backup');
 
   const sqlitePath = path.join(workDir, 'arena-restored.sqlite');
   await decompressZstdFile(backupPath, sqlitePath);
