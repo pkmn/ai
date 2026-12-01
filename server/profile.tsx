@@ -87,9 +87,9 @@ function buildReignRowsHtml(
 
   if (!has1 && !has10 && !has100) return '';
 
-  const t1Tip = 'Guaranteed #1 (rank = 1, settled, > 1 ranked)';
-  const t10Tip = 'Guaranteed Top 10 at 95% confidence (settled, > 10 ranked)';
-  const t100Tip = 'Guaranteed Top 100 at 95% confidence (settled, > 100 ranked)';
+  const t1Tip = 'Official #1 (rank = 1, > 1 ranked)';
+  const t10Tip = 'Guaranteed Top 10 at 95% confidence (> 10 ranked)';
+  const t100Tip = 'Guaranteed Top 100 at 95% confidence (> 100 ranked)';
 
   return String(
     <>
@@ -249,7 +249,7 @@ function buildVersionDynamicStats(
   const gxe = `${entry.gxe.toFixed(1)}%`;
 
   let peak: string;
-  if (entry.settledAt !== undefined && entry.maxElo !== undefined) {
+  if (entry.maxElo !== undefined) {
     peak = formatPeakHtml({
       bestRank: entry.bestRank,
       bestRankAt: entry.bestRankAt,
@@ -260,7 +260,7 @@ function buildVersionDynamicStats(
       maxGxeAt: entry.maxGxeAt,
     });
   } else {
-    peak = String(<span className='muted'>Unsettled</span>);
+    peak = String(<span className='muted'>{entry.role === 'retired' ? '—' : 'Provisional'}</span>);
   }
 
   const wins = entry.ww + entry.wt;

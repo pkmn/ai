@@ -3853,7 +3853,7 @@ function renderLadderHtml(opts: {
     const thGxe = 'Expected win percentage against prior N(1500, 350^2)';
     const thWtl = WTL_HEADER_TITLE;
     const thStreak = 'Current consecutive outright match win/loss streak';
-    const thLos = 'Pairwise Likelihood of Superiority over the next-ranked settled agent';
+    const thLos = 'Pairwise Likelihood of Superiority over the next-ranked agent';
     standingsPane = (
       <util.PaginatedTable
         className='standings-table'
