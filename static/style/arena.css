@@ -471,6 +471,7 @@ tr.battle-row.expanded .battle-toggle {
 }
 
 .battle-detail-line tt,
+.battle-detail-line code,
 .battle-detail-metric {
   white-space: nowrap;
 }

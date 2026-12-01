@@ -782,7 +782,8 @@ export function buildBattleDetailClientJs(): string {
         const otherName = label === 'P1' ? p2Name : p1Name;
         const tip = 'Known to ' + label + ' (' + ownerName + ') — drawn from ' + ownerName +
           "'s submitted seasonal pool (unknown to " + otherName + ')';
-        return '<span class="muted" title="' + esc(tip) + '">' + label + ' Known</span>';
+        return '<span class="battle-detail-metric" title="' + esc(tip) +
+          '">Team: ' + label + ' Known</span>';
       }
       const knownTo = label.startsWith('P1:')
         ? 'P1'
@@ -803,9 +804,9 @@ export function buildBattleDetailClientJs(): string {
       } else {
         tip = 'Unknown to both players — drawn from a third-party competitor seasonal pool';
       }
-      const authorPrefix = author ? '<span class="muted">' + esc(author) + '</span> ' : '';
-      const knownSuffix = knownTo ? ' <span class="muted">(' + knownTo + ' Known)</span>' : '';
-      return authorPrefix + '<code title="' + esc(tip) + '">' + esc(hash) + '</code>' + knownSuffix;
+      const authorPart = author ? esc(author) + ' ' : '';
+      return '<span title="' + esc(tip) + '">Team: ' + authorPart +
+        '<code>' + esc(hash) + '</code></span>';
     };
 
     const resultParts = cat => {
@@ -4632,7 +4633,7 @@ function formatPoolTeamCode(
     const otherName = knownTo === 'P1' ? p2Name : p1Name;
     const tip = `Known to ${knownTo} (${ownerName}) — drawn from ${ownerName}'s submitted ` +
       `seasonal pool (unknown to ${otherName})`;
-    return <span className='muted' title={tip}>{`${knownTo} Known`}</span>;
+    return <span className='battle-detail-metric' title={tip}>{`Team: ${knownTo} Known`}</span>;
   }
   let tip: string;
   if (knownTo === 'P1') {
@@ -4648,11 +4649,9 @@ function formatPoolTeamCode(
     tip = 'Unknown to both players — drawn from a third-party competitor seasonal pool';
   }
   return (
-    <>
-      {author ? <><span className='muted'>{author}</span>{' '}</> : undefined}
-      <code title={tip}>{hash}</code>
-      {knownTo ? <>{' '}<span className='muted'>({knownTo} Known)</span></> : undefined}
-    </>
+    <span title={tip}>
+      Team: {author ? `${author} ` : undefined}<code>{hash}</code>
+    </span>
   );
 }
 

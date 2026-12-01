@@ -88,6 +88,8 @@ function getLegalChampionsMoves(speciesName: string): string[] {
 
 export function generateValidVgcTeams(count = 20, agentOffset = 0): string[] {
   const out: string[] = [];
+  const evTier = Math.floor(agentOffset / VGC_ITEMS.length) % 31;
+  const evLine = `EVs: ${32 - evTier} HP / ${2 + evTier} Def / 32 Spe`;
   for (let i = 0; i < count; i++) {
     const base = (i + agentOffset * 7) % LEGAL_VGC_SPECIES.length;
     const blocks = SINGER_31_OFFSETS.map((off, slot) => {
@@ -101,7 +103,7 @@ export function generateValidVgcTeams(count = 20, agentOffset = 0): string[] {
         `Ability: ${sp.abilities['0']}`,
         'Level: 50',
         // Champions Stat Points: max 32 per stat, max 66 total across all 6 stats.
-        'EVs: 32 HP / 2 Def / 32 Spe',
+        evLine,
         'Timid Nature',
         ...moves.map(m => `- ${m}`),
       ].join('\n');

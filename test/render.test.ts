@@ -2443,7 +2443,7 @@ describe('SSR cache invalidation', () => {
     return {unknownHash, p1OwnedHash, liveDoc};
   }
 
-  test('redacts active pool team hashes to muted P1/P2 Known text', async () => {
+  test('redacts active pool team hashes to Team: P1/P2 Known telemetry fields', async () => {
     const {unknownHash, p1OwnedHash, liveDoc} = seedInlineVgcBattleFixture();
     const p1RawHash = p1OwnedHash.slice(3);
     const h = await startRenderHarness({db, publicDir: tmpPublic, liveDoc, now: NOW});
@@ -2474,8 +2474,8 @@ describe('SSR cache invalidation', () => {
       const g2Html = battlesIndex.slice(g2Start, g2End);
       expect(g2Html).toMatch(
         new RegExp(
-          '<tt>P1</tt> · <span class="muted"[^>]*>P1 Known</span></span>' +
-          '<span><tt>325 ms/turn</tt>'
+          '<tt>P1</tt> · <span class="battle-detail-metric" title="[^"]*">Team: P1 Known</span>' +
+          '</span><span><tt>325 ms/turn</tt>'
         )
       );
       expect(g2Html).toMatch(
@@ -2493,7 +2493,7 @@ describe('SSR cache invalidation', () => {
       expect(fpProfile).not.toContain('Client Telemetry');
       expect(fpProfile).not.toContain('Seed:');
       expect(fpProfile).not.toContain('99,88,77,66');
-      expect(fpProfile).toContain('P1 Known');
+      expect(fpProfile).toContain('Team: P1 Known');
       expect(fpProfile).not.toContain(unknownHash);
       expect(fpProfile).not.toContain(p1RawHash);
 
@@ -2798,13 +2798,16 @@ describe('JSON route parity & retired pool archives', () => {
       const archivedHtml = await h.getText('/arena/battles/');
       expect(archivedHtml).toMatch(
         new RegExp(
-          `<span class="muted">Foul Play</span> <code[^>]*>${fpHash}</code> ` +
-            '<span class="muted">\\(P1 Known\\)</span>'
+          `<tt>P1</tt> · <span title="[^"]*">Team: Foul Play <code>${fpHash}</code></span>`
         )
       );
       expect(archivedHtml).toMatch(
-        new RegExp(`<span class="muted">Jaxcalibur</span> <code[^>]*>${jaxHash}</code>`)
+        new RegExp(
+          `<tt>P2</tt> · <span title="[^"]*">Team: Jaxcalibur <code>${jaxHash}</code></span>`
+        )
       );
+      expect(archivedHtml).not.toContain('(P1 Known)');
+      expect(archivedHtml).not.toContain('(P2 Known)');
 
       const teamsDoc = await h.getJson<{
         ladderId: string;

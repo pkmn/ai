@@ -1714,7 +1714,7 @@ describe('mock scenarios & E2E lifecycle', () => {
         ).textContent();
         expect(sseVgcDetail).not.toContain('Seed:');
         expect(sseVgcDetail).not.toContain('42,43,44,45');
-        expect(sseVgcDetail).toContain('P1 Known');
+        expect(sseVgcDetail).toContain('Team: P1 Known');
         expect(sseVgcDetail).not.toContain('aabbccddeeff');
         expect(sseVgcDetail).not.toContain('112233445566');
 
