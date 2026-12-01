@@ -265,6 +265,7 @@ export async function runDaemon(opts: {
         idle: true,
         ...(stateDir && isDeployLockActive(stateDir) ? {restarting: true} : {}),
         ...(sysInfo ? {system: sysInfo} : {}),
+        scheduler: coord.getSchedulerSnapshot(),
       }).catch(() => undefined);
     };
 

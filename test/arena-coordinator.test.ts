@@ -2700,4 +2700,77 @@ describe('Coordinator', () => {
       h.stateDb.close();
     }
   });
+
+  test('attaches pick breakdown and scheduler snapshot on scheduled match heartbeats', async () => {
+    const h = createMockCoordHarness('scheduler-snapshot');
+    const fakeResult: arbiter.ArenaGameResult = {
+      outcome: 'W',
+      winner: 'p1',
+      turns: 2,
+      endReason: 'win',
+      omniscientLog: '|turn|1\n|win|Agent A\n',
+      p1: {
+        bankSeconds: 50,
+        peakRam: 128,
+        initMillis: 50,
+        lastTurnMillis: 10,
+        meanTurnMillis: 10,
+      },
+      p2: {
+        bankSeconds: 50,
+        peakRam: 64,
+        initMillis: 40,
+        lastTurnMillis: 10,
+        meanTurnMillis: 10,
+      },
+    };
+    const origRunDesc = Object.getOwnPropertyDescriptor(
+      arbiter.TimeSlicedArenaGame.prototype,
+      'run'
+    )!;
+    Object.defineProperty(arbiter.TimeSlicedArenaGame.prototype, 'run', {
+      ...origRunDesc,
+      value(this: {opts?: {onTurn?: (info: unknown) => void}}) {
+        this.opts?.onTurn?.({
+          turn: 1,
+          activeSlot: 'p1',
+          p1BankSeconds: 50,
+          p2BankSeconds: 50,
+          p1Ram: 128,
+          p2Ram: 64,
+          p1LastTurnMillis: 10,
+          p2LastTurnMillis: 10,
+          p1MeanTurnMillis: 10,
+          p2MeanTurnMillis: 10,
+          turnBudgetSeconds: 60,
+          incrementSeconds: 10,
+        });
+        return Promise.resolve(fakeResult);
+      },
+    });
+    try {
+      installLocalAgent(h, {versionId: 30, agentId: 1, slug: 'foul-play', version: '3.0.0'});
+      installLocalAgent(h, {versionId: 25, agentId: 2, slug: 'pokechamp', version: '1.0.0'});
+      await h.coord.playNextScheduledMatch([h.ladderSnap]);
+
+      const snap = h.coord.getSchedulerSnapshot();
+      expect(snap.globalMatchCount).toBe(1);
+      expect(snap.lastMatchByLadder[h.ladderSnap.id]).toBe(1);
+      expect(snap.hotVersionIds).toEqual(expect.arrayContaining([25, 30]));
+      expect(snap.unavailableVersionIds).toEqual([]);
+
+      const hbWithPick = h.heartbeats.find(
+        (hb): hb is serverArena.LiveMatch & {scheduler?: serverArena.SchedulerSnapshot} =>
+          'pick' in hb && hb.pick !== undefined
+      );
+      expect(hbWithPick).toBeDefined();
+      expect(hbWithPick!.pick!.score).toBeGreaterThan(0);
+      expect(hbWithPick!.pick!.residency).toBeCloseTo(1.15, 6);
+      expect(hbWithPick!.scheduler).toBeDefined();
+      expect(hbWithPick!.scheduler!.hotVersionIds).toEqual(expect.arrayContaining([25, 30]));
+    } finally {
+      Object.defineProperty(arbiter.TimeSlicedArenaGame.prototype, 'run', origRunDesc);
+      h.stateDb.close();
+    }
+  });
 });

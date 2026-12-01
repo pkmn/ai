@@ -197,6 +197,14 @@ export interface LiveMatch {
   p2: LiveSlot;
   viewer?: LiveViewerState;
   winHistory?: WinHistoryPoint[];
+  pick?: ratings.MatchPickBreakdown;
+}
+
+export interface SchedulerSnapshot {
+  globalMatchCount: number;
+  lastMatchByLadder: Record<string, number>;
+  hotVersionIds: number[];
+  unavailableVersionIds: number[];
 }
 
 export type LiveMatchInput = Omit<LiveMatch, 'viewer' | 'game1Summary'> & {
@@ -1088,6 +1096,7 @@ export interface Handle {
     updatedAt?: number;
   }) => void;
   setArenaSystem: (info?: system.ArenaSystemInfo, at?: number) => void;
+  setSchedulerSnapshot: (snapshot?: SchedulerSnapshot) => void;
   getTournamentBroadcast: (tournamentId?: string) => LiveBroadcast | undefined;
   getActiveTournamentGames: () => LiveTournamentGame[];
   setTournamentBroadcast: (broadcast?: LiveBroadcast, tournamentId?: string) => void;
@@ -1105,6 +1114,7 @@ export interface Handle {
     lastHeartbeatAt?: number;
     liveUpdatedAt?: number;
     arenaSystem?: system.ArenaSystemInfo;
+    scheduler?: SchedulerSnapshot;
     sseViewers: {battles: number; tournaments: number};
     watchdogTriggered: boolean;
     stale: boolean;
@@ -1183,10 +1193,15 @@ export interface SubmissionStatusResponse {
 }
 
 export type HeartbeatPayload = (
-  (LiveMatchInput & {system?: system.ArenaSystemInfo; restarting?: boolean}) |
+  (LiveMatchInput & {
+    system?: system.ArenaSystemInfo;
+    scheduler?: SchedulerSnapshot;
+    restarting?: boolean;
+  }) |
   {
     idle: true;
     system?: system.ArenaSystemInfo;
+    scheduler?: SchedulerSnapshot;
     restarting?: boolean;
     smokeTesting?: LiveSmokeTest & {versionId?: number};
   }
@@ -1423,6 +1438,268 @@ export function buildLadderMatchState(
     pairMatches,
     lastMatchNumber,
     residencyMultipliers,
+  };
+}
+
+export const MATCHMAKING_EXPLOIT = 0.45;
+export const MATCHMAKING_AGING_RATE = 0.50;
+export const MATCHMAKING_MAX_WAIT_CYCLES = 4;
+
+export interface MatchmakingAgentData {
+  versionId: number;
+  agentId: number;
+  slug: string;
+  name: string;
+  version: string;
+  href?: string;
+  elo: number;
+  se: number;
+  matches: number;
+  isAnchor: boolean;
+  hot: boolean;
+  available: boolean;
+  playable: boolean;
+}
+
+export interface MatchmakingPairData {
+  i: number;
+  j: number;
+  ww: number;
+  wt: number;
+  split: number;
+  tl: number;
+  ll: number;
+}
+
+export interface MatchmakingLadderSummary {
+  id: string;
+  slot: db.LadderSlot;
+  name: string;
+  format: string;
+  status: db.LadderStatus;
+  minAgents: number;
+  activeCount: number;
+  hotCount: number;
+  coldCount: number;
+  unavailableAgents: Array<{name: string; version: string}>;
+  lastMatchNumber: number;
+  wait: number;
+  maxWait: number;
+  aging: number;
+  starved: boolean;
+  anchorIndex: number;
+  agents: MatchmakingAgentData[];
+  pairs: MatchmakingPairData[];
+  matchState?: ratings.LadderMatchState;
+  evaluation?: ratings.LadderPairEvaluation;
+  topPair?: {
+    agentI: number;
+    agentJ: number;
+    breakdown: ratings.MatchPickBreakdown;
+  };
+}
+
+export interface MatchmakingSnapshot {
+  globalMatchCount: number;
+  exploit: number;
+  agingRate: number;
+  maxWaitCycles: number;
+  hasResidency: boolean;
+  ladders: MatchmakingLadderSummary[];
+  playableLadders: MatchmakingLadderSummary[];
+  nextGlobalLadderId?: string;
+}
+
+export function computeResidencyMatrix(hotFlags: readonly boolean[]): Float64Array {
+  const n = hotFlags.length;
+  const out = new Float64Array(n * n);
+  for (let i = 0; i < n; i++) {
+    out[i * n + i] = 1.0;
+    for (let j = i + 1; j < n; j++) {
+      const bonus = hotFlags[i] && hotFlags[j]
+        ? 1.15
+        : (hotFlags[i] || hotFlags[j]) ? 1.05 : 1.00;
+      out[i * n + j] = bonus;
+      out[j * n + i] = bonus;
+    }
+  }
+  return out;
+}
+
+export function buildMatchmakingSnapshot(
+  database: db.Database,
+  opts: {
+    scheduler?: SchedulerSnapshot;
+    resolveHref?: (slug: string, name: string) => string | undefined;
+    ladders?: readonly db.LadderRow[];
+    includeAging?: boolean;
+  } = {}
+): MatchmakingSnapshot {
+  const {scheduler, resolveHref} = opts;
+  const includeAging = opts.includeAging ?? true;
+  const currentLadders = opts.ladders ?? database.getCurrentLadders();
+  const seqFallback = includeAging && !scheduler
+    ? database.getLadderMatchSequenceSummary()
+    : undefined;
+  const globalMatchCount = includeAging
+    ? (scheduler?.globalMatchCount ?? seqFallback!.globalMatchCount)
+    : 0;
+  const lastMatchByLadder = includeAging
+    ? (scheduler?.lastMatchByLadder ?? seqFallback!.lastMatchByLadder)
+    : {};
+  const hotSet = scheduler ? new Set(scheduler.hotVersionIds) : undefined;
+  const unavailSet = scheduler ? new Set(scheduler.unavailableVersionIds) : undefined;
+
+  const ladders: MatchmakingLadderSummary[] = [];
+
+  for (const ladder of currentLadders) {
+    const entries = database.getLeaderboardEntries(ladder.id);
+    const pairAggs = database.getPairAggregatesForLadder(ladder.id);
+    const rosterIds = ladder.team === 'pools'
+      ? new Set(database.getActiveRosterForLadder(ladder.id).map(r => r.agentId))
+      : undefined;
+
+    const indexByVersion = new Map<number, number>();
+    let anchorIndex = -1;
+    let hotCount = 0;
+    let coldCount = 0;
+    const unavailableAgents: Array<{name: string; version: string}> = [];
+
+    const agents: MatchmakingAgentData[] = entries.map((e, idx) => {
+      indexByVersion.set(e.versionId, idx);
+      if (e.isAnchor) anchorIndex = idx;
+      const inRoster = !rosterIds || rosterIds.has(e.agentId);
+      const roleActive = e.role === 'champion' || e.role === 'challenger';
+      const available = !unavailSet?.has(e.versionId);
+      const playable = roleActive && inRoster && available;
+      const hot = hotSet ? hotSet.has(e.versionId) : true;
+      if (roleActive && inRoster) {
+        if (!available) {
+          unavailableAgents.push({name: e.agentName, version: e.version});
+        } else if (hot) {
+          hotCount++;
+        } else {
+          coldCount++;
+        }
+      }
+      return {
+        versionId: e.versionId,
+        agentId: e.agentId,
+        slug: e.agentSlug,
+        name: e.agentName,
+        version: e.version,
+        ...(resolveHref ? {href: resolveHref(e.agentSlug, e.agentName)} : {}),
+        elo: e.elo,
+        se: e.se,
+        matches: e.matches,
+        isAnchor: e.isAnchor,
+        hot,
+        available,
+        playable,
+      };
+    });
+
+    const pairs: MatchmakingPairData[] = [];
+    for (const p of pairAggs) {
+      const i = indexByVersion.get(p.lowVersionId);
+      const j = indexByVersion.get(p.highVersionId);
+      if (i === undefined || j === undefined) continue;
+      if (p.ww + p.wt + p.split + p.tl + p.ll === 0) continue;
+      pairs.push({i, j, ww: p.ww, wt: p.wt, split: p.split, tl: p.tl, ll: p.ll});
+    }
+
+    const lastMatchNumber = lastMatchByLadder[ladder.id] ?? 0;
+    const residencyMultipliers = hotSet
+      ? computeResidencyMatrix(agents.map(a => a.hot))
+      : undefined;
+    const matchState = buildLadderMatchState({
+      ladder,
+      entries,
+      pairs: pairAggs,
+      lastMatchNumber,
+      rosterAgentIds: rosterIds,
+      unavailableVersionIds: unavailSet,
+      residencyMultipliers,
+    });
+    const evaluation = matchState
+      ? ratings.evaluateLadderMatchmaking(matchState, MATCHMAKING_EXPLOIT)
+      : undefined;
+
+    ladders.push({
+      id: ladder.id,
+      slot: ladder.slot,
+      name: ladder.name,
+      format: ladder.format,
+      status: ladder.status,
+      minAgents: matchState?.minAgents ?? Math.max(2, ladder.min),
+      activeCount: matchState ? matchState.activeAgentIndices.length : 0,
+      hotCount,
+      coldCount,
+      unavailableAgents,
+      lastMatchNumber,
+      wait: 0,
+      maxWait: 0,
+      aging: 1.0,
+      starved: false,
+      anchorIndex,
+      agents,
+      pairs,
+      matchState,
+      evaluation,
+    });
+  }
+
+  const playableLadders = ladders.filter(l => l.matchState && l.evaluation);
+  const K = playableLadders.length;
+  const maxWait = MATCHMAKING_MAX_WAIT_CYCLES * K;
+  for (const l of playableLadders) {
+    const wait = Math.max(0, globalMatchCount - l.lastMatchNumber);
+    const aging = K > 0 ? 1 + MATCHMAKING_AGING_RATE * (wait / K) : 1.0;
+    l.wait = wait;
+    l.maxWait = maxWait;
+    l.aging = aging;
+    l.starved = K > 0 && wait >= maxWait;
+    const bestPair = l.evaluation!.pairs.find(p => !p.guarded);
+    if (bestPair) {
+      l.topPair = {
+        agentI: bestPair.agentI,
+        agentJ: bestPair.agentJ,
+        breakdown: {
+          info: bestPair.info,
+          focus: bestPair.focus,
+          repeat: bestPair.repeat,
+          aging,
+          residency: bestPair.residency,
+          score: bestPair.score * aging,
+          pairMatches: bestPair.pairMatches,
+          seDiffElo: bestPair.seDiffElo,
+          variance: bestPair.variance,
+        },
+      };
+    }
+  }
+
+  let nextGlobalLadderId: string | undefined;
+  if (playableLadders.length > 0) {
+    const choice = ratings.selectNextArenaMatch(
+      playableLadders.map(l => l.matchState!),
+      globalMatchCount,
+      MATCHMAKING_EXPLOIT,
+      MATCHMAKING_AGING_RATE,
+      MATCHMAKING_MAX_WAIT_CYCLES
+    );
+    nextGlobalLadderId = choice.ladderId;
+  }
+
+  return {
+    globalMatchCount,
+    exploit: MATCHMAKING_EXPLOIT,
+    agingRate: MATCHMAKING_AGING_RATE,
+    maxWaitCycles: MATCHMAKING_MAX_WAIT_CYCLES,
+    hasResidency: hotSet !== undefined,
+    ladders,
+    playableLadders,
+    nextGlobalLadderId,
   };
 }
 
@@ -2167,6 +2444,7 @@ export function sanitizeLiveMatch(
   const {slot, privacyState, random = Math.random, authorsByHash} = opts;
   const {viewer: rawViewer, game1Summary: rawG1, winHistory: rawWinHistory, ...rest} = input;
   delete (rest as {system?: unknown}).system;
+  delete (rest as {scheduler?: unknown}).scheduler;
   const revealTeams = opts.revealTeams ?? (allowViewer && !rest.coarseTelemetry);
   let p1: LiveSlot = sanitizeLiveTeam(
     {...rest.p1},
@@ -2416,6 +2694,7 @@ export function register(app: polka.Polka, options: Options): Handle {
   let lastContactAt: number | undefined;
   let lastHeartbeatAt: number | undefined;
   let lastArenaSystem: system.ArenaSystemInfo | undefined;
+  let lastSchedulerSnapshot: SchedulerSnapshot | undefined;
   let lastMatchId: string | undefined;
   let lastNotifiedMatchId: string | undefined;
   let watchdogTriggered = false;
@@ -3056,6 +3335,9 @@ export function register(app: polka.Polka, options: Options): Handle {
       if (body.system) {
         lastArenaSystem = body.system;
       }
+      if (body.scheduler) {
+        lastSchedulerSnapshot = body.scheduler;
+      }
       const prevLive = latestReceivedLive ?? currentLive;
       if ('idle' in body && body.idle === true) {
         clearLivePublishTimer();
@@ -3091,8 +3373,13 @@ export function register(app: polka.Polka, options: Options): Handle {
         return;
       }
 
-      const frame = {...body} as LiveMatchInput & {system?: unknown; restarting?: unknown};
+      const frame = {...body} as LiveMatchInput & {
+        system?: unknown;
+        scheduler?: unknown;
+        restarting?: unknown;
+      };
       delete frame.system;
+      delete frame.scheduler;
       delete frame.restarting;
       if (
         latestReceivedLive?.matchId === frame.matchId &&
@@ -4243,6 +4530,9 @@ export function register(app: polka.Polka, options: Options): Handle {
         lastContactAt = at;
       }
     },
+    setSchedulerSnapshot: (snapshot) => {
+      lastSchedulerSnapshot = snapshot;
+    },
     getTournamentBroadcast: (tournamentId?: string) => {
       const id = tournamentId ?? db.getRunningTournament()?.id;
       return id ? broadcastsByTournament.get(id) : undefined;
@@ -4295,6 +4585,7 @@ export function register(app: polka.Polka, options: Options): Handle {
         lastHeartbeatAt,
         liveUpdatedAt,
         arenaSystem: lastArenaSystem,
+        scheduler: lastSchedulerSnapshot,
         sseViewers: {
           battles: battleStreamClients.size,
           tournaments: tournamentViewers,

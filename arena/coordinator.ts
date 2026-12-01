@@ -128,6 +128,7 @@ interface MirrorMatchContext {
   startedAt: number;
   p1: MirrorPlayer;
   p2: MirrorPlayer;
+  pick?: ratings.MatchPickBreakdown;
 }
 
 interface MirrorHeartbeatSide {
@@ -345,6 +346,7 @@ export class Coordinator {
   private readonly faultCounters = new Map<number, LadderFaultCounter>();
   private readonly quarantinedVersions = new Set<number>();
   private readonly brokenUntilByVersion = new Map<number, number>();
+  private readonly lastUnavailableVersions = new Set<number>();
   private heartbeatSeq = 0;
   private draining = false;
   private podmanRecycleAlerted = false;
@@ -1652,6 +1654,28 @@ export class Coordinator {
     }
   }
 
+  getSchedulerSnapshot(nowSeconds = Math.floor(Date.now() / 1000)): arena.SchedulerSnapshot {
+    const lastMatchByLadder: Record<string, number> = {};
+    for (const ladderId of this.statusByLadderId.keys()) {
+      lastMatchByLadder[ladderId] = this.stateDb.getLastGlobalMatchSequence(ladderId);
+    }
+    const hotVersionIds = this.stateDb.listLocalAgents('hot').map(a => a.versionId);
+    const unavailable = new Set<number>(this.lastUnavailableVersions);
+    for (const [vid, until] of this.brokenUntilByVersion) {
+      if (nowSeconds < until) unavailable.add(vid);
+      else unavailable.delete(vid);
+    }
+    for (const staged of this.stateDb.listLocalAgents('staged')) {
+      unavailable.add(staged.versionId);
+    }
+    return {
+      globalMatchCount: this.stateDb.getGlobalMatchCount(),
+      lastMatchByLadder,
+      hotVersionIds,
+      unavailableVersionIds: Array.from(unavailable),
+    };
+  }
+
   private async sendMatchHeartbeat(
     match: MirrorMatchContext,
     frame: MirrorHeartbeatFrame
@@ -1660,6 +1684,7 @@ export class Coordinator {
     // Never spawn host probe subprocesses during mid-turn `/info` broadcasts while an agent
     // is actively thinking on the clock.
     const sysInfo = frame.midTurnInfo ? undefined : await this.getSystemInfo?.();
+    const scheduler = frame.midTurnInfo ? undefined : this.getSchedulerSnapshot();
     await this.client.sendHeartbeat({
       heartbeatSeq: this.heartbeatSeq,
       matchId: match.id,
@@ -1674,6 +1699,7 @@ export class Coordinator {
       turnBudgetSeconds: frame.turnBudgetSeconds,
       incrementSeconds: frame.incrementSeconds,
       ...(frame.game1Summary ? {game1Summary: frame.game1Summary} : {}),
+      ...(match.pick ? {pick: match.pick} : {}),
       p1: {
         slug: match.p1.slug,
         name: match.p1.name,
@@ -1720,6 +1746,7 @@ export class Coordinator {
       ...(frame.winHistory && frame.winHistory.length > 0 ? {winHistory: frame.winHistory} : {}),
       ...(this.draining || this.isRestarting?.() ? {restarting: true} : {}),
       ...(sysInfo ? {system: sysInfo} : {}),
+      ...(scheduler ? {scheduler} : {}),
     }).catch(() => undefined);
   }
 
@@ -2152,6 +2179,7 @@ export class Coordinator {
       });
     }
 
+    this.lastUnavailableVersions.clear();
     const candidates: Array<{
       ladder: LadderSnapshot;
       entries: LadderSnapshot['entries'];
@@ -2170,6 +2198,7 @@ export class Coordinator {
         if (brokenUntil !== undefined) {
           if (nowSeconds < brokenUntil) {
             unavailableVersionIds.add(e.versionId);
+            this.lastUnavailableVersions.add(e.versionId);
             continue;
           }
           this.brokenUntilByVersion.delete(e.versionId);
@@ -2177,6 +2206,7 @@ export class Coordinator {
         const local = this.stateDb.getLocalAgent(e.versionId);
         if (local === undefined || local.residency === 'staged') {
           unavailableVersionIds.add(e.versionId);
+          this.lastUnavailableVersions.add(e.versionId);
         }
       }
       const rosterIds = ladder.team === 'pools' && ladder.roster
@@ -2210,13 +2240,14 @@ export class Coordinator {
     const e1 = chosen.entries[choice.agentI];
     const e2 = chosen.entries[choice.agentJ];
 
-    return this.executeMirrorPair(chosen.ladder, e1, e2);
+    return this.executeMirrorPair(chosen.ladder, e1, e2, choice.breakdown);
   }
 
   async executeMirrorPair(
     ladder: LadderSnapshot,
     e1: LadderSnapshot['entries'][number],
-    e2: LadderSnapshot['entries'][number]
+    e2: LadderSnapshot['entries'][number],
+    pick?: ratings.MatchPickBreakdown
   ): Promise<{matchId: string; ladderId: string; archivedLadder: boolean}> {
     const now = Math.floor(Date.now() / 1000);
     let a1: db.LocalAgentRow | undefined;
@@ -2287,6 +2318,7 @@ export class Coordinator {
         teamPacked: sampled.t2,
         teamLabel: sampled.t2Label,
       },
+      ...(pick ? {pick} : {}),
     };
 
     this.stateDb.createMatchCheckpoint({

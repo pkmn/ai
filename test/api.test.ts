@@ -697,6 +697,38 @@ describe('Arena live heartbeats & match completion', () => {
     expect((await fetchLive()).doc.live?.startedAt).toBe(1_760_000_950);
   });
 
+  test('persists scheduler snapshot on heartbeat without leaking to /api/live.json', async () => {
+    const pick = {
+      info: 0.412,
+      focus: 1.24,
+      repeat: 0.85,
+      aging: 1.15,
+      residency: 1.15,
+      score: 0.574,
+      pairMatches: 2,
+      seDiffElo: 88,
+      variance: 0.25,
+    };
+    const scheduler = {
+      globalMatchCount: 42,
+      lastMatchByLadder: {gen1ou20261109: 40},
+      hotVersionIds: [1, 2],
+      unavailableVersionIds: [3],
+    };
+    const res = await apiJson(srv.baseUrl, 'POST', '/api/arena/heartbeat', ARENA_SECRET, {
+      ...baseHeartbeat,
+      heartbeatSeq: 10,
+      pick,
+      scheduler,
+    });
+    expect(res.status).toBe(200);
+    expect(ctrl.getState().scheduler).toEqual(scheduler);
+
+    const live = (await fetchLive()).doc.live as unknown as Record<string, unknown>;
+    expect(live.pick).toEqual(pick);
+    expect(live.scheduler).toBeUndefined();
+  });
+
   test('redacts pool team hashes on live heartbeat slots to P1/P2 provenance only', async () => {
     const hbOk = await apiJson(
       srv.baseUrl,
