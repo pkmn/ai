@@ -638,6 +638,7 @@ const SURVEY_SCRIPT = `
     notes: data.notes || '',
     saved: Boolean(data.hasSaved),
     dirty: false,
+    editSeq: 0,
     results: data.results,
     responses: data.responses || null,
     sort: 'demand',
@@ -850,6 +851,7 @@ const SURVEY_SCRIPT = `
           mods: t.value === 'none' ? [] : ((state.picks[fid] && state.picks[fid].mods) || [])
         };
         renderModsCell(fid);
+        state.editSeq++;
         state.dirty = true;
         state.saved = false;
         updateStatus();
@@ -863,6 +865,7 @@ const SURVEY_SCRIPT = `
           cur = cur.filter(function(x) { return x !== mod; });
         }
         state.picks[fid].mods = cur;
+        state.editSeq++;
         state.dirty = true;
         state.saved = false;
         updateStatus();
@@ -874,6 +877,7 @@ const SURVEY_SCRIPT = `
   if (notesInput) {
     notesInput.addEventListener('input', function() {
       state.notes = notesInput.value;
+      state.editSeq++;
       state.dirty = true;
       state.saved = false;
       updateStatus();
@@ -894,6 +898,7 @@ const SURVEY_SCRIPT = `
       });
       state.notes = '';
       if (notesInput) notesInput.value = '';
+      state.editSeq++;
       state.dirty = true;
       state.saved = false;
       updateStatus();
@@ -903,6 +908,7 @@ const SURVEY_SCRIPT = `
   var saveBtn = document.getElementById('btn-save');
   if (saveBtn) {
     saveBtn.addEventListener('click', function() {
+      var reqSeq = state.editSeq;
       saveBtn.disabled = true;
       setStatus('<span class="muted">Saving&hellip;</span>');
       fetch('/api/survey', {
@@ -921,8 +927,10 @@ const SURVEY_SCRIPT = `
           }
           state.results = res.body.results;
           if (res.body.responses) state.responses = res.body.responses;
-          state.dirty = false;
-          state.saved = true;
+          if (state.editSeq === reqSeq) {
+            state.dirty = false;
+            state.saved = true;
+          }
           updateStatus();
           renderResultsTable();
           renderResponsesTable();
