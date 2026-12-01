@@ -3990,7 +3990,54 @@ describe('createServerApp production HTTP hardening', () => {
       expect(second.winHistory!.slice(0, 2)).toEqual(first.winHistory);
       expect(second.p2.lastTurnMillis).toBe(first.p2.lastTurnMillis);
       expect(second.p1.ram).toBeGreaterThanOrEqual(first.p1.ram);
+      expect(second.p1.gpuPercent! % 5).toBe(0);
       expect(second.p2.gpuPercent).toBe(0);
+
+      // Repeat heartbeat on the same turn with unchanged positive gpuPercent must not resample.
+      await client.sendHeartbeat({
+        heartbeatSeq: 3,
+        matchId: 'gen1ou-0000501',
+        ladderId: 'gen1ou20261109',
+        format: 'gen1ou',
+        game: 1,
+        turn: 2,
+        activeSlot: 'p2',
+        turnStartedAt: 1_760_000_305,
+        turnBudgetSeconds: 150,
+        incrementSeconds: 10,
+        p1: {
+          slug: '0-error',
+          name: '0 ERROR',
+          version: '1.0.0',
+          bankSeconds: 144,
+          lastTurnMillis: 450,
+          meanTurnMillis: 430,
+          ram: 816,
+          cpuCores: 2.4,
+          gpuPercent: 93.2,
+          info: {win: 0.71},
+        },
+        p2: {
+          slug: 'foul-play',
+          name: 'Foul Play',
+          version: '1.0.0',
+          bankSeconds: 142,
+          lastTurnMillis: 17,
+          meanTurnMillis: 17,
+          ram: 519,
+          cpuCores: 0.8,
+          gpuPercent: 0,
+          info: {win: 0.382},
+        },
+        winHistory: [
+          {turn: 0, p1: 0.505, p2: 0.495},
+          {turn: 1, p1: 0.634, p2: 0.382},
+          {turn: 2, p1: 0.71},
+        ],
+      });
+
+      const third = ctrl.getLiveDocument(1_760_000_307).live!;
+      expect(third.p1.gpuPercent).toBe(second.p1.gpuPercent);
     } finally {
       ctrl.close();
       await srv.close();
@@ -4026,6 +4073,32 @@ describe('createServerApp production HTTP hardening', () => {
       prev = q;
     }
     expect(arena.quantizeLivePeakRam(14_336, 0)).toBeGreaterThanOrEqual(14_336);
+  });
+
+  test('clamps and quantizes jitterLiveGpuPercent in 5% steps', () => {
+    const positiveExtreme = () => 1e-9; // cos(2*pi*1e-9) ~= +1 -> +limit
+    let toggle = 0;
+    const negativeExtreme = () => (toggle++ % 2 === 0 ? 1e-9 : 0.5); // cos(pi) = -1 -> -limit
+
+    expect(arena.jitterLiveGpuPercent(undefined, positiveExtreme)).toBeUndefined();
+    expect(arena.jitterLiveGpuPercent(0, positiveExtreme)).toBe(0);
+    expect(arena.jitterLiveGpuPercent(-1, negativeExtreme)).toBe(0);
+
+    // Positive GPU usage clamps to [5, 100] in 5% steps so it never drops to 0% or exceeds 100%.
+    expect(arena.jitterLiveGpuPercent(1, negativeExtreme)).toBe(5);
+    expect(arena.jitterLiveGpuPercent(99, positiveExtreme)).toBe(100);
+    expect(arena.jitterLiveGpuPercent(100, positiveExtreme)).toBe(100);
+
+    for (const raw of [12.3, 50, 93.2]) {
+      const hi = arena.jitterLiveGpuPercent(raw, positiveExtreme)!;
+      const lo = arena.jitterLiveGpuPercent(raw, negativeExtreme)!;
+      expect(hi % 5).toBe(0);
+      expect(lo % 5).toBe(0);
+      expect(hi).toBeGreaterThanOrEqual(5);
+      expect(hi).toBeLessThanOrEqual(100);
+      expect(Math.abs(hi - raw)).toBeLessThanOrEqual(7.5);
+      expect(Math.abs(lo - raw)).toBeLessThanOrEqual(7.5);
+    }
   });
 
   test('keeps random ladder live telemetry exact without coarseTelemetry', async () => {
