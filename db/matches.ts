@@ -993,24 +993,39 @@ export function getLastCompletedAtByLadder(db: DatabaseSync): Map<string, number
 }
 
 export function getLadderMatchSequenceSummary(
-  db: DatabaseSync
+  db: DatabaseSync,
+  ladderIds?: readonly string[]
 ): {globalMatchCount: number; lastMatchByLadder: Record<string, number>} {
-  const rows = db.prepare(`
-    WITH ordered AS (
-      SELECT ladder_id, ROW_NUMBER() OVER (ORDER BY completed_at ASC, id ASC) AS seq
-      FROM matches
-    )
-    SELECT ladder_id, MAX(seq) AS last_seq, (SELECT COUNT(*) FROM matches) AS total
-    FROM ordered
-    GROUP BY ladder_id
-  `).all() as Array<{ladder_id: string; last_seq: number; total: number}>;
+  const {total} = db.prepare('SELECT COUNT(*) AS total FROM matches').get() as {total: number};
+  if (total === 0) return {globalMatchCount: 0, lastMatchByLadder: {}};
+
+  const ids = ladderIds ?? (db.prepare(
+    'SELECT DISTINCT ladder_id FROM matches'
+  ).all() as Array<{ladder_id: string}>).map(r => r.ladder_id);
+
+  // Seek each ladder's latest match via `idx_matches_ladder_completed` and count strictly newer
+  // matches via `idx_matches_completed`, avoiding a full-table window scan across all history.
+  const latestStmt = db.prepare(`
+    SELECT completed_at, id FROM matches
+    WHERE ladder_id = ?
+    ORDER BY completed_at DESC, id DESC
+    LIMIT 1
+  `);
+  const afterStmt = db.prepare(`
+    SELECT COUNT(*) AS after_count FROM matches
+    WHERE (completed_at, id) > (?, ?)
+  `);
+
   const lastMatchByLadder: Record<string, number> = {};
-  let globalMatchCount = 0;
-  for (const r of rows) {
-    lastMatchByLadder[r.ladder_id] = r.last_seq;
-    globalMatchCount = r.total;
+  for (const ladderId of ids) {
+    const latest = latestStmt.get(ladderId) as {completed_at: number; id: string} | undefined;
+    if (!latest) continue;
+    const {after_count: afterCount} = afterStmt.get(latest.completed_at, latest.id) as {
+      after_count: number;
+    };
+    lastMatchByLadder[ladderId] = total - afterCount;
   }
-  return {globalMatchCount, lastMatchByLadder};
+  return {globalMatchCount: total, lastMatchByLadder};
 }
 
 export function getRecentMatches(db: DatabaseSync, limit = 25): RecentMatchView[] {

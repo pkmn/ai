@@ -1539,7 +1539,7 @@ export function buildMatchmakingSnapshot(
   const includeAging = opts.includeAging ?? true;
   const currentLadders = opts.ladders ?? database.getCurrentLadders();
   const seqFallback = includeAging && !scheduler
-    ? database.getLadderMatchSequenceSummary()
+    ? database.getLadderMatchSequenceSummary(currentLadders.map(l => l.id))
     : undefined;
   const globalMatchCount = includeAging
     ? (scheduler?.globalMatchCount ?? seqFallback!.globalMatchCount)
