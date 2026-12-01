@@ -1050,92 +1050,94 @@ function renderSurveyPage(params: RenderSurveyPageParams): string {
         {FORMAT_GROUPS.map(group => (
           <>
             <h3>{group.title}</h3>
-            <table className='survey-table'>
-              <thead>
-                <tr>
-                  <th>Format</th>
-                  <th>Interest</th>
-                  <th>Modifiers</th>
-                </tr>
-              </thead>
-              <tbody>
-                {group.formats.map(fmt => {
-                  const pick = picks[fmt.id] ?? {level: 'none', mods: []};
-                  const isLocked = lockedSet.has(fmt.id);
-                  const modsEnabled = pick.level !== 'none';
-                  return (
-                    <tr>
-                      <td className='fmt-col'>
-                        {renderFormatNameNode(fmt)}
-                        {renderFormatSubNode(fmt)}
-                      </td>
-                      <td>
-                        {isLocked ? (
-                          <>
-                            <span className='yes'>Already Entered</span>
-                            {project && (
-                              <>
-                                {' '}
-                                <span className='muted'>({project.name})</span>
-                              </>
-                            )}
-                          </>
-                        ) : (
-                          <div
-                            className='interest-group'
-                            role='radiogroup'
-                            aria-label={`${fmt.name} interest`}
-                          >
-                            {SELECTABLE_LEVELS.map(lvl => {
-                              const inputId = `lvl-${fmt.id}-${lvl.id}`;
-                              return (
-                                <label htmlFor={inputId}>
-                                  <input
-                                    type='radio'
-                                    name={`lvl-${fmt.id}`}
-                                    id={inputId}
-                                    data-fmt={fmt.id}
-                                    value={lvl.id}
-                                    checked={pick.level === lvl.id}
-                                  />
-                                  <span>{lvl.label}</span>
-                                </label>
-                              );
-                            })}
-                          </div>
-                        )}
-                      </td>
-                      <td
-                        className={modsEnabled ? 'mods-col' : 'mods-col mods-empty'}
-                        data-fmt={fmt.id}
-                      >
-                        {modsEnabled ? (
-                          <div className='mod-group'>
-                            {MODIFIERS.map(mod => {
-                              const modId = `mod-${fmt.id}-${mod.id}`;
-                              return (
-                                <label htmlFor={modId}>
-                                  <input
-                                    type='checkbox'
-                                    id={modId}
-                                    data-fmt={fmt.id}
-                                    data-mod={mod.id}
-                                    checked={pick.mods.includes(mod.id)}
-                                  />
-                                  <span>{mod.label}</span>
-                                </label>
-                              );
-                            })}
-                          </div>
-                        ) : (
-                          <span className='muted'>—</span>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+            <div className='table-wrap'>
+              <table className='survey-table'>
+                <thead>
+                  <tr>
+                    <th>Format</th>
+                    <th>Interest</th>
+                    <th>Modifiers</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {group.formats.map(fmt => {
+                    const pick = picks[fmt.id] ?? {level: 'none', mods: []};
+                    const isLocked = lockedSet.has(fmt.id);
+                    const modsEnabled = pick.level !== 'none';
+                    return (
+                      <tr>
+                        <td className='fmt-col'>
+                          {renderFormatNameNode(fmt)}
+                          {renderFormatSubNode(fmt)}
+                        </td>
+                        <td>
+                          {isLocked ? (
+                            <>
+                              <span className='yes'>Already Entered</span>
+                              {project && (
+                                <>
+                                  {' '}
+                                  <span className='muted'>({project.name})</span>
+                                </>
+                              )}
+                            </>
+                          ) : (
+                            <div
+                              className='interest-group'
+                              role='radiogroup'
+                              aria-label={`${fmt.name} interest`}
+                            >
+                              {SELECTABLE_LEVELS.map(lvl => {
+                                const inputId = `lvl-${fmt.id}-${lvl.id}`;
+                                return (
+                                  <label htmlFor={inputId}>
+                                    <input
+                                      type='radio'
+                                      name={`lvl-${fmt.id}`}
+                                      id={inputId}
+                                      data-fmt={fmt.id}
+                                      value={lvl.id}
+                                      checked={pick.level === lvl.id}
+                                    />
+                                    <span>{lvl.label}</span>
+                                  </label>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </td>
+                        <td
+                          className={modsEnabled ? 'mods-col' : 'mods-col mods-empty'}
+                          data-fmt={fmt.id}
+                        >
+                          {modsEnabled ? (
+                            <div className='mod-group'>
+                              {MODIFIERS.map(mod => {
+                                const modId = `mod-${fmt.id}-${mod.id}`;
+                                return (
+                                  <label htmlFor={modId}>
+                                    <input
+                                      type='checkbox'
+                                      id={modId}
+                                      data-fmt={fmt.id}
+                                      data-mod={mod.id}
+                                      checked={pick.mods.includes(mod.id)}
+                                    />
+                                    <span>{mod.label}</span>
+                                  </label>
+                                );
+                              })}
+                            </div>
+                          ) : (
+                            <span className='muted'>—</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           </>
         ))}
 
