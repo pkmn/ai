@@ -77,6 +77,11 @@ export interface BackupStatus {
   checkedAt?: number;
 }
 
+export type RemoteBackupStatus = Pick<
+  BackupStatus,
+  'lastArchiveUploadAt' | 'archiveError' | 'archiveErrorAt'
+>;
+
 export interface DatabaseStorageMetrics {
   dbBytes: number;
   walBytes: number;
@@ -166,6 +171,7 @@ export interface ArenaSystemInfo {
   network: NetworkMetrics;
   updates?: UpdateStatus;
   backups: BackupStatus;
+  vpsBackup?: RemoteBackupStatus;
   audit?: TelemetryAuditStatus;
   database?: DatabaseStorageMetrics;
   outboxPending: number;
@@ -1268,9 +1274,14 @@ interface ArchiveStatusFile {
   completedAt?: number;
   backupAt?: number;
   backupBytes?: number;
+  vpsBackupAt?: number;
+  vpsBackupBytes?: number;
   gcsSyncedAt?: number;
+  vpsGcsSyncedAt?: number;
   error?: string;
   errorAt?: number;
+  vpsError?: string;
+  vpsErrorAt?: number;
 }
 
 export class ArenaHostMonitor {
@@ -1289,6 +1300,7 @@ export class ArenaHostMonitor {
   private externalProbe: NetworkProbe | undefined;
   private cachedUpdates: UpdateStatus | undefined;
   private cachedBackups: BackupStatus | undefined;
+  private cachedVpsBackup: RemoteBackupStatus | undefined;
   private cachedAudit: TelemetryAuditStatus | undefined;
   private cachedAuditMtimeMillis: number | undefined;
   private cachedPodmanState: string | undefined;
@@ -1323,6 +1335,7 @@ export class ArenaHostMonitor {
     this.externalProbe = undefined;
     this.cachedUpdates = undefined;
     this.cachedBackups = undefined;
+    this.cachedVpsBackup = undefined;
     this.cachedAudit = undefined;
     this.cachedAuditMtimeMillis = undefined;
     this.cachedPodmanState = undefined;
@@ -1491,9 +1504,15 @@ export class ArenaHostMonitor {
     const backupGood = cur?.lastBackupAt !== undefined && cur.lastBackupAt >= windowStart;
     const gcsGood = !this.requireGcsSync ||
       (cur?.lastArchiveUploadAt !== undefined && cur.lastArchiveUploadAt >= windowStart);
+    const vpsGood = !this.cachedVpsBackup?.archiveError && (
+      !this.requireGcsSync ||
+      this.cachedVpsBackup === undefined ||
+      (this.cachedVpsBackup.lastArchiveUploadAt !== undefined &&
+        this.cachedVpsBackup.lastArchiveUploadAt >= windowStart)
+    );
     const updatesGood =
       this.cachedUpdates !== undefined && this.cachedUpdates.checkedAt >= windowStart;
-    if (cur && !cur.archiveError && backupGood && gcsGood && updatesGood) {
+    if (cur && !cur.archiveError && backupGood && gcsGood && vpsGood && updatesGood) {
       return false;
     }
     if (
@@ -1529,14 +1548,35 @@ export class ArenaHostMonitor {
         : {}),
       checkedAt: nowSeconds,
     };
+    const vpsGcsSyncedAt = archiveStatus?.vpsGcsSyncedAt ?? (
+      archiveStatus?.vpsBackupAt !== undefined &&
+      archiveStatus?.gcsSyncedAt !== undefined &&
+      archiveStatus.gcsSyncedAt >= archiveStatus.vpsBackupAt
+        ? archiveStatus.gcsSyncedAt
+        : undefined
+    );
+    const vpsBackup: RemoteBackupStatus | undefined =
+      vpsGcsSyncedAt !== undefined || archiveStatus?.vpsError
+        ? {
+          ...(vpsGcsSyncedAt !== undefined ? {lastArchiveUploadAt: vpsGcsSyncedAt} : {}),
+          ...(archiveStatus?.vpsError ? {archiveError: archiveStatus.vpsError} : {}),
+          ...(archiveStatus?.vpsError && archiveStatus.vpsErrorAt !== undefined
+            ? {archiveErrorAt: archiveStatus.vpsErrorAt}
+            : {}),
+        }
+        : undefined;
     this.cachedBackups = backups;
+    this.cachedVpsBackup = vpsBackup;
     this.lastBackupScanAt = nowSeconds;
     if (this.latest) {
-      this.latest = {
+      const nextLatest: ArenaSystemInfo = {
         ...this.latest,
         backups,
         ...(this.cachedUpdates ? {updates: this.cachedUpdates} : {}),
       };
+      if (vpsBackup) nextLatest.vpsBackup = vpsBackup;
+      else delete nextLatest.vpsBackup;
+      this.latest = nextLatest;
       this.revision++;
     }
     return backups;
@@ -1683,6 +1723,7 @@ export class ArenaHostMonitor {
       network,
       ...(this.cachedUpdates ? {updates: this.cachedUpdates} : {}),
       backups,
+      ...(this.cachedVpsBackup ? {vpsBackup: this.cachedVpsBackup} : {}),
       ...(audit ? {audit} : {}),
       database: statDatabaseFiles(this.stateDbPath),
       outboxPending: this.safeOutboxCount(),
