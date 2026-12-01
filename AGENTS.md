@@ -128,6 +128,12 @@ Repo-specific style, naming, and architecture rules alongside `@pkmn/eslint-conf
   - Sandboxes are airgapped (`(deny network*)` + `/etc/pf.anchors/ai.pkmn.arena`, `podman --network=none`),
     preventing exfiltration; wiping `/Volumes/P1` and `/Volumes/P2` around every game prevents
     cross-game persistence.
+  - **Match integrity on `arena`:** Never run CPU-, memory-, or I/O-heavy work on the Mac mini
+    (migrations, archive rebuilds/compression, `private/audit`, `archive.sh`, builds, `brew`, GCS
+    syncs) while a rated match holds `/opt/arena/state/match.lock`. Always pause scheduling via
+    `/opt/arena/state/maintenance.lock` (or `deploy.lock` in `deploy.sh`) and wait for `match.lock`
+    to clear first, and invoke `arena/scripts/maintenance.sh` rather than `arena/scripts/archive.sh`
+    directly.
 
 ## Verification
 

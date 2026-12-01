@@ -277,6 +277,18 @@ Structure the deploy instructions with exact copy-pasteable commands:
        `setup-arena.sh` while matches may be live!) followed by graceful drain
        (`sudo -n /bin/launchctl kill SIGUSR1 system/ai.pkmn.arena`).
      - **Mac mini safety constraints (always include when deploying `arena`):**
+       - **Zero match-time contention (match integrity):** Never run CPU-, memory-, or
+         I/O-intensive commands on `arena` (migrations, compression/archive rebuilds,
+         `private/audit`, `archive.sh`, `npm run compile`, `brew`, `gcloud storage rsync`,
+         etc.) while `/opt/arena/state/match.lock` is active — even `nice` or light work
+         can perturb turn clocks, CPU/GPU telemetry, or search depth of a rated battle.
+         Always coordinate through `/opt/arena/state/maintenance.lock` (atomic PID file
+         with `trap` cleanup, waiting for `/opt/arena/state/match.lock` to clear before
+         starting — the same lock protocol as `arena/scripts/maintenance.sh` and
+         `arena/scripts/deploy.sh`), and invoke `arena/scripts/maintenance.sh` rather than
+         calling `arena/scripts/archive.sh` directly. Note that when `deploy.sh` exits on
+         `NEEDS_SETUP=1`, it releases `deploy.lock`, so acquire `maintenance.lock` and wait
+         for `match.lock` again before any manual follow-up work.
        - Always drain gracefully with `SIGUSR1` (never hard-restart/reboot the Mac mini or
          trigger macOS GUI/TCC dialogs — headless remote host with no screen sharing).
        - Leave `ARENA_GCS_SYNC` untouched in `/opt/arena/repo/.env` unless explicitly asked.
