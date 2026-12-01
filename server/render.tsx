@@ -4353,40 +4353,6 @@ function renderArenaHubHtml(opts: {
   });
 }
 
-function renderTeamSpanNode(
-  team: string | undefined,
-  author: string | undefined,
-  p1Name: string,
-  p2Name: string
-): util.Child {
-  const {knownTo, hash} = parsePoolTeamLabel(team);
-  if (!hash) {
-    if (!knownTo) return undefined;
-    const teamTip = knownTo === 'P1'
-      ? 'Known to Match P1 (drawn from P1 seasonal pool)'
-      : 'Known to Match P2 (drawn from P2 seasonal pool)';
-    return <span title={teamTip}>Team: {knownTo} Known</span>;
-  }
-  let tip: string;
-  if (knownTo === 'P1') {
-    tip = `Known to P1 (${p1Name}) — drawn from ${p1Name}'s submitted seasonal pool ` +
-      `(unknown to ${p2Name})`;
-  } else if (knownTo === 'P2') {
-    tip = `Known to P2 (${p2Name}) — drawn from ${p2Name}'s submitted seasonal pool ` +
-      `(unknown to ${p1Name})`;
-  } else if (author) {
-    tip = `Submitted by ${author} — unknown to both players ` +
-      `(drawn from ${author}'s submitted seasonal pool)`;
-  } else {
-    tip = 'Unknown to both players — drawn from a third-party competitor seasonal pool';
-  }
-  return (
-    <span title={tip}>
-      Team: {author ? `${author} ` : undefined}<code>{hash}</code>
-    </span>
-  );
-}
-
 export function renderPokemonOrbsNode(
   pokemon: readonly arena.PokemonHealth[] | undefined
 ): util.Child {
@@ -4410,13 +4376,12 @@ export function renderPokemonOrbsNode(
 
 function renderLiveGame1Side(
   key: 'p1' | 'p2',
-  slotMeta: arena.LiveSlot,
+  live: arena.LiveMatch,
   side: arena.LiveGameSummarySide,
   won: boolean,
-  links: AgentLinkContext,
-  p1Name: string,
-  p2Name: string
+  links: AgentLinkContext
 ): util.Child {
+  const slotMeta = live[key];
   const ramText = `${Math.round(side.ram).toLocaleString('en-US')} MiB`;
   const href = resolveAgentHref(links, slotMeta.slug, slotMeta.name);
   const hasInit = side.initMillis !== undefined;
@@ -4464,7 +4429,7 @@ function renderLiveGame1Side(
             </span>
           )}
         </span>
-        {renderTeamSpanNode(side.team, side.teamAuthor, p1Name, p2Name)}
+        {formatPoolTeamCode(side.team, side.teamAuthor, live.p1.name, live.p2.name)}
       </div>
     </div>
   );
@@ -4492,12 +4457,8 @@ function renderLiveGame1Summary(live: arena.LiveMatch, links: AgentLinkContext):
       </div>
       {g1.p1 && g1.p2 ? (
         <div className='live-g1-grid'>
-          {renderLiveGame1Side(
-            'p1', live.p1, g1.p1, g1.winnerSlot === 'p1', links, live.p1.name, live.p2.name
-          )}
-          {renderLiveGame1Side(
-            'p2', live.p2, g1.p2, g1.winnerSlot === 'p2', links, live.p1.name, live.p2.name
-          )}
+          {renderLiveGame1Side('p1', live, g1.p1, g1.winnerSlot === 'p1', links)}
+          {renderLiveGame1Side('p2', live, g1.p2, g1.winnerSlot === 'p2', links)}
         </div>
       ) : undefined}
     </div>
@@ -4597,7 +4558,7 @@ function renderLiveSlotCard(
             </span>
           )}
         </span>
-        {renderTeamSpanNode(slotData.team, slotData.teamAuthor, live.p1.name, live.p2.name)}
+        {formatPoolTeamCode(slotData.team, slotData.teamAuthor, live.p1.name, live.p2.name)}
       </div>
       {(live.p1.info || live.p2.info) && (
         <div
@@ -4819,7 +4780,8 @@ function formatPoolTeamCode(
   label: string | undefined,
   author: string | undefined,
   p1Name: string,
-  p2Name: string
+  p2Name: string,
+  redactedClassName?: string
 ): util.Child {
   if (!label) return undefined;
   const {knownTo, hash} = parsePoolTeamLabel(label);
@@ -4829,7 +4791,7 @@ function formatPoolTeamCode(
     const otherName = knownTo === 'P1' ? p2Name : p1Name;
     const tip = `Known to ${knownTo} (${ownerName}) — drawn from ${ownerName}'s submitted ` +
       `seasonal pool (unknown to ${otherName})`;
-    return <span className='battle-detail-metric' title={tip}>{`Team: ${knownTo} Known`}</span>;
+    return <span className={redactedClassName} title={tip}>{`Team: ${knownTo} Known`}</span>;
   }
   let tip: string;
   if (knownTo === 'P1') {
@@ -4944,8 +4906,12 @@ export function battleInlineDetailHtml(
   const end1 = formatEndReasonNode(g1.endReason);
   const end2 = formatEndReasonNode(g2.endReason);
 
-  const t1Code = formatPoolTeamCode(m.p1.teamLabel, m.p1.teamAuthor, m.p1.name, m.p2.name);
-  const t2Code = formatPoolTeamCode(m.p2.teamLabel, m.p2.teamAuthor, m.p1.name, m.p2.name);
+  const t1Code = formatPoolTeamCode(
+    m.p1.teamLabel, m.p1.teamAuthor, m.p1.name, m.p2.name, 'battle-detail-metric'
+  );
+  const t2Code = formatPoolTeamCode(
+    m.p2.teamLabel, m.p2.teamAuthor, m.p1.name, m.p2.name, 'battle-detail-metric'
+  );
 
   const hasReplay = Boolean(g1.logHref || g2.logHref);
   const coarseChart = m.teamMode !== 'random';
