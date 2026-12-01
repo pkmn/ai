@@ -940,9 +940,10 @@ OTL: |
   _3TL_ for three turns worth of look-ahead).
 OTS: |
   [Open Team Sheets]{.dfn}, a ruleset used in official Video Game Championships (VGC) tournaments
-  and some [arena](/arena) ladders in which both players' moves, items, abilities, and Tera Types
-  are disclosed before the battle begins, leaving primarily stat [spreads](#spread) (EVs, IVs, and
-  natures) hidden. Substantially reduces hidden [information](#information) compared to [CTS](#CTS).
+  and some [arena](/arena) tournaments in which both players' moves, items, abilities, and Tera
+  Types are disclosed before the battle begins, leaving primarily stat [spreads](#spread) (EVs,
+  IVs, and natures) hidden. Substantially reduces hidden [information](#information) compared to
+  [CTS](#CTS).
 pathology: |
   Game tree pathology is a phenomenon where searching a [game tree](#game-tree) [deeper](#depth)
   results in worse decisions.
