@@ -22,6 +22,7 @@ import * as pairs from './pair-aggregates';
 import * as poolExposure from './pool-roster-exposure';
 import * as snapshots from './rating-snapshots';
 import * as smokeDiagnostics from './smoke-diagnostics';
+import * as surveyResponses from './survey-responses';
 import * as entrants from './tournament-entrants';
 import * as tournamentMatches from './tournament-matches';
 import * as tournaments from './tournaments';
@@ -1058,6 +1059,20 @@ export class Database extends SqliteDatabase {
   ): tournamentMatches.TournamentPairRecord[] {
     return tournamentMatches.getTournamentCrosstable(this.db, tournamentId, stage);
   }
+
+  getSurveyResponse(discordId: string): surveyResponses.SurveyResponseRow | undefined {
+    return surveyResponses.getSurveyResponse(this.db, discordId);
+  }
+
+  upsertSurveyResponse(
+    input: surveyResponses.UpsertSurveyResponseInput
+  ): surveyResponses.SurveyResponseRow {
+    return surveyResponses.upsertSurveyResponse(this.db, input);
+  }
+
+  getAllSurveyResponses(): surveyResponses.SurveyResponseView[] {
+    return surveyResponses.getAllSurveyResponses(this.db);
+  }
 }
 
 export * from './agent-ladder-stats';
@@ -1086,6 +1101,7 @@ export const combineInfoStatus = smokeDiagnostics.combineInfoStatus;
 export type SmokeDiagnosticInput = smokeDiagnostics.Input;
 export type SmokeDiagnosticRow = smokeDiagnostics.Row;
 export type SmokeDiagnosticSummary = smokeDiagnostics.Summary;
+export * from './survey-responses';
 export * from './tournament-entrants';
 export * from './tournament-games';
 export * from './tournament-matches';

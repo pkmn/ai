@@ -105,6 +105,7 @@ describe('schema migrations', () => {
       'rating-snapshots.sql',
       'schema-migrations.sql',
       'smoke-diagnostics.sql',
+      'survey-responses.sql',
       'tournament-entrants.sql',
       'tournament-games.sql',
       'tournament-matches.sql',
@@ -3582,6 +3583,7 @@ describe('per-ladder qualification & migrations', () => {
         '0016-backfill-pools-known.sql',
         '0017-drop-developer-verified-at.sql',
         '0018-gpu-telemetry.sql',
+        '0019-survey-responses.sql',
       ]);
       expect(migratedDb.getRatingSnapshotsForLadder('gen1ou20261109')).toEqual([
         expect.objectContaining({
@@ -8606,6 +8608,69 @@ describe('ranked gate and Top-K reign invariants', () => {
       const afterRotate = db.evaluateLadderEligibility(mb.id, now + 200);
       const newRby = afterRotate.ladders.find(l => l.ladderId === 'gen1ou20261201');
       expect(newRby?.canSubmit).toBe(true);
+    } finally {
+      db.close();
+    }
+  });
+
+  test('survey_responses upsert preserves created_at and joins linked project', () => {
+    const db = new database.Database(':memory:', {now: 1000});
+    try {
+      db.syncProjectsFromYaml(
+        '- name: Magpie\n  active: 2026\n  arena:\n    owners:\n      open-cover: oc.10001\n',
+        undefined,
+        1000
+      );
+      db.linkDeveloperDiscord('open-cover', '111222333', 'open_cover');
+
+      const first = db.upsertSurveyResponse({
+        discordId: '111222333',
+        discordUsername: 'open_cover',
+        responsesJson: JSON.stringify({rby: {level: 'entered', mods: ['blitz']}}),
+        notes: 'Initial note',
+        now: 1100,
+      });
+      expect(first.createdAt).toBe(1100);
+      expect(first.updatedAt).toBe(1100);
+
+      const second = db.upsertSurveyResponse({
+        discordId: '111222333',
+        discordUsername: 'open_cover_renamed',
+        responsesJson: JSON.stringify({
+          rby: {level: 'entered', mods: ['blitz', 'limited']},
+          gsc: {level: 'interested', mods: []},
+        }),
+        notes: 'Updated note',
+        now: 1500,
+      });
+      expect(second.createdAt).toBe(1100);
+      expect(second.updatedAt).toBe(1500);
+      expect(second.discordUsername).toBe('open_cover_renamed');
+      expect(second.notes).toBe('Updated note');
+
+      db.upsertSurveyResponse({
+        discordId: '999888777',
+        discordUsername: 'unlinked_member',
+        responsesJson: JSON.stringify({bss: {level: 'support', mods: []}}),
+        notes: '',
+        now: 1200,
+      });
+
+      const all = db.getAllSurveyResponses();
+      expect(all).toHaveLength(2);
+      expect(all[0]).toMatchObject({
+        discordId: '111222333',
+        discordUsername: 'open_cover_renamed',
+        agentSlug: 'magpie',
+        agentName: 'Magpie',
+      });
+      expect(all[1]).toMatchObject({
+        discordId: '999888777',
+        discordUsername: 'unlinked_member',
+        agentId: undefined,
+        agentSlug: undefined,
+        agentName: undefined,
+      });
     } finally {
       db.close();
     }
