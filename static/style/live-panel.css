@@ -228,7 +228,8 @@
   font-size: 0.86em;
 }
 
-.telemetry-group {
+.live-g1-telemetry .telemetry-group,
+.slot-telemetry .telemetry-group {
   display: inline-flex;
   flex-wrap: wrap;
   gap: 0.15rem 1ch;

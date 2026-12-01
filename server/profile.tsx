@@ -302,8 +302,8 @@ function buildVersionDynamicStats(
       </span>
       <span className='telemetry-group'>
         <span>RAM {meanRamText} MiB</span>
-        {hasCpu && <><span>·</span><span>{entry.meanCpuCores.toFixed(1)} CPU</span></>}
-        {hasGpu && <><span>·</span><span>{Math.round(entry.meanGpuPercent)}% GPU</span></>}
+        {hasCpu && <span>{entry.meanCpuCores.toFixed(1)} CPU</span>}
+        {hasGpu && <span>{Math.round(entry.meanGpuPercent)}% GPU</span>}
       </span>
     </span>
   );

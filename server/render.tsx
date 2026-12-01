@@ -832,12 +832,12 @@ export function buildBattleDetailClientJs(): string {
       const bankSeconds = Math.round(p.bankSeconds || 0);
       const ramStr = Math.round(p.peakRam || 0).toLocaleString('en-US') + ' MiB';
       const cpuHtml = (typeof p.cpuCores === 'number' && p.cpuCores > 0)
-        ? '<span>·</span><span class="battle-detail-metric"' +
+        ? '<span class="battle-detail-metric"' +
           ' title="Host-measured CPU utilization (effective cores)"><tt>' +
           p.cpuCores.toFixed(1) + '</tt> CPU</span>'
         : '';
       const gpuHtml = (typeof p.gpuPercent === 'number' && Math.round(p.gpuPercent) > 0)
-        ? '<span>·</span><span class="battle-detail-metric"' +
+        ? '<span class="battle-detail-metric"' +
           ' title="Host-measured Metal GPU utilization"><tt>' +
           Math.round(p.gpuPercent) + '%</tt> GPU</span>'
         : '';
@@ -860,7 +860,6 @@ export function buildBattleDetailClientJs(): string {
       return '<span class="battle-detail-telemetry">' +
         '<span class="telemetry-group">' +
         '<span><tt>' + meanMillis + ' ms/turn</tt>' + parenHtml + '</span>' +
-        '<span>·</span>' +
         '<span class="battle-detail-metric">Bank <tt>' + bankSeconds + 's</tt></span>' +
         '</span>' +
         '<span class="telemetry-group">' +
@@ -4811,32 +4810,25 @@ export function formatGamePlayerTelemetryNode(p: GamePlayerTelemetry): util.Chil
             </>
           )}
         </span>
-        <span>·</span>
         <span className='battle-detail-metric'>Bank <tt>{bankSeconds}s</tt></span>
       </span>
       <span className='telemetry-group'>
         <span className='battle-detail-metric'>RAM <tt>{ramStr}</tt></span>
         {hasCpu && (
-          <>
-            <span>·</span>
-            <span
-              className='battle-detail-metric'
-              title='Host-measured CPU utilization (effective cores)'
-            >
-              <tt>{p.cpuCores!.toFixed(1)}</tt> CPU
-            </span>
-          </>
+          <span
+            className='battle-detail-metric'
+            title='Host-measured CPU utilization (effective cores)'
+          >
+            <tt>{p.cpuCores!.toFixed(1)}</tt> CPU
+          </span>
         )}
         {hasGpu && (
-          <>
-            <span>·</span>
-            <span
-              className='battle-detail-metric'
-              title='Host-measured Metal GPU utilization'
-            >
-              <tt>{Math.round(p.gpuPercent!)}%</tt> GPU
-            </span>
-          </>
+          <span
+            className='battle-detail-metric'
+            title='Host-measured Metal GPU utilization'
+          >
+            <tt>{Math.round(p.gpuPercent!)}%</tt> GPU
+          </span>
         )}
       </span>
     </span>

@@ -479,14 +479,14 @@ tr.battle-row.expanded .battle-toggle {
 .battle-detail-telemetry {
   display: inline-flex;
   flex-wrap: wrap;
-  gap: 0.15rem 1.25ch;
+  gap: 0.15rem 1.5ch;
   align-items: baseline;
 }
 
 .battle-detail-telemetry .telemetry-group {
   display: inline-flex;
   flex-wrap: wrap;
-  gap: 0 0.45ch;
+  gap: 0.12rem 1ch;
   align-items: baseline;
 }
 

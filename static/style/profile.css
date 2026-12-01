@@ -63,14 +63,14 @@ h2 svg {
 .telemetry-summary {
   display: inline-flex;
   flex-wrap: wrap;
-  gap: 0.12rem 1.25ch;
+  gap: 0.12rem 1.5ch;
   align-items: baseline;
 }
 
 .telemetry-summary .telemetry-group {
   display: inline-flex;
   flex-wrap: wrap;
-  gap: 0 0.45ch;
+  gap: 0.12rem 1ch;
   align-items: baseline;
 }
 
