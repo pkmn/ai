@@ -159,7 +159,11 @@ describe('backups and verification', () => {
 
   test('pkmn.ai-backup.service stages, quick-checks, verifies zstd, and prunes', () => {
     const service = fs.readFileSync(root('config', 'pkmn.ai-backup.service'), 'utf8');
+    expect(service).toContain('WorkingDirectory=/var/lib/pkmn');
     expect(service).toContain('/var/lib/pkmn/backups/.arena-$ts.sqlite');
+    expect(service).toContain('tmp_zst="$tmp.zst"');
+    // Systemd substitutes `${var}` anywhere inside ExecStart= before invoking bash.
+    expect(service).not.toMatch(/ExecStart=.*\$\{/);
     expect(service).toContain('PRAGMA quick_check;');
     expect(service).toContain('ERROR: SQLite quick_check failed: $check');
     expect(service).toContain('zstd -q -t "$tmp_zst"');
