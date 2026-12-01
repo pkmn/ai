@@ -1136,6 +1136,7 @@ const CLIENT_SCRIPT = `
     }
 
     const Hpin = new Float64Array(M * M);
+    const actualPlayed = new Uint8Array(M);
     const hasPlayed = new Uint8Array(M);
     const deg = new Float64Array(M);
     for (let i = 0; i < M; i++) Hpin[i * M + i] = PRIOR_PREC;
@@ -1144,8 +1145,13 @@ const CLIENT_SCRIPT = `
       const w = p.n * davidsonMoments(theta[p.i] - theta[p.j], nu0, nu1).v;
       Hpin[p.i * M + p.i] += w; Hpin[p.j * M + p.j] += w;
       Hpin[p.i * M + p.j] -= w; Hpin[p.j * M + p.i] -= w;
+      actualPlayed[p.i] = 1; actualPlayed[p.j] = 1;
       hasPlayed[p.i] = 1; hasPlayed[p.j] = 1;
       deg[p.i] += w; deg[p.j] += w;
+    }
+    const offset = anchorIdx >= 0 && anchorIdx < M ? theta[anchorIdx] : 0;
+    for (let i = 0; i < M; i++) {
+      theta[i] = actualPlayed[i] ? theta[i] - offset : 0;
     }
     for (let k = 0; k < expectedEdges.length; k++) {
       const e = expectedEdges[k];
@@ -1166,11 +1172,9 @@ const CLIENT_SCRIPT = `
     }
     const cov = invertSPD(Hpin, M);
     const eloStd = effEloStd(cov, deg, M);
-    const offset = anchorIdx >= 0 && anchorIdx < M ? theta[anchorIdx] : 0;
     const elo = new Float64Array(M);
     const sigma = new Float64Array(M);
     for (let i = 0; i < M; i++) {
-      theta[i] -= offset;
       elo[i] = 1500 + ELO_SCALE * theta[i];
       sigma[i] = eloStd[i] / ELO_SCALE;
     }
