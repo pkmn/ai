@@ -4,7 +4,7 @@ import * as http from 'http';
 import polka from 'polka';
 
 import type * as db from '../db';
-import {header, injectLiveBanner, renderer} from '../static/build';
+import {header, injectLiveBanner, renderErrorPage, renderer} from '../static/build';
 import * as util from '../static/util';
 
 import {Auth, isAdmin, isCrossSiteRequest} from './auth';
@@ -994,43 +994,6 @@ function renderSignedOutPage(liveTournament?: db.TournamentRow): string {
   });
 }
 
-function renderForbiddenPage(discordUsername: string, liveTournament?: db.TournamentRow): string {
-  const content = (
-    <>
-      <p className='arena-blurb'>
-        Community interest survey for upcoming <strong>pkmn.ai</strong> continuous ladders and
-        scheduled tournaments.
-      </p>
-      <div className='form-box signed-out-box'>
-        <p>
-          Signed in as <code>@{discordUsername}</code>, which is not currently a member of the{' '}
-          <strong>pkmn.ai</strong> Discord server. Join the <a href='/chat/'>Discord</a> to
-          participate and view community results.
-        </p>
-        <form
-          className='inline-form'
-          method='POST'
-          action='/auth/logout?return_to=%2Farena%2Fsurvey%2F'
-        >
-          <button type='submit' className='btn btn-secondary'>Sign out</button>
-        </form>
-      </div>
-    </>
-  );
-
-  return renderer.render({
-    id: 'survey',
-    title: 'Arena — Survey | pkmn.ai',
-    header: injectLiveBanner(
-      header(<a href='/arena/' className='subtle'>Survey</a>),
-      liveTournament
-    ),
-    path: '/arena/survey/',
-    style: SURVEY_STYLE,
-    content,
-  });
-}
-
 interface RenderSurveyPageParams {
   discordUsername: string;
   project?: {slug: string; name: string};
@@ -1351,7 +1314,7 @@ export function register(app: polka.Polka, options: Options) {
         sendJson(res, 403, {error: 'Membership in the pkmn.ai Discord server is required.'});
         return;
       }
-      sendHtml(res, 403, renderForbiddenPage(discordUsername, liveTournament));
+      sendHtml(res, 403, renderErrorPage(403, liveTournament));
       return;
     }
 

@@ -141,7 +141,9 @@ describe('server/survey', () => {
       headers: {Cookie: outsiderCookie},
     });
     expect(forbiddenHtml.status).toBe(403);
-    expect(await forbiddenHtml.text()).toContain('not currently a member');
+    const forbiddenBody = await forbiddenHtml.text();
+    expect(forbiddenBody).toContain('403');
+    expect(forbiddenBody).not.toContain('not currently a member');
 
     const forbiddenJson = await fetch(`${srv.baseUrl}/arena/survey/index.json`, {
       headers: {Cookie: outsiderCookie},
