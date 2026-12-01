@@ -832,9 +832,14 @@ export function buildBattleDetailClientJs(): string {
       const bankSeconds = Math.round(p.bankSeconds || 0);
       const ramStr = Math.round(p.peakRam || 0).toLocaleString('en-US') + ' MiB';
       const cpuHtml = (typeof p.cpuCores === 'number' && p.cpuCores > 0)
-        ? ' · <span class="battle-detail-metric"' +
+        ? '<span>·</span><span class="battle-detail-metric"' +
           ' title="Host-measured CPU utilization (effective cores)"><tt>' +
           p.cpuCores.toFixed(1) + '</tt> CPU</span>'
+        : '';
+      const gpuHtml = (typeof p.gpuPercent === 'number' && p.gpuPercent > 0)
+        ? '<span>·</span><span class="battle-detail-metric"' +
+          ' title="Host-measured Metal GPU utilization"><tt>' +
+          Math.round(p.gpuPercent) + '%</tt> GPU</span>'
         : '';
       const parenParts = [];
       if (p.initMillis !== undefined) {
@@ -852,10 +857,16 @@ export function buildBattleDetailClientJs(): string {
       const parenHtml = parenParts.length > 0
         ? ' <span class="muted">(' + parenParts.join(' · ') + ')</span>'
         : '';
-      return '<span><tt>' + meanMillis + ' ms/turn</tt>' + parenHtml +
-        ' · <span class="battle-detail-metric">Bank <tt>' + bankSeconds + 's</tt></span>' +
-        ' · <span class="battle-detail-metric">RAM <tt>' + ramStr + '</tt></span>' +
-        cpuHtml + '</span>';
+      return '<span class="battle-detail-telemetry">' +
+        '<span class="telemetry-group">' +
+        '<span><tt>' + meanMillis + ' ms/turn</tt>' + parenHtml + '</span>' +
+        '<span>·</span>' +
+        '<span class="battle-detail-metric">Bank <tt>' + bankSeconds + 's</tt></span>' +
+        '</span>' +
+        '<span class="telemetry-group">' +
+        '<span class="battle-detail-metric">RAM <tt>' + ramStr + '</tt></span>' +
+        cpuHtml + gpuHtml +
+        '</span></span>';
     };
 
     const renderPokemonOrbsHtml = pokemon => {
@@ -1448,14 +1459,22 @@ function buildBattlesScript(
         orbs +
         '</div>' +
         '<div class="live-g1-telemetry">' +
+        '<span class="telemetry-group">' +
         '<span><tt>' + Math.round(side.meanTurnMillis) + ' ms/turn</tt>' + parenHtml + '</span>' +
         '<span>Bank: <tt>' + Math.round(side.bankSeconds) + 's</tt></span>' +
+        '</span>' +
+        '<span class="telemetry-group">' +
         '<span title="XNU ri_phys_footprint (14 GiB limit)">RAM: <tt>' +
         Math.round(side.ram).toLocaleString('en-US') + ' MiB</tt></span>' +
         ((typeof side.cpuCores === 'number' && side.cpuCores > 0)
           ? '<span title="Host-measured CPU utilization (effective cores)"><tt>' +
             side.cpuCores.toFixed(1) + '</tt> CPU</span>'
           : '') +
+        ((typeof side.gpuPercent === 'number' && side.gpuPercent > 0)
+          ? '<span title="Host-measured Metal GPU utilization"><tt>' +
+            Math.round(side.gpuPercent) + '%</tt> GPU</span>'
+          : '') +
+        '</span>' +
         teamHtml +
         '</div></div>';
     };
@@ -1547,14 +1566,22 @@ function buildBattlesScript(
         '<span>Bank: <strong id="bank-' + key + '">' + bank + 's</strong>' +
         bankMeta + '</span></div>' +
         '<div class="slot-telemetry">' +
+        '<span class="telemetry-group">' +
         '<span>Last: <tt>' + Math.round(slotData.lastTurnMillis) + ' ms</tt></span>' +
         '<span>Mean: <tt>' + Math.round(slotData.meanTurnMillis) + ' ms/turn</tt></span>' +
+        '</span>' +
+        '<span class="telemetry-group">' +
         '<span title="XNU ri_phys_footprint (14 GiB limit)">RAM: <tt>' +
         Math.round(slotData.ram).toLocaleString('en-US') + ' MiB</tt> (' + ramPct + '%)</span>' +
         ((typeof slotData.cpuCores === 'number' && slotData.cpuCores > 0)
           ? '<span title="Host-measured CPU utilization (effective cores)"><tt>' +
             slotData.cpuCores.toFixed(1) + '</tt> CPU</span>'
           : '') +
+        ((typeof slotData.gpuPercent === 'number' && slotData.gpuPercent > 0)
+          ? '<span title="Host-measured Metal GPU utilization"><tt>' +
+            Math.round(slotData.gpuPercent) + '%</tt> GPU</span>'
+          : '') +
+        '</span>' +
         teamHtml +
         '</div>' + aiHtml + '</div>';
     };
@@ -1790,10 +1817,17 @@ function buildBattlesScript(
       const cpuSuffix = (typeof m.p1.cpuCores === 'number' && typeof m.p2.cpuCores === 'number')
         ? ' · ' + m.p1.cpuCores.toFixed(1) + '/' + m.p2.cpuCores.toFixed(1) + ' CPU'
         : '';
+      const hasGpu =
+        (typeof m.p1.gpuPercent === 'number' && m.p1.gpuPercent > 0) ||
+        (typeof m.p2.gpuPercent === 'number' && m.p2.gpuPercent > 0);
+      const gpuSuffix = hasGpu
+        ? ' · ' + Math.round(m.p1.gpuPercent || 0) + '%/' +
+          Math.round(m.p2.gpuPercent || 0) + '% GPU'
+        : '';
       const tip = m.category + ' · ' + Math.round(m.p1.meanTurnMillis) + 'ms/' +
         Math.round(m.p2.meanTurnMillis) + 'ms · Bank ' + b1 + 's/' + b2 + 's · RAM ' +
         Math.round(m.p1.peakRam).toLocaleString('en-US') + 'M/' +
-        Math.round(m.p2.peakRam).toLocaleString('en-US') + 'M' + cpuSuffix + reasons;
+        Math.round(m.p2.peakRam).toLocaleString('en-US') + 'M' + cpuSuffix + gpuSuffix + reasons;
 
       const tr = document.createElement('tr');
       tr.id = m.id;
@@ -4307,30 +4341,39 @@ function renderLiveGame1Side(
         {renderPokemonOrbsNode(side.pokemon)}
       </div>
       <div className='live-g1-telemetry'>
-        <span>
-          <tt>{Math.round(side.meanTurnMillis)} ms/turn</tt>
-          {(hasInit || hasTp) && (
-            <>
-              {' '}
-              <span className='muted'>
-                (
-                {hasInit && <><tt>{Math.round(side.initMillis!)} ms</tt> init</>}
-                {hasInit && hasTp && ' · '}
-                {hasTp && <><tt>{Math.round(side.teamPreviewMillis!)} ms</tt> preview</>}
-                )
-              </span>
-            </>
+        <span className='telemetry-group'>
+          <span>
+            <tt>{Math.round(side.meanTurnMillis)} ms/turn</tt>
+            {(hasInit || hasTp) && (
+              <>
+                {' '}
+                <span className='muted'>
+                  (
+                  {hasInit && <><tt>{Math.round(side.initMillis!)} ms</tt> init</>}
+                  {hasInit && hasTp && ' · '}
+                  {hasTp && <><tt>{Math.round(side.teamPreviewMillis!)} ms</tt> preview</>}
+                  )
+                </span>
+              </>
+            )}
+          </span>
+          <span>Bank: <tt>{Math.round(side.bankSeconds)}s</tt></span>
+        </span>
+        <span className='telemetry-group'>
+          <span title='XNU ri_phys_footprint (14 GiB limit)'>
+            RAM: <tt>{ramText}</tt>
+          </span>
+          {side.cpuCores !== undefined && side.cpuCores > 0 && (
+            <span title='Host-measured CPU utilization (effective cores)'>
+              <tt>{side.cpuCores.toFixed(1)}</tt> CPU
+            </span>
+          )}
+          {side.gpuPercent !== undefined && side.gpuPercent > 0 && (
+            <span title='Host-measured Metal GPU utilization'>
+              <tt>{Math.round(side.gpuPercent)}%</tt> GPU
+            </span>
           )}
         </span>
-        <span>Bank: <tt>{Math.round(side.bankSeconds)}s</tt></span>
-        <span title='XNU ri_phys_footprint (14 GiB limit)'>
-          RAM: <tt>{ramText}</tt>
-        </span>
-        {side.cpuCores !== undefined && side.cpuCores > 0 && (
-          <span title='Host-measured CPU utilization (effective cores)'>
-            <tt>{side.cpuCores.toFixed(1)}</tt> CPU
-          </span>
-        )}
         {renderTeamSpanNode(side.team)}
       </div>
     </div>
@@ -4441,16 +4484,25 @@ function renderLiveSlotCard(
         </span>
       </div>
       <div className='slot-telemetry'>
-        <span>Last: <tt>{Math.round(slotData.lastTurnMillis)} ms</tt></span>
-        <span>Mean: <tt>{Math.round(slotData.meanTurnMillis)} ms/turn</tt></span>
-        <span title='XNU ri_phys_footprint (14 GiB limit)'>
-          RAM: <tt>{ramText}</tt> ({ramPct}%)
+        <span className='telemetry-group'>
+          <span>Last: <tt>{Math.round(slotData.lastTurnMillis)} ms</tt></span>
+          <span>Mean: <tt>{Math.round(slotData.meanTurnMillis)} ms/turn</tt></span>
         </span>
-        {slotData.cpuCores !== undefined && slotData.cpuCores > 0 && (
-          <span title='Host-measured CPU utilization (effective cores)'>
-            <tt>{slotData.cpuCores.toFixed(1)}</tt> CPU
+        <span className='telemetry-group'>
+          <span title='XNU ri_phys_footprint (14 GiB limit)'>
+            RAM: <tt>{ramText}</tt> ({ramPct}%)
           </span>
-        )}
+          {slotData.cpuCores !== undefined && slotData.cpuCores > 0 && (
+            <span title='Host-measured CPU utilization (effective cores)'>
+              <tt>{slotData.cpuCores.toFixed(1)}</tt> CPU
+            </span>
+          )}
+          {slotData.gpuPercent !== undefined && slotData.gpuPercent > 0 && (
+            <span title='Host-measured Metal GPU utilization'>
+              <tt>{Math.round(slotData.gpuPercent)}%</tt> GPU
+            </span>
+          )}
+        </span>
         {renderTeamSpanNode(slotData.team)}
       </div>
       {(live.p1.info || live.p2.info) && (
@@ -4716,6 +4768,7 @@ export interface GamePlayerTelemetry {
   bankSeconds?: number;
   peakRam?: number;
   cpuCores?: number;
+  gpuPercent?: number;
   initMillis?: number;
   teamPreviewMillis?: number;
 }
@@ -4727,44 +4780,61 @@ export function formatGamePlayerTelemetryNode(p: GamePlayerTelemetry): util.Chil
   const hasInit = p.initMillis !== undefined;
   const hasTp = p.teamPreviewMillis !== undefined;
   const hasCpu = p.cpuCores !== undefined && p.cpuCores > 0;
+  const hasGpu = p.gpuPercent !== undefined && p.gpuPercent > 0;
   return (
-    <span>
-      <tt>{meanMillis} ms/turn</tt>
-      {(hasInit || hasTp) && (
-        <>
-          {' '}
-          <span className='muted'>
-            (
-            {hasInit && (
-              <span className='battle-detail-metric'>
-                <tt>{Math.round(p.initMillis!)} ms</tt> init
+    <span className='battle-detail-telemetry'>
+      <span className='telemetry-group'>
+        <span>
+          <tt>{meanMillis} ms/turn</tt>
+          {(hasInit || hasTp) && (
+            <>
+              {' '}
+              <span className='muted'>
+                (
+                {hasInit && (
+                  <span className='battle-detail-metric'>
+                    <tt>{Math.round(p.initMillis!)} ms</tt> init
+                  </span>
+                )}
+                {hasInit && hasTp && ' · '}
+                {hasTp && (
+                  <span className='battle-detail-metric'>
+                    <tt>{Math.round(p.teamPreviewMillis!)} ms</tt> preview
+                  </span>
+                )}
+                )
               </span>
-            )}
-            {hasInit && hasTp && ' · '}
-            {hasTp && (
-              <span className='battle-detail-metric'>
-                <tt>{Math.round(p.teamPreviewMillis!)} ms</tt> preview
-              </span>
-            )}
-            )
-          </span>
-        </>
-      )}
-      {' · '}
-      <span className='battle-detail-metric'>Bank <tt>{bankSeconds}s</tt></span>
-      {' · '}
-      <span className='battle-detail-metric'>RAM <tt>{ramStr}</tt></span>
-      {hasCpu && (
-        <>
-          {' · '}
-          <span
-            className='battle-detail-metric'
-            title='Host-measured CPU utilization (effective cores)'
-          >
-            <tt>{p.cpuCores!.toFixed(1)}</tt> CPU
-          </span>
-        </>
-      )}
+            </>
+          )}
+        </span>
+        <span>·</span>
+        <span className='battle-detail-metric'>Bank <tt>{bankSeconds}s</tt></span>
+      </span>
+      <span className='telemetry-group'>
+        <span className='battle-detail-metric'>RAM <tt>{ramStr}</tt></span>
+        {hasCpu && (
+          <>
+            <span>·</span>
+            <span
+              className='battle-detail-metric'
+              title='Host-measured CPU utilization (effective cores)'
+            >
+              <tt>{p.cpuCores!.toFixed(1)}</tt> CPU
+            </span>
+          </>
+        )}
+        {hasGpu && (
+          <>
+            <span>·</span>
+            <span
+              className='battle-detail-metric'
+              title='Host-measured Metal GPU utilization'
+            >
+              <tt>{Math.round(p.gpuPercent!)}%</tt> GPU
+            </span>
+          </>
+        )}
+      </span>
     </span>
   );
 }
@@ -4989,11 +5059,18 @@ function renderBattlesPage(opts: {
       const cpuSuffix = m.p1.cpuCores !== undefined && m.p2.cpuCores !== undefined
         ? ` · ${m.p1.cpuCores.toFixed(1)}/${m.p2.cpuCores.toFixed(1)} CPU`
         : '';
+      const hasGpu =
+        (m.p1.gpuPercent !== undefined && m.p1.gpuPercent > 0) ||
+        (m.p2.gpuPercent !== undefined && m.p2.gpuPercent > 0);
+      const gpuSuffix = hasGpu
+        ? ` · ${Math.round(m.p1.gpuPercent ?? 0)}%/${Math.round(m.p2.gpuPercent ?? 0)}% GPU`
+        : '';
       const tip =
         `${m.category} · ${Math.round(m.p1.meanTurnMillis)}ms/` +
         `${Math.round(m.p2.meanTurnMillis)}ms · Bank ${b1}s/${b2}s · RAM ` +
         `${Math.round(m.p1.peakRam).toLocaleString('en-US')}M/` +
-        `${Math.round(m.p2.peakRam).toLocaleString('en-US')}M${cpuSuffix}${reasonSuffix}`;
+        `${Math.round(m.p2.peakRam).toLocaleString('en-US')}M` +
+        `${cpuSuffix}${gpuSuffix}${reasonSuffix}`;
 
       const rel = formatRelativeTime(nowSec, m.completedAt);
       const detailHtml = battleInlineDetailHtml(m);

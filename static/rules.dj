@@ -373,7 +373,7 @@ Superfinal between the top two entrants.
   - ladder processes are capped at 256 (`RLIMIT_NPROC=256` on native bundles; `--pids-limit=256`
     including threads in containers), and `stderr` is drained during regular matches (during
     diagnostic tests, up to 64 KiB per side --- 16 KiB head + 48 KiB tail --- is captured and
-    downloadable privately on [account](/account); host-measured CPU utilization and fixed-enum
+    downloadable privately on [account](/account); host-measured CPU/GPU utilization and fixed-enum
     protocol error aggregates are published on each project's profile page).
   - on ladders, the arena sets `OMP_NUM_THREADS=10`, `MKL_NUM_THREADS=10`, `TORCH_NUM_THREADS=10`,
     and `RAYON_NUM_THREADS=10`. Do not hardcode thread pools larger than 10 threads, and tune

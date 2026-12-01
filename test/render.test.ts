@@ -1153,6 +1153,9 @@ describe('project de-registration', () => {
         p1Game2CpuCores: 6.7,
         p2Game1CpuCores: 1.1,
         p2Game2CpuCores: 1.3,
+        p1GpuPercent: 93.4,
+        p1Game1GpuPercent: 92.1,
+        p1Game2GpuPercent: 94.7,
         p1Errors: {
           invalidCantMove: 2,
           invalidCantSwitch: 1,
@@ -1171,9 +1174,12 @@ describe('project de-registration', () => {
     try {
       const html = await h.getText('/projects/metamon/');
       expect(html).toContain('>CPU<');
+      expect(html).toContain('>GPU<');
       expect(html).not.toContain('>Faults<');
       expect(html).toContain('6.4 CPU');
+      expect(html).toContain('93% GPU');
       expect(html).toContain('>6.4<');
+      expect(html).toContain('>93%<');
       expect(html).not.toContain('6.4c');
       expect(html).toContain('>Game Faults<');
       expect(html).toContain('>Protocol Errors<');
@@ -1185,8 +1191,11 @@ describe('project de-registration', () => {
       expect(html).not.toContain('class="info-dot none muted"');
       expect(html).toContain('<tt>6.1</tt> CPU');
       expect(html).toContain('<tt>6.7</tt> CPU');
+      expect(html).toContain('<tt>92%</tt> GPU');
+      expect(html).toContain('<tt>95%</tt> GPU');
 
       const fpHtml = await h.getText('/projects/foul-play/');
+      expect(fpHtml).not.toContain('>GPU<');
       expect(fpHtml).toContain('class="info-dot none muted"');
       expect(fpHtml).not.toContain('class="info-dot full yes"');
 
@@ -1215,7 +1224,13 @@ describe('project de-registration', () => {
             winnerSlot: 'p1',
             turns: 20,
             endReason: 'win',
-            p1: {bankSeconds: 110, meanTurnMillis: 55, ram: 512, cpuCores: 3.1},
+            p1: {
+              bankSeconds: 110,
+              meanTurnMillis: 55,
+              ram: 512,
+              cpuCores: 3.1,
+              gpuPercent: 91,
+            },
             p2: {bankSeconds: 120, meanTurnMillis: 42, ram: 256, cpuCores: 1.4},
           },
           p1: {
@@ -1227,6 +1242,7 @@ describe('project de-registration', () => {
             meanTurnMillis: 50,
             ram: 600,
             cpuCores: 2.9,
+            gpuPercent: 90,
           },
           p2: {
             slug: 'foul-play',
@@ -1242,14 +1258,19 @@ describe('project de-registration', () => {
       });
       const battlesHtml = await h.getText('/arena/battles/');
       expect(battlesHtml).toContain('<tt>2.9</tt> CPU');
+      expect(battlesHtml).toContain('<tt>90%</tt> GPU');
       expect(battlesHtml).toContain('<tt>3.1</tt> CPU');
+      expect(battlesHtml).toContain('<tt>91%</tt> GPU');
       expect(battlesHtml).toContain('<tt>6.1</tt> CPU');
+      expect(battlesHtml).toContain('<tt>92%</tt> GPU');
+      expect(battlesHtml).toContain('93%/0% GPU');
       expect(battlesHtml).not.toContain('class="info-dot');
 
       const json = await h.getJson<{
         ladders: Array<{
           versions: Array<{
             meanCpuCores?: number;
+            meanGpuPercent?: number;
             faults: {
               invalidChoices: number;
               invalidCantMove: number;
@@ -1260,6 +1281,7 @@ describe('project de-registration', () => {
         }>;
       }>('/projects/metamon.json');
       expect(json.ladders[0].versions[0].meanCpuCores).toBe(6.4);
+      expect(json.ladders[0].versions[0].meanGpuPercent).toBe(93.4);
       expect(json.ladders[0].versions[0].faults.invalidChoices).toBe(1);
       expect(json.ladders[0].versions[0].faults.invalidCantMove).toBe(2);
       expect(json.ladders[0].versions[0].faults.invalidCantSwitch).toBe(1);
@@ -2475,11 +2497,15 @@ describe('SSR cache invalidation', () => {
       expect(g2Html).toMatch(
         new RegExp(
           '<tt>P1</tt> · <span class="battle-detail-metric" title="[^"]*">Team: P1 Known</span>' +
-          '</span><span><tt>325 ms/turn</tt>'
+          '</span><span class="battle-detail-telemetry"><span class="telemetry-group">' +
+          '<span><tt>325 ms/turn</tt>'
         )
       );
       expect(g2Html).toMatch(
-        /<tt>P2<\/tt><\/span><span><tt>690 ms\/turn<\/tt>/
+        new RegExp(
+          '<tt>P2</tt></span><span class="battle-detail-telemetry">' +
+          '<span class="telemetry-group"><span><tt>690 ms/turn</tt>'
+        )
       );
 
       const fpProfile = await h.getText('/projects/foul-play/');

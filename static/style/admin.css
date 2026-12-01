@@ -548,6 +548,18 @@ tr.battle-row.expanded .battle-toggle {
   border: 0;
 }
 
+.admin-telemetry {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.1rem 1ch;
+  align-items: baseline;
+  justify-content: flex-end;
+}
+
+.admin-telemetry .telemetry-group {
+  white-space: nowrap;
+}
+
 @media (width < 900px) {
   .sys-grid {
     grid-template-columns: 1fr;

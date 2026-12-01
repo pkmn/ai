@@ -362,6 +362,7 @@ function singlesLiveState(
           meanTurnMillis: 3420,
           ram: 1120,
           cpuCores: 3.1,
+          gpuPercent: 84,
           pokemon: [
             {percent: 29, color: 'yellow'},
             {percent: 0, color: 'fainted'},
@@ -397,6 +398,7 @@ function singlesLiveState(
         meanTurnMillis: 410,
         ram: 1088,
         cpuCores: 3.0,
+        gpuPercent: 85,
         info: {win: 0.72},
         pokemon: p1Pokemon,
       },
@@ -552,6 +554,7 @@ export function buildScenarios(wikiSha: string): Scenario[] {
         meanTurnMillis: 280,
         ram: 820,
         cpuCores: 1.9,
+        gpuPercent: 86,
         info: {win: 0.412, nodes: 31500, nps: 52000},
       },
       winHistory: [

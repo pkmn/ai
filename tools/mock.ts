@@ -2609,6 +2609,14 @@ export class Runner {
     const p2TurnMillis = 240 + ((p2.versionId * 31) % 240);
     const p1Cpu = Math.round((1.6 + ((p1.versionId * 13) % 46) / 10) * 10) / 10;
     const p2Cpu = Math.round((1.6 + ((p2.versionId * 17) % 46) / 10) * 10) / 10;
+    const gpuPercentFor = (slug: string, versionId: number): number | undefined => {
+      if (slug !== '0-error' && slug !== 'metamon' && slug !== 'pokechamp' && slug !== 'magpie') {
+        return undefined;
+      }
+      return Math.round((68 + ((versionId * 11) % 28)) * 10) / 10;
+    };
+    const p1Gpu = gpuPercentFor(p1.slug, p1.versionId);
+    const p2Gpu = gpuPercentFor(p2.slug, p2.versionId);
     const p1ErrSeed = (this.state.matchSeq + p1.versionId * 7) % 19;
     const p2ErrSeed = (this.state.matchSeq + p2.versionId * 11) % 19;
     const p1CantMove = p1.slug !== '0-error' && p1ErrSeed === 0 ? 1 : 0;
@@ -2694,6 +2702,7 @@ export class Runner {
           meanTurnMillis: p1TurnMillis,
           ram: p1Ram,
           cpuCores: p1Cpu,
+          ...(p1Gpu !== undefined ? {gpuPercent: p1Gpu} : {}),
           ...(p1TeamLabel ? {team: p1TeamLabel} : {}),
         },
         p2: {
@@ -2705,6 +2714,7 @@ export class Runner {
           meanTurnMillis: p2TurnMillis,
           ram: p2Ram,
           cpuCores: p2Cpu,
+          ...(p2Gpu !== undefined ? {gpuPercent: p2Gpu} : {}),
           ...(p2TeamLabel ? {team: p2TeamLabel} : {}),
         },
       });
@@ -2743,6 +2753,7 @@ export class Runner {
             meanTurnMillis: p1TurnMillis,
             ram: p1Ram,
             cpuCores: p1Cpu,
+            ...(p1Gpu !== undefined ? {gpuPercent: p1Gpu} : {}),
             ...(p1TeamLabel ? {team: p1TeamLabel} : {}),
           },
           p2: {
@@ -2754,6 +2765,7 @@ export class Runner {
             meanTurnMillis: p2TurnMillis,
             ram: p2Ram,
             cpuCores: p2Cpu,
+            ...(p2Gpu !== undefined ? {gpuPercent: p2Gpu} : {}),
             ...(p2TeamLabel ? {team: p2TeamLabel} : {}),
           },
           viewer: {
@@ -2770,6 +2782,7 @@ export class Runner {
           meanTurnMillis: p1TurnMillis,
           ram: p1Ram,
           cpuCores: p1Cpu,
+          ...(p1Gpu !== undefined ? {gpuPercent: p1Gpu} : {}),
           ...(p2TeamLabel ? {team: p2TeamLabel} : {}),
         },
         p2: {
@@ -2781,6 +2794,7 @@ export class Runner {
           meanTurnMillis: p2TurnMillis,
           ram: p2Ram,
           cpuCores: p2Cpu,
+          ...(p2Gpu !== undefined ? {gpuPercent: p2Gpu} : {}),
           ...(p1TeamLabel ? {team: p1TeamLabel} : {}),
         },
       });
@@ -2865,6 +2879,20 @@ export class Runner {
       p1Game2CpuCores: Math.max(0.1, Math.round((p1Cpu - cpuDelta) * 10) / 10),
       p2Game1CpuCores: Math.max(0.1, Math.round((p2Cpu - cpuDelta) * 10) / 10),
       p2Game2CpuCores: Math.max(0.1, Math.round((p2Cpu + cpuDelta) * 10) / 10),
+      ...(p1Gpu !== undefined
+        ? {
+          p1GpuPercent: p1Gpu,
+          p1Game1GpuPercent: Math.min(100, Math.round((p1Gpu + 1.5) * 10) / 10),
+          p1Game2GpuPercent: Math.max(1, Math.round((p1Gpu - 1.5) * 10) / 10),
+        }
+        : {}),
+      ...(p2Gpu !== undefined
+        ? {
+          p2GpuPercent: p2Gpu,
+          p2Game1GpuPercent: Math.max(1, Math.round((p2Gpu - 1.5) * 10) / 10),
+          p2Game2GpuPercent: Math.min(100, Math.round((p2Gpu + 1.5) * 10) / 10),
+        }
+        : {}),
       p1Game1Pokemon: g1Pokemon.p1,
       p1Game2Pokemon: g2Pokemon.p1,
       p2Game1Pokemon: g1Pokemon.p2,
@@ -3462,6 +3490,7 @@ export class Runner {
                 meanTurnMillis: 268,
                 ram: Math.max(64, p1Ram - 32),
                 cpuCores: 2.8,
+                gpuPercent: 91,
                 ...(p2Team ? {team: p2Team} : {}),
                 pokemon: buildFinishedPokemon(
                   g1Winner === 'p1' ? 'win' : g1Winner === 'p2' ? 'loss' : 'tie'
@@ -3508,6 +3537,7 @@ export class Runner {
           meanTurnMillis: 280,
           ram: p1Ram,
           cpuCores: 2.9,
+          gpuPercent: 90,
           ...(p1Team ? {team: p1Team} : {}),
           ...(ladder.team !== 'random' ? {pokemon: buildLivePokemon('p1')} : {}),
         },

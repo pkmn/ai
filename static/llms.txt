@@ -111,7 +111,7 @@ account/submission operations; cannot edit wiki pages, unlink Discord, or rotate
   `saved`). Neither failed nor discarded runs trigger the 14-day cooldown, but each project is
   limited to at most **3 failed or discarded diagnostic tests per 24 hours** (tracked separately for
   ladders and tournaments). Regular ladder matches discard `stderr` and publish host-measured CPU
-  utilization (effective cores) and fixed-enum protocol error aggregates on `/projects/:slug/`.
+  and Metal GPU utilization alongside fixed-enum protocol error aggregates on `/projects/:slug/`.
 - **Ladders (concurrency, cooldown & qualification):** Requires a qualified project. Up to **2
   active versions** concurrently per ladder (if 2 are already active when a staged version is
   activated, the weaker retires, leaving the strongest + latest). A single submission may target

@@ -476,6 +476,20 @@ tr.battle-row.expanded .battle-toggle {
   white-space: nowrap;
 }
 
+.battle-detail-telemetry {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.15rem 1.25ch;
+  align-items: baseline;
+}
+
+.battle-detail-telemetry .telemetry-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0 0.45ch;
+  align-items: baseline;
+}
+
 .battle-detail-line + .battle-detail-line {
   border-top: 1px solid rgb(var(--fg-base) / 10%);
 }

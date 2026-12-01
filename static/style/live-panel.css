@@ -221,10 +221,18 @@
 .live-g1-telemetry {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.18rem 1.35ch;
+  gap: 0.2rem 1.5ch;
+  justify-content: space-between;
   margin-top: 0.22rem;
   color: rgb(var(--fg-base) / 62%);
   font-size: 0.86em;
+}
+
+.telemetry-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.15rem 1ch;
+  align-items: baseline;
 }
 
 .slots-grid {
@@ -298,7 +306,7 @@
 .slot-telemetry {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.35rem 1ch;
+  gap: 0.22rem 1.25ch;
   justify-content: space-between;
   margin-top: 0.45rem;
   color: rgb(var(--fg-base) / 65%);

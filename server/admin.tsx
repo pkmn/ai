@@ -2494,6 +2494,7 @@ function renderProjectDetailPanel(
                   const protoErrs = totalProtocolErrors(e);
                   const faultTip = formatEntryFaultTooltip(e) ?? 'No recorded faults';
                   const hasCpu = e.cpuMatches > 0 && e.meanCpuCores > 0;
+                  const hasGpu = e.gpuMatches > 0 && e.meanGpuPercent > 0;
                   return (
                     <tr>
                       <td>{e.ladderName}</td>
@@ -2516,8 +2517,14 @@ function renderProjectDetailPanel(
                         </span>
                       </td>
                       <td className='num'>
-                        {Math.round(e.meanTurnMillis)}ms · {Math.round(e.peakRam)} MiB
-                        {hasCpu && <> · {e.meanCpuCores.toFixed(1)} CPU</>}
+                        <span className='admin-telemetry'>
+                          <span className='telemetry-group'>{Math.round(e.meanTurnMillis)}ms</span>
+                          <span className='telemetry-group'>
+                            {Math.round(e.peakRam).toLocaleString('en-US')} MiB
+                            {hasCpu && <> · {e.meanCpuCores.toFixed(1)} CPU</>}
+                            {hasGpu && <> · {Math.round(e.meanGpuPercent)}% GPU</>}
+                          </span>
+                        </span>
                       </td>
                       <td className='num' title={faultTip}>
                         {gameFaults > 0 ? (

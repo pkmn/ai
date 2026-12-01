@@ -60,6 +60,20 @@ h2 svg {
   width: 11ch;
 }
 
+.telemetry-summary {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.12rem 1.25ch;
+  align-items: baseline;
+}
+
+.telemetry-summary .telemetry-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0 0.45ch;
+  align-items: baseline;
+}
+
 .grid-2 {
   display: grid;
   grid-template-columns: 1fr 1fr;

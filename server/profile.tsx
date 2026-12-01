@@ -288,15 +288,24 @@ function buildVersionDynamicStats(
   const meanRamText = Math.round(entry.meanRam).toLocaleString('en-US');
   const hasTp = entry.meanTeamPreviewMillis !== undefined;
   const hasCpu = entry.cpuMatches > 0 && entry.meanCpuCores > 0;
+  const hasGpu = entry.gpuMatches > 0 && entry.meanGpuPercent > 0;
   const telemetry = String(
-    <>
-      {turnMillis} ms/turn{' '}
-      <span className='muted'>
-        ({initMillis} ms init{hasTp && ` · ${Math.round(entry.meanTeamPreviewMillis!)} ms preview`})
+    <span className='telemetry-summary'>
+      <span className='telemetry-group'>
+        <span>{turnMillis} ms/turn</span>
+        <span className='muted'>
+          (
+          {initMillis} ms init
+          {hasTp && ` · ${Math.round(entry.meanTeamPreviewMillis!)} ms preview`}
+          )
+        </span>
       </span>
-      {' · '}RAM {meanRamText} MiB
-      {hasCpu && <>{' · '}{entry.meanCpuCores.toFixed(1)} CPU</>}
-    </>
+      <span className='telemetry-group'>
+        <span>RAM {meanRamText} MiB</span>
+        {hasCpu && <><span>·</span><span>{entry.meanCpuCores.toFixed(1)} CPU</span></>}
+        {hasGpu && <><span>·</span><span>{Math.round(entry.meanGpuPercent)}% GPU</span></>}
+      </span>
+    </span>
   );
 
   return {rank, elo, gxe, peak, record, streak, telemetry};
@@ -645,7 +654,8 @@ function renderVersionsPane(opts: {
     .sort((a, b) => b.lcb - a.lcb)[0];
   const hasTeamPreview = entriesDesc.some(e => e.meanTeamPreviewMillis !== undefined);
   const hasCpu = entriesDesc.some(e => e.cpuMatches > 0 && e.meanCpuCores > 0);
-  const colCount = 9 + (hasTeamPreview ? 1 : 0) + (hasCpu ? 1 : 0);
+  const hasGpu = entriesDesc.some(e => e.gpuMatches > 0 && e.meanGpuPercent > 0);
+  const colCount = 9 + (hasTeamPreview ? 1 : 0) + (hasCpu ? 1 : 0) + (hasGpu ? 1 : 0);
 
   const renderCount = (n: number, isFault = true): util.Html => (
     n > 0
@@ -675,6 +685,11 @@ function renderVersionsPane(opts: {
             {hasCpu && (
               <th className='num' title='Mean host-measured CPU utilization (effective cores)'>
                 CPU
+              </th>
+            )}
+            {hasGpu && (
+              <th className='num' title='Mean host-measured Metal GPU utilization'>
+                GPU
               </th>
             )}
             <th className='num'>Submitted</th>
@@ -720,6 +735,9 @@ function renderVersionsPane(opts: {
           const peakRamTip = `Peak: ${Math.round(e.peakRam).toLocaleString('en-US')} MiB`;
           const cpuText = e.cpuMatches > 0 && e.meanCpuCores > 0
             ? e.meanCpuCores.toFixed(1)
+            : '—';
+          const gpuText = e.gpuMatches > 0 && e.meanGpuPercent > 0
+            ? `${Math.round(e.meanGpuPercent)}%`
             : '—';
           const totalFaults = e.crashes + e.timeouts + e.ooms + e.invalidChoices;
           const invalidTotal =
@@ -778,6 +796,11 @@ function renderVersionsPane(opts: {
               <td className='num' title={peakRamTip}>{meanRamText}</td>
               {hasCpu && (
                 <td className={e.cpuMatches > 0 ? 'num' : 'num muted'}>{cpuText}</td>
+              )}
+              {hasGpu && (
+                <td className={e.gpuMatches > 0 && e.meanGpuPercent > 0 ? 'num' : 'num muted'}>
+                  {gpuText}
+                </td>
               )}
               <td className='num muted'>
                 <util.Time
@@ -2113,6 +2136,7 @@ export function buildAgentProfileDocument(opts: {
         meanRam: Math.round(e.meanRam),
         peakRam: Math.round(e.peakRam),
         ...(e.cpuMatches > 0 ? {meanCpuCores: Math.round(e.meanCpuCores * 10) / 10} : {}),
+        ...(e.gpuMatches > 0 ? {meanGpuPercent: Math.round(e.meanGpuPercent * 10) / 10} : {}),
         ...(e.infoStatus !== undefined ? {infoStatus: e.infoStatus} : {}),
         faults: {
           crashes: e.crashes,
