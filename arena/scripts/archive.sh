@@ -25,6 +25,7 @@ STAGE_DIR="/Volumes/Staging"
 
 umask 077
 ERR_LOG="${STAGE_DIR}/archive-err.$$.log"
+VPS_ERR_LOG="${STAGE_DIR}/vps-archive-err.$$.log"
 TMP_DB=""
 TMP_ZST=""
 TMP_VPS_ZST=""
@@ -35,15 +36,18 @@ VPS_BACKUP_AT=""
 VPS_BACKUP_BYTES=""
 VPS_BACKUP_NAME=""
 VPS_OUT_ZST=""
-VPS_PULL_RC=0
 GCS_SYNCED_AT=""
+VPS_GCS_SYNCED_AT=""
+VPS_ERR_MSG=""
+ARENA_OK=0
 write_status() {
   local err_msg="${1:-}"
   [[ -d "$(dirname "$STATUS_FILE")" ]] || return 0
   command -v node >/dev/null 2>&1 || return 0
   STATUS_FILE="$STATUS_FILE" BACKUP_AT="$BACKUP_AT" BACKUP_BYTES="$BACKUP_BYTES" \
     VPS_BACKUP_AT="$VPS_BACKUP_AT" VPS_BACKUP_BYTES="$VPS_BACKUP_BYTES" \
-    GCS_SYNCED_AT="$GCS_SYNCED_AT" ERR_MSG="$err_msg" node -e '
+    GCS_SYNCED_AT="$GCS_SYNCED_AT" VPS_GCS_SYNCED_AT="$VPS_GCS_SYNCED_AT" \
+    VPS_ERR_MSG="$VPS_ERR_MSG" ERR_MSG="$err_msg" node -e '
       const fs = require("fs");
       const file = process.env.STATUS_FILE;
       let prev = {};
@@ -57,6 +61,7 @@ write_status() {
         ...(process.env.VPS_BACKUP_AT ? {vpsBackupAt: Number(process.env.VPS_BACKUP_AT)} : {}),
         ...(process.env.VPS_BACKUP_BYTES ? {vpsBackupBytes: Number(process.env.VPS_BACKUP_BYTES)} : {}),
         ...(process.env.GCS_SYNCED_AT ? {gcsSyncedAt: Number(process.env.GCS_SYNCED_AT)} : {}),
+        ...(process.env.VPS_GCS_SYNCED_AT ? {vpsGcsSyncedAt: Number(process.env.VPS_GCS_SYNCED_AT)} : {}),
       };
       if (process.env.ERR_MSG) {
         next.error = process.env.ERR_MSG;
@@ -64,6 +69,13 @@ write_status() {
       } else {
         delete next.error;
         delete next.errorAt;
+      }
+      if (process.env.VPS_ERR_MSG) {
+        next.vpsError = process.env.VPS_ERR_MSG;
+        next.vpsErrorAt = now;
+      } else if (process.env.VPS_GCS_SYNCED_AT) {
+        delete next.vpsError;
+        delete next.vpsErrorAt;
       }
       const tmp = `${file}.tmp.${process.pid}`;
       fs.writeFileSync(tmp, JSON.stringify(next) + "\n", {mode: 0o600});
@@ -102,14 +114,14 @@ on_exit() {
   if [[ -f "$ERR_LOG" ]]; then
     cat "$ERR_LOG" >&2
   fi
-  if [[ "$rc" -ne 0 ]]; then
+  if [[ "$rc" -ne 0 && "$ARENA_OK" -eq 0 ]]; then
     local detail=""
     if [[ -f "$ERR_LOG" ]]; then
       detail="$(tail -n 5 "$ERR_LOG" 2>/dev/null | tr '\n' ' ' | cut -c1-240 || true)"
     fi
     write_status "${detail:-archive.sh exited ${rc}}"
   fi
-  if [[ "$rc" -ne 0 && -n "${ARENA_SECRET:-}" ]] && command -v node >/dev/null 2>&1; then
+  if [[ "$rc" -ne 0 && "$ARENA_OK" -eq 0 && -n "${ARENA_SECRET:-}" ]] && command -v node >/dev/null 2>&1; then
     ARENA_ALERT_RC="$rc" ARENA_ALERT_LOG="$ERR_LOG" node -e '
       const fs = require("fs");
       const url = (process.env.ARENA_SERVER_URL || "http://127.0.0.1:1234").replace(/\/+$/, "");
@@ -135,12 +147,10 @@ on_exit() {
   [[ -n "$TMP_ZST" ]] && rm -f "$TMP_ZST"
   [[ -n "$TMP_VPS_ZST" ]] && rm -f "$TMP_VPS_ZST"
   [[ -n "$TMP_VPS_DEST" ]] && rm -f "$TMP_VPS_DEST"
-  rm -f "$ERR_LOG"
+  rm -f "$ERR_LOG" "$VPS_ERR_LOG"
 }
 exec 3>&2 2>"$ERR_LOG"
 trap on_exit EXIT
-trap 'exit 143' TERM
-trap 'exit 130' INT
 
 # Guard against silently writing into the internal rootfs if the external APFS drive is unmounted
 if [[ "$(uname -s)" == "Darwin" ]]; then
@@ -184,9 +194,8 @@ if [[ -f "$STATE_DB" ]]; then
 fi
 
 # 1a. Pull the latest verified pkmn.ai VPS SQLite backup over the authenticated tunnel so
-# an off-site copy lands on `/Volumes/Archive/db-backups/vps/` and syncs to GCS.
-# Isolated in a helper so transient VPS/tunnel outages never abort local audit, monthly rollups,
-# or GCS sync of Arena state/logs; any failure still exits non-zero at the end to alert staff.
+# an off-site copy lands on `/Volumes/Archive/db-backups/vps/` and syncs to GCS independently
+# of Arena's own backups.
 pull_vps_backup() {
   TMP_VPS_ZST="${STAGE_DIR}/vps-backup.$$.sqlite.zst"
   VPS_BACKUP_NAME="$(TMP_VPS_ZST="$TMP_VPS_ZST" node -e '
@@ -256,8 +265,9 @@ pull_vps_backup() {
 }
 
 if [[ -n "${ARENA_SECRET:-}" ]] && command -v node >/dev/null 2>&1; then
-  if ! pull_vps_backup; then
-    VPS_PULL_RC=1
+  if ! pull_vps_backup 2>"$VPS_ERR_LOG"; then
+    VPS_ERR_MSG="$(tail -n 5 "$VPS_ERR_LOG" 2>/dev/null | tr '\n' ' ' | cut -c1-240 || true)"
+    [[ -n "$VPS_ERR_MSG" ]] || VPS_ERR_MSG="VPS backup pull failed"
     [[ -n "$TMP_VPS_ZST" ]] && rm -f "$TMP_VPS_ZST"
     [[ -n "$TMP_VPS_DEST" ]] && rm -f "$TMP_VPS_DEST"
     TMP_VPS_ZST=""
@@ -328,18 +338,12 @@ if command -v gcloud >/dev/null 2>&1 && [[ -n "${ARENA_GCS_SYNC:-}" ]]; then
   gcloud storage rsync -r "$LOG_ROOT" "${GCS_BUCKET}/archives"
   gcloud storage rsync -r "$COLD_DIR" "${GCS_BUCKET}/agents"
   gcloud storage rsync -r "$BACKUP_DIR" "${GCS_BUCKET}/db-backups"
-  # Verify today's backup actually reached GCS: Python's `os.walk` inside `gcloud storage rsync`
-  # silently ignores macOS TCC `EPERM` on `/Volumes/Archive` and exits 0 after uploading nothing.
+  # Verify today's Arena backup and latest log reached GCS: Python's `os.walk` inside
+  # `gcloud storage rsync` silently ignores macOS TCC `EPERM` on `/Volumes/Archive` and exits 0.
   if [[ -n "${OUT_ZST:-}" && -f "$OUT_ZST" ]]; then
     BACKUP_NAME="$(basename "$OUT_ZST")"
     if ! gcloud storage ls "${GCS_BUCKET}/db-backups/${BACKUP_NAME}" >/dev/null 2>&1; then
       echo "ERROR: GCS sync did not upload ${BACKUP_NAME} (check macOS Full Disk Access for gcloud's Python binary)" >&2
-      exit 1
-    fi
-  fi
-  if [[ "$VPS_PULL_RC" -eq 0 && -n "${VPS_OUT_ZST:-}" && -f "$VPS_OUT_ZST" ]]; then
-    if ! gcloud storage ls "${GCS_BUCKET}/db-backups/vps/${VPS_BACKUP_NAME}" >/dev/null 2>&1; then
-      echo "ERROR: GCS sync did not upload vps/${VPS_BACKUP_NAME} (check macOS Full Disk Access for gcloud's Python binary)" >&2
       exit 1
     fi
   fi
@@ -350,10 +354,39 @@ if command -v gcloud >/dev/null 2>&1 && [[ -n "${ARENA_GCS_SYNC:-}" ]]; then
     fi
   fi
   GCS_SYNCED_AT="$(date -u +%s)"
-fi
 
-if [[ "$VPS_PULL_RC" -ne 0 ]]; then
-  exit 1
+  # Independently verify the off-site pkmn.ai VPS backup reached GCS.
+  if [[ -z "$VPS_ERR_MSG" && -n "${VPS_OUT_ZST:-}" && -f "$VPS_OUT_ZST" ]]; then
+    if gcloud storage ls "${GCS_BUCKET}/db-backups/vps/${VPS_BACKUP_NAME}" >/dev/null 2>&1; then
+      VPS_GCS_SYNCED_AT="$(date -u +%s)"
+    else
+      VPS_ERR_MSG="GCS sync did not upload vps/${VPS_BACKUP_NAME} (check macOS Full Disk Access for gcloud's Python binary)"
+    fi
+  fi
 fi
 
 write_status ""
+ARENA_OK=1
+
+if [[ -n "$VPS_ERR_MSG" ]]; then
+  echo "ERROR: ${VPS_ERR_MSG}" >&2
+  if [[ -n "${ARENA_SECRET:-}" ]] && command -v node >/dev/null 2>&1; then
+    VPS_ALERT_DETAIL="$VPS_ERR_MSG" node -e '
+      const url = (process.env.ARENA_SERVER_URL || "http://127.0.0.1:1234").replace(/\/+$/, "");
+      fetch(`${url}/api/arena/alert`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${process.env.ARENA_SECRET}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          key: "vps-archive",
+          message: "Nightly VPS off-site backup sync failed",
+          detail: (process.env.VPS_ALERT_DETAIL || "").trim().slice(-3072),
+        }),
+        signal: AbortSignal.timeout(10000),
+      }).catch(() => {});
+    ' >/dev/null 2>&1 || true
+  fi
+  exit 1
+fi

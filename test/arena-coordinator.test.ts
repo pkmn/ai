@@ -1452,6 +1452,9 @@ describe('Coordinator', () => {
     expect(script).toContain('x-content-sha256');
     expect(script).toMatch(/db-backups\/vps\/\$\{VPS_BACKUP_NAME\}/);
     expect(script).toMatch(/archives\/\$\{LATEST_LOG_REL\}/);
+    expect(script).toContain('vpsGcsSyncedAt');
+    expect(script).toContain('next.vpsError');
+    expect(script).toContain('key: "vps-archive"');
   });
 
   test('archive.sh passes bash syntax check', () => {
@@ -1462,13 +1465,13 @@ describe('Coordinator', () => {
 
   test('archive.sh continues audit, rollup, and GCS sync when VPS backup pull fails', () => {
     const script = fs.readFileSync(root('arena', 'scripts', 'archive.sh'), 'utf8');
-    const pullIdx = script.indexOf('if ! pull_vps_backup; then');
+    const pullIdx = script.indexOf('if ! pull_vps_backup 2>"$VPS_ERR_LOG"; then');
     const rsyncIdx = script.indexOf('gcloud storage rsync -r "$BACKUP_DIR"');
-    const finalFailIdx = script.indexOf('if [[ "$VPS_PULL_RC" -ne 0 ]]; then');
+    const finalFailIdx = script.indexOf('if [[ -n "$VPS_ERR_MSG" ]]; then');
     expect(pullIdx).toBeGreaterThan(0);
     expect(rsyncIdx).toBeGreaterThan(pullIdx);
     expect(finalFailIdx).toBeGreaterThan(rsyncIdx);
-    expect(script).toMatch(/\[\[ "\$VPS_PULL_RC" -eq 0 && -n "\$\{VPS_OUT_ZST:-\}"/);
+    expect(script).toMatch(/\[\[ -z "\$VPS_ERR_MSG" && -n "\$\{VPS_OUT_ZST:-\}"/);
   });
 
   test('writeArchivedGameLog sends archive-log-write alert on failure', () => {
