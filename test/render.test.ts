@@ -6386,3 +6386,160 @@ describe('non-provisional profile peaks and Top-1 reign', () => {
     }
   });
 });
+
+describe('Matchmaking observability on /arena/battles/ and /arena/ladders/', () => {
+  let mmDir: string;
+  let mmPublic: string;
+  let mmDb: Database;
+  let mmH: RenderHarness;
+
+  beforeAll(async () => {
+    mmDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-mm-render-'));
+    mmPublic = path.join(mmDir, 'public');
+    fs.mkdirSync(mmPublic, {recursive: true});
+    mmDb = new Database(':memory:', {now: NOW});
+    mmDb.syncLadders(undefined, NOW);
+    forceLadderActive(mmDb, 'gen1ou20261109');
+    forceLadderActive(mmDb, 'gen3ou20261109');
+
+    const mmYaml = [
+      '- name: Alpha\n  active: 2026\n  arena:\n    owners:\n      dev1: dev1.10001\n',
+      '- name: Beta\n  active: 2026\n  arena:\n    owners:\n      dev2: dev2.10002\n',
+      '- name: Gamma\n  active: 2026\n  arena:\n    owners:\n      dev3: dev3.10003\n',
+    ].join('');
+    mmDb.syncProjectsFromYaml(mmYaml, path.join(mmDir, 'avatars'), NOW);
+    for (const slug of ['alpha', 'beta', 'gamma']) {
+      mmDb.setAgentLadders(slug, ALL_SLOTS, NOW);
+    }
+
+    const v1 = createVersionAndPassSmoke(
+      mmDb, 'alpha', '1.0.0', ['gen1ou20261109', 'gen3ou20261109'], DAY_1
+    );
+    const v2 = createVersionAndPassSmoke(
+      mmDb, 'beta', '2.0.0', ['gen1ou20261109', 'gen3ou20261109'], DAY_1 + 10
+    );
+    createVersionAndPassSmoke(
+      mmDb, 'gamma', '1.1.0', ['gen1ou20261109'], DAY_1 + 20
+    );
+
+    playMatch(mmDb, 'gen1ou20261109', v1, v2, 'W', 'L', DAY_1 + 100);
+    playMatch(mmDb, 'gen3ou20261109', v1, v2, 'W', 'W', DAY_1 + 110);
+
+    mmH = await startRenderHarness({db: mmDb, publicDir: mmPublic, now: DAY_1 + 200});
+    mmH.arenaHandle.setSchedulerSnapshot({
+      globalMatchCount: 2,
+      lastMatchByLadder: {gen1ou20261109: 1, gen3ou20261109: 2},
+      hotVersionIds: [v1, v2],
+      unavailableVersionIds: [],
+    });
+    mmH.arenaHandle.setLiveState({
+      stale: false,
+      updatedAt: DAY_1 + 200,
+      live: {
+        heartbeatSeq: 5,
+        matchId: 'gen1ou-0000010',
+        ladderId: 'gen1ou20261109',
+        slot: 'rby',
+        format: 'gen1ou',
+        game: 1,
+        turn: 4,
+        activeSlot: 'p1',
+        turnStartedAt: DAY_1 + 198,
+        turnBudgetSeconds: 140,
+        incrementSeconds: 10,
+        pick: {
+          info: 0.512,
+          focus: 1.18,
+          repeat: 1.00,
+          aging: 1.25,
+          residency: 1.05,
+          score: 0.793,
+          pairMatches: 0,
+          seDiffElo: 142,
+          variance: 0.67,
+        },
+        p1: {
+          slug: 'alpha',
+          name: 'Alpha',
+          version: '1.0.0',
+          bankSeconds: 140,
+          lastTurnMillis: 120,
+          meanTurnMillis: 120,
+          ram: 256,
+        },
+        p2: {
+          slug: 'gamma',
+          name: 'Gamma',
+          version: '1.1.0',
+          bankSeconds: 145,
+          lastTurnMillis: 110,
+          meanTurnMillis: 110,
+          ram: 256,
+        },
+      },
+    });
+  });
+
+  afterAll(async () => {
+    if (mmH) await mmH.close();
+    if (mmDb) mmDb.close();
+    if (mmDir) fs.rmSync(mmDir, {recursive: true, force: true});
+  });
+
+  test('renders collapsed Matchmaking, KaTeX, and live pick on /arena/battles/', async () => {
+    const html = await mmH.getText('/arena/battles/');
+    expect(html).toContain('class="live-pick-reason"');
+    expect(html).toContain('0.512');
+    expect(html).toContain('0.793');
+    expect(html).toContain('<details id="matchmaking-details" class="mm-disclosure">');
+    expect(html).not.toContain('id="matchmaking-details" class="mm-disclosure" open');
+    expect(html).toContain('<math xmlns="http://www.w3.org/1998/Math/MathML"');
+    expect(html).toContain('<details class="mm-formula-box">');
+    expect(html).toContain('<summary class="mm-formula-summary">');
+    expect(html).not.toContain('>Definitions<');
+    expect(html).toContain('Top-of-ladder focus');
+    expect(html).toContain('id="mm-cross-tbody"');
+    expect(html).toContain('id="mm-queue-tbody"');
+    expect(html).toContain('data-wtl="W"');
+    expect(html).toContain('data-wtl="T"');
+    expect(html).toContain('data-wtl="L"');
+    expect(html).toContain('data-mm-step="0"');
+    expect(html).toContain('data-mm-step="9"');
+    expect(html).toContain('class="mm-def-note"');
+    const crossTable = /<table[^>]*id="mm-cross-table"[\s\S]*?<\/table>/.exec(html)?.[0] ?? '';
+    expect(crossTable).not.toContain('>Res<');
+    expect(html.indexOf('class="mm-formula-box"'))
+      .toBeLessThan(html.indexOf('class="mm-subnav-bar"'));
+    expect(html).not.toContain('Exact from coordinator heartbeat');
+  });
+
+  test('preserves Standings and renders Matchmaking on /arena/ladders/rby/', async () => {
+    const html = await mmH.getText('/arena/ladders/rby/');
+    const standings = /<section id="standings">([\s\S]*?)<\/section>/.exec(html)?.[1] ?? '';
+    const thTexts = [...standings.matchAll(/<th[^>]*>([\s\S]*?)<\/th>/g)].map(
+      m => m[1].replace(/<[^>]+>/g, '').trim()
+    );
+    expect(thTexts).toEqual(['#', 'Agent', 'Elo', 'GXE', 'W–T–L', 'Streak', 'LOS']);
+
+    expect(html).toContain('<section id="matchmaking">');
+    expect(html).toContain('<details id="matchmaking-details" class="mm-disclosure">');
+    expect(html).toContain(
+      '<span class="mm-disclosure-arrow" aria-hidden="true">▸</span>Matchmaking'
+    );
+    expect(html).toContain('id="mm-pane-queue"');
+    expect(html).toContain('id="mm-pane-entrants"');
+    expect(html).toContain('id="mm-pane-pairs"');
+    expect(html).toContain('id="mm-pairs-pager"');
+    expect(html).toContain('data-mm-step="9"');
+    expect(html.indexOf('class="mm-formula-box"'))
+      .toBeLessThan(html.indexOf('class="mm-subnav-bar"'));
+    // Battles link and LIVE indicator share .ladder-bar above the Standings table.
+    expect(standings).toContain('class="ladder-bar"');
+    expect(standings.indexOf('class="ladder-bar"'))
+      .toBeLessThan(standings.indexOf('<table'));
+
+    // Upcoming or unplayable ladders omit #matchmaking cleanly.
+    const svHtml = await mmH.getText('/arena/ladders/sv/');
+    expect(svHtml).not.toContain('<section id="matchmaking">');
+  });
+});

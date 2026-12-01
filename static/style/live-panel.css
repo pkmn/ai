@@ -343,6 +343,44 @@
   border-color: color-mix(in oklab, var(--hl-string) 70%, transparent);
 }
 
+.live-pick-reason {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1ch;
+  justify-content: space-between;
+  margin-top: 0.55rem;
+  padding-top: 0.45rem;
+  font-size: 0.85em;
+  border-top: 1px dashed rgb(var(--fg-base) / 15%);
+}
+
+.c-info {
+  color: var(--link-color);
+}
+
+.c-focus {
+  color: var(--hl-keyword);
+}
+
+.c-rep {
+  color: var(--hl-name);
+}
+
+.c-age {
+  color: var(--hl-string);
+}
+
+.c-res {
+  color: var(--orb-yellow);
+}
+
+.detail-kv {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 2ch;
+  font-size: 0.88em;
+}
+
 @media (width < 768px) {
   .live-g1-grid,
   .slots-grid {

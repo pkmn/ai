@@ -22,6 +22,7 @@ import * as util from '../static/util';
 import {getDex, hashTeam} from '../teams';
 
 import * as arena from './arena';
+import * as matchmaking from './matchmaking';
 import * as profile from './profile';
 import * as ratings from './ratings';
 import {parsePoolTeamLabel} from './teams';
@@ -1816,6 +1817,7 @@ function buildBattlesScript(
         l.winHistory,
         {showStrip: false, activeTurn: l.turn, integerWinPct: Boolean(l.coarseTelemetry)}
       );
+      ${matchmaking.PICK_REASON_CLIENT_FN}
       const livePanelAiHtml = liveAiHtml
         ? '<div class="ai-panel">' + liveAiHtml + '</div>'
         : '';
@@ -1829,7 +1831,7 @@ function buildBattlesScript(
         '<div class="slots-grid">' +
         renderSlot('p1', l.p1, l, nowSec) +
         renderSlot('p2', l.p2, l, nowSec) +
-        '</div>' + livePanelAiHtml;
+        '</div>' + livePanelAiHtml + renderPickReasonHtml(l.pick);
     };
 
     const renderMatchPair = (m, nowSec, expanded) => {
@@ -3613,6 +3615,7 @@ function renderLadderHtml(opts: {
   renderer: build.Renderer;
   links: AgentLinkContext;
   liveMatch?: arena.LiveMatch;
+  scheduler?: arena.SchedulerSnapshot;
   restarting?: boolean;
   nowSec: number;
 }): string {
@@ -3625,6 +3628,7 @@ function renderLadderHtml(opts: {
     renderer,
     links,
     liveMatch,
+    scheduler,
     restarting,
     nowSec,
   } = opts;
@@ -3962,20 +3966,35 @@ function renderLadderHtml(opts: {
           </li>
         </ul>
       </nav>
-      {ladderLiveNote}
       <section id='standings'>
-        {standingsPane}
-        {!isUpcoming && (
-          <p className='ladder-battles'>
-            <a
-              href={`/arena/battles/?slot=${encodeURIComponent(l.slot)}#history`}
-              className='subtle'
-            >
-              Battles →
-            </a>
-          </p>
+        {(ladderLiveNote || !isUpcoming) && (
+          <div className='ladder-bar'>
+            {ladderLiveNote}
+            {!isUpcoming && (
+              <p className='ladder-battles'>
+                <a
+                  href={`/arena/battles/?slot=${encodeURIComponent(l.slot)}#history`}
+                  className='subtle'
+                >
+                  Battles →
+                </a>
+              </p>
+            )}
+          </div>
         )}
+        {standingsPane}
       </section>
+      {l.status === 'active' || l.status === 'settling'
+        ? matchmaking.renderLadderSection(
+          arena.buildMatchmakingSnapshot(db, {
+            scheduler,
+            ladders: [l],
+            includeAging: false,
+            resolveHref: (slug, name) => resolveAgentHref(links, slug, name),
+          }),
+          l.id
+        )
+        : undefined}
       <section
         id='history'
         className={historyByMode.active.isEmpty || isUpcoming ? 'hide' : undefined}
@@ -4675,6 +4694,7 @@ export function renderLivePanelInner(
         );
         return liveAiHtml ? <div className='ai-panel'>{util.raw(liveAiHtml)}</div> : undefined;
       })()}
+      {l.pick && matchmaking.renderPickReason(l.pick)}
     </>
   );
 }
@@ -5014,6 +5034,7 @@ function renderBattlesPage(opts: {
   renderer: build.Renderer;
   links: AgentLinkContext;
   liveDoc?: arena.LiveDocument;
+  scheduler?: arena.SchedulerSnapshot;
   recentMatchesLimit: number;
   nowSec: number;
   initialSlot?: string;
@@ -5023,6 +5044,7 @@ function renderBattlesPage(opts: {
     renderer,
     links,
     liveDoc,
+    scheduler,
     recentMatchesLimit,
     nowSec,
     initialSlot,
@@ -5215,6 +5237,11 @@ function renderBattlesPage(opts: {
       ? liveDoc.live
       : undefined;
 
+  const matchmakingSnapshot = arena.buildMatchmakingSnapshot(db, {
+    scheduler,
+    resolveHref: (slug, name) => resolveAgentHref(links, slug, name),
+  });
+
   const content = String(
     <>
       <section id='live'>
@@ -5245,6 +5272,7 @@ function renderBattlesPage(opts: {
           </div>
         </div>
       </section>
+      {matchmaking.renderBattlesSection(matchmakingSnapshot, activeSlot)}
       <section id='history'>
         <div className='section-head'>
           <h3><a href='#history' className='subtle'>History</a></h3>
@@ -5498,12 +5526,14 @@ export function register(app: polka.Polka, options: Options) {
     }
     const parsedUrl = new URL(req.url ?? '/arena/battles/', 'http://localhost');
     const initialSlot = parsedUrl.searchParams.get('slot')?.trim().toLowerCase() || undefined;
+    const state = arenaHandle.getState();
     sendWithEtag(req, res, {
       body: renderBattlesPage({
         db,
         renderer,
         links: getLinks(),
         liveDoc,
+        scheduler: state.scheduler,
         recentMatchesLimit,
         nowSec,
         initialSlot,
@@ -5573,6 +5603,7 @@ export function register(app: polka.Polka, options: Options) {
         renderer,
         links: getLinks(),
         liveMatch: !state.stale ? state.live : undefined,
+        scheduler: state.scheduler,
         restarting: !state.stale && state.restarting,
         nowSec: getNowSec(),
       }),
