@@ -87,6 +87,7 @@ export interface RunnerHealth {
 
 export interface AdminLadderMatchmaking {
   activeCount: number;
+  hasResidency: boolean;
   hotCount: number;
   coldCount: number;
   unavailableAgents: Array<{name: string; version: string}>;
@@ -2247,6 +2248,7 @@ export function buildAdminSnapshot(
     const tp = ml?.topPair;
     const mm: AdminLadderMatchmaking | undefined = ml ? {
       activeCount: ml.activeCount,
+      hasResidency: mmSnap.hasResidency,
       hotCount: ml.hotCount,
       coldCount: ml.coldCount,
       unavailableAgents: ml.unavailableAgents,
@@ -2546,7 +2548,7 @@ function renderLaddersSection(
                             <span className='muted'>—</span>
                           )}
                         </span>
-                        {mm && (
+                        {mm && mm.hasResidency && (
                           <span>
                             <span className='muted'>Cache:</span>{' '}
                             <tt>{mm.hotCount}</tt> hot / <tt>{mm.coldCount}</tt> cold

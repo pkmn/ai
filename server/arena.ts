@@ -1582,10 +1582,9 @@ export function buildMatchmakingSnapshot(
       if (roleActive && inRoster) {
         if (!available) {
           unavailableAgents.push({name: e.agentName, version: e.version});
-        } else if (hot) {
-          hotCount++;
-        } else {
-          coldCount++;
+        } else if (hotSet !== undefined) {
+          if (hot) hotCount++;
+          else coldCount++;
         }
       }
       return {
