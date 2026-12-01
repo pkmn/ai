@@ -1,16 +1,21 @@
+### Recommended
+
 - [smogon/pokemon-showdown](https://github.com/smogon/pokemon-showdown)
 - [pmariglia/poke-engine](https://github.com/pmariglia/poke-engine) - Generation III-IX
-- [pmariglia/poke-engine-doubles](https://github.com/pmariglia/poke-engine-doubles) - Gen IX & Champions VGC
 - [pkmn/engine](https://github.com/pkmn/engine) - Generation I
 - [pokemon-labs/hoenn](https://github.com/pokemon-labs/hoenn) - Generation III
-- [zkingston/advsim](https://github.com/zkingston/advsim) - Generation III (GPU)
 - [hiimvincent/poke-battle-sim](https://github.com/hiimvincent/poke-battle-sim) - Generation IV
 - [sethkarten/pokepy-engine](https://github.com/sethkarten/pokepy-engine) - Generation IX
 - [pkmnbotguy/just\_a\_simulator](https://github.com/pkmnbotguy/just_a_simulator) - Champions VGC Reg M-C
 - [dcabatin/Ninjask](https://github.com/dcabatin/Ninjask) - Champions VGC Reg M-C
 - [spedr/pikapro-engine](https://github.com/spedr/pikapro-engine) - Gen IX & Champions VGC
 - [colefoster/vgc-engine](https://github.com/colefoster/vgc-engine) - Gen IX & Champions VGC
+
+### Other
+
 - [HibikiDev/openVGCengine](https://github.com/HibikiDev/openVGCengine) - VGC 2013 onward
+- [pmariglia/poke-engine-doubles](https://github.com/pmariglia/poke-engine-doubles) - Gen IX & Champions VGC
+- [zkingston/advsim](https://github.com/zkingston/advsim) - Generation III (GPU)
 - [MatiasBronner/pokemon\_engine](https://github.com/MatiasBronner/pokemon_engine) - Champions VGC Reg M-C
 - [Haleclipse/PokemonBattleEngine](https://github.com/Haleclipse/PokemonBattleEngine) - Generation I-IX
 - [vjeux/pokemon-showdown-rs](https://github.com/vjeux/pokemon-showdown-rs) - Generation IX
