@@ -770,7 +770,7 @@
     logo: {width: 180, height: 168}
     owners:
       Ostro2: Ostro.765899
-- name: False Wipe
+- name: Morphpeko
   active: 2026 # October 4
   engine: Custom
   language: [Rust, Python, JavaScript]
@@ -898,7 +898,7 @@
     logo: {width: 336, height: 336}
     owners:
       SirPopiel: FillyGrifon.259963
-- name: awsome battler
+- name: awsome-battler
   active: 2026 # October 18
   engine:
     - Custom
