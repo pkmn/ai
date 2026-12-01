@@ -5350,10 +5350,11 @@ describe('navigation cross-links', () => {
     expect(ladderHtml).toContain('Alpha vs. Beta');
   });
 
-  test('links ladder Battles subtle link below standings to /arena/battles/#:slot', async () => {
+  test('links ladder Battles link to /arena/battles/?slot=:slot#history', async () => {
     const ladderHtml = await h.getText('/arena/ladders/rby/');
     expect(ladderHtml).toContain(
-      '<p class="ladder-battles"><a href="/arena/battles/#rby" class="subtle">Battles →</a></p>'
+      '<p class="ladder-battles">' +
+      '<a href="/arena/battles/?slot=rby#history" class="subtle">Battles →</a></p>'
     );
     expect(ladderHtml).not.toContain('<h3 id="battles">');
     expect(ladderHtml).not.toContain('class="heading-arrow"');
@@ -5364,6 +5365,23 @@ describe('navigation cross-links', () => {
     expect(linkIdx).toBeGreaterThan(standingsIdx);
     expect(linkIdx).toBeLessThan(standingsEndIdx);
     expect(linkIdx).toBeLessThan(historyIdx);
+  });
+
+  test('pre-filters /arena/battles/?slot=:slot on SSR and falls back on unknown slot', async () => {
+    const rbyHtml = await h.getText('/arena/battles/?slot=rby');
+    expect(rbyHtml).toContain('id="bf-rby" value="rby" checked');
+    expect(rbyHtml).not.toContain('id="bf-all" value="all" checked');
+    expect(rbyHtml).toContain('data-fmt="rby"');
+
+    const vgcHtml = await h.getText('/arena/battles/?slot=vgc');
+    expect(vgcHtml).toContain('id="bf-vgc" value="vgc" checked');
+    expect(vgcHtml).not.toContain('id="bf-all" value="all" checked');
+    expect(vgcHtml).not.toContain('data-fmt="rby"');
+    expect(vgcHtml).toContain('No completed battles yet.');
+
+    const fallbackHtml = await h.getText('/arena/battles/?slot=nonexistent');
+    expect(fallbackHtml).toContain('id="bf-all" value="all" checked');
+    expect(fallbackHtml).toContain('data-fmt="rby"');
   });
 
   test('renders format filter inside the History section header on /arena/battles/', async () => {

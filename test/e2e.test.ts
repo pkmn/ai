@@ -1611,14 +1611,13 @@ describe('mock scenarios & E2E lifecycle', () => {
           saved: null,
           pctVisible: false,
         });
-        const vgcFiltered = livePage.waitForResponse(
-          r => r.url().includes('/api/battles.json') && r.url().includes('slot=vgc')
-        );
-        await livePage.locator('label[for="bf-vgc"]').click();
-        await livePage.waitForFunction(
-          () => (document.getElementById('bf-vgc') as HTMLInputElement | undefined)?.checked
-        );
-        await vgcFiltered;
+        // Format filter (`?slot=vgc`) persists across reload without an extra history fetch.
+        expect(await livePage.evaluate(() => ({
+          search: location.search,
+          vgcChecked: Boolean(
+            (document.getElementById('bf-vgc') as HTMLInputElement | null)?.checked
+          ),
+        }))).toEqual({search: '?slot=vgc', vgcChecked: true});
 
         // Complete VGC match & start next RBY match -> VGC row prepends to filtered history
         // AND #live-panel transitions to the new RBY match without refreshing!
@@ -2021,9 +2020,52 @@ describe('mock scenarios & E2E lifecycle', () => {
             Boolean(document.getElementById('battle-viewer-wrap')?.classList.contains('hide'))
         );
 
-        // Deep-linking to `/arena/battles/#vgc` selects the VGC history filter and scrolls to
-        // `#history` so users arriving from a ladder page see filtered history instead of `#live`.
+        // Deep-linking to `/arena/battles/?slot=vgc#history` (from a ladder's `Battles →` link)
+        // pre-filters History via SSR and relies on native `#history` anchoring without an
+        // initial `/api/battles.json` round-trip or post-fetch scroll jump.
         const prevViewport = livePage.viewportSize() ?? {width: 1280, height: 720};
+        const deepLinkPage = await liveCtx.newPage();
+        try {
+          await deepLinkPage.setViewportSize({width: prevViewport.width, height: 400});
+          const historyApiReqs: string[] = [];
+          deepLinkPage.on('request', req => {
+            if (req.url().includes('/api/battles.json')) historyApiReqs.push(req.url());
+          });
+          await deepLinkPage.goto(`${viewBaseUrl}/arena/battles/?slot=vgc#history`, {
+            waitUntil: 'domcontentloaded',
+          });
+          const deepState = await deepLinkPage.evaluate(() => {
+            const vgcInput = document.getElementById('bf-vgc') as HTMLInputElement | null;
+            const allInput = document.getElementById('bf-all') as HTMLInputElement | null;
+            const hist = document.getElementById('history');
+            const fmts = Array.from(document.querySelectorAll('#battles-tbody tr.battle-row'))
+              .map(r => r.getAttribute('data-fmt'));
+            return {
+              vgcChecked: Boolean(vgcInput?.checked),
+              allChecked: Boolean(allInput?.checked),
+              scrollY: window.scrollY,
+              histTop: hist ? hist.getBoundingClientRect().top : -1,
+              innerHeight: window.innerHeight,
+              fmts,
+            };
+          });
+          expect(deepState.vgcChecked).toBe(true);
+          expect(deepState.allChecked).toBe(false);
+          expect(deepState.fmts.length).toBeGreaterThan(0);
+          expect(deepState.fmts.every(f => f === 'vgc')).toBe(true);
+          expect(deepState.scrollY).toBeGreaterThan(0);
+          expect(deepState.histTop).toBeGreaterThanOrEqual(0);
+          expect(deepState.histTop).toBeLessThan(deepState.innerHeight);
+          expect(historyApiReqs).toEqual([]);
+
+          await deepLinkPage.locator('label[for="bf-all"]').click();
+          await deepLinkPage.waitForFunction(() => location.search === '');
+          expect(await deepLinkPage.evaluate(() => location.hash)).toBe('#history');
+        } finally {
+          await deepLinkPage.close();
+        }
+
+        // Legacy `/arena/battles/#vgc` hash links still select VGC and scroll to `#history`.
         await livePage.setViewportSize({width: prevViewport.width, height: 400});
         await livePage.evaluate(() => { window.scrollTo(0, 0); });
         expect(await livePage.evaluate(

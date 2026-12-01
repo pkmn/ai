@@ -1281,7 +1281,8 @@ function buildBattlesScript(
     const radios = document.querySelectorAll('input[name="bformat"]');
     const pageSize = (state && state.pageSize) || ${util.TABLE_PAGE_SIZE};
     const historyEndpoint = (state && state.historyEndpoint) || '/api/battles.json';
-    let currentFmt = 'all';
+    const checkedFmt = document.querySelector('input[name="bformat"]:checked');
+    let currentFmt = checkedFmt ? checkedFmt.value : 'all';
     let currentPage = 1;
     let fetchSeq = 0;
     let liveViewerReady = false;
@@ -2103,7 +2104,26 @@ function buildBattlesScript(
       }
     };
 
+    const syncSlotUrl = fmt => {
+      if (!history.replaceState) return;
+      const url = new URL(location.href);
+      if (fmt && fmt !== 'all') url.searchParams.set('slot', fmt);
+      else url.searchParams.delete('slot');
+      let hash = url.hash;
+      if (hash && hash.length > 1) {
+        try {
+          const hashId = decodeURIComponent(hash.slice(1));
+          const hashRadio = document.getElementById('bf-' + hashId);
+          if (hashRadio && hashRadio.tagName === 'INPUT' && hashRadio.name === 'bformat') {
+            hash = '#history';
+          }
+        } catch {}
+      }
+      history.replaceState(null, '', url.pathname + url.search + hash);
+    };
+
     radios.forEach(r => r.addEventListener('change', () => {
+      syncSlotUrl(r.value);
       loadHistoryPage(r.value, 1, false);
     }));
 
@@ -2129,9 +2149,13 @@ function buildBattlesScript(
       if (!id || id === 'live' || id === 'history') return;
       const fmtRadio = document.getElementById('bf-' + id);
       if (fmtRadio && fmtRadio.tagName === 'INPUT' && fmtRadio.name === 'bformat') {
+        const alreadyActive =
+          fmtRadio.checked && currentFmt === fmtRadio.value && currentPage === 1;
         fmtRadio.checked = true;
         currentFmt = fmtRadio.value;
-        loadHistoryPage(currentFmt, 1, true);
+        const hist = document.getElementById('history');
+        if (hist) hist.scrollIntoView();
+        if (!alreadyActive) loadHistoryPage(currentFmt, 1, false);
         return;
       }
       const el = document.getElementById(id);
@@ -3918,7 +3942,10 @@ function renderLadderHtml(opts: {
         {standingsPane}
         {!isUpcoming && (
           <p className='ladder-battles'>
-            <a href={`/arena/battles/#${encodeURIComponent(l.slot)}`} className='subtle'>
+            <a
+              href={`/arena/battles/?slot=${encodeURIComponent(l.slot)}#history`}
+              className='subtle'
+            >
               Battles →
             </a>
           </p>
@@ -4967,6 +4994,7 @@ function renderBattlesPage(opts: {
   liveDoc?: arena.LiveDocument;
   recentMatchesLimit: number;
   nowSec: number;
+  initialSlot?: string;
 }): string {
   const {
     db,
@@ -4975,6 +5003,7 @@ function renderBattlesPage(opts: {
     liveDoc,
     recentMatchesLimit,
     nowSec,
+    initialSlot,
   } = opts;
   const {publicDir} = links;
   const countsBySlot = liveDoc?.countsBySlot ?? db.getMatchCountsBySlot();
@@ -5001,16 +5030,37 @@ function renderBattlesPage(opts: {
       name: current ? current.name : l.slot.toUpperCase(),
     });
   }
+  const activeSlot: 'all' | db.LadderSlot =
+    initialSlot && seenSlots.has(initialSlot as db.LadderSlot)
+      ? initialSlot as db.LadderSlot
+      : 'all';
   const recentMatches = liveDoc && (liveDoc.pageSize ?? recentMatchesLimit) === recentMatchesLimit
     ? liveDoc.recentMatches
     : arena.enrichMatchViews(publicDir, db, db.getRecentMatches(recentMatchesLimit));
   const totalMatches = countsBySlot.all ?? recentMatches.length;
+  const historyMatches = activeSlot === 'all'
+    ? recentMatches
+    : arena.enrichMatchViews(publicDir, db, db.getMatchesPage({
+      slot: activeSlot,
+      limit: recentMatchesLimit,
+      offset: 0,
+      knownTotal: countsBySlot[activeSlot] ?? 0,
+    }).matches);
+  const historyTotal = activeSlot === 'all'
+    ? totalMatches
+    : (countsBySlot[activeSlot] ?? historyMatches.length);
 
   const formatFilterItems = filterSlots.map(s => (
     <>
       {' — '}
       <li>
-        <input type='radio' name='bformat' id={`bf-${s.slot}`} value={s.slot} />
+        <input
+          type='radio'
+          name='bformat'
+          id={`bf-${s.slot}`}
+          value={s.slot}
+          checked={activeSlot === s.slot}
+        />
         <label htmlFor={`bf-${s.slot}`}>{s.name}</label>
       </li>
     </>
@@ -5022,7 +5072,10 @@ function renderBattlesPage(opts: {
       agentLinks[slug] = `/projects/${encodeURIComponent(slug)}/`;
     }
   }
-  for (const m of recentMatches) {
+  const linkMatches = activeSlot === 'all'
+    ? recentMatches
+    : [...recentMatches, ...historyMatches];
+  for (const m of linkMatches) {
     for (const side of [m.p1, m.p2]) {
       if (!agentLinks[side.slug]) {
         const href = resolveAgentHref(links, side.slug, side.name);
@@ -5043,12 +5096,12 @@ function renderBattlesPage(opts: {
     if (href) agentLinks[liveDoc.smokeTesting.slug] = href;
   }
 
-  const historyRows = recentMatches.length === 0 ? (
+  const historyRows = historyMatches.length === 0 ? (
     <tr className='empty-row'>
       <td colSpan={5} className='center muted'>No completed battles yet.</td>
     </tr>
   ) : (
-    recentMatches.map(m => {
+    historyMatches.map(m => {
       const r = renderMatchOutcomeDisplay(m.category);
       const p1Href = agentLinks[m.p1.slug];
       const p2Href = agentLinks[m.p2.slug];
@@ -5176,7 +5229,13 @@ function renderBattlesPage(opts: {
           <nav aria-label='Format filter'>
             <ul>
               <li>
-                <input type='radio' name='bformat' id='bf-all' value='all' checked />
+                <input
+                  type='radio'
+                  name='bformat'
+                  id='bf-all'
+                  value='all'
+                  checked={activeSlot === 'all'}
+                />
                 <label htmlFor='bf-all'>All</label>
               </li>
               {formatFilterItems}
@@ -5200,7 +5259,7 @@ function renderBattlesPage(opts: {
           pager={{
             id: 'battles-pager',
             label: 'Battle history pagination',
-            total: totalMatches,
+            total: historyTotal,
             singular: 'battle',
             plural: 'battles',
             pageSize: recentMatchesLimit,
@@ -5415,6 +5474,8 @@ export function register(app: polka.Polka, options: Options) {
       });
       return;
     }
+    const parsedUrl = new URL(req.url ?? '/arena/battles/', 'http://localhost');
+    const initialSlot = parsedUrl.searchParams.get('slot')?.trim().toLowerCase() || undefined;
     sendWithEtag(req, res, {
       body: renderBattlesPage({
         db,
@@ -5423,6 +5484,7 @@ export function register(app: polka.Polka, options: Options) {
         liveDoc,
         recentMatchesLimit,
         nowSec,
+        initialSlot,
       }),
       contentType: 'text/html; charset=utf-8',
     });
