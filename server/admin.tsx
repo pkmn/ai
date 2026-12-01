@@ -1276,7 +1276,11 @@ function renderBackupDbPart(b: system.BackupStatus, now: number): util.Child {
   );
 }
 
-function renderBackupGcsPart(b: system.BackupStatus, now: number): util.Child {
+function renderBackupGcsPart(
+  b: system.BackupStatus,
+  now: number,
+  pending = false
+): util.Child {
   const stale =
     b.lastArchiveUploadAt === undefined ||
     now - b.lastArchiveUploadAt > ARCHIVE_STALE_SECONDS;
@@ -1286,6 +1290,8 @@ function renderBackupGcsPart(b: system.BackupStatus, now: number): util.Child {
         <span className={stale ? 'warn' : 'yes'}>
           GCS {formatAge(now - b.lastArchiveUploadAt)} ago
         </span>
+      ) : pending && !b.archiveError ? (
+        <span className='muted'>GCS pending</span>
       ) : (
         <span className='warn'>GCS none</span>
       )}
@@ -1624,7 +1630,7 @@ function renderSystemCards(
           <dd {...buildBackupTooltip(vps.backups)}>
             {renderBackupDbPart(vps.backups, now)}
             {' · '}
-            {renderBackupGcsPart(vps.backups, now)}
+            {renderBackupGcsPart(vps.backups, now, !arenaSys)}
           </dd>
 
           <dt>Updates</dt>
@@ -2184,6 +2190,26 @@ function collectSmokeQueue(
   return {pendingSubmissions, runningSmokeTests, queuedCount};
 }
 
+function mergeVpsBackupGcs(
+  vps: system.VpsSystemInfo,
+  arenaVpsBackup?: system.RemoteBackupStatus
+): system.VpsSystemInfo {
+  if (!arenaVpsBackup) return vps;
+  return {
+    ...vps,
+    backups: {
+      ...vps.backups,
+      ...(arenaVpsBackup.lastArchiveUploadAt !== undefined
+        ? {lastArchiveUploadAt: arenaVpsBackup.lastArchiveUploadAt}
+        : {}),
+      ...(arenaVpsBackup.archiveError ? {archiveError: arenaVpsBackup.archiveError} : {}),
+      ...(arenaVpsBackup.archiveError && arenaVpsBackup.archiveErrorAt !== undefined
+        ? {archiveErrorAt: arenaVpsBackup.archiveErrorAt}
+        : {}),
+    },
+  };
+}
+
 export function buildAdminSnapshot(
   database: db.Database,
   adminLogin: string,
@@ -2224,15 +2250,18 @@ export function buildAdminSnapshot(
     : new system.VpsHostMonitor({dbPath: database.dbPath, now: () => now});
   const arenaState = arenaHandle?.getState();
   const sys: AdminSystemSnapshot = systemSnapshot ?? {
-    vps: fallbackMonitor!.sampleNow({
-      sse: {
-        battles: arenaState?.sseViewers.battles ?? 0,
-        tournaments: arenaState?.sseViewers.tournaments ?? 0,
-        admin: 0,
-      },
-      arenaFaults24h: database.getRecentFaultSummary(now),
-      lastHeartbeatAt: arenaState?.lastHeartbeatAt,
-    }),
+    vps: mergeVpsBackupGcs(
+      fallbackMonitor!.sampleNow({
+        sse: {
+          battles: arenaState?.sseViewers.battles ?? 0,
+          tournaments: arenaState?.sseViewers.tournaments ?? 0,
+          admin: 0,
+        },
+        arenaFaults24h: database.getRecentFaultSummary(now),
+        lastHeartbeatAt: arenaState?.lastHeartbeatAt,
+      }),
+      arenaState?.arenaSystem?.vpsBackup
+    ),
     ...(arenaState?.arenaSystem ? {arena: arenaState.arenaSystem} : {}),
     ...(arenaState?.lastHeartbeatAt !== undefined
       ? {lastHeartbeatAt: arenaState.lastHeartbeatAt}
@@ -3708,24 +3737,8 @@ export function register(app: polka.Polka, options: Options): Handle {
         arenaFaults24h: db.getRecentFaultSummary(now),
         lastHeartbeatAt: arenaState?.lastHeartbeatAt,
       });
-    const arenaVpsBackup = arenaState?.arenaSystem?.vpsBackup;
-    const vpsWithGcs: system.VpsSystemInfo = arenaVpsBackup
-      ? {
-        ...vps,
-        backups: {
-          ...vps.backups,
-          ...(arenaVpsBackup.lastArchiveUploadAt !== undefined
-            ? {lastArchiveUploadAt: arenaVpsBackup.lastArchiveUploadAt}
-            : {}),
-          ...(arenaVpsBackup.archiveError ? {archiveError: arenaVpsBackup.archiveError} : {}),
-          ...(arenaVpsBackup.archiveError && arenaVpsBackup.archiveErrorAt !== undefined
-            ? {archiveErrorAt: arenaVpsBackup.archiveErrorAt}
-            : {}),
-        },
-      }
-      : vps;
     return {
-      vps: vpsWithGcs,
+      vps: mergeVpsBackupGcs(vps, arenaState?.arenaSystem?.vpsBackup),
       ...(arenaState?.arenaSystem ? {arena: arenaState.arenaSystem} : {}),
       ...(arenaState?.lastHeartbeatAt !== undefined
         ? {lastHeartbeatAt: arenaState.lastHeartbeatAt}

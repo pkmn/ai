@@ -72,15 +72,17 @@ write_status() {
         ...(process.env.GCS_SYNCED_AT ? {gcsSyncedAt: Number(process.env.GCS_SYNCED_AT)} : {}),
         ...(process.env.VPS_GCS_SYNCED_AT ? {vpsGcsSyncedAt: Number(process.env.VPS_GCS_SYNCED_AT)} : {}),
       };
-      if (process.env.ERR_MSG) {
-        next.error = process.env.ERR_MSG;
+      const errMsg = (process.env.ERR_MSG || "").trim();
+      if (errMsg) {
+        next.error = errMsg;
         next.errorAt = now;
       } else {
         delete next.error;
         delete next.errorAt;
       }
-      if (process.env.VPS_ERR_MSG) {
-        next.vpsError = process.env.VPS_ERR_MSG;
+      const vpsErrMsg = (process.env.VPS_ERR_MSG || "").trim();
+      if (vpsErrMsg) {
+        next.vpsError = vpsErrMsg;
         next.vpsErrorAt = now;
       } else if (
         process.env.VPS_GCS_SYNCED_AT ||
@@ -383,10 +385,19 @@ write_status ""
 ARENA_OK=1
 
 if [[ -n "$VPS_ERR_MSG" ]]; then
-  echo "ERROR: ${VPS_ERR_MSG}" >&2
+  if [[ -s "$VPS_ERR_LOG" ]]; then
+    cat "$VPS_ERR_LOG" >&2
+  else
+    echo "ERROR: ${VPS_ERR_MSG}" >&2
+  fi
   if [[ -n "${ARENA_SECRET:-}" ]] && command -v node >/dev/null 2>&1; then
-    VPS_ALERT_DETAIL="$VPS_ERR_MSG" node -e '
+    VPS_ALERT_LOG="$VPS_ERR_LOG" VPS_ALERT_MSG="$VPS_ERR_MSG" node -e '
+      const fs = require("fs");
       const url = (process.env.ARENA_SERVER_URL || "http://127.0.0.1:1234").replace(/\/+$/, "");
+      const logDetail = process.env.VPS_ALERT_LOG && fs.existsSync(process.env.VPS_ALERT_LOG)
+        ? fs.readFileSync(process.env.VPS_ALERT_LOG, "utf8").trim()
+        : "";
+      const detail = (logDetail || process.env.VPS_ALERT_MSG || "").trim().slice(-3072);
       fetch(`${url}/api/arena/alert`, {
         method: "POST",
         headers: {
@@ -396,7 +407,7 @@ if [[ -n "$VPS_ERR_MSG" ]]; then
         body: JSON.stringify({
           key: "vps-archive",
           message: "Nightly VPS off-site backup sync failed",
-          detail: (process.env.VPS_ALERT_DETAIL || "").trim().slice(-3072),
+          ...(detail ? {detail} : {}),
         }),
         signal: AbortSignal.timeout(10000),
       }).catch(() => {});

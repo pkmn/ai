@@ -799,6 +799,17 @@ describe('/admin dashboard & API', () => {
     expect(arenaCard).not.toContain('VPS backup pull timed out');
   });
 
+  test('renders muted GCS pending on pkmn.ai card before first Arena heartbeat', async () => {
+    const html = await (await fetch(`${baseUrl}/admin/`, {
+      headers: {Cookie: cookieFor('scheibo')},
+    })).text();
+    const vpsCardEnd = html.indexOf('<span class="sys-title">Arena</span>');
+    expect(vpsCardEnd).toBeGreaterThan(0);
+    const vpsCard = html.slice(0, vpsCardEnd);
+    expect(vpsCard).toContain('<span class="muted">GCS pending</span>');
+    expect(vpsCard).not.toContain('GCS none');
+  });
+
   test('renders flagged Audit card below /admin System host cards', async () => {
     const hbRes = await fetch(`${baseUrl}/api/arena/heartbeat`, {
       method: 'POST',
