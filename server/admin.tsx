@@ -1535,7 +1535,8 @@ function renderSystemCards(
           <dd>
             <span className='sys-line'>
               Internal: {renderProbeBadge(vps.network.internal, 'idle', INTERNAL_RTT_WARN_MILLIS)}
-              {' · '}
+            </span>
+            <span className='sys-line'>
               External: {renderProbeBadge(
                 vps.network.external,
                 'pending',
