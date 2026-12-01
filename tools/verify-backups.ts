@@ -234,11 +234,6 @@ export function parseBackupTimestampSeconds(filePath: string): number {
       Date.UTC(Number(y), Number(m) - 1, Number(d), Number(hh), Number(mm), Number(ss)) / 1000
     );
   }
-  const arenaMatch = /^arena-state-(\d{4})-(\d{2})-(\d{2})\.sqlite\.zst$/.exec(base);
-  if (arenaMatch) {
-    const [, y, m, d] = arenaMatch;
-    return Math.floor(Date.UTC(Number(y), Number(m) - 1, Number(d), 0, 0, 0) / 1000);
-  }
   return Math.floor(fs.statSync(filePath).mtimeMs / 1000);
 }
 
@@ -383,14 +378,20 @@ async function smokeTestServer(sqlitePath: string, publicDir: string): Promise<s
 export async function verifyVpsBackup(
   backupPath: string,
   workDir: string,
-  opts: {maxAgeHours?: number; skipServer?: boolean; now?: number; source?: string} = {}
+  opts: {
+    maxAgeHours?: number;
+    skipServer?: boolean;
+    now?: number;
+    backupAt?: number;
+    source?: string;
+  } = {}
 ): Promise<VpsVerifyResult> {
   if (!fs.existsSync(backupPath)) {
     throw new Error(`VPS backup not found: ${backupPath}`);
   }
   const nowSec = opts.now ?? Math.floor(Date.now() / 1000);
   const maxAgeHours = opts.maxAgeHours ?? DEFAULT_MAX_AGE_HOURS;
-  const backupAt = parseBackupTimestampSeconds(backupPath);
+  const backupAt = opts.backupAt ?? parseBackupTimestampSeconds(backupPath);
   const ageHours = assertFreshness(backupAt, maxAgeHours, nowSec, 'VPS backup');
 
   const sqlitePath = path.join(workDir, 'vps-restored.sqlite');
@@ -440,14 +441,14 @@ export async function verifyVpsBackup(
 export async function verifyArenaBackup(
   backupPath: string,
   workDir: string,
-  opts: {maxAgeHours?: number; now?: number; source?: string} = {}
+  opts: {maxAgeHours?: number; now?: number; backupAt?: number; source?: string} = {}
 ): Promise<ArenaVerifyResult> {
   if (!fs.existsSync(backupPath)) {
     throw new Error(`Arena backup not found: ${backupPath}`);
   }
   const nowSec = opts.now ?? Math.floor(Date.now() / 1000);
   const maxAgeHours = opts.maxAgeHours ?? DEFAULT_MAX_AGE_HOURS;
-  const backupAt = parseBackupTimestampSeconds(backupPath);
+  const backupAt = opts.backupAt ?? parseBackupTimestampSeconds(backupPath);
   const ageHours = assertFreshness(backupAt, maxAgeHours, nowSec, 'Arena state backup');
 
   const sqlitePath = path.join(workDir, 'arena-restored.sqlite');
@@ -549,6 +550,7 @@ export async function runVerifyBackups(
       try {
         let localPath = parsed.vpsBackup;
         let source = localPath ?? '';
+        let backupAt: number | undefined;
         if (!localPath) {
           const listing = listGcs(`${parsed.bucket}/db-backups/vps/`);
           const newest = pickNewestGcsObject(
@@ -559,6 +561,7 @@ export async function runVerifyBackups(
             throw new Error(`No VPS backups found under ${parsed.bucket}/db-backups/vps/`);
           }
           source = newest.uri;
+          backupAt = Math.floor(newest.updatedAtMillis / 1000);
           localPath = path.join(workDir, path.basename(newest.uri));
           downloadGcs(newest.uri, localPath);
         }
@@ -566,6 +569,7 @@ export async function runVerifyBackups(
           maxAgeHours: parsed.maxAgeHours,
           skipServer: parsed.skipServer,
           now: options.now,
+          backupAt,
           source,
         });
         const serverNote = res.serverSmokeChecked
@@ -587,6 +591,7 @@ export async function runVerifyBackups(
       try {
         let localPath = parsed.arenaBackup;
         let source = localPath ?? '';
+        let backupAt: number | undefined;
         if (!localPath) {
           const listing = listGcs(`${parsed.bucket}/db-backups/`);
           const newest = pickNewestGcsObject(
@@ -597,12 +602,14 @@ export async function runVerifyBackups(
             throw new Error(`No Arena state backups found under ${parsed.bucket}/db-backups/`);
           }
           source = newest.uri;
+          backupAt = Math.floor(newest.updatedAtMillis / 1000);
           localPath = path.join(workDir, path.basename(newest.uri));
           downloadGcs(newest.uri, localPath);
         }
         const res = await verifyArenaBackup(localPath, workDir, {
           maxAgeHours: parsed.maxAgeHours,
           now: options.now,
+          backupAt,
           source,
         });
         log(

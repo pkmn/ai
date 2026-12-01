@@ -230,6 +230,7 @@ describe('backups and verification', () => {
       nowSec
     );
     const arenaZst = makeSeededArenaBackupZst(tmpDir, 'arena-state-2026-12-01.sqlite.zst');
+    fs.utimesSync(arenaZst, nowSec - 2 * 3600, nowSec - 2 * 3600);
     const logsZst = makeSampleLogArchive(tmpDir, '2026-12-01.tar.zst');
 
     const lines: string[] = [];
@@ -257,10 +258,12 @@ describe('backups and verification', () => {
     expect(lines.some(l => l.startsWith('PASS [arena]:') && l.includes('seq=1'))).toBe(true);
     expect(lines.some(l => l.startsWith('PASS [logs]:') && l.includes('logs=2/2'))).toBe(true);
 
-    // Exercise GCS listing/download path via injected mock handlers (zero network).
+    // Exercise GCS listing/download path via injected mock handlers (zero network) and verify
+    // GCS updatedAtMillis keeps 10:13Z Arena backups fresh past 26h even > 26h after 00:00Z.
+    const gcsNow = Math.floor(Date.UTC(2026, 11, 2, 11, 0, 0) / 1000);
     const gcsLines: string[] = [];
-    await verifyBackups.runVerifyBackups(['--skip-server'], {
-      now: nowSec,
+    await verifyBackups.runVerifyBackups(['--skip-server', '--max-age-hours', '26'], {
+      now: gcsNow,
       log: line => gcsLines.push(line),
       listGcs: prefix => {
         if (prefix.endsWith('/db-backups/vps/')) {
@@ -273,7 +276,7 @@ describe('backups and verification', () => {
         }
         if (prefix.endsWith('/db-backups/')) {
           return [
-            '  150  2026-12-01T10:00:15Z  ' +
+            '  150  2026-12-01T10:13:49Z  ' +
               'gs://pkmn-arena/db-backups/arena-state-2026-12-01.sqlite.zst',
           ].join('\n');
         }
