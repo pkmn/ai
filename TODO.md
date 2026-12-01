@@ -231,9 +231,14 @@ so compare live provider pricing before migrating.)*
 > `arena` binds `sshd` to `127.0.0.1:22`, so losing the tunnel before switching `/etc/hosts` would
 > require LAN access to `arena.local`.
 
-1. **Pause Arena matchmaking cleanly** (per `AGENTS.md`, wait for any active match to finish):
+1. **Pause Arena matchmaking cleanly** (per `AGENTS.md`, `maintenance.lock` is PID-checked by `ai.pkmn.arena` — write a live PID, then wait for any active match to finish):
    ```sh
-   ssh arena 'touch /opt/arena/state/maintenance.lock'
+   ssh arena '
+     sleep 3600 </dev/null >/dev/null 2>&1 &
+     PID=$!
+     printf "%s\n" "$PID" > /opt/arena/state/maintenance.lock.tmp.$$ &&
+       mv -f /opt/arena/state/maintenance.lock.tmp.$$ /opt/arena/state/maintenance.lock
+   '
    # Wait until /opt/arena/state/match.lock clears (verify via /admin or `ssh arena "ls /opt/arena/state"`)
    ```
 2. **Put old VPS in maintenance mode and stop writers:**
@@ -283,7 +288,11 @@ so compare live provider pricing before migrating.)*
    (still `Proxied`). Since Cloudflare proxies traffic, cutover is effectively instant.
 7. **Resume Arena matchmaking & verify end-to-end:**
    ```sh
-   ssh arena 'rm -f /opt/arena/state/maintenance.lock'
+   ssh arena '
+     PID="$(cat /opt/arena/state/maintenance.lock 2>/dev/null || true)"
+     rm -f /opt/arena/state/maintenance.lock
+     [[ "$PID" =~ ^[0-9]+$ ]] && kill "$PID" 2>/dev/null || true
+   '
    ```
    Check `https://pkmn.ai/arena/`, `https://pkmn.ai/admin/` (VPS telemetry, Arena heartbeat,
    `127.0.0.1:2222` tunnel status, TLS expiry), and Discord sync (`journalctl -fu pkmn.ai-server`).
