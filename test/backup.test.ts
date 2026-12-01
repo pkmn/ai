@@ -538,6 +538,7 @@ describe('backups and verification', () => {
       port: 0,
       maxMatches: 1,
       matchDelayMillis: 0,
+      turnDelayMillis: 0,
       log: () => {},
     });
     expect(res.mappedAgents).toBe(2);
@@ -554,6 +555,22 @@ describe('backups and verification', () => {
     } finally {
       checkVps.close();
       checkArena.close();
+    }
+  });
+
+  test('prepareBaselineArenaRoot creates a paced baseline wrapper when turnDelayMillis > 0', () => {
+    const tmpDir = makeTempDir('pkmn-verify-paced-');
+    const arenaSqlite = path.join(tmpDir, 'arena.sqlite');
+    const state = new arenaDb.Database(arenaSqlite);
+    state.close();
+
+    const prepared = verify.prepareBaselineArenaRoot(arenaSqlite, path.join(tmpDir, 'root'), 1000);
+    try {
+      const content = fs.readFileSync(prepared.baselineBin, 'utf8');
+      expect(content).toContain('sleep 1');
+      expect(fs.statSync(prepared.baselineBin).mode & 0o111).not.toBe(0);
+    } finally {
+      prepared.stateDb.close();
     }
   });
 });

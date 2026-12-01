@@ -29,6 +29,7 @@ const GCS_BUCKET = 'gs://pkmn-arena';
 const MAX_AGE_HOURS = 36;
 const BASELINE_BIN = root('arena', 'bin', 'baseline');
 const LOCAL_SERVER_PORT = 1234;
+const SERVE_TURN_DELAY_MILLIS = 1000;
 
 const VPS_REQUIRED_TABLES = [
   'ladders',
@@ -71,6 +72,8 @@ const BACKUP_USAGE = [
   '  --skip-server           Skip booting HTTP server against restored VPS database',
   '  --serve                 Serve restored VPS + Arena locally using arena/bin/baseline',
   '  --matches <n>           With --serve, stop after playing <n> mirror matches (0=continuous)',
+  '  --turn-delay-millis <n> With --serve, pause per choice in ms ' +
+    `(default: ${SERVE_TURN_DELAY_MILLIS})`,
   '  --keep-temp             Keep temporary decompressed files on disk',
   '  --help                  Show this help message',
 ].join('\n');
@@ -92,6 +95,7 @@ const VALUE_FLAGS = new Set([
   'log-archive',
   'max-age-hours',
   'matches',
+  'turn-delay-millis',
 ]);
 
 export interface ParsedCliArgs {
@@ -106,6 +110,7 @@ export interface ParsedCliArgs {
   skipServer: boolean;
   serve: boolean;
   matches: number;
+  turnDelayMillis: number;
   keepTemp: boolean;
   help: boolean;
 }
@@ -203,6 +208,13 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
   if (!Number.isInteger(matches) || matches < 0) {
     throw new Error(`Invalid --matches value: ${matchesRaw}`);
   }
+  const turnDelayRaw = flags.get('turn-delay-millis');
+  const turnDelayMillis = turnDelayRaw !== undefined
+    ? Number(turnDelayRaw)
+    : SERVE_TURN_DELAY_MILLIS;
+  if (!Number.isFinite(turnDelayMillis) || turnDelayMillis < 0) {
+    throw new Error(`Invalid --turn-delay-millis value: ${turnDelayRaw}`);
+  }
 
   return {
     bucket: (flags.get('bucket') ?? GCS_BUCKET).replace(/\/+$/, ''),
@@ -216,6 +228,7 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
     skipServer: flags.get('skip-server') === 'true',
     serve: flags.get('serve') === 'true',
     matches,
+    turnDelayMillis,
     keepTemp: flags.get('keep-temp') === 'true',
     help: flags.get('help') === 'true',
   };
@@ -568,6 +581,7 @@ export interface ServeRestoredOptions {
   port?: number;
   maxMatches?: number;
   matchDelayMillis?: number;
+  turnDelayMillis?: number;
   log?: (line: string) => void;
 }
 
@@ -576,14 +590,53 @@ export interface ServeRestoredResult {
   mappedAgents: number;
 }
 
+function writeBaselineEntrypoint(rootDir: string, turnDelayMillis: number): string {
+  if (turnDelayMillis <= 0) return BASELINE_BIN;
+  const delaySeconds = (turnDelayMillis / 1000).toFixed(3).replace(/\.?0+$/, '');
+  const wrapperPath = path.join(rootDir, 'baseline-paced');
+  const script = [
+    '#!/usr/bin/env bash',
+    'set -euo pipefail',
+    'echo "/ready"',
+    'while IFS= read -r line; do',
+    '  case "$line" in',
+    '    \\|request\\|*)',
+    '      payload="$' + '{line#\\|request\\|}"',
+    '      if [[ -z "$payload" || "$payload" == "null" || ' +
+      '"$payload" == *\'"wait":true\'* || "$payload" == *\'"wait": true\'* ]]; then',
+    '        continue',
+    '      fi',
+    `      sleep ${delaySeconds}`,
+    '      if [[ "$payload" == *\'"teamPreview":true\'* || ' +
+      '"$payload" == *\'"teamPreview": true\'* ]]; then',
+    '        if [[ "$payload" == *\'"maxChosenTeamSize":4\'* || ' +
+      '"$payload" == *\'"maxChosenTeamSize": 4\'* ]]; then',
+    '          echo "/team 1234"',
+    '        else',
+    '          echo "/team 123456"',
+    '        fi',
+    '      else',
+    '        echo "default"',
+    '      fi',
+    '      ;;',
+    '  esac',
+    'done',
+    '',
+  ].join('\n');
+  fs.writeFileSync(wrapperPath, script, {mode: 0o755});
+  return wrapperPath;
+}
+
 export function prepareBaselineArenaRoot(
   arenaSqlitePath: string,
-  rootDir: string
-): {stateDb: arenaDb.Database; mappedAgents: number} {
+  rootDir: string,
+  turnDelayMillis = SERVE_TURN_DELAY_MILLIS
+): {stateDb: arenaDb.Database; mappedAgents: number; baselineBin: string} {
   const dirs = packages.dirsForRoot(rootDir);
   for (const dir of Object.values(dirs)) {
     fs.mkdirSync(dir, {recursive: true});
   }
+  const baselineBin = writeBaselineEntrypoint(rootDir, turnDelayMillis);
   const stateDb = new arenaDb.Database(arenaSqlitePath, {backupBeforeMigrate: false});
   // Remap all non-staged agents and in-flight checkpoints to native baseline so no third-party
   // binaries or Podman containers ever execute locally.
@@ -599,7 +652,7 @@ export function prepareBaselineArenaRoot(
     fs.mkdirSync(dir, {recursive: true});
     const runPath = path.join(dir, 'run');
     fs.rmSync(runPath, {force: true});
-    fs.symlinkSync(BASELINE_BIN, runPath);
+    fs.symlinkSync(baselineBin, runPath);
   };
 
   linkBaseline('_baseline');
@@ -607,7 +660,7 @@ export function prepareBaselineArenaRoot(
   for (const agent of agents) {
     linkBaseline(agent.target);
   }
-  return {stateDb, mappedAgents: agents.length};
+  return {stateDb, mappedAgents: agents.length, baselineBin};
 }
 
 export async function serveRestoredArena(
@@ -617,6 +670,7 @@ export async function serveRestoredArena(
   const port = opts.port ?? LOCAL_SERVER_PORT;
   const maxMatches = opts.maxMatches ?? 0;
   const matchDelayMillis = opts.matchDelayMillis ?? 2000;
+  const turnDelayMillis = opts.turnDelayMillis ?? SERVE_TURN_DELAY_MILLIS;
   const rootDir = path.join(opts.workDir, 'arena-root');
   const builtPublic = root('public');
   const hasBuiltPublic = fs.existsSync(path.join(builtPublic, 'index.html'));
@@ -628,7 +682,11 @@ export async function serveRestoredArena(
 
   const arenaSecret = crypto.randomBytes(16).toString('hex');
   const restoredVpsDb = new db.Database(opts.vpsSqlitePath, {backupBeforeMigrate: false});
-  const {stateDb, mappedAgents} = prepareBaselineArenaRoot(opts.arenaSqlitePath, rootDir);
+  const {stateDb, mappedAgents, baselineBin} = prepareBaselineArenaRoot(
+    opts.arenaSqlitePath,
+    rootDir,
+    turnDelayMillis
+  );
   let server: http.Server | undefined;
   let closeApp: (() => void) | undefined;
   let wakeSleep: (() => void) | undefined;
@@ -691,7 +749,7 @@ export async function serveRestoredArena(
     coord = new coordinator.Coordinator({
       client,
       stateDb,
-      baselineSpec: {mode: 'native', target: BASELINE_BIN},
+      baselineSpec: {mode: 'native', target: baselineBin},
       rootDir,
       devMode: true,
     });
@@ -871,6 +929,7 @@ export async function runBackup(
         arenaSqlitePath: path.join(workDir, 'arena-restored.sqlite'),
         workDir,
         maxMatches: parsed.matches,
+        turnDelayMillis: parsed.turnDelayMillis,
         log,
       });
     }
