@@ -5722,16 +5722,18 @@ describe('nginx & deploy maintenance config', () => {
     expect(conf).toContain('~^/api/ json;');
     expect(conf).toContain('~\\.json$ json;');
     expect(conf).toContain('error_page 502 /502.html;');
-    expect(conf).toContain('error_page 552 =503 /maintenance.html;');
+    expect(conf).toContain('error_page 552 =503 @maintenance_html;');
     expect(conf).toContain('error_page 553 =503 @maintenance_json;');
     expect(conf).toContain('if (-f /home/pkmn/ai/.maintenance) {');
+    expect(conf).toContain('location ~ ^/(400|401|403|404|500|502|503|504|maintenance)\\.html$ {');
 
-    const htmlIdx = conf.indexOf('location = /maintenance.html {');
+    const htmlIdx = conf.indexOf('location @maintenance_html {');
     const jsonIdx = conf.indexOf('location @maintenance_json {');
     expect(htmlIdx).toBeGreaterThan(0);
     expect(jsonIdx).toBeGreaterThan(htmlIdx);
     const htmlBlock = conf.slice(htmlIdx, conf.indexOf('}', htmlIdx) + 1);
-    expect(htmlBlock).toContain('internal;');
+    expect(htmlBlock).toContain('default_type text/html;');
+    expect(htmlBlock).toContain('try_files /maintenance.html =503;');
     expect(htmlBlock).toContain('add_header Retry-After "30" always;');
     expect(htmlBlock).toContain('add_header Cache-Control "no-store" always;');
     const jsonEnd = conf.indexOf('\n\t}', jsonIdx) + 3;
