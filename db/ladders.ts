@@ -567,6 +567,15 @@ export function setLadderStatus(
     const ladder = getLadder(db, ladderId);
     if (!ladder) throw new Error(`Ladder "${ladderId}" not found`);
 
+    if (
+      (ladder.status === 'settling' || ladder.status === 'archived') &&
+      STATUS_PROGRESSION[status] < STATUS_PROGRESSION[ladder.status]
+    ) {
+      throw new Error(
+        `Cannot transition ladder "${ladderId}" backwards from "${ladder.status}" to "${status}"`
+      );
+    }
+
     if (status === 'active' || status === 'upcoming') {
       const conflict = db.prepare(`
         SELECT id FROM ladders
@@ -683,7 +692,9 @@ export function rotateLadder(
       throw new Error(`Ladder "${input.oldLadderId}" not found`);
     }
 
-    const nextOldStatus: LadderStatus = canSettleLadder(db, oldLadder) ? 'settling' : 'archived';
+    const nextOldStatus: LadderStatus = oldLadder.status === 'archived'
+      ? 'archived'
+      : canSettleLadder(db, oldLadder) ? 'settling' : 'archived';
     const archivedAt = nextOldStatus === 'archived' ? (oldLadder.archivedAt ?? now) : null;
 
     db.prepare(`
@@ -702,9 +713,10 @@ export function rotateLadder(
       const newId = next.id.trim();
       const existingNew = getLadder(db, newId);
       if (existingNew) {
-        if (existingNew.status === 'archived') {
-          db.prepare("UPDATE ladders SET status = 'upcoming', archived_at = NULL WHERE id = ?")
-            .run(newId);
+        if (existingNew.status === 'settling' || existingNew.status === 'archived') {
+          throw new Error(
+            `Cannot reuse ${existingNew.status} ladder "${newId}" as a new rotation target`
+          );
         }
       } else {
         const team = next.team ?? oldLadder.team;

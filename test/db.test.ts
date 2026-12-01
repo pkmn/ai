@@ -1854,6 +1854,34 @@ describe('ladder activation invariants', () => {
     expect(db.setLadderStatus('gen1ou20261109', 'active', 1_760_000_080).status).toBe('active');
   });
 
+  test('setLadderStatus rejects moving a settling ladder back to active', () => {
+    db.setLadderStatus('gen1ou20261109', 'settling', 1_760_000_080);
+    expect(() => db.setLadderStatus('gen1ou20261109', 'active', 1_760_000_090))
+      .toThrow(/Cannot transition ladder "gen1ou20261109" backwards from "settling" to "active"/);
+  });
+
+  test('setLadderStatus rejects moving a settling ladder back to upcoming', () => {
+    db.setLadderStatus('gen1ou20261109', 'settling', 1_760_000_080);
+    expect(() => db.setLadderStatus('gen1ou20261109', 'upcoming', 1_760_000_090))
+      .toThrow(/Cannot transition ladder "gen1ou20261109" backwards from "settling" to "upcoming"/);
+  });
+
+  test('setLadderStatus rejects moving an archived ladder back to settling', () => {
+    db.setLadderStatus('gen1ou20261109', 'archived', 1_760_000_080);
+    expect(() => db.setLadderStatus('gen1ou20261109', 'settling', 1_760_000_090))
+      .toThrow(/Cannot transition ladder "gen1ou20261109" backwards from "archived" to "settling"/);
+  });
+
+  test('rotateLadder rejects reusing an archived ladder ID as a new target', () => {
+    db.setLadderStatus('gen1ou20261109', 'archived', 1_760_000_080);
+    expect(() => db.rotateLadder({
+      oldLadderId: 'gen3ou20261109',
+      archivedName: 'ADV S1',
+      next: {id: 'gen1ou20261109'},
+      now: 1_760_000_090,
+    })).toThrow(/Cannot reuse archived ladder "gen1ou20261109"/);
+  });
+
   const setupThreeEscalatingAlphaVersions = () => {
     const packedRby = validateHarvestedTeams(generateValidHarvestedTeams('gen1ou', 4), 'gen1ou');
     db.replaceLadderTeams('gen1ou20261109', packedRby, 1_760_000_020);
