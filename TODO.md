@@ -181,3 +181,111 @@ Move match selection, `matchId` minting, and team sampling off the Mac mini onto
   `/arena/battles/` (2 and 4 concurrent matches, mixed `random` + hidden-team ladders, 1 stale
   runner) and `/admin` multi-host scenarios; verify `npm run shots -- --only battles,admin`
   (`375px`–`desktop`, light & dark) and full `npm test`.
+
+---
+
+## 12. Optional: Migrate `pkmn.ai` VPS to US Hetzner Cloud
+
+Migrating the current VPS (`1 vCPU` / `1.9 GiB` RAM / `0 B` swap / `49 GB` disk) to a **US Hetzner
+Cloud** instance (**Ashburn `ash`** or **Hillsboro `hil`**) provides 2–3× the CPU/RAM and NVMe disk
+at lower monthly cost (e.g. `CPX11` 2 vCPU / 2 GB / 40 GB ~\$4.50/mo or `CPX21` 3 vCPU / 4 GB /
+80 GB ~\$8.50/mo, 20 TB egress, Ubuntu 24.04 LTS).
+
+### Phase 1: Provision & Bootstrap the New Hetzner VPS (Zero Downtime)
+
+1. **Create server** in Hetzner Cloud (`ash` or `hil`, Ubuntu 24.04 LTS, x86_64, IPv4 + IPv6,
+   attach your admin SSH key). Add a temporary `~/.ssh/config` alias `Host pkmn-new` pointing at
+   `<NEW_IP>`.
+2. **Base OS, `pkmn` user, `ufw`, `tunnel` user, Node, `nginx`, `certbot`:**
+   Follow [docs/SETUP.md](docs/SETUP.md) on `pkmn-new` (`adduser pkmn`, key-only SSH, `ufw`,
+   `sqlite3`/`zstd`/`git`/`build-essential`, `arena-blacklist.conf`, `tunnel` user + copy
+   `/etc/ssh/authorized_keys/tunnel` and `/etc/ssh/sshd_config.d/arena-tunnel.conf` from the old
+   VPS, `n` Node LTS matching current `node -v`, `/var/lib/pkmn`, `/etc/sudoers.d/pkmn`).
+   - Add a 2 GB swapfile (optional safety net for bursty builds):
+     ```sh
+     fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile
+     echo '/swapfile none swap sw 0 0' >> /etc/fstab
+     ```
+3. **Clone repos & transfer deploy keys + secrets:**
+   - Generate new SSH deploy keys on `pkmn-new` (or copy existing ones from `~pkmn/.ssh/`) and add
+     them to GitHub: `pkmn/wiki` (read/write) and `pkmn/private` (read-only; see
+     [private/SETUP.md](private/SETUP.md)).
+   - As `pkmn`: clone `pkmn/ai` to `/home/pkmn/ai`, `pkmn/wiki` to `/home/pkmn/ai/wiki`, and
+     `pkmn/private` to `/home/pkmn/ai/private`.
+   - Copy `.env` (`chmod 600`) from the old VPS to `/home/pkmn/ai/.env`.
+   - Run initial compile/submodules/sim setup (`npm install --omit=dev && npm run compile && node build/tools/setup --submodules-only && npm run build`) and install any non-default `sim/<ver>/` directories present on the old VPS.
+4. **Configure Nginx & TLS before DNS cutover:**
+   - Link `config/nginx.conf`, generate `/etc/nginx/conf.d/cloudflare.conf`, and link
+     `private/nginx.conf` if used.
+   - To avoid TLS downtime during cutover, either copy `/etc/letsencrypt/` from the old VPS
+     (`rsync -a` as root) so Nginx starts immediately with the valid cert, **or** temporarily set
+     Cloudflare SSL to Full during cutover and run `certbot --nginx -d pkmn.ai -d www.pkmn.ai`
+     right after DNS switches (then switch Cloudflare back to **Full (strict)**).
+   - Enable all systemd units under `/home/pkmn/ai/config/*.{service,timer}` (keep
+     `pkmn.ai-server` and timers **stopped** until the final DB sync below).
+
+### Phase 2: Coordinated Cutover (Brief Maintenance Window, ~2–3 min)
+
+> [!IMPORTANT]
+> Keep the old VPS alive until the Mac mini (`arena`) reverse tunnel is verified on the new VPS —
+> `arena` binds `sshd` to `127.0.0.1:22`, so losing the tunnel before switching `/etc/hosts` would
+> require LAN access to `arena.local`.
+
+1. **Pause Arena matchmaking cleanly** (per `AGENTS.md`, wait for any active match to finish):
+   ```sh
+   ssh arena 'touch /opt/arena/state/maintenance.lock'
+   # Wait until /opt/arena/state/match.lock clears (verify via /admin or `ssh arena "ls /opt/arena/state"`)
+   ```
+2. **Put old VPS in maintenance mode and stop writers:**
+   ```sh
+   ssh pkmn@pkmn.ai 'touch /home/pkmn/ai/.maintenance && sudo service pkmn.ai-server stop'
+   ssh pkmn@pkmn.ai 'sudo systemctl stop "pkmn.ai-*.timer"'
+   ```
+3. **Snapshot & sync authoritative state (SQLite, backups, chat logs, battle logs, wiki):**
+   ```sh
+   # Consistent SQLite snapshot on old VPS
+   ssh pkmn@pkmn.ai 'sqlite3 /var/lib/pkmn/arena.sqlite ".backup /tmp/arena-migrate.sqlite"'
+   # Stream from old -> new (via laptop or direct scp)
+   scp -3 pkmn@pkmn.ai:/tmp/arena-migrate.sqlite pkmn@pkmn-new:/var/lib/pkmn/arena.sqlite
+   ssh pkmn@pkmn-new 'chmod 0600 /var/lib/pkmn/arena.sqlite && rm -f /var/lib/pkmn/arena.sqlite-{wal,shm}'
+   # Sync remaining /var/lib/pkmn state (backups, alert-state.json, etc.), chat logs, and battle logs
+   # (Run via laptop staging dir or temporary key between hosts, excluding arena.sqlite*)
+   rsync -az --exclude 'arena.sqlite*' /var/lib/pkmn/ ...
+   rsync -az /home/pkmn/ai/chat/ /home/pkmn/ai/public/arena/ladders/ /home/pkmn/ai/public/arena/tournaments/ ...
+   ssh pkmn@pkmn-new 'git -C /home/pkmn/ai/wiki pull --ff-only'
+   ```
+4. **Start services on `pkmn-new` and smoke-test locally:**
+   ```sh
+   ssh pkmn@pkmn-new '
+     sudo systemctl start pkmn.ai-server "pkmn.ai-*.timer"
+     sudo nginx -t && sudo service nginx reload
+     curl -fsS http://127.0.0.1:1234/arena.json >/dev/null
+     curl -fsS http://127.0.0.1:1234/arena/ >/dev/null
+   '
+   ```
+5. **Switch Mac mini (`arena`) SSH tunnel BEFORE switching laptop/DNS:**
+   While `ssh arena` still works through the old VPS:
+   ```sh
+   # Grab new VPS host key (on laptop)
+   ssh-keyscan -t ed25519 <NEW_IP>
+   # On arena: update /etc/hosts `pkmn.ai` entry to <NEW_IP>, update ~/.ssh/known_hosts for pkmn.ai,
+   # and bounce ai.pkmn.tunnel (connection drops briefly as tunnel reconnects to <NEW_IP>)
+   ssh -t arena '
+     sudo sed -i "" "s/.*[[:space:]]pkmn\.ai$/<NEW_IP>\tpkmn.ai/" /etc/hosts
+     ssh-keygen -R pkmn.ai && ssh-keyscan -t ed25519 <NEW_IP> | sed "s/^<NEW_IP>/pkmn.ai/" >> ~/.ssh/known_hosts
+     sudo launchctl kickstart -k system/ai.pkmn.tunnel
+   '
+   ```
+   Verify the Mac mini tunnel landed on `pkmn-new` (`ssh pkmn@pkmn-new 'ss -ltn | grep 127.0.0.1:2222'`),
+   then point your laptop's `~/.ssh/config` `Host pkmn.ai` to `<NEW_IP>` and verify
+   `ssh arena 'hostname'` works through the new VPS.
+6. **Flip Cloudflare DNS `A` (and `AAAA`) records** for `pkmn.ai`, `www`, and `*` to `<NEW_IP>`
+   (still `Proxied`). Since Cloudflare proxies traffic, cutover is effectively instant.
+7. **Resume Arena matchmaking & verify end-to-end:**
+   ```sh
+   ssh arena 'rm -f /opt/arena/state/maintenance.lock'
+   ```
+   Check `https://pkmn.ai/arena/`, `https://pkmn.ai/admin/` (VPS telemetry, Arena heartbeat,
+   `127.0.0.1:2222` tunnel status, TLS expiry), and Discord sync (`journalctl -fu pkmn.ai-server`).
+8. **Decommission old VPS** after 48–72 hours of clean operation (remove `/tmp/arena-migrate.sqlite`
+   first, revoke old deploy keys on GitHub, and cancel the old droplet).
