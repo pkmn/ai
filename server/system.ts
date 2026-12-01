@@ -200,7 +200,8 @@ const ARCHIVE_MOUNT = '/Volumes/Archive';
 const ARCHIVE_STATUS_FILE = '/opt/arena/state/archive-status.json';
 const UPDATES_STATUS_FILE = '/opt/arena/state/updates-status.json';
 const AUDIT_STATUS_FILE = '/opt/arena/state/audit-status.json';
-const VPS_BACKUP_DIR = '/var/lib/pkmn/backups';
+export const VPS_BACKUP_DIR = '/var/lib/pkmn/backups';
+export const VPS_BACKUP_FILE_RE = /^arena-.*\.sqlite\.zst$/;
 const VPS_TLS_CERT_PATH = '/etc/letsencrypt/live/pkmn.ai/fullchain.pem';
 const VPS_UPDATES_PATH = '/var/lib/update-notifier/updates-available';
 const VPS_REBOOT_PATH = '/var/run/reboot-required';
@@ -213,8 +214,8 @@ const SLOW_PROBE_SECONDS = 15 * 60;
 const SLOW_PROBE_MILLIS = SLOW_PROBE_SECONDS * 1000;
 const BACKUP_RETRY_SECONDS = 5 * 60;
 const TLS_REFRESH_MILLIS = 6 * 60 * 60_000;
-const VPS_BACKUP_HOUR_UTC = 10;
-const VPS_BACKUP_MINUTE_UTC = 0;
+const VPS_BACKUP_HOUR_UTC = 9;
+const VPS_BACKUP_MINUTE_UTC = 50;
 const ARENA_MAINTENANCE_HOUR_UTC = 10;
 const ARENA_MAINTENANCE_MINUTE_UTC = 0;
 const VISITOR_WINDOW_SECONDS = 5 * 60;
@@ -535,14 +536,15 @@ function statMountSpace(mount: string, label: string, mounted: boolean): DiskMet
   }
 }
 
-function scanLatestBackup(
+export function scanLatestBackup(
   dir: string,
   pattern: RegExp
-): {lastBackupAt?: number; lastBackupBytes?: number; backupCount: number} {
+): {lastBackupAt?: number; lastBackupBytes?: number; latestName?: string; backupCount: number} {
   try {
     if (!fs.existsSync(dir)) return {backupCount: 0};
     let lastBackupAt: number | undefined;
     let lastBackupBytes: number | undefined;
+    let latestName: string | undefined;
     let backupCount = 0;
     for (const name of fs.readdirSync(dir)) {
       if (!pattern.test(name)) continue;
@@ -550,13 +552,18 @@ function scanLatestBackup(
       try {
         const st = fs.statSync(path.join(dir, name));
         const mtimeSeconds = Math.floor(st.mtimeMs / 1000);
-        if (lastBackupAt === undefined || mtimeSeconds > lastBackupAt) {
+        if (
+          lastBackupAt === undefined ||
+          mtimeSeconds > lastBackupAt ||
+          (mtimeSeconds === lastBackupAt && (latestName === undefined || name > latestName))
+        ) {
           lastBackupAt = mtimeSeconds;
           lastBackupBytes = st.size;
+          latestName = name;
         }
       } catch {}
     }
-    return {lastBackupAt, lastBackupBytes, backupCount};
+    return {lastBackupAt, lastBackupBytes, latestName, backupCount};
   } catch {
     return {backupCount: 0};
   }
@@ -1231,8 +1238,15 @@ export class VpsHostMonitor {
     ) {
       return this.cachedBackups;
     }
-    const scanned = scanLatestBackup(this.backupDir, /^arena-.*\.sqlite\.zst$/);
-    this.cachedBackups = {...scanned, checkedAt: nowSeconds};
+    const scanned = scanLatestBackup(this.backupDir, VPS_BACKUP_FILE_RE);
+    this.cachedBackups = {
+      ...(scanned.lastBackupAt !== undefined ? {lastBackupAt: scanned.lastBackupAt} : {}),
+      ...(scanned.lastBackupBytes !== undefined
+        ? {lastBackupBytes: scanned.lastBackupBytes}
+        : {}),
+      backupCount: scanned.backupCount,
+      checkedAt: nowSeconds,
+    };
     this.lastBackupScanAt = nowSeconds;
     return this.cachedBackups;
   }
