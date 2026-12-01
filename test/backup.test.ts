@@ -6,7 +6,6 @@ import * as path from 'path';
 import * as zlib from 'zlib';
 
 import polka from 'polka';
-import {afterEach, describe, expect, test} from 'vitest';
 
 import * as archive from '../arena/archive';
 import * as arenaDb from '../arena/db';
