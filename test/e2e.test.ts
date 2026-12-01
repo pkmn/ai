@@ -1313,9 +1313,14 @@ describe('mock scenarios & E2E lifecycle', () => {
         '.png': 'image/png',
         '.log': 'text/plain; charset=utf-8',
       };
+      const battleSseResponses = new Set<http.ServerResponse>();
       const viewServer = http.createServer((req, res) => {
         const parsedUrl = new URL(req.url ?? '/', 'http://localhost');
         const pathname = decodeURIComponent(parsedUrl.pathname);
+        if (pathname === '/api/battles/stream' && !parsedUrl.search) {
+          battleSseResponses.add(res);
+          res.on('close', () => battleSseResponses.delete(res));
+        }
         const isStaticAsset = pathname.startsWith('/arena/viewer/') ||
           (pathname.endsWith('.log') && !parsedUrl.search) ||
           (/\.[a-z0-9]{1,8}$/i.test(pathname) && !/\.html?$/i.test(pathname) &&
@@ -2356,6 +2361,54 @@ describe('mock scenarios & E2E lifecycle', () => {
             Boolean(document.getElementById('live-panel')?.textContent
               ?.includes('No battle currently running'))
         );
+
+        // (b4) Wake-from-sleep race: visibilitychange fires while dead SSE socket still reports
+        // OPEN, then socket drops and reconnect snapshot delivers a new match -> must catch up
+        // instead of replay-locking on the pre-sleep battle.
+        await liveClient.sendHeartbeat({
+          heartbeatSeq: 613,
+          matchId: 'rand-sse-006',
+          ladderId: randLadder.id,
+          format: randLadder.format,
+          game: 1,
+          turn: 1,
+          activeSlot: 'p1',
+          turnStartedAt: nowSeconds + 11,
+          turnBudgetSeconds: 150,
+          incrementSeconds: 10,
+          viewer: {lines: randWatchingLines},
+          p1: makeRandSlot(rP1),
+          p2: makeRandSlot(rP2),
+        });
+        await livePage.waitForFunction(
+          () => !document.getElementById('battle-viewer-wrap')?.classList.contains('hide') &&
+            Boolean(document.getElementById('live-panel')?.textContent?.includes('rand-sse-006'))
+        );
+        await setPageHidden(true);
+        await setPageHidden(false);
+        for (const sseRes of [...battleSseResponses]) {
+          sseRes.end();
+        }
+        await liveClient.sendHeartbeat({
+          heartbeatSeq: 614,
+          matchId: 'vgc-sse-007',
+          ladderId: vgcLadder.id,
+          format: vgcLadder.format,
+          game: 1,
+          turn: 1,
+          activeSlot: 'p1',
+          turnStartedAt: nowSeconds + 12,
+          turnBudgetSeconds: 55,
+          incrementSeconds: 0,
+          p1: makeRandSlot(p1Entry),
+          p2: makeRandSlot(p2Entry),
+        });
+        await livePage.waitForFunction(
+          () => !document.getElementById('live-panel-wrap')?.classList.contains('replay-locked') &&
+            Boolean(document.getElementById('battle-viewer-wrap')?.classList.contains('hide')) &&
+            Boolean(document.getElementById('live-panel')?.textContent?.includes('vgc-sse-007')),
+          {timeout: 8000}
+        );
         await livePage.evaluate(() => {
           delete (document as unknown as {hidden?: boolean}).hidden;
         });
@@ -2377,78 +2430,6 @@ describe('mock scenarios & E2E lifecycle', () => {
           return pct ? getComputedStyle(pct).display !== 'none' : false;
         });
         expect(profileHpPctVisible).toBe(true);
-
-        // Intra-project self-match on /projects/0-error/: only the non-opponent seat gets parens,
-        // flipping from (P1) to (P2) when filtering to the P2 version.
-        const zeroAgent = sseDb.getAgentBySlug('0-error')!;
-        sseDb.db.prepare(
-          'UPDATE ladder_entries SET settled_at = ? WHERE version_id = ?'
-        ).run(nowSeconds + 2, versions[0]);
-        const v11Sub = sseDb.createSubmission({
-          agentId: zeroAgent.id,
-          version: '1.1.0',
-          package: 'bundle',
-          url: 'https://github.com/pkmn/0-error-110.tar.zst',
-          sha256: 'a'.repeat(64),
-          ladderIds: ['gen1ou20261109'],
-          now: nowSeconds + 15 * 86400,
-        });
-        sseDb.applySubmissionStatus({
-          versionId: v11Sub.id,
-          smokeStatus: 'passed',
-          now: nowSeconds + 15 * 86400 + 1,
-        });
-        sseDb.recordCompletedMatch({
-          match: {
-            id: 'gen1ou-self-e2e-001',
-            ladderId: 'gen1ou20261109',
-            p1VersionId: v11Sub.id,
-            p2VersionId: versions[0],
-            seed: '5,6,7,8',
-            game1Outcome: 'W',
-            game2Outcome: 'L',
-            category: 'WL',
-            game1Turns: 25,
-            game2Turns: 27,
-            game1EndReason: 'normal',
-            game2EndReason: 'normal',
-            p1Game1PeakRam: 400,
-            p1Game2PeakRam: 405,
-            p2Game1PeakRam: 390,
-            p2Game2PeakRam: 395,
-            p1Game1BankSeconds: 120,
-            p1Game2BankSeconds: 118,
-            p2Game1BankSeconds: 115,
-            p2Game2BankSeconds: 112,
-            p1Game1MeanTurnMillis: 150,
-            p1Game2MeanTurnMillis: 145,
-            p2Game1MeanTurnMillis: 160,
-            p2Game2MeanTurnMillis: 155,
-            completedAt: nowSeconds + 15 * 86400 + 20,
-          },
-        });
-        await livePage.goto(`${viewBaseUrl}/projects/0-error/`, {
-          waitUntil: 'domcontentloaded',
-        });
-        const readSelfDetailHtml = async () => livePage.locator(
-          '#matches .profile-pane:not(.hide) tr[data-detail-for="gen1ou-self-e2e-001"]'
-        ).innerHTML();
-        const ssrSelfDetail = await readSelfDetailHtml();
-        expect(ssrSelfDetail.match(/<tt>\(P1\)<\/tt>/g)).toHaveLength(2);
-        expect(ssrSelfDetail.match(/<tt>P2<\/tt>/g)).toHaveLength(2);
-        expect(ssrSelfDetail).not.toContain('<tt>(P2)</tt>');
-
-        await livePage.selectOption('#ver-select', '1.0.0');
-        await livePage.waitForFunction(() => {
-          const row = document.querySelector(
-            '#matches .profile-pane:not(.hide) tr[data-detail-for="gen1ou-self-e2e-001"]'
-          );
-          return Boolean(row?.innerHTML.includes('<tt>(P2)</tt>'));
-        }, {timeout: 5000});
-        const filteredSelfDetail = await readSelfDetailHtml();
-        expect(filteredSelfDetail.match(/<tt>P1<\/tt>/g)).toHaveLength(2);
-        expect(filteredSelfDetail.match(/<tt>\(P2\)<\/tt>/g)).toHaveLength(2);
-        expect(filteredSelfDetail).not.toContain('<tt>(P1)</tt>');
 
         // Part B: `/arena/tournaments/2/` multi-table spectating, live game-complete & next!
         const t2Entrants = sseDb.getTournamentEntrants('2');
@@ -2911,137 +2892,6 @@ describe('mock scenarios & E2E lifecycle', () => {
           await viewerPage.close();
         }
 
-        // Part C2: `/arena/viewer/` `seekEnd` message fast-forwards live PS `Battle` and resumes
-        // playback if paused (used when returning from a backgrounded tab on `/arena/battles/`).
-        const seekViewerPage = await liveCtx.newPage();
-        try {
-          await seekViewerPage.route('https://play.pokemonshowdown.com/**', async route => {
-            const url = route.request().url();
-            if (url.endsWith('/js/battle.js?a7')) {
-              await route.fulfill({
-                status: 200,
-                contentType: 'application/javascript',
-                body: `
-                  window.$ = el => el;
-                  window.BattleSound = { setMute() {} };
-                  window.Battle = class {
-                    constructor(opts) {
-                      this.stepQueue = opts.log.slice();
-                      this.paused = Boolean(opts.paused);
-                      this.started = false;
-                      this.ended = false;
-                      this.atQueueEnd = false;
-                      this.seeking = null;
-                      this.turn = 0;
-                      this.scene = { updateAcceleration() {} };
-                      this.seekTurns = [];
-                      this.playCalls = 0;
-                      this.subs = [];
-                      window.__stubBattle = this;
-                    }
-                    subscribe(fn) { this.subs.push(fn); }
-                    setViewpoint() {}
-                    setMute() {}
-                    add(line) { this.stepQueue.push(line); this.atQueueEnd = false; }
-                    seekTurn(t) {
-                      this.seekTurns.push(t);
-                      this.started = true;
-                      this.paused = true;
-                      if (t === Infinity) {
-                        for (const line of this.stepQueue) {
-                          if (line.startsWith('|turn|')) this.turn = Number(line.slice(6));
-                        }
-                        this.atQueueEnd = true;
-                      }
-                    }
-                    pause() { this.paused = true; }
-                    play() { this.playCalls++; this.paused = false; }
-                    destroy() {}
-                  };
-                `,
-              });
-              return;
-            }
-            await route.fulfill({
-              status: 200,
-              contentType: url.includes('.css') ? 'text/css' : 'application/javascript',
-              body: '',
-            });
-          });
-          await seekViewerPage.goto(`${viewBaseUrl}/arena/`, {waitUntil: 'domcontentloaded'});
-          await seekViewerPage.evaluate(() => new Promise<void>((resolve, reject) => {
-            const iframe = document.createElement('iframe');
-            iframe.id = 'seek-viewer';
-            iframe.src = '/arena/viewer/';
-            iframe.setAttribute('sandbox', 'allow-scripts allow-same-origin');
-            document.body.appendChild(iframe);
-            const timer = setTimeout(() => reject(new Error('Seek viewer timed out')), 8000);
-            const onMsg = (ev: MessageEvent) => {
-              if (ev.source !== iframe.contentWindow) return;
-              const data = ev.data as {type?: string};
-              if (data?.type === 'ready') {
-                iframe.contentWindow!.postMessage({
-                  type: 'load',
-                  lines: ['|start', '|turn|1'],
-                  live: true,
-                  seekEnd: true,
-                  side: 'p1',
-                }, '*');
-              } else if (data?.type === 'playback') {
-                window.removeEventListener('message', onMsg);
-                clearTimeout(timer);
-                resolve();
-              }
-            };
-            window.addEventListener('message', onMsg);
-          }));
-          const seekFrameHandle = await seekViewerPage.locator('#seek-viewer').elementHandle();
-          const seekFrame = (await seekFrameHandle.contentFrame())!;
-          await seekFrame.evaluate(() => {
-            const b = (window as unknown as {
-              __stubBattle: {
-                paused: boolean;
-                seekTurns: number[];
-                playCalls: number;
-              };
-            }).__stubBattle;
-            b.paused = true;
-            b.seekTurns = [];
-            b.playCalls = 0;
-          });
-          await seekViewerPage.evaluate(() => {
-            const iframe = document.getElementById('seek-viewer') as HTMLIFrameElement;
-            iframe.contentWindow!.postMessage({type: 'append', lines: ['|turn|5']}, '*');
-            iframe.contentWindow!.postMessage({type: 'seekEnd'}, '*');
-          });
-          await seekFrame.waitForFunction(
-            () => (document.getElementById('turn')?.textContent || '') === 'Turn 5'
-          );
-          const stubState = await seekFrame.evaluate(() => {
-            const b = (window as unknown as {
-              __stubBattle: {
-                paused: boolean;
-                seekTurns: number[];
-                playCalls: number;
-              };
-            }).__stubBattle;
-            return {
-              paused: b.paused,
-              seekTurns: b.seekTurns,
-              playCalls: b.playCalls,
-              following: document.getElementById('live')?.dataset.following,
-            };
-          });
-          expect(stubState).toEqual({
-            paused: false,
-            seekTurns: [Infinity],
-            playCalls: 1,
-            following: 'true',
-          });
-        } finally {
-          await seekViewerPage.close();
-        }
-
         // Part D: Single `HttpOnly` `pkmn_session` cookie SSRs `#account-link` at 0 ms on both
         // pre-built essays (`/`) and dynamic pages (`/arena/`), with `Vary: Cookie`, image-error
         // fallback to `.account-icon`, and immediate signed-out render after logout
@@ -3227,6 +3077,300 @@ describe('mock scenarios & E2E lifecycle', () => {
       }
     } finally {
       sseDb.close();
+      fs.rmSync(tmpDir, {recursive: true, force: true});
+    }
+  }, 30_000);
+
+  test('/arena/viewer/ seekEnd fast-forwards live Battle without restarting ended games', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-e2e-seek-'));
+    tournaments.renderBattleViewerPage(tmpDir);
+    const viewerHtml = fs.readFileSync(path.join(tmpDir, 'arena', 'viewer', 'index.html'), 'utf8');
+    const server = http.createServer((req, res) => {
+      const pathname = new URL(req.url ?? '/', 'http://localhost').pathname;
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      if (pathname === '/arena/viewer/' || pathname === '/arena/viewer/index.html') {
+        res.end(viewerHtml);
+        return;
+      }
+      res.end('<!doctype html><html><body></body></html>');
+    });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const baseUrl = `http://127.0.0.1:${(server.address() as {port: number}).port}`;
+    const browser = await chromium.launch({args: ['--disable-gpu']});
+    try {
+      const ctx = await browser.newContext({viewport: {width: 800, height: 600}});
+      const page = await ctx.newPage();
+      await page.route('https://play.pokemonshowdown.com/**', async route => {
+        const url = route.request().url();
+        if (new URL(url).pathname.endsWith('/js/battle.js')) {
+          await route.fulfill({
+            status: 200,
+            contentType: 'application/javascript',
+            body: `
+              window.$ = el => el;
+              window.BattleSound = { setMute() {} };
+              window.Battle = class {
+                constructor(opts) {
+                  this.stepQueue = opts.log.slice();
+                  this.paused = Boolean(opts.paused);
+                  this.started = false;
+                  this.ended = false;
+                  this.atQueueEnd = false;
+                  this.seeking = null;
+                  this.turn = 0;
+                  this.scene = { updateAcceleration() {} };
+                  this.seekTurns = [];
+                  this.playCalls = 0;
+                  this.subs = [];
+                  window.__stubBattle = this;
+                }
+                subscribe(fn) { this.subs.push(fn); }
+                setViewpoint() {}
+                setMute() {}
+                add(line) { this.stepQueue.push(line); this.atQueueEnd = false; }
+                seekTurn(t) {
+                  this.seekTurns.push(t);
+                  this.started = true;
+                  this.paused = true;
+                  if (t === Infinity) {
+                    for (const line of this.stepQueue) {
+                      if (line.startsWith('|turn|')) this.turn = Number(line.slice(6));
+                    }
+                    this.atQueueEnd = true;
+                  }
+                }
+                pause() { this.paused = true; }
+                play() { this.playCalls++; this.paused = false; }
+                destroy() {}
+              };
+            `,
+          });
+          return;
+        }
+        await route.fulfill({
+          status: 200,
+          contentType: url.includes('.css') ? 'text/css' : 'application/javascript',
+          body: '',
+        });
+      });
+      await page.goto(`${baseUrl}/arena/`, {waitUntil: 'domcontentloaded'});
+      await page.evaluate(() => new Promise<void>((resolve, reject) => {
+        const iframe = document.createElement('iframe');
+        iframe.id = 'seek-viewer';
+        iframe.src = '/arena/viewer/';
+        iframe.setAttribute('sandbox', 'allow-scripts allow-same-origin');
+        document.body.appendChild(iframe);
+        const timer = setTimeout(() => reject(new Error('Seek viewer timed out')), 8000);
+        const onMsg = (ev: MessageEvent) => {
+          if (ev.source !== iframe.contentWindow) return;
+          const data = ev.data as {type?: string};
+          if (data?.type === 'ready') {
+            iframe.contentWindow!.postMessage({
+              type: 'load',
+              lines: ['|start', '|turn|1'],
+              live: true,
+              seekEnd: true,
+              side: 'p1',
+            }, '*');
+          } else if (data?.type === 'playback') {
+            window.removeEventListener('message', onMsg);
+            clearTimeout(timer);
+            resolve();
+          }
+        };
+        window.addEventListener('message', onMsg);
+      }));
+      const seekFrameHandle = await page.locator('#seek-viewer').elementHandle();
+      const seekFrame = (await seekFrameHandle.contentFrame())!;
+      type StubBattle = {
+        paused: boolean;
+        ended: boolean;
+        atQueueEnd: boolean;
+        seekTurns: number[];
+        playCalls: number;
+      };
+      await seekFrame.evaluate(() => {
+        const b = (window as unknown as {__stubBattle: StubBattle}).__stubBattle;
+        b.paused = true;
+        b.seekTurns = [];
+        b.playCalls = 0;
+      });
+      await page.evaluate(() => {
+        const iframe = document.getElementById('seek-viewer') as HTMLIFrameElement;
+        iframe.contentWindow!.postMessage({type: 'append', lines: ['|turn|5']}, '*');
+        iframe.contentWindow!.postMessage({type: 'seekEnd'}, '*');
+      });
+      await seekFrame.waitForFunction(
+        () => (document.getElementById('turn')?.textContent || '') === 'Turn 5'
+      );
+      const liveState = await seekFrame.evaluate(() => {
+        const b = (window as unknown as {__stubBattle: StubBattle}).__stubBattle;
+        return {
+          paused: b.paused,
+          seekTurns: b.seekTurns,
+          playCalls: b.playCalls,
+          following: document.getElementById('live')?.dataset.following,
+        };
+      });
+      expect(liveState).toEqual({
+        paused: false,
+        seekTurns: [Infinity],
+        playCalls: 1,
+        following: 'true',
+      });
+
+      // When the live battle has already ended at queue end, seekEnd must not call battle.play().
+      await seekFrame.evaluate(() => {
+        const b = (window as unknown as {__stubBattle: StubBattle}).__stubBattle;
+        b.ended = true;
+        b.atQueueEnd = true;
+        b.paused = true;
+        b.seekTurns = [];
+        b.playCalls = 0;
+      });
+      await page.evaluate(() => {
+        const iframe = document.getElementById('seek-viewer') as HTMLIFrameElement;
+        iframe.contentWindow!.postMessage({type: 'seekEnd'}, '*');
+      });
+      await seekFrame.waitForFunction(() => {
+        const b = (window as unknown as {__stubBattle: StubBattle}).__stubBattle;
+        return b.seekTurns.length === 1;
+      });
+      const endedState = await seekFrame.evaluate(() => {
+        const b = (window as unknown as {__stubBattle: StubBattle}).__stubBattle;
+        return {paused: b.paused, seekTurns: b.seekTurns, playCalls: b.playCalls};
+      });
+      expect(endedState).toEqual({paused: true, seekTurns: [Infinity], playCalls: 0});
+      await ctx.close();
+    } finally {
+      await browser.close();
+      server.closeAllConnections();
+      await new Promise<void>(resolve => server.close(() => resolve()));
+      fs.rmSync(tmpDir, {recursive: true, force: true});
+    }
+  }, 30_000);
+
+  test('flips intra-project self-match seat parenthesization on #ver-select filter', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-e2e-self-'));
+    const nowSeconds = 1_760_000_000;
+    const db = new Database(':memory:', {now: nowSeconds});
+    try {
+      db.syncLadders(undefined, nowSeconds);
+      db.syncProjectsFromYaml(
+        '- name: 0 ERROR\n  active: 2026\n  arena: {owners: {scheibo: pre.10544}}\n',
+        path.join(tmpDir, 'avatars'),
+        nowSeconds
+      );
+      db.db.prepare("UPDATE ladders SET status = 'active' WHERE id = 'gen1ou20261109'").run();
+      const zeroAgent = db.getAgentBySlug('0-error')!;
+      db.setAgentLadders('0-error', ['rby'], nowSeconds);
+      const v10 = db.createSubmission({
+        agentId: zeroAgent.id,
+        version: '1.0.0',
+        package: 'bundle',
+        url: 'https://github.com/pkmn/0-error-100.tar.zst',
+        sha256: '1'.repeat(64),
+        ladderIds: ['gen1ou20261109'],
+        now: nowSeconds,
+      });
+      db.applySubmissionStatus({versionId: v10.id, smokeStatus: 'passed', now: nowSeconds + 1});
+      db.db.prepare('UPDATE ladder_entries SET settled_at = ? WHERE version_id = ?')
+        .run(nowSeconds + 2, v10.id);
+      const v11 = db.createSubmission({
+        agentId: zeroAgent.id,
+        version: '1.1.0',
+        package: 'bundle',
+        url: 'https://github.com/pkmn/0-error-110.tar.zst',
+        sha256: 'a'.repeat(64),
+        ladderIds: ['gen1ou20261109'],
+        now: nowSeconds + 15 * 86400,
+      });
+      db.applySubmissionStatus({
+        versionId: v11.id,
+        smokeStatus: 'passed',
+        now: nowSeconds + 15 * 86400 + 1,
+      });
+      db.recordCompletedMatch({
+        match: {
+          id: 'gen1ou-self-e2e-001',
+          ladderId: 'gen1ou20261109',
+          p1VersionId: v11.id,
+          p2VersionId: v10.id,
+          seed: '5,6,7,8',
+          game1Outcome: 'W',
+          game2Outcome: 'L',
+          category: 'WL',
+          game1Turns: 25,
+          game2Turns: 27,
+          game1EndReason: 'normal',
+          game2EndReason: 'normal',
+          p1Game1PeakRam: 400,
+          p1Game2PeakRam: 405,
+          p2Game1PeakRam: 390,
+          p2Game2PeakRam: 395,
+          p1Game1BankSeconds: 120,
+          p1Game2BankSeconds: 118,
+          p2Game1BankSeconds: 115,
+          p2Game2BankSeconds: 112,
+          p1Game1MeanTurnMillis: 150,
+          p1Game2MeanTurnMillis: 145,
+          p2Game1MeanTurnMillis: 160,
+          p2Game2MeanTurnMillis: 155,
+          completedAt: nowSeconds + 15 * 86400 + 20,
+        },
+      });
+
+      const app = polka();
+      const arenaHandle = arena.register(app, {
+        db,
+        arenaSecret: E2E_ARENA_SECRET,
+        publicDir: tmpDir,
+        now: () => nowSeconds + 15 * 86400 + 30,
+      });
+      render.register(app, {
+        db,
+        arena: arenaHandle,
+        publicDir: tmpDir,
+        now: () => nowSeconds + 15 * 86400 + 30,
+      });
+      const server = http.createServer((req, res) => {
+        void app.handler(req as polka.Request, res);
+      });
+      await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+      const baseUrl = `http://127.0.0.1:${(server.address() as {port: number}).port}`;
+      const browser = await chromium.launch({args: ['--disable-gpu']});
+      try {
+        const ctx = await browser.newContext({viewport: {width: 800, height: 600}});
+        const page = await ctx.newPage();
+        await page.goto(`${baseUrl}/projects/0-error/`, {waitUntil: 'domcontentloaded'});
+        const readSelfDetailHtml = async () => page.locator(
+          '#matches .profile-pane:not(.hide) tr[data-detail-for="gen1ou-self-e2e-001"]'
+        ).innerHTML();
+        const ssrSelfDetail = await readSelfDetailHtml();
+        expect(ssrSelfDetail.match(/<tt>\(P1\)<\/tt>/g)).toHaveLength(2);
+        expect(ssrSelfDetail.match(/<tt>P2<\/tt>/g)).toHaveLength(2);
+        expect(ssrSelfDetail).not.toContain('<tt>(P2)</tt>');
+
+        await page.selectOption('#ver-select', '1.0.0');
+        await page.waitForFunction(() => {
+          const row = document.querySelector(
+            '#matches .profile-pane:not(.hide) tr[data-detail-for="gen1ou-self-e2e-001"]'
+          );
+          return Boolean(row?.innerHTML.includes('<tt>(P2)</tt>'));
+        }, {timeout: 5000});
+        const filteredSelfDetail = await readSelfDetailHtml();
+        expect(filteredSelfDetail.match(/<tt>P1<\/tt>/g)).toHaveLength(2);
+        expect(filteredSelfDetail.match(/<tt>\(P2\)<\/tt>/g)).toHaveLength(2);
+        expect(filteredSelfDetail).not.toContain('<tt>(P1)</tt>');
+        await ctx.close();
+      } finally {
+        await browser.close();
+        arenaHandle.close();
+        server.closeAllConnections();
+        await new Promise<void>(resolve => server.close(() => resolve()));
+      }
+    } finally {
+      db.close();
       fs.rmSync(tmpDir, {recursive: true, force: true});
     }
   }, 30_000);
