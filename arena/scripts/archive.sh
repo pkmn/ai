@@ -199,11 +199,11 @@ pull_vps_backup() {
       }
       const filename = (res.headers.get("x-backup-filename") || "").trim();
       const expectedSha = (res.headers.get("x-content-sha256") || "").trim().toLowerCase();
-      if (!/^arena-[A-Za-z0-9._-]+\.sqlite\.zst$/.test(filename)) {
-        throw new Error(`Invalid X-Backup-Filename header: ${filename}`);
+      if (!filename) {
+        throw new Error("Missing X-Backup-Filename header");
       }
-      if (!/^[0-9a-f]{64}$/.test(expectedSha)) {
-        throw new Error(`Invalid X-Content-SHA256 header: ${expectedSha}`);
+      if (!expectedSha) {
+        throw new Error("Missing X-Content-SHA256 header");
       }
       if (!res.body) {
         throw new Error("Empty VPS backup response body");
