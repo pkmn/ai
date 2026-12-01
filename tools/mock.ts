@@ -918,6 +918,24 @@ function createInitialState(now: number, rngSeed: number): State {
   };
 }
 
+export function buildMockSchedulerSnapshot(database: db.Database): arena.SchedulerSnapshot {
+  const seq = database.getLadderMatchSequenceSummary();
+  const hotVersionIds = new Set<number>();
+  for (const ladder of database.getPlayableLadders()) {
+    for (const e of database.getLeaderboardEntries(ladder.id)) {
+      if ((e.role === 'champion' || e.role === 'challenger') && e.versionId % 3 !== 2) {
+        hotVersionIds.add(e.versionId);
+      }
+    }
+  }
+  return {
+    globalMatchCount: seq.globalMatchCount,
+    lastMatchByLadder: seq.lastMatchByLadder,
+    hotVersionIds: [...hotVersionIds],
+    unavailableVersionIds: [],
+  };
+}
+
 export class Runner {
   readonly db: db.Database;
   readonly staticDir: string;
@@ -3458,7 +3476,9 @@ export class Runner {
       const p2Bank = Number(getFlag(cmd, 'p2-bank') ?? Math.max(0, timer.startingSeconds - 22));
       const activeBank = activeSlot === 'p1' ? p1Bank : p2Bank;
       let pick: ratings.MatchPickBreakdown | undefined;
-      const mmSnap = arena.buildMatchmakingSnapshot(this.db);
+      const mmSnap = arena.buildMatchmakingSnapshot(this.db, {
+        scheduler: buildMockSchedulerSnapshot(this.db),
+      });
       const mmLadder = mmSnap.playableLadders.find(l => l.id === ladder.id);
       if (mmLadder?.evaluation) {
         const idx1 = mmLadder.agents.findIndex(a => a.versionId === p1.id);

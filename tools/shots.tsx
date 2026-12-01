@@ -3018,22 +3018,7 @@ async function startFixture(): Promise<Fixture> {
     updatedAt: seeded.liveDoc.updatedAt,
   };
   arenaHandle.setLiveState(defaultLiveState);
-  const seq = db.getLadderMatchSequenceSummary();
-  const hotVersionIds = new Set<number>();
-  for (const ladder of db.getCurrentLadders()) {
-    const entries = db.getLeaderboardEntries(ladder.id)
-      .filter(e => e.role === 'champion' || e.role === 'challenger');
-    for (const e of entries) {
-      // Mark ~2/3 of active versions hot on SSD so shots show 1.15x, 1.05x, and 1.00x residency.
-      if (e.versionId % 3 !== 2) hotVersionIds.add(e.versionId);
-    }
-  }
-  arenaHandle.setSchedulerSnapshot({
-    globalMatchCount: seq.globalMatchCount,
-    lastMatchByLadder: seq.lastMatchByLadder,
-    hotVersionIds: [...hotVersionIds],
-    unavailableVersionIds: [],
-  });
+  arenaHandle.setSchedulerSnapshot(mock.buildMockSchedulerSnapshot(db));
   arenaHandle.setArenaSystem(mockArenaSystem, NOW_SECONDS - 14);
   if (seeded.tournamentBroadcast) {
     arenaHandle.setTournamentBroadcast(seeded.tournamentBroadcast);

@@ -869,20 +869,12 @@ export function renderLadderSection(
               server: true,
             }}
           >
-            {ladder.evaluation.pairs.map((p, idx) => {
+            {ladder.evaluation.pairs.slice(0, util.TABLE_PAGE_SIZE).map((p, idx) => {
               const a = ladder.agents[p.agentI];
               const b = ladder.agents[p.agentJ];
               const diffElo = Math.abs(Math.round(a.elo - b.elo));
-              const cls = [
-                p.guarded ? 'secondary' : '',
-                idx >= util.TABLE_PAGE_SIZE ? 'hide' : '',
-              ].filter(Boolean).join(' ') || undefined;
               return (
-                <tr
-                  className={cls}
-                  data-pair-a={String(p.agentI)}
-                  data-pair-b={String(p.agentJ)}
-                >
+                <tr className={p.guarded ? 'secondary' : undefined}>
                   <td className='muted'>{p.guarded ? '—' : idx + 1}</td>
                   <td>
                     {renderMatchupInline(a, b)}
@@ -1221,7 +1213,7 @@ const CLIENT_SCRIPT = `
     return {am: am, pm: pm};
   }
 
-  function pickTopPair(ladder, solved, am, pm) {
+  function scoreLadderPairs(ladder, solved, am, pm, all) {
     const agents = ladder.agents;
     const M = agents.length;
     const act = [];
@@ -1244,11 +1236,13 @@ const CLIENT_SCRIPT = `
       topW[i] = (1 - DATA.exploit) + DATA.exploit * 4.0 * Math.exp(-3.5 * q);
     }
     let best = null;
+    const list = all ? [] : null;
     for (let a = 0; a < k; a++) {
       const i = act[a];
       for (let b = a + 1; b < k; b++) {
         const j = act[b];
-        if (hasPlayed && am[i] === 0 && am[j] === 0) continue;
+        const guarded = hasPlayed && am[i] === 0 && am[j] === 0;
+        if (!all && guarded) continue;
         const mij = pm[i * M + j];
         const diff = solved.theta[i] - solved.theta[j];
         const varDiff = Math.max(
@@ -1262,8 +1256,15 @@ const CLIENT_SCRIPT = `
         const res = DATA.hasResidency
           ? (agents[i].hot && agents[j].hot ? 1.15 : (agents[i].hot || agents[j].hot ? 1.05 : 1.00))
           : 1.00;
-        const score = info * focus * rep * res;
-        if (!best || score > best.score) {
+        const score = guarded ? 0 : info * focus * rep * res;
+        if (all) {
+          list.push({
+            a: i, b: j, mij: mij, guarded: guarded,
+            diffElo: Math.abs(Math.round(solved.elo[i] - solved.elo[j])),
+            seDiffElo: Math.round(ELO_SCALE * Math.sqrt(varDiff)),
+            v: v, info: info, focus: focus, rep: rep, res: res, score: score,
+          });
+        } else if (!best || score > best.score) {
           best = {
             a: i, b: j, mij: mij,
             diffElo: Math.abs(Math.round(solved.elo[i] - solved.elo[j])),
@@ -1273,7 +1274,18 @@ const CLIENT_SCRIPT = `
         }
       }
     }
+    if (all) {
+      list.sort(function(x, y) {
+        const gx = x.guarded ? 1 : 0, gy = y.guarded ? 1 : 0;
+        return gx !== gy ? gx - gy : y.score - x.score;
+      });
+      return list;
+    }
     return best;
+  }
+
+  function pickTopPair(ladder, solved, am, pm) {
+    return scoreLadderPairs(ladder, solved, am, pm, false);
   }
 
   function addOutcome(pairCounts, i, j, mode) {
@@ -1536,23 +1548,51 @@ const CLIENT_SCRIPT = `
   const pairFilter = document.getElementById('mm-pair-filter');
   const pairsTbody = document.getElementById('mm-pairs-tbody');
   const pairsPager = document.getElementById('mm-pairs-pager');
-  if (pairsTbody) {
-    const allPairRows = Array.from(pairsTbody.querySelectorAll('tr'));
+  if (pairsTbody && DATA.ladders[0]) {
+    const ladder = DATA.ladders[0];
     const pairPageSize =
       Number(pairsPager && pairsPager.dataset.pageSize) || ${util.TABLE_PAGE_SIZE};
+    let allScoredPairs = null;
     let pairsPage = 1;
+    function getAllPairs() {
+      if (!allScoredPairs) {
+        const M = ladder.agents.length;
+        const solved = solveLadder(M, ladder.pairs, [], ladder.anchorIndex);
+        const t = tallyMatches(M, ladder.pairs);
+        allScoredPairs = scoreLadderPairs(ladder, solved, t.am, t.pm, true);
+      }
+      return allScoredPairs;
+    }
     function applyPairsPage() {
+      const pairs = getAllPairs();
       const v = pairFilter ? pairFilter.value : 'all';
-      const matching = allPairRows.filter(function(tr) {
-        return v === 'all' || tr.dataset.pairA === v || tr.dataset.pairB === v;
-      });
+      const idxFilter = v === 'all' ? -1 : Number(v);
+      const matching = idxFilter < 0
+        ? pairs
+        : pairs.filter(function(p) { return p.a === idxFilter || p.b === idxFilter; });
       const state = updateTablePager(pairsPager, pairsPage, matching.length, pairPageSize);
       pairsPage = state.page;
       const start = (pairsPage - 1) * pairPageSize;
-      const visible = new Set(matching.slice(start, start + pairPageSize));
-      allPairRows.forEach(function(tr) {
-        tr.classList.toggle('hide', !visible.has(tr));
-      });
+      pairsTbody.innerHTML = matching.slice(start, start + pairPageSize).map(function(p, k) {
+        const rankNum = start + k + 1;
+        const a = ladder.agents[p.a], b = ladder.agents[p.b];
+        return '<tr' + (p.guarded ? ' class="secondary"' : '') + '>' +
+          '<td class="muted">' + (p.guarded ? '\\u2014' : rankNum) + '</td>' +
+          '<td>' + fmtMatchup(a, b) +
+            (p.guarded ? ' <span class="warn">0m</span>' : '') + '</td>' +
+          '<td class="num">' + p.mij + '</td>' +
+          '<td class="num">' + p.diffElo + '</td>' +
+          '<td class="num">\\u00b1' + p.seDiffElo + '</td>' +
+          '<td class="num">' + p.v.toFixed(2) + '</td>' +
+          '<td class="num col-info">' + p.info.toFixed(3) + '</td>' +
+          '<td class="num col-focus">' + p.focus.toFixed(2) + '\\u00d7</td>' +
+          '<td class="num col-rep">' + p.rep.toFixed(2) + '\\u00d7</td>' +
+          '<td class="num col-res">' + p.res.toFixed(2) + '\\u00d7</td>' +
+          '<td class="num">' + (p.guarded
+            ? '<span class="muted">\\u2014</span>'
+            : '<strong>' + p.score.toFixed(3) + '</strong>') + '</td>' +
+          '</tr>';
+      }).join('');
     }
     if (pairFilter) {
       pairFilter.addEventListener('change', function() {
