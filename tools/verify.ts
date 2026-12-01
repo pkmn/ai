@@ -681,10 +681,20 @@ export async function serveRestoredArena(
   const turnDelayMillis = opts.turnDelayMillis ?? SERVE_TURN_DELAY_MILLIS;
   const rootDir = path.join(opts.workDir, 'arena-root');
   const builtPublic = root('public');
-  const hasBuiltPublic = fs.existsSync(path.join(builtPublic, 'index.html'));
-  const publicDir = hasBuiltPublic ? builtPublic : path.join(opts.workDir, 'public');
-  if (!hasBuiltPublic) {
-    fs.mkdirSync(publicDir, {recursive: true});
+  const publicDir = path.join(opts.workDir, 'public');
+  fs.mkdirSync(publicDir, {recursive: true});
+  if (fs.existsSync(path.join(builtPublic, 'index.html'))) {
+    const excludedLadders = path.join(builtPublic, 'arena', 'ladders');
+    const excludedTournaments = path.join(builtPublic, 'arena', 'tournaments');
+    fs.cpSync(builtPublic, publicDir, {
+      recursive: true,
+      filter: src =>
+        src !== excludedLadders &&
+        !src.startsWith(`${excludedLadders}${path.sep}`) &&
+        src !== excludedTournaments &&
+        !src.startsWith(`${excludedTournaments}${path.sep}`),
+    });
+  } else {
     log('Note: public/ is not built; run `npm run build` first for full CSS/JS assets.');
   }
 

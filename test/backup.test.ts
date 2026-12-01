@@ -563,6 +563,14 @@ describe('backups and verification', () => {
     });
     expect(res.mappedAgents).toBe(3);
     expect(res.matchesPlayed).toHaveLength(1);
+    const {matchId: playedId, ladderId: playedLadderId} = res.matchesPlayed[0];
+    expect(
+      fs.existsSync(path.join(tmpDir, 'public', 'arena', 'ladders', playedLadderId,
+        `${playedId}a.log`))
+    ).toBe(true);
+    expect(
+      fs.existsSync(root('public', 'arena', 'ladders', playedLadderId, `${playedId}a.log`))
+    ).toBe(false);
 
     const checkVps = new db.Database(vpsSqlite, {readOnly: true});
     const checkArena = new arenaDb.Database(arenaSqlite, {readOnly: true});
