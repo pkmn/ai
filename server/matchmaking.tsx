@@ -601,7 +601,7 @@ export function renderBattlesSection(
           </div>
         </div>
         <div className='sub-heading' id='mm-queue-heading'>
-          {showCross ? 'Queue' : `${scopedLadder!.name} queue`}
+          {showCross ? 'Queue' : `${scopedLadder!.name} Queue`}
         </div>
         {renderQueueTable(steps, laddersById, {hasCrossColumns: true, showCross})}
       </>
@@ -1402,7 +1402,7 @@ const CLIENT_SCRIPT = `
     if (ageTh) ageTh.classList.toggle('hide', !showCross);
     if (heading) {
       const scoped = DATA.ladders.find(function(l) { return l.id === scope; });
-      heading.textContent = showCross ? 'Queue' : (scoped ? scoped.name + ' queue' : 'Queue');
+      heading.textContent = showCross ? 'Queue' : (scoped ? scoped.name + ' Queue' : 'Queue');
     }
     document.querySelectorAll('.mm-aging-term, .mm-aging-def').forEach(function(el) {
       el.classList.toggle('hide', !showCross);

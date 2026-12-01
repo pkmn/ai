@@ -6523,7 +6523,7 @@ describe('Matchmaking observability on /arena/battles/ and /arena/ladders/', () 
     const html = await mmH.getText('/arena/battles/?slot=rby');
     expect(html).toContain('<div id="mm-cross-wrap" class="hide">');
     expect(html).toContain('id="mm-ladder-th" class="hide"');
-    expect(html).toContain('id="mm-queue-heading">RBY queue</div>');
+    expect(html).toContain('id="mm-queue-heading">RBY Queue</div>');
   });
 
   test('preserves Standings headers with .ladder-bar on /arena/ladders/rby/', async () => {
