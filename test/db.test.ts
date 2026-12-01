@@ -8223,6 +8223,55 @@ describe('ranked gate and Top-K reign invariants', () => {
     }
   });
 
+  test('freezes peak stats after retirement when later matches shift posterior Elo', () => {
+    const {db, versionIds, now} = createRankedField(3);
+    try {
+      let seq = 1;
+      // Play 20 mirror pairs between agent02 (v1) and agent03 (v2) so v1 stays provisional.
+      for (let k = 0; k < 20; k++) {
+        recordPair(db, `ret-${seq++}`, versionIds[1], versionIds[2], 'WW', now + 100 + seq * 60);
+      }
+      const before = db.db.prepare(
+        'SELECT se, max_elo, max_gxe, max_lcb FROM ladder_entries WHERE version_id = ?'
+      ).get(versionIds[1]) as {
+        se: number;
+        max_elo: number | null;
+        max_gxe: number | null;
+        max_lcb: number | null;
+      };
+      expect(before.se).toBeGreaterThan(database.RANKED_MAX_SE);
+      expect(before.max_elo).toBeNull();
+      expect(before.max_gxe).toBeNull();
+
+      // Retire agent02 while still provisional.
+      db.retireLadderEntry('gen9randombattle', 'agent02', '1.0.0', now + 50_000);
+
+      // agent03 plays heavily against anchor agent01, shifting posterior Elo/SE across the graph.
+      for (let k = 0; k < 40; k++) {
+        recordPair(
+          db, `ret-${seq++}`, versionIds[2], versionIds[0], k % 4 === 0 ? 'WL' : 'WW',
+          now + 60_000 + seq * 60
+        );
+      }
+
+      const after = db.db.prepare(
+        'SELECT se, max_elo, max_elo_at, max_gxe, max_lcb FROM ladder_entries WHERE version_id = ?'
+      ).get(versionIds[1]) as {
+        se: number;
+        max_elo: number | null;
+        max_elo_at: number | null;
+        max_gxe: number | null;
+        max_lcb: number | null;
+      };
+      expect(after.max_elo).toBeNull();
+      expect(after.max_elo_at).toBeNull();
+      expect(after.max_gxe).toBeNull();
+      expect(after.max_lcb).toBe(before.max_lcb);
+    } finally {
+      db.close();
+    }
+  });
+
   test('withholds Top-1 reign when only one project is ranked', () => {
     const field = createRankedField(7);
     try {

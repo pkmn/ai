@@ -1034,12 +1034,17 @@ function applyRatingsToEntriesAndFamilies(opts: {
   const agentIds = new Set<number>();
   for (const v of entries) {
     agentIds.add(v.agentId);
+    const isActive = v.role === 'champion' || v.role === 'challenger';
 
-    if (v.matches >= RANKED_MIN_MATCHES && (v.maxLcb === undefined || v.lcb > v.maxLcb)) {
+    if (
+      isActive &&
+      v.matches >= RANKED_MIN_MATCHES &&
+      (v.maxLcb === undefined || v.lcb > v.maxLcb)
+    ) {
       v.maxLcb = v.lcb;
     }
 
-    const isNonProvisional = v.matches >= RANKED_MIN_MATCHES && v.se <= RANKED_MAX_SE;
+    const isNonProvisional = isActive && v.matches >= RANKED_MIN_MATCHES && v.se <= RANKED_MAX_SE;
     if (isNonProvisional) {
       if (v.maxElo === undefined || v.elo > v.maxElo) {
         v.maxElo = v.elo;
