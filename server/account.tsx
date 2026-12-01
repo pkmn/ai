@@ -1711,7 +1711,7 @@ function renderStagedInfoNotice(status?: util.InfoStatus): util.Child {
         <strong><code>/info</code> telemetry: full</strong> — emits <code>win</code> and{' '}
         <code>policy</code> before every choice. If your agent also tracks <code>depth</code>,{' '}
         <code>seldepth</code>, <code>nodes</code>, or <code>nps</code>, reporting them via{' '}
-        <a href='/rules/#protocol'><code>/info</code></a> further improves spectating and replays.
+        <a href='/rules/#Protocol'><code>/info</code></a> further improves spectating and replays.
       </div>
     );
   }
@@ -1725,7 +1725,7 @@ function renderStagedInfoNotice(status?: util.InfoStatus): util.Child {
         <code>policy</code> (kept private), and any other search stats your agent can report (
         <code>depth</code>, <code>seldepth</code>, <code>nodes</code>, <code>nps</code>) before
         activating to improve spectating and aid anti-cheat (
-        <a href='/rules/#protocol'>Protocol</a>).
+        <a href='/rules/#Protocol'>Protocol</a>).
       </div>
     );
   }
@@ -1734,7 +1734,7 @@ function renderStagedInfoNotice(status?: util.InfoStatus): util.Child {
       {util.renderInfoDot(status)}
       <strong><code>/info</code> telemetry: none</strong> — no consistent <code>/info</code>{' '}
       output was detected before every choice. We strongly encourage adding{' '}
-      <a href='/rules/#protocol'><code>/info</code></a> with <code>win</code> probability,{' '}
+      <a href='/rules/#Protocol'><code>/info</code></a> with <code>win</code> probability,{' '}
       <code>policy</code> (kept private), and any other search stats your agent can report (
       <code>depth</code>, <code>seldepth</code>, <code>nodes</code>, <code>nps</code>) before
       activating to improve spectating and aid anti-cheat.
@@ -2422,7 +2422,7 @@ export function renderAccountPage(opts: {
       <section id='submission'>
         <div className='section-head'>
           <h3><a href='#submission' className='subtle'>Submission</a></h3>
-          <a href='/rules/#submission' className='section-link'>Rules</a>
+          <a href='/rules/#Submission' className='section-link'>Rules</a>
         </div>
         <form
           id='submission-form'

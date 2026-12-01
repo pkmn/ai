@@ -2013,7 +2013,7 @@ describe('account routes', () => {
         expect(html).toContain('>log</a>');
         expect(html).toContain('class="info-dot full yes"');
         expect(html).toContain('<code>/info</code> telemetry: full');
-        expect(html).toContain('/rules/#protocol');
+        expect(html).toContain('/rules/#Protocol');
         expect(html).not.toContain('class="staged-info staged-info-encourage"');
         expect(html).not.toContain('>/info</span>');
         expect(html).not.toContain('gen1ou (14t');
@@ -2157,7 +2157,7 @@ describe('account routes', () => {
         expect(stagedNoneHtml).toContain('<code>policy</code>');
         expect(stagedNoneHtml).toContain('spectating');
         expect(stagedNoneHtml).toContain('anti-cheat');
-        expect(stagedNoneHtml).toContain('/rules/#protocol');
+        expect(stagedNoneHtml).toContain('/rules/#Protocol');
         expect(
           (await realFetch(`${baseUrl}/api/account/versions/${vNoneId}/discard`, {
             method: 'POST',
@@ -2199,7 +2199,7 @@ describe('account routes', () => {
         expect(stagedPartialHtml).toContain('<code>policy</code>');
         expect(stagedPartialHtml).toContain('spectating');
         expect(stagedPartialHtml).toContain('anti-cheat');
-        expect(stagedPartialHtml).toContain('/rules/#protocol');
+        expect(stagedPartialHtml).toContain('/rules/#Protocol');
         const actRes = await realFetch(`${baseUrl}/api/account/versions/${v2Id}/activate`, {
           method: 'POST',
           headers: {Cookie: cookieFor('pre'), Accept: 'application/json'},
@@ -3065,7 +3065,7 @@ describe('account routes', () => {
       expect(res.status).toBe(200);
       const html = await res.text();
       expect(html.match(/class="account-bar-row"/g)).toHaveLength(2);
-      expect(html).toContain('<a href="/rules/#submission" class="section-link">Rules</a>');
+      expect(html).toContain('<a href="/rules/#Submission" class="section-link">Rules</a>');
     });
 
     test('gates /account active rank on ranked threshold and labels ranked-unsettled', async () => {
