@@ -365,6 +365,7 @@ async function smokeTestServer(sqlitePath: string, publicDir: string): Promise<s
   } finally {
     await new Promise<void>(resolve => {
       if (server?.listening) {
+        server.closeAllConnections();
         server.close(() => resolve());
       } else {
         resolve();
@@ -482,7 +483,13 @@ export async function verifyArenaBackup(
   }
 
   const opened = new arenaDb.Database(sqlitePath, {readOnly: true});
-  opened.close();
+  try {
+    opened.listLocalAgents();
+    opened.listOutbox();
+    opened.listIncompleteMatchCheckpoints();
+  } finally {
+    opened.close();
+  }
 
   return {
     source: opts.source ?? backupPath,
@@ -519,7 +526,7 @@ export async function verifyLogArchive(
 
 function defaultListGcs(prefix: string, recursive = false): string {
   const args = ['storage', 'ls', ...(recursive ? ['-r'] : []), '-l', prefix];
-  return execFileSync('gcloud', args, {encoding: 'utf8'});
+  return execFileSync('gcloud', args, {encoding: 'utf8', maxBuffer: 32 * 1024 * 1024});
 }
 
 function defaultDownloadGcs(uri: string, destPath: string): void {

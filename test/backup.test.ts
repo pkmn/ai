@@ -57,6 +57,7 @@ async function startTestServer(
     baseUrl: `http://127.0.0.1:${addr.port}`,
     close: async () => {
       handle.close();
+      server.closeAllConnections();
       await new Promise<void>(resolve => server.close(() => resolve()));
     },
   };
