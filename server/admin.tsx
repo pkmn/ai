@@ -3224,7 +3224,7 @@ function buildAuthorProjectsFromDb(database: db.Database): Map<string, AuthorPro
   return out;
 }
 
-const ARENA_REGISTRATION_PREFIX = /^\[Arena\]\s*/i;
+const ARENA_REGISTRATION_PREFIX = /^\s*\[Arena\]\s*/i;
 
 function formatRegistrationTitle(title: string): string {
   const stripped = title.replace(ARENA_REGISTRATION_PREFIX, '').trim();

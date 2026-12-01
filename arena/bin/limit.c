@@ -164,6 +164,7 @@ static uint64_t sum_uid_gpu_millis(const struct kinfo_proc *procs, size_t count,
             if (CFStringGetCString((CFStringRef)creator_ref, creator, sizeof(creator),
                                    kCFStringEncodingUTF8) &&
                 sscanf(creator, "pid %ld,", &creator_pid) == 1 &&
+                creator_pid > 0 && creator_pid <= INT32_MAX &&
                 pid_in_kinfo((pid_t)creator_pid, procs, count, self_pid)) {
               uint64_t client_ns = read_client_gpu_ns(child);
               if (client_ns > 0) {
@@ -303,9 +304,9 @@ static void kill_all_target_procs(uid_t target_uid, pid_t child_pg) {
 }
 
 static void write_state_u64(const char *prefix, const char *slot, unsigned long long value) {
-  // Write authoritative telemetry atomically to `/opt/arena/state/peak_ram_%s` and
-  // `/opt/arena/state/cpu_millis_%s` via `O_DIRECTORY | O_NOFOLLOW`, a temp file, and `renameat`
-  // so symlink swaps fail closed and `arbiter.ts` never observes an ENOENT or truncated gap.
+  // Write authoritative telemetry atomically to `/opt/arena/state/{peak_ram,cpu_millis,gpu_millis}_%s`
+  // via `O_DIRECTORY | O_NOFOLLOW`, a temp file, and `renameat` so symlink swaps fail closed and
+  // `arbiter.ts` never observes an ENOENT or truncated gap.
   int dir_fd = open("/opt/arena/state", O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
   if (dir_fd < 0) return;
   char file_name[48];
@@ -318,6 +319,7 @@ static void write_state_u64(const char *prefix, const char *slot, unsigned long 
     close(dir_fd);
     return;
   }
+  (void)fchmod(fd, 0644);
   char buf[32];
   int len = snprintf(buf, sizeof(buf), "%llu\n", value);
   int ok = 0;

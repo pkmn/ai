@@ -2115,8 +2115,9 @@ export function createLivePrivacyState(
 // redacts `pools` team hashes while ladders are active (keeping only `'P1'`/`'P2'` provenance),
 // and strips spectator log lines on non-`random` ladders so private/harvested sets stay hidden.
 // On non-`random` ladders, live per-turn telemetry (`lastTurnMillis`, `meanTurnMillis`, `ram`,
-// `cpuCores`) and committed `win%` are also rounded/jittered once per decision to shrink covert
-// exfiltration channels while leaving `random` ladders, tournaments, and post-game records exact.
+// `cpuCores`, `gpuPercent`) and committed `win%` are also rounded/jittered once per decision to
+// shrink covert exfiltration channels while leaving `random` ladders, tournaments, and post-game
+// records exact.
 export function sanitizeLiveMatch(
   input: LiveMatchInput,
   allowViewer: boolean,
