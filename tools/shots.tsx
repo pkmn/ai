@@ -1074,7 +1074,7 @@ export function buildScenarios(wikiSha: string): Scenario[] {
       path: '/arena/battles/',
       act: async page => {
         await page.locator('#matchmaking-details > summary').click();
-        await page.locator('label[for="mms-vgc"]').click();
+        await page.locator('input[name="mmscope"][data-slot="vgc"] + label').click();
         await page.locator('#mm-queue-tbody button[data-wtl-step="0"][data-wtl="W"]').click();
       },
     },

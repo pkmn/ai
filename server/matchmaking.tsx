@@ -330,10 +330,19 @@ export function renderBattlesSection(
   const playable = snapshot.playableLadders;
   if (playable.length === 0) return undefined;
 
-  const hasInitialSlot = initialSlot !== 'all' && playable.some(l => l.slot === initialSlot);
-  const scope = hasInitialSlot ? initialSlot : 'all';
+  const matchedLadder = initialSlot === 'all'
+    ? undefined
+    : (playable.find(l => l.slot === initialSlot && l.status === 'active') ??
+      playable.find(l => l.slot === initialSlot));
+  const scope = matchedLadder ? matchedLadder.id : 'all';
   const showCross = scope === 'all';
   const laddersById = new Map(playable.map(l => [l.id, l]));
+  const slotCounts = new Map<db.LadderSlot, number>();
+  for (const l of playable) slotCounts.set(l.slot, (slotCounts.get(l.slot) ?? 0) + 1);
+  const labelFor = (l: arena.MatchmakingLadderSummary): string =>
+    (slotCounts.get(l.slot) ?? 0) > 1 && l.status === 'settling'
+      ? `${l.name} (settling)`
+      : l.name;
 
   const sortedSummaries = playable.slice().sort((a, b) => {
     const sa = a.starved ? 1 : 0;
@@ -342,7 +351,7 @@ export function renderBattlesSection(
     return (b.topPair?.breakdown.score ?? 0) - (a.topPair?.breakdown.score ?? 0);
   });
 
-  const scopedLadder = showCross ? undefined : playable.find(l => l.slot === scope);
+  const scopedLadder = matchedLadder;
   const steps = ratings.projectExpectedMatchQueue(
     showCross ? playable.map(l => l.matchState!) : [scopedLadder!.matchState!],
     snapshot.globalMatchCount,
@@ -409,11 +418,12 @@ export function renderBattlesSection(
                         <input
                           type='radio'
                           name='mmscope'
-                          id={`mms-${l.slot}`}
-                          value={l.slot}
-                          checked={scope === l.slot}
+                          id={`mms-${l.id}`}
+                          value={l.id}
+                          data-slot={l.slot}
+                          checked={scope === l.id}
                         />
-                        <label htmlFor={`mms-${l.slot}`}>{l.name}</label>
+                        <label htmlFor={`mms-${l.id}`}>{labelFor(l)}</label>
                       </li>
                     </>
                   ))}
@@ -468,7 +478,7 @@ export function renderBattlesSection(
                     const tp = l.topPair;
                     return (
                       <tr>
-                        <td>{idx === 0 ? <strong>{l.name}</strong> : l.name}</td>
+                        <td>{idx === 0 ? <strong>{labelFor(l)}</strong> : labelFor(l)}</td>
                         <td className='num'>{l.activeCount}</td>
                         <td className='num'>
                           <span className='mini-bar-wrap'>
@@ -618,7 +628,7 @@ export function renderLadderSection(
 
   const payload: ClientPayload = {
     page: 'ladder',
-    initialScope: ladder.slot,
+    initialScope: ladder.id,
     globalMatchCount: snapshot.globalMatchCount,
     exploit: snapshot.exploit,
     agingRate: snapshot.agingRate,
@@ -1260,7 +1270,7 @@ const CLIENT_SCRIPT = `
   function runProjection(targetScope, totalSteps) {
     const list = targetScope === 'all'
       ? DATA.ladders
-      : DATA.ladders.filter(function(l) { return l.slot === targetScope; });
+      : DATA.ladders.filter(function(l) { return l.id === targetScope; });
     const K = list.length;
     const sims = list.map(function(l) {
       return {
@@ -1358,7 +1368,7 @@ const CLIENT_SCRIPT = `
     if (ladderTh) ladderTh.classList.toggle('hide', !showCross);
     if (ageTh) ageTh.classList.toggle('hide', !showCross);
     if (heading) {
-      const scoped = DATA.ladders.find(function(l) { return l.slot === scope; });
+      const scoped = DATA.ladders.find(function(l) { return l.id === scope; });
       heading.textContent = showCross ? 'Queue' : (scoped ? scoped.name + ' queue' : 'Queue');
     }
     document.querySelectorAll('.mm-aging-term, .mm-aging-def').forEach(function(el) {

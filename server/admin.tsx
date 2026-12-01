@@ -2233,11 +2233,12 @@ export function buildAdminSnapshot(
   discordRoleMembersByAgent?: ReadonlyMap<number, AgentDiscordMember[]>
 ): AdminSnapshot {
   const currentLadders = database.getCurrentLadders();
+  const settlingLadders = database.getPlayableLadders().filter(l => l.status === 'settling');
   const ladderSummaries = database.getLadderAdminSummaries(now);
   const arenaState = arenaHandle?.getState();
   const mmSnap = arena.buildMatchmakingSnapshot(database, {
     scheduler: arenaState && !arenaState.stale ? arenaState.scheduler : undefined,
-    ladders: currentLadders,
+    ladders: settlingLadders.length > 0 ? [...currentLadders, ...settlingLadders] : currentLadders,
     resolveHref: slug => `/projects/${encodeURIComponent(slug)}/`,
   });
   const mmByLadder = new Map(mmSnap.ladders.map(l => [l.id, l]));

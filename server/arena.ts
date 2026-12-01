@@ -1537,7 +1537,7 @@ export function buildMatchmakingSnapshot(
 ): MatchmakingSnapshot {
   const {scheduler, resolveHref} = opts;
   const includeAging = opts.includeAging ?? true;
-  const currentLadders = opts.ladders ?? database.getCurrentLadders();
+  const currentLadders = opts.ladders ?? database.getPlayableLadders();
   const seqFallback = includeAging && !scheduler
     ? database.getLadderMatchSequenceSummary(currentLadders.map(l => l.id))
     : undefined;
@@ -1555,8 +1555,14 @@ export function buildMatchmakingSnapshot(
   for (const ladder of currentLadders) {
     const entries = database.getLeaderboardEntries(ladder.id);
     const pairAggs = database.getPairAggregatesForLadder(ladder.id);
+    const playableAgents = ladder.team === 'pools'
+      ? new Set(entries.filter(e => e.role !== 'retired').map(e => e.agentId))
+      : undefined;
     const rosterIds = ladder.team === 'pools'
-      ? new Set(database.getActiveRosterForLadder(ladder.id).map(r => r.agentId))
+      ? new Set(
+        database.getPlayableRosterForLadder(ladder.id, ladder.status, playableAgents!)
+          .map(r => r.agentId)
+      )
       : undefined;
 
     const indexByVersion = new Map<number, number>();
