@@ -1655,10 +1655,7 @@ export class Coordinator {
   }
 
   getSchedulerSnapshot(nowSeconds = Math.floor(Date.now() / 1000)): arena.SchedulerSnapshot {
-    const lastMatchByLadder: Record<string, number> = {};
-    for (const ladderId of this.statusByLadderId.keys()) {
-      lastMatchByLadder[ladderId] = this.stateDb.getLastGlobalMatchSequence(ladderId);
-    }
+    const {globalMatchCount, lastMatchByLadder} = this.stateDb.getLadderSequenceSummary();
     const hotVersionIds = this.stateDb.listLocalAgents('hot').map(a => a.versionId);
     const unavailable = new Set<number>(this.lastUnavailableVersions);
     for (const [vid, until] of this.brokenUntilByVersion) {
@@ -1669,7 +1666,7 @@ export class Coordinator {
       unavailable.add(staged.versionId);
     }
     return {
-      globalMatchCount: this.stateDb.getGlobalMatchCount(),
+      globalMatchCount,
       lastMatchByLadder,
       hotVersionIds,
       unavailableVersionIds: Array.from(unavailable),

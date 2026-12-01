@@ -48,3 +48,18 @@ export function getGlobalMatchCount(db: DatabaseSync): number {
   ).get() as {total: number};
   return row.total;
 }
+
+export function getLadderSequenceSummary(
+  db: DatabaseSync
+): {globalMatchCount: number; lastMatchByLadder: Record<string, number>} {
+  const rows = db.prepare(
+    'SELECT format, next_seq, last_global_match_seq FROM ladder_counters'
+  ).all() as Array<{format: string; next_seq: number; last_global_match_seq: number}>;
+  let globalMatchCount = 0;
+  const lastMatchByLadder: Record<string, number> = {};
+  for (const r of rows) {
+    globalMatchCount += r.next_seq;
+    lastMatchByLadder[r.format] = r.last_global_match_seq;
+  }
+  return {globalMatchCount, lastMatchByLadder};
+}

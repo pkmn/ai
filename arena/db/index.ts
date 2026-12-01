@@ -111,6 +111,13 @@ export class Database extends baseDb.SqliteDatabase {
   getGlobalMatchCount(): number {
     return counters.getGlobalMatchCount(this.db);
   }
+
+  getLadderSequenceSummary(): {
+    globalMatchCount: number;
+    lastMatchByLadder: Record<string, number>;
+  } {
+    return counters.getLadderSequenceSummary(this.db);
+  }
 }
 
 export {classifyMigrationSql} from '../../db';

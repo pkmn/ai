@@ -2773,4 +2773,22 @@ describe('Coordinator', () => {
       h.stateDb.close();
     }
   });
+
+  test('getSchedulerSnapshot reads persisted ladder_counters before first scheduling pass', () => {
+    const h = createMockCoordHarness('scheduler-startup');
+    try {
+      h.stateDb.nextMatchSequence('gen1ou20261109');
+      h.stateDb.nextMatchSequence('gen9vgc20261109');
+      h.stateDb.nextMatchSequence('gen1ou20261109');
+
+      const snap = h.coord.getSchedulerSnapshot();
+      expect(snap.globalMatchCount).toBe(3);
+      expect(snap.lastMatchByLadder).toEqual({
+        gen1ou20261109: 3,
+        gen9vgc20261109: 2,
+      });
+    } finally {
+      h.stateDb.close();
+    }
+  });
 });
