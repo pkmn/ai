@@ -130,7 +130,7 @@ h3 {
 }
 
 .warn {
-  color: var(--text-yellow);
+  color: var(--ai-p2);
   font-weight: bold;
 }
 
@@ -861,7 +861,7 @@ table.hl-res .col-res {
 }
 
 .wtl-btn.active-t {
-  color: var(--text-yellow);
+  color: var(--ai-p2);
   font-weight: bold;
   background-color: color-mix(in oklab, var(--orb-yellow) 16%, var(--bg-color));
 }
