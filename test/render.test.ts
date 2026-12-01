@@ -6268,132 +6268,117 @@ describe('GPU telemetry display threshold', () => {
 });
 
 describe('non-provisional profile peaks and Top-1 reign', () => {
-  test('shows Peak and Top 1 reign once non-provisional, Provisional before ranked', async () => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-render-peak-'));
+  function setupProfilePeakFixture(tmpDir: string) {
     const tmpPublic = path.join(tmpDir, 'public');
     seedStaticPublicAssets(tmpPublic);
     const db = new Database(':memory:', {now: DAY_1});
+    db.syncLadders(undefined, DAY_1);
+    syncTestProjects(db, path.join(tmpDir, 'avatars'), DAY_1);
+    forceLadderActive(db, 'gen1ou20261109');
+    const metamon = db.getAgentBySlug('metamon')!;
+    const foulPlay = db.getAgentBySlug('foul-play')!;
+
+    const v1 = db.createSubmission({
+      agentId: metamon.id,
+      version: '1.0.0',
+      package: 'bundle',
+      url: 'https://github.com/pkmn/mm.tar.zst',
+      sha256: 'a'.repeat(64),
+      ladderIds: ['gen1ou20261109'],
+      now: DAY_1 + 10,
+    });
+    db.applySubmissionStatus({versionId: v1.id, smokeStatus: 'passed', now: DAY_1 + 20});
+    const v2 = db.createSubmission({
+      agentId: foulPlay.id,
+      version: '1.0.0',
+      package: 'bundle',
+      url: 'https://github.com/pkmn/fp.tar.zst',
+      sha256: 'b'.repeat(64),
+      ladderIds: ['gen1ou20261109'],
+      now: DAY_1 + 10,
+    });
+    db.applySubmissionStatus({versionId: v2.id, smokeStatus: 'passed', now: DAY_1 + 20});
+    db.setLadderAnchor('gen1ou20261109', 'foul-play', '1.0.0', DAY_1 + 30);
+
+    const recordGame = (k: number, outcome: 'W' | 'L') => {
+      db.recordCompletedMatch({
+        match: {
+          id: `gen1ou-${String(k).padStart(6, '0')}`,
+          ladderId: 'gen1ou20261109',
+          p1VersionId: v1.id,
+          p2VersionId: v2.id,
+          seed: `1,2,3,${k}`,
+          game1Outcome: outcome,
+          game2Outcome: outcome,
+          category: `${outcome}${outcome}`,
+          game1Turns: 20,
+          game2Turns: 20,
+          game1EndReason: 'normal',
+          game2EndReason: 'normal',
+          p1Game1PeakRam: 256,
+          p1Game2PeakRam: 256,
+          p2Game1PeakRam: 256,
+          p2Game2PeakRam: 256,
+          p1Game1BankSeconds: 120,
+          p1Game2BankSeconds: 120,
+          p2Game1BankSeconds: 120,
+          p2Game2BankSeconds: 120,
+          p1Game1MeanTurnMillis: 50,
+          p1Game2MeanTurnMillis: 50,
+          p2Game1MeanTurnMillis: 50,
+          p2Game2MeanTurnMillis: 50,
+          completedAt: DAY_1 + 100 + k * 120,
+        },
+      });
+    };
+
+    return {db, tmpPublic, recordGame};
+  }
+
+  test('shows Provisional peak on profile before clearing ranked gate', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-render-peak-prov-'));
+    const {db, tmpPublic, recordGame} = setupProfilePeakFixture(tmpDir);
     try {
-      db.syncLadders(undefined, DAY_1);
-      syncTestProjects(db, path.join(tmpDir, 'avatars'), DAY_1);
-      forceLadderActive(db, 'gen1ou20261109');
-      const metamon = db.getAgentBySlug('metamon')!;
-      const foulPlay = db.getAgentBySlug('foul-play')!;
-
-      const v1 = db.createSubmission({
-        agentId: metamon.id,
-        version: '1.0.0',
-        package: 'bundle',
-        url: 'https://github.com/pkmn/mm.tar.zst',
-        sha256: 'a'.repeat(64),
-        ladderIds: ['gen1ou20261109'],
-        now: DAY_1 + 10,
-      });
-      db.applySubmissionStatus({versionId: v1.id, smokeStatus: 'passed', now: DAY_1 + 20});
-      const v2 = db.createSubmission({
-        agentId: foulPlay.id,
-        version: '1.0.0',
-        package: 'bundle',
-        url: 'https://github.com/pkmn/fp.tar.zst',
-        sha256: 'b'.repeat(64),
-        ladderIds: ['gen1ou20261109'],
-        now: DAY_1 + 10,
-      });
-      db.applySubmissionStatus({versionId: v2.id, smokeStatus: 'passed', now: DAY_1 + 20});
-      db.setLadderAnchor('gen1ou20261109', 'foul-play', '1.0.0', DAY_1 + 30);
-
-      for (let k = 1; k <= 3; k++) {
-        db.recordCompletedMatch({
-          match: {
-            id: `gen1ou-${String(k).padStart(6, '0')}`,
-            ladderId: 'gen1ou20261109',
-            p1VersionId: v1.id,
-            p2VersionId: v2.id,
-            seed: `1,2,3,${k}`,
-            game1Outcome: 'W',
-            game2Outcome: 'W',
-            category: 'WW',
-            game1Turns: 20,
-            game2Turns: 20,
-            game1EndReason: 'normal',
-            game2EndReason: 'normal',
-            p1Game1PeakRam: 256,
-            p1Game2PeakRam: 256,
-            p2Game1PeakRam: 256,
-            p2Game2PeakRam: 256,
-            p1Game1BankSeconds: 120,
-            p1Game2BankSeconds: 120,
-            p2Game1BankSeconds: 120,
-            p2Game2BankSeconds: 120,
-            p1Game1MeanTurnMillis: 50,
-            p1Game2MeanTurnMillis: 50,
-            p2Game1MeanTurnMillis: 50,
-            p2Game2MeanTurnMillis: 50,
-            completedAt: DAY_1 + 100 + k * 120,
-          },
-        });
-      }
-
-      const hProv = await startRenderHarness({db, publicDir: tmpPublic, now: NOW});
+      for (let k = 1; k <= 3; k++) recordGame(k, 'W');
+      const h = await startRenderHarness({db, publicDir: tmpPublic, now: NOW});
       try {
-        const provHtml = await hProv.getText('/projects/metamon/');
+        const provHtml = await h.getText('/projects/metamon/');
         expect(provHtml).toContain('>Provisional<');
         expect(provHtml).not.toContain('>Unsettled<');
       } finally {
-        await hProv.close();
+        await h.close();
       }
+    } finally {
+      db.close();
+      fs.rmSync(tmpDir, {recursive: true, force: true});
+    }
+  });
 
+  test('shows Peak with Top 1 reign on profile once non-provisional', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-render-peak-ranked-'));
+    const {db, tmpPublic, recordGame} = setupProfilePeakFixture(tmpDir);
+    try {
       let rankedOnce = false;
-      for (let k = 4; k <= 60; k++) {
-        const g = k % 3 === 0 ? 'L' : 'W';
-        db.recordCompletedMatch({
-          match: {
-            id: `gen1ou-${String(k).padStart(6, '0')}`,
-            ladderId: 'gen1ou20261109',
-            p1VersionId: v1.id,
-            p2VersionId: v2.id,
-            seed: `1,2,3,${k}`,
-            game1Outcome: g,
-            game2Outcome: g,
-            category: `${g}${g}`,
-            game1Turns: 20,
-            game2Turns: 20,
-            game1EndReason: 'normal',
-            game2EndReason: 'normal',
-            p1Game1PeakRam: 256,
-            p1Game2PeakRam: 256,
-            p2Game1PeakRam: 256,
-            p2Game2PeakRam: 256,
-            p1Game1BankSeconds: 120,
-            p1Game2BankSeconds: 120,
-            p2Game1BankSeconds: 120,
-            p2Game2BankSeconds: 120,
-            p1Game1MeanTurnMillis: 50,
-            p1Game2MeanTurnMillis: 50,
-            p2Game1MeanTurnMillis: 50,
-            p2Game2MeanTurnMillis: 50,
-            completedAt: DAY_1 + 100 + k * 120,
-          },
-        });
+      for (let k = 1; k <= 60; k++) {
+        recordGame(k, k >= 4 && k % 3 === 0 ? 'L' : 'W');
         const cur = db.getLeaderboardEntries('gen1ou20261109');
         if (cur.every(e => e.rankCurrent !== undefined)) {
           if (rankedOnce) break;
           rankedOnce = true;
         }
       }
-
       const top = db.getLeaderboardEntries('gen1ou20261109').find(e => e.rankCurrent === 1)!;
       expect(top.settledAt).toBeUndefined();
 
-      const hRanked = await startRenderHarness({db, publicDir: tmpPublic, now: NOW});
+      const h = await startRenderHarness({db, publicDir: tmpPublic, now: NOW});
       try {
-        const rankedHtml = await hRanked.getText(`/projects/${top.agentSlug}/`);
+        const rankedHtml = await h.getText(`/projects/${top.agentSlug}/`);
         expect(rankedHtml).not.toContain('>Unsettled<');
         expect(rankedHtml).toContain('<strong>#1</strong>');
         expect(rankedHtml).toContain('<strong>Top 1</strong>');
         expect(rankedHtml).toContain('Official #1 (rank = 1, &gt; 1 ranked)');
       } finally {
-        await hRanked.close();
+        await h.close();
       }
     } finally {
       db.close();

@@ -93,6 +93,7 @@ async function startSurveyServer(opts?: {staffDiscordIds?: string[]}): Promise<T
   const addr = server.address() as net.AddressInfo;
   handle.baseUrl = `http://127.0.0.1:${addr.port}`;
   handle.close = async () => {
+    server.closeAllConnections();
     await new Promise<void>(resolve => server.close(() => resolve()));
     database.close();
   };
@@ -118,129 +119,125 @@ afterEach(async () => {
 });
 
 describe('server/survey', () => {
-  test('redirects /arena/survey and gates signed-out and non-guild visitors', async () => {
+  test('redirects /arena/survey to /arena/survey/', async () => {
     const srv = await startSurveyServer();
-
-    const redir = await fetch(`${srv.baseUrl}/arena/survey`, {redirect: 'manual'});
-    expect(redir.status).toBe(301);
-    expect(redir.headers.get('location')).toBe('/arena/survey/');
-
-    const signedOutHtml = await fetch(`${srv.baseUrl}/arena/survey/`);
-    expect(signedOutHtml.status).toBe(200);
-    const outBody = await signedOutHtml.text();
-    expect(outBody).toContain('/auth/discord?return_to=%2Farena%2Fsurvey%2F');
-    expect(outBody).toContain('Sign in with Discord');
-    expect(outBody).not.toContain('id="pane-results"');
-    expect(outBody).not.toContain('id="pane-form"');
-
-    const signedOutJson = await fetch(`${srv.baseUrl}/arena/survey.json`);
-    expect(signedOutJson.status).toBe(401);
-
-    const outsiderCookie = makeCookie({discord: {id: '999999', username: 'outsider'}});
-    const forbiddenHtml = await fetch(`${srv.baseUrl}/arena/survey/`, {
-      headers: {Cookie: outsiderCookie},
-    });
-    expect(forbiddenHtml.status).toBe(403);
-    const forbiddenBody = await forbiddenHtml.text();
-    expect(forbiddenBody).toContain('403');
-    expect(forbiddenBody).not.toContain('not currently a member');
-
-    const forbiddenJson = await fetch(`${srv.baseUrl}/arena/survey/index.json`, {
-      headers: {Cookie: outsiderCookie},
-    });
-    expect(forbiddenJson.status).toBe(403);
+    const res = await fetch(`${srv.baseUrl}/arena/survey`, {redirect: 'manual'});
+    expect(res.status).toBe(301);
+    expect(res.headers.get('location')).toBe('/arena/survey/');
   });
 
-  test('auto-locks entered formats via Discord or GitHub cookie and supports edits', async () => {
+  test('renders Discord sign-in prompt on /arena/survey/ when signed out', async () => {
     const srv = await startSurveyServer();
+    const res = await fetch(`${srv.baseUrl}/arena/survey/`);
+    expect(res.status).toBe(200);
+    const body = await res.text();
+    expect(body).toContain('/auth/discord?return_to=%2Farena%2Fsurvey%2F');
+    expect(body).toContain('Sign in with Discord');
+    expect(body).not.toContain('id="pane-results"');
+    expect(body).not.toContain('id="pane-form"');
+  });
 
-    // open_cover is linked via developers.discord_id -> Magpie (active on RBY).
+  test('returns 401 on /arena/survey.json when signed out', async () => {
+    const srv = await startSurveyServer();
+    const res = await fetch(`${srv.baseUrl}/arena/survey.json`);
+    expect(res.status).toBe(401);
+  });
+
+  test('returns generic 403 HTML page for non-guild Discord visitors', async () => {
+    const srv = await startSurveyServer();
+    const outsiderCookie = makeCookie({discord: {id: '999999', username: 'outsider'}});
+    const res = await fetch(`${srv.baseUrl}/arena/survey/`, {
+      headers: {Cookie: outsiderCookie},
+    });
+    expect(res.status).toBe(403);
+    const body = await res.text();
+    expect(body).toContain('403');
+    expect(body).not.toContain('not currently a member');
+  });
+
+  test('returns 403 on /arena/survey/index.json for non-guild Discord visitors', async () => {
+    const srv = await startSurveyServer();
+    const outsiderCookie = makeCookie({discord: {id: '999999', username: 'outsider'}});
+    const res = await fetch(`${srv.baseUrl}/arena/survey/index.json`, {
+      headers: {Cookie: outsiderCookie},
+    });
+    expect(res.status).toBe(403);
+  });
+
+  test('renders empty zero-respondent state on HTML', async () => {
+    const srv = await startSurveyServer();
+    const memberCookie = makeCookie({discord: {id: '100003', username: 'member_only'}});
+    const res = await fetch(`${srv.baseUrl}/arena/survey/`, {
+      headers: {Cookie: memberCookie},
+    });
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    expect(html).toContain('0 respondents');
+  });
+
+  test('returns zero respondentCount on /arena/survey.json when empty', async () => {
+    const srv = await startSurveyServer();
+    const memberCookie = makeCookie({discord: {id: '100003', username: 'member_only'}});
+    const res = await fetch(`${srv.baseUrl}/arena/survey.json`, {
+      headers: {Cookie: memberCookie},
+    });
+    expect(res.status).toBe(200);
+    const json = await res.json() as {
+      results: survey.ResultsSummary;
+      response?: unknown;
+    };
+    expect(json.results.respondentCount).toBe(0);
+    expect(json.response).toBeUndefined();
+  });
+
+  test('auto-locks entered ladder formats via linked Discord ID', async () => {
+    const srv = await startSurveyServer();
     const openCoverCookie = makeCookie({discord: {id: '100001', username: 'open_cover'}});
-    const pageRes = await fetch(`${srv.baseUrl}/arena/survey/`, {
+    const res = await fetch(`${srv.baseUrl}/arena/survey/`, {
       headers: {Cookie: openCoverCookie},
     });
-    expect(pageRes.status).toBe(200);
-    const html = await pageRes.text();
+    expect(res.status).toBe(200);
+    const html = await res.text();
     expect(html).toContain('Already Entered');
     expect(html).toContain('(Magpie)');
     expect(html).toContain('href="/arena/ladders/rby/"');
     expect(html).not.toContain('id="pane-responses"');
     expect(html).not.toContain('Staff');
+  });
 
-    // Submit with modifiers on locked RBY plus GSC interested and notes.
-    const post1 = await fetch(`${srv.baseUrl}/api/survey`, {
-      method: 'POST',
-      headers: {
-        Cookie: openCoverCookie,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        picks: {
-          rby: {level: 'none', mods: ['blitz', 'limited']}, // locked -> forced to 'entered'
-          gsc: {level: 'interested', mods: ['limited']},
-          bss: {level: 'none', mods: ['draft']}, // cleared because level is 'none'
-        },
-        notes: '  RBY Limited sounds great  ',
-      }),
+  test('auto-locks scheduled tournament format entries', async () => {
+    const srv = await startSurveyServer();
+    const magpie = srv.db.getAgentBySlug('magpie')!;
+    const v1 = srv.db.getVersionsForAgent(magpie.id)[0];
+    srv.db.upsertTournament({
+      id: 'tour-bss-1',
+      name: 'Champions BSS Open',
+      format: 'gen9championsbssregma',
+      version: '0.11.0',
+      gamesPerMatchup: 10,
+      parallelTables: 1,
+      hardware: 'Mac mini M4',
+      status: 'scheduled',
+      startsAt: 1_760_100_000,
     });
-    expect(post1.status).toBe(200);
-    const data1 = await post1.json() as {
-      ok: boolean;
-      response: {
-        picks: Record<string, {level: string; mods: string[]}>;
-        notes: string;
-        createdAt: number;
-        updatedAt: number;
-      };
-      results: survey.ResultsSummary;
-      responses?: unknown;
-    };
-    expect(data1.ok).toBe(true);
-    expect(data1.responses).toBeUndefined();
-    expect(data1.response.picks).toEqual({
-      rby: {level: 'entered', mods: ['blitz', 'limited']},
-      gsc: {level: 'interested', mods: ['limited']},
-    });
-    expect(data1.response.notes).toBe('RBY Limited sounds great');
-    expect(data1.response.createdAt).toBe(1_760_000_100);
-    expect(data1.results.respondentCount).toBe(1);
-    const rbyAgg = data1.results.formats.find(f => f.id === 'rby')!;
-    expect(rbyAgg).toMatchObject({
-      entered: 1, support: 0, interested: 0, total: 1, blitz: 1, limited: 1,
+    srv.db.upsertTournamentEntrant({
+      tournamentId: 'tour-bss-1',
+      agentId: magpie.id,
+      versionId: v1.id,
+      seed: 1,
     });
 
-    // Edit response later: created_at preserved, updated_at advances.
-    srv.now = 1_760_000_500;
-    const post2 = await fetch(`${srv.baseUrl}/api/survey`, {
-      method: 'POST',
-      headers: {
-        Cookie: openCoverCookie,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        picks: {
-          rby: {level: 'entered', mods: ['blitz']},
-          gsc: {level: 'support', mods: []},
-        },
-        notes: 'Edited note',
-      }),
+    const openCoverCookie = makeCookie({discord: {id: '100001', username: 'open_cover'}});
+    const res = await fetch(`${srv.baseUrl}/arena/survey.json`, {
+      headers: {Cookie: openCoverCookie},
     });
-    expect(post2.status).toBe(200);
-    const data2 = await post2.json() as {
-      response: {createdAt: number; updatedAt: number; notes: string};
-      results: survey.ResultsSummary;
-    };
-    expect(data2.response.createdAt).toBe(1_760_000_100);
-    expect(data2.response.updatedAt).toBe(1_760_000_500);
-    expect(data2.response.notes).toBe('Edited note');
-    expect(data2.results.respondentCount).toBe(1);
-    expect(data2.results.formats.find(f => f.id === 'gsc')).toMatchObject({
-      support: 1,
-      interested: 0,
-      limited: 0,
-    });
+    expect(res.status).toBe(200);
+    const json = await res.json() as {enteredFormats: string[]};
+    expect(json.enteredFormats).toEqual(['rby', 'bss']);
+  });
 
-    // GitHub fallback: pmariglia has no linked discord_id in DB, but cookie carries GH login.
+  test('resolves linked project via GitHub cookie fallback', async () => {
+    const srv = await startSurveyServer();
     const foulPlay = srv.db.getAgentBySlug('foul-play')!;
     srv.db.setAgentLadders(foulPlay.id, ['sv'], 1_760_000_000);
     const fpv = srv.db.createSubmission({
@@ -258,34 +255,166 @@ describe('server/survey', () => {
       github: {id: 2, login: 'pmariglia'},
       discord: {id: '100002', username: 'pmariglia'},
     });
-    const fpJsonRes = await fetch(`${srv.baseUrl}/arena/survey.json`, {
+    const res = await fetch(`${srv.baseUrl}/arena/survey.json`, {
       headers: {Cookie: ghFallbackCookie},
     });
-    expect(fpJsonRes.status).toBe(200);
-    const fpJson = await fpJsonRes.json() as {
+    expect(res.status).toBe(200);
+    const json = await res.json() as {
       project?: {slug: string; name: string};
       enteredFormats: string[];
       responses?: unknown;
     };
-    expect(fpJson.project).toEqual({slug: 'foul-play', name: 'Foul Play'});
-    expect(fpJson.enteredFormats).toEqual(['sv']);
-    expect(fpJson.responses).toBeUndefined();
+    expect(json.project).toEqual({slug: 'foul-play', name: 'Foul Play'});
+    expect(json.enteredFormats).toEqual(['sv']);
+    expect(json.responses).toBeUndefined();
   });
 
-  test('validates POST /api/survey strictly and enforces CSRF and auth boundaries', async () => {
+  test('saves POST /api/survey while enforcing locked entered formats', async () => {
     const srv = await startSurveyServer();
-    const memberCookie = makeCookie({discord: {id: '100003', username: 'member_only'}});
+    const openCoverCookie = makeCookie({discord: {id: '100001', username: 'open_cover'}});
+    const res = await fetch(`${srv.baseUrl}/api/survey`, {
+      method: 'POST',
+      headers: {
+        Cookie: openCoverCookie,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        picks: {
+          rby: {level: 'none', mods: ['blitz', 'limited']},
+          gsc: {level: 'interested', mods: ['limited']},
+          bss: {level: 'none', mods: ['draft']},
+        },
+        notes: '  RBY Limited sounds great  ',
+      }),
+    });
+    expect(res.status).toBe(200);
+    const data = await res.json() as {
+      ok: boolean;
+      response: {
+        picks: Record<string, {level: string; mods: string[]}>;
+        notes: string;
+        createdAt: number;
+        updatedAt: number;
+      };
+      results: survey.ResultsSummary;
+      responses?: unknown;
+    };
+    expect(data.ok).toBe(true);
+    expect(data.responses).toBeUndefined();
+    expect(data.response.picks).toEqual({
+      rby: {level: 'entered', mods: ['blitz', 'limited']},
+      gsc: {level: 'interested', mods: ['limited']},
+    });
+    expect(data.response.notes).toBe('RBY Limited sounds great');
+    expect(data.response.createdAt).toBe(1_760_000_100);
+    expect(data.results.respondentCount).toBe(1);
+    expect(data.results.formats.find(f => f.id === 'rby')).toMatchObject({
+      entered: 1, support: 0, interested: 0, total: 1, blitz: 1, limited: 1,
+    });
+  });
 
-    // Unauthenticated POST -> 401
-    const unauth = await fetch(`${srv.baseUrl}/api/survey`, {
+  test('preserves createdAt when editing an existing survey response', async () => {
+    const srv = await startSurveyServer();
+    const openCoverCookie = makeCookie({discord: {id: '100001', username: 'open_cover'}});
+    await fetch(`${srv.baseUrl}/api/survey`, {
+      method: 'POST',
+      headers: {Cookie: openCoverCookie, 'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        picks: {gsc: {level: 'interested', mods: ['limited']}},
+        notes: 'Initial note',
+      }),
+    });
+
+    srv.now = 1_760_000_500;
+    const res = await fetch(`${srv.baseUrl}/api/survey`, {
+      method: 'POST',
+      headers: {Cookie: openCoverCookie, 'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        picks: {
+          rby: {level: 'entered', mods: ['blitz']},
+          gsc: {level: 'support', mods: []},
+        },
+        notes: 'Edited note',
+      }),
+    });
+    expect(res.status).toBe(200);
+    const data = await res.json() as {
+      response: {createdAt: number; updatedAt: number; notes: string};
+      results: survey.ResultsSummary;
+    };
+    expect(data.response.createdAt).toBe(1_760_000_100);
+    expect(data.response.updatedAt).toBe(1_760_000_500);
+    expect(data.response.notes).toBe('Edited note');
+    expect(data.results.respondentCount).toBe(1);
+    expect(data.results.formats.find(f => f.id === 'gsc')).toMatchObject({
+      support: 1,
+      interested: 0,
+      limited: 0,
+    });
+  });
+
+  test('falls back retired entered picks to support when rendering form', async () => {
+    const srv = await startSurveyServer();
+    srv.db.upsertSurveyResponse({
+      discordId: '100003',
+      discordUsername: 'member_only',
+      responsesJson: JSON.stringify({gsc: {level: 'entered', mods: ['limited']}}),
+      notes: '',
+      now: 1_760_000_100,
+    });
+    const memberCookie = makeCookie({discord: {id: '100003', username: 'member_only'}});
+    const res = await fetch(`${srv.baseUrl}/arena/survey/`, {
+      headers: {Cookie: memberCookie},
+    });
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    expect(html).toContain('"gsc":{"level":"support","mods":["limited"]}');
+  });
+
+  test('escapes closing script tags in embedded survey-data JSON', async () => {
+    const srv = await startSurveyServer();
+    srv.db.upsertSurveyResponse({
+      discordId: '100003',
+      discordUsername: 'member_only',
+      responsesJson: JSON.stringify({gsc: {level: 'interested', mods: []}}),
+      notes: '</script><script>alert(1)</script>',
+      now: 1_760_000_100,
+    });
+    const staffCookie = makeCookie({
+      discord: {id: '513513270670262284', username: 'scheibo'},
+    });
+    const html = await (
+      await fetch(`${srv.baseUrl}/arena/survey/`, {headers: {Cookie: staffCookie}})
+    ).text();
+    expect(html).not.toContain('</script><script>alert(1)');
+    expect(html).toContain('\\u003c/script>');
+  });
+
+  test('rejects unauthenticated POST /api/survey with 401', async () => {
+    const srv = await startSurveyServer();
+    const res = await fetch(`${srv.baseUrl}/api/survey`, {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({picks: {}}),
     });
-    expect(unauth.status).toBe(401);
+    expect(res.status).toBe(401);
+  });
 
-    // Cross-site request -> 403
-    const csrf = await fetch(`${srv.baseUrl}/api/survey`, {
+  test('rejects non-guild POST /api/survey with 403', async () => {
+    const srv = await startSurveyServer();
+    const outsiderCookie = makeCookie({discord: {id: '999999', username: 'outsider'}});
+    const res = await fetch(`${srv.baseUrl}/api/survey`, {
+      method: 'POST',
+      headers: {Cookie: outsiderCookie, 'Content-Type': 'application/json'},
+      body: JSON.stringify({picks: {}}),
+    });
+    expect(res.status).toBe(403);
+  });
+
+  test('rejects cross-site Sec-Fetch-Site POST /api/survey with 403', async () => {
+    const srv = await startSurveyServer();
+    const memberCookie = makeCookie({discord: {id: '100003', username: 'member_only'}});
+    const res = await fetch(`${srv.baseUrl}/api/survey`, {
       method: 'POST',
       headers: {
         Cookie: memberCookie,
@@ -294,42 +423,91 @@ describe('server/survey', () => {
       },
       body: JSON.stringify({picks: {}}),
     });
-    expect(csrf.status).toBe(403);
+    expect(res.status).toBe(403);
+  });
 
-    // Spoofing 'entered' on non-locked format -> 400
-    const spoof = await fetch(`${srv.baseUrl}/api/survey`, {
+  test('rejects cross-origin Origin header on POST /api/survey with 403', async () => {
+    const srv = await startSurveyServer();
+    const memberCookie = makeCookie({discord: {id: '100003', username: 'member_only'}});
+    const res = await fetch(`${srv.baseUrl}/api/survey`, {
+      method: 'POST',
+      headers: {
+        Cookie: memberCookie,
+        'Content-Type': 'application/json',
+        Origin: 'https://evil.example',
+      },
+      body: JSON.stringify({picks: {}}),
+    });
+    expect(res.status).toBe(403);
+  });
+
+  test('rejects malformed JSON on POST /api/survey with 400', async () => {
+    const srv = await startSurveyServer();
+    const memberCookie = makeCookie({discord: {id: '100003', username: 'member_only'}});
+    const res = await fetch(`${srv.baseUrl}/api/survey`, {
+      method: 'POST',
+      headers: {Cookie: memberCookie, 'Content-Type': 'application/json'},
+      body: '{not-valid-json',
+    });
+    expect(res.status).toBe(400);
+  });
+
+  test('rejects oversized POST /api/survey body with 413', async () => {
+    const srv = await startSurveyServer();
+    const memberCookie = makeCookie({discord: {id: '100003', username: 'member_only'}});
+    const res = await fetch(`${srv.baseUrl}/api/survey`, {
+      method: 'POST',
+      headers: {Cookie: memberCookie, 'Content-Type': 'application/json'},
+      body: JSON.stringify({picks: {}, notes: 'a'.repeat(40 * 1024)}),
+    });
+    expect(res.status).toBe(413);
+  });
+
+  test('rejects spoofed entered level on non-locked formats with 400', async () => {
+    const srv = await startSurveyServer();
+    const memberCookie = makeCookie({discord: {id: '100003', username: 'member_only'}});
+    const res = await fetch(`${srv.baseUrl}/api/survey`, {
       method: 'POST',
       headers: {Cookie: memberCookie, 'Content-Type': 'application/json'},
       body: JSON.stringify({picks: {rby: {level: 'entered', mods: []}}}),
     });
-    expect(spoof.status).toBe(400);
+    expect(res.status).toBe(400);
+  });
 
-    // Unknown format -> 400
-    const badFmt = await fetch(`${srv.baseUrl}/api/survey`, {
+  test('rejects unknown format IDs on POST /api/survey with 400', async () => {
+    const srv = await startSurveyServer();
+    const memberCookie = makeCookie({discord: {id: '100003', username: 'member_only'}});
+    const res = await fetch(`${srv.baseUrl}/api/survey`, {
       method: 'POST',
       headers: {Cookie: memberCookie, 'Content-Type': 'application/json'},
       body: JSON.stringify({picks: {unknown_fmt: {level: 'interested', mods: []}}}),
     });
-    expect(badFmt.status).toBe(400);
+    expect(res.status).toBe(400);
+  });
 
-    // Invalid modifier -> 400
-    const badMod = await fetch(`${srv.baseUrl}/api/survey`, {
+  test('rejects invalid modifiers on POST /api/survey with 400', async () => {
+    const srv = await startSurveyServer();
+    const memberCookie = makeCookie({discord: {id: '100003', username: 'member_only'}});
+    const res = await fetch(`${srv.baseUrl}/api/survey`, {
       method: 'POST',
       headers: {Cookie: memberCookie, 'Content-Type': 'application/json'},
       body: JSON.stringify({picks: {gsc: {level: 'interested', mods: ['turbo']}}}),
     });
-    expect(badMod.status).toBe(400);
+    expect(res.status).toBe(400);
+  });
 
-    // Oversized notes -> 400
-    const longNotes = await fetch(`${srv.baseUrl}/api/survey`, {
+  test('rejects oversized notes on POST /api/survey with 400', async () => {
+    const srv = await startSurveyServer();
+    const memberCookie = makeCookie({discord: {id: '100003', username: 'member_only'}});
+    const res = await fetch(`${srv.baseUrl}/api/survey`, {
       method: 'POST',
       headers: {Cookie: memberCookie, 'Content-Type': 'application/json'},
       body: JSON.stringify({picks: {}, notes: 'x'.repeat(survey.MAX_NOTES_LENGTH + 1)}),
     });
-    expect(longNotes.status).toBe(400);
+    expect(res.status).toBe(400);
   });
 
-  test('exposes individual responses only to GitHub admins or Discord staff', async () => {
+  test('hides individual responses from regular guild members', async () => {
     const srv = await startSurveyServer();
     srv.db.upsertSurveyResponse({
       discordId: '100001',
@@ -338,16 +516,23 @@ describe('server/survey', () => {
       notes: 'Secret staff note',
       now: 1_760_000_100,
     });
-
-    // Regular member cannot see individual responses in HTML or JSON.
     const memberCookie = makeCookie({discord: {id: '100003', username: 'member_only'}});
-    const memberHtml = await (
+    const html = await (
       await fetch(`${srv.baseUrl}/arena/survey/`, {headers: {Cookie: memberCookie}})
     ).text();
-    expect(memberHtml).not.toContain('Secret staff note');
-    expect(memberHtml).not.toContain('id="pane-responses"');
+    expect(html).not.toContain('Secret staff note');
+    expect(html).not.toContain('id="pane-responses"');
+  });
 
-    // Discord staff ID sees Responses tab and JSON without needing GitHub in cookie.
+  test('exposes individual responses to Discord staff', async () => {
+    const srv = await startSurveyServer();
+    srv.db.upsertSurveyResponse({
+      discordId: '100001',
+      discordUsername: 'open_cover',
+      responsesJson: JSON.stringify({rby: {level: 'entered', mods: ['limited']}}),
+      notes: 'Secret staff note',
+      now: 1_760_000_100,
+    });
     const staffDiscordCookie = makeCookie({
       discord: {id: '513513270670262284', username: 'scheibo'},
     });
@@ -368,8 +553,17 @@ describe('server/survey', () => {
       project: {slug: 'magpie', name: 'Magpie'},
       notes: 'Secret staff note',
     });
+  });
 
-    // GitHub admin with any guild Discord ID also sees Responses.
+  test('exposes individual responses to GitHub admins', async () => {
+    const srv = await startSurveyServer();
+    srv.db.upsertSurveyResponse({
+      discordId: '100001',
+      discordUsername: 'open_cover',
+      responsesJson: JSON.stringify({rby: {level: 'entered', mods: ['limited']}}),
+      notes: 'Secret staff note',
+      now: 1_760_000_100,
+    });
     const ghAdminCookie = makeCookie({
       github: {id: 1, login: 'scheibo'},
       discord: {id: '100003', username: 'member_only'},
