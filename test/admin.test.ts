@@ -2263,9 +2263,19 @@ describe('/admin dashboard & API', () => {
     expect(tbodyIdx).toBeGreaterThan(-1);
     const laddersHtml = html.slice(tbodyIdx, tbodyEnd);
 
-    // Non-live ladder row has hidden LIVE chip and no toggle arrow or expandable attributes.
+    // Every ladder row is expandable (for Status/Sim/Anchor/Cache/Next details); non-live rows
+    // keep the LIVE chip hidden and an empty live slot.
     expect(laddersHtml).toContain(`class="ladder-row" data-ladder-id="${rby.id}"`);
-    expect(laddersHtml).not.toContain('row-toggle');
+    const rbyRowIdx = laddersHtml.indexOf(`data-ladder-id="${rby.id}"`);
+    const rbyDetailIdx = laddersHtml.indexOf(`data-ladder-detail="${rby.id}"`);
+    const rbyDetailEnd = laddersHtml.indexOf('</tr>', rbyDetailIdx);
+    expect(laddersHtml.slice(rbyRowIdx, rbyDetailIdx)).toContain('class="row-toggle"');
+    expect(laddersHtml.slice(rbyRowIdx, rbyDetailIdx))
+      .toContain('class="live-pill ladder-live-pill hide"');
+    expect(laddersHtml.slice(rbyDetailIdx, rbyDetailEnd))
+      .toContain('<div class="ladder-live-slot"></div>');
+    expect(laddersHtml.slice(rbyDetailIdx, rbyDetailEnd))
+      .toContain('class="ladder-meta-slot detail-kv"');
 
     // Live ladder row is expandable with visible LIVE chip and hidden detail row.
     const svRowIdx = laddersHtml.indexOf(`data-ladder-id="${sv.id}"`);
@@ -2480,6 +2490,71 @@ describe('/admin dashboard & API', () => {
     expect(html).not.toContain('50.0k');
     expect(html).toContain('class="hp-orb yellow"');
     expect(html).toContain('class="hp-orb fainted"');
+  });
+
+  test('renders condensed 5-column Ladders table with matchmaking details', async () => {
+    const rby = db.getCurrentLadders().find(l => l.slot === 'rby')!;
+    const zero = db.getAgentBySlug('0-error')!;
+    const fp = db.getAgentBySlug('foul-play')!;
+    const devZero = db.getDevelopersForAgent(zero.id)[0];
+    const devFp = db.getDevelopersForAgent(fp.id)[0];
+    const v1 = db.createSubmission({
+      agentId: zero.id,
+      developerId: devZero.id,
+      version: '1.0.0',
+      package: 'bundle',
+      url: 'https://example.com/z.tar.zst',
+      sha256: SHA_A,
+      ladderIds: [rby.id],
+      now: now - 60,
+    });
+    const v2 = db.createSubmission({
+      agentId: fp.id,
+      developerId: devFp.id,
+      version: '2.0.0',
+      package: 'bundle',
+      url: 'https://example.com/f.tar.zst',
+      sha256: SHA_B,
+      ladderIds: [rby.id],
+      now: now - 50,
+    });
+    db.applySubmissionStatus({versionId: v1.id, smokeStatus: 'passed', now: now - 40});
+    db.applySubmissionStatus({versionId: v2.id, smokeStatus: 'passed', now: now - 40});
+    arenaHandle.setSchedulerSnapshot({
+      globalMatchCount: 5,
+      lastMatchByLadder: {[rby.id]: 3},
+      hotVersionIds: [v1.id],
+      unavailableVersionIds: [],
+    });
+
+    const cookie = cookieFor('scheibo');
+    const html = await (await fetch(`${baseUrl}/admin/`, {headers: {Cookie: cookie}})).text();
+    const secIdx = html.indexOf('<section id="ladders">');
+    const secEnd = html.indexOf('</section>', secIdx);
+    const laddersSec = html.slice(secIdx, secEnd);
+    const thead = /<thead>([\s\S]*?)<\/thead>/.exec(laddersSec)?.[1] ?? '';
+    const headers = [...thead.matchAll(/<th[^>]*>([\s\S]*?)<\/th>/g)].map(
+      m => m[1].replace(/<[^>]+>/g, '').trim()
+    );
+    expect(headers).toEqual(['Ladder', 'Entrants', 'Wait', 'Next', 'Matches']);
+    expect(laddersSec).toContain('<tt>2/4</tt>');
+    expect(laddersSec).toContain('0 ERROR');
+    expect(laddersSec).toContain('Foul Play');
+    expect(laddersSec).toContain('class="ladder-meta-slot detail-kv"');
+    expect(laddersSec).toContain(
+      '<span class="muted">Cache:</span> <tt>1</tt> hot / <tt>1</tt> cold'
+    );
+    expect(laddersSec).toContain('<span class="muted">Next:</span>');
+
+    const snap = await (await fetch(`${baseUrl}/admin.json`, {
+      headers: {Cookie: cookie},
+    })).json() as admin.AdminSnapshot;
+    const rbyItem = snap.ladders.find(l => l.ladder.id === rby.id)!;
+    expect(rbyItem.matchmaking).toBeDefined();
+    expect(rbyItem.matchmaking!.wait).toBe(2);
+    expect(rbyItem.matchmaking!.hotCount).toBe(1);
+    expect(rbyItem.matchmaking!.coldCount).toBe(1);
+    expect(rbyItem.matchmaking!.next?.breakdown.residency).toBeCloseTo(1.05, 6);
   });
 
   test('streams live battle HTML on /api/admin/stream heartbeat transitions', async () => {

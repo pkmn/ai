@@ -125,12 +125,12 @@ tr.secondary td {
 }
 
 tr.project-row,
-tr.ladder-live-row {
+tr.ladder-row {
   cursor: pointer;
 }
 
 tr.project-row:hover td,
-tr.ladder-live-row:hover td {
+tr.ladder-row:hover td {
   background-color: rgb(var(--fg-base) / 4%);
 }
 
@@ -143,9 +143,16 @@ tr.ladder-live-row:hover td {
   user-select: none;
 }
 
-tr.project-row.expanded .row-toggle {
+tr.project-row.expanded .row-toggle,
+tr.ladder-row.expanded .row-toggle {
   color: var(--fg-accent-color);
   transform: rotate(90deg);
+}
+
+.ladder-live-slot:not(:empty) + .ladder-meta-slot {
+  margin-top: 0.55rem;
+  padding-top: 0.45rem;
+  border-top: 1px dashed rgb(var(--fg-base) / 15%);
 }
 
 .table-wrap {
