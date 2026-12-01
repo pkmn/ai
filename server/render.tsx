@@ -3236,7 +3236,15 @@ function renderHistorySection(
 
     const lastCoord = coords[coords.length - 1];
     if (aIdx === 0 && coords.length >= 2) {
-      svgElements.push(<circle cx={lastCoord.x} cy={lastCoord.y} r='3' fill={color} />);
+      svgElements.push(
+        <circle
+          cx={lastCoord.x}
+          cy={lastCoord.y}
+          r='3'
+          fill={color}
+          fill-opacity={isRetiredLine ? '0.65' : lastCoord.pt.provisional ? '0.8' : undefined}
+        />
+      );
     }
 
     const hasDupAgent = !stitchByAgent && (agentCounts.get(e.agentId) ?? 0) > 1;
