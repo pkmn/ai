@@ -65,33 +65,39 @@ static uint64_t rusage_cpu_millis(const struct rusage *ru) {
 
 // Track peak `accumulatedGPUTime` (ns) per IORegistry `AGXDeviceUserClient` entry ID so closed
 // clients or exited helper subprocesses never cause the slot's cumulative GPU total to drop.
+// Entries absent from a complete scan are folded into `closed_gpu_ns` and compacted so agents
+// spawning many sequential GPU clients over a long match never exhaust `MAX_GPU_CLIENTS`.
 #define MAX_GPU_CLIENTS 256
 
 typedef struct {
   uint64_t entry_id;
   uint64_t peak_ns;
+  uint8_t seen;
 } gpu_client_entry;
 
 static gpu_client_entry gpu_clients[MAX_GPU_CLIENTS];
 static size_t gpu_client_count = 0;
+static uint64_t closed_gpu_ns = 0;
 
 static void record_gpu_client_ns(uint64_t entry_id, uint64_t ns) {
   if (ns == 0) return;
   for (size_t i = 0; i < gpu_client_count; i++) {
     if (gpu_clients[i].entry_id == entry_id) {
       if (ns > gpu_clients[i].peak_ns) gpu_clients[i].peak_ns = ns;
+      gpu_clients[i].seen = 1;
       return;
     }
   }
   if (gpu_client_count < MAX_GPU_CLIENTS) {
     gpu_clients[gpu_client_count].entry_id = entry_id;
     gpu_clients[gpu_client_count].peak_ns = ns;
+    gpu_clients[gpu_client_count].seen = 1;
     gpu_client_count++;
   }
 }
 
 static uint64_t total_tracked_gpu_millis(void) {
-  uint64_t total_ns = 0;
+  uint64_t total_ns = closed_gpu_ns;
   for (size_t i = 0; i < gpu_client_count; i++) {
     total_ns += gpu_clients[i].peak_ns;
   }
@@ -139,6 +145,10 @@ static uint64_t sum_uid_gpu_millis(const struct kinfo_proc *procs, size_t count,
   if (IOServiceGetMatchingServices(kIOMainPortDefault, matching, &accel_iter) != KERN_SUCCESS) {
     return total_tracked_gpu_millis();
   }
+  for (size_t i = 0; i < gpu_client_count; i++) {
+    gpu_clients[i].seen = 0;
+  }
+  int walk_complete = 1;
   io_registry_entry_t accel = IO_OBJECT_NULL;
   while ((accel = IOIteratorNext(accel_iter)) != IO_OBJECT_NULL) {
     io_iterator_t child_iter = IO_OBJECT_NULL;
@@ -168,11 +178,26 @@ static uint64_t sum_uid_gpu_millis(const struct kinfo_proc *procs, size_t count,
         }
         IOObjectRelease(child);
       }
+      if (!IOIteratorIsValid(child_iter)) walk_complete = 0;
       IOObjectRelease(child_iter);
+    } else {
+      walk_complete = 0;
     }
     IOObjectRelease(accel);
   }
+  if (!IOIteratorIsValid(accel_iter)) walk_complete = 0;
   IOObjectRelease(accel_iter);
+  if (walk_complete) {
+    size_t keep = 0;
+    for (size_t i = 0; i < gpu_client_count; i++) {
+      if (gpu_clients[i].seen) {
+        gpu_clients[keep++] = gpu_clients[i];
+      } else {
+        closed_gpu_ns += gpu_clients[i].peak_ns;
+      }
+    }
+    gpu_client_count = keep;
+  }
   return total_tracked_gpu_millis();
 }
 
