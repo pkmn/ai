@@ -89,11 +89,6 @@ function summarizeGameStats(g: Omit<MirrorGameStats, 'pokemon'>) {
   };
 }
 
-function meanOptionalMetric(a?: number, b?: number): number | undefined {
-  if (a !== undefined && b !== undefined) return Math.round(((a + b) / 2) * 10) / 10;
-  return a ?? b;
-}
-
 function sumProtocolErrors(
   a?: engine.ProtocolErrorCounts,
   b?: engine.ProtocolErrorCounts
@@ -1823,10 +1818,6 @@ export class Coordinator {
       p2Pokemon: g2Res.p1.pokemon,
       finished: true,
     });
-    const p1CpuCores = meanOptionalMetric(p1.g1.cpuCores, p1.g2.cpuCores);
-    const p2CpuCores = meanOptionalMetric(p2.g1.cpuCores, p2.g2.cpuCores);
-    const p1GpuPercent = meanOptionalMetric(p1.g1.gpuPercent, p1.g2.gpuPercent);
-    const p2GpuPercent = meanOptionalMetric(p2.g1.gpuPercent, p2.g2.gpuPercent);
     const p1Errors = sumProtocolErrors(p1.g1.errors, p1.g2.errors);
     const p2Errors = sumProtocolErrors(p2.g1.errors, p2.g2.errors);
 
@@ -1888,10 +1879,6 @@ export class Coordinator {
         ...(g2Health.p2.length > 0 ? {p2Game2Pokemon: g2Health.p2} : {}),
         ...(game1.winHistory?.length ? {game1WinHistory: game1.winHistory} : {}),
         ...(g2WinHistory?.length ? {game2WinHistory: g2WinHistory} : {}),
-        ...(p1CpuCores !== undefined ? {p1CpuCores} : {}),
-        ...(p2CpuCores !== undefined ? {p2CpuCores} : {}),
-        ...(p1GpuPercent !== undefined ? {p1GpuPercent} : {}),
-        ...(p2GpuPercent !== undefined ? {p2GpuPercent} : {}),
         ...(p1Errors ? {p1Errors} : {}),
         ...(p2Errors ? {p2Errors} : {}),
         completedAt,

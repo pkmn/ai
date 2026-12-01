@@ -2873,22 +2873,18 @@ export class Runner {
       p1Game2MeanTurnMillis: Math.max(10, p1TurnMillis + 8 - (this.state.matchSeq % 9)),
       p2Game1MeanTurnMillis: Math.max(10, p2TurnMillis + 6 - (this.state.matchSeq % 7)),
       p2Game2MeanTurnMillis: Math.max(10, p2TurnMillis - 6 + (this.state.matchSeq % 7)),
-      p1CpuCores: p1Cpu,
-      p2CpuCores: p2Cpu,
       p1Game1CpuCores: Math.max(0.1, Math.round((p1Cpu + cpuDelta) * 10) / 10),
       p1Game2CpuCores: Math.max(0.1, Math.round((p1Cpu - cpuDelta) * 10) / 10),
       p2Game1CpuCores: Math.max(0.1, Math.round((p2Cpu - cpuDelta) * 10) / 10),
       p2Game2CpuCores: Math.max(0.1, Math.round((p2Cpu + cpuDelta) * 10) / 10),
       ...(p1Gpu !== undefined
         ? {
-          p1GpuPercent: p1Gpu,
           p1Game1GpuPercent: Math.min(100, Math.round((p1Gpu + 1.5) * 10) / 10),
           p1Game2GpuPercent: Math.max(1, Math.round((p1Gpu - 1.5) * 10) / 10),
         }
         : {}),
       ...(p2Gpu !== undefined
         ? {
-          p2GpuPercent: p2Gpu,
           p2Game1GpuPercent: Math.max(1, Math.round((p2Gpu - 1.5) * 10) / 10),
           p2Game2GpuPercent: Math.min(100, Math.round((p2Gpu + 1.5) * 10) / 10),
         }

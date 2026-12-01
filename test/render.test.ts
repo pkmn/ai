@@ -1147,13 +1147,10 @@ describe('project de-registration', () => {
         p1Game2MeanTurnMillis: 60,
         p2Game1MeanTurnMillis: 40,
         p2Game2MeanTurnMillis: 45,
-        p1CpuCores: 6.4,
-        p2CpuCores: 1.2,
         p1Game1CpuCores: 6.1,
         p1Game2CpuCores: 6.7,
         p2Game1CpuCores: 1.1,
         p2Game2CpuCores: 1.3,
-        p1GpuPercent: 93.4,
         p1Game1GpuPercent: 92.1,
         p1Game2GpuPercent: 94.7,
         p1Errors: {

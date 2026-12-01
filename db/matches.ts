@@ -101,8 +101,6 @@ export interface CompletedMatchPayload {
   game2WinHistory?: WinHistoryPoint[];
   p1CpuCores?: number;
   p2CpuCores?: number;
-  p1GpuPercent?: number;
-  p2GpuPercent?: number;
   p1Errors?: {
     invalidCantMove: number;
     invalidCantSwitch: number;
@@ -244,16 +242,15 @@ function resolvePayloadSideTelemetry(m: CompletedMatchPayload, side: 'p1' | 'p2'
   const g2Turn = side === 'p1' ? m.p1Game2MeanTurnMillis : m.p2Game2MeanTurnMillis;
   const positiveMetric = (v?: number) =>
     (v !== undefined && Number.isFinite(v) && v > 0 ? v : undefined);
-  const fallbackCpu = positiveMetric(side === 'p1' ? m.p1CpuCores : m.p2CpuCores);
-  const g1Cpu =
-    positiveMetric(side === 'p1' ? m.p1Game1CpuCores : m.p2Game1CpuCores) ?? fallbackCpu;
-  const g2Cpu =
-    positiveMetric(side === 'p1' ? m.p1Game2CpuCores : m.p2Game2CpuCores) ?? fallbackCpu;
-  const fallbackGpu = positiveMetric(side === 'p1' ? m.p1GpuPercent : m.p2GpuPercent);
-  const g1Gpu =
-    positiveMetric(side === 'p1' ? m.p1Game1GpuPercent : m.p2Game1GpuPercent) ?? fallbackGpu;
-  const g2Gpu =
-    positiveMetric(side === 'p1' ? m.p1Game2GpuPercent : m.p2Game2GpuPercent) ?? fallbackGpu;
+  const rawG1Cpu = side === 'p1' ? m.p1Game1CpuCores : m.p2Game1CpuCores;
+  const rawG2Cpu = side === 'p1' ? m.p1Game2CpuCores : m.p2Game2CpuCores;
+  const fallbackCpu = rawG1Cpu === undefined && rawG2Cpu === undefined
+    ? positiveMetric(side === 'p1' ? m.p1CpuCores : m.p2CpuCores)
+    : undefined;
+  const g1Cpu = positiveMetric(rawG1Cpu) ?? fallbackCpu;
+  const g2Cpu = positiveMetric(rawG2Cpu) ?? fallbackCpu;
+  const g1Gpu = positiveMetric(side === 'p1' ? m.p1Game1GpuPercent : m.p2Game1GpuPercent);
+  const g2Gpu = positiveMetric(side === 'p1' ? m.p1Game2GpuPercent : m.p2Game2GpuPercent);
   return {
     g1: {
       ram: g1Ram,
