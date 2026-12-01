@@ -186,6 +186,7 @@ pull_vps_backup() {
   VPS_BACKUP_NAME="$(TMP_VPS_ZST="$TMP_VPS_ZST" node -e '
     const crypto = require("crypto");
     const fs = require("fs");
+    const stream = require("stream");
     (async () => {
       const base = (process.env.ARENA_SERVER_URL || "http://127.0.0.1:1234").replace(/\/+$/, "");
       const res = await fetch(`${base}/api/arena/backup`, {
@@ -204,15 +205,31 @@ pull_vps_backup() {
       if (!/^[0-9a-f]{64}$/.test(expectedSha)) {
         throw new Error(`Invalid X-Content-SHA256 header: ${expectedSha}`);
       }
-      const buf = Buffer.from(await res.arrayBuffer());
-      if (buf.length === 0) {
+      if (!res.body) {
+        throw new Error("Empty VPS backup response body");
+      }
+      const hash = crypto.createHash("sha256");
+      let bytes = 0;
+      const meter = new stream.Transform({
+        transform(chunk, _enc, cb) {
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          hash.update(buf);
+          bytes += buf.length;
+          cb(null, buf);
+        },
+      });
+      await stream.promises.pipeline(
+        stream.Readable.from(res.body),
+        meter,
+        fs.createWriteStream(process.env.TMP_VPS_ZST, {mode: 0o600})
+      );
+      if (bytes === 0) {
         throw new Error("Downloaded VPS backup is empty");
       }
-      const actualSha = crypto.createHash("sha256").update(buf).digest("hex");
+      const actualSha = hash.digest("hex");
       if (actualSha !== expectedSha) {
         throw new Error(`VPS backup SHA-256 mismatch (expected ${expectedSha}, got ${actualSha})`);
       }
-      fs.writeFileSync(process.env.TMP_VPS_ZST, buf, {mode: 0o600});
       process.stdout.write(filename);
     })().catch(err => {
       console.error(err instanceof Error ? err.message : String(err));
