@@ -63,6 +63,15 @@ aspiration windows: |
   around a guess of the expected [value](#value) as the alpha-beta bounds. The guess is usually
   derived from the last iteration in [iterative deepening](#iterative-deepening) and [gradual
   widening]{.dfn} of the window may be used during re-searches in the event of failure.
+auxiliary head: |
+  An additional output branch attached to a [neural network](#NN) alongside its primary
+  [policy](#policy) and [value](#value) heads to predict extra [auxiliary targets]{.dfn} via an
+  [auxiliary loss]{.dfn} during training (_e.g._, predicting an opponent's unrevealed moves, items,
+  or brought Pokémon, or intermediate battle quantities). Auxiliary heads often improve shared
+  representation learning even when discarded at [inference](#inference) time, though their
+  predictions can also be consumed directly. Similarly, [auxiliary inputs]{.dfn} supply precomputed
+  domain features (_e.g._, [damage calculator](#damage-calculator) rolls or type matchups) directly
+  to the network so it doesn't have to learn them from scratch.
 backward induction: |
   Backward induction is a decision-making process that involves starting at the end of the game and
   working backward to determine the best course of action. It works by identifying the optimal
@@ -197,6 +206,14 @@ damage coalition: |
   the same results get combined. Damage rolls often result in the same outcome due to rounding or if
   the damage gets _capped_ due to causing a target to faint or breaking a
   [Substitute](https://bulbapedia.bulbagarden.net/wiki/Substitute_(move)).
+Deep Sets: |
+  A [neural network](#NN) architecture designed to operate on unordered sets rather than fixed-order
+  sequences [(Zaheer 2018)](/research#Zaheer:2018){.subtle}, built around [permutation
+  invariance]{.dfn} (output unchanged when inputs are reordered) and [permutation equivariance]{.dfn}
+  (output reorders in lockstep with inputs) [(Bronstein 2021)](/research#Bronstein:2021){.subtle}.
+  These inductive biases are natural for Pokémon representations such as bench Pokémon, movesets, or
+  [Team Preview](#Team-Preview) rosters, where arbitrary [slot](#slot) orderings carry little or no
+  strategic meaning.
 depth: |
   The depth of a node is the number of edges from the node to the [tree's](#game-tree) root node. A
   root node will have a depth of 0.
@@ -220,6 +237,15 @@ dimensionality: |
   approaches intractable, necessitating techniques such as [dimensionality
   reduction](https://en.wikipedia.org/wiki/Dimensionality_reduction), a form of
   [simplification](#relaxation).
+distillation: |
+  [Knowledge distillation]{.dfn} is the process of training a student [model](#model) to match the
+  outputs ([policy](#policy), [value](#value), or intermediate representations) of a stronger or
+  larger teacher model [(Beyer 2022)](/research#Beyer:2022){.subtle}. In competitive Pokémon AI,
+  distillation is commonly used either to compress a large network into a smaller, faster network
+  for [online](#online) [inference](#inference) and [search](#search), or to transfer strategies
+  from a teacher trained with privileged (perfect-[information](#information)) access into an
+  imperfect-information student that only sees legal observations. See also [iterative
+  distillation](#iterative-distillation).
 drafting: |
   A component of certain Pokémon [variants](#variant) where players take turns choosing which
   Pokémon species will form their pool of available choices during a later
@@ -259,6 +285,12 @@ eligibility trace: |
 Elo: |
   The Elo rating system, a method for calculating the relative skill levels of players in [zero-sum
   games](#zero-sum). Notably, _not_ "ELO", as the Elo system is named after its creator, Arpad Elo.
+EMA: |
+  [Exponential Moving Average]{.dfn} (closely related to [Polyak averaging]{.dfn}), a technique that
+  maintains a running, exponentially weighted average of a [neural network's](#NN) parameters across
+  training steps. Evaluating or playing with EMA weights reduces step-to-step variance, and EMA
+  snapshots are frequently used as slowly moving target or reference [policies](#policy) during
+  [self-play](#self-play) stabilization.
 embedding: |
   A relatively low-dimensional space into which high-dimensional vectors can be translated, ideally
   capturing some of the semantics of the input by placing semantically similar inputs close together
@@ -279,6 +311,13 @@ engine: |
   The core code responsible for implementing Pokémon battle mechanics. While multiple
   [engines](/concepts/engines) exist, without any other context the term _engine_ may also refer
   specifically to the [pkmn](#pkmn) [engine](https://pkmn.cc/engine).
+entropy: |
+  In information theory and [reinforcement learning](#RL), Shannon entropy measures the uncertainty
+  or spread of a probability distribution --- for a [policy](#policy), high entropy means probability
+  mass is spread across many [actions](#action), whereas zero entropy means a deterministic choice.
+  [Entropy regularization]{.dfn} (or an [entropy bonus]{.dfn}) adds a term rewarding higher policy
+  entropy to the training objective (as in [PPO](#PPO) and [SAC](#SAC)), encouraging exploration
+  and helping prevent [policy collapse](#policy).
 EPOké: |
   A [pkmn](#pkmn) [client](#client) library that parses [protocol](#protocol) and builds up a
   representation of the perceived battle state ([information set](#information-set)) using
@@ -431,6 +470,14 @@ history heuristic: |
   prioritized early in the search, under the assumption that they are more likely to lead to good
   positions and cause cutoffs again. To apply to competitive Pokémon AIs, logical or contextual
   [inputs](#input-log) are usually required.
+HL-Gauss: |
+  [Histogram Loss with Gaussian targets]{.dfn}, a method for training a [value network](#value) via
+  classification rather than scalar mean-squared error regression [(Farebrother
+  2024)](/research#Farebrother:2024){.subtle} [(Zhou 2026)](/research#Zhou:2026){.subtle}. Continuous
+  value targets are projected onto a discrete set of bins using a truncated Gaussian distribution
+  and trained with cross-entropy loss, forming a [categorical value]{.dfn} (related to
+  [two-hot]{.dfn} encodings and Win/Draw/Loss, or [WDL]{.dfn}, heads) that tends to optimize more
+  cleanly and express outcome uncertainty better under noisy, [stochastic](#stochastic) targets.
 horizon effect: |
   A problem that arises in [depth](#depth)-limited search algorithms where positions can be
   inaccurately assessed in circumstances where important consequences occur just beyond the search
@@ -441,6 +488,13 @@ horizon effect: |
 hyperparameter: |
   A hyperparameter is a parameter whose value is used to control the learning process. By contrast,
   the values of other parameters (typically node weights) are derived via training.
+importance sampling: |
+  A statistical technique for estimating expectations under a target probability distribution using
+  samples drawn from a different proposal (or behavior) distribution, by reweighting each sample by
+  the likelihood ratio of the two distributions. In [reinforcement learning](#RL) and
+  [MCCFR](#CFR), importance sampling corrects for off-policy data collection [(Espeholt
+  2018)](/research#Espeholt:2018){.subtle}, though high-variance weights over long trajectories often
+  require clipping or variance-reduction methods [(McAleer 2023)](/research#McAleer:2023){.subtle}.
 inference: |
   The process of drawing conclusions from evidence and reasoning. Inferences go beyond the
   explicitly stated information, using prior knowledge, experience, and logic to reach a likely or
@@ -516,14 +570,15 @@ iterative deepening: |
   information obtained from previous searches having beneficial effects methods such as the [history
   heuristic](#history-heuristic) can have on [move ordering](#move-ordering).
 iterative distillation: |
-  A knowledge distillation technique where a smaller student [model](#model) is [trained](#learning)
-  on the outputs of a larger, more complex teacher model, and this process is repeated multiple
-  times. In each iteration, a new student is trained and distilled from the previous (now more
-  capable) student. The outputs of this new student may be further improved through an optional
-  [amplification]{.dfn} step aimed at boosting the capabilities of the student model beyond simply
-  mirroring the previous student's outputs before serving as the training target for the next
-  iteration. This chain of distillation and amplification leads to successively smaller and more
-  accurate student models, transferring knowledge without directly using the original training data.
+  A [knowledge distillation](#distillation) technique where a smaller student [model](#model) is
+  [trained](#learning) on the outputs of a larger, more complex teacher model, and this process is
+  repeated multiple times. In each iteration, a new student is trained and distilled from the
+  previous (now more capable) student. The outputs of this new student may be further improved
+  through an optional [amplification]{.dfn} step aimed at boosting the capabilities of the student
+  model beyond simply mirroring the previous student's outputs before serving as the training target
+  for the next iteration. This chain of distillation and amplification leads to successively smaller
+  and more accurate student models, transferring knowledge without directly using the original
+  training data.
 joint action: |
   The combination of [actions](#action) chosen by all players in a [simultaneous move](#SM)
   [game](#game). An individual player's action is not sufficient to determine an outcome in a
@@ -533,6 +588,13 @@ killer move: |
   A [move ordering](#move-ordering) [heuristic](#heuristic) that optimizes search by prioritizing
   evaluating highly advantageous moves that dramatically limit an opposing player's response options
   (_e.g._, a move that causes an opposing Pokémon to faint, possibly winning the battle).
+KL divergence: |
+  The [Kullback--Leibler divergence]{.dfn} ([KL]{.dfn}) is an asymmetric measure of how much one
+  probability distribution differs from a reference distribution. In [reinforcement learning](#RL)
+  and [self-play](#self-play), KL penalties are widely used to keep a learned [policy](#policy)
+  close to a prior, data-collection, or slowly moving reference policy --- stabilizing updates,
+  mitigating cycling, and serving as the standard loss function in [policy
+  distillation](#distillation).
 knowledge: |
   Knowledge is the possession of [information](#information). Knowledge can refer to an _a priori_
   understanding of a game's mechanics and rules; can be encoded as [heuristics](#heuristic) or
@@ -888,6 +950,12 @@ Q-learning: |
   used by DeepMind in their Deep Q-Network ([DQN]{.dfn}) algorithm along with a technique called
   experience replay to solve a wide range of Atari games [(Mnih
   2015)](/research#Mnih:2015){.subtle}.
+quantization: |
+  The process of converting a [neural network's](#NN) weights and/or activations from higher
+  precision (_e.g._, 32-bit floating point) to lower-precision formats such as `FP16`, `BF16`, or
+  `INT8`. Quantization reduces memory footprint and can substantially speed up [inference](#inference)
+  on CPUs and GPUs, allowing [online](#online) [search](#search) agents to evaluate more positions
+  within strict hardware and time limits at the cost of a small potential drop in accuracy.
 quiescence search: |
   A technique used to improve the accuracy of position evaluations at leaf nodes (positions where no
   further moves are being generated). It specifically focuses on volatile positions where
@@ -920,6 +988,12 @@ RandomPlayer: |
 reduction: |
   A class of search heuristics that decrease the [depth](#depth) to which a certain branch of the
   tree is searched. Compare to [pruning](#pruning).
+register tokens: |
+  Extra learnable, semantically empty input tokens appended to a [transformer's](#transformer) input
+  sequence. Rather than forcing attention layers to repurpose ordinary input tokens as scratchpads
+  or [attention sinks]{.dfn} (tokens that absorb excess softmax attention weight when no specific
+  input warrants focus), register tokens provide dedicated global workspace slots that can store
+  summary information across layers and stabilize internal representations.
 regret: |
   The [value](#value) of the difference between a possible (usually optimal) [action](#action) and
   the action that has actually been chosen. The key concept underpinning [counterfactual regret
@@ -1096,6 +1170,13 @@ Team Preview: |
 team-building: |
   The component of competitive Pokémon that involves constructing a team [offline](#offline) before
   a battle, usually with the aim of being able to beat the entire [metagame](#metagame).
+temperature: |
+  A positive scaling parameter τ applied to unnormalized log-probabilities (logits) before a
+  [softmax](#activation-function) --- or to visit-count exponents in [MCTS](#MCTS) --- to control
+  the sharpness of a sampled [policy](#policy). Lower temperatures concentrate probability mass on
+  the highest-scoring [action](#action) (approaching greedy argmax as τ → 0), while higher
+  temperatures increase [entropy](#entropy) and push the distribution toward a [uniform
+  policy](#uniform-policy) for exploration or diversity.
 Thompson sampling: |
   A [bandit](#bandit) algorithm which chooses the [action](#action) that maximizes the [expected
   reward](#value) with respect to a randomly drawn [belief](#belief).
