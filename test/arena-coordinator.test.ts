@@ -1434,7 +1434,12 @@ describe('Coordinator', () => {
     expect(rsyncIdx).toBeGreaterThan(0);
     expect(lsIdx).toBeGreaterThan(rsyncIdx);
     expect(script).toContain('PRAGMA quick_check;');
-    expect(script).toContain('zstd -q -t');
+    expect(script.indexOf('verify_zst_node "$TMP_ZST"')).toBeLessThan(
+      script.indexOf('mv -f "$TMP_ZST" "$OUT_ZST"')
+    );
+    expect(script.indexOf('verify_zst_node "$TMP_VPS_DEST"')).toBeLessThan(
+      script.indexOf('mv -f "$TMP_VPS_DEST" "$VPS_OUT_ZST"')
+    );
     expect(script).toContain('/api/arena/backup');
     expect(script).toContain('x-content-sha256');
     expect(script).toMatch(/db-backups\/vps\/\$\{VPS_BACKUP_NAME\}/);

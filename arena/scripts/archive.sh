@@ -72,7 +72,6 @@ write_status() {
 }
 verify_zst_node() {
   local target="$1"
-  command -v node >/dev/null 2>&1 || return 0
   TARGET="$target" node -e '
     const fs = require("fs");
     const zlib = require("zlib");
@@ -165,13 +164,12 @@ if [[ -f "$STATE_DB" ]]; then
     exit 1
   fi
   zstd -19 --rm -f "$TMP_DB"
-  zstd -q -t "${TMP_DB}.zst"
   cp "${TMP_DB}.zst" "$TMP_ZST"
+  verify_zst_node "$TMP_ZST"
   mv -f "$TMP_ZST" "$OUT_ZST"
   rm -f "${TMP_DB}.zst"
   TMP_DB=""
   TMP_ZST=""
-  verify_zst_node "$OUT_ZST"
   BACKUP_AT="$(date -u +%s)"
   BACKUP_BYTES="$(stat -f%z "$OUT_ZST" 2>/dev/null || stat -c%s "$OUT_ZST" 2>/dev/null || echo "")"
   find "$BACKUP_DIR" -maxdepth 1 -name "arena-state-*.sqlite.zst" -mtime +30 -delete
@@ -219,15 +217,14 @@ pull_vps_backup() {
       process.exit(1);
     });
   ')" || return 1
-  zstd -q -t "$TMP_VPS_ZST" || return 1
   VPS_OUT_ZST="${VPS_BACKUP_DIR}/${VPS_BACKUP_NAME}"
   TMP_VPS_DEST="${VPS_OUT_ZST}.tmp.$$"
   cp "$TMP_VPS_ZST" "$TMP_VPS_DEST" || return 1
+  verify_zst_node "$TMP_VPS_DEST" || return 1
   mv -f "$TMP_VPS_DEST" "$VPS_OUT_ZST" || return 1
   rm -f "$TMP_VPS_ZST" || true
   TMP_VPS_ZST=""
   TMP_VPS_DEST=""
-  verify_zst_node "$VPS_OUT_ZST" || return 1
   VPS_BACKUP_AT="$(date -u +%s)"
   VPS_BACKUP_BYTES="$(stat -f%z "$VPS_OUT_ZST" 2>/dev/null || stat -c%s "$VPS_OUT_ZST" 2>/dev/null || echo "")"
   find "$VPS_BACKUP_DIR" -maxdepth 1 -name "arena-*.sqlite.zst" -mtime +30 -delete || return 1

@@ -404,7 +404,7 @@ curl -fsS https://pkmn.ai/api/live.json | jq '{updatedAt, stale, live}'   # expe
 - `arena/scripts/maintenance.sh` (`ai.pkmn.maintenance.plist`, daily `10:00 UTC`): acquires
   `/opt/arena/state/maintenance.lock` so `ai.pkmn.arena` pauses new matches (waiting for any
   in-flight `match.lock` to clear), invokes `arena/scripts/archive.sh` (verifies `/Volumes/Archive`
-  mount, runs online SQLite `.backup` + `PRAGMA quick_check` + `zstd -t` ->
+  mount, runs online SQLite `.backup` + `PRAGMA quick_check` + zstd verification ->
   `/Volumes/Archive/db-backups/arena-state-YYYY-MM-DD.sqlite.zst` with 30d retention, pulls the
   latest `09:50 UTC` VPS DB backup via `GET /api/arena/backup` into
   `/Volumes/Archive/db-backups/vps/`, runs 1st-of-month `.tar.zst` rollups, and syncs/verifies
