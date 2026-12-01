@@ -4,6 +4,7 @@
   --orb-green: #22a54f;
   --orb-yellow: #df9f00;
   --orb-red: #dc3c31;
+  --text-yellow: #9a6700;
 }
 
 :root[data-theme="dark"] {
@@ -12,6 +13,7 @@
   --orb-green: #3fb950;
   --orb-yellow: #e3b341;
   --orb-red: #f47067;
+  --text-yellow: #e3b341;
 }
 
 #topbar {
