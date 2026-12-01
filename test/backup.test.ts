@@ -418,4 +418,120 @@ describe('backups and verification', () => {
       )
     ).rejects.toThrow(/Backup verification failed/);
   });
+
+  test('verify-backups rejects --serve when --skip-vps or --skip-arena is set', async () => {
+    await expect(
+      verifyBackups.runVerifyBackups(['--serve', '--skip-vps'], {log: () => {}})
+    ).rejects.toThrow(/--serve requires both VPS and Arena backups/);
+  });
+
+  test('serveRestoredArena plays a real baseline mirror match on restored DBs', async () => {
+    const tmpDir = makeTempDir('pkmn-verify-serve-');
+    const nowSeconds = Math.floor(Date.UTC(2026, 11, 1, 12, 0, 0) / 1000);
+    const vpsSqlite = path.join(tmpDir, 'vps-restored.sqlite');
+    const arenaSqlite = path.join(tmpDir, 'arena-restored.sqlite');
+
+    const vps = new db.Database(vpsSqlite, {now: nowSeconds});
+    let v1Id: number;
+    let v2Id: number;
+    let a1Id: number;
+    let a2Id: number;
+    let a1Slug: string;
+    let a2Slug: string;
+    try {
+      vps.syncLadders(undefined, nowSeconds);
+      vps.syncProjectsFromYaml(
+        '- name: Alpha\n  active: 2026\n  arena:\n    owners:\n      a: a.1\n' +
+        '- name: Beta\n  active: 2026\n  arena:\n    owners:\n      b: b.2\n',
+        undefined,
+        nowSeconds
+      );
+      const rand = vps.getLadders().find(l => l.team === 'random')!;
+      const a1 = vps.getAgentBySlug('alpha')!;
+      const a2 = vps.getAgentBySlug('beta')!;
+      a1Id = a1.id;
+      a2Id = a2.id;
+      a1Slug = a1.slug;
+      a2Slug = a2.slug;
+      vps.setAgentLadder(a1.slug, rand.slot, true, nowSeconds);
+      vps.setAgentLadder(a2.slug, rand.slot, true, nowSeconds);
+      const s1 = vps.createSubmission({
+        agentId: a1.id,
+        version: '1.0.0',
+        package: 'bundle',
+        url: 'https://example.com/fp.tar.zst',
+        sha256: 'a'.repeat(64),
+        ladderIds: [rand.id],
+        now: nowSeconds,
+      });
+      const s2 = vps.createSubmission({
+        agentId: a2.id,
+        version: '1.0.0',
+        package: 'oci',
+        url: 'ghcr.io/pkmn/0-error:1.0.0',
+        sha256: 'b'.repeat(64),
+        ladderIds: [rand.id],
+        now: nowSeconds,
+      });
+      vps.applySubmissionStatus({versionId: s1.id, smokeStatus: 'passed', now: nowSeconds + 1});
+      vps.applySubmissionStatus({versionId: s2.id, smokeStatus: 'passed', now: nowSeconds + 1});
+      v1Id = s1.id;
+      v2Id = s2.id;
+    } finally {
+      vps.close();
+    }
+
+    const arenaState = new arenaDb.Database(arenaSqlite);
+    try {
+      arenaState.upsertLocalAgent({
+        versionId: v1Id,
+        agentId: a1Id,
+        slug: a1Slug,
+        version: '1.0.0',
+        mode: 'native',
+        target: `${a1Slug}-1.0.0-v${v1Id}`,
+        residency: 'hot',
+        unpackedBytes: 1024,
+        now: nowSeconds,
+      });
+      arenaState.upsertLocalAgent({
+        versionId: v2Id,
+        agentId: a2Id,
+        slug: a2Slug,
+        version: '1.0.0',
+        mode: 'container',
+        target: `localhost/arena-${a2Slug}-1.0.0-v${v2Id}`,
+        residency: 'cold',
+        unpackedBytes: 2048,
+        now: nowSeconds,
+      });
+    } finally {
+      arenaState.close();
+    }
+
+    const res = await verifyBackups.serveRestoredArena({
+      vpsSqlitePath: vpsSqlite,
+      arenaSqlitePath: arenaSqlite,
+      workDir: tmpDir,
+      port: 0,
+      maxMatches: 1,
+      matchDelayMillis: 0,
+      log: () => {},
+    });
+    expect(res.mappedAgents).toBe(2);
+    expect(res.matchesPlayed).toHaveLength(1);
+
+    const checkVps = new db.Database(vpsSqlite, {readOnly: true});
+    const checkArena = new arenaDb.Database(arenaSqlite, {readOnly: true});
+    try {
+      const matchCount = (
+        checkVps.db.prepare('SELECT COUNT(*) AS n FROM matches').get() as {n: number}
+      ).n;
+      expect(matchCount).toBe(1);
+      expect(checkArena.getGlobalMatchCount()).toBe(1);
+    } finally {
+      checkVps.close();
+      checkArena.close();
+    }
+  });
 });

@@ -37,6 +37,7 @@ export interface ServerAppOptions {
   app?: polka.Polka;
   publicDir?: string;
   backupDir?: string;
+  arenaSecret?: string;
   enableDiscord?: boolean;
   enableMonitors?: boolean;
   armWatchdogOnStart?: boolean;
@@ -355,6 +356,7 @@ export function createServerApp(options: ServerAppOptions): ServerAppHandle {
     auth: wikiInstance.auth,
     publicDir,
     backupDir: options.backupDir,
+    arenaSecret: options.arenaSecret,
     armWatchdogOnStart: options.armWatchdogOnStart,
     onHeartbeat: info => {
       notifyAdminHeartbeat(info.transition);

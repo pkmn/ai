@@ -6,6 +6,7 @@
 require('source-map-support').install();
 
 import {execFileSync} from 'child_process';
+import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as http from 'http';
 import {DatabaseSync} from 'node:sqlite';
@@ -15,12 +16,18 @@ import * as stream from 'stream';
 import * as zlib from 'zlib';
 
 import * as archive from '../arena/archive';
+import * as coordinator from '../arena/coordinator';
 import * as arenaDb from '../arena/db';
+import * as packages from '../arena/packages';
 import * as db from '../db';
 import {createServerApp} from '../server';
+import * as serverArena from '../server/arena';
+import {root} from '../static/util';
 
 const GCS_BUCKET = 'gs://pkmn-arena';
 const MAX_AGE_HOURS = 36;
+const BASELINE_BIN = root('arena', 'bin', 'baseline');
+const LOCAL_SERVER_PORT = 1234;
 
 const VPS_REQUIRED_TABLES = [
   'ladders',
@@ -52,6 +59,8 @@ const USAGE = [
   '  --skip-arena            Skip Arena state database backup verification',
   '  --skip-logs             Skip battle log .tar.zst archive verification',
   '  --skip-server           Skip booting HTTP server against restored VPS database',
+  '  --serve                 Serve restored VPS + Arena locally using arena/bin/baseline',
+  '  --matches <n>           With --serve, stop after playing <n> mirror matches (0=continuous)',
   '  --keep-temp             Keep temporary decompressed files on disk',
   '  --help                  Show this help message',
 ].join('\n');
@@ -61,6 +70,7 @@ const BOOLEAN_FLAGS = new Set([
   'skip-arena',
   'skip-logs',
   'skip-server',
+  'serve',
   'keep-temp',
   'help',
 ]);
@@ -71,6 +81,7 @@ const VALUE_FLAGS = new Set([
   'arena-backup',
   'log-archive',
   'max-age-hours',
+  'matches',
 ]);
 
 export interface ParsedCliArgs {
@@ -83,6 +94,8 @@ export interface ParsedCliArgs {
   skipArena: boolean;
   skipLogs: boolean;
   skipServer: boolean;
+  serve: boolean;
+  matches: number;
   keepTemp: boolean;
   help: boolean;
 }
@@ -175,6 +188,11 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
   if (!Number.isFinite(maxAgeHours) || maxAgeHours < 0) {
     throw new Error(`Invalid --max-age-hours value: ${maxAgeRaw}`);
   }
+  const matchesRaw = flags.get('matches');
+  const matches = matchesRaw !== undefined ? Number(matchesRaw) : 0;
+  if (!Number.isInteger(matches) || matches < 0) {
+    throw new Error(`Invalid --matches value: ${matchesRaw}`);
+  }
 
   return {
     bucket: (flags.get('bucket') ?? GCS_BUCKET).replace(/\/+$/, ''),
@@ -186,6 +204,8 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
     skipArena: flags.get('skip-arena') === 'true',
     skipLogs: flags.get('skip-logs') === 'true',
     skipServer: flags.get('skip-server') === 'true',
+    serve: flags.get('serve') === 'true',
+    matches,
     keepTemp: flags.get('keep-temp') === 'true',
     help: flags.get('help') === 'true',
   };
@@ -531,6 +551,183 @@ function defaultDownloadGcs(uri: string, destPath: string): void {
   execFileSync('gcloud', ['storage', 'cp', uri, destPath], {encoding: 'utf8'});
 }
 
+export interface ServeRestoredOptions {
+  vpsSqlitePath: string;
+  arenaSqlitePath: string;
+  workDir: string;
+  port?: number;
+  maxMatches?: number;
+  matchDelayMillis?: number;
+  log?: (line: string) => void;
+}
+
+export interface ServeRestoredResult {
+  matchesPlayed: Array<{matchId: string; ladderId: string}>;
+  mappedAgents: number;
+}
+
+export function prepareBaselineArenaRoot(
+  arenaSqlitePath: string,
+  rootDir: string
+): {stateDb: arenaDb.Database; mappedAgents: number} {
+  const dirs = packages.dirsForRoot(rootDir);
+  for (const dir of Object.values(dirs)) {
+    fs.mkdirSync(dir, {recursive: true});
+  }
+  const stateDb = new arenaDb.Database(arenaSqlitePath, {backupBeforeMigrate: false});
+  // Remap all non-staged agents and in-flight checkpoints to native baseline so no third-party
+  // binaries or Podman containers ever execute locally.
+  stateDb.db.exec(`
+    UPDATE local_agents SET mode = 'native', residency = 'hot' WHERE residency != 'staged';
+    UPDATE local_matches
+      SET p1_mode = 'native', p2_mode = 'native'
+      WHERE status IN ('in-progress', 'g1-complete');
+  `);
+
+  const linkBaseline = (target: string) => {
+    const dir = path.join(dirs.agents, target);
+    fs.mkdirSync(dir, {recursive: true});
+    const runPath = path.join(dir, 'run');
+    fs.rmSync(runPath, {force: true});
+    fs.symlinkSync(BASELINE_BIN, runPath);
+  };
+
+  linkBaseline('_baseline');
+  const agents = stateDb.listLocalAgents('hot');
+  for (const agent of agents) {
+    linkBaseline(agent.target);
+  }
+  return {stateDb, mappedAgents: agents.length};
+}
+
+export async function serveRestoredArena(
+  opts: ServeRestoredOptions
+): Promise<ServeRestoredResult> {
+  const log = opts.log ?? ((line: string) => console.log(line));
+  const port = opts.port ?? LOCAL_SERVER_PORT;
+  const maxMatches = opts.maxMatches ?? 0;
+  const matchDelayMillis = opts.matchDelayMillis ?? 2000;
+  const rootDir = path.join(opts.workDir, 'arena-root');
+  const builtPublic = root('public');
+  const hasBuiltPublic = fs.existsSync(path.join(builtPublic, 'index.html'));
+  const publicDir = hasBuiltPublic ? builtPublic : path.join(opts.workDir, 'public');
+  if (!hasBuiltPublic) {
+    fs.mkdirSync(publicDir, {recursive: true});
+    log('Note: public/ is not built; run `npm run build` first for full CSS/JS assets.');
+  }
+
+  const arenaSecret = crypto.randomBytes(16).toString('hex');
+  const restoredVpsDb = new db.Database(opts.vpsSqlitePath, {backupBeforeMigrate: false});
+  const {stateDb, mappedAgents} = prepareBaselineArenaRoot(opts.arenaSqlitePath, rootDir);
+  let server: http.Server | undefined;
+  let closeApp: (() => void) | undefined;
+  let wakeSleep: (() => void) | undefined;
+  const matchesPlayed: Array<{matchId: string; ladderId: string}> = [];
+
+  const sleep = (millis: number) =>
+    new Promise<void>(resolve => {
+      if (millis <= 0) {
+        resolve();
+        return;
+      }
+      const timer = setTimeout(() => {
+        wakeSleep = undefined;
+        resolve();
+      }, millis);
+      wakeSleep = () => {
+        clearTimeout(timer);
+        wakeSleep = undefined;
+        resolve();
+      };
+    });
+
+  let coord: coordinator.Coordinator | undefined;
+  const onSignal = () => {
+    log('Draining restored local Arena...');
+    coord?.requestDrain();
+    wakeSleep?.();
+  };
+  process.on('SIGINT', onSignal);
+  process.on('SIGTERM', onSignal);
+
+  try {
+    const appHandle = createServerApp({
+      db: restoredVpsDb,
+      publicDir,
+      arenaSecret,
+      enableDiscord: false,
+      enableMonitors: false,
+      armWatchdogOnStart: false,
+    });
+    closeApp = appHandle.close;
+    server = http.createServer((req, res) => {
+      (appHandle.app.handler as http.RequestListener)(req, res);
+    });
+    await new Promise<void>((resolve, reject) => {
+      server!.once('error', reject);
+      server!.listen(port, '127.0.0.1', () => resolve());
+    });
+    const addr = server.address();
+    if (!addr || typeof addr === 'string') {
+      throw new Error('Failed resolving local restored server port');
+    }
+    const baseUrl = `http://127.0.0.1:${addr.port}`;
+    log(
+      `Serving restored pkmn.ai at ${baseUrl}/arena/ ` +
+      `(${mappedAgents} agents mapped to arena/bin/baseline; Ctrl+C to stop)`
+    );
+
+    const client = new serverArena.Client({serverUrl: baseUrl, arenaSecret});
+    coord = new coordinator.Coordinator({
+      client,
+      stateDb,
+      baselineSpec: {mode: 'native', target: BASELINE_BIN},
+      rootDir,
+      devMode: true,
+    });
+
+    await client.sendHeartbeat({idle: true}).catch(() => undefined);
+    await coord.recoverIncompleteMatches();
+    await coord.flushOutbox();
+
+    while (!coord.isDraining()) {
+      const snap = await client.getPlayableLadders();
+      // Intentionally skips processPendingSubmissions/syncActivatedAgents so no external URLs
+      // or untrusted binaries are ever fetched or executed.
+      const played = await coord.playNextScheduledMatch(
+        snap.ladders,
+        snap.quarantinedVersionIds ?? []
+      );
+      if (played) {
+        matchesPlayed.push({matchId: played.matchId, ladderId: played.ladderId});
+        log(`Played baseline match ${played.matchId} on ${played.ladderId}`);
+        if (maxMatches > 0 && matchesPlayed.length >= maxMatches) break;
+      } else {
+        await client.sendHeartbeat({idle: true}).catch(() => undefined);
+        if (maxMatches > 0) {
+          throw new Error('No playable ladders found in restored backups.');
+        }
+      }
+      if (!coord.isDraining()) await sleep(matchDelayMillis);
+    }
+    return {matchesPlayed, mappedAgents};
+  } finally {
+    process.off('SIGINT', onSignal);
+    process.off('SIGTERM', onSignal);
+    await new Promise<void>(resolve => {
+      if (server?.listening) {
+        server.closeAllConnections();
+        server.close(() => resolve());
+      } else {
+        resolve();
+      }
+    });
+    closeApp?.();
+    restoredVpsDb.close();
+    stateDb.close();
+  }
+}
+
 export async function runVerifyBackups(
   argv: readonly string[],
   options: VerifyOptions = {}
@@ -540,6 +737,9 @@ export async function runVerifyBackups(
   if (parsed.help) {
     log(USAGE);
     return;
+  }
+  if (parsed.serve && (parsed.skipVps || parsed.skipArena)) {
+    throw new Error('--serve requires both VPS and Arena backups (do not pass --skip-vps/arena).');
   }
   if (parsed.skipVps && parsed.skipArena && parsed.skipLogs) {
     throw new Error('All checks were skipped; nothing to verify.');
@@ -572,7 +772,7 @@ export async function runVerifyBackups(
         }
         const res = await verifyVpsBackup(localPath, workDir, {
           maxAgeHours: parsed.maxAgeHours,
-          skipServer: parsed.skipServer,
+          skipServer: parsed.skipServer || parsed.serve,
           now: options.now,
           backupAt,
           source,
@@ -653,6 +853,16 @@ export async function runVerifyBackups(
         failures.push(`logs: ${msg}`);
         log(`FAIL [logs]: ${msg}`);
       }
+    }
+
+    if (failures.length === 0 && parsed.serve) {
+      await serveRestoredArena({
+        vpsSqlitePath: path.join(workDir, 'vps-restored.sqlite'),
+        arenaSqlitePath: path.join(workDir, 'arena-restored.sqlite'),
+        workDir,
+        maxMatches: parsed.matches,
+        log,
+      });
     }
   } finally {
     if (parsed.keepTemp) {
