@@ -33,6 +33,13 @@ activation function: |
     by having a small non-zero slope for negative inputs
     - _Softmax_ maps its output to values between 0 and 1 but in such a way that the total sum is 1,
     making it a probability distribution
+advantage filtering: |
+  A [reinforcement learning](#RL) training technique that filters or subsamples experience so that
+  gradient updates focus on decision points with larger advantage magnitudes (or positive
+  advantages) rather than updating uniformly over every step of every trajectory. By skipping
+  low-signal transitions, advantage filtering can reduce wall-clock time per iteration while
+  improving sample efficiency and asymptotic strength, as demonstrated in [Ataraxos](#Ataraxos)
+  [(Sokota 2026)](/research#Sokota:2026){.subtle}.
 agent: |
   An intelligent agent ([IA]{.dfn}) is an entity that autonomously acts upon an environment to
   achieve its goals. In computer chess, the individual agents are usually referred to as _engines_,
@@ -63,6 +70,16 @@ aspiration windows: |
   around a guess of the expected [value](#value) as the alpha-beta bounds. The guess is usually
   derived from the last iteration in [iterative deepening](#iterative-deepening) and [gradual
   widening]{.dfn} of the window may be used during re-searches in the event of failure.
+Ataraxos: |
+  A scalable imperfect-[information](#information) game-playing framework [(Sokota
+  2026)](/research#Sokota:2026){.subtle} that decouples training from search. During training, it
+  learns a [policy](#policy)--[value](#value) network via model-free [self-play](#self-play)
+  [reinforcement learning](#RL) stabilized with [Magnetic Mirror Descent](#MMD) (moving-magnet
+  [KL divergence](#KL-divergence) regularization) and [advantage filtering](#advantage-filtering),
+  avoiding both training-time search and [league training](#league-training). At test time, it
+  samples hidden-state realizations from a learned [belief network](#belief), evaluates candidate
+  actions from the resulting positions, and applies an update-equivalent local policy step [(Sokota
+  2024)](/research#Sokota:2024){.subtle} at the current decision point.
 auxiliary head: |
   An additional output branch attached to a [neural network](#NN) alongside its primary
   [policy](#policy) and [value](#value) heads to predict extra [auxiliary targets]{.dfn} via an
@@ -94,6 +111,13 @@ Bayes' rule: |
 Bayeselo: |
   [Bayesian Elo Rating](https://www.remi-coulom.fr/Bayesian-Elo/), a commonly used tool for
   estimating the [Elo](#Elo) rating based on matches between computerized agents.
+behavior cloning: |
+  Behavior cloning ([BC]{.dfn}) is a form of [imitation learning]{.dfn} that trains a
+  [policy](#policy) via [supervised learning](#learning) to predict the [actions](#action) taken in
+  a dataset of demonstrations (_e.g._, human [Pokémon Showdown](#PS) battle replays). While
+  straightforward to train and useful as a warm-start prior, pure behavior cloning is bounded by
+  demonstrator strength and suffers from distribution shift unless paired with [offline
+  RL](#offline-RL) or [self-play](#self-play).
 belief: |
   A player's probabilistic assessment of the current state of the game, particularly when they have
   imperfect [information](#information), often represented as probability distributions over possible
@@ -322,6 +346,13 @@ EPOké: |
   A [pkmn](#pkmn) [client](#client) library that parses [protocol](#protocol) and builds up a
   representation of the perceived battle state ([information set](#information-set)) using
   [inference](#inference).
+ExIt: |
+  [Expert Iteration]{.dfn}, a [self-play](#self-play) [reinforcement learning](#RL) paradigm that
+  alternates between an _expert_ --- typically an [online](#online) [search](#search) algorithm such
+  as [MCTS](#MCTS) --- that computes improved [policies](#policy) and [values](#value), and an
+  _apprentice_ ([neural network](#NN)) trained to imitate the expert's improved outputs, which in
+  turn guides the expert on the next iteration. Forms the conceptual foundation of
+  [AlphaZero](#AlphaGo) [(Silver 2018)](/research#Silver:2018){.subtle}.
 Exp3: |
   Exponential-weight algorithm for Exploration and Exploitation, a [bandit](#bandit) algorithm
   commonly used in [tree bandit search](#TBS). Exp3 provides weaker theoretical guarantees with
@@ -331,6 +362,13 @@ expectiminimax: |
   An extension of the [minimax](#minimax) algorithm to games of perfect but incomplete
   [information](#information) in which the outcome depends on a combination of the player's skill
   and [chance](#chance) elements.
+Expected SARSA: |
+  An on-policy [TD-learning](#TD-learning) algorithm that updates action-value (Q-value) estimates
+  toward the expected value over all next [actions](#action) weighted by the current
+  [policy](#policy), rather than using the single sampled next action ([SARSA]{.dfn}) or the greedy
+  maximum ([Q-learning](#Q-learning)). Taking the expectation lowers update variance in
+  [stochastic](#stochastic) and [simultaneous move](#SM) environments, and the resulting Q-value
+  head can also be used for lightweight test-time policy updates.
 exploitability: |
   A measure of the advantage an opponent can gain by deviating from their strategy to specifically
   counter the player's. Exploitability is important for assessing the quality of strategies ---
@@ -607,6 +645,14 @@ lead: |
   The Pokémon on a player's team that's sent out first at the beginning of the battle (sometimes
   predetermined during [team-building](#team-building) though otherwise determined in [Team
   Preview](#Team-Preview)).
+league training: |
+  Also known as [league play]{.dfn}, a multi-agent [self-play](#self-play) framework popularized by
+  [AlphaStar]{.dfn} [(Vinyals 2019)](/research#Vinyals:2019){.subtle} [(Zhang
+  2025b)](/research#Zhang:2025b){.subtle} that maintains a diverse pool of agents --- main agents,
+  historical checkpoints, and dedicated [exploiters]{.dfn} trained specifically to uncover
+  weaknesses in the main agents. Matchups are typically scheduled via prioritized fictitious
+  self-play ([PFSP]{.dfn}), biasing games toward harder opponents to prevent
+  [non-transitive](#non-transitivity) cycling and reduce [exploitability](#exploitability).
 learning: |
   Learning refers to machine learning ([ML]{.dfn}), where statistical algorithms are leveraged to
   generalize and perform tasks without explicit instructions. The three main categories of machine
@@ -705,6 +751,14 @@ minimax:
   [Negamax]{.dfn} is a particularly common way of implementing minimax --- instead of using two
   separate functions for the minimizing and maximizing player respectively it passes on a negated
   score such that $`max(a, b) = -min(-a, -b)`.
+MMD: |
+  [Magnetic Mirror Descent]{.dfn}, a family of regularized [policy](#policy)-optimization algorithms
+  that pulls each update toward a reference policy (the [magnet]{.dfn}, often a [uniform
+  policy](#uniform-policy) or a slowly moving [EMA](#EMA) / historical snapshot) via [KL
+  divergence](#KL-divergence). Unlike unregularized policy gradients, MMD provides last-iterate
+  convergence guarantees toward regularized [equilibria](#NE) in two-player [zero-sum](#zero-sum)
+  games and underpins both training and test-time search in [Ataraxos](#Ataraxos) [(Sokota
+  2026)](/research#Sokota:2026){.subtle}.
 model: |
   A simplified mathematical representation of a system or process based on observed data patterns
   that can be used to make predictions or decisions on new data. [Model-based]{.dfn} approaches to
@@ -772,6 +826,13 @@ node type: |
   3. [All-nodes]{.dfn} (also known as Type 3 or fail-low nodes) are nodes in which no move's score
   exceeded α. Every move of this type of node is searched and the score returned is an upper
   bound on the exact score.
+non-transitivity: |
+  Also called [intransitivity]{.dfn}, a property of games or [metagames](#metagame) where dominance
+  relations form cycles --- _i.e._, strategy A beats B, B beats C, and C beats A, as in
+  rock--paper--scissors. Competitive Pokémon exhibits non-transitivity at both the
+  [team-building](#team-building) ([match-up](#match-up)) and [piloting](#piloting) levels, which
+  can cause naive [self-play](#self-play) to cycle rather than converge and limits how completely
+  any single scalar rating like [Elo](#Elo) captures relative strength.
 null window: |
   An [alpha-beta search](#alpha-beta) window defined with a very narrow range ($`\alpha = \beta -
   1`) to test whether a move will cause a [cutoff](#cutoff). This test is based on the idea that if
@@ -788,6 +849,13 @@ offline: |
   An offline algorithm receives all input data upfront and is required to output a solution that
   addresses the entire problem. If something can be done _offline_ that usually means that it can be
   precomputed ahead of time, as opposed to in the middle of a game (contrast to [online](#online)).
+offline RL: |
+  Training a [reinforcement learning](#RL) agent exclusively from a fixed, pre-collected dataset of
+  trajectories (_e.g._, human battle replays) without interacting with a [simulator](#sim) during
+  training. Unlike pure [behavior cloning](#behavior-cloning), offline RL uses outcome rewards and
+  [value](#value) estimation (often with conservative regularization or [advantage
+  filtering](#advantage-filtering)) to stitch together stronger play from suboptimal or mixed-skill
+  logs.
 OM: |
   _Olympus Mons_, the colloquial name for the [**pkmn.ai** arena](/arena) featuring battles on
   sandboxed, dedicated hardware and ladders which utilize blind-pair matches to eliminate team
@@ -998,6 +1066,14 @@ regret: |
   The [value](#value) of the difference between a possible (usually optimal) [action](#action) and
   the action that has actually been chosen. The key concept underpinning [counterfactual regret
   minimization](#CFR).
+regret matching: |
+  A no-[regret](#regret) learning rule that selects each [action](#action) with probability
+  proportional to its positive cumulative regret (or uniformly if no action has positive regret).
+  Regret matching --- and its faster non-negative-floor variant [regret matching+]{.dfn}
+  ([RM+]{.dfn}) [(Tammelin 2014)](/research#Tammelin:2014){.subtle} --- is the core strategy-update
+  rule inside [CFR](#CFR) [(Zinkevich 2007)](/research#Zinkevich:2007){.subtle} and is also used
+  directly as a [bandit](#bandit) selection rule in [simultaneous move](#SM) tree search to converge
+  toward a [Nash equilibrium](#NE).
 relaxation: |
   An approximation of a difficult problem by a nearby problem that's easier to solve. A solution to
   the relaxed problem provides information about the original problem.
@@ -1018,6 +1094,13 @@ RL: |
   Reinforcement learning is a form of [machine learning](#learning) where an [agent](#agent) learns
   to take actions to maximize a cumulative reward. [Q-learning](#Q-learning), [PPO](#PPO), and
   [Actor-Critic](#SAC) are three common reinforcement learning algorithms.
+RNaD: |
+  [Regularized Nash Dynamics]{.dfn}, a model-free multi-agent [reinforcement learning](#RL)
+  algorithm introduced in [(Perolat 2021)](/research#Perolat:2021){.subtle} and scaled to Stratego
+  in [DeepNash]{.dfn} [(Perolat 2022)](/research#Perolat:2022){.subtle}. RNaD transforms the reward
+  signal using a [KL divergence](#KL-divergence) penalty toward a periodically updated reference
+  [policy](#policy), reshaping the learning dynamics so that [self-play](#self-play) trajectories
+  converge to an approximate [Nash equilibrium](#NE) instead of cycling.
 roll: |
   A colloquial term describing a [chance](#chance) event --- the result from invoking the [random
   number generator](#RNG). The roll concept is generalized from that of a dice roll. In Pokémon, a
