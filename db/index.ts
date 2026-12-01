@@ -891,6 +891,13 @@ export class Database extends SqliteDatabase {
     return matches.getLastCompletedAtByLadder(this.db);
   }
 
+  getLadderMatchSequenceSummary(): {
+    globalMatchCount: number;
+    lastMatchByLadder: Record<string, number>;
+  } {
+    return matches.getLadderMatchSequenceSummary(this.db);
+  }
+
   getLeaderboardEntries(ladderId: string): entries.LeaderboardEntryView[] {
     return entries.getLeaderboardEntries(this.db, ladderId);
   }

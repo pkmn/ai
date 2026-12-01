@@ -992,6 +992,27 @@ export function getLastCompletedAtByLadder(db: DatabaseSync): Map<string, number
   return map;
 }
 
+export function getLadderMatchSequenceSummary(
+  db: DatabaseSync
+): {globalMatchCount: number; lastMatchByLadder: Record<string, number>} {
+  const rows = db.prepare(`
+    WITH ordered AS (
+      SELECT ladder_id, ROW_NUMBER() OVER (ORDER BY completed_at ASC, id ASC) AS seq
+      FROM matches
+    )
+    SELECT ladder_id, MAX(seq) AS last_seq, (SELECT COUNT(*) FROM matches) AS total
+    FROM ordered
+    GROUP BY ladder_id
+  `).all() as Array<{ladder_id: string; last_seq: number; total: number}>;
+  const lastMatchByLadder: Record<string, number> = {};
+  let globalMatchCount = 0;
+  for (const r of rows) {
+    lastMatchByLadder[r.ladder_id] = r.last_seq;
+    globalMatchCount = r.total;
+  }
+  return {globalMatchCount, lastMatchByLadder};
+}
+
 export function getRecentMatches(db: DatabaseSync, limit = 25): RecentMatchView[] {
   const rows = db.prepare(`
     ${RECENT_MATCH_SELECT_SQL}

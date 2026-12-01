@@ -72,11 +72,53 @@ export interface LadderMatchState {
   residencyMultipliers?: Float64Array;
 }
 
+export interface ScoredPair {
+  agentI: number;
+  agentJ: number;
+  info: number;
+  focus: number;
+  repeat: number;
+  residency: number;
+  score: number;
+  pairMatches: number;
+  seDiffElo: number;
+  variance: number;
+  guarded?: boolean;
+}
+
+export interface LadderPairEvaluation {
+  rank: Int32Array;
+  ucbRank: Int32Array;
+  topWeight: Float64Array;
+  pairs: ScoredPair[];
+}
+
+export interface MatchPickBreakdown {
+  info: number;
+  focus: number;
+  repeat: number;
+  aging: number;
+  residency: number;
+  score: number;
+  pairMatches: number;
+  seDiffElo: number;
+  variance: number;
+}
+
 export interface NextMatchChoice {
   ladderId: string;
   agentI: number;
   agentJ: number;
   priorityScore: number;
+  breakdown: MatchPickBreakdown;
+}
+
+export interface ProjectedMatchStep {
+  ladderId: string;
+  agentI: number;
+  agentJ: number;
+  breakdown: MatchPickBreakdown;
+  starved?: boolean;
 }
 
 export interface TournamentGameInput {
@@ -658,6 +700,85 @@ export function countDistinctActiveAgents(ladder: LadderMatchState): number {
   return seen.size;
 }
 
+export function evaluateLadderMatchmaking(
+  ladder: LadderMatchState,
+  exploit = 0.45
+): LadderPairEvaluation {
+  const M = ladder.theta.length;
+  const act = ladder.activeAgentIndices;
+  const k = act.length;
+  const {theta, sigma, covariance, agentMatches, pairMatches} = ladder;
+  const nu0 = ladder.nu0 ?? 2.0;
+  const nu1 = ladder.nu1 ?? 0;
+
+  const byTheta = act.slice().sort((a, b) => theta[b] - theta[a]);
+  const byUCB = act.slice().sort(
+    (a, b) => (theta[b] + 1.5 * sigma[b]) - (theta[a] + 1.5 * sigma[a])
+  );
+  const rank = new Int32Array(M);
+  const ucbRank = new Int32Array(M);
+  for (let r = 0; r < k; r++) {
+    rank[byTheta[r]] = r;
+    ucbRank[byUCB[r]] = r;
+  }
+
+  const rankSpan = Math.max(12, k - 1);
+  const topWeight = new Float64Array(M);
+  let hasPlayed = false;
+  for (const i of act) {
+    if (agentMatches[i] > 0) hasPlayed = true;
+    const q = Math.min(rank[i], ucbRank[i]) / rankSpan;
+    topWeight[i] = (1 - exploit) + exploit * 4.0 * Math.exp(-3.5 * q);
+  }
+
+  const pairs: ScoredPair[] = [];
+  for (let a = 0; a < k; a++) {
+    const i = act[a];
+    for (let b = a + 1; b < k; b++) {
+      const j = act[b];
+      const guarded = hasPlayed && agentMatches[i] === 0 && agentMatches[j] === 0;
+      const diff = theta[i] - theta[j];
+      const varDiff = covariance
+        ? Math.max(
+          1e-12,
+          covariance[i * M + i] + covariance[j * M + j] - 2 * covariance[i * M + j]
+        )
+        : sigma[i] * sigma[i] + sigma[j] * sigma[j];
+      const variance = matchScoreVariance(diff, nu0, nu1);
+      const info = 0.5 * Math.log(1 + variance * varDiff);
+      const focus = Math.sqrt(topWeight[i] * topWeight[j]);
+      const mij = pairMatches[i * M + j];
+      const repeat = 1 / (1 + 0.15 * mij);
+      const residency = ladder.residencyMultipliers
+        ? ladder.residencyMultipliers[i * M + j]
+        : 1.0;
+      const score = guarded ? 0 : info * focus * repeat * residency;
+      pairs.push({
+        agentI: i,
+        agentJ: j,
+        info,
+        focus,
+        repeat,
+        residency,
+        score,
+        pairMatches: mij,
+        seDiffElo: ELO_SCALE * Math.sqrt(varDiff),
+        variance,
+        ...(guarded ? {guarded: true} : {}),
+      });
+    }
+  }
+
+  pairs.sort((x, y) => {
+    const gx = x.guarded ? 1 : 0;
+    const gy = y.guarded ? 1 : 0;
+    if (gx !== gy) return gx - gy;
+    return y.score - x.score;
+  });
+
+  return {rank, ucbRank, topWeight, pairs};
+}
+
 export function selectNextArenaMatch(
   ladders: LadderMatchState[],
   globalMatchCount: number,
@@ -681,65 +802,131 @@ export function selectNextArenaMatch(
   let best: NextMatchChoice | undefined;
 
   for (const ladder of candidates) {
-    const M = ladder.theta.length;
-    const act = ladder.activeAgentIndices;
-    const k = act.length;
-    const {theta, sigma, covariance, agentMatches, pairMatches} = ladder;
-    const nu0 = ladder.nu0 ?? 2.0;
-    const nu1 = ladder.nu1 ?? 0;
-
-    const byTheta = act.slice().sort((a, b) => theta[b] - theta[a]);
-    const byUCB = act.slice().sort(
-      (a, b) => (theta[b] + 1.5 * sigma[b]) - (theta[a] + 1.5 * sigma[a])
-    );
-    const rank = new Int32Array(M);
-    const ucbRank = new Int32Array(M);
-    for (let r = 0; r < k; r++) {
-      rank[byTheta[r]] = r;
-      ucbRank[byUCB[r]] = r;
-    }
-
-    const rankSpan = Math.max(12, k - 1);
-    const topWeight = new Float64Array(M);
-    let hasPlayed = false;
-    for (const i of act) {
-      if (agentMatches[i] > 0) hasPlayed = true;
-      const q = Math.min(rank[i], ucbRank[i]) / rankSpan;
-      topWeight[i] = (1 - exploit) + exploit * 4.0 * Math.exp(-3.5 * q);
-    }
-
+    const {pairs} = evaluateLadderMatchmaking(ladder, exploit);
     const matchesWaiting = Math.max(0, globalMatchCount - ladder.lastMatchNumber);
     const agingBoost = 1 + agingRate * (matchesWaiting / K);
 
-    for (let a = 0; a < k; a++) {
-      const i = act[a];
-      for (let b = a + 1; b < k; b++) {
-        const j = act[b];
-        if (hasPlayed && agentMatches[i] === 0 && agentMatches[j] === 0) continue;
-
-        const diff = theta[i] - theta[j];
-        const varDiff = covariance
-          ? Math.max(
-            1e-12,
-            covariance[i * M + i] + covariance[j * M + j] - 2 * covariance[i * M + j]
-          )
-          : sigma[i] * sigma[i] + sigma[j] * sigma[j];
-        const infoGain = 0.5 * Math.log(1 + matchScoreVariance(diff, nu0, nu1) * varDiff);
-        const mij = pairMatches[i * M + j];
-        const repeatDamper = 1 / (1 + 0.15 * mij);
-        const residency = ladder.residencyMultipliers
-          ? ladder.residencyMultipliers[i * M + j]
-          : 1.0;
-        const score =
-          infoGain * Math.sqrt(topWeight[i] * topWeight[j]) * repeatDamper * agingBoost * residency;
-
-        if (!best || score > best.priorityScore) {
-          best = {ladderId: ladder.id, agentI: i, agentJ: j, priorityScore: score};
-        }
+    for (const pair of pairs) {
+      if (pair.guarded) continue;
+      const score = pair.score * agingBoost;
+      if (!best || score > best.priorityScore) {
+        best = {
+          ladderId: ladder.id,
+          agentI: pair.agentI,
+          agentJ: pair.agentJ,
+          priorityScore: score,
+          breakdown: {
+            info: pair.info,
+            focus: pair.focus,
+            repeat: pair.repeat,
+            aging: agingBoost,
+            residency: pair.residency,
+            score,
+            pairMatches: pair.pairMatches,
+            seDiffElo: pair.seDiffElo,
+            variance: pair.variance,
+          },
+        };
       }
+      break;
     }
   }
   return best!;
+}
+
+// Applies an exact Sherman-Morrison rank-1 expected-Fisher precision update
+// `H_new = H + w (e_i - e_j)(e_i - e_j)^T` directly to the Laplace covariance `Sigma = H^{-1}`,
+// keeping pairwise variances `Var(theta_a - theta_b)` exact without re-inverting `H`.
+function applyExpectedFisherCovarianceUpdate(
+  cov: Float64Array,
+  M: number,
+  i: number,
+  j: number,
+  w: number
+): void {
+  const u = new Float64Array(M);
+  for (let k = 0; k < M; k++) {
+    u[k] = cov[k * M + i] - cov[k * M + j];
+  }
+  const d = Math.max(1e-12, u[i] - u[j]);
+  const scale = w / (1 + w * d);
+  for (let r = 0; r < M; r++) {
+    const ur = scale * u[r];
+    const row = r * M;
+    for (let c = r; c < M; c++) {
+      const next = cov[row + c] - ur * u[c];
+      cov[row + c] = next;
+      cov[c * M + r] = next;
+    }
+  }
+}
+
+export function projectExpectedMatchQueue(
+  ladders: readonly LadderMatchState[],
+  globalMatchCount: number,
+  steps: number,
+  exploit = 0.45,
+  agingRate = 0.50,
+  maxWaitCycles = 4
+): ProjectedMatchStep[] {
+  const clones = ladders
+    .filter(l => countDistinctActiveAgents(l) >= Math.max(2, l.minAgents))
+    .map(l => {
+      const M = l.theta.length;
+      let cov: Float64Array;
+      if (l.covariance) {
+        cov = new Float64Array(l.covariance);
+      } else {
+        cov = new Float64Array(M * M);
+        for (let i = 0; i < M; i++) cov[i * M + i] = l.sigma[i] * l.sigma[i];
+      }
+      return {
+        ...l,
+        theta: new Float64Array(l.theta),
+        sigma: new Float64Array(l.sigma),
+        covariance: cov,
+        agentMatches: new Int32Array(l.agentMatches),
+        pairMatches: new Int32Array(l.pairMatches),
+      };
+    });
+  if (clones.length === 0 || steps <= 0) return [];
+
+  const byId = new Map(clones.map(c => [c.id, c]));
+  const K = clones.length;
+  const out: ProjectedMatchStep[] = [];
+  let seq = globalMatchCount;
+
+  for (let s = 0; s < steps; s++) {
+    const starvedSet = new Set(
+      clones
+        .filter(l => seq - l.lastMatchNumber >= maxWaitCycles * K)
+        .map(l => l.id)
+    );
+    const choice = selectNextArenaMatch(clones, seq, exploit, agingRate, maxWaitCycles);
+    out.push({
+      ladderId: choice.ladderId,
+      agentI: choice.agentI,
+      agentJ: choice.agentJ,
+      breakdown: choice.breakdown,
+      ...(starvedSet.has(choice.ladderId) ? {starved: true} : {}),
+    });
+
+    const chosen = byId.get(choice.ladderId)!;
+    const M = chosen.theta.length;
+    const i = choice.agentI;
+    const j = choice.agentJ;
+    applyExpectedFisherCovarianceUpdate(chosen.covariance, M, i, j, choice.breakdown.variance);
+    chosen.sigma[i] = Math.sqrt(Math.max(1e-12, chosen.covariance[i * M + i]));
+    chosen.sigma[j] = Math.sqrt(Math.max(1e-12, chosen.covariance[j * M + j]));
+    chosen.agentMatches[i] += 1;
+    chosen.agentMatches[j] += 1;
+    chosen.pairMatches[i * M + j] += 1;
+    chosen.pairMatches[j * M + i] += 1;
+    seq += 1;
+    chosen.lastMatchNumber = seq;
+  }
+
+  return out;
 }
 
 // Whole-history 3-outcome Davidson MAP solver (`W`, `T`, `L`) for standalone BYOT tournament
