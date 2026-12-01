@@ -321,7 +321,10 @@ export async function runDaemon(opts: {
             });
           }
           if (
-            initialSnap.unpublishedPoolsLadders?.length &&
+            (
+              initialSnap.unpublishedPoolsLadders?.length ||
+              initialSnap.archivedPoolsLadders?.length
+            ) &&
             !coord.isDraining() &&
             !shouldYieldForPause?.()
           ) {
@@ -329,10 +332,11 @@ export async function runDaemon(opts: {
               ladders.filter(l => l.status === 'settling').map(l => l.id)
             );
             await coord.publishPoolsLadders(
-              initialSnap.unpublishedPoolsLadders,
+              initialSnap.unpublishedPoolsLadders ?? [],
               undefined,
               shouldYieldForPause,
-              settlingIds
+              settlingIds,
+              initialSnap.archivedPoolsLadders ?? []
             );
           }
           const byId = new Map(ladders.map(l => [l.id, l]));

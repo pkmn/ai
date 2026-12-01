@@ -1508,6 +1508,7 @@ export interface ActivatedArtifact {
 export interface PlayableLaddersResponse {
   ladders: PlayableLadderSnapshot[];
   unpublishedPoolsLadders?: string[];
+  archivedPoolsLadders?: string[];
   quarantinedVersionIds?: number[];
   activatedVersionIds?: number[];
   stagedVersionIds?: number[];
@@ -3828,12 +3829,16 @@ export function register(app: polka.Polka, options: Options): Handle {
       };
     });
 
-    const unpublishedPoolsLadders = db.getLadders()
+    const allLadders = db.getLadders();
+    const unpublishedPoolsLadders = allLadders
       .filter(l => {
         if (!isPoolsLadderPublic(l)) return false;
         promotePoolsLogs(publicDir, l.id);
         return !resolveLadderArchive(publicDir, l);
       })
+      .map(l => l.id);
+    const archivedPoolsLadders = allLadders
+      .filter(l => l.team === 'pools' && l.status === 'archived')
       .map(l => l.id);
 
     const quarantinedVersionIds = db.getQuarantinedVersionIds();
@@ -3844,6 +3849,7 @@ export function register(app: polka.Polka, options: Options): Handle {
     sendJson(res, 200, {
       ladders,
       unpublishedPoolsLadders,
+      archivedPoolsLadders,
       quarantinedVersionIds,
       activatedVersionIds,
       stagedVersionIds,

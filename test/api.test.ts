@@ -2362,6 +2362,20 @@ describe('Arena binary archive uploads', () => {
     expect((await client.getPlayableLadders()).unpublishedPoolsLadders).toEqual([]);
   });
 
+  test('reports archived pools ladders on GET /api/arena/ladders', async () => {
+    const client = new arena.Client({serverUrl: srv.baseUrl, arenaSecret: ARENA_SECRET});
+    expect((await client.getPlayableLadders()).archivedPoolsLadders).toEqual([]);
+
+    db.setLadderStatus('gen9championsvgc2026regmc', 'settling', 1_700_000_700);
+    await putBinary('/api/arena/ladders/gen9championsvgc2026regmc/archive', expectedSha);
+    expect((await client.getPlayableLadders()).archivedPoolsLadders).toEqual([]);
+
+    db.setLadderStatus('gen9championsvgc2026regmc', 'archived', 1_700_000_800);
+    const snap = await client.getPlayableLadders();
+    expect(snap.unpublishedPoolsLadders).toEqual([]);
+    expect(snap.archivedPoolsLadders).toEqual(['gen9championsvgc2026regmc']);
+  });
+
   test('accepts PUT /api/arena/ladders/:id/archive on active random ladders', async () => {
     const okRand = await putBinary(
       '/api/arena/ladders/gen9randombattle20261109/archive',

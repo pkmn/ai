@@ -51,6 +51,7 @@ describe('Coordinator', () => {
     opts?: {
       baselineSpec?: arbiter.AgentLaunchSpec;
       omitSmokeTeams?: boolean;
+      failArchiveUploads?: number;
       recyclePodmanVm?: () =>
         Promise<coordinator.PodmanRecycleResult | void> | coordinator.PodmanRecycleResult | void;
     }
@@ -61,6 +62,7 @@ describe('Coordinator', () => {
     const alerts: serverArena.StaffAlertPayload[] = [];
     const uploadedArchives: Array<{ladderId: string; bytes: number}> = [];
     let getLadderTeamsCalls = 0;
+    let remainingArchiveFailures = opts?.failArchiveUploads ?? 0;
 
     const mockClient = {
       getPendingSubmissions: () => Promise.resolve({
@@ -124,6 +126,10 @@ describe('Coordinator', () => {
         });
       },
       uploadLadderArchive: (ladderId: string, bytes: Buffer) => {
+        if (remainingArchiveFailures > 0) {
+          remainingArchiveFailures--;
+          return Promise.reject(new Error('HTTP 502 Bad Gateway'));
+        }
         uploadedArchives.push({ladderId, bytes: bytes.length});
         return Promise.resolve({
           ok: true as const,
@@ -1790,6 +1796,59 @@ describe('Coordinator', () => {
         await h.coord.playNextScheduledMatch([]);
         expect(h.uploadedArchives.map(u => u.ladderId)).toEqual([ladderId]);
         expect(fs.existsSync(todayDir)).toBe(false);
+      } finally {
+        h.stateDb.close();
+      }
+    });
+
+  test('publishPoolsLadders finalizes unfinalized archived pools ladders once', async () => {
+    const h = createMockCoordHarness('publish-archived-recovery');
+    try {
+      const ladderId = 'gen9vgc2026regf20260405';
+      const ladderDir = path.join(h.dirs.logs, ladderId);
+      const dayDir = path.join(ladderDir, '2025-10-09');
+      fs.mkdirSync(dayDir, {recursive: true});
+      fs.writeFileSync(path.join(dayDir, 'finala.log'), '|turn|1\n');
+
+      const nowSec = Math.floor(Date.UTC(2025, 9, 9, 18, 0, 0) / 1000);
+      expect(await h.coord.publishPoolsLadders([], nowSec, undefined, undefined, [ladderId]))
+        .toBe(1);
+      expect(h.uploadedArchives.map(u => u.ladderId)).toEqual([ladderId]);
+      expect(fs.existsSync(dayDir)).toBe(false);
+      expect(fs.existsSync(path.join(ladderDir, '.archive-finalized'))).toBe(true);
+
+      expect(await h.coord.publishPoolsLadders([], nowSec + 600, undefined, undefined, [ladderId]))
+        .toBe(0);
+      expect(h.uploadedArchives).toHaveLength(1);
+    } finally {
+      h.stateDb.close();
+    }
+  });
+
+  test('publishPoolsLadders retries archived pools finalization after transient upload error',
+    async () => {
+      const h = createMockCoordHarness('publish-archived-retry', {failArchiveUploads: 1});
+      try {
+        const ladderId = 'gen9vgc2026regf20260406';
+        const ladderDir = path.join(h.dirs.logs, ladderId);
+        const dayDir = path.join(ladderDir, '2025-10-09');
+        fs.mkdirSync(dayDir, {recursive: true});
+        fs.writeFileSync(path.join(dayDir, 'finala.log'), '|turn|1\n');
+
+        const nowSec = Math.floor(Date.UTC(2025, 9, 9, 18, 0, 0) / 1000);
+        expect(await h.coord.publishPoolsLadders([], nowSec, undefined, undefined, [ladderId]))
+          .toBe(0);
+        expect(h.uploadedArchives).toEqual([]);
+        expect(fs.existsSync(path.join(ladderDir, '.archive-finalized'))).toBe(false);
+
+        // Retry skipped during cooldown, then succeeds after cooldown expires.
+        expect(await h.coord.publishPoolsLadders([], nowSec + 60, undefined, undefined, [ladderId]))
+          .toBe(0);
+        expect(
+          await h.coord.publishPoolsLadders([], nowSec + 301, undefined, undefined, [ladderId])
+        ).toBe(1);
+        expect(h.uploadedArchives.map(u => u.ladderId)).toEqual([ladderId]);
+        expect(fs.existsSync(path.join(ladderDir, '.archive-finalized'))).toBe(true);
       } finally {
         h.stateDb.close();
       }

@@ -205,6 +205,7 @@ interface LadderFaultCounter {
 
 const {FAULT_REASONS, INFRA_VOID_REASONS} = engine;
 const BROKEN_AGENT_COOLDOWN_SECONDS = 300;
+const FINALIZED_ARCHIVE_MARKER = '.archive-finalized';
 const EXPLOIT_PROBABILITY = 0.45;
 const PODMAN_MACHINE_NAME = 'podman-machine-default';
 const PODMAN_READY_TIMEOUT_MILLIS = 30_000;
@@ -695,8 +696,11 @@ export class Coordinator {
         this.stateDb.deleteOutbox(entry.id);
         flushed++;
         if (publishArchivedLadderId) {
-          this.settlingPoolsLadders.delete(publishArchivedLadderId);
-          await this.publishLadderArchive(publishArchivedLadderId);
+          await this.finalizeArchivedLadder(
+            publishArchivedLadderId,
+            Math.floor(Date.now() / 1000),
+            true
+          );
         }
       } catch (err) {
         if (isPermanentClientError(err)) {
@@ -1343,6 +1347,52 @@ export class Coordinator {
     return compressedAny;
   }
 
+  private hasLocalArchiveMembers(ladderId: string): boolean {
+    const ladderDir = path.join(this.dirs.logs, ladderId);
+    if (!fs.existsSync(ladderDir)) return false;
+    for (const entry of fs.readdirSync(ladderDir, {withFileTypes: true})) {
+      if (entry.isFile() && /^\d{4}-\d{2}\.tar\.zst$/.test(entry.name)) {
+        return true;
+      }
+      if (entry.isDirectory() && /^\d{4}-\d{2}-\d{2}$/.test(entry.name)) {
+        if (fs.readdirSync(path.join(ladderDir, entry.name)).some(f => f.endsWith('.log'))) {
+          return true;
+        }
+      } else if (entry.isDirectory() && /^\d{4}-\d{2}$/.test(entry.name)) {
+        if (fs.readdirSync(path.join(ladderDir, entry.name)).some(f => f.endsWith('.tar.zst'))) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  private needsArchivedFinalization(ladderId: string): boolean {
+    if (!this.hasLocalArchiveMembers(ladderId)) return false;
+    return !fs.existsSync(path.join(this.dirs.logs, ladderId, FINALIZED_ARCHIVE_MARKER));
+  }
+
+  private async finalizeArchivedLadder(
+    ladderId: string,
+    nowSeconds: number,
+    ignoreCooldown = false
+  ): Promise<boolean> {
+    if (!ignoreCooldown) {
+      const retryAfter = this.archivePublishCooldownByLadder.get(ladderId);
+      if (retryAfter !== undefined && nowSeconds < retryAfter) return false;
+    }
+    const ok = await this.publishLadderArchive(ladderId);
+    if (ok || !this.hasLocalArchiveMembers(ladderId)) {
+      this.settlingPoolsLadders.delete(ladderId);
+      return ok;
+    }
+    this.archivePublishCooldownByLadder.set(
+      ladderId,
+      nowSeconds + BROKEN_AGENT_COOLDOWN_SECONDS
+    );
+    return false;
+  }
+
   async publishLadderArchive(
     ladderId: string,
     excludeDay?: string,
@@ -1380,6 +1430,9 @@ export class Coordinator {
       if (count === 0) return false;
       const bytes = fs.readFileSync(archivePath);
       await this.client.uploadLadderArchive(ladderId, bytes);
+      if (excludeDay === undefined) {
+        writeFileAtomic(path.join(ladderDir, FINALIZED_ARCHIVE_MARKER), `${Date.now()}\n`);
+      }
       this.archivePublishCooldownByLadder.delete(ladderId);
       return true;
     } catch (err) {
@@ -1398,12 +1451,20 @@ export class Coordinator {
     ladderIds: readonly string[],
     nowSeconds = Math.floor(Date.now() / 1000),
     shouldYield?: () => boolean,
-    settlingIds?: ReadonlySet<string>
+    settlingIds?: ReadonlySet<string>,
+    archivedIds: readonly string[] = []
   ): Promise<number> {
     if (this.draining || shouldYield?.()) return 0;
     const today = formatUtcDate(nowSeconds);
+    const targets = new Set<string>(ladderIds);
+    for (const archivedId of archivedIds) {
+      if (targets.has(archivedId)) continue;
+      if (this.needsArchivedFinalization(archivedId)) {
+        targets.add(archivedId);
+      }
+    }
     let published = 0;
-    for (const ladderId of ladderIds) {
+    for (const ladderId of targets) {
       if (this.draining || shouldYield?.()) break;
       const retryAfter = this.archivePublishCooldownByLadder.get(ladderId);
       if (retryAfter !== undefined && nowSeconds < retryAfter) continue;
@@ -1419,6 +1480,8 @@ export class Coordinator {
         published++;
         if (isSettling) {
           this.lastArchivedDayByLadder.set(ladderId, today);
+        } else {
+          this.settlingPoolsLadders.delete(ladderId);
         }
       } else {
         this.archivePublishCooldownByLadder.set(
@@ -1903,8 +1966,7 @@ export class Coordinator {
     this.stateDb.markMatchCheckpointStatus(match.id, 'complete', completedAt);
 
     if (archivedLadder && sendLogs) {
-      this.settlingPoolsLadders.delete(match.ladderId);
-      await this.publishLadderArchive(match.ladderId);
+      await this.finalizeArchivedLadder(match.ladderId, completedAt, true);
     } else {
       await this.maybeArchiveOnDayRollover(
         match.ladderId,
@@ -2038,20 +2100,18 @@ export class Coordinator {
     await this.flushOutbox();
     if (this.draining) return undefined;
 
+    this.syncQuarantineResets(ladders, quarantinedVersionIds);
+    const nowSeconds = Math.floor(Date.now() / 1000);
+
     // If a `settling` `pools` ladder disappeared from playable ladders without a local
     // `archivedLadder` trigger (e.g. archived via admin CLI or quarantine), finalize its solid
     // archive now so any remaining same-day settling logs are included.
     for (const prevSettlingId of [...this.settlingPoolsLadders]) {
       if (currentSettlingPools.has(prevSettlingId)) continue;
-      this.settlingPoolsLadders.delete(prevSettlingId);
-      if (!this.draining) {
-        await this.publishLadderArchive(prevSettlingId);
-      }
+      if (this.draining) break;
+      await this.finalizeArchivedLadder(prevSettlingId, nowSeconds);
     }
     for (const id of currentSettlingPools) this.settlingPoolsLadders.add(id);
-
-    this.syncQuarantineResets(ladders, quarantinedVersionIds);
-    const nowSeconds = Math.floor(Date.now() / 1000);
 
     if (ladders.some(l => l.status === 'active' || l.status === 'settling')) {
       const activeVersionIds = new Set<number>();
