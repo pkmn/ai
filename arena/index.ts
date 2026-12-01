@@ -6,13 +6,14 @@ import * as system from '../server/system';
 import {isConnectivityError, root} from '../static/util';
 
 import * as arbiter from './arbiter';
+import * as archive from './archive';
 import * as coordinator from './coordinator';
 import * as db from './db';
 import * as packages from './packages';
 import * as tournament from './tournament';
 import * as unpack from './unpack';
 
-export {arbiter, coordinator, db, packages, tournament, unpack};
+export {arbiter, archive, coordinator, db, packages, tournament, unpack};
 
 const BASELINE_BIN = root('arena', 'bin', 'baseline');
 const GIB = 1024 * 1024 * 1024;
