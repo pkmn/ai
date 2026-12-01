@@ -160,12 +160,9 @@ function setupRotatedSeasons(
   const archiveDir = path.join(fixture.publicDir, 'arena', 'ladders', VGC_LADDER_ID);
   const privateDir = path.join(fixture.publicDir, 'arena', 'ladders', '.private', VGC_LADDER_ID);
   const archiveFile = path.join(archiveDir, `${VGC_LADDER_ID}-logs.tar.zst`);
-  const writeArchive = mode === 'settling' || mode === 'archived';
-  if (writeArchive) {
-    arena.promotePoolsLogs(fixture.publicDir, VGC_LADDER_ID);
-    fs.mkdirSync(archiveDir, {recursive: true});
-    fs.writeFileSync(archiveFile, zlib.zstdCompressSync(Buffer.alloc(1024)));
-  }
+  arena.promotePoolsLogs(fixture.publicDir, VGC_LADDER_ID);
+  fs.mkdirSync(archiveDir, {recursive: true});
+  fs.writeFileSync(archiveFile, zlib.zstdCompressSync(Buffer.alloc(1024)));
   return withSavepoint(
     fixture,
     raw => {
@@ -250,20 +247,18 @@ function setupRotatedSeasons(
       }
     },
     () => {
-      if (writeArchive) {
-        fs.rmSync(archiveFile, {force: true});
-        if (fs.existsSync(archiveDir)) {
-          fs.mkdirSync(path.dirname(privateDir), {recursive: true});
-          if (!fs.existsSync(privateDir)) {
-            fs.renameSync(archiveDir, privateDir);
-          } else {
-            for (const f of fs.readdirSync(archiveDir)) {
-              if (f.endsWith('.log')) {
-                fs.renameSync(path.join(archiveDir, f), path.join(privateDir, f));
-              }
+      fs.rmSync(archiveFile, {force: true});
+      if (fs.existsSync(archiveDir)) {
+        fs.mkdirSync(path.dirname(privateDir), {recursive: true});
+        if (!fs.existsSync(privateDir)) {
+          fs.renameSync(archiveDir, privateDir);
+        } else {
+          for (const f of fs.readdirSync(archiveDir)) {
+            if (f.endsWith('.log')) {
+              fs.renameSync(path.join(archiveDir, f), path.join(privateDir, f));
             }
-            fs.rmSync(archiveDir, {recursive: true, force: true});
           }
+          fs.rmSync(archiveDir, {recursive: true, force: true});
         }
       }
     }
