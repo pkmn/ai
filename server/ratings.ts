@@ -703,16 +703,14 @@ export function countDistinctActiveAgents(ladder: LadderMatchState): number {
   return seen.size;
 }
 
-export function evaluateLadderMatchmaking(
+function computeLadderTopWeights(
   ladder: LadderMatchState,
-  exploit = 0.45
-): LadderPairEvaluation {
+  exploit: number
+): {rank: Int32Array; ucbRank: Int32Array; topWeight: Float64Array; hasPlayed: boolean} {
   const M = ladder.theta.length;
   const act = ladder.activeAgentIndices;
   const k = act.length;
-  const {theta, sigma, covariance, agentMatches, pairMatches} = ladder;
-  const nu0 = ladder.nu0 ?? 2.0;
-  const nu1 = ladder.nu1 ?? 0;
+  const {theta, sigma, agentMatches} = ladder;
 
   const byTheta = act.slice().sort((a, b) => theta[b] - theta[a]);
   const byUCB = act.slice().sort(
@@ -733,6 +731,80 @@ export function evaluateLadderMatchmaking(
     const q = Math.min(rank[i], ucbRank[i]) / rankSpan;
     topWeight[i] = (1 - exploit) + exploit * 4.0 * Math.exp(-3.5 * q);
   }
+  return {rank, ucbRank, topWeight, hasPlayed};
+}
+
+function scoreMatchmakingPair(
+  ladder: LadderMatchState,
+  topWeight: Float64Array,
+  i: number,
+  j: number,
+  guarded: boolean
+): ScoredPair {
+  const M = ladder.theta.length;
+  const {theta, sigma, covariance, pairMatches} = ladder;
+  const nu0 = ladder.nu0 ?? 2.0;
+  const nu1 = ladder.nu1 ?? 0;
+  const diff = theta[i] - theta[j];
+  const varDiff = covariance
+    ? Math.max(
+      1e-12,
+      covariance[i * M + i] + covariance[j * M + j] - 2 * covariance[i * M + j]
+    )
+    : sigma[i] * sigma[i] + sigma[j] * sigma[j];
+  const variance = matchScoreVariance(diff, nu0, nu1);
+  const info = 0.5 * Math.log(1 + variance * varDiff);
+  const focus = Math.sqrt(topWeight[i] * topWeight[j]);
+  const mij = pairMatches[i * M + j];
+  const repeat = 1 / (1 + 0.15 * mij);
+  const residency = ladder.residencyMultipliers
+    ? ladder.residencyMultipliers[i * M + j]
+    : 1.0;
+  const score = guarded ? 0 : info * focus * repeat * residency;
+  return {
+    agentI: i,
+    agentJ: j,
+    info,
+    focus,
+    repeat,
+    residency,
+    score,
+    pairMatches: mij,
+    seDiffElo: ELO_SCALE * Math.sqrt(varDiff),
+    variance,
+    ...(guarded ? {guarded: true} : {}),
+  };
+}
+
+function findTopMatchmakingPair(
+  ladder: LadderMatchState,
+  exploit: number
+): ScoredPair | undefined {
+  const act = ladder.activeAgentIndices;
+  const k = act.length;
+  const {agentMatches} = ladder;
+  const {topWeight, hasPlayed} = computeLadderTopWeights(ladder, exploit);
+  let best: ScoredPair | undefined;
+  for (let a = 0; a < k; a++) {
+    const i = act[a];
+    for (let b = a + 1; b < k; b++) {
+      const j = act[b];
+      if (hasPlayed && agentMatches[i] === 0 && agentMatches[j] === 0) continue;
+      const pair = scoreMatchmakingPair(ladder, topWeight, i, j, false);
+      if (!best || pair.score > best.score) best = pair;
+    }
+  }
+  return best;
+}
+
+export function evaluateLadderMatchmaking(
+  ladder: LadderMatchState,
+  exploit = 0.45
+): LadderPairEvaluation {
+  const act = ladder.activeAgentIndices;
+  const k = act.length;
+  const {agentMatches} = ladder;
+  const {rank, ucbRank, topWeight, hasPlayed} = computeLadderTopWeights(ladder, exploit);
 
   const pairs: ScoredPair[] = [];
   for (let a = 0; a < k; a++) {
@@ -740,35 +812,7 @@ export function evaluateLadderMatchmaking(
     for (let b = a + 1; b < k; b++) {
       const j = act[b];
       const guarded = hasPlayed && agentMatches[i] === 0 && agentMatches[j] === 0;
-      const diff = theta[i] - theta[j];
-      const varDiff = covariance
-        ? Math.max(
-          1e-12,
-          covariance[i * M + i] + covariance[j * M + j] - 2 * covariance[i * M + j]
-        )
-        : sigma[i] * sigma[i] + sigma[j] * sigma[j];
-      const variance = matchScoreVariance(diff, nu0, nu1);
-      const info = 0.5 * Math.log(1 + variance * varDiff);
-      const focus = Math.sqrt(topWeight[i] * topWeight[j]);
-      const mij = pairMatches[i * M + j];
-      const repeat = 1 / (1 + 0.15 * mij);
-      const residency = ladder.residencyMultipliers
-        ? ladder.residencyMultipliers[i * M + j]
-        : 1.0;
-      const score = guarded ? 0 : info * focus * repeat * residency;
-      pairs.push({
-        agentI: i,
-        agentJ: j,
-        info,
-        focus,
-        repeat,
-        residency,
-        score,
-        pairMatches: mij,
-        seDiffElo: ELO_SCALE * Math.sqrt(varDiff),
-        variance,
-        ...(guarded ? {guarded: true} : {}),
-      });
+      pairs.push(scoreMatchmakingPair(ladder, topWeight, i, j, guarded));
     }
   }
 
@@ -805,33 +849,29 @@ export function selectNextArenaMatch(
   let best: NextMatchChoice | undefined;
 
   for (const ladder of candidates) {
-    const {pairs} = evaluateLadderMatchmaking(ladder, exploit);
+    const pair = findTopMatchmakingPair(ladder, exploit);
+    if (!pair) continue;
     const matchesWaiting = Math.max(0, globalMatchCount - ladder.lastMatchNumber);
     const agingBoost = 1 + agingRate * (matchesWaiting / K);
-
-    for (const pair of pairs) {
-      if (pair.guarded) continue;
-      const score = pair.score * agingBoost;
-      if (!best || score > best.priorityScore) {
-        best = {
-          ladderId: ladder.id,
-          agentI: pair.agentI,
-          agentJ: pair.agentJ,
-          priorityScore: score,
-          breakdown: {
-            info: pair.info,
-            focus: pair.focus,
-            repeat: pair.repeat,
-            aging: agingBoost,
-            residency: pair.residency,
-            score,
-            pairMatches: pair.pairMatches,
-            seDiffElo: pair.seDiffElo,
-            variance: pair.variance,
-          },
-        };
-      }
-      break;
+    const score = pair.score * agingBoost;
+    if (!best || score > best.priorityScore) {
+      best = {
+        ladderId: ladder.id,
+        agentI: pair.agentI,
+        agentJ: pair.agentJ,
+        priorityScore: score,
+        breakdown: {
+          info: pair.info,
+          focus: pair.focus,
+          repeat: pair.repeat,
+          aging: agingBoost,
+          residency: pair.residency,
+          score,
+          pairMatches: pair.pairMatches,
+          seDiffElo: pair.seDiffElo,
+          variance: pair.variance,
+        },
+      };
     }
   }
   return best!;
@@ -954,51 +994,75 @@ export function projectExpectedMatchQueue(
         }
       }
       const degree = initialFisherDegree(l);
+      const state: LadderMatchState & {covariance: Float64Array} = {
+        ...l,
+        theta: new Float64Array(l.theta),
+        sigma: new Float64Array(l.sigma),
+        covariance: cov,
+        degree,
+        agentMatches: new Int32Array(l.agentMatches),
+        pairMatches: new Int32Array(l.pairMatches),
+      };
       return {
-        state: {
-          ...l,
-          theta: new Float64Array(l.theta),
-          sigma: new Float64Array(l.sigma),
-          covariance: cov,
-          degree,
-          agentMatches: new Int32Array(l.agentMatches),
-          pairMatches: new Int32Array(l.pairMatches),
-        },
+        state,
         unpinnedCov,
         hasPlayed,
         playedCount,
         degree,
+        topPair: findTopMatchmakingPair(state, exploit),
       };
     });
   if (clones.length === 0 || steps <= 0) return [];
 
-  const byId = new Map(clones.map(c => [c.state.id, c]));
-  const states = clones.map(c => c.state);
   const K = clones.length;
   const out: ProjectedMatchStep[] = [];
   let seq = globalMatchCount;
 
   for (let s = 0; s < steps; s++) {
-    const starvedSet = new Set(
-      states
-        .filter(l => seq - l.lastMatchNumber >= maxWaitCycles * K)
-        .map(l => l.id)
-    );
-    const choice = selectNextArenaMatch(states, seq, exploit, agingRate, maxWaitCycles);
+    const starved = clones.filter(c => seq - c.state.lastMatchNumber >= maxWaitCycles * K);
+    const pool = starved.length > 0 ? starved : clones;
+    let best: {
+      entry: (typeof clones)[number];
+      pair: ScoredPair;
+      aging: number;
+      score: number;
+    } | undefined;
+    for (const entry of pool) {
+      const pair = entry.topPair;
+      if (!pair) continue;
+      const wait = Math.max(0, seq - entry.state.lastMatchNumber);
+      const aging = 1 + agingRate * (wait / K);
+      const score = pair.score * aging;
+      if (!best || score > best.score) {
+        best = {entry, pair, aging, score};
+      }
+    }
+    if (!best) break;
+    const {entry, pair, aging, score} = best;
+    const chosen = entry.state;
     out.push({
-      ladderId: choice.ladderId,
-      agentI: choice.agentI,
-      agentJ: choice.agentJ,
-      breakdown: choice.breakdown,
-      ...(starvedSet.has(choice.ladderId) ? {starved: true} : {}),
+      ladderId: chosen.id,
+      agentI: pair.agentI,
+      agentJ: pair.agentJ,
+      breakdown: {
+        info: pair.info,
+        focus: pair.focus,
+        repeat: pair.repeat,
+        aging,
+        residency: pair.residency,
+        score,
+        pairMatches: pair.pairMatches,
+        seDiffElo: pair.seDiffElo,
+        variance: pair.variance,
+      },
+      ...(starved.length > 0 ? {starved: true} : {}),
     });
 
-    const entry = byId.get(choice.ladderId)!;
-    const chosen = entry.state;
+    if (s + 1 >= steps) break;
     const M = chosen.theta.length;
-    const i = choice.agentI;
-    const j = choice.agentJ;
-    const w = choice.breakdown.variance;
+    const i = pair.agentI;
+    const j = pair.agentJ;
+    const w = pair.variance;
     applyExpectedFisherCovarianceUpdate(entry.unpinnedCov, M, i, j, w);
     if (!entry.hasPlayed[i]) {
       entry.hasPlayed[i] = 1;
@@ -1025,6 +1089,7 @@ export function projectExpectedMatchQueue(
     chosen.pairMatches[j * M + i] += 1;
     seq += 1;
     chosen.lastMatchNumber = seq;
+    entry.topPair = findTopMatchmakingPair(chosen, exploit);
   }
 
   return out;

@@ -1534,28 +1534,36 @@ export function buildMatchmakingSnapshot(
     resolveHref?: (slug: string, name: string) => string | undefined;
     ladders?: readonly db.LadderRow[];
     includeAging?: boolean;
+    preloaded?: ReadonlyMap<string, {
+      entries: db.LeaderboardEntryView[];
+      pairs: db.PairAggregateRow[];
+    }>;
   } = {}
 ): MatchmakingSnapshot {
-  const {scheduler, resolveHref} = opts;
+  const {scheduler, resolveHref, preloaded} = opts;
   const includeAging = opts.includeAging ?? true;
   const currentLadders = opts.ladders ?? database.getPlayableLadders();
-  const seqFallback = includeAging && !scheduler
-    ? database.getLadderMatchSequenceSummary(currentLadders.map(l => l.id))
+  const candidateLadders = currentLadders.filter(
+    l => l.status === 'active' || l.status === 'settling'
+  );
+  const seqFallback = includeAging && !scheduler && candidateLadders.length > 0
+    ? database.getLadderMatchSequenceSummary(candidateLadders.map(l => l.id))
     : undefined;
   const globalMatchCount = includeAging
-    ? (scheduler?.globalMatchCount ?? seqFallback!.globalMatchCount)
+    ? (scheduler?.globalMatchCount ?? seqFallback?.globalMatchCount ?? 0)
     : 0;
   const lastMatchByLadder = includeAging
-    ? (scheduler?.lastMatchByLadder ?? seqFallback!.lastMatchByLadder)
+    ? (scheduler?.lastMatchByLadder ?? seqFallback?.lastMatchByLadder ?? {})
     : {};
   const hotSet = scheduler ? new Set(scheduler.hotVersionIds) : undefined;
   const unavailSet = scheduler ? new Set(scheduler.unavailableVersionIds) : undefined;
 
   const ladders: MatchmakingLadderSummary[] = [];
 
-  for (const ladder of currentLadders) {
-    const entries = database.getLeaderboardEntries(ladder.id);
-    const pairAggs = database.getPairAggregatesForLadder(ladder.id);
+  for (const ladder of candidateLadders) {
+    const cached = preloaded?.get(ladder.id);
+    const entries = cached?.entries ?? database.getLeaderboardEntries(ladder.id);
+    const pairAggs = cached?.pairs ?? database.getPairAggregatesForLadder(ladder.id);
     const playableAgents = ladder.team === 'pools'
       ? new Set(entries.filter(e => e.role !== 'retired').map(e => e.agentId))
       : undefined;
@@ -1686,15 +1694,17 @@ export function buildMatchmakingSnapshot(
   }
 
   let nextGlobalLadderId: string | undefined;
-  if (playableLadders.length > 0) {
-    const choice = ratings.selectNextArenaMatch(
-      playableLadders.map(l => l.matchState!),
-      globalMatchCount,
-      MATCHMAKING_EXPLOIT,
-      MATCHMAKING_AGING_RATE,
-      MATCHMAKING_MAX_WAIT_CYCLES
-    );
-    nextGlobalLadderId = choice.ladderId;
+  if (includeAging && playableLadders.length > 0) {
+    const starved = playableLadders.filter(l => l.starved);
+    const pool = starved.length > 0 ? starved : playableLadders;
+    let bestScore = -1;
+    for (const l of pool) {
+      if (!l.topPair) continue;
+      if (l.topPair.breakdown.score > bestScore) {
+        bestScore = l.topPair.breakdown.score;
+        nextGlobalLadderId = l.id;
+      }
+    }
   }
 
   return {

@@ -3990,6 +3990,7 @@ function renderLadderHtml(opts: {
             scheduler,
             ladders: [l],
             includeAging: false,
+            preloaded: new Map([[l.id, {entries, pairs}]]),
             resolveHref: (slug, name) => resolveAgentHref(links, slug, name),
           }),
           l.id
