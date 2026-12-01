@@ -5626,7 +5626,7 @@ describe('nginx & deploy maintenance config', () => {
     expect(clearIdx).toBeGreaterThan(verifyIdx);
   });
 
-  test('renderMaintenancePage emits self-contained maintenance HTML without nav or canonical', () => {
+  test('renderMaintenancePage emits self-contained HTML without nav or canonical', () => {
     const html = renderMaintenancePage();
     expect(html).toContain('<title>Maintenance | pkmn.ai</title>');
     expect(html).toContain('Scheduled maintenance — back shortly');

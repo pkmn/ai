@@ -3081,7 +3081,7 @@ describe('mock scenarios & E2E lifecycle', () => {
     }
   }, 30_000);
 
-  test('/arena/viewer/ seekEnd fast-forwards live Battle without restarting ended games', async () => {
+  test('/arena/viewer/ seekEnd fast-forwards live Battle without restarting ended', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-e2e-seek-'));
     tournaments.renderBattleViewerPage(tmpDir);
     const viewerHtml = fs.readFileSync(path.join(tmpDir, 'arena', 'viewer', 'index.html'), 'utf8');
@@ -3182,13 +3182,13 @@ describe('mock scenarios & E2E lifecycle', () => {
       }));
       const seekFrameHandle = await page.locator('#seek-viewer').elementHandle();
       const seekFrame = (await seekFrameHandle.contentFrame())!;
-      type StubBattle = {
+      interface StubBattle {
         paused: boolean;
         ended: boolean;
         atQueueEnd: boolean;
         seekTurns: number[];
         playCalls: number;
-      };
+      }
       await seekFrame.evaluate(() => {
         const b = (window as unknown as {__stubBattle: StubBattle}).__stubBattle;
         b.paused = true;
