@@ -163,7 +163,7 @@ function renderFormulaBox(includeAging: boolean): util.Child {
         </li>
         <li>
           <strong className='c-rep'>Repeat:</strong> pairwise damper over prior head-to-head
-          matches <code>m_ij</code>.
+          matches <code>m<sub>ij</sub></code>.
         </li>
         <li className={includeAging ? 'mm-aging-def' : 'mm-aging-def hide'}>
           <strong className='c-age'>Aging:</strong> linear wait boost across active ladders;
@@ -708,7 +708,7 @@ export function renderLadderSection(
                 <th className='num' title='Completed matches on this ladder'>Matches</th>
                 <th
                   className='num'
-                  title='Current rating rank / optimistic upper-confidence-bound rank (θ + 1.96σ)'
+                  title='Current rating rank / optimistic upper-confidence-bound rank (θ + 1.5σ)'
                 >
                   Rank / UCB
                 </th>
@@ -1423,7 +1423,8 @@ const CLIENT_SCRIPT = `
           (r.mode !== 'E' ? fmtDelta(r.preA, r.postA) : '') + '</td>' +
         '<td>' + fmtAgent(r.agentB, p2Win) +
           (r.mode !== 'E' ? fmtDelta(r.preB, r.postB) : '') + '</td>' +
-        '<td class="center"><span class="wtl-group" role="group">' +
+        '<td class="center"><span class="wtl-group" role="group" ' +
+          'aria-label="Outcome for slot ' + (r.step + 1) + '">' +
           '<button type="button" class="wtl-btn' + (r.mode === 'E' ? ' active-e' : '') +
             '" data-wtl-step="' + r.step + '" data-wtl="E" title="Expected Fisher">E</button>' +
           '<button type="button" class="wtl-btn' + (r.mode === 'W' ? ' active-w' : '') +
