@@ -35,6 +35,7 @@ VPS_BACKUP_AT=""
 VPS_BACKUP_BYTES=""
 VPS_BACKUP_NAME=""
 VPS_OUT_ZST=""
+VPS_PULL_RC=0
 GCS_SYNCED_AT=""
 write_status() {
   local err_msg="${1:-}"
@@ -178,7 +179,9 @@ fi
 
 # 1a. Pull the latest verified pkmn.ai VPS SQLite backup over the authenticated tunnel so
 # an off-site copy lands on `/Volumes/Archive/db-backups/vps/` and syncs to GCS.
-if [[ -n "${ARENA_SECRET:-}" ]] && command -v node >/dev/null 2>&1; then
+# Isolated in a helper so transient VPS/tunnel outages never abort local audit, monthly rollups,
+# or GCS sync of Arena state/logs; any failure still exits non-zero at the end to alert staff.
+pull_vps_backup() {
   TMP_VPS_ZST="${STAGE_DIR}/vps-backup.$$.sqlite.zst"
   VPS_BACKUP_NAME="$(TMP_VPS_ZST="$TMP_VPS_ZST" node -e '
     const crypto = require("crypto");
@@ -215,19 +218,31 @@ if [[ -n "${ARENA_SECRET:-}" ]] && command -v node >/dev/null 2>&1; then
       console.error(err instanceof Error ? err.message : String(err));
       process.exit(1);
     });
-  ')"
-  zstd -q -t "$TMP_VPS_ZST"
+  ')" || return 1
+  zstd -q -t "$TMP_VPS_ZST" || return 1
   VPS_OUT_ZST="${VPS_BACKUP_DIR}/${VPS_BACKUP_NAME}"
   TMP_VPS_DEST="${VPS_OUT_ZST}.tmp.$$"
-  cp "$TMP_VPS_ZST" "$TMP_VPS_DEST"
-  mv -f "$TMP_VPS_DEST" "$VPS_OUT_ZST"
-  rm -f "$TMP_VPS_ZST"
+  cp "$TMP_VPS_ZST" "$TMP_VPS_DEST" || return 1
+  mv -f "$TMP_VPS_DEST" "$VPS_OUT_ZST" || return 1
+  rm -f "$TMP_VPS_ZST" || true
   TMP_VPS_ZST=""
   TMP_VPS_DEST=""
-  verify_zst_node "$VPS_OUT_ZST"
+  verify_zst_node "$VPS_OUT_ZST" || return 1
   VPS_BACKUP_AT="$(date -u +%s)"
   VPS_BACKUP_BYTES="$(stat -f%z "$VPS_OUT_ZST" 2>/dev/null || stat -c%s "$VPS_OUT_ZST" 2>/dev/null || echo "")"
-  find "$VPS_BACKUP_DIR" -maxdepth 1 -name "arena-*.sqlite.zst" -mtime +30 -delete
+  find "$VPS_BACKUP_DIR" -maxdepth 1 -name "arena-*.sqlite.zst" -mtime +30 -delete || return 1
+}
+
+if [[ -n "${ARENA_SECRET:-}" ]] && command -v node >/dev/null 2>&1; then
+  if ! pull_vps_backup; then
+    VPS_PULL_RC=1
+    [[ -n "$TMP_VPS_ZST" ]] && rm -f "$TMP_VPS_ZST"
+    [[ -n "$TMP_VPS_DEST" ]] && rm -f "$TMP_VPS_DEST"
+    TMP_VPS_ZST=""
+    TMP_VPS_DEST=""
+    VPS_OUT_ZST=""
+    VPS_BACKUP_NAME=""
+  fi
 fi
 
 # 1b. Run optional private telemetry audit script before any 1st-of-month `.tar.zst` rollup
@@ -273,7 +288,7 @@ if command -v gcloud >/dev/null 2>&1 && [[ -n "${ARENA_GCS_SYNC:-}" ]]; then
       exit 1
     fi
   fi
-  if [[ -n "${VPS_OUT_ZST:-}" && -f "$VPS_OUT_ZST" ]]; then
+  if [[ "$VPS_PULL_RC" -eq 0 && -n "${VPS_OUT_ZST:-}" && -f "$VPS_OUT_ZST" ]]; then
     if ! gcloud storage ls "${GCS_BUCKET}/db-backups/vps/${VPS_BACKUP_NAME}" >/dev/null 2>&1; then
       echo "ERROR: GCS sync did not upload vps/${VPS_BACKUP_NAME} (check macOS Full Disk Access for gcloud's Python binary)" >&2
       exit 1
@@ -312,6 +327,10 @@ if command -v gcloud >/dev/null 2>&1 && [[ -n "${ARENA_GCS_SYNC:-}" ]]; then
     fi
   fi
   GCS_SYNCED_AT="$(date -u +%s)"
+fi
+
+if [[ "$VPS_PULL_RC" -ne 0 ]]; then
+  exit 1
 fi
 
 write_status ""

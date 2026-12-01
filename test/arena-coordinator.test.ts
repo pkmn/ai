@@ -1444,6 +1444,17 @@ describe('Coordinator', () => {
     ).not.toThrow();
   });
 
+  test('archive.sh continues audit, rollup, and GCS sync when VPS backup pull fails', () => {
+    const script = fs.readFileSync(root('arena', 'scripts', 'archive.sh'), 'utf8');
+    const pullIdx = script.indexOf('if ! pull_vps_backup; then');
+    const rsyncIdx = script.indexOf('gcloud storage rsync -r "$BACKUP_DIR"');
+    const finalFailIdx = script.indexOf('if [[ "$VPS_PULL_RC" -ne 0 ]]; then');
+    expect(pullIdx).toBeGreaterThan(0);
+    expect(rsyncIdx).toBeGreaterThan(pullIdx);
+    expect(finalFailIdx).toBeGreaterThan(rsyncIdx);
+    expect(script).toMatch(/\[\[ "\$VPS_PULL_RC" -eq 0 && -n "\$\{VPS_OUT_ZST:-\}"/);
+  });
+
   test('writeArchivedGameLog sends archive-log-write alert on failure and resolves', () => {
     const h = createMockCoordHarness('log-write-alert');
     try {
