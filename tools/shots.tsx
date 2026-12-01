@@ -28,6 +28,7 @@ import * as arena from '../server/arena';
 import * as auth from '../server/auth';
 import type * as discord from '../server/discord';
 import * as render from '../server/render';
+import * as survey from '../server/survey';
 import type * as system from '../server/system';
 import * as teams from '../server/teams';
 import * as tournaments from '../server/tournaments';
@@ -973,6 +974,44 @@ export function buildScenarios(wikiSha: string): Scenario[] {
              )`
         ).run(RBY_LADDER_ID, RBY_LADDER_ID);
       }),
+    },
+    {
+      name: 'survey-signed-out',
+      section: 'ladders',
+      title: 'Survey (Signed Out)',
+      path: '/arena/survey/',
+      githubUser: 'anonymous',
+    },
+    {
+      name: 'survey-forbidden',
+      section: 'ladders',
+      title: 'Survey (Non-Member 403)',
+      path: '/arena/survey/',
+      githubUser: 'outsider',
+      expectHttpError: 403,
+    },
+    {
+      name: 'survey-form',
+      section: 'ladders',
+      title: 'Survey (Form)',
+      path: '/arena/survey/',
+      githubUser: 'pmariglia',
+    },
+    {
+      name: 'survey-results',
+      section: 'ladders',
+      title: 'Survey (Results)',
+      path: '/arena/survey/',
+      githubUser: 'pmariglia',
+      click: 'label[for="tab-results"]',
+    },
+    {
+      name: 'survey-admin',
+      section: 'ladders',
+      title: 'Survey (Admin Responses)',
+      path: '/arena/survey/',
+      githubUser: 'scheibo',
+      click: 'label[for="tab-responses"]',
     },
 
     // =========================================================================
@@ -2924,6 +2963,11 @@ async function startFixture(): Promise<Fixture> {
   if (seeded.tournamentBroadcast) {
     arenaHandle.setTournamentBroadcast(seeded.tournamentBroadcast);
   }
+  survey.register(app, {
+    db,
+    auth: wikiInstance.auth,
+    now: () => NOW_SECONDS,
+  });
   render.register(app, {
     db,
     arena: arenaHandle,

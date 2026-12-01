@@ -433,10 +433,13 @@ export class Auth {
             `<p class="muted">Current session: <code>${currentDesc}</code></p>` +
             '<p><a href="/auth/dev?github=scheibo&amp;discord=513513270670262284' +
             `&amp;username=scheibo&amp;return_to=${ret}">Sign in as admin (scheibo)</a></p>` +
-            `<p><a href="/auth/dev?github=pmariglia&amp;return_to=${ret}">` +
+            '<p><a href="/auth/dev?github=pmariglia&amp;discord=283674461268344832' +
+            `&amp;username=pmariglia&amp;return_to=${ret}">` +
             'Sign in as competitor (pmariglia)</a></p>' +
             `<p><a href="/auth/dev?github=stranger&amp;return_to=${ret}">` +
             'Sign in as unregistered GitHub user (stranger)</a></p>' +
+            '<p><a href="/auth/dev?discord=300000000000000099&amp;username=community_member' +
+            `&amp;return_to=${ret}">Sign in as Discord guild member</a></p>` +
             '<p><a href="/auth/dev?discord=999999999999999999&amp;username=outsider' +
             `&amp;return_to=${ret}">Sign in as non-guild Discord user</a></p>` +
             `<p><a href="/auth/dev?clear=1&amp;return_to=${ret}">Clear session</a></p>`;

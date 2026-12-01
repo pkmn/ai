@@ -4646,6 +4646,108 @@ export async function seed(options: SeedOptions): Promise<SeedResult> {
   });
 
   await runner.runFile(SEED_SCENARIO);
+
+  // Seed representative Discord community survey responses (including linked Arena competitors
+  // and Discord-only community members) for local `/arena/survey/` and visual shots.
+  const seedGuildMembers = [
+    {id: '300000000000000099', username: 'community_member'},
+    {id: '300000000000000101', username: 'draft_enjoyer'},
+    {id: '300000000000000102', username: 'classic_ou_fan'},
+  ];
+  const insertMember = options.db.db.prepare(
+    'INSERT OR REPLACE INTO discord_members (id, username, updated_at) VALUES (?, ?, ?)'
+  );
+  for (const m of seedGuildMembers) {
+    insertMember.run(m.id, m.username, now);
+  }
+  const mockSurveyRows = [
+    {
+      discordId: '283674461268344832',
+      discordUsername: 'pmariglia',
+      picks: {
+        rby: {level: 'entered', mods: ['blitz', 'limited']},
+        adv: {level: 'entered', mods: ['blitz']},
+        sv: {level: 'entered', mods: ['blitz']},
+        rand: {level: 'entered', mods: ['blitz', 'limited']},
+        vgc: {level: 'entered', mods: []},
+        dpp: {level: 'support', mods: []},
+        bw: {level: 'support', mods: []},
+        gsc: {level: 'interested', mods: ['limited']},
+        randdubs: {level: 'interested', mods: ['blitz']},
+        'multi-singles': {level: 'support', mods: []},
+        'multi-random-singles': {level: 'support', mods: ['blitz']},
+      },
+      notes: 'Would love Random Doubles and Blitz events.',
+      offset: 3600,
+    },
+    {
+      discordId: '300000000000000001',
+      discordUsername: 'jakegrigsby',
+      picks: {
+        rby: {level: 'entered', mods: []},
+        gsc: {level: 'support', mods: []},
+        adv: {level: 'entered', mods: []},
+        dpp: {level: 'support', mods: []},
+        bw: {level: 'interested', mods: []},
+        sv: {level: 'entered', mods: []},
+        'current-singles': {level: 'interested', mods: []},
+        'multi-singles': {level: 'support', mods: []},
+      },
+      notes: 'Multi-generation singles formats are our main focus.',
+      offset: 7200,
+    },
+    {
+      discordId: '300000000000000002',
+      discordUsername: 'batistas_dick',
+      picks: {
+        sv: {level: 'entered', mods: []},
+        rand: {level: 'entered', mods: ['blitz']},
+        vgc: {level: 'entered', mods: ['blitz', 'draft']},
+        randdubs: {level: 'support', mods: ['blitz']},
+        'current-doubles': {level: 'support', mods: ['blitz']},
+        'multi-doubles': {level: 'interested', mods: []},
+        bss: {level: 'interested', mods: []},
+      },
+      notes: 'In for VGC Blitz and Doubles OU.',
+      offset: 10800,
+    },
+    {
+      discordId: '300000000000000101',
+      discordUsername: 'draft_enjoyer',
+      picks: {
+        sv: {level: 'support', mods: ['draft']},
+        'current-singles': {level: 'interested', mods: ['draft']},
+        vgc: {level: 'interested', mods: ['draft']},
+        bss: {level: 'support', mods: ['blitz']},
+      },
+      notes: 'Working on a Draft teambuilding agent for SV.',
+      offset: 14400,
+    },
+    {
+      discordId: '300000000000000102',
+      discordUsername: 'classic_ou_fan',
+      picks: {
+        rby: {level: 'support', mods: ['limited']},
+        gsc: {level: 'support', mods: ['limited']},
+        adv: {level: 'support', mods: []},
+        dpp: {level: 'support', mods: []},
+        bw: {level: 'interested', mods: []},
+        xy: {level: 'interested', mods: []},
+      },
+      notes: 'GSC and DPP OU please!',
+      offset: 18000,
+    },
+  ];
+  for (const row of mockSurveyRows) {
+    options.db.upsertSurveyResponse({
+      discordId: row.discordId,
+      discordUsername: row.discordUsername,
+      responsesJson: JSON.stringify(row.picks),
+      notes: row.notes,
+      now: now - row.offset,
+    });
+  }
+
   const liveDoc = options.render !== false && options.publicDir
     ? runner.cmdRender()
     : runner.buildLiveDocument();

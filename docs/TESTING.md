@@ -40,10 +40,10 @@ Run [`tools/shots.tsx`](../tools/shots.tsx) whenever editing TSX views, CSS, Djo
 scripts:
 
 ```sh
-npm run shots -- --list                          # list all 7 sections and 119 scenario names
+npm run shots -- --list                          # list all 7 sections and 124 scenario names
 npm run shots -- --baseline --only ladders,battles  # snapshot only affected states before edits
 npm run build && npm run shots -- --only ladders,battles # capture & diff targeted states (4 viewports x 2 themes)
-npm run shots -- --baseline && npm run shots     # full 119-state capture (for shared layout/global CSS)
+npm run shots -- --baseline && npm run shots     # full 124-state capture (for shared layout/global CSS)
 open .shots/index.html                           # inspect Visual Atlas
 npm run clean && npm test                        # remove mock artifacts from public/ afterward
 ```
@@ -62,7 +62,7 @@ substrings) to capture only affected states, and `--tolerance <px>` to relax pix
   is strict `0`-pixel outside viewers (unless `--tolerance` is passed) and tolerates up to `25%`
   sprite/animation variance inside unchanged viewer frames.
 
-**7 Atlas Sections (119 states):**
+**7 Atlas Sections (124 states):**
 1. **`static`:** Home (normal, signed-out default profile icon, manual Light/Dark theme overrides,
    `● LIVE` `#topbar`, and opened `#site-menu` dropdown), Background (`Under Construction`),
    Concepts + 5 subpages (`baselines`, `complexity`, `engines`, `protocol`, `variants`), Glossary,
@@ -74,7 +74,9 @@ substrings) to capture only affected states, and `--tolerance <px>` to relax pix
 3. **`ladders`:** Active hub, expandable past seasons, pre-launch hub, restarting `#topbar` hub,
    RBY (`Active`/`Best`/`All` with filter-responsive top-10 History chart & capped 10×10 Matchups
    matrix, secondary `1500` anchor with real 95% CI), VGC `pools`, RAND (`<id>-logs.tar.zst`),
-   `settling` season (`#season-select`), `archived` season (`<id>-logs.tar.zst`), `upcoming` ladder.
+   `settling` season (`#season-select`), `archived` season (`<id>-logs.tar.zst`), `upcoming` ladder,
+   and `/arena/survey/` (signed-out Discord gate, non-guild `403`, competitor form with locked
+   `Already Entered` formats, community `Results`, and admin `Responses`).
 4. **`battles`:** Live VGC (`Initializing (/ready)`, `Team Preview` 6 HP circles, mid-battle 4
    brought, `Game 2 / 2` w/ Game 1 summary, coarse integer live win%, + redacted `P1`/`P2 Known`
    provenance), live Singles
