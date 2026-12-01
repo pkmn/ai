@@ -2,6 +2,8 @@ import {DatabaseSync} from 'node:sqlite';
 
 import * as ratings from '../server/ratings';
 
+import * as smokeDiagnostics from './smoke-diagnostics';
+
 export interface TournamentEntrantRow {
   tournamentId: string;
   agentId: number;
@@ -30,6 +32,7 @@ export interface AgentTournamentEntryView {
   tournamentStatus: 'scheduled' | 'running' | 'completed';
   startsAt: number;
   version: string;
+  smokeInfoStatus?: smokeDiagnostics.InfoStatus;
   seed: number;
   points: number;
   gameWins: number;
@@ -141,6 +144,7 @@ interface RawAgentTournamentEntryRow {
   tournament_status: 'scheduled' | 'running' | 'completed';
   starts_at: number;
   version: string;
+  smoke_info_status: smokeDiagnostics.InfoStatus | null;
   seed: number;
   points: number;
   game_wins: number;
@@ -157,6 +161,18 @@ const AGENT_TOURNAMENT_ENTRY_COLS = `
   t.status AS tournament_status,
   t.starts_at,
   av.version,
+  COALESCE(
+    (
+      SELECT ${smokeDiagnostics.MIN_INFO_STATUS_SQL}
+      FROM smoke_diagnostics sd
+      WHERE sd.version_id = te.version_id AND sd.tournament_id = te.tournament_id
+    ),
+    (
+      SELECT ${smokeDiagnostics.MIN_INFO_STATUS_SQL}
+      FROM smoke_diagnostics sd
+      WHERE sd.version_id = te.version_id
+    )
+  ) AS smoke_info_status,
   te.seed,
   te.points,
   te.game_wins,
@@ -173,6 +189,9 @@ function mapAgentTournamentEntry(r: RawAgentTournamentEntryRow): AgentTournament
     tournamentStatus: r.tournament_status,
     startsAt: r.starts_at,
     version: r.version,
+    ...(r.smoke_info_status === null || r.smoke_info_status === undefined
+      ? {}
+      : {smokeInfoStatus: r.smoke_info_status}),
     seed: r.seed,
     points: r.points,
     gameWins: r.game_wins,

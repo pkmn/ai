@@ -2624,7 +2624,10 @@ function renderProjectDetailPanel(
                           {formatTournamentName(t.tournamentName)}
                         </a>
                       </td>
-                      <td><code>{t.version}</code></td>
+                      <td>
+                        <code>{t.version}</code>
+                        {util.renderInfoDot(t.smokeInfoStatus)}
+                      </td>
                       <td className='num'>
                         {games > 0 ? (
                           <>
@@ -3144,6 +3147,7 @@ function renderProjectRows(
                             title={tip}
                           >
                             {e.ladderName} {e.version}
+                            {util.renderInfoDot(e.smokeInfoStatus)}
                           </span>
                         );
                       })}
@@ -3153,6 +3157,7 @@ function renderProjectRows(
                           title={`Quarantined on ${e.ladderName}`}
                         >
                           {e.ladderName} {e.version} [Q]
+                          {util.renderInfoDot(e.smokeInfoStatus)}
                         </span>
                       ))}
                       {stagedVersions.map(v => (
@@ -3164,6 +3169,7 @@ function renderProjectRows(
                           }
                         >
                           {v.version}
+                          {util.renderInfoDot(v.smokeInfoStatus)}
                         </span>
                       ))}
                       {item.tournaments.map(t => {
@@ -3177,6 +3183,7 @@ function renderProjectRows(
                             ])}
                           >
                             {tName}
+                            {util.renderInfoDot(t.smokeInfoStatus)}
                           </span>
                         );
                       })}

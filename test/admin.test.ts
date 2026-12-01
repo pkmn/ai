@@ -956,6 +956,70 @@ describe('/admin dashboard & API', () => {
       });
       const stagedDiag = db.getSmokeDiagnosticsForVersion(staged.id)[0];
 
+      // Add a quarantined RBY entry and a scheduled tournament entry for newcomer to cover all
+      // Entered column pill types.
+      const newcomer = db.getAgentBySlug('newcomer')!;
+      db.setAgentLadders('newcomer', ['rby'], now);
+      const qSub = db.createSubmission({
+        agentId: newcomer.id,
+        version: '0.9.0',
+        package: 'bundle',
+        url: 'https://github.com/rookie/newcomer-0.9.0.tar.zst',
+        sha256: SHA_A,
+        ladderIds: ['gen1ou20261109'],
+        now: now + 1,
+      });
+      db.applySubmissionStatus({
+        versionId: qSub.id,
+        smokeStatus: 'passed',
+        diagnostics: [{
+          ladderId: 'gen1ou20261109',
+          format: 'gen1ou',
+          turns: 8,
+          endReason: 'win',
+          durationMillis: 6000,
+          battleLog: '|turn|1\n|win|Newcomer',
+          infoStatus: 'none',
+        }],
+        now: now + 2,
+      });
+      db.quarantineVersion('newcomer', '0.9.0', 'Spot check', now + 3);
+      db.upsertTournament({
+        id: 't-orb',
+        name: 'Tournament #9',
+        format: 'gen9ou',
+        version: '0.11.0',
+        startsAt: now + 86_400,
+        status: 'scheduled',
+        gamesPerMatchup: 4,
+        parallelTables: 2,
+        hardware: 'L4',
+      });
+      const tSub = db.createSubmission({
+        agentId: newcomer.id,
+        version: '0.9.1',
+        package: 'oci',
+        url: 'ghcr.io/rookie/newcomer:0.9.1',
+        sha256: SHA_B,
+        ladderIds: [],
+        tournamentIds: ['t-orb'],
+        now: now + 4,
+      });
+      db.applySubmissionStatus({
+        versionId: tSub.id,
+        smokeStatus: 'passed',
+        diagnostics: [{
+          tournamentId: 't-orb',
+          format: 'gen9ou',
+          turns: 10,
+          endReason: 'win',
+          durationMillis: 7000,
+          battleLog: '|turn|1\n|ai|p1|{"win":0.5}\n|win|Newcomer',
+          infoStatus: 'partial',
+        }],
+        now: now + 5,
+      });
+
       // 1. HTML renders /info dots, CPU telemetry, invalid-choice + proto err, staged state, links.
       const html = await (await fetch(`${baseUrl}/admin/`, {
         headers: {Cookie: adminCookie},
@@ -968,10 +1032,15 @@ describe('/admin dashboard & API', () => {
       expect(html).toContain('Can&#39;t move: 2');
       expect(html).toContain('Can&#39;t switch: 1');
       expect(html).toContain('<span class="no">1</span>');
-      const stagedChip =
+      const stagedChipPrefix =
         '<span class="chip chip-warn" ' +
-        'title="Staged version 1.1.0 awaiting owner activation or discard">1.1.0</span>';
-      expect(html).toContain(stagedChip);
+        'title="Staged version 1.1.0 awaiting owner activation or discard">' +
+        '1.1.0<span class="info-dot partial yes"';
+      expect(html).toContain(stagedChipPrefix);
+      expect(html).toContain('RBY 1.0.0<span class="info-dot full yes"');
+      expect(html).toContain('RBY 1.0.0<span class="info-dot none muted"');
+      expect(html).toContain('RBY 0.9.0 [Q]<span class="info-dot none muted"');
+      expect(html).toContain('Tournament #9<span class="info-dot partial yes"');
       expect(html).toContain('PASS</span> <span class="warn">(staged)</span>');
       expect(html).toContain('data-action="discard"');
       expect(html).toContain(`/api/admin/diagnostics/${stagedDiag.id}/stderr`);
@@ -1068,7 +1137,7 @@ describe('/admin dashboard & API', () => {
         headers: {Cookie: adminCookie},
       })).text();
       expect(afterHtml).toContain('Discarded');
-      expect(afterHtml).not.toContain(stagedChip);
+      expect(afterHtml).not.toContain(stagedChipPrefix);
     }
   );
 

@@ -349,17 +349,29 @@ tr.ladder-live-row.expanded .ladder-live-pill {
   display: flex;
   flex-wrap: wrap;
   gap: 0.25rem 0.45ch;
-  max-width: 28ch;
+  max-width: 30ch;
   font-size: 0.84em;
   font-family: var(--monospace);
 }
 
 .chip {
+  display: inline-flex;
+  align-items: center;
   padding: 0.08rem 0.45ch;
   white-space: nowrap;
   background-color: rgb(var(--fg-base) / 7%);
   border: 1px solid rgb(var(--fg-base) / 14%);
   border-radius: var(--border-radius);
+}
+
+.chip .info-dot {
+  margin-left: 0.4ch;
+  vertical-align: 0;
+}
+
+.chip .info-dot svg {
+  width: 0.52em;
+  height: 0.52em;
 }
 
 .chip-warn {
