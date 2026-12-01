@@ -80,13 +80,58 @@ const LADDERS_YAML = `
 const SHA = '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08';
 const RBY_HARVESTED_TEAMS = generateValidHarvestedTeams('gen1ou', 4);
 
+// Reuse a single listening TCP socket across sequential `startTestServer` calls so rapid
+// ephemeral-port churn + `closeAllConnections()` never trips macOS loopback TIME_WAIT ETIMEDOUT.
+let sharedTestServer: http.Server | undefined;
+let sharedTestBaseUrl: string | undefined;
+let sharedTestHandler: http.RequestListener | undefined;
+
+async function ensureSharedTestServer(): Promise<string> {
+  if (sharedTestServer && sharedTestBaseUrl) return sharedTestBaseUrl;
+  sharedTestServer = http.createServer((req, res) => {
+    if (!sharedTestHandler) {
+      res.statusCode = 503;
+      res.end('No active test handler');
+      return;
+    }
+    sharedTestHandler(req, res);
+  });
+  await new Promise<void>(resolve => sharedTestServer!.listen(0, '127.0.0.1', resolve));
+  const addr = sharedTestServer.address() as {port: number};
+  sharedTestBaseUrl = `http://127.0.0.1:${addr.port}`;
+  return sharedTestBaseUrl;
+}
+
+afterAll(async () => {
+  if (!sharedTestServer) return;
+  const server = sharedTestServer;
+  sharedTestServer = undefined;
+  sharedTestBaseUrl = undefined;
+  sharedTestHandler = undefined;
+  const closed = new Promise<void>(resolve => server.close(() => resolve()));
+  server.closeAllConnections();
+  await closed;
+});
+
 async function startTestServer(app: polka.Polka): Promise<{
   baseUrl: string;
   close: () => Promise<void>;
 }> {
-  const server = http.createServer((req, res) => {
+  const handler: http.RequestListener = (req, res) => {
     void (app.handler as http.RequestListener)(req, res);
-  });
+  };
+  if (!sharedTestHandler) {
+    sharedTestHandler = handler;
+    const baseUrl = await ensureSharedTestServer();
+    return {
+      baseUrl,
+      close: () => {
+        if (sharedTestHandler === handler) sharedTestHandler = undefined;
+        return Promise.resolve();
+      },
+    };
+  }
+  const server = http.createServer(handler);
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   const addr = server.address() as {port: number};
   return {
