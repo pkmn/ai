@@ -2999,6 +2999,33 @@ describe('live match watches (/watch)', () => {
     }
   });
 
+  test('formatLiveMatchWatchDm omits live telemetry suffix on settling pools ladders', () => {
+    const db = seedWatchDb();
+    try {
+      db.syncLaddersFromYaml(`
+- name: VGC
+  format: gen9championsvgc2026regmc
+  id: gen9championsvgc2026regmc
+  team: pools
+  teams: 20
+  status: active
+`, 1_700_000_000);
+      const match = {
+        matchId: 'vgc-1',
+        ladderId: 'gen9championsvgc2026regmc',
+        format: 'gen9championsvgc2026regmc',
+        p1: {slug: 'foul-play', name: 'Foul Play', version: '1.2'},
+        p2: {slug: '0-error', name: '0-Error', version: '2.0'},
+      };
+      expect(discord.formatLiveMatchWatchDm(db, match).content).toContain('(live telemetry)');
+
+      db.setLadderStatus('gen9championsvgc2026regmc', 'settling', 1_700_000_500);
+      expect(discord.formatLiveMatchWatchDm(db, match).content).not.toContain('(live telemetry)');
+    } finally {
+      db.close();
+    }
+  });
+
   test('rejects replayed interaction timestamps outside the 5-minute window', () => {
     const db = seedWatchDb();
     try {

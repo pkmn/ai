@@ -12,7 +12,7 @@ import {Database, combineInfoStatus, parseLaddersYaml} from '../db';
 import type * as db from '../db';
 import * as util from '../static/util';
 
-import {WatchdogAlert} from './arena';
+import {WatchdogAlert, isLadderPublic} from './arena';
 
 const DISCORD_API = 'https://discord.com/api/v10';
 const DISCORD_MAX_MESSAGE_LEN = 2000;
@@ -2590,7 +2590,7 @@ export function formatLiveMatchWatchDm(
 ): {content: string; url: string} {
   const ladder = database.getLadder(match.ladderId);
   const ladderLabel = ladder?.name ?? match.ladderId;
-  const modeNote = ladder && ladder.team !== 'random' ? ' (live telemetry)' : '';
+  const modeNote = ladder && !isLadderPublic(ladder) ? ' (live telemetry)' : '';
   const url = 'https://pkmn.ai/arena/battles/';
   return {
     url,
