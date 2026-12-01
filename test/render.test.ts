@@ -2530,56 +2530,6 @@ describe('SSR cache invalidation', () => {
     }
   });
 
-  test('parenthesizes only the non-opponent seat on intra-project profile matches', async () => {
-    const vOld = createVersionAndPassSmoke(
-      db, 'foul-play', '1.3.0', ['gen9ou20261109'], DAY_1 - 15 * 86400
-    );
-    const vNew = createVersionAndPassSmoke(
-      db, 'foul-play', '1.4.0', ['gen9ou20261109'], DAY_1
-    );
-    db.recordCompletedMatch({
-      match: {
-        id: 'gen9ou-0000101',
-        ladderId: 'gen9ou20261109',
-        p1VersionId: vNew,
-        p2VersionId: vOld,
-        seed: '1,2,3,4',
-        game1Outcome: 'W',
-        game2Outcome: 'W',
-        category: 'WW',
-        game1Turns: 20,
-        game2Turns: 18,
-        game1EndReason: 'normal',
-        game2EndReason: 'normal',
-        p1Game1PeakRam: 400,
-        p1Game2PeakRam: 410,
-        p2Game1PeakRam: 390,
-        p2Game2PeakRam: 395,
-        p1Game1BankSeconds: 120,
-        p1Game2BankSeconds: 118,
-        p2Game1BankSeconds: 115,
-        p2Game2BankSeconds: 112,
-        p1Game1MeanTurnMillis: 150,
-        p1Game2MeanTurnMillis: 145,
-        p2Game1MeanTurnMillis: 160,
-        p2Game2MeanTurnMillis: 155,
-        completedAt: NOW - 30,
-      },
-    });
-    const h = await startRenderHarness({db, publicDir: tmpPublic, now: NOW});
-    try {
-      const fpProfile = await h.getText('/projects/foul-play/');
-      const start = fpProfile.indexOf('data-detail-for="gen9ou-0000101"');
-      const end = fpProfile.indexOf('</tr>', start);
-      const detail = fpProfile.slice(start, end);
-      expect(detail.match(/<tt>\(P1\)<\/tt>/g)).toHaveLength(2);
-      expect(detail.match(/<tt>P2<\/tt>/g)).toHaveLength(2);
-      expect(detail).not.toContain('<tt>(P2)</tt>');
-    } finally {
-      await h.close();
-    }
-  });
-
   test('returns 404 on per-battle subroutes while redirecting /battles', async () => {
     const {liveDoc} = seedInlineVgcBattleFixture();
     const h = await startRenderHarness({db, publicDir: tmpPublic, liveDoc, now: NOW});
@@ -5914,6 +5864,70 @@ describe('project profile wiki visibility gating', () => {
       ],
     });
     expect(withReplayHtml).not.toContain('ai-chart');
+  });
+});
+
+describe('intra-project self-match perspective', () => {
+  test('parenthesizes only the non-opponent seat on intra-project profile matches', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-render-self-'));
+    const tmpPublic = path.join(tmpDir, 'public');
+    fs.mkdirSync(tmpPublic, {recursive: true});
+    const selfDb = new Database(':memory:', {now: DAY_1});
+    try {
+      selfDb.syncLadders(undefined, DAY_1);
+      selfDb.db.prepare("UPDATE ladders SET status = 'upcoming'").run();
+      syncTestProjects(selfDb, path.join(tmpDir, 'avatars'), DAY_1);
+      const vOld = createVersionAndPassSmoke(
+        selfDb, 'foul-play', '1.3.0', ['gen9ou20261109'], DAY_1 - 15 * 86400
+      );
+      const vNew = createVersionAndPassSmoke(
+        selfDb, 'foul-play', '1.4.0', ['gen9ou20261109'], DAY_1
+      );
+      selfDb.recordCompletedMatch({
+        match: {
+          id: 'gen9ou-0000101',
+          ladderId: 'gen9ou20261109',
+          p1VersionId: vNew,
+          p2VersionId: vOld,
+          seed: '1,2,3,4',
+          game1Outcome: 'W',
+          game2Outcome: 'W',
+          category: 'WW',
+          game1Turns: 20,
+          game2Turns: 18,
+          game1EndReason: 'normal',
+          game2EndReason: 'normal',
+          p1Game1PeakRam: 400,
+          p1Game2PeakRam: 410,
+          p2Game1PeakRam: 390,
+          p2Game2PeakRam: 395,
+          p1Game1BankSeconds: 120,
+          p1Game2BankSeconds: 118,
+          p2Game1BankSeconds: 115,
+          p2Game2BankSeconds: 112,
+          p1Game1MeanTurnMillis: 150,
+          p1Game2MeanTurnMillis: 145,
+          p2Game1MeanTurnMillis: 160,
+          p2Game2MeanTurnMillis: 155,
+          completedAt: NOW - 30,
+        },
+      });
+      const h = await startRenderHarness({db: selfDb, publicDir: tmpPublic, now: NOW});
+      try {
+        const fpProfile = await h.getText('/projects/foul-play/');
+        const start = fpProfile.indexOf('data-detail-for="gen9ou-0000101"');
+        const end = fpProfile.indexOf('</tr>', start);
+        const detail = fpProfile.slice(start, end);
+        expect(detail.match(/<tt>\(P1\)<\/tt>/g)).toHaveLength(2);
+        expect(detail.match(/<tt>P2<\/tt>/g)).toHaveLength(2);
+        expect(detail).not.toContain('<tt>(P2)</tt>');
+      } finally {
+        await h.close();
+      }
+    } finally {
+      selfDb.close();
+      fs.rmSync(tmpDir, {recursive: true, force: true});
+    }
   });
 
   test('parenthesizes only perspectiveSlot on self-matches in battleInlineDetailHtml', () => {

@@ -122,7 +122,13 @@ async function startTestServer(app: polka.Polka): Promise<{
   };
   if (!sharedTestHandler) {
     sharedTestHandler = handler;
-    const baseUrl = await ensureSharedTestServer();
+    let baseUrl: string;
+    try {
+      baseUrl = await ensureSharedTestServer();
+    } catch (err) {
+      if (sharedTestHandler === handler) sharedTestHandler = undefined;
+      throw err;
+    }
     return {
       baseUrl,
       close: () => {
@@ -4753,54 +4759,6 @@ describe('createServerApp production HTTP hardening', () => {
     expect(svgBlock).toContain('try_files $uri =404;');
   });
 
-  test('nginx serves 503 maintenance page and JSON when .maintenance exists', () => {
-    const conf = fs.readFileSync(root('config', 'nginx.conf'), 'utf8');
-    expect(conf).toContain('map $uri $maintenance_mode {');
-    expect(conf).toContain('~^/\\.well-known/ exempt;');
-    expect(conf).toContain('~^/api/ json;');
-    expect(conf).toContain('~\\.json$ json;');
-    expect(conf).toContain('error_page 502 /502.html;');
-    expect(conf).toContain('error_page 552 =503 /maintenance.html;');
-    expect(conf).toContain('error_page 553 =503 @maintenance_json;');
-    expect(conf).toContain('if (-f /home/pkmn/ai/.maintenance) {');
-
-    const htmlIdx = conf.indexOf('location = /maintenance.html {');
-    const jsonIdx = conf.indexOf('location @maintenance_json {');
-    expect(htmlIdx).toBeGreaterThan(0);
-    expect(jsonIdx).toBeGreaterThan(htmlIdx);
-    const htmlBlock = conf.slice(htmlIdx, conf.indexOf('}', htmlIdx) + 1);
-    expect(htmlBlock).toContain('internal;');
-    expect(htmlBlock).toContain('add_header Retry-After "30" always;');
-    expect(htmlBlock).toContain('add_header Cache-Control "no-store" always;');
-    const jsonEnd = conf.indexOf('\n\t}', jsonIdx) + 3;
-    const jsonBlock = conf.slice(jsonIdx, jsonEnd);
-    expect(jsonBlock).toContain('default_type application/json;');
-    expect(jsonBlock).toContain('add_header Retry-After "30" always;');
-    expect(jsonBlock).toContain('add_header Cache-Control "no-store" always;');
-    expect(jsonBlock).toContain('return 503 \'{"error":"Planned maintenance in progress"}\';');
-  });
-
-  test('deploy toggles .maintenance around restarts and renders maintenance page', () => {
-    const script = fs.readFileSync(root('deploy'), 'utf8');
-    expect(script).toContain('trap clear_maintenance EXIT');
-    expect(script).toContain('if [ ! -e .maintenance ]; then');
-    const enableIdx = script.indexOf('enable_maintenance\n    sudo service pkmn.ai-server restart');
-    const verifyIdx = script.indexOf('if ! verify_server; then');
-    const clearIdx = script.indexOf('\nclear_maintenance\n');
-    expect(enableIdx).toBeGreaterThan(0);
-    expect(verifyIdx).toBeGreaterThan(enableIdx);
-    expect(clearIdx).toBeGreaterThan(verifyIdx);
-
-    const html = renderMaintenancePage();
-    expect(html).toContain('<title>Maintenance | pkmn.ai</title>');
-    expect(html).toContain('Scheduled maintenance — back shortly');
-    expect(html).toContain('is briefly down for a planned update. Please try again in a moment.');
-    expect(html).toContain('See <a href="/chat">Discord</a> for updates.');
-    expect(html).not.toContain('<h2');
-    expect(html).not.toContain('rel="canonical"');
-    expect(html).not.toContain('id="top-nav"');
-  });
-
   test('retains locked seasonal rosters on settling pools ladders', async () => {
     const vgcId = 'gen9championsvgc2026regmc';
     const slugs = ['0-error', 'foul-play', 'pokechamp', 'metamon'];
@@ -5205,8 +5163,9 @@ describe('createServerApp production HTTP hardening', () => {
       },
     });
     const srv = await startTestServer(app);
-    const sse = await openPersistentSse(srv.baseUrl, '/api/battles/stream');
+    let sse: Awaited<ReturnType<typeof openPersistentSse>> | undefined;
     try {
+      sse = await openPersistentSse(srv.baseUrl, '/api/battles/stream');
       const snap = await sse.waitForEvent('snapshot');
       expect(snap.data.runningTournament).toBeDefined();
 
@@ -5223,7 +5182,7 @@ describe('createServerApp production HTTP hardening', () => {
       const liveEvt = await sse.waitForEvent('live');
       expect(liveEvt.data.runningTournament).toBeUndefined();
     } finally {
-      await sse.close();
+      await sse?.close();
       ctrl.close();
       await srv.close();
     }
@@ -5621,5 +5580,60 @@ describe('createServerApp production HTTP hardening', () => {
       ctrl.close();
       await localSrv.close();
     }
+  });
+});
+
+describe('nginx & deploy maintenance config', () => {
+  test('nginx serves 503 maintenance page and JSON when .maintenance exists', () => {
+    const conf = fs.readFileSync(root('config', 'nginx.conf'), 'utf8');
+    expect(conf).toContain('map $uri $maintenance_mode {');
+    expect(conf).toContain('~^/\\.well-known/ exempt;');
+    expect(conf).toContain('~^/api/ json;');
+    expect(conf).toContain('~\\.json$ json;');
+    expect(conf).toContain('error_page 502 /502.html;');
+    expect(conf).toContain('error_page 552 =503 /maintenance.html;');
+    expect(conf).toContain('error_page 553 =503 @maintenance_json;');
+    expect(conf).toContain('if (-f /home/pkmn/ai/.maintenance) {');
+
+    const htmlIdx = conf.indexOf('location = /maintenance.html {');
+    const jsonIdx = conf.indexOf('location @maintenance_json {');
+    expect(htmlIdx).toBeGreaterThan(0);
+    expect(jsonIdx).toBeGreaterThan(htmlIdx);
+    const htmlBlock = conf.slice(htmlIdx, conf.indexOf('}', htmlIdx) + 1);
+    expect(htmlBlock).toContain('internal;');
+    expect(htmlBlock).toContain('add_header Retry-After "30" always;');
+    expect(htmlBlock).toContain('add_header Cache-Control "no-store" always;');
+    const jsonEnd = conf.indexOf('\n\t}', jsonIdx) + 3;
+    const jsonBlock = conf.slice(jsonIdx, jsonEnd);
+    expect(jsonBlock).toContain('default_type application/json;');
+    expect(jsonBlock).toContain('add_header Retry-After "30" always;');
+    expect(jsonBlock).toContain('add_header Cache-Control "no-store" always;');
+    expect(jsonBlock).toContain('return 503 \'{"error":"Planned maintenance in progress"}\';');
+  });
+
+  test('deploy toggles .maintenance around server restarts', () => {
+    const script = fs.readFileSync(root('deploy'), 'utf8');
+    expect(script).toContain('trap clear_maintenance EXIT');
+    expect(script).toContain('if [ ! -e .maintenance ]; then');
+    const enableMatch = /\benable_maintenance\n\s+sudo service pkmn\.ai-server restart/.exec(
+      script
+    );
+    const enableIdx = enableMatch?.index ?? -1;
+    const verifyIdx = script.indexOf('if ! verify_server; then');
+    const clearIdx = script.indexOf('\nclear_maintenance\n');
+    expect(enableIdx).toBeGreaterThan(0);
+    expect(verifyIdx).toBeGreaterThan(enableIdx);
+    expect(clearIdx).toBeGreaterThan(verifyIdx);
+  });
+
+  test('renderMaintenancePage emits self-contained maintenance HTML without nav or canonical', () => {
+    const html = renderMaintenancePage();
+    expect(html).toContain('<title>Maintenance | pkmn.ai</title>');
+    expect(html).toContain('Scheduled maintenance — back shortly');
+    expect(html).toContain('is briefly down for a planned update. Please try again in a moment.');
+    expect(html).toContain('See <a href="/chat">Discord</a> for updates.');
+    expect(html).not.toContain('<h2');
+    expect(html).not.toContain('rel="canonical"');
+    expect(html).not.toContain('id="top-nav"');
   });
 });
