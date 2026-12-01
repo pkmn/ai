@@ -176,6 +176,20 @@ describe('arena packages & static assets', () => {
       expect(setupScript).toContain('sudo modprobe -r sctp dccp rds tipc');
     });
 
+    test('holds deploy.lock around match.lock and installs binaries atomically in setup-arena.sh',
+      () => {
+      const setupScript = fs.readFileSync(root('arena', 'scripts', 'setup-arena.sh'), 'utf8');
+      const lockPos = setupScript.indexOf('DEPLOY_LOCK="${STATE_DIR}/deploy.lock"');
+      const waitPos = setupScript.indexOf('if [[ -f "$MATCH_LOCK" ]]; then');
+      const aclPos = setupScript.indexOf('sudo chmod -N /Volumes/P1');
+      expect(lockPos).toBeGreaterThan(0);
+      expect(waitPos).toBeGreaterThan(lockPos);
+      expect(aclPos).toBeGreaterThan(waitPos);
+      expect(setupScript).toContain('trap cleanup EXIT');
+      expect(setupScript).toContain('sudo mv -f "/opt/arena/bin/.limit.tmp.$$" /opt/arena/bin/limit');
+      expect(setupScript).toContain('sudo mv -f "/opt/arena/bin/.arena.tmp.$$" /opt/arena/bin/arena');
+    });
+
     test('blocks kernel socket module auto-loading prior to smoke tests in bake-image.sh', () => {
       const bakeScript = fs.readFileSync(root('arena', 'scripts', 'bake-image.sh'), 'utf8');
       const blacklistPos = bakeScript.indexOf('/etc/modprobe.d/arena-blacklist.conf');

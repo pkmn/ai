@@ -1,11 +1,84 @@
 #!/usr/bin/env bash
 # arena/scripts/setup-arena.sh
-# One-time provisioning script for the Apple Silicon Mac mini Arena runner.
+# Provisioning & privileged-upgrade script for the Apple Silicon Mac mini Arena runner.
 # Run as `pkmn` (with sudo privileges) after cloning /opt/arena/repo.
+# When `/opt/arena/state` already exists, acquires `deploy.lock` and waits for any in-flight match
+# or nightly maintenance to finish before modifying scratch ACLs or installing host binaries.
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 APFS_CONTAINER="${ARENA_APFS_CONTAINER:-disk3}"
+
+STATE_DIR="/opt/arena/state"
+DEPLOY_LOCK="${STATE_DIR}/deploy.lock"
+MATCH_LOCK="${STATE_DIR}/match.lock"
+MAINT_LOCK="${STATE_DIR}/maintenance.lock"
+BUILD_TMP=""
+
+pid_alive() {
+  local pid="$1"
+  [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null
+}
+
+cleanup() {
+  if [[ -n "$BUILD_TMP" ]]; then
+    rm -rf "$BUILD_TMP"
+  fi
+  rm -f "${DEPLOY_LOCK}.tmp.$$"
+  if [[ -f "$DEPLOY_LOCK" ]]; then
+    local owner=""
+    owner="$(cat "$DEPLOY_LOCK" 2>/dev/null || true)"
+    if [[ "$owner" == "$$" ]]; then
+      rm -f "$DEPLOY_LOCK"
+    fi
+  fi
+}
+trap cleanup EXIT
+trap 'exit 143' TERM
+trap 'exit 130' INT
+trap 'exit 129' HUP
+
+if [[ -d "$STATE_DIR" ]]; then
+  if [[ -f "$DEPLOY_LOCK" ]]; then
+    EXISTING_PID="$(cat "$DEPLOY_LOCK" 2>/dev/null || true)"
+    if pid_alive "$EXISTING_PID"; then
+      echo "ERROR: Another deploy or setup (PID ${EXISTING_PID}) is already in progress." >&2
+      exit 1
+    fi
+  fi
+  (umask 077 && printf '%s\n' "$$" > "${DEPLOY_LOCK}.tmp.$$")
+  mv -f "${DEPLOY_LOCK}.tmp.$$" "$DEPLOY_LOCK"
+
+  WAITED=0
+  while true; do
+    BLOCKER=""
+    BLOCKER_PID=""
+    if [[ -f "$MATCH_LOCK" ]]; then
+      MATCH_PID="$(cat "$MATCH_LOCK" 2>/dev/null || true)"
+      if pid_alive "$MATCH_PID"; then
+        BLOCKER="in-flight match"
+        BLOCKER_PID="$MATCH_PID"
+      else
+        rm -f "$MATCH_LOCK"
+      fi
+    fi
+    if [[ -z "$BLOCKER" && -f "$MAINT_LOCK" ]]; then
+      MAINT_PID="$(cat "$MAINT_LOCK" 2>/dev/null || true)"
+      if pid_alive "$MAINT_PID"; then
+        BLOCKER="nightly maintenance"
+        BLOCKER_PID="$MAINT_PID"
+      else
+        rm -f "$MAINT_LOCK"
+      fi
+    fi
+    [[ -z "$BLOCKER" ]] && break
+    if (( WAITED == 0 || WAITED % 60 == 0 )); then
+      echo "Waiting for ${BLOCKER} (PID ${BLOCKER_PID}) to finish before running setup..." >&2
+    fi
+    sleep 2
+    WAITED=$((WAITED + 2))
+  done
+fi
 
 echo "==> Step 1: Creating quota-capped APFS volumes (P1, P2 at 4G; Staging at 6G)"
 for VOL in P1 P2; do
@@ -94,9 +167,12 @@ BUILD_TMP="$(mktemp -d /tmp/arena-limit-build.XXXXXX)"
 chmod 0700 "$BUILD_TMP"
 clang -O2 -Wall -Wextra -framework IOKit -framework CoreFoundation \
   -o "${BUILD_TMP}/limit" "${REPO_DIR}/arena/bin/limit.c"
-sudo install -o root -g wheel -m 0755 "${BUILD_TMP}/limit" /opt/arena/bin/limit
+sudo install -o root -g wheel -m 0755 "${BUILD_TMP}/limit" "/opt/arena/bin/.limit.tmp.$$"
+sudo mv -f "/opt/arena/bin/.limit.tmp.$$" /opt/arena/bin/limit
 rm -rf "$BUILD_TMP"
-sudo install -o root -g wheel -m 0755 "${REPO_DIR}/arena/bin/arena" /opt/arena/bin/arena
+BUILD_TMP=""
+sudo install -o root -g wheel -m 0755 "${REPO_DIR}/arena/bin/arena" "/opt/arena/bin/.arena.tmp.$$"
+sudo mv -f "/opt/arena/bin/.arena.tmp.$$" /opt/arena/bin/arena
 
 sudo mkdir -p /opt/arena/agents/_baseline
 sudo cp "${REPO_DIR}/arena/bin/baseline" /opt/arena/agents/_baseline/run
