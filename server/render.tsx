@@ -94,7 +94,7 @@ const LADDER_SCRIPT = `
     const readSavedMode = () => {
       try {
         const saved = localStorage.getItem(VER_KEY);
-        return saved && VALID_MODES[saved] ? saved : null;
+        return saved && Object.prototype.hasOwnProperty.call(VALID_MODES, saved) ? saved : null;
       } catch {
         return null;
       }
@@ -179,14 +179,20 @@ const LADDER_SCRIPT = `
         mode = saved;
         syncRadios();
       }
-      window.addEventListener('storage', ev => {
-        if (ev.key !== VER_KEY && ev.key !== null) return;
+      const syncFromStorage = () => {
         const next = readSavedMode() || 'active';
         if (next === mode) return;
         mode = next;
         page = 1;
         syncRadios();
         applyMode();
+      };
+      window.addEventListener('storage', ev => {
+        if (ev.key !== VER_KEY && ev.key !== null) return;
+        syncFromStorage();
+      });
+      window.addEventListener('pageshow', ev => {
+        if (ev.persisted) syncFromStorage();
       });
     }
 
@@ -321,6 +327,10 @@ interface AiMetricSpec {
   formatTip: (val: number, integer?: boolean) => string;
 }
 
+function formatCompactTick(val: number): string {
+  return formatCompactCount(val).replace(/\.0+(?=[kM]$)/, '');
+}
+
 const AI_CHART_METRICS: readonly AiMetricSpec[] = [
   {
     id: 'win',
@@ -358,7 +368,7 @@ const AI_CHART_METRICS: readonly AiMetricSpec[] = [
     isWin: false,
     pickP1: pt => pt.p1Nodes,
     pickP2: pt => pt.p2Nodes,
-    formatTick: val => formatCompactCount(val),
+    formatTick: val => formatCompactTick(val),
     formatTip: val => formatCompactCount(val),
   },
   {
@@ -371,7 +381,7 @@ const AI_CHART_METRICS: readonly AiMetricSpec[] = [
     isWin: false,
     pickP1: pt => pt.p1Nps,
     pickP2: pt => pt.p2Nps,
-    formatTick: val => formatCompactCount(val),
+    formatTick: val => formatCompactTick(val),
     formatTip: val => formatCompactCount(val),
   },
 ];
@@ -379,6 +389,7 @@ const AI_CHART_METRICS: readonly AiMetricSpec[] = [
 function niceAxisMax(maxVal: number, isDepth: boolean): number {
   if (maxVal <= 0) return isDepth ? 2 : 10;
   if (isDepth) return Math.max(2, Math.ceil(maxVal / 2) * 2);
+  if (maxVal < 2) return 2;
   const exp = Math.pow(10, Math.floor(Math.log10(maxVal)));
   const norm = maxVal / exp;
   const nice = norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 5 ? 5 : 10;
@@ -500,7 +511,7 @@ function renderAiMetricViewHtml(
 
   return `<div class="ai-chart-view${hidden ? ' hide' : ''}" data-metric="${spec.id}">` +
     '<div class="ai-chart-plot">' +
-      `<svg class="ai-chart-svg" viewBox="0 0 ${W} ${H}" role="img" ` +
+      `<svg class="ai-chart-svg" viewBox="0 0 ${W} ${H}" data-pad-l="${padL}" role="img" ` +
         `aria-label="${spec.ariaLabel}">` +
         `<line x1="${padL}" y1="${yFor(yMax)}" x2="${W - padR}" y2="${yFor(yMax)}" ` +
           'stroke="currentColor" stroke-opacity="0.14" stroke-width="1" />' +
@@ -760,7 +771,7 @@ export function buildAiPanelClientJs(): string {
         isWin: false,
         pickP1: pt => (typeof pt.p1Nodes === 'number' ? pt.p1Nodes : undefined),
         pickP2: pt => (typeof pt.p2Nodes === 'number' ? pt.p2Nodes : undefined),
-        formatTick: v => formatCompactCount(v),
+        formatTick: v => formatCompactCount(v).replace(/\\.0+(?=[kM]$)/, ''),
         formatTip: v => formatCompactCount(v),
       },
       {
@@ -773,7 +784,7 @@ export function buildAiPanelClientJs(): string {
         isWin: false,
         pickP1: pt => (typeof pt.p1Nps === 'number' ? pt.p1Nps : undefined),
         pickP2: pt => (typeof pt.p2Nps === 'number' ? pt.p2Nps : undefined),
-        formatTick: v => formatCompactCount(v),
+        formatTick: v => formatCompactCount(v).replace(/\\.0+(?=[kM]$)/, ''),
         formatTip: v => formatCompactCount(v),
       },
     ];
@@ -781,6 +792,7 @@ export function buildAiPanelClientJs(): string {
     const niceAiAxisMax = (maxVal, isDepth) => {
       if (maxVal <= 0) return isDepth ? 2 : 10;
       if (isDepth) return Math.max(2, Math.ceil(maxVal / 2) * 2);
+      if (maxVal < 2) return 2;
       const exp = Math.pow(10, Math.floor(Math.log10(maxVal)));
       const norm = maxVal / exp;
       const nice = norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 5 ? 5 : 10;
@@ -879,7 +891,8 @@ export function buildAiPanelClientJs(): string {
       return '<div class="ai-chart-view' + (hidden ? ' hide' : '') +
         '" data-metric="' + spec.id + '">' +
         '<div class="ai-chart-plot">' +
-          '<svg class="ai-chart-svg" viewBox="0 0 ' + W + ' ' + H + '" role="img" ' +
+          '<svg class="ai-chart-svg" viewBox="0 0 ' + W + ' ' + H +
+            '" data-pad-l="' + padL + '" role="img" ' +
             'aria-label="' + spec.ariaLabel + '">' +
             '<line x1="' + padL + '" y1="' + yFor(yMax) + '" x2="' + (W - padR) + '" y2="' +
               yFor(yMax) + '" stroke="currentColor" stroke-opacity="0.14" stroke-width="1" />' +
@@ -1060,7 +1073,8 @@ export function buildAiPanelClientJs(): string {
         const plotW = plot.clientWidth;
         const tipW = tip.offsetWidth;
         const cxPx = (Number(x) / svgW) * plotW;
-        const padLPx = (28 / svgW) * plotW;
+        const padLVal = Number(svg.getAttribute('data-pad-l')) || 28;
+        const padLPx = (padLVal / svgW) * plotW;
         const gap = 8;
         let left = cxPx + gap;
         if (left + tipW > plotW) left = cxPx - gap - tipW;

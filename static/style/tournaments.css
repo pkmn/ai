@@ -117,7 +117,7 @@
 
 .sf-banner-score {
   display: grid;
-  grid-template-columns: 1fr auto 1fr;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   gap: 0.4rem 1.2ch;
   align-items: baseline;
 }
@@ -185,6 +185,13 @@
   border-radius: var(--border-radius);
 }
 
+tr.battle-detail-row .team-sheet-drawer {
+  position: sticky;
+  left: 0;
+  box-sizing: border-box;
+  max-width: min(100%, calc(100vw - 4ch - 4vh - 1.7rem));
+}
+
 .team-sheet-drawer.hide {
   display: none;
 }
@@ -213,6 +220,7 @@
 .team-sheet-card {
   min-width: 0;
   padding: 0.45rem 0.6rem;
+  overflow-wrap: anywhere;
   background-color: var(--aside-bg-color);
   border: 1px solid var(--code-border-color);
   border-radius: var(--border-radius);
@@ -242,6 +250,7 @@
 .tour-pane.hide {
   display: none;
 }
+
 tr.live-game-row td {
   background-color: color-mix(in oklab, var(--hl-string) 5%, var(--bg-color));
 }
@@ -288,6 +297,10 @@ tr.live-game-row td {
   .broadcast,
   .sf-banner {
     padding: 1ch;
+  }
+
+  tr.battle-detail-row .team-sheet-drawer {
+    max-width: min(100%, calc(100vw - 2ch - 0.8rem));
   }
 
   .team-sheet-grid {

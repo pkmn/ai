@@ -534,19 +534,6 @@ tr.battle-row.expanded .battle-toggle {
   font-family: var(--monospace);
 }
 
-.link-btn {
-  padding: 0;
-  color: var(--link-color);
-  font: inherit;
-  background: transparent;
-  border: 0;
-  cursor: pointer;
-}
-
-.link-btn:hover {
-  text-decoration: underline;
-}
-
 .diag-tab-btn.active {
   color: var(--fg-accent-color);
   font-weight: bold;

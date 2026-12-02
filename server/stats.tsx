@@ -2197,7 +2197,9 @@ function renderPoolStrengthTable(
                           {p.teams.map(t => (
                             <div className='pool-team-item'>
                               <code>#{t.teamIndex}</code>
-                              {util.renderSpeciesMinisprites(t.species)}
+                              {util.renderSpeciesMinisprites(t.species) ?? (
+                                <span className='party-minisprites' />
+                              )}
                               <strong className='pool-team-pct num'>
                                 {formatPct(t.neutralPercent)}
                               </strong>
