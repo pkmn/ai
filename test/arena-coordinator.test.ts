@@ -2839,4 +2839,34 @@ describe('Coordinator', () => {
       h.stateDb.close();
     }
   });
+
+  test('swapWinHistory flips multi-metric telemetry across Game 2 seats', () => {
+    expect(coordinator.swapWinHistory([
+      {
+        turn: 1,
+        p1: 0.62,
+        p2: 0.38,
+        p1Depth: 7,
+        p2Depth: 5,
+        p1Nodes: 15000,
+        p2Nodes: 9000,
+        p1Nps: 80000,
+        p2Nps: 45000,
+      },
+      {turn: 2, p1Depth: 8, p2Nodes: 11000},
+    ])).toEqual([
+      {
+        turn: 1,
+        p1: 0.38,
+        p2: 0.62,
+        p1Depth: 5,
+        p2Depth: 7,
+        p1Nodes: 9000,
+        p2Nodes: 15000,
+        p1Nps: 45000,
+        p2Nps: 80000,
+      },
+      {turn: 2, p2Depth: 8, p1Nodes: 11000},
+    ]);
+  });
 });

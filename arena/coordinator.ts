@@ -166,7 +166,7 @@ interface MirrorHeartbeatFrame {
   winHistory?: arena.WinHistoryPoint[];
 }
 
-function swapWinHistory(
+export function swapWinHistory(
   history: readonly arena.WinHistoryPoint[] | undefined
 ): arena.WinHistoryPoint[] | undefined {
   if (!history || history.length === 0) return undefined;
@@ -174,6 +174,12 @@ function swapWinHistory(
     turn: pt.turn,
     ...(pt.p2 !== undefined ? {p1: pt.p2} : {}),
     ...(pt.p1 !== undefined ? {p2: pt.p1} : {}),
+    ...(pt.p2Depth !== undefined ? {p1Depth: pt.p2Depth} : {}),
+    ...(pt.p1Depth !== undefined ? {p2Depth: pt.p1Depth} : {}),
+    ...(pt.p2Nodes !== undefined ? {p1Nodes: pt.p2Nodes} : {}),
+    ...(pt.p1Nodes !== undefined ? {p2Nodes: pt.p1Nodes} : {}),
+    ...(pt.p2Nps !== undefined ? {p1Nps: pt.p2Nps} : {}),
+    ...(pt.p1Nps !== undefined ? {p2Nps: pt.p1Nps} : {}),
   }));
 }
 
