@@ -62,7 +62,7 @@ substrings) to capture only affected states, and `--tolerance <px>` to relax pix
   is strict `0`-pixel outside viewers (unless `--tolerance` is passed) and tolerates up to `25%`
   sprite/animation variance inside unchanged viewer frames.
 
-**7 Atlas Sections (130 states):**
+**7 Atlas Sections (136 states):**
 1. **`static`:** Home (normal, signed-out default profile icon, manual Light/Dark theme overrides,
    `● LIVE` `#topbar`, and opened `#site-menu` dropdown), Background (`Under Construction`),
    Concepts + 5 subpages (`baselines`, `complexity`, `engines`, `protocol`, `variants`), Glossary,
@@ -71,11 +71,15 @@ substrings) to capture only affected states, and `--tolerance <px>` to relax pix
    version & H2H filters, expanded telemetry, empty filter), provisional w/ company
    (`/projects/pokerus/`), qualified w/ 0 entries (`/projects/cynthiai/`), pending
    (`/projects/asterai/`).
-3. **`ladders`:** Active hub, expandable past seasons, pre-launch hub, restarting `#topbar` hub,
+3. **`ladders`:** Active hub (with `Stats →` summary bar below `Ladders`), `/arena/stats/`
+   (KPIs, daily stacked throughput chart, ladder breakdown, game endings, Elo-vs.-latency scatter &
+   sortable agent efficiency table), expandable past seasons, pre-launch hub, restarting `#topbar` hub,
    RBY (`Active`/`Best`/`All` with filter-responsive top-10 History chart & capped 10×10 Matchups
    matrix, secondary `1500` anchor with real 95% CI), VGC `pools` (plus collapsed/expanded
-   Matchmaking `Queue` w/ interactive `E/W/T/L` projection, `Entrants`, and `Pairs`), RAND (`<id>-logs.tar.zst`),
-   `settling` season (`#season-select`), `archived` season (`<id>-logs.tar.zst`), `upcoming` ladder,
+   Matchmaking `Queue` w/ interactive `E/W/T/L` projection, `Entrants`, and `Pairs`, plus collapsible
+   `Stats` disclosure for `Familiarity`, `Team Pools`, and `Runtime`), RAND (`<id>-logs.tar.zst`),
+   `settling` season (`#season-select`), `archived` season (`<id>-logs.tar.zst` + expandable
+   published individual team stats), `upcoming` ladder,
    and `/arena/survey/` (signed-out Discord gate, non-guild `403`, competitor form with locked
    `Already Entered` formats, community `Results`, and admin `Responses`).
 4. **`battles`:** Live VGC (`Initializing (/ready)`, `Team Preview` 6 HP circles, mid-battle 4

@@ -740,6 +740,13 @@ export function buildScenarios(wikiSha: string): Scenario[] {
       path: '/projects/0-error/',
     },
     {
+      name: 'project-profile-vgc',
+      section: 'projects',
+      title: 'Profile (VGC Pools)',
+      path: '/projects/0-error/',
+      click: 'label[for="lad-vgc"]',
+    },
+    {
       name: 'project-profile-version',
       section: 'projects',
       title: 'Profile (Version)',
@@ -968,6 +975,41 @@ export function buildScenarios(wikiSha: string): Scenario[] {
       },
     },
     {
+      name: 'arena-stats',
+      section: 'ladders',
+      title: 'Arena Stats',
+      path: '/arena/stats/',
+    },
+    {
+      name: 'arena-ladder-vgc-stats-familiarity',
+      section: 'ladders',
+      title: 'VGC (Stats — Familiarity)',
+      path: '/arena/ladders/vgc/',
+      act: async page => {
+        await page.locator('#ladder-stats > summary').click();
+      },
+    },
+    {
+      name: 'arena-ladder-vgc-stats-pools',
+      section: 'ladders',
+      title: 'VGC (Stats — Team Pools)',
+      path: '/arena/ladders/vgc/',
+      act: async page => {
+        await page.locator('#ladder-stats > summary').click();
+        await page.locator('label[for="ls-pools"]').click();
+      },
+    },
+    {
+      name: 'arena-ladder-vgc-stats-runtime',
+      section: 'ladders',
+      title: 'VGC (Stats — Runtime)',
+      path: '/arena/ladders/vgc/',
+      act: async page => {
+        await page.locator('#ladder-stats > summary').click();
+        await page.locator('label[for="ls-run"]').click();
+      },
+    },
+    {
       name: 'arena-ladder-settling',
       section: 'ladders',
       title: 'VGC (Settling)',
@@ -980,6 +1022,19 @@ export function buildScenarios(wikiSha: string): Scenario[] {
       title: 'VGC (Archived)',
       path: `/arena/ladders/${VGC_LADDER_ID}/`,
       setup: fixture => setupRotatedSeasons(fixture, 'archived'),
+    },
+    {
+      name: 'arena-ladder-archived-pools',
+      section: 'ladders',
+      title: 'VGC (Archived Team Pools)',
+      path: `/arena/ladders/${VGC_LADDER_ID}/`,
+      setup: fixture => setupRotatedSeasons(fixture, 'archived'),
+      act: async page => {
+        await page.locator('#ladder-stats > summary').click();
+        await page.locator('label[for="ls-pools"]').click();
+        const firstPoolRow = page.locator('#ladder-stats tr.pool-row').first();
+        if (await firstPoolRow.count() > 0) await firstPoolRow.click();
+      },
     },
     {
       name: 'arena-ladder-rand',
