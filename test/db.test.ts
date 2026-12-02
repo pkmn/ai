@@ -4719,7 +4719,8 @@ describe('discord watches', () => {
           file === '0009-info-status.sql' ||
           file === '0018-gpu-telemetry.sql' ||
           file === '0020-match-elo.sql' ||
-          file === '0021-match-metrics.sql'
+          file === '0021-match-metrics.sql' ||
+          file === '0022-smoke-diagnostics-created-index.sql'
         ) {
           continue;
         }
