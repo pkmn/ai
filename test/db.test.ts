@@ -3443,7 +3443,7 @@ describe('per-ladder qualification & migrations', () => {
       if (file === 'matches.sql') {
         const addedCols = new RegExp(
           '^\\s*((?:p1|p2)_game[12]_(?:cpu_cores|gpu_percent|pokemon)|' +
-          'game[12]_win_history|p[12]_elo_(?:before|after))\\b'
+          'game[12]_(?:win_history|duration_millis)|p[12]_elo_(?:before|after)|started_at)\\b'
         );
         sql = sql
           .split('\n')
@@ -3587,6 +3587,7 @@ describe('per-ladder qualification & migrations', () => {
         '0018-gpu-telemetry.sql',
         '0019-survey-responses.sql',
         '0020-match-elo.sql',
+        '0021-match-metrics.sql',
       ]);
       expect(migratedDb.getRatingSnapshotsForLadder('gen1ou20261109')).toEqual([
         expect.objectContaining({
@@ -4696,9 +4697,13 @@ describe('discord watches', () => {
             .filter(line => !/^\s*(mean_gpu_percent|gpu_matches)\b/.test(line))
             .join('\n');
         } else if (file === 'matches.sql') {
+          const addedCols = new RegExp(
+            '^\\s*(p[12]_(?:game[12]_gpu_percent|elo_(?:before|after))|' +
+            'started_at|game[12]_duration_millis)\\b'
+          );
           schemaSql = schemaSql
             .split('\n')
-            .filter(line => !/^\s*p[12]_(?:game[12]_gpu_percent|elo_(?:before|after))\b/.test(line))
+            .filter(line => !addedCols.test(line))
             .join('\n')
             .replace(/game2_win_history TEXT,/, 'game2_win_history TEXT');
         }
@@ -4712,7 +4717,8 @@ describe('discord watches', () => {
         if (
           file === '0009-info-status.sql' ||
           file === '0018-gpu-telemetry.sql' ||
-          file === '0020-match-elo.sql'
+          file === '0020-match-elo.sql' ||
+          file === '0021-match-metrics.sql'
         ) {
           continue;
         }
@@ -4944,7 +4950,7 @@ describe('discord watches', () => {
         if (file === 'matches.sql') {
           const addedCols = new RegExp(
             '^\\s*(p[12]_game[12]_(pokemon|gpu_percent)|' +
-            'game[12]_win_history|p[12]_elo_(?:before|after))\\b'
+            'game[12]_(?:win_history|duration_millis)|started_at|p[12]_elo_(?:before|after))\\b'
           );
           schemaSql = schemaSql
             .split('\n')
@@ -4987,7 +4993,8 @@ describe('discord watches', () => {
           file === '0015-pools-balance.sql' ||
           file === '0016-backfill-pools-known.sql' ||
           file === '0018-gpu-telemetry.sql' ||
-          file === '0020-match-elo.sql'
+          file === '0020-match-elo.sql' ||
+          file === '0021-match-metrics.sql'
         ) {
           continue;
         }
@@ -5108,8 +5115,10 @@ describe('discord watches', () => {
         if (!file.endsWith('.sql') || file === 'pool-roster-exposure.sql') continue;
         let schemaSql = fs.readFileSync(path.join(database.SCHEMA_DIR, file), 'utf8');
         if (file === 'matches.sql') {
-          const addedCols =
-            /^\s*(game[12]_win_history|p[12]_(?:game[12]_gpu_percent|elo_(?:before|after)))\b/;
+          const addedCols = new RegExp(
+            '^\\s*(game[12]_(?:win_history|duration_millis)|started_at|' +
+            'p[12]_(?:game[12]_gpu_percent|elo_(?:before|after)))\\b'
+          );
           schemaSql = schemaSql
             .split('\n')
             .filter(line => !addedCols.test(line))
@@ -5145,7 +5154,8 @@ describe('discord watches', () => {
           file === '0015-pools-balance.sql' ||
           file === '0016-backfill-pools-known.sql' ||
           file === '0018-gpu-telemetry.sql' ||
-          file === '0020-match-elo.sql'
+          file === '0020-match-elo.sql' ||
+          file === '0021-match-metrics.sql'
         ) {
           continue;
         }
@@ -5276,9 +5286,13 @@ describe('discord watches', () => {
             .filter(line => !/^\s*uses\b/.test(line))
             .join('\n');
         } else if (file === 'matches.sql') {
+          const addedCols = new RegExp(
+            '^\\s*(p[12]_(?:game[12]_gpu_percent|elo_(?:before|after))|' +
+            'started_at|game[12]_duration_millis)\\b'
+          );
           schemaSql = schemaSql
             .split('\n')
-            .filter(line => !/^\s*p[12]_(?:game[12]_gpu_percent|elo_(?:before|after))\b/.test(line))
+            .filter(line => !addedCols.test(line))
             .join('\n')
             .replace(/game2_win_history TEXT,/, 'game2_win_history TEXT');
         } else if (file === 'ladder-entries.sql') {
@@ -5300,7 +5314,8 @@ describe('discord watches', () => {
           file === '0015-pools-balance.sql' ||
           file === '0016-backfill-pools-known.sql' ||
           file === '0018-gpu-telemetry.sql' ||
-          file === '0020-match-elo.sql'
+          file === '0020-match-elo.sql' ||
+          file === '0021-match-metrics.sql'
         ) {
           continue;
         }

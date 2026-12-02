@@ -115,6 +115,9 @@ export interface CompletedMatchPayload {
     invalidOther: number;
     unavailableChoices: number;
   };
+  startedAt?: number;
+  game1DurationMillis?: number;
+  game2DurationMillis?: number;
   completedAt: number;
 }
 
@@ -153,6 +156,7 @@ export interface RecentMatchGame {
   outcome: ratings.GameOutcome;
   turns: number;
   endReason: string;
+  durationMillis?: number;
   p1: RecentMatchGameStats;
   p2: RecentMatchGameStats;
   winHistory?: WinHistoryPoint[];
@@ -171,7 +175,53 @@ export interface RecentMatchView {
   p1: RecentMatchPlayer;
   p2: RecentMatchPlayer;
   games: [RecentMatchGame, RecentMatchGame];
+  startedAt?: number;
+  durationSeconds?: number;
+  durationEstimated?: boolean;
   completedAt: number;
+}
+
+export function estimateSideGameThinkSeconds(
+  turns: number,
+  initMillis: number,
+  teamPreviewMillis: number | undefined,
+  meanTurnMillis: number
+): number {
+  return Math.max(
+    0,
+    (initMillis + (teamPreviewMillis ?? 0) + Math.max(0, turns) * meanTurnMillis) / 1000
+  );
+}
+
+export function resolveMatchDuration(input: {
+  startedAt?: number;
+  completedAt: number;
+  game1DurationMillis?: number;
+  game2DurationMillis?: number;
+  estimatedSeconds: number;
+}): {seconds: number; estimated: boolean} {
+  if (
+    input.game1DurationMillis !== undefined &&
+    input.game2DurationMillis !== undefined &&
+    input.game1DurationMillis >= 0 &&
+    input.game2DurationMillis >= 0
+  ) {
+    return {
+      seconds: (input.game1DurationMillis + input.game2DurationMillis) / 1000,
+      estimated: false,
+    };
+  }
+  if (
+    input.startedAt !== undefined &&
+    input.completedAt > input.startedAt &&
+    input.completedAt - input.startedAt <= 7200
+  ) {
+    return {
+      seconds: input.completedAt - input.startedAt,
+      estimated: false,
+    };
+  }
+  return {seconds: Math.max(0, input.estimatedSeconds), estimated: true};
 }
 
 export interface MatchesPageQuery {
@@ -345,11 +395,12 @@ export function recordCompletedMatch(
         p1_game1_pokemon, p1_game2_pokemon,
         p2_game1_pokemon, p2_game2_pokemon,
         game1_win_history, game2_win_history,
+        started_at, game1_duration_millis, game2_duration_millis,
         completed_at
       )
       VALUES (
         ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
       )
     `).run(
       m.id,
@@ -400,6 +451,9 @@ export function recordCompletedMatch(
       serializePokemonHealth(m.p2Game2Pokemon),
       serializeWinHistory(m.game1WinHistory),
       serializeWinHistory(m.game2WinHistory),
+      m.startedAt ?? null,
+      m.game1DurationMillis ?? null,
+      m.game2DurationMillis ?? null,
       m.completedAt
     );
 
@@ -730,6 +784,32 @@ function mapRecentMatchRow(r: Record<string, unknown>): RecentMatchView {
   const p2EloAfter = (r.p2_elo_after as number | null) ?? undefined;
   const game1WinHistory = parseWinHistoryJson(r.game1_win_history);
   const game2WinHistory = parseWinHistoryJson(r.game2_win_history);
+  const startedAt = (r.started_at as number | null) ?? undefined;
+  const game1DurationMillis = (r.game1_duration_millis as number | null) ?? undefined;
+  const game2DurationMillis = (r.game2_duration_millis as number | null) ?? undefined;
+  const game1Turns = r.game1_turns as number;
+  const game2Turns = r.game2_turns as number;
+  const completedAt = r.completed_at as number;
+  const estSeconds =
+    estimateSideGameThinkSeconds(
+      game1Turns, g1P1.initMillis, g1P1.teamPreviewMillis, g1P1.meanTurnMillis
+    ) +
+    estimateSideGameThinkSeconds(
+      game1Turns, g1P2.initMillis, g1P2.teamPreviewMillis, g1P2.meanTurnMillis
+    ) +
+    estimateSideGameThinkSeconds(
+      game2Turns, g2P1.initMillis, g2P1.teamPreviewMillis, g2P1.meanTurnMillis
+    ) +
+    estimateSideGameThinkSeconds(
+      game2Turns, g2P2.initMillis, g2P2.teamPreviewMillis, g2P2.meanTurnMillis
+    );
+  const dur = resolveMatchDuration({
+    startedAt,
+    completedAt,
+    game1DurationMillis,
+    game2DurationMillis,
+    estimatedSeconds: estSeconds,
+  });
   return {
     id: r.id as string,
     ladderId: r.ladder_id as string,
@@ -776,8 +856,9 @@ function mapRecentMatchRow(r: Record<string, unknown>): RecentMatchView {
       {
         gameNumber: 1,
         outcome: r.game1_outcome as ratings.GameOutcome,
-        turns: r.game1_turns as number,
+        turns: game1Turns,
         endReason: r.game1_end_reason as string,
+        ...(game1DurationMillis !== undefined ? {durationMillis: game1DurationMillis} : {}),
         p1: g1P1,
         p2: g1P2,
         ...(game1WinHistory !== undefined ? {winHistory: game1WinHistory} : {}),
@@ -785,14 +866,18 @@ function mapRecentMatchRow(r: Record<string, unknown>): RecentMatchView {
       {
         gameNumber: 2,
         outcome: r.game2_outcome as ratings.GameOutcome,
-        turns: r.game2_turns as number,
+        turns: game2Turns,
         endReason: r.game2_end_reason as string,
+        ...(game2DurationMillis !== undefined ? {durationMillis: game2DurationMillis} : {}),
         p1: g2P1,
         p2: g2P2,
         ...(game2WinHistory !== undefined ? {winHistory: game2WinHistory} : {}),
       },
     ],
-    completedAt: r.completed_at as number,
+    ...(startedAt !== undefined ? {startedAt} : {}),
+    durationSeconds: Math.round(dur.seconds),
+    durationEstimated: dur.estimated,
+    completedAt,
   };
 }
 
@@ -859,6 +944,9 @@ const RECENT_MATCH_SELECT_SQL = `
     m.p1_elo_after,
     m.p2_elo_before,
     m.p2_elo_after,
+    m.started_at,
+    m.game1_duration_millis,
+    m.game2_duration_millis,
     m.completed_at
   FROM matches m
   JOIN ladders l ON l.id = m.ladder_id
@@ -1150,4 +1238,264 @@ export function getRecentFaultSummary(
     matches: Number(row?.matches ?? 0),
     faults: Number(row?.faults ?? 0),
   };
+}
+
+export interface MatchMetricRow {
+  id: string;
+  ladderId: string;
+  slot: ladders.LadderSlot;
+  teamMode: ladders.TeamMode;
+  p1VersionId: number;
+  p1AgentId: number;
+  p1Slug: string;
+  p1Name: string;
+  p1Version: string;
+  p2VersionId: number;
+  p2AgentId: number;
+  p2Slug: string;
+  p2Name: string;
+  p2Version: string;
+  p1TeamLabel?: string;
+  p2TeamLabel?: string;
+  game1Outcome: ratings.GameOutcome;
+  game2Outcome: ratings.GameOutcome;
+  category: ratings.MatchCategory;
+  game1Turns: number;
+  game2Turns: number;
+  game1EndReason: string;
+  game2EndReason: string;
+  p1EloBefore?: number;
+  p2EloBefore?: number;
+  p1InitMillis: number;
+  p2InitMillis: number;
+  p1TeamPreviewMillis?: number;
+  p2TeamPreviewMillis?: number;
+  p1MeanTurnMillis: number;
+  p2MeanTurnMillis: number;
+  p1ThinkSeconds: number;
+  p2ThinkSeconds: number;
+  wallSeconds: number;
+  wallEstimated: boolean;
+  game1WinHistory?: WinHistoryPoint[];
+  game2WinHistory?: WinHistoryPoint[];
+  completedAt: number;
+}
+
+export function getMatchMetrics(
+  db: DatabaseSync,
+  opts?: {ladderId?: string; ladderIds?: readonly string[]}
+): MatchMetricRow[] {
+  const where: string[] = [];
+  const params: Array<string | number> = [];
+  if (opts?.ladderId) {
+    where.push('m.ladder_id = ?');
+    params.push(opts.ladderId);
+  } else if (opts?.ladderIds && opts.ladderIds.length > 0) {
+    where.push(`m.ladder_id IN (${opts.ladderIds.map(() => '?').join(', ')})`);
+    params.push(...opts.ladderIds);
+  }
+  const whereSql = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
+  const rows = db.prepare(`
+    SELECT
+      m.id,
+      m.ladder_id,
+      l.slot,
+      l.team AS team_mode,
+      m.p1_version_id,
+      v1.agent_id AS p1_agent_id,
+      a1.slug AS p1_slug,
+      a1.name AS p1_name,
+      v1.version AS p1_version,
+      m.p2_version_id,
+      v2.agent_id AS p2_agent_id,
+      a2.slug AS p2_slug,
+      a2.name AS p2_name,
+      v2.version AS p2_version,
+      m.p1_team_label,
+      m.p2_team_label,
+      m.game1_outcome,
+      m.game2_outcome,
+      m.category,
+      m.game1_turns,
+      m.game2_turns,
+      m.game1_end_reason,
+      m.game2_end_reason,
+      m.p1_elo_before,
+      m.p2_elo_before,
+      m.p1_game1_init_millis,
+      m.p1_game2_init_millis,
+      m.p2_game1_init_millis,
+      m.p2_game2_init_millis,
+      m.p1_game1_team_preview_millis,
+      m.p1_game2_team_preview_millis,
+      m.p2_game1_team_preview_millis,
+      m.p2_game2_team_preview_millis,
+      m.p1_game1_mean_turn_millis,
+      m.p1_game2_mean_turn_millis,
+      m.p2_game1_mean_turn_millis,
+      m.p2_game2_mean_turn_millis,
+      m.game1_win_history,
+      m.game2_win_history,
+      m.started_at,
+      m.game1_duration_millis,
+      m.game2_duration_millis,
+      m.completed_at
+    FROM matches m
+    JOIN ladders l ON l.id = m.ladder_id
+    JOIN agent_versions v1 ON v1.id = m.p1_version_id
+    JOIN agents a1 ON a1.id = v1.agent_id
+    JOIN agent_versions v2 ON v2.id = m.p2_version_id
+    JOIN agents a2 ON a2.id = v2.agent_id
+    ${whereSql}
+    ORDER BY m.completed_at ASC, m.id ASC
+  `).all(...params) as Array<Record<string, unknown>>;
+
+  return rows.map(r => {
+    const g1Turns = r.game1_turns as number;
+    const g2Turns = r.game2_turns as number;
+    const p1G1Init = r.p1_game1_init_millis as number;
+    const p1G2Init = r.p1_game2_init_millis as number;
+    const p2G1Init = r.p2_game1_init_millis as number;
+    const p2G2Init = r.p2_game2_init_millis as number;
+    const p1G1Preview = (r.p1_game1_team_preview_millis as number | null) ?? undefined;
+    const p1G2Preview = (r.p1_game2_team_preview_millis as number | null) ?? undefined;
+    const p2G1Preview = (r.p2_game1_team_preview_millis as number | null) ?? undefined;
+    const p2G2Preview = (r.p2_game2_team_preview_millis as number | null) ?? undefined;
+    const p1G1Turn = r.p1_game1_mean_turn_millis as number;
+    const p1G2Turn = r.p1_game2_mean_turn_millis as number;
+    const p2G1Turn = r.p2_game1_mean_turn_millis as number;
+    const p2G2Turn = r.p2_game2_mean_turn_millis as number;
+    const p1ThinkSeconds =
+      estimateSideGameThinkSeconds(g1Turns, p1G1Init, p1G1Preview, p1G1Turn) +
+      estimateSideGameThinkSeconds(g2Turns, p1G2Init, p1G2Preview, p1G2Turn);
+    const p2ThinkSeconds =
+      estimateSideGameThinkSeconds(g1Turns, p2G1Init, p2G1Preview, p2G1Turn) +
+      estimateSideGameThinkSeconds(g2Turns, p2G2Init, p2G2Preview, p2G2Turn);
+    const p1TeamPreviewMillis = meanOptional(p1G1Preview, p1G2Preview);
+    const p2TeamPreviewMillis = meanOptional(p2G1Preview, p2G2Preview);
+    const startedAt = (r.started_at as number | null) ?? undefined;
+    const game1DurationMillis = (r.game1_duration_millis as number | null) ?? undefined;
+    const game2DurationMillis = (r.game2_duration_millis as number | null) ?? undefined;
+    const completedAt = r.completed_at as number;
+    const dur = resolveMatchDuration({
+      startedAt,
+      completedAt,
+      game1DurationMillis,
+      game2DurationMillis,
+      estimatedSeconds: p1ThinkSeconds + p2ThinkSeconds,
+    });
+    return {
+      id: r.id as string,
+      ladderId: r.ladder_id as string,
+      slot: r.slot as ladders.LadderSlot,
+      teamMode: r.team_mode as ladders.TeamMode,
+      p1VersionId: r.p1_version_id as number,
+      p1AgentId: r.p1_agent_id as number,
+      p1Slug: r.p1_slug as string,
+      p1Name: r.p1_name as string,
+      p1Version: r.p1_version as string,
+      p2VersionId: r.p2_version_id as number,
+      p2AgentId: r.p2_agent_id as number,
+      p2Slug: r.p2_slug as string,
+      p2Name: r.p2_name as string,
+      p2Version: r.p2_version as string,
+      p1TeamLabel: (r.p1_team_label as string | null) ?? undefined,
+      p2TeamLabel: (r.p2_team_label as string | null) ?? undefined,
+      game1Outcome: r.game1_outcome as ratings.GameOutcome,
+      game2Outcome: r.game2_outcome as ratings.GameOutcome,
+      category: r.category as ratings.MatchCategory,
+      game1Turns: g1Turns,
+      game2Turns: g2Turns,
+      game1EndReason: r.game1_end_reason as string,
+      game2EndReason: r.game2_end_reason as string,
+      p1EloBefore: (r.p1_elo_before as number | null) ?? undefined,
+      p2EloBefore: (r.p2_elo_before as number | null) ?? undefined,
+      p1InitMillis: (p1G1Init + p1G2Init) / 2,
+      p2InitMillis: (p2G1Init + p2G2Init) / 2,
+      p1TeamPreviewMillis,
+      p2TeamPreviewMillis,
+      p1MeanTurnMillis: (p1G1Turn + p1G2Turn) / 2,
+      p2MeanTurnMillis: (p2G1Turn + p2G2Turn) / 2,
+      p1ThinkSeconds,
+      p2ThinkSeconds,
+      wallSeconds: dur.seconds,
+      wallEstimated: dur.estimated,
+      game1WinHistory: parseWinHistoryJson(r.game1_win_history),
+      game2WinHistory: parseWinHistoryJson(r.game2_win_history),
+      completedAt,
+    };
+  });
+}
+
+export interface RecentUtilizationSummary {
+  matchSeconds: number;
+  smokeSeconds: number;
+  windowSeconds: number;
+}
+
+export function getRecentUtilizationSummary(
+  db: DatabaseSync,
+  now = Math.floor(Date.now() / 1000),
+  windowSeconds = 24 * 60 * 60
+): RecentUtilizationSummary {
+  const cutoff = now - windowSeconds;
+  const matchRows = db.prepare(`
+    SELECT
+      started_at, completed_at, game1_duration_millis, game2_duration_millis,
+      game1_turns, game2_turns,
+      p1_game1_init_millis, p1_game2_init_millis, p2_game1_init_millis, p2_game2_init_millis,
+      p1_game1_team_preview_millis, p1_game2_team_preview_millis,
+      p2_game1_team_preview_millis, p2_game2_team_preview_millis,
+      p1_game1_mean_turn_millis, p1_game2_mean_turn_millis,
+      p2_game1_mean_turn_millis, p2_game2_mean_turn_millis
+    FROM matches
+    WHERE completed_at >= ?
+  `).all(cutoff) as Array<Record<string, unknown>>;
+
+  let matchSeconds = 0;
+  for (const r of matchRows) {
+    const g1Turns = r.game1_turns as number;
+    const g2Turns = r.game2_turns as number;
+    const est =
+      estimateSideGameThinkSeconds(
+        g1Turns,
+        r.p1_game1_init_millis as number,
+        (r.p1_game1_team_preview_millis as number | null) ?? undefined,
+        r.p1_game1_mean_turn_millis as number
+      ) +
+      estimateSideGameThinkSeconds(
+        g1Turns,
+        r.p2_game1_init_millis as number,
+        (r.p2_game1_team_preview_millis as number | null) ?? undefined,
+        r.p2_game1_mean_turn_millis as number
+      ) +
+      estimateSideGameThinkSeconds(
+        g2Turns,
+        r.p1_game2_init_millis as number,
+        (r.p1_game2_team_preview_millis as number | null) ?? undefined,
+        r.p1_game2_mean_turn_millis as number
+      ) +
+      estimateSideGameThinkSeconds(
+        g2Turns,
+        r.p2_game2_init_millis as number,
+        (r.p2_game2_team_preview_millis as number | null) ?? undefined,
+        r.p2_game2_mean_turn_millis as number
+      );
+    matchSeconds += resolveMatchDuration({
+      startedAt: (r.started_at as number | null) ?? undefined,
+      completedAt: r.completed_at as number,
+      game1DurationMillis: (r.game1_duration_millis as number | null) ?? undefined,
+      game2DurationMillis: (r.game2_duration_millis as number | null) ?? undefined,
+      estimatedSeconds: est,
+    }).seconds;
+  }
+
+  const smokeRow = db.prepare(`
+    SELECT COALESCE(SUM(duration_millis), 0) AS total_millis
+    FROM smoke_diagnostics
+    WHERE created_at >= ?
+  `).get(cutoff) as {total_millis: number} | undefined;
+  const smokeSeconds = Number(smokeRow?.total_millis ?? 0) / 1000;
+
+  return {matchSeconds, smokeSeconds, windowSeconds};
 }

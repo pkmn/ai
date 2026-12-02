@@ -96,7 +96,12 @@ CREATE TABLE IF NOT EXISTS matches (
   p1_elo_before REAL,
   p1_elo_after REAL,
   p2_elo_before REAL,
-  p2_elo_after REAL
+  p2_elo_after REAL,
+  -- Unix timestamp (seconds) when Game 1 started, and wall-clock durations (ms) of Games 1 and 2,
+  -- or NULL for matches recorded before duration tracking.
+  started_at INTEGER,
+  game1_duration_millis INTEGER,
+  game2_duration_millis INTEGER
 );
 
 CREATE INDEX IF NOT EXISTS idx_matches_ladder_completed

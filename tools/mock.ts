@@ -2846,6 +2846,13 @@ export class Runner {
       this.state.matchSeq * 2 + 1,
       coarseWinHistory
     );
+    const g1DurMillis = Math.round(
+      (g1Turns * (p1TurnMillis + p2TurnMillis) + 1200) * 1.25
+    );
+    const g2DurMillis = Math.round(
+      (g2Turns * (p1TurnMillis + p2TurnMillis) + 1200) * 1.25
+    );
+    const matchDurSec = Math.max(1, Math.round((g1DurMillis + g2DurMillis) / 1000));
     const matchPayload: db.CompletedMatchPayload = {
       id: matchId,
       ladderId: ladder.id,
@@ -2933,6 +2940,9 @@ export class Runner {
           },
         }
         : {}),
+      startedAt: opts.completedAt - matchDurSec,
+      game1DurationMillis: g1DurMillis,
+      game2DurationMillis: g2DurMillis,
       completedAt: opts.completedAt,
     };
 

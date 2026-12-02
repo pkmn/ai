@@ -111,6 +111,7 @@ interface MirrorGame1Summary {
   outcome: ratings.GameOutcome;
   turns: number;
   endReason: string;
+  durationMillis?: number;
   p1: MirrorGameStats;
   p2: MirrorGameStats;
   winHistory?: arena.WinHistoryPoint[];
@@ -1868,7 +1869,9 @@ export class Coordinator {
         });
       },
     });
+    const g2StartedMillis = Date.now();
     const g2Res = await g2Game.run();
+    const g2DurationMillis = Math.max(0, Date.now() - g2StartedMillis);
     if (INFRA_VOID_REASONS.has(g2Res.endReason)) {
       this.stateDb.markMatchCheckpointStatus(match.id, 'aborted');
       return {archivedLadder: false, aborted: true};
@@ -2005,6 +2008,9 @@ export class Coordinator {
         ...(g2WinHistory?.length ? {game2WinHistory: g2WinHistory} : {}),
         ...(p1Errors ? {p1Errors} : {}),
         ...(p2Errors ? {p2Errors} : {}),
+        ...(match.startedAt > 0 ? {startedAt: match.startedAt} : {}),
+        ...(game1.durationMillis !== undefined ? {game1DurationMillis: game1.durationMillis} : {}),
+        game2DurationMillis: g2DurationMillis,
         completedAt,
       },
       ...(sendLogs
@@ -2432,7 +2438,9 @@ export class Coordinator {
           });
         },
       });
+      const g1StartedMillis = Date.now();
       const g1Res = await g1Game.run();
+      const g1DurationMillis = Math.max(0, Date.now() - g1StartedMillis);
       if (INFRA_VOID_REASONS.has(g1Res.endReason)) {
         this.stateDb.markMatchCheckpointStatus(matchId, 'aborted');
         return {matchId, ladderId: ladder.id, archivedLadder: false};
@@ -2522,6 +2530,7 @@ export class Coordinator {
         outcome: g1Res.outcome,
         turns: g1Res.turns,
         endReason: g1Res.endReason,
+        durationMillis: g1DurationMillis,
         p1: {
           bankSeconds: g1Res.p1.bankSeconds,
           peakRam: g1Res.p1.peakRam,
