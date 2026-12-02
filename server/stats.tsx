@@ -798,12 +798,15 @@ function computePoolsAnalytics(
     const ternary = ratings.toTernaryMatchOutcome(m.category);
     const l1 = parsePoolTeamLabel(m.p1.teamLabel).knownTo;
     const l2 = parsePoolTeamLabel(m.p2.teamLabel).knownTo;
+    const civilWar = m.p1.agentId === m.p2.agentId;
 
     // 1. Familiarity splits
     if (filterVersionId === undefined || m.p1.versionId === filterVersionId) {
       const f1 = getFam(m.p1.agentId, m.p1.slug, m.p1.name, m.p1.version);
       f1.matches++;
-      const b1 = l1 === 'P1' || l2 === 'P1'
+      const p1OwnsT1 = l1 === 'P1' || (civilWar && l1 === 'P2');
+      const p1OwnsT2 = l2 === 'P1' || (civilWar && l2 === 'P2');
+      const b1 = p1OwnsT1 || p1OwnsT2
         ? 'own'
         : l1 === 'P2' || l2 === 'P2'
           ? 'opp'
@@ -815,12 +818,12 @@ function computePoolsAnalytics(
       else if (ternary.p1 === 'L') bucket.losses++;
       else bucket.ties++;
 
-      if (l1 === 'P1') {
+      if (p1OwnsT1) {
         f1.pilotOwnScore += outcomeScore(g1.outcome);
         f1.pilotOwnGames++;
         f1.faceOwnScore += outcomeScore(g2.outcome);
         f1.faceOwnGames++;
-      } else if (l2 === 'P1') {
+      } else if (p1OwnsT2) {
         f1.faceOwnScore += outcomeScore(g1.outcome);
         f1.faceOwnGames++;
         f1.pilotOwnScore += outcomeScore(g2.outcome);
@@ -831,7 +834,9 @@ function computePoolsAnalytics(
     if (filterVersionId === undefined || m.p2.versionId === filterVersionId) {
       const f2 = getFam(m.p2.agentId, m.p2.slug, m.p2.name, m.p2.version);
       f2.matches++;
-      const b2 = l1 === 'P2' || l2 === 'P2'
+      const p2OwnsT1 = l1 === 'P2' || (civilWar && l1 === 'P1');
+      const p2OwnsT2 = l2 === 'P2' || (civilWar && l2 === 'P1');
+      const b2 = p2OwnsT1 || p2OwnsT2
         ? 'own'
         : l1 === 'P1' || l2 === 'P1'
           ? 'opp'
@@ -845,12 +850,12 @@ function computePoolsAnalytics(
 
       const g1P2 = 1 - outcomeScore(g1.outcome);
       const g2P2 = 1 - outcomeScore(g2.outcome);
-      if (l2 === 'P2') {
+      if (p2OwnsT2) {
         f2.pilotOwnScore += g1P2;
         f2.pilotOwnGames++;
         f2.faceOwnScore += g2P2;
         f2.faceOwnGames++;
-      } else if (l1 === 'P2') {
+      } else if (p2OwnsT1) {
         f2.faceOwnScore += g1P2;
         f2.faceOwnGames++;
         f2.pilotOwnScore += g2P2;
@@ -895,16 +900,17 @@ function computePoolsAnalytics(
       if (mirrorLoss) pool.mirrorLosses++;
 
       const isNeutral = g1PilotAgentId !== authorId && g1OppAgentId !== authorId;
+      const isAuthorCivilWar = g1PilotAgentId === authorId && g1OppAgentId === authorId;
       const g1Exp = eloExpected(g1PilotElo, g1OppElo);
       const g2Exp = 1 - g1Exp;
       if (isNeutral) {
         pool.neutralGames += 2;
         pool.neutralScore += g1Win + g2Win;
-      } else if (g1PilotAgentId === authorId) {
+      } else if (!isAuthorCivilWar && g1PilotAgentId === authorId) {
         pool.authorGames++;
         pool.authorScore += g1Win;
         pool.authorExpected += g1Exp;
-      } else if (g1OppAgentId === authorId) {
+      } else if (!isAuthorCivilWar && g1OppAgentId === authorId) {
         pool.authorGames++;
         pool.authorScore += g2Win;
         pool.authorExpected += g2Exp;
@@ -1075,8 +1081,10 @@ function computePoolsAnalytics(
       a.name.localeCompare(b.name)
     ));
 
-  const activePoolCount = roster.length;
-  const expectedOwnPercent = activePoolCount >= 2 ? (2 / activePoolCount) * 100 : undefined;
+  const activePoolCount = ladder.status === 'active'
+    ? database.getPlayableRosterForLadder(ladder.id, ladder.status).length
+    : roster.length;
+  const expectedOwnPercent = activePoolCount >= 4 ? (2 / activePoolCount) * 100 : undefined;
   return {
     familiarity: famRows,
     poolStrength: poolRows,
@@ -1383,23 +1391,26 @@ function computeAgentFamiliarity(
     const ternary = ratings.toTernaryMatchOutcome(m.category);
     const l1 = parsePoolTeamLabel(m.p1.teamLabel).knownTo;
     const l2 = parsePoolTeamLabel(m.p2.teamLabel).knownTo;
+    const civilWar = m.p1.agentId === m.p2.agentId;
 
     if (m.p1.agentId === agent.id && (versionId === undefined || m.p1.versionId === versionId)) {
       version = version ?? m.p1.version;
       total++;
-      const key = l1 === 'P1' || l2 === 'P1' ? 'own' : l1 === 'P2' || l2 === 'P2' ? 'opp' : 'unknown';
+      const p1OwnsT1 = l1 === 'P1' || (civilWar && l1 === 'P2');
+      const p1OwnsT2 = l2 === 'P1' || (civilWar && l2 === 'P2');
+      const key = p1OwnsT1 || p1OwnsT2 ? 'own' : l1 === 'P2' || l2 === 'P2' ? 'opp' : 'unknown';
       const b = buckets[key];
       b.matches++;
       b.scoreSum += p1Score;
       if (ternary.p1 === 'W') b.wins++;
       else if (ternary.p1 === 'L') b.losses++;
       else b.ties++;
-      if (l1 === 'P1') {
+      if (p1OwnsT1) {
         pilotOwnScore += outcomeScore(g1.outcome);
         pilotOwnGames++;
         faceOwnScore += outcomeScore(g2.outcome);
         faceOwnGames++;
-      } else if (l2 === 'P1') {
+      } else if (p1OwnsT2) {
         faceOwnScore += outcomeScore(g1.outcome);
         faceOwnGames++;
         pilotOwnScore += outcomeScore(g2.outcome);
@@ -1409,7 +1420,9 @@ function computeAgentFamiliarity(
     if (m.p2.agentId === agent.id && (versionId === undefined || m.p2.versionId === versionId)) {
       version = version ?? m.p2.version;
       total++;
-      const key = l1 === 'P2' || l2 === 'P2' ? 'own' : l1 === 'P1' || l2 === 'P1' ? 'opp' : 'unknown';
+      const p2OwnsT1 = l1 === 'P2' || (civilWar && l1 === 'P1');
+      const p2OwnsT2 = l2 === 'P2' || (civilWar && l2 === 'P1');
+      const key = p2OwnsT1 || p2OwnsT2 ? 'own' : l1 === 'P1' || l2 === 'P1' ? 'opp' : 'unknown';
       const b = buckets[key];
       b.matches++;
       b.scoreSum += 1 - p1Score;
@@ -1418,12 +1431,12 @@ function computeAgentFamiliarity(
       else b.ties++;
       const g1P2 = 1 - outcomeScore(g1.outcome);
       const g2P2 = 1 - outcomeScore(g2.outcome);
-      if (l2 === 'P2') {
+      if (p2OwnsT2) {
         pilotOwnScore += g1P2;
         pilotOwnGames++;
         faceOwnScore += g2P2;
         faceOwnGames++;
-      } else if (l1 === 'P2') {
+      } else if (p2OwnsT1) {
         faceOwnScore += g1P2;
         faceOwnGames++;
         pilotOwnScore += g2P2;
