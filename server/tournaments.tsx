@@ -1227,17 +1227,17 @@ export function computeTournamentUsageStats(
     .sort((a, b) => b.appearances - a.appearances || a.species.localeCompare(b.species));
 }
 
-function formatEtaCompact(seconds: number): string {
-  const s = Math.max(60, Math.round(seconds));
-  const hours = Math.floor(s / 3600);
-  const mins = Math.round((s % 3600) / 60);
+export function formatEtaCompact(seconds: number): string {
+  const totalMins = Math.max(1, Math.round(seconds / 60));
+  const hours = Math.floor(totalMins / 60);
+  const mins = totalMins % 60;
   if (hours >= 24) {
     const days = Math.floor(hours / 24);
     const remH = hours % 24;
     return remH > 0 ? `~${days}d ${remH}h` : `~${days}d`;
   }
   if (hours > 0) return mins > 0 ? `~${hours}h ${mins}m` : `~${hours}h`;
-  return `~${Math.max(1, mins)}m`;
+  return `~${mins}m`;
 }
 
 function formatClockMmSs(seconds: number): string {

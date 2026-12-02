@@ -6986,4 +6986,11 @@ describe('CCRL/TCEC parity features', () => {
       d.close();
     }
   });
+
+  test('formatEtaCompact carries 60-minute boundaries into hours', () => {
+    expect(tournaments.formatEtaCompact(3590)).toBe('~1h');
+    expect(tournaments.formatEtaCompact(7190)).toBe('~2h');
+    expect(tournaments.formatEtaCompact(5400)).toBe('~1h 30m');
+    expect(tournaments.formatEtaCompact(90_000)).toBe('~1d 1h');
+  });
 });
