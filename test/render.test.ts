@@ -850,7 +850,7 @@ describe('populated Arena leaderboard views', () => {
     expect(batHtml).toContain('>132s<');
     expect(batHtml).toContain('8.2%');
     expect(batHtml).toContain('9.9%');
-    expect(batHtml).not.toContain('minisprites');
+    expect(batHtml).not.toContain('media/minisprites/');
   });
 
   test('orders Arena entries ahead of alphabetical entries on /projects/', async () => {

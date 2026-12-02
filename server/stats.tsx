@@ -2038,15 +2038,15 @@ function renderPoolStrengthTable(
                     <tr className='battle-detail-row hide' data-pool-detail={String(p.agentId)}>
                       <td colSpan={7}>
                         <div className='pool-teams-list'>
-                          {p.teams.slice(0, 8).map(t => (
+                          {p.teams.map(t => (
                             <div className='pool-team-item'>
-                              <code>#{t.teamIndex}</code>{' '}
-                              <span>{t.species.join(' / ')}</span>
-                              <span className='pool-team-stat num'>
-                                <strong>{formatPct(t.neutralPercent)}</strong>{' '}
-                                <span className='muted'>
-                                  ({t.mirrorWins}–{t.mirrorLosses} · {t.games} games)
-                                </span>
+                              <code>#{t.teamIndex}</code>
+                              {util.renderSpeciesMinisprites(t.species)}
+                              <strong className='pool-team-pct num'>
+                                {formatPct(t.neutralPercent)}
+                              </strong>
+                              <span className='pool-team-meta muted'>
+                                ({t.mirrorWins}–{t.mirrorLosses} · {t.games} games)
                               </span>
                             </div>
                           ))}
@@ -2245,6 +2245,7 @@ function renderLadderRuntimeTable(agents: readonly AgentComputeRow[]): util.Chil
 }
 
 const LADDER_STATS_SCRIPT = `
+${util.MINISPRITE_FALLBACK_SCRIPT}
 (function(){
   const root = document.getElementById('ladder-stats');
   if (!root) return;
@@ -2267,6 +2268,7 @@ const LADDER_STATS_SCRIPT = `
       tr.setAttribute('aria-expanded', open ? 'true' : 'false');
       const arrow = tr.querySelector('.battle-toggle');
       if (arrow) arrow.textContent = open ? '\\u25be' : '\\u25b8';
+      if (open && window.__sweepMinisprites) window.__sweepMinisprites(detail);
     };
     tr.addEventListener('click', ev => {
       if (ev.target.closest('a')) return;

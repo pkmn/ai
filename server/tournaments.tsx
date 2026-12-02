@@ -661,17 +661,7 @@ const VIEWER_SCRIPT = `
   })();
 `;
 
-export function speciesToMinispriteSlug(species: string): string {
-  return species
-    .trim()
-    .toLowerCase()
-    .replace(/♀/g, '-f')
-    .replace(/♂/g, '-m')
-    .replace(/['’.]/g, '')
-    .replace(/[^a-z0-9-]+/g, '-')
-    .replace(/-+/g, '-')
-    .replace(/^-|-$/g, '');
-}
+export const speciesToMinispriteSlug = util.speciesToMinispriteSlug;
 
 export function parsePackedTeamSpecies(packed?: string): string[] {
   if (!packed?.trim()) return [];
@@ -704,28 +694,8 @@ function parseLatestTurnFromLines(lines?: string[]): number | undefined {
   return undefined;
 }
 
-function speciesToMinispriteAbbr(species: string): string {
-  return species.replace(/[^A-Za-z0-9]/g, '').slice(0, 3).toUpperCase() || '?';
-}
-
 function renderPartyMinisprites(packed?: string): util.Child {
-  const speciesList = parsePackedTeamSpecies(packed);
-  if (speciesList.length === 0) return undefined;
-  return (
-    <span className='party-minisprites'>
-      {speciesList.slice(0, 6).map(sp => {
-        const slug = speciesToMinispriteSlug(sp);
-        if (!slug) return undefined;
-        const abbr = speciesToMinispriteAbbr(sp);
-        const src = `https://www.smogon.com/forums/media/minisprites/${slug}.png`;
-        return (
-          <span title={sp} data-mon={abbr}>
-            <img src={src} alt={sp} title={sp} />
-          </span>
-        );
-      })}
-    </span>
-  );
+  return util.renderSpeciesMinisprites(parsePackedTeamSpecies(packed));
 }
 
 function renderClockSide(
@@ -1774,39 +1744,7 @@ function renderTournamentRulesNode(staticDir: string, tournamentId: string): uti
 
 function buildTournamentScript(viewerInit: unknown, pageInit: unknown): string {
   return `
-  (() => {
-    const fallbackMinisprite = img => {
-      if (!(img instanceof HTMLImageElement)) return;
-      const slot = img.closest('.party-minisprites span[data-mon]');
-      if (!slot) return;
-      slot.classList.add('sprite-fallback');
-      img.removeAttribute('src');
-      img.remove();
-    };
-
-    document.addEventListener('error', ev => {
-      fallbackMinisprite(ev.target);
-    }, true);
-
-    const sweepMinisprites = rootEl => {
-      const imgs = (rootEl || document).querySelectorAll('.party-minisprites img');
-      imgs.forEach(img => {
-        if (img.complete && img.naturalWidth === 0) {
-          fallbackMinisprite(img);
-        }
-      });
-      if (!imgs.length) return;
-      setTimeout(() => {
-        imgs.forEach(img => {
-          if (img.isConnected && (!img.complete || img.naturalWidth === 0)) {
-            fallbackMinisprite(img);
-          }
-        });
-      }, 4000);
-    };
-    sweepMinisprites(document);
-    window.__sweepMinisprites = sweepMinisprites;
-  })();
+  ${util.MINISPRITE_FALLBACK_SCRIPT}
 
   document.addEventListener('DOMContentLoaded', () => {
     if (window.__sweepMinisprites) window.__sweepMinisprites(document);

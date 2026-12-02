@@ -687,3 +687,75 @@ export const TABLE_PAGER_SCRIPT = `
     });
   })();
 `;
+
+export function speciesToMinispriteSlug(species: string): string {
+  return species
+    .trim()
+    .toLowerCase()
+    .replace(/♀/g, '-f')
+    .replace(/♂/g, '-m')
+    .replace(/['’.]/g, '')
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '');
+}
+
+export function speciesToMinispriteAbbr(species: string): string {
+  return species.replace(/[^A-Za-z0-9]/g, '').slice(0, 3).toUpperCase() || '?';
+}
+
+export function renderSpeciesMinisprites(speciesList: readonly string[]): Child {
+  if (speciesList.length === 0) return undefined;
+  return (
+    <span className='party-minisprites'>
+      {speciesList.slice(0, 6).map(sp => {
+        const slug = speciesToMinispriteSlug(sp);
+        if (!slug) return undefined;
+        const abbr = speciesToMinispriteAbbr(sp);
+        const src = `https://www.smogon.com/forums/media/minisprites/${slug}.png`;
+        return (
+          <span title={sp} data-mon={abbr}>
+            <img src={src} alt={sp} title={sp} />
+          </span>
+        );
+      })}
+    </span>
+  );
+}
+
+export const MINISPRITE_FALLBACK_SCRIPT = `
+  (() => {
+    if (window.__sweepMinisprites) return;
+    const fallbackMinisprite = img => {
+      if (!(img instanceof HTMLImageElement)) return;
+      const slot = img.closest('.party-minisprites span[data-mon]');
+      if (!slot) return;
+      slot.classList.add('sprite-fallback');
+      img.removeAttribute('src');
+      img.remove();
+    };
+
+    document.addEventListener('error', ev => {
+      fallbackMinisprite(ev.target);
+    }, true);
+
+    const sweepMinisprites = rootEl => {
+      const imgs = (rootEl || document).querySelectorAll('.party-minisprites img');
+      imgs.forEach(img => {
+        if (img.complete && img.naturalWidth === 0) {
+          fallbackMinisprite(img);
+        }
+      });
+      if (!imgs.length) return;
+      setTimeout(() => {
+        imgs.forEach(img => {
+          if (img.isConnected && (!img.complete || img.naturalWidth === 0)) {
+            fallbackMinisprite(img);
+          }
+        });
+      }, 4000);
+    };
+    sweepMinisprites(document);
+    window.__sweepMinisprites = sweepMinisprites;
+  })();
+`;

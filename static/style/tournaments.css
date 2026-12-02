@@ -79,42 +79,6 @@
   font-size: 0.84em;
 }
 
-.party-minisprites {
-  display: inline-flex;
-  gap: 1px;
-  align-items: center;
-  vertical-align: middle;
-}
-
-.party-minisprites span {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 24px;
-}
-
-.party-minisprites span.sprite-fallback::after {
-  padding: 1px 2px;
-  color: rgb(var(--fg-base) / 65%);
-  font-size: 9px;
-  font-family: var(--monospace);
-  line-height: 1;
-  letter-spacing: -0.03em;
-  background-color: var(--code-bg-color);
-  border: 1px solid var(--code-border-color);
-  border-radius: 3px;
-  content: attr(data-mon);
-}
-
-.party-minisprites img {
-  width: auto;
-  max-width: none;
-  height: auto;
-  max-height: none;
-  image-rendering: pixelated;
-}
-
 tr.live-game-row td {
   background-color: color-mix(in oklab, var(--hl-string) 5%, var(--bg-color));
 }
