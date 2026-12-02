@@ -1284,6 +1284,42 @@ export function buildScenarios(wikiSha: string): Scenario[] {
       },
     },
     {
+      name: 'arena-battles-winchart-hover',
+      section: 'battles',
+      title: 'Live Win% Chart Hover',
+      path: '/arena/battles/',
+      setup: fixture => {
+        const base = fixture.defaultLiveState.live!;
+        fixture.arenaHandle.setLiveState({
+          stale: false,
+          updatedAt: NOW_SECONDS,
+          live: {
+            ...base,
+            game: 1,
+            game1Summary: undefined,
+            turn: 5,
+            coarseTelemetry: true,
+            p1: {...base.p1, info: {win: 0.64}},
+            p2: {...base.p2, info: {win: 0.39}},
+            winHistory: [
+              {turn: 0, p1: 0.52, p2: 0.48},
+              {turn: 1, p1: 0.49, p2: 0.53},
+              {turn: 2, p1: 0.56, p2: 0.46},
+              {turn: 3, p1: 0.61, p2: 0.41},
+              {turn: 4, p1: 0.58, p2: 0.44},
+              {turn: 5, p1: 0.64, p2: 0.39},
+            ],
+          },
+        });
+        return () => {
+          fixture.arenaHandle.setLiveState(fixture.defaultLiveState);
+        };
+      },
+      act: async page => {
+        await page.locator('#live-panel .ai-chart-hit[data-turn="3"]').hover();
+      },
+    },
+    {
       name: 'arena-battles-singles-hp-pct',
       section: 'battles',
       title: 'Live + History (6v6 Singles HP %)',

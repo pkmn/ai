@@ -4909,6 +4909,8 @@ describe('JSON route parity & retired pool archives', () => {
     expect(clientAiJs).toContain('<span class="ai-slot-tag">P2</span>');
     expect(clientAiJs).toContain('P1 win%');
     expect(clientAiJs).toContain('1−P2 win%');
+    expect(clientAiJs).toContain('__pkmnAiChartHover');
+    expect(clientAiJs).toContain('ai-chart-tip');
     expect(clientAiJs).not.toContain('>p1<');
     expect(clientAiJs).not.toContain('>p2<');
     expect(clientAiJs).not.toContain('p1 win%');
@@ -4919,12 +4921,30 @@ describe('JSON route parity & retired pool archives', () => {
       'Vertex',
       {win: 0.64, nodes: 205000},
       {win: 0.41, nodes: 38900},
-      [{turn: 1, p1: 0.64, p2: 0.41}],
-      {showStrip: false}
+      [{turn: 1, p1: 0.52, p2: 0.48}, {turn: 2, p1: 0.64, p2: 0.41}],
+      {showStrip: false, activeTurn: 2}
     );
     expect(withoutStrip).not.toContain('ai-strip');
     expect(withoutStrip).toContain('ai-winbar-track');
     expect(withoutStrip).toContain('ai-chart');
+    expect(withoutStrip).toContain('class="ai-chart-hit"');
+    expect(withoutStrip).toContain('class="ai-chart-hover"');
+    expect(withoutStrip).toContain('class="ai-chart-tip hide"');
+    expect(withoutStrip).toContain('aria-label="Turn 1 · P1 52.0% · P2 48.0%"');
+    expect(withoutStrip).toContain('aria-label="Turn 2 · P1 64.0% · P2 41.0%"');
+    expect(withoutStrip).not.toContain('data-seek-turn');
+    expect(withoutStrip).not.toContain('<title>');
+
+    // Adjacent hit rects share exact Voronoi boundaries with zero gaps across the plot.
+    const rectMatches = [...withoutStrip.matchAll(
+      /<rect class="ai-chart-hit"[^>]* x="([0-9.]+)"[^>]* width="([0-9.]+)"/g
+    )];
+    expect(rectMatches).toHaveLength(2);
+    const [r0x, r0w] = [Number(rectMatches[0][1]), Number(rectMatches[0][2])];
+    const [r1x, r1w] = [Number(rectMatches[1][1]), Number(rectMatches[1][2])];
+    expect(r0x).toBe(28);
+    expect(r0x + r0w).toBeCloseTo(r1x, 5);
+    expect(r1x + r1w).toBeCloseTo(552, 5);
   });
 
   test('formats integer win percentages when integerWinPct is enabled', () => {

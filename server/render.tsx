@@ -229,7 +229,6 @@ export function renderAiWinBarHtml(
 export interface AiWinChartOptions {
   activeTurn?: number;
   interactive?: boolean;
-  tooltips?: boolean;
   integerWinPct?: boolean;
   compact?: boolean;
   title?: string;
@@ -297,24 +296,36 @@ export function renderAiWinChartHtml(
   }
   const heading = 'Win probability';
   const interactive = Boolean(opts?.interactive);
-  const showTooltips = interactive || Boolean(opts?.tooltips);
+  const edge = (k: number) =>
+    k <= 0
+      ? padL
+      : k >= points.length
+        ? W - padR
+        : Number(((xFor(k - 1) + xFor(k)) / 2).toFixed(1));
 
   let hits = '';
-  if (showTooltips) {
-    const step = points.length <= 1 ? plotW : plotW / (points.length - 1);
-    for (let i = 0; i < points.length; i++) {
-      const pt = points[i];
-      const rx = Math.max(padL, xFor(i) - step / 2);
-      const tipParts = [`Turn ${pt.turn}`];
-      if (pt.p1 !== undefined) tipParts.push(`P1 ${formatWinPct(pt.p1, opts?.integerWinPct)}`);
-      if (pt.p2 !== undefined) tipParts.push(`P2 ${formatWinPct(pt.p2, opts?.integerWinPct)}`);
-      const hitAttrs = interactive
-        ? ` class="ai-chart-hit" data-seek-turn="${pt.turn}"`
-        : '';
-      hits += `<rect${hitAttrs} x="${rx.toFixed(1)}" y="${padT}" ` +
-        `width="${step.toFixed(1)}" height="${plotH}" fill="transparent">` +
-        `<title>${tipParts.join(' · ')}</title></rect>`;
+  for (let i = 0; i < points.length; i++) {
+    const pt = points[i];
+    const cx = xFor(i);
+    const x0 = edge(i);
+    const x1 = edge(i + 1);
+    const rw = Math.max(0.1, x1 - x0);
+    const tipParts = [`Turn ${pt.turn}`];
+    let dataAttrs = ` data-turn="${pt.turn}" data-x="${cx.toFixed(1)}"`;
+    if (pt.p1 !== undefined) {
+      const p1Text = formatWinPct(pt.p1, opts?.integerWinPct);
+      tipParts.push(`P1 ${p1Text}`);
+      dataAttrs += ` data-p1="${p1Text}" data-p1-y="${yFor(pt.p1).toFixed(1)}"`;
     }
+    if (pt.p2 !== undefined) {
+      const p2Text = formatWinPct(pt.p2, opts?.integerWinPct);
+      tipParts.push(`P2 ${p2Text}`);
+      dataAttrs += ` data-p2="${p2Text}" data-p2-y="${yFor(1 - pt.p2).toFixed(1)}"`;
+    }
+    if (interactive) dataAttrs += ` data-seek-turn="${pt.turn}"`;
+    hits += `<rect class="ai-chart-hit"${dataAttrs} x="${x0.toFixed(1)}" y="${padT - 4}" ` +
+      `width="${rw.toFixed(1)}" height="${plotH + 8}" fill="transparent" ` +
+      `aria-label="${util.escapeHtml(tipParts.join(' · '))}" />`;
   }
 
   const firstLabel = `T${points[0].turn}`;
@@ -323,55 +334,66 @@ export function renderAiWinChartHtml(
   const showCurLabel = points.length > 2 && activeIdx > 0 && activeIdx < points.length - 1;
   const titleAttr = opts?.title ? ` title="${util.escapeHtml(opts.title)}"` : '';
 
-  return `<div class="ai-chart"${titleAttr}>` +
-    '<div class="ai-chart-head">' +
+  return '<div class="ai-chart">' +
+    `<div class="ai-chart-head"${titleAttr}>` +
       `<span>${heading}</span>` +
       `<span class="ai-chart-legend">${legendParts.join('')}</span>` +
     '</div>' +
-    `<svg class="ai-chart-svg" viewBox="0 0 ${W} ${H}" role="img" ` +
-      'aria-label="Win probability by turn">' +
-      `<line x1="${padL}" y1="${yFor(1)}" x2="${W - padR}" y2="${yFor(1)}" ` +
-        'stroke="currentColor" stroke-opacity="0.14" stroke-width="1" />' +
-      `<line x1="${padL}" y1="${yFor(0.5)}" x2="${W - padR}" y2="${yFor(0.5)}" ` +
-        'stroke="currentColor" stroke-opacity="0.28" stroke-dasharray="3 3" stroke-width="1" />' +
-      `<line x1="${padL}" y1="${yFor(0)}" x2="${W - padR}" y2="${yFor(0)}" ` +
-        'stroke="currentColor" stroke-opacity="0.14" stroke-width="1" />' +
-      `<text x="${padL - 4}" y="${yFor(1) + 3}" text-anchor="end" fill="currentColor" ` +
-        'fill-opacity="0.55" font-size="9" font-family="monospace">100</text>' +
-      `<text x="${padL - 4}" y="${yFor(0.5) + 3}" text-anchor="end" fill="currentColor" ` +
-        'fill-opacity="0.55" font-size="9" font-family="monospace">50</text>' +
-      `<text x="${padL - 4}" y="${yFor(0) + 3}" text-anchor="end" fill="currentColor" ` +
-        'fill-opacity="0.55" font-size="9" font-family="monospace">0</text>' +
-      (p1Path
-        ? `<path d="${p1Path}" fill="none" stroke="var(--ai-p1)" stroke-width="2" ` +
-          'stroke-linejoin="round" />'
-        : '') +
-      (p2Path
-        ? `<path d="${p2Path}" fill="none" stroke="var(--ai-p2)" stroke-width="1.75" ` +
-          'stroke-dasharray="4 3" stroke-linejoin="round" />'
-        : '') +
-      `<line x1="${curX.toFixed(1)}" y1="${padT}" x2="${curX.toFixed(1)}" y2="${H - padB}" ` +
-        'stroke="currentColor" stroke-opacity="0.35" stroke-width="1" />' +
-      (curPt.p1 !== undefined
-        ? `<circle cx="${curX.toFixed(1)}" cy="${yFor(curPt.p1).toFixed(1)}" r="3.5" ` +
-          'fill="var(--ai-p1)" />'
-        : '') +
-      (curPt.p2 !== undefined
-        ? `<circle cx="${curX.toFixed(1)}" cy="${yFor(1 - curPt.p2).toFixed(1)}" r="3" ` +
-          'fill="var(--ai-p2)" />'
-        : '') +
-      `<text x="${padL}" y="${H - 4}" fill="currentColor" fill-opacity="0.55" ` +
-        `font-size="9" font-family="monospace">${firstLabel}</text>` +
-      (showCurLabel
-        ? `<text x="${curX.toFixed(1)}" y="${H - 4}" text-anchor="middle" fill="currentColor" ` +
-          `font-size="9" font-family="monospace">${curLabel}</text>`
-        : '') +
-      (points.length > 1
-        ? `<text x="${W - padR}" y="${H - 4}" text-anchor="end" fill="currentColor" ` +
-          `fill-opacity="0.55" font-size="9" font-family="monospace">${lastLabel}</text>`
-        : '') +
-      hits +
-    '</svg>' +
+    '<div class="ai-chart-plot">' +
+      `<svg class="ai-chart-svg" viewBox="0 0 ${W} ${H}" role="img" ` +
+        'aria-label="Win probability by turn">' +
+        `<line x1="${padL}" y1="${yFor(1)}" x2="${W - padR}" y2="${yFor(1)}" ` +
+          'stroke="currentColor" stroke-opacity="0.14" stroke-width="1" />' +
+        `<line x1="${padL}" y1="${yFor(0.5)}" x2="${W - padR}" y2="${yFor(0.5)}" ` +
+          'stroke="currentColor" stroke-opacity="0.28" stroke-dasharray="3 3" stroke-width="1" />' +
+        `<line x1="${padL}" y1="${yFor(0)}" x2="${W - padR}" y2="${yFor(0)}" ` +
+          'stroke="currentColor" stroke-opacity="0.14" stroke-width="1" />' +
+        `<text x="${padL - 4}" y="${yFor(1) + 3}" text-anchor="end" fill="currentColor" ` +
+          'fill-opacity="0.55" font-size="9" font-family="monospace">100</text>' +
+        `<text x="${padL - 4}" y="${yFor(0.5) + 3}" text-anchor="end" fill="currentColor" ` +
+          'fill-opacity="0.55" font-size="9" font-family="monospace">50</text>' +
+        `<text x="${padL - 4}" y="${yFor(0) + 3}" text-anchor="end" fill="currentColor" ` +
+          'fill-opacity="0.55" font-size="9" font-family="monospace">0</text>' +
+        (p1Path
+          ? `<path d="${p1Path}" fill="none" stroke="var(--ai-p1)" stroke-width="2" ` +
+            'stroke-linejoin="round" />'
+          : '') +
+        (p2Path
+          ? `<path d="${p2Path}" fill="none" stroke="var(--ai-p2)" stroke-width="1.75" ` +
+            'stroke-dasharray="4 3" stroke-linejoin="round" />'
+          : '') +
+        `<line x1="${curX.toFixed(1)}" y1="${padT}" x2="${curX.toFixed(1)}" y2="${H - padB}" ` +
+          'stroke="currentColor" stroke-opacity="0.35" stroke-width="1" />' +
+        (curPt.p1 !== undefined
+          ? `<circle cx="${curX.toFixed(1)}" cy="${yFor(curPt.p1).toFixed(1)}" r="3.5" ` +
+            'fill="var(--ai-p1)" />'
+          : '') +
+        (curPt.p2 !== undefined
+          ? `<circle cx="${curX.toFixed(1)}" cy="${yFor(1 - curPt.p2).toFixed(1)}" r="3" ` +
+            'fill="var(--ai-p2)" />'
+          : '') +
+        '<g class="ai-chart-hover" visibility="hidden" pointer-events="none">' +
+          `<line class="ai-chart-hover-line" x1="0" y1="${padT}" x2="0" y2="${H - padB}" ` +
+            'stroke="currentColor" stroke-opacity="0.55" stroke-width="1" />' +
+          '<circle class="ai-chart-hover-p1" cx="0" cy="0" r="3.5" fill="var(--ai-p1)" ' +
+            'stroke="var(--bg-color)" stroke-width="1.25" visibility="hidden" />' +
+          '<circle class="ai-chart-hover-p2" cx="0" cy="0" r="3" fill="var(--ai-p2)" ' +
+            'stroke="var(--bg-color)" stroke-width="1.25" visibility="hidden" />' +
+        '</g>' +
+        `<text x="${padL}" y="${H - 4}" fill="currentColor" fill-opacity="0.55" ` +
+          `font-size="9" font-family="monospace">${firstLabel}</text>` +
+        (showCurLabel
+          ? `<text x="${curX.toFixed(1)}" y="${H - 4}" text-anchor="middle" fill="currentColor" ` +
+            `font-size="9" font-family="monospace">${curLabel}</text>`
+          : '') +
+        (points.length > 1
+          ? `<text x="${W - padR}" y="${H - 4}" text-anchor="end" fill="currentColor" ` +
+            `fill-opacity="0.55" font-size="9" font-family="monospace">${lastLabel}</text>`
+          : '') +
+        hits +
+      '</svg>' +
+      '<div class="ai-chart-tip hide" aria-hidden="true"></div>' +
+    '</div>' +
   '</div>';
 }
 
@@ -529,86 +551,192 @@ export function buildAiPanelClientJs(): string {
         );
       }
       const interactive = Boolean(opts && opts.interactive);
-      const showTooltips = interactive || Boolean(opts && opts.tooltips);
+      const integer = Boolean(opts && opts.integerWinPct);
       const heading = 'Win probability';
+      const edge = k => k <= 0
+        ? padL
+        : k >= points.length
+          ? (W - padR)
+          : Number(((xFor(k - 1) + xFor(k)) / 2).toFixed(1));
       let hits = '';
-      if (showTooltips) {
-        const integer = Boolean(opts && opts.integerWinPct);
-        const step = points.length <= 1 ? plotW : plotW / (points.length - 1);
-        for (let i = 0; i < points.length; i++) {
-          const pt = points[i];
-          const rx = Math.max(padL, xFor(i) - step / 2);
-          const tips = ['Turn ' + pt.turn];
-          if (typeof pt.p1 === 'number') tips.push('P1 ' + formatWinPct(pt.p1, integer));
-          if (typeof pt.p2 === 'number') tips.push('P2 ' + formatWinPct(pt.p2, integer));
-          const hitAttrs = interactive
-            ? ' class="ai-chart-hit" data-seek-turn="' + pt.turn + '"'
-            : '';
-          hits += '<rect' + hitAttrs + ' x="' + rx.toFixed(1) + '" y="' + padT +
-            '" width="' + step.toFixed(1) + '" height="' + plotH +
-            '" fill="transparent"><title>' +
-            escAi(tips.join(' · ')) + '</title></rect>';
+      for (let i = 0; i < points.length; i++) {
+        const pt = points[i];
+        const cx = xFor(i);
+        const x0 = edge(i);
+        const x1 = edge(i + 1);
+        const rw = Math.max(0.1, x1 - x0);
+        const tips = ['Turn ' + pt.turn];
+        let dataAttrs = ' data-turn="' + pt.turn + '" data-x="' + cx.toFixed(1) + '"';
+        if (typeof pt.p1 === 'number') {
+          const p1Text = formatWinPct(pt.p1, integer);
+          tips.push('P1 ' + p1Text);
+          dataAttrs += ' data-p1="' + p1Text + '" data-p1-y="' + yFor(pt.p1).toFixed(1) + '"';
         }
+        if (typeof pt.p2 === 'number') {
+          const p2Text = formatWinPct(pt.p2, integer);
+          tips.push('P2 ' + p2Text);
+          dataAttrs += ' data-p2="' + p2Text + '" data-p2-y="' + yFor(1 - pt.p2).toFixed(1) + '"';
+        }
+        if (interactive) dataAttrs += ' data-seek-turn="' + pt.turn + '"';
+        hits += '<rect class="ai-chart-hit"' + dataAttrs + ' x="' + x0.toFixed(1) + '" y="' +
+          (padT - 4) + '" width="' + rw.toFixed(1) + '" height="' + (plotH + 8) +
+          '" fill="transparent" aria-label="' + escAi(tips.join(' · ')) + '" />';
       }
       const showCurLabel = points.length > 2 && activeIdx > 0 && activeIdx < points.length - 1;
       const titleAttr = opts && opts.title ? ' title="' + escAi(opts.title) + '"' : '';
-      return '<div class="ai-chart"' + titleAttr + '>' +
-        '<div class="ai-chart-head">' +
+      return '<div class="ai-chart">' +
+        '<div class="ai-chart-head"' + titleAttr + '>' +
           '<span>' + heading + '</span>' +
           '<span class="ai-chart-legend">' + legendParts.join('') + '</span>' +
         '</div>' +
-        '<svg class="ai-chart-svg" viewBox="0 0 ' + W + ' ' + H + '" role="img" ' +
-          'aria-label="Win probability by turn">' +
-          '<line x1="' + padL + '" y1="' + yFor(1) + '" x2="' + (W - padR) + '" y2="' + yFor(1) +
-            '" stroke="currentColor" stroke-opacity="0.14" stroke-width="1" />' +
-          '<line x1="' + padL + '" y1="' + yFor(0.5) + '" x2="' + (W - padR) + '" y2="' +
-            yFor(0.5) + '" stroke="currentColor" stroke-opacity="0.28" stroke-dasharray="3 3" ' +
-            'stroke-width="1" />' +
-          '<line x1="' + padL + '" y1="' + yFor(0) + '" x2="' + (W - padR) + '" y2="' + yFor(0) +
-            '" stroke="currentColor" stroke-opacity="0.14" stroke-width="1" />' +
-          '<text x="' + (padL - 4) + '" y="' + (yFor(1) + 3) + '" text-anchor="end" ' +
-            'fill="currentColor" fill-opacity="0.55" font-size="9" ' +
-            'font-family="monospace">100</text>' +
-          '<text x="' + (padL - 4) + '" y="' + (yFor(0.5) + 3) + '" text-anchor="end" ' +
-            'fill="currentColor" fill-opacity="0.55" font-size="9" ' +
-            'font-family="monospace">50</text>' +
-          '<text x="' + (padL - 4) + '" y="' + (yFor(0) + 3) + '" text-anchor="end" ' +
-            'fill="currentColor" fill-opacity="0.55" font-size="9" ' +
-            'font-family="monospace">0</text>' +
-          (p1Path
-            ? '<path d="' + p1Path + '" fill="none" stroke="var(--ai-p1)" stroke-width="2" ' +
-              'stroke-linejoin="round" />'
-            : '') +
-          (p2Path
-            ? '<path d="' + p2Path + '" fill="none" stroke="var(--ai-p2)" stroke-width="1.75" ' +
-              'stroke-dasharray="4 3" stroke-linejoin="round" />'
-            : '') +
-          '<line x1="' + curX.toFixed(1) + '" y1="' + padT + '" x2="' + curX.toFixed(1) +
-            '" y2="' + (H - padB) + '" stroke="currentColor" stroke-opacity="0.35" ' +
-            'stroke-width="1" />' +
-          (typeof curPt.p1 === 'number'
-            ? '<circle cx="' + curX.toFixed(1) + '" cy="' + yFor(curPt.p1).toFixed(1) +
-              '" r="3.5" fill="var(--ai-p1)" />'
-            : '') +
-          (typeof curPt.p2 === 'number'
-            ? '<circle cx="' + curX.toFixed(1) + '" cy="' + yFor(1 - curPt.p2).toFixed(1) +
-              '" r="3" fill="var(--ai-p2)" />'
-            : '') +
-          '<text x="' + padL + '" y="' + (H - 4) + '" fill="currentColor" fill-opacity="0.55" ' +
-            'font-size="9" font-family="monospace">T' + points[0].turn + '</text>' +
-          (showCurLabel
-            ? '<text x="' + curX.toFixed(1) + '" y="' + (H - 4) + '" text-anchor="middle" ' +
-              'fill="currentColor" font-size="9" font-family="monospace">T' + curPt.turn + '</text>'
-            : '') +
-          (points.length > 1
-            ? '<text x="' + (W - padR) + '" y="' + (H - 4) + '" text-anchor="end" ' +
-              'fill="currentColor" fill-opacity="0.55" font-size="9" font-family="monospace">T' +
-              points[points.length - 1].turn + '</text>'
-            : '') +
-          hits +
-        '</svg>' +
+        '<div class="ai-chart-plot">' +
+          '<svg class="ai-chart-svg" viewBox="0 0 ' + W + ' ' + H + '" role="img" ' +
+            'aria-label="Win probability by turn">' +
+            '<line x1="' + padL + '" y1="' + yFor(1) + '" x2="' + (W - padR) + '" y2="' +
+              yFor(1) + '" stroke="currentColor" stroke-opacity="0.14" stroke-width="1" />' +
+            '<line x1="' + padL + '" y1="' + yFor(0.5) + '" x2="' + (W - padR) + '" y2="' +
+              yFor(0.5) + '" stroke="currentColor" stroke-opacity="0.28" stroke-dasharray="3 3" ' +
+              'stroke-width="1" />' +
+            '<line x1="' + padL + '" y1="' + yFor(0) + '" x2="' + (W - padR) + '" y2="' +
+              yFor(0) + '" stroke="currentColor" stroke-opacity="0.14" stroke-width="1" />' +
+            '<text x="' + (padL - 4) + '" y="' + (yFor(1) + 3) + '" text-anchor="end" ' +
+              'fill="currentColor" fill-opacity="0.55" font-size="9" ' +
+              'font-family="monospace">100</text>' +
+            '<text x="' + (padL - 4) + '" y="' + (yFor(0.5) + 3) + '" text-anchor="end" ' +
+              'fill="currentColor" fill-opacity="0.55" font-size="9" ' +
+              'font-family="monospace">50</text>' +
+            '<text x="' + (padL - 4) + '" y="' + (yFor(0) + 3) + '" text-anchor="end" ' +
+              'fill="currentColor" fill-opacity="0.55" font-size="9" ' +
+              'font-family="monospace">0</text>' +
+            (p1Path
+              ? '<path d="' + p1Path + '" fill="none" stroke="var(--ai-p1)" stroke-width="2" ' +
+                'stroke-linejoin="round" />'
+              : '') +
+            (p2Path
+              ? '<path d="' + p2Path + '" fill="none" stroke="var(--ai-p2)" stroke-width="1.75" ' +
+                'stroke-dasharray="4 3" stroke-linejoin="round" />'
+              : '') +
+            '<line x1="' + curX.toFixed(1) + '" y1="' + padT + '" x2="' + curX.toFixed(1) +
+              '" y2="' + (H - padB) + '" stroke="currentColor" stroke-opacity="0.35" ' +
+              'stroke-width="1" />' +
+            (typeof curPt.p1 === 'number'
+              ? '<circle cx="' + curX.toFixed(1) + '" cy="' + yFor(curPt.p1).toFixed(1) +
+                '" r="3.5" fill="var(--ai-p1)" />'
+              : '') +
+            (typeof curPt.p2 === 'number'
+              ? '<circle cx="' + curX.toFixed(1) + '" cy="' + yFor(1 - curPt.p2).toFixed(1) +
+                '" r="3" fill="var(--ai-p2)" />'
+              : '') +
+            '<g class="ai-chart-hover" visibility="hidden" pointer-events="none">' +
+              '<line class="ai-chart-hover-line" x1="0" y1="' + padT + '" x2="0" y2="' +
+                (H - padB) + '" stroke="currentColor" stroke-opacity="0.55" stroke-width="1" />' +
+              '<circle class="ai-chart-hover-p1" cx="0" cy="0" r="3.5" fill="var(--ai-p1)" ' +
+                'stroke="var(--bg-color)" stroke-width="1.25" visibility="hidden" />' +
+              '<circle class="ai-chart-hover-p2" cx="0" cy="0" r="3" fill="var(--ai-p2)" ' +
+                'stroke="var(--bg-color)" stroke-width="1.25" visibility="hidden" />' +
+            '</g>' +
+            '<text x="' + padL + '" y="' + (H - 4) + '" fill="currentColor" fill-opacity="0.55" ' +
+              'font-size="9" font-family="monospace">T' + points[0].turn + '</text>' +
+            (showCurLabel
+              ? '<text x="' + curX.toFixed(1) + '" y="' + (H - 4) + '" text-anchor="middle" ' +
+                'fill="currentColor" font-size="9" font-family="monospace">T' + curPt.turn +
+                '</text>'
+              : '') +
+            (points.length > 1
+              ? '<text x="' + (W - padR) + '" y="' + (H - 4) + '" text-anchor="end" ' +
+                'fill="currentColor" fill-opacity="0.55" font-size="9" font-family="monospace">T' +
+                points[points.length - 1].turn + '</text>'
+              : '') +
+            hits +
+          '</svg>' +
+          '<div class="ai-chart-tip hide" aria-hidden="true"></div>' +
+        '</div>' +
       '</div>';
     };
+
+    if (!window.__pkmnAiChartHover) {
+      window.__pkmnAiChartHover = true;
+      let activeHoverPlot = null;
+      const clearChartHover = () => {
+        if (!activeHoverPlot) return;
+        const g = activeHoverPlot.querySelector('.ai-chart-hover');
+        const tip = activeHoverPlot.querySelector('.ai-chart-tip');
+        if (g) g.setAttribute('visibility', 'hidden');
+        if (tip) tip.classList.add('hide');
+        activeHoverPlot = null;
+      };
+      const showChartHover = hit => {
+        const plot = hit.closest('.ai-chart-plot');
+        if (!plot) return;
+        if (activeHoverPlot && activeHoverPlot !== plot) clearChartHover();
+        activeHoverPlot = plot;
+        const svg = plot.querySelector('.ai-chart-svg');
+        const g = plot.querySelector('.ai-chart-hover');
+        const tip = plot.querySelector('.ai-chart-tip');
+        if (!svg || !g || !tip) return;
+        const x = hit.getAttribute('data-x');
+        const turn = hit.getAttribute('data-turn');
+        const p1 = hit.getAttribute('data-p1');
+        const p1y = hit.getAttribute('data-p1-y');
+        const p2 = hit.getAttribute('data-p2');
+        const p2y = hit.getAttribute('data-p2-y');
+        const line = g.querySelector('.ai-chart-hover-line');
+        const c1 = g.querySelector('.ai-chart-hover-p1');
+        const c2 = g.querySelector('.ai-chart-hover-p2');
+        if (line && x) {
+          line.setAttribute('x1', x);
+          line.setAttribute('x2', x);
+        }
+        if (c1) {
+          if (p1 && p1y) {
+            c1.setAttribute('cx', x);
+            c1.setAttribute('cy', p1y);
+            c1.setAttribute('visibility', 'visible');
+          } else {
+            c1.setAttribute('visibility', 'hidden');
+          }
+        }
+        if (c2) {
+          if (p2 && p2y) {
+            c2.setAttribute('cx', x);
+            c2.setAttribute('cy', p2y);
+            c2.setAttribute('visibility', 'visible');
+          } else {
+            c2.setAttribute('visibility', 'hidden');
+          }
+        }
+        g.setAttribute('visibility', 'visible');
+        const parts = ['<span class="ai-chart-tip-turn">Turn ' + escAi(turn) + '</span>'];
+        if (p1) parts.push('<span>P1 <span class="ai-win-p1">' + escAi(p1) + '</span></span>');
+        if (p2) parts.push('<span>P2 <span class="ai-win-p2">' + escAi(p2) + '</span></span>');
+        tip.innerHTML = parts.join('<span class="muted">·</span>');
+        tip.classList.remove('hide');
+        const vb = svg.viewBox && svg.viewBox.baseVal;
+        const svgW = vb && vb.width ? vb.width : 560;
+        const plotW = plot.clientWidth;
+        const tipW = tip.offsetWidth;
+        const cxPx = (Number(x) / svgW) * plotW;
+        const padLPx = (28 / svgW) * plotW;
+        const gap = 8;
+        let left = cxPx + gap;
+        if (left + tipW > plotW) left = cxPx - gap - tipW;
+        const minLeft = padLPx + tipW <= plotW ? padLPx : 0;
+        left = Math.max(minLeft, Math.min(plotW - tipW, left));
+        tip.style.left = Math.round(left) + 'px';
+      };
+      document.addEventListener('pointerover', ev => {
+        const hit = ev.target && ev.target.closest ? ev.target.closest('.ai-chart-hit') : null;
+        if (hit) {
+          showChartHover(hit);
+        } else if (activeHoverPlot) {
+          clearChartHover();
+        }
+      });
+      document.addEventListener('pointerout', ev => {
+        if (!ev.relatedTarget) clearChartHover();
+      });
+      document.documentElement.addEventListener('pointerleave', clearChartHover);
+    }
 
     const renderAiPanelHtml = (p1Name, p2Name, p1Info, p2Info, winHistory, opts) => {
       const showStrip = !opts || opts.showStrip !== false;
@@ -972,7 +1100,6 @@ export function buildBattleDetailClientJs(): string {
       const chartOpts = {
         integerWinPct: coarseChart,
         compact: true,
-        tooltips: true,
         title: chartTitle,
       };
       const g1ChartHtml = !g1.logHref ? renderAiWinChartHtml(g1.winHistory, chartOpts) : '';
@@ -4946,7 +5073,6 @@ export function battleInlineDetailHtml(
   const chartOpts: AiWinChartOptions = {
     integerWinPct: coarseChart,
     compact: true,
-    tooltips: true,
     title: chartTitle,
   };
   const g1ChartHtml = !g1.logHref ? renderAiWinChartHtml(g1.winHistory, chartOpts) : '';

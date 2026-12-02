@@ -62,7 +62,7 @@ substrings) to capture only affected states, and `--tolerance <px>` to relax pix
   is strict `0`-pixel outside viewers (unless `--tolerance` is passed) and tolerates up to `25%`
   sprite/animation variance inside unchanged viewer frames.
 
-**7 Atlas Sections (129 states):**
+**7 Atlas Sections (130 states):**
 1. **`static`:** Home (normal, signed-out default profile icon, manual Light/Dark theme overrides,
    `● LIVE` `#topbar`, and opened `#site-menu` dropdown), Background (`Under Construction`),
    Concepts + 5 subpages (`baselines`, `complexity`, `engines`, `protocol`, `variants`), Glossary,
@@ -79,7 +79,7 @@ substrings) to capture only affected states, and `--tolerance <px>` to relax pix
    and `/arena/survey/` (signed-out Discord gate, non-guild `403`, competitor form with locked
    `Already Entered` formats, community `Results`, and admin `Responses`).
 4. **`battles`:** Live VGC (`Initializing (/ready)`, `Team Preview` 6 HP circles, mid-battle 4
-   brought, `Game 2 / 2` w/ Game 1 summary, coarse integer live win%, picked-by factor breakdown, + redacted `P1`/`P2 Known`
+   brought, `Game 2 / 2` w/ Game 1 summary, coarse integer live win% + hover crosshair/tooltip, picked-by factor breakdown, + redacted `P1`/`P2 Known`
    provenance), expanded Matchmaking (`All` cross-ladder `Ladders` + `1`…`10` `Queue` + expanded
    formula definitions and format-scoped `VGC` `W/T/L` projection), live Singles
    `Game 2 / 2` w/ Game 1 `[Timeout]` & coarse live win% (default minimal orbs & opted-in `Show HP %` across live +

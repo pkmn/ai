@@ -3423,4 +3423,123 @@ describe('mock scenarios & E2E lifecycle', () => {
       fs.rmSync(tmpDir, {recursive: true, force: true});
     }
   }, 30_000);
+
+  test('win probability chart displays turn and win% tooltip on hover', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-winchart-hover-'));
+    const nowSeconds = Math.floor(Date.now() / 1000);
+    const db = new Database(':memory:', {now: nowSeconds});
+    try {
+      db.syncLadders(undefined, nowSeconds);
+      const app = polka();
+      const arenaHandle = arena.register(app, {
+        db,
+        arenaSecret: E2E_ARENA_SECRET,
+        publicDir: tmpDir,
+        now: () => nowSeconds,
+      });
+      render.register(app, {
+        db,
+        arena: arenaHandle,
+        publicDir: tmpDir,
+        now: () => nowSeconds,
+      });
+      arenaHandle.setLiveState({
+        stale: false,
+        updatedAt: nowSeconds,
+        live: {
+          heartbeatSeq: 12,
+          matchId: 'gen9vgc-0000042',
+          ladderId: 'gen9vgc20261109',
+          slot: 'vgc',
+          format: 'gen9vgc2026regi',
+          game: 1,
+          turn: 5,
+          activeSlot: 'p1',
+          turnStartedAt: nowSeconds - 2,
+          turnBudgetSeconds: 60,
+          incrementSeconds: 5,
+          coarseTelemetry: true,
+          p1: {
+            slug: '0-error',
+            name: '0 ERROR',
+            version: '1.0.0',
+            bankSeconds: 110,
+            lastTurnMillis: 120,
+            meanTurnMillis: 115,
+            ram: 512,
+            info: {win: 0.64},
+          },
+          p2: {
+            slug: 'foul-play',
+            name: 'Foul Play',
+            version: '1.0.0',
+            bankSeconds: 105,
+            lastTurnMillis: 140,
+            meanTurnMillis: 130,
+            ram: 480,
+            info: {win: 0.39},
+          },
+          winHistory: [
+            {turn: 1, p1: 0.52, p2: 0.48},
+            {turn: 2, p1: 0.49, p2: 0.53},
+            {turn: 3, p1: 0.61, p2: 0.41},
+            {turn: 4, p1: 0.58, p2: 0.44},
+            {turn: 5, p1: 0.64, p2: 0.39},
+          ],
+        },
+      });
+      const server = http.createServer((req, res) => {
+        void app.handler(req as polka.Request, res);
+      });
+      await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+      const baseUrl = `http://127.0.0.1:${(server.address() as {port: number}).port}`;
+      const browser = await chromium.launch({args: ['--disable-gpu']});
+      try {
+        const ctx = await browser.newContext({viewport: {width: 800, height: 600}});
+        const page = await ctx.newPage();
+        await page.goto(`${baseUrl}/arena/battles/`, {waitUntil: 'domcontentloaded'});
+
+        const tip = page.locator('#live-panel .ai-chart-tip');
+        const hoverGroup = page.locator('#live-panel .ai-chart-hover');
+        expect(await tip.evaluate(el => el.classList.contains('hide'))).toBe(true);
+        expect(await hoverGroup.getAttribute('visibility')).toBe('hidden');
+
+        // Hover Turn 2 in the middle-left of the chart.
+        await page.locator('#live-panel .ai-chart-hit[data-turn="2"]').hover();
+        expect(await tip.evaluate(el => el.classList.contains('hide'))).toBe(false);
+        expect(await tip.textContent()).toContain('Turn 2');
+        expect(await tip.textContent()).toContain('P1 49%');
+        expect(await tip.textContent()).toContain('P2 53%');
+        expect(await hoverGroup.getAttribute('visibility')).toBe('visible');
+
+        // Hover Turn 5 on the far right: tooltip must flip/clamp inside `.ai-chart-plot`.
+        await page.locator('#live-panel .ai-chart-hit[data-turn="5"]').hover();
+        expect(await tip.textContent()).toContain('Turn 5');
+        expect(await tip.textContent()).toContain('P1 64%');
+        expect(await tip.textContent()).toContain('P2 39%');
+        const bounds = await page.locator('#live-panel .ai-chart-plot').evaluate(plot => {
+          const tipEl = plot.querySelector('.ai-chart-tip')!;
+          const p = plot.getBoundingClientRect();
+          const t = tipEl.getBoundingClientRect();
+          return {plotLeft: p.left, plotRight: p.right, tipLeft: t.left, tipRight: t.right};
+        });
+        expect(bounds.tipLeft).toBeGreaterThanOrEqual(bounds.plotLeft - 0.5);
+        expect(bounds.tipRight).toBeLessThanOrEqual(bounds.plotRight + 0.5);
+
+        // Moving pointer away hides tooltip and crosshair.
+        await page.locator('h1').hover();
+        expect(await tip.evaluate(el => el.classList.contains('hide'))).toBe(true);
+        expect(await hoverGroup.getAttribute('visibility')).toBe('hidden');
+        await ctx.close();
+      } finally {
+        await browser.close();
+        arenaHandle.close();
+        server.closeAllConnections();
+        await new Promise<void>(resolve => server.close(() => resolve()));
+      }
+    } finally {
+      db.close();
+      fs.rmSync(tmpDir, {recursive: true, force: true});
+    }
+  }, 30_000);
 });
