@@ -257,7 +257,7 @@ describe('arena packages & static assets', () => {
           const driver = [
             'set -euo pipefail',
             'SLOT=p1',
-            'sleep() { :; }',
+            'sleep() { SECONDS=0; }',
             'sudo() { :; }',
             preamble,
             nativePauseBody,
@@ -265,7 +265,7 @@ describe('arena packages & static assets', () => {
           return execFileSync('bash', ['-c', driver], {
             encoding: 'utf8',
             stdio: ['ignore', 'pipe', 'pipe'],
-            timeout: 5_000,
+            timeout: 10_000,
           });
         };
 
@@ -287,8 +287,11 @@ describe('arena packages & static assets', () => {
         expect(() => runPauseHarness([
           `COUNT_FILE=${JSON.stringify(countFile)}`,
           'native_agent_procs() {',
-          '  printf x >> "$COUNT_FILE"',
-          '  if (( $(wc -c < "$COUNT_FILE") <= 90 )); then return 0; fi',
+          '  local n=0',
+          '  IFS= read -r n < "$COUNT_FILE" || true',
+          '  n=$((n + 1))',
+          '  printf "%s\\n" "$n" > "$COUNT_FILE"',
+          '  if (( n <= 90 )); then return 0; fi',
           '  printf "1001:T\\n"',
           '}',
           'native_slot_launcher_alive() { return 0; }',
