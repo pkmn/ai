@@ -77,7 +77,9 @@ CREATE TABLE IF NOT EXISTS local_matches (
   g1_p1_pokemon TEXT,
   g1_p2_pokemon TEXT,
   -- Per-turn Game 1 win probability history (`[{"turn":N,"p1":...,"p2":...}]`) for crash recovery.
-  g1_win_history TEXT
+  g1_win_history TEXT,
+  -- Wall-clock duration (ms) of Game 1 for accurate match timing across g1-complete restarts.
+  g1_duration_millis INTEGER
 );
 
 CREATE INDEX IF NOT EXISTS idx_local_matches_status

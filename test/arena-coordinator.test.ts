@@ -2111,7 +2111,7 @@ describe('Coordinator', () => {
         } else if (file === 'local-matches.sql') {
           sql = sql
             .split('\n')
-            .filter(line => !/^\s*(g1_p[12]_pokemon|g1_win_history)\b/.test(line))
+            .filter(line => !/^\s*(g1_p[12]_pokemon|g1_win_history|g1_duration_millis)\b/.test(line))
             .join('\n')
             .replace(/g1_p2_team_preview_millis INTEGER,/, 'g1_p2_team_preview_millis INTEGER');
         }
@@ -2185,6 +2185,7 @@ describe('Coordinator', () => {
           outcome: 'W',
           turns: 22,
           endReason: 'win',
+          durationMillis: 42_500,
           p1: {
             bankSeconds: 140,
             ram: 512,
@@ -2206,6 +2207,7 @@ describe('Coordinator', () => {
           winHistory: [{turn: 1, p1: 0.61, p2: 0.39}],
         });
         const cp = migrated.getMatchCheckpoint('gen9ou-0000010');
+        expect(cp?.g1?.durationMillis).toBe(42_500);
         expect(cp?.g1?.p1.pokemon).toEqual([
           {percent: 82, color: 'green'},
           {percent: 0, color: 'fainted'},

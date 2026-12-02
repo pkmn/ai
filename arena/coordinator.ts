@@ -1869,9 +1869,9 @@ export class Coordinator {
         });
       },
     });
-    const g2StartedMillis = Date.now();
+    const g2StartedMillis = performance.now();
     const g2Res = await g2Game.run();
-    const g2DurationMillis = Math.max(0, Date.now() - g2StartedMillis);
+    const g2DurationMillis = Math.max(0, Math.round(performance.now() - g2StartedMillis));
     if (INFRA_VOID_REASONS.has(g2Res.endReason)) {
       this.stateDb.markMatchCheckpointStatus(match.id, 'aborted');
       return {archivedLadder: false, aborted: true};
@@ -2120,6 +2120,7 @@ export class Coordinator {
         outcome: g1.outcome,
         turns: g1.turns,
         endReason: g1.endReason,
+        ...(g1.durationMillis !== undefined ? {durationMillis: g1.durationMillis} : {}),
         p1: {
           bankSeconds: g1.p1.bankSeconds,
           peakRam: g1.p1.ram,
@@ -2438,9 +2439,9 @@ export class Coordinator {
           });
         },
       });
-      const g1StartedMillis = Date.now();
+      const g1StartedMillis = performance.now();
       const g1Res = await g1Game.run();
-      const g1DurationMillis = Math.max(0, Date.now() - g1StartedMillis);
+      const g1DurationMillis = Math.max(0, Math.round(performance.now() - g1StartedMillis));
       if (INFRA_VOID_REASONS.has(g1Res.endReason)) {
         this.stateDb.markMatchCheckpointStatus(matchId, 'aborted');
         return {matchId, ladderId: ladder.id, archivedLadder: false};
@@ -2506,6 +2507,7 @@ export class Coordinator {
         outcome: g1Res.outcome,
         turns: g1Res.turns,
         endReason: g1Res.endReason,
+        durationMillis: g1DurationMillis,
         p1: {
           bankSeconds: g1Res.p1.bankSeconds,
           ram: g1Res.p1.peakRam,

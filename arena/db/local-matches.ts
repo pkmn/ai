@@ -41,6 +41,7 @@ export interface CheckpointGame1 {
   outcome: GameOutcome;
   turns: number;
   endReason: string;
+  durationMillis?: number;
   p1: CheckpointGameStats;
   p2: CheckpointGameStats;
   winHistory?: WinHistoryPoint[];
@@ -79,6 +80,7 @@ export interface CompleteGame1Input {
   outcome: GameOutcome;
   turns: number;
   endReason: string;
+  durationMillis?: number;
   p1: CheckpointGameStats;
   p2: CheckpointGameStats;
   winHistory?: WinHistoryPoint[];
@@ -130,6 +132,7 @@ interface RawLocalMatchRow {
   g1_p1_pokemon: string | null;
   g1_p2_pokemon: string | null;
   g1_win_history: string | null;
+  g1_duration_millis: number | null;
 }
 
 function mapLocalMatchRow(raw: RawLocalMatchRow): LocalMatchCheckpoint {
@@ -173,6 +176,7 @@ function mapLocalMatchRow(raw: RawLocalMatchRow): LocalMatchCheckpoint {
           outcome: raw.g1_outcome!,
           turns: raw.g1_turns!,
           endReason: raw.g1_end_reason!,
+          ...(raw.g1_duration_millis !== null ? {durationMillis: raw.g1_duration_millis} : {}),
           p1: {
             bankSeconds: raw.g1_p1_bank_seconds!,
             ram: raw.g1_p1_ram!,
@@ -261,6 +265,7 @@ export function checkpointGame1Complete(db: DatabaseSync, input: CompleteGame1In
         g1_p1_pokemon = ?,
         g1_p2_pokemon = ?,
         g1_win_history = ?,
+        g1_duration_millis = ?,
         g1_completed_at = ?
     WHERE id = ?
   `).run(
@@ -280,6 +285,7 @@ export function checkpointGame1Complete(db: DatabaseSync, input: CompleteGame1In
     serializePokemonHealth(input.p1.pokemon),
     serializePokemonHealth(input.p2.pokemon),
     serializeWinHistory(input.winHistory),
+    input.durationMillis !== undefined ? Math.max(0, Math.round(input.durationMillis)) : null,
     completedAt,
     input.id
   );
