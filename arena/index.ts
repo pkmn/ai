@@ -285,7 +285,7 @@ export async function runDaemon(opts: {
           hostMonitor?.recordDaemonErrors(0);
           if (!opts.once && !coord.isDraining()) {
             await sendIdleHeartbeat();
-            await sleeper.sleep(pollIntervalMillis);
+            if (!coord.isDraining()) await sleeper.sleep(pollIntervalMillis);
           }
           if (opts.once) break;
           continue;
@@ -364,7 +364,7 @@ export async function runDaemon(opts: {
         hostMonitor?.recordDaemonErrors(0);
         if (!played && ingested === 0 && !opts.once && !coord.isDraining()) {
           await sendIdleHeartbeat();
-          await sleeper.sleep(pollIntervalMillis);
+          if (!coord.isDraining()) await sleeper.sleep(pollIntervalMillis);
         }
       } catch (err) {
         console.error('Arena daemon cycle error:', err);
