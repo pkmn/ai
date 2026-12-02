@@ -14,7 +14,7 @@ import {Auth, isAdmin, isCrossSiteRequest} from './auth';
 import type {AgentDiscordMember} from './discord';
 import * as matchmaking from './matchmaking';
 import type * as ratings from './ratings';
-import {AI_PANEL_STYLE, LIVE_PANEL_STYLE, renderLivePanelInner} from './render';
+import * as render from './render';
 import * as system from './system';
 import {formatTournamentName} from './tournaments';
 import * as wiki from './wiki';
@@ -226,10 +226,13 @@ const SLOT_LABELS: Record<db.LadderSlot, string> = {
 };
 
 const STYLE =
-  `${AI_PANEL_STYLE}\n${LIVE_PANEL_STYLE}\n` +
+  `${render.AI_PANEL_STYLE}\n${render.LIVE_PANEL_STYLE}\n` +
   fs.readFileSync(util.root('static', 'style', 'admin.css'), 'utf8');
 
 const ADMIN_SCRIPT = `
+  (() => {
+${render.buildAiPanelClientJs()}
+  })();
   document.addEventListener('DOMContentLoaded', () => {
     const feedback = document.getElementById('admin-feedback');
     const showFeedback = (msg, isError) => {
@@ -2393,7 +2396,7 @@ function renderAdminLivePanel(
   };
   return (
     <div className='live-panel'>
-      {renderLivePanelInner(liveDoc, now, links, {}, {matchIdHref: '/arena/battles/'})}
+      {render.renderLivePanelInner(liveDoc, now, links, {}, {matchIdHref: '/arena/battles/'})}
     </div>
   );
 }

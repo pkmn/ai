@@ -209,6 +209,15 @@ describe('/admin dashboard & API', () => {
     expect(html).not.toContain('Needs Attention');
   });
 
+  test('embeds win probability chart hover script on /admin/', async () => {
+    const htmlRes = await fetch(`${baseUrl}/admin/`, {
+      headers: {Cookie: cookieFor('scheibo')},
+    });
+    expect(htmlRes.status).toBe(200);
+    const html = await htmlRes.text();
+    expect(html).toContain('window.__pkmnAiChartHover');
+  });
+
   test('renders role-inferred Discord links distinctly and deduplicates linked ones', async () => {
     const zero = db.getAgentBySlug('0-error')!;
     const foulPlay = db.getAgentBySlug('foul-play')!;
