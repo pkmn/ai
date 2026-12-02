@@ -2375,6 +2375,7 @@ function buildLadderProfileBundle(opts: {
     entries: allEntries,
     agentEntries,
     resolveHref,
+    nowSeconds: nowSec,
   });
   const reign: Record<string, string> = {
     all: buildReignRowsHtml(

@@ -95,8 +95,14 @@ export interface IndividualTeam {
   species: string[];
   games: number;
   neutralPercent?: number;
-  sweepsWon: number;
-  sweepsLost: number;
+  mirrorWins: number;
+  mirrorLosses: number;
+}
+
+export interface PoolsBatchInfo {
+  size: number;
+  matches: number;
+  updatedAt?: number;
 }
 
 export interface PoolStrengthRow {
@@ -104,12 +110,13 @@ export interface PoolStrengthRow {
   slug: string;
   name: string;
   href?: string;
-  games: number;
-  neutralGames: number;
+  games?: number;
+  neutralGames?: number;
   neutralPercent?: number;
-  sweepsWon: number;
-  sweepsLost: number;
-  authorGames: number;
+  mirrorWins?: number;
+  mirrorLosses?: number;
+  netWinPercent?: number;
+  authorGames?: number;
   authorPercent?: number;
   authorDelta?: number;
   allGamesPercent?: number;
@@ -121,12 +128,14 @@ export interface LadderData {
   slot: db.LadderSlot;
   name: string;
   teamMode: db.TeamMode;
+  generatedAt: number;
   summary: LadderSummary;
   agents: AgentComputeRow[];
   familiarity?: FamiliarityRow[];
   poolStrength?: PoolStrengthRow[];
   expectedOwnPercent?: number;
   poolsPublic: boolean;
+  poolsBatch?: PoolsBatchInfo;
 }
 
 export interface ArenaData {
@@ -164,8 +173,12 @@ export interface AgentLadderMetrics {
   poolRank?: number;
   poolTotal?: number;
   expectedOwnPercent?: number;
+  poolsPublic?: boolean;
+  poolsBatch?: PoolsBatchInfo;
+  generatedAt?: number;
 }
 
+export const POOLS_BATCH_SIZE = 50;
 const DAY_SECONDS = 86400;
 const CLEAN_REASONS = new Set(['win', 'turn-limit', 'tie']);
 const LADDER_COLORS: Record<string, string> = {
@@ -218,6 +231,14 @@ function formatSignedPct(value: number | undefined, digits = 1): string {
   if (value === undefined) return '—';
   const sign = value > 0 ? '+' : '';
   return `${sign}${value.toFixed(digits)}%`;
+}
+
+function formatRelativeAge(nowSeconds: number, ts: number): string {
+  const diff = Math.max(0, nowSeconds - ts);
+  if (diff < 60) return 'just now';
+  if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
+  if (diff < DAY_SECONDS) return `${Math.floor(diff / 3600)}h ago`;
+  return `${Math.floor(diff / DAY_SECONDS)}d ago`;
 }
 
 function quantile(sorted: readonly number[], p: number): number {
@@ -612,9 +633,21 @@ function computePoolsAnalytics(
   poolStrength: PoolStrengthRow[];
   expectedOwnPercent?: number;
   poolsPublic: boolean;
+  poolsBatch?: PoolsBatchInfo;
 } {
   const roster = database.getActiveRosterForLadder(ladder.id);
   const poolsPublic = arena.isPoolsLadderPublic(ladder);
+  const poolBatchCount = poolsPublic
+    ? matches.length
+    : Math.floor(matches.length / POOLS_BATCH_SIZE) * POOLS_BATCH_SIZE;
+  const poolsBatch: PoolsBatchInfo | undefined = !poolsPublic
+    ? {
+      size: POOLS_BATCH_SIZE,
+      matches: matches.length,
+      ...(poolBatchCount > 0 ? {updatedAt: matches[poolBatchCount - 1].completedAt} : {}),
+    }
+    : undefined;
+
   const byHash = new Map<string, Array<{agentId: number; teamIndex: number; packed: string}>>();
   const agentInfo = new Map<number, {slug: string; name: string}>();
   const addHash = (
@@ -630,16 +663,18 @@ function computePoolsAnalytics(
       list.push(entry);
     }
   };
-  for (const r of roster) {
-    agentInfo.set(r.agentId, {slug: r.agentSlug, name: r.agentName});
-    for (const t of r.teams) {
-      const entry = {agentId: r.agentId, teamIndex: t.index, packed: t.packed};
-      const rawHash = util.hashTeam(t.packed.trim());
-      addHash(rawHash, entry);
-      const canonical = normalizeCanonicalPacked(t.packed, ladder.format);
-      if (canonical) {
-        const canonHash = util.hashTeam(canonical);
-        if (canonHash !== rawHash) addHash(canonHash, entry);
+  if (poolBatchCount > 0) {
+    for (const r of roster) {
+      agentInfo.set(r.agentId, {slug: r.agentSlug, name: r.agentName});
+      for (const t of r.teams) {
+        const entry = {agentId: r.agentId, teamIndex: t.index, packed: t.packed};
+        const rawHash = util.hashTeam(t.packed.trim());
+        addHash(rawHash, entry);
+        const canonical = normalizeCanonicalPacked(t.packed, ladder.format);
+        if (canonical) {
+          const canonHash = util.hashTeam(canonical);
+          if (canonHash !== rawHash) addHash(canonHash, entry);
+        }
       }
     }
   }
@@ -692,8 +727,8 @@ function computePoolsAnalytics(
     allScore: number;
     neutralGames: number;
     neutralScore: number;
-    sweepsWon: number;
-    sweepsLost: number;
+    mirrorWins: number;
+    mirrorLosses: number;
     authorGames: number;
     authorScore: number;
     authorExpected: number;
@@ -703,8 +738,8 @@ function computePoolsAnalytics(
       games: number;
       neutralGames: number;
       neutralScore: number;
-      sweepsWon: number;
-      sweepsLost: number;
+      mirrorWins: number;
+      mirrorLosses: number;
     }>;
   }
   const poolByAgent = new Map<number, PoolAccum>();
@@ -717,8 +752,8 @@ function computePoolsAnalytics(
         allScore: 0,
         neutralGames: 0,
         neutralScore: 0,
-        sweepsWon: 0,
-        sweepsLost: 0,
+        mirrorWins: 0,
+        mirrorLosses: 0,
         authorGames: 0,
         authorScore: 0,
         authorExpected: 0,
@@ -752,7 +787,8 @@ function computePoolsAnalytics(
     return {authorId, teamIndex: matched?.teamIndex, packed: matched?.packed};
   };
 
-  for (const m of matches) {
+  for (let matchIdx = 0; matchIdx < matches.length; matchIdx++) {
+    const m = matches[matchIdx];
     const [g1, g2] = m.games;
     if (!agentInfo.has(m.p1.agentId)) agentInfo.set(m.p1.agentId, {slug: m.p1.slug, name: m.p1.name});
     if (!agentInfo.has(m.p2.agentId)) agentInfo.set(m.p2.agentId, {slug: m.p2.slug, name: m.p2.name});
@@ -822,15 +858,18 @@ function computePoolsAnalytics(
       }
     }
 
-    // 2. Pool Strength ("Whose teams are winning?")
+    // 2. Pool Strength ("Whose teams are winning?") — batched while active to prevent
+    //    per-match deanonymization of hidden third-party team authors.
+    if (matchIdx >= poolBatchCount) continue;
     const t1 = resolveAuthorAndTeam(m.p1.teamLabel, m.p1.agentId, m.p2.agentId);
     const t2 = resolveAuthorAndTeam(m.p2.teamLabel, m.p1.agentId, m.p2.agentId);
     const p1Elo = m.p1.eloBefore ?? eloByVersion.get(m.p1.versionId) ?? 1500;
     const p2Elo = m.p2.eloBefore ?? eloByVersion.get(m.p2.versionId) ?? 1500;
     const g1T1Score = outcomeScore(g1.outcome);
     const g2T1Score = 1 - outcomeScore(g2.outcome);
-    const t1Swept = g1.outcome === 'W' && g2.outcome === 'L';
-    const t2Swept = g1.outcome === 'L' && g2.outcome === 'W';
+    const t1Sum = g1T1Score + g2T1Score;
+    const t1MirrorWin = t1Sum > 1;
+    const t2MirrorWin = t1Sum < 1;
 
     const recordTeamSlot = (slot: {
       info: {authorId?: number; teamIndex?: number; packed?: string};
@@ -840,19 +879,20 @@ function computePoolsAnalytics(
       g1OppElo: number;
       g1Win: number;
       g2Win: number;
-      swept: boolean;
-      gotSwept: boolean;
+      mirrorWin: boolean;
+      mirrorLoss: boolean;
     }) => {
       const {
-        info, g1PilotAgentId, g1OppAgentId, g1PilotElo, g1OppElo, g1Win, g2Win, swept, gotSwept,
+        info, g1PilotAgentId, g1OppAgentId, g1PilotElo, g1OppElo, g1Win, g2Win,
+        mirrorWin, mirrorLoss,
       } = slot;
       if (info.authorId === undefined) return;
       const pool = getPool(info.authorId);
       const authorId = info.authorId;
       pool.games += 2;
       pool.allScore += g1Win + g2Win;
-      if (swept) pool.sweepsWon++;
-      if (gotSwept) pool.sweepsLost++;
+      if (mirrorWin) pool.mirrorWins++;
+      if (mirrorLoss) pool.mirrorLosses++;
 
       const isNeutral = g1PilotAgentId !== authorId && g1OppAgentId !== authorId;
       const g1Exp = eloExpected(g1PilotElo, g1OppElo);
@@ -879,8 +919,8 @@ function computePoolsAnalytics(
             games: 0,
             neutralGames: 0,
             neutralScore: 0,
-            sweepsWon: 0,
-            sweepsLost: 0,
+            mirrorWins: 0,
+            mirrorLosses: 0,
           };
           pool.byTeam.set(info.teamIndex, tm);
         }
@@ -889,8 +929,8 @@ function computePoolsAnalytics(
           tm.neutralGames += 2;
           tm.neutralScore += g1Win + g2Win;
         }
-        if (swept) tm.sweepsWon++;
-        if (gotSwept) tm.sweepsLost++;
+        if (mirrorWin) tm.mirrorWins++;
+        if (mirrorLoss) tm.mirrorLosses++;
       }
     };
 
@@ -902,8 +942,8 @@ function computePoolsAnalytics(
       g1OppElo: p2Elo,
       g1Win: g1T1Score,
       g2Win: g2T1Score,
-      swept: t1Swept,
-      gotSwept: t2Swept,
+      mirrorWin: t1MirrorWin,
+      mirrorLoss: t2MirrorWin,
     });
     recordTeamSlot({
       info: t2,
@@ -913,8 +953,8 @@ function computePoolsAnalytics(
       g1OppElo: p1Elo,
       g1Win: 1 - g1T1Score,
       g2Win: 1 - g2T1Score,
-      swept: t2Swept,
-      gotSwept: t1Swept,
+      mirrorWin: t2MirrorWin,
+      mirrorLoss: t1MirrorWin,
     });
   }
 
@@ -964,17 +1004,35 @@ function computePoolsAnalytics(
 
   const poolRows: PoolStrengthRow[] = [...poolByAgent.values()]
     .filter(p => p.games > 0)
-    .map(p => {
+    .map((p): PoolStrengthRow => {
       const info = agentInfo.get(p.agentId) ?? {slug: String(p.agentId), name: `#${p.agentId}`};
-      const neutralPercent = p.neutralGames > 0
+      const rawNeutral = p.neutralGames > 0
         ? (p.neutralScore / p.neutralGames) * 100
         : undefined;
-      const authorPercent = p.authorGames > 0 ? (p.authorScore / p.authorGames) * 100 : undefined;
-      const authorDelta = p.authorGames > 0 && neutralPercent !== undefined
-        ? ((p.authorScore - p.authorExpected) / p.authorGames) * 100 - (neutralPercent - 50)
+      const rawAuthor = p.authorGames > 0 ? (p.authorScore / p.authorGames) * 100 : undefined;
+      const rawAuthorDelta = p.authorGames > 0 && rawNeutral !== undefined
+        ? ((p.authorScore - p.authorExpected) / p.authorGames) * 100 - (rawNeutral - 50)
+        : undefined;
+      const poolMatches = p.games / 2;
+      const rawNetWin = poolMatches > 0
+        ? ((p.mirrorWins - p.mirrorLosses) / poolMatches) * 100
         : undefined;
       const allGamesPercent = p.games > 0 ? (p.allScore / p.games) * 100 : undefined;
-      const teams = poolsPublic && p.byTeam.size > 0
+
+      if (!poolsPublic) {
+        return {
+          agentId: p.agentId,
+          slug: info.slug,
+          name: info.name,
+          href: resolveHref?.(info.slug, info.name),
+          ...(rawNeutral !== undefined ? {neutralPercent: Math.round(rawNeutral)} : {}),
+          ...(rawNetWin !== undefined ? {netWinPercent: Math.round(rawNetWin)} : {}),
+          ...(rawAuthor !== undefined ? {authorPercent: Math.round(rawAuthor)} : {}),
+          ...(rawAuthorDelta !== undefined ? {authorDelta: Math.round(rawAuthorDelta)} : {}),
+        };
+      }
+
+      const teams = p.byTeam.size > 0
         ? [...p.byTeam.values()]
           .map(tm => ({
             teamIndex: tm.teamIndex,
@@ -983,8 +1041,8 @@ function computePoolsAnalytics(
             ...(tm.neutralGames > 0
               ? {neutralPercent: (tm.neutralScore / tm.neutralGames) * 100}
               : {}),
-            sweepsWon: tm.sweepsWon,
-            sweepsLost: tm.sweepsLost,
+            mirrorWins: tm.mirrorWins,
+            mirrorLosses: tm.mirrorLosses,
           }))
           .sort((a, b) => (
             (b.neutralPercent ?? -1) - (a.neutralPercent ?? -1) ||
@@ -999,26 +1057,33 @@ function computePoolsAnalytics(
         href: resolveHref?.(info.slug, info.name),
         games: p.games,
         neutralGames: p.neutralGames,
-        ...(neutralPercent !== undefined ? {neutralPercent} : {}),
-        sweepsWon: p.sweepsWon,
-        sweepsLost: p.sweepsLost,
+        ...(rawNeutral !== undefined ? {neutralPercent: rawNeutral} : {}),
+        mirrorWins: p.mirrorWins,
+        mirrorLosses: p.mirrorLosses,
+        ...(rawNetWin !== undefined ? {netWinPercent: rawNetWin} : {}),
         authorGames: p.authorGames,
-        ...(authorPercent !== undefined ? {authorPercent} : {}),
-        ...(authorDelta !== undefined ? {authorDelta} : {}),
+        ...(rawAuthor !== undefined ? {authorPercent: rawAuthor} : {}),
+        ...(rawAuthorDelta !== undefined ? {authorDelta: rawAuthorDelta} : {}),
         ...(allGamesPercent !== undefined ? {allGamesPercent} : {}),
         ...(teams ? {teams} : {}),
       };
     })
     .sort((a, b) => (
-      (b.neutralPercent ?? b.allGamesPercent ?? -1) -
-      (a.neutralPercent ?? a.allGamesPercent ?? -1) ||
-      b.games - a.games ||
+      (b.neutralPercent ?? -1) - (a.neutralPercent ?? -1) ||
+      (b.netWinPercent ?? -1000) - (a.netWinPercent ?? -1000) ||
+      (b.games ?? 0) - (a.games ?? 0) ||
       a.name.localeCompare(b.name)
     ));
 
   const activePoolCount = roster.length;
   const expectedOwnPercent = activePoolCount >= 2 ? (2 / activePoolCount) * 100 : undefined;
-  return {familiarity: famRows, poolStrength: poolRows, expectedOwnPercent, poolsPublic};
+  return {
+    familiarity: famRows,
+    poolStrength: poolRows,
+    expectedOwnPercent,
+    poolsPublic,
+    ...(poolsBatch ? {poolsBatch} : {}),
+  };
 }
 
 export function computeArena(opts: {
@@ -1194,6 +1259,7 @@ export function computeLadder(opts: {
     slot: ladder.slot,
     name: ladder.name,
     teamMode: ladder.team,
+    generatedAt: nowSeconds,
     summary,
     agents,
     ...(pools ? {
@@ -1201,6 +1267,7 @@ export function computeLadder(opts: {
       poolStrength: pools.poolStrength,
       expectedOwnPercent: pools.expectedOwnPercent,
       poolsPublic: pools.poolsPublic,
+      ...(pools.poolsBatch ? {poolsBatch: pools.poolsBatch} : {}),
     } : {poolsPublic: false}),
   };
 }
@@ -1212,9 +1279,18 @@ export function computeAgentLadder(opts: {
   entries: readonly db.LeaderboardEntryView[];
   resolveHref?: AgentHrefResolver;
   versionId?: number;
+  nowSeconds?: number;
   preloadedMatches?: readonly db.MatchMetricRow[];
 }): AgentLadderMetrics | undefined {
-  const {db: database, agent, ladder, entries, resolveHref, versionId} = opts;
+  const {
+    db: database,
+    agent,
+    ladder,
+    entries,
+    resolveHref,
+    versionId,
+    nowSeconds = Math.floor(Date.now() / 1000),
+  } = opts;
   const matches = opts.preloadedMatches ?? database.getMatchMetrics({ladderId: ladder.id});
   if (matches.length === 0) return undefined;
 
@@ -1230,6 +1306,8 @@ export function computeAgentLadder(opts: {
   let poolRank: number | undefined;
   let poolTotal: number | undefined;
   let expectedOwnPercent: number | undefined;
+  let poolsPublic: boolean | undefined;
+  let poolsBatch: PoolsBatchInfo | undefined;
 
   if (ladder.team === 'pools') {
     const pools = computePoolsAnalytics(database, ladder, matches, entries, resolveHref, versionId);
@@ -1241,6 +1319,8 @@ export function computeAgentLadder(opts: {
       poolTotal = pools.poolStrength.length;
     }
     expectedOwnPercent = pools.expectedOwnPercent;
+    poolsPublic = pools.poolsPublic;
+    poolsBatch = pools.poolsBatch;
   }
 
   return {
@@ -1257,6 +1337,8 @@ export function computeAgentLadder(opts: {
     ...(familiarity ? {familiarity} : {}),
     ...(poolStrength ? {poolStrength, poolRank, poolTotal} : {}),
     ...(expectedOwnPercent !== undefined ? {expectedOwnPercent} : {}),
+    ...(poolsPublic !== undefined ? {poolsPublic} : {}),
+    ...(poolsBatch ? {poolsBatch, generatedAt: nowSeconds} : {}),
   };
 }
 
@@ -1266,6 +1348,9 @@ export interface ProfilePoolMetrics {
   poolRank?: number;
   poolTotal?: number;
   expectedOwnPercent?: number;
+  poolsPublic?: boolean;
+  poolsBatch?: PoolsBatchInfo;
+  generatedAt?: number;
 }
 
 function computeAgentFamiliarity(
@@ -1386,8 +1471,9 @@ export function computeProfilePoolSections(opts: {
   entries: readonly db.LeaderboardEntryView[];
   agentEntries: ReadonlyArray<{versionId: number; version: string}>;
   resolveHref?: AgentHrefResolver;
+  nowSeconds: number;
 }): Record<string, string> {
-  const {db: database, agent, ladder, entries, agentEntries, resolveHref} = opts;
+  const {db: database, agent, ladder, entries, agentEntries, resolveHref, nowSeconds} = opts;
   const pool: Record<string, string> = {all: ''};
   for (const e of agentEntries) pool[e.version] = '';
   if (ladder.team !== 'pools' || ladder.status === 'upcoming') return pool;
@@ -1402,6 +1488,9 @@ export function computeProfilePoolSections(opts: {
       ? {poolStrength: pools.poolStrength[idx], poolRank: idx + 1, poolTotal: pools.poolStrength.length}
       : {}),
     ...(pools.expectedOwnPercent !== undefined ? {expectedOwnPercent: pools.expectedOwnPercent} : {}),
+    poolsPublic: pools.poolsPublic,
+    ...(pools.poolsBatch ? {poolsBatch: pools.poolsBatch} : {}),
+    generatedAt: nowSeconds,
   };
 
   const allFam = pools.familiarity.find(f => f.agentId === agent.id);
@@ -1576,138 +1665,186 @@ function renderFamiliarityTable(
 
 function renderPoolStrengthTable(
   rows: readonly PoolStrengthRow[],
-  poolsPublic: boolean
+  poolsPublic: boolean,
+  poolsBatch?: PoolsBatchInfo,
+  generatedAt?: number
 ): util.Child {
+  if (!poolsPublic && rows.length === 0) {
+    const size = poolsBatch?.size ?? POOLS_BATCH_SIZE;
+    const matches = poolsBatch?.matches ?? 0;
+    const remaining = Math.max(1, size - (matches % size));
+    return (
+      <p className='muted empty-state'>
+        Team pool stats batched while ladder is active · {remaining}/{size} matches remaining for
+        {' '}first batch
+      </p>
+    );
+  }
+  const digits = poolsPublic ? 1 : 0;
+  const remaining = poolsBatch ? poolsBatch.size - (poolsBatch.matches % poolsBatch.size) : 0;
+  const updatedText = poolsBatch?.updatedAt !== undefined && generatedAt !== undefined
+    ? `Updated ${formatRelativeAge(generatedAt, poolsBatch.updatedAt)} · ` +
+      `${remaining}/${poolsBatch.size} matches until refresh`
+    : undefined;
+
   return (
-    <div className='table-wrap'>
-      <table className='standings-table stats-table'>
-        <thead>
-          <tr>
-            <th className='num sortable' data-col='0' data-type='num'>#</th>
-            <th className='sortable' data-col='1' data-type='str'>Pool</th>
-            <th
-              className='num sortable'
-              data-col='2'
-              data-type='num'
-              title="Game win rate when piloted by third-party agents (excludes author's matches)"
-            >
-              Neutral
-            </th>
-            <th
-              className='num sortable'
-              data-col='3'
-              data-type='num'
-              title='Blind-pair mirror sweeps won vs. lost (2–0 vs. 0–2)'
-            >
-              Sweeps
-            </th>
-            <th
-              className='num sortable'
-              data-col='4'
-              data-type='num'
-              title="Game win rate when piloted by the pool's own author"
-            >
-              Author
-            </th>
-            <th
-              className='num sortable'
-              data-col='5'
-              data-type='num'
-              title={
-                "Author piloting synergy: Author score minus Elo expectation, minus the pool's " +
-                'neutral edge (positive = author pilots its own teams better than neutral agents)'
-              }
-            >
-              Author Δ
-            </th>
-            <th
-              className='num sortable'
-              data-col='6'
-              data-type='num'
-              title='Total games dealt from this project pool'
-            >
-              Games
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((p, idx) => {
-            const hasTeams = poolsPublic && p.teams !== undefined && p.teams.length > 0;
-            const deltaCls = p.authorDelta === undefined
-              ? 'num muted'
-              : p.authorDelta >= 2
-                ? 'num hm-w2'
-                : p.authorDelta <= -2
-                  ? 'num hm-l2'
-                  : 'num';
-            return (
-              <>
-                <tr
-                  className={hasTeams ? 'battle-row pool-row' : undefined}
-                  data-pool-id={hasTeams ? String(p.agentId) : undefined}
-                  tabIndex={hasTeams ? 0 : undefined}
-                  aria-expanded={hasTeams ? 'false' : undefined}
+    <>
+      <div className='table-wrap'>
+        <table className='standings-table stats-table'>
+          <thead>
+            <tr>
+              <th className='num sortable' data-col='0' data-type='num'>#</th>
+              <th className='sortable' data-col='1' data-type='str'>Pool</th>
+              <th
+                className='num sortable'
+                data-col='2'
+                data-type='num'
+                title="Game win rate when piloted by third-party agents (excludes author's matches)"
+              >
+                Neutral
+              </th>
+              <th
+                className='num sortable'
+                data-col='3'
+                data-type='num'
+                title={
+                  poolsPublic
+                    ? '2-game mirror matchups won vs. lost by this pool ' +
+                      '(2–0 or 1.5–0.5 vs. 0–2 or 0.5–1.5)'
+                    : 'Net 2-game mirror win margin (2–0 or 1.5–0.5 wins minus losses per match)'
+                }
+              >
+                Wins
+              </th>
+              <th
+                className='num sortable'
+                data-col='4'
+                data-type='num'
+                title="Game win rate when piloted by the pool's own author"
+              >
+                Author
+              </th>
+              <th
+                className='num sortable'
+                data-col='5'
+                data-type='num'
+                title={
+                  "Author piloting synergy: Author score minus Elo expectation, minus the pool's " +
+                  'neutral edge (positive = author pilots its own teams better than neutral agents)'
+                }
+              >
+                Author Δ
+              </th>
+              {poolsPublic && (
+                <th
+                  className='num sortable'
+                  data-col='6'
+                  data-type='num'
+                  title='Total games dealt from this project pool'
                 >
-                  <td className='num' data-val={String(idx + 1)}><strong>{idx + 1}</strong></td>
-                  <td data-val={p.name.toLowerCase()}>
-                    {hasTeams && (
-                      <span className='battle-toggle' aria-hidden='true'>{'\u25b8'}</span>
-                    )}
-                    {p.href
-                      ? <a href={p.href} className='subtle'><strong>{p.name}</strong></a>
-                      : <strong>{p.name}</strong>}
-                  </td>
-                  <td
-                    className='num'
-                    data-val={p.neutralPercent !== undefined ? p.neutralPercent.toFixed(2) : ''}
+                  Games
+                </th>
+              )}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((p, idx) => {
+              const hasTeams = poolsPublic && p.teams !== undefined && p.teams.length > 0;
+              const deltaCls = p.authorDelta === undefined
+                ? 'num muted'
+                : p.authorDelta >= 2
+                  ? 'num hm-w2'
+                  : p.authorDelta <= -2
+                    ? 'num hm-l2'
+                    : 'num';
+              const winsCls = poolsPublic
+                ? 'num'
+                : p.netWinPercent === undefined
+                  ? 'num muted'
+                  : p.netWinPercent >= 5
+                    ? 'num hm-w2'
+                    : p.netWinPercent <= -5
+                      ? 'num hm-l2'
+                      : 'num';
+              const winsSortVal = poolsPublic
+                ? String((p.mirrorWins ?? 0) - (p.mirrorLosses ?? 0))
+                : p.netWinPercent !== undefined
+                  ? String(p.netWinPercent)
+                  : '';
+              return (
+                <>
+                  <tr
+                    className={hasTeams ? 'battle-row pool-row' : undefined}
+                    data-pool-id={hasTeams ? String(p.agentId) : undefined}
+                    tabIndex={hasTeams ? 0 : undefined}
+                    aria-expanded={hasTeams ? 'false' : undefined}
                   >
-                    <strong>{formatPct(p.neutralPercent)}</strong>
-                  </td>
-                  <td className='num' data-val={String(p.sweepsWon - p.sweepsLost)}>
-                    {p.sweepsWon}–{p.sweepsLost}
-                  </td>
-                  <td
-                    className='num'
-                    data-val={p.authorPercent !== undefined ? p.authorPercent.toFixed(2) : ''}
-                  >
-                    {formatPct(p.authorPercent)}
-                  </td>
-                  <td
-                    className={deltaCls}
-                    data-val={p.authorDelta !== undefined ? p.authorDelta.toFixed(2) : ''}
-                  >
-                    {formatSignedPct(p.authorDelta)}
-                  </td>
-                  <td className='num muted' data-val={String(p.games)}>
-                    {p.games.toLocaleString('en-US')}
-                  </td>
-                </tr>
-                {hasTeams && p.teams && (
-                  <tr className='battle-detail-row hide' data-pool-detail={String(p.agentId)}>
-                    <td colSpan={7}>
-                      <div className='pool-teams-list'>
-                        {p.teams.slice(0, 8).map(t => (
-                          <div className='pool-team-item'>
-                            <code>#{t.teamIndex}</code>{' '}
-                            <span>{t.species.join(' / ')}</span>
-                            <span className='pool-team-stat num'>
-                              <strong>{formatPct(t.neutralPercent)}</strong>{' '}
-                              <span className='muted'>
-                                ({t.sweepsWon}–{t.sweepsLost} · {t.games} games)
-                              </span>
-                            </span>
-                          </div>
-                        ))}
-                      </div>
+                    <td className='num' data-val={String(idx + 1)}><strong>{idx + 1}</strong></td>
+                    <td data-val={p.name.toLowerCase()}>
+                      {hasTeams && (
+                        <span className='battle-toggle' aria-hidden='true'>{'\u25b8'}</span>
+                      )}
+                      {p.href
+                        ? <a href={p.href} className='subtle'><strong>{p.name}</strong></a>
+                        : <strong>{p.name}</strong>}
                     </td>
+                    <td
+                      className='num'
+                      data-val={p.neutralPercent !== undefined ? p.neutralPercent.toFixed(2) : ''}
+                    >
+                      <strong>{formatPct(p.neutralPercent, digits)}</strong>
+                    </td>
+                    <td className={winsCls} data-val={winsSortVal}>
+                      {poolsPublic
+                        ? `${p.mirrorWins ?? 0}–${p.mirrorLosses ?? 0}`
+                        : formatSignedPct(p.netWinPercent, 0)}
+                    </td>
+                    <td
+                      className='num'
+                      data-val={p.authorPercent !== undefined ? p.authorPercent.toFixed(2) : ''}
+                    >
+                      {formatPct(p.authorPercent, digits)}
+                    </td>
+                    <td
+                      className={deltaCls}
+                      data-val={p.authorDelta !== undefined ? p.authorDelta.toFixed(2) : ''}
+                    >
+                      {formatSignedPct(p.authorDelta, digits)}
+                    </td>
+                    {poolsPublic && (
+                      <td className='num muted' data-val={String(p.games ?? 0)}>
+                        {(p.games ?? 0).toLocaleString('en-US')}
+                      </td>
+                    )}
                   </tr>
-                )}
-              </>
-            );
-          })}
-        </tbody>
-      </table>
-    </div>
+                  {hasTeams && p.teams && (
+                    <tr className='battle-detail-row hide' data-pool-detail={String(p.agentId)}>
+                      <td colSpan={7}>
+                        <div className='pool-teams-list'>
+                          {p.teams.slice(0, 8).map(t => (
+                            <div className='pool-team-item'>
+                              <code>#{t.teamIndex}</code>{' '}
+                              <span>{t.species.join(' / ')}</span>
+                              <span className='pool-team-stat num'>
+                                <strong>{formatPct(t.neutralPercent)}</strong>{' '}
+                                <span className='muted'>
+                                  ({t.mirrorWins}–{t.mirrorLosses} · {t.games} games)
+                                </span>
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      </td>
+                    </tr>
+                  )}
+                </>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      {updatedText && <p className='muted pool-batch-note'>{updatedText}</p>}
+    </>
   );
 }
 
@@ -2031,7 +2168,12 @@ export function renderLadderSection(data: LadderData): util.Child {
                 {renderFamiliarityTable(data.familiarity ?? [], data.expectedOwnPercent)}
               </div>
               <div data-stats-pane='pools' className='hide'>
-                {renderPoolStrengthTable(data.poolStrength ?? [], data.poolsPublic)}
+                {renderPoolStrengthTable(
+                  data.poolStrength ?? [],
+                  data.poolsPublic,
+                  data.poolsBatch,
+                  data.generatedAt
+                )}
               </div>
               <div data-stats-pane='run' className='hide'>
                 {renderLadderRuntimeTable(data.agents)}
@@ -2048,12 +2190,31 @@ export function renderLadderSection(data: LadderData): util.Child {
 }
 
 export function renderProfilePoolSection(metrics: ProfilePoolMetrics | undefined): util.Child {
-  if (!metrics?.familiarity && !metrics?.poolStrength) return undefined;
-  const f = metrics.familiarity;
-  const p = metrics.poolStrength;
-  const expOwn = metrics.expectedOwnPercent !== undefined
+  const f = metrics?.familiarity;
+  const p = metrics?.poolStrength;
+  const batch = metrics?.poolsBatch;
+  const isPendingBatch = !p && batch !== undefined && batch.updatedAt === undefined;
+  if (!f && !p && !isPendingBatch) return undefined;
+  const poolsPublic = metrics?.poolsPublic ?? (p?.games !== undefined);
+  const digits = poolsPublic ? 1 : 0;
+  const expOwn = metrics?.expectedOwnPercent !== undefined
     ? Math.round(metrics.expectedOwnPercent)
     : undefined;
+  const remaining = batch ? batch.size - (batch.matches % batch.size) : 0;
+  const poolHeaderRight = poolsPublic && p
+    ? `${(p.games ?? 0).toLocaleString('en-US')} games`
+    : batch?.updatedAt !== undefined && metrics?.generatedAt !== undefined
+      ? `Updated ${formatRelativeAge(metrics.generatedAt, batch.updatedAt)}`
+      : batch
+        ? `${batch.matches}/${batch.size} matches`
+        : '';
+  const poolHeaderTitle = poolsPublic
+    ? 'Total games dealt from this project pool across all pilots'
+    : batch?.updatedAt !== undefined
+      ? `${remaining}/${batch.size} matches until next refresh`
+      : batch
+        ? `Team pool stats refresh in ${batch.size}-match batches while active`
+        : undefined;
 
   return (
     <div className='profile-pool-grid'>
@@ -2106,60 +2267,85 @@ export function renderProfilePoolSection(metrics: ProfilePoolMetrics | undefined
           </div>
         </div>
       )}
-      {p && (
+      {(p || isPendingBatch) && (
         <div className='profile-pool-box'>
           <div className='table-wrap'>
             <table className='standings-table stats-table'>
               <thead>
                 <tr>
                   <th>Pool</th>
-                  <th
-                    className='num muted pool-games-th'
-                    title='Total games dealt from this project pool across all pilots'
-                  >
-                    {p.games.toLocaleString('en-US')} games
+                  <th className='num muted pool-games-th' title={poolHeaderTitle}>
+                    {poolHeaderRight}
                   </th>
                 </tr>
               </thead>
               <tbody>
-                <tr
-                  title={
-                    `Game win rate under third-party pilots (${p.neutralGames} games, ` +
-                    'excludes author\'s own matches)'
-                  }
-                >
-                  <td><strong>Neutral</strong></td>
-                  <td className='num'>
-                    {formatPct(p.neutralPercent)}{' '}
-                    {metrics.poolRank !== undefined && metrics.poolTotal !== undefined && (
-                      <span className='muted'>(#{metrics.poolRank}/{metrics.poolTotal})</span>
-                    )}
-                  </td>
-                </tr>
-                <tr title='Blind-pair mirror sweeps won vs. lost by this pool'>
-                  <td><strong>Sweeps</strong></td>
-                  <td className='num'>
-                    {p.sweepsWon}–{p.sweepsLost}
-                  </td>
-                </tr>
-                <tr
-                  title={
-                    'Game win rate when piloted by this project\'s own agent ' +
-                    `(${p.authorGames} games); delta is Author score minus Elo expectation ` +
-                    'minus the pool\'s neutral edge'
-                  }
-                >
-                  <td><strong>Author</strong></td>
-                  <td className='num'>
-                    {formatPct(p.authorPercent)}
-                    {p.authorDelta !== undefined && (
-                      <>
-                        {' '}
-                        <span className='muted'>({formatSignedPct(p.authorDelta)})</span>
-                      </>
-                    )}
-                  </td>
-                </tr>
+                {p ? (
+                  <>
+                    <tr
+                      title={
+                        poolsPublic && p.neutralGames !== undefined
+                          ? `Game win rate under third-party pilots (${p.neutralGames} games, ` +
+                            'excludes author\'s own matches)'
+                          : 'Game win rate under third-party pilots (excludes author\'s own matches)'
+                      }
+                    >
+                      <td><strong>Neutral</strong></td>
+                      <td className='num'>
+                        {formatPct(p.neutralPercent, digits)}{' '}
+                        {metrics?.poolRank !== undefined && metrics.poolTotal !== undefined && (
+                          <span className='muted'>(#{metrics.poolRank}/{metrics.poolTotal})</span>
+                        )}
+                      </td>
+                    </tr>
+                    <tr
+                      title={
+                        poolsPublic
+                          ? '2-game mirror matchups won vs. lost by this pool ' +
+                            '(2–0 or 1.5–0.5 vs. 0–2 or 0.5–1.5)'
+                          : 'Net 2-game mirror win margin ' +
+                            '(2–0 or 1.5–0.5 wins minus losses per match)'
+                      }
+                    >
+                      <td><strong>Wins</strong></td>
+                      <td className='num'>
+                        {poolsPublic
+                          ? `${p.mirrorWins ?? 0}–${p.mirrorLosses ?? 0}`
+                          : formatSignedPct(p.netWinPercent, 0)}
+                      </td>
+                    </tr>
+                    <tr
+                      title={
+                        poolsPublic && p.authorGames !== undefined
+                          ? 'Game win rate when piloted by this project\'s own agent ' +
+                            `(${p.authorGames} games); delta is Author score minus Elo ` +
+                            'expectation minus the pool\'s neutral edge'
+                          : 'Game win rate when piloted by this project\'s own agent; ' +
+                            'delta is Author score minus Elo expectation minus the pool\'s ' +
+                            'neutral edge'
+                      }
+                    >
+                      <td><strong>Author</strong></td>
+                      <td className='num'>
+                        {formatPct(p.authorPercent, digits)}
+                        {p.authorDelta !== undefined && (
+                          <>
+                            {' '}
+                            <span className='muted'>
+                              ({formatSignedPct(p.authorDelta, digits)})
+                            </span>
+                          </>
+                        )}
+                      </td>
+                    </tr>
+                  </>
+                ) : (
+                  <tr>
+                    <td colSpan={2} className='muted pool-pending-cell'>
+                      Released every {batch?.size ?? POOLS_BATCH_SIZE} matches
+                    </td>
+                  </tr>
+                )}
               </tbody>
             </table>
           </div>

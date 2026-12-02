@@ -1163,6 +1163,12 @@ td.num .mini-bar-wrap > tt {
   justify-content: space-between;
 }
 
+.pool-batch-note {
+  margin: 0.45rem 0 0;
+  font-size: 0.85em;
+  text-align: right;
+}
+
 @media (width < 768px) {
   .stats-kpi-grid,
   .stats-mini-grid {

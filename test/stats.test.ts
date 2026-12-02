@@ -229,15 +229,11 @@ describe('stats & metrics', () => {
     expect(betaFam.opp.matches).toBe(1);
     expect(betaFam.opp.scorePercent).toBeCloseTo(50, 3);
 
-    const alphaPool = data.poolStrength!.find(p => p.agentId === a1.id)!;
-    expect(alphaPool.games).toBe(4);
-    expect(alphaPool.neutralGames).toBe(2);
-    expect(alphaPool.neutralPercent).toBeCloseTo(100, 3);
-    expect(alphaPool.sweepsWon).toBe(2);
-    expect(alphaPool.sweepsLost).toBe(0);
-    expect(alphaPool.authorDelta).toBeCloseTo(0, 3);
-    // Privacy gate: individual teams MUST NOT be populated on active pools ladders.
-    expect(alphaPool.teams).toBeUndefined();
+    // Privacy gate: active pools ladders batch poolStrength every 50 matches (empty before 50).
+    expect(data.poolStrength).toEqual([]);
+    expect(data.poolsBatch).toEqual({size: stats.POOLS_BATCH_SIZE, matches: 2});
+    const activeLadderHtml = String(stats.renderLadderSection(data));
+    expect(activeLadderHtml).toContain('48/50 matches remaining for first batch');
 
     // Agent Elo CI, Decisive %, & per-turn Brier calibration check.
     const alphaCompute = data.agents.find(a => a.agentId === a1.id)!;
@@ -267,7 +263,14 @@ describe('stats & metrics', () => {
       nowSeconds: now,
     });
     expect(archivedData.poolsPublic).toBe(true);
+    expect(archivedData.poolsBatch).toBeUndefined();
     const archivedAlphaPool = archivedData.poolStrength!.find(p => p.agentId === a1.id)!;
+    expect(archivedAlphaPool.games).toBe(4);
+    expect(archivedAlphaPool.neutralGames).toBe(2);
+    expect(archivedAlphaPool.neutralPercent).toBeCloseTo(100, 3);
+    expect(archivedAlphaPool.mirrorWins).toBe(2);
+    expect(archivedAlphaPool.mirrorLosses).toBe(0);
+    expect(archivedAlphaPool.authorDelta).toBeCloseTo(0, 3);
     expect(archivedAlphaPool.teams?.length).toBe(1);
     expect(archivedAlphaPool.teams![0].species).toContain('Incineroar');
 
