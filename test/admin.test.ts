@@ -2871,6 +2871,15 @@ describe('/admin dashboard & API', () => {
     expect(html).toContain('inline-confirm confirm-quarantine');
     expect(html).toContain('button[data-action="unquarantine"]:disabled');
   });
+
+  test('tracks in-flight ladder checkbox toggles with dataset.pending', async () => {
+    const html = await (await fetch(`${baseUrl}/admin/`, {
+      headers: {Cookie: cookieFor('scheibo')},
+    })).text();
+    expect(html).toContain('cb.dataset.pending = \'1\';');
+    expect(html).toContain('if (cc.dataset.pending) continue;');
+    expect(html).toContain('cl.className = nl.className;');
+  });
 });
 
 describe('/admin recent wiki edits', () => {

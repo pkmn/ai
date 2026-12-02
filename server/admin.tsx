@@ -344,6 +344,7 @@ ${render.buildAiPanelClientJs()}
         const slot = cb.dataset.slot;
         const qualified = cb.checked;
         cb.disabled = true;
+        cb.dataset.pending = '1';
         try {
           const data = await postJson(
             '/api/admin/agents/' + encodeURIComponent(slug) + '/ladders',
@@ -358,6 +359,7 @@ ${render.buildAiPanelClientJs()}
           cb.checked = !qualified;
           showFeedback(err.message || 'Failed updating ladder eligibility.', true);
         } finally {
+          delete cb.dataset.pending;
           cb.disabled = false;
         }
       });
@@ -766,9 +768,11 @@ ${render.buildAiPanelClientJs()}
               if (curChecks.length === nextChecks.length) {
                 for (let k = 0; k < curChecks.length; k++) {
                   const cc = curChecks[k], nc = nextChecks[k];
-                  if (cc.disabled && !nc.disabled) continue;
+                  if (cc.dataset.pending) continue;
                   if (cc.checked !== nc.checked) cc.checked = nc.checked;
                   if (cc.disabled !== nc.disabled) cc.disabled = nc.disabled;
+                  const cl = cc.parentElement, nl = nc.parentElement;
+                  if (cl && nl && cl.className !== nl.className) cl.className = nl.className;
                 }
                 continue;
               }
