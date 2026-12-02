@@ -3387,8 +3387,9 @@ describe('mock scenarios & E2E lifecycle', () => {
       });
       await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
       const baseUrl = `http://127.0.0.1:${(server.address() as {port: number}).port}`;
-      const browser = await chromium.launch({args: ['--disable-gpu']});
+      let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
       try {
+        browser = await chromium.launch({args: ['--disable-gpu']});
         const ctx = await browser.newContext({viewport: {width: 800, height: 600}});
         const page = await ctx.newPage();
         await page.goto(`${baseUrl}/projects/0-error/`, {waitUntil: 'domcontentloaded'});
@@ -3413,7 +3414,7 @@ describe('mock scenarios & E2E lifecycle', () => {
         expect(filteredSelfDetail).not.toContain('<tt>(P1)</tt>');
         await ctx.close();
       } finally {
-        await browser.close();
+        await browser?.close();
         arenaHandle.close();
         server.closeAllConnections();
         await new Promise<void>(resolve => server.close(() => resolve()));
@@ -3493,8 +3494,9 @@ describe('mock scenarios & E2E lifecycle', () => {
       });
       await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
       const baseUrl = `http://127.0.0.1:${(server.address() as {port: number}).port}`;
-      const browser = await chromium.launch({args: ['--disable-gpu']});
+      let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
       try {
+        browser = await chromium.launch({args: ['--disable-gpu']});
         const ctx = await browser.newContext({viewport: {width: 800, height: 600}});
         const page = await ctx.newPage();
         await page.goto(`${baseUrl}/arena/battles/`, {waitUntil: 'domcontentloaded'});
@@ -3532,7 +3534,7 @@ describe('mock scenarios & E2E lifecycle', () => {
         expect(await hoverGroup.getAttribute('visibility')).toBe('hidden');
         await ctx.close();
       } finally {
-        await browser.close();
+        await browser?.close();
         arenaHandle.close();
         server.closeAllConnections();
         await new Promise<void>(resolve => server.close(() => resolve()));

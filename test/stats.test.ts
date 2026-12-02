@@ -4,55 +4,57 @@ import * as os from 'os';
 import * as path from 'path';
 
 import {Database, estimateSideGameThinkSeconds, resolveMatchDuration} from '../db';
+import type * as ratings from '../server/ratings';
 import * as render from '../server/render';
 import * as stats from '../server/stats';
 import * as util from '../static/util';
 
-function makeTempDir(): string {
-  return fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-stats-test-'));
+const NOW = 1_800_000_000;
+
+const TEAM_A =
+  'Incineroar||sitrusberry|intimidate|' +
+  'fakeout,flareblitz,partingshot,protect|Careful||||||50|';
+const TEAM_B =
+  'Flutter Mane||boosterenergy|protosynthesis|' +
+  'moonblast,shadowball,icywind,protect|Timid||||||50|';
+const TEAM_C =
+  'Rillaboom||assaultvest|grassysurge|' +
+  'fakeout,woodhammer,grassyglide,uturn|Adamant||||||50|';
+const TEAM_D =
+  'Urshifu||mysticwater|unseenfist|' +
+  'surgingstrikes,closecombat,aquajet,detect|Adamant||||||50|';
+
+const BASE_SIDE = {
+  p1Game1PeakRam: 400, p1Game2PeakRam: 400,
+  p2Game1PeakRam: 400, p2Game2PeakRam: 400,
+  p1Game1BankSeconds: 380, p1Game2BankSeconds: 380,
+  p2Game1BankSeconds: 380, p2Game2BankSeconds: 380,
+  p1Game1InitMillis: 200, p1Game2InitMillis: 200,
+  p2Game1InitMillis: 200, p2Game2InitMillis: 200,
+  p1Game1TeamPreviewMillis: 300, p1Game2TeamPreviewMillis: 300,
+  p2Game1TeamPreviewMillis: 300, p2Game2TeamPreviewMillis: 300,
+  p1Game1MeanTurnMillis: 200, p1Game2MeanTurnMillis: 200,
+  p2Game1MeanTurnMillis: 100, p2Game2MeanTurnMillis: 100,
+};
+
+interface PoolsFixture {
+  dir: string;
+  db: Database;
+  raw: DatabaseSync;
+  agents: {a1: number; a2: number; a3: number; a4: number};
+  versions: {v1: number; v2: number; v3: number; v4: number};
+  hashes: {hA: string; hB: string; hC: string; hD: string};
+  close: () => void;
 }
 
-describe('stats & metrics', () => {
-  const dirs: string[] = [];
-  afterEach(() => {
-    for (const d of dirs.splice(0)) {
-      fs.rmSync(d, {recursive: true, force: true});
-    }
-  });
+function createPoolsFixture(seedDefaultMatches = true): PoolsFixture {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-stats-test-'));
+  const dbPath = path.join(dir, 'arena.sqlite');
+  const db = new Database(dbPath);
+  const raw = new DatabaseSync(dbPath);
 
-  test('resolves exact duration from game millis, startedAt, or turn-latency estimate', () => {
-    expect(resolveMatchDuration({
-      startedAt: 1000,
-      completedAt: 1500,
-      game1DurationMillis: 120_000,
-      game2DurationMillis: 180_000,
-      estimatedSeconds: 200,
-    })).toEqual({seconds: 300, estimated: false});
-
-    expect(resolveMatchDuration({
-      startedAt: 1000,
-      completedAt: 1420,
-      estimatedSeconds: 200,
-    })).toEqual({seconds: 420, estimated: false});
-
-    expect(resolveMatchDuration({
-      completedAt: 1500,
-      estimatedSeconds: 215,
-    })).toEqual({seconds: 215, estimated: true});
-
-    expect(estimateSideGameThinkSeconds(10, 500, 300, 200)).toBeCloseTo(2.8, 6);
-  });
-
-  test('computes pools familiarity, neutral pool strength, sweeps, and privacy gating', () => {
-    const dir = makeTempDir();
-    dirs.push(dir);
-    const dbPath = path.join(dir, 'arena.sqlite');
-    const db = new Database(dbPath);
-    const raw = new DatabaseSync(dbPath);
-    const now = 1_800_000_000;
-
-    db.syncLaddersFromYaml(
-      `
+  db.syncLaddersFromYaml(
+    `
 - name: VGC
   format: gen9championsvgc2026regmc
   id: vgc2026
@@ -60,11 +62,11 @@ describe('stats & metrics', () => {
   status: active
   teams: 1
 `,
-      now - 86400 * 5
-    );
+    NOW - 86400 * 5
+  );
 
-    db.syncProjectsFromYaml(
-      `
+  db.syncProjectsFromYaml(
+    `
 - name: Alpha
   arena:
     owners:
@@ -82,77 +84,51 @@ describe('stats & metrics', () => {
     owners:
       dave: dave.1004
 `,
-      dir,
-      now - 60_000
-    );
+    dir,
+    NOW - 60_000
+  );
 
-    const a1 = db.getAgentBySlug('alpha')!;
-    const a2 = db.getAgentBySlug('beta')!;
-    const a3 = db.getAgentBySlug('gamma')!;
-    const a4 = db.getAgentBySlug('delta')!;
-    for (const a of [a1, a2, a3, a4]) {
-      db.setAgentLadders(a.id, ['vgc']);
-    }
+  const a1 = db.getAgentBySlug('alpha')!;
+  const a2 = db.getAgentBySlug('beta')!;
+  const a3 = db.getAgentBySlug('gamma')!;
+  const a4 = db.getAgentBySlug('delta')!;
+  for (const a of [a1, a2, a3, a4]) db.setAgentLadders(a.id, ['vgc']);
 
-    const tA =
-      'Incineroar||sitrusberry|intimidate|' +
-      'fakeout,flareblitz,partingshot,protect|Careful||||||50|';
-    const tB =
-      'Flutter Mane||boosterenergy|protosynthesis|' +
-      'moonblast,shadowball,icywind,protect|Timid||||||50|';
-    const tC =
-      'Rillaboom||assaultvest|grassysurge|' +
-      'fakeout,woodhammer,grassyglide,uturn|Adamant||||||50|';
-    const tD =
-      'Urshifu||mysticwater|unseenfist|' +
-      'surgingstrikes,closecombat,aquajet,detect|Adamant||||||50|';
+  const seedVersion = (agentId: number, sha: string, team: string) => {
+    const sub = db.createSubmission({
+      agentId,
+      version: '1.0.0',
+      package: 'bundle',
+      url: `https://example.com/${agentId}`,
+      sha256: sha.repeat(64),
+      ladderIds: ['vgc2026'],
+      teamsByLadder: {vgc2026: [team]},
+      now: NOW - 50_000,
+    });
+    db.applySubmissionStatus({versionId: sub.id, smokeStatus: 'passed', now: NOW - 49_000});
+    return sub.id;
+  };
 
-    const seedVersion = (agentId: number, sha: string, team: string) => {
-      const sub = db.createSubmission({
-        agentId,
-        version: '1.0.0',
-        package: 'bundle',
-        url: `https://example.com/${agentId}`,
-        sha256: sha.repeat(64),
-        ladderIds: ['vgc2026'],
-        teamsByLadder: {vgc2026: [team]},
-        now: now - 50_000,
-      });
-      db.applySubmissionStatus({versionId: sub.id, smokeStatus: 'passed', now: now - 49_000});
-      return sub;
-    };
+  const v1 = seedVersion(a1.id, 'a', TEAM_A);
+  const v2 = seedVersion(a2.id, 'b', TEAM_B);
+  const v3 = seedVersion(a3.id, 'c', TEAM_C);
+  const v4 = seedVersion(a4.id, 'd', TEAM_D);
 
-    const v1 = seedVersion(a1.id, 'a', tA);
-    const v2 = seedVersion(a2.id, 'b', tB);
-    const v3 = seedVersion(a3.id, 'c', tC);
-    const v4 = seedVersion(a4.id, 'd', tD);
+  const hA = util.hashTeam(TEAM_A);
+  const hB = util.hashTeam(TEAM_B);
+  const hC = util.hashTeam(TEAM_C);
+  const hD = util.hashTeam(TEAM_D);
 
-    const hA = util.hashTeam(tA);
-    const hB = util.hashTeam(tB);
-    const hC = util.hashTeam(tC);
-
-    const baseSide = {
-      p1Game1PeakRam: 400, p1Game2PeakRam: 400,
-      p2Game1PeakRam: 400, p2Game2PeakRam: 400,
-      p1Game1BankSeconds: 380, p1Game2BankSeconds: 380,
-      p2Game1BankSeconds: 380, p2Game2BankSeconds: 380,
-      p1Game1InitMillis: 200, p1Game2InitMillis: 200,
-      p2Game1InitMillis: 200, p2Game2InitMillis: 200,
-      p1Game1TeamPreviewMillis: 300, p1Game2TeamPreviewMillis: 300,
-      p2Game1TeamPreviewMillis: 300, p2Game2TeamPreviewMillis: 300,
-      p1Game1MeanTurnMillis: 200, p1Game2MeanTurnMillis: 200,
-      p2Game1MeanTurnMillis: 100, p2Game2MeanTurnMillis: 100,
-    };
-
+  if (seedDefaultMatches) {
     // Match 1: Alpha vs Beta; Team 1 = Alpha's own (`P1:hA`), Team 2 = Gamma's (`hC`).
-    // Alpha wins G1 (piloting own), loses G2 (facing own) -> WL split (Team A went 2-0 sweep!).
+    // Alpha wins G1 (piloting own), loses G2 (facing own) -> WL split (Team A wins mirror 2-0).
     db.recordCompletedMatch({
       match: {
-        ...baseSide,
+        ...BASE_SIDE,
         id: 'vgc-1',
         ladderId: 'vgc2026',
-        p1VersionId: v1.id,
-        p2VersionId: v2.id,
+        p1VersionId: v1,
+        p2VersionId: v2,
         seed: '1,2,3,4',
         p1TeamLabel: `P1:${hA}`,
         p2TeamLabel: hC,
@@ -171,22 +147,22 @@ describe('stats & metrics', () => {
         p2Game2Pokemon: [{percent: 40, color: 'yellow'}, {percent: 0, color: 'fainted'}],
         game1WinHistory: [{turn: 1, p1: 0.8, p2: 0.2}],
         game2WinHistory: [{turn: 1, p1: 0.2, p2: 0.8}],
-        startedAt: now - 3600,
+        startedAt: NOW - 3600,
         game1DurationMillis: 120_000,
         game2DurationMillis: 180_000,
-        completedAt: now - 3300,
+        completedAt: NOW - 3300,
       },
     });
 
     // Match 2: Gamma vs Delta; Team 1 = Alpha's (`hA`), Team 2 = Beta's (`hB`).
-    // Neutral pilots for both Alpha and Beta; WL split means Alpha's team sweeps 2-0.
+    // Neutral pilots for both Alpha and Beta; WL split means Alpha's team wins mirror 2-0.
     db.recordCompletedMatch({
       match: {
-        ...baseSide,
+        ...BASE_SIDE,
         id: 'vgc-2',
         ladderId: 'vgc2026',
-        p1VersionId: v3.id,
-        p2VersionId: v4.id,
+        p1VersionId: v3,
+        p2VersionId: v4,
         seed: '1,2,3,5',
         p1TeamLabel: hA,
         p2TeamLabel: hB,
@@ -197,106 +173,442 @@ describe('stats & metrics', () => {
         game2Turns: 10,
         game1EndReason: 'win',
         game2EndReason: 'timeout',
-        startedAt: now - 1800,
+        startedAt: NOW - 1800,
         game1DurationMillis: 90_000,
         game2DurationMillis: 150_000,
-        completedAt: now - 1560,
+        completedAt: NOW - 1560,
       },
     });
+  }
 
-    const ladder = db.getLadder('vgc2026')!;
-    const entries = db.getLeaderboardEntries('vgc2026');
-    const data = stats.computeLadder({
-      db,
-      ladder,
-      entries,
-      resolveHref: slug => `/projects/${slug}/`,
-      nowSeconds: now,
-    });
+  return {
+    dir,
+    db,
+    raw,
+    agents: {a1: a1.id, a2: a2.id, a3: a3.id, a4: a4.id},
+    versions: {v1, v2, v3, v4},
+    hashes: {hA, hB, hC, hD},
+    close: () => {
+      raw.close();
+      db.close();
+      fs.rmSync(dir, {recursive: true, force: true});
+    },
+  };
+}
 
-    expect(data.summary.matches).toBe(2);
-    expect(data.summary.decisivePercent).toBeCloseTo(0, 3);
-    expect(data.summary.avgMatchSeconds).toBeCloseTo(270, 3);
-    expect(data.summary.cleanPercent).toBeCloseTo(75, 3);
-    expect(data.poolsPublic).toBe(false);
+describe('match duration helpers', () => {
+  test('prefers exact game duration millis when present', () => {
+    expect(resolveMatchDuration({
+      startedAt: 1000,
+      completedAt: 1500,
+      game1DurationMillis: 120_000,
+      game2DurationMillis: 180_000,
+      estimatedSeconds: 200,
+    })).toEqual({seconds: 300, estimated: false});
+  });
 
-    const alphaFam = data.familiarity!.find(f => f.agentId === a1.id)!;
-    expect(alphaFam.own.matches).toBe(1);
-    expect(alphaFam.pilotOwnPercent).toBeCloseTo(100, 3);
-    expect(alphaFam.faceOwnPercent).toBeCloseTo(0, 3);
+  test('falls back to completedAt minus startedAt within two hours', () => {
+    expect(resolveMatchDuration({
+      startedAt: 1000,
+      completedAt: 1420,
+      estimatedSeconds: 200,
+    })).toEqual({seconds: 420, estimated: false});
+  });
 
-    const betaFam = data.familiarity!.find(f => f.agentId === a2.id)!;
-    expect(betaFam.opp.matches).toBe(1);
-    expect(betaFam.opp.scorePercent).toBeCloseTo(50, 3);
+  test('falls back to estimated duration when startedAt gap exceeds two hours', () => {
+    expect(resolveMatchDuration({
+      startedAt: 1000,
+      completedAt: 10_000,
+      estimatedSeconds: 215,
+    })).toEqual({seconds: 215, estimated: true});
+  });
 
-    // Privacy gate: active pools ladders batch poolStrength every 50 matches (empty before 50).
-    expect(data.poolStrength).toEqual([]);
-    expect(data.poolsBatch).toEqual({size: stats.POOLS_BATCH_SIZE, matches: 2});
-    const activeLadderHtml = String(stats.renderLadderSection(data));
-    expect(activeLadderHtml).toContain('48/50 matches remaining for first batch');
+  test('falls back to estimated duration when timing fields are absent', () => {
+    expect(resolveMatchDuration({
+      completedAt: 1500,
+      estimatedSeconds: 215,
+    })).toEqual({seconds: 215, estimated: true});
+  });
 
-    // Agent Elo CI, Decisive %, & per-turn Brier calibration check.
-    const alphaCompute = data.agents.find(a => a.agentId === a1.id)!;
-    expect(alphaCompute.eloCi).toBeGreaterThan(0);
-    expect(alphaCompute.decisivePercent).toBeCloseTo(0, 3);
-    expect(alphaCompute.brier).toBeCloseTo(0.04, 4);
+  test('estimates side think seconds from init, preview, turn latency', () => {
+    expect(estimateSideGameThinkSeconds(10, 500, 300, 200)).toBeCloseTo(2.8, 6);
+  });
+});
 
-    // Arena-wide stats aggregation check.
-    const arenaData = stats.computeArena({
-      db,
-      resolveHref: slug => `/projects/${slug}/`,
-      nowSeconds: now,
-    });
-    expect(arenaData.totalMatches).toBe(2);
-    expect(arenaData.matches24h).toBe(2);
-    expect(arenaData.ladders).toHaveLength(1);
-    expect(arenaData.daily.length).toBeGreaterThanOrEqual(1);
+describe('stats computation', () => {
+  test('computes ladder summary duration, clean rate, decisive rate', () => {
+    const f = createPoolsFixture();
+    try {
+      const data = stats.computeLadder({
+        db: f.db,
+        ladder: f.db.getLadder('vgc2026')!,
+        entries: f.db.getLeaderboardEntries('vgc2026'),
+        resolveHref: slug => `/projects/${slug}/`,
+        nowSeconds: NOW,
+      });
+      expect(data.summary.matches).toBe(2);
+      expect(data.summary.decisivePercent).toBeCloseTo(0, 3);
+      expect(data.summary.avgMatchSeconds).toBeCloseTo(270, 3);
+      expect(data.summary.cleanPercent).toBeCloseTo(75, 3);
+    } finally {
+      f.close();
+    }
+  });
 
-    // Archived privacy unlock: individual teams appear only once archived.
-    raw.prepare("UPDATE ladders SET status = 'archived', archived_at = ? WHERE id = ?")
-      .run(now, 'vgc2026');
-    const archivedData = stats.computeLadder({
-      db,
-      ladder: db.getLadder('vgc2026')!,
-      entries: db.getLeaderboardEntries('vgc2026'),
-      resolveHref: slug => `/projects/${slug}/`,
-      nowSeconds: now,
-    });
-    expect(archivedData.poolsPublic).toBe(true);
-    expect(archivedData.poolsBatch).toBeUndefined();
-    const archivedAlphaPool = archivedData.poolStrength!.find(p => p.agentId === a1.id)!;
-    expect(archivedAlphaPool.games).toBe(4);
-    expect(archivedAlphaPool.neutralGames).toBe(2);
-    expect(archivedAlphaPool.neutralPercent).toBeCloseTo(100, 3);
-    expect(archivedAlphaPool.mirrorWins).toBe(2);
-    expect(archivedAlphaPool.mirrorLosses).toBe(0);
-    expect(archivedAlphaPool.authorDelta).toBeCloseTo(0, 3);
-    expect(archivedAlphaPool.teams?.length).toBe(1);
-    expect(archivedAlphaPool.teams![0].species).toContain('Incineroar');
+  test('computes pools familiarity splits across own vs opponent teams', () => {
+    const f = createPoolsFixture();
+    try {
+      const data = stats.computeLadder({
+        db: f.db,
+        ladder: f.db.getLadder('vgc2026')!,
+        entries: f.db.getLeaderboardEntries('vgc2026'),
+        resolveHref: slug => `/projects/${slug}/`,
+        nowSeconds: NOW,
+      });
+      const alphaFam = data.familiarity!.find(r => r.agentId === f.agents.a1)!;
+      expect(alphaFam.own.matches).toBe(1);
+      expect(alphaFam.pilotOwnPercent).toBeCloseTo(100, 3);
+      expect(alphaFam.faceOwnPercent).toBeCloseTo(0, 3);
+      const betaFam = data.familiarity!.find(r => r.agentId === f.agents.a2)!;
+      expect(betaFam.opp.matches).toBe(1);
+      expect(betaFam.opp.scorePercent).toBeCloseTo(50, 3);
+    } finally {
+      f.close();
+    }
+  });
 
-    // Smoke-test rendered HTML for sortable tables, no arrows, no Margin, no --hl-number.
-    const html = stats.renderArenaPage({
-      data: arenaData,
-      renderer: {
-        render: ({content}: {content: unknown}) => String(content),
-      } as unknown as Parameters<typeof stats.renderArenaPage>[0]['renderer'],
-      style: render.ARENA_STYLE,
-    });
-    expect(html).toContain('id="throughput-svg"');
-    expect(html).toContain('id="scatter-svg"');
-    expect(html).toContain('id="stats-ladders-table"');
-    expect(html).toContain('>Decisive<');
-    expect(html).not.toContain('>Margin<');
-    expect(html).not.toContain('sort-ind');
-    expect(html).not.toContain('--hl-number');
+  test('withholds active pool strength below 50 matches', () => {
+    const f = createPoolsFixture();
+    try {
+      const data = stats.computeLadder({
+        db: f.db,
+        ladder: f.db.getLadder('vgc2026')!,
+        entries: f.db.getLeaderboardEntries('vgc2026'),
+        resolveHref: slug => `/projects/${slug}/`,
+        nowSeconds: NOW,
+      });
+      expect(data.poolsPublic).toBe(false);
+      expect(data.poolStrength).toEqual([]);
+      expect(data.poolsBatch).toEqual({size: stats.POOLS_BATCH_SIZE, matches: 2});
+      const html = String(stats.renderLadderSection(data));
+      expect(html).toContain('48/50 matches remaining for first batch');
+    } finally {
+      f.close();
+    }
+  });
 
-    const ladderHtml = String(stats.renderLadderSection(archivedData));
-    expect(ladderHtml).toContain('>Opponent<');
-    expect(ladderHtml).toContain('turns');
-    expect(ladderHtml).toContain('games)');
-    expect(ladderHtml).not.toContain('>Margin<');
+  test('batches active pool strength at 50-match boundaries with rounded redacted rows', () => {
+    const f = createPoolsFixture(false);
+    try {
+      const recordMatch = (idx: number, g1: ratings.GameOutcome, g2: ratings.GameOutcome) => {
+        const cat = `${g1}${g2}` as ratings.MatchCategory;
+        f.db.recordCompletedMatch({
+          match: {
+            ...BASE_SIDE,
+            id: `vgc-b-${idx}`,
+            ladderId: 'vgc2026',
+            p1VersionId: f.versions.v3,
+            p2VersionId: f.versions.v4,
+            seed: `1,2,3,${idx}`,
+            p1TeamLabel: f.hashes.hA,
+            p2TeamLabel: f.hashes.hB,
+            game1Outcome: g1,
+            game2Outcome: g2,
+            category: cat,
+            game1Turns: 8,
+            game2Turns: 8,
+            game1EndReason: 'win',
+            game2EndReason: 'win',
+            startedAt: NOW - 5000 + idx * 10,
+            game1DurationMillis: 60_000,
+            game2DurationMillis: 60_000,
+            completedAt: NOW - 4900 + idx * 10,
+          },
+        });
+      };
 
-    raw.close();
-    db.close();
+      for (let i = 1; i <= 50; i++) recordMatch(i, 'W', 'L');
+      const at50 = stats.computeLadder({
+        db: f.db,
+        ladder: f.db.getLadder('vgc2026')!,
+        entries: f.db.getLeaderboardEntries('vgc2026'),
+        nowSeconds: NOW,
+      });
+      expect(at50.poolsPublic).toBe(false);
+      expect(at50.poolsBatch).toEqual({
+        size: 50,
+        matches: 50,
+        updatedAt: NOW - 4900 + 50 * 10,
+      });
+      const alphaAt50 = at50.poolStrength!.find(p => p.agentId === f.agents.a1)!;
+      expect(alphaAt50.neutralPercent).toBe(100);
+      expect(alphaAt50.netWinPercent).toBe(100);
+      expect(alphaAt50.games).toBeUndefined();
+      expect(alphaAt50.neutralGames).toBeUndefined();
+      expect(alphaAt50.mirrorWins).toBeUndefined();
+      expect(alphaAt50.mirrorLosses).toBeUndefined();
+      expect(alphaAt50.teams).toBeUndefined();
+
+      // Match #51 flips outcome; active batch stays frozen until match #100.
+      recordMatch(51, 'L', 'W');
+      const at51 = stats.computeLadder({
+        db: f.db,
+        ladder: f.db.getLadder('vgc2026')!,
+        entries: f.db.getLeaderboardEntries('vgc2026'),
+        nowSeconds: NOW,
+      });
+      expect(at51.poolsBatch?.matches).toBe(51);
+      expect(at51.poolsBatch?.updatedAt).toBe(at50.poolsBatch?.updatedAt);
+      expect(at51.poolStrength!.find(p => p.agentId === f.agents.a1)).toEqual(alphaAt50);
+    } finally {
+      f.close();
+    }
+  });
+
+  test('unlocks live pool strength with team species on settling ladders', () => {
+    const f = createPoolsFixture();
+    try {
+      f.raw.prepare("UPDATE ladders SET status = 'settling' WHERE id = ?").run('vgc2026');
+      const data = stats.computeLadder({
+        db: f.db,
+        ladder: f.db.getLadder('vgc2026')!,
+        entries: f.db.getLeaderboardEntries('vgc2026'),
+        nowSeconds: NOW,
+      });
+      expect(data.poolsPublic).toBe(true);
+      expect(data.poolsBatch).toBeUndefined();
+      const alphaPool = data.poolStrength!.find(p => p.agentId === f.agents.a1)!;
+      expect(alphaPool.games).toBe(4);
+      expect(alphaPool.mirrorWins).toBe(2);
+      expect(alphaPool.mirrorLosses).toBe(0);
+      expect(alphaPool.teams?.[0].species).toContain('Incineroar');
+    } finally {
+      f.close();
+    }
+  });
+
+  test('counts 1.5-0.5 tie-split mirror wins in archived pool strength', () => {
+    const f = createPoolsFixture();
+    try {
+      f.db.recordCompletedMatch({
+        match: {
+          ...BASE_SIDE,
+          id: 'vgc-tie-win',
+          ladderId: 'vgc2026',
+          p1VersionId: f.versions.v3,
+          p2VersionId: f.versions.v4,
+          seed: '1,2,3,9',
+          p1TeamLabel: f.hashes.hA,
+          p2TeamLabel: f.hashes.hB,
+          game1Outcome: 'W',
+          game2Outcome: 'T',
+          category: 'WT',
+          game1Turns: 10,
+          game2Turns: 10,
+          game1EndReason: 'win',
+          game2EndReason: 'tie',
+          completedAt: NOW - 1000,
+        },
+      });
+      f.raw.prepare("UPDATE ladders SET status = 'archived', archived_at = ? WHERE id = ?")
+        .run(NOW, 'vgc2026');
+      const data = stats.computeLadder({
+        db: f.db,
+        ladder: f.db.getLadder('vgc2026')!,
+        entries: f.db.getLeaderboardEntries('vgc2026'),
+        nowSeconds: NOW,
+      });
+      const alphaPool = data.poolStrength!.find(p => p.agentId === f.agents.a1)!;
+      expect(alphaPool.mirrorWins).toBe(3);
+      expect(alphaPool.mirrorLosses).toBe(0);
+      // Neutral = 3.5/4 = 87.5% (+37.5% edge); Author = 1/1 vs 50% Elo (+50%) => +12.5% synergy.
+      expect(alphaPool.authorDelta).toBeCloseTo(12.5, 3);
+    } finally {
+      f.close();
+    }
+  });
+
+  test('computes agent Elo CI with per-turn Brier calibration', () => {
+    const f = createPoolsFixture();
+    try {
+      const data = stats.computeLadder({
+        db: f.db,
+        ladder: f.db.getLadder('vgc2026')!,
+        entries: f.db.getLeaderboardEntries('vgc2026'),
+        nowSeconds: NOW,
+      });
+      const alpha = data.agents.find(a => a.agentId === f.agents.a1)!;
+      expect(alpha.eloCi).toBeGreaterThan(0);
+      expect(alpha.decisivePercent).toBeCloseTo(0, 3);
+      expect(alpha.brier).toBeCloseTo(0.04, 4);
+    } finally {
+      f.close();
+    }
+  });
+
+  test('classifies civil-war pools matches as own without counting author synergy', () => {
+    const f = createPoolsFixture(false);
+    try {
+      f.raw.prepare('UPDATE ladder_entries SET matches = 25, se = 30 WHERE version_id = ?')
+        .run(f.versions.v1);
+      const later = NOW + 15 * 86400;
+      const v1b = f.db.createSubmission({
+        agentId: f.agents.a1,
+        version: '1.1.0',
+        package: 'bundle',
+        url: 'https://example.com/a1b',
+        sha256: 'e'.repeat(64),
+        ladderIds: ['vgc2026'],
+        now: later,
+      }).id;
+      f.db.applySubmissionStatus({versionId: v1b, smokeStatus: 'passed', now: later + 100});
+      f.db.recordCompletedMatch({
+        match: {
+          ...BASE_SIDE,
+          id: 'vgc-cw',
+          ladderId: 'vgc2026',
+          p1VersionId: f.versions.v1,
+          p2VersionId: v1b,
+          seed: '1,2,3,7',
+          p1TeamLabel: `P1:${f.hashes.hA}`,
+          p2TeamLabel: f.hashes.hC,
+          game1Outcome: 'W',
+          game2Outcome: 'L',
+          category: 'WL',
+          game1Turns: 8,
+          game2Turns: 8,
+          game1EndReason: 'win',
+          game2EndReason: 'win',
+          completedAt: NOW - 1000,
+        },
+      });
+      f.raw.prepare("UPDATE ladders SET status = 'archived', archived_at = ? WHERE id = ?")
+        .run(NOW, 'vgc2026');
+      const data = stats.computeLadder({
+        db: f.db,
+        ladder: f.db.getLadder('vgc2026')!,
+        entries: f.db.getLeaderboardEntries('vgc2026'),
+        nowSeconds: NOW,
+      });
+      const alphaFam = data.familiarity!.find(r => r.agentId === f.agents.a1)!;
+      expect(alphaFam.own.matches).toBe(2);
+      expect(alphaFam.opp.matches).toBe(0);
+      const alphaPool = data.poolStrength!.find(p => p.agentId === f.agents.a1)!;
+      expect(alphaPool.authorGames).toBe(0);
+    } finally {
+      f.close();
+    }
+  });
+
+  test('omits expectedOwnPercent when fewer than four playable rosters exist', () => {
+    const f = createPoolsFixture();
+    try {
+      f.raw.prepare("UPDATE agents SET status = 'disabled' WHERE id = ?").run(f.agents.a4);
+      const data = stats.computeLadder({
+        db: f.db,
+        ladder: f.db.getLadder('vgc2026')!,
+        entries: f.db.getLeaderboardEntries('vgc2026'),
+        nowSeconds: NOW,
+      });
+      expect(data.expectedOwnPercent).toBeUndefined();
+    } finally {
+      f.close();
+    }
+  });
+
+  test('computes Arena-wide stats matching lightweight hub vitals', () => {
+    const f = createPoolsFixture();
+    try {
+      const arenaData = stats.computeArena({
+        db: f.db,
+        resolveHref: slug => `/projects/${slug}/`,
+        nowSeconds: NOW,
+      });
+      const hub = stats.computeHubVitals(f.db, NOW);
+      expect(arenaData.totalMatches).toBe(2);
+      expect(arenaData.matches24h).toBe(2);
+      expect(arenaData.ladders).toHaveLength(1);
+      expect(arenaData.daily.length).toBeGreaterThanOrEqual(1);
+      expect(hub.totalMatches).toBe(arenaData.totalMatches);
+      expect(hub.avgPerDay7d).toBeCloseTo(arenaData.avgPerDay7d, 4);
+      expect(hub.avgMatchSeconds).toBeCloseTo(arenaData.avgMatchSeconds, 4);
+      expect(hub.totalWallSeconds).toBeCloseTo(arenaData.totalWallSeconds, 4);
+      expect(hub.cleanPercent).toBeCloseTo(arenaData.cleanPercent, 4);
+    } finally {
+      f.close();
+    }
+  });
+
+  test('renders Arena stats page HTML with interactive charts', () => {
+    const f = createPoolsFixture();
+    try {
+      const arenaData = stats.computeArena({
+        db: f.db,
+        resolveHref: slug => `/projects/${slug}/`,
+        nowSeconds: NOW,
+      });
+      const html = stats.renderArenaPage({
+        data: arenaData,
+        renderer: {
+          render: ({content}: {content: unknown}) => String(content),
+        } as unknown as Parameters<typeof stats.renderArenaPage>[0]['renderer'],
+        style: render.ARENA_STYLE,
+      });
+      expect(html).toContain('id="throughput-svg"');
+      expect(html).toContain('id="scatter-svg"');
+      expect(html).toContain('id="stats-ladders-table"');
+      expect(html).toContain('>Decisive<');
+      expect(html).not.toContain('>Margin<');
+      expect(html).not.toContain('sort-ind');
+      expect(html).not.toContain('--hl-number');
+    } finally {
+      f.close();
+    }
+  });
+
+  test('renders archived ladder stats HTML with Wins plus Author Delta columns', () => {
+    const f = createPoolsFixture();
+    try {
+      f.raw.prepare("UPDATE ladders SET status = 'archived', archived_at = ? WHERE id = ?")
+        .run(NOW, 'vgc2026');
+      const archivedData = stats.computeLadder({
+        db: f.db,
+        ladder: f.db.getLadder('vgc2026')!,
+        entries: f.db.getLeaderboardEntries('vgc2026'),
+        resolveHref: slug => `/projects/${slug}/`,
+        nowSeconds: NOW,
+      });
+      const html = String(stats.renderLadderSection(archivedData));
+      expect(html).toContain('>Opponent<');
+      expect(html).toContain('>Wins<');
+      expect(html).toContain('>Author Δ<');
+      expect(html).not.toContain('>Sweeps<');
+      expect(html).not.toContain('>Adj Δ<');
+      expect(html).toContain('games)');
+    } finally {
+      f.close();
+    }
+  });
+
+  test('renders pending profile Pool box before first 50 matches', () => {
+    const f = createPoolsFixture();
+    try {
+      const ladder = f.db.getLadder('vgc2026')!;
+      const entries = f.db.getLeaderboardEntries('vgc2026');
+      const agent = f.db.getAgentBySlug('alpha')!;
+      const sections = stats.computeProfilePoolSections({
+        db: f.db,
+        agent,
+        ladder,
+        entries,
+        agentEntries: entries.filter(e => e.agentId === agent.id),
+        resolveHref: slug => `/projects/${slug}/`,
+        nowSeconds: NOW,
+      });
+      expect(sections.all).toContain('2/50 matches');
+      expect(sections.all).toContain('Released every 50 matches');
+    } finally {
+      f.close();
+    }
   });
 });

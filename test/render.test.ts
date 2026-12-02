@@ -1829,28 +1829,78 @@ describe('tournament SSR views', () => {
       expect(tourney4Html).toContain('data-total-games="3"');
       expect(tourney4Html).toContain('data-same-seats="1"');
     });
+});
 
-  test('renders match Elo deltas on /arena/battles/ and /projects/<slug>', async () => {
-    const ent = db.getTournamentEntrants('4');
-    const p1Ver = ent[0].versionId;
-    const p2Ver = ent[1].versionId;
+describe('ladder match Elo deltas and stats routes', () => {
+  let tmpDir: string;
+  let tmpPublic: string;
+  let db: db.Database;
+  let h: RenderHarness;
 
+  beforeAll(async () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-render-stats-'));
+    tmpPublic = path.join(tmpDir, 'public');
+    seedStaticPublicAssets(tmpPublic);
+    db = new Database(':memory:', {now: DAY_1});
+    db.syncLadders(undefined, DAY_1);
+    db.db.prepare("UPDATE ladders SET status = 'upcoming'").run();
+    syncTestProjects(db, path.join(tmpDir, 'avatars'), DAY_1);
     forceLadderActive(db, 'gen1ou20261109');
-    playMatch(db, 'gen1ou20261109', p1Ver, p2Ver, 'W', 'T', DAY_3 + 100);
-    playMatch(db, 'gen1ou20261109', p1Ver, p2Ver, 'L', 'T', DAY_3 + 105);
+    const vFoul = createVersionAndPassSmoke(db, 'foul-play', '1.4.0', ['gen1ou20261109'], DAY_1);
+    const vMeta = createVersionAndPassSmoke(db, 'metamon', '1.3.0', ['gen1ou20261109'], DAY_1);
+    playMatch(db, 'gen1ou20261109', vFoul, vMeta, 'W', 'T', DAY_3 + 100);
+    playMatch(db, 'gen1ou20261109', vFoul, vMeta, 'L', 'T', DAY_3 + 105);
+    h = await startRenderHarness({db, publicDir: tmpPublic, now: NOW});
+  });
 
+  afterAll(async () => {
+    await h.close();
+    db.close();
+    fs.rmSync(tmpDir, {recursive: true, force: true});
+  });
+
+  test('renders match Elo deltas on /arena/battles/', async () => {
     const battlesHtml = await h.getText('/arena/battles/');
     expect(battlesHtml).toContain('<strong>1.5</strong>–0.5');
     expect(battlesHtml).toContain('0.5–<strong>1.5</strong>');
     expect(battlesHtml).toMatch(/<span class="elo-delta yes" title="\d+ → \d+">\+\d+<\/span>/);
     expect(battlesHtml).toMatch(/<span class="elo-delta no" title="\d+ → \d+">-\d+<\/span>/);
     expect(battlesHtml).toContain('formatEloDeltaHtml');
+  });
 
+  test('renders match Elo deltas on /projects/<slug>', async () => {
     const profileHtml = await h.getText('/projects/foul-play/');
     expect(profileHtml).toMatch(
       /<span class="elo-delta (yes|no)" title="\d+ → \d+">[+-]\d+<\/span>/
     );
     expect(profileHtml).toContain('formatEloDeltaHtml');
+  });
+
+  test('serves /arena/stats/ HTML with KPI overview', async () => {
+    const html = await h.getText('/arena/stats/');
+    expect(html).toContain('id="throughput-svg"');
+    expect(html).toContain('id="scatter-svg"');
+    expect(html).toContain('id="stats-ladders-table"');
+  });
+
+  test('serves matching /arena/stats.json mirror at /arena/stats/index.json', async () => {
+    const dot = await h.getJson('/arena/stats.json');
+    const idx = await h.getJson('/arena/stats/index.json');
+    expect(dot).toEqual(idx);
+    expect((dot as {totalMatches: number}).totalMatches).toBeGreaterThanOrEqual(2);
+  });
+
+  test('includes ladder stats in /arena/ladders/rby.json', async () => {
+    const doc = await h.getJson('/arena/ladders/rby.json') as {stats?: {summary: {matches: number}}};
+    expect(doc.stats?.summary.matches).toBeGreaterThanOrEqual(2);
+  });
+
+  test('includes per-ladder metrics in /projects/foul-play.json', async () => {
+    const doc = await h.getJson('/projects/foul-play.json') as {
+      ladders: Array<{slot: string; metrics?: {matches: number}}>;
+    };
+    const rby = doc.ladders.find(l => l.slot === 'rby');
+    expect(rby?.metrics?.matches).toBeGreaterThanOrEqual(2);
   });
 });
 
