@@ -1513,12 +1513,12 @@ export function getArenaHubMetrics(
     FROM matches
     WHERE ladder_id IN (${placeholders})
   `).get(cutoff7d, ...ladderIds) as {
-    total_matches: number;
-    matches_7d: number;
-    first_completed_at: number | null;
-    total_wall_seconds: number;
-    clean_games: number;
-  } | undefined;
+      total_matches: number;
+      matches_7d: number;
+      first_completed_at: number | null;
+      total_wall_seconds: number;
+      clean_games: number;
+    } | undefined;
   return {
     totalMatches: Number(row?.total_matches ?? 0),
     matches7d: Number(row?.matches_7d ?? 0),

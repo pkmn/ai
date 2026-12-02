@@ -1891,14 +1891,14 @@ describe('ladder match Elo deltas and stats routes', () => {
   });
 
   test('includes ladder stats in /arena/ladders/rby.json', async () => {
-    const doc = await h.getJson('/arena/ladders/rby.json') as {stats?: {summary: {matches: number}}};
+    const doc = await h.getJson<{stats?: {summary: {matches: number}}}>('/arena/ladders/rby.json');
     expect(doc.stats?.summary.matches).toBeGreaterThanOrEqual(2);
   });
 
   test('includes per-ladder metrics in /projects/foul-play.json', async () => {
-    const doc = await h.getJson('/projects/foul-play.json') as {
+    const doc = await h.getJson<{
       ladders: Array<{slot: string; metrics?: {matches: number}}>;
-    };
+    }>('/projects/foul-play.json');
     const rby = doc.ladders.find(l => l.slot === 'rby');
     expect(rby?.metrics?.matches).toBeGreaterThanOrEqual(2);
   });

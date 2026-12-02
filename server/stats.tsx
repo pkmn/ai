@@ -792,8 +792,12 @@ function computePoolsAnalytics(
   for (let matchIdx = 0; matchIdx < matches.length; matchIdx++) {
     const m = matches[matchIdx];
     const [g1, g2] = m.games;
-    if (!agentInfo.has(m.p1.agentId)) agentInfo.set(m.p1.agentId, {slug: m.p1.slug, name: m.p1.name});
-    if (!agentInfo.has(m.p2.agentId)) agentInfo.set(m.p2.agentId, {slug: m.p2.slug, name: m.p2.name});
+    if (!agentInfo.has(m.p1.agentId)) {
+      agentInfo.set(m.p1.agentId, {slug: m.p1.slug, name: m.p1.name});
+    }
+    if (!agentInfo.has(m.p2.agentId)) {
+      agentInfo.set(m.p2.agentId, {slug: m.p2.slug, name: m.p2.name});
+    }
 
     const p1Score = matchScoreForP1(m.category);
     const p2Score = 1 - p1Score;
@@ -1506,16 +1510,25 @@ export function computeProfilePoolSections(opts: {
   const idx = pools.poolStrength.findIndex(p => p.agentId === agent.id);
   const sharedPool: ProfilePoolMetrics = {
     ...(idx >= 0
-      ? {poolStrength: pools.poolStrength[idx], poolRank: idx + 1, poolTotal: pools.poolStrength.length}
+      ? {
+        poolStrength: pools.poolStrength[idx],
+        poolRank: idx + 1,
+        poolTotal: pools.poolStrength.length,
+      }
       : {}),
-    ...(pools.expectedOwnPercent !== undefined ? {expectedOwnPercent: pools.expectedOwnPercent} : {}),
+    ...(pools.expectedOwnPercent !== undefined
+      ? {expectedOwnPercent: pools.expectedOwnPercent}
+      : {}),
     poolsPublic: pools.poolsPublic,
     ...(pools.poolsBatch ? {poolsBatch: pools.poolsBatch} : {}),
     generatedAt: nowSeconds,
   };
 
   const allFam = pools.familiarity.find(f => f.agentId === agent.id);
-  const allNode = renderProfilePoolSection({...sharedPool, ...(allFam ? {familiarity: allFam} : {})});
+  const allNode = renderProfilePoolSection({
+    ...sharedPool,
+    ...(allFam ? {familiarity: allFam} : {}),
+  });
   pool.all = allNode ? String(allNode) : '';
 
   for (const e of agentEntries) {
@@ -2308,7 +2321,8 @@ export function renderProfilePoolSection(metrics: ProfilePoolMetrics | undefined
                         poolsPublic && p.neutralGames !== undefined
                           ? `Game win rate under third-party pilots (${p.neutralGames} games, ` +
                             'excludes author\'s own matches)'
-                          : 'Game win rate under third-party pilots (excludes author\'s own matches)'
+                          : 'Game win rate under third-party pilots ' +
+                            '(excludes author\'s own matches)'
                       }
                     >
                       <td><strong>Neutral</strong></td>
@@ -2554,10 +2568,10 @@ const ARENA_STATS_CLIENT_SCRIPT = `
     const maxElo = Math.ceil((Math.max(...elos) + 60) / 100) * 100;
     const logSpan = Math.max(0.01, maxLog - minLog);
     const eloSpan = Math.max(1, maxElo - minElo);
-    const xOf = ms => Math.max(
-      padL,
-      Math.min(padL + plotW, padL + ((Math.log10(Math.max(minMillis, ms)) - minLog) / logSpan) * plotW)
-    );
+    const xOf = ms => {
+      const frac = (Math.log10(Math.max(minMillis, ms)) - minLog) / logSpan;
+      return Math.max(padL, Math.min(padL + plotW, padL + frac * plotW));
+    };
     const yOf = elo => padT + plotH - ((elo - minElo) / eloSpan) * plotH;
 
     const bySpeed = pts.slice().sort(
