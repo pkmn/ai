@@ -1249,6 +1249,7 @@ const PRIOR_ELO_STD = 350;
 export interface PrecisionTarget {
   label?: string;
   ci95: number;
+  targetSe?: number;
   minMatches?: number;
 }
 
@@ -1275,10 +1276,11 @@ export interface EloPrecisionProjection {
 }
 
 export function estimateMatchInfoPerMatch(matches: number, se: number): number {
+  if (!Number.isFinite(matches) || !Number.isFinite(se) || matches <= 0) return MATCH_INFO_PRIOR;
   const priorPrec = 1 / (PRIOR_ELO_STD * PRIOR_ELO_STD);
   const clampedSe = Math.max(1, Math.min(PRIOR_ELO_STD, se));
   const precNow = 1 / (clampedSe * clampedSe);
-  if (matches <= 0 || precNow <= priorPrec) return MATCH_INFO_PRIOR;
+  if (precNow <= priorPrec) return MATCH_INFO_PRIOR;
   const empirical = (precNow - priorPrec) / matches;
   // Blend empirical Fisher precision toward the canonical Davidson prior over the first 10 matches.
   const weight = Math.min(1, matches / 10);
@@ -1292,6 +1294,14 @@ export function projectMatchesForCi95(
   ci95: number,
   minMatches = 0
 ): number {
+  if (
+    !Number.isFinite(matches) ||
+    !Number.isFinite(se) ||
+    !Number.isFinite(infoPerMatch) ||
+    !Number.isFinite(ci95)
+  ) {
+    return 0;
+  }
   const targetSe = Math.max(1, ci95 / 1.96);
   const precNow = 1 / Math.max(1, se * se);
   const precTarget = 1 / (targetSe * targetSe);
@@ -1340,6 +1350,7 @@ export function projectEloPrecision(opts: {
       {
         label: 'Settlement',
         ci95: Math.round(SETTLED_MAX_SE * 1.96),
+        targetSe: SETTLED_MAX_SE,
         minMatches: SETTLED_MIN_MATCHES,
       },
       {ci95: 40},
@@ -1348,10 +1359,10 @@ export function projectEloPrecision(opts: {
     ];
   const spec = opts.targets ?? defaultTargets;
   const targets: PrecisionProjectionRow[] = spec.map(t => {
-    const targetSe = t.ci95 / 1.96;
+    const targetSe = t.targetSe ?? t.ci95 / 1.96;
     const matchesNeeded = t.label === 'Settlement' && settled
       ? 0
-      : projectMatchesForCi95(matches, se, infoPerMatch, t.ci95, t.minMatches ?? 0);
+      : projectMatchesForCi95(matches, se, infoPerMatch, targetSe * 1.96, t.minMatches ?? 0);
     const estimatedDays = rate !== undefined && matchesNeeded > 0
       ? matchesNeeded / rate
       : matchesNeeded === 0

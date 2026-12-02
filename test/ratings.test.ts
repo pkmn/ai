@@ -1277,4 +1277,23 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
     expect(settled.targets.map(t => t.ci95)).toEqual([40, 30, 20]);
     expect(settled.targets[0].matchesNeeded).toBeGreaterThan(0);
   });
+
+  test('projectEloPrecision uses exact SETTLED_MAX_SE for Settlement target row', () => {
+    const proj = ratings.projectEloPrecision({
+      matches: 30,
+      se: 30.05,
+      matchesPerDay: 2,
+      nowSeconds: 1_762_800_000,
+    });
+    expect(proj.settled).toBe(false);
+    expect(proj.settlementMatchesNeeded).toBeGreaterThan(0);
+    expect(proj.targets[0].targetSe).toBe(ratings.SETTLED_MAX_SE);
+    expect(proj.targets[0].matchesNeeded).toBe(proj.settlementMatchesNeeded);
+  });
+
+  test('estimateMatchInfoPerMatch falls back to prior on non-finite inputs', () => {
+    expect(ratings.estimateMatchInfoPerMatch(Number.NaN, 30)).toBe(ratings.MATCH_INFO_PRIOR);
+    expect(ratings.estimateMatchInfoPerMatch(10, Number.NaN)).toBe(ratings.MATCH_INFO_PRIOR);
+    expect(ratings.projectMatchesForCi95(10, Number.NaN, 1e-4, 40)).toBe(0);
+  });
 });
