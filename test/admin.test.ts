@@ -47,6 +47,7 @@ const SHA_B = '2b1904fa0000000000000000000000000000000000000000000000002b1904fa'
 describe('/admin dashboard & API', () => {
   let db: Database;
   let server: http.Server;
+  let currentApp: polka.Polka | undefined;
   let baseUrl: string;
   let now: number;
   let arenaHandle: arena.Handle;
@@ -54,6 +55,30 @@ describe('/admin dashboard & API', () => {
   let traffic: system.TrafficTracker;
   let discordRoleMembers: Map<number, discord.AgentDiscordMember[]>;
   const ARENA_SECRET = 'test-admin-arena-secret';
+
+  // Reuse a single listening TCP socket across sequential tests so rapid ephemeral-port churn +
+  // `closeAllConnections()` never trips macOS loopback TIME_WAIT ETIMEDOUT.
+  beforeAll(async () => {
+    server = http.createServer((req, res) => {
+      if (!currentApp) {
+        res.statusCode = 503;
+        res.end('No active test app');
+        return;
+      }
+      void currentApp.handler(req as polka.Request, res);
+    });
+    server.keepAliveTimeout = 65_000;
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const addr = server.address() as {port: number};
+    baseUrl = `http://127.0.0.1:${addr.port}`;
+  });
+
+  afterAll(async () => {
+    currentApp = undefined;
+    const closed = new Promise<void>(resolve => server.close(() => resolve()));
+    server.closeAllConnections();
+    await closed;
+  });
 
   const cookieFor = (login: string, id = 1001) => {
     const token = auth.signToken(
@@ -63,7 +88,7 @@ describe('/admin dashboard & API', () => {
     return `${auth.SESSION_COOKIE}=${encodeURIComponent(token)}`;
   };
 
-  beforeEach(async () => {
+  beforeEach(() => {
     now = 1_760_000_000;
     db = new Database(':memory:');
     db.syncLadders(undefined, now);
@@ -109,19 +134,13 @@ describe('/admin dashboard & API', () => {
     });
     notifyHb = immediate => adminHandle.notifyHeartbeat(immediate);
     notifyQueue = immediate => adminHandle.notifySmokeQueue(immediate);
-
-    server = http.createServer((req, res) => app.handler(req as polka.Request, res));
-    server.keepAliveTimeout = 65_000;
-    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
-    const addr = server.address() as {port: number};
-    baseUrl = `http://127.0.0.1:${addr.port}`;
+    currentApp = app;
   });
 
-  afterEach(async () => {
+  afterEach(() => {
+    currentApp = undefined;
     adminHandle.close();
     arenaHandle.close();
-    server.closeAllConnections();
-    await new Promise<void>(resolve => server.close(() => resolve()));
     db.close();
   });
 
