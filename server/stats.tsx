@@ -2533,15 +2533,18 @@ const ARENA_STATS_CLIENT_SCRIPT = `
     }
     const W = 780, H = 195, padL = 44, padR = 24, padT = 14, padB = 26;
     const plotW = W - padL - padR, plotH = H - padT - padB;
-    const minMs = Math.max(5, Math.min(...pts.map(p => p.meanTurnMillis)) * 0.7);
-    const maxMs = Math.max(minMs * 4, Math.max(...pts.map(p => p.meanTurnMillis)) * 1.35);
-    const minLog = Math.log10(minMs), maxLog = Math.log10(maxMs);
+    const minMillis = Math.max(0.7, Math.min(...pts.map(p => p.meanTurnMillis)) * 0.7);
+    const maxMillis = Math.max(minMillis * 4, Math.max(...pts.map(p => p.meanTurnMillis)) * 1.35);
+    const minLog = Math.log10(minMillis), maxLog = Math.log10(maxMillis);
     const elos = pts.map(p => p.elo);
     const minElo = Math.floor((Math.min(...elos) - 60) / 100) * 100;
     const maxElo = Math.ceil((Math.max(...elos) + 60) / 100) * 100;
     const logSpan = Math.max(0.01, maxLog - minLog);
     const eloSpan = Math.max(1, maxElo - minElo);
-    const xOf = ms => padL + ((Math.log10(Math.max(1, ms)) - minLog) / logSpan) * plotW;
+    const xOf = ms => Math.max(
+      padL,
+      Math.min(padL + plotW, padL + ((Math.log10(Math.max(minMillis, ms)) - minLog) / logSpan) * plotW)
+    );
     const yOf = elo => padT + plotH - ((elo - minElo) / eloSpan) * plotH;
 
     const bySpeed = pts.slice().sort(
@@ -2567,7 +2570,9 @@ const ARENA_STATS_CLIENT_SCRIPT = `
         '" text-anchor="end" font-size="11" fill="currentColor" fill-opacity="0.55">' +
         e + '</text>';
     }
-    [10, 25, 50, 100, 250, 500, 1000, 2500].filter(v => v >= minMs && v <= maxMs).forEach(ms => {
+    [1, 2, 5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000]
+      .filter(v => v >= minMillis && v <= maxMillis)
+      .forEach(ms => {
       const x = xOf(ms);
       svg += '<line x1="' + x.toFixed(1) + '" x2="' + x.toFixed(1) + '" y1="' + padT +
         '" y2="' + (padT + plotH) + '" stroke="currentColor" stroke-opacity="0.08" />';
@@ -2608,8 +2613,9 @@ const ARENA_STATS_CLIENT_SCRIPT = `
         {tx: cx + r + 5, ty: cy + r + 12, anchor: 'start', bx: cx + r + 5, by: cy + r + 1},
         {tx: cx - r - 5, ty: cy + r + 12, anchor: 'end', bx: cx - r - 5 - lw, by: cy + r + 1},
       ].filter(c => c.bx >= padL && c.bx + lw <= W - 4 && c.by >= 2 && c.by + lh <= H - 18);
+      const fallbackBx = Math.max(padL, Math.min(W - 4 - lw, cx + r + 4));
       const pick = cands.find(c => !overlaps(c.bx, c.by, lw, lh)) || cands[0] || {
-        tx: cx + r + 4, ty: cy + 3.5, anchor: 'start', bx: cx + r + 4, by: cy - 6,
+        tx: fallbackBx, ty: cy + 3.5, anchor: 'start', bx: fallbackBx, by: cy - 6,
       };
       placed.push({x: pick.bx, y: pick.by, w: lw, h: lh});
       svg += '<text x="' + pick.tx.toFixed(1) + '" y="' + pick.ty.toFixed(1) +
