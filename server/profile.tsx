@@ -846,7 +846,7 @@ function renderVersionsPane(opts: {
 
           const proj = projections.get(e.versionId);
           const customDefaultCi = proj
-            ? Math.max(5, Math.floor((proj.ci95 - 1) / 5) * 5)
+            ? Math.min(350, Math.max(5, Math.floor((proj.ci95 - 1) / 5) * 5))
             : 30;
           const customNeeded = proj
             ? ratings.projectMatchesForCi95(e.matches, e.se, proj.infoPerMatch, customDefaultCi)
@@ -971,7 +971,9 @@ function renderVersionsPane(opts: {
                           <span className='battle-detail-sub'>
                             {proj.matchesPerDay !== undefined
                               ? `~${proj.matchesPerDay.toFixed(1)}/d`
-                              : (proj.settled ? 'Settled' : `${e.matches}/25`)}
+                              : (proj.settled
+                                ? 'Settled'
+                                : `${e.matches}/${ratings.SETTLED_MIN_MATCHES}`)}
                           </span>
                         </div>
                         {proj.targets.map(t => (
@@ -1009,7 +1011,6 @@ function renderVersionsPane(opts: {
                               step={5}
                               value={customDefaultCi}
                               aria-label='Target 95% confidence interval in Elo'
-                              data-matches={e.matches}
                               data-se={e.se.toFixed(3)}
                               data-info={proj.infoPerMatch.toExponential(6)}
                               data-rate={proj.matchesPerDay?.toFixed(4) ?? ''}
@@ -2527,7 +2528,8 @@ function buildProfileScript(
         if (rate > 0) {
           const estEpoch = nowTs + Math.round((need / rate) * 86400);
           const d = new Date(estEpoch * 1000);
-          const dateStr = d.toLocaleDateString('en-US', {month: 'short', day: 'numeric'});
+          const pad2 = n => (n < 10 ? '0' : '') + n;
+          const dateStr = d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
           html += ' <span class="muted">(' + esc(dateStr) + ')</span>';
         }
         out.innerHTML = html;
