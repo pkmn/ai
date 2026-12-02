@@ -107,11 +107,11 @@ export interface PoolStrengthRow {
   games: number;
   neutralGames: number;
   neutralPercent?: number;
-  skillAdjDelta?: number;
   sweepsWon: number;
   sweepsLost: number;
   authorGames: number;
   authorPercent?: number;
+  authorDelta?: number;
   allGamesPercent?: number;
   teams?: IndividualTeam[];
 }
@@ -692,11 +692,11 @@ function computePoolsAnalytics(
     allScore: number;
     neutralGames: number;
     neutralScore: number;
-    neutralExpected: number;
     sweepsWon: number;
     sweepsLost: number;
     authorGames: number;
     authorScore: number;
+    authorExpected: number;
     byTeam: Map<number, {
       teamIndex: number;
       packed: string;
@@ -717,11 +717,11 @@ function computePoolsAnalytics(
         allScore: 0,
         neutralGames: 0,
         neutralScore: 0,
-        neutralExpected: 0,
         sweepsWon: 0,
         sweepsLost: 0,
         authorGames: 0,
         authorScore: 0,
+        authorExpected: 0,
         byTeam: new Map(),
       };
       poolByAgent.set(agentId, acc);
@@ -860,13 +860,14 @@ function computePoolsAnalytics(
       if (isNeutral) {
         pool.neutralGames += 2;
         pool.neutralScore += g1Win + g2Win;
-        pool.neutralExpected += g1Exp + g2Exp;
       } else if (g1PilotAgentId === authorId) {
         pool.authorGames++;
         pool.authorScore += g1Win;
+        pool.authorExpected += g1Exp;
       } else if (g1OppAgentId === authorId) {
         pool.authorGames++;
         pool.authorScore += g2Win;
+        pool.authorExpected += g2Exp;
       }
 
       if (poolsPublic && info.teamIndex !== undefined && info.packed !== undefined) {
@@ -968,10 +969,10 @@ function computePoolsAnalytics(
       const neutralPercent = p.neutralGames > 0
         ? (p.neutralScore / p.neutralGames) * 100
         : undefined;
-      const skillAdjDelta = p.neutralGames > 0
-        ? ((p.neutralScore - p.neutralExpected) / p.neutralGames) * 100
-        : undefined;
       const authorPercent = p.authorGames > 0 ? (p.authorScore / p.authorGames) * 100 : undefined;
+      const authorDelta = p.authorGames > 0 && neutralPercent !== undefined
+        ? ((p.authorScore - p.authorExpected) / p.authorGames) * 100 - (neutralPercent - 50)
+        : undefined;
       const allGamesPercent = p.games > 0 ? (p.allScore / p.games) * 100 : undefined;
       const teams = poolsPublic && p.byTeam.size > 0
         ? [...p.byTeam.values()]
@@ -999,11 +1000,11 @@ function computePoolsAnalytics(
         games: p.games,
         neutralGames: p.neutralGames,
         ...(neutralPercent !== undefined ? {neutralPercent} : {}),
-        ...(skillAdjDelta !== undefined ? {skillAdjDelta} : {}),
         sweepsWon: p.sweepsWon,
         sweepsLost: p.sweepsLost,
         authorGames: p.authorGames,
         ...(authorPercent !== undefined ? {authorPercent} : {}),
+        ...(authorDelta !== undefined ? {authorDelta} : {}),
         ...(allGamesPercent !== undefined ? {allGamesPercent} : {}),
         ...(teams ? {teams} : {}),
       };
@@ -1596,25 +1597,28 @@ function renderPoolStrengthTable(
               className='num sortable'
               data-col='3'
               data-type='num'
-              title='Actual minus Elo-expected win rate under neutral pilots'
-            >
-              Adj Δ
-            </th>
-            <th
-              className='num sortable'
-              data-col='4'
-              data-type='num'
               title='Blind-pair mirror sweeps won vs. lost (2–0 vs. 0–2)'
             >
               Sweeps
             </th>
             <th
               className='num sortable'
-              data-col='5'
+              data-col='4'
               data-type='num'
               title="Game win rate when piloted by the pool's own author"
             >
               Author
+            </th>
+            <th
+              className='num sortable'
+              data-col='5'
+              data-type='num'
+              title={
+                "Author piloting synergy: Author score minus Elo expectation, minus the pool's " +
+                'neutral edge (positive = author pilots its own teams better than neutral agents)'
+              }
+            >
+              Author Δ
             </th>
             <th
               className='num sortable'
@@ -1629,11 +1633,11 @@ function renderPoolStrengthTable(
         <tbody>
           {rows.map((p, idx) => {
             const hasTeams = poolsPublic && p.teams !== undefined && p.teams.length > 0;
-            const adjCls = p.skillAdjDelta === undefined
+            const deltaCls = p.authorDelta === undefined
               ? 'num muted'
-              : p.skillAdjDelta >= 2
+              : p.authorDelta >= 2
                 ? 'num hm-w2'
-                : p.skillAdjDelta <= -2
+                : p.authorDelta <= -2
                   ? 'num hm-l2'
                   : 'num';
             return (
@@ -1659,12 +1663,6 @@ function renderPoolStrengthTable(
                   >
                     <strong>{formatPct(p.neutralPercent)}</strong>
                   </td>
-                  <td
-                    className={adjCls}
-                    data-val={p.skillAdjDelta !== undefined ? p.skillAdjDelta.toFixed(2) : ''}
-                  >
-                    {formatSignedPct(p.skillAdjDelta)}
-                  </td>
                   <td className='num' data-val={String(p.sweepsWon - p.sweepsLost)}>
                     {p.sweepsWon}–{p.sweepsLost}
                   </td>
@@ -1673,6 +1671,12 @@ function renderPoolStrengthTable(
                     data-val={p.authorPercent !== undefined ? p.authorPercent.toFixed(2) : ''}
                   >
                     {formatPct(p.authorPercent)}
+                  </td>
+                  <td
+                    className={deltaCls}
+                    data-val={p.authorDelta !== undefined ? p.authorDelta.toFixed(2) : ''}
+                  >
+                    {formatSignedPct(p.authorDelta)}
                   </td>
                   <td className='num muted' data-val={String(p.games)}>
                     {p.games.toLocaleString('en-US')}
@@ -2127,26 +2131,34 @@ export function renderProfilePoolSection(metrics: ProfilePoolMetrics | undefined
                   <td><strong>Neutral</strong></td>
                   <td className='num'>
                     {formatPct(p.neutralPercent)}{' '}
-                    <span className='muted'>({formatSignedPct(p.skillAdjDelta)})</span>
-                  </td>
-                </tr>
-                <tr title='Blind-pair mirror sweeps won vs. lost by this pool'>
-                  <td><strong>Sweeps</strong></td>
-                  <td className='num'>
-                    {p.sweepsWon}–{p.sweepsLost}{' '}
                     {metrics.poolRank !== undefined && metrics.poolTotal !== undefined && (
                       <span className='muted'>(#{metrics.poolRank}/{metrics.poolTotal})</span>
                     )}
                   </td>
                 </tr>
+                <tr title='Blind-pair mirror sweeps won vs. lost by this pool'>
+                  <td><strong>Sweeps</strong></td>
+                  <td className='num'>
+                    {p.sweepsWon}–{p.sweepsLost}
+                  </td>
+                </tr>
                 <tr
                   title={
                     'Game win rate when piloted by this project\'s own agent ' +
-                    `(${p.authorGames} games)`
+                    `(${p.authorGames} games); delta is Author score minus Elo expectation ` +
+                    'minus the pool\'s neutral edge'
                   }
                 >
                   <td><strong>Author</strong></td>
-                  <td className='num'>{formatPct(p.authorPercent)}</td>
+                  <td className='num'>
+                    {formatPct(p.authorPercent)}
+                    {p.authorDelta !== undefined && (
+                      <>
+                        {' '}
+                        <span className='muted'>({formatSignedPct(p.authorDelta)})</span>
+                      </>
+                    )}
+                  </td>
                 </tr>
               </tbody>
             </table>

@@ -235,6 +235,7 @@ describe('stats & metrics', () => {
     expect(alphaPool.neutralPercent).toBeCloseTo(100, 3);
     expect(alphaPool.sweepsWon).toBe(2);
     expect(alphaPool.sweepsLost).toBe(0);
+    expect(alphaPool.authorDelta).toBeCloseTo(0, 3);
     // Privacy gate: individual teams MUST NOT be populated on active pools ladders.
     expect(alphaPool.teams).toBeUndefined();
 
