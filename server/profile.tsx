@@ -2,7 +2,13 @@ import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 
-import {AVATARS_DIR, RANKED_MAX_SE, RANKED_MIN_MATCHES, snapshotBucketAt} from '../db';
+import {
+  AVATARS_DIR,
+  RANKED_MAX_SE,
+  RANKED_MIN_MATCHES,
+  estimateVersionMatchesPerDay,
+  snapshotBucketAt,
+} from '../db';
 import type * as db from '../db';
 import {Renderer, header, injectLiveBanner} from '../static/build';
 import * as util from '../static/util';
@@ -2905,16 +2911,9 @@ function buildLadderProfileBundle(opts: {
   const projections = new Map<number, ratings.EloPrecisionProjection>();
   if (l.status === 'active' || l.status === 'settling') {
     const tp = db.getLadderThroughputStats(l.id, nowSec);
-    const activeCount = allEntries.filter(
-      r => r.role === 'champion' || r.role === 'challenger'
-    ).length;
     for (const e of agentEntries) {
       if ((e.role !== 'champion' && e.role !== 'challenger') || e.isAnchor) continue;
-      const rate = tp.versionMatchesPerDay.get(e.versionId) ?? (
-        tp.ladderMatchesPerDay > 0
-          ? tp.ladderMatchesPerDay * (2 / Math.max(2, activeCount))
-          : undefined
-      );
+      const rate = estimateVersionMatchesPerDay(tp, e.versionId);
       projections.set(
         e.versionId,
         ratings.projectEloPrecision({

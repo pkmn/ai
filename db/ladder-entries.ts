@@ -26,8 +26,8 @@ export type EntryRole = 'champion' | 'challenger' | 'retired' | 'quarantined';
 
 export const RANKED_MIN_MATCHES = 20;
 export const RANKED_MAX_SE = 40;
-export const SETTLED_MIN_MATCHES = 25;
-export const SETTLED_MAX_SE = 30;
+export const SETTLED_MIN_MATCHES = ratings.SETTLED_MIN_MATCHES;
+export const SETTLED_MAX_SE = ratings.SETTLED_MAX_SE;
 
 export interface ActiveEntryView {
   ladderId: string;

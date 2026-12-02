@@ -811,24 +811,6 @@ export function parsePackedTeamSets(
   return out;
 }
 
-export function formatPokepaste(sets: readonly PackedTeamSet[]): string {
-  return sets.map(s => {
-    const headerBase = s.name !== s.species ? `${s.name} (${s.species})` : s.species;
-    const genderPart = s.gender ? ` (${s.gender})` : '';
-    const itemPart = s.item ? ` @ ${s.item}` : '';
-    const lines = [`${headerBase}${genderPart}${itemPart}`];
-    if (s.ability) lines.push(`Ability: ${s.ability}`);
-    if (s.level !== undefined) lines.push(`Level: ${s.level}`);
-    if (s.shiny) lines.push('Shiny: Yes');
-    if (s.teraType) lines.push(`Tera Type: ${s.teraType}`);
-    if (s.evs) lines.push(`EVs: ${s.evs}`);
-    if (s.nature) lines.push(`${s.nature} Nature`);
-    if (s.ivs) lines.push(`IVs: ${s.ivs}`);
-    for (const mv of s.moves) lines.push(`- ${mv}`);
-    return lines.join('\n');
-  }).join('\n\n');
-}
-
 export type QualificationStatus = 'clinched' | 'eliminated' | 'contending';
 
 export interface RoundRobinQualification {
@@ -940,21 +922,22 @@ export function computeRoundRobinQualification(
   return out;
 }
 
+export interface SuperfinalSide {
+  entrant: db.TournamentEntrantView;
+  points: number;
+  wins: number;
+  needed: number;
+}
+
 export interface SuperfinalSummary {
-  p1: db.TournamentEntrantView;
-  p2: db.TournamentEntrantView;
-  p1Points: number;
-  p2Points: number;
-  p1Wins: number;
-  p2Wins: number;
+  p1: SuperfinalSide;
+  p2: SuperfinalSide;
   ties: number;
   played: number;
   total: number;
   clinchTarget: number;
   completed: boolean;
   clinchedBy?: 'p1' | 'p2';
-  p1Needed: number;
-  p2Needed: number;
 }
 
 export function computeSuperfinalSummary(
@@ -966,8 +949,8 @@ export function computeSuperfinalSummary(
   const byVer = new Map(entrants.map(e => [e.versionId, e]));
   const orderByVer = new Map(entrants.map((e, idx) => [e.versionId, idx]));
   const sfPair = sfPairs[0];
-  let p1: db.TournamentEntrantView | undefined;
-  let p2: db.TournamentEntrantView | undefined;
+  let p1Entrant: db.TournamentEntrantView;
+  let p2Entrant: db.TournamentEntrantView;
   let p1Wins = 0;
   let p2Wins = 0;
   let ties = 0;
@@ -978,14 +961,14 @@ export function computeSuperfinalSummary(
     if (!low || !high) return undefined;
     // Follow `entrants` ordering (already sorted by final_rank, points, S-B, Elo, seed).
     const lowFirst = (orderByVer.get(low.versionId) ?? 0) <= (orderByVer.get(high.versionId) ?? 0);
-    p1 = lowFirst ? low : high;
-    p2 = lowFirst ? high : low;
+    p1Entrant = lowFirst ? low : high;
+    p2Entrant = lowFirst ? high : low;
     p1Wins = lowFirst ? sfPair.lowWins : sfPair.highWins;
     p2Wins = lowFirst ? sfPair.highWins : sfPair.lowWins;
     ties = sfPair.ties;
   } else {
-    p1 = entrants[0];
-    p2 = entrants[1];
+    p1Entrant = entrants[0];
+    p2Entrant = entrants[1];
   }
 
   const played = p1Wins + p2Wins + ties;
@@ -1009,20 +992,14 @@ export function computeSuperfinalSummary(
   const p2Needed = clinchedBy || completed ? 0 : Math.max(0, clinchTarget - p2Points);
 
   return {
-    p1,
-    p2,
-    p1Points,
-    p2Points,
-    p1Wins,
-    p2Wins,
+    p1: {entrant: p1Entrant, points: p1Points, wins: p1Wins, needed: p1Needed},
+    p2: {entrant: p2Entrant, points: p2Points, wins: p2Wins, needed: p2Needed},
     ties,
     played,
     total,
     clinchTarget,
     completed,
     ...(clinchedBy ? {clinchedBy} : {}),
-    p1Needed,
-    p2Needed,
   };
 }
 
@@ -1128,8 +1105,8 @@ export function computeUpcomingTournamentMatches(opts: {
       out.push({
         code: `SF${g}`,
         stage: 'Superfinal',
-        p1: swap ? sfSummary.p2 : sfSummary.p1,
-        p2: swap ? sfSummary.p1 : sfSummary.p2,
+        p1: swap ? sfSummary.p2.entrant : sfSummary.p1.entrant,
+        p2: swap ? sfSummary.p1.entrant : sfSummary.p2.entrant,
         ...(avgMatchSeconds !== undefined && avgMatchSeconds > 0
           ? {etaSeconds: Math.round((idx + 1) * avgMatchSeconds)}
           : {}),
@@ -1275,17 +1252,6 @@ function renderPartyMinisprites(
   const speciesList = parsePackedTeamSpecies(packed);
   if (speciesList.length === 0) return undefined;
   if (opts?.ownerName && packed) {
-    const inner = speciesList.slice(0, 6).map(sp => {
-      const slug = util.speciesToMinispriteSlug(sp);
-      if (!slug) return undefined;
-      const abbr = util.speciesToMinispriteAbbr(sp);
-      const src = `https://www.smogon.com/forums/media/minisprites/${slug}.png`;
-      return (
-        <span title={sp} data-mon={abbr}>
-          <img src={src} alt={sp} title={sp} loading='lazy' />
-        </span>
-      );
-    });
     return (
       <button
         type='button'
@@ -1298,7 +1264,7 @@ function renderPartyMinisprites(
         aria-expanded='false'
         title={`Inspect ${opts.ownerName} full team`}
       >
-        {inner}
+        {util.renderSpeciesMinispriteNodes(speciesList)}
       </button>
     );
   }
@@ -1539,26 +1505,26 @@ function renderSuperfinalBannerNode(
   links: render.AgentLinkContext
 ): util.Child {
   if (!sf) return undefined;
-  const p1Href = render.resolveAgentHref(links, sf.p1.agentSlug, sf.p1.agentName);
-  const p2Href = render.resolveAgentHref(links, sf.p2.agentSlug, sf.p2.agentName);
+  const p1Href = render.resolveAgentHref(links, sf.p1.entrant.agentSlug, sf.p1.entrant.agentName);
+  const p2Href = render.resolveAgentHref(links, sf.p2.entrant.agentSlug, sf.p2.entrant.agentName);
   const unit = bestOf > 1 ? 'Match' : 'Game';
-  const fmtPts = (v: number) => (Number.isInteger(v) ? `${v}.0` : v.toFixed(1));
-  const p1Pct = sf.total > 0 ? Math.min(100, (sf.p1Points / sf.total) * 100) : 0;
-  const p2Pct = sf.total > 0 ? Math.min(100 - p1Pct, (sf.p2Points / sf.total) * 100) : 0;
+  const p1Pct = sf.total > 0 ? Math.min(100, (sf.p1.points / sf.total) * 100) : 0;
+  const p2Pct = sf.total > 0 ? Math.min(100 - p1Pct, (sf.p2.points / sf.total) * 100) : 0;
   const clinchLeft = sf.total > 0 ? Math.min(99, (sf.clinchTarget / sf.total) * 100) : 50.5;
   let clinchText: string;
   if (sf.clinchedBy === 'p1') {
-    clinchText = `${sf.p1.agentName} clinched`;
+    clinchText = `${sf.p1.entrant.agentName} clinched`;
   } else if (sf.clinchedBy === 'p2') {
-    clinchText = `${sf.p2.agentName} clinched`;
+    clinchText = `${sf.p2.entrant.agentName} clinched`;
   } else if (sf.completed) {
     clinchText = 'Series tied';
-  } else if (sf.p1Points === sf.p2Points) {
-    clinchText = `First to ${fmtPts(sf.clinchTarget)} · Tied, ${fmtPts(sf.p1Needed)} needed`;
+  } else if (sf.p1.points === sf.p2.points) {
+    clinchText = `First to ${sf.clinchTarget.toFixed(1)} · Tied, ${sf.p1.needed.toFixed(1)} needed`;
   } else {
-    const leader = sf.p1Points > sf.p2Points ? sf.p1.agentName : sf.p2.agentName;
-    const needed = sf.p1Points > sf.p2Points ? sf.p1Needed : sf.p2Needed;
-    clinchText = `First to ${fmtPts(sf.clinchTarget)} · ${leader} needs ${fmtPts(needed)}`;
+    const leader = sf.p1.points > sf.p2.points ? sf.p1 : sf.p2;
+    clinchText =
+      `First to ${sf.clinchTarget.toFixed(1)} · ` +
+      `${leader.entrant.agentName} needs ${leader.needed.toFixed(1)}`;
   }
 
   return (
@@ -1569,26 +1535,26 @@ function renderSuperfinalBannerNode(
       </div>
       <div className='sf-banner-score'>
         <div>
-          {util.raw(render.formatAgentLink(sf.p1.agentName, p1Href, true))}{' '}
-          <code className='muted'>{sf.p1.version}</code>
+          {util.raw(render.formatAgentLink(sf.p1.entrant.agentName, p1Href, true))}{' '}
+          <code className='muted'>{sf.p1.entrant.version}</code>
           <div className='sf-side-sub muted'>
-            {sf.p1Wins}–{sf.ties}–{sf.p2Wins}
+            {sf.p1.wins}–{sf.ties}–{sf.p2.wins}
           </div>
         </div>
         <div className='sf-score-mid'>
-          <span className={sf.p1Points > sf.p2Points ? 'yes' : undefined}>
-            {fmtPts(sf.p1Points)}
+          <span className={sf.p1.points > sf.p2.points ? 'yes' : undefined}>
+            {sf.p1.points.toFixed(1)}
           </span>
           <span className='muted'> – </span>
-          <span className={sf.p2Points > sf.p1Points ? 'yes' : undefined}>
-            {fmtPts(sf.p2Points)}
+          <span className={sf.p2.points > sf.p1.points ? 'yes' : undefined}>
+            {sf.p2.points.toFixed(1)}
           </span>
         </div>
         <div className='sf-side-right'>
-          {util.raw(render.formatAgentLink(sf.p2.agentName, p2Href, true))}{' '}
-          <code className='muted'>{sf.p2.version}</code>
+          {util.raw(render.formatAgentLink(sf.p2.entrant.agentName, p2Href, true))}{' '}
+          <code className='muted'>{sf.p2.entrant.version}</code>
           <div className='sf-side-sub muted'>
-            {sf.p2Wins}–{sf.ties}–{sf.p1Wins}
+            {sf.p2.wins}–{sf.ties}–{sf.p1.wins}
           </div>
         </div>
       </div>
@@ -1599,7 +1565,7 @@ function renderSuperfinalBannerNode(
         <div
           className='sf-bar-clinch'
           style={`left:${clinchLeft.toFixed(1)}%`}
-          title={`Clinch threshold: ${fmtPts(sf.clinchTarget)} pts`}
+          title={`Clinch threshold: ${sf.clinchTarget.toFixed(1)} pts`}
         />
       </div>
     </div>
@@ -1704,7 +1670,7 @@ function renderTournamentStandingsNode(opts: {
               <th className='num' title='Sonneborn-Berger tiebreak score'>S–B</th>
               {showQualCol && (
                 <th className='num' title='Mathematical Top-2 Superfinal qualification status'>
-                  Qual.
+                  Qualification
                 </th>
               )}
             </tr>
@@ -1741,8 +1707,9 @@ function renderTournamentStandingsNode(opts: {
               qualTip = `Eliminated — max possible ${qual.maxPossible.toFixed(1)} pts`;
             } else if (qual?.neededToClinch !== undefined) {
               qualNode = <span className='muted'>+{qual.neededToClinch.toFixed(1)}</span>;
-              qualTip = `Max ${qual.maxPossible.toFixed(1)} pts · needs +` +
-                `${qual.neededToClinch.toFixed(1)} to clinch Top 2`;
+              const maxStr = qual.maxPossible.toFixed(1);
+              const needStr = qual.neededToClinch.toFixed(1);
+              qualTip = `Max ${maxStr} pts · needs +${needStr} to clinch Top 2`;
             } else if (qual) {
               qualNode = <span className='muted'>—</span>;
               qualTip = `Max possible ${qual.maxPossible.toFixed(1)} pts (tiebreak dependent)`;
@@ -1799,23 +1766,23 @@ function renderTournamentStandingsNode(opts: {
 
   const sfRows = [
     {
-      rank: sfSummary.p1Points >= sfSummary.p2Points ? 1 : 2,
-      ent: sfSummary.p1,
-      wins: sfSummary.p1Wins,
+      rank: sfSummary.p1.points >= sfSummary.p2.points ? 1 : 2,
+      ent: sfSummary.p1.entrant,
+      wins: sfSummary.p1.wins,
       ties: sfSummary.ties,
-      losses: sfSummary.p2Wins,
-      pts: sfSummary.p1Points,
-      needed: sfSummary.p1Needed,
+      losses: sfSummary.p2.wins,
+      pts: sfSummary.p1.points,
+      needed: sfSummary.p1.needed,
       clinched: sfSummary.clinchedBy === 'p1',
     },
     {
-      rank: sfSummary.p2Points > sfSummary.p1Points ? 1 : 2,
-      ent: sfSummary.p2,
-      wins: sfSummary.p2Wins,
+      rank: sfSummary.p2.points > sfSummary.p1.points ? 1 : 2,
+      ent: sfSummary.p2.entrant,
+      wins: sfSummary.p2.wins,
       ties: sfSummary.ties,
-      losses: sfSummary.p1Wins,
-      pts: sfSummary.p2Points,
-      needed: sfSummary.p2Needed,
+      losses: sfSummary.p1.wins,
+      pts: sfSummary.p2.points,
+      needed: sfSummary.p2.needed,
       clinched: sfSummary.clinchedBy === 'p2',
     },
   ].sort((a, b) => b.pts - a.pts);
@@ -2137,7 +2104,7 @@ function renderTournamentScheduleNode(
               <th>Player 1</th>
               <th>Player 2</th>
               <th>Status</th>
-              <th className='num'>Est. Start</th>
+              <th className='num'>Estimated Start</th>
             </tr>
           </thead>
           <tbody>
@@ -2215,16 +2182,7 @@ function renderTournamentUsageNode(usage: readonly TournamentSpeciesUsage[]): ut
             {usage.map(u => (
               <tr>
                 <td data-val={u.species}>
-                  <span className='party-minisprites'>
-                    <span title={u.species} data-mon={util.speciesToMinispriteAbbr(u.species)}>
-                      <img
-                        src={`https://www.smogon.com/forums/media/minisprites/${u.slug}.png`}
-                        alt={u.species}
-                        title={u.species}
-                        loading='lazy'
-                      />
-                    </span>
-                  </span>{' '}
+                  {util.renderSpeciesMinisprites([u.species])}{' '}
                   <strong>{u.species}</strong>
                 </td>
                 <td className='num' data-val={u.usagePct.toFixed(2)}>
@@ -3471,7 +3429,9 @@ function buildTournamentScript(viewerInit: unknown, pageInit: unknown): string {
         const playedByVer = new Map();
         for (const p of rrPairs) {
           const tot = (p.lowWins || 0) + (p.highWins || 0) + (p.ties || 0);
-          if (p.low) playedByVer.set(p.low.versionId, (playedByVer.get(p.low.versionId) || 0) + tot);
+          if (p.low) {
+            playedByVer.set(p.low.versionId, (playedByVer.get(p.low.versionId) || 0) + tot);
+          }
           if (p.high) {
             playedByVer.set(p.high.versionId, (playedByVer.get(p.high.versionId) || 0) + tot);
           }
@@ -3579,7 +3539,8 @@ function buildTournamentScript(viewerInit: unknown, pageInit: unknown): string {
         ? ('Best-of-' + bestOf + ' match Wins – Ties – Losses')
         : 'Standalone individual game Wins – Ties – Losses';
       const qualHeader = showQualCol
-        ? '<th class="num" title="Mathematical Top-2 Superfinal qualification status">Qual.</th>'
+        ? '<th class="num" title="Mathematical Top-2 Superfinal qualification status">' +
+          'Qualification</th>'
         : '';
       bodyEl.innerHTML = '<div class="table-wrap"><table><thead><tr>' +
         '<th>#</th><th>Agent</th>' +
@@ -4722,7 +4683,7 @@ export function renderTournamentPage(opts: {
 
   const sfSummary = hasSf ? computeSuperfinalSummary(entrants, sfPairs, t.status) : undefined;
   const sfParticipants = sfSummary
-    ? new Set([sfSummary.p1.versionId, sfSummary.p2.versionId])
+    ? new Set([sfSummary.p1.entrant.versionId, sfSummary.p2.entrant.versionId])
     : undefined;
   const qualification = computeRoundRobinQualification(
     entrants,
@@ -4756,7 +4717,7 @@ export function renderTournamentPage(opts: {
     const total = inSf ? sfSummary.total : rrTotal;
     const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
     const rem = Math.max(0, total - done);
-    const etaSec = rem > 0 && avgMatchSeconds !== undefined
+    const etaSeconds = rem > 0 && avgMatchSeconds !== undefined
       ? (rem * avgMatchSeconds) / Math.max(1, inSf ? 1 : t.parallelTables)
       : undefined;
     return (
@@ -4765,7 +4726,7 @@ export function renderTournamentPage(opts: {
         {inSf ? 'Superfinal' : 'Progress'}:{' '}
         <strong>{done.toLocaleString('en-US')} / {total.toLocaleString('en-US')}</strong>{' '}
         ({pct}%)
-        {etaSec !== undefined && <> · {formatEtaCompact(etaSec)} remaining</>}
+        {etaSeconds !== undefined && <> · {formatEtaCompact(etaSeconds)} remaining</>}
       </>
     );
   })() : undefined;

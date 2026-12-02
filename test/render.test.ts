@@ -6741,7 +6741,7 @@ describe('CCRL/TCEC parity features', () => {
     expect(multi).toContain('class="ai-chart-view hide" data-metric="depth"');
   });
 
-  test('parsePackedTeamSets and formatPokepaste unpack Showdown packed teams', () => {
+  test('parsePackedTeamSets unpacks Showdown packed teams', () => {
     const packed =
       'Incineroar||sitrusberry|intimidate|fakeout,flareblitz,partingshot,knockoff|' +
       'Careful|252,,4,,252,|M|||50|,,,,,Fire]' +
@@ -6754,10 +6754,6 @@ describe('CCRL/TCEC parity features', () => {
     expect(sets[0].ability).toBe('Intimidate');
     expect(sets[0].teraType).toBe('Fire');
     expect(sets[0].moves).toContain('Fake Out');
-    const paste = tournaments.formatPokepaste(sets);
-    expect(paste).toContain('Incineroar (M) @ Sitrus Berry');
-    expect(paste).toContain('Tera Type: Fire');
-    expect(paste).toContain('- Moonblast');
   });
 
   test('computeRoundRobinQualification detects clinched, eliminated, and magic number', () => {
@@ -6844,8 +6840,8 @@ describe('CCRL/TCEC parity features', () => {
     )!;
     expect(sfRunning.total).toBe(100);
     expect(sfRunning.clinchTarget).toBe(50.5);
-    expect(sfRunning.p1Points).toBe(32);
-    expect(sfRunning.p1Needed).toBe(18.5);
+    expect(sfRunning.p1.points).toBe(32);
+    expect(sfRunning.p1.needed).toBe(18.5);
     expect(sfRunning.clinchedBy).toBeUndefined();
 
     const sfClinched = tournaments.computeSuperfinalSummary(
@@ -6854,7 +6850,7 @@ describe('CCRL/TCEC parity features', () => {
       'running'
     )!;
     expect(sfClinched.clinchedBy).toBe('p1');
-    expect(sfClinched.p1Needed).toBe(0);
+    expect(sfClinched.p1.needed).toBe(0);
   });
 
   test('computeUpcomingTournamentMatches builds Berger schedule excluding played and live', () => {

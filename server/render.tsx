@@ -1112,6 +1112,26 @@ export function buildAiPanelClientJs(): string {
       });
     }
 
+    const buildAiChartHistory = tele => {
+      const out = [];
+      for (let i = 0; i < tele.length; i++) {
+        const p1 = tele[i].p1;
+        const p2 = tele[i].p2;
+        const pt = {turn: tele[i].turn};
+        let any = false;
+        if (p1 && typeof p1.win === 'number') { pt.p1 = p1.win; any = true; }
+        if (p2 && typeof p2.win === 'number') { pt.p2 = p2.win; any = true; }
+        if (p1 && typeof p1.depth === 'number') { pt.p1Depth = p1.depth; any = true; }
+        if (p2 && typeof p2.depth === 'number') { pt.p2Depth = p2.depth; any = true; }
+        if (p1 && typeof p1.nodes === 'number') { pt.p1Nodes = p1.nodes; any = true; }
+        if (p2 && typeof p2.nodes === 'number') { pt.p2Nodes = p2.nodes; any = true; }
+        if (p1 && typeof p1.nps === 'number') { pt.p1Nps = p1.nps; any = true; }
+        if (p2 && typeof p2.nps === 'number') { pt.p2Nps = p2.nps; any = true; }
+        if (any) out.push(pt);
+      }
+      return out;
+    };
+
     const renderAiPanelHtml = (p1Name, p2Name, p1Info, p2Info, winHistory, opts) => {
       const showStrip = !opts || opts.showStrip !== false;
       const hasInfo = Boolean(p1Info || p2Info);
@@ -1557,22 +1577,7 @@ export function buildBattleDetailClientJs(): string {
       for (let i = 0; i < tele.length; i++) {
         if (tele[i].turn <= target) snap = tele[i];
       }
-      const winHistory = [];
-      for (let i = 0; i < tele.length; i++) {
-        const p1 = tele[i].p1;
-        const p2 = tele[i].p2;
-        const pt = {turn: tele[i].turn};
-        let any = false;
-        if (p1 && typeof p1.win === 'number') { pt.p1 = p1.win; any = true; }
-        if (p2 && typeof p2.win === 'number') { pt.p2 = p2.win; any = true; }
-        if (p1 && typeof p1.depth === 'number') { pt.p1Depth = p1.depth; any = true; }
-        if (p2 && typeof p2.depth === 'number') { pt.p2Depth = p2.depth; any = true; }
-        if (p1 && typeof p1.nodes === 'number') { pt.p1Nodes = p1.nodes; any = true; }
-        if (p2 && typeof p2.nodes === 'number') { pt.p2Nodes = p2.nodes; any = true; }
-        if (p1 && typeof p1.nps === 'number') { pt.p1Nps = p1.nps; any = true; }
-        if (p2 && typeof p2.nps === 'number') { pt.p2Nps = p2.nps; any = true; }
-        if (any) winHistory.push(pt);
-      }
+      const winHistory = buildAiChartHistory(tele);
       const html = renderAiPanelHtml(
         slot._aiSeat1 || 'P1',
         slot._aiSeat2 || 'P2',

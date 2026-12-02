@@ -371,5 +371,5 @@ SVG icon button directly to the left of `#theme-toggle` inside `#top-controls` (
 Revisit once more Arena competitors maintain public/open-source repositories. Serve lightweight
 shields-style dynamic SVG badges (e.g. `GET /projects/:slug/badge.svg?ladder=rby`) rendering an
 agent's current active rank and rating (`pkmn.ai RBY | #1 · 1714 ±26`, or `Elo + GXE`) directly
-from SQLite/cached standings, with a copyable Markdown snippet on `/projects/:slug/` (or
+from SQLite standings, with a copyable Markdown snippet on `/projects/:slug/` (or
 `/account/`) for embedding in GitHub READMEs and papers.

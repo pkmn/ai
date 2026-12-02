@@ -691,6 +691,8 @@ export const TABLE_PAGER_SCRIPT = `
 export function speciesToMinispriteSlug(species: string): string {
   return species
     .trim()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
     .replace(/♀/g, '-f')
     .replace(/♂/g, '-m')
@@ -704,23 +706,23 @@ export function speciesToMinispriteAbbr(species: string): string {
   return species.replace(/[^A-Za-z0-9]/g, '').slice(0, 3).toUpperCase() || '?';
 }
 
+export function renderSpeciesMinispriteNodes(speciesList: readonly string[]): Child[] {
+  return speciesList.slice(0, 6).map(sp => {
+    const slug = speciesToMinispriteSlug(sp);
+    if (!slug) return undefined;
+    const abbr = speciesToMinispriteAbbr(sp);
+    const src = `https://www.smogon.com/forums/media/minisprites/${slug}.png`;
+    return (
+      <span title={sp} data-mon={abbr}>
+        <img src={src} alt={sp} title={sp} loading='lazy' />
+      </span>
+    );
+  });
+}
+
 export function renderSpeciesMinisprites(speciesList: readonly string[]): Child {
   if (speciesList.length === 0) return undefined;
-  return (
-    <span className='party-minisprites'>
-      {speciesList.slice(0, 6).map(sp => {
-        const slug = speciesToMinispriteSlug(sp);
-        if (!slug) return undefined;
-        const abbr = speciesToMinispriteAbbr(sp);
-        const src = `https://www.smogon.com/forums/media/minisprites/${slug}.png`;
-        return (
-          <span title={sp} data-mon={abbr}>
-            <img src={src} alt={sp} title={sp} loading='lazy' />
-          </span>
-        );
-      })}
-    </span>
-  );
+  return <span className='party-minisprites'>{renderSpeciesMinispriteNodes(speciesList)}</span>;
 }
 
 export const MINISPRITE_FALLBACK_SCRIPT = `

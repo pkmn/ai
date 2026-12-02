@@ -10,6 +10,7 @@ import {
   RANKED_MIN_MATCHES,
   SETTLED_MAX_SE,
   SETTLED_MIN_MATCHES,
+  estimateVersionMatchesPerDay,
   loadLadderPools,
 } from '../db';
 import type * as db from '../db';
@@ -211,22 +212,7 @@ export function buildDiagnosticReplayClientJs(opts: {
       for (let i = 0; i < tele.length; i++) {
         if (tele[i].turn <= target) snap = tele[i];
       }
-      const winHistory = [];
-      for (let i = 0; i < tele.length; i++) {
-        const p1 = tele[i].p1;
-        const p2 = tele[i].p2;
-        const pt = {turn: tele[i].turn};
-        let any = false;
-        if (p1 && typeof p1.win === 'number') { pt.p1 = p1.win; any = true; }
-        if (p2 && typeof p2.win === 'number') { pt.p2 = p2.win; any = true; }
-        if (p1 && typeof p1.depth === 'number') { pt.p1Depth = p1.depth; any = true; }
-        if (p2 && typeof p2.depth === 'number') { pt.p2Depth = p2.depth; any = true; }
-        if (p1 && typeof p1.nodes === 'number') { pt.p1Nodes = p1.nodes; any = true; }
-        if (p2 && typeof p2.nodes === 'number') { pt.p2Nodes = p2.nodes; any = true; }
-        if (p1 && typeof p1.nps === 'number') { pt.p1Nps = p1.nps; any = true; }
-        if (p2 && typeof p2.nps === 'number') { pt.p2Nps = p2.nps; any = true; }
-        if (any) winHistory.push(pt);
-      }
+      const winHistory = buildAiChartHistory(tele);
       const html = renderAiPanelHtml(
         slot._p1Name || 'P1',
         slot._p2Name || 'P2',
@@ -1380,6 +1366,12 @@ function renderActiveSection(
               const eta = !settled
                 ? settlementEtas?.get(`${e.ladderId}:${e.versionId}`)
                 : undefined;
+              const etaPlural = eta?.matchesNeeded === 1 ? '' : 'es';
+              const etaRatePart = eta?.rate ? ` (~${eta.rate.toFixed(1)}/d)` : '';
+              const etaSummary = eta
+                ? `~${eta.matchesNeeded} more match${etaPlural} to settle${etaRatePart}`
+                : '';
+              const etaTitle = eta ? `${etaSummary} — open profile precision projector` : undefined;
               const projHref =
                 `/projects/${encodeURIComponent(agentSlug)}/#${encodeURIComponent(e.slot)}`;
               const statusNode: util.Child = settled ? (
@@ -1390,15 +1382,7 @@ function renderActiveSection(
                   {eta && eta.matchesNeeded > 0 && (
                     <>
                       {' '}
-                      <a
-                        href={projHref}
-                        className='subtle muted'
-                        title={
-                          `~${eta.matchesNeeded} more matches to settle` +
-                          (eta.rate ? ` (~${eta.rate.toFixed(1)}/d)` : '') +
-                          ' — open profile precision projector'
-                        }
-                      >
+                      <a href={projHref} className='subtle muted' title={etaTitle}>
                         (
                         {eta.estimatedAt !== undefined ? (
                           <>est. <util.Time epoch={eta.estimatedAt} format='date' /></>
@@ -3071,11 +3055,7 @@ export function register(app: polka.Polka, options: Options) {
         ) {
           continue;
         }
-        const rate = tp.versionMatchesPerDay.get(e.versionId) ?? (
-          tp.ladderMatchesPerDay > 0
-            ? tp.ladderMatchesPerDay * (2 / Math.max(2, tp.activeCount))
-            : undefined
-        );
+        const rate = estimateVersionMatchesPerDay(tp, e.versionId);
         const proj = ratings.projectEloPrecision({
           matches: e.matches,
           se: e.se,

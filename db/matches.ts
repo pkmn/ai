@@ -1581,6 +1581,17 @@ export interface LadderThroughputStats {
   versionMatchesPerDay: Map<number, number>;
 }
 
+export function estimateVersionMatchesPerDay(
+  tp: LadderThroughputStats,
+  versionId: number
+): number | undefined {
+  return tp.versionMatchesPerDay.get(versionId) ?? (
+    tp.ladderMatchesPerDay > 0
+      ? tp.ladderMatchesPerDay * (2 / Math.max(2, tp.activeCount))
+      : undefined
+  );
+}
+
 export function getLadderThroughputStats(
   db: DatabaseSync,
   ladderId: string,
