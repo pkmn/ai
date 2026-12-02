@@ -3755,4 +3755,218 @@ describe('mock scenarios & E2E lifecycle', () => {
       fs.rmSync(tmpDir, {recursive: true, force: true});
     }
   }, 30_000);
+
+  test('persists Active/Best/All filter in localStorage and filters ladder Stats', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-ladder-ver-filter-'));
+    const nowSeconds = Math.floor(Date.now() / 1000);
+    const db = new Database(':memory:', {now: nowSeconds});
+    try {
+      db.syncLadders(undefined, nowSeconds);
+      db.syncProjectsFromYaml(
+        '- name: 0 ERROR\n  active: 2026\n  arena: {owners: {scheibo: pre.10544}}\n' +
+        '- name: Foul Play\n  active: 2026\n  arena: {owners: {pmariglia: pmariglia.12345}}\n',
+        path.join(tmpDir, 'avatars'),
+        nowSeconds
+      );
+      const rby = db.getActiveLadderBySlot('rby')!;
+      const adv = db.getActiveLadderBySlot('adv')!;
+      const sv = db.getActiveLadderBySlot('sv')!;
+      db.db.prepare("UPDATE ladders SET status = 'active' WHERE id IN (?, ?)").run(rby.id, adv.id);
+      db.db.prepare("UPDATE ladders SET status = 'upcoming' WHERE id = ?").run(sv.id);
+
+      const alpha = db.getAgentBySlug('0-error')!;
+      const beta = db.getAgentBySlug('foul-play')!;
+      db.setAgentLadders('0-error', ['rby', 'adv', 'sv'], nowSeconds);
+      db.setAgentLadders('foul-play', ['rby', 'adv', 'sv'], nowSeconds);
+      const submitAndPass = (
+        agentId: number,
+        version: string,
+        ladderIds: string[],
+        ts: number
+      ) => {
+        const sub = db.createSubmission({
+          agentId,
+          version,
+          package: 'oci',
+          url: `ghcr.io/pkmn-ai/test:${agentId}-${version}`,
+          sha256: version.replace(/\./g, '').padEnd(64, 'a'),
+          ladderIds,
+          now: ts,
+        });
+        db.applySubmissionStatus({versionId: sub.id, smokeStatus: 'passed', now: ts + 5});
+        return sub.id;
+      };
+
+      const a1 = submitAndPass(alpha.id, '1.0.0', [rby.id, adv.id, sv.id], nowSeconds);
+      const b1 = submitAndPass(beta.id, '1.0.0', [rby.id, adv.id, sv.id], nowSeconds);
+      db.db.prepare(
+        'UPDATE ladder_entries SET matches = 25, elo = 1650, se = 25, lcb = 1601, ' +
+        'settled_at = ? WHERE ladder_id = ? AND version_id = ?'
+      ).run(nowSeconds + 10, rby.id, a1);
+      const a09 = submitAndPass(alpha.id, '0.9.0', [rby.id], nowSeconds + 15 * 86400);
+      db.db.prepare(
+        "UPDATE ladder_entries SET role = 'retired', retired_at = ?, matches = 25, elo = 1480, " +
+        'se = 25, lcb = 1431 WHERE ladder_id = ? AND version_id = ?'
+      ).run(nowSeconds + 15 * 86400 + 20, rby.id, a09);
+      const a15 = submitAndPass(alpha.id, '1.5.0', [rby.id], nowSeconds + 30 * 86400);
+      db.db.prepare(
+        'UPDATE ladder_entries SET matches = 25, elo = 1560, se = 25, lcb = 1511, ' +
+        'settled_at = ? WHERE ladder_id = ? AND version_id = ?'
+      ).run(nowSeconds + 30 * 86400 + 10, rby.id, a15);
+
+      const record = (
+        id: string,
+        ladderId: string,
+        p1VersionId: number,
+        p2VersionId: number,
+        g1: 'W' | 'L',
+        g2: 'W' | 'L'
+      ) => {
+        db.recordCompletedMatch({
+          match: {
+            id,
+            ladderId,
+            p1VersionId,
+            p2VersionId,
+            seed: '1,2,3,4',
+            game1Outcome: g1,
+            game2Outcome: g2,
+            category: `${g1}${g2}`,
+            game1Turns: 10,
+            game2Turns: 10,
+            game1EndReason: 'normal',
+            game2EndReason: 'normal',
+            p1Game1PeakRam: 400,
+            p1Game2PeakRam: 400,
+            p2Game1PeakRam: 400,
+            p2Game2PeakRam: 400,
+            p1Game1BankSeconds: 120,
+            p1Game2BankSeconds: 120,
+            p2Game1BankSeconds: 120,
+            p2Game2BankSeconds: 120,
+            p1Game1MeanTurnMillis: 50,
+            p1Game2MeanTurnMillis: 50,
+            p2Game1MeanTurnMillis: 60,
+            p2Game2MeanTurnMillis: 60,
+            completedAt: nowSeconds + 30 * 86400 + 30,
+          },
+        });
+      };
+      record('rby-m1', rby.id, a1, b1, 'W', 'W');
+      record('rby-m2', rby.id, a15, b1, 'L', 'L');
+      record('rby-m3', rby.id, a09, b1, 'W', 'L');
+      record('adv-m1', adv.id, a1, b1, 'W', 'L');
+
+      const app = polka();
+      const arenaHandle = arena.register(app, {
+        db,
+        arenaSecret: E2E_ARENA_SECRET,
+        publicDir: tmpDir,
+        now: () => nowSeconds + 30 * 86400 + 60,
+      });
+      render.register(app, {
+        db,
+        arena: arenaHandle,
+        publicDir: tmpDir,
+        now: () => nowSeconds + 30 * 86400 + 60,
+      });
+      const server = http.createServer((req, res) => {
+        void app.handler(req as polka.Request, res);
+      });
+      await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+      const baseUrl = `http://127.0.0.1:${(server.address() as {port: number}).port}`;
+      let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
+      try {
+        browser = await chromium.launch({args: ['--disable-gpu']});
+        const ctx = await browser.newContext({viewport: {width: 960, height: 720}});
+        const page = await ctx.newPage();
+        await page.goto(`${baseUrl}/arena/ladders/rby/`, {waitUntil: 'domcontentloaded'});
+        await page.locator('#ladder-stats > summary').click();
+
+        const readVisibleStats = () => page.evaluate(() => ({
+          saved: localStorage.getItem('pkmn-ladder-versions'),
+          mode: (
+            document.querySelector('input[name="versions"]:checked') as HTMLInputElement
+          )?.value,
+          statsVersions: Array.from(document.querySelectorAll(
+            '#ladder-stats table.stats-table tbody tr:not(.hide):not(.stats-empty-row)'
+          )).map(tr => tr.querySelector('td')?.textContent?.trim() ?? ''),
+          standingsCount: document.querySelectorAll(
+            '#standings .standings-table tbody tr:not(.hide)'
+          ).length,
+          emptyHidden: document.querySelector('#ladder-stats tr.stats-empty-row')
+            ?.classList.contains('hide') ?? true,
+        }));
+
+        // Default Active shows active versions (1.0.0 + secondary 1.5.0 + Foul Play 1.0.0)
+        // and hides retired 0.9.0.
+        const initial = await readVisibleStats();
+        expect(initial.saved).toBeNull();
+        expect(initial.mode).toBe('active');
+        expect(initial.statsVersions.sort()).toEqual([
+          '0 ERROR 1.0.0',
+          '0 ERROR 1.5.0',
+          'Foul Play 1.0.0',
+        ]);
+        expect(initial.standingsCount).toBe(3);
+        expect(initial.emptyHidden).toBe(true);
+
+        // Switching to Best saves to localStorage and keeps only best per agent in Stats.
+        await page.locator('label[for="ver-best"]').click();
+        const best = await readVisibleStats();
+        expect(best.saved).toBe('best');
+        expect(best.mode).toBe('best');
+        expect(best.statsVersions.sort()).toEqual(['0 ERROR 1.0.0', 'Foul Play 1.0.0']);
+        expect(best.standingsCount).toBe(2);
+        expect(best.emptyHidden).toBe(true);
+
+        // Switching to All includes retired 0.9.0 in Stats without breaking Standings counts.
+        await page.locator('label[for="ver-all"]').click();
+        const all = await readVisibleStats();
+        expect(all.saved).toBe('all');
+        expect(all.mode).toBe('all');
+        expect(all.statsVersions.sort()).toEqual([
+          '0 ERROR 0.9.0 (retired)',
+          '0 ERROR 1.0.0',
+          '0 ERROR 1.5.0',
+          'Foul Play 1.0.0',
+        ]);
+        expect(all.standingsCount).toBe(4);
+
+        // Switching back to Active restores the 3 active Stats rows (not an empty table!).
+        await page.locator('label[for="ver-active"]').click();
+        const backToActive = await readVisibleStats();
+        expect(backToActive.saved).toBe('active');
+        expect(backToActive.statsVersions.sort()).toEqual([
+          '0 ERROR 1.0.0',
+          '0 ERROR 1.5.0',
+          'Foul Play 1.0.0',
+        ]);
+
+        // Select Best and navigate to another ladder (ADV): restored automatically!
+        await page.locator('label[for="ver-best"]').click();
+        await page.goto(`${baseUrl}/arena/ladders/adv/`, {waitUntil: 'domcontentloaded'});
+        await page.locator('#ladder-stats > summary').click();
+        const advRestored = await readVisibleStats();
+        expect(advRestored.mode).toBe('best');
+        expect(advRestored.statsVersions.sort()).toEqual(['0 ERROR 1.0.0', 'Foul Play 1.0.0']);
+
+        // Saved `best` must NOT hide entrants on an upcoming ladder (filter nav is hidden).
+        await page.goto(`${baseUrl}/arena/ladders/sv/`, {waitUntil: 'domcontentloaded'});
+        expect(await page.evaluate(() => (
+          document.querySelectorAll('#standings .standings-table tbody tr:not(.hide)').length
+        ))).toBe(2);
+
+        await ctx.close();
+      } finally {
+        await browser?.close();
+        arenaHandle.close();
+        server.closeAllConnections();
+        await new Promise<void>(resolve => server.close(() => resolve()));
+      }
+    } finally {
+      db.close();
+      fs.rmSync(tmpDir, {recursive: true, force: true});
+    }
+  }, 30_000);
 });

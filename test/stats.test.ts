@@ -490,9 +490,11 @@ describe('stats computation', () => {
         entries: f.db.getLeaderboardEntries('vgc2026'),
         nowSeconds: NOW,
       });
-      const alphaFam = data.familiarity!.find(r => r.agentId === f.agents.a1)!;
-      expect(alphaFam.own.matches).toBe(2);
-      expect(alphaFam.opp.matches).toBe(0);
+      const alphaFams = data.familiarity!.filter(r => r.agentId === f.agents.a1);
+      expect(alphaFams.map(r => [r.version, r.own.matches, r.opp.matches])).toEqual([
+        ['1.0.0', 1, 0],
+        ['1.1.0', 1, 0],
+      ]);
       const alphaPool = data.poolStrength!.find(p => p.agentId === f.agents.a1)!;
       expect(alphaPool.authorGames).toBe(0);
     } finally {
@@ -607,6 +609,225 @@ describe('stats computation', () => {
       });
       expect(sections.all).toContain('2/50 matches');
       expect(sections.all).toContain('Released every 50 matches');
+    } finally {
+      f.close();
+    }
+  });
+
+  function setupMultiVersionLadderFixture() {
+    const f = createPoolsFixture(false);
+    // Give v1 enough matches to settle, then submit v1.1.0 (active challenger) and retire v0.9.0.
+    f.raw.prepare(
+      'UPDATE ladder_entries SET matches = 25, elo = 1620, se = 25, lcb = 1571 ' +
+      'WHERE ladder_id = ? AND version_id = ?'
+    ).run('vgc2026', f.versions.v1);
+    const t2 = NOW + 15 * 86400;
+    const v0 = f.db.createSubmission({
+      agentId: f.agents.a1,
+      version: '0.9.0',
+      package: 'bundle',
+      url: 'https://example.com/a1-090',
+      sha256: 'f'.repeat(64),
+      ladderIds: ['vgc2026'],
+      now: t2,
+    }).id;
+    f.db.applySubmissionStatus({versionId: v0, smokeStatus: 'passed', now: t2 + 100});
+    f.raw.prepare(
+      "UPDATE ladder_entries SET role = 'retired', retired_at = ?, matches = 25, elo = 1500, " +
+      'se = 25, lcb = 1451 WHERE ladder_id = ? AND version_id = ?'
+    ).run(t2 + 500, 'vgc2026', v0);
+
+    const t3 = t2 + 15 * 86400;
+    const v1b = f.db.createSubmission({
+      agentId: f.agents.a1,
+      version: '1.1.0',
+      package: 'bundle',
+      url: 'https://example.com/a1-110',
+      sha256: 'e'.repeat(64),
+      ladderIds: ['vgc2026'],
+      now: t3,
+    }).id;
+    f.db.applySubmissionStatus({versionId: v1b, smokeStatus: 'passed', now: t3 + 100});
+    f.raw.prepare(
+      'UPDATE ladder_entries SET matches = 25, elo = 1560, se = 25, lcb = 1511 ' +
+      'WHERE ladder_id = ? AND version_id = ?'
+    ).run('vgc2026', v1b);
+
+    const record = (
+      id: string,
+      p1VersionId: number,
+      p2VersionId: number,
+      turnMillis: number,
+      g1: ratings.GameOutcome,
+      g2: ratings.GameOutcome
+    ) => {
+      f.db.recordCompletedMatch({
+        match: {
+          ...BASE_SIDE,
+          id,
+          ladderId: 'vgc2026',
+          p1VersionId,
+          p2VersionId,
+          seed: '1,2,3,4',
+          p1TeamLabel: `P1:${f.hashes.hA}`,
+          p2TeamLabel: f.hashes.hC,
+          game1Outcome: g1,
+          game2Outcome: g2,
+          category: `${g1}${g2}` as ratings.MatchCategory,
+          game1Turns: 10,
+          game2Turns: 10,
+          game1EndReason: 'win',
+          game2EndReason: 'win',
+          p1Game1MeanTurnMillis: turnMillis,
+          p1Game2MeanTurnMillis: turnMillis,
+          completedAt: NOW - 1000,
+        },
+      });
+    };
+    record('mv-1', f.versions.v1, f.versions.v2, 80, 'W', 'W');
+    record('mv-2', v1b, f.versions.v3, 40, 'L', 'L');
+    record('mv-3', v0, f.versions.v4, 250, 'W', 'L');
+    return {f, v1b, v0};
+  }
+
+  test('computes per-version ladder Runtime rows with active, best, secondary flags', () => {
+    const {f} = setupMultiVersionLadderFixture();
+    try {
+      const data = stats.computeLadder({
+        db: f.db,
+        ladder: f.db.getLadder('vgc2026')!,
+        entries: f.db.getLeaderboardEntries('vgc2026'),
+        nowSeconds: NOW,
+      });
+      const alphaRows = data.agents
+        .filter(a => a.agentId === f.agents.a1)
+        .map(a => ({
+          version: a.version,
+          meanTurnMillis: a.meanTurnMillis,
+          active: a.active,
+          best: a.best,
+          secondary: a.secondary,
+        }))
+        .sort((a, b) => a.version.localeCompare(b.version));
+      expect(alphaRows).toEqual([
+        {version: '0.9.0', meanTurnMillis: 250, active: false, best: false, secondary: false},
+        {version: '1.0.0', meanTurnMillis: 80, active: true, best: true, secondary: false},
+        {version: '1.1.0', meanTurnMillis: 40, active: true, best: false, secondary: true},
+      ]);
+    } finally {
+      f.close();
+    }
+  });
+
+  test('computes per-version ladder Familiarity rows with active, best, secondary flags', () => {
+    const {f} = setupMultiVersionLadderFixture();
+    try {
+      const data = stats.computeLadder({
+        db: f.db,
+        ladder: f.db.getLadder('vgc2026')!,
+        entries: f.db.getLeaderboardEntries('vgc2026'),
+        nowSeconds: NOW,
+      });
+      const alphaFam = data.familiarity!
+        .filter(r => r.agentId === f.agents.a1)
+        .map(r => ({
+          version: r.version,
+          matches: r.matches,
+          active: r.active,
+          best: r.best,
+          secondary: r.secondary,
+        }))
+        .sort((a, b) => a.version.localeCompare(b.version));
+      expect(alphaFam).toEqual([
+        {version: '0.9.0', matches: 1, active: false, best: false, secondary: false},
+        {version: '1.0.0', matches: 1, active: true, best: true, secondary: false},
+        {version: '1.1.0', matches: 1, active: true, best: false, secondary: true},
+      ]);
+    } finally {
+      f.close();
+    }
+  });
+
+  test('marks retired project pools inactive in Team Pools', () => {
+    const f = createPoolsFixture();
+    try {
+      f.raw.prepare("UPDATE ladders SET status = 'settling' WHERE id = ?").run('vgc2026');
+      f.raw.prepare(
+        "UPDATE ladder_entries SET role = 'retired', retired_at = ? " +
+        'WHERE ladder_id = ? AND version_id = ?'
+      ).run(NOW - 500, 'vgc2026', f.versions.v2);
+      const data = stats.computeLadder({
+        db: f.db,
+        ladder: f.db.getLadder('vgc2026')!,
+        entries: f.db.getLeaderboardEntries('vgc2026'),
+        nowSeconds: NOW,
+      });
+      const alphaPool = data.poolStrength!.find(p => p.agentId === f.agents.a1)!;
+      const betaPool = data.poolStrength!.find(p => p.agentId === f.agents.a2)!;
+      expect({active: alphaPool.active, best: alphaPool.best}).toEqual({active: true, best: true});
+      expect({active: betaPool.active, best: betaPool.best}).toEqual({active: false, best: false});
+      const html = String(stats.renderLadderSection(data));
+      expect(html).toContain('data-retired="true"');
+      expect(html).toContain('(retired)');
+    } finally {
+      f.close();
+    }
+  });
+
+  test('renders retired Stats rows hidden by default with filter data attributes', () => {
+    const {f} = setupMultiVersionLadderFixture();
+    try {
+      const data = stats.computeLadder({
+        db: f.db,
+        ladder: f.db.getLadder('vgc2026')!,
+        entries: f.db.getLeaderboardEntries('vgc2026'),
+        nowSeconds: NOW,
+      });
+      const html = String(stats.renderLadderSection(data));
+      const runPane = /data-stats-pane="run"[^>]*>([\s\S]*?)<\/div>\s*<script>/.exec(html)![1];
+      const trs = Array.from(runPane.matchAll(/<tr\b[^>]*>[\s\S]*?<\/tr>/g), m => m[0]);
+      const tr10 = trs.find(r => r.includes('<code class="muted">1.0.0</code>') &&
+        r.includes('Alpha'))!;
+      const tr11 = trs.find(r => r.includes('<code class="muted">1.1.0</code>'))!;
+      const tr09 = trs.find(r => r.includes('<code class="muted">0.9.0</code>'))!;
+
+      expect(tr10).toContain('data-active="true"');
+      expect(tr10).toContain('data-best="true"');
+      expect(tr10).not.toContain('secondary');
+
+      expect(tr11).toContain('data-active="true"');
+      expect(tr11).not.toContain('data-best="true"');
+      expect(tr11).toContain('class="provisional secondary"');
+
+      expect(tr09).toContain('data-retired="true"');
+      expect(tr09).toContain('class="secondary hide"');
+      expect(tr09).toContain('(retired)');
+    } finally {
+      f.close();
+    }
+  });
+
+  test('styles provisional Stats rows italic without bolding the agent name', () => {
+    const f = createPoolsFixture();
+    try {
+      // Fixture agents have only 1–2 matches (< 20), so all active entries are provisional.
+      const data = stats.computeLadder({
+        db: f.db,
+        ladder: f.db.getLadder('vgc2026')!,
+        entries: f.db.getLeaderboardEntries('vgc2026'),
+        nowSeconds: NOW,
+      });
+      const alpha = data.agents.find(a => a.agentId === f.agents.a1)!;
+      expect(alpha.provisional).toBe(true);
+      const html = String(stats.renderLadderSection(data));
+      const runPane = /data-stats-pane="run"[^>]*>([\s\S]*?)<\/div>\s*<script>/.exec(html)![1];
+      const trAlpha = Array.from(
+        runPane.matchAll(/<tr\b[^>]*>[\s\S]*?<\/tr>/g),
+        m => m[0]
+      ).find(r => r.includes('Alpha'))!;
+      expect(trAlpha).toContain('class="provisional"');
+      expect(trAlpha).toContain('title="Provisional (&lt; 20 matches or SE &gt; 40 Elo)"');
+      expect(trAlpha).not.toContain('<strong>Alpha</strong>');
     } finally {
       f.close();
     }

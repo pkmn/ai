@@ -76,19 +76,42 @@ export const FORMAT_TITLES: Record<string, string> = {
 };
 
 const LADDER_SCRIPT = `
-  document.addEventListener('DOMContentLoaded', () => {
+  (function() {
     ${util.UPDATE_TABLE_PAGER_SCRIPT}
-    const verRadios = document.querySelectorAll('input[name="versions"]');
-    const rows = Array.from(document.querySelectorAll('.standings-table tbody tr'));
+    const VER_KEY = 'pkmn-ladder-versions';
+    const VALID_MODES = {active: true, best: true, all: true};
+    const verRadios = Array.from(document.querySelectorAll('input[name="versions"]'));
+    const verNav = verRadios[0] ? verRadios[0].closest('nav') : null;
+    const hasVerFilter = Boolean(verNav && !verNav.classList.contains('hide'));
+    const rows = Array.from(document.querySelectorAll('#standings .standings-table tbody tr'));
     const pager = document.getElementById('standings-pager');
     const prevBtn = document.getElementById('standings-pager-prev');
     const nextBtn = document.getElementById('standings-pager-next');
     const pageSize = (pager && Number(pager.dataset.pageSize)) || ${util.TABLE_PAGE_SIZE};
+    const statsRoot = document.getElementById('ladder-stats');
     const historySec = document.getElementById('history');
     const matchupsSec = document.getElementById('matchups');
-    const checked = Array.from(verRadios).find(r => r.checked);
+    const readSavedMode = () => {
+      try {
+        const saved = localStorage.getItem(VER_KEY);
+        return saved && VALID_MODES[saved] ? saved : null;
+      } catch {
+        return null;
+      }
+    };
+    const checked = verRadios.find(r => r.checked);
     let mode = checked ? checked.value : 'active';
     let page = 1;
+
+    const syncRadios = () => {
+      verRadios.forEach(r => { r.checked = r.value === mode; });
+    };
+
+    const matchesMode = row => {
+      if (mode === 'all') return true;
+      if (mode === 'best') return Boolean(row.dataset.best);
+      return Boolean(row.dataset.active);
+    };
 
     const syncVerSection = sec => {
       if (!sec) return;
@@ -102,11 +125,7 @@ const LADDER_SCRIPT = `
     };
 
     const applyStandings = () => {
-      const matching = rows.filter(row => {
-        if (mode === 'all') return true;
-        if (mode === 'best') return Boolean(row.dataset.best);
-        return Boolean(row.dataset.active);
-      });
+      const matching = rows.filter(matchesMode);
       const state = updateTablePager(pager, page, matching.length, pageSize);
       page = state.page;
       const start = (page - 1) * pageSize;
@@ -116,17 +135,67 @@ const LADDER_SCRIPT = `
       });
     };
 
+    const applyStats = () => {
+      if (!statsRoot) return;
+      statsRoot.querySelectorAll('table.stats-table tbody').forEach(tbody => {
+        let visibleCount = 0;
+        const emptyRow = tbody.querySelector('tr.stats-empty-row');
+        Array.from(tbody.children).forEach(tr => {
+          if (
+            tr.classList.contains('battle-detail-row') ||
+            tr.classList.contains('stats-empty-row')
+          ) {
+            return;
+          }
+          const show = matchesMode(tr);
+          tr.classList.toggle('hide', !show);
+          if (show) {
+            visibleCount++;
+          } else {
+            const poolId = tr.getAttribute('data-pool-id');
+            if (poolId) {
+              const detail = tbody.querySelector('tr[data-pool-detail="' + poolId + '"]');
+              if (detail) detail.classList.add('hide');
+              tr.setAttribute('aria-expanded', 'false');
+              const arrow = tr.querySelector('.battle-toggle');
+              if (arrow) arrow.textContent = '\\u25b8';
+            }
+          }
+        });
+        if (emptyRow) emptyRow.classList.toggle('hide', visibleCount > 0);
+      });
+    };
+
     const applyMode = () => {
       applyStandings();
+      applyStats();
       syncVerSection(historySec);
       syncVerSection(matchupsSec);
     };
+
+    if (hasVerFilter) {
+      const saved = readSavedMode();
+      if (saved) {
+        mode = saved;
+        syncRadios();
+      }
+      window.addEventListener('storage', ev => {
+        if (ev.key !== VER_KEY && ev.key !== null) return;
+        const next = readSavedMode() || 'active';
+        if (next === mode) return;
+        mode = next;
+        page = 1;
+        syncRadios();
+        applyMode();
+      });
+    }
 
     if (mode !== 'active') applyMode();
 
     verRadios.forEach(r => r.addEventListener('change', () => {
       mode = r.value;
       page = 1;
+      try { localStorage.setItem(VER_KEY, mode); } catch {}
       applyMode();
     }));
 
@@ -153,7 +222,7 @@ const LADDER_SCRIPT = `
         }
       });
     }
-  });
+  })();
 `;
 
 function formatCompactCount(n: number): string {
@@ -3013,65 +3082,12 @@ export function formatMatchRecordTooltip(counts: MatchRecordCounts): string {
   );
 }
 
-interface ClassifiedLadderEntry {
-  entry: db.LeaderboardEntryView;
-  isEffectiveActive: boolean;
-  isRetired: boolean;
-  isProvisional: boolean;
-  isBestActive: boolean;
-  isBestOverall: boolean;
-  isSecondaryActive: boolean;
-  isRankedPrimary: boolean;
-}
-
-function classifyLadderEntries(
-  entries: readonly db.LeaderboardEntryView[],
-  ladderStatus: db.LadderStatus
-): ClassifiedLadderEntry[] {
-  const isArchived = ladderStatus === 'archived';
-  const hasFrozenRanked = isArchived && entries.some(e => e.rankCurrent !== undefined);
-  const agentsWithFrozenRank = hasFrozenRanked
-    ? new Set(entries.filter(e => e.rankCurrent !== undefined).map(e => e.agentId))
-    : undefined;
-  const seenPrimaryAgent = new Set<number>();
-  const seenAnyAgent = new Set<number>();
-  return entries.map(entry => {
-    const isFirstForAgent = !seenAnyAgent.has(entry.agentId);
-    if (isFirstForAgent) seenAnyAgent.add(entry.agentId);
-
-    const isEffectiveActive = isArchived
-      ? (hasFrozenRanked ? entry.rankCurrent !== undefined : isFirstForAgent)
-      : (entry.role === 'champion' || entry.role === 'challenger');
-    const isRetired = !isEffectiveActive;
-    const isProvisional =
-      isEffectiveActive && (entry.matches < RANKED_MIN_MATCHES || entry.se > RANKED_MAX_SE);
-    const isBestActive = isEffectiveActive && !seenPrimaryAgent.has(entry.agentId);
-    if (isBestActive) seenPrimaryAgent.add(entry.agentId);
-    const isBestOverall = isBestActive ||
-      (isArchived && isFirstForAgent && !agentsWithFrozenRank?.has(entry.agentId));
-    const isSecondaryActive = isEffectiveActive && !isBestActive;
-    const isRankedPrimary =
-      isEffectiveActive && !isProvisional && isBestActive && entry.rankCurrent !== undefined;
-
-    return {
-      entry,
-      isEffectiveActive,
-      isRetired,
-      isProvisional,
-      isBestActive,
-      isBestOverall,
-      isSecondaryActive,
-      isRankedPrimary,
-    };
-  });
-}
-
 function selectLadderEntriesForMode(
-  classified: readonly ClassifiedLadderEntry[],
+  classified: readonly arena.ClassifiedLadderEntry[],
   mode: LadderVersionMode,
   limit = LADDER_VISUAL_LIMIT
-): ClassifiedLadderEntry[] {
-  const out: ClassifiedLadderEntry[] = [];
+): arena.ClassifiedLadderEntry[] {
+  const out: arena.ClassifiedLadderEntry[] = [];
   for (const item of classified) {
     if (item.entry.matches <= 0) continue;
     if (mode === 'active' && !item.isEffectiveActive) continue;
@@ -3172,7 +3188,7 @@ function formatHistoryTick(epochSeconds: number, showTime: boolean): string {
 
 function renderHistorySection(
   ladder: db.LadderRow,
-  selected: readonly ClassifiedLadderEntry[],
+  selected: readonly arena.ClassifiedLadderEntry[],
   snapshots: readonly db.LadderSnapshotHistoryRow[],
   nowSec: number,
   mode: LadderVersionMode
@@ -3553,7 +3569,7 @@ function renderHistorySection(
 }
 
 function renderMatchupsSection(
-  selected: readonly ClassifiedLadderEntry[],
+  selected: readonly arena.ClassifiedLadderEntry[],
   pairMap: ReadonlyMap<string, db.PairAggregateRow>,
   links: AgentLinkContext
 ): {node: util.Child; isEmpty: boolean} {
@@ -3691,7 +3707,7 @@ function buildStandingsLadder(
       });
     }
   } else {
-    for (const {entry: e, isProvisional, isRankedPrimary} of classifyLadderEntries(
+    for (const {entry: e, isProvisional, isRankedPrimary} of arena.classifyLadderEntries(
       entries,
       l.status
     )) {
@@ -3836,8 +3852,8 @@ function renderLadderHtml(opts: {
   const {publicDir, projectMeta} = links;
   const entries = db.getLeaderboardEntries(l.id);
   const pairs = db.getPairAggregatesForLadder(l.id);
-  const classified = classifyLadderEntries(entries, l.status);
-  const selectedByMode: Record<LadderVersionMode, ClassifiedLadderEntry[]> = {
+  const classified = arena.classifyLadderEntries(entries, l.status);
+  const selectedByMode: Record<LadderVersionMode, arena.ClassifiedLadderEntry[]> = {
     active: selectLadderEntriesForMode(classified, 'active'),
     best: selectLadderEntriesForMode(classified, 'best'),
     all: selectLadderEntriesForMode(classified, 'all'),

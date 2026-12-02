@@ -7,6 +7,7 @@ import * as stream from 'stream';
 import polka from 'polka';
 
 import type * as db from '../db';
+import {RANKED_MAX_SE, RANKED_MIN_MATCHES} from '../db/ladder-entries';
 import {SLOTS} from '../db/ladders';
 import * as util from '../static/util';
 
@@ -375,6 +376,59 @@ export interface TournamentDocument {
   standings: TournamentStandingEntry[];
   crosstable: TournamentCrosstableEntry[];
   games: TournamentGameEntry[];
+}
+
+export interface ClassifiedLadderEntry {
+  entry: db.LeaderboardEntryView;
+  isEffectiveActive: boolean;
+  isRetired: boolean;
+  isProvisional: boolean;
+  isBestActive: boolean;
+  isBestOverall: boolean;
+  isSecondaryActive: boolean;
+  isRankedPrimary: boolean;
+}
+
+export function classifyLadderEntries(
+  entries: readonly db.LeaderboardEntryView[],
+  ladderStatus: db.LadderStatus
+): ClassifiedLadderEntry[] {
+  const isArchived = ladderStatus === 'archived';
+  const hasFrozenRanked = isArchived && entries.some(e => e.rankCurrent !== undefined);
+  const agentsWithFrozenRank = hasFrozenRanked
+    ? new Set(entries.filter(e => e.rankCurrent !== undefined).map(e => e.agentId))
+    : undefined;
+  const seenPrimaryAgent = new Set<number>();
+  const seenAnyAgent = new Set<number>();
+  return entries.map(entry => {
+    const isFirstForAgent = !seenAnyAgent.has(entry.agentId);
+    if (isFirstForAgent) seenAnyAgent.add(entry.agentId);
+
+    const isEffectiveActive = isArchived
+      ? (hasFrozenRanked ? entry.rankCurrent !== undefined : isFirstForAgent)
+      : (entry.role === 'champion' || entry.role === 'challenger');
+    const isRetired = !isEffectiveActive;
+    const isProvisional =
+      isEffectiveActive && (entry.matches < RANKED_MIN_MATCHES || entry.se > RANKED_MAX_SE);
+    const isBestActive = isEffectiveActive && !seenPrimaryAgent.has(entry.agentId);
+    if (isBestActive) seenPrimaryAgent.add(entry.agentId);
+    const isBestOverall = isBestActive ||
+      (isArchived && isFirstForAgent && !agentsWithFrozenRank?.has(entry.agentId));
+    const isSecondaryActive = isEffectiveActive && !isBestActive;
+    const isRankedPrimary =
+      isEffectiveActive && !isProvisional && isBestActive && entry.rankCurrent !== undefined;
+
+    return {
+      entry,
+      isEffectiveActive,
+      isRetired,
+      isProvisional,
+      isBestActive,
+      isBestOverall,
+      isSecondaryActive,
+      isRankedPrimary,
+    };
+  });
 }
 
 export function isPoolsLadderPublic(

@@ -1902,6 +1902,19 @@ describe('ladder match Elo deltas and stats routes', () => {
     const rby = doc.ladders.find(l => l.slot === 'rby');
     expect(rby?.metrics?.matches).toBeGreaterThanOrEqual(2);
   });
+
+  test('scopes ladder standings rows strictly to #standings in client script', async () => {
+    const html = await h.getText('/arena/ladders/rby/');
+    expect(html).toContain('#standings .standings-table tbody tr');
+    expect(html).toContain('applyStats()');
+  });
+
+  test('persists ladder version filter selection in localStorage', async () => {
+    const html = await h.getText('/arena/ladders/rby/');
+    expect(html).toContain("const VER_KEY = 'pkmn-ladder-versions'");
+    expect(html).toContain('localStorage.setItem(VER_KEY, mode)');
+    expect(html).toContain('localStorage.getItem(VER_KEY)');
+  });
 });
 
 describe('SSR cache invalidation', () => {

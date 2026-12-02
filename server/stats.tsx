@@ -1,6 +1,7 @@
 import {Team} from '@pkmn/sets';
 
 import type * as db from '../db';
+import {RANKED_MAX_SE, RANKED_MIN_MATCHES} from '../db/ladder-entries';
 import * as build from '../static/build';
 import * as util from '../static/util';
 import {getDex} from '../teams';
@@ -47,10 +48,15 @@ export interface LadderSummary {
 
 export interface AgentComputeRow {
   agentId: number;
+  versionId?: number;
   slug: string;
   name: string;
   version: string;
   href?: string;
+  active?: boolean;
+  best?: boolean;
+  secondary?: boolean;
+  provisional?: boolean;
   elo?: number;
   eloCi?: number;
   matches: number;
@@ -77,10 +83,15 @@ export interface FamiliarityBucket {
 
 export interface FamiliarityRow {
   agentId: number;
+  versionId?: number;
   slug: string;
   name: string;
   version: string;
   href?: string;
+  active?: boolean;
+  best?: boolean;
+  secondary?: boolean;
+  provisional?: boolean;
   matches: number;
   own: FamiliarityBucket;
   opp: FamiliarityBucket;
@@ -110,6 +121,9 @@ export interface PoolStrengthRow {
   slug: string;
   name: string;
   href?: string;
+  active?: boolean;
+  best?: boolean;
+  provisional?: boolean;
   games?: number;
   neutralGames?: number;
   neutralPercent?: number;
@@ -342,6 +356,7 @@ function computeEndings(matches: readonly db.MatchMetricRow[]): {
 
 interface AgentAccum {
   agentId: number;
+  versionId?: number;
   slug: string;
   name: string;
   version: string;
@@ -367,9 +382,11 @@ function aggregateAgents(
   entriesByVersion: ReadonlyMap<number, db.LeaderboardEntryView>,
   resolveHref: AgentHrefResolver | undefined,
   totalScopeWallSeconds: number,
-  filterVersionId?: number
+  filterVersionId?: number,
+  classifiedByVersion?: ReadonlyMap<number, arena.ClassifiedLadderEntry>
 ): AgentComputeRow[] {
-  const byAgent = new Map<number, AgentAccum>();
+  const byKey = new Map<number, AgentAccum>();
+  const perVersion = classifiedByVersion !== undefined;
   const getAcc = (
     agentId: number,
     slug: string,
@@ -378,11 +395,13 @@ function aggregateAgents(
     versionId: number,
     completedAt: number
   ): AgentAccum => {
-    let acc = byAgent.get(agentId);
+    const key = perVersion ? versionId : agentId;
+    let acc = byKey.get(key);
     const entry = entriesByVersion.get(versionId);
     if (!acc) {
       acc = {
         agentId,
+        ...(perVersion ? {versionId} : {}),
         slug,
         name,
         version,
@@ -402,8 +421,8 @@ function aggregateAgents(
         turnMillisSum: 0,
         latestCompletedAt: completedAt,
       };
-      byAgent.set(agentId, acc);
-    } else if (completedAt >= acc.latestCompletedAt) {
+      byKey.set(key, acc);
+    } else if (!perVersion && completedAt >= acc.latestCompletedAt) {
       acc.version = version;
       acc.latestCompletedAt = completedAt;
       if (entry) {
@@ -471,19 +490,24 @@ function aggregateAgents(
     }
   }
 
-  // Prefer the played champion entry's highest-LCB Elo when available across versions.
+  // Prefer the played champion entry's highest-LCB Elo when aggregating across versions.
   const championByAgent = new Map<number, db.LeaderboardEntryView>();
-  for (const e of entriesByVersion.values()) {
-    if (e.role === 'champion' && e.matches > 0) {
-      const prev = championByAgent.get(e.agentId);
-      if (!prev || e.lcb > prev.lcb) championByAgent.set(e.agentId, e);
+  if (!perVersion) {
+    for (const e of entriesByVersion.values()) {
+      if (e.role === 'champion' && e.matches > 0) {
+        const prev = championByAgent.get(e.agentId);
+        if (!prev || e.lcb > prev.lcb) championByAgent.set(e.agentId, e);
+      }
     }
   }
 
   const denom = totalScopeWallSeconds * 2;
   const rows: AgentComputeRow[] = [];
-  for (const acc of byAgent.values()) {
-    const champ = filterVersionId === undefined ? championByAgent.get(acc.agentId) : undefined;
+  for (const acc of byKey.values()) {
+    const champ = !perVersion && filterVersionId === undefined
+      ? championByAgent.get(acc.agentId)
+      : undefined;
+    const cls = acc.versionId !== undefined ? classifiedByVersion?.get(acc.versionId) : undefined;
     const elo = champ?.elo ?? acc.elo;
     const eloSe = champ?.se ?? acc.eloSe;
     const teamPreviewMillis = acc.previewMatches > 0
@@ -492,10 +516,17 @@ function aggregateAgents(
     const meanTurnMillis = acc.matches > 0 ? acc.turnMillisSum / acc.matches : 0;
     rows.push({
       agentId: acc.agentId,
+      ...(acc.versionId !== undefined ? {versionId: acc.versionId} : {}),
       slug: acc.slug,
       name: acc.name,
       version: champ?.version ?? acc.version,
       href: resolveHref?.(acc.slug, acc.name),
+      ...(perVersion ? {
+        active: cls?.isEffectiveActive ?? false,
+        best: cls?.isBestOverall ?? false,
+        secondary: cls?.isSecondaryActive ?? false,
+        provisional: cls?.isProvisional ?? false,
+      } : {}),
       ...(elo !== undefined ? {elo: Math.round(elo)} : {}),
       ...(eloSe !== undefined ? {eloCi: Math.round(1.96 * eloSe)} : {}),
       matches: acc.matches,
@@ -516,7 +547,11 @@ function aggregateAgents(
     });
   }
 
-  return rows.sort((a, b) => b.wallSeconds - a.wallSeconds || a.name.localeCompare(b.name));
+  return rows.sort((a, b) => (
+    b.wallSeconds - a.wallSeconds ||
+    a.name.localeCompare(b.name) ||
+    a.version.localeCompare(b.version)
+  ));
 }
 
 function summarizeLadderMatches(
@@ -582,6 +617,7 @@ function summarizeLadderMatches(
 
 interface PoolFamiliarityAccum {
   agentId: number;
+  versionId?: number;
   slug: string;
   name: string;
   version: string;
@@ -623,20 +659,31 @@ function extractSpeciesNames(rawTeam: string, format: string): string[] {
   return [];
 }
 
-function computePoolsAnalytics(
-  database: db.Database,
-  ladder: db.LadderRow,
-  matches: readonly db.MatchMetricRow[],
-  entries: readonly db.LeaderboardEntryView[],
-  resolveHref: AgentHrefResolver | undefined,
-  filterVersionId?: number
-): {
+function computePoolsAnalytics(opts: {
+  db: db.Database;
+  ladder: db.LadderRow;
+  matches: readonly db.MatchMetricRow[];
+  entries: readonly db.LeaderboardEntryView[];
+  resolveHref?: AgentHrefResolver;
+  filterVersionId?: number;
+  classifiedByVersion?: ReadonlyMap<number, arena.ClassifiedLadderEntry>;
+}): {
   familiarity: FamiliarityRow[];
   poolStrength: PoolStrengthRow[];
   expectedOwnPercent?: number;
   poolsPublic: boolean;
   poolsBatch?: PoolsBatchInfo;
 } {
+  const {
+    db: database,
+    ladder,
+    matches,
+    entries,
+    resolveHref,
+    filterVersionId,
+    classifiedByVersion,
+  } = opts;
+  const perVersion = classifiedByVersion !== undefined;
   const roster = database.getActiveRosterForLadder(ladder.id);
   const poolsPublic = arena.isPoolsLadderPublic(ladder);
   const poolBatchCount = poolsPublic
@@ -683,8 +730,10 @@ function computePoolsAnalytics(
 
   const versionByAgent = new Map<number, string>();
   const eloByVersion = new Map<number, number>();
+  const lcbByVersion = new Map<number, number>();
   for (const e of entries) {
     eloByVersion.set(e.versionId, e.elo);
+    lcbByVersion.set(e.versionId, e.lcb);
     if (e.role === 'champion' || !versionByAgent.has(e.agentId)) {
       versionByAgent.set(e.agentId, e.version);
     }
@@ -693,20 +742,23 @@ function computePoolsAnalytics(
     }
   }
 
-  const famByAgent = new Map<number, PoolFamiliarityAccum>();
+  const famByKey = new Map<number, PoolFamiliarityAccum>();
   const getFam = (
     agentId: number,
+    versionId: number,
     slug: string,
     name: string,
     version: string
   ): PoolFamiliarityAccum => {
-    let acc = famByAgent.get(agentId);
+    const key = perVersion ? versionId : agentId;
+    let acc = famByKey.get(key);
     if (!acc) {
       acc = {
         agentId,
+        ...(perVersion ? {versionId} : {}),
         slug,
         name,
-        version: versionByAgent.get(agentId) ?? version,
+        version: perVersion ? version : (versionByAgent.get(agentId) ?? version),
         matches: 0,
         buckets: {
           own: {matches: 0, wins: 0, ties: 0, losses: 0, scoreSum: 0},
@@ -718,7 +770,7 @@ function computePoolsAnalytics(
         faceOwnScore: 0,
         faceOwnGames: 0,
       };
-      famByAgent.set(agentId, acc);
+      famByKey.set(key, acc);
     }
     return acc;
   };
@@ -808,7 +860,7 @@ function computePoolsAnalytics(
 
     // 1. Familiarity splits
     if (filterVersionId === undefined || m.p1.versionId === filterVersionId) {
-      const f1 = getFam(m.p1.agentId, m.p1.slug, m.p1.name, m.p1.version);
+      const f1 = getFam(m.p1.agentId, m.p1.versionId, m.p1.slug, m.p1.name, m.p1.version);
       f1.matches++;
       const p1OwnsT1 = l1 === 'P1' || (civilWar && l1 === 'P2');
       const p1OwnsT2 = l2 === 'P1' || (civilWar && l2 === 'P2');
@@ -838,7 +890,7 @@ function computePoolsAnalytics(
     }
 
     if (filterVersionId === undefined || m.p2.versionId === filterVersionId) {
-      const f2 = getFam(m.p2.agentId, m.p2.slug, m.p2.name, m.p2.version);
+      const f2 = getFam(m.p2.agentId, m.p2.versionId, m.p2.slug, m.p2.name, m.p2.version);
       f2.matches++;
       const p2OwnsT1 = l1 === 'P2' || (civilWar && l1 === 'P1');
       const p2OwnsT2 = l2 === 'P2' || (civilWar && l2 === 'P1');
@@ -982,19 +1034,27 @@ function computePoolsAnalytics(
     ...(b.matches > 0 ? {scorePercent: (b.scoreSum / b.matches) * 100} : {}),
   });
 
-  const famRows: FamiliarityRow[] = [...famByAgent.values()].map(f => {
+  const famRows: FamiliarityRow[] = [...famByKey.values()].map(f => {
     const own = toBucket(f.buckets.own, f.matches);
     const opp = toBucket(f.buckets.opp, f.matches);
     const unknown = toBucket(f.buckets.unknown, f.matches);
     const edgeDelta = own.scorePercent !== undefined && opp.scorePercent !== undefined
       ? own.scorePercent - opp.scorePercent
       : undefined;
+    const cls = f.versionId !== undefined ? classifiedByVersion?.get(f.versionId) : undefined;
     return {
       agentId: f.agentId,
+      ...(f.versionId !== undefined ? {versionId: f.versionId} : {}),
       slug: f.slug,
       name: f.name,
       version: f.version,
       href: resolveHref?.(f.slug, f.name),
+      ...(perVersion ? {
+        active: cls?.isEffectiveActive ?? false,
+        best: cls?.isBestOverall ?? false,
+        secondary: cls?.isSecondaryActive ?? false,
+        provisional: cls?.isProvisional ?? false,
+      } : {}),
       matches: f.matches,
       own,
       opp,
@@ -1009,15 +1069,42 @@ function computePoolsAnalytics(
   for (const e of entries) {
     if (e.role === 'champion' || !eloOrder.has(e.agentId)) eloOrder.set(e.agentId, e.lcb);
   }
-  famRows.sort(
-    (a, b) => (eloOrder.get(b.agentId) ?? 0) - (eloOrder.get(a.agentId) ?? 0) ||
-      a.name.localeCompare(b.name)
+  const famOrder = (r: FamiliarityRow) => (
+    (r.versionId !== undefined ? lcbByVersion.get(r.versionId) : undefined) ??
+    eloOrder.get(r.agentId) ??
+    0
   );
+  famRows.sort((a, b) => (
+    famOrder(b) - famOrder(a) ||
+    a.name.localeCompare(b.name) ||
+    a.version.localeCompare(b.version)
+  ));
+
+  const activeAgents = new Set<number>();
+  const bestAgents = new Set<number>();
+  const rankedAgents = new Set<number>();
+  if (classifiedByVersion) {
+    for (const cls of classifiedByVersion.values()) {
+      if (cls.isEffectiveActive) {
+        activeAgents.add(cls.entry.agentId);
+        if (!cls.isProvisional) rankedAgents.add(cls.entry.agentId);
+      }
+      if (cls.isBestOverall) bestAgents.add(cls.entry.agentId);
+    }
+  }
 
   const poolRows: PoolStrengthRow[] = [...poolByAgent.values()]
     .filter(p => p.games > 0)
     .map((p): PoolStrengthRow => {
       const info = agentInfo.get(p.agentId) ?? {slug: String(p.agentId), name: `#${p.agentId}`};
+      const isActiveAgent = activeAgents.has(p.agentId);
+      const poolFlags = perVersion
+        ? {
+          active: isActiveAgent,
+          best: bestAgents.has(p.agentId),
+          provisional: isActiveAgent && !rankedAgents.has(p.agentId),
+        }
+        : {};
       const rawNeutral = p.neutralGames > 0
         ? (p.neutralScore / p.neutralGames) * 100
         : undefined;
@@ -1037,6 +1124,7 @@ function computePoolsAnalytics(
           slug: info.slug,
           name: info.name,
           href: resolveHref?.(info.slug, info.name),
+          ...poolFlags,
           ...(rawNeutral !== undefined ? {neutralPercent: Math.round(rawNeutral)} : {}),
           ...(rawNetWin !== undefined ? {netWinPercent: Math.round(rawNetWin)} : {}),
           ...(rawAuthor !== undefined ? {authorPercent: Math.round(rawAuthor)} : {}),
@@ -1067,6 +1155,7 @@ function computePoolsAnalytics(
         slug: info.slug,
         name: info.name,
         href: resolveHref?.(info.slug, info.name),
+        ...poolFlags,
         games: p.games,
         neutralGames: p.neutralGames,
         ...(rawNeutral !== undefined ? {neutralPercent: rawNeutral} : {}),
@@ -1268,10 +1357,27 @@ export function computeLadder(opts: {
   const summary = summarizeLadderMatches(ladder, matches, totalArenaWall, nowSeconds);
   const entryMap = new Map<number, db.LeaderboardEntryView>();
   for (const e of entries) entryMap.set(e.versionId, e);
-  const agents = aggregateAgents(matches, entryMap, resolveHref, summary.wallSeconds);
+  const classifiedByVersion = new Map(
+    arena.classifyLadderEntries(entries, ladder.status).map(c => [c.entry.versionId, c])
+  );
+  const agents = aggregateAgents(
+    matches,
+    entryMap,
+    resolveHref,
+    summary.wallSeconds,
+    undefined,
+    classifiedByVersion
+  );
 
   const pools = ladder.team === 'pools'
-    ? computePoolsAnalytics(database, ladder, matches, entries, resolveHref)
+    ? computePoolsAnalytics({
+      db: database,
+      ladder,
+      matches,
+      entries,
+      resolveHref,
+      classifiedByVersion,
+    })
     : undefined;
 
   return {
@@ -1330,7 +1436,14 @@ export function computeAgentLadder(opts: {
   let poolsBatch: PoolsBatchInfo | undefined;
 
   if (ladder.team === 'pools') {
-    const pools = computePoolsAnalytics(database, ladder, matches, entries, resolveHref, versionId);
+    const pools = computePoolsAnalytics({
+      db: database,
+      ladder,
+      matches,
+      entries,
+      resolveHref,
+      filterVersionId: versionId,
+    });
     familiarity = pools.familiarity.find(f => f.agentId === agent.id);
     const idx = pools.poolStrength.findIndex(p => p.agentId === agent.id);
     if (idx >= 0) {
@@ -1506,7 +1619,7 @@ export function computeProfilePoolSections(opts: {
   const matches = database.getMatchMetrics({ladderId: ladder.id, includeWinHistory: false});
   if (matches.length === 0) return pool;
 
-  const pools = computePoolsAnalytics(database, ladder, matches, entries, resolveHref);
+  const pools = computePoolsAnalytics({db: database, ladder, matches, entries, resolveHref});
   const idx = pools.poolStrength.findIndex(p => p.agentId === agent.id);
   const sharedPool: ProfilePoolMetrics = {
     ...(idx >= 0
@@ -1557,6 +1670,46 @@ export function renderHubVitals(data: HubVitals): util.Child {
   );
 }
 
+function statsRowAttrs(
+  row: {active?: boolean; best?: boolean; secondary?: boolean; provisional?: boolean},
+  extra?: string
+): {
+  isActive: boolean;
+  isBest: boolean;
+  isRetired: boolean;
+  isSecondary: boolean;
+  isProvisional: boolean;
+  boldName: boolean;
+  className?: string;
+  title?: string;
+} {
+  const isActive = row.active ?? true;
+  const isBest = row.best ?? true;
+  const isRetired = !isActive;
+  const isSecondary = row.secondary ?? false;
+  const isProvisional = isActive && (row.provisional ?? false);
+  const classes: string[] = [];
+  if (extra) classes.push(extra);
+  if (isRetired) {
+    classes.push('secondary', 'hide');
+  } else {
+    if (isProvisional) classes.push('provisional');
+    if (isSecondary) classes.push('secondary');
+  }
+  return {
+    isActive,
+    isBest,
+    isRetired,
+    isSecondary,
+    isProvisional,
+    boldName: !isRetired && !isSecondary && !isProvisional,
+    className: classes.length > 0 ? classes.join(' ') : undefined,
+    title: isProvisional
+      ? `Provisional (< ${RANKED_MIN_MATCHES} matches or SE > ${RANKED_MAX_SE} Elo)`
+      : undefined,
+  };
+}
+
 function renderFamiliarityTable(
   rows: readonly FamiliarityRow[],
   expectedOwnPercent?: number
@@ -1566,6 +1719,7 @@ function renderFamiliarityTable(
   const splitTitle = expOwn !== undefined
     ? `Own / Opponent / Unknown match share (target ${expOwn}/${expOwn}/${expUnk}%)`
     : 'Own / Opponent / Unknown match share';
+  const hasActive = rows.some(r => r.active ?? true);
 
   return (
     <div className='table-wrap'>
@@ -1610,6 +1764,8 @@ function renderFamiliarityTable(
         </thead>
         <tbody>
           {rows.map(r => {
+            const attrs = statsRowAttrs(r);
+            const nameNode = attrs.boldName ? <strong>{r.name}</strong> : r.name;
             const ownTitle = r.pilotOwnPercent !== undefined && r.faceOwnPercent !== undefined
               ? `Piloting own: ${r.pilotOwnPercent.toFixed(1)}% · ` +
                 `Facing own: ${r.faceOwnPercent.toFixed(1)}%`
@@ -1626,13 +1782,18 @@ function renderFamiliarityTable(
               `${Math.round(r.opp.sharePercent)}/` +
               `${Math.round(r.unknown.sharePercent)}`;
             return (
-              <tr>
-                <td data-val={r.name.toLowerCase()}>
-                  {r.href
-                    ? <a href={r.href} className='subtle'><strong>{r.name}</strong></a>
-                    : <strong>{r.name}</strong>}
+              <tr
+                className={attrs.className}
+                data-active={attrs.isActive ? 'true' : undefined}
+                data-best={attrs.isBest ? 'true' : undefined}
+                data-retired={attrs.isRetired ? 'true' : undefined}
+                title={attrs.title}
+              >
+                <td data-val={`${r.name.toLowerCase()} ${r.version.toLowerCase()}`}>
+                  {r.href ? <a href={r.href} className='subtle'>{nameNode}</a> : nameNode}
                   {' '}
                   <code className='muted'>{r.version}</code>
+                  {attrs.isRetired ? <>{' '}<span className='muted'>(retired)</span></> : undefined}
                 </td>
                 <td data-val={r.own.sharePercent.toFixed(2)}>
                   <div className='split-bar-cell' title={splitTitle}>
@@ -1691,6 +1852,11 @@ function renderFamiliarityTable(
               </tr>
             );
           })}
+          <tr className={hasActive ? 'stats-empty-row hide' : 'stats-empty-row'}>
+            <td colSpan={6} className='muted empty-state'>
+              No matches recorded for this filter.
+            </td>
+          </tr>
         </tbody>
       </table>
     </div>
@@ -1720,6 +1886,8 @@ function renderPoolStrengthTable(
     ? `Updated ${formatRelativeAge(generatedAt, poolsBatch.updatedAt)} · ` +
       `${remaining}/${poolsBatch.size} matches until refresh`
     : undefined;
+  const hasActive = rows.some(p => p.active ?? true);
+  let activeRank = 0;
 
   return (
     <>
@@ -1782,8 +1950,11 @@ function renderPoolStrengthTable(
             </tr>
           </thead>
           <tbody>
-            {rows.map((p, idx) => {
+            {rows.map(p => {
               const hasTeams = poolsPublic && p.teams !== undefined && p.teams.length > 0;
+              const attrs = statsRowAttrs(p, hasTeams ? 'battle-row pool-row' : undefined);
+              const rank = attrs.isActive ? ++activeRank : undefined;
+              const nameNode = attrs.boldName ? <strong>{p.name}</strong> : p.name;
               const deltaCls = p.authorDelta === undefined
                 ? 'num muted'
                 : p.authorDelta >= 2
@@ -1808,19 +1979,31 @@ function renderPoolStrengthTable(
               return (
                 <>
                   <tr
-                    className={hasTeams ? 'battle-row pool-row' : undefined}
+                    className={attrs.className}
+                    data-active={attrs.isActive ? 'true' : undefined}
+                    data-best={attrs.isBest ? 'true' : undefined}
+                    data-retired={attrs.isRetired ? 'true' : undefined}
                     data-pool-id={hasTeams ? String(p.agentId) : undefined}
                     tabIndex={hasTeams ? 0 : undefined}
                     aria-expanded={hasTeams ? 'false' : undefined}
+                    title={attrs.title}
                   >
-                    <td className='num' data-val={String(idx + 1)}><strong>{idx + 1}</strong></td>
+                    {rank !== undefined ? (
+                      <td className='num' data-val={String(rank)}><strong>{rank}</strong></td>
+                    ) : (
+                      <td className='num muted' data-val=''>—</td>
+                    )}
                     <td data-val={p.name.toLowerCase()}>
                       {hasTeams && (
                         <span className='battle-toggle' aria-hidden='true'>{'\u25b8'}</span>
                       )}
-                      {p.href
-                        ? <a href={p.href} className='subtle'><strong>{p.name}</strong></a>
-                        : <strong>{p.name}</strong>}
+                      {p.href ? <a href={p.href} className='subtle'>{nameNode}</a> : nameNode}
+                      {attrs.isRetired ? (
+                        <>
+                          {' '}
+                          <span className='muted'>(retired)</span>
+                        </>
+                      ) : undefined}
                     </td>
                     <td
                       className='num'
@@ -1874,6 +2057,11 @@ function renderPoolStrengthTable(
                 </>
               );
             })}
+            <tr className={hasActive ? 'stats-empty-row hide' : 'stats-empty-row'}>
+              <td colSpan={poolsPublic ? 7 : 6} className='muted empty-state'>
+                No team pools recorded for this filter.
+              </td>
+            </tr>
           </tbody>
         </table>
       </div>
@@ -1885,6 +2073,7 @@ function renderPoolStrengthTable(
 function renderLadderRuntimeTable(agents: readonly AgentComputeRow[]): util.Child {
   const hasPreview = agents.some(a => a.teamPreviewMillis !== undefined);
   const hasBrier = agents.some(a => a.brier !== undefined);
+  const hasActive = agents.some(a => a.active ?? true);
   let col = 0;
   const cAgent = col++;
   const cWall = col++;
@@ -1987,54 +2176,68 @@ function renderLadderRuntimeTable(agents: readonly AgentComputeRow[]): util.Chil
           </tr>
         </thead>
         <tbody>
-          {agents.map(a => (
-            <tr>
-              <td data-val={a.name.toLowerCase()}>
-                {a.href
-                  ? <a href={a.href} className='subtle'><strong>{a.name}</strong></a>
-                  : <strong>{a.name}</strong>}
-                {' '}
-                <code className='muted'>{a.version}</code>
-              </td>
-              <td className='num' data-val={a.wallSeconds.toFixed(2)}>
-                <strong>{formatHours(a.wallSeconds)}</strong>
-              </td>
-              <td className='num' data-val={a.sharePercent.toFixed(2)}>
-                {a.sharePercent.toFixed(1)}%
-              </td>
-              <td
-                className='num'
-                data-val={a.thinkPercent.toFixed(2)}
-                title={formatHours(a.thinkSeconds)}
+          {agents.map(a => {
+            const attrs = statsRowAttrs(a);
+            const nameNode = attrs.boldName ? <strong>{a.name}</strong> : a.name;
+            return (
+              <tr
+                className={attrs.className}
+                data-active={attrs.isActive ? 'true' : undefined}
+                data-best={attrs.isBest ? 'true' : undefined}
+                data-retired={attrs.isRetired ? 'true' : undefined}
+                title={attrs.title}
               >
-                {Math.round(a.thinkPercent)}%
-              </td>
-              {hasPreview && (
+                <td data-val={`${a.name.toLowerCase()} ${a.version.toLowerCase()}`}>
+                  {a.href ? <a href={a.href} className='subtle'>{nameNode}</a> : nameNode}
+                  {' '}
+                  <code className='muted'>{a.version}</code>
+                  {attrs.isRetired ? <>{' '}<span className='muted'>(retired)</span></> : undefined}
+                </td>
+                <td className='num' data-val={a.wallSeconds.toFixed(2)}>
+                  <strong>{formatHours(a.wallSeconds)}</strong>
+                </td>
+                <td className='num' data-val={a.sharePercent.toFixed(2)}>
+                  {a.sharePercent.toFixed(1)}%
+                </td>
                 <td
-                  className='num muted'
-                  data-val={a.teamPreviewMillis !== undefined ? String(a.teamPreviewMillis) : ''}
+                  className='num'
+                  data-val={a.thinkPercent.toFixed(2)}
+                  title={formatHours(a.thinkSeconds)}
                 >
-                  {a.teamPreviewMillis !== undefined ? `${a.teamPreviewMillis}ms` : '—'}
+                  {Math.round(a.thinkPercent)}%
                 </td>
-              )}
-              <td className='num' data-val={String(a.meanTurnMillis)}>{a.meanTurnMillis}ms</td>
-              <td className='num' data-val={a.avgTurns.toFixed(2)}>{a.avgTurns.toFixed(1)}</td>
-              <td className='num' data-val={a.decisivePercent.toFixed(2)}>
-                {Math.round(a.decisivePercent)}%
-              </td>
-              {hasBrier && (
-                <td className='num' data-val={a.brier !== undefined ? a.brier.toFixed(4) : ''}>
-                  {a.brier !== undefined ? a.brier.toFixed(3) : <span className='muted'>—</span>}
+                {hasPreview && (
+                  <td
+                    className='num muted'
+                    data-val={a.teamPreviewMillis !== undefined ? String(a.teamPreviewMillis) : ''}
+                  >
+                    {a.teamPreviewMillis !== undefined ? `${a.teamPreviewMillis}ms` : '—'}
+                  </td>
+                )}
+                <td className='num' data-val={String(a.meanTurnMillis)}>{a.meanTurnMillis}ms</td>
+                <td className='num' data-val={a.avgTurns.toFixed(2)}>{a.avgTurns.toFixed(1)}</td>
+                <td className='num' data-val={a.decisivePercent.toFixed(2)}>
+                  {Math.round(a.decisivePercent)}%
                 </td>
-              )}
-              <td
-                className={`num ${a.cleanPercent >= 99 ? 'yes' : 'warn'}`}
-                data-val={a.cleanPercent.toFixed(2)}
-              >
-                {a.cleanPercent.toFixed(1)}%
-              </td>
-            </tr>
-          ))}
+                {hasBrier && (
+                  <td className='num' data-val={a.brier !== undefined ? a.brier.toFixed(4) : ''}>
+                    {a.brier !== undefined ? a.brier.toFixed(3) : <span className='muted'>—</span>}
+                  </td>
+                )}
+                <td
+                  className={`num ${a.cleanPercent >= 99 ? 'yes' : 'warn'}`}
+                  data-val={a.cleanPercent.toFixed(2)}
+                >
+                  {a.cleanPercent.toFixed(1)}%
+                </td>
+              </tr>
+            );
+          })}
+          <tr className={hasActive ? 'stats-empty-row hide' : 'stats-empty-row'}>
+            <td colSpan={col + 1} className='muted empty-state'>
+              No matches recorded for this filter.
+            </td>
+          </tr>
         </tbody>
       </table>
     </div>
@@ -2087,8 +2290,10 @@ const LADDER_STATS_SCRIPT = `
       const tbody = table.querySelector('tbody');
       if (!tbody) return;
       const pairs = [];
+      let emptyRow = null;
       for (const tr of Array.from(tbody.children)) {
         if (tr.classList.contains('battle-detail-row')) continue;
+        if (tr.classList.contains('stats-empty-row')) { emptyRow = tr; continue; }
         const next = tr.nextElementSibling;
         const detail = next && next.classList.contains('battle-detail-row') ? next : null;
         pairs.push({tr, detail});
@@ -2107,6 +2312,7 @@ const LADDER_STATS_SCRIPT = `
         tbody.appendChild(p.tr);
         if (p.detail) tbody.appendChild(p.detail);
       });
+      if (emptyRow) tbody.appendChild(emptyRow);
     }));
   });
 })();
