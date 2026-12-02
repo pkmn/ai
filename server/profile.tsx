@@ -10,6 +10,7 @@ import * as util from '../static/util';
 import * as arena from './arena';
 import * as ratings from './ratings';
 import * as render from './render';
+import * as arenaStats from './stats';
 
 const PROFILE_STYLE = fs.readFileSync(util.root('static', 'style', 'profile.css'), 'utf8');
 
@@ -31,6 +32,7 @@ interface LadderProfileClientData {
   oppCounts: Record<string, Record<string, number>>;
   vstats: Record<string, VersionDynamicStats>;
   reign: Record<string, string>;
+  pool: Record<string, string>;
 }
 
 function formatDurationCell(seconds: number, boldDays = false): util.Html {
@@ -308,7 +310,15 @@ function buildVersionDynamicStats(
     </span>
   );
 
-  return {rank, elo, gxe, peak, record, streak, telemetry};
+  return {
+    rank,
+    elo,
+    gxe,
+    peak,
+    record,
+    streak,
+    telemetry,
+  };
 }
 
 function buildAllVersionsDynamicStats(
@@ -1687,6 +1697,14 @@ function buildProfileScript(
         document.getElementById('stat-streak').innerHTML = s.streak;
         document.getElementById('stat-telemetry').innerHTML = s.telemetry;
       }
+      const poolEl = document.getElementById('profile-pool');
+      if (poolEl) {
+        const poolHtml = ladData.pool
+          ? (ladData.pool[curVer] !== undefined ? ladData.pool[curVer] : (ladData.pool.all || ''))
+          : '';
+        poolEl.innerHTML = poolHtml;
+        poolEl.classList.toggle('hide', !poolHtml);
+      }
       const reignHtml = ladData.reign
         ? (ladData.reign[curVer] !== undefined ? ladData.reign[curVer] : (ladData.reign.all || ''))
         : '';
@@ -2105,6 +2123,14 @@ export function buildAgentProfileDocument(opts: {
         },
       }
       : undefined;
+    const ladderMetrics = arenaStats.computeAgentLadder({
+      db,
+      agent,
+      ladder: l,
+      entries: db.getLeaderboardEntries(l.id),
+      links: {resolve: () => undefined},
+      nowSec: Math.floor(Date.now() / 1000),
+    });
     return {
       key: ladderKeys[i],
       id: l.id,
@@ -2114,6 +2140,7 @@ export function buildAgentProfileDocument(opts: {
       team: l.team,
       status: l.status,
       ...(statsJson ? {stats: statsJson} : {}),
+      ...(ladderMetrics ? {metrics: ladderMetrics} : {}),
       versions: agentEntries.map(e => ({
         version: e.version,
         package: e.package,
@@ -2332,8 +2359,28 @@ function buildLadderProfileBundle(opts: {
   );
 
   const ladderLink: LadderLink = {href: arena.ladderHref(l), name: l.name};
+  const statsLinks: arenaStats.AgentLink = {
+    resolve: (slug, name) => render.resolveAgentHref(links, slug, name),
+  };
+  const allMetrics = arenaStats.computeAgentLadder({
+    db,
+    agent,
+    ladder: l,
+    entries: allEntries,
+    links: statsLinks,
+    nowSec,
+  });
   const vstats: Record<string, VersionDynamicStats> = {
-    all: buildAllVersionsDynamicStats(agentEntries, familyStats, adjacentLos, ladderLink),
+    all: buildAllVersionsDynamicStats(
+      agentEntries,
+      familyStats,
+      adjacentLos,
+      ladderLink
+    ),
+  };
+  const allPoolNode = arenaStats.renderProfilePoolSection(allMetrics);
+  const pool: Record<string, string> = {
+    all: allPoolNode ? String(allPoolNode) : '',
   };
   const reign: Record<string, string> = {
     all: buildReignRowsHtml(
@@ -2351,6 +2398,21 @@ function buildLadderProfileBundle(opts: {
 
   for (const e of agentEntries) {
     vstats[e.version] = buildVersionDynamicStats(e, adjacentLos, ladderLink);
+    if (l.team === 'pools') {
+      const verMetrics = arenaStats.computeAgentLadder({
+        db,
+        agent,
+        ladder: l,
+        entries: allEntries,
+        links: statsLinks,
+        nowSec,
+        versionId: e.versionId,
+      });
+      const verPoolNode = arenaStats.renderProfilePoolSection(verMetrics);
+      pool[e.version] = verPoolNode ? String(verPoolNode) : '';
+    } else {
+      pool[e.version] = '';
+    }
     reign[e.version] = buildReignRowsHtml(
       {
         top1EnteredAt: e.top1EnteredAt,
@@ -2375,6 +2437,7 @@ function buildLadderProfileBundle(opts: {
     oppCounts,
     vstats,
     reign,
+    pool,
   };
 
   const versionsPane = renderVersionsPane({
@@ -2578,6 +2641,8 @@ export function renderAgentProfileHtml(opts: {
             </table>
           </div>
 
+          <div id='profile-pool' className='hide' />
+
           <div className='table-wrap reign hide'>
             <table>
               <thead>
@@ -2721,6 +2786,10 @@ export function renderAgentProfileHtml(opts: {
               <td id='stat-telemetry'>{util.raw(initStats.telemetry)}</td>
             </tr>
           </table>
+        </div>
+
+        <div id='profile-pool' className={initialData.pool.all ? undefined : 'hide'}>
+          {util.raw(initialData.pool.all)}
         </div>
 
         <div className={initialData.reign.all ? 'table-wrap reign' : 'table-wrap reign hide'}>

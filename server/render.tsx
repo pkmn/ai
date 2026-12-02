@@ -25,6 +25,7 @@ import * as arena from './arena';
 import * as matchmaking from './matchmaking';
 import * as profile from './profile';
 import * as ratings from './ratings';
+import * as stats from './stats';
 import {parsePoolTeamLabel} from './teams';
 import * as tournaments from './tournaments';
 import type * as wiki from './wiki';
@@ -1115,12 +1116,19 @@ export function buildBattleDetailClientJs(): string {
       const g1ChartHtml = !g1.logHref ? renderAiWinChartHtml(g1.winHistory, chartOpts) : '';
       const g2ChartHtml = !g2.logHref ? renderAiWinChartHtml(g2.winHistory, chartOpts) : '';
 
+      const durSuffix = (typeof m.durationSeconds === 'number' && m.durationSeconds > 0)
+        ? ' · <span class="muted" title="' +
+          (m.durationEstimated ? 'Estimated match wall time' : 'Match wall time') +
+          '"><tt>' + (m.durationEstimated ? '~' : '') +
+          formatElapsed(m.durationSeconds) + '</tt></span>'
+        : '';
+
       return '<div class="battle-detail"' + replayAttrs + '>' +
         '<div class="battle-detail-meta">' +
           '<span>' + ladderMetaPrefix +
             '<time class="muted" data-epoch="' + m.completedAt + '">' +
               esc(localTimestamp(m.completedAt)) +
-            '</time>' +
+            '</time>' + durSuffix +
           '</span>' +
         '</div>' +
         '<div class="battle-detail-grid">' +
@@ -2613,6 +2621,7 @@ export interface LadderSnapshotPoint {
 export interface LadderDocument extends StandingsLadder {
   pairings: LadderPairingSummary[];
   snapshots: LadderSnapshotPoint[];
+  stats?: stats.LadderData;
 }
 
 export interface ArchivedLadderSummary {
@@ -3739,8 +3748,10 @@ function buildLadderDocument(opts: {
   urlKey: string;
   db: db.Database;
   publicDir: string;
+  links?: AgentLinkContext;
+  nowSec?: number;
 }): LadderDocument {
-  const {ladder: l, urlKey, db, publicDir} = opts;
+  const {ladder: l, urlKey, db, publicDir, links, nowSec = Math.floor(Date.now() / 1000)} = opts;
   const entries = db.getLeaderboardEntries(l.id);
   const pairs = db.getPairAggregatesForLadder(l.id);
   const snapshots = db.getRatingSnapshotsForLadder(l.id).sort((a, b) => (
@@ -3748,6 +3759,15 @@ function buildLadderDocument(opts: {
   ));
   const standingsLadder = buildStandingsLadder(l, entries, pairs, urlKey, publicDir);
   const entryByVer = new Map(entries.map(e => [e.versionId, e]));
+  const ladderStats = l.status !== 'upcoming'
+    ? stats.computeLadder({
+      db,
+      ladder: l,
+      entries,
+      links: {resolve: (slug, name) => links ? resolveAgentHref(links, slug, name) : undefined},
+      nowSec,
+    })
+    : undefined;
   return {
     ...standingsLadder,
     pairings: pairs.map(p => {
@@ -3783,6 +3803,7 @@ function buildLadderDocument(opts: {
       lcb: Math.round(s.lcb),
       matches: s.matches,
     })),
+    ...(ladderStats && ladderStats.summary.matches > 0 ? {stats: ladderStats} : {}),
   };
 }
 
@@ -4176,6 +4197,17 @@ function renderLadderHtml(opts: {
           l.id
         )
         : undefined}
+      {!isUpcoming
+        ? stats.renderLadderSection(
+          stats.computeLadder({
+            db,
+            ladder: l,
+            entries,
+            links: {resolve: (slug, name) => resolveAgentHref(links, slug, name)},
+            nowSec,
+          })
+        )
+        : undefined}
       <section
         id='history'
         className={historyByMode.active.isEmpty || isUpcoming ? 'hide' : undefined}
@@ -4339,6 +4371,11 @@ function renderArenaHubHtml(opts: {
   const pastLadders = getSortedPastLadders(allLadders);
   const hubSummaries = db.getLadderHubSummaries();
   const lastCompletedByLadder = db.getLastCompletedAtByLadder();
+  const arenaStats = stats.computeArena({
+    db,
+    links: {resolve: (slug, name) => resolveAgentHref(links, slug, name)},
+    nowSec,
+  });
 
   const pastBySlot = new Map<string, db.LadderRow[]>();
   for (const l of pastLadders) {
@@ -4502,6 +4539,7 @@ function renderArenaHubHtml(opts: {
             <tbody>{ladderSummaryRows}</tbody>
           </table>
         </div>
+        {stats.renderHubVitals(arenaStats)}
       </section>
       <section id='tournaments'>
         <h3><a href='#tournaments' className='subtle'>Tournaments</a></h3>
@@ -5187,6 +5225,20 @@ export function battleInlineDetailHtml(
             </>
           )}
           <util.Time epoch={m.completedAt} className='muted' />
+          {m.durationSeconds !== undefined && m.durationSeconds > 0 && (
+            <>
+              {' · '}
+              <span
+                className='muted'
+                title={m.durationEstimated ? 'Estimated match wall time' : 'Match wall time'}
+              >
+                <tt>
+                  {m.durationEstimated ? '~' : ''}
+                  {stats.formatDuration(m.durationSeconds)}
+                </tt>
+              </span>
+            </>
+          )}
         </span>
       </div>
       <div className='battle-detail-grid'>
@@ -5740,6 +5792,38 @@ export function register(app: polka.Polka, options: Options) {
   app.get('/arena/battles.json', (req, res) => handleBattles(req, res, true));
   app.get('/arena/battles/index.json', (req, res) => handleBattles(req, res, true));
 
+  const handleStats = (req: http.IncomingMessage, res: http.ServerResponse, asJson: boolean) => {
+    const nowSec = getNowSec();
+    const links = getLinks();
+    const data = stats.computeArena({
+      db,
+      links: {resolve: (slug, name) => resolveAgentHref(links, slug, name)},
+      nowSec,
+    });
+    if (asJson) {
+      sendWithEtag(req, res, {
+        body: `${JSON.stringify(data, undefined, 2)}\n`,
+        contentType: 'application/json; charset=utf-8',
+      });
+      return;
+    }
+    const state = arenaHandle.getState();
+    sendWithEtag(req, res, {
+      body: stats.renderArenaPage({
+        data,
+        renderer,
+        style: ARENA_STYLE,
+        liveTournament: db.getRunningTournament(),
+        restarting: !state.stale && state.restarting,
+      }),
+      contentType: 'text/html; charset=utf-8',
+    });
+  };
+
+  app.get('/arena/stats', (req, res) => handleStats(req, res, false));
+  app.get('/arena/stats.json', (req, res) => handleStats(req, res, true));
+  app.get('/arena/stats/index.json', (req, res) => handleStats(req, res, true));
+
   app.get('/arena/ladders/:id/teams.json', (req, res) => {
     const id = paramStr(req.params.id);
     const ladder = db.getLadder(id);
@@ -5779,7 +5863,14 @@ export function register(app: polka.Polka, options: Options) {
       return;
     }
     if (isJson) {
-      const doc = buildLadderDocument({ladder, urlKey: key, db, publicDir});
+      const doc = buildLadderDocument({
+        ladder,
+        urlKey: key,
+        db,
+        publicDir,
+        links: getLinks(),
+        nowSec: getNowSec(),
+      });
       sendWithEtag(req, res, {
         body: `${JSON.stringify(doc, undefined, 2)}\n`,
         contentType: 'application/json; charset=utf-8',

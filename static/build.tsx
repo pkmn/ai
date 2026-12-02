@@ -230,6 +230,11 @@ const SITE_MENU_PRIMARY: readonly SiteMenuItem[] = [
     match: p => p === '/arena/battles' || p.startsWith('/arena/battles/'),
   },
   {
+    href: '/arena/stats/',
+    label: 'Stats',
+    match: p => p === '/arena/stats' || p.startsWith('/arena/stats/'),
+  },
+  {
     href: '/projects/',
     label: 'Projects',
     match: p => p === '/projects' || p.startsWith('/projects/'),
@@ -739,7 +744,8 @@ const build = async (rebuild?: boolean) => {
     const projectsDir = path.join(PUBLIC, 'projects');
     if (fs.exists(projectsDir)) fs.remove(projectsDir);
     for (const placeholder of [
-      'chat', 'account', 'arena', 'arena/battles', 'arena/survey', 'projects', 'wiki',
+      'chat', 'account', 'arena', 'arena/battles', 'arena/stats', 'arena/survey', 'projects',
+      'wiki',
     ]) {
       const file = path.join(PUBLIC, placeholder, 'index.html');
       fs.mkdir(path.dirname(file));
@@ -805,6 +811,7 @@ const build = async (rebuild?: boolean) => {
         const keep =
           rel === 'index.html' ||
           rel === 'battles/index.html' ||
+          rel === 'stats/index.html' ||
           rel === 'survey/index.html' ||
           (runningTournament !== undefined &&
             rel === `tournaments/${runningTournament.id}/index.html`) ||

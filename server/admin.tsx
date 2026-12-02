@@ -174,6 +174,7 @@ export interface AdminSnapshot {
     unsentDmCount: number;
     discordMemberCount: number;
     smokeCadence: db.SmokeCadence;
+    util24h?: db.RecentUtilizationSummary;
   };
   liveBattle?: AdminLiveBattle;
   liveUpdatedAt?: number;
@@ -1378,6 +1379,7 @@ interface SystemCardExtras {
   stagedCount: number;
   unsentDms: number;
   smokeCadence: db.SmokeCadence;
+  util24h?: db.RecentUtilizationSummary;
 }
 
 function formatSmokeCadence(cadence: db.SmokeCadence): {
@@ -1745,6 +1747,24 @@ function renderSystemCards(
                 )}
               </span>
               {renderArenaQueueLine(extras, arenaSys.outboxPending)}
+              {extras.util24h && extras.util24h.windowSeconds > 0 && (() => {
+                const active = extras.util24h.matchSeconds + extras.util24h.smokeSeconds;
+                const pct = Math.min(100, (active / extras.util24h.windowSeconds) * 100);
+                const matchH = (extras.util24h.matchSeconds / 3600).toFixed(1);
+                const smokeM = Math.round(extras.util24h.smokeSeconds / 60);
+                return (
+                  <span
+                    className='sys-line muted'
+                    title={
+                      'Estimated 24h runner active utilization ' +
+                      '(matches + diagnostic smoke tests)'
+                    }
+                  >
+                    24h util <strong className='num'>{pct.toFixed(0)}%</strong> ({matchH}h match
+                    {' · '}{smokeM}m smoke)
+                  </span>
+                );
+              })()}
             </dd>
 
             <dt>Errors</dt>
@@ -2324,6 +2344,7 @@ export function buildAdminSnapshot(
   const totalMatches = ladders.reduce((acc, item) => acc + item.summary.totalMatches, 0);
   const submissions = database.getSubmissionAdminSummary(now);
   const smokeCadence = database.getSmokeCadence();
+  const util24h = database.getRecentUtilizationSummary(now);
   const {liveBattle, liveUpdatedAt} = extractAdminLiveBattle(arenaHandle, now);
 
   return {
@@ -2338,6 +2359,7 @@ export function buildAdminSnapshot(
       unsentDmCount: database.getPendingVersionDms().length,
       discordMemberCount: database.countDiscordMembers(),
       smokeCadence,
+      util24h,
     },
     ...(liveBattle ? {liveBattle, liveUpdatedAt} : {}),
     ladders,
@@ -3725,6 +3747,7 @@ export function renderAdminPage(opts: {
     stagedCount,
     unsentDmCount,
     smokeCadence,
+    util24h,
   } = snapshot.health;
   const runningIds = new Set(runningSmokeTests.map(r => r.versionId));
   const queuedSmoke = pendingSubmissions.filter(p => !runningIds.has(p.versionId)).length;
@@ -3740,6 +3763,7 @@ export function renderAdminPage(opts: {
         stagedCount,
         unsentDms: unsentDmCount,
         smokeCadence,
+        util24h,
       })}
       {renderLaddersSection(
         snapshot.ladders,
@@ -3935,6 +3959,7 @@ export function register(app: polka.Polka, options: Options): Handle {
         stagedCount: view.stagedCount,
         unsentDms,
         smokeCadence: view.smokeCadence,
+        util24h: db.getRecentUtilizationSummary(now),
       }).toString(),
       liveBattleHtml: liveBattle
         ? renderAdminLivePanel(liveBattle, liveUpdatedAt ?? now, now).toString()

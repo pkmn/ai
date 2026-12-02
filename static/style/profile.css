@@ -85,6 +85,21 @@ h2 svg {
   margin-top: 1.25rem;
 }
 
+.profile-pool-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2.5ch;
+  margin-top: 1.25rem;
+}
+
+.profile-pool-box {
+  min-width: 0;
+}
+
+.pool-games-th {
+  font-weight: normal;
+}
+
 th.sortable {
   cursor: pointer;
   user-select: none;
@@ -117,7 +132,8 @@ th.sortable:hover {
 }
 
 @media (width < 768px) {
-  .grid-2 {
+  .grid-2,
+  .profile-pool-grid {
     grid-template-columns: 1fr;
     gap: 1.25rem;
   }
