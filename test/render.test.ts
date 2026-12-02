@@ -6602,11 +6602,12 @@ describe('Matchmaking observability on /arena/battles/ and /arena/ladders/', () 
     if (mmDir) fs.rmSync(mmDir, {recursive: true, force: true});
   });
 
-  test('renders live pick breakdown on /arena/battles/', async () => {
+  test('renders live pick breakdown in millinats on /arena/battles/', async () => {
     const html = await mmH.getText('/arena/battles/');
     expect(html).toContain('class="live-pick-reason"');
-    expect(html).toContain('0.512');
-    expect(html).toContain('0.793');
+    expect(html).toContain('<tt class="c-info">Info 512.0</tt>');
+    expect(html).toContain('<strong><tt>793.0</tt></strong>');
+    expect(html).toContain('millinats');
   });
 
   test('renders collapsed Matchmaking with KaTeX formula on /arena/battles/', async () => {

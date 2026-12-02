@@ -2515,7 +2515,7 @@ function renderLaddersSection(
                     </td>
                     <td
                       title={nextPair
-                        ? `Score ${nextPair.breakdown.score.toFixed(3)}`
+                        ? `Score ${matchmaking.formatMillinats(nextPair.breakdown.score)}`
                         : undefined}
                     >
                       {nextPair

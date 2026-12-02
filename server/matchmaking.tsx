@@ -67,16 +67,20 @@ export function renderMatchupInline(
   );
 }
 
+export function formatMillinats(nats: number): string {
+  return (nats * 1000).toFixed(1);
+}
+
 export function renderPickFactors(pick: ratings.MatchPickBreakdown): util.Child {
   return (
     <>
-      <tt className='c-info'>Info {pick.info.toFixed(3)}</tt>{' × '}
+      <tt className='c-info'>Info {formatMillinats(pick.info)}</tt>{' × '}
       <tt className='c-focus'>Focus {pick.focus.toFixed(2)}</tt>{' × '}
       <tt className='c-rep'>Repeat {pick.repeat.toFixed(2)}</tt>{' × '}
       <tt className='c-age'>Aging {pick.aging.toFixed(2)}</tt>{' × '}
       <tt className='c-res'>Res {pick.residency.toFixed(2)}</tt>
       {' = '}
-      <strong><tt>{pick.score.toFixed(3)}</tt></strong>
+      <strong><tt>{formatMillinats(pick.score)}</tt></strong>
     </>
   );
 }
@@ -93,12 +97,12 @@ export const PICK_REASON_CLIENT_FN = [
   'function renderPickReasonHtml(pick) {',
   '  if (!pick || typeof pick.score !== "number") return "";',
   '  return "<div class=\\"live-pick-reason\\"><span>" +',
-  '    "<tt class=\\"c-info\\">Info " + pick.info.toFixed(3) + "</tt> \\u00d7 " +',
+  '    "<tt class=\\"c-info\\">Info " + (pick.info * 1000).toFixed(1) + "</tt> \\u00d7 " +',
   '    "<tt class=\\"c-focus\\">Focus " + pick.focus.toFixed(2) + "</tt> \\u00d7 " +',
   '    "<tt class=\\"c-rep\\">Repeat " + pick.repeat.toFixed(2) + "</tt> \\u00d7 " +',
   '    "<tt class=\\"c-age\\">Aging " + pick.aging.toFixed(2) + "</tt> \\u00d7 " +',
   '    "<tt class=\\"c-res\\">Res " + pick.residency.toFixed(2) + "</tt> = " +',
-  '    "<strong><tt>" + pick.score.toFixed(3) + "</tt></strong>" +',
+  '    "<strong><tt>" + (pick.score * 1000).toFixed(1) + "</tt></strong>" +',
   '    "</span></div>";',
   '}',
 ].join('\n');
@@ -113,7 +117,7 @@ function renderFormulaBox(includeAging: boolean): util.Child {
           <span
             className='mm-term c-info'
             data-hl='info'
-            title='Expected Shannon information gain (nats)'
+            title='Expected Shannon information gain (millinats)'
           >
             {util.raw(MATH.info)}
           </span>{' '}
@@ -156,7 +160,7 @@ function renderFormulaBox(includeAging: boolean): util.Child {
       <ul className='mm-def-list'>
         <li>
           <strong className='c-info'>Info:</strong> {util.raw(MATH.varDiff)} from Davidson MAP
-          Laplace covariance
+          Laplace covariance (displayed in millinats, ×1000)
         </li>
         <li>
           <strong className='c-focus'>Top-of-ladder focus:</strong> {util.raw(MATH.wi)} with{' '}
@@ -290,12 +294,12 @@ function renderSsrQueueRows(
               </button>
             </span>
           </td>
-          <td className='num col-info'>{bd.info.toFixed(3)}</td>
+          <td className='num col-info'>{formatMillinats(bd.info)}</td>
           <td className='num col-focus'>{bd.focus.toFixed(2)}×</td>
           <td className='num col-rep'>{bd.repeat.toFixed(2)}×</td>
           {showLadderAndAging && <td className='num col-age'>{bd.aging.toFixed(2)}×</td>}
           <td className='num col-res'>{bd.residency.toFixed(2)}×</td>
-          <td className='num'><strong>{score.toFixed(3)}</strong></td>
+          <td className='num'><strong>{formatMillinats(score)}</strong></td>
         </tr>
         <tr className='battle-detail-row hide' data-mm-detail={String(idx)}>
           <td colSpan={colSpan}>
@@ -349,7 +353,7 @@ function renderQueueTable(
             </th>
             <th
               className='num col-info c-info'
-              title='Expected Shannon information gain (nats) from Davidson MAP covariance'
+              title='Expected Shannon information gain (millinats) from Davidson MAP covariance'
             >
               Info
             </th>
@@ -590,8 +594,8 @@ export function renderBattlesSection(
                       <td className='num'>
                         {tp
                           ? (idx === 0
-                            ? <strong>{tp.breakdown.score.toFixed(3)}</strong>
-                            : tp.breakdown.score.toFixed(3))
+                            ? <strong>{formatMillinats(tp.breakdown.score)}</strong>
+                            : formatMillinats(tp.breakdown.score))
                           : '—'}
                       </td>
                     </tr>
@@ -836,7 +840,7 @@ export function renderLadderSection(
                 </th>
                 <th
                   className='num col-info c-info'
-                  title='Expected Shannon information gain (nats) from Davidson MAP covariance'
+                  title='Expected Shannon information gain (millinats) from Davidson MAP covariance'
                 >
                   Info
                 </th>
@@ -885,14 +889,14 @@ export function renderLadderSection(
                   <td className='num'>{diffElo}</td>
                   <td className='num'>±{Math.round(p.seDiffElo)}</td>
                   <td className='num'>{p.variance.toFixed(2)}</td>
-                  <td className='num col-info'>{p.info.toFixed(3)}</td>
+                  <td className='num col-info'>{formatMillinats(p.info)}</td>
                   <td className='num col-focus'>{p.focus.toFixed(2)}×</td>
                   <td className='num col-rep'>{p.repeat.toFixed(2)}×</td>
                   <td className='num col-res'>{p.residency.toFixed(2)}×</td>
                   <td className='num'>
                     {p.guarded
                       ? <span className='muted'>—</span>
-                      : <strong>{p.score.toFixed(3)}</strong>}
+                      : <strong>{formatMillinats(p.score)}</strong>}
                   </td>
                 </tr>
               );
@@ -1449,12 +1453,12 @@ const CLIENT_SCRIPT = `
             '" data-wtl-step="' + r.step + '" data-wtl="L" title="' +
             esc(r.agentB.name) + ' 2\\u20130">L</button>' +
         '</span></td>' +
-        '<td class="num col-info">' + r.pick.info.toFixed(3) + '</td>' +
+        '<td class="num col-info">' + (r.pick.info * 1000).toFixed(1) + '</td>' +
         '<td class="num col-focus">' + r.pick.focus.toFixed(2) + '\\u00d7</td>' +
         '<td class="num col-rep">' + r.pick.rep.toFixed(2) + '\\u00d7</td>' +
         (showCross ? '<td class="num col-age">' + r.aging.toFixed(2) + '\\u00d7</td>' : '') +
         '<td class="num col-res">' + r.pick.res.toFixed(2) + '\\u00d7</td>' +
-        '<td class="num"><strong>' + score.toFixed(3) + '</strong></td>' +
+        '<td class="num"><strong>' + (score * 1000).toFixed(1) + '</strong></td>' +
         '</tr>' +
         '<tr class="battle-detail-row' + (isExp ? '' : ' hide') + '" data-mm-detail="' +
         r.step + '"><td colspan="' + colSpan + '"><div class="detail-kv">' +
@@ -1585,13 +1589,13 @@ const CLIENT_SCRIPT = `
           '<td class="num">' + p.diffElo + '</td>' +
           '<td class="num">\\u00b1' + p.seDiffElo + '</td>' +
           '<td class="num">' + p.v.toFixed(2) + '</td>' +
-          '<td class="num col-info">' + p.info.toFixed(3) + '</td>' +
+          '<td class="num col-info">' + (p.info * 1000).toFixed(1) + '</td>' +
           '<td class="num col-focus">' + p.focus.toFixed(2) + '\\u00d7</td>' +
           '<td class="num col-rep">' + p.rep.toFixed(2) + '\\u00d7</td>' +
           '<td class="num col-res">' + p.res.toFixed(2) + '\\u00d7</td>' +
           '<td class="num">' + (p.guarded
             ? '<span class="muted">\\u2014</span>'
-            : '<strong>' + p.score.toFixed(3) + '</strong>') + '</td>' +
+            : '<strong>' + (p.score * 1000).toFixed(1) + '</strong>') + '</td>' +
           '</tr>';
       }).join('');
     }
