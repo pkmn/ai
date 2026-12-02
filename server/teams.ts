@@ -267,7 +267,7 @@ export function extractSpeciesIdsFromPacked(packed: string, format: string): str
   return fallback;
 }
 
-function normalizeCanonicalPacked(rawTeam: string, format: string): string {
+export function normalizeCanonicalPacked(rawTeam: string, format: string): string {
   const trimmed = rawTeam.trim();
   if (!trimmed.includes('\n')) return trimmed;
   try {
