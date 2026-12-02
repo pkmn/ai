@@ -3163,5 +3163,95 @@ describe('account routes', () => {
       expect(tourneyRes.status).toBe(403);
       expect((await tourneyRes.json() as {error: string}).error).toMatch(/Smogon account/i);
     });
+
+    test('exposes settlementEta on /account.json for unsettled entries only', async () => {
+      openLadders(['gen1ou20261109', 'gen3ou20261109']);
+      const fp = db.getAgentBySlug('foul-play')!;
+      const zero = db.getAgentBySlug('0-error')!;
+      const fpVer = db.createSubmission({
+        agentId: fp.id,
+        version: '3.8.0',
+        package: 'bundle',
+        url: 'https://github.com/pkmn/fp.tar.zst',
+        sha256: SHA_A,
+        ladderIds: ['gen1ou20261109', 'gen3ou20261109'],
+        now: currentNow - 3 * 86400,
+      });
+      const oppVer = db.createSubmission({
+        agentId: zero.id,
+        version: '1.0.0',
+        package: 'bundle',
+        url: 'https://github.com/pkmn/zero.tar.zst',
+        sha256: SHA_B,
+        ladderIds: ['gen1ou20261109'],
+        now: currentNow - 3 * 86400,
+      });
+      db.applySubmissionStatus({
+        versionId: fpVer.id, smokeStatus: 'passed', sha256: SHA_A, unpackedBytes: 1024,
+        now: currentNow - 3 * 86400 + 5,
+      });
+      db.applySubmissionStatus({
+        versionId: oppVer.id, smokeStatus: 'passed', sha256: SHA_B, unpackedBytes: 1024,
+        now: currentNow - 3 * 86400 + 5,
+      });
+      for (let i = 0; i < 6; i++) {
+        db.recordCompletedMatch({
+          match: {
+            id: `eta-m-${i}`,
+            ladderId: 'gen1ou20261109',
+            p1VersionId: fpVer.id,
+            p2VersionId: oppVer.id,
+            seed: `1,2,3,${i}`,
+            game1Outcome: 'W',
+            game2Outcome: 'L',
+            category: 'WL',
+            game1Turns: 12,
+            game2Turns: 12,
+            game1EndReason: 'win',
+            game2EndReason: 'win',
+            p1Game1PeakRam: 128, p1Game2PeakRam: 128, p2Game1PeakRam: 128, p2Game2PeakRam: 128,
+            p1Game1BankSeconds: 100, p1Game2BankSeconds: 100,
+            p2Game1BankSeconds: 100, p2Game2BankSeconds: 100,
+            p1Game1MeanTurnMillis: 10, p1Game2MeanTurnMillis: 10,
+            p2Game1MeanTurnMillis: 10, p2Game2MeanTurnMillis: 10,
+            completedAt: currentNow - (i + 1) * 3600,
+          },
+        });
+      }
+      db.db.prepare(
+        'UPDATE ladder_entries SET matches = 10, se = 60, settled_at = NULL ' +
+        "WHERE ladder_id = 'gen1ou20261109' AND version_id = ?"
+      ).run(fpVer.id);
+      db.db.prepare(
+        'UPDATE ladder_entries SET matches = 30, se = 25, settled_at = ? ' +
+        "WHERE ladder_id = 'gen3ou20261109' AND version_id = ?"
+      ).run(currentNow - 86400, fpVer.id);
+
+      const jsonRes = await fetch(`${baseUrl}/account.json`, {
+        headers: {Cookie: cookieFor('pmariglia')},
+      });
+      expect(jsonRes.status).toBe(200);
+      const body = await jsonRes.json() as {
+        activeEntries: Array<{
+          ladderId: string;
+          settlementEta?: {matchesNeeded: number; estimatedAt?: number; rate?: number};
+        }>;
+      };
+      const rbyEntry = body.activeEntries.find(e => e.ladderId === 'gen1ou20261109')!;
+      const advEntry = body.activeEntries.find(e => e.ladderId === 'gen3ou20261109')!;
+      expect(rbyEntry.settlementEta).toBeDefined();
+      expect(rbyEntry.settlementEta!.matchesNeeded).toBeGreaterThan(0);
+      expect(rbyEntry.settlementEta!.estimatedAt).toBeGreaterThan(currentNow);
+      expect(rbyEntry.settlementEta!.rate).toBeGreaterThan(0);
+      expect(advEntry.settlementEta).toBeUndefined();
+
+      const htmlRes = await fetch(`${baseUrl}/account/`, {
+        headers: {Cookie: cookieFor('pmariglia')},
+      });
+      expect(htmlRes.status).toBe(200);
+      const html = await htmlRes.text();
+      expect(html).toContain('~');
+      expect(html).toContain('more matches');
+    });
   });
 });

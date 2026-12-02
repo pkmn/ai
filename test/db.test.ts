@@ -9288,4 +9288,161 @@ describe('ranked gate and Top-K reign invariants', () => {
       db.close();
     }
   });
+
+  test('getTournamentTeamOutcomes returns only completed rows with non-null teams', () => {
+    const t0 = 1_760_000_000;
+    const db = new database.Database(':memory:', {now: t0});
+    try {
+      db.syncProjectsFromYaml(
+        '- name: Alpha\n  active: 2026\n  arena: {qualified: true, owners: {alice: alice.1}}\n' +
+        '- name: Beta\n  active: 2026\n  arena: {qualified: true, owners: {bob: bob.2}}\n',
+        undefined,
+        t0
+      );
+      const alpha = db.getAgentBySlug('alpha')!;
+      const beta = db.getAgentBySlug('beta')!;
+      db.upsertTournament({
+        id: 't-teams',
+        name: 'Team Usage Cup',
+        format: 'gen9ou',
+        version: '0.11.0',
+        gamesPerMatchup: 2,
+        parallelTables: 1,
+        hardware: 'L4',
+        startsAt: t0 + 86400,
+        status: 'scheduled',
+      });
+      const vA = db.createSubmission({
+        agentId: alpha.id, version: '1.0', package: 'oci',
+        url: 'ghcr.io/pkmn/a:1.0', sha256: 'a'.repeat(64),
+        ladderIds: [], tournamentIds: ['t-teams'], now: t0,
+      });
+      const vB = db.createSubmission({
+        agentId: beta.id, version: '1.0', package: 'oci',
+        url: 'ghcr.io/pkmn/b:1.0', sha256: 'b'.repeat(64),
+        ladderIds: [], tournamentIds: ['t-teams'], now: t0,
+      });
+      db.db.prepare("UPDATE tournaments SET status = 'running' WHERE id = 't-teams'").run();
+      db.upsertTournamentGame({
+        id: 'tm-done',
+        tournamentId: 't-teams',
+        cycle: 1,
+        matchupGame: 1,
+        p1: {versionId: vA.id, team: 'Great Tusk|||protosynthesis|knockoff|||||||'},
+        p2: {versionId: vB.id, team: 'Dragapult|||infiltrator|dracometeor|||||||'},
+        status: 'completed',
+        outcome: 'W',
+        completedAt: t0 + 100,
+      });
+      db.upsertTournamentGame({
+        id: 'tm-pending',
+        tournamentId: 't-teams',
+        cycle: 1,
+        matchupGame: 2,
+        p1: {versionId: vB.id, team: 'Kingambit|||supremeoverlord|kowtowcleave|||||||'},
+        p2: {versionId: vA.id},
+        status: 'pending',
+      });
+      db.upsertTournamentGame({
+        id: 'tm-empty',
+        tournamentId: 't-teams',
+        cycle: 2,
+        matchupGame: 1,
+        p1: {versionId: vA.id},
+        p2: {versionId: vB.id},
+        status: 'completed',
+        outcome: 'L',
+        completedAt: t0 + 200,
+      });
+
+      const rows = db.getTournamentTeamOutcomes('t-teams');
+      expect(rows).toHaveLength(1);
+      expect(rows[0].p1Team).toContain('Great Tusk');
+      expect(rows[0].p2Team).toContain('Dragapult');
+    } finally {
+      db.close();
+    }
+  });
+
+  test('getTournamentEntriesForAgent aggregates Superfinal records across both slots', () => {
+    const t0 = 1_760_000_000;
+    const db = new database.Database(':memory:', {now: t0});
+    try {
+      db.syncProjectsFromYaml(
+        '- name: Alpha\n  active: 2026\n  arena: {qualified: true, owners: {alice: alice.1}}\n' +
+        '- name: Beta\n  active: 2026\n  arena: {qualified: true, owners: {bob: bob.2}}\n' +
+        '- name: Gamma\n  active: 2026\n  arena: {qualified: true, owners: {carol: carol.3}}\n',
+        undefined,
+        t0
+      );
+      const alpha = db.getAgentBySlug('alpha')!;
+      const beta = db.getAgentBySlug('beta')!;
+      const gamma = db.getAgentBySlug('gamma')!;
+      db.upsertTournament({
+        id: 't-sf',
+        name: 'Superfinal Cup',
+        format: 'gen9ou',
+        version: '0.11.0',
+        gamesPerMatchup: 2,
+        parallelTables: 1,
+        hardware: 'L4',
+        startsAt: t0 + 86400,
+        status: 'scheduled',
+      });
+      const mkVer = (agentId: number, ch: string) => db.createSubmission({
+        agentId, version: '1.0', package: 'oci',
+        url: `ghcr.io/pkmn/${ch}:1.0`, sha256: ch.repeat(64),
+        ladderIds: [], tournamentIds: ['t-sf'], now: t0,
+      });
+      const vA = mkVer(alpha.id, 'a');
+      const vB = mkVer(beta.id, 'b');
+      const vG = mkVer(gamma.id, 'c');
+      db.db.prepare(
+        "UPDATE tournaments SET status = 'completed', completed_at = ? WHERE id = 't-sf'"
+      ).run(t0 + 1000);
+      db.upsertTournamentEntrant({
+        tournamentId: 't-sf', agentId: alpha.id, versionId: vA.id, seed: 1, finalRank: 1,
+      });
+      db.upsertTournamentEntrant({
+        tournamentId: 't-sf', agentId: beta.id, versionId: vB.id, seed: 2, finalRank: 2,
+      });
+      db.upsertTournamentEntrant({
+        tournamentId: 't-sf', agentId: gamma.id, versionId: vG.id, seed: 3, finalRank: 3,
+      });
+      db.upsertTournamentGame({
+        id: 'sf-1', tournamentId: 't-sf', stage: 'Superfinal', cycle: 1, matchupGame: 1,
+        p1: {versionId: vA.id}, p2: {versionId: vB.id},
+        status: 'completed', outcome: 'W', completedAt: t0 + 500,
+      });
+      db.upsertTournamentGame({
+        id: 'sf-2', tournamentId: 't-sf', stage: 'Superfinal', cycle: 1, matchupGame: 2,
+        p1: {versionId: vB.id}, p2: {versionId: vA.id},
+        status: 'completed', outcome: 'L', completedAt: t0 + 600,
+      });
+      db.upsertTournamentGame({
+        id: 'sf-3', tournamentId: 't-sf', stage: 'Superfinal', cycle: 2, matchupGame: 1,
+        p1: {versionId: vA.id}, p2: {versionId: vB.id},
+        status: 'completed', outcome: 'T', completedAt: t0 + 700,
+      });
+      db.upsertTournamentGame({
+        id: 'sf-4', tournamentId: 't-sf', stage: 'Superfinal', cycle: 2, matchupGame: 2,
+        p1: {versionId: vB.id}, p2: {versionId: vA.id},
+        status: 'completed', outcome: 'W', completedAt: t0 + 800,
+      });
+      db.upsertTournamentGame({
+        id: 'rr-1', tournamentId: 't-sf', stage: 'Round Robin', cycle: 1, matchupGame: 1,
+        p1: {versionId: vA.id}, p2: {versionId: vG.id},
+        status: 'completed', outcome: 'W', completedAt: t0 + 100,
+      });
+
+      const aEntries = db.getTournamentEntriesForAgent(alpha.id);
+      const bEntries = db.getTournamentEntriesForAgent(beta.id);
+      const gEntries = db.getTournamentEntriesForAgent(gamma.id);
+      expect(aEntries[0].superfinal).toEqual({wins: 2, ties: 1, losses: 1});
+      expect(bEntries[0].superfinal).toEqual({wins: 1, ties: 1, losses: 2});
+      expect(gEntries[0].superfinal).toBeUndefined();
+    } finally {
+      db.close();
+    }
+  });
 });

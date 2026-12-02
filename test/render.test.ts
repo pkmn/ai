@@ -6729,7 +6729,7 @@ describe('CCRL/TCEC parity features', () => {
     expect(winOnly).not.toContain('data-ai-metric="depth"');
   });
 
-  test('renderAiWinChartHtml renders multi-metric tabs when depth/nodes/nps telemetry exists', () => {
+  test('renderAiWinChartHtml renders multi-metric tabs when depth/nodes/nps exist', () => {
     const multi = render.renderAiWinChartHtml([
       {
         turn: 1,
@@ -6977,5 +6977,152 @@ describe('CCRL/TCEC parity features', () => {
     expect(tournaments.formatEtaCompact(7190)).toBe('~2h');
     expect(tournaments.formatEtaCompact(5400)).toBe('~1h 30m');
     expect(tournaments.formatEtaCompact(90_000)).toBe('~1d 1h');
+  });
+
+  test('GET /projects/:slug/ renders Precision ETA card with clamped custom CI input', async () => {
+    const t0 = 1_760_000_000;
+    const d = new Database(':memory:', {now: t0});
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-profile-eta-'));
+    try {
+      d.syncLadders(undefined, t0);
+      d.syncProjectsFromYaml(
+        '- name: Alpha\n  active: 2026\n  arena: {qualified: true, owners: {al: al.1}}\n' +
+        '- name: Beta\n  active: 2026\n  arena: {qualified: true, owners: {be: be.2}}\n',
+        undefined,
+        t0
+      );
+      const rby = d.getActiveLadderBySlot('rby')!;
+      forceLadderActive(d, rby.id);
+      const alpha = d.getAgentBySlug('alpha')!;
+      const beta = d.getAgentBySlug('beta')!;
+      d.setAgentLadders('alpha', ['rby'], t0);
+      d.setAgentLadders('beta', ['rby'], t0);
+      const vA = d.createSubmission({
+        agentId: alpha.id, version: '1.0', package: 'bundle',
+        url: 'https://example.com/a.tar.gz', sha256: 'a'.repeat(64),
+        ladderIds: [rby.id], now: t0,
+      });
+      const vB = d.createSubmission({
+        agentId: beta.id, version: '1.0', package: 'bundle',
+        url: 'https://example.com/b.tar.gz', sha256: 'b'.repeat(64),
+        ladderIds: [rby.id], now: t0,
+      });
+      d.applySubmissionStatus({versionId: vA.id, smokeStatus: 'passed', now: t0 + 10});
+      d.applySubmissionStatus({versionId: vB.id, smokeStatus: 'passed', now: t0 + 10});
+      d.recordCompletedMatch({
+        match: {
+          id: 'eta-p-1', ladderId: rby.id, p1VersionId: vA.id, p2VersionId: vB.id,
+          seed: '1,2,3,4', game1Outcome: 'W', game2Outcome: 'L', category: 'WL',
+          game1Turns: 10, game2Turns: 10, game1EndReason: 'win', game2EndReason: 'win',
+          p1Game1PeakRam: 128, p1Game2PeakRam: 128, p2Game1PeakRam: 128, p2Game2PeakRam: 128,
+          p1Game1BankSeconds: 100, p1Game2BankSeconds: 100,
+          p2Game1BankSeconds: 100, p2Game2BankSeconds: 100,
+          p1Game1MeanTurnMillis: 10, p1Game2MeanTurnMillis: 10,
+          p2Game1MeanTurnMillis: 10, p2Game2MeanTurnMillis: 10,
+          completedAt: t0 + 100,
+        },
+      });
+      const h = await startRenderHarness({db: d, publicDir: dir, now: t0 + 200});
+      try {
+        const html = await h.getText('/projects/alpha/');
+        expect(html).toContain('Precision ETA');
+        expect(html).toContain('precision-ci-input');
+        expect(html).toContain('max="350"');
+        expect(html).toContain('id="cmp-select"');
+        expect(html).toContain('/compare.json?ladder=');
+
+        const cmpRes = await h.getRaw(
+          `/projects/alpha/compare.json?ladder=rby&target=${vB.id}`
+        );
+        expect(cmpRes.status).toBe(200);
+        const cmpJson = await cmpRes.json() as {targetLabel: string; shared: unknown[]};
+        expect(cmpJson.targetLabel).toContain('Beta');
+        expect(Array.isArray(cmpJson.shared)).toBe(true);
+
+        const badRes = await h.getRaw('/projects/alpha/compare.json?ladder=rby&target=999999');
+        expect(badRes.status).toBe(404);
+      } finally {
+        await h.close();
+      }
+    } finally {
+      d.close();
+      fs.rmSync(dir, {recursive: true, force: true});
+    }
+  });
+
+  test('GET /arena/tournaments/:id/ renders Superfinal, Qualification, Usage', async () => {
+    const t0 = 1_760_000_000;
+    const d = new Database(':memory:', {now: t0});
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-tourney-ssr-'));
+    try {
+      d.syncProjectsFromYaml(
+        '- name: Alpha\n  active: 2026\n  arena: {qualified: true, owners: {al: al.1}}\n' +
+        '- name: Beta\n  active: 2026\n  arena: {qualified: true, owners: {be: be.2}}\n' +
+        '- name: Gamma\n  active: 2026\n  arena: {qualified: true, owners: {ga: ga.3}}\n',
+        undefined,
+        t0
+      );
+      const alpha = d.getAgentBySlug('alpha')!;
+      const beta = d.getAgentBySlug('beta')!;
+      const gamma = d.getAgentBySlug('gamma')!;
+      d.upsertTournament({
+        id: '99',
+        name: 'Winter Championship',
+        format: 'gen9ou',
+        version: '0.11.0',
+        gamesPerMatchup: 4,
+        parallelTables: 2,
+        hardware: 'L4',
+        startsAt: t0 + 86400,
+        status: 'scheduled',
+      });
+      const mkVer = (agentId: number, ch: string) => d.createSubmission({
+        agentId, version: '1.0', package: 'oci',
+        url: `ghcr.io/pkmn/${ch}:1.0`, sha256: ch.repeat(64),
+        ladderIds: [], tournamentIds: ['99'], now: t0 - 7200,
+      });
+      const vA = mkVer(alpha.id, 'a');
+      const vB = mkVer(beta.id, 'b');
+      const vG = mkVer(gamma.id, 'c');
+      d.db.prepare(
+        "UPDATE tournaments SET status = 'running', starts_at = ? WHERE id = '99'"
+      ).run(t0 - 3600);
+      d.upsertTournamentEntrant({
+        tournamentId: '99', agentId: alpha.id, versionId: vA.id, seed: 1, points: 3, gameWins: 3,
+      });
+      d.upsertTournamentEntrant({
+        tournamentId: '99', agentId: beta.id, versionId: vB.id, seed: 2, points: 2, gameWins: 2,
+      });
+      d.upsertTournamentEntrant({
+        tournamentId: '99', agentId: gamma.id, versionId: vG.id, seed: 3, points: 0, gameLosses: 2,
+      });
+      const packedA = 'Great Tusk|||protosynthesis|knockoff,rapidspin||||||';
+      const packedB = 'Dragapult|||infiltrator|dracometeor,uturn||||||';
+      d.upsertTournamentGame({
+        id: '99-rr-1', tournamentId: '99', stage: 'Round Robin', cycle: 1, matchupGame: 1,
+        p1: {versionId: vA.id, team: packedA}, p2: {versionId: vB.id, team: packedB},
+        status: 'completed', outcome: 'W', completedAt: t0 - 600,
+      });
+      d.upsertTournamentGame({
+        id: '99-sf-1', tournamentId: '99', stage: 'Superfinal', cycle: 1, matchupGame: 1,
+        p1: {versionId: vA.id, team: packedA}, p2: {versionId: vB.id, team: packedB},
+        status: 'completed', outcome: 'W', completedAt: t0 - 300,
+      });
+      const h = await startRenderHarness({db: d, publicDir: dir, now: t0});
+      try {
+        const html = await h.getText('/arena/tournaments/99/');
+        expect(html).toContain('id="superfinal-banner"');
+        expect(html).toContain('st-stage-sf');
+        expect(html).toContain('>Qualification<');
+        expect(html).toContain('gtab-upcoming');
+        expect(html).toContain('gtab-usage');
+        expect(html).toContain('id="live-team-sheet"');
+      } finally {
+        await h.close();
+      }
+    } finally {
+      d.close();
+      fs.rmSync(dir, {recursive: true, force: true});
+    }
   });
 });

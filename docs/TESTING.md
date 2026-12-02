@@ -40,10 +40,10 @@ Run [`tools/shots.tsx`](../tools/shots.tsx) whenever editing TSX views, CSS, Djo
 scripts:
 
 ```sh
-npm run shots -- --list                          # list all 7 sections and 142 scenario names
+npm run shots -- --list                          # list all 7 sections and 143 scenario names
 npm run shots -- --baseline --only ladders,battles  # snapshot only affected states before edits
 npm run build && npm run shots -- --only ladders,battles # capture & diff targeted states (4 viewports x 2 themes)
-npm run shots -- --baseline && npm run shots     # full 142-state capture (for shared layout/global CSS)
+npm run shots -- --baseline && npm run shots     # full 143-state capture (for shared layout/global CSS)
 open .shots/index.html                           # inspect Visual Atlas
 npm run clean && npm test                        # remove mock artifacts from public/ afterward
 ```
@@ -62,7 +62,7 @@ substrings) to capture only affected states, and `--tolerance <px>` to relax pix
   is strict `0`-pixel outside viewers (unless `--tolerance` is passed) and tolerates up to `25%`
   sprite/animation variance inside unchanged viewer frames.
 
-**7 Atlas Sections (142 states):**
+**7 Atlas Sections (143 states):**
 1. **`static`:** Home (normal, signed-out default profile icon, manual Light/Dark theme overrides,
    `● LIVE` `#topbar`, and opened `#site-menu` dropdown), Background (`Under Construction`),
    Concepts + 5 subpages (`baselines`, `complexity`, `engines`, `protocol`, `variants`), Glossary,
@@ -74,11 +74,13 @@ substrings) to capture only affected states, and `--tolerance <px>` to relax pix
    entries (`/projects/cynthiai/`), pending (`/projects/asterai/`).
 3. **`ladders`:** Active hub (with `Stats →` summary bar below `Ladders`), `/arena/stats/`
    (KPIs, daily stacked throughput chart, ladder breakdown, game endings, Elo-vs.-latency scatter &
-   sortable agent efficiency table), expandable past seasons, pre-launch hub, restarting `#topbar` hub,
+   sortable agent efficiency table with paired `ΔBrier`), expandable past seasons, pre-launch hub,
+   restarting `#topbar` hub,
    RBY (`Active`/`Best`/`All` with filter-responsive top-10 History chart & capped 10×10 Matchups
    matrix, secondary `1500` anchor with real 95% CI), VGC `pools` (plus collapsed/expanded
    Matchmaking `Queue` w/ interactive `E/W/T/L` projection, `Entrants`, and `Pairs`, plus collapsible
-   `Stats` disclosure for `Familiarity`, `Team Pools` batched & pre-50-match pending states, and
+   `Stats` disclosure for `Familiarity`, `Team Pools` 2-column minisprite grid in batched &
+   pre-50-match pending states, and
    `Runtime`), RAND (`<id>-logs.tar.zst`),
    `settling` season (`#season-select`), `archived` season (`<id>-logs.tar.zst` + expandable
    published individual team stats), `upcoming` ladder,
@@ -89,13 +91,13 @@ substrings) to capture only affected states, and `--tolerance <px>` to relax pix
    provenance), expanded Matchmaking (`All` cross-ladder `Ladders` + `1`…`10` `Queue` + expanded
    formula definitions and format-scoped `VGC` `W/T/L` projection), live Singles
    `Game 2 / 2` w/ Game 1 `[Timeout]` & coarse live win% (default minimal orbs & opted-in `Show HP %` across live +
-   expanded history), live `RAND` + Showdown viewer, `RAND` focus-lock replay w/ 1-line `● LIVE`
+   expanded history), live `RAND` + Showdown viewer (default `Win %` & switched `Depth` multi-metric `/info` chart), `RAND` focus-lock replay w/ 1-line `● LIVE`
    ticker & `Return to live` button, expanded `RAND` & archived `VGC` replay rows
    (`Game 1`/`2`, revealed project authors + hashes), expanded `[Timeout]`/`[Crash]`/clean rows,
    format filter, Page 2, `Idle`, `Smoke Testing`, `Stale`, empty history.
 5. **`tournaments`:** Completed `#1` (`#superfinal-banner`, `Round Robin`/`Superfinal` standings
    switcher, `SF` badges, `1-replays.tar.zst`, expanded game replay), live Bo3 `#2` multi-table
-   (`Qual.` clinch/elimination column, `Table 1` dual-thinking w/ multi-metric `/info` chart,
+   (`Qualification` clinch/elimination column, `Table 1` dual-thinking w/ multi-metric `/info` chart,
    `Table 2` P1 committed / P2 thinking, idle `● Watch T1`, `Upcoming` Berger schedule, `Usage`
    species stats (usage %, items, abilities, Tera, moves), clickable full-team drawer,
    expanded Bo3 `Game 1`/`2`/`3` switcher, offline log fallback), scheduled `#3` (with & without
@@ -106,11 +108,11 @@ substrings) to capture only affected states, and `--tolerance <px>` to relax pix
    rejections, `10/20`, `20/20`), form error, `Eligible` settled w/ locked VGC pool & prefilled
    artifact URL/targets, generated Submission API token banner (`rotate`/`revoke` + `curl` snippet),
    `Ineligible`
-   (`PENDING` smoke test, `Diagnostic Live` running self-play viewer + `/info` + live clocks/RAM/elapsed, `Staged Diagnostic`
+   (`PENDING` smoke test, `Diagnostic Live` running self-play viewer + multi-metric `/info` + live clocks/RAM/elapsed, `Staged Diagnostic`
    awaiting Activate/Discard w/ arrow-expanded replay + `/info` panel + `STDERR`/`log` links + `/info` status notice (`full` vs `partial`/`none` encouragement in `account-staged-no-info`), 24h
    failed/discarded smoke-test limit reusing version labels, 14d cooldown (partial & all ladders) w/
    Tournament `#3` open (and `●`/`◑`/`○` full/partial/none `/info` status dots), unsettled
-   provisional w/ `○` non-`/info` dot, `QUARANTINED (DM sent)` banner (with remaining open ladders
+   provisional w/ settlement ETA & `○` non-`/info` dot, `QUARANTINED (DM sent)` banner (with remaining open ladders
    still selectable), Smogon-banned `smogon_standing = 'bad'`), and `/admin/` dashboard (`403` non-admin, overview w/ 24h match &
    diagnostic run totals, configured smoke cadence, open `registration` issues, manually-linked
    vs. role-inferred Discord handles, and `●`/`◑`/`○` `/info` indicator orbs on `Entered` pills, condensed 5-column Ladders table (`Wait`, `Next`, expandable `Status`/`Sim`/`Anchor`/`Cache`/`Next` + live battle tracker),

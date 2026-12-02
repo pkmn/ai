@@ -1463,6 +1463,21 @@ export function buildScenarios(wikiSha: string): Scenario[] {
       },
     },
     {
+      name: 'arena-battles-rand-depth',
+      section: 'battles',
+      title: 'Live (RAND Depth)',
+      path: '/arena/battles/',
+      setup: fixture => {
+        fixture.arenaHandle.setLiveState(randLiveState);
+        return () => {
+          fixture.arenaHandle.setLiveState(fixture.defaultLiveState);
+        };
+      },
+      act: async page => {
+        await page.click('#live-panel .ai-metric-btn[data-ai-metric="depth"]');
+      },
+    },
+    {
       name: 'arena-battles-rand-focus-lock',
       section: 'battles',
       title: 'Live (RAND Focus-Lock)',
@@ -2032,8 +2047,16 @@ export function buildScenarios(wikiSha: string): Scenario[] {
             '|turn|2',
           ],
           winHistory: [
-            {turn: 1, p1: 0.54, p2: 0.47},
-            {turn: 2, p1: 0.61, p2: 0.39},
+            {
+              turn: 1, p1: 0.54, p2: 0.47,
+              p1Depth: 9, p2Depth: 9, p1Nodes: 18400, p2Nodes: 16900,
+              p1Nps: 420000, p2Nps: 395000,
+            },
+            {
+              turn: 2, p1: 0.61, p2: 0.39,
+              p1Depth: 11, p2Depth: 10, p1Nodes: 24500, p2Nodes: 21200,
+              p1Nps: 450000, p2Nps: 410000,
+            },
           ],
         });
         return () => {

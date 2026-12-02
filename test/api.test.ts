@@ -5849,3 +5849,133 @@ describe('buildMatchmakingSnapshot', () => {
     }
   });
 });
+
+describe('sanitizeWinHistory telemetry privacy', () => {
+  test('strips search telemetry metrics from sanitized winHistory points', () => {
+    const out = arena.sanitizeWinHistory(
+      [
+        {
+          turn: 1,
+          p1: 0.62,
+          p2: 0.38,
+          p1Depth: 9,
+          p2Depth: 8,
+          p1Nodes: 120000,
+          p2Nodes: 95000,
+          p1Nps: 80000,
+          p2Nps: 72000,
+        },
+        {
+          turn: 2,
+          p1Depth: 10,
+          p1Nodes: 150000,
+        },
+      ],
+      undefined,
+      () => 0.5
+    );
+    expect(out).toHaveLength(1);
+    expect(out![0].turn).toBe(1);
+    expect(out![0].p1).toBeDefined();
+    expect(out![0].p2).toBeDefined();
+    expect(out![0].p1Depth).toBeUndefined();
+    expect(out![0].p2Depth).toBeUndefined();
+    expect(out![0].p1Nodes).toBeUndefined();
+    expect(out![0].p2Nodes).toBeUndefined();
+    expect(out![0].p1Nps).toBeUndefined();
+    expect(out![0].p2Nps).toBeUndefined();
+  });
+
+  test('redacts search telemetry from live pools heartbeat winHistory', async () => {
+    const db = new Database(':memory:');
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-api-priv-'));
+    try {
+      db.syncLaddersFromYaml(LADDERS_YAML, 1_760_000_000);
+      syncQualifiedProjects(db, undefined, 1_760_000_000);
+      const vgc = db.getCurrentLadders().find(l => l.slot === 'vgc')!;
+      const app = polka();
+      const ctrl = arena.register(app, {
+        db,
+        arenaSecret: ARENA_SECRET,
+        publicDir: tmpDir,
+        now: () => 1_760_000_301,
+        random: () => 0.5,
+      });
+      const srv = await startTestServer(app);
+      try {
+        const client = new arena.Client({serverUrl: srv.baseUrl, arenaSecret: ARENA_SECRET});
+        await client.sendHeartbeat({
+          heartbeatSeq: 1,
+          matchId: 'vgc-privacy-telemetry',
+          ladderId: vgc.id,
+          format: vgc.format,
+          game: 1,
+          turn: 2,
+          activeSlot: 'p1',
+          turnStartedAt: 1_760_000_299,
+          turnBudgetSeconds: 150,
+          incrementSeconds: 15,
+          p1: {
+            slug: '0-error',
+            name: '0 ERROR',
+            version: '1.0.0',
+            bankSeconds: 145,
+            lastTurnMillis: 300,
+            meanTurnMillis: 300,
+            ram: 800,
+            info: {win: 0.64, depth: 8, nodes: 50000, nps: 90000},
+          },
+          p2: {
+            slug: 'foul-play',
+            name: 'Foul Play',
+            version: '1.0.0',
+            bankSeconds: 142,
+            lastTurnMillis: 25,
+            meanTurnMillis: 25,
+            ram: 512,
+            info: {win: 0.36, depth: 6, nodes: 18000, nps: 42000},
+          },
+          winHistory: [
+            {
+              turn: 1,
+              p1: 0.55,
+              p2: 0.45,
+              p1Depth: 7,
+              p2Depth: 6,
+              p1Nodes: 41000,
+              p2Nodes: 15000,
+              p1Nps: 82000,
+              p2Nps: 39000,
+            },
+            {
+              turn: 2,
+              p1: 0.64,
+              p2: 0.36,
+              p1Depth: 8,
+              p2Depth: 6,
+              p1Nodes: 50000,
+              p2Nodes: 18000,
+              p1Nps: 90000,
+              p2Nps: 42000,
+            },
+          ],
+        });
+        const live = ctrl.getLiveDocument(1_760_000_302).live!;
+        expect(live.winHistory).toHaveLength(2);
+        for (const pt of live.winHistory!) {
+          expect(pt.p1Depth).toBeUndefined();
+          expect(pt.p2Depth).toBeUndefined();
+          expect(pt.p1Nodes).toBeUndefined();
+          expect(pt.p2Nodes).toBeUndefined();
+          expect(pt.p1Nps).toBeUndefined();
+          expect(pt.p2Nps).toBeUndefined();
+        }
+      } finally {
+        await srv.close();
+      }
+    } finally {
+      db.close();
+      fs.rmSync(tmpDir, {recursive: true, force: true});
+    }
+  });
+});
