@@ -9075,4 +9075,78 @@ describe('ranked gate and Top-K reign invariants', () => {
       db.close();
     }
   });
+
+  test('getMatchMetrics returns an empty array for an empty ladderIds list', () => {
+    const db = new database.Database(':memory:', {now: 1_760_000_000});
+    try {
+      db.syncLaddersFromYaml(
+        '- name: RBY\n  format: gen1ou\n  id: rby-test\n  team: harvested\n  status: active\n',
+        100
+      );
+      const rby = db.getLadder('rby-test')!;
+      db.syncProjectsFromYaml(
+        '- name: Alpha\n  arena:\n    owners:\n      a: a.1\n' +
+        '- name: Beta\n  arena:\n    owners:\n      b: b.2\n',
+        os.tmpdir(),
+        100
+      );
+      const a1 = db.getAgentBySlug('alpha')!;
+      const a2 = db.getAgentBySlug('beta')!;
+      db.setAgentLadders(a1.id, ['rby']);
+      db.setAgentLadders(a2.id, ['rby']);
+      const v1 = db.createSubmission({
+        agentId: a1.id,
+        version: '1.0.0',
+        package: 'bundle',
+        url: 'https://example.com/a.tar.zst',
+        sha256: 'a'.repeat(64),
+        ladderIds: [rby.id],
+        now: 200,
+      });
+      const v2 = db.createSubmission({
+        agentId: a2.id,
+        version: '1.0.0',
+        package: 'bundle',
+        url: 'https://example.com/b.tar.zst',
+        sha256: 'b'.repeat(64),
+        ladderIds: [rby.id],
+        now: 200,
+      });
+      db.applySubmissionStatus({versionId: v1.id, smokeStatus: 'passed', now: 300});
+      db.applySubmissionStatus({versionId: v2.id, smokeStatus: 'passed', now: 300});
+      db.recordCompletedMatch({
+        match: {
+          id: 'm-empty-filter',
+          ladderId: rby.id,
+          p1VersionId: v1.id,
+          p2VersionId: v2.id,
+          seed: '1,2,3,4',
+          game1Outcome: 'W',
+          game2Outcome: 'W',
+          category: 'WW',
+          game1Turns: 10,
+          game2Turns: 10,
+          game1EndReason: 'win',
+          game2EndReason: 'win',
+          p1Game1PeakRam: 128,
+          p1Game2PeakRam: 128,
+          p2Game1PeakRam: 128,
+          p2Game2PeakRam: 128,
+          p1Game1BankSeconds: 100,
+          p1Game2BankSeconds: 100,
+          p2Game1BankSeconds: 100,
+          p2Game2BankSeconds: 100,
+          p1Game1MeanTurnMillis: 10,
+          p1Game2MeanTurnMillis: 10,
+          p2Game1MeanTurnMillis: 10,
+          p2Game2MeanTurnMillis: 10,
+          completedAt: 2000,
+        },
+      });
+      expect(db.getMatchMetrics({ladderIds: []})).toEqual([]);
+      expect(db.getMatchMetrics({ladderIds: [rby.id]})).toHaveLength(1);
+    } finally {
+      db.close();
+    }
+  });
 });

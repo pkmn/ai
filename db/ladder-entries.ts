@@ -1694,46 +1694,53 @@ export function replayLadderRatings(
     };
   };
 
-  const preSnap = readSnapshot();
-  const preComputed = computeReplay(preSnap);
+  const MAX_OUT_OF_LOCK_RETRIES = 4;
+  for (let attempt = 0; attempt <= MAX_OUT_OF_LOCK_RETRIES; attempt++) {
+    const preSnap = readSnapshot();
+    const preComputed = computeReplay(preSnap);
+    const isFinalAttempt = attempt === MAX_OUT_OF_LOCK_RETRIES;
 
-  return inTransaction(() => {
-    const liveSnap = readSnapshot();
-    const unchanged =
-      liveSnap.fingerprint === preSnap.fingerprint &&
-      liveSnap.matchCount === preSnap.matchCount &&
-      liveSnap.lastMatchKey === preSnap.lastMatchKey;
-    const computed = unchanged ? preComputed : computeReplay(liveSnap);
+    const result = inTransaction(() => {
+      const liveSnap = readSnapshot();
+      const unchanged =
+        liveSnap.fingerprint === preSnap.fingerprint &&
+        liveSnap.matchCount === preSnap.matchCount &&
+        liveSnap.lastMatchKey === preSnap.lastMatchKey;
+      if (!unchanged && !isFinalAttempt) return undefined;
+      const computed = unchanged ? preComputed : computeReplay(liveSnap);
 
-    db.prepare('DELETE FROM rating_snapshots WHERE ladder_id = ?').run(ladderId);
-    let snapshotsWritten = 0;
-    for (const [bucketAt, bucketMap] of computed.snapshotsByBucket) {
-      const rows = [...bucketMap.values()];
-      if (rows.length > 0) {
-        upsertRatingSnapshots(db, ladderId, bucketAt, rows);
-        snapshotsWritten += rows.length;
+      db.prepare('DELETE FROM rating_snapshots WHERE ladder_id = ?').run(ladderId);
+      let snapshotsWritten = 0;
+      for (const [bucketAt, bucketMap] of computed.snapshotsByBucket) {
+        const rows = [...bucketMap.values()];
+        if (rows.length > 0) {
+          upsertRatingSnapshots(db, ladderId, bucketAt, rows);
+          snapshotsWritten += rows.length;
+        }
       }
-    }
 
-    persistComputedEntries(db, ladderId, computed.entries);
-    updatePairAggregateLos(db, ladderId, computed.pairsList, computed.lastRes);
-    stats.upsertAgentLadderStatsMap(db, ladderId, computed.families);
+      persistComputedEntries(db, ladderId, computed.entries);
+      updatePairAggregateLos(db, ladderId, computed.pairsList, computed.lastRes);
+      stats.upsertAgentLadderStatsMap(db, ladderId, computed.families);
 
-    const updateMatchElo = db.prepare(`
-      UPDATE matches
-      SET p1_elo_before = ?, p1_elo_after = ?, p2_elo_before = ?, p2_elo_after = ?
-      WHERE id = ?
-    `);
-    for (const u of computed.matchEloUpdates) {
-      updateMatchElo.run(u.p1EloBefore, u.p1EloAfter, u.p2EloBefore, u.p2EloAfter, u.id);
-    }
+      const updateMatchElo = db.prepare(`
+        UPDATE matches
+        SET p1_elo_before = ?, p1_elo_after = ?, p2_elo_before = ?, p2_elo_after = ?
+        WHERE id = ?
+      `);
+      for (const u of computed.matchEloUpdates) {
+        updateMatchElo.run(u.p1EloBefore, u.p1EloAfter, u.p2EloBefore, u.p2EloAfter, u.id);
+      }
 
-    return {
-      ladderId,
-      matchesReplayed: computed.matchesReplayed,
-      snapshotsWritten,
-    };
-  });
+      return {
+        ladderId,
+        matchesReplayed: computed.matchesReplayed,
+        snapshotsWritten,
+      };
+    });
+    if (result) return result;
+  }
+  throw new Error(`Failed to replay ladder "${ladderId}"`);
 }
 
 export function setLadderAnchor(

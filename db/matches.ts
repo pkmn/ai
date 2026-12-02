@@ -1290,7 +1290,8 @@ export function getMatchMetrics(
   if (opts?.ladderId) {
     where.push('m.ladder_id = ?');
     params.push(opts.ladderId);
-  } else if (opts?.ladderIds && opts.ladderIds.length > 0) {
+  } else if (opts?.ladderIds !== undefined) {
+    if (opts.ladderIds.length === 0) return [];
     where.push(`m.ladder_id IN (${opts.ladderIds.map(() => '?').join(', ')})`);
     params.push(...opts.ladderIds);
   }
