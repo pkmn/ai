@@ -2858,7 +2858,7 @@ describe('/admin dashboard & API', () => {
     const html = await (await fetch(`${baseUrl}/admin/`, {
       headers: {Cookie: cookieFor('scheibo')},
     })).text();
-    expect(html).toContain('querySelector(\'tr.ladder-live-detail:not(.hide) .live-panel\')');
+    expect(html).toContain('\'tr.ladder-live-detail:not(.hide) .live-panel\'');
   });
 
   test('marks inline confirmation buttons so SSE project refreshes preserve them', async () => {

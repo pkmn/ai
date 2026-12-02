@@ -745,16 +745,29 @@ ${render.buildAiPanelClientJs()}
       const tmp = document.createElement('tbody');
       tmp.innerHTML = data.rowsHtml;
       pkmnTime.localize(tmp);
-      const curRows = Array.from(tbody.querySelectorAll('tr[data-agent-row]'));
+      const curMap = new Map();
+      tbody.querySelectorAll('tr[data-agent-row]').forEach(r => {
+        const slug = r.dataset.agentRow;
+        if (slug) {
+          curMap.set(slug, {
+            row: r,
+            detail: tbody.querySelector('tr[data-detail-for="' + slug + '"]'),
+          });
+        }
+      });
       const nextRows = Array.from(tmp.querySelectorAll('tr[data-agent-row]'));
-      const sameOrder = curRows.length === nextRows.length && curRows.every((r, i) =>
-        r.dataset.agentRow === nextRows[i].dataset.agentRow
-      );
-      if (sameOrder) {
-        for (let i = 0; i < curRows.length; i++) {
-          const curRow = curRows[i];
-          const nextRow = nextRows[i];
-          const slug = curRow.dataset.agentRow;
+      const seen = new Set();
+      let cursor = tbody.firstElementChild;
+      for (let i = 0; i < nextRows.length; i++) {
+        const nextRow = nextRows[i];
+        const slug = nextRow.dataset.agentRow;
+        const nextDetail = tmp.querySelector('tr[data-detail-for="' + slug + '"]');
+        seen.add(slug);
+        const existing = curMap.get(slug);
+        let targetRow = nextRow;
+        let targetDetail = nextDetail;
+        if (existing) {
+          const curRow = existing.row;
           const expanded = curRow.classList.contains('expanded');
           const nextClass = expanded ? nextRow.className + ' expanded' : nextRow.className;
           if (curRow.className !== nextClass) curRow.className = nextClass;
@@ -781,34 +794,34 @@ ${render.buildAiPanelClientJs()}
             if (ct.className !== nt.className) ct.className = nt.className;
             if (ct.innerHTML !== nt.innerHTML) ct.innerHTML = nt.innerHTML;
           }
-          const curDetail = tbody.querySelector('tr[data-detail-for="' + slug + '"]');
-          const nextDetail = tmp.querySelector('tr[data-detail-for="' + slug + '"]');
+          const curDetail = existing.detail;
           if (curDetail && nextDetail) {
-            if (curDetail.querySelector(
+            if (!curDetail.querySelector(
               '.inline-confirm, button[data-action="unquarantine"]:disabled, ' +
               'tr.battle-row.expanded'
-            )) continue;
-            const curCell = curDetail.cells[0], nextCell = nextDetail.cells[0];
-            if (curCell && nextCell && curCell.innerHTML !== nextCell.innerHTML) {
-              curCell.innerHTML = nextCell.innerHTML;
+            )) {
+              const curCell = curDetail.cells[0], nextCell = nextDetail.cells[0];
+              if (curCell && nextCell && curCell.innerHTML !== nextCell.innerHTML) {
+                curCell.innerHTML = nextCell.innerHTML;
+              }
             }
           }
+          targetRow = curRow;
+          targetDetail = curDetail || nextDetail;
         }
-      } else {
-        const expandedSlugs = new Set(
-          curRows.filter(r => r.classList.contains('expanded')).map(r => r.dataset.agentRow)
-        );
-        tbody.innerHTML = tmp.innerHTML;
-        expandedSlugs.forEach(slug => {
-          const r = tbody.querySelector('tr[data-agent-row="' + slug + '"]');
-          const d = tbody.querySelector('tr[data-detail-for="' + slug + '"]');
-          if (r && d) {
-            r.classList.add('expanded');
-            r.setAttribute('aria-expanded', 'true');
-            d.classList.remove('hide');
-          }
-        });
+        if (targetRow !== cursor) tbody.insertBefore(targetRow, cursor);
+        else cursor = cursor.nextElementSibling;
+        if (targetDetail) {
+          if (targetDetail !== cursor) tbody.insertBefore(targetDetail, cursor);
+          else cursor = cursor.nextElementSibling;
+        }
       }
+      curMap.forEach((existing, slug) => {
+        if (!seen.has(slug)) {
+          existing.row.remove();
+          if (existing.detail) existing.detail.remove();
+        }
+      });
     };
     const projectsPager = wireServerPager({
       pagerId: 'projects-pager',
@@ -883,7 +896,9 @@ ${render.buildAiPanelClientJs()}
         regEl.textContent = formatAge(ageSec) + ' ago';
       }
       if (liveMeta && laddersTbody) {
-        const livePanel = laddersTbody.querySelector('tr.ladder-live-detail:not(.hide) .live-panel');
+        const livePanel = laddersTbody.querySelector(
+          'tr.ladder-live-detail:not(.hide) .live-panel'
+        );
         if (livePanel) {
           const liveHbEl = livePanel.querySelector('#hb-age');
           if (liveHbEl && typeof liveMeta.updatedAt === 'number') {
