@@ -2435,9 +2435,16 @@ ${util.MINISPRITE_FALLBACK_SCRIPT}
   const sync = () => {
     const active = Array.from(radios).find(r => r.checked);
     const val = active ? active.value : '';
-    panes.forEach(p => p.classList.toggle('hide', p.getAttribute('data-stats-pane') !== val));
+    panes.forEach(p => {
+      const show = p.getAttribute('data-stats-pane') === val;
+      p.classList.toggle('hide', !show);
+      if (show && window.__sweepMinisprites) window.__sweepMinisprites(p);
+    });
   };
   radios.forEach(r => r.addEventListener('change', sync));
+  root.addEventListener('toggle', () => {
+    if (root.open && window.__sweepMinisprites) window.__sweepMinisprites(root);
+  });
   sync();
 
   root.querySelectorAll('tr.pool-row').forEach(tr => {

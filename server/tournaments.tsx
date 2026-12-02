@@ -1278,7 +1278,7 @@ function renderPartyMinisprites(
       const src = `https://www.smogon.com/forums/media/minisprites/${slug}.png`;
       return (
         <span title={sp} data-mon={abbr}>
-          <img src={src} alt={sp} title={sp} />
+          <img src={src} alt={sp} title={sp} loading='lazy' />
         </span>
       );
     });
@@ -2217,6 +2217,7 @@ function renderTournamentUsageNode(usage: readonly TournamentSpeciesUsage[]): ut
                         src={`https://www.smogon.com/forums/media/minisprites/${u.slug}.png`}
                         alt={u.species}
                         title={u.species}
+                        loading='lazy'
                       />
                     </span>
                   </span>{' '}
@@ -4314,7 +4315,11 @@ function buildTournamentScript(viewerInit: unknown, pageInit: unknown): string {
         const val = gTab.getAttribute('data-games-tab');
         for (const k of ['completed', 'upcoming', 'usage']) {
           const pane = document.getElementById('games-tab-' + k);
-          if (pane) pane.classList.toggle('hide', k !== val);
+          if (pane) {
+            const show = k === val;
+            pane.classList.toggle('hide', !show);
+            if (show && window.__sweepMinisprites) window.__sweepMinisprites(pane);
+          }
         }
       }
     });

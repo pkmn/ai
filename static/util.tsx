@@ -715,7 +715,7 @@ export function renderSpeciesMinisprites(speciesList: readonly string[]): Child 
         const src = `https://www.smogon.com/forums/media/minisprites/${slug}.png`;
         return (
           <span title={sp} data-mon={abbr}>
-            <img src={src} alt={sp} title={sp} />
+            <img src={src} alt={sp} title={sp} loading='lazy' />
           </span>
         );
       })}
@@ -726,6 +726,7 @@ export function renderSpeciesMinisprites(speciesList: readonly string[]): Child 
 export const MINISPRITE_FALLBACK_SCRIPT = `
   (() => {
     if (window.__sweepMinisprites) return;
+    const isHiddenMinisprite = img => Boolean(img.closest('.hide, details:not([open])'));
     const fallbackMinisprite = img => {
       if (!(img instanceof HTMLImageElement)) return;
       const slot = img.closest('.party-minisprites span[data-mon]');
@@ -740,7 +741,8 @@ export const MINISPRITE_FALLBACK_SCRIPT = `
     }, true);
 
     const sweepMinisprites = rootEl => {
-      const imgs = (rootEl || document).querySelectorAll('.party-minisprites img');
+      const imgs = Array.from((rootEl || document).querySelectorAll('.party-minisprites img'))
+        .filter(img => !isHiddenMinisprite(img));
       imgs.forEach(img => {
         if (img.complete && img.naturalWidth === 0) {
           fallbackMinisprite(img);
@@ -749,7 +751,11 @@ export const MINISPRITE_FALLBACK_SCRIPT = `
       if (!imgs.length) return;
       setTimeout(() => {
         imgs.forEach(img => {
-          if (img.isConnected && (!img.complete || img.naturalWidth === 0)) {
+          if (
+            img.isConnected &&
+            !isHiddenMinisprite(img) &&
+            (!img.complete || img.naturalWidth === 0)
+          ) {
             fallbackMinisprite(img);
           }
         });
