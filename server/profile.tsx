@@ -24,7 +24,14 @@ interface VersionDynamicStats {
   telemetry: string;
 }
 
-interface CompareOppSummary {
+export interface CompareMatchRecord {
+  wins: number;
+  ties: number;
+  losses: number;
+  scorePct: number;
+}
+
+export interface CompareSharedOpponent {
   versionId: number;
   slug: string;
   name: string;
@@ -32,28 +39,20 @@ interface CompareOppSummary {
   href: string;
   elo: number;
   ci: number;
-  wins: number;
-  ties: number;
-  losses: number;
-  scorePct: number;
+  rep: CompareMatchRecord;
+  target: CompareMatchRecord;
 }
 
-interface CompareTargetEntry {
-  label: string;
-  elo: number;
-  se: number;
-  isSelf: boolean;
-  direct?: {wins: number; ties: number; losses: number; scorePct: number};
-  los?: number;
-  vsOpps: Record<string, {wins: number; ties: number; losses: number; scorePct: number}>;
-}
-
-interface LadderComparePayload {
+export interface AgentProfileComparePayload {
   repLabel: string;
   repElo: number;
   repSe: number;
-  baseOpps: CompareOppSummary[];
-  targets: Record<string, CompareTargetEntry>;
+  targetLabel: string;
+  targetElo: number;
+  targetSe: number;
+  direct?: CompareMatchRecord;
+  los?: number;
+  shared: CompareSharedOpponent[];
 }
 
 interface LadderProfileClientData {
@@ -62,7 +61,7 @@ interface LadderProfileClientData {
   optionsHtml: string;
   oppOptionsHtml: string;
   compareOptionsHtml: string;
-  compare?: LadderComparePayload;
+  hasCompare: boolean;
   oppCounts: Record<string, Record<string, number>>;
   vstats: Record<string, VersionDynamicStats>;
   reign: Record<string, string>;
@@ -1063,7 +1062,7 @@ function renderHeadToHeadPane(opts: {
   pane: util.Html;
   empty: boolean;
   compareOptionsHtml: string;
-  compare?: LadderComparePayload;
+  hasCompare: boolean;
 } {
   const {
     agentId,
@@ -1091,7 +1090,7 @@ function renderHeadToHeadPane(opts: {
     .filter(e => e.role === 'champion' || e.role === 'challenger')
     .sort((a, b) => b.lcb - a.lcb);
   const rep = activeEntries[0] ?? agentEntries[0];
-  if (!rep) return {pane: emptyPane, empty: true, compareOptionsHtml: noneOpt};
+  if (!rep) return {pane: emptyPane, empty: true, compareOptionsHtml: noneOpt, hasCompare: false};
 
   const pairMap = new Map<string, db.PairAggregateRow>();
   for (const p of pairs) {
@@ -1102,7 +1101,6 @@ function renderHeadToHeadPane(opts: {
   const oppCandidates = allEntries.filter(e => e.agentId !== agentId);
   const seenOppAgents = new Set<number>();
   const h2hRows: util.Html[] = [];
-  const baseOpps: CompareOppSummary[] = [];
 
   let fallbackSolve: ReturnType<typeof ratings.solveIndexedDavidson> | undefined;
 
@@ -1129,19 +1127,6 @@ function renderHeadToHeadPane(opts: {
     const oppCi = Math.round(1.96 * opp.se);
 
     const scorePct = ((wins + 0.5 * ties) / total) * 100;
-    baseOpps.push({
-      versionId: opp.versionId,
-      slug: opp.agentSlug,
-      name: opp.agentName,
-      version: opp.version,
-      href: oppHref ?? '',
-      elo: oppElo,
-      ci: oppCi,
-      wins,
-      ties,
-      losses,
-      scorePct: Math.round(scorePct * 10) / 10,
-    });
     const deltaTheta = (rep.elo - opp.elo) / ratings.ELO_SCALE;
     const expPct = ratings.expectedMatchScore(deltaTheta) * 100;
     const resid = scorePct - expPct;
@@ -1228,142 +1213,29 @@ function renderHeadToHeadPane(opts: {
   }
 
   if (h2hRows.length === 0) {
-    return {pane: emptyPane, empty: true, compareOptionsHtml: noneOpt};
+    return {pane: emptyPane, empty: true, compareOptionsHtml: noneOpt, hasCompare: false};
   }
 
-  // Build in-place Common Opponents comparison candidates (other versions of this project first,
-  // followed by primary versions of ladder rivals that share >= 1 opponent with `rep`).
-  const allPairsList = loadAllPairs();
-  const fullPairMap = new Map<string, db.PairAggregateRow>();
-  for (const p of allPairsList) {
-    fullPairMap.set(`${p.lowVersionId}:${p.highVersionId}`, p);
-  }
-  const baseOppIds = new Set(baseOpps.map(o => o.versionId));
-  const candidates: Array<{
-    key: string;
-    versionId: number;
-    label: string;
-    elo: number;
-    se: number;
-    isSelf: boolean;
-  }> = [];
+  // List Compare candidates directly from already-loaded ladder entries (other versions of this
+  // project first, then primary versions of rivals); full common-opponent comparison is fetched
+  // on demand via `/projects/:slug/compare.json` so profile SSR never scans full `pair_aggregates`.
+  const cmpOptNodes: util.Child[] = [<option value='none' selected={true}>None</option>];
   const seenCandVer = new Set<number>([rep.versionId]);
   for (const e of agentEntries) {
     if (seenCandVer.has(e.versionId) || e.matches <= 0) continue;
     seenCandVer.add(e.versionId);
     const suffix = e.role === 'retired' ? ' (retired)' : '';
-    candidates.push({
-      key: String(e.versionId),
-      versionId: e.versionId,
-      label: `${agentName} ${e.version}${suffix}`,
-      elo: e.elo,
-      se: e.se,
-      isSelf: true,
-    });
+    cmpOptNodes.push(<option value={String(e.versionId)}>{agentName} {e.version}{suffix}</option>);
   }
   const seenRivalAgent = new Set<number>();
   for (const e of oppCandidates) {
     if (seenRivalAgent.has(e.agentId) || seenCandVer.has(e.versionId) || e.matches <= 0) continue;
     seenRivalAgent.add(e.agentId);
     seenCandVer.add(e.versionId);
-    candidates.push({
-      key: String(e.versionId),
-      versionId: e.versionId,
-      label: `${e.agentName} ${e.version}`,
-      elo: e.elo,
-      se: e.se,
-      isSelf: false,
-    });
+    cmpOptNodes.push(<option value={String(e.versionId)}>{e.agentName} {e.version}</option>);
   }
-
-  const compareTargets: Record<string, CompareTargetEntry> = {};
-  const cmpOptNodes: util.Child[] = [<option value='none' selected={true}>None</option>];
-  for (const cand of candidates) {
-    const vsOpps: CompareTargetEntry['vsOpps'] = {};
-    let sharedCount = 0;
-    for (const oppId of baseOppIds) {
-      if (oppId === cand.versionId) continue;
-      const lowId = Math.min(cand.versionId, oppId);
-      const highId = Math.max(cand.versionId, oppId);
-      const p = fullPairMap.get(`${lowId}:${highId}`);
-      if (!p) continue;
-      const counts = render.perspectiveMatchCounts(p, cand.versionId === lowId);
-      const w = counts.ww + counts.wt;
-      const l = counts.ll + counts.tl;
-      const t = counts.split;
-      const tot = w + l + t;
-      if (tot <= 0) continue;
-      sharedCount++;
-      vsOpps[String(oppId)] = {
-        wins: w,
-        ties: t,
-        losses: l,
-        scorePct: Math.round(((w + 0.5 * t) / tot) * 1000) / 10,
-      };
-    }
-    if (sharedCount === 0) continue;
-
-    const dLow = Math.min(rep.versionId, cand.versionId);
-    const dHigh = Math.max(rep.versionId, cand.versionId);
-    const dPair = fullPairMap.get(`${dLow}:${dHigh}`);
-    let direct: CompareTargetEntry['direct'];
-    let losVal: number | undefined;
-    if (dPair) {
-      const isLow = rep.versionId === dLow;
-      const counts = render.perspectiveMatchCounts(dPair, isLow);
-      const w = counts.ww + counts.wt;
-      const l = counts.ll + counts.tl;
-      const t = counts.split;
-      const tot = w + l + t;
-      if (tot > 0) {
-        direct = {
-          wins: w,
-          ties: t,
-          losses: l,
-          scorePct: Math.round(((w + 0.5 * t) / tot) * 1000) / 10,
-        };
-      }
-      if (dPair.lowLos !== undefined) {
-        losVal = isLow ? dPair.lowLos : 1 - dPair.lowLos;
-      }
-    }
-    if (losVal === undefined) {
-      fallbackSolve ??= ratings.solveIndexedDavidson(allEntries, allPairsList);
-      const idxUs = fallbackSolve.indexByVer.get(rep.versionId);
-      const idxThem = fallbackSolve.indexByVer.get(cand.versionId);
-      if (idxUs !== undefined && idxThem !== undefined) {
-        losVal = ratings.computeLOS(
-          fallbackSolve.theta,
-          fallbackSolve.covariance,
-          fallbackSolve.indexByVer.size,
-          idxUs,
-          idxThem
-        );
-      }
-    }
-
-    compareTargets[cand.key] = {
-      label: cand.label,
-      elo: Math.round(cand.elo),
-      se: Math.round(cand.se * 10) / 10,
-      isSelf: cand.isSelf,
-      ...(direct ? {direct} : {}),
-      ...(losVal !== undefined ? {los: Math.round(losVal * 1000) / 10} : {}),
-      vsOpps,
-    };
-    cmpOptNodes.push(<option value={cand.key}>{cand.label}</option>);
-  }
-
-  const compare: LadderComparePayload | undefined = Object.keys(compareTargets).length > 0
-    ? {
-      repLabel: `${agentName} ${rep.version}`,
-      repElo: Math.round(rep.elo),
-      repSe: Math.round(rep.se * 10) / 10,
-      baseOpps,
-      targets: compareTargets,
-    }
-    : undefined;
   const compareOptionsHtml = String(<>{cmpOptNodes}</>);
+  const hasCompare = cmpOptNodes.length > 1;
 
   const thWtl = render.WTL_HEADER_TITLE;
   const thExp = 'Expected Score %';
@@ -1374,7 +1246,7 @@ function renderHeadToHeadPane(opts: {
   return {
     empty: false,
     compareOptionsHtml,
-    ...(compare ? {compare} : {}),
+    hasCompare,
     pane: (
       <div className={isDefault ? 'profile-pane' : 'profile-pane hide'} data-ladder={ladderKey}>
         <util.PaginatedTable
@@ -1827,6 +1699,7 @@ function buildProfileScript(
     let curCmp = 'none';
     let matchPage = 1;
     let matchFetchSeq = 0;
+    let compareFetchSeq = 0;
     let ladderSwitchSeq = 0;
     const pageSize = 25;
     const panePagers = new WeakMap();
@@ -2009,8 +1882,10 @@ function buildProfileScript(
     };
     captureDefaultH2h(curLad);
 
-    const applyCompare = targetKey => {
+    const applyCompare = async targetKey => {
       curCmp = targetKey || 'none';
+      const seq = ++compareFetchSeq;
+      const fetchLad = curLad;
       const ladData = profileData[curLad];
       const pane = matchupsSec
         ? matchupsSec.querySelector('.profile-pane[data-ladder="' + curLad + '"]')
@@ -2024,9 +1899,7 @@ function buildProfileScript(
         return;
       }
       captureDefaultH2h(curLad);
-      const cmp = ladData.compare;
-      const target = cmp && curCmp !== 'none' ? cmp.targets[curCmp] : null;
-      if (!target) {
+      if (curCmp === 'none') {
         if (initialH2hHtml[curLad]) {
           tbl.innerHTML = initialH2hHtml[curLad];
           wireH2hTable(tbl);
@@ -2043,31 +1916,48 @@ function buildProfileScript(
         return;
       }
 
-      const shared = [];
-      for (const opp of cmp.baseOpps) {
-        const b = target.vsOpps[String(opp.versionId)];
-        if (!b) continue;
-        shared.push({opp, b, edge: opp.scorePct - b.scorePct});
+      let data = null;
+      try {
+        const url = '/projects/' + encodeURIComponent(agentSlug) +
+          '/compare.json?ladder=' + encodeURIComponent(fetchLad) +
+          '&target=' + encodeURIComponent(curCmp);
+        const res = await fetch(url, {
+          cache: 'no-cache',
+          headers: {Accept: 'application/json'},
+        });
+        if (res.ok) data = await res.json();
+      } catch {}
+      if (seq !== compareFetchSeq || curLad !== fetchLad || curCmp !== targetKey || !data) {
+        return;
       }
-      const dElo = cmp.repElo - target.elo;
-      const ciDiff = Math.round(1.96 * Math.sqrt(cmp.repSe * cmp.repSe + target.se * target.se));
+
+      const shared = (data.shared || []).map(opp => ({
+        opp,
+        edge: opp.rep.scorePct - opp.target.scorePct,
+      }));
+      const dElo = data.repElo - data.targetElo;
+      const ciDiff = Math.round(
+        1.96 * Math.sqrt(data.repSe * data.repSe + data.targetSe * data.targetSe)
+      );
       const dEloStr = (dElo >= 0 ? '+' : '') + dElo + ' ±' + ciDiff + ' Elo';
       const summaryParts = [
-        'vs. <strong>' + esc(target.label) + '</strong>: <strong>' + esc(dEloStr) + '</strong>',
+        'vs. <strong>' + esc(data.targetLabel) + '</strong>: <strong>' + esc(dEloStr) + '</strong>',
       ];
-      if (typeof target.los === 'number') {
-        summaryParts.push('LOS <strong>' + target.los.toFixed(1) + '%</strong>');
+      if (typeof data.los === 'number') {
+        summaryParts.push('LOS <strong>' + data.los.toFixed(1) + '%</strong>');
       }
-      if (target.direct) {
-        const d = target.direct;
+      if (data.direct) {
+        const d = data.direct;
         summaryParts.push(
           'Direct ' + d.wins + '–' + d.ties + '–' + d.losses +
           ' (' + d.scorePct.toFixed(1) + '%)'
         );
       }
+      let bodyHtml = '';
+      let footHtml = '';
       if (shared.length > 0) {
-        const meanA = shared.reduce((s, r) => s + r.opp.scorePct, 0) / shared.length;
-        const meanB = shared.reduce((s, r) => s + r.b.scorePct, 0) / shared.length;
+        const meanA = shared.reduce((s, r) => s + r.opp.rep.scorePct, 0) / shared.length;
+        const meanB = shared.reduce((s, r) => s + r.opp.target.scorePct, 0) / shared.length;
         const meanEdge = meanA - meanB;
         const eSign = meanEdge >= 0 ? '+' : '';
         const eCls = meanEdge >= 3 ? 'yes' : (meanEdge <= -3 ? 'no' : '');
@@ -2078,10 +1968,11 @@ function buildProfileScript(
           'Common opp ' + eHtml + ' (' + shared.length + ' shared)'
         );
 
-        const bodyHtml = shared.map(r => {
+        bodyHtml = shared.map(r => {
           const opp = r.opp;
-          const b = r.b;
-          const nA = opp.wins + opp.ties + opp.losses;
+          const a = opp.rep;
+          const b = opp.target;
+          const nA = a.wins + a.ties + a.losses;
           const nB = b.wins + b.ties + b.losses;
           const oppLink = opp.href
             ? '<a href="' + esc(opp.href) + '" class="subtle"><strong>' +
@@ -2092,9 +1983,9 @@ function buildProfileScript(
           const edgeHtml = edgeCls
             ? '<span class="' + edgeCls + '">' + edgeStr + '</span>'
             : edgeStr;
-          const aHtml = opp.scorePct >= 50
-            ? '<strong>' + opp.scorePct.toFixed(1) + '%</strong>'
-            : (opp.scorePct.toFixed(1) + '%');
+          const aHtml = a.scorePct >= 50
+            ? '<strong>' + a.scorePct.toFixed(1) + '%</strong>'
+            : (a.scorePct.toFixed(1) + '%');
           const bHtml = b.scorePct >= 50
             ? '<strong>' + b.scorePct.toFixed(1) + '%</strong>'
             : (b.scorePct.toFixed(1) + '%');
@@ -2105,8 +1996,8 @@ function buildProfileScript(
               ' <code class="muted">' + esc(opp.version) + '</code></td>' +
             '<td class="num" data-val="' + opp.elo + '">' + opp.elo +
               ' <span class="muted">±' + opp.ci + '</span></td>' +
-            '<td class="num" data-val="' + opp.scorePct.toFixed(1) + '" title="' +
-              opp.wins + '–' + opp.ties + '–' + opp.losses + '">' + aHtml +
+            '<td class="num" data-val="' + a.scorePct.toFixed(1) + '" title="' +
+              a.wins + '–' + a.ties + '–' + a.losses + '">' + aHtml +
               ' <span class="muted">(' + nA + ')</span></td>' +
             '<td class="num" data-val="' + b.scorePct.toFixed(1) + '" title="' +
               b.wins + '–' + b.ties + '–' + b.losses + '">' + bHtml +
@@ -2114,24 +2005,28 @@ function buildProfileScript(
             '<td class="num" data-val="' + r.edge.toFixed(1) + '">' + edgeHtml + '</td>' +
           '</tr>';
         }).join('');
-        const footHtml =
+        footHtml =
           '<tfoot><tr class="h2h-mean-row">' +
             '<td colspan="2">Mean (' + shared.length + ' shared)</td>' +
             '<td class="num">' + meanA.toFixed(1) + '%</td>' +
             '<td class="num">' + meanB.toFixed(1) + '%</td>' +
             '<td class="num">' + eHtml + '</td>' +
           '</tr></tfoot>';
-        tbl.innerHTML =
-          '<thead><tr>' +
-            '<th class="sortable" data-col="0" data-type="str">Shared Opponent</th>' +
-            '<th class="num sortable" data-col="1" data-type="num">Elo</th>' +
-            '<th class="num sortable" data-col="2" data-type="num">' + esc(cmp.repLabel) + '</th>' +
-            '<th class="num sortable" data-col="3" data-type="num">' + esc(target.label) + '</th>' +
-            '<th class="num sortable" data-col="4" data-type="num" title="Score A - Score B">' +
-              'Edge</th>' +
-          '</tr></thead><tbody>' + bodyHtml + '</tbody>' + footHtml;
-        wireH2hTable(tbl);
+      } else {
+        bodyHtml =
+          '<tr><td colspan="5" class="muted empty-state">No shared opponents yet.</td></tr>';
       }
+      tbl.innerHTML =
+        '<thead><tr>' +
+          '<th class="sortable" data-col="0" data-type="str">Shared Opponent</th>' +
+          '<th class="num sortable" data-col="1" data-type="num">Elo</th>' +
+          '<th class="num sortable" data-col="2" data-type="num">' + esc(data.repLabel) + '</th>' +
+          '<th class="num sortable" data-col="3" data-type="num">' + esc(data.targetLabel) +
+          '</th>' +
+          '<th class="num sortable" data-col="4" data-type="num" title="Score A - Score B">' +
+            'Edge</th>' +
+        '</tr></thead><tbody>' + bodyHtml + '</tbody>' + footHtml;
+      wireH2hTable(tbl);
       if (cmpSummary) {
         cmpSummary.innerHTML = summaryParts.join(' <span class="muted">·</span> ');
         cmpSummary.classList.remove('hide');
@@ -2368,8 +2263,8 @@ function buildProfileScript(
         cmpSelect.innerHTML = ladData.compareOptionsHtml || '<option value="none">None</option>';
         cmpSelect.value = 'none';
       }
-      if (cmpPicker) cmpPicker.classList.toggle('hide', !ladData.compare);
-      applyCompare('none');
+      if (cmpPicker) cmpPicker.classList.toggle('hide', !ladData.hasCompare);
+      void applyCompare('none');
       applyStats('all');
     };
 
@@ -2427,7 +2322,7 @@ function buildProfileScript(
 
     if (cmpSelect) {
       cmpSelect.addEventListener('change', () => {
-        applyCompare(cmpSelect.value || 'none');
+        void applyCompare(cmpSelect.value || 'none');
       });
     }
 
@@ -3114,7 +3009,7 @@ function buildLadderProfileBundle(opts: {
     optionsHtml: String(optNodes),
     oppOptionsHtml: String(oppOptNodes),
     compareOptionsHtml: h2hRes.compareOptionsHtml,
-    ...(h2hRes.compare ? {compare: h2hRes.compare} : {}),
+    hasCompare: h2hRes.hasCompare,
     oppCounts,
     vstats,
     reign,
@@ -3173,6 +3068,118 @@ export function buildAgentProfileLadderPayload(opts: {
     matchesPaneHtml: String(bundle.matchesPane),
     matchupsEmpty: bundle.matchupsEmpty,
     agentLinks: bundle.agentLinks,
+  };
+}
+
+export function buildAgentProfileComparePayload(opts: {
+  db: db.Database;
+  agent: db.AgentRow;
+  ladderKey: string;
+  targetVersionId: number;
+  links: render.AgentLinkContext;
+}): AgentProfileComparePayload | undefined {
+  const {db, agent, ladderKey, targetVersionId, links} = opts;
+  const ladders = db.getAgentParticipatedLadders(agent.id);
+  if (ladders.length === 0) return undefined;
+  const ladderKeys = computeLadderKeys(ladders);
+  const idx = ladderKeys.findIndex(k => k === ladderKey.toLowerCase());
+  if (idx < 0) return undefined;
+  const l = ladders[idx];
+
+  const agentEntries = db.getAgentLadderProfileEntries(agent.id, l.id);
+  const activeEntries = agentEntries
+    .filter(e => e.role === 'champion' || e.role === 'challenger')
+    .sort((a, b) => b.lcb - a.lcb);
+  const rep = activeEntries[0] ?? agentEntries[0];
+  if (!rep || targetVersionId === rep.versionId) return undefined;
+
+  const allEntries = db.getLeaderboardEntries(l.id);
+  const target = allEntries.find(e => e.versionId === targetVersionId && e.matches > 0);
+  if (!target) return undefined;
+
+  const allPairsList = db.getPairAggregatesForLadder(l.id);
+  const fullPairMap = new Map<string, db.PairAggregateRow>();
+  for (const p of allPairsList) {
+    fullPairMap.set(`${p.lowVersionId}:${p.highVersionId}`, p);
+  }
+
+  const recordFor = (aVer: number, bVer: number): CompareMatchRecord | undefined => {
+    const low = Math.min(aVer, bVer);
+    const high = Math.max(aVer, bVer);
+    const p = fullPairMap.get(`${low}:${high}`);
+    if (!p) return undefined;
+    const counts = render.perspectiveMatchCounts(p, aVer === low);
+    const wins = counts.ww + counts.wt;
+    const losses = counts.ll + counts.tl;
+    const ties = counts.split;
+    const total = wins + losses + ties;
+    if (total <= 0) return undefined;
+    return {
+      wins,
+      ties,
+      losses,
+      scorePct: Math.round(((wins + 0.5 * ties) / total) * 1000) / 10,
+    };
+  };
+
+  const seenOppAgents = new Set<number>();
+  const shared: CompareSharedOpponent[] = [];
+  for (const opp of allEntries) {
+    if (opp.agentId === agent.id || opp.versionId === target.versionId) continue;
+    if (seenOppAgents.has(opp.agentId)) continue;
+    const repRec = recordFor(rep.versionId, opp.versionId);
+    if (!repRec) continue;
+    seenOppAgents.add(opp.agentId);
+    const targetRec = recordFor(target.versionId, opp.versionId);
+    if (!targetRec) continue;
+    const oppHref = render.resolveAgentHref(links, opp.agentSlug, opp.agentName);
+    shared.push({
+      versionId: opp.versionId,
+      slug: opp.agentSlug,
+      name: opp.agentName,
+      version: opp.version,
+      href: oppHref ?? '',
+      elo: Math.round(opp.elo),
+      ci: Math.round(1.96 * opp.se),
+      rep: repRec,
+      target: targetRec,
+    });
+  }
+
+  const dLow = Math.min(rep.versionId, target.versionId);
+  const dHigh = Math.max(rep.versionId, target.versionId);
+  const dPair = fullPairMap.get(`${dLow}:${dHigh}`);
+  const direct = recordFor(rep.versionId, target.versionId);
+  let losVal: number | undefined;
+  if (dPair?.lowLos !== undefined) {
+    losVal = rep.versionId === dLow ? dPair.lowLos : 1 - dPair.lowLos;
+  }
+  if (losVal === undefined) {
+    const solved = ratings.solveIndexedDavidson(allEntries, allPairsList);
+    const idxUs = solved.indexByVer.get(rep.versionId);
+    const idxThem = solved.indexByVer.get(target.versionId);
+    if (idxUs !== undefined && idxThem !== undefined) {
+      losVal = ratings.computeLOS(
+        solved.theta,
+        solved.covariance,
+        solved.indexByVer.size,
+        idxUs,
+        idxThem
+      );
+    }
+  }
+
+  const targetSuffix = target.agentId === agent.id && target.role === 'retired' ? ' (retired)' : '';
+  return {
+    repLabel: `${agent.name} ${rep.version}`,
+    repElo: Math.round(rep.elo),
+    repSe: Math.round(rep.se * 10) / 10,
+    targetLabel: `${target.agentName} ${target.version}${targetSuffix}`,
+    targetElo: Math.round(target.elo),
+    targetSe: Math.round(target.se * 10) / 10,
+    ...(direct ? {direct} : {}),
+    ...(losVal !== undefined ? {los: Math.round(losVal * 1000) / 10} : {}),
+    shared,
   };
 }
 
@@ -3491,7 +3498,7 @@ export function renderAgentProfileHtml(opts: {
           <h3><a href='#matchups' className='subtle'>Head-to-Head</a></h3>
           <div
             id='cmp-picker'
-            className={initialData.compare ? 'ver-picker' : 'ver-picker hide'}
+            className={initialData.hasCompare ? 'ver-picker' : 'ver-picker hide'}
           >
             <label htmlFor='cmp-select' className='muted'>Compare</label>
             <select id='cmp-select' className='min-select' aria-label='Compare'>

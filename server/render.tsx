@@ -6446,6 +6446,38 @@ export function register(app: polka.Polka, options: Options) {
     res.end();
   };
 
+  app.get('/projects/:slug/compare.json', (req, res) => {
+    const slug = paramStr(req.params.slug);
+    const agent = db.getAgentBySlug(slug);
+    if (!agent || agent.status === 'disabled') {
+      sendJsonNotFound(res, `Unknown Arena agent "${slug}".`);
+      return;
+    }
+    const url = new URL(req.url ?? '', 'http://localhost');
+    const ladderKey = (url.searchParams.get('ladder') ?? '').trim();
+    const rawTarget = (url.searchParams.get('target') ?? '').trim();
+    const targetVersionId = /^\d+$/.test(rawTarget) ? Number(rawTarget) : Number.NaN;
+    if (!ladderKey || !Number.isSafeInteger(targetVersionId) || targetVersionId <= 0) {
+      sendJsonNotFound(res, 'Missing or invalid compare parameters.');
+      return;
+    }
+    const payload = profile.buildAgentProfileComparePayload({
+      db,
+      agent,
+      ladderKey,
+      targetVersionId,
+      links: getLinks(),
+    });
+    if (!payload) {
+      sendJsonNotFound(res, `Unknown compare target for "${slug}".`);
+      return;
+    }
+    sendWithEtag(req, res, {
+      body: JSON.stringify(payload),
+      contentType: 'application/json; charset=utf-8',
+    });
+  });
+
   app.get('/projects/:slug/ladders/:key', (req, res) => {
     const slug = paramStr(req.params.slug);
     const rawKey = paramStr(req.params.key);

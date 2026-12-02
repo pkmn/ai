@@ -793,7 +793,10 @@ export function buildScenarios(wikiSha: string): Scenario[] {
           const opt = Array.from(sel.options).find(o => o.value && o.value !== 'none');
           return opt ? opt.value : '';
         });
-        if (val) await page.selectOption('#cmp-select', val);
+        if (val) {
+          await page.selectOption('#cmp-select', val);
+          await page.waitForSelector('#cmp-summary:not(.hide)');
+        }
       },
     },
     {
