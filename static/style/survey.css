@@ -65,7 +65,7 @@ h3 {
 }
 
 .warn {
-  color: var(--hl-number);
+  color: var(--orb-yellow);
   font-weight: bold;
 }
 

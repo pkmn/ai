@@ -41,7 +41,7 @@ h4:first-child {
 }
 
 .warn {
-  color: var(--hl-number);
+  color: var(--orb-yellow);
   font-weight: bold;
 }
 
@@ -382,8 +382,8 @@ tr.ladder-live-row.expanded .ladder-live-pill {
 }
 
 .chip-warn {
-  color: var(--hl-number);
-  border-color: var(--hl-number);
+  color: var(--orb-yellow);
+  border-color: var(--orb-yellow);
 }
 
 .chip-bad {
@@ -414,12 +414,12 @@ tr.ladder-live-row.expanded .ladder-live-pill {
 }
 
 .btn-warn {
-  color: var(--hl-number);
-  border-color: var(--hl-number);
+  color: var(--orb-yellow);
+  border-color: var(--orb-yellow);
 }
 
 .btn-warn:hover:not(:disabled) {
-  border-color: var(--hl-number);
+  border-color: var(--orb-yellow);
 }
 
 .btn-danger {
