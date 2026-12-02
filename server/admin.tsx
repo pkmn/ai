@@ -2396,7 +2396,10 @@ function renderAdminLivePanel(
   };
   return (
     <div className='live-panel'>
-      {render.renderLivePanelInner(liveDoc, now, links, {}, {matchIdHref: '/arena/battles/'})}
+      {render.renderLivePanelInner(liveDoc, now, links, {}, {
+        matchIdHref: '/arena/battles/',
+        hidePickReason: true,
+      })}
     </div>
   );
 }

@@ -4816,7 +4816,7 @@ export function renderLivePanelInner(
   nowSec: number,
   links: AgentLinkContext,
   ladderMeta: Readonly<Record<string, {name: string; href: string}>> = {},
-  opts: {matchIdHref?: string} = {}
+  opts: {matchIdHref?: string; hidePickReason?: boolean} = {}
 ): util.Child {
   if (!liveDoc?.live || liveDoc.stale) {
     const smoke = liveDoc?.smokeTesting;
@@ -4909,7 +4909,7 @@ export function renderLivePanelInner(
         );
         return liveAiHtml ? <div className='ai-panel'>{util.raw(liveAiHtml)}</div> : undefined;
       })()}
-      {l.pick && matchmaking.renderPickReason(l.pick)}
+      {!opts.hidePickReason && l.pick && matchmaking.renderPickReason(l.pick)}
     </>
   );
 }

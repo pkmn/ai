@@ -2683,6 +2683,80 @@ describe('/admin dashboard & API', () => {
       stream.close();
     }
   });
+
+  test('omits live-pick-reason from admin live panel', async () => {
+    const {rby} = seedRbyPairWithScheduler(true);
+    const stream = await openAdminStream(cookieFor('scheibo'));
+    try {
+      await stream.readNextEvent();
+      const liveRes = await fetch(`${baseUrl}/api/arena/heartbeat`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${ARENA_SECRET}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          heartbeatSeq: 2,
+          matchId: 'rby-live-nopick',
+          ladderId: rby.id,
+          format: rby.format,
+          game: 1,
+          phase: 'battle',
+          turn: 3,
+          activeSlot: 'p1',
+          startedAt: now - 12,
+          turnStartedAt: now - 2,
+          turnBudgetSeconds: 150,
+          incrementSeconds: 15,
+          pick: {
+            info: 0.016,
+            focus: 1.35,
+            repeat: 0.49,
+            aging: 1.10,
+            residency: 1.15,
+            score: 0.0134,
+            pairMatches: 7,
+            seDiffElo: 82,
+            variance: 0.48,
+          },
+          p1: {
+            slug: '0-error',
+            name: '0 ERROR',
+            version: '1.0.0',
+            bankSeconds: 145,
+            lastTurnMillis: 120,
+            meanTurnMillis: 110,
+            ram: 640,
+          },
+          p2: {
+            slug: 'foul-play',
+            name: 'Foul Play',
+            version: '1.0.0',
+            bankSeconds: 150,
+            lastTurnMillis: 90,
+            meanTurnMillis: 95,
+            ram: 512,
+          },
+        }),
+      });
+      expect(liveRes.status).toBe(200);
+
+      const ev = await stream.readNextEvent();
+      expect(String(ev.data.liveBattleHtml)).toContain('class="live-panel"');
+      expect(String(ev.data.liveBattleHtml)).not.toContain('live-pick-reason');
+
+      const html = await (await fetch(`${baseUrl}/admin/`, {
+        headers: {Cookie: cookieFor('scheibo')},
+      })).text();
+      const secIdx = html.indexOf('<section id="ladders">');
+      const secEnd = html.indexOf('</section>', secIdx);
+      const laddersSec = html.slice(secIdx, secEnd);
+      expect(laddersSec).not.toContain('live-pick-reason');
+      expect(laddersSec).toContain('<span class="muted">Next:</span>');
+    } finally {
+      stream.close();
+    }
+  });
 });
 
 describe('/admin recent wiki edits', () => {
