@@ -3049,6 +3049,48 @@ export function register(app: polka.Polka, options: Options) {
     const versions = db.getVersionsForAgent(agent.id);
     const liveDiagnostic = options.arena?.getLiveDiagnostic(agent.id);
 
+    const settlementEtas = new Map<string, SettlementEta>();
+    const unsettledLadderIds = [
+      ...new Set(
+        activeEntries
+          .filter(
+            e => e.settledAt === undefined &&
+              (e.matches < SETTLED_MIN_MATCHES || e.se > SETTLED_MAX_SE) &&
+              (e.ladderStatus === 'active' || e.ladderStatus === 'settling')
+          )
+          .map(e => e.ladderId)
+      ),
+    ];
+    for (const ladderId of unsettledLadderIds) {
+      const tp = db.getLadderThroughputStats(ladderId, now);
+      for (const e of activeEntries) {
+        if (e.ladderId !== ladderId) continue;
+        if (
+          e.settledAt !== undefined ||
+          (e.matches >= SETTLED_MIN_MATCHES && e.se <= SETTLED_MAX_SE)
+        ) {
+          continue;
+        }
+        const rate = tp.versionMatchesPerDay.get(e.versionId) ?? (
+          tp.ladderMatchesPerDay > 0
+            ? tp.ladderMatchesPerDay * (2 / Math.max(2, tp.activeCount))
+            : undefined
+        );
+        const proj = ratings.projectEloPrecision({
+          matches: e.matches,
+          se: e.se,
+          settledAt: e.settledAt,
+          matchesPerDay: rate,
+          nowSeconds: now,
+        });
+        settlementEtas.set(`${e.ladderId}:${e.versionId}`, {
+          matchesNeeded: proj.settlementMatchesNeeded,
+          ...(proj.settlementAt !== undefined ? {estimatedAt: proj.settlementAt} : {}),
+          ...(proj.matchesPerDay !== undefined ? {rate: proj.matchesPerDay} : {}),
+        });
+      }
+    }
+
     if (wantsJson) {
       const needsTeamsIds = new Set(needsTeamsLadders.map(l => l.id));
       sendJson(res, 200, {
@@ -3100,7 +3142,10 @@ export function register(app: polka.Polka, options: Options) {
             remainingTeams: savedTeamsJson[l.id]?.remainingCount ?? 0,
           };
         }),
-        activeEntries,
+        activeEntries: activeEntries.map(e => {
+          const eta = settlementEtas.get(`${e.ladderId}:${e.versionId}`);
+          return eta ? {...e, settlementEta: eta} : e;
+        }),
         ...(liveDiagnostic
           ? {
             liveDiagnostic: {
@@ -3171,51 +3216,6 @@ export function register(app: polka.Polka, options: Options) {
     const stagedLadderBlocks = stagedLadderIds.length > 0
       ? db.getPerLadderActivationBlocks(agent.id, stagedLadderIds, now)
       : undefined;
-
-    const settlementEtas = new Map<string, SettlementEta>();
-    const unsettledLadderIds = [
-      ...new Set(
-        activeEntries
-          .filter(
-            e => e.settledAt === undefined &&
-              (e.matches < SETTLED_MIN_MATCHES || e.se > SETTLED_MAX_SE) &&
-              (e.ladderStatus === 'active' || e.ladderStatus === 'settling')
-          )
-          .map(e => e.ladderId)
-      ),
-    ];
-    for (const ladderId of unsettledLadderIds) {
-      const tp = db.getLadderThroughputStats(ladderId, now);
-      const activeCount = db.getLeaderboardEntries(ladderId).filter(
-        r => r.role === 'champion' || r.role === 'challenger'
-      ).length;
-      for (const e of activeEntries) {
-        if (e.ladderId !== ladderId) continue;
-        if (
-          e.settledAt !== undefined ||
-          (e.matches >= SETTLED_MIN_MATCHES && e.se <= SETTLED_MAX_SE)
-        ) {
-          continue;
-        }
-        const rate = tp.versionMatchesPerDay.get(e.versionId) ?? (
-          tp.ladderMatchesPerDay > 0
-            ? tp.ladderMatchesPerDay * (2 / Math.max(2, activeCount))
-            : undefined
-        );
-        const proj = ratings.projectEloPrecision({
-          matches: e.matches,
-          se: e.se,
-          settledAt: e.settledAt,
-          matchesPerDay: rate,
-          nowSeconds: now,
-        });
-        settlementEtas.set(`${e.ladderId}:${e.versionId}`, {
-          matchesNeeded: proj.settlementMatchesNeeded,
-          estimatedAt: proj.settlementAt,
-          rate: proj.matchesPerDay,
-        });
-      }
-    }
 
     const html = renderAccountPage({
       developer,

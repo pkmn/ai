@@ -1577,6 +1577,7 @@ export function getRecentUtilizationSummary(
 
 export interface LadderThroughputStats {
   ladderMatchesPerDay: number;
+  activeCount: number;
   versionMatchesPerDay: Map<number, number>;
 }
 
@@ -1585,6 +1586,12 @@ export function getLadderThroughputStats(
   ladderId: string,
   nowSeconds = Math.floor(Date.now() / 1000)
 ): LadderThroughputStats {
+  const activeRow = db.prepare(`
+    SELECT COUNT(*) AS cnt
+    FROM ladder_entries
+    WHERE ladder_id = ? AND role IN ('champion', 'challenger')
+  `).get(ladderId) as {cnt: number} | undefined;
+  const activeCount = Number(activeRow?.cnt ?? 0);
   const cutoff7d = nowSeconds - 7 * 86400;
   const ladRow = db.prepare(`
     SELECT
@@ -1596,7 +1603,7 @@ export function getLadderThroughputStats(
   const ladderMatches7d = Number(ladRow?.matches_7d ?? 0);
   const versionMatchesPerDay = new Map<number, number>();
   if (ladderMatches7d <= 0) {
-    return {ladderMatchesPerDay: 0, versionMatchesPerDay};
+    return {ladderMatchesPerDay: 0, activeCount, versionMatchesPerDay};
   }
   const firstRow = db.prepare(
     'SELECT MIN(completed_at) AS first_at FROM matches WHERE ladder_id = ?'
@@ -1642,5 +1649,5 @@ export function getLadderThroughputStats(
     const span = Math.max(1, Math.min(7, (nowSeconds - effectiveStart) / 86400));
     versionMatchesPerDay.set(r.version_id, cnt / span);
   }
-  return {ladderMatchesPerDay, versionMatchesPerDay};
+  return {ladderMatchesPerDay, activeCount, versionMatchesPerDay};
 }

@@ -730,9 +730,12 @@ function parsePackedSpread(raw: string | undefined, defaultVal: number): string 
   return out.length > 0 ? out.join(' / ') : undefined;
 }
 
-export function parsePackedTeamSets(packed?: string, format = 'gen9'): PackedTeamSet[] {
+export function parsePackedTeamSets(
+  packed?: string,
+  formatOrDex: string | ReturnType<typeof getDex> = 'gen9'
+): PackedTeamSet[] {
   if (!packed?.trim()) return [];
-  const dex = getDex(format);
+  const dex = typeof formatOrDex === 'string' ? getDex(formatOrDex) : formatOrDex;
   try {
     const parsed = packed.includes('|') ? Team.unpack(packed, dex) : Team.import(packed, dex);
     if (parsed && parsed.team.length > 0) {
@@ -1161,10 +1164,11 @@ export function computeTournamentUsageStats(
     teras: Map<string, number>;
     moves: Map<string, number>;
   }>();
+  const dex = getDex(format);
   let totalSides = 0;
 
   const ingestSide = (packed: string | undefined) => {
-    const sets = parsePackedTeamSets(packed, format);
+    const sets = parsePackedTeamSets(packed, dex);
     if (sets.length === 0) return;
     totalSides++;
     const seen = new Set<string>();

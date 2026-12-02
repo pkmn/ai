@@ -6897,8 +6897,8 @@ describe('CCRL/TCEC parity features', () => {
     const t2 = 'Incineroar||safetygoggles|intimidate|fakeout,partingshot||||||50|,,,,,Ghost]' +
       'Rillaboom||assaultvest|grassysurge|fakeout,woodhammer||||||50|,,,,,Fire';
     const usage = tournaments.computeTournamentUsageStats([
-      {p1Team: t1, p2Team: t2, outcome: 'W'},
-      {p1Team: t1, p2Team: t2, outcome: 'T'},
+      {p1Team: t1, p2Team: t2},
+      {p1Team: t1, p2Team: t2},
     ]);
     const incin = usage.find(u => u.species === 'Incineroar')!;
     expect(incin.appearances).toBe(4);

@@ -208,36 +208,39 @@ const AGENT_TOURNAMENT_ENTRY_COLS = `
   te.elo,
   te.se,
   te.final_rank,
-  COALESCE((
-    SELECT SUM(CASE
-      WHEN tm.p1_version_id = te.version_id AND tm.outcome = 'W' THEN 1
-      WHEN tm.p2_version_id = te.version_id AND tm.outcome = 'L' THEN 1
-      ELSE 0 END)
-    FROM tournament_matches tm
-    WHERE tm.tournament_id = te.tournament_id
-      AND tm.stage = 'Superfinal'
-      AND tm.status = 'completed'
-      AND (tm.p1_version_id = te.version_id OR tm.p2_version_id = te.version_id)
-  ), 0) AS sf_wins,
-  COALESCE((
-    SELECT SUM(CASE WHEN tm.outcome = 'T' THEN 1 ELSE 0 END)
-    FROM tournament_matches tm
-    WHERE tm.tournament_id = te.tournament_id
-      AND tm.stage = 'Superfinal'
-      AND tm.status = 'completed'
-      AND (tm.p1_version_id = te.version_id OR tm.p2_version_id = te.version_id)
-  ), 0) AS sf_ties,
-  COALESCE((
-    SELECT SUM(CASE
-      WHEN tm.p1_version_id = te.version_id AND tm.outcome = 'L' THEN 1
-      WHEN tm.p2_version_id = te.version_id AND tm.outcome = 'W' THEN 1
-      ELSE 0 END)
-    FROM tournament_matches tm
-    WHERE tm.tournament_id = te.tournament_id
-      AND tm.stage = 'Superfinal'
-      AND tm.status = 'completed'
-      AND (tm.p1_version_id = te.version_id OR tm.p2_version_id = te.version_id)
-  ), 0) AS sf_losses`;
+  COALESCE(sf.wins, 0) AS sf_wins,
+  COALESCE(sf.ties, 0) AS sf_ties,
+  COALESCE(sf.losses, 0) AS sf_losses`;
+
+const AGENT_TOURNAMENT_SF_JOIN = `
+  LEFT JOIN (
+    SELECT
+      tournament_id,
+      version_id,
+      SUM(win) AS wins,
+      SUM(tie) AS ties,
+      SUM(loss) AS losses
+    FROM (
+      SELECT
+        tournament_id,
+        p1_version_id AS version_id,
+        CASE WHEN outcome = 'W' THEN 1 ELSE 0 END AS win,
+        CASE WHEN outcome = 'T' THEN 1 ELSE 0 END AS tie,
+        CASE WHEN outcome = 'L' THEN 1 ELSE 0 END AS loss
+      FROM tournament_matches
+      WHERE stage = 'Superfinal' AND status = 'completed'
+      UNION ALL
+      SELECT
+        tournament_id,
+        p2_version_id AS version_id,
+        CASE WHEN outcome = 'L' THEN 1 ELSE 0 END AS win,
+        CASE WHEN outcome = 'T' THEN 1 ELSE 0 END AS tie,
+        CASE WHEN outcome = 'W' THEN 1 ELSE 0 END AS loss
+      FROM tournament_matches
+      WHERE stage = 'Superfinal' AND status = 'completed'
+    )
+    GROUP BY tournament_id, version_id
+  ) sf ON sf.tournament_id = te.tournament_id AND sf.version_id = te.version_id`;
 
 function mapAgentTournamentEntry(r: RawAgentTournamentEntryRow): AgentTournamentEntryView {
   const sfTotal = r.sf_wins + r.sf_ties + r.sf_losses;
@@ -276,6 +279,7 @@ export function getTournamentEntrantsByAgent(
     FROM tournament_entrants te
     JOIN tournaments t ON t.id = te.tournament_id
     JOIN agent_versions av ON av.id = te.version_id
+    ${AGENT_TOURNAMENT_SF_JOIN}
     ORDER BY t.starts_at DESC, te.tournament_id DESC
   `).all() as unknown as Array<RawAgentTournamentEntryRow & {agent_id: number}>;
 
@@ -300,6 +304,7 @@ export function getTournamentEntriesForAgent(
     FROM tournament_entrants te
     JOIN tournaments t ON t.id = te.tournament_id
     JOIN agent_versions av ON av.id = te.version_id
+    ${AGENT_TOURNAMENT_SF_JOIN}
     WHERE te.agent_id = ?
     ORDER BY t.starts_at DESC, te.tournament_id DESC
   `).all(agentId) as unknown as RawAgentTournamentEntryRow[];
