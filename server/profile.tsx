@@ -1923,12 +1923,13 @@ function buildProfileScript(
     };
 
     const wireVersionsOrMatchupsPane = pane => {
-      const tbody = pane.querySelector('tbody');
       const pager = pane.querySelector('.pager[data-table-pager]');
-      if (!tbody || !pager) return;
+      if (!pane.querySelector('tbody') || !pager) return;
       let page = 1;
       const apply = () => {
-        const rows = Array.from(tbody.querySelectorAll('tr:not(.battle-detail-row)'));
+        const curTbody = pane.querySelector('tbody');
+        if (!curTbody) return;
+        const rows = Array.from(curTbody.querySelectorAll('tr:not(.battle-detail-row)'));
         const total = rows.length;
         const totalPages = Math.max(1, Math.ceil(total / pageSize));
         if (page > totalPages) page = totalPages;
@@ -2014,7 +2015,13 @@ function buildProfileScript(
         ? matchupsSec.querySelector('.profile-pane[data-ladder="' + curLad + '"]')
         : null;
       const tbl = pane ? pane.querySelector('.h2h-table') : null;
-      if (!tbl || !ladData) return;
+      if (!tbl || !ladData) {
+        if (cmpSummary) {
+          cmpSummary.innerHTML = '';
+          cmpSummary.classList.add('hide');
+        }
+        return;
+      }
       captureDefaultH2h(curLad);
       const cmp = ladData.compare;
       const target = cmp && curCmp !== 'none' ? cmp.targets[curCmp] : null;
