@@ -915,6 +915,13 @@ export class Database extends SqliteDatabase {
     return matches.getRecentUtilizationSummary(this.db, now, windowSeconds);
   }
 
+  getLadderThroughputStats(
+    ladderId: string,
+    nowSeconds?: number
+  ): matches.LadderThroughputStats {
+    return matches.getLadderThroughputStats(this.db, ladderId, nowSeconds);
+  }
+
   getLadderMatchSequenceSummary(ladderIds?: readonly string[]): {
     globalMatchCount: number;
     lastMatchByLadder: Record<string, number>;

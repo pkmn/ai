@@ -19,6 +19,7 @@ import * as util from '../static/util';
 import * as arena from './arena';
 import {Auth, REGISTER_ISSUE_URL, isAdmin, isCrossSiteRequest} from './auth';
 import {extractPerspectiveLogs} from './protocol';
+import * as ratings from './ratings';
 import * as render from './render';
 import * as serverTeams from './teams';
 
@@ -1327,7 +1328,17 @@ function redirect(res: http.ServerResponse, location: string, status = 302) {
   res.end();
 }
 
-function renderActiveSection(entries: db.ActiveEntryView[]): util.Html {
+export interface SettlementEta {
+  matchesNeeded: number;
+  estimatedAt?: number;
+  rate?: number;
+}
+
+function renderActiveSection(
+  entries: db.ActiveEntryView[],
+  agentSlug: string,
+  settlementEtas?: ReadonlyMap<string, SettlementEta>
+): util.Html {
   if (!entries.length) {
     return (
       <section id='active'>
@@ -1366,6 +1377,40 @@ function renderActiveSection(entries: db.ActiveEntryView[]): util.Html {
               );
               const ranked = e.matches >= RANKED_MIN_MATCHES && e.se <= RANKED_MAX_SE;
               const statusLabel = settled ? 'Settled' : ranked ? 'Unsettled' : 'Provisional';
+              const eta = !settled
+                ? settlementEtas?.get(`${e.ladderId}:${e.versionId}`)
+                : undefined;
+              const projHref =
+                `/projects/${encodeURIComponent(agentSlug)}/#${encodeURIComponent(e.slot)}`;
+              const statusNode: util.Child = settled ? (
+                <span className='yes'>Settled</span>
+              ) : (
+                <>
+                  <span className='muted'>{statusLabel}</span>
+                  {eta && eta.matchesNeeded > 0 && (
+                    <>
+                      {' '}
+                      <a
+                        href={projHref}
+                        className='subtle muted'
+                        title={
+                          `~${eta.matchesNeeded} more matches to settle` +
+                          (eta.rate ? ` (~${eta.rate.toFixed(1)}/d)` : '') +
+                          ' — open profile precision projector'
+                        }
+                      >
+                        (
+                        {eta.estimatedAt !== undefined ? (
+                          <>est. <util.Time epoch={eta.estimatedAt} format='date' /></>
+                        ) : (
+                          `+${eta.matchesNeeded}m`
+                        )}
+                        )
+                      </a>
+                    </>
+                  )}
+                </>
+              );
 
               const href = arena.ladderHref({
                 id: e.ladderId,
@@ -1397,11 +1442,7 @@ function renderActiveSection(entries: db.ActiveEntryView[]): util.Html {
                       <strong>{elo}</strong> <span className='muted'>±{ci}</span>
                     </td>
                     <td className='num' title={wtlTip}>{w}–{t}–{l}</td>
-                    <td>
-                      {settled
-                        ? <span className='yes'>Settled</span>
-                        : <span className='muted'>{statusLabel}</span>}
-                    </td>
+                    <td>{statusNode}</td>
                   </tr>
                 );
               }
@@ -1416,7 +1457,7 @@ function renderActiveSection(entries: db.ActiveEntryView[]): util.Html {
                   <td className='num muted'>—</td>
                   <td className='num'>{elo} <span className='muted'>±{ci}</span></td>
                   <td className='num' title={wtlTip}>{w}–{t}–{l}</td>
-                  <td>{statusLabel}</td>
+                  <td>{statusNode}</td>
                 </tr>
               );
             })}
@@ -2118,6 +2159,7 @@ export function renderAccountPage(opts: {
   needsTeamsLadders: db.LadderRow[];
   savedTeamsByLadder?: Map<string, number>;
   activeEntries: db.ActiveEntryView[];
+  settlementEtas?: ReadonlyMap<string, SettlementEta>;
   versions: db.VersionHistoryView[];
   allLadders: db.LadderRow[];
   liveTournament?: {id: string; name: string};
@@ -2136,6 +2178,7 @@ export function renderAccountPage(opts: {
     needsTeamsLadders,
     savedTeamsByLadder = new Map<string, number>(),
     activeEntries,
+    settlementEtas,
     versions,
     allLadders,
     liveTournament,
@@ -2425,7 +2468,7 @@ export function renderAccountPage(opts: {
         now,
       })}
 
-      {renderActiveSection(activeEntries)}
+      {renderActiveSection(activeEntries, agent.slug, settlementEtas)}
 
       <section id='submission'>
         <div className='section-head'>
@@ -3129,6 +3172,51 @@ export function register(app: polka.Polka, options: Options) {
       ? db.getPerLadderActivationBlocks(agent.id, stagedLadderIds, now)
       : undefined;
 
+    const settlementEtas = new Map<string, SettlementEta>();
+    const unsettledLadderIds = [
+      ...new Set(
+        activeEntries
+          .filter(
+            e => e.settledAt === undefined &&
+              (e.matches < SETTLED_MIN_MATCHES || e.se > SETTLED_MAX_SE) &&
+              (e.ladderStatus === 'active' || e.ladderStatus === 'settling')
+          )
+          .map(e => e.ladderId)
+      ),
+    ];
+    for (const ladderId of unsettledLadderIds) {
+      const tp = db.getLadderThroughputStats(ladderId, now);
+      const activeCount = db.getLeaderboardEntries(ladderId).filter(
+        r => r.role === 'champion' || r.role === 'challenger'
+      ).length;
+      for (const e of activeEntries) {
+        if (e.ladderId !== ladderId) continue;
+        if (
+          e.settledAt !== undefined ||
+          (e.matches >= SETTLED_MIN_MATCHES && e.se <= SETTLED_MAX_SE)
+        ) {
+          continue;
+        }
+        const rate = tp.versionMatchesPerDay.get(e.versionId) ?? (
+          tp.ladderMatchesPerDay > 0
+            ? tp.ladderMatchesPerDay * (2 / Math.max(2, activeCount))
+            : undefined
+        );
+        const proj = ratings.projectEloPrecision({
+          matches: e.matches,
+          se: e.se,
+          settledAt: e.settledAt,
+          matchesPerDay: rate,
+          nowSeconds: now,
+        });
+        settlementEtas.set(`${e.ladderId}:${e.versionId}`, {
+          matchesNeeded: proj.settlementMatchesNeeded,
+          estimatedAt: proj.settlementAt,
+          rate: proj.matchesPerDay,
+        });
+      }
+    }
+
     const html = renderAccountPage({
       developer,
       agent,
@@ -3141,6 +3229,7 @@ export function register(app: polka.Polka, options: Options) {
       needsTeamsLadders,
       savedTeamsByLadder,
       activeEntries,
+      settlementEtas,
       versions,
       allLadders,
       liveTournament,

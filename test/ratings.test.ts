@@ -1229,4 +1229,52 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
     expect(steps[0].ladderId).toBe('cold');
     expect(steps[1].ladderId).toBe('hot');
   });
+
+  test('estimateMatchInfoPerMatch returns prior at 0 matches and blends Fisher info', () => {
+    expect(ratings.estimateMatchInfoPerMatch(0, 350)).toBeCloseTo(ratings.MATCH_INFO_PRIOR, 10);
+    // At 25 matches with se = 30, empirical per-match info ~ (1/900 - 1/122500)/25.
+    const est = ratings.estimateMatchInfoPerMatch(25, 30);
+    expect(est).toBeGreaterThan(0);
+    expect(est).toBeCloseTo((1 / 900 - 1 / (350 * 350)) / 25, 4);
+  });
+
+  test('projectMatchesForCi95 respects minMatches floor and narrows monotonically', () => {
+    const info = ratings.estimateMatchInfoPerMatch(10, 48);
+    const to59 = ratings.projectMatchesForCi95(10, 48, info, 59, 25);
+    const to40 = ratings.projectMatchesForCi95(10, 48, info, 40);
+    const to20 = ratings.projectMatchesForCi95(10, 48, info, 20);
+    expect(to59).toBeGreaterThanOrEqual(15); // at least 25 - 10
+    expect(to40).toBeGreaterThan(0);
+    expect(to20).toBeGreaterThan(to40);
+    // Already narrower than target CI => 0 additional matches needed.
+    expect(ratings.projectMatchesForCi95(50, 18, info, 40)).toBe(0);
+  });
+
+  test('projectEloPrecision projects settlement and precision targets with ETA', () => {
+    const now = 1_762_800_000;
+    const proj = ratings.projectEloPrecision({
+      matches: 10,
+      se: 45,
+      matchesPerDay: 5,
+      nowSeconds: now,
+    });
+    expect(proj.ci95).toBe(Math.round(1.96 * 45));
+    expect(proj.settled).toBe(false);
+    expect(proj.settlementMatchesNeeded).toBeGreaterThanOrEqual(15);
+    expect(proj.settlementAt).toBe(now + Math.round((proj.settlementMatchesNeeded / 5) * 86400));
+    expect(proj.targets.map(t => t.ci95)).toEqual([59, 40, 30, 20]);
+    expect(proj.targets[3].matchesNeeded).toBeGreaterThan(proj.targets[1].matchesNeeded);
+
+    const settled = ratings.projectEloPrecision({
+      matches: 40,
+      se: 22,
+      settledAt: now - 3600,
+      matchesPerDay: 4,
+      nowSeconds: now,
+    });
+    expect(settled.settled).toBe(true);
+    expect(settled.settlementMatchesNeeded).toBe(0);
+    expect(settled.targets.map(t => t.ci95)).toEqual([40, 30, 20]);
+    expect(settled.targets[0].matchesNeeded).toBeGreaterThan(0);
+  });
 });

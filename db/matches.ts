@@ -1574,3 +1574,60 @@ export function getRecentUtilizationSummary(
     ...(firstMatchAt !== undefined ? {firstMatchAt} : {}),
   };
 }
+
+export interface LadderThroughputStats {
+  ladderMatchesPerDay: number;
+  versionMatchesPerDay: Map<number, number>;
+}
+
+export function getLadderThroughputStats(
+  db: DatabaseSync,
+  ladderId: string,
+  nowSeconds = Math.floor(Date.now() / 1000)
+): LadderThroughputStats {
+  const cutoff7d = nowSeconds - 7 * 86400;
+  const ladRow = db.prepare(`
+    SELECT
+      COUNT(*) AS matches_7d,
+      MIN(completed_at) AS first_7d
+    FROM matches
+    WHERE ladder_id = ? AND completed_at >= ?
+  `).get(ladderId, cutoff7d) as {matches_7d: number; first_7d: number | null} | undefined;
+  const ladderMatches7d = Number(ladRow?.matches_7d ?? 0);
+  const firstRow = ladderMatches7d > 0
+    ? db.prepare('SELECT MIN(completed_at) AS first_at FROM matches WHERE ladder_id = ?')
+      .get(ladderId) as {first_at: number | null} | undefined
+    : undefined;
+  const firstAt = firstRow?.first_at ?? ladRow?.first_7d ?? nowSeconds;
+  const ladderSpanDays = Math.max(1, Math.min(7, (nowSeconds - firstAt) / 86400));
+  const ladderMatchesPerDay = ladderMatches7d > 0 ? ladderMatches7d / ladderSpanDays : 0;
+
+  const verRows = db.prepare(`
+    SELECT version_id, COUNT(*) AS cnt, MIN(completed_at) AS first_at
+    FROM (
+      SELECT p1_version_id AS version_id, completed_at
+      FROM matches
+      WHERE ladder_id = ? AND completed_at >= ?
+      UNION ALL
+      SELECT p2_version_id AS version_id, completed_at
+      FROM matches
+      WHERE ladder_id = ? AND completed_at >= ?
+    )
+    GROUP BY version_id
+  `).all(ladderId, cutoff7d, ladderId, cutoff7d) as Array<{
+    version_id: number;
+    cnt: number;
+    first_at: number | null;
+  }>;
+
+  const versionMatchesPerDay = new Map<number, number>();
+  for (const r of verRows) {
+    const cnt = Number(r.cnt ?? 0);
+    if (cnt <= 0) continue;
+    const span = r.first_at !== null
+      ? Math.max(1, Math.min(7, (nowSeconds - r.first_at) / 86400))
+      : ladderSpanDays;
+    versionMatchesPerDay.set(r.version_id, cnt / span);
+  }
+  return {ladderMatchesPerDay, versionMatchesPerDay};
+}

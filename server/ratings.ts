@@ -1238,3 +1238,148 @@ export function solveIndexedDavidson(
   });
   return {indexByVer, theta: solved.theta, covariance: solved.covariance};
 }
+
+// Baseline per-match Davidson Elo precision gain (~1 / 154^2 Elo^-2) used to stabilize small-sample
+// SE/CI projections before a version accumulates enough matches to measure its own empirical slope.
+export const MATCH_INFO_PRIOR = 1 / (154 * 154);
+export const SETTLED_MIN_MATCHES = 25;
+export const SETTLED_MAX_SE = 30;
+const PRIOR_ELO_STD = 350;
+
+export interface PrecisionTarget {
+  label?: string;
+  ci95: number;
+  minMatches?: number;
+}
+
+export interface PrecisionProjectionRow {
+  label?: string;
+  ci95: number;
+  targetSe: number;
+  matchesNeeded: number;
+  estimatedDays?: number;
+  estimatedAt?: number;
+}
+
+export interface EloPrecisionProjection {
+  matches: number;
+  se: number;
+  ci95: number;
+  infoPerMatch: number;
+  matchesPerDay?: number;
+  settled: boolean;
+  settlementMatchesNeeded: number;
+  settlementDays?: number;
+  settlementAt?: number;
+  targets: PrecisionProjectionRow[];
+}
+
+export function estimateMatchInfoPerMatch(matches: number, se: number): number {
+  const priorPrec = 1 / (PRIOR_ELO_STD * PRIOR_ELO_STD);
+  const clampedSe = Math.max(1, Math.min(PRIOR_ELO_STD, se));
+  const precNow = 1 / (clampedSe * clampedSe);
+  if (matches <= 0 || precNow <= priorPrec) return MATCH_INFO_PRIOR;
+  const empirical = (precNow - priorPrec) / matches;
+  // Blend empirical Fisher precision toward the canonical Davidson prior over the first 10 matches.
+  const weight = Math.min(1, matches / 10);
+  return Math.max(1e-6, weight * empirical + (1 - weight) * MATCH_INFO_PRIOR);
+}
+
+export function projectMatchesForCi95(
+  matches: number,
+  se: number,
+  infoPerMatch: number,
+  ci95: number,
+  minMatches = 0
+): number {
+  const targetSe = Math.max(1, ci95 / 1.96);
+  const precNow = 1 / Math.max(1, se * se);
+  const precTarget = 1 / (targetSe * targetSe);
+  const neededForSe = precTarget > precNow
+    ? Math.ceil((precTarget - precNow) / Math.max(1e-6, infoPerMatch))
+    : 0;
+  return Math.max(0, minMatches - matches, neededForSe);
+}
+
+export function projectEloPrecision(opts: {
+  matches: number;
+  se: number;
+  settledAt?: number;
+  matchesPerDay?: number;
+  nowSeconds: number;
+  targets?: readonly PrecisionTarget[];
+}): EloPrecisionProjection {
+  const {matches, se, settledAt, matchesPerDay, nowSeconds} = opts;
+  const infoPerMatch = estimateMatchInfoPerMatch(matches, se);
+  const settled = settledAt !== undefined || (
+    matches >= SETTLED_MIN_MATCHES && se <= SETTLED_MAX_SE
+  );
+  const rate = matchesPerDay !== undefined && Number.isFinite(matchesPerDay) && matchesPerDay > 0
+    ? matchesPerDay
+    : undefined;
+
+  const settlementMatchesNeeded = settled
+    ? 0
+    : projectMatchesForCi95(matches, se, infoPerMatch, SETTLED_MAX_SE * 1.96, SETTLED_MIN_MATCHES);
+  const settlementDays = rate !== undefined && settlementMatchesNeeded > 0
+    ? settlementMatchesNeeded / rate
+    : settled
+      ? 0
+      : undefined;
+  const settlementAt = settlementDays !== undefined && settlementMatchesNeeded > 0
+    ? nowSeconds + Math.round(settlementDays * 86400)
+    : undefined;
+
+  const defaultTargets: readonly PrecisionTarget[] = settled
+    ? [
+      {ci95: 40},
+      {ci95: 30},
+      {ci95: 20},
+    ]
+    : [
+      {
+        label: 'Settlement',
+        ci95: Math.round(SETTLED_MAX_SE * 1.96),
+        minMatches: SETTLED_MIN_MATCHES,
+      },
+      {ci95: 40},
+      {ci95: 30},
+      {ci95: 20},
+    ];
+  const spec = opts.targets ?? defaultTargets;
+  const targets: PrecisionProjectionRow[] = spec.map(t => {
+    const targetSe = t.ci95 / 1.96;
+    const matchesNeeded = t.label === 'Settlement' && settled
+      ? 0
+      : projectMatchesForCi95(matches, se, infoPerMatch, t.ci95, t.minMatches ?? 0);
+    const estimatedDays = rate !== undefined && matchesNeeded > 0
+      ? matchesNeeded / rate
+      : matchesNeeded === 0
+        ? 0
+        : undefined;
+    const estimatedAt = estimatedDays !== undefined && matchesNeeded > 0
+      ? nowSeconds + Math.round(estimatedDays * 86400)
+      : undefined;
+    return {
+      ...(t.label ? {label: t.label} : {}),
+      ci95: t.ci95,
+      targetSe,
+      matchesNeeded,
+      ...(estimatedDays !== undefined ? {estimatedDays} : {}),
+      ...(estimatedAt !== undefined ? {estimatedAt} : {}),
+    };
+  });
+
+  return {
+    matches,
+    se,
+    ci95: Math.round(1.96 * se),
+    infoPerMatch,
+    ...(rate !== undefined ? {matchesPerDay: rate} : {}),
+    settled,
+    settlementMatchesNeeded,
+    ...(settlementDays !== undefined ? {settlementDays} : {}),
+    ...(settlementAt !== undefined ? {settlementAt} : {}),
+    targets,
+  };
+}
