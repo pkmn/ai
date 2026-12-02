@@ -47,3 +47,5 @@ CREATE TABLE IF NOT EXISTS smoke_diagnostics (
 
 CREATE INDEX IF NOT EXISTS idx_smoke_diagnostics_version
   ON smoke_diagnostics(version_id, id);
+CREATE INDEX IF NOT EXISTS idx_smoke_diagnostics_created
+  ON smoke_diagnostics(created_at, duration_millis);

@@ -3588,6 +3588,7 @@ describe('per-ladder qualification & migrations', () => {
         '0019-survey-responses.sql',
         '0020-match-elo.sql',
         '0021-match-metrics.sql',
+        '0022-smoke-diagnostics-created-index.sql',
       ]);
       expect(migratedDb.getRatingSnapshotsForLadder('gen1ou20261109')).toEqual([
         expect.objectContaining({
