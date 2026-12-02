@@ -1625,6 +1625,13 @@ export function buildScenarios(wikiSha: string): Scenario[] {
       path: '/arena/tournaments/1/',
     },
     {
+      name: 'arena-tournament-1-superfinal',
+      section: 'tournaments',
+      title: 'Completed (Superfinal)',
+      path: '/arena/tournaments/1/',
+      click: 'label[for="st-stage-sf"]',
+    },
+    {
       name: 'arena-tournament-1-replay',
       section: 'tournaments',
       title: 'Completed (Replay)',
@@ -1636,6 +1643,27 @@ export function buildScenarios(wikiSha: string): Scenario[] {
       section: 'tournaments',
       title: 'Live (Table 1)',
       path: '/arena/tournaments/2/',
+    },
+    {
+      name: 'arena-tournament-2-schedule',
+      section: 'tournaments',
+      title: 'Live (Upcoming)',
+      path: '/arena/tournaments/2/',
+      click: 'label[for="gtab-upcoming"]',
+    },
+    {
+      name: 'arena-tournament-2-usage',
+      section: 'tournaments',
+      title: 'Live (Usage)',
+      path: '/arena/tournaments/2/',
+      click: 'label[for="gtab-usage"]',
+    },
+    {
+      name: 'arena-tournament-2-team-sheet',
+      section: 'tournaments',
+      title: 'Live (Full Team)',
+      path: '/arena/tournaments/2/',
+      click: '#games .party-minisprites-btn',
     },
     {
       name: 'arena-tournament-2-table2',

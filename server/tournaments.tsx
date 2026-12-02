@@ -2,11 +2,13 @@ import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 
+import {Team} from '@pkmn/sets';
 import * as site from 'site';
 
 import type * as db from '../db';
 import {Renderer, header, injectLiveBanner} from '../static/build';
 import * as util from '../static/util';
+import {getDex} from '../teams';
 
 import * as arena from './arena';
 import * as render from './render';
@@ -675,6 +677,569 @@ export function parsePackedTeamSpecies(packed?: string): string[] {
   return out;
 }
 
+export interface PackedTeamSet {
+  name: string;
+  species: string;
+  item?: string;
+  ability?: string;
+  moves: string[];
+  nature?: string;
+  evs?: string;
+  gender?: string;
+  ivs?: string;
+  shiny?: boolean;
+  level?: number;
+  teraType?: string;
+}
+
+const EV_STAT_KEYS = [
+  ['hp', 'HP'],
+  ['atk', 'Atk'],
+  ['def', 'Def'],
+  ['spa', 'SpA'],
+  ['spd', 'SpD'],
+  ['spe', 'Spe'],
+] as const;
+
+function formatStatTable(
+  stats: Partial<Record<'hp' | 'atk' | 'def' | 'spa' | 'spd' | 'spe', number>> | undefined,
+  defaultVal: number
+): string | undefined {
+  if (!stats) return undefined;
+  const out: string[] = [];
+  for (const [k, label] of EV_STAT_KEYS) {
+    const num = stats[k];
+    if (num === undefined || !Number.isFinite(num) || num === defaultVal) continue;
+    out.push(`${num} ${label}`);
+  }
+  return out.length > 0 ? out.join(' / ') : undefined;
+}
+
+export function parsePackedTeamSets(packed?: string, format = 'gen9'): PackedTeamSet[] {
+  if (!packed?.trim()) return [];
+  const dex = getDex(format);
+  try {
+    const parsed = packed.includes('|') ? Team.unpack(packed, dex) : Team.import(packed, dex);
+    if (parsed && parsed.team.length > 0) {
+      return parsed.team
+        .filter(s => Boolean(s.species || s.name))
+        .map(s => {
+          const species = (s.species || s.name)!;
+          const item = s.item ? (dex.items.get(s.item).name || s.item) : undefined;
+          const ability = s.ability ? (dex.abilities.get(s.ability).name || s.ability) : undefined;
+          const moves = (s.moves ?? [])
+            .filter(Boolean)
+            .map(m => dex.moves.get(m).name || m);
+          const evs = formatStatTable(s.evs, 0);
+          const ivs = formatStatTable(s.ivs, 31);
+          const teraType = (s as {teraType?: string}).teraType || undefined;
+          return {
+            name: s.name || species,
+            species,
+            ...(item ? {item} : {}),
+            ...(ability ? {ability} : {}),
+            moves,
+            ...(s.nature ? {nature: s.nature} : {}),
+            ...(evs ? {evs} : {}),
+            ...(s.gender ? {gender: s.gender} : {}),
+            ...(ivs ? {ivs} : {}),
+            ...(s.shiny ? {shiny: true} : {}),
+            ...(s.level !== undefined && s.level > 0 ? {level: s.level} : {}),
+            ...(teraType ? {teraType} : {}),
+          };
+        });
+    }
+  } catch {}
+  const out: PackedTeamSet[] = [];
+  for (const chunk of packed.split(']')) {
+    if (!chunk.trim()) continue;
+    const f = chunk.split('|');
+    const nick = f[0]?.trim() || '';
+    const species = f[1]?.trim() || nick;
+    if (!species) continue;
+    const item = f[2]?.trim() || undefined;
+    const ability = f[3]?.trim() || undefined;
+    const moves = (f[4] ?? '')
+      .split(',')
+      .map(m => m.trim())
+      .filter(Boolean);
+    const nature = f[5]?.trim() || undefined;
+    const gender = f[7]?.trim() || undefined;
+    const shiny = f[9]?.trim() === 'S' ? true : undefined;
+    const levelRaw = f[10]?.trim();
+    const levelNum = levelRaw ? Number(levelRaw) : undefined;
+    const level = levelNum !== undefined && Number.isInteger(levelNum) && levelNum > 0
+      ? levelNum
+      : undefined;
+    const extra = (f[11] ?? '').split(',');
+    const teraType = extra[5]?.trim() || undefined;
+    out.push({
+      name: nick || species,
+      species,
+      ...(item ? {item} : {}),
+      ...(ability ? {ability} : {}),
+      moves,
+      ...(nature ? {nature} : {}),
+      ...(gender ? {gender} : {}),
+      ...(shiny ? {shiny} : {}),
+      ...(level !== undefined ? {level} : {}),
+      ...(teraType ? {teraType} : {}),
+    });
+  }
+  return out;
+}
+
+function humanizePackedTeam(packed: string, format = 'gen9'): string {
+  const sets = parsePackedTeamSets(packed, format);
+  if (sets.length === 0) return packed;
+  return sets.map(s => {
+    const nick = s.name !== s.species ? s.name : '';
+    const extra = s.teraType ? `,,,,,${s.teraType}` : '';
+    const evTokens = (() => {
+      if (!s.evs) return '';
+      const byName: Record<string, string> = {};
+      for (const part of s.evs.split('/')) {
+        const m = /(\d+)\s+(HP|Atk|Def|SpA|SpD|Spe)/.exec(part.trim());
+        if (m) byName[m[2]] = m[1];
+      }
+      return ['HP', 'Atk', 'Def', 'SpA', 'SpD', 'Spe'].map(k => byName[k] ?? '').join(',');
+    })();
+    const ivTokens = (() => {
+      if (!s.ivs) return '';
+      const byName: Record<string, string> = {};
+      for (const part of s.ivs.split('/')) {
+        const m = /(\d+)\s+(HP|Atk|Def|SpA|SpD|Spe)/.exec(part.trim());
+        if (m) byName[m[2]] = m[1];
+      }
+      return ['HP', 'Atk', 'Def', 'SpA', 'SpD', 'Spe'].map(k => byName[k] ?? '').join(',');
+    })();
+    return [
+      nick,
+      s.species,
+      s.item ?? '',
+      s.ability ?? '',
+      s.moves.join(','),
+      s.nature ?? '',
+      evTokens,
+      s.gender ?? '',
+      ivTokens,
+      s.shiny ? 'S' : '',
+      s.level !== undefined ? String(s.level) : '',
+      extra,
+    ].join('|');
+  }).join(']');
+}
+
+export function formatPokepaste(sets: readonly PackedTeamSet[]): string {
+  return sets.map(s => {
+    const headerBase = s.name !== s.species ? `${s.name} (${s.species})` : s.species;
+    const genderPart = s.gender ? ` (${s.gender})` : '';
+    const itemPart = s.item ? ` @ ${s.item}` : '';
+    const lines = [`${headerBase}${genderPart}${itemPart}`];
+    if (s.ability) lines.push(`Ability: ${s.ability}`);
+    if (s.level !== undefined) lines.push(`Level: ${s.level}`);
+    if (s.shiny) lines.push('Shiny: Yes');
+    if (s.teraType) lines.push(`Tera Type: ${s.teraType}`);
+    if (s.evs) lines.push(`EVs: ${s.evs}`);
+    if (s.nature) lines.push(`${s.nature} Nature`);
+    if (s.ivs) lines.push(`IVs: ${s.ivs}`);
+    for (const mv of s.moves) lines.push(`- ${mv}`);
+    return lines.join('\n');
+  }).join('\n\n');
+}
+
+export type QualificationStatus = 'clinched' | 'eliminated' | 'contending';
+
+export interface RoundRobinQualification {
+  versionId: number;
+  played: number;
+  remaining: number;
+  maxPossible: number;
+  status: QualificationStatus;
+  neededToClinch?: number;
+}
+
+export function computeRoundRobinQualification(
+  entrants: readonly db.TournamentEntrantView[],
+  rrPairs: readonly db.TournamentPairRecord[],
+  gamesPerMatchup: number
+): Map<number, RoundRobinQualification> {
+  const out = new Map<number, RoundRobinQualification>();
+  const n = entrants.length;
+  if (n < 2) return out;
+
+  const playedByVer = new Map<number, number>();
+  for (const p of rrPairs) {
+    const tot = p.lowWins + p.highWins + p.ties;
+    playedByVer.set(p.lowVersionId, (playedByVer.get(p.lowVersionId) ?? 0) + tot);
+    playedByVer.set(p.highVersionId, (playedByVer.get(p.highVersionId) ?? 0) + tot);
+  }
+  const totalPerEntrant = (n - 1) * gamesPerMatchup;
+  const rows = entrants.map(e => {
+    const played = playedByVer.get(e.versionId) ?? 0;
+    const remaining = Math.max(0, totalPerEntrant - played);
+    return {
+      versionId: e.versionId,
+      points: e.points,
+      played,
+      remaining,
+      maxPossible: e.points + remaining,
+    };
+  });
+
+  if (n <= 2) {
+    for (const r of rows) {
+      out.set(r.versionId, {
+        versionId: r.versionId,
+        played: r.played,
+        remaining: r.remaining,
+        maxPossible: r.maxPossible,
+        status: 'clinched',
+      });
+    }
+    return out;
+  }
+
+  for (const r of rows) {
+    const otherMaxes = rows
+      .filter(o => o.versionId !== r.versionId)
+      .map(o => o.maxPossible)
+      .sort((a, b) => b - a);
+    const otherPts = rows
+      .filter(o => o.versionId !== r.versionId)
+      .map(o => o.points)
+      .sort((a, b) => b - a);
+    // Strict Top-2 clinch: at most 1 rival can reach `r.points` (so `r.points > 2nd-highest other
+    // ceiling`). Strict elimination: at least 2 rivals already strictly exceed `r.maxPossible`.
+    const secondOtherMax = otherMaxes[1] ?? 0;
+    const secondOtherPts = otherPts[1] ?? 0;
+    if (r.points > secondOtherMax) {
+      out.set(r.versionId, {
+        versionId: r.versionId,
+        played: r.played,
+        remaining: r.remaining,
+        maxPossible: r.maxPossible,
+        status: 'clinched',
+      });
+    } else if (r.maxPossible < secondOtherPts) {
+      out.set(r.versionId, {
+        versionId: r.versionId,
+        played: r.played,
+        remaining: r.remaining,
+        maxPossible: r.maxPossible,
+        status: 'eliminated',
+      });
+    } else {
+      const rawNeeded = Math.max(0.5, secondOtherMax - r.points + 0.5);
+      const neededToClinch = rawNeeded <= r.remaining ? rawNeeded : undefined;
+      out.set(r.versionId, {
+        versionId: r.versionId,
+        played: r.played,
+        remaining: r.remaining,
+        maxPossible: r.maxPossible,
+        status: 'contending',
+        ...(neededToClinch !== undefined ? {neededToClinch} : {}),
+      });
+    }
+  }
+  return out;
+}
+
+export interface SuperfinalSummary {
+  p1: db.TournamentEntrantView;
+  p2: db.TournamentEntrantView;
+  p1Points: number;
+  p2Points: number;
+  p1Wins: number;
+  p2Wins: number;
+  ties: number;
+  played: number;
+  total: number;
+  clinchTarget: number;
+  clinchedBy?: 'p1' | 'p2';
+  p1Needed: number;
+  p2Needed: number;
+}
+
+export function computeSuperfinalSummary(
+  entrants: readonly db.TournamentEntrantView[],
+  sfPairs: readonly db.TournamentPairRecord[],
+  status: db.TournamentStatus
+): SuperfinalSummary | undefined {
+  if (entrants.length < 2) return undefined;
+  const byVer = new Map(entrants.map(e => [e.versionId, e]));
+  const sfPair = sfPairs[0];
+  let p1: db.TournamentEntrantView | undefined;
+  let p2: db.TournamentEntrantView | undefined;
+  let p1Wins = 0;
+  let p2Wins = 0;
+  let ties = 0;
+
+  if (sfPair) {
+    const low = byVer.get(sfPair.lowVersionId);
+    const high = byVer.get(sfPair.highVersionId);
+    if (!low || !high) return undefined;
+    // Order finalist 1 first by higher tournament rank (or points) for consistent display.
+    const lowFirst = (low.finalRank ?? 999) <= (high.finalRank ?? 999) &&
+      (low.finalRank !== undefined || low.points >= high.points);
+    p1 = lowFirst ? low : high;
+    p2 = lowFirst ? high : low;
+    p1Wins = lowFirst ? sfPair.lowWins : sfPair.highWins;
+    p2Wins = lowFirst ? sfPair.highWins : sfPair.lowWins;
+    ties = sfPair.ties;
+  } else {
+    p1 = entrants[0];
+    p2 = entrants[1];
+  }
+
+  const played = p1Wins + p2Wins + ties;
+  const total = status === 'completed' && played > 0 ? played : Math.max(100, played);
+  const p1Points = p1Wins + 0.5 * ties;
+  const p2Points = p2Wins + 0.5 * ties;
+  const clinchTarget = total / 2 + 0.5;
+  const clinchedBy = p1Points >= clinchTarget
+    ? 'p1'
+    : p2Points >= clinchTarget
+      ? 'p2'
+      : status === 'completed' && p1Points !== p2Points
+        ? (p1Points > p2Points ? 'p1' : 'p2')
+        : undefined;
+  const p1Needed = clinchedBy ? 0 : Math.max(0, clinchTarget - p1Points);
+  const p2Needed = clinchedBy ? 0 : Math.max(0, clinchTarget - p2Points);
+
+  return {
+    p1,
+    p2,
+    p1Points,
+    p2Points,
+    p1Wins,
+    p2Wins,
+    ties,
+    played,
+    total,
+    clinchTarget,
+    ...(clinchedBy ? {clinchedBy} : {}),
+    p1Needed,
+    p2Needed,
+  };
+}
+
+export interface UpcomingTournamentMatch {
+  code: string;
+  stage: 'Round Robin' | 'Superfinal';
+  p1: db.TournamentEntrantView;
+  p2: db.TournamentEntrantView;
+  etaSeconds?: number;
+}
+
+function buildBergerPairs(count: number): Array<[number, number]> {
+  if (count < 2) return [];
+  const list: number[] = [];
+  for (let i = 0; i < count; i++) list.push(i);
+  if (list.length % 2 === 1) list.push(-1);
+  const n = list.length;
+  const pairs: Array<[number, number]> = [];
+  for (let r = 0; r < n - 1; r++) {
+    for (let i = 0; i < n / 2; i++) {
+      const a = list[i];
+      const b = list[n - 1 - i];
+      if (a >= 0 && b >= 0) pairs.push([a, b]);
+    }
+    const last = list.pop()!;
+    list.splice(1, 0, last);
+  }
+  return pairs;
+}
+
+export function computeUpcomingTournamentMatches(opts: {
+  entrants: readonly db.TournamentEntrantView[];
+  rrPairs: readonly db.TournamentPairRecord[];
+  sfSummary?: SuperfinalSummary;
+  gamesPerMatchup: number;
+  parallelTables: number;
+  liveTables: readonly arena.BroadcastTable[];
+  status: db.TournamentStatus;
+  avgMatchSeconds?: number;
+  limit?: number;
+}): UpcomingTournamentMatch[] {
+  const {
+    entrants,
+    rrPairs,
+    sfSummary,
+    gamesPerMatchup,
+    parallelTables,
+    liveTables,
+    status,
+    avgMatchSeconds,
+    limit = 30,
+  } = opts;
+  if (status === 'completed' || entrants.length < 2) return [];
+
+  const livePairCounts = new Map<string, number>();
+  for (const tb of liveTables) {
+    if (!tb.p1 || !tb.p2) continue;
+    const a = entrants.find(e => e.agentSlug === tb.p1!.slug || e.agentName === tb.p1!.name);
+    const b = entrants.find(e => e.agentSlug === tb.p2!.slug || e.agentName === tb.p2!.name);
+    if (!a || !b) continue;
+    const key = `${Math.min(a.versionId, b.versionId)}:${Math.max(a.versionId, b.versionId)}`;
+    livePairCounts.set(key, (livePairCounts.get(key) ?? 0) + 1);
+  }
+
+  const playedByPair = new Map<string, number>();
+  for (const p of rrPairs) {
+    playedByPair.set(`${p.lowVersionId}:${p.highVersionId}`, p.lowWins + p.highWins + p.ties);
+  }
+
+  const bySeed = [...entrants].sort((a, b) => a.seed - b.seed || a.versionId - b.versionId);
+  const berger = buildBergerPairs(bySeed.length);
+  const out: UpcomingTournamentMatch[] = [];
+  const stepSeconds = avgMatchSeconds !== undefined && avgMatchSeconds > 0
+    ? avgMatchSeconds / Math.max(1, parallelTables)
+    : undefined;
+
+  for (let cycle = 1; cycle <= gamesPerMatchup && out.length < limit; cycle++) {
+    for (const [ia, ib] of berger) {
+      if (out.length >= limit) break;
+      const ea = bySeed[ia];
+      const eb = bySeed[ib];
+      const key = `${Math.min(ea.versionId, eb.versionId)}:${Math.max(ea.versionId, eb.versionId)}`;
+      const done = (playedByPair.get(key) ?? 0) + (livePairCounts.get(key) ?? 0);
+      if (done >= cycle) continue;
+      const swap = cycle % 2 === 0;
+      const idx = out.length;
+      out.push({
+        code: `RR${cycle}`,
+        stage: 'Round Robin',
+        p1: swap ? eb : ea,
+        p2: swap ? ea : eb,
+        ...(stepSeconds !== undefined ? {etaSeconds: Math.round((idx + 1) * stepSeconds)} : {}),
+      });
+    }
+  }
+
+  if (out.length === 0 && sfSummary && !sfSummary.clinchedBy) {
+    const liveSf = liveTables.filter(tb => tb.stage === 'Superfinal').length;
+    const startGame = sfSummary.played + liveSf + 1;
+    for (let g = startGame; g <= sfSummary.total && out.length < limit; g++) {
+      const swap = g % 2 === 0;
+      const idx = out.length;
+      out.push({
+        code: `SF${g}`,
+        stage: 'Superfinal',
+        p1: swap ? sfSummary.p2 : sfSummary.p1,
+        p2: swap ? sfSummary.p1 : sfSummary.p2,
+        ...(avgMatchSeconds !== undefined && avgMatchSeconds > 0
+          ? {etaSeconds: Math.round((idx + 1) * avgMatchSeconds)}
+          : {}),
+      });
+    }
+  }
+
+  return out;
+}
+
+export interface TournamentSpeciesUsage {
+  species: string;
+  slug: string;
+  appearances: number;
+  totalSides: number;
+  usagePct: number;
+  topItem?: string;
+  topAbility?: string;
+  topTera?: string;
+  topMoves: string[];
+}
+
+export function computeTournamentUsageStats(
+  outcomes: readonly db.TournamentTeamOutcomeRow[],
+  format = 'gen9'
+): TournamentSpeciesUsage[] {
+  const stats = new Map<string, {
+    species: string;
+    appearances: number;
+    items: Map<string, number>;
+    abilities: Map<string, number>;
+    teras: Map<string, number>;
+    moves: Map<string, number>;
+  }>();
+  let totalSides = 0;
+
+  const ingestSide = (packed: string | undefined) => {
+    const sets = parsePackedTeamSets(packed, format);
+    if (sets.length === 0) return;
+    totalSides++;
+    const seen = new Set<string>();
+    for (const s of sets.slice(0, 6)) {
+      const key = s.species.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      let rec = stats.get(key);
+      if (!rec) {
+        rec = {
+          species: s.species,
+          appearances: 0,
+          items: new Map(),
+          abilities: new Map(),
+          teras: new Map(),
+          moves: new Map(),
+        };
+        stats.set(key, rec);
+      }
+      rec.appearances++;
+      if (s.item) rec.items.set(s.item, (rec.items.get(s.item) ?? 0) + 1);
+      if (s.ability) rec.abilities.set(s.ability, (rec.abilities.get(s.ability) ?? 0) + 1);
+      if (s.teraType) rec.teras.set(s.teraType, (rec.teras.get(s.teraType) ?? 0) + 1);
+      for (const mv of s.moves) {
+        rec.moves.set(mv, (rec.moves.get(mv) ?? 0) + 1);
+      }
+    }
+  };
+
+  for (const row of outcomes) {
+    ingestSide(row.p1Team);
+    ingestSide(row.p2Team);
+  }
+  if (totalSides === 0) return [];
+
+  const topKeys = (m: Map<string, number>, count: number): string[] =>
+    [...m.entries()]
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .slice(0, count)
+      .map(([k]) => k);
+
+  return [...stats.values()]
+    .map(r => {
+      const topItem = topKeys(r.items, 1)[0];
+      const topAbility = topKeys(r.abilities, 1)[0];
+      const topTera = topKeys(r.teras, 1)[0];
+      return {
+        species: r.species,
+        slug: speciesToMinispriteSlug(r.species),
+        appearances: r.appearances,
+        totalSides,
+        usagePct: (r.appearances / totalSides) * 100,
+        ...(topItem ? {topItem} : {}),
+        ...(topAbility ? {topAbility} : {}),
+        ...(topTera ? {topTera} : {}),
+        topMoves: topKeys(r.moves, 3),
+      };
+    })
+    .sort((a, b) => b.appearances - a.appearances || a.species.localeCompare(b.species));
+}
+
+function formatEtaCompact(seconds: number): string {
+  const s = Math.max(60, Math.round(seconds));
+  const hours = Math.floor(s / 3600);
+  const mins = Math.round((s % 3600) / 60);
+  if (hours >= 24) {
+    const days = Math.floor(hours / 24);
+    const remH = hours % 24;
+    return remH > 0 ? `~${days}d ${remH}h` : `~${days}d`;
+  }
+  if (hours > 0) return mins > 0 ? `~${hours}h ${mins}m` : `~${hours}h`;
+  return `~${Math.max(1, mins)}m`;
+}
+
 function formatClockMmSs(seconds: number): string {
   const s = Math.max(0, Math.round(seconds));
   const mm = String(Math.floor(s / 60)).padStart(2, '0');
@@ -694,13 +1259,45 @@ function parseLatestTurnFromLines(lines?: string[]): number | undefined {
   return undefined;
 }
 
-function renderPartyMinisprites(packed?: string): util.Child {
-  return util.renderSpeciesMinisprites(parsePackedTeamSpecies(packed));
+function renderPartyMinisprites(
+  packed?: string,
+  opts?: {ownerName?: string; scope?: 'live' | 'row'; slot?: 'p1' | 'p2'}
+): util.Child {
+  const speciesList = parsePackedTeamSpecies(packed);
+  if (speciesList.length === 0) return undefined;
+  if (opts?.ownerName && packed) {
+    const inner = speciesList.slice(0, 6).map(sp => {
+      const slug = util.speciesToMinispriteSlug(sp);
+      if (!slug) return undefined;
+      const abbr = util.speciesToMinispriteAbbr(sp);
+      const src = `https://www.smogon.com/forums/media/minisprites/${slug}.png`;
+      return (
+        <span title={sp} data-mon={abbr}>
+          <img src={src} alt={sp} title={sp} />
+        </span>
+      );
+    });
+    return (
+      <button
+        type='button'
+        className='party-minisprites party-minisprites-btn'
+        data-team-packed={humanizePackedTeam(packed)}
+        data-team-owner={opts.ownerName}
+        data-team-scope={opts.scope ?? 'row'}
+        data-team-slot={opts.slot}
+        aria-expanded='false'
+        title={`Inspect ${opts.ownerName} full team`}
+      >
+        {inner}
+      </button>
+    );
+  }
+  return util.renderSpeciesMinisprites(speciesList);
 }
 
 function renderClockSide(
   slot: 'p1' | 'p2',
-  clock: arena.BroadcastClock,
+  clock: arena.BroadcastClock & {team?: string},
   timer: arena.TimerSettings,
   committed = false
 ): util.Html {
@@ -725,11 +1322,17 @@ function renderClockSide(
     : committed
       ? `${bankTip} (choice committed, waiting for opponent)`
       : `${bankTip} (${incLabel})`;
+  const teamBtn = renderPartyMinisprites(clock.team, {
+    ownerName: clock.name,
+    scope: 'live',
+    slot,
+  });
   return (
     <div className='clock-side' id={`clock-side-${slot}`}>
       <span>
         <tt>{slot.toUpperCase()}</tt> <strong id={`clock-name-${slot}`}>{clock.name}</strong>
       </span>
+      {teamBtn}
       <span className={pillCls} id={`clock-pill-${slot}`} title={tip}>
         <span className={timeCls} id={`clock-${slot}`}>{formatClockMmSs(clock.bankSeconds)}</span>
         <span className='clock-sub' id={`clock-sub-${slot}`}>{subText}</span>
@@ -837,6 +1440,7 @@ function renderBroadcastSectionHtml(
         ) : (
           <div className='clock-bar hide' id='clock-bar' />
         )}
+        <div className='team-sheet-drawer hide' id='live-team-sheet' />
         {broadcastAiHtml ? (
           <div className='ai-panel' id='broadcast-ai'>{util.raw(broadcastAiHtml)}</div>
         ) : (
@@ -911,10 +1515,81 @@ function findLiveTableForPair(
   });
 }
 
+function renderSuperfinalBannerNode(
+  sf: SuperfinalSummary | undefined,
+  bestOf: number,
+  links: render.AgentLinkContext
+): util.Child {
+  if (!sf) return undefined;
+  const p1Href = render.resolveAgentHref(links, sf.p1.agentSlug, sf.p1.agentName);
+  const p2Href = render.resolveAgentHref(links, sf.p2.agentSlug, sf.p2.agentName);
+  const unit = bestOf > 1 ? 'Match' : 'Game';
+  const fmtPts = (v: number) => (Number.isInteger(v) ? `${v}.0` : v.toFixed(1));
+  const p1Pct = sf.total > 0 ? Math.min(100, (sf.p1Points / sf.total) * 100) : 0;
+  const p2Pct = sf.total > 0 ? Math.min(100 - p1Pct, (sf.p2Points / sf.total) * 100) : 0;
+  const clinchLeft = sf.total > 0 ? Math.min(99, (sf.clinchTarget / sf.total) * 100) : 50.5;
+  let clinchText: string;
+  if (sf.clinchedBy === 'p1') {
+    clinchText = `${sf.p1.agentName} clinched`;
+  } else if (sf.clinchedBy === 'p2') {
+    clinchText = `${sf.p2.agentName} clinched`;
+  } else {
+    const leader = sf.p1Points >= sf.p2Points ? sf.p1.agentName : sf.p2.agentName;
+    const needed = sf.p1Points >= sf.p2Points ? sf.p1Needed : sf.p2Needed;
+    clinchText = `First to ${fmtPts(sf.clinchTarget)} · ${leader} needs ${fmtPts(needed)}`;
+  }
+
+  return (
+    <div className='sf-banner' id='superfinal-banner'>
+      <div className='sf-banner-head'>
+        <strong>Superfinal · {unit} {sf.played} / {sf.total}</strong>
+        <span className='muted'>{clinchText}</span>
+      </div>
+      <div className='sf-banner-score'>
+        <div>
+          {util.raw(render.formatAgentLink(sf.p1.agentName, p1Href, true))}{' '}
+          <code className='muted'>{sf.p1.version}</code>
+          <div className='sf-side-sub muted'>
+            {sf.p1Wins}–{sf.ties}–{sf.p2Wins}
+          </div>
+        </div>
+        <div className='sf-score-mid'>
+          <span className={sf.p1Points > sf.p2Points ? 'yes' : undefined}>
+            {fmtPts(sf.p1Points)}
+          </span>
+          <span className='muted'> – </span>
+          <span className={sf.p2Points > sf.p1Points ? 'yes' : undefined}>
+            {fmtPts(sf.p2Points)}
+          </span>
+        </div>
+        <div className='sf-side-right'>
+          {util.raw(render.formatAgentLink(sf.p2.agentName, p2Href, true))}{' '}
+          <code className='muted'>{sf.p2.version}</code>
+          <div className='sf-side-sub muted'>
+            {sf.p2Wins}–{sf.ties}–{sf.p1Wins}
+          </div>
+        </div>
+      </div>
+      <div className='sf-bar-track'>
+        <div className='sf-bar-p1' style={`width:${p1Pct.toFixed(1)}%`} />
+        <div className='sf-bar-gap' />
+        <div className='sf-bar-p2' style={`width:${p2Pct.toFixed(1)}%`} />
+        <div
+          className='sf-bar-clinch'
+          style={`left:${clinchLeft.toFixed(1)}%`}
+          title={`Clinch threshold: ${fmtPts(sf.clinchTarget)} pts`}
+        />
+      </div>
+    </div>
+  );
+}
+
 function renderTournamentStandingsNode(opts: {
   tournament: db.TournamentRow;
   entrants: db.TournamentEntrantView[];
   hasSuperfinal: boolean;
+  qualification: ReadonlyMap<number, RoundRobinQualification>;
+  sfSummary?: SuperfinalSummary;
   liveTables: arena.BroadcastTable[];
   links: render.AgentLinkContext;
 }): util.Html {
@@ -922,6 +1597,8 @@ function renderTournamentStandingsNode(opts: {
     tournament,
     entrants,
     hasSuperfinal,
+    qualification,
+    sfSummary,
     liveTables,
     links,
   } = opts;
@@ -988,74 +1665,209 @@ function renderTournamentStandingsNode(opts: {
     ? `Best-of-${tournament.bestOf} match Wins – Ties – Losses`
     : 'Standalone individual game Wins – Ties – Losses';
 
-  return (
-    <div id='standings-body'>
-      <util.PaginatedTable
-        head={(
-          <tr>
-            <th>#</th>
-            <th>Agent</th>
-            <th className='num' title='Tournament MAP Elo ± 95% CI'>Elo</th>
-            <th className='num' title={wtlTitle}>
-              W–T–L
-            </th>
-            <th className='num' title={ptsTitle}>Points</th>
-            <th className='num' title='Sonneborn-Berger tiebreak score'>S–B</th>
-          </tr>
-        )}
-        pager={{
-          id: 'standings-pager',
-          label: 'Standings pagination',
-          total: entrants.length,
-          singular: 'entrant',
-          plural: 'entrants',
-        }}
-      >
-        {entrants.map((e, idx) => {
-          const rankNum = e.finalRank ?? idx + 1;
-          const href = render.resolveAgentHref(links, e.agentSlug, e.agentName);
-          const liveTb = findLiveTableForEntrant(liveTables, e.agentSlug, e.agentName);
-          const elo = Math.round(e.elo);
-          const ci = Math.round(1.96 * e.se);
-          const ptsStr = e.points.toFixed(1);
-          const sbStr = Math.round(e.sonnebornBerger).toLocaleString('en-US');
-
-          return (
-            <tr className={idx >= util.TABLE_PAGE_SIZE ? 'hide' : undefined}>
-              <td>
-                <strong>{rankNum}</strong>
-                {hasSuperfinal && rankNum <= 2 && <> <span className='muted'>SF</span></>}
-              </td>
-              <td>
-                {util.raw(render.formatAgentLink(e.agentName, href, true))}{' '}
-                <code className='muted'>{e.version}</code>
-                {liveTb && (
-                  <>
-                    {' '}
-                    <a
-                      href='#live'
-                      className='live-pill'
-                      data-live-table={liveTb.table}
-                      title={`Spectate live on ${liveTb.label}`}
-                    >
-                      {'\u25cf'} T{liveTb.table}
-                    </a>
-                  </>
-                )}
-              </td>
-              <td className='num'>
-                <strong>{elo}</strong> <span className='muted'>±{ci}</span>
-              </td>
-              <td className='num'>{e.gameWins}–{e.gameTies}–{e.gameLosses}</td>
-              <td className='num'>
-                <strong>{ptsStr}</strong> <span className='muted'>/ {maxRrGames}</span>
-              </td>
-              <td className='num'>{sbStr}</td>
+  const showQualCol = tournament.status === 'running' && entrants.length > 2;
+  const rrTable = (
+    <div id='standings-rr' className='tour-pane'>
+      <div id='standings-body'>
+        <util.PaginatedTable
+          head={(
+            <tr>
+              <th>#</th>
+              <th>Agent</th>
+              <th className='num' title='Tournament MAP Elo ± 95% CI'>Elo</th>
+              <th className='num' title={wtlTitle}>
+                W–T–L
+              </th>
+              <th className='num' title={ptsTitle}>Points</th>
+              <th className='num' title='Sonneborn-Berger tiebreak score'>S–B</th>
+              {showQualCol && (
+                <th className='num' title='Mathematical Top-2 Superfinal qualification status'>
+                  Qual.
+                </th>
+              )}
             </tr>
-          );
-        })}
-      </util.PaginatedTable>
+          )}
+          pager={{
+            id: 'standings-pager',
+            label: 'Standings pagination',
+            total: entrants.length,
+            singular: 'entrant',
+            plural: 'entrants',
+          }}
+        >
+          {entrants.map((e, idx) => {
+            const rankNum = e.finalRank ?? idx + 1;
+            const href = render.resolveAgentHref(links, e.agentSlug, e.agentName);
+            const liveTb = findLiveTableForEntrant(liveTables, e.agentSlug, e.agentName);
+            const elo = Math.round(e.elo);
+            const ci = Math.round(1.96 * e.se);
+            const ptsStr = e.points.toFixed(1);
+            const sbStr = Math.round(e.sonnebornBerger).toLocaleString('en-US');
+            const qual = qualification.get(e.versionId);
+            const isElim = showQualCol && qual?.status === 'eliminated';
+            const rowClasses: string[] = [];
+            if (isElim) rowClasses.push('secondary');
+            if (idx >= util.TABLE_PAGE_SIZE) rowClasses.push('hide');
+
+            let qualNode: util.Child;
+            let qualTip: string | undefined;
+            if (qual?.status === 'clinched') {
+              qualNode = <span className='yes'>✓ SF</span>;
+              qualTip = `Clinched Top-2 Superfinal (${e.points.toFixed(1)} pts)`;
+            } else if (qual?.status === 'eliminated') {
+              qualNode = <span className='muted'>✕</span>;
+              qualTip = `Eliminated — max possible ${qual.maxPossible.toFixed(1)} pts`;
+            } else if (qual?.neededToClinch !== undefined) {
+              qualNode = <span className='muted'>+{qual.neededToClinch.toFixed(1)}</span>;
+              qualTip = `Max ${qual.maxPossible.toFixed(1)} pts · needs +` +
+                `${qual.neededToClinch.toFixed(1)} to clinch Top 2`;
+            } else if (qual) {
+              qualNode = <span className='muted'>—</span>;
+              qualTip = `Max possible ${qual.maxPossible.toFixed(1)} pts (tiebreak dependent)`;
+            }
+
+            return (
+              <tr className={rowClasses.length > 0 ? rowClasses.join(' ') : undefined}>
+                <td>
+                  <strong>{rankNum}</strong>
+                  {hasSuperfinal && rankNum <= 2 && <> <span className='muted'>SF</span></>}
+                </td>
+                <td>
+                  {util.raw(render.formatAgentLink(e.agentName, href, !isElim))}{' '}
+                  <code className='muted'>{e.version}</code>
+                  {liveTb && (
+                    <>
+                      {' '}
+                      <a
+                        href='#live'
+                        className='live-pill'
+                        data-live-table={liveTb.table}
+                        title={`Spectate live on ${liveTb.label}`}
+                      >
+                        {'\u25cf'} T{liveTb.table}
+                      </a>
+                    </>
+                  )}
+                </td>
+                <td className='num'>
+                  {!isElim ? <strong>{elo}</strong> : elo}{' '}
+                  <span className='muted'>±{ci}</span>
+                </td>
+                <td className='num'>{e.gameWins}–{e.gameTies}–{e.gameLosses}</td>
+                <td
+                  className='num'
+                  title={qual ? `Max possible: ${qual.maxPossible.toFixed(1)}` : undefined}
+                >
+                  {!isElim ? <strong>{ptsStr}</strong> : ptsStr}{' '}
+                  <span className='muted'>/ {maxRrGames}</span>
+                </td>
+                <td className='num'>{sbStr}</td>
+                {showQualCol && <td className='num' title={qualTip}>{qualNode}</td>}
+              </tr>
+            );
+          })}
+        </util.PaginatedTable>
+      </div>
     </div>
+  );
+
+  if (!hasSuperfinal || !sfSummary) {
+    return rrTable;
+  }
+
+  const sfRows = [
+    {
+      rank: sfSummary.p1Points >= sfSummary.p2Points ? 1 : 2,
+      ent: sfSummary.p1,
+      wins: sfSummary.p1Wins,
+      ties: sfSummary.ties,
+      losses: sfSummary.p2Wins,
+      pts: sfSummary.p1Points,
+      needed: sfSummary.p1Needed,
+      clinched: sfSummary.clinchedBy === 'p1',
+    },
+    {
+      rank: sfSummary.p2Points > sfSummary.p1Points ? 1 : 2,
+      ent: sfSummary.p2,
+      wins: sfSummary.p2Wins,
+      ties: sfSummary.ties,
+      losses: sfSummary.p1Wins,
+      pts: sfSummary.p2Points,
+      needed: sfSummary.p2Needed,
+      clinched: sfSummary.clinchedBy === 'p2',
+    },
+  ].sort((a, b) => b.pts - a.pts);
+
+  return (
+    <>
+      <nav className='subnav tour-subnav' aria-label='Standings stage'>
+        <ul>
+          <li>
+            <input
+              type='radio'
+              name='standings-stage'
+              id='st-stage-rr'
+              value='rr'
+              data-standings-stage='rr'
+              checked
+            />
+            <label htmlFor='st-stage-rr'>Round Robin</label>
+          </li>
+          {' — '}
+          <li>
+            <input
+              type='radio'
+              name='standings-stage'
+              id='st-stage-sf'
+              value='sf'
+              data-standings-stage='sf'
+            />
+            <label htmlFor='st-stage-sf'>Superfinal</label>
+          </li>
+        </ul>
+      </nav>
+      {rrTable}
+      <div id='standings-sf' className='tour-pane hide'>
+        <div className='table-wrap'>
+          <table>
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Finalist</th>
+                <th className='num' title={wtlTitle}>W–T–L</th>
+                <th className='num'>Points</th>
+                <th className='num'>Clinch</th>
+              </tr>
+            </thead>
+            <tbody>
+              {sfRows.map(r => {
+                const href = render.resolveAgentHref(links, r.ent.agentSlug, r.ent.agentName);
+                const clinchCell: util.Child = r.clinched
+                  ? <span className='yes'>Clinched</span>
+                  : sfSummary.clinchedBy
+                    ? <span className='muted'>—</span>
+                    : <span className='muted'>+{r.needed.toFixed(1)}</span>;
+                return (
+                  <tr>
+                    <td><strong>{r.rank}</strong></td>
+                    <td>
+                      {util.raw(render.formatAgentLink(r.ent.agentName, href, true))}{' '}
+                      <code className='muted'>{r.ent.version}</code>
+                    </td>
+                    <td className='num'>{r.wins}–{r.ties}–{r.losses}</td>
+                    <td className='num'>
+                      <strong>{r.pts.toFixed(1)}</strong>{' '}
+                      <span className='muted'>/ {sfSummary.total}</span>
+                    </td>
+                    <td className='num'>{clinchCell}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </>
   );
 }
 
@@ -1288,10 +2100,137 @@ function renderTournamentGameDetailNode(
   );
 }
 
+function renderTournamentScheduleNode(
+  upcoming: readonly UpcomingTournamentMatch[],
+  liveTables: readonly arena.BroadcastTable[],
+  links: render.AgentLinkContext
+): util.Html {
+  return (
+    <div id='games-tab-upcoming' className='tour-pane hide'>
+      <div className='table-wrap'>
+        <table>
+          <thead>
+            <tr>
+              <th>Slot</th>
+              <th>Player 1</th>
+              <th>Player 2</th>
+              <th>Status</th>
+              <th className='num'>Est. Start</th>
+            </tr>
+          </thead>
+          <tbody>
+            {liveTables.map(tb => {
+              const p1 = tb.p1!;
+              const p2 = tb.p2!;
+              const codePrefix = tb.stage === 'Superfinal' ? 'SF' : 'RR';
+              const codeNum = tb.stage === 'Superfinal'
+                ? (tb.matchupGame ?? 1)
+                : (tb.cycle ?? 1);
+              const p1Href = p1.slug ? render.resolveAgentHref(links, p1.slug, p1.name) : undefined;
+              const p2Href = p2.slug ? render.resolveAgentHref(links, p2.slug, p2.name) : undefined;
+              return (
+                <tr className='live-game-row'>
+                  <td><code>{`${codePrefix}${codeNum}`}</code></td>
+                  <td>{util.raw(render.formatAgentLink(p1.name, p1Href, false))}</td>
+                  <td>{util.raw(render.formatAgentLink(p2.name, p2Href, false))}</td>
+                  <td>
+                    <a href='#live' className='live-pill' data-live-table={tb.table}>
+                      {'\u25cf'} T{tb.table}
+                    </a>
+                  </td>
+                  <td className='num muted'>Live</td>
+                </tr>
+              );
+            })}
+            {upcoming.map((u, idx) => {
+              const p1Href = render.resolveAgentHref(links, u.p1.agentSlug, u.p1.agentName);
+              const p2Href = render.resolveAgentHref(links, u.p2.agentSlug, u.p2.agentName);
+              return (
+                <tr>
+                  <td><code>{u.code}</code></td>
+                  <td>
+                    {util.raw(render.formatAgentLink(u.p1.agentName, p1Href, false))}{' '}
+                    <code className='muted'>{u.p1.version}</code>
+                  </td>
+                  <td>
+                    {util.raw(render.formatAgentLink(u.p2.agentName, p2Href, false))}{' '}
+                    <code className='muted'>{u.p2.version}</code>
+                  </td>
+                  <td className='muted'>{idx === 0 ? 'Up next' : 'Queued'}</td>
+                  <td className='num muted'>
+                    {u.etaSeconds !== undefined ? formatEtaCompact(u.etaSeconds) : '—'}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+function renderTournamentUsageNode(usage: readonly TournamentSpeciesUsage[]): util.Html {
+  const hasItem = usage.some(u => Boolean(u.topItem));
+  const hasAbility = usage.some(u => Boolean(u.topAbility));
+  const hasTera = usage.some(u => Boolean(u.topTera));
+  const hasMoves = usage.some(u => u.topMoves.length > 0);
+  return (
+    <div id='games-tab-usage' className='tour-pane hide'>
+      <div className='table-wrap'>
+        <table className='usage-table'>
+          <thead>
+            <tr>
+              <th className='sortable' data-ucol='0' data-utype='str'>Species</th>
+              <th className='num sortable' data-ucol='1' data-utype='num'>Usage</th>
+              {hasItem && <th>Common Item</th>}
+              {hasAbility && <th>Common Ability</th>}
+              {hasTera && <th>Common Tera</th>}
+              {hasMoves && <th>Common Moves</th>}
+            </tr>
+          </thead>
+          <tbody>
+            {usage.map(u => (
+              <tr>
+                <td data-val={u.species}>
+                  <span className='party-minisprites'>
+                    <span title={u.species} data-mon={util.speciesToMinispriteAbbr(u.species)}>
+                      <img
+                        src={`https://www.smogon.com/forums/media/minisprites/${u.slug}.png`}
+                        alt={u.species}
+                        title={u.species}
+                      />
+                    </span>
+                  </span>{' '}
+                  <strong>{u.species}</strong>
+                </td>
+                <td className='num' data-val={u.usagePct.toFixed(2)}>
+                  {u.usagePct.toFixed(1)}%{' '}
+                  <span className='muted'>({u.appearances})</span>
+                </td>
+                {hasItem && <td className='muted'>{u.topItem ?? '—'}</td>}
+                {hasAbility && <td className='muted'>{u.topAbility ?? '—'}</td>}
+                {hasTera && <td className='muted'>{u.topTera ?? '—'}</td>}
+                {hasMoves && (
+                  <td className='muted'>
+                    {u.topMoves.length > 0 ? u.topMoves.join(', ') : '—'}
+                  </td>
+                )}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
 function renderTournamentGamesNode(opts: {
   tournament: db.TournamentRow;
   games: db.TournamentGameView[];
   liveTables: arena.BroadcastTable[];
+  upcoming: readonly UpcomingTournamentMatch[];
+  usage: readonly TournamentSpeciesUsage[];
   totalCompletedCount: number;
   links: render.AgentLinkContext;
   logFiles?: ReadonlySet<string>;
@@ -1301,6 +2240,8 @@ function renderTournamentGamesNode(opts: {
     tournament,
     games,
     liveTables,
+    upcoming,
+    usage,
     totalCompletedCount,
     links,
     logFiles,
@@ -1335,9 +2276,15 @@ function renderTournamentGamesNode(opts: {
           </a>
         </td>
         <td>{util.raw(render.formatAgentLink(p1.name, p1Href, false))}</td>
-        <td>{renderPartyMinisprites(p1.team) ?? '\u00a0'}</td>
+        <td>
+          {renderPartyMinisprites(p1.team, {ownerName: p1.name, scope: 'live', slot: 'p1'}) ??
+            '\u00a0'}
+        </td>
         <td>{util.raw(render.formatAgentLink(p2.name, p2Href, false))}</td>
-        <td>{renderPartyMinisprites(p2.team) ?? '\u00a0'}</td>
+        <td>
+          {renderPartyMinisprites(p2.team, {ownerName: p2.name, scope: 'live', slot: 'p2'}) ??
+            '\u00a0'}
+        </td>
         <td className='center'>
           <a href='#live' className='live-pill' data-live-table={tb.table} title={tip}>
             {'\u25cf'} T{tb.table}
@@ -1385,9 +2332,15 @@ function renderTournamentGamesNode(opts: {
             <code title={g.id}>{gameCode}</code>
           </td>
           <td>{util.raw(render.formatAgentLink(g.p1.name, p1Href, p1Won))}</td>
-          <td>{renderPartyMinisprites(g.p1.team) ?? '\u00a0'}</td>
+          <td>
+            {renderPartyMinisprites(g.p1.team, {ownerName: g.p1.name, scope: 'row', slot: 'p1'}) ??
+              '\u00a0'}
+          </td>
           <td>{util.raw(render.formatAgentLink(g.p2.name, p2Href, p2Won))}</td>
-          <td>{renderPartyMinisprites(g.p2.team) ?? '\u00a0'}</td>
+          <td>
+            {renderPartyMinisprites(g.p2.team, {ownerName: g.p2.name, scope: 'row', slot: 'p2'}) ??
+              '\u00a0'}
+          </td>
           <td className='center'>{resNode}</td>
           <td
             className='num muted'
@@ -1399,6 +2352,7 @@ function renderTournamentGamesNode(opts: {
         </tr>
         <tr className='battle-detail-row hide' data-detail-for={g.id}>
           <td colSpan={7}>
+            <div className='team-sheet-drawer hide' data-row-team-sheet={g.id} />
             {renderTournamentGameDetailNode(g, tournament.bestOf, gameLogUrls)}
           </td>
         </tr>
@@ -1410,59 +2364,113 @@ function renderTournamentGamesNode(opts: {
   const jsonHref = `/arena/tournaments/${encodeURIComponent(tournament.id)}/index.json`;
   const countStr = totalCompletedCount.toLocaleString('en-US');
   const totalGameRows = liveTables.length + Math.max(totalCompletedCount, games.length);
+  const hasUpcoming = upcoming.length > 0;
+  const hasUsage = usage.length > 0;
+  const showGamesTabs = hasUpcoming || hasUsage;
 
   return (
     <>
-      <util.PaginatedTable
-        tbodyId='games-tbody'
-        head={(
-          <tr>
-            <th>{isMultiGame ? 'Match' : 'Game'}</th>
-            <th>Player 1</th>
-            <th>{'\u00a0'}</th>
-            <th>Player 2</th>
-            <th>{'\u00a0'}</th>
-            <th className='center'>Result</th>
-            <th className='num'>Completed</th>
-          </tr>
-        )}
-        pager={{
-          id: 'games-pager',
-          label: isMultiGame ? 'Matches pagination' : 'Games pagination',
-          total: totalGameRows,
-          singular: unitSingular,
-          plural: unitPlural,
-          prevLabel: '\u2190 Newer',
-          nextLabel: 'Older \u2192',
-          server: true,
-        }}
-      >
-        {liveRows.length === 0 && completedRows.length === 0 ? (
-          <tr className='empty-row'>
-            <td colSpan={7} className='center muted'>
-              No completed {unitPlural} yet.
-            </td>
-          </tr>
-        ) : (
-          [...liveRows, ...completedRows]
-        )}
-      </util.PaginatedTable>
-      <p className='meta meta-archive' id='games-archive-meta'>
-        {archive ? (
-          <>
-            Archive: <a href={archive.href}><code>{archive.name}</code></a> (
-            <span id='games-count'>{countStr}</span> {unitPlural}) ·{' '}
-            <a href={jsonHref}><code>index.json</code></a>
-          </>
-        ) : (
-          <>
-            Data: <a href={jsonHref}><code>index.json</code></a> (
-            <span id='games-count'>{countStr}</span> {unitPlural}
-            {tournament.status !== 'completed' && '; replay archive published upon completion'}
-            )
-          </>
-        )}
-      </p>
+      {showGamesTabs && (
+        <nav className='subnav tour-subnav' aria-label='Games view'>
+          <ul>
+            <li>
+              <input
+                type='radio'
+                name='games-tab'
+                id='gtab-completed'
+                value='completed'
+                data-games-tab='completed'
+                checked
+              />
+              <label htmlFor='gtab-completed'>Completed ({countStr})</label>
+            </li>
+            {hasUpcoming && (
+              <>
+                {' — '}
+                <li>
+                  <input
+                    type='radio'
+                    name='games-tab'
+                    id='gtab-upcoming'
+                    value='upcoming'
+                    data-games-tab='upcoming'
+                  />
+                  <label htmlFor='gtab-upcoming'>Upcoming ({upcoming.length})</label>
+                </li>
+              </>
+            )}
+            {hasUsage && (
+              <>
+                {' — '}
+                <li>
+                  <input
+                    type='radio'
+                    name='games-tab'
+                    id='gtab-usage'
+                    value='usage'
+                    data-games-tab='usage'
+                  />
+                  <label htmlFor='gtab-usage'>Usage ({usage.length})</label>
+                </li>
+              </>
+            )}
+          </ul>
+        </nav>
+      )}
+      <div id='games-tab-completed' className='tour-pane'>
+        <util.PaginatedTable
+          tbodyId='games-tbody'
+          head={(
+            <tr>
+              <th>{isMultiGame ? 'Match' : 'Game'}</th>
+              <th>Player 1</th>
+              <th>{'\u00a0'}</th>
+              <th>Player 2</th>
+              <th>{'\u00a0'}</th>
+              <th className='center'>Result</th>
+              <th className='num'>Completed</th>
+            </tr>
+          )}
+          pager={{
+            id: 'games-pager',
+            label: isMultiGame ? 'Matches pagination' : 'Games pagination',
+            total: totalGameRows,
+            singular: unitSingular,
+            plural: unitPlural,
+            prevLabel: '\u2190 Newer',
+            nextLabel: 'Older \u2192',
+            server: true,
+          }}
+        >
+          {liveRows.length === 0 && completedRows.length === 0 ? (
+            <tr className='empty-row'>
+              <td colSpan={7} className='center muted'>
+                No completed {unitPlural} yet.
+              </td>
+            </tr>
+          ) : (
+            [...liveRows, ...completedRows]
+          )}
+        </util.PaginatedTable>
+        <p className='meta meta-archive' id='games-archive-meta'>
+          {archive ? (
+            <>
+              Archive: <a href={archive.href}><code>{archive.name}</code></a> (
+              <span id='games-count'>{countStr}</span> {unitPlural}) ·{' '}
+              <a href={jsonHref}><code>index.json</code></a>
+            </>
+          ) : (
+            <>
+              Data: <a href={jsonHref}><code>index.json</code></a> (
+              <span id='games-count'>{countStr}</span> {unitPlural}
+              {tournament.status !== 'completed' && '; replay archive published upon completion'}
+              )
+            </>
+          )}
+        </p>
+      </div>
+      {hasUpcoming && renderTournamentScheduleNode(upcoming, liveTables, links)}
+      {hasUsage && renderTournamentUsageNode(usage)}
     </>
   );
 }
@@ -1876,7 +2884,115 @@ function buildTournamentScript(viewerInit: unknown, pageInit: unknown): string {
     const speciesToAbbr = species =>
       String(species || '').replace(/[^A-Za-z0-9]/g, '').slice(0, 3).toUpperCase() || '?';
 
-    const renderPartyMinisprites = packed => {
+    const EV_STAT_NAMES = ['HP', 'Atk', 'Def', 'SpA', 'SpD', 'Spe'];
+    const fmtSpread = (raw, def) => {
+      if (!raw || !String(raw).trim()) return '';
+      const parts = String(raw).split(',');
+      const out = [];
+      for (let i = 0; i < EV_STAT_NAMES.length; i++) {
+        const tok = parts[i] && parts[i].trim();
+        if (!tok) continue;
+        const n = Number(tok);
+        if (!Number.isFinite(n) || n === def) continue;
+        out.push(n + ' ' + EV_STAT_NAMES[i]);
+      }
+      return out.join(' / ');
+    };
+
+    const parsePackedTeamSets = packed => {
+      if (!packed || !String(packed).trim()) return [];
+      const out = [];
+      for (const chunk of String(packed).split(']')) {
+        if (!chunk.trim()) continue;
+        const f = chunk.split('|');
+        const nick = (f[0] && f[0].trim()) || '';
+        const species = (f[1] && f[1].trim()) || nick;
+        if (!species) continue;
+        const item = (f[2] && f[2].trim()) || '';
+        const ability = (f[3] && f[3].trim()) || '';
+        const moves = (f[4] || '').split(',').map(m => m.trim()).filter(Boolean);
+        const nature = (f[5] && f[5].trim()) || '';
+        const evs = fmtSpread(f[6], 0);
+        const gender = (f[7] && f[7].trim()) || '';
+        const ivs = fmtSpread(f[8], 31);
+        const shiny = (f[9] && f[9].trim()) === 'S';
+        const levelRaw = (f[10] && f[10].trim()) || '';
+        const level = levelRaw && Number.isInteger(Number(levelRaw)) ? Number(levelRaw) : undefined;
+        const extra = (f[11] || '').split(',');
+        const teraType = (extra[5] && extra[5].trim()) || '';
+        out.push({
+          name: nick || species,
+          species,
+          item,
+          ability,
+          moves,
+          nature,
+          evs,
+          gender,
+          ivs,
+          shiny,
+          level,
+          teraType,
+        });
+      }
+      return out;
+    };
+
+    const formatPokepaste = sets => sets.map(s => {
+      const head = (s.name !== s.species ? (s.name + ' (' + s.species + ')') : s.species) +
+        (s.gender ? (' (' + s.gender + ')') : '') +
+        (s.item ? (' @ ' + s.item) : '');
+      const lines = [head];
+      if (s.ability) lines.push('Ability: ' + s.ability);
+      if (s.level !== undefined) lines.push('Level: ' + s.level);
+      if (s.shiny) lines.push('Shiny: Yes');
+      if (s.teraType) lines.push('Tera Type: ' + s.teraType);
+      if (s.evs) lines.push('EVs: ' + s.evs);
+      if (s.nature) lines.push(s.nature + ' Nature');
+      if (s.ivs) lines.push('IVs: ' + s.ivs);
+      for (const mv of s.moves) lines.push('- ' + mv);
+      return lines.join('\\n');
+    }).join('\\n\\n');
+
+    const renderTeamSheetHtml = (ownerName, packed) => {
+      const sets = parsePackedTeamSets(packed);
+      if (sets.length === 0) return '';
+      const paste = formatPokepaste(sets);
+      const cards = sets.slice(0, 6).map(s => {
+        const title = (s.name !== s.species ? (s.name + ' (' + s.species + ')') : s.species) +
+          (s.gender ? (' (' + s.gender + ')') : '') +
+          (s.shiny ? ' ★' : '') +
+          (s.level !== undefined ? (' · Lv. ' + s.level) : '');
+        const meta = [];
+        if (s.item) meta.push('@ ' + s.item);
+        if (s.ability) meta.push(s.ability);
+        if (s.teraType) meta.push('Tera ' + s.teraType);
+        const spread = [
+          s.nature ? (s.nature + ' Nature') : '',
+          s.evs ? ('EVs: ' + s.evs) : '',
+          s.ivs ? ('IVs: ' + s.ivs) : '',
+        ].filter(Boolean).join(' · ');
+        return '<div class="team-sheet-card">' +
+          '<div class="team-sheet-mon">' + esc(title) + '</div>' +
+          (meta.length ? '<div class="team-sheet-meta">' + esc(meta.join(' · ')) + '</div>' : '') +
+          (spread ? '<div class="team-sheet-meta">' + esc(spread) + '</div>' : '') +
+          (s.moves.length
+            ? '<div class="team-sheet-moves">' + esc(s.moves.join(' / ')) + '</div>'
+            : '') +
+        '</div>';
+      }).join('');
+      return '<div class="team-sheet-head">' +
+        '<strong>' + esc(ownerName) + ' — Team</strong>' +
+        '<span class="team-sheet-actions">' +
+          '<button type="button" class="pager-btn copy-pokepaste-btn" data-pokepaste="' +
+            esc(paste) + '">Copy Team</button>' +
+          '<button type="button" class="link-btn close-team-sheet-btn">Close</button>' +
+        '</span>' +
+      '</div>' +
+      '<div class="team-sheet-grid">' + cards + '</div>';
+    };
+
+    const renderPartyMinisprites = (packed, opts) => {
       const list = parsePackedSpecies(packed);
       if (list.length === 0) return '';
       const spans = list.slice(0, 6).map(sp => {
@@ -1887,6 +3003,14 @@ function buildTournamentScript(viewerInit: unknown, pageInit: unknown): string {
         return '<span title="' + esc(sp) + '" data-mon="' + esc(abbr) + '">' +
           '<img src="' + esc(src) + '" alt="' + esc(sp) + '" title="' + esc(sp) + '"></span>';
       }).join('');
+      if (opts && opts.ownerName && packed) {
+        return '<button type="button" class="party-minisprites party-minisprites-btn" ' +
+          'data-team-packed="' + esc(packed) + '" data-team-owner="' + esc(opts.ownerName) +
+          '" data-team-scope="' + esc(opts.scope || 'row') +
+          (opts.slot ? ('" data-team-slot="' + esc(opts.slot)) : '') +
+          '" aria-expanded="false" title="Inspect ' + esc(opts.ownerName) +
+          ' full team">' + spans + '</button>';
+      }
       return '<span class="party-minisprites">' + spans + '</span>';
     };
 
@@ -2043,9 +3167,15 @@ function buildTournamentScript(viewerInit: unknown, pageInit: unknown): string {
           ? (rem + 's remaining in ' + startingBankSeconds +
             's bank (choice committed, waiting for opponent)')
           : (rem + 's remaining in ' + startingBankSeconds + 's bank (' + incLabel + ')');
+      const teamBtn = renderPartyMinisprites(clock.team, {
+        ownerName: clock.name,
+        scope: 'live',
+        slot,
+      });
       return '<div class="clock-side" id="clock-side-' + slot + '">' +
         '<span><tt>' + slot.toUpperCase() + '</tt> <strong id="clock-name-' + slot + '">' +
         esc(clock.name) + '</strong></span>' +
+        teamBtn +
         '<span class="' + pillCls + '" id="clock-pill-' + slot + '" title="' + esc(tip) + '">' +
         '<span class="' + timeCls + '" id="clock-' + slot + '">' +
         formatClockMmSs(bankSeconds) + '</span>' +
@@ -2086,7 +3216,8 @@ function buildTournamentScript(viewerInit: unknown, pageInit: unknown): string {
         tb.p2.name,
         tb.p1.info,
         tb.p2.info,
-        tb.winHistory
+        tb.winHistory,
+        {metric: el.dataset.aiMetric}
       );
       el.innerHTML = html;
       el.classList.toggle('hide', !html);
@@ -2415,9 +3546,17 @@ function buildTournamentScript(viewerInit: unknown, pageInit: unknown): string {
       const codeNum = tb.stage === 'Superfinal' ? (tb.matchupGame || 1) : (tb.cycle || 1);
       const gameCode = codePrefix + codeNum;
       const p1NameHtml = formatAgentLink(p1.name, p1.slug, false);
-      const p1SpritesHtml = renderPartyMinisprites(p1.team) || '&nbsp;';
+      const p1SpritesHtml = renderPartyMinisprites(p1.team, {
+        ownerName: p1.name,
+        scope: 'live',
+        slot: 'p1',
+      }) || '&nbsp;';
       const p2NameHtml = formatAgentLink(p2.name, p2.slug, false);
-      const p2SpritesHtml = renderPartyMinisprites(p2.team) || '&nbsp;';
+      const p2SpritesHtml = renderPartyMinisprites(p2.team, {
+        ownerName: p2.name,
+        scope: 'live',
+        slot: 'p2',
+      }) || '&nbsp;';
       const turn = parseLatestTurn(tb.lines);
       const tip = turn !== undefined
         ? ('Spectate live on ' + tb.label + ' (Turn ' + turn + ')')
@@ -2537,9 +3676,17 @@ function buildTournamentScript(viewerInit: unknown, pageInit: unknown): string {
       const resHtml = formatTournamentResultHtml(g);
 
       const p1NameHtml = formatAgentLink(g.p1.name, g.p1.slug, p1Won);
-      const p1SpritesHtml = renderPartyMinisprites(g.p1.team) || '&nbsp;';
+      const p1SpritesHtml = renderPartyMinisprites(g.p1.team, {
+        ownerName: g.p1.name,
+        scope: 'row',
+        slot: 'p1',
+      }) || '&nbsp;';
       const p2NameHtml = formatAgentLink(g.p2.name, g.p2.slug, p2Won);
-      const p2SpritesHtml = renderPartyMinisprites(g.p2.team) || '&nbsp;';
+      const p2SpritesHtml = renderPartyMinisprites(g.p2.team, {
+        ownerName: g.p2.name,
+        scope: 'row',
+        slot: 'p2',
+      }) || '&nbsp;';
 
       const tsTitle = localTimestamp(g.completedAt);
       const rel = relTime(nowSec, g.completedAt);
@@ -2563,7 +3710,9 @@ function buildTournamentScript(viewerInit: unknown, pageInit: unknown): string {
       const detailTr = document.createElement('tr');
       detailTr.className = 'battle-detail-row hide';
       detailTr.dataset.detailFor = g.id;
-      detailTr.innerHTML = '<td colspan="7">' + renderTournamentGameDetailHtml(g) + '</td>';
+      detailTr.innerHTML = '<td colspan="7">' +
+        '<div class="team-sheet-drawer hide" data-row-team-sheet="' + esc(g.id) + '"></div>' +
+        renderTournamentGameDetailHtml(g) + '</td>';
       return [tr, detailTr];
     };
 
@@ -2895,10 +4044,140 @@ function buildTournamentScript(viewerInit: unknown, pageInit: unknown): string {
         }
       }
 
+      const copyPasteBtn = target.closest('.copy-pokepaste-btn');
+      if (copyPasteBtn) {
+        ev.preventDefault();
+        const txt = copyPasteBtn.getAttribute('data-pokepaste') || '';
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          void navigator.clipboard.writeText(txt).catch(() => {});
+        }
+        copyPasteBtn.textContent = 'Copied ✓';
+        setTimeout(() => { copyPasteBtn.textContent = 'Copy Team'; }, 1200);
+        return;
+      }
+
+      const closeSheetBtn = target.closest('.close-team-sheet-btn');
+      if (closeSheetBtn) {
+        ev.preventDefault();
+        const drawer = closeSheetBtn.closest('.team-sheet-drawer');
+        if (drawer) {
+          drawer.classList.add('hide');
+          drawer.dataset.openKey = '';
+          const parentRow = drawer.closest('tr.battle-detail-row');
+          if (parentRow && parentRow.previousElementSibling) {
+            parentRow.previousElementSibling
+              .querySelectorAll('.party-minisprites-btn')
+              .forEach(b => b.setAttribute('aria-expanded', 'false'));
+          } else {
+            document.querySelectorAll('#clock-bar .party-minisprites-btn')
+              .forEach(b => b.setAttribute('aria-expanded', 'false'));
+          }
+        }
+        return;
+      }
+
+      const teamBtn = target.closest('.party-minisprites-btn');
+      if (teamBtn) {
+        ev.preventDefault();
+        const packed = teamBtn.getAttribute('data-team-packed') || '';
+        const owner = teamBtn.getAttribute('data-team-owner') || 'Team';
+        const scope = teamBtn.getAttribute('data-team-scope') || 'row';
+        const slot = teamBtn.getAttribute('data-team-slot') || '';
+        const openKey = slot + ':' + owner + ':' + packed.slice(0, 24);
+        if (scope === 'live') {
+          const drawer = document.getElementById('live-team-sheet');
+          if (drawer) {
+            const same = !drawer.classList.contains('hide') && drawer.dataset.openKey === openKey;
+            document.querySelectorAll('#clock-bar .party-minisprites-btn')
+              .forEach(b => b.setAttribute('aria-expanded', 'false'));
+            if (same) {
+              drawer.classList.add('hide');
+              drawer.dataset.openKey = '';
+            } else {
+              drawer.innerHTML = renderTeamSheetHtml(owner, packed);
+              drawer.dataset.openKey = openKey;
+              drawer.classList.remove('hide');
+              teamBtn.setAttribute('aria-expanded', 'true');
+              if (teamBtn.closest('#games-tbody') && liveSec) {
+                liveSec.scrollIntoView({behavior: 'smooth', block: 'nearest'});
+              }
+            }
+          }
+          return;
+        }
+        const row = teamBtn.closest('tr.battle-row');
+        const detail = row ? row.nextElementSibling : null;
+        const drawer = detail ? detail.querySelector('.team-sheet-drawer') : null;
+        if (row && detail && drawer) {
+          const same = !detail.classList.contains('hide') &&
+            !drawer.classList.contains('hide') &&
+            drawer.dataset.openKey === openKey;
+          row.querySelectorAll('.party-minisprites-btn')
+            .forEach(b => b.setAttribute('aria-expanded', 'false'));
+          if (same) {
+            drawer.classList.add('hide');
+            drawer.dataset.openKey = '';
+          } else {
+            drawer.innerHTML = renderTeamSheetHtml(owner, packed);
+            drawer.dataset.openKey = openKey;
+            drawer.classList.remove('hide');
+            teamBtn.setAttribute('aria-expanded', 'true');
+            toggleGameRow(row, true);
+          }
+        }
+        return;
+      }
+
+      const usageTh = target.closest('.usage-table th.sortable');
+      if (usageTh) {
+        const tbl = usageTh.closest('table');
+        const tbody = tbl ? tbl.querySelector('tbody') : null;
+        if (tbl && tbody) {
+          const col = Number(usageTh.getAttribute('data-ucol'));
+          const isNum = usageTh.getAttribute('data-utype') === 'num';
+          const prevCol = Number(tbl.dataset.sortCol || '-1');
+          const prevAsc = tbl.dataset.sortAsc === '1';
+          const asc = prevCol === col ? !prevAsc : !isNum;
+          tbl.dataset.sortCol = String(col);
+          tbl.dataset.sortAsc = asc ? '1' : '0';
+          const rows = Array.from(tbody.querySelectorAll('tr'));
+          rows.sort((a, b) => {
+            const av = (a.children[col] && a.children[col].dataset.val) || '';
+            const bv = (b.children[col] && b.children[col].dataset.val) || '';
+            const cmp = isNum ? Number(av) - Number(bv) : av.localeCompare(bv);
+            return asc ? cmp : -cmp;
+          });
+          rows.forEach(r => tbody.appendChild(r));
+        }
+        return;
+      }
+
       if (target.closest('a')) return;
       const gameRow = target.closest('#games-tbody tr.battle-row');
       if (gameRow) {
         toggleGameRow(gameRow);
+      }
+    });
+
+    document.addEventListener('change', ev => {
+      const target = ev.target instanceof Element ? ev.target : undefined;
+      if (!target) return;
+      const stStage = target.closest('input[data-standings-stage]');
+      if (stStage) {
+        const val = stStage.getAttribute('data-standings-stage');
+        const rrEl = document.getElementById('standings-rr');
+        const sfEl = document.getElementById('standings-sf');
+        if (rrEl) rrEl.classList.toggle('hide', val !== 'rr');
+        if (sfEl) sfEl.classList.toggle('hide', val !== 'sf');
+        return;
+      }
+      const gTab = target.closest('input[data-games-tab]');
+      if (gTab) {
+        const val = gTab.getAttribute('data-games-tab');
+        for (const k of ['completed', 'upcoming', 'usage']) {
+          const pane = document.getElementById('games-tab-' + k);
+          if (pane) pane.classList.toggle('hide', k !== val);
+        }
       }
     });
 
@@ -3288,10 +4567,60 @@ export function renderTournamentPage(opts: {
     </>
   );
 
+  let rrCompleted = 0;
+  for (const p of rrPairs) rrCompleted += p.lowWins + p.highWins + p.ties;
+  let sfCompleted = 0;
+  for (const p of sfPairs) sfCompleted += p.lowWins + p.highWins + p.ties;
+  const completedCount = rrCompleted + sfCompleted;
+
+  const qualification = computeRoundRobinQualification(entrants, rrPairs, t.gamesPerMatchup);
+  const sfSummary = hasSf ? computeSuperfinalSummary(entrants, sfPairs, t.status) : undefined;
+  const teamOutcomes = t.status !== 'scheduled' ? db.getTournamentTeamOutcomes(t.id) : [];
+  const usage = computeTournamentUsageStats(teamOutcomes, t.format);
+
+  // Estimate rolling average match wall-clock duration from completed tournament timestamps.
+  let avgMatchSeconds: number | undefined;
+  if (t.status === 'running' && completedCount > 0) {
+    const elapsed = Math.max(60, nowSec - t.startsAt);
+    avgMatchSeconds = Math.max(15, (elapsed / completedCount) * Math.max(1, t.parallelTables));
+  }
+  const upcoming = computeUpcomingTournamentMatches({
+    entrants,
+    rrPairs,
+    sfSummary,
+    gamesPerMatchup: t.gamesPerMatchup,
+    parallelTables: t.parallelTables,
+    liveTables,
+    status: t.status,
+    avgMatchSeconds,
+  });
+
+  const progressLine: util.Child = t.status === 'running' && rrTotal > 0 ? (() => {
+    const inSf = hasSf && sfSummary !== undefined;
+    const done = inSf ? sfSummary.played : rrCompleted;
+    const total = inSf ? sfSummary.total : rrTotal;
+    const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
+    const rem = Math.max(0, total - done);
+    const etaSec = rem > 0 && avgMatchSeconds !== undefined
+      ? (rem * avgMatchSeconds) / Math.max(1, inSf ? 1 : t.parallelTables)
+      : undefined;
+    return (
+      <>
+        <br />
+        {inSf ? 'Superfinal' : 'Progress'}:{' '}
+        <strong>{done.toLocaleString('en-US')} / {total.toLocaleString('en-US')}</strong>{' '}
+        ({pct}%)
+        {etaSec !== undefined && <> · {formatEtaCompact(etaSec)} remaining</>}
+      </>
+    );
+  })() : undefined;
+
   const standingsNode = renderTournamentStandingsNode({
     tournament: t,
     entrants,
     hasSuperfinal: hasSf,
+    qualification,
+    sfSummary,
     liveTables,
     links,
   });
@@ -3303,16 +4632,14 @@ export function renderTournamentPage(opts: {
     links,
   });
 
-  let completedCount = 0;
-  for (const p of rrPairs) completedCount += p.lowWins + p.highWins + p.ties;
-  for (const p of sfPairs) completedCount += p.lowWins + p.highWins + p.ties;
-
   const logFiles = arena.listTournamentLogFiles(publicDir, t.id);
 
   const gamesNode = renderTournamentGamesNode({
     tournament: t,
     games,
     liveTables,
+    upcoming,
+    usage,
     totalCompletedCount: completedCount,
     links,
     logFiles,
@@ -3389,9 +4716,12 @@ export function renderTournamentPage(opts: {
             preview, <tt>{timer.maxPerTurnSeconds}s/turn</tt>)
           </>
         )}
+        {progressLine}
       </p>
 
       {renderTournamentRulesNode(staticDir, t.id)}
+
+      {renderSuperfinalBannerNode(sfSummary, t.bestOf, links)}
 
       <section id='live' className={broadcastRes.isActive ? undefined : 'hide'}>
         {broadcastRes.node}

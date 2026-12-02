@@ -630,10 +630,43 @@ const PACKED_FORMAT_TEAMS: Record<string, string[][]> = {
   ],
 };
 
+const MOCK_TERRA_TYPES = ['Fire', 'Water', 'Grass', 'Ghost', 'Fairy', 'Steel', 'Dragon', 'Dark'];
+const MOCK_NATURES = ['Adamant', 'Modest', 'Timid', 'Jolly', 'Careful', 'Bold'];
+
 function samplePackedTournamentTeam(format: string, index: number): string {
   const list = PACKED_FORMAT_TEAMS[format] ?? PACKED_FORMAT_TEAMS.gen9ou;
   const species = list[index % list.length];
-  return species.map(n => `|${n}`).join(']');
+  const gen = parseFormatGen(format);
+  const isVgc = format.includes('vgc');
+  const level = isVgc ? '50' : '';
+  return species.map((n, slot) => {
+    const sp = CHAMPIONS_SIM_DEX.species.get(n);
+    const item = gen >= 2 ? VGC_ITEMS[(slot + index) % VGC_ITEMS.length] : '';
+    const ability = gen >= 3 ? (sp.abilities['0'] || '') : '';
+    const moves = getLegalChampionsMoves(sp.name || n).slice(0, 4).join(',');
+    const nature = gen >= 3 ? MOCK_NATURES[(slot + index) % MOCK_NATURES.length] : '';
+    const evs = gen >= 3 ? '252,,4,,252,' : '';
+    const ivs = gen >= 3 && (nature === 'Modest' || nature === 'Timid') ? ',0,,,,' : '';
+    const tera = gen >= 9 && !format.includes('champions')
+      ? `,,,,,${MOCK_TERRA_TYPES[(slot + index) % MOCK_TERRA_TYPES.length]}`
+      : isVgc
+        ? `,,,,,${MOCK_TERRA_TYPES[(slot + index) % MOCK_TERRA_TYPES.length]}`
+        : '';
+    return [
+      '',
+      n,
+      item,
+      ability,
+      moves,
+      nature,
+      evs,
+      '',
+      ivs,
+      '',
+      level,
+      tera,
+    ].join('|');
+  }).join(']');
 }
 
 function parseFormatGen(format: string): number {
@@ -4324,11 +4357,26 @@ export class Runner {
           },
           winHistory: idx === 0
             ? [
-              {turn: 1, p1: 0.52, p2: 0.49},
-              {turn: 2, p1: 0.56, p2: 0.45},
-              {turn: 3, p1: 0.44, p2: 0.61},
-              {turn: 4, p1: 0.58, p2: 0.47},
-              {turn: 5, p1: 0.64, p2: 0.41},
+              {
+                turn: 1, p1: 0.52, p2: 0.49,
+                p1Depth: 6, p1Nodes: 112000, p2Nodes: 24100, p1Nps: 84000, p2Nps: 49000,
+              },
+              {
+                turn: 2, p1: 0.56, p2: 0.45,
+                p1Depth: 7, p1Nodes: 148000, p2Nodes: 29400, p1Nps: 91000, p2Nps: 51000,
+              },
+              {
+                turn: 3, p1: 0.44, p2: 0.61,
+                p1Depth: 8, p1Nodes: 192000, p2Nodes: 44800, p1Nps: 95000, p2Nps: 56000,
+              },
+              {
+                turn: 4, p1: 0.58, p2: 0.47,
+                p1Depth: 7, p1Nodes: 176000, p2Nodes: 35200, p1Nps: 97000, p2Nps: 53000,
+              },
+              {
+                turn: 5, p1: 0.64, p2: 0.41,
+                p1Depth: 7, p1Nodes: 205000, p2Nodes: 38900, p1Nps: 99000, p2Nps: 54000,
+              },
             ]
             : [
               {turn: 1, p1: 0.51},

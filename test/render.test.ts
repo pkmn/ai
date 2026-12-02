@@ -6739,4 +6739,177 @@ describe('CCRL/TCEC parity features', () => {
     expect(multi).toContain('class="ai-chart-view" data-metric="win"');
     expect(multi).toContain('class="ai-chart-view hide" data-metric="depth"');
   });
+
+  test('parsePackedTeamSets and formatPokepaste unpack Showdown packed teams', () => {
+    const packed =
+      'Incineroar||sitrusberry|intimidate|fakeout,flareblitz,partingshot,knockoff|' +
+      'Careful|252,,4,,252,|M|||50|,,,,,Fire]' +
+      'Flutter Mane||boosterenergy|protosynthesis|moonblast,shadowball,icywind,protect|' +
+      'Timid|,,,252,4,252||||50|,,,,,Fairy';
+    const sets = tournaments.parsePackedTeamSets(packed);
+    expect(sets).toHaveLength(2);
+    expect(sets[0].species).toBe('Incineroar');
+    expect(sets[0].item).toBe('Sitrus Berry');
+    expect(sets[0].ability).toBe('Intimidate');
+    expect(sets[0].teraType).toBe('Fire');
+    expect(sets[0].moves).toContain('Fake Out');
+    const paste = tournaments.formatPokepaste(sets);
+    expect(paste).toContain('Incineroar (M) @ Sitrus Berry');
+    expect(paste).toContain('Tera Type: Fire');
+    expect(paste).toContain('- Moonblast');
+  });
+
+  test('computeRoundRobinQualification detects clinched, eliminated, and magic number', () => {
+    const mkEntrant = (versionId: number, points: number): db.TournamentEntrantView => ({
+      tournamentId: '1',
+      versionId,
+      agentId: versionId,
+      agentSlug: `a${versionId}`,
+      agentName: `Agent ${versionId}`,
+      version: '1.0.0',
+      seed: versionId,
+      points,
+      gameWins: points,
+      gameTies: 0,
+      gameLosses: 0,
+      elo: 1500,
+      se: 50,
+      submittedAt: 0,
+      sonnebornBerger: 0,
+    });
+    // 4 entrants, 4 games per matchup => 12 games per entrant.
+    // Entrant 1: 10 played (2 rem), 9.5 pts (max 11.5).
+    // Entrant 2: 11 played (1 rem), 7.5 pts (max 8.5).
+    // Entrant 3: 10 played (2 rem), 5.0 pts (max 7.0) -> cannot catch 1 or 2!
+    // Entrant 4: 9 played (3 rem), 0.0 pts (max 3.0) -> eliminated!
+    const entrants = [
+      mkEntrant(1, 9.5),
+      mkEntrant(2, 7.5),
+      mkEntrant(3, 5.0),
+      mkEntrant(4, 0.0),
+    ];
+    const rrPairs: db.TournamentPairRecord[] = [
+      {lowVersionId: 1, highVersionId: 2, lowWins: 3, highWins: 0, ties: 1},
+      {lowVersionId: 1, highVersionId: 3, lowWins: 3, highWins: 0, ties: 0},
+      {lowVersionId: 1, highVersionId: 4, lowWins: 3, highWins: 0, ties: 0},
+      {lowVersionId: 2, highVersionId: 3, lowWins: 3, highWins: 0, ties: 0},
+      {lowVersionId: 2, highVersionId: 4, lowWins: 4, highWins: 0, ties: 0},
+      {lowVersionId: 3, highVersionId: 4, lowWins: 4, highWins: 0, ties: 0},
+    ];
+    const q = tournaments.computeRoundRobinQualification(entrants, rrPairs, 4);
+    expect(q.get(1)!.status).toBe('clinched');
+    expect(q.get(2)!.status).toBe('clinched');
+    expect(q.get(3)!.status).toBe('eliminated');
+    expect(q.get(4)!.status).toBe('eliminated');
+
+    // Tighter race where 3rd is still contending and 1st needs points to clinch.
+    const tightEntrants = [
+      mkEntrant(1, 5),
+      mkEntrant(2, 4),
+      mkEntrant(3, 3),
+      mkEntrant(4, 0),
+    ];
+    const tightPairs: db.TournamentPairRecord[] = [
+      {lowVersionId: 1, highVersionId: 2, lowWins: 1, highWins: 1, ties: 0},
+      {lowVersionId: 1, highVersionId: 3, lowWins: 2, highWins: 0, ties: 0},
+      {lowVersionId: 1, highVersionId: 4, lowWins: 2, highWins: 0, ties: 0},
+      {lowVersionId: 2, highVersionId: 3, lowWins: 1, highWins: 1, ties: 0},
+      {lowVersionId: 2, highVersionId: 4, lowWins: 2, highWins: 0, ties: 0},
+      {lowVersionId: 3, highVersionId: 4, lowWins: 2, highWins: 0, ties: 0},
+    ];
+    const qt = tournaments.computeRoundRobinQualification(tightEntrants, tightPairs, 4);
+    expect(qt.get(1)!.status).toBe('contending');
+    expect(qt.get(1)!.neededToClinch).toBeGreaterThan(0);
+    expect(qt.get(3)!.status).toBe('contending');
+  });
+
+  test('computeSuperfinalSummary computes clinch line and points needed', () => {
+    const entrants: db.TournamentEntrantView[] = [
+      {
+        tournamentId: '1', versionId: 1, agentId: 1, agentSlug: 'a', agentName: 'Alpha',
+        version: '1.0', seed: 1, points: 10, gameWins: 10, gameTies: 0, gameLosses: 0,
+        elo: 1600, se: 40, submittedAt: 0, sonnebornBerger: 0,
+      },
+      {
+        tournamentId: '1', versionId: 2, agentId: 2, agentSlug: 'b', agentName: 'Beta',
+        version: '1.0', seed: 2, points: 8, gameWins: 8, gameTies: 0, gameLosses: 2,
+        elo: 1550, se: 40, submittedAt: 0, sonnebornBerger: 0,
+      },
+    ];
+    const sfRunning = tournaments.computeSuperfinalSummary(
+      entrants,
+      [{lowVersionId: 1, highVersionId: 2, lowWins: 30, highWins: 20, ties: 4}],
+      'running'
+    )!;
+    expect(sfRunning.total).toBe(100);
+    expect(sfRunning.clinchTarget).toBe(50.5);
+    expect(sfRunning.p1Points).toBe(32);
+    expect(sfRunning.p1Needed).toBe(18.5);
+    expect(sfRunning.clinchedBy).toBeUndefined();
+
+    const sfClinched = tournaments.computeSuperfinalSummary(
+      entrants,
+      [{lowVersionId: 1, highVersionId: 2, lowWins: 50, highWins: 20, ties: 2}],
+      'running'
+    )!;
+    expect(sfClinched.clinchedBy).toBe('p1');
+    expect(sfClinched.p1Needed).toBe(0);
+  });
+
+  test('computeUpcomingTournamentMatches builds Berger schedule excluding played and live', () => {
+    const entrants: db.TournamentEntrantView[] = [1, 2, 3, 4].map(id => ({
+      tournamentId: '2', versionId: id, agentId: id, agentSlug: `a${id}`, agentName: `A${id}`,
+      version: '1.0', seed: id, points: 0, gameWins: 0, gameTies: 0, gameLosses: 0,
+      elo: 1500, se: 50, submittedAt: 0, sonnebornBerger: 0,
+    }));
+    const upcoming = tournaments.computeUpcomingTournamentMatches({
+      entrants,
+      rrPairs: [{lowVersionId: 1, highVersionId: 4, lowWins: 1, highWins: 0, ties: 0}],
+      gamesPerMatchup: 1,
+      parallelTables: 2,
+      liveTables: [{
+        table: 1,
+        label: 'Table 1',
+        stage: 'Round Robin',
+        p1: {
+          name: 'A2', slug: 'a2', version: '1.0', bankSeconds: 100,
+          thinking: false, incrementSeconds: 10,
+        },
+        p2: {
+          name: 'A3', slug: 'a3', version: '1.0', bankSeconds: 100,
+          thinking: false, incrementSeconds: 10,
+        },
+      }],
+      status: 'running',
+      avgMatchSeconds: 120,
+    });
+    // 4 entrants * 3 / 2 = 6 total pairs; 1 played + 1 live = 4 remaining.
+    expect(upcoming).toHaveLength(4);
+    expect(upcoming[0].code).toBe('RR1');
+    expect(upcoming[0].etaSeconds).toBe(60);
+    expect(upcoming[1].etaSeconds).toBe(120);
+  });
+
+  test('computeTournamentUsageStats aggregates usage, items, abilities, tera, and moves', () => {
+    const t1 = 'Incineroar||sitrusberry|intimidate|fakeout,flareblitz||||||50|,,,,,Fire]' +
+      'Flutter Mane||boosterenergy|protosynthesis|moonblast,shadowball||||||50|,,,,,Fairy';
+    const t2 = 'Incineroar||safetygoggles|intimidate|fakeout,partingshot||||||50|,,,,,Ghost]' +
+      'Rillaboom||assaultvest|grassysurge|fakeout,woodhammer||||||50|,,,,,Fire';
+    const usage = tournaments.computeTournamentUsageStats([
+      {p1Team: t1, p2Team: t2, outcome: 'W'},
+      {p1Team: t1, p2Team: t2, outcome: 'T'},
+    ]);
+    const incin = usage.find(u => u.species === 'Incineroar')!;
+    expect(incin.appearances).toBe(4);
+    expect(incin.usagePct).toBeCloseTo(100, 1);
+    expect(incin.topAbility).toBe('Intimidate');
+    expect(incin.topMoves[0]).toBe('Fake Out');
+    const fm = usage.find(u => u.species === 'Flutter Mane')!;
+    expect(fm.appearances).toBe(2);
+    expect(fm.usagePct).toBeCloseTo(50, 1);
+    expect(fm.topItem).toBe('Booster Energy');
+    expect(fm.topAbility).toBe('Protosynthesis');
+    expect(fm.topTera).toBe('Fairy');
+    expect(fm.topMoves).toEqual(['Moonblast', 'Shadow Ball']);
+  });
 });

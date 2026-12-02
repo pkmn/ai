@@ -337,3 +337,39 @@ export function getTournamentCrosstable(
     ties: r.ties as number,
   }));
 }
+
+export interface TournamentTeamOutcomeRow {
+  p1Team?: string;
+  p2Team?: string;
+  outcome?: ratings.GameOutcome;
+  completedAt?: number;
+}
+
+export function getTournamentTeamOutcomes(
+  db: DatabaseSync,
+  tournamentId: string
+): TournamentTeamOutcomeRow[] {
+  const rows = db
+    .prepare(
+      `
+      SELECT p1_team, p2_team, outcome, completed_at
+      FROM tournament_matches
+      WHERE tournament_id = ?
+        AND status = 'completed'
+      ORDER BY completed_at ASC, id ASC
+      `
+    )
+    .all(tournamentId) as Array<{
+    p1_team: string | null;
+    p2_team: string | null;
+    outcome: ratings.GameOutcome | null;
+    completed_at: number | null;
+  }>;
+
+  return rows.map(r => ({
+    p1Team: r.p1_team ?? undefined,
+    p2Team: r.p2_team ?? undefined,
+    outcome: r.outcome ?? undefined,
+    completedAt: r.completed_at ?? undefined,
+  }));
+}

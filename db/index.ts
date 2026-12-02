@@ -1098,6 +1098,12 @@ export class Database extends SqliteDatabase {
     return tournamentMatches.getTournamentCrosstable(this.db, tournamentId, stage);
   }
 
+  getTournamentTeamOutcomes(
+    tournamentId: string
+  ): tournamentMatches.TournamentTeamOutcomeRow[] {
+    return tournamentMatches.getTournamentTeamOutcomes(this.db, tournamentId);
+  }
+
   getSurveyResponse(discordId: string): surveyResponses.SurveyResponseRow | undefined {
     return surveyResponses.getSurveyResponse(this.db, discordId);
   }
