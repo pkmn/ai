@@ -2129,7 +2129,6 @@ export function buildAgentProfileDocument(opts: {
       ladder: l,
       entries: db.getLeaderboardEntries(l.id),
       links: {resolve: () => undefined},
-      nowSec: Math.floor(Date.now() / 1000),
     });
     return {
       key: ladderKeys[i],
@@ -2368,7 +2367,6 @@ function buildLadderProfileBundle(opts: {
     ladder: l,
     entries: allEntries,
     links: statsLinks,
-    nowSec,
   });
   const vstats: Record<string, VersionDynamicStats> = {
     all: buildAllVersionsDynamicStats(
@@ -2405,7 +2403,6 @@ function buildLadderProfileBundle(opts: {
         ladder: l,
         entries: allEntries,
         links: statsLinks,
-        nowSec,
         versionId: e.versionId,
       });
       const verPoolNode = arenaStats.renderProfilePoolSection(verMetrics);

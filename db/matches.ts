@@ -224,6 +224,55 @@ export function resolveMatchDuration(input: {
   return {seconds: Math.max(0, input.estimatedSeconds), estimated: true};
 }
 
+function resolveRawMatchTiming(r: Record<string, unknown>): {
+  p1ThinkSeconds: number;
+  p2ThinkSeconds: number;
+  wallSeconds: number;
+  wallEstimated: boolean;
+} {
+  const g1Turns = r.game1_turns as number;
+  const g2Turns = r.game2_turns as number;
+  const p1ThinkSeconds =
+    estimateSideGameThinkSeconds(
+      g1Turns,
+      r.p1_game1_init_millis as number,
+      (r.p1_game1_team_preview_millis as number | null) ?? undefined,
+      r.p1_game1_mean_turn_millis as number
+    ) +
+    estimateSideGameThinkSeconds(
+      g2Turns,
+      r.p1_game2_init_millis as number,
+      (r.p1_game2_team_preview_millis as number | null) ?? undefined,
+      r.p1_game2_mean_turn_millis as number
+    );
+  const p2ThinkSeconds =
+    estimateSideGameThinkSeconds(
+      g1Turns,
+      r.p2_game1_init_millis as number,
+      (r.p2_game1_team_preview_millis as number | null) ?? undefined,
+      r.p2_game1_mean_turn_millis as number
+    ) +
+    estimateSideGameThinkSeconds(
+      g2Turns,
+      r.p2_game2_init_millis as number,
+      (r.p2_game2_team_preview_millis as number | null) ?? undefined,
+      r.p2_game2_mean_turn_millis as number
+    );
+  const dur = resolveMatchDuration({
+    startedAt: (r.started_at as number | null) ?? undefined,
+    completedAt: r.completed_at as number,
+    game1DurationMillis: (r.game1_duration_millis as number | null) ?? undefined,
+    game2DurationMillis: (r.game2_duration_millis as number | null) ?? undefined,
+    estimatedSeconds: p1ThinkSeconds + p2ThinkSeconds,
+  });
+  return {
+    p1ThinkSeconds,
+    p2ThinkSeconds,
+    wallSeconds: dur.seconds,
+    wallEstimated: dur.estimated,
+  };
+}
+
 export interface MatchesPageQuery {
   slot?: string;
   ladderId?: string;
@@ -790,26 +839,7 @@ function mapRecentMatchRow(r: Record<string, unknown>): RecentMatchView {
   const game1Turns = r.game1_turns as number;
   const game2Turns = r.game2_turns as number;
   const completedAt = r.completed_at as number;
-  const estSeconds =
-    estimateSideGameThinkSeconds(
-      game1Turns, g1P1.initMillis, g1P1.teamPreviewMillis, g1P1.meanTurnMillis
-    ) +
-    estimateSideGameThinkSeconds(
-      game1Turns, g1P2.initMillis, g1P2.teamPreviewMillis, g1P2.meanTurnMillis
-    ) +
-    estimateSideGameThinkSeconds(
-      game2Turns, g2P1.initMillis, g2P1.teamPreviewMillis, g2P1.meanTurnMillis
-    ) +
-    estimateSideGameThinkSeconds(
-      game2Turns, g2P2.initMillis, g2P2.teamPreviewMillis, g2P2.meanTurnMillis
-    );
-  const dur = resolveMatchDuration({
-    startedAt,
-    completedAt,
-    game1DurationMillis,
-    game2DurationMillis,
-    estimatedSeconds: estSeconds,
-  });
+  const timing = resolveRawMatchTiming(r);
   return {
     id: r.id as string,
     ladderId: r.ladder_id as string,
@@ -875,8 +905,8 @@ function mapRecentMatchRow(r: Record<string, unknown>): RecentMatchView {
       },
     ],
     ...(startedAt !== undefined ? {startedAt} : {}),
-    durationSeconds: Math.round(dur.seconds),
-    durationEstimated: dur.estimated,
+    durationSeconds: Math.round(timing.wallSeconds),
+    durationEstimated: timing.wallEstimated,
     completedAt,
   };
 }
@@ -1266,8 +1296,6 @@ export interface MatchMetricRow {
   game2EndReason: string;
   p1EloBefore?: number;
   p2EloBefore?: number;
-  p1InitMillis: number;
-  p2InitMillis: number;
   p1TeamPreviewMillis?: number;
   p2TeamPreviewMillis?: number;
   p1MeanTurnMillis: number;
@@ -1354,10 +1382,6 @@ export function getMatchMetrics(
   return rows.map(r => {
     const g1Turns = r.game1_turns as number;
     const g2Turns = r.game2_turns as number;
-    const p1G1Init = r.p1_game1_init_millis as number;
-    const p1G2Init = r.p1_game2_init_millis as number;
-    const p2G1Init = r.p2_game1_init_millis as number;
-    const p2G2Init = r.p2_game2_init_millis as number;
     const p1G1Preview = (r.p1_game1_team_preview_millis as number | null) ?? undefined;
     const p1G2Preview = (r.p1_game2_team_preview_millis as number | null) ?? undefined;
     const p2G1Preview = (r.p2_game1_team_preview_millis as number | null) ?? undefined;
@@ -1366,25 +1390,10 @@ export function getMatchMetrics(
     const p1G2Turn = r.p1_game2_mean_turn_millis as number;
     const p2G1Turn = r.p2_game1_mean_turn_millis as number;
     const p2G2Turn = r.p2_game2_mean_turn_millis as number;
-    const p1ThinkSeconds =
-      estimateSideGameThinkSeconds(g1Turns, p1G1Init, p1G1Preview, p1G1Turn) +
-      estimateSideGameThinkSeconds(g2Turns, p1G2Init, p1G2Preview, p1G2Turn);
-    const p2ThinkSeconds =
-      estimateSideGameThinkSeconds(g1Turns, p2G1Init, p2G1Preview, p2G1Turn) +
-      estimateSideGameThinkSeconds(g2Turns, p2G2Init, p2G2Preview, p2G2Turn);
+    const timing = resolveRawMatchTiming(r);
     const p1TeamPreviewMillis = meanOptional(p1G1Preview, p1G2Preview);
     const p2TeamPreviewMillis = meanOptional(p2G1Preview, p2G2Preview);
-    const startedAt = (r.started_at as number | null) ?? undefined;
-    const game1DurationMillis = (r.game1_duration_millis as number | null) ?? undefined;
-    const game2DurationMillis = (r.game2_duration_millis as number | null) ?? undefined;
     const completedAt = r.completed_at as number;
-    const dur = resolveMatchDuration({
-      startedAt,
-      completedAt,
-      game1DurationMillis,
-      game2DurationMillis,
-      estimatedSeconds: p1ThinkSeconds + p2ThinkSeconds,
-    });
     return {
       id: r.id as string,
       ladderId: r.ladder_id as string,
@@ -1411,16 +1420,14 @@ export function getMatchMetrics(
       game2EndReason: r.game2_end_reason as string,
       p1EloBefore: (r.p1_elo_before as number | null) ?? undefined,
       p2EloBefore: (r.p2_elo_before as number | null) ?? undefined,
-      p1InitMillis: (p1G1Init + p1G2Init) / 2,
-      p2InitMillis: (p2G1Init + p2G2Init) / 2,
       p1TeamPreviewMillis,
       p2TeamPreviewMillis,
       p1MeanTurnMillis: (p1G1Turn + p1G2Turn) / 2,
       p2MeanTurnMillis: (p2G1Turn + p2G2Turn) / 2,
-      p1ThinkSeconds,
-      p2ThinkSeconds,
-      wallSeconds: dur.seconds,
-      wallEstimated: dur.estimated,
+      p1ThinkSeconds: timing.p1ThinkSeconds,
+      p2ThinkSeconds: timing.p2ThinkSeconds,
+      wallSeconds: timing.wallSeconds,
+      wallEstimated: timing.wallEstimated,
       game1WinHistory: parseWinHistoryJson(r.game1_win_history),
       game2WinHistory: parseWinHistoryJson(r.game2_win_history),
       completedAt,
@@ -1455,40 +1462,7 @@ export function getRecentUtilizationSummary(
 
   let matchSeconds = 0;
   for (const r of matchRows) {
-    const g1Turns = r.game1_turns as number;
-    const g2Turns = r.game2_turns as number;
-    const est =
-      estimateSideGameThinkSeconds(
-        g1Turns,
-        r.p1_game1_init_millis as number,
-        (r.p1_game1_team_preview_millis as number | null) ?? undefined,
-        r.p1_game1_mean_turn_millis as number
-      ) +
-      estimateSideGameThinkSeconds(
-        g1Turns,
-        r.p2_game1_init_millis as number,
-        (r.p2_game1_team_preview_millis as number | null) ?? undefined,
-        r.p2_game1_mean_turn_millis as number
-      ) +
-      estimateSideGameThinkSeconds(
-        g2Turns,
-        r.p1_game2_init_millis as number,
-        (r.p1_game2_team_preview_millis as number | null) ?? undefined,
-        r.p1_game2_mean_turn_millis as number
-      ) +
-      estimateSideGameThinkSeconds(
-        g2Turns,
-        r.p2_game2_init_millis as number,
-        (r.p2_game2_team_preview_millis as number | null) ?? undefined,
-        r.p2_game2_mean_turn_millis as number
-      );
-    matchSeconds += resolveMatchDuration({
-      startedAt: (r.started_at as number | null) ?? undefined,
-      completedAt: r.completed_at as number,
-      game1DurationMillis: (r.game1_duration_millis as number | null) ?? undefined,
-      game2DurationMillis: (r.game2_duration_millis as number | null) ?? undefined,
-      estimatedSeconds: est,
-    }).seconds;
+    matchSeconds += resolveRawMatchTiming(r).wallSeconds;
   }
 
   const smokeRow = db.prepare(`

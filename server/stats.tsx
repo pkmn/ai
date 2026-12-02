@@ -36,7 +36,6 @@ export interface LadderSummary {
   matches: number;
   matches24h: number;
   avgPerDay7d: number;
-  avgPerDayAll: number;
   avgMatchSeconds: number;
   medianMatchSeconds: number;
   p95MatchSeconds: number;
@@ -46,13 +45,6 @@ export interface LadderSummary {
   arenaSharePercent: number;
   cleanPercent: number;
   p1SlotWinPercent?: number;
-  upsetRatePercent?: number;
-  biggestUpset?: {
-    matchId: string;
-    winner: string;
-    loser: string;
-    eloDiff: number;
-  };
 }
 
 export interface AgentComputeRow {
@@ -68,7 +60,6 @@ export interface AgentComputeRow {
   sharePercent: number;
   thinkSeconds: number;
   thinkPercent: number;
-  initMillis: number;
   teamPreviewMillis?: number;
   meanTurnMillis: number;
   avgTurns: number;
@@ -147,14 +138,11 @@ export interface ArenaData {
   totalTurns: number;
   matches24h: number;
   avgPerDay7d: number;
-  avgPerDayAll: number;
   avgMatchSeconds: number;
   medianMatchSeconds: number;
   p95MatchSeconds: number;
   totalWallSeconds: number;
   runnerActivePercent7d: number;
-  runnerActiveHours7d: number;
-  runnerWindowHours7d: number;
   cleanPercent: number;
   ladders: LadderSummary[];
   daily: LadderThroughputDay[];
@@ -209,7 +197,7 @@ const ENDING_META: ReadonlyArray<{reason: string; label: string; color: string}>
   {reason: 'invalid-choice', label: 'Invalid Choice', color: 'var(--ai-p2)'},
 ];
 
-export function ladderColor(slot: string, index = 0): string {
+function ladderColor(slot: string, index = 0): string {
   return LADDER_COLORS[slot] ?? FALLBACK_COLORS[index % FALLBACK_COLORS.length];
 }
 
@@ -223,7 +211,7 @@ export function formatDuration(seconds: number): string {
   return rem > 0 ? `${m}m ${String(rem).padStart(2, '0')}s` : `${m}m`;
 }
 
-export function formatHours(seconds: number): string {
+function formatHours(seconds: number): string {
   const h = seconds / 3600;
   if (h < 0.05) return `${Math.max(0, Math.round(seconds / 60))}m`;
   if (h < 10) return `${h.toFixed(1)}h`;
@@ -353,7 +341,6 @@ interface AgentAccum {
   brierGames: number;
   cleanGames: number;
   totalGames: number;
-  initSum: number;
   previewSum: number;
   previewMatches: number;
   turnMillisSum: number;
@@ -395,7 +382,6 @@ function aggregateAgents(
         brierGames: 0,
         cleanGames: 0,
         totalGames: 0,
-        initSum: 0,
         previewSum: 0,
         previewMatches: 0,
         turnMillisSum: 0,
@@ -421,7 +407,6 @@ function aggregateAgents(
       slug: string;
       name: string;
       version: string;
-      initMillis: number;
       teamPreviewMillis?: number;
       meanTurnMillis: number;
       thinkSeconds: number;
@@ -435,7 +420,6 @@ function aggregateAgents(
         slug: m.p1Slug,
         name: m.p1Name,
         version: m.p1Version,
-        initMillis: m.p1InitMillis,
         teamPreviewMillis: m.p1TeamPreviewMillis,
         meanTurnMillis: m.p1MeanTurnMillis,
         thinkSeconds: m.p1ThinkSeconds,
@@ -449,7 +433,6 @@ function aggregateAgents(
         slug: m.p2Slug,
         name: m.p2Name,
         version: m.p2Version,
-        initMillis: m.p2InitMillis,
         teamPreviewMillis: m.p2TeamPreviewMillis,
         meanTurnMillis: m.p2MeanTurnMillis,
         thinkSeconds: m.p2ThinkSeconds,
@@ -463,7 +446,6 @@ function aggregateAgents(
       acc.matches++;
       acc.wallSeconds += m.wallSeconds;
       acc.thinkSeconds += s.thinkSeconds;
-      acc.initSum += s.initMillis;
       if (s.teamPreviewMillis !== undefined) {
         acc.previewSum += s.teamPreviewMillis;
         acc.previewMatches++;
@@ -508,7 +490,6 @@ function aggregateAgents(
     const champ = filterVersionId === undefined ? championByAgent.get(acc.agentId) : undefined;
     const elo = champ?.elo ?? acc.elo;
     const eloSe = champ?.se ?? acc.eloSe;
-    const initMillis = acc.matches > 0 ? acc.initSum / acc.matches : 0;
     const teamPreviewMillis = acc.previewMatches > 0
       ? acc.previewSum / acc.previewMatches
       : undefined;
@@ -528,7 +509,6 @@ function aggregateAgents(
       thinkPercent: acc.wallSeconds > 0
         ? Math.min(100, (acc.thinkSeconds / acc.wallSeconds) * 100)
         : 0,
-      initMillis: Math.round(initMillis),
       ...(teamPreviewMillis !== undefined
         ? {teamPreviewMillis: Math.round(teamPreviewMillis)}
         : {}),
@@ -560,9 +540,6 @@ function summarizeLadderMatches(
   let turnsSum = 0;
   let splits = 0;
   let slot1Score = 0;
-  let upsetDecisive = 0;
-  let upsetCount = 0;
-  let biggestUpset: LadderSummary['biggestUpset'];
   const durations: number[] = [];
 
   for (const m of matches) {
@@ -574,28 +551,6 @@ function summarizeLadderMatches(
     if (m.category === 'WL' || m.category === 'LW' || m.category === 'TT') splits++;
     // Game 1: P1 is in slot p1; Game 2: P2 is in slot p1 (so P1 winning G2 means slot p1 lost).
     slot1Score += outcomeScore(m.game1Outcome) + (1 - outcomeScore(m.game2Outcome));
-
-    if (m.p1EloBefore !== undefined && m.p2EloBefore !== undefined) {
-      const gap = Math.abs(m.p1EloBefore - m.p2EloBefore);
-      const t = ratings.toTernaryMatchOutcome(m.category);
-      if (gap >= 25 && t.p1 !== 'T') {
-        upsetDecisive++;
-        const p1Favored = m.p1EloBefore > m.p2EloBefore;
-        const upset = (p1Favored && t.p1 === 'L') || (!p1Favored && t.p1 === 'W');
-        if (upset) {
-          upsetCount++;
-          const diff = Math.round(gap);
-          if (!biggestUpset || diff > biggestUpset.eloDiff) {
-            biggestUpset = {
-              matchId: m.id,
-              winner: t.p1 === 'W' ? m.p1Name : m.p2Name,
-              loser: t.p1 === 'W' ? m.p2Name : m.p1Name,
-              eloDiff: diff,
-            };
-          }
-        }
-      }
-    }
   }
 
   durations.sort((a, b) => a - b);
@@ -616,7 +571,6 @@ function summarizeLadderMatches(
     matches: total,
     matches24h,
     avgPerDay7d: total > 0 ? matches7d / window7dDays : 0,
-    avgPerDayAll: total > 0 ? total / spanDays : 0,
     avgMatchSeconds: total > 0 ? wallSeconds / total : 0,
     medianMatchSeconds: quantile(durations, 0.5),
     p95MatchSeconds: quantile(durations, 0.95),
@@ -626,8 +580,6 @@ function summarizeLadderMatches(
     arenaSharePercent: denom > 0 ? (wallSeconds / denom) * 100 : 0,
     cleanPercent,
     ...(total > 0 ? {p1SlotWinPercent: (slot1Score / (total * 2)) * 100} : {}),
-    ...(upsetDecisive > 0 ? {upsetRatePercent: (upsetCount / upsetDecisive) * 100} : {}),
-    ...(biggestUpset ? {biggestUpset} : {}),
   };
 }
 
@@ -1191,7 +1143,6 @@ export function computeArena(opts: {
     totalTurns,
     matches24h,
     avgPerDay7d: totalMatches > 0 ? matches7d / window7dDays : 0,
-    avgPerDayAll: totalMatches > 0 ? totalMatches / spanDays : 0,
     avgMatchSeconds: totalMatches > 0 ? totalWallSeconds / totalMatches : 0,
     medianMatchSeconds: quantile(durations, 0.5),
     p95MatchSeconds: quantile(durations, 0.95),
@@ -1199,8 +1150,6 @@ export function computeArena(opts: {
     runnerActivePercent7d: totalMatches > 0
       ? Math.min(100, (activeSec7d / windowSec7d) * 100)
       : 0,
-    runnerActiveHours7d: activeSec7d / 3600,
-    runnerWindowHours7d: windowSec7d / 3600,
     cleanPercent,
     ladders: ladderSummaries,
     daily,
@@ -1257,7 +1206,6 @@ export function computeAgentLadder(opts: {
   ladder: db.LadderRow;
   entries: readonly db.LeaderboardEntryView[];
   links: AgentLink;
-  nowSec: number;
   versionId?: number;
 }): AgentLadderMetrics | undefined {
   const {db: database, agent, ladder, entries, links, versionId} = opts;
