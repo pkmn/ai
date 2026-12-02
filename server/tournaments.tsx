@@ -862,7 +862,8 @@ export interface RoundRobinQualification {
 export function computeRoundRobinQualification(
   entrants: readonly db.TournamentEntrantView[],
   rrPairs: readonly db.TournamentPairRecord[],
-  gamesPerMatchup: number
+  gamesPerMatchup: number,
+  sfParticipants?: ReadonlySet<number>
 ): Map<number, RoundRobinQualification> {
   const out = new Map<number, RoundRobinQualification>();
   const n = entrants.length;
@@ -886,6 +887,19 @@ export function computeRoundRobinQualification(
       maxPossible: e.points + remaining,
     };
   });
+
+  if (sfParticipants && sfParticipants.size > 0) {
+    for (const r of rows) {
+      out.set(r.versionId, {
+        versionId: r.versionId,
+        played: r.played,
+        remaining: r.remaining,
+        maxPossible: r.maxPossible,
+        status: sfParticipants.has(r.versionId) ? 'clinched' : 'eliminated',
+      });
+    }
+    return out;
+  }
 
   if (n <= 2) {
     for (const r of rows) {
@@ -956,6 +970,7 @@ export interface SuperfinalSummary {
   played: number;
   total: number;
   clinchTarget: number;
+  completed: boolean;
   clinchedBy?: 'p1' | 'p2';
   p1Needed: number;
   p2Needed: number;
@@ -968,6 +983,7 @@ export function computeSuperfinalSummary(
 ): SuperfinalSummary | undefined {
   if (entrants.length < 2) return undefined;
   const byVer = new Map(entrants.map(e => [e.versionId, e]));
+  const orderByVer = new Map(entrants.map((e, idx) => [e.versionId, idx]));
   const sfPair = sfPairs[0];
   let p1: db.TournamentEntrantView | undefined;
   let p2: db.TournamentEntrantView | undefined;
@@ -979,9 +995,8 @@ export function computeSuperfinalSummary(
     const low = byVer.get(sfPair.lowVersionId);
     const high = byVer.get(sfPair.highVersionId);
     if (!low || !high) return undefined;
-    // Order finalist 1 first by higher tournament rank (or points) for consistent display.
-    const lowFirst = (low.finalRank ?? 999) <= (high.finalRank ?? 999) &&
-      (low.finalRank !== undefined || low.points >= high.points);
+    // Follow `entrants` ordering (already sorted by final_rank, points, S-B, Elo, seed).
+    const lowFirst = (orderByVer.get(low.versionId) ?? 0) <= (orderByVer.get(high.versionId) ?? 0);
     p1 = lowFirst ? low : high;
     p2 = lowFirst ? high : low;
     p1Wins = lowFirst ? sfPair.lowWins : sfPair.highWins;
@@ -993,19 +1008,24 @@ export function computeSuperfinalSummary(
   }
 
   const played = p1Wins + p2Wins + ties;
-  const total = status === 'completed' && played > 0 ? played : Math.max(100, played);
   const p1Points = p1Wins + 0.5 * ties;
   const p2Points = p2Wins + 0.5 * ties;
+  const completed = status === 'completed';
+  // Preserve the 100-game series denominator when a Superfinal finishes early by clinching 50.5,
+  // while still supporting shorter completed test/custom series.
+  const total = completed && played > 0
+    ? (p1Points >= 50.5 || p2Points >= 50.5 ? Math.max(100, played) : played)
+    : Math.max(100, played);
   const clinchTarget = total / 2 + 0.5;
   const clinchedBy = p1Points >= clinchTarget
     ? 'p1'
     : p2Points >= clinchTarget
       ? 'p2'
-      : status === 'completed' && p1Points !== p2Points
+      : completed && p1Points !== p2Points
         ? (p1Points > p2Points ? 'p1' : 'p2')
         : undefined;
-  const p1Needed = clinchedBy ? 0 : Math.max(0, clinchTarget - p1Points);
-  const p2Needed = clinchedBy ? 0 : Math.max(0, clinchTarget - p2Points);
+  const p1Needed = clinchedBy || completed ? 0 : Math.max(0, clinchTarget - p1Points);
+  const p2Needed = clinchedBy || completed ? 0 : Math.max(0, clinchTarget - p2Points);
 
   return {
     p1,
@@ -1018,6 +1038,7 @@ export function computeSuperfinalSummary(
     played,
     total,
     clinchTarget,
+    completed,
     ...(clinchedBy ? {clinchedBy} : {}),
     p1Needed,
     p2Needed,
@@ -1077,7 +1098,7 @@ export function computeUpcomingTournamentMatches(opts: {
 
   const livePairCounts = new Map<string, number>();
   for (const tb of liveTables) {
-    if (!tb.p1 || !tb.p2) continue;
+    if (tb.stage === 'Superfinal' || !tb.p1 || !tb.p2) continue;
     const a = entrants.find(e => e.agentSlug === tb.p1!.slug || e.agentName === tb.p1!.name);
     const b = entrants.find(e => e.agentSlug === tb.p2!.slug || e.agentName === tb.p2!.name);
     if (!a || !b) continue;
@@ -1533,9 +1554,13 @@ function renderSuperfinalBannerNode(
     clinchText = `${sf.p1.agentName} clinched`;
   } else if (sf.clinchedBy === 'p2') {
     clinchText = `${sf.p2.agentName} clinched`;
+  } else if (sf.completed) {
+    clinchText = 'Series tied';
+  } else if (sf.p1Points === sf.p2Points) {
+    clinchText = `First to ${fmtPts(sf.clinchTarget)} · Tied, ${fmtPts(sf.p1Needed)} needed`;
   } else {
-    const leader = sf.p1Points >= sf.p2Points ? sf.p1.agentName : sf.p2.agentName;
-    const needed = sf.p1Points >= sf.p2Points ? sf.p1Needed : sf.p2Needed;
+    const leader = sf.p1Points > sf.p2Points ? sf.p1.agentName : sf.p2.agentName;
+    const needed = sf.p1Points > sf.p2Points ? sf.p1Needed : sf.p2Needed;
     clinchText = `First to ${fmtPts(sf.clinchTarget)} · ${leader} needs ${fmtPts(needed)}`;
   }
 
@@ -4573,8 +4598,16 @@ export function renderTournamentPage(opts: {
   for (const p of sfPairs) sfCompleted += p.lowWins + p.highWins + p.ties;
   const completedCount = rrCompleted + sfCompleted;
 
-  const qualification = computeRoundRobinQualification(entrants, rrPairs, t.gamesPerMatchup);
   const sfSummary = hasSf ? computeSuperfinalSummary(entrants, sfPairs, t.status) : undefined;
+  const sfParticipants = sfSummary
+    ? new Set([sfSummary.p1.versionId, sfSummary.p2.versionId])
+    : undefined;
+  const qualification = computeRoundRobinQualification(
+    entrants,
+    rrPairs,
+    t.gamesPerMatchup,
+    sfParticipants
+  );
   const teamOutcomes = t.status !== 'scheduled' ? db.getTournamentTeamOutcomes(t.id) : [];
   const usage = computeTournamentUsageStats(teamOutcomes, t.format);
 
