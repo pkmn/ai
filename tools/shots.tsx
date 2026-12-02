@@ -554,12 +554,30 @@ export function buildScenarios(wikiSha: string): Scenario[] {
         info: {win: 0.412, nodes: 31500, nps: 52000},
       },
       winHistory: [
-        {turn: 1, p1: 0.51, p2: 0.49},
-        {turn: 2, p1: 0.58, p2: 0.44},
-        {turn: 3, p1: 0.55, p2: 0.48},
-        {turn: 4, p1: 0.47, p2: 0.56},
-        {turn: 5, p1: 0.59, p2: 0.45},
-        {turn: 6, p1: 0.634, p2: 0.412},
+        {
+          turn: 1, p1: 0.51, p2: 0.49,
+          p1Depth: 5, p1Nodes: 88000, p2Nodes: 19200, p1Nps: 81000, p2Nps: 45000,
+        },
+        {
+          turn: 2, p1: 0.58, p2: 0.44,
+          p1Depth: 6, p1Nodes: 109000, p2Nodes: 23400, p1Nps: 87000, p2Nps: 48000,
+        },
+        {
+          turn: 3, p1: 0.55, p2: 0.48,
+          p1Depth: 6, p1Nodes: 121000, p2Nodes: 26800, p1Nps: 90000, p2Nps: 50000,
+        },
+        {
+          turn: 4, p1: 0.47, p2: 0.56,
+          p1Depth: 7, p1Nodes: 164000, p2Nodes: 35100, p1Nps: 93000, p2Nps: 54000,
+        },
+        {
+          turn: 5, p1: 0.59, p2: 0.45,
+          p1Depth: 6, p1Nodes: 132000, p2Nodes: 29400, p1Nps: 94000, p2Nps: 51000,
+        },
+        {
+          turn: 6, p1: 0.634, p2: 0.412,
+          p1Depth: 6, p1Nodes: 142000, p2Nodes: 31500, p1Nps: 95000, p2Nps: 52000,
+        },
       ],
     },
   };

@@ -841,7 +841,7 @@ describe('TimeSlicedArenaGame', () => {
 
     const committed = coalescer.commitTurn('p1', 1);
     expect(committed).toEqual({win: 0.64, nodes: 5000});
-    expect(coalescer.getWinHistory()).toEqual([{turn: 1, p1: 0.64}]);
+    expect(coalescer.getWinHistory()).toEqual([{turn: 1, p1: 0.64, p1Nodes: 5000}]);
 
     nowMillis += 100;
     expect(interceptP1('/info {"win":0.61,"depth":6,"seldepth":14}')).toBe(true);

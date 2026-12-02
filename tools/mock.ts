@@ -786,11 +786,21 @@ function buildMockGameWinHistory(opts: {
       const err = Math.sin(turn * 1.3 + salt * 2.1) * p1Prof.noise * (1 - progress * 0.35);
       point.p1 = round(clamp(0.5 + (target - 0.5) * Math.pow(progress, p1Prof.power) +
         sharedWave + err));
+      if (!coarse) {
+        point.p1Depth = 6 + ((turn + salt) % 4);
+        point.p1Nodes = 80_000 + Math.round(((turn * 19_000 + salt * 7_100) % 140_000));
+        point.p1Nps = 68_000 + Math.round(((turn * 7_300 + salt * 4_100) % 45_000));
+      }
     }
     if (p2Prof) {
       const err = Math.cos(turn * 1.1 + salt * 2.7) * p2Prof.noise * (1 - progress * 0.35);
       point.p2 = round(clamp(0.5 + ((1 - target) - 0.5) * Math.pow(progress, p2Prof.power) -
         sharedWave + err));
+      if (!coarse) {
+        point.p2Depth = 5 + ((turn + salt * 2) % 3);
+        point.p2Nodes = 32_000 + Math.round(((turn * 11_000 + salt * 5_300) % 75_000));
+        point.p2Nps = 41_000 + Math.round(((turn * 5_900 + salt * 3_700) % 32_000));
+      }
     }
     points.push(point);
   }
@@ -3540,6 +3550,34 @@ export class Runner {
           pick = ratings.toPickBreakdown(pair, mmLadder.aging.multiplier);
         }
       }
+      const liveWinHistory = buildMockGameWinHistory({
+        format: ladder.format,
+        turns: Math.max(1, turn),
+        outcome: 'W',
+        endReason: 'win',
+        salt: p1.agentId * 31 + p2.agentId * 17 + game,
+        coarse: !isPublicLive,
+        p1Slug: p1.agentSlug,
+        p2Slug: p2.agentSlug,
+      });
+      const latestPt = liveWinHistory?.[liveWinHistory.length - 1];
+      const p1LiveInfo: arena.PublicAgentInfo | undefined = latestPt?.p1 !== undefined
+        ? {
+          win: latestPt.p1,
+          ...(isPublicLive && latestPt.p1Depth !== undefined ? {depth: latestPt.p1Depth} : {}),
+          ...(isPublicLive && latestPt.p1Nodes !== undefined ? {nodes: latestPt.p1Nodes} : {}),
+          ...(isPublicLive && latestPt.p1Nps !== undefined ? {nps: latestPt.p1Nps} : {}),
+        }
+        : undefined;
+      const p2LiveInfo: arena.PublicAgentInfo | undefined = latestPt?.p2 !== undefined
+        ? {
+          win: latestPt.p2,
+          ...(isPublicLive && latestPt.p2Depth !== undefined ? {depth: latestPt.p2Depth} : {}),
+          ...(isPublicLive && latestPt.p2Nodes !== undefined ? {nodes: latestPt.p2Nodes} : {}),
+          ...(isPublicLive && latestPt.p2Nps !== undefined ? {nps: latestPt.p2Nps} : {}),
+        }
+        : undefined;
+
       const liveMatch: arena.LiveMatch = {
         heartbeatSeq: this.state.heartbeatSeq,
         matchId,
@@ -3554,6 +3592,8 @@ export class Runner {
         turnStartedAt: this.state.now - 4,
         turnBudgetSeconds: Math.min(timer.maxPerTurnSeconds, activeBank),
         incrementSeconds: inc,
+        ...(!isPublicLive ? {coarseTelemetry: true} : {}),
+        ...(liveWinHistory ? {winHistory: liveWinHistory} : {}),
         ...(game === 2
           ? {
             game1Summary: {
@@ -3619,6 +3659,7 @@ export class Runner {
           gpuPercent: 90,
           ...(p1Team ? {team: p1Team} : {}),
           ...(!isPublicLive ? {pokemon: buildLivePokemon('p1')} : {}),
+          ...(p1LiveInfo ? {info: p1LiveInfo} : {}),
         },
         p2: {
           slug: p2.agentSlug,
@@ -3631,6 +3672,7 @@ export class Runner {
           cpuCores: 3.5,
           ...(p2Team ? {team: p2Team} : {}),
           ...(!isPublicLive ? {pokemon: buildLivePokemon('p2')} : {}),
+          ...(p2LiveInfo ? {info: p2LiveInfo} : {}),
         },
       };
 

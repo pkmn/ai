@@ -6685,3 +6685,49 @@ describe('Matchmaking observability on /arena/battles/ and /arena/ladders/', () 
     expect(svHtml).not.toContain('<section id="matchmaking">');
   });
 });
+
+describe('CCRL/TCEC parity features', () => {
+  test('renderAiWinChartHtml auto-hides metric switcher when only win% is present', () => {
+    const winOnly = render.renderAiWinChartHtml([
+      {turn: 1, p1: 0.52, p2: 0.48},
+      {turn: 2, p1: 0.61, p2: 0.39},
+    ]);
+    expect(winOnly).toContain('Win probability');
+    expect(winOnly).not.toContain('ai-metric-btn');
+    expect(winOnly).not.toContain('data-ai-metric="depth"');
+  });
+
+  test('renderAiWinChartHtml renders multi-metric tabs and views when telemetry exists', () => {
+    const multi = render.renderAiWinChartHtml([
+      {
+        turn: 1,
+        p1: 0.52,
+        p2: 0.48,
+        p1Depth: 6,
+        p2Depth: 5,
+        p1Nodes: 12000,
+        p2Nodes: 9500,
+        p1Nps: 8400,
+        p2Nps: 6200,
+      },
+      {
+        turn: 2,
+        p1: 0.61,
+        p2: 0.39,
+        p1Depth: 8,
+        p2Depth: 6,
+        p1Nodes: 24000,
+        p2Nodes: 15000,
+        p1Nps: 9800,
+        p2Nps: 7100,
+      },
+    ]);
+    expect(multi).toContain('class="ai-metric-tabs"');
+    expect(multi).toContain('data-ai-metric="win"');
+    expect(multi).toContain('data-ai-metric="depth"');
+    expect(multi).toContain('data-ai-metric="nodes"');
+    expect(multi).toContain('data-ai-metric="nps"');
+    expect(multi).toContain('class="ai-chart-view" data-metric="win"');
+    expect(multi).toContain('class="ai-chart-view hide" data-metric="depth"');
+  });
+});

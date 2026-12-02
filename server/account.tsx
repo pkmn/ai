@@ -212,11 +212,19 @@ export function buildDiagnosticReplayClientJs(opts: {
       }
       const winHistory = [];
       for (let i = 0; i < tele.length; i++) {
-        const p1w = tele[i].p1 && typeof tele[i].p1.win === 'number' ? tele[i].p1.win : undefined;
-        const p2w = tele[i].p2 && typeof tele[i].p2.win === 'number' ? tele[i].p2.win : undefined;
-        if (p1w !== undefined || p2w !== undefined) {
-          winHistory.push({turn: tele[i].turn, p1: p1w, p2: p2w});
-        }
+        const p1 = tele[i].p1;
+        const p2 = tele[i].p2;
+        const pt = {turn: tele[i].turn};
+        let any = false;
+        if (p1 && typeof p1.win === 'number') { pt.p1 = p1.win; any = true; }
+        if (p2 && typeof p2.win === 'number') { pt.p2 = p2.win; any = true; }
+        if (p1 && typeof p1.depth === 'number') { pt.p1Depth = p1.depth; any = true; }
+        if (p2 && typeof p2.depth === 'number') { pt.p2Depth = p2.depth; any = true; }
+        if (p1 && typeof p1.nodes === 'number') { pt.p1Nodes = p1.nodes; any = true; }
+        if (p2 && typeof p2.nodes === 'number') { pt.p2Nodes = p2.nodes; any = true; }
+        if (p1 && typeof p1.nps === 'number') { pt.p1Nps = p1.nps; any = true; }
+        if (p2 && typeof p2.nps === 'number') { pt.p2Nps = p2.nps; any = true; }
+        if (any) winHistory.push(pt);
       }
       const html = renderAiPanelHtml(
         slot._p1Name || 'P1',
@@ -224,7 +232,7 @@ export function buildDiagnosticReplayClientJs(opts: {
         snap.p1,
         snap.p2,
         winHistory,
-        {activeTurn: snap.turn, interactive: true}
+        {activeTurn: snap.turn, interactive: true, metric: panel.dataset.aiMetric}
       );
       panel.innerHTML = html;
       panel.classList.toggle('hide', !html);
@@ -1196,7 +1204,7 @@ const ACCOUNT_SCRIPT = `
               snap.p1.info,
               snap.p2.info,
               snap.winHistory,
-              {interactive: false}
+              {interactive: false, metric: aiEl.dataset.aiMetric}
             );
             aiEl.innerHTML = html;
             aiEl.classList.toggle('hide', !html);

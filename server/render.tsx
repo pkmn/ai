@@ -296,26 +296,108 @@ export function renderAiWinBarHtml(
   '</div>';
 }
 
+export type AiChartMetric = 'win' | 'depth' | 'nodes' | 'nps';
+
 export interface AiWinChartOptions {
   activeTurn?: number;
   interactive?: boolean;
   integerWinPct?: boolean;
   compact?: boolean;
   title?: string;
+  metric?: AiChartMetric;
 }
 
-export function renderAiWinChartHtml(
-  points: readonly arena.WinHistoryPoint[] | undefined,
-  opts?: AiWinChartOptions
+interface AiMetricSpec {
+  id: AiChartMetric;
+  tabLabel: string;
+  heading: string;
+  ariaLabel: string;
+  p1Legend: string;
+  p2Legend: string;
+  isWin: boolean;
+  pickP1: (pt: arena.WinHistoryPoint) => number | undefined;
+  pickP2: (pt: arena.WinHistoryPoint) => number | undefined;
+  formatTick: (val: number) => string;
+  formatTip: (val: number, integer?: boolean) => string;
+}
+
+const AI_CHART_METRICS: readonly AiMetricSpec[] = [
+  {
+    id: 'win',
+    tabLabel: 'Win %',
+    heading: 'Win probability',
+    ariaLabel: 'Win probability by turn',
+    p1Legend: 'P1 win%',
+    p2Legend: '1−P2 win%',
+    isWin: true,
+    pickP1: pt => pt.p1,
+    pickP2: pt => pt.p2,
+    formatTick: val => String(Math.round(val * 100)),
+    formatTip: (val, integer) => formatWinPct(val, integer),
+  },
+  {
+    id: 'depth',
+    tabLabel: 'Depth',
+    heading: 'Search depth',
+    ariaLabel: 'Search depth by turn',
+    p1Legend: 'P1',
+    p2Legend: 'P2',
+    isWin: false,
+    pickP1: pt => pt.p1Depth,
+    pickP2: pt => pt.p2Depth,
+    formatTick: val => String(Math.round(val)),
+    formatTip: val => String(Math.round(val)),
+  },
+  {
+    id: 'nodes',
+    tabLabel: 'Nodes',
+    heading: 'Search nodes',
+    ariaLabel: 'Search nodes by turn',
+    p1Legend: 'P1',
+    p2Legend: 'P2',
+    isWin: false,
+    pickP1: pt => pt.p1Nodes,
+    pickP2: pt => pt.p2Nodes,
+    formatTick: val => formatCompactCount(val),
+    formatTip: val => formatCompactCount(val),
+  },
+  {
+    id: 'nps',
+    tabLabel: 'NPS',
+    heading: 'Nodes / sec',
+    ariaLabel: 'Nodes per second by turn',
+    p1Legend: 'P1',
+    p2Legend: 'P2',
+    isWin: false,
+    pickP1: pt => pt.p1Nps,
+    pickP2: pt => pt.p2Nps,
+    formatTick: val => formatCompactCount(val),
+    formatTip: val => formatCompactCount(val),
+  },
+];
+
+function niceAxisMax(maxVal: number, isDepth: boolean): number {
+  if (maxVal <= 0) return isDepth ? 2 : 10;
+  if (isDepth) return Math.max(2, Math.ceil(maxVal / 2) * 2);
+  const exp = Math.pow(10, Math.floor(Math.log10(maxVal)));
+  const norm = maxVal / exp;
+  const nice = norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 5 ? 5 : 10;
+  return nice * exp;
+}
+
+function renderAiMetricViewHtml(
+  spec: AiMetricSpec,
+  points: readonly arena.WinHistoryPoint[],
+  opts: AiWinChartOptions | undefined,
+  hidden: boolean
 ): string {
-  if (!points || points.length === 0) return '';
-  const hasP1 = points.some(pt => pt.p1 !== undefined);
-  const hasP2 = points.some(pt => pt.p2 !== undefined);
+  const hasP1 = points.some(pt => spec.pickP1(pt) !== undefined);
+  const hasP2 = points.some(pt => spec.pickP2(pt) !== undefined);
   if (!hasP1 && !hasP2) return '';
 
   const W = opts?.compact ? 360 : 560;
   const H = 84;
-  const padL = 28;
+  const padL = spec.isWin ? 28 : 36;
   const padR = 8;
   const padT = 8;
   const padB = 18;
@@ -323,7 +405,20 @@ export function renderAiWinChartHtml(
   const plotH = H - padT - padB;
   const xFor = (i: number) =>
     padL + (points.length <= 1 ? plotW / 2 : (i / (points.length - 1)) * plotW);
-  const yFor = (w: number) => padT + (1 - Math.max(0, Math.min(1, w))) * plotH;
+
+  let yMax = 1;
+  if (!spec.isWin) {
+    let rawMax = 0;
+    for (const pt of points) {
+      const a = spec.pickP1(pt);
+      const b = spec.pickP2(pt);
+      if (a !== undefined && a > rawMax) rawMax = a;
+      if (b !== undefined && b > rawMax) rawMax = b;
+    }
+    yMax = niceAxisMax(rawMax, spec.id === 'depth');
+  }
+  const yFor = (val: number) =>
+    padT + (1 - Math.max(0, Math.min(1, val / yMax))) * plotH;
 
   const buildPath = (pick: (pt: arena.WinHistoryPoint) => number | undefined): string => {
     let d = '';
@@ -340,8 +435,14 @@ export function renderAiWinChartHtml(
     return d;
   };
 
-  const p1Path = hasP1 ? buildPath(pt => pt.p1) : '';
-  const p2Path = hasP2 ? buildPath(pt => (pt.p2 !== undefined ? 1 - pt.p2 : undefined)) : '';
+  const p1Path = hasP1 ? buildPath(spec.pickP1) : '';
+  const p2Path = hasP2
+    ? buildPath(pt => {
+      const v = spec.pickP2(pt);
+      if (v === undefined) return undefined;
+      return spec.isWin ? 1 - v : v;
+    })
+    : '';
 
   let activeIdx = points.length - 1;
   if (opts?.activeTurn !== undefined) {
@@ -352,19 +453,10 @@ export function renderAiWinChartHtml(
   }
   const curPt = points[activeIdx];
   const curX = xFor(activeIdx);
+  const curP1 = spec.pickP1(curPt);
+  const curP2Raw = spec.pickP2(curPt);
+  const curP2Plot = curP2Raw !== undefined ? (spec.isWin ? 1 - curP2Raw : curP2Raw) : undefined;
 
-  const legendParts: string[] = [];
-  if (hasP1) {
-    legendParts.push(
-      '<span class="ai-legend-item"><span class="ai-swatch-p1"></span>P1 win%</span>'
-    );
-  }
-  if (hasP2) {
-    legendParts.push(
-      '<span class="ai-legend-item"><span class="ai-swatch-p2"></span>1−P2 win%</span>'
-    );
-  }
-  const heading = 'Win probability';
   const interactive = Boolean(opts?.interactive);
   const edge = (k: number) =>
     k <= 0
@@ -382,15 +474,18 @@ export function renderAiWinChartHtml(
     const rw = Math.max(0.1, x1 - x0);
     const tipParts = [`Turn ${pt.turn}`];
     let dataAttrs = ` data-turn="${pt.turn}" data-x="${cx.toFixed(1)}"`;
-    if (pt.p1 !== undefined) {
-      const p1Text = formatWinPct(pt.p1, opts?.integerWinPct);
+    const v1 = spec.pickP1(pt);
+    const v2 = spec.pickP2(pt);
+    if (v1 !== undefined) {
+      const p1Text = spec.formatTip(v1, opts?.integerWinPct);
       tipParts.push(`P1 ${p1Text}`);
-      dataAttrs += ` data-p1="${p1Text}" data-p1-y="${yFor(pt.p1).toFixed(1)}"`;
+      dataAttrs += ` data-p1="${p1Text}" data-p1-y="${yFor(v1).toFixed(1)}"`;
     }
-    if (pt.p2 !== undefined) {
-      const p2Text = formatWinPct(pt.p2, opts?.integerWinPct);
+    if (v2 !== undefined) {
+      const p2Text = spec.formatTip(v2, opts?.integerWinPct);
+      const v2Plot = spec.isWin ? 1 - v2 : v2;
       tipParts.push(`P2 ${p2Text}`);
-      dataAttrs += ` data-p2="${p2Text}" data-p2-y="${yFor(1 - pt.p2).toFixed(1)}"`;
+      dataAttrs += ` data-p2="${p2Text}" data-p2-y="${yFor(v2Plot).toFixed(1)}"`;
     }
     if (interactive) dataAttrs += ` data-seek-turn="${pt.turn}"`;
     hits += `<rect class="ai-chart-hit"${dataAttrs} x="${x0.toFixed(1)}" y="${padT - 4}" ` +
@@ -402,26 +497,23 @@ export function renderAiWinChartHtml(
   const lastLabel = `T${points[points.length - 1].turn}`;
   const curLabel = `T${curPt.turn}`;
   const showCurLabel = points.length > 2 && activeIdx > 0 && activeIdx < points.length - 1;
-  const titleAttr = opts?.title ? ` title="${util.escapeHtml(opts.title)}"` : '';
 
-  return '<div class="ai-chart">' +
-    `<div class="ai-chart-head"${titleAttr}>` +
-      `<span>${heading}</span>` +
-      `<span class="ai-chart-legend">${legendParts.join('')}</span>` +
-    '</div>' +
+  return `<div class="ai-chart-view${hidden ? ' hide' : ''}" data-metric="${spec.id}">` +
     '<div class="ai-chart-plot">' +
       `<svg class="ai-chart-svg" viewBox="0 0 ${W} ${H}" role="img" ` +
-        'aria-label="Win probability by turn">' +
-        `<line x1="${padL}" y1="${yFor(1)}" x2="${W - padR}" y2="${yFor(1)}" ` +
+        `aria-label="${spec.ariaLabel}">` +
+        `<line x1="${padL}" y1="${yFor(yMax)}" x2="${W - padR}" y2="${yFor(yMax)}" ` +
           'stroke="currentColor" stroke-opacity="0.14" stroke-width="1" />' +
-        `<line x1="${padL}" y1="${yFor(0.5)}" x2="${W - padR}" y2="${yFor(0.5)}" ` +
+        `<line x1="${padL}" y1="${yFor(yMax / 2)}" x2="${W - padR}" y2="${yFor(yMax / 2)}" ` +
           'stroke="currentColor" stroke-opacity="0.28" stroke-dasharray="3 3" stroke-width="1" />' +
         `<line x1="${padL}" y1="${yFor(0)}" x2="${W - padR}" y2="${yFor(0)}" ` +
           'stroke="currentColor" stroke-opacity="0.14" stroke-width="1" />' +
-        `<text x="${padL - 4}" y="${yFor(1) + 3}" text-anchor="end" fill="currentColor" ` +
-          'fill-opacity="0.55" font-size="9" font-family="monospace">100</text>' +
-        `<text x="${padL - 4}" y="${yFor(0.5) + 3}" text-anchor="end" fill="currentColor" ` +
-          'fill-opacity="0.55" font-size="9" font-family="monospace">50</text>' +
+        `<text x="${padL - 4}" y="${yFor(yMax) + 3}" text-anchor="end" fill="currentColor" ` +
+          'fill-opacity="0.55" font-size="9" font-family="monospace">' +
+          `${spec.formatTick(yMax)}</text>` +
+        `<text x="${padL - 4}" y="${yFor(yMax / 2) + 3}" text-anchor="end" fill="currentColor" ` +
+          'fill-opacity="0.55" font-size="9" font-family="monospace">' +
+          `${spec.formatTick(yMax / 2)}</text>` +
         `<text x="${padL - 4}" y="${yFor(0) + 3}" text-anchor="end" fill="currentColor" ` +
           'fill-opacity="0.55" font-size="9" font-family="monospace">0</text>' +
         (p1Path
@@ -434,12 +526,12 @@ export function renderAiWinChartHtml(
           : '') +
         `<line x1="${curX.toFixed(1)}" y1="${padT}" x2="${curX.toFixed(1)}" y2="${H - padB}" ` +
           'stroke="currentColor" stroke-opacity="0.35" stroke-width="1" />' +
-        (curPt.p1 !== undefined
-          ? `<circle cx="${curX.toFixed(1)}" cy="${yFor(curPt.p1).toFixed(1)}" r="3.5" ` +
+        (curP1 !== undefined
+          ? `<circle cx="${curX.toFixed(1)}" cy="${yFor(curP1).toFixed(1)}" r="3.5" ` +
             'fill="var(--ai-p1)" />'
           : '') +
-        (curPt.p2 !== undefined
-          ? `<circle cx="${curX.toFixed(1)}" cy="${yFor(1 - curPt.p2).toFixed(1)}" r="3" ` +
+        (curP2Plot !== undefined
+          ? `<circle cx="${curX.toFixed(1)}" cy="${yFor(curP2Plot).toFixed(1)}" r="3" ` +
             'fill="var(--ai-p2)" />'
           : '') +
         '<g class="ai-chart-hover" visibility="hidden" pointer-events="none">' +
@@ -464,6 +556,66 @@ export function renderAiWinChartHtml(
       '</svg>' +
       '<div class="ai-chart-tip hide" aria-hidden="true"></div>' +
     '</div>' +
+  '</div>';
+}
+
+export function renderAiWinChartHtml(
+  points: readonly arena.WinHistoryPoint[] | undefined,
+  opts?: AiWinChartOptions
+): string {
+  if (!points || points.length === 0) return '';
+  const available = AI_CHART_METRICS.filter(
+    spec => points.some(pt => spec.pickP1(pt) !== undefined || spec.pickP2(pt) !== undefined)
+  );
+  if (available.length === 0) return '';
+
+  const activeSpec = (opts?.metric
+    ? available.find(s => s.id === opts.metric)
+    : undefined) ?? available[0];
+  const titleAttr = opts?.title ? ` title="${util.escapeHtml(opts.title)}"` : '';
+
+  const headTabs = available
+    .map((s, idx) =>
+      (idx > 0 ? '<span class="muted">—</span>' : '') +
+      `<button type="button" class="link-btn ai-metric-btn" data-ai-metric="${s.id}" ` +
+      `aria-pressed="${s.id === activeSpec.id ? 'true' : 'false'}">${s.tabLabel}</button>`)
+    .join('');
+  const headLeft = available.length === 1
+    ? `<span>${activeSpec.heading}</span>`
+    : `<span class="ai-metric-tabs">${headTabs}</span>`;
+
+  const renderLegend = (spec: AiMetricSpec): string => {
+    const hasP1 = points.some(pt => spec.pickP1(pt) !== undefined);
+    const hasP2 = points.some(pt => spec.pickP2(pt) !== undefined);
+    const parts: string[] = [];
+    if (hasP1) {
+      parts.push(
+        `<span class="ai-legend-item"><span class="ai-swatch-p1"></span>${spec.p1Legend}</span>`
+      );
+    }
+    if (hasP2) {
+      parts.push(
+        `<span class="ai-legend-item"><span class="ai-swatch-p2"></span>${spec.p2Legend}</span>`
+      );
+    }
+    return parts.join('');
+  };
+
+  const legendHtml = available.length === 1
+    ? `<span class="ai-chart-legend">${renderLegend(activeSpec)}</span>`
+    : available.map(s =>
+      `<span class="ai-chart-legend ai-chart-view${s.id === activeSpec.id ? '' : ' hide'}" ` +
+      `data-metric="${s.id}">${renderLegend(s)}</span>`).join('');
+
+  const viewsHtml = available.map(s =>
+    renderAiMetricViewHtml(s, points, opts, s.id !== activeSpec.id)).join('');
+
+  return '<div class="ai-chart">' +
+    `<div class="ai-chart-head"${titleAttr}>` +
+      headLeft +
+      legendHtml +
+    '</div>' +
+    viewsHtml +
   '</div>';
 }
 
@@ -571,23 +723,97 @@ export function buildAiPanelClientJs(): string {
       '</div>';
     };
 
-    const renderAiWinChartHtml = (points, opts) => {
-      if (!Array.isArray(points) || points.length === 0) return '';
-      const hasP1 = points.some(pt => typeof pt.p1 === 'number');
-      const hasP2 = points.some(pt => typeof pt.p2 === 'number');
+    const AI_CHART_METRICS = [
+      {
+        id: 'win',
+        tabLabel: 'Win %',
+        heading: 'Win probability',
+        ariaLabel: 'Win probability by turn',
+        p1Legend: 'P1 win%',
+        p2Legend: '1−P2 win%',
+        isWin: true,
+        pickP1: pt => (typeof pt.p1 === 'number' ? pt.p1 : undefined),
+        pickP2: pt => (typeof pt.p2 === 'number' ? pt.p2 : undefined),
+        formatTick: v => String(Math.round(v * 100)),
+        formatTip: (v, integer) => formatWinPct(v, integer),
+      },
+      {
+        id: 'depth',
+        tabLabel: 'Depth',
+        heading: 'Search depth',
+        ariaLabel: 'Search depth by turn',
+        p1Legend: 'P1',
+        p2Legend: 'P2',
+        isWin: false,
+        pickP1: pt => (typeof pt.p1Depth === 'number' ? pt.p1Depth : undefined),
+        pickP2: pt => (typeof pt.p2Depth === 'number' ? pt.p2Depth : undefined),
+        formatTick: v => String(Math.round(v)),
+        formatTip: v => String(Math.round(v)),
+      },
+      {
+        id: 'nodes',
+        tabLabel: 'Nodes',
+        heading: 'Search nodes',
+        ariaLabel: 'Search nodes by turn',
+        p1Legend: 'P1',
+        p2Legend: 'P2',
+        isWin: false,
+        pickP1: pt => (typeof pt.p1Nodes === 'number' ? pt.p1Nodes : undefined),
+        pickP2: pt => (typeof pt.p2Nodes === 'number' ? pt.p2Nodes : undefined),
+        formatTick: v => formatCompactCount(v),
+        formatTip: v => formatCompactCount(v),
+      },
+      {
+        id: 'nps',
+        tabLabel: 'NPS',
+        heading: 'Nodes / sec',
+        ariaLabel: 'Nodes per second by turn',
+        p1Legend: 'P1',
+        p2Legend: 'P2',
+        isWin: false,
+        pickP1: pt => (typeof pt.p1Nps === 'number' ? pt.p1Nps : undefined),
+        pickP2: pt => (typeof pt.p2Nps === 'number' ? pt.p2Nps : undefined),
+        formatTick: v => formatCompactCount(v),
+        formatTip: v => formatCompactCount(v),
+      },
+    ];
+
+    const niceAiAxisMax = (maxVal, isDepth) => {
+      if (maxVal <= 0) return isDepth ? 2 : 10;
+      if (isDepth) return Math.max(2, Math.ceil(maxVal / 2) * 2);
+      const exp = Math.pow(10, Math.floor(Math.log10(maxVal)));
+      const norm = maxVal / exp;
+      const nice = norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 5 ? 5 : 10;
+      return nice * exp;
+    };
+
+    const renderAiMetricViewHtml = (spec, points, opts, hidden) => {
+      const hasP1 = points.some(pt => spec.pickP1(pt) !== undefined);
+      const hasP2 = points.some(pt => spec.pickP2(pt) !== undefined);
       if (!hasP1 && !hasP2) return '';
       const W = opts && opts.compact ? 360 : 560;
-      const H = 84, padL = 28, padR = 8, padT = 8, padB = 18;
+      const H = 84, padL = spec.isWin ? 28 : 36, padR = 8, padT = 8, padB = 18;
       const plotW = W - padL - padR;
       const plotH = H - padT - padB;
       const xFor = i => padL + (points.length <= 1 ? plotW / 2 : (i / (points.length - 1)) * plotW);
-      const yFor = w => padT + (1 - Math.max(0, Math.min(1, w))) * plotH;
+      let yMax = 1;
+      if (!spec.isWin) {
+        let rawMax = 0;
+        for (let i = 0; i < points.length; i++) {
+          const a = spec.pickP1(points[i]);
+          const b = spec.pickP2(points[i]);
+          if (a !== undefined && a > rawMax) rawMax = a;
+          if (b !== undefined && b > rawMax) rawMax = b;
+        }
+        yMax = niceAiAxisMax(rawMax, spec.id === 'depth');
+      }
+      const yFor = val => padT + (1 - Math.max(0, Math.min(1, val / yMax))) * plotH;
       const buildPath = pick => {
         let d = '';
         let open = false;
         for (let i = 0; i < points.length; i++) {
           const val = pick(points[i]);
-          if (typeof val !== 'number') {
+          if (val === undefined) {
             open = false;
             continue;
           }
@@ -596,9 +822,12 @@ export function buildAiPanelClientJs(): string {
         }
         return d;
       };
-      const p1Path = hasP1 ? buildPath(pt => pt.p1) : '';
+      const p1Path = hasP1 ? buildPath(spec.pickP1) : '';
       const p2Path = hasP2
-        ? buildPath(pt => (typeof pt.p2 === 'number' ? 1 - pt.p2 : undefined))
+        ? buildPath(pt => {
+          const v = spec.pickP2(pt);
+          return v === undefined ? undefined : (spec.isWin ? 1 - v : v);
+        })
         : '';
       let activeIdx = points.length - 1;
       if (opts && typeof opts.activeTurn === 'number') {
@@ -609,20 +838,11 @@ export function buildAiPanelClientJs(): string {
       }
       const curPt = points[activeIdx];
       const curX = xFor(activeIdx);
-      const legendParts = [];
-      if (hasP1) {
-        legendParts.push(
-          '<span class="ai-legend-item"><span class="ai-swatch-p1"></span>P1 win%</span>'
-        );
-      }
-      if (hasP2) {
-        legendParts.push(
-          '<span class="ai-legend-item"><span class="ai-swatch-p2"></span>1−P2 win%</span>'
-        );
-      }
+      const curP1 = spec.pickP1(curPt);
+      const curP2Raw = spec.pickP2(curPt);
+      const curP2Plot = curP2Raw !== undefined ? (spec.isWin ? 1 - curP2Raw : curP2Raw) : undefined;
       const interactive = Boolean(opts && opts.interactive);
       const integer = Boolean(opts && opts.integerWinPct);
-      const heading = 'Win probability';
       const edge = k => k <= 0
         ? padL
         : k >= points.length
@@ -637,15 +857,18 @@ export function buildAiPanelClientJs(): string {
         const rw = Math.max(0.1, x1 - x0);
         const tips = ['Turn ' + pt.turn];
         let dataAttrs = ' data-turn="' + pt.turn + '" data-x="' + cx.toFixed(1) + '"';
-        if (typeof pt.p1 === 'number') {
-          const p1Text = formatWinPct(pt.p1, integer);
+        const v1 = spec.pickP1(pt);
+        const v2 = spec.pickP2(pt);
+        if (v1 !== undefined) {
+          const p1Text = spec.formatTip(v1, integer);
           tips.push('P1 ' + p1Text);
-          dataAttrs += ' data-p1="' + p1Text + '" data-p1-y="' + yFor(pt.p1).toFixed(1) + '"';
+          dataAttrs += ' data-p1="' + p1Text + '" data-p1-y="' + yFor(v1).toFixed(1) + '"';
         }
-        if (typeof pt.p2 === 'number') {
-          const p2Text = formatWinPct(pt.p2, integer);
+        if (v2 !== undefined) {
+          const p2Text = spec.formatTip(v2, integer);
+          const v2Plot = spec.isWin ? 1 - v2 : v2;
           tips.push('P2 ' + p2Text);
-          dataAttrs += ' data-p2="' + p2Text + '" data-p2-y="' + yFor(1 - pt.p2).toFixed(1) + '"';
+          dataAttrs += ' data-p2="' + p2Text + '" data-p2-y="' + yFor(v2Plot).toFixed(1) + '"';
         }
         if (interactive) dataAttrs += ' data-seek-turn="' + pt.turn + '"';
         hits += '<rect class="ai-chart-hit"' + dataAttrs + ' x="' + x0.toFixed(1) + '" y="' +
@@ -653,28 +876,24 @@ export function buildAiPanelClientJs(): string {
           '" fill="transparent" aria-label="' + escAi(tips.join(' · ')) + '" />';
       }
       const showCurLabel = points.length > 2 && activeIdx > 0 && activeIdx < points.length - 1;
-      const titleAttr = opts && opts.title ? ' title="' + escAi(opts.title) + '"' : '';
-      return '<div class="ai-chart">' +
-        '<div class="ai-chart-head"' + titleAttr + '>' +
-          '<span>' + heading + '</span>' +
-          '<span class="ai-chart-legend">' + legendParts.join('') + '</span>' +
-        '</div>' +
+      return '<div class="ai-chart-view' + (hidden ? ' hide' : '') +
+        '" data-metric="' + spec.id + '">' +
         '<div class="ai-chart-plot">' +
           '<svg class="ai-chart-svg" viewBox="0 0 ' + W + ' ' + H + '" role="img" ' +
-            'aria-label="Win probability by turn">' +
-            '<line x1="' + padL + '" y1="' + yFor(1) + '" x2="' + (W - padR) + '" y2="' +
-              yFor(1) + '" stroke="currentColor" stroke-opacity="0.14" stroke-width="1" />' +
-            '<line x1="' + padL + '" y1="' + yFor(0.5) + '" x2="' + (W - padR) + '" y2="' +
-              yFor(0.5) + '" stroke="currentColor" stroke-opacity="0.28" stroke-dasharray="3 3" ' +
-              'stroke-width="1" />' +
+            'aria-label="' + spec.ariaLabel + '">' +
+            '<line x1="' + padL + '" y1="' + yFor(yMax) + '" x2="' + (W - padR) + '" y2="' +
+              yFor(yMax) + '" stroke="currentColor" stroke-opacity="0.14" stroke-width="1" />' +
+            '<line x1="' + padL + '" y1="' + yFor(yMax / 2) + '" x2="' + (W - padR) + '" y2="' +
+              yFor(yMax / 2) + '" stroke="currentColor" stroke-opacity="0.28" ' +
+              'stroke-dasharray="3 3" stroke-width="1" />' +
             '<line x1="' + padL + '" y1="' + yFor(0) + '" x2="' + (W - padR) + '" y2="' +
               yFor(0) + '" stroke="currentColor" stroke-opacity="0.14" stroke-width="1" />' +
-            '<text x="' + (padL - 4) + '" y="' + (yFor(1) + 3) + '" text-anchor="end" ' +
+            '<text x="' + (padL - 4) + '" y="' + (yFor(yMax) + 3) + '" text-anchor="end" ' +
               'fill="currentColor" fill-opacity="0.55" font-size="9" ' +
-              'font-family="monospace">100</text>' +
-            '<text x="' + (padL - 4) + '" y="' + (yFor(0.5) + 3) + '" text-anchor="end" ' +
+              'font-family="monospace">' + spec.formatTick(yMax) + '</text>' +
+            '<text x="' + (padL - 4) + '" y="' + (yFor(yMax / 2) + 3) + '" text-anchor="end" ' +
               'fill="currentColor" fill-opacity="0.55" font-size="9" ' +
-              'font-family="monospace">50</text>' +
+              'font-family="monospace">' + spec.formatTick(yMax / 2) + '</text>' +
             '<text x="' + (padL - 4) + '" y="' + (yFor(0) + 3) + '" text-anchor="end" ' +
               'fill="currentColor" fill-opacity="0.55" font-size="9" ' +
               'font-family="monospace">0</text>' +
@@ -689,12 +908,12 @@ export function buildAiPanelClientJs(): string {
             '<line x1="' + curX.toFixed(1) + '" y1="' + padT + '" x2="' + curX.toFixed(1) +
               '" y2="' + (H - padB) + '" stroke="currentColor" stroke-opacity="0.35" ' +
               'stroke-width="1" />' +
-            (typeof curPt.p1 === 'number'
-              ? '<circle cx="' + curX.toFixed(1) + '" cy="' + yFor(curPt.p1).toFixed(1) +
+            (curP1 !== undefined
+              ? '<circle cx="' + curX.toFixed(1) + '" cy="' + yFor(curP1).toFixed(1) +
                 '" r="3.5" fill="var(--ai-p1)" />'
               : '') +
-            (typeof curPt.p2 === 'number'
-              ? '<circle cx="' + curX.toFixed(1) + '" cy="' + yFor(1 - curPt.p2).toFixed(1) +
+            (curP2Plot !== undefined
+              ? '<circle cx="' + curX.toFixed(1) + '" cy="' + yFor(curP2Plot).toFixed(1) +
                 '" r="3" fill="var(--ai-p2)" />'
               : '') +
             '<g class="ai-chart-hover" visibility="hidden" pointer-events="none">' +
@@ -721,6 +940,61 @@ export function buildAiPanelClientJs(): string {
           '</svg>' +
           '<div class="ai-chart-tip hide" aria-hidden="true"></div>' +
         '</div>' +
+      '</div>';
+    };
+
+    const renderAiWinChartHtml = (points, opts) => {
+      if (!Array.isArray(points) || points.length === 0) return '';
+      const available = AI_CHART_METRICS.filter(
+        s => points.some(pt => s.pickP1(pt) !== undefined || s.pickP2(pt) !== undefined)
+      );
+      if (available.length === 0) return '';
+      const activeSpec = (opts && opts.metric
+        ? available.find(s => s.id === opts.metric)
+        : undefined) || available[0];
+      const titleAttr = opts && opts.title ? ' title="' + escAi(opts.title) + '"' : '';
+      const headLeft = available.length === 1
+        ? '<span>' + activeSpec.heading + '</span>'
+        : '<span class="ai-metric-tabs">' + available.map((s, idx) =>
+          (idx > 0 ? '<span class="muted">—</span>' : '') +
+          '<button type="button" class="link-btn ai-metric-btn" data-ai-metric="' + s.id +
+          '" aria-pressed="' + (s.id === activeSpec.id ? 'true' : 'false') + '">' +
+          s.tabLabel + '</button>'
+        ).join('') + '</span>';
+      const renderLegend = spec => {
+        const hasP1 = points.some(pt => spec.pickP1(pt) !== undefined);
+        const hasP2 = points.some(pt => spec.pickP2(pt) !== undefined);
+        const parts = [];
+        if (hasP1) {
+          parts.push(
+            '<span class="ai-legend-item"><span class="ai-swatch-p1"></span>' +
+            spec.p1Legend + '</span>'
+          );
+        }
+        if (hasP2) {
+          parts.push(
+            '<span class="ai-legend-item"><span class="ai-swatch-p2"></span>' +
+            spec.p2Legend + '</span>'
+          );
+        }
+        return parts.join('');
+      };
+      const legendHtml = available.length === 1
+        ? '<span class="ai-chart-legend">' + renderLegend(activeSpec) + '</span>'
+        : available.map(s =>
+          '<span class="ai-chart-legend ai-chart-view' +
+          (s.id === activeSpec.id ? '' : ' hide') + '" data-metric="' + s.id + '">' +
+          renderLegend(s) + '</span>'
+        ).join('');
+      const viewsHtml = available.map(s =>
+        renderAiMetricViewHtml(s, points, opts, s.id !== activeSpec.id)
+      ).join('');
+      return '<div class="ai-chart">' +
+        '<div class="ai-chart-head"' + titleAttr + '>' +
+          headLeft +
+          legendHtml +
+        '</div>' +
+        viewsHtml +
       '</div>';
     };
 
@@ -806,6 +1080,22 @@ export function buildAiPanelClientJs(): string {
         if (!ev.relatedTarget) clearChartHover();
       });
       document.documentElement.addEventListener('pointerleave', clearChartHover);
+      document.addEventListener('click', ev => {
+        const btn = ev.target && ev.target.closest ? ev.target.closest('.ai-metric-btn') : null;
+        if (!btn) return;
+        const metric = btn.getAttribute('data-ai-metric');
+        const chart = btn.closest('.ai-chart');
+        if (!metric || !chart) return;
+        clearChartHover();
+        chart.querySelectorAll('.ai-metric-btn').forEach(b => {
+          b.setAttribute('aria-pressed', b === btn ? 'true' : 'false');
+        });
+        chart.querySelectorAll('.ai-chart-view').forEach(v => {
+          v.classList.toggle('hide', v.getAttribute('data-metric') !== metric);
+        });
+        const panel = chart.closest('.ai-panel');
+        if (panel) panel.dataset.aiMetric = metric;
+      });
     }
 
     const renderAiPanelHtml = (p1Name, p2Name, p1Info, p2Info, winHistory, opts) => {
@@ -1255,11 +1545,19 @@ export function buildBattleDetailClientJs(): string {
       }
       const winHistory = [];
       for (let i = 0; i < tele.length; i++) {
-        const p1w = tele[i].p1 && typeof tele[i].p1.win === 'number' ? tele[i].p1.win : undefined;
-        const p2w = tele[i].p2 && typeof tele[i].p2.win === 'number' ? tele[i].p2.win : undefined;
-        if (p1w !== undefined || p2w !== undefined) {
-          winHistory.push({turn: tele[i].turn, p1: p1w, p2: p2w});
-        }
+        const p1 = tele[i].p1;
+        const p2 = tele[i].p2;
+        const pt = {turn: tele[i].turn};
+        let any = false;
+        if (p1 && typeof p1.win === 'number') { pt.p1 = p1.win; any = true; }
+        if (p2 && typeof p2.win === 'number') { pt.p2 = p2.win; any = true; }
+        if (p1 && typeof p1.depth === 'number') { pt.p1Depth = p1.depth; any = true; }
+        if (p2 && typeof p2.depth === 'number') { pt.p2Depth = p2.depth; any = true; }
+        if (p1 && typeof p1.nodes === 'number') { pt.p1Nodes = p1.nodes; any = true; }
+        if (p2 && typeof p2.nodes === 'number') { pt.p2Nodes = p2.nodes; any = true; }
+        if (p1 && typeof p1.nps === 'number') { pt.p1Nps = p1.nps; any = true; }
+        if (p2 && typeof p2.nps === 'number') { pt.p2Nps = p2.nps; any = true; }
+        if (any) winHistory.push(pt);
       }
       const html = renderAiPanelHtml(
         slot._aiSeat1 || 'P1',
@@ -1267,7 +1565,7 @@ export function buildBattleDetailClientJs(): string {
         snap.p1,
         snap.p2,
         winHistory,
-        {activeTurn: snap.turn, interactive: true}
+        {activeTurn: snap.turn, interactive: true, metric: panel.dataset.aiMetric}
       );
       panel.innerHTML = html;
       panel.classList.toggle('hide', !html);
@@ -2025,16 +2323,24 @@ function buildBattlesScript(
           '">Elapsed <tt id="live-elapsed">' +
           formatElapsed(Math.max(0, nowSec - l.startedAt)) + '</tt></span> · '
         : '';
+      const prevAiPanel = livePanel.querySelector('.ai-panel');
+      const liveAiMetric = prevAiPanel ? prevAiPanel.dataset.aiMetric : undefined;
       const liveAiHtml = renderAiPanelHtml(
         l.p1.name,
         l.p2.name,
         l.p1.info,
         l.p2.info,
         l.winHistory,
-        {showStrip: false, activeTurn: l.turn, integerWinPct: Boolean(l.coarseTelemetry)}
+        {
+          showStrip: false,
+          activeTurn: l.turn,
+          integerWinPct: Boolean(l.coarseTelemetry),
+          metric: liveAiMetric,
+        }
       );
+      const liveAiAttr = liveAiMetric ? ' data-ai-metric="' + esc(liveAiMetric) + '"' : '';
       const livePanelAiHtml = liveAiHtml
-        ? '<div class="ai-panel">' + liveAiHtml + '</div>'
+        ? '<div class="ai-panel"' + liveAiAttr + '>' + liveAiHtml + '</div>'
         : '';
       livePanel.innerHTML = '<div class="live-header"><span>' + formatLadderPrefix(l) +
         '<code>' + esc(l.matchId) +

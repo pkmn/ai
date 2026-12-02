@@ -24,6 +24,12 @@ export interface WinHistoryPoint {
   turn: number;
   p1?: number;
   p2?: number;
+  p1Depth?: number;
+  p2Depth?: number;
+  p1Nodes?: number;
+  p2Nodes?: number;
+  p1Nps?: number;
+  p2Nps?: number;
 }
 
 export function serializePokemonHealth(

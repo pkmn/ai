@@ -693,11 +693,28 @@ export class InfoCoalescer {
     for (const [turn, entry] of this.committedByTurn.entries()) {
       const p1 = entry.p1?.win;
       const p2 = entry.p2?.win;
-      if (p1 === undefined && p2 === undefined) continue;
+      const p1Depth = entry.p1?.depth;
+      const p2Depth = entry.p2?.depth;
+      const p1Nodes = entry.p1?.nodes;
+      const p2Nodes = entry.p2?.nodes;
+      const p1Nps = entry.p1?.nps;
+      const p2Nps = entry.p2?.nps;
+      if (
+        p1 === undefined && p2 === undefined &&
+        p1Depth === undefined && p2Depth === undefined &&
+        p1Nodes === undefined && p2Nodes === undefined &&
+        p1Nps === undefined && p2Nps === undefined
+      ) continue;
       points.push({
         turn,
         ...(p1 !== undefined ? {p1} : {}),
         ...(p2 !== undefined ? {p2} : {}),
+        ...(p1Depth !== undefined ? {p1Depth} : {}),
+        ...(p2Depth !== undefined ? {p2Depth} : {}),
+        ...(p1Nodes !== undefined ? {p1Nodes} : {}),
+        ...(p2Nodes !== undefined ? {p2Nodes} : {}),
+        ...(p1Nps !== undefined ? {p1Nps} : {}),
+        ...(p2Nps !== undefined ? {p2Nps} : {}),
       });
     }
     return points.sort((a, b) => a.turn - b.turn);
