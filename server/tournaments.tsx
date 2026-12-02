@@ -3436,6 +3436,66 @@ function buildTournamentScript(viewerInit: unknown, pageInit: unknown): string {
 
       const liveTbs = getLiveTables();
       const maxRrGames = Math.max(1, (standings.length - 1) * gamesPerMatchup);
+      const showQualCol = status === 'running' && standings.length > 2;
+      const qualByVer = new Map();
+      if (showQualCol) {
+        const rrPairs = Array.isArray(crosstable)
+          ? crosstable.filter(p => p.stage !== 'Superfinal')
+          : [];
+        const sfPairs = Array.isArray(crosstable)
+          ? crosstable.filter(p => p.stage === 'Superfinal')
+          : [];
+        const sfParts = new Set();
+        for (const p of sfPairs) {
+          if (p.low) sfParts.add(p.low.versionId);
+          if (p.high) sfParts.add(p.high.versionId);
+        }
+        const playedByVer = new Map();
+        for (const p of rrPairs) {
+          const tot = (p.lowWins || 0) + (p.highWins || 0) + (p.ties || 0);
+          if (p.low) playedByVer.set(p.low.versionId, (playedByVer.get(p.low.versionId) || 0) + tot);
+          if (p.high) {
+            playedByVer.set(p.high.versionId, (playedByVer.get(p.high.versionId) || 0) + tot);
+          }
+        }
+        const qRows = standings.map(e => {
+          const pts = Number(e.points || 0);
+          const played = playedByVer.get(e.versionId) || 0;
+          const remaining = Math.max(0, maxRrGames - played);
+          return {versionId: e.versionId, points: pts, remaining, maxPossible: pts + remaining};
+        });
+        for (const r of qRows) {
+          if (sfParts.size > 0) {
+            qualByVer.set(r.versionId, {
+              maxPossible: r.maxPossible,
+              status: sfParts.has(r.versionId) ? 'clinched' : 'eliminated',
+            });
+            continue;
+          }
+          const otherMaxes = qRows
+            .filter(o => o.versionId !== r.versionId)
+            .map(o => o.maxPossible)
+            .sort((a, b) => b - a);
+          const otherPts = qRows
+            .filter(o => o.versionId !== r.versionId)
+            .map(o => o.points)
+            .sort((a, b) => b - a);
+          const secondOtherMax = otherMaxes[1] ?? 0;
+          const secondOtherPts = otherPts[1] ?? 0;
+          if (r.points > secondOtherMax) {
+            qualByVer.set(r.versionId, {maxPossible: r.maxPossible, status: 'clinched'});
+          } else if (r.maxPossible < secondOtherPts) {
+            qualByVer.set(r.versionId, {maxPossible: r.maxPossible, status: 'eliminated'});
+          } else {
+            const rawNeeded = Math.max(0.5, secondOtherMax - r.points + 0.5);
+            qualByVer.set(r.versionId, {
+              maxPossible: r.maxPossible,
+              status: 'contending',
+              neededToClinch: rawNeeded <= r.remaining ? rawNeeded : undefined,
+            });
+          }
+        }
+      }
       const rows = standings.map((e, idx) => {
         const rankNum = e.rank || (idx + 1);
         const sfBadge = (hasSuperfinal && rankNum <= 2) ? ' <span class="muted">SF</span>' : '';
@@ -3445,22 +3505,53 @@ function buildTournamentScript(viewerInit: unknown, pageInit: unknown): string {
             '" title="Spectate live on ' + esc(liveTb.label) + '">&#9679; T' +
             liveTb.table + '</a>'
           : '';
-        const agentHtml = formatAgentLink(e.name, e.slug, true) +
+        const qual = showQualCol ? qualByVer.get(e.versionId) : undefined;
+        const isElim = Boolean(showQualCol && qual && qual.status === 'eliminated');
+        const agentHtml = formatAgentLink(e.name, e.slug, !isElim) +
           ' <code class="muted">' + esc(e.version) + '</code>' + liveBadge;
         const elo = Math.round(e.elo);
         const ci = Math.round(e.ci95);
         const ptsStr = Number(e.points || 0).toFixed(1);
         const sbStr = Math.round(e.sonnebornBerger || 0).toLocaleString('en-US');
-        const hideAttr = (idx < start || idx >= start + pageSize) ? ' class="hide"' : '';
-        return '<tr' + hideAttr + '>' +
+        const rowCls = [];
+        if (isElim) rowCls.push('secondary');
+        if (idx < start || idx >= start + pageSize) rowCls.push('hide');
+        const trAttr = rowCls.length > 0 ? ' class="' + rowCls.join(' ') + '"' : '';
+        let qualCell = '';
+        if (showQualCol) {
+          let qHtml = '';
+          let qTip = '';
+          if (qual && qual.status === 'clinched') {
+            qHtml = '<span class="yes">✓ SF</span>';
+            qTip = 'Clinched Top-2 Superfinal (' + ptsStr + ' pts)';
+          } else if (qual && qual.status === 'eliminated') {
+            qHtml = '<span class="muted">✕</span>';
+            qTip = 'Eliminated — max possible ' + qual.maxPossible.toFixed(1) + ' pts';
+          } else if (qual && qual.neededToClinch !== undefined) {
+            qHtml = '<span class="muted">+' + qual.neededToClinch.toFixed(1) + '</span>';
+            qTip = 'Max ' + qual.maxPossible.toFixed(1) + ' pts · needs +' +
+              qual.neededToClinch.toFixed(1) + ' to clinch Top 2';
+          } else if (qual) {
+            qHtml = '<span class="muted">—</span>';
+            qTip = 'Max possible ' + qual.maxPossible.toFixed(1) + ' pts (tiebreak dependent)';
+          }
+          qualCell = '<td class="num"' + (qTip ? ' title="' + esc(qTip) + '"' : '') + '>' +
+            qHtml + '</td>';
+        }
+        const ptsTitleAttr = qual
+          ? ' title="Max possible: ' + qual.maxPossible.toFixed(1) + '"'
+          : '';
+        return '<tr' + trAttr + '>' +
           '<td><strong>' + rankNum + '</strong>' + sfBadge + '</td>' +
           '<td>' + agentHtml + '</td>' +
-          '<td class="num"><strong>' + elo +
-          '</strong> <span class="muted">±' + ci + '</span></td>' +
+          '<td class="num">' + (!isElim ? '<strong>' + elo + '</strong>' : elo) +
+          ' <span class="muted">±' + ci + '</span></td>' +
           '<td class="num">' + e.wins + '–' + e.ties + '–' + e.losses + '</td>' +
-          '<td class="num"><strong>' + ptsStr + '</strong> <span class="muted">/ ' +
-          maxRrGames + '</span></td>' +
+          '<td class="num"' + ptsTitleAttr + '>' +
+          (!isElim ? '<strong>' + ptsStr + '</strong>' : ptsStr) +
+          ' <span class="muted">/ ' + maxRrGames + '</span></td>' +
           '<td class="num">' + sbStr + '</td>' +
+          qualCell +
           '</tr>';
       }).join('');
 
@@ -3469,12 +3560,16 @@ function buildTournamentScript(viewerInit: unknown, pageInit: unknown): string {
       const wtlTitle = isMultiGame
         ? ('Best-of-' + bestOf + ' match Wins – Ties – Losses')
         : 'Standalone individual game Wins – Ties – Losses';
+      const qualHeader = showQualCol
+        ? '<th class="num" title="Mathematical Top-2 Superfinal qualification status">Qual.</th>'
+        : '';
       bodyEl.innerHTML = '<div class="table-wrap"><table><thead><tr>' +
         '<th>#</th><th>Agent</th>' +
         '<th class="num" title="Tournament MAP Elo ± 95% CI">Elo</th>' +
         '<th class="num" title="' + esc(wtlTitle) + '">W–T–L</th>' +
         '<th class="num" title="' + esc(ptsTitle) + '">Points</th>' +
         '<th class="num" title="Sonneborn-Berger tiebreak score">S–B</th>' +
+        qualHeader +
         '</tr></thead><tbody>' + rows + '</tbody></table></div>' +
         ${JSON.stringify(String(
           <util.TablePager
@@ -3961,9 +4056,11 @@ function buildTournamentScript(viewerInit: unknown, pageInit: unknown): string {
     };
 
     const renderArchiveMeta = () => {
+      const countStr = completedGames.toLocaleString('en-US');
+      const completedLabel = document.querySelector('label[for="gtab-completed"]');
+      if (completedLabel) completedLabel.textContent = 'Completed (' + countStr + ')';
       if (!gamesArchiveMeta) return;
       const jsonHref = '/arena/tournaments/' + encodeURIComponent(tournamentId) + '/index.json';
-      const countStr = completedGames.toLocaleString('en-US');
       if (archiveHref) {
         const parts = archiveHref.split('/');
         const archiveName = decodeURIComponent(
