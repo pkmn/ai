@@ -5731,8 +5731,11 @@ describe('nginx & deploy maintenance config', () => {
     const jsonIdx = conf.indexOf('location @maintenance_json {');
     expect(htmlIdx).toBeGreaterThan(0);
     expect(jsonIdx).toBeGreaterThan(htmlIdx);
-    const htmlBlock = conf.slice(htmlIdx, conf.indexOf('}', htmlIdx) + 1);
+    const htmlEnd = conf.indexOf('\n\t}', htmlIdx) + 3;
+    const htmlBlock = conf.slice(htmlIdx, htmlEnd);
     expect(htmlBlock).toContain('default_type text/html;');
+    expect(htmlBlock).toContain('if ($request_method !~ ^(GET|HEAD)$) {');
+    expect(htmlBlock).toContain('return 503;');
     expect(htmlBlock).toContain('try_files /maintenance.html =503;');
     expect(htmlBlock).toContain('add_header Retry-After "30" always;');
     expect(htmlBlock).toContain('add_header Cache-Control "no-store" always;');
