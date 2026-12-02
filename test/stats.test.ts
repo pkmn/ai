@@ -834,4 +834,205 @@ describe('stats computation', () => {
       f.close();
     }
   });
+
+  test('computes zero-sum paired ΔBrier strictly on shared turns', () => {
+    const f = createPoolsFixture(false);
+    try {
+      // Turn 1 is shared (Alpha BS = 0.01, Beta BS = 0.16 => Δ = -0.15).
+      // Turn 2 has only Alpha (BS = 0.25) and must be excluded from paired ΔBrier.
+      f.db.recordCompletedMatch({
+        match: {
+          ...BASE_SIDE,
+          id: 'vgc-paired-1',
+          ladderId: 'vgc2026',
+          p1VersionId: f.versions.v1,
+          p2VersionId: f.versions.v2,
+          seed: '1,2,3,10',
+          p1TeamLabel: `P1:${f.hashes.hA}`,
+          p2TeamLabel: f.hashes.hC,
+          game1Outcome: 'W',
+          game2Outcome: 'W',
+          category: 'WW',
+          game1Turns: 6,
+          game2Turns: 6,
+          game1EndReason: 'win',
+          game2EndReason: 'win',
+          game1WinHistory: [{turn: 1, p1: 0.9, p2: 0.4}, {turn: 2, p1: 0.5}],
+          game2WinHistory: [{turn: 1, p1: 0.9, p2: 0.4}],
+          completedAt: NOW - 1000,
+        },
+      });
+      const data = stats.computeLadder({
+        db: f.db,
+        ladder: f.db.getLadder('vgc2026')!,
+        entries: f.db.getLeaderboardEntries('vgc2026'),
+        nowSeconds: NOW,
+      });
+      const alpha = data.agents.find(a => a.agentId === f.agents.a1)!;
+      const beta = data.agents.find(a => a.agentId === f.agents.a2)!;
+      expect(alpha.brierDelta).toBeCloseTo(-0.075, 5);
+      expect(beta.brierDelta).toBeCloseTo(0.075, 5);
+    } finally {
+      f.close();
+    }
+  });
+
+  test('adjusts paired ΔBrier for imbalanced schedules via graph least squares', () => {
+    const f = createPoolsFixture(false);
+    try {
+      // Exact differences: BS(A) - BS(B) = -0.03 (1 match), BS(B) - BS(C) = -0.06 (5 matches).
+      // Exact zero-mean solution is A = -0.04, B = -0.01, C = +0.05 (naive mean would misrank B
+      // ahead of A due to farming 5 matches against C).
+      const addMatch = (
+        id: string,
+        p1VersionId: number,
+        p2VersionId: number,
+        p1Win: number,
+        p2Win: number,
+        idx: number
+      ) => {
+        f.db.recordCompletedMatch({
+          match: {
+            ...BASE_SIDE,
+            id,
+            ladderId: 'vgc2026',
+            p1VersionId,
+            p2VersionId,
+            seed: `1,2,3,${20 + idx}`,
+            p1TeamLabel: f.hashes.hA,
+            p2TeamLabel: f.hashes.hB,
+            game1Outcome: 'W',
+            game2Outcome: 'W',
+            category: 'WW',
+            game1Turns: 8,
+            game2Turns: 8,
+            game1EndReason: 'win',
+            game2EndReason: 'win',
+            game1WinHistory: [{turn: 1, p1: p1Win, p2: p2Win}],
+            game2WinHistory: [{turn: 1, p1: p1Win, p2: p2Win}],
+            completedAt: NOW - 1000 + idx,
+          },
+        });
+      };
+      // BS(A) = (0.9 - 1)^2 = 0.01, BS(B) = (0.2 - 0)^2 = 0.04 => Δ(A, B) = -0.03
+      addMatch('vgc-ab-1', f.versions.v1, f.versions.v2, 0.9, 0.2, 0);
+      // BS(B) = (0.8 - 1)^2 = 0.04, BS(C) = (Math.sqrt(0.10) - 0)^2 = 0.10 => Δ(B, C) = -0.06
+      const cProb = Math.sqrt(0.10);
+      for (let i = 0; i < 5; i++) {
+        addMatch(`vgc-bc-${i}`, f.versions.v2, f.versions.v3, 0.8, cProb, i + 1);
+      }
+
+      const data = stats.computeLadder({
+        db: f.db,
+        ladder: f.db.getLadder('vgc2026')!,
+        entries: f.db.getLeaderboardEntries('vgc2026'),
+        nowSeconds: NOW,
+      });
+      const alpha = data.agents.find(a => a.agentId === f.agents.a1)!;
+      const beta = data.agents.find(a => a.agentId === f.agents.a2)!;
+      const gamma = data.agents.find(a => a.agentId === f.agents.a3)!;
+      expect(alpha.brierDelta).toBeCloseTo(-0.04, 5);
+      expect(beta.brierDelta).toBeCloseTo(-0.01, 5);
+      expect(gamma.brierDelta).toBeCloseTo(0.05, 5);
+    } finally {
+      f.close();
+    }
+  });
+
+  test('omits paired ΔBrier when no opponent reports win probability', () => {
+    const f = createPoolsFixture(false);
+    try {
+      f.db.recordCompletedMatch({
+        match: {
+          ...BASE_SIDE,
+          id: 'vgc-solo-brier',
+          ladderId: 'vgc2026',
+          p1VersionId: f.versions.v1,
+          p2VersionId: f.versions.v2,
+          seed: '1,2,3,30',
+          p1TeamLabel: `P1:${f.hashes.hA}`,
+          p2TeamLabel: f.hashes.hC,
+          game1Outcome: 'W',
+          game2Outcome: 'L',
+          category: 'WL',
+          game1Turns: 6,
+          game2Turns: 6,
+          game1EndReason: 'win',
+          game2EndReason: 'win',
+          game1WinHistory: [{turn: 1, p1: 0.8}],
+          game2WinHistory: [{turn: 1, p1: 0.2}],
+          completedAt: NOW - 500,
+        },
+      });
+      const data = stats.computeLadder({
+        db: f.db,
+        ladder: f.db.getLadder('vgc2026')!,
+        entries: f.db.getLeaderboardEntries('vgc2026'),
+        nowSeconds: NOW,
+      });
+      const alpha = data.agents.find(a => a.agentId === f.agents.a1)!;
+      expect(alpha.brier).toBeCloseTo(0.04, 4);
+      expect(alpha.brierDelta).toBeUndefined();
+      const html = String(stats.renderLadderSection(data));
+      expect(html).not.toContain('ΔBrier');
+    } finally {
+      f.close();
+    }
+  });
+
+  test('renders ΔBrier column in ladder runtime table', () => {
+    const f = createPoolsFixture();
+    try {
+      const data = stats.computeLadder({
+        db: f.db,
+        ladder: f.db.getLadder('vgc2026')!,
+        entries: f.db.getLeaderboardEntries('vgc2026'),
+        nowSeconds: NOW,
+      });
+      const html = String(stats.renderLadderSection(data));
+      expect(html).toContain('>ΔBrier<');
+      expect(html).toContain('0.000');
+    } finally {
+      f.close();
+    }
+  });
+
+  test('preserves paired ΔBrier when filtering a single version in computeAgentLadder', () => {
+    const f = createPoolsFixture(false);
+    try {
+      f.db.recordCompletedMatch({
+        match: {
+          ...BASE_SIDE,
+          id: 'vgc-ver-paired',
+          ladderId: 'vgc2026',
+          p1VersionId: f.versions.v1,
+          p2VersionId: f.versions.v2,
+          seed: '1,2,3,40',
+          p1TeamLabel: `P1:${f.hashes.hA}`,
+          p2TeamLabel: f.hashes.hC,
+          game1Outcome: 'W',
+          game2Outcome: 'W',
+          category: 'WW',
+          game1Turns: 6,
+          game2Turns: 6,
+          game1EndReason: 'win',
+          game2EndReason: 'win',
+          game1WinHistory: [{turn: 1, p1: 0.9, p2: 0.4}],
+          game2WinHistory: [{turn: 1, p1: 0.9, p2: 0.4}],
+          completedAt: NOW - 500,
+        },
+      });
+      const metrics = stats.computeAgentLadder({
+        db: f.db,
+        agent: f.db.getAgentBySlug('alpha')!,
+        ladder: f.db.getLadder('vgc2026')!,
+        entries: f.db.getLeaderboardEntries('vgc2026'),
+        versionId: f.versions.v1,
+        nowSeconds: NOW,
+      });
+      expect(metrics?.brierDelta).toBeCloseTo(-0.075, 5);
+    } finally {
+      f.close();
+    }
+  });
 });

@@ -69,6 +69,7 @@ export interface AgentComputeRow {
   avgTurns: number;
   decisivePercent: number;
   brier?: number;
+  brierDelta?: number;
   cleanPercent: number;
 }
 
@@ -181,6 +182,7 @@ export interface AgentLadderMetrics {
   avgTurns: number;
   decisivePercent: number;
   brier?: number;
+  brierDelta?: number;
   cleanPercent: number;
   familiarity?: FamiliarityRow;
   poolStrength?: PoolStrengthRow;
@@ -247,6 +249,13 @@ function formatSignedPct(value: number | undefined, digits = 1): string {
   return `${sign}${value.toFixed(digits)}%`;
 }
 
+function formatSignedBrier(value: number): string {
+  const rounded = Math.round(value * 1000) / 1000;
+  if (rounded > 0) return `+${rounded.toFixed(3)}`;
+  if (rounded < 0) return rounded.toFixed(3);
+  return '0.000';
+}
+
 function formatRelativeAge(nowSeconds: number, ts: number): string {
   const diff = Math.max(0, nowSeconds - ts);
   if (diff < 60) return 'just now';
@@ -301,6 +310,136 @@ function gameBrier(
     count++;
   }
   return count > 0 ? sum / count : undefined;
+}
+
+// Per-game head-to-head Brier difference `BS(p1) - BS(p2)` restricted to shared turns where both
+// sides reported `/info win`. Because both agents evaluate the exact same game trajectory and
+// outcome on each shared turn, the irreducible Bayes risk `q_t (1 - q_t)` cancels identically.
+function gamePairedBrierDelta(
+  history: readonly db.WinHistoryPoint[] | undefined,
+  p1Outcome: ratings.GameOutcome
+): number | undefined {
+  if (!history || history.length === 0) return undefined;
+  const p1Actual = outcomeScore(p1Outcome);
+  const p2Actual = 1 - p1Actual;
+  let sum = 0;
+  let count = 0;
+  for (const pt of history) {
+    if (
+      pt.p1 === undefined || !Number.isFinite(pt.p1) ||
+      pt.p2 === undefined || !Number.isFinite(pt.p2)
+    ) continue;
+    const d1 = pt.p1 - p1Actual;
+    const d2 = pt.p2 - p2Actual;
+    sum += d1 * d1 - d2 * d2;
+    count++;
+  }
+  return count > 0 ? sum / count : undefined;
+}
+
+interface PairedBrierEdge {
+  count: number;
+  sum: number;
+}
+
+type PairedBrierGraph = Map<number, Map<number, PairedBrierEdge>>;
+
+function addPairedBrierEdge(graph: PairedBrierGraph, a: number, b: number, delta: number): void {
+  let ma = graph.get(a);
+  if (!ma) {
+    ma = new Map();
+    graph.set(a, ma);
+  }
+  const ab = ma.get(b);
+  if (ab) {
+    ab.count++;
+    ab.sum += delta;
+  } else {
+    ma.set(b, {count: 1, sum: delta});
+  }
+
+  let mb = graph.get(b);
+  if (!mb) {
+    mb = new Map();
+    graph.set(b, mb);
+  }
+  const ba = mb.get(a);
+  if (ba) {
+    ba.count++;
+    ba.sum -= delta;
+  } else {
+    mb.set(a, {count: 1, sum: -delta});
+  }
+}
+
+// Solves weighted least squares `beta_i - beta_j ≈ delta_ij` independently per connected component
+// with the exact zero-mean gauge `sum(beta) = 0`. Pinning `A = L + (1/k) 11^T` makes `A` strictly
+// SPD on each connected component without introducing shrinkage bias (since `1^T b = 0`), removing
+// opponent-schedule imbalance while preserving strict propriety on every game.
+function solvePairedBrierDeltas(graph: PairedBrierGraph): Map<number, number> {
+  const result = new Map<number, number>();
+  const visited = new Set<number>();
+
+  for (const start of graph.keys()) {
+    if (visited.has(start)) continue;
+    const nodes: number[] = [start];
+    visited.add(start);
+    for (const node of nodes) {
+      const neighbors = graph.get(node);
+      if (!neighbors) continue;
+      for (const next of neighbors.keys()) {
+        if (!visited.has(next)) {
+          visited.add(next);
+          nodes.push(next);
+        }
+      }
+    }
+    const k = nodes.length;
+    if (k < 2) continue;
+
+    const indexByNode = new Map<number, number>();
+    for (let i = 0; i < k; i++) indexByNode.set(nodes[i], i);
+
+    const A = new Float64Array(k * k);
+    A.fill(1 / k);
+    const b = new Float64Array(k);
+    for (let i = 0; i < k; i++) {
+      const neighbors = graph.get(nodes[i])!;
+      let diag = 0;
+      let rhs = 0;
+      for (const [neighbor, edge] of neighbors) {
+        const j = indexByNode.get(neighbor)!;
+        diag += edge.count;
+        rhs += edge.sum;
+        A[i * k + j] -= edge.count;
+      }
+      A[i * k + i] += diag;
+      b[i] = rhs;
+    }
+
+    const L = new Float64Array(k * k);
+    for (let i = 0; i < k; i++) {
+      for (let j = 0; j <= i; j++) {
+        let sum = A[i * k + j];
+        for (let m = 0; m < j; m++) sum -= L[i * k + m] * L[j * k + m];
+        L[i * k + j] = i === j ? Math.sqrt(Math.max(sum, 1e-12)) : sum / L[j * k + j];
+      }
+    }
+    const y = new Float64Array(k);
+    for (let i = 0; i < k; i++) {
+      let sum = b[i];
+      for (let m = 0; m < i; m++) sum -= L[i * k + m] * y[m];
+      y[i] = sum / L[i * k + i];
+    }
+    const x = new Float64Array(k);
+    for (let i = k - 1; i >= 0; i--) {
+      let sum = y[i];
+      for (let m = i + 1; m < k; m++) sum -= L[m * k + i] * x[m];
+      x[i] = sum / L[i * k + i];
+    }
+    for (let i = 0; i < k; i++) result.set(nodes[i], x[i]);
+  }
+  return result;
 }
 
 function normalizeEndReason(raw: string): string {
@@ -386,7 +525,10 @@ function aggregateAgents(
   classifiedByVersion?: ReadonlyMap<number, arena.ClassifiedLadderEntry>
 ): AgentComputeRow[] {
   const byKey = new Map<number, AgentAccum>();
+  const pairedGraph: PairedBrierGraph = new Map();
   const perVersion = classifiedByVersion !== undefined;
+  const pairKey = (p: db.MatchMetricPlayer): number =>
+    perVersion || filterVersionId !== undefined ? p.versionId : p.agentId;
   const getAcc = (
     agentId: number,
     slug: string,
@@ -435,6 +577,14 @@ function aggregateAgents(
 
   for (const m of matches) {
     const [g1, g2] = m.games;
+    const k1 = pairKey(m.p1);
+    const k2 = pairKey(m.p2);
+    if (k1 !== k2) {
+      const d1 = gamePairedBrierDelta(g1.winHistory, g1.outcome);
+      if (d1 !== undefined) addPairedBrierEdge(pairedGraph, k1, k2, d1);
+      const d2 = gamePairedBrierDelta(g2.winHistory, g2.outcome);
+      if (d2 !== undefined) addPairedBrierEdge(pairedGraph, k1, k2, d2);
+    }
     const sides: Array<{
       side: 'p1' | 'p2';
       player: db.MatchMetricPlayer;
@@ -501,6 +651,8 @@ function aggregateAgents(
     }
   }
 
+  const pairedBrierDeltas = solvePairedBrierDeltas(pairedGraph);
+
   const denom = totalScopeWallSeconds * 2;
   const rows: AgentComputeRow[] = [];
   for (const acc of byKey.values()) {
@@ -514,6 +666,8 @@ function aggregateAgents(
       ? acc.previewSum / acc.previewMatches
       : undefined;
     const meanTurnMillis = acc.matches > 0 ? acc.turnMillisSum / acc.matches : 0;
+    const brierDeltaKey = perVersion ? acc.versionId! : (filterVersionId ?? acc.agentId);
+    const brierDelta = pairedBrierDeltas.get(brierDeltaKey);
     rows.push({
       agentId: acc.agentId,
       ...(acc.versionId !== undefined ? {versionId: acc.versionId} : {}),
@@ -543,6 +697,7 @@ function aggregateAgents(
       avgTurns: acc.matches > 0 ? acc.turnsSum / acc.matches : 0,
       decisivePercent: acc.matches > 0 ? ((acc.matches - acc.splits) / acc.matches) * 100 : 0,
       ...(acc.brierGames > 0 ? {brier: acc.brierSum / acc.brierGames} : {}),
+      ...(brierDelta !== undefined ? {brierDelta} : {}),
       cleanPercent: acc.totalGames > 0 ? (acc.cleanGames / acc.totalGames) * 100 : 100,
     });
   }
@@ -1466,6 +1621,7 @@ export function computeAgentLadder(opts: {
     avgTurns: row.avgTurns,
     decisivePercent: row.decisivePercent,
     brier: row.brier,
+    brierDelta: row.brierDelta,
     cleanPercent: row.cleanPercent,
     ...(familiarity ? {familiarity} : {}),
     ...(poolStrength ? {poolStrength, poolRank, poolTotal} : {}),
@@ -2073,6 +2229,7 @@ function renderPoolStrengthTable(
 function renderLadderRuntimeTable(agents: readonly AgentComputeRow[]): util.Child {
   const hasPreview = agents.some(a => a.teamPreviewMillis !== undefined);
   const hasBrier = agents.some(a => a.brier !== undefined);
+  const hasBrierDelta = agents.some(a => a.brierDelta !== undefined);
   const hasActive = agents.some(a => a.active ?? true);
   let col = 0;
   const cAgent = col++;
@@ -2084,6 +2241,7 @@ function renderLadderRuntimeTable(agents: readonly AgentComputeRow[]): util.Chil
   const cTurns = col++;
   const cDecisive = col++;
   const cBrier = hasBrier ? col++ : -1;
+  const cBrierDelta = hasBrierDelta ? col++ : -1;
   const cClean = col;
   return (
     <div className='table-wrap'>
@@ -2158,11 +2316,24 @@ function renderLadderRuntimeTable(agents: readonly AgentComputeRow[]): util.Chil
                 data-type='num'
                 data-asc='1'
                 title={
-                  'Mean per-turn /info win-probability Brier score across all turns ' +
-                  '(lower is better)'
+                  'Mean per-game /info win-probability Brier score (lower is better)'
                 }
               >
                 Brier
+              </th>
+            )}
+            {hasBrierDelta && (
+              <th
+                className='num sortable'
+                data-col={String(cBrierDelta)}
+                data-type='num'
+                data-asc='1'
+                title={
+                  'Graph-adjusted head-to-head Brier difference vs. field on shared turns ' +
+                  '(negative is better)'
+                }
+              >
+                ΔBrier
               </th>
             )}
             <th
@@ -2222,6 +2393,16 @@ function renderLadderRuntimeTable(agents: readonly AgentComputeRow[]): util.Chil
                 {hasBrier && (
                   <td className='num' data-val={a.brier !== undefined ? a.brier.toFixed(4) : ''}>
                     {a.brier !== undefined ? a.brier.toFixed(3) : <span className='muted'>—</span>}
+                  </td>
+                )}
+                {hasBrierDelta && (
+                  <td
+                    className='num'
+                    data-val={a.brierDelta !== undefined ? a.brierDelta.toFixed(4) : ''}
+                  >
+                    {a.brierDelta !== undefined
+                      ? formatSignedBrier(a.brierDelta)
+                      : <span className='muted'>—</span>}
                   </td>
                 )}
                 <td
@@ -2883,9 +3064,13 @@ const ARENA_STATS_CLIENT_SCRIPT = `
     renderScatter(rows);
     if (rows.length === 0) {
       tbody.innerHTML =
-        '<tr><td colspan="9" class="muted empty-state">No matches recorded yet.</td></tr>';
+        '<tr><td colspan="10" class="muted empty-state">No matches recorded yet.</td></tr>';
       return;
     }
+    const fmtSignedBrier = v => {
+      const r = Math.round(v * 1000) / 1000;
+      return (r > 0 ? '+' : '') + (r === 0 ? '0.000' : r.toFixed(3));
+    };
     const sorted = rows.slice().sort((a, b) => {
       if (sortKey === 'name') {
         return a.name.localeCompare(b.name) * sortDir;
@@ -2909,6 +3094,9 @@ const ARENA_STATS_CLIENT_SCRIPT = `
       const brierCell = typeof a.brier === 'number'
         ? a.brier.toFixed(3)
         : '<span class="muted">—</span>';
+      const brierDeltaCell = typeof a.brierDelta === 'number'
+        ? fmtSignedBrier(a.brierDelta)
+        : '<span class="muted">—</span>';
       return '<tr>' +
         '<td>' + nameHtml + ' <code class="muted">' + esc(a.version) + '</code></td>' +
         '<td class="num">' + eloCell + '</td>' +
@@ -2920,6 +3108,7 @@ const ARENA_STATS_CLIENT_SCRIPT = `
         '<td class="num">' + a.meanTurnMillis + 'ms</td>' +
         '<td class="num">' + a.avgTurns.toFixed(1) + '</td>' +
         '<td class="num">' + brierCell + '</td>' +
+        '<td class="num">' + brierDeltaCell + '</td>' +
         '<td class="num ' + cleanCls + '">' + a.cleanPercent.toFixed(1) + '%</td>' +
       '</tr>';
     }).join('');
@@ -2935,7 +3124,9 @@ const ARENA_STATS_CLIENT_SCRIPT = `
         sortDir *= -1;
       } else {
         sortKey = k;
-        sortDir = (k === 'name' || k === 'brier' || k === 'meanTurnMillis') ? 1 : -1;
+        sortDir = (
+          k === 'name' || k === 'brier' || k === 'brierDelta' || k === 'meanTurnMillis'
+        ) ? 1 : -1;
       }
       renderAgents();
     });
@@ -3324,12 +3515,19 @@ export function renderArenaPage(opts: {
                 <th
                   className='num sortable'
                   data-sort='brier'
-                  title={
-                    'Mean per-turn /info win-probability Brier score across all turns ' +
-                    '(lower is better)'
-                  }
+                  title='Mean per-game /info win-probability Brier score (lower is better)'
                 >
                   Brier
+                </th>
+                <th
+                  className='num sortable'
+                  data-sort='brierDelta'
+                  title={
+                    'Graph-adjusted head-to-head Brier difference vs. field on shared turns ' +
+                    '(negative is better)'
+                  }
+                >
+                  ΔBrier
                 </th>
                 <th
                   className='num sortable'
