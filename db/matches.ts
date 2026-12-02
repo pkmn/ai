@@ -1532,6 +1532,7 @@ export interface RecentUtilizationSummary {
   matchSeconds: number;
   smokeSeconds: number;
   windowSeconds: number;
+  firstMatchAt?: number;
 }
 
 export function getRecentUtilizationSummary(
@@ -1547,6 +1548,12 @@ export function getRecentUtilizationSummary(
   `).get(cutoff) as {total_seconds: number} | undefined;
   const matchSeconds = Number(matchRow?.total_seconds ?? 0);
 
+  const firstRow = db.prepare(`
+    SELECT MIN(completed_at) AS first_at
+    FROM matches
+  `).get() as {first_at: number | null} | undefined;
+  const firstMatchAt = firstRow?.first_at ?? undefined;
+
   const smokeRow = db.prepare(`
     SELECT COALESCE(SUM(duration_millis), 0) AS total_millis
     FROM smoke_diagnostics
@@ -1554,5 +1561,10 @@ export function getRecentUtilizationSummary(
   `).get(cutoff) as {total_millis: number} | undefined;
   const smokeSeconds = Number(smokeRow?.total_millis ?? 0) / 1000;
 
-  return {matchSeconds, smokeSeconds, windowSeconds};
+  return {
+    matchSeconds,
+    smokeSeconds,
+    windowSeconds,
+    ...(firstMatchAt !== undefined ? {firstMatchAt} : {}),
+  };
 }

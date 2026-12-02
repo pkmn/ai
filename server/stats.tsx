@@ -243,8 +243,10 @@ function formatRelativeAge(nowSeconds: number, ts: number): string {
 
 function quantile(sorted: readonly number[], p: number): number {
   if (sorted.length === 0) return 0;
-  const idx = Math.min(sorted.length - 1, Math.max(0, Math.floor(p * (sorted.length - 1))));
-  return sorted[idx];
+  const pos = Math.min(sorted.length - 1, Math.max(0, p * (sorted.length - 1)));
+  const lo = Math.floor(pos);
+  const hi = Math.ceil(pos);
+  return sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo);
 }
 
 function matchScoreForP1(cat: ratings.MatchCategory): number {
@@ -469,10 +471,10 @@ function aggregateAgents(
     }
   }
 
-  // Prefer the champion entry's Elo when available across versions.
+  // Prefer the played champion entry's highest-LCB Elo when available across versions.
   const championByAgent = new Map<number, db.LeaderboardEntryView>();
   for (const e of entriesByVersion.values()) {
-    if (e.role === 'champion') {
+    if (e.role === 'champion' && e.matches > 0) {
       const prev = championByAgent.get(e.agentId);
       if (!prev || e.lcb > prev.lcb) championByAgent.set(e.agentId, e);
     }
@@ -1113,7 +1115,10 @@ export function computeArena(opts: {
     for (const e of database.getLeaderboardEntries(l.id)) {
       map.set(e.versionId, e);
       const prev = allEntriesByVersion.get(e.versionId);
-      if (!prev || e.matches > prev.matches) allEntriesByVersion.set(e.versionId, e);
+      const better = !prev ||
+        (e.matches > 0 && prev.matches === 0) ||
+        ((e.matches > 0) === (prev.matches > 0) && e.lcb > prev.lcb);
+      if (better) allEntriesByVersion.set(e.versionId, e);
     }
     entriesByLadder.set(l.id, map);
   }
@@ -1156,9 +1161,12 @@ export function computeArena(opts: {
   const window7dDays = Math.max(1, Math.min(7, spanDays));
   const util7d = database.getRecentUtilizationSummary(nowSeconds, 7 * DAY_SECONDS);
   const activeSeconds7d = Math.max(wallSeconds7d, util7d.matchSeconds) + util7d.smokeSeconds;
+  const firstUtilTs = util7d.firstMatchAt !== undefined
+    ? Math.min(firstTs, util7d.firstMatchAt)
+    : firstTs;
   const windowSeconds7d = Math.max(
     3600,
-    Math.min(7 * DAY_SECONDS, Math.max(3600, nowSeconds - firstTs))
+    Math.min(7 * DAY_SECONDS, Math.max(3600, nowSeconds - firstUtilTs))
   );
 
   const ladderSummaries = currentLadders.map(l => (
