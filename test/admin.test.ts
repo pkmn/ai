@@ -2880,6 +2880,20 @@ describe('/admin dashboard & API', () => {
     expect(html).toContain('if (cc.dataset.pending) continue;');
     expect(html).toContain('cl.className = nl.className;');
   });
+
+  test('defers SSE refresh while paginating to avoid canceling clicks', async () => {
+    const html = await (await fetch(`${baseUrl}/admin/`, {
+      headers: {Cookie: cookieFor('scheibo')},
+    })).text();
+    expect(html).toContain('if (refreshing || navigating)');
+  });
+
+  test('re-fetches clamped page when server pager shrinks past currentPage', async () => {
+    const html = await (await fetch(`${baseUrl}/admin/`, {
+      headers: {Cookie: cookieFor('scheibo')},
+    })).text();
+    expect(html).toContain('if (state.page !== targetPage)');
+  });
 });
 
 describe('/admin recent wiki edits', () => {

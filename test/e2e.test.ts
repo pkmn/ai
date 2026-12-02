@@ -9,6 +9,7 @@ import polka from 'polka';
 import {Database} from '../db';
 import {createStaticHtmlMiddleware} from '../server';
 import * as account from '../server/account';
+import * as admin from '../server/admin';
 import * as arena from '../server/arena';
 import * as auth from '../server/auth';
 import * as discord from '../server/discord';
@@ -3535,6 +3536,216 @@ describe('mock scenarios & E2E lifecycle', () => {
         await ctx.close();
       } finally {
         await browser?.close();
+        arenaHandle.close();
+        server.closeAllConnections();
+        await new Promise<void>(resolve => server.close(() => resolve()));
+      }
+    } finally {
+      db.close();
+      fs.rmSync(tmpDir, {recursive: true, force: true});
+    }
+  }, 30_000);
+
+  test('/admin SSE preserves confirmations, checkbox states, and clamped pages', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-admin-sse-e2e-'));
+    const db = new Database(path.join(tmpDir, 'arena.sqlite'));
+    try {
+      const now = Math.floor(Date.now() / 1000);
+      db.syncLadders(undefined, now - 3600);
+      db.db.prepare("UPDATE ladders SET status = 'active'").run();
+      const currentLadders = db.getCurrentLadders();
+      const firstLadder = currentLadders[0];
+      const secondLadder = currentLadders[1];
+
+      const yamlLines = [
+        '- name: Alpha',
+        '  active: 2026',
+        '  arena:',
+        '    owners:',
+        '      scheibo: scheibo.513513',
+        '- name: Bravo',
+        '  active: 2026',
+        '  arena:',
+        '    owners:',
+        '      pmariglia: pmariglia.535629',
+      ];
+      for (let i = 1; i <= 24; i++) {
+        const suffix = String(i).padStart(2, '0');
+        yamlLines.push(
+          `- name: Zed ${suffix}`,
+          '  active: 2026',
+          '  arena:',
+          '    owners:',
+          `      dev${suffix}: dev${suffix}.${100000 + i}`
+        );
+      }
+      db.syncProjectsFromYaml(yamlLines.join('\n'), undefined, now - 1000);
+
+      const alpha = db.getAgentBySlug('alpha')!;
+      const bravo = db.getAgentBySlug('bravo')!;
+      db.setAgentLadders('alpha', [firstLadder.slot, secondLadder.slot], now - 900);
+      const v0 = db.createSubmission({
+        agentId: alpha.id,
+        version: '1.0.0',
+        package: 'bundle',
+        url: 'https://github.com/pkmn/alpha-1.0.0.tar.zst',
+        sha256: 'a'.repeat(64),
+        ladderIds: [secondLadder.id],
+        now: now - 800,
+      });
+      db.applySubmissionStatus({versionId: v0.id, smokeStatus: 'passed', now: now - 700});
+      db.db.prepare("UPDATE agents SET status = 'disabled' WHERE id = ?").run(bravo.id);
+
+      const authInstance = new auth.Auth({config: E2E_AUTH, db});
+      const app = polka();
+      const arenaHandle = arena.register(app, {
+        db,
+        auth: authInstance,
+        publicDir: tmpDir,
+        arenaSecret: E2E_ARENA_SECRET,
+      });
+      const adminHandle = admin.register(app, {
+        db,
+        auth: authInstance,
+        arena: arenaHandle,
+        publicDir: tmpDir,
+      });
+
+      const server = http.createServer((req, res) => {
+        void app.handler(req as polka.Request, res);
+      });
+      await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+      const baseUrl = `http://127.0.0.1:${(server.address() as {port: number}).port}`;
+
+      // Start a live battle on the second ladder, leaving the first ladder non-live above it.
+      arenaHandle.setLiveState({
+        stale: false,
+        updatedAt: now,
+        live: {
+          heartbeatSeq: 3,
+          matchId: 'live-2nd-ladder-1',
+          ladderId: secondLadder.id,
+          slot: secondLadder.slot,
+          format: secondLadder.format,
+          game: 1,
+          phase: 'battle',
+          turn: 4,
+          activeSlot: 'p1',
+          startedAt: now - 10,
+          turnStartedAt: now - 2,
+          turnBudgetSeconds: 150,
+          incrementSeconds: 15,
+          p1: {
+            slug: 'alpha',
+            name: 'Alpha',
+            version: '1.0.0',
+            bankSeconds: 145,
+            lastTurnMillis: 100,
+            meanTurnMillis: 100,
+            ram: 512,
+          },
+          p2: {
+            slug: 'bravo',
+            name: 'Bravo',
+            version: '1.0.0',
+            bankSeconds: 150,
+            lastTurnMillis: 100,
+            meanTurnMillis: 100,
+            ram: 512,
+          },
+        },
+      });
+
+      let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
+      try {
+        browser = await chromium.launch({args: ['--disable-gpu']});
+        const ctx = await browser.newContext({viewport: {width: 1200, height: 900}});
+        const token = auth.signToken(
+          {github: {id: 1001, login: 'scheibo'}, exp: now + 3600},
+          E2E_AUTH.sessionSecret
+        );
+        await ctx.addCookies([{
+          name: auth.SESSION_COOKIE,
+          value: encodeURIComponent(token),
+          url: baseUrl,
+        }]);
+
+        const page = await ctx.newPage();
+        page.setDefaultTimeout(4000);
+        const pageRes = await page.goto(`${baseUrl}/admin/`, {waitUntil: 'domcontentloaded'});
+        expect(pageRes?.status()).toBe(200);
+        const deadline = Date.now() + 3000;
+        while (adminHandle.getAdminStreamCount() === 0 && Date.now() < deadline) {
+          await new Promise(resolve => setTimeout(resolve, 20));
+        }
+        expect(adminHandle.getAdminStreamCount()).toBe(1);
+
+        // 1. Expand non-live first ladder AND live second ladder below it: timers keep ticking.
+        await page.locator(`tr[data-ladder-id="${firstLadder.id}"] .row-toggle`).click();
+        await page.locator(`tr[data-ladder-id="${secondLadder.id}"] .row-toggle`).click();
+        const hbSelector = `tr[data-ladder-detail="${secondLadder.id}"] #hb-age`;
+        const hbBefore = await page.locator(hbSelector).textContent();
+        await page.waitForFunction(
+          ({sel, prev}) => {
+            const el = document.querySelector(sel);
+            return Boolean(el && el.textContent !== prev);
+          },
+          {sel: hbSelector, prev: hbBefore},
+          {timeout: 4000}
+        );
+
+        // 2. Open Alpha detail -> Quarantine inline confirm + type a reason.
+        await page.locator('tr[data-agent-row="alpha"] .row-toggle').click();
+        await page.locator(
+          'tr[data-detail-for="alpha"] button[data-action="quarantine"]'
+        ).first().click();
+        const reasonInput = page.locator('tr[data-detail-for="alpha"] input.reason-input');
+        await reasonInput.fill('hold-open');
+
+        // Re-enable Bravo in DB and push a live `projects` SSE event.
+        db.db.prepare("UPDATE agents SET status = 'qualified' WHERE id = ?").run(bravo.id);
+        adminHandle.notifyProjects(true);
+
+        // Bravo's checkbox must become enabled AND its parent label must lose `disabled`.
+        await page.waitForFunction(() => {
+          const cb = document.querySelector<HTMLInputElement>(
+            'tr[data-agent-row="bravo"] input.ladder-toggle[data-slot="rby"]'
+          );
+          return Boolean(cb && !cb.disabled && !cb.parentElement?.classList.contains('disabled'));
+        }, undefined, {timeout: 4000});
+
+        // Alpha's open Quarantine confirmation and typed reason must survive the SSE refresh.
+        expect(await reasonInput.inputValue()).toBe('hold-open');
+        expect(
+          await page.locator('tr[data-detail-for="alpha"] .inline-confirm').count()
+        ).toBe(1);
+
+        // 3. Navigate to Page 2, then shrink total rows from 26 -> 25 and push SSE refresh:
+        // pager must clamp to Page 1 and re-fetch Page 1 instead of showing an empty table.
+        await page.locator('#projects-pager-next').click();
+        await page.waitForFunction(
+          () => document.querySelectorAll('#projects-tbody tr[data-agent-row]').length === 1,
+          undefined,
+          {timeout: 4000}
+        );
+
+        const lastAgent = db.getAgentBySlug('zed-24')!;
+        db.db.prepare('DELETE FROM agents WHERE id = ?').run(lastAgent.id);
+        adminHandle.notifyProjects(true);
+
+        await page.waitForFunction(
+          () => document.querySelectorAll('#projects-tbody tr[data-agent-row]').length === 25,
+          undefined,
+          {timeout: 4000}
+        );
+        expect(await page.locator('#projects-pager').evaluate(
+          el => el.classList.contains('hide')
+        )).toBe(true);
+
+        await ctx.close();
+      } finally {
+        await browser?.close();
+        adminHandle.close();
         arenaHandle.close();
         server.closeAllConnections();
         await new Promise<void>(resolve => server.close(() => resolve()));

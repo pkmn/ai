@@ -652,15 +652,18 @@ ${render.buildAiPanelClientJs()}
       const pageSize = Number(pager.dataset.pageSize) || ${util.TABLE_PAGE_SIZE};
       let currentPage = 1;
       let fetchSeq = 0;
+      let navigating = false;
       let refreshing = false;
       let pendingRefresh = false;
 
       const loadPage = async (targetPage, background = false) => {
         const seq = ++fetchSeq;
         if (!background) {
+          navigating = true;
           if (prevBtn) prevBtn.disabled = true;
           if (nextBtn) nextBtn.disabled = true;
         }
+        let clampedRetry = false;
         try {
           const qs = '?page=' + targetPage + '&limit=' + pageSize;
           const res = await fetch(opts.endpoint + qs, {
@@ -670,12 +673,6 @@ ${render.buildAiPanelClientJs()}
           if (!res.ok) throw new Error('Request failed (' + res.status + ')');
           const data = await res.json();
           if (seq !== fetchSeq) return;
-          if (background && opts.onRefresh) {
-            opts.onRefresh(data, tbody);
-          } else if (typeof data.rowsHtml === 'string') {
-            tbody.innerHTML = data.rowsHtml;
-            pkmnTime.localize(tbody);
-          }
           const state = updateTablePager(
             pager,
             data.page || targetPage,
@@ -683,6 +680,17 @@ ${render.buildAiPanelClientJs()}
             data.pageSize || pageSize
           );
           currentPage = state.page;
+          if (state.page !== targetPage) {
+            clampedRetry = true;
+            await loadPage(state.page, background);
+            return;
+          }
+          if (background && opts.onRefresh) {
+            opts.onRefresh(data, tbody);
+          } else if (typeof data.rowsHtml === 'string') {
+            tbody.innerHTML = data.rowsHtml;
+            pkmnTime.localize(tbody);
+          }
           if (opts.onData) opts.onData(data);
           if (!background) {
             const sec = document.getElementById(opts.sectionId);
@@ -694,6 +702,11 @@ ${render.buildAiPanelClientJs()}
             showFeedback((err && err.message) || opts.errorMsg, true);
             if (prevBtn) prevBtn.disabled = currentPage <= 1;
             if (nextBtn) nextBtn.disabled = false;
+          }
+        } finally {
+          if (!background && !clampedRetry && seq === fetchSeq) {
+            navigating = false;
+            if (pendingRefresh) void refresh();
           }
         }
       };
@@ -710,7 +723,7 @@ ${render.buildAiPanelClientJs()}
       }
 
       const refresh = async () => {
-        if (refreshing) {
+        if (refreshing || navigating) {
           pendingRefresh = true;
           return;
         }
@@ -719,7 +732,7 @@ ${render.buildAiPanelClientJs()}
           do {
             pendingRefresh = false;
             await loadPage(currentPage, true);
-          } while (pendingRefresh);
+          } while (pendingRefresh && !navigating);
         } finally {
           refreshing = false;
         }
