@@ -3,8 +3,6 @@ import {DatabaseSync} from 'node:sqlite';
 import * as os from 'os';
 import * as path from 'path';
 
-import {afterEach, describe, expect, it} from 'vitest';
-
 import {Database, estimateSideGameThinkSeconds, resolveMatchDuration} from '../db';
 import * as render from '../server/render';
 import * as stats from '../server/stats';
@@ -22,7 +20,7 @@ describe('stats & metrics', () => {
     }
   });
 
-  it('resolves exact duration from game millis, startedAt, or turn-latency estimate', () => {
+  test('resolves exact duration from game millis, startedAt, or turn-latency estimate', () => {
     expect(resolveMatchDuration({
       startedAt: 1000,
       completedAt: 1500,
@@ -45,7 +43,7 @@ describe('stats & metrics', () => {
     expect(estimateSideGameThinkSeconds(10, 500, 300, 200)).toBeCloseTo(2.8, 6);
   });
 
-  it('computes pools familiarity, neutral pool strength, sweeps, and privacy gating', () => {
+  test('computes pools familiarity, neutral pool strength, sweeps, and privacy gating', () => {
     const dir = makeTempDir();
     dirs.push(dir);
     const dbPath = path.join(dir, 'arena.sqlite');
