@@ -2397,6 +2397,10 @@ const ARENA_STATS_CLIENT_SCRIPT = `
     tip.style.top = Math.max(8, y) + 'px';
   };
   const hideTip = () => { if (tip) tip.classList.add('hide'); };
+  window.addEventListener('scroll', hideTip, {passive: true});
+  document.addEventListener('pointerdown', ev => {
+    if (!ev.target || !ev.target.closest || !ev.target.closest('.tp-bar, .sc-dot')) hideTip();
+  });
 
   const fmtHours = s => {
     const h = s / 3600;

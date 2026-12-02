@@ -2846,13 +2846,24 @@ export class Runner {
       this.state.matchSeq * 2 + 1,
       coarseWinHistory
     );
+    const p1G1Init = 380 + Math.round(p1TurnMillis * 1.3) + (this.state.matchSeq % 29);
+    const p1G2Init = 390 + Math.round(p1TurnMillis * 1.3) + (this.state.matchSeq % 31);
+    const p2G1Init = 360 + Math.round(p2TurnMillis * 1.3) + (this.state.matchSeq % 23);
+    const p2G2Init = 370 + Math.round(p2TurnMillis * 1.3) + (this.state.matchSeq % 27);
+    const hasPreview = ladder.slot === 'sv' || ladder.slot === 'vgc';
+    const p1G1Preview = hasPreview ? Math.max(25, Math.round(p1TurnMillis * 1.5) - 6) : 0;
+    const p1G2Preview = hasPreview ? Math.max(25, Math.round(p1TurnMillis * 1.5) + 6) : 0;
+    const p2G1Preview = hasPreview ? Math.max(25, Math.round(p2TurnMillis * 1.5) + 4) : 0;
+    const p2G2Preview = hasPreview ? Math.max(25, Math.round(p2TurnMillis * 1.5) - 4) : 0;
     const g1DurMillis = Math.round(
-      (g1Turns * (p1TurnMillis + p2TurnMillis) + 1200) * 1.25
+      (g1Turns * (p1TurnMillis + p2TurnMillis) + p1G1Init + p2G1Init + p1G1Preview + p2G1Preview +
+        600) * 1.25
     );
     const g2DurMillis = Math.round(
-      (g2Turns * (p1TurnMillis + p2TurnMillis) + 1200) * 1.25
+      (g2Turns * (p1TurnMillis + p2TurnMillis) + p1G2Init + p2G2Init + p1G2Preview + p2G2Preview +
+        600) * 1.25
     );
-    const matchDurSec = Math.max(1, Math.round((g1DurMillis + g2DurMillis) / 1000));
+    const matchDurationSeconds = Math.max(1, Math.round((g1DurMillis + g2DurMillis) / 1000));
     const matchPayload: db.CompletedMatchPayload = {
       id: matchId,
       ladderId: ladder.id,
@@ -2880,16 +2891,16 @@ export class Runner {
         arena.timerSettingsForFormat(ladder.format).startingSeconds - 58 + this.nextInt(55),
       p2Game2BankSeconds:
         arena.timerSettingsForFormat(ladder.format).startingSeconds - 62 + this.nextInt(55),
-      p1Game1InitMillis: 380 + Math.round(p1TurnMillis * 1.3) + (this.state.matchSeq % 29),
-      p1Game2InitMillis: 390 + Math.round(p1TurnMillis * 1.3) + (this.state.matchSeq % 31),
-      p2Game1InitMillis: 360 + Math.round(p2TurnMillis * 1.3) + (this.state.matchSeq % 23),
-      p2Game2InitMillis: 370 + Math.round(p2TurnMillis * 1.3) + (this.state.matchSeq % 27),
-      ...(ladder.slot === 'sv' || ladder.slot === 'vgc'
+      p1Game1InitMillis: p1G1Init,
+      p1Game2InitMillis: p1G2Init,
+      p2Game1InitMillis: p2G1Init,
+      p2Game2InitMillis: p2G2Init,
+      ...(hasPreview
         ? {
-          p1Game1TeamPreviewMillis: Math.max(25, Math.round(p1TurnMillis * 1.5) - 6),
-          p1Game2TeamPreviewMillis: Math.max(25, Math.round(p1TurnMillis * 1.5) + 6),
-          p2Game1TeamPreviewMillis: Math.max(25, Math.round(p2TurnMillis * 1.5) + 4),
-          p2Game2TeamPreviewMillis: Math.max(25, Math.round(p2TurnMillis * 1.5) - 4),
+          p1Game1TeamPreviewMillis: p1G1Preview,
+          p1Game2TeamPreviewMillis: p1G2Preview,
+          p2Game1TeamPreviewMillis: p2G1Preview,
+          p2Game2TeamPreviewMillis: p2G2Preview,
         }
         : {}),
       p1Game1MeanTurnMillis: Math.max(10, p1TurnMillis - 8 + (this.state.matchSeq % 9)),
@@ -2940,7 +2951,7 @@ export class Runner {
           },
         }
         : {}),
-      startedAt: opts.completedAt - matchDurSec,
+      startedAt: opts.completedAt - matchDurationSeconds,
       game1DurationMillis: g1DurMillis,
       game2DurationMillis: g2DurMillis,
       completedAt: opts.completedAt,

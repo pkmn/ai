@@ -40,10 +40,10 @@ Run [`tools/shots.tsx`](../tools/shots.tsx) whenever editing TSX views, CSS, Djo
 scripts:
 
 ```sh
-npm run shots -- --list                          # list all 7 sections and 124 scenario names
+npm run shots -- --list                          # list all 7 sections and 137 scenario names
 npm run shots -- --baseline --only ladders,battles  # snapshot only affected states before edits
 npm run build && npm run shots -- --only ladders,battles # capture & diff targeted states (4 viewports x 2 themes)
-npm run shots -- --baseline && npm run shots     # full 124-state capture (for shared layout/global CSS)
+npm run shots -- --baseline && npm run shots     # full 137-state capture (for shared layout/global CSS)
 open .shots/index.html                           # inspect Visual Atlas
 npm run clean && npm test                        # remove mock artifacts from public/ afterward
 ```
@@ -62,22 +62,23 @@ substrings) to capture only affected states, and `--tolerance <px>` to relax pix
   is strict `0`-pixel outside viewers (unless `--tolerance` is passed) and tolerates up to `25%`
   sprite/animation variance inside unchanged viewer frames.
 
-**7 Atlas Sections (136 states):**
+**7 Atlas Sections (137 states):**
 1. **`static`:** Home (normal, signed-out default profile icon, manual Light/Dark theme overrides,
    `● LIVE` `#topbar`, and opened `#site-menu` dropdown), Background (`Under Construction`),
    Concepts + 5 subpages (`baselines`, `complexity`, `engines`, `protocol`, `variants`), Glossary,
    Release, Research, Arena Rules, `404`, `Maintenance`.
 2. **`projects`:** Filters (`Active`/`All`/`Inactive`), champion profile (`/projects/0-error/`,
-   version & H2H filters, expanded telemetry, empty filter), provisional w/ company
-   (`/projects/pokerus/`), qualified w/ 0 entries (`/projects/cynthiai/`), pending
-   (`/projects/asterai/`).
+   VGC `pools` familiarity & pool summary, version & H2H filters, expanded telemetry, empty filter),
+   provisional w/ company (`/projects/pokerus/`), qualified w/ 0 entries (`/projects/cynthiai/`),
+   pending (`/projects/asterai/`).
 3. **`ladders`:** Active hub (with `Stats →` summary bar below `Ladders`), `/arena/stats/`
    (KPIs, daily stacked throughput chart, ladder breakdown, game endings, Elo-vs.-latency scatter &
    sortable agent efficiency table), expandable past seasons, pre-launch hub, restarting `#topbar` hub,
    RBY (`Active`/`Best`/`All` with filter-responsive top-10 History chart & capped 10×10 Matchups
    matrix, secondary `1500` anchor with real 95% CI), VGC `pools` (plus collapsed/expanded
    Matchmaking `Queue` w/ interactive `E/W/T/L` projection, `Entrants`, and `Pairs`, plus collapsible
-   `Stats` disclosure for `Familiarity`, `Team Pools`, and `Runtime`), RAND (`<id>-logs.tar.zst`),
+   `Stats` disclosure for `Familiarity`, `Team Pools` batched & pre-50-match pending states, and
+   `Runtime`), RAND (`<id>-logs.tar.zst`),
    `settling` season (`#season-select`), `archived` season (`<id>-logs.tar.zst` + expandable
    published individual team stats), `upcoming` ladder,
    and `/arena/survey/` (signed-out Discord gate, non-guild `403`, competitor form with locked

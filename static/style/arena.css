@@ -1147,6 +1147,10 @@ td.num .mini-bar-wrap > tt {
   pointer-events: none;
 }
 
+:root[data-theme='dark'] .stats-tooltip {
+  box-shadow: 0 6px 22px rgb(0 0 0 / 48%);
+}
+
 .stats-tooltip.hide {
   display: none;
 }
