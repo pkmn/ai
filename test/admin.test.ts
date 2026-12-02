@@ -2853,6 +2853,13 @@ describe('/admin dashboard & API', () => {
       stream.close();
     }
   });
+
+  test('scopes live battle timer ticks to the active .live-panel row', async () => {
+    const html = await (await fetch(`${baseUrl}/admin/`, {
+      headers: {Cookie: cookieFor('scheibo')},
+    })).text();
+    expect(html).toContain('querySelector(\'tr.ladder-live-detail:not(.hide) .live-panel\')');
+  });
 });
 
 describe('/admin recent wiki edits', () => {

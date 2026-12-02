@@ -876,21 +876,21 @@ ${render.buildAiPanelClientJs()}
         regEl.textContent = formatAge(ageSec) + ' ago';
       }
       if (liveMeta && laddersTbody) {
-        const openDetail = laddersTbody.querySelector('tr.ladder-live-detail:not(.hide)');
-        if (openDetail) {
-          const liveHbEl = openDetail.querySelector('#hb-age');
+        const livePanel = laddersTbody.querySelector('tr.ladder-live-detail:not(.hide) .live-panel');
+        if (livePanel) {
+          const liveHbEl = livePanel.querySelector('#hb-age');
           if (liveHbEl && typeof liveMeta.updatedAt === 'number') {
             liveHbEl.textContent = Math.max(0, nowSec - liveMeta.updatedAt) + 's';
           }
-          const liveElapsedEl = openDetail.querySelector('#live-elapsed');
+          const liveElapsedEl = livePanel.querySelector('#live-elapsed');
           if (liveElapsedEl && typeof liveMeta.startedAt === 'number' && liveMeta.startedAt > 0) {
             liveElapsedEl.textContent = formatElapsed(Math.max(0, nowSec - liveMeta.startedAt));
           }
           if (liveMeta.activeSlot) {
             const key = liveMeta.activeSlot;
             const dt = Math.max(0, nowSec - liveMeta.turnStartedAt);
-            const turnEl = openDetail.querySelector('#turn-' + key);
-            const bankEl = openDetail.querySelector('#bank-' + key);
+            const turnEl = livePanel.querySelector('#turn-' + key);
+            const bankEl = livePanel.querySelector('#bank-' + key);
             const fmtId = String(liveMeta.format || '').toLowerCase();
             const isVgcPreview =
               liveMeta.phase === 'preview' &&
@@ -985,7 +985,7 @@ ${render.buildAiPanelClientJs()}
           p2Bank: liveBattle.p2.bankSeconds,
         }
         : null;
-      if (typeof laddersRowsHtml === 'string' && laddersRowsHtml) {
+      if (typeof laddersRowsHtml === 'string') {
         const tmp = document.createElement('tbody');
         tmp.innerHTML = laddersRowsHtml;
         const curRows = Array.from(laddersTbody.querySelectorAll('tr[data-ladder-id]'));
