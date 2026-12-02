@@ -3764,8 +3764,8 @@ function buildLadderDocument(opts: {
       db,
       ladder: l,
       entries,
-      links: {resolve: (slug, name) => links ? resolveAgentHref(links, slug, name) : undefined},
-      nowSec,
+      resolveHref: links ? (slug, name) => resolveAgentHref(links, slug, name) : undefined,
+      nowSeconds: nowSec,
     })
     : undefined;
   return {
@@ -4203,8 +4203,8 @@ function renderLadderHtml(opts: {
             db,
             ladder: l,
             entries,
-            links: {resolve: (slug, name) => resolveAgentHref(links, slug, name)},
-            nowSec,
+            resolveHref: (slug, name) => resolveAgentHref(links, slug, name),
+            nowSeconds: nowSec,
           })
         )
         : undefined}
@@ -4373,8 +4373,8 @@ function renderArenaHubHtml(opts: {
   const lastCompletedByLadder = db.getLastCompletedAtByLadder();
   const arenaStats = stats.computeArena({
     db,
-    links: {resolve: (slug, name) => resolveAgentHref(links, slug, name)},
-    nowSec,
+    resolveHref: (slug, name) => resolveAgentHref(links, slug, name),
+    nowSeconds: nowSec,
   });
 
   const pastBySlot = new Map<string, db.LadderRow[]>();
@@ -5234,7 +5234,7 @@ export function battleInlineDetailHtml(
               >
                 <tt>
                   {m.durationEstimated ? '~' : ''}
-                  {stats.formatDuration(m.durationSeconds)}
+                  {util.formatElapsedSeconds(m.durationSeconds)}
                 </tt>
               </span>
             </>
@@ -5797,8 +5797,8 @@ export function register(app: polka.Polka, options: Options) {
     const links = getLinks();
     const data = stats.computeArena({
       db,
-      links: {resolve: (slug, name) => resolveAgentHref(links, slug, name)},
-      nowSec,
+      resolveHref: (slug, name) => resolveAgentHref(links, slug, name),
+      nowSeconds: nowSec,
     });
     if (asJson) {
       sendWithEtag(req, res, {

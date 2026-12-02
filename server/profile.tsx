@@ -2128,7 +2128,6 @@ export function buildAgentProfileDocument(opts: {
       agent,
       ladder: l,
       entries: db.getLeaderboardEntries(l.id),
-      links: {resolve: () => undefined},
     });
     return {
       key: ladderKeys[i],
@@ -2358,15 +2357,13 @@ function buildLadderProfileBundle(opts: {
   );
 
   const ladderLink: LadderLink = {href: arena.ladderHref(l), name: l.name};
-  const statsLinks: arenaStats.AgentLink = {
-    resolve: (slug, name) => render.resolveAgentHref(links, slug, name),
-  };
+  const resolveHref = (slug: string, name: string) => render.resolveAgentHref(links, slug, name);
   const allMetrics = arenaStats.computeAgentLadder({
     db,
     agent,
     ladder: l,
     entries: allEntries,
-    links: statsLinks,
+    resolveHref,
   });
   const vstats: Record<string, VersionDynamicStats> = {
     all: buildAllVersionsDynamicStats(
@@ -2402,7 +2399,7 @@ function buildLadderProfileBundle(opts: {
         agent,
         ladder: l,
         entries: allEntries,
-        links: statsLinks,
+        resolveHref,
         versionId: e.versionId,
       });
       const verPoolNode = arenaStats.renderProfilePoolSection(verMetrics);

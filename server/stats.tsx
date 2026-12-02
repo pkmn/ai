@@ -9,12 +9,10 @@ import * as arena from './arena';
 import * as ratings from './ratings';
 import {normalizeCanonicalPacked, parsePoolTeamLabel} from './teams';
 
-export interface AgentLink {
-  resolve: (slug: string, name: string) => string | undefined;
-}
+export type AgentHrefResolver = (slug: string, name: string) => string | undefined;
 
 export interface LadderThroughputDay {
-  daySec: number;
+  daySeconds: number;
   byLadder: Record<string, {matches: number; wallSeconds: number}>;
 }
 
@@ -92,7 +90,7 @@ export interface FamiliarityRow {
   edgeDelta?: number;
 }
 
-export interface IndividualTeamStats {
+export interface IndividualTeam {
   teamIndex: number;
   species: string[];
   games: number;
@@ -115,7 +113,7 @@ export interface PoolStrengthRow {
   authorGames: number;
   authorPercent?: number;
   allGamesPercent?: number;
-  teams?: IndividualTeamStats[];
+  teams?: IndividualTeam[];
 }
 
 export interface LadderData {
@@ -201,14 +199,8 @@ function ladderColor(slot: string, index = 0): string {
   return LADDER_COLORS[slot] ?? FALLBACK_COLORS[index % FALLBACK_COLORS.length];
 }
 
-export function formatDuration(seconds: number): string {
-  const s = Math.max(0, Math.round(seconds));
-  if (s < 60) return `${s}s`;
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  const rem = s % 60;
-  if (h > 0) return m > 0 ? `${h}h ${m}m` : `${h}h`;
-  return rem > 0 ? `${m}m ${String(rem).padStart(2, '0')}s` : `${m}m`;
+function formatDuration(seconds: number): string {
+  return util.formatElapsedSeconds(Math.round(seconds));
 }
 
 function formatHours(seconds: number): string {
@@ -289,8 +281,8 @@ function computeEndings(matches: readonly db.MatchMetricRow[]): {
   let totalGames = 0;
   let cleanGames = 0;
   for (const m of matches) {
-    for (const rawReason of [m.game1EndReason, m.game2EndReason]) {
-      const reason = normalizeEndReason(rawReason);
+    for (const g of m.games) {
+      const reason = normalizeEndReason(g.endReason);
       totalGames++;
       if (CLEAN_REASONS.has(reason)) cleanGames++;
       counts.set(reason, (counts.get(reason) ?? 0) + 1);
@@ -350,7 +342,7 @@ interface AgentAccum {
 function aggregateAgents(
   matches: readonly db.MatchMetricRow[],
   entriesByVersion: ReadonlyMap<number, db.LeaderboardEntryView>,
-  links: AgentLink,
+  resolveHref: AgentHrefResolver | undefined,
   totalScopeWallSeconds: number,
   filterVersionId?: number
 ): AgentComputeRow[] {
@@ -400,74 +392,55 @@ function aggregateAgents(
   };
 
   for (const m of matches) {
+    const [g1, g2] = m.games;
     const sides: Array<{
       side: 'p1' | 'p2';
-      agentId: number;
-      versionId: number;
-      slug: string;
-      name: string;
-      version: string;
-      teamPreviewMillis?: number;
-      meanTurnMillis: number;
-      thinkSeconds: number;
+      player: db.MatchMetricPlayer;
       g1Outcome: ratings.GameOutcome;
       g2Outcome: ratings.GameOutcome;
     }> = [
       {
         side: 'p1',
-        agentId: m.p1AgentId,
-        versionId: m.p1VersionId,
-        slug: m.p1Slug,
-        name: m.p1Name,
-        version: m.p1Version,
-        teamPreviewMillis: m.p1TeamPreviewMillis,
-        meanTurnMillis: m.p1MeanTurnMillis,
-        thinkSeconds: m.p1ThinkSeconds,
-        g1Outcome: m.game1Outcome,
-        g2Outcome: m.game2Outcome,
+        player: m.p1,
+        g1Outcome: g1.outcome,
+        g2Outcome: g2.outcome,
       },
       {
         side: 'p2',
-        agentId: m.p2AgentId,
-        versionId: m.p2VersionId,
-        slug: m.p2Slug,
-        name: m.p2Name,
-        version: m.p2Version,
-        teamPreviewMillis: m.p2TeamPreviewMillis,
-        meanTurnMillis: m.p2MeanTurnMillis,
-        thinkSeconds: m.p2ThinkSeconds,
-        g1Outcome: m.game1Outcome === 'W' ? 'L' : m.game1Outcome === 'L' ? 'W' : 'T',
-        g2Outcome: m.game2Outcome === 'W' ? 'L' : m.game2Outcome === 'L' ? 'W' : 'T',
+        player: m.p2,
+        g1Outcome: g1.outcome === 'W' ? 'L' : g1.outcome === 'L' ? 'W' : 'T',
+        g2Outcome: g2.outcome === 'W' ? 'L' : g2.outcome === 'L' ? 'W' : 'T',
       },
     ];
     for (const s of sides) {
-      if (filterVersionId !== undefined && s.versionId !== filterVersionId) continue;
-      const acc = getAcc(s.agentId, s.slug, s.name, s.version, s.versionId, m.completedAt);
+      const p = s.player;
+      if (filterVersionId !== undefined && p.versionId !== filterVersionId) continue;
+      const acc = getAcc(p.agentId, p.slug, p.name, p.version, p.versionId, m.completedAt);
       acc.matches++;
       acc.wallSeconds += m.wallSeconds;
-      acc.thinkSeconds += s.thinkSeconds;
-      if (s.teamPreviewMillis !== undefined) {
-        acc.previewSum += s.teamPreviewMillis;
+      acc.thinkSeconds += p.thinkSeconds;
+      if (p.teamPreviewMillis !== undefined) {
+        acc.previewSum += p.teamPreviewMillis;
         acc.previewMatches++;
       }
-      acc.turnMillisSum += s.meanTurnMillis;
-      acc.turnsSum += (m.game1Turns + m.game2Turns) / 2;
+      acc.turnMillisSum += p.meanTurnMillis;
+      acc.turnsSum += (g1.turns + g2.turns) / 2;
       if (m.category === 'WL' || m.category === 'LW' || m.category === 'TT') acc.splits++;
 
-      const g1Clean = CLEAN_REASONS.has(normalizeEndReason(m.game1EndReason)) ||
+      const g1Clean = CLEAN_REASONS.has(normalizeEndReason(g1.endReason)) ||
         s.g1Outcome !== 'L';
-      const g2Clean = CLEAN_REASONS.has(normalizeEndReason(m.game2EndReason)) ||
+      const g2Clean = CLEAN_REASONS.has(normalizeEndReason(g2.endReason)) ||
         s.g2Outcome !== 'L';
       acc.totalGames += 2;
       if (g1Clean) acc.cleanGames++;
       if (g2Clean) acc.cleanGames++;
 
-      const b1 = gameBrier(m.game1WinHistory, s.side, outcomeScore(s.g1Outcome));
+      const b1 = gameBrier(g1.winHistory, s.side, outcomeScore(s.g1Outcome));
       if (b1 !== undefined) {
         acc.brierSum += b1;
         acc.brierGames++;
       }
-      const b2 = gameBrier(m.game2WinHistory, s.side, outcomeScore(s.g2Outcome));
+      const b2 = gameBrier(g2.winHistory, s.side, outcomeScore(s.g2Outcome));
       if (b2 !== undefined) {
         acc.brierSum += b2;
         acc.brierGames++;
@@ -499,7 +472,7 @@ function aggregateAgents(
       slug: acc.slug,
       name: acc.name,
       version: champ?.version ?? acc.version,
-      href: links.resolve(acc.slug, acc.name),
+      href: resolveHref?.(acc.slug, acc.name),
       ...(elo !== undefined ? {elo: Math.round(elo)} : {}),
       ...(eloSe !== undefined ? {eloCi: Math.round(1.96 * eloSe)} : {}),
       matches: acc.matches,
@@ -527,10 +500,10 @@ function summarizeLadderMatches(
   ladder: db.LadderRow,
   matches: readonly db.MatchMetricRow[],
   totalArenaWallSeconds: number,
-  nowSec: number
+  nowSeconds: number
 ): LadderSummary {
   const total = matches.length;
-  const endTs = ladder.status === 'archived' && ladder.archivedAt ? ladder.archivedAt : nowSec;
+  const endTs = ladder.status === 'archived' && ladder.archivedAt ? ladder.archivedAt : nowSeconds;
   const cutoff24 = endTs - DAY_SECONDS;
   const cutoff7d = endTs - 7 * DAY_SECONDS;
 
@@ -543,14 +516,15 @@ function summarizeLadderMatches(
   const durations: number[] = [];
 
   for (const m of matches) {
+    const [g1, g2] = m.games;
     if (m.completedAt >= cutoff24) matches24h++;
     if (m.completedAt >= cutoff7d) matches7d++;
     wallSeconds += m.wallSeconds;
     durations.push(m.wallSeconds);
-    turnsSum += (m.game1Turns + m.game2Turns) / 2;
+    turnsSum += (g1.turns + g2.turns) / 2;
     if (m.category === 'WL' || m.category === 'LW' || m.category === 'TT') splits++;
     // Game 1: P1 is in slot p1; Game 2: P2 is in slot p1 (so P1 winning G2 means slot p1 lost).
-    slot1Score += outcomeScore(m.game1Outcome) + (1 - outcomeScore(m.game2Outcome));
+    slot1Score += outcomeScore(g1.outcome) + (1 - outcomeScore(g2.outcome));
   }
 
   durations.sort((a, b) => a - b);
@@ -631,7 +605,7 @@ function computePoolsAnalytics(
   ladder: db.LadderRow,
   matches: readonly db.MatchMetricRow[],
   entries: readonly db.LeaderboardEntryView[],
-  links: AgentLink,
+  resolveHref: AgentHrefResolver | undefined,
   filterVersionId?: number
 ): {
   familiarity: FamiliarityRow[];
@@ -779,18 +753,19 @@ function computePoolsAnalytics(
   };
 
   for (const m of matches) {
-    if (!agentInfo.has(m.p1AgentId)) agentInfo.set(m.p1AgentId, {slug: m.p1Slug, name: m.p1Name});
-    if (!agentInfo.has(m.p2AgentId)) agentInfo.set(m.p2AgentId, {slug: m.p2Slug, name: m.p2Name});
+    const [g1, g2] = m.games;
+    if (!agentInfo.has(m.p1.agentId)) agentInfo.set(m.p1.agentId, {slug: m.p1.slug, name: m.p1.name});
+    if (!agentInfo.has(m.p2.agentId)) agentInfo.set(m.p2.agentId, {slug: m.p2.slug, name: m.p2.name});
 
     const p1Score = matchScoreForP1(m.category);
     const p2Score = 1 - p1Score;
     const ternary = ratings.toTernaryMatchOutcome(m.category);
-    const l1 = parsePoolTeamLabel(m.p1TeamLabel).knownTo;
-    const l2 = parsePoolTeamLabel(m.p2TeamLabel).knownTo;
+    const l1 = parsePoolTeamLabel(m.p1.teamLabel).knownTo;
+    const l2 = parsePoolTeamLabel(m.p2.teamLabel).knownTo;
 
     // 1. Familiarity splits
-    if (filterVersionId === undefined || m.p1VersionId === filterVersionId) {
-      const f1 = getFam(m.p1AgentId, m.p1Slug, m.p1Name, m.p1Version);
+    if (filterVersionId === undefined || m.p1.versionId === filterVersionId) {
+      const f1 = getFam(m.p1.agentId, m.p1.slug, m.p1.name, m.p1.version);
       f1.matches++;
       const b1 = l1 === 'P1' || l2 === 'P1'
         ? 'own'
@@ -805,20 +780,20 @@ function computePoolsAnalytics(
       else bucket.ties++;
 
       if (l1 === 'P1') {
-        f1.pilotOwnScore += outcomeScore(m.game1Outcome);
+        f1.pilotOwnScore += outcomeScore(g1.outcome);
         f1.pilotOwnGames++;
-        f1.faceOwnScore += outcomeScore(m.game2Outcome);
+        f1.faceOwnScore += outcomeScore(g2.outcome);
         f1.faceOwnGames++;
       } else if (l2 === 'P1') {
-        f1.faceOwnScore += outcomeScore(m.game1Outcome);
+        f1.faceOwnScore += outcomeScore(g1.outcome);
         f1.faceOwnGames++;
-        f1.pilotOwnScore += outcomeScore(m.game2Outcome);
+        f1.pilotOwnScore += outcomeScore(g2.outcome);
         f1.pilotOwnGames++;
       }
     }
 
-    if (filterVersionId === undefined || m.p2VersionId === filterVersionId) {
-      const f2 = getFam(m.p2AgentId, m.p2Slug, m.p2Name, m.p2Version);
+    if (filterVersionId === undefined || m.p2.versionId === filterVersionId) {
+      const f2 = getFam(m.p2.agentId, m.p2.slug, m.p2.name, m.p2.version);
       f2.matches++;
       const b2 = l1 === 'P2' || l2 === 'P2'
         ? 'own'
@@ -832,8 +807,8 @@ function computePoolsAnalytics(
       else if (ternary.p2 === 'L') bucket.losses++;
       else bucket.ties++;
 
-      const g1P2 = 1 - outcomeScore(m.game1Outcome);
-      const g2P2 = 1 - outcomeScore(m.game2Outcome);
+      const g1P2 = 1 - outcomeScore(g1.outcome);
+      const g2P2 = 1 - outcomeScore(g2.outcome);
       if (l2 === 'P2') {
         f2.pilotOwnScore += g1P2;
         f2.pilotOwnGames++;
@@ -848,26 +823,29 @@ function computePoolsAnalytics(
     }
 
     // 2. Pool Strength ("Whose teams are winning?")
-    const t1 = resolveAuthorAndTeam(m.p1TeamLabel, m.p1AgentId, m.p2AgentId);
-    const t2 = resolveAuthorAndTeam(m.p2TeamLabel, m.p1AgentId, m.p2AgentId);
-    const p1Elo = m.p1EloBefore ?? eloByVersion.get(m.p1VersionId) ?? 1500;
-    const p2Elo = m.p2EloBefore ?? eloByVersion.get(m.p2VersionId) ?? 1500;
-    const g1T1Score = outcomeScore(m.game1Outcome);
-    const g2T1Score = 1 - outcomeScore(m.game2Outcome);
-    const t1Swept = m.game1Outcome === 'W' && m.game2Outcome === 'L';
-    const t2Swept = m.game1Outcome === 'L' && m.game2Outcome === 'W';
+    const t1 = resolveAuthorAndTeam(m.p1.teamLabel, m.p1.agentId, m.p2.agentId);
+    const t2 = resolveAuthorAndTeam(m.p2.teamLabel, m.p1.agentId, m.p2.agentId);
+    const p1Elo = m.p1.eloBefore ?? eloByVersion.get(m.p1.versionId) ?? 1500;
+    const p2Elo = m.p2.eloBefore ?? eloByVersion.get(m.p2.versionId) ?? 1500;
+    const g1T1Score = outcomeScore(g1.outcome);
+    const g2T1Score = 1 - outcomeScore(g2.outcome);
+    const t1Swept = g1.outcome === 'W' && g2.outcome === 'L';
+    const t2Swept = g1.outcome === 'L' && g2.outcome === 'W';
 
-    const recordTeamSlot = (
-      info: {authorId?: number; teamIndex?: number; packed?: string},
-      g1PilotAgentId: number,
-      g1OppAgentId: number,
-      g1PilotElo: number,
-      g1OppElo: number,
-      g1Win: number,
-      g2Win: number,
-      swept: boolean,
-      gotSwept: boolean
-    ) => {
+    const recordTeamSlot = (slot: {
+      info: {authorId?: number; teamIndex?: number; packed?: string};
+      g1PilotAgentId: number;
+      g1OppAgentId: number;
+      g1PilotElo: number;
+      g1OppElo: number;
+      g1Win: number;
+      g2Win: number;
+      swept: boolean;
+      gotSwept: boolean;
+    }) => {
+      const {
+        info, g1PilotAgentId, g1OppAgentId, g1PilotElo, g1OppElo, g1Win, g2Win, swept, gotSwept,
+      } = slot;
       if (info.authorId === undefined) return;
       const pool = getPool(info.authorId);
       const authorId = info.authorId;
@@ -915,28 +893,28 @@ function computePoolsAnalytics(
       }
     };
 
-    recordTeamSlot(
-      t1,
-      m.p1AgentId,
-      m.p2AgentId,
-      p1Elo,
-      p2Elo,
-      g1T1Score,
-      g2T1Score,
-      t1Swept,
-      t2Swept
-    );
-    recordTeamSlot(
-      t2,
-      m.p2AgentId,
-      m.p1AgentId,
-      p2Elo,
-      p1Elo,
-      1 - g1T1Score,
-      1 - g2T1Score,
-      t2Swept,
-      t1Swept
-    );
+    recordTeamSlot({
+      info: t1,
+      g1PilotAgentId: m.p1.agentId,
+      g1OppAgentId: m.p2.agentId,
+      g1PilotElo: p1Elo,
+      g1OppElo: p2Elo,
+      g1Win: g1T1Score,
+      g2Win: g2T1Score,
+      swept: t1Swept,
+      gotSwept: t2Swept,
+    });
+    recordTeamSlot({
+      info: t2,
+      g1PilotAgentId: m.p2.agentId,
+      g1OppAgentId: m.p1.agentId,
+      g1PilotElo: p2Elo,
+      g1OppElo: p1Elo,
+      g1Win: 1 - g1T1Score,
+      g2Win: 1 - g2T1Score,
+      swept: t2Swept,
+      gotSwept: t1Swept,
+    });
   }
 
   const toBucket = (
@@ -963,7 +941,7 @@ function computePoolsAnalytics(
       slug: f.slug,
       name: f.name,
       version: f.version,
-      href: links.resolve(f.slug, f.name),
+      href: resolveHref?.(f.slug, f.name),
       matches: f.matches,
       own,
       opp,
@@ -1017,7 +995,7 @@ function computePoolsAnalytics(
         agentId: p.agentId,
         slug: info.slug,
         name: info.name,
-        href: links.resolve(info.slug, info.name),
+        href: resolveHref?.(info.slug, info.name),
         games: p.games,
         neutralGames: p.neutralGames,
         ...(neutralPercent !== undefined ? {neutralPercent} : {}),
@@ -1044,10 +1022,10 @@ function computePoolsAnalytics(
 
 export function computeArena(opts: {
   db: db.Database;
-  links: AgentLink;
-  nowSec: number;
+  resolveHref?: AgentHrefResolver;
+  nowSeconds: number;
 }): ArenaData {
-  const {db: database, links, nowSec} = opts;
+  const {db: database, resolveHref, nowSeconds} = opts;
   const currentLadders = database.getCurrentLadders();
   const ladderIds = currentLadders.map(l => l.id);
   const allMatches = ladderIds.length > 0 ? database.getMatchMetrics({ladderIds}) : [];
@@ -1072,25 +1050,25 @@ export function computeArena(opts: {
   let matches7d = 0;
   let wallSeconds7d = 0;
   const durations: number[] = [];
-  const cutoff24 = nowSec - DAY_SECONDS;
-  const cutoff7d = nowSec - 7 * DAY_SECONDS;
+  const cutoff24 = nowSeconds - DAY_SECONDS;
+  const cutoff7d = nowSeconds - 7 * DAY_SECONDS;
   const dailyMap = new Map<number, Record<string, {matches: number; wallSeconds: number}>>();
 
   for (const m of allMatches) {
     matchesByLadder.get(m.ladderId)?.push(m);
     totalWallSeconds += m.wallSeconds;
-    totalTurns += m.game1Turns + m.game2Turns;
+    totalTurns += m.games[0].turns + m.games[1].turns;
     durations.push(m.wallSeconds);
     if (m.completedAt >= cutoff24) matches24h++;
     if (m.completedAt >= cutoff7d) {
       matches7d++;
       wallSeconds7d += m.wallSeconds;
     }
-    const daySec = Math.floor(m.completedAt / DAY_SECONDS) * DAY_SECONDS;
-    let bucket = dailyMap.get(daySec);
+    const daySeconds = Math.floor(m.completedAt / DAY_SECONDS) * DAY_SECONDS;
+    let bucket = dailyMap.get(daySeconds);
     if (!bucket) {
       bucket = {};
-      dailyMap.set(daySec, bucket);
+      dailyMap.set(daySeconds, bucket);
     }
     const cell = bucket[m.slot] ?? (bucket[m.slot] = {matches: 0, wallSeconds: 0});
     cell.matches++;
@@ -1099,31 +1077,34 @@ export function computeArena(opts: {
 
   durations.sort((a, b) => a - b);
   const totalMatches = allMatches.length;
-  const firstTs = totalMatches > 0 ? allMatches[0].completedAt : nowSec;
-  const spanDays = Math.max(1, (nowSec - firstTs) / DAY_SECONDS);
+  const firstTs = totalMatches > 0 ? allMatches[0].completedAt : nowSeconds;
+  const spanDays = Math.max(1, (nowSeconds - firstTs) / DAY_SECONDS);
   const window7dDays = Math.max(1, Math.min(7, spanDays));
-  const util7d = database.getRecentUtilizationSummary(nowSec, 7 * DAY_SECONDS);
-  const activeSec7d = Math.max(wallSeconds7d, util7d.matchSeconds) + util7d.smokeSeconds;
-  const windowSec7d = Math.max(3600, Math.min(7 * DAY_SECONDS, Math.max(3600, nowSec - firstTs)));
+  const util7d = database.getRecentUtilizationSummary(nowSeconds, 7 * DAY_SECONDS);
+  const activeSeconds7d = Math.max(wallSeconds7d, util7d.matchSeconds) + util7d.smokeSeconds;
+  const windowSeconds7d = Math.max(
+    3600,
+    Math.min(7 * DAY_SECONDS, Math.max(3600, nowSeconds - firstTs))
+  );
 
   const ladderSummaries = currentLadders.map(l => (
-    summarizeLadderMatches(l, matchesByLadder.get(l.id) ?? [], totalWallSeconds, nowSec)
+    summarizeLadderMatches(l, matchesByLadder.get(l.id) ?? [], totalWallSeconds, nowSeconds)
   ));
   const {endings, cleanPercent} = computeEndings(allMatches);
 
   // Build contiguous UTC day series from earliest day (up to 90 days) to today.
-  const todayDaySec = Math.floor(nowSec / DAY_SECONDS) * DAY_SECONDS;
+  const todayDaySeconds = Math.floor(nowSeconds / DAY_SECONDS) * DAY_SECONDS;
   const daily: LadderThroughputDay[] = [];
   if (dailyMap.size > 0) {
     const earliestDay = Math.min(...dailyMap.keys());
-    const minDay = Math.max(earliestDay, todayDaySec - 89 * DAY_SECONDS);
-    for (let d = minDay; d <= todayDaySec; d += DAY_SECONDS) {
-      daily.push({daySec: d, byLadder: dailyMap.get(d) ?? {}});
+    const minDay = Math.max(earliestDay, todayDaySeconds - 89 * DAY_SECONDS);
+    for (let d = minDay; d <= todayDaySeconds; d += DAY_SECONDS) {
+      daily.push({daySeconds: d, byLadder: dailyMap.get(d) ?? {}});
     }
   }
 
   const agentsByScope: Record<string, AgentComputeRow[]> = {
-    all: aggregateAgents(allMatches, allEntriesByVersion, links, totalWallSeconds),
+    all: aggregateAgents(allMatches, allEntriesByVersion, resolveHref, totalWallSeconds),
   };
   for (const l of currentLadders) {
     const lMatches = matchesByLadder.get(l.id) ?? [];
@@ -1131,13 +1112,13 @@ export function computeArena(opts: {
     agentsByScope[l.slot] = aggregateAgents(
       lMatches,
       entriesByLadder.get(l.id) ?? new Map(),
-      links,
+      resolveHref,
       lWall
     );
   }
 
   return {
-    generatedAt: nowSec,
+    generatedAt: nowSeconds,
     totalMatches,
     totalGames: totalMatches * 2,
     totalTurns,
@@ -1148,7 +1129,7 @@ export function computeArena(opts: {
     p95MatchSeconds: quantile(durations, 0.95),
     totalWallSeconds,
     runnerActivePercent7d: totalMatches > 0
-      ? Math.min(100, (activeSec7d / windowSec7d) * 100)
+      ? Math.min(100, (activeSeconds7d / windowSeconds7d) * 100)
       : 0,
     cleanPercent,
     ladders: ladderSummaries,
@@ -1162,11 +1143,11 @@ export function computeLadder(opts: {
   db: db.Database;
   ladder: db.LadderRow;
   entries: readonly db.LeaderboardEntryView[];
-  links: AgentLink;
-  nowSec: number;
+  resolveHref?: AgentHrefResolver;
+  nowSeconds: number;
   totalArenaWallSeconds?: number;
 }): LadderData {
-  const {db: database, ladder, entries, links, nowSec} = opts;
+  const {db: database, ladder, entries, resolveHref, nowSeconds} = opts;
   const matches = database.getMatchMetrics({ladderId: ladder.id});
   const totalArenaWall = opts.totalArenaWallSeconds ?? (() => {
     const current = database.getCurrentLadders();
@@ -1175,13 +1156,13 @@ export function computeLadder(opts: {
     return database.getMatchMetrics({ladderIds: ids}).reduce((s, m) => s + m.wallSeconds, 0);
   })();
 
-  const summary = summarizeLadderMatches(ladder, matches, totalArenaWall, nowSec);
+  const summary = summarizeLadderMatches(ladder, matches, totalArenaWall, nowSeconds);
   const entryMap = new Map<number, db.LeaderboardEntryView>();
   for (const e of entries) entryMap.set(e.versionId, e);
-  const agents = aggregateAgents(matches, entryMap, links, summary.wallSeconds);
+  const agents = aggregateAgents(matches, entryMap, resolveHref, summary.wallSeconds);
 
   const pools = ladder.team === 'pools'
-    ? computePoolsAnalytics(database, ladder, matches, entries, links)
+    ? computePoolsAnalytics(database, ladder, matches, entries, resolveHref)
     : undefined;
 
   return {
@@ -1205,17 +1186,17 @@ export function computeAgentLadder(opts: {
   agent: db.AgentRow;
   ladder: db.LadderRow;
   entries: readonly db.LeaderboardEntryView[];
-  links: AgentLink;
+  resolveHref?: AgentHrefResolver;
   versionId?: number;
 }): AgentLadderMetrics | undefined {
-  const {db: database, agent, ladder, entries, links, versionId} = opts;
+  const {db: database, agent, ladder, entries, resolveHref, versionId} = opts;
   const matches = database.getMatchMetrics({ladderId: ladder.id});
   if (matches.length === 0) return undefined;
 
   const totalLadderWall = matches.reduce((s, m) => s + m.wallSeconds, 0);
   const entryMap = new Map<number, db.LeaderboardEntryView>();
   for (const e of entries) entryMap.set(e.versionId, e);
-  const allAgents = aggregateAgents(matches, entryMap, links, totalLadderWall, versionId);
+  const allAgents = aggregateAgents(matches, entryMap, resolveHref, totalLadderWall, versionId);
   const row = allAgents.find(a => a.agentId === agent.id);
   if (!row) return undefined;
 
@@ -1226,7 +1207,7 @@ export function computeAgentLadder(opts: {
   let expectedOwnPercent: number | undefined;
 
   if (ladder.team === 'pools') {
-    const pools = computePoolsAnalytics(database, ladder, matches, entries, links, versionId);
+    const pools = computePoolsAnalytics(database, ladder, matches, entries, resolveHref, versionId);
     familiarity = pools.familiarity.find(f => f.agentId === agent.id);
     const idx = pools.poolStrength.findIndex(p => p.agentId === agent.id);
     if (idx >= 0) {
@@ -2107,7 +2088,7 @@ const ARENA_STATS_CLIENT_SCRIPT = `
       if (idx % labelEvery === 0 || idx === slice.length - 1) {
         svg += '<text x="' + (x + barW / 2).toFixed(1) + '" y="' + (H - 5) +
           '" text-anchor="middle" font-size="11" fill="currentColor" fill-opacity="0.55">' +
-          fmtDay(d.daySec) + '</text>';
+          fmtDay(d.daySeconds) + '</text>';
       }
     });
     svg += '</svg>';
@@ -2117,7 +2098,7 @@ const ARENA_STATS_CLIENT_SCRIPT = `
         const d = slice[Number(bar.getAttribute('data-day'))];
         const tot = ladders.reduce((s, l) => s + valOf(d, l.slot), 0);
         const totTxt = tpMetric === 'hours' ? tot.toFixed(1) + 'h' : Math.round(tot) + ' matches';
-        const head = '<strong>' + fmtDay(d.daySec) + '</strong> · ' + totTxt;
+        const head = '<strong>' + fmtDay(d.daySeconds) + '</strong> · ' + totTxt;
         const lines = ladders.map(l => {
           const v = valOf(d, l.slot);
           if (v <= 0) return '';
@@ -2366,7 +2347,7 @@ export function renderArenaPage(opts: {
     daily: data.daily,
     agentsByScope: data.agentsByScope,
   };
-  const safeJson = JSON.stringify(clientPayload).replace(/</g, '\\u003c');
+  const safeJson = util.safeJson(clientPayload);
 
   const endingColor = (reason: string) =>
     ENDING_META.find(e => e.reason === reason)?.color ?? 'rgb(var(--fg-base) / 35%)';

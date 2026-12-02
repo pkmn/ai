@@ -210,8 +210,8 @@ describe('stats & metrics', () => {
       db,
       ladder,
       entries,
-      links: {resolve: slug => `/projects/${slug}/`},
-      nowSec: now,
+      resolveHref: slug => `/projects/${slug}/`,
+      nowSeconds: now,
     });
 
     expect(data.summary.matches).toBe(2);
@@ -247,8 +247,8 @@ describe('stats & metrics', () => {
     // Arena-wide stats aggregation check.
     const arenaData = stats.computeArena({
       db,
-      links: {resolve: slug => `/projects/${slug}/`},
-      nowSec: now,
+      resolveHref: slug => `/projects/${slug}/`,
+      nowSeconds: now,
     });
     expect(arenaData.totalMatches).toBe(2);
     expect(arenaData.matches24h).toBe(2);
@@ -262,8 +262,8 @@ describe('stats & metrics', () => {
       db,
       ladder: db.getLadder('vgc2026')!,
       entries: db.getLeaderboardEntries('vgc2026'),
-      links: {resolve: slug => `/projects/${slug}/`},
-      nowSec: now,
+      resolveHref: slug => `/projects/${slug}/`,
+      nowSeconds: now,
     });
     expect(archivedData.poolsPublic).toBe(true);
     const archivedAlphaPool = archivedData.poolStrength!.find(p => p.agentId === a1.id)!;

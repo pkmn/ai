@@ -1270,42 +1270,37 @@ export function getRecentFaultSummary(
   };
 }
 
+export interface MatchMetricPlayer {
+  versionId: number;
+  agentId: number;
+  slug: string;
+  name: string;
+  version: string;
+  teamLabel?: string;
+  eloBefore?: number;
+  teamPreviewMillis?: number;
+  meanTurnMillis: number;
+  thinkSeconds: number;
+}
+
+export interface MatchMetricGame {
+  outcome: ratings.GameOutcome;
+  turns: number;
+  endReason: string;
+  winHistory?: WinHistoryPoint[];
+}
+
 export interface MatchMetricRow {
   id: string;
   ladderId: string;
   slot: ladders.LadderSlot;
   teamMode: ladders.TeamMode;
-  p1VersionId: number;
-  p1AgentId: number;
-  p1Slug: string;
-  p1Name: string;
-  p1Version: string;
-  p2VersionId: number;
-  p2AgentId: number;
-  p2Slug: string;
-  p2Name: string;
-  p2Version: string;
-  p1TeamLabel?: string;
-  p2TeamLabel?: string;
-  game1Outcome: ratings.GameOutcome;
-  game2Outcome: ratings.GameOutcome;
+  p1: MatchMetricPlayer;
+  p2: MatchMetricPlayer;
   category: ratings.MatchCategory;
-  game1Turns: number;
-  game2Turns: number;
-  game1EndReason: string;
-  game2EndReason: string;
-  p1EloBefore?: number;
-  p2EloBefore?: number;
-  p1TeamPreviewMillis?: number;
-  p2TeamPreviewMillis?: number;
-  p1MeanTurnMillis: number;
-  p2MeanTurnMillis: number;
-  p1ThinkSeconds: number;
-  p2ThinkSeconds: number;
+  games: [MatchMetricGame, MatchMetricGame];
   wallSeconds: number;
   wallEstimated: boolean;
-  game1WinHistory?: WinHistoryPoint[];
-  game2WinHistory?: WinHistoryPoint[];
   completedAt: number;
 }
 
@@ -1399,37 +1394,47 @@ export function getMatchMetrics(
       ladderId: r.ladder_id as string,
       slot: r.slot as ladders.LadderSlot,
       teamMode: r.team_mode as ladders.TeamMode,
-      p1VersionId: r.p1_version_id as number,
-      p1AgentId: r.p1_agent_id as number,
-      p1Slug: r.p1_slug as string,
-      p1Name: r.p1_name as string,
-      p1Version: r.p1_version as string,
-      p2VersionId: r.p2_version_id as number,
-      p2AgentId: r.p2_agent_id as number,
-      p2Slug: r.p2_slug as string,
-      p2Name: r.p2_name as string,
-      p2Version: r.p2_version as string,
-      p1TeamLabel: (r.p1_team_label as string | null) ?? undefined,
-      p2TeamLabel: (r.p2_team_label as string | null) ?? undefined,
-      game1Outcome: r.game1_outcome as ratings.GameOutcome,
-      game2Outcome: r.game2_outcome as ratings.GameOutcome,
+      p1: {
+        versionId: r.p1_version_id as number,
+        agentId: r.p1_agent_id as number,
+        slug: r.p1_slug as string,
+        name: r.p1_name as string,
+        version: r.p1_version as string,
+        teamLabel: (r.p1_team_label as string | null) ?? undefined,
+        eloBefore: (r.p1_elo_before as number | null) ?? undefined,
+        teamPreviewMillis: p1TeamPreviewMillis,
+        meanTurnMillis: (p1G1Turn + p1G2Turn) / 2,
+        thinkSeconds: timing.p1ThinkSeconds,
+      },
+      p2: {
+        versionId: r.p2_version_id as number,
+        agentId: r.p2_agent_id as number,
+        slug: r.p2_slug as string,
+        name: r.p2_name as string,
+        version: r.p2_version as string,
+        teamLabel: (r.p2_team_label as string | null) ?? undefined,
+        eloBefore: (r.p2_elo_before as number | null) ?? undefined,
+        teamPreviewMillis: p2TeamPreviewMillis,
+        meanTurnMillis: (p2G1Turn + p2G2Turn) / 2,
+        thinkSeconds: timing.p2ThinkSeconds,
+      },
       category: r.category as ratings.MatchCategory,
-      game1Turns: g1Turns,
-      game2Turns: g2Turns,
-      game1EndReason: r.game1_end_reason as string,
-      game2EndReason: r.game2_end_reason as string,
-      p1EloBefore: (r.p1_elo_before as number | null) ?? undefined,
-      p2EloBefore: (r.p2_elo_before as number | null) ?? undefined,
-      p1TeamPreviewMillis,
-      p2TeamPreviewMillis,
-      p1MeanTurnMillis: (p1G1Turn + p1G2Turn) / 2,
-      p2MeanTurnMillis: (p2G1Turn + p2G2Turn) / 2,
-      p1ThinkSeconds: timing.p1ThinkSeconds,
-      p2ThinkSeconds: timing.p2ThinkSeconds,
+      games: [
+        {
+          outcome: r.game1_outcome as ratings.GameOutcome,
+          turns: g1Turns,
+          endReason: r.game1_end_reason as string,
+          winHistory: parseWinHistoryJson(r.game1_win_history),
+        },
+        {
+          outcome: r.game2_outcome as ratings.GameOutcome,
+          turns: g2Turns,
+          endReason: r.game2_end_reason as string,
+          winHistory: parseWinHistoryJson(r.game2_win_history),
+        },
+      ],
       wallSeconds: timing.wallSeconds,
       wallEstimated: timing.wallEstimated,
-      game1WinHistory: parseWinHistoryJson(r.game1_win_history),
-      game2WinHistory: parseWinHistoryJson(r.game2_win_history),
       completedAt,
     };
   });
