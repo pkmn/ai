@@ -736,15 +736,32 @@ function buildMockFinishedGamePokemon(
     : {p1: makeSide(loserAlive, 2), p2: makeSide(winnerAlive, 3)};
 }
 
-function buildMockGameWinHistory(
-  format: string,
-  turns: number,
-  outcome: ratings.GameOutcome,
-  endReason: string,
-  salt: number,
-  coarse: boolean
-): arena.WinHistoryPoint[] | undefined {
+function mockCalibrationProfile(slug: string): {power: number; noise: number} | undefined {
+  if (slug === 'pokerus') return undefined;
+  let hash = 0;
+  for (let i = 0; i < slug.length; i++) hash = ((hash * 31) + slug.charCodeAt(i)) >>> 0;
+  const u = (hash % 1000) / 999;
+  return {
+    power: 0.8 + u * 1.3,
+    noise: 0.05 + u * 0.20,
+  };
+}
+
+function buildMockGameWinHistory(opts: {
+  format: string;
+  turns: number;
+  outcome: ratings.GameOutcome;
+  endReason: string;
+  salt: number;
+  coarse: boolean;
+  p1Slug: string;
+  p2Slug: string;
+}): arena.WinHistoryPoint[] | undefined {
+  const {format, turns, outcome, endReason, salt, coarse, p1Slug, p2Slug} = opts;
   if (turns <= 0) return undefined;
+  const p1Prof = mockCalibrationProfile(p1Slug);
+  const p2Prof = mockCalibrationProfile(p2Slug);
+  if (!p1Prof && !p2Prof) return undefined;
   const lowerFmt = format.toLowerCase();
   const hasPreview = !lowerFmt.includes('random') &&
     (lowerFmt.includes('vgc') || lowerFmt.includes('gen9'));
@@ -761,13 +778,21 @@ function buildMockGameWinHistory(
   const span = Math.max(1, turns - startTurn);
   for (let turn = startTurn; turn <= turns; turn++) {
     const progress = (turn - startTurn) / span;
-    const wave =
-      Math.sin((turn + salt * 1.7) * 0.65) * 0.14 * (1 - progress * 0.6) +
-      Math.cos((turn * 0.35) + salt) * 0.06 * (1 - progress * 0.4);
-    const p1 = clamp(0.5 + (target - 0.5) * Math.pow(progress, 1.35) + wave);
-    const bias = Math.sin(turn * 0.9 + salt * 2.3) * 0.05;
-    const p2 = clamp(1 - p1 + bias);
-    points.push({turn, p1: round(p1), p2: round(p2)});
+    const sharedWave =
+      Math.sin((turn + salt * 1.7) * 0.65) * 0.12 * (1 - progress * 0.6) +
+      Math.cos((turn * 0.35) + salt) * 0.05 * (1 - progress * 0.4);
+    const point: arena.WinHistoryPoint = {turn};
+    if (p1Prof) {
+      const err = Math.sin(turn * 1.3 + salt * 2.1) * p1Prof.noise * (1 - progress * 0.35);
+      point.p1 = round(clamp(0.5 + (target - 0.5) * Math.pow(progress, p1Prof.power) +
+        sharedWave + err));
+    }
+    if (p2Prof) {
+      const err = Math.cos(turn * 1.1 + salt * 2.7) * p2Prof.noise * (1 - progress * 0.35);
+      point.p2 = round(clamp(0.5 + ((1 - target) - 0.5) * Math.pow(progress, p2Prof.power) -
+        sharedWave + err));
+    }
+    points.push(point);
   }
   return points;
 }
@@ -2830,22 +2855,26 @@ export class Runner {
       this.state.matchSeq * 2 + 1
     );
     const coarseWinHistory = !arena.isLadderPublic(ladder);
-    const game1WinHistory = buildMockGameWinHistory(
-      ladder.format,
-      g1Turns,
-      g1,
-      g1Reason,
-      this.state.matchSeq * 2,
-      coarseWinHistory
-    );
-    const game2WinHistory = buildMockGameWinHistory(
-      ladder.format,
-      g2Turns,
-      g2,
-      g2Reason,
-      this.state.matchSeq * 2 + 1,
-      coarseWinHistory
-    );
+    const game1WinHistory = buildMockGameWinHistory({
+      format: ladder.format,
+      turns: g1Turns,
+      outcome: g1,
+      endReason: g1Reason,
+      salt: this.state.matchSeq * 2,
+      coarse: coarseWinHistory,
+      p1Slug: p1.slug,
+      p2Slug: p2.slug,
+    });
+    const game2WinHistory = buildMockGameWinHistory({
+      format: ladder.format,
+      turns: g2Turns,
+      outcome: g2,
+      endReason: g2Reason,
+      salt: this.state.matchSeq * 2 + 1,
+      coarse: coarseWinHistory,
+      p1Slug: p1.slug,
+      p2Slug: p2.slug,
+    });
     const p1G1Init = 380 + Math.round(p1TurnMillis * 1.3) + (this.state.matchSeq % 29);
     const p1G2Init = 390 + Math.round(p1TurnMillis * 1.3) + (this.state.matchSeq % 31);
     const p2G1Init = 360 + Math.round(p2TurnMillis * 1.3) + (this.state.matchSeq % 23);
