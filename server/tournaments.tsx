@@ -12,6 +12,7 @@ import {getDex} from '../teams';
 
 import * as arena from './arena';
 import * as render from './render';
+import {humanizePackedTeam} from './teams';
 
 export type LiveBroadcast = arena.LiveBroadcast;
 
@@ -715,6 +716,20 @@ function formatStatTable(
   return out.length > 0 ? out.join(' / ') : undefined;
 }
 
+function parsePackedSpread(raw: string | undefined, defaultVal: number): string | undefined {
+  if (!raw?.trim()) return undefined;
+  const parts = raw.split(',');
+  const out: string[] = [];
+  for (let i = 0; i < EV_STAT_KEYS.length; i++) {
+    const tok = parts[i]?.trim();
+    if (!tok) continue;
+    const num = Number(tok);
+    if (!Number.isFinite(num) || num === defaultVal) continue;
+    out.push(`${num} ${EV_STAT_KEYS[i][1]}`);
+  }
+  return out.length > 0 ? out.join(' / ') : undefined;
+}
+
 export function parsePackedTeamSets(packed?: string, format = 'gen9'): PackedTeamSet[] {
   if (!packed?.trim()) return [];
   const dex = getDex(format);
@@ -764,7 +779,9 @@ export function parsePackedTeamSets(packed?: string, format = 'gen9'): PackedTea
       .map(m => m.trim())
       .filter(Boolean);
     const nature = f[5]?.trim() || undefined;
+    const evs = parsePackedSpread(f[6], 0);
     const gender = f[7]?.trim() || undefined;
+    const ivs = parsePackedSpread(f[8], 31);
     const shiny = f[9]?.trim() === 'S' ? true : undefined;
     const levelRaw = f[10]?.trim();
     const levelNum = levelRaw ? Number(levelRaw) : undefined;
@@ -780,54 +797,15 @@ export function parsePackedTeamSets(packed?: string, format = 'gen9'): PackedTea
       ...(ability ? {ability} : {}),
       moves,
       ...(nature ? {nature} : {}),
+      ...(evs ? {evs} : {}),
       ...(gender ? {gender} : {}),
+      ...(ivs ? {ivs} : {}),
       ...(shiny ? {shiny} : {}),
       ...(level !== undefined ? {level} : {}),
       ...(teraType ? {teraType} : {}),
     });
   }
   return out;
-}
-
-function humanizePackedTeam(packed: string, format = 'gen9'): string {
-  const sets = parsePackedTeamSets(packed, format);
-  if (sets.length === 0) return packed;
-  return sets.map(s => {
-    const nick = s.name !== s.species ? s.name : '';
-    const extra = s.teraType ? `,,,,,${s.teraType}` : '';
-    const evTokens = (() => {
-      if (!s.evs) return '';
-      const byName: Record<string, string> = {};
-      for (const part of s.evs.split('/')) {
-        const m = /(\d+)\s+(HP|Atk|Def|SpA|SpD|Spe)/.exec(part.trim());
-        if (m) byName[m[2]] = m[1];
-      }
-      return ['HP', 'Atk', 'Def', 'SpA', 'SpD', 'Spe'].map(k => byName[k] ?? '').join(',');
-    })();
-    const ivTokens = (() => {
-      if (!s.ivs) return '';
-      const byName: Record<string, string> = {};
-      for (const part of s.ivs.split('/')) {
-        const m = /(\d+)\s+(HP|Atk|Def|SpA|SpD|Spe)/.exec(part.trim());
-        if (m) byName[m[2]] = m[1];
-      }
-      return ['HP', 'Atk', 'Def', 'SpA', 'SpD', 'Spe'].map(k => byName[k] ?? '').join(',');
-    })();
-    return [
-      nick,
-      s.species,
-      s.item ?? '',
-      s.ability ?? '',
-      s.moves.join(','),
-      s.nature ?? '',
-      evTokens,
-      s.gender ?? '',
-      ivTokens,
-      s.shiny ? 'S' : '',
-      s.level !== undefined ? String(s.level) : '',
-      extra,
-    ].join('|');
-  }).join(']');
 }
 
 export function formatPokepaste(sets: readonly PackedTeamSet[]): string {
@@ -1282,7 +1260,13 @@ function parseLatestTurnFromLines(lines?: string[]): number | undefined {
 
 function renderPartyMinisprites(
   packed?: string,
-  opts?: {ownerName?: string; scope?: 'live' | 'row'; slot?: 'p1' | 'p2'}
+  opts?: {
+    ownerName?: string;
+    scope?: 'live' | 'row';
+    slot?: 'p1' | 'p2';
+    format?: string;
+    table?: number;
+  }
 ): util.Child {
   const speciesList = parsePackedTeamSpecies(packed);
   if (speciesList.length === 0) return undefined;
@@ -1302,10 +1286,11 @@ function renderPartyMinisprites(
       <button
         type='button'
         className='party-minisprites party-minisprites-btn'
-        data-team-packed={humanizePackedTeam(packed)}
+        data-team-packed={humanizePackedTeam(packed, opts.format)}
         data-team-owner={opts.ownerName}
         data-team-scope={opts.scope ?? 'row'}
         data-team-slot={opts.slot}
+        data-team-table={opts.table !== undefined ? String(opts.table) : undefined}
         aria-expanded='false'
         title={`Inspect ${opts.ownerName} full team`}
       >
@@ -1320,7 +1305,8 @@ function renderClockSide(
   slot: 'p1' | 'p2',
   clock: arena.BroadcastClock & {team?: string},
   timer: arena.TimerSettings,
-  committed = false
+  committed = false,
+  format?: string
 ): util.Html {
   const pillCls = clock.thinking
     ? 'clock-pill thinking'
@@ -1347,6 +1333,7 @@ function renderClockSide(
     ownerName: clock.name,
     scope: 'live',
     slot,
+    format,
   });
   return (
     <div className='clock-side' id={`clock-side-${slot}`}>
@@ -1455,8 +1442,14 @@ function renderBroadcastSectionHtml(
         </div>
         {norm && p1Clock && p2Clock ? (
           <div className='clock-bar' id='clock-bar'>
-            {renderClockSide('p1', p1Clock, timer, isLive && !p1Clock.thinking && p2Clock.thinking)}
-            {renderClockSide('p2', p2Clock, timer, isLive && !p2Clock.thinking && p1Clock.thinking)}
+            {renderClockSide(
+              'p1', p1Clock, timer, isLive && !p1Clock.thinking && p2Clock.thinking,
+              tournament.format
+            )}
+            {renderClockSide(
+              'p2', p2Clock, timer, isLive && !p2Clock.thinking && p1Clock.thinking,
+              tournament.format
+            )}
           </div>
         ) : (
           <div className='clock-bar hide' id='clock-bar' />
@@ -2302,13 +2295,17 @@ function renderTournamentGamesNode(opts: {
         </td>
         <td>{util.raw(render.formatAgentLink(p1.name, p1Href, false))}</td>
         <td>
-          {renderPartyMinisprites(p1.team, {ownerName: p1.name, scope: 'live', slot: 'p1'}) ??
-            '\u00a0'}
+          {renderPartyMinisprites(p1.team, {
+            ownerName: p1.name, scope: 'live', slot: 'p1', format: tournament.format,
+            table: tb.table,
+          }) ?? '\u00a0'}
         </td>
         <td>{util.raw(render.formatAgentLink(p2.name, p2Href, false))}</td>
         <td>
-          {renderPartyMinisprites(p2.team, {ownerName: p2.name, scope: 'live', slot: 'p2'}) ??
-            '\u00a0'}
+          {renderPartyMinisprites(p2.team, {
+            ownerName: p2.name, scope: 'live', slot: 'p2', format: tournament.format,
+            table: tb.table,
+          }) ?? '\u00a0'}
         </td>
         <td className='center'>
           <a href='#live' className='live-pill' data-live-table={tb.table} title={tip}>
@@ -2358,13 +2355,15 @@ function renderTournamentGamesNode(opts: {
           </td>
           <td>{util.raw(render.formatAgentLink(g.p1.name, p1Href, p1Won))}</td>
           <td>
-            {renderPartyMinisprites(g.p1.team, {ownerName: g.p1.name, scope: 'row', slot: 'p1'}) ??
-              '\u00a0'}
+            {renderPartyMinisprites(g.p1.team, {
+              ownerName: g.p1.name, scope: 'row', slot: 'p1', format: tournament.format,
+            }) ?? '\u00a0'}
           </td>
           <td>{util.raw(render.formatAgentLink(g.p2.name, p2Href, p2Won))}</td>
           <td>
-            {renderPartyMinisprites(g.p2.team, {ownerName: g.p2.name, scope: 'row', slot: 'p2'}) ??
-              '\u00a0'}
+            {renderPartyMinisprites(g.p2.team, {
+              ownerName: g.p2.name, scope: 'row', slot: 'p2', format: tournament.format,
+            }) ?? '\u00a0'}
           </td>
           <td className='center'>{resNode}</td>
           <td
@@ -3033,6 +3032,7 @@ function buildTournamentScript(viewerInit: unknown, pageInit: unknown): string {
           'data-team-packed="' + esc(packed) + '" data-team-owner="' + esc(opts.ownerName) +
           '" data-team-scope="' + esc(opts.scope || 'row') +
           (opts.slot ? ('" data-team-slot="' + esc(opts.slot)) : '') +
+          (opts.table !== undefined ? ('" data-team-table="' + esc(String(opts.table))) : '') +
           '" aria-expanded="false" title="Inspect ' + esc(opts.ownerName) +
           ' full team">' + spans + '</button>';
       }
@@ -3208,12 +3208,24 @@ function buildTournamentScript(viewerInit: unknown, pageInit: unknown): string {
         '</span></div>';
     };
 
+    const closeLiveTeamSheet = () => {
+      const drawer = document.getElementById('live-team-sheet');
+      if (drawer) {
+        drawer.classList.add('hide');
+        drawer.dataset.openKey = '';
+      }
+      document.querySelectorAll(
+        '#clock-bar .party-minisprites-btn, #games-tbody tr.live-game-row .party-minisprites-btn'
+      ).forEach(b => b.setAttribute('aria-expanded', 'false'));
+    };
+
     const renderClocks = (tb, nowMillis = Date.now()) => {
       const bar = ensureClockBarEl();
       if (!bar) return;
       if (!tb || tb.idle || !tb.p1 || !tb.p2) {
         bar.classList.add('hide');
         bar.innerHTML = '';
+        closeLiveTeamSheet();
         return;
       }
       const isLive = tb.live !== false;
@@ -3288,6 +3300,7 @@ function buildTournamentScript(viewerInit: unknown, pageInit: unknown): string {
       if (tables.length === 0 || !liveSec) return;
       const tb = getTable(tableNum) || tables[0];
       if (!tb) return;
+      if (tb.table !== selectedTable) closeLiveTeamSheet();
       selectedTable = tb.table;
       liveSec.classList.remove('hide');
       renderTableNav();
@@ -3670,12 +3683,14 @@ function buildTournamentScript(viewerInit: unknown, pageInit: unknown): string {
         ownerName: p1.name,
         scope: 'live',
         slot: 'p1',
+        table: tb.table,
       }) || '&nbsp;';
       const p2NameHtml = formatAgentLink(p2.name, p2.slug, false);
       const p2SpritesHtml = renderPartyMinisprites(p2.team, {
         ownerName: p2.name,
         scope: 'live',
         slot: 'p2',
+        table: tb.table,
       }) || '&nbsp;';
       const turn = parseLatestTurn(tb.lines);
       const tip = turn !== undefined
@@ -4191,8 +4206,7 @@ function buildTournamentScript(viewerInit: unknown, pageInit: unknown): string {
               .querySelectorAll('.party-minisprites-btn')
               .forEach(b => b.setAttribute('aria-expanded', 'false'));
           } else {
-            document.querySelectorAll('#clock-bar .party-minisprites-btn')
-              .forEach(b => b.setAttribute('aria-expanded', 'false'));
+            closeLiveTeamSheet();
           }
         }
         return;
@@ -4205,17 +4219,19 @@ function buildTournamentScript(viewerInit: unknown, pageInit: unknown): string {
         const owner = teamBtn.getAttribute('data-team-owner') || 'Team';
         const scope = teamBtn.getAttribute('data-team-scope') || 'row';
         const slot = teamBtn.getAttribute('data-team-slot') || '';
-        const openKey = slot + ':' + owner + ':' + packed.slice(0, 24);
+        const openKey = slot + ':' + owner + ':' + packed;
         if (scope === 'live') {
+          const tbAttr = teamBtn.getAttribute('data-team-table');
+          const tbNum = tbAttr ? Number(tbAttr) : undefined;
+          if (tbNum && tbNum !== selectedTable && getTable(tbNum)) {
+            explicitTableSelection = true;
+            showLiveTable(tbNum, false, true);
+          }
           const drawer = document.getElementById('live-team-sheet');
           if (drawer) {
             const same = !drawer.classList.contains('hide') && drawer.dataset.openKey === openKey;
-            document.querySelectorAll('#clock-bar .party-minisprites-btn')
-              .forEach(b => b.setAttribute('aria-expanded', 'false'));
-            if (same) {
-              drawer.classList.add('hide');
-              drawer.dataset.openKey = '';
-            } else {
+            closeLiveTeamSheet();
+            if (!same) {
               drawer.innerHTML = renderTeamSheetHtml(owner, packed);
               drawer.dataset.openKey = openKey;
               drawer.classList.remove('hide');

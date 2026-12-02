@@ -1195,3 +1195,55 @@ export async function validateCompetitorTeamsIncrementalForVersion(
     complete: remainingCount === 0 && allSaved.length === requiredCount,
   };
 }
+
+const PACKED_STAT_KEYS = ['hp', 'atk', 'def', 'spa', 'spd', 'spe'] as const;
+
+export function humanizePackedTeam(packed: string, format = 'gen9'): string {
+  if (!packed.trim()) return packed;
+  const dex = teams.getDex(format);
+  try {
+    const parsed = packed.includes('|') ? Team.unpack(packed, dex) : Team.import(packed, dex);
+    if (!parsed || parsed.team.length === 0) return packed;
+    return parsed.team
+      .filter(s => Boolean(s.species || s.name))
+      .map(s => {
+        const species = (s.species || s.name)!;
+        const nick = s.name && s.name !== species ? s.name : '';
+        const item = s.item ? (dex.items.get(s.item).name || s.item) : '';
+        const ability = s.ability ? (dex.abilities.get(s.ability).name || s.ability) : '';
+        const moves = (s.moves ?? [])
+          .filter(Boolean)
+          .map(m => dex.moves.get(m).name || m)
+          .join(',');
+        const sEvs = s.evs;
+        const sIvs = s.ivs;
+        const evs = sEvs
+          ? PACKED_STAT_KEYS.map(k => (sEvs[k] ? String(sEvs[k]) : '')).join(',')
+          : '';
+        const ivs = sIvs
+          ? PACKED_STAT_KEYS.map(k => (
+            sIvs[k] !== undefined && sIvs[k] !== 31 ? String(sIvs[k]) : ''
+          )).join(',')
+          : '';
+        const teraType = (s as {teraType?: string}).teraType;
+        const extra = teraType ? `,,,,,${teraType}` : '';
+        return [
+          nick,
+          species,
+          item,
+          ability,
+          moves,
+          s.nature ?? '',
+          evs.replace(/,+$/, '') ? evs : '',
+          s.gender ?? '',
+          ivs.replace(/,+$/, '') ? ivs : '',
+          s.shiny ? 'S' : '',
+          s.level !== undefined && s.level > 0 ? String(s.level) : '',
+          extra,
+        ].join('|');
+      })
+      .join(']');
+  } catch {
+    return packed;
+  }
+}

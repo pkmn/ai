@@ -521,7 +521,8 @@ export function enrichTournamentGame(
   publicDir: string,
   tournamentId: string,
   g: db.TournamentGameView,
-  logFiles?: ReadonlySet<string>
+  logFiles?: ReadonlySet<string>,
+  format?: string
 ): TournamentGameEntry {
   const idEnc = encodeURIComponent(tournamentId);
   const tourDir = path.join(publicDir, 'arena', 'tournaments', tournamentId);
@@ -540,6 +541,12 @@ export function enrichTournamentGame(
     };
   });
   const logHref = games[0]?.logHref ?? singleHref;
+  const p1 = format && g.p1.team
+    ? {...g.p1, team: teams.humanizePackedTeam(g.p1.team, format)}
+    : g.p1;
+  const p2 = format && g.p2.team
+    ? {...g.p2, team: teams.humanizePackedTeam(g.p2.team, format)}
+    : g.p2;
   return {
     id: g.id,
     stage: g.stage,
@@ -549,8 +556,8 @@ export function enrichTournamentGame(
     outcome: g.outcome,
     completedAt: g.completedAt,
     logHref,
-    p1: g.p1,
-    p2: g.p2,
+    p1,
+    p2,
     games,
   };
 }
@@ -652,7 +659,8 @@ export function buildTournamentDocument(
       ...rrPairs.map(p => mapPair('Round Robin', p)),
       ...sfPairs.map(p => mapPair('Superfinal', p)),
     ],
-    games: games.map(g => enrichTournamentGame(publicDir, tournament.id, g, logFiles)),
+    games: games.map(g =>
+      enrichTournamentGame(publicDir, tournament.id, g, logFiles, tournament.format)),
   };
 }
 
@@ -3734,6 +3742,8 @@ export function register(app: polka.Polka, options: Options): Handle {
       const mode = active.mode === 'append' ? 'append' : 'load';
       const p1 = active.p1 ? {...active.p1} : prev.p1!;
       const p2 = active.p2 ? {...active.p2} : prev.p2!;
+      if (p1.team) p1.team = teams.humanizePackedTeam(p1.team, tournament.format);
+      if (p2.team) p2.team = teams.humanizePackedTeam(p2.team, tournament.format);
       if (mode === 'append') {
         if (!p1.pokemon && prev.p1?.pokemon) p1.pokemon = prev.p1.pokemon;
         if (!p2.pokemon && prev.p2?.pokemon) p2.pokemon = prev.p2.pokemon;
@@ -3988,7 +3998,7 @@ export function register(app: polka.Polka, options: Options): Handle {
       const doc = buildTournamentDocument(db, publicDir, updatedRow, 0, {includeGames: false});
       const savedGame = db.getTournamentGame(game.id);
       const enrichedGame = savedGame
-        ? enrichTournamentGame(publicDir, tournament.id, savedGame)
+        ? enrichTournamentGame(publicDir, tournament.id, savedGame, undefined, tournament.format)
         : undefined;
 
       pushTournamentEvent(tournament.id, 'game-complete', {
@@ -4442,7 +4452,8 @@ export function register(app: polka.Polka, options: Options): Handle {
       totalPages,
       hasPrev: resolvedOffset > 0,
       hasNext: resolvedOffset + rows.length < total,
-      games: rows.map(g => enrichTournamentGame(publicDir, tournament.id, g, logFiles)),
+      games: rows.map(g =>
+        enrichTournamentGame(publicDir, tournament.id, g, logFiles, tournament.format)),
     });
     sendJsonWithEtag(req, res, payload);
   });
