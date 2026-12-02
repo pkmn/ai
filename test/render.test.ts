@@ -5614,11 +5614,20 @@ describe('navigation cross-links', () => {
     expect(profileHtml).toContain('<a href="/arena/ladders/rby/" title="View RBY ladder">');
   });
 
-  test('renders tournament placements row on /projects/:slug/', async () => {
+  test('renders dedicated tournaments history table on /projects/:slug/', async () => {
     const profileHtml = await h.getText('/projects/alpha/');
-    expect(profileHtml).toContain('<strong>Tournaments</strong>');
+    expect(profileHtml).toContain('<section id="tournaments">');
+    expect(profileHtml).toContain('<h3><a href="#tournaments" class="subtle">Tournaments</a></h3>');
+    expect(profileHtml.indexOf('<section id="tournaments">'))
+      .toBeLessThan(profileHtml.indexOf('<section id="versions">'));
     expect(profileHtml).toContain('href="/arena/tournaments/1/"');
-    expect(profileHtml).toContain('<tt>T#1 #1</tt>');
+    expect(profileHtml).toContain('<strong class="yes">#1</strong>');
+    const profileJson = await h.getJson<{
+      tournaments: Array<{id: string; finalRank?: number}>;
+    }>('/projects/alpha.json');
+    expect(profileJson.tournaments).toHaveLength(1);
+    expect(profileJson.tournaments[0].id).toBe('1');
+    expect(profileJson.tournaments[0].finalRank).toBe(1);
   });
 
   test('links Ladders, Battles, and Tournaments headings back to /arena/', async () => {

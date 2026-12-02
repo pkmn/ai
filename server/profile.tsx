@@ -24,11 +24,45 @@ interface VersionDynamicStats {
   telemetry: string;
 }
 
+interface CompareOppSummary {
+  versionId: number;
+  slug: string;
+  name: string;
+  version: string;
+  href: string;
+  elo: number;
+  ci: number;
+  wins: number;
+  ties: number;
+  losses: number;
+  scorePct: number;
+}
+
+interface CompareTargetEntry {
+  label: string;
+  elo: number;
+  se: number;
+  isSelf: boolean;
+  direct?: {wins: number; ties: number; losses: number; scorePct: number};
+  los?: number;
+  vsOpps: Record<string, {wins: number; ties: number; losses: number; scorePct: number}>;
+}
+
+interface LadderComparePayload {
+  repLabel: string;
+  repElo: number;
+  repSe: number;
+  baseOpps: CompareOppSummary[];
+  targets: Record<string, CompareTargetEntry>;
+}
+
 interface LadderProfileClientData {
   ladderId: string;
   multiVersion: boolean;
   optionsHtml: string;
   oppOptionsHtml: string;
+  compareOptionsHtml: string;
+  compare?: LadderComparePayload;
   oppCounts: Record<string, Record<string, number>>;
   vstats: Record<string, VersionDynamicStats>;
   reign: Record<string, string>;
@@ -191,7 +225,8 @@ function formatPeakHtml(opts: {
 function buildVersionDynamicStats(
   entry: db.AgentLadderProfileEntry,
   adjacentLos: ReadonlyMap<number, number>,
-  ladder: LadderLink
+  ladder: LadderLink,
+  projection?: ratings.EloPrecisionProjection
 ): VersionDynamicStats {
   const isProvisional =
     entry.role !== 'retired' &&
@@ -238,7 +273,26 @@ function buildVersionDynamicStats(
       </>
     );
   } else if (isProvisional) {
-    rank = String(<a href={ladder.href} title={ladderTip}>Provisional</a>);
+    const provHint = projection && !projection.settled
+      ? (
+        <>
+          {' '}
+          <span className='muted'>
+            ({entry.matches}/{ratings.SETTLED_MIN_MATCHES}
+            {projection.settlementAt !== undefined && (
+              <> · est. <util.Time epoch={projection.settlementAt} format='date' /></>
+            )}
+            )
+          </span>
+        </>
+      )
+      : undefined;
+    rank = String(
+      <>
+        <a href={ladder.href} title={ladderTip}>Provisional</a>
+        {provHint}
+      </>
+    );
   } else {
     rank = String(
       <span className='muted'>— (<a href={ladder.href} title={ladderTip}>active</a>)</span>
@@ -325,13 +379,19 @@ function buildAllVersionsDynamicStats(
   entries: db.AgentLadderProfileEntry[],
   familyStats: db.AgentLadderStatsRow | undefined,
   adjacentLos: ReadonlyMap<number, number>,
-  ladder: LadderLink
+  ladder: LadderLink,
+  projections?: ReadonlyMap<number, ratings.EloPrecisionProjection>
 ): VersionDynamicStats {
   const activeEntries = entries
     .filter(e => e.role === 'champion' || e.role === 'challenger')
     .sort((a, b) => b.lcb - a.lcb || b.elo - a.elo);
   const rep = activeEntries[0] ?? entries[0];
-  const base = buildVersionDynamicStats(rep, adjacentLos, ladder);
+  const base = buildVersionDynamicStats(
+    rep,
+    adjacentLos,
+    ladder,
+    projections?.get(rep.versionId)
+  );
 
   const totals: render.MatchRecordCounts = {ww: 0, wt: 0, split: 0, tl: 0, ll: 0};
   let totalPlayed = 0;
@@ -648,10 +708,20 @@ function renderVersionsPane(opts: {
   isDefault: boolean;
   entriesDesc: db.AgentLadderProfileEntry[];
   snapshots: db.LadderSnapshotHistoryRow[];
+  projections: ReadonlyMap<number, ratings.EloPrecisionProjection>;
   nowSec: number;
   archivedAt?: number;
 }): util.Html {
-  const {agentName, ladderKey, isDefault, entriesDesc, snapshots, nowSec, archivedAt} = opts;
+  const {
+    agentName,
+    ladderKey,
+    isDefault,
+    entriesDesc,
+    snapshots,
+    projections,
+    nowSec,
+    archivedAt,
+  } = opts;
   const endRefSec = archivedAt ?? nowSec;
   const entriesChron = [...entriesDesc].reverse();
   const prevEloByVer = new Map<number, number>();
@@ -774,6 +844,18 @@ function renderVersionsPane(opts: {
             ...tenureParts,
           ];
 
+          const proj = projections.get(e.versionId);
+          const customDefaultCi = proj
+            ? Math.max(5, Math.floor((proj.ci95 - 1) / 5) * 5)
+            : 30;
+          const customNeeded = proj
+            ? ratings.projectMatchesForCi95(e.matches, e.se, proj.infoPerMatch, customDefaultCi)
+            : 0;
+          const customEstAt = proj?.matchesPerDay && customNeeded > 0
+            ? nowSec + Math.round((customNeeded / proj.matchesPerDay) * 86400)
+            : undefined;
+          const detailGridClass = proj ? 'battle-detail-grid precision-grid' : 'battle-detail-grid';
+
           return [
             <tr
               className={classes.join(' ')}
@@ -821,7 +903,7 @@ function renderVersionsPane(opts: {
             <tr className='battle-detail-row hide'>
               <td colSpan={colCount}>
                 <div className='battle-detail'>
-                  <div className='battle-detail-grid'>
+                  <div className={detailGridClass}>
                     <div className='battle-detail-card'>
                       <div className='battle-detail-title'>
                         <span>Game Faults</span>
@@ -882,6 +964,79 @@ function renderVersionsPane(opts: {
                         <span>{renderCount(e.unavailableChoices, false)}</span>
                       </div>
                     </div>
+                    {proj && (
+                      <div className='battle-detail-card'>
+                        <div className='battle-detail-title'>
+                          <span>Precision ETA</span>
+                          <span className='battle-detail-sub'>
+                            {proj.matchesPerDay !== undefined
+                              ? `~${proj.matchesPerDay.toFixed(1)}/d`
+                              : (proj.settled ? 'Settled' : `${e.matches}/25`)}
+                          </span>
+                        </div>
+                        {proj.targets.map(t => (
+                          <div className='battle-detail-line'>
+                            <span className='muted'>
+                              ±{t.ci95} Elo{t.label ? ` (${t.label})` : ''}
+                            </span>
+                            <span>
+                              {t.matchesNeeded === 0 ? (
+                                <span className='yes'>Reached</span>
+                              ) : (
+                                <>
+                                  <strong>+{t.matchesNeeded}</strong>
+                                  {t.estimatedAt !== undefined && (
+                                    <>
+                                      {' '}
+                                      <span className='muted'>
+                                        (<util.Time epoch={t.estimatedAt} format='date' />)
+                                      </span>
+                                    </>
+                                  )}
+                                </>
+                              )}
+                            </span>
+                          </div>
+                        ))}
+                        <div className='battle-detail-line precision-custom-line'>
+                          <label className='muted'>
+                            ±
+                            <input
+                              type='number'
+                              className='precision-ci-input'
+                              min={5}
+                              max={350}
+                              step={5}
+                              value={customDefaultCi}
+                              aria-label='Target 95% confidence interval in Elo'
+                              data-matches={e.matches}
+                              data-se={e.se.toFixed(3)}
+                              data-info={proj.infoPerMatch.toExponential(6)}
+                              data-rate={proj.matchesPerDay?.toFixed(4) ?? ''}
+                              data-now={nowSec}
+                            />{' '}
+                            Elo
+                          </label>
+                          <span className='precision-custom-out'>
+                            {customNeeded === 0 ? (
+                              <span className='yes'>Reached</span>
+                            ) : (
+                              <>
+                                <strong>+{customNeeded}</strong>
+                                {customEstAt !== undefined && (
+                                  <>
+                                    {' '}
+                                    <span className='muted'>
+                                      (<util.Time epoch={customEstAt} format='date' />)
+                                    </span>
+                                  </>
+                                )}
+                              </>
+                            )}
+                          </span>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </div>
               </td>
@@ -895,6 +1050,7 @@ function renderVersionsPane(opts: {
 
 function renderHeadToHeadPane(opts: {
   agentId: number;
+  agentName: string;
   ladderKey: string;
   isDefault: boolean;
   agentEntries: db.AgentLadderProfileEntry[];
@@ -902,9 +1058,15 @@ function renderHeadToHeadPane(opts: {
   pairs: db.PairAggregateRow[];
   loadAllPairs: () => db.PairAggregateRow[];
   links: render.AgentLinkContext;
-}): {pane: util.Html; empty: boolean} {
+}): {
+  pane: util.Html;
+  empty: boolean;
+  compareOptionsHtml: string;
+  compare?: LadderComparePayload;
+} {
   const {
     agentId,
+    agentName,
     ladderKey,
     isDefault,
     agentEntries,
@@ -913,6 +1075,7 @@ function renderHeadToHeadPane(opts: {
     loadAllPairs,
     links,
   } = opts;
+  const noneOpt = String(<option value='none' selected={true}>None</option>);
   const emptyPane = (
     <div
       className={isDefault ? 'table-wrap profile-pane' : 'table-wrap profile-pane hide'}
@@ -927,7 +1090,7 @@ function renderHeadToHeadPane(opts: {
     .filter(e => e.role === 'champion' || e.role === 'challenger')
     .sort((a, b) => b.lcb - a.lcb);
   const rep = activeEntries[0] ?? agentEntries[0];
-  if (!rep) return {pane: emptyPane, empty: true};
+  if (!rep) return {pane: emptyPane, empty: true, compareOptionsHtml: noneOpt};
 
   const pairMap = new Map<string, db.PairAggregateRow>();
   for (const p of pairs) {
@@ -938,6 +1101,7 @@ function renderHeadToHeadPane(opts: {
   const oppCandidates = allEntries.filter(e => e.agentId !== agentId);
   const seenOppAgents = new Set<number>();
   const h2hRows: util.Html[] = [];
+  const baseOpps: CompareOppSummary[] = [];
 
   let fallbackSolve: ReturnType<typeof ratings.solveIndexedDavidson> | undefined;
 
@@ -964,6 +1128,19 @@ function renderHeadToHeadPane(opts: {
     const oppCi = Math.round(1.96 * opp.se);
 
     const scorePct = ((wins + 0.5 * ties) / total) * 100;
+    baseOpps.push({
+      versionId: opp.versionId,
+      slug: opp.agentSlug,
+      name: opp.agentName,
+      version: opp.version,
+      href: oppHref ?? '',
+      elo: oppElo,
+      ci: oppCi,
+      wins,
+      ties,
+      losses,
+      scorePct: Math.round(scorePct * 10) / 10,
+    });
     const deltaTheta = (rep.elo - opp.elo) / ratings.ELO_SCALE;
     const expPct = ratings.expectedMatchScore(deltaTheta) * 100;
     const resid = scorePct - expPct;
@@ -1050,8 +1227,142 @@ function renderHeadToHeadPane(opts: {
   }
 
   if (h2hRows.length === 0) {
-    return {pane: emptyPane, empty: true};
+    return {pane: emptyPane, empty: true, compareOptionsHtml: noneOpt};
   }
+
+  // Build in-place Common Opponents comparison candidates (other versions of this project first,
+  // followed by primary versions of ladder rivals that share >= 1 opponent with `rep`).
+  const allPairsList = loadAllPairs();
+  const fullPairMap = new Map<string, db.PairAggregateRow>();
+  for (const p of allPairsList) {
+    fullPairMap.set(`${p.lowVersionId}:${p.highVersionId}`, p);
+  }
+  const baseOppIds = new Set(baseOpps.map(o => o.versionId));
+  const candidates: Array<{
+    key: string;
+    versionId: number;
+    label: string;
+    elo: number;
+    se: number;
+    isSelf: boolean;
+  }> = [];
+  const seenCandVer = new Set<number>([rep.versionId]);
+  for (const e of agentEntries) {
+    if (seenCandVer.has(e.versionId) || e.matches <= 0) continue;
+    seenCandVer.add(e.versionId);
+    const suffix = e.role === 'retired' ? ' (retired)' : '';
+    candidates.push({
+      key: String(e.versionId),
+      versionId: e.versionId,
+      label: `${agentName} ${e.version}${suffix}`,
+      elo: e.elo,
+      se: e.se,
+      isSelf: true,
+    });
+  }
+  const seenRivalAgent = new Set<number>();
+  for (const e of oppCandidates) {
+    if (seenRivalAgent.has(e.agentId) || seenCandVer.has(e.versionId) || e.matches <= 0) continue;
+    seenRivalAgent.add(e.agentId);
+    seenCandVer.add(e.versionId);
+    candidates.push({
+      key: String(e.versionId),
+      versionId: e.versionId,
+      label: `${e.agentName} ${e.version}`,
+      elo: e.elo,
+      se: e.se,
+      isSelf: false,
+    });
+  }
+
+  const compareTargets: Record<string, CompareTargetEntry> = {};
+  const cmpOptNodes: util.Child[] = [<option value='none' selected={true}>None</option>];
+  for (const cand of candidates) {
+    const vsOpps: CompareTargetEntry['vsOpps'] = {};
+    let sharedCount = 0;
+    for (const oppId of baseOppIds) {
+      if (oppId === cand.versionId) continue;
+      const lowId = Math.min(cand.versionId, oppId);
+      const highId = Math.max(cand.versionId, oppId);
+      const p = fullPairMap.get(`${lowId}:${highId}`);
+      if (!p) continue;
+      const counts = render.perspectiveMatchCounts(p, cand.versionId === lowId);
+      const w = counts.ww + counts.wt;
+      const l = counts.ll + counts.tl;
+      const t = counts.split;
+      const tot = w + l + t;
+      if (tot <= 0) continue;
+      sharedCount++;
+      vsOpps[String(oppId)] = {
+        wins: w,
+        ties: t,
+        losses: l,
+        scorePct: Math.round(((w + 0.5 * t) / tot) * 1000) / 10,
+      };
+    }
+    if (sharedCount === 0) continue;
+
+    const dLow = Math.min(rep.versionId, cand.versionId);
+    const dHigh = Math.max(rep.versionId, cand.versionId);
+    const dPair = fullPairMap.get(`${dLow}:${dHigh}`);
+    let direct: CompareTargetEntry['direct'];
+    let losVal: number | undefined;
+    if (dPair) {
+      const isLow = rep.versionId === dLow;
+      const counts = render.perspectiveMatchCounts(dPair, isLow);
+      const w = counts.ww + counts.wt;
+      const l = counts.ll + counts.tl;
+      const t = counts.split;
+      const tot = w + l + t;
+      if (tot > 0) {
+        direct = {
+          wins: w,
+          ties: t,
+          losses: l,
+          scorePct: Math.round(((w + 0.5 * t) / tot) * 1000) / 10,
+        };
+      }
+      if (dPair.lowLos !== undefined) {
+        losVal = isLow ? dPair.lowLos : 1 - dPair.lowLos;
+      }
+    }
+    if (losVal === undefined) {
+      fallbackSolve ??= ratings.solveIndexedDavidson(allEntries, allPairsList);
+      const idxUs = fallbackSolve.indexByVer.get(rep.versionId);
+      const idxThem = fallbackSolve.indexByVer.get(cand.versionId);
+      if (idxUs !== undefined && idxThem !== undefined) {
+        losVal = ratings.computeLOS(
+          fallbackSolve.theta,
+          fallbackSolve.covariance,
+          fallbackSolve.indexByVer.size,
+          idxUs,
+          idxThem
+        );
+      }
+    }
+
+    compareTargets[cand.key] = {
+      label: cand.label,
+      elo: Math.round(cand.elo),
+      se: Math.round(cand.se * 10) / 10,
+      isSelf: cand.isSelf,
+      ...(direct ? {direct} : {}),
+      ...(losVal !== undefined ? {los: Math.round(losVal * 1000) / 10} : {}),
+      vsOpps,
+    };
+    cmpOptNodes.push(<option value={cand.key}>{cand.label}</option>);
+  }
+
+  const compare: LadderComparePayload | undefined = Object.keys(compareTargets).length > 0
+    ? {
+      repLabel: `${agentName} ${rep.version}`,
+      repElo: Math.round(rep.elo),
+      repSe: Math.round(rep.se * 10) / 10,
+      baseOpps,
+      targets: compareTargets,
+    }
+    : undefined;
+  const compareOptionsHtml = String(<>{cmpOptNodes}</>);
 
   const thWtl = render.WTL_HEADER_TITLE;
   const thExp = 'Expected Score %';
@@ -1061,6 +1372,8 @@ function renderHeadToHeadPane(opts: {
 
   return {
     empty: false,
+    compareOptionsHtml,
+    ...(compare ? {compare} : {}),
     pane: (
       <div className={isDefault ? 'profile-pane' : 'profile-pane hide'} data-ladder={ladderKey}>
         <util.PaginatedTable
@@ -1319,31 +1632,6 @@ function buildProjectMetaRows(
     );
   }
 
-  const tournamentEntries = db.getTournamentEntriesForAgent(agent.id);
-  if (tournamentEntries.length > 0) {
-    rows.push(
-      <tr>
-        <td><strong>Tournaments</strong></td>
-        <td>
-          {tournamentEntries.map((t, i) => {
-            const href = `/arena/tournaments/${encodeURIComponent(t.tournamentId)}/`;
-            const shortMatch = /^Tournament #(\d+)/.exec(t.tournamentName);
-            const label = shortMatch ? `T#${shortMatch[1]}` : t.tournamentName;
-            const rankSuffix = t.tournamentStatus === 'completed' && t.finalRank !== undefined
-              ? ` #${t.finalRank}`
-              : '';
-            return [
-              i > 0 && ', ',
-              <a href={href} className='subtle' title={t.tournamentName}>
-                <tt>{label}{rankSuffix}</tt>
-              </a>,
-            ];
-          })}
-        </td>
-      </tr>
-    );
-  }
-
   if (wikiHref) {
     rows.push(
       <tr>
@@ -1354,6 +1642,144 @@ function buildProjectMetaRows(
   }
 
   return rows;
+}
+
+function shortTournamentFormat(format: string, bestOf: number): {label: string; title: string} {
+  const full = render.FORMAT_TITLES[format] ?? format;
+  const suffix = bestOf > 1 ? ` Bo${bestOf}` : '';
+  if (format.startsWith('gen1ou')) return {label: `RBY${suffix}`, title: full};
+  if (format.startsWith('gen3ou')) return {label: `ADV${suffix}`, title: full};
+  if (format.startsWith('gen9ou')) return {label: `SV${suffix}`, title: full};
+  if (format.startsWith('gen9random')) return {label: `RAND${suffix}`, title: full};
+  if (format.includes('vgc')) return {label: `VGC${suffix}`, title: full};
+  return {label: `${format}${suffix}`, title: full};
+}
+
+function renderTournamentsSection(
+  entries: readonly db.AgentTournamentEntryView[]
+): util.Child {
+  if (entries.length === 0) return undefined;
+  return (
+    <section id='tournaments'>
+      <h3><a href='#tournaments' className='subtle'>Tournaments</a></h3>
+      <util.PaginatedTable
+        head={(
+          <tr>
+            <th>Event</th>
+            <th>Format</th>
+            <th>Version</th>
+            <th>Finish</th>
+            <th className='num'>Elo</th>
+            <th className='num' title={render.WTL_HEADER_TITLE}>W–T–L</th>
+            <th className='num' title='Round-Robin points'>Points</th>
+            <th className='num'>Date</th>
+          </tr>
+        )}
+        pager={{
+          id: 'tournaments-pager',
+          label: 'Tournaments pagination',
+          total: entries.length,
+          singular: 'tournament',
+          plural: 'tournaments',
+        }}
+      >
+        {entries.map((t, idx) => {
+          const href = `/arena/tournaments/${encodeURIComponent(t.tournamentId)}/`;
+          const fmt = shortTournamentFormat(t.tournamentFormat, t.bestOf);
+          const isScheduled = t.tournamentStatus === 'scheduled';
+          const isRunning = t.tournamentStatus === 'running';
+          const isWinner = t.tournamentStatus === 'completed' && t.finalRank === 1;
+          const played = t.gameWins + t.gameTies + t.gameLosses;
+          const maxRr = Math.max(1, (t.entrantCount - 1) * t.gamesPerMatchup);
+          const sfNote = t.superfinal
+            ? (
+              <>
+                {' '}
+                <span className='muted'>
+                  (SF {t.superfinal.wins}–{t.superfinal.ties > 0
+                    ? `${t.superfinal.ties}–`
+                    : ''}{t.superfinal.losses})
+                </span>
+              </>
+            )
+            : undefined;
+          let finishNode: util.Child;
+          if (t.tournamentStatus === 'completed' && t.finalRank !== undefined) {
+            finishNode = (
+              <>
+                {t.finalRank === 1 ? (
+                  <strong className='yes'>#{t.finalRank}</strong>
+                ) : t.finalRank <= 3 ? (
+                  <strong>#{t.finalRank}</strong>
+                ) : (
+                  `#${t.finalRank}`
+                )}
+                {sfNote}
+              </>
+            );
+          } else if (isRunning) {
+            finishNode = (
+              <>
+                <span className='yes'>Live</span>
+                {sfNote}
+              </>
+            );
+          } else {
+            finishNode = <span className='muted'>Entered</span>;
+          }
+          const eloNode: util.Child = !isScheduled && played > 0
+            ? (
+              <>
+                {Math.round(t.elo)}{' '}
+                <span className='muted'>±{Math.round(1.96 * t.se)}</span>
+              </>
+            )
+            : <span className='muted'>—</span>;
+          const wtlNode: util.Child = !isScheduled && played > 0
+            ? `${t.gameWins}–${t.gameTies}–${t.gameLosses}`
+            : <span className='muted'>—</span>;
+          const ptsNode: util.Child = !isScheduled && played > 0
+            ? (
+              <>
+                {t.points.toFixed(1)} <span className='muted'>/ {maxRr}</span>
+              </>
+            )
+            : <span className='muted'>—</span>;
+          const dateEpoch = t.completedAt ?? t.startsAt;
+
+          return (
+            <tr className={idx >= util.TABLE_PAGE_SIZE ? 'hide' : undefined}>
+              <td>
+                <a href={href} className='subtle'>
+                  {isWinner || isRunning ? <strong>{t.tournamentName}</strong> : t.tournamentName}
+                </a>
+              </td>
+              <td><tt title={fmt.title}>{fmt.label}</tt></td>
+              <td><code>{t.version}</code></td>
+              <td>{finishNode}</td>
+              <td className='num'>{eloNode}</td>
+              <td className='num'>{wtlNode}</td>
+              <td
+                className='num'
+                title={!isScheduled && played > 0
+                  ? `Sonneborn-Berger: ${Math.round(t.sonnebornBerger)}`
+                  : undefined}
+              >
+                {ptsNode}
+              </td>
+              <td className='num muted'>
+                <util.Time
+                  epoch={dateEpoch}
+                  format='date'
+                  title={[{prefix: t.completedAt ? 'Completed ' : 'Starts ', epoch: dateEpoch}]}
+                />
+              </td>
+            </tr>
+          );
+        })}
+      </util.PaginatedTable>
+    </section>
+  );
 }
 
 function buildProfileScript(
@@ -1373,6 +1799,9 @@ function buildProfileScript(
     const verPicker = document.getElementById('ver-picker');
     const verSep = document.getElementById('ver-sep');
     const oppSelect = document.getElementById('opp-select');
+    const cmpSelect = document.getElementById('cmp-select');
+    const cmpPicker = document.getElementById('cmp-picker');
+    const cmpSummary = document.getElementById('cmp-summary');
     const reignWrap = document.querySelector('.table-wrap.reign');
     let reignTbody = document.getElementById('reign-tbody');
     const ensureReignTbody = () => {
@@ -1394,12 +1823,14 @@ function buildProfileScript(
     let curLad = ${render.safeInlineJson(defaultLadderKey)};
     let curVer = 'all';
     let curOpp = 'all';
+    let curCmp = 'none';
     let matchPage = 1;
     let matchFetchSeq = 0;
     let ladderSwitchSeq = 0;
     const pageSize = 25;
     const panePagers = new WeakMap();
     const initialMatchHtml = Object.create(null);
+    const initialH2hHtml = Object.create(null);
 
     ${render.buildBattleDetailClientJs()}
 
@@ -1563,9 +1994,143 @@ function buildProfileScript(
       }));
     };
 
-    document.querySelectorAll('#versions .profile-pane, #matchups .profile-pane')
+    document.querySelectorAll('#versions .profile-pane, #matchups .profile-pane, #tournaments')
       .forEach(wireVersionsOrMatchupsPane);
     document.querySelectorAll('.h2h-table').forEach(wireH2hTable);
+
+    const captureDefaultH2h = ladKey => {
+      if (initialH2hHtml[ladKey] || !matchupsSec) return;
+      const tbl = matchupsSec.querySelector(
+        '.profile-pane[data-ladder="' + ladKey + '"] .h2h-table'
+      );
+      if (tbl) initialH2hHtml[ladKey] = tbl.innerHTML;
+    };
+    captureDefaultH2h(curLad);
+
+    const applyCompare = targetKey => {
+      curCmp = targetKey || 'none';
+      const ladData = profileData[curLad];
+      const pane = matchupsSec
+        ? matchupsSec.querySelector('.profile-pane[data-ladder="' + curLad + '"]')
+        : null;
+      const tbl = pane ? pane.querySelector('.h2h-table') : null;
+      if (!tbl || !ladData) return;
+      captureDefaultH2h(curLad);
+      const cmp = ladData.compare;
+      const target = cmp && curCmp !== 'none' ? cmp.targets[curCmp] : null;
+      if (!target) {
+        if (initialH2hHtml[curLad]) {
+          tbl.innerHTML = initialH2hHtml[curLad];
+          wireH2hTable(tbl);
+        }
+        if (cmpSummary) {
+          cmpSummary.innerHTML = '';
+          cmpSummary.classList.add('hide');
+        }
+        const ctrl = panePagers.get(pane);
+        if (ctrl) ctrl.reset();
+        tbl.querySelectorAll('tr.opp-row').forEach(row => {
+          row.classList.toggle('active-opp', curOpp !== 'all' && row.dataset.opp === curOpp);
+        });
+        return;
+      }
+
+      const shared = [];
+      for (const opp of cmp.baseOpps) {
+        const b = target.vsOpps[String(opp.versionId)];
+        if (!b) continue;
+        shared.push({opp, b, edge: opp.scorePct - b.scorePct});
+      }
+      const dElo = cmp.repElo - target.elo;
+      const ciDiff = Math.round(1.96 * Math.sqrt(cmp.repSe * cmp.repSe + target.se * target.se));
+      const dEloStr = (dElo >= 0 ? '+' : '') + dElo + ' ±' + ciDiff + ' Elo';
+      const summaryParts = [
+        'vs. <strong>' + esc(target.label) + '</strong>: <strong>' + esc(dEloStr) + '</strong>',
+      ];
+      if (typeof target.los === 'number') {
+        summaryParts.push('LOS <strong>' + target.los.toFixed(1) + '%</strong>');
+      }
+      if (target.direct) {
+        const d = target.direct;
+        summaryParts.push(
+          'Direct ' + d.wins + '–' + d.ties + '–' + d.losses +
+          ' (' + d.scorePct.toFixed(1) + '%)'
+        );
+      }
+      if (shared.length > 0) {
+        const meanA = shared.reduce((s, r) => s + r.opp.scorePct, 0) / shared.length;
+        const meanB = shared.reduce((s, r) => s + r.b.scorePct, 0) / shared.length;
+        const meanEdge = meanA - meanB;
+        const eSign = meanEdge >= 0 ? '+' : '';
+        const eCls = meanEdge >= 3 ? 'yes' : (meanEdge <= -3 ? 'no' : '');
+        const eHtml = eCls
+          ? '<span class="' + eCls + '">' + eSign + meanEdge.toFixed(1) + '%</span>'
+          : (eSign + meanEdge.toFixed(1) + '%');
+        summaryParts.push(
+          'Common opp ' + eHtml + ' (' + shared.length + ' shared)'
+        );
+
+        const bodyHtml = shared.map(r => {
+          const opp = r.opp;
+          const b = r.b;
+          const nA = opp.wins + opp.ties + opp.losses;
+          const nB = b.wins + b.ties + b.losses;
+          const oppLink = opp.href
+            ? '<a href="' + esc(opp.href) + '" class="subtle"><strong>' +
+              esc(opp.name) + '</strong></a>'
+            : '<strong>' + esc(opp.name) + '</strong>';
+          const edgeStr = (r.edge >= 0 ? '+' : '') + r.edge.toFixed(1) + '%';
+          const edgeCls = r.edge >= 3 ? 'yes' : (r.edge <= -3 ? 'no' : '');
+          const edgeHtml = edgeCls
+            ? '<span class="' + edgeCls + '">' + edgeStr + '</span>'
+            : edgeStr;
+          const aHtml = opp.scorePct >= 50
+            ? '<strong>' + opp.scorePct.toFixed(1) + '%</strong>'
+            : (opp.scorePct.toFixed(1) + '%');
+          const bHtml = b.scorePct >= 50
+            ? '<strong>' + b.scorePct.toFixed(1) + '%</strong>'
+            : (b.scorePct.toFixed(1) + '%');
+          const activeCls = curOpp !== 'all' && opp.slug === curOpp ? ' active-opp' : '';
+          return '<tr class="opp-row' + activeCls + '" data-opp="' + esc(opp.slug) +
+            '" title="Click to filter Matches vs. ' + esc(opp.name) + '">' +
+            '<td data-val="' + esc(opp.name) + '">' + oppLink +
+              ' <code class="muted">' + esc(opp.version) + '</code></td>' +
+            '<td class="num" data-val="' + opp.elo + '">' + opp.elo +
+              ' <span class="muted">±' + opp.ci + '</span></td>' +
+            '<td class="num" data-val="' + opp.scorePct.toFixed(1) + '" title="' +
+              opp.wins + '–' + opp.ties + '–' + opp.losses + '">' + aHtml +
+              ' <span class="muted">(' + nA + ')</span></td>' +
+            '<td class="num" data-val="' + b.scorePct.toFixed(1) + '" title="' +
+              b.wins + '–' + b.ties + '–' + b.losses + '">' + bHtml +
+              ' <span class="muted">(' + nB + ')</span></td>' +
+            '<td class="num" data-val="' + r.edge.toFixed(1) + '">' + edgeHtml + '</td>' +
+          '</tr>';
+        }).join('');
+        const footHtml =
+          '<tfoot><tr class="h2h-mean-row">' +
+            '<td colspan="2">Mean (' + shared.length + ' shared)</td>' +
+            '<td class="num">' + meanA.toFixed(1) + '%</td>' +
+            '<td class="num">' + meanB.toFixed(1) + '%</td>' +
+            '<td class="num">' + eHtml + '</td>' +
+          '</tr></tfoot>';
+        tbl.innerHTML =
+          '<thead><tr>' +
+            '<th class="sortable" data-col="0" data-type="str">Shared Opponent</th>' +
+            '<th class="num sortable" data-col="1" data-type="num">Elo</th>' +
+            '<th class="num sortable" data-col="2" data-type="num">' + esc(cmp.repLabel) + '</th>' +
+            '<th class="num sortable" data-col="3" data-type="num">' + esc(target.label) + '</th>' +
+            '<th class="num sortable" data-col="4" data-type="num" title="Score A - Score B">' +
+              'Edge</th>' +
+          '</tr></thead><tbody>' + bodyHtml + '</tbody>' + footHtml;
+        wireH2hTable(tbl);
+      }
+      if (cmpSummary) {
+        cmpSummary.innerHTML = summaryParts.join(' <span class="muted">·</span> ');
+        cmpSummary.classList.remove('hide');
+      }
+      const ctrl = panePagers.get(pane);
+      if (ctrl) ctrl.reset();
+    };
 
     const applyMatchesPager = async scrollMatches => {
       const ladData = profileData[curLad];
@@ -1790,6 +2355,13 @@ function buildProfileScript(
         oppSelect.innerHTML = ladData.oppOptionsHtml;
         oppSelect.value = 'all';
       }
+      curCmp = 'none';
+      if (cmpSelect) {
+        cmpSelect.innerHTML = ladData.compareOptionsHtml || '<option value="none">None</option>';
+        cmpSelect.value = 'none';
+      }
+      if (cmpPicker) cmpPicker.classList.toggle('hide', !ladData.compare);
+      applyCompare('none');
       applyStats('all');
     };
 
@@ -1842,6 +2414,12 @@ function buildProfileScript(
         curOpp = oppSelect.value || 'all';
         applyStats(curVer);
         syncUrl();
+      });
+    }
+
+    if (cmpSelect) {
+      cmpSelect.addEventListener('change', () => {
+        applyCompare(cmpSelect.value || 'none');
       });
     }
 
@@ -1903,17 +2481,49 @@ function buildProfileScript(
         row.setAttribute('aria-expanded', open ? 'true' : 'false');
       };
       versionsSec.addEventListener('click', e => {
-        if (e.target.closest('a,button,th')) return;
+        if (e.target.closest('a,button,th,input,label')) return;
         const row = e.target.closest('tr.battle-row[data-vrow]');
         if (row) toggleVersionRow(row);
       });
       versionsSec.addEventListener('keydown', e => {
         if (e.key !== 'Enter' && e.key !== ' ') return;
-        if (e.target.closest('a,button,th')) return;
+        if (e.target.closest('a,button,th,input,label')) return;
         const row = e.target.closest('tr.battle-row[data-vrow]');
         if (!row) return;
         e.preventDefault();
         toggleVersionRow(row);
+      });
+      versionsSec.addEventListener('input', e => {
+        const inp = e.target && e.target.closest ? e.target.closest('.precision-ci-input') : null;
+        if (!inp) return;
+        const line = inp.closest('.precision-custom-line');
+        const out = line ? line.querySelector('.precision-custom-out') : null;
+        if (!out) return;
+        const ciVal = Number(inp.value);
+        if (!Number.isFinite(ciVal) || ciVal < 5 || ciVal > 350) {
+          out.innerHTML = '<span class="muted">—</span>';
+          return;
+        }
+        const seNow = Number(inp.dataset.se) || 350;
+        const info = Number(inp.dataset.info) || 4.2e-5;
+        const rate = Number(inp.dataset.rate) || 0;
+        const nowTs = Number(inp.dataset.now) || Math.floor(Date.now() / 1000);
+        const seT = Math.max(1, ciVal / 1.96);
+        const precNow = 1 / Math.max(1, seNow * seNow);
+        const precT = 1 / (seT * seT);
+        const need = precT > precNow ? Math.ceil((precT - precNow) / Math.max(1e-6, info)) : 0;
+        if (need <= 0) {
+          out.innerHTML = '<span class="yes">Reached</span>';
+          return;
+        }
+        let html = '<strong>+' + need + '</strong>';
+        if (rate > 0) {
+          const estEpoch = nowTs + Math.round((need / rate) * 86400);
+          const d = new Date(estEpoch * 1000);
+          const dateStr = d.toLocaleDateString('en-US', {month: 'short', day: 'numeric'});
+          html += ' <span class="muted">(' + esc(dateStr) + ')</span>';
+        }
+        out.innerHTML = html;
       });
     }
 
@@ -1994,6 +2604,7 @@ export interface AgentProfileDocument {
   owners: Array<{github: string; smogon?: string; smogonId?: number}>;
   metadata?: render.ProjectMeta;
   ladders: unknown[];
+  tournaments: unknown[];
 }
 
 const LOGO_CONTENT_TYPES: Record<string, string> = {
@@ -2188,6 +2799,29 @@ export function buildAgentProfileDocument(opts: {
     };
   });
 
+  const tournaments = db.getTournamentEntriesForAgent(agent.id).map(t => ({
+    id: t.tournamentId,
+    name: t.tournamentName,
+    format: t.tournamentFormat,
+    bestOf: t.bestOf,
+    status: t.tournamentStatus,
+    version: t.version,
+    seed: t.seed,
+    entrantCount: t.entrantCount,
+    gamesPerMatchup: t.gamesPerMatchup,
+    points: t.points,
+    sonnebornBerger: t.sonnebornBerger,
+    gameWins: t.gameWins,
+    gameTies: t.gameTies,
+    gameLosses: t.gameLosses,
+    elo: Math.round(t.elo),
+    se: Math.round(t.se * 10) / 10,
+    ...(t.finalRank !== undefined ? {finalRank: t.finalRank} : {}),
+    ...(t.superfinal ? {superfinal: t.superfinal} : {}),
+    startsAt: t.startsAt,
+    ...(t.completedAt !== undefined ? {completedAt: t.completedAt} : {}),
+  }));
+
   return {
     slug: agent.slug,
     name: agent.name,
@@ -2196,6 +2830,7 @@ export function buildAgentProfileDocument(opts: {
     owners,
     metadata: meta,
     ladders: ladderJsonList,
+    tournaments,
   };
 }
 
@@ -2360,12 +2995,40 @@ function buildLadderProfileBundle(opts: {
 
   const ladderLink: LadderLink = {href: arena.ladderHref(l), name: l.name};
   const resolveHref = (slug: string, name: string) => render.resolveAgentHref(links, slug, name);
+
+  const projections = new Map<number, ratings.EloPrecisionProjection>();
+  if (l.status === 'active' || l.status === 'settling') {
+    const tp = db.getLadderThroughputStats(l.id, nowSec);
+    const activeCount = allEntries.filter(
+      r => r.role === 'champion' || r.role === 'challenger'
+    ).length;
+    for (const e of agentEntries) {
+      if ((e.role !== 'champion' && e.role !== 'challenger') || e.isAnchor) continue;
+      const rate = tp.versionMatchesPerDay.get(e.versionId) ?? (
+        tp.ladderMatchesPerDay > 0
+          ? tp.ladderMatchesPerDay * (2 / Math.max(2, activeCount))
+          : undefined
+      );
+      projections.set(
+        e.versionId,
+        ratings.projectEloPrecision({
+          matches: e.matches,
+          se: e.se,
+          settledAt: e.settledAt,
+          matchesPerDay: rate,
+          nowSeconds: nowSec,
+        })
+      );
+    }
+  }
+
   const vstats: Record<string, VersionDynamicStats> = {
     all: buildAllVersionsDynamicStats(
       agentEntries,
       familyStats,
       adjacentLos,
-      ladderLink
+      ladderLink,
+      projections
     ),
   };
   const pool = arenaStats.computeProfilePoolSections({
@@ -2392,7 +3055,12 @@ function buildLadderProfileBundle(opts: {
   };
 
   for (const e of agentEntries) {
-    vstats[e.version] = buildVersionDynamicStats(e, adjacentLos, ladderLink);
+    vstats[e.version] = buildVersionDynamicStats(
+      e,
+      adjacentLos,
+      ladderLink,
+      projections.get(e.versionId)
+    );
     reign[e.version] = buildReignRowsHtml(
       {
         top1EnteredAt: e.top1EnteredAt,
@@ -2409,28 +3077,19 @@ function buildLadderProfileBundle(opts: {
     );
   }
 
-  const clientData: LadderProfileClientData = {
-    ladderId: l.id,
-    multiVersion: agentEntries.length > 1,
-    optionsHtml: String(optNodes),
-    oppOptionsHtml: String(oppOptNodes),
-    oppCounts,
-    vstats,
-    reign,
-    pool,
-  };
-
   const versionsPane = renderVersionsPane({
     agentName: agent.name,
     ladderKey: lKey,
     isDefault,
     entriesDesc: agentEntries,
     snapshots,
+    projections,
     nowSec,
     archivedAt: l.status === 'archived' ? l.archivedAt : undefined,
   });
   const h2hRes = renderHeadToHeadPane({
     agentId: agent.id,
+    agentName: agent.name,
     ladderKey: lKey,
     isDefault,
     agentEntries,
@@ -2439,6 +3098,19 @@ function buildLadderProfileBundle(opts: {
     loadAllPairs,
     links,
   });
+
+  const clientData: LadderProfileClientData = {
+    ladderId: l.id,
+    multiVersion: agentEntries.length > 1,
+    optionsHtml: String(optNodes),
+    oppOptionsHtml: String(oppOptNodes),
+    compareOptionsHtml: h2hRes.compareOptionsHtml,
+    ...(h2hRes.compare ? {compare: h2hRes.compare} : {}),
+    oppCounts,
+    vstats,
+    reign,
+    pool,
+  };
   const matchesPane = renderRecentMatchesPane({
     agentSlug: agent.slug,
     ladderKey: lKey,
@@ -2545,6 +3217,9 @@ export function renderAgentProfileHtml(opts: {
     liveTournament
   );
 
+  const tournamentEntries = db.getTournamentEntriesForAgent(agent.id);
+  const tournamentsSection = renderTournamentsSection(tournamentEntries);
+
   if (ladders.length === 0) {
     const statusNote = agent.status === 'pending' ? 'Pending qualification' : 'No active entries';
     const emptyReign = buildReignRowsHtml(
@@ -2639,6 +3314,8 @@ export function renderAgentProfileHtml(opts: {
             </table>
           </div>
         </section>
+
+        {tournamentsSection}
 
         <p className='empty-state muted'>No <a href='/arena/'>Arena</a> ladder entries yet.</p>
 
@@ -2789,13 +3466,27 @@ export function renderAgentProfileHtml(opts: {
         </div>
       </section>
 
+      {tournamentsSection}
+
       <section id='versions'>
         <h3><a href='#versions' className='subtle'>Versions</a></h3>
         {defaultBundle.versionsPane}
       </section>
 
       <section id='matchups' className={defaultBundle.matchupsEmpty ? 'hide' : undefined}>
-        <h3><a href='#matchups' className='subtle'>Head-to-Head</a></h3>
+        <div className='matches-header'>
+          <h3><a href='#matchups' className='subtle'>Head-to-Head</a></h3>
+          <div
+            id='cmp-picker'
+            className={initialData.compare ? 'ver-picker' : 'ver-picker hide'}
+          >
+            <label htmlFor='cmp-select' className='muted'>Compare</label>
+            <select id='cmp-select' className='min-select' aria-label='Compare'>
+              {util.raw(initialData.compareOptionsHtml)}
+            </select>
+          </div>
+        </div>
+        <p id='cmp-summary' className='cmp-summary muted hide' />
         {defaultBundle.matchupsPane}
       </section>
 

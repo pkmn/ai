@@ -3,6 +3,7 @@ import {DatabaseSync} from 'node:sqlite';
 import * as ratings from '../server/ratings';
 
 import * as smokeDiagnostics from './smoke-diagnostics';
+import {getTournamentBestOf} from './tournaments';
 
 export interface TournamentEntrantRow {
   tournamentId: string;
@@ -31,17 +32,23 @@ export interface AgentTournamentEntryView {
   tournamentName: string;
   tournamentFormat: string;
   tournamentStatus: 'scheduled' | 'running' | 'completed';
+  bestOf: number;
+  gamesPerMatchup: number;
+  entrantCount: number;
   startsAt: number;
+  completedAt?: number;
   version: string;
   smokeInfoStatus?: smokeDiagnostics.InfoStatus;
   seed: number;
   points: number;
+  sonnebornBerger: number;
   gameWins: number;
   gameLosses: number;
   gameTies: number;
   elo: number;
   se: number;
   finalRank?: number;
+  superfinal?: {wins: number; ties: number; losses: number};
 }
 
 export interface UpsertTournamentEntrantInput {
@@ -143,26 +150,42 @@ interface RawAgentTournamentEntryRow {
   tournament_id: string;
   tournament_name: string;
   tournament_format: string;
+  tournament_rules_json: string;
+  tournament_games_per_matchup: number;
   tournament_status: 'scheduled' | 'running' | 'completed';
+  entrant_count: number;
   starts_at: number;
+  completed_at: number | null;
   version: string;
   smoke_info_status: smokeDiagnostics.InfoStatus | null;
   seed: number;
   points: number;
+  sonneborn_berger: number;
   game_wins: number;
   game_losses: number;
   game_ties: number;
   elo: number;
   se: number;
   final_rank: number | null;
+  sf_wins: number;
+  sf_ties: number;
+  sf_losses: number;
 }
 
 const AGENT_TOURNAMENT_ENTRY_COLS = `
   te.tournament_id,
   t.name AS tournament_name,
   t.format AS tournament_format,
+  t.rules_json AS tournament_rules_json,
+  t.games_per_matchup AS tournament_games_per_matchup,
   t.status AS tournament_status,
+  (
+    SELECT COUNT(*)
+    FROM tournament_entrants te2
+    WHERE te2.tournament_id = te.tournament_id
+  ) AS entrant_count,
   t.starts_at,
+  t.completed_at,
   av.version,
   COALESCE(
     (
@@ -178,32 +201,70 @@ const AGENT_TOURNAMENT_ENTRY_COLS = `
   ) AS smoke_info_status,
   te.seed,
   te.points,
+  te.sonneborn_berger,
   te.game_wins,
   te.game_losses,
   te.game_ties,
   te.elo,
   te.se,
-  te.final_rank`;
+  te.final_rank,
+  COALESCE((
+    SELECT SUM(CASE
+      WHEN tm.p1_version_id = te.version_id AND tm.outcome = 'W' THEN 1
+      WHEN tm.p2_version_id = te.version_id AND tm.outcome = 'L' THEN 1
+      ELSE 0 END)
+    FROM tournament_matches tm
+    WHERE tm.tournament_id = te.tournament_id
+      AND tm.stage = 'Superfinal'
+      AND tm.status = 'completed'
+      AND (tm.p1_version_id = te.version_id OR tm.p2_version_id = te.version_id)
+  ), 0) AS sf_wins,
+  COALESCE((
+    SELECT SUM(CASE WHEN tm.outcome = 'T' THEN 1 ELSE 0 END)
+    FROM tournament_matches tm
+    WHERE tm.tournament_id = te.tournament_id
+      AND tm.stage = 'Superfinal'
+      AND tm.status = 'completed'
+      AND (tm.p1_version_id = te.version_id OR tm.p2_version_id = te.version_id)
+  ), 0) AS sf_ties,
+  COALESCE((
+    SELECT SUM(CASE
+      WHEN tm.p1_version_id = te.version_id AND tm.outcome = 'L' THEN 1
+      WHEN tm.p2_version_id = te.version_id AND tm.outcome = 'W' THEN 1
+      ELSE 0 END)
+    FROM tournament_matches tm
+    WHERE tm.tournament_id = te.tournament_id
+      AND tm.stage = 'Superfinal'
+      AND tm.status = 'completed'
+      AND (tm.p1_version_id = te.version_id OR tm.p2_version_id = te.version_id)
+  ), 0) AS sf_losses`;
 
 function mapAgentTournamentEntry(r: RawAgentTournamentEntryRow): AgentTournamentEntryView {
+  const sfTotal = r.sf_wins + r.sf_ties + r.sf_losses;
   return {
     tournamentId: r.tournament_id,
     tournamentName: r.tournament_name,
     tournamentFormat: r.tournament_format,
     tournamentStatus: r.tournament_status,
+    bestOf: getTournamentBestOf(r.tournament_format, r.tournament_rules_json),
+    gamesPerMatchup: r.tournament_games_per_matchup,
+    entrantCount: r.entrant_count,
     startsAt: r.starts_at,
+    completedAt: r.completed_at ?? undefined,
     version: r.version,
     ...(r.smoke_info_status === null
       ? {}
       : {smokeInfoStatus: r.smoke_info_status}),
     seed: r.seed,
     points: r.points,
+    sonnebornBerger: r.sonneborn_berger,
     gameWins: r.game_wins,
     gameLosses: r.game_losses,
     gameTies: r.game_ties,
     elo: r.elo,
     se: r.se,
     finalRank: r.final_rank ?? undefined,
+    ...(sfTotal > 0 ? {superfinal: {wins: r.sf_wins, ties: r.sf_ties, losses: r.sf_losses}} : {}),
   };
 }
 

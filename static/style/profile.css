@@ -56,6 +56,11 @@ h2 svg {
   white-space: normal;
 }
 
+.h2h-mean-row td {
+  font-weight: bold;
+  border-top: 2px solid rgb(var(--fg-base) / 20%);
+}
+
 .kv td:first-child {
   width: 11ch;
 }
@@ -135,9 +140,42 @@ th.sortable:hover {
   background-color: rgb(var(--fg-base) / 4%);
 }
 
+.cmp-summary {
+  margin: 0 0 0.65rem;
+  font-size: 0.9em;
+  font-variant-numeric: tabular-nums;
+}
+
+.cmp-summary.hide {
+  display: none;
+}
+
+.precision-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.precision-custom-line {
+  margin-top: 0.35rem;
+  padding-top: 0.35rem;
+  border-top: 1px dashed rgb(var(--fg-base) / 14%);
+}
+
+.precision-ci-input {
+  width: 4.4rem;
+  padding: 0.05rem 0.25rem;
+  color: var(--fg-color);
+  font: inherit;
+  font-family: var(--monospace);
+  text-align: center;
+  background-color: var(--bg-color);
+  border: 1px solid var(--code-border-color);
+  border-radius: var(--border-radius);
+}
+
 @media (width < 768px) {
   .grid-2,
-  .profile-pool-grid {
+  .profile-pool-grid,
+  .precision-grid {
     grid-template-columns: 1fr;
     gap: 1.25rem;
   }

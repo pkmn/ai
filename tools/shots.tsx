@@ -782,6 +782,21 @@ export function buildScenarios(wikiSha: string): Scenario[] {
       click: '#matchups tbody tr.opp-row td:first-child',
     },
     {
+      name: 'project-profile-compare',
+      section: 'projects',
+      title: 'Profile (Compare)',
+      path: '/projects/0-error/',
+      act: async page => {
+        const val = await page.evaluate(() => {
+          const sel = document.getElementById('cmp-select') as HTMLSelectElement | null;
+          if (!sel) return '';
+          const opt = Array.from(sel.options).find(o => o.value && o.value !== 'none');
+          return opt ? opt.value : '';
+        });
+        if (val) await page.selectOption('#cmp-select', val);
+      },
+    },
+    {
       name: 'project-profile-match-expanded',
       section: 'projects',
       title: 'Profile (Expanded)',

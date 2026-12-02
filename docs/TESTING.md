@@ -68,9 +68,10 @@ substrings) to capture only affected states, and `--tolerance <px>` to relax pix
    Concepts + 5 subpages (`baselines`, `complexity`, `engines`, `protocol`, `variants`), Glossary,
    Release, Research, Arena Rules, `404`, `Maintenance`.
 2. **`projects`:** Filters (`Active`/`All`/`Inactive`), champion profile (`/projects/0-error/`,
-   VGC `pools` familiarity & pool summary, version & H2H filters, expanded telemetry, empty filter),
-   provisional w/ company (`/projects/pokerus/`), qualified w/ 0 entries (`/projects/cynthiai/`),
-   pending (`/projects/asterai/`).
+   VGC `pools` familiarity & pool summary, version & `Precision ETA` projector, H2H & in-place
+   Common Opponents `Compare` picker, expanded telemetry, empty filter, dedicated `#tournaments`
+   history table), provisional w/ company & settlement ETA (`/projects/pokerus/`), qualified w/ 0
+   entries (`/projects/cynthiai/`), pending (`/projects/asterai/`).
 3. **`ladders`:** Active hub (with `Stats →` summary bar below `Ladders`), `/arena/stats/`
    (KPIs, daily stacked throughput chart, ladder breakdown, game endings, Elo-vs.-latency scatter &
    sortable agent efficiency table), expandable past seasons, pre-launch hub, restarting `#topbar` hub,
