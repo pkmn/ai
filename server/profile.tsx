@@ -1180,10 +1180,14 @@ function renderRecentMatchesPane(opts: {
                     <span className='battle-toggle' aria-hidden='true'>{'\u25b8'}</span>
                     <code>{m.id}</code>
                   </td>
-                  <td><code>{ourSide.version}</code></td>
+                  <td>
+                    <code>{ourSide.version}</code>
+                    {render.renderEloDeltaNode(ourSide)}
+                  </td>
                   <td>
                     {util.raw(render.formatAgentLink(oppSide.name, oppHref, false))}{' '}
                     <code className='muted'>{oppSide.version}</code>
+                    {render.renderEloDeltaNode(oppSide)}
                   </td>
                   <td className='center'>{resNode}</td>
                   <td
@@ -1430,8 +1434,8 @@ function buildProfileScript(
       tr.innerHTML =
         '<td><span class="battle-toggle" aria-hidden="true">&#9656;</span><code>' +
         esc(m.id) + '</code></td>' +
-        '<td><code>' + esc(ourSide.version) + '</code></td>' +
-        '<td>' + renderAgent(oppSide, false) + '</td>' +
+        '<td><code>' + esc(ourSide.version) + '</code>' + formatEloDeltaHtml(ourSide) + '</td>' +
+        '<td>' + renderAgent(oppSide, false) + formatEloDeltaHtml(oppSide) + '</td>' +
         '<td class="center">' + resHtml + '</td>' +
         '<td class="num muted" title="' + esc(tsTitle) +
         '" data-ts="' + m.completedAt + '">' + esc(rel) + '</td>';

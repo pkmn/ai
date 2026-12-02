@@ -3441,8 +3441,10 @@ describe('per-ladder qualification & migrations', () => {
         sql = sql.split('\n').filter(line => !addedCols.test(line)).join('\n');
       }
       if (file === 'matches.sql') {
-        const addedCols =
-          /^\s*((?:p1|p2)_game[12]_(?:cpu_cores|gpu_percent|pokemon)|game[12]_win_history)\b/;
+        const addedCols = new RegExp(
+          '^\\s*((?:p1|p2)_game[12]_(?:cpu_cores|gpu_percent|pokemon)|' +
+          'game[12]_win_history|p[12]_elo_(?:before|after))\\b'
+        );
         sql = sql
           .split('\n')
           .filter(line => !addedCols.test(line))
@@ -3584,6 +3586,7 @@ describe('per-ladder qualification & migrations', () => {
         '0017-drop-developer-verified-at.sql',
         '0018-gpu-telemetry.sql',
         '0019-survey-responses.sql',
+        '0020-match-elo.sql',
       ]);
       expect(migratedDb.getRatingSnapshotsForLadder('gen1ou20261109')).toEqual([
         expect.objectContaining({
@@ -4695,7 +4698,7 @@ describe('discord watches', () => {
         } else if (file === 'matches.sql') {
           schemaSql = schemaSql
             .split('\n')
-            .filter(line => !/^\s*p[12]_game[12]_gpu_percent\b/.test(line))
+            .filter(line => !/^\s*p[12]_(?:game[12]_gpu_percent|elo_(?:before|after))\b/.test(line))
             .join('\n')
             .replace(/game2_win_history TEXT,/, 'game2_win_history TEXT');
         }
@@ -4706,7 +4709,13 @@ describe('discord watches', () => {
         path.join(preSchemaDir, 'smoke-diagnostics.sql')
       );
       for (const file of fs.readdirSync(database.MIGRATION_DIR)) {
-        if (file === '0009-info-status.sql' || file === '0018-gpu-telemetry.sql') continue;
+        if (
+          file === '0009-info-status.sql' ||
+          file === '0018-gpu-telemetry.sql' ||
+          file === '0020-match-elo.sql'
+        ) {
+          continue;
+        }
         fs.copyFileSync(
           path.join(database.MIGRATION_DIR, file),
           path.join(preMigrationDir, file)
@@ -4933,8 +4942,10 @@ describe('discord watches', () => {
         if (!file.endsWith('.sql') || file === 'pool-roster-exposure.sql') continue;
         let schemaSql = fs.readFileSync(path.join(database.SCHEMA_DIR, file), 'utf8');
         if (file === 'matches.sql') {
-          const addedCols =
-            /^\s*(p[12]_game[12]_(pokemon|gpu_percent)|game[12]_win_history)\b/;
+          const addedCols = new RegExp(
+            '^\\s*(p[12]_game[12]_(pokemon|gpu_percent)|' +
+            'game[12]_win_history|p[12]_elo_(?:before|after))\\b'
+          );
           schemaSql = schemaSql
             .split('\n')
             .filter(line => !addedCols.test(line))
@@ -4975,7 +4986,8 @@ describe('discord watches', () => {
           file === '0014-match-win-history.sql' ||
           file === '0015-pools-balance.sql' ||
           file === '0016-backfill-pools-known.sql' ||
-          file === '0018-gpu-telemetry.sql'
+          file === '0018-gpu-telemetry.sql' ||
+          file === '0020-match-elo.sql'
         ) {
           continue;
         }
@@ -5096,9 +5108,11 @@ describe('discord watches', () => {
         if (!file.endsWith('.sql') || file === 'pool-roster-exposure.sql') continue;
         let schemaSql = fs.readFileSync(path.join(database.SCHEMA_DIR, file), 'utf8');
         if (file === 'matches.sql') {
+          const addedCols =
+            /^\s*(game[12]_win_history|p[12]_(?:game[12]_gpu_percent|elo_(?:before|after)))\b/;
           schemaSql = schemaSql
             .split('\n')
-            .filter(line => !/^\s*(game[12]_win_history|p[12]_game[12]_gpu_percent)\b/.test(line))
+            .filter(line => !addedCols.test(line))
             .join('\n')
             .replace(/p2_game2_pokemon TEXT,/, 'p2_game2_pokemon TEXT');
         } else if (file === 'ladder-entries.sql') {
@@ -5130,7 +5144,8 @@ describe('discord watches', () => {
           file === '0014-match-win-history.sql' ||
           file === '0015-pools-balance.sql' ||
           file === '0016-backfill-pools-known.sql' ||
-          file === '0018-gpu-telemetry.sql'
+          file === '0018-gpu-telemetry.sql' ||
+          file === '0020-match-elo.sql'
         ) {
           continue;
         }
@@ -5263,7 +5278,7 @@ describe('discord watches', () => {
         } else if (file === 'matches.sql') {
           schemaSql = schemaSql
             .split('\n')
-            .filter(line => !/^\s*p[12]_game[12]_gpu_percent\b/.test(line))
+            .filter(line => !/^\s*p[12]_(?:game[12]_gpu_percent|elo_(?:before|after))\b/.test(line))
             .join('\n')
             .replace(/game2_win_history TEXT,/, 'game2_win_history TEXT');
         } else if (file === 'ladder-entries.sql') {
@@ -5284,7 +5299,8 @@ describe('discord watches', () => {
         if (
           file === '0015-pools-balance.sql' ||
           file === '0016-backfill-pools-known.sql' ||
-          file === '0018-gpu-telemetry.sql'
+          file === '0018-gpu-telemetry.sql' ||
+          file === '0020-match-elo.sql'
         ) {
           continue;
         }
@@ -8551,6 +8567,27 @@ describe('ranked gate and Top-K reign invariants', () => {
         ORDER BY version_id ASC
       `).all();
       const beforeSnaps = db.getRatingSnapshotsForLadder('gen9randombattle');
+      const beforeMatches = db.db.prepare(`
+        SELECT id, p1_elo_before, p1_elo_after, p2_elo_before, p2_elo_after
+        FROM matches
+        WHERE ladder_id = 'gen9randombattle'
+        ORDER BY completed_at ASC, id ASC
+      `).all() as Array<{
+        id: string;
+        p1_elo_before: number;
+        p1_elo_after: number;
+        p2_elo_before: number;
+        p2_elo_after: number;
+      }>;
+      expect(beforeMatches.length).toBeGreaterThan(0);
+      expect(beforeMatches[0].p1_elo_before).toBe(1500);
+      expect(beforeMatches[0].p2_elo_before).toBe(1500);
+      // Clear persisted Elo columns to verify replay backfills historical NULL rows identically.
+      db.db.prepare(`
+        UPDATE matches
+        SET p1_elo_before = NULL, p1_elo_after = NULL, p2_elo_before = NULL, p2_elo_after = NULL
+        WHERE ladder_id = 'gen9randombattle'
+      `).run();
 
       db.replayLadderRatings('gen9randombattle');
 
@@ -8588,6 +8625,20 @@ describe('ranked gate and Top-K reign invariants', () => {
         expect(afterSnaps[i].rankCurrent).toBe(beforeSnaps[i].rankCurrent);
         expect(afterSnaps[i].elo).toBeCloseTo(beforeSnaps[i].elo, 8);
         expect(afterSnaps[i].se).toBeCloseTo(beforeSnaps[i].se, 8);
+      }
+      const afterMatches = db.db.prepare(`
+        SELECT id, p1_elo_before, p1_elo_after, p2_elo_before, p2_elo_after
+        FROM matches
+        WHERE ladder_id = 'gen9randombattle'
+        ORDER BY completed_at ASC, id ASC
+      `).all() as typeof beforeMatches;
+      expect(afterMatches).toHaveLength(beforeMatches.length);
+      for (let i = 0; i < beforeMatches.length; i++) {
+        expect(afterMatches[i].id).toBe(beforeMatches[i].id);
+        expect(afterMatches[i].p1_elo_before).toBeCloseTo(beforeMatches[i].p1_elo_before, 8);
+        expect(afterMatches[i].p1_elo_after).toBeCloseTo(beforeMatches[i].p1_elo_after, 8);
+        expect(afterMatches[i].p2_elo_before).toBeCloseTo(beforeMatches[i].p2_elo_before, 8);
+        expect(afterMatches[i].p2_elo_after).toBeCloseTo(beforeMatches[i].p2_elo_after, 8);
       }
     } finally {
       db.close();

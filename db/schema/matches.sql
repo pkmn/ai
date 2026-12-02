@@ -90,7 +90,13 @@ CREATE TABLE IF NOT EXISTS matches (
   p1_game1_gpu_percent REAL,
   p1_game2_gpu_percent REAL,
   p2_game1_gpu_percent REAL,
-  p2_game2_gpu_percent REAL
+  p2_game2_gpu_percent REAL,
+  -- Point-in-time MAP Generalized Davidson Elo ratings for Player 1 and Player 2 immediately before
+  -- and after this match was ingested into the ladder graph, or NULL prior to replay/backfill.
+  p1_elo_before REAL,
+  p1_elo_after REAL,
+  p2_elo_before REAL,
+  p2_elo_after REAL
 );
 
 CREATE INDEX IF NOT EXISTS idx_matches_ladder_completed

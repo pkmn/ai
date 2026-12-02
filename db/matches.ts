@@ -127,6 +127,8 @@ export interface RecentMatchPlayer {
   name: string;
   version: string;
   teamLabel?: string;
+  eloBefore?: number;
+  eloAfter?: number;
   initMillis: number;
   teamPreviewMillis?: number;
   meanTurnMillis: number;
@@ -645,8 +647,22 @@ export function recordCompletedMatch(
       });
     }
 
+    const selectEntryElo = db.prepare(`
+      SELECT elo FROM ladder_entries WHERE ladder_id = ? AND version_id = ?
+    `);
+    const p1EloBefore = (selectEntryElo.get(m.ladderId, m.p1VersionId) as {elo: number}).elo;
+    const p2EloBefore = (selectEntryElo.get(m.ladderId, m.p2VersionId) as {elo: number}).elo;
+
     const bucketAt = snapshotBucketAt(m.completedAt);
     recomputeLadderRatings(db, m.ladderId, m.completedAt, prevMatchSeconds, bucketAt);
+
+    const p1EloAfter = (selectEntryElo.get(m.ladderId, m.p1VersionId) as {elo: number}).elo;
+    const p2EloAfter = (selectEntryElo.get(m.ladderId, m.p2VersionId) as {elo: number}).elo;
+    db.prepare(`
+      UPDATE matches
+      SET p1_elo_before = ?, p1_elo_after = ?, p2_elo_before = ?, p2_elo_after = ?
+      WHERE id = ?
+    `).run(p1EloBefore, p1EloAfter, p2EloBefore, p2EloAfter, m.id);
 
     let archivedLadder = false;
     if (ladder.status === 'settling' && !ladders.canSettleLadder(db, ladder)) {
@@ -708,6 +724,10 @@ function mapRecentMatchRow(r: Record<string, unknown>): RecentMatchView {
   );
   const p1TeamLabel = (r.p1_team_label as string | null) ?? undefined;
   const p2TeamLabel = (r.p2_team_label as string | null) ?? undefined;
+  const p1EloBefore = (r.p1_elo_before as number | null) ?? undefined;
+  const p1EloAfter = (r.p1_elo_after as number | null) ?? undefined;
+  const p2EloBefore = (r.p2_elo_before as number | null) ?? undefined;
+  const p2EloAfter = (r.p2_elo_after as number | null) ?? undefined;
   const game1WinHistory = parseWinHistoryJson(r.game1_win_history);
   const game2WinHistory = parseWinHistoryJson(r.game2_win_history);
   return {
@@ -725,6 +745,8 @@ function mapRecentMatchRow(r: Record<string, unknown>): RecentMatchView {
       name: r.p1_name as string,
       version: r.p1_version as string,
       ...(p1TeamLabel !== undefined ? {teamLabel: p1TeamLabel} : {}),
+      ...(p1EloBefore !== undefined ? {eloBefore: Math.round(p1EloBefore)} : {}),
+      ...(p1EloAfter !== undefined ? {eloAfter: Math.round(p1EloAfter)} : {}),
       initMillis: Math.round((g1P1.initMillis + g2P1.initMillis) / 2),
       ...(p1TeamPreviewMillis !== undefined
         ? {teamPreviewMillis: Math.round(p1TeamPreviewMillis)}
@@ -739,6 +761,8 @@ function mapRecentMatchRow(r: Record<string, unknown>): RecentMatchView {
       name: r.p2_name as string,
       version: r.p2_version as string,
       ...(p2TeamLabel !== undefined ? {teamLabel: p2TeamLabel} : {}),
+      ...(p2EloBefore !== undefined ? {eloBefore: Math.round(p2EloBefore)} : {}),
+      ...(p2EloAfter !== undefined ? {eloAfter: Math.round(p2EloAfter)} : {}),
       initMillis: Math.round((g1P2.initMillis + g2P2.initMillis) / 2),
       ...(p2TeamPreviewMillis !== undefined
         ? {teamPreviewMillis: Math.round(p2TeamPreviewMillis)}
@@ -831,6 +855,10 @@ const RECENT_MATCH_SELECT_SQL = `
     m.p2_game2_pokemon,
     m.game1_win_history,
     m.game2_win_history,
+    m.p1_elo_before,
+    m.p1_elo_after,
+    m.p2_elo_before,
+    m.p2_elo_after,
     m.completed_at
   FROM matches m
   JOIN ladders l ON l.id = m.ladder_id

@@ -828,6 +828,16 @@ export function buildBattleDetailClientJs(): string {
       return link + ' <code class="muted">' + esc(agent.version) + '</code>';
     };
 
+    const formatEloDeltaHtml = p => {
+      if (!p || typeof p.eloBefore !== 'number' || typeof p.eloAfter !== 'number') return '';
+      const d = p.eloAfter - p.eloBefore;
+      if (d === 0) return '';
+      const tip = p.eloBefore + ' \\u2192 ' + p.eloAfter;
+      return d > 0
+        ? ' <span class="elo-delta yes" title="' + tip + '">+' + d + '</span>'
+        : ' <span class="elo-delta no" title="' + tip + '">' + d + '</span>';
+    };
+
     const isFaultReason = r => {
       const norm = String(r || '').trim().toLowerCase();
       return Boolean(norm) &&
@@ -1993,8 +2003,8 @@ function buildBattlesScript(
       tr.setAttribute('aria-expanded', expanded ? 'true' : 'false');
       tr.innerHTML = '<td><span class="battle-toggle" aria-hidden="true">&#9656;</span><code>' +
         esc(m.id) + '</code></td>' +
-        '<td>' + renderAgent(m.p1, r.p1Win) + '</td>' +
-        '<td>' + renderAgent(m.p2, r.p2Win) + '</td>' +
+        '<td>' + renderAgent(m.p1, r.p1Win) + formatEloDeltaHtml(m.p1) + '</td>' +
+        '<td>' + renderAgent(m.p2, r.p2Win) + formatEloDeltaHtml(m.p2) + '</td>' +
         '<td class="center" title="' + esc(tip) + '">' + r.html + '</td>' +
         '<td class="num muted" title="' + esc(localTimestamp(m.completedAt)) +
         '" data-ts="' + m.completedAt + '">' +
@@ -4828,6 +4838,18 @@ export function renderLivePanelInner(
   );
 }
 
+export function renderEloDeltaNode(
+  p: {eloBefore?: number; eloAfter?: number}
+): util.Child {
+  if (p.eloBefore === undefined || p.eloAfter === undefined) return '';
+  const d = p.eloAfter - p.eloBefore;
+  if (d === 0) return '';
+  const tip = `${p.eloBefore} \u2192 ${p.eloAfter}`;
+  return d > 0
+    ? <>{' '}<span className='elo-delta yes' title={tip}>+{d}</span></>
+    : <>{' '}<span className='elo-delta no' title={tip}>{d}</span></>;
+}
+
 function renderMatchOutcomeDisplay(cat: db.RecentMatchView['category']): {
   p1Win: boolean;
   p2Win: boolean;
@@ -5319,10 +5341,12 @@ function renderBattlesPage(opts: {
             <td>
               {renderAgentLink(m.p1.name, p1Href, r.p1Win)}{' '}
               <code className='muted'>{m.p1.version}</code>
+              {renderEloDeltaNode(m.p1)}
             </td>
             <td>
               {renderAgentLink(m.p2.name, p2Href, r.p2Win)}{' '}
               <code className='muted'>{m.p2.version}</code>
+              {renderEloDeltaNode(m.p2)}
             </td>
             <td className='center' title={tip}>{r.node}</td>
             <td

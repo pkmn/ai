@@ -1544,6 +1544,13 @@ export function replayLadderRatings(
     const pairsList: ReplayPair[] = [];
     const warmStartTheta = new Float64Array(entries.length);
     const snapshotsByBucket = new Map<number, Map<number, RatingSnapshotInput>>();
+    const matchEloUpdates: Array<{
+      id: string;
+      p1EloBefore: number;
+      p1EloAfter: number;
+      p2EloBefore: number;
+      p2EloAfter: number;
+    }> = [];
     let prevMatchSec: number | undefined;
     let lastRes: ratings.RatingResult | undefined;
 
@@ -1626,6 +1633,9 @@ export function replayLadderRatings(
         }
       }
 
+      const p1EloBefore = entries[idx1].elo;
+      const p2EloBefore = entries[idx2].elo;
+
       lastRes = applyRatingsToEntriesAndFamilies({
         entries,
         pairs: pairsList,
@@ -1634,6 +1644,13 @@ export function replayLadderRatings(
         prevMatchSec,
         families,
         warmStartTheta,
+      });
+      matchEloUpdates.push({
+        id: m.id,
+        p1EloBefore,
+        p1EloAfter: entries[idx1].elo,
+        p2EloBefore,
+        p2EloAfter: entries[idx2].elo,
       });
       warmStartTheta.set(lastRes.theta);
       prevMatchSec = m.completed_at;
@@ -1672,6 +1689,7 @@ export function replayLadderRatings(
       families,
       lastRes,
       snapshotsByBucket,
+      matchEloUpdates,
       matchesReplayed: matchRows.length,
     };
   };
@@ -1700,6 +1718,15 @@ export function replayLadderRatings(
     persistComputedEntries(db, ladderId, computed.entries);
     updatePairAggregateLos(db, ladderId, computed.pairsList, computed.lastRes);
     stats.upsertAgentLadderStatsMap(db, ladderId, computed.families);
+
+    const updateMatchElo = db.prepare(`
+      UPDATE matches
+      SET p1_elo_before = ?, p1_elo_after = ?, p2_elo_before = ?, p2_elo_after = ?
+      WHERE id = ?
+    `);
+    for (const u of computed.matchEloUpdates) {
+      updateMatchElo.run(u.p1EloBefore, u.p1EloAfter, u.p2EloBefore, u.p2EloAfter, u.id);
+    }
 
     return {
       ladderId,

@@ -1829,6 +1829,29 @@ describe('tournament SSR views', () => {
       expect(tourney4Html).toContain('data-total-games="3"');
       expect(tourney4Html).toContain('data-same-seats="1"');
     });
+
+  test('renders match Elo deltas on /arena/battles/ and /projects/<slug>', async () => {
+    const ent = db.getTournamentEntrants('4');
+    const p1Ver = ent[0].versionId;
+    const p2Ver = ent[1].versionId;
+
+    forceLadderActive(db, 'gen1ou20261109');
+    playMatch(db, 'gen1ou20261109', p1Ver, p2Ver, 'W', 'T', DAY_3 + 100);
+    playMatch(db, 'gen1ou20261109', p1Ver, p2Ver, 'L', 'T', DAY_3 + 105);
+
+    const battlesHtml = await h.getText('/arena/battles/');
+    expect(battlesHtml).toContain('<strong>1.5</strong>–0.5');
+    expect(battlesHtml).toContain('0.5–<strong>1.5</strong>');
+    expect(battlesHtml).toMatch(/<span class="elo-delta yes" title="\d+ → \d+">\+\d+<\/span>/);
+    expect(battlesHtml).toMatch(/<span class="elo-delta no" title="\d+ → \d+">-\d+<\/span>/);
+    expect(battlesHtml).toContain('formatEloDeltaHtml');
+
+    const profileHtml = await h.getText('/projects/foul-play/');
+    expect(profileHtml).toMatch(
+      /<span class="elo-delta (yes|no)" title="\d+ → \d+">[+-]\d+<\/span>/
+    );
+    expect(profileHtml).toContain('formatEloDeltaHtml');
+  });
 });
 
 describe('SSR cache invalidation', () => {
@@ -5143,7 +5166,12 @@ describe('JSON route parity & retired pool archives', () => {
       expect(profileHtml).toContain('<strong>Beta</strong></a> <code class="muted">2.0.0</code>');
       expect(profileHtml).toContain('Beta</a> <code class="muted">2.0.0</code>');
       expect(profileHtml).toContain('<code><strong>1.0.0</strong></code>');
-      expect(profileHtml).toContain('<td><code>1.0.0</code></td>');
+      expect(profileHtml).toMatch(
+        /<td><code>1\.0\.0<\/code> <span class="elo-delta yes" title="1500 → \d+">\+\d+<\/span>/
+      );
+      expect(profileHtml).toMatch(
+        /<code class="muted">2\.0\.0<\/code> <span class="elo-delta no" title="1500 → \d+">-\d+</
+      );
     } finally {
       await h.close();
       testDb.close();
