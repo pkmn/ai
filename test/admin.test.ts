@@ -2757,6 +2757,48 @@ describe('/admin dashboard & API', () => {
       stream.close();
     }
   });
+
+  test('streams updated ladder rows over /api/admin/stream', async () => {
+    const {rby} = seedRbyPairWithScheduler(true);
+    const stream = await openAdminStream(cookieFor('scheibo'));
+    try {
+      const initEv = await stream.readNextEvent();
+      expect(initEv.event).toBe('system');
+      expect(initEv.data.laddersTotal).toBe('0/0');
+      const initRows = String(initEv.data.laddersRowsHtml);
+      expect(initRows).toContain(`data-ladder-id="${rby.id}"`);
+      expect(initRows).toContain('<span class="muted">Next:</span>');
+      expect(initRows).toContain('<tt>1</tt> hot / <tt>1</tt> cold');
+      expect(initRows).not.toContain('class="live-panel"');
+
+      const nextRes = await fetch(`${baseUrl}/api/arena/heartbeat`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${ARENA_SECRET}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          idle: true,
+          scheduler: {
+            globalMatchCount: 15,
+            lastMatchByLadder: {[rby.id]: 10},
+            hotVersionIds: [],
+            unavailableVersionIds: [],
+          },
+        }),
+      });
+      expect(nextRes.status).toBe(200);
+
+      const updEv = await stream.readNextEvent();
+      expect(updEv.event).toBe('system');
+      const updRows = String(updEv.data.laddersRowsHtml);
+      expect(updRows).toContain('<tt>5/4</tt>');
+      expect(updRows).toContain('<tt>0</tt> hot / <tt>2</tt> cold');
+      expect(updRows).toMatch(/Score \d+\.\d/);
+    } finally {
+      stream.close();
+    }
+  });
 });
 
 describe('/admin recent wiki edits', () => {

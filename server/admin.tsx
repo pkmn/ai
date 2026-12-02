@@ -728,6 +728,7 @@ ${render.buildAiPanelClientJs()}
     ${util.FORMAT_ELAPSED_SCRIPT}
     const sysHead = document.getElementById('system-head');
     const sysCards = document.getElementById('system-cards');
+    const laddersTotalEl = document.getElementById('ladders-total');
     const laddersTbody = document.getElementById('ladders-tbody');
     const smokeSection = document.getElementById('smoke-queue');
     const regSection = document.getElementById('registrations');
@@ -854,13 +855,19 @@ ${render.buildAiPanelClientJs()}
       });
     }
 
-    const applyLiveBattle = (liveBattle, liveUpdatedAt, liveBattleHtml) => {
+    const applyLadders = (
+      liveBattle,
+      liveUpdatedAt,
+      liveBattleHtml,
+      laddersRowsHtml,
+      laddersTotal
+    ) => {
+      if (laddersTotalEl && typeof laddersTotal === 'string' &&
+        laddersTotalEl.textContent !== laddersTotal) {
+        laddersTotalEl.textContent = laddersTotal;
+      }
       if (!laddersTbody) return;
       const activeLadderId = liveBattle && liveBattleHtml ? liveBattle.ladderId : '';
-      const liveTitle = liveBattle
-        ? liveBattle.p1.name + ' vs. ' + liveBattle.p2.name +
-          ' \u2014 click row to toggle live details'
-        : '';
       liveMeta = activeLadderId
         ? {
           updatedAt: typeof liveUpdatedAt === 'number'
@@ -875,26 +882,70 @@ ${render.buildAiPanelClientJs()}
           p2Bank: liveBattle.p2.bankSeconds,
         }
         : null;
+      if (typeof laddersRowsHtml === 'string' && laddersRowsHtml) {
+        const tmp = document.createElement('tbody');
+        tmp.innerHTML = laddersRowsHtml;
+        const curRows = Array.from(laddersTbody.querySelectorAll('tr[data-ladder-id]'));
+        const nextRows = Array.from(tmp.querySelectorAll('tr[data-ladder-id]'));
+        const sameOrder = curRows.length === nextRows.length && curRows.every((r, i) =>
+          r.dataset.ladderId === nextRows[i].dataset.ladderId
+        );
+        if (sameOrder) {
+          for (let i = 0; i < curRows.length; i++) {
+            const curRow = curRows[i];
+            const nextRow = nextRows[i];
+            const id = curRow.dataset.ladderId;
+            const isLive = Boolean(activeLadderId && id === activeLadderId);
+            curRow.classList.toggle('ladder-live-row', isLive);
+            const curCells = curRow.cells;
+            const nextCells = nextRow.cells;
+            for (let c = 0; c < curCells.length && c < nextCells.length; c++) {
+              const ct = curCells[c], nt = nextCells[c];
+              if (ct.className !== nt.className) ct.className = nt.className;
+              if (ct.title !== nt.title) {
+                if (nt.title) ct.title = nt.title;
+                else ct.removeAttribute('title');
+              }
+              if (ct.innerHTML !== nt.innerHTML) ct.innerHTML = nt.innerHTML;
+            }
+            const curDetail = laddersTbody.querySelector('tr[data-ladder-detail="' + id + '"]');
+            const nextDetail = tmp.querySelector('tr[data-ladder-detail="' + id + '"]');
+            if (curDetail && nextDetail) {
+              const curMeta = curDetail.querySelector('.ladder-meta-slot');
+              const nextMeta = nextDetail.querySelector('.ladder-meta-slot');
+              if (curMeta && nextMeta && curMeta.innerHTML !== nextMeta.innerHTML) {
+                curMeta.innerHTML = nextMeta.innerHTML;
+              }
+            }
+          }
+        } else {
+          const expandedIds = new Set(
+            curRows.filter(r => r.classList.contains('expanded')).map(r => r.dataset.ladderId)
+          );
+          laddersTbody.innerHTML = laddersRowsHtml;
+          expandedIds.forEach(id => {
+            const r = laddersTbody.querySelector('tr[data-ladder-id="' + id + '"]');
+            const d = laddersTbody.querySelector('tr[data-ladder-detail="' + id + '"]');
+            if (r && d) {
+              r.classList.add('expanded');
+              r.setAttribute('aria-expanded', 'true');
+              d.classList.remove('hide');
+            }
+          });
+        }
+      }
       laddersTbody.querySelectorAll('tr[data-ladder-id]').forEach(row => {
         const id = row.dataset.ladderId;
         const isLive = Boolean(activeLadderId && id === activeLadderId);
-        const pill = row.querySelector('.ladder-live-pill');
         const detailRow = laddersTbody.querySelector('tr[data-ladder-detail="' + id + '"]');
         const liveSlot = detailRow ? detailRow.querySelector('.ladder-live-slot') : null;
-        if (pill) {
-          pill.classList.toggle('hide', !isLive);
-          if (isLive && liveTitle) pill.title = liveTitle;
-          else pill.removeAttribute('title');
-        }
-        row.classList.toggle('ladder-live-row', isLive);
         if (liveSlot) {
-          if (isLive) {
-            liveSlot.innerHTML = liveBattleHtml;
-            pkmnTime.localize(liveSlot);
-            if (row.classList.contains('expanded')) tickAges();
-          } else {
-            liveSlot.innerHTML = '';
+          const nextLive = isLive ? liveBattleHtml : '';
+          if (liveSlot.innerHTML !== nextLive) {
+            liveSlot.innerHTML = nextLive;
+            if (isLive) pkmnTime.localize(liveSlot);
           }
+          if (isLive && row.classList.contains('expanded')) tickAges();
         }
       });
     };
@@ -975,7 +1026,13 @@ ${render.buildAiPanelClientJs()}
             pkmnTime.localize(sysCards);
           }
           if (typeof payload.liveBattleHtml === 'string') {
-            applyLiveBattle(payload.liveBattle, payload.liveUpdatedAt, payload.liveBattleHtml);
+            applyLadders(
+              payload.liveBattle,
+              payload.liveUpdatedAt,
+              payload.liveBattleHtml,
+              payload.laddersRowsHtml,
+              payload.laddersTotal
+            );
           }
           if (typeof payload.smokeQueueHtml === 'string') {
             applySmokeQueue(payload.smokeQueueHtml);
@@ -2246,16 +2303,16 @@ function mergeVpsBackupGcs(
   };
 }
 
-export function buildAdminSnapshot(
+function collectAdminLadders(
   database: db.Database,
-  adminLogin: string,
-  arenaHandle?: arena.Handle,
-  now = Math.floor(Date.now() / 1000),
-  systemSnapshot?: AdminSystemSnapshot,
-  wikiEditsPage: {edits: wiki.RecentEdit[]; total: number} = {edits: [], total: 0},
-  registrations: RegistrationIssuesSnapshot = {issues: []},
-  discordRoleMembersByAgent?: ReadonlyMap<number, AgentDiscordMember[]>
-): AdminSnapshot {
+  arenaHandle: arena.Handle | undefined,
+  now: number
+): {
+  currentLadders: db.LadderRow[];
+  ladders: AdminLadderItem[];
+  matches24h: number;
+  totalMatches: number;
+} {
   const currentLadders = database.getCurrentLadders();
   const settlingLadders = database.getPlayableLadders().filter(l => l.status === 'settling');
   const ladderSummaries = database.getLadderAdminSummaries(now);
@@ -2309,6 +2366,24 @@ export function buildAdminSnapshot(
       ...(mm ? {matchmaking: mm} : {}),
     };
   });
+  const matches24h = ladders.reduce((acc, item) => acc + item.summary.matches24h, 0);
+  const totalMatches = ladders.reduce((acc, item) => acc + item.summary.totalMatches, 0);
+  return {currentLadders, ladders, matches24h, totalMatches};
+}
+
+export function buildAdminSnapshot(
+  database: db.Database,
+  adminLogin: string,
+  arenaHandle?: arena.Handle,
+  now = Math.floor(Date.now() / 1000),
+  systemSnapshot?: AdminSystemSnapshot,
+  wikiEditsPage: {edits: wiki.RecentEdit[]; total: number} = {edits: [], total: 0},
+  registrations: RegistrationIssuesSnapshot = {issues: []},
+  discordRoleMembersByAgent?: ReadonlyMap<number, AgentDiscordMember[]>
+): AdminSnapshot {
+  const {currentLadders, ladders, matches24h, totalMatches} =
+    collectAdminLadders(database, arenaHandle, now);
+  const arenaState = arenaHandle?.getState();
 
   const {agents, total: totalAgents} = buildAdminAgentsPage(
     database,
@@ -2343,8 +2418,6 @@ export function buildAdminSnapshot(
       : {}),
   };
 
-  const matches24h = ladders.reduce((acc, item) => acc + item.summary.matches24h, 0);
-  const totalMatches = ladders.reduce((acc, item) => acc + item.summary.totalMatches, 0);
   const submissions = database.getSubmissionAdminSummary(now);
   const smokeCadence = database.getSmokeCadence();
   const util24h = database.getRecentUtilizationSummary(now);
@@ -2404,6 +2477,179 @@ function renderAdminLivePanel(
   );
 }
 
+function renderLadderRows(
+  ladders: AdminLadderItem[],
+  liveBattle: AdminLiveBattle | undefined,
+  liveUpdatedAt: number | undefined,
+  now: number,
+  includeLivePanel = true
+): util.Html {
+  return (
+    <>
+      {ladders.map(({ladder, summary, matchmaking: mm}) => {
+        const statusClass = ladder.status === 'active'
+          ? 'yes'
+          : ladder.status === 'settling' ? 'warn' : 'muted';
+        const total = summary.activeEntries;
+        const settled = Math.max(0, total - summary.unsettledEntries);
+        const anchorHref = summary.anchor
+          ? `/projects/${encodeURIComponent(summary.anchor.agentSlug)}/` +
+        `?v=${encodeURIComponent(summary.anchor.version)}` +
+        `#${encodeURIComponent(ladder.slot)}`
+          : undefined;
+        const isLive = liveBattle?.ladderId === ladder.id;
+        const updatedAt = liveUpdatedAt ?? now;
+        const anchorLabel = summary.anchor
+          ? `${summary.anchor.agentName} ${summary.anchor.version}`
+          : 'none';
+        const ladderTitle =
+          `${ladder.id} · ${ladder.format} · ${ladder.status} · ` +
+      `@pkmn/sim ${ladder.version} · Anchor: ${anchorLabel}`;
+        const unavailCount = mm?.unavailableAgents.length ?? 0;
+        const entrantsTitle =
+          `${settled} settled of ${total} active entries ` +
+      `(${summary.eligibleAgents} eligible)`;
+        const hasWait = mm !== undefined && mm.maxWait > 0;
+        const waitRatio = hasWait ? mm.wait / mm.maxWait : 0;
+        const waitCls = mm?.starved || waitRatio >= 0.8
+          ? 'no'
+          : (waitRatio >= 0.5 ? 'warn' : '');
+        const nextPair = mm?.next;
+        return (
+          <>
+            <tr
+              className={isLive ? 'ladder-row ladder-live-row' : 'ladder-row'}
+              data-ladder-id={ladder.id}
+              tabIndex={0}
+              aria-expanded='false'
+            >
+              <td title={ladderTitle}>
+                <span className='row-toggle' aria-hidden='true'>{'\u25b8'}</span>
+                <a
+                  href={`/arena/ladders/${encodeURIComponent(ladder.slot)}/`}
+                  className='subtle'
+                >
+                  <strong>{ladder.name}</strong>
+                </a>
+                {ladder.status !== 'active' && (
+                  <> <span className={statusClass}>{ladder.status}</span></>
+                )}
+                <span
+                  className={isLive
+                    ? 'live-pill ladder-live-pill'
+                    : 'live-pill ladder-live-pill hide'}
+                  title={isLive && liveBattle
+                    ? `${liveBattle.p1.name} vs. ${liveBattle.p2.name} ` +
+                  '— click row to toggle live details'
+                    : undefined}
+                >
+                  {'\u25cf'} LIVE
+                </span>
+              </td>
+              <td className='num' title={entrantsTitle}>
+                {settled}/{total}
+                {unavailCount > 0 && (
+                  <> <span className='warn'>({unavailCount} off)</span></>
+                )}
+              </td>
+              <td
+                className={`num${waitCls ? ` ${waitCls}` : ''}`}
+                title={hasWait ? `Aging ${mm.aging.toFixed(2)}×` : undefined}
+              >
+                {hasWait
+                  ? <tt>{mm.wait}/{mm.maxWait}</tt>
+                  : <span className='muted'>—</span>}
+              </td>
+              <td
+                title={nextPair
+                  ? `Score ${matchmaking.formatMillinats(nextPair.breakdown.score)}`
+                  : undefined}
+              >
+                {nextPair
+                  ? matchmaking.renderMatchupInline(
+                    nextPair.p1,
+                    nextPair.p2,
+                    Boolean(mm?.isNextGlobal)
+                  )
+                  : <span className='muted'>—</span>}
+              </td>
+              <td className='num'>
+                {summary.matches24h.toLocaleString('en-US')}/
+                {summary.totalMatches.toLocaleString('en-US')}
+              </td>
+            </tr>
+            <tr
+              className='detail-row ladder-live-detail hide'
+              data-ladder-detail={ladder.id}
+              data-live-meta={isLive && liveBattle
+                ? JSON.stringify({
+                  updatedAt,
+                  format: liveBattle.format,
+                  phase: liveBattle.phase,
+                  activeSlot: liveBattle.activeSlot,
+                  startedAt: liveBattle.startedAt,
+                  turnStartedAt: liveBattle.turnStartedAt,
+                  p1Bank: liveBattle.p1.bankSeconds,
+                  p2Bank: liveBattle.p2.bankSeconds,
+                })
+                : undefined}
+            >
+              <td colSpan={5}>
+                <div className='ladder-live-slot'>
+                  {includeLivePanel && isLive && liveBattle
+                    ? renderAdminLivePanel(liveBattle, updatedAt, now)
+                    : undefined}
+                </div>
+                <div className='ladder-meta-slot detail-kv'>
+                  <span>
+                    <span className='muted'>Status:</span>{' '}
+                    <span className={statusClass}>{ladder.status}</span>
+                  </span>
+                  <span>
+                    <span className='muted'>Sim:</span>{' '}
+                    <tt title={ladder.format}>{ladder.version}</tt>
+                  </span>
+                  <span>
+                    <span className='muted'>Anchor:</span>{' '}
+                    {summary.anchor && anchorHref ? (
+                      <a href={anchorHref} className='subtle'>
+                        {summary.anchor.agentName}{' '}
+                        <code className='muted'>{summary.anchor.version}</code>
+                      </a>
+                    ) : (
+                      <span className='muted'>—</span>
+                    )}
+                  </span>
+                  {mm && mm.hasResidency && (
+                    <span>
+                      <span className='muted'>Cache:</span>{' '}
+                      <tt>{mm.hotCount}</tt> hot / <tt>{mm.coldCount}</tt> cold
+                      {mm.unavailableAgents.length > 0 && (
+                        <>
+                          {' · '}
+                          <span className='warn'>
+                            {mm.unavailableAgents.map(a => a.name).join(', ')} off
+                          </span>
+                        </>
+                      )}
+                    </span>
+                  )}
+                  {nextPair && (
+                    <span>
+                      <span className='muted'>Next:</span>{' '}
+                      {matchmaking.renderPickFactors(nextPair.breakdown)}
+                    </span>
+                  )}
+                </div>
+              </td>
+            </tr>
+          </>
+        );
+      })}
+    </>
+  );
+}
+
 function renderLaddersSection(
   ladders: AdminLadderItem[],
   matches24h: number,
@@ -2417,6 +2663,7 @@ function renderLaddersSection(
       <div className='section-head'>
         <h3><a href='#ladders' className='subtle'>Ladders</a></h3>
         <span
+          id='ladders-total'
           className='section-meta muted'
           title='Total matches completed across current ladders in the last 24h / all-time'
         >
@@ -2442,166 +2689,7 @@ function renderLaddersSection(
             </tr>
           </thead>
           <tbody id='ladders-tbody'>
-            {ladders.map(({ladder, summary, matchmaking: mm}) => {
-              const statusClass = ladder.status === 'active'
-                ? 'yes'
-                : ladder.status === 'settling' ? 'warn' : 'muted';
-              const total = summary.activeEntries;
-              const settled = Math.max(0, total - summary.unsettledEntries);
-              const anchorHref = summary.anchor
-                ? `/projects/${encodeURIComponent(summary.anchor.agentSlug)}/` +
-                  `?v=${encodeURIComponent(summary.anchor.version)}` +
-                  `#${encodeURIComponent(ladder.slot)}`
-                : undefined;
-              const isLive = liveBattle?.ladderId === ladder.id;
-              const updatedAt = liveUpdatedAt ?? now;
-              const anchorLabel = summary.anchor
-                ? `${summary.anchor.agentName} ${summary.anchor.version}`
-                : 'none';
-              const ladderTitle =
-                `${ladder.id} · ${ladder.format} · ${ladder.status} · ` +
-                `@pkmn/sim ${ladder.version} · Anchor: ${anchorLabel}`;
-              const unavailCount = mm?.unavailableAgents.length ?? 0;
-              const entrantsTitle =
-                `${settled} settled of ${total} active entries ` +
-                `(${summary.eligibleAgents} eligible)`;
-              const hasWait = mm !== undefined && mm.maxWait > 0;
-              const waitRatio = hasWait ? mm.wait / mm.maxWait : 0;
-              const waitCls = mm?.starved || waitRatio >= 0.8
-                ? 'no'
-                : (waitRatio >= 0.5 ? 'warn' : '');
-              const nextPair = mm?.next;
-              return (
-                <>
-                  <tr
-                    className={isLive ? 'ladder-row ladder-live-row' : 'ladder-row'}
-                    data-ladder-id={ladder.id}
-                    tabIndex={0}
-                    aria-expanded='false'
-                  >
-                    <td title={ladderTitle}>
-                      <span className='row-toggle' aria-hidden='true'>{'\u25b8'}</span>
-                      <a
-                        href={`/arena/ladders/${encodeURIComponent(ladder.slot)}/`}
-                        className='subtle'
-                      >
-                        <strong>{ladder.name}</strong>
-                      </a>
-                      {ladder.status !== 'active' && (
-                        <> <span className={statusClass}>{ladder.status}</span></>
-                      )}
-                      <span
-                        className={isLive
-                          ? 'live-pill ladder-live-pill'
-                          : 'live-pill ladder-live-pill hide'}
-                        title={isLive && liveBattle
-                          ? `${liveBattle.p1.name} vs. ${liveBattle.p2.name} ` +
-                            '— click row to toggle live details'
-                          : undefined}
-                      >
-                        {'\u25cf'} LIVE
-                      </span>
-                    </td>
-                    <td className='num' title={entrantsTitle}>
-                      {settled}/{total}
-                      {unavailCount > 0 && (
-                        <> <span className='warn'>({unavailCount} off)</span></>
-                      )}
-                    </td>
-                    <td
-                      className={`num${waitCls ? ` ${waitCls}` : ''}`}
-                      title={hasWait ? `Aging ${mm.aging.toFixed(2)}×` : undefined}
-                    >
-                      {hasWait
-                        ? <tt>{mm.wait}/{mm.maxWait}</tt>
-                        : <span className='muted'>—</span>}
-                    </td>
-                    <td
-                      title={nextPair
-                        ? `Score ${matchmaking.formatMillinats(nextPair.breakdown.score)}`
-                        : undefined}
-                    >
-                      {nextPair
-                        ? matchmaking.renderMatchupInline(
-                          nextPair.p1,
-                          nextPair.p2,
-                          Boolean(mm?.isNextGlobal)
-                        )
-                        : <span className='muted'>—</span>}
-                    </td>
-                    <td className='num'>
-                      {summary.matches24h.toLocaleString('en-US')}/
-                      {summary.totalMatches.toLocaleString('en-US')}
-                    </td>
-                  </tr>
-                  <tr
-                    className='detail-row ladder-live-detail hide'
-                    data-ladder-detail={ladder.id}
-                    data-live-meta={isLive && liveBattle
-                      ? JSON.stringify({
-                        updatedAt,
-                        format: liveBattle.format,
-                        phase: liveBattle.phase,
-                        activeSlot: liveBattle.activeSlot,
-                        startedAt: liveBattle.startedAt,
-                        turnStartedAt: liveBattle.turnStartedAt,
-                        p1Bank: liveBattle.p1.bankSeconds,
-                        p2Bank: liveBattle.p2.bankSeconds,
-                      })
-                      : undefined}
-                  >
-                    <td colSpan={5}>
-                      <div className='ladder-live-slot'>
-                        {isLive && liveBattle
-                          ? renderAdminLivePanel(liveBattle, updatedAt, now)
-                          : undefined}
-                      </div>
-                      <div className='ladder-meta-slot detail-kv'>
-                        <span>
-                          <span className='muted'>Status:</span>{' '}
-                          <span className={statusClass}>{ladder.status}</span>
-                        </span>
-                        <span>
-                          <span className='muted'>Sim:</span>{' '}
-                          <tt title={ladder.format}>{ladder.version}</tt>
-                        </span>
-                        <span>
-                          <span className='muted'>Anchor:</span>{' '}
-                          {summary.anchor && anchorHref ? (
-                            <a href={anchorHref} className='subtle'>
-                              {summary.anchor.agentName}{' '}
-                              <code className='muted'>{summary.anchor.version}</code>
-                            </a>
-                          ) : (
-                            <span className='muted'>—</span>
-                          )}
-                        </span>
-                        {mm && mm.hasResidency && (
-                          <span>
-                            <span className='muted'>Cache:</span>{' '}
-                            <tt>{mm.hotCount}</tt> hot / <tt>{mm.coldCount}</tt> cold
-                            {mm.unavailableAgents.length > 0 && (
-                              <>
-                                {' · '}
-                                <span className='warn'>
-                                  {mm.unavailableAgents.map(a => a.name).join(', ')} off
-                                </span>
-                              </>
-                            )}
-                          </span>
-                        )}
-                        {nextPair && (
-                          <span>
-                            <span className='muted'>Next:</span>{' '}
-                            {matchmaking.renderPickFactors(nextPair.breakdown)}
-                          </span>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                </>
-              );
-            })}
+            {renderLadderRows(ladders, liveBattle, liveUpdatedAt, now, true)}
           </tbody>
         </table>
       </div>
@@ -3946,6 +4034,7 @@ export function register(app: polka.Polka, options: Options): Handle {
     const sys = collectSystemSnapshot(now);
     const runner = computeRunnerHealth(arenaHandle, now);
     const {liveBattle, liveUpdatedAt} = extractAdminLiveBattle(arenaHandle, now);
+    const laddersView = collectAdminLadders(db, arenaHandle, now);
     const view = collectSmokeQueueView(now);
     const unsentDms = db.getPendingVersionDms().length;
     return {
@@ -3970,6 +4059,16 @@ export function register(app: polka.Polka, options: Options): Handle {
       liveBattleHtml: liveBattle
         ? renderAdminLivePanel(liveBattle, liveUpdatedAt ?? now, now).toString()
         : '',
+      laddersTotal:
+        `${laddersView.matches24h.toLocaleString('en-US')}/` +
+        `${laddersView.totalMatches.toLocaleString('en-US')}`,
+      laddersRowsHtml: renderLadderRows(
+        laddersView.ladders,
+        liveBattle,
+        liveUpdatedAt,
+        now,
+        false
+      ).toString(),
       smokeQueueHtml: view.smokeQueueHtml,
     };
   };
