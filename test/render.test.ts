@@ -6697,6 +6697,28 @@ describe('Matchmaking observability on /arena/battles/ and /arena/ladders/', () 
 });
 
 describe('CCRL/TCEC parity features', () => {
+  const mkTourEntrant = (
+    versionId: number,
+    points: number,
+    name = `Agent ${versionId}`
+  ): db.TournamentEntrantView => ({
+    tournamentId: '1',
+    versionId,
+    agentId: versionId,
+    agentSlug: `a${versionId}`,
+    agentName: name,
+    version: '1.0.0',
+    seed: versionId,
+    points,
+    gameWins: points,
+    gameTies: 0,
+    gameLosses: 0,
+    elo: 1500,
+    se: 50,
+    submittedAt: 0,
+    sonnebornBerger: 0,
+  });
+
   test('renderAiWinChartHtml auto-hides metric switcher when only win% is present', () => {
     const winOnly = render.renderAiWinChartHtml([
       {turn: 1, p1: 0.52, p2: 0.48},
@@ -6707,7 +6729,7 @@ describe('CCRL/TCEC parity features', () => {
     expect(winOnly).not.toContain('data-ai-metric="depth"');
   });
 
-  test('renderAiWinChartHtml renders multi-metric tabs and views when telemetry exists', () => {
+  test('renderAiWinChartHtml renders multi-metric tabs when depth/nodes/nps telemetry exists', () => {
     const multi = render.renderAiWinChartHtml([
       {
         turn: 1,
@@ -6756,34 +6778,12 @@ describe('CCRL/TCEC parity features', () => {
     expect(sets[0].moves).toContain('Fake Out');
   });
 
-  test('computeRoundRobinQualification detects clinched, eliminated, and magic number', () => {
-    const mkEntrant = (versionId: number, points: number): db.TournamentEntrantView => ({
-      tournamentId: '1',
-      versionId,
-      agentId: versionId,
-      agentSlug: `a${versionId}`,
-      agentName: `Agent ${versionId}`,
-      version: '1.0.0',
-      seed: versionId,
-      points,
-      gameWins: points,
-      gameTies: 0,
-      gameLosses: 0,
-      elo: 1500,
-      se: 50,
-      submittedAt: 0,
-      sonnebornBerger: 0,
-    });
-    // 4 entrants, 4 games per matchup => 12 games per entrant.
-    // Entrant 1: 10 played (2 rem), 9.5 pts (max 11.5).
-    // Entrant 2: 11 played (1 rem), 7.5 pts (max 8.5).
-    // Entrant 3: 10 played (2 rem), 5.0 pts (max 7.0) -> cannot catch 1 or 2!
-    // Entrant 4: 9 played (3 rem), 0.0 pts (max 3.0) -> eliminated!
+  test('computeRoundRobinQualification detects clinched or eliminated entrants', () => {
     const entrants = [
-      mkEntrant(1, 9.5),
-      mkEntrant(2, 7.5),
-      mkEntrant(3, 5.0),
-      mkEntrant(4, 0.0),
+      mkTourEntrant(1, 9.5),
+      mkTourEntrant(2, 7.5),
+      mkTourEntrant(3, 5.0),
+      mkTourEntrant(4, 0.0),
     ];
     const rrPairs: db.TournamentPairRecord[] = [
       {lowVersionId: 1, highVersionId: 2, lowWins: 3, highWins: 0, ties: 1},
@@ -6798,13 +6798,14 @@ describe('CCRL/TCEC parity features', () => {
     expect(q.get(2)!.status).toBe('clinched');
     expect(q.get(3)!.status).toBe('eliminated');
     expect(q.get(4)!.status).toBe('eliminated');
+  });
 
-    // Tighter race where 3rd is still contending and 1st needs points to clinch.
+  test('computeRoundRobinQualification computes magic clinch number for contenders', () => {
     const tightEntrants = [
-      mkEntrant(1, 5),
-      mkEntrant(2, 4),
-      mkEntrant(3, 3),
-      mkEntrant(4, 0),
+      mkTourEntrant(1, 5),
+      mkTourEntrant(2, 4),
+      mkTourEntrant(3, 3),
+      mkTourEntrant(4, 0),
     ];
     const tightPairs: db.TournamentPairRecord[] = [
       {lowVersionId: 1, highVersionId: 2, lowWins: 1, highWins: 1, ties: 0},
@@ -6820,19 +6821,8 @@ describe('CCRL/TCEC parity features', () => {
     expect(qt.get(3)!.status).toBe('contending');
   });
 
-  test('computeSuperfinalSummary computes clinch line and points needed', () => {
-    const entrants: db.TournamentEntrantView[] = [
-      {
-        tournamentId: '1', versionId: 1, agentId: 1, agentSlug: 'a', agentName: 'Alpha',
-        version: '1.0', seed: 1, points: 10, gameWins: 10, gameTies: 0, gameLosses: 0,
-        elo: 1600, se: 40, submittedAt: 0, sonnebornBerger: 0,
-      },
-      {
-        tournamentId: '1', versionId: 2, agentId: 2, agentSlug: 'b', agentName: 'Beta',
-        version: '1.0', seed: 2, points: 8, gameWins: 8, gameTies: 0, gameLosses: 2,
-        elo: 1550, se: 40, submittedAt: 0, sonnebornBerger: 0,
-      },
-    ];
+  test('computeSuperfinalSummary computes in-progress clinch target', () => {
+    const entrants = [mkTourEntrant(1, 10, 'Alpha'), mkTourEntrant(2, 8, 'Beta')];
     const sfRunning = tournaments.computeSuperfinalSummary(
       entrants,
       [{lowVersionId: 1, highVersionId: 2, lowWins: 30, highWins: 20, ties: 4}],
@@ -6843,7 +6833,10 @@ describe('CCRL/TCEC parity features', () => {
     expect(sfRunning.p1.points).toBe(32);
     expect(sfRunning.p1.needed).toBe(18.5);
     expect(sfRunning.clinchedBy).toBeUndefined();
+  });
 
+  test('computeSuperfinalSummary detects a clinched finalist', () => {
+    const entrants = [mkTourEntrant(1, 10, 'Alpha'), mkTourEntrant(2, 8, 'Beta')];
     const sfClinched = tournaments.computeSuperfinalSummary(
       entrants,
       [{lowVersionId: 1, highVersionId: 2, lowWins: 50, highWins: 20, ties: 2}],
@@ -6853,12 +6846,8 @@ describe('CCRL/TCEC parity features', () => {
     expect(sfClinched.p1.needed).toBe(0);
   });
 
-  test('computeUpcomingTournamentMatches builds Berger schedule excluding played and live', () => {
-    const entrants: db.TournamentEntrantView[] = [1, 2, 3, 4].map(id => ({
-      tournamentId: '2', versionId: id, agentId: id, agentSlug: `a${id}`, agentName: `A${id}`,
-      version: '1.0', seed: id, points: 0, gameWins: 0, gameTies: 0, gameLosses: 0,
-      elo: 1500, se: 50, submittedAt: 0, sonnebornBerger: 0,
-    }));
+  test('computeUpcomingTournamentMatches excludes completed or live Berger pairings', () => {
+    const entrants = [1, 2, 3, 4].map(id => mkTourEntrant(id, 0, `A${id}`));
     const upcoming = tournaments.computeUpcomingTournamentMatches({
       entrants,
       rrPairs: [{lowVersionId: 1, highVersionId: 4, lowWins: 1, highWins: 0, ties: 0}],
@@ -6887,7 +6876,7 @@ describe('CCRL/TCEC parity features', () => {
     expect(upcoming[1].etaSeconds).toBe(120);
   });
 
-  test('computeTournamentUsageStats aggregates usage, items, abilities, tera, and moves', () => {
+  test('computeTournamentUsageStats aggregates species frequency with common set fields', () => {
     const t1 = 'Incineroar||sitrusberry|intimidate|fakeout,flareblitz||||||50|,,,,,Fire]' +
       'Flutter Mane||boosterenergy|protosynthesis|moonblast,shadowball||||||50|,,,,,Fairy';
     const t2 = 'Incineroar||safetygoggles|intimidate|fakeout,partingshot||||||50|,,,,,Ghost]' +
