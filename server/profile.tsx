@@ -3350,6 +3350,10 @@ export function renderAgentProfileHtml(opts: {
           </div>
           <p className='empty-state muted'>No completed matches yet.</p>
         </section>
+
+        {tournamentEntries.length > util.TABLE_PAGE_SIZE && (
+          <script>{util.TABLE_PAGER_SCRIPT}</script>
+        )}
       </>
     );
     return renderer.render({
