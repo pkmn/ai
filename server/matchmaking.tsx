@@ -25,7 +25,9 @@ const MATH = {
     '\\tfrac{1}{2}\\ln\\bigl(1 + v(\\Delta_{ij};\\,\\nu_0,\\nu_1)' +
     '\\,\\mathrm{Var}(\\theta_i - \\theta_j)\\bigr)'
   ),
-  focus: mathml('\\sqrt{w_i w_j}'),
+  // Pad x-height `w` up to cap-height so the vinculum clears `w` instead of crowding the top
+  // while subscript `j` stretches the radical downward.
+  focus: mathml('\\sqrt{\\vphantom{A}\\mkern1mu w_i w_j\\mkern1mu}'),
   repeat: mathml('\\frac{1}{1 + 0.15\\,m_{ij}}'),
   aging: mathml('\\bigl(1 + 0.50\\,\\tfrac{\\mathrm{wait}}{K}\\bigr)'),
   res: mathml('\\rho_{ij}'),
@@ -154,24 +156,23 @@ function renderFormulaBox(includeAging: boolean): util.Child {
       <ul className='mm-def-list'>
         <li>
           <strong className='c-info'>Info:</strong> {util.raw(MATH.varDiff)} from Davidson MAP
-          Laplace covariance; 0-match newcomers are not paired against each other while any
-          active entrant has played.
+          Laplace covariance
         </li>
         <li>
           <strong className='c-focus'>Top-of-ladder focus:</strong> {util.raw(MATH.wi)} with{' '}
-          {util.raw(MATH.qi)} (α = 0.45).
+          {util.raw(MATH.qi)} (α = 0.45)
         </li>
         <li>
           <strong className='c-rep'>Repeat:</strong> pairwise damper over prior head-to-head
-          matches <code>m<sub>ij</sub></code>.
+          matches <code>m<sub>ij</sub></code>
         </li>
         <li className={includeAging ? 'mm-aging-def' : 'mm-aging-def hide'}>
           <strong className='c-age'>Aging:</strong> linear wait boost across active ladders;
-          forced at <code>wait ≥ 4K</code>.
+          forced at <code>wait ≥ 4K</code>
         </li>
         <li>
           <strong className='c-res'>Res:</strong> runner SSD residency bonus (
-          <code>1.15×</code> both hot, <code>1.05×</code> one hot, <code>1.00×</code> cold).
+          <code>1.15×</code> both hot, <code>1.05×</code> one hot, <code>1.00×</code> cold)
         </li>
       </ul>
       <p className='mm-def-note'>
