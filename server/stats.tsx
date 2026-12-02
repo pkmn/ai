@@ -2431,7 +2431,11 @@ const ARENA_STATS_CLIENT_SCRIPT = `
       return tpMetric === 'hours' ? c.wallSeconds / 3600 : c.matches;
     };
     const totals = slice.map(d => ladders.reduce((s, l) => s + valOf(d, l.slot), 0));
-    const maxVal = Math.max(1, ...totals) * 1.12;
+    const rawMax = Math.max(tpMetric === 'hours' ? 0.4 : 1, ...totals) * 1.12;
+    const useDecimalHours = tpMetric === 'hours' && rawMax < 4;
+    const maxVal = useDecimalHours
+      ? Math.ceil(rawMax * 10) / 10
+      : Math.max(1, Math.ceil(rawMax / 4)) * 4;
     const W = 780, H = 175, padL = 40, padR = 10, padT = 10, padB = 24;
     const plotW = W - padL - padR, plotH = H - padT - padB;
     const step = plotW / slice.length;
@@ -2446,7 +2450,9 @@ const ARENA_STATS_CLIENT_SCRIPT = `
       svg += '<line x1="' + padL + '" x2="' + (W - padR) + '" y1="' + y.toFixed(1) +
         '" y2="' + y.toFixed(1) + '" stroke="currentColor" stroke-opacity="' + op +
         '"' + dash + ' />';
-      const lbl = tpMetric === 'hours' ? val.toFixed(0) + 'h' : Math.round(val);
+      const lbl = tpMetric === 'hours'
+        ? (t === 0 ? '0h' : useDecimalHours ? val.toFixed(1) + 'h' : Math.round(val) + 'h')
+        : Math.round(val);
       svg += '<text x="' + (padL - 6) + '" y="' + (y + 3.5).toFixed(1) +
         '" text-anchor="end" font-size="11" fill="currentColor" fill-opacity="0.55">' +
         lbl + '</text>';
@@ -2484,7 +2490,10 @@ const ARENA_STATS_CLIENT_SCRIPT = `
             '" fill="' + seg.l.color + '" opacity="0.88" data-day="' + idx + '" class="tp-bar" />';
         }
       });
-      if (idx % labelEvery === 0 || idx === slice.length - 1) {
+      if (
+        idx === slice.length - 1 ||
+        (idx % labelEvery === 0 && (slice.length - 1 - idx) * step >= 46)
+      ) {
         svg += '<text x="' + (x + barW / 2).toFixed(1) + '" y="' + (H - 5) +
           '" text-anchor="middle" font-size="11" fill="currentColor" fill-opacity="0.55">' +
           fmtDay(d.daySeconds) + '</text>';
@@ -2646,6 +2655,11 @@ const ARENA_STATS_CLIENT_SCRIPT = `
     if (!tbody) return;
     const rows = (DATA.agentsByScope && DATA.agentsByScope[scope]) || [];
     renderScatter(rows);
+    if (rows.length === 0) {
+      tbody.innerHTML =
+        '<tr><td colspan="9" class="muted empty-state">No matches recorded yet.</td></tr>';
+      return;
+    }
     const sorted = rows.slice().sort((a, b) => {
       if (sortKey === 'name') {
         return a.name.localeCompare(b.name) * sortDir;
