@@ -6256,11 +6256,29 @@ describe('ladder history & matchups top-10 cap', () => {
       const hPane = new RegExp(`data-mode="${mode}"[^>]*>([\\s\\S]*?)<\\/figure>`)
         .exec(historySection);
       expect(hPane).not.toBeNull();
-      expect(hPane![1].match(/<text x="597"/g) ?? []).toHaveLength(10);
+      expect(hPane![1].match(/<text x="\d+"[^>]*font-size="10\.5"/g) ?? []).toHaveLength(10);
       // Single-bucket versions plot as a dot on multi-bucket charts instead of stretching.
       const expectedPolylines = mode === 'best' ? 10 : mode === 'active' ? 9 : 8;
       expect(hPane![1].match(/<polyline\b/g) ?? []).toHaveLength(expectedPolylines);
     }
+  });
+
+  test('sizes History chart right gutter to the longest rendered label', () => {
+    const labelXFor = (mode: 'active' | 'all'): number => {
+      const pane = new RegExp(`data-mode="${mode}"[^>]*>([\\s\\S]*?)<\\/figure>`)
+        .exec(historySection)![1];
+      const labelMatch = /<text x="(\d+)"[^>]*font-size="10\.5"/.exec(pane);
+      const gridMatch = /<line x1="45" y1="215" x2="(\d+)" y2="215"/.exec(pane);
+      expect(labelMatch).not.toBeNull();
+      expect(gridMatch).not.toBeNull();
+      const labelX = Number(labelMatch![1]);
+      expect(Number(gridMatch![1])).toBe(labelX - 7);
+      return labelX;
+    };
+    const activeLabelX = labelXFor('active');
+    const allLabelX = labelXFor('all');
+    expect(activeLabelX).toBeGreaterThan(640);
+    expect(allLabelX).toBeLessThan(activeLabelX);
   });
 
   test('styles retired History versions distinctly from stitched Best curves', () => {

@@ -3077,6 +3077,28 @@ function truncateHistoryLabel(name: string, maxChars: number): string {
   return name.length > maxChars ? `${name.slice(0, maxChars - 1)}…` : name;
 }
 
+const HISTORY_NARROW_CHARS = 'ilIjtfr.,:;!\'| ()[]/-';
+const HISTORY_WIDE_CHARS = 'MW@%…';
+
+function estimateHistoryLabelWidth(text: string, bold: boolean): number {
+  // Approximate rendered SVG width (viewBox units at font-size 10.5) for proportional sans-serif
+  // fonts (Roboto / Helvetica Neue / Arial), with small headroom for cross-OS metric variance.
+  let width = 0;
+  for (const ch of text) {
+    const code = ch.charCodeAt(0);
+    if (HISTORY_NARROW_CHARS.includes(ch)) {
+      width += 3.5;
+    } else if (HISTORY_WIDE_CHARS.includes(ch) || code >= 0x2e80) {
+      width += 10.2;
+    } else if ((code >= 65 && code <= 90) || ch === 'm' || ch === 'w') {
+      width += 7.6;
+    } else {
+      width += 5.9;
+    }
+  }
+  return Math.ceil(width * (bold ? 1.07 : 1));
+}
+
 const DAY_SECONDS = 86_400;
 const MAX_CHART_POINTS = 96;
 
@@ -3250,10 +3272,38 @@ function renderHistorySection(
   }
   const axisMin = Math.min(1350, Math.floor(minElo / 150) * 150);
   const axisMax = Math.max(1800, Math.ceil(maxElo / 150) * 150);
+
+  const agentCounts = new Map<number, number>();
+  for (const item of selected) {
+    agentCounts.set(item.entry.agentId, (agentCounts.get(item.entry.agentId) ?? 0) + 1);
+  }
+
+  const labelTextByIndex = new Map<number, string>();
+  let maxLabelWidth = 0;
+  for (let aIdx = 0; aIdx < selected.length; aIdx++) {
+    const e = selected[aIdx].entry;
+    const key = stitchByAgent ? e.agentId : e.versionId;
+    const pts = seriesByKey.get(key);
+    if (!pts || pts.length === 0) continue;
+    const hasDupAgent = !stitchByAgent && (agentCounts.get(e.agentId) ?? 0) > 1;
+    const displayName = truncateHistoryLabel(e.agentName, hasDupAgent ? 10 : 14);
+    const verSuffix = hasDupAgent ? ` ${truncateHistoryLabel(e.version, 6)}` : '';
+    const text = `${displayName}${verSuffix} (${Math.round(pts[pts.length - 1].elo)})`;
+    labelTextByIndex.set(aIdx, text);
+    const width = estimateHistoryLabelWidth(text, aIdx <= 1);
+    if (width > maxLabelWidth) maxLabelWidth = width;
+  }
+
+  const chartWidth = 760;
+  const labelGap = 7;
+  const rightPad = 4;
   const yTop = 25;
   const yBottom = 205;
   const xLeft = 45;
-  const xRight = 590;
+  // Reserve only the right-hand gutter needed by this chart's actual series labels (capped so
+  // wide names still leave room for the plot and short names keep the rightmost X tick in-bounds).
+  const xRight = Math.max(560, Math.min(715, chartWidth - labelGap - maxLabelWidth - rightPad));
+  const labelX = xRight + labelGap;
 
   // Map bucket timestamps proportionally by UTC seconds so irregular snapshot gaps reflect true
   // elapsed time rather than stretching sparse early intervals to equal pixel widths.
@@ -3320,11 +3370,6 @@ function renderHistorySection(
         : formatHistoryTick(bestBucket, showTime);
       xLabels.push(<text x={x} y='234'>{label}</text>);
     }
-  }
-
-  const agentCounts = new Map<number, number>();
-  for (const item of selected) {
-    agentCounts.set(item.entry.agentId, (agentCounts.get(item.entry.agentId) ?? 0) + 1);
   }
 
   interface LabelSpec {
@@ -3437,12 +3482,9 @@ function renderHistorySection(
       );
     }
 
-    const hasDupAgent = !stitchByAgent && (agentCounts.get(e.agentId) ?? 0) > 1;
-    const displayName = truncateHistoryLabel(e.agentName, hasDupAgent ? 10 : 14);
-    const verSuffix = hasDupAgent ? ` ${truncateHistoryLabel(e.version, 6)}` : '';
     labelSpecs.push({
       y: lastCoord.y + 3,
-      text: `${displayName}${verSuffix} (${Math.round(lastCoord.pt.elo)})`,
+      text: labelTextByIndex.get(aIdx)!,
       color,
       bold: aIdx <= 1,
       retired: isRetiredLine,
@@ -3467,7 +3509,7 @@ function renderHistorySection(
 
   const labelEls = labelSpecs.map(l => (
     <text
-      x='597'
+      x={labelX}
       y={Math.round(l.y * 10) / 10}
       fill={l.color}
       fill-opacity={l.retired ? '0.75' : undefined}
@@ -3482,7 +3524,7 @@ function renderHistorySection(
   return {
     node: (
       <figure className='chart'>
-        <svg viewBox='0 0 760 245' role='img' aria-label={ariaLabel}>
+        <svg viewBox={`0 0 ${chartWidth} 245`} role='img' aria-label={ariaLabel}>
           <g stroke='currentColor' stroke-opacity='0.12' stroke-width='1'>
             {gridLines}
           </g>
