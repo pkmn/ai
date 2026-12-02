@@ -9150,4 +9150,142 @@ describe('ranked gate and Top-K reign invariants', () => {
       db.close();
     }
   });
+
+  test('getLadderThroughputStats returns zero rates on an empty ladder', () => {
+    const db = new database.Database(':memory:', {now: 1_762_800_000});
+    try {
+      db.syncLadders(undefined, 1_762_800_000);
+      const rby = db.getActiveLadderBySlot('rby')!;
+      const tp = db.getLadderThroughputStats(rby.id, 1_762_800_000);
+      expect(tp.ladderMatchesPerDay).toBe(0);
+      expect(tp.versionMatchesPerDay.size).toBe(0);
+    } finally {
+      db.close();
+    }
+  });
+
+  test('getLadderThroughputStats divides veteran version rate by full 7-day window', () => {
+    const t0 = 1_760_000_000;
+    const now = t0 + 30 * 86400;
+    const db = new database.Database(':memory:', {now: t0});
+    try {
+      db.syncLadders(undefined, t0);
+      db.syncProjectsFromYaml(
+        '- name: Alpha\n  active: 2026\n  arena: {qualified: true, owners: {alice: alice.1}}\n' +
+        '- name: Beta\n  active: 2026\n  arena: {qualified: true, owners: {bob: bob.2}}\n',
+        undefined,
+        t0
+      );
+      const rby = db.getActiveLadderBySlot('rby')!;
+      db.db.prepare("UPDATE ladders SET status = 'active' WHERE id = ?").run(rby.id);
+      const alpha = db.getAgentBySlug('alpha')!;
+      const beta = db.getAgentBySlug('beta')!;
+      db.setAgentLadders('alpha', ['rby'], t0);
+      db.setAgentLadders('beta', ['rby'], t0);
+      const v1 = db.createSubmission({
+        agentId: alpha.id, version: '1.0', package: 'bundle',
+        url: 'https://example.com/a1.tar.gz', sha256: 'a'.repeat(64),
+        ladderIds: [rby.id], now: t0,
+      });
+      const v2 = db.createSubmission({
+        agentId: beta.id, version: '1.0', package: 'bundle',
+        url: 'https://example.com/b1.tar.gz', sha256: 'b'.repeat(64),
+        ladderIds: [rby.id], now: t0,
+      });
+      db.applySubmissionStatus({versionId: v1.id, smokeStatus: 'passed', now: t0 + 10});
+      db.applySubmissionStatus({versionId: v2.id, smokeStatus: 'passed', now: t0 + 10});
+      const rec = (id: string, completedAt: number) => {
+        db.recordCompletedMatch({
+          match: {
+            id, ladderId: rby.id, p1VersionId: v1.id, p2VersionId: v2.id, seed: '1,2,3,4',
+            game1Outcome: 'W', game2Outcome: 'L', category: 'WL',
+            game1Turns: 10, game2Turns: 10, game1EndReason: 'win', game2EndReason: 'win',
+            p1Game1PeakRam: 128, p1Game2PeakRam: 128, p2Game1PeakRam: 128, p2Game2PeakRam: 128,
+            p1Game1BankSeconds: 100, p1Game2BankSeconds: 100,
+            p2Game1BankSeconds: 100, p2Game2BankSeconds: 100,
+            p1Game1MeanTurnMillis: 10, p1Game2MeanTurnMillis: 10,
+            p2Game1MeanTurnMillis: 10, p2Game2MeanTurnMillis: 10,
+            completedAt,
+          },
+        });
+      };
+      // Earlier match establishes 30-day ladder tenure; single recent match 12h ago.
+      rec('m-old', t0 + 100);
+      rec('m-recent', now - 12 * 3600);
+      const tp = db.getLadderThroughputStats(rby.id, now);
+      expect(tp.ladderMatchesPerDay).toBeCloseTo(1 / 7, 5);
+      expect(tp.versionMatchesPerDay.get(v1.id)).toBeCloseTo(1 / 7, 5);
+      expect(tp.versionMatchesPerDay.get(v2.id)).toBeCloseTo(1 / 7, 5);
+    } finally {
+      db.close();
+    }
+  });
+
+  test('getLadderThroughputStats uses active tenure for newcomer versions under 7 days old', () => {
+    const t0 = 1_760_000_000;
+    const now = t0 + 30 * 86400;
+    const db = new database.Database(':memory:', {now: t0});
+    try {
+      db.syncLadders(undefined, t0);
+      db.syncProjectsFromYaml(
+        '- name: Alpha\n  active: 2026\n  arena: {qualified: true, owners: {alice: alice.1}}\n' +
+        '- name: Beta\n  active: 2026\n  arena: {qualified: true, owners: {bob: bob.2}}\n',
+        undefined,
+        t0
+      );
+      const rby = db.getActiveLadderBySlot('rby')!;
+      db.db.prepare("UPDATE ladders SET status = 'active' WHERE id = ?").run(rby.id);
+      const alpha = db.getAgentBySlug('alpha')!;
+      const beta = db.getAgentBySlug('beta')!;
+      db.setAgentLadders('alpha', ['rby'], t0);
+      db.setAgentLadders('beta', ['rby'], t0);
+      const v1 = db.createSubmission({
+        agentId: alpha.id, version: '1.0', package: 'bundle',
+        url: 'https://example.com/a1.tar.gz', sha256: 'a'.repeat(64),
+        ladderIds: [rby.id], now: t0,
+      });
+      const v2 = db.createSubmission({
+        agentId: beta.id, version: '1.0', package: 'bundle',
+        url: 'https://example.com/b1.tar.gz', sha256: 'b'.repeat(64),
+        ladderIds: [rby.id], now: t0,
+      });
+      db.applySubmissionStatus({versionId: v1.id, smokeStatus: 'passed', now: t0 + 10});
+      db.applySubmissionStatus({versionId: v2.id, smokeStatus: 'passed', now: t0 + 10});
+      db.db.prepare(
+        'UPDATE ladder_entries SET matches = 25, se = 25, settled_at = ? ' +
+        'WHERE ladder_id = ? AND version_id = ?'
+      ).run(t0 + 100, rby.id, v1.id);
+      // Newcomer version activated 2 days before `now`.
+      const v1b = db.createSubmission({
+        agentId: alpha.id, version: '2.0', package: 'bundle',
+        url: 'https://example.com/a2.tar.gz', sha256: 'c'.repeat(64),
+        ladderIds: [rby.id], now: now - 2 * 86400,
+      });
+      db.applySubmissionStatus({versionId: v1b.id, smokeStatus: 'passed', now: now - 2 * 86400});
+      const rec = (id: string, p1: number, p2: number, completedAt: number) => {
+        db.recordCompletedMatch({
+          match: {
+            id, ladderId: rby.id, p1VersionId: p1, p2VersionId: p2, seed: '1,2,3,4',
+            game1Outcome: 'W', game2Outcome: 'L', category: 'WL',
+            game1Turns: 10, game2Turns: 10, game1EndReason: 'win', game2EndReason: 'win',
+            p1Game1PeakRam: 128, p1Game2PeakRam: 128, p2Game1PeakRam: 128, p2Game2PeakRam: 128,
+            p1Game1BankSeconds: 100, p1Game2BankSeconds: 100,
+            p2Game1BankSeconds: 100, p2Game2BankSeconds: 100,
+            p1Game1MeanTurnMillis: 10, p1Game2MeanTurnMillis: 10,
+            p2Game1MeanTurnMillis: 10, p2Game2MeanTurnMillis: 10,
+            completedAt,
+          },
+        });
+      };
+      rec('m-old', v1.id, v2.id, t0 + 100);
+      for (let i = 0; i < 4; i++) {
+        rec(`m-new-${i}`, v1b.id, v2.id, now - (i + 1) * 3600);
+      }
+      const tp = db.getLadderThroughputStats(rby.id, now);
+      expect(tp.versionMatchesPerDay.get(v1b.id)).toBeCloseTo(4 / 2, 5);
+      expect(tp.versionMatchesPerDay.get(v2.id)).toBeCloseTo(4 / 7, 5);
+    } finally {
+      db.close();
+    }
+  });
 });

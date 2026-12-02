@@ -1594,16 +1594,23 @@ export function getLadderThroughputStats(
     WHERE ladder_id = ? AND completed_at >= ?
   `).get(ladderId, cutoff7d) as {matches_7d: number; first_7d: number | null} | undefined;
   const ladderMatches7d = Number(ladRow?.matches_7d ?? 0);
-  const firstRow = ladderMatches7d > 0
-    ? db.prepare('SELECT MIN(completed_at) AS first_at FROM matches WHERE ladder_id = ?')
-      .get(ladderId) as {first_at: number | null} | undefined
-    : undefined;
-  const firstAt = firstRow?.first_at ?? ladRow?.first_7d ?? nowSeconds;
-  const ladderSpanDays = Math.max(1, Math.min(7, (nowSeconds - firstAt) / 86400));
-  const ladderMatchesPerDay = ladderMatches7d > 0 ? ladderMatches7d / ladderSpanDays : 0;
+  const versionMatchesPerDay = new Map<number, number>();
+  if (ladderMatches7d <= 0) {
+    return {ladderMatchesPerDay: 0, versionMatchesPerDay};
+  }
+  const firstRow = db.prepare(
+    'SELECT MIN(completed_at) AS first_at FROM matches WHERE ladder_id = ?'
+  ).get(ladderId) as {first_at: number | null} | undefined;
+  const ladderFirstAt = firstRow?.first_at ?? ladRow?.first_7d ?? nowSeconds;
+  const ladderSpanDays = Math.max(1, Math.min(7, (nowSeconds - ladderFirstAt) / 86400));
+  const ladderMatchesPerDay = ladderMatches7d / ladderSpanDays;
 
   const verRows = db.prepare(`
-    SELECT version_id, COUNT(*) AS cnt, MIN(completed_at) AS first_at
+    SELECT
+      v.version_id,
+      COUNT(*) AS cnt,
+      MIN(v.completed_at) AS first_7d,
+      le.started_at AS started_at
     FROM (
       SELECT p1_version_id AS version_id, completed_at
       FROM matches
@@ -1612,21 +1619,27 @@ export function getLadderThroughputStats(
       SELECT p2_version_id AS version_id, completed_at
       FROM matches
       WHERE ladder_id = ? AND completed_at >= ?
-    )
-    GROUP BY version_id
-  `).all(ladderId, cutoff7d, ladderId, cutoff7d) as Array<{
+    ) v
+    LEFT JOIN ladder_entries le
+      ON le.ladder_id = ? AND le.version_id = v.version_id
+    GROUP BY v.version_id
+  `).all(ladderId, cutoff7d, ladderId, cutoff7d, ladderId) as Array<{
     version_id: number;
     cnt: number;
-    first_at: number | null;
+    first_7d: number | null;
+    started_at: number | null;
   }>;
 
-  const versionMatchesPerDay = new Map<number, number>();
   for (const r of verRows) {
     const cnt = Number(r.cnt ?? 0);
     if (cnt <= 0) continue;
-    const span = r.first_at !== null
-      ? Math.max(1, Math.min(7, (nowSeconds - r.first_at) / 86400))
-      : ladderSpanDays;
+    const entryStart = r.started_at !== null && r.started_at > 0
+      ? Math.max(ladderFirstAt, r.started_at)
+      : ladderFirstAt;
+    const effectiveStart = r.first_7d !== null
+      ? Math.min(entryStart, r.first_7d)
+      : entryStart;
+    const span = Math.max(1, Math.min(7, (nowSeconds - effectiveStart) / 86400));
     versionMatchesPerDay.set(r.version_id, cnt / span);
   }
   return {ladderMatchesPerDay, versionMatchesPerDay};
