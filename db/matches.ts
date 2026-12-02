@@ -1306,7 +1306,7 @@ export interface MatchMetricRow {
 
 export function getMatchMetrics(
   db: DatabaseSync,
-  opts?: {ladderId?: string; ladderIds?: readonly string[]}
+  opts?: {ladderId?: string; ladderIds?: readonly string[]; includeWinHistory?: boolean}
 ): MatchMetricRow[] {
   const where: string[] = [];
   const params: Array<string | number> = [];
@@ -1318,6 +1318,10 @@ export function getMatchMetrics(
     where.push(`m.ladder_id IN (${opts.ladderIds.map(() => '?').join(', ')})`);
     params.push(...opts.ladderIds);
   }
+  const includeWinHistory = opts?.includeWinHistory !== false;
+  const winHistorySelect = includeWinHistory
+    ? 'm.game1_win_history,\n      m.game2_win_history,'
+    : '';
   const whereSql = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
   const rows = db.prepare(`
     SELECT
@@ -1358,8 +1362,7 @@ export function getMatchMetrics(
       m.p1_game2_mean_turn_millis,
       m.p2_game1_mean_turn_millis,
       m.p2_game2_mean_turn_millis,
-      m.game1_win_history,
-      m.game2_win_history,
+      ${winHistorySelect}
       m.started_at,
       m.game1_duration_millis,
       m.game2_duration_millis,
@@ -1424,13 +1427,13 @@ export function getMatchMetrics(
           outcome: r.game1_outcome as ratings.GameOutcome,
           turns: g1Turns,
           endReason: r.game1_end_reason as string,
-          winHistory: parseWinHistoryJson(r.game1_win_history),
+          winHistory: includeWinHistory ? parseWinHistoryJson(r.game1_win_history) : undefined,
         },
         {
           outcome: r.game2_outcome as ratings.GameOutcome,
           turns: g2Turns,
           endReason: r.game2_end_reason as string,
-          winHistory: parseWinHistoryJson(r.game2_win_history),
+          winHistory: includeWinHistory ? parseWinHistoryJson(r.game2_win_history) : undefined,
         },
       ],
       wallSeconds: timing.wallSeconds,
@@ -1438,6 +1441,91 @@ export function getMatchMetrics(
       completedAt,
     };
   });
+}
+
+const SQL_MATCH_WALL_SECONDS = `
+  CASE
+    WHEN game1_duration_millis IS NOT NULL
+      AND game2_duration_millis IS NOT NULL
+      AND game1_duration_millis >= 0
+      AND game2_duration_millis >= 0
+      THEN (game1_duration_millis + game2_duration_millis) / 1000.0
+    WHEN started_at IS NOT NULL
+      AND completed_at > started_at
+      AND completed_at - started_at <= 7200
+      THEN CAST(completed_at - started_at AS REAL)
+    ELSE
+      MAX(0.0, (p1_game1_init_millis + COALESCE(p1_game1_team_preview_millis, 0) +
+        MAX(0, game1_turns) * p1_game1_mean_turn_millis) / 1000.0) +
+      MAX(0.0, (p2_game1_init_millis + COALESCE(p2_game1_team_preview_millis, 0) +
+        MAX(0, game1_turns) * p2_game1_mean_turn_millis) / 1000.0) +
+      MAX(0.0, (p1_game2_init_millis + COALESCE(p1_game2_team_preview_millis, 0) +
+        MAX(0, game2_turns) * p1_game2_mean_turn_millis) / 1000.0) +
+      MAX(0.0, (p2_game2_init_millis + COALESCE(p2_game2_team_preview_millis, 0) +
+        MAX(0, game2_turns) * p2_game2_mean_turn_millis) / 1000.0)
+  END
+`;
+
+const sqlCleanGameExpr = (col: string) =>
+  `(CASE WHEN LOWER(TRIM(${col})) IN ('win', 'normal', 'turn-limit', 'tie') ` +
+  `OR LOWER(TRIM(${col})) GLOB 'tie-[0-9]*-turns' THEN 1 ELSE 0 END)`;
+
+export interface ArenaHubMetrics {
+  totalMatches: number;
+  matches7d: number;
+  firstCompletedAt?: number;
+  totalWallSeconds: number;
+  cleanGames: number;
+}
+
+export function getTotalWallSeconds(
+  db: DatabaseSync,
+  ladderIds: readonly string[]
+): number {
+  if (ladderIds.length === 0) return 0;
+  const placeholders = ladderIds.map(() => '?').join(', ');
+  const row = db.prepare(`
+    SELECT COALESCE(SUM(${SQL_MATCH_WALL_SECONDS}), 0) AS total_seconds
+    FROM matches
+    WHERE ladder_id IN (${placeholders})
+  `).get(...ladderIds) as {total_seconds: number} | undefined;
+  return Number(row?.total_seconds ?? 0);
+}
+
+export function getArenaHubMetrics(
+  db: DatabaseSync,
+  ladderIds: readonly string[],
+  nowSeconds = Math.floor(Date.now() / 1000)
+): ArenaHubMetrics {
+  if (ladderIds.length === 0) {
+    return {totalMatches: 0, matches7d: 0, totalWallSeconds: 0, cleanGames: 0};
+  }
+  const cutoff7d = nowSeconds - 7 * 86400;
+  const placeholders = ladderIds.map(() => '?').join(', ');
+  const row = db.prepare(`
+    SELECT
+      COUNT(*) AS total_matches,
+      COALESCE(SUM(CASE WHEN completed_at >= ? THEN 1 ELSE 0 END), 0) AS matches_7d,
+      MIN(completed_at) AS first_completed_at,
+      COALESCE(SUM(${SQL_MATCH_WALL_SECONDS}), 0) AS total_wall_seconds,
+      COALESCE(SUM(${sqlCleanGameExpr('game1_end_reason')} +
+        ${sqlCleanGameExpr('game2_end_reason')}), 0) AS clean_games
+    FROM matches
+    WHERE ladder_id IN (${placeholders})
+  `).get(cutoff7d, ...ladderIds) as {
+    total_matches: number;
+    matches_7d: number;
+    first_completed_at: number | null;
+    total_wall_seconds: number;
+    clean_games: number;
+  } | undefined;
+  return {
+    totalMatches: Number(row?.total_matches ?? 0),
+    matches7d: Number(row?.matches_7d ?? 0),
+    firstCompletedAt: row?.first_completed_at ?? undefined,
+    totalWallSeconds: Number(row?.total_wall_seconds ?? 0),
+    cleanGames: Number(row?.clean_games ?? 0),
+  };
 }
 
 export interface RecentUtilizationSummary {
@@ -1452,23 +1540,12 @@ export function getRecentUtilizationSummary(
   windowSeconds = 24 * 60 * 60
 ): RecentUtilizationSummary {
   const cutoff = now - windowSeconds;
-  const matchRows = db.prepare(`
-    SELECT
-      started_at, completed_at, game1_duration_millis, game2_duration_millis,
-      game1_turns, game2_turns,
-      p1_game1_init_millis, p1_game2_init_millis, p2_game1_init_millis, p2_game2_init_millis,
-      p1_game1_team_preview_millis, p1_game2_team_preview_millis,
-      p2_game1_team_preview_millis, p2_game2_team_preview_millis,
-      p1_game1_mean_turn_millis, p1_game2_mean_turn_millis,
-      p2_game1_mean_turn_millis, p2_game2_mean_turn_millis
+  const matchRow = db.prepare(`
+    SELECT COALESCE(SUM(${SQL_MATCH_WALL_SECONDS}), 0) AS total_seconds
     FROM matches
     WHERE completed_at >= ?
-  `).all(cutoff) as Array<Record<string, unknown>>;
-
-  let matchSeconds = 0;
-  for (const r of matchRows) {
-    matchSeconds += resolveRawMatchTiming(r).wallSeconds;
-  }
+  `).get(cutoff) as {total_seconds: number} | undefined;
+  const matchSeconds = Number(matchRow?.total_seconds ?? 0);
 
   const smokeRow = db.prepare(`
     SELECT COALESCE(SUM(duration_millis), 0) AS total_millis

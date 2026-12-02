@@ -2123,12 +2123,14 @@ export function buildAgentProfileDocument(opts: {
         },
       }
       : undefined;
-    const ladderMetrics = arenaStats.computeAgentLadder({
-      db,
-      agent,
-      ladder: l,
-      entries: db.getLeaderboardEntries(l.id),
-    });
+    const ladderMetrics = l.status !== 'upcoming' && agentEntries.some(e => e.matches > 0)
+      ? arenaStats.computeAgentLadder({
+        db,
+        agent,
+        ladder: l,
+        entries: db.getLeaderboardEntries(l.id),
+      })
+      : undefined;
     return {
       key: ladderKeys[i],
       id: l.id,
@@ -2358,13 +2360,6 @@ function buildLadderProfileBundle(opts: {
 
   const ladderLink: LadderLink = {href: arena.ladderHref(l), name: l.name};
   const resolveHref = (slug: string, name: string) => render.resolveAgentHref(links, slug, name);
-  const allMetrics = arenaStats.computeAgentLadder({
-    db,
-    agent,
-    ladder: l,
-    entries: allEntries,
-    resolveHref,
-  });
   const vstats: Record<string, VersionDynamicStats> = {
     all: buildAllVersionsDynamicStats(
       agentEntries,
@@ -2373,10 +2368,14 @@ function buildLadderProfileBundle(opts: {
       ladderLink
     ),
   };
-  const allPoolNode = arenaStats.renderProfilePoolSection(allMetrics);
-  const pool: Record<string, string> = {
-    all: allPoolNode ? String(allPoolNode) : '',
-  };
+  const pool = arenaStats.computeProfilePoolSections({
+    db,
+    agent,
+    ladder: l,
+    entries: allEntries,
+    agentEntries,
+    resolveHref,
+  });
   const reign: Record<string, string> = {
     all: buildReignRowsHtml(
       familyStats ?? {
@@ -2393,20 +2392,6 @@ function buildLadderProfileBundle(opts: {
 
   for (const e of agentEntries) {
     vstats[e.version] = buildVersionDynamicStats(e, adjacentLos, ladderLink);
-    if (l.team === 'pools') {
-      const verMetrics = arenaStats.computeAgentLadder({
-        db,
-        agent,
-        ladder: l,
-        entries: allEntries,
-        resolveHref,
-        versionId: e.versionId,
-      });
-      const verPoolNode = arenaStats.renderProfilePoolSection(verMetrics);
-      pool[e.version] = verPoolNode ? String(verPoolNode) : '';
-    } else {
-      pool[e.version] = '';
-    }
     reign[e.version] = buildReignRowsHtml(
       {
         top1EnteredAt: e.top1EnteredAt,

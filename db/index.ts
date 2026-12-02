@@ -892,9 +892,20 @@ export class Database extends SqliteDatabase {
   }
 
   getMatchMetrics(
-    opts?: {ladderId?: string; ladderIds?: readonly string[]}
+    opts?: {ladderId?: string; ladderIds?: readonly string[]; includeWinHistory?: boolean}
   ): matches.MatchMetricRow[] {
     return matches.getMatchMetrics(this.db, opts);
+  }
+
+  getTotalWallSeconds(ladderIds: readonly string[]): number {
+    return matches.getTotalWallSeconds(this.db, ladderIds);
+  }
+
+  getArenaHubMetrics(
+    ladderIds: readonly string[],
+    nowSeconds?: number
+  ): matches.ArenaHubMetrics {
+    return matches.getArenaHubMetrics(this.db, ladderIds, nowSeconds);
   }
 
   getRecentUtilizationSummary(

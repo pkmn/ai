@@ -4371,11 +4371,7 @@ function renderArenaHubHtml(opts: {
   const pastLadders = getSortedPastLadders(allLadders);
   const hubSummaries = db.getLadderHubSummaries();
   const lastCompletedByLadder = db.getLastCompletedAtByLadder();
-  const arenaStats = stats.computeArena({
-    db,
-    resolveHref: (slug, name) => resolveAgentHref(links, slug, name),
-    nowSeconds: nowSec,
-  });
+  const arenaStats = stats.computeHubVitals(db, nowSec);
 
   const pastBySlot = new Map<string, db.LadderRow[]>();
   for (const l of pastLadders) {

@@ -1139,6 +1139,30 @@ export function computeArena(opts: {
   };
 }
 
+export interface HubVitals {
+  totalMatches: number;
+  avgPerDay7d: number;
+  avgMatchSeconds: number;
+  totalWallSeconds: number;
+  cleanPercent: number;
+}
+
+export function computeHubVitals(database: db.Database, nowSeconds: number): HubVitals {
+  const ladderIds = database.getCurrentLadders().map(l => l.id);
+  const m = database.getArenaHubMetrics(ladderIds, nowSeconds);
+  const totalGames = m.totalMatches * 2;
+  const firstTs = m.firstCompletedAt ?? nowSeconds;
+  const spanDays = Math.max(1, (nowSeconds - firstTs) / DAY_SECONDS);
+  const window7dDays = Math.max(1, Math.min(7, spanDays));
+  return {
+    totalMatches: m.totalMatches,
+    avgPerDay7d: m.totalMatches > 0 ? m.matches7d / window7dDays : 0,
+    avgMatchSeconds: m.totalMatches > 0 ? m.totalWallSeconds / m.totalMatches : 0,
+    totalWallSeconds: m.totalWallSeconds,
+    cleanPercent: totalGames > 0 ? (m.cleanGames / totalGames) * 100 : 100,
+  };
+}
+
 export function computeLadder(opts: {
   db: db.Database;
   ladder: db.LadderRow;
@@ -1150,10 +1174,9 @@ export function computeLadder(opts: {
   const {db: database, ladder, entries, resolveHref, nowSeconds} = opts;
   const matches = database.getMatchMetrics({ladderId: ladder.id});
   const totalArenaWall = opts.totalArenaWallSeconds ?? (() => {
-    const current = database.getCurrentLadders();
-    const ids = current.map(l => l.id);
+    const ids = database.getCurrentLadders().map(l => l.id);
     if (!ids.includes(ladder.id)) ids.push(ladder.id);
-    return database.getMatchMetrics({ladderIds: ids}).reduce((s, m) => s + m.wallSeconds, 0);
+    return database.getTotalWallSeconds(ids);
   })();
 
   const summary = summarizeLadderMatches(ladder, matches, totalArenaWall, nowSeconds);
@@ -1188,9 +1211,10 @@ export function computeAgentLadder(opts: {
   entries: readonly db.LeaderboardEntryView[];
   resolveHref?: AgentHrefResolver;
   versionId?: number;
+  preloadedMatches?: readonly db.MatchMetricRow[];
 }): AgentLadderMetrics | undefined {
   const {db: database, agent, ladder, entries, resolveHref, versionId} = opts;
-  const matches = database.getMatchMetrics({ladderId: ladder.id});
+  const matches = opts.preloadedMatches ?? database.getMatchMetrics({ladderId: ladder.id});
   if (matches.length === 0) return undefined;
 
   const totalLadderWall = matches.reduce((s, m) => s + m.wallSeconds, 0);
@@ -1235,9 +1259,165 @@ export function computeAgentLadder(opts: {
   };
 }
 
+export interface ProfilePoolMetrics {
+  familiarity?: FamiliarityRow;
+  poolStrength?: PoolStrengthRow;
+  poolRank?: number;
+  poolTotal?: number;
+  expectedOwnPercent?: number;
+}
+
+function computeAgentFamiliarity(
+  agent: db.AgentRow,
+  matches: readonly db.MatchMetricRow[],
+  entries: readonly db.LeaderboardEntryView[],
+  resolveHref: AgentHrefResolver | undefined,
+  versionId?: number
+): FamiliarityRow | undefined {
+  let version: string | undefined;
+  for (const e of entries) {
+    if (versionId !== undefined ? e.versionId === versionId : e.agentId === agent.id) {
+      if (versionId !== undefined || e.role === 'champion' || !version) version = e.version;
+    }
+  }
+  const buckets = {
+    own: {matches: 0, wins: 0, ties: 0, losses: 0, scoreSum: 0},
+    opp: {matches: 0, wins: 0, ties: 0, losses: 0, scoreSum: 0},
+    unknown: {matches: 0, wins: 0, ties: 0, losses: 0, scoreSum: 0},
+  };
+  let total = 0;
+  let pilotOwnScore = 0;
+  let pilotOwnGames = 0;
+  let faceOwnScore = 0;
+  let faceOwnGames = 0;
+
+  for (const m of matches) {
+    const [g1, g2] = m.games;
+    const p1Score = matchScoreForP1(m.category);
+    const ternary = ratings.toTernaryMatchOutcome(m.category);
+    const l1 = parsePoolTeamLabel(m.p1.teamLabel).knownTo;
+    const l2 = parsePoolTeamLabel(m.p2.teamLabel).knownTo;
+
+    if (m.p1.agentId === agent.id && (versionId === undefined || m.p1.versionId === versionId)) {
+      version = version ?? m.p1.version;
+      total++;
+      const key = l1 === 'P1' || l2 === 'P1' ? 'own' : l1 === 'P2' || l2 === 'P2' ? 'opp' : 'unknown';
+      const b = buckets[key];
+      b.matches++;
+      b.scoreSum += p1Score;
+      if (ternary.p1 === 'W') b.wins++;
+      else if (ternary.p1 === 'L') b.losses++;
+      else b.ties++;
+      if (l1 === 'P1') {
+        pilotOwnScore += outcomeScore(g1.outcome);
+        pilotOwnGames++;
+        faceOwnScore += outcomeScore(g2.outcome);
+        faceOwnGames++;
+      } else if (l2 === 'P1') {
+        faceOwnScore += outcomeScore(g1.outcome);
+        faceOwnGames++;
+        pilotOwnScore += outcomeScore(g2.outcome);
+        pilotOwnGames++;
+      }
+    }
+    if (m.p2.agentId === agent.id && (versionId === undefined || m.p2.versionId === versionId)) {
+      version = version ?? m.p2.version;
+      total++;
+      const key = l1 === 'P2' || l2 === 'P2' ? 'own' : l1 === 'P1' || l2 === 'P1' ? 'opp' : 'unknown';
+      const b = buckets[key];
+      b.matches++;
+      b.scoreSum += 1 - p1Score;
+      if (ternary.p2 === 'W') b.wins++;
+      else if (ternary.p2 === 'L') b.losses++;
+      else b.ties++;
+      const g1P2 = 1 - outcomeScore(g1.outcome);
+      const g2P2 = 1 - outcomeScore(g2.outcome);
+      if (l2 === 'P2') {
+        pilotOwnScore += g1P2;
+        pilotOwnGames++;
+        faceOwnScore += g2P2;
+        faceOwnGames++;
+      } else if (l1 === 'P2') {
+        faceOwnScore += g1P2;
+        faceOwnGames++;
+        pilotOwnScore += g2P2;
+        pilotOwnGames++;
+      }
+    }
+  }
+  if (total === 0) return undefined;
+  const toBucket = (
+    b: {matches: number; wins: number; ties: number; losses: number; scoreSum: number}
+  ): FamiliarityBucket => ({
+    matches: b.matches,
+    sharePercent: (b.matches / total) * 100,
+    wins: b.wins,
+    ties: b.ties,
+    losses: b.losses,
+    ...(b.matches > 0 ? {scorePercent: (b.scoreSum / b.matches) * 100} : {}),
+  });
+  const own = toBucket(buckets.own);
+  const opp = toBucket(buckets.opp);
+  const unknown = toBucket(buckets.unknown);
+  const edgeDelta = own.scorePercent !== undefined && opp.scorePercent !== undefined
+    ? own.scorePercent - opp.scorePercent
+    : undefined;
+  return {
+    agentId: agent.id,
+    slug: agent.slug,
+    name: agent.name,
+    version: version ?? '',
+    href: resolveHref?.(agent.slug, agent.name),
+    matches: total,
+    own,
+    opp,
+    unknown,
+    ...(pilotOwnGames > 0 ? {pilotOwnPercent: (pilotOwnScore / pilotOwnGames) * 100} : {}),
+    ...(faceOwnGames > 0 ? {faceOwnPercent: (faceOwnScore / faceOwnGames) * 100} : {}),
+    ...(edgeDelta !== undefined ? {edgeDelta} : {}),
+  };
+}
+
+export function computeProfilePoolSections(opts: {
+  db: db.Database;
+  agent: db.AgentRow;
+  ladder: db.LadderRow;
+  entries: readonly db.LeaderboardEntryView[];
+  agentEntries: ReadonlyArray<{versionId: number; version: string}>;
+  resolveHref?: AgentHrefResolver;
+}): Record<string, string> {
+  const {db: database, agent, ladder, entries, agentEntries, resolveHref} = opts;
+  const pool: Record<string, string> = {all: ''};
+  for (const e of agentEntries) pool[e.version] = '';
+  if (ladder.team !== 'pools' || ladder.status === 'upcoming') return pool;
+
+  const matches = database.getMatchMetrics({ladderId: ladder.id, includeWinHistory: false});
+  if (matches.length === 0) return pool;
+
+  const pools = computePoolsAnalytics(database, ladder, matches, entries, resolveHref);
+  const idx = pools.poolStrength.findIndex(p => p.agentId === agent.id);
+  const sharedPool: ProfilePoolMetrics = {
+    ...(idx >= 0
+      ? {poolStrength: pools.poolStrength[idx], poolRank: idx + 1, poolTotal: pools.poolStrength.length}
+      : {}),
+    ...(pools.expectedOwnPercent !== undefined ? {expectedOwnPercent: pools.expectedOwnPercent} : {}),
+  };
+
+  const allFam = pools.familiarity.find(f => f.agentId === agent.id);
+  const allNode = renderProfilePoolSection({...sharedPool, ...(allFam ? {familiarity: allFam} : {})});
+  pool.all = allNode ? String(allNode) : '';
+
+  for (const e of agentEntries) {
+    const fam = computeAgentFamiliarity(agent, matches, entries, resolveHref, e.versionId);
+    const node = renderProfilePoolSection({...sharedPool, ...(fam ? {familiarity: fam} : {})});
+    pool[e.version] = node ? String(node) : '';
+  }
+  return pool;
+}
+
 // ---------- TSX Renderers (Minimal, zero explanatory prose outside tooltips) ----------
 
-export function renderHubVitals(data: ArenaData): util.Child {
+export function renderHubVitals(data: HubVitals): util.Child {
   if (data.totalMatches === 0) return undefined;
   const cleanCls = data.cleanPercent >= 99 ? 'yes stats-vitals-clean' : 'warn stats-vitals-clean';
   return (
@@ -1863,7 +2043,7 @@ export function renderLadderSection(data: LadderData): util.Child {
   );
 }
 
-export function renderProfilePoolSection(metrics: AgentLadderMetrics | undefined): util.Child {
+export function renderProfilePoolSection(metrics: ProfilePoolMetrics | undefined): util.Child {
   if (!metrics?.familiarity && !metrics?.poolStrength) return undefined;
   const f = metrics.familiarity;
   const p = metrics.poolStrength;
