@@ -351,6 +351,7 @@ export function createServerApp(options: ServerAppOptions): ServerAppHandle {
     });
   let notifyAdminHeartbeat: (immediate?: boolean) => void = () => {};
   let notifyAdminSmokeQueue: (immediate?: boolean) => void = () => {};
+  let notifyAdminProjects: (immediate?: boolean) => void = () => {};
   const arenaHandle = arena.register(app, {
     db,
     auth: wikiInstance.auth,
@@ -393,16 +394,31 @@ export function createServerApp(options: ServerAppOptions): ServerAppHandle {
       }
       : undefined,
     onUpdate: reason => {
-      if (reason === 'tournament-status') syncBannerFor(db, publicDir);
-      if (reason === 'submission-status') notifyAdminSmokeQueue(true);
-      if (reason === 'match-complete') notifyAdminHeartbeat(true);
+      if (reason === 'tournament-status') {
+        syncBannerFor(db, publicDir);
+        notifyAdminProjects();
+      }
+      if (reason === 'tournament-game-complete') notifyAdminProjects();
+      if (reason === 'submission-status') {
+        notifyAdminSmokeQueue(true);
+        notifyAdminHeartbeat(true);
+        notifyAdminProjects(true);
+      }
+      if (reason === 'match-complete') {
+        notifyAdminHeartbeat(true);
+        notifyAdminProjects();
+      }
     },
   });
   account.register(app, {
     db,
     auth: wikiInstance.auth,
     arena: arenaHandle,
-    onSubmissionChanged: () => notifyAdminSmokeQueue(true),
+    onSubmissionChanged: () => {
+      notifyAdminSmokeQueue(true);
+      notifyAdminHeartbeat(true);
+      notifyAdminProjects(true);
+    },
   });
   getArenaLastContactAt = () => arenaHandle.getState().lastContactAt;
   getLiveMatch = () => {
@@ -424,6 +440,7 @@ export function createServerApp(options: ServerAppOptions): ServerAppHandle {
   });
   notifyAdminHeartbeat = immediate => adminHandle.notifyHeartbeat(immediate);
   notifyAdminSmokeQueue = immediate => adminHandle.notifySmokeQueue(immediate);
+  notifyAdminProjects = immediate => adminHandle.notifyProjects(immediate);
 
   if (isMock) {
     const mockStateFile = util.root('.mock', 'state.json');

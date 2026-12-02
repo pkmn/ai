@@ -2799,6 +2799,60 @@ describe('/admin dashboard & API', () => {
       stream.close();
     }
   });
+
+  test('includes metaHtml in /api/admin/projects.json', async () => {
+    const res = await fetch(`${baseUrl}/api/admin/projects.json?page=1&limit=25`, {
+      headers: {Cookie: cookieFor('scheibo')},
+    });
+    expect(res.status).toBe(200);
+    const body = await res.json() as {metaHtml?: string; rowsHtml?: string};
+    expect(body.metaHtml).toContain('id="projects-meta"');
+    expect(body.metaHtml).toContain('activated');
+    expect(body.rowsHtml).toContain('data-agent-row=');
+  });
+
+  test('streams projects SSE event when notifyProjects is called', async () => {
+    const stream = await openAdminStream(cookieFor('scheibo'));
+    try {
+      const initEv = await stream.readNextEvent();
+      expect(initEv.event).toBe('system');
+      adminHandle.notifyProjects(true);
+      const ev = await stream.readNextEvent();
+      expect(ev.event).toBe('projects');
+      expect(typeof ev.data.generatedAt).toBe('number');
+    } finally {
+      stream.close();
+    }
+  });
+
+  test('broadcasts SSE updates on ladder qualification toggle', async () => {
+    const cookie = cookieFor('scheibo');
+    const stream = await openAdminStream(cookie);
+    try {
+      const initEv = await stream.readNextEvent();
+      expect(initEv.event).toBe('system');
+
+      const res = await fetch(`${baseUrl}/api/admin/agents/0-error/ladders`, {
+        method: 'POST',
+        headers: {
+          Cookie: cookie,
+          Origin: baseUrl,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({slot: 'adv', qualified: true}),
+      });
+      expect(res.status).toBe(200);
+
+      const ev1 = await stream.readNextEvent();
+      const ev2 = await stream.readNextEvent();
+      const events = [ev1.event, ev2.event].sort();
+      expect(events).toEqual(['projects', 'system']);
+      const sysEv = ev1.event === 'system' ? ev1 : ev2;
+      expect(String(sysEv.data.laddersRowsHtml)).toContain('eligible');
+    } finally {
+      stream.close();
+    }
+  });
 });
 
 describe('/admin recent wiki edits', () => {

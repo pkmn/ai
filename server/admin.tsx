@@ -63,6 +63,7 @@ export interface Options {
 export interface Handle {
   notifyHeartbeat: (immediate?: boolean) => void;
   notifySmokeQueue: (immediate?: boolean) => void;
+  notifyProjects: (immediate?: boolean) => void;
   getAdminStreamCount: () => number;
   close: () => void;
 }
@@ -195,6 +196,7 @@ const MAX_SSE_BUFFER_BYTES = 4 * 1024 * 1024;
 const SSE_KEEPALIVE_MILLIS = 25_000;
 const HEARTBEAT_PUSH_THROTTLE_MILLIS = 3000;
 const SMOKE_QUEUE_PUSH_THROTTLE_MILLIS = 1000;
+const PROJECTS_PUSH_THROTTLE_MILLIS = 1500;
 const REGISTRATION_REPO = 'pkmn/ai';
 const REGISTRATION_LABEL = 'registration';
 // Conditional `If-None-Match` (`304 Not Modified`) does not consume GitHub's 60 req/hr
@@ -642,17 +644,21 @@ ${render.buildAiPanelClientJs()}
     const wireServerPager = (opts) => {
       const pager = document.getElementById(opts.pagerId);
       const tbody = document.getElementById(opts.tbodyId);
-      if (!pager || !tbody) return;
+      if (!pager || !tbody) return null;
       const prevBtn = pager.querySelector('[data-pager-prev]');
       const nextBtn = pager.querySelector('[data-pager-next]');
       const pageSize = Number(pager.dataset.pageSize) || ${util.TABLE_PAGE_SIZE};
       let currentPage = 1;
       let fetchSeq = 0;
+      let refreshing = false;
+      let pendingRefresh = false;
 
-      const loadPage = async (targetPage) => {
+      const loadPage = async (targetPage, background = false) => {
         const seq = ++fetchSeq;
-        if (prevBtn) prevBtn.disabled = true;
-        if (nextBtn) nextBtn.disabled = true;
+        if (!background) {
+          if (prevBtn) prevBtn.disabled = true;
+          if (nextBtn) nextBtn.disabled = true;
+        }
         try {
           const qs = '?page=' + targetPage + '&limit=' + pageSize;
           const res = await fetch(opts.endpoint + qs, {
@@ -662,7 +668,9 @@ ${render.buildAiPanelClientJs()}
           if (!res.ok) throw new Error('Request failed (' + res.status + ')');
           const data = await res.json();
           if (seq !== fetchSeq) return;
-          if (typeof data.rowsHtml === 'string') {
+          if (background && opts.onRefresh) {
+            opts.onRefresh(data, tbody);
+          } else if (typeof data.rowsHtml === 'string') {
             tbody.innerHTML = data.rowsHtml;
             pkmnTime.localize(tbody);
           }
@@ -674,13 +682,17 @@ ${render.buildAiPanelClientJs()}
           );
           currentPage = state.page;
           if (opts.onData) opts.onData(data);
-          const sec = document.getElementById(opts.sectionId);
-          if (sec) sec.scrollIntoView();
+          if (!background) {
+            const sec = document.getElementById(opts.sectionId);
+            if (sec) sec.scrollIntoView();
+          }
         } catch (err) {
           if (seq !== fetchSeq) return;
-          showFeedback((err && err.message) || opts.errorMsg, true);
-          if (prevBtn) prevBtn.disabled = currentPage <= 1;
-          if (nextBtn) nextBtn.disabled = false;
+          if (!background) {
+            showFeedback((err && err.message) || opts.errorMsg, true);
+            if (prevBtn) prevBtn.disabled = currentPage <= 1;
+            if (nextBtn) nextBtn.disabled = false;
+          }
         }
       };
 
@@ -694,20 +706,111 @@ ${render.buildAiPanelClientJs()}
           void loadPage(currentPage + 1);
         });
       }
+
+      const refresh = async () => {
+        if (refreshing) {
+          pendingRefresh = true;
+          return;
+        }
+        refreshing = true;
+        try {
+          do {
+            pendingRefresh = false;
+            await loadPage(currentPage, true);
+          } while (pendingRefresh);
+        } finally {
+          refreshing = false;
+        }
+      };
+
+      return {refresh};
     };
 
     const projectsTotalEl = document.getElementById('projects-total');
-    wireServerPager({
+    const syncProjectsMeta = (data) => {
+      if (projectsTotalEl && typeof data.total === 'number') {
+        projectsTotalEl.textContent = String(data.total);
+      }
+      if (typeof data.metaHtml === 'string' && data.metaHtml) {
+        const curMeta = document.getElementById('projects-meta');
+        if (curMeta && curMeta.outerHTML !== data.metaHtml) {
+          curMeta.outerHTML = data.metaHtml;
+        }
+      }
+    };
+    const patchProjectsTbody = (data, tbody) => {
+      if (typeof data.rowsHtml !== 'string') return;
+      const tmp = document.createElement('tbody');
+      tmp.innerHTML = data.rowsHtml;
+      pkmnTime.localize(tmp);
+      const curRows = Array.from(tbody.querySelectorAll('tr[data-agent-row]'));
+      const nextRows = Array.from(tmp.querySelectorAll('tr[data-agent-row]'));
+      const sameOrder = curRows.length === nextRows.length && curRows.every((r, i) =>
+        r.dataset.agentRow === nextRows[i].dataset.agentRow
+      );
+      if (sameOrder) {
+        for (let i = 0; i < curRows.length; i++) {
+          const curRow = curRows[i];
+          const nextRow = nextRows[i];
+          const slug = curRow.dataset.agentRow;
+          const expanded = curRow.classList.contains('expanded');
+          const nextClass = expanded ? nextRow.className + ' expanded' : nextRow.className;
+          if (curRow.className !== nextClass) curRow.className = nextClass;
+          const curCells = curRow.cells;
+          const nextCells = nextRow.cells;
+          for (let c = 0; c < curCells.length && c < nextCells.length; c++) {
+            const ct = curCells[c], nt = nextCells[c];
+            if (c === 2) {
+              const curChecks = ct.querySelectorAll('input.ladder-toggle');
+              const nextChecks = nt.querySelectorAll('input.ladder-toggle');
+              if (curChecks.length === nextChecks.length) {
+                for (let k = 0; k < curChecks.length; k++) {
+                  const cc = curChecks[k], nc = nextChecks[k];
+                  if (cc.disabled && !nc.disabled) continue;
+                  if (cc.checked !== nc.checked) cc.checked = nc.checked;
+                  if (cc.disabled !== nc.disabled) cc.disabled = nc.disabled;
+                }
+                continue;
+              }
+            }
+            if (c === 3 && ct.querySelector('button:disabled')) continue;
+            if (ct.className !== nt.className) ct.className = nt.className;
+            if (ct.innerHTML !== nt.innerHTML) ct.innerHTML = nt.innerHTML;
+          }
+          const curDetail = tbody.querySelector('tr[data-detail-for="' + slug + '"]');
+          const nextDetail = tmp.querySelector('tr[data-detail-for="' + slug + '"]');
+          if (curDetail && nextDetail) {
+            if (curDetail.querySelector('.inline-confirm, tr.battle-row.expanded')) continue;
+            const curCell = curDetail.cells[0], nextCell = nextDetail.cells[0];
+            if (curCell && nextCell && curCell.innerHTML !== nextCell.innerHTML) {
+              curCell.innerHTML = nextCell.innerHTML;
+            }
+          }
+        }
+      } else {
+        const expandedSlugs = new Set(
+          curRows.filter(r => r.classList.contains('expanded')).map(r => r.dataset.agentRow)
+        );
+        tbody.innerHTML = tmp.innerHTML;
+        expandedSlugs.forEach(slug => {
+          const r = tbody.querySelector('tr[data-agent-row="' + slug + '"]');
+          const d = tbody.querySelector('tr[data-detail-for="' + slug + '"]');
+          if (r && d) {
+            r.classList.add('expanded');
+            r.setAttribute('aria-expanded', 'true');
+            d.classList.remove('hide');
+          }
+        });
+      }
+    };
+    const projectsPager = wireServerPager({
       pagerId: 'projects-pager',
       tbodyId: 'projects-tbody',
       sectionId: 'projects',
       endpoint: '/api/admin/projects.json',
       errorMsg: 'Failed loading projects page.',
-      onData: (data) => {
-        if (projectsTotalEl && typeof data.total === 'number') {
-          projectsTotalEl.textContent = String(data.total);
-        }
-      },
+      onData: syncProjectsMeta,
+      onRefresh: patchProjectsTbody,
     });
 
     wireServerPager({
@@ -1052,6 +1155,9 @@ ${render.buildAiPanelClientJs()}
         try {
           applyRegistrations(JSON.parse(ev.data));
         } catch {}
+      });
+      es.addEventListener('projects', () => {
+        if (projectsPager) void projectsPager.refresh();
       });
     }
   });
@@ -3645,7 +3751,7 @@ function renderRegistrationsSection(
   );
 }
 
-function renderProjectsMeta(sub: db.SubmissionAdminSummary): util.Child {
+function renderProjectsMeta(sub: db.SubmissionAdminSummary): util.Html {
   const tipParts: string[] = [
     `Last 24h: ${sub.submitted24h} ${sub.submitted24h === 1 ? 'submission' : 'submissions'}`,
     `${sub.smokeRuns24h} diagnostic ${sub.smokeRuns24h === 1 ? 'run' : 'runs'} ` +
@@ -3659,7 +3765,7 @@ function renderProjectsMeta(sub: db.SubmissionAdminSummary): util.Child {
   tipParts.push(`${sub.totalActivated.toLocaleString('en-US')} activated all-time`);
 
   return (
-    <span className='section-meta muted' title={tipParts.join(' · ')}>
+    <span id='projects-meta' className='section-meta muted' title={tipParts.join(' · ')}>
       {sub.smokeRuns24h.toLocaleString('en-US')} {sub.smokeRuns24h === 1 ? 'run' : 'runs'}
       {sub.smokeFailed24h > 0 && ` (${sub.smokeFailed24h.toLocaleString('en-US')} fail)`}
       {' · '}
@@ -3944,6 +4050,8 @@ export function register(app: polka.Polka, options: Options): Handle {
   let pendingBroadcastTimer: ReturnType<typeof setTimeout> | undefined;
   let lastSmokeQueueBroadcastMillis = 0;
   let pendingSmokeQueueTimer: ReturnType<typeof setTimeout> | undefined;
+  let lastProjectsBroadcastMillis = 0;
+  let pendingProjectsTimer: ReturnType<typeof setTimeout> | undefined;
 
   const evictIfStalled = (client: http.ServerResponse): boolean => {
     if (client.writableEnded || client.destroyed) {
@@ -4105,6 +4213,35 @@ export function register(app: polka.Polka, options: Options): Handle {
       if (!evictIfStalled(client)) {
         client.write(frame);
       }
+    }
+  };
+
+  const pushProjectsEventNow = () => {
+    if (adminStreamClients.size === 0) return;
+    lastProjectsBroadcastMillis = Date.now();
+    const frame = `event: projects\ndata: ${JSON.stringify({generatedAt: getNow()})}\n\n`;
+    for (const client of adminStreamClients) {
+      if (!evictIfStalled(client)) {
+        client.write(frame);
+      }
+    }
+  };
+
+  const notifyProjects = (immediate = false) => {
+    if (adminStreamClients.size === 0) return;
+    const elapsed = Date.now() - lastProjectsBroadcastMillis;
+    if (immediate || elapsed >= PROJECTS_PUSH_THROTTLE_MILLIS) {
+      if (pendingProjectsTimer) {
+        clearTimeout(pendingProjectsTimer);
+        pendingProjectsTimer = undefined;
+      }
+      pushProjectsEventNow();
+    } else if (!pendingProjectsTimer) {
+      pendingProjectsTimer = setTimeout(() => {
+        pendingProjectsTimer = undefined;
+        pushProjectsEventNow();
+      }, PROJECTS_PUSH_THROTTLE_MILLIS - elapsed);
+      pendingProjectsTimer.unref?.();
     }
   };
 
@@ -4318,9 +4455,10 @@ export function register(app: polka.Polka, options: Options): Handle {
     const paging = parseAdminPagination(req, res);
     if (!paging) return;
     const {page, limit, offset} = paging;
+    const now = getNow();
     const {agents, total} = buildAdminAgentsPage(
       db,
-      getNow(),
+      now,
       limit,
       offset,
       undefined,
@@ -4337,6 +4475,7 @@ export function register(app: polka.Polka, options: Options): Handle {
       hasPrev: page > 1,
       hasNext: page < totalPages,
       projects: agents.map(serializeAdminAgentItem),
+      metaHtml: renderProjectsMeta(db.getSubmissionAdminSummary(now)).toString(),
       rowsHtml: renderProjectRows(agents, ladderNameById, wipeableVersionIds).toString(),
     });
   });
@@ -4411,6 +4550,8 @@ export function register(app: polka.Polka, options: Options): Handle {
         });
         return;
       }
+      notifyHeartbeat(true);
+      notifyProjects(true);
       sendJson(res, 200, {
         ok: true,
         agent: result.agent,
@@ -4431,6 +4572,7 @@ export function register(app: polka.Polka, options: Options): Handle {
     const now = getNow();
     try {
       const agent = db.refundCooldown(slug, now);
+      notifyProjects(true);
       sendJson(res, 200, {
         ok: true,
         agent,
@@ -4460,6 +4602,7 @@ export function register(app: polka.Polka, options: Options): Handle {
     const now = getNow();
     try {
       const agent = db.setUnlimitedSmokeTests(slug, body.unlimited, now);
+      notifyProjects(true);
       sendJson(res, 200, {
         ok: true,
         agent,
@@ -4529,6 +4672,7 @@ export function register(app: polka.Polka, options: Options): Handle {
     try {
       const updated = db.discardStagedVersion({versionId, agentId: ver.agentId});
       notifySmokeQueue(true);
+      notifyProjects(true);
       const safe = {...updated};
       delete safe.authTokenEncoding;
       sendJson(res, 200, {ok: true, version: safe});
@@ -4544,6 +4688,7 @@ export function register(app: polka.Polka, options: Options): Handle {
     const ladderId = decodeParam(req.params.ladderId);
     try {
       const result = db.wipeSavedTeams(slug, ladderId);
+      notifyProjects(true);
       sendJson(res, 200, {ok: true, ...result});
     } catch (err: any) {
       const status = typeof err?.status === 'number' ? err.status : 400;
@@ -4562,6 +4707,8 @@ export function register(app: polka.Polka, options: Options): Handle {
     try {
       const result = db.wipeVersion(versionId, now);
       notifySmokeQueue(true);
+      notifyHeartbeat(true);
+      notifyProjects(true);
       const safe = {...result.version};
       delete safe.authTokenEncoding;
       sendJson(res, 200, {ok: true, version: safe});
@@ -4600,6 +4747,8 @@ export function register(app: polka.Polka, options: Options): Handle {
           arena.promotePoolsLogs(pubDir, id);
         }
       }
+      notifyHeartbeat(true);
+      notifyProjects(true);
       const safe = {...result.version};
       delete safe.authTokenEncoding;
       sendJson(res, 200, {ok: true, version: safe});
@@ -4618,6 +4767,8 @@ export function register(app: polka.Polka, options: Options): Handle {
     const now = getNow();
     try {
       const updated = db.unquarantineVersion(slug, version, now);
+      notifyHeartbeat(true);
+      notifyProjects(true);
       const safe = {...updated};
       delete safe.authTokenEncoding;
       sendJson(res, 200, {ok: true, version: safe});
@@ -4644,6 +4795,8 @@ export function register(app: polka.Polka, options: Options): Handle {
           arena.promotePoolsLogs(options.publicDir ?? arena.PUBLIC_DIR, ladderId);
         }
       }
+      notifyHeartbeat(true);
+      notifyProjects(true);
       sendJson(res, 200, {ok: true});
     } catch (err: any) {
       const status = typeof err?.status === 'number'
@@ -4656,6 +4809,7 @@ export function register(app: polka.Polka, options: Options): Handle {
   return {
     notifyHeartbeat,
     notifySmokeQueue,
+    notifyProjects,
     getAdminStreamCount: () => adminStreamClients.size,
     close: () => {
       unsubscribeRegistrations?.();
@@ -4668,6 +4822,10 @@ export function register(app: polka.Polka, options: Options): Handle {
       if (pendingSmokeQueueTimer) {
         clearTimeout(pendingSmokeQueueTimer);
         pendingSmokeQueueTimer = undefined;
+      }
+      if (pendingProjectsTimer) {
+        clearTimeout(pendingProjectsTimer);
+        pendingProjectsTimer = undefined;
       }
       for (const client of adminStreamClients) {
         if (!client.writableEnded && !client.destroyed) client.end();
