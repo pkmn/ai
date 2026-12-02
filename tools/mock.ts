@@ -630,28 +630,48 @@ const PACKED_FORMAT_TEAMS: Record<string, string[][]> = {
   ],
 };
 
-const MOCK_TERRA_TYPES = ['Fire', 'Water', 'Grass', 'Ghost', 'Fairy', 'Steel', 'Dragon', 'Dark'];
+const MOCK_TERA_TYPES = ['Fire', 'Water', 'Grass', 'Ghost', 'Fairy', 'Steel', 'Dragon', 'Dark'];
 const MOCK_NATURES = ['Adamant', 'Modest', 'Timid', 'Jolly', 'Careful', 'Bold'];
+const CLASSIC_ITEMS = ['Leftovers', 'Lum Berry', 'Sitrus Berry', 'Choice Band', 'Salac Berry'];
+
+function getEraMoves(gen: number, speciesName: string): string[] {
+  const dex = sim.Dex.forGen(gen);
+  const sp = dex.species.get(speciesName);
+  const learnset = dex.species.getLearnsetData(sp.id).learnset ?? {};
+  const moves: string[] = [];
+  for (const [moveId, sources] of Object.entries(learnset)) {
+    if (!sources.some(src => Number(src[0]) <= gen)) continue;
+    const move = dex.moves.get(moveId);
+    if (move.exists && move.gen <= gen && !move.isNonstandard && !move.isZ && !move.isMax) {
+      moves.push(move.name);
+      if (moves.length >= 4) break;
+    }
+  }
+  return moves;
+}
 
 function samplePackedTournamentTeam(format: string, index: number): string {
   const list = PACKED_FORMAT_TEAMS[format] ?? PACKED_FORMAT_TEAMS.gen9ou;
   const species = list[index % list.length];
   const gen = parseFormatGen(format);
+  const isChampions = format.includes('champions');
   const isVgc = format.includes('vgc');
+  const dex = isChampions ? CHAMPIONS_SIM_DEX : sim.Dex.forGen(gen);
+  const items = gen >= 4 ? VGC_ITEMS : CLASSIC_ITEMS;
   const level = isVgc ? '50' : '';
   return species.map((n, slot) => {
-    const sp = CHAMPIONS_SIM_DEX.species.get(n);
-    const item = gen >= 2 ? VGC_ITEMS[(slot + index) % VGC_ITEMS.length] : '';
+    const sp = dex.species.get(n);
+    const item = gen >= 2 ? items[(slot + index) % items.length] : '';
     const ability = gen >= 3 ? (sp.abilities['0'] || '') : '';
-    const moves = getLegalChampionsMoves(sp.name || n).slice(0, 4).join(',');
+    const moves = (isChampions
+      ? getLegalChampionsMoves(sp.name || n)
+      : getEraMoves(gen, sp.name || n)).slice(0, 4).join(',');
     const nature = gen >= 3 ? MOCK_NATURES[(slot + index) % MOCK_NATURES.length] : '';
-    const evs = gen >= 3 ? '252,,4,,252,' : '';
+    const evs = isChampions ? '32,,2,,32,' : gen >= 3 ? '252,,4,,252,' : '';
     const ivs = gen >= 3 && (nature === 'Modest' || nature === 'Timid') ? ',0,,,,' : '';
-    const tera = gen >= 9 && !format.includes('champions')
-      ? `,,,,,${MOCK_TERRA_TYPES[(slot + index) % MOCK_TERRA_TYPES.length]}`
-      : isVgc
-        ? `,,,,,${MOCK_TERRA_TYPES[(slot + index) % MOCK_TERRA_TYPES.length]}`
-        : '';
+    const tera = gen >= 9 && !isChampions
+      ? `,,,,,${MOCK_TERA_TYPES[(slot + index) % MOCK_TERA_TYPES.length]}`
+      : '';
     return [
       '',
       n,
