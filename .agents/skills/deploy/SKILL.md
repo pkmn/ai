@@ -292,7 +292,6 @@ Structure the deploy instructions with exact copy-pasteable commands:
          for `match.lock` again before any manual follow-up work.
        - Always drain gracefully with `SIGUSR1` (never hard-restart/reboot the Mac mini or
          trigger macOS GUI/TCC dialogs — headless remote host with no screen sharing).
-       - Leave `ARENA_GCS_SYNC` untouched in `/opt/arena/repo/.env` unless explicitly asked.
 3. **Post-Deploy Manual Operator Steps** (only those actually needed for this release):
    - e.g. `pkmn set-ladders ...`, `.env` updates, `pkmn install-sim ...`, LaunchDaemon
      bootout/bootstrap, etc. (State *"None required"* if none apply.)
