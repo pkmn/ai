@@ -50,6 +50,7 @@ export interface AgentProfileComparePayload {
   targetLabel: string;
   targetElo: number;
   targetSe: number;
+  diffSe?: number;
   direct?: CompareMatchRecord;
   los?: number;
   shared: CompareSharedOpponent[];
@@ -1936,9 +1937,10 @@ function buildProfileScript(
         edge: opp.rep.scorePct - opp.target.scorePct,
       }));
       const dElo = data.repElo - data.targetElo;
-      const ciDiff = Math.round(
-        1.96 * Math.sqrt(data.repSe * data.repSe + data.targetSe * data.targetSe)
-      );
+      const seDiff = typeof data.diffSe === 'number'
+        ? data.diffSe
+        : Math.sqrt(data.repSe * data.repSe + data.targetSe * data.targetSe);
+      const ciDiff = Math.round(1.96 * seDiff);
       const dEloStr = (dElo >= 0 ? '+' : '') + dElo + ' ±' + ciDiff + ' Elo';
       const summaryParts = [
         'vs. <strong>' + esc(data.targetLabel) + '</strong>: <strong>' + esc(dEloStr) + '</strong>',
@@ -3150,23 +3152,23 @@ export function buildAgentProfileComparePayload(opts: {
   const dHigh = Math.max(rep.versionId, target.versionId);
   const dPair = fullPairMap.get(`${dLow}:${dHigh}`);
   const direct = recordFor(rep.versionId, target.versionId);
+  const solved = ratings.solveIndexedDavidson(allEntries, allPairsList);
+  const idxUs = solved.indexByVer.get(rep.versionId);
+  const idxThem = solved.indexByVer.get(target.versionId);
+  let diffSe: number | undefined;
   let losVal: number | undefined;
-  if (dPair?.lowLos !== undefined) {
+  if (idxUs !== undefined && idxThem !== undefined) {
+    const n = solved.indexByVer.size;
+    const varDiff =
+      solved.covariance[idxUs * n + idxUs] +
+      solved.covariance[idxThem * n + idxThem] -
+      2 * solved.covariance[idxUs * n + idxThem];
+    diffSe = ratings.ELO_SCALE * Math.sqrt(Math.max(0, varDiff));
+    losVal = dPair?.lowLos !== undefined
+      ? (rep.versionId === dLow ? dPair.lowLos : 1 - dPair.lowLos)
+      : ratings.computeLOS(solved.theta, solved.covariance, n, idxUs, idxThem);
+  } else if (dPair?.lowLos !== undefined) {
     losVal = rep.versionId === dLow ? dPair.lowLos : 1 - dPair.lowLos;
-  }
-  if (losVal === undefined) {
-    const solved = ratings.solveIndexedDavidson(allEntries, allPairsList);
-    const idxUs = solved.indexByVer.get(rep.versionId);
-    const idxThem = solved.indexByVer.get(target.versionId);
-    if (idxUs !== undefined && idxThem !== undefined) {
-      losVal = ratings.computeLOS(
-        solved.theta,
-        solved.covariance,
-        solved.indexByVer.size,
-        idxUs,
-        idxThem
-      );
-    }
   }
 
   const targetSuffix = target.agentId === agent.id && target.role === 'retired' ? ' (retired)' : '';
@@ -3177,6 +3179,7 @@ export function buildAgentProfileComparePayload(opts: {
     targetLabel: `${target.agentName} ${target.version}${targetSuffix}`,
     targetElo: Math.round(target.elo),
     targetSe: Math.round(target.se * 10) / 10,
+    ...(diffSe !== undefined ? {diffSe: Math.round(diffSe * 10) / 10} : {}),
     ...(direct ? {direct} : {}),
     ...(losVal !== undefined ? {los: Math.round(losVal * 1000) / 10} : {}),
     shared,

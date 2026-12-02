@@ -11,6 +11,7 @@ import {ALL_SLOTS, Database} from '../db';
 import type * as db from '../db';
 import * as arena from '../server/arena';
 import * as auth from '../server/auth';
+import * as profile from '../server/profile';
 import * as ratings from '../server/ratings';
 import * as render from '../server/render';
 import {formatPoolTeamLabel} from '../server/teams';
@@ -6911,5 +6912,78 @@ describe('CCRL/TCEC parity features', () => {
     expect(fm.topAbility).toBe('Protosynthesis');
     expect(fm.topTera).toBe('Fairy');
     expect(fm.topMoves).toEqual(['Moonblast', 'Shadow Ball']);
+  });
+
+  test('buildAgentProfileComparePayload returns correlated diffSe consistent with LOS', () => {
+    const t0 = 1_762_800_000;
+    const d = new Database(':memory:', {now: t0});
+    try {
+      d.syncLadders(undefined, t0);
+      d.syncProjectsFromYaml(
+        '- name: Anchor\n  active: 2026\n  arena: {qualified: true, owners: {anc: anc.1}}\n' +
+        '- name: Alpha\n  active: 2026\n  arena: {qualified: true, owners: {alp: alp.2}}\n' +
+        '- name: Beta\n  active: 2026\n  arena: {qualified: true, owners: {bet: bet.3}}\n',
+        undefined,
+        t0
+      );
+      const rby = d.getActiveLadderBySlot('rby')!;
+      forceLadderActive(d, rby.id);
+      const anc = d.getAgentBySlug('anchor')!;
+      const alpha = d.getAgentBySlug('alpha')!;
+      const beta = d.getAgentBySlug('beta')!;
+      for (const s of ['anchor', 'alpha', 'beta']) d.setAgentLadders(s, ['rby'], t0);
+      const mkVer = (agentId: number, ver: string) => {
+        const sub = d.createSubmission({
+          agentId, version: ver, package: 'bundle',
+          url: `https://example.com/${agentId}-${ver}.tar.gz`,
+          sha256: `${agentId}${ver}`.replace(/\W/g, '').padEnd(64, 'a'),
+          ladderIds: [rby.id], now: t0,
+        });
+        d.applySubmissionStatus({versionId: sub.id, smokeStatus: 'passed', now: t0 + 10});
+        return sub.id;
+      };
+      const vAnc = mkVer(anc.id, '1.0');
+      const vA = mkVer(alpha.id, '1.0');
+      const vB = mkVer(beta.id, '1.0');
+      d.db.prepare(
+        'UPDATE ladder_entries SET is_anchor = 1 WHERE ladder_id = ? AND version_id = ?'
+      ).run(rby.id, vAnc);
+      let seq = 0;
+      const play = (p1: number, p2: number, g1: 'W' | 'L', g2: 'W' | 'L') => {
+        d.recordCompletedMatch({
+          match: {
+            id: `cmp-${++seq}`, ladderId: rby.id, p1VersionId: p1, p2VersionId: p2,
+            seed: `1,2,3,${seq}`, game1Outcome: g1, game2Outcome: g2, category: `${g1}${g2}`,
+            game1Turns: 10, game2Turns: 10, game1EndReason: 'win', game2EndReason: 'win',
+            p1Game1PeakRam: 128, p1Game2PeakRam: 128, p2Game1PeakRam: 128, p2Game2PeakRam: 128,
+            p1Game1BankSeconds: 100, p1Game2BankSeconds: 100,
+            p2Game1BankSeconds: 100, p2Game2BankSeconds: 100,
+            p1Game1MeanTurnMillis: 10, p1Game2MeanTurnMillis: 10,
+            p2Game1MeanTurnMillis: 10, p2Game2MeanTurnMillis: 10,
+            completedAt: t0 + 100 + seq,
+          },
+        });
+      };
+      // Alpha and Beta play many games against each other and only a few against Anchor, creating
+      // strong positive posterior covariance relative to the Anchor gauge.
+      play(vA, vAnc, 'W', 'L');
+      play(vB, vAnc, 'W', 'L');
+      for (let i = 0; i < 12; i++) play(vA, vB, 'W', i % 3 === 0 ? 'L' : 'W');
+      const cmp = profile.buildAgentProfileComparePayload({
+        db: d,
+        agent: alpha,
+        ladderKey: 'rby',
+        targetVersionId: vB,
+        links: {publicDir: '', projectMeta: new Map()},
+      })!;
+      expect(cmp.diffSe).toBeDefined();
+      const uncorrelated = Math.sqrt(cmp.repSe * cmp.repSe + cmp.targetSe * cmp.targetSe);
+      expect(cmp.diffSe!).toBeLessThan(uncorrelated);
+      const expectedLos = ratings.normalCdf((cmp.repElo - cmp.targetElo) / cmp.diffSe!) * 100;
+      expect(cmp.los!).toBeCloseTo(expectedLos, 0);
+      expect(cmp.shared).toHaveLength(1);
+    } finally {
+      d.close();
+    }
   });
 });
