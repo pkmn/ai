@@ -51,9 +51,14 @@ export interface CompareSharedOpponent {
 
 export interface AgentProfileComparePayload {
   repLabel: string;
+  repName: string;
+  repVersion: string;
   repElo: number;
   repSe: number;
   targetLabel: string;
+  targetName: string;
+  targetVersion: string;
+  targetRetired?: boolean;
   targetElo: number;
   targetSe: number;
   diffSe?: number;
@@ -2015,7 +2020,7 @@ function buildProfileScript(
         }).join('');
         footHtml =
           '<tfoot><tr class="h2h-mean-row">' +
-            '<td colspan="2">Mean (' + shared.length + ' shared)</td>' +
+            '<td colspan="2">Mean <span class="muted">(' + shared.length + ' shared)</span></td>' +
             '<td class="num">' + meanA.toFixed(1) + '%</td>' +
             '<td class="num">' + meanB.toFixed(1) + '%</td>' +
             '<td class="num">' + eHtml + '</td>' +
@@ -2024,12 +2029,18 @@ function buildProfileScript(
         bodyHtml =
           '<tr><td colspan="5" class="muted empty-state">No shared opponents yet.</td></tr>';
       }
+      const formatCompareHeader = (name, version, retired) =>
+        esc(name) +
+        ' <code class="muted">' + esc(version) + '</code>' +
+        (retired ? ' <span class="muted">(retired)</span>' : '');
       tbl.innerHTML =
         '<thead><tr>' +
           '<th class="sortable" data-col="0" data-type="str">Shared Opponent</th>' +
           '<th class="num sortable" data-col="1" data-type="num">Elo</th>' +
-          '<th class="num sortable" data-col="2" data-type="num">' + esc(data.repLabel) + '</th>' +
-          '<th class="num sortable" data-col="3" data-type="num">' + esc(data.targetLabel) +
+          '<th class="num sortable" data-col="2" data-type="num">' +
+            formatCompareHeader(data.repName, data.repVersion, false) + '</th>' +
+          '<th class="num sortable" data-col="3" data-type="num">' +
+            formatCompareHeader(data.targetName, data.targetVersion, data.targetRetired) +
           '</th>' +
           '<th class="num sortable" data-col="4" data-type="num" title="Score A - Score B">' +
             'Edge</th>' +
@@ -3170,12 +3181,18 @@ export function buildAgentProfileComparePayload(opts: {
     losVal = rep.versionId === dLow ? dPair.lowLos : 1 - dPair.lowLos;
   }
 
-  const targetSuffix = target.agentId === agent.id && target.role === 'retired' ? ' (retired)' : '';
+  const targetRetired = target.agentId === agent.id && target.role === 'retired';
+  const targetSuffix = targetRetired ? ' (retired)' : '';
   return {
     repLabel: `${agent.name} ${rep.version}`,
+    repName: agent.name,
+    repVersion: rep.version,
     repElo: Math.round(rep.elo),
     repSe: Math.round(rep.se * 10) / 10,
     targetLabel: `${target.agentName} ${target.version}${targetSuffix}`,
+    targetName: target.agentName,
+    targetVersion: target.version,
+    ...(targetRetired ? {targetRetired: true} : {}),
     targetElo: Math.round(target.elo),
     targetSe: Math.round(target.se * 10) / 10,
     ...(diffSe !== undefined ? {diffSe: Math.round(diffSe * 10) / 10} : {}),

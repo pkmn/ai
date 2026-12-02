@@ -7030,13 +7030,25 @@ describe('CCRL/TCEC parity features', () => {
         expect(html).toContain('max="350"');
         expect(html).toContain('id="cmp-select"');
         expect(html).toContain('/compare.json?ladder=');
+        expect(html).toContain('.h2h-table th .muted');
 
         const cmpRes = await h.getRaw(
           `/projects/alpha/compare.json?ladder=rby&target=${vB.id}`
         );
         expect(cmpRes.status).toBe(200);
-        const cmpJson = await cmpRes.json() as {targetLabel: string; shared: unknown[]};
+        const cmpJson = await cmpRes.json() as {
+          repName: string;
+          repVersion: string;
+          targetLabel: string;
+          targetName: string;
+          targetVersion: string;
+          shared: unknown[];
+        };
+        expect(cmpJson.repName).toBe('Alpha');
+        expect(cmpJson.repVersion).toBe('1.0');
         expect(cmpJson.targetLabel).toContain('Beta');
+        expect(cmpJson.targetName).toBe('Beta');
+        expect(cmpJson.targetVersion).toBe('1.0');
         expect(Array.isArray(cmpJson.shared)).toBe(true);
 
         const badRes = await h.getRaw('/projects/alpha/compare.json?ladder=rby&target=999999');
