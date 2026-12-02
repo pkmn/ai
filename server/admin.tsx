@@ -439,7 +439,7 @@ ${render.buildAiPanelClientJs()}
 
             const confirmBtn = document.createElement('button');
             confirmBtn.type = 'button';
-            confirmBtn.className = 'btn-sm btn-danger confirm-retire';
+            confirmBtn.className = 'btn-sm btn-danger inline-confirm confirm-retire';
             confirmBtn.textContent = 'Confirm retire';
 
             const cancelBtn = document.createElement('button');
@@ -483,7 +483,7 @@ ${render.buildAiPanelClientJs()}
 
             const confirmBtn = document.createElement('button');
             confirmBtn.type = 'button';
-            confirmBtn.className = 'btn-sm btn-danger confirm-discard';
+            confirmBtn.className = 'btn-sm btn-danger inline-confirm confirm-discard';
             confirmBtn.textContent = 'Confirm discard';
 
             const cancelBtn = document.createElement('button');
@@ -526,7 +526,7 @@ ${render.buildAiPanelClientJs()}
 
             const confirmBtn = document.createElement('button');
             confirmBtn.type = 'button';
-            confirmBtn.className = 'btn-sm btn-danger confirm-wipe';
+            confirmBtn.className = 'btn-sm btn-danger inline-confirm confirm-wipe';
             confirmBtn.textContent = 'Confirm wipe';
 
             const cancelBtn = document.createElement('button');
@@ -579,7 +579,7 @@ ${render.buildAiPanelClientJs()}
 
             const confirmBtn = document.createElement('button');
             confirmBtn.type = 'button';
-            confirmBtn.className = 'btn-sm btn-danger confirm-quarantine';
+            confirmBtn.className = 'btn-sm btn-danger inline-confirm confirm-quarantine';
             confirmBtn.textContent = 'Confirm';
 
             const cancelBtn = document.createElement('button');
@@ -780,7 +780,10 @@ ${render.buildAiPanelClientJs()}
           const curDetail = tbody.querySelector('tr[data-detail-for="' + slug + '"]');
           const nextDetail = tmp.querySelector('tr[data-detail-for="' + slug + '"]');
           if (curDetail && nextDetail) {
-            if (curDetail.querySelector('.inline-confirm, tr.battle-row.expanded')) continue;
+            if (curDetail.querySelector(
+              '.inline-confirm, button[data-action="unquarantine"]:disabled, ' +
+              'tr.battle-row.expanded'
+            )) continue;
             const curCell = curDetail.cells[0], nextCell = nextDetail.cells[0];
             if (curCell && nextCell && curCell.innerHTML !== nextCell.innerHTML) {
               curCell.innerHTML = nextCell.innerHTML;

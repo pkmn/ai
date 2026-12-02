@@ -2860,6 +2860,17 @@ describe('/admin dashboard & API', () => {
     })).text();
     expect(html).toContain('querySelector(\'tr.ladder-live-detail:not(.hide) .live-panel\')');
   });
+
+  test('marks inline confirmation buttons so SSE project refreshes preserve them', async () => {
+    const html = await (await fetch(`${baseUrl}/admin/`, {
+      headers: {Cookie: cookieFor('scheibo')},
+    })).text();
+    expect(html).toContain('inline-confirm confirm-retire');
+    expect(html).toContain('inline-confirm confirm-discard');
+    expect(html).toContain('inline-confirm confirm-wipe');
+    expect(html).toContain('inline-confirm confirm-quarantine');
+    expect(html).toContain('button[data-action="unquarantine"]:disabled');
+  });
 });
 
 describe('/admin recent wiki edits', () => {
