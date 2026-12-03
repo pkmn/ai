@@ -81,7 +81,7 @@ Scripts load root `.env` via `--env-file-if-exists=.env`. All secrets are option
 | `GITHUB_CLIENT_ID` / `_SECRET` | unset | GitHub OAuth2 (`/auth/github`). |
 | `GITHUB_TOKEN` | unset | Optional GitHub token for `/admin/` registration issue polling (unauthenticated `If-None-Match` works by default). |
 | `DISCORD_CLIENT_ID` / `_SECRET` | unset | Discord OAuth2 (`/auth/discord`). |
-| `DISCORD_BOT_TOKEN` | unset | Role sync, `/define` interactions, chat log archival, and DMs. |
+| `DISCORD_BOT_TOKEN` | unset | Role sync, `/define`/`/faq`/`/watch` interactions, chat log archival, and DMs. |
 | `VGC_BOT_TOKEN` | unset | Partner API bearer token for `vgc.bot` / `pkmn.bot` `#1` Discord roles. |
 | `SMOGON_TOKEN` | unset | Optional XenForo API/session token for `server/smogon.ts`. |
 

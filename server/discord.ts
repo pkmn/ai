@@ -40,6 +40,20 @@ export const COMMANDS = [
   },
   {
     type: 1,
+    name: 'faq',
+    description: 'Look up a frequently asked question',
+    options: [
+      {
+        type: 3,
+        name: 'topic',
+        description: 'FAQ topic to look up',
+        required: true,
+        autocomplete: true,
+      },
+    ],
+  },
+  {
+    type: 1,
     name: 'watch',
     description: 'Get a one-shot DM when an agent or matchup goes live',
     options: [
@@ -68,6 +82,8 @@ export const COMMANDS = [
   },
 ];
 
+export type FaqEntry = string | {answer: string; aliases?: string[]};
+
 export interface Config {
   guild: string;
   channel?: string;
@@ -75,6 +91,7 @@ export interface Config {
   staff?: string[];
   pins?: string[];
   ladders: {[ladder: string]: string};
+  faq?: Record<string, FaqEntry>;
 }
 
 export interface Leader {
@@ -223,6 +240,7 @@ export interface LiveTournamentGameSnapshot {
 
 export interface InteractionContext {
   db?: db.Database;
+  faq?: Record<string, FaqEntry>;
   getLiveMatch?: () => LiveMatchSnapshot | undefined;
   getLiveTournamentGames?: () => LiveTournamentGameSnapshot[];
   nowSeconds?: () => number;
@@ -2336,6 +2354,148 @@ export function autocompleteGlossary(
   return choices;
 }
 
+interface NormalizedFaqEntry {
+  topic: string;
+  answer: string;
+  aliases: string[];
+}
+
+function normalizeFaqEntry(topic: string, entry: FaqEntry): NormalizedFaqEntry {
+  return typeof entry === 'string'
+    ? {topic, answer: entry, aliases: []}
+    : {topic, answer: entry.answer, aliases: entry.aliases ?? []};
+}
+
+function normalizeFaqEntries(faq: Record<string, FaqEntry>): NormalizedFaqEntry[] {
+  return Object.entries(faq)
+    .map(([topic, entry]) => normalizeFaqEntry(topic, entry))
+    .sort((a, b) => a.topic.toLocaleLowerCase().localeCompare(b.topic.toLocaleLowerCase()));
+}
+
+export function formatFaq(raw: string): string {
+  const blocks = raw.trim().split(/\n\s*\n/).map(block => {
+    const trimmed = block.trim();
+    if (trimmed.startsWith('```')) return trimmed;
+    if (trimmed.startsWith('>')) {
+      return `> ${trimmed.replace(/^>\s?/, '').replace(/\s*\n(?:>\s?)?\s*/g, ' ')}`;
+    }
+    if (/^\s*(?:-\s+|\d+\.\s+)/.test(block)) {
+      return trimmed
+        .split(/\n(?=\s*(?:-\s+|\d+\.\s+))/)
+        .map(item => item.trim().replace(/^(-|\d+\.)\s+/, '$1 ').replace(/\s*\n\s*/g, ' '))
+        .join('\n');
+    }
+    return trimmed.replace(/\s*\n\s*/g, ' ');
+  });
+  return blocks.join('\n\n');
+}
+
+export function formatFaqReply(topic: string, raw: string): string {
+  const body = formatFaq(raw);
+  const sep = /^(?:(?:[-*]|\d+\.)\s|```|>)/.test(body) ? '\n' : ': ';
+  const full = `**${topic}**${sep}${body}`;
+  if (full.length <= DISCORD_MAX_MESSAGE_LEN) return full;
+  const suffix = '…';
+  const head = full.slice(0, Math.max(0, DISCORD_MAX_MESSAGE_LEN - suffix.length)).trimEnd();
+  return `${head}${suffix}`;
+}
+
+export function lookupFaq(
+  query: string,
+  faq: Record<string, FaqEntry>
+): {topic: string; answer: string} | undefined {
+  const q = query.trim();
+  if (!q) return undefined;
+  if (Object.prototype.hasOwnProperty.call(faq, q)) {
+    const {topic, answer} = normalizeFaqEntry(q, faq[q]);
+    return {topic, answer};
+  }
+  const entries = normalizeFaqEntries(faq);
+  const lower = q.toLowerCase();
+  const slug = util.slugify(q).toLowerCase();
+  const id = util.toID(q);
+
+  const match =
+    entries.find(e => e.topic.toLowerCase() === lower) ??
+    (slug ? entries.find(e => util.slugify(e.topic).toLowerCase() === slug) : undefined) ??
+    (id ? entries.find(e => util.toID(e.topic) === id) : undefined);
+  if (match) return {topic: match.topic, answer: match.answer};
+
+  const aliasMatch =
+    entries.find(e => e.aliases.some(a => a.toLowerCase() === lower)) ??
+    (slug
+      ? entries.find(e => e.aliases.some(a => util.slugify(a).toLowerCase() === slug))
+      : undefined) ??
+    (id ? entries.find(e => e.aliases.some(a => util.toID(a) === id)) : undefined);
+  if (aliasMatch) return {topic: aliasMatch.topic, answer: aliasMatch.answer};
+
+  const prefixTopic = entries.find(
+    e => e.topic.toLowerCase().startsWith(lower) || Boolean(id && util.toID(e.topic).startsWith(id))
+  );
+  if (prefixTopic) return {topic: prefixTopic.topic, answer: prefixTopic.answer};
+
+  const prefixAlias = entries.find(e => e.aliases.some(
+    a => a.toLowerCase().startsWith(lower) || Boolean(id && util.toID(a).startsWith(id))
+  ));
+  if (prefixAlias) return {topic: prefixAlias.topic, answer: prefixAlias.answer};
+
+  return undefined;
+}
+
+export function autocompleteFaq(
+  query: string,
+  faq: Record<string, FaqEntry>
+): Array<{name: string; value: string}> {
+  const entries = normalizeFaqEntries(faq);
+  const q = query.trim();
+  if (!q) {
+    return entries.slice(0, 25).map(e => ({name: e.topic.slice(0, 100), value: e.topic}));
+  }
+
+  const lower = q.toLowerCase();
+  const id = util.toID(q);
+  const choices: Array<{name: string; value: string}> = [];
+  const seen = new Set<string>();
+
+  const add = (name: string, value: string) => {
+    if (seen.has(value) || choices.length >= 25) return;
+    seen.add(value);
+    choices.push({name: name.slice(0, 100), value});
+  };
+
+  for (const e of entries) {
+    if (e.topic.toLowerCase().startsWith(lower) || (id && util.toID(e.topic).startsWith(id))) {
+      add(e.topic, e.topic);
+    }
+  }
+  for (const e of entries) {
+    for (const a of e.aliases) {
+      if (a.toLowerCase().startsWith(lower) || (id && util.toID(a).startsWith(id))) {
+        add(`${a} (${e.topic})`, e.topic);
+      }
+    }
+  }
+  for (const e of entries) {
+    if (e.topic.toLowerCase().includes(lower) || (id && util.toID(e.topic).includes(id))) {
+      add(e.topic, e.topic);
+    }
+  }
+  for (const e of entries) {
+    for (const a of e.aliases) {
+      if (a.toLowerCase().includes(lower) || (id && util.toID(a).includes(id))) {
+        add(`${a} (${e.topic})`, e.topic);
+      }
+    }
+  }
+  for (const e of entries) {
+    if (e.answer.toLowerCase().includes(lower)) {
+      add(e.topic, e.topic);
+    }
+  }
+
+  return choices;
+}
+
 const WATCH_ARM_PREFIX = 'watch:arm:';
 const WATCH_CANCEL_PREFIX = 'watch:cancel:';
 const WATCH_CLEAR_ID = 'watch:clear';
@@ -3086,9 +3246,19 @@ export function handleInteraction(
 
   const cmd = interaction.data?.name;
   const termOpt = interaction.data?.options?.find(o => o.name === 'term')?.value ?? '';
+  const topicOpt = interaction.data?.options?.find(o => o.name === 'topic')?.value ?? '';
 
   if (interaction.type === 4 && cmd === 'define') {
     const choices = autocompleteGlossary(termOpt, glossary);
+    return {
+      status: 200,
+      headers: jsonHeaders,
+      body: JSON.stringify({type: 8, data: {choices}}),
+    };
+  }
+
+  if (interaction.type === 4 && cmd === 'faq') {
+    const choices = autocompleteFaq(topicOpt, ctx.faq ?? {});
     return {
       status: 200,
       headers: jsonHeaders,
@@ -3145,6 +3315,31 @@ export function handleInteraction(
         },
       }),
     };
+  }
+
+  if (interaction.type === 2 && cmd === 'faq') {
+    const faq = ctx.faq ?? {};
+    const found = lookupFaq(topicOpt, faq);
+    if (found) {
+      return {
+        status: 200,
+        headers: jsonHeaders,
+        body: JSON.stringify({
+          type: 4,
+          data: {
+            content: formatFaqReply(found.topic, found.answer),
+            flags: 4,
+          },
+        }),
+      };
+    }
+    const safeTopic = topicOpt.replace(/[`\r\n]+/g, ' ').trim().slice(0, 100);
+    const topics = Object.keys(faq)
+      .sort((a, b) => a.toLocaleLowerCase().localeCompare(b.toLocaleLowerCase()))
+      .map(t => `\`${t}\``)
+      .join(', ');
+    const hint = topics ? ` Available topics: ${topics}.` : '';
+    return ephemeralReply(`Unknown FAQ topic: \`${safeTopic}\`.${hint}`);
   }
 
   if (interaction.type === 2 && cmd === 'watch') {
@@ -3383,6 +3578,16 @@ export function register(app: polka.Polka, options: Options): Handle {
   } catch (err) {
     console.error('Error loading glossary:', err);
   }
+  let faq: Record<string, FaqEntry> = {};
+  const currentFaq = (): Record<string, FaqEntry> => {
+    try {
+      faq = loadConfig().faq ?? {};
+    } catch (err) {
+      console.error('Error loading Discord FAQ config:', err);
+    }
+    return faq;
+  };
+  currentFaq();
   const startedAtSeconds = Math.floor(Date.now() / 1000);
   let agentDiscordMembers: ReadonlyMap<number, AgentDiscordMember[]> = new Map();
   let stopped = false;
@@ -3477,6 +3682,7 @@ export function register(app: polka.Polka, options: Options): Handle {
       if (!verifyKey) await verifyKeyReady;
       const result = handleInteraction(rawBody, req.headers, verifyKey, glossary, {
         db: options.db,
+        faq: currentFaq(),
         getLiveMatch: options.getLiveMatch,
         getLiveTournamentGames: options.getLiveTournamentGames,
       });
