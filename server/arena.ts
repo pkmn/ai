@@ -960,7 +960,7 @@ export function formatToLadderSlot(format: string): db.LadderSlot | undefined {
   if (f.startsWith('gen1ou')) return 'rby';
   if (f.startsWith('gen3ou')) return 'adv';
   if (f.startsWith('gen9ou')) return 'sv';
-  if (f.startsWith('gen9random')) return 'rand';
+  if (f.startsWith('gen9randombattle')) return 'rand';
   if (f.includes('vgc')) return 'vgc';
   return undefined;
 }

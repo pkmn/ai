@@ -7331,6 +7331,17 @@ describe('context-aware profile ladder deep links', () => {
       .toBe('/projects/#catalog-only');
   });
 
+  test('formatToLadderSlot excludes random doubles from the singles rand slot', () => {
+    expect(arena.formatToLadderSlot('gen1ou')).toBe('rby');
+    expect(arena.formatToLadderSlot('gen3ou@@@Standard')).toBe('adv');
+    expect(arena.formatToLadderSlot('gen9ou')).toBe('sv');
+    expect(arena.formatToLadderSlot('gen9randombattle')).toBe('rand');
+    expect(arena.formatToLadderSlot('gen9randombattle@@@Max Team Size = 6')).toBe('rand');
+    expect(arena.formatToLadderSlot('gen9randomdoublesbattle')).toBeUndefined();
+    expect(arena.formatToLadderSlot('gen9championsvgc2026regmc')).toBe('vgc');
+    expect(arena.formatToLadderSlot('gen9doublesou')).toBeUndefined();
+  });
+
   test('links VGC ladder standings to #vgc', async () => {
     const html = await h.getText('/arena/ladders/vgc/');
     expect(html).toContain('href="/projects/incin/#vgc"');
