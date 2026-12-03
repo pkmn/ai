@@ -1754,6 +1754,103 @@ export function buildMatchmakingSnapshot(
   };
 }
 
+export function projectArenaLadderPrecision(
+  database: db.Database,
+  opts: {
+    targetLadderIds?: ReadonlySet<string>;
+    nowSeconds: number;
+    preloaded?: ReadonlyMap<string, {
+      entries: db.LeaderboardEntryView[];
+      pairs: db.PairAggregateRow[];
+    }>;
+  }
+): Map<string, Map<number, ratings.EloPrecisionProjection>> {
+  const {targetLadderIds, nowSeconds, preloaded} = opts;
+  const candidateLadders = database.getPlayableLadders().filter(
+    l => l.status === 'active' || l.status === 'settling'
+  );
+  if (candidateLadders.length === 0) return new Map();
+  if (targetLadderIds && !candidateLadders.some(l => targetLadderIds.has(l.id))) {
+    return new Map();
+  }
+
+  const candidateIds = candidateLadders.map(l => l.id);
+  const seqSummary = database.getLadderMatchSequenceSummary(candidateIds);
+  const throughput = database.getArenaThroughputStats(candidateIds, nowSeconds);
+  const rolloutLadders: ratings.PrecisionRolloutLadder[] = [];
+
+  for (const ladder of candidateLadders) {
+    const cached = preloaded?.get(ladder.id);
+    const entries = cached?.entries ?? database.getLeaderboardEntries(ladder.id);
+    const pairAggs = cached?.pairs ?? database.getPairAggregatesForLadder(ladder.id);
+    const playableAgents = ladder.team === 'pools'
+      ? new Set(entries.filter(e => e.role !== 'retired').map(e => e.agentId))
+      : undefined;
+    const rosterIds = ladder.team === 'pools'
+      ? new Set(
+        database.getPlayableRosterForLadder(ladder.id, ladder.status, playableAgents)
+          .map(r => r.agentId)
+      )
+      : undefined;
+
+    const indexByVersion = new Map<number, number>();
+    const agents: ratings.PrecisionRolloutAgent[] = [];
+    for (const e of entries) {
+      if (e.role !== 'champion' && e.role !== 'challenger') continue;
+      if (rosterIds && !rosterIds.has(e.agentId)) continue;
+      indexByVersion.set(e.versionId, agents.length);
+      agents.push({
+        versionId: e.versionId,
+        agentId: e.agentId,
+        elo: e.elo,
+        se: e.se,
+        matches: e.matches,
+        ...(e.settledAt !== undefined ? {settledAt: e.settledAt} : {}),
+        isAnchor: e.isAnchor,
+      });
+    }
+
+    let totalSweeps = 0;
+    let totalHalf = 0;
+    let totalSplits = 0;
+    const pairMatches: Array<{i: number; j: number; matches: number}> = [];
+    for (const p of pairAggs) {
+      totalSweeps += p.ww + p.ll;
+      totalHalf += p.wt + p.tl;
+      totalSplits += p.split;
+      const n = p.ww + p.wt + p.split + p.tl + p.ll;
+      if (n <= 0) continue;
+      const i = indexByVersion.get(p.lowVersionId);
+      const j = indexByVersion.get(p.highVersionId);
+      if (i === undefined || j === undefined || i === j) continue;
+      pairMatches.push({i, j, matches: n});
+    }
+
+    const nu0 = Math.max(2.0, (2 * (totalSplits + 1)) / (totalSweeps + 1));
+    const nu1 = totalHalf / (totalSweeps + 1);
+    const secondsPerMatch = throughput.secondsPerMatchByLadder.get(ladder.id);
+
+    rolloutLadders.push({
+      id: ladder.id,
+      status: ladder.status as 'active' | 'settling',
+      minAgents: ladder.min,
+      lastMatchNumber: seqSummary.lastMatchByLadder[ladder.id] ?? 0,
+      ...(secondsPerMatch !== undefined ? {secondsPerMatch} : {}),
+      nu0,
+      nu1,
+      agents,
+      pairMatches,
+    });
+  }
+
+  return ratings.projectArenaEloPrecision({
+    ladders: rolloutLadders,
+    globalMatchCount: seqSummary.globalMatchCount,
+    nowSeconds,
+    targetLadderIds,
+  });
+}
+
 function validateControlPlaneServerUrl(rawUrl: string): string {
   const trimmed = rawUrl.replace(/\/+$/, '');
   const parsed = new URL(trimmed);

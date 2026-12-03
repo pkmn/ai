@@ -10,7 +10,6 @@ import {
   RANKED_MIN_MATCHES,
   SETTLED_MAX_SE,
   SETTLED_MIN_MATCHES,
-  estimateVersionMatchesPerDay,
   loadLadderPools,
 } from '../db';
 import type * as db from '../db';
@@ -3040,33 +3039,22 @@ export function register(app: polka.Polka, options: Options) {
     const liveDiagnostic = options.arena?.getLiveDiagnostic(agent.id);
 
     const settlementEtas = new Map<string, SettlementEta>();
-    const unsettledLadderIds = [
-      ...new Set(
-        activeEntries
-          .filter(
-            e => e.settledAt === undefined &&
-              (e.matches < SETTLED_MIN_MATCHES || e.se > SETTLED_MAX_SE) &&
-              (e.ladderStatus === 'active' || e.ladderStatus === 'settling')
-          )
-          .map(e => e.ladderId)
-      ),
-    ];
-    for (const ladderId of unsettledLadderIds) {
-      const tp = db.getLadderThroughputStats(ladderId, now);
-      for (const e of activeEntries) {
-        if (e.ladderId !== ladderId) continue;
-        if (
-          e.settledAt !== undefined ||
-          (e.matches >= SETTLED_MIN_MATCHES && e.se <= SETTLED_MAX_SE)
-        ) {
-          continue;
-        }
-        const rate = estimateVersionMatchesPerDay(tp, e.versionId);
-        const proj = ratings.projectEloPrecision({
+    const unsettledEntries = activeEntries.filter(
+      e => e.settledAt === undefined &&
+        (e.matches < SETTLED_MIN_MATCHES || e.se > SETTLED_MAX_SE) &&
+        (e.ladderStatus === 'active' || e.ladderStatus === 'settling')
+    );
+    if (unsettledEntries.length > 0) {
+      const targetLadderIds = new Set(unsettledEntries.map(e => e.ladderId));
+      const projected = arena.projectArenaLadderPrecision(db, {
+        targetLadderIds,
+        nowSeconds: now,
+      });
+      for (const e of unsettledEntries) {
+        const proj = projected.get(e.ladderId)?.get(e.versionId) ?? ratings.projectEloPrecision({
           matches: e.matches,
           se: e.se,
           settledAt: e.settledAt,
-          matchesPerDay: rate,
           nowSeconds: now,
         });
         settlementEtas.set(`${e.ladderId}:${e.versionId}`, {

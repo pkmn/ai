@@ -6,7 +6,6 @@ import {
   AVATARS_DIR,
   RANKED_MAX_SE,
   RANKED_MIN_MATCHES,
-  estimateVersionMatchesPerDay,
   snapshotBucketAt,
 } from '../db';
 import type * as db from '../db';
@@ -860,12 +859,19 @@ function renderVersionsPane(opts: {
           const customDefaultCi = proj
             ? Math.min(350, Math.max(5, Math.floor((proj.ci95 - 1) / 5) * 5))
             : 30;
-          const customNeeded = proj
-            ? ratings.projectMatchesForCi95(e.matches, e.se, proj.infoPerMatch, customDefaultCi)
-            : 0;
-          const customEstAt = proj?.matchesPerDay && customNeeded > 0
-            ? nowSec + Math.round((customNeeded / proj.matchesPerDay) * 86400)
+          const customEval = proj
+            ? ratings.evaluatePrecisionCurve(proj, customDefaultCi, nowSec)
             : undefined;
+          const customNeeded = customEval?.matchesNeeded ?? 0;
+          const customEstAt = customEval?.estimatedAt;
+          const curveAttr = proj?.curve && proj.curve.length > 1
+            ? proj.curve.map(pt => {
+              const days = pt.estimatedDays !== undefined ? pt.estimatedDays.toFixed(2) : '';
+              return `${pt.se.toFixed(2)},${pt.matchesNeeded},${days}`;
+            }).join(';')
+            : undefined;
+          const tailInfo = proj?.tailInfoPerMatch ?? proj?.infoPerMatch;
+          const tailRate = proj?.tailMatchesPerDay ?? proj?.matchesPerDay;
           const detailGridClass = proj ? 'battle-detail-grid precision-grid' : 'battle-detail-grid';
 
           return [
@@ -1024,8 +1030,9 @@ function renderVersionsPane(opts: {
                               value={customDefaultCi}
                               aria-label='Target 95% confidence interval in Elo'
                               data-se={e.se.toFixed(3)}
-                              data-info={proj.infoPerMatch.toExponential(6)}
-                              data-rate={proj.matchesPerDay?.toFixed(4) ?? ''}
+                              data-info={(tailInfo ?? proj.infoPerMatch).toExponential(6)}
+                              data-rate={tailRate?.toFixed(4) ?? ''}
+                              data-curve={curveAttr}
                               data-now={nowSec}
                             />{' '}
                             Elo
@@ -2452,16 +2459,53 @@ function buildProfileScript(
         const rate = Number(inp.dataset.rate) || 0;
         const nowTs = Number(inp.dataset.now) || Math.floor(Date.now() / 1000);
         const seT = Math.max(1, ciVal / 1.96);
-        const precNow = 1 / Math.max(1, seNow * seNow);
+        if (seNow <= seT) {
+          out.innerHTML = '<span class="yes">Reached</span>';
+          return;
+        }
         const precT = 1 / (seT * seT);
-        const need = precT > precNow ? Math.ceil((precT - precNow) / Math.max(1e-6, info)) : 0;
+        let need = 0;
+        let estDays = null;
+        const rawCurve = inp.dataset.curve || '';
+        const pts = rawCurve ? rawCurve.split(';').map(s => {
+          const p = s.split(',');
+          return {se: Number(p[0]), m: Number(p[1]), d: p[2] === '' ? null : Number(p[2])};
+        }).filter(pt => Number.isFinite(pt.se) && Number.isFinite(pt.m)) : [];
+        if (pts.length > 1) {
+          let hit = false;
+          for (let i = 1; i < pts.length; i++) {
+            const prev = pts[i - 1], curr = pts[i];
+            if (curr.se <= seT) {
+              const p0 = 1 / Math.max(1, prev.se * prev.se);
+              const p1 = 1 / Math.max(1, curr.se * curr.se);
+              const f = p1 > p0 ? Math.max(0, Math.min(1, (precT - p0) / (p1 - p0))) : 1;
+              need = Math.max(1, Math.ceil(prev.m + f * (curr.m - prev.m)));
+              if (prev.d !== null && curr.d !== null) estDays = prev.d + f * (curr.d - prev.d);
+              hit = true;
+              break;
+            }
+          }
+          if (!hit) {
+            const last = pts[pts.length - 1];
+            const precLast = 1 / Math.max(1, last.se * last.se);
+            const extra = precT > precLast
+              ? Math.ceil((precT - precLast) / Math.max(1e-6, info))
+              : 0;
+            need = last.m + extra;
+            if (last.d !== null && rate > 0) estDays = last.d + extra / rate;
+          }
+        } else {
+          const precNow = 1 / Math.max(1, seNow * seNow);
+          need = precT > precNow ? Math.ceil((precT - precNow) / Math.max(1e-6, info)) : 0;
+          if (rate > 0 && need > 0) estDays = need / rate;
+        }
         if (need <= 0) {
           out.innerHTML = '<span class="yes">Reached</span>';
           return;
         }
         let html = '<strong>+' + need + '</strong>';
-        if (rate > 0) {
-          const estEpoch = nowTs + Math.round((need / rate) * 86400);
+        if (estDays !== null && Number.isFinite(estDays) && estDays > 0) {
+          const estEpoch = nowTs + Math.round(estDays * 86400);
           const d = new Date(estEpoch * 1000);
           const pad2 = n => (n < 10 ? '0' : '') + n;
           const dateStr = d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
@@ -2945,20 +2989,27 @@ function buildLadderProfileBundle(opts: {
 
   const projections = new Map<number, ratings.EloPrecisionProjection>();
   if (l.status === 'active' || l.status === 'settling') {
-    const tp = db.getLadderThroughputStats(l.id, nowSec);
-    for (const e of agentEntries) {
-      if ((e.role !== 'champion' && e.role !== 'challenger') || e.isAnchor) continue;
-      const rate = estimateVersionMatchesPerDay(tp, e.versionId);
-      projections.set(
-        e.versionId,
-        ratings.projectEloPrecision({
-          matches: e.matches,
-          se: e.se,
-          settledAt: e.settledAt,
-          matchesPerDay: rate,
-          nowSeconds: nowSec,
-        })
-      );
+    const activeNonAnchor = agentEntries.filter(
+      e => (e.role === 'champion' || e.role === 'challenger') && !e.isAnchor
+    );
+    if (activeNonAnchor.length > 0) {
+      const preloaded = new Map([[l.id, {entries: allEntries, pairs: loadAllPairs()}]]);
+      const projected = arena.projectArenaLadderPrecision(db, {
+        targetLadderIds: new Set([l.id]),
+        nowSeconds: nowSec,
+        preloaded,
+      }).get(l.id);
+      for (const e of activeNonAnchor) {
+        projections.set(
+          e.versionId,
+          projected?.get(e.versionId) ?? ratings.projectEloPrecision({
+            matches: e.matches,
+            se: e.se,
+            settledAt: e.settledAt,
+            nowSeconds: nowSec,
+          })
+        );
+      }
     }
   }
 

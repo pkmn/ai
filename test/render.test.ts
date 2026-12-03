@@ -7027,6 +7027,7 @@ describe('CCRL/TCEC parity features', () => {
         const html = await h.getText('/projects/alpha/');
         expect(html).toContain('Precision ETA');
         expect(html).toContain('precision-ci-input');
+        expect(html).toContain('data-curve="');
         expect(html).toContain('max="350"');
         expect(html).toContain('id="cmp-select"');
         expect(html).toContain('/compare.json?ladder=');
