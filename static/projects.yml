@@ -705,6 +705,8 @@
 - name: incinference
   active: 2026 # July 29
   engine:
+    - name: pkmn
+      url: https://github.com/pkmn/engine
     - name: poke-engine-doubles
       url: https://github.com/pmariglia/poke-engine-doubles
   language: [Python, Rust]
