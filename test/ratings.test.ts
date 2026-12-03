@@ -1333,4 +1333,187 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
     expect(skewed.winPercent).toBeCloseTo(75, 10);
     expect(skewed.pValue).toBeCloseTo(2 / 1024, 12);
   });
+
+  test('projectArenaEloPrecision converges top-ranked entrants faster than bottom-ranked', () => {
+    const now = 1_762_800_000;
+    const agents: ratings.PrecisionRolloutAgent[] = [];
+    for (let i = 0; i < 12; i++) {
+      agents.push({
+        versionId: i + 1,
+        agentId: i + 1,
+        elo: 1800 - i * 55,
+        se: 28,
+        matches: 40,
+        settledAt: now - 86400,
+      });
+    }
+    const pairMatches: Array<{i: number; j: number; matches: number}> = [];
+    for (let i = 0; i < agents.length; i++) {
+      for (let j = i + 1; j < agents.length; j++) {
+        pairMatches.push({i, j, matches: 3});
+      }
+    }
+    const projected = ratings.projectArenaEloPrecision({
+      ladders: [{
+        id: 'rby',
+        status: 'active',
+        minAgents: 2,
+        lastMatchNumber: 100,
+        secondsPerMatch: 3600,
+        agents,
+        pairMatches,
+      }],
+      globalMatchCount: 100,
+      nowSeconds: now,
+    });
+    const byVer = projected.get('rby')!;
+    const top = byVer.get(1)!;
+    const bottom = byVer.get(12)!;
+    const top30 = top.targets.find(t => t.ci95 === 30)!;
+    const bot30 = bottom.targets.find(t => t.ci95 === 30)!;
+    expect(top30.estimatedDays).toBeDefined();
+    expect(bot30.estimatedDays).toBeDefined();
+    expect(top30.estimatedDays!).toBeLessThan(bot30.estimatedDays! * 0.7);
+    expect(top.matchesPerDay!).toBeGreaterThan(bottom.matchesPerDay! * 1.4);
+  });
+
+  test('projectArenaEloPrecision captures newcomer burst before post-burst slowdown', () => {
+    const now = 1_762_800_000;
+    const agents: ratings.PrecisionRolloutAgent[] = [];
+    for (let i = 0; i < 10; i++) {
+      agents.push({
+        versionId: i + 1,
+        agentId: i + 1,
+        elo: 1750 - i * 50,
+        se: 22,
+        matches: 80,
+        settledAt: now - 7 * 86400,
+      });
+    }
+    // Bottom-ranked newcomer: huge initial σ (high UCB rank) that collapses after settling.
+    agents.push({
+      versionId: 11,
+      agentId: 11,
+      elo: 1250,
+      se: 350,
+      matches: 0,
+    });
+    const projected = ratings.projectArenaEloPrecision({
+      ladders: [{
+        id: 'adv',
+        status: 'active',
+        minAgents: 2,
+        lastMatchNumber: 200,
+        secondsPerMatch: 1800,
+        agents,
+        pairMatches: [],
+      }],
+      globalMatchCount: 200,
+      nowSeconds: now,
+    });
+    const newcomer = projected.get('adv')!.get(11)!;
+    expect(newcomer.settled).toBe(false);
+    expect(newcomer.settlementMatchesNeeded).toBeGreaterThanOrEqual(ratings.SETTLED_MIN_MATCHES);
+    expect(newcomer.settlementDays).toBeDefined();
+    expect(newcomer.tailMatchesPerDay).toBeDefined();
+    // Settlement burst rate exceeds post-burst tail rate once its UCB rank collapses, and early
+    // burst points on the curve arrive far faster than the post-burst tail.
+    expect(newcomer.matchesPerDay!).toBeGreaterThan(newcomer.tailMatchesPerDay!);
+    expect(newcomer.curve?.length).toBeGreaterThan(2);
+    const earlyPt = newcomer.curve![1];
+    expect(earlyPt.matchesNeeded / earlyPt.estimatedDays!).toBeGreaterThan(
+      newcomer.tailMatchesPerDay! * 2
+    );
+
+    const midEval = ratings.evaluatePrecisionCurve(newcomer, 35, now);
+    const deepEval = ratings.evaluatePrecisionCurve(newcomer, 10, now);
+    expect(midEval.matchesNeeded).toBeGreaterThan(0);
+    expect(deepEval.matchesNeeded).toBeGreaterThan(midEval.matchesNeeded);
+    expect(deepEval.estimatedAt!).toBeGreaterThan(midEval.estimatedAt!);
+  });
+
+  test('projectArenaEloPrecision surges capacity to ladder with newcomer under aging', () => {
+    const now = 1_762_800_000;
+    const settledField = (baseId: number): ratings.PrecisionRolloutAgent[] => [
+      {versionId: baseId, agentId: baseId, elo: 1600, se: 20, matches: 100, settledAt: now - 86400},
+      {
+        versionId: baseId + 1,
+        agentId: baseId + 1,
+        elo: 1500,
+        se: 20,
+        matches: 100,
+        settledAt: now - 86400,
+      },
+      {
+        versionId: baseId + 2,
+        agentId: baseId + 2,
+        elo: 1400,
+        se: 20,
+        matches: 100,
+        settledAt: now - 86400,
+      },
+    ];
+    const rbyAgents = [
+      ...settledField(1),
+      {versionId: 4, agentId: 4, elo: 1550, se: 350, matches: 0},
+    ];
+    const svAgents = settledField(10);
+    const projected = ratings.projectArenaEloPrecision({
+      ladders: [
+        {
+          id: 'rby',
+          status: 'active',
+          minAgents: 2,
+          lastMatchNumber: 50,
+          secondsPerMatch: 3600,
+          agents: rbyAgents,
+          pairMatches: [],
+        },
+        {
+          id: 'sv',
+          status: 'active',
+          minAgents: 2,
+          lastMatchNumber: 50,
+          secondsPerMatch: 3600,
+          agents: svAgents,
+          pairMatches: [],
+        },
+      ],
+      globalMatchCount: 50,
+      nowSeconds: now,
+    });
+    const newcomer = projected.get('rby')!.get(4)!;
+    // With 24 matches/day arena-wide and cross-ladder surge, newcomer should settle well before
+    // a naive 50/50 split would allow.
+    expect(newcomer.settlementDays!).toBeLessThan(newcomer.settlementMatchesNeeded / 12);
+    expect(projected.get('sv')!.get(10)!.matchesPerDay).toBeGreaterThan(0);
+  });
+
+  test('projectArenaEloPrecision stops settling ladders once all entrants settle', () => {
+    const now = 1_762_800_000;
+    const projected = ratings.projectArenaEloPrecision({
+      ladders: [{
+        id: 'vgc',
+        status: 'settling',
+        minAgents: 4,
+        lastMatchNumber: 20,
+        secondsPerMatch: 3600,
+        agents: [
+          {versionId: 1, agentId: 1, elo: 1600, se: 24, matches: 40, settledAt: now - 86400},
+          {versionId: 2, agentId: 2, elo: 1550, se: 35, matches: 20},
+        ],
+        pairMatches: [],
+      }],
+      globalMatchCount: 20,
+      nowSeconds: now,
+    });
+    const settledVet = projected.get('vgc')!.get(1)!;
+    const unsettled = projected.get('vgc')!.get(2)!;
+    expect(unsettled.settlementAt).toBeDefined();
+    // Settling ladder archives right after version 2 settles, so version 1's unreached ±20 target
+    // should not extrapolate a date past archival.
+    const vet20 = settledVet.targets.find(t => t.ci95 === 20)!;
+    expect(vet20.matchesNeeded).toBeGreaterThan(0);
+    expect(vet20.estimatedAt).toBeUndefined();
+  });
 });

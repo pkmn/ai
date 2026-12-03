@@ -1262,6 +1262,12 @@ export interface PrecisionProjectionRow {
   estimatedAt?: number;
 }
 
+export interface PrecisionCurvePoint {
+  se: number;
+  matchesNeeded: number;
+  estimatedDays?: number;
+}
+
 export interface EloPrecisionProjection {
   matches: number;
   se: number;
@@ -1273,6 +1279,44 @@ export interface EloPrecisionProjection {
   settlementDays?: number;
   settlementAt?: number;
   targets: PrecisionProjectionRow[];
+  curve?: PrecisionCurvePoint[];
+  tailInfoPerMatch?: number;
+  tailMatchesPerDay?: number;
+}
+
+export interface PrecisionRolloutAgent {
+  versionId: number;
+  agentId: number;
+  elo: number;
+  se: number;
+  matches: number;
+  settledAt?: number;
+  isAnchor?: boolean;
+}
+
+export interface PrecisionRolloutLadder {
+  id: string;
+  status: 'active' | 'settling';
+  minAgents: number;
+  lastMatchNumber: number;
+  secondsPerMatch?: number;
+  nu0?: number;
+  nu1?: number;
+  agents: readonly PrecisionRolloutAgent[];
+  pairMatches: ReadonlyArray<{i: number; j: number; matches: number}>;
+}
+
+export interface ArenaPrecisionRolloutOptions {
+  ladders: readonly PrecisionRolloutLadder[];
+  globalMatchCount: number;
+  nowSeconds: number;
+  targetLadderIds?: ReadonlySet<string>;
+  targets?: readonly PrecisionTarget[];
+  exploit?: number;
+  agingRate?: number;
+  maxWaitCycles?: number;
+  maxSteps?: number;
+  maxDays?: number;
 }
 
 export function estimateMatchInfoPerMatch(matches: number, se: number): number {
@@ -1311,6 +1355,26 @@ export function projectMatchesForCi95(
   return Math.max(0, minMatches - matches, neededForSe);
 }
 
+const ROLLOUT_MAX_STEPS = 4000;
+const ROLLOUT_MAX_DAYS = 365;
+const ROLLOUT_MIN_RATE_SAMPLE_MATCHES = 8;
+
+function defaultPrecisionTargets(settled: boolean): readonly PrecisionTarget[] {
+  return settled
+    ? [{ci95: 40}, {ci95: 30}, {ci95: 20}]
+    : [
+      {
+        label: 'Settlement',
+        ci95: Math.round(SETTLED_MAX_SE * 1.96),
+        targetSe: SETTLED_MAX_SE,
+        minMatches: SETTLED_MIN_MATCHES,
+      },
+      {ci95: 40},
+      {ci95: 30},
+      {ci95: 20},
+    ];
+}
+
 export function projectEloPrecision(opts: {
   matches: number;
   se: number;
@@ -1340,24 +1404,7 @@ export function projectEloPrecision(opts: {
     ? nowSeconds + Math.round(settlementDays * 86400)
     : undefined;
 
-  const defaultTargets: readonly PrecisionTarget[] = settled
-    ? [
-      {ci95: 40},
-      {ci95: 30},
-      {ci95: 20},
-    ]
-    : [
-      {
-        label: 'Settlement',
-        ci95: Math.round(SETTLED_MAX_SE * 1.96),
-        targetSe: SETTLED_MAX_SE,
-        minMatches: SETTLED_MIN_MATCHES,
-      },
-      {ci95: 40},
-      {ci95: 30},
-      {ci95: 20},
-    ];
-  const spec = opts.targets ?? defaultTargets;
+  const spec = opts.targets ?? defaultPrecisionTargets(settled);
   const targets: PrecisionProjectionRow[] = spec.map(t => {
     const targetSe = t.targetSe ?? t.ci95 / 1.96;
     const matchesNeeded = t.label === 'Settlement' && settled
@@ -1458,4 +1505,602 @@ export function computeSlotP1Stats(counts: SlotP1Counts | undefined): SlotP1Stat
     winPercent: (counts.score / (counts.matches * 2)) * 100,
     ...(pValue !== undefined ? {pValue} : {}),
   };
+}
+
+// Evaluates a custom `ci95` target against a projected precision curve (interpolating linearly in
+// Elo precision `1 / se^2` between rollout checkpoints and extrapolating past the final checkpoint
+// with the post-burst tail slope).
+export function evaluatePrecisionCurve(
+  proj: EloPrecisionProjection,
+  ci95: number,
+  nowSeconds: number
+): {matchesNeeded: number; estimatedDays?: number; estimatedAt?: number} {
+  if (!Number.isFinite(ci95) || ci95 <= 0) return {matchesNeeded: 0};
+  const targetSe = Math.max(1, ci95 / 1.96);
+  if (proj.se <= targetSe) return {matchesNeeded: 0, estimatedDays: 0};
+
+  const curve = proj.curve;
+  if (!curve || curve.length === 0) {
+    const matchesNeeded = projectMatchesForCi95(proj.matches, proj.se, proj.infoPerMatch, ci95);
+    const estimatedDays = proj.matchesPerDay && matchesNeeded > 0
+      ? matchesNeeded / proj.matchesPerDay
+      : matchesNeeded === 0
+        ? 0
+        : undefined;
+    const estimatedAt = estimatedDays !== undefined && matchesNeeded > 0
+      ? nowSeconds + Math.round(estimatedDays * 86400)
+      : undefined;
+    return {
+      matchesNeeded,
+      ...(estimatedDays !== undefined ? {estimatedDays} : {}),
+      ...(estimatedAt !== undefined ? {estimatedAt} : {}),
+    };
+  }
+
+  const targetPrec = 1 / (targetSe * targetSe);
+  for (let i = 1; i < curve.length; i++) {
+    const prev = curve[i - 1];
+    const curr = curve[i];
+    if (curr.se <= targetSe) {
+      const prevPrec = 1 / Math.max(1, prev.se * prev.se);
+      const currPrec = 1 / Math.max(1, curr.se * curr.se);
+      const frac = currPrec > prevPrec
+        ? Math.max(0, Math.min(1, (targetPrec - prevPrec) / (currPrec - prevPrec)))
+        : 1;
+      const matchesNeeded = Math.max(
+        1,
+        Math.ceil(prev.matchesNeeded + frac * (curr.matchesNeeded - prev.matchesNeeded))
+      );
+      const estimatedDays = prev.estimatedDays !== undefined && curr.estimatedDays !== undefined
+        ? prev.estimatedDays + frac * (curr.estimatedDays - prev.estimatedDays)
+        : undefined;
+      const estimatedAt = estimatedDays !== undefined
+        ? nowSeconds + Math.round(estimatedDays * 86400)
+        : undefined;
+      return {
+        matchesNeeded,
+        ...(estimatedDays !== undefined ? {estimatedDays} : {}),
+        ...(estimatedAt !== undefined ? {estimatedAt} : {}),
+      };
+    }
+  }
+
+  const last = curve[curve.length - 1];
+  const tailInfo = proj.tailInfoPerMatch ?? proj.infoPerMatch;
+  const tailRate = proj.tailMatchesPerDay ?? proj.matchesPerDay;
+  const extraMatches = projectMatchesForCi95(
+    proj.matches + last.matchesNeeded,
+    last.se,
+    tailInfo,
+    ci95
+  );
+  const matchesNeeded = last.matchesNeeded + extraMatches;
+  const estimatedDays = last.estimatedDays !== undefined && tailRate !== undefined && tailRate > 0
+    ? last.estimatedDays + extraMatches / tailRate
+    : undefined;
+  const estimatedAt = estimatedDays !== undefined && matchesNeeded > 0
+    ? nowSeconds + Math.round(estimatedDays * 86400)
+    : undefined;
+  return {
+    matchesNeeded,
+    ...(estimatedDays !== undefined ? {estimatedDays} : {}),
+    ...(estimatedAt !== undefined ? {estimatedAt} : {}),
+  };
+}
+
+interface RolloutSample {
+  se: number;
+  added: number;
+  days: number;
+}
+
+interface TrackedRolloutAgent {
+  spec: readonly PrecisionTarget[];
+  initMatches: number;
+  initSe: number;
+  initSettled: boolean;
+  reached: Array<{matchesNeeded: number; estimatedDays?: number} | undefined>;
+  pendingTargets: number;
+  history: RolloutSample[];
+  milestoneFlags: Set<number>;
+}
+
+interface SimRolloutLadder {
+  ladder: PrecisionRolloutLadder;
+  tracked: boolean;
+  done: boolean;
+  k: number;
+  theta: Float64Array;
+  sigma: Float64Array;
+  varArr: Float64Array;
+  tau: Float64Array;
+  matches: Int32Array;
+  settled: Uint8Array;
+  unsettledCount: number;
+  pairMatches: Int32Array;
+  vMat: Float64Array;
+  rank: Int32Array;
+  ucbIdx: number[];
+  ucbRank: Int32Array;
+  topW: Float64Array;
+  cliqueScale: number;
+  oppScale: number;
+  lastMatchNumber: number;
+  bestI: number;
+  bestJ: number;
+  bestScore: number;
+  trackers: Array<TrackedRolloutAgent | undefined>;
+}
+
+function refreshRolloutTopPair(sim: SimRolloutLadder, exploit: number): void {
+  const {k, theta, sigma, varArr, matches, pairMatches, vMat, rank, ucbIdx, ucbRank, topW} = sim;
+  ucbIdx.sort((a, b) => (theta[b] + 1.5 * sigma[b]) - (theta[a] + 1.5 * sigma[a]) || a - b);
+  let hasPlayed = false;
+  for (let r = 0; r < k; r++) {
+    const idx = ucbIdx[r];
+    ucbRank[idx] = r;
+    if (matches[idx] > 0) hasPlayed = true;
+  }
+  const rankSpan = Math.max(12, k - 1);
+  for (let i = 0; i < k; i++) {
+    const q = Math.min(rank[i], ucbRank[i]) / rankSpan;
+    topW[i] = (1 - exploit) + exploit * 4.0 * Math.exp(-3.5 * q);
+  }
+  let bestScore = -1;
+  let bi = -1;
+  let bj = -1;
+  for (let i = 0; i < k; i++) {
+    const wi = topW[i];
+    const vi = varArr[i];
+    const mi0 = matches[i] === 0;
+    const row = i * k;
+    for (let j = i + 1; j < k; j++) {
+      if (hasPlayed && mi0 && matches[j] === 0) continue;
+      const vij = vMat[row + j];
+      const info = 0.5 * Math.log(1 + vij * (vi + varArr[j]));
+      const score = (info * Math.sqrt(wi * topW[j])) / (1 + 0.15 * pairMatches[row + j]);
+      if (score > bestScore) {
+        bestScore = score;
+        bi = i;
+        bj = j;
+      }
+    }
+  }
+  sim.bestI = bi;
+  sim.bestJ = bj;
+  sim.bestScore = bestScore;
+}
+
+// Fast diagonal-precision cross-ladder matchmaking rollout for Elo convergence ETAs.
+//
+// Assumes fixed expected ratings (`theta`), no synthetic future entrants/re-uploads, and simulates
+// the real active-learning scheduler (`info * sqrt(w_i w_j) * repeat * aging` with `4K` starvation)
+// across all playable ladders in one pass. Uses the O(1) marginal precision update
+// `dTau_i = (k/(k-1)) * v_ij / (1 + ((k-2)/(k-1)) * v_ij * sigma_j^2)`, which matches
+// `computeEffectiveEloStd` leave-one-out gauge scaling across small (`k=2` exact) and large fields
+// without O(M^2) covariance matrix updates.
+export function projectArenaEloPrecision(
+  opts: ArenaPrecisionRolloutOptions
+): Map<string, Map<number, EloPrecisionProjection>> {
+  const {
+    ladders,
+    globalMatchCount,
+    nowSeconds,
+    targetLadderIds,
+    exploit = MATCHMAKING_EXPLOIT,
+    agingRate = MATCHMAKING_AGING_RATE,
+    maxWaitCycles = MATCHMAKING_MAX_WAIT_CYCLES,
+    maxSteps = ROLLOUT_MAX_STEPS,
+    maxDays = ROLLOUT_MAX_DAYS,
+  } = opts;
+
+  const result = new Map<string, Map<number, EloPrecisionProjection>>();
+  const simLadders: SimRolloutLadder[] = [];
+
+  for (const ladder of ladders) {
+    const isTarget = !targetLadderIds || targetLadderIds.has(ladder.id);
+    const distinctAgents = new Set<number>();
+    for (const a of ladder.agents) distinctAgents.add(a.agentId);
+    const minNeeded = ladder.status === 'settling' ? 2 : Math.max(2, ladder.minAgents);
+    const k = ladder.agents.length;
+
+    let unsettledCount = 0;
+    for (const a of ladder.agents) {
+      const isSettled = a.settledAt !== undefined ||
+        (a.matches >= SETTLED_MIN_MATCHES && a.se <= SETTLED_MAX_SE);
+      if (!isSettled) unsettledCount++;
+    }
+
+    const playable =
+      k >= 2 &&
+      distinctAgents.size >= minNeeded &&
+      !(ladder.status === 'settling' && unsettledCount === 0);
+
+    if (!playable) {
+      if (isTarget) {
+        const byVer = new Map<number, EloPrecisionProjection>();
+        for (const a of ladder.agents) {
+          byVer.set(
+            a.versionId,
+            projectEloPrecision({
+              matches: a.matches,
+              se: a.se,
+              settledAt: a.settledAt,
+              nowSeconds,
+              targets: opts.targets,
+            })
+          );
+        }
+        result.set(ladder.id, byVer);
+      }
+      continue;
+    }
+
+    const nu0 = ladder.nu0 ?? 2.0;
+    const nu1 = ladder.nu1 ?? 0;
+    const theta = new Float64Array(k);
+    const sigma = new Float64Array(k);
+    const varArr = new Float64Array(k);
+    const tau = new Float64Array(k);
+    const matches = new Int32Array(k);
+    const settled = new Uint8Array(k);
+    const trackers: Array<TrackedRolloutAgent | undefined> = new Array(k);
+
+    for (let i = 0; i < k; i++) {
+      const a = ladder.agents[i];
+      theta[i] = (a.elo - 1500) / ELO_SCALE;
+      const clampedSe = Math.max(1, Math.min(PRIOR_ELO_STD, a.se));
+      sigma[i] = clampedSe / ELO_SCALE;
+      varArr[i] = sigma[i] * sigma[i];
+      tau[i] = 1 / varArr[i];
+      matches[i] = a.matches;
+      const isSettled = a.settledAt !== undefined ||
+        (a.matches >= SETTLED_MIN_MATCHES && a.se <= SETTLED_MAX_SE);
+      settled[i] = isSettled ? 1 : 0;
+
+      if (isTarget && !a.isAnchor) {
+        const spec = opts.targets ?? defaultPrecisionTargets(isSettled);
+        const reached: Array<{matchesNeeded: number; estimatedDays?: number} | undefined> =
+          new Array(spec.length);
+        let pendingTargets = 0;
+        for (let t = 0; t < spec.length; t++) {
+          const target = spec[t];
+          const targetSe = target.targetSe ?? target.ci95 / 1.96;
+          const minM = target.minMatches ?? 0;
+          const alreadyMet = (target.label === 'Settlement' && isSettled) ||
+            (a.matches >= minM && a.se <= targetSe);
+          if (alreadyMet) {
+            reached[t] = {matchesNeeded: 0, estimatedDays: 0};
+          } else {
+            pendingTargets++;
+          }
+        }
+        trackers[i] = {
+          spec,
+          initMatches: a.matches,
+          initSe: clampedSe,
+          initSettled: isSettled,
+          reached,
+          pendingTargets,
+          history: [],
+          milestoneFlags: new Set<number>(),
+        };
+      }
+    }
+
+    const pairMatches = new Int32Array(k * k);
+    for (const p of ladder.pairMatches) {
+      if (p.i < 0 || p.i >= k || p.j < 0 || p.j >= k || p.i === p.j || p.matches <= 0) continue;
+      pairMatches[p.i * k + p.j] += p.matches;
+      pairMatches[p.j * k + p.i] += p.matches;
+    }
+
+    const vMat = new Float64Array(k * k);
+    for (let i = 0; i < k; i++) {
+      for (let j = i + 1; j < k; j++) {
+        const v = matchScoreVariance(theta[i] - theta[j], nu0, nu1);
+        vMat[i * k + j] = v;
+        vMat[j * k + i] = v;
+      }
+    }
+
+    const byTheta = Array.from({length: k}, (_, i) => i).sort(
+      (a, b) => theta[b] - theta[a] || a - b
+    );
+    const rank = new Int32Array(k);
+    for (let r = 0; r < k; r++) rank[byTheta[r]] = r;
+
+    const sim: SimRolloutLadder = {
+      ladder,
+      tracked: isTarget,
+      done: false,
+      k,
+      theta,
+      sigma,
+      varArr,
+      tau,
+      matches,
+      settled,
+      unsettledCount,
+      pairMatches,
+      vMat,
+      rank,
+      ucbIdx: Array.from({length: k}, (_, i) => i),
+      ucbRank: new Int32Array(k),
+      topW: new Float64Array(k),
+      cliqueScale: k / (k - 1),
+      oppScale: (k - 2) / (k - 1),
+      lastMatchNumber: ladder.lastMatchNumber,
+      bestI: -1,
+      bestJ: -1,
+      bestScore: -1,
+      trackers,
+    };
+    refreshRolloutTopPair(sim, exploit);
+    simLadders.push(sim);
+  }
+
+  const trackedSims = simLadders.filter(s => s.tracked);
+  if (trackedSims.length === 0) return result;
+
+  const hasClock = simLadders.every(
+    s => s.ladder.secondsPerMatch !== undefined &&
+      Number.isFinite(s.ladder.secondsPerMatch) &&
+      s.ladder.secondsPerMatch > 0
+  );
+
+  const allTrackedSatisfied = (): boolean => {
+    for (const sim of trackedSims) {
+      if (sim.done) continue;
+      for (const tr of sim.trackers) {
+        if (!tr) continue;
+        if (tr.pendingTargets > 0) return false;
+        if (tr.history.length < ROLLOUT_MIN_RATE_SAMPLE_MATCHES) return false;
+      }
+    }
+    return true;
+  };
+
+  let seq = globalMatchCount;
+  let elapsedSeconds = 0;
+  const maxElapsedSeconds = maxDays * 86400;
+
+  for (let step = 0; step < maxSteps; step++) {
+    if (allTrackedSatisfied()) break;
+    const active = simLadders.filter(s => !s.done && s.bestI >= 0);
+    const K = active.length;
+    if (K === 0) break;
+
+    const starved = active.filter(s => seq - s.lastMatchNumber >= maxWaitCycles * K);
+    const pool = starved.length > 0 ? starved : active;
+    let chosen: SimRolloutLadder | undefined;
+    let chosenScore = -1;
+    for (const sim of pool) {
+      const wait = Math.max(0, seq - sim.lastMatchNumber);
+      const aging = 1 + agingRate * (wait / K);
+      const score = sim.bestScore * aging;
+      if (score > chosenScore) {
+        chosenScore = score;
+        chosen = sim;
+      }
+    }
+    if (!chosen || chosen.bestI < 0 || chosen.bestJ < 0) break;
+
+    if (hasClock) {
+      elapsedSeconds += chosen.ladder.secondsPerMatch!;
+      if (elapsedSeconds > maxElapsedSeconds) break;
+    }
+
+    const i = chosen.bestI;
+    const j = chosen.bestJ;
+    const k = chosen.k;
+    const vij = chosen.vMat[i * k + j];
+    const varI = chosen.varArr[i];
+    const varJ = chosen.varArr[j];
+
+    chosen.tau[i] += chosen.cliqueScale * (vij / (1 + chosen.oppScale * vij * varJ));
+    chosen.tau[j] += chosen.cliqueScale * (vij / (1 + chosen.oppScale * vij * varI));
+    chosen.varArr[i] = 1 / chosen.tau[i];
+    chosen.varArr[j] = 1 / chosen.tau[j];
+    chosen.sigma[i] = Math.sqrt(chosen.varArr[i]);
+    chosen.sigma[j] = Math.sqrt(chosen.varArr[j]);
+    chosen.matches[i] += 1;
+    chosen.matches[j] += 1;
+    chosen.pairMatches[i * k + j] += 1;
+    chosen.pairMatches[j * k + i] += 1;
+
+    const daysNow = hasClock ? elapsedSeconds / 86400 : 0;
+    for (const idx of [i, j]) {
+      const curSe = chosen.sigma[idx] * ELO_SCALE;
+      const curMatches = chosen.matches[idx];
+      if (!chosen.settled[idx] && curMatches >= SETTLED_MIN_MATCHES && curSe <= SETTLED_MAX_SE) {
+        chosen.settled[idx] = 1;
+        chosen.unsettledCount--;
+      }
+      const tr = chosen.trackers[idx];
+      if (tr) {
+        const added = curMatches - tr.initMatches;
+        const sampleIndex = tr.history.length;
+        tr.history.push({se: curSe, added, days: daysNow});
+        if (tr.pendingTargets > 0) {
+          for (let t = 0; t < tr.spec.length; t++) {
+            if (tr.reached[t] !== undefined) continue;
+            const target = tr.spec[t];
+            const targetSe = target.targetSe ?? target.ci95 / 1.96;
+            const minM = target.minMatches ?? 0;
+            if (curMatches >= minM && curSe <= targetSe) {
+              tr.reached[t] = {
+                matchesNeeded: added,
+                ...(hasClock ? {estimatedDays: daysNow} : {}),
+              };
+              tr.pendingTargets--;
+              tr.milestoneFlags.add(sampleIndex);
+            }
+          }
+        }
+      }
+    }
+
+    if (chosen.ladder.status === 'settling' && chosen.unsettledCount <= 0) {
+      chosen.done = true;
+    }
+
+    seq += 1;
+    chosen.lastMatchNumber = seq;
+    if (!chosen.done) refreshRolloutTopPair(chosen, exploit);
+  }
+
+  for (const sim of trackedSims) {
+    const byVer = new Map<number, EloPrecisionProjection>();
+    for (let i = 0; i < sim.k; i++) {
+      const a = sim.ladder.agents[i];
+      const tr = sim.trackers[i];
+      if (!tr) continue;
+
+      const hist = tr.history;
+      const initPrecElo = 1 / Math.max(1, tr.initSe * tr.initSe);
+      const last = hist.length > 0 ? hist[hist.length - 1] : undefined;
+      const midIdx = hist.length >= 2 ? Math.floor(hist.length / 2) : -1;
+      const mid = midIdx >= 0 ? hist[midIdx] : undefined;
+
+      const baseSe = mid ? mid.se : tr.initSe;
+      const baseAdded = mid ? mid.added : 0;
+      const baseDays = mid ? mid.days : 0;
+      const tailMatches = last ? last.added - baseAdded : 0;
+      const tailPrecDiff = last
+        ? 1 / Math.max(1, last.se * last.se) - 1 / Math.max(1, baseSe * baseSe)
+        : 0;
+      const fallbackInfo = estimateMatchInfoPerMatch(a.matches, a.se);
+      const tailInfoPerMatch = tailMatches > 0 && tailPrecDiff > 0
+        ? Math.max(1e-6, tailPrecDiff / tailMatches)
+        : fallbackInfo;
+      const tailDays = last ? last.days - baseDays : 0;
+      const tailMatchesPerDay = hasClock && !sim.done && tailMatches > 0 && tailDays > 0
+        ? tailMatches / tailDays
+        : undefined;
+
+      const lastAdded = last ? last.added : 0;
+      const lastSe = last ? last.se : tr.initSe;
+      const lastDays = last ? last.days : 0;
+      const overallPrecDiff = last ? 1 / Math.max(1, last.se * last.se) - initPrecElo : 0;
+      const infoPerMatch = lastAdded > 0 && overallPrecDiff > 0
+        ? Math.max(1e-6, overallPrecDiff / lastAdded)
+        : tailInfoPerMatch;
+
+      const targets: PrecisionProjectionRow[] = tr.spec.map((t, idx) => {
+        const targetSe = t.targetSe ?? t.ci95 / 1.96;
+        const hit = tr.reached[idx];
+        if (hit !== undefined) {
+          const estimatedAt = hit.estimatedDays !== undefined && hit.matchesNeeded > 0
+            ? nowSeconds + Math.round(hit.estimatedDays * 86400)
+            : undefined;
+          return {
+            ...(t.label ? {label: t.label} : {}),
+            ci95: t.ci95,
+            targetSe,
+            matchesNeeded: hit.matchesNeeded,
+            ...(hit.estimatedDays !== undefined ? {estimatedDays: hit.estimatedDays} : {}),
+            ...(estimatedAt !== undefined ? {estimatedAt} : {}),
+          };
+        }
+        const extraMatches = projectMatchesForCi95(
+          a.matches + lastAdded,
+          lastSe,
+          tailInfoPerMatch,
+          targetSe * 1.96,
+          t.minMatches ?? 0
+        );
+        const matchesNeeded = lastAdded + extraMatches;
+        const estimatedDays = hasClock && tailMatchesPerDay !== undefined && tailMatchesPerDay > 0
+          ? lastDays + extraMatches / tailMatchesPerDay
+          : undefined;
+        const estimatedAt = estimatedDays !== undefined && matchesNeeded > 0
+          ? nowSeconds + Math.round(estimatedDays * 86400)
+          : undefined;
+        return {
+          ...(t.label ? {label: t.label} : {}),
+          ci95: t.ci95,
+          targetSe,
+          matchesNeeded,
+          ...(estimatedDays !== undefined ? {estimatedDays} : {}),
+          ...(estimatedAt !== undefined ? {estimatedAt} : {}),
+        };
+      });
+
+      const settlementRow = !tr.initSettled
+        ? targets.find(t => t.label === 'Settlement')
+        : undefined;
+      let settlementMatchesNeeded = 0;
+      let settlementDays: number | undefined = tr.initSettled ? 0 : undefined;
+      let settlementAt: number | undefined;
+      if (!tr.initSettled) {
+        if (settlementRow) {
+          settlementMatchesNeeded = settlementRow.matchesNeeded;
+          settlementDays = settlementRow.estimatedDays;
+          settlementAt = settlementRow.estimatedAt;
+        } else {
+          const extra = projectMatchesForCi95(
+            a.matches + lastAdded,
+            lastSe,
+            tailInfoPerMatch,
+            SETTLED_MAX_SE * 1.96,
+            SETTLED_MIN_MATCHES
+          );
+          settlementMatchesNeeded = lastAdded + extra;
+          settlementDays = hasClock && tailMatchesPerDay !== undefined && tailMatchesPerDay > 0
+            ? lastDays + extra / tailMatchesPerDay
+            : undefined;
+          settlementAt = settlementDays !== undefined && settlementMatchesNeeded > 0
+            ? nowSeconds + Math.round(settlementDays * 86400)
+            : undefined;
+        }
+      }
+
+      const primaryRow = !tr.initSettled && settlementRow && settlementRow.matchesNeeded > 0
+        ? settlementRow
+        : targets.find(t => t.matchesNeeded > 0 && t.estimatedDays !== undefined);
+      const matchesPerDay = primaryRow?.estimatedDays && primaryRow.estimatedDays > 0
+        ? primaryRow.matchesNeeded / primaryRow.estimatedDays
+        : tailMatchesPerDay;
+
+      // Compact monotonic SE curve for client-side custom ±CI interpolation (~10–20 knots).
+      const curve: PrecisionCurvePoint[] = [
+        {se: tr.initSe, matchesNeeded: 0, ...(hasClock ? {estimatedDays: 0} : {})},
+      ];
+      let lastCurveSe = tr.initSe;
+      for (let h = 0; h < hist.length; h++) {
+        const pt = hist[h];
+        const isLast = h === hist.length - 1;
+        if (isLast || tr.milestoneFlags.has(h) || pt.se <= lastCurveSe * 0.88) {
+          if (pt.se < lastCurveSe - 1e-6) {
+            curve.push({
+              se: pt.se,
+              matchesNeeded: pt.added,
+              ...(hasClock ? {estimatedDays: pt.days} : {}),
+            });
+            lastCurveSe = pt.se;
+          }
+        }
+      }
+
+      byVer.set(a.versionId, {
+        matches: a.matches,
+        se: a.se,
+        ci95: Math.round(1.96 * a.se),
+        infoPerMatch,
+        ...(matchesPerDay !== undefined ? {matchesPerDay} : {}),
+        settled: tr.initSettled,
+        settlementMatchesNeeded,
+        ...(settlementDays !== undefined ? {settlementDays} : {}),
+        ...(settlementAt !== undefined ? {settlementAt} : {}),
+        targets,
+        curve,
+        tailInfoPerMatch,
+        ...(tailMatchesPerDay !== undefined ? {tailMatchesPerDay} : {}),
+      });
+    }
+    result.set(sim.ladder.id, byVer);
+  }
+
+  return result;
 }
