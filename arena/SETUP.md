@@ -85,9 +85,19 @@ PKMN_AI_IP="<PKMN_AI_DROPLET_IP>"   # bypass Cloudflare proxy on port 22
 grep -qw "pkmn.ai" /etc/hosts || printf '%s\tpkmn.ai\n' "$PKMN_AI_IP" | sudo tee -a /etc/hosts
 
 mkdir -p ~/.ssh && chmod 700 ~/.ssh
-[[ -f ~/.ssh/id_ed25519_tunnel ]] || ssh-keygen -t ed25519 -N "" -C "arena-tunnel" -f ~/.ssh/id_ed25519_tunnel
-chmod 600 ~/.ssh/id_ed25519_tunnel ~/.ssh/authorized_keys 2>/dev/null || true
-cat ~/.ssh/id_ed25519_tunnel.pub
+# Override stock macOS `/etc/ssh/crypto.conf` (`KexAlgorithms ^ecdh-sha2-nistp256`) so all outbound
+# SSH (including `ai.pkmn.tunnel` and `git`) prefers hybrid post-quantum key exchange (must be above any `Host` block).
+if ! grep -q '^KexAlgorithms ' ~/.ssh/config 2>/dev/null; then
+  {
+    printf 'KexAlgorithms ^mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com\n\n'
+    cat ~/.ssh/config 2>/dev/null || true
+  } > ~/.ssh/config.tmp && mv -f ~/.ssh/config.tmp ~/.ssh/config
+fi
+chmod 600 ~/.ssh/config
+# Use RSA-4096 rather than 256-bit ECC (Ed25519/P-256) until both ends support OpenSSH 10.6 `ssh-mldsa44-ed25519`.
+[[ -f ~/.ssh/id_rsa_tunnel ]] || ssh-keygen -t rsa -b 4096 -N "" -C "arena-tunnel" -f ~/.ssh/id_rsa_tunnel
+chmod 600 ~/.ssh/id_rsa_tunnel ~/.ssh/authorized_keys 2>/dev/null || true
+cat ~/.ssh/id_rsa_tunnel.pub
 ```
 
 ### 2.2 Authorize Tunnel on `pkmn.ai` (`ssh pkmn@pkmn.ai`)
@@ -96,7 +106,7 @@ cat ~/.ssh/id_ed25519_tunnel.pub
 id -u tunnel >/dev/null 2>&1 || sudo adduser --system --no-create-home --shell /usr/sbin/nologin tunnel
 sudo install -d -m 0755 /etc/ssh/authorized_keys
 sudo tee /etc/ssh/authorized_keys/tunnel >/dev/null <<'EOF'
-restrict,port-forwarding,permitopen="127.0.0.1:1234",permitlisten="127.0.0.1:2222" ssh-ed25519 <ARENA_TUNNEL_PUBKEY> arena-tunnel
+restrict,port-forwarding,permitopen="127.0.0.1:1234",permitlisten="127.0.0.1:2222" ssh-rsa <ARENA_TUNNEL_PUBKEY> arena-tunnel
 EOF
 sudo chmod 0644 /etc/ssh/authorized_keys/tunnel
 sudo cp /home/pkmn/ai/arena/config/sshd-tunnel.conf /etc/ssh/sshd_config.d/arena-tunnel.conf
@@ -146,11 +156,14 @@ ssh -o StrictHostKeyChecking=accept-new arena 'scutil --get HostName && whoami &
 # 4. Outbound RPC tunnel (expect HTTP 200; /arena.json returns {"ladders":[...})
 ssh arena 'curl -fsS -o /dev/null -w "HTTP %{http_code}\n" http://127.0.0.1:1234/'
 # 5. Tunnel lockdown (expect PASS: shell blocked)
-ssh arena 'ssh -i ~/.ssh/id_ed25519_tunnel -o BatchMode=yes tunnel@pkmn.ai id 2>&1 || echo "PASS: shell blocked"'
+ssh arena 'ssh -i ~/.ssh/id_rsa_tunnel -o BatchMode=yes tunnel@pkmn.ai id 2>&1 || echo "PASS: shell blocked"'
+# 6. Post-quantum hybrid KEX on outbound tunnel and inbound SSH (expect mlkem768x25519-sha256 or sntrup761x25519-sha512)
+ssh arena 'env -i /usr/bin/ssh -vv -o BatchMode=yes -o PreferredAuthentications=none tunnel@pkmn.ai 2>&1 | grep "kex: algorithm:"'
+ssh -vv -o BatchMode=yes arena true 2>&1 | grep "kex: algorithm:"
 ```
 
 > [!TIP]
-> Once all 5 checks pass, `ssh arena` is live and **Phases 3–8** can run remotely (or be handed off
+> Once all 6 checks pass, `ssh arena` is live and **Phases 3–8** can run remotely (or be handed off
 > to an AI agent).
 
 ---
@@ -274,7 +287,7 @@ cd /opt/arena/repo && ARENA_APFS_CONTAINER="${APFS_CONTAINER}" ./arena/scripts/s
 `setup-arena.sh` provisions: (1) APFS quota volumes `/Volumes/P{1,2}` (`4G`) & `/Volumes/Staging`
 (`6G`); (2) hidden role accounts `p1`/`p2` (`UID 591`/`592`, `GID 590`, `/usr/bin/false`); (3) `0711`
 mount roots + `0700` `P{1,2}/scratch` with `p1`/`p2` & `pkmn` ACLs; (4) `100-arena-hardening.conf`
-(`ListenAddress 127.0.0.1:22`), `pf.anchor`, `sandbox.sb`, `sudoers.d/arena`; (5) compiled
+(`ListenAddress 127.0.0.1:22` + PQ-only `KexAlgorithms` ahead of Apple's `100-macos.conf`), `pf.anchor`, `sandbox.sb`, `sudoers.d/arena`; (5) compiled
 `/opt/arena/bin/limit`, `/opt/arena/bin/arena`, and `_baseline/run`; (6) `pmset` (`womp 1 powernap 0`), Spotlight disabled on scratch/staging, auto-updates off, and
 `BluetoothFeatures/SmartRoutingMacOS` disabled in
 `/Library/Preferences/FeatureFlags/Domain/BluetoothFeatures.plist` (prevents headless `audiomxd`
@@ -323,7 +336,7 @@ TEST_DIR="/opt/arena/agents/_verify_native"; rm -rf "$TEST_DIR"; mkdir -p "$TEST
 cat > "${TEST_DIR}/run" <<\EOF
 #!/bin/sh
 echo "scratch-ok" > "${TMPDIR}/marker.txt"
-if ls /opt/arena/state >/dev/null 2>&1 || cat /Users/pkmn/.ssh/id_ed25519_tunnel >/dev/null 2>&1; then echo "SANDBOX_BREACH"; exit 1; fi
+if ls /opt/arena/state >/dev/null 2>&1 || cat /Users/pkmn/.ssh/id_rsa_tunnel >/dev/null 2>&1; then echo "SANDBOX_BREACH"; exit 1; fi
 while IFS= read -r line; do case "$line" in \|request\|*) echo "default"; exit 0 ;; esac; done
 EOF
 chmod 0755 "${TEST_DIR}/run"

@@ -1,43 +1,67 @@
 # Setup
 
-**pkmn.ai** runs on [Ubuntu](#ubuntu) [LTS](https://wiki.ubuntu.com/Releases) with [nginx](#nginx)
-proxying to [Node](#node) behind [Cloudflare](#cloudflare). This covers one-time server provisioning
-and OS maintenance; see [ADMIN.md](ADMIN.md) for app ops and [DEVELOPMENT.md](DEVELOPMENT.md) /
-[TESTING.md](TESTING.md) for local dev.
+**pkmn.ai** runs on [Ubuntu](#ubuntu) **26.04 [LTS](https://wiki.ubuntu.com/Releases)** (OpenSSL
+3.5+ & nginx 1.28+ for native `X25519MLKEM768` post-quantum origin TLS; OpenSSH 10.2+ for
+`mlkem768x25519-sha256` SSH) with [nginx](#nginx) proxying to [Node](#node) behind
+[Cloudflare](#cloudflare). This covers one-time server provisioning and OS maintenance; see
+[ADMIN.md](ADMIN.md) for app ops and [DEVELOPMENT.md](DEVELOPMENT.md) / [TESTING.md](TESTING.md)
+for local dev.
 
 ## Cloudflare
 
 Configure `pkmn.ai` on [Cloudflare](https://dash.cloudflare.com/) using Cloudflare's nameservers and
-set **SSL/TLS** to **Full (strict)** (see [certbot renewal troubleshooting](https://omicx.cc/posts/2020-08-04-enable-certbot-automatic-renewal-for-cloudflare-cdn/) if renewal fails):
+set **SSL/TLS** to **Full (strict)** (see [certbot renewal troubleshooting](https://omicx.cc/posts/2020-08-04-enable-certbot-automatic-renewal-for-cloudflare-cdn/) if renewal fails). Verify browser -> Cloudflare PQ TLS (`nscurl --tls-diagnostics https://pkmn.ai` should negotiate `X25519MLKEM768`):
 
 | Type | Name | Content | Proxy | TTL |
 | --- | --- | --- | --- | --- |
 | `A` | `*` / `pkmn.ai` / `www` | *`123.45.67.89`* | `Proxied` | `Auto` |
 
 Cloudflare doesn't proxy SSH, so configure the origin IP in `~/.ssh/config` (avoid mapping `pkmn.ai`
-in `/etc/hosts`, which bypasses Cloudflare's CDN for HTTP/HTTPS traffic too):
+in `/etc/hosts`, which bypasses Cloudflare's CDN for HTTP/HTTPS traffic too). On stock macOS clients,
+prepend hybrid PQ `KexAlgorithms` at the very top of `~/.ssh/config` to override Apple's
+`/etc/ssh/crypto.conf` (`^ecdh-sha2-nistp256`):
 
 ```ssh-config
+KexAlgorithms ^mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com
+
 Host pkmn.ai
   HostName 123.45.67.89
+  User pkmn
   ForwardAgent no
 ```
 
 ## Ubuntu
 
-As `root`, create `pkmn`, copy authorized SSH keys, enforce key-only SSH, and enable `ufw`:
+As `root`, create `pkmn`, copy authorized SSH keys (prefer **RSA-4096** or **ECDSA P-384** over
+256-bit ECC `ed25519`/P-256 until OpenSSH 10.6 `ssh-mldsa44-ed25519` is universal), enforce key-only
+PQ SSH, and enable `ufw`:
 
 ```sh
 adduser pkmn
 mkdir -m 700 ~pkmn/.ssh
 cp ~/.ssh/authorized_keys ~pkmn/.ssh/authorized_keys
-chmod 600 ~pkmn/.ssh/authorized_keys && chown -R pkmn:pkmn ~pkmn/.ssh
+printf 'KexAlgorithms ^mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com\n' > ~pkmn/.ssh/config
+chmod 600 ~pkmn/.ssh/authorized_keys ~pkmn/.ssh/config && chown -R pkmn:pkmn ~pkmn/.ssh
 ```
 
-Ensure `/etc/ssh/sshd_config` has `PasswordAuthentication no`, `PubkeyAuthentication yes`, and
-`AuthorizedKeysFile .ssh/authorized_keys`, then validate/restart (`sshd -t && service ssh restart`):
+Regenerate SSH host keys as **RSA-4096** and **ECDSA P-384** (removing any legacy DSA or 256-bit ECC
+`ed25519`/P-256 host keys) and install `/etc/ssh/sshd_config.d/10-pqc-hardening.conf` enforcing
+key-only auth and hybrid PQ key exchange:
 
 ```sh
+rm -f /etc/ssh/ssh_host_*_key*
+ssh-keygen -t rsa -b 4096 -N "" -f /etc/ssh/ssh_host_rsa_key
+ssh-keygen -t ecdsa -b 384 -N "" -f /etc/ssh/ssh_host_ecdsa_key
+cat <<'EOF' > /etc/ssh/sshd_config.d/10-pqc-hardening.conf
+PasswordAuthentication no
+PubkeyAuthentication yes
+AuthorizedKeysFile .ssh/authorized_keys
+KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com
+HostKey /etc/ssh/ssh_host_rsa_key
+HostKey /etc/ssh/ssh_host_ecdsa_key
+PubkeyAcceptedAlgorithms rsa-sha2-512,rsa-sha2-256,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521
+EOF
+/usr/sbin/sshd -t && service ssh restart
 ufw allow OpenSSH && ufw enable && ufw status
 ```
 
@@ -70,6 +94,8 @@ touch /etc/ssh/authorized_keys/tunnel && chmod 644 /etc/ssh/authorized_keys/tunn
 cat <<'EOF' > /etc/ssh/sshd_config.d/arena-tunnel.conf
 ClientAliveInterval 15
 ClientAliveCountMax 3
+KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com
+PubkeyAcceptedAlgorithms rsa-sha2-512,rsa-sha2-256,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521
 
 Match User tunnel
     AuthorizedKeysFile /etc/ssh/authorized_keys/tunnel
@@ -146,7 +172,8 @@ In the [Discord Developer Portal](https://discord.com/developers/applications/68
    **Enable Device Flow** unchecked.
 2. Put `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, and 32-byte hex `SESSION_SECRET` / `ARENA_SECRET`
    (`openssl rand -hex 32`) in `.env`, then sync with `./private/sync`.
-3. Provision SQLite dir (as `root`) and clone `pkmn/wiki` with a write deploy key (as `pkmn`):
+3. Provision SQLite dir (as `root`) and clone `pkmn/wiki` with an **RSA-4096** write deploy key
+   (`ssh-keygen -t rsa -b 4096 -N "" -C "pkmn.ai-wiki" -f ~/.ssh/id_rsa_wiki`, as `pkmn`):
 
 ```sh
 install -d -o pkmn -g pkmn -m 0700 /var/lib/pkmn
@@ -225,11 +252,25 @@ ln -s /etc/nginx/sites-{available,enabled}/pkmn.ai
 ufw allow 'nginx Full' && ufw delete allow 'nginx HTTP' && ufw status
 ```
 
-Bootstrap TLS via `certbot` (*comment out SSL directives in `nginx.conf` temporarily if needed*):
+Bootstrap TLS via `certbot` with a **P-384** (`secp384r1`) leaf key (avoiding Certbot's default
+P-256 curve; Let's Encrypt's Gen Y `YE*` -> `Root YE` -> `ISRG Root X2` chain above the leaf is
+already P-384, and `--key-type rsa --rsa-key-size 3072` is an equivalent RSA stopgap until Let's
+Encrypt ships production ML-DSA / Merkle Tree Certificates; *comment out SSL directives in
+`nginx.conf` temporarily if needed*):
 
 ```sh
 snap install --classic certbot && ln -s /snap/bin/certbot /usr/bin/certbot
-certbot --nginx -d pkmn.ai -d www.pkmn.ai && service nginx restart
+certbot --nginx --key-type ecdsa --elliptic-curve secp384r1 -d pkmn.ai -d www.pkmn.ai && service nginx restart
+```
+
+Verify origin PQ TLS (`X25519MLKEM768`, provided by Ubuntu 26.04's OpenSSL 3.5+ / nginx 1.28+) and
+P-384 leaf directly against the origin IP (from a host with OpenSSL 3.5+, e.g. Homebrew `openssl@3`):
+
+```sh
+echo | openssl s_client -connect <ORIGIN_IP>:443 -servername pkmn.ai -groups X25519MLKEM768 2>&1 \
+  | grep -E 'Negotiated TLS1.3 group|Peer signature|Protocol|Cipher'
+echo | openssl s_client -connect <ORIGIN_IP>:443 -servername pkmn.ai 2>/dev/null \
+  | openssl x509 -noout -text | grep -E 'Public-Key:|NIST CURVE|Issuer:'
 ```
 
 Check renewals (`snap.certbot.renew.timer`) and logs:

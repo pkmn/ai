@@ -198,35 +198,63 @@ RAM** for less per month:
 
 ### Phase 1: Provision & Bootstrap the New OVHcloud VPS (Zero Downtime)
 
-1. **Order `VPS-2 2027`** on `us.ovhcloud.com` (`US - East - Vint Hill`, Ubuntu 24.04 LTS, attach
-   your admin SSH key). Add a temporary `~/.ssh/config` alias `Host pkmn-new` pointing at
-   `<NEW_IP>` (OVHcloud Ubuntu images default to the `ubuntu` sudo user; run `sudo -i` for the root
-   bootstrap steps in [docs/SETUP.md](docs/SETUP.md)).
-2. **Base OS, `pkmn` user, `ufw`, `tunnel` user, Node, `nginx`, `certbot`:**
-   Follow [docs/SETUP.md](docs/SETUP.md) on `pkmn-new` (`adduser pkmn`, key-only SSH, `ufw`,
-   `sqlite3`/`zstd`/`git`/`build-essential`, `arena-blacklist.conf`, `tunnel` user + copy
-   `/etc/ssh/authorized_keys/tunnel` and `/etc/ssh/sshd_config.d/arena-tunnel.conf` from the old
-   VPS, `n` Node LTS matching current `node -v`, `/var/lib/pkmn`, `/etc/sudoers.d/pkmn`).
+1. **Push `main` (`git push`) and order `VPS-2 2027`** on `us.ovhcloud.com` (`US - East - Vint Hill`,
+   **Ubuntu 26.04 LTS** — ships **OpenSSL 3.5** + **nginx 1.28** for native `X25519MLKEM768`
+   post-quantum origin TLS and **OpenSSH 10.2** for native `mlkem768x25519-sha256` SSH; if
+   OVHcloud's order template is still 24.04, run `do-release-upgrade` to 26.04 *before* Step 2;
+   attach your rotated **RSA-4096** admin SSH key). Add a temporary `~/.ssh/config` alias
+   `Host pkmn-new` pointing at `<NEW_IP>` (OVHcloud Ubuntu images default to the `ubuntu` sudo user;
+   run `sudo -i` for the root bootstrap steps in [docs/SETUP.md](docs/SETUP.md)).
+2. **Base OS, `pkmn` user, PQC SSH hardening, `ufw`, `tunnel` user, Node, `nginx`, `certbot`:**
+   Follow [docs/SETUP.md](docs/SETUP.md) on `pkmn-new` (`adduser pkmn`, `ufw`, `sqlite3`/`zstd`/`git`/`build-essential`,
+   `arena-blacklist.conf`, `n` Node LTS matching current `node -v`, `/var/lib/pkmn`, `/etc/sudoers.d/pkmn`):
+   - **SSH host keys, PQ KEX & key-type policy:** Regenerate host keys as **RSA-4096** + **ECDSA
+     P-384** (dropping legacy DSA and 256-bit ECC `ed25519`/P-256 host keys) and install
+     `/etc/ssh/sshd_config.d/10-pqc-hardening.conf` enforcing PQ-only `KexAlgorithms`
+     (`mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com`) and
+     `PubkeyAcceptedAlgorithms rsa-sha2-512,rsa-sha2-256,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521`,
+     plus `~pkmn/.ssh/config` with `KexAlgorithms ^mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com`.
+   - **Audit `~pkmn/.ssh/authorized_keys`:** Populate only the two rotated **RSA-4096** admin laptop
+     keys (`13"` and `16"`; do **not** carry over the old VPS's legacy RSA-2048 or Ed25519 keys).
+   - **`tunnel` user:** Copy `arena/config/sshd-tunnel.conf` to
+     `/etc/ssh/sshd_config.d/arena-tunnel.conf` and authorize `arena`'s pre-generated **RSA-4096**
+     tunnel key (`~pkmn/.ssh/id_rsa_tunnel.pub` on `arena`, not the old `id_ed25519_tunnel`) in
+     `/etc/ssh/authorized_keys/tunnel`.
    - Add a 2 GB swapfile (optional safety net for bursty builds):
      ```sh
      fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile
      echo '/swapfile none swap sw 0 0' >> /etc/fstab
      ```
-3. **Clone repos & transfer deploy keys + secrets:**
-   - Generate new SSH deploy keys on `pkmn-new` (or copy existing ones from `~pkmn/.ssh/`) and add
-     them to GitHub: `pkmn/wiki` (read/write) and `pkmn/private` (read-only; see
-     [private/SETUP.md](private/SETUP.md)).
+3. **Clone repos & generate fresh RSA-4096 deploy keys + transfer secrets:**
+   - On `pkmn-new` as `pkmn`, generate **fresh RSA-4096** deploy keys (`id_rsa_wiki`,
+     `id_rsa_pkmn_private`; do **not** copy old Ed25519 keys from the old VPS), configure them in
+     `~pkmn/.ssh/config`, and add their `.pub` keys on GitHub: `pkmn/wiki` (read/write) and
+     `pkmn/private` (read-only; see [private/SETUP.md](private/SETUP.md)).
+   - While in `pkmn/private` -> **Settings -> Deploy keys**, also add `arena`'s pre-generated
+     `~pkmn/.ssh/id_rsa_pkmn_private.pub` (RO), switch `arena`'s `~pkmn/.ssh/config` `IdentityFile`
+     from `~/.ssh/id_ed25519_pkmn_private` to `~/.ssh/id_rsa_pkmn_private`, verify
+     `ssh arena 'git -C /opt/arena/repo/private fetch --dry-run'`, and revoke `arena`'s old Ed25519
+     deploy key.
    - As `pkmn`: clone `pkmn/ai` to `/home/pkmn/ai`, `pkmn/wiki` to `/home/pkmn/ai/wiki`, and
      `pkmn/private` to `/home/pkmn/ai/private`.
    - Copy `.env` (`chmod 600`) from the old VPS to `/home/pkmn/ai/.env`.
    - Run initial compile/submodules/sim setup (`npm install --omit=dev && npm run compile && node build/tools/setup --submodules-only && npm run build`) and install any non-default `sim/<ver>/` directories present on the old VPS.
-4. **Configure Nginx & TLS before DNS cutover:**
+4. **Configure Nginx & Let's Encrypt P-384 TLS before DNS cutover:**
    - Link `config/nginx.conf`, generate `/etc/nginx/conf.d/cloudflare.conf`, and link
      `private/nginx.conf` if used.
-   - To avoid TLS downtime during cutover, either copy `/etc/letsencrypt/` from the old VPS
-     (`rsync -a` as root) so Nginx starts immediately with the valid cert, **or** temporarily set
-     Cloudflare SSL to Full during cutover and run `certbot --nginx -d pkmn.ai -d www.pkmn.ai`
-     right after DNS switches (then switch Cloudflare back to **Full (strict)**).
+   - To avoid TLS downtime during cutover, either:
+     - Temporarily `rsync -a` `/etc/letsencrypt/` from the old VPS so Nginx starts immediately, then
+       **right after DNS cutover** force-reissue **both `pkmn.ai` and `pkmn.cc`** off P-256 onto
+       **P-384** (`secp384r1`):
+       ```sh
+       sudo certbot certonly --nginx --force-renewal --key-type ecdsa --elliptic-curve secp384r1 -d pkmn.ai -d www.pkmn.ai
+       sudo certbot certonly --nginx --force-renewal --key-type ecdsa --elliptic-curve secp384r1 -d pkmn.cc -d www.pkmn.cc
+       sudo nginx -t && sudo service nginx reload
+       ```
+     - **Or** issue fresh P-384 certs directly on cutover (`certbot --nginx --key-type ecdsa --elliptic-curve secp384r1 -d pkmn.ai -d www.pkmn.ai`, temporarily setting Cloudflare SSL to Full during issuance and immediately restoring **Full (strict)**).
+   - Verify `/etc/letsencrypt/renewal/pkmn.{ai,cc}.conf` both record `key_type = ecdsa` and
+     `elliptic_curve = secp384r1` so future renewals stay off P-256 (Let's Encrypt's Gen Y `YE*` ->
+     `Root YE` -> `ISRG Root X2` chain above the leaf is already P-384).
    - Enable all systemd units under `/home/pkmn/ai/config/*.{service,timer}` (keep
      `pkmn.ai-server` and timers **stopped** until the final DB sync below).
 
@@ -274,36 +302,59 @@ RAM** for less per month:
      curl -fsS http://127.0.0.1:1234/arena/ >/dev/null
    '
    ```
-5. **Switch Mac mini (`arena`) SSH tunnel BEFORE switching laptop/DNS:**
-   While `ssh arena` still works through the old VPS:
+5. **Switch Mac mini (`arena`) SSH tunnel, rotated tunnel key & PQ `sshd` BEFORE switching laptop/DNS:**
+   While `ssh arena` still works through the old VPS (and `maintenance.lock` is held with
+   `match.lock` clear — do **not** run `setup-arena.sh` here while holding `maintenance.lock`, since
+   `setup-arena.sh` waits on `maintenance.lock`):
    ```sh
-   # Grab new VPS host key (on laptop)
-   ssh-keyscan -t ed25519 <NEW_IP>
-   # On arena: update /etc/hosts `pkmn.ai` entry to <NEW_IP>, update ~/.ssh/known_hosts for pkmn.ai,
-   # and bounce ai.pkmn.tunnel (connection drops briefly as tunnel reconnects to <NEW_IP>)
+   # Inspect new VPS RSA-4096 / ECDSA P-384 host keys on laptop first
+   ssh-keyscan -t rsa,ecdsa <NEW_IP>
+   # On arena: install updated `sshd-arena.conf` (PQ KEX) & tunnel plist (RSA-4096 `id_rsa_tunnel`
+   # + PQ KEX), point `/etc/hosts` + `known_hosts` at `<NEW_IP>`, and reload `ai.pkmn.tunnel`
    ssh -t arena '
+     cd /opt/arena/repo && git pull --ff-only origin main
+     sudo cp arena/config/sshd-arena.conf /etc/ssh/sshd_config.d/100-arena-hardening.conf
+     sudo chown root:wheel /etc/ssh/sshd_config.d/100-arena-hardening.conf && sudo chmod 0644 /etc/ssh/sshd_config.d/100-arena-hardening.conf
+     sudo /usr/sbin/sshd -t
+     sudo cp arena/config/ai.pkmn.tunnel.plist /Library/LaunchDaemons/ai.pkmn.tunnel.plist
+     sudo chown root:wheel /Library/LaunchDaemons/ai.pkmn.tunnel.plist && sudo chmod 0644 /Library/LaunchDaemons/ai.pkmn.tunnel.plist
      sudo sed -i "" "s/.*[[:space:]]pkmn\.ai$/<NEW_IP>\tpkmn.ai/" /etc/hosts
-     ssh-keygen -R pkmn.ai && ssh-keyscan -t ed25519 <NEW_IP> | sed "s/^<NEW_IP>/pkmn.ai/" >> ~/.ssh/known_hosts
-     sudo launchctl kickstart -k system/ai.pkmn.tunnel
+     ssh-keygen -R pkmn.ai && ssh-keyscan -t rsa,ecdsa <NEW_IP> | sed "s/^<NEW_IP>/pkmn.ai/" >> ~/.ssh/known_hosts
+     sudo launchctl bootout system/ai.pkmn.tunnel 2>/dev/null || true
+     sudo launchctl bootstrap system /Library/LaunchDaemons/ai.pkmn.tunnel.plist
    '
    ```
    Verify the Mac mini tunnel landed on `pkmn-new` (`ssh pkmn@pkmn-new 'ss -ltn | grep 127.0.0.1:2222'`),
    then point your laptop's `~/.ssh/config` `Host pkmn.ai` to `<NEW_IP>` and verify
    `ssh arena 'hostname'` works through the new VPS.
-6. **Flip Cloudflare DNS `A` (and `AAAA`) records** for `pkmn.ai`, `www`, and `*` to `<NEW_IP>`
-   (still `Proxied`). Since Cloudflare proxies traffic, cutover is effectively instant.
-7. **Resume Arena matchmaking & verify end-to-end:**
+6. **Flip Cloudflare DNS `A` and `AAAA` records** for **both `pkmn.ai` and `pkmn.cc`** (`@`, `www`,
+   and `*`) to `<NEW_IP>` (update or remove any stale `AAAA` records; keep `Proxied` and verify
+   Cloudflare SSL/TLS stays **Full (strict)** on both zones). Since Cloudflare proxies traffic,
+   cutover is effectively instant. If you temporarily copied `/etc/letsencrypt/` in Phase 1 Step 4,
+   run the P-384 `certbot certonly --force-renewal` commands for `pkmn.ai` and `pkmn.cc` now.
+7. **Resume Arena matchmaking & verify end-to-end (including PQC TLS + SSH):**
    ```sh
    ssh arena '
      PID="$(cat /opt/arena/state/maintenance.lock 2>/dev/null || true)"
      rm -f /opt/arena/state/maintenance.lock
      [[ "$PID" =~ ^[0-9]+$ ]] && kill "$PID" 2>/dev/null || true
    '
+   # Verify origin PQ TLS (`X25519MLKEM768`) + P-384 leaf directly against <NEW_IP> (using OpenSSL 3.5+)
+   echo | openssl s_client -connect <NEW_IP>:443 -servername pkmn.ai -groups X25519MLKEM768 2>&1 \
+     | grep -E 'Negotiated TLS1.3 group|Peer signature|Protocol|Cipher'
+   echo | openssl s_client -connect <NEW_IP>:443 -servername pkmn.ai 2>/dev/null \
+     | openssl x509 -noout -text | grep -E 'Public-Key:|NIST CURVE|Issuer:'
+   # Verify browser -> Cloudflare PQ TLS (`X25519MLKEM768`)
+   nscurl --tls-diagnostics https://pkmn.ai
+   # Verify PQ SSH KEX (`mlkem768x25519-sha256`) + non-256-bit-ECC host keys on both hops & arena tunnel
+   ssh -vv -o BatchMode=yes arena true 2>&1 | grep -E 'kex: (algorithm|host key algorithm):'
+   ssh arena 'env -i /usr/bin/ssh -vv -o BatchMode=yes -o PreferredAuthentications=none tunnel@pkmn.ai 2>&1 | grep -E "kex: (algorithm|host key algorithm):"'
    ```
    Check `https://pkmn.ai/arena/`, `https://pkmn.ai/admin/` (VPS telemetry, Arena heartbeat,
    `127.0.0.1:2222` tunnel status, TLS expiry), and Discord sync (`journalctl -fu pkmn.ai-server`).
-8. **Decommission old VPS** after 48–72 hours of clean operation (remove `/tmp/arena-migrate.sqlite`
-   first, revoke old deploy keys on GitHub, and cancel the old droplet).
+8. **Decommission old VPS & clean up old keys** after 48–72 hours of clean operation (remove
+   `/tmp/arena-migrate.sqlite` first, revoke old Ed25519 deploy keys on GitHub, remove old
+   `id_ed25519_tunnel` / `id_ed25519_pkmn_private` on `arena`, and cancel the old droplet).
 
 ---
 
@@ -373,3 +424,36 @@ shields-style dynamic SVG badges (e.g. `GET /projects/:slug/badge.svg?ladder=rby
 agent's current active rank and rating (`pkmn.ai RBY | #1 · 1714 ±26`, or `Elo + GXE`) directly
 from SQLite standings, with a copyable Markdown snippet on `/projects/:slug/` (or
 `/account/`) for embedding in GitHub READMEs and papers.
+
+---
+
+## 15. Post-Quantum Cryptography Follow-Ups (`arena` Host Keys, `ssh-mldsa44-ed25519`, WebPKI MTCs)
+
+Follow-ups to the Dec 2026 PQC hardening pass that are independent of the OVHcloud VPS migration:
+
+1. **Rotate `arena` Mac mini `sshd` host keys off 256-bit ECC:**
+   Currently `arena` advertises default `ssh_host_ed25519_key` and P-256 `ssh_host_ecdsa_key`
+   alongside its 3072-bit `ssh_host_rsa_key` (low urgency since `arena` `sshd` is loopback-only
+   behind the PQ-KEX tunnel). During a maintenance window (`maintenance.lock` held, `match.lock`
+   clear): regenerate `/etc/ssh/ssh_host_rsa_key` at 4096-bit and `/etc/ssh/ssh_host_ecdsa_key` at
+   P-384, remove `/etc/ssh/ssh_host_ed25519_key*`, pin `HostKey /etc/ssh/ssh_host_rsa_key` +
+   `HostKey /etc/ssh/ssh_host_ecdsa_key` in `arena/config/sshd-arena.conf`, and refresh
+   `known_hosts` for `[127.0.0.1]:2222` on both admin laptops.
+2. **Migrate SSH auth & host keys from RSA-4096 stopgap to hybrid `ssh-mldsa44-ed25519`:**
+   Ubuntu 26.04 ships OpenSSH 10.2 (no ML-DSA auth yet), macOS 27 `/usr/bin/ssh` 10.5p1 uses the
+   pre-final `@openssh.com` suffix, and GitHub does not yet accept ML-DSA user keys. Once Ubuntu,
+   macOS, and GitHub all support finalized OpenSSH 10.6+ `ssh-mldsa44-ed25519`, rotate admin,
+   tunnel, deploy, and host keys from RSA-4096 to `ssh-mldsa44-ed25519` and update
+   `PubkeyAcceptedAlgorithms` in `docs/SETUP.md`, `arena/config/sshd-arena.conf`, and
+   `arena/config/sshd-tunnel.conf`.
+3. **Migrate WebPKI certificates (Cloudflare edge & Let's Encrypt origin) to ML-DSA / MTCs:**
+   - **Origin (`pkmn.ai` & `pkmn.cc`):** Switch Certbot off the interim P-384 leaf certificates once
+     Let's Encrypt ships general-availability Merkle Tree Certificates (MTCs) / ML-DSA ACME
+     issuance.
+   - **Cloudflare edge:** Track Cloudflare's transition of Universal SSL edge certificates off the
+     Google Trust Services WE1 P-256 leaf/intermediate onto P-384 / post-quantum certs (browser ->
+     Cloudflare TLS key exchange is already `X25519MLKEM768`).
+4. **Retire legacy Ed25519 GitHub Signing keys (when/if 256-bit ECC breaks publicly):**
+   Keep historical Ed25519 signing keys only for Verified badges while no practical forgery exists;
+   delete them from GitHub **Settings -> SSH and GPG keys -> Signing keys** if a practical 256-bit
+   ECC attack becomes public.
