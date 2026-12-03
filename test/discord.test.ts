@@ -914,67 +914,68 @@ describe('glossary slash commands', () => {
     }
   });
 
-  test('truncates oversized FAQ answers within 2000 characters and preserves lists/quotes', () => {
+  const SAMPLE_FAQ: Record<string, discord.FaqEntry> = {
+    OM: {aliases: ['arena'], answer: 'Olympus Mons evaluation arena.'},
+    release: {aliases: ['rr'], answer: 'See [Responsible Release](<https://pkmn.ai/release>).'},
+    apples: {aliases: ['apple', 'openwhip'], answer: 'Feeding apples to coding agents.'},
+    simple: 'Plain string\nwrapped line.',
+  };
+
+  test('truncates oversized FAQ replies within 2000 characters', () => {
     const longReply = discord.formatFaqReply('long', 'word '.repeat(600));
     expect(longReply.length).toBeLessThanOrEqual(2000);
     expect(longReply.endsWith('…')).toBe(true);
+  });
 
-    const listReply = discord.formatFaqReply('list', '- first\n  continued\n- second');
-    expect(listReply).toBe('**list**\n- first continued\n- second');
-
-    const quoteReply = discord.formatFaqReply(
-      'quote',
-      '> line one\n> line two\n\nparagraph'
-    );
-    expect(quoteReply).toBe('**quote**\n> line one line two\n\nparagraph');
-
-    const plainFaq: Record<string, discord.FaqEntry> = {
-      simple: 'Plain string\nwrapped line.',
-      release: {aliases: ['rr'], answer: 'See [Responsible Release](<https://pkmn.ai/release>).'},
-    };
-    expect(discord.lookupFaq('simple', plainFaq)).toEqual({
-      topic: 'simple',
-      answer: 'Plain string\nwrapped line.',
-    });
+  test('formats FAQ paragraphs, lists, or blockquotes with wrapped lines collapsed', () => {
     expect(discord.formatFaqReply('simple', 'Plain string\nwrapped line.')).toBe(
       '**simple**: Plain string wrapped line.'
     );
+    expect(discord.formatFaqReply('list', '- first\n  continued\n- second')).toBe(
+      '**list**\n- first continued\n- second'
+    );
+    expect(discord.formatFaqReply('quote', '> line one\n> line two\n\nparagraph')).toBe(
+      '**quote**\n> line one line two\n\nparagraph'
+    );
   });
 
-  test('looks up and autocompletes FAQ topics by key, ID, alias, prefix, or body', () => {
-    const sampleFaq: Record<string, discord.FaqEntry> = {
-      OM: {aliases: ['arena'], answer: 'Olympus Mons evaluation arena.'},
-      release: {aliases: ['rr'], answer: 'See [Responsible Release](<https://pkmn.ai/release>).'},
-      apples: {aliases: ['apple', 'openwhip'], answer: 'Feeding apples to coding agents.'},
-    };
-    expect(discord.lookupFaq('OM', sampleFaq)?.topic).toBe('OM');
-    expect(discord.lookupFaq('om', sampleFaq)?.topic).toBe('OM');
-    expect(discord.lookupFaq('rr', sampleFaq)?.topic).toBe('release');
-    expect(discord.lookupFaq('nonexistent-faq-123', sampleFaq)).toBeUndefined();
+  test('looks up FAQ topics by key, plain string entry, alias, or prefix', () => {
+    expect(discord.lookupFaq('OM', SAMPLE_FAQ)?.topic).toBe('OM');
+    expect(discord.lookupFaq('om', SAMPLE_FAQ)?.topic).toBe('OM');
+    expect(discord.lookupFaq('simple', SAMPLE_FAQ)).toEqual({
+      topic: 'simple',
+      answer: 'Plain string\nwrapped line.',
+    });
+    expect(discord.lookupFaq('rr', SAMPLE_FAQ)?.topic).toBe('release');
+    expect(discord.lookupFaq('rel', SAMPLE_FAQ)?.topic).toBe('release');
+    expect(discord.lookupFaq('openwh', SAMPLE_FAQ)?.topic).toBe('apples');
+    expect(discord.lookupFaq('nonexistent-faq-123', SAMPLE_FAQ)).toBeUndefined();
+  });
 
-    expect(discord.autocompleteFaq('', sampleFaq)).toHaveLength(3);
-    expect(discord.autocompleteFaq('rr', sampleFaq)[0]).toEqual({
+  test('autocompletes FAQ topics by key, alias, or answer body', () => {
+    expect(discord.autocompleteFaq('', SAMPLE_FAQ)).toHaveLength(4);
+    expect(discord.autocompleteFaq('OM', SAMPLE_FAQ)[0]).toEqual({name: 'OM', value: 'OM'});
+    expect(discord.autocompleteFaq('rr', SAMPLE_FAQ)[0]).toEqual({
       name: 'rr (release)',
       value: 'release',
     });
-    expect(discord.autocompleteFaq('OM', sampleFaq)[0]).toEqual({name: 'OM', value: 'OM'});
-    expect(discord.autocompleteFaq('openwhip', sampleFaq)[0]).toEqual({
+    expect(discord.autocompleteFaq('openwhip', SAMPLE_FAQ)[0]).toEqual({
       name: 'openwhip (apples)',
       value: 'apples',
     });
+    expect(discord.autocompleteFaq('Olympus', SAMPLE_FAQ)[0]).toEqual({
+      name: 'OM',
+      value: 'OM',
+    });
   });
 
-  test('responds to /faq command and autocomplete interactions', () => {
-    const sampleFaq: Record<string, discord.FaqEntry> = {
-      OM: {aliases: ['arena'], answer: 'Olympus Mons.'},
-      release: {aliases: ['rr'], answer: 'See [Responsible Release](<https://pkmn.ai/release>).'},
-    };
+  test('responds to /faq with formatted FAQ entry', () => {
     const cmd = signedInteraction({
       type: 2,
       data: {name: 'faq', options: [{name: 'topic', value: 'rr'}]},
     });
     const res = discord.handleInteraction(cmd.body, cmd.headers, verifyKey, glossary, {
-      faq: sampleFaq,
+      faq: SAMPLE_FAQ,
     });
     expect(res.status).toBe(200);
     const parsed = JSON.parse(res.body!) as {
@@ -985,42 +986,42 @@ describe('glossary slash commands', () => {
     expect(parsed.data.flags).toBe(4);
     expect(parsed.data.content).toContain('**release**:');
     expect(parsed.data.content).toContain('<https://pkmn.ai/release>');
+  });
 
+  test('responds ephemerally when /faq receives an unknown topic', () => {
     const unknown = signedInteraction({
       type: 2,
       data: {name: 'faq', options: [{name: 'topic', value: 'not-a-topic'}]},
     });
-    const unknownRes = discord.handleInteraction(
-      unknown.body,
-      unknown.headers,
-      verifyKey,
-      glossary,
-      {faq: sampleFaq}
-    );
-    expect(unknownRes.status).toBe(200);
-    const unknownParsed = JSON.parse(unknownRes.body!) as {
+    const res = discord.handleInteraction(unknown.body, unknown.headers, verifyKey, glossary, {
+      faq: SAMPLE_FAQ,
+    });
+    expect(res.status).toBe(200);
+    const parsed = JSON.parse(res.body!) as {
       type: number;
       data: {content: string; flags: number};
     };
-    expect(unknownParsed.type).toBe(4);
-    expect(unknownParsed.data.flags).toBe(68);
-    expect(unknownParsed.data.content).toContain('Unknown FAQ topic: `not-a-topic`.');
-    expect(unknownParsed.data.content).toContain('`OM`');
+    expect(parsed.type).toBe(4);
+    expect(parsed.data.flags).toBe(68);
+    expect(parsed.data.content).toContain('Unknown FAQ topic: `not-a-topic`.');
+    expect(parsed.data.content).toContain('`OM`');
+  });
 
+  test('responds to /faq autocomplete interactions with matching choices', () => {
     const auto = signedInteraction({
       type: 4,
       data: {name: 'faq', options: [{name: 'topic', value: 'rr', focused: true}]},
     });
-    const autoRes = discord.handleInteraction(auto.body, auto.headers, verifyKey, glossary, {
-      faq: sampleFaq,
+    const res = discord.handleInteraction(auto.body, auto.headers, verifyKey, glossary, {
+      faq: SAMPLE_FAQ,
     });
-    expect(autoRes.status).toBe(200);
-    const autoParsed = JSON.parse(autoRes.body!) as {
+    expect(res.status).toBe(200);
+    const parsed = JSON.parse(res.body!) as {
       type: number;
       data: {choices: Array<{name: string; value: string}>};
     };
-    expect(autoParsed.type).toBe(8);
-    expect(autoParsed.data.choices[0]).toEqual({
+    expect(parsed.type).toBe(8);
+    expect(parsed.data.choices[0]).toEqual({
       name: 'rr (release)',
       value: 'release',
     });
