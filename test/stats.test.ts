@@ -513,6 +513,105 @@ describe('stats computation', () => {
         nowSeconds: NOW,
       });
       expect(data.expectedOwnPercent).toBeUndefined();
+      expect(data.familiarity!.every(r => r.expectedOwnPercent === undefined)).toBe(true);
+    } finally {
+      f.close();
+    }
+  });
+
+  test('adjusts per-row familiarity mix target for same-project matches (e.g. anchor)', () => {
+    const f = createPoolsFixture();
+    try {
+      f.raw.prepare('UPDATE ladder_entries SET matches = 25, se = 30 WHERE version_id = ?')
+        .run(f.versions.v1);
+      const later = NOW + 15 * 86400;
+      const anchorId = f.db.createSubmission({
+        agentId: f.agents.a1,
+        version: '0.0.1',
+        package: 'bundle',
+        url: 'https://example.com/a1-anchor',
+        sha256: 'c'.repeat(64),
+        ladderIds: ['vgc2026'],
+        now: later,
+      }).id;
+      f.db.applySubmissionStatus({versionId: anchorId, smokeStatus: 'passed', now: later + 100});
+      f.raw.prepare(
+        'UPDATE ladder_entries SET is_anchor = 1 WHERE ladder_id = ? AND version_id = ?'
+      ).run('vgc2026', anchorId);
+      // Same-project match between Alpha 1.0.0 and Alpha 0.0.1 (anchor): dealt two third-party
+      // rosters (`hC`, `hD`), which always count as Unknown (0/0/100%).
+      f.db.recordCompletedMatch({
+        match: {
+          ...BASE_SIDE,
+          id: 'vgc-anchor-cw',
+          ladderId: 'vgc2026',
+          p1VersionId: f.versions.v1,
+          p2VersionId: anchorId,
+          seed: '1,2,3,9',
+          p1TeamLabel: f.hashes.hC,
+          p2TeamLabel: f.hashes.hD,
+          game1Outcome: 'W',
+          game2Outcome: 'L',
+          category: 'WL',
+          game1Turns: 8,
+          game2Turns: 8,
+          game1EndReason: 'win',
+          game2EndReason: 'win',
+          completedAt: NOW - 1000,
+        },
+      });
+      const ladder = f.db.getLadder('vgc2026')!;
+      const entries = f.db.getLeaderboardEntries('vgc2026');
+      const data = stats.computeLadder({
+        db: f.db,
+        ladder,
+        entries,
+        nowSeconds: NOW,
+      });
+      // 4 distinct active project rosters -> base cross-agent target is 2/4 = 50% (50/50/0%).
+      expect(data.expectedOwnPercent).toBeCloseTo(50, 3);
+      const v1Fam = data.familiarity!.find(r => r.versionId === f.versions.v1)!;
+      const anchorFam = data.familiarity!.find(r => r.versionId === anchorId)!;
+      const betaFam = data.familiarity!.find(r => r.versionId === f.versions.v2)!;
+      // Alpha 1.0.0: 1 cross-agent + 1 same-project -> (1/2) * 50% = 25% (25/25/50%).
+      expect(v1Fam.expectedOwnPercent).toBeCloseTo(25, 3);
+      // Alpha 0.0.1 (anchor): 0 cross-agent + 1 same-project -> 0% (0/0/100%).
+      expect(anchorFam.expectedOwnPercent).toBeCloseTo(0, 3);
+      // Beta 1.0.0: 0 same-project -> full 50% (50/50/0%).
+      expect(betaFam.expectedOwnPercent).toBeCloseTo(50, 3);
+
+      const ladderHtml = String(stats.renderLadderSection(data));
+      expect(ladderHtml).toContain('Own / Opponent / Unknown match share (target 50/50/0%)');
+      expect(ladderHtml).toContain('Own / Opponent / Unknown match share (target 25/25/50%)');
+      expect(ladderHtml).toContain('Own / Opponent / Unknown match share (target 0/0/100%)');
+
+      // Profile pool sections & JSON also use the per-version / per-agent adjusted targets.
+      const alpha = f.db.getAgentById(f.agents.a1)!;
+      const v1Metrics = stats.computeAgentLadder({
+        db: f.db,
+        agent: alpha,
+        ladder,
+        entries,
+        versionId: f.versions.v1,
+        nowSeconds: NOW,
+      })!;
+      expect(v1Metrics.expectedOwnPercent).toBeCloseTo(25, 3);
+
+      const sections = stats.computeProfilePoolSections({
+        db: f.db,
+        agent: alpha,
+        ladder,
+        entries,
+        agentEntries: [
+          {versionId: f.versions.v1, version: '1.0.0'},
+          {versionId: anchorId, version: '0.0.1'},
+        ],
+        nowSeconds: NOW,
+      });
+      // `all` tab counts 1 cross-agent + 2 same-project appearances: (1/3) * 50% = 16.67% -> 17%.
+      expect(sections.all).toContain('Expected Own/Opponent/Unknown: 17/17/66%');
+      expect(sections['1.0.0']).toContain('Expected Own/Opponent/Unknown: 25/25/50%');
+      expect(sections['0.0.1']).toContain('Expected Own/Opponent/Unknown: 0/0/100%');
     } finally {
       f.close();
     }

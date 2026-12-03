@@ -94,6 +94,7 @@ export interface FamiliarityRow {
   secondary?: boolean;
   provisional?: boolean;
   matches: number;
+  expectedOwnPercent?: number;
   own: FamiliarityBucket;
   opp: FamiliarityBucket;
   unknown: FamiliarityBucket;
@@ -777,6 +778,7 @@ interface PoolFamiliarityAccum {
   name: string;
   version: string;
   matches: number;
+  sameProjectMatches: number;
   buckets: Record<'own' | 'opp' | 'unknown', {
     matches: number;
     wins: number;
@@ -915,6 +917,7 @@ function computePoolsAnalytics(opts: {
         name,
         version: perVersion ? version : (versionByAgent.get(agentId) ?? version),
         matches: 0,
+        sameProjectMatches: 0,
         buckets: {
           own: {matches: 0, wins: 0, ties: 0, losses: 0, scoreSum: 0},
           opp: {matches: 0, wins: 0, ties: 0, losses: 0, scoreSum: 0},
@@ -1017,6 +1020,7 @@ function computePoolsAnalytics(opts: {
     if (filterVersionId === undefined || m.p1.versionId === filterVersionId) {
       const f1 = getFam(m.p1.agentId, m.p1.versionId, m.p1.slug, m.p1.name, m.p1.version);
       f1.matches++;
+      if (civilWar) f1.sameProjectMatches++;
       const p1OwnsT1 = l1 === 'P1' || (civilWar && l1 === 'P2');
       const p1OwnsT2 = l2 === 'P1' || (civilWar && l2 === 'P2');
       const b1 = p1OwnsT1 || p1OwnsT2
@@ -1047,6 +1051,7 @@ function computePoolsAnalytics(opts: {
     if (filterVersionId === undefined || m.p2.versionId === filterVersionId) {
       const f2 = getFam(m.p2.agentId, m.p2.versionId, m.p2.slug, m.p2.name, m.p2.version);
       f2.matches++;
+      if (civilWar) f2.sameProjectMatches++;
       const p2OwnsT1 = l1 === 'P2' || (civilWar && l1 === 'P1');
       const p2OwnsT2 = l2 === 'P2' || (civilWar && l2 === 'P1');
       const b2 = p2OwnsT1 || p2OwnsT2
@@ -1189,6 +1194,11 @@ function computePoolsAnalytics(opts: {
     ...(b.matches > 0 ? {scorePercent: (b.scoreSum / b.matches) * 100} : {}),
   });
 
+  const activePoolCount = ladder.status === 'active'
+    ? database.getPlayableRosterForLadder(ladder.id, ladder.status).length
+    : roster.length;
+  const expectedOwnPercent = activePoolCount >= 4 ? (2 / activePoolCount) * 100 : undefined;
+
   const famRows: FamiliarityRow[] = [...famByKey.values()].map(f => {
     const own = toBucket(f.buckets.own, f.matches);
     const opp = toBucket(f.buckets.opp, f.matches);
@@ -1197,6 +1207,11 @@ function computePoolsAnalytics(opts: {
       ? own.scorePercent - opp.scorePercent
       : undefined;
     const cls = f.versionId !== undefined ? classifiedByVersion?.get(f.versionId) : undefined;
+    // Intra-project matches (e.g. Champion vs. same-project 1500-Elo anchor or Challenger) share
+    // one seasonal team pool, so `samplePoolsPair` deals two third-party rosters (0/0/100%).
+    const rowExpectedOwnPercent = expectedOwnPercent !== undefined && f.matches > 0
+      ? expectedOwnPercent * ((f.matches - f.sameProjectMatches) / f.matches)
+      : undefined;
     return {
       agentId: f.agentId,
       ...(f.versionId !== undefined ? {versionId: f.versionId} : {}),
@@ -1211,6 +1226,7 @@ function computePoolsAnalytics(opts: {
         provisional: cls?.isProvisional ?? false,
       } : {}),
       matches: f.matches,
+      ...(rowExpectedOwnPercent !== undefined ? {expectedOwnPercent: rowExpectedOwnPercent} : {}),
       own,
       opp,
       unknown,
@@ -1331,10 +1347,6 @@ function computePoolsAnalytics(opts: {
       a.name.localeCompare(b.name)
     ));
 
-  const activePoolCount = ladder.status === 'active'
-    ? database.getPlayableRosterForLadder(ladder.id, ladder.status).length
-    : roster.length;
-  const expectedOwnPercent = activePoolCount >= 4 ? (2 / activePoolCount) * 100 : undefined;
   return {
     familiarity: famRows,
     poolStrength: poolRows,
@@ -1606,7 +1618,7 @@ export function computeAgentLadder(opts: {
       poolRank = idx + 1;
       poolTotal = pools.poolStrength.length;
     }
-    expectedOwnPercent = pools.expectedOwnPercent;
+    expectedOwnPercent = familiarity?.expectedOwnPercent ?? pools.expectedOwnPercent;
     poolsPublic = pools.poolsPublic;
     poolsBatch = pools.poolsBatch;
   }
@@ -1647,7 +1659,8 @@ function computeAgentFamiliarity(
   matches: readonly db.MatchMetricRow[],
   entries: readonly db.LeaderboardEntryView[],
   resolveHref: AgentHrefResolver | undefined,
-  versionId?: number
+  versionId?: number,
+  baseExpectedOwnPercent?: number
 ): FamiliarityRow | undefined {
   let version: string | undefined;
   for (const e of entries) {
@@ -1661,6 +1674,7 @@ function computeAgentFamiliarity(
     unknown: {matches: 0, wins: 0, ties: 0, losses: 0, scoreSum: 0},
   };
   let total = 0;
+  let sameProjectMatches = 0;
   let pilotOwnScore = 0;
   let pilotOwnGames = 0;
   let faceOwnScore = 0;
@@ -1677,6 +1691,7 @@ function computeAgentFamiliarity(
     if (m.p1.agentId === agent.id && (versionId === undefined || m.p1.versionId === versionId)) {
       version = version ?? m.p1.version;
       total++;
+      if (civilWar) sameProjectMatches++;
       const p1OwnsT1 = l1 === 'P1' || (civilWar && l1 === 'P2');
       const p1OwnsT2 = l2 === 'P1' || (civilWar && l2 === 'P2');
       const key = p1OwnsT1 || p1OwnsT2 ? 'own' : l1 === 'P2' || l2 === 'P2' ? 'opp' : 'unknown';
@@ -1701,6 +1716,7 @@ function computeAgentFamiliarity(
     if (m.p2.agentId === agent.id && (versionId === undefined || m.p2.versionId === versionId)) {
       version = version ?? m.p2.version;
       total++;
+      if (civilWar) sameProjectMatches++;
       const p2OwnsT1 = l1 === 'P2' || (civilWar && l1 === 'P1');
       const p2OwnsT2 = l2 === 'P2' || (civilWar && l2 === 'P1');
       const key = p2OwnsT1 || p2OwnsT2 ? 'own' : l1 === 'P1' || l2 === 'P1' ? 'opp' : 'unknown';
@@ -1742,6 +1758,9 @@ function computeAgentFamiliarity(
   const edgeDelta = own.scorePercent !== undefined && opp.scorePercent !== undefined
     ? own.scorePercent - opp.scorePercent
     : undefined;
+  const expectedOwnPercent = baseExpectedOwnPercent !== undefined
+    ? baseExpectedOwnPercent * ((total - sameProjectMatches) / total)
+    : undefined;
   return {
     agentId: agent.id,
     slug: agent.slug,
@@ -1749,6 +1768,7 @@ function computeAgentFamiliarity(
     version: version ?? '',
     href: resolveHref?.(agent.slug, agent.name),
     matches: total,
+    ...(expectedOwnPercent !== undefined ? {expectedOwnPercent} : {}),
     own,
     opp,
     unknown,
@@ -1801,7 +1821,14 @@ export function computeProfilePoolSections(opts: {
   pool.all = allNode ? String(allNode) : '';
 
   for (const e of agentEntries) {
-    const fam = computeAgentFamiliarity(agent, matches, entries, resolveHref, e.versionId);
+    const fam = computeAgentFamiliarity(
+      agent,
+      matches,
+      entries,
+      resolveHref,
+      e.versionId,
+      pools.expectedOwnPercent
+    );
     const node = renderProfilePoolSection({...sharedPool, ...(fam ? {familiarity: fam} : {})});
     pool[e.version] = node ? String(node) : '';
   }
@@ -1866,15 +1893,18 @@ function statsRowAttrs(
   };
 }
 
+function formatMixTargetTitle(expectedOwnPercent?: number): string {
+  if (expectedOwnPercent === undefined) return 'Own / Opponent / Unknown match share';
+  const expOwn = Math.round(expectedOwnPercent);
+  const expUnk = Math.max(0, 100 - expOwn * 2);
+  return `Own / Opponent / Unknown match share (target ${expOwn}/${expOwn}/${expUnk}%)`;
+}
+
 function renderFamiliarityTable(
   rows: readonly FamiliarityRow[],
   expectedOwnPercent?: number
 ): util.Child {
-  const expOwn = expectedOwnPercent !== undefined ? Math.round(expectedOwnPercent) : undefined;
-  const expUnk = expOwn !== undefined ? Math.max(0, 100 - expOwn * 2) : undefined;
-  const splitTitle = expOwn !== undefined
-    ? `Own / Opponent / Unknown match share (target ${expOwn}/${expOwn}/${expUnk}%)`
-    : 'Own / Opponent / Unknown match share';
+  const splitTitle = formatMixTargetTitle(expectedOwnPercent);
   const hasActive = rows.some(r => r.active ?? true);
 
   return (
@@ -1937,6 +1967,7 @@ function renderFamiliarityTable(
               `${Math.round(r.own.sharePercent)}/` +
               `${Math.round(r.opp.sharePercent)}/` +
               `${Math.round(r.unknown.sharePercent)}`;
+            const rowSplitTitle = formatMixTargetTitle(r.expectedOwnPercent ?? expectedOwnPercent);
             return (
               <tr
                 className={attrs.className}
@@ -1952,7 +1983,7 @@ function renderFamiliarityTable(
                   {attrs.isRetired ? <>{' '}<span className='muted'>(retired)</span></> : undefined}
                 </td>
                 <td data-val={r.own.sharePercent.toFixed(2)}>
-                  <div className='split-bar-cell' title={splitTitle}>
+                  <div className='split-bar-cell' title={rowSplitTitle}>
                     <div className='split-bar'>
                       <span
                         className='split-own'
@@ -2629,8 +2660,11 @@ export function renderProfilePoolSection(metrics: ProfilePoolMetrics | undefined
   if (!f && !p && !isPendingBatch) return undefined;
   const poolsPublic = metrics?.poolsPublic ?? (p?.games !== undefined);
   const digits = poolsPublic ? 1 : 0;
-  const expOwn = metrics?.expectedOwnPercent !== undefined
-    ? Math.round(metrics.expectedOwnPercent)
+  const rowExpOwn = f?.expectedOwnPercent ?? metrics?.expectedOwnPercent;
+  const expOwn = rowExpOwn !== undefined ? Math.round(rowExpOwn) : undefined;
+  const expUnk = expOwn !== undefined ? Math.max(0, 100 - expOwn * 2) : undefined;
+  const famTitle = expOwn !== undefined
+    ? `Expected Own/Opponent/Unknown: ${expOwn}/${expOwn}/${expUnk}%`
     : undefined;
   const remaining = batch ? batch.size - (batch.matches % batch.size) : 0;
   const poolHeaderRight = poolsPublic && p
@@ -2656,11 +2690,7 @@ export function renderProfilePoolSection(metrics: ProfilePoolMetrics | undefined
             <table className='standings-table stats-table'>
               <thead>
                 <tr>
-                  <th
-                    title={
-                      expOwn !== undefined ? `Expected Own/Opponent share: ${expOwn}%` : undefined
-                    }
-                  >
+                  <th title={famTitle}>
                     Familiarity
                   </th>
                   <th className='num'>Share</th>
