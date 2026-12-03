@@ -541,7 +541,6 @@ describe('Arena live heartbeats & match completion', () => {
   let ctrl: ReturnType<typeof arena.register>;
   let srv: {baseUrl: string; close: () => Promise<void>};
   let fakeNow: number;
-  let watchdogAlerts: arena.WatchdogAlert[];
   let vZeroId: number;
   let vFpId: number;
 
@@ -608,18 +607,14 @@ describe('Arena live heartbeats & match completion', () => {
     vFpId = vFp.id;
 
     fakeNow = 1_760_001_000;
-    watchdogAlerts = [];
     const app = polka();
     ctrl = arena.register(app, {
       db,
       arenaSecret: ARENA_SECRET,
       sessionSecret: AUTH_CFG.sessionSecret,
       publicDir: tmpDir,
-      watchdogTimeoutMillis: 120,
+      watchdogTimeoutMillis: 0,
       now: () => fakeNow,
-      onWatchdogTimeout: alert => {
-        watchdogAlerts.push(alert);
-      },
     });
     srv = await startTestServer(app);
   });
@@ -839,11 +834,37 @@ describe('Arena live heartbeats & match completion', () => {
     });
 
   test('fires disconnect watchdog alert once heartbeat exceeds timeout', async () => {
-    await apiJson(srv.baseUrl, 'POST', '/api/arena/heartbeat', ARENA_SECRET, baseHeartbeat);
-    await new Promise(resolve => setTimeout(resolve, 180));
-    expect(watchdogAlerts).toHaveLength(1);
-    expect(watchdogAlerts[0].lastMatchId).toBe('gen1ou-0000000001');
-    expect((await fetchLive()).doc.stale).toBe(true);
+    const watchdogAlerts: arena.WatchdogAlert[] = [];
+    let resolveAlert!: () => void;
+    const alertFired = new Promise<void>(resolve => {
+      resolveAlert = resolve;
+    });
+    const app = polka();
+    const wdCtrl = arena.register(app, {
+      db,
+      arenaSecret: ARENA_SECRET,
+      sessionSecret: AUTH_CFG.sessionSecret,
+      publicDir: tmpDir,
+      watchdogTimeoutMillis: 60,
+      now: () => fakeNow,
+      onWatchdogTimeout: alert => {
+        watchdogAlerts.push(alert);
+        resolveAlert();
+      },
+    });
+    const wdSrv = await startTestServer(app);
+    try {
+      await apiJson(wdSrv.baseUrl, 'POST', '/api/arena/heartbeat', ARENA_SECRET, baseHeartbeat);
+      await alertFired;
+      expect(watchdogAlerts).toHaveLength(1);
+      expect(watchdogAlerts[0].lastMatchId).toBe('gen1ou-0000000001');
+      const liveRes = await fetch(`${wdSrv.baseUrl}/api/live.json`);
+      expect(liveRes.status).toBe(200);
+      expect(((await liveRes.json()) as arena.LiveDocument).stale).toBe(true);
+    } finally {
+      wdCtrl.close();
+      await wdSrv.close();
+    }
   });
 
   test('settles ratings, Top-1 reign time, streaks, or snapshots across 90 matches', async () => {
