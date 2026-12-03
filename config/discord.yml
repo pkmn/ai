@@ -121,9 +121,13 @@ faq:
   replays:
     aliases: [data]
     answer: |
-      Pokémon Showdown does not provide a bulk replay dump or open data grants for privacy and
-      anti-scouting reasons — please don't hammer public replay endpoints.
-      [vgc.bot](<https://vgc.bot>) & [pkmn.bot](<https://pkmn.bot>) publish logs via daily
+      Pokémon Showdown does not provide full replay dumps or private data grants, but public
+      replays can be fetched via the
+      [replay API](<https://github.com/smogon/pokemon-showdown-client/blob/master/WEB-API.md>)
+      (`replay.pokemonshowdown.com/search.json`, paginated with `before=<uploadtime>`) and the
+      batch endpoint (`replay.pokemonshowdown.com/api/replays/batch?ids=...`, up to 51 IDs per
+      request) — please batch and throttle requests rather than naively scraping individual replay
+      URLs. [vgc.bot](<https://vgc.bot>) & [pkmn.bot](<https://pkmn.bot>) publish logs via daily
       archives and a logs API. On the **pkmn.ai** [arena](<https://pkmn.ai/arena>), random ladders
       and tournaments publish public logs, VGC ladders publish logs once rotated out, and all
       other ladders never publish logs.
