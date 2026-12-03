@@ -747,8 +747,8 @@ describe('populated Arena leaderboard views', () => {
     expect(arenaHubHtml).toContain('<th class="num">Last</th>');
     expect(arenaHubHtml).toContain('href="/arena/ladders/rby/"');
     expect(arenaHubHtml).toContain('href="/arena/ladders/adv/"');
-    expect(arenaHubHtml).toContain('href="/projects/jaxcalibur/"');
-    expect(arenaHubHtml).toContain('href="/projects/metamon/"');
+    expect(arenaHubHtml).toContain('href="/projects/jaxcalibur/#rby"');
+    expect(arenaHubHtml).toContain('href="/projects/metamon/#adv"');
     expect(arenaHubHtml).toContain('<a href="/arena/battles/" class="live-pill">');
   });
 
@@ -1615,7 +1615,7 @@ describe('tournament SSR views', () => {
     expect(arenaHubHtml).toContain('href="/arena/tournaments/3/"');
     expect(arenaHubHtml).toContain('class="live-pill"');
     expect(arenaHubHtml).toContain('LIVE');
-    expect(arenaHubHtml).toContain('href="/projects/jaxcalibur/"');
+    expect(arenaHubHtml).toContain('href="/projects/jaxcalibur/#rby"');
     expect(arenaHubHtml).toContain('<td class="muted">-</td>');
     expect(arenaHubHtml).not.toContain('rel="preconnect"');
   });
@@ -7135,6 +7135,296 @@ describe('CCRL/TCEC parity features', () => {
     } finally {
       d.close();
       fs.rmSync(dir, {recursive: true, force: true});
+    }
+  });
+});
+
+describe('context-aware profile ladder deep links', () => {
+  const DL_NOW = 1_760_000_000;
+  let tmpDir: string;
+  let tmpPublic: string;
+  let db: Database;
+  let h: RenderHarness;
+  let vgcVerAlphaId: number;
+  let vgcVerBetaId: number;
+
+  beforeAll(async () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-deeplink-'));
+    tmpPublic = path.join(tmpDir, 'public');
+    fs.mkdirSync(tmpPublic, {recursive: true});
+    db = new Database(':memory:', {now: DL_NOW});
+    db.syncLadders(undefined, DL_NOW - 3600);
+
+    db.syncProjectsFromYaml(
+      '- name: Incin\n  active: 2026\n  arena: {qualified: true, owners: {inc: inc.1}}\n' +
+      '- name: Beta\n  active: 2026\n  arena: {qualified: true, owners: {bet: bet.2}}\n' +
+      '- name: Gamma\n  active: 2026\n  arena: {qualified: true, owners: {gam: gam.3}}\n' +
+      '- name: Delta\n  active: 2026\n  arena: {qualified: true, owners: {del: del.4}}\n',
+      undefined,
+      DL_NOW - 3600
+    );
+
+    const rby = db.getActiveLadderBySlot('rby')!;
+    const vgc = db.getActiveLadderBySlot('vgc')!;
+    forceLadderActive(db, rby.id);
+    forceLadderActive(db, vgc.id);
+
+    const incin = db.getAgentBySlug('incin')!;
+    const beta = db.getAgentBySlug('beta')!;
+    const gamma = db.getAgentBySlug('gamma')!;
+    const delta = db.getAgentBySlug('delta')!;
+    db.setAgentLadders('incin', ['rby', 'vgc'], DL_NOW - 3600);
+    db.setAgentLadders('beta', ['rby', 'vgc'], DL_NOW - 3600);
+    db.setAgentLadders('gamma', ['vgc'], DL_NOW - 3600);
+    db.setAgentLadders('delta', ['vgc'], DL_NOW - 3600);
+
+    const enroll = (
+      agentId: number,
+      ladderIds: string[],
+      ver: string,
+      ch: string
+    ): number => {
+      const sub = db.createSubmission({
+        agentId,
+        version: ver,
+        package: 'bundle',
+        url: `https://github.com/pkmn/${ch}.tar.zst`,
+        sha256: ch.repeat(64),
+        ladderIds,
+        now: DL_NOW - 1800,
+      });
+      db.applySubmissionStatus({versionId: sub.id, smokeStatus: 'passed', now: DL_NOW - 1700});
+      return sub.id;
+    };
+
+    const rbyIncin = enroll(incin.id, [rby.id], '1.0.0', 'a');
+    const rbyBeta = enroll(beta.id, [rby.id], '1.0.0', 'b');
+    vgcVerAlphaId = enroll(incin.id, [vgc.id], '2.0.0', 'c');
+    vgcVerBetaId = enroll(beta.id, [vgc.id], '2.0.0', 'd');
+    const vgcGamma = enroll(gamma.id, [vgc.id], '2.0.0', 'e');
+    enroll(delta.id, [vgc.id], '2.0.0', 'f');
+
+    const record = (
+      id: string,
+      ladderId: string,
+      p1VersionId: number,
+      p2VersionId: number,
+      completedAt: number
+    ) => {
+      db.recordCompletedMatch({
+        match: {
+          id,
+          ladderId,
+          p1VersionId,
+          p2VersionId,
+          seed: '1,2,3,4',
+          game1Outcome: 'W',
+          game2Outcome: 'W',
+          category: 'WW',
+          game1Turns: 20,
+          game2Turns: 22,
+          game1EndReason: 'normal',
+          game2EndReason: 'normal',
+          p1Game1PeakRam: 256,
+          p1Game2PeakRam: 256,
+          p2Game1PeakRam: 256,
+          p2Game2PeakRam: 256,
+          p1Game1BankSeconds: 140,
+          p1Game2BankSeconds: 138,
+          p2Game1BankSeconds: 130,
+          p2Game2BankSeconds: 128,
+          p1Game1MeanTurnMillis: 40,
+          p1Game2MeanTurnMillis: 42,
+          p2Game1MeanTurnMillis: 50,
+          p2Game2MeanTurnMillis: 48,
+          completedAt,
+        },
+      });
+    };
+
+    record('rby-m1', rby.id, rbyIncin, rbyBeta, DL_NOW - 200);
+    record('vgc-m1', vgc.id, vgcVerAlphaId, vgcVerBetaId, DL_NOW - 150);
+    record('vgc-m2', vgc.id, vgcVerAlphaId, vgcGamma, DL_NOW - 120);
+    record('vgc-m3', vgc.id, vgcVerBetaId, vgcGamma, DL_NOW - 100);
+
+    db.upsertTournament({
+      id: 'vgc-open',
+      name: 'VGC Open',
+      format: 'gen9championsvgc2026regmc',
+      version: '0.11.0',
+      gamesPerMatchup: 4,
+      parallelTables: 1,
+      hardware: 'L4',
+      startsAt: DL_NOW - 500,
+      status: 'completed',
+      completedAt: DL_NOW - 50,
+    });
+    db.upsertTournamentEntrant({
+      tournamentId: 'vgc-open',
+      agentId: incin.id,
+      versionId: vgcVerAlphaId,
+      seed: 1,
+      points: 4,
+      gameWins: 4,
+      finalRank: 1,
+    });
+
+    h = await startRenderHarness({
+      db,
+      publicDir: tmpPublic,
+      now: DL_NOW,
+      liveDoc: {
+        updatedAt: DL_NOW,
+        stale: false,
+        recentMatches: [],
+        live: {
+          matchId: 'vgc-live-1',
+          ladderId: vgc.id,
+          format: vgc.format,
+          slot: 'vgc',
+          game: 1,
+          turn: 3,
+          activeSlot: 'p1',
+          turnStartedAt: DL_NOW - 2,
+          turnBudgetSeconds: 55,
+          incrementSeconds: 0,
+          heartbeatSeq: 5,
+          p1: {
+            slug: 'incin',
+            name: 'Incin',
+            version: '2.0.0',
+            bankSeconds: 410,
+            lastTurnMillis: 30,
+            meanTurnMillis: 30,
+            ram: 256,
+          },
+          p2: {
+            slug: 'beta',
+            name: 'Beta',
+            version: '2.0.0',
+            bankSeconds: 415,
+            lastTurnMillis: 35,
+            meanTurnMillis: 35,
+            ram: 256,
+          },
+        },
+      },
+    });
+  });
+
+  afterAll(async () => {
+    await h.close();
+    db.close();
+    fs.rmSync(tmpDir, {recursive: true, force: true});
+  });
+
+  test('resolveAgentHref appends ladder hash only to profile URLs', () => {
+    const links: render.AgentLinkContext = {
+      publicDir: tmpPublic,
+      projectMeta: new Map([['Catalog Only', {id: 'catalog-only'}]]),
+      profileSlugs: new Set(['incin']),
+      ladderHash: 'vgc',
+    };
+    expect(render.resolveAgentHref(links, 'incin', 'Incin')).toBe('/projects/incin/#vgc');
+    expect(render.resolveAgentHref(links, 'incin', 'Incin', 'RBY')).toBe('/projects/incin/#rby');
+    expect(render.resolveAgentHref(links, 'catalog-only', 'Catalog Only'))
+      .toBe('/projects/#catalog-only');
+  });
+
+  test('links VGC ladder standings to #vgc', async () => {
+    const html = await h.getText('/arena/ladders/vgc/');
+    expect(html).toContain('href="/projects/incin/#vgc"');
+    expect(html).not.toContain('href="/projects/incin/"');
+  });
+
+  test('links /arena/battles/ live slot cards to the live ladder hash', async () => {
+    const html = await h.getText('/arena/battles/');
+    const slotP1 = /id="slot-p1"[\s\S]*?id="slot-p2"/.exec(html)?.[0] ?? '';
+    expect(slotP1).toContain('href="/projects/incin/#vgc"');
+  });
+
+  test('links /arena/battles/ rows to their match ladder hash', async () => {
+    const html = await h.getText('/arena/battles/');
+    expect(html).toContain('href="/projects/incin/#vgc"');
+    expect(html).toContain('href="/projects/incin/#rby"');
+  });
+
+  test('links /arena/stats/ per-ladder rows to #slot while keeping All unhashed', async () => {
+    const doc = await h.getJson<{
+      agentsByScope: Record<string, Array<{slug: string; href?: string}>>;
+    }>('/arena/stats.json');
+    expect(doc.agentsByScope.vgc.find(a => a.slug === 'incin')?.href)
+      .toBe('/projects/incin/#vgc');
+    expect(doc.agentsByScope.rby.find(a => a.slug === 'incin')?.href)
+      .toBe('/projects/incin/#rby');
+    expect(doc.agentsByScope.all.find(a => a.slug === 'incin')?.href)
+      .toBe('/projects/incin/');
+  });
+
+  test('links VGC tournament pages to #vgc', async () => {
+    const tourHtml = await h.getText('/arena/tournaments/vgc-open/');
+    expect(tourHtml).toContain('href="/projects/incin/#vgc"');
+  });
+
+  test('links /arena/ tournament winners to their format slot hash', async () => {
+    const hubHtml = await h.getText('/arena/');
+    expect(hubHtml).toContain('href="/projects/incin/#vgc"');
+  });
+
+  test('links profile VGC opponents to #vgc', async () => {
+    const vgcPane = await h.getJson<{
+      matchupsPaneHtml: string;
+      matchesPaneHtml: string;
+      clientData: {ladderHash: string};
+    }>('/projects/beta/ladders/vgc.json');
+    expect(vgcPane.clientData.ladderHash).toBe('vgc');
+    expect(vgcPane.matchupsPaneHtml).toContain('href="/projects/incin/#vgc"');
+    expect(vgcPane.matchesPaneHtml).toContain('href="/projects/incin/#vgc"');
+  });
+
+  test('links profile compare shared opponents to #vgc', async () => {
+    const cmp = await h.getJson<{shared: Array<{slug: string; href: string}>}>(
+      `/projects/beta/compare.json?ladder=vgc&target=${vgcVerAlphaId}`
+    );
+    expect(cmp.shared.find(s => s.slug === 'gamma')?.href).toBe('/projects/gamma/#vgc');
+    expect(vgcVerBetaId).toBeGreaterThan(0);
+  });
+
+  test('links archived ladders to lowercase ladder ID hash', async () => {
+    const vgc = db.getLadders().find(l => l.slot === 'vgc')!;
+    const d2 = new Database(':memory:', {now: DL_NOW});
+    const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-deeplink-arch-'));
+    try {
+      d2.syncLadders(undefined, DL_NOW - 200);
+      d2.syncProjectsFromYaml(
+        '- name: Incin\n  active: 2026\n  arena: {qualified: true, owners: {inc: inc.1}}\n',
+        undefined,
+        DL_NOW - 200
+      );
+      const incin = d2.getAgentBySlug('incin')!;
+      forceLadderActive(d2, vgc.id);
+      d2.setAgentLadders('incin', ['vgc'], DL_NOW - 200);
+      const sub = d2.createSubmission({
+        agentId: incin.id,
+        version: '1.0.0',
+        package: 'bundle',
+        url: 'https://github.com/pkmn/incin.tar.zst',
+        sha256: 'a'.repeat(64),
+        ladderIds: [vgc.id],
+        now: DL_NOW - 90,
+      });
+      d2.applySubmissionStatus({versionId: sub.id, smokeStatus: 'passed', now: DL_NOW - 80});
+      d2.setLadderStatus(vgc.id, 'archived', DL_NOW - 10);
+      const h2 = await startRenderHarness({db: d2, publicDir: dir2, now: DL_NOW});
+      try {
+        const html = await h2.getText(`/arena/ladders/${vgc.id}/`);
+        expect(html).toContain(`href="/projects/incin/#${vgc.id.toLowerCase()}"`);
+      } finally {
+        await h2.close();
+      }
+    } finally {
+      d2.close();
+      fs.rmSync(dir2, {recursive: true, force: true});
     }
   });
 });

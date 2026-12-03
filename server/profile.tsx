@@ -69,6 +69,7 @@ export interface AgentProfileComparePayload {
 
 interface LadderProfileClientData {
   ladderId: string;
+  ladderHash: string;
   multiVersion: boolean;
   optionsHtml: string;
   oppOptionsHtml: string;
@@ -1307,6 +1308,7 @@ function invertCategory(cat: db.RecentMatchView['category']): string {
 function renderRecentMatchesPane(opts: {
   agentSlug: string;
   ladderKey: string;
+  ladderHash: string;
   isDefault: boolean;
   matches: arena.BattleHistoryEntry[];
   totalMatches: number;
@@ -1316,6 +1318,7 @@ function renderRecentMatchesPane(opts: {
   const {
     agentSlug,
     ladderKey,
+    ladderHash,
     isDefault,
     matches,
     totalMatches,
@@ -1370,7 +1373,10 @@ function renderRecentMatchesPane(opts: {
               resNode = <>T <span className='muted'>({ourCat})</span></>;
             }
 
-            const oppHref = agentLinks[oppSide.slug];
+            const rawOppHref = agentLinks[oppSide.slug];
+            const oppHref = rawOppHref && ladderHash && !rawOppHref.includes('#')
+              ? `${rawOppHref}#${encodeURIComponent(ladderHash)}`
+              : rawOppHref;
             const rel = render.formatRelativeTime(nowSec, m.completedAt);
             const detailHtml = render.battleInlineDetailHtml(m, weAreP1 ? 'p1' : 'p2');
             const rowCls = idx >= util.TABLE_PAGE_SIZE ? 'battle-row hide' : 'battle-row';
@@ -1770,11 +1776,13 @@ function buildProfileScript(
       tr.dataset.opp = oppSide.slug;
       tr.tabIndex = 0;
       tr.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+      const ladData = profileData[curLad];
+      const ladHash = (ladData && ladData.ladderHash) || curLad;
       tr.innerHTML =
         '<td><span class="battle-toggle" aria-hidden="true">&#9656;</span><code>' +
         esc(m.id) + '</code></td>' +
         '<td><code>' + esc(ourSide.version) + '</code>' + formatEloDeltaHtml(ourSide) + '</td>' +
-        '<td>' + renderAgent(oppSide, false) + formatEloDeltaHtml(oppSide) + '</td>' +
+        '<td>' + renderAgent(oppSide, false, ladHash) + formatEloDeltaHtml(oppSide) + '</td>' +
         '<td class="center">' + resHtml + '</td>' +
         '<td class="num muted" title="' + esc(tsTitle) +
         '" data-ts="' + m.completedAt + '">' + esc(rel) + '</td>';
@@ -2930,7 +2938,10 @@ function buildLadderProfileBundle(opts: {
   );
 
   const ladderLink: LadderLink = {href: arena.ladderHref(l), name: l.name};
-  const resolveHref = (slug: string, name: string) => render.resolveAgentHref(links, slug, name);
+  const ladderHash = arena.ladderKey(l).toLowerCase();
+  const ladderLinks: render.AgentLinkContext = {...links, ladderHash};
+  const resolveHref = (slug: string, name: string) =>
+    render.resolveAgentHref(ladderLinks, slug, name);
 
   const projections = new Map<number, ratings.EloPrecisionProjection>();
   if (l.status === 'active' || l.status === 'settling') {
@@ -3025,11 +3036,12 @@ function buildLadderProfileBundle(opts: {
     allEntries,
     pairs,
     loadAllPairs,
-    links,
+    links: ladderLinks,
   });
 
   const clientData: LadderProfileClientData = {
     ladderId: l.id,
+    ladderHash,
     multiVersion: agentEntries.length > 1,
     optionsHtml: String(optNodes),
     oppOptionsHtml: String(oppOptNodes),
@@ -3043,6 +3055,7 @@ function buildLadderProfileBundle(opts: {
   const matchesPane = renderRecentMatchesPane({
     agentSlug: agent.slug,
     ladderKey: lKey,
+    ladderHash,
     isDefault,
     matches: enrichedMatches,
     totalMatches: oppCounts.all.all,
@@ -3157,7 +3170,9 @@ export function buildAgentProfileComparePayload(opts: {
     seenOppAgents.add(opp.agentId);
     const targetRec = recordFor(target.versionId, opp.versionId);
     if (!targetRec) continue;
-    const oppHref = render.resolveAgentHref(links, opp.agentSlug, opp.agentName);
+    const oppHref = render.resolveAgentHref(
+      links, opp.agentSlug, opp.agentName, arena.ladderKey(l)
+    );
     shared.push({
       versionId: opp.versionId,
       slug: opp.agentSlug,

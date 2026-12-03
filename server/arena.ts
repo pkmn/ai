@@ -945,11 +945,24 @@ export function normalizeLiveViewer(input?: LiveViewerInput): LiveViewerState | 
   };
 }
 
-export function ladderHref(ladder: {id: string; slot: string; status: db.LadderStatus}): string {
-  const key = ladder.status === 'archived' || ladder.status === 'settling'
+export function ladderKey(ladder: {id: string; slot: string; status: db.LadderStatus}): string {
+  return ladder.status === 'archived' || ladder.status === 'settling'
     ? ladder.id
     : ladder.slot;
-  return `/arena/ladders/${encodeURIComponent(key)}/`;
+}
+
+export function ladderHref(ladder: {id: string; slot: string; status: db.LadderStatus}): string {
+  return `/arena/ladders/${encodeURIComponent(ladderKey(ladder))}/`;
+}
+
+export function formatToLadderSlot(format: string): db.LadderSlot | undefined {
+  const f = format.toLowerCase();
+  if (f.startsWith('gen1ou')) return 'rby';
+  if (f.startsWith('gen3ou')) return 'adv';
+  if (f.startsWith('gen9ou')) return 'sv';
+  if (f.startsWith('gen9random')) return 'rand';
+  if (f.includes('vgc')) return 'vgc';
+  return undefined;
 }
 
 function sanitizeMatchPlayer(
@@ -1565,7 +1578,7 @@ export function buildMatchmakingSnapshot(
   database: db.Database,
   opts: {
     scheduler?: SchedulerSnapshot;
-    resolveHref?: (slug: string, name: string) => string | undefined;
+    resolveHref?: (slug: string, name: string, ladder: db.LadderRow) => string | undefined;
     ladders?: readonly db.LadderRow[];
     includeAging?: boolean;
     preloaded?: ReadonlyMap<string, {
@@ -1634,7 +1647,7 @@ export function buildMatchmakingSnapshot(
         versionId: e.versionId,
         name: e.agentName,
         version: e.version,
-        ...(resolveHref ? {href: resolveHref(e.agentSlug, e.agentName)} : {}),
+        ...(resolveHref ? {href: resolveHref(e.agentSlug, e.agentName, ladder)} : {}),
         elo: e.elo,
         se: e.se,
         matches: e.matches,

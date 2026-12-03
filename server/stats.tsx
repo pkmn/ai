@@ -10,7 +10,11 @@ import * as arena from './arena';
 import * as ratings from './ratings';
 import {normalizeCanonicalPacked, parsePoolTeamLabel} from './teams';
 
-export type AgentHrefResolver = (slug: string, name: string) => string | undefined;
+export type AgentHrefResolver = (
+  slug: string,
+  name: string,
+  ladder?: db.LadderRow
+) => string | undefined;
 
 export interface LadderThroughputDay {
   daySeconds: number;
@@ -1473,10 +1477,13 @@ export function computeArena(opts: {
   for (const l of currentLadders) {
     const lMatches = matchesByLadder.get(l.id) ?? [];
     const lWall = lMatches.reduce((s, m) => s + m.wallSeconds, 0);
+    const ladderResolveHref = resolveHref
+      ? (slug: string, name: string) => resolveHref(slug, name, l)
+      : undefined;
     agentsByScope[l.slot] = aggregateAgents(
       lMatches,
       entriesByLadder.get(l.id) ?? new Map(),
-      resolveHref,
+      ladderResolveHref,
       lWall,
       undefined,
       classifiedByLadder.get(l.id) ?? new Map()
@@ -1551,10 +1558,13 @@ export function computeLadder(opts: {
   const classifiedByVersion = new Map(
     arena.classifyLadderEntries(entries, ladder.status).map(c => [c.entry.versionId, c])
   );
+  const ladderResolveHref = resolveHref
+    ? (slug: string, name: string) => resolveHref(slug, name, ladder)
+    : undefined;
   const agents = aggregateAgents(
     matches,
     entryMap,
-    resolveHref,
+    ladderResolveHref,
     summary.wallSeconds,
     undefined,
     classifiedByVersion
@@ -1566,7 +1576,7 @@ export function computeLadder(opts: {
       ladder,
       matches,
       entries,
-      resolveHref,
+      resolveHref: ladderResolveHref,
       classifiedByVersion,
     })
     : undefined;

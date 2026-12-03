@@ -1209,15 +1209,18 @@ export function buildBattleDetailClientJs(): string {
     const localTimestamp = ts => pkmnTime.timestamp(ts);
     ${util.FORMAT_ELAPSED_SCRIPT}
 
-    const resolveAgentHref = slug => {
+    const resolveAgentHref = (slug, hash) => {
       if (!slug) return '';
-      if (Object.prototype.hasOwnProperty.call(agentLinks, slug)) return agentLinks[slug];
-      return '/projects/' + encodeURIComponent(slug) + '/';
+      const base = Object.prototype.hasOwnProperty.call(agentLinks, slug)
+        ? agentLinks[slug]
+        : '/projects/' + encodeURIComponent(slug) + '/';
+      if (!base || !hash || base.includes('#')) return base;
+      return base + '#' + encodeURIComponent(String(hash).toLowerCase());
     };
 
-    const renderAgent = (agent, bold) => {
+    const renderAgent = (agent, bold, hash) => {
       const inner = bold ? '<strong>' + esc(agent.name) + '</strong>' : esc(agent.name);
-      const href = resolveAgentHref(agent.slug);
+      const href = resolveAgentHref(agent.slug, hash);
       const link = href ? '<a href="' + esc(href) + '" class="subtle">' + inner + '</a>' : inner;
       return link + ' <code class="muted">' + esc(agent.version) + '</code>';
     };
@@ -1993,7 +1996,12 @@ function buildBattlesScript(
         '<code>' + esc(hash) + '</code></span>';
     };
 
-    const renderGame1SideHtml = (key, slotMeta, side, won, p1Name, p2Name) => {
+    const ladderKeyFor = obj => {
+      const lm = obj && (ladderMeta[obj.ladderId] || (obj.slot && ladderMeta[obj.slot]));
+      return (lm && lm.key) || (obj && obj.slot) || '';
+    };
+
+    const renderGame1SideHtml = (key, slotMeta, side, won, p1Name, p2Name, ladderKey) => {
       const orbs = renderPokemonOrbsHtml(side.pokemon);
       const teamHtml = renderTeamSpanHtml(side.team, side.teamAuthor, p1Name, p2Name);
       const parenParts = [];
@@ -2008,7 +2016,8 @@ function buildBattlesScript(
         : '';
       return '<div class="live-g1-side">' +
         '<div class="live-g1-top">' +
-        '<span><tt>' + key.toUpperCase() + '</tt> ' + renderAgent(slotMeta, won) + '</span>' +
+        '<span><tt>' + key.toUpperCase() + '</tt> ' +
+        renderAgent(slotMeta, won, ladderKey) + '</span>' +
         orbs +
         '</div>' +
         '<div class="live-g1-telemetry">' +
@@ -2042,10 +2051,15 @@ function buildBattlesScript(
           : '<span class="muted">Tie</span>';
       const end = g1.endReason ? formatEndReason(g1.endReason) : undefined;
       const endSuffix = (end && end.show) ? (' · ' + end.html) : '';
+      const g1Key = ladderKeyFor(l);
       const sidesHtml = (g1.p1 && g1.p2)
         ? '<div class="live-g1-grid">' +
-          renderGame1SideHtml('p1', l.p1, g1.p1, g1.winnerSlot === 'p1', l.p1.name, l.p2.name) +
-          renderGame1SideHtml('p2', l.p2, g1.p2, g1.winnerSlot === 'p2', l.p1.name, l.p2.name) +
+          renderGame1SideHtml(
+            'p1', l.p1, g1.p1, g1.winnerSlot === 'p1', l.p1.name, l.p2.name, g1Key
+          ) +
+          renderGame1SideHtml(
+            'p2', l.p2, g1.p2, g1.winnerSlot === 'p2', l.p1.name, l.p2.name, g1Key
+          ) +
           '</div>'
         : '';
       return '<div class="live-g1" id="live-g1">' +
@@ -2114,7 +2128,7 @@ function buildBattlesScript(
       return '<div class="slot-card ' + (isRunning ? 'running' : 'paused') +
         '" id="slot-' + key + '">' +
         '<div class="slot-top"><span><tt>' + key.toUpperCase() + '</tt> ' +
-        renderAgent(slotData, true) + '</span>' +
+        renderAgent(slotData, true, ladderKeyFor(live)) + '</span>' +
         orbsHtml +
         badge + '</div>' +
         '<div class="slot-timers" title="' + esc(timerTitle) + '">' +
@@ -2403,10 +2417,11 @@ function buildBattlesScript(
       tr.dataset.fmt = m.slot;
       tr.tabIndex = 0;
       tr.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+      const matchKey = ladderKeyFor(m);
       tr.innerHTML = '<td><span class="battle-toggle" aria-hidden="true">&#9656;</span><code>' +
         esc(m.id) + '</code></td>' +
-        '<td>' + renderAgent(m.p1, r.p1Win) + formatEloDeltaHtml(m.p1) + '</td>' +
-        '<td>' + renderAgent(m.p2, r.p2Win) + formatEloDeltaHtml(m.p2) + '</td>' +
+        '<td>' + renderAgent(m.p1, r.p1Win, matchKey) + formatEloDeltaHtml(m.p1) + '</td>' +
+        '<td>' + renderAgent(m.p2, r.p2Win, matchKey) + formatEloDeltaHtml(m.p2) + '</td>' +
         '<td class="center" title="' + esc(tip) + '">' + r.html + '</td>' +
         '<td class="num muted" title="' + esc(localTimestamp(m.completedAt)) +
         '" data-ts="' + m.completedAt + '">' +
@@ -3221,16 +3236,20 @@ export interface AgentLinkContext {
   projectMeta: ReadonlyMap<string, ProjectMeta>;
   logoSizes?: ReadonlyMap<string, LogoSize>;
   profileSlugs?: ReadonlySet<string>;
+  ladderHash?: string;
 }
 
 export function resolveAgentHref(
   links: AgentLinkContext,
   slug: string,
-  name: string
+  name: string,
+  ladderHash?: string
 ): string | undefined {
   const {projectMeta, profileSlugs} = links;
   if (profileSlugs?.has(slug)) {
-    return `/projects/${encodeURIComponent(slug)}/`;
+    const hash = ladderHash ?? links.ladderHash;
+    const suffix = hash ? `#${encodeURIComponent(hash.toLowerCase())}` : '';
+    return `/projects/${encodeURIComponent(slug)}/${suffix}`;
   }
   const meta = projectMeta.get(name);
   if (meta) {
@@ -4105,7 +4124,9 @@ function buildLadderDocument(opts: {
       db,
       ladder: l,
       entries,
-      resolveHref: links ? (slug, name) => resolveAgentHref(links, slug, name) : undefined,
+      resolveHref: links
+        ? (slug, name) => resolveAgentHref(links, slug, name, arena.ladderKey(l))
+        : undefined,
       nowSeconds: nowSec,
     })
     : undefined;
@@ -4168,12 +4189,13 @@ function renderLadderHtml(opts: {
     urlKey,
     db,
     renderer,
-    links,
+    links: baseLinks,
     liveMatch,
     scheduler,
     restarting,
     nowSec,
   } = opts;
+  const links: AgentLinkContext = {...baseLinks, ladderHash: arena.ladderKey(l)};
   const {publicDir, projectMeta} = links;
   const entries = db.getLeaderboardEntries(l.id);
   const pairs = db.getPairAggregatesForLadder(l.id);
@@ -4740,7 +4762,8 @@ function renderArenaHubHtml(opts: {
     let leaderCell: util.Child;
     if (summary?.top1 !== undefined) {
       const w = summary.top1;
-      const wHref = `/projects/${encodeURIComponent(w.slug)}/`;
+      const wHash = encodeURIComponent(arena.ladderKey(l).toLowerCase());
+      const wHref = `/projects/${encodeURIComponent(w.slug)}/#${wHash}`;
       leaderCell = (
         <td>
           {renderAgentLink(w.name, wHref, true)}{' '}
@@ -4802,9 +4825,14 @@ function renderArenaHubHtml(opts: {
       const pastFmtTitle = FORMAT_TITLES[past.format] ?? past.format;
       const endTs = past.archivedAt ?? nowSec;
       const pastW = pastSummary?.top1;
+      const pastWHash = encodeURIComponent(arena.ladderKey(past).toLowerCase());
       const pastLeaderCell = pastW ? (
         <td>
-          {renderAgentLink(pastW.name, `/projects/${encodeURIComponent(pastW.slug)}/`, true)}{' '}
+          {renderAgentLink(
+            pastW.name,
+            `/projects/${encodeURIComponent(pastW.slug)}/#${pastWHash}`,
+            true
+          )}{' '}
           <code className='muted'>{pastW.version}</code>
         </td>
       ) : (
@@ -5156,7 +5184,7 @@ export function renderLivePanelInner(
   liveDoc: arena.LiveDocument | undefined,
   nowSec: number,
   links: AgentLinkContext,
-  ladderMeta: Readonly<Record<string, {name: string; href: string}>> = {},
+  ladderMeta: Readonly<Record<string, {name: string; href: string; key?: string}>> = {},
   opts: {matchIdHref?: string; hidePickReason?: boolean} = {}
 ): util.Child {
   if (!liveDoc?.live || liveDoc.stale) {
@@ -5190,6 +5218,8 @@ export function renderLivePanelInner(
   const l = liveDoc.live;
   const hbAge = Math.max(0, nowSec - liveDoc.updatedAt);
   const liveLadder = ladderMeta[l.ladderId] ?? (l.slot ? ladderMeta[l.slot] : undefined);
+  const liveKey = liveLadder?.key ?? l.slot;
+  const liveLinks: AgentLinkContext = liveKey ? {...links, ladderHash: liveKey} : links;
 
   return (
     <>
@@ -5234,10 +5264,10 @@ export function renderLivePanelInner(
           Heartbeat <tt>#{l.heartbeatSeq}</tt> (<tt id='hb-age'>{hbAge}s</tt> ago)
         </span>
       </div>
-      {renderLiveGame1Summary(l, links)}
+      {renderLiveGame1Summary(l, liveLinks)}
       <div className='slots-grid'>
-        {renderLiveSlotCard('p1', l.p1, l, nowSec, links)}
-        {renderLiveSlotCard('p2', l.p2, l, nowSec, links)}
+        {renderLiveSlotCard('p1', l.p1, l, nowSec, liveLinks)}
+        {renderLiveSlotCard('p2', l.p2, l, nowSec, liveLinks)}
       </div>
       {(() => {
         const liveAiHtml = renderAiPanelHtml(
@@ -5637,9 +5667,9 @@ function renderBattlesPage(opts: {
   for (const l of allLadders) {
     if (l.status === 'upcoming' || l.status === 'active') currentBySlot.set(l.slot, l);
   }
-  const ladderMeta: Record<string, {name: string; href: string}> = {};
+  const ladderMeta: Record<string, {name: string; href: string; key: string}> = {};
   for (const l of allLadders) {
-    const entry = {name: l.name, href: arena.ladderHref(l)};
+    const entry = {name: l.name, href: arena.ladderHref(l), key: arena.ladderKey(l)};
     ladderMeta[l.id] = entry;
     if (currentBySlot.get(l.slot)?.id === l.id) ladderMeta[l.slot] = entry;
   }
@@ -5728,8 +5758,9 @@ function renderBattlesPage(opts: {
   ) : (
     historyMatches.map(m => {
       const r = renderMatchOutcomeDisplay(m.category);
-      const p1Href = agentLinks[m.p1.slug];
-      const p2Href = agentLinks[m.p2.slug];
+      const mKey = ladderMeta[m.ladderId]?.key ?? m.slot;
+      const p1Href = resolveAgentHref(links, m.p1.slug, m.p1.name, mKey);
+      const p2Href = resolveAgentHref(links, m.p2.slug, m.p2.name, mKey);
 
       const [g1, g2] = m.games;
       const b1 = Math.round(Math.min(g1.p1.bankSeconds, g2.p1.bankSeconds));
@@ -5822,7 +5853,8 @@ function renderBattlesPage(opts: {
 
   const matchmakingSnapshot = arena.buildMatchmakingSnapshot(db, {
     scheduler,
-    resolveHref: (slug, name) => resolveAgentHref(links, slug, name),
+    resolveHref: (slug, name, ladder) =>
+      resolveAgentHref(links, slug, name, arena.ladderKey(ladder)),
   });
 
   const content = String(
@@ -6134,7 +6166,8 @@ export function register(app: polka.Polka, options: Options) {
     const links = getLinks();
     const data = stats.computeArena({
       db,
-      resolveHref: (slug, name) => resolveAgentHref(links, slug, name),
+      resolveHref: (slug, name, ladder) =>
+        resolveAgentHref(links, slug, name, ladder ? arena.ladderKey(ladder) : undefined),
       nowSeconds: nowSec,
     });
     if (asJson) {

@@ -2027,7 +2027,8 @@ function renderSystemCards(
                     <tr>
                       <td>
                         <a
-                          href={`/projects/${encodeURIComponent(flag.slug)}/`}
+                          href={`/projects/${encodeURIComponent(flag.slug)}/` +
+                            `#${encodeURIComponent(flag.ladderId.toLowerCase())}`}
                           className='subtle'
                         >
                           {flag.slug}
@@ -2470,7 +2471,9 @@ function collectAdminLadders(
   const mmSnap = arena.buildMatchmakingSnapshot(database, {
     scheduler: arenaState && !arenaState.stale ? arenaState.scheduler : undefined,
     ladders: settlingLadders.length > 0 ? [...currentLadders, ...settlingLadders] : currentLadders,
-    resolveHref: slug => `/projects/${encodeURIComponent(slug)}/`,
+    resolveHref: (slug, _name, ladder) =>
+      `/projects/${encodeURIComponent(slug)}/` +
+      `#${encodeURIComponent(arena.ladderKey(ladder).toLowerCase())}`,
   });
   const mmByLadder = new Map(mmSnap.ladders.map(l => [l.id, l]));
   const ladders: AdminLadderItem[] = currentLadders.map(ladder => {
@@ -2645,7 +2648,7 @@ function renderLadderRows(
         const anchorHref = summary.anchor
           ? `/projects/${encodeURIComponent(summary.anchor.agentSlug)}/` +
         `?v=${encodeURIComponent(summary.anchor.version)}` +
-        `#${encodeURIComponent(ladder.slot)}`
+        `#${encodeURIComponent(arena.ladderKey(ladder).toLowerCase())}`
           : undefined;
         const isLive = liveBattle?.ladderId === ladder.id;
         const updatedAt = liveUpdatedAt ?? now;

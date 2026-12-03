@@ -3969,4 +3969,152 @@ describe('mock scenarios & E2E lifecycle', () => {
       fs.rmSync(tmpDir, {recursive: true, force: true});
     }
   }, 30_000);
+
+  test('clicking a project in VGC context opens its VGC profile tab at top', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-e2e-vgc-link-'));
+    const nowSeconds = 1_760_000_000;
+    const db = new Database(':memory:', {now: nowSeconds});
+    try {
+      db.syncLadders(undefined, nowSeconds - 3600);
+      db.syncProjectsFromYaml(
+        '- name: Incin\n  active: 2026\n  arena: {qualified: true, owners: {inc: inc.1}}\n' +
+        '- name: Beta\n  active: 2026\n  arena: {qualified: true, owners: {bet: bet.2}}\n',
+        undefined,
+        nowSeconds - 3600
+      );
+      const rby = db.getActiveLadderBySlot('rby')!;
+      const vgc = db.getActiveLadderBySlot('vgc')!;
+      db.db.prepare("UPDATE ladders SET status = 'active' WHERE id IN (?, ?)").run(rby.id, vgc.id);
+
+      const incin = db.getAgentBySlug('incin')!;
+      const beta = db.getAgentBySlug('beta')!;
+      db.setAgentLadders('incin', ['rby', 'vgc'], nowSeconds - 3600);
+      db.setAgentLadders('beta', ['rby', 'vgc'], nowSeconds - 3600);
+      const enroll = (agentId: number, ladderIds: string[], ver: string, ch: string): number => {
+        const sub = db.createSubmission({
+          agentId,
+          version: ver,
+          package: 'bundle',
+          url: `https://github.com/pkmn/${ch}.tar.zst`,
+          sha256: ch.repeat(64),
+          ladderIds,
+          now: nowSeconds - 1800,
+        });
+        db.applySubmissionStatus({
+          versionId: sub.id,
+          smokeStatus: 'passed',
+          now: nowSeconds - 1700,
+        });
+        return sub.id;
+      };
+      const incinRby = enroll(incin.id, [rby.id], '1.0.0', 'a');
+      const betaRby = enroll(beta.id, [rby.id], '1.0.0', 'b');
+      const incinVgc = enroll(incin.id, [vgc.id], '2.0.0', 'c');
+      const betaVgc = enroll(beta.id, [vgc.id], '2.0.0', 'd');
+
+      const record = (id: string, ladderId: string, p1: number, p2: number) => {
+        db.recordCompletedMatch({
+          match: {
+            id,
+            ladderId,
+            p1VersionId: p1,
+            p2VersionId: p2,
+            seed: '1,2,3,4',
+            game1Outcome: 'W',
+            game2Outcome: 'W',
+            category: 'WW',
+            game1Turns: 15,
+            game2Turns: 16,
+            game1EndReason: 'normal',
+            game2EndReason: 'normal',
+            p1Game1PeakRam: 256,
+            p1Game2PeakRam: 256,
+            p2Game1PeakRam: 256,
+            p2Game2PeakRam: 256,
+            p1Game1BankSeconds: 140,
+            p1Game2BankSeconds: 138,
+            p2Game1BankSeconds: 135,
+            p2Game2BankSeconds: 132,
+            p1Game1MeanTurnMillis: 40,
+            p1Game2MeanTurnMillis: 42,
+            p2Game1MeanTurnMillis: 45,
+            p2Game2MeanTurnMillis: 46,
+            completedAt: nowSeconds - 60,
+          },
+        });
+      };
+      record('rby-e2e-1', rby.id, incinRby, betaRby);
+      record('vgc-e2e-1', vgc.id, incinVgc, betaVgc);
+
+      const app = polka();
+      const arenaHandle = arena.register(app, {
+        db,
+        arenaSecret: E2E_ARENA_SECRET,
+        publicDir: tmpDir,
+        now: () => nowSeconds,
+      });
+      render.register(app, {
+        db,
+        arena: arenaHandle,
+        publicDir: tmpDir,
+        now: () => nowSeconds,
+      });
+      const server = http.createServer((req, res) => {
+        void app.handler(req as polka.Request, res);
+      });
+      await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+      const baseUrl = `http://127.0.0.1:${(server.address() as {port: number}).port}`;
+      let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
+      try {
+        browser = await chromium.launch({args: ['--disable-gpu']});
+        const ctx = await browser.newContext({viewport: {width: 960, height: 720}});
+        const page = await ctx.newPage();
+
+        await page.goto(`${baseUrl}/arena/ladders/vgc/`, {waitUntil: 'domcontentloaded'});
+        await page.locator('#standings a', {hasText: 'Incin'}).first().click();
+        await page.waitForSelector('#versions .profile-pane[data-ladder="vgc"]:not(.hide)');
+
+        const afterClick = await page.evaluate(() => ({
+          url: location.pathname + location.hash,
+          vgcChecked: (document.getElementById('lad-vgc') as HTMLInputElement)?.checked,
+          rbyHidden: document
+            .querySelector('#versions .profile-pane[data-ladder="rby"]')
+            ?.classList.contains('hide'),
+          scrollY: window.scrollY,
+        }));
+        expect(afterClick.url).toBe('/projects/incin/#vgc');
+        expect(afterClick.vgcChecked).toBe(true);
+        expect(afterClick.rbyHidden).toBe(true);
+        expect(afterClick.scrollY).toBe(0);
+
+        // Clicking Beta from Incin's VGC H2H pane opens Beta's VGC tab too.
+        await page.locator('#matchups .profile-pane[data-ladder="vgc"] a', {
+          hasText: 'Beta',
+        }).first().click();
+        await page.waitForSelector('#versions .profile-pane[data-ladder="vgc"]:not(.hide)');
+        expect(await page.evaluate(() => location.pathname + location.hash))
+          .toBe('/projects/beta/#vgc');
+
+        // Full ladder ID hash aliases to the matching ladder tab when its profile key is slot.
+        await page.goto(
+          `${baseUrl}/projects/incin/#${vgc.id.toLowerCase()}`,
+          {waitUntil: 'domcontentloaded'}
+        );
+        await page.waitForSelector('#versions .profile-pane[data-ladder="vgc"]:not(.hide)');
+        expect(await page.evaluate(() => (
+          (document.getElementById('lad-vgc') as HTMLInputElement)?.checked
+        ))).toBe(true);
+
+        await ctx.close();
+      } finally {
+        await browser?.close();
+        arenaHandle.close();
+        server.closeAllConnections();
+        await new Promise<void>(resolve => server.close(() => resolve()));
+      }
+    } finally {
+      db.close();
+      fs.rmSync(tmpDir, {recursive: true, force: true});
+    }
+  }, 30_000);
 });

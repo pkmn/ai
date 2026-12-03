@@ -2703,7 +2703,12 @@ export function renderArenaTournamentsSummaryHtml(opts: {
         if (t.status === 'completed') {
           const winner = entrants.find(e => e.finalRank === 1) ?? entrants[0];
           if (winner) {
-            const wHref = render.resolveAgentHref(links, winner.agentSlug, winner.agentName);
+            const wHref = render.resolveAgentHref(
+              links,
+              winner.agentSlug,
+              winner.agentName,
+              arena.formatToLadderSlot(t.format)
+            );
             winnerCell = (
               <td>
                 {util.raw(render.formatAgentLink(winner.agentName, wHref, true))}{' '}
@@ -2842,7 +2847,7 @@ function buildTournamentScript(viewerInit: unknown, pageInit: unknown): string {
 
     const formatAgentLink = (name, slug, bold) => {
       const inner = bold ? '<strong>' + esc(name) + '</strong>' : esc(name);
-      const href = resolveAgentHref(slug);
+      const href = resolveAgentHref(slug, pageInit.ladderHash);
       return href ? '<a href="' + esc(href) + '" class="subtle">' + inner + '</a>' : inner;
     };
 
@@ -4618,13 +4623,15 @@ export function renderTournamentPage(opts: {
     db,
     renderer,
     tournament: t,
-    links,
+    links: baseLinks,
     staticDir = util.root('static'),
     tournamentBroadcast,
     liveTournament,
     arenaRestarting,
     nowSec = Math.floor(Date.now() / 1000),
   } = opts;
+  const ladderHash = arena.formatToLadderSlot(t.format);
+  const links: render.AgentLinkContext = ladderHash ? {...baseLinks, ladderHash} : baseLinks;
   const {publicDir} = links;
 
   const allTournaments = db.getTournaments();
@@ -4780,6 +4787,7 @@ export function renderTournamentPage(opts: {
   const pageInit = {
     tournamentId: t.id,
     format: t.format,
+    ladderHash,
     bestOf: t.bestOf,
     gamesPerMatchup: t.gamesPerMatchup,
     startingBankSeconds: timer.startingSeconds,

@@ -1372,8 +1372,14 @@ function renderActiveSection(
                 ? `~${eta.matchesNeeded} more match${etaPlural} to settle${etaRatePart}`
                 : '';
               const etaTitle = eta ? `${etaSummary} — open profile precision projector` : undefined;
+              const ladderKey = arena.ladderKey({
+                id: e.ladderId,
+                slot: e.slot,
+                status: e.ladderStatus,
+              });
               const projHref =
-                `/projects/${encodeURIComponent(agentSlug)}/#${encodeURIComponent(e.slot)}`;
+                `/projects/${encodeURIComponent(agentSlug)}/` +
+                `#${encodeURIComponent(ladderKey.toLowerCase())}`;
               const statusNode: util.Child = settled ? (
                 <span className='yes'>Settled</span>
               ) : (
