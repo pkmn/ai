@@ -1393,8 +1393,23 @@ export function computeArena(opts: {
             e.lcb > prev!.lcb || (e.lcb === prev!.lcb && e.elo > prev!.elo)
           ))
         ));
-      if (better) {
-        allEntriesByVersion.set(e.versionId, e);
+      if (better) allEntriesByVersion.set(e.versionId, e);
+      if (!prevCls) {
+        allClassifiedByVersion.set(e.versionId, cls);
+      } else if (cls.isEffectiveActive && prevCls.isEffectiveActive) {
+        const isSecondaryActive = prevCls.isSecondaryActive && cls.isSecondaryActive;
+        const isProvisional = prevCls.isProvisional && cls.isProvisional;
+        allClassifiedByVersion.set(e.versionId, {
+          entry: better ? e : prevCls.entry,
+          isEffectiveActive: true,
+          isRetired: false,
+          isProvisional,
+          isBestActive: !isSecondaryActive,
+          isBestOverall: prevCls.isBestOverall || cls.isBestOverall,
+          isSecondaryActive,
+          isRankedPrimary: prevCls.isRankedPrimary || cls.isRankedPrimary,
+        });
+      } else if (better) {
         allClassifiedByVersion.set(e.versionId, cls);
       }
     }
@@ -3159,26 +3174,42 @@ const ARENA_STATS_CLIENT_SCRIPT = `
         a.version.localeCompare(b.version);
     });
     tbody.innerHTML = sorted.map(a => {
+      const isSecondary = !!a.secondary;
+      const isProvisional = !!a.provisional;
+      const bold = !isSecondary && !isProvisional;
+      const rowClasses = [];
+      if (isProvisional) rowClasses.push('provisional');
+      if (isSecondary) rowClasses.push('secondary');
+      const trAttrs =
+        (rowClasses.length > 0 ? ' class="' + rowClasses.join(' ') + '"' : '') +
+        (isProvisional
+          ? ' title="Provisional (&lt; ${RANKED_MIN_MATCHES} matches or SE &gt; ' +
+            '${RANKED_MAX_SE} Elo)"'
+          : '');
+      const nameInner = bold ? '<strong>' + esc(a.name) + '</strong>' : esc(a.name);
       const nameHtml = a.href
-        ? '<a href="' + esc(a.href) + '" class="subtle"><strong>' + esc(a.name) + '</strong></a>'
-        : '<strong>' + esc(a.name) + '</strong>';
-      const cleanCls = a.cleanPercent >= 99 ? 'yes' : 'warn';
+        ? '<a href="' + esc(a.href) + '" class="subtle">' + nameInner + '</a>'
+        : nameInner;
+      const cleanCls = isSecondary ? '' : (a.cleanPercent >= 99 ? 'yes' : 'warn');
       const eloCell = typeof a.elo === 'number'
-        ? '<strong>' + a.elo + '</strong>' + (
+        ? (bold ? '<strong>' + a.elo + '</strong>' : String(a.elo)) + (
           typeof a.eloCi === 'number' ? ' <span class="muted">\\u00b1' + a.eloCi + '</span>' : ''
         )
         : '<span class="muted">—</span>';
+      const wallVal = bold
+        ? '<strong>' + fmtHours(a.wallSeconds) + '</strong>'
+        : fmtHours(a.wallSeconds);
       const brierCell = typeof a.brier === 'number'
         ? a.brier.toFixed(3)
         : '<span class="muted">—</span>';
       const brierDeltaCell = typeof a.brierDelta === 'number'
         ? fmtSignedBrier(a.brierDelta)
         : '<span class="muted">—</span>';
-      return '<tr>' +
+      return '<tr' + trAttrs + '>' +
         '<td>' + nameHtml + ' <code class="muted">' + esc(a.version) + '</code></td>' +
         '<td class="num">' + eloCell + '</td>' +
         '<td class="num">' + a.matches.toLocaleString('en-US') + '</td>' +
-        '<td class="num"><strong>' + fmtHours(a.wallSeconds) + '</strong> ' +
+        '<td class="num">' + wallVal + ' ' +
           '<span class="muted">(' + a.sharePercent.toFixed(1) + '%)</span></td>' +
         '<td class="num">' + fmtHours(a.thinkSeconds) + ' ' +
           '<span class="muted">(' + Math.round(a.thinkPercent) + '%)</span></td>' +

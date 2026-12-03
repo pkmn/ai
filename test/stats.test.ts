@@ -1448,4 +1448,152 @@ describe('stats computation', () => {
       f.close();
     }
   });
+
+  test('marks challenger-only versions as secondary in computeArena', () => {
+    const f = createMultiLadderFixture();
+    try {
+      const tOld = NOW - 20 * 86400;
+      const alphaChamp = f.seed(f.alpha.id, '1.0.0', 'a', ['rby2026'], undefined, tOld);
+      f.raw.prepare('UPDATE ladder_entries SET settled_at = ? WHERE version_id = ?')
+        .run(tOld + 1000, alphaChamp);
+      const alphaChal = f.seed(f.alpha.id, '1.1.0', 'b', ['rby2026'], undefined, NOW - 50_000);
+      const beta = f.seed(f.beta.id, '1.0.0', 'c', ['rby2026']);
+
+      f.db.recordCompletedMatch({
+        match: {
+          ...BASE_SIDE,
+          id: 'rby-champ',
+          ladderId: 'rby2026',
+          p1VersionId: alphaChamp,
+          p2VersionId: beta,
+          seed: '1,2,3,9',
+          game1Outcome: 'W',
+          game2Outcome: 'W',
+          category: 'WW',
+          game1Turns: 30,
+          game2Turns: 30,
+          game1EndReason: 'win',
+          game2EndReason: 'win',
+          completedAt: NOW - 2000,
+        },
+      });
+      f.db.recordCompletedMatch({
+        match: {
+          ...BASE_SIDE,
+          id: 'rby-chal',
+          ladderId: 'rby2026',
+          p1VersionId: alphaChal,
+          p2VersionId: beta,
+          seed: '1,2,3,10',
+          game1Outcome: 'L',
+          game2Outcome: 'L',
+          category: 'LL',
+          game1Turns: 30,
+          game2Turns: 30,
+          game1EndReason: 'win',
+          game2EndReason: 'win',
+          completedAt: NOW - 1000,
+        },
+      });
+
+      const data = stats.computeArena({db: f.db, nowSeconds: NOW});
+      for (const scope of ['all', 'rby']) {
+        const champRow = data.agentsByScope[scope].find(r => r.versionId === alphaChamp)!;
+        const chalRow = data.agentsByScope[scope].find(r => r.versionId === alphaChal)!;
+        expect(champRow.secondary).toBe(false);
+        expect(chalRow.secondary).toBe(true);
+      }
+    } finally {
+      f.close();
+    }
+  });
+
+  test('keeps a cross-ladder champion primary under All even if challenger elsewhere', () => {
+    const f = createMultiLadderFixture();
+    try {
+      const tOld = NOW - 20 * 86400;
+      const alphaV1 = f.seed(f.alpha.id, '1.0.0', 'a', ['rby2026', 'vgc2026'], TEAM_A, tOld);
+      f.raw.prepare('UPDATE ladder_entries SET settled_at = ? WHERE version_id = ?')
+        .run(tOld + 1000, alphaV1);
+      const alphaV2 = f.seed(f.alpha.id, '2.0.0', 'b', ['vgc2026'], TEAM_A, NOW - 50_000);
+      const beta = f.seed(f.beta.id, '1.0.0', 'c', ['rby2026', 'vgc2026'], TEAM_B);
+
+      f.db.recordCompletedMatch({
+        match: {
+          ...BASE_SIDE,
+          id: 'rby-v1',
+          ladderId: 'rby2026',
+          p1VersionId: alphaV1,
+          p2VersionId: beta,
+          seed: '1,2,3,11',
+          game1Outcome: 'L',
+          game2Outcome: 'L',
+          category: 'LL',
+          game1Turns: 30,
+          game2Turns: 30,
+          game1EndReason: 'win',
+          game2EndReason: 'win',
+          completedAt: NOW - 3000,
+        },
+      });
+      f.db.recordCompletedMatch({
+        match: {
+          ...BASE_SIDE,
+          id: 'vgc-v1',
+          ladderId: 'vgc2026',
+          p1VersionId: alphaV1,
+          p2VersionId: beta,
+          seed: '1,2,3,12',
+          game1Outcome: 'W',
+          game2Outcome: 'W',
+          category: 'WW',
+          game1Turns: 10,
+          game2Turns: 10,
+          game1EndReason: 'win',
+          game2EndReason: 'win',
+          completedAt: NOW - 2000,
+        },
+      });
+      f.db.recordCompletedMatch({
+        match: {
+          ...BASE_SIDE,
+          id: 'vgc-v2',
+          ladderId: 'vgc2026',
+          p1VersionId: alphaV2,
+          p2VersionId: beta,
+          seed: '1,2,3,13',
+          game1Outcome: 'W',
+          game2Outcome: 'W',
+          category: 'WW',
+          game1Turns: 10,
+          game2Turns: 10,
+          game1EndReason: 'win',
+          game2EndReason: 'win',
+          completedAt: NOW - 1000,
+        },
+      });
+      // Give alphaV2 higher LCB than alphaV1 on VGC while keeping alphaV1's VGC LCB > RBY LCB.
+      f.raw.prepare(
+        'UPDATE ladder_entries SET elo = 1700, se = 25, lcb = 1651 ' +
+        "WHERE ladder_id = 'vgc2026' AND version_id = ?"
+      ).run(alphaV2);
+      f.raw.prepare(
+        'UPDATE ladder_entries SET elo = 1600, se = 25, lcb = 1551 ' +
+        "WHERE ladder_id = 'vgc2026' AND version_id = ?"
+      ).run(alphaV1);
+      f.raw.prepare(
+        'UPDATE ladder_entries SET elo = 1480, se = 25, lcb = 1431 ' +
+        "WHERE ladder_id = 'rby2026' AND version_id = ?"
+      ).run(alphaV1);
+
+      const data = stats.computeArena({db: f.db, nowSeconds: NOW});
+      expect(data.agentsByScope.vgc.find(r => r.versionId === alphaV1)!.secondary).toBe(true);
+      expect(data.agentsByScope.rby.find(r => r.versionId === alphaV1)!.secondary).toBe(false);
+      const allV1 = data.agentsByScope.all.find(r => r.versionId === alphaV1)!;
+      expect(allV1.secondary).toBe(false);
+      expect(allV1.elo).toBe(1600);
+    } finally {
+      f.close();
+    }
+  });
 });
