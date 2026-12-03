@@ -309,7 +309,82 @@ describe('server/survey', () => {
     expect(data.response.createdAt).toBe(1_760_000_100);
     expect(data.results.respondentCount).toBe(1);
     expect(data.results.formats.find(f => f.id === 'rby')).toMatchObject({
-      entered: 1, support: 0, interested: 0, total: 1, blitz: 1, limited: 1,
+      entered: 1, support: 0, interested: 0, total: 1, blitz: 1, teambuilding: 0, limited: 1,
+    });
+  });
+
+  test('orders modifiers with Team-building second after Blitz', () => {
+    expect(survey.MODIFIERS.map(m => ({id: m.id, label: m.label}))).toEqual([
+      {id: 'blitz', label: 'Blitz'},
+      {id: 'teambuilding', label: 'Team-building'},
+      {id: 'draft', label: 'Draft'},
+      {id: 'limited', label: 'Limited'},
+    ]);
+  });
+
+  test('renders modifier descriptions in survey key', async () => {
+    const srv = await startSurveyServer();
+    const memberCookie = makeCookie({discord: {id: '100003', username: 'member_only'}});
+    const html = await (
+      await fetch(`${srv.baseUrl}/arena/survey/`, {headers: {Cookie: memberCookie}})
+    ).text();
+    expect(html).toContain('tight turn (~1s) and total clocks (~10s)');
+    expect(html).toContain(
+      'per-match in randomly generated <a href="/glossary/#conmeta">conmetas</a>'
+    );
+    expect(html).toContain('per-match snake draft');
+    expect(html).toContain('minimal bundle size and hardware constraints');
+  });
+
+  test('stores teambuilding modifier in canonical order on POST /api/survey', async () => {
+    const srv = await startSurveyServer();
+    const memberCookie = makeCookie({discord: {id: '100003', username: 'member_only'}});
+    const res = await fetch(`${srv.baseUrl}/api/survey`, {
+      method: 'POST',
+      headers: {Cookie: memberCookie, 'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        picks: {
+          sv: {level: 'support', mods: ['limited', 'teambuilding', 'blitz', 'draft']},
+        },
+      }),
+    });
+    expect(res.status).toBe(200);
+    const data = await res.json() as {
+      response: {picks: Record<string, {level: string; mods: string[]}>};
+      results: survey.ResultsSummary;
+    };
+    expect(data.response.picks.sv).toEqual({
+      level: 'support',
+      mods: ['blitz', 'teambuilding', 'draft', 'limited'],
+    });
+    expect(data.results.formats.find(f => f.id === 'sv')).toMatchObject({
+      support: 1,
+      total: 1,
+      blitz: 1,
+      teambuilding: 1,
+      draft: 1,
+      limited: 1,
+    });
+  });
+
+  test('aggregates legacy stored responses lacking teambuilding with zero count', () => {
+    const results = survey.buildResults([
+      {
+        discordId: '100003',
+        discordUsername: 'member_only',
+        responsesJson: JSON.stringify({sv: {level: 'interested', mods: ['blitz', 'draft']}}),
+        notes: '',
+        createdAt: 1_760_000_000,
+        updatedAt: 1_760_000_000,
+      },
+    ]);
+    expect(results.formats.find(f => f.id === 'sv')).toMatchObject({
+      interested: 1,
+      total: 1,
+      blitz: 1,
+      teambuilding: 0,
+      draft: 1,
+      limited: 0,
     });
   });
 

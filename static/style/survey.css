@@ -134,7 +134,7 @@ td.wrap {
 }
 
 .survey-table td.fmt-col {
-  min-width: 24ch;
+  min-width: 16ch;
   white-space: normal;
 }
 
@@ -358,22 +358,23 @@ a.btn:focus {
 
   .survey-table th:first-child,
   .survey-table td.fmt-col {
-    width: 31%;
+    width: 30%;
   }
 
   .survey-table th:nth-child(2),
   .survey-table td:nth-child(2) {
-    width: 44%;
+    width: 43%;
   }
 
   .survey-table th:nth-child(3),
   .survey-table td.mods-col {
-    width: 25%;
+    width: 27%;
   }
 
   .mod-group {
-    flex-wrap: nowrap;
-    gap: 0.3rem 1.1ch;
+    display: grid;
+    grid-template-columns: max-content max-content;
+    gap: 0.25rem 1.2ch;
   }
 }
 

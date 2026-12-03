@@ -18,12 +18,12 @@ const SMOGON_CORE_URL =
 
 export type InterestLevel = 'none' | 'interested' | 'support' | 'entered';
 export type StoredLevel = 'interested' | 'support' | 'entered';
-export type Modifier = 'blitz' | 'draft' | 'limited';
+export type Modifier = 'blitz' | 'teambuilding' | 'draft' | 'limited';
 
 export interface ModifierMeta {
   id: Modifier;
   label: string;
-  description: string;
+  description: util.Html | string;
 }
 
 export interface Format {
@@ -52,6 +52,7 @@ export interface FormatAggregate {
   interested: number;
   total: number;
   blitz: number;
+  teambuilding: number;
   draft: number;
   limited: number;
 }
@@ -79,12 +80,21 @@ export interface Options {
 }
 
 export const MODIFIERS: readonly ModifierMeta[] = [
-  {id: 'blitz', label: 'Blitz', description: 'tight turn and total clocks'},
-  {id: 'draft', label: 'Draft', description: 'draft pool format'},
+  {id: 'blitz', label: 'Blitz', description: 'tight turn (~1s) and total clocks (~10s)'},
+  {
+    id: 'teambuilding',
+    label: 'Team-building',
+    description: (
+      <>
+        per-match in randomly generated <a href='/glossary/#conmeta'>conmetas</a>
+      </>
+    ),
+  },
+  {id: 'draft', label: 'Draft', description: 'per-match snake draft'},
   {
     id: 'limited',
     label: 'Limited',
-    description: 'minimal bundle size and constrained hardware',
+    description: 'minimal bundle size and hardware constraints',
   },
 ];
 
@@ -296,6 +306,7 @@ export function buildResults(rows: readonly db.SurveyResponseView[]): ResultsSum
       interested: 0,
       total: 0,
       blitz: 0,
+      teambuilding: 0,
       draft: 0,
       limited: 0,
     };
@@ -477,9 +488,9 @@ function renderResultsPane(results: ResultsSummary) {
               <th className='num' title='Interested'>Interested</th>
               <th className='num'>Total</th>
               <th>Share</th>
-              <th className='num'>Blitz</th>
-              <th className='num'>Draft</th>
-              <th className='num'>Limited</th>
+              {MODIFIERS.map(m => (
+                <th className='num'>{m.label}</th>
+              ))}
             </tr>
           </thead>
           <tbody id='results-tbody' />
@@ -537,6 +548,8 @@ const SURVEY_SCRIPT = `
   var data = JSON.parse(el.textContent || '{}');
   var FORMATS = data.formats || [];
   var MODIFIERS = data.modifiers || [];
+  var modLabels = {};
+  MODIFIERS.forEach(function(m) { modLabels[m.id] = m.label; });
   var lockedSet = new Set(data.enteredFormats || []);
   var state = {
     picks: data.picks || {},
@@ -648,9 +661,10 @@ const SURVEY_SCRIPT = `
           (wS > 0 ? '<div class="dist-support" style="width:' + wS + '%"></div>' : '') +
           (wI > 0 ? '<div class="dist-interested" style="width:' + wI + '%"></div>' : '') +
         '</div></td>' +
-        '<td class="num' + (c.blitz ? '' : ' muted') + '">' + (c.blitz || '&mdash;') + '</td>' +
-        '<td class="num' + (c.draft ? '' : ' muted') + '">' + (c.draft || '&mdash;') + '</td>' +
-        '<td class="num' + (c.limited ? '' : ' muted') + '">' + (c.limited || '&mdash;') + '</td>' +
+        MODIFIERS.map(function(m) {
+          var v = c[m.id] || 0;
+          return '<td class="num' + (v ? '' : ' muted') + '">' + (v || '&mdash;') + '</td>';
+        }).join('') +
       '</tr>';
     }).join('');
   }
@@ -689,7 +703,7 @@ const SURVEY_SCRIPT = `
             : '<span class="muted">Interested</span>';
         var mods = p.mods && p.mods.length
           ? ' + ' + p.mods.map(function(m) {
-              return m.charAt(0).toUpperCase() + m.slice(1);
+              return modLabels[m] || m;
             }).join(', ')
           : '';
         items.push('<span class="resp-item"><strong>' + esc(f.name) + '</strong> (' +
