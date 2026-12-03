@@ -2517,66 +2517,66 @@ describe('Coordinator', () => {
         arbiter.TimeSlicedArenaGame.prototype,
         'run'
       )!;
-      Object.defineProperty(packages, 'pullAndVerifyOciImage', {
-        configurable: true,
-        enumerable: true,
-        get: () => (): packages.UnpackResult => ({sha256: 'b'.repeat(64), unpackedBytes: 2048}),
-      });
-      Object.defineProperty(arbiter.TimeSlicedArenaGame.prototype, 'run', {
-        ...origRunDesc,
-        value: () => Promise.resolve(fakeResult),
-      });
-      const fakeClient = {
-        getPendingSubmissions: () => Promise.resolve({
-          ladders: [],
-          submissions: [{
-            versionId: 101,
-            agentId: 1,
-            agentSlug: 'foul-play',
-            agentName: 'Foul Play',
-            version: '4.1.0',
-            package: 'oci' as const,
-            url: 'ghcr.io/pmariglia/foul-play:4.1.0',
-            sha256: 'b'.repeat(64),
-            ladders: ['gen9customgame'],
-            tournaments: [],
-            teamsByLadder: {},
-          }],
-        }),
-        sendDiagnosticLive: (payload: serverArena.DiagnosticLivePayload) => {
-          events.push('done' in payload ? 'diag:done' : 'diag:frame');
-          return Promise.resolve({ok: true as const});
-        },
-        reportSubmissionStatus: (payload: serverArena.SubmissionStatusPayload) => {
-          events.push(`status:${payload.smokeStatus}`);
-          return Promise.resolve({
-            ok: true as const,
-            versionId: payload.versionId,
-            smokeStatus: payload.smokeStatus,
-            retiredByLadder: {},
-          });
-        },
-        sendHeartbeat: () => Promise.resolve({ok: true as const, updatedAt: 0}),
-      } as unknown as serverArena.Client;
-      const ladderSnap: coordinator.LadderSnapshot = {
-        id: 'gen9customgame',
-        slot: 'rand',
-        format: 'gen9randombattle',
-        team: 'random',
-        status: 'active',
-        min: 2,
-        entries: [],
-        pairAggregates: [],
-      };
-      const coord = new coordinator.Coordinator({
-        client: fakeClient,
-        stateDb,
-        baselineSpec: {mode: 'native', target: defaultAgentScript},
-        rootDir,
-        devMode: true,
-        recyclePodmanVm: () => undefined,
-      });
       try {
+        Object.defineProperty(packages, 'pullAndVerifyOciImage', {
+          configurable: true,
+          enumerable: true,
+          get: () => (): packages.UnpackResult => ({sha256: 'b'.repeat(64), unpackedBytes: 2048}),
+        });
+        Object.defineProperty(arbiter.TimeSlicedArenaGame.prototype, 'run', {
+          ...origRunDesc,
+          value: () => Promise.resolve(fakeResult),
+        });
+        const fakeClient = {
+          getPendingSubmissions: () => Promise.resolve({
+            ladders: [],
+            submissions: [{
+              versionId: 101,
+              agentId: 1,
+              agentSlug: 'foul-play',
+              agentName: 'Foul Play',
+              version: '4.1.0',
+              package: 'oci' as const,
+              url: 'ghcr.io/pmariglia/foul-play:4.1.0',
+              sha256: 'b'.repeat(64),
+              ladders: ['gen9customgame'],
+              tournaments: [],
+              teamsByLadder: {},
+            }],
+          }),
+          sendDiagnosticLive: (payload: serverArena.DiagnosticLivePayload) => {
+            events.push('done' in payload ? 'diag:done' : 'diag:frame');
+            return Promise.resolve({ok: true as const});
+          },
+          reportSubmissionStatus: (payload: serverArena.SubmissionStatusPayload) => {
+            events.push(`status:${payload.smokeStatus}`);
+            return Promise.resolve({
+              ok: true as const,
+              versionId: payload.versionId,
+              smokeStatus: payload.smokeStatus,
+              retiredByLadder: {},
+            });
+          },
+          sendHeartbeat: () => Promise.resolve({ok: true as const, updatedAt: 0}),
+        } as unknown as serverArena.Client;
+        const ladderSnap: coordinator.LadderSnapshot = {
+          id: 'gen9customgame',
+          slot: 'rand',
+          format: 'gen9randombattle',
+          team: 'random',
+          status: 'active',
+          min: 2,
+          entries: [],
+          pairAggregates: [],
+        };
+        const coord = new coordinator.Coordinator({
+          client: fakeClient,
+          stateDb,
+          baselineSpec: {mode: 'native', target: defaultAgentScript},
+          rootDir,
+          devMode: true,
+          recyclePodmanVm: () => undefined,
+        });
         expect(await coord.processPendingSubmissions(new Map([['gen9customgame', ladderSnap]])))
           .toBe(1);
         expect(events).toEqual(['status:staged']);
@@ -2606,62 +2606,62 @@ describe('Coordinator', () => {
       'run'
     )!;
     const origWarn = console.warn;
-    console.warn = () => undefined;
-    Object.defineProperty(packages, 'pullAndVerifyOciImage', {
-      configurable: true,
-      enumerable: true,
-      get: () => (): packages.UnpackResult => ({sha256: 'c'.repeat(64), unpackedBytes: 2048}),
-    });
-    Object.defineProperty(arbiter.TimeSlicedArenaGame.prototype, 'run', {
-      ...origRunDesc,
-      value: () => Promise.resolve(fakeResult),
-    });
-    const fakeClient = {
-      getPendingSubmissions: () => Promise.resolve({
-        ladders: [],
-        submissions: [{
-          versionId: 102,
-          agentId: 1,
-          agentSlug: 'foul-play',
-          agentName: 'Foul Play',
-          version: '4.2.0',
-          package: 'oci' as const,
-          url: 'ghcr.io/pmariglia/foul-play:4.2.0',
-          sha256: 'c'.repeat(64),
-          ladders: ['gen9customgame'],
-          tournaments: [],
-          teamsByLadder: {},
-        }],
-      }),
-      sendDiagnosticLive: (payload: serverArena.DiagnosticLivePayload) => {
-        events.push('done' in payload ? 'diag:done' : 'diag:frame');
-        return Promise.resolve({ok: true as const});
-      },
-      reportSubmissionStatus: () => {
-        events.push('status:fail');
-        return Promise.reject(new Error('network unavailable'));
-      },
-      sendHeartbeat: () => Promise.resolve({ok: true as const, updatedAt: 0}),
-    } as unknown as serverArena.Client;
-    const ladderSnap: coordinator.LadderSnapshot = {
-      id: 'gen9customgame',
-      slot: 'rand',
-      format: 'gen9randombattle',
-      team: 'random',
-      status: 'active',
-      min: 2,
-      entries: [],
-      pairAggregates: [],
-    };
-    const coord = new coordinator.Coordinator({
-      client: fakeClient,
-      stateDb,
-      baselineSpec: {mode: 'native', target: defaultAgentScript},
-      rootDir,
-      devMode: true,
-      recyclePodmanVm: () => undefined,
-    });
     try {
+      console.warn = () => undefined;
+      Object.defineProperty(packages, 'pullAndVerifyOciImage', {
+        configurable: true,
+        enumerable: true,
+        get: () => (): packages.UnpackResult => ({sha256: 'c'.repeat(64), unpackedBytes: 2048}),
+      });
+      Object.defineProperty(arbiter.TimeSlicedArenaGame.prototype, 'run', {
+        ...origRunDesc,
+        value: () => Promise.resolve(fakeResult),
+      });
+      const fakeClient = {
+        getPendingSubmissions: () => Promise.resolve({
+          ladders: [],
+          submissions: [{
+            versionId: 102,
+            agentId: 1,
+            agentSlug: 'foul-play',
+            agentName: 'Foul Play',
+            version: '4.2.0',
+            package: 'oci' as const,
+            url: 'ghcr.io/pmariglia/foul-play:4.2.0',
+            sha256: 'c'.repeat(64),
+            ladders: ['gen9customgame'],
+            tournaments: [],
+            teamsByLadder: {},
+          }],
+        }),
+        sendDiagnosticLive: (payload: serverArena.DiagnosticLivePayload) => {
+          events.push('done' in payload ? 'diag:done' : 'diag:frame');
+          return Promise.resolve({ok: true as const});
+        },
+        reportSubmissionStatus: () => {
+          events.push('status:fail');
+          return Promise.reject(new Error('network unavailable'));
+        },
+        sendHeartbeat: () => Promise.resolve({ok: true as const, updatedAt: 0}),
+      } as unknown as serverArena.Client;
+      const ladderSnap: coordinator.LadderSnapshot = {
+        id: 'gen9customgame',
+        slot: 'rand',
+        format: 'gen9randombattle',
+        team: 'random',
+        status: 'active',
+        min: 2,
+        entries: [],
+        pairAggregates: [],
+      };
+      const coord = new coordinator.Coordinator({
+        client: fakeClient,
+        stateDb,
+        baselineSpec: {mode: 'native', target: defaultAgentScript},
+        rootDir,
+        devMode: true,
+        recyclePodmanVm: () => undefined,
+      });
       expect(await coord.processPendingSubmissions(new Map([['gen9customgame', ladderSnap]])))
         .toBe(1);
       expect(events).toEqual(['status:fail', 'diag:done']);

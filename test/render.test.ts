@@ -7146,7 +7146,6 @@ describe('context-aware profile ladder deep links', () => {
   let db: Database;
   let h: RenderHarness;
   let vgcVerAlphaId: number;
-  let vgcVerBetaId: number;
 
   beforeAll(async () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-deeplink-'));
@@ -7200,7 +7199,7 @@ describe('context-aware profile ladder deep links', () => {
     const rbyIncin = enroll(incin.id, [rby.id], '1.0.0', 'a');
     const rbyBeta = enroll(beta.id, [rby.id], '1.0.0', 'b');
     vgcVerAlphaId = enroll(incin.id, [vgc.id], '2.0.0', 'c');
-    vgcVerBetaId = enroll(beta.id, [vgc.id], '2.0.0', 'd');
+    const vgcVerBetaId = enroll(beta.id, [vgc.id], '2.0.0', 'd');
     const vgcGamma = enroll(gamma.id, [vgc.id], '2.0.0', 'e');
     enroll(delta.id, [vgc.id], '2.0.0', 'f');
 
@@ -7400,7 +7399,6 @@ describe('context-aware profile ladder deep links', () => {
       `/projects/beta/compare.json?ladder=vgc&target=${vgcVerAlphaId}`
     );
     expect(cmp.shared.find(s => s.slug === 'gamma')?.href).toBe('/projects/gamma/#vgc');
-    expect(vgcVerBetaId).toBeGreaterThan(0);
   });
 
   test('links archived ladders to lowercase ladder ID hash', async () => {
