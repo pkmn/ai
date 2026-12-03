@@ -4088,9 +4088,12 @@ describe('mock scenarios & E2E lifecycle', () => {
         expect(afterClick.scrollY).toBe(0);
 
         // Clicking Beta from Incin's VGC H2H pane opens Beta's VGC tab too.
-        await page.locator('#matchups .profile-pane[data-ladder="vgc"] a', {
-          hasText: 'Beta',
-        }).first().click();
+        await Promise.all([
+          page.waitForURL('**/projects/beta/#vgc', {waitUntil: 'domcontentloaded'}),
+          page.locator('#matchups .profile-pane[data-ladder="vgc"] a', {
+            hasText: 'Beta',
+          }).first().click(),
+        ]);
         await page.waitForSelector('#versions .profile-pane[data-ladder="vgc"]:not(.hide)');
         expect(await page.evaluate(() => location.pathname + location.hash))
           .toBe('/projects/beta/#vgc');
