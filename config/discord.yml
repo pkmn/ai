@@ -46,7 +46,7 @@ faq:
     aliases: [agents, projects, ladders, vgc.bot, pkmn.bot]
     answer: |
       - **Projects:** [pkmn.ai/projects](<https://pkmn.ai/projects>) / check the 🤖 `<Project>`
-        roles in the member list to see who owns which bot.
+        roles in the member list to see who owns which project.
       - **Ladders:** Open ladders exist on [vgc.bot](<https://vgc.bot>) (VGC) and
         [pkmn.bot](<https://pkmn.bot>) (Singles) — see `/connect`, `/specification`, and
         `/llms.txt` on either site. The **pkmn.ai** [arena](<https://pkmn.ai/arena>) requires
