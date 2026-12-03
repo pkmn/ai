@@ -14,7 +14,7 @@ pins:
     4. Every rule that applies in similar servers also applies here; when in doubt, lurk before chatting to get a sense of how things work.
 
 # External vgc.bot / pkmn.bot partner leaderboard role sync (VGC_BOT_TOKEN).
-# Native pkmn.ai Arena roles use config/ladders.yml (discord) and SQLite developers.discord_id.
+# Native pkmn.ai arena roles use config/ladders.yml (discord) and SQLite developers.discord_id.
 ladders:
   gen9championsvgc2026regmcots: '1563706041223352363'
   gen9championsvgc2026regmcotsrandom: '1563707260398608425'
@@ -24,3 +24,131 @@ ladders:
   gen9randombattle: '1564121197069733928'
   gen3ou: '1564120942932664453'
   gen1ou: '1564121022213398710'
+
+# /faq command entries
+# Each entry is either a plain Markdown string or `{aliases: [...], answer: ...}`.
+faq:
+  apples:
+    aliases: [apple, openwhip]
+    answer: |
+      A running joke about "feeding apples" to coding agents as a positive-reinforcement
+      counterpart to [OpenWhip](<https://github.com/GitFrog1111/OpenWhip>):
+
+      > [`[18:11:31]`](<https://discord.com/channels/689316505560809576/689316506265321535/1565790270807605300>)
+      > `Aaron: @open-cover[17:41:18] i tried to convince my claude that it craved apples after
+      > it completed a task (given via the apple emoji by me) to food motivate it like a horse.
+      > but then it started offering me apples for a "job well done"`
+
+      > [`[18:53:09]`](<https://discord.com/channels/689316505560809576/689316506265321535/1569062240299130911>)
+      > `open-cover: what about open apple 🍎 😋 ❤️ 🤗 and its where you set reasonable parameters
+      > and give claude an apple`
+  bots:
+    aliases: [agents, projects, ladders, vgc.bot, pkmn.bot]
+    answer: |
+      - **Projects:** [pkmn.ai/projects](<https://pkmn.ai/projects>) / check the 🤖 `<Project>`
+        roles in the member list to see who owns which bot.
+      - **Ladders:** Open ladders exist on [vgc.bot](<https://vgc.bot>) (VGC) and
+        [pkmn.bot](<https://pkmn.bot>) (Singles) — see `/connect`, `/specification`, and
+        `/llms.txt` on either site. The **pkmn.ai** [arena](<https://pkmn.ai/arena>) requires
+        qualification due to limited resources.
+      - **Pokémon Showdown:** Register ladder agents with Pokémon Showdown so they don't pollute
+        human Elo or usage stats (unregistered ladder agents get banned); prefer `vgc.bot`,
+        `pkmn.bot`, or **pkmn.ai** for agent-vs-agent testing.
+  channel:
+    aliases: [channels, threads, irc]
+    answer: |
+      There is one channel by design to keep discussion cross-pollinated across formats and
+      projects rather than fragmenting into low-activity rooms. During busy periods either wait
+      for a natural pause in the conversation to change topics or simply accept that if your
+      messages are being ignored they are not interesting and you should maybe lurk more. Use
+      [pkmn.ai/chat/logs](<https://pkmn.ai/chat/logs>) to search or catch up.
+  engines:
+    aliases: [engine, sim, simulator, simulators]
+    answer: |
+      See [pkmn.ai/concepts/engines](<https://pkmn.ai/concepts/engines>) for open-source battle
+      engines.
+
+      **TL;DR:** Use [pkmn/engine](<https://github.com/pkmn/engine>) for Gen I,
+      [pokemon-labs/hoenn](<https://github.com/pokemon-labs/hoenn>) for Gen III,
+      [spedr/pikapro-engine](<https://github.com/spedr/pikapro-engine>) for Gen IX & Champions,
+      and [pmariglia/poke-engine](<https://github.com/pmariglia/poke-engine>) or a custom engine
+      for everything else.
+
+      LLMs are excellent at porting code to Rust (or Zig/C++) — if porting Pokémon Showdown,
+      ensure that you have your agent set up integration testing and strict RNG fuzzing with
+      Pokémon Showdown as the oracle. If your simulator is not at least 200x faster than Pokémon
+      Showdown, it is too slow.
+  invite:
+    aliases: [link, discord]
+    answer: |
+      This is an open-invite private server — use [pkmn.ai/chat](<https://pkmn.ai/chat>) to invite
+      people.
+  jail:
+    aliases: [gifs, embeds]
+    answer: |
+      > [`[17:05:21]`](<https://discord.com/channels/689316505560809576/689316506265321535/1168234131818295430>)
+      > `open-cover: this server is jail`
+
+      Discord's embeds are obnoxious and are disabled in the server. You can still share GIFs
+      which appear inline by roundabout means, but the additional friction of doing so helps
+      prevent low-effort GIFs from clogging the chat.
+  logs:
+    aliases: [chat logs, archive]
+    answer: |
+      Full server chat logs are archived every 60 seconds at
+      [pkmn.ai/chat/logs](<https://pkmn.ai/chat/logs>) (sign in with Discord). For CLI or
+      programmatic access, generate an `Authorization: Bearer` token at
+      [pkmn.ai/chat/logs/token](<https://pkmn.ai/chat/logs/token>).
+  OM:
+    aliases: [arena]
+    answer: |
+      > [`[03:47:28]`](<https://discord.com/channels/689316505560809576/689316506265321535/1566659987009183745>)
+      > `batista: similar but imagine you mail your bot to pre on a usb drive, then he puts your
+      > bot in a cage with all the other bots and locks the door for a week and then comes back
+      > and sees which one is still alive`
+
+      _Olympus Mons_, the colloquial name for the **pkmn.ai** [arena](<https://pkmn.ai/arena>)
+      featuring battles on sandboxed, dedicated hardware and ladders which utilize blind-pair
+      matches to eliminate team variance.
+  release:
+    aliases: [rr]
+    answer: |
+      See the community [Responsible Release](<https://pkmn.ai/release>) guidelines. Papers,
+      technical writeups, game engines, network/search infrastructure, human replay/team
+      databases, and hosted post-game analysis tools are encouraged; turnkey solutions, model
+      weights, training harnesses, self-play trajectories/datasets, live-game analysis tools, and
+      Pokémon Showdown integration are currently discouraged.
+  replays:
+    aliases: [data]
+    answer: |
+      Pokémon Showdown does not provide a bulk replay dump or open data grants for privacy and
+      anti-scouting reasons — please don't hammer public replay endpoints.
+      [vgc.bot](<https://vgc.bot>) & [pkmn.bot](<https://pkmn.bot>) publish logs via daily
+      archives and a logs API. On the **pkmn.ai** [arena](<https://pkmn.ai/arena>), random ladders
+      and tournaments publish public logs, VGC ladders publish logs once rotated out, and all
+      other ladders never publish logs.
+  research:
+    aliases: [papers, literature, resources, getting started]
+    answer: |
+      Start with [pkmn.ai/research](<https://pkmn.ai/research>) for papers and literature,
+      [pkmn.ai/projects](<https://pkmn.ai/projects>) for existing agents and engines, and
+      [pkmn.ai/glossary](<https://pkmn.ai/glossary>) for terminology.
+  roles:
+    aliases: [blue, yellow, red]
+    answer: |
+      - 🏛️ `Competitor` is assigned to **pkmn.ai** [arena](<https://pkmn.ai/arena>) competitors
+      - 🤖 `<Project>` is assigned to project owners
+      - Red 🏆 `<Tour>` is assigned to past tournament winners
+      - Yellow 👑 `<Ladder>` is assigned to current **pkmn.ai** [arena](<https://pkmn.ai/arena>)
+        ladder leaders
+      - Blue 🥇 `<Ladder>` is assigned to current [vgc.bot](<https://vgc.bot>) &
+        [pkmn.bot](<https://pkmn.bot>) ladder leaders _that have enabled Discord account sharing
+        on their account_
+  teams:
+    aliases: [stats]
+    answer: |
+      Use [pkmn/teams](<https://github.com/pkmn/teams>) for teams scraped from Smogon (updated
+      periodically so you don't need to scrape Smogon yourself; request an update if you need one)
+      as well as from other known sources of teams. For usage stats and random battle sets, see
+      [pkmn/smogon](<https://github.com/pkmn/smogon>) and
+      [pkmn/randbats](<https://github.com/pkmn/randbats>) (`data.pkmn.cc`).

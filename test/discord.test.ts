@@ -884,6 +884,36 @@ describe('glossary slash commands', () => {
     expect(data.data.choices[0]).toEqual({name: 'NE', value: 'NE'});
   });
 
+  test('formats every config/discord.yml faq entry within Discord 2000-char limit', () => {
+    const faq = discord.loadConfig().faq ?? {};
+    expect(Object.keys(faq).length).toBeGreaterThanOrEqual(12);
+    for (const [topic, entry] of Object.entries(faq)) {
+      const raw = typeof entry === 'string' ? entry : entry.answer;
+      const reply = discord.formatFaqReply(topic, raw);
+      expect(reply.startsWith(`**${topic}**`)).toBe(true);
+      expect(reply.length).toBeLessThanOrEqual(2000);
+      // Every HTTP(S) URL must be a Markdown link wrapped in `](<...>)` so Discord never shows
+      // raw `https://` URLs or auto-embeds.
+      for (const match of reply.matchAll(/https?:\/\/[^\s>)`]+/g)) {
+        const start = match.index;
+        const end = start + match[0].length;
+        expect({
+          topic,
+          url: match[0],
+          before: reply.slice(Math.max(0, start - 3), start),
+          after: reply.slice(end, end + 2),
+        }).toEqual({
+          topic,
+          url: match[0],
+          before: '](<',
+          after: '>)',
+        });
+      }
+      // No relative Markdown links (Discord requires absolute URLs).
+      expect(reply).not.toMatch(/\]\(\s*\/[^)]*\)/);
+    }
+  });
+
   test('truncates oversized FAQ answers within 2000 characters and preserves lists/quotes', () => {
     const longReply = discord.formatFaqReply('long', 'word '.repeat(600));
     expect(longReply.length).toBeLessThanOrEqual(2000);
@@ -1063,6 +1093,22 @@ describe('glossary slash commands', () => {
       });
       expect(res.status).toBe(200);
       expect(await res.json()).toEqual({type: 1});
+
+      // Signed /faq command serves config/discord.yml faq entries.
+      const faqCmd = signedInteraction({
+        type: 2,
+        data: {name: 'faq', options: [{name: 'topic', value: 'teams'}]},
+      });
+      const faqRes = await realFetch(`${baseUrl}/discord/interactions`, {
+        method: 'POST',
+        headers: faqCmd.headers,
+        body: faqCmd.body,
+      });
+      expect(faqRes.status).toBe(200);
+      const faqBody = await faqRes.json() as {type: number; data: {content: string; flags: number}};
+      expect(faqBody.type).toBe(4);
+      expect(faqBody.data.flags).toBe(4);
+      expect(faqBody.data.content).toContain('https://github.com/pkmn/teams');
 
       // Unsigned request returns 401.
       const unauth = await realFetch(`${baseUrl}/discord/interactions`, {
