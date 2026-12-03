@@ -2379,10 +2379,10 @@ export function formatFaq(raw: string): string {
     if (trimmed.startsWith('>')) {
       return `> ${trimmed.replace(/^>\s?/, '').replace(/\s*\n(?:>\s?)?\s*/g, ' ')}`;
     }
-    if (/^\s*(?:-\s+|\d+\.\s+)/.test(block)) {
+    if (/^\s*(?:[-*]\s+|\d+\.\s+)/.test(block)) {
       return trimmed
-        .split(/\n(?=\s*(?:-\s+|\d+\.\s+))/)
-        .map(item => item.trim().replace(/^(-|\d+\.)\s+/, '$1 ').replace(/\s*\n\s*/g, ' '))
+        .split(/\n(?=\s*(?:[-*]\s+|\d+\.\s+))/)
+        .map(item => item.trim().replace(/^([-*]|\d+\.)\s+/, '$1 ').replace(/\s*\n\s*/g, ' '))
         .join('\n');
     }
     return trimmed.replace(/\s*\n\s*/g, ' ');

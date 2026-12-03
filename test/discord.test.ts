@@ -934,6 +934,9 @@ describe('glossary slash commands', () => {
     expect(discord.formatFaqReply('list', '- first\n  continued\n- second')).toBe(
       '**list**\n- first continued\n- second'
     );
+    expect(discord.formatFaqReply('stars', '* first\n  continued\n* second')).toBe(
+      '**stars**\n* first continued\n* second'
+    );
     expect(discord.formatFaqReply('quote', '> line one\n> line two\n\nparagraph')).toBe(
       '**quote**\n> line one line two\n\nparagraph'
     );
