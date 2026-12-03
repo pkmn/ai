@@ -341,7 +341,14 @@ tr.ladder-live-row.expanded .ladder-live-pill {
 .status-head {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.35rem 0.7ch;
+  gap: 0.25rem 0.7ch;
+  align-items: center;
+}
+
+.status-actions {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  gap: 0.3rem 0.45ch;
   align-items: center;
 }
 
@@ -571,7 +578,8 @@ tr.battle-row.expanded .battle-toggle {
     grid-template-columns: 1fr;
   }
 
-  .ladder-checks {
+  .ladder-checks,
+  .status-head {
     flex-direction: column;
     align-items: flex-start;
   }

@@ -457,6 +457,41 @@ describe('/admin dashboard & API', () => {
     expect(zero.agent.unlimitedSmokeTests).toBe(false);
   });
 
+  test('groups eligibility action buttons inside .status-actions on /admin', async () => {
+    const zero = db.getAgentBySlug('0-error')!;
+    const v1 = db.createSubmission({
+      agentId: zero.id,
+      version: '1.0.0',
+      package: 'bundle',
+      url: 'https://github.com/pkmn/0-error-1.0.0.tar.zst',
+      sha256: SHA_A,
+      ladderIds: ['gen1ou20261109'],
+      now,
+    });
+    db.applySubmissionStatus({versionId: v1.id, smokeStatus: 'passed', now: now + 5});
+    now += 10;
+
+    const html = await (await fetch(`${baseUrl}/admin/`, {
+      headers: {Cookie: cookieFor('scheibo')},
+    })).text();
+    const rowMatch = /<tr[^>]*data-agent-row="0-error"[\s\S]*?<\/tr>/.exec(html);
+    expect(rowMatch).not.toBeNull();
+    const actionsMatch = /<span class="status-actions">([\s\S]*?)<\/span>/.exec(rowMatch![0]);
+    expect(actionsMatch).not.toBeNull();
+    expect(actionsMatch![1]).toContain('data-action="refund"');
+    expect(actionsMatch![1]).toContain('data-action="smoke-limit"');
+  });
+
+  test('omits .status-actions for disabled projects without eligibility buttons', async () => {
+    db.db.prepare("UPDATE agents SET status = 'disabled' WHERE slug = 'newcomer'").run();
+    const html = await (await fetch(`${baseUrl}/admin/`, {
+      headers: {Cookie: cookieFor('scheibo')},
+    })).text();
+    const rowMatch = /<tr[^>]*data-agent-row="newcomer"[\s\S]*?<\/tr>/.exec(html);
+    expect(rowMatch).not.toBeNull();
+    expect(rowMatch![0]).not.toContain('class="status-actions"');
+  });
+
   test('quarantines then unquarantines a version via admin API', async () => {
     const adminCookie = cookieFor('scheibo');
     const zero = db.getAgentBySlug('0-error')!;

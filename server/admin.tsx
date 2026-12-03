@@ -319,20 +319,29 @@ ${render.buildAiPanelClientJs()}
         }
         const head = row.querySelector('.status-head');
         if (head) {
+          let actions = head.querySelector('.status-actions');
           let refundBtn = head.querySelector('button[data-action="refund"]');
           if (st.nextEligibleAt !== undefined) {
             if (!refundBtn) {
+              if (!actions) {
+                actions = document.createElement('span');
+                actions.className = 'status-actions';
+                head.appendChild(actions);
+              }
               refundBtn = document.createElement('button');
               refundBtn.type = 'button';
               refundBtn.className = 'btn-sm';
               refundBtn.dataset.action = 'refund';
               refundBtn.dataset.agent = slug;
               refundBtn.textContent = 'Refund';
-              const limitBtn = head.querySelector('button[data-action="smoke-limit"]');
-              head.insertBefore(refundBtn, limitBtn || null);
+              const limitBtn = actions.querySelector('button[data-action="smoke-limit"]');
+              actions.insertBefore(refundBtn, limitBtn || null);
             }
           } else if (refundBtn) {
             refundBtn.remove();
+            if (actions && actions.children.length === 0) {
+              actions.remove();
+            }
           }
         }
       };
@@ -3493,31 +3502,35 @@ function renderProjectRows(
                     <span className={`status-label ${statusClass}`}>
                       {submissionStatus.label}
                     </span>
-                    {hasCooldown && (
-                      <button
-                        type='button'
-                        className='btn-sm'
-                        data-action='refund'
-                        data-agent={agent.slug}
-                      >
-                        Refund
-                      </button>
-                    )}
-                    {!isDisabled && (
-                      <button
-                        type='button'
-                        className={agent.unlimitedSmokeTests ? 'btn-sm btn-warn' : 'btn-sm'}
-                        data-action='smoke-limit'
-                        data-agent={agent.slug}
-                        data-unlimited={agent.unlimitedSmokeTests ? 'true' : 'false'}
-                        title={
-                          agent.unlimitedSmokeTests
-                            ? 'Re-enable the 3-per-24h failed/discarded diagnostic rate limit'
-                            : 'Disable the 3-per-24h failed/discarded diagnostic rate limit'
-                        }
-                      >
-                        {agent.unlimitedSmokeTests ? 'Unlimited' : 'Limited'}
-                      </button>
+                    {(hasCooldown || !isDisabled) && (
+                      <span className='status-actions'>
+                        {hasCooldown && (
+                          <button
+                            type='button'
+                            className='btn-sm'
+                            data-action='refund'
+                            data-agent={agent.slug}
+                          >
+                            Refund
+                          </button>
+                        )}
+                        {!isDisabled && (
+                          <button
+                            type='button'
+                            className={agent.unlimitedSmokeTests ? 'btn-sm btn-warn' : 'btn-sm'}
+                            data-action='smoke-limit'
+                            data-agent={agent.slug}
+                            data-unlimited={agent.unlimitedSmokeTests ? 'true' : 'false'}
+                            title={
+                              agent.unlimitedSmokeTests
+                                ? 'Re-enable the 3-per-24h failed/discarded diagnostic rate limit'
+                                : 'Disable the 3-per-24h failed/discarded diagnostic rate limit'
+                            }
+                          >
+                            {agent.unlimitedSmokeTests ? 'Unlimited' : 'Limited'}
+                          </button>
+                        )}
+                      </span>
                     )}
                   </div>
                   <span
