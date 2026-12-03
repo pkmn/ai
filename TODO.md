@@ -283,3 +283,46 @@ Follow-ups to the Dec 2026 PQC hardening pass that are independent of the OVHclo
    Keep historical Ed25519 signing keys only for Verified badges while no practical forgery exists;
    delete them from GitHub **Settings -> SSH and GPG keys -> Signing keys** if a practical 256-bit
    ECC attack becomes public.
+
+---
+
+## 16. Elo Precision Projections: Modeling Recently-Active Version Re-Uploads
+
+`ratings.projectArenaEloPrecision` (`server/ratings.ts`) and `arena.projectArenaLadderPrecision`
+(`server/arena.ts`) currently simulate the active-learning cross-ladder scheduler over the
+*current* active roster with fixed expected ratings and no synthetic future submissions. If real
+ladder convergence slows noticeably because active competitors keep uploading fresh challengers
+every 14 days, extend the rollout to model **recently-active re-uploads** without triggering a
+day-0 thundering herd from idle/parked projects:
+
+1. **Eligibility & active-project filter (`server/arena.ts` -> `PrecisionRolloutLadder`):**
+   - Pass each project's latest activated submission timestamp on each ladder (`lastActivatedAt`,
+     respecting `cooldown_refunded_at` via the same query shape as `loadPerLadderBlocks` in
+     `db/agent-versions.ts`).
+   - Only mark a project as an **active uploader** on ladder `L` if it is currently within its
+     14-day cooldown (`nowSeconds < lastActivatedAt + COOLDOWN_SECONDS`) or activated a version on
+     `L` within a recent activity window (e.g., 30 days). Idle/parked baselines that have not
+     uploaded recently stay static instead of dumping simultaneous `σ = 350` newcomers at `t = 0`.
+2. **Event injection inside `projectArenaEloPrecision` (`server/ratings.ts`):**
+   - Track per-`(ladder, agentId)` `nextEligibleAt = lastActivatedAt + COOLDOWN_SECONDS` (and
+     re-arm `nextEligibleAt = simTime + COOLDOWN_SECONDS` after each synthetic upload).
+   - At each rollout step (after advancing `elapsedSeconds` and updating settlement flags), for
+     every active-uploader project on an `'active'` ladder where `simTime >= nextEligibleAt` AND
+     all of its active versions on that ladder are settled (`matches >= 25` and `se <= 30`):
+     - **2-version cap (`static/rules.dj`):** If the project already has 2 active non-anchor
+       versions on that ladder, retire the lower-LCB version (`elo - 1.96 * se`) so at most 2
+       versions remain active per project.
+     - **Same-strength challenger spawn:** Insert a synthetic challenger with `theta` equal to the
+       project's champion `theta`, `se = 350`, `matches = 0`, and zero `pairMatches` (precomputing
+       its `v(Δ)` row/column once in `O(k)`), and refresh `topPair` on that ladder.
+3. **Self-supersession handling for the projected version:**
+   - At identical `elo`, a settled *champion* has smaller `se` (higher LCB) so it survives its own
+     project's future uploads, whereas an active *challenger* has larger `se` (lower LCB) and would
+     be retired once its project uploads a 3rd version. Either skip synthetic re-uploads for the
+     specific project currently being inspected (when answering "if I leave this version running")
+     or stop tracking once retired and surface a `"likely superseded"` note in the UI.
+4. **Verification:**
+   - Unit tests in `test/ratings.test.ts` confirming: (a) recently-active rivals slow down
+     bottom-ranked veterans' `±30`/`±20` ETAs compared to a static field, (b) idle projects
+     outside the activity window never spawn day-0 newcomers, and (c) `projectArenaEloPrecision`
+     stays under ~10 ms for 5 ladders × 20 active agents.
