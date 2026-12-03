@@ -1596,4 +1596,66 @@ describe('stats computation', () => {
       f.close();
     }
   });
+
+  test('clears provisional under All once a shared version settles on any active ladder', () => {
+    const f = createMultiLadderFixture();
+    try {
+      const alpha = f.seed(f.alpha.id, '1.0.0', 'a', ['rby2026', 'vgc2026'], TEAM_A);
+      const beta = f.seed(f.beta.id, '1.0.0', 'b', ['rby2026', 'vgc2026'], TEAM_B);
+
+      f.db.recordCompletedMatch({
+        match: {
+          ...BASE_SIDE,
+          id: 'rby-prov',
+          ladderId: 'rby2026',
+          p1VersionId: alpha,
+          p2VersionId: beta,
+          seed: '1,2,3,14',
+          game1Outcome: 'W',
+          game2Outcome: 'W',
+          category: 'WW',
+          game1Turns: 20,
+          game2Turns: 20,
+          game1EndReason: 'win',
+          game2EndReason: 'win',
+          completedAt: NOW - 2000,
+        },
+      });
+      f.db.recordCompletedMatch({
+        match: {
+          ...BASE_SIDE,
+          id: 'vgc-prov',
+          ladderId: 'vgc2026',
+          p1VersionId: alpha,
+          p2VersionId: beta,
+          seed: '1,2,3,15',
+          game1Outcome: 'W',
+          game2Outcome: 'L',
+          category: 'WL',
+          game1Turns: 8,
+          game2Turns: 8,
+          game1EndReason: 'win',
+          game2EndReason: 'win',
+          completedAt: NOW - 1000,
+        },
+      });
+
+      const before = stats.computeArena({db: f.db, nowSeconds: NOW});
+      expect(before.agentsByScope.rby.find(r => r.versionId === alpha)!.provisional).toBe(true);
+      expect(before.agentsByScope.vgc.find(r => r.versionId === alpha)!.provisional).toBe(true);
+      expect(before.agentsByScope.all.find(r => r.versionId === alpha)!.provisional).toBe(true);
+
+      f.raw.prepare(
+        "UPDATE ladder_entries SET matches = 25, se = 25 WHERE ladder_id = 'rby2026' " +
+        'AND version_id = ?'
+      ).run(alpha);
+
+      const after = stats.computeArena({db: f.db, nowSeconds: NOW});
+      expect(after.agentsByScope.rby.find(r => r.versionId === alpha)!.provisional).toBe(false);
+      expect(after.agentsByScope.vgc.find(r => r.versionId === alpha)!.provisional).toBe(true);
+      expect(after.agentsByScope.all.find(r => r.versionId === alpha)!.provisional).toBe(false);
+    } finally {
+      f.close();
+    }
+  });
 });

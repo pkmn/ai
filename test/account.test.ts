@@ -2663,6 +2663,107 @@ describe('account routes', () => {
       }
     });
 
+    test('ignores stale diagnostic done for an older version while newer version streams',
+      async () => {
+        const liveApp = polka();
+        const liveAuth = new auth.Auth({config: AUTH_CFG, db});
+        const liveArena = arena.register(liveApp, {
+          db,
+          auth: liveAuth,
+          arenaSecret: 'diag-stale-secret',
+          now: () => currentNow,
+        });
+        account.register(liveApp, {db, auth: liveAuth, arena: liveArena, now: () => currentNow});
+        const prevApp = currentApp;
+        currentApp = liveApp;
+        const ownerAc = new AbortController();
+        try {
+          const zero = db.getAgentBySlug('0-error')!;
+          const subOld = db.createSubmission({
+            agentId: zero.id,
+            version: '3.2.3',
+            package: 'bundle',
+            url: 'https://github.com/pkmn/0-error/releases/download/v3.2.3/0-error.tar.zst',
+            sha256: 'a'.repeat(64),
+            ladderIds: ['gen1ou20261109'],
+            now: currentNow,
+          });
+          db.applySubmissionStatus({
+            versionId: subOld.id,
+            smokeStatus: 'failed',
+            smokeError: 'prior run failed',
+            now: currentNow + 1,
+          });
+          const subNew = db.createSubmission({
+            agentId: zero.id,
+            version: '3.2.4',
+            package: 'bundle',
+            url: 'https://github.com/pkmn/0-error/releases/download/v3.2.4/0-error.tar.zst',
+            sha256: 'b'.repeat(64),
+            ladderIds: ['gen1ou20261109'],
+            now: currentNow + 2,
+          });
+
+          const sseRes = await realFetch(`${baseUrl}/api/account/diagnostic/stream`, {
+            headers: {Cookie: cookieFor('pre')},
+            signal: ownerAc.signal,
+          });
+          expect(sseRes.status).toBe(200);
+          const reader = sseRes.body!.getReader();
+          const dec = new TextDecoder();
+          expect(dec.decode((await reader.read()).value)).toContain('event: idle');
+
+          const postDiag = (body: Record<string, unknown>) => realFetch(
+            `${baseUrl}/api/arena/diagnostic-live`,
+            {
+              method: 'POST',
+              headers: {
+                Authorization: 'Bearer diag-stale-secret',
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify(body),
+            }
+          );
+
+          const frame = (turn: number) => ({
+            versionId: subNew.id,
+            agentId: zero.id,
+            agentSlug: '0-error',
+            agentName: '0 ERROR',
+            version: '3.2.4',
+            format: 'gen1ou',
+            targetName: 'RBY',
+            phase: 'battle',
+            turn,
+            turnStartedAt: currentNow + turn,
+            turnBudgetSeconds: 60,
+            incrementSeconds: 5,
+            p1: {name: '0 ERROR (P1)', version: '3.2.4', bankSeconds: 120, thinking: true},
+            p2: {name: '0 ERROR (P2)', version: '3.2.4', bankSeconds: 120, thinking: false},
+            lines: [`|turn|${turn}`],
+          });
+
+          expect((await postDiag(frame(1))).status).toBe(200);
+          expect(dec.decode((await reader.read()).value)).toContain('event: diagnostic');
+
+          // Late done for the retired older version must not clear or terminate the newer stream.
+          expect((await postDiag({done: true, agentId: zero.id, versionId: subOld.id})).status)
+            .toBe(200);
+          expect(liveArena.getLiveDiagnostic(zero.id)?.versionId).toBe(subNew.id);
+
+          const nextChunk = reader.read();
+          expect((await postDiag(frame(2))).status).toBe(200);
+          const chunkText = dec.decode((await nextChunk).value);
+          expect(chunkText).toContain('event: diagnostic');
+          expect(chunkText).not.toContain('event: done');
+          expect(chunkText).toContain('"turn":2');
+        } finally {
+          ownerAc.abort();
+          liveArena.close();
+          currentApp = prevApp;
+        }
+      });
+
     const renderAccountWithLiveDiagnostic = async (
       overrides: Record<string, unknown>
     ): Promise<string> => {
