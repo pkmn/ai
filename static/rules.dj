@@ -67,12 +67,12 @@ once approved and eligible --- submit an agent with:
   - *`ladders`* / *`tournaments`*: non-empty subsets of the ladders or tournaments to enter your
     agent in.
 
-Ladder submissions will run on an *Apple M6 Mac mini* with access to *10 cores* (2 Super, 4
-Performance, and 4 Efficiency), *14 GiB* of dedicated RAM, and 4 GB of scratch `$TMPDIR` storage
+Ladder submissions will run on an *Apple M6 Mac mini* (macOS 27) with access to *10 cores* (2 Super,
+4 Performance, and 4 Efficiency), *14 GiB* of dedicated RAM, and 4 GB of scratch `$TMPDIR` storage
 wiped between games. The *network is disabled* and opponents are anonymous. Ladder submissions may
 be an OCI `linux/arm64` container (virtual *GPU* via Vulkan passthrough) or a native bundle (direct
-GPU/ANE via Metal/CoreML). Tournaments specify their own hardware and accept only `linux/amd64` OCI
-containers.
+GPU/ANE via Metal 4.1/CoreML). Tournaments specify their own hardware and accept only `linux/amd64`
+OCI containers.
 
 {summary="*OCI Container*"}
 ::: details
@@ -316,15 +316,15 @@ Superfinal between the top two entrants.
 {summary="*Packaging*"}
 ::: details
   - for neural-network ladder agents, prefer a native `darwin/arm64` bundle over a `linux/arm64`
-    container for direct Metal/ANE access and zero-copy `mmap` weights. No Mac is needed --- build
-    binaries, standalone `arm64` Python runtimes, and CoreML models on GitHub Actions' free
-    [`macos-26`](https://github.blog/changelog/2026-02-26-macos-26-is-now-generally-available-for-github-hosted-runners/)
-    (`arm64`) runner.
+    container for direct Metal 4.1/ANE access and zero-copy `mmap` weights. No Mac is needed ---
+    build binaries, standalone `arm64` Python runtimes, and CoreML models on GitHub Actions' free
+    [`xcode-27`](https://github.blog/changelog/2026-10-15-xcode-27-runner-image-generally-available/)
+    (`macOS 27`, `arm64`) runner.
   - drop optimizer state and training-only heads, and convert/quantize CUDA checkpoints on CPU
-    (`map_location='cpu'`, `float16`/`bfloat16`/`int8` `.safetensors`, `.gguf`, ONNX, or
-    `.mlpackage`) --- no build-time GPU is needed. Pre-compile CoreML models on `macos-26` (`xcrun
+    (`map_location='cpu'`, `float16`/`bfloat16`/`float8`/`int8` `.safetensors`, `.gguf`, ONNX, or
+    `.mlpackage`) --- no build-time GPU is needed. Pre-compile CoreML models on `xcode-27` (`xcrun
     coremlcompiler compile Model.mlpackage ./weights/`); runtime CoreML compilation is not
-    supported in the sandbox. Since free `macos-26` runners lack bare-metal GPU/ANE access,
+    supported in the sandbox. Since free `xcode-27` runners lack bare-metal GPU/ANE access,
     smoke-test on CPU in CI and auto-select Metal/ANE at runtime on the arena's M6.
   - tune inference for Apple Silicon and stay under 500 MiB: small `batch=1` PyTorch `mps` calls
     are often slower than CPU due to dispatch overhead --- prefer lightweight inference runtimes
