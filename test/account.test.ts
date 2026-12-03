@@ -2513,6 +2513,156 @@ describe('account routes', () => {
       }
     });
 
+    test('account reflects staged status after submission-status SSE done', async () => {
+      const liveApp = polka();
+      const liveAuth = new auth.Auth({config: AUTH_CFG, db});
+      const liveArena = arena.register(liveApp, {
+        db,
+        auth: liveAuth,
+        arenaSecret: 'diag-done-secret',
+        now: () => currentNow,
+      });
+      account.register(liveApp, {db, auth: liveAuth, arena: liveArena, now: () => currentNow});
+      const prevApp = currentApp;
+      currentApp = liveApp;
+      const ownerAc = new AbortController();
+      try {
+        const zero = db.getAgentBySlug('0-error')!;
+        const sub = db.createSubmission({
+          agentId: zero.id,
+          version: '3.2.1',
+          package: 'bundle',
+          url: 'https://github.com/pkmn/0-error/releases/download/v3.2.1/0-error.tar.zst',
+          sha256: 'd'.repeat(64),
+          ladderIds: ['gen1ou20261109'],
+          now: currentNow,
+        });
+
+        const sseRes = await realFetch(`${baseUrl}/api/account/diagnostic/stream`, {
+          headers: {Cookie: cookieFor('pre')},
+          signal: ownerAc.signal,
+        });
+        expect(sseRes.status).toBe(200);
+        const reader = sseRes.body!.getReader();
+        const dec = new TextDecoder();
+        expect(dec.decode((await reader.read()).value)).toContain('event: idle');
+
+        const frameRes = await realFetch(`${baseUrl}/api/arena/diagnostic-live`, {
+          method: 'POST',
+          headers: {
+            Authorization: 'Bearer diag-done-secret',
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            versionId: sub.id,
+            agentId: zero.id,
+            agentSlug: '0-error',
+            agentName: '0 ERROR',
+            version: '3.2.1',
+            format: 'gen1ou',
+            targetName: 'RBY',
+            phase: 'battle',
+            turn: 1,
+            turnStartedAt: currentNow,
+            turnBudgetSeconds: 60,
+            incrementSeconds: 5,
+            p1: {name: '0 ERROR (P1)', version: '3.2.1', bankSeconds: 120, thinking: true},
+            p2: {name: '0 ERROR (P2)', version: '3.2.1', bankSeconds: 120, thinking: false},
+            lines: ['|turn|1'],
+          }),
+        });
+        expect(frameRes.status).toBe(200);
+        expect(dec.decode((await reader.read()).value)).toContain('event: diagnostic');
+
+        const donePromise = reader.read();
+        const statusRes = await realFetch(`${baseUrl}/api/arena/submission-status`, {
+          method: 'POST',
+          headers: {
+            Authorization: 'Bearer diag-done-secret',
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            versionId: sub.id,
+            smokeStatus: 'staged',
+            unpackedBytes: 1024,
+            smokeDurationMillis: 500,
+            smokeInitMillis: 25,
+            smokeTurnMillis: 12,
+          }),
+        });
+        expect(statusRes.status).toBe(200);
+        expect(dec.decode((await donePromise).value)).toContain('event: done');
+
+        const pageRes = await realFetch(`${baseUrl}/account/`, {
+          headers: {Cookie: cookieFor('pre')},
+        });
+        expect(pageRes.status).toBe(200);
+        const html = await pageRes.text();
+        expect(html).toContain('passed diagnostic testing');
+        expect(html).toContain('data-action="activate"');
+      } finally {
+        ownerAc.abort();
+        liveArena.close();
+        currentApp = prevApp;
+      }
+    });
+
+    test('submission-status emits diagnostic SSE done without prior live frames', async () => {
+      const liveApp = polka();
+      const liveAuth = new auth.Auth({config: AUTH_CFG, db});
+      const liveArena = arena.register(liveApp, {
+        db,
+        auth: liveAuth,
+        arenaSecret: 'diag-unpack-secret',
+        now: () => currentNow,
+      });
+      account.register(liveApp, {db, auth: liveAuth, arena: liveArena, now: () => currentNow});
+      const prevApp = currentApp;
+      currentApp = liveApp;
+      const ownerAc = new AbortController();
+      try {
+        const zero = db.getAgentBySlug('0-error')!;
+        const sub = db.createSubmission({
+          agentId: zero.id,
+          version: '3.2.2',
+          package: 'bundle',
+          url: 'https://github.com/pkmn/0-error/releases/download/v3.2.2/0-error.tar.zst',
+          sha256: 'e'.repeat(64),
+          ladderIds: ['gen1ou20261109'],
+          now: currentNow,
+        });
+
+        const sseRes = await realFetch(`${baseUrl}/api/account/diagnostic/stream`, {
+          headers: {Cookie: cookieFor('pre')},
+          signal: ownerAc.signal,
+        });
+        expect(sseRes.status).toBe(200);
+        const reader = sseRes.body!.getReader();
+        const dec = new TextDecoder();
+        expect(dec.decode((await reader.read()).value)).toContain('event: idle');
+
+        const donePromise = reader.read();
+        const statusRes = await realFetch(`${baseUrl}/api/arena/submission-status`, {
+          method: 'POST',
+          headers: {
+            Authorization: 'Bearer diag-unpack-secret',
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            versionId: sub.id,
+            smokeStatus: 'failed',
+            smokeError: 'Package unpack/verification failed: sha256 mismatch',
+          }),
+        });
+        expect(statusRes.status).toBe(200);
+        expect(dec.decode((await donePromise).value)).toContain('event: done');
+      } finally {
+        ownerAc.abort();
+        liveArena.close();
+        currentApp = prevApp;
+      }
+    });
+
     const renderAccountWithLiveDiagnostic = async (
       overrides: Record<string, unknown>
     ): Promise<string> => {

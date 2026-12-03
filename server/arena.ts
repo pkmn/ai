@@ -2872,8 +2872,8 @@ export function register(app: polka.Polka, options: Options): Handle {
             if (doneSlug && liveSmokeTesting.slug === doneSlug) liveSmokeTesting = undefined;
           }
         }
+        pushDiagnosticEvent(payload.agentId, 'done', {versionId: payload.versionId});
       }
-      pushDiagnosticEvent(payload.agentId, 'done', {versionId: payload.versionId});
       if (!sameSmokeTest(getActiveSmokeTesting(), prevSmoke)) {
         liveUpdatedAt = nowSec;
         pushBattleEvent('live', buildLiveEventPayload(liveUpdatedAt));
@@ -3301,11 +3301,10 @@ export function register(app: polka.Polka, options: Options): Handle {
           liveSmokeTesting = undefined;
         }
       }
-      for (const [agentId, snap] of liveDiagnosticsByAgent) {
-        if (snap.versionId === result.version.id) {
-          liveDiagnosticsByAgent.delete(agentId);
-          pushDiagnosticEvent(agentId, 'done', {versionId: result.version.id});
-        }
+      const existingDiag = liveDiagnosticsByAgent.get(result.agent.id);
+      if (!existingDiag || existingDiag.versionId === result.version.id) {
+        if (existingDiag) liveDiagnosticsByAgent.delete(result.agent.id);
+        pushDiagnosticEvent(result.agent.id, 'done', {versionId: result.version.id});
       }
       if (!sameSmokeTest(getActiveSmokeTesting(), prevSmoke)) {
         liveUpdatedAt = nowSec;

@@ -2486,6 +2486,193 @@ describe('Coordinator', () => {
     }
   });
 
+  test('processPendingSubmissions omits diagnostic-live done when status report succeeds',
+    async () => {
+      const events: string[] = [];
+      const rootDir = path.join(tmpDir, 'smoke-diag-done-order');
+      const stateDb = new arenaDb.Database(':memory:');
+      const fakeResult: arbiter.ArenaGameResult = {
+        outcome: 'W',
+        winner: 'p1',
+        turns: 1,
+        endReason: 'win',
+        omniscientLog: '|turn|1\n|win|Agent A\n',
+        p1: {
+          bankSeconds: 120,
+          peakRam: 128,
+          initMillis: 50,
+          lastTurnMillis: 10,
+          meanTurnMillis: 10,
+        },
+        p2: {
+          bankSeconds: 120,
+          peakRam: 64,
+          initMillis: 40,
+          lastTurnMillis: 10,
+          meanTurnMillis: 10,
+        },
+      };
+      const origPullDesc = Object.getOwnPropertyDescriptor(packages, 'pullAndVerifyOciImage')!;
+      const origRunDesc = Object.getOwnPropertyDescriptor(
+        arbiter.TimeSlicedArenaGame.prototype,
+        'run'
+      )!;
+      Object.defineProperty(packages, 'pullAndVerifyOciImage', {
+        configurable: true,
+        enumerable: true,
+        get: () => (): packages.UnpackResult => ({sha256: 'b'.repeat(64), unpackedBytes: 2048}),
+      });
+      Object.defineProperty(arbiter.TimeSlicedArenaGame.prototype, 'run', {
+        ...origRunDesc,
+        value: () => Promise.resolve(fakeResult),
+      });
+      const fakeClient = {
+        getPendingSubmissions: () => Promise.resolve({
+          ladders: [],
+          submissions: [{
+            versionId: 101,
+            agentId: 1,
+            agentSlug: 'foul-play',
+            agentName: 'Foul Play',
+            version: '4.1.0',
+            package: 'oci' as const,
+            url: 'ghcr.io/pmariglia/foul-play:4.1.0',
+            sha256: 'b'.repeat(64),
+            ladders: ['gen9customgame'],
+            tournaments: [],
+            teamsByLadder: {},
+          }],
+        }),
+        sendDiagnosticLive: (payload: serverArena.DiagnosticLivePayload) => {
+          events.push('done' in payload ? 'diag:done' : 'diag:frame');
+          return Promise.resolve({ok: true as const});
+        },
+        reportSubmissionStatus: (payload: serverArena.SubmissionStatusPayload) => {
+          events.push(`status:${payload.smokeStatus}`);
+          return Promise.resolve({
+            ok: true as const,
+            versionId: payload.versionId,
+            smokeStatus: payload.smokeStatus,
+            retiredByLadder: {},
+          });
+        },
+        sendHeartbeat: () => Promise.resolve({ok: true as const, updatedAt: 0}),
+      } as unknown as serverArena.Client;
+      const ladderSnap: coordinator.LadderSnapshot = {
+        id: 'gen9customgame',
+        slot: 'rand',
+        format: 'gen9randombattle',
+        team: 'random',
+        status: 'active',
+        min: 2,
+        entries: [],
+        pairAggregates: [],
+      };
+      const coord = new coordinator.Coordinator({
+        client: fakeClient,
+        stateDb,
+        baselineSpec: {mode: 'native', target: defaultAgentScript},
+        rootDir,
+        devMode: true,
+        recyclePodmanVm: () => undefined,
+      });
+      try {
+        expect(await coord.processPendingSubmissions(new Map([['gen9customgame', ladderSnap]])))
+          .toBe(1);
+        expect(events).toEqual(['status:staged']);
+      } finally {
+        Object.defineProperty(packages, 'pullAndVerifyOciImage', origPullDesc);
+        Object.defineProperty(arbiter.TimeSlicedArenaGame.prototype, 'run', origRunDesc);
+        stateDb.close();
+      }
+    });
+
+  test('processPendingSubmissions sends diagnostic-live done on outbox fallback', async () => {
+    const events: string[] = [];
+    const rootDir = path.join(tmpDir, 'smoke-diag-done-outbox');
+    const stateDb = new arenaDb.Database(':memory:');
+    const fakeResult: arbiter.ArenaGameResult = {
+      outcome: 'W',
+      winner: 'p1',
+      turns: 1,
+      endReason: 'win',
+      omniscientLog: '|turn|1\n|win|Agent A\n',
+      p1: {bankSeconds: 120, peakRam: 128, initMillis: 50, lastTurnMillis: 10, meanTurnMillis: 10},
+      p2: {bankSeconds: 120, peakRam: 64, initMillis: 40, lastTurnMillis: 10, meanTurnMillis: 10},
+    };
+    const origPullDesc = Object.getOwnPropertyDescriptor(packages, 'pullAndVerifyOciImage')!;
+    const origRunDesc = Object.getOwnPropertyDescriptor(
+      arbiter.TimeSlicedArenaGame.prototype,
+      'run'
+    )!;
+    const origWarn = console.warn;
+    console.warn = () => undefined;
+    Object.defineProperty(packages, 'pullAndVerifyOciImage', {
+      configurable: true,
+      enumerable: true,
+      get: () => (): packages.UnpackResult => ({sha256: 'c'.repeat(64), unpackedBytes: 2048}),
+    });
+    Object.defineProperty(arbiter.TimeSlicedArenaGame.prototype, 'run', {
+      ...origRunDesc,
+      value: () => Promise.resolve(fakeResult),
+    });
+    const fakeClient = {
+      getPendingSubmissions: () => Promise.resolve({
+        ladders: [],
+        submissions: [{
+          versionId: 102,
+          agentId: 1,
+          agentSlug: 'foul-play',
+          agentName: 'Foul Play',
+          version: '4.2.0',
+          package: 'oci' as const,
+          url: 'ghcr.io/pmariglia/foul-play:4.2.0',
+          sha256: 'c'.repeat(64),
+          ladders: ['gen9customgame'],
+          tournaments: [],
+          teamsByLadder: {},
+        }],
+      }),
+      sendDiagnosticLive: (payload: serverArena.DiagnosticLivePayload) => {
+        events.push('done' in payload ? 'diag:done' : 'diag:frame');
+        return Promise.resolve({ok: true as const});
+      },
+      reportSubmissionStatus: () => {
+        events.push('status:fail');
+        return Promise.reject(new Error('network unavailable'));
+      },
+      sendHeartbeat: () => Promise.resolve({ok: true as const, updatedAt: 0}),
+    } as unknown as serverArena.Client;
+    const ladderSnap: coordinator.LadderSnapshot = {
+      id: 'gen9customgame',
+      slot: 'rand',
+      format: 'gen9randombattle',
+      team: 'random',
+      status: 'active',
+      min: 2,
+      entries: [],
+      pairAggregates: [],
+    };
+    const coord = new coordinator.Coordinator({
+      client: fakeClient,
+      stateDb,
+      baselineSpec: {mode: 'native', target: defaultAgentScript},
+      rootDir,
+      devMode: true,
+      recyclePodmanVm: () => undefined,
+    });
+    try {
+      expect(await coord.processPendingSubmissions(new Map([['gen9customgame', ladderSnap]])))
+        .toBe(1);
+      expect(events).toEqual(['status:fail', 'diag:done']);
+    } finally {
+      console.warn = origWarn;
+      Object.defineProperty(packages, 'pullAndVerifyOciImage', origPullDesc);
+      Object.defineProperty(arbiter.TimeSlicedArenaGame.prototype, 'run', origRunDesc);
+      stateDb.close();
+    }
+  });
+
   test('recyclePodmanVm returns error when launchctl kickstart fails', async () => {
     const origError = console.error;
     console.error = () => undefined;

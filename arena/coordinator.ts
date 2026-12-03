@@ -891,6 +891,7 @@ export class Coordinator {
         let threw = false;
         let diagnosticFinished = false;
         let diagnosticChain = Promise.resolve();
+        let reportedStatus = false;
         try {
           for (const item of targetsToTest) {
             let t1Packed: string;
@@ -1068,27 +1069,32 @@ export class Coordinator {
           }
           diagnosticFinished = true;
           await diagnosticChain;
-          if (this.client.sendDiagnosticLive) {
-            await this.client.sendDiagnosticLive({
-              done: true,
-              agentId: sub.agentId,
-              versionId: sub.versionId,
-            }).catch(() => undefined);
-          }
-          if (threw && mode === 'container') {
-            await this.maybeRecyclePodmanVm();
+          if (threw) {
+            if (this.client.sendDiagnosticLive) {
+              await this.client.sendDiagnosticLive({
+                done: true,
+                agentId: sub.agentId,
+                versionId: sub.versionId,
+              }).catch(() => undefined);
+            }
+            if (mode === 'container') {
+              await this.maybeRecyclePodmanVm();
+            }
           }
         }
 
         try {
           if (smokeError) {
-            if (await this.reportSubmissionOrOutbox({
+            // Report submission status before emitting diagnostic `done` so `/account/` SSE
+            // reloads only after SQLite already reflects the `failed`/`staged` transition.
+            reportedStatus = await this.reportSubmissionOrOutbox({
               versionId: sub.versionId,
               smokeStatus: 'failed',
               ...(resolvedSha256 ? {sha256: resolvedSha256} : {}),
               smokeError,
               ...(diagnostics.length ? {diagnostics} : {}),
-            })) {
+            });
+            if (reportedStatus) {
               smokeHeartbeatActive = false;
             }
             continue;
@@ -1105,7 +1111,7 @@ export class Coordinator {
             unpackedBytes,
           });
 
-          if (await this.reportSubmissionOrOutbox({
+          reportedStatus = await this.reportSubmissionOrOutbox({
             versionId: sub.versionId,
             smokeStatus: 'staged',
             ...(resolvedSha256 ? {sha256: resolvedSha256} : {}),
@@ -1118,10 +1124,20 @@ export class Coordinator {
             smokeTurnMillis: Math.max(1, smokeTelemetry.maxTurnMillis),
             ...(smokeTelemetry.maxPeakRam > 0 ? {smokePeakRam: smokeTelemetry.maxPeakRam} : {}),
             ...(diagnostics.length ? {diagnostics} : {}),
-          })) {
+          });
+          if (reportedStatus) {
             smokeHeartbeatActive = false;
           }
         } finally {
+          // `POST /api/arena/submission-status` clears live diagnostics and broadcasts `done`
+          // once committed; only send an explicit `done` if status delivery fell back to outbox.
+          if (!reportedStatus && this.client.sendDiagnosticLive) {
+            await this.client.sendDiagnosticLive({
+              done: true,
+              agentId: sub.agentId,
+              versionId: sub.versionId,
+            }).catch(() => undefined);
+          }
           if (mode === 'container') {
             await this.maybeRecyclePodmanVm();
           }

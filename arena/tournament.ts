@@ -2042,6 +2042,10 @@ export class Coordinator {
       };
       const diagnostics: SmokeDiagnosticInput[] = [];
       let smokeError: string | undefined;
+      let threw = false;
+      let diagnosticFinished = false;
+      let diagnosticChain = Promise.resolve();
+      let reportedStatus = false;
 
       try {
         for (const tid of sub.tournaments) {
@@ -2092,7 +2096,7 @@ export class Coordinator {
           let lastPushMillis = 0;
           let lastPushTurn = -1;
           const pushLive = (state: TurnBroadcastInfo, force = false) => {
-            if (!this.client.sendDiagnosticLive) return;
+            if (!this.client.sendDiagnosticLive || diagnosticFinished) return;
             const nowMillis = Date.now();
             if (!force && state.turn === lastPushTurn && nowMillis - lastPushMillis < 250) return;
             lastPushMillis = nowMillis;
@@ -2102,7 +2106,7 @@ export class Coordinator {
               : state.p2.thinking
                 ? 'p2'
                 : undefined;
-            void this.client.sendDiagnosticLive({
+            const payload: arena.DiagnosticLivePayload = {
               versionId: sub.versionId,
               agentId: sub.agentId,
               agentSlug: sub.agentSlug,
@@ -2133,7 +2137,13 @@ export class Coordinator {
               },
               lines: [...liveLines],
               ...(state.winHistory?.length ? {winHistory: state.winHistory} : {}),
-            }).catch(() => undefined);
+            };
+            diagnosticChain = diagnosticChain.then(() => {
+              if (diagnosticFinished) return;
+              return this.client.sendDiagnosticLive?.(payload)
+                .then(() => undefined)
+                .catch(() => undefined);
+            });
           };
 
           const smokeGame = new ConcurrentGame({
@@ -2198,11 +2208,16 @@ export class Coordinator {
           engine.recordSmokeTelemetry(smokeTelemetry, res.p1);
           engine.recordSmokeTelemetry(smokeTelemetry, res.p2);
         }
+      } catch (err) {
+        threw = true;
+        throw err;
       } finally {
-        // Never retain unactivated tournament rootfs images on disk; activated entrants are pulled
-        // cleanly when the tournament starts.
+        // Never retain unactivated tournament rootfs images on disk; activated entrants are
+        // pulled cleanly when the tournament starts.
         fs.rmSync(path.join(this.agentsDir, targetId), {recursive: true, force: true});
-        if (this.client.sendDiagnosticLive) {
+        diagnosticFinished = true;
+        await diagnosticChain;
+        if (threw && this.client.sendDiagnosticLive) {
           await this.client.sendDiagnosticLive({
             done: true,
             agentId: sub.agentId,
@@ -2213,31 +2228,44 @@ export class Coordinator {
       }
 
       const smokeDurationMillis = Math.max(1, Date.now() - smokeStart);
-      if (smokeError) {
+      try {
+        if (smokeError) {
+          await this.reportSubmissionStatus({
+            versionId: sub.versionId,
+            smokeStatus: 'failed',
+            ...(resolvedSha256 ? {sha256: resolvedSha256} : {}),
+            smokeError,
+            ...(diagnostics.length ? {diagnostics} : {}),
+          });
+          reportedStatus = true;
+          continue;
+        }
+
         await this.reportSubmissionStatus({
           versionId: sub.versionId,
-          smokeStatus: 'failed',
+          smokeStatus: 'staged',
           ...(resolvedSha256 ? {sha256: resolvedSha256} : {}),
-          smokeError,
+          unpackedBytes,
+          smokeDurationMillis,
+          ...(smokeTelemetry.maxPeakRam > 0 ? {smokePeakRam: smokeTelemetry.maxPeakRam} : {}),
+          smokeInitMillis: smokeTelemetry.maxInitMillis,
+          ...(smokeTelemetry.maxTeamPreviewMillis !== undefined
+            ? {smokeTeamPreviewMillis: smokeTelemetry.maxTeamPreviewMillis}
+            : {}),
+          smokeTurnMillis: smokeTelemetry.maxTurnMillis,
           ...(diagnostics.length ? {diagnostics} : {}),
         });
-        continue;
+        reportedStatus = true;
+      } finally {
+        if (!reportedStatus && this.client.sendDiagnosticLive) {
+          await this.client.sendDiagnosticLive({
+            done: true,
+            agentId: sub.agentId,
+            versionId: sub.versionId,
+            tournament: true,
+          }).catch(() => undefined);
+        }
       }
-
-      await this.reportSubmissionStatus({
-        versionId: sub.versionId,
-        smokeStatus: 'staged',
-        ...(resolvedSha256 ? {sha256: resolvedSha256} : {}),
-        unpackedBytes,
-        smokeDurationMillis,
-        ...(smokeTelemetry.maxPeakRam > 0 ? {smokePeakRam: smokeTelemetry.maxPeakRam} : {}),
-        smokeInitMillis: smokeTelemetry.maxInitMillis,
-        ...(smokeTelemetry.maxTeamPreviewMillis !== undefined
-          ? {smokeTeamPreviewMillis: smokeTelemetry.maxTeamPreviewMillis}
-          : {}),
-        smokeTurnMillis: smokeTelemetry.maxTurnMillis,
-        ...(diagnostics.length ? {diagnostics} : {}),
-      });
     }
 
     return processed;

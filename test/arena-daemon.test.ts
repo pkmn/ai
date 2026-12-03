@@ -738,6 +738,7 @@ describe('Coordinator HTTP & TournamentCoordinator', () => {
   }) {
     const alerts: serverArena.StaffAlertPayload[] = [];
     const reported: serverArena.SubmissionStatusPayload[] = [];
+    const diagPayloads: serverArena.DiagnosticLivePayload[] = [];
     const fakeClient = {
       getPendingSubmissions: () => Promise.resolve({
         ladders: [],
@@ -764,6 +765,10 @@ describe('Coordinator HTTP & TournamentCoordinator', () => {
           teamsByLadder: {},
         }],
       }),
+      sendDiagnosticLive: (payload: serverArena.DiagnosticLivePayload) => {
+        diagPayloads.push(payload);
+        return Promise.resolve({ok: true as const});
+      },
       reportSubmissionStatus: (payload: serverArena.SubmissionStatusPayload) => {
         reported.push(payload);
         return Promise.resolve({
@@ -805,7 +810,7 @@ describe('Coordinator HTTP & TournamentCoordinator', () => {
         localArgs: entrantCmd.args,
       }),
     });
-    return {coord, rootDir, reported, alerts};
+    return {coord, rootDir, reported, diagPayloads, alerts};
   }
 
   test('TournamentCoordinator aborts GCP diagnostic on missing sample teams', async () => {
@@ -821,6 +826,9 @@ describe('Coordinator HTTP & TournamentCoordinator', () => {
       /missing sample team pool/i
     );
     expect(h.reported).toEqual([]);
+    expect(h.diagPayloads).toEqual([
+      {done: true, agentId: 1, versionId: 91, tournament: true},
+    ]);
     expect(h.alerts).toHaveLength(1);
     expect(h.alerts[0].key).toBe('tourney-smoke-infra');
     expect(h.alerts[0].message).toContain('foul-play 9.1.0');
@@ -857,6 +865,7 @@ describe('Coordinator HTTP & TournamentCoordinator', () => {
       expect(h.reported[0].smokeStatus).toBe('staged');
       expect(h.reported[0].diagnostics).toHaveLength(1);
       expect(h.reported[0].diagnostics?.[0].battleLog).toContain('|turn|1');
+      expect(h.diagPayloads.some(p => 'done' in p)).toBe(false);
     });
 
   test('TournamentCoordinator aborts harvested smoke test without falling back to harvested pool',
