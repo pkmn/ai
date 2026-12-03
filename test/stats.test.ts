@@ -1134,4 +1134,318 @@ describe('stats computation', () => {
       f.close();
     }
   });
+
+  function createMultiLadderFixture() {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-stats-multi-'));
+    const dbPath = path.join(dir, 'arena.sqlite');
+    const db = new Database(dbPath);
+    const raw = new DatabaseSync(dbPath);
+
+    db.syncLaddersFromYaml(
+      `
+- name: RBY
+  format: gen1ou
+  id: rby2026
+  team: harvested
+  status: active
+- name: VGC
+  format: gen9championsvgc2026regmc
+  id: vgc2026
+  team: pools
+  status: active
+  teams: 1
+`,
+      NOW - 86400 * 5
+    );
+
+    db.syncProjectsFromYaml(
+      `
+- name: Alpha
+  arena:
+    owners:
+      alice: alice.1001
+- name: Beta
+  arena:
+    owners:
+      bob: bob.1002
+`,
+      dir,
+      NOW - 60_000
+    );
+
+    const alpha = db.getAgentBySlug('alpha')!;
+    const beta = db.getAgentBySlug('beta')!;
+    db.setAgentLadders(alpha.id, ['rby', 'vgc']);
+    db.setAgentLadders(beta.id, ['rby', 'vgc']);
+
+    const seed = (
+      agentId: number,
+      version: string,
+      sha: string,
+      ladderIds: string[],
+      team?: string,
+      submittedAt = NOW - 50_000
+    ) => {
+      const sub = db.createSubmission({
+        agentId,
+        version,
+        package: 'bundle',
+        url: `https://example.com/${agentId}/${version}`,
+        sha256: sha.repeat(64),
+        ladderIds,
+        ...(team ? {teamsByLadder: {vgc2026: [team]}} : {}),
+        now: submittedAt,
+      });
+      db.applySubmissionStatus({versionId: sub.id, smokeStatus: 'passed', now: submittedAt + 100});
+      return sub.id;
+    };
+
+    return {
+      db,
+      raw,
+      alpha,
+      beta,
+      seed,
+      close: () => {
+        raw.close();
+        db.close();
+        fs.rmSync(dir, {recursive: true, force: true});
+      },
+    };
+  }
+
+  test('splits per-format versions of the same project in computeArena', () => {
+    const f = createMultiLadderFixture();
+    try {
+      const alphaRby = f.seed(f.alpha.id, 'rby-0.1.0', 'a', ['rby2026']);
+      const alphaVgc = f.seed(f.alpha.id, 'vgc-0.1.0', 'b', ['vgc2026'], TEAM_A);
+      const betaAll = f.seed(f.beta.id, '1.0.0', 'c', ['rby2026', 'vgc2026'], TEAM_B);
+
+      f.db.recordCompletedMatch({
+        match: {
+          ...BASE_SIDE,
+          id: 'rby-1',
+          ladderId: 'rby2026',
+          p1VersionId: alphaRby,
+          p2VersionId: betaAll,
+          seed: '1,2,3,1',
+          game1Outcome: 'W',
+          game2Outcome: 'W',
+          category: 'WW',
+          game1Turns: 40,
+          game2Turns: 40,
+          game1EndReason: 'win',
+          game2EndReason: 'win',
+          completedAt: NOW - 2000,
+        },
+      });
+      f.db.recordCompletedMatch({
+        match: {
+          ...BASE_SIDE,
+          id: 'vgc-1',
+          ladderId: 'vgc2026',
+          p1VersionId: alphaVgc,
+          p2VersionId: betaAll,
+          seed: '1,2,3,2',
+          game1Outcome: 'L',
+          game2Outcome: 'W',
+          category: 'LW',
+          game1Turns: 8,
+          game2Turns: 8,
+          game1EndReason: 'oom',
+          game2EndReason: 'win',
+          completedAt: NOW - 1000,
+        },
+      });
+
+      const data = stats.computeArena({db: f.db, nowSeconds: NOW});
+      const alphaAll = data.agentsByScope.all.filter(r => r.agentId === f.alpha.id);
+      expect(alphaAll.map(r => r.version).sort()).toEqual(['rby-0.1.0', 'vgc-0.1.0']);
+
+      const rbyRow = alphaAll.find(r => r.versionId === alphaRby)!;
+      const vgcRow = alphaAll.find(r => r.versionId === alphaVgc)!;
+      expect(rbyRow.matches).toBe(1);
+      expect(rbyRow.avgTurns).toBe(40);
+      expect(rbyRow.cleanPercent).toBe(100);
+      expect(vgcRow.matches).toBe(1);
+      expect(vgcRow.avgTurns).toBe(8);
+      expect(vgcRow.cleanPercent).toBe(50);
+    } finally {
+      f.close();
+    }
+  });
+
+  test('excludes retired versions from computeArena scopes', () => {
+    const f = createMultiLadderFixture();
+    try {
+      const tOld = NOW - 20 * 86400;
+      const alphaOld = f.seed(f.alpha.id, '0.1.0', 'a', ['vgc2026'], TEAM_A, tOld);
+      f.raw.prepare('UPDATE ladder_entries SET settled_at = ? WHERE version_id = ?')
+        .run(tOld + 1000, alphaOld);
+      const alphaNew = f.seed(f.alpha.id, '0.2.0', 'b', ['vgc2026'], TEAM_A, NOW - 50_000);
+      const beta = f.seed(f.beta.id, '1.0.0', 'c', ['vgc2026'], TEAM_B);
+
+      f.db.recordCompletedMatch({
+        match: {
+          ...BASE_SIDE,
+          id: 'vgc-old',
+          ladderId: 'vgc2026',
+          p1VersionId: alphaOld,
+          p2VersionId: beta,
+          seed: '1,2,3,3',
+          game1Outcome: 'L',
+          game2Outcome: 'L',
+          category: 'LL',
+          game1Turns: 6,
+          game2Turns: 6,
+          game1EndReason: 'oom',
+          game2EndReason: 'oom',
+          completedAt: NOW - 2000,
+        },
+      });
+      f.raw.prepare("UPDATE ladder_entries SET role = 'retired' WHERE version_id = ?")
+        .run(alphaOld);
+      f.db.recordCompletedMatch({
+        match: {
+          ...BASE_SIDE,
+          id: 'vgc-new',
+          ladderId: 'vgc2026',
+          p1VersionId: alphaNew,
+          p2VersionId: beta,
+          seed: '1,2,3,4',
+          game1Outcome: 'W',
+          game2Outcome: 'W',
+          category: 'WW',
+          game1Turns: 10,
+          game2Turns: 10,
+          game1EndReason: 'win',
+          game2EndReason: 'win',
+          completedAt: NOW - 1000,
+        },
+      });
+
+      const data = stats.computeArena({db: f.db, nowSeconds: NOW});
+      for (const scope of ['all', 'vgc']) {
+        const rows = data.agentsByScope[scope].filter(r => r.agentId === f.alpha.id);
+        expect(rows).toHaveLength(1);
+        expect(rows[0].version).toBe('0.2.0');
+        expect(rows[0].matches).toBe(1);
+        expect(rows[0].cleanPercent).toBe(100);
+      }
+    } finally {
+      f.close();
+    }
+  });
+
+  test('aggregates a shared multi-ladder version under its highest-LCB active ladder Elo', () => {
+    const f = createMultiLadderFixture();
+    try {
+      const alpha = f.seed(f.alpha.id, '1.0.0', 'a', ['rby2026', 'vgc2026'], TEAM_A);
+      const beta = f.seed(f.beta.id, 'shared-1.0', 'b', ['rby2026', 'vgc2026'], TEAM_B);
+
+      f.db.recordCompletedMatch({
+        match: {
+          ...BASE_SIDE,
+          id: 'rby-shared',
+          ladderId: 'rby2026',
+          p1VersionId: beta,
+          p2VersionId: alpha,
+          seed: '1,2,3,5',
+          game1Outcome: 'W',
+          game2Outcome: 'W',
+          category: 'WW',
+          game1Turns: 30,
+          game2Turns: 30,
+          game1EndReason: 'win',
+          game2EndReason: 'win',
+          completedAt: NOW - 2000,
+        },
+      });
+      f.db.recordCompletedMatch({
+        match: {
+          ...BASE_SIDE,
+          id: 'vgc-shared',
+          ladderId: 'vgc2026',
+          p1VersionId: beta,
+          p2VersionId: alpha,
+          seed: '1,2,3,6',
+          game1Outcome: 'L',
+          game2Outcome: 'L',
+          category: 'LL',
+          game1Turns: 10,
+          game2Turns: 10,
+          game1EndReason: 'win',
+          game2EndReason: 'win',
+          completedAt: NOW - 1000,
+        },
+      });
+
+      const data = stats.computeArena({db: f.db, nowSeconds: NOW});
+      const rbyBeta = data.agentsByScope.rby.find(r => r.versionId === beta)!;
+      const vgcBeta = data.agentsByScope.vgc.find(r => r.versionId === beta)!;
+      const allBeta = data.agentsByScope.all.filter(r => r.versionId === beta);
+      expect(allBeta).toHaveLength(1);
+      expect(allBeta[0].matches).toBe(2);
+      expect(rbyBeta.elo!).toBeGreaterThan(vgcBeta.elo!);
+      expect(allBeta[0].elo).toBe(rbyBeta.elo);
+    } finally {
+      f.close();
+    }
+  });
+
+  test('prefers an active ladder entry over a higher-LCB retired entry in computeArena', () => {
+    const f = createMultiLadderFixture();
+    try {
+      const alpha = f.seed(f.alpha.id, '1.0.0', 'a', ['rby2026', 'vgc2026'], TEAM_A);
+      const beta = f.seed(f.beta.id, 'shared-1.0', 'b', ['rby2026', 'vgc2026'], TEAM_B);
+
+      f.db.recordCompletedMatch({
+        match: {
+          ...BASE_SIDE,
+          id: 'rby-ret',
+          ladderId: 'rby2026',
+          p1VersionId: beta,
+          p2VersionId: alpha,
+          seed: '1,2,3,7',
+          game1Outcome: 'W',
+          game2Outcome: 'W',
+          category: 'WW',
+          game1Turns: 30,
+          game2Turns: 30,
+          game1EndReason: 'win',
+          game2EndReason: 'win',
+          completedAt: NOW - 2000,
+        },
+      });
+      f.db.recordCompletedMatch({
+        match: {
+          ...BASE_SIDE,
+          id: 'vgc-act',
+          ladderId: 'vgc2026',
+          p1VersionId: beta,
+          p2VersionId: alpha,
+          seed: '1,2,3,8',
+          game1Outcome: 'L',
+          game2Outcome: 'L',
+          category: 'LL',
+          game1Turns: 10,
+          game2Turns: 10,
+          game1EndReason: 'win',
+          game2EndReason: 'win',
+          completedAt: NOW - 1000,
+        },
+      });
+      f.raw.prepare(
+        "UPDATE ladder_entries SET role = 'retired' WHERE ladder_id = 'rby2026' AND version_id = ?"
+      ).run(beta);
+
+      const data = stats.computeArena({db: f.db, nowSeconds: NOW});
+      expect(data.agentsByScope.rby.find(r => r.versionId === beta)).toBeUndefined();
+      const vgcBeta = data.agentsByScope.vgc.find(r => r.versionId === beta)!;
+      const allBeta = data.agentsByScope.all.find(r => r.versionId === beta)!;
+      expect(allBeta.elo).toBe(vgcBeta.elo);
+    } finally {
+      f.close();
+    }
+  });
 });

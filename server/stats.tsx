@@ -1368,19 +1368,34 @@ export function computeArena(opts: {
 
   const matchesByLadder = new Map<string, db.MatchMetricRow[]>();
   const entriesByLadder = new Map<string, Map<number, db.LeaderboardEntryView>>();
+  const classifiedByLadder = new Map<string, Map<number, arena.ClassifiedLadderEntry>>();
   const allEntriesByVersion = new Map<number, db.LeaderboardEntryView>();
+  const allClassifiedByVersion = new Map<number, arena.ClassifiedLadderEntry>();
   for (const l of currentLadders) {
     matchesByLadder.set(l.id, []);
     const map = new Map<number, db.LeaderboardEntryView>();
-    for (const e of database.getLeaderboardEntries(l.id)) {
+    const clsMap = new Map<number, arena.ClassifiedLadderEntry>();
+    for (const cls of arena.classifyLadderEntries(database.getLeaderboardEntries(l.id), l.status)) {
+      const e = cls.entry;
       map.set(e.versionId, e);
-      const prev = allEntriesByVersion.get(e.versionId);
-      const better = !prev ||
-        (e.matches > 0 && prev.matches === 0) ||
-        ((e.matches > 0) === (prev.matches > 0) && e.lcb > prev.lcb);
-      if (better) allEntriesByVersion.set(e.versionId, e);
+      clsMap.set(e.versionId, cls);
+      const prevCls = allClassifiedByVersion.get(e.versionId);
+      const prev = prevCls?.entry;
+      const better = !prevCls ||
+        (cls.isEffectiveActive && !prevCls.isEffectiveActive) ||
+        (cls.isEffectiveActive === prevCls.isEffectiveActive && (
+          (e.matches > 0 && prev!.matches === 0) ||
+          ((e.matches > 0) === (prev!.matches > 0) && (
+            e.lcb > prev!.lcb || (e.lcb === prev!.lcb && e.elo > prev!.elo)
+          ))
+        ));
+      if (better) {
+        allEntriesByVersion.set(e.versionId, e);
+        allClassifiedByVersion.set(e.versionId, cls);
+      }
     }
     entriesByLadder.set(l.id, map);
+    classifiedByLadder.set(l.id, clsMap);
   }
 
   let totalWallSeconds = 0;
@@ -1446,7 +1461,14 @@ export function computeArena(opts: {
   }
 
   const agentsByScope: Record<string, AgentComputeRow[]> = {
-    all: aggregateAgents(allMatches, allEntriesByVersion, resolveHref, totalWallSeconds),
+    all: aggregateAgents(
+      allMatches,
+      allEntriesByVersion,
+      resolveHref,
+      totalWallSeconds,
+      undefined,
+      allClassifiedByVersion
+    ).filter(r => r.active),
   };
   for (const l of currentLadders) {
     const lMatches = matchesByLadder.get(l.id) ?? [];
@@ -1455,8 +1477,10 @@ export function computeArena(opts: {
       lMatches,
       entriesByLadder.get(l.id) ?? new Map(),
       resolveHref,
-      lWall
-    );
+      lWall,
+      undefined,
+      classifiedByLadder.get(l.id) ?? new Map()
+    ).filter(r => r.active);
   }
 
   return {
@@ -3050,6 +3074,8 @@ const ARENA_STATS_CLIENT_SCRIPT = `
     const overlaps = (x1, y1, w1, h1) => placed.some(
       b => !(x1 + w1 < b.x || x1 > b.x + b.w || y1 + h1 < b.y || y1 > b.y + b.h)
     );
+    const nameCounts = new Map();
+    for (const p of pts) nameCounts.set(p.name, (nameCounts.get(p.name) || 0) + 1);
     pts.forEach((p, idx) => {
       const cx = xOf(p.meanTurnMillis), cy = yOf(p.elo);
       const r = 4 + Math.sqrt(p.wallSeconds / maxWall) * 5;
@@ -3057,7 +3083,8 @@ const ARENA_STATS_CLIENT_SCRIPT = `
       svg += '<circle cx="' + cx.toFixed(1) + '" cy="' + cy.toFixed(1) + '" r="' + r.toFixed(1) +
         '" fill="' + fill + '" fill-opacity="0.82" stroke="var(--bg-color)" stroke-width="1.5"' +
         ' class="sc-dot" data-idx="' + idx + '" />';
-      const lw = p.name.length * 6.6 + 6, lh = 14;
+      const label = nameCounts.get(p.name) > 1 ? p.name + ' ' + p.version : p.name;
+      const lw = label.length * 6.6 + 6, lh = 14;
       const cands = [
         {tx: cx + r + 5, ty: cy + 3.5, anchor: 'start', bx: cx + r + 5, by: cy - 7},
         {tx: cx - r - 5, ty: cy + 3.5, anchor: 'end', bx: cx - r - 5 - lw, by: cy - 7},
@@ -3075,7 +3102,7 @@ const ARENA_STATS_CLIENT_SCRIPT = `
       placed.push({x: pick.bx, y: pick.by, w: lw, h: lh});
       svg += '<text x="' + pick.tx.toFixed(1) + '" y="' + pick.ty.toFixed(1) +
         '" text-anchor="' + pick.anchor + '" font-size="11" fill="currentColor" ' +
-        'fill-opacity="0.85">' + esc(p.name) + '</text>';
+        'fill-opacity="0.85">' + esc(label) + '</text>';
     });
     svg += '</svg>';
     el.innerHTML = svg;
@@ -3112,13 +3139,14 @@ const ARENA_STATS_CLIENT_SCRIPT = `
     };
     const sorted = rows.slice().sort((a, b) => {
       if (sortKey === 'name') {
-        return a.name.localeCompare(b.name) * sortDir;
+        return (a.name.localeCompare(b.name) || a.version.localeCompare(b.version)) * sortDir;
       }
       const av = a[sortKey];
       const bv = b[sortKey];
       const na = typeof av === 'number' ? av : (sortDir > 0 ? 1e9 : -1e9);
       const nb = typeof bv === 'number' ? bv : (sortDir > 0 ? 1e9 : -1e9);
-      return (na - nb) * sortDir || a.name.localeCompare(b.name);
+      return (na - nb) * sortDir || a.name.localeCompare(b.name) ||
+        a.version.localeCompare(b.version);
     });
     tbody.innerHTML = sorted.map(a => {
       const nameHtml = a.href
