@@ -7356,8 +7356,9 @@ describe('context-aware profile ladder deep links', () => {
 
   test('links /arena/battles/ rows to their match ladder hash', async () => {
     const html = await h.getText('/arena/battles/');
-    expect(html).toContain('href="/projects/incin/#vgc"');
-    expect(html).toContain('href="/projects/incin/#rby"');
+    const tbody = /id="battles-tbody"[\s\S]*?<\/tbody>/.exec(html)?.[0] ?? '';
+    expect(tbody).toContain('href="/projects/incin/#vgc"');
+    expect(tbody).toContain('href="/projects/incin/#rby"');
   });
 
   test('links /arena/stats/ per-ladder rows to #slot while keeping All unhashed', async () => {
@@ -7379,7 +7380,8 @@ describe('context-aware profile ladder deep links', () => {
 
   test('links /arena/ tournament winners to their format slot hash', async () => {
     const hubHtml = await h.getText('/arena/');
-    expect(hubHtml).toContain('href="/projects/incin/#vgc"');
+    const tourSection = /<section id="tournaments">[\s\S]*?<\/section>/.exec(hubHtml)?.[0] ?? '';
+    expect(tourSection).toContain('href="/projects/incin/#vgc"');
   });
 
   test('links profile VGC opponents to #vgc', async () => {
