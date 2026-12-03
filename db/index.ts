@@ -922,6 +922,13 @@ export class Database extends SqliteDatabase {
     return matches.getLadderThroughputStats(this.db, ladderId, nowSeconds);
   }
 
+  getArenaThroughputStats(
+    ladderIds: readonly string[],
+    nowSeconds?: number
+  ): matches.ArenaThroughputStats {
+    return matches.getArenaThroughputStats(this.db, ladderIds, nowSeconds);
+  }
+
   getLadderMatchSequenceSummary(ladderIds?: readonly string[]): {
     globalMatchCount: number;
     lastMatchByLadder: Record<string, number>;

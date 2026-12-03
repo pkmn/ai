@@ -9289,6 +9289,75 @@ describe('ranked gate and Top-K reign invariants', () => {
     }
   });
 
+  test('getArenaThroughputStats scales per-ladder calendar seconds by wall duration', () => {
+    const t0 = 1_760_000_000;
+    const now = t0 + 100 + 7 * 86400;
+    const db = new database.Database(':memory:', {now: t0});
+    try {
+      db.syncLadders(undefined, t0);
+      db.syncProjectsFromYaml(
+        '- name: Alpha\n  active: 2026\n  arena: {qualified: true, owners: {al: al.1}}\n' +
+        '- name: Beta\n  active: 2026\n  arena: {qualified: true, owners: {be: be.2}}\n',
+        undefined,
+        t0
+      );
+      const rby = db.getActiveLadderBySlot('rby')!;
+      const adv = db.getActiveLadderBySlot('adv')!;
+      db.db.prepare("UPDATE ladders SET status = 'active' WHERE id IN (?, ?)").run(rby.id, adv.id);
+      const empty = db.getArenaThroughputStats([rby.id, adv.id], now);
+      expect(empty.totalMatchesPerDay).toBe(0);
+      expect(empty.secondsPerMatchByLadder.size).toBe(0);
+
+      const alpha = db.getAgentBySlug('alpha')!;
+      const beta = db.getAgentBySlug('beta')!;
+      db.setAgentLadders('alpha', ['rby', 'adv'], t0);
+      db.setAgentLadders('beta', ['rby', 'adv'], t0);
+      const v1 = db.createSubmission({
+        agentId: alpha.id, version: '1.0', package: 'bundle',
+        url: 'https://example.com/a.tar.gz', sha256: 'a'.repeat(64),
+        ladderIds: [rby.id, adv.id], now: t0,
+      });
+      const v2 = db.createSubmission({
+        agentId: beta.id, version: '1.0', package: 'bundle',
+        url: 'https://example.com/b.tar.gz', sha256: 'b'.repeat(64),
+        ladderIds: [rby.id, adv.id], now: t0,
+      });
+      db.applySubmissionStatus({versionId: v1.id, smokeStatus: 'passed', now: t0 + 10});
+      db.applySubmissionStatus({versionId: v2.id, smokeStatus: 'passed', now: t0 + 10});
+
+      const rec = (id: string, ladderId: string, gameMillis: number, completedAt: number) => {
+        db.recordCompletedMatch({
+          match: {
+            id, ladderId, p1VersionId: v1.id, p2VersionId: v2.id, seed: '1,2,3,4',
+            game1Outcome: 'W', game2Outcome: 'L', category: 'WL',
+            game1Turns: 10, game2Turns: 10, game1EndReason: 'win', game2EndReason: 'win',
+            p1Game1PeakRam: 128, p1Game2PeakRam: 128, p2Game1PeakRam: 128, p2Game2PeakRam: 128,
+            p1Game1BankSeconds: 100, p1Game2BankSeconds: 100,
+            p2Game1BankSeconds: 100, p2Game2BankSeconds: 100,
+            p1Game1MeanTurnMillis: 10, p1Game2MeanTurnMillis: 10,
+            p2Game1MeanTurnMillis: 10, p2Game2MeanTurnMillis: 10,
+            game1DurationMillis: gameMillis, game2DurationMillis: gameMillis,
+            completedAt,
+          },
+        });
+      };
+      // 10 slow RBY matches (200s each) and 10 fast ADV matches (50s each) over 7 days.
+      for (let i = 0; i < 10; i++) {
+        rec(`rby-${i}`, rby.id, 100_000, t0 + 100 + i * 3600);
+        rec(`adv-${i}`, adv.id, 25_000, t0 + 200 + i * 3600);
+      }
+      const tp = db.getArenaThroughputStats([rby.id, adv.id], now);
+      expect(tp.totalMatchesPerDay).toBeCloseTo(20 / 7, 5);
+      const rbySec = tp.secondsPerMatchByLadder.get(rby.id)!;
+      const advSec = tp.secondsPerMatchByLadder.get(adv.id)!;
+      expect(rbySec).toBeGreaterThan(advSec * 2);
+      // Total simulated calendar time for the observed mix equals the 7-day window.
+      expect(10 * rbySec + 10 * advSec).toBeCloseTo(7 * 86400, -1);
+    } finally {
+      db.close();
+    }
+  });
+
   test('getTournamentTeamOutcomes returns only completed rows with non-null teams', () => {
     const t0 = 1_760_000_000;
     const db = new database.Database(':memory:', {now: t0});

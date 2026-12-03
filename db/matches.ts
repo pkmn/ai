@@ -1662,3 +1662,85 @@ export function getLadderThroughputStats(
   }
   return {ladderMatchesPerDay, activeCount, versionMatchesPerDay};
 }
+
+export interface ArenaThroughputStats {
+  totalMatchesPerDay: number;
+  fallbackSecondsPerMatch?: number;
+  secondsPerMatchByLadder: Map<string, number>;
+}
+
+const WALL_DURATION_PRIOR_MATCHES = 5;
+
+// Measures recent (7-day) arena match throughput and converts per-ladder empirical wall-clock
+// match duration into expected calendar seconds per match (accounting for runner overhead/duty
+// cycle via `spanSeconds / totalWallSeconds7d` and shrinking small-sample ladders toward the
+// arena-wide mean duration).
+export function getArenaThroughputStats(
+  db: DatabaseSync,
+  ladderIds: readonly string[],
+  nowSeconds = Math.floor(Date.now() / 1000)
+): ArenaThroughputStats {
+  const cutoff7d = nowSeconds - 7 * 86400;
+  const rows = db.prepare(`
+    SELECT
+      ladder_id,
+      COUNT(*) AS cnt,
+      COALESCE(SUM(${SQL_MATCH_WALL_SECONDS}), 0) AS wall_seconds,
+      MIN(completed_at) AS first_7d
+    FROM matches
+    WHERE completed_at >= ?
+    GROUP BY ladder_id
+  `).all(cutoff7d) as Array<{
+    ladder_id: string;
+    cnt: number;
+    wall_seconds: number;
+    first_7d: number | null;
+  }>;
+
+  let totalMatches7d = 0;
+  let totalWallSeconds7d = 0;
+  let earliest7d: number | undefined;
+  const byLadder = new Map<string, {count: number; wallSeconds: number}>();
+  for (const r of rows) {
+    const count = Number(r.cnt ?? 0);
+    const wallSeconds = Math.max(0, Number(r.wall_seconds ?? 0));
+    if (count <= 0) continue;
+    totalMatches7d += count;
+    totalWallSeconds7d += wallSeconds;
+    if (r.first_7d !== null) {
+      earliest7d = earliest7d === undefined ? r.first_7d : Math.min(earliest7d, r.first_7d);
+    }
+    byLadder.set(r.ladder_id, {count, wallSeconds});
+  }
+
+  const secondsPerMatchByLadder = new Map<string, number>();
+  if (totalMatches7d <= 0) {
+    return {totalMatchesPerDay: 0, secondsPerMatchByLadder};
+  }
+
+  const firstRow = db.prepare(
+    'SELECT MIN(completed_at) AS first_at FROM matches'
+  ).get() as {first_at: number | null} | undefined;
+  const arenaFirstAt = firstRow?.first_at ?? earliest7d ?? nowSeconds;
+  const spanDays = Math.max(1, Math.min(7, (nowSeconds - arenaFirstAt) / 86400));
+  const spanSeconds = spanDays * 86400;
+  const totalMatchesPerDay = totalMatches7d / spanDays;
+  const fallbackSecondsPerMatch = spanSeconds / totalMatches7d;
+  const hasWall = totalWallSeconds7d > 0;
+  const meanWallGlobal = hasWall ? totalWallSeconds7d / totalMatches7d : 0;
+  const dutyFactor = hasWall ? spanSeconds / totalWallSeconds7d : 0;
+
+  for (const ladderId of ladderIds) {
+    const stats = byLadder.get(ladderId);
+    if (hasWall && stats && stats.wallSeconds > 0) {
+      const meanWall =
+        (stats.wallSeconds + WALL_DURATION_PRIOR_MATCHES * meanWallGlobal) /
+        (stats.count + WALL_DURATION_PRIOR_MATCHES);
+      secondsPerMatchByLadder.set(ladderId, meanWall * dutyFactor);
+    } else {
+      secondsPerMatchByLadder.set(ladderId, fallbackSecondsPerMatch);
+    }
+  }
+
+  return {totalMatchesPerDay, fallbackSecondsPerMatch, secondsPerMatchByLadder};
+}
