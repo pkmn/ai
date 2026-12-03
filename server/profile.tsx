@@ -1704,6 +1704,18 @@ function buildProfileScript(
     const matchupsSec = document.getElementById('matchups');
     const matchesSec = document.getElementById('matches');
     const knownLadders = new Set(Array.from(ladderRadios).map(r => r.value));
+    const ladderAliases = Object.create(null);
+    ladderRadios.forEach(r => {
+      ladderAliases[r.value] = r.value;
+    });
+    ladderRadios.forEach(r => {
+      const lid = r.dataset.ladderId;
+      if (lid && !hasOwn.call(ladderAliases, lid)) ladderAliases[lid] = r.value;
+    });
+    ladderRadios.forEach(r => {
+      const slot = r.dataset.ladderSlot;
+      if (slot && !hasOwn.call(ladderAliases, slot)) ladderAliases[slot] = r.value;
+    });
     const pendingLadderFetches = Object.create(null);
     let curLad = ${render.safeInlineJson(defaultLadderKey)};
     let curVer = 'all';
@@ -2359,8 +2371,9 @@ function buildProfileScript(
       } catch {
         return;
       }
-      if (knownLadders.has(hashKey)) {
-        await applyLadder(hashKey);
+      const targetLad = hasOwn.call(ladderAliases, hashKey) ? ladderAliases[hashKey] : '';
+      if (targetLad) {
+        await applyLadder(targetLad);
       }
     };
     window.addEventListener('hashchange', () => { void applyHash(); });
@@ -3401,12 +3414,14 @@ export function renderAgentProfileHtml(opts: {
     const lKey = ladderKeys[i];
     if (i > 0) formatNavParts.push(' — ');
     formatNavParts.push(
-      <li id={lKey}>
+      <li>
         <input
           type='radio'
           name='ladder'
           id={`lad-${lKey}`}
           value={lKey}
+          data-ladder-id={l.id.toLowerCase()}
+          data-ladder-slot={l.slot}
           checked={i === 0}
         />
         <label htmlFor={`lad-${lKey}`}>{l.name}</label>
