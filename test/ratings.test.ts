@@ -253,7 +253,7 @@ describe('Generalized Davidson MAP rating solver', () => {
         expect(res.theta[newcomer]).toBeCloseTo(0, 10);
         expect(res.elo[newcomer]).toBeCloseTo(1500, 10);
         expect(res.eloStd[newcomer]).toBeCloseTo(350, 5);
-        expect(res.eloLcb[newcomer]).toBeCloseTo(1500 - 1.96 * 350, 5);
+        expect(res.ci95[newcomer]).toBeCloseTo(1.96 * 350, 5);
         expect(res.gxe[newcomer]).toBeCloseTo(50, 8);
         expect(ratings.computeLOS(res.theta, res.covariance, 4, newcomer, anchorIndex))
           .toBeCloseTo(0.5, 10);
@@ -312,7 +312,10 @@ describe('Generalized Davidson MAP rating solver', () => {
       const trueCenteredElo = 1500 + ratings.ELO_SCALE * (trueTheta[i] - trueMean);
       const err = unanchored.elo[i] - trueCenteredElo;
       sumSqErr += err * err;
-      if (trueCenteredElo >= unanchored.eloLcb[i] && trueCenteredElo <= unanchored.eloUcb[i]) {
+      if (
+        trueCenteredElo >= unanchored.elo[i] - unanchored.ci95[i] &&
+        trueCenteredElo <= unanchored.elo[i] + unanchored.ci95[i]
+      ) {
         covered++;
       }
       expect(unanchored.eloStd[i]).toBeLessThan(25);
@@ -407,18 +410,16 @@ describe('normalCdf, LOS, expectedMatchScore, and rank bounds', () => {
     const theta = new Float64Array([2.0, 0.85, 0.84, 0.0]);
     const cov = new Float64Array(16);
     for (let i = 0; i < 4; i++) cov[i * 4 + i] = 0.01;
-    const eloLcb = new Float64Array(4);
-    const eloUcb = new Float64Array(4);
+    const elo = new Float64Array(4);
+    const ci95 = new Float64Array(4);
     for (let i = 0; i < 4; i++) {
-      const elo = 1500 + ratings.ELO_SCALE * theta[i];
-      const ci = 1.96 * ratings.ELO_SCALE * 0.1;
-      eloLcb[i] = elo - ci;
-      eloUcb[i] = elo + ci;
+      elo[i] = 1500 + ratings.ELO_SCALE * theta[i];
+      ci95[i] = 1.96 * ratings.ELO_SCALE * 0.1;
     }
 
     const bounds = ratings.computeGuaranteedRankBounds(
       [0, 1, 2, 3],
-      {theta, covariance: cov, eloLcb, eloUcb}
+      {theta, covariance: cov, elo, ci95}
     );
     expect([bounds.rankMin[0], bounds.rankMax[0]]).toEqual([1, 1]);
     expect([bounds.rankMin[1], bounds.rankMax[1]]).toEqual([2, 3]);
@@ -429,23 +430,20 @@ describe('normalCdf, LOS, expectedMatchScore, and rank bounds', () => {
   test('withholds guaranteed #1 bound when marginal CIs overlap despite high correlated LOS',
     () => {
       // Positive off-diagonal covariance makes Var(theta_0 - theta_1) tiny so LOS >= 0.95 while
-      // individual marginal 95% intervals [eloLcb, eloUcb] still overlap.
+      // individual marginal 95% intervals [elo - ci95, elo + ci95] still overlap.
       const theta = new Float64Array([0.2, 0.0]);
       const cov = new Float64Array([0.04, 0.038, 0.038, 0.04]);
-      const eloLcb = new Float64Array([
-        1500 + ratings.ELO_SCALE * 0.2 - 1.96 * ratings.ELO_SCALE * 0.2,
-        1500 - 1.96 * ratings.ELO_SCALE * 0.2,
-      ]);
-      const eloUcb = new Float64Array([
-        1500 + ratings.ELO_SCALE * 0.2 + 1.96 * ratings.ELO_SCALE * 0.2,
-        1500 + 1.96 * ratings.ELO_SCALE * 0.2,
+      const elo = new Float64Array([1500 + ratings.ELO_SCALE * 0.2, 1500]);
+      const ci95 = new Float64Array([
+        1.96 * ratings.ELO_SCALE * 0.2,
+        1.96 * ratings.ELO_SCALE * 0.2,
       ]);
       expect(ratings.computeLOS(theta, cov, 2, 0, 1)).toBeGreaterThan(0.95);
-      expect(eloUcb[1]).toBeGreaterThan(eloLcb[0]);
+      expect(elo[1] + ci95[1]).toBeGreaterThan(elo[0] - ci95[0]);
 
       const bounds = ratings.computeGuaranteedRankBounds(
         [0, 1],
-        {theta, covariance: cov, eloLcb, eloUcb}
+        {theta, covariance: cov, elo, ci95}
       );
       expect([bounds.rankMin[0], bounds.rankMax[0]]).toEqual([1, 2]);
       expect([bounds.rankMin[1], bounds.rankMax[1]]).toEqual([1, 2]);

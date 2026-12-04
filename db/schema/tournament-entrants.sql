@@ -8,7 +8,7 @@
 -- Why standalone: Unlike ladders (which allow up to 2 concurrent active versions and rolling
 --   upgrades), a tournament locks exactly one `version_id` per `agent_id` at start time and ranks
 --   entrants by tournament points (`1` win, `0.5` tie) and Sonneborn-Berger opponent-weighted score
---   rather than ladder LCB.
+--   rather than ladder Elo.
 CREATE TABLE IF NOT EXISTS tournament_entrants (
   -- Tournament in which this entrant competes.
   tournament_id TEXT NOT NULL REFERENCES tournaments(id),
@@ -16,7 +16,7 @@ CREATE TABLE IF NOT EXISTS tournament_entrants (
   agent_id INTEGER NOT NULL REFERENCES agents(id),
   -- Frozen executable version locked in for the duration of the tournament.
   version_id INTEGER NOT NULL REFERENCES agent_versions(id),
-  -- 1-based initial seeding number (typically derived from pre-tournament ladder conservative rating).
+  -- 1-based initial seeding number (typically derived from pre-tournament ladder Elo).
   seed INTEGER NOT NULL,
   -- Tournament match points (`game_wins + 0.5 * game_ties`).
   points REAL NOT NULL DEFAULT 0.0,

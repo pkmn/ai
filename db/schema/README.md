@@ -87,7 +87,7 @@ erDiagram
 | `matches` | [`matches.sql`](matches.sql) | Append-only ledger of 2-game swapped-team blind-pair matches and telemetry. |
 | `pair_aggregates` | [`pair-aggregates.sql`](pair-aggregates.sql) | Canonical `low < high` 5-category Davidson counts (`ww/wt/split/tl/ll`), H2H streaks, LOS, and `pools` own-team counts (`low_known`/`high_known`). |
 | `pool_roster_exposure` | [`pool-roster-exposure.sql`](pool-roster-exposure.sql) | Per-`(version_id, roster_agent_id)` expected vs. actual roster exposure counts for balanced `pools` team selection. |
-| `rating_snapshots` | [`rating-snapshots.sql`](rating-snapshots.sql) | 4-hourly UTC Elo/SE/LCB/GXE/rank snapshots for rating charts. |
+| `rating_snapshots` | [`rating-snapshots.sql`](rating-snapshots.sql) | 4-hourly UTC Elo/SE/GXE/rank snapshots for rating charts. |
 | `tournaments` | [`tournaments.sql`](tournaments.sql) | Cloud-GPU tournament configs, hardware specs, schedule lifecycle. |
 | `tournament_entrants` | [`tournament-entrants.sql`](tournament-entrants.sql) | Locked rosters (1 version/agent), match points, Sonneborn-Berger tiebreakers. |
 | `tournament_matches` | [`tournament-matches.sql`](tournament-matches.sql) | Round Robin / Superfinal matches, public packed teams, series outcomes. |

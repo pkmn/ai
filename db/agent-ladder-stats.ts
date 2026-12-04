@@ -6,7 +6,6 @@ export interface AgentLadderStatsRow {
   agentId: number;
   bestRank?: number;
   bestRankAt?: number;
-  maxLcb?: number;
   maxElo?: number;
   maxEloSe?: number;
   maxEloAt?: number;
@@ -95,7 +94,6 @@ function mapAgentLadderStatsRow(f: Record<string, unknown>): AgentLadderStatsRow
     agentId: f.agent_id as number,
     bestRank: (f.best_rank as number | null) ?? undefined,
     bestRankAt: (f.best_rank_at as number | null) ?? undefined,
-    maxLcb: (f.max_lcb as number | null) ?? undefined,
     maxElo: (f.max_elo as number | null) ?? undefined,
     maxEloSe: (f.max_elo_se as number | null) ?? undefined,
     maxEloAt: (f.max_elo_at as number | null) ?? undefined,
@@ -151,18 +149,17 @@ export function upsertAgentLadderStatsMap(
 ) {
   const upsert = db.prepare(`
     INSERT INTO agent_ladder_stats (
-      ladder_id, agent_id, best_rank, best_rank_at, max_lcb,
+      ladder_id, agent_id, best_rank, best_rank_at,
       max_elo, max_elo_se, max_elo_at, max_elo_version_id, max_gxe, max_gxe_at,
       current_win_streak, current_loss_streak, max_win_streak, max_loss_streak,
       top1_entered_at, top1_max_streak_seconds, top1_total_seconds,
       top10_entered_at, top10_max_streak_seconds, top10_total_seconds,
       top100_entered_at, top100_max_streak_seconds, top100_total_seconds
     )
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(ladder_id, agent_id) DO UPDATE SET
       best_rank = excluded.best_rank,
       best_rank_at = excluded.best_rank_at,
-      max_lcb = excluded.max_lcb,
       max_elo = excluded.max_elo,
       max_elo_se = excluded.max_elo_se,
       max_elo_at = excluded.max_elo_at,
@@ -189,7 +186,6 @@ export function upsertAgentLadderStatsMap(
       fam.agentId,
       fam.bestRank ?? null,
       fam.bestRankAt ?? null,
-      fam.maxLcb ?? null,
       fam.maxElo ?? null,
       fam.maxEloSe ?? null,
       fam.maxEloAt ?? null,

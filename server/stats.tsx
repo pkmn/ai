@@ -1,7 +1,7 @@
 import {Team} from '@pkmn/sets';
 
 import type * as db from '../db';
-import {RANKED_MAX_SE, RANKED_MIN_MATCHES} from '../db/ladder-entries';
+import {RANKED_MAX_SE, RANKED_MIN_MATCHES, isEntryRanked} from '../db/ladder-entries';
 import * as build from '../static/build';
 import * as util from '../static/util';
 import {getDex} from '../teams';
@@ -644,13 +644,16 @@ function aggregateAgents(
     }
   }
 
-  // Prefer the played champion entry's highest-LCB Elo when aggregating across versions.
+  // Prefer the played champion entry's highest-Elo (non-provisional first) when aggregating.
   const championByAgent = new Map<number, db.LeaderboardEntryView>();
   if (!perVersion) {
     for (const e of entriesByVersion.values()) {
       if (e.role === 'champion' && e.matches > 0) {
         const prev = championByAgent.get(e.agentId);
-        if (!prev || e.lcb > prev.lcb) championByAgent.set(e.agentId, e);
+        const better = !prev ||
+          (isEntryRanked(e) && !isEntryRanked(prev)) ||
+          (isEntryRanked(e) === isEntryRanked(prev) && e.elo > prev.elo);
+        if (better) championByAgent.set(e.agentId, e);
       }
     }
   }
@@ -886,10 +889,8 @@ function computePoolsAnalytics(opts: {
 
   const versionByAgent = new Map<number, string>();
   const eloByVersion = new Map<number, number>();
-  const lcbByVersion = new Map<number, number>();
   for (const e of entries) {
     eloByVersion.set(e.versionId, e.elo);
-    lcbByVersion.set(e.versionId, e.lcb);
     if (e.role === 'champion' || !versionByAgent.has(e.agentId)) {
       versionByAgent.set(e.agentId, e.version);
     }
@@ -1237,10 +1238,10 @@ function computePoolsAnalytics(opts: {
 
   const eloOrder = new Map<number, number>();
   for (const e of entries) {
-    if (e.role === 'champion' || !eloOrder.has(e.agentId)) eloOrder.set(e.agentId, e.lcb);
+    if (e.role === 'champion' || !eloOrder.has(e.agentId)) eloOrder.set(e.agentId, e.elo);
   }
   const famOrder = (r: FamiliarityRow) => (
-    (r.versionId !== undefined ? lcbByVersion.get(r.versionId) : undefined) ??
+    (r.versionId !== undefined ? eloByVersion.get(r.versionId) : undefined) ??
     eloOrder.get(r.agentId) ??
     0
   );
@@ -1385,7 +1386,10 @@ export function computeArena(opts: {
         (cls.isEffectiveActive === prevCls.isEffectiveActive && (
           (e.matches > 0 && prev!.matches === 0) ||
           ((e.matches > 0) === (prev!.matches > 0) && (
-            e.lcb > prev!.lcb || (e.lcb === prev!.lcb && e.elo > prev!.elo)
+            (isEntryRanked(e) && !isEntryRanked(prev!)) ||
+            (isEntryRanked(e) === isEntryRanked(prev!) && (
+              e.elo > prev!.elo || (e.elo === prev!.elo && e.se < prev!.se)
+            ))
           ))
         ));
       if (better) allEntriesByVersion.set(e.versionId, e);
@@ -3562,7 +3566,7 @@ export function renderArenaPage(opts: {
                 <th
                   className='num sortable'
                   data-sort='elo'
-                  title='MAP Davidson Elo ± 95% CI (highest-LCB ladder under All)'
+                  title='MAP Davidson Elo ± 95% CI (highest-Elo ladder under All)'
                 >
                   Elo
                 </th>

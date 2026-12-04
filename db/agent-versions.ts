@@ -1341,7 +1341,7 @@ function enrollActivatedVersion(
     WHERE ladder_id = ? AND version_id = ? AND is_anchor = 0
   `);
   const selectOtherNonAnchorActive = db.prepare(`
-    SELECT le.version_id, le.lcb, le.elo
+    SELECT le.version_id, le.elo
     FROM ladder_entries le
     JOIN agent_versions av ON av.id = le.version_id
     WHERE le.ladder_id = ?
@@ -1349,7 +1349,12 @@ function enrollActivatedVersion(
       AND le.version_id != ?
       AND le.role IN ('champion', 'challenger')
       AND le.is_anchor = 0
-    ORDER BY le.lcb ASC, le.elo ASC, le.version_id ASC
+    ORDER BY
+      CASE WHEN le.matches >= ${entries.RANKED_MIN_MATCHES} AND le.se <= ${entries.RANKED_MAX_SE}
+        THEN 1 ELSE 0 END ASC,
+      le.elo ASC,
+      le.se DESC,
+      le.version_id ASC
   `);
   const upsertEntry = db.prepare(`
     INSERT INTO ladder_entries (
@@ -1385,7 +1390,7 @@ function enrollActivatedVersion(
       ladderId,
       version.agentId,
       version.id
-    ) as Array<{version_id: number; lcb: number; elo: number}>;
+    ) as Array<{version_id: number; elo: number}>;
 
     while (otherNonAnchorActive.length >= 2) {
       const weakest = otherNonAnchorActive.shift()!;
@@ -1482,7 +1487,7 @@ function pruneFailedDiagnosticVersions(
 //     notifies the developer to review and explicitly activate or discard the build on `/account/`.
 //   - On `'passed'`: promotes any staged `'pending'` team rosters to `'active'`, resets
 //     `notified = 0` so `server/discord.ts` delivers pass DMs, and enforces the 2-version
-//     Champion + Challenger cap per ladder across non-anchor versions by retiring `argmin(lcb)`
+//     Champion + Challenger cap per ladder across non-anchor versions by retiring the weakest
 //     when a 3rd non-anchor active version enters (anchors always stay active, and retired entries
 //     keep their historical edges in the Davidson graph).
 //   - On `'failed'` / `'quarantined'`: discards staged `'pending'` teams and resets `notified = 0`
@@ -2078,7 +2083,6 @@ export function wipeVersion(
           DELETE FROM agent_ladder_stats
           WHERE agent_id = ? AND ladder_id = ?
             AND best_rank IS NULL
-            AND max_lcb IS NULL
             AND max_elo IS NULL
             AND max_gxe IS NULL
             AND max_win_streak = 0

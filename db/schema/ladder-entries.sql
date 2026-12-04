@@ -16,12 +16,13 @@ CREATE TABLE IF NOT EXISTS ladder_entries (
   -- Competing executable agent version.
   version_id INTEGER NOT NULL REFERENCES agent_versions(id),
   -- Matchmaking & leaderboard visibility role ('Champion + Challenger' 2-version retention):
-  --   'champion': highest-LCB active version for this agent on this ladder
+  --   'champion': highest-Elo non-provisional (or highest-Elo provisional) active version for this
+  --     agent on this ladder
   --   'challenger': secondary active version (up to 2 non-anchor active versions per agent per
   --     ladder, plus any active 1500-Elo anchor)
-  --   'retired': superseded when a 3rd non-anchor version passed smoke test (retiring argmin lcb)
-  --     or when the season archived; excluded from new matchmaking but kept in the Davidson graph
-  --     to preserve cross-version rating calibration (including archived 1500-Elo anchors)
+  --   'retired': superseded when a 3rd non-anchor version passed smoke test (retiring the weakest
+  --     active version) or when the season archived; excluded from new matchmaking but kept in the
+  --     Davidson graph to preserve cross-version rating calibration (including archived anchors)
   --   'quarantined': temporarily suspended due to runtime faults; remembers active membership so
   --     `pkmn unquarantine` can restore its active role without reviving previously retired entries
   role TEXT NOT NULL DEFAULT 'champion'
@@ -35,15 +36,8 @@ CREATE TABLE IF NOT EXISTS ladder_entries (
   elo REAL NOT NULL DEFAULT 1500.0,
   -- Posterior standard error SE(R) in Elo points from the inverse Hessian of the MAP objective.
   se REAL NOT NULL DEFAULT 350.0,
-  -- Conservative Lower Confidence Bound (elo - 1.96 * se) used as the primary leaderboard sort key
-  -- so lucky unsettled newcomers with wide SE cannot usurp proven veterans ('Challenger Usurpation').
-  lcb REAL NOT NULL DEFAULT 814.0,
   -- Expected win percentage (0..100) against the prior population N(1500, 350^2), marginalizing SE.
   gxe REAL NOT NULL DEFAULT 50.0,
-  -- Peak Conservative Rating achieved once `matches >= 20` (LCB already penalizes wide SE), or NULL.
-  -- Retained alongside `max_elo_at`, `max_gxe_at`, and `best_rank_at` for future profile/account
-  -- peak timeline displays (do not delete).
-  max_lcb REAL,
   -- Peak non-provisional MAP Elo (`matches >= 20 && se <= 40`), its concurrent SE, and timestamp.
   max_elo REAL,
   max_elo_se REAL,

@@ -35,8 +35,6 @@ export interface RatingResult {
   elo: Float64Array;
   eloStd: Float64Array;
   ci95: Float64Array;
-  eloLcb: Float64Array;
-  eloUcb: Float64Array;
   gxe: Float64Array;
   covariance: Float64Array;
   degree: Float64Array;
@@ -404,8 +402,6 @@ export function computeDavidsonRatings(
       elo: new Float64Array(0),
       eloStd: new Float64Array(0),
       ci95: new Float64Array(0),
-      eloLcb: new Float64Array(0),
-      eloUcb: new Float64Array(0),
       gxe: new Float64Array(0),
       covariance: new Float64Array(0),
       degree: new Float64Array(0),
@@ -468,8 +464,6 @@ export function computeDavidsonRatings(
   const elo = new Float64Array(M);
   const eloStd = computeEffectiveEloStd(covariance, degree, M);
   const ci95 = new Float64Array(M);
-  const eloLcb = new Float64Array(M);
-  const eloUcb = new Float64Array(M);
   const gxe = new Float64Array(M);
 
   for (let i = 0; i < M; i++) {
@@ -479,13 +473,11 @@ export function computeDavidsonRatings(
     theta[i] = centeredTheta;
     elo[i] = anchorElo + ELO_SCALE * centeredTheta;
     ci95[i] = 1.96 * eloStd[i];
-    eloLcb[i] = elo[i] - ci95[i];
-    eloUcb[i] = elo[i] + ci95[i];
     const denom = 400 * Math.sqrt(1 + GXE_C * (eloStd[i] * eloStd[i] + priorEloStd * priorEloStd));
     gxe[i] = 100 / (1 + Math.pow(10, -(elo[i] - anchorElo) / denom));
   }
 
-  return {theta, elo, eloStd, ci95, eloLcb, eloUcb, gxe, covariance, degree, nu0, nu1};
+  return {theta, elo, eloStd, ci95, gxe, covariance, degree, nu0, nu1};
 }
 
 function davidsonMatchMoments(
@@ -540,15 +532,16 @@ export function computeLOS(
 
 // Computes guaranteed rank intervals `[rankMin, rankMax]` among primary family representatives.
 // Competitor `j` is counted as "definitely above" `i` only when BOTH `P(theta_j > theta_i) >= 0.95`
-// (correlated LOS) AND `eloLcb[j] > eloUcb[i]` (non-overlapping marginal 95% intervals), and as
-// "plausibly above" `i` whenever `j` is NOT definitely below `i` (exact De Morgan negation:
-// `losIJ < 0.95 || eloUcb[j] >= eloLcb[i]`), so `[rankMin, rankMax]` never contradicts a rival's
-// bounds and only settles (`[1, 1]`) once both pairwise and marginal uncertainty agree.
+// (correlated LOS) AND `elo[j] - ci95[j] > elo[i] + ci95[i]` (non-overlapping marginal 95%
+// intervals), and as "plausibly above" `i` whenever `j` is NOT definitely below `i` (exact De
+// Morgan negation: `losIJ < 0.95 || elo[j] + ci95[j] >= elo[i] - ci95[i]`), so `[rankMin, rankMax]`
+// never contradicts a rival's bounds and only settles (`[1, 1]`) once both pairwise and marginal
+// uncertainty agree.
 export interface RankBoundsPosterior {
   theta: Float64Array;
   covariance: Float64Array;
-  eloLcb: Float64Array;
-  eloUcb: Float64Array;
+  elo: Float64Array;
+  ci95: Float64Array;
 }
 
 export function computeGuaranteedRankBounds(
@@ -556,7 +549,7 @@ export function computeGuaranteedRankBounds(
   posterior: RankBoundsPosterior
 ): {rankMin: Int32Array; rankMax: Int32Array} {
   const losThreshold = 0.95;
-  const {theta, covariance: cov, eloLcb, eloUcb} = posterior;
+  const {theta, covariance: cov, elo, ci95} = posterior;
   const M = theta.length;
   const B = repIndices.length;
   const definitelyAbove = new Int32Array(B);
@@ -569,8 +562,8 @@ export function computeGuaranteedRankBounds(
       const losAB = computeLOS(theta, cov, M, i, j);
       const losBA = 1 - losAB;
 
-      const aDefAboveB = losAB >= losThreshold && eloLcb[i] > eloUcb[j];
-      const bDefAboveA = losBA >= losThreshold && eloLcb[j] > eloUcb[i];
+      const aDefAboveB = losAB >= losThreshold && (elo[i] - ci95[i]) > (elo[j] + ci95[j]);
+      const bDefAboveA = losBA >= losThreshold && (elo[j] - ci95[j]) > (elo[i] + ci95[i]);
       if (bDefAboveA) definitelyAbove[a]++;
       if (!aDefAboveB) plausiblyAbove[a]++;
       if (aDefAboveB) definitelyAbove[b]++;

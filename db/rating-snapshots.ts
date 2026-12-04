@@ -11,7 +11,6 @@ export interface RatingSnapshotInput {
   matches: number;
   elo: number;
   se: number;
-  lcb: number;
   gxe: number;
   rankCurrent?: number;
   rankMin?: number;
@@ -30,7 +29,6 @@ export interface LadderSnapshotHistoryRow {
   matches: number;
   elo: number;
   se: number;
-  lcb: number;
   gxe: number;
   rankCurrent?: number;
 }
@@ -60,7 +58,7 @@ export function getRatingSnapshotsForLadder(
     if (versions.length === 0) return [];
     // Seek PK (ladder_id, version_id, bucket_at) per version instead of scanning all ladder rows.
     const stmt = db.prepare(`
-      SELECT bucket_at, matches, elo, se, lcb, gxe, rank_current
+      SELECT bucket_at, matches, elo, se, gxe, rank_current
       FROM rating_snapshots
       WHERE ladder_id = ? AND version_id = ?
       ORDER BY bucket_at ASC
@@ -80,7 +78,6 @@ export function getRatingSnapshotsForLadder(
           matches: r.matches as number,
           elo: r.elo as number,
           se: r.se as number,
-          lcb: r.lcb as number,
           gxe: r.gxe as number,
           rankCurrent: (r.rank_current as number | null) ?? undefined,
         });
@@ -103,7 +100,6 @@ export function getRatingSnapshotsForLadder(
       rs.matches,
       rs.elo,
       rs.se,
-      rs.lcb,
       rs.gxe,
       rs.rank_current
     FROM rating_snapshots rs
@@ -125,7 +121,6 @@ export function getRatingSnapshotsForLadder(
     matches: r.matches as number,
     elo: r.elo as number,
     se: r.se as number,
-    lcb: r.lcb as number,
     gxe: r.gxe as number,
     rankCurrent: (r.rank_current as number | null) ?? undefined,
   }));
@@ -142,15 +137,14 @@ export function upsertRatingSnapshots(
   const upsert = db.prepare(`
     INSERT INTO rating_snapshots (
       ladder_id, version_id, bucket_at, matches,
-      elo, se, lcb, gxe,
+      elo, se, gxe,
       rank_current, rank_min, rank_max, rank_best
     )
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(ladder_id, version_id, bucket_at) DO UPDATE SET
       matches = excluded.matches,
       elo = excluded.elo,
       se = excluded.se,
-      lcb = excluded.lcb,
       gxe = excluded.gxe,
       rank_current = excluded.rank_current,
       rank_min = excluded.rank_min,
@@ -165,7 +159,6 @@ export function upsertRatingSnapshots(
       v.matches,
       v.elo,
       v.se,
-      v.lcb,
       v.gxe,
       v.rankCurrent ?? null,
       v.rankMin ?? null,

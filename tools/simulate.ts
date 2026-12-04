@@ -163,8 +163,6 @@ export function runMatchmakingSimulation(options: SimulationOptions = {}): Simul
     const sigma = new Float64Array(M).fill(priorSigma);
     const ci95 = new Float64Array(M).fill(1.96 * 350);
     const elo = new Float64Array(M).fill(1500);
-    const eloLcb = new Float64Array(M).fill(1500 - 1.96 * 350);
-    const eloUcb = new Float64Array(M).fill(1500 + 1.96 * 350);
     const covariance = new Float64Array(M * M);
     for (let i = 0; i < M; i++) covariance[i * M + i] = priorSigma * priorSigma;
     const agentMatches = new Int32Array(M);
@@ -198,8 +196,6 @@ export function runMatchmakingSimulation(options: SimulationOptions = {}): Simul
       pairMap,
       elo,
       ci95,
-      eloLcb,
-      eloUcb,
       covariance,
       trueOrder,
       trueTop5,
@@ -266,8 +262,6 @@ export function runMatchmakingSimulation(options: SimulationOptions = {}): Simul
     }
     ls.elo.set(solved.elo);
     ls.ci95.set(solved.ci95);
-    ls.eloLcb.set(solved.eloLcb);
-    ls.eloUcb.set(solved.eloUcb);
     ls.covariance.set(solved.covariance);
     ls.matchState.nu0 = solved.nu0;
     ls.matchState.nu1 = solved.nu1;
@@ -285,12 +279,12 @@ export function runMatchmakingSimulation(options: SimulationOptions = {}): Simul
     if (matchesToSettleTop1 === undefined) {
       const top1Settled = ladderStates.every(l => {
         const rep = Array.from({length: l.M}, (_, a) => a)
-          .sort((a, b) => l.eloLcb[b] - l.eloLcb[a]);
+          .sort((a, b) => l.elo[b] - l.elo[a]);
         const bounds = ratings.computeGuaranteedRankBounds(rep, {
           theta: l.matchState.theta,
           covariance: l.covariance,
-          eloLcb: l.eloLcb,
-          eloUcb: l.eloUcb,
+          elo: l.elo,
+          ci95: l.ci95,
         });
         return bounds.rankMin[0] === 1 && bounds.rankMax[0] === 1;
       });
@@ -323,7 +317,7 @@ export function runMatchmakingSimulation(options: SimulationOptions = {}): Simul
     totalTau += computeKendallTau(ls.elo, ls.spec.trueElo);
 
     const estOrder = Array.from({length: ls.M}, (_, a) => a)
-      .sort((a, b) => ls.eloLcb[b] - ls.eloLcb[a]);
+      .sort((a, b) => ls.elo[b] - ls.elo[a]);
     const topK = Math.min(3, ls.M);
     for (let r = 0; r < topK; r++) {
       if (ls.trueTop3.has(estOrder[r])) totalTop3Hits++;

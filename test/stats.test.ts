@@ -719,7 +719,7 @@ describe('stats computation', () => {
     const f = createPoolsFixture(false);
     // Give v1 enough matches to settle, then submit v1.1.0 (active challenger) and retire v0.9.0.
     f.raw.prepare(
-      'UPDATE ladder_entries SET matches = 25, elo = 1620, se = 25, lcb = 1571 ' +
+      'UPDATE ladder_entries SET matches = 25, elo = 1620, se = 25 ' +
       'WHERE ladder_id = ? AND version_id = ?'
     ).run('vgc2026', f.versions.v1);
     const t2 = NOW + 15 * 86400;
@@ -735,7 +735,7 @@ describe('stats computation', () => {
     f.db.applySubmissionStatus({versionId: v0, smokeStatus: 'passed', now: t2 + 100});
     f.raw.prepare(
       "UPDATE ladder_entries SET role = 'retired', retired_at = ?, matches = 25, elo = 1500, " +
-      'se = 25, lcb = 1451 WHERE ladder_id = ? AND version_id = ?'
+      'se = 25 WHERE ladder_id = ? AND version_id = ?'
     ).run(t2 + 500, 'vgc2026', v0);
 
     const t3 = t2 + 15 * 86400;
@@ -750,7 +750,7 @@ describe('stats computation', () => {
     }).id;
     f.db.applySubmissionStatus({versionId: v1b, smokeStatus: 'passed', now: t3 + 100});
     f.raw.prepare(
-      'UPDATE ladder_entries SET matches = 25, elo = 1560, se = 25, lcb = 1511 ' +
+      'UPDATE ladder_entries SET matches = 25, elo = 1560, se = 25 ' +
       'WHERE ladder_id = ? AND version_id = ?'
     ).run('vgc2026', v1b);
 
@@ -1337,7 +1337,7 @@ describe('stats computation', () => {
     }
   });
 
-  test('aggregates a shared multi-ladder version under its highest-LCB active ladder Elo', () => {
+  test('aggregates a shared multi-ladder version under its highest-Elo active ladder Elo', () => {
     const f = createMultiLadderFixture();
     try {
       const alpha = f.seed(f.alpha.id, '1.0.0', 'a', ['rby2026', 'vgc2026'], TEAM_A);
@@ -1393,7 +1393,7 @@ describe('stats computation', () => {
     }
   });
 
-  test('prefers an active ladder entry over a higher-LCB retired entry in computeArena', () => {
+  test('prefers an active ladder entry over a higher-Elo retired entry in computeArena', () => {
     const f = createMultiLadderFixture();
     try {
       const alpha = f.seed(f.alpha.id, '1.0.0', 'a', ['rby2026', 'vgc2026'], TEAM_A);
@@ -1572,17 +1572,17 @@ describe('stats computation', () => {
           completedAt: NOW - 1000,
         },
       });
-      // Give alphaV2 higher LCB than alphaV1 on VGC while keeping alphaV1's VGC LCB > RBY LCB.
+      // Give alphaV2 higher Elo than alphaV1 on VGC while keeping alphaV1's VGC Elo > RBY Elo.
       f.raw.prepare(
-        'UPDATE ladder_entries SET elo = 1700, se = 25, lcb = 1651 ' +
+        'UPDATE ladder_entries SET elo = 1700, se = 25 ' +
         "WHERE ladder_id = 'vgc2026' AND version_id = ?"
       ).run(alphaV2);
       f.raw.prepare(
-        'UPDATE ladder_entries SET elo = 1600, se = 25, lcb = 1551 ' +
+        'UPDATE ladder_entries SET elo = 1600, se = 25 ' +
         "WHERE ladder_id = 'vgc2026' AND version_id = ?"
       ).run(alphaV1);
       f.raw.prepare(
-        'UPDATE ladder_entries SET elo = 1480, se = 25, lcb = 1431 ' +
+        'UPDATE ladder_entries SET elo = 1480, se = 25 ' +
         "WHERE ladder_id = 'rby2026' AND version_id = ?"
       ).run(alphaV1);
 

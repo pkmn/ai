@@ -3293,23 +3293,23 @@ describe('JSON route parity & retired pool archives', () => {
     const v1 = existing.find(e => e.agentSlug === 'foul-play')!.versionId;
     const opp = existing.find(e => e.agentSlug !== 'foul-play')!.versionId;
     db.db.prepare(
-      'UPDATE ladder_entries SET matches = 30, elo = 1900, se = 20, lcb = 1860, ' +
+      'UPDATE ladder_entries SET matches = 30, elo = 1900, se = 20, ' +
       "settled_at = ?, role = 'retired', retired_at = ? WHERE ladder_id = ? AND version_id = ?"
     ).run(DAY_1 + 100, DAY_1 + 200, 'gen1ou20261109', v1);
     const v2 = createVersionAndPassSmoke(
       db, 'foul-play', '1.9.0', ['gen1ou20261109'], NOW + 15 * 86400
     );
     db.setLadderStatus('gen1ou20261109', 'archived', NOW + 16 * 86400);
-    // Simulate retired v1 outranking frozen-ranked v2 in LCB on an archived season.
+    // Simulate retired v1 outranking frozen-ranked v2 in Elo on an archived season.
     db.db.prepare(
       'UPDATE ladder_entries SET rank_current = NULL WHERE ladder_id = ? AND version_id = ?'
     ).run('gen1ou20261109', v1);
     db.db.prepare(
-      'UPDATE ladder_entries SET matches = 30, elo = 1750, se = 20, lcb = 1710, ' +
+      'UPDATE ladder_entries SET matches = 30, elo = 1750, se = 20, ' +
       'rank_current = 1 WHERE ladder_id = ? AND version_id = ?'
     ).run('gen1ou20261109', v2);
     db.db.prepare(
-      'UPDATE ladder_entries SET matches = 30, elo = 1700, se = 20, lcb = 1660, ' +
+      'UPDATE ladder_entries SET matches = 30, elo = 1700, se = 20, ' +
       'rank_current = 2 WHERE ladder_id = ? AND version_id = ?'
     ).run('gen1ou20261109', opp);
 
@@ -4712,8 +4712,8 @@ describe('JSON route parity & retired pool archives', () => {
     const vFp = createVersionAndPassSmoke(snapDb, 'foul-play', '1.0.0', ['gen1ou20261109'], DAY_1);
     const vMeta = createVersionAndPassSmoke(snapDb, 'metamon', '1.0.0', ['gen1ou20261109'], DAY_1);
     const ins = snapDb.db.prepare(`
-      INSERT INTO rating_snapshots (ladder_id, version_id, bucket_at, matches, elo, se, lcb, gxe)
-      VALUES ('gen1ou20261109', ?, ?, 20, 1500, 30, 1441, 50)
+      INSERT INTO rating_snapshots (ladder_id, version_id, bucket_at, matches, elo, se, gxe)
+      VALUES ('gen1ou20261109', ?, ?, 20, 1500, 30, 50)
     `);
     const t10 = Math.floor(Date.UTC(2026, 10, 10, 0) / 1000);
     const t11 = Math.floor(Date.UTC(2026, 10, 11, 4) / 1000);
@@ -4837,18 +4837,18 @@ describe('JSON route parity & retired pool archives', () => {
     // Retire foul-play 1.0.0 and submit 1.1.0 after cooldown to test retired dashes + Best mode.
     histDb.db.prepare(
       "UPDATE ladder_entries SET role = 'retired', retired_at = ?, " +
-      'matches = 30, elo = 1600, se = 30, lcb = 1541 WHERE ladder_id = ? AND version_id = ?'
+      'matches = 30, elo = 1600, se = 30 WHERE ladder_id = ? AND version_id = ?'
     ).run(dayStart + 12 * 3600, 'gen1ou20261109', vFpOld);
     const vFpNew = createVersionAndPassSmoke(
       histDb, 'foul-play', '1.1.0', ['gen1ou20261109'], dayStart + 4 * 3600
     );
     playMatch(histDb, 'gen1ou20261109', vFpNew, vMeta, 'W', 'W', dayStart + 4 * 3600 + 100);
     histDb.db.prepare(
-      'UPDATE ladder_entries SET matches = 26, elo = 1670, se = 34, lcb = 1603 ' +
+      'UPDATE ladder_entries SET matches = 26, elo = 1670, se = 34 ' +
       'WHERE ladder_id = ? AND version_id = ?'
     ).run('gen1ou20261109', vFpNew);
     histDb.db.prepare(
-      'UPDATE ladder_entries SET matches = 40, elo = 1500, se = 28, lcb = 1445 ' +
+      'UPDATE ladder_entries SET matches = 40, elo = 1500, se = 28 ' +
       'WHERE ladder_id = ? AND version_id = ?'
     ).run('gen1ou20261109', vMeta);
 
@@ -4859,22 +4859,22 @@ describe('JSON route parity & retired pool archives', () => {
     const b4 = dayStart + 16 * 3600;
     histDb.db.prepare('DELETE FROM rating_snapshots WHERE ladder_id = ?').run('gen1ou20261109');
     const ins = histDb.db.prepare(`
-      INSERT INTO rating_snapshots (ladder_id, version_id, bucket_at, matches, elo, se, lcb, gxe)
-      VALUES ('gen1ou20261109', ?, ?, ?, ?, ?, ?, 0.5)
+      INSERT INTO rating_snapshots (ladder_id, version_id, bucket_at, matches, elo, se, gxe)
+      VALUES ('gen1ou20261109', ?, ?, ?, ?, ?, 0.5)
     `);
     // foul-play 1.1.0: provisional at b1 (spike 1900) and b2, then ranked at b3 and b4.
-    ins.run(vFpNew, b1, 4, 1900, 120, 1665);
-    ins.run(vFpNew, b2, 12, 1640, 58, 1526);
-    ins.run(vFpNew, b3, 21, 1655, 38, 1581);
-    ins.run(vFpNew, b4, 26, 1670, 34, 1603);
+    ins.run(vFpNew, b1, 4, 1900, 120);
+    ins.run(vFpNew, b2, 12, 1640, 58);
+    ins.run(vFpNew, b3, 21, 1655, 38);
+    ins.run(vFpNew, b4, 26, 1670, 34);
     // foul-play 1.0.0 (retired): provisional at b0, ranked at b1..b3.
-    ins.run(vFpOld, b0, 8, 1560, 65, 1433);
-    ins.run(vFpOld, b1, 22, 1590, 36, 1519);
-    ins.run(vFpOld, b2, 26, 1605, 33, 1540);
-    ins.run(vFpOld, b3, 30, 1600, 30, 1541);
+    ins.run(vFpOld, b0, 8, 1560, 65);
+    ins.run(vFpOld, b1, 22, 1590, 36);
+    ins.run(vFpOld, b2, 26, 1605, 33);
+    ins.run(vFpOld, b3, 30, 1600, 30);
     // metamon 1.0.0: ranked throughout.
-    ins.run(vMeta, b0, 22, 1500, 35, 1431);
-    ins.run(vMeta, b4, 40, 1500, 28, 1445);
+    ins.run(vMeta, b0, 22, 1500, 35);
+    ins.run(vMeta, b4, 40, 1500, 28);
 
     const h = await startRenderHarness({
       db: histDb,

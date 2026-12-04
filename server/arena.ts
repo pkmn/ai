@@ -1941,7 +1941,6 @@ export interface PlayableLadderSnapshot {
     version: string;
     elo: number;
     se: number;
-    lcb: number;
     matches: number;
     settledAt?: number;
     role: db.EntryRole;
@@ -4262,7 +4261,6 @@ export function register(app: polka.Polka, options: Options): Handle {
         version: e.version,
         elo: e.elo,
         se: e.se,
-        lcb: e.lcb,
         matches: e.matches,
         ...(e.settledAt !== undefined ? {settledAt: e.settledAt} : {}),
         role: e.role,

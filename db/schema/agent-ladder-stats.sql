@@ -16,12 +16,10 @@ CREATE TABLE IF NOT EXISTS agent_ladder_stats (
   -- Ladder epoch on which these career stats were earned.
   ladder_id TEXT NOT NULL REFERENCES ladders(id),
   -- Best (lowest number) official non-provisional rank achieved by any version on this ladder.
-  -- (`best_rank_at`, `max_lcb`, `max_elo_at`, `max_elo_version_id`, and `max_gxe_at` are retained
+  -- (`best_rank_at`, `max_elo_at`, `max_elo_version_id`, and `max_gxe_at` are retained
   -- for future `/projects/<slug>` & `/account` career peak timeline displays; do not delete.)
   best_rank INTEGER,
   best_rank_at INTEGER,
-  -- Highest Conservative Rating (`elo - 1.96 * se`) achieved across versions with `matches >= 20`.
-  max_lcb REAL,
   -- Highest non-provisional MAP Elo achieved by any version of this agent, its concurrent SE,
   -- timestamp, and responsible version.
   max_elo REAL,
@@ -37,7 +35,7 @@ CREATE TABLE IF NOT EXISTS agent_ladder_stats (
   max_win_streak INTEGER NOT NULL DEFAULT 0,
   max_loss_streak INTEGER NOT NULL DEFAULT 0,
   -- Cross-version Top-1 / Top-10 / Top-100 reign clocks (in seconds) evaluated on the agent's
-  -- highest-LCB representative version at each match step.
+  -- highest-Elo non-provisional representative version at each match step.
   top1_entered_at INTEGER,
   top1_max_streak_seconds INTEGER NOT NULL DEFAULT 0,
   top1_total_seconds INTEGER NOT NULL DEFAULT 0,

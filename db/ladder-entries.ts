@@ -29,6 +29,15 @@ export const RANKED_MAX_SE = 40;
 export const SETTLED_MIN_MATCHES = ratings.SETTLED_MIN_MATCHES;
 export const SETTLED_MAX_SE = ratings.SETTLED_MAX_SE;
 
+export function isEntryRanked(entry: {matches: number; se: number}): boolean {
+  return entry.matches >= RANKED_MIN_MATCHES && entry.se <= RANKED_MAX_SE;
+}
+
+const RANKED_FIRST_SQL =
+  `CASE WHEN le.matches >= ${RANKED_MIN_MATCHES} AND le.se <= ${RANKED_MAX_SE} THEN 0 ELSE 1 END`;
+const PROVISIONAL_FIRST_SQL =
+  `CASE WHEN le.matches >= ${RANKED_MIN_MATCHES} AND le.se <= ${RANKED_MAX_SE} THEN 1 ELSE 0 END`;
+
 export interface ActiveEntryView {
   ladderId: string;
   slot: LadderSlot;
@@ -64,7 +73,6 @@ export interface LeaderboardEntryView {
   retiredAt?: number;
   elo: number;
   se: number;
-  lcb: number;
   gxe: number;
   rankCurrent?: number;
   rankMin?: number;
@@ -85,7 +93,7 @@ export interface ProjectArenaLadderBadge {
   slot: LadderSlot;
   ladderName: string;
   rank?: number;
-  lcb: number;
+  elo: number;
   provisional: boolean;
 }
 
@@ -95,7 +103,7 @@ export interface ProjectArenaSummary {
   name: string;
   status: 'pending' | 'qualified' | 'disabled';
   bestRank?: number;
-  bestLcb?: number;
+  bestElo?: number;
   ladders: ProjectArenaLadderBadge[];
 }
 
@@ -113,7 +121,6 @@ export interface AgentLadderProfileEntry {
   retiredAt?: number;
   elo: number;
   se: number;
-  lcb: number;
   gxe: number;
   rankCurrent?: number;
   rankMin?: number;
@@ -130,7 +137,6 @@ export interface AgentLadderProfileEntry {
   maxLossStreak: number;
   bestRank?: number;
   bestRankAt?: number;
-  maxLcb?: number;
   maxElo?: number;
   maxEloSe?: number;
   maxEloAt?: number;
@@ -184,7 +190,6 @@ interface EditableLadderEntry {
   isAnchor: number;
   elo: number;
   se: number;
-  lcb: number;
   gxe: number;
   rankCurrent?: number;
   rankMin?: number;
@@ -192,7 +197,6 @@ interface EditableLadderEntry {
   matches: number;
   bestRank?: number;
   bestRankAt?: number;
-  maxLcb?: number;
   maxElo?: number;
   maxEloSe?: number;
   maxEloAt?: number;
@@ -358,7 +362,6 @@ export function getAgentLadderProfileEntries(
       le.retired_at,
       le.elo,
       le.se,
-      le.lcb,
       le.gxe,
       le.rank_current,
       le.rank_min,
@@ -375,7 +378,6 @@ export function getAgentLadderProfileEntries(
       le.max_loss_streak,
       le.best_rank,
       le.best_rank_at,
-      le.max_lcb,
       le.max_elo,
       le.max_elo_se,
       le.max_elo_at,
@@ -443,7 +445,6 @@ export function getAgentLadderProfileEntries(
     retiredAt: (r.retired_at as number | null) ?? undefined,
     elo: r.elo as number,
     se: r.se as number,
-    lcb: r.lcb as number,
     gxe: r.gxe as number,
     rankCurrent: (r.rank_current as number | null) ?? undefined,
     rankMin: (r.rank_min as number | null) ?? undefined,
@@ -460,7 +461,6 @@ export function getAgentLadderProfileEntries(
     maxLossStreak: r.max_loss_streak as number,
     bestRank: (r.best_rank as number | null) ?? undefined,
     bestRankAt: (r.best_rank_at as number | null) ?? undefined,
-    maxLcb: (r.max_lcb as number | null) ?? undefined,
     maxElo: (r.max_elo as number | null) ?? undefined,
     maxEloSe: (r.max_elo_se as number | null) ?? undefined,
     maxEloAt: (r.max_elo_at as number | null) ?? undefined,
@@ -544,7 +544,6 @@ export function getLeaderboardEntries(
       le.retired_at,
       le.elo,
       le.se,
-      le.lcb,
       le.gxe,
       le.rank_current,
       le.rank_min,
@@ -565,8 +564,9 @@ export function getLeaderboardEntries(
       AND av.smoke_status = 'passed'
       AND le.role IN ('champion', 'challenger', 'retired')
     ORDER BY
-      le.lcb DESC,
+      ${RANKED_FIRST_SQL} ASC,
       le.elo DESC,
+      le.se ASC,
       le.version_id ASC
   `).all(ladderId) as Array<Record<string, unknown>>;
 
@@ -583,7 +583,6 @@ export function getLeaderboardEntries(
     retiredAt: (r.retired_at as number | null) ?? undefined,
     elo: r.elo as number,
     se: r.se as number,
-    lcb: r.lcb as number,
     gxe: r.gxe as number,
     rankCurrent: (r.rank_current as number | null) ?? undefined,
     rankMin: (r.rank_min as number | null) ?? undefined,
@@ -733,7 +732,7 @@ export function getLadderHubSummaries(db: DatabaseSync): Map<string, LadderHubSu
         (l.status = 'archived' AND le.role IN ('champion', 'challenger', 'retired'))
         OR le.role IN ('champion', 'challenger')
       )
-    ORDER BY le.lcb DESC, le.elo DESC, le.version_id ASC
+    ORDER BY le.elo DESC, le.se ASC, le.version_id ASC
   `).all(RANKED_MIN_MATCHES, RANKED_MAX_SE) as Array<{
     ladder_id: string;
     slug: string;
@@ -808,7 +807,6 @@ export function getProjectArenaSummaries(db: DatabaseSync): ProjectArenaSummary[
       l.slot,
       l.name AS ladder_name,
       le.rank_current,
-      le.lcb,
       le.elo,
       le.se,
       le.matches
@@ -821,8 +819,9 @@ export function getProjectArenaSummaries(db: DatabaseSync): ProjectArenaSummary[
       AND le.role IN ('champion', 'challenger')
       AND l.status IN ('active', 'settling')
     ORDER BY
-      le.lcb DESC,
+      ${RANKED_FIRST_SQL} ASC,
       le.elo DESC,
+      le.se ASC,
       le.version_id ASC
   `).all() as Array<{
     agent_id: number;
@@ -830,7 +829,6 @@ export function getProjectArenaSummaries(db: DatabaseSync): ProjectArenaSummary[
     slot: LadderSlot;
     ladder_name: string;
     rank_current: number | null;
-    lcb: number;
     elo: number;
     se: number;
     matches: number;
@@ -851,7 +849,7 @@ export function getProjectArenaSummaries(db: DatabaseSync): ProjectArenaSummary[
       slot: r.slot,
       ladderName: r.ladder_name,
       rank: provisional ? undefined : (r.rank_current ?? undefined),
-      lcb: r.lcb,
+      elo: r.elo,
       provisional,
     });
     badgesByAgent.set(r.agent_id, list);
@@ -869,18 +867,18 @@ export function getProjectArenaSummaries(db: DatabaseSync): ProjectArenaSummary[
     });
 
     let bestRank: number | undefined;
-    let bestRankedLcb: number | undefined;
-    let bestAnyLcb: number | undefined;
+    let bestRankedElo: number | undefined;
+    let bestAnyElo: number | undefined;
     for (const item of ladders) {
-      if (bestAnyLcb === undefined || item.lcb > bestAnyLcb) {
-        bestAnyLcb = item.lcb;
+      if (bestAnyElo === undefined || item.elo > bestAnyElo) {
+        bestAnyElo = item.elo;
       }
       if (item.rank !== undefined) {
         if (bestRank === undefined || item.rank < bestRank) {
           bestRank = item.rank;
         }
-        if (bestRankedLcb === undefined || item.lcb > bestRankedLcb) {
-          bestRankedLcb = item.lcb;
+        if (bestRankedElo === undefined || item.elo > bestRankedElo) {
+          bestRankedElo = item.elo;
         }
       }
     }
@@ -891,7 +889,7 @@ export function getProjectArenaSummaries(db: DatabaseSync): ProjectArenaSummary[
       name: a.name,
       status: a.status,
       bestRank,
-      bestLcb: bestRankedLcb ?? bestAnyLcb,
+      bestElo: bestRankedElo ?? bestAnyElo,
       ladders,
     };
   });
@@ -909,7 +907,11 @@ export function promoteRemainingActiveToChampion(
     WHERE le.ladder_id = ?
       AND av.agent_id = ?
       AND le.role IN ('champion', 'challenger')
-    ORDER BY le.lcb DESC, le.elo DESC, le.version_id ASC
+    ORDER BY
+      ${RANKED_FIRST_SQL} ASC,
+      le.elo DESC,
+      le.se ASC,
+      le.version_id ASC
   `).all(ladderId, agentId) as Array<{version_id: number}>;
 
   if (active.length >= 1) {
@@ -967,7 +969,6 @@ function applyRatingsToEntriesAndFamilies(opts: {
     const v = entries[i];
     v.elo = res.elo[i];
     v.se = res.eloStd[i];
-    v.lcb = res.eloLcb[i];
     v.gxe = res.gxe[i];
     if (v.settledAt === undefined && v.matches >= SETTLED_MIN_MATCHES && v.se <= SETTLED_MAX_SE) {
       v.settledAt = nowSec;
@@ -980,8 +981,9 @@ function applyRatingsToEntriesAndFamilies(opts: {
   }
 
   const compareEntryStandings = (a: number, b: number) =>
-    entries[b].lcb - entries[a].lcb ||
+    (isEntryRanked(entries[a]) ? 0 : 1) - (isEntryRanked(entries[b]) ? 0 : 1) ||
     entries[b].elo - entries[a].elo ||
+    entries[a].se - entries[b].se ||
     entries[a].versionId - entries[b].versionId;
 
   for (const indices of activeIndicesByAgent.values()) {
@@ -992,7 +994,7 @@ function applyRatingsToEntriesAndFamilies(opts: {
     }
   }
 
-  // Only one representative active version per agent (highest LCB meeting the ranked gate)
+  // Only one representative active version per agent (highest non-provisional Elo)
   // receives an official rank so an agent's Challenger cannot occupy a second leaderboard slot.
   const repByAgent = new Map<number, number>();
   for (let i = 0; i < M; i++) {
@@ -1036,15 +1038,7 @@ function applyRatingsToEntriesAndFamilies(opts: {
     agentIds.add(v.agentId);
     const isActive = v.role === 'champion' || v.role === 'challenger';
 
-    if (
-      isActive &&
-      v.matches >= RANKED_MIN_MATCHES &&
-      (v.maxLcb === undefined || v.lcb > v.maxLcb)
-    ) {
-      v.maxLcb = v.lcb;
-    }
-
-    const isNonProvisional = isActive && v.matches >= RANKED_MIN_MATCHES && v.se <= RANKED_MAX_SE;
+    const isNonProvisional = isActive && isEntryRanked(v);
     if (isNonProvisional) {
       if (v.maxElo === undefined || v.elo > v.maxElo) {
         v.maxElo = v.elo;
@@ -1119,9 +1113,6 @@ function applyRatingsToEntriesAndFamilies(opts: {
 
     for (const v of entries) {
       if (v.agentId !== agentId) continue;
-      if (v.maxLcb !== undefined && (fam.maxLcb === undefined || v.maxLcb > fam.maxLcb)) {
-        fam.maxLcb = v.maxLcb;
-      }
       if (v.maxElo !== undefined && (fam.maxElo === undefined || v.maxElo > fam.maxElo)) {
         fam.maxElo = v.maxElo;
         fam.maxEloSe = v.maxEloSe;
@@ -1204,7 +1195,6 @@ export function recomputeLadderRatings(
       le.is_anchor,
       le.elo,
       le.se,
-      le.lcb,
       le.gxe,
       le.rank_current,
       le.rank_min,
@@ -1212,7 +1202,6 @@ export function recomputeLadderRatings(
       le.matches,
       le.best_rank,
       le.best_rank_at,
-      le.max_lcb,
       le.max_elo,
       le.max_elo_se,
       le.max_elo_at,
@@ -1251,7 +1240,6 @@ export function recomputeLadderRatings(
       isAnchor,
       elo: r.elo as number,
       se: r.se as number,
-      lcb: r.lcb as number,
       gxe: r.gxe as number,
       rankCurrent: (r.rank_current as number | null) ?? undefined,
       rankMin: (r.rank_min as number | null) ?? undefined,
@@ -1259,7 +1247,6 @@ export function recomputeLadderRatings(
       matches: r.matches as number,
       bestRank: (r.best_rank as number | null) ?? undefined,
       bestRankAt: (r.best_rank_at as number | null) ?? undefined,
-      maxLcb: (r.max_lcb as number | null) ?? undefined,
       maxElo: (r.max_elo as number | null) ?? undefined,
       maxEloSe: (r.max_elo_se as number | null) ?? undefined,
       maxEloAt: (r.max_elo_at as number | null) ?? undefined,
@@ -1353,14 +1340,12 @@ function persistComputedEntries(
     SET role = ?,
         elo = ?,
         se = ?,
-        lcb = ?,
         gxe = ?,
         rank_current = ?,
         rank_min = ?,
         rank_max = ?,
         best_rank = ?,
         best_rank_at = ?,
-        max_lcb = ?,
         max_elo = ?,
         max_elo_se = ?,
         max_elo_at = ?,
@@ -1384,14 +1369,12 @@ function persistComputedEntries(
       v.role,
       v.elo,
       v.se,
-      v.lcb,
       v.gxe,
       v.rankCurrent ?? null,
       v.rankMin ?? null,
       v.rankMax ?? null,
       v.bestRank ?? null,
       v.bestRankAt ?? null,
-      v.maxLcb ?? null,
       v.maxElo ?? null,
       v.maxEloSe ?? null,
       v.maxEloAt ?? null,
@@ -1501,7 +1484,6 @@ export function replayLadderRatings(
         isAnchor: r.is_anchor,
         elo: 1500,
         se: 350,
-        lcb: 1500 - 1.96 * 350,
         gxe: 50,
         matches: 0,
         top1MaxStreakSeconds: 0,
@@ -1567,7 +1549,6 @@ export function replayLadderRatings(
             matches: v.matches,
             elo: v.elo,
             se: v.se,
-            lcb: v.lcb,
             gxe: v.gxe,
             rankCurrent: v.rankCurrent,
             rankMin: v.rankMin,
@@ -1805,7 +1786,7 @@ export function setLadderAnchor(
         AND av.agent_id = ?
         AND le.role IN ('champion', 'challenger')
         AND le.is_anchor = 0
-      ORDER BY le.lcb ASC, le.elo ASC, le.version_id ASC
+      ORDER BY ${PROVISIONAL_FIRST_SQL} ASC, le.elo ASC, le.se DESC, le.version_id ASC
     `);
     const retireExcess = db.prepare(`
       UPDATE ladder_entries
@@ -1875,7 +1856,7 @@ export function getArenaLadderRoleTargets(db: DatabaseSync): ArenaLadderRoleTarg
       AND le.role IN ('champion', 'challenger')
       AND av.smoke_status = 'passed'
       AND a.status != 'disabled'
-    ORDER BY le.lcb DESC, le.elo DESC, le.version_id ASC
+    ORDER BY le.elo DESC, le.se ASC, le.version_id ASC
     LIMIT 1
   `);
   const countRanked = db.prepare(`
@@ -1968,7 +1949,6 @@ export interface AdminEntryView {
   isAnchor: boolean;
   elo: number;
   se: number;
-  lcb: number;
   gxe: number;
   rankCurrent?: number;
   matches: number;
@@ -2021,7 +2001,6 @@ export function getAdminEntriesByAgent(db: DatabaseSync): Map<number, AdminEntry
       le.is_anchor,
       le.elo,
       le.se,
-      le.lcb,
       le.gxe,
       le.rank_current,
       le.matches,
@@ -2055,7 +2034,9 @@ export function getAdminEntriesByAgent(db: DatabaseSync): Map<number, AdminEntry
       av.agent_id ASC,
       ${SLOT_ORDER_SQL.replace(/slot/g, 'l.slot')} ASC,
       CASE le.role WHEN 'champion' THEN 0 WHEN 'challenger' THEN 1 ELSE 2 END ASC,
-      le.lcb DESC,
+      ${RANKED_FIRST_SQL} ASC,
+      le.elo DESC,
+      le.se ASC,
       le.version_id DESC
   `).all() as Array<Record<string, unknown>>;
 
@@ -2081,7 +2062,6 @@ export function getAdminEntriesByAgent(db: DatabaseSync): Map<number, AdminEntry
       isAnchor: (r.is_anchor as number) === 1,
       elo: r.elo as number,
       se: r.se as number,
-      lcb: r.lcb as number,
       gxe: r.gxe as number,
       rankCurrent: (r.rank_current as number | null) ?? undefined,
       matches: r.matches as number,

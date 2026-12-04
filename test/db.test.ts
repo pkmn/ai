@@ -2957,15 +2957,15 @@ describe('tournament standings', () => {
     const {telDb, alpha, vA, vB} = createTelemetryDb();
     try {
       const ins = telDb.db.prepare(`
-        INSERT INTO rating_snapshots (ladder_id, version_id, bucket_at, matches, elo, se, lcb, gxe)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO rating_snapshots (ladder_id, version_id, bucket_at, matches, elo, se, gxe)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
       `);
       const t10 = Math.floor(Date.UTC(2026, 10, 10, 0) / 1000);
       const t11 = Math.floor(Date.UTC(2026, 10, 11, 4) / 1000);
       const t12 = Math.floor(Date.UTC(2026, 10, 12, 8) / 1000);
-      ins.run('gen1ou20261109', vA.id, t12, 12, 1620, 40, 1540, 62);
-      ins.run('gen1ou20261109', vA.id, t10, 4, 1550, 60, 1430, 55);
-      ins.run('gen1ou20261109', vB.id, t11, 8, 1480, 50, 1380, 48);
+      ins.run('gen1ou20261109', vA.id, t12, 12, 1620, 40, 62);
+      ins.run('gen1ou20261109', vA.id, t10, 4, 1550, 60, 55);
+      ins.run('gen1ou20261109', vB.id, t11, 8, 1480, 50, 48);
 
       const alphaSnaps = telDb.getRatingSnapshotsForLadder('gen1ou20261109', alpha.id);
       expect(alphaSnaps.map(s => `${s.versionId}:${s.bucketAt}`)).toEqual([
@@ -2982,13 +2982,13 @@ describe('tournament standings', () => {
     try {
       const beta = telDb.getAgentBySlug('beta')!;
       const ins = telDb.db.prepare(`
-        INSERT INTO rating_snapshots (ladder_id, version_id, bucket_at, matches, elo, se, lcb, gxe)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO rating_snapshots (ladder_id, version_id, bucket_at, matches, elo, se, gxe)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
       `);
       const t10 = Math.floor(Date.UTC(2026, 10, 10, 0) / 1000);
       const t11 = Math.floor(Date.UTC(2026, 10, 11, 4) / 1000);
-      ins.run('gen1ou20261109', vA.id, t10, 4, 1550, 60, 1430, 55);
-      ins.run('gen1ou20261109', vB.id, t11, 8, 1480, 50, 1380, 48);
+      ins.run('gen1ou20261109', vA.id, t10, 4, 1550, 60, 55);
+      ins.run('gen1ou20261109', vB.id, t11, 8, 1480, 50, 48);
 
       const filtered = telDb.getRatingSnapshotsForLadder('gen1ou20261109', [alpha.id, beta.id]);
       expect(filtered.map(s => `${s.agentId}:${s.bucketAt}`)).toEqual([
@@ -3059,13 +3059,13 @@ describe('tournament standings', () => {
       telDb.db.prepare(`
         UPDATE ladder_entries
         SET matches = 20, ww = 14, ll = 6, elo = 1640, se = 35,
-            lcb = 1571, gxe = 68.4, rank_current = 1
+            gxe = 68.4, rank_current = 1
         WHERE ladder_id = 'gen1ou20261109' AND version_id = ?
       `).run(vA.id);
       telDb.db.prepare(`
         UPDATE ladder_entries
         SET matches = 20, ww = 6, ll = 14, elo = 1360, se = 35,
-            lcb = 1291, gxe = 31.6, rank_current = 2
+            gxe = 31.6, rank_current = 2
         WHERE ladder_id = 'gen1ou20261109' AND version_id = ?
       `).run(vB.id);
 
@@ -3438,7 +3438,18 @@ describe('per-ladder qualification & migrations', () => {
           'invalid_choices|invalid_cant_move|invalid_cant_switch|invalid_target|' +
           'invalid_other|unavailable_choices)\\b'
         );
-        sql = sql.split('\n').filter(line => !addedCols.test(line)).join('\n');
+        sql = sql
+          .split('\n')
+          .filter(line => !addedCols.test(line))
+          .join('\n')
+          .replace(
+            'se REAL NOT NULL DEFAULT 350.0,',
+            'se REAL NOT NULL DEFAULT 350.0,\n  lcb REAL NOT NULL DEFAULT 814.0,'
+          )
+          .replace('max_elo REAL,', 'max_lcb REAL,\n  max_elo REAL,');
+      }
+      if (file === 'agent-ladder-stats.sql') {
+        sql = sql.replace('max_elo REAL,', 'max_lcb REAL,\n  max_elo REAL,');
       }
       if (file === 'matches.sql') {
         const addedCols = new RegExp(
@@ -3472,6 +3483,7 @@ describe('per-ladder qualification & migrations', () => {
       if (file === 'rating-snapshots.sql') {
         sql = sql
           .replace('bucket_at INTEGER NOT NULL,', 'day_utc TEXT NOT NULL,')
+          .replace('se REAL NOT NULL,', 'se REAL NOT NULL,\n  lcb REAL NOT NULL,')
           .replace(
             'PRIMARY KEY (ladder_id, version_id, bucket_at)',
             'PRIMARY KEY (ladder_id, version_id, day_utc)'
@@ -3589,6 +3601,7 @@ describe('per-ladder qualification & migrations', () => {
         '0020-match-elo.sql',
         '0021-match-metrics.sql',
         '0022-smoke-diagnostics-created-index.sql',
+        '0023-drop-lcb.sql',
       ]);
       expect(migratedDb.getRatingSnapshotsForLadder('gen1ou20261109')).toEqual([
         expect.objectContaining({
@@ -4696,7 +4709,19 @@ describe('discord watches', () => {
           schemaSql = schemaSql
             .split('\n')
             .filter(line => !/^\s*(mean_gpu_percent|gpu_matches)\b/.test(line))
-            .join('\n');
+            .join('\n')
+            .replace(
+              'se REAL NOT NULL DEFAULT 350.0,',
+              'se REAL NOT NULL DEFAULT 350.0,\n  lcb REAL NOT NULL DEFAULT 814.0,'
+            )
+            .replace('max_elo REAL,', 'max_lcb REAL,\n  max_elo REAL,');
+        } else if (file === 'agent-ladder-stats.sql') {
+          schemaSql = schemaSql.replace('max_elo REAL,', 'max_lcb REAL,\n  max_elo REAL,');
+        } else if (file === 'rating-snapshots.sql') {
+          schemaSql = schemaSql.replace(
+            'se REAL NOT NULL,',
+            'se REAL NOT NULL,\n  lcb REAL NOT NULL,'
+          );
         } else if (file === 'matches.sql') {
           const addedCols = new RegExp(
             '^\\s*(p[12]_(?:game[12]_gpu_percent|elo_(?:before|after))|' +
@@ -4720,7 +4745,8 @@ describe('discord watches', () => {
           file === '0018-gpu-telemetry.sql' ||
           file === '0020-match-elo.sql' ||
           file === '0021-match-metrics.sql' ||
-          file === '0022-smoke-diagnostics-created-index.sql'
+          file === '0022-smoke-diagnostics-created-index.sql' ||
+          file === '0023-drop-lcb.sql'
         ) {
           continue;
         }
@@ -8342,12 +8368,11 @@ describe('ranked gate and Top-K reign invariants', () => {
         recordPair(db, `ret-${seq++}`, versionIds[1], versionIds[2], 'WW', now + 100 + seq * 60);
       }
       const before = db.db.prepare(
-        'SELECT se, max_elo, max_gxe, max_lcb FROM ladder_entries WHERE version_id = ?'
+        'SELECT se, max_elo, max_gxe FROM ladder_entries WHERE version_id = ?'
       ).get(versionIds[1]) as {
         se: number;
         max_elo: number | null;
         max_gxe: number | null;
-        max_lcb: number | null;
       };
       expect(before.se).toBeGreaterThan(database.RANKED_MAX_SE);
       expect(before.max_elo).toBeNull();
@@ -8365,18 +8390,16 @@ describe('ranked gate and Top-K reign invariants', () => {
       }
 
       const after = db.db.prepare(
-        'SELECT se, max_elo, max_elo_at, max_gxe, max_lcb FROM ladder_entries WHERE version_id = ?'
+        'SELECT se, max_elo, max_elo_at, max_gxe FROM ladder_entries WHERE version_id = ?'
       ).get(versionIds[1]) as {
         se: number;
         max_elo: number | null;
         max_elo_at: number | null;
         max_gxe: number | null;
-        max_lcb: number | null;
       };
       expect(after.max_elo).toBeNull();
       expect(after.max_elo_at).toBeNull();
       expect(after.max_gxe).toBeNull();
-      expect(after.max_lcb).toBe(before.max_lcb);
     } finally {
       db.close();
     }
@@ -8508,18 +8531,17 @@ describe('ranked gate and Top-K reign invariants', () => {
           db, `stale-${seq++}`, versionIds[0], versionIds[1], 'WL', now + 100 + k * 5 * 3600
         );
       }
-      // Simulate pre-migration stale ranks, max_lcb, and Top-10/Top-100 clocks from old rules.
+      // Simulate pre-migration stale ranks and Top-10/Top-100 clocks from old rules.
       db.db.prepare(`
         UPDATE ladder_entries
-        SET rank_current = 1, rank_min = 1, rank_max = 1, max_lcb = 1403,
+        SET rank_current = 1, rank_min = 1, rank_max = 1,
             top10_entered_at = ?, top10_max_streak_seconds = 7200, top10_total_seconds = 7200,
             top100_entered_at = ?, top100_max_streak_seconds = 7200, top100_total_seconds = 7200
         WHERE ladder_id = 'gen9randombattle' AND version_id = ?
       `).run(now + 100, now + 100, versionIds[0]);
       db.db.prepare(`
         UPDATE agent_ladder_stats
-        SET max_lcb = 1403,
-            top10_entered_at = ?, top10_max_streak_seconds = 7200, top10_total_seconds = 7200,
+        SET top10_entered_at = ?, top10_max_streak_seconds = 7200, top10_total_seconds = 7200,
             top100_entered_at = ?, top100_max_streak_seconds = 7200, top100_total_seconds = 7200
         WHERE ladder_id = 'gen9randombattle'
       `).run(now + 100, now + 100);
@@ -8529,14 +8551,13 @@ describe('ranked gate and Top-K reign invariants', () => {
       expect(res.snapshotsWritten).toBeGreaterThan(2);
 
       const entry = db.db.prepare(`
-        SELECT rank_current, max_lcb, top10_entered_at, top10_total_seconds,
+        SELECT rank_current, top10_entered_at, top10_total_seconds,
                top100_entered_at, top100_total_seconds
         FROM ladder_entries
         WHERE ladder_id = 'gen9randombattle' AND version_id = ?
       `).get(versionIds[0]) as Record<string, unknown>;
       expect(entry).toEqual({
         rank_current: null,
-        max_lcb: null,
         top10_entered_at: null,
         top10_total_seconds: 0,
         top100_entered_at: null,
@@ -8544,14 +8565,13 @@ describe('ranked gate and Top-K reign invariants', () => {
       });
 
       const fam = db.db.prepare(`
-        SELECT max_lcb, top10_entered_at, top10_total_seconds,
+        SELECT top10_entered_at, top10_total_seconds,
                top100_entered_at, top100_total_seconds
         FROM agent_ladder_stats
         WHERE ladder_id = 'gen9randombattle'
         LIMIT 1
       `).get() as Record<string, unknown>;
       expect(fam).toEqual({
-        max_lcb: null,
         top10_entered_at: null,
         top10_total_seconds: 0,
         top100_entered_at: null,
@@ -8577,8 +8597,8 @@ describe('ranked gate and Top-K reign invariants', () => {
         }
       }
       const beforeEntries = db.db.prepare(`
-        SELECT version_id, role, elo, se, lcb, gxe, rank_current, rank_min, rank_max,
-               best_rank, max_lcb, max_elo, settled_at, top1_entered_at, top1_total_seconds
+        SELECT version_id, role, elo, se, gxe, rank_current, rank_min, rank_max,
+               best_rank, max_elo, settled_at, top1_entered_at, top1_total_seconds
         FROM ladder_entries
         WHERE ladder_id = 'gen9randombattle'
         ORDER BY version_id ASC
@@ -8609,8 +8629,8 @@ describe('ranked gate and Top-K reign invariants', () => {
       db.replayLadderRatings('gen9randombattle');
 
       const afterEntries = db.db.prepare(`
-        SELECT version_id, role, elo, se, lcb, gxe, rank_current, rank_min, rank_max,
-               best_rank, max_lcb, max_elo, settled_at, top1_entered_at, top1_total_seconds
+        SELECT version_id, role, elo, se, gxe, rank_current, rank_min, rank_max,
+               best_rank, max_elo, settled_at, top1_entered_at, top1_total_seconds
         FROM ladder_entries
         WHERE ladder_id = 'gen9randombattle'
         ORDER BY version_id ASC
@@ -8631,7 +8651,6 @@ describe('ranked gate and Top-K reign invariants', () => {
         expect(a.top1_total_seconds).toBe(b.top1_total_seconds);
         expect(a.elo as number).toBeCloseTo(b.elo as number, 8);
         expect(a.se as number).toBeCloseTo(b.se as number, 8);
-        expect(a.lcb as number).toBeCloseTo(b.lcb as number, 8);
         expect(a.gxe as number).toBeCloseTo(b.gxe as number, 8);
       }
       expect(afterSnaps).toHaveLength(beforeSnaps.length);

@@ -3800,17 +3800,17 @@ describe('mock scenarios & E2E lifecycle', () => {
       const a1 = submitAndPass(alpha.id, '1.0.0', [rby.id, adv.id, sv.id], nowSeconds);
       const b1 = submitAndPass(beta.id, '1.0.0', [rby.id, adv.id, sv.id], nowSeconds);
       db.db.prepare(
-        'UPDATE ladder_entries SET matches = 25, elo = 1650, se = 25, lcb = 1601, ' +
+        'UPDATE ladder_entries SET matches = 25, elo = 1650, se = 25, ' +
         'settled_at = ? WHERE ladder_id = ? AND version_id = ?'
       ).run(nowSeconds + 10, rby.id, a1);
       const a09 = submitAndPass(alpha.id, '0.9.0', [rby.id], nowSeconds + 15 * 86400);
       db.db.prepare(
         "UPDATE ladder_entries SET role = 'retired', retired_at = ?, matches = 25, elo = 1480, " +
-        'se = 25, lcb = 1431 WHERE ladder_id = ? AND version_id = ?'
+        'se = 25 WHERE ladder_id = ? AND version_id = ?'
       ).run(nowSeconds + 15 * 86400 + 20, rby.id, a09);
       const a15 = submitAndPass(alpha.id, '1.5.0', [rby.id], nowSeconds + 30 * 86400);
       db.db.prepare(
-        'UPDATE ladder_entries SET matches = 25, elo = 1560, se = 25, lcb = 1511, ' +
+        'UPDATE ladder_entries SET matches = 25, elo = 1560, se = 25, ' +
         'settled_at = ? WHERE ladder_id = ? AND version_id = ?'
       ).run(nowSeconds + 30 * 86400 + 10, rby.id, a15);
 

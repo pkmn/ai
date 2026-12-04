@@ -177,22 +177,22 @@ function setupRotatedSeasons(
       if (mode === 'rotating') {
         raw.prepare(
           `INSERT INTO ladder_entries (
-            ladder_id, version_id, role, is_anchor, elo, se, lcb, gxe, matches
+            ladder_id, version_id, role, is_anchor, elo, se, gxe, matches
           )
           SELECT
-            'gen9championsvgc2026regmd', version_id, 'champion', 0, 1500, 350, 814, 50, 0
+            'gen9championsvgc2026regmd', version_id, 'champion', 0, 1500, 350, 50, 0
           FROM ladder_entries
           WHERE ladder_id = ? AND role = 'champion'
-          ORDER BY lcb DESC
+          ORDER BY elo DESC
           LIMIT 2`
         ).run(VGC_LADDER_ID);
       } else {
         raw.prepare(
           `INSERT INTO ladder_entries (
-            ladder_id, version_id, role, is_anchor, retired_at, elo, se, lcb, gxe,
+            ladder_id, version_id, role, is_anchor, retired_at, elo, se, gxe,
             rank_current, rank_min, rank_max, matches, ww, wt, split, tl, ll,
             current_win_streak, current_loss_streak, max_win_streak, max_loss_streak,
-            best_rank, best_rank_at, max_lcb, max_elo, max_elo_se, max_elo_at,
+            best_rank, best_rank_at, max_elo, max_elo_se, max_elo_at,
             max_gxe, max_gxe_at, top1_entered_at, top1_max_streak_seconds, top1_total_seconds,
             top10_entered_at, top10_max_streak_seconds, top10_total_seconds,
             top100_entered_at, top100_max_streak_seconds, top100_total_seconds,
@@ -200,10 +200,10 @@ function setupRotatedSeasons(
             mean_turn_millis, mean_ram, peak_ram, settled_at
           )
           SELECT
-            'gen9championsvgc2026regmd', version_id, role, is_anchor, retired_at, elo, se, lcb, gxe,
+            'gen9championsvgc2026regmd', version_id, role, is_anchor, retired_at, elo, se, gxe,
             rank_current, rank_min, rank_max, matches, ww, wt, split, tl, ll,
             current_win_streak, current_loss_streak, max_win_streak, max_loss_streak,
-            best_rank, best_rank_at, max_lcb, max_elo, max_elo_se, max_elo_at,
+            best_rank, best_rank_at, max_elo, max_elo_se, max_elo_at,
             max_gxe, max_gxe_at, top1_entered_at, top1_max_streak_seconds, top1_total_seconds,
             top10_entered_at, top10_max_streak_seconds, top10_total_seconds,
             top100_entered_at, top100_max_streak_seconds, top100_total_seconds,
@@ -223,10 +223,10 @@ function setupRotatedSeasons(
         ).run('gen9championsvgc2026regmb', NOW_SECONDS - 86400 * 14, NOW_SECONDS - 86400 * 7);
         raw.prepare(
           `INSERT INTO ladder_entries (
-            ladder_id, version_id, role, is_anchor, retired_at, elo, se, lcb, gxe,
+            ladder_id, version_id, role, is_anchor, retired_at, elo, se, gxe,
             rank_current, rank_min, rank_max, matches, ww, wt, split, tl, ll,
             current_win_streak, current_loss_streak, max_win_streak, max_loss_streak,
-            best_rank, best_rank_at, max_lcb, max_elo, max_elo_se, max_elo_at,
+            best_rank, best_rank_at, max_elo, max_elo_se, max_elo_at,
             max_gxe, max_gxe_at, top1_entered_at, top1_max_streak_seconds, top1_total_seconds,
             top10_entered_at, top10_max_streak_seconds, top10_total_seconds,
             top100_entered_at, top100_max_streak_seconds, top100_total_seconds,
@@ -234,10 +234,10 @@ function setupRotatedSeasons(
             mean_turn_millis, mean_ram, peak_ram, settled_at
           )
           SELECT
-            'gen9championsvgc2026regmb', version_id, 'retired', is_anchor, ?, elo, se, lcb, gxe,
+            'gen9championsvgc2026regmb', version_id, 'retired', is_anchor, ?, elo, se, gxe,
             rank_current, rank_min, rank_max, matches, ww, wt, split, tl, ll,
             current_win_streak, current_loss_streak, max_win_streak, max_loss_streak,
-            best_rank, best_rank_at, max_lcb, max_elo, max_elo_se, max_elo_at,
+            best_rank, best_rank_at, max_elo, max_elo_se, max_elo_at,
             max_gxe, max_gxe_at, top1_entered_at, top1_max_streak_seconds, top1_total_seconds,
             top10_entered_at, top10_max_streak_seconds, top10_total_seconds,
             top100_entered_at, top100_max_streak_seconds, top100_total_seconds,
@@ -268,7 +268,7 @@ function setupRotatedSeasons(
            WHERE ladder_id = ? AND version_id = (
              SELECT version_id FROM ladder_entries
              WHERE ladder_id = ? AND role IN ('champion', 'challenger')
-             ORDER BY lcb ASC LIMIT 1
+             ORDER BY elo ASC LIMIT 1
            )`
         ).run(VGC_LADDER_ID, VGC_LADDER_ID);
       }
@@ -965,10 +965,10 @@ export function buildScenarios(wikiSha: string): Scenario[] {
         `);
         const insEntry = raw.prepare(`
           INSERT INTO ladder_entries (
-            ladder_id, version_id, role, is_anchor, elo, se, lcb, gxe,
+            ladder_id, version_id, role, is_anchor, elo, se, gxe,
             rank_current, matches, ww, wt, split, tl, ll,
             current_win_streak, settled_at, started_at
-          ) VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, 32, 20, 0, 6, 0, 6, 2, ?, ?)
+          ) VALUES (?, ?, ?, 0, ?, ?, ?, ?, 32, 20, 0, 6, 0, 6, 2, ?, ?)
         `);
         const v15 = Number(insVer.run(
           meta.id,
@@ -980,7 +980,7 @@ export function buildScenarios(wikiSha: string): Scenario[] {
           NOW_SECONDS - 86400 * 16
         ).lastInsertRowid);
         insEntry.run(
-          RBY_LADDER_ID, v15, 'challenger', 1615, 22, 1571.9, 68.4, null,
+          RBY_LADDER_ID, v15, 'challenger', 1615, 22, 68.4, null,
           NOW_SECONDS - 86400 * 10, NOW_SECONDS - 86400 * 16
         );
         const v20 = Number(insVer.run(
@@ -993,7 +993,7 @@ export function buildScenarios(wikiSha: string): Scenario[] {
           NOW_SECONDS - 86400
         ).lastInsertRowid);
         insEntry.run(
-          RBY_LADDER_ID, v20, 'champion', 1725, 21, 1683.8, 79.6, 2,
+          RBY_LADDER_ID, v20, 'champion', 1725, 21, 79.6, 2,
           NOW_SECONDS - 3600, NOW_SECONDS - 86400
         );
       }),

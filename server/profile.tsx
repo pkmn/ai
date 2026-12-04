@@ -6,6 +6,7 @@ import {
   AVATARS_DIR,
   RANKED_MAX_SE,
   RANKED_MIN_MATCHES,
+  isEntryRanked,
   snapshotBucketAt,
 } from '../db';
 import type * as db from '../db';
@@ -233,6 +234,18 @@ function formatPeakHtml(opts: {
   );
 }
 
+function compareProfileEntries(
+  a: db.AgentLadderProfileEntry,
+  b: db.AgentLadderProfileEntry
+): number {
+  return (
+    (isEntryRanked(a) ? 0 : 1) - (isEntryRanked(b) ? 0 : 1) ||
+    b.elo - a.elo ||
+    a.se - b.se ||
+    a.versionId - b.versionId
+  );
+}
+
 function buildVersionDynamicStats(
   entry: db.AgentLadderProfileEntry,
   adjacentLos: ReadonlyMap<number, number>,
@@ -395,7 +408,7 @@ function buildAllVersionsDynamicStats(
 ): VersionDynamicStats {
   const activeEntries = entries
     .filter(e => e.role === 'champion' || e.role === 'challenger')
-    .sort((a, b) => b.lcb - a.lcb || b.elo - a.elo);
+    .sort(compareProfileEntries);
   const rep = activeEntries[0] ?? entries[0];
   const base = buildVersionDynamicStats(
     rep,
@@ -559,7 +572,7 @@ function renderVersionsLineageSvg(
 
   const activeEntries = entriesChron
     .filter(e => e.role === 'champion' || e.role === 'challenger')
-    .sort((a, b) => b.lcb - a.lcb);
+    .sort(compareProfileEntries);
   const primaryVerId = (activeEntries[0] ?? entriesChron[entriesChron.length - 1])?.versionId;
 
   const releaseDividers: util.Html[] = [];
@@ -616,19 +629,8 @@ function renderVersionsLineageSvg(
     const labelY = Math.max(22, last.y - 10);
 
     if (isPrimary) {
-      const lcbPts = coords
-        .map(c => `${c.x},${mapY(c.pt.elo - 1.96 * c.pt.se)}`)
-        .join(' ');
       seriesEls.push(
         <polygon points={polyPts} fill='var(--hl-symbol)' fill-opacity='0.1' />,
-        <polyline
-          fill='none'
-          stroke='var(--hl-symbol)'
-          stroke-opacity='0.75'
-          stroke-width='1.25'
-          stroke-dasharray='3,2'
-          points={lcbPts}
-        />,
         <polyline
           fill='none'
           stroke='var(--hl-symbol)'
@@ -742,7 +744,7 @@ function renderVersionsPane(opts: {
 
   const activePrimary = entriesDesc
     .filter(e => e.role === 'champion' || e.role === 'challenger')
-    .sort((a, b) => b.lcb - a.lcb)[0];
+    .sort(compareProfileEntries)[0];
   const hasTeamPreview = entriesDesc.some(e => e.meanTeamPreviewMillis !== undefined);
   const hasCpu = entriesDesc.some(e => e.cpuMatches > 0 && e.meanCpuCores > 0);
   const hasGpu = entriesDesc.some(e => e.gpuMatches > 0 && Math.round(e.meanGpuPercent) > 0);
@@ -1108,7 +1110,7 @@ function renderHeadToHeadPane(opts: {
 
   const activeEntries = agentEntries
     .filter(e => e.role === 'champion' || e.role === 'challenger')
-    .sort((a, b) => b.lcb - a.lcb);
+    .sort(compareProfileEntries);
   const rep = activeEntries[0] ?? agentEntries[0];
   if (!rep) return {pane: emptyPane, empty: true, compareOptionsHtml: noneOpt, hasCompare: false};
 
@@ -2686,7 +2688,6 @@ export function buildAgentProfileDocument(opts: {
       ? {
         bestRank: familyStats.bestRank,
         bestRankAt: familyStats.bestRankAt,
-        maxLcb: familyStats.maxLcb !== undefined ? Math.round(familyStats.maxLcb) : undefined,
         maxElo: familyStats.maxElo !== undefined ? Math.round(familyStats.maxElo) : undefined,
         maxEloSe: familyStats.maxEloSe !== undefined
           ? Math.round(familyStats.maxEloSe * 10) / 10
@@ -2747,7 +2748,6 @@ export function buildAgentProfileDocument(opts: {
         isAnchor: e.isAnchor,
         elo: Math.round(e.elo),
         se: Math.round(e.se * 10) / 10,
-        lcb: Math.round(e.lcb),
         gxe: Math.round(e.gxe * 10) / 10,
         rankCurrent: e.rankCurrent,
         bestRank: e.bestRank,
@@ -3178,7 +3178,7 @@ export function buildAgentProfileComparePayload(opts: {
   const agentEntries = db.getAgentLadderProfileEntries(agent.id, l.id);
   const activeEntries = agentEntries
     .filter(e => e.role === 'champion' || e.role === 'challenger')
-    .sort((a, b) => b.lcb - a.lcb);
+    .sort(compareProfileEntries);
   const rep = activeEntries[0] ?? agentEntries[0];
   if (!rep || targetVersionId === rep.versionId) return undefined;
 

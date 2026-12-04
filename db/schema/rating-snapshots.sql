@@ -6,7 +6,7 @@
 --   version_id, bucket_at)` whenever `recomputeLadderRatings` runs.
 -- Why standalone: `ladder_entries` only stores the latest posterior rating (retroactively updated
 --   across the entire connected graph as opponents recalibrate). Recording one compact row per
---   4-hour UTC bucket preserves historical Elo/SE/LCB/rank trajectories for charts without bloating
+--   4-hour UTC bucket preserves historical Elo/SE/rank trajectories for charts without bloating
 --   the database with a per-match rating log; SVG renderers downsample longer spans automatically.
 CREATE TABLE IF NOT EXISTS rating_snapshots (
   -- Ladder epoch for this snapshot.
@@ -19,10 +19,9 @@ CREATE TABLE IF NOT EXISTS rating_snapshots (
   bucket_at INTEGER NOT NULL,
   -- Cumulative 2-game matches completed by `version_id` on `ladder_id` as of this snapshot.
   matches INTEGER NOT NULL,
-  -- Snapshot MAP Generalized Davidson Elo, Standard Error, Conservative LCB, and GXE.
+  -- Snapshot MAP Generalized Davidson Elo, Standard Error, and GXE.
   elo REAL NOT NULL,
   se REAL NOT NULL,
-  lcb REAL NOT NULL,
   gxe REAL NOT NULL,
   -- Snapshot official rank, 95% confidence rank interval `[rank_min, rank_max]`, and career best rank
   -- (retained for future historical rank-band visualizations; do not delete).

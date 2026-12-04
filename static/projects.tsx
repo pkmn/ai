@@ -19,7 +19,7 @@ export interface ArenaInfo {
   slug: string;
   profileHref?: string;
   bestRank?: number;
-  bestLcb?: number;
+  bestElo?: number;
   ladders: ArenaBadge[];
 }
 
@@ -48,7 +48,7 @@ export interface Project {
 
 // Hand-curated historical strength ordering used to sort non-Arena projects (and to break ties
 // among Arena projects that do not yet have a settled live rank). Settled Arena entrants always
-// sort ahead of unranked catalog projects by `bestRank`, then `bestLcb`.
+// sort ahead of unranked catalog projects by `bestRank`, then `bestElo`.
 const RANKING = [
   'Jaxcalibur', // top gen9randbats (94.6% GXE) & beat MDB Bo9
   'Eevenator', // top gen9randbats (2594 Elo/94.0% GXE/2019 Glicko)
@@ -300,8 +300,8 @@ export function page(
 
     if (aLiveRank !== undefined && bLiveRank !== undefined) {
       if (aLiveRank !== bLiveRank) return aLiveRank - bLiveRank;
-      const lcbDiff = (bArena?.bestLcb ?? 0) - (aArena?.bestLcb ?? 0);
-      if (lcbDiff !== 0) return lcbDiff;
+      const eloDiff = (bArena?.bestElo ?? 0) - (aArena?.bestElo ?? 0);
+      if (eloDiff !== 0) return eloDiff;
     } else if (aLiveRank !== undefined) {
       return -1;
     } else if (bLiveRank !== undefined) {

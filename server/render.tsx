@@ -2975,7 +2975,6 @@ export interface StandingsEntry {
   elo: number;
   se: number;
   ci95: number;
-  lcb: number;
   gxe: number;
   wins: number;
   losses: number;
@@ -3023,7 +3022,6 @@ export interface LadderSnapshotPoint {
   version: string;
   elo: number;
   se: number;
-  lcb: number;
   matches: number;
 }
 
@@ -4051,7 +4049,6 @@ function buildStandingsLadder(
         elo: Math.round(e.elo),
         se: Math.round(e.se * 10) / 10,
         ci95: Math.round(1.96 * e.se),
-        lcb: Math.round(e.lcb),
         gxe: Math.round(e.gxe * 10) / 10,
         wins: e.ww + e.wt,
         losses: e.ll + e.tl,
@@ -4081,7 +4078,6 @@ function buildStandingsLadder(
         elo: Math.round(e.elo),
         se: Math.round(e.se * 10) / 10,
         ci95: Math.round(1.96 * e.se),
-        lcb: Math.round(e.lcb),
         gxe: Math.round(e.gxe * 10) / 10,
         wins: e.ww + e.wt,
         losses: e.ll + e.tl,
@@ -4203,7 +4199,6 @@ function buildLadderDocument(opts: {
       version: s.version,
       elo: Math.round(s.elo),
       se: Math.round(s.se * 10) / 10,
-      lcb: Math.round(s.lcb),
       matches: s.matches,
     })),
     ...(ladderStats && ladderStats.summary.matches > 0 ? {stats: ladderStats} : {}),
@@ -4468,7 +4463,7 @@ function renderLadderHtml(opts: {
         className='standings-table'
         head={(
           <tr>
-            <th title='Official rank by Conservative Rating (Elo - 1.96 * SE)'>#</th>
+            <th title='Official rank by MAP Davidson Elo (non-provisional)'>#</th>
             <th>Agent</th>
             <th className='num' title='MAP Davidson Elo ± 95% Confidence Interval'>Elo</th>
             <th className='num' title={thGxe}>GXE</th>
@@ -6549,7 +6544,7 @@ export function register(app: polka.Polka, options: Options) {
         slug: s.slug,
         profileHref: `/projects/${encodeURIComponent(s.slug)}/`,
         bestRank: s.bestRank,
-        bestLcb: s.bestLcb,
+        bestElo: s.bestElo,
         ladders: s.ladders.map(b => ({
           slot: b.slot,
           name: b.ladderName,
