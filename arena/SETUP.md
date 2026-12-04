@@ -501,6 +501,8 @@ ladders (`gen1ou`, `gen3ou`, `gen9ou`); `<format>.json`, `exact/<format>/*`, `fu
 ssh arena 'sudo mkdir -p /opt/arena/stats && sudo chown -R pkmn:agents /opt/arena/stats'
 rsync -avz --delete stats/ arena:/opt/arena/stats/
 ssh arena 'sudo chmod -R a+rX,go-w /opt/arena/stats'
+# Mirror `stats/stats/<format>.json` into `static/randbats/` for battle viewer tooltips:
+cp stats/stats/gen9randombattle.json static/randbats/gen9randombattle.json
 ```
 
 ### 8.3 Operator Diagnostics

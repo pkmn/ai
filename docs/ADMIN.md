@@ -157,6 +157,8 @@ Sync read-only era-matched `data.pkmn.cc` stats to `/opt/arena/stats/` (`PKMN_ST
 ssh arena 'mkdir -p /opt/arena/stats'
 rsync -avz --delete stats/ arena:/opt/arena/stats/
 ssh arena 'chmod -R a+rX,go-w /opt/arena/stats'
+# Keep the battle viewer's bundled random-battle tooltips pinned to the same era:
+cp stats/stats/gen9randombattle.json static/randbats/gen9randombattle.json
 ```
 
 > [!NOTE]
