@@ -168,7 +168,7 @@ GITHUB_CLIENT_ID=... GITHUB_CLIENT_SECRET=... npm start
 | :--- | :--- | :--- |
 | [`pkmn.ts`](../tools/pkmn.ts) | `npm run pkmn -- <cmd>` | Operator CLI ([ADMIN.md](ADMIN.md)). |
 | [`mock.ts`](../tools/mock.ts) | `npm run mock -- ...` | `.mock` scenario runner, Davidson simulator, background activity daemon. |
-| [`simulate.ts`](../tools/simulate.ts) | `npm run simulate -- ...` | Monte Carlo sweep for `selectNextArenaMatch` / `computeDavidsonRatings`. |
+| [`simulate.ts`](../tools/simulate.ts) | `npm run simulate -- ...` | Monte Carlo sweep for `selectNextArenaMatch` / `computeLadderRatings`. |
 | [`shots.tsx`](../tools/shots.tsx) | `npm run shots` | Headless Chromium visual-regression & layout verifier. |
 | [`scenarios/`](../tools/scenarios/) | — | [`seed.mock`](../tools/scenarios/seed.mock) (dev/`shots`) & [`e2e.mock`](../tools/scenarios/e2e.mock) (HTTP + Playwright). |
 
@@ -269,9 +269,9 @@ simulate [--interval <millis>]     # real-time daemon (+/-40% jitter)
 ## 6. Matchmaking Parameter-Sweep Simulator (`npm run simulate`)
 
 [`tools/simulate.ts`](../tools/simulate.ts) runs multi-seed Monte Carlo trials against production
-`selectNextArenaMatch`, `computeDavidsonRatings`, and `computeGuaranteedRankBounds`
+`selectNextArenaMatch`, `computeLadderRatings`, and `computeGuaranteedRankBounds`
 ([`server/ratings.ts`](../server/ratings.ts)) to tune the tradeoff between **exploration**
-(correlated Laplace IG $\frac{1}{2}\ln(1 + v(\Delta_{ij}; \nu_0, \nu_1)\,(\Sigma_{ii} + \Sigma_{jj} - 2\Sigma_{ij}))$),
+(correlated Laplace IG $\frac{1}{2}\ln(1 + v(\Delta_{ij}; \sigma_\tau, \kappa)\,(\Sigma_{ii} + \Sigma_{jj} - 2\Sigma_{ij}))$),
 **exploitation** (top-of-ladder focus via `exploit`), and **anti-starvation** (`agingRate`,
 `maxWaitCycles`, and pairwise repeat penalty $1/(1 + 0.15\,m_{ij})$):
 
