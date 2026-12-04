@@ -2497,7 +2497,8 @@ describe('/admin dashboard & API', () => {
     expect(snap.slotP1?.winPercent).toBeCloseTo(81.25, 6);
     expect(snap.slotP1?.pValue).toBeCloseTo(ratings.exactSlotP1PValue(12, 2)!, 10);
 
-    expect(html).toContain('P1 81.3% (p=0.013, ~1 in 77)');
+    expect(html).toContain('P1 81.3% (p=0.013)');
+    expect(html).toContain('(~1 in 77 by chance)');
     expect(html).toContain('91.7% <span class="no">(p=0.0020)</span>');
     expect(html).toContain('50.0% <span class="muted">(p=1.00)</span>');
     expect(html).toContain('Slot P1:');

@@ -2688,16 +2688,13 @@ function renderLaddersMeta(
   totalMatches: number,
   slotP1: ratings.SlotP1Stats | undefined
 ): util.Html {
-  const odds = slotP1?.pValue !== undefined ? formatSlotP1ChanceOdds(slotP1.pValue) : undefined;
   return (
     <>
       {slotP1 && (
         <>
           <span className={slotP1Class(slotP1.pValue)} title={formatSlotP1Title(slotP1)}>
             P1 {slotP1.winPercent.toFixed(1)}%
-            {slotP1.pValue !== undefined
-              ? ` (${formatSlotP1PValueLabel(slotP1.pValue)}${odds ? `, ${odds}` : ''})`
-              : ''}
+            {slotP1.pValue !== undefined ? ` (${formatSlotP1PValueLabel(slotP1.pValue)})` : ''}
           </span>
           {' · '}
         </>
