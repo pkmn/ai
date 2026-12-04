@@ -1481,11 +1481,11 @@ function pruneFailedDiagnosticVersions(
 //   - Persists any attached private diagnostic replays/stderr into `smoke_diagnostics`.
 //   - On `'staged'`: records diagnostic results and resets `notified = 0` so `server/discord.ts`
 //     notifies the developer to review and explicitly activate or discard the build on `/account/`.
-//   - On `'passed'`: promotes any staged `'pending'` team rosters to `'active'`, resets
-//     `notified = 0` so `server/discord.ts` delivers pass DMs, and enforces the 2-version
+//   - On `'passed'`: promotes any staged `'pending'` team rosters to `'active'`, marks
+//     `notified = 1` (owners were already notified when `'staged'`), and enforces the 2-version
 //     Champion + Challenger cap per ladder across non-anchor versions by retiring the weakest
 //     when a 3rd non-anchor active version enters (anchors always stay active, and retired entries
-//     keep their historical edges in the Davidson graph).
+//     keep their historical edges in the rating graph).
 //   - On `'failed'` / `'quarantined'`: discards staged `'pending'` teams and resets `notified = 0`
 //     so `server/discord.ts` delivers diagnostic DMs to linked owners.
 //   - On `'discarded'`: reverts staged `'pending'` teams back to `'saved'` so VGC rosters are

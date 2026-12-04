@@ -3265,37 +3265,32 @@ export class Runner {
     const tieRate = tieRateFlag !== undefined ? Number(tieRateFlag) : undefined;
 
     for (let step = 0; step < maxSteps; step++) {
-      const unsettleCandidates: Array<{
+      const provisionalCandidates: Array<{
         ladder: db.LadderRow;
         active: db.LeaderboardEntryView[];
-        unsettled: db.LeaderboardEntryView[];
+        provisional: db.LeaderboardEntryView[];
       }> = [];
 
       for (const l of this.resolveLadders(targetSpec)) {
         const cur = this.db.getLadder(l.id);
         if (!cur || (cur.status !== 'active' && cur.status !== 'settling')) continue;
         const active = this.getPlayableActiveEntries(cur);
-        if (new Set(active.map(e => e.agentId)).size < Math.max(2, cur.min)) continue;
+        const minNeeded = cur.status === 'settling' ? 2 : Math.max(2, cur.min);
+        if (new Set(active.map(e => e.agentId)).size < minNeeded) continue;
         const provisional = active.filter(e => e.rankedAt === undefined);
         if (provisional.length > 0) {
-          unsettleCandidates.push({ladder: cur, active, unsettled: provisional});
+          provisionalCandidates.push({ladder: cur, active, provisional});
         }
       }
-      if (unsettleCandidates.length === 0) break;
+      if (provisionalCandidates.length === 0) break;
 
-      unsettleCandidates.sort(
+      provisionalCandidates.sort(
         (a, b) =>
           (this.state.lastMatchNumberByLadder[a.ladder.id] ?? 0) -
           (this.state.lastMatchNumberByLadder[b.ladder.id] ?? 0)
       );
-      const chosen = unsettleCandidates[0];
-      const u = chosen.unsettled.slice().sort((a, b) => {
-        const aUnder = a.matches < 25 ? 1 : 0;
-        const bUnder = b.matches < 25 ? 1 : 0;
-        if (aUnder !== bUnder) return bUnder - aUnder;
-        if (aUnder) return a.matches - b.matches;
-        return b.se - a.se;
-      })[0];
+      const chosen = provisionalCandidates[0];
+      const u = chosen.provisional.slice().sort((a, b) => b.se - a.se)[0];
 
       const pairCounts = new Map<string, number>();
       for (const p of this.db.getPairAggregatesForLadder(chosen.ladder.id)) {

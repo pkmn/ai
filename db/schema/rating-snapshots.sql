@@ -19,7 +19,7 @@ CREATE TABLE IF NOT EXISTS rating_snapshots (
   bucket_at INTEGER NOT NULL,
   -- Cumulative 2-game matches completed by `version_id` on `ladder_id` as of this snapshot.
   matches INTEGER NOT NULL,
-  -- Snapshot MAP Generalized Davidson Elo, Standard Error, and GXE.
+  -- Snapshot MAP random-effects logistic Elo, Standard Error, and GXE.
   elo REAL NOT NULL,
   se REAL NOT NULL,
   gxe REAL NOT NULL,

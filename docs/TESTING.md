@@ -116,7 +116,7 @@ substrings) to capture only affected states, and `--tolerance <px>` to relax pix
    provisional w/ ranking ETA & `○` non-`/info` dot, `QUARANTINED (DM sent)` banner (with remaining open ladders
    still selectable), Smogon-banned `smogon_standing = 'bad'`), and `/admin/` dashboard (`403` non-admin, overview w/ 24h match &
    diagnostic run totals, configured smoke cadence, open `registration` issues, manually-linked
-   vs. role-inferred Discord handles, and `●`/`◑`/`○` `/info` indicator orbs on `Entered` pills, condensed 5-column Ladders table (`Wait`, `Next`, expandable `Status`/`Sim`/`Anchor`/`Cache`/`Next` + live battle tracker),
+   vs. role-inferred Discord handles, and `●`/`◑`/`○` `/info` indicator orbs on `Entered` pills, condensed 6-column Ladders table (`Wait`, `Next`, `Slot P1` win rate & McNemar p-value, expandable `Status`/`Sim`/`Anchor`/`Cache`/`Slot P1`/`Next` + live battle tracker),
    live smoke queue table w/ running & FIFO queued ladder/tournament
    submissions, expanded project detail panel w/ 3/24h smoke-limit toggle &
    throttled smoke cadence, telemetry audit flags + Arena backup error age (`admin-audit`), upcoming saved-pool wipe button, staged diagnostic replay + discard

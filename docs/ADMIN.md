@@ -107,8 +107,9 @@ whenever the Arena heartbeats — load, RAM/swap, internal & `/Volumes/Archive` 
 network health, traffic/SSE viewers, error rates, backups/GCS archive sync, and pending OS updates),
 runner health, live smoke-test queue table (currently running diagnostic tests with active target,
 phase/turn, elapsed time, and clock/RAM tooltips plus FIFO queued pending submissions, updated
-over `/api/admin/stream`) & staged count / configured smoke-test cadence, ladder readiness & 24h
-match totals, 24h diagnostic run & submission summary, open `registration`-labeled issues on
+over `/api/admin/stream`) & staged count / configured smoke-test cadence, ladder readiness, 24h
+match totals, and per-ladder/aggregate Showdown slot `P1` win-rate + exact two-sided McNemar
+`p`-value diagnostics, 24h diagnostic run & submission summary, open `registration`-labeled issues on
 `pkmn/ai` (polled every 5 minutes using conditional `ETag`/`If-None-Match` requests and streamed
 over `/api/admin/stream` — set optional `GITHUB_TOKEN` in `.env` for higher rate limits), linked
 Discord/Smogon standing, inline

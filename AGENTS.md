@@ -51,7 +51,7 @@ Repo-specific style, naming, and architecture rules alongside `@pkmn/eslint-conf
 ## Comments
 
 - Skip boilerplate JSDoc on obvious code (internal service, not a published library).
-- Document *why* non-obvious invariants exist (XNU `SIGSTOP` footprint accounting, Davidson Cholesky
+- Document *why* non-obvious invariants exist (XNU `SIGSTOP` footprint accounting, Cholesky
   gauge pinning, Showdown `|t:|` vs `|turn|N` ordering, VGC `2/N` pool sampling, chat `|c|` elision).
 
 ## Architecture & Conventions

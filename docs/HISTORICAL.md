@@ -24,9 +24,15 @@ From all `2023-06` Showdown logs (**11,200,943 games**):
 In practice, agents moving in `0.5–3s`/turn finish a 2-game match in **1–6 min**; two slow search
 agents burning full banks average **~25 min** (~37 min at p95).
 
-## 2. Batch MAP Generalized Davidson Rating System
+## 2. Batch MAP Rating System (Historical Generalized Davidson → Random-Effects Logistic)
 
-### 2.1 Why Batch MAP Generalized Davidson
+> **Current model note:** `server/ratings.ts` subsequently superseded the 5-category Generalized
+> Davidson parameterization ($\nu_0, \nu_1$) below with a 5-category random-effects logistic
+> Bradley–Terry model integrating out match-level team/seat spread $\tau \sim \mathcal{N}(0, \sigma_\tau^2)$
+> plus single-game tie weight $\kappa$ (see [rules.dj](../static/rules.dj)). The invariance
+> properties and 5 sufficient statistics below remain unchanged.
+
+### 2.1 Why Batch MAP over 5 Blind-Pair Categories
 
 Agent versions are immutable ($\frac{d\theta_i}{dt} = 0$). Batch MAP over a 5-category Generalized
 Davidson (1970) model (`server/ratings.ts`) avoids three human-ladder failure modes:
@@ -69,7 +75,7 @@ $\ge \mathbf{0.005\text{ nats/match}}$ (paired bootstrap $p < 0.01$).
 ## 3. Active Matchmaking Benchmarks (52 Agents, 20 Trials)
 
 `selectNextArenaMatch` (`server/ratings.ts`) combines exact correlated Laplace information gain
-($\frac{1}{2}\ln(1 + v(\Delta_{ij}; \nu_0, \nu_1)\,(\Sigma_{ii} + \Sigma_{jj} - 2\Sigma_{ij}))$),
+($\frac{1}{2}\ln(1 + v(\Delta_{ij}; \sigma_\tau, \kappa)\,(\Sigma_{ii} + \Sigma_{jj} - 2\Sigma_{ij}))$),
 top-of-ladder focus (`topWeight`), and a pairwise repeat damper ($\frac{1}{1 + 0.15\,m_{ij}}$):
 
 | Strategy | New Top-10 Latency | Top-3 Exact | Top-10 Stable | Full-52 $\tau \ge 0.95$ | Top-5 Rank Err @ 12k |

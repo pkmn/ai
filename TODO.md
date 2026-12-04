@@ -116,7 +116,7 @@ Move match selection, `matchId` minting, and team sampling off the Mac mini onto
   3. **In-flight active-learning adjustment (`selectNextArenaMatch`):** Applies virtual updates for
      all active leases on *other* runners—advancing virtual `globalMatchCount` and per-ladder
      `lastMatchNumber`, incrementing virtual `pairMatches[i, j]`, and damping in-flight
-     `(ladderId, i, j)` pairs (plus adding expected Fisher information $v(\Delta; \nu_0, \nu_1)$ to
+     `(ladderId, i, j)` pairs (plus adding expected Fisher information $v(\Delta; \sigma_\tau, \kappa)$ to
      a temporary precision/covariance downdate) so two minis never pick the exact same pairing
      simultaneously while still allowing the same agent version to face *different* opponents in
      parallel across minis.

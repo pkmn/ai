@@ -1,4 +1,4 @@
--- Per-version competitive state, MAP Generalized Davidson ratings, streaks, reign clocks, and
+-- Per-version competitive state, MAP random-effects logistic ratings, streaks, reign clocks, and
 -- runtime telemetry on a single ladder.
 --
 -- Features: Leaderboard standings (`/arena`, `/arena/<slot>`), Active/Best/All version filtering,
@@ -22,7 +22,7 @@ CREATE TABLE IF NOT EXISTS ladder_entries (
   --     ladder, plus any active 1500-Elo anchor)
   --   'retired': superseded when a 3rd non-anchor version activated (retiring the weakest active
   --     version) or when the season archived; excluded from new matchmaking but kept in the
-  --     Davidson graph to preserve cross-version rating calibration (including archived anchors)
+  --     rating graph to preserve cross-version rating calibration (including archived anchors)
   --   'quarantined': temporarily suspended due to runtime faults; remembers active membership so
   --     `pkmn unquarantine` can restore its active role without reviving previously retired entries
   role TEXT NOT NULL DEFAULT 'champion'
@@ -30,9 +30,9 @@ CREATE TABLE IF NOT EXISTS ladder_entries (
   -- 1 if this version pins the ladder's 1500.0 Elo translation gauge (`theta_anchor = 0` shift;
   -- `se` and displayed ±CI95 retain full inverse-Hessian uncertainty), else 0.
   -- Orthogonal to `role`: an anchor is never retired by the 2-version per-agent cap and stays in
-  -- the Davidson solve at exact 1500 Elo forever (even after season archival).
+  -- the rating solve at exact 1500 Elo forever (even after season archival).
   is_anchor INTEGER NOT NULL DEFAULT 0 CHECK (is_anchor IN (0, 1)),
-  -- Posterior mode (MAP) Generalized Davidson rating on the standard Elo scale (anchor = 1500).
+  -- Posterior mode (MAP) random-effects logistic rating on the standard Elo scale (anchor = 1500).
   elo REAL NOT NULL DEFAULT 1500.0,
   -- Posterior standard error SE(R) in Elo points from the inverse Hessian of the MAP objective.
   se REAL NOT NULL DEFAULT 350.0,
@@ -47,8 +47,7 @@ CREATE TABLE IF NOT EXISTS ladder_entries (
   max_gxe_at INTEGER,
   -- Total 2-game blind-pair matches completed on this ladder (`ww + wt + split + tl + ll`).
   matches INTEGER NOT NULL DEFAULT 0,
-  -- 5-category Generalized Davidson blind-pair match counts (`wins = ww + wt`, `losses = ll + tl`,
-  -- `ties = split`):
+  -- 5-category blind-pair match counts (`wins = ww + wt`, `losses = ll + tl`, `ties = split`):
   ww INTEGER NOT NULL DEFAULT 0,
   wt INTEGER NOT NULL DEFAULT 0,
   split INTEGER NOT NULL DEFAULT 0,
