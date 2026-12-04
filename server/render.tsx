@@ -4461,13 +4461,13 @@ function renderLadderHtml(opts: {
           <tr>
             <th
               title={
-                `Official rank by MAP Davidson Elo (non-provisional, SE ≤ ${RANKED_MAX_SE})`
+                `Official rank by MAP Elo (non-provisional, SE ≤ ${RANKED_MAX_SE})`
               }
             >
               #
             </th>
             <th>Agent</th>
-            <th className='num' title='MAP Davidson Elo ± 95% Confidence Interval'>Elo</th>
+            <th className='num' title='MAP Elo ± 95% Confidence Interval'>Elo</th>
             <th className='num' title={thGxe}>GXE</th>
             <th className='num' title={thWtl}>W–T–L</th>
             <th className='center' title={thStreak}>Streak</th>

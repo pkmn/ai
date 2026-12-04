@@ -1,3 +1,6 @@
+import * as vm from 'vm';
+
+import * as matchmaking from '../server/matchmaking';
 import * as ratings from '../server/ratings';
 import * as simulate from '../tools/simulate';
 
@@ -1811,5 +1814,197 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
     expect(eta.matchesRemaining).toBeLessThan(65);
     expect(eta.estimatedDays).toBeCloseTo(eta.matchesRemaining / 24, 5);
     expect(eta.estimatedAt).toBe(now + Math.round(eta.estimatedDays! * 86400));
+  });
+
+  test('matches client matchmaking simulator Elo, SE, sigmaTau, tieKappa, and infoGain', () => {
+    const mkLadder = (
+      id: string,
+      name: string,
+      pairs: ratings.PairMatchCounts[],
+      anchorIndex: number,
+      lastMatchNumber: number
+    ) => {
+      const M = 4;
+      const solved = ratings.computeLadderRatings(M, pairs, {anchorIndex});
+      const agentMatches = new Int32Array(M);
+      const pairMatches = new Int32Array(M * M);
+      for (const p of pairs) {
+        const n = p.ww + p.wt + p.split + p.tl + p.ll;
+        agentMatches[p.i] += n;
+        agentMatches[p.j] += n;
+        pairMatches[p.i * M + p.j] = n;
+        pairMatches[p.j * M + p.i] = n;
+      }
+      const sigma = new Float64Array(M);
+      for (let i = 0; i < M; i++) sigma[i] = solved.eloStd[i] / ratings.ELO_SCALE;
+      const state: ratings.LadderMatchState = {
+        id,
+        activeAgentIndices: [0, 1, 2, 3],
+        agentIds: new Int32Array([1, 2, 3, 4]),
+        minAgents: 2,
+        theta: solved.theta,
+        sigma,
+        covariance: solved.covariance,
+        degree: solved.degree,
+        sigmaTau: solved.sigmaTau,
+        tieKappa: solved.tieKappa,
+        agentMatches,
+        pairMatches,
+        lastMatchNumber,
+      };
+      const evaluation = ratings.evaluateLadderMatchmaking(state);
+      const wait = Math.max(0, 120 - lastMatchNumber);
+      return {
+        solved,
+        state,
+        data: {
+          id,
+          slot: id as 'rby' | 'vgc' | 'adv',
+          name,
+          status: 'active' as const,
+          activeCount: M,
+          anchorIndex,
+          agents: [0, 1, 2, 3].map(idx => ({
+            versionId: idx + 1,
+            name: `Agent ${idx}`,
+            version: '1.0',
+            elo: solved.elo[idx],
+            se: solved.eloStd[idx],
+            matches: agentMatches[idx],
+            hot: idx < 2,
+            playable: true,
+            ranked: solved.eloStd[idx] <= ratings.RANKED_MAX_SE,
+          })),
+          pairs,
+          matchState: state,
+          evaluation,
+          aging: {
+            lastMatchNumber,
+            wait,
+            maxWait: ratings.MATCHMAKING_MAX_WAIT_CYCLES * 3,
+            multiplier: 1 + ratings.MATCHMAKING_AGING_RATE * (wait / 3),
+            starved: false,
+          },
+          residency: {
+            hotCount: 2,
+            coldCount: 2,
+            unavailableAgents: [],
+          },
+        },
+      };
+    };
+
+    const rby = mkLadder('rby', 'RBY', [
+      {i: 0, j: 1, ww: 15, wt: 0, split: 6, tl: 0, ll: 4},
+      {i: 1, j: 2, ww: 12, wt: 0, split: 7, tl: 0, ll: 5},
+      {i: 0, j: 2, ww: 20, wt: 0, split: 3, tl: 0, ll: 1},
+    ], 1, 118);
+    const vgc = mkLadder('vgc', 'VGC', [
+      {i: 0, j: 1, ww: 4, wt: 0, split: 24, tl: 0, ll: 2},
+      {i: 1, j: 2, ww: 3, wt: 0, split: 20, tl: 0, ll: 2},
+      {i: 0, j: 2, ww: 6, wt: 0, split: 18, tl: 0, ll: 1},
+      {i: 2, j: 3, ww: 2, wt: 0, split: 14, tl: 0, ll: 3},
+    ], 1, 116);
+    const adv = mkLadder('adv', 'ADV', [
+      {i: 0, j: 1, ww: 8, wt: 2, split: 16, tl: 1, ll: 3},
+      {i: 1, j: 2, ww: 6, wt: 1, split: 14, tl: 2, ll: 4},
+      {i: 0, j: 2, ww: 12, wt: 1, split: 10, tl: 0, ll: 1},
+    ], 1, 120);
+
+    expect(rby.solved.sigmaTau).toBe(0);
+    expect(vgc.solved.sigmaTau).toBeGreaterThan(0.5);
+    expect(adv.solved.tieKappa).toBeGreaterThan(0);
+
+    const html = String(matchmaking.renderBattlesSection({
+      globalMatchCount: 120,
+      hasResidency: false,
+      ladders: [rby.data, vgc.data, adv.data],
+      playableLadders: [rby.data, vgc.data, adv.data],
+      exploit: ratings.MATCHMAKING_EXPLOIT,
+      agingRate: ratings.MATCHMAKING_AGING_RATE,
+      maxWaitCycles: ratings.MATCHMAKING_MAX_WAIT_CYCLES,
+    }));
+    const dataMatch =
+      /<script type="application\/json" id="mm-data">([\s\S]*?)<\/script>/.exec(html);
+    const scriptMatch = /<script>([\s\S]*?)<\/script>\s*<\/section>/.exec(html);
+    expect(dataMatch).not.toBeNull();
+    expect(scriptMatch).not.toBeNull();
+
+    const jsonText = dataMatch![1].replace(/\\u003c/g, '<');
+    const instrumented = scriptMatch![1].replace(
+      /\}\)\(\);\s*$/,
+      'globalThis.__mm = {solveLadder, matchScoreVariance, runProjection};})();'
+    );
+    const sandbox: Record<string, unknown> = {
+      Float64Array,
+      Int32Array,
+      Uint8Array,
+      Math,
+      JSON,
+      Array,
+      Object,
+      Set,
+      String,
+      Number,
+      Boolean,
+      location: {hash: ''},
+      document: {
+        getElementById: (id: string) => (id === 'mm-data' ? {textContent: jsonText} : null),
+        querySelectorAll: () => [],
+      },
+    };
+    sandbox.globalThis = sandbox;
+    vm.runInNewContext(instrumented, sandbox);
+    const client = sandbox.__mm as {
+      solveLadder: (
+        M: number,
+        pairs: ratings.PairMatchCounts[],
+        expected: Array<{i: number; j: number}>,
+        anchorIdx: number
+      ) => {
+        elo: Float64Array;
+        sigma: Float64Array;
+        sigmaTau: number;
+        tieKappa: number;
+      };
+      matchScoreVariance: (d: number, s: number, k: number) => number;
+      runProjection: (scope: string) => {
+        schedule: Array<{
+          ladder: {id: string};
+          pick: {a: number; b: number; info: number; v: number; score: number};
+        }>;
+      };
+    };
+
+    for (const fixture of [rby, vgc, adv]) {
+      const cSolved = client.solveLadder(4, fixture.data.pairs, [], fixture.data.anchorIndex);
+      expect(cSolved.sigmaTau).toBeCloseTo(fixture.solved.sigmaTau, 8);
+      expect(cSolved.tieKappa).toBeCloseTo(fixture.solved.tieKappa, 8);
+      for (let i = 0; i < 4; i++) {
+        expect(cSolved.elo[i]).toBeCloseTo(fixture.solved.elo[i], 8);
+        expect(cSolved.sigma[i] * ratings.ELO_SCALE).toBeCloseTo(fixture.solved.eloStd[i], 8);
+      }
+      for (const d of [-2.0, -0.5, 0, 0.5, 2.0]) {
+        expect(client.matchScoreVariance(d, cSolved.sigmaTau, cSolved.tieKappa)).toBeCloseTo(
+          ratings.matchScoreVariance(d, fixture.solved.sigmaTau, fixture.solved.tieKappa),
+          10
+        );
+      }
+    }
+
+    const serverQueue = ratings.projectExpectedMatchQueue(
+      [rby.state, vgc.state, adv.state],
+      120,
+      10
+    );
+    const clientQueue = client.runProjection('all').schedule;
+    expect(clientQueue).toHaveLength(serverQueue.length);
+    for (let s = 0; s < serverQueue.length; s++) {
+      expect(clientQueue[s].ladder.id).toBe(serverQueue[s].ladderId);
+      expect(clientQueue[s].pick.a).toBe(serverQueue[s].agentI);
+      expect(clientQueue[s].pick.b).toBe(serverQueue[s].agentJ);
+      expect(clientQueue[s].pick.v).toBeCloseTo(serverQueue[s].breakdown.variance, 8);
+      expect(clientQueue[s].pick.info).toBeCloseTo(serverQueue[s].breakdown.info, 8);
+    }
   });
 });

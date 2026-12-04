@@ -22,7 +22,7 @@ const MATH = {
   lhs: mathml('S_{ij} ='),
   times: mathml('\\times'),
   info: mathml(
-    '\\tfrac{1}{2}\\ln\\bigl(1 + v(\\Delta_{ij};\\,\\nu_0,\\nu_1)' +
+    '\\tfrac{1}{2}\\ln\\bigl(1 + v(\\Delta_{ij};\\,\\sigma_\\tau,\\kappa)' +
     '\\,\\mathrm{Var}(\\theta_i - \\theta_j)\\bigr)'
   ),
   // Pad x-height `w` up to cap-height so the vinculum clears `w` instead of crowding the top
@@ -159,8 +159,8 @@ function renderFormulaBox(includeAging: boolean): util.Child {
       </summary>
       <ul className='mm-def-list'>
         <li>
-          <strong className='c-info'>Info:</strong> {util.raw(MATH.varDiff)} from Davidson MAP
-          Laplace covariance (displayed in millinats, ×1000)
+          <strong className='c-info'>Info:</strong> {util.raw(MATH.varDiff)} from MAP Laplace
+          covariance (displayed in millinats, ×1000)
         </li>
         <li>
           <strong className='c-focus'>Top-of-ladder focus:</strong> {util.raw(MATH.wi)} with{' '}
@@ -182,7 +182,7 @@ function renderFormulaBox(includeAging: boolean): util.Child {
       <p className='mm-def-note'>
         <strong>Outcome projection:</strong> <code>E</code> updates expected Fisher variance
         (fixed ratings); <code>W</code> (2–0 P1), <code>T</code> (1–1), and <code>L</code>{' '}
-        (0–2 P2) re-solve Davidson MAP ratings and re-project downstream matchups.
+        (0–2 P2) re-solve MAP ratings and re-project downstream matchups.
       </p>
     </details>
   );
@@ -358,7 +358,7 @@ function renderQueueTable(
             </th>
             <th
               className='num col-info c-info'
-              title='Expected Shannon information gain (millinats) from Davidson MAP covariance'
+              title='Expected Shannon information gain (millinats) from MAP covariance'
             >
               Info
             </th>
@@ -712,7 +712,7 @@ export function renderLadderSection(
             head={
               <tr>
                 <th>Agent</th>
-                <th className='num' title='Current Davidson MAP Elo and 95% confidence interval'>
+                <th className='num' title='Current MAP Elo and 95% confidence interval'>
                   Elo
                 </th>
                 <th className='num' title='Completed matches on this ladder'>Matches</th>
@@ -839,13 +839,13 @@ export function renderLadderSection(
                 </th>
                 <th
                   className='num'
-                  title='Expected Davidson Fisher information per match at Δ_ij'
+                  title='Expected Fisher information per match at Δ_ij'
                 >
                   v(Δ)
                 </th>
                 <th
                   className='num col-info c-info'
-                  title='Expected Shannon information gain (millinats) from Davidson MAP covariance'
+                  title='Expected Shannon information gain (millinats) from MAP covariance'
                 >
                   Info
                 </th>
@@ -938,6 +938,25 @@ const CLIENT_SCRIPT = `
   const ELO_SCALE = 400 / Math.LN10;
   const PRIOR_SIGMA = 350 / ELO_SCALE;
   const PRIOR_PREC = 1 / (PRIOR_SIGMA * PRIOR_SIGMA);
+  const PRIOR_TEAM_STD = 1.25;
+  const MAX_SIGMA_TAU = 3.0;
+  const MAX_TIE_KAPPA = 2.5;
+  const SIGMA_TAU_GRID = [0, 0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 2.5, 3.0];
+  const GOLDEN_RATIO = (Math.sqrt(5) - 1) / 2;
+  const QUAD_HALF_POINTS = 21;
+  const QUAD_Z = new Float64Array(QUAD_HALF_POINTS);
+  const QUAD_W = new Float64Array(QUAD_HALF_POINTS);
+  (function() {
+    let wSum = 0;
+    for (let k = 0; k < QUAD_HALF_POINTS; k++) {
+      const z = (k * 6) / (QUAD_HALF_POINTS - 1);
+      QUAD_Z[k] = z;
+      const w = (k === 0 ? 1 : 2) * Math.exp(-0.5 * z * z);
+      QUAD_W[k] = w;
+      wSum += w;
+    }
+    for (let k = 0; k < QUAD_HALF_POINTS; k++) QUAD_W[k] /= wSum;
+  })();
   const STEPS = ${QUEUE_STEPS};
 
   const details = document.getElementById('matchmaking-details');
@@ -970,14 +989,164 @@ const CLIENT_SCRIPT = `
       : ' <span class="elo-delta no">' + d + '</span>';
   }
 
-  function davidsonMoments(delta, nu0, nu1) {
-    const e1 = Math.exp(delta), em1 = 1 / e1;
-    const eh = Math.exp(0.5 * delta), emh = 1 / eh;
-    const Z = e1 + nu1 * eh + nu0 + nu1 * emh + em1;
-    const p1 = e1 / Z, pm1 = em1 / Z, ph = (nu1 * eh) / Z, pmh = (nu1 * emh) / Z;
-    const mu = (p1 - pm1) + 0.5 * (ph - pmh);
-    const v = (p1 + pm1) + 0.25 * (ph + pmh) - mu * mu;
-    return {logZ: Math.log(Z), mu: mu, v: v};
+  function fillQuadNodes(sigmaTau, cTau, cHalf) {
+    if (sigmaTau <= 0) {
+      cTau[0] = 2;
+      cHalf[0] = 2;
+      return 1;
+    }
+    for (let k = 0; k < QUAD_HALF_POINTS; k++) {
+      const tau = sigmaTau * QUAD_Z[k];
+      cTau[k] = tau === 0 ? 2 : 2 * Math.cosh(tau);
+      cHalf[k] = tau === 0 ? 2 : 2 * Math.cosh(0.5 * tau);
+    }
+    return QUAD_HALF_POINTS;
+  }
+
+  function evalPairLogLik(p, delta, loops, cTau, cHalf, tieKappa, logKappa) {
+    const u = Math.abs(delta);
+    const emh = Math.exp(-0.5 * u), emu = emh * emh, em2u = emu * emu;
+    const twoCoshD = 1 + em2u, twoCoshHalf = emh * (1 + emu);
+    const k2 = tieKappa * tieKappa;
+    const hasHalf = tieKappa > 0 && (p.wt > 0 || p.tl > 0);
+    let A = 0, B = 0, C = 0;
+    for (let k = 0; k < loops; k++) {
+      const w = loops === 1 ? 1 : QUAD_W[k];
+      const splitNum = cTau[k] + k2;
+      const q = 1 / (twoCoshD + tieKappa * cHalf[k] * twoCoshHalf + splitNum * emu);
+      A += w * q;
+      if (hasHalf) B += w * cHalf[k] * q;
+      C += w * splitNum * q;
+    }
+    let ll = 0;
+    if (p.ww > 0 || p.ll > 0) {
+      const logA = Math.log(A);
+      if (p.ww > 0) ll += p.ww * (delta - u + logA);
+      if (p.ll > 0) ll += p.ll * (-delta - u + logA);
+    }
+    if (p.split > 0) ll += p.split * (-u + Math.log(C));
+    if (hasHalf) {
+      const logB = Math.log(B);
+      if (p.wt > 0) ll += p.wt * (logKappa + 0.5 * delta - u + logB);
+      if (p.tl > 0) ll += p.tl * (logKappa - 0.5 * delta - u + logB);
+    }
+    return ll;
+  }
+
+  function evalPairTerm(p, delta, loops, cTau, cHalf, tieKappa, logKappa) {
+    const u = Math.abs(delta), s = delta >= 0 ? 1 : -1;
+    const emh = Math.exp(-0.5 * u), emu = emh * emh, em2u = emu * emu;
+    const twoCoshD = 1 + em2u, twoSinhD = s * (1 - em2u);
+    const twoCoshHalf = emh * (1 + emu), twoSinhHalf = s * emh * (1 - emu);
+    const k2 = tieKappa * tieKappa;
+    const hasHalf = tieKappa > 0 && (p.wt > 0 || p.tl > 0);
+    let A = 0, Ap = 0, App = 0, B = 0, Bp = 0, Bpp = 0, C = 0, Cp = 0, Cpp = 0;
+    for (let k = 0; k < loops; k++) {
+      const w = loops === 1 ? 1 : QUAD_W[k];
+      const splitNum = cTau[k] + k2;
+      const kc = tieKappa * cHalf[k];
+      const D = twoCoshD + kc * twoCoshHalf + splitNum * emu;
+      const Dp = twoSinhD + 0.5 * kc * twoSinhHalf;
+      const Dpp = twoCoshD + 0.25 * kc * twoCoshHalf;
+      const q = 1 / D, q2 = q * q;
+      const qp = -Dp * q2, qpp = (2 * Dp * Dp * q - Dpp) * q2;
+      A += w * q; Ap += w * qp; App += w * qpp;
+      if (hasHalf) {
+        const wc = w * cHalf[k];
+        B += wc * q; Bp += wc * qp; Bpp += wc * qpp;
+      }
+      const ws = w * splitNum;
+      C += ws * q; Cp += ws * qp; Cpp += ws * qpp;
+    }
+    let ll = 0, g = 0, w = 0;
+    if (p.ww > 0 || p.ll > 0) {
+      const logA = Math.log(A), gA = Ap / A, hA = gA * gA - App / A;
+      if (p.ww > 0) { ll += p.ww * (delta - u + logA); g += p.ww * (1 + gA); w += p.ww * hA; }
+      if (p.ll > 0) { ll += p.ll * (-delta - u + logA); g += p.ll * (-1 + gA); w += p.ll * hA; }
+    }
+    if (p.split > 0) {
+      const gC = Cp / C, hC = gC * gC - Cpp / C;
+      ll += p.split * (-u + Math.log(C)); g += p.split * gC; w += p.split * hC;
+    }
+    if (hasHalf) {
+      const logB = Math.log(B), gB = Bp / B, hB = gB * gB - Bpp / B;
+      if (p.wt > 0) {
+        ll += p.wt * (logKappa + 0.5 * delta - u + logB);
+        g += p.wt * (0.5 + gB); w += p.wt * hB;
+      }
+      if (p.tl > 0) {
+        ll += p.tl * (logKappa - 0.5 * delta - u + logB);
+        g += p.tl * (-0.5 + gB); w += p.tl * hB;
+      }
+    }
+    const n = p.ww + p.wt + p.split + p.tl + p.ll;
+    return {ll: ll, g: g, w: Math.max(1e-12 * n, w)};
+  }
+
+  function matchScoreVariance(delta, sigmaTau, tieKappa) {
+    const u = Math.abs(delta), s = delta >= 0 ? 1 : -1;
+    const emh = Math.exp(-0.5 * u), emu = emh * emh, em2u = emu * emu;
+    const twoCoshD = 1 + em2u, twoSinhD = s * (1 - em2u);
+    const twoCoshHalf = emh * (1 + emu), twoSinhHalf = s * emh * (1 - emu);
+    const k2 = tieKappa * tieKappa;
+    const loops = sigmaTau > 0 ? QUAD_HALF_POINTS : 1;
+    let A = 0, Ap = 0, B = 0, Bp = 0, C = 0, Cp = 0;
+    for (let k = 0; k < loops; k++) {
+      const w = loops === 1 ? 1 : QUAD_W[k];
+      const tau = loops === 1 ? 0 : sigmaTau * QUAD_Z[k];
+      const cTau = tau === 0 ? 2 : 2 * Math.cosh(tau);
+      const cHalf = tau === 0 ? 2 : 2 * Math.cosh(0.5 * tau);
+      const splitNum = cTau + k2;
+      const kc = tieKappa * cHalf;
+      const D = twoCoshD + kc * twoCoshHalf + splitNum * emu;
+      const Dp = twoSinhD + 0.5 * kc * twoSinhHalf;
+      const q = 1 / D, qp = -Dp * q * q;
+      A += w * q; Ap += w * qp;
+      if (tieKappa > 0) { const wc = w * cHalf; B += wc * q; Bp += wc * qp; }
+      const ws = w * splitNum;
+      C += ws * q; Cp += ws * qp;
+    }
+    const gA = Ap / A, gSplit = Cp / C;
+    const pWW = Math.exp(delta - u) * A;
+    const pLL = Math.exp(-delta - u) * A;
+    const pSplit = Math.exp(-u) * C;
+    const gWW = 1 + gA, gLL = -1 + gA;
+    let info = pWW * gWW * gWW + pSplit * gSplit * gSplit + pLL * gLL * gLL;
+    if (tieKappa > 0) {
+      const gB = Bp / B;
+      const pWT = tieKappa * Math.exp(0.5 * delta - u) * B;
+      const pTL = tieKappa * Math.exp(-0.5 * delta - u) * B;
+      const gWT = 0.5 + gB, gTL = -0.5 + gB;
+      info += pWT * gWT * gWT + pTL * gTL * gTL;
+    }
+    return info;
+  }
+
+  function evalDataLogLik(active, theta, loops, cTau, cHalf, tieKappa) {
+    const logK = tieKappa > 0 ? Math.log(tieKappa) : -Infinity;
+    let total = 0;
+    for (let k = 0; k < active.length; k++) {
+      const p = active[k];
+      total += evalPairLogLik(p, theta[p.i] - theta[p.j], loops, cTau, cHalf, tieKappa, logK);
+    }
+    return total;
+  }
+
+  function optimizeTieKappa(active, theta, loops, cTau, cHalf) {
+    let lo = Math.log(1e-6), hi = Math.log(MAX_TIE_KAPPA);
+    let x1 = hi - GOLDEN_RATIO * (hi - lo), x2 = lo + GOLDEN_RATIO * (hi - lo);
+    let f1 = evalDataLogLik(active, theta, loops, cTau, cHalf, Math.exp(x1));
+    let f2 = evalDataLogLik(active, theta, loops, cTau, cHalf, Math.exp(x2));
+    for (let it = 0; it < 28; it++) {
+      if (f1 < f2) {
+        lo = x1; x1 = x2; f1 = f2; x2 = lo + GOLDEN_RATIO * (hi - lo);
+        f2 = evalDataLogLik(active, theta, loops, cTau, cHalf, Math.exp(x2));
+      } else {
+        hi = x2; x2 = x1; f2 = f1; x1 = hi - GOLDEN_RATIO * (hi - lo);
+        f1 = evalDataLogLik(active, theta, loops, cTau, cHalf, Math.exp(x1));
+      }
+    }
+    return Math.exp(0.5 * (lo + hi));
   }
 
   function cholesky(A, M, L) {
@@ -1107,15 +1276,14 @@ const CLIENT_SCRIPT = `
     const active = [];
     for (let idx = 0; idx < pairCounts.length; idx++) {
       const p = pairCounts[idx];
+      if (p.i === p.j || p.i < 0 || p.i >= M || p.j < 0 || p.j >= M) continue;
       const n = p.ww + p.wt + p.split + p.tl + p.ll;
       if (n === 0) continue;
       sweeps += p.ww + p.ll;
       half += p.wt + p.tl;
       splits += p.split;
-      active.push({i: p.i, j: p.j, n: n, y: p.ww + 0.5 * p.wt - 0.5 * p.tl - p.ll});
+      active.push(p);
     }
-    const nu0 = Math.max(2.0, (2 * (splits + 1)) / (sweeps + 1));
-    const nu1 = half / (sweeps + 1);
     const theta = warmTheta && warmTheta.length === M
       ? new Float64Array(warmTheta)
       : new Float64Array(M);
@@ -1131,52 +1299,114 @@ const CLIENT_SCRIPT = `
     const step = new Float64Array(M);
     const scr = new Float64Array(M);
     const cand = new Float64Array(M);
+    const cTau = new Float64Array(QUAD_HALF_POINTS);
+    const cHalf = new Float64Array(QUAD_HALF_POINTS);
 
-    function evalObj(x) {
-      let val = 0;
-      for (let i = 0; i < M; i++) val -= 0.5 * PRIOR_PREC * x[i] * x[i];
-      for (let k = 0; k < active.length; k++) {
-        const p = active[k];
-        val += p.y * (x[p.i] - x[p.j]) - p.n * davidsonMoments(x[p.i] - x[p.j], nu0, nu1).logZ;
+    function solveThetaFor(x, s, kappa, tol) {
+      const loops = fillQuadNodes(s, cTau, cHalf);
+      const logK = kappa > 0 ? Math.log(kappa) : -Infinity;
+      function evalObj(v) {
+        let val = 0;
+        for (let i = 0; i < M; i++) val -= 0.5 * PRIOR_PREC * v[i] * v[i];
+        for (let k = 0; k < active.length; k++) {
+          const p = active[k];
+          val += evalPairLogLik(p, v[p.i] - v[p.j], loops, cTau, cHalf, kappa, logK);
+        }
+        return val;
       }
-      return val;
+      for (let iter = 0; iter < 25; iter++) {
+        H.fill(0);
+        let obj = 0;
+        for (let i = 0; i < M; i++) {
+          grad[i] = -PRIOR_PREC * x[i];
+          H[i * M + i] = PRIOR_PREC;
+          obj -= 0.5 * PRIOR_PREC * x[i] * x[i];
+        }
+        for (let k = 0; k < active.length; k++) {
+          const p = active[k];
+          const term = evalPairTerm(p, x[p.i] - x[p.j], loops, cTau, cHalf, kappa, logK);
+          obj += term.ll;
+          grad[p.i] += term.g; grad[p.j] -= term.g;
+          H[p.i * M + p.i] += term.w; H[p.j * M + p.j] += term.w;
+          H[p.i * M + p.j] -= term.w; H[p.j * M + p.i] -= term.w;
+        }
+        let maxG = 0;
+        for (let i = 0; i < M; i++) maxG = Math.max(maxG, Math.abs(grad[i]));
+        if (maxG < tol) break;
+        cholesky(H, M, L);
+        solveChol(L, grad, M, step, scr);
+        let alpha = 1.0;
+        while (alpha > 1e-6) {
+          for (let i = 0; i < M; i++) cand[i] = x[i] + alpha * step[i];
+          if (evalObj(cand) >= obj - 1e-12) break;
+          alpha *= 0.5;
+        }
+        let maxS = 0;
+        for (let i = 0; i < M; i++) {
+          const d = alpha * step[i];
+          x[i] += d;
+          maxS = Math.max(maxS, Math.abs(d));
+        }
+        if (maxS < tol) break;
+      }
+      return evalObj(x) - 0.5 * (s / PRIOR_TEAM_STD) * (s / PRIOR_TEAM_STD);
     }
 
-    for (let iter = 0; iter < 25; iter++) {
-      H.fill(0);
-      let obj = 0;
-      for (let i = 0; i < M; i++) {
-        grad[i] = -PRIOR_PREC * theta[i];
-        H[i * M + i] = PRIOR_PREC;
-        obj -= 0.5 * PRIOR_PREC * theta[i] * theta[i];
+    function optimizeSigmaTau(initTheta, kappa) {
+      const work = new Float64Array(initTheta);
+      const zeroTheta = new Float64Array(M);
+      const bestTheta = new Float64Array(M);
+      let zeroVal = -Infinity, bestVal = -Infinity, bestIdx = 0;
+      for (let g = 0; g < SIGMA_TAU_GRID.length; g++) {
+        const val = solveThetaFor(work, SIGMA_TAU_GRID[g], kappa, 1e-10);
+        if (g === 0) { zeroVal = val; zeroTheta.set(work); }
+        if (val > bestVal) { bestVal = val; bestIdx = g; bestTheta.set(work); }
       }
-      for (let k = 0; k < active.length; k++) {
-        const p = active[k];
-        const m = davidsonMoments(theta[p.i] - theta[p.j], nu0, nu1);
-        obj += p.y * (theta[p.i] - theta[p.j]) - p.n * m.logZ;
-        const g = p.y - p.n * m.mu, w = p.n * m.v;
-        grad[p.i] += g; grad[p.j] -= g;
-        H[p.i * M + p.i] += w; H[p.j * M + p.j] += w;
-        H[p.i * M + p.j] -= w; H[p.j * M + p.i] -= w;
+      let lo = bestIdx === 0 ? 0 : SIGMA_TAU_GRID[bestIdx - 1];
+      let hi = bestIdx === SIGMA_TAU_GRID.length - 1 ? MAX_SIGMA_TAU : SIGMA_TAU_GRID[bestIdx + 1];
+      let x1 = hi - GOLDEN_RATIO * (hi - lo), x2 = lo + GOLDEN_RATIO * (hi - lo);
+      const t1 = new Float64Array(bestTheta), t2 = new Float64Array(bestTheta);
+      let f1 = solveThetaFor(t1, x1, kappa, 1e-10);
+      let f2 = solveThetaFor(t2, x2, kappa, 1e-10);
+      while (hi - lo > 1e-4) {
+        if (f1 < f2) {
+          lo = x1; x1 = x2; f1 = f2; t1.set(t2);
+          x2 = lo + GOLDEN_RATIO * (hi - lo);
+          f2 = solveThetaFor(t2, x2, kappa, 1e-10);
+        } else {
+          hi = x2; x2 = x1; f2 = f1; t2.set(t1);
+          x1 = hi - GOLDEN_RATIO * (hi - lo);
+          f1 = solveThetaFor(t1, x1, kappa, 1e-10);
+        }
       }
-      let maxG = 0;
-      for (let i = 0; i < M; i++) maxG = Math.max(maxG, Math.abs(grad[i]));
-      if (maxG < 1e-12) break;
-      cholesky(H, M, L);
-      solveChol(L, grad, M, step, scr);
-      let alpha = 1.0;
-      while (alpha > 1e-6) {
-        for (let i = 0; i < M; i++) cand[i] = theta[i] + alpha * step[i];
-        if (evalObj(cand) >= obj - 1e-12) break;
-        alpha *= 0.5;
+      const candS = 0.5 * (lo + hi);
+      const candT = new Float64Array(f1 >= f2 ? t1 : t2);
+      const candVal = solveThetaFor(candT, candS, kappa, 1e-10);
+      if (zeroVal >= candVal) return {sigmaTau: 0, theta: zeroTheta};
+      return {sigmaTau: candS, theta: candT};
+    }
+
+    let sigmaTau = 0, tieKappa = 0;
+    if (active.length > 0) {
+      if (half > 0) {
+        tieKappa = Math.min(2.0, Math.max(1e-4, half / Math.max(1, 2 * (sweeps + splits))));
       }
-      let maxS = 0;
-      for (let i = 0; i < M; i++) {
-        const d = alpha * step[i];
-        theta[i] += d;
-        maxS = Math.max(maxS, Math.abs(d));
+      const pass1 = optimizeSigmaTau(theta, tieKappa);
+      sigmaTau = pass1.sigmaTau;
+      theta.set(pass1.theta);
+      if (half > 0) {
+        for (let cyc = 0; cyc < 2; cyc++) {
+          const loops = fillQuadNodes(sigmaTau, cTau, cHalf);
+          const nextK = optimizeTieKappa(active, theta, loops, cTau, cHalf);
+          const changed = Math.abs(nextK - tieKappa) > 1e-4 * Math.max(1, tieKappa);
+          tieKappa = nextK;
+          if (!changed) break;
+          const pass2 = optimizeSigmaTau(theta, tieKappa);
+          sigmaTau = pass2.sigmaTau;
+          theta.set(pass2.theta);
+        }
       }
-      if (maxS < 1e-12) break;
+      solveThetaFor(theta, sigmaTau, tieKappa, 1e-12);
     }
 
     const rawTheta = new Float64Array(theta);
@@ -1185,9 +1415,13 @@ const CLIENT_SCRIPT = `
     const hasPlayed = new Uint8Array(M);
     const deg = new Float64Array(M);
     for (let i = 0; i < M; i++) H0[i * M + i] = PRIOR_PREC;
+    const finalLoops = fillQuadNodes(sigmaTau, cTau, cHalf);
+    const finalLogK = tieKappa > 0 ? Math.log(tieKappa) : -Infinity;
     for (let k = 0; k < active.length; k++) {
       const p = active[k];
-      const w = p.n * davidsonMoments(theta[p.i] - theta[p.j], nu0, nu1).v;
+      const w = evalPairTerm(
+        p, theta[p.i] - theta[p.j], finalLoops, cTau, cHalf, tieKappa, finalLogK
+      ).w;
       H0[p.i * M + p.i] += w; H0[p.j * M + p.j] += w;
       H0[p.i * M + p.j] -= w; H0[p.j * M + p.i] -= w;
       actualPlayed[p.i] = 1; actualPlayed[p.j] = 1;
@@ -1200,7 +1434,7 @@ const CLIENT_SCRIPT = `
     }
     for (let k = 0; k < expectedEdges.length; k++) {
       const e = expectedEdges[k];
-      const w = davidsonMoments(theta[e.i] - theta[e.j], nu0, nu1).v;
+      const w = matchScoreVariance(theta[e.i] - theta[e.j], sigmaTau, tieKappa);
       H0[e.i * M + e.i] += w; H0[e.j * M + e.j] += w;
       H0[e.i * M + e.j] -= w; H0[e.j * M + e.i] -= w;
       hasPlayed[e.i] = 1; hasPlayed[e.j] = 1;
@@ -1221,7 +1455,7 @@ const CLIENT_SCRIPT = `
     return {
       theta: theta, rawTheta: rawTheta, elo: elo, sigma: sigma,
       cov: cov, unpinnedCov: unpinnedCov, hasPlayed: hasPlayed, playedCount: playedCount,
-      deg: deg, nu0: nu0, nu1: nu1,
+      deg: deg, sigmaTau: sigmaTau, tieKappa: tieKappa,
     };
   }
 
@@ -1276,7 +1510,7 @@ const CLIENT_SCRIPT = `
           1e-12,
           solved.cov[i * M + i] + solved.cov[j * M + j] - 2 * solved.cov[i * M + j]
         );
-        const v = davidsonMoments(diff, solved.nu0, solved.nu1).v;
+        const v = matchScoreVariance(diff, solved.sigmaTau, solved.tieKappa);
         const info = 0.5 * Math.log(1 + v * varDiff);
         const focus = Math.sqrt(topW[i] * topW[j]);
         const rep = 1 / (1 + 0.15 * mij);

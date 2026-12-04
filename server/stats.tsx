@@ -3565,7 +3565,7 @@ export function renderArenaPage(opts: {
                 <th
                   className='num sortable'
                   data-sort='elo'
-                  title='MAP Davidson Elo ± 95% CI (highest-Elo ladder under All)'
+                  title='MAP Elo ± 95% CI (highest-Elo ladder under All)'
                 >
                   Elo
                 </th>
