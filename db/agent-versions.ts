@@ -1338,7 +1338,7 @@ function enrollActivatedVersion(
     WHERE ladder_id = ? AND version_id = ? AND is_anchor = 0
   `);
   const selectOtherNonAnchorActive = db.prepare(`
-    SELECT le.version_id, le.elo
+    SELECT le.version_id
     FROM ladder_entries le
     JOIN agent_versions av ON av.id = le.version_id
     WHERE le.ladder_id = ?
@@ -1347,7 +1347,7 @@ function enrollActivatedVersion(
       AND le.role IN ('champion', 'challenger')
       AND le.is_anchor = 0
     ORDER BY
-      CASE WHEN le.ranked_at IS NOT NULL OR le.se <= ${entries.RANKED_MAX_SE} THEN 1 ELSE 0 END ASC,
+      ${entries.PROVISIONAL_FIRST_SQL} ASC,
       le.elo ASC,
       le.se DESC,
       le.version_id ASC
@@ -1386,7 +1386,7 @@ function enrollActivatedVersion(
       ladderId,
       version.agentId,
       version.id
-    ) as Array<{version_id: number; elo: number}>;
+    ) as Array<{version_id: number}>;
 
     while (otherNonAnchorActive.length >= 2) {
       const weakest = otherNonAnchorActive.shift()!;

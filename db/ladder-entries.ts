@@ -32,7 +32,7 @@ export function isEntryRanked(entry: {rankedAt?: number; se: number}): boolean {
 
 const RANKED_FIRST_SQL =
   `CASE WHEN le.ranked_at IS NOT NULL OR le.se <= ${RANKED_MAX_SE} THEN 0 ELSE 1 END`;
-const PROVISIONAL_FIRST_SQL =
+export const PROVISIONAL_FIRST_SQL =
   `CASE WHEN le.ranked_at IS NOT NULL OR le.se <= ${RANKED_MAX_SE} THEN 1 ELSE 0 END`;
 
 export interface ActiveEntryView {

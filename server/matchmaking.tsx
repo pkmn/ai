@@ -1585,7 +1585,6 @@ const CLIENT_SCRIPT = `
     const list = targetScope === 'all'
       ? DATA.ladders
       : DATA.ladders.filter(function(l) { return l.id === targetScope; });
-    const K = list.length;
     const sims = list.map(function(l) {
       const M = l.agents.length;
       const pairCounts = l.pairs.map(function(p) { return Object.assign({}, p); });

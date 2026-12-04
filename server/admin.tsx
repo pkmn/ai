@@ -2744,6 +2744,9 @@ function renderLadderRows(
           ? 'no'
           : (waitRatio >= 0.5 ? 'warn' : '');
         const nextPair = mm?.next;
+        const slotP1Odds = slotP1?.pValue !== undefined
+          ? formatSlotP1ChanceOdds(slotP1.pValue)
+          : undefined;
         return (
           <>
             <tr
@@ -2892,9 +2895,7 @@ function renderLadderRows(
                         {slotP1.lw.toLocaleString('en-US')} LW
                         {slotP1.pValue !== undefined
                           ? ` · ${formatSlotP1PValueLabel(slotP1.pValue)}` +
-                            (formatSlotP1ChanceOdds(slotP1.pValue)
-                              ? `, ${formatSlotP1ChanceOdds(slotP1.pValue)}`
-                              : '')
+                            (slotP1Odds ? `, ${slotP1Odds}` : '')
                           : ''})
                       </span>
                     </span>

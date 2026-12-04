@@ -1304,7 +1304,7 @@ export function advanceTopKClock(
 //     what correlated covariance already self-damps.
 //   - `agingBoost` + hard starvation filtering (`>= maxWaitCycles * K`) guarantees no active
 //     ladder goes unscheduled even when another ladder has a burst of new submissions.
-export function countDistinctActiveAgents(ladder: LadderMatchState): number {
+function countDistinctActiveAgents(ladder: LadderMatchState): number {
   if (ladder.agentIds.length !== ladder.theta.length) {
     throw new Error(
       `Ladder "${ladder.id}" agentIds length (${ladder.agentIds.length}) ` +

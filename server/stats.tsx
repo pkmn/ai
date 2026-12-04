@@ -652,7 +652,8 @@ function aggregateAgents(
         const prev = championByAgent.get(e.agentId);
         const better = !prev ||
           (isEntryRanked(e) && !isEntryRanked(prev)) ||
-          (isEntryRanked(e) === isEntryRanked(prev) && e.elo > prev.elo);
+          (isEntryRanked(e) === isEntryRanked(prev) &&
+            (e.elo > prev.elo || (e.elo === prev.elo && e.se < prev.se)));
         if (better) championByAgent.set(e.agentId, e);
       }
     }
