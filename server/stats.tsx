@@ -47,7 +47,6 @@ export interface LadderSummary {
   wallSeconds: number;
   arenaSharePercent: number;
   cleanPercent: number;
-  p1SlotWinPercent?: number;
 }
 
 export interface AgentComputeRow {
@@ -730,7 +729,6 @@ function summarizeLadderMatches(
   let wallSeconds = 0;
   let turnsSum = 0;
   let splits = 0;
-  let slot1Score = 0;
   const durations: number[] = [];
 
   for (const m of matches) {
@@ -741,8 +739,6 @@ function summarizeLadderMatches(
     durations.push(m.wallSeconds);
     turnsSum += (g1.turns + g2.turns) / 2;
     if (m.category === 'WL' || m.category === 'LW' || m.category === 'TT') splits++;
-    // Game 1: P1 is in slot p1; Game 2: P2 is in slot p1 (so P1 winning G2 means slot p1 lost).
-    slot1Score += outcomeScore(g1.outcome) + (1 - outcomeScore(g2.outcome));
   }
 
   durations.sort((a, b) => a - b);
@@ -771,7 +767,6 @@ function summarizeLadderMatches(
     wallSeconds,
     arenaSharePercent: denom > 0 ? (wallSeconds / denom) * 100 : 0,
     cleanPercent,
-    ...(total > 0 ? {p1SlotWinPercent: (slot1Score / (total * 2)) * 100} : {}),
   };
 }
 
@@ -2635,16 +2630,10 @@ export function renderLadderSection(data: LadderData): util.Child {
             </div>
             <div
               className='stats-mini-cell'
-              title={
-                'Share of 2-game matches with a decisive winner (not 1–1 split) ' +
-                'and P1 slot win rate'
-              }
+              title='Share of 2-game matches with a decisive winner (not 1–1 split)'
             >
               <span className='muted'>Decisive</span>
               <strong>{s.decisivePercent.toFixed(1)}%</strong>
-              {s.p1SlotWinPercent !== undefined && (
-                <span className='muted'>· P1 {s.p1SlotWinPercent.toFixed(1)}%</span>
-              )}
             </div>
             <div
               className='stats-mini-cell'
@@ -3449,21 +3438,13 @@ export function renderArenaPage(opts: {
                   className='num sortable'
                   data-col='7'
                   data-type='num'
-                  title='Slot P1 win rate across swapped games'
-                >
-                  P1
-                </th>
-                <th
-                  className='num sortable'
-                  data-col='8'
-                  data-type='num'
                   title='Total wall-clock time and share of Arena compute'
                 >
                   Wall
                 </th>
                 <th
                   className='num sortable'
-                  data-col='9'
+                  data-col='8'
                   data-type='num'
                   title='Games ending cleanly without faults'
                 >
@@ -3493,14 +3474,6 @@ export function renderArenaPage(opts: {
                   <td className='num' data-val={l.avgTurns.toFixed(2)}>{l.avgTurns.toFixed(1)}</td>
                   <td className='num' data-val={l.decisivePercent.toFixed(2)}>
                     {l.decisivePercent.toFixed(1)}%
-                  </td>
-                  <td
-                    className='num muted'
-                    data-val={
-                      l.p1SlotWinPercent !== undefined ? l.p1SlotWinPercent.toFixed(2) : ''
-                    }
-                  >
-                    {formatPct(l.p1SlotWinPercent)}
                   </td>
                   <td className='num' data-val={l.wallSeconds.toFixed(2)}>
                     <strong>{formatHours(l.wallSeconds)}</strong>{' '}

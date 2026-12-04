@@ -1658,4 +1658,54 @@ describe('stats computation', () => {
       f.close();
     }
   });
+
+  test('omits slot P1 column and mini-stat from public arena and ladder stats views', () => {
+    const f = createMultiLadderFixture();
+    try {
+      const alpha = f.seed(f.alpha.id, '1.0.0', 'a', ['rby2026'], undefined);
+      const beta = f.seed(f.beta.id, '1.0.0', 'b', ['rby2026'], undefined);
+      f.db.recordCompletedMatch({
+        match: {
+          ...BASE_SIDE,
+          id: 'rby-no-p1',
+          ladderId: 'rby2026',
+          p1VersionId: alpha,
+          p2VersionId: beta,
+          seed: '1,2,3,99',
+          game1Outcome: 'W',
+          game2Outcome: 'L',
+          category: 'WL',
+          game1Turns: 20,
+          game2Turns: 20,
+          game1EndReason: 'win',
+          game2EndReason: 'win',
+          completedAt: NOW - 500,
+        },
+      });
+      const arenaData = stats.computeArena({db: f.db, nowSeconds: NOW});
+      expect('p1SlotWinPercent' in arenaData.ladders[0]).toBe(false);
+      const arenaHtml = stats.renderArenaPage({
+        data: arenaData,
+        renderer: {
+          render: ({content}: {content: unknown}) => String(content),
+        } as unknown as Parameters<typeof stats.renderArenaPage>[0]['renderer'],
+        style: render.ARENA_STYLE,
+      });
+      expect(arenaHtml).not.toContain('Slot P1 win rate');
+      expect(arenaHtml).not.toContain('>P1</th>');
+
+      const ladder = f.db.getLadder('rby2026')!;
+      const ladderData = stats.computeLadder({
+        db: f.db,
+        ladder,
+        entries: f.db.getLeaderboardEntries('rby2026'),
+        nowSeconds: NOW,
+      });
+      const ladderHtml = String(stats.renderLadderSection(ladderData));
+      expect(ladderHtml).not.toContain('P1 slot win rate');
+      expect(ladderHtml).not.toContain('· P1 ');
+    } finally {
+      f.close();
+    }
+  });
 });
