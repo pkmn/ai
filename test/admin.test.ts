@@ -2505,6 +2505,23 @@ describe('/admin dashboard & API', () => {
     expect(html).toContain('colspan="6"');
   });
 
+  test('formats extreme McNemar slot P1 chance odds as less than 1 in 1,000,000', () => {
+    const snap = admin.buildAdminSnapshot(db, 'scheibo', arenaHandle, now);
+    const extreme: ratings.SlotP1Stats = {
+      matches: 25,
+      score: 50,
+      winPercent: 100,
+      wl: 25,
+      lw: 0,
+      pValue: ratings.exactSlotP1PValue(25, 0)!,
+    };
+    snap.slotP1 = extreme;
+    snap.ladders[0] = {...snap.ladders[0], slotP1: extreme};
+    const html = admin.renderAdminPage({snapshot: snap, allLadders: db.getLadders()});
+    expect(html).toContain('&lt;1 in 1,000,000');
+    expect(html).not.toContain('&gt;1 in 1,000,000');
+  });
+
   test('hides LIVE chips when idle or stale and renders init phase', () => {
     const idleSnap = admin.buildAdminSnapshot(db, 'scheibo', arenaHandle, now);
     expect(idleSnap.liveBattle).toBeUndefined();

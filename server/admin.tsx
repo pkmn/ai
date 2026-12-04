@@ -2669,7 +2669,7 @@ function formatSlotP1PValueLabel(p: number): string {
 
 function formatSlotP1ChanceOdds(p: number): string | undefined {
   if (p >= 0.5) return undefined;
-  if (p <= 0 || 1 / p >= 1_000_000) return '>1 in 1,000,000';
+  if (p <= 0 || 1 / p >= 1_000_000) return '<1 in 1,000,000';
   return `~1 in ${Math.round(1 / p).toLocaleString('en-US')}`;
 }
 
