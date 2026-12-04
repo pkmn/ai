@@ -356,7 +356,7 @@ export const TOP_CONTROLS = String(
 );
 
 export const ARENA_RESTART_BANNER_TEXT =
-  'Arena is restarting — match scheduling will resume shortly';
+  'Arena is paused — match scheduling will resume shortly';
 
 export function formatLiveTournamentBanner(tournament?: {id: string; name: string}): string {
   if (!tournament) return '';

@@ -132,8 +132,9 @@ Repo-specific style, naming, and architecture rules alongside `@pkmn/eslint-conf
     (migrations, archive rebuilds/compression, `private/audit`, `archive.sh`, builds, `brew`, GCS
     syncs) while a rated match holds `/opt/arena/state/match.lock`. Always pause scheduling via
     `/opt/arena/state/maintenance.lock` (or `deploy.lock` in `deploy.sh`) and wait for `match.lock`
-    to clear first, and invoke `arena/scripts/maintenance.sh` rather than `arena/scripts/archive.sh`
-    directly.
+    to clear first (holding either lock automatically surfaces the `/arena` pause banner while
+    in-flight matches drain), and invoke `arena/scripts/maintenance.sh` rather than
+    `arena/scripts/archive.sh` directly.
 
 ## Verification
 

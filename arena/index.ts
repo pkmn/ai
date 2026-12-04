@@ -241,7 +241,7 @@ export async function runDaemon(opts: {
     maxTurns: opts.maxTurns,
     devMode: isDev,
     getSystemInfo: hostMonitor ? () => hostMonitor.takePendingSnapshot() : undefined,
-    isRestarting: stateDir ? () => isDeployLockActive(stateDir) : undefined,
+    isRestarting: stateDir ? () => isPauseLockActive(stateDir) : undefined,
   });
 
   const pollIntervalMillis = opts.pollIntervalMillis ?? 5000;
@@ -263,7 +263,7 @@ export async function runDaemon(opts: {
       const sysInfo = await hostMonitor?.takePendingSnapshot();
       await client.sendHeartbeat({
         idle: true,
-        ...(stateDir && isDeployLockActive(stateDir) ? {restarting: true} : {}),
+        ...(stateDir && isPauseLockActive(stateDir) ? {restarting: true} : {}),
         ...(sysInfo ? {system: sysInfo} : {}),
         scheduler: coord.getSchedulerSnapshot(),
       }).catch(() => undefined);
