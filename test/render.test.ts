@@ -820,6 +820,59 @@ describe('populated Arena leaderboard views', () => {
     expect(lbHtml).toContain('data-retired="true"');
   });
 
+  test('slots higher-Elo provisional entries inline above #1 without official rank', async () => {
+    const rby = db.getActiveLadderBySlot('rby')!;
+    const entries = db.getLeaderboardEntries(rby.id);
+    const athena = entries.find(e => e.agentSlug === 'athena')!;
+    const topRanked = entries.find(e => e.rankCurrent === 1)!;
+    const origElo = athena.elo;
+    db.db.prepare(
+      'UPDATE ladder_entries SET elo = ? WHERE ladder_id = ? AND version_id = ?'
+    ).run(topRanked.elo + 150, rby.id, athena.versionId);
+    try {
+      const html = await h.getText('/arena/ladders/rby/');
+      const tbody = html.slice(html.indexOf('<tbody'));
+      const athenaIdx = tbody.indexOf('Athena');
+      const topIdx = tbody.indexOf(topRanked.agentName);
+      expect(athenaIdx).toBeGreaterThan(-1);
+      expect(topIdx).toBeGreaterThan(athenaIdx);
+      const standings = await h.getJson<render.StandingsDocument>('/arena/index.json');
+      const rbyRows = standings.ladders.rby.standings;
+      expect(rbyRows[0].slug).toBe('athena');
+      expect(rbyRows[0].provisional).toBe(true);
+      expect(rbyRows[0].rank).toBeUndefined();
+      expect(rbyRows[1].slug).toBe(topRanked.agentSlug);
+      expect(rbyRows[1].rank).toBe(1);
+    } finally {
+      db.db.prepare(
+        'UPDATE ladder_entries SET elo = ? WHERE ladder_id = ? AND version_id = ?'
+      ).run(origElo, rby.id, athena.versionId);
+    }
+  });
+
+  test('preserves ranked Champion primary status below a higher-Elo provisional Challenger', () => {
+    const rby = db.getActiveLadderBySlot('rby')!;
+    const ranked = db.getLeaderboardEntries(rby.id).find(e => e.rankCurrent === 1)!;
+    const provChallenger: db.LeaderboardEntryView = {
+      ...ranked,
+      versionId: ranked.versionId + 9999,
+      version: '9.9.9',
+      role: 'challenger',
+      elo: ranked.elo + 120,
+      se: 85,
+      rankCurrent: undefined,
+      rankMin: undefined,
+      rankMax: undefined,
+      rankedAt: undefined,
+    };
+    const classified = arena.classifyLadderEntries([provChallenger, ranked], 'active');
+    expect(classified[0].isProvisional).toBe(true);
+    expect(classified[0].isSecondaryActive).toBe(true);
+    expect(classified[0].isRankedPrimary).toBe(false);
+    expect(classified[1].isBestActive).toBe(true);
+    expect(classified[1].isRankedPrimary).toBe(true);
+  });
+
   test('spaces rating history SVG polyline points proportionally by UTC day', async () => {
     const lbHtml = await h.getText('/arena/ladders/rby/');
     expect(lbHtml).toContain('viewBox="0 0 760 245"');

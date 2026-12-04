@@ -561,7 +561,6 @@ export function getLeaderboardEntries(
       AND av.smoke_status = 'passed'
       AND le.role IN ('champion', 'challenger', 'retired')
     ORDER BY
-      ${RANKED_FIRST_SQL} ASC,
       le.elo DESC,
       le.se ASC,
       le.version_id ASC

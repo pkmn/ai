@@ -8380,7 +8380,7 @@ describe('ranked gate and Top-K reign invariants', () => {
     }
   });
 
-  test('orders ranked entries by MAP Elo ahead of provisional entries', () => {
+  test('orders leaderboard entries by MAP Elo with provisional entries inline', () => {
     const {db, versionIds, now} = createRankedField(3);
     try {
       db.db.prepare(
@@ -8397,7 +8397,10 @@ describe('ranked gate and Top-K reign invariants', () => {
       ).run(versionIds[2]);
 
       const rows = db.getLeaderboardEntries('gen9randombattle');
-      expect(rows.map(r => r.versionId)).toEqual([versionIds[0], versionIds[1], versionIds[2]]);
+      expect(rows.map(r => r.versionId)).toEqual([versionIds[2], versionIds[0], versionIds[1]]);
+      expect(rows[0].rankCurrent).toBeUndefined();
+      expect(rows[1].rankCurrent).toBe(1);
+      expect(rows[2].rankCurrent).toBe(2);
     } finally {
       db.close();
     }
@@ -8416,9 +8419,9 @@ describe('ranked gate and Top-K reign invariants', () => {
       ).run(versionIds[1]);
 
       const rows = db.getLeaderboardEntries('gen9randombattle');
-      expect(rows.map(r => r.versionId)).toEqual([versionIds[0], versionIds[1]]);
-      expect(database.isEntryRanked(rows[0])).toBe(true);
-      expect(database.isEntryRanked(rows[1])).toBe(false);
+      expect(rows.map(r => r.versionId)).toEqual([versionIds[1], versionIds[0]]);
+      expect(database.isEntryRanked(rows[0])).toBe(false);
+      expect(database.isEntryRanked(rows[1])).toBe(true);
     } finally {
       db.close();
     }

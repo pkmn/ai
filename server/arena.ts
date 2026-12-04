@@ -398,7 +398,21 @@ export function classifyLadderEntries(
   const agentsWithFrozenRank = hasFrozenRanked
     ? new Set(entries.filter(e => e.rankCurrent !== undefined).map(e => e.agentId))
     : undefined;
-  const seenPrimaryAgent = new Set<number>();
+  const primaryActiveByAgent = new Map<number, db.LeaderboardEntryView>();
+  const seenPreAny = new Set<number>();
+  for (const entry of entries) {
+    const isFirstForAgent = !seenPreAny.has(entry.agentId);
+    if (isFirstForAgent) seenPreAny.add(entry.agentId);
+    const isEffectiveActive = isArchived
+      ? (hasFrozenRanked ? entry.rankCurrent !== undefined : isFirstForAgent)
+      : (entry.role === 'champion' || entry.role === 'challenger');
+    if (!isEffectiveActive) continue;
+    const prev = primaryActiveByAgent.get(entry.agentId);
+    if (!prev || (!isEntryRanked(prev) && isEntryRanked(entry))) {
+      primaryActiveByAgent.set(entry.agentId, entry);
+    }
+  }
+
   const seenAnyAgent = new Set<number>();
   return entries.map(entry => {
     const isFirstForAgent = !seenAnyAgent.has(entry.agentId);
@@ -409,8 +423,8 @@ export function classifyLadderEntries(
       : (entry.role === 'champion' || entry.role === 'challenger');
     const isRetired = !isEffectiveActive;
     const isProvisional = isEffectiveActive && !isEntryRanked(entry);
-    const isBestActive = isEffectiveActive && !seenPrimaryAgent.has(entry.agentId);
-    if (isBestActive) seenPrimaryAgent.add(entry.agentId);
+    const isBestActive = isEffectiveActive &&
+      primaryActiveByAgent.get(entry.agentId)?.versionId === entry.versionId;
     const isBestOverall = isBestActive ||
       (isArchived && isFirstForAgent && !agentsWithFrozenRank?.has(entry.agentId));
     const isSecondaryActive = isEffectiveActive && !isBestActive;

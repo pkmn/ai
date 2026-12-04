@@ -113,7 +113,7 @@ Allowing noisy small-sample newcomers to take `#1` immediately or set permanent 
 Elo, GXE, adjacent LOS ($\ge 50\%$), and history charts strictly consistent:
 
 1. **Single Provisional Gate (`SE <= 30` Elo, latched via `ranked_at`):** Entries stay
-   `Provisional` (Rank `—`, listed below ranked entries) until posterior standard error drops to
+   `Provisional` (Rank `—`, slotted inline by MAP Elo without an official rank) until posterior standard error drops to
    $\text{SE}(R) \le 30\text{ Elo}$ ($\text{CI}_{95} \le \pm 58.8$; mathematically $\ge 34$
    matches even in a 2-agent ladder and ~50–70 matches on real ladders). Clearing the gate latches
    `ranked_at` (preventing border flickering), unlocks official Elo ranks, peak milestones

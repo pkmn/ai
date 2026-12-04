@@ -165,10 +165,10 @@ All current ladders run Pokémon Showdown rules as of Nov 9th 2026 (`a78551b0` /
   agent sees Game 1 during Game 2). Ratings use batch MAP estimation over a 5-category
   random-effects logistic Bradley–Terry model (integrating out per-match latent team-matchup
   variance `τ ~ N(0, σ_τ²)` alongside explicit single-game ties), mapped to Elo with an anchor
-  representing the top of the Showdown human ladder pinned at **1500**. Leaderboards rank
-  non-provisional entries by Elo, assigning an official rank to at most one active version per
-  project once it clears the provisional gate (`SE ≤ 30` Elo), with provisional entries listed
-  below.
+  representing the top of the Showdown human ladder pinned at **1500**. Leaderboards order entries
+  by Elo, assigning an official rank to at most one active version per project once it clears the
+  provisional gate (`SE ≤ 30` Elo) while displaying provisional entries inline without an official
+  rank.
 - **Tournaments:** Event formats and rules (e.g., Open vs. Closed Team Sheets, Best-of-N sets,
   pre-assigned vs. BYOT teams, timer rules) depend on the specific tournament page
   (`/arena/tournaments/<id>/`), defaulting to a Round Robin followed by an extended Superfinal
