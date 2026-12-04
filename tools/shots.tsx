@@ -1010,7 +1010,7 @@ export function buildScenarios(wikiSha: string): Scenario[] {
       title: 'VGC (Matchmaking Queue)',
       path: '/arena/ladders/vgc/',
       act: async page => {
-        await page.locator('#matchmaking-details > summary').click();
+        await page.locator('#matchmaking-details .mm-summary-title').click();
         await page.locator('#mm-queue-tbody button[data-wtl-step="0"][data-wtl="W"]').click();
         await page.locator('#mm-queue-tbody tr.battle-row[data-mm-step="0"] td:first-child')
           .click();
@@ -1022,7 +1022,7 @@ export function buildScenarios(wikiSha: string): Scenario[] {
       title: 'VGC (Matchmaking Entrants)',
       path: '/arena/ladders/vgc/',
       act: async page => {
-        await page.locator('#matchmaking-details > summary').click();
+        await page.locator('#matchmaking-details .mm-summary-title').click();
         await page.locator('label[for="mm-tab-entrants"]').click();
       },
     },
@@ -1032,7 +1032,7 @@ export function buildScenarios(wikiSha: string): Scenario[] {
       title: 'VGC (Matchmaking Pairs)',
       path: '/arena/ladders/vgc/',
       act: async page => {
-        await page.locator('#matchmaking-details > summary').click();
+        await page.locator('#matchmaking-details .mm-summary-title').click();
         await page.locator('label[for="mm-tab-pairs"]').click();
       },
     },
@@ -1202,7 +1202,7 @@ export function buildScenarios(wikiSha: string): Scenario[] {
       title: 'Matchmaking (All)',
       path: '/arena/battles/',
       act: async page => {
-        await page.locator('#matchmaking-details > summary').click();
+        await page.locator('#matchmaking-details .mm-summary-title').click();
         await page.locator('.mm-formula-box > summary').click();
         await page.locator('#mm-queue-tbody tr.battle-row[data-mm-step="0"] td:first-child')
           .click();
@@ -1214,7 +1214,7 @@ export function buildScenarios(wikiSha: string): Scenario[] {
       title: 'Matchmaking (VGC Projection)',
       path: '/arena/battles/',
       act: async page => {
-        await page.locator('#matchmaking-details > summary').click();
+        await page.locator('#matchmaking-details .mm-summary-title').click();
         await page.locator('input[name="mmscope"][data-slot="vgc"] + label').click();
         await page.locator('#mm-queue-tbody button[data-wtl-step="0"][data-wtl="W"]').click();
       },
