@@ -6,8 +6,9 @@ description: >-
   and `arena` against local `HEAD`, audits every un-deployed commit for security,
   competition exploits/exfiltration, `AGENTS.md` style/architecture, simplification,
   performance, test hygiene, and operational deploy risks; stops for feedback;
-  applies one atomic commit per approved finding; summarizes all commits; and
-  produces an ordered, verifiable deploy and rollback plan.
+  applies one atomic commit per approved finding; summarizes all commits; produces
+  an ordered, verifiable deploy and rollback plan; and drafts a terse Discord
+  community changelog (< 2000 chars) after deployment.
 ---
 
 # Pre-Deploy Code Review & Release Runbook (`/deploy`)
@@ -313,3 +314,20 @@ Structure the deploy instructions with exact copy-pasteable commands:
      migration ran) and `arena` (`git reset --hard <ARENA_HEAD>` + `npm run compile` +
      `SIGUSR1` drain + restoring `arena.sqlite.pre-*.bak` / privileged configs if changed).
 6. **Ask the user** whether they want you to execute the deploy plan now (or hand it off).
+
+---
+
+## Phase 5 — Community Changelog (Discord Summary)
+
+After deployment finishes and post-deploy verification passes (or alongside Phase 4 handoff
+if the user will deploy manually), draft a copy-pasteable **Discord changelog** for the
+community:
+
+- **Strictly `< 2,000` characters** (aim for ~500–1,200 chars so it fits comfortably in one
+  Discord message).
+- **Terse bullet points only** — no introductory paragraphs, fluff, or long explanations.
+- **User-facing changes only** — focus on rating/matchmaking behavior, site UI/routes,
+  rules/docs, and submission/Discord UX; omit internal `/admin` tooling, refactors, test
+  hygiene, and server-ops commits unless they directly affect competitors.
+- Put the draft in a copy-pasteable block (or plain markdown bullets) so the user can drop it
+  straight into Discord.
