@@ -2522,6 +2522,28 @@ describe('/admin dashboard & API', () => {
     expect(html).not.toContain('&gt;1 in 1,000,000');
   });
 
+  test('rounds provisional SE up to avoid displaying SE 30 on /admin', () => {
+    const rby = db.getCurrentLadders().find(l => l.slot === 'rby')!;
+    const zero = db.getAgentBySlug('0-error')!;
+    db.setAgentLadders(zero.id, ['rby']);
+    const ver = db.createSubmission({
+      agentId: zero.id,
+      version: '9.1.0',
+      package: 'bundle',
+      url: 'https://example.com/zero-9.1.0.tar.gz',
+      sha256: 'c'.repeat(64),
+      ladderIds: [rby.id],
+      now: now - 3600,
+    });
+    db.applySubmissionStatus({versionId: ver.id, smokeStatus: 'passed', now: now - 3500});
+    const snap = admin.buildAdminSnapshot(db, 'scheibo', arenaHandle, now);
+    const item = snap.agents.find(a => a.agent.id === zero.id)!;
+    item.entries[0] = {...item.entries[0], se: 30.3, rankedAt: undefined};
+    const html = admin.renderAdminPage({snapshot: snap, allLadders: db.getLadders()});
+    expect(html).toContain('(SE 31)');
+    expect(html).not.toContain('(SE 30)');
+  });
+
   test('hides LIVE chips when idle or stale and renders init phase', () => {
     const idleSnap = admin.buildAdminSnapshot(db, 'scheibo', arenaHandle, now);
     expect(idleSnap.liveBattle).toBeUndefined();

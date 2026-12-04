@@ -299,7 +299,7 @@ function buildVersionDynamicStats(
         <>
           {' '}
           <span className='muted'>
-            (SE {Math.round(entry.se)} → ≤{RANKED_MAX_SE}
+            (SE {Math.ceil(entry.se)} → ≤{RANKED_MAX_SE}
             {projection.rankedAt !== undefined && (
               <> · est. <util.Time epoch={projection.rankedAt} format='date' /></>
             )}
@@ -992,7 +992,7 @@ function renderVersionsPane(opts: {
                               ? `~${proj.matchesPerDay.toFixed(1)}/d`
                               : (proj.ranked
                                 ? 'Ranked'
-                                : `SE ${Math.round(e.se)} → ≤${RANKED_MAX_SE}`)}
+                                : `SE ${Math.ceil(e.se)} → ≤${RANKED_MAX_SE}`)}
                           </span>
                         </div>
                         {proj.targets.map(t => (

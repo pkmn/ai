@@ -3071,7 +3071,7 @@ function renderProjectDetailPanel(
                       <td className='num'>
                         {e.matches}{' '}
                         <span className={ranked ? 'muted' : 'warn'}>
-                          ({ranked ? 'ranked' : `SE ${e.se.toFixed(0)}`})
+                          ({ranked ? 'ranked' : `SE ${Math.ceil(e.se)}`})
                         </span>
                       </td>
                       <td className='num'>
