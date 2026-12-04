@@ -7439,4 +7439,106 @@ describe('context-aware profile ladder deep links', () => {
       fs.rmSync(dir2, {recursive: true, force: true});
     }
   });
+
+  test('renders settling archive ETA and sibling upcoming open ETA', async () => {
+    const t0 = 1_760_000_000;
+    const now = t0 + 86400;
+    const d = new Database(':memory:', {now: t0});
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-settling-eta-'));
+    try {
+      d.syncLadders(undefined, t0);
+      d.syncProjectsFromYaml(
+        '- name: Alpha\n  active: 2026\n  arena: {qualified: true, owners: {al: al.1}}\n' +
+        '- name: Beta\n  active: 2026\n  arena: {qualified: true, owners: {be: be.2}}\n',
+        undefined,
+        t0
+      );
+      const rby = d.getActiveLadderBySlot('rby')!;
+      forceLadderActive(d, rby.id);
+      const alpha = d.getAgentBySlug('alpha')!;
+      const beta = d.getAgentBySlug('beta')!;
+      d.setAgentLadders('alpha', ['rby'], t0);
+      d.setAgentLadders('beta', ['rby'], t0);
+      const vA = d.createSubmission({
+        agentId: alpha.id, version: '1.0', package: 'bundle',
+        url: 'https://example.com/a.tar.gz', sha256: 'a'.repeat(64),
+        ladderIds: [rby.id], now: t0,
+      });
+      const vB = d.createSubmission({
+        agentId: beta.id, version: '1.0', package: 'bundle',
+        url: 'https://example.com/b.tar.gz', sha256: 'b'.repeat(64),
+        ladderIds: [rby.id], now: t0,
+      });
+      d.applySubmissionStatus({versionId: vA.id, smokeStatus: 'passed', now: t0 + 10});
+      d.applySubmissionStatus({versionId: vB.id, smokeStatus: 'passed', now: t0 + 10});
+      for (let i = 0; i < 6; i++) {
+        d.recordCompletedMatch({
+          match: {
+            id: `settle-m-${i}`, ladderId: rby.id, p1VersionId: vA.id, p2VersionId: vB.id,
+            seed: '1,2,3,4', game1Outcome: 'W', game2Outcome: 'L', category: 'WL',
+            game1Turns: 10, game2Turns: 10, game1EndReason: 'win', game2EndReason: 'win',
+            p1Game1PeakRam: 128, p1Game2PeakRam: 128, p2Game1PeakRam: 128, p2Game2PeakRam: 128,
+            p1Game1BankSeconds: 100, p1Game2BankSeconds: 100,
+            p2Game1BankSeconds: 100, p2Game2BankSeconds: 100,
+            p1Game1MeanTurnMillis: 10, p1Game2MeanTurnMillis: 10,
+            p2Game1MeanTurnMillis: 10, p2Game2MeanTurnMillis: 10,
+            completedAt: t0 + 1000 + i * 3600,
+          },
+        });
+      }
+      d.rotateLadder({
+        oldLadderId: rby.id,
+        archivedName: 'RBY (Season 1)',
+        next: {id: 'gen1ou20261201', name: 'RBY'},
+        now: now - 60,
+      });
+
+      const h2 = await startRenderHarness({db: d, publicDir: dir, now});
+      try {
+        const settlingHtml = await h2.getText(`/arena/ladders/${rby.id}/`);
+        expect(settlingHtml).toContain('class="ladder-status muted"');
+        expect(settlingHtml).toContain('<strong>Settling</strong>');
+        expect(settlingHtml).toContain('2 unsettled entries remaining');
+        expect(settlingHtml).toContain('est. archived');
+        expect(settlingHtml).toContain('href="/arena/ladders/rby/"');
+
+        const settlingJson = await h2.getJson<{
+          settlingEta?: {unsettledCount: number; matchesRemaining: number; estimatedAt?: number};
+        }>(`/arena/ladders/${rby.id}.json`);
+        expect(settlingJson.settlingEta?.unsettledCount).toBe(2);
+        expect(settlingJson.settlingEta?.matchesRemaining).toBeGreaterThan(0);
+        expect(settlingJson.settlingEta?.estimatedAt).toBeGreaterThan(now);
+
+        const upcomingHtml = await h2.getText('/arena/ladders/rby/');
+        expect(upcomingHtml).toContain('<strong>Upcoming</strong>');
+        expect(upcomingHtml).toContain('accepting entries (0/2 min)');
+        expect(upcomingHtml).toContain('expected to open after');
+        expect(upcomingHtml).toContain('RBY (Season 1)');
+
+        const upcomingJson = await h2.getJson<{
+          expectedOpenAfter?: {
+            ladderId: string;
+            name: string;
+            settlingEta: {estimatedAt?: number};
+          };
+        }>('/arena/ladders/rby.json');
+        expect(upcomingJson.expectedOpenAfter?.ladderId).toBe(rby.id);
+        expect(upcomingJson.expectedOpenAfter?.settlingEta.estimatedAt).toBeGreaterThan(now);
+
+        const hubHtml = await h2.getText('/arena/');
+        expect(hubHtml).toContain('(settling · est.');
+        const hubJson = await h2.getJson<{
+          archivedLadders: Array<{id: string; settlingEta?: {estimatedAt?: number}}>;
+        }>('/arena.json');
+        expect(
+          hubJson.archivedLadders.find(l => l.id === rby.id)?.settlingEta?.estimatedAt
+        ).toBeGreaterThan(now);
+      } finally {
+        await h2.close();
+      }
+    } finally {
+      d.close();
+      fs.rmSync(dir, {recursive: true, force: true});
+    }
+  });
 });

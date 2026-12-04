@@ -3027,10 +3027,19 @@ export interface LadderSnapshotPoint {
   matches: number;
 }
 
+export interface ExpectedOpenAfterSummary {
+  ladderId: string;
+  name: string;
+  href: string;
+  settlingEta: ratings.LadderSettlingEta;
+}
+
 export interface LadderDocument extends StandingsLadder {
   pairings: LadderPairingSummary[];
   snapshots: LadderSnapshotPoint[];
   stats?: stats.LadderData;
+  settlingEta?: ratings.LadderSettlingEta;
+  expectedOpenAfter?: ExpectedOpenAfterSummary;
 }
 
 export interface ArchivedLadderSummary {
@@ -3041,6 +3050,7 @@ export interface ArchivedLadderSummary {
   team: db.TeamMode;
   status: 'settling' | 'archived';
   archivedAt?: number;
+  settlingEta?: ratings.LadderSettlingEta;
   href: string;
   archiveHref?: string;
   teamsHref?: string;
@@ -4130,8 +4140,39 @@ function buildLadderDocument(opts: {
       nowSeconds: nowSec,
     })
     : undefined;
+
+  let settlingEta: ratings.LadderSettlingEta | undefined;
+  let expectedOpenAfter: ExpectedOpenAfterSummary | undefined;
+  if (l.status === 'settling') {
+    settlingEta = arena.projectArenaSettlingEtas(db, {
+      targetLadderIds: new Set([l.id]),
+      nowSeconds: nowSec,
+      preloaded: new Map([[l.id, {entries, pairs}]]),
+    }).get(l.id);
+  } else if (l.status === 'upcoming') {
+    const settlingSibling = db.getLadders().find(
+      s => s.slot === l.slot && s.status === 'settling'
+    );
+    if (settlingSibling) {
+      const siblingEta = arena.projectArenaSettlingEtas(db, {
+        targetLadderIds: new Set([settlingSibling.id]),
+        nowSeconds: nowSec,
+      }).get(settlingSibling.id);
+      if (siblingEta) {
+        expectedOpenAfter = {
+          ladderId: settlingSibling.id,
+          name: settlingSibling.name,
+          href: arena.ladderHref(settlingSibling),
+          settlingEta: siblingEta,
+        };
+      }
+    }
+  }
+
   return {
     ...standingsLadder,
+    ...(settlingEta ? {settlingEta} : {}),
+    ...(expectedOpenAfter ? {expectedOpenAfter} : {}),
     pairings: pairs.map(p => {
       const low = entryByVer.get(p.lowVersionId);
       const high = entryByVer.get(p.highVersionId);
@@ -4477,6 +4518,79 @@ function renderLadderHtml(opts: {
     </p>
   ) : undefined;
 
+  let ladderStatusNote: util.Child;
+  if (l.status === 'settling') {
+    const settlingEta = arena.projectArenaSettlingEtas(db, {
+      targetLadderIds: new Set([l.id]),
+      nowSeconds: nowSec,
+      preloaded: new Map([[l.id, {entries, pairs}]]),
+    }).get(l.id);
+    const upcomingSibling = slotSeasons.find(s => s.status === 'upcoming');
+    const unsettledCount = settlingEta?.unsettledCount ?? entries.filter(
+      e => (e.role === 'champion' || e.role === 'challenger') && e.settledAt === undefined
+    ).length;
+    const unsettledText =
+      `${unsettledCount} unsettled ${unsettledCount === 1 ? 'entry' : 'entries'} remaining`;
+    const matchCount = settlingEta?.matchesRemaining ?? 0;
+    const matchesText = `~${matchCount} ${matchCount === 1 ? 'match' : 'matches'}`;
+    ladderStatusNote = (
+      <p className='ladder-status muted'>
+        <strong>Settling</strong> — {unsettledText}
+        {settlingEta?.estimatedAt !== undefined ? (
+          <>
+            {' · est. archived '}
+            <util.Time epoch={settlingEta.estimatedAt} format='date' />
+            {matchCount > 0 && <> ({matchesText})</>}
+          </>
+        ) : matchCount > 0 ? (
+          <> ({matchesText} remaining)</>
+        ) : undefined}
+        {upcomingSibling && (
+          <>
+            {' · next: '}
+            <a href={arena.ladderHref(upcomingSibling)}>{upcomingSibling.name}</a>
+          </>
+        )}
+      </p>
+    );
+  } else if (l.status === 'upcoming') {
+    const settlingSibling = slotSeasons.find(s => s.status === 'settling');
+    const activeUpcoming = entries.filter(
+      e => e.role === 'champion' || e.role === 'challenger'
+    );
+    const distinctUpcoming = new Set(activeUpcoming.map(e => e.agentId)).size;
+    const readiness = distinctUpcoming < l.min
+      ? `accepting entries (${distinctUpcoming}/${l.min} min)`
+      : `${distinctUpcoming} entrants ready`;
+    if (settlingSibling) {
+      const siblingEta = arena.projectArenaSettlingEtas(db, {
+        targetLadderIds: new Set([settlingSibling.id]),
+        nowSeconds: nowSec,
+      }).get(settlingSibling.id);
+      ladderStatusNote = (
+        <p className='ladder-status muted'>
+          <strong>Upcoming</strong> — {readiness}
+          {' · expected to open after '}
+          <a href={arena.ladderHref(settlingSibling)}>{settlingSibling.name}</a>
+          {' settles'}
+          {siblingEta?.estimatedAt !== undefined && (
+            <>
+              {' (est. '}
+              <util.Time epoch={siblingEta.estimatedAt} format='date' />
+              {')'}
+            </>
+          )}
+        </p>
+      );
+    } else if (activeUpcoming.length > 0) {
+      ladderStatusNote = (
+        <p className='ladder-status muted'>
+          <strong>Upcoming</strong> — {readiness} before matchmaking begins
+        </p>
+      );
+    }
+  }
+
   const historyByMode = {
     active: renderHistorySection(l, selectedByMode.active, snapshots, nowSec, 'active'),
     best: renderHistorySection(l, selectedByMode.best, snapshots, nowSec, 'best'),
@@ -4530,6 +4644,7 @@ function renderLadderHtml(opts: {
           </li>
         </ul>
       </nav>
+      {ladderStatusNote}
       <section id='standings'>
         {(ladderLiveNote || !isUpcoming) && (
           <div className='ladder-bar'>
@@ -4657,6 +4772,14 @@ function buildStandingsDocument(opts: {
     jsonLadders[l.slot] = buildStandingsLadder(l, entries, pairs, l.slot, publicDir);
   }
 
+  const settlingPastIds = pastLadders.filter(l => l.status === 'settling').map(l => l.id);
+  const settlingEtas = settlingPastIds.length > 0
+    ? arena.projectArenaSettlingEtas(db, {
+      targetLadderIds: new Set(settlingPastIds),
+      nowSeconds: nowSec,
+    })
+    : new Map<string, ratings.LadderSettlingEta>();
+
   const archivedLadderSummaries: ArchivedLadderSummary[] = pastLadders.map(l => {
     bumpLatest(l.archivedAt);
     const urlEnc = encodeURIComponent(l.id);
@@ -4664,6 +4787,7 @@ function buildStandingsDocument(opts: {
     const teamsHref = arena.isPoolsLadderPublic(l)
       ? `/arena/ladders/${urlEnc}/teams.json`
       : undefined;
+    const settlingEta = l.status === 'settling' ? settlingEtas.get(l.id) : undefined;
     return {
       id: l.id,
       slot: l.slot,
@@ -4672,6 +4796,7 @@ function buildStandingsDocument(opts: {
       team: l.team,
       status: l.status as 'settling' | 'archived',
       archivedAt: l.archivedAt,
+      ...(settlingEta ? {settlingEta} : {}),
       href: `/arena/ladders/${urlEnc}/`,
       archiveHref: archive?.href,
       teamsHref,
@@ -4735,6 +4860,14 @@ function renderArenaHubHtml(opts: {
   const hubSummaries = db.getLadderHubSummaries();
   const lastCompletedByLadder = db.getLastCompletedAtByLadder();
   const arenaStats = stats.computeHubVitals(db, nowSec);
+
+  const settlingPastIds = pastLadders.filter(l => l.status === 'settling').map(l => l.id);
+  const settlingEtas = settlingPastIds.length > 0
+    ? arena.projectArenaSettlingEtas(db, {
+      targetLadderIds: new Set(settlingPastIds),
+      nowSeconds: nowSec,
+    })
+    : new Map<string, ratings.LadderSettlingEta>();
 
   const pastBySlot = new Map<string, db.LadderRow[]>();
   for (const l of pastLadders) {
@@ -4851,6 +4984,7 @@ function renderArenaHubHtml(opts: {
         <td className='num muted'>—</td>
       );
 
+      const pastSettlingEta = past.status === 'settling' ? settlingEtas.get(past.id) : undefined;
       ladderSummaryRows.push(
         <tr className='season-detail-row hide' data-season-for={l.slot}>
           <td className='season-name-cell'>
@@ -4858,8 +4992,23 @@ function renderArenaHubHtml(opts: {
               <strong><tt>{past.name}</tt></strong>
             </a>{' '}
             <span className='muted'>
-              (<util.Time epoch={past.createdAt} format='date' />{' \u2013 '}
-              <util.Time epoch={endTs} format='date' />)
+              {past.status === 'settling' ? (
+                <>
+                  (settling
+                  {pastSettlingEta?.estimatedAt !== undefined && (
+                    <>
+                      {' · est. '}
+                      <util.Time epoch={pastSettlingEta.estimatedAt} format='date' />
+                    </>
+                  )}
+                  )
+                </>
+              ) : (
+                <>
+                  (<util.Time epoch={past.createdAt} format='date' />{' \u2013 '}
+                  <util.Time epoch={endTs} format='date' />)
+                </>
+              )}
             </span>
           </td>
           {pastLeaderCell}

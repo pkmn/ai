@@ -47,6 +47,12 @@ h3 {
   display: none;
 }
 
+.ladder-status {
+  margin: -0.45rem 0 0.9rem;
+  font-size: 0.9em;
+  text-align: center;
+}
+
 .min-select {
   max-width: 100%;
   padding: 0.15rem 1.65rem 0.15rem 0.55rem;
