@@ -40,10 +40,10 @@ Run [`tools/shots.tsx`](../tools/shots.tsx) whenever editing TSX views, CSS, Djo
 scripts:
 
 ```sh
-npm run shots -- --list                          # list all 7 sections and 144 scenario names
+npm run shots -- --list                          # list all 7 sections and 145 scenario names
 npm run shots -- --baseline --only ladders,battles  # snapshot only affected states before edits
 npm run build && npm run shots -- --only ladders,battles # capture & diff targeted states (4 viewports x 2 themes)
-npm run shots -- --baseline && npm run shots     # full 144-state capture (for shared layout/global CSS)
+npm run shots -- --baseline && npm run shots     # full 145-state capture (for shared layout/global CSS)
 open .shots/index.html                           # inspect Visual Atlas
 npm run clean && npm test                        # remove mock artifacts from public/ afterward
 ```
@@ -62,7 +62,7 @@ substrings) to capture only affected states, and `--tolerance <px>` to relax pix
   is strict `0`-pixel outside viewers (unless `--tolerance` is passed) and tolerates up to `25%`
   sprite/animation variance inside unchanged viewer frames.
 
-**7 Atlas Sections (144 states):**
+**7 Atlas Sections (145 states):**
 1. **`static`:** Home (normal, signed-out default profile icon, manual Light/Dark theme overrides,
    `● LIVE` `#topbar`, and opened `#site-menu` dropdown), Background (`Under Construction`),
    Concepts + 5 subpages (`baselines`, `complexity`, `engines`, `protocol`, `variants`), Glossary,
@@ -92,7 +92,7 @@ substrings) to capture only affected states, and `--tolerance <px>` to relax pix
    provenance), expanded Matchmaking (`All` cross-ladder `Ladders` + `1`…`10` `Queue` + expanded
    formula definitions and format-scoped `VGC` `W/T/L` projection), live Singles
    `Game 2 / 2` w/ Game 1 `[Timeout]` & coarse live win% (default minimal orbs & opted-in `Show HP %` across live +
-   expanded history), live `RAND` + Showdown viewer (default `Win %` & switched `Depth` multi-metric `/info` chart), `RAND` focus-lock replay w/ 1-line `● LIVE`
+   expanded history), live `RAND` + Showdown viewer (default `Win %`, switched `Depth` multi-metric `/info` chart, & hovered arena-bundled randbats tooltip), `RAND` focus-lock replay w/ 1-line `● LIVE`
    ticker & `Return to live` button, expanded `RAND` & archived `VGC` replay rows
    (`Game 1`/`2`, revealed project authors + hashes), expanded `[Timeout]`/`[Crash]`/clean rows,
    format filter, Page 2, `Idle`, `Smoke Testing`, `Stale`, empty history.

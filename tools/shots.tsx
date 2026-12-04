@@ -1511,6 +1511,32 @@ export function buildScenarios(wikiSha: string): Scenario[] {
       },
     },
     {
+      name: 'arena-battles-rand-tooltip',
+      section: 'battles',
+      title: 'Live (RAND Tooltip)',
+      path: '/arena/battles/',
+      setup: fixture => {
+        fixture.arenaHandle.setLiveState(randLiveState);
+        return () => {
+          fixture.arenaHandle.setLiveState(fixture.defaultLiveState);
+        };
+      },
+      act: async page => {
+        const frameHandle = await page.locator('#ps-viewer-frame').elementHandle();
+        const frame = frameHandle ? await frameHandle.contentFrame() : undefined;
+        if (!frame) return;
+        await waitForViewerReady(frame);
+        const target = frame.locator('.has-tooltip[data-tooltip="activepokemon|1|0"]');
+        await target.hover();
+        await frame.waitForSelector('#tooltipwrapper .tooltip .randbats-tooltip', {timeout: 5000});
+        // Hold via `pointerdown` to trigger Showdown's built-in tooltip lock so viewport
+        // scrolling in `waitForViewerFrames` does not dismiss the hovered tooltip via `mouseout`,
+        // without firing a click on `#tooltipwrapper` on narrow viewports.
+        await target.dispatchEvent('pointerdown');
+        await frame.waitForSelector('#tooltipwrapper.tooltip-locked .tooltip', {timeout: 5000});
+      },
+    },
+    {
       name: 'arena-battles-rand-focus-lock',
       section: 'battles',
       title: 'Live (RAND Focus-Lock)',
