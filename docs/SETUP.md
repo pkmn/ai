@@ -38,23 +38,28 @@ PQ SSH, and enable `ufw`:
 
 ```sh
 adduser pkmn
+usermod -a -G systemd-journal pkmn
 mkdir -m 700 ~pkmn/.ssh
 cp ~/.ssh/authorized_keys ~pkmn/.ssh/authorized_keys
 printf 'KexAlgorithms ^mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com\n' > ~pkmn/.ssh/config
-chmod 600 ~pkmn/.ssh/authorized_keys ~pkmn/.ssh/config && chown -R pkmn:pkmn ~pkmn/.ssh
+printf 'allow-git=all\n' > ~pkmn/.npmrc
+chmod 600 ~pkmn/.ssh/authorized_keys ~pkmn/.ssh/config ~pkmn/.npmrc && chown -R pkmn:pkmn ~pkmn/.ssh ~pkmn/.npmrc
 ```
 
 Regenerate SSH host keys as **RSA-4096** and **ECDSA P-384** (removing any legacy DSA or 256-bit ECC
-`ed25519`/P-256 host keys) and install `/etc/ssh/sshd_config.d/10-pqc-hardening.conf` enforcing
-key-only auth and hybrid PQ key exchange:
+`ed25519`/P-256 host keys, plus any cloud-init SSH drop-ins that re-enable password auth) and
+install `/etc/ssh/sshd_config.d/10-pqc-hardening.conf` enforcing key-only auth and hybrid PQ key
+exchange:
 
 ```sh
-rm -f /etc/ssh/ssh_host_*_key*
+rm -f /etc/ssh/ssh_host_*_key* /etc/ssh/sshd_config.d/*cloud-init*.conf
 ssh-keygen -t rsa -b 4096 -N "" -f /etc/ssh/ssh_host_rsa_key
 ssh-keygen -t ecdsa -b 384 -N "" -f /etc/ssh/ssh_host_ecdsa_key
 cat <<'EOF' > /etc/ssh/sshd_config.d/10-pqc-hardening.conf
 PasswordAuthentication no
+KbdInteractiveAuthentication no
 PubkeyAuthentication yes
+PermitRootLogin no
 AuthorizedKeysFile .ssh/authorized_keys
 KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com
 HostKey /etc/ssh/ssh_host_rsa_key
@@ -189,12 +194,22 @@ su - pkmn -c 'git clone https://github.com/pkmn/ai.git /home/pkmn/ai'
 ```
 
 As `root`, grant `pkmn` scoped `sudo` in `/etc/sudoers.d/pkmn` (`visudo -f /etc/sudoers.d/pkmn`;
+Ubuntu 26.04's `sudo-rs` rejects argument wildcards, so list each `service` action explicitly;
 `pkmn.ai-server.service` runs with `NoNewPrivileges=yes` and `ProtectHome=read-only` so the web
 process itself cannot invoke `sudo` or edit `config/*`):
 
 ```sudoers
-pkmn ALL=(root) NOPASSWD: /usr/sbin/nginx -t,/usr/sbin/service nginx reload,/usr/bin/systemctl daemon-reload,/usr/sbin/service pkmn.* *
+pkmn ALL=(root) NOPASSWD: \
+  /usr/sbin/nginx -t, \
+  /usr/sbin/service nginx reload, \
+  /usr/bin/systemctl daemon-reload, \
+  /usr/sbin/service pkmn.ai-server start, \
+  /usr/sbin/service pkmn.ai-server stop, \
+  /usr/sbin/service pkmn.ai-server restart, \
+  /usr/sbin/service pkmn.ai-server reload
 ```
+
+*(If `pkmn.cc-links.service` is co-hosted on the same VPS, append its explicit `start`/`stop`/`restart`/`reload` entries as well.)*
 
 Enable `systemd` units (`pkmn.ai-server.service`, `pkmn.ai-backup.service`, `pkmn.ai-backup.timer`)
 and run the initial deploy:
