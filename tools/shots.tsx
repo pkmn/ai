@@ -156,7 +156,7 @@ function withSavepoint(
 
 function setupRotatedSeasons(
   fixture: Fixture,
-  mode: 'settling' | 'archived' | 'both'
+  mode: 'settling' | 'archived' | 'both' | 'rotating'
 ): () => void {
   const archiveDir = path.join(fixture.publicDir, 'arena', 'ladders', VGC_LADDER_ID);
   const privateDir = path.join(fixture.publicDir, 'arena', 'ladders', '.private', VGC_LADDER_ID);
@@ -167,37 +167,52 @@ function setupRotatedSeasons(
   return withSavepoint(
     fixture,
     raw => {
+      const nextStatus = mode === 'rotating' ? 'upcoming' : 'active';
       raw.prepare(
         `INSERT INTO ladders (
           id, slot, name, format, version, team, status, min, teams, created_at
-        ) VALUES (?, 'vgc', 'VGC', 'gen9championsvgc2026regmd', '0.11.0', 'pools', 'active',
+        ) VALUES (?, 'vgc', 'VGC', 'gen9championsvgc2026regmd', '0.11.0', 'pools', ?,
           4, 20, ?)`
-      ).run('gen9championsvgc2026regmd', NOW_SECONDS - 600);
-      raw.prepare(
-        `INSERT INTO ladder_entries (
-          ladder_id, version_id, role, is_anchor, retired_at, elo, se, lcb, gxe,
-          rank_current, rank_min, rank_max, matches, ww, wt, split, tl, ll,
-          current_win_streak, current_loss_streak, max_win_streak, max_loss_streak,
-          best_rank, best_rank_at, max_lcb, max_elo, max_elo_se, max_elo_at,
-          max_gxe, max_gxe_at, top1_entered_at, top1_max_streak_seconds, top1_total_seconds,
-          top10_entered_at, top10_max_streak_seconds, top10_total_seconds,
-          top100_entered_at, top100_max_streak_seconds, top100_total_seconds,
-          mean_init_millis, mean_team_preview_millis, team_preview_matches,
-          mean_turn_millis, mean_ram, peak_ram, settled_at
-        )
-        SELECT
-          'gen9championsvgc2026regmd', version_id, role, is_anchor, retired_at, elo, se, lcb, gxe,
-          rank_current, rank_min, rank_max, matches, ww, wt, split, tl, ll,
-          current_win_streak, current_loss_streak, max_win_streak, max_loss_streak,
-          best_rank, best_rank_at, max_lcb, max_elo, max_elo_se, max_elo_at,
-          max_gxe, max_gxe_at, top1_entered_at, top1_max_streak_seconds, top1_total_seconds,
-          top10_entered_at, top10_max_streak_seconds, top10_total_seconds,
-          top100_entered_at, top100_max_streak_seconds, top100_total_seconds,
-          mean_init_millis, mean_team_preview_millis, team_preview_matches,
-          mean_turn_millis, mean_ram, peak_ram, settled_at
-        FROM ladder_entries
-        WHERE ladder_id = ?`
-      ).run(VGC_LADDER_ID);
+      ).run('gen9championsvgc2026regmd', nextStatus, NOW_SECONDS - 600);
+      if (mode === 'rotating') {
+        raw.prepare(
+          `INSERT INTO ladder_entries (
+            ladder_id, version_id, role, is_anchor, elo, se, lcb, gxe, matches
+          )
+          SELECT
+            'gen9championsvgc2026regmd', version_id, 'champion', 0, 1500, 350, 814, 50, 0
+          FROM ladder_entries
+          WHERE ladder_id = ? AND role = 'champion'
+          ORDER BY lcb DESC
+          LIMIT 2`
+        ).run(VGC_LADDER_ID);
+      } else {
+        raw.prepare(
+          `INSERT INTO ladder_entries (
+            ladder_id, version_id, role, is_anchor, retired_at, elo, se, lcb, gxe,
+            rank_current, rank_min, rank_max, matches, ww, wt, split, tl, ll,
+            current_win_streak, current_loss_streak, max_win_streak, max_loss_streak,
+            best_rank, best_rank_at, max_lcb, max_elo, max_elo_se, max_elo_at,
+            max_gxe, max_gxe_at, top1_entered_at, top1_max_streak_seconds, top1_total_seconds,
+            top10_entered_at, top10_max_streak_seconds, top10_total_seconds,
+            top100_entered_at, top100_max_streak_seconds, top100_total_seconds,
+            mean_init_millis, mean_team_preview_millis, team_preview_matches,
+            mean_turn_millis, mean_ram, peak_ram, settled_at
+          )
+          SELECT
+            'gen9championsvgc2026regmd', version_id, role, is_anchor, retired_at, elo, se, lcb, gxe,
+            rank_current, rank_min, rank_max, matches, ww, wt, split, tl, ll,
+            current_win_streak, current_loss_streak, max_win_streak, max_loss_streak,
+            best_rank, best_rank_at, max_lcb, max_elo, max_elo_se, max_elo_at,
+            max_gxe, max_gxe_at, top1_entered_at, top1_max_streak_seconds, top1_total_seconds,
+            top10_entered_at, top10_max_streak_seconds, top10_total_seconds,
+            top100_entered_at, top100_max_streak_seconds, top100_total_seconds,
+            mean_init_millis, mean_team_preview_millis, team_preview_matches,
+            mean_turn_millis, mean_ram, peak_ram, settled_at
+          FROM ladder_entries
+          WHERE ladder_id = ?`
+        ).run(VGC_LADDER_ID);
+      }
 
       if (mode === 'both') {
         raw.prepare(
@@ -245,6 +260,17 @@ function setupRotatedSeasons(
            SET role = 'retired', retired_at = ?
            WHERE ladder_id = ? AND role IN ('champion', 'challenger')`
         ).run(NOW_SECONDS - 3600, VGC_LADDER_ID);
+      } else {
+        // Ensure at least one active entrant remains unsettled so settling ETA renders in shots.
+        raw.prepare(
+          `UPDATE ladder_entries
+           SET matches = 15, se = 42, settled_at = NULL
+           WHERE ladder_id = ? AND version_id = (
+             SELECT version_id FROM ladder_entries
+             WHERE ladder_id = ? AND role IN ('champion', 'challenger')
+             ORDER BY lcb ASC LIMIT 1
+           )`
+        ).run(VGC_LADDER_ID, VGC_LADDER_ID);
       }
     },
     () => {
@@ -1068,6 +1094,13 @@ export function buildScenarios(wikiSha: string): Scenario[] {
       title: 'VGC (Settling)',
       path: `/arena/ladders/${VGC_LADDER_ID}/`,
       setup: fixture => setupRotatedSeasons(fixture, 'settling'),
+    },
+    {
+      name: 'arena-ladder-upcoming-rotating',
+      section: 'ladders',
+      title: 'VGC (Upcoming — Rotating)',
+      path: '/arena/ladders/vgc/',
+      setup: fixture => setupRotatedSeasons(fixture, 'rotating'),
     },
     {
       name: 'arena-ladder-archived',
