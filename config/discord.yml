@@ -16,10 +16,10 @@ pins:
 # External vgc.bot / pkmn.bot partner leaderboard role sync (VGC_BOT_TOKEN).
 # Native pkmn.ai arena roles use config/ladders.yml (discord) and SQLite developers.discord_id.
 ladders:
-  gen9championsvgc2026regmcots: '1563706041223352363'
-  gen9championsvgc2026regmcotsrandom: '1563707260398608425'
-  gen9championsvgc2026regmc: '1563707027287576638'
-  gen9championsvgc2026regmcrandom: '1563707085424693328'
+  gen9championsvgc2026regmdots: '1563706041223352363'
+  gen9championsvgc2026regmdotsrandom: '1563707260398608425'
+  gen9championsvgc2026regmd: '1563707027287576638'
+  gen9championsvgc2026regmdrandom: '1563707085424693328'
   gen9ou: '1564121103813845012'
   gen9randombattle: '1564121197069733928'
   gen3ou: '1564120942932664453'
