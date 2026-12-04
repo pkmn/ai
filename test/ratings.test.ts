@@ -1942,6 +1942,32 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
     expect(eta.estimatedAt).toBeUndefined();
   });
 
+  test('projectArenaPrecisionReport finishes settling rollout in full mode', () => {
+    const now = 1_762_800_000;
+    const report = ratings.projectArenaPrecisionReport({
+      ladders: [{
+        id: 'vgc-settle-full',
+        status: 'settling',
+        minAgents: 2,
+        lastMatchNumber: 20,
+        secondsPerMatch: 3600,
+        agents: [
+          {versionId: 1, agentId: 1, elo: 1500, se: 42, matches: 15, isAnchor: true},
+          {versionId: 2, agentId: 2, elo: 1600, se: 24, matches: 45, rankedAt: now - 86400},
+        ],
+        pairMatches: [],
+      }],
+      globalMatchCount: 20,
+      nowSeconds: now,
+      targets: [{ci95: 80}],
+    });
+    const eta = report.settling.get('vgc-settle-full')!;
+    expect(eta.provisionalCount).toBe(1);
+    expect(eta.matchesRemaining).toBeGreaterThan(0);
+    expect(eta.estimatedDays).toBeCloseTo(eta.matchesRemaining / 24, 5);
+    expect(eta.estimatedAt).toBe(now + Math.round(eta.estimatedDays! * 86400));
+  });
+
   test('matches client matchmaking simulator Elo, SE, sigmaTau, tieKappa, and infoGain', () => {
     const mkLadder = (
       id: string,

@@ -2577,10 +2577,8 @@ export function projectArenaPrecisionReport(
   const allTrackedSatisfied = (): boolean => {
     for (const sim of trackedSims) {
       if (sim.done) continue;
-      if (mode === 'settling') {
-        if (sim.ladder.status === 'settling') return false;
-        continue;
-      }
+      if (sim.ladder.status === 'settling') return false;
+      if (mode === 'settling') continue;
       for (const tr of sim.trackers) {
         if (!tr) continue;
         if (tr.pendingTargets > 0) return false;
