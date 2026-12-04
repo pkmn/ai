@@ -15,8 +15,8 @@ function mulberry32(seed: number): () => number {
 function logPosterior(
   theta: Float64Array,
   pairs: ratings.PairMatchCounts[],
-  nu0: number,
-  nu1: number,
+  sigmaTau: number,
+  tieKappa: number,
   priorEloStd = 350
 ): number {
   const priorSigma = priorEloStd / ratings.ELO_SCALE;
@@ -28,15 +28,12 @@ function logPosterior(
   for (const p of pairs) {
     const N = p.ww + p.wt + p.split + p.tl + p.ll;
     if (N === 0) continue;
-    const Y = p.ww + 0.5 * p.wt - 0.5 * p.tl - p.ll;
-    const d = theta[p.i] - theta[p.j];
-    const Z =
-      Math.exp(d) +
-      nu1 * Math.exp(0.5 * d) +
-      nu0 +
-      nu1 * Math.exp(-0.5 * d) +
-      Math.exp(-d);
-    val += Y * d - N * Math.log(Z);
+    const m = ratings.matchCategoryMoments(theta[p.i] - theta[p.j], sigmaTau, tieKappa);
+    if (p.ww > 0) val += p.ww * Math.log(m.pWW);
+    if (p.wt > 0) val += p.wt * Math.log(m.pWT);
+    if (p.split > 0) val += p.split * Math.log(m.pSplit);
+    if (p.tl > 0) val += p.tl * Math.log(m.pTL);
+    if (p.ll > 0) val += p.ll * Math.log(m.pLL);
   }
   return val;
 }
@@ -50,15 +47,17 @@ const ASYMMETRIC_PAIRS: ratings.PairMatchCounts[] = [
   {i: 2, j: 3, ww: 16, wt: 1, split: 11, tl: 2, ll: 5},
 ];
 
-describe('Generalized Davidson MAP rating solver', () => {
+describe('Random-Effects Logistic MAP rating solver', () => {
   test('handles empty zero-entry ladders', () => {
-    const empty = ratings.computeDavidsonRatings(0, []);
+    const empty = ratings.computeLadderRatings(0, []);
     expect(empty.elo).toHaveLength(0);
     expect(empty.covariance).toHaveLength(0);
+    expect(empty.sigmaTau).toBe(0);
+    expect(empty.tieKappa).toBe(0);
   });
 
   test('keeps zero-match entrants at the N(1500, 350^2) prior', () => {
-    const unplayed = ratings.computeDavidsonRatings(4, [], {anchorIndex: 0});
+    const unplayed = ratings.computeLadderRatings(4, [], {anchorIndex: 0});
     for (let i = 0; i < 4; i++) {
       expect(unplayed.theta[i]).toBeCloseTo(0, 10);
       expect(unplayed.elo[i]).toBeCloseTo(1500, 10);
@@ -70,12 +69,98 @@ describe('Generalized Davidson MAP rating solver', () => {
           .toBeCloseTo(0.5, 10);
       }
     }
-    expect(unplayed.nu0).toBe(2.0);
-    expect(unplayed.nu1).toBe(0);
+    expect(unplayed.sigmaTau).toBe(0);
+    expect(unplayed.tieKappa).toBe(0);
+  });
+
+  test('reduces identically to independent Bradley-Terry at sigmaTau = 0, tieKappa = 0', () => {
+    for (const d of [-3.0, -1.25, -0.4, 0, 0.4, 1.25, 3.0]) {
+      const m = ratings.matchCategoryMoments(d, 0, 0);
+      const e1 = Math.exp(d);
+      const em1 = 1 / e1;
+      const Z = e1 + 2 + em1;
+      expect(m.pWW).toBeCloseTo(e1 / Z, 10);
+      expect(m.pWT).toBe(0);
+      expect(m.pSplit).toBeCloseTo(2 / Z, 10);
+      expect(m.pTL).toBe(0);
+      expect(m.pLL).toBeCloseTo(em1 / Z, 10);
+      const mu = (e1 - em1) / Z;
+      const v = (e1 + em1) / Z - mu * mu;
+      expect(ratings.expectedMatchScore(d, 0, 0)).toBeCloseTo(0.5 + 0.5 * mu, 10);
+      expect(ratings.matchScoreVariance(d, 0, 0)).toBeCloseTo(v, 10);
+    }
+    // Sweep-heavy pairs force sigmaTau = 0 and tieKappa = 0, matching independent BT MAP exactly.
+    const btPairs: ratings.PairMatchCounts[] = [
+      {i: 0, j: 1, ww: 18, wt: 0, split: 8, tl: 0, ll: 4},
+      {i: 1, j: 2, ww: 15, wt: 0, split: 10, tl: 0, ll: 5},
+      {i: 0, j: 2, ww: 25, wt: 0, split: 3, tl: 0, ll: 2},
+    ];
+    const res = ratings.computeLadderRatings(3, btPairs, {anchorIndex: 1});
+    expect(res.sigmaTau).toBe(0);
+    expect(res.tieKappa).toBe(0);
+    // Verify KKT gradient = 0 under exact independent BT log-likelihood (nu0 = 2, nu1 = 0).
+    let mean = 0;
+    for (let i = 0; i < 3; i++) mean += res.theta[i];
+    mean /= 3;
+    const t0 = res.theta.map(v => v - mean);
+    const priorPrec = 1 / Math.pow(350 / ratings.ELO_SCALE, 2);
+    for (let idx = 0; idx < 3; idx++) {
+      let g = -priorPrec * t0[idx];
+      for (const p of btPairs) {
+        if (p.i !== idx && p.j !== idx) continue;
+        const d = t0[p.i] - t0[p.j];
+        const y = p.ww - p.ll;
+        const n = p.ww + p.split + p.ll;
+        const mu = (Math.exp(d) - Math.exp(-d)) / (Math.exp(d) + 2 + Math.exp(-d));
+        g += (p.i === idx ? 1 : -1) * (y - n * mu);
+      }
+      expect(Math.abs(g)).toBeLessThan(1e-10);
+    }
+  });
+
+  test('matches central finite-difference gradient & Hessian across sigmaTau and tieKappa', () => {
+    const eps = 1e-5;
+    for (const sigmaTau of [0, 0.8, 1.5]) {
+      for (const tieKappa of [0, 0.05]) {
+        for (const d of [-3.0, -1.0, 0, 1.0, 3.0]) {
+          const m = ratings.matchCategoryMoments(d, sigmaTau, tieKappa);
+          const mp = ratings.matchCategoryMoments(d + eps, sigmaTau, tieKappa);
+          const mm = ratings.matchCategoryMoments(d - eps, sigmaTau, tieKappa);
+          expect(m.pWW + m.pWT + m.pSplit + m.pTL + m.pLL).toBeCloseTo(1, 12);
+          const cats = tieKappa > 0
+            ? (['WW', 'WT', 'Split', 'TL', 'LL'] as const)
+            : (['WW', 'Split', 'LL'] as const);
+          for (const c of cats) {
+            const p = m[`p${c}`];
+            const pp = mp[`p${c}`];
+            const pm = mm[`p${c}`];
+            const fdG = (Math.log(pp) - Math.log(pm)) / (2 * eps);
+            const fdH = -(mp[`g${c}`] - mm[`g${c}`]) / (2 * eps);
+            expect(Math.abs(m[`g${c}`] - fdG)).toBeLessThan(1e-6);
+            expect(Math.abs(m[`h${c}`] - fdH)).toBeLessThan(1e-6);
+            expect(p).toBeGreaterThan(0);
+          }
+        }
+      }
+    }
+  });
+
+  test('preserves strict log-concavity (h_c > 0) across delta and sigmaTau', () => {
+    for (const sigmaTau of [0, 0.5, 1.2, 2.0, 3.0]) {
+      for (const tieKappa of [0, 0.05, 0.25]) {
+        for (let d = -4; d <= 4; d += 0.5) {
+          const m = ratings.matchCategoryMoments(d, sigmaTau, tieKappa);
+          const curvatures = tieKappa > 0
+            ? [m.hWW, m.hWT, m.hSplit, m.hTL, m.hLL]
+            : [m.hWW, m.hSplit, m.hLL];
+          expect(Math.min(...curvatures)).toBeGreaterThan(0);
+        }
+      }
+    }
   });
 
   test('satisfies first-order KKT optimality (grad = 0) on asymmetric 5-category data', () => {
-    const res = ratings.computeDavidsonRatings(4, ASYMMETRIC_PAIRS, {anchorIndex: 2});
+    const res = ratings.computeLadderRatings(4, ASYMMETRIC_PAIRS, {anchorIndex: 2});
 
     let mean = 0;
     for (let i = 0; i < 4; i++) mean += res.theta[i];
@@ -89,15 +174,15 @@ describe('Generalized Davidson MAP rating solver', () => {
       plus[i] += eps;
       minus[i] -= eps;
       const fdGrad =
-        (logPosterior(plus, ASYMMETRIC_PAIRS, res.nu0, res.nu1) -
-          logPosterior(minus, ASYMMETRIC_PAIRS, res.nu0, res.nu1)) /
+        (logPosterior(plus, ASYMMETRIC_PAIRS, res.sigmaTau, res.tieKappa) -
+          logPosterior(minus, ASYMMETRIC_PAIRS, res.sigmaTau, res.tieKappa)) /
         (2 * eps);
       expect(Math.abs(fdGrad)).toBeLessThan(1e-7);
     }
   });
 
   test('matches finite-difference inverse Hessian on zero-sum contrast vectors', () => {
-    const res = ratings.computeDavidsonRatings(4, ASYMMETRIC_PAIRS, {anchorIndex: 2});
+    const res = ratings.computeLadderRatings(4, ASYMMETRIC_PAIRS, {anchorIndex: 2});
 
     let mean = 0;
     for (let i = 0; i < 4; i++) mean += res.theta[i];
@@ -106,7 +191,7 @@ describe('Generalized Davidson MAP rating solver', () => {
 
     const eps2 = 1e-4;
     const Hfd = new Float64Array(16);
-    const f0 = logPosterior(thetaZeroMean, ASYMMETRIC_PAIRS, res.nu0, res.nu1);
+    const f0 = logPosterior(thetaZeroMean, ASYMMETRIC_PAIRS, res.sigmaTau, res.tieKappa);
     for (let i = 0; i < 4; i++) {
       for (let j = i; j < 4; j++) {
         if (i === j) {
@@ -115,9 +200,9 @@ describe('Generalized Davidson MAP rating solver', () => {
           p[i] += eps2;
           m[i] -= eps2;
           const d2 =
-            (logPosterior(p, ASYMMETRIC_PAIRS, res.nu0, res.nu1) -
+            (logPosterior(p, ASYMMETRIC_PAIRS, res.sigmaTau, res.tieKappa) -
               2 * f0 +
-              logPosterior(m, ASYMMETRIC_PAIRS, res.nu0, res.nu1)) /
+              logPosterior(m, ASYMMETRIC_PAIRS, res.sigmaTau, res.tieKappa)) /
             (eps2 * eps2);
           Hfd[i * 4 + i] = -d2;
         } else {
@@ -130,10 +215,10 @@ describe('Generalized Davidson MAP rating solver', () => {
           mp[i] -= eps2; mp[j] += eps2;
           mm[i] -= eps2; mm[j] -= eps2;
           const d2 =
-            (logPosterior(pp, ASYMMETRIC_PAIRS, res.nu0, res.nu1) -
-              logPosterior(pm, ASYMMETRIC_PAIRS, res.nu0, res.nu1) -
-              logPosterior(mp, ASYMMETRIC_PAIRS, res.nu0, res.nu1) +
-              logPosterior(mm, ASYMMETRIC_PAIRS, res.nu0, res.nu1)) /
+            (logPosterior(pp, ASYMMETRIC_PAIRS, res.sigmaTau, res.tieKappa) -
+              logPosterior(pm, ASYMMETRIC_PAIRS, res.sigmaTau, res.tieKappa) -
+              logPosterior(mp, ASYMMETRIC_PAIRS, res.sigmaTau, res.tieKappa) +
+              logPosterior(mm, ASYMMETRIC_PAIRS, res.sigmaTau, res.tieKappa)) /
             (4 * eps2 * eps2);
           Hfd[i * 4 + j] = -d2;
           Hfd[j * 4 + i] = -d2;
@@ -158,15 +243,133 @@ describe('Generalized Davidson MAP rating solver', () => {
     }
   });
 
+  test('asymptotically recovers ratings, sigmaTau, and tieKappa under Gaussian spread', () => {
+    const trueElos = [1300, 1500, 1700, 1900];
+    const trueSigmaTau = 200 / ratings.ELO_SCALE;
+    const scale = 10000;
+    const pairs: ratings.PairMatchCounts[] = [];
+    for (let i = 0; i < trueElos.length; i++) {
+      for (let j = i + 1; j < trueElos.length; j++) {
+        const d = (trueElos[i] - trueElos[j]) / ratings.ELO_SCALE;
+        const m = ratings.matchCategoryMoments(d, trueSigmaTau, 0);
+        pairs.push({
+          i,
+          j,
+          ww: scale * m.pWW,
+          wt: 0,
+          split: scale * m.pSplit,
+          tl: 0,
+          ll: scale * m.pLL,
+        });
+      }
+    }
+    const res = ratings.computeLadderRatings(4, pairs, {anchorIndex: 1});
+    for (let i = 0; i < 4; i++) {
+      expect(Math.abs(res.elo[i] - trueElos[i])).toBeLessThan(2);
+    }
+    expect(Math.abs(res.sigmaTau * ratings.ELO_SCALE - 200)).toBeLessThan(5);
+    expect(res.tieKappa).toBe(0);
+
+    // Also verify joint recovery with non-zero tieKappa and estimateIndexedParams parity.
+    const trueKappa = 0.08;
+    const tiedPairs: ratings.PairMatchCounts[] = [];
+    for (let i = 0; i < trueElos.length; i++) {
+      for (let j = i + 1; j < trueElos.length; j++) {
+        const d = (trueElos[i] - trueElos[j]) / ratings.ELO_SCALE;
+        const m = ratings.matchCategoryMoments(d, trueSigmaTau, trueKappa);
+        tiedPairs.push({
+          i,
+          j,
+          ww: scale * m.pWW,
+          wt: scale * m.pWT,
+          split: scale * m.pSplit,
+          tl: scale * m.pTL,
+          ll: scale * m.pLL,
+        });
+      }
+    }
+    const resTied = ratings.computeLadderRatings(4, tiedPairs, {anchorIndex: 1});
+    for (let i = 0; i < 4; i++) {
+      expect(Math.abs(resTied.elo[i] - trueElos[i])).toBeLessThan(2);
+    }
+    expect(Math.abs(resTied.sigmaTau * ratings.ELO_SCALE - 200)).toBeLessThan(5);
+    expect(Math.abs(resTied.tieKappa - trueKappa)).toBeLessThan(0.002);
+
+    const indexed = ratings.estimateIndexedParams(
+      trueElos.map((_, idx) => ({versionId: idx + 1, elo: resTied.elo[idx]})),
+      tiedPairs.map(p => ({
+        lowVersionId: p.i + 1,
+        highVersionId: p.j + 1,
+        ww: p.ww,
+        wt: p.wt,
+        split: p.split,
+        tl: p.tl,
+        ll: p.ll,
+      }))
+    );
+    expect(Math.abs(indexed.sigmaTau - resTied.sigmaTau)).toBeLessThan(0.01);
+    expect(Math.abs(indexed.tieKappa - resTied.tieKappa)).toBeLessThan(0.002);
+  });
+
+  test('resists pools sabotage / auto-split inflation on polarizing team matchups', () => {
+    const trueElos = [1300, 1500, 1550, 1600, 1650, 1700];
+    const tauBig = 500 / ratings.ELO_SCALE;
+    const tauSmall = 100 / ratings.ELO_SCALE;
+    const scale = 1000;
+    const pairs: ratings.PairMatchCounts[] = [];
+    for (let i = 0; i < trueElos.length; i++) {
+      for (let j = i + 1; j < trueElos.length; j++) {
+        const d = (trueElos[i] - trueElos[j]) / ratings.ELO_SCALE;
+        const mix = (tau: number, w: number) => {
+          const D = 2 * Math.cosh(d) + 2 * Math.cosh(tau);
+          return [
+            (w * Math.exp(d)) / D,
+            (w * 2 * Math.cosh(tau)) / D,
+            (w * Math.exp(-d)) / D,
+          ];
+        };
+        const big = mix(tauBig, 1 / 3);
+        const small = mix(tauSmall, 2 / 3);
+        pairs.push({
+          i,
+          j,
+          ww: scale * (big[0] + small[0]),
+          wt: 0,
+          split: scale * (big[1] + small[1]),
+          tl: 0,
+          ll: scale * (big[2] + small[2]),
+        });
+      }
+    }
+    const res = ratings.computeLadderRatings(6, pairs, {anchorIndex: 1});
+    const saboteurInflation = res.elo[0] - trueElos[0];
+    expect(saboteurInflation).toBeLessThan(10);
+    expect(saboteurInflation).toBeGreaterThan(-5);
+  });
+
+  test('keeps sigmaTau bounded and finite on tiny split-only samples (0W-3T-0L)', () => {
+    const res = ratings.computeLadderRatings(2, [
+      {i: 0, j: 1, ww: 0, wt: 0, split: 3, tl: 0, ll: 0},
+    ], {anchorIndex: 0});
+    expect(Number.isFinite(res.sigmaTau)).toBe(true);
+    expect(res.sigmaTau).toBeGreaterThan(0);
+    expect(res.sigmaTau).toBeLessThan(1.5);
+    expect(res.tieKappa).toBe(0);
+    expect(res.elo[0]).toBeCloseTo(1500, 8);
+    expect(res.elo[1]).toBeCloseTo(1500, 8);
+    expect(Number.isFinite(res.eloStd[0])).toBe(true);
+    expect(Number.isFinite(res.eloStd[1])).toBe(true);
+  });
+
   test('preserves relative ratings under anchor or warm-start shifts', () => {
     const pairs: ratings.PairMatchCounts[] = [
       {i: 0, j: 1, ww: 24, wt: 2, split: 8, tl: 0, ll: 2},
       {i: 1, j: 2, ww: 20, wt: 1, split: 10, tl: 1, ll: 4},
       {i: 0, j: 2, ww: 30, wt: 0, split: 4, tl: 0, ll: 0},
     ];
-    const anchor0 = ratings.computeDavidsonRatings(3, pairs, {anchorIndex: 0});
-    const anchor1 = ratings.computeDavidsonRatings(3, pairs, {anchorIndex: 1});
-    const warmShifted = ratings.computeDavidsonRatings(3, pairs, {
+    const anchor0 = ratings.computeLadderRatings(3, pairs, {anchorIndex: 0});
+    const anchor1 = ratings.computeLadderRatings(3, pairs, {anchorIndex: 1});
+    const warmShifted = ratings.computeLadderRatings(3, pairs, {
       anchorIndex: 1,
       warmStartTheta: new Float64Array([4.5, -2.0, -9.0]),
     });
@@ -191,13 +394,13 @@ describe('Generalized Davidson MAP rating solver', () => {
       {i: 1, j: 2, ww: 20, wt: 1, split: 10, tl: 1, ll: 4},
       {i: 0, j: 2, ww: 30, wt: 0, split: 4, tl: 0, ll: 0},
     ];
-    const forward = ratings.computeDavidsonRatings(3, pairs, {anchorIndex: 1});
+    const forward = ratings.computeLadderRatings(3, pairs, {anchorIndex: 1});
     const reversedPairs: ratings.PairMatchCounts[] = [
       {i: 1, j: 2, ww: 2, wt: 0, split: 8, tl: 2, ll: 24},
       {i: 0, j: 1, ww: 4, wt: 1, split: 10, tl: 1, ll: 20},
       {i: 0, j: 2, ww: 0, wt: 0, split: 4, tl: 0, ll: 30},
     ];
-    const rev = ratings.computeDavidsonRatings(3, reversedPairs, {anchorIndex: 1});
+    const rev = ratings.computeLadderRatings(3, reversedPairs, {anchorIndex: 1});
     expect(rev.elo[2]).toBeCloseTo(forward.elo[0], 6);
     expect(rev.elo[1]).toBeCloseTo(forward.elo[1], 6);
     expect(rev.elo[0]).toBeCloseTo(forward.elo[2], 6);
@@ -219,7 +422,7 @@ describe('Generalized Davidson MAP rating solver', () => {
           tl: 0,
           ll: nMatches - Math.round(0.35 * nMatches) - Math.round(0.45 * nMatches),
         }];
-      const res = ratings.computeDavidsonRatings(2, pairs, {anchorIndex: 1});
+      const res = ratings.computeLadderRatings(2, pairs, {anchorIndex: 1});
       seHistory.push(res.eloStd[0]);
     }
     for (let k = 1; k < seHistory.length; k++) {
@@ -233,8 +436,8 @@ describe('Generalized Davidson MAP rating solver', () => {
     const basePairs: ratings.PairMatchCounts[] = [
       {i: 0, j: 1, ww: 25, wt: 0, split: 20, tl: 0, ll: 15},
     ];
-    const twoAgent = ratings.computeDavidsonRatings(2, basePairs, {anchorIndex: 1});
-    const fiveAgent = ratings.computeDavidsonRatings(5, basePairs, {anchorIndex: 1});
+    const twoAgent = ratings.computeLadderRatings(2, basePairs, {anchorIndex: 1});
+    const fiveAgent = ratings.computeLadderRatings(5, basePairs, {anchorIndex: 1});
     expect(fiveAgent.elo[0]).toBeCloseTo(twoAgent.elo[0], 8);
     expect(fiveAgent.eloStd[0]).toBeCloseTo(twoAgent.eloStd[0], 5);
     for (const newcomer of [2, 3, 4]) {
@@ -247,7 +450,7 @@ describe('Generalized Davidson MAP rating solver', () => {
       {i: 0, j: 1, ww: 5, wt: 0, split: 10, tl: 0, ll: 25},
     ];
     for (const anchorIndex of [0, 1]) {
-      const res = ratings.computeDavidsonRatings(4, pairs, {anchorIndex});
+      const res = ratings.computeLadderRatings(4, pairs, {anchorIndex});
       expect(res.elo[anchorIndex]).toBeCloseTo(1500, 8);
       for (const newcomer of [2, 3]) {
         expect(res.theta[newcomer]).toBeCloseTo(0, 10);
@@ -266,40 +469,35 @@ describe('Generalized Davidson MAP rating solver', () => {
     const M = 10;
     const anchorIdx = 5;
     const trueTheta = new Float64Array([1.8, 1.35, 0.95, 0.55, 0.2, 0.0, -0.25, -0.6, -1.05, -1.6]);
-    const nu0 = 2.2;
-    const nu1 = 0.15;
+    const sigmaTau = 0.6;
+    const tieKappa = 0.05;
     const matchesPerPair = 30;
     const pairs: ratings.PairMatchCounts[] = [];
 
     for (let i = 0; i < M; i++) {
       for (let j = i + 1; j < M; j++) {
         const d = trueTheta[i] - trueTheta[j];
-        const wWW = Math.exp(d);
-        const wWT = nu1 * Math.exp(0.5 * d);
-        const wSp = nu0;
-        const wTL = nu1 * Math.exp(-0.5 * d);
-        const wLL = Math.exp(-d);
-        const Z = wWW + wWT + wSp + wTL + wLL;
+        const m = ratings.matchCategoryMoments(d, sigmaTau, tieKappa);
 
         let ww = 0;
         let wt = 0;
         let split = 0;
         let tl = 0;
         let ll = 0;
-        for (let m = 0; m < matchesPerPair; m++) {
-          const u = rng() * Z;
-          if (u < wWW) ww++;
-          else if (u < wWW + wWT) wt++;
-          else if (u < wWW + wWT + wSp) split++;
-          else if (u < wWW + wWT + wSp + wTL) tl++;
+        for (let k = 0; k < matchesPerPair; k++) {
+          const u = rng();
+          if (u < m.pWW) ww++;
+          else if (u < m.pWW + m.pWT) wt++;
+          else if (u < m.pWW + m.pWT + m.pSplit) split++;
+          else if (u < m.pWW + m.pWT + m.pSplit + m.pTL) tl++;
           else ll++;
         }
         pairs.push({i, j, ww, wt, split, tl, ll});
       }
     }
 
-    const unanchored = ratings.computeDavidsonRatings(M, pairs);
-    const anchored = ratings.computeDavidsonRatings(M, pairs, {anchorIndex: anchorIdx});
+    const unanchored = ratings.computeLadderRatings(M, pairs);
+    const anchored = ratings.computeLadderRatings(M, pairs, {anchorIndex: anchorIdx});
     expect(anchored.elo[anchorIdx]).toBeCloseTo(1500, 8);
 
     let trueMean = 0;
@@ -337,7 +535,7 @@ describe('Generalized Davidson MAP rating solver', () => {
           pairs.push({i, j, ww: 4, wt: 0, split: 6, tl: 0, ll: 4});
         }
       }
-      const res = ratings.computeDavidsonRatings(K, pairs, {anchorIndex: 0});
+      const res = ratings.computeLadderRatings(K, pairs, {anchorIndex: 0});
       const pairVar =
         res.covariance[0 * K + 0] + res.covariance[1 * K + 1] - 2 * res.covariance[0 * K + 1];
       const pairSeElo = ratings.ELO_SCALE * Math.sqrt(pairVar);
@@ -354,8 +552,8 @@ describe('Generalized Davidson MAP rating solver', () => {
       {i: 1, j: 3, ww: 20, wt: 0, split: 20, tl: 0, ll: 20},
       {i: 2, j: 3, ww: 20, wt: 0, split: 20, tl: 0, ll: 20},
     ];
-    const withoutNewcomer = ratings.computeDavidsonRatings(4, basePairs, {anchorIndex: 0});
-    const withNewcomer = ratings.computeDavidsonRatings(
+    const withoutNewcomer = ratings.computeLadderRatings(4, basePairs, {anchorIndex: 0});
+    const withNewcomer = ratings.computeLadderRatings(
       5,
       [...basePairs, {i: 4, j: 0, ww: 3, wt: 0, split: 0, tl: 0, ll: 0}],
       {anchorIndex: 0}
@@ -378,18 +576,32 @@ describe('normalCdf, LOS, expectedMatchScore, and rank bounds', () => {
     }
   });
 
-  test('computes monotonic antisymmetric expectedMatchScore values', () => {
-    for (const [nu0, nu1] of [[2.0, 0], [2.8, 0.2], [4.0, 0.5]]) {
-      expect(ratings.expectedMatchScore(0, nu0, nu1)).toBeCloseTo(0.5, 10);
-      let prev = ratings.expectedMatchScore(-3, nu0, nu1);
+  test('computes monotonic expectedMatchScore and symmetric matchScoreVariance', () => {
+    for (const [sigmaTau, tieKappa] of [[0, 0], [0.8, 0.05], [1.6, 0.2]]) {
+      expect(ratings.expectedMatchScore(0, sigmaTau, tieKappa)).toBeCloseTo(0.5, 10);
+      let prev = ratings.expectedMatchScore(-3, sigmaTau, tieKappa);
       for (const d of [-1.5, -0.5, 0, 0.5, 1.5, 3.0]) {
-        const cur = ratings.expectedMatchScore(d, nu0, nu1);
+        const cur = ratings.expectedMatchScore(d, sigmaTau, tieKappa);
         expect(cur).toBeGreaterThan(prev);
         expect(cur).toBeGreaterThan(0);
         expect(cur).toBeLessThan(1);
-        expect(cur + ratings.expectedMatchScore(-d, nu0, nu1)).toBeCloseTo(1.0, 10);
+        expect(cur + ratings.expectedMatchScore(-d, sigmaTau, tieKappa)).toBeCloseTo(1.0, 10);
         prev = cur;
+
+        const vPos = ratings.matchScoreVariance(d, sigmaTau, tieKappa);
+        const vNeg = ratings.matchScoreVariance(-d, sigmaTau, tieKappa);
+        expect(vPos).toBeGreaterThan(0);
+        expect(vPos).toBeCloseTo(vNeg, 10);
       }
+    }
+    // Expected Fisher information at delta = 0 decreases strictly as team-matchup spread increases.
+    let prevVar0 = ratings.matchScoreVariance(0, 0, 0);
+    expect(prevVar0).toBeCloseTo(0.5, 10);
+    for (const s of [0.5, 1.0, 1.5, 2.5]) {
+      const curVar0 = ratings.matchScoreVariance(0, s, 0);
+      expect(curVar0).toBeLessThan(prevVar0);
+      expect(curVar0).toBeGreaterThan(0);
+      prevVar0 = curVar0;
     }
     expect(ratings.ELO_SCALE).toBeCloseTo(173.71779276, 6);
     expect(ratings.GXE_C).toBeCloseTo(1.00724e-5, 9);
@@ -400,7 +612,7 @@ describe('normalCdf, LOS, expectedMatchScore, and rank bounds', () => {
       {i: 0, j: 1, ww: 24, wt: 0, split: 10, tl: 0, ll: 6},
       {i: 2, j: 3, ww: 24, wt: 0, split: 10, tl: 0, ll: 6},
     ];
-    const res = ratings.computeDavidsonRatings(4, pairs, {anchorIndex: 1});
+    const res = ratings.computeLadderRatings(4, pairs, {anchorIndex: 1});
     const losDirect = ratings.computeLOS(res.theta, res.covariance, 4, 0, 1);
     const losCross = ratings.computeLOS(res.theta, res.covariance, 4, 0, 3);
     expect(losDirect).toBeGreaterThan(losCross);
@@ -807,7 +1019,7 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
       {i: 0, j: 2, ww: 0, wt: 0, split: 0, tl: 0, ll: 1},
       {i: 1, j: 2, ww: 0, wt: 0, split: 1, tl: 0, ll: 2},
     ];
-    const solved = ratings.computeDavidsonRatings(3, pairs, {anchorIndex: 0});
+    const solved = ratings.computeLadderRatings(3, pairs, {anchorIndex: 0});
     const pairMatches = new Int32Array(9);
     const agentMatches = new Int32Array(3);
     for (const p of pairs) {
@@ -828,8 +1040,8 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
       theta: solved.theta,
       sigma,
       covariance: solved.covariance,
-      nu0: solved.nu0,
-      nu1: solved.nu1,
+      sigmaTau: solved.sigmaTau,
+      tieKappa: solved.tieKappa,
       agentMatches,
       pairMatches,
       lastMatchNumber: 15,
@@ -856,7 +1068,7 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
       {i: 1, j: 3, ww: 1, wt: 0, split: 0, tl: 0, ll: 0},
       {i: 3, j: 6, ww: 0, wt: 0, split: 1, tl: 0, ll: 0},
     ];
-    const solved = ratings.computeDavidsonRatings(7, pairs, {anchorIndex: 4});
+    const solved = ratings.computeLadderRatings(7, pairs, {anchorIndex: 4});
     const pairMatches = new Int32Array(49);
     const agentMatches = new Int32Array(7);
     for (const p of pairs) {
@@ -877,8 +1089,8 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
       theta: solved.theta,
       sigma,
       covariance: solved.covariance,
-      nu0: solved.nu0,
-      nu1: solved.nu1,
+      sigmaTau: solved.sigmaTau,
+      tieKappa: solved.tieKappa,
       agentMatches,
       pairMatches,
       lastMatchNumber: 52,
@@ -1002,7 +1214,7 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
   });
 
   test('computeGuaranteedRankBounds is invariant to unsorted repIndices order', () => {
-    const res = ratings.computeDavidsonRatings(3, [
+    const res = ratings.computeLadderRatings(3, [
       {i: 0, j: 1, ww: 30, wt: 0, split: 5, tl: 0, ll: 0},
       {i: 0, j: 2, ww: 35, wt: 0, split: 0, tl: 0, ll: 0},
       {i: 1, j: 2, ww: 30, wt: 0, split: 5, tl: 0, ll: 0},
@@ -1013,13 +1225,15 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
     expect([...reversed.rankMax].reverse()).toEqual([...sorted.rankMax]);
   });
 
-  test('computeDavidsonRatings ignores self-pairs and handles M = 1 cleanly', () => {
-    const solo = ratings.computeDavidsonRatings(1, [
+  test('computeLadderRatings ignores self-pairs and handles M = 1 cleanly', () => {
+    const solo = ratings.computeLadderRatings(1, [
       {i: 0, j: 0, ww: 5, wt: 0, split: 0, tl: 0, ll: 0},
     ]);
     expect(solo.elo[0]).toBe(1500);
     expect(Number.isFinite(solo.eloStd[0])).toBe(true);
     expect(solo.eloStd[0]).toBeCloseTo(350, 4);
+    expect(solo.sigmaTau).toBe(0);
+    expect(solo.tieKappa).toBe(0);
   });
 
   const buildNewcomerState = (): ratings.LadderMatchState => ({
@@ -1076,7 +1290,7 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
       {i: 1, j: 2, ww: 2, wt: 0, split: 1, tl: 0, ll: 1},
       {i: 0, j: 2, ww: 3, wt: 0, split: 1, tl: 0, ll: 0},
     ];
-    const solved = ratings.computeDavidsonRatings(4, pairs, {anchorIndex: 0});
+    const solved = ratings.computeLadderRatings(4, pairs, {anchorIndex: 0});
     const pairMatches = new Int32Array(16);
     const agentMatches = new Int32Array(4);
     for (const p of pairs) {
@@ -1097,8 +1311,8 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
       sigma,
       covariance: solved.covariance,
       degree: solved.degree,
-      nu0: solved.nu0,
-      nu1: solved.nu1,
+      sigmaTau: solved.sigmaTau,
+      tieKappa: solved.tieKappa,
       agentMatches,
       pairMatches,
       lastMatchNumber: 10,
@@ -1120,7 +1334,7 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
       {i: 0, j: 2, ww: 4, wt: 0, split: 1, tl: 0, ll: 0},
     ];
     const M = 4;
-    const solved = ratings.computeDavidsonRatings(M, pairs, {anchorIndex: 0});
+    const solved = ratings.computeLadderRatings(M, pairs, {anchorIndex: 0});
     const pairMatches = new Int32Array(M * M);
     const agentMatches = new Int32Array(M);
     for (const p of pairs) {
@@ -1141,8 +1355,8 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
       sigma,
       covariance: solved.covariance,
       degree: solved.degree,
-      nu0: solved.nu0,
-      nu1: solved.nu1,
+      sigmaTau: solved.sigmaTau,
+      tieKappa: solved.tieKappa,
       agentMatches,
       pairMatches,
       lastMatchNumber: 15,
@@ -1158,12 +1372,12 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
     const deg = new Float64Array(M);
     for (let i = 0; i < M; i++) H[i * M + i] = priorPrec;
     for (const p of pairs) {
-      const n = p.ww + p.wt + p.split + p.tl + p.ll;
-      const w = n * ratings.matchScoreVariance(
+      const m = ratings.matchCategoryMoments(
         solved.theta[p.i] - solved.theta[p.j],
-        solved.nu0,
-        solved.nu1
+        solved.sigmaTau,
+        solved.tieKappa
       );
+      const w = p.ww * m.hWW + p.wt * m.hWT + p.split * m.hSplit + p.tl * m.hTL + p.ll * m.hLL;
       H[p.i * M + p.i] += w;
       H[p.j * M + p.j] += w;
       H[p.i * M + p.j] -= w;

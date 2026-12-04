@@ -940,7 +940,8 @@ describe('ladders configuration', () => {
     expect(state).toBeDefined();
     expect(state!.activeAgentIndices).toEqual([0, 1]);
     expect(state!.covariance).toHaveLength(9);
-    expect(state!.nu0).toBeGreaterThanOrEqual(2.0);
+    expect(state!.sigmaTau).toBeGreaterThanOrEqual(0);
+    expect(state!.tieKappa).toBe(0);
     // Version 10 and 20 have 0 direct games, so covariance[0, 1] is strictly tighter via bridge 30
     // than their independent prior variance.
     const varDiff = state!.covariance![0] + state!.covariance![4] - 2 * state!.covariance![1];
@@ -2108,7 +2109,7 @@ describe('quarantine invariants', () => {
       [0, 2],
       [1, 2],
     ] as const) {
-      for (let k = 0; k < 45; k++) {
+      for (let k = 0; k < 60; k++) {
         db.recordCompletedMatch({
           match: {
             id: `rand-${mSeq++}`,
@@ -2117,8 +2118,8 @@ describe('quarantine invariants', () => {
             p2VersionId: versionIds[j],
             seed: '1,2,3,4',
             game1Outcome: 'W',
-            game2Outcome: k < 30 ? 'W' : 'L',
-            category: k < 30 ? 'WW' : 'WL',
+            game2Outcome: k < 40 ? 'W' : 'L',
+            category: k < 40 ? 'WW' : 'WL',
             game1Turns: 10,
             game2Turns: 10,
             game1EndReason: 'normal',

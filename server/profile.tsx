@@ -1121,7 +1121,10 @@ function renderHeadToHeadPane(opts: {
   const seenOppAgents = new Set<number>();
   const h2hRows: util.Html[] = [];
 
-  let fallbackSolve: ReturnType<typeof ratings.solveIndexedDavidson> | undefined;
+  let fallbackSolve: ReturnType<typeof ratings.solveIndexedRatings> | undefined;
+  const ladderParams = pairs.length > 0
+    ? ratings.estimateIndexedParams(allEntries, loadAllPairs())
+    : {sigmaTau: 0, tieKappa: 0};
 
   for (const opp of oppCandidates) {
     if (seenOppAgents.has(opp.agentId)) continue;
@@ -1147,7 +1150,11 @@ function renderHeadToHeadPane(opts: {
 
     const scorePct = ((wins + 0.5 * ties) / total) * 100;
     const deltaTheta = (rep.elo - opp.elo) / ratings.ELO_SCALE;
-    const expPct = ratings.expectedMatchScore(deltaTheta) * 100;
+    const expPct = ratings.expectedMatchScore(
+      deltaTheta,
+      ladderParams.sigmaTau,
+      ladderParams.tieKappa
+    ) * 100;
     const resid = scorePct - expPct;
     const residSign = resid > 0 ? '+' : '';
     const residText = `${residSign}${resid.toFixed(1)}%`;
@@ -1177,7 +1184,7 @@ function renderHeadToHeadPane(opts: {
       ? (isLow ? pair.lowLos : 1 - pair.lowLos)
       : undefined;
     if (losVal === undefined) {
-      fallbackSolve ??= ratings.solveIndexedDavidson(allEntries, loadAllPairs());
+      fallbackSolve ??= ratings.solveIndexedRatings(allEntries, loadAllPairs());
       const idxUs = fallbackSolve.indexByVer.get(rep.versionId);
       const idxOpp = fallbackSolve.indexByVer.get(opp.versionId);
       if (idxUs !== undefined && idxOpp !== undefined) {
@@ -3238,7 +3245,7 @@ export function buildAgentProfileComparePayload(opts: {
   const dHigh = Math.max(rep.versionId, target.versionId);
   const dPair = fullPairMap.get(`${dLow}:${dHigh}`);
   const direct = recordFor(rep.versionId, target.versionId);
-  const solved = ratings.solveIndexedDavidson(allEntries, allPairsList);
+  const solved = ratings.solveIndexedRatings(allEntries, allPairsList);
   const idxUs = solved.indexByVer.get(rep.versionId);
   const idxThem = solved.indexByVer.get(target.versionId);
   let diffSe: number | undefined;

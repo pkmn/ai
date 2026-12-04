@@ -13,6 +13,8 @@ export interface SimulationOptions {
   agingRate?: number;
   maxWaitCycles?: number;
   seed?: number;
+  sigmaTau?: number;
+  tieKappa?: number;
   initialLadders?: Array<{
     id: string;
     trueElo: Float64Array;
@@ -115,27 +117,18 @@ function buildDefaultTrueElos(numLadders: number, agentsPerLadder: number): Arra
   return ladders;
 }
 
-function sampleDavidsonCategory(
+function sampleMatchCategory(
   delta: number,
-  nu0: number,
-  nu1: number,
+  sigmaTau: number,
+  tieKappa: number,
   rng: () => number
 ): 'ww' | 'wt' | 'split' | 'tl' | 'll' {
-  const e1 = Math.exp(delta);
-  const em1 = 1 / e1;
-  const eh = Math.exp(0.5 * delta);
-  const emh = 1 / eh;
-  const wWW = e1;
-  const wWT = nu1 * eh;
-  const wSplit = nu0;
-  const wTL = nu1 * emh;
-  const wLL = em1;
-  const z = wWW + wWT + wSplit + wTL + wLL;
-  const u = rng() * z;
-  if (u < wWW) return 'ww';
-  if (u < wWW + wWT) return 'wt';
-  if (u < wWW + wWT + wSplit) return 'split';
-  if (u < wWW + wWT + wSplit + wTL) return 'tl';
+  const m = ratings.matchCategoryMoments(delta, sigmaTau, tieKappa);
+  const u = rng();
+  if (u < m.pWW) return 'ww';
+  if (u < m.pWW + m.pWT) return 'wt';
+  if (u < m.pWW + m.pWT + m.pSplit) return 'split';
+  if (u < m.pWW + m.pWT + m.pSplit + m.pTL) return 'tl';
   return 'll';
 }
 
@@ -147,8 +140,8 @@ export function runMatchmakingSimulation(options: SimulationOptions = {}): Simul
   const agingRate = options.agingRate ?? 0.50;
   const maxWaitCycles = options.maxWaitCycles ?? 4;
   const seed = options.seed ?? 1;
-  const nu0 = 2.2;
-  const nu1 = 0.04;
+  const sigmaTau = options.sigmaTau ?? 0.45;
+  const tieKappa = options.tieKappa ?? 0.02;
 
   const rng = createPrng(seed);
   const specs = options.initialLadders ?? buildDefaultTrueElos(numLadders, agentsPerLadder);
@@ -182,8 +175,8 @@ export function runMatchmakingSimulation(options: SimulationOptions = {}): Simul
       theta,
       sigma,
       covariance,
-      nu0: 2.0,
-      nu1: 0,
+      sigmaTau: 0,
+      tieKappa: 0,
       agentMatches,
       pairMatches,
       lastMatchNumber: 0,
@@ -227,7 +220,11 @@ export function runMatchmakingSimulation(options: SimulationOptions = {}): Simul
       1e-12,
       ls.covariance[i * ls.M + i] + ls.covariance[j * ls.M + j] - 2 * ls.covariance[i * ls.M + j]
     );
-    const curvEst = ratings.matchScoreVariance(diffEst, ls.matchState.nu0, ls.matchState.nu1);
+    const curvEst = ratings.matchScoreVariance(
+      diffEst,
+      ls.matchState.sigmaTau,
+      ls.matchState.tieKappa
+    );
     totalInfoGain += 0.5 * Math.log(1 + curvEst * varDiff);
 
     if (ls.trueTop5.has(i) && ls.trueTop5.has(j)) {
@@ -235,7 +232,7 @@ export function runMatchmakingSimulation(options: SimulationOptions = {}): Simul
     }
 
     const trueDelta = (ls.spec.trueElo[i] - ls.spec.trueElo[j]) / ratings.ELO_SCALE;
-    const cat = sampleDavidsonCategory(trueDelta, nu0, nu1, rng);
+    const cat = sampleMatchCategory(trueDelta, sigmaTau, tieKappa, rng);
     const key = i * ls.M + j;
     let pair = ls.pairMap.get(key);
     if (!pair) {
@@ -251,7 +248,7 @@ export function runMatchmakingSimulation(options: SimulationOptions = {}): Simul
     ls.matchState.lastMatchNumber = step + 1;
     ls.matchesPlayed++;
 
-    const solved = ratings.computeDavidsonRatings(
+    const solved = ratings.computeLadderRatings(
       ls.M,
       Array.from(ls.pairMap.values()),
       {anchorIndex: 0, warmStartTheta: ls.matchState.theta}
@@ -263,8 +260,8 @@ export function runMatchmakingSimulation(options: SimulationOptions = {}): Simul
     ls.elo.set(solved.elo);
     ls.ci95.set(solved.ci95);
     ls.covariance.set(solved.covariance);
-    ls.matchState.nu0 = solved.nu0;
-    ls.matchState.nu1 = solved.nu1;
+    ls.matchState.sigmaTau = solved.sigmaTau;
+    ls.matchState.tieKappa = solved.tieKappa;
 
     if (matchesToSettleAll === undefined) {
       const allSettled = ladderStates.every(l => {

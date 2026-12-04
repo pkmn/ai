@@ -922,7 +922,7 @@ export function promoteRemainingActiveToChampion(
   }
 }
 
-// Applies a single Generalized Davidson MAP solve across all entries on a ladder (active AND
+// Applies a single Random-Effects Logistic MAP solve across all entries on a ladder (active AND
 // retired—retired entries remain in the graph so cross-version calibration and retired 1500-Elo
 // anchors never drift), then updates Champion/Challenger roles, official Elo ranks among
 // non-provisional entries (`SE <= 30`, latched via `ranked_at`), 95% confidence rank intervals,
@@ -956,7 +956,7 @@ function applyRatingsToEntriesAndFamilies(opts: {
   const deltaSeconds = creditClock ? Math.min(3600, rawElapsed) : 0;
   const uncountedSeconds = rawElapsed - deltaSeconds;
   const tick: ratings.ClockTick = {nowSeconds: nowSec, deltaSeconds, uncountedSeconds};
-  const res = ratings.computeDavidsonRatings(M, pairs, {
+  const res = ratings.computeLadderRatings(M, pairs, {
     anchorIndex,
     warmStartTheta,
   });

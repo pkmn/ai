@@ -3335,7 +3335,7 @@ export interface AdjacentLosOptions {
 // Computes pairwise Likelihood of Superiority (LOS) for each ranked entrant against the entrant
 // ranked immediately below them (`#r` vs `#(r+1)`). Uses precomputed `pair_aggregates.low_los`
 // when the two versions have already faced each other, falling back to a single warm-started
-// Davidson covariance solve over the full ladder graph when an adjacent pair has 0 direct games.
+// Full-ladder covariance solve when an adjacent pair has 0 direct games.
 export function computeAdjacentLosMap(
   entries: db.LeaderboardEntryView[],
   pairs: db.PairAggregateRow[],
@@ -3358,7 +3358,7 @@ export function computeAdjacentLosMap(
     pairMap.set(`${p.lowVersionId}:${p.highVersionId}`, p);
   }
 
-  let fallbackSolve: ReturnType<typeof ratings.solveIndexedDavidson> | undefined;
+  let fallbackSolve: ReturnType<typeof ratings.solveIndexedRatings> | undefined;
 
   for (let r = 0; r < ranked.length - 1; r++) {
     const cur = ranked[r];
@@ -3371,7 +3371,7 @@ export function computeAdjacentLosMap(
       const los = cur.versionId === lowId ? pair.lowLos : 1 - pair.lowLos;
       result.set(cur.versionId, los);
     } else {
-      fallbackSolve ??= ratings.solveIndexedDavidson(
+      fallbackSolve ??= ratings.solveIndexedRatings(
         entries,
         opts?.loadAllPairs ? opts.loadAllPairs() : pairs
       );

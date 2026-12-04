@@ -1501,7 +1501,7 @@ export function buildLadderMatchState(
   }
 
   const solved = pairCounts.length > 0
-    ? ratings.computeDavidsonRatings(M, pairCounts, {warmStartTheta: theta})
+    ? ratings.computeLadderRatings(M, pairCounts, {warmStartTheta: theta})
     : undefined;
 
   return {
@@ -1513,8 +1513,8 @@ export function buildLadderMatchState(
     sigma,
     covariance: solved?.covariance,
     degree: solved?.degree,
-    nu0: solved?.nu0,
-    nu1: solved?.nu1,
+    sigmaTau: solved?.sigmaTau,
+    tieKappa: solved?.tieKappa,
     agentMatches,
     pairMatches,
     lastMatchNumber,
@@ -1821,14 +1821,8 @@ export function projectArenaPrecision(
       });
     }
 
-    let totalSweeps = 0;
-    let totalHalf = 0;
-    let totalSplits = 0;
     const pairMatches: Array<{i: number; j: number; matches: number}> = [];
     for (const p of pairAggs) {
-      totalSweeps += p.ww + p.ll;
-      totalHalf += p.wt + p.tl;
-      totalSplits += p.split;
       const n = p.ww + p.wt + p.split + p.tl + p.ll;
       if (n <= 0) continue;
       const i = indexByVersion.get(p.lowVersionId);
@@ -1837,8 +1831,7 @@ export function projectArenaPrecision(
       pairMatches.push({i, j, matches: n});
     }
 
-    const nu0 = Math.max(2.0, (2 * (totalSplits + 1)) / (totalSweeps + 1));
-    const nu1 = totalHalf / (totalSweeps + 1);
+    const {sigmaTau, tieKappa} = ratings.estimateIndexedParams(entries, pairAggs);
     const secondsPerMatch = throughput.secondsPerMatchByLadder.get(ladder.id);
 
     rolloutLadders.push({
@@ -1847,8 +1840,8 @@ export function projectArenaPrecision(
       minAgents: ladder.min,
       lastMatchNumber: seqSummary.lastMatchByLadder[ladder.id] ?? 0,
       ...(secondsPerMatch !== undefined ? {secondsPerMatch} : {}),
-      nu0,
-      nu1,
+      sigmaTau,
+      tieKappa,
       agents,
       pairMatches,
     });

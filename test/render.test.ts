@@ -641,9 +641,11 @@ describe('populated Arena leaderboard views', () => {
     for (let i = 0; i < 45; i++) {
       const g1: ratings.GameOutcome = i % 5 === 0 ? 'L' : 'W';
       const g2: ratings.GameOutcome = i % 3 === 0 ? 'L' : 'W';
+      const eq1: ratings.GameOutcome = i % 4 === 3 ? 'L' : 'W';
+      const eq2: ratings.GameOutcome = i % 4 === 1 ? 'W' : 'L';
       playMatch(db, 'gen1ou20261109', jaxV1, metaAnchor, g1, g2, DAY_1 + 100 + i * 5);
       playMatch(db, 'gen1ou20261109', jaxV1, foulV1, g1, g2, DAY_1 + 400 + i * 5);
-      playMatch(db, 'gen1ou20261109', metaAnchor, foulV1, 'W', 'L', DAY_1 + 700 + i * 5);
+      playMatch(db, 'gen1ou20261109', metaAnchor, foulV1, eq1, eq2, DAY_1 + 700 + i * 5);
     }
 
     db.refundCooldown('metamon', DAY_2);
