@@ -1736,7 +1736,7 @@ export function projectExpectedMatchQueue(
     chosen.pairMatches[i * M + j] += 1;
     chosen.pairMatches[j * M + i] += 1;
     if (chosen.settling && chosen.rankedAgents) {
-      for (const idx of [i, j]) {
+      for (const idx of chosen.activeAgentIndices) {
         if (
           chosen.rankedAgents[idx] === 0 &&
           chosen.sigma[idx] * ELO_SCALE <= RANKED_MAX_SE

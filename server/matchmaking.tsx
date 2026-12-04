@@ -1648,11 +1648,14 @@ const CLIENT_SCRIPT = `
         postB = Math.round(sl.solved.elo[j]);
       }
       if (sl.ranked) {
-        if (!sl.ranked[i] && sl.solved.sigma[i] * ELO_SCALE <= ${ratings.RANKED_MAX_SE}) {
-          sl.ranked[i] = 1;
-        }
-        if (!sl.ranked[j] && sl.solved.sigma[j] * ELO_SCALE <= ${ratings.RANKED_MAX_SE}) {
-          sl.ranked[j] = 1;
+        for (let idx = 0; idx < sl.M; idx++) {
+          if (
+            sl.spec.agents[idx].playable &&
+            !sl.ranked[idx] &&
+            sl.solved.sigma[idx] * ELO_SCALE <= ${ratings.RANKED_MAX_SE}
+          ) {
+            sl.ranked[idx] = 1;
+          }
         }
       }
       if (s + 1 < STEPS) sl.top = pickTopPair(sl.spec, sl.solved, sl.am, sl.pm, sl.ranked);

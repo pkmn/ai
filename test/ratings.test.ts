@@ -1836,6 +1836,41 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
     expect([queue[0].agentI, queue[0].agentJ]).toContain(3);
   });
 
+  test('projectExpectedMatchQueue latches third active entrants crossing SE <= 30', () => {
+    const pairs: ratings.PairMatchCounts[] = [
+      {i: 0, j: 1, ww: 12, wt: 0, split: 4, tl: 0, ll: 12},
+      {i: 0, j: 2, ww: 25, wt: 0, split: 6, tl: 0, ll: 25},
+      {i: 1, j: 2, ww: 12, wt: 0, split: 4, tl: 0, ll: 12},
+    ];
+    const solved = ratings.computeLadderRatings(3, pairs);
+    const agentMatches = new Int32Array([84, 56, 84]);
+    const pairMatches = new Int32Array([0, 28, 56, 28, 0, 28, 56, 28, 0]);
+    const state: ratings.LadderMatchState = {
+      id: 'vgc-settle',
+      activeAgentIndices: [0, 1, 2],
+      agentIds: new Int32Array([1, 2, 3]),
+      minAgents: 2,
+      theta: solved.theta,
+      sigma: Float64Array.from(solved.eloStd, s => s / ratings.ELO_SCALE),
+      covariance: solved.covariance,
+      degree: solved.degree,
+      sigmaTau: solved.sigmaTau,
+      tieKappa: solved.tieKappa,
+      agentMatches,
+      pairMatches,
+      lastMatchNumber: 50,
+      settling: true,
+      // Entrants 0 and 2 both start unlatched with SE <= 30; step 0 picks 0 vs 1 (fewer repeats),
+      // so entrant 2 is only latched if all active indices are scanned after step 0.
+      rankedAgents: new Uint8Array([0, 1, 0]),
+    };
+    expect(solved.eloStd[0]).toBeLessThanOrEqual(ratings.RANKED_MAX_SE);
+    expect(solved.eloStd[2]).toBeLessThanOrEqual(ratings.RANKED_MAX_SE);
+    const steps = ratings.projectExpectedMatchQueue([state], 50, 5);
+    expect(steps).toHaveLength(1);
+    expect([steps[0].agentI, steps[0].agentJ]).toEqual([0, 1]);
+  });
+
   test('projectArenaPrecisionReport returns fast settling ETA excluding ranked pairs', () => {
     const now = 1_762_800_000;
     const agents: ratings.PrecisionRolloutAgent[] = [];
