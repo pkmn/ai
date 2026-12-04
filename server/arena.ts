@@ -1463,6 +1463,9 @@ export function buildLadderMatchState(
   const agentMatches = new Int32Array(M);
   const pairMatches = new Int32Array(M * M);
 
+  const isSettling = ladder.status === 'settling';
+  const settledAgents = isSettling ? new Uint8Array(M) : undefined;
+
   for (let i = 0; i < M; i++) {
     const e = entries[i];
     indexByVersion.set(e.versionId, i);
@@ -1471,6 +1474,9 @@ export function buildLadderMatchState(
     theta[i] = (e.elo - 1500) / ratings.ELO_SCALE;
     sigma[i] = e.se / ratings.ELO_SCALE;
     agentMatches[i] = e.matches;
+    if (settledAgents && e.settledAt !== undefined) {
+      settledAgents[i] = 1;
+    }
   }
 
   const pairCounts: ratings.PairMatchCounts[] = [];
@@ -1514,6 +1520,7 @@ export function buildLadderMatchState(
     pairMatches,
     lastMatchNumber,
     residencyMultipliers,
+    ...(isSettling ? {settling: true, settledAgents} : {}),
   };
 }
 
@@ -1527,6 +1534,7 @@ export interface MatchmakingAgentData {
   matches: number;
   hot: boolean;
   playable: boolean;
+  settled: boolean;
 }
 
 export interface MatchmakingLadderAging {
@@ -1653,6 +1661,7 @@ export function buildMatchmakingSnapshot(
         matches: e.matches,
         hot,
         playable,
+        settled: e.settledAt !== undefined,
       };
     });
 
@@ -1754,24 +1763,27 @@ export function buildMatchmakingSnapshot(
   };
 }
 
-export function projectArenaLadderPrecision(
+export function projectArenaPrecision(
   database: db.Database,
   opts: {
     targetLadderIds?: ReadonlySet<string>;
     nowSeconds: number;
+    mode?: 'full' | 'settling';
     preloaded?: ReadonlyMap<string, {
       entries: db.LeaderboardEntryView[];
       pairs: db.PairAggregateRow[];
     }>;
   }
-): Map<string, Map<number, ratings.EloPrecisionProjection>> {
-  const {targetLadderIds, nowSeconds, preloaded} = opts;
+): ratings.ArenaPrecisionReport {
+  const {targetLadderIds, nowSeconds, mode = 'full', preloaded} = opts;
   const candidateLadders = database.getPlayableLadders().filter(
     l => l.status === 'active' || l.status === 'settling'
   );
-  if (candidateLadders.length === 0) return new Map();
+  if (candidateLadders.length === 0) {
+    return {versions: new Map(), settling: new Map()};
+  }
   if (targetLadderIds && !candidateLadders.some(l => targetLadderIds.has(l.id))) {
-    return new Map();
+    return {versions: new Map(), settling: new Map()};
   }
 
   const candidateIds = candidateLadders.map(l => l.id);
@@ -1843,12 +1855,41 @@ export function projectArenaLadderPrecision(
     });
   }
 
-  return ratings.projectArenaEloPrecision({
+  return ratings.projectArenaPrecisionReport({
     ladders: rolloutLadders,
     globalMatchCount: seqSummary.globalMatchCount,
     nowSeconds,
     targetLadderIds,
+    mode,
   });
+}
+
+export function projectArenaLadderPrecision(
+  database: db.Database,
+  opts: {
+    targetLadderIds?: ReadonlySet<string>;
+    nowSeconds: number;
+    preloaded?: ReadonlyMap<string, {
+      entries: db.LeaderboardEntryView[];
+      pairs: db.PairAggregateRow[];
+    }>;
+  }
+): Map<string, Map<number, ratings.EloPrecisionProjection>> {
+  return projectArenaPrecision(database, opts).versions;
+}
+
+export function projectArenaSettlingEtas(
+  database: db.Database,
+  opts: {
+    targetLadderIds?: ReadonlySet<string>;
+    nowSeconds: number;
+    preloaded?: ReadonlyMap<string, {
+      entries: db.LeaderboardEntryView[];
+      pairs: db.PairAggregateRow[];
+    }>;
+  }
+): Map<string, ratings.LadderSettlingEta> {
+  return projectArenaPrecision(database, {...opts, mode: 'settling'}).settling;
 }
 
 function validateControlPlaneServerUrl(rawUrl: string): string {

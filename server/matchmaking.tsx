@@ -193,12 +193,14 @@ interface SerializedLadderPayload {
   name: string;
   lastMatchNumber: number;
   anchorIndex: number;
+  settling?: boolean;
   agents: Array<{
     name: string;
     version: string;
     href?: string;
     hot: boolean;
     playable: boolean;
+    settled?: boolean;
   }>;
   pairs: ratings.PairMatchCounts[];
 }
@@ -215,17 +217,20 @@ interface ClientPayload {
 }
 
 function serializeLadder(l: arena.MatchmakingLadderSummary): SerializedLadderPayload {
+  const settling = l.status === 'settling';
   return {
     id: l.id,
     name: l.name,
     lastMatchNumber: l.aging.lastMatchNumber,
     anchorIndex: l.anchorIndex,
+    ...(settling ? {settling: true} : {}),
     agents: l.agents.map(a => ({
       name: a.name,
       version: a.version,
       ...(a.href ? {href: a.href} : {}),
       hot: a.hot,
       playable: a.playable,
+      ...(settling && a.settled ? {settled: true} : {}),
     })),
     pairs: l.pairs,
   };
@@ -883,7 +888,21 @@ export function renderLadderSection(
                   <td className='muted'>{p.guarded ? '—' : idx + 1}</td>
                   <td>
                     {renderMatchupInline(a, b)}
-                    {p.guarded ? <> <span className='warn'>0m</span></> : undefined}
+                    {p.guarded ? (
+                      <>
+                        {' '}
+                        <span
+                          className='warn'
+                          title={
+                            p.guardReason === 'settled'
+                              ? 'Both entrants are already settled while this ladder is settling'
+                              : 'Two 0-match newcomers are not paired while played entrants exist'
+                          }
+                        >
+                          {p.guardReason === 'settled' ? 'settled' : '0m'}
+                        </span>
+                      </>
+                    ) : undefined}
                   </td>
                   <td className='num'>{p.pairMatches}</td>
                   <td className='num'>{diffElo}</td>
@@ -1218,7 +1237,7 @@ const CLIENT_SCRIPT = `
     return {am: am, pm: pm};
   }
 
-  function scoreLadderPairs(ladder, solved, am, pm, all) {
+  function scoreLadderPairs(ladder, solved, am, pm, settled, all) {
     const agents = ladder.agents;
     const M = agents.length;
     const act = [];
@@ -1246,7 +1265,10 @@ const CLIENT_SCRIPT = `
       const i = act[a];
       for (let b = a + 1; b < k; b++) {
         const j = act[b];
-        const guarded = hasPlayed && am[i] === 0 && am[j] === 0;
+        const newcomerGuard = hasPlayed && am[i] === 0 && am[j] === 0;
+        const settledGuard = Boolean(ladder.settling && settled && settled[i] && settled[j]);
+        const guardReason = newcomerGuard ? 'newcomer' : (settledGuard ? 'settled' : null);
+        const guarded = guardReason !== null;
         if (!all && guarded) continue;
         const mij = pm[i * M + j];
         const diff = solved.theta[i] - solved.theta[j];
@@ -1264,7 +1286,7 @@ const CLIENT_SCRIPT = `
         const score = guarded ? 0 : info * focus * rep * res;
         if (all) {
           list.push({
-            a: i, b: j, mij: mij, guarded: guarded,
+            a: i, b: j, mij: mij, guarded: guarded, guardReason: guardReason,
             diffElo: Math.abs(Math.round(solved.elo[i] - solved.elo[j])),
             seDiffElo: Math.round(ELO_SCALE * Math.sqrt(varDiff)),
             v: v, info: info, focus: focus, rep: rep, res: res, score: score,
@@ -1289,8 +1311,17 @@ const CLIENT_SCRIPT = `
     return best;
   }
 
-  function pickTopPair(ladder, solved, am, pm) {
-    return scoreLadderPairs(ladder, solved, am, pm, false);
+  function initSettledFlags(ladder) {
+    if (!ladder.settling) return null;
+    const flags = new Uint8Array(ladder.agents.length);
+    for (let i = 0; i < ladder.agents.length; i++) {
+      if (ladder.agents[i].settled) flags[i] = 1;
+    }
+    return flags;
+  }
+
+  function pickTopPair(ladder, solved, am, pm, settled) {
+    return scoreLadderPairs(ladder, solved, am, pm, settled, false);
   }
 
   function addOutcome(pairCounts, i, j, mode) {
@@ -1322,6 +1353,7 @@ const CLIENT_SCRIPT = `
       const pairCounts = l.pairs.map(function(p) { return Object.assign({}, p); });
       const solved = solveLadder(M, pairCounts, [], l.anchorIndex);
       const t = tallyMatches(M, pairCounts);
+      const settled = initSettledFlags(l);
       return {
         spec: l,
         M: M,
@@ -1331,7 +1363,8 @@ const CLIENT_SCRIPT = `
         solved: solved,
         am: t.am,
         pm: t.pm,
-        top: pickTopPair(l, solved, t.am, t.pm),
+        settled: settled,
+        top: pickTopPair(l, solved, t.am, t.pm, settled),
       };
     });
     let seq = DATA.globalMatchCount;
@@ -1339,9 +1372,12 @@ const CLIENT_SCRIPT = `
     let overrideCount = 0;
 
     for (let s = 0; s < STEPS; s++) {
+      const eligible = sims.filter(function(sl) { return sl.top !== null; });
+      const K = eligible.length;
+      if (K === 0) break;
       const maxWait = DATA.maxWaitCycles * K;
-      const starved = sims.filter(function(sl) { return seq - sl.lastMatchNumber >= maxWait; });
-      const pool = starved.length > 0 ? starved : sims;
+      const starved = eligible.filter(function(sl) { return seq - sl.lastMatchNumber >= maxWait; });
+      const pool = starved.length > 0 ? starved : eligible;
       let best = null;
       for (let idx = 0; idx < pool.length; idx++) {
         const sl = pool[idx];
@@ -1379,7 +1415,19 @@ const CLIENT_SCRIPT = `
         postA = Math.round(sl.solved.elo[i]);
         postB = Math.round(sl.solved.elo[j]);
       }
-      if (s + 1 < STEPS) sl.top = pickTopPair(sl.spec, sl.solved, sl.am, sl.pm);
+      if (sl.settled) {
+        if (
+          !sl.settled[i] &&
+          sl.am[i] >= ${ratings.SETTLED_MIN_MATCHES} &&
+          sl.solved.sigma[i] * ELO_SCALE <= ${ratings.SETTLED_MAX_SE}
+        ) sl.settled[i] = 1;
+        if (
+          !sl.settled[j] &&
+          sl.am[j] >= ${ratings.SETTLED_MIN_MATCHES} &&
+          sl.solved.sigma[j] * ELO_SCALE <= ${ratings.SETTLED_MAX_SE}
+        ) sl.settled[j] = 1;
+      }
+      if (s + 1 < STEPS) sl.top = pickTopPair(sl.spec, sl.solved, sl.am, sl.pm, sl.settled);
 
       schedule.push({
         step: s, ladder: sl.spec, pick: best.pick, aging: best.aging, eff: best.eff,
@@ -1564,7 +1612,9 @@ const CLIENT_SCRIPT = `
         const M = ladder.agents.length;
         const solved = solveLadder(M, ladder.pairs, [], ladder.anchorIndex);
         const t = tallyMatches(M, ladder.pairs);
-        allScoredPairs = scoreLadderPairs(ladder, solved, t.am, t.pm, true);
+        allScoredPairs = scoreLadderPairs(
+          ladder, solved, t.am, t.pm, initSettledFlags(ladder), true
+        );
       }
       return allScoredPairs;
     }
@@ -1581,10 +1631,16 @@ const CLIENT_SCRIPT = `
       pairsTbody.innerHTML = matching.slice(start, start + pairPageSize).map(function(p, k) {
         const rankNum = start + k + 1;
         const a = ladder.agents[p.a], b = ladder.agents[p.b];
+        const guardBadge = p.guarded
+          ? (p.guardReason === 'settled'
+            ? ' <span class="warn" title="Both entrants are already settled while this ladder ' +
+              'is settling">settled</span>'
+            : ' <span class="warn" title="Two 0-match newcomers are not paired while played ' +
+              'entrants exist">0m</span>')
+          : '';
         return '<tr' + (p.guarded ? ' class="secondary"' : '') + '>' +
           '<td class="muted">' + (p.guarded ? '\\u2014' : rankNum) + '</td>' +
-          '<td>' + fmtMatchup(a, b) +
-            (p.guarded ? ' <span class="warn">0m</span>' : '') + '</td>' +
+          '<td>' + fmtMatchup(a, b) + guardBadge + '</td>' +
           '<td class="num">' + p.mij + '</td>' +
           '<td class="num">' + p.diffElo + '</td>' +
           '<td class="num">\\u00b1' + p.seDiffElo + '</td>' +
