@@ -1790,13 +1790,13 @@ describe('account routes', () => {
         });
         expect(blockedLadder.status).toBe(429);
         expect((await blockedLadder.json() as {error: string}).error).toContain(
-          'Failed smoke test limit reached'
+          'Failed diagnostic test limit reached'
         );
 
         const htmlAfterLadder = await (await realFetch(`${baseUrl}/account`, {
           headers: {Cookie: cookieFor('pre')},
         })).text();
-        expect(htmlAfterLadder).toContain('Failed smoke test limit reached');
+        expect(htmlAfterLadder).toContain('Failed diagnostic test limit reached');
 
         // Advance past the 60s HTTP burst window and verify tournament budget independently.
         currentNow += 120;
@@ -1829,7 +1829,7 @@ describe('account routes', () => {
         });
         expect(blockedTour.status).toBe(429);
         expect((await blockedTour.json() as {error: string}).error).toContain(
-          'Failed smoke test limit reached'
+          'Failed diagnostic test limit reached'
         );
 
         const htmlAfterTour = await (await realFetch(`${baseUrl}/account`, {

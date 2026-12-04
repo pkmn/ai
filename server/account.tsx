@@ -1932,7 +1932,7 @@ function renderHistorySection(
             <th>Version</th>
             <th>Ladders</th>
             <th>Artifact</th>
-            <th>Smoke Test</th>
+            <th>Diagnostic</th>
             <th>State</th>
             <th className='num'>Submitted</th>
           </tr>

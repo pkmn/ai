@@ -93,7 +93,7 @@ account/submission operations; cannot edit wiki pages, unlink Discord, or rotate
 - **OCI containers (`linux/arm64` on ladders; `linux/amd64` on tournaments):** **≤ 32 OCI layers**
   and `ENTRYPOINT` / `CMD` runs the agent.
 
-### Cooldowns, Diagnostic Smoke Tests & Concurrency
+### Cooldowns, Diagnostic Tests & Concurrency
 - **Diagnostic test & opt-in activation:** Every submission plays a full-game self-play diagnostic
   (`vX` vs `vX` using 2 distinct sample/public teams, own roster teams on `pools`, or generated
   random teams on `random`) in every unique entered format, using real format Showdown timers plus a

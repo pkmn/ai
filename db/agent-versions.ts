@@ -447,8 +447,8 @@ function checkFailedSmokeBudget(
   return {
     nextEligibleAt,
     reason:
-      `Failed smoke test limit reached (${MAX_FAILED_SMOKE_TESTS} failed or discarded in 24h); ` +
-      `retry after ${formatUtcDateTime(nextEligibleAt)}.`,
+      `Failed diagnostic test limit reached (${MAX_FAILED_SMOKE_TESTS} failed or discarded in ` +
+      `24h); retry after ${formatUtcDateTime(nextEligibleAt)}.`,
   };
 }
 
@@ -578,7 +578,7 @@ export function computeAgentTournamentStatuses(
         pendingVersion: pending.version,
         queueAhead,
         reason:
-          `Version ${pending.version} is awaiting smoke testing for this tournament ` +
+          `Version ${pending.version} is awaiting diagnostic testing for this tournament ` +
           `(${formatQueueAhead(queueAhead)}).`,
       };
     }
@@ -891,7 +891,7 @@ export function evaluateLadderEligibility(
   if (pendingRow) {
     const queueAhead = countPendingAhead(db, 'ladder', pendingRow.submitted_at, pendingRow.id);
     const reason =
-      `Version ${pendingRow.version} is currently awaiting Arena smoke testing ` +
+      `Version ${pendingRow.version} is currently awaiting Arena diagnostic testing ` +
       `(${formatQueueAhead(queueAhead)}).`;
     return {
       summary: {label: 'Ineligible', canSubmit: false, reason, queueAhead},
@@ -1940,7 +1940,7 @@ export function wipeVersion(
     }
     if (ver.smokeStatus === 'pending') {
       throw Object.assign(
-        new Error(`Version "${ver.version}" is pending smoke testing and cannot be wiped.`),
+        new Error(`Version "${ver.version}" is pending diagnostic testing and cannot be wiped.`),
         {status: 409}
       );
     }
@@ -2134,7 +2134,7 @@ export function unquarantineVersion(
     }
     if (ver.activatedAt === undefined) {
       throw new Error(
-        `Version "${version}" for agent "${agentSlug}" never passed smoke testing ` +
+        `Version "${version}" for agent "${agentSlug}" never passed diagnostic testing ` +
         'and cannot be unquarantined'
       );
     }

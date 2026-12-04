@@ -2198,7 +2198,7 @@ describe('quarantine invariants', () => {
     });
     db.quarantineVersion('alpha', '1.1.0', 'Manual quarantine of staged version', 1_760_002_038);
     expect(() => db.unquarantineVersion('alpha', '1.1.0', 1_760_002_040))
-      .toThrow(/never passed smoke testing/);
+      .toThrow(/never passed diagnostic testing/);
   });
 
   test('applySubmissionStatus rejects regressions from passed to failed', () => {
@@ -3985,7 +3985,7 @@ describe('per-ladder qualification & migrations', () => {
       const blocked = db.computeAgentSubmissionStatus(alpha.id, t0 + 2_000);
       expect(blocked.canSubmit).toBe(false);
       expect(blocked.label).toBe('Ineligible');
-      expect(blocked.reason).toContain('Failed smoke test limit reached');
+      expect(blocked.reason).toContain('Failed diagnostic test limit reached');
       expect(blocked.nextEligibleAt).toBe(t0 + database.FAILED_SMOKE_WINDOW_SECONDS);
 
       // Tournament budget is tracked separately and remains open.
@@ -4030,7 +4030,7 @@ describe('per-ladder qualification & migrations', () => {
       }
       const blockedTour = db.computeAgentTournamentStatuses(alpha.id, tTour + 2_000)[0];
       expect(blockedTour.canSubmit).toBe(false);
-      expect(blockedTour.reason).toContain('Failed smoke test limit reached');
+      expect(blockedTour.reason).toContain('Failed diagnostic test limit reached');
       expect(blockedTour.nextEligibleAt).toBe(tTour + database.FAILED_SMOKE_WINDOW_SECONDS);
 
       let caught: unknown;
@@ -4507,7 +4507,7 @@ describe('per-ladder qualification & migrations', () => {
 
         const budgetBlocked = db.computeAgentSubmissionStatus(agent.id, now + 220);
         expect(budgetBlocked.canSubmit).toBe(false);
-        expect(budgetBlocked.reason).toContain('Failed smoke test limit reached');
+        expect(budgetBlocked.reason).toContain('Failed diagnostic test limit reached');
 
         // After 24h window passes, submit '1.0.0' again, stage + activate -> permanently claimed
         const dayLater = now + database.FAILED_SMOKE_WINDOW_SECONDS + 300;
@@ -5872,7 +5872,7 @@ describe('discord watches', () => {
       expect(restored.unlimitedSmokeTests).toBe(false);
       const status = db.computeAgentSubmissionStatus(alpha.id, t0 + 2_020);
       expect(status.canSubmit).toBe(false);
-      expect(status.reason).toContain('Failed smoke test limit reached');
+      expect(status.reason).toContain('Failed diagnostic test limit reached');
     } finally {
       db.close();
     }
@@ -5938,7 +5938,7 @@ describe('discord watches', () => {
         sha256: 'b'.repeat(64),
         ladderIds: ['gen9championsvgc2026regmc'],
         now: t0 + 5,
-      })).toThrow(/awaiting Arena smoke testing/);
+      })).toThrow(/awaiting Arena diagnostic testing/);
 
       // Staged build also blocks all ladders until activated or discarded.
       db.applySubmissionStatus({versionId: v1.id, smokeStatus: 'staged', now: t0 + 10});
@@ -6944,7 +6944,7 @@ describe('discord watches', () => {
       db.applySubmissionStatus({versionId: anchor.id, smokeStatus: 'passed', now: 1_700_000_010});
       db.setLadderAnchor('gen1ou20261109', beta.slug, '1.0', 1_700_000_015);
       expect(db.getWipeableVersionIds()).toEqual([]);
-      expect(() => db.wipeVersion(pending.id, 1_700_000_020)).toThrow(/pending smoke testing/);
+      expect(() => db.wipeVersion(pending.id, 1_700_000_020)).toThrow(/pending diagnostic testing/);
       expect(() => db.wipeVersion(anchor.id, 1_700_000_020)).toThrow(/ladder anchor/);
     } finally {
       db.close();
@@ -7458,7 +7458,7 @@ describe('diagnostic version pruning', () => {
       db.setUnlimitedSmokeTests('alpha', false, now + 2_000);
       const ladderStatus = db.computeAgentSubmissionStatus(alpha.id, now + 2_010);
       expect(ladderStatus.canSubmit).toBe(false);
-      expect(ladderStatus.reason).toContain('Failed smoke test limit reached');
+      expect(ladderStatus.reason).toContain('Failed diagnostic test limit reached');
     } finally {
       db.close();
     }

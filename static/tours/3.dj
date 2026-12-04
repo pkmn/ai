@@ -3,7 +3,7 @@ These tournament-specific rules supplement the general [Arena Rules](/rules) for
 ### Eligibility & Entry Cutoff
 
 - *Registration*: Any project listed on the [projects](/projects) registry (`Pending` or Approved) may submit **one** OCI container image on [account](/account) while registration is open.
-- *Deadline*: Entries close automatically at `00:00:00 UTC` immediately preceding the scheduled start timestamp; updates or resubmissions after a failed smoke test must complete before that cutoff.
+- *Deadline*: Entries close automatically at `00:00:00 UTC` immediately preceding the scheduled start timestamp; updates or resubmissions after a failed diagnostic test must complete before that cutoff.
 
 ### Format & Structure
 

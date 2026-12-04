@@ -5114,11 +5114,11 @@ describe('JSON route parity & retired pool archives', () => {
   test('localizedTitleFromText converts inline UTC timestamps to title templates', () => {
     const retry = Date.UTC(2026, 3, 2, 12, 30, 0) / 1000;
     const attrs = util.localizedTitleFromText(
-      'Failed smoke test limit reached; retry after 2026-04-02 12:30 UTC.'
+      'Failed diagnostic test limit reached; retry after 2026-04-02 12:30 UTC.'
     );
     expect(attrs).toEqual({
-      title: 'Failed smoke test limit reached; retry after 2026-04-02 12:30 UTC.',
-      'data-title-tmpl': 'Failed smoke test limit reached; retry after {0:datetime}.',
+      title: 'Failed diagnostic test limit reached; retry after 2026-04-02 12:30 UTC.',
+      'data-title-tmpl': 'Failed diagnostic test limit reached; retry after {0:datetime}.',
       'data-title-epochs': String(retry),
     });
   });
