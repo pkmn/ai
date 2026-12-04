@@ -1445,6 +1445,36 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
     expect(steps[1].ladderId).toBe('hot');
   });
 
+  test('projectExpectedMatchQueue keeps positive variances without input covariance', () => {
+    // Two played veterans plus two unplayed newcomers, with no precomputed covariance matrix.
+    // Subtracting gaugeShift from diagonal sigma^2 would drive played diagonals negative and
+    // collapse seDiffElo between a played veteran and an unplayed newcomer.
+    const state: ratings.LadderMatchState = {
+      id: 'diag-only',
+      activeAgentIndices: [0, 1, 2, 3],
+      agentIds: new Int32Array([1, 2, 3, 4]),
+      minAgents: 2,
+      theta: new Float64Array([0.5, -0.5, 0, 0]),
+      sigma: new Float64Array([0.2, 0.2, 1.0, 1.0]),
+      agentMatches: new Int32Array([20, 20, 0, 0]),
+      pairMatches: new Int32Array([
+        0, 20, 0, 0,
+        20, 0, 0, 0,
+        0, 0, 0, 0,
+        0, 0, 0, 0,
+      ]),
+      lastMatchNumber: 20,
+    };
+    const steps = ratings.projectExpectedMatchQueue([state], 20, 4);
+    expect(steps).toHaveLength(4);
+    for (const s of steps) {
+      expect(s.breakdown.seDiffElo).toBeGreaterThan(10);
+      expect(s.breakdown.info).toBeGreaterThan(0);
+    }
+    // Step 1 pairs the second 0-match newcomer (sigma = 1.0 = ~173.7 Elo) against a played veteran.
+    expect(steps[1].breakdown.seDiffElo).toBeGreaterThan(150);
+  });
+
   test('estimateMatchInfoPerMatch returns prior at 0 matches', () => {
     expect(ratings.estimateMatchInfoPerMatch(0, 350)).toBeCloseTo(ratings.MATCH_INFO_PRIOR, 10);
   });

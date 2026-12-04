@@ -1627,6 +1627,7 @@ export function projectExpectedMatchQueue(
       }
       const unpinnedCov = new Float64Array(M * M);
       const cov = new Float64Array(M * M);
+      const gaugePinned = l.covariance !== undefined || playedCount === 0;
       if (l.covariance) {
         cov.set(l.covariance);
         writeGaugeAdjustedCovariance(
@@ -1657,6 +1658,7 @@ export function projectExpectedMatchQueue(
       return {
         state,
         unpinnedCov,
+        gaugePinned,
         hasPlayed,
         playedCount,
         degree,
@@ -1716,13 +1718,17 @@ export function projectExpectedMatchQueue(
     }
     entry.degree[i] += w;
     entry.degree[j] += w;
-    writeGaugeAdjustedCovariance(
-      entry.unpinnedCov,
-      chosen.covariance,
-      M,
-      entry.hasPlayed,
-      -gaugeShift(entry.playedCount)
-    );
+    if (entry.gaugePinned) {
+      writeGaugeAdjustedCovariance(
+        entry.unpinnedCov,
+        chosen.covariance,
+        M,
+        entry.hasPlayed,
+        -gaugeShift(entry.playedCount)
+      );
+    } else {
+      chosen.covariance.set(entry.unpinnedCov);
+    }
     const nextStd = computeEffectiveEloStd(chosen.covariance, entry.degree, M);
     for (let k = 0; k < M; k++) chosen.sigma[k] = nextStd[k] / ELO_SCALE;
     chosen.agentMatches[i] += 1;
