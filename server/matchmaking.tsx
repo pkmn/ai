@@ -1312,6 +1312,7 @@ const CLIENT_SCRIPT = `
         }
         return val;
       }
+      let lastObj = 0;
       for (let iter = 0; iter < 25; iter++) {
         H.fill(0);
         let obj = 0;
@@ -1328,15 +1329,19 @@ const CLIENT_SCRIPT = `
           H[p.i * M + p.i] += term.w; H[p.j * M + p.j] += term.w;
           H[p.i * M + p.j] -= term.w; H[p.j * M + p.i] -= term.w;
         }
+        lastObj = obj;
         let maxG = 0;
         for (let i = 0; i < M; i++) maxG = Math.max(maxG, Math.abs(grad[i]));
         if (maxG < tol) break;
         cholesky(H, M, L);
         solveChol(L, grad, M, step, scr);
         let alpha = 1.0;
+        let candObj = obj;
+        let accepted = false;
         while (alpha > 1e-6) {
           for (let i = 0; i < M; i++) cand[i] = x[i] + alpha * step[i];
-          if (evalObj(cand) >= obj - 1e-12) break;
+          candObj = evalObj(cand);
+          if (candObj >= obj - 1e-12) { accepted = true; break; }
           alpha *= 0.5;
         }
         let maxS = 0;
@@ -1345,9 +1350,10 @@ const CLIENT_SCRIPT = `
           x[i] += d;
           maxS = Math.max(maxS, Math.abs(d));
         }
+        lastObj = accepted ? candObj : evalObj(x);
         if (maxS < tol) break;
       }
-      return evalObj(x) - 0.5 * (s / PRIOR_TEAM_STD) * (s / PRIOR_TEAM_STD);
+      return lastObj - 0.5 * (s / PRIOR_TEAM_STD) * (s / PRIOR_TEAM_STD);
     }
 
     function optimizeSigmaTau(initTheta, kappa) {
@@ -1356,7 +1362,7 @@ const CLIENT_SCRIPT = `
       const bestTheta = new Float64Array(M);
       let zeroVal = -Infinity, bestVal = -Infinity, bestIdx = 0;
       for (let g = 0; g < SIGMA_TAU_GRID.length; g++) {
-        const val = solveThetaFor(work, SIGMA_TAU_GRID[g], kappa, 1e-10);
+        const val = solveThetaFor(work, SIGMA_TAU_GRID[g], kappa, 1e-6);
         if (g === 0) { zeroVal = val; zeroTheta.set(work); }
         if (val > bestVal) { bestVal = val; bestIdx = g; bestTheta.set(work); }
       }
@@ -1364,22 +1370,22 @@ const CLIENT_SCRIPT = `
       let hi = bestIdx === SIGMA_TAU_GRID.length - 1 ? MAX_SIGMA_TAU : SIGMA_TAU_GRID[bestIdx + 1];
       let x1 = hi - GOLDEN_RATIO * (hi - lo), x2 = lo + GOLDEN_RATIO * (hi - lo);
       const t1 = new Float64Array(bestTheta), t2 = new Float64Array(bestTheta);
-      let f1 = solveThetaFor(t1, x1, kappa, 1e-10);
-      let f2 = solveThetaFor(t2, x2, kappa, 1e-10);
-      while (hi - lo > 1e-4) {
+      let f1 = solveThetaFor(t1, x1, kappa, 1e-6);
+      let f2 = solveThetaFor(t2, x2, kappa, 1e-6);
+      while (hi - lo > 1e-3) {
         if (f1 < f2) {
           lo = x1; x1 = x2; f1 = f2; t1.set(t2);
           x2 = lo + GOLDEN_RATIO * (hi - lo);
-          f2 = solveThetaFor(t2, x2, kappa, 1e-10);
+          f2 = solveThetaFor(t2, x2, kappa, 1e-6);
         } else {
           hi = x2; x2 = x1; f2 = f1; t2.set(t1);
           x1 = hi - GOLDEN_RATIO * (hi - lo);
-          f1 = solveThetaFor(t1, x1, kappa, 1e-10);
+          f1 = solveThetaFor(t1, x1, kappa, 1e-6);
         }
       }
       const candS = 0.5 * (lo + hi);
       const candT = new Float64Array(f1 >= f2 ? t1 : t2);
-      const candVal = solveThetaFor(candT, candS, kappa, 1e-10);
+      const candVal = solveThetaFor(candT, candS, kappa, 1e-6);
       if (zeroVal >= candVal) return {sigmaTau: 0, theta: zeroTheta};
       return {sigmaTau: candS, theta: candT};
     }

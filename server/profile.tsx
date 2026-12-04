@@ -1078,6 +1078,7 @@ function renderHeadToHeadPane(opts: {
   allEntries: db.LeaderboardEntryView[];
   pairs: db.PairAggregateRow[];
   loadAllPairs: () => db.PairAggregateRow[];
+  getLadderParams: () => {sigmaTau: number; tieKappa: number};
   links: render.AgentLinkContext;
 }): {
   pane: util.Html;
@@ -1094,6 +1095,7 @@ function renderHeadToHeadPane(opts: {
     allEntries,
     pairs,
     loadAllPairs,
+    getLadderParams,
     links,
   } = opts;
   const noneOpt = String(<option value='none' selected={true}>None</option>);
@@ -1124,9 +1126,7 @@ function renderHeadToHeadPane(opts: {
   const h2hRows: util.Html[] = [];
 
   let fallbackSolve: ReturnType<typeof ratings.solveIndexedRatings> | undefined;
-  const ladderParams = pairs.length > 0
-    ? ratings.estimateIndexedParams(allEntries, loadAllPairs())
-    : {sigmaTau: 0, tieKappa: 0};
+  const ladderParams = pairs.length > 0 ? getLadderParams() : {sigmaTau: 0, tieKappa: 0};
 
   for (const opp of oppCandidates) {
     if (seenOppAgents.has(opp.agentId)) continue;
@@ -2993,13 +2993,21 @@ function buildLadderProfileBundle(opts: {
   const resolveHref = (slug: string, name: string) =>
     render.resolveAgentHref(ladderLinks, slug, name);
 
+  let cachedLadderParams: {sigmaTau: number; tieKappa: number} | undefined;
+  const getLadderParams = () =>
+    (cachedLadderParams ??= ratings.estimateIndexedParams(allEntries, loadAllPairs()));
+
   const projections = new Map<number, ratings.EloPrecisionProjection>();
   if (l.status === 'active' || l.status === 'settling') {
     const activeNonAnchor = agentEntries.filter(
       e => (e.role === 'champion' || e.role === 'challenger') && !e.isAnchor
     );
     if (activeNonAnchor.length > 0) {
-      const preloaded = new Map([[l.id, {entries: allEntries, pairs: loadAllPairs()}]]);
+      const preloaded = new Map([[l.id, {
+        entries: allEntries,
+        pairs: loadAllPairs(),
+        params: getLadderParams(),
+      }]]);
       const projected = arena.projectArenaLadderPrecision(db, {
         targetLadderIds: new Set([l.id]),
         nowSeconds: nowSec,
@@ -3093,6 +3101,7 @@ function buildLadderProfileBundle(opts: {
     allEntries,
     pairs,
     loadAllPairs,
+    getLadderParams,
     links: ladderLinks,
   });
 

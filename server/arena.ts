@@ -1762,16 +1762,19 @@ export function buildMatchmakingSnapshot(
   };
 }
 
+export interface PreloadedLadderData {
+  entries: db.LeaderboardEntryView[];
+  pairs: db.PairAggregateRow[];
+  params?: {sigmaTau: number; tieKappa: number};
+}
+
 export function projectArenaPrecision(
   database: db.Database,
   opts: {
     targetLadderIds?: ReadonlySet<string>;
     nowSeconds: number;
     mode?: 'full' | 'settling';
-    preloaded?: ReadonlyMap<string, {
-      entries: db.LeaderboardEntryView[];
-      pairs: db.PairAggregateRow[];
-    }>;
+    preloaded?: ReadonlyMap<string, PreloadedLadderData>;
   }
 ): ratings.ArenaPrecisionReport {
   const {targetLadderIds, nowSeconds, mode = 'full', preloaded} = opts;
@@ -1831,7 +1834,7 @@ export function projectArenaPrecision(
       pairMatches.push({i, j, matches: n});
     }
 
-    const {sigmaTau, tieKappa} = ratings.estimateIndexedParams(entries, pairAggs);
+    const {sigmaTau, tieKappa} = cached?.params ?? ratings.estimateIndexedParams(entries, pairAggs);
     const secondsPerMatch = throughput.secondsPerMatchByLadder.get(ladder.id);
 
     const unplayable = rosterIds !== undefined && rosterIds.size < Math.max(2, ladder.min);
@@ -1863,10 +1866,7 @@ export function projectArenaLadderPrecision(
   opts: {
     targetLadderIds?: ReadonlySet<string>;
     nowSeconds: number;
-    preloaded?: ReadonlyMap<string, {
-      entries: db.LeaderboardEntryView[];
-      pairs: db.PairAggregateRow[];
-    }>;
+    preloaded?: ReadonlyMap<string, PreloadedLadderData>;
   }
 ): Map<string, Map<number, ratings.EloPrecisionProjection>> {
   return projectArenaPrecision(database, opts).versions;
@@ -1877,10 +1877,7 @@ export function projectArenaSettlingEtas(
   opts: {
     targetLadderIds?: ReadonlySet<string>;
     nowSeconds: number;
-    preloaded?: ReadonlyMap<string, {
-      entries: db.LeaderboardEntryView[];
-      pairs: db.PairAggregateRow[];
-    }>;
+    preloaded?: ReadonlyMap<string, PreloadedLadderData>;
   }
 ): Map<string, ratings.LadderSettlingEta> {
   return projectArenaPrecision(database, {...opts, mode: 'settling'}).settling;

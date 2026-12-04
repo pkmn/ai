@@ -672,6 +672,7 @@ function solveThetaProfileObjective(
     return val;
   };
 
+  let lastObj = 0;
   for (let iter = 0; iter < 25; iter++) {
     H.fill(0);
     let obj = 0;
@@ -699,21 +700,28 @@ function solveThetaProfileObjective(
       H[i * M + j] -= w;
       H[j * M + i] -= w;
     }
+    lastObj = obj;
 
     let maxGrad = 0;
     for (let i = 0; i < M; i++) {
       const ag = Math.abs(grad[i]);
       if (ag > maxGrad) maxGrad = ag;
     }
-    if (maxGrad < 1e-10) break;
+    if (maxGrad < 1e-6) break;
 
     choleskyDecompose(H, M, L);
     solveCholesky(L, grad, M, step, scratch);
 
     let alpha = 1.0;
+    let candObj = obj;
+    let accepted = false;
     while (alpha > 1e-6) {
       for (let i = 0; i < M; i++) cand[i] = theta[i] + alpha * step[i];
-      if (evalObj(cand) >= obj - 1e-12) break;
+      candObj = evalObj(cand);
+      if (candObj >= obj - 1e-12) {
+        accepted = true;
+        break;
+      }
       alpha *= 0.5;
     }
 
@@ -723,10 +731,11 @@ function solveThetaProfileObjective(
       theta[i] += d;
       if (Math.abs(d) > maxStep) maxStep = Math.abs(d);
     }
-    if (maxStep < 1e-10) break;
+    lastObj = accepted ? candObj : evalObj(theta);
+    if (maxStep < 1e-6) break;
   }
 
-  return evalObj(theta) - 0.5 * (sigmaTau / PRIOR_TEAM_STD) * (sigmaTau / PRIOR_TEAM_STD);
+  return lastObj - 0.5 * (sigmaTau / PRIOR_TEAM_STD) * (sigmaTau / PRIOR_TEAM_STD);
 }
 
 function optimizeSigmaTauProfile(
@@ -768,7 +777,7 @@ function optimizeSigmaTauProfile(
   let f1 = solveThetaProfileObjective(M, pairs, t1, x1, tieKappa, cTau, cHalf, buf);
   let f2 = solveThetaProfileObjective(M, pairs, t2, x2, tieKappa, cTau, cHalf, buf);
 
-  while (hi - lo > 1e-4) {
+  while (hi - lo > 1e-3) {
     if (f1 < f2) {
       lo = x1;
       x1 = x2;
@@ -843,7 +852,7 @@ function estimateParamsAtTheta(
     let x2 = lo + GOLDEN_RATIO * (hi - lo);
     let f1 = evalSigma(x1, kappa);
     let f2 = evalSigma(x2, kappa);
-    while (hi - lo > 1e-4) {
+    while (hi - lo > 1e-3) {
       if (f1 < f2) {
         lo = x1;
         x1 = x2;

@@ -4767,9 +4767,11 @@ function buildStandingsDocument(opts: {
   for (const ts of lastCompletedByLadder.values()) bumpLatest(ts);
 
   const jsonLadders: Record<string, StandingsLadder> = {};
+  const preloaded = new Map<string, arena.PreloadedLadderData>();
   for (const l of ladders) {
     const entries = db.getLeaderboardEntries(l.id);
     const pairs = db.getPairAggregatesForLadder(l.id);
+    preloaded.set(l.id, {entries, pairs});
     for (const e of entries) bumpLatest(e.submittedAt);
     jsonLadders[l.slot] = buildStandingsLadder(l, entries, pairs, l.slot, publicDir);
   }
@@ -4779,6 +4781,7 @@ function buildStandingsDocument(opts: {
     ? arena.projectArenaSettlingEtas(db, {
       targetLadderIds: new Set(settlingPastIds),
       nowSeconds: nowSec,
+      preloaded,
     })
     : new Map<string, ratings.LadderSettlingEta>();
 
