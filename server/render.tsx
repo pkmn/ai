@@ -4371,7 +4371,12 @@ function renderLadderHtml(opts: {
 
       let rankCell: util.Child;
       if (isRankedPrimary) {
-        rankCell = <td><strong>{e.rankCurrent}</strong></td>;
+        const rankTitle = e.rankMin !== undefined && e.rankMax !== undefined
+          ? (e.rankMin < e.rankMax
+            ? `95% confidence rank range: #${e.rankMin}–#${e.rankMax}`
+            : `Guaranteed #${e.rankMin} at 95% confidence`)
+          : undefined;
+        rankCell = <td title={rankTitle}><strong>{e.rankCurrent}</strong></td>;
       } else if (isRetired) {
         rankCell = <td className='muted' title='Retired version'>—</td>;
       } else if (isSecondaryActive) {

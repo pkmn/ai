@@ -762,6 +762,12 @@ describe('populated Arena leaderboard views', () => {
 
     expect(rankedRby.map(r => r.rank)).toEqual([1, 2, 3]);
     expect(rankedRby.map(r => r.slug)).toEqual(['jaxcalibur', 'metamon', 'foul-play']);
+    for (const r of rankedRby) {
+      const expectedTitle = r.rankMin! < r.rankMax!
+        ? `95% confidence rank range: #${r.rankMin}–#${r.rankMax}`
+        : `Guaranteed #${r.rankMin} at 95% confidence`;
+      expect(lbHtml).toContain(`<td title="${expectedTitle}"><strong>${r.rank}</strong></td>`);
+    }
     expect(rankedRby[0].losNext!).toBeGreaterThan(90);
     expect(rankedRby[1].losNext).toBeDefined();
     expect(rankedRby[2].losNext).toBeUndefined();
