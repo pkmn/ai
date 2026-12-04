@@ -1729,6 +1729,40 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
     expect(vet20.estimatedAt).toBeUndefined();
   });
 
+  test('evaluatePrecisionCurve omits dates past settling ladder archival', () => {
+    const now = 1_762_800_000;
+    const projected = ratings.projectArenaEloPrecision({
+      ladders: [{
+        id: 'vgc',
+        status: 'settling',
+        minAgents: 4,
+        lastMatchNumber: 20,
+        secondsPerMatch: 3600,
+        agents: [
+          {versionId: 1, agentId: 1, elo: 1600, se: 21, matches: 40, rankedAt: now - 86400},
+          {versionId: 2, agentId: 2, elo: 1550, se: 40, matches: 15},
+        ],
+        pairMatches: [],
+      }],
+      globalMatchCount: 20,
+      nowSeconds: now,
+    });
+    const rankedVet = projected.get('vgc')!.get(1)!;
+    const provisional = projected.get('vgc')!.get(2)!;
+    // Version 1 reaches ±40 before archival (so matchesPerDay is populated), while ±20 lies past
+    // archival where tailMatchesPerDay is intentionally undefined.
+    expect(rankedVet.matchesPerDay).toBeGreaterThan(0);
+    expect(rankedVet.tailMatchesPerDay).toBeUndefined();
+    const evalVet = ratings.evaluatePrecisionCurve(rankedVet, 20, now);
+    expect(evalVet.matchesNeeded).toBeGreaterThan(0);
+    expect(evalVet.estimatedDays).toBeUndefined();
+    expect(evalVet.estimatedAt).toBeUndefined();
+    // Version 2 also omits dates past archival for tighter targets beyond Ranked.
+    const evalProv = ratings.evaluatePrecisionCurve(provisional, 20, now);
+    expect(evalProv.matchesNeeded).toBeGreaterThan(0);
+    expect(evalProv.estimatedAt).toBeUndefined();
+  });
+
   test('settling ladders guard ranked-vs-ranked pairs while preserving focus and repeat', () => {
     // 4 entrants: #1 & #2 ranked (high Elo/focus), #3 ranked, #4 provisional bottom entrant.
     const theta = new Float64Array([1.5, 1.4, 0.0, -1.2]);

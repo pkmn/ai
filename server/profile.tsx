@@ -870,7 +870,9 @@ function renderVersionsPane(opts: {
             }).join(';')
             : undefined;
           const tailInfo = proj?.tailInfoPerMatch ?? proj?.infoPerMatch;
-          const tailRate = proj?.tailMatchesPerDay ?? proj?.matchesPerDay;
+          const tailRate = proj?.curve && proj.curve.length > 0
+            ? proj.tailMatchesPerDay
+            : proj?.matchesPerDay;
           const detailGridClass = proj ? 'battle-detail-grid precision-grid' : 'battle-detail-grid';
 
           return [

@@ -2257,7 +2257,7 @@ export function evaluatePrecisionCurve(
 
   const last = curve[curve.length - 1];
   const tailInfo = proj.tailInfoPerMatch ?? proj.infoPerMatch;
-  const tailRate = proj.tailMatchesPerDay ?? proj.matchesPerDay;
+  const tailRate = proj.tailMatchesPerDay;
   const extraMatches = projectMatchesForCi95(
     proj.matches + last.matchesNeeded,
     last.se,
