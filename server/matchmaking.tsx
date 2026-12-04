@@ -651,9 +651,7 @@ export function renderLadderSection(
   }
 
   const playableIndices = ladder.matchState.activeAgentIndices.slice().sort(
-    (a, b) =>
-      (ladder.agents[b].elo - 1.96 * ladder.agents[b].se) -
-      (ladder.agents[a].elo - 1.96 * ladder.agents[a].se)
+    (a, b) => ladder.agents[b].elo - ladder.agents[a].elo || a - b
   );
 
   const firstStep = queueSteps[0];
