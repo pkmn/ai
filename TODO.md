@@ -306,21 +306,22 @@ day-0 thundering herd from idle/parked projects:
 2. **Event injection inside `projectArenaEloPrecision` (`server/ratings.ts`):**
    - Track per-`(ladder, agentId)` `nextEligibleAt = lastActivatedAt + COOLDOWN_SECONDS` (and
      re-arm `nextEligibleAt = simTime + COOLDOWN_SECONDS` after each synthetic upload).
-   - At each rollout step (after advancing `elapsedSeconds` and updating settlement flags), for
+   - At each rollout step (after advancing `elapsedSeconds` and updating ranked flags), for
      every active-uploader project on an `'active'` ladder where `simTime >= nextEligibleAt` AND
-     all of its active versions on that ladder are settled (`matches >= 25` and `se <= 30`):
+     all of its active versions on that ladder are ranked (`se <= 30`):
      - **2-version cap (`static/rules.dj`):** If the project already has 2 active non-anchor
-       versions on that ladder, retire the lower-LCB version (`elo - 1.96 * se`) so at most 2
-       versions remain active per project.
+       versions on that ladder, retire the lower-standing version (provisional first, then lower
+       `elo`) so at most 2 versions remain active per project.
      - **Same-strength challenger spawn:** Insert a synthetic challenger with `theta` equal to the
        project's champion `theta`, `se = 350`, `matches = 0`, and zero `pairMatches` (precomputing
        its `v(Δ)` row/column once in `O(k)`), and refresh `topPair` on that ladder.
 3. **Self-supersession handling for the projected version:**
-   - At identical `elo`, a settled *champion* has smaller `se` (higher LCB) so it survives its own
-     project's future uploads, whereas an active *challenger* has larger `se` (lower LCB) and would
-     be retired once its project uploads a 3rd version. Either skip synthetic re-uploads for the
-     specific project currently being inspected (when answering "if I leave this version running")
-     or stop tracking once retired and surface a `"likely superseded"` note in the UI.
+   - At identical `elo`, a ranked *champion* has smaller `se` (and wins the tiebreaker) so it
+     survives its own project's future uploads, whereas a newer *challenger* with larger `se`
+     (or still provisional) would be retired once its project uploads a 3rd version. Either skip
+     synthetic re-uploads for the specific project currently being inspected (when answering "if
+     I leave this version running") or stop tracking once retired and surface a `"likely
+     superseded"` note in the UI.
 4. **Verification:**
    - Unit tests in `test/ratings.test.ts` confirming: (a) recently-active rivals slow down
      bottom-ranked veterans' `±30`/`±20` ETAs compared to a static field, (b) idle projects

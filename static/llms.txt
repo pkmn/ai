@@ -22,7 +22,7 @@ entries separately). **Use Sections 4–6 for Ladders; use Section 7 for Tournam
 | Dimension | Ladders (Continuous) | Tournaments (Scheduled Events) |
 |---|---|---|
 | **Structure** | Continuous blind-pair matches (2 swapped games) across fixed & seasonal formats; MAP Davidson Elo ratings | Discrete scheduled events (default: Round Robin + extended Superfinal); ruleset/format per event |
-| **Eligibility & Cadence** | Qualified projects; up to **2 active versions** per ladder; **per-ladder 14-day cooldown** + settled gate (`SE ≤ 30`, `≥ 25` matches); 1 in-flight build; auto-quarantine | Registered projects (including `Pending`); **1 successful entry** per event before `00:00:00 UTC` cutoff (no ladder cooldown/settlement gate) |
+| **Eligibility & Cadence** | Qualified projects; up to **2 active versions** per ladder; **per-ladder 14-day cooldown** + non-provisional gate (`SE ≤ 30` Elo); 1 in-flight build; auto-quarantine | Registered projects (including `Pending`); **1 successful entry** per event before `00:00:00 UTC` cutoff (no ladder cooldown/provisional gate) |
 | **Artifact & Arch** | **Native `darwin/arm64` bundle** (`.tar.{gz,xz,zst}`, `./run`, `≤ 25,000` entries) **OR** `linux/arm64` OCI (`≤ 32` layers); both `≤ 500 MiB` | **`linux/amd64` OCI container ONLY** (`≤ 32` layers, `≤ 500 MiB`); native bundles & `arm64` images are rejected |
 | **Hardware** | Fixed Apple M6 Mac mini (macOS 27): 10 cores (`2S+4P+4E`), `14 GiB` RAM, `4 GB` `$TMPDIR`, direct Metal 4.1/ANE (native) or Vulkan (OCI) | Event-specific dedicated worker hardware (often `linux/amd64` + NVIDIA CUDA GPU); check `/arena/tournaments/<id>/` |
 | **Execution & Pondering** | **Time-sliced** (`SIGSTOP` / `podman pause` while opponent thinks); **pondering disabled**; wall clock jumps between turns | **Concurrent** (never paused); **pondering enabled by default** (`ARENA_PONDER=1` when enabled) |
@@ -116,12 +116,11 @@ account/submission operations; cannot edit wiki pages, unlink Discord, or rotate
   active versions** concurrently per ladder (if 2 are already active when a staged version is
   activated, the weaker retires, leaving the strongest + latest). A single submission may target
   one or multiple eligible ladders, with at most **1 pending or staged ladder build** per project at
-  a time. Both the **14-day cooldown** and the **settlement gate** (`SE(R) ≤ 30 Elo`, i.e.,
-  `σ̂ ≤ 0.173` nats, and ≥ 25 blind-pair matches / 50 games) are enforced **per ladder**, so
-  activating or settling a version on one ladder does not block submissions to other qualified
-  ladders.
+  a time. Both the **14-day cooldown** and the **provisional gate** (`SE(R) ≤ 30 Elo`, i.e.,
+  `σ̂ ≤ 0.173` nats / 95% CI `≈ ±59 Elo`) are enforced **per ladder**, so activating or ranking a
+  version on one ladder does not block submissions to other qualified ladders.
 - **Tournaments (entry cutoff & independence):** Open to registered projects (including `Pending`),
-  independent of ladder cooldowns, ladder settlement, and ladder quarantine. Tournaments close at
+  independent of ladder cooldowns, ladder provisional status, and ladder quarantine. Tournaments close at
   `00:00:00 UTC` strictly before start time and accept only the first activated entry per project
   (resubmissions are allowed after a failed or discarded diagnostic until cutoff; activation must
   also occur before cutoff).
@@ -165,9 +164,9 @@ All current ladders run Pokémon Showdown rules as of Nov 9th 2026 (`a78551b0` /
 - **Ladders:** Battles are **blind-pair matches** (two sandboxed games with swapped teams; neither
   agent sees Game 1 during Game 2). Ratings use batch MAP estimation over a 5-category Davidson
   model (ties modeled explicitly), mapped to Elo with an anchor representing the top of the
-  Showdown human ladder pinned at **1500**. Leaderboards rank by 95% conservative rating
-  (`Elo - 1.96 * SE`), assigning an official rank to at most one active version per project once
-  past the provisional gate (`≥ 20` matches and `SE ≤ 40`).
+  Showdown human ladder pinned at **1500**. Leaderboards rank non-provisional entries by Elo,
+  assigning an official rank to at most one active version per project once it clears the
+  provisional gate (`SE ≤ 30` Elo), with provisional entries listed below.
 - **Tournaments:** Event formats and rules (e.g., Open vs. Closed Team Sheets, Best-of-N sets,
   pre-assigned vs. BYOT teams, timer rules) depend on the specific tournament page
   (`/arena/tournaments/<id>/`), defaulting to a Round Robin followed by an extended Superfinal

@@ -70,7 +70,7 @@ substrings) to capture only affected states, and `--tolerance <px>` to relax pix
 2. **`projects`:** Filters (`Active`/`All`/`Inactive`), champion profile (`/projects/0-error/`,
    VGC `pools` familiarity & pool summary, version & `Precision ETA` projector, H2H & in-place
    Common Opponents `Compare` picker, expanded telemetry, empty filter, dedicated `#tournaments`
-   history table), provisional w/ company & settlement ETA (`/projects/pokerus/`), qualified w/ 0
+   history table), provisional w/ company & ranking ETA (`/projects/pokerus/`), qualified w/ 0
    entries (`/projects/cynthiai/`), pending (`/projects/asterai/`).
 3. **`ladders`:** Active hub (with `Stats →` summary bar below `Ladders`), `/arena/stats/`
    (KPIs, daily stacked throughput chart, ladder breakdown, game endings, Elo-vs.-latency scatter &
@@ -106,14 +106,14 @@ substrings) to capture only affected states, and `--tolerance <px>` to relax pix
 6. **`account`:** Disabled (`403`), `Pending` (locked & Tournament `#3` open), `Qualified`
    pre-launch, `Eligible` new (`0` entries), `Eligible` partial (`RBY`/`ADV` enabled,
    `SV`/`RAND`/`VGC` disabled), VGC incremental validation (`0/20`, `<1.30`/`<4` moves
-   rejections, `10/20`, `20/20`), form error, `Eligible` settled w/ locked VGC pool & prefilled
+   rejections, `10/20`, `20/20`), form error, `Eligible` ranked w/ locked VGC pool & prefilled
    artifact URL/targets, generated Submission API token banner (`rotate`/`revoke` + `curl` snippet),
    `Ineligible`
    (`PENDING` smoke test, `Diagnostic Live` running self-play viewer + multi-metric `/info` + live clocks/RAM/elapsed, `Staged Diagnostic`
    awaiting Activate/Discard w/ arrow-expanded replay + `/info` panel + `STDERR`/`log` links + `/info` status notice (`full` vs `partial`/`none` encouragement in `account-staged-no-info`), 24h
    failed/discarded smoke-test limit reusing version labels, 14d cooldown (partial & all ladders) w/
-   Tournament `#3` open (and `●`/`◑`/`○` full/partial/none `/info` status dots), unsettled
-   provisional w/ settlement ETA & `○` non-`/info` dot, `QUARANTINED (DM sent)` banner (with remaining open ladders
+   Tournament `#3` open (and `●`/`◑`/`○` full/partial/none `/info` status dots),
+   provisional w/ ranking ETA & `○` non-`/info` dot, `QUARANTINED (DM sent)` banner (with remaining open ladders
    still selectable), Smogon-banned `smogon_standing = 'bad'`), and `/admin/` dashboard (`403` non-admin, overview w/ 24h match &
    diagnostic run totals, configured smoke cadence, open `registration` issues, manually-linked
    vs. role-inferred Discord handles, and `●`/`◑`/`○` `/info` indicator orbs on `Entered` pills, condensed 5-column Ladders table (`Wait`, `Next`, expandable `Status`/`Sim`/`Anchor`/`Cache`/`Next` + live battle tracker),
@@ -147,9 +147,9 @@ persona picker minting real HMAC-signed `pkmn_session` cookies:
 | 1. `Pending` (`AsterAI`) | `?github=asterdev&return_to=/account` | "Link Discord" CTA, ladders disabled, can view `/wiki/projects/0_ERROR` & edit `/wiki/projects/AsterAI`. |
 | 2. `Qualified` pre-launch | Plain `DEV_AUTH=1 npm start` (or `set-ladder-status ... upcoming`) | Pre-launch `Qualified` state before ladders open. |
 | 3. `Eligible` new (`CynthiAI`) | `?github=sisyphus25&return_to=/account` | Empty tables; check `VGC` & paste `pbcopy < .mock/vgc-teams.txt` to submit `1.0.0`. |
-| 4. `Eligible` settled (`Foul Play`) | `?github=pmariglia&return_to=/account` | Submit `1.5.0` -> `PENDING`, then `MOCK=1 npm run mock -- smoke all && ... play 1 && ... render`. |
+| 4. `Eligible` ranked (`Foul Play`) | `?github=pmariglia&return_to=/account` | Submit `1.5.0` -> `PENDING`, then `MOCK=1 npm run mock -- smoke all && ... play 1 && ... render`. |
 | 5. `Eligible` partial cooldown + Wiki Admin (`0 ERROR`) | `?github=scheibo&discord=513513270670262284&return_to=/account` | `1.2.0`/`1.1.0` active, `0.9.0-rc1` failed stderr, 14d cooldown on `RBY`/`SV` (waive via `refund-cooldown 0-error`) while `ADV`/`RAND`/`VGC` & Tournament `#3` remain open. |
-| 6. `Eligible` partial provisional (`pokerus`) | `?github=pokerusdev&return_to=/account` | Past 14d cooldown, `RBY`/`SV` blocked until `1.0.2` settles (`>= 25` matches) while `ADV`/`RAND`/`VGC` remain open. |
+| 6. `Eligible` partial provisional (`pokerus`) | `?github=pokerusdev&return_to=/account` | Past 14d cooldown, `RBY`/`SV` blocked until `1.0.2` reaches `SE <= 30` while `ADV`/`RAND`/`VGC` remain open. |
 
 **CLI cookies, control-plane `curl`, and real OAuth:**
 
@@ -296,7 +296,7 @@ npm run simulate -- --db db/data/arena.sqlite --matches 200 --exploit 0.0,0.45 -
 - `info gain` (`nats/match`): Mean prior-to-posterior information gain per match.
 - `top-5 pair share` (`%`): Share of matches pairing two true top-5 agents.
 - `rating accuracy`: Mean absolute Elo error $|\hat{R}_i - R_i^{\text{true}}|$, Kendall $\tau$, and
-  LCB top-3 recovery rate.
+  Elo top-3 recovery rate.
 - `balance`: Min–max matches/agent and per-ladder match share.
 - `convergence`: Median matches (and `%` of seeds) until all agents have $\ge 1$ match with
   $\text{CI}_{95} < 150$ Elo (`all <150 CI95`), and until every ladder's `#1` has guaranteed bounds

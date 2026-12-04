@@ -123,9 +123,9 @@ concurrently per ladder, and may target one or multiple eligible ladders with a 
 submission may target a given ladder once both hold *for that ladder*:
 
   - *14 days* have elapsed since the project's last activated submission targeting that ladder.
-  - all of the project's *active versions on that ladder have settled* to
+  - all of the project's *active versions on that ladder are no longer provisional*, having reached
     $`\text{SE}(R) \le 30\text{ Elo}` ($`\hat{\sigma} \le 0.173` nats, 95% CI
-    $`\approx \pm 59\text{ Elo}`) and at least 25 [blind-pair matches](#Matchmaking) (50 games).
+    $`\approx \pm 59\text{ Elo}`).
 
 Before going live, every submission undergoes a full-game self-play *diagnostic test* (`vX` vs `vX`
 using two distinct public sample teams, own roster teams on `pools`, or generated random teams on
@@ -299,9 +299,9 @@ outcomes as a unit. The ratings are mapped to the [Elo
 scale](https://en.wikipedia.org/wiki/Elo_rating_system), and one specific agent chosen to represent
 *the top of the Pokémon Showdown human ladder is defined to be 1500 on the scale* (the "anchor").
 This anchor will always be eligible for matchmaking and prevents the rating scale from drifting
-over time. Leaderboards order entries by 95% conservative rating
-($`\text{Elo} - 1.96 \times \text{SE}`), assigning an official rank to at most one active version
-per project once past the provisional gate ($`\ge 20` matches and $`\text{SE} \le 40`).
+over time. Leaderboards order non-provisional entries by Elo, assigning an official rank to at most
+one active version per project once it clears the provisional gate ($`\text{SE} \le 30\text{ Elo}`),
+with provisional entries listed below.
 
 The arena matchmaking algorithm aims to maximize [Shannon information
 gain](https://en.wikipedia.org/wiki/Information_gain_(decision_tree)) over competitor ratings across

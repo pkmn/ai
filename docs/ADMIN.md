@@ -49,7 +49,7 @@ concurrent use alongside `pkmn.ai-server`, which auto-invalidates its ETag cache
 | `install-sim <ver> [--sim <spec> ...]` | Install isolated `@pkmn/sim` under `sim/<ver>/` and verify worker boot. |
 | `publish-ladder-archive <ladder_id> <file>` | Publish `<ladder_id>-logs.tar.zst` (`random` or `settling`/`archived` `pools` ladders). |
 | `create-tournament <id> --name "..." --format <fmt> --version <ver> ...` | Create/update a tournament (`scheduled`/`running`/`completed`). |
-| `seed-tournament <id>` | Lock entrants and assign 1-based Berger seeds by conservative rating. |
+| `seed-tournament <id>` | Lock entrants and assign 1-based Berger seeds by continuous ladder Elo. |
 | `set-tournament-status <id> <status>` | Set tournament to `scheduled`, `running` (`#topbar` `● LIVE`), or `completed`. |
 | `publish-tournament-archive <id> <archive.tar.zst>` | Publish `<id>-replays.tar.zst` for a `completed` tournament. |
 | `announce [--dry-run] [--channel <id>]` | Validate/resolve `@` mentions and post a stdin announcement to Discord (`--dry-run` DMs `staff:`). |
@@ -168,7 +168,7 @@ ssh arena 'chmod -R a+rX,go-w /opt/arena/stats'
 ### Staging & Activating Ladders
 
 Ladders start as `status: upcoming` in `config/ladders.yml`: qualified projects can submit and run
-smoke tests (settlement gate disabled), while matchmaking (`getPlayableLadders()`) skips them.
+smoke tests (provisional gate disabled), while matchmaking (`getPlayableLadders()`) skips them.
 
 `set-ladder-status <id> active` enforces three preconditions:
 1. **Harvested teams** (`team: harvested`): $\ge 2$ non-mirror legal teams in `ladder_teams`.
@@ -214,13 +214,13 @@ npm run pkmn -- rotate-ladder gen9championsvgc2026regmc \
 ```
 
 Atomically renames the outgoing ladder, transitions it to `settling` if enough active projects (4 for
-`pools`, 2 otherwise) still have unsettled versions (`matches < 25` or `SE > 30`)—auto-archiving once
-settled—or directly to `archived` (`retired` entries), and stages the successor as `upcoming` under
+`pools`, 2 otherwise) still have provisional versions (`ranked_at IS NULL` and `SE > 30`)—auto-archiving once
+all active entries become ranked—or directly to `archived` (`retired` entries), and stages the successor as `upcoming` under
 the same URL slot. Commit the updated `config/ladders.yml` and deploy.
 
 ### Replaying Ladder Ratings
 
-After changing rating math, provisional/settled thresholds, Top-$K$ reign rules, or snapshot
+After changing rating math, provisional thresholds, Top-$K$ reign rules, or snapshot
 bucketing, rebuild derived ratings, ranks, peaks, Top-$K$ clocks, pairwise LOS, and 4-hourly
 `rating_snapshots` chronologically from the immutable `matches` ledger (skipping archived ladders):
 
@@ -290,7 +290,7 @@ Tournaments run on ephemeral GCP `g2-custom-24-49152` Spot VMs (`1× L4 24 GB`, 
 - **Naming & rules:** `Tournament #<N>: <Format>` at `/arena/tournaments/<id>/`. Optional
   `static/tours/<id>.dj` renders beneath the event header in all states (no `.json` endpoint).
 - **Submissions:** Both `Pending` and `qualified` projects may submit 1 OCI entry (`package: 'oci'`)
-  per `scheduled` tournament, independent of ladder qualification/cooldown/settlement. Failed smoke
+  per `scheduled` tournament, independent of ladder qualification/cooldown/provisional status. Failed smoke
   tests may resubmit immediately. Closes automatically at `00:00:00 UTC` strictly before `startsAt`
   (e.g. `2026-12-12T18:00Z` closes `2026-12-12 00:00Z`; `2026-12-12T00:00Z` closes `2026-12-11 00:00Z`).
 
@@ -309,7 +309,7 @@ BYOT (`/utm <packed_team>` on first `stdout` line).
 
 ### 7.2 Seed & Bake Custom Machine Image
 
-Lock entrants and assign 1-based Berger seeds by conservative rating (`Elo - 1.96 * SE`):
+Lock entrants and assign 1-based Berger seeds by continuous ladder Elo (ranked ahead of provisional):
 
 ```sh
 npm run pkmn -- seed-tournament 3

@@ -100,27 +100,23 @@ categories, while UI records collapse them into ternary Match `W / L / T` (singl
 | **Loss (`L`)** | `LL`, `LT`, `TL` | $0.0$ / $0.5$ | $-1.0$ / $-0.5$ | `ll + tl` |
 | **Total** | All 9 | — | — | `matches_played = W + L + T` |
 
-### 4.2 Preventing Unsettled Challenger Usurpation
+### 4.2 Provisional Gate & Guaranteed Rank Bounds
 
-Sorting by raw Elo lets an unsettled challenger (`AsterAI`, `1720 ± 79`, 15 matches, $\text{SE}=40.3$)
-leapfrog an established champion (`wolfe`, `1679 ± 37`, 300 matches, $\text{SE}=18.9$) despite only
-~82% LOS and a lower 95% lower bound (`1641 < 1642`), and makes early small-sample streaks (`4–0`,
-`1760 ± 160`) permanent all-time peaks. Three mechanisms prevent this:
+Allowing noisy small-sample newcomers to take `#1` immediately or set permanent all-time peaks
+(`4–0`, `1760 ± 160`) distorts standings and records. Two mechanisms prevent this while keeping
+Elo, GXE, adjacent LOS ($\ge 50\%$), and history charts strictly consistent:
 
-1. **Conservative Rating (`rating_lcb`) sort key:** $R_{\text{LCB}, i} = R_i - 1.96\,\text{SE}(R_i)$
-   (analogous to Showdown `ACRE` / TrueSkill $\mu - k\sigma$). Challenger $C$ passes incumbent $H$
-   iff $R_C - R_H > 1.96(\text{SE}_C - \text{SE}_H)$, converging to pure Elo as SEs equalize.
-2. **Two-stage gates:**
-   - **Provisional** (`matches_played < 20` or `rating_se > 40` Elo, $\text{CI}_{95} > \pm 78$):
-     badged `[Provisional]`, Rank `—`. Clearing the provisional gate unlocks official ranks,
-     peak milestones (`Max Elo`, `Max GXE`, `Best Rank`), `#1` crown eligibility, and Top-$K$ reigns.
-   - **Settled** (`matches_played >= 25` and `rating_se <= 30` Elo, $\text{CI}_{95} \le \pm 58.8$):
-     operational gate unlocking new version submissions (after 14-day cooldown) and allowing
-     `settling` ladders to transition to `archived`.
-3. **Guaranteed Plausible Rank Bounds (`[rank_min, rank_max]`):** `computeGuaranteedRankBounds`
+1. **Single Provisional Gate (`SE <= 30` Elo, latched via `ranked_at`):** Entries stay
+   `Provisional` (Rank `—`, listed below ranked entries) until posterior standard error drops to
+   $\text{SE}(R) \le 30\text{ Elo}$ ($\text{CI}_{95} \le \pm 58.8$; mathematically $\ge 34$
+   matches even in a 2-agent ladder and ~50–70 matches on real ladders). Clearing the gate latches
+   `ranked_at` (preventing border flickering), unlocks official Elo ranks, peak milestones
+   (`Max Elo`, `Max GXE`, `Best Rank`), `#1` crown eligibility, Top-$K$ reigns, new submissions
+   (after the 14-day cooldown), and `'settling'` ladder archiving.
+2. **Guaranteed Plausible Rank Bounds (`[rank_min, rank_max]`):** `computeGuaranteedRankBounds`
    (`server/ratings.ts`) evaluates pairwise $\text{LOS}(i > j) = \Phi\!\left(\frac{\theta_i - \theta_j}{\sqrt{\Sigma_{ii} + \Sigma_{jj} - 2\Sigma_{ij}}}\right) \ge 0.95$
-   together with non-overlapping 95% marginal intervals ($\text{LCB}_i > \text{UCB}_j$).
-   Top-$K$ reign clocks require non-provisional rank (`matches_played >= 20` and `rating_se <= 40`)
+   together with non-overlapping 95% marginal intervals ($R_i - \text{CI}_{95,i} > R_j + \text{CI}_{95,j}$).
+   Top-$K$ reign clocks require non-provisional rank (`ranked_at IS NOT NULL` / `se <= 30`)
    and strictly more than $K$ ranked projects on the ladder (`rankedCount > K`): Top-10 and Top-100
    require `rank_max <= K`, while Top-1 requires `rank_current === 1`.
 

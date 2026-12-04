@@ -9,7 +9,7 @@ These tournament-specific rules supplement the general [Arena Rules](/rules) for
 
 - *Ruleset*: `[Gen 9 Champions] VGC 2026 Reg M-D` (`gen9championsvgc2026regmc`) Open Team Sheets Best-of-3.
 - *Stage 1 (Double Round-Robin)*: Each matchup consists of `G = 8` scheduled sets with balanced Player 1 / Player 2 starts.
-- *Seeding*: Paired using conservative continuous ladder rating (`Elo − 1.96 × SE`) at the lock deadline.
+- *Seeding*: Paired using continuous ladder Elo (ranked entries ahead of provisional) at the lock deadline.
 
 ### Environment & Clock
 
