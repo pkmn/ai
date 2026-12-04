@@ -1009,18 +1009,10 @@ ${render.buildAiPanelClientJs()}
       liveUpdatedAt,
       liveBattleHtml,
       laddersRowsHtml,
-      laddersTotal,
       laddersMetaHtml
     ) => {
-      if (laddersTotalEl) {
-        if (typeof laddersMetaHtml === 'string') {
-          if (laddersTotalEl.innerHTML !== laddersMetaHtml) {
-            laddersTotalEl.innerHTML = laddersMetaHtml;
-          }
-        } else if (typeof laddersTotal === 'string' &&
-          laddersTotalEl.textContent !== laddersTotal) {
-          laddersTotalEl.textContent = laddersTotal;
-        }
+      if (laddersTotalEl && laddersTotalEl.innerHTML !== laddersMetaHtml) {
+        laddersTotalEl.innerHTML = laddersMetaHtml;
       }
       if (!laddersTbody) return;
       const activeLadderId = liveBattle && liveBattleHtml ? liveBattle.ladderId : '';
@@ -1187,7 +1179,6 @@ ${render.buildAiPanelClientJs()}
               payload.liveUpdatedAt,
               payload.liveBattleHtml,
               payload.laddersRowsHtml,
-              payload.laddersTotal,
               payload.laddersMetaHtml
             );
           }
@@ -4348,9 +4339,6 @@ export function register(app: polka.Polka, options: Options): Handle {
       liveBattleHtml: liveBattle
         ? renderAdminLivePanel(liveBattle, liveUpdatedAt ?? now, now).toString()
         : '',
-      laddersTotal:
-        `${laddersView.matches24h.toLocaleString('en-US')}/` +
-        `${laddersView.totalMatches.toLocaleString('en-US')}`,
       laddersMetaHtml: renderLaddersMeta(
         laddersView.matches24h,
         laddersView.totalMatches,

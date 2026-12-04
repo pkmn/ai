@@ -2944,7 +2944,8 @@ describe('/admin dashboard & API', () => {
     try {
       const initEv = await stream.readNextEvent();
       expect(initEv.event).toBe('system');
-      expect(initEv.data.laddersTotal).toBe('0/0');
+      expect(initEv.data.laddersTotal).toBeUndefined();
+      expect(String(initEv.data.laddersMetaHtml)).toContain('>0/0</span>');
       const initRows = String(initEv.data.laddersRowsHtml);
       expect(initRows).toContain(`data-ladder-id="${rby.id}"`);
       expect(initRows).toContain('<span class="muted">Next:</span>');
