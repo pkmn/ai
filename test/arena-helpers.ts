@@ -149,20 +149,30 @@ const TEST_BINS_DIR = root('build', 'test-bins');
 
 export function buildTestBin(name: string, srcPath: string, extraArgs: string[] = []): string {
   fs.mkdirSync(TEST_BINS_DIR, {recursive: true});
-  const outPath = path.join(TEST_BINS_DIR, name);
-  const srcMtime = fs.statSync(srcPath).mtimeMs;
-  if (fs.existsSync(outPath) && fs.statSync(outPath).mtimeMs >= srcMtime) {
+  // Content-address the binary and publish via non-overwriting `linkSync` so parallel Vitest
+  // workers compiling the same C fixture after `npm run clean` never overwrite an executing
+  // Mach-O inode on macOS (which triggers AMFI SIGKILL / `crash` in concurrent tests).
+  const hash = crypto.createHash('sha256')
+    .update(fs.readFileSync(srcPath))
+    .update('\0')
+    .update(extraArgs.join('\0'))
+    .digest('hex')
+    .slice(0, 12);
+  const outPath = path.join(TEST_BINS_DIR, `${name}-${hash}`);
+  if (fs.existsSync(outPath)) {
     return outPath;
   }
-  const tmpBin = `${outPath}.${process.pid}.tmp`;
+  const tmpBin = `${outPath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
   try {
     execFileSync('clang', [
       '-O1', '-Wall', '-Wextra', '-Werror', ...extraArgs, '-o', tmpBin, srcPath,
     ]);
     try {
-      fs.renameSync(tmpBin, outPath);
-    } catch {
-      if (!fs.existsSync(outPath)) throw new Error(`Failed to build test binary ${outPath}`);
+      fs.linkSync(tmpBin, outPath);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') {
+        if (!fs.existsSync(outPath)) throw err;
+      }
     }
   } finally {
     fs.rmSync(tmpBin, {force: true});
