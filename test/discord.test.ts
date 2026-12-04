@@ -1519,7 +1519,7 @@ describe('Arena Discord roles', () => {
         {method: 'DELETE', url: expect.stringContaining('/members/2002/roles/1563716887131459685')},
       ]);
 
-      // System DMs (smoke test passed/failed/quarantined) must NOT be sent to role-inferred users.
+      // System DMs (diagnostic staged/failed or quarantine) must NOT go to role-inferred users.
       const dmCalls: string[] = [];
       globalThis.fetch = ((url: string) => {
         dmCalls.push(String(url));
@@ -1594,17 +1594,34 @@ describe('Arena Discord notifications', () => {
       smokeError: hugeStderr,
     });
     expect(failDm.length).toBeLessThanOrEqual(2000);
-    expect(failDm).toContain('failed its smoke test on `RBY, SV`');
-    expect(failDm).not.toContain('[pkmn.ai');
+    expect(failDm).toContain('failed its diagnostic test on `RBY, SV`');
+    expect(failDm).toContain('Failed diagnostic tests do not trigger the 14-day cooldown');
+    expect(failDm).not.toContain('[pkmn.ai ');
     expect(failDm).toContain('… (truncated)\n```');
     expect(failDm.match(/```/g)).toHaveLength(2);
   });
 
-  test('formats smoke-pass DMs with target labels plus telemetry summary', () => {
-    const passDm = discord.formatSubmissionDm({
+  test('formats tournament-only failure DM without ladder cooldown copy', () => {
+    const failDm = discord.formatSubmissionDm({
+      agentName: 'Foul Play',
+      version: 't7',
+      smokeStatus: 'failed',
+      ladderLabels: [],
+      tournamentLabels: ['Tournament #7: VGC'],
+      smokeError: 'GCP diagnostic test failed in gen9ou: crash',
+    });
+    expect(failDm).toBe(
+      '**Foul Play** (`t7`) failed its diagnostic test for `Tournament #7: VGC`. ' +
+      'See [pkmn.ai/account](<https://pkmn.ai/account/>) for full logs.\n' +
+      '```text\nGCP diagnostic test failed in gen9ou: crash\n```'
+    );
+  });
+
+  test('formats staged diagnostic DMs with target labels plus telemetry summary', () => {
+    const stagedFullDm = discord.formatSubmissionDm({
       agentName: 'Foul Play',
       version: '1.3.0',
-      smokeStatus: 'passed',
+      smokeStatus: 'staged',
       ladderLabels: ['RBY', 'SV'],
       smokeDurationMillis: 2450,
       smokeInitMillis: 120,
@@ -1612,10 +1629,11 @@ describe('Arena Discord notifications', () => {
       smokeTurnMillis: 18,
       smokePeakRam: 256,
     });
-    expect(passDm).toBe(
-      '**Foul Play** (`1.3.0`) passed its smoke test on `RBY, SV` ' +
+    expect(stagedFullDm).toBe(
+      '**Foul Play** (`1.3.0`) passed its diagnostic test on `RBY, SV` ' +
       '(`2.5s · 120ms init · 35ms team · 18ms/turn · 256 MiB`). ' +
-      'See <https://pkmn.ai/account/> for details.'
+      'Review the replay and stderr log, then activate or discard it at ' +
+      '[pkmn.ai/account](<https://pkmn.ai/account/>).'
     );
 
     const stagedDm = discord.formatSubmissionDm({
@@ -1630,7 +1648,7 @@ describe('Arena Discord notifications', () => {
     expect(stagedDm).toBe(
       '**Foul Play** (`1.4.0`) passed its diagnostic test on `RBY` ' +
       '(`12.0s · 312 MiB · /info`). Review the replay and stderr log, then activate or discard ' +
-      'it at <https://pkmn.ai/account/>.'
+      'it at [pkmn.ai/account](<https://pkmn.ai/account/>).'
     );
 
     const partialInfoDm = discord.formatSubmissionDm({
@@ -1734,90 +1752,94 @@ describe('Arena Discord notifications', () => {
     }
   });
 
-  test('delivers smoke-pass DMs once without duplicate unquarantine alerts', async () => {
-    const db = createSeededArenaDb();
-    try {
-      const fpAgent = db.getAgentBySlug('foul-play')!;
-      const coauthorDev = db.getDeveloperByGitHub('coauthor')!;
-      const sentMessages: Array<{recipientOrChannel: string; content: string}> = [];
-      stubDmFetch(sentMessages);
-      const state = new Map<string, string | undefined>();
+  test('delivers staged diagnostic DMs once without duplicate activation or unquarantine alerts',
+    async () => {
+      const db = createSeededArenaDb();
+      try {
+        const fpAgent = db.getAgentBySlug('foul-play')!;
+        const coauthorDev = db.getDeveloperByGitHub('coauthor')!;
+        const sentMessages: Array<{recipientOrChannel: string; content: string}> = [];
+        stubDmFetch(sentMessages);
+        const state = new Map<string, string | undefined>();
 
-      const vPass = db.createSubmission({
-        agentId: fpAgent.id,
-        developerId: coauthorDev.id,
-        version: '1.0.0-ok',
-        package: 'bundle',
-        url: 'https://github.com/pkmn/ok.tar.zst',
-        sha256: SHA,
-        ladderIds: ['gen1ou20261109'],
-        now: 1_760_000_100,
-      });
-      const passRes = db.applySubmissionStatus({
-        versionId: vPass.id,
-        smokeStatus: 'passed',
-        smokeDurationMillis: 1800,
-        smokeInitMillis: 90,
-        smokeTurnMillis: 15,
-        smokePeakRam: 192,
-        now: 1_760_000_105,
-      });
-      expect(passRes.version.notified).toBe(false);
+        const vStaged = db.createSubmission({
+          agentId: fpAgent.id,
+          developerId: coauthorDev.id,
+          version: '1.0.0-ok',
+          package: 'bundle',
+          url: 'https://github.com/pkmn/ok.tar.zst',
+          sha256: SHA,
+          ladderIds: ['gen1ou20261109'],
+          now: 1_760_000_100,
+        });
+        const stagedRes = db.applySubmissionStatus({
+          versionId: vStaged.id,
+          smokeStatus: 'staged',
+          smokeDurationMillis: 1800,
+          smokeInitMillis: 90,
+          smokeTurnMillis: 15,
+          smokePeakRam: 192,
+          now: 1_760_000_105,
+        });
+        expect(stagedRes.version.notified).toBe(false);
 
-      const sent = await discord.notifySubmissionStatus(
-        db, 'discord-token', ARENA_CONFIG, passRes, state
-      );
-      expect(sent).toBe(true);
-      expect(db.getVersionById(vPass.id)?.notified).toBe(true);
-      expect(sentMessages.map(m => m.recipientOrChannel)).toEqual(['dm-1002', 'dm-1001']);
-      expect(sentMessages[0].content).toContain('passed its smoke test on `RBY`');
-      expect(sentMessages[0].content).toContain('1.8s · 90ms init · 15ms/turn · 192 MiB');
+        const sent = await discord.notifySubmissionStatus(
+          db, 'discord-token', ARENA_CONFIG, stagedRes, state
+        );
+        expect(sent).toBe(true);
+        expect(db.getVersionById(vStaged.id)?.notified).toBe(true);
+        expect(sentMessages.map(m => m.recipientOrChannel)).toEqual(['dm-1002', 'dm-1001']);
+        expect(sentMessages[0].content).toContain('passed its diagnostic test on `RBY`');
+        expect(sentMessages[0].content).toContain('1.8s · 90ms init · 15ms/turn · 192 MiB');
 
-      // Re-running syncSubmissionDms and unquarantining do not send duplicate pass DMs.
-      sentMessages.length = 0;
-      expect(await discord.syncSubmissionDms(db, 'discord-token', ARENA_CONFIG, state)).toBe(0);
-      db.quarantineVersion('foul-play', '1.0.0-ok', 'manual check');
-      db.unquarantineVersion('foul-play', '1.0.0-ok');
-      expect(await discord.syncSubmissionDms(db, 'discord-token', ARENA_CONFIG, state)).toBe(0);
-      expect(sentMessages).toEqual([]);
+        // Activating, re-running syncSubmissionDms, and unquarantining do not send duplicate DMs.
+        sentMessages.length = 0;
+        db.activateStagedVersion({versionId: vStaged.id, agentId: fpAgent.id, now: 1_760_000_110});
+        expect(await discord.syncSubmissionDms(db, 'discord-token', ARENA_CONFIG, state)).toBe(0);
+        db.quarantineVersion('foul-play', '1.0.0-ok', 'manual check');
+        db.unquarantineVersion('foul-play', '1.0.0-ok');
+        expect(await discord.syncSubmissionDms(db, 'discord-token', ARENA_CONFIG, state)).toBe(0);
+        expect(sentMessages).toEqual([]);
 
-      // Tournament pass DM falls back to syncSubmissionDms if immediate delivery did not run.
-      db.upsertTournament({
-        id: '7',
-        name: 'Tournament #7: VGC',
-        format: 'gen9ou',
-        version: '0.11.0',
-        gamesPerMatchup: 10,
-        parallelTables: 2,
-        hardware: 'L4',
-        startsAt: 1_765_000_000,
-        status: 'scheduled',
-      });
-      const vTour = db.createSubmission({
-        agentId: fpAgent.id,
-        developerId: coauthorDev.id,
-        version: 't7',
-        package: 'oci',
-        url: 'ghcr.io/pkmn/foul-play:t7',
-        sha256: SHA,
-        ladderIds: [],
-        tournamentIds: ['7'],
-        now: 1_760_000_200,
-      });
-      db.applySubmissionStatus({
-        versionId: vTour.id,
-        smokeStatus: 'passed',
-        smokeDurationMillis: 3100,
-        smokePeakRam: 512,
-        now: 1_760_000_210,
-      });
-      expect(await discord.syncSubmissionDms(db, 'discord-token', ARENA_CONFIG, state)).toBe(1);
-      expect(sentMessages[0].content).toContain('passed its smoke test on `Tournament #7: VGC`');
-      expect(sentMessages[0].content).toContain('3.1s · 512 MiB');
-    } finally {
-      db.close();
-    }
-  });
+        // Tournament staged DM falls back to syncSubmissionDms if immediate delivery did not run.
+        db.upsertTournament({
+          id: '7',
+          name: 'Tournament #7: VGC',
+          format: 'gen9ou',
+          version: '0.11.0',
+          gamesPerMatchup: 10,
+          parallelTables: 2,
+          hardware: 'L4',
+          startsAt: 1_765_000_000,
+          status: 'scheduled',
+        });
+        const vTour = db.createSubmission({
+          agentId: fpAgent.id,
+          developerId: coauthorDev.id,
+          version: 't7',
+          package: 'oci',
+          url: 'ghcr.io/pkmn/foul-play:t7',
+          sha256: SHA,
+          ladderIds: [],
+          tournamentIds: ['7'],
+          now: 1_760_000_200,
+        });
+        db.applySubmissionStatus({
+          versionId: vTour.id,
+          smokeStatus: 'staged',
+          smokeDurationMillis: 3100,
+          smokePeakRam: 512,
+          now: 1_760_000_210,
+        });
+        expect(await discord.syncSubmissionDms(db, 'discord-token', ARENA_CONFIG, state)).toBe(1);
+        expect(sentMessages[0].content).toContain(
+          'passed its diagnostic test for `Tournament #7: VGC`'
+        );
+        expect(sentMessages[0].content).toContain('3.1s · 512 MiB');
+      } finally {
+        db.close();
+      }
+    });
 
   test('delivers quarantine DMs to owners plus staff via syncSubmissionDms', async () => {
     const db = createSeededArenaDb();

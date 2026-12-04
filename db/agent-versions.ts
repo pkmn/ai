@@ -166,7 +166,7 @@ export interface ApplySubmissionStatusResult {
   retiredByLadder: Record<string, number>;
 }
 
-export type NotifiableSmokeStatus = 'staged' | 'passed' | 'failed' | 'quarantined';
+export type NotifiableSmokeStatus = 'staged' | 'failed' | 'quarantined';
 
 export interface PendingVersionDmRow {
   versionId: number;
@@ -1561,7 +1561,7 @@ export function applySubmissionStatus(
     const activatedAt = input.smokeStatus === 'passed'
       ? (prev.activatedAt ?? now)
       : (prev.activatedAt ?? null);
-    const notified = input.smokeStatus === 'discarded' ? 1 : 0;
+    const notified = input.smokeStatus === 'discarded' || input.smokeStatus === 'passed' ? 1 : 0;
 
     db.prepare(`
       UPDATE agent_versions
@@ -2279,7 +2279,7 @@ export function getPendingVersionDms(db: DatabaseSync): PendingVersionDmRow[] {
       ) AS min_info_status
     FROM agent_versions av
     JOIN agents a ON a.id = av.agent_id
-    WHERE av.smoke_status IN ('staged', 'passed', 'failed', 'quarantined')
+    WHERE av.smoke_status IN ('staged', 'failed', 'quarantined')
       AND av.notified = 0
     ORDER BY av.submitted_at ASC, av.id ASC
   `).all() as unknown as Array<

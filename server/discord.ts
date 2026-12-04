@@ -744,11 +744,24 @@ function formatSmokeStatsSummary(input: {
   return parts.length ? parts.join(' · ') : undefined;
 }
 
+function formatTargetsPhrase(
+  ladderLabels: readonly string[],
+  tournamentLabels: readonly string[] = []
+): string {
+  const parts: string[] = [];
+  if (ladderLabels.length) parts.push(`on \`${ladderLabels.join(', ')}\``);
+  if (tournamentLabels.length) parts.push(`for \`${tournamentLabels.join(', ')}\``);
+  return parts.length ? ` ${parts.join(' and ')}` : '';
+}
+
+const ACCOUNT_LINK = '[pkmn.ai/account](<https://pkmn.ai/account/>)';
+
 export function formatSubmissionDm(input: {
   agentName: string;
   version: string;
   smokeStatus: db.NotifiableSmokeStatus;
   ladderLabels: string[];
+  tournamentLabels?: string[];
   smokeError?: string;
   smokeDurationMillis?: number;
   smokeInitMillis?: number;
@@ -757,33 +770,26 @@ export function formatSubmissionDm(input: {
   smokePeakRam?: number;
   smokeInfoStatus?: db.InfoStatus;
 }): string {
-  const laddersPart = input.ladderLabels.length
-    ? ` on \`${input.ladderLabels.join(', ')}\``
-    : '';
+  const targetsPart = formatTargetsPhrase(input.ladderLabels, input.tournamentLabels);
+  const tournamentOnly = input.ladderLabels.length === 0 && Boolean(input.tournamentLabels?.length);
   if (input.smokeStatus === 'staged') {
     const stats = formatSmokeStatsSummary(input);
     const statsPart = stats ? ` (\`${stats}\`)` : '';
     return (
       `**${input.agentName}** (\`${input.version}\`) passed its diagnostic test` +
-      `${laddersPart}${statsPart}. Review the replay and stderr log, then activate or discard ` +
-      'it at <https://pkmn.ai/account/>.'
-    );
-  }
-  if (input.smokeStatus === 'passed') {
-    const stats = formatSmokeStatsSummary(input);
-    const statsPart = stats ? ` (\`${stats}\`)` : '';
-    return (
-      `**${input.agentName}** (\`${input.version}\`) passed its smoke test` +
-      `${laddersPart}${statsPart}. See <https://pkmn.ai/account/> for details.`
+      `${targetsPart}${statsPart}. Review the replay and stderr log, then activate or discard ` +
+      `it at ${ACCOUNT_LINK}.`
     );
   }
   const header = input.smokeStatus === 'quarantined'
     ? `**${input.agentName}** (\`${input.version}\`) has been ` +
-      `**quarantined**${laddersPart} and paused from matchmaking. ` +
-      'See <https://pkmn.ai/account/> for details.'
-    : `**${input.agentName}** (\`${input.version}\`) failed its smoke test` +
-      `${laddersPart}. Failed smoke tests do not trigger the 14-day cooldown — ` +
-      'see <https://pkmn.ai/account/> for full logs.';
+      `**quarantined**${targetsPart}${tournamentOnly ? '' : ' and paused from matchmaking'}. ` +
+      `See ${ACCOUNT_LINK} for details.`
+    : `**${input.agentName}** (\`${input.version}\`) failed its diagnostic test${targetsPart}. ` +
+      (tournamentOnly
+        ? `See ${ACCOUNT_LINK} for full logs.`
+        : 'Failed diagnostic tests do not trigger the 14-day cooldown — ' +
+          `see ${ACCOUNT_LINK} for full logs.`);
   return appendCodeBlockWithinLimit(header, input.smokeError);
 }
 
@@ -792,16 +798,15 @@ export function formatStaffQuarantineDm(input: {
   agentSlug: string;
   version: string;
   ladderLabels: string[];
+  tournamentLabels?: string[];
   ownersNotified: number;
   ownersTotal: number;
   smokeError?: string;
 }): string {
-  const laddersPart = input.ladderLabels.length
-    ? ` on \`${input.ladderLabels.join(', ')}\``
-    : '';
+  const targetsPart = formatTargetsPhrase(input.ladderLabels, input.tournamentLabels);
   const header =
     `**${input.agentName}** (\`${input.agentSlug}\` \`${input.version}\`) ` +
-    `was **quarantined**${laddersPart} ` +
+    `was **quarantined**${targetsPart} ` +
     `(owners DM'd: ${input.ownersNotified}/${input.ownersTotal}).`;
   return appendCodeBlockWithinLimit(header, input.smokeError);
 }
@@ -891,11 +896,11 @@ function resolveTargetLabels(
   db: db.Database,
   ladderIds: readonly string[],
   tournamentIds: readonly string[] = []
-): string[] {
-  return [
-    ...ladderIds.map(id => db.getLadder(id)?.name ?? id),
-    ...tournamentIds.map(id => db.getTournament(id)?.name ?? `Tournament #${id}`),
-  ];
+): {ladderLabels: string[]; tournamentLabels: string[]} {
+  return {
+    ladderLabels: ladderIds.map(id => db.getLadder(id)?.name ?? id),
+    tournamentLabels: tournamentIds.map(id => db.getTournament(id)?.name ?? `Tournament #${id}`),
+  };
 }
 
 interface DmContext {
@@ -917,7 +922,11 @@ async function dispatchVersionDm(
 
   inFlightVersionDms.add(item.versionId);
   try {
-    const ladderLabels = resolveTargetLabels(db, item.ladders, item.tournaments);
+    const {ladderLabels, tournamentLabels} = resolveTargetLabels(
+      db,
+      item.ladders,
+      item.tournaments
+    );
     const notifiedOwners = new Set<string>();
     let blockedCount = 0;
     let errorCount = 0;
@@ -929,6 +938,7 @@ async function dispatchVersionDm(
         version: item.version,
         smokeStatus: item.smokeStatus,
         ladderLabels,
+        tournamentLabels,
         smokeError: item.smokeError,
         smokeDurationMillis: item.smokeDurationMillis,
         smokeInitMillis: item.smokeInitMillis,
@@ -978,6 +988,7 @@ async function dispatchVersionDm(
         agentSlug: item.agentSlug,
         version: item.version,
         ladderLabels,
+        tournamentLabels,
         ownersNotified: notifiedOwners.size,
         ownersTotal: item.ownerDiscordIds.length,
         smokeError: item.smokeError,
@@ -1012,7 +1023,7 @@ export async function notifySubmissionStatus(
   state = new Map<string, string | undefined>()
 ): Promise<boolean> {
   const status = result.version.smokeStatus;
-  if (status === 'pending' || status === 'discarded') return false;
+  if (status === 'pending' || status === 'discarded' || status === 'passed') return false;
   if (result.version.notified) return false;
 
   const ownerDiscordIds = db.getVersionOwnerDiscordIds(
@@ -1046,10 +1057,11 @@ export async function notifySubmissionStatus(
   );
 }
 
-// Reconciles undelivered smoke-test (pass/failure) and quarantine DMs on the 60-second background
-// cycle. Quarantined versions with zero linked Discord owners (e.g. CLI `pkmn quarantine` on a
-// project whose developer hasn't linked Discord yet) still alert `config.staff` once per process
-// while leaving `notified = 0` in SQLite so the owner receives their DM if they link Discord later.
+// Reconciles undelivered diagnostic-test (staged/failed) and quarantine DMs on the 60-second
+// background cycle. Quarantined versions with zero linked Discord owners (e.g. CLI `pkmn
+// quarantine` on a project whose developer hasn't linked Discord yet) still alert `config.staff`
+// once per process while leaving `notified = 0` in SQLite so the owner receives their DM if they
+// link Discord later.
 export async function syncSubmissionDms(
   db: db.Database,
   token: string,
