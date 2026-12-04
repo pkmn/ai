@@ -3337,8 +3337,8 @@ describe('account routes', () => {
       expect(html).toContain('<a href="/rules/#Submission" class="section-link">Rules</a>');
     });
 
-    test('gates /account active rank on SE <= 30 and labels Provisional vs Ranked', async () => {
-      openLadders(['gen1ou20261109', 'gen3ou20261109']);
+    test('withholds provisional rank above SE 30 on /account', async () => {
+      openLadders(['gen1ou20261109']);
       const fp = db.getAgentBySlug('foul-play')!;
       const created = db.createSubmission({
         agentId: fp.id,
@@ -3346,7 +3346,7 @@ describe('account routes', () => {
         package: 'bundle',
         url: 'https://github.com/pkmn/fp.tar.zst',
         sha256: SHA_A,
-        ladderIds: ['gen1ou20261109', 'gen3ou20261109'],
+        ladderIds: ['gen1ou20261109'],
         now: currentNow,
       });
       db.applySubmissionStatus({
@@ -3356,12 +3356,39 @@ describe('account routes', () => {
         unpackedBytes: 1024,
         now: currentNow + 5,
       });
-      // Stale pre-replay rank on RBY (SE > 30 -> withheld, Provisional)
       db.db.prepare(
         'UPDATE ladder_entries SET matches = 15, se = 50, rank_current = 1 ' +
         "WHERE ladder_id = 'gen1ou20261109' AND version_id = ?"
       ).run(created.id);
-      // Ranked on ADV (SE <= 30 -> #2, Ranked)
+
+      const res = await fetch(`${baseUrl}/account/`, {
+        headers: {Cookie: cookieFor('pmariglia')},
+      });
+      expect(res.status).toBe(200);
+      const html = await res.text();
+      expect(html).not.toContain('<strong>#1</strong>');
+      expect(html).toContain('>Provisional<');
+    });
+
+    test('renders Ranked status once entry reaches SE <= 30 on /account', async () => {
+      openLadders(['gen3ou20261109']);
+      const fp = db.getAgentBySlug('foul-play')!;
+      const created = db.createSubmission({
+        agentId: fp.id,
+        version: '3.6.0',
+        package: 'bundle',
+        url: 'https://github.com/pkmn/fp.tar.zst',
+        sha256: SHA_A,
+        ladderIds: ['gen3ou20261109'],
+        now: currentNow,
+      });
+      db.applySubmissionStatus({
+        versionId: created.id,
+        smokeStatus: 'passed',
+        sha256: SHA_A,
+        unpackedBytes: 1024,
+        now: currentNow + 5,
+      });
       db.db.prepare(
         'UPDATE ladder_entries SET matches = 45, se = 28, rank_current = 2, ranked_at = ? ' +
         "WHERE ladder_id = 'gen3ou20261109' AND version_id = ?"
@@ -3372,9 +3399,7 @@ describe('account routes', () => {
       });
       expect(res.status).toBe(200);
       const html = await res.text();
-      expect(html).not.toContain('<strong>#1</strong>');
       expect(html).toContain('<strong>#2</strong>');
-      expect(html).toContain('>Provisional<');
       expect(html).toContain('>Ranked<');
     });
 

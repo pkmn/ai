@@ -1337,7 +1337,7 @@ describe('stats computation', () => {
     }
   });
 
-  test('aggregates a shared multi-ladder version under its highest-LCB active ladder Elo', () => {
+  test('aggregates a shared multi-ladder version under its highest-Elo active ladder', () => {
     const f = createMultiLadderFixture();
     try {
       const alpha = f.seed(f.alpha.id, '1.0.0', 'a', ['rby2026', 'vgc2026'], TEAM_A);
@@ -1393,7 +1393,7 @@ describe('stats computation', () => {
     }
   });
 
-  test('prefers an active ladder entry over a higher-LCB retired entry in computeArena', () => {
+  test('prefers an active ladder entry over a higher-Elo retired entry in computeArena', () => {
     const f = createMultiLadderFixture();
     try {
       const alpha = f.seed(f.alpha.id, '1.0.0', 'a', ['rby2026', 'vgc2026'], TEAM_A);
@@ -1659,29 +1659,34 @@ describe('stats computation', () => {
     }
   });
 
-  test('omits slot P1 column and mini-stat from public arena and ladder stats views', () => {
+  const seedSlotP1StatsFixture = () => {
     const f = createMultiLadderFixture();
+    const alpha = f.seed(f.alpha.id, '1.0.0', 'a', ['rby2026'], undefined);
+    const beta = f.seed(f.beta.id, '1.0.0', 'b', ['rby2026'], undefined);
+    f.db.recordCompletedMatch({
+      match: {
+        ...BASE_SIDE,
+        id: 'rby-no-p1',
+        ladderId: 'rby2026',
+        p1VersionId: alpha,
+        p2VersionId: beta,
+        seed: '1,2,3,99',
+        game1Outcome: 'W',
+        game2Outcome: 'L',
+        category: 'WL',
+        game1Turns: 20,
+        game2Turns: 20,
+        game1EndReason: 'win',
+        game2EndReason: 'win',
+        completedAt: NOW - 500,
+      },
+    });
+    return f;
+  };
+
+  test('omits slot P1 column from public /arena/stats/ view', () => {
+    const f = seedSlotP1StatsFixture();
     try {
-      const alpha = f.seed(f.alpha.id, '1.0.0', 'a', ['rby2026'], undefined);
-      const beta = f.seed(f.beta.id, '1.0.0', 'b', ['rby2026'], undefined);
-      f.db.recordCompletedMatch({
-        match: {
-          ...BASE_SIDE,
-          id: 'rby-no-p1',
-          ladderId: 'rby2026',
-          p1VersionId: alpha,
-          p2VersionId: beta,
-          seed: '1,2,3,99',
-          game1Outcome: 'W',
-          game2Outcome: 'L',
-          category: 'WL',
-          game1Turns: 20,
-          game2Turns: 20,
-          game1EndReason: 'win',
-          game2EndReason: 'win',
-          completedAt: NOW - 500,
-        },
-      });
       const arenaData = stats.computeArena({db: f.db, nowSeconds: NOW});
       expect('p1SlotWinPercent' in arenaData.ladders[0]).toBe(false);
       const arenaHtml = stats.renderArenaPage({
@@ -1693,7 +1698,14 @@ describe('stats computation', () => {
       });
       expect(arenaHtml).not.toContain('Slot P1 win rate');
       expect(arenaHtml).not.toContain('>P1</th>');
+    } finally {
+      f.close();
+    }
+  });
 
+  test('omits slot P1 mini-stat from public ladder stats section', () => {
+    const f = seedSlotP1StatsFixture();
+    try {
       const ladder = f.db.getLadder('rby2026')!;
       const ladderData = stats.computeLadder({
         db: f.db,

@@ -98,13 +98,27 @@ describe('arena sandbox & tourney-relay', () => {
         stderrOut += String(chunk);
       });
       // Wait for the child to finish allocating its 16 MiB buffer before triggering stdin EOF.
-      await new Promise<void>(resolve => {
+      await new Promise<void>((resolve, reject) => {
         let out = '';
-        relay.stdout.setEncoding('utf8');
-        relay.stdout.on('data', chunk => {
+        const onClose = (code: number | null, signal: NodeJS.Signals | null) => {
+          reject(new Error(
+            `relay exited before READY (code=${code}, signal=${signal}): ${stderrOut}`
+          ));
+        };
+        const onError = (err: Error) => reject(err);
+        const onData = (chunk: string | Buffer) => {
           out += String(chunk);
-          if (out.includes('READY')) resolve();
-        });
+          if (out.includes('READY')) {
+            relay.stdout.off('data', onData);
+            relay.off('close', onClose);
+            relay.off('error', onError);
+            resolve();
+          }
+        };
+        relay.once('close', onClose);
+        relay.once('error', onError);
+        relay.stdout.setEncoding('utf8');
+        relay.stdout.on('data', onData);
       });
       const exitedPromise = new Promise<number | null>(resolve => {
         relay.on('close', code => resolve(code));

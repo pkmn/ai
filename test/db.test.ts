@@ -8350,7 +8350,7 @@ describe('ranked gate and Top-K reign invariants', () => {
     }
   });
 
-  test('gates new submissions while provisional and unblocks once ranked', () => {
+  test('blocks new ladder submissions while active version is provisional', () => {
     const {db, versionIds, now} = createRankedField(2);
     try {
       for (let k = 1; k <= 20; k++) {
@@ -8362,7 +8362,14 @@ describe('ranked gate and Top-K reign invariants', () => {
       const blockedSlot = blockedElig.ladders.find(l => l.ladderId === 'gen9randombattle')!;
       expect(blockedSlot.canSubmit).toBe(false);
       expect(blockedSlot.provisionalVersion).toBe('1.0.0');
+    } finally {
+      db.close();
+    }
+  });
 
+  test('unblocks new ladder submissions once active version reaches SE <= 30', () => {
+    const {db, versionIds, now} = createRankedField(2);
+    try {
       const {leader} = playUntilRanked(db, versionIds, now + 200_000);
       expect(leader.rankedAt).toBeDefined();
       const openElig = db.evaluateLadderEligibility(leader.agentId, now + 20 * 86_400);
@@ -8373,11 +8380,9 @@ describe('ranked gate and Top-K reign invariants', () => {
     }
   });
 
-  test('orders ranked entries by Elo above provisional entries and latches ranked_at', () => {
+  test('orders ranked entries by MAP Elo ahead of provisional entries', () => {
     const {db, versionIds, now} = createRankedField(3);
     try {
-      // Ranked #1 with higher Elo & slightly wider SE vs #2 with lower Elo & tighter SE, plus a
-      // provisional high-Elo rookie that must sort below both ranked entries.
       db.db.prepare(
         'UPDATE ladder_entries SET elo = 1644, se = 29, ranked_at = ?, rank_current = 1 ' +
         "WHERE ladder_id = 'gen9randombattle' AND version_id = ?"
@@ -8393,18 +8398,27 @@ describe('ranked gate and Top-K reign invariants', () => {
 
       const rows = db.getLeaderboardEntries('gen9randombattle');
       expect(rows.map(r => r.versionId)).toEqual([versionIds[0], versionIds[1], versionIds[2]]);
+    } finally {
+      db.close();
+    }
+  });
 
-      // Even if a latched entry's SE ticks back above 30, it remains non-provisional.
+  test('latches ranked_at so ranked entries stay non-provisional if SE rises above 30', () => {
+    const {db, versionIds, now} = createRankedField(2);
+    try {
       db.db.prepare(
-        'UPDATE ladder_entries SET se = 31.5 ' +
+        'UPDATE ladder_entries SET elo = 1644, se = 31.5, ranked_at = ?, rank_current = 1 ' +
         "WHERE ladder_id = 'gen9randombattle' AND version_id = ?"
-      ).run(versionIds[0]);
-      const afterTick = db.getLeaderboardEntries('gen9randombattle');
-      expect(afterTick.map(r => r.versionId)).toEqual([
-        versionIds[0], versionIds[1], versionIds[2],
-      ]);
-      expect(database.isEntryRanked(afterTick[0])).toBe(true);
-      expect(database.isEntryRanked(afterTick[2])).toBe(false);
+      ).run(now + 100, versionIds[0]);
+      db.db.prepare(
+        'UPDATE ladder_entries SET elo = 1750, se = 60, ranked_at = NULL, rank_current = NULL ' +
+        "WHERE ladder_id = 'gen9randombattle' AND version_id = ?"
+      ).run(versionIds[1]);
+
+      const rows = db.getLeaderboardEntries('gen9randombattle');
+      expect(rows.map(r => r.versionId)).toEqual([versionIds[0], versionIds[1]]);
+      expect(database.isEntryRanked(rows[0])).toBe(true);
+      expect(database.isEntryRanked(rows[1])).toBe(false);
     } finally {
       db.close();
     }

@@ -762,6 +762,7 @@ describe('populated Arena leaderboard views', () => {
 
     expect(rankedRby.map(r => r.rank)).toEqual([1, 2, 3]);
     expect(rankedRby.map(r => r.slug)).toEqual(['jaxcalibur', 'metamon', 'foul-play']);
+    expect(rankedRby.some(r => r.rankMin === r.rankMax)).toBe(true);
     for (const r of rankedRby) {
       const expectedTitle = r.rankMin! < r.rankMax!
         ? `95% confidence rank range: #${r.rankMin}–#${r.rankMax}`
@@ -782,7 +783,28 @@ describe('populated Arena leaderboard views', () => {
     );
   });
 
-  test('marks unsettled entries provisional while hiding retired entries by default', async () => {
+  test('renders 95% confidence rank range tooltip when bounds span multiple ranks', async () => {
+    const rby = db.getActiveLadderBySlot('rby')!;
+    const target = db.getLeaderboardEntries(rby.id).find(e => e.rankCurrent === 2)!;
+    const origMin = target.rankMin ?? null;
+    const origMax = target.rankMax ?? null;
+    db.db.prepare(
+      'UPDATE ladder_entries SET rank_min = 2, rank_max = 3 WHERE ladder_id = ? AND version_id = ?'
+    ).run(rby.id, target.versionId);
+    try {
+      const html = await h.getText('/arena/ladders/rby/');
+      expect(html).toContain(
+        '<td title="95% confidence rank range: #2–#3"><strong>2</strong></td>'
+      );
+    } finally {
+      db.db.prepare(
+        'UPDATE ladder_entries SET rank_min = ?, rank_max = ? ' +
+        'WHERE ladder_id = ? AND version_id = ?'
+      ).run(origMin, origMax, rby.id, target.versionId);
+    }
+  });
+
+  test('marks provisional entries while hiding retired entries by default', async () => {
     const lbHtml = await h.getText('/arena/ladders/rby/');
     const standings = await h.getJson<render.StandingsDocument>('/arena/index.json');
     const rbyRows = standings.ladders.rby.standings;
@@ -7452,7 +7474,13 @@ describe('context-aware profile ladder deep links', () => {
     }
   });
 
-  test('renders settling archive ETA and sibling upcoming open ETA', async () => {
+  const withRotatedSettlingLadder = async (
+    fn: (ctx: {
+      h: Awaited<ReturnType<typeof startRenderHarness>>;
+      rbyId: string;
+      now: number;
+    }) => Promise<void>
+  ) => {
     const t0 = 1_760_000_000;
     const now = t0 + 86400;
     const d = new Database(':memory:', {now: t0});
@@ -7507,44 +7535,7 @@ describe('context-aware profile ladder deep links', () => {
 
       const h2 = await startRenderHarness({db: d, publicDir: dir, now});
       try {
-        const settlingHtml = await h2.getText(`/arena/ladders/${rby.id}/`);
-        expect(settlingHtml).toContain('class="ladder-status muted"');
-        expect(settlingHtml).toContain('<strong>Settling</strong>');
-        expect(settlingHtml).toContain('2 provisional entries remaining');
-        expect(settlingHtml).toContain('est. archived');
-        expect(settlingHtml).toContain('href="/arena/ladders/rby/"');
-
-        const settlingJson = await h2.getJson<{
-          settlingEta?: {provisionalCount: number; matchesRemaining: number; estimatedAt?: number};
-        }>(`/arena/ladders/${rby.id}.json`);
-        expect(settlingJson.settlingEta?.provisionalCount).toBe(2);
-        expect(settlingJson.settlingEta?.matchesRemaining).toBeGreaterThan(0);
-        expect(settlingJson.settlingEta?.estimatedAt).toBeGreaterThan(now);
-
-        const upcomingHtml = await h2.getText('/arena/ladders/rby/');
-        expect(upcomingHtml).toContain('<strong>Upcoming</strong>');
-        expect(upcomingHtml).toContain('accepting entries (0/2 min)');
-        expect(upcomingHtml).toContain('expected to open after');
-        expect(upcomingHtml).toContain('RBY (Season 1)');
-
-        const upcomingJson = await h2.getJson<{
-          expectedOpenAfter?: {
-            ladderId: string;
-            name: string;
-            settlingEta: {estimatedAt?: number};
-          };
-        }>('/arena/ladders/rby.json');
-        expect(upcomingJson.expectedOpenAfter?.ladderId).toBe(rby.id);
-        expect(upcomingJson.expectedOpenAfter?.settlingEta.estimatedAt).toBeGreaterThan(now);
-
-        const hubHtml = await h2.getText('/arena/');
-        expect(hubHtml).toContain('(settling · est.');
-        const hubJson = await h2.getJson<{
-          archivedLadders: Array<{id: string; settlingEta?: {estimatedAt?: number}}>;
-        }>('/arena.json');
-        expect(
-          hubJson.archivedLadders.find(l => l.id === rby.id)?.settlingEta?.estimatedAt
-        ).toBeGreaterThan(now);
+        await fn({h: h2, rbyId: rby.id, now});
       } finally {
         await h2.close();
       }
@@ -7552,5 +7543,56 @@ describe('context-aware profile ladder deep links', () => {
       d.close();
       fs.rmSync(dir, {recursive: true, force: true});
     }
+  };
+
+  test('renders settling archive ETA on settling ladder views', async () => {
+    await withRotatedSettlingLadder(async ({h: h2, rbyId, now}) => {
+      const settlingHtml = await h2.getText(`/arena/ladders/${rbyId}/`);
+      expect(settlingHtml).toContain('class="ladder-status muted"');
+      expect(settlingHtml).toContain('<strong>Settling</strong>');
+      expect(settlingHtml).toContain('2 provisional entries remaining');
+      expect(settlingHtml).toContain('est. archived');
+      expect(settlingHtml).toContain('href="/arena/ladders/rby/"');
+
+      const settlingJson = await h2.getJson<{
+        settlingEta?: {provisionalCount: number; matchesRemaining: number; estimatedAt?: number};
+      }>(`/arena/ladders/${rbyId}.json`);
+      expect(settlingJson.settlingEta?.provisionalCount).toBe(2);
+      expect(settlingJson.settlingEta?.matchesRemaining).toBeGreaterThan(0);
+      expect(settlingJson.settlingEta?.estimatedAt).toBeGreaterThan(now);
+    });
+  });
+
+  test('renders sibling upcoming open ETA linked to settling season', async () => {
+    await withRotatedSettlingLadder(async ({h: h2, rbyId, now}) => {
+      const upcomingHtml = await h2.getText('/arena/ladders/rby/');
+      expect(upcomingHtml).toContain('<strong>Upcoming</strong>');
+      expect(upcomingHtml).toContain('accepting entries (0/2 min)');
+      expect(upcomingHtml).toContain('expected to open after');
+      expect(upcomingHtml).toContain('RBY (Season 1)');
+
+      const upcomingJson = await h2.getJson<{
+        expectedOpenAfter?: {
+          ladderId: string;
+          name: string;
+          settlingEta: {estimatedAt?: number};
+        };
+      }>('/arena/ladders/rby.json');
+      expect(upcomingJson.expectedOpenAfter?.ladderId).toBe(rbyId);
+      expect(upcomingJson.expectedOpenAfter?.settlingEta.estimatedAt).toBeGreaterThan(now);
+    });
+  });
+
+  test('exposes settling archive ETA on /arena hub past seasons', async () => {
+    await withRotatedSettlingLadder(async ({h: h2, rbyId, now}) => {
+      const hubHtml = await h2.getText('/arena/');
+      expect(hubHtml).toContain('(settling · est.');
+      const hubJson = await h2.getJson<{
+        archivedLadders: Array<{id: string; settlingEta?: {estimatedAt?: number}}>;
+      }>('/arena.json');
+      expect(
+        hubJson.archivedLadders.find(l => l.id === rbyId)?.settlingEta?.estimatedAt
+      ).toBeGreaterThan(now);
+    });
   });
 });

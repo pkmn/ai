@@ -246,58 +246,58 @@ describe('Random-Effects Logistic MAP rating solver', () => {
     }
   });
 
-  test('asymptotically recovers ratings, sigmaTau, and tieKappa under Gaussian spread', () => {
-    const trueElos = [1300, 1500, 1700, 1900];
-    const trueSigmaTau = 200 / ratings.ELO_SCALE;
-    const scale = 10000;
+  const buildGaussianSpreadPairs = (
+    trueElos: readonly number[],
+    sigmaTau: number,
+    tieKappa: number,
+    scale = 10000
+  ): ratings.PairMatchCounts[] => {
     const pairs: ratings.PairMatchCounts[] = [];
     for (let i = 0; i < trueElos.length; i++) {
       for (let j = i + 1; j < trueElos.length; j++) {
         const d = (trueElos[i] - trueElos[j]) / ratings.ELO_SCALE;
-        const m = ratings.matchCategoryMoments(d, trueSigmaTau, 0);
+        const m = ratings.matchCategoryMoments(d, sigmaTau, tieKappa);
         pairs.push({
           i,
           j,
           ww: scale * m.pWW,
-          wt: 0,
+          wt: tieKappa > 0 ? scale * m.pWT : 0,
           split: scale * m.pSplit,
-          tl: 0,
+          tl: tieKappa > 0 ? scale * m.pTL : 0,
           ll: scale * m.pLL,
         });
       }
     }
+    return pairs;
+  };
+
+  test('asymptotically recovers ratings with Gaussian team spread (tieKappa = 0)', () => {
+    const trueElos = [1300, 1500, 1700, 1900];
+    const pairs = buildGaussianSpreadPairs(trueElos, 200 / ratings.ELO_SCALE, 0);
     const res = ratings.computeLadderRatings(4, pairs, {anchorIndex: 1});
     for (let i = 0; i < 4; i++) {
       expect(Math.abs(res.elo[i] - trueElos[i])).toBeLessThan(2);
     }
     expect(Math.abs(res.sigmaTau * ratings.ELO_SCALE - 200)).toBeLessThan(5);
     expect(res.tieKappa).toBe(0);
+  });
 
-    // Also verify joint recovery with non-zero tieKappa and estimateIndexedParams parity.
+  test('asymptotically recovers tieKappa alongside sigmaTau on tied matches', () => {
+    const trueElos = [1300, 1500, 1700, 1900];
     const trueKappa = 0.08;
-    const tiedPairs: ratings.PairMatchCounts[] = [];
-    for (let i = 0; i < trueElos.length; i++) {
-      for (let j = i + 1; j < trueElos.length; j++) {
-        const d = (trueElos[i] - trueElos[j]) / ratings.ELO_SCALE;
-        const m = ratings.matchCategoryMoments(d, trueSigmaTau, trueKappa);
-        tiedPairs.push({
-          i,
-          j,
-          ww: scale * m.pWW,
-          wt: scale * m.pWT,
-          split: scale * m.pSplit,
-          tl: scale * m.pTL,
-          ll: scale * m.pLL,
-        });
-      }
-    }
+    const tiedPairs = buildGaussianSpreadPairs(trueElos, 200 / ratings.ELO_SCALE, trueKappa);
     const resTied = ratings.computeLadderRatings(4, tiedPairs, {anchorIndex: 1});
     for (let i = 0; i < 4; i++) {
       expect(Math.abs(resTied.elo[i] - trueElos[i])).toBeLessThan(2);
     }
     expect(Math.abs(resTied.sigmaTau * ratings.ELO_SCALE - 200)).toBeLessThan(5);
     expect(Math.abs(resTied.tieKappa - trueKappa)).toBeLessThan(0.002);
+  });
 
+  test('estimateIndexedParams matches computeLadderRatings hyperparameters', () => {
+    const trueElos = [1300, 1500, 1700, 1900];
+    const tiedPairs = buildGaussianSpreadPairs(trueElos, 200 / ratings.ELO_SCALE, 0.08);
+    const resTied = ratings.computeLadderRatings(4, tiedPairs, {anchorIndex: 1});
     const indexed = ratings.estimateIndexedParams(
       trueElos.map((_, idx) => ({versionId: idx + 1, elo: resTied.elo[idx]})),
       tiedPairs.map(p => ({
@@ -579,7 +579,7 @@ describe('normalCdf, LOS, expectedMatchScore, and rank bounds', () => {
     }
   });
 
-  test('computes monotonic expectedMatchScore and symmetric matchScoreVariance', () => {
+  test('expectedMatchScore increases monotonically with antisymmetry', () => {
     for (const [sigmaTau, tieKappa] of [[0, 0], [0.8, 0.05], [1.6, 0.2]]) {
       expect(ratings.expectedMatchScore(0, sigmaTau, tieKappa)).toBeCloseTo(0.5, 10);
       let prev = ratings.expectedMatchScore(-3, sigmaTau, tieKappa);
@@ -590,14 +590,19 @@ describe('normalCdf, LOS, expectedMatchScore, and rank bounds', () => {
         expect(cur).toBeLessThan(1);
         expect(cur + ratings.expectedMatchScore(-d, sigmaTau, tieKappa)).toBeCloseTo(1.0, 10);
         prev = cur;
+      }
+    }
+  });
 
+  test('matchScoreVariance is symmetric in delta, shrinks with sigmaTau', () => {
+    for (const [sigmaTau, tieKappa] of [[0, 0], [0.8, 0.05], [1.6, 0.2]]) {
+      for (const d of [-1.5, -0.5, 0, 0.5, 1.5, 3.0]) {
         const vPos = ratings.matchScoreVariance(d, sigmaTau, tieKappa);
         const vNeg = ratings.matchScoreVariance(-d, sigmaTau, tieKappa);
         expect(vPos).toBeGreaterThan(0);
         expect(vPos).toBeCloseTo(vNeg, 10);
       }
     }
-    // Expected Fisher information at delta = 0 decreases strictly as team-matchup spread increases.
     let prevVar0 = ratings.matchScoreVariance(0, 0, 0);
     expect(prevVar0).toBeCloseTo(0.5, 10);
     for (const s of [0.5, 1.0, 1.5, 2.5]) {
@@ -1228,7 +1233,7 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
     expect([...reversed.rankMax].reverse()).toEqual([...sorted.rankMax]);
   });
 
-  test('computeLadderRatings ignores self-pairs and handles M = 1 cleanly', () => {
+  test('computeLadderRatings ignores self-pairs on single-entry ladders', () => {
     const solo = ratings.computeLadderRatings(1, [
       {i: 0, j: 0, ww: 5, wt: 0, split: 0, tl: 0, ll: 0},
     ]);
@@ -1793,27 +1798,22 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
     expect(evalProv.estimatedAt).toBeUndefined();
   });
 
-  test('settling ladders guard ranked-vs-ranked pairs while preserving focus and repeat', () => {
-    // 4 entrants: #1 & #2 ranked (high Elo/focus), #3 ranked, #4 provisional bottom entrant.
-    const theta = new Float64Array([1.5, 1.4, 0.0, -1.2]);
-    const sigma = new Float64Array([0.15, 0.15, 0.15, 0.24]);
-    const agentMatches = new Int32Array([40, 40, 40, 15]);
-    const pairMatches = new Int32Array(16);
-    const rankedAgents = new Uint8Array([1, 1, 1, 0]);
-    const state: ratings.LadderMatchState = {
-      id: 'vgc-old',
-      activeAgentIndices: [0, 1, 2, 3],
-      agentIds: new Int32Array([1, 2, 3, 4]),
-      minAgents: 2,
-      theta,
-      sigma,
-      agentMatches,
-      pairMatches,
-      lastMatchNumber: 5,
-      settling: true,
-      rankedAgents,
-    };
-    const ev = ratings.evaluateLadderMatchmaking(state);
+  const buildSettlingGuardState = (): ratings.LadderMatchState => ({
+    id: 'vgc-old',
+    activeAgentIndices: [0, 1, 2, 3],
+    agentIds: new Int32Array([1, 2, 3, 4]),
+    minAgents: 2,
+    theta: new Float64Array([1.5, 1.4, 0.0, -1.2]),
+    sigma: new Float64Array([0.15, 0.15, 0.15, 0.24]),
+    agentMatches: new Int32Array([40, 40, 40, 15]),
+    pairMatches: new Int32Array(16),
+    lastMatchNumber: 5,
+    settling: true,
+    rankedAgents: new Uint8Array([1, 1, 1, 0]),
+  });
+
+  test('evaluateLadderMatchmaking guards ranked-vs-ranked pairs on settling ladders', () => {
+    const ev = ratings.evaluateLadderMatchmaking(buildSettlingGuardState());
     const rankedPairs = ev.pairs.filter(p => p.agentI < 3 && p.agentJ < 3);
     expect(rankedPairs).toHaveLength(3);
     for (const p of rankedPairs) {
@@ -1821,15 +1821,18 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
       expect(p.guardReason).toBe('ranked');
       expect(p.score).toBe(0);
     }
-    const choice = ratings.selectNextArenaMatch([state], 6);
-    expect([choice.agentI, choice.agentJ]).toContain(3);
+  });
 
-    // Queue projection stops scheduling on the settling ladder once #4 crosses SE <= 30.
+  test('selectNextArenaMatch picks provisional entrant on settling ladders', () => {
+    const choice = ratings.selectNextArenaMatch([buildSettlingGuardState()], 6);
+    expect([choice.agentI, choice.agentJ]).toContain(3);
+  });
+
+  test('projectExpectedMatchQueue halts settling ladder once final entrant ranks', () => {
     const almostRanked: ratings.LadderMatchState = {
-      ...state,
+      ...buildSettlingGuardState(),
       sigma: new Float64Array([0.15, 0.15, 0.15, 30.2 / ratings.ELO_SCALE]),
       agentMatches: new Int32Array([40, 40, 40, 40]),
-      rankedAgents: new Uint8Array([1, 1, 1, 0]),
     };
     const queue = ratings.projectExpectedMatchQueue([almostRanked], 6, 10);
     expect(queue).toHaveLength(1);
@@ -1968,7 +1971,7 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
     expect(eta.estimatedAt).toBe(now + Math.round(eta.estimatedDays! * 86400));
   });
 
-  test('matches client matchmaking simulator Elo, SE, sigmaTau, tieKappa, and infoGain', () => {
+  test('matches client matchmaking simulator solver parity across ladders', () => {
     const mkLadder = (
       id: string,
       name: string,

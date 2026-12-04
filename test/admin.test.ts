@@ -2400,7 +2400,7 @@ describe('/admin dashboard & API', () => {
     });
   });
 
-  test('renders per-ladder and aggregate slot P1 win rate and p-value on /admin', async () => {
+  const seedSlotP1Matches = () => {
     const rby = db.getCurrentLadders().find(l => l.slot === 'rby')!;
     const sv = db.getCurrentLadders().find(l => l.slot === 'sv')!;
     const zero = db.getAgentBySlug('0-error')!;
@@ -2470,13 +2470,14 @@ describe('/admin dashboard & API', () => {
     // SV: 2 WL + 2 LW -> 4 matches, slot P1 = 4/8 = 50.0%, p = 1.00 (class 'muted')
     for (let i = 0; i < 2; i++) record(`p1-sv-wl-${i}`, sv.id, 'W', 'L', 300 + i);
     for (let i = 0; i < 2; i++) record(`p1-sv-lw-${i}`, sv.id, 'L', 'W', 400 + i);
+    return {rby, sv};
+  };
 
-    const adminCookie = cookieFor('scheibo');
-    const [html, snap] = await Promise.all([
-      fetch(`${baseUrl}/admin/`, {headers: {Cookie: adminCookie}}).then(r => r.text()),
-      fetch(`${baseUrl}/admin.json`, {headers: {Cookie: adminCookie}})
-        .then(r => r.json()) as Promise<admin.AdminSnapshot>,
-    ]);
+  test('exposes per-ladder slot P1 McNemar stats on /admin.json', async () => {
+    const {rby, sv} = seedSlotP1Matches();
+    const snap = await fetch(`${baseUrl}/admin.json`, {
+      headers: {Cookie: cookieFor('scheibo')},
+    }).then(r => r.json()) as admin.AdminSnapshot;
 
     const rbyItem = snap.ladders.find(l => l.ladder.id === rby.id)!;
     const svItem = snap.ladders.find(l => l.ladder.id === sv.id)!;
@@ -2491,11 +2492,16 @@ describe('/admin dashboard & API', () => {
       winPercent: 50,
       pValue: 1,
     });
-
-    // Aggregate across current ladders: 16 matches, 26/32 = 81.25%, 12 WL vs 2 LW
     expect(snap.slotP1).toMatchObject({matches: 16, score: 26, wl: 12, lw: 2});
     expect(snap.slotP1?.winPercent).toBeCloseTo(81.25, 6);
     expect(snap.slotP1?.pValue).toBeCloseTo(ratings.exactSlotP1PValue(12, 2)!, 10);
+  });
+
+  test('renders slot P1 diagnostics in /admin Ladders table', async () => {
+    seedSlotP1Matches();
+    const html = await fetch(`${baseUrl}/admin/`, {
+      headers: {Cookie: cookieFor('scheibo')},
+    }).then(r => r.text());
 
     expect(html).toContain('P1 81.3% (p=0.013)');
     expect(html).toContain('(~1 in 77 by chance)');
