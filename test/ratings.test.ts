@@ -1516,4 +1516,91 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
     expect(vet20.matchesNeeded).toBeGreaterThan(0);
     expect(vet20.estimatedAt).toBeUndefined();
   });
+
+  test('settling ladders guard settled-vs-settled pairs while preserving focus and repeat', () => {
+    // 4 entrants: #1 & #2 settled (high Elo/focus), #3 settled, #4 unsettled bottom entrant.
+    const theta = new Float64Array([1.5, 1.4, 0.0, -1.2]);
+    const sigma = new Float64Array([0.15, 0.15, 0.15, 0.24]);
+    const agentMatches = new Int32Array([40, 40, 40, 15]);
+    const pairMatches = new Int32Array(16);
+    const settledAgents = new Uint8Array([1, 1, 1, 0]);
+    const state: ratings.LadderMatchState = {
+      id: 'vgc-old',
+      activeAgentIndices: [0, 1, 2, 3],
+      agentIds: new Int32Array([1, 2, 3, 4]),
+      minAgents: 2,
+      theta,
+      sigma,
+      agentMatches,
+      pairMatches,
+      lastMatchNumber: 5,
+      settling: true,
+      settledAgents,
+    };
+    const ev = ratings.evaluateLadderMatchmaking(state);
+    const settledPairs = ev.pairs.filter(p => p.agentI < 3 && p.agentJ < 3);
+    expect(settledPairs).toHaveLength(3);
+    for (const p of settledPairs) {
+      expect(p.guarded).toBe(true);
+      expect(p.guardReason).toBe('settled');
+      expect(p.score).toBe(0);
+    }
+    const choice = ratings.selectNextArenaMatch([state], 6);
+    expect([choice.agentI, choice.agentJ]).toContain(3);
+
+    // Queue projection stops scheduling on the settling ladder once #4 finishes settling.
+    const almostSettled: ratings.LadderMatchState = {
+      ...state,
+      sigma: new Float64Array([0.15, 0.15, 0.15, 0.17]),
+      agentMatches: new Int32Array([40, 40, 40, 24]),
+      settledAgents: new Uint8Array([1, 1, 1, 0]),
+    };
+    const queue = ratings.projectExpectedMatchQueue([almostSettled], 6, 10);
+    expect(queue).toHaveLength(1);
+    expect([queue[0].agentI, queue[0].agentJ]).toContain(3);
+  });
+
+  test('projectArenaPrecisionReport returns fast settling ETA excluding settled pairs', () => {
+    const now = 1_762_800_000;
+    const agents: ratings.PrecisionRolloutAgent[] = [];
+    for (let i = 0; i < 9; i++) {
+      agents.push({
+        versionId: i + 1,
+        agentId: i + 1,
+        elo: 1750 - i * 50,
+        se: 25,
+        matches: 45,
+        settledAt: now - 86400,
+      });
+    }
+    // Single unsettled bottom-ranked entrant: without the settled-vs-settled guard this took ~176
+    // matches; with the guard it should finish in ~40 matches.
+    agents.push({
+      versionId: 10,
+      agentId: 10,
+      elo: 1300,
+      se: 42,
+      matches: 15,
+    });
+    const report = ratings.projectArenaPrecisionReport({
+      ladders: [{
+        id: 'vgc-old',
+        status: 'settling',
+        minAgents: 4,
+        lastMatchNumber: 50,
+        secondsPerMatch: 3600,
+        agents,
+        pairMatches: [],
+      }],
+      globalMatchCount: 50,
+      nowSeconds: now,
+      mode: 'settling',
+    });
+    const eta = report.settling.get('vgc-old')!;
+    expect(eta.unsettledCount).toBe(1);
+    expect(eta.matchesRemaining).toBeGreaterThanOrEqual(10);
+    expect(eta.matchesRemaining).toBeLessThan(65);
+    expect(eta.estimatedDays).toBeCloseTo(eta.matchesRemaining / 24, 5);
+    expect(eta.estimatedAt).toBe(now + Math.round(eta.estimatedDays! * 86400));
+  });
 });
