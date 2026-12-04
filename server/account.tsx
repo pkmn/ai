@@ -3033,7 +3033,7 @@ export function register(app: polka.Polka, options: Options) {
 
     const rankingEtas = new Map<string, RankingEta>();
     const provisionalEntries = activeEntries.filter(
-      e => !isEntryRanked(e) &&
+      e => !e.isAnchor && !isEntryRanked(e) &&
         (e.ladderStatus === 'active' || e.ladderStatus === 'settling')
     );
     if (provisionalEntries.length > 0) {

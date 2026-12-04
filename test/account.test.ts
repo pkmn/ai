@@ -3378,6 +3378,42 @@ describe('account routes', () => {
       expect(html).toContain('>Ranked<');
     });
 
+    test('omits rankingEta for provisional anchor entries on /account.json', async () => {
+      openLadders(['gen1ou20261109']);
+      const fp = db.getAgentBySlug('foul-play')!;
+      const created = db.createSubmission({
+        agentId: fp.id,
+        version: '3.6.1',
+        package: 'bundle',
+        url: 'https://github.com/pkmn/fp.tar.zst',
+        sha256: SHA_A,
+        ladderIds: ['gen1ou20261109'],
+        now: currentNow,
+      });
+      db.applySubmissionStatus({
+        versionId: created.id,
+        smokeStatus: 'passed',
+        sha256: SHA_A,
+        unpackedBytes: 1024,
+        now: currentNow + 5,
+      });
+      db.db.prepare(
+        'UPDATE ladder_entries SET is_anchor = 1, matches = 5, se = 80, ranked_at = NULL ' +
+        "WHERE ladder_id = 'gen1ou20261109' AND version_id = ?"
+      ).run(created.id);
+
+      const res = await fetch(`${baseUrl}/account.json`, {
+        headers: {Cookie: cookieFor('pmariglia')},
+      });
+      expect(res.status).toBe(200);
+      const data = await res.json() as {
+        activeEntries: Array<{version: string; rankingEta?: unknown}>;
+      };
+      const anchorEntry = data.activeEntries.find(e => e.version === '3.6.1');
+      expect(anchorEntry).toBeDefined();
+      expect(anchorEntry?.rankingEta).toBeUndefined();
+    });
+
     test('returns 403 on POST /api/submissions for Smogon-banned projects', async () => {
       openLadders(['gen1ou20261109']);
       db.upsertTournament({
