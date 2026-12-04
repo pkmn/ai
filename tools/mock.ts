@@ -3276,9 +3276,9 @@ export class Runner {
         if (!cur || (cur.status !== 'active' && cur.status !== 'settling')) continue;
         const active = this.getPlayableActiveEntries(cur);
         if (new Set(active.map(e => e.agentId)).size < Math.max(2, cur.min)) continue;
-        const unsettled = active.filter(e => e.settledAt === undefined);
-        if (unsettled.length > 0) {
-          unsettleCandidates.push({ladder: cur, active, unsettled});
+        const provisional = active.filter(e => e.rankedAt === undefined);
+        if (provisional.length > 0) {
+          unsettleCandidates.push({ladder: cur, active, unsettled: provisional});
         }
       }
       if (unsettleCandidates.length === 0) break;
@@ -3314,7 +3314,7 @@ export class Runner {
         const mij = pairCounts.get(`${low}:${high}`) ?? 0;
         const diff = (u.elo - cand.elo) / ratings.ELO_SCALE;
         const p = 1 / (1 + Math.exp(-diff));
-        const unsettleBoost = cand.settledAt === undefined ? 1.5 : 1.0;
+        const unsettleBoost = cand.rankedAt === undefined ? 1.5 : 1.0;
         const score = ((0.30 + 4 * p * (1 - p)) * unsettleBoost) / (1 + mij * mij);
         if (score > bestScore) {
           bestScore = score;

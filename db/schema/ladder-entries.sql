@@ -2,7 +2,7 @@
 -- runtime telemetry on a single ladder.
 --
 -- Features: Leaderboard standings (`/arena`, `/arena/<slot>`), Active/Best/All version filtering,
---   2-version Champion + Challenger retention, 1500-Elo rating anchor, settlement gating, and
+--   2-version Champion + Challenger retention, 1500-Elo rating anchor, provisional gating, and
 --   active-learning matchmaking inputs.
 -- Relationships: Joins `ladders` and `agent_versions`; updated transactionally alongside `matches`,
 --   `pair_aggregates`, `agent_ladder_stats`, and `rating_snapshots` on every completed match.
@@ -20,8 +20,8 @@ CREATE TABLE IF NOT EXISTS ladder_entries (
   --     agent on this ladder
   --   'challenger': secondary active version (up to 2 non-anchor active versions per agent per
   --     ladder, plus any active 1500-Elo anchor)
-  --   'retired': superseded when a 3rd non-anchor version passed smoke test (retiring the weakest
-  --     active version) or when the season archived; excluded from new matchmaking but kept in the
+  --   'retired': superseded when a 3rd non-anchor version activated (retiring the weakest active
+  --     version) or when the season archived; excluded from new matchmaking but kept in the
   --     Davidson graph to preserve cross-version rating calibration (including archived anchors)
   --   'quarantined': temporarily suspended due to runtime faults; remembers active membership so
   --     `pkmn unquarantine` can restore its active role without reviving previously retired entries
@@ -38,11 +38,11 @@ CREATE TABLE IF NOT EXISTS ladder_entries (
   se REAL NOT NULL DEFAULT 350.0,
   -- Expected win percentage (0..100) against the prior population N(1500, 350^2), marginalizing SE.
   gxe REAL NOT NULL DEFAULT 50.0,
-  -- Peak non-provisional MAP Elo (`matches >= 20 && se <= 40`), its concurrent SE, and timestamp.
+  -- Peak non-provisional MAP Elo (`ranked_at IS NOT NULL` / `se <= 30`), its concurrent SE, and timestamp.
   max_elo REAL,
   max_elo_se REAL,
   max_elo_at INTEGER,
-  -- Peak non-provisional GXE (`matches >= 20 && se <= 40`) and Unix timestamp (seconds).
+  -- Peak non-provisional GXE (`ranked_at IS NOT NULL` / `se <= 30`) and Unix timestamp (seconds).
   max_gxe REAL,
   max_gxe_at INTEGER,
   -- Total 2-game blind-pair matches completed on this ladder (`ww + wt + split + tl + ll`).
@@ -59,22 +59,23 @@ CREATE TABLE IF NOT EXISTS ladder_entries (
   current_loss_streak INTEGER NOT NULL DEFAULT 0,
   max_win_streak INTEGER NOT NULL DEFAULT 0,
   max_loss_streak INTEGER NOT NULL DEFAULT 0,
-  -- Official 1-based rank among non-provisional active agents (`matches >= 20 && se <= 40`), or NULL.
+  -- Official 1-based rank among non-provisional active agents (`ranked_at IS NOT NULL` / `se <= 30`), or NULL.
   rank_current INTEGER,
-  -- Best (lowest number) plausible rank at 95% confidence (optimistic UCB vs rivals' LCB).
+  -- Best (lowest number) plausible rank at 95% confidence (optimistic +CI95 vs rivals' -CI95).
   rank_min INTEGER,
-  -- Worst (highest number) guaranteed rank at 95% confidence (LCB vs rivals' optimistic UCB).
+  -- Worst (highest number) guaranteed rank at 95% confidence (-CI95 vs rivals' +CI95).
   rank_max INTEGER,
   -- Highest (lowest number) official non-provisional rank achieved and timestamp.
   best_rank INTEGER,
   best_rank_at INTEGER,
-  -- Unix timestamp (seconds) when this entry first met both settlement criteria (`matches >= 25` and
-  -- `se <= 30.0`), unlocking new submissions (after 14d cooldown) and `'settling'` ladder archiving.
-  settled_at INTEGER,
+  -- Unix timestamp (seconds) when this entry first reached `se <= 30.0`, permanently clearing
+  -- provisional status (preventing border flickering), unlocking new submissions (after 14d
+  -- cooldown), and allowing `'settling'` ladders to archive.
+  ranked_at INTEGER,
   -- Cumulative and longest continuous wall-clock reign durations (in seconds, capped at 3600s per
   -- match interval so runner downtime never inflates reigns). All Top-K reigns require non-provisional
-  -- rank (`matches >= 20 && se <= 40`) and strictly more than K ranked projects on the ladder; Top-1
-  -- checks `rank_current = 1`, while Top-10 / Top-100 require guaranteed 95% confidence (`rank_max <= K`).
+  -- rank (`ranked_at IS NOT NULL` / `se <= 30`) and strictly more than K ranked projects on the ladder;
+  -- Top-1 checks `rank_current = 1`, while Top-10 / Top-100 require guaranteed 95% confidence (`rank_max <= K`).
   top1_entered_at INTEGER,
   top1_max_streak_seconds INTEGER NOT NULL DEFAULT 0,
   top1_total_seconds INTEGER NOT NULL DEFAULT 0,

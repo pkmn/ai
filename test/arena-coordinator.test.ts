@@ -185,7 +185,7 @@ describe('Coordinator', () => {
           elo: 1520,
           se: 35,
           matches: 25,
-          settledAt: 100,
+          rankedAt: 100,
           role: 'champion',
         },
       ],

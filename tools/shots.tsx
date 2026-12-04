@@ -197,7 +197,7 @@ function setupRotatedSeasons(
             top10_entered_at, top10_max_streak_seconds, top10_total_seconds,
             top100_entered_at, top100_max_streak_seconds, top100_total_seconds,
             mean_init_millis, mean_team_preview_millis, team_preview_matches,
-            mean_turn_millis, mean_ram, peak_ram, settled_at
+            mean_turn_millis, mean_ram, peak_ram, ranked_at
           )
           SELECT
             'gen9championsvgc2026regmd', version_id, role, is_anchor, retired_at, elo, se, gxe,
@@ -208,7 +208,7 @@ function setupRotatedSeasons(
             top10_entered_at, top10_max_streak_seconds, top10_total_seconds,
             top100_entered_at, top100_max_streak_seconds, top100_total_seconds,
             mean_init_millis, mean_team_preview_millis, team_preview_matches,
-            mean_turn_millis, mean_ram, peak_ram, settled_at
+            mean_turn_millis, mean_ram, peak_ram, ranked_at
           FROM ladder_entries
           WHERE ladder_id = ?`
         ).run(VGC_LADDER_ID);
@@ -231,7 +231,7 @@ function setupRotatedSeasons(
             top10_entered_at, top10_max_streak_seconds, top10_total_seconds,
             top100_entered_at, top100_max_streak_seconds, top100_total_seconds,
             mean_init_millis, mean_team_preview_millis, team_preview_matches,
-            mean_turn_millis, mean_ram, peak_ram, settled_at
+            mean_turn_millis, mean_ram, peak_ram, ranked_at
           )
           SELECT
             'gen9championsvgc2026regmb', version_id, 'retired', is_anchor, ?, elo, se, gxe,
@@ -242,7 +242,7 @@ function setupRotatedSeasons(
             top10_entered_at, top10_max_streak_seconds, top10_total_seconds,
             top100_entered_at, top100_max_streak_seconds, top100_total_seconds,
             mean_init_millis, mean_team_preview_millis, team_preview_matches,
-            mean_turn_millis, mean_ram, peak_ram, settled_at
+            mean_turn_millis, mean_ram, peak_ram, ranked_at
           FROM ladder_entries
           WHERE ladder_id = ?`
         ).run(NOW_SECONDS - 86400 * 7, VGC_LADDER_ID);
@@ -261,10 +261,10 @@ function setupRotatedSeasons(
            WHERE ladder_id = ? AND role IN ('champion', 'challenger')`
         ).run(NOW_SECONDS - 3600, VGC_LADDER_ID);
       } else {
-        // Ensure at least one active entrant remains unsettled so settling ETA renders in shots.
+        // Ensure at least one active entrant remains provisional so settling ETA renders in shots.
         raw.prepare(
           `UPDATE ladder_entries
-           SET matches = 15, se = 42, settled_at = NULL
+           SET matches = 15, se = 42, ranked_at = NULL
            WHERE ladder_id = ? AND version_id = (
              SELECT version_id FROM ladder_entries
              WHERE ladder_id = ? AND role IN ('champion', 'challenger')
@@ -967,7 +967,7 @@ export function buildScenarios(wikiSha: string): Scenario[] {
           INSERT INTO ladder_entries (
             ladder_id, version_id, role, is_anchor, elo, se, gxe,
             rank_current, matches, ww, wt, split, tl, ll,
-            current_win_streak, settled_at, started_at
+            current_win_streak, ranked_at, started_at
           ) VALUES (?, ?, ?, 0, ?, ?, ?, ?, 32, 20, 0, 6, 0, 6, 2, ?, ?)
         `);
         const v15 = Number(insVer.run(
@@ -1966,7 +1966,7 @@ export function buildScenarios(wikiSha: string): Scenario[] {
     {
       name: 'account-tournament',
       section: 'account',
-      title: 'Eligible (Settled)',
+      title: 'Eligible (Ranked)',
       path: '/account/',
       githubUser: 'pmariglia',
     },
@@ -2320,7 +2320,7 @@ export function buildScenarios(wikiSha: string): Scenario[] {
     {
       name: 'account-ineligible-provisional',
       section: 'account',
-      title: 'Unsettled',
+      title: 'Provisional',
       path: '/account/',
       githubUser: 'pokerusdev',
       setup: fixture => withSavepoint(fixture, raw => {

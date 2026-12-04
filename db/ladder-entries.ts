@@ -24,19 +24,16 @@ import {TransactionRunner} from './index';
 
 export type EntryRole = 'champion' | 'challenger' | 'retired' | 'quarantined';
 
-export const RANKED_MIN_MATCHES = 20;
-export const RANKED_MAX_SE = 40;
-export const SETTLED_MIN_MATCHES = ratings.SETTLED_MIN_MATCHES;
-export const SETTLED_MAX_SE = ratings.SETTLED_MAX_SE;
+export const RANKED_MAX_SE = ratings.RANKED_MAX_SE;
 
-export function isEntryRanked(entry: {matches: number; se: number}): boolean {
-  return entry.matches >= RANKED_MIN_MATCHES && entry.se <= RANKED_MAX_SE;
+export function isEntryRanked(entry: {rankedAt?: number; se: number}): boolean {
+  return entry.rankedAt !== undefined || entry.se <= RANKED_MAX_SE;
 }
 
 const RANKED_FIRST_SQL =
-  `CASE WHEN le.matches >= ${RANKED_MIN_MATCHES} AND le.se <= ${RANKED_MAX_SE} THEN 0 ELSE 1 END`;
+  `CASE WHEN le.ranked_at IS NOT NULL OR le.se <= ${RANKED_MAX_SE} THEN 0 ELSE 1 END`;
 const PROVISIONAL_FIRST_SQL =
-  `CASE WHEN le.matches >= ${RANKED_MIN_MATCHES} AND le.se <= ${RANKED_MAX_SE} THEN 1 ELSE 0 END`;
+  `CASE WHEN le.ranked_at IS NOT NULL OR le.se <= ${RANKED_MAX_SE} THEN 1 ELSE 0 END`;
 
 export interface ActiveEntryView {
   ladderId: string;
@@ -56,7 +53,7 @@ export interface ActiveEntryView {
   split: number;
   tl: number;
   ll: number;
-  settledAt?: number;
+  rankedAt?: number;
   smokeInfoStatus?: InfoStatus;
 }
 
@@ -85,7 +82,7 @@ export interface LeaderboardEntryView {
   ll: number;
   currentWinStreak: number;
   currentLossStreak: number;
-  settledAt?: number;
+  rankedAt?: number;
 }
 
 export interface ProjectArenaLadderBadge {
@@ -169,7 +166,7 @@ export interface AgentLadderProfileEntry {
   invalidTarget: number;
   invalidOther: number;
   unavailableChoices: number;
-  settledAt?: number;
+  rankedAt?: number;
 }
 
 export interface ArenaLadderRoleTarget {
@@ -211,7 +208,7 @@ interface EditableLadderEntry {
   top100EnteredAt?: number;
   top100MaxStreakSeconds: number;
   top100TotalSeconds: number;
-  settledAt?: number;
+  rankedAt?: number;
 }
 
 const SLOT_ORDER: Record<LadderSlot, number> = {
@@ -242,7 +239,7 @@ export function getActiveEntriesForAgent(db: DatabaseSync, agentId: number): Act
       le.split,
       le.tl,
       le.ll,
-      le.settled_at,
+      le.ranked_at,
       COALESCE(
         (
           SELECT ${MIN_INFO_STATUS_SQL}
@@ -293,7 +290,7 @@ export function getActiveEntriesForAgent(db: DatabaseSync, agentId: number): Act
     split: r.split as number,
     tl: r.tl as number,
     ll: r.ll as number,
-    settledAt: (r.settled_at as number | null) ?? undefined,
+    rankedAt: (r.ranked_at as number | null) ?? undefined,
     ...(r.smoke_info_status === null || r.smoke_info_status === undefined
       ? {}
       : {smokeInfoStatus: r.smoke_info_status as InfoStatus}),
@@ -410,7 +407,7 @@ export function getAgentLadderProfileEntries(
       le.invalid_target,
       le.invalid_other,
       le.unavailable_choices,
-      le.settled_at,
+      le.ranked_at,
       COALESCE(
         (
           SELECT ${MIN_INFO_STATUS_SQL}
@@ -493,7 +490,7 @@ export function getAgentLadderProfileEntries(
     invalidTarget: r.invalid_target as number,
     invalidOther: r.invalid_other as number,
     unavailableChoices: r.unavailable_choices as number,
-    settledAt: (r.settled_at as number | null) ?? undefined,
+    rankedAt: (r.ranked_at as number | null) ?? undefined,
     ...(r.info_status === null || r.info_status === undefined
       ? {}
       : {infoStatus: r.info_status as InfoStatus}),
@@ -556,7 +553,7 @@ export function getLeaderboardEntries(
       le.ll,
       le.current_win_streak,
       le.current_loss_streak,
-      le.settled_at
+      le.ranked_at
     FROM ladder_entries le
     JOIN agent_versions av ON av.id = le.version_id
     JOIN agents a ON a.id = av.agent_id
@@ -595,7 +592,7 @@ export function getLeaderboardEntries(
     ll: r.ll as number,
     currentWinStreak: r.current_win_streak as number,
     currentLossStreak: r.current_loss_streak as number,
-    settledAt: (r.settled_at as number | null) ?? undefined,
+    rankedAt: (r.ranked_at as number | null) ?? undefined,
   }));
 }
 
@@ -726,14 +723,13 @@ export function getLadderHubSummaries(db: DatabaseSync): Map<string, LadderHubSu
     WHERE av.smoke_status = 'passed'
       AND l.status != 'upcoming'
       AND le.rank_current = 1
-      AND le.matches >= ?
-      AND le.se <= ?
+      AND (le.ranked_at IS NOT NULL OR le.se <= ?)
       AND (
         (l.status = 'archived' AND le.role IN ('champion', 'challenger', 'retired'))
         OR le.role IN ('champion', 'challenger')
       )
     ORDER BY le.elo DESC, le.se ASC, le.version_id ASC
-  `).all(RANKED_MIN_MATCHES, RANKED_MAX_SE) as Array<{
+  `).all(RANKED_MAX_SE) as Array<{
     ladder_id: string;
     slug: string;
     name: string;
@@ -809,7 +805,7 @@ export function getProjectArenaSummaries(db: DatabaseSync): ProjectArenaSummary[
       le.rank_current,
       le.elo,
       le.se,
-      le.matches
+      le.ranked_at
     FROM ladder_entries le
     JOIN agent_versions av ON av.id = le.version_id
     JOIN ladders l ON l.id = le.ladder_id
@@ -831,7 +827,7 @@ export function getProjectArenaSummaries(db: DatabaseSync): ProjectArenaSummary[
     rank_current: number | null;
     elo: number;
     se: number;
-    matches: number;
+    ranked_at: number | null;
   }>;
 
   const seenAgentLadder = new Set<string>();
@@ -842,7 +838,7 @@ export function getProjectArenaSummaries(db: DatabaseSync): ProjectArenaSummary[
     seenAgentLadder.add(key);
 
     const provisional =
-      r.rank_current === null || r.matches < RANKED_MIN_MATCHES || r.se > RANKED_MAX_SE;
+      r.rank_current === null || (r.ranked_at === null && r.se > RANKED_MAX_SE);
     const list = badgesByAgent.get(r.agent_id) ?? [];
     list.push({
       ladderId: r.ladder_id,
@@ -928,8 +924,9 @@ export function promoteRemainingActiveToChampion(
 
 // Applies a single Generalized Davidson MAP solve across all entries on a ladder (active AND
 // retired—retired entries remain in the graph so cross-version calibration and retired 1500-Elo
-// anchors never drift), then updates Champion/Challenger roles, official conservative LCB ranks,
-// 95% confidence rank intervals, peak stats, and Top-1 / Top-10 / Top-100 reign clocks.
+// anchors never drift), then updates Champion/Challenger roles, official Elo ranks among
+// non-provisional entries (`SE <= 30`, latched via `ranked_at`), 95% confidence rank intervals,
+// peak stats, and Top-1 / Top-10 / Top-100 reign clocks.
 function applyRatingsToEntriesAndFamilies(opts: {
   entries: EditableLadderEntry[];
   pairs: ratings.PairMatchCounts[];
@@ -970,8 +967,8 @@ function applyRatingsToEntriesAndFamilies(opts: {
     v.elo = res.elo[i];
     v.se = res.eloStd[i];
     v.gxe = res.gxe[i];
-    if (v.settledAt === undefined && v.matches >= SETTLED_MIN_MATCHES && v.se <= SETTLED_MAX_SE) {
-      v.settledAt = nowSec;
+    if (v.rankedAt === undefined && v.se <= RANKED_MAX_SE) {
+      v.rankedAt = nowSec;
     }
     if (v.role === 'champion' || v.role === 'challenger') {
       const list = activeIndicesByAgent.get(v.agentId) ?? [];
@@ -1000,8 +997,7 @@ function applyRatingsToEntriesAndFamilies(opts: {
   for (let i = 0; i < M; i++) {
     const v = entries[i];
     const isActive = v.role === 'champion' || v.role === 'challenger';
-    const passesProvisionalGate = v.matches >= RANKED_MIN_MATCHES && v.se <= RANKED_MAX_SE;
-    if (!isActive || !passesProvisionalGate) {
+    if (!isActive || !isEntryRanked(v)) {
       v.rankCurrent = undefined;
       v.rankMin = undefined;
       v.rankMax = undefined;
@@ -1037,7 +1033,6 @@ function applyRatingsToEntriesAndFamilies(opts: {
   for (const v of entries) {
     agentIds.add(v.agentId);
     const isActive = v.role === 'champion' || v.role === 'challenger';
-
     const isNonProvisional = isActive && isEntryRanked(v);
     if (isNonProvisional) {
       if (v.maxElo === undefined || v.elo > v.maxElo) {
@@ -1055,9 +1050,9 @@ function applyRatingsToEntriesAndFamilies(opts: {
       }
     }
 
-    // Top-K reign clocks require non-provisional rank (`matches >= 20 && se <= 40`) and strictly
-    // more than K ranked projects on the ladder (`rankedCount > K`) so uncontested small fields
-    // never accrue reigns. Top-1 uses `rankCurrent === 1` (since two close contenders with
+    // Top-K reign clocks require non-provisional rank (`ranked_at IS NOT NULL` / `se <= 30`) and
+    // strictly more than K ranked projects on the ladder (`rankedCount > K`) so uncontested small
+    // fields never accrue reigns. Top-1 uses `rankCurrent === 1` (since two close contenders with
     // overlapping 95% CIs would otherwise leave #1 permanently empty), while Top-10 and Top-100
     // require `rankMax <= K`.
     const inTop1 = v.rankCurrent === 1 && rankedCount > 1;
@@ -1216,7 +1211,7 @@ export function recomputeLadderRatings(
       le.top100_entered_at,
       le.top100_max_streak_seconds,
       le.top100_total_seconds,
-      le.settled_at
+      le.ranked_at
     FROM ladder_entries le
     JOIN agent_versions av ON av.id = le.version_id
     WHERE le.ladder_id = ?
@@ -1261,7 +1256,7 @@ export function recomputeLadderRatings(
       top100EnteredAt: (r.top100_entered_at as number | null) ?? undefined,
       top100MaxStreakSeconds: r.top100_max_streak_seconds as number,
       top100TotalSeconds: r.top100_total_seconds as number,
-      settledAt: (r.settled_at as number | null) ?? undefined,
+      rankedAt: (r.ranked_at as number | null) ?? undefined,
     });
   }
 
@@ -1360,7 +1355,7 @@ function persistComputedEntries(
         top100_entered_at = ?,
         top100_max_streak_seconds = ?,
         top100_total_seconds = ?,
-        settled_at = ?
+        ranked_at = ?
     WHERE ladder_id = ? AND version_id = ?
   `);
 
@@ -1389,7 +1384,7 @@ function persistComputedEntries(
       v.top100EnteredAt ?? null,
       v.top100MaxStreakSeconds,
       v.top100TotalSeconds,
-      v.settledAt ?? null,
+      v.rankedAt ?? null,
       ladderId,
       v.versionId
     );
@@ -1851,8 +1846,7 @@ export function getArenaLadderRoleTargets(db: DatabaseSync): ArenaLadderRoleTarg
     JOIN agents a ON a.id = av.agent_id
     WHERE le.ladder_id = ?
       AND le.rank_current = 1
-      AND le.matches >= ?
-      AND le.se <= ?
+      AND (le.ranked_at IS NOT NULL OR le.se <= ?)
       AND le.role IN ('champion', 'challenger')
       AND av.smoke_status = 'passed'
       AND a.status != 'disabled'
@@ -1866,8 +1860,7 @@ export function getArenaLadderRoleTargets(db: DatabaseSync): ArenaLadderRoleTarg
     JOIN agents a ON a.id = av.agent_id
     WHERE le.ladder_id = ?
       AND le.rank_current IS NOT NULL
-      AND le.matches >= ?
-      AND le.se <= ?
+      AND (le.ranked_at IS NOT NULL OR le.se <= ?)
       AND le.role IN ('champion', 'challenger')
       AND av.smoke_status = 'passed'
       AND a.status != 'disabled'
@@ -1898,10 +1891,10 @@ export function getArenaLadderRoleTargets(db: DatabaseSync): ArenaLadderRoleTarg
     }
 
     const rankedCnt = (
-      countRanked.get(l.id, RANKED_MIN_MATCHES, RANKED_MAX_SE) as {cnt: number}
+      countRanked.get(l.id, RANKED_MAX_SE) as {cnt: number}
     ).cnt;
     const leader = rankedCnt > 1
-      ? (selectLeader.get(l.id, RANKED_MIN_MATCHES, RANKED_MAX_SE) as {
+      ? (selectLeader.get(l.id, RANKED_MAX_SE) as {
         agent_id: number;
         agent_slug: string;
         agent_name: string;
@@ -1957,7 +1950,7 @@ export interface AdminEntryView {
   split: number;
   tl: number;
   ll: number;
-  settledAt?: number;
+  rankedAt?: number;
   meanTurnMillis: number;
   peakRam: number;
   meanCpuCores: number;
@@ -2009,7 +2002,7 @@ export function getAdminEntriesByAgent(db: DatabaseSync): Map<number, AdminEntry
       le.split,
       le.tl,
       le.ll,
-      le.settled_at,
+      le.ranked_at,
       le.mean_turn_millis,
       le.peak_ram,
       le.mean_cpu_cores,
@@ -2070,7 +2063,7 @@ export function getAdminEntriesByAgent(db: DatabaseSync): Map<number, AdminEntry
       split: r.split as number,
       tl: r.tl as number,
       ll: r.ll as number,
-      settledAt: (r.settled_at as number | null) ?? undefined,
+      rankedAt: (r.ranked_at as number | null) ?? undefined,
       meanTurnMillis: r.mean_turn_millis as number,
       peakRam: r.peak_ram as number,
       meanCpuCores: r.mean_cpu_cores as number,
@@ -2102,7 +2095,7 @@ export interface LadderAdminSummary {
   ladderId: string;
   eligibleAgents: number;
   activeEntries: number;
-  unsettledEntries: number;
+  provisionalEntries: number;
   anchor?: {agentSlug: string; agentName: string; version: string};
   totalMatches: number;
   matches24h: number;
@@ -2120,18 +2113,18 @@ export function getLadderAdminSummaries(
       SUM(CASE WHEN le.role IN ('champion', 'challenger') THEN 1 ELSE 0 END) AS active_entries,
       SUM(CASE
         WHEN le.role IN ('champion', 'challenger')
-          AND le.settled_at IS NULL
-          AND (le.matches < 25 OR le.se > 30.0)
+          AND le.ranked_at IS NULL
+          AND le.se > ?
         THEN 1 ELSE 0
-      END) AS unsettled_entries
+      END) AS provisional_entries
     FROM ladder_entries le
     JOIN ladders l ON l.id = le.ladder_id
     WHERE l.status != 'archived'
     GROUP BY le.ladder_id
-  `).all() as Array<{
+  `).all(RANKED_MAX_SE) as Array<{
     ladder_id: string;
     active_entries: number;
-    unsettled_entries: number;
+    provisional_entries: number;
   }>;
 
   const anchorRows = db.prepare(`
@@ -2223,7 +2216,7 @@ export function getLadderAdminSummaries(
       ladderId: id,
       eligibleAgents: eligibleBySlot.get(slot) ?? 0,
       activeEntries: e?.active_entries ?? 0,
-      unsettledEntries: e?.unsettled_entries ?? 0,
+      provisionalEntries: e?.provisional_entries ?? 0,
       anchor: anchorByLadder.get(id),
       totalMatches: totalMatchesByLadder.get(id) ?? 0,
       matches24h: ms?.matches_24h ?? 0,

@@ -298,8 +298,8 @@ describe('/admin dashboard & API', () => {
     const html = await (await fetch(`${baseUrl}/admin/`, {
       headers: {Cookie: cookieFor('scheibo')},
     })).text();
-    expect(html).toContain('title="0 settled of 0 active entries (2 eligible)"');
-    expect(html).toContain('title="0 settled of 0 active entries (1 eligible)"');
+    expect(html).toContain('title="0 ranked of 0 active entries (2 eligible)"');
+    expect(html).toContain('title="0 ranked of 0 active entries (1 eligible)"');
     expect(html).not.toMatch(/\(min \d+ projects\)/);
 
     db.db.prepare("UPDATE developers SET smogon_standing = 'bad' WHERE github_login = 'pmariglia'")
@@ -307,9 +307,9 @@ describe('/admin dashboard & API', () => {
     const afterBadSmogon = await (await fetch(`${baseUrl}/admin/`, {
       headers: {Cookie: cookieFor('scheibo')},
     })).text();
-    expect(afterBadSmogon).not.toContain('title="0 settled of 0 active entries (2 eligible)"');
-    expect(afterBadSmogon).toContain('title="0 settled of 0 active entries (1 eligible)"');
-    expect(afterBadSmogon).toContain('title="0 settled of 0 active entries (0 eligible)"');
+    expect(afterBadSmogon).not.toContain('title="0 ranked of 0 active entries (2 eligible)"');
+    expect(afterBadSmogon).toContain('title="0 ranked of 0 active entries (1 eligible)"');
+    expect(afterBadSmogon).toContain('title="0 ranked of 0 active entries (0 eligible)"');
   });
 
   test('toggles per-ladder eligibility via admin API', async () => {
@@ -541,7 +541,7 @@ describe('/admin dashboard & API', () => {
     db.setLadderAnchor('gen1ou20261109', '0-error', '1.0.0', now + 6);
     db.refundCooldown('0-error', now + 10);
     db.db.prepare(
-      'UPDATE ladder_entries SET settled_at = ?, matches = 25, se = 20 WHERE version_id = ?'
+      'UPDATE ladder_entries SET ranked_at = ?, matches = 25, se = 20 WHERE version_id = ?'
     ).run(now + 10, v1.id);
     const v2 = db.createSubmission({
       agentId: zero.id,
@@ -1051,7 +1051,7 @@ describe('/admin dashboard & API', () => {
       now += 30;
       db.refundCooldown('0-error', now);
       db.db.prepare(
-        'UPDATE ladder_entries SET settled_at = ?, matches = 25, se = 20 WHERE version_id = ?'
+        'UPDATE ladder_entries SET ranked_at = ?, matches = 25, se = 20 WHERE version_id = ?'
       ).run(now, v1.id);
       const staged = db.createSubmission({
         agentId: zero.id,
@@ -1239,7 +1239,7 @@ describe('/admin dashboard & API', () => {
 
       db.refundCooldown('0-error', now + 2);
       db.db.prepare(
-        'UPDATE ladder_entries SET settled_at = ?, matches = 25, se = 20 WHERE version_id = ?'
+        'UPDATE ladder_entries SET ranked_at = ?, matches = 25, se = 20 WHERE version_id = ?'
       ).run(now + 2, activeSub.id);
       const stagedSub = db.createSubmission({
         agentId: zero.id,

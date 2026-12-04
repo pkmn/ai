@@ -1,7 +1,7 @@
 import {Team} from '@pkmn/sets';
 
 import type * as db from '../db';
-import {RANKED_MAX_SE, RANKED_MIN_MATCHES, isEntryRanked} from '../db/ladder-entries';
+import {RANKED_MAX_SE, isEntryRanked} from '../db/ladder-entries';
 import * as build from '../static/build';
 import * as util from '../static/util';
 import {getDex} from '../teams';
@@ -1936,7 +1936,7 @@ function statsRowAttrs(
     boldName: !isRetired && !isSecondary && !isProvisional,
     className: classes.length > 0 ? classes.join(' ') : undefined,
     title: isProvisional
-      ? `Provisional (< ${RANKED_MIN_MATCHES} matches or SE > ${RANKED_MAX_SE} Elo)`
+      ? `Provisional (SE > ${RANKED_MAX_SE} Elo)`
       : undefined,
   };
 }
@@ -3176,8 +3176,7 @@ const ARENA_STATS_CLIENT_SCRIPT = `
       const trAttrs =
         (rowClasses.length > 0 ? ' class="' + rowClasses.join(' ') + '"' : '') +
         (isProvisional
-          ? ' title="Provisional (&lt; ${RANKED_MIN_MATCHES} matches or SE &gt; ' +
-            '${RANKED_MAX_SE} Elo)"'
+          ? ' title="Provisional (SE &gt; ${RANKED_MAX_SE} Elo)"'
           : '');
       const nameInner = bold ? '<strong>' + esc(a.name) + '</strong>' : esc(a.name);
       const nameHtml = a.href

@@ -373,7 +373,7 @@ describe('Coordinator HTTP & TournamentCoordinator', () => {
           now: 1001,
         });
         db.db.prepare(
-          'UPDATE ladder_entries SET se = 35, matches = 25, settled_at = 1002 ' +
+          'UPDATE ladder_entries SET se = 35, matches = 25, ranked_at = 1002 ' +
             'WHERE version_id = ?'
         ).run(first.id);
 

@@ -200,7 +200,7 @@ interface SerializedLadderPayload {
     href?: string;
     hot: boolean;
     playable: boolean;
-    settled?: boolean;
+    ranked?: boolean;
   }>;
   pairs: ratings.PairMatchCounts[];
 }
@@ -230,7 +230,7 @@ function serializeLadder(l: arena.MatchmakingLadderSummary): SerializedLadderPay
       ...(a.href ? {href: a.href} : {}),
       hot: a.hot,
       playable: a.playable,
-      ...(settling && a.settled ? {settled: true} : {}),
+      ...(settling && a.ranked ? {ranked: true} : {}),
     })),
     pairs: l.pairs,
   };
@@ -894,12 +894,12 @@ export function renderLadderSection(
                         <span
                           className='warn'
                           title={
-                            p.guardReason === 'settled'
-                              ? 'Both entrants are already settled while this ladder is settling'
+                            p.guardReason === 'ranked'
+                              ? 'Both entrants are already ranked while this ladder is settling'
                               : 'Two 0-match newcomers are not paired while played entrants exist'
                           }
                         >
-                          {p.guardReason === 'settled' ? 'settled' : '0m'}
+                          {p.guardReason === 'ranked' ? 'ranked' : '0m'}
                         </span>
                       </>
                     ) : undefined}
@@ -1237,7 +1237,7 @@ const CLIENT_SCRIPT = `
     return {am: am, pm: pm};
   }
 
-  function scoreLadderPairs(ladder, solved, am, pm, settled, all) {
+  function scoreLadderPairs(ladder, solved, am, pm, ranked, all) {
     const agents = ladder.agents;
     const M = agents.length;
     const act = [];
@@ -1266,8 +1266,8 @@ const CLIENT_SCRIPT = `
       for (let b = a + 1; b < k; b++) {
         const j = act[b];
         const newcomerGuard = hasPlayed && am[i] === 0 && am[j] === 0;
-        const settledGuard = Boolean(ladder.settling && settled && settled[i] && settled[j]);
-        const guardReason = newcomerGuard ? 'newcomer' : (settledGuard ? 'settled' : null);
+        const rankedGuard = Boolean(ladder.settling && ranked && ranked[i] && ranked[j]);
+        const guardReason = newcomerGuard ? 'newcomer' : (rankedGuard ? 'ranked' : null);
         const guarded = guardReason !== null;
         if (!all && guarded) continue;
         const mij = pm[i * M + j];
@@ -1311,17 +1311,17 @@ const CLIENT_SCRIPT = `
     return best;
   }
 
-  function initSettledFlags(ladder) {
+  function initRankedFlags(ladder) {
     if (!ladder.settling) return null;
     const flags = new Uint8Array(ladder.agents.length);
     for (let i = 0; i < ladder.agents.length; i++) {
-      if (ladder.agents[i].settled) flags[i] = 1;
+      if (ladder.agents[i].ranked) flags[i] = 1;
     }
     return flags;
   }
 
-  function pickTopPair(ladder, solved, am, pm, settled) {
-    return scoreLadderPairs(ladder, solved, am, pm, settled, false);
+  function pickTopPair(ladder, solved, am, pm, ranked) {
+    return scoreLadderPairs(ladder, solved, am, pm, ranked, false);
   }
 
   function addOutcome(pairCounts, i, j, mode) {
@@ -1353,7 +1353,7 @@ const CLIENT_SCRIPT = `
       const pairCounts = l.pairs.map(function(p) { return Object.assign({}, p); });
       const solved = solveLadder(M, pairCounts, [], l.anchorIndex);
       const t = tallyMatches(M, pairCounts);
-      const settled = initSettledFlags(l);
+      const ranked = initRankedFlags(l);
       return {
         spec: l,
         M: M,
@@ -1363,8 +1363,8 @@ const CLIENT_SCRIPT = `
         solved: solved,
         am: t.am,
         pm: t.pm,
-        settled: settled,
-        top: pickTopPair(l, solved, t.am, t.pm, settled),
+        ranked: ranked,
+        top: pickTopPair(l, solved, t.am, t.pm, ranked),
       };
     });
     let seq = DATA.globalMatchCount;
@@ -1415,19 +1415,15 @@ const CLIENT_SCRIPT = `
         postA = Math.round(sl.solved.elo[i]);
         postB = Math.round(sl.solved.elo[j]);
       }
-      if (sl.settled) {
-        if (
-          !sl.settled[i] &&
-          sl.am[i] >= ${ratings.SETTLED_MIN_MATCHES} &&
-          sl.solved.sigma[i] * ELO_SCALE <= ${ratings.SETTLED_MAX_SE}
-        ) sl.settled[i] = 1;
-        if (
-          !sl.settled[j] &&
-          sl.am[j] >= ${ratings.SETTLED_MIN_MATCHES} &&
-          sl.solved.sigma[j] * ELO_SCALE <= ${ratings.SETTLED_MAX_SE}
-        ) sl.settled[j] = 1;
+      if (sl.ranked) {
+        if (!sl.ranked[i] && sl.solved.sigma[i] * ELO_SCALE <= ${ratings.RANKED_MAX_SE}) {
+          sl.ranked[i] = 1;
+        }
+        if (!sl.ranked[j] && sl.solved.sigma[j] * ELO_SCALE <= ${ratings.RANKED_MAX_SE}) {
+          sl.ranked[j] = 1;
+        }
       }
-      if (s + 1 < STEPS) sl.top = pickTopPair(sl.spec, sl.solved, sl.am, sl.pm, sl.settled);
+      if (s + 1 < STEPS) sl.top = pickTopPair(sl.spec, sl.solved, sl.am, sl.pm, sl.ranked);
 
       schedule.push({
         step: s, ladder: sl.spec, pick: best.pick, aging: best.aging, eff: best.eff,
@@ -1613,7 +1609,7 @@ const CLIENT_SCRIPT = `
         const solved = solveLadder(M, ladder.pairs, [], ladder.anchorIndex);
         const t = tallyMatches(M, ladder.pairs);
         allScoredPairs = scoreLadderPairs(
-          ladder, solved, t.am, t.pm, initSettledFlags(ladder), true
+          ladder, solved, t.am, t.pm, initRankedFlags(ladder), true
         );
       }
       return allScoredPairs;
@@ -1632,9 +1628,9 @@ const CLIENT_SCRIPT = `
         const rankNum = start + k + 1;
         const a = ladder.agents[p.a], b = ladder.agents[p.b];
         const guardBadge = p.guarded
-          ? (p.guardReason === 'settled'
-            ? ' <span class="warn" title="Both entrants are already settled while this ladder ' +
-              'is settling">settled</span>'
+          ? (p.guardReason === 'ranked'
+            ? ' <span class="warn" title="Both entrants are already ranked while this ladder ' +
+              'is settling">ranked</span>'
             : ' <span class="warn" title="Two 0-match newcomers are not paired while played ' +
               'entrants exist">0m</span>')
           : '';

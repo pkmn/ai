@@ -7,7 +7,7 @@ import * as stream from 'stream';
 import polka from 'polka';
 
 import type * as db from '../db';
-import {RANKED_MAX_SE, RANKED_MIN_MATCHES} from '../db/ladder-entries';
+import {isEntryRanked} from '../db/ladder-entries';
 import {SLOTS} from '../db/ladders';
 import * as util from '../static/util';
 
@@ -408,8 +408,7 @@ export function classifyLadderEntries(
       ? (hasFrozenRanked ? entry.rankCurrent !== undefined : isFirstForAgent)
       : (entry.role === 'champion' || entry.role === 'challenger');
     const isRetired = !isEffectiveActive;
-    const isProvisional =
-      isEffectiveActive && (entry.matches < RANKED_MIN_MATCHES || entry.se > RANKED_MAX_SE);
+    const isProvisional = isEffectiveActive && !isEntryRanked(entry);
     const isBestActive = isEffectiveActive && !seenPrimaryAgent.has(entry.agentId);
     if (isBestActive) seenPrimaryAgent.add(entry.agentId);
     const isBestOverall = isBestActive ||
@@ -1411,7 +1410,7 @@ export interface LadderMatchStateInput {
     elo: number;
     se: number;
     matches: number;
-    settledAt?: number;
+    rankedAt?: number;
   }>;
   pairs: ReadonlyArray<{
     lowVersionId: number;
@@ -1450,7 +1449,7 @@ export function buildLadderMatchState(
   const minActiveAgents = ladder.status === 'settling' ? 2 : Math.max(2, ladder.min);
   if (distinctAgents.size < minActiveAgents) return undefined;
   if (rosterAgentIds && rosterAgentIds.size < Math.max(2, ladder.min)) return undefined;
-  if (ladder.status === 'settling' && activeEntries.every(e => e.settledAt !== undefined)) {
+  if (ladder.status === 'settling' && activeEntries.every(e => isEntryRanked(e))) {
     return undefined;
   }
 
@@ -1464,7 +1463,7 @@ export function buildLadderMatchState(
   const pairMatches = new Int32Array(M * M);
 
   const isSettling = ladder.status === 'settling';
-  const settledAgents = isSettling ? new Uint8Array(M) : undefined;
+  const rankedAgents = isSettling ? new Uint8Array(M) : undefined;
 
   for (let i = 0; i < M; i++) {
     const e = entries[i];
@@ -1474,8 +1473,8 @@ export function buildLadderMatchState(
     theta[i] = (e.elo - 1500) / ratings.ELO_SCALE;
     sigma[i] = e.se / ratings.ELO_SCALE;
     agentMatches[i] = e.matches;
-    if (settledAgents && e.settledAt !== undefined) {
-      settledAgents[i] = 1;
+    if (rankedAgents && isEntryRanked(e)) {
+      rankedAgents[i] = 1;
     }
   }
 
@@ -1520,7 +1519,7 @@ export function buildLadderMatchState(
     pairMatches,
     lastMatchNumber,
     residencyMultipliers,
-    ...(isSettling ? {settling: true, settledAgents} : {}),
+    ...(isSettling ? {settling: true, rankedAgents} : {}),
   };
 }
 
@@ -1534,7 +1533,7 @@ export interface MatchmakingAgentData {
   matches: number;
   hot: boolean;
   playable: boolean;
-  settled: boolean;
+  ranked: boolean;
 }
 
 export interface MatchmakingLadderAging {
@@ -1661,7 +1660,7 @@ export function buildMatchmakingSnapshot(
         matches: e.matches,
         hot,
         playable,
-        settled: e.settledAt !== undefined,
+        ranked: isEntryRanked(e),
       };
     });
 
@@ -1817,7 +1816,7 @@ export function projectArenaPrecision(
         elo: e.elo,
         se: e.se,
         matches: e.matches,
-        ...(e.settledAt !== undefined ? {settledAt: e.settledAt} : {}),
+        ...(e.rankedAt !== undefined ? {rankedAt: e.rankedAt} : {}),
         isAnchor: e.isAnchor,
       });
     }
@@ -1942,7 +1941,7 @@ export interface PlayableLadderSnapshot {
     elo: number;
     se: number;
     matches: number;
-    settledAt?: number;
+    rankedAt?: number;
     role: db.EntryRole;
   }>;
   pairAggregates: Array<{
@@ -4262,7 +4261,7 @@ export function register(app: polka.Polka, options: Options): Handle {
         elo: e.elo,
         se: e.se,
         matches: e.matches,
-        ...(e.settledAt !== undefined ? {settledAt: e.settledAt} : {}),
+        ...(e.rankedAt !== undefined ? {rankedAt: e.rankedAt} : {}),
         role: e.role,
       }));
       const playableEntries = entries.filter(e => e.role !== 'retired');

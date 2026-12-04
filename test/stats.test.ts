@@ -927,7 +927,7 @@ describe('stats computation', () => {
         m => m[0]
       ).find(r => r.includes('Alpha'))!;
       expect(trAlpha).toContain('class="provisional"');
-      expect(trAlpha).toContain('title="Provisional (&lt; 20 matches or SE &gt; 40 Elo)"');
+      expect(trAlpha).toContain('title="Provisional (SE &gt; 30 Elo)"');
       expect(trAlpha).not.toContain('<strong>Alpha</strong>');
     } finally {
       f.close();
@@ -1280,7 +1280,7 @@ describe('stats computation', () => {
     try {
       const tOld = NOW - 20 * 86400;
       const alphaOld = f.seed(f.alpha.id, '0.1.0', 'a', ['vgc2026'], TEAM_A, tOld);
-      f.raw.prepare('UPDATE ladder_entries SET settled_at = ? WHERE version_id = ?')
+      f.raw.prepare('UPDATE ladder_entries SET ranked_at = ? WHERE version_id = ?')
         .run(tOld + 1000, alphaOld);
       const alphaNew = f.seed(f.alpha.id, '0.2.0', 'b', ['vgc2026'], TEAM_A, NOW - 50_000);
       const beta = f.seed(f.beta.id, '1.0.0', 'c', ['vgc2026'], TEAM_B);
@@ -1337,7 +1337,7 @@ describe('stats computation', () => {
     }
   });
 
-  test('aggregates a shared multi-ladder version under its highest-Elo active ladder Elo', () => {
+  test('aggregates a shared multi-ladder version under its highest-LCB active ladder Elo', () => {
     const f = createMultiLadderFixture();
     try {
       const alpha = f.seed(f.alpha.id, '1.0.0', 'a', ['rby2026', 'vgc2026'], TEAM_A);
@@ -1393,7 +1393,7 @@ describe('stats computation', () => {
     }
   });
 
-  test('prefers an active ladder entry over a higher-Elo retired entry in computeArena', () => {
+  test('prefers an active ladder entry over a higher-LCB retired entry in computeArena', () => {
     const f = createMultiLadderFixture();
     try {
       const alpha = f.seed(f.alpha.id, '1.0.0', 'a', ['rby2026', 'vgc2026'], TEAM_A);
@@ -1454,7 +1454,7 @@ describe('stats computation', () => {
     try {
       const tOld = NOW - 20 * 86400;
       const alphaChamp = f.seed(f.alpha.id, '1.0.0', 'a', ['rby2026'], undefined, tOld);
-      f.raw.prepare('UPDATE ladder_entries SET settled_at = ? WHERE version_id = ?')
+      f.raw.prepare('UPDATE ladder_entries SET ranked_at = ? WHERE version_id = ?')
         .run(tOld + 1000, alphaChamp);
       const alphaChal = f.seed(f.alpha.id, '1.1.0', 'b', ['rby2026'], undefined, NOW - 50_000);
       const beta = f.seed(f.beta.id, '1.0.0', 'c', ['rby2026']);
@@ -1513,7 +1513,7 @@ describe('stats computation', () => {
     try {
       const tOld = NOW - 20 * 86400;
       const alphaV1 = f.seed(f.alpha.id, '1.0.0', 'a', ['rby2026', 'vgc2026'], TEAM_A, tOld);
-      f.raw.prepare('UPDATE ladder_entries SET settled_at = ? WHERE version_id = ?')
+      f.raw.prepare('UPDATE ladder_entries SET ranked_at = ? WHERE version_id = ?')
         .run(tOld + 1000, alphaV1);
       const alphaV2 = f.seed(f.alpha.id, '2.0.0', 'b', ['vgc2026'], TEAM_A, NOW - 50_000);
       const beta = f.seed(f.beta.id, '1.0.0', 'c', ['rby2026', 'vgc2026'], TEAM_B);

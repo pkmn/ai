@@ -675,7 +675,7 @@ describe('account routes', () => {
         db.db.prepare(
           `INSERT INTO ladder_entries (
              ladder_id, version_id, role, elo, se, rank_current,
-             matches, ww, wt, split, tl, ll, settled_at
+             matches, ww, wt, split, tl, ll, ranked_at
            ) VALUES (?, ?, 'retired', 1650, 22, NULL, 60, 30, 0, 15, 0, 15, ?)`
         ).run('gen1ou20261109', v1.id, currentNow - 30 * 86400);
 
@@ -715,7 +715,7 @@ describe('account routes', () => {
         db.db.prepare(
           `INSERT INTO ladder_entries (
              ladder_id, version_id, role, elo, se, rank_current,
-             matches, ww, wt, split, tl, ll, settled_at
+             matches, ww, wt, split, tl, ll, ranked_at
            ) VALUES (?, ?, 'champion', 1748, 14.3, 1, 180, 115, 3, 38, 2, 22, ?)`
         ).run('gen1ou20261109', v2.id, currentNow - 10 * 86400);
 
@@ -761,7 +761,7 @@ describe('account routes', () => {
       db.db.prepare(
         `INSERT INTO ladder_entries (
            ladder_id, version_id, role, is_anchor, elo, se, rank_current,
-           matches, ww, wt, split, tl, ll, settled_at
+           matches, ww, wt, split, tl, ll, ranked_at
          ) VALUES (?, ?, 'champion', 1, 1500, 18.5, 2, 100, 50, 0, 0, 0, 50, ?)`
       ).run('gen1ou20261109', v1.id, currentNow - 10 * 86400);
 
@@ -1061,9 +1061,9 @@ describe('account routes', () => {
         .toBe('Ineligible');
 
       currentNow += COOLDOWN_SECONDS + 60;
-      const unsettledStatus = db.computeAgentSubmissionStatus(agent.id, currentNow);
-      expect(unsettledStatus.canSubmit).toBe(false);
-      expect(unsettledStatus.reason).toContain('has not settled');
+      const provisionalStatus = db.computeAgentSubmissionStatus(agent.id, currentNow);
+      expect(provisionalStatus.canSubmit).toBe(false);
+      expect(provisionalStatus.reason).toContain('is provisional');
 
       db.db.prepare(
         'UPDATE ladder_entries SET se = 24, matches = 30 WHERE version_id = ?'
@@ -1206,7 +1206,7 @@ describe('account routes', () => {
 
       db.applySubmissionStatus({versionId, smokeStatus: 'passed', now: currentNow + 5});
       db.db.prepare(
-        `UPDATE ladder_entries SET se = 20, matches = 35, settled_at = ?
+        `UPDATE ladder_entries SET se = 20, matches = 35, ranked_at = ?
          WHERE version_id = ?`
       ).run(currentNow + 86400, versionId);
       currentNow += COOLDOWN_SECONDS + 3600;
@@ -1646,7 +1646,7 @@ describe('account routes', () => {
           smokeStatus: 'passed',
           now: submittedAt + 1,
         });
-        db.db.prepare('UPDATE ladder_entries SET settled_at = ? WHERE version_id = ?')
+        db.db.prepare('UPDATE ladder_entries SET ranked_at = ? WHERE version_id = ?')
           .run(submittedAt + 2, sub.id);
       }
 
@@ -2157,7 +2157,7 @@ describe('account routes', () => {
 
         // Once activated, reusing 2.1.0 is permanently rejected even after eligibility is restored.
         db.db.prepare(
-          'UPDATE ladder_entries SET se = 20, matches = 30, settled_at = ? WHERE version_id = ?'
+          'UPDATE ladder_entries SET se = 20, matches = 30, ranked_at = ? WHERE version_id = ?'
         ).run(currentNow + 95, v2Id);
         currentNow += 15 * 86_400;
         const dupActivated = await postSubmission('pre', {
@@ -3337,7 +3337,7 @@ describe('account routes', () => {
       expect(html).toContain('<a href="/rules/#Submission" class="section-link">Rules</a>');
     });
 
-    test('gates /account active rank on ranked threshold and labels ranked-unsettled', async () => {
+    test('gates /account active rank on SE <= 30 and labels Provisional vs Ranked', async () => {
       openLadders(['gen1ou20261109', 'gen3ou20261109']);
       const fp = db.getAgentBySlug('foul-play')!;
       const created = db.createSubmission({
@@ -3356,16 +3356,16 @@ describe('account routes', () => {
         unpackedBytes: 1024,
         now: currentNow + 5,
       });
-      // Stale pre-replay rank on RBY (< 20 matches -> withheld, Provisional)
+      // Stale pre-replay rank on RBY (SE > 30 -> withheld, Provisional)
       db.db.prepare(
         'UPDATE ladder_entries SET matches = 15, se = 50, rank_current = 1 ' +
         "WHERE ladder_id = 'gen1ou20261109' AND version_id = ?"
       ).run(created.id);
-      // Ranked but unsettled on ADV (>= 20 matches, SE <= 40, < 25 matches -> #2, Unsettled)
+      // Ranked on ADV (SE <= 30 -> #2, Ranked)
       db.db.prepare(
-        'UPDATE ladder_entries SET matches = 22, se = 35, rank_current = 2 ' +
+        'UPDATE ladder_entries SET matches = 45, se = 28, rank_current = 2, ranked_at = ? ' +
         "WHERE ladder_id = 'gen3ou20261109' AND version_id = ?"
-      ).run(created.id);
+      ).run(currentNow - 100, created.id);
 
       const res = await fetch(`${baseUrl}/account/`, {
         headers: {Cookie: cookieFor('pmariglia')},
@@ -3375,7 +3375,7 @@ describe('account routes', () => {
       expect(html).not.toContain('<strong>#1</strong>');
       expect(html).toContain('<strong>#2</strong>');
       expect(html).toContain('>Provisional<');
-      expect(html).toContain('>Unsettled<');
+      expect(html).toContain('>Ranked<');
     });
 
     test('returns 403 on POST /api/submissions for Smogon-banned projects', async () => {
@@ -3415,7 +3415,7 @@ describe('account routes', () => {
       expect((await tourneyRes.json() as {error: string}).error).toMatch(/Smogon account/i);
     });
 
-    test('exposes settlementEta on /account.json for unsettled entries only', async () => {
+    test('exposes rankingEta on /account.json for provisional entries only', async () => {
       openLadders(['gen1ou20261109', 'gen3ou20261109']);
       const fp = db.getAgentBySlug('foul-play')!;
       const zero = db.getAgentBySlug('0-error')!;
@@ -3470,11 +3470,11 @@ describe('account routes', () => {
         });
       }
       db.db.prepare(
-        'UPDATE ladder_entries SET matches = 10, se = 60, settled_at = NULL ' +
+        'UPDATE ladder_entries SET matches = 10, se = 60, ranked_at = NULL ' +
         "WHERE ladder_id = 'gen1ou20261109' AND version_id = ?"
       ).run(fpVer.id);
       db.db.prepare(
-        'UPDATE ladder_entries SET matches = 30, se = 25, settled_at = ? ' +
+        'UPDATE ladder_entries SET matches = 30, se = 25, ranked_at = ? ' +
         "WHERE ladder_id = 'gen3ou20261109' AND version_id = ?"
       ).run(currentNow - 86400, fpVer.id);
 
@@ -3485,16 +3485,16 @@ describe('account routes', () => {
       const body = await jsonRes.json() as {
         activeEntries: Array<{
           ladderId: string;
-          settlementEta?: {matchesNeeded: number; estimatedAt?: number; rate?: number};
+          rankingEta?: {matchesNeeded: number; estimatedAt?: number; rate?: number};
         }>;
       };
       const rbyEntry = body.activeEntries.find(e => e.ladderId === 'gen1ou20261109')!;
       const advEntry = body.activeEntries.find(e => e.ladderId === 'gen3ou20261109')!;
-      expect(rbyEntry.settlementEta).toBeDefined();
-      expect(rbyEntry.settlementEta!.matchesNeeded).toBeGreaterThan(0);
-      expect(rbyEntry.settlementEta!.estimatedAt).toBeGreaterThan(currentNow);
-      expect(rbyEntry.settlementEta!.rate).toBeGreaterThan(0);
-      expect(advEntry.settlementEta).toBeUndefined();
+      expect(rbyEntry.rankingEta).toBeDefined();
+      expect(rbyEntry.rankingEta!.matchesNeeded).toBeGreaterThan(0);
+      expect(rbyEntry.rankingEta!.estimatedAt).toBeGreaterThan(currentNow);
+      expect(rbyEntry.rankingEta!.rate).toBeGreaterThan(0);
+      expect(advEntry.rankingEta).toBeUndefined();
 
       const htmlRes = await fetch(`${baseUrl}/account/`, {
         headers: {Cookie: cookieFor('pmariglia')},

@@ -670,10 +670,10 @@ describe('populated Arena leaderboard views', () => {
     }
 
     for (let i = 0; i < 45; i++) {
-      const g1: ratings.GameOutcome = i < 2 ? 'L' : (i < 35 && i % 6 === 0 ? 'L' : 'W');
-      const g2: ratings.GameOutcome = i < 2 ? 'L' : (i < 41 && i % 4 === 0 ? 'L' : 'W');
+      const g1: ratings.GameOutcome = i % 5 === 0 ? 'L' : 'W';
+      const g2: ratings.GameOutcome = i % 3 === 0 ? 'L' : 'W';
       playMatch(db, 'gen1ou20261109', jaxV2, metaV2, g1, g2, DAY_3 + 100 + i * 5);
-      playMatch(db, 'gen1ou20261109', jaxV2, foulV1, 'W', g2, DAY_3 + 300 + i * 5);
+      playMatch(db, 'gen1ou20261109', jaxV2, foulV1, g1, g2, DAY_3 + 300 + i * 5);
     }
 
     const athenaV1 = createVersionAndPassSmoke(db, 'athena', '0.9.0', ['gen1ou20261109'], DAY_3);
@@ -1165,7 +1165,7 @@ describe('project de-registration', () => {
       },
     });
     db.db.prepare(
-      'UPDATE ladder_entries SET rank_current = 1, matches = 10, se = 40, settled_at = ? ' +
+      'UPDATE ladder_entries SET rank_current = 1, matches = 10, se = 40, ranked_at = ? ' +
       'WHERE version_id = ?'
     ).run(DAY_1 + 100, v1.id);
     const h = await startRenderHarness({db, publicDir: tmpPublic, now: NOW});
@@ -3294,7 +3294,7 @@ describe('JSON route parity & retired pool archives', () => {
     const opp = existing.find(e => e.agentSlug !== 'foul-play')!.versionId;
     db.db.prepare(
       'UPDATE ladder_entries SET matches = 30, elo = 1900, se = 20, ' +
-      "settled_at = ?, role = 'retired', retired_at = ? WHERE ladder_id = ? AND version_id = ?"
+      "ranked_at = ?, role = 'retired', retired_at = ? WHERE ladder_id = ? AND version_id = ?"
     ).run(DAY_1 + 100, DAY_1 + 200, 'gen1ou20261109', v1);
     const v2 = createVersionAndPassSmoke(
       db, 'foul-play', '1.9.0', ['gen1ou20261109'], NOW + 15 * 86400
@@ -4528,22 +4528,22 @@ describe('JSON route parity & retired pool archives', () => {
       losDb.setLadderAnchor('gen1ou20261109', 'athena', '1.0.0', DAY_1 + 10);
 
       let ts = DAY_1 + 100;
-      for (let i = 0; i < 30; i++) {
-        playMatch(losDb, 'gen1ou20261109', vFp, vJax, i < 4 ? 'L' : 'W', i < 12 ? 'L' : 'W', ts++);
-        playMatch(losDb, 'gen1ou20261109', vFp, vAth, i < 3 ? 'L' : 'W', i < 9 ? 'L' : 'W', ts++);
+      for (let i = 0; i < 45; i++) {
+        playMatch(losDb, 'gen1ou20261109', vFp, vJax, i < 8 ? 'L' : 'W', i < 18 ? 'L' : 'W', ts++);
+        playMatch(losDb, 'gen1ou20261109', vFp, vAth, i < 6 ? 'L' : 'W', i < 14 ? 'L' : 'W', ts++);
         playMatch(
-          losDb, 'gen1ou20261109', vMeta, vJax, i < 6 ? 'L' : 'W', i < 15 ? 'L' : 'W', ts++
+          losDb, 'gen1ou20261109', vMeta, vJax, i < 10 ? 'L' : 'W', i < 22 ? 'L' : 'W', ts++
         );
         playMatch(
-          losDb, 'gen1ou20261109', vMeta, vAth, i < 5 ? 'L' : 'W', i < 12 ? 'L' : 'W', ts++
+          losDb, 'gen1ou20261109', vMeta, vAth, i < 8 ? 'L' : 'W', i < 18 ? 'L' : 'W', ts++
         );
         playMatch(
           losDb,
           'gen1ou20261109',
           vJax,
           vAth,
-          i < 6 ? 'L' : 'W',
-          i < 12 ? 'L' : 'W',
+          i < 10 ? 'L' : 'W',
+          i < 18 ? 'L' : 'W',
           ts++
         );
       }
@@ -4595,7 +4595,7 @@ describe('JSON route parity & retired pool archives', () => {
       playMatch(tipDb, 'gen1ou20261109', vFp1, vMeta, g1, g2, ts++);
     }
     tipDb.db.prepare(
-      'UPDATE ladder_entries SET settled_at = ? WHERE ladder_id = ? AND version_id = ?'
+      'UPDATE ladder_entries SET ranked_at = ? WHERE ladder_id = ? AND version_id = ?'
     ).run(ts, 'gen1ou20261109', vFp1);
     const vFp2 = createVersionAndPassSmoke(
       tipDb, 'foul-play', '2.0.0', ['gen1ou20261109'], DAY_1 + 15 * 86400
@@ -4611,6 +4611,10 @@ describe('JSON route parity & retired pool archives', () => {
     for (const [g1, g2] of fp2Outcomes) {
       playMatch(tipDb, 'gen1ou20261109', vFp2, vMeta, g1, g2, ts++);
     }
+    tipDb.db.prepare(
+      'UPDATE ladder_entries SET ranked_at = ? WHERE ladder_id = ? AND version_id = ?'
+    ).run(ts, 'gen1ou20261109', vFp2);
+    tipDb.recomputeLadderRatings('gen1ou20261109', ts);
 
     const h = await startRenderHarness({db: tipDb, publicDir: tmpPublic, now: ts + 60});
     try {
@@ -4666,18 +4670,18 @@ describe('JSON route parity & retired pool archives', () => {
       losDb.setLadderAnchor('gen1ou20261109', 'athena', '1.0.0', DAY_1 + 10);
 
       let ts = DAY_1 + 100;
-      for (let i = 0; i < 30; i++) {
+      for (let i = 0; i < 45; i++) {
         playMatch(
-          losDb, 'gen1ou20261109', vFp, vMeta, i < 5 ? 'L' : 'W', i < 14 ? 'L' : 'W', ts++
+          losDb, 'gen1ou20261109', vFp, vMeta, i < 8 ? 'L' : 'W', i < 20 ? 'L' : 'W', ts++
         );
-        playMatch(losDb, 'gen1ou20261109', vFp, vJax, i < 4 ? 'L' : 'W', i < 10 ? 'L' : 'W', ts++);
+        playMatch(losDb, 'gen1ou20261109', vFp, vJax, i < 6 ? 'L' : 'W', i < 15 ? 'L' : 'W', ts++);
         playMatch(
-          losDb, 'gen1ou20261109', vMeta, vJax, i < 6 ? 'L' : 'W', i < 14 ? 'L' : 'W', ts++
+          losDb, 'gen1ou20261109', vMeta, vJax, i < 9 ? 'L' : 'W', i < 21 ? 'L' : 'W', ts++
         );
         playMatch(
-          losDb, 'gen1ou20261109', vMeta, vAth, i < 4 ? 'L' : 'W', i < 10 ? 'L' : 'W', ts++
+          losDb, 'gen1ou20261109', vMeta, vAth, i < 6 ? 'L' : 'W', i < 15 ? 'L' : 'W', ts++
         );
-        playMatch(losDb, 'gen1ou20261109', vJax, vAth, i < 6 ? 'L' : 'W', i < 12 ? 'L' : 'W', ts++);
+        playMatch(losDb, 'gen1ou20261109', vJax, vAth, i < 9 ? 'L' : 'W', i < 18 ? 'L' : 'W', ts++);
       }
 
       const allEntries = losDb.getLeaderboardEntries('gen1ou20261109');
@@ -4837,18 +4841,18 @@ describe('JSON route parity & retired pool archives', () => {
     // Retire foul-play 1.0.0 and submit 1.1.0 after cooldown to test retired dashes + Best mode.
     histDb.db.prepare(
       "UPDATE ladder_entries SET role = 'retired', retired_at = ?, " +
-      'matches = 30, elo = 1600, se = 30 WHERE ladder_id = ? AND version_id = ?'
+      'matches = 30, elo = 1600, se = 28 WHERE ladder_id = ? AND version_id = ?'
     ).run(dayStart + 12 * 3600, 'gen1ou20261109', vFpOld);
     const vFpNew = createVersionAndPassSmoke(
       histDb, 'foul-play', '1.1.0', ['gen1ou20261109'], dayStart + 4 * 3600
     );
     playMatch(histDb, 'gen1ou20261109', vFpNew, vMeta, 'W', 'W', dayStart + 4 * 3600 + 100);
     histDb.db.prepare(
-      'UPDATE ladder_entries SET matches = 26, elo = 1670, se = 34 ' +
+      'UPDATE ladder_entries SET matches = 55, elo = 1670, se = 27 ' +
       'WHERE ladder_id = ? AND version_id = ?'
     ).run('gen1ou20261109', vFpNew);
     histDb.db.prepare(
-      'UPDATE ladder_entries SET matches = 40, elo = 1500, se = 28 ' +
+      'UPDATE ladder_entries SET matches = 60, elo = 1500, se = 26 ' +
       'WHERE ladder_id = ? AND version_id = ?'
     ).run('gen1ou20261109', vMeta);
 
@@ -4865,16 +4869,16 @@ describe('JSON route parity & retired pool archives', () => {
     // foul-play 1.1.0: provisional at b1 (spike 1900) and b2, then ranked at b3 and b4.
     ins.run(vFpNew, b1, 4, 1900, 120);
     ins.run(vFpNew, b2, 12, 1640, 58);
-    ins.run(vFpNew, b3, 21, 1655, 38);
-    ins.run(vFpNew, b4, 26, 1670, 34);
+    ins.run(vFpNew, b3, 50, 1655, 29);
+    ins.run(vFpNew, b4, 55, 1670, 27);
     // foul-play 1.0.0 (retired): provisional at b0, ranked at b1..b3.
     ins.run(vFpOld, b0, 8, 1560, 65);
-    ins.run(vFpOld, b1, 22, 1590, 36);
-    ins.run(vFpOld, b2, 26, 1605, 33);
-    ins.run(vFpOld, b3, 30, 1600, 30);
+    ins.run(vFpOld, b1, 50, 1590, 29);
+    ins.run(vFpOld, b2, 54, 1605, 28);
+    ins.run(vFpOld, b3, 58, 1600, 28);
     // metamon 1.0.0: ranked throughout.
-    ins.run(vMeta, b0, 22, 1500, 35);
-    ins.run(vMeta, b4, 40, 1500, 28);
+    ins.run(vMeta, b0, 52, 1500, 29);
+    ins.run(vMeta, b4, 60, 1500, 26);
 
     const h = await startRenderHarness({
       db: histDb,
@@ -6507,7 +6511,7 @@ describe('non-provisional profile peaks and Top-1 reign', () => {
         }
       }
       const top = db.getLeaderboardEntries('gen1ou20261109').find(e => e.rankCurrent === 1)!;
-      expect(top.settledAt).toBeUndefined();
+      expect(top.rankedAt).toBeDefined();
 
       const h = await startRenderHarness({db, publicDir: tmpPublic, now: NOW});
       try {
@@ -7498,14 +7502,14 @@ describe('context-aware profile ladder deep links', () => {
         const settlingHtml = await h2.getText(`/arena/ladders/${rby.id}/`);
         expect(settlingHtml).toContain('class="ladder-status muted"');
         expect(settlingHtml).toContain('<strong>Settling</strong>');
-        expect(settlingHtml).toContain('2 unsettled entries remaining');
+        expect(settlingHtml).toContain('2 provisional entries remaining');
         expect(settlingHtml).toContain('est. archived');
         expect(settlingHtml).toContain('href="/arena/ladders/rby/"');
 
         const settlingJson = await h2.getJson<{
-          settlingEta?: {unsettledCount: number; matchesRemaining: number; estimatedAt?: number};
+          settlingEta?: {provisionalCount: number; matchesRemaining: number; estimatedAt?: number};
         }>(`/arena/ladders/${rby.id}.json`);
-        expect(settlingJson.settlingEta?.unsettledCount).toBe(2);
+        expect(settlingJson.settlingEta?.provisionalCount).toBe(2);
         expect(settlingJson.settlingEta?.matchesRemaining).toBeGreaterThan(0);
         expect(settlingJson.settlingEta?.estimatedAt).toBeGreaterThan(now);
 

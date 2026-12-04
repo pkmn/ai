@@ -389,7 +389,7 @@ function resolvePayloadSideTelemetry(m: CompletedMatchPayload, side: 'p1' | 'p2'
 // transaction: deduplicates by `match.id` (so runner outbox retries after tunnel reconnects are
 // idempotent), updates per-version and pairwise sufficient statistics, runs the warm-started
 // Newton-Raphson Generalized Davidson rating solve, and auto-archives `'settling'` seasons once
-// their final unsettled entry finishes settling.
+// their final provisional entry becomes ranked (`se <= 30`).
 export function recordCompletedMatch(
   db: DatabaseSync,
   inTransaction: TransactionRunner,

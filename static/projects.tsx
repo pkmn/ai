@@ -47,8 +47,8 @@ export interface Project {
 }
 
 // Hand-curated historical strength ordering used to sort non-Arena projects (and to break ties
-// among Arena projects that do not yet have a settled live rank). Settled Arena entrants always
-// sort ahead of unranked catalog projects by `bestRank`, then `bestElo`.
+// among Arena projects that do not yet have a live rank). Ranked Arena entrants always sort ahead
+// of unranked catalog projects by `bestRank`, then `bestElo`.
 const RANKING = [
   'Jaxcalibur', // top gen9randbats (94.6% GXE) & beat MDB Bo9
   'Eevenator', // top gen9randbats (2594 Elo/94.0% GXE/2019 Glicko)

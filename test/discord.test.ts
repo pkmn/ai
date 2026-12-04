@@ -1291,7 +1291,7 @@ describe('Arena Discord roles', () => {
     const db = createSeededArenaDb();
     try {
       seedRankedMatchHistory(db, 20);
-      expect(db.getLeaderboardEntries('gen1ou20261109')[0].settledAt).toBeUndefined();
+      expect(db.getLeaderboardEntries('gen1ou20261109')[0].rankedAt).toBeUndefined();
 
       const actions: Array<{method: string; url: string}> = [];
       globalThis.fetch = ((url: string, init?: RequestInit) => {
@@ -1337,13 +1337,13 @@ describe('Arena Discord roles', () => {
     }
   });
 
-  test('assigns #1 ladder role to co-owners once non-provisional before settlement', async () => {
+  test('assigns #1 ladder role to co-owners once non-provisional', async () => {
     const db = createSeededArenaDb();
     try {
-      seedRankedMatchHistory(db, 30);
+      seedRankedMatchHistory(db, 40);
       const top = db.getLeaderboardEntries('gen1ou20261109')[0];
       expect(top.rankCurrent).toBe(1);
-      expect(top.settledAt).toBeUndefined();
+      expect(top.rankedAt).toBeDefined();
 
       const actions: Array<{method: string; url: string}> = [];
       globalThis.fetch = ((url: string, init?: RequestInit) => {

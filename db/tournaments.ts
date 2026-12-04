@@ -1,8 +1,8 @@
 import {DatabaseSync} from 'node:sqlite';
 
+import * as ratings from '../server/ratings';
 import {toID} from '../static/util';
 
-import {RANKED_MAX_SE, RANKED_MIN_MATCHES} from './ladder-entries';
 import {TeamMode} from './ladders';
 import {recomputeTournamentStandings} from './tournament-entrants';
 
@@ -286,8 +286,7 @@ export function seedTournamentEntrants(
           WHERE av.agent_id = te.agent_id
             AND l.format = ?
             AND le.role IN ('champion', 'challenger')
-            AND le.matches >= ?
-            AND le.se <= ?
+            AND (le.ranked_at IS NOT NULL OR le.se <= ?)
         ) AS ranked_elo,
         (
           SELECT MAX(le.elo)
@@ -311,8 +310,7 @@ export function seedTournamentEntrants(
         te.version_id ASC
     `).all(
       tournament.format,
-      RANKED_MIN_MATCHES,
-      RANKED_MAX_SE,
+      ratings.RANKED_MAX_SE,
       tournament.format,
       tournamentId
     ) as Array<{version_id: number}>;

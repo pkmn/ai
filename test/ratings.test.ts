@@ -1237,16 +1237,13 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
     expect(est).toBeCloseTo((1 / 900 - 1 / (350 * 350)) / 25, 4);
   });
 
-  test('projectMatchesForCi95 enforces minMatches floor', () => {
-    const info = ratings.estimateMatchInfoPerMatch(10, 48);
-    expect(ratings.projectMatchesForCi95(10, 48, info, 59, 25)).toBeGreaterThanOrEqual(15);
-  });
-
   test('projectMatchesForCi95 increases monotonically for tighter CI targets', () => {
     const info = ratings.estimateMatchInfoPerMatch(10, 48);
+    const to59 = ratings.projectMatchesForCi95(10, 48, info, 59);
     const to40 = ratings.projectMatchesForCi95(10, 48, info, 40);
     const to20 = ratings.projectMatchesForCi95(10, 48, info, 20);
-    expect(to40).toBeGreaterThan(0);
+    expect(to59).toBeGreaterThan(0);
+    expect(to40).toBeGreaterThan(to59);
     expect(to20).toBeGreaterThan(to40);
   });
 
@@ -1255,7 +1252,7 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
     expect(ratings.projectMatchesForCi95(50, 18, info, 40)).toBe(0);
   });
 
-  test('projectEloPrecision includes Settlement ETA for unsettled entries', () => {
+  test('projectEloPrecision includes Ranked ETA for provisional entries', () => {
     const now = 1_762_800_000;
     const proj = ratings.projectEloPrecision({
       matches: 10,
@@ -1264,38 +1261,38 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
       nowSeconds: now,
     });
     expect(proj.ci95).toBe(Math.round(1.96 * 45));
-    expect(proj.settled).toBe(false);
-    expect(proj.settlementMatchesNeeded).toBeGreaterThanOrEqual(15);
-    expect(proj.settlementAt).toBe(now + Math.round((proj.settlementMatchesNeeded / 5) * 86400));
+    expect(proj.ranked).toBe(false);
+    expect(proj.rankedMatchesNeeded).toBeGreaterThan(0);
+    expect(proj.rankedAt).toBe(now + Math.round((proj.rankedMatchesNeeded / 5) * 86400));
     expect(proj.targets.map(t => t.ci95)).toEqual([59, 40, 30, 20]);
   });
 
-  test('projectEloPrecision omits Settlement row once entry is settled', () => {
+  test('projectEloPrecision omits Ranked row once entry is ranked', () => {
     const now = 1_762_800_000;
-    const settled = ratings.projectEloPrecision({
+    const ranked = ratings.projectEloPrecision({
       matches: 40,
       se: 22,
-      settledAt: now - 3600,
+      rankedAt: now - 3600,
       matchesPerDay: 4,
       nowSeconds: now,
     });
-    expect(settled.settled).toBe(true);
-    expect(settled.settlementMatchesNeeded).toBe(0);
-    expect(settled.targets.map(t => t.ci95)).toEqual([40, 30, 20]);
-    expect(settled.targets[0].matchesNeeded).toBeGreaterThan(0);
+    expect(ranked.ranked).toBe(true);
+    expect(ranked.rankedMatchesNeeded).toBe(0);
+    expect(ranked.targets.map(t => t.ci95)).toEqual([40, 30, 20]);
+    expect(ranked.targets[0].matchesNeeded).toBeGreaterThan(0);
   });
 
-  test('projectEloPrecision uses exact SETTLED_MAX_SE for Settlement target row', () => {
+  test('projectEloPrecision uses exact RANKED_MAX_SE for Ranked target row', () => {
     const proj = ratings.projectEloPrecision({
       matches: 30,
       se: 30.05,
       matchesPerDay: 2,
       nowSeconds: 1_762_800_000,
     });
-    expect(proj.settled).toBe(false);
-    expect(proj.settlementMatchesNeeded).toBeGreaterThan(0);
-    expect(proj.targets[0].targetSe).toBe(ratings.SETTLED_MAX_SE);
-    expect(proj.targets[0].matchesNeeded).toBe(proj.settlementMatchesNeeded);
+    expect(proj.ranked).toBe(false);
+    expect(proj.rankedMatchesNeeded).toBeGreaterThan(0);
+    expect(proj.targets[0].targetSe).toBe(ratings.RANKED_MAX_SE);
+    expect(proj.targets[0].matchesNeeded).toBe(proj.rankedMatchesNeeded);
   });
 
   test('estimateMatchInfoPerMatch falls back to prior on non-finite inputs', () => {
@@ -1342,7 +1339,7 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
         elo: 1800 - i * 55,
         se: 28,
         matches: 40,
-        settledAt: now - 86400,
+        rankedAt: now - 86400,
       });
     }
     const pairMatches: Array<{i: number; j: number; matches: number}> = [];
@@ -1385,10 +1382,10 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
         elo: 1750 - i * 50,
         se: 22,
         matches: 80,
-        settledAt: now - 7 * 86400,
+        rankedAt: now - 7 * 86400,
       });
     }
-    // Bottom-ranked newcomer: huge initial σ (high UCB rank) that collapses after settling.
+    // Bottom-ranked newcomer: huge initial σ (high UCB rank) that collapses after ranking.
     agents.push({
       versionId: 11,
       agentId: 11,
@@ -1410,11 +1407,11 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
       nowSeconds: now,
     });
     const newcomer = projected.get('adv')!.get(11)!;
-    expect(newcomer.settled).toBe(false);
-    expect(newcomer.settlementMatchesNeeded).toBeGreaterThanOrEqual(ratings.SETTLED_MIN_MATCHES);
-    expect(newcomer.settlementDays).toBeDefined();
+    expect(newcomer.ranked).toBe(false);
+    expect(newcomer.rankedMatchesNeeded).toBeGreaterThan(25);
+    expect(newcomer.rankedDays).toBeDefined();
     expect(newcomer.tailMatchesPerDay).toBeDefined();
-    // Settlement burst rate exceeds post-burst tail rate once its UCB rank collapses, and early
+    // Initial burst rate exceeds post-burst tail rate once its UCB rank collapses, and early
     // burst points on the curve arrive far faster than the post-burst tail.
     expect(newcomer.matchesPerDay!).toBeGreaterThan(newcomer.tailMatchesPerDay!);
     expect(newcomer.curve?.length).toBeGreaterThan(2);
@@ -1432,15 +1429,15 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
 
   test('projectArenaEloPrecision surges capacity to ladder with newcomer under aging', () => {
     const now = 1_762_800_000;
-    const settledField = (baseId: number): ratings.PrecisionRolloutAgent[] => [
-      {versionId: baseId, agentId: baseId, elo: 1600, se: 20, matches: 100, settledAt: now - 86400},
+    const rankedField = (baseId: number): ratings.PrecisionRolloutAgent[] => [
+      {versionId: baseId, agentId: baseId, elo: 1600, se: 20, matches: 100, rankedAt: now - 86400},
       {
         versionId: baseId + 1,
         agentId: baseId + 1,
         elo: 1500,
         se: 20,
         matches: 100,
-        settledAt: now - 86400,
+        rankedAt: now - 86400,
       },
       {
         versionId: baseId + 2,
@@ -1448,14 +1445,14 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
         elo: 1400,
         se: 20,
         matches: 100,
-        settledAt: now - 86400,
+        rankedAt: now - 86400,
       },
     ];
     const rbyAgents = [
-      ...settledField(1),
+      ...rankedField(1),
       {versionId: 4, agentId: 4, elo: 1550, se: 350, matches: 0},
     ];
-    const svAgents = settledField(10);
+    const svAgents = rankedField(10);
     const projected = ratings.projectArenaEloPrecision({
       ladders: [
         {
@@ -1481,13 +1478,13 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
       nowSeconds: now,
     });
     const newcomer = projected.get('rby')!.get(4)!;
-    // With 24 matches/day arena-wide and cross-ladder surge, newcomer should settle well before
+    // With 24 matches/day arena-wide and cross-ladder surge, newcomer should rank well before
     // a naive 50/50 split would allow.
-    expect(newcomer.settlementDays!).toBeLessThan(newcomer.settlementMatchesNeeded / 12);
+    expect(newcomer.rankedDays!).toBeLessThan(newcomer.rankedMatchesNeeded / 12);
     expect(projected.get('sv')!.get(10)!.matchesPerDay).toBeGreaterThan(0);
   });
 
-  test('projectArenaEloPrecision stops settling ladders once all entrants settle', () => {
+  test('projectArenaEloPrecision stops settling ladders once all entrants are ranked', () => {
     const now = 1_762_800_000;
     const projected = ratings.projectArenaEloPrecision({
       ladders: [{
@@ -1497,7 +1494,7 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
         lastMatchNumber: 20,
         secondsPerMatch: 3600,
         agents: [
-          {versionId: 1, agentId: 1, elo: 1600, se: 24, matches: 40, settledAt: now - 86400},
+          {versionId: 1, agentId: 1, elo: 1600, se: 24, matches: 40, rankedAt: now - 86400},
           {versionId: 2, agentId: 2, elo: 1550, se: 35, matches: 20},
         ],
         pairMatches: [],
@@ -1505,23 +1502,23 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
       globalMatchCount: 20,
       nowSeconds: now,
     });
-    const settledVet = projected.get('vgc')!.get(1)!;
-    const unsettled = projected.get('vgc')!.get(2)!;
-    expect(unsettled.settlementAt).toBeDefined();
-    // Settling ladder archives right after version 2 settles, so version 1's unreached ±20 target
-    // should not extrapolate a date past archival.
-    const vet20 = settledVet.targets.find(t => t.ci95 === 20)!;
+    const rankedVet = projected.get('vgc')!.get(1)!;
+    const provisional = projected.get('vgc')!.get(2)!;
+    expect(provisional.rankedAt).toBeDefined();
+    // Settling ladder archives right after version 2 becomes ranked, so version 1's unreached ±20
+    // target should not extrapolate a date past archival.
+    const vet20 = rankedVet.targets.find(t => t.ci95 === 20)!;
     expect(vet20.matchesNeeded).toBeGreaterThan(0);
     expect(vet20.estimatedAt).toBeUndefined();
   });
 
-  test('settling ladders guard settled-vs-settled pairs while preserving focus and repeat', () => {
-    // 4 entrants: #1 & #2 settled (high Elo/focus), #3 settled, #4 unsettled bottom entrant.
+  test('settling ladders guard ranked-vs-ranked pairs while preserving focus and repeat', () => {
+    // 4 entrants: #1 & #2 ranked (high Elo/focus), #3 ranked, #4 provisional bottom entrant.
     const theta = new Float64Array([1.5, 1.4, 0.0, -1.2]);
     const sigma = new Float64Array([0.15, 0.15, 0.15, 0.24]);
     const agentMatches = new Int32Array([40, 40, 40, 15]);
     const pairMatches = new Int32Array(16);
-    const settledAgents = new Uint8Array([1, 1, 1, 0]);
+    const rankedAgents = new Uint8Array([1, 1, 1, 0]);
     const state: ratings.LadderMatchState = {
       id: 'vgc-old',
       activeAgentIndices: [0, 1, 2, 3],
@@ -1533,32 +1530,32 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
       pairMatches,
       lastMatchNumber: 5,
       settling: true,
-      settledAgents,
+      rankedAgents,
     };
     const ev = ratings.evaluateLadderMatchmaking(state);
-    const settledPairs = ev.pairs.filter(p => p.agentI < 3 && p.agentJ < 3);
-    expect(settledPairs).toHaveLength(3);
-    for (const p of settledPairs) {
+    const rankedPairs = ev.pairs.filter(p => p.agentI < 3 && p.agentJ < 3);
+    expect(rankedPairs).toHaveLength(3);
+    for (const p of rankedPairs) {
       expect(p.guarded).toBe(true);
-      expect(p.guardReason).toBe('settled');
+      expect(p.guardReason).toBe('ranked');
       expect(p.score).toBe(0);
     }
     const choice = ratings.selectNextArenaMatch([state], 6);
     expect([choice.agentI, choice.agentJ]).toContain(3);
 
-    // Queue projection stops scheduling on the settling ladder once #4 finishes settling.
-    const almostSettled: ratings.LadderMatchState = {
+    // Queue projection stops scheduling on the settling ladder once #4 crosses SE <= 30.
+    const almostRanked: ratings.LadderMatchState = {
       ...state,
-      sigma: new Float64Array([0.15, 0.15, 0.15, 0.17]),
-      agentMatches: new Int32Array([40, 40, 40, 24]),
-      settledAgents: new Uint8Array([1, 1, 1, 0]),
+      sigma: new Float64Array([0.15, 0.15, 0.15, 30.2 / ratings.ELO_SCALE]),
+      agentMatches: new Int32Array([40, 40, 40, 40]),
+      rankedAgents: new Uint8Array([1, 1, 1, 0]),
     };
-    const queue = ratings.projectExpectedMatchQueue([almostSettled], 6, 10);
+    const queue = ratings.projectExpectedMatchQueue([almostRanked], 6, 10);
     expect(queue).toHaveLength(1);
     expect([queue[0].agentI, queue[0].agentJ]).toContain(3);
   });
 
-  test('projectArenaPrecisionReport returns fast settling ETA excluding settled pairs', () => {
+  test('projectArenaPrecisionReport returns fast settling ETA excluding ranked pairs', () => {
     const now = 1_762_800_000;
     const agents: ratings.PrecisionRolloutAgent[] = [];
     for (let i = 0; i < 9; i++) {
@@ -1568,10 +1565,10 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
         elo: 1750 - i * 50,
         se: 25,
         matches: 45,
-        settledAt: now - 86400,
+        rankedAt: now - 86400,
       });
     }
-    // Single unsettled bottom-ranked entrant: without the settled-vs-settled guard this took ~176
+    // Single provisional bottom-ranked entrant: without the ranked-vs-ranked guard this took ~176
     // matches; with the guard it should finish in ~40 matches.
     agents.push({
       versionId: 10,
@@ -1595,7 +1592,7 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
       mode: 'settling',
     });
     const eta = report.settling.get('vgc-old')!;
-    expect(eta.unsettledCount).toBe(1);
+    expect(eta.provisionalCount).toBe(1);
     expect(eta.matchesRemaining).toBeGreaterThanOrEqual(10);
     expect(eta.matchesRemaining).toBeLessThan(65);
     expect(eta.estimatedDays).toBeCloseTo(eta.matchesRemaining / 24, 5);

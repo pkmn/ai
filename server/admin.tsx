@@ -3,7 +3,7 @@ import * as http from 'http';
 
 import polka from 'polka';
 
-import {ALL_SLOTS, SETTLED_MAX_SE, SETTLED_MIN_MATCHES} from '../db';
+import {ALL_SLOTS, isEntryRanked} from '../db';
 import type * as db from '../db';
 import {header, injectLiveBanner, renderErrorPage, renderer} from '../static/build';
 import * as util from '../static/util';
@@ -250,12 +250,12 @@ ${render.buildAiPanelClientJs()}
       if (m) return m[1] + ': ' + m[2] + ' cooldown.';
       m = /^14-day cooldown active on (.+)\\.$/.exec(part);
       if (m) return 'Cooldown: ' + m[1] + '.';
-      m = /^Active version (\\S+) on (.+) has not settled \\((.+)\\)\\.$/.exec(part);
-      if (m) return 'Unsettled ' + m[2] + ' ' + m[1] + ' (' + m[3] + ').';
-      m = /^Active version (\\S+) on (.+) has not settled\\.$/.exec(part);
-      if (m) return 'Unsettled ' + m[2] + ' ' + m[1] + '.';
-      m = /^Active versions on (.+) have not settled\\.$/.exec(part);
-      if (m) return 'Unsettled ' + m[1] + '.';
+      m = /^Active version (\\S+) on (.+) is provisional \\((.+)\\)\\.$/.exec(part);
+      if (m) return 'Provisional ' + m[2] + ' ' + m[1] + ' (' + m[3] + ').';
+      m = /^Active version (\\S+) on (.+) is provisional\\.$/.exec(part);
+      if (m) return 'Provisional ' + m[2] + ' ' + m[1] + '.';
+      m = /^Active versions on (.+) are provisional\\.$/.exec(part);
+      if (m) return 'Provisional ' + m[1] + '.';
       m = /^Version (\\S+) passed diagnostic testing; activate or discard/.exec(part);
       if (m) return 'Staged ' + m[1] + ' awaiting activation.';
       if (part === 'Project qualification is pending staff review.') {
@@ -1287,12 +1287,12 @@ function formatAdminReasonPart(part: string): string {
   if (m) return `${m[1]}: ${m[2]} cooldown.`;
   m = /^14-day cooldown active on (.+)\.$/.exec(part);
   if (m) return `Cooldown: ${m[1]}.`;
-  m = /^Active version (\S+) on (.+) has not settled \((.+)\)\.$/.exec(part);
-  if (m) return `Unsettled ${m[2]} ${m[1]} (${m[3]}).`;
-  m = /^Active version (\S+) on (.+) has not settled\.$/.exec(part);
-  if (m) return `Unsettled ${m[2]} ${m[1]}.`;
-  m = /^Active versions on (.+) have not settled\.$/.exec(part);
-  if (m) return `Unsettled ${m[1]}.`;
+  m = /^Active version (\S+) on (.+) is provisional \((.+)\)\.$/.exec(part);
+  if (m) return `Provisional ${m[2]} ${m[1]} (${m[3]}).`;
+  m = /^Active version (\S+) on (.+) is provisional\.$/.exec(part);
+  if (m) return `Provisional ${m[2]} ${m[1]}.`;
+  m = /^Active versions on (.+) are provisional\.$/.exec(part);
+  if (m) return `Provisional ${m[1]}.`;
   m = /^Version (\S+) passed diagnostic testing; activate or discard/.exec(part);
   if (m) return `Staged ${m[1]} awaiting activation.`;
   if (part === 'Project qualification is pending staff review.') {
@@ -2525,7 +2525,7 @@ function collectAdminLadders(
       ladderId: ladder.id,
       eligibleAgents: 0,
       activeEntries: 0,
-      unsettledEntries: 0,
+      provisionalEntries: 0,
       totalMatches: 0,
       matches24h: 0,
     };
@@ -2732,7 +2732,7 @@ function renderLadderRows(
           ? 'yes'
           : ladder.status === 'settling' ? 'warn' : 'muted';
         const total = summary.activeEntries;
-        const settled = Math.max(0, total - summary.unsettledEntries);
+        const ranked = Math.max(0, total - summary.provisionalEntries);
         const anchorHref = summary.anchor
           ? `/projects/${encodeURIComponent(summary.anchor.agentSlug)}/` +
         `?v=${encodeURIComponent(summary.anchor.version)}` +
@@ -2748,7 +2748,7 @@ function renderLadderRows(
       `@pkmn/sim ${ladder.version} · Anchor: ${anchorLabel}`;
         const unavailCount = mm?.unavailableAgents.length ?? 0;
         const entrantsTitle =
-          `${settled} settled of ${total} active entries ` +
+          `${ranked} ranked of ${total} active entries ` +
       `(${summary.eligibleAgents} eligible)`;
         const hasWait = mm !== undefined && mm.maxWait > 0;
         const waitRatio = hasWait ? mm.wait / mm.maxWait : 0;
@@ -2788,7 +2788,7 @@ function renderLadderRows(
                 </span>
               </td>
               <td className='num' title={entrantsTitle}>
-                {settled}/{total}
+                {ranked}/{total}
                 {unavailCount > 0 && (
                   <> <span className='warn'>({unavailCount} off)</span></>
                 )}
@@ -2950,7 +2950,7 @@ function renderLaddersSection(opts: {
           <thead>
             <tr>
               <th>Ladder</th>
-              <th className='num' title='Settled / total active entries'>Entrants</th>
+              <th className='num' title='Ranked / total active entries'>Entrants</th>
               <th
                 className='num c-age'
                 title='Global matches since this ladder last played / starvation limit (4K)'
@@ -3046,9 +3046,7 @@ function renderProjectDetailPanel(
               </thead>
               <tbody>
                 {entries.map(e => {
-                  const settled = e.settledAt !== undefined || (
-                    e.se <= SETTLED_MAX_SE && e.matches >= SETTLED_MIN_MATCHES
-                  );
+                  const ranked = isEntryRanked(e);
                   const ci = Math.round(1.96 * e.se);
                   const gameFaults = e.crashes + e.timeouts + e.ooms + e.invalidChoices;
                   const protoErrs = totalProtocolErrors(e);
@@ -3072,8 +3070,8 @@ function renderProjectDetailPanel(
                       </td>
                       <td className='num'>
                         {e.matches}{' '}
-                        <span className={settled ? 'muted' : 'warn'}>
-                          ({settled ? 'settled' : `SE ${e.se.toFixed(0)}`})
+                        <span className={ranked ? 'muted' : 'warn'}>
+                          ({ranked ? 'ranked' : `SE ${e.se.toFixed(0)}`})
                         </span>
                       </td>
                       <td className='num'>

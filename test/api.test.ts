@@ -483,7 +483,7 @@ describe('Arena Control API submissions', () => {
     db.db.prepare('UPDATE agent_versions SET activated_at = 1700000100 WHERE id = ?').run(sub1.id);
     db.db.prepare(
       `UPDATE ladder_entries
-       SET elo = 1520, se = 20, matches = 30, settled_at = 1700500000
+       SET elo = 1520, se = 20, matches = 30, ranked_at = 1700500000
        WHERE version_id = ?`
     ).run(sub1.id);
 
@@ -503,7 +503,7 @@ describe('Arena Control API submissions', () => {
     db.db.prepare('UPDATE agent_versions SET activated_at = 1702000000 WHERE id = ?').run(sub2.id);
     db.db.prepare(
       `UPDATE ladder_entries
-       SET elo = 1650, se = 18, matches = 32, settled_at = 1702500000
+       SET elo = 1650, se = 18, matches = 32, ranked_at = 1702500000
        WHERE version_id = ?`
     ).run(sub2.id);
 
@@ -925,7 +925,7 @@ describe('Arena live heartbeats & match completion', () => {
     expect(zeroRaw.timeouts).toBe(1);
     expect(fpEntry.elo).toBeCloseTo(1500, 4);
     expect(zeroEntry.elo).toBeGreaterThan(1650);
-    expect(zeroEntry.settledAt).toBeDefined();
+    expect(zeroEntry.rankedAt).toBeDefined();
     expect(zeroEntry.rankCurrent).toBe(1);
     expect(zeroRaw.top1_total_seconds as number).toBeGreaterThan(0);
 
@@ -1640,7 +1640,7 @@ describe('Arena SSE streams', () => {
 
   test('clears heartbeat smokeTesting when submission-status reports completion', async () => {
     const zeroAgent = db.getAgentBySlug('0-error')!;
-    db.db.prepare('UPDATE ladder_entries SET settled_at = 1760000030 WHERE version_id = ?').run(
+    db.db.prepare('UPDATE ladder_entries SET ranked_at = 1760000030 WHERE version_id = ?').run(
       vZeroId
     );
     const pendingId = db.createSubmission({
@@ -1677,7 +1677,7 @@ describe('Arena SSE streams', () => {
 
   test('keeps heartbeat smokeTesting when submission-status targets another agent', async () => {
     const zeroAgent = db.getAgentBySlug('0-error')!;
-    db.db.prepare('UPDATE ladder_entries SET settled_at = 1760000030 WHERE version_id = ?').run(
+    db.db.prepare('UPDATE ladder_entries SET ranked_at = 1760000030 WHERE version_id = ?').run(
       vZeroId
     );
     const pendingId = db.createSubmission({
@@ -1892,7 +1892,7 @@ describe('pkmn CLI commands', () => {
   test('refund-cooldown clears active 14-day submission cooldown', async () => {
     const zeroAgent = db.getAgentBySlug('0-error')!;
     db.db.prepare(
-      'UPDATE ladder_entries SET se = 20, matches = 30, settled_at = 1760000150'
+      'UPDATE ladder_entries SET se = 20, matches = 30, ranked_at = 1760000150'
     ).run();
     expect(db.computeAgentSubmissionStatus(zeroAgent.id, 1_760_000_200).reason)
       .toContain('14-day cooldown');

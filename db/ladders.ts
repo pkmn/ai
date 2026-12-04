@@ -652,7 +652,7 @@ export function canSettleLadder(db: DatabaseSync, ladder: LadderRow): boolean {
       return false;
     }
   }
-  const unsettled = db.prepare(`
+  const provisional = db.prepare(`
     SELECT 1
     FROM ladder_entries le
     JOIN agent_versions av ON av.id = le.version_id
@@ -661,10 +661,11 @@ export function canSettleLadder(db: DatabaseSync, ladder: LadderRow): boolean {
       AND le.role IN ('champion', 'challenger')
       AND av.smoke_status = 'passed'
       AND a.status != 'disabled'
-      AND le.settled_at IS NULL
+      AND le.ranked_at IS NULL
+      AND le.se > ?
     LIMIT 1
-  `).get(ladder.id);
-  return unsettled !== undefined;
+  `).get(ladder.id, ratings.RANKED_MAX_SE);
+  return provisional !== undefined;
 }
 
 export function archiveLadderInPlace(db: DatabaseSync, ladderId: string, now: number): void {
@@ -677,9 +678,9 @@ export function archiveLadderInPlace(db: DatabaseSync, ladderId: string, now: nu
 }
 
 // Rotates a seasonal regulation (e.g. VGC Reg M-C -> Reg M-D) without losing historical matches or
-// ratings: if `>= min` distinct active projects remain on `oldLadderId` and still have unsettled
-// ratings (`settled_at IS NULL`), the outgoing season enters `'settling'` so in-flight competitors
-// finish their 25-match / SE <= 30 settlement before freezing into `'archived'`.
+// ratings: if `>= min` distinct active projects remain on `oldLadderId` and still have provisional
+// ratings (`ranked_at IS NULL AND se > 30`), the outgoing season enters `'settling'` so in-flight
+// competitors finish reaching `SE <= 30` before freezing into `'archived'`.
 export function rotateLadder(
   db: DatabaseSync,
   inTransaction: TransactionRunner,

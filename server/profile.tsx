@@ -5,7 +5,6 @@ import * as path from 'path';
 import {
   AVATARS_DIR,
   RANKED_MAX_SE,
-  RANKED_MIN_MATCHES,
   isEntryRanked,
   snapshotBucketAt,
 } from '../db';
@@ -252,9 +251,7 @@ function buildVersionDynamicStats(
   ladder: LadderLink,
   projection?: ratings.EloPrecisionProjection
 ): VersionDynamicStats {
-  const isProvisional =
-    entry.role !== 'retired' &&
-    (entry.matches < RANKED_MIN_MATCHES || entry.se > RANKED_MAX_SE);
+  const isProvisional = entry.role !== 'retired' && !isEntryRanked(entry);
   const ladderTip = `View ${ladder.name} ladder`;
   let rank: string;
   if (entry.role === 'retired') {
@@ -297,14 +294,14 @@ function buildVersionDynamicStats(
       </>
     );
   } else if (isProvisional) {
-    const provHint = projection && !projection.settled
+    const provHint = projection && !projection.ranked
       ? (
         <>
           {' '}
           <span className='muted'>
-            ({entry.matches}/{ratings.SETTLED_MIN_MATCHES}
-            {projection.settlementAt !== undefined && (
-              <> · est. <util.Time epoch={projection.settlementAt} format='date' /></>
+            (SE {Math.round(entry.se)} → ≤{RANKED_MAX_SE}
+            {projection.rankedAt !== undefined && (
+              <> · est. <util.Time epoch={projection.rankedAt} format='date' /></>
             )}
             )
           </span>
@@ -991,9 +988,9 @@ function renderVersionsPane(opts: {
                           <span className='battle-detail-sub'>
                             {proj.matchesPerDay !== undefined
                               ? `~${proj.matchesPerDay.toFixed(1)}/d`
-                              : (proj.settled
-                                ? 'Settled'
-                                : `${e.matches}/${ratings.SETTLED_MIN_MATCHES}`)}
+                              : (proj.ranked
+                                ? 'Ranked'
+                                : `SE ${Math.round(e.se)} → ≤${RANKED_MAX_SE}`)}
                           </span>
                         </div>
                         {proj.targets.map(t => (
@@ -2780,7 +2777,7 @@ export function buildAgentProfileDocument(opts: {
         maxWinStreak: e.maxWinStreak,
         maxLossStreak: e.maxLossStreak,
         submittedAt: e.submittedAt,
-        settledAt: e.settledAt,
+        rankedAt: e.rankedAt,
         retiredAt: e.retiredAt,
       })),
       recentMatches,
@@ -3005,7 +3002,7 @@ function buildLadderProfileBundle(opts: {
           projected?.get(e.versionId) ?? ratings.projectEloPrecision({
             matches: e.matches,
             se: e.se,
-            settledAt: e.settledAt,
+            rankedAt: e.rankedAt,
             nowSeconds: nowSec,
           })
         );

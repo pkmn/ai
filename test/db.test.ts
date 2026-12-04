@@ -1904,8 +1904,9 @@ describe('ladder activation invariants', () => {
 
     const recordSeries = (idPrefix: string, p1: number, p2: number, baseTs: number) => {
       for (let i = 0; i < 110; i++) {
-        const g2 = i % 3 === 0 ? 'L' : 'W';
-        const cat = g2 === 'W' ? 'WW' : 'WL';
+        const g1: 'W' | 'L' = i % 6 === 0 ? 'L' : 'W';
+        const g2: 'W' | 'L' = i % 3 === 0 ? 'L' : 'W';
+        const cat = g1 === 'W' && g2 === 'W' ? 'WW' : g1 === 'L' && g2 === 'L' ? 'LL' : 'WL';
         db.recordCompletedMatch({
           match: {
             id: `gen1ou-${idPrefix}-${i}`,
@@ -1913,7 +1914,7 @@ describe('ladder activation invariants', () => {
             p1VersionId: p1,
             p2VersionId: p2,
             seed: `1,2,3,${i}`,
-            game1Outcome: 'W',
+            game1Outcome: g1,
             game2Outcome: g2,
             category: cat,
             game1Turns: 20,
@@ -3058,13 +3059,13 @@ describe('tournament standings', () => {
       telDb.db.prepare("UPDATE ladders SET status = 'active' WHERE id = 'gen1ou20261109'").run();
       telDb.db.prepare(`
         UPDATE ladder_entries
-        SET matches = 20, ww = 14, ll = 6, elo = 1640, se = 35,
+        SET matches = 50, ww = 34, ll = 16, elo = 1640, se = 28,
             gxe = 68.4, rank_current = 1
         WHERE ladder_id = 'gen1ou20261109' AND version_id = ?
       `).run(vA.id);
       telDb.db.prepare(`
         UPDATE ladder_entries
-        SET matches = 20, ww = 6, ll = 14, elo = 1360, se = 35,
+        SET matches = 50, ww = 16, ll = 34, elo = 1360, se = 28,
             gxe = 31.6, rank_current = 2
         WHERE ladder_id = 'gen1ou20261109' AND version_id = ?
       `).run(vB.id);
@@ -3072,17 +3073,17 @@ describe('tournament standings', () => {
       const summary = telDb.getLadderHubSummaries().get('gen1ou20261109');
       expect(summary).toEqual({
         entrantCount: 2,
-        matchCount: 20,
+        matchCount: 50,
         hasActiveEntries: true,
         top1: {
           slug: 'alpha',
           name: 'Alpha',
           version: '1.0.0',
           elo: 1640,
-          ci95: 69,
+          ci95: 55,
           gxe: 68.4,
-          wins: 14,
-          losses: 6,
+          wins: 34,
+          losses: 16,
           ties: 0,
         },
       });
@@ -3446,7 +3447,8 @@ describe('per-ladder qualification & migrations', () => {
             'se REAL NOT NULL DEFAULT 350.0,',
             'se REAL NOT NULL DEFAULT 350.0,\n  lcb REAL NOT NULL DEFAULT 814.0,'
           )
-          .replace('max_elo REAL,', 'max_lcb REAL,\n  max_elo REAL,');
+          .replace('max_elo REAL,', 'max_lcb REAL,\n  max_elo REAL,')
+          .replace('ranked_at INTEGER,', 'settled_at INTEGER,');
       }
       if (file === 'agent-ladder-stats.sql') {
         sql = sql.replace('max_elo REAL,', 'max_lcb REAL,\n  max_elo REAL,');
@@ -3602,6 +3604,7 @@ describe('per-ladder qualification & migrations', () => {
         '0021-match-metrics.sql',
         '0022-smoke-diagnostics-created-index.sql',
         '0023-drop-lcb.sql',
+        '0024-rename-settled-at.sql',
       ]);
       expect(migratedDb.getRatingSnapshotsForLadder('gen1ou20261109')).toEqual([
         expect.objectContaining({
@@ -4714,7 +4717,8 @@ describe('discord watches', () => {
               'se REAL NOT NULL DEFAULT 350.0,',
               'se REAL NOT NULL DEFAULT 350.0,\n  lcb REAL NOT NULL DEFAULT 814.0,'
             )
-            .replace('max_elo REAL,', 'max_lcb REAL,\n  max_elo REAL,');
+            .replace('max_elo REAL,', 'max_lcb REAL,\n  max_elo REAL,')
+            .replace('ranked_at INTEGER,', 'settled_at INTEGER,');
         } else if (file === 'agent-ladder-stats.sql') {
           schemaSql = schemaSql.replace('max_elo REAL,', 'max_lcb REAL,\n  max_elo REAL,');
         } else if (file === 'rating-snapshots.sql') {
@@ -4746,7 +4750,8 @@ describe('discord watches', () => {
           file === '0020-match-elo.sql' ||
           file === '0021-match-metrics.sql' ||
           file === '0022-smoke-diagnostics-created-index.sql' ||
-          file === '0023-drop-lcb.sql'
+          file === '0023-drop-lcb.sql' ||
+          file === '0024-rename-settled-at.sql'
         ) {
           continue;
         }
@@ -6015,7 +6020,7 @@ describe('discord watches', () => {
         db.computeAgentLadderStatuses(alpha.id, afterCooldown).map(s => [s.ladderId, s])
       );
       expect(statuses2.get('gen1ou20261109')?.canSubmit).toBe(false);
-      expect(statuses2.get('gen1ou20261109')?.reason).toContain('has not settled');
+      expect(statuses2.get('gen1ou20261109')?.reason).toContain('is provisional');
       expect(statuses2.get('gen9championsvgc2026regmc')?.canSubmit).toBe(false);
       expect(statuses2.get('gen9ou20261109')?.canSubmit).toBe(true);
 
@@ -6034,7 +6039,7 @@ describe('discord watches', () => {
       const allBlocked = db.computeAgentSubmissionStatus(alpha.id, afterCooldown);
       expect(allBlocked.label).toBe('Ineligible');
       expect(allBlocked.canSubmit).toBe(false);
-      expect(allBlocked.reason).toContain('has not settled');
+      expect(allBlocked.reason).toContain('is provisional');
     } finally {
       db.close();
     }
@@ -6511,7 +6516,7 @@ describe('discord watches', () => {
         caught = err;
       }
       expect(caught?.status).toBe(429);
-      expect(caught?.message).toMatch(/has not settled/);
+      expect(caught?.message).toMatch(/is provisional/);
     } finally {
       db.close();
     }
@@ -8187,21 +8192,21 @@ describe('ranked gate and Top-K reign invariants', () => {
     }
   });
 
-  function playUntilNonProvisionalUnsettled(
+  function playUntilRanked(
     db: database.Database,
     versionIds: readonly number[],
     now: number
   ) {
     let seq = 1;
-    let rankedAt: number | undefined;
-    for (let k = 0; k < 60; k++) {
+    let rankedAtStep: number | undefined;
+    for (let k = 0; k < 80; k++) {
       const cat = k % 3 === 0 ? 'LL' : 'WW';
       const ts = now + 100 + seq * 120;
       recordPair(db, `np-${seq++}`, versionIds[0], versionIds[1], cat, ts);
       const cur = db.getLeaderboardEntries('gen9randombattle');
       if (cur.every(e => e.rankCurrent !== undefined)) {
-        if (rankedAt === undefined) {
-          rankedAt = seq;
+        if (rankedAtStep === undefined) {
+          rankedAtStep = seq;
         } else {
           break;
         }
@@ -8214,7 +8219,7 @@ describe('ranked gate and Top-K reign invariants', () => {
     };
   }
 
-  test('withholds official rank above SE 40', () => {
+  test('withholds official rank above SE 30', () => {
     const {db, versionIds, now} = createRankedField(2);
     try {
       for (let k = 1; k <= 20; k++) {
@@ -8229,7 +8234,7 @@ describe('ranked gate and Top-K reign invariants', () => {
     }
   });
 
-  test('withholds peaks above SE 40', () => {
+  test('withholds peaks above SE 30', () => {
     const {db, versionIds, now} = createRankedField(2);
     try {
       for (let k = 1; k <= 20; k++) {
@@ -8250,7 +8255,7 @@ describe('ranked gate and Top-K reign invariants', () => {
     }
   });
 
-  test('withholds Top-1 reign above SE 40', () => {
+  test('withholds Top-1 reign above SE 30', () => {
     const {db, versionIds, now} = createRankedField(2);
     try {
       for (let k = 1; k <= 20; k++) {
@@ -8269,7 +8274,7 @@ describe('ranked gate and Top-K reign invariants', () => {
     }
   });
 
-  test('withholds Discord #1 crown above SE 40', () => {
+  test('withholds Discord #1 crown above SE 30', () => {
     const {db, versionIds, now} = createRankedField(2);
     try {
       for (let k = 1; k <= 20; k++) {
@@ -8281,15 +8286,14 @@ describe('ranked gate and Top-K reign invariants', () => {
     }
   });
 
-  test('accrues peaks once non-provisional before settlement', () => {
+  test('accrues peaks once ranked (SE <= 30)', () => {
     const {db, versionIds, now} = createRankedField(2);
     try {
-      const {leader, runnerUp} = playUntilNonProvisionalUnsettled(db, versionIds, now);
+      const {leader, runnerUp} = playUntilRanked(db, versionIds, now);
       expect(leader).toBeDefined();
       expect(runnerUp).toBeDefined();
-      expect(leader.settledAt).toBeUndefined();
+      expect(leader.rankedAt).toBeDefined();
       expect(leader.se).toBeLessThanOrEqual(database.RANKED_MAX_SE);
-      expect(leader.se).toBeGreaterThan(database.SETTLED_MAX_SE);
 
       const entryRaw = db.db.prepare(
         'SELECT best_rank, max_elo, max_gxe FROM ladder_entries WHERE version_id = ?'
@@ -8310,11 +8314,11 @@ describe('ranked gate and Top-K reign invariants', () => {
     }
   });
 
-  test('accrues Top-1 reign once non-provisional before settlement', () => {
+  test('accrues Top-1 reign once ranked (SE <= 30)', () => {
     const {db, versionIds, now} = createRankedField(2);
     try {
-      const {leader} = playUntilNonProvisionalUnsettled(db, versionIds, now);
-      expect(leader.settledAt).toBeUndefined();
+      const {leader} = playUntilRanked(db, versionIds, now);
+      expect(leader.rankedAt).toBeDefined();
       const entryRaw = db.db.prepare(
         'SELECT top1_entered_at, top1_total_seconds FROM ladder_entries WHERE version_id = ?'
       ).get(leader.versionId) as {
@@ -8332,11 +8336,11 @@ describe('ranked gate and Top-K reign invariants', () => {
     }
   });
 
-  test('awards Discord #1 crown once non-provisional before settlement', () => {
+  test('awards Discord #1 crown once ranked (SE <= 30)', () => {
     const {db, versionIds, now} = createRankedField(2);
     try {
-      const {leader} = playUntilNonProvisionalUnsettled(db, versionIds, now);
-      expect(leader.settledAt).toBeUndefined();
+      const {leader} = playUntilRanked(db, versionIds, now);
+      expect(leader.rankedAt).toBeDefined();
       const targets = db.getArenaLadderRoleTargets();
       expect(targets[0].agentId).toBe(leader.agentId);
       expect(targets[0].discordIds).toEqual(['1000000001']);
@@ -8345,15 +8349,61 @@ describe('ranked gate and Top-K reign invariants', () => {
     }
   });
 
-  test('gates new submissions on settlement after clearing provisional rank', () => {
+  test('gates new submissions while provisional and unblocks once ranked', () => {
     const {db, versionIds, now} = createRankedField(2);
     try {
-      const {leader} = playUntilNonProvisionalUnsettled(db, versionIds, now);
-      expect(leader.settledAt).toBeUndefined();
-      const elig = db.evaluateLadderEligibility(leader.agentId, now + 20 * 86_400);
-      const randSlot = elig.ladders.find(l => l.ladderId === 'gen9randombattle')!;
-      expect(randSlot.canSubmit).toBe(false);
-      expect(randSlot.unsettledVersion).toBe('1.0.0');
+      for (let k = 1; k <= 20; k++) {
+        recordPair(db, `prov-${k}`, versionIds[0], versionIds[1], 'WL', now + 100 + k * 60);
+      }
+      const provEntries = db.getLeaderboardEntries('gen9randombattle');
+      expect(provEntries[0].rankedAt).toBeUndefined();
+      const blockedElig = db.evaluateLadderEligibility(provEntries[0].agentId, now + 20 * 86_400);
+      const blockedSlot = blockedElig.ladders.find(l => l.ladderId === 'gen9randombattle')!;
+      expect(blockedSlot.canSubmit).toBe(false);
+      expect(blockedSlot.provisionalVersion).toBe('1.0.0');
+
+      const {leader} = playUntilRanked(db, versionIds, now + 200_000);
+      expect(leader.rankedAt).toBeDefined();
+      const openElig = db.evaluateLadderEligibility(leader.agentId, now + 20 * 86_400);
+      const openSlot = openElig.ladders.find(l => l.ladderId === 'gen9randombattle')!;
+      expect(openSlot.canSubmit).toBe(true);
+    } finally {
+      db.close();
+    }
+  });
+
+  test('orders ranked entries by Elo above provisional entries and latches ranked_at', () => {
+    const {db, versionIds, now} = createRankedField(3);
+    try {
+      // Ranked #1 with higher Elo & slightly wider SE vs #2 with lower Elo & tighter SE, plus a
+      // provisional high-Elo rookie that must sort below both ranked entries.
+      db.db.prepare(
+        'UPDATE ladder_entries SET elo = 1644, se = 29, ranked_at = ?, rank_current = 1 ' +
+        "WHERE ladder_id = 'gen9randombattle' AND version_id = ?"
+      ).run(now + 100, versionIds[0]);
+      db.db.prepare(
+        'UPDATE ladder_entries SET elo = 1637, se = 22, ranked_at = ?, rank_current = 2 ' +
+        "WHERE ladder_id = 'gen9randombattle' AND version_id = ?"
+      ).run(now + 100, versionIds[1]);
+      db.db.prepare(
+        'UPDATE ladder_entries SET elo = 1750, se = 60, ranked_at = NULL, rank_current = NULL ' +
+        "WHERE ladder_id = 'gen9randombattle' AND version_id = ?"
+      ).run(versionIds[2]);
+
+      const rows = db.getLeaderboardEntries('gen9randombattle');
+      expect(rows.map(r => r.versionId)).toEqual([versionIds[0], versionIds[1], versionIds[2]]);
+
+      // Even if a latched entry's SE ticks back above 30, it remains non-provisional.
+      db.db.prepare(
+        'UPDATE ladder_entries SET se = 31.5 ' +
+        "WHERE ladder_id = 'gen9randombattle' AND version_id = ?"
+      ).run(versionIds[0]);
+      const afterTick = db.getLeaderboardEntries('gen9randombattle');
+      expect(afterTick.map(r => r.versionId)).toEqual([
+        versionIds[0], versionIds[1], versionIds[2],
+      ]);
+      expect(database.isEntryRanked(afterTick[0])).toBe(true);
+      expect(database.isEntryRanked(afterTick[2])).toBe(false);
     } finally {
       db.close();
     }
@@ -8423,7 +8473,7 @@ describe('ranked gate and Top-K reign invariants', () => {
       }
       const entries = field.db.getLeaderboardEntries('gen9randombattle');
       const hub = entries.find(e => e.versionId === field.versionIds[0])!;
-      expect(hub.settledAt).toBeDefined();
+      expect(hub.rankedAt).toBeDefined();
       expect(hub.rankCurrent).toBe(1);
       expect(entries.filter(e => e.rankCurrent !== undefined)).toHaveLength(1);
       const raw = field.db.db.prepare(
@@ -8463,7 +8513,7 @@ describe('ranked gate and Top-K reign invariants', () => {
     const {db, versionIds, now} = createRankedField(10);
     try {
       let seq = 1;
-      for (let round = 0; round < 9; round++) {
+      for (let round = 0; round < 12; round++) {
         for (let i = 0; i < 10; i++) {
           for (let j = i + 1; j < 10; j++) {
             const cat = i === 0
@@ -8476,7 +8526,7 @@ describe('ranked gate and Top-K reign invariants', () => {
       const entries = db.getLeaderboardEntries('gen9randombattle');
       expect(entries.filter(e => e.rankCurrent !== undefined)).toHaveLength(10);
       const leader = entries.find(e => e.versionId === versionIds[0])!;
-      expect(leader.settledAt).toBeDefined();
+      expect(leader.rankedAt).toBeDefined();
       const raw = db.db.prepare(
         'SELECT top1_total_seconds, top10_entered_at, top10_total_seconds ' +
         'FROM ladder_entries WHERE version_id = ?'
@@ -8493,15 +8543,15 @@ describe('ranked gate and Top-K reign invariants', () => {
     }
   });
 
-  test('accrues Top-10 reign for settled leaders once 11 projects are ranked', () => {
+  test('accrues Top-10 reign for ranked leaders once 11 projects are ranked', () => {
     const {db, versionIds, now} = createRankedField(11);
     try {
       let seq = 1;
-      for (let round = 0; round < 9; round++) {
+      for (let round = 0; round < 10; round++) {
         for (let i = 0; i < 11; i++) {
           for (let j = i + 1; j < 11; j++) {
             const cat = j === 10
-              ? (round % 4 === 0 ? 'WL' : 'WW')
+              ? (round % 5 === 0 ? 'LL' : round % 4 === 0 ? 'WL' : 'WW')
               : round % 3 === 0 ? 'WW' : round % 3 === 1 ? 'LL' : 'WL';
             recordPair(db, `t11-${seq++}`, versionIds[i], versionIds[j], cat, now + 100 + seq * 60);
           }
@@ -8510,7 +8560,7 @@ describe('ranked gate and Top-K reign invariants', () => {
       const entries = db.getLeaderboardEntries('gen9randombattle');
       expect(entries.filter(e => e.rankCurrent !== undefined)).toHaveLength(11);
       const leader = entries.find(e => e.versionId === versionIds[0])!;
-      expect(leader.settledAt).toBeDefined();
+      expect(leader.rankedAt).toBeDefined();
       expect(leader.rankMax).toBeLessThanOrEqual(10);
       const raw = db.db.prepare(
         'SELECT top10_entered_at, top10_total_seconds FROM ladder_entries WHERE version_id = ?'
@@ -8598,7 +8648,7 @@ describe('ranked gate and Top-K reign invariants', () => {
       }
       const beforeEntries = db.db.prepare(`
         SELECT version_id, role, elo, se, gxe, rank_current, rank_min, rank_max,
-               best_rank, max_elo, settled_at, top1_entered_at, top1_total_seconds
+               best_rank, max_elo, ranked_at, top1_entered_at, top1_total_seconds
         FROM ladder_entries
         WHERE ladder_id = 'gen9randombattle'
         ORDER BY version_id ASC
@@ -8630,7 +8680,7 @@ describe('ranked gate and Top-K reign invariants', () => {
 
       const afterEntries = db.db.prepare(`
         SELECT version_id, role, elo, se, gxe, rank_current, rank_min, rank_max,
-               best_rank, max_elo, settled_at, top1_entered_at, top1_total_seconds
+               best_rank, max_elo, ranked_at, top1_entered_at, top1_total_seconds
         FROM ladder_entries
         WHERE ladder_id = 'gen9randombattle'
         ORDER BY version_id ASC
@@ -8646,7 +8696,7 @@ describe('ranked gate and Top-K reign invariants', () => {
         expect(a.rank_min).toBe(b.rank_min);
         expect(a.rank_max).toBe(b.rank_max);
         expect(a.best_rank).toBe(b.best_rank);
-        expect(a.settled_at).toBe(b.settled_at);
+        expect(a.ranked_at).toBe(b.ranked_at);
         expect(a.top1_entered_at).toBe(b.top1_entered_at);
         expect(a.top1_total_seconds).toBe(b.top1_total_seconds);
         expect(a.elo as number).toBeCloseTo(b.elo as number, 8);
@@ -9271,7 +9321,7 @@ describe('ranked gate and Top-K reign invariants', () => {
       db.applySubmissionStatus({versionId: v1.id, smokeStatus: 'passed', now: t0 + 10});
       db.applySubmissionStatus({versionId: v2.id, smokeStatus: 'passed', now: t0 + 10});
       db.db.prepare(
-        'UPDATE ladder_entries SET matches = 25, se = 25, settled_at = ? ' +
+        'UPDATE ladder_entries SET matches = 25, se = 25, ranked_at = ? ' +
         'WHERE ladder_id = ? AND version_id = ?'
       ).run(t0 + 100, rby.id, v1.id);
       // Newcomer version activated 2 days before `now`.

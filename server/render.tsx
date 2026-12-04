@@ -11,8 +11,8 @@ import * as yaml from 'yaml';
 import {
   AVATARS_DIR,
   RANKED_MAX_SE,
-  RANKED_MIN_MATCHES,
   SNAPSHOT_BUCKET_SECONDS,
+  isEntryRanked,
   snapshotBucketAt,
 } from '../db';
 import type * as db from '../db';
@@ -2971,7 +2971,6 @@ export interface StandingsEntry {
   role: 'champion' | 'challenger' | 'retired';
   isAnchor: boolean;
   provisional: boolean;
-  settled: boolean;
   elo: number;
   se: number;
   ci95: number;
@@ -3574,8 +3573,8 @@ function renderHistorySection(
     provisional: boolean;
   }
 
-  const isProvisionalPoint = (matches: number, se: number): boolean =>
-    matches < RANKED_MIN_MATCHES || se > RANKED_MAX_SE;
+  const isProvisionalPoint = (se: number, rankCurrent?: number): boolean =>
+    rankCurrent === undefined && se > RANKED_MAX_SE;
 
   const rawSeriesByKey = new Map<number, PlottedPoint[]>();
   const allBucketsSet = new Set<number>();
@@ -3587,10 +3586,10 @@ function renderHistorySection(
 
     const byBucket = new Map<number, PlottedPoint>();
     for (const r of raw) {
-      const provisional = isProvisionalPoint(r.matches, r.se);
+      const provisional = isProvisionalPoint(r.se, r.rankCurrent);
       const prev = byBucket.get(r.bucketAt);
       // In stitched `best` mode, prefer ranked snapshots over a newly submitted provisional
-      // version in the same bucket so early low-match spikes don't override a settled curve.
+      // version in the same bucket so early low-match spikes don't override a ranked curve.
       const beatsPrev =
         !prev ||
         (prev.provisional !== provisional ? !provisional : r.elo > prev.elo);
@@ -3619,7 +3618,7 @@ function renderHistorySection(
         version: e.version,
         elo: e.elo,
         se: e.se,
-        provisional: isProvisionalPoint(e.matches, e.se),
+        provisional: !isEntryRanked(e),
       });
     }
 
@@ -4045,7 +4044,6 @@ function buildStandingsLadder(
         role: e.role,
         isAnchor: e.isAnchor,
         provisional: true,
-        settled: false,
         elo: Math.round(e.elo),
         se: Math.round(e.se * 10) / 10,
         ci95: Math.round(1.96 * e.se),
@@ -4074,7 +4072,6 @@ function buildStandingsLadder(
         role: e.role,
         isAnchor: e.isAnchor,
         provisional: isProvisional,
-        settled: e.settledAt !== undefined,
         elo: Math.round(e.elo),
         se: Math.round(e.se * 10) / 10,
         ci95: Math.round(1.96 * e.se),
@@ -4363,8 +4360,7 @@ function renderLadderHtml(opts: {
         if (isProvisional) {
           classes.push('provisional');
           if (isSecondaryActive) classes.push('secondary');
-          rowTitle =
-            `Provisional (< ${RANKED_MIN_MATCHES} matches or SE > ${RANKED_MAX_SE} Elo)`;
+          rowTitle = `Provisional (SE > ${RANKED_MAX_SE} Elo)`;
         } else if (isSecondaryActive) {
           classes.push('secondary');
         }
@@ -4463,7 +4459,13 @@ function renderLadderHtml(opts: {
         className='standings-table'
         head={(
           <tr>
-            <th title='Official rank by MAP Davidson Elo (non-provisional)'>#</th>
+            <th
+              title={
+                `Official rank by MAP Davidson Elo (non-provisional, SE ≤ ${RANKED_MAX_SE})`
+              }
+            >
+              #
+            </th>
             <th>Agent</th>
             <th className='num' title='MAP Davidson Elo ± 95% Confidence Interval'>Elo</th>
             <th className='num' title={thGxe}>GXE</th>
@@ -4521,16 +4523,16 @@ function renderLadderHtml(opts: {
       preloaded: new Map([[l.id, {entries, pairs}]]),
     }).get(l.id);
     const upcomingSibling = slotSeasons.find(s => s.status === 'upcoming');
-    const unsettledCount = settlingEta?.unsettledCount ?? entries.filter(
-      e => (e.role === 'champion' || e.role === 'challenger') && e.settledAt === undefined
+    const provisionalCount = settlingEta?.provisionalCount ?? entries.filter(
+      e => (e.role === 'champion' || e.role === 'challenger') && !isEntryRanked(e)
     ).length;
-    const unsettledText =
-      `${unsettledCount} unsettled ${unsettledCount === 1 ? 'entry' : 'entries'} remaining`;
+    const provisionalText =
+      `${provisionalCount} provisional ${provisionalCount === 1 ? 'entry' : 'entries'} remaining`;
     const matchCount = settlingEta?.matchesRemaining ?? 0;
     const matchesText = `~${matchCount} ${matchCount === 1 ? 'match' : 'matches'}`;
     ladderStatusNote = (
       <p className='ladder-status muted'>
-        <strong>Settling</strong> — {unsettledText}
+        <strong>Settling</strong> — {provisionalText}
         {settlingEta?.estimatedAt !== undefined ? (
           <>
             {' · est. archived '}

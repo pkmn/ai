@@ -80,7 +80,7 @@ export interface LadderSubmissionStatus {
   reason?: string;
   nextEligibleAt?: number;
   cooldownVersion?: string;
-  unsettledVersion?: string;
+  provisionalVersion?: string;
   queueAhead?: number;
 }
 
@@ -646,21 +646,21 @@ function summarizeBlockedLadders(
     }
   }
 
-  const unsettled = blocked.filter(
-    s => s.nextEligibleAt === undefined && s.unsettledVersion !== undefined
+  const provisional = blocked.filter(
+    s => s.nextEligibleAt === undefined && s.provisionalVersion !== undefined
   );
-  if (unsettled.length === 1) {
-    if (unsettled[0].reason) parts.push(unsettled[0].reason);
-  } else if (unsettled.length > 1) {
-    const ver = unsettled[0].unsettledVersion;
-    const sameVersion = Boolean(ver) && unsettled.every(s => s.unsettledVersion === ver);
+  if (provisional.length === 1) {
+    if (provisional[0].reason) parts.push(provisional[0].reason);
+  } else if (provisional.length > 1) {
+    const ver = provisional[0].provisionalVersion;
+    const sameVersion = Boolean(ver) && provisional.every(s => s.provisionalVersion === ver);
     if (sameVersion) {
       parts.push(
-        `Active version ${ver} on ${unsettled.map(s => s.name).join(', ')} has not settled.`
+        `Active version ${ver} on ${provisional.map(s => s.name).join(', ')} is provisional.`
       );
     } else {
-      const items = unsettled.map(s => `${s.name} (${s.unsettledVersion})`).join(', ');
-      parts.push(`Active versions on ${items} have not settled.`);
+      const items = provisional.map(s => `${s.name} (${s.provisionalVersion})`).join(', ');
+      parts.push(`Active versions on ${items} are provisional.`);
     }
   }
 
@@ -670,7 +670,7 @@ function summarizeBlockedLadders(
 
 interface PerLadderBlockInfo {
   cooldownByLadder: Map<string, {cooldownStart: number; version: string}>;
-  unsettledByLadder: Map<string, entries.ActiveEntryView>;
+  provisionalByLadder: Map<string, entries.ActiveEntryView>;
 }
 
 function loadPerLadderBlocks(
@@ -680,7 +680,7 @@ function loadPerLadderBlocks(
   now: number
 ): PerLadderBlockInfo {
   // Include `'quarantined'` versions that previously activated (`activated_at IS NOT NULL`) so a
-  // competitor cannot intentionally crash/auto-quarantine an unsettled version to evade the 14-day
+  // competitor cannot intentionally crash/auto-quarantine a provisional version to evade the 14-day
   // submission cooldown (staff can still explicitly waive infra glitches via `refundCooldown`).
   // The cooldown starts when the version is activated (`COALESCE(activated_at, submitted_at)`).
   const cooldownCutoff = Math.max(now - COOLDOWN_SECONDS, refundedAt);
@@ -712,18 +712,15 @@ function loadPerLadderBlocks(
   }
 
   const activeEntries = entries.getActiveEntriesForAgent(db, agentId);
-  const unsettledByLadder = new Map<string, entries.ActiveEntryView>();
+  const provisionalByLadder = new Map<string, entries.ActiveEntryView>();
   for (const entry of activeEntries) {
     if (entry.ladderStatus === 'upcoming') continue;
-    const settled = entry.settledAt !== undefined || (
-      entry.se <= entries.SETTLED_MAX_SE && entry.matches >= entries.SETTLED_MIN_MATCHES
-    );
-    if (!settled && !unsettledByLadder.has(entry.ladderId)) {
-      unsettledByLadder.set(entry.ladderId, entry);
+    if (!entries.isEntryRanked(entry) && !provisionalByLadder.has(entry.ladderId)) {
+      provisionalByLadder.set(entry.ladderId, entry);
     }
   }
 
-  return {cooldownByLadder, unsettledByLadder};
+  return {cooldownByLadder, provisionalByLadder};
 }
 
 function getPerLadderBlockReason(
@@ -735,7 +732,7 @@ function getPerLadderBlockReason(
   reason: string;
   nextEligibleAt?: number;
   cooldownVersion?: string;
-  unsettledVersion?: string;
+  provisionalVersion?: string;
 } | undefined {
   const latest = blocks.cooldownByLadder.get(ladderId);
   if (latest) {
@@ -752,14 +749,13 @@ function getPerLadderBlockReason(
     }
   }
 
-  const unsettled = blocks.unsettledByLadder.get(ladderId);
-  if (unsettled) {
+  const prov = blocks.provisionalByLadder.get(ladderId);
+  if (prov) {
     return {
       reason:
-        `Active version ${unsettled.version} on ${unsettled.ladderName} has not settled ` +
-        `(SE=${unsettled.se.toFixed(1)}, ` +
-        `matches=${unsettled.matches}/${entries.SETTLED_MIN_MATCHES}).`,
-      unsettledVersion: unsettled.version,
+        `Active version ${prov.version} on ${prov.ladderName} is provisional ` +
+        `(SE=${prov.se.toFixed(1)} > ${entries.RANKED_MAX_SE}).`,
+      provisionalVersion: prov.version,
     };
   }
 
@@ -779,8 +775,9 @@ function getPerLadderBlockReason(
 //      activated `'quarantined'`) submission targeting that ladder (unless staff waived it via
 //      `cooldown_refunded_at`). Tournament-only submissions and failed/discarded smoke tests
 //      never trigger the 14-day cooldown.
-//   5. Every active entry on that ladder must have settled (`matches >= 25` and `se <= 30`) so
-//      projects cannot churn unsettled Challengers before the rating graph absorbs them.
+//   5. Every active entry on that ladder must be non-provisional (`ranked_at IS NOT NULL` /
+//      `se <= 30`) so projects cannot churn provisional Challengers before the rating graph absorbs
+//      them.
 export function evaluateLadderEligibility(
   db: DatabaseSync,
   agentId: number,
@@ -956,8 +953,8 @@ export function evaluateLadderEligibility(
         reason: block.reason,
         ...(block.nextEligibleAt !== undefined ? {nextEligibleAt: block.nextEligibleAt} : {}),
         ...(block.cooldownVersion !== undefined ? {cooldownVersion: block.cooldownVersion} : {}),
-        ...(block.unsettledVersion !== undefined
-          ? {unsettledVersion: block.unsettledVersion}
+        ...(block.provisionalVersion !== undefined
+          ? {provisionalVersion: block.provisionalVersion}
           : {}),
       };
     }
@@ -1350,8 +1347,7 @@ function enrollActivatedVersion(
       AND le.role IN ('champion', 'challenger')
       AND le.is_anchor = 0
     ORDER BY
-      CASE WHEN le.matches >= ${entries.RANKED_MIN_MATCHES} AND le.se <= ${entries.RANKED_MAX_SE}
-        THEN 1 ELSE 0 END ASC,
+      CASE WHEN le.ranked_at IS NOT NULL OR le.se <= ${entries.RANKED_MAX_SE} THEN 1 ELSE 0 END ASC,
       le.elo ASC,
       le.se DESC,
       le.version_id ASC
