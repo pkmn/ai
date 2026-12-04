@@ -7,7 +7,7 @@ import * as path from 'path';
 import {Teams} from '@pkmn/sim';
 import polka from 'polka';
 
-import {ALL_SLOTS, Database} from '../db';
+import {ALL_SLOTS, Database, parseLaddersYaml} from '../db';
 import type * as db from '../db';
 import * as arena from '../server/arena';
 import * as auth from '../server/auth';
@@ -1689,6 +1689,40 @@ describe('tournament SSR views', () => {
     expect(metaCsp).not.toContain('frame-ancestors');
     expect(metaCsp).not.toContain('sandbox');
     expect(viewerHtml).toContain('<link rel="preconnect" href="https://play.pokemonshowdown.com">');
+    expect(viewerHtml).toContain('installRandbatsTooltips');
+    expect(viewerHtml).toContain('.randbats-tooltip');
+    expect(viewerHtml).not.toContain('pkmn.github.io');
+    expect(viewerHtml).not.toContain('data.pkmn.cc');
+
+    const bundledRandbatsPath = path.join(
+      tmpPublic,
+      'arena',
+      'viewer',
+      'randbats',
+      'gen9randombattle.json'
+    );
+    expect(fs.existsSync(bundledRandbatsPath)).toBe(true);
+    const bundledRandbats = fs.readFileSync(bundledRandbatsPath, 'utf8');
+    const sourceRandbats = fs.readFileSync(
+      root('static', 'randbats', 'gen9randombattle.json'),
+      'utf8'
+    );
+    expect(bundledRandbats).toBe(sourceRandbats);
+    const parsedRandbats = JSON.parse(bundledRandbats) as Record<string, {level?: number}>;
+    expect(parsedRandbats.Milotic?.level).toBe(83);
+    expect(parsedRandbats.Corviknight?.level).toBe(80);
+  });
+
+  test('bundles randbats tooltip stats for every random ladder in config/ladders.yml', () => {
+    const ladders = parseLaddersYaml(fs.readFileSync(root('config', 'ladders.yml'), 'utf8'));
+    const randomLadders = ladders.filter(l => l.team === 'random');
+    expect(randomLadders.length).toBeGreaterThan(0);
+    for (const ladder of randomLadders) {
+      const file = root('static', 'randbats', `${ladder.format}.json`);
+      expect(fs.existsSync(file)).toBe(true);
+      const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>;
+      expect(Object.keys(parsed).length).toBeGreaterThan(50);
+    }
   });
 
   test('renders ongoing or completed tournament summaries on /arena/', async () => {

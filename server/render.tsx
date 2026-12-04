@@ -1189,6 +1189,22 @@ export function buildAiPanelClientJs(): string {
   `;
 }
 
+export const VIEWER_RANDBATS_REPLY_JS = `
+      if (
+        data.type === 'randbats' &&
+        typeof data.format === 'string' &&
+        /^[a-z0-9]+$/.test(data.format)
+      ) {
+        const format = data.format;
+        fetch('/arena/viewer/randbats/' + format + '.json')
+          .then(res => (res.ok ? res.json() : null))
+          .then(payload => {
+            if (payload) postToFrame(matchedFrame, {type: 'randbats', format, data: payload});
+          })
+          .catch(() => {});
+        return;
+      }`;
+
 export function buildBattleDetailClientJs(): string {
   return `
     const esc = s => String(s)
@@ -1617,14 +1633,15 @@ export function buildBattleDetailClientJs(): string {
       const data = ev.data;
       if (!data || typeof data !== 'object') return;
       const frames = document.querySelectorAll('iframe.viewer-frame');
-      let fromViewer = false;
+      let matchedFrame = null;
       for (let i = 0; i < frames.length; i++) {
         if (ev.source === frames[i].contentWindow) {
-          fromViewer = true;
+          matchedFrame = frames[i];
           break;
         }
       }
-      if (!fromViewer) return;
+      if (!matchedFrame) return;
+      ${VIEWER_RANDBATS_REPLY_JS}
       if (
         data.type === 'speed' &&
         typeof data.speed === 'string' &&

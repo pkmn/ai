@@ -18,6 +18,11 @@ export type LiveBroadcast = arena.LiveBroadcast;
 
 const TOURNAMENTS_STYLE = fs.readFileSync(util.root('static', 'style', 'tournaments.css'), 'utf8');
 const VIEWER_STYLE = fs.readFileSync(util.root('static', 'style', 'viewer.css'), 'utf8');
+const RANDBATS_DIR = util.root('static', 'randbats');
+const RANDBATS_FILES = fs.existsSync(RANDBATS_DIR)
+  ? fs.readdirSync(RANDBATS_DIR).filter(f => f.endsWith('.json')).sort()
+  : [];
+const RANDBATS_FORMATS = RANDBATS_FILES.map(f => f.slice(0, -'.json'.length));
 
 const VIEWER_SCRIPT = `
   (() => {
@@ -82,8 +87,11 @@ const VIEWER_SCRIPT = `
 
     const SCENE_WIDTH = 640;
     const ASSET_TIMEOUT_MILLIS = 4000;
+    const RANDBATS_FORMATS = new Set(${JSON.stringify(RANDBATS_FORMATS)});
     const appOrigin = new URL(location.href).origin;
     const externalNodes = [];
+    const randbatsData = Object.create(null);
+    const randbatsRequested = new Set();
 
     document.addEventListener('error', event => {
       const image = event.target;
@@ -221,6 +229,300 @@ const VIEWER_SCRIPT = `
       if (window.parent !== window) {
         window.parent.postMessage(msg, appOrigin);
       }
+    };
+
+    const normalizeRandbatsFormat = (rawFormat, gameType) => {
+      if (!window.toID) return '';
+      let format = window.toID(rawFormat);
+      if (!format || !format.includes('random')) return '';
+      const gen = Number(format.charAt(3));
+      const champions = format.includes('champions');
+      if (gameType && !['singles', 'doubles'].includes(gameType)) {
+        format = 'gen' + gen + (champions ? 'champions' : '') + 'randomdoublesbattle';
+      } else if (format.includes('monotype') || format.includes('unrated')) {
+        format = 'gen' + gen + (champions ? 'champions' : '') + 'randombattle';
+      } else if (format.endsWith('blitz')) {
+        format = format.slice(0, -5);
+      }
+      return format;
+    };
+
+    const requestRandbatsData = format => {
+      if (!format || !RANDBATS_FORMATS.has(format)) return;
+      if (randbatsData[format] || randbatsRequested.has(format)) return;
+      randbatsRequested.add(format);
+      notifyApp({type: 'randbats', format});
+    };
+
+    const requestRandbatsFromLines = lines => {
+      if (!Array.isArray(lines) || lines.length === 0) return;
+      let tier = '';
+      let gameType = '';
+      for (const line of lines) {
+        if (line.startsWith('|tier|')) {
+          tier = line.slice(6).trim();
+        } else if (line.startsWith('|gametype|')) {
+          gameType = line.slice(10).trim();
+        } else if (line === '|start' || line.startsWith('|turn|')) {
+          break;
+        }
+      }
+      if (tier) requestRandbatsData(normalizeRandbatsFormat(tier, gameType));
+    };
+
+    const indexRandbatsData = json => {
+      const data = Object.create(null);
+      for (const name in json) {
+        if (!Object.prototype.hasOwnProperty.call(json, name)) continue;
+        const pokemon = json[name];
+        // Zoroark has an actual level, but Illusion Level Mod makes the server lie about its level
+        // until revealed; bucket it under 0 for lookup and pass clientPokemon.level for stats.
+        const bucketLevel = name.startsWith('Zoroark') ? 0 : pokemon.level;
+        if (!data[bucketLevel]) data[bucketLevel] = Object.create(null);
+        // Dex.forGen is unnecessary here because we only need forme/battleOnly identity.
+        const species = window.Dex.species.get(name);
+        const id = window.toID(species.forme === 'Gmax'
+          ? species.baseSpecies
+          : species.battleOnly || species.name);
+        if (!data[bucketLevel][id]) data[bucketLevel][id] = [];
+        data[bucketLevel][id].push(Object.assign({name}, pokemon));
+      }
+      return data;
+    };
+
+    const tr = num => num >>> 0;
+
+    const calcRandbatsStat = (gen, stat, base, iv, ev, level, letsgo, champions) => {
+      if (gen < 3) iv = Math.floor(iv / 2) * 2;
+      if (stat === 'hp') {
+        if (champions) {
+          return tr((2 * base + 31 + Math.max(2 * ev - 1, 0)) * level / 100) + level + 10;
+        }
+        const val = base === 1
+          ? base
+          : tr(tr(2 * base + iv + tr(ev / 4) + 100) * level / 100 + 10);
+        return letsgo ? val + 20 : val;
+      }
+      if (champions) return tr((2 * base + 31 + Math.max(2 * ev - 1, 0)) * level / 100) + 5;
+      const val = tr(tr(2 * base + iv + tr(ev / 4)) * level / 100 + 5);
+      return letsgo ? tr(val * 102 / 100) + 20 : val;
+    };
+
+    const hasHiddenPower = moves => {
+      for (const move in moves) {
+        if (move.startsWith('Hidden Power')) return true;
+      }
+      return false;
+    };
+
+    const filterRandbatsRoles = (roles, clientPokemon) => {
+      const all = Object.entries(roles);
+      if (!clientPokemon) return all;
+      const possible = [];
+      const moveTrack = Array.isArray(clientPokemon.moveTrack) ? clientPokemon.moveTrack : [];
+      outer: for (const role of all) {
+        if (
+          clientPokemon.terastallized &&
+          role[1].teraTypes &&
+          !role[1].teraTypes[clientPokemon.terastallized]
+        ) continue;
+        for (const moveslot of moveTrack) {
+          if (
+            !role[1].moves[moveslot[0]] &&
+            (moveslot[0] !== 'Hidden Power' || !hasHiddenPower(role[1].moves))
+          ) {
+            continue outer;
+          }
+        }
+        possible.push(role);
+      }
+      return possible;
+    };
+
+    const displayRandbatsOptions = (stats, multi) => {
+      const buf = [];
+      for (const key in stats) {
+        if (stats[key] === 0 || (multi && key === 'Ally Switch')) continue;
+        buf.push(
+          escLog(key) +
+          (stats[key] >= 1 ? '' : ' <small>(' + Math.round(stats[key] * 100) + '%)</small>')
+        );
+      }
+      return buf.join(', ');
+    };
+
+    const displayRandbatsStats = (gen, letsgo, champions, species, data, level, noHP) => {
+      const stats = Object.create(null);
+      for (const stat in species.baseStats) {
+        stats[stat] = calcRandbatsStat(
+          gen,
+          stat,
+          species.baseStats[stat],
+          'ivs' in data && stat in data.ivs ? data.ivs[stat] : (gen < 3 ? 30 : 31),
+          'evs' in data && stat in data.evs
+            ? data.evs[stat]
+            : (gen < 3 ? 255 : letsgo ? 0 : champions ? 11 : 85),
+          level,
+          letsgo,
+          champions
+        );
+      }
+      let buf = '<p>';
+      for (const statName of window.Dex.statNamesExceptHP) {
+        if (gen === 1 && statName === 'spd') continue;
+        const known = gen === 1 || (gen === 2 && noHP) ||
+          ('ivs' in data && statName in data.ivs) || ('evs' in data && statName in data.evs);
+        const statLabel = gen === 1 && statName === 'spa' ? 'spc' : statName;
+        buf += statName === 'atk' ? '<small>' : '<small> / ';
+        buf += '' + window.BattleTextParser.statShortName(statLabel) + '&nbsp;</small>';
+        const italic = !known && (statName === 'atk' || statName === 'spe');
+        buf += (italic ? '<i>' : '') + stats[statName] + (italic ? '</i>' : '');
+      }
+      buf += '</p>';
+      return buf;
+    };
+
+    const displayRandbatsSet = (
+      gen,
+      gameType,
+      letsgo,
+      champions,
+      species,
+      data,
+      level,
+      name,
+      clientPokemon
+    ) => {
+      let noHP = true;
+      if (data.moves) {
+        for (const move in data.moves) {
+          if (move.startsWith('Hidden Power')) {
+            noHP = false;
+            break;
+          }
+        }
+      }
+      let buf = '<div class="randbats-tooltip">';
+      if (name) buf += '<p><b>' + escLog(name) + '</b></p>';
+      const multi = !['singles', 'doubles'].includes(gameType);
+      if (data.roles) {
+        const roles = filterRandbatsRoles(data.roles, clientPokemon);
+        if (!roles.length) return '';
+        for (let i = 0; i < roles.length; i++) {
+          const role = roles[i];
+          buf += i === 0 ? '<div>' : '<div class="randbats-role">';
+          buf += '<p><span class="randbats-role-name">' + escLog(role[0]) + '</span> ' +
+            '<small>(' + Math.round(role[1].weight * 100) + '%)</small></p>';
+          if (gen >= 3 && !letsgo) {
+            buf += '<p><small>Abilities:</small> ' +
+              displayRandbatsOptions(role[1].abilities) + '</p>';
+          }
+          if (gen >= 2 && !(letsgo && !role[1].items)) {
+            buf += '<p><small>Items:</small> ' +
+              (role[1].items ? displayRandbatsOptions(role[1].items) : '(No Item)') + '</p>';
+          }
+          if (gen === 9 && 'teraTypes' in role[1]) {
+            buf += '<p><small>Tera Types:</small> ' +
+              displayRandbatsOptions(role[1].teraTypes) + '</p>';
+          }
+          buf += '<p><small>Moves:</small> ' +
+            displayRandbatsOptions(role[1].moves, multi) + '</p>';
+          buf += displayRandbatsStats(gen, letsgo, champions, species, role[1], level, noHP) +
+            '</div>';
+        }
+      } else {
+        if (gen >= 3 && !letsgo) {
+          buf += '<p><small>Abilities:</small> ' + displayRandbatsOptions(data.abilities) + '</p>';
+        }
+        if (gen >= 2 && !(letsgo && !data.items)) {
+          buf += '<p><small>Items:</small> ' +
+            (data.items ? displayRandbatsOptions(data.items) : '(No Item)') + '</p>';
+        }
+        buf += '<p><small>Moves:</small> ' + displayRandbatsOptions(data.moves, multi) + '</p>';
+        buf += displayRandbatsStats(gen, letsgo, champions, species, data, level, noHP);
+      }
+      buf += '</div>';
+      return buf;
+    };
+
+    // Ported from pkmn/randbats/extension/index.js using arena-bundled stats JSON instead of
+    // live upstream feeds so tooltips stay pinned to the exact arena @pkmn/sim ruleset.
+    const installRandbatsTooltips = () => {
+      const proto = window.BattleTooltips && window.BattleTooltips.prototype;
+      if (!proto || typeof proto.showPokemonTooltip !== 'function') return;
+      const originalTooltip = proto.showPokemonTooltip;
+      proto.showPokemonTooltip = function (clientPokemon, serverPokemon) {
+        const original = originalTooltip.apply(this, arguments);
+        if (!clientPokemon || serverPokemon) return original;
+
+        const rawFormat = window.toID(this.battle && this.battle.tier);
+        if (!rawFormat || !rawFormat.includes('random')) return original;
+
+        const gen = Number(rawFormat.charAt(3));
+        const letsgo = rawFormat.includes('letsgo');
+        const champions = rawFormat.includes('champions');
+        const gameType = this.battle.gameType;
+
+        const species = window.Dex.forGen(gen).species.get(
+          clientPokemon.volatiles && clientPokemon.volatiles.formechange
+            ? clientPokemon.volatiles.formechange[1]
+            : clientPokemon.speciesForme
+        );
+        if (!species) return original;
+
+        const format = normalizeRandbatsFormat(rawFormat, gameType);
+        if (!randbatsData[format]) {
+          requestRandbatsData(format);
+          return original;
+        }
+
+        const byLevel = randbatsData[format][
+          species.baseSpecies === 'Zoroark' ? 0 : clientPokemon.level
+        ];
+        if (!byLevel) return original;
+
+        let id = window.toID(species.forme === 'Gmax'
+          ? species.baseSpecies
+          : species.battleOnly || species.name);
+        let forme = clientPokemon.speciesForme;
+        if (!byLevel[id]) {
+          id = window.toID(species.baseSpecies);
+          forme = species.baseSpecies;
+        }
+
+        let sets = byLevel[id];
+        if (!sets) return original;
+        if (id === 'greninja' && 'greninjabond' in byLevel) {
+          sets = sets.concat(byLevel.greninjabond);
+        }
+
+        if (sets.length === 1) {
+          return original + displayRandbatsSet(
+            gen, gameType, letsgo, champions, species, sets[0],
+            clientPokemon.level, undefined, clientPokemon
+          );
+        }
+        if (window.toID(forme) !== id) {
+          const match = [];
+          for (const set of sets) {
+            if (set.name === forme) {
+              match.push(displayRandbatsSet(
+                gen, gameType, letsgo, champions, species, set,
+                clientPokemon.level, undefined, clientPokemon
+              ));
+            }
+          }
+          if (match.length === 1) return original + match[0];
+        }
+        let buf = original;
+        for (const set of sets) {
+          buf += displayRandbatsSet(
+            gen, gameType, letsgo, champions, species, set,
+            clientPokemon.level, set.name, clientPokemon
+          );
+        }
+        return buf;
+      };
     };
 
     const showStatus = text => {
@@ -529,6 +831,7 @@ const VIEWER_SCRIPT = `
         log: sideLines[currentSide].slice(),
         paused: !live,
       });
+      requestRandbatsFromLines(sideLines[currentSide]);
       battle.subscribe(render);
       if (currentSide === 'p2') battle.setViewpoint('p2');
       applyTeam();
@@ -567,6 +870,7 @@ const VIEWER_SCRIPT = `
         }
         applyTeam();
         const toAdd = currentSide === 'p2' ? addP2 : addP1;
+        requestRandbatsFromLines(toAdd);
         toAdd.forEach(line => battle.add(line));
         render();
       } else if (msg.type === 'end' && (battle || offline)) {
@@ -608,6 +912,16 @@ const VIEWER_SCRIPT = `
           actions.end();
         }
         render();
+      } else if (
+        msg.type === 'randbats' &&
+        typeof msg.format === 'string' &&
+        RANDBATS_FORMATS.has(msg.format) &&
+        msg.data &&
+        typeof msg.data === 'object'
+      ) {
+        if (window.Dex && window.toID) {
+          randbatsData[msg.format] = indexRandbatsData(msg.data);
+        }
       }
     };
 
@@ -655,6 +969,7 @@ const VIEWER_SCRIPT = `
       if (window.BattleScene && window.BattleScene.prototype) {
         window.BattleScene.prototype.preloadEffects = () => {};
       }
+      installRandbatsTooltips();
 
       showStatus('Waiting for battle…');
       notifyApp({type: 'ready'});
@@ -2637,6 +2952,15 @@ export function renderBattleViewerPage(publicDir: string) {
     path.join(publicDir, 'arena', 'viewer', 'index.html'),
     `<!doctype html>\n${String(viewerDoc)}`
   );
+  const randbatsOutDir = path.join(publicDir, 'arena', 'viewer', 'randbats');
+  fs.mkdirSync(randbatsOutDir, {recursive: true});
+  const keep = new Set(RANDBATS_FILES);
+  for (const entry of fs.readdirSync(randbatsOutDir)) {
+    if (!keep.has(entry)) fs.unlinkSync(path.join(randbatsOutDir, entry));
+  }
+  for (const file of RANDBATS_FILES) {
+    util.copyFileAtomic(path.join(RANDBATS_DIR, file), path.join(randbatsOutDir, file));
+  }
 }
 
 export function formatTournamentName(name: string): string {

@@ -3300,6 +3300,288 @@ describe('mock scenarios & E2E lifecycle', () => {
     }
   }, 30_000);
 
+  test('/arena/viewer/ bundles arena randbats tooltips over postMessage', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-e2e-randbats-'));
+    tournaments.renderBattleViewerPage(tmpDir);
+    const viewerHtml = fs.readFileSync(path.join(tmpDir, 'arena', 'viewer', 'index.html'), 'utf8');
+    const randbatsJson = fs.readFileSync(
+      path.join(tmpDir, 'arena', 'viewer', 'randbats', 'gen9randombattle.json'),
+      'utf8'
+    );
+    const fetchedPaths: string[] = [];
+    const server = http.createServer((req, res) => {
+      const pathname = new URL(req.url ?? '/', 'http://localhost').pathname;
+      fetchedPaths.push(pathname);
+      if (pathname === '/arena/viewer/' || pathname === '/arena/viewer/index.html') {
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        res.end(viewerHtml);
+        return;
+      }
+      if (pathname === '/arena/viewer/randbats/gen9randombattle.json') {
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.end(randbatsJson);
+        return;
+      }
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.end('<!doctype html><html><body></body></html>');
+    });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const baseUrl = `http://127.0.0.1:${(server.address() as {port: number}).port}`;
+    const browser = await chromium.launch({args: ['--disable-gpu']});
+    try {
+      const ctx = await browser.newContext({viewport: {width: 800, height: 600}});
+      const page = await ctx.newPage();
+      const disallowedUrls: string[] = [];
+      await page.route('**/*', async route => {
+        const url = route.request().url();
+        if (url.startsWith(baseUrl)) {
+          await route.continue();
+          return;
+        }
+        if (!url.startsWith('https://play.pokemonshowdown.com/')) {
+          disallowedUrls.push(url);
+          await route.abort();
+          return;
+        }
+        if (new URL(url).pathname.endsWith('/js/battle.js')) {
+          await route.fulfill({
+            status: 200,
+            contentType: 'application/javascript',
+            body: `
+              window.$ = el => el;
+              window.toID = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+              const SPECIES = {
+                milotic: {
+                  name: 'Milotic',
+                  baseSpecies: 'Milotic',
+                  forme: '',
+                  baseStats: {hp: 95, atk: 60, def: 79, spa: 100, spd: 125, spe: 81},
+                },
+                arceusdragon: {
+                  name: 'Arceus-Dragon',
+                  baseSpecies: 'Arceus',
+                  forme: 'Dragon',
+                  baseStats: {hp: 120, atk: 120, def: 120, spa: 120, spd: 120, spe: 120},
+                },
+                zoroark: {
+                  name: 'Zoroark',
+                  baseSpecies: 'Zoroark',
+                  forme: '',
+                  baseStats: {hp: 60, atk: 105, def: 60, spa: 120, spd: 60, spe: 105},
+                },
+                dudunsparce: {
+                  name: 'Dudunsparce',
+                  baseSpecies: 'Dudunsparce',
+                  forme: '',
+                  baseStats: {hp: 125, atk: 100, def: 80, spa: 85, spd: 75, spe: 55},
+                },
+                dudunsparcethreesegment: {
+                  name: 'Dudunsparce-Three-Segment',
+                  baseSpecies: 'Dudunsparce',
+                  forme: 'Three-Segment',
+                  baseStats: {hp: 125, atk: 100, def: 80, spa: 85, spd: 75, spe: 55},
+                },
+              };
+              const getSpecies = name => SPECIES[window.toID(name)] || {
+                name: String(name || ''),
+                baseSpecies: String(name || '').split('-')[0],
+                forme: '',
+                baseStats: {hp: 80, atk: 80, def: 80, spa: 80, spd: 80, spe: 80},
+              };
+              window.Dex = {
+                statNamesExceptHP: ['atk', 'def', 'spa', 'spd', 'spe'],
+                species: {get: getSpecies},
+                forGen: () => ({species: {get: getSpecies}}),
+              };
+              window.BattleTextParser = {
+                statShortName: stat => ({
+                  atk: 'Atk', def: 'Def', spa: 'SpA', spd: 'SpD', spe: 'Spe', spc: 'Spc',
+                })[stat] || stat,
+              };
+              window.BattleTooltips = function (battle) { this.battle = battle; };
+              window.BattleTooltips.prototype.showPokemonTooltip = function (clientPokemon) {
+                return '<h2>' + clientPokemon.speciesForme + '</h2>';
+              };
+              window.BattleSound = { setMute() {} };
+              window.Battle = class {
+                constructor(opts) {
+                  this.stepQueue = opts.log.slice();
+                  this.paused = Boolean(opts.paused);
+                  this.started = false;
+                  this.ended = false;
+                  this.atQueueEnd = false;
+                  this.seeking = null;
+                  this.turn = 0;
+                  this.tier = '[Gen 9] Random Battle';
+                  this.gameType = 'singles';
+                  this.scene = { updateAcceleration() {} };
+                  window.__stubBattle = this;
+                }
+                subscribe() {}
+                setViewpoint() {}
+                setMute() {}
+                add() {}
+                seekTurn() {}
+                pause() {}
+                play() {}
+                destroy() {}
+              };
+            `,
+          });
+          return;
+        }
+        await route.fulfill({
+          status: 200,
+          contentType: url.includes('.css') ? 'text/css' : 'application/javascript',
+          body: '',
+        });
+      });
+
+      await page.goto(`${baseUrl}/arena/`, {waitUntil: 'domcontentloaded'});
+      await page.evaluate(() => new Promise<void>((resolve, reject) => {
+        const iframe = document.createElement('iframe');
+        iframe.id = 'randbats-viewer';
+        iframe.src = '/arena/viewer/';
+        iframe.setAttribute('sandbox', 'allow-scripts');
+        document.body.appendChild(iframe);
+        const timer = setTimeout(() => reject(new Error('Randbats viewer timed out')), 8000);
+        const onMsg = (ev: MessageEvent) => {
+          if (ev.source !== iframe.contentWindow) return;
+          const data = ev.data as {type?: string; format?: string};
+          if (data?.type === 'ready') {
+            iframe.contentWindow!.postMessage({
+              type: 'load',
+              lines: [
+                '|gametype|singles',
+                '|gen|9',
+                '|tier|[Gen 9] Random Battle',
+                '|start',
+                '|turn|1',
+              ],
+              live: false,
+              side: 'p1',
+            }, '*');
+          } else if (data?.type === 'randbats' && data.format === 'gen9randombattle') {
+            fetch('/arena/viewer/randbats/' + data.format + '.json')
+              .then(r => r.json())
+              .then(payload => {
+                iframe.contentWindow!.postMessage(
+                  {type: 'randbats', format: data.format, data: payload},
+                  '*'
+                );
+                window.removeEventListener('message', onMsg);
+                clearTimeout(timer);
+                resolve();
+              })
+              .catch(reject);
+          }
+        };
+        window.addEventListener('message', onMsg);
+      }));
+
+      const frameHandle = await page.locator('#randbats-viewer').elementHandle();
+      const frame = (await frameHandle.contentFrame())!;
+      await frame.waitForFunction(() => {
+        const w = window as unknown as {
+          BattleTooltips: new (b: unknown) => {
+            showPokemonTooltip: (c: unknown, s?: unknown) => string;
+          };
+          __stubBattle: unknown;
+        };
+        const html = new w.BattleTooltips(w.__stubBattle).showPokemonTooltip(
+          {speciesForme: 'Milotic', level: 83, volatiles: {}, moveTrack: []},
+          null
+        );
+        return html.includes('randbats-tooltip');
+      });
+
+      const results = await frame.evaluate(() => {
+        const w = window as unknown as {
+          BattleTooltips: new (b: unknown) => {
+            showPokemonTooltip: (c: unknown, s?: unknown) => string;
+          };
+          __stubBattle: {tier: string; gameType: string};
+        };
+        const tooltips = new w.BattleTooltips(w.__stubBattle);
+        const milotic = tooltips.showPokemonTooltip(
+          {speciesForme: 'Milotic', level: 83, volatiles: {}, moveTrack: [['Scald', 1]]},
+          null
+        );
+        const miloticKnown = tooltips.showPokemonTooltip(
+          {speciesForme: 'Milotic', level: 83, volatiles: {}, moveTrack: []},
+          {ident: 'p1: Milotic'}
+        );
+        const arceusFiltered = tooltips.showPokemonTooltip(
+          {
+            speciesForme: 'Arceus-Dragon',
+            level: 71,
+            volatiles: {},
+            terastallized: 'Fire',
+            moveTrack: [['Swords Dance', 1]],
+          },
+          null
+        );
+        const zoroarkIllusion = tooltips.showPokemonTooltip(
+          {speciesForme: 'Zoroark', level: 77, volatiles: {}, moveTrack: []},
+          null
+        );
+        const dudunsparceCosmetic = tooltips.showPokemonTooltip(
+          {speciesForme: 'Dudunsparce-Three-Segment', level: 83, volatiles: {}, moveTrack: []},
+          null
+        );
+        w.__stubBattle.tier = '[Gen 9] OU';
+        const nonRandom = tooltips.showPokemonTooltip(
+          {speciesForme: 'Milotic', level: 83, volatiles: {}, moveTrack: []},
+          null
+        );
+        return {
+          milotic,
+          miloticKnown,
+          arceusFiltered,
+          zoroarkIllusion,
+          dudunsparceCosmetic,
+          nonRandom,
+        };
+      });
+
+      expect(disallowedUrls).toEqual([]);
+      expect(fetchedPaths).toContain('/arena/viewer/randbats/gen9randombattle.json');
+
+      expect(results.milotic).toContain('class="randbats-tooltip"');
+      expect(results.milotic).toContain('Bulky Attacker');
+      expect(results.milotic).toContain('Competitive');
+      expect(results.milotic).toContain('Leftovers');
+      expect(results.milotic).toContain('Dragon');
+      expect(results.milotic).toContain('Steel');
+      expect(results.milotic).toContain('Ice Beam');
+      expect(results.milotic).toContain('Atk&nbsp;</small><i>147</i>');
+      expect(results.milotic).toContain('Def&nbsp;</small>179');
+      expect(results.milotic).toContain('Spe&nbsp;</small><i>182</i>');
+
+      expect(results.miloticKnown).toBe('<h2>Milotic</h2>');
+
+      expect(results.arceusFiltered).toContain('Setup Sweeper');
+      expect(results.arceusFiltered).not.toContain('Bulky Setup');
+
+      expect(results.zoroarkIllusion).toContain('class="randbats-tooltip"');
+      expect(results.zoroarkIllusion).toContain('Illusion');
+      // Stats computed at clientPokemon.level (77), not Zoroark's default level (83)
+      expect(results.zoroarkIllusion).toContain('SpA&nbsp;</small>229');
+
+      expect(results.dudunsparceCosmetic).toContain('class="randbats-tooltip"');
+      expect(results.dudunsparceCosmetic).toContain('Serene Grace');
+
+      expect(results.nonRandom).toBe('<h2>Milotic</h2>');
+
+      await ctx.close();
+    } finally {
+      await browser.close();
+      server.closeAllConnections();
+      await new Promise<void>(resolve => server.close(() => resolve()));
+      fs.rmSync(tmpDir, {recursive: true, force: true});
+    }
+  }, 30_000);
+
   test('flips intra-project self-match seat parenthesization on #ver-select filter', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-e2e-self-'));
     const nowSeconds = 1_760_000_000;

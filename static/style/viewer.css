@@ -340,6 +340,14 @@ body {
   .arena-turn {
     display: none;
   }
+
+  #tooltipwrapper {
+    left: 4px !important;
+  }
+
+  #tooltipwrapper .tooltip {
+    max-width: calc(100vw - 8px);
+  }
 }
 
 :root[data-offline="true"][data-has-log="true"] body {
@@ -366,4 +374,18 @@ body {
 :root[data-offline="true"][data-has-log="true"] .arena-controls {
   order: 2;
   border-bottom: 0;
+}
+
+#tooltipwrapper .tooltip .randbats-tooltip {
+  background: #dedede;
+  border-top: 1px solid #888;
+  border-radius: 0 0 4px 4px;
+}
+
+#tooltipwrapper .tooltip .randbats-role {
+  border-top: 1px solid #888;
+}
+
+#tooltipwrapper .tooltip .randbats-role-name {
+  text-decoration: underline;
 }

@@ -225,14 +225,15 @@ export function buildDiagnosticReplayClientJs(opts: {
       const data = ev.data;
       if (!data || typeof data !== 'object') return;
       const frames = document.querySelectorAll(${JSON.stringify(frameSel)});
-      let fromViewer = false;
+      let matchedFrame = null;
       for (let i = 0; i < frames.length; i++) {
         if (ev.source === frames[i].contentWindow) {
-          fromViewer = true;
+          matchedFrame = frames[i];
           break;
         }
       }
-      if (!fromViewer) return;
+      if (!matchedFrame) return;
+      ${render.VIEWER_RANDBATS_REPLY_JS}
       if (
         data.type === 'speed' &&
         typeof data.speed === 'string' &&
