@@ -11,6 +11,7 @@ import * as admin from '../server/admin';
 import * as arena from '../server/arena';
 import * as auth from '../server/auth';
 import type * as discord from '../server/discord';
+import * as ratings from '../server/ratings';
 import * as system from '../server/system';
 import * as wiki from '../server/wiki';
 import {runPkmnCli} from '../tools/pkmn';
@@ -2399,6 +2400,111 @@ describe('/admin dashboard & API', () => {
     });
   });
 
+  test('renders per-ladder and aggregate slot P1 win rate and p-value on /admin', async () => {
+    const rby = db.getCurrentLadders().find(l => l.slot === 'rby')!;
+    const sv = db.getCurrentLadders().find(l => l.slot === 'sv')!;
+    const zero = db.getAgentBySlug('0-error')!;
+    const fp = db.getAgentBySlug('foul-play')!;
+    db.setAgentLadders(zero.id, ['rby', 'sv']);
+    db.setAgentLadders(fp.id, ['rby', 'sv']);
+    const v1 = db.createSubmission({
+      agentId: zero.id,
+      version: '9.0.0',
+      package: 'bundle',
+      url: 'https://example.com/zero-9.0.0.tar.gz',
+      sha256: 'a'.repeat(64),
+      ladderIds: [rby.id, sv.id],
+      now: now - 7200,
+    });
+    const v2 = db.createSubmission({
+      agentId: fp.id,
+      version: '9.0.0',
+      package: 'bundle',
+      url: 'https://example.com/fp-9.0.0.tar.gz',
+      sha256: 'b'.repeat(64),
+      ladderIds: [rby.id, sv.id],
+      now: now - 7200,
+    });
+    db.applySubmissionStatus({versionId: v1.id, smokeStatus: 'passed', now: now - 7100});
+    db.applySubmissionStatus({versionId: v2.id, smokeStatus: 'passed', now: now - 7100});
+
+    const record = (id: string, ladderId: string, g1: 'W' | 'L', g2: 'W' | 'L', offset: number) => {
+      db.recordCompletedMatch({
+        match: {
+          id,
+          ladderId,
+          p1VersionId: v1.id,
+          p2VersionId: v2.id,
+          seed: `1,2,3,${offset}`,
+          game1Outcome: g1,
+          game2Outcome: g2,
+          category: `${g1}${g2}`,
+          game1Turns: 20,
+          game2Turns: 20,
+          game1EndReason: 'win',
+          game2EndReason: 'win',
+          p1Game1PeakRam: 200,
+          p1Game2PeakRam: 200,
+          p2Game1PeakRam: 200,
+          p2Game2PeakRam: 200,
+          p1Game1BankSeconds: 140,
+          p1Game2BankSeconds: 140,
+          p2Game1BankSeconds: 140,
+          p2Game2BankSeconds: 140,
+          p1Game1InitMillis: 100,
+          p1Game2InitMillis: 100,
+          p2Game1InitMillis: 100,
+          p2Game2InitMillis: 100,
+          p1Game1MeanTurnMillis: 50,
+          p1Game2MeanTurnMillis: 50,
+          p2Game1MeanTurnMillis: 50,
+          p2Game2MeanTurnMillis: 50,
+          completedAt: now - offset,
+        },
+      });
+    };
+
+    // RBY: 10 WL + 2 WW -> 12 matches, slot P1 = 22/24 = 91.7%, p = 2/1024 = 0.001953 (class 'no')
+    for (let i = 0; i < 10; i++) record(`p1-rby-wl-${i}`, rby.id, 'W', 'L', 100 + i);
+    for (let i = 0; i < 2; i++) record(`p1-rby-ww-${i}`, rby.id, 'W', 'W', 200 + i);
+    // SV: 2 WL + 2 LW -> 4 matches, slot P1 = 4/8 = 50.0%, p = 1.00 (class 'muted')
+    for (let i = 0; i < 2; i++) record(`p1-sv-wl-${i}`, sv.id, 'W', 'L', 300 + i);
+    for (let i = 0; i < 2; i++) record(`p1-sv-lw-${i}`, sv.id, 'L', 'W', 400 + i);
+
+    const adminCookie = cookieFor('scheibo');
+    const [html, snap] = await Promise.all([
+      fetch(`${baseUrl}/admin/`, {headers: {Cookie: adminCookie}}).then(r => r.text()),
+      fetch(`${baseUrl}/admin.json`, {headers: {Cookie: adminCookie}})
+        .then(r => r.json()) as Promise<admin.AdminSnapshot>,
+    ]);
+
+    const rbyItem = snap.ladders.find(l => l.ladder.id === rby.id)!;
+    const svItem = snap.ladders.find(l => l.ladder.id === sv.id)!;
+    expect(rbyItem.slotP1).toMatchObject({matches: 12, score: 22, wl: 10, lw: 0});
+    expect(rbyItem.slotP1?.winPercent).toBeCloseTo((22 / 24) * 100, 6);
+    expect(rbyItem.slotP1?.pValue).toBeCloseTo(2 / 1024, 10);
+    expect(svItem.slotP1).toMatchObject({
+      matches: 4,
+      score: 4,
+      wl: 2,
+      lw: 2,
+      winPercent: 50,
+      pValue: 1,
+    });
+
+    // Aggregate across current ladders: 16 matches, 26/32 = 81.25%, 12 WL vs 2 LW
+    expect(snap.slotP1).toMatchObject({matches: 16, score: 26, wl: 12, lw: 2});
+    expect(snap.slotP1?.winPercent).toBeCloseTo(81.25, 6);
+    expect(snap.slotP1?.pValue).toBeCloseTo(ratings.exactSlotP1PValue(12, 2)!, 10);
+
+    expect(html).toContain('P1 81.3% (p=0.013, ~1 in 77)');
+    expect(html).toContain('91.7% <span class="no">(p=0.0020)</span>');
+    expect(html).toContain('50.0% <span class="muted">(p=1.00)</span>');
+    expect(html).toContain('Slot P1:');
+    expect(html).toContain('10 WL / 0 LW · p=0.0020, ~1 in 512');
+    expect(html).toContain('colspan="6"');
+  });
+
   test('hides LIVE chips when idle or stale and renders init phase', () => {
     const idleSnap = admin.buildAdminSnapshot(db, 'scheibo', arenaHandle, now);
     expect(idleSnap.liveBattle).toBeUndefined();
@@ -2594,7 +2700,7 @@ describe('/admin dashboard & API', () => {
     return {rby, v1, v2};
   }
 
-  test('renders condensed 5-column Ladders table with matchmaking details', async () => {
+  test('renders condensed 6-column Ladders table with matchmaking & slot P1', async () => {
     seedRbyPairWithScheduler(true);
     const cookie = cookieFor('scheibo');
     const html = await (await fetch(`${baseUrl}/admin/`, {headers: {Cookie: cookie}})).text();
@@ -2605,7 +2711,7 @@ describe('/admin dashboard & API', () => {
     const headers = [...thead.matchAll(/<th[^>]*>([\s\S]*?)<\/th>/g)].map(
       m => m[1].replace(/<[^>]+>/g, '').trim()
     );
-    expect(headers).toEqual(['Ladder', 'Entrants', 'Wait', 'Next', 'Matches']);
+    expect(headers).toEqual(['Ladder', 'Entrants', 'Wait', 'Next', 'P1', 'Matches']);
     expect(laddersSec).toContain('<tt>2/4</tt>');
     expect(laddersSec).toContain('0 ERROR');
     expect(laddersSec).toContain('Foul Play');

@@ -1305,4 +1305,32 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
     expect(ratings.estimateMatchInfoPerMatch(10, Number.NaN)).toBe(ratings.MATCH_INFO_PRIOR);
     expect(ratings.projectMatchesForCi95(10, Number.NaN, 1e-4, 40)).toBe(0);
   });
+
+  test('exactSlotP1PValue computes exact two-sided McNemar sign-test probabilities', () => {
+    expect(ratings.exactSlotP1PValue(0, 0)).toBeUndefined();
+    expect(ratings.exactSlotP1PValue(10, 10)).toBe(1);
+    expect(ratings.exactSlotP1PValue(1, 0)).toBeCloseTo(1, 12);
+    expect(ratings.exactSlotP1PValue(2, 0)).toBeCloseTo(0.5, 12);
+    expect(ratings.exactSlotP1PValue(10, 0)).toBeCloseTo(2 / 1024, 12);
+    expect(ratings.exactSlotP1PValue(0, 10)).toBeCloseTo(2 / 1024, 12);
+    expect(ratings.exactSlotP1PValue(220, 163)).toBeCloseTo(0.00416, 4);
+    expect(ratings.exactSlotP1PValue(50_000, 50_000)).toBe(1);
+    const largeP = ratings.exactSlotP1PValue(50_500, 49_500);
+    expect(largeP).toBeDefined();
+    expect(largeP!).toBeGreaterThan(0);
+    expect(largeP!).toBeLessThan(0.01);
+  });
+
+  test('computeSlotP1Stats handles zero matches, pure sweeps, and skewed splits', () => {
+    expect(ratings.computeSlotP1Stats(undefined)).toBeUndefined();
+    expect(ratings.computeSlotP1Stats({matches: 0, score: 0, wl: 0, lw: 0})).toBeUndefined();
+
+    const sweepsOnly = ratings.computeSlotP1Stats({matches: 10, score: 10, wl: 0, lw: 0})!;
+    expect(sweepsOnly.winPercent).toBeCloseTo(50, 10);
+    expect(sweepsOnly.pValue).toBeUndefined();
+
+    const skewed = ratings.computeSlotP1Stats({matches: 20, score: 30, wl: 10, lw: 0})!;
+    expect(skewed.winPercent).toBeCloseTo(75, 10);
+    expect(skewed.pValue).toBeCloseTo(2 / 1024, 12);
+  });
 });

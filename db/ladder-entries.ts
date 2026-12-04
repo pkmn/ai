@@ -2111,6 +2111,13 @@ export function getAdminEntriesByAgent(db: DatabaseSync): Map<number, AdminEntry
   return out;
 }
 
+export interface LadderAdminSlotP1 {
+  matches: number;
+  score: number;
+  wl: number;
+  lw: number;
+}
+
 export interface LadderAdminSummary {
   ladderId: string;
   eligibleAgents: number;
@@ -2119,6 +2126,7 @@ export interface LadderAdminSummary {
   anchor?: {agentSlug: string; agentName: string; version: string};
   totalMatches: number;
   matches24h: number;
+  slotP1?: LadderAdminSlotP1;
 }
 
 export function getLadderAdminSummaries(
@@ -2177,20 +2185,30 @@ export function getLadderAdminSummaries(
 
   // Drive from active ladders so SQLite seeks `idx_matches_ladder_completed` per ladder instead
   // of scanning every historical season's matches in `GROUP BY ladder_id`.
-  const recentMatchRows = db.prepare(`
+  const matchStatRows = db.prepare(`
     SELECT
       l.id AS ladder_id,
-      (
-        SELECT COUNT(*)
-        FROM matches m
-        WHERE m.ladder_id = l.id AND m.completed_at >= ?
-      ) AS matches_24h
+      COUNT(m.id) AS match_count,
+      COALESCE(SUM(CASE WHEN m.completed_at >= ? THEN 1 ELSE 0 END), 0) AS matches_24h,
+      COALESCE(SUM(CASE WHEN m.category = 'WL' THEN 1 ELSE 0 END), 0) AS slot_p1_wl,
+      COALESCE(SUM(CASE WHEN m.category = 'LW' THEN 1 ELSE 0 END), 0) AS slot_p1_lw,
+      COALESCE(SUM(
+        CASE m.game1_outcome WHEN 'W' THEN 1.0 WHEN 'T' THEN 0.5 ELSE 0.0 END +
+        CASE m.game2_outcome WHEN 'L' THEN 1.0 WHEN 'T' THEN 0.5 ELSE 0.0 END
+      ), 0.0) AS slot_p1_score
     FROM ladders l
+    LEFT JOIN matches m ON m.ladder_id = l.id
     WHERE l.status != 'archived'
-  `).all(cutoff24h) as Array<{ladder_id: string; matches_24h: number}>;
-  const recentMatchesByLadder = new Map(
-    recentMatchRows.map(r => [r.ladder_id, r.matches_24h])
-  );
+    GROUP BY l.id
+  `).all(cutoff24h) as Array<{
+    ladder_id: string;
+    match_count: number;
+    matches_24h: number;
+    slot_p1_wl: number;
+    slot_p1_lw: number;
+    slot_p1_score: number;
+  }>;
+  const matchStatsByLadder = new Map(matchStatRows.map(r => [r.ladder_id, r]));
 
   const eligibleRows = db.prepare(`
     SELECT al.slot, COUNT(DISTINCT al.agent_id) AS count
@@ -2212,6 +2230,15 @@ export function getLadderAdminSummaries(
 
   for (const {id, slot} of ladders) {
     const e = entriesByLadder.get(id);
+    const ms = matchStatsByLadder.get(id);
+    const slotP1: LadderAdminSlotP1 | undefined = ms && ms.match_count > 0
+      ? {
+        matches: ms.match_count,
+        score: ms.slot_p1_score,
+        wl: ms.slot_p1_wl,
+        lw: ms.slot_p1_lw,
+      }
+      : undefined;
     out.set(id, {
       ladderId: id,
       eligibleAgents: eligibleBySlot.get(slot) ?? 0,
@@ -2219,7 +2246,8 @@ export function getLadderAdminSummaries(
       unsettledEntries: e?.unsettled_entries ?? 0,
       anchor: anchorByLadder.get(id),
       totalMatches: totalMatchesByLadder.get(id) ?? 0,
-      matches24h: recentMatchesByLadder.get(id) ?? 0,
+      matches24h: ms?.matches_24h ?? 0,
+      ...(slotP1 ? {slotP1} : {}),
     });
   }
   return out;

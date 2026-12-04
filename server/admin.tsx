@@ -13,7 +13,7 @@ import * as arena from './arena';
 import {Auth, isAdmin, isCrossSiteRequest} from './auth';
 import type {AgentDiscordMember} from './discord';
 import * as matchmaking from './matchmaking';
-import type * as ratings from './ratings';
+import * as ratings from './ratings';
 import * as render from './render';
 import * as system from './system';
 import {formatTournamentName} from './tournaments';
@@ -107,6 +107,7 @@ export interface AdminLadderMatchmaking {
 export interface AdminLadderItem {
   ladder: db.LadderRow;
   summary: db.LadderAdminSummary;
+  slotP1?: ratings.SlotP1Stats;
   matchmaking?: AdminLadderMatchmaking;
 }
 
@@ -182,6 +183,7 @@ export interface AdminSnapshot {
   ladders: AdminLadderItem[];
   matches24h: number;
   totalMatches: number;
+  slotP1?: ratings.SlotP1Stats;
   submissions: db.SubmissionAdminSummary;
   registrations: RegistrationIssuesSnapshot;
   agents: AdminAgentItem[];
@@ -1007,11 +1009,18 @@ ${render.buildAiPanelClientJs()}
       liveUpdatedAt,
       liveBattleHtml,
       laddersRowsHtml,
-      laddersTotal
+      laddersTotal,
+      laddersMetaHtml
     ) => {
-      if (laddersTotalEl && typeof laddersTotal === 'string' &&
-        laddersTotalEl.textContent !== laddersTotal) {
-        laddersTotalEl.textContent = laddersTotal;
+      if (laddersTotalEl) {
+        if (typeof laddersMetaHtml === 'string') {
+          if (laddersTotalEl.innerHTML !== laddersMetaHtml) {
+            laddersTotalEl.innerHTML = laddersMetaHtml;
+          }
+        } else if (typeof laddersTotal === 'string' &&
+          laddersTotalEl.textContent !== laddersTotal) {
+          laddersTotalEl.textContent = laddersTotal;
+        }
       }
       if (!laddersTbody) return;
       const activeLadderId = liveBattle && liveBattleHtml ? liveBattle.ladderId : '';
@@ -1178,7 +1187,8 @@ ${render.buildAiPanelClientJs()}
               payload.liveUpdatedAt,
               payload.liveBattleHtml,
               payload.laddersRowsHtml,
-              payload.laddersTotal
+              payload.laddersTotal,
+              payload.laddersMetaHtml
             );
           }
           if (typeof payload.smokeQueueHtml === 'string') {
@@ -2463,6 +2473,7 @@ function collectAdminLadders(
   ladders: AdminLadderItem[];
   matches24h: number;
   totalMatches: number;
+  slotP1?: ratings.SlotP1Stats;
 } {
   const currentLadders = database.getCurrentLadders();
   const settlingLadders = database.getPlayableLadders().filter(l => l.status === 'settling');
@@ -2476,6 +2487,10 @@ function collectAdminLadders(
       `#${encodeURIComponent(arena.ladderKey(ladder).toLowerCase())}`,
   });
   const mmByLadder = new Map(mmSnap.ladders.map(l => [l.id, l]));
+  let slotP1Matches = 0;
+  let slotP1Score = 0;
+  let slotP1Wl = 0;
+  let slotP1Lw = 0;
   const ladders: AdminLadderItem[] = currentLadders.map(ladder => {
     const ml = mmByLadder.get(ladder.id);
     const tp = ml?.topPair;
@@ -2506,22 +2521,36 @@ function collectAdminLadders(
         },
       } : {}),
     } : undefined;
+    const summary: db.LadderAdminSummary = ladderSummaries.get(ladder.id) ?? {
+      ladderId: ladder.id,
+      eligibleAgents: 0,
+      activeEntries: 0,
+      unsettledEntries: 0,
+      totalMatches: 0,
+      matches24h: 0,
+    };
+    const slotP1 = ratings.computeSlotP1Stats(summary.slotP1);
+    if (summary.slotP1) {
+      slotP1Matches += summary.slotP1.matches;
+      slotP1Score += summary.slotP1.score;
+      slotP1Wl += summary.slotP1.wl;
+      slotP1Lw += summary.slotP1.lw;
+    }
     return {
       ladder,
-      summary: ladderSummaries.get(ladder.id) ?? {
-        ladderId: ladder.id,
-        eligibleAgents: 0,
-        activeEntries: 0,
-        unsettledEntries: 0,
-        totalMatches: 0,
-        matches24h: 0,
-      },
+      summary,
+      ...(slotP1 ? {slotP1} : {}),
       ...(mm ? {matchmaking: mm} : {}),
     };
   });
   const matches24h = ladders.reduce((acc, item) => acc + item.summary.matches24h, 0);
   const totalMatches = ladders.reduce((acc, item) => acc + item.summary.totalMatches, 0);
-  return {currentLadders, ladders, matches24h, totalMatches};
+  const slotP1 = ratings.computeSlotP1Stats(
+    slotP1Matches > 0
+      ? {matches: slotP1Matches, score: slotP1Score, wl: slotP1Wl, lw: slotP1Lw}
+      : undefined
+  );
+  return {currentLadders, ladders, matches24h, totalMatches, ...(slotP1 ? {slotP1} : {})};
 }
 
 export function buildAdminSnapshot(
@@ -2534,7 +2563,7 @@ export function buildAdminSnapshot(
   registrations: RegistrationIssuesSnapshot = {issues: []},
   discordRoleMembersByAgent?: ReadonlyMap<number, AgentDiscordMember[]>
 ): AdminSnapshot {
-  const {currentLadders, ladders, matches24h, totalMatches} =
+  const {currentLadders, ladders, matches24h, totalMatches, slotP1} =
     collectAdminLadders(database, arenaHandle, now);
   const arenaState = arenaHandle?.getState();
 
@@ -2594,6 +2623,7 @@ export function buildAdminSnapshot(
     ladders,
     matches24h,
     totalMatches,
+    ...(slotP1 ? {slotP1} : {}),
     submissions,
     registrations,
     agents,
@@ -2630,6 +2660,64 @@ function renderAdminLivePanel(
   );
 }
 
+function formatSlotP1PValueLabel(p: number): string {
+  if (p < 0.0001) return 'p<0.0001';
+  if (p < 0.01) return `p=${p.toFixed(4)}`;
+  if (p < 0.1) return `p=${p.toFixed(3)}`;
+  return `p=${p.toFixed(2)}`;
+}
+
+function formatSlotP1ChanceOdds(p: number): string | undefined {
+  if (p >= 0.5) return undefined;
+  if (p <= 0 || 1 / p >= 1_000_000) return '>1 in 1,000,000';
+  return `~1 in ${Math.round(1 / p).toLocaleString('en-US')}`;
+}
+
+function slotP1Class(p: number | undefined): string {
+  if (p === undefined) return 'muted';
+  if (p < 0.01) return 'no';
+  if (p < 0.05) return 'warn';
+  return 'muted';
+}
+
+function formatSlotP1Title(stats: ratings.SlotP1Stats): string {
+  const games = stats.matches * 2;
+  const base =
+    `Showdown slot P1 win rate across ${stats.matches.toLocaleString('en-US')} matches ` +
+    `(${games.toLocaleString('en-US')} games): ` +
+    `${stats.wl.toLocaleString('en-US')} WL vs. ${stats.lw.toLocaleString('en-US')} LW splits`;
+  if (stats.pValue === undefined) return base;
+  const odds = formatSlotP1ChanceOdds(stats.pValue);
+  const pText = formatSlotP1PValueLabel(stats.pValue);
+  return `${base} · exact two-sided McNemar ${pText}${odds ? ` (${odds} by chance)` : ''}`;
+}
+
+function renderLaddersMeta(
+  matches24h: number,
+  totalMatches: number,
+  slotP1: ratings.SlotP1Stats | undefined
+): util.Html {
+  const odds = slotP1?.pValue !== undefined ? formatSlotP1ChanceOdds(slotP1.pValue) : undefined;
+  return (
+    <>
+      {slotP1 && (
+        <>
+          <span className={slotP1Class(slotP1.pValue)} title={formatSlotP1Title(slotP1)}>
+            P1 {slotP1.winPercent.toFixed(1)}%
+            {slotP1.pValue !== undefined
+              ? ` (${formatSlotP1PValueLabel(slotP1.pValue)}${odds ? `, ${odds}` : ''})`
+              : ''}
+          </span>
+          {' · '}
+        </>
+      )}
+      <span title='Total matches completed across current ladders in the last 24h / all-time'>
+        {matches24h.toLocaleString('en-US')}/{totalMatches.toLocaleString('en-US')}
+      </span>
+    </>
+  );
+}
+
 function renderLadderRows(
   ladders: AdminLadderItem[],
   liveBattle: AdminLiveBattle | undefined,
@@ -2639,7 +2727,7 @@ function renderLadderRows(
 ): util.Html {
   return (
     <>
-      {ladders.map(({ladder, summary, matchmaking: mm}) => {
+      {ladders.map(({ladder, summary, slotP1, matchmaking: mm}) => {
         const statusClass = ladder.status === 'active'
           ? 'yes'
           : ladder.status === 'settling' ? 'warn' : 'muted';
@@ -2726,6 +2814,26 @@ function renderLadderRows(
                   )
                   : <span className='muted'>—</span>}
               </td>
+              <td
+                className='num'
+                title={slotP1 ? formatSlotP1Title(slotP1) : undefined}
+              >
+                {slotP1 ? (
+                  <>
+                    {slotP1.winPercent.toFixed(1)}%
+                    {slotP1.pValue !== undefined && (
+                      <>
+                        {' '}
+                        <span className={slotP1Class(slotP1.pValue)}>
+                          ({formatSlotP1PValueLabel(slotP1.pValue)})
+                        </span>
+                      </>
+                    )}
+                  </>
+                ) : (
+                  <span className='muted'>—</span>
+                )}
+              </td>
               <td className='num'>
                 {summary.matches24h.toLocaleString('en-US')}/
                 {summary.totalMatches.toLocaleString('en-US')}
@@ -2747,7 +2855,7 @@ function renderLadderRows(
                 })
                 : undefined}
             >
-              <td colSpan={5}>
+              <td colSpan={6}>
                 <div className='ladder-live-slot'>
                   {includeLivePanel && isLive && liveBattle
                     ? renderAdminLivePanel(liveBattle, updatedAt, now)
@@ -2787,6 +2895,22 @@ function renderLadderRows(
                       )}
                     </span>
                   )}
+                  {slotP1 && (
+                    <span title={formatSlotP1Title(slotP1)}>
+                      <span className='muted'>Slot P1:</span>{' '}
+                      <tt>{slotP1.winPercent.toFixed(1)}%</tt>{' '}
+                      <span className={slotP1Class(slotP1.pValue)}>
+                        ({slotP1.wl.toLocaleString('en-US')} WL /{' '}
+                        {slotP1.lw.toLocaleString('en-US')} LW
+                        {slotP1.pValue !== undefined
+                          ? ` · ${formatSlotP1PValueLabel(slotP1.pValue)}` +
+                            (formatSlotP1ChanceOdds(slotP1.pValue)
+                              ? `, ${formatSlotP1ChanceOdds(slotP1.pValue)}`
+                              : '')
+                          : ''})
+                      </span>
+                    </span>
+                  )}
                   {nextPair && (
                     <span>
                       <span className='muted'>Next:</span>{' '}
@@ -2803,24 +2927,22 @@ function renderLadderRows(
   );
 }
 
-function renderLaddersSection(
-  ladders: AdminLadderItem[],
-  matches24h: number,
-  totalMatches: number,
-  liveBattle: AdminLiveBattle | undefined,
-  liveUpdatedAt: number | undefined,
-  now: number
-): util.Child {
+function renderLaddersSection(opts: {
+  ladders: AdminLadderItem[];
+  matches24h: number;
+  totalMatches: number;
+  slotP1?: ratings.SlotP1Stats;
+  liveBattle?: AdminLiveBattle;
+  liveUpdatedAt?: number;
+  now: number;
+}): util.Child {
+  const {ladders, matches24h, totalMatches, slotP1, liveBattle, liveUpdatedAt, now} = opts;
   return (
     <section id='ladders'>
       <div className='section-head'>
         <h3><a href='#ladders' className='subtle'>Ladders</a></h3>
-        <span
-          id='ladders-total'
-          className='section-meta muted'
-          title='Total matches completed across current ladders in the last 24h / all-time'
-        >
-          {matches24h.toLocaleString('en-US')}/{totalMatches.toLocaleString('en-US')}
+        <span id='ladders-total' className='section-meta muted'>
+          {renderLaddersMeta(matches24h, totalMatches, slotP1)}
         </span>
       </div>
       <div className='table-wrap'>
@@ -2837,6 +2959,15 @@ function renderLaddersSection(
               </th>
               <th title='Highest-scoring next matchup on this ladder (bold = next global pick)'>
                 Next
+              </th>
+              <th
+                className='num'
+                title={
+                  'Showdown slot P1 win rate across swapped games and exact two-sided ' +
+                  'McNemar p-value on WL vs. LW splits'
+                }
+              >
+                P1
               </th>
               <th className='num' title='Matches completed in last 24h / all-time'>Matches</th>
             </tr>
@@ -4016,14 +4147,15 @@ export function renderAdminPage(opts: {
         smokeCadence,
         util24h,
       })}
-      {renderLaddersSection(
-        snapshot.ladders,
-        snapshot.matches24h,
-        snapshot.totalMatches,
-        snapshot.liveBattle,
-        snapshot.liveUpdatedAt,
-        snapshot.generatedAt
-      )}
+      {renderLaddersSection({
+        ladders: snapshot.ladders,
+        matches24h: snapshot.matches24h,
+        totalMatches: snapshot.totalMatches,
+        slotP1: snapshot.slotP1,
+        liveBattle: snapshot.liveBattle,
+        liveUpdatedAt: snapshot.liveUpdatedAt,
+        now: snapshot.generatedAt,
+      })}
       {renderRegistrationsSection(snapshot.registrations, snapshot.generatedAt, authorProjects)}
       {renderSmokeQueueSection({
         runningSmokeTests,
@@ -4221,6 +4353,11 @@ export function register(app: polka.Polka, options: Options): Handle {
       laddersTotal:
         `${laddersView.matches24h.toLocaleString('en-US')}/` +
         `${laddersView.totalMatches.toLocaleString('en-US')}`,
+      laddersMetaHtml: renderLaddersMeta(
+        laddersView.matches24h,
+        laddersView.totalMatches,
+        laddersView.slotP1
+      ).toString(),
       laddersRowsHtml: renderLadderRows(
         laddersView.ladders,
         liveBattle,

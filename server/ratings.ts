@@ -1394,3 +1394,68 @@ export function projectEloPrecision(opts: {
     targets,
   };
 }
+
+export interface SlotP1Counts {
+  matches: number;
+  score: number;
+  wl: number;
+  lw: number;
+}
+
+export interface SlotP1Stats extends SlotP1Counts {
+  winPercent: number;
+  pValue?: number;
+}
+
+const LANCZOS_COEFFS = [
+  0.9999999999998099,
+  676.5203681218851,
+  -1259.1392167224028,
+  771.3234287776531,
+  -176.6150291621406,
+  12.507343278686905,
+  -0.13857109526572012,
+  9.984369578019572e-6,
+  1.5056327351493116e-7,
+];
+
+function logGamma(z: number): number {
+  const x = z - 1;
+  let sum = LANCZOS_COEFFS[0];
+  for (let i = 1; i < LANCZOS_COEFFS.length; i++) {
+    sum += LANCZOS_COEFFS[i] / (x + i);
+  }
+  const t = x + 7.5;
+  return 0.5 * Math.log(2 * Math.PI) + (x + 0.5) * Math.log(t) - t + Math.log(sum);
+}
+
+// Exact two-sided McNemar / sign-test p-value on discordant 2-game splits (`WL` vs. `LW`).
+// Because Game 2 swaps seats and teams, sweeps (`WW`/`LL`) contribute 1/2 identically and team
+// matchup strength correlates G1 & G2; conditioning on `WL + LW` makes each split an independent
+// fair coin flip under the null of slot P1/P2 exchangeability regardless of split rate.
+export function exactSlotP1PValue(wl: number, lw: number): number | undefined {
+  const n = wl + lw;
+  if (n <= 0) return undefined;
+  const k = Math.max(wl, lw);
+  if (k * 2 === n) return 1;
+  const logPeak = logGamma(n + 1) - logGamma(k + 1) - logGamma(n - k + 1) - n * Math.LN2;
+  let term = Math.exp(logPeak);
+  if (term === 0) return 0;
+  let tail = term;
+  for (let i = k; i < n; i++) {
+    term *= (n - i) / (i + 1);
+    tail += term;
+    if (term <= tail * 1e-15) break;
+  }
+  return Math.min(1, 2 * tail);
+}
+
+export function computeSlotP1Stats(counts: SlotP1Counts | undefined): SlotP1Stats | undefined {
+  if (!counts || counts.matches <= 0) return undefined;
+  const pValue = exactSlotP1PValue(counts.wl, counts.lw);
+  return {
+    ...counts,
+    winPercent: (counts.score / (counts.matches * 2)) * 100,
+    ...(pValue !== undefined ? {pValue} : {}),
+  };
+}
