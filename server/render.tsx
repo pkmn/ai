@@ -4280,8 +4280,12 @@ function renderLadderHtml(opts: {
 
   let standingsPane: util.Child;
 
-  const upcomingEmptyMsg =
-    `The ${l.name} ladder is upcoming — accepting initial entries before matchmaking begins.`;
+  const settlingSibling = l.status === 'upcoming'
+    ? slotSeasons.find(s => s.status === 'settling')
+    : undefined;
+  const upcomingEmptyMsg = settlingSibling
+    ? 'No entries submitted yet.'
+    : `The ${l.name} ladder is upcoming — accepting initial entries before matchmaking begins.`;
   if (entries.length === 0) {
     const msg = l.status === 'upcoming'
       ? upcomingEmptyMsg
@@ -4556,7 +4560,6 @@ function renderLadderHtml(opts: {
       </p>
     );
   } else if (l.status === 'upcoming') {
-    const settlingSibling = slotSeasons.find(s => s.status === 'settling');
     const activeUpcoming = entries.filter(
       e => e.role === 'champion' || e.role === 'challenger'
     );
