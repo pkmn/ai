@@ -85,7 +85,7 @@ describe('arena sandbox & tourney-relay', () => {
       fs.writeFileSync(
         noReadScript,
         '#!/usr/bin/env node\nconst b = Buffer.alloc(16 * 1024 * 1024, 3);' +
-          'setInterval(() => b[0], 10000);\n',
+          'console.log("READY");setInterval(() => b[0], 10000);\n',
         {mode: 0o755}
       );
       const relay = spawn(relayBin, [process.execPath, noReadScript], {
@@ -96,6 +96,15 @@ describe('arena sandbox & tourney-relay', () => {
       relay.stderr.setEncoding('utf8');
       relay.stderr.on('data', chunk => {
         stderrOut += String(chunk);
+      });
+      // Wait for the child to finish allocating its 16 MiB buffer before triggering stdin EOF.
+      await new Promise<void>(resolve => {
+        let out = '';
+        relay.stdout.setEncoding('utf8');
+        relay.stdout.on('data', chunk => {
+          out += String(chunk);
+          if (out.includes('READY')) resolve();
+        });
       });
       const exitedPromise = new Promise<number | null>(resolve => {
         relay.on('close', code => resolve(code));
