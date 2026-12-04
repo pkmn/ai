@@ -1990,6 +1990,7 @@ export interface PrecisionRolloutLadder {
   secondsPerMatch?: number;
   sigmaTau?: number;
   tieKappa?: number;
+  unplayable?: boolean;
   agents: readonly PrecisionRolloutAgent[];
   pairMatches: ReadonlyArray<{i: number; j: number; matches: number}>;
 }
@@ -2429,6 +2430,7 @@ export function projectArenaPrecisionReport(
     }
 
     const playable =
+      !ladder.unplayable &&
       k >= 2 &&
       distinctAgents.size >= minNeeded &&
       !(ladder.status === 'settling' && provisionalCount === 0);

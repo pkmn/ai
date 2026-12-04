@@ -1880,6 +1880,33 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
     expect(eta.estimatedAt).toBe(now + Math.round(eta.estimatedDays! * 86400));
   });
 
+  test('projectArenaPrecisionReport skips unplayable settling pools ladders', () => {
+    const now = 1_762_800_000;
+    const report = ratings.projectArenaPrecisionReport({
+      ladders: [{
+        id: 'vgc-underfilled',
+        status: 'settling',
+        minAgents: 4,
+        lastMatchNumber: 10,
+        secondsPerMatch: 3600,
+        unplayable: true,
+        agents: [
+          {versionId: 1, agentId: 1, elo: 1600, se: 25, matches: 40, rankedAt: now - 86400},
+          {versionId: 2, agentId: 2, elo: 1500, se: 45, matches: 10},
+        ],
+        pairMatches: [],
+      }],
+      globalMatchCount: 10,
+      nowSeconds: now,
+      mode: 'settling',
+    });
+    const eta = report.settling.get('vgc-underfilled')!;
+    expect(eta.provisionalCount).toBe(1);
+    expect(eta.matchesRemaining).toBe(0);
+    expect(eta.estimatedDays).toBeUndefined();
+    expect(eta.estimatedAt).toBeUndefined();
+  });
+
   test('matches client matchmaking simulator Elo, SE, sigmaTau, tieKappa, and infoGain', () => {
     const mkLadder = (
       id: string,

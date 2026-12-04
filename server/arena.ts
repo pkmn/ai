@@ -1834,12 +1834,14 @@ export function projectArenaPrecision(
     const {sigmaTau, tieKappa} = ratings.estimateIndexedParams(entries, pairAggs);
     const secondsPerMatch = throughput.secondsPerMatchByLadder.get(ladder.id);
 
+    const unplayable = rosterIds !== undefined && rosterIds.size < Math.max(2, ladder.min);
     rolloutLadders.push({
       id: ladder.id,
       status: ladder.status as 'active' | 'settling',
       minAgents: ladder.min,
       lastMatchNumber: seqSummary.lastMatchByLadder[ladder.id] ?? 0,
       ...(secondsPerMatch !== undefined ? {secondsPerMatch} : {}),
+      ...(unplayable ? {unplayable: true} : {}),
       sigmaTau,
       tieKappa,
       agents,
