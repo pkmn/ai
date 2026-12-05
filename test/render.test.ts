@@ -2668,7 +2668,7 @@ describe('SSR cache invalidation', () => {
     return {unknownHash, p1OwnedHash, liveDoc};
   }
 
-  test('redacts pool hashes to seat-aligned Team: P1/P2 Known and swaps G2 seats', async () => {
+  test('redacts active pool hashes to Team: P1/P2 Known on /arena/battles/', async () => {
     const {unknownHash, p1OwnedHash, liveDoc} = seedInlineVgcBattleFixture();
     const p1RawHash = p1OwnedHash.slice(3);
     const h = await startRenderHarness({db, publicDir: tmpPublic, liveDoc, now: NOW});
@@ -2692,7 +2692,16 @@ describe('SSR cache invalidation', () => {
       expect(battlesIndex).toContain('1,180 MiB');
       expect(battlesIndex).toContain('Timeout');
       expect(battlesIndex).toContain('id="battles-pager"');
+    } finally {
+      await h.close();
+    }
+  });
 
+  test('swaps Game 2 Showdown seats with matching pool provenance on /arena/battles/', async () => {
+    const {liveDoc} = seedInlineVgcBattleFixture();
+    const h = await startRenderHarness({db, publicDir: tmpPublic, liveDoc, now: NOW});
+    try {
+      const battlesIndex = await h.getText('/arena/battles/');
       // Game 2 swaps Showdown seats: P1 = Match Player 2 (Jaxcalibur) with Team 1 (unknown,
       // redacted) & Match P2 telemetry; P2 = Match Player 1 (Foul Play) with Team 2 (known to
       // Foul Play, who is Game 2 Showdown P2 -> `Team: P2 Known`) & Match P1 telemetry.
@@ -2715,7 +2724,16 @@ describe('SSR cache invalidation', () => {
           '<span><tt>325 ms/turn</tt>'
         )
       );
+    } finally {
+      await h.close();
+    }
+  });
 
+  test('redacts active pool hashes on project profile match cards', async () => {
+    const {unknownHash, p1OwnedHash, liveDoc} = seedInlineVgcBattleFixture();
+    const p1RawHash = p1OwnedHash.slice(3);
+    const h = await startRenderHarness({db, publicDir: tmpPublic, liveDoc, now: NOW});
+    try {
       const fpProfile = await h.getText('/projects/foul-play/');
       expect(fpProfile).toContain('<th>Version</th>');
       expect(fpProfile).not.toContain('<th>Ver.</th>');
@@ -5101,10 +5119,8 @@ describe('JSON route parity & retired pool archives', () => {
     }
   });
 
-  test('renderConfidenceBand fades provisional opacity by precision and keeps ranked solid', () => {
+  test('renderConfidenceBand emits a flat polygon when every point is ranked', () => {
     const mapY = (elo: number) => 200 - elo * 0.1;
-
-    // All-ranked series skips <linearGradient> and emits a flat fill-opacity polygon.
     const solid = render.renderConfidenceBand({
       id: 'ci-solid',
       points: [
@@ -5117,7 +5133,10 @@ describe('JSON route parity & retired pool archives', () => {
     });
     expect(solid.def).toBeUndefined();
     expect(String(solid.polygon)).toContain('fill="var(--hl-symbol)" fill-opacity="0.1"');
+  });
 
+  test('renderConfidenceBand fades provisional CI stops by precision into ranked segments', () => {
+    const mapY = (elo: number) => 200 - elo * 0.1;
     // Provisional points fade by `(30 / se)^2`; latched ranked points stay full opacity even
     // if `se` slightly exceeds 30 later.
     const faded = render.renderConfidenceBand({
@@ -5142,8 +5161,10 @@ describe('JSON route parity & retired pool archives', () => {
       {offset: '50%', color: 'var(--hl-symbol)', opacity: 0.025},
       {offset: '100%', color: 'var(--hl-symbol)', opacity: 0.1},
     ]);
+  });
 
-    // Uniform provisional points fall back to a flat faded polygon without a gradient.
+  test('renderConfidenceBand emits a flat faded polygon for uniform provisional SE', () => {
+    const mapY = (elo: number) => 200 - elo * 0.1;
     const uniformProv = render.renderConfidenceBand({
       id: 'ci-uniform',
       points: [
@@ -5204,8 +5225,8 @@ describe('JSON route parity & retired pool archives', () => {
 
     const clientAiJs = render.buildAiPanelClientJs();
     expect(clientAiJs).toContain('<span class="ai-slot-tag">\' + slot + \'</span>');
-    expect(clientAiJs).toContain("formatAiStripHead(p1Name, p1Ver, 'P1')");
-    expect(clientAiJs).toContain("formatAiStripHead(p2Name, p2Ver, 'P2')");
+    expect(clientAiJs).toContain("formatAiStripHead(p1Clean, p1Ver, 'P1')");
+    expect(clientAiJs).toContain("formatAiStripHead(p2Clean, p2Ver, 'P2')");
     expect(clientAiJs).toContain('P1 win%');
     expect(clientAiJs).toContain('1−P2 win%');
     expect(clientAiJs).toContain('__pkmnAiChartHover');
@@ -6271,7 +6292,7 @@ describe('project profile wiki visibility gating', () => {
 });
 
 describe('intra-project self-match labels', () => {
-  test('disambiguates versions and swaps Game 2 seats on profile self-matches', async () => {
+  async function renderSelfMatchProfileDetail(): Promise<string> {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-render-self-'));
     const tmpPublic = path.join(tmpDir, 'public');
     fs.mkdirSync(tmpPublic, {recursive: true});
@@ -6320,17 +6341,7 @@ describe('intra-project self-match labels', () => {
         const fpProfile = await h.getText('/projects/foul-play/');
         const start = fpProfile.indexOf('data-detail-for="gen9ou-0000101"');
         const end = fpProfile.indexOf('</tr>', start);
-        const detail = fpProfile.slice(start, end);
-        expect(detail).not.toContain('<tt>(P1)</tt>');
-        expect(detail).not.toContain('<tt>(P2)</tt>');
-        expect(detail).toContain(
-          '<tt>P1</tt> <strong>Foul Play</strong> <code class="muted">1.4.0</code>'
-        );
-        expect(detail).toContain('<tt>P2</tt> Foul Play <code class="muted">1.3.0</code>');
-        expect(detail).toContain('<tt>P1</tt> Foul Play <code class="muted">1.3.0</code>');
-        expect(detail).toContain(
-          '<tt>P2</tt> <strong>Foul Play</strong> <code class="muted">1.4.0</code>'
-        );
+        return fpProfile.slice(start, end);
       } finally {
         await h.close();
       }
@@ -6338,66 +6349,84 @@ describe('intra-project self-match labels', () => {
       selfDb.close();
       fs.rmSync(tmpDir, {recursive: true, force: true});
     }
+  }
+
+  const sampleSelfMatch: arena.BattleHistoryEntry = {
+    id: 'gen9ou-0000904',
+    ladderId: 'gen9ou20261109',
+    slot: 'sv',
+    ladderName: 'SV',
+    ladderHref: '/arena/ladders/sv/',
+    format: 'gen9ou',
+    seed: '1,2,3,4',
+    teamMode: 'harvested',
+    ladderStatus: 'active',
+    p1: {
+      slug: 'mocca',
+      name: 'Mocca',
+      version: '0.1.0',
+      peakRam: 120,
+      initMillis: 50,
+      meanTurnMillis: 15,
+    },
+    p2: {
+      slug: 'mocca',
+      name: 'Mocca',
+      version: '0.0.1',
+      peakRam: 110,
+      initMillis: 50,
+      meanTurnMillis: 14,
+    },
+    category: 'WW',
+    completedAt: NOW,
+    games: [
+      {
+        gameNumber: 1,
+        outcome: 'W',
+        turns: 18,
+        endReason: 'win',
+        p1: {bankSeconds: 120, peakRam: 120, initMillis: 50, meanTurnMillis: 15},
+        p2: {bankSeconds: 115, peakRam: 110, initMillis: 50, meanTurnMillis: 14},
+        winHistory: [{turn: 1, p1: 0.8, p2: 0.2}],
+      },
+      {
+        gameNumber: 2,
+        outcome: 'W',
+        turns: 22,
+        endReason: 'win',
+        p1: {bankSeconds: 118, peakRam: 120, initMillis: 50, meanTurnMillis: 16},
+        p2: {bankSeconds: 110, peakRam: 110, initMillis: 50, meanTurnMillis: 13},
+        winHistory: [{turn: 1, p1: 0.75, p2: 0.25}],
+      },
+    ],
+  };
+
+  test('disambiguates versions on profile self-match detail cards', async () => {
+    const detail = await renderSelfMatchProfileDetail();
+    expect(detail).not.toContain('<tt>(P1)</tt>');
+    expect(detail).not.toContain('<tt>(P2)</tt>');
+    const g1Html = detail.slice(0, detail.indexOf('Game 2'));
+    expect(g1Html).toContain(
+      '<tt>P1</tt> <strong>Foul Play</strong> <code class="muted">1.4.0</code>'
+    );
+    expect(g1Html).toContain('<tt>P2</tt> Foul Play <code class="muted">1.3.0</code>');
   });
 
-  test('disambiguates civil wars and swaps Game 2 seats + winHistory in battle detail', () => {
-    const selfMatch: arena.BattleHistoryEntry = {
-      id: 'gen9ou-0000904',
-      ladderId: 'gen9ou20261109',
-      slot: 'sv',
-      ladderName: 'SV',
-      ladderHref: '/arena/ladders/sv/',
-      format: 'gen9ou',
-      seed: '1,2,3,4',
-      teamMode: 'harvested',
-      ladderStatus: 'active',
-      p1: {
-        slug: 'mocca',
-        name: 'Mocca',
-        version: '0.1.0',
-        peakRam: 120,
-        initMillis: 50,
-        meanTurnMillis: 15,
-      },
-      p2: {
-        slug: 'mocca',
-        name: 'Mocca',
-        version: '0.0.1',
-        peakRam: 110,
-        initMillis: 50,
-        meanTurnMillis: 14,
-      },
-      category: 'WW',
-      completedAt: NOW,
-      games: [
-        {
-          gameNumber: 1,
-          outcome: 'W',
-          turns: 18,
-          endReason: 'win',
-          p1: {bankSeconds: 120, peakRam: 120, initMillis: 50, meanTurnMillis: 15},
-          p2: {bankSeconds: 115, peakRam: 110, initMillis: 50, meanTurnMillis: 14},
-          winHistory: [{turn: 1, p1: 0.8, p2: 0.2}],
-        },
-        {
-          gameNumber: 2,
-          outcome: 'W',
-          turns: 22,
-          endReason: 'win',
-          p1: {bankSeconds: 118, peakRam: 120, initMillis: 50, meanTurnMillis: 16},
-          p2: {bankSeconds: 110, peakRam: 110, initMillis: 50, meanTurnMillis: 13},
-          winHistory: [{turn: 1, p1: 0.75, p2: 0.25}],
-        },
-      ],
-    };
+  test('swaps Game 2 Showdown seats on profile self-match detail cards', async () => {
+    const detail = await renderSelfMatchProfileDetail();
+    const g2Html = detail.slice(detail.indexOf('Game 2'));
+    expect(g2Html).toContain('<tt>P1</tt> Foul Play <code class="muted">1.3.0</code>');
+    expect(g2Html).toContain(
+      '<tt>P2</tt> <strong>Foul Play</strong> <code class="muted">1.4.0</code>'
+    );
+  });
 
-    const html = render.battleInlineDetailHtml(selfMatch);
+  test('disambiguates civil-war versions in Game 1 battle detail cards', () => {
+    const html = render.battleInlineDetailHtml(sampleSelfMatch);
     expect(html).toContain('SV');
     expect(html).not.toContain('<tt>(P1)</tt>');
     expect(html).not.toContain('<tt>(P2)</tt>');
-    const g2Idx = html.indexOf('Game 2');
-    const g1Html = html.slice(0, g2Idx);
-    const g2Html = html.slice(g2Idx);
+    const g1Html = html.slice(0, html.indexOf('Game 2'));
     expect(g1Html).toContain(
       '<span class="yes">Mocca</span> <code class="muted">0.1.0</code> won'
     );
@@ -6405,8 +6434,11 @@ describe('intra-project self-match labels', () => {
       '<tt>P1</tt> <strong>Mocca</strong> <code class="muted">0.1.0</code>'
     );
     expect(g1Html).toContain('<tt>P2</tt> Mocca <code class="muted">0.0.1</code>');
-    expect(g1Html).toContain('data-p1="80%"');
-    expect(g1Html).toContain('data-p2="20%"');
+  });
+
+  test('swaps Game 2 Showdown seats with telemetry in civil-war battle detail', () => {
+    const html = render.battleInlineDetailHtml(sampleSelfMatch);
+    const g2Html = html.slice(html.indexOf('Game 2'));
     expect(g2Html).toContain('battle-detail-swap');
     expect(g2Html).toContain(
       '<span class="yes">Mocca</span> <code class="muted">0.1.0</code> won'
@@ -6417,67 +6449,79 @@ describe('intra-project self-match labels', () => {
     );
     expect(g2Html).toContain('13 ms/turn');
     expect(g2Html).toContain('16 ms/turn');
-    expect(g2Html).toContain('data-p1="25%"');
-    expect(g2Html).toContain('data-p2="75%"');
-
-    const profileHtml = render.battleInlineDetailHtml(selfMatch, {hideLadder: true});
-    expect(profileHtml).not.toContain('/arena/ladders/sv/');
   });
 
-  test('swaps live Game 2 seats, activeSlot, eval bar, and chart while keeping G1 order', () => {
-    const liveDoc: arena.LiveDocument = {
-      updatedAt: NOW,
-      stale: false,
-      recentMatches: [],
-      live: {
-        heartbeatSeq: 9,
-        matchId: 'gen9randombattle20261109-0000145',
-        ladderId: 'gen9randombattle20261109',
-        slot: 'rand',
-        format: 'gen9randombattle',
-        game: 2,
-        turn: 12,
-        activeSlot: 'p1',
-        turnStartedAt: NOW - 5,
-        turnBudgetSeconds: 111,
-        incrementSeconds: 10,
-        game1Summary: {
-          winnerSlot: 'p2',
-          turns: 28,
-          endReason: 'win',
-          p1: {bankSeconds: 48, meanTurnMillis: 13666, ram: 7906},
-          p2: {bankSeconds: 150, meanTurnMillis: 5873, ram: 7619},
-        },
-        p1: {
-          slug: 'eevenator',
-          name: 'Eevenator',
-          version: 'v8b-r2',
-          bankSeconds: 106,
-          lastTurnMillis: 13998,
-          meanTurnMillis: 15828,
-          ram: 7388,
-          info: {win: 0.3},
-        },
-        p2: {
-          slug: 'foul-play',
-          name: 'Foul Play',
-          version: '2026-10-04',
-          bankSeconds: 143,
-          lastTurnMillis: 6735,
-          meanTurnMillis: 6527,
-          ram: 5490,
-          info: {win: 0.7},
-        },
-        winHistory: [{turn: 12, p1: 0.3, p2: 0.7}],
+  test('swaps Game 2 winHistory curves to Showdown seats in battle detail', () => {
+    const html = render.battleInlineDetailHtml(sampleSelfMatch);
+    const g2Idx = html.indexOf('Game 2');
+    const g1Html = html.slice(0, g2Idx);
+    const g2Html = html.slice(g2Idx);
+    expect(g1Html).toContain('data-p1="80%"');
+    expect(g1Html).toContain('data-p2="20%"');
+    expect(g2Html).toContain('data-p1="25%"');
+    expect(g2Html).toContain('data-p2="75%"');
+  });
+
+  test('omits ladder link in battle detail when hideLadder is set', () => {
+    const profileHtml = render.battleInlineDetailHtml(sampleSelfMatch, {hideLadder: true});
+    expect(profileHtml).not.toContain('/arena/ladders/sv/');
+  });
+});
+
+describe('live Game 2 seat swapping', () => {
+  const sampleLiveGame2Doc: arena.LiveDocument = {
+    updatedAt: NOW,
+    stale: false,
+    recentMatches: [],
+    live: {
+      heartbeatSeq: 9,
+      matchId: 'gen9randombattle20261109-0000145',
+      ladderId: 'gen9randombattle20261109',
+      slot: 'rand',
+      format: 'gen9randombattle',
+      game: 2,
+      turn: 12,
+      activeSlot: 'p1',
+      turnStartedAt: NOW - 5,
+      turnBudgetSeconds: 111,
+      incrementSeconds: 10,
+      game1Summary: {
+        winnerSlot: 'p2',
+        turns: 28,
+        endReason: 'win',
+        p1: {bankSeconds: 48, meanTurnMillis: 13666, ram: 7906},
+        p2: {bankSeconds: 150, meanTurnMillis: 5873, ram: 7619},
       },
-    };
+      p1: {
+        slug: 'eevenator',
+        name: 'Eevenator',
+        version: 'v8b-r2',
+        bankSeconds: 106,
+        lastTurnMillis: 13998,
+        meanTurnMillis: 15828,
+        ram: 7388,
+        info: {win: 0.3},
+      },
+      p2: {
+        slug: 'foul-play',
+        name: 'Foul Play',
+        version: '2026-10-04',
+        bankSeconds: 143,
+        lastTurnMillis: 6735,
+        meanTurnMillis: 6527,
+        ram: 5490,
+        info: {win: 0.7},
+      },
+      winHistory: [{turn: 12, p1: 0.3, p2: 0.7}],
+    },
+  };
+
+  test('preserves Game 1 Showdown seat order in live Game 1 summary', () => {
     const html = String(
-      render.renderLivePanelInner(liveDoc, NOW, {publicDir: '', projectMeta: new Map()})
+      render.renderLivePanelInner(sampleLiveGame2Doc, NOW, {publicDir: '', projectMeta: new Map()})
     );
     expect(html).toContain('<strong>Game 2 / 2</strong>');
     expect(html).toContain('\u21c4');
-    // Game 1 summary stays in Game 1 order (P1 Eevenator, P2 Foul Play) with muted versions
-    // matching the live slot cards directly below.
     const g1Start = html.indexOf('id="live-g1"');
     const slotsStart = html.indexOf('class="slots-grid"');
     const g1Summary = html.slice(g1Start, slotsStart);
@@ -6485,7 +6529,12 @@ describe('intra-project self-match labels', () => {
     expect(g1Summary).toContain(
       '<tt>P2</tt> <strong>Foul Play</strong> <code class="muted">2026-10-04</code>'
     );
-    // Live Game 2 cards swap to Showdown seats: P1 = Foul Play (PAUSED), P2 = Eevenator (RUNNING).
+  });
+
+  test('swaps live Game 2 slot cards with RUNNING/PAUSED state to Showdown seats', () => {
+    const html = String(
+      render.renderLivePanelInner(sampleLiveGame2Doc, NOW, {publicDir: '', projectMeta: new Map()})
+    );
     const slotP1Idx = html.indexOf('id="slot-p1"');
     const slotP2Idx = html.indexOf('id="slot-p2"');
     const aiPanelIdx = html.indexOf('class="ai-panel"');
@@ -6497,47 +6546,17 @@ describe('intra-project self-match labels', () => {
     expect(slotP2Html).toContain('<tt>P2</tt>');
     expect(slotP2Html).toContain('Eevenator');
     expect(slotP2Html).toContain('RUNNING');
-    // Live Game 2 AI panel swaps to Showdown seats: P1 = Foul Play (70%), P2 = Eevenator (30%).
-    const aiHtml = html.slice(aiPanelIdx);
+  });
+
+  test('swaps live Game 2 AI panel eval bar with chart to Showdown seats', () => {
+    const html = String(
+      render.renderLivePanelInner(sampleLiveGame2Doc, NOW, {publicDir: '', projectMeta: new Map()})
+    );
+    const aiHtml = html.slice(html.indexOf('class="ai-panel"'));
     expect(aiHtml).toContain('Foul Play (P1): 70.0%');
     expect(aiHtml).toContain('Eevenator (P2): 30.0%');
     expect(aiHtml).toContain('data-p1="70.0%"');
     expect(aiHtml).toContain('data-p2="30.0%"');
-  });
-
-  test('renderAiPanelHtml includes short agent names and strips diagnostic seat tags', () => {
-    const html = render.renderAiPanelHtml(
-      'Foul Play',
-      'Eevenator',
-      {win: 0.504, depth: 5, seldepth: 12},
-      {win: 0.496, nodes: 3790000},
-      [{turn: 1, p1: 0.504, p2: 0.496}]
-    );
-    expect(html).toContain(
-      '<span class="ai-slot-head"><span class="ai-slot-tag">P1</span> ' +
-      '<span class="ai-slot-name">Foul Play</span></span>'
-    );
-    expect(html).toContain(
-      '<span class="ai-slot-head"><span class="ai-slot-tag">P2</span> ' +
-      '<span class="ai-slot-name">Eevenator</span></span>'
-    );
-
-    const diag = render.renderAiPanelHtml(
-      '0 ERROR (P1)',
-      '0 ERROR (P2)',
-      {win: 0.6},
-      {win: 0.4},
-      [{turn: 1, p1: 0.6, p2: 0.4}]
-    );
-    expect(diag).toContain(
-      '<span class="ai-slot-head"><span class="ai-slot-tag">P1</span> ' +
-      '<span class="ai-slot-name">0 ERROR</span></span>'
-    );
-    expect(diag).toContain(
-      '<span class="ai-slot-head"><span class="ai-slot-tag">P2</span> ' +
-      '<span class="ai-slot-name">0 ERROR</span></span>'
-    );
-    expect(diag).not.toContain('0 ERROR (P1)</span>');
   });
 });
 
@@ -7121,6 +7140,43 @@ describe('CCRL/TCEC parity features', () => {
     expect(multi).toContain('data-ai-metric="nps"');
     expect(multi).toContain('class="ai-chart-view" data-metric="win"');
     expect(multi).toContain('class="ai-chart-view hide" data-metric="depth"');
+  });
+
+  test('renderAiPanelHtml includes short agent names in strip headers', () => {
+    const html = render.renderAiPanelHtml(
+      'Foul Play',
+      'Eevenator',
+      {win: 0.504, depth: 5, seldepth: 12},
+      {win: 0.496, nodes: 3790000},
+      [{turn: 1, p1: 0.504, p2: 0.496}]
+    );
+    expect(html).toContain(
+      '<span class="ai-slot-head"><span class="ai-slot-tag">P1</span> ' +
+      '<span class="ai-slot-name">Foul Play</span></span>'
+    );
+    expect(html).toContain(
+      '<span class="ai-slot-head"><span class="ai-slot-tag">P2</span> ' +
+      '<span class="ai-slot-name">Eevenator</span></span>'
+    );
+  });
+
+  test('renderAiPanelHtml strips trailing diagnostic seat tags from strip headers', () => {
+    const diag = render.renderAiPanelHtml(
+      '0 ERROR (P1)',
+      '0 ERROR (P2)',
+      {win: 0.6},
+      {win: 0.4},
+      [{turn: 1, p1: 0.6, p2: 0.4}]
+    );
+    expect(diag).toContain(
+      '<span class="ai-slot-head"><span class="ai-slot-tag">P1</span> ' +
+      '<span class="ai-slot-name">0 ERROR</span></span>'
+    );
+    expect(diag).toContain(
+      '<span class="ai-slot-head"><span class="ai-slot-tag">P2</span> ' +
+      '<span class="ai-slot-name">0 ERROR</span></span>'
+    );
+    expect(diag).not.toContain('0 ERROR (P1)</span>');
   });
 
   test('renderAiPanelHtml avoids doubled seat suffixes in diagnostic tooltips', () => {
