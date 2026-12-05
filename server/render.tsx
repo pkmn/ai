@@ -1326,9 +1326,15 @@ export const VIEWER_RANDBATS_REPLY_JS = `
         fetch('/arena/viewer/randbats/' + format + '.json')
           .then(res => (res.ok ? res.json() : null))
           .then(payload => {
-            if (payload) postToFrame(matchedFrame, {type: 'randbats', format, data: payload});
+            if (payload) {
+              postToFrame(matchedFrame, {type: 'randbats', format, data: payload});
+            } else {
+              postToFrame(matchedFrame, {type: 'randbats-error', format});
+            }
           })
-          .catch(() => {});
+          .catch(() => {
+            postToFrame(matchedFrame, {type: 'randbats-error', format});
+          });
         return;
       }`;
 

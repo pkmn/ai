@@ -924,9 +924,15 @@ const VIEWER_SCRIPT = `
         msg.data &&
         typeof msg.data === 'object'
       ) {
+        randbatsRequested.delete(msg.format);
         if (window.Dex && window.toID) {
           randbatsData[msg.format] = indexRandbatsData(msg.data);
         }
+      } else if (
+        msg.type === 'randbats-error' &&
+        typeof msg.format === 'string'
+      ) {
+        randbatsRequested.delete(msg.format);
       }
     };
 
