@@ -53,50 +53,10 @@ function decodeRouteParam(param: string | string[] | undefined): string {
   }
 }
 
-export function timerSettingsForFormat(format: string, rules?: readonly string[]): TimerSettings {
-  const [baseFormat, inlineRules] = format.split('@@@');
-  const allRules = [
-    ...(inlineRules ? inlineRules.split(',') : []),
-    ...(rules ?? []),
-  ];
-  let explicitVgcTimer: boolean | undefined;
-  for (const rawRule of allRules) {
-    const trimmed = rawRule.trim();
-    if (!trimmed) continue;
-    const negated = trimmed.startsWith('!');
-    if (util.toID(trimmed) === 'vgctimer') explicitVgcTimer = !negated;
-  }
-  const baseId = util.toID(baseFormat);
-  const isVgc = explicitVgcTimer ?? (baseId.includes('vgc') || baseId.includes('bss'));
-  if (isVgc) {
-    return {
-      startingSeconds: VGC_STARTING_BANK_SECONDS,
-      graceSeconds: VGC_GRACE_SECONDS,
-      addPerTurnSeconds: 0,
-      midTurnIncrementSeconds: 0,
-      maxPerTurnSeconds: VGC_MAX_TURN_SECONDS,
-      maxFirstTurnSeconds: VGC_MAX_FIRST_TURN_SECONDS,
-      timeoutAutoChoose: true,
-      accelerate: false,
-    };
-  }
-  const addPerTurnSeconds = baseId.includes('doubles') || baseId.includes('vgc')
-    ? DOUBLES_INCREMENT_SECONDS
-    : SINGLES_INCREMENT_SECONDS;
-  return {
-    startingSeconds: STARTING_BANK_SECONDS,
-    graceSeconds: STARTING_GRACE_SECONDS,
-    addPerTurnSeconds,
-    midTurnIncrementSeconds: MID_TURN_INCREMENT_SECONDS,
-    maxPerTurnSeconds: MAX_TURN_SECONDS,
-    maxFirstTurnSeconds: MAX_TURN_SECONDS,
-    timeoutAutoChoose: false,
-    accelerate: true,
-  };
-}
+export {timerSettingsForFormat} from '../static/ui/format';
 
 export function turnIncrementSeconds(format: string, rules?: readonly string[]): number {
-  return timerSettingsForFormat(format, rules).addPerTurnSeconds;
+  return simOps.timerSettingsForFormat(format, rules).addPerTurnSeconds;
 }
 
 const MAX_BODY_BYTES = 1024 * 1024;

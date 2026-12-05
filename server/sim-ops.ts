@@ -1,29 +1,36 @@
 import {Data, PokemonSet, Team} from '@pkmn/sets';
 import type * as sim from '@pkmn/sim';
 
-import {toID} from '../static/util';
+import {
+  DOUBLES_INCREMENT_SECONDS,
+  MAX_TURN_SECONDS,
+  MID_TURN_INCREMENT_SECONDS,
+  SINGLES_INCREMENT_SECONDS,
+  STARTING_BANK_SECONDS,
+  STARTING_GRACE_SECONDS,
+  TimerSettings,
+  VGC_GRACE_SECONDS,
+  VGC_MAX_FIRST_TURN_SECONDS,
+  VGC_MAX_TURN_SECONDS,
+  VGC_STARTING_BANK_SECONDS,
+  timerSettingsForFormat,
+  toID,
+} from '../static/ui/format';
 
-export const STARTING_BANK_SECONDS = 150;
-export const STARTING_GRACE_SECONDS = 60;
-export const MAX_TURN_SECONDS = 150;
-export const MID_TURN_INCREMENT_SECONDS = 5;
-export const SINGLES_INCREMENT_SECONDS = 10;
-export const DOUBLES_INCREMENT_SECONDS = 25;
-export const VGC_STARTING_BANK_SECONDS = 420;
-export const VGC_GRACE_SECONDS = 90;
-export const VGC_MAX_TURN_SECONDS = 55;
-export const VGC_MAX_FIRST_TURN_SECONDS = 90;
-
-export interface TimerSettings {
-  startingSeconds: number;
-  graceSeconds: number;
-  addPerTurnSeconds: number;
-  midTurnIncrementSeconds: number;
-  maxPerTurnSeconds: number;
-  maxFirstTurnSeconds: number;
-  timeoutAutoChoose: boolean;
-  accelerate: boolean;
-}
+export type {TimerSettings};
+export {
+  DOUBLES_INCREMENT_SECONDS,
+  MAX_TURN_SECONDS,
+  MID_TURN_INCREMENT_SECONDS,
+  SINGLES_INCREMENT_SECONDS,
+  STARTING_BANK_SECONDS,
+  STARTING_GRACE_SECONDS,
+  VGC_GRACE_SECONDS,
+  VGC_MAX_FIRST_TURN_SECONDS,
+  VGC_MAX_TURN_SECONDS,
+  VGC_STARTING_BANK_SECONDS,
+  timerSettingsForFormat,
+};
 
 type FormatListArg = Parameters<typeof sim.Dex.formats.extend>[0];
 

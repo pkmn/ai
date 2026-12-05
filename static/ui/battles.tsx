@@ -1,0 +1,826 @@
+import type * as arena from '../../server/arena';
+import {Child, Html, raw} from '../dom';
+
+import * as ai from './ai-panel';
+import * as fmt from './format';
+
+export interface LadderMetaEntry {
+  name: string;
+  href: string;
+  key?: string;
+}
+
+export interface LiveDisplaySeats {
+  swapped: boolean;
+  p1: arena.LiveSlot;
+  p2: arena.LiveSlot;
+  activeSlot: 'p1' | 'p2' | undefined;
+  winHistory: readonly arena.WinHistoryPoint[] | undefined;
+}
+
+export function liveDisplaySeats(live: arena.LiveMatch): LiveDisplaySeats {
+  if (live.game === 2) {
+    const activeSlot = live.activeSlot === 'p1'
+      ? 'p2'
+      : live.activeSlot === 'p2'
+        ? 'p1'
+        : live.activeSlot;
+    return {
+      swapped: true,
+      p1: live.p2,
+      p2: live.p1,
+      activeSlot,
+      winHistory: ai.swapWinHistory(live.winHistory),
+    };
+  }
+  return {
+    swapped: false,
+    p1: live.p1,
+    p2: live.p2,
+    activeSlot: live.activeSlot,
+    winHistory: live.winHistory,
+  };
+}
+
+export function formatLiveStepNode(live: Pick<arena.LiveMatch, 'phase' | 'turn'>): Child {
+  if (live.phase === 'init') return <> · Initializing (<code>/ready</code>)</>;
+  if (live.phase === 'preview' || live.turn === 0) return <> · Team Preview</>;
+  return <>, Turn {live.turn}</>;
+}
+
+// Single shared header for live battles, focus-locked live tickers, focus-locked replays, and
+// expanded row replay bars.
+export interface BattleGameHeaderProps {
+  prefix?: Child;
+  ladder?: {name: string; href: string};
+  matchId: string;
+  matchIdHref?: string;
+  game?: number;
+  totalGames?: number;
+  step?: Child;
+  seats?: {p1: fmt.SideDisplayLabel; p2: fmt.SideDisplayLabel};
+}
+
+export function BattleGameHeader(props: BattleGameHeaderProps): Html {
+  const {prefix, ladder, matchId, matchIdHref, game, totalGames, step, seats} = props;
+  return (
+    <>
+      {prefix && <>{prefix}{' · '}</>}
+      {ladder && (
+        <>
+          <a href={ladder.href} className='subtle'>
+            <tt><strong>{ladder.name}</strong></tt>
+          </a>
+          {' · '}
+        </>
+      )}
+      {matchIdHref ? (
+        <a
+          href={matchIdHref}
+          className='subtle'
+          title='Open full live view on /arena/battles/'
+        >
+          <code>{matchId}</code>
+        </a>
+      ) : (
+        <code>{matchId}</code>
+      )}
+      {game !== undefined && totalGames !== undefined && (
+        <>
+          {' · '}
+          <strong>Game {game} / {totalGames}</strong>
+        </>
+      )}
+      {step}
+      {seats && (
+        <>
+          {' '}
+          <span className='muted'>
+            (<tt>P1</tt> {fmt.renderSideLabelNode(seats.p1, false)} vs <tt>P2</tt>{' '}
+            {fmt.renderSideLabelNode(seats.p2, false)})
+          </span>
+        </>
+      )}
+    </>
+  );
+}
+
+export interface BattleGameCardSide {
+  label: fmt.SideDisplayLabel;
+  won: boolean;
+  teamCode?: Child;
+  pokemon?: readonly arena.PokemonHealth[];
+  telemetry: fmt.GamePlayerTelemetry;
+}
+
+export interface BattleGameCardProps {
+  title: string;
+  outcome: 'W' | 'L' | 'T';
+  turns: number;
+  endReason: string;
+  winnerLabels: {p1: fmt.SideDisplayLabel; p2: fmt.SideDisplayLabel};
+  perspectiveSlot?: 'p1' | 'p2';
+  p1: BattleGameCardSide;
+  p2: BattleGameCardSide;
+  chartHtml?: string;
+}
+
+function renderBattleDetailLine(seat: 'P1' | 'P2', side: BattleGameCardSide): Child {
+  const labelNode = (
+    <span>
+      <tt>{seat}</tt> {fmt.renderSideLabelNode(side.label, side.won)}
+      {side.teamCode ? <> · {side.teamCode}</> : undefined}
+    </span>
+  );
+  const orbsNode = fmt.renderPokemonOrbsNode(side.pokemon);
+  return (
+    <div className='battle-detail-line'>
+      {orbsNode ? (
+        <div className='battle-detail-side'>
+          {labelNode}
+          {orbsNode}
+        </div>
+      ) : labelNode}
+      {fmt.formatGamePlayerTelemetryNode(side.telemetry)}
+    </div>
+  );
+}
+
+// Single shared game card used for ladder Game 1 / Game 2 details and tournament game/series cards.
+export function BattleGameCard(props: BattleGameCardProps): Html {
+  const end = fmt.formatEndReasonNode(props.endReason);
+  return (
+    <div className='battle-detail-card'>
+      <div className='battle-detail-title'>
+        <span>{props.title}</span>
+        <span className='battle-detail-sub'>
+          {fmt.formatGameWinnerNode(
+            props.outcome,
+            props.winnerLabels.p1,
+            props.winnerLabels.p2,
+            props.perspectiveSlot
+          )}{' '}
+          · <tt>{props.turns} turns</tt>
+          {end.show ? <> · {end.node}</> : undefined}
+        </span>
+      </div>
+      {renderBattleDetailLine('P1', props.p1)}
+      {renderBattleDetailLine('P2', props.p2)}
+      {props.chartHtml ? raw(props.chartHtml) : undefined}
+    </div>
+  );
+}
+
+// Renders the inline expandable detail panel inside a ladder battle history table row.
+// `P1`/`P2` always reflect actual Pokémon Showdown seats for that game (matching live slot cards,
+// replay telemetry, and the Showdown battle viewer): Game 1 seats Match P1 in `P1` with Team 1
+// and Match P2 in `P2` with Team 2; Game 2 swaps seats and teams under the identical `@pkmn/sim`
+// PRNG seed, so Match P2 sits in `P1` with Team 1 and Match P1 sits in `P2` with Team 2.
+export function renderBattleDetailNode(
+  m: arena.BattleHistoryEntry,
+  opts?: {hideLadder?: boolean; perspectiveSlot?: 'p1' | 'p2'}
+): Child {
+  const hideLadder = Boolean(opts?.hideLadder);
+  const perspectiveSlot = opts?.perspectiveSlot;
+  const {p1: p1Side, p2: p2Side} = fmt.sideDisplayLabels(m.p1, m.p2);
+  const p1Text = fmt.sideLabelText(p1Side);
+  const p2Text = fmt.sideLabelText(p2Side);
+
+  const [g1, g2] = m.games;
+  const hasReplay = Boolean(g1.logHref || g2.logHref);
+  const coarseChart = m.teamMode !== 'random';
+  const chartTitle = coarseChart
+    ? (m.teamMode === 'pools' && m.ladderStatus !== 'settling' && m.ladderStatus !== 'archived'
+      ? 'Win probability is rounded and slightly jittered on private-team ladders; ' +
+        'exact replays are published once the ladder stops accepting entries'
+      : 'Win probability is rounded and slightly jittered on private-team ladders')
+    : undefined;
+
+  const gameSpecs = [
+    {
+      title: 'Game 1',
+      game: g1,
+      swapped: false,
+      seatP1Label: p1Side,
+      seatP2Label: p2Side,
+      seatP1Won: g1.outcome === 'W',
+      seatP2Won: g1.outcome === 'L',
+      seatP1Stats: g1.p1,
+      seatP2Stats: g1.p2,
+      chartP1Name: p1Text,
+      chartP2Name: p2Text,
+      winHistory: g1.winHistory,
+    },
+    {
+      title: 'Game 2',
+      game: g2,
+      swapped: true,
+      seatP1Label: p2Side,
+      seatP2Label: p1Side,
+      seatP1Won: g2.outcome === 'L',
+      seatP2Won: g2.outcome === 'W',
+      seatP1Stats: g2.p2,
+      seatP2Stats: g2.p1,
+      chartP1Name: p2Text,
+      chartP2Name: p1Text,
+      winHistory: ai.swapWinHistory(g2.winHistory),
+    },
+  ];
+
+  return (
+    <div
+      className='battle-detail'
+      data-match-id={hasReplay ? m.id : undefined}
+      data-p1-name={hasReplay ? p1Side.name : undefined}
+      data-p2-name={hasReplay ? p2Side.name : undefined}
+      data-p1-version={hasReplay ? p1Side.version : undefined}
+      data-p2-version={hasReplay ? p2Side.version : undefined}
+      data-g1-log={g1.logHref}
+      data-g2-log={g2.logHref}
+    >
+      <div className='battle-detail-meta'>
+        <span>
+          {!hideLadder && m.ladderHref && m.ladderName && (
+            <>
+              <a href={m.ladderHref} className='subtle'>
+                <tt><strong>{m.ladderName}</strong></tt>
+              </a>
+              {' · '}
+            </>
+          )}
+          <fmt.Time epoch={m.completedAt} className='muted' />
+          {m.durationSeconds !== undefined && m.durationSeconds > 0 && (
+            <>
+              {' · '}
+              <span
+                className='muted'
+                title={m.durationEstimated ? 'Estimated match wall time' : 'Match wall time'}
+              >
+                <tt>
+                  {m.durationEstimated ? '~' : ''}
+                  {fmt.formatElapsedSeconds(m.durationSeconds)}
+                </tt>
+              </span>
+            </>
+          )}
+        </span>
+      </div>
+      <div className='battle-detail-grid'>
+        {gameSpecs.map(spec => {
+          const t1Code = fmt.formatPoolTeamCode(
+            m.p1.teamLabel, m.p1.teamAuthor, p1Text, p2Text, 'battle-detail-metric', spec.swapped
+          );
+          const t2Code = fmt.formatPoolTeamCode(
+            m.p2.teamLabel, m.p2.teamAuthor, p1Text, p2Text, 'battle-detail-metric', spec.swapped
+          );
+          const chartHtml = !spec.game.logHref
+            ? ai.renderAiWinChartHtml(spec.winHistory, {
+              integerWinPct: coarseChart,
+              compact: true,
+              title: chartTitle,
+              p1Name: spec.chartP1Name,
+              p2Name: spec.chartP2Name,
+            })
+            : '';
+          return (
+            <BattleGameCard
+              title={spec.title}
+              outcome={spec.game.outcome}
+              turns={spec.game.turns}
+              endReason={spec.game.endReason}
+              winnerLabels={{p1: p1Side, p2: p2Side}}
+              perspectiveSlot={perspectiveSlot}
+              p1={{
+                label: spec.seatP1Label,
+                won: spec.seatP1Won,
+                teamCode: t1Code,
+                pokemon: spec.seatP1Stats.pokemon,
+                telemetry: spec.seatP1Stats,
+              }}
+              p2={{
+                label: spec.seatP2Label,
+                won: spec.seatP2Won,
+                teamCode: t2Code,
+                pokemon: spec.seatP2Stats.pokemon,
+                telemetry: spec.seatP2Stats,
+              }}
+              chartHtml={chartHtml}
+            />
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+export function battleInlineDetailHtml(
+  m: arena.BattleHistoryEntry,
+  opts?: {hideLadder?: boolean; perspectiveSlot?: 'p1' | 'p2'}
+): string {
+  return String(renderBattleDetailNode(m, opts));
+}
+
+export function renderBattleHistoryRowPair(opts: {
+  match: arena.BattleHistoryEntry;
+  nowSec: number;
+  ladderMeta: Readonly<Record<string, LadderMetaEntry>>;
+  resolveHref: fmt.AgentHrefResolver;
+  expanded?: boolean;
+}): Child {
+  const {match: m, nowSec, ladderMeta, resolveHref, expanded = false} = opts;
+  const r = fmt.renderMatchOutcomeDisplay(m.category);
+  const mKey = ladderMeta[m.ladderId]?.key ?? ladderMeta[m.slot]?.key ?? m.slot;
+  const p1Href = resolveHref(m.p1.slug, m.p1.name, mKey);
+  const p2Href = resolveHref(m.p2.slug, m.p2.name, mKey);
+
+  const [g1, g2] = m.games;
+  const b1 = Math.round(Math.min(g1.p1.bankSeconds, g2.p1.bankSeconds));
+  const b2 = Math.round(Math.min(g1.p2.bankSeconds, g2.p2.bankSeconds));
+  const reasonSuffix =
+    fmt.isAbnormalEndReason(g1.endReason) || fmt.isAbnormalEndReason(g2.endReason)
+      ? ` · End: ${g1.endReason}/${g2.endReason}`
+      : '';
+  const cpuSuffix = m.p1.cpuCores !== undefined && m.p2.cpuCores !== undefined
+    ? ` · ${m.p1.cpuCores.toFixed(1)}/${m.p2.cpuCores.toFixed(1)} CPU`
+    : '';
+  const hasGpu =
+    (m.p1.gpuPercent !== undefined && Math.round(m.p1.gpuPercent) > 0) ||
+    (m.p2.gpuPercent !== undefined && Math.round(m.p2.gpuPercent) > 0);
+  const gpuSuffix = hasGpu
+    ? ` · ${Math.round(m.p1.gpuPercent ?? 0)}%/${Math.round(m.p2.gpuPercent ?? 0)}% GPU`
+    : '';
+  const tip =
+    `${m.category} · ${Math.round(m.p1.meanTurnMillis)}ms/` +
+    `${Math.round(m.p2.meanTurnMillis)}ms · Bank ${b1}s/${b2}s · RAM ` +
+    `${Math.round(m.p1.peakRam).toLocaleString('en-US')}M/` +
+    `${Math.round(m.p2.peakRam).toLocaleString('en-US')}M` +
+    `${cpuSuffix}${gpuSuffix}${reasonSuffix}`;
+
+  const rel = fmt.formatRelativeTime(nowSec, m.completedAt);
+  return (
+    <>
+      <tr
+        id={m.id}
+        className={expanded ? 'battle-row expanded' : 'battle-row'}
+        data-fmt={m.slot}
+        tabIndex={0}
+        aria-expanded={expanded ? 'true' : 'false'}
+      >
+        <td>
+          <span className='battle-toggle' aria-hidden='true'>{'\u25b8'}</span>
+          <code>{m.id}</code>
+        </td>
+        <td>
+          {fmt.renderAgentLink(m.p1.name, p1Href, r.p1Win)}{' '}
+          <code className='muted'>{m.p1.version}</code>
+          {fmt.renderEloDeltaNode(m.p1)}
+        </td>
+        <td>
+          {fmt.renderAgentLink(m.p2.name, p2Href, r.p2Win)}{' '}
+          <code className='muted'>{m.p2.version}</code>
+          {fmt.renderEloDeltaNode(m.p2)}
+        </td>
+        <td className='center' title={tip}>{r.node}</td>
+        <td
+          className='num muted'
+          data-ts={m.completedAt}
+          {...fmt.localizedTitle([{epoch: m.completedAt}])}
+        >
+          {rel}
+        </td>
+      </tr>
+      <tr
+        className={expanded ? 'battle-detail-row' : 'battle-detail-row hide'}
+        data-detail-for={m.id}
+      >
+        <td colSpan={5}>{renderBattleDetailNode(m)}</td>
+      </tr>
+    </>
+  );
+}
+
+function renderLiveGame1Side(opts: {
+  key: 'p1' | 'p2';
+  live: arena.LiveMatch;
+  matchLabels: {p1: fmt.SideDisplayLabel; p2: fmt.SideDisplayLabel};
+  side: arena.LiveGameSummarySide;
+  won: boolean;
+  ladderKey?: string;
+  resolveHref: fmt.AgentHrefResolver;
+}): Child {
+  const {key, live, matchLabels, side, won, ladderKey, resolveHref} = opts;
+  const slotMeta = live[key];
+  const ramText = `${Math.round(side.ram).toLocaleString('en-US')} MiB`;
+  const href = resolveHref(slotMeta.slug, slotMeta.name, ladderKey);
+  const hasInit = side.initMillis !== undefined;
+  const hasTp = side.teamPreviewMillis !== undefined;
+  return (
+    <div className='live-g1-side'>
+      <div className='live-g1-top'>
+        <span>
+          <tt>{key.toUpperCase()}</tt> {fmt.renderAgentLink(slotMeta.name, href, won)}{' '}
+          <code className='muted'>{slotMeta.version}</code>
+        </span>
+        {fmt.renderPokemonOrbsNode(side.pokemon)}
+      </div>
+      <div className='live-g1-telemetry'>
+        <span className='telemetry-group'>
+          <span>
+            <tt>{Math.round(side.meanTurnMillis)} ms/turn</tt>
+            {(hasInit || hasTp) && (
+              <>
+                {' '}
+                <span className='muted'>
+                  (
+                  {hasInit && <><tt>{Math.round(side.initMillis!)} ms</tt> init</>}
+                  {hasInit && hasTp && ' · '}
+                  {hasTp && <><tt>{Math.round(side.teamPreviewMillis!)} ms</tt> preview</>}
+                  )
+                </span>
+              </>
+            )}
+          </span>
+          <span>Bank: <tt>{Math.round(side.bankSeconds)}s</tt></span>
+        </span>
+        <span className='telemetry-group'>
+          <span title='XNU ri_phys_footprint (14 GiB limit)'>
+            RAM: <tt>{ramText}</tt>
+          </span>
+          {side.cpuCores !== undefined && side.cpuCores > 0 && (
+            <span title='Host-measured CPU utilization (effective cores)'>
+              <tt>{side.cpuCores.toFixed(1)}</tt> CPU
+            </span>
+          )}
+          {side.gpuPercent !== undefined && Math.round(side.gpuPercent) > 0 && (
+            <span title='Host-measured Metal GPU utilization'>
+              <tt>{Math.round(side.gpuPercent)}%</tt> GPU
+            </span>
+          )}
+        </span>
+        {fmt.formatPoolTeamCode(
+          side.team,
+          side.teamAuthor,
+          fmt.sideLabelText(matchLabels.p1),
+          fmt.sideLabelText(matchLabels.p2),
+          undefined,
+          false
+        )}
+      </div>
+    </div>
+  );
+}
+
+function renderLiveGame1Summary(
+  live: arena.LiveMatch,
+  matchLabels: {p1: fmt.SideDisplayLabel; p2: fmt.SideDisplayLabel},
+  ladderKey: string | undefined,
+  resolveHref: fmt.AgentHrefResolver
+): Child {
+  const g1 = live.game1Summary;
+  if (!g1) return undefined;
+  const g1Outcome: 'W' | 'L' | 'T' =
+    g1.winnerSlot === 'p1' ? 'W' : g1.winnerSlot === 'p2' ? 'L' : 'T';
+  const winnerNode = fmt.formatGameWinnerNode(g1Outcome, matchLabels.p1, matchLabels.p2);
+  const end = g1.endReason ? fmt.formatEndReasonNode(g1.endReason) : undefined;
+  return (
+    <div className='live-g1' id='live-g1'>
+      <div className='live-g1-head'>
+        <span className='live-g1-label'>Game 1</span>
+        <span>
+          {winnerNode} · <tt>{g1.turns} turns</tt>
+          {end?.show ? <> · {end.node}</> : undefined}
+        </span>
+      </div>
+      {g1.p1 && g1.p2 ? (
+        <div className='live-g1-grid'>
+          {renderLiveGame1Side({
+            key: 'p1',
+            live,
+            matchLabels,
+            side: g1.p1,
+            won: g1.winnerSlot === 'p1',
+            ladderKey,
+            resolveHref,
+          })}
+          {renderLiveGame1Side({
+            key: 'p2',
+            live,
+            matchLabels,
+            side: g1.p2,
+            won: g1.winnerSlot === 'p2',
+            ladderKey,
+            resolveHref,
+          })}
+        </div>
+      ) : undefined}
+    </div>
+  );
+}
+
+function renderLiveSlotCard(opts: {
+  key: 'p1' | 'p2';
+  live: arena.LiveMatch;
+  seats: LiveDisplaySeats;
+  matchLabels: {p1: fmt.SideDisplayLabel; p2: fmt.SideDisplayLabel};
+  nowSec: number;
+  ladderKey?: string;
+  resolveHref: fmt.AgentHrefResolver;
+}): Child {
+  const {key, live, seats, matchLabels, nowSec, ladderKey, resolveHref} = opts;
+  const slotData = seats[key];
+  const isInit = live.phase === 'init';
+  const isPreview = live.phase === 'preview';
+  const isRunning = seats.activeSlot === key;
+  const otherKey = key === 'p1' ? 'p2' : 'p1';
+  const timer = fmt.timerSettingsForFormat(live.format);
+  const elapsed = isRunning ? Math.max(0, nowSec - live.turnStartedAt) : 0;
+  const pausedTurnMax = isPreview ? timer.maxFirstTurnSeconds : timer.maxPerTurnSeconds;
+  const budget = isRunning
+    ? Math.round(live.turnBudgetSeconds)
+    : (isInit ? 60 : Math.min(Math.round(slotData.bankSeconds), pausedTurnMax));
+  const bank = isRunning && !isInit && !(timer.timeoutAutoChoose && isPreview)
+    ? Math.max(0, Math.round(slotData.bankSeconds - elapsed))
+    : Math.round(slotData.bankSeconds);
+  const inc = Math.round(live.incrementSeconds);
+  const ramPct = ((slotData.ram / 14336) * 100).toFixed(1);
+  const href = resolveHref(slotData.slug, slotData.name, ladderKey);
+
+  const badge = isRunning ? (
+    <span
+      className='state-running'
+      id={`state-${key}`}
+      title={isInit
+        ? 'Initializing (waiting for /ready within 60s grace)'
+        : 'Currently executing (SIGCONT)'}
+    >
+      {'\u25cf'} {isInit ? 'INITIALIZING' : 'RUNNING'}
+    </span>
+  ) : (
+    <span
+      className='state-paused'
+      id={`state-${key}`}
+      title={`Frozen by kernel SIGSTOP while ${otherKey.toUpperCase()} computes`}
+    >
+      PAUSED
+    </span>
+  );
+
+  const timerTitle = timer.timeoutAutoChoose
+    ? `60s /ready init grace + Pokémon Showdown VGC Timer: ${timer.startingSeconds}s Your Time, ` +
+      `${timer.maxFirstTurnSeconds}s preview, ${timer.maxPerTurnSeconds}s/turn`
+    : `60s /ready init grace + Pokémon Showdown RoomBattleTimer: ${timer.startingSeconds}s ` +
+      `max bank, ${timer.graceSeconds}s grace, +${inc}s/turn`;
+  const stepLabel = isInit ? 'Init' : 'Turn';
+  const turnCls = isRunning ? 'yes' : 'muted';
+  const ramText = `${Math.round(slotData.ram).toLocaleString('en-US')} MiB`;
+
+  return (
+    <div className={`slot-card ${isRunning ? 'running' : 'paused'}`} id={`slot-${key}`}>
+      <div className='slot-top'>
+        <span>
+          <tt>{key.toUpperCase()}</tt> {fmt.renderAgentLink(slotData.name, href, true)}{' '}
+          <code className='muted'>{slotData.version}</code>
+        </span>
+        {fmt.renderPokemonOrbsNode(slotData.pokemon)}
+        {badge}
+      </div>
+      <div className='slot-timers' title={timerTitle}>
+        <span>
+          {stepLabel}: <strong id={`turn-${key}`} className={turnCls}>{elapsed}s</strong>{' '}
+          <span className='muted'>/ {budget}s</span>
+        </span>
+        <span>
+          Bank: <strong id={`bank-${key}`}>{bank}s</strong>
+          {inc > 0 && <>{' '}<span className='muted'>(+{inc}s/turn)</span></>}
+        </span>
+      </div>
+      <div className='slot-telemetry'>
+        <span className='telemetry-group'>
+          <span>Last: <tt>{Math.round(slotData.lastTurnMillis)} ms</tt></span>
+          <span>Mean: <tt>{Math.round(slotData.meanTurnMillis)} ms/turn</tt></span>
+        </span>
+        <span className='telemetry-group'>
+          <span title='XNU ri_phys_footprint (14 GiB limit)'>
+            RAM: <tt>{ramText}</tt> ({ramPct}%)
+          </span>
+          {slotData.cpuCores !== undefined && slotData.cpuCores > 0 && (
+            <span title='Host-measured CPU utilization (effective cores)'>
+              <tt>{slotData.cpuCores.toFixed(1)}</tt> CPU
+            </span>
+          )}
+          {slotData.gpuPercent !== undefined && Math.round(slotData.gpuPercent) > 0 && (
+            <span title='Host-measured Metal GPU utilization'>
+              <tt>{Math.round(slotData.gpuPercent)}%</tt> GPU
+            </span>
+          )}
+        </span>
+        {fmt.formatPoolTeamCode(
+          slotData.team,
+          slotData.teamAuthor,
+          fmt.sideLabelText(matchLabels.p1),
+          fmt.sideLabelText(matchLabels.p2),
+          undefined,
+          seats.swapped
+        )}
+      </div>
+      {(live.p1.info || live.p2.info) && (
+        <div
+          className='slot-ai'
+          title={live.coarseTelemetry
+            ? 'Live telemetry is rounded and slightly jittered on private-team ladders; ' +
+              'exact stats are recorded after the game'
+            : undefined}
+        >
+          {raw(
+            ai.renderAiStatsHtml(key, slotData.info, {integerWinPct: Boolean(live.coarseTelemetry)})
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function renderLiveIdleMessage(
+  liveDoc: arena.LiveDocument | undefined,
+  resolveHref: fmt.AgentHrefResolver
+): Child {
+  const smoke = liveDoc?.smokeTesting;
+  const idleBody: Child = liveDoc?.stale
+    ? 'No active heartbeat — Arena is offline or idle.'
+    : smoke
+      ? (
+        <>
+          <span className='yes'>{'\u25cf'}</span> Testing a submission for{' '}
+          {fmt.renderAgentLink(smoke.name, resolveHref(smoke.slug, smoke.name), true)}
+          {' — ladder battles will resume shortly.'}
+        </>
+      )
+      : 'No battle currently running — Arena is idle.';
+  return (
+    <>
+      {idleBody}
+      {liveDoc?.runningTournament ? (
+        <>
+          {' · '}
+          <a href={liveDoc.runningTournament.href} className='subtle'>
+            <strong>{'\u25cf'} Watch {liveDoc.runningTournament.name} live</strong>
+          </a>
+        </>
+      ) : undefined}
+    </>
+  );
+}
+
+export function renderLivePanelInnerNode(opts: {
+  liveDoc: arena.LiveDocument | undefined;
+  nowSec: number;
+  resolveHref: fmt.AgentHrefResolver;
+  ladderMeta?: Readonly<Record<string, LadderMetaEntry>>;
+  matchIdHref?: string;
+  hidePickReason?: boolean;
+  aiMetric?: ai.AiChartMetric;
+}): Child {
+  const {liveDoc, nowSec, resolveHref, ladderMeta = {}, matchIdHref, hidePickReason, aiMetric} =
+    opts;
+  if (!liveDoc?.live || liveDoc.stale) {
+    return (
+      <div className='live-idle muted'>
+        {renderLiveIdleMessage(liveDoc, resolveHref)}
+      </div>
+    );
+  }
+
+  const l = liveDoc.live;
+  const hbAge = Math.max(0, nowSec - liveDoc.updatedAt);
+  const liveLadder = ladderMeta[l.ladderId] ?? (l.slot ? ladderMeta[l.slot] : undefined);
+  const liveKey = liveLadder?.key ?? l.slot;
+  const seats = liveDisplaySeats(l);
+  const matchLabels = fmt.sideDisplayLabels(l.p1, l.p2);
+  const seatLabels = seats.swapped
+    ? {p1: matchLabels.p2, p2: matchLabels.p1}
+    : matchLabels;
+  const liveAiHtml = ai.renderAiPanelHtml(
+    seatLabels.p1.name,
+    seatLabels.p2.name,
+    seats.p1.info,
+    seats.p2.info,
+    seats.winHistory,
+    {
+      showStrip: false,
+      activeTurn: l.turn,
+      integerWinPct: Boolean(l.coarseTelemetry),
+      metric: aiMetric,
+      p1Version: seatLabels.p1.version,
+      p2Version: seatLabels.p2.version,
+    }
+  );
+
+  return (
+    <>
+      <div className='live-header'>
+        <span>
+          <BattleGameHeader
+            ladder={liveLadder}
+            matchId={l.matchId}
+            matchIdHref={matchIdHref}
+            game={l.game}
+            totalGames={2}
+            step={formatLiveStepNode(l)}
+          />
+        </span>
+        <span className='muted'>
+          {l.startedAt !== undefined && l.startedAt > 0 && (
+            <>
+              <span {...fmt.localizedTitle([{prefix: 'Started ', epoch: l.startedAt}])}>
+                Elapsed <tt id='live-elapsed'>
+                  {fmt.formatElapsedSeconds(Math.max(0, nowSec - l.startedAt))}
+                </tt>
+              </span>
+              {' · '}
+            </>
+          )}
+          Heartbeat <tt>#{l.heartbeatSeq}</tt> (<tt id='hb-age'>{hbAge}s</tt> ago)
+        </span>
+      </div>
+      {renderLiveGame1Summary(l, matchLabels, liveKey, resolveHref)}
+      <div className='slots-grid'>
+        {renderLiveSlotCard({
+          key: 'p1', live: l, seats, matchLabels, nowSec, ladderKey: liveKey, resolveHref,
+        })}
+        {renderLiveSlotCard({
+          key: 'p2', live: l, seats, matchLabels, nowSec, ladderKey: liveKey, resolveHref,
+        })}
+      </div>
+      {liveAiHtml ? (
+        <div className='ai-panel' data-ai-metric={aiMetric}>{raw(liveAiHtml)}</div>
+      ) : undefined}
+      {!hidePickReason && l.pick && fmt.renderPickReason(l.pick)}
+    </>
+  );
+}
+
+export function renderFocusLockedParts(opts: {
+  state: arena.LiveDocument | undefined;
+  shownLive: arena.LiveMatch;
+  viewerPlaybackState: string;
+  hasViewerLines: (l: arena.LiveMatch | undefined) => boolean;
+  ladderMeta: Readonly<Record<string, LadderMetaEntry>>;
+  resolveHref: fmt.AgentHrefResolver;
+}): {tickerInfoHtml: string; btnLabel: string; replayHeadHtml: string} {
+  const {state, shownLive, viewerPlaybackState, hasViewerLines, ladderMeta, resolveHref} = opts;
+  const l = state && !state.stale ? state.live : undefined;
+  let tickerInfoHtml: string;
+  let btnLabel: string;
+  if (l) {
+    const sameMatch = l.matchId === shownLive.matchId;
+    const liveLadder = ladderMeta[l.ladderId] ?? (l.slot ? ladderMeta[l.slot] : undefined);
+    const liveLabels = fmt.sideDisplayLabels(l.p1, l.p2);
+    const liveSeats = l.game === 2
+      ? {p1: liveLabels.p2, p2: liveLabels.p1}
+      : liveLabels;
+    tickerInfoHtml = String(
+      <>
+        <span className='live-pill'>{'\u25cf'} LIVE</span>
+        <span>
+          <BattleGameHeader
+            ladder={liveLadder}
+            matchId={l.matchId}
+            game={l.game}
+            totalGames={2}
+            step={formatLiveStepNode(l)}
+            seats={liveSeats}
+          />
+        </span>
+      </>
+    );
+    btnLabel = hasViewerLines(l)
+      ? (sameMatch ? `Jump to live (Game ${l.game}) →` : 'Jump to live →')
+      : 'Return to live →';
+  } else {
+    tickerInfoHtml = String(
+      <span className='muted'>{renderLiveIdleMessage(state, resolveHref)}</span>
+    );
+    btnLabel = 'Return to live →';
+  }
+
+  const shownLadder =
+    ladderMeta[shownLive.ladderId] ?? (shownLive.slot ? ladderMeta[shownLive.slot] : undefined);
+  const shownLabels = fmt.sideDisplayLabels(shownLive.p1, shownLive.p2);
+  const shownSeats = shownLive.game === 2
+    ? {p1: shownLabels.p2, p2: shownLabels.p1}
+    : shownLabels;
+  const replayLabel = viewerPlaybackState === 'finished' ? 'Replay finished' : 'Replay';
+  const replayHeadHtml = String(
+    <span>
+      <BattleGameHeader
+        prefix={<strong>{replayLabel}</strong>}
+        ladder={shownLadder}
+        matchId={shownLive.matchId}
+        game={shownLive.game}
+        totalGames={2}
+        seats={shownSeats}
+      />
+    </span>
+  );
+  return {tickerInfoHtml, btnLabel, replayHeadHtml};
+}
