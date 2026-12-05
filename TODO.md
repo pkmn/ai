@@ -327,3 +327,53 @@ day-0 thundering herd from idle/parked projects:
      bottom-ranked veterans' `±30`/`±20` ETAs compared to a static field, (b) idle projects
      outside the activity window never spawn day-0 newcomers, and (c) `projectArenaEloPrecision`
      stays under ~10 ms for 5 ladders × 20 active agents.
+
+---
+
+## 17. Client UI (`static/ui/`) Consolidation & Simplification
+
+Isomorphic bundling (`server/bundle.ts` + `static/ui/`) eliminated SSR-vs-client markup and solver
+duplication across dynamic pages, leaving ~5.8k lines of browser controller code (`static/ui/client-*.ts`)
+that was moved mostly 1:1 out of inline `<script>` template strings. Follow-up passes to cut
+remaining duplication and boilerplate inside `static/ui/` and `server/`:
+
+1. **Factor out repeated inline-confirmation builders in `static/ui/client-admin.ts`:**
+   - The `retire`, `discard`, `wipe`/`wipe-pool`, and `quarantine` action handlers (~185 lines)
+     each manually hide sibling buttons, construct `confirmBtn`/`cancelBtn` (and optional reason
+     input), wire `cleanup()`, disable buttons during `postJson`, and reload or surface errors.
+   - Extract one `mountInlineConfirm({group, confirmLabel, danger, reasonPlaceholder?, onConfirm})`
+     helper and share `postJson` across `client-admin.ts`, `client-account.ts`, and
+     `client-survey.ts`.
+2. **Convert `static/ui/client-stats.ts` string-built SVG & table rows to TSX (`static/ui/stats.tsx`):**
+   - `renderThroughput`, `renderScatter`, and `renderAgents` (~370 lines) still build raw HTML/SVG
+     strings via string concatenation instead of reusing `static/dom.ts` JSX and `fmt.renderAgentLink`.
+   - Move them to typed TSX components in `static/ui/stats.tsx` (and optionally SSR the default
+     `All` tab in `server/stats.tsx` so `/arena/stats/` renders immediately before JS runs).
+3. **Share precision curve interpolation between `server/ratings.ts` and `static/ui/client-profile.ts`:**
+   - The custom CI input handler in `static/ui/client-profile.ts` (`precision-ci-input`, ~75 lines)
+     re-implements piecewise inverse-variance (`1 / se^2`) interpolation and tail extrapolation over
+     serialized curve points.
+   - Extract that interpolation into a pure exported helper in `server/ratings.ts` and import it
+     directly from `client-profile.ts` (matching how `static/ui/matchmaking.tsx` reuses
+     `server/ratings.ts` directly).
+4. **Consolidate repeated DOM/SSE controller plumbing across `static/ui/client-*.ts`:**
+   - **Expandable table rows:** Unify click + `Enter`/`Space` toggle delegation duplicated across
+     `toggleVersionRow` (`client-profile.ts`), `toggleProjectRow` (`client-admin.ts`), queue detail
+     rows (`client-matchmaking.ts`), and `bindBattleTableInteractions` (`viewer-bridge.ts`).
+   - **Relative & localized timestamp sweeps:** Share the periodic `td[data-ts]` relative-time
+     refresher (`client-battles.ts`, `client-profile.ts`, `client-tournament.ts`) and localized
+     `<time data-epoch>` DOM sweeper (`localizeNode` in `client-admin.ts` and static page scripts).
+   - **SSE lifecycle & background catch-up:** Consolidate `EventSource` setup, polling fallback,
+     and `visibilitychange`/`pageshow` reconnect handling across `client-battles.ts`,
+     `client-tournament.ts`, `client-account.ts`, and `client-admin.ts`.
+5. **Remove remaining `util.raw(render.formatAgentLink(...))` bridges in `server/`:**
+   - Replace the 13 `util.raw(render.formatAgentLink(...))` calls in `server/tournaments.tsx` (plus
+     the remaining call sites in `server/profile.tsx` and `server/render.tsx`) with direct
+     `fmt.renderAgentLink(...)` JSX nodes, then delete `formatAgentLink` and redundant pass-through
+     re-exports in `server/render.tsx`.
+6. **Evaluate external content-hashed UI bundles vs. inline `<script>` embedding (`server/bundle.ts`):**
+   - `bundleClient(entryName)` currently inlines each minified IIFE into SSR HTML (zero extra RTTs,
+     zero Nginx config changes, transparent to `tmpPublic` tests). If HTML payload size becomes
+     meaningful on mobile, consider serving content-hashed `/arena/assets/<entry>-<hash>.js` with
+     `Cache-Control: public, max-age=31536000, immutable` (or esbuild code-splitting for shared
+     chunks like `format.tsx` and `ratings.ts`).
