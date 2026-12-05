@@ -1206,64 +1206,20 @@ export function countStagedVersions(db: DatabaseSync): number {
 // Attributes a version's smoke run to the 24h window via `smoke_diagnostics.created_at` when
 // diagnostic games were recorded (catching queued builds submitted >24h ago that ran today),
 // falling back to `submitted_at` for unpack/checksum failures or runs without diagnostic rows.
-const RAN_24H_SQL = `
-  CASE
-    WHEN av.smoke_status != 'pending'
-      AND (
-        av.smoke_status != 'quarantined'
-        OR av.smoke_duration_millis IS NOT NULL
-        OR av.activated_at IS NOT NULL
-        OR EXISTS (SELECT 1 FROM smoke_diagnostics sd WHERE sd.version_id = av.id)
-      )
-      AND (
-        EXISTS (
-          SELECT 1 FROM smoke_diagnostics sd
-          WHERE sd.version_id = av.id AND sd.created_at >= ?
-        )
-        OR (
-          av.submitted_at >= ?
-          AND NOT EXISTS (SELECT 1 FROM smoke_diagnostics sd WHERE sd.version_id = av.id)
-        )
-      )
-    THEN 1 ELSE 0
-  END
-`;
-
 export function getSubmissionAdminSummary(
   db: DatabaseSync,
   now = Math.floor(Date.now() / 1000)
 ): SubmissionAdminSummary {
   const cutoff = now - 86400;
-  const row = db.prepare(`
-    WITH runs AS (
-      SELECT
-        av.smoke_status,
-        av.submitted_at,
-        av.activated_at,
-        ${RAN_24H_SQL} AS ran_24h
-      FROM agent_versions av
-    )
+  const countsRow = db.prepare(`
     SELECT
       COALESCE(SUM(CASE WHEN submitted_at >= ? THEN 1 ELSE 0 END), 0) AS submitted_24h,
-      COALESCE(SUM(ran_24h), 0) AS smoke_runs_24h,
-      COALESCE(SUM(CASE WHEN ran_24h = 1 AND smoke_status != 'failed' THEN 1 ELSE 0 END), 0)
-        AS smoke_passed_24h,
-      COALESCE(SUM(CASE WHEN ran_24h = 1 AND smoke_status = 'failed' THEN 1 ELSE 0 END), 0)
-        AS smoke_failed_24h,
-      COALESCE(SUM(CASE WHEN ran_24h = 1 AND smoke_status = 'discarded' THEN 1 ELSE 0 END), 0)
-        AS smoke_discarded_24h,
-      COALESCE(SUM(CASE WHEN activated_at >= ? THEN 1 ELSE 0 END), 0) AS activated_24h,
       COALESCE(SUM(CASE WHEN smoke_status = 'pending' THEN 1 ELSE 0 END), 0) AS pending_count,
       COALESCE(SUM(CASE WHEN smoke_status = 'staged' THEN 1 ELSE 0 END), 0) AS staged_count,
       COALESCE(SUM(CASE WHEN activated_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS total_activated
-    FROM runs
-  `).get(cutoff, cutoff, cutoff, cutoff) as {
+    FROM agent_versions
+  `).get(cutoff) as {
     submitted_24h: number;
-    smoke_runs_24h: number;
-    smoke_passed_24h: number;
-    smoke_failed_24h: number;
-    smoke_discarded_24h: number;
-    activated_24h: number;
     pending_count: number;
     staged_count: number;
     total_activated: number;
@@ -1272,36 +1228,47 @@ export function getSubmissionAdminSummary(
     'SELECT COUNT(*) AS count FROM smoke_diagnostics WHERE created_at >= ?'
   ).get(cutoff) as {count: number};
   const recentRows = db.prepare(`
-    WITH runs AS (
-      SELECT
-        av.id,
-        a.name AS agent_name,
-        av.version,
-        av.smoke_status,
-        av.activated_at,
-        COALESCE(
-          (SELECT MAX(sd.created_at) FROM smoke_diagnostics sd WHERE sd.version_id = av.id),
-          av.submitted_at
-        ) AS run_at,
-        ${RAN_24H_SQL} AS ran_24h
-      FROM agent_versions av
-      JOIN agents a ON a.id = av.agent_id
-    )
-    SELECT id, agent_name, version, smoke_status, activated_at, run_at, ran_24h
-    FROM runs
-    WHERE ran_24h = 1 OR activated_at >= ?
+    SELECT
+      av.id,
+      a.name AS agent_name,
+      av.version,
+      av.smoke_status,
+      av.smoke_duration_millis,
+      av.submitted_at,
+      av.activated_at,
+      (SELECT MAX(sd.created_at) FROM smoke_diagnostics sd WHERE sd.version_id = av.id)
+        AS max_diag_at
+    FROM agent_versions av
+    JOIN agents a ON a.id = av.agent_id
+    WHERE av.activated_at >= ?
+      OR av.submitted_at >= ?
+      OR av.id IN (SELECT version_id FROM smoke_diagnostics WHERE created_at >= ?)
   `).all(cutoff, cutoff, cutoff) as Array<{
     id: number;
     agent_name: string;
     version: string;
     smoke_status: SmokeStatus;
+    smoke_duration_millis: number | null;
+    submitted_at: number;
     activated_at: number | null;
-    run_at: number;
-    ran_24h: number;
+    max_diag_at: number | null;
   }>;
   const recentRuns = recentRows
-    .filter(r => r.ran_24h === 1)
-    .sort((a, b) => b.run_at - a.run_at || b.id - a.id)
+    .filter(r => {
+      if (r.smoke_status === 'pending') return false;
+      const hasRun =
+        r.smoke_status !== 'quarantined' ||
+        r.smoke_duration_millis !== null ||
+        r.activated_at !== null ||
+        r.max_diag_at !== null;
+      if (!hasRun) return false;
+      return r.max_diag_at !== null ? r.max_diag_at >= cutoff : r.submitted_at >= cutoff;
+    })
+    .sort((a, b) => {
+      const aAt = a.max_diag_at ?? a.submitted_at;
+      const bAt = b.max_diag_at ?? b.submitted_at;
+      return bAt - aAt || b.id - a.id;
+    })
     .map(r => ({
       agentName: r.agent_name,
       version: r.version,
@@ -1314,17 +1281,28 @@ export function getSubmissionAdminSummary(
       agentName: r.agent_name,
       version: r.version,
     }));
+  let smokePassed24h = 0;
+  let smokeFailed24h = 0;
+  let smokeDiscarded24h = 0;
+  for (const r of recentRuns) {
+    if (r.smokeStatus === 'failed') {
+      smokeFailed24h++;
+    } else {
+      smokePassed24h++;
+      if (r.smokeStatus === 'discarded') smokeDiscarded24h++;
+    }
+  }
   return {
-    submitted24h: Number(row.submitted_24h),
-    smokeRuns24h: Number(row.smoke_runs_24h),
-    smokePassed24h: Number(row.smoke_passed_24h),
-    smokeFailed24h: Number(row.smoke_failed_24h),
-    smokeDiscarded24h: Number(row.smoke_discarded_24h),
-    activated24h: Number(row.activated_24h),
+    submitted24h: Number(countsRow.submitted_24h),
+    smokeRuns24h: recentRuns.length,
+    smokePassed24h,
+    smokeFailed24h,
+    smokeDiscarded24h,
+    activated24h: recentActivated.length,
     diagnosticGames24h: Number(gamesRow.count),
-    pendingCount: Number(row.pending_count),
-    stagedCount: Number(row.staged_count),
-    totalActivated: Number(row.total_activated),
+    pendingCount: Number(countsRow.pending_count),
+    stagedCount: Number(countsRow.staged_count),
+    totalActivated: Number(countsRow.total_activated),
     recentRuns,
     recentActivated,
   };
