@@ -2704,7 +2704,7 @@ describe('SSR cache invalidation', () => {
       // Game 2 swaps Showdown seats: P1 = Match Player 2 (Jaxcalibur) with Team 1 (unknown,
       // redacted) & Match P2 telemetry; P2 = Match Player 1 (Foul Play) with Team 2 (known to
       // Foul Play, who is Game 2 Showdown P2 -> `Team: P2 Known`) & Match P1 telemetry.
-      const g2Start = battlesIndex.indexOf('Game 2"');
+      const g2Start = battlesIndex.indexOf('<span>Game 2</span>');
       const g2End = battlesIndex.indexOf('</div></div></div></td>', g2Start);
       const g2Html = battlesIndex.slice(g2Start, g2End);
       expect(g2Html).toMatch(
