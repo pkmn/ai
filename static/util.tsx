@@ -4,9 +4,66 @@ import * as http from 'http';
 import * as path from 'path';
 
 import {Child, Component, Fragment, Html, escapeHtml, h, raw} from './dom';
+import {
+  LocalizedTitleAttrs,
+  LocalizedTitlePart,
+  PaginatedTable,
+  PaginatedTableProps,
+  ParsedPoolTeamLabel,
+  TABLE_PAGE_SIZE,
+  TablePager,
+  TablePagerProps,
+  Time,
+  TimeFormat,
+  TimeProps,
+  formatElapsedSeconds,
+  formatUtc,
+  formatUtcDate,
+  formatUtcDateTime,
+  formatUtcTimestamp,
+  localizedTitle,
+  parsePoolTeamLabel,
+  renderSpeciesMinispriteNodes,
+  renderSpeciesMinisprites,
+  speciesToMinispriteAbbr,
+  speciesToMinispriteSlug,
+  toID,
+} from './ui/format';
 
-export type {Child, Component};
-export {Fragment, Html, escapeHtml, h, raw};
+export type {
+  Child,
+  Component,
+  LocalizedTitleAttrs,
+  LocalizedTitlePart,
+  PaginatedTableProps,
+  ParsedPoolTeamLabel,
+  TablePagerProps,
+  TimeFormat,
+  TimeProps,
+};
+export {
+  Fragment,
+  Html,
+  PaginatedTable,
+  TABLE_PAGE_SIZE,
+  TablePager,
+  Time,
+  escapeHtml,
+  formatElapsedSeconds,
+  formatUtc,
+  formatUtcDate,
+  formatUtcDateTime,
+  formatUtcTimestamp,
+  h,
+  localizedTitle,
+  parsePoolTeamLabel,
+  raw,
+  renderSpeciesMinispriteNodes,
+  renderSpeciesMinisprites,
+  speciesToMinispriteAbbr,
+  speciesToMinispriteSlug,
+  toID,
+};
 
 export const ROOT = path.basename(path.dirname(__dirname)) === 'build'
   ? path.join(__dirname, '..', '..')
@@ -25,8 +82,6 @@ export const slugify = (s: string) =>
     .replace(/^-+/, '')
     .replace(/-+$/, '');
 
-export const toID = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, '');
-
 export function safeJson(value: unknown): string {
   return JSON.stringify(value).replace(/</g, '\\u003c').replace(/-->/g, '--\\u003e');
 }
@@ -38,19 +93,6 @@ export const TEAM_HASH_LEN = 12;
 export function hashTeam(packedCanonicalTeam: string): string {
   return crypto.createHash('sha256').update(packedCanonicalTeam).digest('hex')
     .slice(0, TEAM_HASH_LEN);
-}
-
-export interface ParsedPoolTeamLabel {
-  knownTo?: 'P1' | 'P2';
-  hash?: string;
-}
-
-export function parsePoolTeamLabel(label: string | undefined): ParsedPoolTeamLabel {
-  if (!label) return {};
-  if (label === 'P1' || label === 'P2') return {knownTo: label};
-  if (label.startsWith('P1:')) return {knownTo: 'P1', hash: label.slice(3) || undefined};
-  if (label.startsWith('P2:')) return {knownTo: 'P2', hash: label.slice(3) || undefined};
-  return {hash: label};
 }
 
 // Version labels are capped at 12 characters and must start with an ASCII alphanumeric character
@@ -272,115 +314,6 @@ export function copyFileAtomic(srcPath: string, destPath: string) {
   }
 }
 
-export function formatUtcDate(epochSeconds: number): string {
-  return new Date(epochSeconds * 1000).toISOString().slice(0, 10);
-}
-
-export function formatUtcDateTime(epochSeconds: number): string {
-  const iso = new Date(epochSeconds * 1000).toISOString();
-  return `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`;
-}
-
-export function formatUtcTimestamp(epochSeconds: number): string {
-  const iso = new Date(epochSeconds * 1000).toISOString();
-  return `${iso.slice(0, 10)} ${iso.slice(11, 19)} UTC`;
-}
-
-export type TimeFormat = 'date' | 'datetime' | 'timestamp';
-
-export function formatUtc(epochSeconds: number, format: TimeFormat = 'timestamp'): string {
-  if (format === 'date') return formatUtcDate(epochSeconds);
-  if (format === 'datetime') return formatUtcDateTime(epochSeconds);
-  return formatUtcTimestamp(epochSeconds);
-}
-
-export function formatElapsedSeconds(seconds: number): string {
-  const s = Math.max(0, Math.floor(seconds));
-  const hrs = Math.floor(s / 3600);
-  const mins = Math.floor((s % 3600) / 60);
-  const rem = s % 60;
-  if (hrs > 0) return `${hrs}h ${mins}m`;
-  if (mins > 0) return `${mins}m ${String(rem).padStart(2, '0')}s`;
-  return `${rem}s`;
-}
-
-export const FORMAT_ELAPSED_SCRIPT = `
-  const formatElapsed = seconds => {
-    const s = Math.max(0, Math.floor(seconds));
-    const h = Math.floor(s / 3600);
-    const m = Math.floor((s % 3600) / 60);
-    const r = s % 60;
-    if (h > 0) return h + 'h ' + m + 'm';
-    if (m > 0) return m + 'm ' + (r < 10 ? '0' : '') + r + 's';
-    return r + 's';
-  };
-`;
-
-export interface LocalizedTitleAttrs {
-  title: string;
-  'data-title-tmpl'?: string;
-  'data-title-epochs'?: string;
-}
-
-export type LocalizedTitlePart =
-  string |
-  {prefix?: string; epoch: number; suffix?: string; format?: TimeFormat};
-
-export function localizedTitle(
-  parts: readonly LocalizedTitlePart[],
-  separator = ' · '
-): LocalizedTitleAttrs | Record<string, never> {
-  if (parts.length === 0) return {};
-  const fallback: string[] = [];
-  const tmpl: string[] = [];
-  const epochs: number[] = [];
-  for (const part of parts) {
-    if (typeof part === 'string') {
-      fallback.push(part);
-      tmpl.push(part);
-    } else {
-      const idx = epochs.length;
-      const fmt = part.format ?? 'timestamp';
-      epochs.push(part.epoch);
-      const pre = part.prefix ?? '';
-      const suf = part.suffix ?? '';
-      const token = fmt === 'timestamp' ? `{${idx}}` : `{${idx}:${fmt}}`;
-      fallback.push(`${pre}${formatUtc(part.epoch, fmt)}${suf}`);
-      tmpl.push(`${pre}${token}${suf}`);
-    }
-  }
-  if (epochs.length === 0) return {title: fallback.join(separator)};
-  return {
-    title: fallback.join(separator),
-    'data-title-tmpl': tmpl.join(separator),
-    'data-title-epochs': epochs.join(','),
-  };
-}
-
-export interface TimeProps {
-  epoch: number;
-  format?: TimeFormat;
-  className?: string;
-  title?: readonly LocalizedTitlePart[];
-}
-
-export const Time = (opts: TimeProps) => {
-  const fmt = opts.format ?? 'timestamp';
-  const titleParts = opts.title ?? (fmt === 'date' ? [{epoch: opts.epoch}] : undefined);
-  const titleAttrs = titleParts ? localizedTitle(titleParts) : {};
-  return (
-    <time
-      datetime={new Date(opts.epoch * 1000).toISOString()}
-      data-epoch={String(opts.epoch)}
-      data-fmt={fmt === 'timestamp' ? undefined : fmt}
-      className={opts.className}
-      {...titleAttrs}
-    >
-      {formatUtc(opts.epoch, fmt)}
-    </time>
-  );
-};
-
 const UTC_TEXT_RE = /\b(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})(?::(\d{2}))? UTC\b/g;
 
 function parseUtcTextMatch(m: RegExpExecArray): {epoch: number; format: 'datetime' | 'timestamp'} {
@@ -487,8 +420,6 @@ export async function parseJsonResponse<T>(res: Response, label: string): Promis
   }
 }
 
-export const TABLE_PAGE_SIZE = 25;
-
 export type InfoStatus = 'none' | 'partial' | 'full';
 
 export function renderInfoDot(status?: InfoStatus): Child {
@@ -533,237 +464,3 @@ export function renderInfoDot(status?: InfoStatus): Child {
   );
 }
 
-export interface TablePagerProps {
-  id?: string;
-  label: string;
-  total: number;
-  singular: string;
-  plural: string;
-  pageSize?: number;
-  prevLabel?: string;
-  nextLabel?: string;
-  server?: boolean;
-}
-
-export const TablePager = (opts: TablePagerProps) => {
-  const pageSize = opts.pageSize ?? TABLE_PAGE_SIZE;
-  const totalPages = Math.max(1, Math.ceil(opts.total / pageSize));
-  const singlePage = totalPages <= 1;
-  const word = opts.total === 1 ? opts.singular : opts.plural;
-  const info = `Page 1 of ${totalPages} (${opts.total.toLocaleString('en-US')} ${word})`;
-  const prevLabel = opts.prevLabel ?? '\u2190 Prev';
-  const nextLabel = opts.nextLabel ?? 'Next \u2192';
-  return <div
-    className={singlePage ? 'pager hide' : 'pager'}
-    id={opts.id}
-    aria-label={opts.label}
-    data-table-pager={true}
-    data-server-pager={opts.server ? true : undefined}
-    data-page-size={pageSize}
-    data-singular={opts.singular}
-    data-plural={opts.plural}
-  >
-    <button
-      type='button'
-      className='pager-btn'
-      id={opts.id ? `${opts.id}-prev` : undefined}
-      data-pager-prev={true}
-      disabled={true}
-    >{prevLabel}</button>
-    <span
-      className='pager-info muted'
-      id={opts.id ? `${opts.id}-info` : undefined}
-      data-pager-info={true}
-    >{info}</span>
-    <button
-      type='button'
-      className='pager-btn'
-      id={opts.id ? `${opts.id}-next` : undefined}
-      data-pager-next={true}
-      disabled={singlePage}
-    >{nextLabel}</button>
-  </div>;
-};
-
-export interface PaginatedTableProps {
-  id?: string;
-  className?: string;
-  tbodyId?: string;
-  head: Child;
-  children?: Child;
-  pager: TablePagerProps;
-}
-
-export const PaginatedTable = (opts: PaginatedTableProps) => (
-  <>
-    <div className='table-wrap'>
-      <table id={opts.id} className={opts.className}>
-        <thead>{opts.head}</thead>
-        <tbody id={opts.tbodyId}>{opts.children}</tbody>
-      </table>
-    </div>
-    <TablePager {...opts.pager} />
-  </>
-);
-
-export const UPDATE_TABLE_PAGER_SCRIPT = `
-  const updateTablePager = (pager, page, total, overridePageSize) => {
-    if (!pager) return {page: 1, totalPages: 1};
-    const pageSize = Number(overridePageSize || pager.dataset.pageSize) || ${TABLE_PAGE_SIZE};
-    const totalPages = Math.max(1, Math.ceil(total / pageSize));
-    const clamped = Math.min(Math.max(1, page), totalPages);
-    const prevBtn = pager.querySelector('[data-pager-prev]');
-    const nextBtn = pager.querySelector('[data-pager-next]');
-    const infoEl = pager.querySelector('[data-pager-info]');
-    const singular = pager.dataset.singular || 'row';
-    const plural = pager.dataset.plural || 'rows';
-    pager.classList.toggle('hide', totalPages <= 1);
-    if (prevBtn) prevBtn.disabled = clamped <= 1;
-    if (nextBtn) nextBtn.disabled = clamped >= totalPages;
-    if (infoEl) {
-      const word = total === 1 ? singular : plural;
-      infoEl.textContent =
-        'Page ' + clamped + ' of ' + totalPages +
-        ' (' + total.toLocaleString('en-US') + ' ' + word + ')';
-    }
-    return {page: clamped, totalPages};
-  };
-`;
-
-export const TABLE_PAGER_SCRIPT = `
-  (() => {
-    ${UPDATE_TABLE_PAGER_SCRIPT}
-    document
-      .querySelectorAll('.pager[data-table-pager]:not([data-server-pager])')
-      .forEach(pager => {
-      if (pager.dataset.pagerBound) return;
-      pager.dataset.pagerBound = '1';
-      const pageSize = Number(pager.dataset.pageSize) || ${TABLE_PAGE_SIZE};
-      const wrap = pager.previousElementSibling;
-      const tbody = wrap ? wrap.querySelector('tbody') : undefined;
-      if (!tbody) return;
-      const rows = Array.from(tbody.querySelectorAll('tr')).filter(
-        r => !r.classList.contains('diag-replay-row') && !r.classList.contains('battle-detail-row')
-      );
-      const prevBtn = pager.querySelector('[data-pager-prev]');
-      const nextBtn = pager.querySelector('[data-pager-next]');
-      let page = 1;
-      const apply = () => {
-        const total = rows.length;
-        const state = updateTablePager(pager, page, total, pageSize);
-        page = state.page;
-        const start = (page - 1) * pageSize;
-        rows.forEach((row, idx) => {
-          const hidden = idx < start || idx >= start + pageSize;
-          row.classList.toggle('hide', hidden);
-          if (hidden) {
-            const next = row.nextElementSibling;
-            if (next && next.classList.contains('diag-replay-row')) {
-              next.remove();
-              row.classList.remove('expanded');
-              row.setAttribute('aria-expanded', 'false');
-            } else if (next && next.classList.contains('battle-detail-row')) {
-              next.classList.add('hide');
-              row.classList.remove('expanded');
-              row.setAttribute('aria-expanded', 'false');
-            }
-          }
-        });
-      };
-      if (prevBtn) {
-        prevBtn.addEventListener('click', () => {
-          if (page > 1) {
-            page--;
-            apply();
-          }
-        });
-      }
-      if (nextBtn) {
-        nextBtn.addEventListener('click', () => {
-          page++;
-          apply();
-        });
-      }
-    });
-  })();
-`;
-
-export function speciesToMinispriteSlug(species: string): string {
-  return species
-    .trim()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/♀/g, '-f')
-    .replace(/♂/g, '-m')
-    .replace(/['’.]/g, '')
-    .replace(/[^a-z0-9-]+/g, '-')
-    .replace(/-+/g, '-')
-    .replace(/^-|-$/g, '');
-}
-
-export function speciesToMinispriteAbbr(species: string): string {
-  return species.replace(/[^A-Za-z0-9]/g, '').slice(0, 3).toUpperCase() || '?';
-}
-
-export function renderSpeciesMinispriteNodes(speciesList: readonly string[]): Child[] {
-  return speciesList.slice(0, 6).map(sp => {
-    const slug = speciesToMinispriteSlug(sp);
-    if (!slug) return undefined;
-    const abbr = speciesToMinispriteAbbr(sp);
-    const src = `https://www.smogon.com/forums/media/minisprites/${slug}.png`;
-    return (
-      <span title={sp} data-mon={abbr}>
-        <img src={src} alt={sp} title={sp} loading='lazy' />
-      </span>
-    );
-  });
-}
-
-export function renderSpeciesMinisprites(speciesList: readonly string[]): Child {
-  if (speciesList.length === 0) return undefined;
-  return <span className='party-minisprites'>{renderSpeciesMinispriteNodes(speciesList)}</span>;
-}
-
-export const MINISPRITE_FALLBACK_SCRIPT = `
-  (() => {
-    if (window.__sweepMinisprites) return;
-    const isHiddenMinisprite = img => Boolean(img.closest('.hide, details:not([open])'));
-    const fallbackMinisprite = img => {
-      if (!(img instanceof HTMLImageElement)) return;
-      const slot = img.closest('.party-minisprites span[data-mon]');
-      if (!slot) return;
-      slot.classList.add('sprite-fallback');
-      img.removeAttribute('src');
-      img.remove();
-    };
-
-    document.addEventListener('error', ev => {
-      fallbackMinisprite(ev.target);
-    }, true);
-
-    const sweepMinisprites = rootEl => {
-      const imgs = Array.from((rootEl || document).querySelectorAll('.party-minisprites img'))
-        .filter(img => !isHiddenMinisprite(img));
-      imgs.forEach(img => {
-        if (img.complete && img.naturalWidth === 0) {
-          fallbackMinisprite(img);
-        }
-      });
-      if (!imgs.length) return;
-      setTimeout(() => {
-        imgs.forEach(img => {
-          if (
-            img.isConnected &&
-            !isHiddenMinisprite(img) &&
-            (!img.complete || img.naturalWidth === 0)
-          ) {
-            fallbackMinisprite(img);
-          }
-        });
-      }, 4000);
-    };
-    sweepMinisprites(document);
-    window.__sweepMinisprites = sweepMinisprites;
-  })();
-`;

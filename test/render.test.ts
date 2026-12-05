@@ -11,6 +11,7 @@ import {ALL_SLOTS, Database, parseLaddersYaml} from '../db';
 import type * as db from '../db';
 import * as arena from '../server/arena';
 import * as auth from '../server/auth';
+import {bundleClient} from '../server/bundle';
 import * as profile from '../server/profile';
 import * as ratings from '../server/ratings';
 import * as render from '../server/render';
@@ -18,6 +19,7 @@ import {formatPoolTeamLabel} from '../server/teams';
 import * as tournaments from '../server/tournaments';
 import * as wiki from '../server/wiki';
 import {syncStaticLiveBanner} from '../static/build';
+import * as battlesUi from '../static/ui/battles';
 import * as util from '../static/util';
 import {Fragment, h as jsx, raw, root} from '../static/util';
 import {hashTeam} from '../teams';
@@ -1985,7 +1987,7 @@ describe('ladder match Elo deltas and stats routes', () => {
     expect(battlesHtml).toContain('0.5–<strong>1.5</strong>');
     expect(battlesHtml).toMatch(/<span class="elo-delta yes" title="\d+ → \d+">\+\d+<\/span>/);
     expect(battlesHtml).toMatch(/<span class="elo-delta no" title="\d+ → \d+">-\d+<\/span>/);
-    expect(battlesHtml).toContain('formatEloDeltaHtml');
+    expect(battlesHtml).toContain('elo-delta');
   });
 
   test('renders match Elo deltas on /projects/<slug>', async () => {
@@ -2026,14 +2028,14 @@ describe('ladder match Elo deltas and stats routes', () => {
   test('scopes ladder standings rows strictly to #standings in client script', async () => {
     const html = await h.getText('/arena/ladders/rby/');
     expect(html).toContain('#standings .standings-table tbody tr');
-    expect(html).toContain('applyStats()');
+    expect(html).toContain('table.stats-table tbody');
   });
 
   test('persists ladder version filter selection in localStorage', async () => {
     const html = await h.getText('/arena/ladders/rby/');
-    expect(html).toContain("const VER_KEY = 'pkmn-ladder-versions'");
-    expect(html).toContain('localStorage.setItem(VER_KEY, mode)');
-    expect(html).toContain('localStorage.getItem(VER_KEY)');
+    expect(html).toContain('pkmn-ladder-versions');
+    expect(html).toContain('localStorage.setItem');
+    expect(html).toContain('localStorage.getItem');
   });
 });
 
@@ -5289,18 +5291,17 @@ describe('JSON route parity & retired pool archives', () => {
     expect(both).toContain('Turn 1 · P1 52.0% · P2 49.0%');
     expect(both).not.toContain('no /info telemetry');
 
-    const clientAiJs = render.buildAiPanelClientJs();
-    expect(clientAiJs).toContain('<span class="ai-slot-tag">\' + slot + \'</span>');
-    expect(clientAiJs).toContain("formatAiStripHead(p1Clean, p1Ver, 'P1')");
-    expect(clientAiJs).toContain("formatAiStripHead(p2Clean, p2Ver, 'P2')");
-    expect(clientAiJs).toContain('P1 win%');
-    expect(clientAiJs).toContain('1−P2 win%');
-    expect(clientAiJs).toContain('__pkmnAiChartHover');
-    expect(clientAiJs).toContain('ai-chart-tip');
-    expect(clientAiJs).not.toContain('>p1<');
-    expect(clientAiJs).not.toContain('>p2<');
-    expect(clientAiJs).not.toContain('p1 win%');
-    expect(clientAiJs).not.toContain('1−p2 win%');
+    const aiUiSrc = fs.readFileSync(root('static', 'ui', 'ai-panel.tsx'), 'utf8');
+    expect(aiUiSrc).toContain("formatAiStripHead(p1Clean, opts?.p1Version, 'P1')");
+    expect(aiUiSrc).toContain("formatAiStripHead(p2Clean, opts?.p2Version, 'P2')");
+    expect(aiUiSrc).toContain('P1 win%');
+    expect(aiUiSrc).toContain('1−P2 win%');
+    expect(aiUiSrc).toContain('__pkmnAiChartHover');
+    expect(aiUiSrc).toContain('ai-chart-tip');
+    expect(aiUiSrc).not.toContain('>p1<');
+    expect(aiUiSrc).not.toContain('>p2<');
+    expect(aiUiSrc).not.toContain('p1 win%');
+    expect(aiUiSrc).not.toContain('1−p2 win%');
 
     const withoutStrip = render.renderAiPanelHtml(
       'Hydra',
@@ -8108,5 +8109,71 @@ describe('context-aware profile ladder deep links', () => {
         hubJson.archivedLadders.find(l => l.id === rbyId)?.settlingEta?.estimatedAt
       ).toBeGreaterThan(now);
     });
+  });
+});
+
+describe('isomorphic UI bundles and battle components', () => {
+  test('bundles every static/ui/client-*.ts entrypoint cleanly', () => {
+    const uiDir = root('static', 'ui');
+    const entries = fs.readdirSync(uiDir)
+      .filter(f => f.startsWith('client-') && f.endsWith('.ts'))
+      .map(f => f.slice(0, -'.ts'.length))
+      .sort();
+    expect(entries.length).toBeGreaterThan(0);
+    for (const entry of entries) {
+      const js = bundleClient(entry);
+      expect(js.length).toBeGreaterThan(50);
+      expect(js).not.toMatch(/<\/script/i);
+      expect(js).not.toContain('<!--');
+    }
+  });
+
+  test('renders BattleGameHeader consistently without any swap icon', () => {
+    const html = battlesUi.BattleGameHeader({
+      ladder: {name: 'RBY', href: '/arena/ladders/rby/'},
+      matchId: 'gen1ou20261109-42',
+      game: 2,
+      totalGames: 2,
+      step: ', Turn 14',
+      seats: {
+        p1: {name: 'Metamon', version: '1.0.0'},
+        p2: {name: 'Foul Play', version: '2.0.0'},
+      },
+    }).toString();
+    expect(html).toContain('<strong>Game 2 / 2</strong>');
+    expect(html).toContain(', Turn 14');
+    expect(html).toContain('<tt>P1</tt> Metamon');
+    expect(html).toContain('<tt>P2</tt> Foul Play');
+    expect(html).not.toContain('battle-detail-swap');
+    expect(html).not.toContain('\u21c4');
+  });
+
+  test('renders BattleGameCard with uppercase P1/P2 seats without any swap icon', () => {
+    const html = battlesUi.BattleGameCard({
+      title: 'Game 2',
+      outcome: 'L',
+      turns: 31,
+      endReason: 'normal',
+      winnerLabels: {
+        p1: {name: 'Foul Play', version: '2.0.0'},
+        p2: {name: 'Metamon', version: '1.0.0'},
+      },
+      p1: {
+        label: {name: 'Metamon', version: '1.0.0'},
+        won: true,
+        telemetry: {meanTurnMillis: 24, bankSeconds: 12.5, peakRam: 256},
+      },
+      p2: {
+        label: {name: 'Foul Play', version: '2.0.0'},
+        won: false,
+        telemetry: {meanTurnMillis: 31, bankSeconds: 18.2, peakRam: 512},
+      },
+    }).toString();
+    expect(html).toContain('<span>Game 2</span>');
+    expect(html).toContain('<tt>P1</tt> <strong>Metamon</strong>');
+    expect(html).toContain('<tt>P2</tt> Foul Play');
+    expect(html).toContain('<tt>31 turns</tt>');
+    expect(html).not.toContain('battle-detail-swap');
+    expect(html).not.toContain('\u21c4');
   });
 });
