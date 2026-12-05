@@ -1754,6 +1754,10 @@ describe('/admin dashboard & API', () => {
       headers: {Cookie: adminCookie},
     })).text();
     expect(html).toContain('>3 runs (1 fail) · 1 activated</span>');
+    expect(html).toContain(
+      'Runs: Foul Play 1.0.0 (staged), 0 ERROR 1.0.0, 0 ERROR 0.1.0-bad (failed)'
+    );
+    expect(html).toContain('Activated: 0 ERROR 1.0.0');
     expect(html).not.toMatch(/<th[^>]*class="[^"]*c-age[^"]*"[^>]*>\s*Wait\s*<\/th>/);
 
     const snap = await (await fetch(`${baseUrl}/admin.json`, {
@@ -1789,6 +1793,8 @@ describe('/admin dashboard & API', () => {
       headers: {Cookie: adminCookie},
     })).text();
     expect(html).toContain('>1 run · 1 activated</span>');
+    expect(html).toContain('Runs: 0 ERROR 1.0.0');
+    expect(html).toContain('Activated: 0 ERROR 1.0.0');
     expect(html).not.toContain('fail)');
   });
 

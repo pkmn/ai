@@ -3933,8 +3933,21 @@ function renderProjectsMeta(sub: db.SubmissionAdminSummary): util.Html {
   if (sub.stagedCount > 0) tipParts.push(`${sub.stagedCount} staged`);
   tipParts.push(`${sub.totalActivated.toLocaleString('en-US')} activated all-time`);
 
+  const tipLines = [tipParts.join(' · ')];
+  if (sub.recentRuns.length > 0) {
+    const items = sub.recentRuns.map(r => {
+      const label = `${r.agentName} ${r.version}`;
+      return r.smokeStatus === 'passed' ? label : `${label} (${r.smokeStatus})`;
+    });
+    tipLines.push(`Runs: ${items.join(', ')}`);
+  }
+  if (sub.recentActivated.length > 0) {
+    const items = sub.recentActivated.map(a => `${a.agentName} ${a.version}`);
+    tipLines.push(`Activated: ${items.join(', ')}`);
+  }
+
   return (
-    <span id='projects-meta' className='section-meta muted' title={tipParts.join(' · ')}>
+    <span id='projects-meta' className='section-meta muted' title={tipLines.join('\n')}>
       {sub.smokeRuns24h.toLocaleString('en-US')} {sub.smokeRuns24h === 1 ? 'run' : 'runs'}
       {sub.smokeFailed24h > 0 && ` (${sub.smokeFailed24h.toLocaleString('en-US')} fail)`}
       {' · '}

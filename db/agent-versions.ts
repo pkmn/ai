@@ -188,6 +188,12 @@ export interface PendingVersionDmRow {
   ownerDiscordIds: string[];
 }
 
+export interface SubmissionVersionSummary {
+  agentName: string;
+  version: string;
+  smokeStatus: SmokeStatus;
+}
+
 export interface SubmissionAdminSummary {
   submitted24h: number;
   smokeRuns24h: number;
@@ -199,6 +205,8 @@ export interface SubmissionAdminSummary {
   pendingCount: number;
   stagedCount: number;
   totalActivated: number;
+  recentRuns: SubmissionVersionSummary[];
+  recentActivated: Array<{agentName: string; version: string}>;
 }
 
 interface RawAgentVersionRow {
@@ -1198,6 +1206,29 @@ export function countStagedVersions(db: DatabaseSync): number {
 // Attributes a version's smoke run to the 24h window via `smoke_diagnostics.created_at` when
 // diagnostic games were recorded (catching queued builds submitted >24h ago that ran today),
 // falling back to `submitted_at` for unpack/checksum failures or runs without diagnostic rows.
+const RAN_24H_SQL = `
+  CASE
+    WHEN av.smoke_status != 'pending'
+      AND (
+        av.smoke_status != 'quarantined'
+        OR av.smoke_duration_millis IS NOT NULL
+        OR av.activated_at IS NOT NULL
+        OR EXISTS (SELECT 1 FROM smoke_diagnostics sd WHERE sd.version_id = av.id)
+      )
+      AND (
+        EXISTS (
+          SELECT 1 FROM smoke_diagnostics sd
+          WHERE sd.version_id = av.id AND sd.created_at >= ?
+        )
+        OR (
+          av.submitted_at >= ?
+          AND NOT EXISTS (SELECT 1 FROM smoke_diagnostics sd WHERE sd.version_id = av.id)
+        )
+      )
+    THEN 1 ELSE 0
+  END
+`;
+
 export function getSubmissionAdminSummary(
   db: DatabaseSync,
   now = Math.floor(Date.now() / 1000)
@@ -1209,26 +1240,7 @@ export function getSubmissionAdminSummary(
         av.smoke_status,
         av.submitted_at,
         av.activated_at,
-        CASE
-          WHEN av.smoke_status != 'pending'
-            AND (
-              av.smoke_status != 'quarantined'
-              OR av.smoke_duration_millis IS NOT NULL
-              OR av.activated_at IS NOT NULL
-              OR EXISTS (SELECT 1 FROM smoke_diagnostics sd WHERE sd.version_id = av.id)
-            )
-            AND (
-              EXISTS (
-                SELECT 1 FROM smoke_diagnostics sd
-                WHERE sd.version_id = av.id AND sd.created_at >= ?
-              )
-              OR (
-                av.submitted_at >= ?
-                AND NOT EXISTS (SELECT 1 FROM smoke_diagnostics sd WHERE sd.version_id = av.id)
-              )
-            )
-          THEN 1 ELSE 0
-        END AS ran_24h
+        ${RAN_24H_SQL} AS ran_24h
       FROM agent_versions av
     )
     SELECT
@@ -1259,6 +1271,49 @@ export function getSubmissionAdminSummary(
   const gamesRow = db.prepare(
     'SELECT COUNT(*) AS count FROM smoke_diagnostics WHERE created_at >= ?'
   ).get(cutoff) as {count: number};
+  const recentRows = db.prepare(`
+    WITH runs AS (
+      SELECT
+        av.id,
+        a.name AS agent_name,
+        av.version,
+        av.smoke_status,
+        av.activated_at,
+        COALESCE(
+          (SELECT MAX(sd.created_at) FROM smoke_diagnostics sd WHERE sd.version_id = av.id),
+          av.submitted_at
+        ) AS run_at,
+        ${RAN_24H_SQL} AS ran_24h
+      FROM agent_versions av
+      JOIN agents a ON a.id = av.agent_id
+    )
+    SELECT id, agent_name, version, smoke_status, activated_at, run_at, ran_24h
+    FROM runs
+    WHERE ran_24h = 1 OR activated_at >= ?
+  `).all(cutoff, cutoff, cutoff) as Array<{
+    id: number;
+    agent_name: string;
+    version: string;
+    smoke_status: SmokeStatus;
+    activated_at: number | null;
+    run_at: number;
+    ran_24h: number;
+  }>;
+  const recentRuns = recentRows
+    .filter(r => r.ran_24h === 1)
+    .sort((a, b) => b.run_at - a.run_at || b.id - a.id)
+    .map(r => ({
+      agentName: r.agent_name,
+      version: r.version,
+      smokeStatus: r.smoke_status,
+    }));
+  const recentActivated = recentRows
+    .filter(r => r.activated_at !== null && r.activated_at >= cutoff)
+    .sort((a, b) => b.activated_at! - a.activated_at! || b.id - a.id)
+    .map(r => ({
+      agentName: r.agent_name,
+      version: r.version,
+    }));
   return {
     submitted24h: Number(row.submitted_24h),
     smokeRuns24h: Number(row.smoke_runs_24h),
@@ -1270,6 +1325,8 @@ export function getSubmissionAdminSummary(
     pendingCount: Number(row.pending_count),
     stagedCount: Number(row.staged_count),
     totalActivated: Number(row.total_activated),
+    recentRuns,
+    recentActivated,
   };
 }
 

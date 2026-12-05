@@ -7894,6 +7894,8 @@ describe('getSubmissionAdminSummary', () => {
         pendingCount: 0,
         stagedCount: 0,
         totalActivated: 0,
+        recentRuns: [],
+        recentActivated: [],
       });
     } finally {
       db.close();
@@ -8016,6 +8018,15 @@ describe('getSubmissionAdminSummary', () => {
         pendingCount: 1,
         stagedCount: 1,
         totalActivated: 2,
+        recentRuns: [
+          {agentName: 'Beta', version: '1.0.0', smokeStatus: 'staged'},
+          {agentName: 'Alpha', version: '1.0.0', smokeStatus: 'passed'},
+          {agentName: 'Alpha', version: '1.0.0-rc2', smokeStatus: 'discarded'},
+          {agentName: 'Alpha', version: '1.0.0-rc1', smokeStatus: 'failed'},
+        ],
+        recentActivated: [
+          {agentName: 'Alpha', version: '1.0.0'},
+        ],
       });
     } finally {
       db.close();
@@ -8053,6 +8064,10 @@ describe('getSubmissionAdminSummary', () => {
         pendingCount: 0,
         stagedCount: 0,
         totalActivated: 1,
+        recentRuns: [],
+        recentActivated: [
+          {agentName: 'Alpha', version: '1.0.0'},
+        ],
       });
     } finally {
       db.close();
