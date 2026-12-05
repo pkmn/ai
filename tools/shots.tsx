@@ -1076,13 +1076,13 @@ export function buildScenarios(wikiSha: string): Scenario[] {
       section: 'ladders',
       title: 'VGC (Stats — Team Pools Pending)',
       path: '/arena/ladders/vgc/',
-      setup: fixture => {
-        fixture.db.db.prepare(
+      setup: fixture => withSavepoint(fixture, raw => {
+        raw.prepare(
           `DELETE FROM matches WHERE ladder_id = ? AND id NOT IN (
             SELECT id FROM matches WHERE ladder_id = ? ORDER BY completed_at ASC, id ASC LIMIT 18
           )`
         ).run(VGC_LADDER_ID, VGC_LADDER_ID);
-      },
+      }),
       act: async page => {
         await page.locator('#ladder-stats > summary').click();
         await page.locator('label[for="ls-pools"]').click();
