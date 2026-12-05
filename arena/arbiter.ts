@@ -504,19 +504,12 @@ export class TimeSlicedArenaGame {
             timeout: 5_000,
           });
         } catch {}
-      } else if (!this.devMode && player.spec.mode === 'container') {
-        this.cleanupSlot(player);
-      } else if (this.devMode) {
-        // Queue SIGKILL before SIGCONT so a SIGSTOP-paused dev process terminates immediately
-        // instead of ignoring SIGTERM until the 150 ms fallback timeout expires.
-        this.cleanupSlot(player);
       } else {
-        try {
-          process.kill(player.proc.pid, 'SIGTERM');
-        } catch {}
+        // Queue SIGKILL before SIGCONT (dev native) or force-remove container so paused processes
+        // terminate immediately instead of waiting out the 150 ms fallback timeout.
+        this.cleanupSlot(player);
       }
     }
-    if (player.lifecycle.closed) return;
     // Wait for `close` (not just `exit`) so stdio pipes finish draining into `stderrBuf` before
     // `buildPlayerGameResult` snapshots diagnostic output.
     await new Promise<void>(resolve => {
