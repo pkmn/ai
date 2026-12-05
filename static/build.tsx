@@ -11,7 +11,7 @@ import * as path from 'path';
 import favicons from 'favicons';
 import * as site from 'site';
 
-import {DB_PATH, Database, SLOTS, parseArenaProjects} from '../db';
+import {ALL_SLOTS, DB_PATH, Database, parseArenaProjects} from '../db';
 import {renderBattleViewerPage} from '../server/tournaments';
 
 import * as glossary from './glossary';
@@ -215,7 +215,7 @@ interface SiteMenuItem {
   sub?: boolean;
 }
 
-const SITE_MENU_LADDERS: readonly SiteMenuItem[] = Array.from(SLOTS).map(slot => ({
+const SITE_MENU_LADDERS: readonly SiteMenuItem[] = ALL_SLOTS.map(slot => ({
   href: `/arena/ladders/${slot}/`,
   label: slot.toUpperCase(),
   match: p => p === `/arena/ladders/${slot}`,
@@ -764,7 +764,7 @@ const build = async (rebuild?: boolean) => {
     // Polka's `serve-static` wrapper bypass them at runtime.
     const projectsDir = path.join(PUBLIC, 'projects');
     if (fs.exists(projectsDir)) fs.remove(projectsDir);
-    const ladderStubPaths = Array.from(SLOTS).map(slot => `arena/ladders/${slot}`);
+    const ladderStubPaths = ALL_SLOTS.map(slot => `arena/ladders/${slot}`);
     for (const placeholder of [
       'chat', 'account', 'arena', 'arena/battles', 'arena/stats', 'arena/survey',
       ...ladderStubPaths, 'projects', 'wiki',
@@ -835,7 +835,7 @@ const build = async (rebuild?: boolean) => {
           rel === 'battles/index.html' ||
           rel === 'stats/index.html' ||
           rel === 'survey/index.html' ||
-          Array.from(SLOTS).some(slot => rel === `ladders/${slot}/index.html`) ||
+          ALL_SLOTS.some(slot => rel === `ladders/${slot}/index.html`) ||
           (runningTournament !== undefined &&
             rel === `tournaments/${runningTournament.id}/index.html`) ||
           /(?:\.tar\.zst|\.log)$/i.test(entry.name);
