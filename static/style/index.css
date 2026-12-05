@@ -123,6 +123,12 @@
   white-space: nowrap;
 }
 
+#site-menu .site-menu-panel a.site-menu-sub {
+  padding: 0.2rem 0.85rem 0.2rem 1.55rem;
+  font-size: 0.85rem;
+  font-family: monospace;
+}
+
 #site-menu .site-menu-panel a:hover,
 #site-menu .site-menu-panel a:focus-visible {
   color: var(--fg-color);

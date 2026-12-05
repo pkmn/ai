@@ -851,7 +851,7 @@ describe('server/auth.ts routes', () => {
     expect(html).not.toContain('id="account-link"');
   });
 
-  test('renders top-left site menu marking current Arena section active', () => {
+  test('renders top-left site menu marking current ladder slot active', () => {
     const ladderHtml = build.renderer.render({
       title: 'Arena — RAND | pkmn.ai',
       path: '/arena/ladders/rand/',
@@ -861,8 +861,66 @@ describe('server/auth.ts routes', () => {
     expect(ladderHtml).toContain('id="top-nav"');
     expect(ladderHtml).toContain('id="site-menu"');
     expect(ladderHtml).not.toContain('/concepts/');
-    expect(ladderHtml).toContain('href="/arena/" class="subtle" aria-current="page"');
+    expect(ladderHtml).toContain('href="/arena/" class="subtle">Ladders</a>');
+    expect(ladderHtml).toContain('href="/arena/" class="subtle">Tournaments</a>');
+    for (const slot of ['rby', 'adv', 'sv', 'vgc']) {
+      expect(ladderHtml).toContain(
+        `href="/arena/ladders/${slot}/" class="subtle site-menu-sub">${slot.toUpperCase()}</a>`
+      );
+    }
+    expect(ladderHtml).toContain(
+      'href="/arena/ladders/rand/" class="subtle site-menu-sub" aria-current="page">' +
+      '<strong>RAND</strong></a>'
+    );
+    expect(ladderHtml).not.toContain(
+      'href="/arena/" class="subtle" aria-current="page"><strong>Arena</strong></a>'
+    );
+  });
 
+  test('marks Ladders active in site menu on archived ladder pages', () => {
+    const archivedHtml = build.renderer.render({
+      title: 'Arena — RBY | pkmn.ai',
+      path: '/arena/ladders/gen1ou20261109/',
+      header: build.header('Ladders'),
+      content: '<p>standings</p>',
+    });
+    expect(archivedHtml).toContain(
+      'href="/arena/" class="subtle" aria-current="page"><strong>Ladders</strong></a>'
+    );
+    expect(archivedHtml).not.toContain(
+      'href="/arena/" class="subtle" aria-current="page"><strong>Arena</strong></a>'
+    );
+  });
+
+  test('marks Tournaments active in site menu on tournament pages', () => {
+    const tourHtml = build.renderer.render({
+      title: 'Tournament #1 | pkmn.ai',
+      path: '/arena/tournaments/1/',
+      header: build.header('Tournaments'),
+      content: '<p>tournament</p>',
+    });
+    expect(tourHtml).toContain(
+      'href="/arena/" class="subtle" aria-current="page">' +
+      '<strong>Tournaments</strong></a>'
+    );
+    expect(tourHtml).not.toContain(
+      'href="/arena/" class="subtle" aria-current="page"><strong>Arena</strong></a>'
+    );
+  });
+
+  test('marks Arena active in site menu on /arena/ hub', () => {
+    const arenaHtml = build.renderer.render({
+      title: 'Arena | pkmn.ai',
+      path: '/arena/',
+      header: build.header('Arena'),
+      content: '<p>arena</p>',
+    });
+    expect(arenaHtml).toContain(
+      'href="/arena/" class="subtle" aria-current="page"><strong>Arena</strong></a>'
+    );
+  });
+
+  test('marks Battles active in site menu on /arena/battles/', () => {
     const battlesHtml = build.renderer.render({
       title: 'Arena — Battles | pkmn.ai',
       path: '/arena/battles/',
@@ -871,7 +929,9 @@ describe('server/auth.ts routes', () => {
     });
     expect(battlesHtml).toContain('href="/arena/battles/" class="subtle" aria-current="page"');
     expect(battlesHtml).not.toContain('href="/arena/" class="subtle" aria-current="page"');
+  });
 
+  test('leaves site menu items unmarked on home page', () => {
     const homeHtml = build.renderer.render({
       title: 'pkmn.ai',
       path: '',

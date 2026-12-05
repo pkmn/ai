@@ -11,7 +11,7 @@ import * as path from 'path';
 import favicons from 'favicons';
 import * as site from 'site';
 
-import {DB_PATH, Database, parseArenaProjects} from '../db';
+import {DB_PATH, Database, SLOTS, parseArenaProjects} from '../db';
 import {renderBattleViewerPage} from '../server/tournaments';
 
 import * as glossary from './glossary';
@@ -212,22 +212,39 @@ interface SiteMenuItem {
   href: string;
   label: string;
   match: (normalizedPath: string) => boolean;
+  sub?: boolean;
 }
+
+const SITE_MENU_LADDERS: readonly SiteMenuItem[] = Array.from(SLOTS).map(slot => ({
+  href: `/arena/ladders/${slot}/`,
+  label: slot.toUpperCase(),
+  match: p => p === `/arena/ladders/${slot}`,
+  sub: true,
+}));
 
 const SITE_MENU_PRIMARY: readonly SiteMenuItem[] = [
   {
     href: '/arena/',
     label: 'Arena',
-    match: p =>
-      p === '/arena' ||
-      p === '/arena/survey' ||
-      p.startsWith('/arena/ladders/') ||
-      p.startsWith('/arena/tournaments/'),
+    match: p => p === '/arena' || p === '/arena/survey',
   },
   {
     href: '/arena/battles/',
     label: 'Battles',
     match: p => p === '/arena/battles' || p.startsWith('/arena/battles/'),
+  },
+  {
+    href: '/arena/',
+    label: 'Ladders',
+    match: p =>
+      p.startsWith('/arena/ladders/') &&
+      !SITE_MENU_LADDERS.some(item => item.match(p)),
+  },
+  ...SITE_MENU_LADDERS,
+  {
+    href: '/arena/',
+    label: 'Tournaments',
+    match: p => p.startsWith('/arena/tournaments/'),
   },
   {
     href: '/arena/stats/',
@@ -276,7 +293,7 @@ export function formatTopNav(pagePath: string): string {
     return (
       <a
         href={item.href}
-        className='subtle'
+        className={item.sub ? 'subtle site-menu-sub' : 'subtle'}
         aria-current={active ? 'page' : undefined}
       >
         {active ? <strong>{item.label}</strong> : item.label}
@@ -736,16 +753,17 @@ const build = async (rebuild?: boolean) => {
 
     // `@untitaker/hyperlink` (`hyperlink public --check-anchors`) has no CLI flag or config option
     // to ignore non-static routes (`--help` only exposes `--check-anchors`, `--sources`, `-j`, and
-    // `--github-actions`). Routes linked from `.dj` content that are Nginx redirects (`/chat`) or
-    // dynamic SSR routes (`/account`, `/arena`, `/projects`, `/wiki`, and any active live
-    // tournament banner target) therefore get 0-byte `index.html` stubs on disk so `npm run lint`
-    // does not report broken links, while Nginx and Polka's `serve-static` wrapper bypass them at
-    // runtime.
+    // `--github-actions`). Routes linked from `.dj` content or `#site-menu` that are Nginx
+    // redirects (`/chat`) or dynamic SSR routes (`/account`, `/arena`, `/arena/ladders/*`,
+    // `/projects`, `/wiki`, and any active live tournament banner target) therefore get 0-byte
+    // `index.html` stubs on disk so `npm run lint` does not report broken links, while Nginx and
+    // Polka's `serve-static` wrapper bypass them at runtime.
     const projectsDir = path.join(PUBLIC, 'projects');
     if (fs.exists(projectsDir)) fs.remove(projectsDir);
+    const ladderStubPaths = Array.from(SLOTS).map(slot => `arena/ladders/${slot}`);
     for (const placeholder of [
-      'chat', 'account', 'arena', 'arena/battles', 'arena/stats', 'arena/survey', 'projects',
-      'wiki',
+      'chat', 'account', 'arena', 'arena/battles', 'arena/stats', 'arena/survey',
+      ...ladderStubPaths, 'projects', 'wiki',
     ]) {
       const file = path.join(PUBLIC, placeholder, 'index.html');
       fs.mkdir(path.dirname(file));
@@ -813,6 +831,7 @@ const build = async (rebuild?: boolean) => {
           rel === 'battles/index.html' ||
           rel === 'stats/index.html' ||
           rel === 'survey/index.html' ||
+          Array.from(SLOTS).some(slot => rel === `ladders/${slot}/index.html`) ||
           (runningTournament !== undefined &&
             rel === `tournaments/${runningTournament.id}/index.html`) ||
           /(?:\.tar\.zst|\.log)$/i.test(entry.name);
