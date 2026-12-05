@@ -1540,10 +1540,12 @@ export function buildBattleDetailClientJs(): string {
       return {p1Win: false, p2Win: false, html: '1–1'};
     };
 
-    const formatGameWinnerHtml = (outcome, p1Side, p2Side) => {
+    const formatGameWinnerHtml = (outcome, p1Side, p2Side, perspectiveSlot) => {
       const winner = outcome === 'W' ? p1Side : outcome === 'L' ? p2Side : undefined;
       if (!winner) return '<span class="muted">Tie</span>';
-      return '<span class="yes">' + esc(winner.name) + '</span>' +
+      const winnerSlot = outcome === 'W' ? 'p1' : 'p2';
+      const cls = (perspectiveSlot && winnerSlot !== perspectiveSlot) ? 'no' : 'yes';
+      return '<span class="' + cls + '">' + esc(winner.name) + '</span>' +
         (winner.version ? ' <code class="muted">' + esc(winner.version) + '</code>' : '') +
         ' won';
     };
@@ -1652,7 +1654,7 @@ export function buildBattleDetailClientJs(): string {
 
     ${buildAiPanelClientJs()}
 
-    const renderMatchDetailHtml = (m, hideLadder) => {
+    const renderMatchDetailHtml = (m, hideLadder, perspectiveSlot) => {
       const labels = sideDisplayLabels(m.p1, m.p2);
       const p1Side = labels.p1;
       const p2Side = labels.p2;
@@ -1686,8 +1688,10 @@ export function buildBattleDetailClientJs(): string {
           (g2.logHref ? ' data-g2-log="' + esc(g2.logHref) + '"' : '')
         : '';
 
-      const g1OutcomePrefix = formatGameWinnerHtml(g1.outcome, p1Side, p2Side) + ' · ';
-      const g2OutcomePrefix = formatGameWinnerHtml(g2.outcome, p1Side, p2Side) + ' · ';
+      const g1OutcomePrefix =
+        formatGameWinnerHtml(g1.outcome, p1Side, p2Side, perspectiveSlot) + ' · ';
+      const g2OutcomePrefix =
+        formatGameWinnerHtml(g2.outcome, p1Side, p2Side, perspectiveSlot) + ' · ';
       const g1EndSuffix = end1.show ? (' · ' + end1.html) : '';
       const g2EndSuffix = end2.show ? (' · ' + end2.html) : '';
 
@@ -5981,13 +5985,16 @@ function formatPoolTeamCode(
 export function formatGameWinnerNode(
   outcome: 'W' | 'L' | 'T',
   p1Side: SideDisplayLabel,
-  p2Side: SideDisplayLabel
+  p2Side: SideDisplayLabel,
+  perspectiveSlot?: 'p1' | 'p2'
 ): util.Child {
   const winner = outcome === 'W' ? p1Side : outcome === 'L' ? p2Side : undefined;
   if (!winner) return <span className='muted'>Tie</span>;
+  const winnerSlot = outcome === 'W' ? 'p1' : 'p2';
+  const cls = perspectiveSlot && winnerSlot !== perspectiveSlot ? 'no' : 'yes';
   return (
     <>
-      <span className='yes'>{winner.name}</span>
+      <span className={cls}>{winner.name}</span>
       {winner.version ? <> <code className='muted'>{winner.version}</code></> : undefined} won
     </>
   );
@@ -6069,9 +6076,10 @@ export function formatGamePlayerTelemetryNode(p: GamePlayerTelemetry): util.Chil
 // PRNG seed, so Match P2 sits in `P1` with Team 1 and Match P1 sits in `P2` with Team 2.
 export function battleInlineDetailHtml(
   m: arena.BattleHistoryEntry,
-  opts?: {hideLadder?: boolean}
+  opts?: {hideLadder?: boolean; perspectiveSlot?: 'p1' | 'p2'}
 ): string {
   const hideLadder = Boolean(opts?.hideLadder);
+  const perspectiveSlot = opts?.perspectiveSlot;
   const {p1: p1Side, p2: p2Side} = sideDisplayLabels(m.p1, m.p2);
   const p1Text = sideLabelText(p1Side);
   const p2Text = sideLabelText(p2Side);
@@ -6190,7 +6198,7 @@ export function battleInlineDetailHtml(
           <div className='battle-detail-title'>
             <span>Game 1</span>
             <span className='battle-detail-sub'>
-              {formatGameWinnerNode(g1.outcome, p1Side, p2Side)} ·{' '}
+              {formatGameWinnerNode(g1.outcome, p1Side, p2Side, perspectiveSlot)} ·{' '}
               <tt>{g1.turns} turns</tt>
               {end1.show ? <> · {end1.node}</> : undefined}
             </span>
@@ -6211,7 +6219,7 @@ export function battleInlineDetailHtml(
               </span>
             </span>
             <span className='battle-detail-sub'>
-              {formatGameWinnerNode(g2.outcome, p1Side, p2Side)} ·{' '}
+              {formatGameWinnerNode(g2.outcome, p1Side, p2Side, perspectiveSlot)} ·{' '}
               <tt>{g2.turns} turns</tt>
               {end2.show ? <> · {end2.node}</> : undefined}
             </span>

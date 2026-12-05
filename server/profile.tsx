@@ -1417,7 +1417,10 @@ function renderRecentMatchesPane(opts: {
               ? `${rawOppHref}#${encodeURIComponent(ladderHash)}`
               : rawOppHref;
             const rel = render.formatRelativeTime(nowSec, m.completedAt);
-            const detailHtml = render.battleInlineDetailHtml(m, {hideLadder: true});
+            const detailHtml = render.battleInlineDetailHtml(m, {
+              hideLadder: true,
+              perspectiveSlot: weAreP1 ? 'p1' : 'p2',
+            });
             const rowCls = idx >= util.TABLE_PAGE_SIZE ? 'battle-row hide' : 'battle-row';
 
             return (
@@ -1830,7 +1833,7 @@ function buildProfileScript(
       detailTr.className = 'battle-detail-row' + (expanded ? '' : ' hide');
       detailTr.dataset.detailFor = m.id;
       detailTr.innerHTML = '<td colspan="5">' +
-        renderMatchDetailHtml(m, true) + '</td>';
+        renderMatchDetailHtml(m, true, weAreP1 ? 'p1' : 'p2') + '</td>';
       if (expanded) {
         const slot = detailTr.querySelector('.battle-detail[data-match-id]');
         if (slot) void loadRowReplay(slot, 1);

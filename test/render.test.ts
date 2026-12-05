@@ -6466,6 +6466,38 @@ describe('intra-project self-match labels', () => {
     const profileHtml = render.battleInlineDetailHtml(sampleSelfMatch, {hideLadder: true});
     expect(profileHtml).not.toContain('/arena/ladders/sv/');
   });
+
+  test('highlights opponent game wins in red under perspectiveSlot', () => {
+    const splitMatch: arena.BattleHistoryEntry = {
+      ...sampleSelfMatch,
+      category: 'WL',
+      games: [
+        sampleSelfMatch.games[0],
+        {...sampleSelfMatch.games[1], outcome: 'L'},
+      ],
+    };
+    const asP1 = render.battleInlineDetailHtml(splitMatch, {
+      hideLadder: true,
+      perspectiveSlot: 'p1',
+    });
+    expect(asP1).toContain(
+      '<span class="yes">Mocca</span> <code class="muted">0.1.0</code> won'
+    );
+    expect(asP1).toContain(
+      '<span class="no">Mocca</span> <code class="muted">0.0.1</code> won'
+    );
+
+    const asP2 = render.battleInlineDetailHtml(splitMatch, {
+      hideLadder: true,
+      perspectiveSlot: 'p2',
+    });
+    expect(asP2).toContain(
+      '<span class="no">Mocca</span> <code class="muted">0.1.0</code> won'
+    );
+    expect(asP2).toContain(
+      '<span class="yes">Mocca</span> <code class="muted">0.0.1</code> won'
+    );
+  });
 });
 
 describe('live Game 2 seat swapping', () => {

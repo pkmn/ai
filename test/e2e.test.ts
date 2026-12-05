@@ -3694,6 +3694,12 @@ describe('mock scenarios & E2E lifecycle', () => {
         expect(ssrSelfDetail).not.toContain('<tt>(P1)</tt>');
         expect(ssrSelfDetail).not.toContain('<tt>(P2)</tt>');
         expect(ssrSelfDetail).toContain(
+          '<span class="yes">0 ERROR</span> <code class="muted">1.1.0</code> won'
+        );
+        expect(ssrSelfDetail).toContain(
+          '<span class="no">0 ERROR</span> <code class="muted">1.0.0</code> won'
+        );
+        expect(ssrSelfDetail).toContain(
           '<tt>P1</tt> <strong>0 ERROR</strong> <code class="muted">1.1.0</code>'
         );
         expect(ssrSelfDetail).toContain('<tt>P2</tt> 0 ERROR <code class="muted">1.0.0</code>');
@@ -3714,6 +3720,12 @@ describe('mock scenarios & E2E lifecycle', () => {
         const filteredSelfDetail = await readSelfDetailHtml();
         expect(filteredSelfDetail).not.toContain('<tt>(P1)</tt>');
         expect(filteredSelfDetail).not.toContain('<tt>(P2)</tt>');
+        expect(filteredSelfDetail).toContain(
+          '<span class="no">0 ERROR</span> <code class="muted">1.1.0</code> won'
+        );
+        expect(filteredSelfDetail).toContain(
+          '<span class="yes">0 ERROR</span> <code class="muted">1.0.0</code> won'
+        );
         expect(filteredSelfDetail).toContain(
           '<tt>P1</tt> <strong>0 ERROR</strong> <code class="muted">1.1.0</code>'
         );
