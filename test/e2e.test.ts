@@ -3565,7 +3565,8 @@ describe('mock scenarios & E2E lifecycle', () => {
       expect(results.milotic).toContain('Def&nbsp;</small>179');
       expect(results.milotic).toContain('Spe&nbsp;</small><i>182</i>');
 
-      expect(results.miloticKnown).toBe('<h2>Milotic</h2>');
+      expect(results.miloticKnown).toContain('class="randbats-tooltip"');
+      expect(results.miloticKnown).toContain('Bulky Attacker');
 
       expect(results.arceusFiltered).toContain('Setup Sweeper');
       expect(results.arceusFiltered).not.toContain('Bulky Setup');

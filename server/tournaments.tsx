@@ -430,9 +430,11 @@ const VIEWER_SCRIPT = `
       const proto = window.BattleTooltips && window.BattleTooltips.prototype;
       if (!proto || typeof proto.showPokemonTooltip !== 'function') return;
       const originalTooltip = proto.showPokemonTooltip;
-      proto.showPokemonTooltip = function (clientPokemon, serverPokemon) {
+      proto.showPokemonTooltip = function (clientPokemon) {
         const original = originalTooltip.apply(this, arguments);
-        if (!clientPokemon || serverPokemon) return original;
+        // Unlike Showdown's player client, our spectator viewer populates battle.myPokemon
+        // (serverPokemon) for the near active slot; render randbats tooltips on both sides.
+        if (!clientPokemon) return original;
 
         try {
           const rawFormat = window.toID(this.battle && this.battle.tier);
