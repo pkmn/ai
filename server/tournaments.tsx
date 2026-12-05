@@ -455,73 +455,78 @@ const VIEWER_SCRIPT = `
         const original = originalTooltip.apply(this, arguments);
         if (!clientPokemon || serverPokemon) return original;
 
-        const rawFormat = window.toID(this.battle && this.battle.tier);
-        if (!rawFormat || !rawFormat.includes('random')) return original;
+        try {
+          const rawFormat = window.toID(this.battle && this.battle.tier);
+          if (!rawFormat || !rawFormat.includes('random')) return original;
 
-        const gen = Number(rawFormat.charAt(3));
-        const letsgo = rawFormat.includes('letsgo');
-        const champions = rawFormat.includes('champions');
-        const gameType = this.battle.gameType;
+          const gameType = this.battle.gameType;
+          const format = normalizeRandbatsFormat(rawFormat, gameType);
+          if (!randbatsData[format]) {
+            requestRandbatsData(format);
+            return original;
+          }
 
-        const species = window.Dex.forGen(gen).species.get(
-          clientPokemon.volatiles && clientPokemon.volatiles.formechange
-            ? clientPokemon.volatiles.formechange[1]
-            : clientPokemon.speciesForme
-        );
-        if (!species) return original;
+          const gen = Number(rawFormat.charAt(3));
+          if (!Number.isInteger(gen) || gen < 1 || gen > 9) return original;
+          const letsgo = rawFormat.includes('letsgo');
+          const champions = rawFormat.includes('champions');
 
-        const format = normalizeRandbatsFormat(rawFormat, gameType);
-        if (!randbatsData[format]) {
-          requestRandbatsData(format);
+          const species = window.Dex.forGen(gen).species.get(
+            clientPokemon.volatiles && clientPokemon.volatiles.formechange
+              ? clientPokemon.volatiles.formechange[1]
+              : clientPokemon.speciesForme
+          );
+          if (!species) return original;
+
+          const byLevel = randbatsData[format][
+            species.baseSpecies === 'Zoroark' ? 0 : clientPokemon.level
+          ];
+          if (!byLevel) return original;
+
+          let id = window.toID(species.forme === 'Gmax'
+            ? species.baseSpecies
+            : species.battleOnly || species.name);
+          let forme = clientPokemon.speciesForme;
+          if (!byLevel[id]) {
+            id = window.toID(species.baseSpecies);
+            forme = species.baseSpecies;
+          }
+
+          let sets = byLevel[id];
+          if (!sets) return original;
+          if (id === 'greninja' && 'greninjabond' in byLevel) {
+            sets = sets.concat(byLevel.greninjabond);
+          }
+
+          if (sets.length === 1) {
+            return original + displayRandbatsSet(
+              gen, gameType, letsgo, champions, species, sets[0],
+              clientPokemon.level, undefined, clientPokemon
+            );
+          }
+          if (window.toID(forme) !== id) {
+            const match = [];
+            for (const set of sets) {
+              if (set.name === forme) {
+                match.push(displayRandbatsSet(
+                  gen, gameType, letsgo, champions, species, set,
+                  clientPokemon.level, undefined, clientPokemon
+                ));
+              }
+            }
+            if (match.length === 1) return original + match[0];
+          }
+          let buf = original;
+          for (const set of sets) {
+            buf += displayRandbatsSet(
+              gen, gameType, letsgo, champions, species, set,
+              clientPokemon.level, set.name, clientPokemon
+            );
+          }
+          return buf;
+        } catch {
           return original;
         }
-
-        const byLevel = randbatsData[format][
-          species.baseSpecies === 'Zoroark' ? 0 : clientPokemon.level
-        ];
-        if (!byLevel) return original;
-
-        let id = window.toID(species.forme === 'Gmax'
-          ? species.baseSpecies
-          : species.battleOnly || species.name);
-        let forme = clientPokemon.speciesForme;
-        if (!byLevel[id]) {
-          id = window.toID(species.baseSpecies);
-          forme = species.baseSpecies;
-        }
-
-        let sets = byLevel[id];
-        if (!sets) return original;
-        if (id === 'greninja' && 'greninjabond' in byLevel) {
-          sets = sets.concat(byLevel.greninjabond);
-        }
-
-        if (sets.length === 1) {
-          return original + displayRandbatsSet(
-            gen, gameType, letsgo, champions, species, sets[0],
-            clientPokemon.level, undefined, clientPokemon
-          );
-        }
-        if (window.toID(forme) !== id) {
-          const match = [];
-          for (const set of sets) {
-            if (set.name === forme) {
-              match.push(displayRandbatsSet(
-                gen, gameType, letsgo, champions, species, set,
-                clientPokemon.level, undefined, clientPokemon
-              ));
-            }
-          }
-          if (match.length === 1) return original + match[0];
-        }
-        let buf = original;
-        for (const set of sets) {
-          buf += displayRandbatsSet(
-            gen, gameType, letsgo, champions, species, set,
-            clientPokemon.level, set.name, clientPokemon
-          );
-        }
-        return buf;
       };
     };
 
