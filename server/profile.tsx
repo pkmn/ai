@@ -479,6 +479,7 @@ function buildAllVersionsDynamicStats(
 
 function renderVersionsLineageSvg(
   agentName: string,
+  ladderKey: string,
   entriesDesc: db.AgentLadderProfileEntry[],
   snapshots: db.LadderSnapshotHistoryRow[],
   nowSec: number
@@ -492,20 +493,33 @@ function renderVersionsLineageSvg(
     snapsByVer.set(s.versionId, list);
   }
 
+  interface LineagePoint {
+    bucketAt: number;
+    elo: number;
+    se: number;
+    provisional: boolean;
+  }
+
   const allBucketsSet = new Set<number>();
-  const rawPtsByVer = new Map<number, Array<{bucketAt: number; elo: number; se: number}>>();
+  const rawPtsByVer = new Map<number, LineagePoint[]>();
 
   for (const e of entriesChron) {
     const rawSnaps = (snapsByVer.get(e.versionId) ?? []).filter(r => r.matches > 0);
-    const pts = rawSnaps.map(r => ({bucketAt: r.bucketAt, elo: r.elo, se: r.se}));
+    const pts: LineagePoint[] = rawSnaps.map(r => ({
+      bucketAt: r.bucketAt,
+      elo: r.elo,
+      se: r.se,
+      provisional: r.rankCurrent === undefined && r.se > RANKED_MAX_SE,
+    }));
     const startBucket = snapshotBucketAt(e.submittedAt);
+    const entryProvisional = !isEntryRanked(e);
     if (pts.length === 0) {
-      pts.push({bucketAt: startBucket, elo: e.elo, se: e.se});
+      pts.push({bucketAt: startBucket, elo: e.elo, se: e.se, provisional: entryProvisional});
       if (e.role !== 'retired' && nowBucket > startBucket) {
-        pts.push({bucketAt: nowBucket, elo: e.elo, se: e.se});
+        pts.push({bucketAt: nowBucket, elo: e.elo, se: e.se, provisional: entryProvisional});
       }
     } else if (e.role !== 'retired' && pts[pts.length - 1].bucketAt < nowBucket) {
-      pts.push({bucketAt: nowBucket, elo: e.elo, se: e.se});
+      pts.push({bucketAt: nowBucket, elo: e.elo, se: e.se, provisional: entryProvisional});
     }
     for (const pt of pts) allBucketsSet.add(pt.bucketAt);
     rawPtsByVer.set(e.versionId, pts);
@@ -516,7 +530,7 @@ function renderVersionsLineageSvg(
   const maxBucket = allBuckets.length > 0 ? allBuckets[allBuckets.length - 1] : nowBucket;
   const spanSeconds = Math.max(0, maxBucket - minBucket);
 
-  const ptsByVer = new Map<number, Array<{bucketAt: number; elo: number; se: number}>>();
+  const ptsByVer = new Map<number, LineagePoint[]>();
   for (const [verId, pts] of rawPtsByVer) {
     ptsByVer.set(verId, render.downsampleHistorySeries(pts, spanSeconds));
   }
@@ -594,6 +608,7 @@ function renderVersionsLineageSvg(
   }
   xLabels.push(<text x={xRight} y='212'>Today</text>);
 
+  const svgDefs: util.Html[] = [];
   const seriesEls: util.Html[] = [];
   const pendingLabels: Array<{
     x: number;
@@ -614,11 +629,19 @@ function renderVersionsLineageSvg(
 
     const isPrimary = e.versionId === primaryVerId;
     const ci = Math.round(1.96 * e.se);
-    const upper = coords.map(c => `${c.x},${mapY(c.pt.elo + 1.96 * c.pt.se)}`);
-    const lower = [...coords]
-      .reverse()
-      .map(c => `${c.x},${mapY(c.pt.elo - 1.96 * c.pt.se)}`);
-    const polyPts = [...upper, ...lower].join(' ');
+    const band = render.renderConfidenceBand({
+      id: `lineage-ci-${ladderKey}-${e.versionId}`,
+      points: coords.map(c => ({
+        x: c.x,
+        elo: c.pt.elo,
+        se: c.pt.se,
+        provisional: c.pt.provisional,
+      })),
+      mapY,
+      color: isPrimary ? 'var(--hl-symbol)' : 'currentColor',
+      opacity: isPrimary ? 0.1 : 0.06,
+    });
+    if (band.def) svgDefs.push(band.def);
     const linePts = coords.map(c => `${c.x},${c.y}`).join(' ');
     const last = coords[coords.length - 1];
     const labelText = `${e.version} (${Math.round(e.elo)} ±${ci})`;
@@ -627,7 +650,7 @@ function renderVersionsLineageSvg(
 
     if (isPrimary) {
       seriesEls.push(
-        <polygon points={polyPts} fill='var(--hl-symbol)' fill-opacity='0.1' />,
+        band.polygon,
         <polyline
           fill='none'
           stroke='var(--hl-symbol)'
@@ -639,7 +662,7 @@ function renderVersionsLineageSvg(
     } else {
       const op = e.role === 'retired' ? '0.45' : '0.65';
       seriesEls.push(
-        <polygon points={polyPts} fill='currentColor' fill-opacity='0.06' />,
+        band.polygon,
         <polyline
           fill='none'
           stroke='currentColor'
@@ -692,6 +715,7 @@ function renderVersionsLineageSvg(
         role='img'
         aria-label={`${agentName} Version Lineage and Rating Convergence`}
       >
+        {svgDefs.length > 0 && <defs>{svgDefs}</defs>}
         <g stroke='currentColor' stroke-opacity='0.12' stroke-width='1'>
           {gridLines}
         </g>
@@ -755,7 +779,7 @@ function renderVersionsPane(opts: {
 
   return (
     <div className={isDefault ? 'profile-pane' : 'profile-pane hide'} data-ladder={ladderKey}>
-      {renderVersionsLineageSvg(agentName, entriesDesc, snapshots, endRefSec)}
+      {renderVersionsLineageSvg(agentName, ladderKey, entriesDesc, snapshots, endRefSec)}
       <util.PaginatedTable
         head={(
           <tr>

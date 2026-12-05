@@ -5074,10 +5074,88 @@ describe('JSON route parity & retired pool archives', () => {
       expect(bestDottedPts).toHaveLength(2); // only b0 -> b1 (before 1.0.0 graduated)
       expect(bestSolidPts).toHaveLength(4); // b1 -> b2 -> b3 -> b4 (all ranked, no 1900 spike)
       expect(bestPane).toContain('title="1.1.0"');
+
+      // Confidence band fades provisional segments by `(RANKED_MAX_SE / se)^2` while holding
+      // ranked points at flat `0.1`, using distinct gradient IDs per mode pane.
+      expect(activePane).toContain('<linearGradient id="history-ci-gen1ou20261109-active"');
+      expect(activePane).toContain('fill="url(#history-ci-gen1ou20261109-active)"');
+      const activeStops = Array.from(
+        activePane.matchAll(/<stop offset="([^"]+)" stop-color="([^"]+)" stop-opacity="([^"]+)"/g),
+        m => ({offset: m[1], color: m[2], opacity: Number(m[3])})
+      );
+      expect(activeStops).toHaveLength(4);
+      expect(activeStops[0].opacity).toBeCloseTo(0.1 * (30 / 120) ** 2, 4);
+      expect(activeStops[1].opacity).toBeCloseTo(0.1 * (30 / 58) ** 2, 4);
+      expect(activeStops[2].opacity).toBe(0.1);
+      expect(activeStops[3].opacity).toBe(0.1);
+      expect(bestPane).toContain('id="history-ci-gen1ou20261109-best"');
+      expect(allPane).toContain('id="history-ci-gen1ou20261109-all"');
+
+      // Profile version lineage SVG uses the same precision-weighted fade per version.
+      const profileHtml = await h.getText('/projects/foul-play/');
+      expect(profileHtml).toContain(`id="lineage-ci-rby-${vFpNew}"`);
+      expect(profileHtml).toContain(`fill="url(#lineage-ci-rby-${vFpNew})"`);
     } finally {
       await h.close();
       histDb.close();
     }
+  });
+
+  test('renderConfidenceBand fades provisional opacity by precision and keeps ranked solid', () => {
+    const mapY = (elo: number) => 200 - elo * 0.1;
+
+    // All-ranked series skips <linearGradient> and emits a flat fill-opacity polygon.
+    const solid = render.renderConfidenceBand({
+      id: 'ci-solid',
+      points: [
+        {x: 10, elo: 1600, se: 28, provisional: false},
+        {x: 110, elo: 1620, se: 24, provisional: false},
+      ],
+      mapY,
+      color: 'var(--hl-symbol)',
+      opacity: 0.1,
+    });
+    expect(solid.def).toBeUndefined();
+    expect(String(solid.polygon)).toContain('fill="var(--hl-symbol)" fill-opacity="0.1"');
+
+    // Provisional points fade by `(30 / se)^2`; latched ranked points stay full opacity even
+    // if `se` slightly exceeds 30 later.
+    const faded = render.renderConfidenceBand({
+      id: 'ci-faded',
+      points: [
+        {x: 100, elo: 1640, se: 150, provisional: true},
+        {x: 150, elo: 1650, se: 60, provisional: true},
+        {x: 200, elo: 1645, se: 32, provisional: false},
+      ],
+      mapY,
+      color: 'var(--hl-symbol)',
+      opacity: 0.1,
+    });
+    expect(faded.def).toBeDefined();
+    expect(String(faded.polygon)).toContain('fill="url(#ci-faded)"');
+    const stops = Array.from(
+      String(faded.def).matchAll(/offset="([^"]+)" stop-color="([^"]+)" stop-opacity="([^"]+)"/g),
+      m => ({offset: m[1], color: m[2], opacity: Number(m[3])})
+    );
+    expect(stops).toEqual([
+      {offset: '0%', color: 'var(--hl-symbol)', opacity: 0.004},
+      {offset: '50%', color: 'var(--hl-symbol)', opacity: 0.025},
+      {offset: '100%', color: 'var(--hl-symbol)', opacity: 0.1},
+    ]);
+
+    // Uniform provisional points fall back to a flat faded polygon without a gradient.
+    const uniformProv = render.renderConfidenceBand({
+      id: 'ci-uniform',
+      points: [
+        {x: 10, elo: 1500, se: 60, provisional: true},
+        {x: 110, elo: 1500, se: 60, provisional: true},
+      ],
+      mapY,
+      color: 'currentColor',
+      opacity: 0.06,
+    });
+    expect(uniformProv.def).toBeUndefined();
+    expect(String(uniformProv.polygon)).toContain('fill="currentColor" fill-opacity="0.015"');
   });
 
   test('renders agent /info telemetry panels across both, one-sided, silent games', () => {

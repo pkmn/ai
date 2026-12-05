@@ -3786,6 +3786,63 @@ export function downsampleHistorySeries<
   return out;
 }
 
+export interface ConfidenceBandPoint {
+  x: number;
+  elo: number;
+  se: number;
+  provisional: boolean;
+}
+
+export function renderConfidenceBand(opts: {
+  id: string;
+  points: readonly ConfidenceBandPoint[];
+  mapY: (elo: number) => number;
+  color: string;
+  opacity: number;
+}): {def?: util.Html; polygon: util.Html} {
+  const {id, points, mapY, color, opacity} = opts;
+  const upper = points.map(p => `${p.x},${mapY(p.elo + 1.96 * p.se)}`);
+  const lower = [...points].reverse().map(p => `${p.x},${mapY(p.elo - 1.96 * p.se)}`);
+  const polyPts = [...upper, ...lower].join(' ');
+
+  const pointOpacity = (p: ConfidenceBandPoint): number => {
+    if (!p.provisional || p.se <= RANKED_MAX_SE) return opacity;
+    const ratio = RANKED_MAX_SE / p.se;
+    return opacity * ratio * ratio;
+  };
+
+  const x0 = points[0].x;
+  const x1 = points[points.length - 1].x;
+  const opacities = points.map(pointOpacity);
+  const allEqual = opacities.every(op => Math.abs(op - opacities[0]) < 1e-4);
+  if (allEqual || x1 <= x0) {
+    const fillOpacity = String(Math.round(opacities[0] * 10000) / 10000);
+    return {
+      polygon: <polygon points={polyPts} fill={color} fill-opacity={fillOpacity} />,
+    };
+  }
+
+  // Scale provisional band opacity by `(RANKED_MAX_SE / se)^2` (precision normalized to the ranked
+  // threshold) while holding ranked segments at constant full `opacity`. Visual ink then scales as
+  // `height * opacity ~ SE * (1 / SE^2) = 1 / SE`, dissolving noisy 1-2 match stubs while keeping
+  // the plotted 95% CI bounds exact.
+  const span = x1 - x0;
+  const stops = points.map((p, idx) => {
+    const offset = `${Math.round(((p.x - x0) / span) * 10000) / 100}%`;
+    const stopOpacity = String(Math.round(opacities[idx] * 10000) / 10000);
+    return <stop offset={offset} stop-color={color} stop-opacity={stopOpacity} />;
+  });
+
+  return {
+    def: (
+      <linearGradient id={id} x1='0%' y1='0%' x2='100%' y2='0%'>
+        {stops}
+      </linearGradient>
+    ),
+    polygon: <polygon points={polyPts} fill={`url(#${id})`} />,
+  };
+}
+
 function formatHistoryTick(epochSeconds: number, showTime: boolean): string {
   const day = formatShortDay(util.formatUtcDate(epochSeconds));
   if (!showTime) return day;
@@ -4013,6 +4070,7 @@ function renderHistorySection(
   }
 
   const labelSpecs: LabelSpec[] = [];
+  const svgDefs: util.Child[] = [];
   const svgElements: util.Child[] = [];
 
   for (let aIdx = selected.length - 1; aIdx >= 0; aIdx--) {
@@ -4031,11 +4089,20 @@ function renderHistorySection(
       : pts.map(pt => ({x: mapX(pt.bucketAt), y: mapY(pt.elo), pt}));
 
     if (aIdx === 0 && coords.length >= 2) {
-      const upper = coords.map(c => `${c.x},${mapY(c.pt.elo + 1.96 * c.pt.se)}`);
-      const lower = [...coords].reverse().map(c => `${c.x},${mapY(c.pt.elo - 1.96 * c.pt.se)}`);
-      svgElements.push(
-        <polygon points={[...upper, ...lower].join(' ')} fill={color} fill-opacity='0.1' />
-      );
+      const band = renderConfidenceBand({
+        id: `history-ci-${ladder.id}-${mode}`,
+        points: coords.map(c => ({
+          x: c.x,
+          elo: c.pt.elo,
+          se: c.pt.se,
+          provisional: c.pt.provisional,
+        })),
+        mapY,
+        color,
+        opacity: 0.1,
+      });
+      if (band.def) svgDefs.push(band.def);
+      svgElements.push(band.polygon);
     }
 
     const strokeW = aIdx === 0 ? '2.25' : aIdx === 1 ? '1.85' : '1.65';
@@ -4157,6 +4224,7 @@ function renderHistorySection(
     node: (
       <figure className='chart'>
         <svg viewBox={`0 0 ${chartWidth} 245`} role='img' aria-label={ariaLabel}>
+          {svgDefs.length > 0 && <defs>{svgDefs}</defs>}
           <g stroke='currentColor' stroke-opacity='0.12' stroke-width='1'>
             {gridLines}
           </g>
