@@ -3733,9 +3733,9 @@ function estimateHistoryLabelWidth(text: string, bold: boolean): number {
 
 const DAY_SECONDS = 86_400;
 const MAX_CHART_POINTS = 96;
-// Hide early low-match, high-uncertainty snapshots (~1–7 matches) from rating history charts so
-// noisy initial spikes do not distort the Y-axis or curves before ratings stabilize (SE <= 80).
-export const HISTORY_PLOT_MAX_SE = 80;
+// Hide early low-match, high-uncertainty snapshots (~1–15 matches) from rating history charts so
+// noisy initial spikes do not distort the Y-axis or curves before ratings stabilize (SE <= 60).
+export const HISTORY_PLOT_MAX_SE = 60;
 
 export function isPlottableHistorySe(se: number, rankCurrent?: number): boolean {
   return rankCurrent !== undefined || se <= HISTORY_PLOT_MAX_SE;

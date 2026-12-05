@@ -5025,7 +5025,7 @@ describe('JSON route parity & retired pool archives', () => {
     ins.run(vFpNew, b3, 50, 1655, 29);
     ins.run(vFpNew, b4, 55, 1670, 27);
     // foul-play 1.0.0 (retired): provisional at b0, ranked at b1..b3.
-    ins.run(vFpOld, b0, 8, 1560, 65);
+    ins.run(vFpOld, b0, 14, 1560, 55);
     ins.run(vFpOld, b1, 50, 1590, 29);
     ins.run(vFpOld, b2, 54, 1605, 28);
     ins.run(vFpOld, b3, 58, 1600, 28);
@@ -5069,7 +5069,7 @@ describe('JSON route parity & retired pool archives', () => {
       expect(dottedPts[dottedPts.length - 1]).toBe(solidPts[0]);
       expect(activePane).not.toContain('>1950</text>');
 
-      // All: retired foul-play 1.0.0 renders provisional b0->b1 dotted (b0 SE 65 <= 80) and ranked
+      // All: retired foul-play 1.0.0 renders provisional b0->b1 dotted (b0 SE 55 <= 60) and ranked
       // b1->b3 dashed (`5,3`), both at retired opacity `0.65`.
       const allRetiredPolys = Array.from(
         allPane.matchAll(/<polyline[^>]*stroke-opacity="0\.65"[^>]*>/g),
@@ -5139,10 +5139,10 @@ describe('JSON route parity & retired pool archives', () => {
       earlyDb, 'metamon', '1.0.0', ['gen1ou20261109'], dayStart
     );
     playMatch(earlyDb, 'gen1ou20261109', vFp, vMeta, 'W', 'W', dayStart + 3600);
-    earlyDb.db.prepare('UPDATE rating_snapshots SET se = 140 WHERE ladder_id = ?').run(
+    earlyDb.db.prepare('UPDATE rating_snapshots SET se = 75 WHERE ladder_id = ?').run(
       'gen1ou20261109'
     );
-    earlyDb.db.prepare('UPDATE ladder_entries SET se = 140 WHERE ladder_id = ?').run(
+    earlyDb.db.prepare('UPDATE ladder_entries SET se = 75 WHERE ladder_id = ?').run(
       'gen1ou20261109'
     );
     const h = await startRenderHarness({
@@ -5153,6 +5153,7 @@ describe('JSON route parity & retired pool archives', () => {
     try {
       const profileHtml = await h.getText('/projects/foul-play/');
       expect(profileHtml).not.toContain('Version Lineage and Rating Convergence');
+      expect(profileHtml).not.toContain('<figure class="chart">');
       const ladderHtml = await h.getText('/arena/ladders/rby/');
       expect(ladderHtml).toContain('<section id="history" class="hide">');
     } finally {
