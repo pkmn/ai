@@ -7123,6 +7123,36 @@ describe('CCRL/TCEC parity features', () => {
     expect(multi).toContain('class="ai-chart-view hide" data-metric="depth"');
   });
 
+  test('renderAiPanelHtml avoids doubled seat suffixes in diagnostic tooltips', () => {
+    const html = render.renderAiPanelHtml(
+      '0 ERROR (P1)',
+      '0 ERROR (P2)',
+      {win: 0.6},
+      {win: 0.4},
+      [{turn: 1, p1: 0.6, p2: 0.4}]
+    );
+    expect(html).toContain('title="0 ERROR (P1): 60.0% · 0 ERROR (P2): 40.0%"');
+    expect(html).toContain('title="0 ERROR estimate of 0 ERROR win%: 60.0%"');
+    expect(html).toContain('title="P1 (0 ERROR)"');
+    expect(html).toContain('title="P2 (0 ERROR)"');
+    expect(html).not.toContain('(P1) (P1)');
+    expect(html).not.toContain('(0 ERROR (P1))');
+  });
+
+  test('renderAiPanelHtml omits redundant slot names on bare P1/P2 fallbacks', () => {
+    const html = render.renderAiPanelHtml(
+      'P1',
+      'P2',
+      {win: 0.55},
+      {win: 0.45},
+      [{turn: 1, p1: 0.55, p2: 0.45}]
+    );
+    expect(html).toContain('title="P1: 55.0% · P2: 45.0%"');
+    expect(html).toContain('title="P2 estimate of P1 win%: 55.0%"');
+    expect(html).not.toContain('title="P1 (P1)"');
+    expect(html).not.toContain('title="P2 (P2)"');
+  });
+
   test('parsePackedTeamSets unpacks Showdown packed teams', () => {
     const packed =
       'Incineroar||sitrusberry|intimidate|fakeout,flareblitz,partingshot,knockoff|' +

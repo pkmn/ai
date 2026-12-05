@@ -287,12 +287,18 @@ export function renderAiWinBarHtml(
   const p1Win = p1WinRaw ?? (1 - p2WinRaw!);
   const p2ViewOfP1 = p2WinRaw !== undefined ? 1 - p2WinRaw : undefined;
   const fillPct = Math.max(3, Math.min(97, p1Win * 100));
+  const p1Clean = cleanAiSlotName(p1Name, 'P1');
+  const p2Clean = cleanAiSlotName(p2Name, 'P2');
+  const p1BarLabel = p1Clean ? `${p1Clean} (P1)` : 'P1';
+  const p2BarLabel = p2Clean ? `${p2Clean} (P2)` : 'P2';
+  const p1MarkLabel = p1Clean || 'P1';
+  const p2MarkLabel = p2Clean || 'P2';
   const tipParts: string[] = [];
-  if (p1WinRaw !== undefined) tipParts.push(`${p1Name} (P1): ${formatWinPct(p1WinRaw, integer)}`);
-  if (p2WinRaw !== undefined) tipParts.push(`${p2Name} (P2): ${formatWinPct(p2WinRaw, integer)}`);
+  if (p1WinRaw !== undefined) tipParts.push(`${p1BarLabel}: ${formatWinPct(p1WinRaw, integer)}`);
+  if (p2WinRaw !== undefined) tipParts.push(`${p2BarLabel}: ${formatWinPct(p2WinRaw, integer)}`);
   const markHtml = p1WinRaw !== undefined && p2ViewOfP1 !== undefined
     ? `<div class="ai-winbar-mark" style="left:calc(${(p2ViewOfP1 * 100).toFixed(1)}% - 1.5px)" ` +
-      `title="${util.escapeHtml(p2Name)} estimate of ${util.escapeHtml(p1Name)} win%: ` +
+      `title="${util.escapeHtml(p2MarkLabel)} estimate of ${util.escapeHtml(p1MarkLabel)} win%: ` +
       `${formatWinPct(p2ViewOfP1, integer)}"></div>`
     : '';
   return `<div class="ai-winbar-track" title="${util.escapeHtml(tipParts.join(' · '))}">` +
@@ -361,14 +367,19 @@ export function renderSideLabelNode(side: SideDisplayLabel, bold: boolean): util
     : nameNode;
 }
 
+function cleanAiSlotName(name: string | undefined, slot: 'P1' | 'P2'): string {
+  if (!name || name === 'P1' || name === 'P2') return '';
+  const suffix = ` (${slot})`;
+  return name.endsWith(suffix) ? name.slice(0, -suffix.length) : name;
+}
+
 function formatAiStripHead(
   name: string | undefined,
   version: string | undefined,
   slot: 'P1' | 'P2'
 ): string {
-  if (!name || name === 'P1' || name === 'P2') return `<span class="ai-slot-tag">${slot}</span>`;
-  const suffix = ` (${slot})`;
-  const clean = name.endsWith(suffix) ? name.slice(0, -suffix.length) : name;
+  const clean = cleanAiSlotName(name, slot);
+  if (!clean) return `<span class="ai-slot-tag">${slot}</span>`;
   const verHtml = version ? ` <code class="muted">${util.escapeHtml(version)}</code>` : '';
   return `<span class="ai-slot-head"><span class="ai-slot-tag">${slot}</span> ` +
     `<span class="ai-slot-name">${util.escapeHtml(clean)}</span>${verHtml}</span>`;
@@ -659,11 +670,13 @@ export function renderAiWinChartHtml(
   const renderLegend = (spec: AiMetricSpec): string => {
     const hasP1 = points.some(pt => spec.pickP1(pt) !== undefined);
     const hasP2 = points.some(pt => spec.pickP2(pt) !== undefined);
-    const p1Tip = opts?.p1Name
-      ? ` title="${util.escapeHtml(`P1 (${opts.p1Name})`)}"`
+    const p1Clean = cleanAiSlotName(opts?.p1Name, 'P1');
+    const p2Clean = cleanAiSlotName(opts?.p2Name, 'P2');
+    const p1Tip = p1Clean
+      ? ` title="${util.escapeHtml(`P1 (${p1Clean})`)}"`
       : '';
-    const p2Tip = opts?.p2Name
-      ? ` title="${util.escapeHtml(`P2 (${opts.p2Name})`)}"`
+    const p2Tip = p2Clean
+      ? ` title="${util.escapeHtml(`P2 (${p2Clean})`)}"`
       : '';
     const parts: string[] = [];
     if (hasP1) {
@@ -718,10 +731,12 @@ export function renderAiPanelHtml(
   const hasInfo = Boolean(p1Info || p2Info);
   const hasChart = Boolean(winHistory && winHistory.length > 0);
   if (!hasInfo && !hasChart) return '';
-  const p1Head = formatAiStripHead(p1Name, opts?.p1Version, 'P1');
-  const p2Head = formatAiStripHead(p2Name, opts?.p2Version, 'P2');
-  const p1Full = opts?.p1Version ? `${p1Name} ${opts.p1Version}` : p1Name;
-  const p2Full = opts?.p2Version ? `${p2Name} ${opts.p2Version}` : p2Name;
+  const p1Clean = cleanAiSlotName(p1Name, 'P1');
+  const p2Clean = cleanAiSlotName(p2Name, 'P2');
+  const p1Head = formatAiStripHead(p1Clean, opts?.p1Version, 'P1');
+  const p2Head = formatAiStripHead(p2Clean, opts?.p2Version, 'P2');
+  const p1Full = p1Clean ? (opts?.p1Version ? `${p1Clean} ${opts.p1Version}` : p1Clean) : '';
+  const p2Full = p2Clean ? (opts?.p2Version ? `${p2Clean} ${opts.p2Version}` : p2Clean) : '';
   const stripHtml = showStrip && hasInfo
     ? '<div class="ai-strip">' +
         `<div class="ai-strip-side">${p1Head}${renderAiStatsHtml('p1', p1Info, opts)}</div>` +
@@ -784,6 +799,12 @@ export function buildAiPanelClientJs(): string {
       return parts.join('<span class="muted">·</span>');
     };
 
+    const cleanAiSlotName = (name, slot) => {
+      if (!name || name === 'P1' || name === 'P2') return '';
+      const suffix = ' (' + slot + ')';
+      return name.endsWith(suffix) ? name.slice(0, -suffix.length) : name;
+    };
+
     const renderAiWinBarHtml = (p1Name, p2Name, p1Info, p2Info, opts) => {
       const hasP1 = Boolean(p1Info && typeof p1Info.win === 'number');
       const hasP2 = Boolean(p2Info && typeof p2Info.win === 'number');
@@ -792,13 +813,19 @@ export function buildAiPanelClientJs(): string {
       const p1Win = hasP1 ? p1Info.win : (1 - p2Info.win);
       const p2ViewOfP1 = hasP2 ? (1 - p2Info.win) : undefined;
       const fillPct = Math.max(3, Math.min(97, p1Win * 100));
+      const p1Clean = cleanAiSlotName(p1Name, 'P1');
+      const p2Clean = cleanAiSlotName(p2Name, 'P2');
+      const p1BarLabel = p1Clean ? (p1Clean + ' (P1)') : 'P1';
+      const p2BarLabel = p2Clean ? (p2Clean + ' (P2)') : 'P2';
+      const p1MarkLabel = p1Clean || 'P1';
+      const p2MarkLabel = p2Clean || 'P2';
       const tipParts = [];
-      if (hasP1) tipParts.push(p1Name + ' (P1): ' + formatWinPct(p1Info.win, integer));
-      if (hasP2) tipParts.push(p2Name + ' (P2): ' + formatWinPct(p2Info.win, integer));
+      if (hasP1) tipParts.push(p1BarLabel + ': ' + formatWinPct(p1Info.win, integer));
+      if (hasP2) tipParts.push(p2BarLabel + ': ' + formatWinPct(p2Info.win, integer));
       const markHtml = (hasP1 && hasP2 && p2ViewOfP1 !== undefined)
         ? '<div class="ai-winbar-mark" style="left:calc(' + (p2ViewOfP1 * 100).toFixed(1) +
-          '% - 1.5px)" title="' + escAi(p2Name) + ' estimate of ' + escAi(p1Name) + ' win%: ' +
-          formatWinPct(p2ViewOfP1, integer) + '"></div>'
+          '% - 1.5px)" title="' + escAi(p2MarkLabel) + ' estimate of ' + escAi(p1MarkLabel) +
+          ' win%: ' + formatWinPct(p2ViewOfP1, integer) + '"></div>'
         : '';
       return '<div class="ai-winbar-track" title="' + escAi(tipParts.join(' · ')) + '">' +
         '<div class="ai-winbar-fill" style="width:' + fillPct.toFixed(1) + '%"></div>' +
@@ -1050,11 +1077,13 @@ export function buildAiPanelClientJs(): string {
       const renderLegend = spec => {
         const hasP1 = points.some(pt => spec.pickP1(pt) !== undefined);
         const hasP2 = points.some(pt => spec.pickP2(pt) !== undefined);
-        const p1Tip = opts && opts.p1Name
-          ? ' title="' + escAi('P1 (' + opts.p1Name + ')') + '"'
+        const p1Clean = cleanAiSlotName(opts && opts.p1Name, 'P1');
+        const p2Clean = cleanAiSlotName(opts && opts.p2Name, 'P2');
+        const p1Tip = p1Clean
+          ? ' title="' + escAi('P1 (' + p1Clean + ')') + '"'
           : '';
-        const p2Tip = opts && opts.p2Name
-          ? ' title="' + escAi('P2 (' + opts.p2Name + ')') + '"'
+        const p2Tip = p2Clean
+          ? ' title="' + escAi('P2 (' + p2Clean + ')') + '"'
           : '';
         const parts = [];
         if (hasP1) {
@@ -1212,11 +1241,8 @@ export function buildAiPanelClientJs(): string {
     };
 
     const formatAiStripHead = (name, version, slot) => {
-      if (!name || name === 'P1' || name === 'P2') {
-        return '<span class="ai-slot-tag">' + slot + '</span>';
-      }
-      const suffix = ' (' + slot + ')';
-      const clean = name.endsWith(suffix) ? name.slice(0, -suffix.length) : name;
+      const clean = cleanAiSlotName(name, slot);
+      if (!clean) return '<span class="ai-slot-tag">' + slot + '</span>';
       const verHtml = version ? ' <code class="muted">' + escAi(version) + '</code>' : '';
       return '<span class="ai-slot-head"><span class="ai-slot-tag">' + slot + '</span> ' +
         '<span class="ai-slot-name">' + escAi(clean) + '</span>' + verHtml + '</span>';
@@ -1229,10 +1255,12 @@ export function buildAiPanelClientJs(): string {
       if (!hasInfo && !hasChart) return '';
       const p1Ver = opts && opts.p1Version;
       const p2Ver = opts && opts.p2Version;
-      const p1Head = formatAiStripHead(p1Name, p1Ver, 'P1');
-      const p2Head = formatAiStripHead(p2Name, p2Ver, 'P2');
-      const p1Full = p1Ver ? (p1Name + ' ' + p1Ver) : p1Name;
-      const p2Full = p2Ver ? (p2Name + ' ' + p2Ver) : p2Name;
+      const p1Clean = cleanAiSlotName(p1Name, 'P1');
+      const p2Clean = cleanAiSlotName(p2Name, 'P2');
+      const p1Head = formatAiStripHead(p1Clean, p1Ver, 'P1');
+      const p2Head = formatAiStripHead(p2Clean, p2Ver, 'P2');
+      const p1Full = p1Clean ? (p1Ver ? (p1Clean + ' ' + p1Ver) : p1Clean) : '';
+      const p2Full = p2Clean ? (p2Ver ? (p2Clean + ' ' + p2Ver) : p2Clean) : '';
       const stripHtml = (showStrip && hasInfo)
         ? '<div class="ai-strip">' +
             '<div class="ai-strip-side">' + p1Head + renderAiStatsHtml('p1', p1Info, opts) +
