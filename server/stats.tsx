@@ -1,7 +1,6 @@
 import {Team} from '@pkmn/sets';
 
-import {ALL_SLOTS} from '../db';
-import type * as db from '../db';
+import * as db from '../db';
 import {RANKED_MAX_SE, isEntryRanked} from '../db/ladder-entries';
 import * as build from '../static/build';
 import * as util from '../static/util';
@@ -3487,8 +3486,8 @@ export function renderArenaPage(opts: {
             </thead>
             <tbody>
               {data.ladders.map((l, idx) => {
-                const slotIdx = ALL_SLOTS.indexOf(l.slot);
-                const slotOrder = slotIdx >= 0 ? slotIdx : ALL_SLOTS.length + idx;
+                const slotIdx = db.ALL_SLOTS.indexOf(l.slot);
+                const slotOrder = slotIdx >= 0 ? slotIdx : db.ALL_SLOTS.length + idx;
                 return (
                   <tr>
                     <td data-val={String(slotOrder)}>
