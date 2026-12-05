@@ -73,15 +73,25 @@ export function formatMillinats(nats: number): string {
 
 export function renderPickFactors(pick: ratings.MatchPickBreakdown): util.Child {
   return (
-    <>
-      <tt className='c-info'>Info {formatMillinats(pick.info)}</tt>{' × '}
-      <tt className='c-focus'>Focus {pick.focus.toFixed(2)}</tt>{' × '}
-      <tt className='c-rep'>Repeat {pick.repeat.toFixed(2)}</tt>{' × '}
-      <tt className='c-age'>Aging {pick.aging.toFixed(2)}</tt>{' × '}
-      <tt className='c-res'>Res {pick.residency.toFixed(2)}</tt>
+    <span className='pick-factors'>
+      <tt className='c-info' title='Expected Shannon information gain (millinats)'>
+        I<span className='pf-full'>nfo</span> {formatMillinats(pick.info)}
+      </tt>{' × '}
+      <tt className='c-focus' title='Top-of-ladder focus weight'>
+        F<span className='pf-full'>ocus</span> {pick.focus.toFixed(2)}
+      </tt>{' × '}
+      <tt className='c-rep' title='Pairwise repeat damper'>
+        R<span className='pf-full'>epeat</span> {pick.repeat.toFixed(2)}
+      </tt>{' × '}
+      <tt className='c-age' title='Cross-ladder aging multiplier'>
+        A<span className='pf-full'>ging</span> {pick.aging.toFixed(2)}
+      </tt>{' × '}
+      <tt className='c-res' title='Runner SSD cache bonus'>
+        C<span className='pf-full'>ache</span> {pick.residency.toFixed(2)}
+      </tt>
       {' = '}
       <strong><tt>{formatMillinats(pick.score)}</tt></strong>
-    </>
+    </span>
   );
 }
 
@@ -96,12 +106,17 @@ export function renderPickReason(pick: ratings.MatchPickBreakdown): util.Child {
 export const PICK_REASON_CLIENT_FN = [
   'function renderPickReasonHtml(pick) {',
   '  if (!pick || typeof pick.score !== "number") return "";',
-  '  return "<div class=\\"live-pick-reason\\"><span>" +',
-  '    "<tt class=\\"c-info\\">Info " + (pick.info * 1000).toFixed(1) + "</tt> \\u00d7 " +',
-  '    "<tt class=\\"c-focus\\">Focus " + pick.focus.toFixed(2) + "</tt> \\u00d7 " +',
-  '    "<tt class=\\"c-rep\\">Repeat " + pick.repeat.toFixed(2) + "</tt> \\u00d7 " +',
-  '    "<tt class=\\"c-age\\">Aging " + pick.aging.toFixed(2) + "</tt> \\u00d7 " +',
-  '    "<tt class=\\"c-res\\">Res " + pick.residency.toFixed(2) + "</tt> = " +',
+  '  return "<div class=\\"live-pick-reason\\"><span class=\\"pick-factors\\">" +',
+  '    "<tt class=\\"c-info\\" title=\\"Expected Shannon information gain (millinats)\\">' +
+    'I<span class=\\"pf-full\\">nfo</span> " + (pick.info * 1000).toFixed(1) + "</tt> \\u00d7 " +',
+  '    "<tt class=\\"c-focus\\" title=\\"Top-of-ladder focus weight\\">' +
+    'F<span class=\\"pf-full\\">ocus</span> " + pick.focus.toFixed(2) + "</tt> \\u00d7 " +',
+  '    "<tt class=\\"c-rep\\" title=\\"Pairwise repeat damper\\">' +
+    'R<span class=\\"pf-full\\">epeat</span> " + pick.repeat.toFixed(2) + "</tt> \\u00d7 " +',
+  '    "<tt class=\\"c-age\\" title=\\"Cross-ladder aging multiplier\\">' +
+    'A<span class=\\"pf-full\\">ging</span> " + pick.aging.toFixed(2) + "</tt> \\u00d7 " +',
+  '    "<tt class=\\"c-res\\" title=\\"Runner SSD cache bonus\\">' +
+    'C<span class=\\"pf-full\\">ache</span> " + pick.residency.toFixed(2) + "</tt> = " +',
   '    "<strong><tt>" + (pick.score * 1000).toFixed(1) + "</tt></strong>" +',
   '    "</span></div>";',
   '}',
@@ -151,7 +166,7 @@ function renderFormulaBox(includeAging: boolean): util.Child {
           <span
             className='mm-term c-res'
             data-hl='res'
-            title='Runner SSD residency (1.15 / 1.05 / 1.00)'
+            title='Runner SSD cache residency (1.15 / 1.05 / 1.00)'
           >
             {util.raw(MATH.res)}
           </span>
@@ -175,7 +190,7 @@ function renderFormulaBox(includeAging: boolean): util.Child {
           forced at <code>wait ≥ 4K</code>
         </li>
         <li>
-          <strong className='c-res'>Res:</strong> runner SSD residency bonus (
+          <strong className='c-res'>Cache:</strong> runner SSD residency bonus (
           <code>1.15×</code> both hot, <code>1.05×</code> one hot, <code>1.00×</code> cold)
         </li>
       </ul>
@@ -360,19 +375,19 @@ function renderQueueTable(
               className='num col-info c-info'
               title='Expected Shannon information gain (millinats) from MAP covariance'
             >
-              Info
+              I<span className='pf-full'>nfo</span>
             </th>
             <th
               className='num col-focus c-focus'
               title='Top-of-ladder focus weight √(w_i w_j) (α = 0.45)'
             >
-              Focus
+              F<span className='pf-full'>ocus</span>
             </th>
             <th
               className='num col-rep c-rep'
               title='Pairwise repeat damper 1 / (1 + 0.15 m_ij)'
             >
-              Repeat
+              R<span className='pf-full'>epeat</span>
             </th>
             {hasCrossColumns && (
               <th
@@ -380,14 +395,14 @@ function renderQueueTable(
                 className={`num col-age c-age${showCross ? '' : ' hide'}`}
                 title='Cross-ladder aging multiplier 1 + 0.50 × (wait / K)'
               >
-                Aging
+                A<span className='pf-full'>ging</span>
               </th>
             )}
             <th
               className='num col-res c-res'
-              title='Runner SSD residency bonus (1.15× both hot, 1.05× one hot, 1.00× cold)'
+              title='Runner SSD cache residency bonus (1.15× both hot, 1.05× one hot, 1.00× cold)'
             >
-              Res
+              C<span className='pf-full'>ache</span>
             </th>
             <th className='num' title='Effective matchmaking priority score'>Score</th>
           </tr>
@@ -553,14 +568,14 @@ export function renderBattlesSection(
                     className='num col-age c-age'
                     title='Cross-ladder aging multiplier: 1 + 0.50 × (wait / K)'
                   >
-                    Aging
+                    A<span className='pf-full'>ging</span>
                   </th>
                   <th title='Highest-scoring next matchup on this ladder'>Top Candidate</th>
                   <th
                     className='num'
                     title={
                       'Top candidate effective priority score ' +
-                      '(Info × Focus × Repeat × Aging × Res)'
+                      '(Info × Focus × Repeat × Aging × Cache)'
                     }
                   >
                     Score
@@ -724,7 +739,7 @@ export function renderLadderSection(
                   className='num col-focus c-focus'
                   title='Per-entrant top-of-ladder focus weight w_i (α = 0.45)'
                 >
-                  Focus
+                  F<span className='pf-full'>ocus</span>
                 </th>
                 <th
                   className='num'
@@ -845,25 +860,28 @@ export function renderLadderSection(
                   className='num col-info c-info'
                   title='Expected Shannon information gain (millinats) from MAP covariance'
                 >
-                  Info
+                  I<span className='pf-full'>nfo</span>
                 </th>
                 <th
                   className='num col-focus c-focus'
                   title='Top-of-ladder focus weight √(w_i w_j) (α = 0.45)'
                 >
-                  Focus
+                  F<span className='pf-full'>ocus</span>
                 </th>
                 <th
                   className='num col-rep c-rep'
                   title='Pairwise repeat damper 1 / (1 + 0.15 m_ij)'
                 >
-                  Repeat
+                  R<span className='pf-full'>epeat</span>
                 </th>
                 <th
                   className='num col-res c-res'
-                  title='Runner SSD residency bonus (1.15× both hot, 1.05× one hot, 1.00× cold)'
+                  title={
+                    'Runner SSD cache residency bonus ' +
+                    '(1.15× both hot, 1.05× one hot, 1.00× cold)'
+                  }
                 >
-                  Res
+                  C<span className='pf-full'>ache</span>
                 </th>
                 <th className='num' title='Effective matchmaking priority score'>Score</th>
               </tr>

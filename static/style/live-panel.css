@@ -400,6 +400,12 @@
   }
 }
 
+@media (width < 560px) {
+  .pf-full {
+    display: none;
+  }
+}
+
 @media (width < 480px) {
   .live-panel {
     padding: 1.1ch 1.25ch;

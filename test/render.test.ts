@@ -6749,7 +6749,8 @@ describe('Matchmaking observability on /arena/battles/ and /arena/ladders/', () 
   test('renders live pick breakdown in millinats on /arena/battles/', async () => {
     const html = await mmH.getText('/arena/battles/');
     expect(html).toContain('class="live-pick-reason"');
-    expect(html).toContain('<tt class="c-info">Info 512.0</tt>');
+    expect(html).toContain('I<span class="pf-full">nfo</span> 512.0</tt>');
+    expect(html).toContain('C<span class="pf-full">ache</span> 1.05</tt>');
     expect(html).toContain('<strong><tt>793.0</tt></strong>');
     expect(html).toContain('millinats');
   });
@@ -6777,7 +6778,8 @@ describe('Matchmaking observability on /arena/battles/ and /arena/ladders/', () 
     expect(html).toContain('data-mm-step="0"');
     expect(html).toContain('data-mm-step="9"');
     const crossTable = /<table[^>]*id="mm-cross-table"[\s\S]*?<\/table>/.exec(html)?.[0] ?? '';
-    expect(crossTable).not.toContain('>Res<');
+    expect(crossTable).not.toContain('>Cache<');
+    expect(html).toContain('C<span class="pf-full">ache</span></th>');
   });
 
   test('pre-scopes /arena/battles/?slot=rby matchmaking to the requested ladder', async () => {

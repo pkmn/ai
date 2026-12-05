@@ -92,11 +92,15 @@ td.wrap {
   padding: 0.75rem 1.25ch 0.85rem;
 }
 
-.ladder-live-detail .live-panel {
+.ladder-live-detail .live-panel,
+.ladder-live-detail .ladder-meta-slot {
   position: sticky;
   left: 0;
   box-sizing: border-box;
   max-width: min(100%, calc(100vw - 4ch - 4vh - 2.5ch));
+}
+
+.ladder-live-detail .live-panel {
   margin: 0;
   padding: 0;
   background: transparent;
@@ -611,8 +615,12 @@ tr.battle-row.expanded .battle-toggle {
     height: 360px;
   }
 
-  .ladder-live-detail .live-panel {
+  .ladder-live-detail .live-panel,
+  .ladder-live-detail .ladder-meta-slot {
     max-width: min(100%, calc(100vw - 4ch));
+  }
+
+  .ladder-live-detail .live-panel {
     padding: 0;
   }
 }
