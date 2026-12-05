@@ -5,10 +5,14 @@ import polka from 'polka';
 
 import type * as db from '../db';
 import {header, injectLiveBanner, renderErrorPage, renderer} from '../static/build';
+import * as surveyUi from '../static/ui/survey';
 import * as util from '../static/util';
 
 import {Auth, isAdmin, isCrossSiteRequest} from './auth';
+import {bundleClient} from './bundle';
 import * as discord from './discord';
+
+const SURVEY_SCRIPT = bundleClient('client-survey');
 
 const SURVEY_STYLE = fs.readFileSync(util.root('static', 'style', 'survey.css'), 'utf8');
 const MAX_BODY_BYTES = 32 * 1024;
@@ -426,10 +430,7 @@ function sendHtml(res: http.ServerResponse, status: number, html: string) {
 }
 
 function renderFormatNameNode(fmt: Format) {
-  if (fmt.ladderHref) {
-    return <a href={fmt.ladderHref}><strong>{fmt.name}</strong></a>;
-  }
-  return <strong>{fmt.name}</strong>;
+  return surveyUi.renderSurveyFormatNameNode(fmt);
 }
 
 function renderFormatSubNode(fmt: Format) {
@@ -540,350 +541,6 @@ function renderResponsesPane(responses: readonly AdminResponseItem[]) {
     </section>
   );
 }
-
-const SURVEY_SCRIPT = `
-(function() {
-  var el = document.getElementById('survey-data');
-  if (!el) return;
-  var data = JSON.parse(el.textContent || '{}');
-  var FORMATS = data.formats || [];
-  var MODIFIERS = data.modifiers || [];
-  var modLabels = {};
-  MODIFIERS.forEach(function(m) { modLabels[m.id] = m.label; });
-  var lockedSet = new Set(data.enteredFormats || []);
-  var state = {
-    picks: data.picks || {},
-    notes: data.notes || '',
-    saved: Boolean(data.hasSaved),
-    dirty: false,
-    editSeq: 0,
-    results: data.results,
-    responses: data.responses || null,
-    sort: 'demand',
-    filter: 'all'
-  };
-
-  function esc(s) {
-    return String(s)
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
-  }
-
-  function formatNameHtml(fmt) {
-    var inner = '<strong>' + esc(fmt.name) + '</strong>';
-    return fmt.ladderHref
-      ? '<a href="' + esc(fmt.ladderHref) + '">' + inner + '</a>'
-      : inner;
-  }
-
-  function setStatus(html) {
-    var st = document.getElementById('sub-status');
-    if (st) st.innerHTML = html;
-  }
-
-  function updateStatus() {
-    if (state.dirty) {
-      setStatus('<span class="warn">Unsaved changes</span>');
-    } else if (state.saved) {
-      setStatus(
-        '<span class="yes">Saved</span> ' +
-        '<span class="muted">&mdash; included in community results (editable anytime).</span>'
-      );
-    } else {
-      setStatus(
-        '<span class="muted">Select formats you would target in ladders or tournaments.</span>'
-      );
-    }
-  }
-
-  function renderModsCell(fmtId) {
-    var td = document.querySelector('td.mods-col[data-fmt="' + fmtId + '"]');
-    if (!td) return;
-    var pick = state.picks[fmtId] || {level: 'none', mods: []};
-    var enabled = pick.level !== 'none';
-    td.classList.toggle('mods-empty', !enabled);
-    if (!enabled) {
-      td.innerHTML = '<span class="muted">&mdash;</span>';
-      return;
-    }
-    td.innerHTML = '<div class="mod-group">' + MODIFIERS.map(function(m) {
-      var id = 'mod-' + fmtId + '-' + m.id;
-      var checked = pick.mods.indexOf(m.id) !== -1 ? ' checked' : '';
-      return '<label for="' + id + '">' +
-        '<input type="checkbox" id="' + id + '" data-fmt="' + fmtId + '" data-mod="' + m.id + '"' +
-        checked + ' /><span>' + esc(m.label) + '</span></label>';
-    }).join('') + '</div>';
-  }
-
-  function renderResultsTable() {
-    var res = state.results;
-    if (!res) return;
-    var countEl = document.getElementById('results-count');
-    if (countEl) {
-      countEl.textContent = res.respondentCount === 1
-        ? '1 respondent'
-        : res.respondentCount + ' respondents';
-    }
-    var byId = {};
-    FORMATS.forEach(function(f) { byId[f.id] = f; });
-    var rows = res.formats.slice();
-    if (state.sort === 'demand') {
-      rows.sort(function(a, b) {
-        return (b.total - a.total) || ((b.entered + b.support) - (a.entered + a.support));
-      });
-    } else if (state.sort === 'ready') {
-      rows.sort(function(a, b) {
-        return ((b.entered + b.support) - (a.entered + a.support)) || (b.total - a.total);
-      });
-    }
-    var maxTotal = 1;
-    rows.forEach(function(r) { if (r.total > maxTotal) maxTotal = r.total; });
-    var tbody = document.getElementById('results-tbody');
-    if (!tbody) return;
-    tbody.innerHTML = rows.map(function(c) {
-      var fmt = byId[c.id];
-      var wE = (c.entered / maxTotal) * 100;
-      var wS = (c.support / maxTotal) * 100;
-      var wI = (c.interested / maxTotal) * 100;
-      return '<tr>' +
-        '<td>' + formatNameHtml(fmt) + '</td>' +
-        '<td class="num' + (c.entered ? ' yes' : ' muted') + '">' +
-        (c.entered || '&mdash;') + '</td>' +
-        '<td class="num' + (c.support ? '' : ' muted') + '">' +
-        (c.support || '&mdash;') + '</td>' +
-        '<td class="num' + (c.interested ? '' : ' muted') + '">' +
-        (c.interested || '&mdash;') + '</td>' +
-        '<td class="num"><strong>' + c.total + '</strong></td>' +
-        '<td><div class="dist-bar">' +
-          (wE > 0 ? '<div class="dist-entered" style="width:' + wE + '%"></div>' : '') +
-          (wS > 0 ? '<div class="dist-support" style="width:' + wS + '%"></div>' : '') +
-          (wI > 0 ? '<div class="dist-interested" style="width:' + wI + '%"></div>' : '') +
-        '</div></td>' +
-        MODIFIERS.map(function(m) {
-          var v = c[m.id] || 0;
-          return '<td class="num' + (v ? '' : ' muted') + '">' + (v || '&mdash;') + '</td>';
-        }).join('') +
-      '</tr>';
-    }).join('');
-  }
-
-  function renderResponsesTable() {
-    if (!state.responses) return;
-    var all = state.responses;
-    var filtered = state.filter === 'all'
-      ? all
-      : all.filter(function(r) { return Boolean(r.picks && r.picks[state.filter]); });
-    var countEl = document.getElementById('responses-count');
-    if (countEl) {
-      countEl.textContent = state.filter === 'all'
-        ? (all.length === 1 ? '1 response' : all.length + ' responses')
-        : filtered.length + ' of ' + all.length + ' responses';
-    }
-    var tbody = document.getElementById('responses-tbody');
-    if (!tbody) return;
-    if (filtered.length === 0) {
-      var emptyMsg = all.length === 0
-        ? 'No responses yet.'
-        : 'No responses match this filter.';
-      tbody.innerHTML = '<tr><td colspan="4" class="muted">' + emptyMsg + '</td></tr>';
-      return;
-    }
-    tbody.innerHTML = filtered.map(function(r) {
-      var items = [];
-      FORMATS.forEach(function(f) {
-        if (state.filter !== 'all' && f.id !== state.filter) return;
-        var p = r.picks && r.picks[f.id];
-        if (!p) return;
-        var lvl = p.level === 'entered'
-          ? '<span class="yes">Entered</span>'
-          : p.level === 'support'
-            ? 'Support'
-            : '<span class="muted">Interested</span>';
-        var mods = p.mods && p.mods.length
-          ? ' + ' + p.mods.map(function(m) {
-              return modLabels[m] || m;
-            }).join(', ')
-          : '';
-        items.push('<span class="resp-item"><strong>' + esc(f.name) + '</strong> (' +
-          lvl + esc(mods) + ')</span>');
-      });
-      var projHtml = r.project
-        ? '<a href="/projects/' + encodeURIComponent(r.project.slug) + '/">' +
-          esc(r.project.name) + '</a>'
-        : '&mdash;';
-      return '<tr>' +
-        '<td><code>@' + esc(r.discordUsername) + '</code></td>' +
-        '<td' + (r.project ? '' : ' class="muted"') + '>' + projHtml + '</td>' +
-        '<td class="wrap"><div class="resp-list">' +
-          (items.length ? items.join(' &middot; ') : '<span class="muted">&mdash;</span>') +
-        '</div></td>' +
-        '<td class="wrap' + (r.notes ? '' : ' muted') + '">' +
-          (r.notes ? esc(r.notes) : '&mdash;') +
-        '</td>' +
-      '</tr>';
-    }).join('');
-  }
-
-  function setTab(tab) {
-    var valid = tab === 'results' || (tab === 'responses' && state.responses !== null)
-      ? tab
-      : 'form';
-    var paneForm = document.getElementById('pane-form');
-    var paneResults = document.getElementById('pane-results');
-    var paneResponses = document.getElementById('pane-responses');
-    if (paneForm) paneForm.classList.toggle('hide', valid !== 'form');
-    if (paneResults) paneResults.classList.toggle('hide', valid !== 'results');
-    if (paneResponses) paneResponses.classList.toggle('hide', valid !== 'responses');
-    var radio = document.getElementById('tab-' + valid);
-    if (radio) radio.checked = true;
-  }
-
-  document.querySelectorAll('input[name="survey-tab"]').forEach(function(inp) {
-    inp.addEventListener('change', function() {
-      setTab(inp.value);
-      if (history.replaceState) {
-        var nextHash = inp.value === 'form' ? '' : '#' + inp.value;
-        history.replaceState(null, '', window.location.pathname + nextHash);
-      }
-    });
-  });
-
-  function syncTabFromHash() {
-    var h = window.location.hash.replace(/^#/, '');
-    if (h === 'results' || h === 'responses') setTab(h);
-    else setTab('form');
-  }
-
-  renderResultsTable();
-  renderResponsesTable();
-  syncTabFromHash();
-  window.addEventListener('hashchange', syncTabFromHash);
-
-  var formPane = document.getElementById('pane-form');
-  if (formPane) {
-    formPane.addEventListener('change', function(ev) {
-      var t = ev.target;
-      if (!t || t.tagName !== 'INPUT') return;
-      var fid = t.getAttribute('data-fmt');
-      if (!fid) return;
-      if (t.type === 'radio') {
-        state.picks[fid] = {
-          level: t.value,
-          mods: t.value === 'none' ? [] : ((state.picks[fid] && state.picks[fid].mods) || [])
-        };
-        renderModsCell(fid);
-        state.editSeq++;
-        state.dirty = true;
-        state.saved = false;
-        updateStatus();
-      } else if (t.type === 'checkbox') {
-        var mod = t.getAttribute('data-mod');
-        if (!mod) return;
-        var cur = (state.picks[fid] && state.picks[fid].mods) || [];
-        if (t.checked) {
-          if (cur.indexOf(mod) === -1) cur.push(mod);
-        } else {
-          cur = cur.filter(function(x) { return x !== mod; });
-        }
-        state.picks[fid].mods = cur;
-        state.editSeq++;
-        state.dirty = true;
-        state.saved = false;
-        updateStatus();
-      }
-    });
-  }
-
-  var notesInput = document.getElementById('notes-input');
-  if (notesInput) {
-    notesInput.addEventListener('input', function() {
-      state.notes = notesInput.value;
-      state.editSeq++;
-      state.dirty = true;
-      state.saved = false;
-      updateStatus();
-    });
-  }
-
-  var resetBtn = document.getElementById('btn-reset');
-  if (resetBtn) {
-    resetBtn.addEventListener('click', function() {
-      FORMATS.forEach(function(f) {
-        var locked = lockedSet.has(f.id);
-        state.picks[f.id] = {level: locked ? 'entered' : 'none', mods: []};
-        if (!locked) {
-          var noneRadio = document.getElementById('lvl-' + f.id + '-none');
-          if (noneRadio) noneRadio.checked = true;
-        }
-        renderModsCell(f.id);
-      });
-      state.notes = '';
-      if (notesInput) notesInput.value = '';
-      state.editSeq++;
-      state.dirty = true;
-      state.saved = false;
-      updateStatus();
-    });
-  }
-
-  var saveBtn = document.getElementById('btn-save');
-  if (saveBtn) {
-    saveBtn.addEventListener('click', function() {
-      var reqSeq = state.editSeq;
-      saveBtn.disabled = true;
-      setStatus('<span class="muted">Saving&hellip;</span>');
-      fetch('/api/survey', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json', Accept: 'application/json'},
-        body: JSON.stringify({picks: state.picks, notes: state.notes})
-      })
-        .then(function(r) {
-          return r.json().then(function(j) { return {ok: r.ok, body: j}; });
-        })
-        .then(function(res) {
-          if (!res.ok) {
-            var errMsg = (res.body && res.body.error) || 'Save failed.';
-            setStatus('<span class="no">' + esc(errMsg) + '</span>');
-            return;
-          }
-          state.results = res.body.results;
-          if (res.body.responses) state.responses = res.body.responses;
-          if (state.editSeq === reqSeq) {
-            state.dirty = false;
-            state.saved = true;
-          }
-          updateStatus();
-          renderResultsTable();
-          renderResponsesTable();
-        })
-        .catch(function() {
-          setStatus('<span class="no">Network error while saving. Please try again.</span>');
-        })
-        .finally(function() {
-          saveBtn.disabled = false;
-        });
-    });
-  }
-
-  var sortSel = document.getElementById('results-sort-select');
-  if (sortSel) {
-    sortSel.addEventListener('change', function() {
-      state.sort = sortSel.value;
-      renderResultsTable();
-    });
-  }
-
-  var filterSel = document.getElementById('admin-filter-select');
-  if (filterSel) {
-    filterSel.addEventListener('change', function() {
-      state.filter = filterSel.value;
-      renderResponsesTable();
-    });
-  }
-})();
-`;
 
 function renderPage(content: util.Html | string, liveTournament?: db.TournamentRow): string {
   return renderer.render({
@@ -1120,27 +777,7 @@ function renderSurveyPage(params: RenderSurveyPageParams): string {
                           className={modsEnabled ? 'mods-col' : 'mods-col mods-empty'}
                           data-fmt={fmt.id}
                         >
-                          {modsEnabled ? (
-                            <div className='mod-group'>
-                              {MODIFIERS.map(mod => {
-                                const modId = `mod-${fmt.id}-${mod.id}`;
-                                return (
-                                  <label htmlFor={modId}>
-                                    <input
-                                      type='checkbox'
-                                      id={modId}
-                                      data-fmt={fmt.id}
-                                      data-mod={mod.id}
-                                      checked={pick.mods.includes(mod.id)}
-                                    />
-                                    <span>{mod.label}</span>
-                                  </label>
-                                );
-                              })}
-                            </div>
-                          ) : (
-                            <span className='muted'>—</span>
-                          )}
+                          {surveyUi.renderSurveyModsCellInner(fmt.id, pick, MODIFIERS)}
                         </td>
                       </tr>
                     );
@@ -1166,16 +803,7 @@ function renderSurveyPage(params: RenderSurveyPageParams): string {
           </textarea>
           <div className='form-footer-row'>
             <div id='sub-status' className='muted'>
-              {hasSaved ? (
-                <>
-                  <span className='yes'>Saved</span>{' '}
-                  <span className='muted'>
-                    — included in community results (editable anytime).
-                  </span>
-                </>
-              ) : (
-                'Select formats you would target in ladders or tournaments.'
-              )}
+              {surveyUi.renderSurveyStatusNode({saved: hasSaved})}
             </div>
             <div className='form-actions'>
               <button type='button' id='btn-reset' className='btn btn-secondary'>

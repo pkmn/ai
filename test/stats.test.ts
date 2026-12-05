@@ -661,7 +661,7 @@ describe('stats computation', () => {
       expect(html).toContain('id="stats-ladders-table"');
       expect(html).toContain('data-col="0" data-type="num" data-asc="1">Ladder</th>');
       expect(html).toContain('data-sort="name">Agent</th>');
-      expect(html).toContain("let sortKey = 'elo';");
+      expect(html).toContain('arena-stats-data');
       expect(html).toContain('>Decisive<');
       expect(html).not.toContain('>Margin<');
       expect(html).not.toContain('sort-ind');

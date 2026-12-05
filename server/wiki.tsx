@@ -18,6 +18,9 @@ import {Project} from '../static/projects';
 import * as util from '../static/util';
 
 import * as auth from './auth';
+import {bundleClient} from './bundle';
+
+const PAGER_SCRIPT = bundleClient('client-pager');
 
 const execFileAsync = promisify(execFile);
 
@@ -2014,9 +2017,7 @@ export function register(app: polka.Polka, wiki: Wiki): Wiki {
               );
             })}
           </util.PaginatedTable>
-          <script>
-            {`document.addEventListener('DOMContentLoaded', () => {${util.TABLE_PAGER_SCRIPT}});`}
-          </script>
+          <script>{util.raw(PAGER_SCRIPT)}</script>
         </>
       ) : (
         <p>No history for this page yet.</p>
