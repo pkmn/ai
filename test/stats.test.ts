@@ -658,6 +658,8 @@ describe('stats computation', () => {
       expect(html).toContain('id="throughput-svg"');
       expect(html).toContain('id="scatter-svg"');
       expect(html).toContain('id="stats-ladders-table"');
+      expect(html).toContain('data-col="0" data-type="num" data-asc="1">Ladder</th>');
+      expect(html).toContain('data-sort="elo">Agent</th>');
       expect(html).toContain('>Decisive<');
       expect(html).not.toContain('>Margin<');
       expect(html).not.toContain('sort-ind');
@@ -680,6 +682,9 @@ describe('stats computation', () => {
         nowSeconds: NOW,
       });
       const html = String(stats.renderLadderSection(archivedData));
+      expect(html).toContain('data-col="0" data-type="num">Agent</th>');
+      expect(html).toContain('data-col="1" data-type="num">Pool</th>');
+      expect(html).not.toContain('data-type="str"');
       expect(html).toContain('>Opponent<');
       expect(html).toContain('>Wins<');
       expect(html).toContain('>Author Δ<');

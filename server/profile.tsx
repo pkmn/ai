@@ -1210,7 +1210,7 @@ function renderHeadToHeadPane(opts: {
         data-opp={opp.agentSlug}
         title={`Click to filter Matches vs. ${opp.agentName}`}
       >
-        <td data-val={opp.agentName}>
+        <td data-val={oppElo}>
           {util.raw(oppLink)} <code className='muted'>{opp.version}</code>
         </td>
         <td className='num' data-val={oppElo}>
@@ -1281,7 +1281,7 @@ function renderHeadToHeadPane(opts: {
           className='h2h-table'
           head={(
             <tr>
-              <th className='sortable' data-col='0' data-type='str'>Opponent</th>
+              <th className='sortable' data-col='0' data-type='num'>Opponent</th>
               <th className='num sortable' data-col='1' data-type='num'>Elo</th>
               <th className='num sortable' data-col='2' data-type='num' title={thWtl}>
                 W–T–L
@@ -1907,7 +1907,8 @@ function buildProfileScript(
           const av = a.children[col].dataset.val || '';
           const bv = b.children[col].dataset.val || '';
           const cmp = isNum ? Number(av) - Number(bv) : av.localeCompare(bv);
-          return sortAsc ? cmp : -cmp;
+          if (cmp !== 0) return sortAsc ? cmp : -cmp;
+          return (a.children[0].textContent || '').localeCompare(b.children[0].textContent || '');
         });
         rows.forEach(row => tbody.appendChild(row));
         const pane = table.closest('.profile-pane');
@@ -2040,7 +2041,7 @@ function buildProfileScript(
           const activeCls = curOpp !== 'all' && opp.slug === curOpp ? ' active-opp' : '';
           return '<tr class="opp-row' + activeCls + '" data-opp="' + esc(opp.slug) +
             '" title="Click to filter Matches vs. ' + esc(opp.name) + '">' +
-            '<td data-val="' + esc(opp.name) + '">' + oppLink +
+            '<td data-val="' + opp.elo + '">' + oppLink +
               ' <code class="muted">' + esc(opp.version) + '</code></td>' +
             '<td class="num" data-val="' + opp.elo + '">' + opp.elo +
               ' <span class="muted">±' + opp.ci + '</span></td>' +
@@ -2070,7 +2071,7 @@ function buildProfileScript(
         (retired ? ' <span class="muted">(retired)</span>' : '');
       tbl.innerHTML =
         '<thead><tr>' +
-          '<th class="sortable" data-col="0" data-type="str">Shared Opponent</th>' +
+          '<th class="sortable" data-col="0" data-type="num">Shared Opponent</th>' +
           '<th class="num sortable" data-col="1" data-type="num">Elo</th>' +
           '<th class="num sortable" data-col="2" data-type="num">' +
             formatCompareHeader(data.repName, data.repVersion, false) + '</th>' +
