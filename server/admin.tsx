@@ -1016,6 +1016,14 @@ ${render.buildAiPanelClientJs()}
       }
       if (!laddersTbody) return;
       const activeLadderId = liveBattle && liveBattleHtml ? liveBattle.ladderId : '';
+      const swapped = liveBattle && liveBattle.game === 2;
+      const seatActive = swapped
+        ? (liveBattle.activeSlot === 'p1'
+          ? 'p2'
+          : liveBattle.activeSlot === 'p2'
+            ? 'p1'
+            : liveBattle.activeSlot)
+        : (liveBattle ? liveBattle.activeSlot : undefined);
       liveMeta = activeLadderId
         ? {
           updatedAt: typeof liveUpdatedAt === 'number'
@@ -1023,11 +1031,11 @@ ${render.buildAiPanelClientJs()}
             : Math.floor(Date.now() / 1000) + clockOffsetSec,
           format: liveBattle.format,
           phase: liveBattle.phase,
-          activeSlot: liveBattle.activeSlot,
+          activeSlot: seatActive,
           startedAt: liveBattle.startedAt,
           turnStartedAt: liveBattle.turnStartedAt,
-          p1Bank: liveBattle.p1.bankSeconds,
-          p2Bank: liveBattle.p2.bankSeconds,
+          p1Bank: swapped ? liveBattle.p2.bankSeconds : liveBattle.p1.bankSeconds,
+          p2Bank: swapped ? liveBattle.p1.bankSeconds : liveBattle.p2.bankSeconds,
         }
         : null;
       if (typeof laddersRowsHtml === 'string') {
@@ -2834,16 +2842,26 @@ function renderLadderRows(
               className='detail-row ladder-live-detail hide'
               data-ladder-detail={ladder.id}
               data-live-meta={isLive && liveBattle
-                ? JSON.stringify({
-                  updatedAt,
-                  format: liveBattle.format,
-                  phase: liveBattle.phase,
-                  activeSlot: liveBattle.activeSlot,
-                  startedAt: liveBattle.startedAt,
-                  turnStartedAt: liveBattle.turnStartedAt,
-                  p1Bank: liveBattle.p1.bankSeconds,
-                  p2Bank: liveBattle.p2.bankSeconds,
-                })
+                ? (() => {
+                  const swapped = liveBattle.game === 2;
+                  const activeSlot = swapped
+                    ? (liveBattle.activeSlot === 'p1'
+                      ? 'p2'
+                      : liveBattle.activeSlot === 'p2'
+                        ? 'p1'
+                        : liveBattle.activeSlot)
+                    : liveBattle.activeSlot;
+                  return JSON.stringify({
+                    updatedAt,
+                    format: liveBattle.format,
+                    phase: liveBattle.phase,
+                    activeSlot,
+                    startedAt: liveBattle.startedAt,
+                    turnStartedAt: liveBattle.turnStartedAt,
+                    p1Bank: swapped ? liveBattle.p2.bankSeconds : liveBattle.p1.bankSeconds,
+                    p2Bank: swapped ? liveBattle.p1.bankSeconds : liveBattle.p2.bankSeconds,
+                  });
+                })()
                 : undefined}
             >
               <td colSpan={6}>

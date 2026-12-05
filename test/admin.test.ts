@@ -2383,11 +2383,11 @@ describe('/admin dashboard & API', () => {
     expect(liveBox).toContain('1,090 MiB');
     expect(liveBox).toContain('<tt>2.9</tt> CPU');
     expect(liveBox).toContain('415 ms/turn');
-    expect(liveBox).toContain('id="bank-p1">127s</strong>');
+    expect(liveBox).toContain('id="bank-p1">126s</strong>');
     expect(liveBox).toContain('920 MiB');
     expect(liveBox).toContain('<tt>2.2</tt> CPU');
     expect(liveBox).toContain('375 ms/turn');
-    expect(liveBox).toContain('id="bank-p2">126s</strong>');
+    expect(liveBox).toContain('id="bank-p2">127s</strong>');
     expect(liveBox).toContain('34 turns');
 
     const snap = await (await fetch(`${baseUrl}/admin.json`, {

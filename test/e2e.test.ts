@@ -1586,8 +1586,8 @@ describe('mock scenarios & E2E lifecycle', () => {
         await livePage.waitForFunction(
           () => document.getElementById('live-panel')?.textContent?.includes('Game 2 / 2')
         );
-        expect(await livePage.locator('#state-p1').textContent()).toContain('PAUSED');
-        expect(await livePage.locator('#state-p2').textContent()).toContain('RUNNING');
+        expect(await livePage.locator('#state-p1').textContent()).toContain('RUNNING');
+        expect(await livePage.locator('#state-p2').textContent()).toContain('PAUSED');
         expect(await readHpPctUi()).toEqual({
           checked: true,
           expanded: true,

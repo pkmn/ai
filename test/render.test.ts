@@ -4139,7 +4139,7 @@ describe('JSON route parity & retired pool archives', () => {
       expect(html).toContain('1950 ms/turn');
       expect(html).toContain('<tt>P1</tt>');
       expect(html).toContain('<tt>P2</tt>');
-      expect(html).toContain('Frozen by kernel SIGSTOP while P1 computes');
+      expect(html).toContain('Frozen by kernel SIGSTOP while P2 computes');
       expect(html).not.toContain('<tt>p1</tt>');
       expect(html).not.toContain('<tt>p2</tt>');
       expect(html).toMatch(
@@ -6307,6 +6307,87 @@ describe('intra-project self-match perspective', () => {
     const neutral = render.battleInlineDetailHtml(selfMatch);
     expect(neutral).not.toContain('<tt>(P1)</tt>');
     expect(neutral).not.toContain('<tt>(P2)</tt>');
+  });
+
+  test('swaps live Game 2 seats, activeSlot, eval bar, and chart while keeping G1 order', () => {
+    const liveDoc: arena.LiveDocument = {
+      updatedAt: NOW,
+      stale: false,
+      recentMatches: [],
+      live: {
+        heartbeatSeq: 9,
+        matchId: 'gen9randombattle20261109-0000145',
+        ladderId: 'gen9randombattle20261109',
+        slot: 'rand',
+        format: 'gen9randombattle',
+        game: 2,
+        turn: 12,
+        activeSlot: 'p1',
+        turnStartedAt: NOW - 5,
+        turnBudgetSeconds: 111,
+        incrementSeconds: 10,
+        game1Summary: {
+          winnerSlot: 'p2',
+          turns: 28,
+          endReason: 'win',
+          p1: {bankSeconds: 48, meanTurnMillis: 13666, ram: 7906},
+          p2: {bankSeconds: 150, meanTurnMillis: 5873, ram: 7619},
+        },
+        p1: {
+          slug: 'eevenator',
+          name: 'Eevenator',
+          version: 'v8b-r2',
+          bankSeconds: 106,
+          lastTurnMillis: 13998,
+          meanTurnMillis: 15828,
+          ram: 7388,
+          info: {win: 0.3},
+        },
+        p2: {
+          slug: 'foul-play',
+          name: 'Foul Play',
+          version: '2026-10-04',
+          bankSeconds: 143,
+          lastTurnMillis: 6735,
+          meanTurnMillis: 6527,
+          ram: 5490,
+          info: {win: 0.7},
+        },
+        winHistory: [{turn: 12, p1: 0.3, p2: 0.7}],
+      },
+    };
+    const html = String(
+      render.renderLivePanelInner(liveDoc, NOW, {publicDir: '', projectMeta: new Map()})
+    );
+    expect(html).toContain('<strong>Game 2 / 2</strong>');
+    expect(html).toContain('\u21c4');
+    // Game 1 summary stays in Game 1 order (P1 Eevenator, P2 Foul Play) with muted versions
+    // matching the live slot cards directly below.
+    const g1Start = html.indexOf('id="live-g1"');
+    const slotsStart = html.indexOf('class="slots-grid"');
+    const g1Summary = html.slice(g1Start, slotsStart);
+    expect(g1Summary).toContain('<tt>P1</tt> Eevenator <code class="muted">v8b-r2</code>');
+    expect(g1Summary).toContain(
+      '<tt>P2</tt> <strong>Foul Play</strong> <code class="muted">2026-10-04</code>'
+    );
+    // Live Game 2 cards swap to Showdown seats: P1 = Foul Play (PAUSED), P2 = Eevenator (RUNNING).
+    const slotP1Idx = html.indexOf('id="slot-p1"');
+    const slotP2Idx = html.indexOf('id="slot-p2"');
+    const aiPanelIdx = html.indexOf('class="ai-panel"');
+    const slotP1Html = html.slice(slotP1Idx, slotP2Idx);
+    const slotP2Html = html.slice(slotP2Idx, aiPanelIdx);
+    expect(slotP1Html).toContain('<tt>P1</tt>');
+    expect(slotP1Html).toContain('Foul Play');
+    expect(slotP1Html).toContain('PAUSED');
+    expect(slotP2Html).toContain('<tt>P2</tt>');
+    expect(slotP2Html).toContain('Eevenator');
+    expect(slotP2Html).toContain('RUNNING');
+    // Live Game 2 AI panel swaps to Showdown seats: P1 = Foul Play (70%), P2 = Eevenator (30%).
+    const aiHtml = html.slice(aiPanelIdx);
+    expect(aiHtml).toContain('Foul Play (P1): 70.0%');
+    expect(aiHtml).toContain('Eevenator (P2): 30.0%');
+    expect(aiHtml).toContain('data-p1="70.0%"');
+    expect(aiHtml).toContain('data-p2="30.0%"');
   });
 
   test('renderAiPanelHtml includes short agent names and strips diagnostic seat tags', () => {

@@ -315,6 +315,52 @@ export interface AiWinChartOptions {
   p2Name?: string;
 }
 
+export function swapWinHistory(
+  points: readonly arena.WinHistoryPoint[] | undefined
+): arena.WinHistoryPoint[] | undefined {
+  if (!points || points.length === 0) return undefined;
+  return points.map(pt => ({
+    turn: pt.turn,
+    ...(pt.p2 !== undefined ? {p1: pt.p2} : {}),
+    ...(pt.p1 !== undefined ? {p2: pt.p1} : {}),
+    ...(pt.p2Depth !== undefined ? {p1Depth: pt.p2Depth} : {}),
+    ...(pt.p1Depth !== undefined ? {p2Depth: pt.p1Depth} : {}),
+    ...(pt.p2Nodes !== undefined ? {p1Nodes: pt.p2Nodes} : {}),
+    ...(pt.p1Nodes !== undefined ? {p2Nodes: pt.p1Nodes} : {}),
+    ...(pt.p2Nps !== undefined ? {p1Nps: pt.p2Nps} : {}),
+    ...(pt.p1Nps !== undefined ? {p2Nps: pt.p1Nps} : {}),
+  }));
+}
+
+export interface SideDisplayLabel {
+  name: string;
+  version?: string;
+}
+
+export function sideDisplayLabels(
+  p1: {name: string; version?: string},
+  p2: {name: string; version?: string}
+): {p1: SideDisplayLabel; p2: SideDisplayLabel} {
+  const civilWar = Boolean(
+    p1.name === p2.name && p1.version && p2.version && p1.version !== p2.version
+  );
+  return {
+    p1: civilWar ? {name: p1.name, version: p1.version} : {name: p1.name},
+    p2: civilWar ? {name: p2.name, version: p2.version} : {name: p2.name},
+  };
+}
+
+export function sideLabelText(side: SideDisplayLabel): string {
+  return side.version ? `${side.name} ${side.version}` : side.name;
+}
+
+export function renderSideLabelNode(side: SideDisplayLabel, bold: boolean): util.Child {
+  const nameNode = bold ? <strong>{side.name}</strong> : side.name;
+  return side.version
+    ? <>{nameNode} <code className='muted'>{side.version}</code></>
+    : nameNode;
+}
+
 function formatAiStripHead(
   name: string | undefined,
   version: string | undefined,
@@ -1380,6 +1426,43 @@ export function buildBattleDetailClientJs(): string {
       };
     };
 
+    const sideDisplayLabels = (p1, p2) => {
+      const n1 = (p1 && p1.name) || 'P1';
+      const n2 = (p2 && p2.name) || 'P2';
+      const civilWar = Boolean(
+        n1 === n2 && p1 && p2 && p1.version && p2.version && p1.version !== p2.version
+      );
+      return {
+        p1: civilWar ? {name: n1, version: p1.version} : {name: n1},
+        p2: civilWar ? {name: n2, version: p2.version} : {name: n2},
+      };
+    };
+
+    const sideLabelText = side => side.version ? (side.name + ' ' + side.version) : side.name;
+
+    const renderSideLabelHtml = (side, bold) => {
+      const nameHtml = bold ? '<strong>' + esc(side.name) + '</strong>' : esc(side.name);
+      return side.version
+        ? nameHtml + ' <code class="muted">' + esc(side.version) + '</code>'
+        : nameHtml;
+    };
+
+    const swapWinHistory = points => {
+      if (!Array.isArray(points) || points.length === 0) return undefined;
+      return points.map(pt => {
+        const out = {turn: pt.turn};
+        if (typeof pt.p2 === 'number') out.p1 = pt.p2;
+        if (typeof pt.p1 === 'number') out.p2 = pt.p1;
+        if (typeof pt.p2Depth === 'number') out.p1Depth = pt.p2Depth;
+        if (typeof pt.p1Depth === 'number') out.p2Depth = pt.p1Depth;
+        if (typeof pt.p2Nodes === 'number') out.p1Nodes = pt.p2Nodes;
+        if (typeof pt.p1Nodes === 'number') out.p2Nodes = pt.p1Nodes;
+        if (typeof pt.p2Nps === 'number') out.p1Nps = pt.p2Nps;
+        if (typeof pt.p1Nps === 'number') out.p2Nps = pt.p1Nps;
+        return out;
+      });
+    };
+
     const formatPoolCode = (label, author, p1Name, p2Name) => {
       if (!label) return '';
       if (label === 'P1' || label === 'P2') {
@@ -1424,6 +1507,20 @@ export function buildBattleDetailClientJs(): string {
         return {p1Win: false, p2Win: true, html: '0.5–<strong>1.5</strong>'};
       }
       return {p1Win: false, p2Win: false, html: '1–1'};
+    };
+
+    const formatGameWinnerHtml = (outcome, p1Side, p2Side) => {
+      if (outcome === 'W') {
+        return '<span class="yes">' + esc(p1Side.name) + '</span>' +
+          (p1Side.version ? ' <code class="muted">' + esc(p1Side.version) + '</code>' : '') +
+          ' won';
+      }
+      if (outcome === 'L') {
+        return '<span class="yes">' + esc(p2Side.name) + '</span>' +
+          (p2Side.version ? ' <code class="muted">' + esc(p2Side.version) + '</code>' : '') +
+          ' won';
+      }
+      return '<span class="muted">Tie</span>';
     };
 
     const formatGameOutcomeHtml = outcome => {
@@ -2031,7 +2128,7 @@ function buildBattlesScript(
       }
     });
 
-    const renderTeamSpanHtml = (team, author, p1Name, p2Name) => {
+    const renderTeamSpanHtml = (team, author, p1Name, p2Name, swapped) => {
       if (!team) return '';
       const knownTo = (team === 'P1' || team.startsWith('P1:'))
         ? 'P1'
@@ -2043,18 +2140,20 @@ function buildBattlesScript(
         : team;
       if (!hash) {
         if (!knownTo) return '';
-        const teamTip = knownTo === 'P1'
-          ? 'Known to Match P1 (drawn from P1 seasonal pool)'
-          : 'Known to Match P2 (drawn from P2 seasonal pool)';
-        return '<span title="' + esc(teamTip) + '">Team: ' + knownTo + ' Known</span>';
+        const seatKnown = swapped ? (knownTo === 'P1' ? 'P2' : 'P1') : knownTo;
+        const ownerName = knownTo === 'P1' ? p1Name : p2Name;
+        const otherName = knownTo === 'P1' ? p2Name : p1Name;
+        const teamTip = 'Known to ' + seatKnown + ' (' + ownerName + ') — drawn from ' +
+          ownerName + "'s submitted seasonal pool (unknown to " + otherName + ')';
+        return '<span title="' + esc(teamTip) + '">Team: ' + seatKnown + ' Known</span>';
       }
       let tip;
-      if (knownTo === 'P1') {
-        tip = 'Known to P1 (' + p1Name + ') — drawn from ' + p1Name +
-          "'s submitted seasonal pool (unknown to " + p2Name + ')';
-      } else if (knownTo === 'P2') {
-        tip = 'Known to P2 (' + p2Name + ') — drawn from ' + p2Name +
-          "'s submitted seasonal pool (unknown to " + p1Name + ')';
+      if (knownTo === 'P1' || knownTo === 'P2') {
+        const seatKnown = swapped ? (knownTo === 'P1' ? 'P2' : 'P1') : knownTo;
+        const ownerName = knownTo === 'P1' ? p1Name : p2Name;
+        const otherName = knownTo === 'P1' ? p2Name : p1Name;
+        tip = 'Known to ' + seatKnown + ' (' + ownerName + ') — drawn from ' + ownerName +
+          "'s submitted seasonal pool (unknown to " + otherName + ')';
       } else if (author) {
         tip = 'Submitted by ' + author + ' — unknown to both players (drawn from ' + author +
           "'s submitted seasonal pool)";
@@ -2066,6 +2165,30 @@ function buildBattlesScript(
         '<code>' + esc(hash) + '</code></span>';
     };
 
+    const liveDisplaySeats = l => {
+      if (l.game === 2) {
+        const activeSlot = l.activeSlot === 'p1'
+          ? 'p2'
+          : l.activeSlot === 'p2'
+            ? 'p1'
+            : l.activeSlot;
+        return {
+          swapped: true,
+          p1: l.p2,
+          p2: l.p1,
+          activeSlot,
+          winHistory: swapWinHistory(l.winHistory),
+        };
+      }
+      return {
+        swapped: false,
+        p1: l.p1,
+        p2: l.p2,
+        activeSlot: l.activeSlot,
+        winHistory: l.winHistory,
+      };
+    };
+
     const ladderKeyFor = obj => {
       const lm = obj && (ladderMeta[obj.ladderId] || (obj.slot && ladderMeta[obj.slot]));
       return (lm && lm.key) || (obj && obj.slot) || '';
@@ -2073,7 +2196,7 @@ function buildBattlesScript(
 
     const renderGame1SideHtml = (key, slotMeta, side, won, p1Name, p2Name, ladderKey) => {
       const orbs = renderPokemonOrbsHtml(side.pokemon);
-      const teamHtml = renderTeamSpanHtml(side.team, side.teamAuthor, p1Name, p2Name);
+      const teamHtml = renderTeamSpanHtml(side.team, side.teamAuthor, p1Name, p2Name, false);
       const parenParts = [];
       if (side.initMillis !== undefined) {
         parenParts.push('<tt>' + Math.round(side.initMillis) + ' ms</tt> init');
@@ -2111,24 +2234,23 @@ function buildBattlesScript(
         '</div></div>';
     };
 
-    const renderGame1SummaryHtml = l => {
+    const renderGame1SummaryHtml = (l, matchLabels) => {
       const g1 = l.game1Summary;
       if (!g1) return '';
-      const winnerHtml = g1.winnerSlot === 'p1'
-        ? '<span class="yes">' + esc(l.p1.name) + '</span> won'
-        : g1.winnerSlot === 'p2'
-          ? '<span class="yes">' + esc(l.p2.name) + '</span> won'
-          : '<span class="muted">Tie</span>';
+      const g1Outcome = g1.winnerSlot === 'p1' ? 'W' : g1.winnerSlot === 'p2' ? 'L' : 'T';
+      const winnerHtml = formatGameWinnerHtml(g1Outcome, matchLabels.p1, matchLabels.p2);
       const end = g1.endReason ? formatEndReason(g1.endReason) : undefined;
       const endSuffix = (end && end.show) ? (' · ' + end.html) : '';
       const g1Key = ladderKeyFor(l);
+      const p1Text = sideLabelText(matchLabels.p1);
+      const p2Text = sideLabelText(matchLabels.p2);
       const sidesHtml = (g1.p1 && g1.p2)
         ? '<div class="live-g1-grid">' +
           renderGame1SideHtml(
-            'p1', l.p1, g1.p1, g1.winnerSlot === 'p1', l.p1.name, l.p2.name, g1Key
+            'p1', l.p1, g1.p1, g1.winnerSlot === 'p1', p1Text, p2Text, g1Key
           ) +
           renderGame1SideHtml(
-            'p2', l.p2, g1.p2, g1.winnerSlot === 'p2', l.p1.name, l.p2.name, g1Key
+            'p2', l.p2, g1.p2, g1.winnerSlot === 'p2', p1Text, p2Text, g1Key
           ) +
           '</div>'
         : '';
@@ -2141,10 +2263,10 @@ function buildBattlesScript(
         '</div>';
     };
 
-    const renderSlot = (key, slotData, live, nowSec) => {
+    const renderSlot = (key, slotData, live, activeSlot, matchLabels, swapped, nowSec) => {
       const isInit = live.phase === 'init';
       const isPreview = live.phase === 'preview';
-      const isRunning = live.activeSlot === key;
+      const isRunning = activeSlot === key;
       const otherKey = key === 'p1' ? 'p2' : 'p1';
       const fmtId = String(live.format || '').toLowerCase();
       const isVgcTimer = fmtId.includes('vgc') || fmtId.includes('bss');
@@ -2181,8 +2303,9 @@ function buildBattlesScript(
       const teamHtml = renderTeamSpanHtml(
         slotData.team,
         slotData.teamAuthor,
-        live.p1.name,
-        live.p2.name
+        sideLabelText(matchLabels.p1),
+        sideLabelText(matchLabels.p2),
+        swapped
       );
       const orbsHtml = renderPokemonOrbsHtml(slotData.pokemon);
       const showAi = Boolean((live.p1 && live.p1.info) || (live.p2 && live.p2.info));
@@ -2272,11 +2395,19 @@ function buildBattlesScript(
       let btnLabel;
       if (l) {
         const sameMatch = l.matchId === shownLive.matchId;
+        const liveLabels = sideDisplayLabels(l.p1, l.p2);
+        const liveSeat1 = l.game === 2 ? liveLabels.p2 : liveLabels.p1;
+        const liveSeat2 = l.game === 2 ? liveLabels.p1 : liveLabels.p2;
+        const liveSwapTag = l.game === 2
+          ? ' <span class="muted" title="Showdown seats and teams swapped for fairness">' +
+            '&#8644;</span>'
+          : '';
         tickerInfoHtml = '<span class="live-pill">&#9679; LIVE</span>' +
           '<span>' + formatLadderPrefix(l) +
           '<code>' + esc(l.matchId) + '</code> · <strong>Game ' + l.game + ' / 2</strong>' +
-          formatLiveStepText(l) + ' <span class="muted">(' +
-          esc(l.p1.name) + ' vs ' + esc(l.p2.name) + ')</span></span>';
+          liveSwapTag + formatLiveStepText(l) + ' <span class="muted">(<tt>P1</tt> ' +
+          renderSideLabelHtml(liveSeat1, false) + ' vs <tt>P2</tt> ' +
+          renderSideLabelHtml(liveSeat2, false) + ')</span></span>';
         btnLabel = hasViewerLines(l)
           ? (sameMatch ? 'Jump to live (Game ' + l.game + ') →' : 'Jump to live →')
           : 'Return to live →';
@@ -2284,14 +2415,20 @@ function buildBattlesScript(
         tickerInfoHtml = '<span class="muted">' + renderIdleMessageHtml() + '</span>';
         btnLabel = 'Return to live →';
       }
-      const seat1 = shownLive.game === 2 ? shownLive.p2.name : shownLive.p1.name;
-      const seat2 = shownLive.game === 2 ? shownLive.p1.name : shownLive.p2.name;
+      const shownLabels = sideDisplayLabels(shownLive.p1, shownLive.p2);
+      const seat1 = shownLive.game === 2 ? shownLabels.p2 : shownLabels.p1;
+      const seat2 = shownLive.game === 2 ? shownLabels.p1 : shownLabels.p2;
+      const shownSwapTag = shownLive.game === 2
+        ? ' <span class="muted" title="Showdown seats and teams swapped for fairness">' +
+          '&#8644;</span>'
+        : '';
       const replayLabel = viewerPlaybackState === 'finished' ? 'Replay finished' : 'Replay';
       const replayHeadHtml = '<span><strong>' + replayLabel + '</strong> · ' +
         formatLadderPrefix(shownLive) +
         '<code>' + esc(shownLive.matchId) + '</code> · <strong>Game ' + shownLive.game +
-        ' / 2</strong> <span class="muted">(<tt>P1</tt> ' + esc(seat1) +
-        ' vs <tt>P2</tt> ' + esc(seat2) + ')</span></span>';
+        ' / 2</strong>' + shownSwapTag + ' <span class="muted">(<tt>P1</tt> ' +
+        renderSideLabelHtml(seat1, false) + ' vs <tt>P2</tt> ' +
+        renderSideLabelHtml(seat2, false) + ')</span></span>';
       const existingInfo = livePanel.querySelector('.live-ticker-info');
       const existingBtn = livePanel.querySelector('#live-return-btn');
       const existingHead = livePanel.querySelector('.live-replay-head');
@@ -2426,19 +2563,30 @@ function buildBattlesScript(
           '">Elapsed <tt id="live-elapsed">' +
           formatElapsed(Math.max(0, nowSec - l.startedAt)) + '</tt></span> · '
         : '';
+      const seats = liveDisplaySeats(l);
+      const matchLabels = sideDisplayLabels(l.p1, l.p2);
+      const seatLabels = seats.swapped
+        ? {p1: matchLabels.p2, p2: matchLabels.p1}
+        : matchLabels;
+      const swapTag = seats.swapped
+        ? ' <span class="muted" title="Showdown seats and teams swapped for fairness">' +
+          '&#8644;</span>'
+        : '';
       const prevAiPanel = livePanel.querySelector('.ai-panel');
       const liveAiMetric = prevAiPanel ? prevAiPanel.dataset.aiMetric : undefined;
       const liveAiHtml = renderAiPanelHtml(
-        l.p1.name,
-        l.p2.name,
-        l.p1.info,
-        l.p2.info,
-        l.winHistory,
+        seatLabels.p1.name,
+        seatLabels.p2.name,
+        seats.p1.info,
+        seats.p2.info,
+        seats.winHistory,
         {
           showStrip: false,
           activeTurn: l.turn,
           integerWinPct: Boolean(l.coarseTelemetry),
           metric: liveAiMetric,
+          p1Version: seatLabels.p1.version,
+          p2Version: seatLabels.p2.version,
         }
       );
       const liveAiAttr = liveAiMetric ? ' data-ai-metric="' + esc(liveAiMetric) + '"' : '';
@@ -2448,13 +2596,13 @@ function buildBattlesScript(
       livePanel.innerHTML = '<div class="live-header"><span>' + formatLadderPrefix(l) +
         '<code>' + esc(l.matchId) +
         '</code> · <strong>Game ' + l.game +
-        ' / 2</strong>' + formatLiveStepText(l) + '</span>' +
+        ' / 2</strong>' + swapTag + formatLiveStepText(l) + '</span>' +
         '<span class="muted">' + elapsedHtml + 'Heartbeat <tt>#' + l.heartbeatSeq +
         '</tt> (<tt id="hb-age">' + hbAge + 's</tt> ago)</span></div>' +
-        renderGame1SummaryHtml(l) +
+        renderGame1SummaryHtml(l, matchLabels) +
         '<div class="slots-grid">' +
-        renderSlot('p1', l.p1, l, nowSec) +
-        renderSlot('p2', l.p2, l, nowSec) +
+        renderSlot('p1', seats.p1, l, seats.activeSlot, matchLabels, seats.swapped, nowSec) +
+        renderSlot('p2', seats.p2, l, seats.activeSlot, matchLabels, seats.swapped, nowSec) +
         '</div>' + livePanelAiHtml + renderPickReasonHtml(l.pick);
     };
 
@@ -2860,8 +3008,9 @@ function buildBattlesScript(
         elEl.textContent = formatElapsed(Math.max(0, nowSec - state.live.startedAt));
       }
       if (!replayLocked && state && state.live && !state.stale && state.live.activeSlot) {
-        const key = state.live.activeSlot;
-        const slot = state.live[key];
+        const seats = liveDisplaySeats(state.live);
+        const key = seats.activeSlot;
+        const slot = key ? seats[key] : undefined;
         if (slot) {
           const dt = Math.max(0, nowSec - state.live.turnStartedAt);
           const turnEl = document.getElementById('turn-' + key);
@@ -5204,9 +5353,40 @@ export function renderPokemonOrbsNode(
   );
 }
 
+function liveDisplaySeats(live: arena.LiveMatch): {
+  swapped: boolean;
+  p1: arena.LiveSlot;
+  p2: arena.LiveSlot;
+  activeSlot: 'p1' | 'p2' | undefined;
+  winHistory: readonly arena.WinHistoryPoint[] | undefined;
+} {
+  if (live.game === 2) {
+    const activeSlot = live.activeSlot === 'p1'
+      ? 'p2'
+      : live.activeSlot === 'p2'
+        ? 'p1'
+        : live.activeSlot;
+    return {
+      swapped: true,
+      p1: live.p2,
+      p2: live.p1,
+      activeSlot,
+      winHistory: swapWinHistory(live.winHistory),
+    };
+  }
+  return {
+    swapped: false,
+    p1: live.p1,
+    p2: live.p2,
+    activeSlot: live.activeSlot,
+    winHistory: live.winHistory,
+  };
+}
+
 function renderLiveGame1Side(
   key: 'p1' | 'p2',
   live: arena.LiveMatch,
+  matchLabels: {p1: SideDisplayLabel; p2: SideDisplayLabel},
   side: arena.LiveGameSummarySide,
   won: boolean,
   links: AgentLinkContext
@@ -5259,22 +5439,29 @@ function renderLiveGame1Side(
             </span>
           )}
         </span>
-        {formatPoolTeamCode(side.team, side.teamAuthor, live.p1.name, live.p2.name)}
+        {formatPoolTeamCode(
+          side.team,
+          side.teamAuthor,
+          sideLabelText(matchLabels.p1),
+          sideLabelText(matchLabels.p2),
+          undefined,
+          false
+        )}
       </div>
     </div>
   );
 }
 
-function renderLiveGame1Summary(live: arena.LiveMatch, links: AgentLinkContext): util.Child {
+function renderLiveGame1Summary(
+  live: arena.LiveMatch,
+  matchLabels: {p1: SideDisplayLabel; p2: SideDisplayLabel},
+  links: AgentLinkContext
+): util.Child {
   const g1 = live.game1Summary;
   if (!g1) return undefined;
-  const winnerNode = g1.winnerSlot === 'p1' ? (
-    <><span className='yes'>{live.p1.name}</span> won</>
-  ) : g1.winnerSlot === 'p2' ? (
-    <><span className='yes'>{live.p2.name}</span> won</>
-  ) : (
-    <span className='muted'>Tie</span>
-  );
+  const g1Outcome: 'W' | 'L' | 'T' =
+    g1.winnerSlot === 'p1' ? 'W' : g1.winnerSlot === 'p2' ? 'L' : 'T';
+  const winnerNode = formatGameWinnerNode(g1Outcome, matchLabels.p1, matchLabels.p2);
   const end = g1.endReason ? formatEndReasonNode(g1.endReason) : undefined;
   return (
     <div className='live-g1' id='live-g1'>
@@ -5287,8 +5474,8 @@ function renderLiveGame1Summary(live: arena.LiveMatch, links: AgentLinkContext):
       </div>
       {g1.p1 && g1.p2 ? (
         <div className='live-g1-grid'>
-          {renderLiveGame1Side('p1', live, g1.p1, g1.winnerSlot === 'p1', links)}
-          {renderLiveGame1Side('p2', live, g1.p2, g1.winnerSlot === 'p2', links)}
+          {renderLiveGame1Side('p1', live, matchLabels, g1.p1, g1.winnerSlot === 'p1', links)}
+          {renderLiveGame1Side('p2', live, matchLabels, g1.p2, g1.winnerSlot === 'p2', links)}
         </div>
       ) : undefined}
     </div>
@@ -5299,12 +5486,15 @@ function renderLiveSlotCard(
   key: 'p1' | 'p2',
   slotData: arena.LiveSlot,
   live: arena.LiveMatch,
+  activeSlot: 'p1' | 'p2' | undefined,
+  matchLabels: {p1: SideDisplayLabel; p2: SideDisplayLabel},
+  swapped: boolean,
   nowSec: number,
   links: AgentLinkContext
 ): util.Child {
   const isInit = live.phase === 'init';
   const isPreview = live.phase === 'preview';
-  const isRunning = live.activeSlot === key;
+  const isRunning = activeSlot === key;
   const otherKey = key === 'p1' ? 'p2' : 'p1';
   const timer = arena.timerSettingsForFormat(live.format);
   const elapsed = isRunning ? Math.max(0, nowSec - live.turnStartedAt) : 0;
@@ -5388,7 +5578,14 @@ function renderLiveSlotCard(
             </span>
           )}
         </span>
-        {formatPoolTeamCode(slotData.team, slotData.teamAuthor, live.p1.name, live.p2.name)}
+        {formatPoolTeamCode(
+          slotData.team,
+          slotData.teamAuthor,
+          sideLabelText(matchLabels.p1),
+          sideLabelText(matchLabels.p2),
+          undefined,
+          swapped
+        )}
       </div>
       {(live.p1.info || live.p2.info) && (
         <div
@@ -5447,6 +5644,11 @@ export function renderLivePanelInner(
   const liveLadder = ladderMeta[l.ladderId] ?? (l.slot ? ladderMeta[l.slot] : undefined);
   const liveKey = liveLadder?.key ?? l.slot;
   const liveLinks: AgentLinkContext = liveKey ? {...links, ladderHash: liveKey} : links;
+  const seats = liveDisplaySeats(l);
+  const matchLabels = sideDisplayLabels(l.p1, l.p2);
+  const seatLabels = seats.swapped
+    ? {p1: matchLabels.p2, p2: matchLabels.p1}
+    : matchLabels;
 
   return (
     <>
@@ -5471,6 +5673,14 @@ export function renderLivePanelInner(
           ) : (
             <code>{l.matchId}</code>
           )} · <strong>Game {l.game} / 2</strong>
+          {seats.swapped && (
+            <>
+              {' '}
+              <span className='muted' title='Showdown seats and teams swapped for fairness'>
+                {'\u21c4'}
+              </span>
+            </>
+          )}
           {l.phase === 'init'
             ? <> · Initializing (<code>/ready</code>)</>
             : (l.phase === 'preview' || l.turn === 0)
@@ -5491,19 +5701,29 @@ export function renderLivePanelInner(
           Heartbeat <tt>#{l.heartbeatSeq}</tt> (<tt id='hb-age'>{hbAge}s</tt> ago)
         </span>
       </div>
-      {renderLiveGame1Summary(l, liveLinks)}
+      {renderLiveGame1Summary(l, matchLabels, liveLinks)}
       <div className='slots-grid'>
-        {renderLiveSlotCard('p1', l.p1, l, nowSec, liveLinks)}
-        {renderLiveSlotCard('p2', l.p2, l, nowSec, liveLinks)}
+        {renderLiveSlotCard(
+          'p1', seats.p1, l, seats.activeSlot, matchLabels, seats.swapped, nowSec, liveLinks
+        )}
+        {renderLiveSlotCard(
+          'p2', seats.p2, l, seats.activeSlot, matchLabels, seats.swapped, nowSec, liveLinks
+        )}
       </div>
       {(() => {
         const liveAiHtml = renderAiPanelHtml(
-          l.p1.name,
-          l.p2.name,
-          l.p1.info,
-          l.p2.info,
-          l.winHistory,
-          {showStrip: false, activeTurn: l.turn, integerWinPct: Boolean(l.coarseTelemetry)}
+          seatLabels.p1.name,
+          seatLabels.p2.name,
+          seats.p1.info,
+          seats.p2.info,
+          seats.winHistory,
+          {
+            showStrip: false,
+            activeTurn: l.turn,
+            integerWinPct: Boolean(l.coarseTelemetry),
+            p1Version: seatLabels.p1.version,
+            p2Version: seatLabels.p2.version,
+          }
         );
         return liveAiHtml ? <div className='ai-panel'>{util.raw(liveAiHtml)}</div> : undefined;
       })()}
@@ -5626,25 +5846,30 @@ function formatPoolTeamCode(
   author: string | undefined,
   p1Name: string,
   p2Name: string,
-  redactedClassName?: string
+  redactedClassName?: string,
+  swapped?: boolean
 ): util.Child {
   if (!label) return undefined;
   const {knownTo, hash} = parsePoolTeamLabel(label);
+  const seatKnown = knownTo
+    ? (swapped ? (knownTo === 'P1' ? 'P2' : 'P1') : knownTo)
+    : undefined;
   if (!hash) {
-    if (!knownTo) return undefined;
+    if (!knownTo || !seatKnown) return undefined;
     const ownerName = knownTo === 'P1' ? p1Name : p2Name;
     const otherName = knownTo === 'P1' ? p2Name : p1Name;
-    const tip = `Known to ${knownTo} (${ownerName}) — drawn from ${ownerName}'s submitted ` +
+    const tip = `Known to ${seatKnown} (${ownerName}) — drawn from ${ownerName}'s submitted ` +
       `seasonal pool (unknown to ${otherName})`;
-    return <span className={redactedClassName} title={tip}>{`Team: ${knownTo} Known`}</span>;
+    return (
+      <span className={redactedClassName} title={tip}>{`Team: ${seatKnown} Known`}</span>
+    );
   }
   let tip: string;
-  if (knownTo === 'P1') {
-    tip = `Known to P1 (${p1Name}) — drawn from ${p1Name}'s submitted seasonal pool ` +
-      `(unknown to ${p2Name})`;
-  } else if (knownTo === 'P2') {
-    tip = `Known to P2 (${p2Name}) — drawn from ${p2Name}'s submitted seasonal pool ` +
-      `(unknown to ${p1Name})`;
+  if (knownTo && seatKnown) {
+    const ownerName = knownTo === 'P1' ? p1Name : p2Name;
+    const otherName = knownTo === 'P1' ? p2Name : p1Name;
+    tip = `Known to ${seatKnown} (${ownerName}) — drawn from ${ownerName}'s submitted ` +
+      `seasonal pool (unknown to ${otherName})`;
   } else if (author) {
     tip = `Submitted by ${author} — unknown to both players ` +
       `(drawn from ${author}'s submitted seasonal pool)`;
@@ -5656,6 +5881,30 @@ function formatPoolTeamCode(
       Team: {author ? `${author} ` : undefined}<code>{hash}</code>
     </span>
   );
+}
+
+export function formatGameWinnerNode(
+  outcome: 'W' | 'L' | 'T',
+  p1Side: SideDisplayLabel,
+  p2Side: SideDisplayLabel
+): util.Child {
+  if (outcome === 'W') {
+    return (
+      <>
+        <span className='yes'>{p1Side.name}</span>
+        {p1Side.version ? <> <code className='muted'>{p1Side.version}</code></> : undefined} won
+      </>
+    );
+  }
+  if (outcome === 'L') {
+    return (
+      <>
+        <span className='yes'>{p2Side.name}</span>
+        {p2Side.version ? <> <code className='muted'>{p2Side.version}</code></> : undefined} won
+      </>
+    );
+  }
+  return <span className='muted'>Tie</span>;
 }
 
 export function formatGameOutcomeNode(outcome: 'W' | 'L' | 'T'): util.Child {
