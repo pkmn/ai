@@ -2028,8 +2028,15 @@ function renderFamiliarityTable(
                 <td data-val={`${r.name.toLowerCase()} ${r.version.toLowerCase()}`}>
                   {r.href ? <a href={r.href} className='subtle'>{nameNode}</a> : nameNode}
                   {' '}
-                  <code className='muted'>{r.version}</code>
-                  {attrs.isRetired ? <>{' '}<span className='muted'>(retired)</span></> : undefined}
+                  <span className='agent-ver'>
+                    <code className='muted'>{r.version}</code>
+                    {attrs.isRetired ? (
+                      <>
+                        {' '}
+                        <span className='muted'>(retired)</span>
+                      </>
+                    ) : undefined}
+                  </span>
                 </td>
                 <td data-val={r.own.sharePercent.toFixed(2)}>
                   <div className='split-bar-cell' title={rowSplitTitle}>
@@ -2443,8 +2450,15 @@ function renderLadderRuntimeTable(agents: readonly AgentComputeRow[]): util.Chil
                 <td data-val={`${a.name.toLowerCase()} ${a.version.toLowerCase()}`}>
                   {a.href ? <a href={a.href} className='subtle'>{nameNode}</a> : nameNode}
                   {' '}
-                  <code className='muted'>{a.version}</code>
-                  {attrs.isRetired ? <>{' '}<span className='muted'>(retired)</span></> : undefined}
+                  <span className='agent-ver'>
+                    <code className='muted'>{a.version}</code>
+                    {attrs.isRetired ? (
+                      <>
+                        {' '}
+                        <span className='muted'>(retired)</span>
+                      </>
+                    ) : undefined}
+                  </span>
                 </td>
                 <td className='num' data-val={a.wallSeconds.toFixed(2)}>
                   <strong>{formatHours(a.wallSeconds)}</strong>
@@ -3199,7 +3213,8 @@ const ARENA_STATS_CLIENT_SCRIPT = `
         ? fmtSignedBrier(a.brierDelta)
         : '<span class="muted">—</span>';
       return '<tr' + trAttrs + '>' +
-        '<td>' + nameHtml + ' <code class="muted">' + esc(a.version) + '</code></td>' +
+        '<td>' + nameHtml + ' <span class="agent-ver"><code class="muted">' +
+          esc(a.version) + '</code></span></td>' +
         '<td class="num">' + eloCell + '</td>' +
         '<td class="num">' + a.matches.toLocaleString('en-US') + '</td>' +
         '<td class="num">' + wallVal + ' ' +
