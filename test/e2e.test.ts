@@ -3303,33 +3303,39 @@ describe('mock scenarios & E2E lifecycle', () => {
 
   test('/arena/viewer/ bundles arena randbats tooltips over postMessage', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-e2e-randbats-'));
-    tournaments.renderBattleViewerPage(tmpDir);
-    const viewerHtml = fs.readFileSync(path.join(tmpDir, 'arena', 'viewer', 'index.html'), 'utf8');
-    const randbatsJson = fs.readFileSync(
-      path.join(tmpDir, 'arena', 'viewer', 'randbats', 'gen9randombattle.json'),
-      'utf8'
-    );
-    const fetchedPaths: string[] = [];
-    const server = http.createServer((req, res) => {
-      const pathname = new URL(req.url ?? '/', 'http://localhost').pathname;
-      fetchedPaths.push(pathname);
-      if (pathname === '/arena/viewer/' || pathname === '/arena/viewer/index.html') {
-        res.setHeader('Content-Type', 'text/html; charset=utf-8');
-        res.end(viewerHtml);
-        return;
-      }
-      if (pathname === '/arena/viewer/randbats/gen9randombattle.json') {
-        res.setHeader('Content-Type', 'application/json; charset=utf-8');
-        res.end(randbatsJson);
-        return;
-      }
-      res.setHeader('Content-Type', 'text/html; charset=utf-8');
-      res.end('<!doctype html><html><body></body></html>');
-    });
-    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
-    const baseUrl = `http://127.0.0.1:${(server.address() as {port: number}).port}`;
-    const browser = await chromium.launch({args: ['--disable-gpu']});
+    let server: http.Server | undefined;
+    let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
     try {
+      tournaments.renderBattleViewerPage(tmpDir);
+      const viewerHtml = fs.readFileSync(
+        path.join(tmpDir, 'arena', 'viewer', 'index.html'),
+        'utf8'
+      );
+      const randbatsJson = fs.readFileSync(
+        path.join(tmpDir, 'arena', 'viewer', 'randbats', 'gen9randombattle.json'),
+        'utf8'
+      );
+      const fetchedPaths: string[] = [];
+      server = http.createServer((req, res) => {
+        const pathname = new URL(req.url ?? '/', 'http://localhost').pathname;
+        fetchedPaths.push(pathname);
+        if (pathname === '/arena/viewer/' || pathname === '/arena/viewer/index.html') {
+          res.setHeader('Content-Type', 'text/html; charset=utf-8');
+          res.end(viewerHtml);
+          return;
+        }
+        if (pathname === '/arena/viewer/randbats/gen9randombattle.json') {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8');
+          res.end(randbatsJson);
+          return;
+        }
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        res.end('<!doctype html><html><body></body></html>');
+      });
+      const srv = server;
+      await new Promise<void>(resolve => srv.listen(0, '127.0.0.1', resolve));
+      const baseUrl = `http://127.0.0.1:${(srv.address() as {port: number}).port}`;
+      browser = await chromium.launch({args: ['--disable-gpu']});
       const ctx = await browser.newContext({viewport: {width: 800, height: 600}});
       const page = await ctx.newPage();
       const disallowedUrls: string[] = [];
@@ -3576,9 +3582,13 @@ describe('mock scenarios & E2E lifecycle', () => {
 
       await ctx.close();
     } finally {
-      await browser.close();
-      server.closeAllConnections();
-      await new Promise<void>(resolve => server.close(() => resolve()));
+      if (browser) await browser.close();
+      if (server) {
+        server.closeAllConnections();
+        if (server.listening) {
+          await new Promise<void>(resolve => server!.close(() => resolve()));
+        }
+      }
       fs.rmSync(tmpDir, {recursive: true, force: true});
     }
   }, 30_000);
