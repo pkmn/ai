@@ -2847,7 +2847,7 @@ describe('account routes', () => {
         );
         expect(html).toContain(`data-server-now="${currentNow}"`);
         expect(html).toContain('data-initial-meta="');
-        expect(html).toContain("es.addEventListener('idle'");
+        expect(html).toContain('addEventListener("idle"');
       });
 
     test('renders live init diagnostic without deducting bank clocks', async () => {
