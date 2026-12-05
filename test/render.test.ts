@@ -3862,13 +3862,13 @@ describe('JSON route parity & retired pool archives', () => {
   });
 
   test('persists tournament viewer playback speed in localStorage', () => {
-    const renderSrc = fs.readFileSync(root('server', 'render.tsx'), 'utf8');
-    const tourSrc = fs.readFileSync(root('server', 'tournaments.tsx'), 'utf8');
-    expect(renderSrc).toContain('pkmn-viewer-speed');
-    expect(renderSrc).toContain("postToFrame(frameEl, {type: 'speed', speed: saved})");
-    expect(renderSrc).toContain('localStorage.setItem(SPEED_KEY, data.speed)');
-    expect(tourSrc).toContain('render.buildBattleDetailClientJs()');
-    expect(tourSrc).toContain('syncFramePrefs(frame)');
+    const bridgeSrc = fs.readFileSync(root('static', 'ui', 'viewer-bridge.ts'), 'utf8');
+    const tourClientSrc = fs.readFileSync(root('static', 'ui', 'client-tournament.ts'), 'utf8');
+    expect(bridgeSrc).toContain('pkmn-viewer-speed');
+    expect(bridgeSrc).toContain("postToFrame(frameEl, {type: 'speed', speed: saved})");
+    expect(bridgeSrc).toContain('localStorage.setItem(SPEED_KEY, data.speed)');
+    expect(tourClientSrc).toContain("from './viewer-bridge'");
+    expect(tourClientSrc).toContain('viewer.syncFramePrefs(frame)');
   });
 
   const seedPaginatedHistory = () => {
@@ -4384,7 +4384,7 @@ describe('JSON route parity & retired pool archives', () => {
     try {
       const html = await h.getText('/projects/foul-play/');
       expect(html).toContain('.table-wrap.reign');
-      expect(html).toContain("createElement('tbody')");
+      expect(html).toContain('createElement("tbody")');
     } finally {
       await h.close();
     }
@@ -4419,8 +4419,9 @@ describe('JSON route parity & retired pool archives', () => {
       const html = await h.getText('/arena/tournaments/32/');
       expect(html).toContain('<tt>420s</tt> Your Time (<tt>90s</tt> preview, <tt>55s/turn</tt>)');
       expect(html).toContain('"isVgcTimer":true');
-      expect(html).toContain('pageInit.isVgcTimer');
-      expect(html).toContain('isVgcTimer && (turn === undefined || turn === 0)');
+      const tourClientSrc = fs.readFileSync(root('static', 'ui', 'client-tournament.ts'), 'utf8');
+      expect(tourClientSrc).toContain('pageInit.isVgcTimer');
+      expect(tourClientSrc).toContain('isVgcTimer && (turn === undefined || turn === 0)');
     } finally {
       await h.close();
     }
