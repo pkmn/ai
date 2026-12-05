@@ -5115,8 +5115,9 @@ describe('JSON route parity & retired pool archives', () => {
     expect(both).not.toContain('no /info telemetry');
 
     const clientAiJs = render.buildAiPanelClientJs();
-    expect(clientAiJs).toContain('<span class="ai-slot-tag">P1</span>');
-    expect(clientAiJs).toContain('<span class="ai-slot-tag">P2</span>');
+    expect(clientAiJs).toContain('<span class="ai-slot-tag">\' + slot + \'</span>');
+    expect(clientAiJs).toContain("formatAiStripHead(p1Name, p1Ver, 'P1')");
+    expect(clientAiJs).toContain("formatAiStripHead(p2Name, p2Ver, 'P2')");
     expect(clientAiJs).toContain('P1 win%');
     expect(clientAiJs).toContain('1−P2 win%');
     expect(clientAiJs).toContain('__pkmnAiChartHover');
@@ -6306,6 +6307,41 @@ describe('intra-project self-match perspective', () => {
     const neutral = render.battleInlineDetailHtml(selfMatch);
     expect(neutral).not.toContain('<tt>(P1)</tt>');
     expect(neutral).not.toContain('<tt>(P2)</tt>');
+  });
+
+  test('renderAiPanelHtml includes short agent names and strips diagnostic seat tags', () => {
+    const html = render.renderAiPanelHtml(
+      'Foul Play',
+      'Eevenator',
+      {win: 0.504, depth: 5, seldepth: 12},
+      {win: 0.496, nodes: 3790000},
+      [{turn: 1, p1: 0.504, p2: 0.496}]
+    );
+    expect(html).toContain(
+      '<span class="ai-slot-head"><span class="ai-slot-tag">P1</span> ' +
+      '<span class="ai-slot-name">Foul Play</span></span>'
+    );
+    expect(html).toContain(
+      '<span class="ai-slot-head"><span class="ai-slot-tag">P2</span> ' +
+      '<span class="ai-slot-name">Eevenator</span></span>'
+    );
+
+    const diag = render.renderAiPanelHtml(
+      '0 ERROR (P1)',
+      '0 ERROR (P2)',
+      {win: 0.6},
+      {win: 0.4},
+      [{turn: 1, p1: 0.6, p2: 0.4}]
+    );
+    expect(diag).toContain(
+      '<span class="ai-slot-head"><span class="ai-slot-tag">P1</span> ' +
+      '<span class="ai-slot-name">0 ERROR</span></span>'
+    );
+    expect(diag).toContain(
+      '<span class="ai-slot-head"><span class="ai-slot-tag">P2</span> ' +
+      '<span class="ai-slot-name">0 ERROR</span></span>'
+    );
+    expect(diag).not.toContain('0 ERROR (P1)</span>');
   });
 });
 

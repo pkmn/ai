@@ -59,7 +59,19 @@
   border-left: 1px solid rgb(var(--fg-base) / 12%);
 }
 
+.ai-slot-head {
+  display: inline-flex;
+  gap: 0.5ch;
+  align-items: baseline;
+  white-space: nowrap;
+}
+
 .ai-slot-tag {
+  color: rgb(var(--fg-base) / 65%);
+  font-weight: bold;
+}
+
+.ai-slot-name {
   color: var(--fg-color);
   font-weight: bold;
 }
