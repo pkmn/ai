@@ -1265,6 +1265,44 @@ td.num .mini-bar-wrap > tt {
     max-width: min(100%, calc(100vw - 2ch - 0.8rem));
   }
 
+  .agent-ver {
+    display: block;
+    margin-top: 0.05rem;
+    font-size: 0.88em;
+    line-height: 1.2;
+  }
+
+  .mm-disclosure-body {
+    padding: 0.6rem 0.55rem 0.7rem;
+  }
+
+  .mm-table th,
+  .mm-table td {
+    padding: 0.28rem 0.24rem;
+    font-size: 0.8em;
+  }
+
+  .mm-table th.col-info,
+  .mm-table th.col-focus,
+  .mm-table th.col-rep,
+  .mm-table th.col-age,
+  .mm-table th.col-res {
+    padding-inline: 0.16rem;
+  }
+
+  .mm-table td.col-info,
+  .mm-table td.col-focus,
+  .mm-table td.col-rep,
+  .mm-table td.col-age,
+  .mm-table td.col-res {
+    padding-inline: 0.16rem;
+    font-size: 0.72em;
+  }
+
+  .wtl-btn {
+    padding: 0.08rem 0.3rem;
+  }
+
   .standings-table th,
   .standings-table td {
     padding: 0.28rem 0.24rem;

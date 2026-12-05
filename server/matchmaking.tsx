@@ -42,12 +42,19 @@ const MATH = {
 
 function renderAgentCell(
   agent: Pick<arena.MatchmakingAgentData, 'name' | 'version' | 'href'>,
-  bold = false
+  bold = false,
+  stackMobile = false
 ): util.Child {
   const label = bold ? <strong>{agent.name}</strong> : agent.name;
-  return (
+  const nameEl = agent.href ? <a href={agent.href} className='subtle'>{label}</a> : label;
+  return stackMobile ? (
     <>
-      {agent.href ? <a href={agent.href} className='subtle'>{label}</a> : label}{' '}
+      {nameEl}{' '}
+      <span className='agent-ver'><code className='muted'>{agent.version}</code></span>
+    </>
+  ) : (
+    <>
+      {nameEl}{' '}
       <code className='muted'>{agent.version}</code>
     </>
   );
@@ -269,11 +276,11 @@ function renderSsrQueueRows(
         <tr className='battle-row' data-mm-step={String(idx)} tabIndex={0} aria-expanded='false'>
           <td>
             <span className='battle-toggle' aria-hidden='true'>{'\u25b8'}</span>
-            {idx === 0 ? <strong>1</strong> : <span className='muted'>{idx + 1}</span>}
+            <span className='muted'>{idx + 1}</span>
           </td>
           {showLadderAndAging && <td><strong>{ladder.name}</strong></td>}
-          <td>{renderAgentCell(a)}</td>
-          <td>{renderAgentCell(b)}</td>
+          <td>{renderAgentCell(a, false, true)}</td>
+          <td>{renderAgentCell(b, false, true)}</td>
           <td className='center'>
             <span className='wtl-group' role='group' aria-label={`Outcome for slot ${idx + 1}`}>
               <button
@@ -776,7 +783,7 @@ export function renderLadderSection(
               const pctWidth = Math.round((added / maxAdded) * 100);
               return (
                 <tr className={idx >= util.TABLE_PAGE_SIZE ? 'hide' : undefined}>
-                  <td>{renderAgentCell(a)}</td>
+                  <td>{renderAgentCell(a, false, true)}</td>
                   <td className='num'>
                     {Math.round(a.elo)}{' '}
                     <span className='muted'>±{Math.round(1.96 * a.se)}</span>
@@ -985,12 +992,16 @@ const CLIENT_SCRIPT = `
       .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   }
 
-  function fmtAgent(a, bold) {
+  function fmtAgent(a, bold, stackMobile, deltaHtml) {
     const label = bold ? '<strong>' + esc(a.name) + '</strong>' : esc(a.name);
     const nameHtml = a.href
       ? '<a href="' + esc(a.href) + '" class="subtle">' + label + '</a>'
       : label;
-    return nameHtml + ' <code class="muted">' + esc(a.version) + '</code>';
+    if (stackMobile) {
+      return nameHtml + ' <span class="agent-ver"><code class="muted">' +
+        esc(a.version) + '</code>' + (deltaHtml || '') + '</span>';
+    }
+    return nameHtml + ' <code class="muted">' + esc(a.version) + '</code>' + (deltaHtml || '');
   }
 
   function fmtMatchup(a, b) {
@@ -1728,9 +1739,7 @@ const CLIENT_SCRIPT = `
 
     tbody.innerHTML = res.schedule.map(function(r) {
       const isExp = expanded.has(r.step);
-      const slotHtml = r.step === 0
-        ? '<strong>1</strong>'
-        : '<span class="muted">' + (r.step + 1) + '</span>';
+      const slotHtml = '<span class="muted">' + (r.step + 1) + '</span>';
       const score = showCross ? r.eff : r.pick.score;
       const p1Win = r.mode === 'W', p2Win = r.mode === 'L';
       return '<tr class="battle-row' + (isExp ? ' expanded' : '') +
@@ -1738,10 +1747,10 @@ const CLIENT_SCRIPT = `
         (isExp ? 'true' : 'false') + '">' +
         '<td><span class="battle-toggle" aria-hidden="true">\\u25b8</span>' + slotHtml + '</td>' +
         (showCross ? '<td><strong>' + esc(r.ladder.name) + '</strong></td>' : '') +
-        '<td>' + fmtAgent(r.agentA, p1Win) +
-          (r.mode !== 'E' ? fmtDelta(r.preA, r.postA) : '') + '</td>' +
-        '<td>' + fmtAgent(r.agentB, p2Win) +
-          (r.mode !== 'E' ? fmtDelta(r.preB, r.postB) : '') + '</td>' +
+        '<td>' + fmtAgent(r.agentA, p1Win, true, r.mode !== 'E' ? fmtDelta(r.preA, r.postA) : '') +
+          '</td>' +
+        '<td>' + fmtAgent(r.agentB, p2Win, true, r.mode !== 'E' ? fmtDelta(r.preB, r.postB) : '') +
+          '</td>' +
         '<td class="center"><span class="wtl-group" role="group" ' +
           'aria-label="Outcome for slot ' + (r.step + 1) + '">' +
           '<button type="button" class="wtl-btn' + (r.mode === 'E' ? ' active-e' : '') +

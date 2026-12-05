@@ -6779,6 +6779,9 @@ describe('Matchmaking observability on /arena/battles/ and /arena/ladders/', () 
     expect(html).toContain('data-mm-step="9"');
     const crossTable = /<table[^>]*id="mm-cross-table"[\s\S]*?<\/table>/.exec(html)?.[0] ?? '';
     expect(crossTable).not.toContain('>Cache<');
+    const queueTbody = /<tbody[^>]*id="mm-queue-tbody"[\s\S]*?<\/tbody>/.exec(html)?.[0] ?? '';
+    expect(queueTbody).toContain('<span class="muted">1</span>');
+    expect(queueTbody).not.toContain('<strong>1</strong>');
     expect(html).toContain('C<span class="pf-full">ache</span></th>');
   });
 
