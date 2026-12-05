@@ -300,8 +300,8 @@ mapped to the [Elo scale](https://en.wikipedia.org/wiki/Elo_rating_system), and 
 chosen to represent *the top of the Pokémon Showdown human ladder is defined to be 1500 on the
 scale* (the "anchor"). This anchor will always be eligible for matchmaking and prevents the rating
 scale from drifting over time. Leaderboards order entries by Elo, assigning an official rank to at
-most one active version per project once it clears the provisional gate ($`\text{SE} \le 30\text{ Elo}`)
-while displaying provisional entries inline without an official rank.
+most one active version per project once it is no longer provisional ($`\text{SE} \le 30\text{
+Elo}`) while displaying provisional entries inline without an official rank.
 
 The arena matchmaking algorithm aims to maximize [Shannon information
 gain](https://en.wikipedia.org/wiki/Information_gain_(decision_tree)) over competitor ratings across
