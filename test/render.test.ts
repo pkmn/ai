@@ -5120,9 +5120,33 @@ describe('JSON route parity & retired pool archives', () => {
       expect(profileHtml).toContain(`id="lineage-ci-rby-${vFpNew}"`);
       expect(profileHtml).toContain(`fill="url(#lineage-ci-rby-${vFpNew})"`);
       expect(profileHtml).not.toContain('>1900</text>');
+      expect(activePane).toContain('>1700</text>');
+      expect(activePane).toContain('>1600</text>');
+      expect(activePane).toContain('>1500</text>');
+      expect(activePane).not.toContain('>1800</text>');
+      expect(activePane).not.toContain('>1350</text>');
     } finally {
       await h.close();
       histDb.close();
+    }
+  });
+
+  test('computeEloAxis uses dynamic 100-Elo ticks and 1500-anchored 200-Elo on wide spans', () => {
+    expect(render.computeEloAxis([])).toEqual({min: 1400, max: 1600, step: 100});
+    expect(render.computeEloAxis([1500])).toEqual({min: 1400, max: 1600, step: 100});
+    expect(render.computeEloAxis([1500, 1774.7])).toEqual({min: 1400, max: 1800, step: 100});
+    expect(render.computeEloAxis([1429.7, 1613.3])).toEqual({min: 1400, max: 1700, step: 100});
+    expect(render.computeEloAxis([1516.1, 1692.1])).toEqual({min: 1500, max: 1800, step: 100});
+    // Wide spans (> 600 Elo) step by 200 anchored on 1500 so 1500 always lands on a gridline.
+    for (const [input, expected] of [
+      [[1200, 1850], {min: 1100, max: 1900, step: 200}],
+      [[1550, 2250], {min: 1500, max: 2300, step: 200}],
+      [[800, 1200], {min: 700, max: 1500, step: 200}],
+    ] as const) {
+      const axis = render.computeEloAxis(input);
+      expect(axis).toEqual(expected);
+      expect((axis.max - 1500) % axis.step).toBe(0);
+      expect((1500 - axis.min) % axis.step).toBe(0);
     }
   });
 

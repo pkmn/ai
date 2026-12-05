@@ -541,16 +541,11 @@ function renderVersionsLineageSvg(
     ptsByVer.set(verId, render.downsampleHistorySeries(pts, spanSeconds));
   }
 
-  let minElo = 1500;
-  let maxElo = 1750;
+  const plottedElos: number[] = [];
   for (const pts of ptsByVer.values()) {
-    for (const pt of pts) {
-      if (pt.elo - 40 < minElo) minElo = pt.elo - 40;
-      if (pt.elo + 40 > maxElo) maxElo = pt.elo + 40;
-    }
+    for (const pt of pts) plottedElos.push(pt.elo);
   }
-  const axisMin = Math.min(1400, Math.floor(minElo / 100) * 100);
-  const axisMax = Math.max(1800, Math.ceil(maxElo / 100) * 100);
+  const {min: axisMin, max: axisMax, step} = render.computeEloAxis(plottedElos);
   const xLeft = 45;
   const xRight = 720;
   const yTop = 25;
@@ -571,7 +566,6 @@ function renderVersionsLineageSvg(
 
   const gridLines: util.Html[] = [];
   const yLabels: util.Html[] = [];
-  const step = axisMax - axisMin > 500 ? 150 : 100;
   for (let tick = axisMax; tick >= axisMin; tick -= step) {
     const y = mapY(tick);
     gridLines.push(

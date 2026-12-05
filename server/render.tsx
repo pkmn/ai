@@ -3741,6 +3741,41 @@ export function isPlottableHistorySe(se: number, rankCurrent?: number): boolean 
   return rankCurrent !== undefined || se <= HISTORY_PLOT_MAX_SE;
 }
 
+export interface EloAxis {
+  min: number;
+  max: number;
+  step: number;
+}
+
+export function computeEloAxis(elos: Iterable<number>): EloAxis {
+  let minPt = Infinity;
+  let maxPt = -Infinity;
+  for (const elo of elos) {
+    if (elo < minPt) minPt = elo;
+    if (elo > maxPt) maxPt = elo;
+  }
+  if (!Number.isFinite(minPt) || !Number.isFinite(maxPt)) {
+    return {min: 1400, max: 1600, step: 100};
+  }
+  // Pad by 15 Elo so curves near a gridline keep breathing room without tripping an extra band.
+  const pad = 15;
+  let min = Math.min(1500, Math.floor((minPt - pad) / 100) * 100);
+  let max = Math.max(1500, Math.ceil((maxPt + pad) / 100) * 100);
+  if (max - min < 200) {
+    min = Math.min(min, 1400);
+    max = Math.max(max, 1600);
+  }
+  if (max - min <= 600) {
+    return {min, max, step: 100};
+  }
+  // Above a 600-Elo spread, switch to 200-Elo ticks anchored on 1500 (..., 1300, 1500, 1700, ...)
+  // so the 1500 anchor gridline always renders and tick labels never crowd the plot height.
+  const step = 200;
+  min = 1500 - Math.ceil(Math.max(0, 1500 - (minPt - pad)) / step) * step;
+  max = 1500 + Math.ceil(Math.max(0, (maxPt + pad) - 1500) / step) * step;
+  return {min, max, step};
+}
+
 export function downsampleHistorySeries<
   T extends {bucketAt: number; versionId?: number; provisional?: boolean}
 >(
@@ -3967,16 +4002,11 @@ function renderHistorySection(
     seriesByKey.set(key, downsampleHistorySeries(pts, spanSeconds));
   }
 
-  let minElo = 1350;
-  let maxElo = 1800;
+  const plottedElos: number[] = [];
   for (const pts of seriesByKey.values()) {
-    for (const pt of pts) {
-      if (pt.elo - 40 < minElo) minElo = pt.elo - 40;
-      if (pt.elo + 40 > maxElo) maxElo = pt.elo + 40;
-    }
+    for (const pt of pts) plottedElos.push(pt.elo);
   }
-  const axisMin = Math.min(1350, Math.floor(minElo / 150) * 150);
-  const axisMax = Math.max(1800, Math.ceil(maxElo / 150) * 150);
+  const {min: axisMin, max: axisMax, step: axisStep} = computeEloAxis(plottedElos);
 
   const agentCounts = new Map<number, number>();
   for (const item of selected) {
@@ -4025,7 +4055,7 @@ function renderHistorySection(
 
   const gridLines: util.Child[] = [];
   const yLabels: util.Child[] = [];
-  for (let tick = axisMax; tick >= axisMin; tick -= 150) {
+  for (let tick = axisMax; tick >= axisMin; tick -= axisStep) {
     const y = mapY(tick);
     gridLines.push(
       tick === 1500 ? (
