@@ -2334,10 +2334,11 @@ function buildBattlesScript(
         '</div>';
     };
 
-    const renderSlot = (key, slotData, live, activeSlot, matchLabels, swapped, nowSec) => {
+    const renderSlot = (key, live, seats, matchLabels, nowSec) => {
+      const slotData = seats[key];
       const isInit = live.phase === 'init';
       const isPreview = live.phase === 'preview';
-      const isRunning = activeSlot === key;
+      const isRunning = seats.activeSlot === key;
       const otherKey = key === 'p1' ? 'p2' : 'p1';
       const fmtId = String(live.format || '').toLowerCase();
       const isVgcTimer = fmtId.includes('vgc') || fmtId.includes('bss');
@@ -2376,7 +2377,7 @@ function buildBattlesScript(
         slotData.teamAuthor,
         sideLabelText(matchLabels.p1),
         sideLabelText(matchLabels.p2),
-        swapped
+        seats.swapped
       );
       const orbsHtml = renderPokemonOrbsHtml(slotData.pokemon);
       const showAi = Boolean((live.p1 && live.p1.info) || (live.p2 && live.p2.info));
@@ -2672,8 +2673,8 @@ function buildBattlesScript(
         '</tt> (<tt id="hb-age">' + hbAge + 's</tt> ago)</span></div>' +
         renderGame1SummaryHtml(l, matchLabels) +
         '<div class="slots-grid">' +
-        renderSlot('p1', seats.p1, l, seats.activeSlot, matchLabels, seats.swapped, nowSec) +
-        renderSlot('p2', seats.p2, l, seats.activeSlot, matchLabels, seats.swapped, nowSec) +
+        renderSlot('p1', l, seats, matchLabels, nowSec) +
+        renderSlot('p2', l, seats, matchLabels, nowSec) +
         '</div>' + livePanelAiHtml + renderPickReasonHtml(l.pick);
     };
 
@@ -5492,13 +5493,15 @@ export function renderPokemonOrbsNode(
   );
 }
 
-function liveDisplaySeats(live: arena.LiveMatch): {
+export interface LiveDisplaySeats {
   swapped: boolean;
   p1: arena.LiveSlot;
   p2: arena.LiveSlot;
   activeSlot: 'p1' | 'p2' | undefined;
   winHistory: readonly arena.WinHistoryPoint[] | undefined;
-} {
+}
+
+function liveDisplaySeats(live: arena.LiveMatch): LiveDisplaySeats {
   if (live.game === 2) {
     const activeSlot = live.activeSlot === 'p1'
       ? 'p2'
@@ -5621,19 +5624,19 @@ function renderLiveGame1Summary(
   );
 }
 
-function renderLiveSlotCard(
-  key: 'p1' | 'p2',
-  slotData: arena.LiveSlot,
-  live: arena.LiveMatch,
-  activeSlot: 'p1' | 'p2' | undefined,
-  matchLabels: {p1: SideDisplayLabel; p2: SideDisplayLabel},
-  swapped: boolean,
-  nowSec: number,
-  links: AgentLinkContext
-): util.Child {
+function renderLiveSlotCard(opts: {
+  key: 'p1' | 'p2';
+  live: arena.LiveMatch;
+  seats: LiveDisplaySeats;
+  matchLabels: {p1: SideDisplayLabel; p2: SideDisplayLabel};
+  nowSec: number;
+  links: AgentLinkContext;
+}): util.Child {
+  const {key, live, seats, matchLabels, nowSec, links} = opts;
+  const slotData = seats[key];
   const isInit = live.phase === 'init';
   const isPreview = live.phase === 'preview';
-  const isRunning = activeSlot === key;
+  const isRunning = seats.activeSlot === key;
   const otherKey = key === 'p1' ? 'p2' : 'p1';
   const timer = arena.timerSettingsForFormat(live.format);
   const elapsed = isRunning ? Math.max(0, nowSec - live.turnStartedAt) : 0;
@@ -5723,7 +5726,7 @@ function renderLiveSlotCard(
           sideLabelText(matchLabels.p1),
           sideLabelText(matchLabels.p2),
           undefined,
-          swapped
+          seats.swapped
         )}
       </div>
       {(live.p1.info || live.p2.info) && (
@@ -5842,12 +5845,8 @@ export function renderLivePanelInner(
       </div>
       {renderLiveGame1Summary(l, matchLabels, liveLinks)}
       <div className='slots-grid'>
-        {renderLiveSlotCard(
-          'p1', seats.p1, l, seats.activeSlot, matchLabels, seats.swapped, nowSec, liveLinks
-        )}
-        {renderLiveSlotCard(
-          'p2', seats.p2, l, seats.activeSlot, matchLabels, seats.swapped, nowSec, liveLinks
-        )}
+        {renderLiveSlotCard({key: 'p1', live: l, seats, matchLabels, nowSec, links: liveLinks})}
+        {renderLiveSlotCard({key: 'p2', live: l, seats, matchLabels, nowSec, links: liveLinks})}
       </div>
       {(() => {
         const liveAiHtml = renderAiPanelHtml(

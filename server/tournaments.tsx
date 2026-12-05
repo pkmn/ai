@@ -292,20 +292,20 @@ const VIEWER_SCRIPT = `
 
     const tr = num => num >>> 0;
 
-    const calcRandbatsStat = (gen, stat, base, iv, ev, level, letsgo, champions) => {
-      if (gen < 3) iv = Math.floor(iv / 2) * 2;
+    const calcRandbatsStat = (ctx, stat, base, iv, ev, level) => {
+      if (ctx.gen < 3) iv = Math.floor(iv / 2) * 2;
       if (stat === 'hp') {
-        if (champions) {
+        if (ctx.champions) {
           return tr((2 * base + 31 + Math.max(2 * ev - 1, 0)) * level / 100) + level + 10;
         }
         const val = base === 1
           ? base
           : tr(tr(2 * base + iv + tr(ev / 4) + 100) * level / 100 + 10);
-        return letsgo ? val + 20 : val;
+        return ctx.letsgo ? val + 20 : val;
       }
-      if (champions) return tr((2 * base + 31 + Math.max(2 * ev - 1, 0)) * level / 100) + 5;
+      if (ctx.champions) return tr((2 * base + 31 + Math.max(2 * ev - 1, 0)) * level / 100) + 5;
       const val = tr(tr(2 * base + iv + tr(ev / 4)) * level / 100 + 5);
-      return letsgo ? tr(val * 102 / 100) + 20 : val;
+      return ctx.letsgo ? tr(val * 102 / 100) + 20 : val;
     };
 
     const hasHiddenPower = moves => {
@@ -351,28 +351,26 @@ const VIEWER_SCRIPT = `
       return buf.join(', ');
     };
 
-    const displayRandbatsStats = (gen, letsgo, champions, species, data, level, noHP) => {
+    const displayRandbatsStats = (ctx, species, data, level, noHP) => {
       const stats = Object.create(null);
       for (const stat in species.baseStats) {
         stats[stat] = calcRandbatsStat(
-          gen,
+          ctx,
           stat,
           species.baseStats[stat],
-          'ivs' in data && stat in data.ivs ? data.ivs[stat] : (gen < 3 ? 30 : 31),
+          'ivs' in data && stat in data.ivs ? data.ivs[stat] : (ctx.gen < 3 ? 30 : 31),
           'evs' in data && stat in data.evs
             ? data.evs[stat]
-            : (gen < 3 ? 255 : letsgo ? 0 : champions ? 11 : 85),
-          level,
-          letsgo,
-          champions
+            : (ctx.gen < 3 ? 255 : ctx.letsgo ? 0 : ctx.champions ? 11 : 85),
+          level
         );
       }
       let buf = '<p>';
       for (const statName of window.Dex.statNamesExceptHP) {
-        if (gen === 1 && statName === 'spd') continue;
-        const known = gen === 1 || (gen === 2 && noHP) ||
+        if (ctx.gen === 1 && statName === 'spd') continue;
+        const known = ctx.gen === 1 || (ctx.gen === 2 && noHP) ||
           ('ivs' in data && statName in data.ivs) || ('evs' in data && statName in data.evs);
-        const statLabel = gen === 1 && statName === 'spa' ? 'spc' : statName;
+        const statLabel = ctx.gen === 1 && statName === 'spa' ? 'spc' : statName;
         buf += statName === 'atk' ? '<small>' : '<small> / ';
         buf += '' + window.BattleTextParser.statShortName(statLabel) + '&nbsp;</small>';
         const italic = !known && (statName === 'atk' || statName === 'spe');
@@ -382,17 +380,7 @@ const VIEWER_SCRIPT = `
       return buf;
     };
 
-    const displayRandbatsSet = (
-      gen,
-      gameType,
-      letsgo,
-      champions,
-      species,
-      data,
-      level,
-      name,
-      clientPokemon
-    ) => {
+    const displayRandbatsSet = (ctx, species, data, level, name, clientPokemon) => {
       let noHP = true;
       if (data.moves) {
         for (const move in data.moves) {
@@ -404,7 +392,7 @@ const VIEWER_SCRIPT = `
       }
       let buf = '<div class="randbats-tooltip">';
       if (name) buf += '<p><b>' + escLog(name) + '</b></p>';
-      const multi = !['singles', 'doubles'].includes(gameType);
+      const multi = !['singles', 'doubles'].includes(ctx.gameType);
       if (data.roles) {
         const roles = filterRandbatsRoles(data.roles, clientPokemon);
         if (!roles.length) return '';
@@ -413,33 +401,32 @@ const VIEWER_SCRIPT = `
           buf += i === 0 ? '<div>' : '<div class="randbats-role">';
           buf += '<p><span class="randbats-role-name">' + escLog(role[0]) + '</span> ' +
             '<small>(' + Math.round(role[1].weight * 100) + '%)</small></p>';
-          if (gen >= 3 && !letsgo) {
+          if (ctx.gen >= 3 && !ctx.letsgo) {
             buf += '<p><small>Abilities:</small> ' +
               displayRandbatsOptions(role[1].abilities) + '</p>';
           }
-          if (gen >= 2 && !(letsgo && !role[1].items)) {
+          if (ctx.gen >= 2 && !(ctx.letsgo && !role[1].items)) {
             buf += '<p><small>Items:</small> ' +
               (role[1].items ? displayRandbatsOptions(role[1].items) : '(No Item)') + '</p>';
           }
-          if (gen === 9 && 'teraTypes' in role[1]) {
+          if (ctx.gen === 9 && 'teraTypes' in role[1]) {
             buf += '<p><small>Tera Types:</small> ' +
               displayRandbatsOptions(role[1].teraTypes) + '</p>';
           }
           buf += '<p><small>Moves:</small> ' +
             displayRandbatsOptions(role[1].moves, multi) + '</p>';
-          buf += displayRandbatsStats(gen, letsgo, champions, species, role[1], level, noHP) +
-            '</div>';
+          buf += displayRandbatsStats(ctx, species, role[1], level, noHP) + '</div>';
         }
       } else {
-        if (gen >= 3 && !letsgo) {
+        if (ctx.gen >= 3 && !ctx.letsgo) {
           buf += '<p><small>Abilities:</small> ' + displayRandbatsOptions(data.abilities) + '</p>';
         }
-        if (gen >= 2 && !(letsgo && !data.items)) {
+        if (ctx.gen >= 2 && !(ctx.letsgo && !data.items)) {
           buf += '<p><small>Items:</small> ' +
             (data.items ? displayRandbatsOptions(data.items) : '(No Item)') + '</p>';
         }
         buf += '<p><small>Moves:</small> ' + displayRandbatsOptions(data.moves, multi) + '</p>';
-        buf += displayRandbatsStats(gen, letsgo, champions, species, data, level, noHP);
+        buf += displayRandbatsStats(ctx, species, data, level, noHP);
       }
       buf += '</div>';
       return buf;
@@ -468,8 +455,12 @@ const VIEWER_SCRIPT = `
 
           const gen = Number(rawFormat.charAt(3));
           if (!Number.isInteger(gen) || gen < 1 || gen > 9) return original;
-          const letsgo = rawFormat.includes('letsgo');
-          const champions = rawFormat.includes('champions');
+          const ctx = {
+            gen,
+            gameType,
+            letsgo: rawFormat.includes('letsgo'),
+            champions: rawFormat.includes('champions'),
+          };
 
           const species = window.Dex.forGen(gen).species.get(
             clientPokemon.volatiles && clientPokemon.volatiles.formechange
@@ -500,8 +491,7 @@ const VIEWER_SCRIPT = `
 
           if (sets.length === 1) {
             return original + displayRandbatsSet(
-              gen, gameType, letsgo, champions, species, sets[0],
-              clientPokemon.level, undefined, clientPokemon
+              ctx, species, sets[0], clientPokemon.level, undefined, clientPokemon
             );
           }
           if (window.toID(forme) !== id) {
@@ -509,8 +499,7 @@ const VIEWER_SCRIPT = `
             for (const set of sets) {
               if (set.name === forme) {
                 match.push(displayRandbatsSet(
-                  gen, gameType, letsgo, champions, species, set,
-                  clientPokemon.level, undefined, clientPokemon
+                  ctx, species, set, clientPokemon.level, undefined, clientPokemon
                 ));
               }
             }
@@ -519,8 +508,7 @@ const VIEWER_SCRIPT = `
           let buf = original;
           for (const set of sets) {
             buf += displayRandbatsSet(
-              gen, gameType, letsgo, champions, species, set,
-              clientPokemon.level, set.name, clientPokemon
+              ctx, species, set, clientPokemon.level, set.name, clientPokemon
             );
           }
           return buf;
