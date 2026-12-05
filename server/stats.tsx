@@ -1427,6 +1427,14 @@ export function computeArena(opts: {
   const cutoff24 = nowSeconds - DAY_SECONDS;
   const cutoff7d = nowSeconds - 7 * DAY_SECONDS;
   const dailyMap = new Map<number, Record<string, {matches: number; wallSeconds: number}>>();
+  const getDailyCell = (daySeconds: number, slot: string) => {
+    let bucket = dailyMap.get(daySeconds);
+    if (!bucket) {
+      bucket = {};
+      dailyMap.set(daySeconds, bucket);
+    }
+    return bucket[slot] ?? (bucket[slot] = {matches: 0, wallSeconds: 0});
+  };
 
   for (const m of allMatches) {
     matchesByLadder.get(m.ladderId)?.push(m);
@@ -1439,14 +1447,21 @@ export function computeArena(opts: {
       wallSeconds7d += m.wallSeconds;
     }
     const daySeconds = Math.floor(m.completedAt / DAY_SECONDS) * DAY_SECONDS;
-    let bucket = dailyMap.get(daySeconds);
-    if (!bucket) {
-      bucket = {};
-      dailyMap.set(daySeconds, bucket);
+    getDailyCell(daySeconds, m.slot).matches++;
+    if (m.wallSeconds > 0) {
+      // Split wall-clock time across UTC midnight so a match spanning 23:55–00:05
+      // doesn't attribute both days' runtime to the completion day and exceed 24h.
+      let cursor = m.completedAt;
+      let remaining = m.wallSeconds;
+      while (remaining > 1e-6) {
+        const floorDay = Math.floor(cursor / DAY_SECONDS) * DAY_SECONDS;
+        const dayStart = floorDay === cursor ? floorDay - DAY_SECONDS : floorDay;
+        const share = Math.min(remaining, cursor - dayStart);
+        getDailyCell(dayStart, m.slot).wallSeconds += share;
+        cursor -= share;
+        remaining -= share;
+      }
     }
-    const cell = bucket[m.slot] ?? (bucket[m.slot] = {matches: 0, wallSeconds: 0});
-    cell.matches++;
-    cell.wallSeconds += m.wallSeconds;
   }
 
   durations.sort((a, b) => a - b);
@@ -2939,10 +2954,15 @@ const ARENA_STATS_CLIENT_SCRIPT = `
       return tpMetric === 'hours' ? c.wallSeconds / 3600 : c.matches;
     };
     const totals = slice.map(d => ladders.reduce((s, l) => s + valOf(d, l.slot), 0));
-    const rawMax = Math.max(tpMetric === 'hours' ? 0.4 : 1, ...totals) * 1.12;
-    const useDecimalHours = tpMetric === 'hours' && rawMax < 4;
-    const maxVal = useDecimalHours
-      ? Math.ceil(rawMax * 10) / 10
+    const peak = Math.max(0, ...totals);
+    const rawMax = Math.max(tpMetric === 'hours' ? 0.4 : 1, peak) * 1.12;
+    const useDecimalHours = tpMetric === 'hours' && rawMax <= 3.6;
+    const maxVal = tpMetric === 'hours'
+      ? (useDecimalHours
+        ? Math.ceil(rawMax / 0.4) * 0.4
+        : peak <= 24
+          ? Math.min(24, Math.ceil(rawMax / 4) * 4)
+          : Math.ceil(peak / 4) * 4)
       : Math.max(1, Math.ceil(rawMax / 4)) * 4;
     const W = 780, H = 175, padL = 40, padR = 10, padT = 10, padB = 24;
     const plotW = W - padL - padR, plotH = H - padT - padB;

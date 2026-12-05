@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import {DatabaseSync} from 'node:sqlite';
 import * as os from 'os';
 import * as path from 'path';
+import * as vm from 'vm';
 
 import {Database, estimateSideGameThinkSeconds, resolveMatchDuration} from '../db';
 import type * as ratings from '../server/ratings';
@@ -1724,5 +1725,117 @@ describe('stats computation', () => {
     } finally {
       f.close();
     }
+  });
+
+  test('splits midnight-crossing match wallSeconds across UTC days', () => {
+    const f = createMultiLadderFixture();
+    try {
+      const alpha = f.seed(f.alpha.id, '1.0.0', 'a', ['rby2026'], undefined);
+      const beta = f.seed(f.beta.id, '1.0.0', 'b', ['rby2026'], undefined);
+      const day2Start = Math.floor(NOW / 86400) * 86400;
+      const day1Start = day2Start - 86400;
+      f.db.recordCompletedMatch({
+        match: {
+          ...BASE_SIDE,
+          id: 'rby-midnight',
+          ladderId: 'rby2026',
+          p1VersionId: alpha,
+          p2VersionId: beta,
+          seed: '1,2,3,101',
+          game1Outcome: 'W',
+          game2Outcome: 'L',
+          category: 'WL',
+          game1Turns: 20,
+          game2Turns: 20,
+          game1EndReason: 'win',
+          game2EndReason: 'win',
+          game1DurationMillis: 600_000,
+          game2DurationMillis: 600_000,
+          completedAt: day2Start + 300,
+        },
+      });
+      const arenaData = stats.computeArena({db: f.db, nowSeconds: day2Start + 3600});
+      const day1 = arenaData.daily.find(d => d.daySeconds === day1Start);
+      const day2 = arenaData.daily.find(d => d.daySeconds === day2Start);
+      expect(day1?.byLadder.rby).toEqual({matches: 0, wallSeconds: 900});
+      expect(day2?.byLadder.rby).toEqual({matches: 1, wallSeconds: 300});
+    } finally {
+      f.close();
+    }
+  });
+
+  const renderThroughputTicks = (
+    daily: stats.LadderThroughputDay[],
+    metric: 'matches' | 'hours'
+  ): string[] => {
+    const f = seedSlotP1StatsFixture();
+    try {
+      const arenaData = stats.computeArena({db: f.db, nowSeconds: NOW});
+      const html = stats.renderArenaPage({
+        data: {...arenaData, daily},
+        renderer: {
+          render: ({content}: {content: unknown}) => String(content),
+        } as unknown as Parameters<typeof stats.renderArenaPage>[0]['renderer'],
+        style: render.ARENA_STYLE,
+      });
+      const dataMatch =
+        /<script id="arena-stats-data" type="application\/json">([\s\S]*?)<\/script>/.exec(html);
+      const scriptMatch =
+        /<script id="arena-stats-data"[\s\S]*?<\/script><script>([\s\S]*?)<\/script>/.exec(html);
+      if (!dataMatch || !scriptMatch) throw new Error('Missing stats script payload');
+
+      const throughputEl = {innerHTML: '', querySelectorAll: () => []};
+      const metricRadios: Array<{value: string; listeners: Record<string, () => void>}> = [
+        {value: 'matches', listeners: {}},
+        {value: 'hours', listeners: {}},
+      ];
+      const makeRadio = (r: {value: string; listeners: Record<string, () => void>}) => ({
+        value: r.value,
+        addEventListener: (ev: string, fn: () => void) => { r.listeners[ev] = fn; },
+      });
+      const dataEl = {textContent: dataMatch[1]};
+      const documentStub = {
+        getElementById: (id: string) => {
+          if (id === 'arena-stats-data') return dataEl;
+          if (id === 'throughput-svg') return throughputEl;
+          return null;
+        },
+        querySelectorAll: (sel: string) => {
+          if (sel === 'input[name="tp-metric"]') return metricRadios.map(makeRadio);
+          return [];
+        },
+        addEventListener: () => {},
+      };
+      vm.runInNewContext(scriptMatch[1], {
+        document: documentStub,
+        window: {addEventListener: () => {}},
+      });
+      if (metric === 'hours') metricRadios[1].listeners.change?.();
+      return [...throughputEl.innerHTML.matchAll(/text-anchor="end"[^>]*>([^<]+)<\/text>/g)]
+        .map(m => m[1]);
+    } finally {
+      f.close();
+    }
+  };
+
+  test('caps Wall Hours throughput Y-axis at 24h for near-full days', () => {
+    const dayStart = Math.floor(NOW / 86400) * 86400;
+    const ticks = renderThroughputTicks(
+      [
+        {daySeconds: dayStart - 86400, byLadder: {rby: {matches: 100, wallSeconds: 23.5 * 3600}}},
+        {daySeconds: dayStart, byLadder: {rby: {matches: 80, wallSeconds: 18 * 3600}}},
+      ],
+      'hours'
+    );
+    expect(ticks).toEqual(['0h', '6h', '12h', '18h', '24h']);
+  });
+
+  test('uses evenly spaced decimal ticks for sub-4h Wall Hours throughput', () => {
+    const dayStart = Math.floor(NOW / 86400) * 86400;
+    const ticks = renderThroughputTicks(
+      [{daySeconds: dayStart, byLadder: {rby: {matches: 10, wallSeconds: 1.5 * 3600}}}],
+      'hours'
+    );
+    expect(ticks).toEqual(['0h', '0.5h', '1.0h', '1.5h', '2.0h']);
   });
 });
