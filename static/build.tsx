@@ -233,6 +233,10 @@ const SITE_MENU_PRIMARY: readonly SiteMenuItem[] = [
     label: 'Battles',
     match: p => p === '/arena/battles' || p.startsWith('/arena/battles/'),
   },
+  // `Ladders` and `Tournaments` intentionally link to `/arena/` rather than `#ladders` /
+  // `#tournaments`: `/arena/` fits on roughly one viewport, so fragment jumps barely scroll
+  // while hiding the top menu and account controls (`#tournaments` may become useful if the
+  // tournament list grows long).
   {
     href: '/arena/',
     label: 'Ladders',
