@@ -2681,7 +2681,6 @@ describe('SSR cache invalidation', () => {
       expect(battlesIndex).not.toContain(p1OwnedHash);
       expect(battlesIndex).toContain('data-detail-for="vgc-0000001"');
       expect(battlesIndex).toContain('<span>Game 1</span>');
-      expect(battlesIndex).toContain('Game 2 <span class="battle-detail-swap"');
       expect(battlesIndex).not.toContain('Client Telemetry');
       expect(battlesIndex).not.toContain('Outcome:</span>');
       expect(battlesIndex).not.toContain('Seed:');
@@ -2705,7 +2704,7 @@ describe('SSR cache invalidation', () => {
       // Game 2 swaps Showdown seats: P1 = Match Player 2 (Jaxcalibur) with Team 1 (unknown,
       // redacted) & Match P2 telemetry; P2 = Match Player 1 (Foul Play) with Team 2 (known to
       // Foul Play, who is Game 2 Showdown P2 -> `Team: P2 Known`) & Match P1 telemetry.
-      const g2Start = battlesIndex.indexOf('Game 2 <span class="battle-detail-swap"');
+      const g2Start = battlesIndex.indexOf('Game 2"');
       const g2End = battlesIndex.indexOf('</div></div></div></td>', g2Start);
       const g2Html = battlesIndex.slice(g2Start, g2End);
       expect(g2Html).toMatch(
@@ -2739,7 +2738,6 @@ describe('SSR cache invalidation', () => {
       expect(fpProfile).not.toContain('<th>Ver.</th>');
       expect(fpProfile).toContain('data-detail-for="vgc-0000001"');
       expect(fpProfile).toContain('<span>Game 1</span>');
-      expect(fpProfile).toContain('Game 2 <span class="battle-detail-swap"');
       expect(fpProfile).not.toContain('<tt>(P1)</tt>');
       expect(fpProfile).not.toContain('<tt>(P2)</tt>');
       expect(fpProfile).not.toContain('Client Telemetry');
@@ -6506,7 +6504,6 @@ describe('intra-project self-match labels', () => {
   test('swaps Game 2 Showdown seats with telemetry in civil-war battle detail', () => {
     const html = render.battleInlineDetailHtml(sampleSelfMatch);
     const g2Html = html.slice(html.indexOf('Game 2'));
-    expect(g2Html).toContain('battle-detail-swap');
     expect(g2Html).toContain(
       '<span class="yes">Mocca</span> <code class="muted">0.1.0</code> won'
     );
@@ -6620,7 +6617,6 @@ describe('live Game 2 seat swapping', () => {
       render.renderLivePanelInner(sampleLiveGame2Doc, NOW, {publicDir: '', projectMeta: new Map()})
     );
     expect(html).toContain('<strong>Game 2 / 2</strong>');
-    expect(html).toContain('\u21c4');
     const g1Start = html.indexOf('id="live-g1"');
     const slotsStart = html.indexOf('class="slots-grid"');
     const g1Summary = html.slice(g1Start, slotsStart);

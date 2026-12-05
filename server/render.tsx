@@ -1766,8 +1766,7 @@ export function buildBattleDetailClientJs(): string {
           '</div>' +
           '<div class="battle-detail-card">' +
             '<div class="battle-detail-title">' +
-              '<span>Game 2 <span class="battle-detail-swap" ' +
-                'title="Showdown seats and teams swapped for fairness">&#8644;</span></span>' +
+              '<span>Game 2</span>' +
               '<span class="battle-detail-sub">' + g2OutcomePrefix +
                 '<tt>' + g2.turns + ' turns</tt>' + g2EndSuffix +
               '</span>' +
@@ -1954,12 +1953,8 @@ export function buildBattleDetailClientJs(): string {
             renderSideLabelHtml({name: p1Name, version: p1Ver}, false) + ' vs <tt>P2</tt> ' +
             renderSideLabelHtml({name: p2Name, version: p2Ver}, false) + ')</span>';
         } else {
-          const swapTag = swappedSeats
-            ? ' <span class="muted" title="Showdown seats and teams swapped for fairness">' +
-              '&#8644;</span>'
-            : '';
           leftEl.innerHTML = '<strong>Replay</strong> · <code>' + esc(matchId) +
-            '</code> · <strong>Game ' + activeGame + ' / ' + totalGames + '</strong>' + swapTag +
+            '</code> · <strong>Game ' + activeGame + ' / ' + totalGames + '</strong>' +
             ' <span class="muted">(<tt>P1</tt> ' +
             renderSideLabelHtml({name: seat1, version: seat1Ver}, false) + ' vs <tt>P2</tt> ' +
             renderSideLabelHtml({name: seat2, version: seat2Ver}, false) + ')</span>';
@@ -2435,14 +2430,10 @@ function buildBattlesScript(
         const liveLabels = sideDisplayLabels(l.p1, l.p2);
         const liveSeat1 = l.game === 2 ? liveLabels.p2 : liveLabels.p1;
         const liveSeat2 = l.game === 2 ? liveLabels.p1 : liveLabels.p2;
-        const liveSwapTag = l.game === 2
-          ? ' <span class="muted" title="Showdown seats and teams swapped for fairness">' +
-            '&#8644;</span>'
-          : '';
         tickerInfoHtml = '<span class="live-pill">&#9679; LIVE</span>' +
           '<span>' + formatLadderPrefix(l) +
           '<code>' + esc(l.matchId) + '</code> · <strong>Game ' + l.game + ' / 2</strong>' +
-          liveSwapTag + formatLiveStepText(l) + ' <span class="muted">(<tt>P1</tt> ' +
+          formatLiveStepText(l) + ' <span class="muted">(<tt>P1</tt> ' +
           renderSideLabelHtml(liveSeat1, false) + ' vs <tt>P2</tt> ' +
           renderSideLabelHtml(liveSeat2, false) + ')</span></span>';
         btnLabel = hasViewerLines(l)
@@ -2455,15 +2446,11 @@ function buildBattlesScript(
       const shownLabels = sideDisplayLabels(shownLive.p1, shownLive.p2);
       const seat1 = shownLive.game === 2 ? shownLabels.p2 : shownLabels.p1;
       const seat2 = shownLive.game === 2 ? shownLabels.p1 : shownLabels.p2;
-      const shownSwapTag = shownLive.game === 2
-        ? ' <span class="muted" title="Showdown seats and teams swapped for fairness">' +
-          '&#8644;</span>'
-        : '';
       const replayLabel = viewerPlaybackState === 'finished' ? 'Replay finished' : 'Replay';
       const replayHeadHtml = '<span><strong>' + replayLabel + '</strong> · ' +
         formatLadderPrefix(shownLive) +
         '<code>' + esc(shownLive.matchId) + '</code> · <strong>Game ' + shownLive.game +
-        ' / 2</strong>' + shownSwapTag + ' <span class="muted">(<tt>P1</tt> ' +
+        ' / 2</strong>' + ' <span class="muted">(<tt>P1</tt> ' +
         renderSideLabelHtml(seat1, false) + ' vs <tt>P2</tt> ' +
         renderSideLabelHtml(seat2, false) + ')</span></span>';
       const existingInfo = livePanel.querySelector('.live-ticker-info');
@@ -2605,10 +2592,6 @@ function buildBattlesScript(
       const seatLabels = seats.swapped
         ? {p1: matchLabels.p2, p2: matchLabels.p1}
         : matchLabels;
-      const swapTag = seats.swapped
-        ? ' <span class="muted" title="Showdown seats and teams swapped for fairness">' +
-          '&#8644;</span>'
-        : '';
       const prevAiPanel = livePanel.querySelector('.ai-panel');
       const liveAiMetric = prevAiPanel ? prevAiPanel.dataset.aiMetric : undefined;
       const liveAiHtml = renderAiPanelHtml(
@@ -2633,7 +2616,7 @@ function buildBattlesScript(
       livePanel.innerHTML = '<div class="live-header"><span>' + formatLadderPrefix(l) +
         '<code>' + esc(l.matchId) +
         '</code> · <strong>Game ' + l.game +
-        ' / 2</strong>' + swapTag + formatLiveStepText(l) + '</span>' +
+        ' / 2</strong>' + formatLiveStepText(l) + '</span>' +
         '<span class="muted">' + elapsedHtml + 'Heartbeat <tt>#' + l.heartbeatSeq +
         '</tt> (<tt id="hb-age">' + hbAge + 's</tt> ago)</span></div>' +
         renderGame1SummaryHtml(l, matchLabels) +
@@ -5830,14 +5813,6 @@ export function renderLivePanelInner(
           ) : (
             <code>{l.matchId}</code>
           )} · <strong>Game {l.game} / 2</strong>
-          {seats.swapped && (
-            <>
-              {' '}
-              <span className='muted' title='Showdown seats and teams swapped for fairness'>
-                {'\u21c4'}
-              </span>
-            </>
-          )}
           {l.phase === 'init'
             ? <> · Initializing (<code>/ready</code>)</>
             : (l.phase === 'preview' || l.turn === 0)
@@ -6259,15 +6234,7 @@ export function battleInlineDetailHtml(
         </div>
         <div className='battle-detail-card'>
           <div className='battle-detail-title'>
-            <span>
-              Game 2{' '}
-              <span
-                className='battle-detail-swap'
-                title='Showdown seats and teams swapped for fairness'
-              >
-                {'\u21c4'}
-              </span>
-            </span>
+            <span>Game 2</span>
             <span className='battle-detail-sub'>
               {formatGameWinnerNode(g2.outcome, p1Side, p2Side, perspectiveSlot)} ·{' '}
               <tt>{g2.turns} turns</tt>
