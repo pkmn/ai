@@ -61,9 +61,10 @@
 
 .ai-slot-head {
   display: inline-flex;
-  gap: 0.5ch;
+  flex-wrap: wrap;
+  gap: 0.1rem 0.5ch;
   align-items: baseline;
-  white-space: nowrap;
+  max-width: 100%;
 }
 
 .ai-slot-tag {
