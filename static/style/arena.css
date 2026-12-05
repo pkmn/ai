@@ -215,6 +215,10 @@ figure.chart {
   margin: 0.75rem 0 1.5rem;
 }
 
+figure.chart.hide {
+  display: none;
+}
+
 figure.chart svg {
   width: 100%;
   height: auto;

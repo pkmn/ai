@@ -3043,11 +3043,21 @@ const ARENA_STATS_CLIENT_SCRIPT = `
   const renderScatter = rows => {
     const el = document.getElementById('scatter-svg');
     if (!el) return;
+    if (scope === 'all') {
+      el.innerHTML = '';
+      el.classList.add('hide');
+      return;
+    }
     const pts = rows.filter(r => typeof r.elo === 'number' && r.meanTurnMillis > 0);
     if (pts.length === 0) {
       el.innerHTML = '';
+      el.classList.add('hide');
       return;
     }
+    el.classList.remove('hide');
+    const ladder = (DATA.ladders || []).find(l => l.slot === scope);
+    const frontierColor = (ladder && ladder.color) || 'var(--hl-symbol)';
+    const dotColor = 'color-mix(in oklab, ' + frontierColor + ' 45%, var(--bg-color))';
     const W = 780, H = 195, padL = 44, padR = 24, padT = 14, padB = 26;
     const plotW = W - padL - padR, plotH = H - padT - padB;
     const minMillis = Math.max(0.7, Math.min(...pts.map(p => p.meanTurnMillis)) * 0.7);
@@ -3101,8 +3111,8 @@ const ARENA_STATS_CLIENT_SCRIPT = `
       const poly = pareto.map(
         p => xOf(p.meanTurnMillis).toFixed(1) + ',' + yOf(p.elo).toFixed(1)
       ).join(' ');
-      svg += '<polyline points="' + poly + '" fill="none" stroke="var(--hl-symbol)" ' +
-        'stroke-width="1.5" stroke-dasharray="4,3" opacity="0.7" />';
+      svg += '<polyline points="' + poly + '" fill="none" stroke="' + frontierColor + '" ' +
+        'stroke-width="1.5" stroke-dasharray="4,3" opacity="0.8" />';
     }
     const placed = pts.map(p => {
       const cx = xOf(p.meanTurnMillis), cy = yOf(p.elo);
@@ -3117,10 +3127,11 @@ const ARENA_STATS_CLIENT_SCRIPT = `
     pts.forEach((p, idx) => {
       const cx = xOf(p.meanTurnMillis), cy = yOf(p.elo);
       const r = 4 + Math.sqrt(p.wallSeconds / maxWall) * 5;
-      const fill = pareto.includes(p) ? 'var(--hl-symbol)' : 'var(--ai-p2)';
+      const isPareto = pareto.includes(p);
+      const fill = isPareto ? frontierColor : dotColor;
       svg += '<circle cx="' + cx.toFixed(1) + '" cy="' + cy.toFixed(1) + '" r="' + r.toFixed(1) +
-        '" fill="' + fill + '" fill-opacity="0.82" stroke="var(--bg-color)" stroke-width="1.5"' +
-        ' class="sc-dot" data-idx="' + idx + '" />';
+        '" fill="' + fill + '" fill-opacity="' + (isPareto ? '0.95' : '0.92') +
+        '" stroke="var(--bg-color)" stroke-width="1.5" class="sc-dot" data-idx="' + idx + '" />';
       const label = nameCounts.get(p.name) > 1 ? p.name + ' ' + p.version : p.name;
       const lw = label.length * 6.6 + 6, lh = 14;
       const cands = [
@@ -3578,7 +3589,7 @@ export function renderArenaPage(opts: {
           </nav>
         </div>
         <figure
-          className='chart'
+          className='chart hide'
           id='scatter-svg'
           title={
             'Elo vs. mean turn latency (log scale); dot area scales with wall-clock time; ' +

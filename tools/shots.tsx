@@ -1043,6 +1043,16 @@ export function buildScenarios(wikiSha: string): Scenario[] {
       path: '/arena/stats/',
     },
     {
+      name: 'arena-stats-rby',
+      section: 'ladders',
+      title: 'Arena Stats (RBY)',
+      path: '/arena/stats/',
+      act: async page => {
+        await page.locator('label[for="as-rby"]').click();
+        await page.waitForSelector('#scatter-svg:not(.hide) svg');
+      },
+    },
+    {
       name: 'arena-ladder-vgc-stats-familiarity',
       section: 'ladders',
       title: 'VGC (Stats — Familiarity)',

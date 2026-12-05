@@ -4446,4 +4446,178 @@ describe('mock scenarios & E2E lifecycle', () => {
       fs.rmSync(tmpDir, {recursive: true, force: true});
     }
   }, 30_000);
+
+  test('/arena/stats/ hides scatter plot on All and colors per-ladder tabs', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-e2e-stats-scatter-'));
+    const nowSeconds = 1_760_000_000;
+    const db = new Database(':memory:', {now: nowSeconds});
+    try {
+      db.syncLadders(undefined, nowSeconds - 3600);
+      db.syncProjectsFromYaml(
+        '- name: Alpha\n  active: 2026\n  arena: {qualified: true, owners: {alp: alp.1}}\n' +
+        '- name: Beta\n  active: 2026\n  arena: {qualified: true, owners: {bet: bet.2}}\n' +
+        '- name: Gamma\n  active: 2026\n  arena: {qualified: true, owners: {gam: gam.3}}\n',
+        undefined,
+        nowSeconds - 3600
+      );
+      const rby = db.getActiveLadderBySlot('rby')!;
+      const vgc = db.getActiveLadderBySlot('vgc')!;
+      db.db.prepare("UPDATE ladders SET status = 'active' WHERE id IN (?, ?)").run(rby.id, vgc.id);
+
+      const alpha = db.getAgentBySlug('alpha')!;
+      const beta = db.getAgentBySlug('beta')!;
+      const gamma = db.getAgentBySlug('gamma')!;
+      for (const slug of ['alpha', 'beta', 'gamma']) {
+        db.setAgentLadders(slug, ['rby', 'vgc'], nowSeconds - 3600);
+      }
+      const enroll = (agentId: number, ladderIds: string[], ver: string, ch: string): number => {
+        const sub = db.createSubmission({
+          agentId,
+          version: ver,
+          package: 'bundle',
+          url: `https://github.com/pkmn/${ch}.tar.zst`,
+          sha256: ch.repeat(64),
+          ladderIds,
+          now: nowSeconds - 1800,
+        });
+        db.applySubmissionStatus({
+          versionId: sub.id,
+          smokeStatus: 'passed',
+          now: nowSeconds - 1700,
+        });
+        return sub.id;
+      };
+      const aRby = enroll(alpha.id, [rby.id], '1.0.0', 'a');
+      const bRby = enroll(beta.id, [rby.id], '1.0.0', 'b');
+      const gRby = enroll(gamma.id, [rby.id], '1.0.0', 'c');
+      const aVgc = enroll(alpha.id, [vgc.id], '2.0.0', 'd');
+      const bVgc = enroll(beta.id, [vgc.id], '2.0.0', 'e');
+
+      const record = (
+        id: string,
+        ladderId: string,
+        p1: number,
+        p2: number,
+        p1Ms: number,
+        p2Ms: number
+      ) => {
+        db.recordCompletedMatch({
+          match: {
+            id,
+            ladderId,
+            p1VersionId: p1,
+            p2VersionId: p2,
+            seed: '1,2,3,4',
+            game1Outcome: 'W',
+            game2Outcome: 'W',
+            category: 'WW',
+            game1Turns: 15,
+            game2Turns: 16,
+            game1EndReason: 'normal',
+            game2EndReason: 'normal',
+            p1Game1PeakRam: 256,
+            p1Game2PeakRam: 256,
+            p2Game1PeakRam: 256,
+            p2Game2PeakRam: 256,
+            p1Game1BankSeconds: 140,
+            p1Game2BankSeconds: 138,
+            p2Game1BankSeconds: 135,
+            p2Game2BankSeconds: 132,
+            p1Game1MeanTurnMillis: p1Ms,
+            p1Game2MeanTurnMillis: p1Ms,
+            p2Game1MeanTurnMillis: p2Ms,
+            p2Game2MeanTurnMillis: p2Ms,
+            completedAt: nowSeconds - 60,
+          },
+        });
+      };
+      // Alpha is fastest & highest (Pareto), Gamma is slowest & highest (Pareto),
+      // Beta is dominated (slower than Alpha, lower Elo than Alpha).
+      record('rby-sc-1', rby.id, aRby, bRby, 50, 200);
+      record('rby-sc-2', rby.id, gRby, aRby, 800, 50);
+      record('rby-sc-3', rby.id, gRby, bRby, 800, 200);
+      record('vgc-sc-1', vgc.id, aVgc, bVgc, 100, 400);
+
+      db.db.prepare('UPDATE ladder_entries SET elo = ? WHERE ladder_id = ? AND version_id = ?')
+        .run(1600, rby.id, aRby);
+      db.db.prepare('UPDATE ladder_entries SET elo = ? WHERE ladder_id = ? AND version_id = ?')
+        .run(1450, rby.id, bRby);
+      db.db.prepare('UPDATE ladder_entries SET elo = ? WHERE ladder_id = ? AND version_id = ?')
+        .run(1700, rby.id, gRby);
+
+      const app = polka();
+      const arenaHandle = arena.register(app, {
+        db,
+        arenaSecret: E2E_ARENA_SECRET,
+        publicDir: tmpDir,
+        now: () => nowSeconds,
+      });
+      render.register(app, {
+        db,
+        arena: arenaHandle,
+        publicDir: tmpDir,
+        now: () => nowSeconds,
+      });
+      const server = http.createServer((req, res) => {
+        void app.handler(req as polka.Request, res);
+      });
+      await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+      const baseUrl = `http://127.0.0.1:${(server.address() as {port: number}).port}`;
+      let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
+      try {
+        browser = await chromium.launch({args: ['--disable-gpu']});
+        const ctx = await browser.newContext({viewport: {width: 960, height: 720}});
+        const page = await ctx.newPage();
+
+        await page.goto(`${baseUrl}/arena/stats/`, {waitUntil: 'domcontentloaded'});
+        const readScatter = () => page.evaluate(() => {
+          const fig = document.getElementById('scatter-svg')!;
+          const poly = fig.querySelector('polyline');
+          const fills = Array.from(fig.querySelectorAll('circle.sc-dot')).map(
+            c => c.getAttribute('fill')
+          );
+          return {
+            hidden: fig.classList.contains('hide'),
+            hasSvg: fig.querySelector('svg') !== null,
+            polyStroke: poly?.getAttribute('stroke') ?? null,
+            fills,
+          };
+        });
+
+        const allState = await readScatter();
+        expect(allState.hidden).toBe(true);
+        expect(allState.hasSvg).toBe(false);
+
+        await page.locator('label[for="as-rby"]').click();
+        const rbyState = await readScatter();
+        expect(rbyState.hidden).toBe(false);
+        expect(rbyState.hasSvg).toBe(true);
+        expect(rbyState.polyStroke).toBe('var(--orb-red)');
+        expect(rbyState.fills).toContain('var(--orb-red)');
+        expect(
+          rbyState.fills.some(f => f?.includes('color-mix(in oklab, var(--orb-red)'))
+        ).toBe(true);
+
+        await page.locator('label[for="as-vgc"]').click();
+        const vgcState = await readScatter();
+        expect(vgcState.hidden).toBe(false);
+        expect(vgcState.fills.every(f => f?.includes('var(--hl-keyword)'))).toBe(true);
+
+        await page.locator('label[for="as-all"]').click();
+        const backToAll = await readScatter();
+        expect(backToAll.hidden).toBe(true);
+        expect(backToAll.hasSvg).toBe(false);
+
+        await ctx.close();
+      } finally {
+        await browser?.close();
+        arenaHandle.close();
+        server.closeAllConnections();
+        await new Promise<void>(resolve => server.close(() => resolve()));
+      }
+    } finally {
+      db.close();
+      fs.rmSync(tmpDir, {recursive: true, force: true});
+    }
+  }, 30_000);
 });

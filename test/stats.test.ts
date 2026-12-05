@@ -656,7 +656,7 @@ describe('stats computation', () => {
         style: render.ARENA_STYLE,
       });
       expect(html).toContain('id="throughput-svg"');
-      expect(html).toContain('id="scatter-svg"');
+      expect(html).toContain('class="chart hide" id="scatter-svg"');
       expect(html).toContain('id="stats-ladders-table"');
       expect(html).toContain('data-col="0" data-type="num" data-asc="1">Ladder</th>');
       expect(html).toContain('data-sort="name">Agent</th>');
