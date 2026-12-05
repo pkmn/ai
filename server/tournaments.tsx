@@ -2326,10 +2326,21 @@ function renderTournamentResultNode(
   return {p1Won, p2Won, node};
 }
 
-function renderSeriesGameCardNode(gm: db.TournamentGameRow, showGameNum: boolean): util.Html {
+function renderSeriesGameCardNode(
+  gm: db.TournamentGameRow,
+  showGameNum: boolean,
+  p1Side: render.SideDisplayLabel,
+  p2Side: render.SideDisplayLabel
+): util.Html {
   const end = render.formatEndReasonNode(gm.endReason ?? 'normal');
-  const renderLine = (label: 'P1' | 'P2', side: db.TournamentGamePlayerStats): util.Child => {
-    const labelNode = <span><tt>{label}</tt></span>;
+  const outcome = gm.outcome ?? 'T';
+  const renderLine = (
+    seat: 'P1' | 'P2',
+    sideLabel: render.SideDisplayLabel,
+    won: boolean,
+    side: db.TournamentGamePlayerStats
+  ): util.Child => {
+    const labelNode = <span><tt>{seat}</tt> {render.renderSideLabelNode(sideLabel, won)}</span>;
     const orbsNode = render.renderPokemonOrbsNode(side.pokemon);
     return (
       <div className='battle-detail-line'>
@@ -2348,13 +2359,13 @@ function renderSeriesGameCardNode(gm: db.TournamentGameRow, showGameNum: boolean
       <div className='battle-detail-title'>
         <span>{showGameNum ? `Game ${gm.gameNumber}` : 'Game'}</span>
         <span className='battle-detail-sub'>
-          {showGameNum ? <>{render.formatGameOutcomeNode(gm.outcome ?? 'T')} · </> : undefined}
+          {render.formatGameWinnerNode(outcome, p1Side, p2Side)} ·{' '}
           <tt>{gm.turns ?? 0} turns</tt>
           {end.show ? <> · {end.node}</> : undefined}
         </span>
       </div>
-      {renderLine('P1', gm.p1)}
-      {renderLine('P2', gm.p2)}
+      {renderLine('P1', p1Side, outcome === 'W', gm.p1)}
+      {renderLine('P2', p2Side, outcome === 'L', gm.p2)}
     </div>
   );
 }
@@ -2367,6 +2378,7 @@ function renderTournamentGameDetailNode(
   const completedAt = g.completedAt ?? 0;
   const isMulti = bestOf > 1 || g.games.length > 1;
   const hasReplay = gameLogUrls.some(Boolean);
+  const {p1: p1Side, p2: p2Side} = render.sideDisplayLabels(g.p1, g.p2);
   const logAttrs: Record<string, string | undefined> = {};
   if (hasReplay) {
     gameLogUrls.forEach((url, idx) => {
@@ -2378,8 +2390,10 @@ function renderTournamentGameDetailNode(
     <div
       className='battle-detail'
       data-match-id={hasReplay ? g.id : undefined}
-      data-p1-name={hasReplay ? g.p1.name : undefined}
-      data-p2-name={hasReplay ? g.p2.name : undefined}
+      data-p1-name={hasReplay ? p1Side.name : undefined}
+      data-p2-name={hasReplay ? p2Side.name : undefined}
+      data-p1-version={hasReplay ? p1Side.version : undefined}
+      data-p2-version={hasReplay ? p2Side.version : undefined}
       {...logAttrs}
       data-total-games={hasReplay && isMulti ? String(g.games.length) : undefined}
       data-same-seats={hasReplay && isMulti ? '1' : undefined}
@@ -2395,10 +2409,10 @@ function renderTournamentGameDetailNode(
       </div>
       {isMulti ? (
         <div className={g.games.length >= 3 ? 'battle-detail-grid bo3-grid' : 'battle-detail-grid'}>
-          {g.games.map(gm => renderSeriesGameCardNode(gm, true))}
+          {g.games.map(gm => renderSeriesGameCardNode(gm, true, p1Side, p2Side))}
         </div>
       ) : (
-        g.games[0] ? renderSeriesGameCardNode(g.games[0], false) : undefined
+        g.games[0] ? renderSeriesGameCardNode(g.games[0], false, p1Side, p2Side) : undefined
       )}
     </div>
   );
@@ -4008,12 +4022,15 @@ function buildTournamentScript(viewerInit: unknown, pageInit: unknown): string {
       return tr;
     };
 
-    const renderSeriesGameCardHtml = (gm, showGameNum) => {
+    const renderSeriesGameCardHtml = (gm, showGameNum, p1Side, p2Side) => {
       const end = formatEndReason(gm.endReason || 'normal');
       const endSuffix = end.show ? (' · ' + end.html) : '';
       const p1 = gm.p1 || {};
       const p2 = gm.p2 || {};
-      const outcomePrefix = showGameNum ? (formatGameOutcomeHtml(gm.outcome || 'T') + ' · ') : '';
+      const outcome = gm.outcome || 'T';
+      const outcomePrefix = formatGameWinnerHtml(outcome, p1Side, p2Side) + ' · ';
+      const p1NameHtml = renderSideLabelHtml(p1Side, outcome === 'W');
+      const p2NameHtml = renderSideLabelHtml(p2Side, outcome === 'L');
       return '<div class="battle-detail-card">' +
         '<div class="battle-detail-title">' +
           '<span>' + (showGameNum ? ('Game ' + gm.gameNumber) : 'Game') + '</span>' +
@@ -4021,8 +4038,8 @@ function buildTournamentScript(viewerInit: unknown, pageInit: unknown): string {
             outcomePrefix + '<tt>' + (gm.turns || 0) + ' turns</tt>' + endSuffix +
           '</span>' +
         '</div>' +
-        renderMatchDetailSideLineHtml('<span><tt>P1</tt></span>', p1) +
-        renderMatchDetailSideLineHtml('<span><tt>P2</tt></span>', p2) +
+        renderMatchDetailSideLineHtml('<span><tt>P1</tt> ' + p1NameHtml + '</span>', p1) +
+        renderMatchDetailSideLineHtml('<span><tt>P2</tt> ' + p2NameHtml + '</span>', p2) +
       '</div>';
     };
 
@@ -4034,12 +4051,15 @@ function buildTournamentScript(viewerInit: unknown, pageInit: unknown): string {
       const isMulti = isMultiGame || games.length > 1;
       const logUrls = games.map((gm, idx) => gm.logHref || (idx === 0 ? g.logHref : '') || '');
       const hasReplay = logUrls.some(Boolean);
+      const labels = sideDisplayLabels(g.p1, g.p2);
 
       let replayAttrs = '';
       if (hasReplay) {
         replayAttrs = ' data-match-id="' + esc(g.id) +
-          '" data-p1-name="' + esc(g.p1.name) +
-          '" data-p2-name="' + esc(g.p2.name) + '"';
+          '" data-p1-name="' + esc(labels.p1.name) +
+          '" data-p2-name="' + esc(labels.p2.name) + '"' +
+          (labels.p1.version ? ' data-p1-version="' + esc(labels.p1.version) + '"' : '') +
+          (labels.p2.version ? ' data-p2-version="' + esc(labels.p2.version) + '"' : '');
         logUrls.forEach((u, idx) => {
           if (u) replayAttrs += ' data-g' + (idx + 1) + '-log="' + esc(u) + '"';
         });
@@ -4050,7 +4070,9 @@ function buildTournamentScript(viewerInit: unknown, pageInit: unknown): string {
         }
       }
 
-      const cardsHtml = games.map(gm => renderSeriesGameCardHtml(gm, isMulti)).join('');
+      const cardsHtml = games
+        .map(gm => renderSeriesGameCardHtml(gm, isMulti, labels.p1, labels.p2))
+        .join('');
       const gridCls = games.length >= 3 ? 'battle-detail-grid bo3-grid' : 'battle-detail-grid';
       const bodyHtml = isMulti ? '<div class="' + gridCls + '">' + cardsHtml + '</div>' : cardsHtml;
 

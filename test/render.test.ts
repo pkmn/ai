@@ -2668,19 +2668,20 @@ describe('SSR cache invalidation', () => {
     return {unknownHash, p1OwnedHash, liveDoc};
   }
 
-  test('redacts active pool team hashes to Team: P1/P2 Known telemetry fields', async () => {
+  test('redacts pool hashes to seat-aligned Team: P1/P2 Known and swaps G2 seats', async () => {
     const {unknownHash, p1OwnedHash, liveDoc} = seedInlineVgcBattleFixture();
     const p1RawHash = p1OwnedHash.slice(3);
     const h = await startRenderHarness({db, publicDir: tmpPublic, liveDoc, now: NOW});
     try {
       const battlesIndex = await h.getText('/arena/battles/');
       expect(battlesIndex).toContain('Team: P1 Known</span>');
+      expect(battlesIndex).toContain('Team: P2 Known</span>');
       expect(battlesIndex).not.toContain(unknownHash);
       expect(battlesIndex).not.toContain(p1RawHash);
       expect(battlesIndex).not.toContain(p1OwnedHash);
       expect(battlesIndex).toContain('data-detail-for="vgc-0000001"');
       expect(battlesIndex).toContain('<span>Game 1</span>');
-      expect(battlesIndex).toContain('<span>Game 2</span>');
+      expect(battlesIndex).toContain('Game 2 <span class="battle-detail-swap"');
       expect(battlesIndex).not.toContain('Client Telemetry');
       expect(battlesIndex).not.toContain('Outcome:</span>');
       expect(battlesIndex).not.toContain('Seed:');
@@ -2692,22 +2693,26 @@ describe('SSR cache invalidation', () => {
       expect(battlesIndex).toContain('Timeout');
       expect(battlesIndex).toContain('id="battles-pager"');
 
-      // Game 2 keeps P1 = Match Player 1 (with swapped Team 2 & Match P1 telemetry) and
-      // P2 = Match Player 2 (with swapped Team 1 & Match P2 telemetry).
-      const g2Start = battlesIndex.indexOf('<span>Game 2</span>');
+      // Game 2 swaps Showdown seats: P1 = Match Player 2 (Jaxcalibur) with Team 1 (unknown,
+      // redacted) & Match P2 telemetry; P2 = Match Player 1 (Foul Play) with Team 2 (known to
+      // Foul Play, who is Game 2 Showdown P2 -> `Team: P2 Known`) & Match P1 telemetry.
+      const g2Start = battlesIndex.indexOf('Game 2 <span class="battle-detail-swap"');
       const g2End = battlesIndex.indexOf('</div></div></div></td>', g2Start);
       const g2Html = battlesIndex.slice(g2Start, g2End);
       expect(g2Html).toMatch(
         new RegExp(
-          '<tt>P1</tt> · <span class="battle-detail-metric" title="[^"]*">Team: P1 Known</span>' +
-          '</span><span class="battle-detail-telemetry"><span class="telemetry-group">' +
-          '<span><tt>325 ms/turn</tt>'
+          '<tt>P1</tt> (?:<strong>)?Jaxcalibur(?:</strong>)?</span>' +
+          '<span class="battle-detail-telemetry"><span class="telemetry-group">' +
+          '<span><tt>690 ms/turn</tt>'
         )
       );
       expect(g2Html).toMatch(
         new RegExp(
-          '<tt>P2</tt></span><span class="battle-detail-telemetry">' +
-          '<span class="telemetry-group"><span><tt>690 ms/turn</tt>'
+          '<tt>P2</tt> (?:<strong>)?Foul Play(?:</strong>)? · ' +
+          '<span class="battle-detail-metric" title="[^"]*Known to P2 \\(Foul Play\\)[^"]*">' +
+          'Team: P2 Known</span>' +
+          '</span><span class="battle-detail-telemetry"><span class="telemetry-group">' +
+          '<span><tt>325 ms/turn</tt>'
         )
       );
 
@@ -2716,19 +2721,20 @@ describe('SSR cache invalidation', () => {
       expect(fpProfile).not.toContain('<th>Ver.</th>');
       expect(fpProfile).toContain('data-detail-for="vgc-0000001"');
       expect(fpProfile).toContain('<span>Game 1</span>');
-      expect(fpProfile).toContain('<span>Game 2</span>');
-      expect(fpProfile.match(/<tt>\(P1\)<\/tt>/g)).toHaveLength(2);
+      expect(fpProfile).toContain('Game 2 <span class="battle-detail-swap"');
+      expect(fpProfile).not.toContain('<tt>(P1)</tt>');
       expect(fpProfile).not.toContain('<tt>(P2)</tt>');
       expect(fpProfile).not.toContain('Client Telemetry');
       expect(fpProfile).not.toContain('Seed:');
       expect(fpProfile).not.toContain('99,88,77,66');
       expect(fpProfile).toContain('Team: P1 Known');
+      expect(fpProfile).toContain('Team: P2 Known');
       expect(fpProfile).not.toContain(unknownHash);
       expect(fpProfile).not.toContain(p1RawHash);
 
       const jaxProfile = await h.getText('/projects/jaxcalibur/');
-      expect(jaxProfile.match(/<tt>\(P2\)<\/tt>/g)).toHaveLength(2);
       expect(jaxProfile).not.toContain('<tt>(P1)</tt>');
+      expect(jaxProfile).not.toContain('<tt>(P2)</tt>');
       expect(jaxProfile).not.toContain(unknownHash);
       expect(jaxProfile).not.toContain(p1RawHash);
     } finally {
@@ -3043,7 +3049,8 @@ describe('JSON route parity & retired pool archives', () => {
       expect(activeBattlesJson.recentMatches[0].p2.teamLabel).toBeUndefined();
       expect(activeBattlesJson.recentMatches[0].p2.teamAuthor).toBeUndefined();
       const activeHtml = await h.getText('/arena/battles/');
-      expect(activeHtml).toContain('P1 Known');
+      expect(activeHtml).toContain('Team: P1 Known');
+      expect(activeHtml).toContain('Team: P2 Known');
       expect(activeHtml).not.toContain(fpHash);
       expect(activeHtml).not.toContain(jaxHash);
 
@@ -3075,16 +3082,19 @@ describe('JSON route parity & retired pool archives', () => {
       const archivedHtml = await h.getText('/arena/battles/');
       expect(archivedHtml).toMatch(
         new RegExp(
-          `<tt>P1</tt> · <span title="[^"]*">Team: Foul Play <code>${fpHash}</code></span>`
+          '<tt>P1</tt> (?:<strong>)?Foul Play(?:</strong>)? · ' +
+          `<span title="[^"]*">Team: Foul Play <code>${fpHash}</code></span>`
         )
       );
       expect(archivedHtml).toMatch(
         new RegExp(
-          `<tt>P2</tt> · <span title="[^"]*">Team: Jaxcalibur <code>${jaxHash}</code></span>`
+          '<tt>P2</tt> (?:<strong>)?Jaxcalibur(?:</strong>)? · ' +
+          `<span title="[^"]*">Team: Jaxcalibur <code>${jaxHash}</code></span>`
         )
       );
-      expect(archivedHtml).not.toContain('(P1 Known)');
-      expect(archivedHtml).not.toContain('(P2 Known)');
+      const archivedBody = archivedHtml.split('<script')[0];
+      expect(archivedBody).not.toContain('Team: P1 Known');
+      expect(archivedBody).not.toContain('Team: P2 Known');
 
       const teamsDoc = await h.getJson<{
         ladderId: string;
@@ -6147,7 +6157,7 @@ describe('project profile wiki visibility gating', () => {
     expect(harvestedHtml.match(/class="ai-chart"/g)).toHaveLength(2);
     expect(harvestedHtml).toContain('viewBox="0 0 360 84"');
     expect(harvestedHtml).toContain('Turn 1 · P1 54% · P2 47%');
-    expect(harvestedHtml).toContain('Turn 2 · P1 18% · P2 84%');
+    expect(harvestedHtml).toContain('Turn 2 · P1 84% · P2 18%');
     expect(harvestedHtml).toContain('rounded and slightly jittered on private-team ladders');
     expect(harvestedHtml).not.toContain('data-seek-turn');
     expect(harvestedHtml).not.toContain('54.0%');
@@ -6182,8 +6192,8 @@ describe('project profile wiki visibility gating', () => {
   });
 });
 
-describe('intra-project self-match perspective', () => {
-  test('parenthesizes only the non-opponent seat on intra-project profile matches', async () => {
+describe('intra-project self-match labels', () => {
+  test('disambiguates versions and swaps Game 2 seats on profile self-matches', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-render-self-'));
     const tmpPublic = path.join(tmpDir, 'public');
     fs.mkdirSync(tmpPublic, {recursive: true});
@@ -6233,9 +6243,16 @@ describe('intra-project self-match perspective', () => {
         const start = fpProfile.indexOf('data-detail-for="gen9ou-0000101"');
         const end = fpProfile.indexOf('</tr>', start);
         const detail = fpProfile.slice(start, end);
-        expect(detail.match(/<tt>\(P1\)<\/tt>/g)).toHaveLength(2);
-        expect(detail.match(/<tt>P2<\/tt>/g)).toHaveLength(2);
+        expect(detail).not.toContain('<tt>(P1)</tt>');
         expect(detail).not.toContain('<tt>(P2)</tt>');
+        expect(detail).toContain(
+          '<tt>P1</tt> <strong>Foul Play</strong> <code class="muted">1.4.0</code>'
+        );
+        expect(detail).toContain('<tt>P2</tt> Foul Play <code class="muted">1.3.0</code>');
+        expect(detail).toContain('<tt>P1</tt> Foul Play <code class="muted">1.3.0</code>');
+        expect(detail).toContain(
+          '<tt>P2</tt> <strong>Foul Play</strong> <code class="muted">1.4.0</code>'
+        );
       } finally {
         await h.close();
       }
@@ -6245,7 +6262,7 @@ describe('intra-project self-match perspective', () => {
     }
   });
 
-  test('parenthesizes only perspectiveSlot on self-matches in battleInlineDetailHtml', () => {
+  test('disambiguates civil wars and swaps Game 2 seats + winHistory in battle detail', () => {
     const selfMatch: arena.BattleHistoryEntry = {
       id: 'gen9ou-0000904',
       ladderId: 'gen9ou20261109',
@@ -6282,6 +6299,7 @@ describe('intra-project self-match perspective', () => {
           endReason: 'win',
           p1: {bankSeconds: 120, peakRam: 120, initMillis: 50, meanTurnMillis: 15},
           p2: {bankSeconds: 115, peakRam: 110, initMillis: 50, meanTurnMillis: 14},
+          winHistory: [{turn: 1, p1: 0.8, p2: 0.2}],
         },
         {
           gameNumber: 2,
@@ -6290,23 +6308,42 @@ describe('intra-project self-match perspective', () => {
           endReason: 'win',
           p1: {bankSeconds: 118, peakRam: 120, initMillis: 50, meanTurnMillis: 16},
           p2: {bankSeconds: 110, peakRam: 110, initMillis: 50, meanTurnMillis: 13},
+          winHistory: [{turn: 1, p1: 0.75, p2: 0.25}],
         },
       ],
     };
 
-    const asP1 = render.battleInlineDetailHtml(selfMatch, 'p1');
-    expect(asP1.match(/<tt>\(P1\)<\/tt>/g)).toHaveLength(2);
-    expect(asP1.match(/<tt>P2<\/tt>/g)).toHaveLength(2);
-    expect(asP1).not.toContain('<tt>(P2)</tt>');
+    const html = render.battleInlineDetailHtml(selfMatch);
+    expect(html).toContain('SV');
+    expect(html).not.toContain('<tt>(P1)</tt>');
+    expect(html).not.toContain('<tt>(P2)</tt>');
+    const g2Idx = html.indexOf('Game 2');
+    const g1Html = html.slice(0, g2Idx);
+    const g2Html = html.slice(g2Idx);
+    expect(g1Html).toContain(
+      '<span class="yes">Mocca</span> <code class="muted">0.1.0</code> won'
+    );
+    expect(g1Html).toContain(
+      '<tt>P1</tt> <strong>Mocca</strong> <code class="muted">0.1.0</code>'
+    );
+    expect(g1Html).toContain('<tt>P2</tt> Mocca <code class="muted">0.0.1</code>');
+    expect(g1Html).toContain('data-p1="80%"');
+    expect(g1Html).toContain('data-p2="20%"');
+    expect(g2Html).toContain('battle-detail-swap');
+    expect(g2Html).toContain(
+      '<span class="yes">Mocca</span> <code class="muted">0.1.0</code> won'
+    );
+    expect(g2Html).toContain('<tt>P1</tt> Mocca <code class="muted">0.0.1</code>');
+    expect(g2Html).toContain(
+      '<tt>P2</tt> <strong>Mocca</strong> <code class="muted">0.1.0</code>'
+    );
+    expect(g2Html).toContain('13 ms/turn');
+    expect(g2Html).toContain('16 ms/turn');
+    expect(g2Html).toContain('data-p1="25%"');
+    expect(g2Html).toContain('data-p2="75%"');
 
-    const asP2 = render.battleInlineDetailHtml(selfMatch, 'p2');
-    expect(asP2.match(/<tt>P1<\/tt>/g)).toHaveLength(2);
-    expect(asP2.match(/<tt>\(P2\)<\/tt>/g)).toHaveLength(2);
-    expect(asP2).not.toContain('<tt>(P1)</tt>');
-
-    const neutral = render.battleInlineDetailHtml(selfMatch);
-    expect(neutral).not.toContain('<tt>(P1)</tt>');
-    expect(neutral).not.toContain('<tt>(P2)</tt>');
+    const profileHtml = render.battleInlineDetailHtml(selfMatch, {hideLadder: true});
+    expect(profileHtml).not.toContain('/arena/ladders/sv/');
   });
 
   test('swaps live Game 2 seats, activeSlot, eval bar, and chart while keeping G1 order', () => {

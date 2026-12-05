@@ -479,6 +479,12 @@ tr.battle-row.expanded .battle-toggle {
   text-transform: none;
 }
 
+.battle-detail-swap {
+  color: rgb(var(--fg-base) / 55%);
+  font-weight: normal;
+  text-transform: none;
+}
+
 .battle-detail-line {
   display: flex;
   flex-wrap: wrap;

@@ -1727,6 +1727,7 @@ describe('mock scenarios & E2E lifecycle', () => {
         expect(sseVgcDetail).not.toContain('Seed:');
         expect(sseVgcDetail).not.toContain('42,43,44,45');
         expect(sseVgcDetail).toContain('Team: P1 Known');
+        expect(sseVgcDetail).toContain('Team: P2 Known');
         expect(sseVgcDetail).not.toContain('aabbccddeeff');
         expect(sseVgcDetail).not.toContain('112233445566');
 
@@ -3582,7 +3583,7 @@ describe('mock scenarios & E2E lifecycle', () => {
     }
   }, 30_000);
 
-  test('flips intra-project self-match seat parenthesization on #ver-select filter', async () => {
+  test('renders disambiguated versions on profile self-matches across #ver-select', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-e2e-self-'));
     const nowSeconds = 1_760_000_000;
     const db = new Database(':memory:', {now: nowSeconds});
@@ -3680,21 +3681,41 @@ describe('mock scenarios & E2E lifecycle', () => {
           '#matches .profile-pane:not(.hide) tr[data-detail-for="gen1ou-self-e2e-001"]'
         ).innerHTML();
         const ssrSelfDetail = await readSelfDetailHtml();
-        expect(ssrSelfDetail.match(/<tt>\(P1\)<\/tt>/g)).toHaveLength(2);
-        expect(ssrSelfDetail.match(/<tt>P2<\/tt>/g)).toHaveLength(2);
+        expect(ssrSelfDetail).not.toContain('<tt>(P1)</tt>');
         expect(ssrSelfDetail).not.toContain('<tt>(P2)</tt>');
+        expect(ssrSelfDetail).toContain(
+          '<tt>P1</tt> <strong>0 ERROR</strong> <code class="muted">1.1.0</code>'
+        );
+        expect(ssrSelfDetail).toContain('<tt>P2</tt> 0 ERROR <code class="muted">1.0.0</code>');
+        expect(ssrSelfDetail).toContain(
+          '<tt>P1</tt> <strong>0 ERROR</strong> <code class="muted">1.0.0</code>'
+        );
+        expect(ssrSelfDetail).toContain('<tt>P2</tt> 0 ERROR <code class="muted">1.1.0</code>');
 
         await page.selectOption('#ver-select', '1.0.0');
         await page.waitForFunction(() => {
-          const row = document.querySelector(
+          const detail = document.querySelector(
             '#matches .profile-pane:not(.hide) tr[data-detail-for="gen1ou-self-e2e-001"]'
           );
-          return Boolean(row?.innerHTML.includes('<tt>(P2)</tt>'));
+          const summary = detail?.previousElementSibling;
+          return Boolean(summary?.textContent?.includes('1.0.0') &&
+            summary.querySelector('td:nth-child(2)')?.textContent?.includes('1.0.0'));
         }, {timeout: 5000});
         const filteredSelfDetail = await readSelfDetailHtml();
-        expect(filteredSelfDetail.match(/<tt>P1<\/tt>/g)).toHaveLength(2);
-        expect(filteredSelfDetail.match(/<tt>\(P2\)<\/tt>/g)).toHaveLength(2);
         expect(filteredSelfDetail).not.toContain('<tt>(P1)</tt>');
+        expect(filteredSelfDetail).not.toContain('<tt>(P2)</tt>');
+        expect(filteredSelfDetail).toContain(
+          '<tt>P1</tt> <strong>0 ERROR</strong> <code class="muted">1.1.0</code>'
+        );
+        expect(filteredSelfDetail).toContain(
+          '<tt>P2</tt> 0 ERROR <code class="muted">1.0.0</code>'
+        );
+        expect(filteredSelfDetail).toContain(
+          '<tt>P1</tt> <strong>0 ERROR</strong> <code class="muted">1.0.0</code>'
+        );
+        expect(filteredSelfDetail).toContain(
+          '<tt>P2</tt> 0 ERROR <code class="muted">1.1.0</code>'
+        );
         await ctx.close();
       } finally {
         await browser?.close();

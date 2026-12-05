@@ -1463,15 +1463,16 @@ export function buildBattleDetailClientJs(): string {
       });
     };
 
-    const formatPoolCode = (label, author, p1Name, p2Name) => {
+    const formatPoolCode = (label, author, p1Name, p2Name, swapped) => {
       if (!label) return '';
       if (label === 'P1' || label === 'P2') {
+        const seatKnown = swapped ? (label === 'P1' ? 'P2' : 'P1') : label;
         const ownerName = label === 'P1' ? p1Name : p2Name;
         const otherName = label === 'P1' ? p2Name : p1Name;
-        const tip = 'Known to ' + label + ' (' + ownerName + ') — drawn from ' + ownerName +
+        const tip = 'Known to ' + seatKnown + ' (' + ownerName + ') — drawn from ' + ownerName +
           "'s submitted seasonal pool (unknown to " + otherName + ')';
         return '<span class="battle-detail-metric" title="' + esc(tip) +
-          '">Team: ' + label + ' Known</span>';
+          '">Team: ' + seatKnown + ' Known</span>';
       }
       const knownTo = label.startsWith('P1:')
         ? 'P1'
@@ -1480,12 +1481,12 @@ export function buildBattleDetailClientJs(): string {
           : '';
       const hash = knownTo ? label.slice(3) : label;
       let tip;
-      if (knownTo === 'P1') {
-        tip = 'Known to P1 (' + p1Name + ') — drawn from ' + p1Name +
-          "'s submitted seasonal pool (unknown to " + p2Name + ')';
-      } else if (knownTo === 'P2') {
-        tip = 'Known to P2 (' + p2Name + ') — drawn from ' + p2Name +
-          "'s submitted seasonal pool (unknown to " + p1Name + ')';
+      if (knownTo === 'P1' || knownTo === 'P2') {
+        const seatKnown = swapped ? (knownTo === 'P1' ? 'P2' : 'P1') : knownTo;
+        const ownerName = knownTo === 'P1' ? p1Name : p2Name;
+        const otherName = knownTo === 'P1' ? p2Name : p1Name;
+        tip = 'Known to ' + seatKnown + ' (' + ownerName + ') — drawn from ' + ownerName +
+          "'s submitted seasonal pool (unknown to " + otherName + ')';
       } else if (author) {
         tip = 'Submitted by ' + author + ' — unknown to both players (drawn from ' + author +
           "'s submitted seasonal pool)";
@@ -1521,12 +1522,6 @@ export function buildBattleDetailClientJs(): string {
           ' won';
       }
       return '<span class="muted">Tie</span>';
-    };
-
-    const formatGameOutcomeHtml = outcome => {
-      if (outcome === 'W') return '<span class="yes" title="Player 1 won">W</span>';
-      if (outcome === 'L') return '<span class="no" title="Player 2 won">L</span>';
-      return '<span class="muted" title="Tie">T</span>';
     };
 
     const formatGamePlayerTelemetryHtml = p => {
@@ -1633,32 +1628,38 @@ export function buildBattleDetailClientJs(): string {
 
     ${buildAiPanelClientJs()}
 
-    const renderMatchDetailHtml = (m, perspectiveSlot) => {
-      const omitOutcome = Boolean(perspectiveSlot);
-      const p1Label = perspectiveSlot === 'p1' ? '(P1)' : 'P1';
-      const p2Label = perspectiveSlot === 'p2' ? '(P2)' : 'P2';
+    const renderMatchDetailHtml = (m, hideLadder) => {
+      const labels = sideDisplayLabels(m.p1, m.p2);
+      const p1Side = labels.p1;
+      const p2Side = labels.p2;
+      const p1Text = sideLabelText(p1Side);
+      const p2Text = sideLabelText(p2Side);
 
       const [g1, g2] = m.games;
       const end1 = formatEndReason(g1.endReason);
       const end2 = formatEndReason(g2.endReason);
 
-      const t1Code = formatPoolCode(m.p1.teamLabel, m.p1.teamAuthor, m.p1.name, m.p2.name);
-      const t2Code = formatPoolCode(m.p2.teamLabel, m.p2.teamAuthor, m.p1.name, m.p2.name);
+      const t1CodeG1 = formatPoolCode(m.p1.teamLabel, m.p1.teamAuthor, p1Text, p2Text, false);
+      const t2CodeG1 = formatPoolCode(m.p2.teamLabel, m.p2.teamAuthor, p1Text, p2Text, false);
+      const t1CodeG2 = formatPoolCode(m.p1.teamLabel, m.p1.teamAuthor, p1Text, p2Text, true);
+      const t2CodeG2 = formatPoolCode(m.p2.teamLabel, m.p2.teamAuthor, p1Text, p2Text, true);
 
       const replayAttrs = (g1.logHref || g2.logHref)
         ? ' data-match-id="' + esc(m.id) +
-          '" data-p1-name="' + esc(m.p1.name) +
-          '" data-p2-name="' + esc(m.p2.name) + '"' +
+          '" data-p1-name="' + esc(p1Side.name) +
+          '" data-p2-name="' + esc(p2Side.name) + '"' +
+          (p1Side.version ? ' data-p1-version="' + esc(p1Side.version) + '"' : '') +
+          (p2Side.version ? ' data-p2-version="' + esc(p2Side.version) + '"' : '') +
           (g1.logHref ? ' data-g1-log="' + esc(g1.logHref) + '"' : '') +
           (g2.logHref ? ' data-g2-log="' + esc(g2.logHref) + '"' : '')
         : '';
 
-      const g1OutcomePrefix = omitOutcome ? '' : (formatGameOutcomeHtml(g1.outcome) + ' · ');
-      const g2OutcomePrefix = omitOutcome ? '' : (formatGameOutcomeHtml(g2.outcome) + ' · ');
+      const g1OutcomePrefix = formatGameWinnerHtml(g1.outcome, p1Side, p2Side) + ' · ';
+      const g2OutcomePrefix = formatGameWinnerHtml(g2.outcome, p1Side, p2Side) + ' · ';
       const g1EndSuffix = end1.show ? (' · ' + end1.html) : '';
       const g2EndSuffix = end2.show ? (' · ' + end2.html) : '';
 
-      const ladderMetaPrefix = !omitOutcome && m.ladderHref && m.ladderName
+      const ladderMetaPrefix = !hideLadder && m.ladderHref && m.ladderName
         ? '<a href="' + esc(m.ladderHref) + '" class="subtle"><tt><strong>' +
           esc(m.ladderName) + '</strong></tt></a> · '
         : '';
@@ -1670,13 +1671,29 @@ export function buildBattleDetailClientJs(): string {
             'exact replays are published once the ladder stops accepting entries'
           : 'Win probability is rounded and slightly jittered on private-team ladders')
         : undefined;
-      const chartOpts = {
+      const g1ChartOpts = {
         integerWinPct: coarseChart,
         compact: true,
         title: chartTitle,
+        p1Name: p1Text,
+        p2Name: p2Text,
       };
-      const g1ChartHtml = !g1.logHref ? renderAiWinChartHtml(g1.winHistory, chartOpts) : '';
-      const g2ChartHtml = !g2.logHref ? renderAiWinChartHtml(g2.winHistory, chartOpts) : '';
+      const g2ChartOpts = {
+        integerWinPct: coarseChart,
+        compact: true,
+        title: chartTitle,
+        p1Name: p2Text,
+        p2Name: p1Text,
+      };
+      const g1ChartHtml = !g1.logHref ? renderAiWinChartHtml(g1.winHistory, g1ChartOpts) : '';
+      const g2ChartHtml = !g2.logHref
+        ? renderAiWinChartHtml(swapWinHistory(g2.winHistory), g2ChartOpts)
+        : '';
+
+      const formatSeatLabel = (seat, side, won, teamCode) =>
+        '<span><tt>' + seat + '</tt> ' +
+        renderSideLabelHtml(side, won) +
+        (teamCode ? ' · ' + teamCode : '') + '</span>';
 
       const durSuffix = (typeof m.durationSeconds === 'number' && m.durationSeconds > 0)
         ? ' · <span class="muted" title="' +
@@ -1702,29 +1719,30 @@ export function buildBattleDetailClientJs(): string {
               '</span>' +
             '</div>' +
             renderMatchDetailSideLineHtml(
-              '<span><tt>' + p1Label + '</tt>' + (t1Code ? ' · ' + t1Code : '') + '</span>',
+              formatSeatLabel('P1', p1Side, g1.outcome === 'W', t1CodeG1),
               g1.p1
             ) +
             renderMatchDetailSideLineHtml(
-              '<span><tt>' + p2Label + '</tt>' + (t2Code ? ' · ' + t2Code : '') + '</span>',
+              formatSeatLabel('P2', p2Side, g1.outcome === 'L', t2CodeG1),
               g1.p2
             ) +
             g1ChartHtml +
           '</div>' +
           '<div class="battle-detail-card">' +
             '<div class="battle-detail-title">' +
-              '<span>Game 2</span>' +
+              '<span>Game 2 <span class="battle-detail-swap" ' +
+                'title="Showdown seats and teams swapped for fairness">&#8644;</span></span>' +
               '<span class="battle-detail-sub">' + g2OutcomePrefix +
                 '<tt>' + g2.turns + ' turns</tt>' + g2EndSuffix +
               '</span>' +
             '</div>' +
             renderMatchDetailSideLineHtml(
-              '<span><tt>' + p1Label + '</tt>' + (t2Code ? ' · ' + t2Code : '') + '</span>',
-              g2.p1
+              formatSeatLabel('P1', p2Side, g2.outcome === 'L', t1CodeG2),
+              g2.p2
             ) +
             renderMatchDetailSideLineHtml(
-              '<span><tt>' + p2Label + '</tt>' + (t1Code ? ' · ' + t1Code : '') + '</span>',
-              g2.p2
+              formatSeatLabel('P2', p1Side, g2.outcome === 'W', t2CodeG2),
+              g2.p1
             ) +
             g2ChartHtml +
           '</div>' +
@@ -1753,7 +1771,13 @@ export function buildBattleDetailClientJs(): string {
         snap.p1,
         snap.p2,
         winHistory,
-        {activeTurn: snap.turn, interactive: true, metric: panel.dataset.aiMetric}
+        {
+          activeTurn: snap.turn,
+          interactive: true,
+          metric: panel.dataset.aiMetric,
+          p1Version: slot._aiSeat1Ver,
+          p2Version: slot._aiSeat2Ver,
+        }
       );
       panel.innerHTML = html;
       panel.classList.toggle('hide', !html);
@@ -1836,6 +1860,8 @@ export function buildBattleDetailClientJs(): string {
       const matchId = slot.getAttribute('data-match-id') || '';
       const p1Name = slot.getAttribute('data-p1-name') || 'P1';
       const p2Name = slot.getAttribute('data-p2-name') || 'P2';
+      const p1Ver = slot.getAttribute('data-p1-version') || '';
+      const p2Ver = slot.getAttribute('data-p2-version') || '';
       const isSingleGame = slot.getAttribute('data-single-game') === '1';
       const sameSeats = slot.getAttribute('data-same-seats') === '1';
       const totalGames = Math.max(1, Number(slot.getAttribute('data-total-games')) || 2);
@@ -1880,18 +1906,27 @@ export function buildBattleDetailClientJs(): string {
       }
       const leftEl = slot.querySelector('.replay-bar-left');
       const rightEl = slot.querySelector('.replay-bar-right');
-      const seat1 = (!sameSeats && activeGame === 2) ? p2Name : p1Name;
-      const seat2 = (!sameSeats && activeGame === 2) ? p1Name : p2Name;
+      const swappedSeats = !sameSeats && activeGame === 2;
+      const seat1 = swappedSeats ? p2Name : p1Name;
+      const seat2 = swappedSeats ? p1Name : p2Name;
+      const seat1Ver = swappedSeats ? p2Ver : p1Ver;
+      const seat2Ver = swappedSeats ? p1Ver : p2Ver;
+      const fmtSeatName = (name, ver) =>
+        esc(name) + (ver ? ' <code class="muted">' + esc(ver) + '</code>' : '');
       if (leftEl) {
         if (isSingleGame) {
           leftEl.innerHTML = '<strong>Replay</strong> · <code>' + esc(matchId) + '</code> ' +
-            '<span class="muted">(<tt>P1</tt> ' + esc(p1Name) +
-            ' vs <tt>P2</tt> ' + esc(p2Name) + ')</span>';
+            '<span class="muted">(<tt>P1</tt> ' + fmtSeatName(p1Name, p1Ver) +
+            ' vs <tt>P2</tt> ' + fmtSeatName(p2Name, p2Ver) + ')</span>';
         } else {
+          const swapTag = swappedSeats
+            ? ' <span class="muted" title="Showdown seats and teams swapped for fairness">' +
+              '&#8644;</span>'
+            : '';
           leftEl.innerHTML = '<strong>Replay</strong> · <code>' + esc(matchId) +
-            '</code> · <strong>Game ' + activeGame + ' / ' + totalGames + '</strong> ' +
-            '<span class="muted">(<tt>P1</tt> ' + esc(seat1) +
-            ' vs <tt>P2</tt> ' + esc(seat2) + ')</span>';
+            '</code> · <strong>Game ' + activeGame + ' / ' + totalGames + '</strong>' + swapTag +
+            ' <span class="muted">(<tt>P1</tt> ' + fmtSeatName(seat1, seat1Ver) +
+            ' vs <tt>P2</tt> ' + fmtSeatName(seat2, seat2Ver) + ')</span>';
         }
       }
       if (rightEl) {
@@ -1940,6 +1975,8 @@ export function buildBattleDetailClientJs(): string {
         slot._pendingP2Lines = p2Lines;
         slot._aiSeat1 = seat1;
         slot._aiSeat2 = seat2;
+        slot._aiSeat1Ver = seat1Ver || undefined;
+        slot._aiSeat2Ver = seat2Ver || undefined;
         slot._aiTelemetry = extractAiTelemetryFromLines(lines);
         renderReplayAiPanel(slot, slot._aiTelemetry[0] ? slot._aiTelemetry[0].turn : 0);
         const f = slot.querySelector('iframe.replay-viewer-frame');
@@ -5907,12 +5944,6 @@ export function formatGameWinnerNode(
   return <span className='muted'>Tie</span>;
 }
 
-export function formatGameOutcomeNode(outcome: 'W' | 'L' | 'T'): util.Child {
-  if (outcome === 'W') return <span className='yes' title='Player 1 won'>W</span>;
-  if (outcome === 'L') return <span className='no' title='Player 2 won'>L</span>;
-  return <span className='muted' title='Tie'>T</span>;
-}
-
 export interface GamePlayerTelemetry {
   meanTurnMillis?: number;
   bankSeconds?: number;
@@ -5983,28 +6014,34 @@ export function formatGamePlayerTelemetryNode(p: GamePlayerTelemetry): util.Chil
 }
 
 // Renders the inline expandable detail panel inside a battle history table row.
-// Both Game 1 and Game 2 keep `P1`/`P2` aligned with Match Player 1 and Match Player 2 from the
-// parent table row (matching the live slot cards and `W`/`L` game outcomes). Because Game 2 swaps
-// seats and teams under the identical `@pkmn/sim` PRNG seed (to cancel team matchup bias to first
-// order), Match P1 plays Team 2 (`p2TeamLabel`) and Match P2 plays Team 1 (`p1TeamLabel`) in
-// Game 2.
+// `P1`/`P2` always reflect actual Pokémon Showdown seats for that game (matching the live slot
+// cards, replay telemetry, and Showdown battle viewer): Game 1 seats Match P1 in `P1` with Team 1
+// and Match P2 in `P2` with Team 2; Game 2 swaps seats and teams under the identical `@pkmn/sim`
+// PRNG seed, so Match P2 sits in `P1` with Team 1 and Match P1 sits in `P2` with Team 2.
 export function battleInlineDetailHtml(
   m: arena.BattleHistoryEntry,
-  perspectiveSlot?: 'p1' | 'p2'
+  opts?: {hideLadder?: boolean}
 ): string {
-  const omitOutcome = Boolean(perspectiveSlot);
-  const p1Label = perspectiveSlot === 'p1' ? '(P1)' : 'P1';
-  const p2Label = perspectiveSlot === 'p2' ? '(P2)' : 'P2';
+  const hideLadder = Boolean(opts?.hideLadder);
+  const {p1: p1Side, p2: p2Side} = sideDisplayLabels(m.p1, m.p2);
+  const p1Text = sideLabelText(p1Side);
+  const p2Text = sideLabelText(p2Side);
 
   const [g1, g2] = m.games;
   const end1 = formatEndReasonNode(g1.endReason);
   const end2 = formatEndReasonNode(g2.endReason);
 
-  const t1Code = formatPoolTeamCode(
-    m.p1.teamLabel, m.p1.teamAuthor, m.p1.name, m.p2.name, 'battle-detail-metric'
+  const t1CodeG1 = formatPoolTeamCode(
+    m.p1.teamLabel, m.p1.teamAuthor, p1Text, p2Text, 'battle-detail-metric', false
   );
-  const t2Code = formatPoolTeamCode(
-    m.p2.teamLabel, m.p2.teamAuthor, m.p1.name, m.p2.name, 'battle-detail-metric'
+  const t2CodeG1 = formatPoolTeamCode(
+    m.p2.teamLabel, m.p2.teamAuthor, p1Text, p2Text, 'battle-detail-metric', false
+  );
+  const t1CodeG2 = formatPoolTeamCode(
+    m.p1.teamLabel, m.p1.teamAuthor, p1Text, p2Text, 'battle-detail-metric', true
+  );
+  const t2CodeG2 = formatPoolTeamCode(
+    m.p2.teamLabel, m.p2.teamAuthor, p1Text, p2Text, 'battle-detail-metric', true
   );
 
   const hasReplay = Boolean(g1.logHref || g2.logHref);
@@ -6015,22 +6052,35 @@ export function battleInlineDetailHtml(
         'exact replays are published once the ladder stops accepting entries'
       : 'Win probability is rounded and slightly jittered on private-team ladders')
     : undefined;
-  const chartOpts: AiWinChartOptions = {
+  const g1ChartOpts: AiWinChartOptions = {
     integerWinPct: coarseChart,
     compact: true,
     title: chartTitle,
+    p1Name: p1Text,
+    p2Name: p2Text,
   };
-  const g1ChartHtml = !g1.logHref ? renderAiWinChartHtml(g1.winHistory, chartOpts) : '';
-  const g2ChartHtml = !g2.logHref ? renderAiWinChartHtml(g2.winHistory, chartOpts) : '';
+  const g2ChartOpts: AiWinChartOptions = {
+    integerWinPct: coarseChart,
+    compact: true,
+    title: chartTitle,
+    p1Name: p2Text,
+    p2Name: p1Text,
+  };
+  const g1ChartHtml = !g1.logHref ? renderAiWinChartHtml(g1.winHistory, g1ChartOpts) : '';
+  const g2ChartHtml = !g2.logHref
+    ? renderAiWinChartHtml(swapWinHistory(g2.winHistory), g2ChartOpts)
+    : '';
 
   const renderDetailLine = (
-    label: string,
+    seat: 'P1' | 'P2',
+    sideLabel: SideDisplayLabel,
+    won: boolean,
     teamCode: util.Child,
     side: db.RecentMatchGameStats
   ): util.Child => {
     const labelNode = (
       <span>
-        <tt>{label}</tt>
+        <tt>{seat}</tt> {renderSideLabelNode(sideLabel, won)}
         {teamCode ? <> · {teamCode}</> : undefined}
       </span>
     );
@@ -6052,14 +6102,16 @@ export function battleInlineDetailHtml(
     <div
       className='battle-detail'
       data-match-id={hasReplay ? m.id : undefined}
-      data-p1-name={hasReplay ? m.p1.name : undefined}
-      data-p2-name={hasReplay ? m.p2.name : undefined}
+      data-p1-name={hasReplay ? p1Side.name : undefined}
+      data-p2-name={hasReplay ? p2Side.name : undefined}
+      data-p1-version={hasReplay ? p1Side.version : undefined}
+      data-p2-version={hasReplay ? p2Side.version : undefined}
       data-g1-log={g1.logHref}
       data-g2-log={g2.logHref}
     >
       <div className='battle-detail-meta'>
         <span>
-          {!omitOutcome && m.ladderHref && m.ladderName && (
+          {!hideLadder && m.ladderHref && m.ladderName && (
             <>
               <a href={m.ladderHref} className='subtle'>
                 <tt><strong>{m.ladderName}</strong></tt>
@@ -6089,26 +6141,34 @@ export function battleInlineDetailHtml(
           <div className='battle-detail-title'>
             <span>Game 1</span>
             <span className='battle-detail-sub'>
-              {!omitOutcome ? <>{formatGameOutcomeNode(g1.outcome)} · </> : undefined}
+              {formatGameWinnerNode(g1.outcome, p1Side, p2Side)} ·{' '}
               <tt>{g1.turns} turns</tt>
               {end1.show ? <> · {end1.node}</> : undefined}
             </span>
           </div>
-          {renderDetailLine(p1Label, t1Code, g1.p1)}
-          {renderDetailLine(p2Label, t2Code, g1.p2)}
+          {renderDetailLine('P1', p1Side, g1.outcome === 'W', t1CodeG1, g1.p1)}
+          {renderDetailLine('P2', p2Side, g1.outcome === 'L', t2CodeG1, g1.p2)}
           {g1ChartHtml ? util.raw(g1ChartHtml) : undefined}
         </div>
         <div className='battle-detail-card'>
           <div className='battle-detail-title'>
-            <span>Game 2</span>
+            <span>
+              Game 2{' '}
+              <span
+                className='battle-detail-swap'
+                title='Showdown seats and teams swapped for fairness'
+              >
+                {'\u21c4'}
+              </span>
+            </span>
             <span className='battle-detail-sub'>
-              {!omitOutcome ? <>{formatGameOutcomeNode(g2.outcome)} · </> : undefined}
+              {formatGameWinnerNode(g2.outcome, p1Side, p2Side)} ·{' '}
               <tt>{g2.turns} turns</tt>
               {end2.show ? <> · {end2.node}</> : undefined}
             </span>
           </div>
-          {renderDetailLine(p1Label, t2Code, g2.p1)}
-          {renderDetailLine(p2Label, t1Code, g2.p2)}
+          {renderDetailLine('P1', p2Side, g2.outcome === 'L', t1CodeG2, g2.p2)}
+          {renderDetailLine('P2', p1Side, g2.outcome === 'W', t2CodeG2, g2.p1)}
           {g2ChartHtml ? util.raw(g2ChartHtml) : undefined}
         </div>
       </div>
