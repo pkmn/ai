@@ -2736,6 +2736,19 @@ function renderLadderRows(
           : undefined;
         const isLive = liveBattle?.ladderId === ladder.id;
         const updatedAt = liveUpdatedAt ?? now;
+        const liveSeats = isLive && liveBattle ? render.liveDisplaySeats(liveBattle) : undefined;
+        const liveMetaJson = liveSeats && liveBattle
+          ? JSON.stringify({
+            updatedAt,
+            format: liveBattle.format,
+            phase: liveBattle.phase,
+            activeSlot: liveSeats.activeSlot,
+            startedAt: liveBattle.startedAt,
+            turnStartedAt: liveBattle.turnStartedAt,
+            p1Bank: liveSeats.p1.bankSeconds,
+            p2Bank: liveSeats.p2.bankSeconds,
+          })
+          : undefined;
         const anchorLabel = summary.anchor
           ? `${summary.anchor.agentName} ${summary.anchor.version}`
           : 'none';
@@ -2841,28 +2854,7 @@ function renderLadderRows(
             <tr
               className='detail-row ladder-live-detail hide'
               data-ladder-detail={ladder.id}
-              data-live-meta={isLive && liveBattle
-                ? (() => {
-                  const swapped = liveBattle.game === 2;
-                  const activeSlot = swapped
-                    ? (liveBattle.activeSlot === 'p1'
-                      ? 'p2'
-                      : liveBattle.activeSlot === 'p2'
-                        ? 'p1'
-                        : liveBattle.activeSlot)
-                    : liveBattle.activeSlot;
-                  return JSON.stringify({
-                    updatedAt,
-                    format: liveBattle.format,
-                    phase: liveBattle.phase,
-                    activeSlot,
-                    startedAt: liveBattle.startedAt,
-                    turnStartedAt: liveBattle.turnStartedAt,
-                    p1Bank: swapped ? liveBattle.p2.bankSeconds : liveBattle.p1.bankSeconds,
-                    p2Bank: swapped ? liveBattle.p1.bankSeconds : liveBattle.p2.bankSeconds,
-                  });
-                })()
-                : undefined}
+              data-live-meta={liveMetaJson}
             >
               <td colSpan={6}>
                 <div className='ladder-live-slot'>

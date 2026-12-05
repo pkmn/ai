@@ -381,15 +381,7 @@ const VIEWER_SCRIPT = `
     };
 
     const displayRandbatsSet = (ctx, species, data, level, name, clientPokemon) => {
-      let noHP = true;
-      if (data.moves) {
-        for (const move in data.moves) {
-          if (move.startsWith('Hidden Power')) {
-            noHP = false;
-            break;
-          }
-        }
-      }
+      const noHP = !(data.moves && hasHiddenPower(data.moves));
       let buf = '<div class="randbats-tooltip">';
       if (name) buf += '<p><b>' + escLog(name) + '</b></p>';
       const multi = !['singles', 'doubles'].includes(ctx.gameType);

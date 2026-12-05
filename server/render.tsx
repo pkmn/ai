@@ -1497,26 +1497,17 @@ export function buildBattleDetailClientJs(): string {
       });
     };
 
-    const formatPoolCode = (label, author, p1Name, p2Name, swapped) => {
+    const formatPoolCode = (label, author, p1Name, p2Name, swapped, redactedClass) => {
       if (!label) return '';
-      if (label === 'P1' || label === 'P2') {
-        const seatKnown = swapped ? (label === 'P1' ? 'P2' : 'P1') : label;
-        const ownerName = label === 'P1' ? p1Name : p2Name;
-        const otherName = label === 'P1' ? p2Name : p1Name;
-        const tip = 'Known to ' + seatKnown + ' (' + ownerName + ') — drawn from ' + ownerName +
-          "'s submitted seasonal pool (unknown to " + otherName + ')';
-        return '<span class="battle-detail-metric" title="' + esc(tip) +
-          '">Team: ' + seatKnown + ' Known</span>';
-      }
-      const knownTo = label.startsWith('P1:')
+      const knownTo = (label === 'P1' || label.startsWith('P1:'))
         ? 'P1'
-        : label.startsWith('P2:')
+        : (label === 'P2' || label.startsWith('P2:'))
           ? 'P2'
           : '';
-      const hash = knownTo ? label.slice(3) : label;
+      const hash = knownTo ? (label.length > 3 ? label.slice(3) : '') : label;
+      const seatKnown = knownTo ? (swapped ? (knownTo === 'P1' ? 'P2' : 'P1') : knownTo) : '';
       let tip;
-      if (knownTo === 'P1' || knownTo === 'P2') {
-        const seatKnown = swapped ? (knownTo === 'P1' ? 'P2' : 'P1') : knownTo;
+      if (knownTo) {
         const ownerName = knownTo === 'P1' ? p1Name : p2Name;
         const otherName = knownTo === 'P1' ? p2Name : p1Name;
         tip = 'Known to ' + seatKnown + ' (' + ownerName + ') — drawn from ' + ownerName +
@@ -1526,6 +1517,11 @@ export function buildBattleDetailClientJs(): string {
           "'s submitted seasonal pool)";
       } else {
         tip = 'Unknown to both players — drawn from a third-party competitor seasonal pool';
+      }
+      if (!hash) {
+        if (!seatKnown) return '';
+        const cls = redactedClass ? ' class="' + redactedClass + '"' : '';
+        return '<span' + cls + ' title="' + esc(tip) + '">Team: ' + seatKnown + ' Known</span>';
       }
       const authorPart = author ? esc(author) + ' ' : '';
       return '<span title="' + esc(tip) + '">Team: ' + authorPart +
@@ -1545,17 +1541,11 @@ export function buildBattleDetailClientJs(): string {
     };
 
     const formatGameWinnerHtml = (outcome, p1Side, p2Side) => {
-      if (outcome === 'W') {
-        return '<span class="yes">' + esc(p1Side.name) + '</span>' +
-          (p1Side.version ? ' <code class="muted">' + esc(p1Side.version) + '</code>' : '') +
-          ' won';
-      }
-      if (outcome === 'L') {
-        return '<span class="yes">' + esc(p2Side.name) + '</span>' +
-          (p2Side.version ? ' <code class="muted">' + esc(p2Side.version) + '</code>' : '') +
-          ' won';
-      }
-      return '<span class="muted">Tie</span>';
+      const winner = outcome === 'W' ? p1Side : outcome === 'L' ? p2Side : undefined;
+      if (!winner) return '<span class="muted">Tie</span>';
+      return '<span class="yes">' + esc(winner.name) + '</span>' +
+        (winner.version ? ' <code class="muted">' + esc(winner.version) + '</code>' : '') +
+        ' won';
     };
 
     const formatGamePlayerTelemetryHtml = p => {
@@ -1673,10 +1663,18 @@ export function buildBattleDetailClientJs(): string {
       const end1 = formatEndReason(g1.endReason);
       const end2 = formatEndReason(g2.endReason);
 
-      const t1CodeG1 = formatPoolCode(m.p1.teamLabel, m.p1.teamAuthor, p1Text, p2Text, false);
-      const t2CodeG1 = formatPoolCode(m.p2.teamLabel, m.p2.teamAuthor, p1Text, p2Text, false);
-      const t1CodeG2 = formatPoolCode(m.p1.teamLabel, m.p1.teamAuthor, p1Text, p2Text, true);
-      const t2CodeG2 = formatPoolCode(m.p2.teamLabel, m.p2.teamAuthor, p1Text, p2Text, true);
+      const t1CodeG1 = formatPoolCode(
+        m.p1.teamLabel, m.p1.teamAuthor, p1Text, p2Text, false, 'battle-detail-metric'
+      );
+      const t2CodeG1 = formatPoolCode(
+        m.p2.teamLabel, m.p2.teamAuthor, p1Text, p2Text, false, 'battle-detail-metric'
+      );
+      const t1CodeG2 = formatPoolCode(
+        m.p1.teamLabel, m.p1.teamAuthor, p1Text, p2Text, true, 'battle-detail-metric'
+      );
+      const t2CodeG2 = formatPoolCode(
+        m.p2.teamLabel, m.p2.teamAuthor, p1Text, p2Text, true, 'battle-detail-metric'
+      );
 
       const replayAttrs = (g1.logHref || g2.logHref)
         ? ' data-match-id="' + esc(m.id) +
@@ -1945,13 +1943,12 @@ export function buildBattleDetailClientJs(): string {
       const seat2 = swappedSeats ? p1Name : p2Name;
       const seat1Ver = swappedSeats ? p2Ver : p1Ver;
       const seat2Ver = swappedSeats ? p1Ver : p2Ver;
-      const fmtSeatName = (name, ver) =>
-        esc(name) + (ver ? ' <code class="muted">' + esc(ver) + '</code>' : '');
       if (leftEl) {
         if (isSingleGame) {
           leftEl.innerHTML = '<strong>Replay</strong> · <code>' + esc(matchId) + '</code> ' +
-            '<span class="muted">(<tt>P1</tt> ' + fmtSeatName(p1Name, p1Ver) +
-            ' vs <tt>P2</tt> ' + fmtSeatName(p2Name, p2Ver) + ')</span>';
+            '<span class="muted">(<tt>P1</tt> ' +
+            renderSideLabelHtml({name: p1Name, version: p1Ver}, false) + ' vs <tt>P2</tt> ' +
+            renderSideLabelHtml({name: p2Name, version: p2Ver}, false) + ')</span>';
         } else {
           const swapTag = swappedSeats
             ? ' <span class="muted" title="Showdown seats and teams swapped for fairness">' +
@@ -1959,8 +1956,9 @@ export function buildBattleDetailClientJs(): string {
             : '';
           leftEl.innerHTML = '<strong>Replay</strong> · <code>' + esc(matchId) +
             '</code> · <strong>Game ' + activeGame + ' / ' + totalGames + '</strong>' + swapTag +
-            ' <span class="muted">(<tt>P1</tt> ' + fmtSeatName(seat1, seat1Ver) +
-            ' vs <tt>P2</tt> ' + fmtSeatName(seat2, seat2Ver) + ')</span>';
+            ' <span class="muted">(<tt>P1</tt> ' +
+            renderSideLabelHtml({name: seat1, version: seat1Ver}, false) + ' vs <tt>P2</tt> ' +
+            renderSideLabelHtml({name: seat2, version: seat2Ver}, false) + ')</span>';
         }
       }
       if (rightEl) {
@@ -2199,43 +2197,6 @@ function buildBattlesScript(
       }
     });
 
-    const renderTeamSpanHtml = (team, author, p1Name, p2Name, swapped) => {
-      if (!team) return '';
-      const knownTo = (team === 'P1' || team.startsWith('P1:'))
-        ? 'P1'
-        : (team === 'P2' || team.startsWith('P2:'))
-          ? 'P2'
-          : '';
-      const hash = knownTo
-        ? (team.length > 3 ? team.slice(3) : '')
-        : team;
-      if (!hash) {
-        if (!knownTo) return '';
-        const seatKnown = swapped ? (knownTo === 'P1' ? 'P2' : 'P1') : knownTo;
-        const ownerName = knownTo === 'P1' ? p1Name : p2Name;
-        const otherName = knownTo === 'P1' ? p2Name : p1Name;
-        const teamTip = 'Known to ' + seatKnown + ' (' + ownerName + ') — drawn from ' +
-          ownerName + "'s submitted seasonal pool (unknown to " + otherName + ')';
-        return '<span title="' + esc(teamTip) + '">Team: ' + seatKnown + ' Known</span>';
-      }
-      let tip;
-      if (knownTo === 'P1' || knownTo === 'P2') {
-        const seatKnown = swapped ? (knownTo === 'P1' ? 'P2' : 'P1') : knownTo;
-        const ownerName = knownTo === 'P1' ? p1Name : p2Name;
-        const otherName = knownTo === 'P1' ? p2Name : p1Name;
-        tip = 'Known to ' + seatKnown + ' (' + ownerName + ') — drawn from ' + ownerName +
-          "'s submitted seasonal pool (unknown to " + otherName + ')';
-      } else if (author) {
-        tip = 'Submitted by ' + author + ' — unknown to both players (drawn from ' + author +
-          "'s submitted seasonal pool)";
-      } else {
-        tip = 'Unknown to both players — drawn from a third-party competitor seasonal pool';
-      }
-      const authorPart = author ? esc(author) + ' ' : '';
-      return '<span title="' + esc(tip) + '">Team: ' + authorPart +
-        '<code>' + esc(hash) + '</code></span>';
-    };
-
     const liveDisplaySeats = l => {
       if (l.game === 2) {
         const activeSlot = l.activeSlot === 'p1'
@@ -2267,7 +2228,7 @@ function buildBattlesScript(
 
     const renderGame1SideHtml = (key, slotMeta, side, won, p1Name, p2Name, ladderKey) => {
       const orbs = renderPokemonOrbsHtml(side.pokemon);
-      const teamHtml = renderTeamSpanHtml(side.team, side.teamAuthor, p1Name, p2Name, false);
+      const teamHtml = formatPoolCode(side.team, side.teamAuthor, p1Name, p2Name, false);
       const parenParts = [];
       if (side.initMillis !== undefined) {
         parenParts.push('<tt>' + Math.round(side.initMillis) + ' ms</tt> init');
@@ -2372,7 +2333,7 @@ function buildBattlesScript(
           '60s grace, +' + inc + 's/turn';
       const bankMeta = inc > 0 ? ' <span class="muted">(+' + inc + 's/turn)</span>' : '';
       const stepLabel = isInit ? 'Init' : 'Turn';
-      const teamHtml = renderTeamSpanHtml(
+      const teamHtml = formatPoolCode(
         slotData.team,
         slotData.teamAuthor,
         sideLabelText(matchLabels.p1),
@@ -5501,7 +5462,7 @@ export interface LiveDisplaySeats {
   winHistory: readonly arena.WinHistoryPoint[] | undefined;
 }
 
-function liveDisplaySeats(live: arena.LiveMatch): LiveDisplaySeats {
+export function liveDisplaySeats(live: arena.LiveMatch): LiveDisplaySeats {
   if (live.game === 2) {
     const activeSlot = live.activeSlot === 'p1'
       ? 'p2'
@@ -5992,16 +5953,6 @@ function formatPoolTeamCode(
   const seatKnown = knownTo
     ? (swapped ? (knownTo === 'P1' ? 'P2' : 'P1') : knownTo)
     : undefined;
-  if (!hash) {
-    if (!knownTo || !seatKnown) return undefined;
-    const ownerName = knownTo === 'P1' ? p1Name : p2Name;
-    const otherName = knownTo === 'P1' ? p2Name : p1Name;
-    const tip = `Known to ${seatKnown} (${ownerName}) — drawn from ${ownerName}'s submitted ` +
-      `seasonal pool (unknown to ${otherName})`;
-    return (
-      <span className={redactedClassName} title={tip}>{`Team: ${seatKnown} Known`}</span>
-    );
-  }
   let tip: string;
   if (knownTo && seatKnown) {
     const ownerName = knownTo === 'P1' ? p1Name : p2Name;
@@ -6013,6 +5964,12 @@ function formatPoolTeamCode(
       `(drawn from ${author}'s submitted seasonal pool)`;
   } else {
     tip = 'Unknown to both players — drawn from a third-party competitor seasonal pool';
+  }
+  if (!hash) {
+    if (!seatKnown) return undefined;
+    return (
+      <span className={redactedClassName} title={tip}>{`Team: ${seatKnown} Known`}</span>
+    );
   }
   return (
     <span title={tip}>
@@ -6026,23 +5983,14 @@ export function formatGameWinnerNode(
   p1Side: SideDisplayLabel,
   p2Side: SideDisplayLabel
 ): util.Child {
-  if (outcome === 'W') {
-    return (
-      <>
-        <span className='yes'>{p1Side.name}</span>
-        {p1Side.version ? <> <code className='muted'>{p1Side.version}</code></> : undefined} won
-      </>
-    );
-  }
-  if (outcome === 'L') {
-    return (
-      <>
-        <span className='yes'>{p2Side.name}</span>
-        {p2Side.version ? <> <code className='muted'>{p2Side.version}</code></> : undefined} won
-      </>
-    );
-  }
-  return <span className='muted'>Tie</span>;
+  const winner = outcome === 'W' ? p1Side : outcome === 'L' ? p2Side : undefined;
+  if (!winner) return <span className='muted'>Tie</span>;
+  return (
+    <>
+      <span className='yes'>{winner.name}</span>
+      {winner.version ? <> <code className='muted'>{winner.version}</code></> : undefined} won
+    </>
+  );
 }
 
 export interface GamePlayerTelemetry {
