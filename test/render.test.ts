@@ -4934,6 +4934,12 @@ describe('JSON route parity & retired pool archives', () => {
     playMatch(shortDb, 'gen1ou20261109', vFp, vMeta, 'W', 'L', dayStart + 5 * 3600);
     playMatch(shortDb, 'gen1ou20261109', vFp, vMeta, 'L', 'L', dayStart + 9 * 3600);
     playMatch(shortDb, 'gen1ou20261109', vFp, vMeta, 'W', 'W', dayStart + 13 * 3600);
+    shortDb.db.prepare('UPDATE rating_snapshots SET se = 55 WHERE ladder_id = ?').run(
+      'gen1ou20261109'
+    );
+    shortDb.db.prepare('UPDATE ladder_entries SET se = 55 WHERE ladder_id = ?').run(
+      'gen1ou20261109'
+    );
 
     const h = await startRenderHarness({
       db: shortDb,
@@ -5042,8 +5048,9 @@ describe('JSON route parity & retired pool archives', () => {
       const allPane =
         /data-mode="all"[^>]*>([\s\S]*?)<\/figure>/.exec(historySection)?.[1] ?? '';
 
-      // Active: foul-play 1.1.0 (#1, stroke var(--hl-symbol)) retains its provisional buckets
-      // as a dotted polyline (`0.1,4.5` + round caps) that meets its solid ranked polyline.
+      // Active: foul-play 1.1.0 (#1, stroke var(--hl-symbol)) clips early high-SE b1 (SE 120,
+      // 1900 spike) and retains plottable provisional b2 (SE 58) as a dotted polyline (`0.1,4.5`
+      // + round caps) meeting its solid ranked polyline.
       const activeFpPolys = Array.from(
         activePane.matchAll(/<polyline[^>]*stroke="var\(--hl-symbol\)"[^>]*>/g),
         m => m[0]
@@ -5057,12 +5064,13 @@ describe('JSON route parity & retired pool archives', () => {
       expect(solidFp).toBeDefined();
       const dottedPts = /points="([^"]+)"/.exec(dottedFp!)![1].split(' ');
       const solidPts = /points="([^"]+)"/.exec(solidFp!)![1].split(' ');
-      expect(dottedPts).toHaveLength(3); // b1 -> b2 -> b3 (first ranked point)
+      expect(dottedPts).toHaveLength(2); // b2 (SE 58) -> b3 (ranked); b1 (SE 120) clipped
       expect(solidPts).toHaveLength(2); // b3 -> b4
       expect(dottedPts[dottedPts.length - 1]).toBe(solidPts[0]);
+      expect(activePane).not.toContain('>1950</text>');
 
-      // All: retired foul-play 1.0.0 renders provisional b0->b1 dotted and ranked b1->b3
-      // dashed (`5,3`), both at retired opacity `0.65`.
+      // All: retired foul-play 1.0.0 renders provisional b0->b1 dotted (b0 SE 65 <= 80) and ranked
+      // b1->b3 dashed (`5,3`), both at retired opacity `0.65`.
       const allRetiredPolys = Array.from(
         allPane.matchAll(/<polyline[^>]*stroke-opacity="0\.65"[^>]*>/g),
         m => m[0]
@@ -5076,8 +5084,7 @@ describe('JSON route parity & retired pool archives', () => {
       expect(allRetiredPolys.some(p => p.includes('stroke-dasharray="5,3"'))).toBe(true);
 
       // Best: at b1/b2 foul-play 1.0.0 (ranked) takes precedence over foul-play 1.1.0
-      // (provisional 1900 spike), so the stitched curve stays ranked from b1 onward without
-      // switching to the provisional spike.
+      // (provisional), so the stitched curve stays ranked from b1 onward without switching.
       const bestFpPolys = Array.from(
         bestPane.matchAll(/<polyline[^>]*stroke="var\(--hl-symbol\)"[^>]*>/g),
         m => m[0]
@@ -5093,19 +5100,18 @@ describe('JSON route parity & retired pool archives', () => {
       expect(bestSolidPts).toHaveLength(4); // b1 -> b2 -> b3 -> b4 (all ranked, no 1900 spike)
       expect(bestPane).toContain('title="1.1.0"');
 
-      // Confidence band fades provisional segments by `(RANKED_MAX_SE / se)^2` while holding
-      // ranked points at flat `0.1`, using distinct gradient IDs per mode pane.
+      // Confidence band fades plottable provisional segments by `(RANKED_MAX_SE / se)^2` while
+      // holding ranked points at flat `0.1`, using distinct gradient IDs per mode pane.
       expect(activePane).toContain('<linearGradient id="history-ci-gen1ou20261109-active"');
       expect(activePane).toContain('fill="url(#history-ci-gen1ou20261109-active)"');
       const activeStops = Array.from(
         activePane.matchAll(/<stop offset="([^"]+)" stop-color="([^"]+)" stop-opacity="([^"]+)"/g),
         m => ({offset: m[1], color: m[2], opacity: Number(m[3])})
       );
-      expect(activeStops).toHaveLength(4);
-      expect(activeStops[0].opacity).toBeCloseTo(0.1 * (30 / 120) ** 2, 4);
-      expect(activeStops[1].opacity).toBeCloseTo(0.1 * (30 / 58) ** 2, 4);
+      expect(activeStops).toHaveLength(3);
+      expect(activeStops[0].opacity).toBeCloseTo(0.1 * (30 / 58) ** 2, 4);
+      expect(activeStops[1].opacity).toBe(0.1);
       expect(activeStops[2].opacity).toBe(0.1);
-      expect(activeStops[3].opacity).toBe(0.1);
       expect(bestPane).toContain('id="history-ci-gen1ou20261109-best"');
       expect(allPane).toContain('id="history-ci-gen1ou20261109-all"');
 
@@ -5113,9 +5119,45 @@ describe('JSON route parity & retired pool archives', () => {
       const profileHtml = await h.getText('/projects/foul-play/');
       expect(profileHtml).toContain(`id="lineage-ci-rby-${vFpNew}"`);
       expect(profileHtml).toContain(`fill="url(#lineage-ci-rby-${vFpNew})"`);
+      expect(profileHtml).not.toContain('>1900</text>');
     } finally {
       await h.close();
       histDb.close();
+    }
+  });
+
+  test('omits profile lineage chart while every version exceeds HISTORY_PLOT_MAX_SE', async () => {
+    const dayStart = Math.floor(Date.UTC(2026, 10, 28, 0) / 1000);
+    const earlyDb = new Database(':memory:', {now: dayStart + 8 * 3600});
+    earlyDb.syncLadders(undefined, dayStart);
+    syncTestProjects(earlyDb, path.join(tmpDir, 'avatars'), dayStart);
+    forceLadderActive(earlyDb, 'gen1ou20261109');
+    const vFp = createVersionAndPassSmoke(
+      earlyDb, 'foul-play', '1.0.0', ['gen1ou20261109'], dayStart
+    );
+    const vMeta = createVersionAndPassSmoke(
+      earlyDb, 'metamon', '1.0.0', ['gen1ou20261109'], dayStart
+    );
+    playMatch(earlyDb, 'gen1ou20261109', vFp, vMeta, 'W', 'W', dayStart + 3600);
+    earlyDb.db.prepare('UPDATE rating_snapshots SET se = 140 WHERE ladder_id = ?').run(
+      'gen1ou20261109'
+    );
+    earlyDb.db.prepare('UPDATE ladder_entries SET se = 140 WHERE ladder_id = ?').run(
+      'gen1ou20261109'
+    );
+    const h = await startRenderHarness({
+      db: earlyDb,
+      publicDir: tmpPublic,
+      now: dayStart + 8 * 3600,
+    });
+    try {
+      const profileHtml = await h.getText('/projects/foul-play/');
+      expect(profileHtml).not.toContain('Version Lineage and Rating Convergence');
+      const ladderHtml = await h.getText('/arena/ladders/rby/');
+      expect(ladderHtml).toContain('<section id="history" class="hide">');
+    } finally {
+      await h.close();
+      earlyDb.close();
     }
   });
 
@@ -6717,6 +6759,12 @@ describe('ladder history & matchups top-10 cap', () => {
     for (let i = 1; i < versionIds.length; i++) {
       playMatch(capDb, 'gen1ou20261109', fpNew, versionIds[i], 'W', 'W', ts++);
     }
+    capDb.db.prepare('UPDATE rating_snapshots SET se = 55 WHERE ladder_id = ?').run(
+      'gen1ou20261109'
+    );
+    capDb.db.prepare('UPDATE ladder_entries SET se = 55 WHERE ladder_id = ?').run(
+      'gen1ou20261109'
+    );
 
     capH = await startRenderHarness({db: capDb, publicDir: capPublic, now: ts + 60});
     lbHtml = await capH.getText('/arena/ladders/rby/');

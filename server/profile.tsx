@@ -483,7 +483,7 @@ function renderVersionsLineageSvg(
   entriesDesc: db.AgentLadderProfileEntry[],
   snapshots: db.LadderSnapshotHistoryRow[],
   nowSec: number
-): util.Html {
+): util.Html | undefined {
   const entriesChron = [...entriesDesc].reverse();
   const nowBucket = snapshotBucketAt(nowSec);
   const snapsByVer = new Map<number, db.LadderSnapshotHistoryRow[]>();
@@ -504,7 +504,9 @@ function renderVersionsLineageSvg(
   const rawPtsByVer = new Map<number, LineagePoint[]>();
 
   for (const e of entriesChron) {
-    const rawSnaps = (snapsByVer.get(e.versionId) ?? []).filter(r => r.matches > 0);
+    const rawSnaps = (snapsByVer.get(e.versionId) ?? []).filter(
+      r => r.matches > 0 && render.isPlottableHistorySe(r.se, r.rankCurrent)
+    );
     const pts: LineagePoint[] = rawSnaps.map(r => ({
       bucketAt: r.bucketAt,
       elo: r.elo,
@@ -513,21 +515,25 @@ function renderVersionsLineageSvg(
     }));
     const startBucket = snapshotBucketAt(e.submittedAt);
     const entryProvisional = !isEntryRanked(e);
-    if (pts.length === 0) {
-      pts.push({bucketAt: startBucket, elo: e.elo, se: e.se, provisional: entryProvisional});
-      if (e.role !== 'retired' && nowBucket > startBucket) {
+    const entryPlottable = !entryProvisional || e.se <= render.HISTORY_PLOT_MAX_SE;
+    if (entryPlottable) {
+      if (pts.length === 0) {
+        pts.push({bucketAt: startBucket, elo: e.elo, se: e.se, provisional: entryProvisional});
+        if (e.role !== 'retired' && nowBucket > startBucket) {
+          pts.push({bucketAt: nowBucket, elo: e.elo, se: e.se, provisional: entryProvisional});
+        }
+      } else if (e.role !== 'retired' && pts[pts.length - 1].bucketAt < nowBucket) {
         pts.push({bucketAt: nowBucket, elo: e.elo, se: e.se, provisional: entryProvisional});
       }
-    } else if (e.role !== 'retired' && pts[pts.length - 1].bucketAt < nowBucket) {
-      pts.push({bucketAt: nowBucket, elo: e.elo, se: e.se, provisional: entryProvisional});
     }
     for (const pt of pts) allBucketsSet.add(pt.bucketAt);
     rawPtsByVer.set(e.versionId, pts);
   }
 
   const allBuckets = [...allBucketsSet].sort((a, b) => a - b);
-  const minBucket = allBuckets.length > 0 ? allBuckets[0] : nowBucket;
-  const maxBucket = allBuckets.length > 0 ? allBuckets[allBuckets.length - 1] : nowBucket;
+  if (allBuckets.length === 0) return undefined;
+  const minBucket = allBuckets[0];
+  const maxBucket = allBuckets[allBuckets.length - 1];
   const spanSeconds = Math.max(0, maxBucket - minBucket);
 
   const ptsByVer = new Map<number, LineagePoint[]>();

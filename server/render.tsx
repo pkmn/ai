@@ -3733,6 +3733,13 @@ function estimateHistoryLabelWidth(text: string, bold: boolean): number {
 
 const DAY_SECONDS = 86_400;
 const MAX_CHART_POINTS = 96;
+// Hide early low-match, high-uncertainty snapshots (~1–7 matches) from rating history charts so
+// noisy initial spikes do not distort the Y-axis or curves before ratings stabilize (SE <= 80).
+export const HISTORY_PLOT_MAX_SE = 80;
+
+export function isPlottableHistorySe(se: number, rankCurrent?: number): boolean {
+  return rankCurrent !== undefined || se <= HISTORY_PLOT_MAX_SE;
+}
 
 export function downsampleHistorySeries<
   T extends {bucketAt: number; versionId?: number; provisional?: boolean}
@@ -3899,6 +3906,7 @@ function renderHistorySection(
 
     const byBucket = new Map<number, PlottedPoint>();
     for (const r of raw) {
+      if (!isPlottableHistorySe(r.se, r.rankCurrent)) continue;
       const provisional = isProvisionalPoint(r.se, r.rankCurrent);
       const prev = byBucket.get(r.bucketAt);
       // In stitched `best` mode, prefer ranked snapshots over a newly submitted provisional
@@ -3918,9 +3926,11 @@ function renderHistorySection(
       }
     }
 
-    // Keep live/stitched curves reaching `nowBucket` at current Elo, while letting retired
-    // versions end at their last recorded snapshot instead of drawing a flat tail to Today.
-    const shouldExtendToNow = stitchByAgent || isArchived || !item.isRetired || byBucket.size === 0;
+    // Keep live/stitched curves reaching `nowBucket` at current Elo once the entry clears the
+    // history SE gate, while letting retired versions end at their last recorded snapshot.
+    const entryPlottable = isEntryRanked(e) || e.se <= HISTORY_PLOT_MAX_SE;
+    const shouldExtendToNow =
+      entryPlottable && (stitchByAgent || isArchived || !item.isRetired || byBucket.size === 0);
     if (shouldExtendToNow) {
       const targetBucket = !isArchived && item.isRetired && e.retiredAt !== undefined
         ? snapshotBucketAt(e.retiredAt)
@@ -3941,8 +3951,14 @@ function renderHistorySection(
   }
 
   const allBuckets = [...allBucketsSet].sort((a, b) => a - b);
-  const minBucket = allBuckets.length > 0 ? allBuckets[0] : nowBucket;
-  const maxBucket = allBuckets.length > 0 ? allBuckets[allBuckets.length - 1] : nowBucket;
+  if (allBuckets.length === 0) {
+    return {
+      node: <p className='empty-state muted'>No rating history yet.</p>,
+      isEmpty: true,
+    };
+  }
+  const minBucket = allBuckets[0];
+  const maxBucket = allBuckets[allBuckets.length - 1];
   const spanSeconds = Math.max(0, maxBucket - minBucket);
   const showTime = spanSeconds > 0 && spanSeconds < 48 * 3600;
 
@@ -4072,6 +4088,10 @@ function renderHistorySection(
   const labelSpecs: LabelSpec[] = [];
   const svgDefs: util.Child[] = [];
   const svgElements: util.Child[] = [];
+  const ciLeaderIdx = selected.findIndex(item => {
+    const k = stitchByAgent ? item.entry.agentId : item.entry.versionId;
+    return (seriesByKey.get(k)?.length ?? 0) >= 2;
+  });
 
   for (let aIdx = selected.length - 1; aIdx >= 0; aIdx--) {
     const item = selected[aIdx];
@@ -4088,7 +4108,7 @@ function renderHistorySection(
       ]
       : pts.map(pt => ({x: mapX(pt.bucketAt), y: mapY(pt.elo), pt}));
 
-    if (aIdx === 0 && coords.length >= 2) {
+    if (aIdx === ciLeaderIdx && coords.length >= 2) {
       const band = renderConfidenceBand({
         id: `history-ci-${ladder.id}-${mode}`,
         points: coords.map(c => ({
