@@ -1306,4 +1306,35 @@ describe('TimeSlicedArenaGame', () => {
       expect(failRes.p2.exitCode).toBeUndefined();
       expect(fs.existsSync(markerFile)).toBe(false);
     });
+
+  test('TimeSlicedArenaGame drains stderr flushed after exit before close', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-late-stderr-'));
+    try {
+      const lateStderrScript = path.join(dir, 'late-stderr.sh');
+      fs.writeFileSync(
+        lateStderrScript,
+        [
+          '#!/bin/sh',
+          '(sleep 0.02; printf "RuntimeError: late stderr after exit\\n" >&2) &',
+          'exit 1',
+          '',
+        ].join('\n'),
+        {mode: 0o755}
+      );
+      const spec: arbiter.AgentLaunchSpec = {mode: 'native', target: lateStderrScript};
+      const res = await new arbiter.TimeSlicedArenaGame({
+        format: 'gen9customgame',
+        seed: '1,2,3,4',
+        p1: {spec, teamPacked: TEAM_ONE},
+        p2: {spec, teamPacked: TEAM_TWO},
+        stderrCapture: engine.DIAGNOSTIC_STDERR_LIMITS,
+        devMode: true,
+      }).run();
+      expect(res.winner).toBe('p2');
+      expect(res.endReason).toBe('crash');
+      expect(res.p1.stderr).toContain('RuntimeError: late stderr after exit');
+    } finally {
+      fs.rmSync(dir, {recursive: true, force: true});
+    }
+  });
 });

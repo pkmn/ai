@@ -123,6 +123,7 @@ interface SandboxedPlayer {
   };
   lifecycle: {
     exited: boolean;
+    closed: boolean;
     exitCode: number | undefined;
     cleanedUp: boolean;
   };
@@ -345,6 +346,7 @@ export class TimeSlicedArenaGame {
       },
       lifecycle: {
         exited: false,
+        closed: false,
         exitCode: undefined,
         cleanedUp: false,
       },
@@ -366,8 +368,14 @@ export class TimeSlicedArenaGame {
     );
 
     proc.on('exit', code => closeWaiter(code));
-    proc.on('close', code => closeWaiter(code));
-    proc.on('error', () => closeWaiter(1));
+    proc.on('close', code => {
+      player.lifecycle.closed = true;
+      closeWaiter(code);
+    });
+    proc.on('error', err => {
+      player.io.stderrBuf.append(`[arena] spawn failed: ${err.message}\n`);
+      closeWaiter(1);
+    });
 
     // Drain stderr while retaining bounded diagnostic output for smoke-test and crash reporting
     proc.stderr.setEncoding('utf8');
@@ -484,34 +492,43 @@ export class TimeSlicedArenaGame {
   }
 
   private async stopPlayerForRamRead(player: SandboxedPlayer | undefined) {
-    if (!player || player.lifecycle.exited || !player.proc.pid) return;
-    try {
-      player.proc.stdin.end();
-    } catch {}
-    if (!this.devMode && player.spec.mode === 'native') {
+    if (!player || player.lifecycle.closed || !player.proc.pid) return;
+    if (!player.lifecycle.exited) {
       try {
-        execFileSync('sudo', ['-n', '/usr/bin/killall', '-9', '-u', player.slot], {
-          stdio: 'ignore',
-          timeout: 5_000,
-        });
+        player.proc.stdin.end();
       } catch {}
-    } else if (!this.devMode && player.spec.mode === 'container') {
-      this.cleanupSlot(player);
-    } else if (this.devMode) {
-      // Queue SIGKILL before SIGCONT so a SIGSTOP-paused dev process terminates immediately
-      // instead of ignoring SIGTERM until the 150 ms fallback timeout expires.
-      this.cleanupSlot(player);
-    } else {
-      try {
-        process.kill(player.proc.pid, 'SIGTERM');
-      } catch {}
+      if (!this.devMode && player.spec.mode === 'native') {
+        try {
+          execFileSync('sudo', ['-n', '/usr/bin/killall', '-9', '-u', player.slot], {
+            stdio: 'ignore',
+            timeout: 5_000,
+          });
+        } catch {}
+      } else if (!this.devMode && player.spec.mode === 'container') {
+        this.cleanupSlot(player);
+      } else if (this.devMode) {
+        // Queue SIGKILL before SIGCONT so a SIGSTOP-paused dev process terminates immediately
+        // instead of ignoring SIGTERM until the 150 ms fallback timeout expires.
+        this.cleanupSlot(player);
+      } else {
+        try {
+          process.kill(player.proc.pid, 'SIGTERM');
+        } catch {}
+      }
     }
+    if (player.lifecycle.closed) return;
+    // Wait for `close` (not just `exit`) so stdio pipes finish draining into `stderrBuf` before
+    // `buildPlayerGameResult` snapshots diagnostic output.
     await new Promise<void>(resolve => {
-      const timer = setTimeout(resolve, 150);
-      player.proc.once('close', () => {
+      const onClose = () => {
         clearTimeout(timer);
         resolve();
-      });
+      };
+      const timer = setTimeout(() => {
+        player.proc.off('close', onClose);
+        resolve();
+      }, 150);
+      player.proc.once('close', onClose);
     });
   }
 

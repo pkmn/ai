@@ -175,6 +175,7 @@ interface RemoteTournamentPlayer {
     launchError: string | undefined;
     thinking: boolean;
     exited: boolean;
+    closed: boolean;
   };
 }
 
@@ -473,6 +474,7 @@ export class ConcurrentGame {
         launchError: undefined,
         thinking: false,
         exited: false,
+        closed: false,
       },
     };
 
@@ -578,9 +580,13 @@ export class ConcurrentGame {
         handleStderrLine(stderrBuf.replace(/\r$/, ''));
         stderrBuf = '';
       }
+      player.state.closed = true;
       onDisconnect(code);
     });
-    proc.on('error', () => onDisconnect(255));
+    proc.on('error', err => {
+      player.io.stderrBuf.append(`[arena] spawn failed: ${err.message}\n`);
+      onDisconnect(255);
+    });
     proc.stdin.on('error', () => undefined);
 
     return player;
@@ -1163,18 +1169,25 @@ export class ConcurrentGame {
         p.proc.stdin.end();
       } catch {}
     }
-    // Let `tourney-relay` observe stdin EOF (100ms deadline), reap its child, and flush
-    // `ARENA_PEAK_RAM=<mib>` on stderr before sending SIGTERM to the local transport/process.
-    await Promise.all([this.p1, this.p2].map(p => (
-      p.state.exited
+    // Wait for `close` (not just `exit`) so stdio pipes finish draining stderr and `tourney-relay`
+    // flushes `ARENA_PEAK_RAM=<mib>` before reading results or sending SIGTERM.
+    const waitForClose = (p: RemoteTournamentPlayer, timeoutMillis: number) => (
+      p.state.closed || !p.proc.pid
         ? Promise.resolve()
         : new Promise<void>(resolve => {
-          const t = setTimeout(resolve, p.relay.usesRelay ? 250 : 50);
-          p.proc.once('close', () => {
+          const onClose = () => {
             clearTimeout(t);
             resolve();
-          });
+          };
+          const t = setTimeout(() => {
+            p.proc.off('close', onClose);
+            resolve();
+          }, timeoutMillis);
+          p.proc.once('close', onClose);
         })
+    );
+    await Promise.all([this.p1, this.p2].map(p => (
+      waitForClose(p, p.relay.usesRelay ? 250 : 50)
     )));
     for (const p of [this.p1, this.p2]) {
       if (!p.state.exited) {
@@ -1183,18 +1196,8 @@ export class ConcurrentGame {
         } catch {}
       }
     }
-    if (!this.p1.state.exited || !this.p2.state.exited) {
-      await Promise.all([this.p1, this.p2].map(p => (
-        p.state.exited
-          ? Promise.resolve()
-          : new Promise<void>(resolve => {
-            const t = setTimeout(resolve, 100);
-            p.proc.once('close', () => {
-              clearTimeout(t);
-              resolve();
-            });
-          })
-      )));
+    if (!this.p1.state.closed || !this.p2.state.closed) {
+      await Promise.all([this.p1, this.p2].map(p => waitForClose(p, 100)));
     }
   }
 
