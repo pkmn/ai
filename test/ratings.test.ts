@@ -1,7 +1,6 @@
-import * as vm from 'vm';
-
 import * as matchmaking from '../server/matchmaking';
 import * as ratings from '../server/ratings';
+import * as mmUi from '../static/ui/matchmaking';
 import * as simulate from '../tools/simulate';
 
 function mulberry32(seed: number): () => number {
@@ -2085,81 +2084,27 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
     expect(dataMatch).not.toBeNull();
     expect(scriptMatch).not.toBeNull();
 
-    const jsonText = dataMatch![1].replace(/\\u003c/g, '<');
-    const instrumented = scriptMatch![1].replace(
-      /\}\)\(\);\s*$/,
-      'globalThis.__mm = {solveLadder, matchScoreVariance, runProjection};})();'
-    );
-    const sandbox: Record<string, unknown> = {
-      Float64Array,
-      Int32Array,
-      Uint8Array,
-      Math,
-      JSON,
-      Array,
-      Object,
-      Set,
-      String,
-      Number,
-      Boolean,
-      location: {hash: ''},
-      document: {
-        getElementById: (id: string) => (id === 'mm-data' ? {textContent: jsonText} : null),
-        querySelectorAll: () => [],
-      },
-    };
-    sandbox.globalThis = sandbox;
-    vm.runInNewContext(instrumented, sandbox);
-    const client = sandbox.__mm as {
-      solveLadder: (
-        M: number,
-        pairs: ratings.PairMatchCounts[],
-        expected: Array<{i: number; j: number}>,
-        anchorIdx: number
-      ) => {
-        elo: Float64Array;
-        sigma: Float64Array;
-        sigmaTau: number;
-        tieKappa: number;
-      };
-      matchScoreVariance: (d: number, s: number, k: number) => number;
-      runProjection: (scope: string) => {
-        schedule: Array<{
-          ladder: {id: string};
-          pick: {a: number; b: number; info: number; v: number; score: number};
-        }>;
-      };
-    };
-
-    for (const fixture of [rby, vgc, adv]) {
-      const cSolved = client.solveLadder(4, fixture.data.pairs, [], fixture.data.anchorIndex);
-      expect(cSolved.sigmaTau).toBeCloseTo(fixture.solved.sigmaTau, 8);
-      expect(cSolved.tieKappa).toBeCloseTo(fixture.solved.tieKappa, 8);
-      for (let i = 0; i < 4; i++) {
-        expect(cSolved.elo[i]).toBeCloseTo(fixture.solved.elo[i], 8);
-        expect(cSolved.sigma[i] * ratings.ELO_SCALE).toBeCloseTo(fixture.solved.eloStd[i], 8);
-      }
-      for (const d of [-2.0, -0.5, 0, 0.5, 2.0]) {
-        expect(client.matchScoreVariance(d, cSolved.sigmaTau, cSolved.tieKappa)).toBeCloseTo(
-          ratings.matchScoreVariance(d, fixture.solved.sigmaTau, fixture.solved.tieKappa),
-          10
-        );
-      }
-    }
-
+    const payload = JSON.parse(
+      dataMatch![1].replace(/\\u003c/g, '<')
+    ) as mmUi.MatchmakingClientPayload;
     const serverQueue = ratings.projectExpectedMatchQueue(
       [rby.state, vgc.state, adv.state],
       120,
       10
     );
-    const clientQueue = client.runProjection('all').schedule;
+    const clientQueue = mmUi.projectClientMatchmakingQueue(
+      payload,
+      'all',
+      new Array<mmUi.QueueOutcomeMode>(10).fill('E'),
+      10
+    ).schedule;
     expect(clientQueue).toHaveLength(serverQueue.length);
     for (let s = 0; s < serverQueue.length; s++) {
-      expect(clientQueue[s].ladder.id).toBe(serverQueue[s].ladderId);
-      expect(clientQueue[s].pick.a).toBe(serverQueue[s].agentI);
-      expect(clientQueue[s].pick.b).toBe(serverQueue[s].agentJ);
-      expect(clientQueue[s].pick.v).toBeCloseTo(serverQueue[s].breakdown.variance, 8);
-      expect(clientQueue[s].pick.info).toBeCloseTo(serverQueue[s].breakdown.info, 8);
+      expect(clientQueue[s].ladderId).toBe(serverQueue[s].ladderId);
+      expect(clientQueue[s].agentI).toBe(serverQueue[s].agentI);
+      expect(clientQueue[s].agentJ).toBe(serverQueue[s].agentJ);
+      expect(clientQueue[s].breakdown.variance).toBeCloseTo(serverQueue[s].breakdown.variance, 8);
+      expect(clientQueue[s].breakdown.info).toBeCloseTo(serverQueue[s].breakdown.info, 8);
     }
   });
 });

@@ -1614,6 +1614,122 @@ function initialFisherDegree(l: LadderMatchState): Float64Array {
   return deg;
 }
 
+export interface ExpectedProjectionEntry {
+  state: LadderMatchState & {covariance: Float64Array};
+  unpinnedCov: Float64Array;
+  gaugePinned: boolean;
+  hasPlayed: Uint8Array;
+  playedCount: number;
+  degree: Float64Array;
+  topPair?: ScoredPair;
+}
+
+export function initExpectedProjectionEntry(
+  l: LadderMatchState,
+  exploit = MATCHMAKING_EXPLOIT
+): ExpectedProjectionEntry {
+  const M = l.theta.length;
+  const hasPlayed = new Uint8Array(M);
+  let playedCount = 0;
+  for (let i = 0; i < M; i++) {
+    if (l.agentMatches[i] > 0) {
+      hasPlayed[i] = 1;
+      playedCount++;
+    }
+  }
+  const unpinnedCov = new Float64Array(M * M);
+  const cov = new Float64Array(M * M);
+  const gaugePinned = l.covariance !== undefined || playedCount === 0;
+  if (l.covariance) {
+    cov.set(l.covariance);
+    writeGaugeAdjustedCovariance(
+      l.covariance,
+      unpinnedCov,
+      M,
+      hasPlayed,
+      gaugeShift(playedCount)
+    );
+  } else {
+    for (let i = 0; i < M; i++) {
+      const v = l.sigma[i] * l.sigma[i];
+      unpinnedCov[i * M + i] = v;
+      cov[i * M + i] = v;
+    }
+  }
+  const degree = initialFisherDegree(l);
+  const state: LadderMatchState & {covariance: Float64Array} = {
+    ...l,
+    theta: new Float64Array(l.theta),
+    sigma: new Float64Array(l.sigma),
+    covariance: cov,
+    degree,
+    agentMatches: new Int32Array(l.agentMatches),
+    pairMatches: new Int32Array(l.pairMatches),
+    ...(l.rankedAgents ? {rankedAgents: new Uint8Array(l.rankedAgents)} : {}),
+  };
+  return {
+    state,
+    unpinnedCov,
+    gaugePinned,
+    hasPlayed,
+    playedCount,
+    degree,
+    topPair: findTopMatchmakingPair(state, exploit),
+  };
+}
+
+export function advanceExpectedProjectionEntry(
+  entry: ExpectedProjectionEntry,
+  i: number,
+  j: number,
+  variance: number,
+  lastMatchNumber: number,
+  exploit = MATCHMAKING_EXPLOIT
+): void {
+  const chosen = entry.state;
+  const M = chosen.theta.length;
+  applyExpectedFisherCovarianceUpdate(entry.unpinnedCov, M, i, j, variance);
+  if (!entry.hasPlayed[i]) {
+    entry.hasPlayed[i] = 1;
+    entry.playedCount++;
+  }
+  if (!entry.hasPlayed[j]) {
+    entry.hasPlayed[j] = 1;
+    entry.playedCount++;
+  }
+  entry.degree[i] += variance;
+  entry.degree[j] += variance;
+  if (entry.gaugePinned) {
+    writeGaugeAdjustedCovariance(
+      entry.unpinnedCov,
+      chosen.covariance,
+      M,
+      entry.hasPlayed,
+      -gaugeShift(entry.playedCount)
+    );
+  } else {
+    chosen.covariance.set(entry.unpinnedCov);
+  }
+  const nextStd = computeEffectiveEloStd(chosen.covariance, entry.degree, M);
+  for (let k = 0; k < M; k++) chosen.sigma[k] = nextStd[k] / ELO_SCALE;
+  chosen.agentMatches[i] += 1;
+  chosen.agentMatches[j] += 1;
+  chosen.pairMatches[i * M + j] += 1;
+  chosen.pairMatches[j * M + i] += 1;
+  if (chosen.settling && chosen.rankedAgents) {
+    for (const idx of chosen.activeAgentIndices) {
+      if (
+        chosen.rankedAgents[idx] === 0 &&
+        chosen.sigma[idx] * ELO_SCALE <= RANKED_MAX_SE
+      ) {
+        chosen.rankedAgents[idx] = 1;
+      }
+    }
+  }
+  chosen.lastMatchNumber = lastMatchNumber;
+  entry.topPair = findTopMatchmakingPair(chosen, exploit);
+}
+
 export function projectExpectedMatchQueue(
   ladders: readonly LadderMatchState[],
   globalMatchCount: number,
@@ -1624,56 +1740,7 @@ export function projectExpectedMatchQueue(
 ): ProjectedMatchStep[] {
   const clones = ladders
     .filter(l => countDistinctActiveAgents(l) >= Math.max(2, l.minAgents))
-    .map(l => {
-      const M = l.theta.length;
-      const hasPlayed = new Uint8Array(M);
-      let playedCount = 0;
-      for (let i = 0; i < M; i++) {
-        if (l.agentMatches[i] > 0) {
-          hasPlayed[i] = 1;
-          playedCount++;
-        }
-      }
-      const unpinnedCov = new Float64Array(M * M);
-      const cov = new Float64Array(M * M);
-      const gaugePinned = l.covariance !== undefined || playedCount === 0;
-      if (l.covariance) {
-        cov.set(l.covariance);
-        writeGaugeAdjustedCovariance(
-          l.covariance,
-          unpinnedCov,
-          M,
-          hasPlayed,
-          gaugeShift(playedCount)
-        );
-      } else {
-        for (let i = 0; i < M; i++) {
-          const v = l.sigma[i] * l.sigma[i];
-          unpinnedCov[i * M + i] = v;
-          cov[i * M + i] = v;
-        }
-      }
-      const degree = initialFisherDegree(l);
-      const state: LadderMatchState & {covariance: Float64Array} = {
-        ...l,
-        theta: new Float64Array(l.theta),
-        sigma: new Float64Array(l.sigma),
-        covariance: cov,
-        degree,
-        agentMatches: new Int32Array(l.agentMatches),
-        pairMatches: new Int32Array(l.pairMatches),
-        ...(l.rankedAgents ? {rankedAgents: new Uint8Array(l.rankedAgents)} : {}),
-      };
-      return {
-        state,
-        unpinnedCov,
-        gaugePinned,
-        hasPlayed,
-        playedCount,
-        degree,
-        topPair: findTopMatchmakingPair(state, exploit),
-      };
-    });
+    .map(l => initExpectedProjectionEntry(l, exploit));
   if (clones.length === 0 || steps <= 0) return [];
 
   const out: ProjectedMatchStep[] = [];
@@ -1686,7 +1753,7 @@ export function projectExpectedMatchQueue(
     const starved = eligible.filter(c => seq - c.state.lastMatchNumber >= maxWaitCycles * K);
     const pool = starved.length > 0 ? starved : eligible;
     let best: {
-      entry: (typeof clones)[number];
+      entry: ExpectedProjectionEntry;
       pair: ScoredPair;
       aging: number;
       score: number;
@@ -1703,60 +1770,16 @@ export function projectExpectedMatchQueue(
     }
     if (!best) break;
     const {entry, pair, aging} = best;
-    const chosen = entry.state;
     out.push({
-      ladderId: chosen.id,
+      ladderId: entry.state.id,
       agentI: pair.agentI,
       agentJ: pair.agentJ,
       breakdown: toPickBreakdown(pair, aging),
     });
 
     if (s + 1 >= steps) break;
-    const M = chosen.theta.length;
-    const i = pair.agentI;
-    const j = pair.agentJ;
-    const w = pair.variance;
-    applyExpectedFisherCovarianceUpdate(entry.unpinnedCov, M, i, j, w);
-    if (!entry.hasPlayed[i]) {
-      entry.hasPlayed[i] = 1;
-      entry.playedCount++;
-    }
-    if (!entry.hasPlayed[j]) {
-      entry.hasPlayed[j] = 1;
-      entry.playedCount++;
-    }
-    entry.degree[i] += w;
-    entry.degree[j] += w;
-    if (entry.gaugePinned) {
-      writeGaugeAdjustedCovariance(
-        entry.unpinnedCov,
-        chosen.covariance,
-        M,
-        entry.hasPlayed,
-        -gaugeShift(entry.playedCount)
-      );
-    } else {
-      chosen.covariance.set(entry.unpinnedCov);
-    }
-    const nextStd = computeEffectiveEloStd(chosen.covariance, entry.degree, M);
-    for (let k = 0; k < M; k++) chosen.sigma[k] = nextStd[k] / ELO_SCALE;
-    chosen.agentMatches[i] += 1;
-    chosen.agentMatches[j] += 1;
-    chosen.pairMatches[i * M + j] += 1;
-    chosen.pairMatches[j * M + i] += 1;
-    if (chosen.settling && chosen.rankedAgents) {
-      for (const idx of chosen.activeAgentIndices) {
-        if (
-          chosen.rankedAgents[idx] === 0 &&
-          chosen.sigma[idx] * ELO_SCALE <= RANKED_MAX_SE
-        ) {
-          chosen.rankedAgents[idx] = 1;
-        }
-      }
-    }
     seq += 1;
-    chosen.lastMatchNumber = seq;
-    entry.topPair = findTopMatchmakingPair(chosen, exploit);
+    advanceExpectedProjectionEntry(entry, pair.agentI, pair.agentJ, pair.variance, seq, exploit);
   }
 
   return out;
