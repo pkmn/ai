@@ -994,8 +994,8 @@ describe('populated Arena leaderboard views', () => {
       /<td class="num">1500 <span class="muted">±[1-9]\d*<\/span><\/td>/
     );
     expect(metaProfileHtml).toContain('class="h2h-table"');
-    expect(metaProfileHtml).toContain('data-col="0" data-type="num">Opponent</th>');
-    expect(metaProfileHtml).toContain('data-col="0" data-type="num">Shared Opponent</th>');
+    expect(metaProfileHtml).toContain('data-col="0" data-type="str">Opponent</th>');
+    expect(metaProfileHtml).toContain('data-col="0" data-type="str">Shared Opponent</th>');
     expect(metaProfileHtml).toContain('Top 1');
     expect(metaProfileHtml).toContain(
       '<link rel="preconnect" href="https://play.pokemonshowdown.com">'

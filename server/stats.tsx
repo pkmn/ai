@@ -96,7 +96,6 @@ export interface FamiliarityRow {
   best?: boolean;
   secondary?: boolean;
   provisional?: boolean;
-  elo?: number;
   matches: number;
   expectedOwnPercent?: number;
   own: FamiliarityBucket;
@@ -130,7 +129,6 @@ export interface PoolStrengthRow {
   active?: boolean;
   best?: boolean;
   provisional?: boolean;
-  elo?: number;
   games?: number;
   neutralGames?: number;
   neutralPercent?: number;
@@ -713,6 +711,7 @@ function aggregateAgents(
   }
 
   return rows.sort((a, b) => (
+    (b.elo ?? -Infinity) - (a.elo ?? -Infinity) ||
     b.wallSeconds - a.wallSeconds ||
     a.name.localeCompare(b.name) ||
     a.version.localeCompare(b.version)
@@ -1202,11 +1201,6 @@ function computePoolsAnalytics(opts: {
     : roster.length;
   const expectedOwnPercent = activePoolCount >= 4 ? (2 / activePoolCount) * 100 : undefined;
 
-  const eloOrder = new Map<number, number>();
-  for (const e of entries) {
-    if (e.role === 'champion' || !eloOrder.has(e.agentId)) eloOrder.set(e.agentId, e.elo);
-  }
-
   const famRows: FamiliarityRow[] = [...famByKey.values()].map(f => {
     const own = toBucket(f.buckets.own, f.matches);
     const opp = toBucket(f.buckets.opp, f.matches);
@@ -1215,8 +1209,6 @@ function computePoolsAnalytics(opts: {
       ? own.scorePercent - opp.scorePercent
       : undefined;
     const cls = f.versionId !== undefined ? classifiedByVersion?.get(f.versionId) : undefined;
-    const elo = (f.versionId !== undefined ? eloByVersion.get(f.versionId) : undefined) ??
-      eloOrder.get(f.agentId);
     // Intra-project matches (e.g. Champion vs. same-project 1500-Elo anchor or Challenger) share
     // one seasonal team pool, so `samplePoolsPair` deals two third-party rosters (0/0/100%).
     const rowExpectedOwnPercent = expectedOwnPercent !== undefined && f.matches > 0
@@ -1235,7 +1227,6 @@ function computePoolsAnalytics(opts: {
         secondary: cls?.isSecondaryActive ?? false,
         provisional: cls?.isProvisional ?? false,
       } : {}),
-      ...(elo !== undefined ? {elo: Math.round(elo)} : {}),
       matches: f.matches,
       ...(rowExpectedOwnPercent !== undefined ? {expectedOwnPercent: rowExpectedOwnPercent} : {}),
       own,
@@ -1247,6 +1238,10 @@ function computePoolsAnalytics(opts: {
     };
   });
 
+  const eloOrder = new Map<number, number>();
+  for (const e of entries) {
+    if (e.role === 'champion' || !eloOrder.has(e.agentId)) eloOrder.set(e.agentId, e.elo);
+  }
   const famOrder = (r: FamiliarityRow) => (
     (r.versionId !== undefined ? eloByVersion.get(r.versionId) : undefined) ??
     eloOrder.get(r.agentId) ??
@@ -1296,9 +1291,6 @@ function computePoolsAnalytics(opts: {
         : undefined;
       const allGamesPercent = p.games > 0 ? (p.allScore / p.games) * 100 : undefined;
 
-      const poolElo = eloOrder.get(p.agentId);
-      const eloField = poolElo !== undefined ? {elo: Math.round(poolElo)} : {};
-
       if (!poolsPublic) {
         return {
           agentId: p.agentId,
@@ -1306,7 +1298,6 @@ function computePoolsAnalytics(opts: {
           name: info.name,
           href: resolveHref?.(info.slug, info.name),
           ...poolFlags,
-          ...eloField,
           ...(rawNeutral !== undefined ? {neutralPercent: Math.round(rawNeutral)} : {}),
           ...(rawNetWin !== undefined ? {netWinPercent: Math.round(rawNetWin)} : {}),
           ...(rawAuthor !== undefined ? {authorPercent: Math.round(rawAuthor)} : {}),
@@ -1338,7 +1329,6 @@ function computePoolsAnalytics(opts: {
         name: info.name,
         href: resolveHref?.(info.slug, info.name),
         ...poolFlags,
-        ...eloField,
         games: p.games,
         neutralGames: p.neutralGames,
         ...(rawNeutral !== undefined ? {neutralPercent: rawNeutral} : {}),
@@ -1972,7 +1962,7 @@ function renderFamiliarityTable(
       <table className='standings-table stats-table'>
         <thead>
           <tr>
-            <th className='sortable' data-col='0' data-type='num'>Agent</th>
+            <th className='sortable' data-col='0' data-type='str'>Agent</th>
             <th className='sortable' data-col='1' data-type='num' title={splitTitle}>Mix</th>
             <th
               className='num sortable'
@@ -2036,7 +2026,7 @@ function renderFamiliarityTable(
                 data-retired={attrs.isRetired ? 'true' : undefined}
                 title={attrs.title}
               >
-                <td data-val={r.elo !== undefined ? String(r.elo) : ''}>
+                <td data-val={`${r.name.toLowerCase()} ${r.version.toLowerCase()}`}>
                   {r.href ? <a href={r.href} className='subtle'>{nameNode}</a> : nameNode}
                   {' '}
                   <span className='agent-ver'>
@@ -2150,7 +2140,7 @@ function renderPoolStrengthTable(
           <thead>
             <tr>
               <th className='num sortable' data-col='0' data-type='num'>#</th>
-              <th className='sortable' data-col='1' data-type='num'>Pool</th>
+              <th className='sortable' data-col='1' data-type='str'>Pool</th>
               <th
                 className='num sortable'
                 data-col='2'
@@ -2247,7 +2237,7 @@ function renderPoolStrengthTable(
                     ) : (
                       <td className='num muted' data-val=''>—</td>
                     )}
-                    <td data-val={p.elo !== undefined ? String(p.elo) : ''}>
+                    <td data-val={p.name.toLowerCase()}>
                       {hasTeams && (
                         <span className='battle-toggle' aria-hidden='true'>{'\u25b8'}</span>
                       )}
@@ -2348,7 +2338,7 @@ function renderLadderRuntimeTable(agents: readonly AgentComputeRow[]): util.Chil
       <table className='standings-table stats-table'>
         <thead>
           <tr>
-            <th className='sortable' data-col={String(cAgent)} data-type='num'>Agent</th>
+            <th className='sortable' data-col={String(cAgent)} data-type='str'>Agent</th>
             <th
               className='num sortable'
               data-col={String(cWall)}
@@ -2458,7 +2448,7 @@ function renderLadderRuntimeTable(agents: readonly AgentComputeRow[]): util.Chil
                 data-retired={attrs.isRetired ? 'true' : undefined}
                 title={attrs.title}
               >
-                <td data-val={a.elo !== undefined ? String(a.elo) : ''}>
+                <td data-val={`${a.name.toLowerCase()} ${a.version.toLowerCase()}`}>
                   {a.href ? <a href={a.href} className='subtle'>{nameNode}</a> : nameNode}
                   {' '}
                   <span className='agent-ver'>
@@ -3047,7 +3037,7 @@ const ARENA_STATS_CLIENT_SCRIPT = `
 
   // 2. Agent Scope + Scatter + Sortable Table
   let scope = 'all';
-  let sortKey = 'wallSeconds';
+  let sortKey = 'elo';
   let sortDir = -1;
 
   const renderScatter = rows => {
@@ -3186,6 +3176,9 @@ const ARENA_STATS_CLIENT_SCRIPT = `
       return (r > 0 ? '+' : '') + (r === 0 ? '0.000' : r.toFixed(3));
     };
     const sorted = rows.slice().sort((a, b) => {
+      if (sortKey === 'name') {
+        return (a.name.localeCompare(b.name) || a.version.localeCompare(b.version)) * sortDir;
+      }
       const av = a[sortKey];
       const bv = b[sortKey];
       const na = typeof av === 'number' ? av : (sortDir > 0 ? 1e9 : -1e9);
@@ -3253,7 +3246,7 @@ const ARENA_STATS_CLIENT_SCRIPT = `
       } else {
         sortKey = k;
         sortDir = (
-          k === 'brier' || k === 'brierDelta' || k === 'meanTurnMillis'
+          k === 'name' || k === 'brier' || k === 'brierDelta' || k === 'meanTurnMillis'
         ) ? 1 : -1;
       }
       renderAgents();
@@ -3596,7 +3589,7 @@ export function renderArenaPage(opts: {
           <table className='standings-table stats-table'>
             <thead>
               <tr>
-                <th className='sortable' data-sort='elo'>Agent</th>
+                <th className='sortable' data-sort='name'>Agent</th>
                 <th
                   className='num sortable'
                   data-sort='elo'

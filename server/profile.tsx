@@ -1234,7 +1234,7 @@ function renderHeadToHeadPane(opts: {
         data-opp={opp.agentSlug}
         title={`Click to filter Matches vs. ${opp.agentName}`}
       >
-        <td data-val={oppElo}>
+        <td data-val={opp.agentName}>
           {util.raw(oppLink)} <code className='muted'>{opp.version}</code>
         </td>
         <td className='num' data-val={oppElo}>
@@ -1305,7 +1305,7 @@ function renderHeadToHeadPane(opts: {
           className='h2h-table'
           head={(
             <tr>
-              <th className='sortable' data-col='0' data-type='num'>Opponent</th>
+              <th className='sortable' data-col='0' data-type='str'>Opponent</th>
               <th className='num sortable' data-col='1' data-type='num'>Elo</th>
               <th className='num sortable' data-col='2' data-type='num' title={thWtl}>
                 W–T–L
@@ -2065,7 +2065,7 @@ function buildProfileScript(
           const activeCls = curOpp !== 'all' && opp.slug === curOpp ? ' active-opp' : '';
           return '<tr class="opp-row' + activeCls + '" data-opp="' + esc(opp.slug) +
             '" title="Click to filter Matches vs. ' + esc(opp.name) + '">' +
-            '<td data-val="' + opp.elo + '">' + oppLink +
+            '<td data-val="' + esc(opp.name) + '">' + oppLink +
               ' <code class="muted">' + esc(opp.version) + '</code></td>' +
             '<td class="num" data-val="' + opp.elo + '">' + opp.elo +
               ' <span class="muted">±' + opp.ci + '</span></td>' +
@@ -2095,7 +2095,7 @@ function buildProfileScript(
         (retired ? ' <span class="muted">(retired)</span>' : '');
       tbl.innerHTML =
         '<thead><tr>' +
-          '<th class="sortable" data-col="0" data-type="num">Shared Opponent</th>' +
+          '<th class="sortable" data-col="0" data-type="str">Shared Opponent</th>' +
           '<th class="num sortable" data-col="1" data-type="num">Elo</th>' +
           '<th class="num sortable" data-col="2" data-type="num">' +
             formatCompareHeader(data.repName, data.repVersion, false) + '</th>' +
