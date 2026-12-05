@@ -2941,7 +2941,7 @@ function renderLaddersSection(opts: {
               <th>Ladder</th>
               <th className='num' title='Ranked / total active entries'>Entrants</th>
               <th
-                className='num c-age'
+                className='num'
                 title='Global matches since this ladder last played / starvation limit (4K)'
               >
                 Wait

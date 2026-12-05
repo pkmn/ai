@@ -1754,6 +1754,7 @@ describe('/admin dashboard & API', () => {
       headers: {Cookie: adminCookie},
     })).text();
     expect(html).toContain('>3 runs (1 fail) · 1 activated</span>');
+    expect(html).not.toMatch(/<th[^>]*class="[^"]*c-age[^"]*"[^>]*>\s*Wait\s*<\/th>/);
 
     const snap = await (await fetch(`${baseUrl}/admin.json`, {
       headers: {Cookie: adminCookie},

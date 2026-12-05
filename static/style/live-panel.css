@@ -400,6 +400,17 @@
   }
 }
 
+@media (width < 640px) {
+  td .live-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.2em 0.44em 0.16em;
+    font-size: 0.78em;
+    line-height: 1;
+    vertical-align: 0.08em;
+  }
+}
+
 @media (width < 560px) {
   .pf-full {
     display: none;

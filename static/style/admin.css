@@ -133,6 +133,10 @@ tr.ladder-row {
   cursor: pointer;
 }
 
+tr.ladder-row td {
+  vertical-align: middle;
+}
+
 tr.project-row:hover td,
 tr.ladder-row:hover td {
   background-color: rgb(var(--fg-base) / 4%);
@@ -590,6 +594,10 @@ tr.battle-row.expanded .battle-toggle {
 }
 
 @media (width < 640px) {
+  .ladder-live-pill {
+    vertical-align: 0.08em;
+  }
+
   main {
     max-width: 100%;
     padding: 1.25ch;
