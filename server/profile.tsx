@@ -10,14 +10,20 @@ import {
 } from '../db';
 import type * as db from '../db';
 import {Renderer, header, injectLiveBanner} from '../static/build';
+import * as projects from '../static/projects';
+import * as fmt from '../static/ui/format';
+import * as profileUi from '../static/ui/profile';
 import * as util from '../static/util';
 
 import * as arena from './arena';
+import {bundleClient} from './bundle';
 import * as ratings from './ratings';
 import * as render from './render';
 import * as arenaStats from './stats';
 
 const PROFILE_STYLE = fs.readFileSync(util.root('static', 'style', 'profile.css'), 'utf8');
+const PROFILE_SCRIPT = bundleClient('client-profile');
+const PAGER_SCRIPT = bundleClient('client-pager');
 
 interface VersionDynamicStats {
   rank: string;
@@ -1339,11 +1345,6 @@ function renderHeadToHeadPane(opts: {
   };
 }
 
-function invertCategory(cat: db.RecentMatchView['category']): string {
-  const flip = (c: string) => (c === 'W' ? 'L' : c === 'L' ? 'W' : 'T');
-  return `${flip(cat[0])}${flip(cat[1])}`;
-}
-
 function renderRecentMatchesPane(opts: {
   agentSlug: string;
   ladderKey: string;
@@ -1364,6 +1365,7 @@ function renderRecentMatchesPane(opts: {
     agentLinks,
     nowSec,
   } = opts;
+  const resolveHref = fmt.makeMapHrefResolver(agentLinks);
 
   return (
     <div className={isDefault ? 'profile-pane' : 'profile-pane hide'} data-ladder={ladderKey}>
@@ -1391,75 +1393,14 @@ function renderRecentMatchesPane(opts: {
         {matches.length === 0 ? (
           <tr><td colSpan={5} className='center muted'>No completed matches yet.</td></tr>
         ) : (
-          matches.map((m, idx) => {
-            const weAreP1 = m.p1.slug === agentSlug;
-            const ourSide = weAreP1 ? m.p1 : m.p2;
-            const oppSide = weAreP1 ? m.p2 : m.p1;
-            const ternary = ratings.toTernaryMatchOutcome(m.category);
-            const ourOutcome = weAreP1 ? ternary.p1 : ternary.p2;
-            const ourCat = weAreP1 ? m.category : invertCategory(m.category);
-
-            let resNode: util.Html;
-            if (ourOutcome === 'W') {
-              resNode = (
-                <><span className='yes'>W</span> <span className='muted'>({ourCat})</span></>
-              );
-            } else if (ourOutcome === 'L') {
-              resNode = (
-                <><span className='no'>L</span> <span className='muted'>({ourCat})</span></>
-              );
-            } else {
-              resNode = <>T <span className='muted'>({ourCat})</span></>;
-            }
-
-            const rawOppHref = agentLinks[oppSide.slug];
-            const oppHref = rawOppHref && ladderHash && !rawOppHref.includes('#')
-              ? `${rawOppHref}#${encodeURIComponent(ladderHash)}`
-              : rawOppHref;
-            const rel = render.formatRelativeTime(nowSec, m.completedAt);
-            const detailHtml = render.battleInlineDetailHtml(m, {
-              hideLadder: true,
-              perspectiveSlot: weAreP1 ? 'p1' : 'p2',
-            });
-            const rowCls = idx >= util.TABLE_PAGE_SIZE ? 'battle-row hide' : 'battle-row';
-
-            return (
-              <>
-                <tr
-                  className={rowCls}
-                  data-ver={ourSide.version}
-                  data-opp={oppSide.slug}
-                  tabIndex={0}
-                  aria-expanded='false'
-                >
-                  <td>
-                    <span className='battle-toggle' aria-hidden='true'>{'\u25b8'}</span>
-                    <code>{m.id}</code>
-                  </td>
-                  <td>
-                    <code>{ourSide.version}</code>
-                    {render.renderEloDeltaNode(ourSide)}
-                  </td>
-                  <td>
-                    {util.raw(render.formatAgentLink(oppSide.name, oppHref, false))}{' '}
-                    <code className='muted'>{oppSide.version}</code>
-                    {render.renderEloDeltaNode(oppSide)}
-                  </td>
-                  <td className='center'>{resNode}</td>
-                  <td
-                    className='num muted'
-                    data-ts={m.completedAt}
-                    {...util.localizedTitle([{epoch: m.completedAt}])}
-                  >
-                    {rel}
-                  </td>
-                </tr>
-                <tr className='battle-detail-row hide' data-detail-for={m.id}>
-                  <td colSpan={5}>{util.raw(detailHtml)}</td>
-                </tr>
-              </>
-            );
-          })
+          matches.map((m, idx) => profileUi.renderProfileMatchRowPair({
+            match: m,
+            agentSlug,
+            ladderHash,
+            resolveHref,
+            nowSec,
+            hidden: idx >= util.TABLE_PAGE_SIZE,
+          }))
         )}
       </util.PaginatedTable>
     </div>
@@ -1491,56 +1432,17 @@ function buildProjectMetaRows(
     );
   }
 
-  if (meta?.company) {
-    const companyNode = typeof meta.company === 'string'
-      ? meta.company
-      : meta.company.url
-        ? <a href={meta.company.url} className='subtle'>{meta.company.name}</a>
-        : meta.company.name;
-    rows.push(<tr><td><strong>Company</strong></td><td>{companyNode}</td></tr>);
-  }
-
-  if (meta?.active !== undefined) {
-    const activeNode = Array.isArray(meta.active)
-      ? (meta.active[0] === meta.active[1]
-        ? `${meta.active[0]}`
-        : `${meta.active[0]} – ${meta.active[1]}`)
-      : <>{meta.active} – <em>present</em></>;
-    rows.push(<tr><td><strong>Active</strong></td><td>{activeNode}</td></tr>);
-  }
-
-  if (meta?.license) {
-    rows.push(<tr><td><strong>License</strong></td><td><tt>{meta.license}</tt></td></tr>);
-  } else if (meta?.source) {
-    rows.push(<tr><td><strong>License</strong></td><td>None</td></tr>);
-  }
-
-  if (meta?.source) {
-    const identifier = /^https:\/\/git(hub|lab)\.com\//.test(meta.source)
-      ? meta.source.slice(19)
-      : meta.source;
-    rows.push(
-      <tr>
-        <td><strong>Source</strong></td>
-        <td><a href={meta.source}>{identifier}</a></td>
-      </tr>
-    );
-  }
-
-  if (meta?.engine) {
-    const renderEngine = (e: string | {name: string; url: string}) =>
-      typeof e === 'string' ? e : <a href={e.url} className='subtle'>{e.name}</a>;
-    const engNode = Array.isArray(meta.engine)
-      ? meta.engine.map((e, i) => [i > 0 && ', ', renderEngine(e)])
-      : renderEngine(meta.engine);
-    rows.push(<tr><td><strong>Engine</strong></td><td>{engNode}</td></tr>);
-  }
-
-  if (meta?.language) {
-    const langText = Array.isArray(meta.language)
-      ? meta.language.join(', ')
-      : meta.language;
-    rows.push(<tr><td><strong>Language</strong></td><td>{langText}</td></tr>);
+  if (meta) {
+    for (const row of [
+      projects.renderProjectCompanyRow(meta),
+      projects.renderProjectActiveRow(meta),
+      projects.renderProjectLicenseRow(meta),
+      projects.renderProjectSourceRow(meta),
+      projects.renderProjectEngineRow(meta),
+      projects.renderProjectLanguageRow(meta),
+    ]) {
+      if (row) rows.push(row);
+    }
   }
 
   if (latestEntry) {
@@ -1618,7 +1520,7 @@ function renderTournamentsSection(
       >
         {entries.map((t, idx) => {
           const href = `/arena/tournaments/${encodeURIComponent(t.tournamentId)}/`;
-          const fmt = shortTournamentFormat(t.tournamentFormat, t.bestOf);
+          const formatLabel = shortTournamentFormat(t.tournamentFormat, t.bestOf);
           const isScheduled = t.tournamentStatus === 'scheduled';
           const isRunning = t.tournamentStatus === 'running';
           const isWinner = t.tournamentStatus === 'completed' && t.finalRank === 1;
@@ -1687,7 +1589,7 @@ function renderTournamentsSection(
                   {isWinner || isRunning ? <strong>{t.tournamentName}</strong> : t.tournamentName}
                 </a>
               </td>
-              <td><tt title={fmt.title}>{fmt.label}</tt></td>
+              <td><tt title={formatLabel.title}>{formatLabel.label}</tt></td>
               <td><code>{t.version}</code></td>
               <td>{finishNode}</td>
               <td className='num'>{eloNode}</td>
@@ -1713,911 +1615,6 @@ function renderTournamentsSection(
       </util.PaginatedTable>
     </section>
   );
-}
-
-function buildProfileScript(
-  profileDataMap: Record<string, LadderProfileClientData>,
-  defaultLadderKey: string,
-  agentSlug: string,
-  agentLinks: Readonly<Record<string, string>>
-): string {
-  return `
-  document.addEventListener('DOMContentLoaded', () => {
-    const profileData = ${render.safeInlineJson(profileDataMap)};
-    const agentSlug = ${render.safeInlineJson(agentSlug)};
-    const agentLinks = ${render.safeInlineJson(agentLinks)};
-    const formatTitles = ${render.safeInlineJson(render.FORMAT_TITLES)};
-    const ladderRadios = document.querySelectorAll('input[name="ladder"]');
-    const verSelect = document.getElementById('ver-select');
-    const verPicker = document.getElementById('ver-picker');
-    const verSep = document.getElementById('ver-sep');
-    const oppSelect = document.getElementById('opp-select');
-    const cmpSelect = document.getElementById('cmp-select');
-    const cmpPicker = document.getElementById('cmp-picker');
-    const cmpSummary = document.getElementById('cmp-summary');
-    const reignWrap = document.querySelector('.table-wrap.reign');
-    let reignTbody = document.getElementById('reign-tbody');
-    const ensureReignTbody = () => {
-      if (reignTbody) return reignTbody;
-      const tbl = reignWrap ? reignWrap.querySelector('table') : null;
-      if (!tbl) return null;
-      const tb = document.createElement('tbody');
-      tb.id = 'reign-tbody';
-      tbl.appendChild(tb);
-      reignTbody = tb;
-      return tb;
-    };
-    const hasOwn = Object.prototype.hasOwnProperty;
-    const versionsSec = document.getElementById('versions');
-    const matchupsSec = document.getElementById('matchups');
-    const matchesSec = document.getElementById('matches');
-    const knownLadders = new Set(Array.from(ladderRadios).map(r => r.value));
-    const ladderAliases = Object.create(null);
-    ladderRadios.forEach(r => {
-      ladderAliases[r.value] = r.value;
-    });
-    ladderRadios.forEach(r => {
-      const lid = r.dataset.ladderId;
-      if (lid && !hasOwn.call(ladderAliases, lid)) ladderAliases[lid] = r.value;
-    });
-    ladderRadios.forEach(r => {
-      const slot = r.dataset.ladderSlot;
-      if (slot && !hasOwn.call(ladderAliases, slot)) ladderAliases[slot] = r.value;
-    });
-    const pendingLadderFetches = Object.create(null);
-    let curLad = ${render.safeInlineJson(defaultLadderKey)};
-    let curVer = 'all';
-    let curOpp = 'all';
-    let curCmp = 'none';
-    let matchPage = 1;
-    let matchFetchSeq = 0;
-    let compareFetchSeq = 0;
-    let ladderSwitchSeq = 0;
-    const pageSize = 25;
-    const panePagers = new WeakMap();
-    const initialMatchHtml = Object.create(null);
-    const initialH2hHtml = Object.create(null);
-
-    ${render.buildBattleDetailClientJs()}
-
-    const invertCat = cat => {
-      if (cat === 'WW') return 'LL';
-      if (cat === 'LL') return 'WW';
-      if (cat === 'WT') return 'LT';
-      if (cat === 'TW') return 'TL';
-      if (cat === 'TL') return 'TW';
-      if (cat === 'LT') return 'WT';
-      if (cat === 'WL') return 'LW';
-      if (cat === 'LW') return 'WL';
-      return 'TT';
-    };
-
-    const renderProfileMatchPair = (m, nowSec, expanded) => {
-      const bothOurs = m.p1.slug === agentSlug && m.p2.slug === agentSlug;
-      const weAreP1 = (bothOurs && curVer !== 'all')
-        ? m.p1.version === curVer
-        : m.p1.slug === agentSlug;
-      const ourSide = weAreP1 ? m.p1 : m.p2;
-      const oppSide = weAreP1 ? m.p2 : m.p1;
-      const ourCat = weAreP1 ? m.category : invertCat(m.category);
-      let resHtml;
-      if (ourCat === 'WW' || ourCat === 'WT' || ourCat === 'TW') {
-        resHtml = '<span class="yes">W</span> <span class="muted">(' + esc(ourCat) + ')</span>';
-      } else if (ourCat === 'LL' || ourCat === 'LT' || ourCat === 'TL') {
-        resHtml = '<span class="no">L</span> <span class="muted">(' + esc(ourCat) + ')</span>';
-      } else {
-        resHtml = 'T <span class="muted">(' + esc(ourCat) + ')</span>';
-      }
-
-      const tsTitle = localTimestamp(m.completedAt);
-      const rel = relTime(nowSec, m.completedAt);
-
-      const tr = document.createElement('tr');
-      tr.className = 'battle-row' + (expanded ? ' expanded' : '');
-      tr.dataset.ver = ourSide.version;
-      tr.dataset.opp = oppSide.slug;
-      tr.tabIndex = 0;
-      tr.setAttribute('aria-expanded', expanded ? 'true' : 'false');
-      const ladData = profileData[curLad];
-      const ladHash = (ladData && ladData.ladderHash) || curLad;
-      tr.innerHTML =
-        '<td><span class="battle-toggle" aria-hidden="true">&#9656;</span><code>' +
-        esc(m.id) + '</code></td>' +
-        '<td><code>' + esc(ourSide.version) + '</code>' + formatEloDeltaHtml(ourSide) + '</td>' +
-        '<td>' + renderAgent(oppSide, false, ladHash) + formatEloDeltaHtml(oppSide) + '</td>' +
-        '<td class="center">' + resHtml + '</td>' +
-        '<td class="num muted" title="' + esc(tsTitle) +
-        '" data-ts="' + m.completedAt + '">' + esc(rel) + '</td>';
-
-      const detailTr = document.createElement('tr');
-      detailTr.className = 'battle-detail-row' + (expanded ? '' : ' hide');
-      detailTr.dataset.detailFor = m.id;
-      detailTr.innerHTML = '<td colspan="5">' +
-        renderMatchDetailHtml(m, true, weAreP1 ? 'p1' : 'p2') + '</td>';
-      if (expanded) {
-        const slot = detailTr.querySelector('.battle-detail[data-match-id]');
-        if (slot) void loadRowReplay(slot, 1);
-      }
-      return [tr, detailTr];
-    };
-
-    const renderMatchesList = (tbody, matches, nowSec) => {
-      if (!tbody) return;
-      if (!matches || matches.length === 0) {
-        if (curVer !== 'all' || curOpp !== 'all') {
-          tbody.innerHTML =
-            '<tr class="empty-filter-row"><td colspan="5" class="center muted">' +
-            'No matching battles.</td></tr>';
-        } else {
-          tbody.innerHTML =
-            '<tr><td colspan="5" class="center muted">No completed matches yet.</td></tr>';
-        }
-        return;
-      }
-      const frag = document.createDocumentFragment();
-      for (const m of matches) {
-        const pair = renderProfileMatchPair(m, nowSec, false);
-        frag.appendChild(pair[0]);
-        frag.appendChild(pair[1]);
-      }
-      tbody.innerHTML = '';
-      tbody.appendChild(frag);
-    };
-
-    ${util.UPDATE_TABLE_PAGER_SCRIPT}
-
-    const updatePagerControls = (pager, page, total) => {
-      updateTablePager(pager, page, total, pageSize);
-    };
-
-    const wireVersionsOrMatchupsPane = pane => {
-      const pager = pane.querySelector('.pager[data-table-pager]');
-      if (!pane.querySelector('tbody') || !pager) return;
-      let page = 1;
-      const apply = () => {
-        const curTbody = pane.querySelector('tbody');
-        if (!curTbody) return;
-        const rows = Array.from(curTbody.querySelectorAll('tr:not(.battle-detail-row)'));
-        const total = rows.length;
-        const totalPages = Math.max(1, Math.ceil(total / pageSize));
-        if (page > totalPages) page = totalPages;
-        if (page < 1) page = 1;
-        const start = (page - 1) * pageSize;
-        rows.forEach((row, idx) => {
-          const hidden = idx < start || idx >= start + pageSize;
-          row.classList.toggle('hide', hidden);
-          const detail = row.nextElementSibling;
-          if (hidden && detail && detail.classList.contains('battle-detail-row')) {
-            row.classList.remove('expanded');
-            row.setAttribute('aria-expanded', 'false');
-            detail.classList.add('hide');
-          }
-        });
-        updatePagerControls(pager, page, total);
-      };
-      const prevBtn = pager.querySelector('[data-pager-prev]');
-      const nextBtn = pager.querySelector('[data-pager-next]');
-      if (prevBtn) {
-        prevBtn.addEventListener('click', () => {
-          if (page > 1) {
-            page--;
-            apply();
-          }
-        });
-      }
-      if (nextBtn) {
-        nextBtn.addEventListener('click', () => {
-          page++;
-          apply();
-        });
-      }
-      panePagers.set(pane, {
-        reset: () => {
-          page = 1;
-          apply();
-        },
-      });
-    };
-
-    const wireH2hTable = table => {
-      const headers = table.querySelectorAll('th.sortable');
-      let sortCol = -1;
-      let sortAsc = false;
-      headers.forEach(th => th.addEventListener('click', () => {
-        const col = Number(th.dataset.col);
-        const isNum = th.dataset.type === 'num';
-        sortAsc = sortCol === col ? !sortAsc : !isNum;
-        sortCol = col;
-        const tbody = table.querySelector('tbody');
-        const rows = Array.from(tbody.querySelectorAll('tr'));
-        rows.sort((a, b) => {
-          const av = a.children[col].dataset.val || '';
-          const bv = b.children[col].dataset.val || '';
-          const cmp = isNum ? Number(av) - Number(bv) : av.localeCompare(bv);
-          if (cmp !== 0) return sortAsc ? cmp : -cmp;
-          return (a.children[0].textContent || '').localeCompare(b.children[0].textContent || '');
-        });
-        rows.forEach(row => tbody.appendChild(row));
-        const pane = table.closest('.profile-pane');
-        const ctrl = pane ? panePagers.get(pane) : undefined;
-        if (ctrl) ctrl.reset();
-      }));
-    };
-
-    document.querySelectorAll('#versions .profile-pane, #matchups .profile-pane, #tournaments')
-      .forEach(wireVersionsOrMatchupsPane);
-    document.querySelectorAll('.h2h-table').forEach(wireH2hTable);
-
-    const captureDefaultH2h = ladKey => {
-      if (initialH2hHtml[ladKey] || !matchupsSec) return;
-      const tbl = matchupsSec.querySelector(
-        '.profile-pane[data-ladder="' + ladKey + '"] .h2h-table'
-      );
-      if (tbl) initialH2hHtml[ladKey] = tbl.innerHTML;
-    };
-    captureDefaultH2h(curLad);
-
-    const applyCompare = async targetKey => {
-      curCmp = targetKey || 'none';
-      const seq = ++compareFetchSeq;
-      const fetchLad = curLad;
-      const ladData = profileData[curLad];
-      const pane = matchupsSec
-        ? matchupsSec.querySelector('.profile-pane[data-ladder="' + curLad + '"]')
-        : null;
-      const tbl = pane ? pane.querySelector('.h2h-table') : null;
-      if (!tbl || !ladData) {
-        if (cmpSummary) {
-          cmpSummary.innerHTML = '';
-          cmpSummary.classList.add('hide');
-        }
-        return;
-      }
-      captureDefaultH2h(curLad);
-      if (curCmp === 'none') {
-        if (initialH2hHtml[curLad]) {
-          tbl.innerHTML = initialH2hHtml[curLad];
-          wireH2hTable(tbl);
-        }
-        if (cmpSummary) {
-          cmpSummary.innerHTML = '';
-          cmpSummary.classList.add('hide');
-        }
-        const ctrl = panePagers.get(pane);
-        if (ctrl) ctrl.reset();
-        tbl.querySelectorAll('tr.opp-row').forEach(row => {
-          row.classList.toggle('active-opp', curOpp !== 'all' && row.dataset.opp === curOpp);
-        });
-        return;
-      }
-
-      let data = null;
-      try {
-        const url = '/projects/' + encodeURIComponent(agentSlug) +
-          '/compare.json?ladder=' + encodeURIComponent(fetchLad) +
-          '&target=' + encodeURIComponent(curCmp);
-        const res = await fetch(url, {
-          cache: 'no-cache',
-          headers: {Accept: 'application/json'},
-        });
-        if (res.ok) data = await res.json();
-      } catch {}
-      if (seq !== compareFetchSeq || curLad !== fetchLad || curCmp !== targetKey || !data) {
-        return;
-      }
-
-      const shared = (data.shared || []).map(opp => ({
-        opp,
-        edge: opp.rep.scorePct - opp.target.scorePct,
-      }));
-      const dElo = data.repElo - data.targetElo;
-      const seDiff = typeof data.diffSe === 'number'
-        ? data.diffSe
-        : Math.sqrt(data.repSe * data.repSe + data.targetSe * data.targetSe);
-      const ciDiff = Math.round(1.96 * seDiff);
-      const dEloStr = (dElo >= 0 ? '+' : '') + dElo + ' ±' + ciDiff + ' Elo';
-      const summaryParts = [
-        'vs. <strong>' + esc(data.targetLabel) + '</strong>: <strong>' + esc(dEloStr) + '</strong>',
-      ];
-      if (typeof data.los === 'number') {
-        summaryParts.push('LOS <strong>' + data.los.toFixed(1) + '%</strong>');
-      }
-      if (data.direct) {
-        const d = data.direct;
-        summaryParts.push(
-          'Direct ' + d.wins + '–' + d.ties + '–' + d.losses +
-          ' (' + d.scorePct.toFixed(1) + '%)'
-        );
-      }
-      let bodyHtml = '';
-      let footHtml = '';
-      if (shared.length > 0) {
-        const meanA = shared.reduce((s, r) => s + r.opp.rep.scorePct, 0) / shared.length;
-        const meanB = shared.reduce((s, r) => s + r.opp.target.scorePct, 0) / shared.length;
-        const meanEdge = meanA - meanB;
-        const eSign = meanEdge >= 0 ? '+' : '';
-        const eCls = meanEdge >= 3 ? 'yes' : (meanEdge <= -3 ? 'no' : '');
-        const eHtml = eCls
-          ? '<span class="' + eCls + '">' + eSign + meanEdge.toFixed(1) + '%</span>'
-          : (eSign + meanEdge.toFixed(1) + '%');
-        summaryParts.push(
-          'Common opp ' + eHtml + ' (' + shared.length + ' shared)'
-        );
-
-        bodyHtml = shared.map(r => {
-          const opp = r.opp;
-          const a = opp.rep;
-          const b = opp.target;
-          const nA = a.wins + a.ties + a.losses;
-          const nB = b.wins + b.ties + b.losses;
-          const oppLink = opp.href
-            ? '<a href="' + esc(opp.href) + '" class="subtle"><strong>' +
-              esc(opp.name) + '</strong></a>'
-            : '<strong>' + esc(opp.name) + '</strong>';
-          const edgeStr = (r.edge >= 0 ? '+' : '') + r.edge.toFixed(1) + '%';
-          const edgeCls = r.edge >= 3 ? 'yes' : (r.edge <= -3 ? 'no' : '');
-          const edgeHtml = edgeCls
-            ? '<span class="' + edgeCls + '">' + edgeStr + '</span>'
-            : edgeStr;
-          const aHtml = a.scorePct >= 50
-            ? '<strong>' + a.scorePct.toFixed(1) + '%</strong>'
-            : (a.scorePct.toFixed(1) + '%');
-          const bHtml = b.scorePct >= 50
-            ? '<strong>' + b.scorePct.toFixed(1) + '%</strong>'
-            : (b.scorePct.toFixed(1) + '%');
-          const activeCls = curOpp !== 'all' && opp.slug === curOpp ? ' active-opp' : '';
-          return '<tr class="opp-row' + activeCls + '" data-opp="' + esc(opp.slug) +
-            '" title="Click to filter Matches vs. ' + esc(opp.name) + '">' +
-            '<td data-val="' + esc(opp.name) + '">' + oppLink +
-              ' <code class="muted">' + esc(opp.version) + '</code></td>' +
-            '<td class="num" data-val="' + opp.elo + '">' + opp.elo +
-              ' <span class="muted">±' + opp.ci + '</span></td>' +
-            '<td class="num" data-val="' + a.scorePct.toFixed(1) + '" title="' +
-              a.wins + '–' + a.ties + '–' + a.losses + '">' + aHtml +
-              ' <span class="muted">(' + nA + ')</span></td>' +
-            '<td class="num" data-val="' + b.scorePct.toFixed(1) + '" title="' +
-              b.wins + '–' + b.ties + '–' + b.losses + '">' + bHtml +
-              ' <span class="muted">(' + nB + ')</span></td>' +
-            '<td class="num" data-val="' + r.edge.toFixed(1) + '">' + edgeHtml + '</td>' +
-          '</tr>';
-        }).join('');
-        footHtml =
-          '<tfoot><tr class="h2h-mean-row">' +
-            '<td colspan="2">Mean <span class="muted">(' + shared.length + ' shared)</span></td>' +
-            '<td class="num">' + meanA.toFixed(1) + '%</td>' +
-            '<td class="num">' + meanB.toFixed(1) + '%</td>' +
-            '<td class="num">' + eHtml + '</td>' +
-          '</tr></tfoot>';
-      } else {
-        bodyHtml =
-          '<tr><td colspan="5" class="muted empty-state">No shared opponents yet.</td></tr>';
-      }
-      const formatCompareHeader = (name, version, retired) =>
-        esc(name) +
-        ' <code class="muted">' + esc(version) + '</code>' +
-        (retired ? ' <span class="muted">(retired)</span>' : '');
-      tbl.innerHTML =
-        '<thead><tr>' +
-          '<th class="sortable" data-col="0" data-type="str">Shared Opponent</th>' +
-          '<th class="num sortable" data-col="1" data-type="num">Elo</th>' +
-          '<th class="num sortable" data-col="2" data-type="num">' +
-            formatCompareHeader(data.repName, data.repVersion, false) + '</th>' +
-          '<th class="num sortable" data-col="3" data-type="num">' +
-            formatCompareHeader(data.targetName, data.targetVersion, data.targetRetired) +
-          '</th>' +
-          '<th class="num sortable" data-col="4" data-type="num" title="Score A - Score B">' +
-            'Edge</th>' +
-        '</tr></thead><tbody>' + bodyHtml + '</tbody>' + footHtml;
-      wireH2hTable(tbl);
-      if (cmpSummary) {
-        cmpSummary.innerHTML = summaryParts.join(' <span class="muted">·</span> ');
-        cmpSummary.classList.remove('hide');
-      }
-      const ctrl = panePagers.get(pane);
-      if (ctrl) ctrl.reset();
-    };
-
-    const applyMatchesPager = async scrollMatches => {
-      const ladData = profileData[curLad];
-      const activeMatchPane = document.querySelector(
-        '#matches .profile-pane[data-ladder="' + curLad + '"]'
-      );
-      if (!ladData || !activeMatchPane) return;
-      const tbody = activeMatchPane.querySelector('tbody');
-      const pager = activeMatchPane.querySelector('.pager[data-table-pager]');
-      const vCounts = (ladData.oppCounts && ladData.oppCounts[curVer]) ||
-        (ladData.oppCounts && ladData.oppCounts.all) ||
-        Object.create(null);
-
-      if (oppSelect) {
-        Array.from(oppSelect.options).forEach(opt => {
-          const count = opt.value === 'all' ? (vCounts.all || 0) : (vCounts[opt.value] || 0);
-          const idx = opt.textContent.lastIndexOf(' (');
-          if (idx >= 0) {
-            opt.textContent = opt.textContent.slice(0, idx) + ' (' + count + ')';
-          }
-        });
-      }
-
-      const expectedTotal = curOpp === 'all' ? (vCounts.all || 0) : (vCounts[curOpp] || 0);
-      const totalPages = Math.max(1, Math.ceil(expectedTotal / pageSize));
-      if (matchPage > totalPages) matchPage = totalPages;
-      if (matchPage < 1) matchPage = 1;
-
-      const seq = ++matchFetchSeq;
-
-      if (curVer === 'all' && curOpp === 'all' && matchPage === 1 && initialMatchHtml[curLad]) {
-        if (tbody) tbody.innerHTML = initialMatchHtml[curLad];
-        updatePagerControls(pager, 1, expectedTotal);
-        if (scrollMatches && matchesSec) matchesSec.scrollIntoView();
-        return;
-      }
-
-      if (expectedTotal === 0) {
-        renderMatchesList(tbody, [], Math.floor(Date.now() / 1000));
-        updatePagerControls(pager, 1, 0);
-        if (scrollMatches && matchesSec) matchesSec.scrollIntoView();
-        return;
-      }
-
-      updatePagerControls(pager, matchPage, expectedTotal);
-
-      try {
-        let qs = '?ladder=' + encodeURIComponent(ladData.ladderId) +
-          '&agent=' + encodeURIComponent(agentSlug) +
-          '&page=' + matchPage +
-          '&limit=' + pageSize;
-        if (curVer !== 'all') qs += '&version=' + encodeURIComponent(curVer);
-        if (curOpp !== 'all') qs += '&vs=' + encodeURIComponent(curOpp);
-        const res = await fetch('/api/battles.json' + qs, {
-          cache: 'no-cache',
-          headers: {Accept: 'application/json'},
-        });
-        if (!res.ok) return;
-        const data = await res.json();
-        if (seq !== matchFetchSeq) return;
-        renderMatchesList(tbody, data.matches || [], Math.floor(Date.now() / 1000));
-        const total = data.total !== undefined ? data.total : expectedTotal;
-        updatePagerControls(pager, data.page || matchPage, total);
-        if (scrollMatches && matchesSec) matchesSec.scrollIntoView();
-      } catch {}
-    };
-
-    const wireMatchesPane = pane => {
-      const lad = pane.dataset.ladder;
-      const tbody = pane.querySelector('tbody');
-      if (lad && tbody) {
-        initialMatchHtml[lad] = tbody.innerHTML;
-      }
-      const pager = pane.querySelector('.pager[data-table-pager]');
-      if (!pager) return;
-      const prevBtn = pager.querySelector('[data-pager-prev]');
-      const nextBtn = pager.querySelector('[data-pager-next]');
-      if (prevBtn) {
-        prevBtn.addEventListener('click', () => {
-          if (matchPage > 1) {
-            matchPage--;
-            void applyMatchesPager(true);
-          }
-        });
-      }
-      if (nextBtn) {
-        nextBtn.addEventListener('click', () => {
-          matchPage++;
-          void applyMatchesPager(true);
-        });
-      }
-    };
-
-    document.querySelectorAll('#matches .profile-pane').forEach(wireMatchesPane);
-
-    const syncUrl = hashOverride => {
-      if (!history.replaceState) return;
-      const url = new URL(location.href);
-      if (curVer && curVer !== 'all') {
-        url.searchParams.set('v', curVer);
-      } else {
-        url.searchParams.delete('v');
-      }
-      if (curOpp && curOpp !== 'all') {
-        url.searchParams.set('vs', curOpp);
-      } else {
-        url.searchParams.delete('vs');
-      }
-      const nextHash = hashOverride !== undefined ? hashOverride : location.hash;
-      history.replaceState(null, '', url.pathname + url.search + nextHash);
-    };
-
-    const applyStats = ver => {
-      curVer = ver || 'all';
-      matchPage = 1;
-      const ladData = profileData[curLad];
-      if (!ladData) return;
-      const s = ladData.vstats[curVer] || ladData.vstats.all;
-      if (s) {
-        const rankEl = document.getElementById('stat-rank');
-        rankEl.innerHTML = s.rank;
-        pkmnTime.localize(rankEl);
-        document.getElementById('stat-elo').innerHTML = s.elo;
-        document.getElementById('stat-gxe').innerHTML = s.gxe;
-        const peakEl = document.getElementById('stat-peak');
-        peakEl.innerHTML = s.peak;
-        pkmnTime.localize(peakEl);
-        document.getElementById('stat-record').innerHTML = s.record;
-        document.getElementById('stat-streak').innerHTML = s.streak;
-        document.getElementById('stat-telemetry').innerHTML = s.telemetry;
-      }
-      const poolEl = document.getElementById('profile-pool');
-      if (poolEl) {
-        const poolHtml = ladData.pool
-          ? (ladData.pool[curVer] !== undefined ? ladData.pool[curVer] : (ladData.pool.all || ''))
-          : '';
-        poolEl.innerHTML = poolHtml;
-        poolEl.classList.toggle('hide', !poolHtml);
-      }
-      const reignHtml = ladData.reign
-        ? (ladData.reign[curVer] !== undefined ? ladData.reign[curVer] : (ladData.reign.all || ''))
-        : '';
-      const tbody = reignHtml ? ensureReignTbody() : reignTbody;
-      if (tbody) {
-        tbody.innerHTML = reignHtml;
-      }
-      if (reignWrap) {
-        reignWrap.classList.toggle('hide', !reignHtml);
-      }
-      void applyMatchesPager(false);
-      if (matchupsSec) {
-        matchupsSec.querySelectorAll('tr.opp-row').forEach(row => {
-          row.classList.toggle('active-opp', curOpp !== 'all' && row.dataset.opp === curOpp);
-        });
-      }
-    };
-
-    const appendPaneHtml = (sec, html) => {
-      if (!sec || !html) return null;
-      const tmp = document.createElement('div');
-      tmp.innerHTML = html;
-      const pane = tmp.firstElementChild;
-      if (!pane) return null;
-      sec.appendChild(pane);
-      return pane;
-    };
-
-    const mountLadderPayload = (ladKey, payload) => {
-      if (hasOwn.call(profileData, ladKey)) return;
-      if (payload.agentLinks) {
-        for (const k of Object.keys(payload.agentLinks)) {
-          if (!hasOwn.call(agentLinks, k)) agentLinks[k] = payload.agentLinks[k];
-        }
-      }
-      profileData[ladKey] = payload.clientData;
-      const vPane = appendPaneHtml(versionsSec, payload.versionsPaneHtml);
-      if (vPane) {
-        pkmnTime.localize(vPane);
-        wireVersionsOrMatchupsPane(vPane);
-      }
-      const hPane = appendPaneHtml(matchupsSec, payload.matchupsPaneHtml);
-      if (hPane) {
-        pkmnTime.localize(hPane);
-        wireVersionsOrMatchupsPane(hPane);
-        hPane.querySelectorAll('.h2h-table').forEach(wireH2hTable);
-      }
-      const mPane = appendPaneHtml(matchesSec, payload.matchesPaneHtml);
-      if (mPane) {
-        pkmnTime.localize(mPane);
-        wireMatchesPane(mPane);
-      }
-    };
-
-    const showLadder = ladKey => {
-      const ladData = profileData[ladKey];
-      if (!ladData) return;
-      curLad = ladKey;
-      curVer = 'all';
-      curOpp = 'all';
-      ladderRadios.forEach(r => {
-        r.checked = r.value === ladKey;
-      });
-      document.querySelectorAll('.profile-pane').forEach(p => {
-        const isCurrent = p.dataset.ladder === ladKey;
-        p.classList.toggle('hide', !isCurrent);
-        if (isCurrent) {
-          const ctrl = panePagers.get(p);
-          if (ctrl) ctrl.reset();
-        }
-      });
-      if (matchupsSec) {
-        const mp = matchupsSec.querySelector('.profile-pane[data-ladder="' + ladKey + '"]');
-        matchupsSec.classList.toggle('hide', !mp || mp.dataset.empty === 'true');
-      }
-      if (verSelect) {
-        verSelect.innerHTML = ladData.optionsHtml;
-        verSelect.value = 'all';
-      }
-      if (verPicker) verPicker.classList.toggle('hide', !ladData.multiVersion);
-      if (verSep) verSep.classList.toggle('hide', !ladData.multiVersion);
-      if (oppSelect && ladData.oppOptionsHtml) {
-        oppSelect.innerHTML = ladData.oppOptionsHtml;
-        oppSelect.value = 'all';
-      }
-      curCmp = 'none';
-      if (cmpSelect) {
-        cmpSelect.innerHTML = ladData.compareOptionsHtml || '<option value="none">None</option>';
-        cmpSelect.value = 'none';
-      }
-      if (cmpPicker) cmpPicker.classList.toggle('hide', !ladData.hasCompare);
-      void applyCompare('none');
-      applyStats('all');
-    };
-
-    const applyLadder = async ladKey => {
-      if (!knownLadders.has(ladKey)) return false;
-      const seq = ++ladderSwitchSeq;
-      if (hasOwn.call(profileData, ladKey)) {
-        showLadder(ladKey);
-        return true;
-      }
-      ladderRadios.forEach(r => {
-        if (r.value === ladKey) r.checked = true;
-      });
-      try {
-        if (!pendingLadderFetches[ladKey]) {
-          const url = '/projects/' + encodeURIComponent(agentSlug) +
-            '/ladders/' + encodeURIComponent(ladKey) + '.json';
-          pendingLadderFetches[ladKey] = fetch(url, {
-            cache: 'no-cache',
-            headers: {Accept: 'application/json'},
-          }).then(res => (res.ok ? res.json() : null)).finally(() => {
-            delete pendingLadderFetches[ladKey];
-          });
-        }
-        const payload = await pendingLadderFetches[ladKey];
-        if (payload && payload.clientData) {
-          mountLadderPayload(ladKey, payload);
-        }
-      } catch {}
-      if (seq !== ladderSwitchSeq) return false;
-      if (!hasOwn.call(profileData, ladKey)) {
-        ladderRadios.forEach(r => {
-          r.checked = r.value === curLad;
-        });
-        return false;
-      }
-      showLadder(ladKey);
-      return true;
-    };
-
-    if (verSelect) {
-      verSelect.addEventListener('change', () => {
-        applyStats(verSelect.value);
-        syncUrl();
-      });
-    }
-
-    if (oppSelect) {
-      oppSelect.addEventListener('change', () => {
-        curOpp = oppSelect.value || 'all';
-        applyStats(curVer);
-        syncUrl();
-      });
-    }
-
-    if (cmpSelect) {
-      cmpSelect.addEventListener('change', () => {
-        void applyCompare(cmpSelect.value || 'none');
-      });
-    }
-
-    ladderRadios.forEach(r => r.addEventListener('change', () => {
-      void applyLadder(r.value).then(ok => {
-        if (ok && curLad === r.value) syncUrl('#' + r.value);
-      });
-    }));
-
-    const applyHash = async () => {
-      if (!location.hash) return;
-      let hashKey = '';
-      try {
-        hashKey = decodeURIComponent(location.hash.slice(1)).toLowerCase();
-      } catch {
-        return;
-      }
-      const targetLad = hasOwn.call(ladderAliases, hashKey) ? ladderAliases[hashKey] : '';
-      if (targetLad) {
-        await applyLadder(targetLad);
-      }
-    };
-    window.addEventListener('hashchange', () => { void applyHash(); });
-
-    const applyInitParams = () => {
-      const params = new URLSearchParams(location.search);
-      let changed = false;
-      const initVer = params.get('v');
-      if (initVer && verSelect) {
-        const matchVer = Array.from(verSelect.options).find(o => o.value === initVer);
-        if (matchVer) {
-          curVer = initVer;
-          verSelect.value = initVer;
-          changed = true;
-        }
-      }
-      const initVs = params.get('vs');
-      if (initVs && oppSelect) {
-        const matchOpt = Array.from(oppSelect.options).find(o => o.value === initVs);
-        if (matchOpt) {
-          curOpp = initVs;
-          oppSelect.value = initVs;
-          changed = true;
-        }
-      }
-      if (changed) applyStats(curVer);
-    };
-    if (location.hash) {
-      void applyHash().then(applyInitParams);
-    } else {
-      applyInitParams();
-    }
-
-    if (versionsSec) {
-      const toggleVersionRow = row => {
-        const detail = row.nextElementSibling;
-        if (!detail || !detail.classList.contains('battle-detail-row')) return;
-        const open = !detail.classList.toggle('hide');
-        row.classList.toggle('expanded', open);
-        row.setAttribute('aria-expanded', open ? 'true' : 'false');
-      };
-      versionsSec.addEventListener('click', e => {
-        if (e.target.closest('a,button,th,input,label')) return;
-        const row = e.target.closest('tr.battle-row[data-vrow]');
-        if (row) toggleVersionRow(row);
-      });
-      versionsSec.addEventListener('keydown', e => {
-        if (e.key !== 'Enter' && e.key !== ' ') return;
-        if (e.target.closest('a,button,th,input,label')) return;
-        const row = e.target.closest('tr.battle-row[data-vrow]');
-        if (!row) return;
-        e.preventDefault();
-        toggleVersionRow(row);
-      });
-      versionsSec.addEventListener('input', e => {
-        const inp = e.target && e.target.closest ? e.target.closest('.precision-ci-input') : null;
-        if (!inp) return;
-        const line = inp.closest('.precision-custom-line');
-        const out = line ? line.querySelector('.precision-custom-out') : null;
-        if (!out) return;
-        const ciVal = Number(inp.value);
-        if (!Number.isFinite(ciVal) || ciVal < 5 || ciVal > 350) {
-          out.innerHTML = '<span class="muted">—</span>';
-          return;
-        }
-        const seNow = Number(inp.dataset.se) || 350;
-        const info = Number(inp.dataset.info) || 4.2e-5;
-        const rate = Number(inp.dataset.rate) || 0;
-        const nowTs = Number(inp.dataset.now) || Math.floor(Date.now() / 1000);
-        const seT = Math.max(1, ciVal / 1.96);
-        if (seNow <= seT) {
-          out.innerHTML = '<span class="yes">Reached</span>';
-          return;
-        }
-        const precT = 1 / (seT * seT);
-        let need = 0;
-        let estDays = null;
-        const rawCurve = inp.dataset.curve || '';
-        const pts = rawCurve ? rawCurve.split(';').map(s => {
-          const p = s.split(',');
-          return {se: Number(p[0]), m: Number(p[1]), d: p[2] === '' ? null : Number(p[2])};
-        }).filter(pt => Number.isFinite(pt.se) && Number.isFinite(pt.m)) : [];
-        if (pts.length > 1) {
-          let hit = false;
-          for (let i = 1; i < pts.length; i++) {
-            const prev = pts[i - 1], curr = pts[i];
-            if (curr.se <= seT) {
-              const p0 = 1 / Math.max(1, prev.se * prev.se);
-              const p1 = 1 / Math.max(1, curr.se * curr.se);
-              const f = p1 > p0 ? Math.max(0, Math.min(1, (precT - p0) / (p1 - p0))) : 1;
-              need = Math.max(1, Math.ceil(prev.m + f * (curr.m - prev.m)));
-              if (prev.d !== null && curr.d !== null) estDays = prev.d + f * (curr.d - prev.d);
-              hit = true;
-              break;
-            }
-          }
-          if (!hit) {
-            const last = pts[pts.length - 1];
-            const precLast = 1 / Math.max(1, last.se * last.se);
-            const extra = precT > precLast
-              ? Math.ceil((precT - precLast) / Math.max(1e-6, info))
-              : 0;
-            need = last.m + extra;
-            if (last.d !== null && rate > 0) estDays = last.d + extra / rate;
-          }
-        } else {
-          const precNow = 1 / Math.max(1, seNow * seNow);
-          need = precT > precNow ? Math.ceil((precT - precNow) / Math.max(1e-6, info)) : 0;
-          if (rate > 0 && need > 0) estDays = need / rate;
-        }
-        if (need <= 0) {
-          out.innerHTML = '<span class="yes">Reached</span>';
-          return;
-        }
-        let html = '<strong>+' + need + '</strong>';
-        if (estDays !== null && Number.isFinite(estDays) && estDays > 0) {
-          const estEpoch = nowTs + Math.round(estDays * 86400);
-          const d = new Date(estEpoch * 1000);
-          const pad2 = n => (n < 10 ? '0' : '') + n;
-          const dateStr = d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
-          html += ' <span class="muted">(' + esc(dateStr) + ')</span>';
-        }
-        out.innerHTML = html;
-      });
-    }
-
-    if (matchupsSec) {
-      matchupsSec.addEventListener('click', e => {
-        if (e.target.closest('a') || e.target.closest('th')) return;
-        const row = e.target.closest('tr.opp-row');
-        if (!row || !row.dataset.opp) return;
-        const nextOpp = curOpp === row.dataset.opp ? 'all' : row.dataset.opp;
-        curOpp = nextOpp;
-        if (oppSelect) oppSelect.value = nextOpp;
-        applyStats(curVer);
-        syncUrl();
-        if (nextOpp !== 'all' && matchesSec) {
-          matchesSec.scrollIntoView({behavior: 'smooth'});
-        }
-      });
-    }
-
-    if (matchesSec) {
-      const toggleMatchRow = row => {
-        const detail = row.nextElementSibling;
-        if (!detail || !detail.classList.contains('battle-detail-row')) return;
-        const open = !detail.classList.toggle('hide');
-        row.classList.toggle('expanded', open);
-        row.setAttribute('aria-expanded', open ? 'true' : 'false');
-        if (open) {
-          const slot = detail.querySelector('.battle-detail[data-match-id]');
-          if (slot && !slot._loadedLogUrl) {
-            void loadRowReplay(slot, 1);
-          }
-        }
-      };
-      matchesSec.addEventListener('click', e => {
-        const replayLink = e.target.closest('a[data-replay-log]');
-        if (replayLink) {
-          const detailRow = replayLink.closest('tr.battle-detail-row');
-          const slot = detailRow
-            ? detailRow.querySelector('.battle-detail[data-match-id]')
-            : undefined;
-          if (slot) {
-            e.preventDefault();
-            const gNum = Number(replayLink.getAttribute('data-replay-game')) || 1;
-            void loadRowReplay(slot, gNum);
-            return;
-          }
-        }
-        if (e.target.closest('a')) return;
-        const row = e.target.closest('tr.battle-row');
-        if (row) toggleMatchRow(row);
-      });
-      matchesSec.addEventListener('keydown', e => {
-        if (e.key !== 'Enter' && e.key !== ' ') return;
-        const row = e.target.closest('tr.battle-row');
-        if (row && e.target === row) {
-          e.preventDefault();
-          toggleMatchRow(row);
-        }
-      });
-    }
-
-    setInterval(() => {
-      const nowSec = Math.floor(Date.now() / 1000);
-      document.querySelectorAll('td[data-ts]').forEach(el => {
-        const ts = Number(el.getAttribute('data-ts'));
-        if (ts > 0) el.textContent = relTime(nowSec, ts);
-      });
-    }, 30000);
-  });
-`;
 }
 
 export interface AgentProfileDocument {
@@ -3500,7 +2497,7 @@ export function renderAgentProfileHtml(opts: {
         </section>
 
         {tournamentEntries.length > util.TABLE_PAGE_SIZE && (
-          <script>{util.TABLE_PAGER_SCRIPT}</script>
+          <script>{util.raw(PAGER_SCRIPT)}</script>
         )}
       </>
     );
@@ -3666,9 +2663,15 @@ export function renderAgentProfileHtml(opts: {
         {defaultBundle.matchesPane}
       </section>
 
-      <script>
-        {buildProfileScript(profileDataMap, defaultLadderKey, agent.slug, defaultBundle.agentLinks)}
+      <script id='profile-init' type='application/json'>
+        {util.raw(util.safeJson({
+          profileData: profileDataMap,
+          defaultLadderKey,
+          agentSlug: agent.slug,
+          agentLinks: defaultBundle.agentLinks,
+        }))}
       </script>
+      <script>{util.raw(PROFILE_SCRIPT)}</script>
     </>
   );
 

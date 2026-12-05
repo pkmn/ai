@@ -6,7 +6,7 @@ import {html} from 'site';
 import * as yaml from 'yaml';
 
 import {cite, header, style} from './build';
-import {EXT_ICON, raw, slugify} from './util';
+import {EXT_ICON, Html, raw, slugify} from './util';
 
 export interface ArenaBadge {
   slot: string;
@@ -106,6 +106,85 @@ const RANKING = [
 // eslint-disable-next-line max-len
 const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$/;
 
+export function renderProjectCompanyRow(project: Pick<Project, 'company'>): Html | undefined {
+  if (!project.company) return undefined;
+  return (
+    <tr>
+      <td><strong>Company</strong></td>
+      <td>
+        {typeof project.company === 'string'
+          ? project.company
+          : project.company.url
+            ? <a href={project.company.url} className='subtle'>{project.company.name}</a>
+            : project.company.name}
+      </td>
+    </tr>
+  );
+}
+
+export function renderProjectActiveRow(
+  project: Partial<Pick<Project, 'active'>>
+): Html | undefined {
+  if (project.active === undefined) return undefined;
+  const active = Array.isArray(project.active)
+    ? (project.active[0] === project.active[1]
+      ? `${project.active[0]}`
+      : `${project.active[0]} – ${project.active[1]}`)
+    : <>{project.active} – <em>present</em></>;
+  return <tr><td><strong>Active</strong></td><td>{active}</td></tr>;
+}
+
+export function renderProjectLicenseRow(
+  project: Pick<Project, 'license' | 'source'>
+): Html | undefined {
+  if (project.license) {
+    return <tr><td><strong>License</strong></td><td><tt>{project.license}</tt></td></tr>;
+  }
+  if (project.source) return <tr><td><strong>License</strong></td><td>None</td></tr>;
+  return undefined;
+}
+
+export function renderProjectSourceRow(project: Pick<Project, 'source'>): Html | undefined {
+  if (!project.source) return undefined;
+  const identifier = /^https:\/\/git(hub|lab)\.com\//.test(project.source)
+    ? project.source.slice(19)
+    : project.source;
+  return (
+    <tr>
+      <td><strong>Source</strong></td>
+      <td><a href={project.source}>{identifier}</a></td>
+    </tr>
+  );
+}
+
+export function renderProjectEngineRow(project: Pick<Project, 'engine'>): Html | undefined {
+  if (!project.engine) return undefined;
+  const renderEngine = (e: string | {name: string; url: string}) =>
+    typeof e === 'string' ? e : <a href={e.url} className='subtle'>{e.name}</a>;
+  return (
+    <tr>
+      <td><strong>Engine</strong></td>
+      <td>
+        {Array.isArray(project.engine)
+          ? project.engine.map((e, idx) => <>{idx > 0 && ', '}{renderEngine(e)}</>)
+          : renderEngine(project.engine)}
+      </td>
+    </tr>
+  );
+}
+
+export function renderProjectLanguageRow(project: Pick<Project, 'language'>): Html | undefined {
+  if (!project.language) return undefined;
+  return (
+    <tr>
+      <td><strong>Language</strong></td>
+      <td>
+        {Array.isArray(project.language) ? project.language.join(', ') : project.language}
+      </td>
+    </tr>
+  );
+}
+
 const ProjectCard = ({project, bibliography, arenaInfo}: {
   project: Project;
   bibliography: {[key: string]: bibtex.Entry};
@@ -120,14 +199,6 @@ const ProjectCard = ({project, bibliography, arenaInfo}: {
   const rawLabel = project.name ?? identifier ?? project.paper ?? project.identifier ?? '';
   const slug = slugify(rawLabel).toLowerCase();
   const isArena = Boolean(project.arena || arenaInfo);
-
-  const active = Array.isArray(project.active)
-    ? (project.active[0] === project.active[1]
-      ? `${project.active[0]}`
-      : `${project.active[0]} – ${project.active[1]}`)
-    : <>
-      {project.active} – <em>present</em>
-    </>;
 
   const title = project.name ?? <em>{project.identifier ?? identifier}</em>;
   const defaultProfileHref = slug ? `/projects/${encodeURIComponent(slug)}/` : `#${id}`;
@@ -145,16 +216,7 @@ const ProjectCard = ({project, bibliography, arenaInfo}: {
       {project.site && <a href={project.site} className='subtle'>{raw(EXT_ICON)}</a>}
     </h3>
     <table>
-      {project.company && <tr>
-        <td><strong>Company</strong></td>
-        <td>
-          {typeof project.company === 'string'
-            ? project.company
-            : project.company.url
-              ? <a href={project.company.url} className='subtle'>{project.company.name}</a>
-              : project.company.name}
-        </td>
-      </tr>}
+      {renderProjectCompanyRow(project)}
       {project.paper && (() => {
         const p = bibliography[project.paper];
         return <tr>
@@ -162,7 +224,7 @@ const ProjectCard = ({project, bibliography, arenaInfo}: {
           <td><a href={p.fields.url} className='subtle'><em>{p.fields.title}</em></a></td>
         </tr>;
       })()}
-      <tr><td><strong>Active</strong></td><td>{active}</td></tr>
+      {renderProjectActiveRow(project)}
       {isArena && <tr>
         <td><strong>Arena</strong></td>
         <td>
@@ -178,32 +240,10 @@ const ProjectCard = ({project, bibliography, arenaInfo}: {
           </>}
         </td>
       </tr>}
-      {project.license
-        ? <tr><td><strong>License</strong></td><td><tt>{project.license}</tt></td></tr>
-        : project.source && <tr><td><strong>License</strong></td><td>None</td></tr>}
-      {project.source && <tr>
-        <td><strong>Source</strong></td>
-        <td><a href={project.source}>{identifier ?? project.source}</a></td>
-      </tr>}
-      {project.engine && <tr>
-        <td><strong>Engine</strong></td>
-        <td>
-          {Array.isArray(project.engine)
-            ? project.engine.map((e, idx) => <>
-              {idx > 0 && ', '}
-              {typeof e === 'string' ? e : <a href={e.url} className='subtle'>{e.name}</a>}
-            </>)
-            : typeof project.engine === 'string'
-              ? project.engine
-              : <a href={project.engine.url} className='subtle'>{project.engine.name}</a>}
-        </td>
-      </tr>}
-      {project.language && <tr>
-        <td><strong>Language</strong></td>
-        <td>
-          {Array.isArray(project.language) ? project.language.join(', ') : project.language}
-        </td>
-      </tr>}
+      {renderProjectLicenseRow(project)}
+      {renderProjectSourceRow(project)}
+      {renderProjectEngineRow(project)}
+      {renderProjectLanguageRow(project)}
       {project.platform && <tr>
         <td><strong>Platform</strong></td>
         <td>

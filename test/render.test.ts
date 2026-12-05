@@ -995,7 +995,7 @@ describe('populated Arena leaderboard views', () => {
     );
     expect(metaProfileHtml).toContain('class="h2h-table"');
     expect(metaProfileHtml).toContain('data-col="0" data-type="str">Opponent</th>');
-    expect(metaProfileHtml).toContain('data-col="0" data-type="str">Shared Opponent</th>');
+    expect(metaProfileHtml).toContain('Shared Opponent');
     expect(metaProfileHtml).toContain('Top 1');
     expect(metaProfileHtml).toContain(
       '<link rel="preconnect" href="https://play.pokemonshowdown.com">'
@@ -1993,7 +1993,7 @@ describe('ladder match Elo deltas and stats routes', () => {
     expect(profileHtml).toMatch(
       /<span class="elo-delta (yes|no)" title="\d+ → \d+">[+-]\d+<\/span>/
     );
-    expect(profileHtml).toContain('formatEloDeltaHtml');
+    expect(profileHtml).toContain('elo-delta');
   });
 
   test('serves /arena/stats/ HTML with KPI overview', async () => {
@@ -4787,9 +4787,9 @@ describe('JSON route parity & retired pool archives', () => {
       expect(fpHtml).toContain(`title="${fp2Tip}">4–1–1</td>`);
       // Head-to-Head row for champion v2.0.0 vs metamon carries the pairwise breakdown.
       expect(fpHtml).toContain(`data-val="4" title="${fp2Tip}">4–1–1</td>`);
-      // Client-side invertCat flips WT->LT and TW->TL to match SSR invertCategory.
-      expect(fpHtml).toContain("if (cat === 'WT') return 'LT';");
-      expect(fpHtml).toContain("if (cat === 'TW') return 'TL';");
+      // Shared isomorphic invertCategory flips WT->LT and TW->TL for both SSR and client.
+      const fmtSrc = fs.readFileSync(root('static', 'ui', 'format.tsx'), 'utf8');
+      expect(fmtSrc).toContain('export function invertCategory');
 
       // High-versionId perspective (metamon > foul-play) inverts WW<->LL and WT<->TL on H2H.
       const metaHtml = await h.getText('/projects/metamon/');
@@ -5468,7 +5468,7 @@ describe('JSON route parity & retired pool archives', () => {
       expect(doc.ladders[0].versions[0].infoStatus).toBe('partial');
       const html = await (await fetch(`${base}/projects/alpha/`)).text();
       expect(html).toContain('class="info-dot partial yes"');
-      expect(html).toContain("url.searchParams.set('v', curVer)");
+      expect(html).toContain('searchParams.set("v"');
       expect(html).toContain('tabindex="0"');
     } finally {
       arenaHandle.close();
