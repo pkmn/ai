@@ -480,7 +480,7 @@ export class ConcurrentGame {
 
     const onDisconnect = (code?: number | null) => {
       player.state.exited = true;
-      if (code === 255) {
+      if (!spec.localCommand && code === 255) {
         player.state.sshDisconnected = true;
       }
       if (player.relay.turnMillisWaiter) {
@@ -585,7 +585,7 @@ export class ConcurrentGame {
     });
     proc.on('error', err => {
       player.io.stderrBuf.append(`[arena] spawn failed: ${err.message}\n`);
-      onDisconnect(255);
+      onDisconnect(spec.localCommand ? 1 : 255);
     });
     proc.stdin.on('error', () => undefined);
 

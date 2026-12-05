@@ -969,4 +969,56 @@ describe('ConcurrentTournamentGame', () => {
       fs.rmSync(dir, {recursive: true, force: true});
     }
   });
+
+  test('ConcurrentGame records spawn failure message in stderr', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-tourney-spawn-err-'));
+    try {
+      const okScript = path.join(dir, 'ok-agent.js');
+      fs.writeFileSync(
+        okScript,
+        [
+          'const readline = require("readline");',
+          'process.stdout.write("/ready\\n");',
+          'const rl = readline.createInterface({input: process.stdin});',
+          'rl.on("line", line => {',
+          '  if (line.startsWith("|request|")) process.stdout.write("default\\n");',
+          '});',
+        ].join('\n'),
+        {mode: 0o755}
+      );
+      const pair = await sim.sampleRandomPair('gen9randombattle', '1,2,3,4', '5,6,7,8');
+      const res = await new tournament.ConcurrentGame({
+        format: 'gen9randombattle',
+        seed: '1,2,3,4',
+        bestOf: 1,
+        p1: {
+          spec: {
+            agentId: 'missing-p1',
+            displayName: 'Missing P1',
+            vmHost: '127.0.0.1',
+            controlSocket: '',
+            localCommand: path.join(dir, 'nonexistent-binary'),
+            localArgs: [],
+          },
+          teamPacked: pair.t1Packed,
+        },
+        p2: {
+          spec: {
+            agentId: 'ok-p2',
+            displayName: 'Ok P2',
+            vmHost: '127.0.0.1',
+            controlSocket: '',
+            localCommand: process.execPath,
+            localArgs: [okScript],
+          },
+          teamPacked: pair.t2Packed,
+        },
+      }).run();
+      expect(res.winner).toBe('p2');
+      expect(res.p1.stderr).toContain('[arena] spawn failed:');
+      expect(res.p1.stderr).toContain('ENOENT');
+    } finally {
+      fs.rmSync(dir, {recursive: true, force: true});
+    }
+  });
 });

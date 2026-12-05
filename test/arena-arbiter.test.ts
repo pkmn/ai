@@ -1337,4 +1337,21 @@ describe('TimeSlicedArenaGame', () => {
       fs.rmSync(dir, {recursive: true, force: true});
     }
   });
+
+  test('TimeSlicedArenaGame records spawn failure message in stderr', async () => {
+    const missingBin = path.join(os.tmpdir(), `pkmn-missing-agent-${process.pid}-${Date.now()}`);
+    const spec: arbiter.AgentLaunchSpec = {mode: 'native', target: missingBin};
+    const res = await new arbiter.TimeSlicedArenaGame({
+      format: 'gen9customgame',
+      seed: '1,2,3,4',
+      p1: {spec, teamPacked: TEAM_ONE},
+      p2: {spec, teamPacked: TEAM_TWO},
+      stderrCapture: engine.DIAGNOSTIC_STDERR_LIMITS,
+      devMode: true,
+    }).run();
+    expect(res.winner).toBe('p2');
+    expect(res.endReason).toBe('crash');
+    expect(res.p1.stderr).toContain('[arena] spawn failed:');
+    expect(res.p1.stderr).toContain('ENOENT');
+  });
 });
