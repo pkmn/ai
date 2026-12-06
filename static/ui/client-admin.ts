@@ -381,21 +381,12 @@ document.addEventListener('DOMContentLoaded', () => {
           return;
         }
       }
-
-      if (target?.closest('a, button, input, label')) return;
-      const row = target?.closest<HTMLTableRowElement>('tr.project-row');
-      if (row) toggleProjectRow(row);
     });
 
-    projectsTbody.addEventListener('keydown', ev => {
-      if (ev.key !== 'Enter' && ev.key !== ' ') return;
-      const target = ev.target as Element | null;
-      if (target?.closest('a, button, input, label')) return;
-      const row = target?.closest<HTMLTableRowElement>('tr.project-row');
-      if (row) {
-        ev.preventDefault();
-        toggleProjectRow(row);
-      }
+    fmt.bindExpandableRows(projectsTbody, {
+      rowSelector: 'tr.project-row',
+      ignoreSelector: 'a, button, input, label',
+      onToggle: toggleProjectRow,
     });
   }
 
@@ -903,67 +894,57 @@ document.addEventListener('DOMContentLoaded', () => {
 
   if (typeof EventSource !== 'undefined' && sysCards) {
     const es = new EventSource('/api/admin/stream');
-    es.addEventListener('system', ev => {
-      try {
-        const payload = JSON.parse((ev).data) as AdminSystemEventPayload;
-        if (typeof payload.generatedAt === 'number') {
-          clockOffsetSec = payload.generatedAt - Math.floor(Date.now() / 1000);
+    fmt.onJsonEvent<AdminSystemEventPayload>(es, 'system', payload => {
+      if (typeof payload.generatedAt === 'number') {
+        clockOffsetSec = payload.generatedAt - Math.floor(Date.now() / 1000);
+      }
+      if (typeof payload.lastHeartbeatAt === 'number') {
+        lastHbAt = payload.lastHeartbeatAt;
+        sysCards.dataset.heartbeatAt = String(lastHbAt);
+      }
+      const auditAt = payload.arena?.audit?.completedAt;
+      if (typeof auditAt === 'number') {
+        lastAuditAt = auditAt;
+        sysCards.dataset.auditAt = String(lastAuditAt);
+      } else {
+        lastAuditAt = NaN;
+        sysCards.dataset.auditAt = '';
+      }
+      if (typeof payload.auditMetaHtml === 'string') {
+        const existing = document.getElementById('admin-audit-meta');
+        if (payload.auditMetaHtml) {
+          if (existing) existing.outerHTML = payload.auditMetaHtml;
+          else if (sysHead) sysHead.insertAdjacentHTML('beforeend', payload.auditMetaHtml);
+          const updated = document.getElementById('admin-audit-meta');
+          if (updated) localizeNode(updated);
+        } else if (existing) {
+          existing.remove();
         }
-        if (typeof payload.lastHeartbeatAt === 'number') {
-          lastHbAt = payload.lastHeartbeatAt;
-          sysCards.dataset.heartbeatAt = String(lastHbAt);
-        }
-        const auditAt = payload.arena?.audit?.completedAt;
-        if (typeof auditAt === 'number') {
-          lastAuditAt = auditAt;
-          sysCards.dataset.auditAt = String(lastAuditAt);
-        } else {
-          lastAuditAt = NaN;
-          sysCards.dataset.auditAt = '';
-        }
-        if (typeof payload.auditMetaHtml === 'string') {
-          const existing = document.getElementById('admin-audit-meta');
-          if (payload.auditMetaHtml) {
-            if (existing) existing.outerHTML = payload.auditMetaHtml;
-            else if (sysHead) sysHead.insertAdjacentHTML('beforeend', payload.auditMetaHtml);
-            const updated = document.getElementById('admin-audit-meta');
-            if (updated) localizeNode(updated);
-          } else if (existing) {
-            existing.remove();
-          }
-        }
-        if (typeof payload.cardsHtml === 'string') {
-          sysCards.innerHTML = payload.cardsHtml;
-          localizeNode(sysCards);
-        }
-        if (typeof payload.liveBattleHtml === 'string') {
-          applyLadders(
-            payload.liveBattle,
-            payload.liveUpdatedAt,
-            payload.liveBattleHtml,
-            payload.laddersRowsHtml,
-            payload.laddersMetaHtml
-          );
-        }
-        if (typeof payload.smokeQueueHtml === 'string') {
-          applySmokeQueue(payload.smokeQueueHtml);
-        }
-      } catch {}
+      }
+      if (typeof payload.cardsHtml === 'string') {
+        sysCards.innerHTML = payload.cardsHtml;
+        localizeNode(sysCards);
+      }
+      if (typeof payload.liveBattleHtml === 'string') {
+        applyLadders(
+          payload.liveBattle,
+          payload.liveUpdatedAt,
+          payload.liveBattleHtml,
+          payload.laddersRowsHtml,
+          payload.laddersMetaHtml
+        );
+      }
+      if (typeof payload.smokeQueueHtml === 'string') {
+        applySmokeQueue(payload.smokeQueueHtml);
+      }
     });
-    es.addEventListener('smoke-queue', ev => {
-      try {
-        const payload = JSON.parse((ev).data) as AdminSmokeQueuePayload;
-        if (typeof payload.generatedAt === 'number') {
-          clockOffsetSec = payload.generatedAt - Math.floor(Date.now() / 1000);
-        }
-        applySmokeQueue(payload.innerHtml, payload.queueLineHtml);
-      } catch {}
+    fmt.onJsonEvent<AdminSmokeQueuePayload>(es, 'smoke-queue', payload => {
+      if (typeof payload.generatedAt === 'number') {
+        clockOffsetSec = payload.generatedAt - Math.floor(Date.now() / 1000);
+      }
+      applySmokeQueue(payload.innerHtml, payload.queueLineHtml);
     });
-    es.addEventListener('registrations', ev => {
-      try {
-        applyRegistrations(JSON.parse((ev).data) as AdminRegistrationsPayload);
-      } catch {}
-    });
+    fmt.onJsonEvent<AdminRegistrationsPayload>(es, 'registrations', applyRegistrations);
     es.addEventListener('projects', () => {
       if (projectsPager) projectsPager.refresh().catch(() => {});
     });

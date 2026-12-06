@@ -190,11 +190,7 @@ document.addEventListener('DOMContentLoaded', () => {
   };
 
   const refreshTimestamps = (nowSec: number) => {
-    if (!tbody) return;
-    tbody.querySelectorAll('td[data-ts]').forEach(td => {
-      const ts = Number(td.getAttribute('data-ts'));
-      if (Number.isFinite(ts)) td.textContent = fmt.formatRelativeTime(nowSec, ts);
-    });
+    fmt.refreshRelativeTimestamps(tbody, nowSec);
   };
 
   const shouldDeferMatch = (m: arena.BattleHistoryEntry | undefined): boolean => Boolean(
@@ -716,30 +712,22 @@ document.addEventListener('DOMContentLoaded', () => {
         catchUpNextSnapshot = true;
       }
     });
-    es.addEventListener('snapshot', ev => {
-      try {
-        applySnapshot(JSON.parse(ev.data) as arena.LiveDocument);
-      } catch {}
+    fmt.onJsonEvent<arena.LiveDocument>(es, 'snapshot', applySnapshot);
+    fmt.onJsonEvent<Partial<arena.LiveDocument>>(es, 'live', data => {
+      const nowSec = Math.floor(Date.now() / 1000);
+      state.updatedAt = data.updatedAt || nowSec;
+      state.stale = Boolean(data.stale);
+      state.restarting = !state.stale && Boolean(data.restarting);
+      state.smokeTesting = state.stale ? undefined : data.smokeTesting;
+      state.live = state.stale ? undefined : data.live;
+      state.runningTournament = data.runningTournament;
+      syncRestartBanner();
+      renderLive(nowSec);
     });
-    es.addEventListener('live', ev => {
-      try {
-        const data = JSON.parse(ev.data) as Partial<arena.LiveDocument>;
-        const nowSec = Math.floor(Date.now() / 1000);
-        state.updatedAt = data.updatedAt || nowSec;
-        state.stale = Boolean(data.stale);
-        state.restarting = !state.stale && Boolean(data.restarting);
-        state.smokeTesting = state.stale ? undefined : data.smokeTesting;
-        state.live = state.stale ? undefined : data.live;
-        state.runningTournament = data.runningTournament;
-        syncRestartBanner();
-        renderLive(nowSec);
-      } catch {}
-    });
-    es.addEventListener('match', ev => {
-      try {
-        const data = JSON.parse(ev.data) as Partial<arena.LiveDocument> & {
-          match?: arena.BattleHistoryEntry;
-        };
+    fmt.onJsonEvent<Partial<arena.LiveDocument> & {match?: arena.BattleHistoryEntry}>(
+      es,
+      'match',
+      data => {
         const nowSec = Math.floor(Date.now() / 1000);
         state.updatedAt = data.updatedAt || nowSec;
         state.stale = Boolean(data.stale);
@@ -754,8 +742,8 @@ document.addEventListener('DOMContentLoaded', () => {
         if (data.match) prependMatchIfVisible(data.match, nowSec);
         refreshCurrentPagerCount();
         refreshTimestamps(nowSec);
-      } catch {}
-    });
+      }
+    );
   } else {
     pollLive = async () => {
       try {

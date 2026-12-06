@@ -1,5 +1,6 @@
 import * as ai from './ai-panel';
 import {BattleGameHeader} from './battles';
+import * as fmt from './format';
 
 export const SPEED_KEY = 'pkmn-viewer-speed';
 export const VALID_SPEEDS: Record<string, 1> = {slow: 1, normal: 1, fast: 1, hyperfast: 1};
@@ -337,34 +338,22 @@ export function bindBattleTableInteractions(
   opts?: {ignoreSelector?: string}
 ): void {
   if (!container) return;
-  const ignoreSelector = opts?.ignoreSelector ?? 'a';
   container.addEventListener('click', ev => {
     const target = ev.target as Element | null;
-    if (!target) return;
-    const replayLink = target.closest('a[data-replay-log]');
-    if (replayLink) {
-      const detailRow = replayLink.closest('tr.battle-detail-row');
-      const slot = detailRow?.querySelector<ReplaySlotElement>('.battle-detail[data-match-id]');
-      if (slot) {
-        ev.preventDefault();
-        const gNum = Number(replayLink.getAttribute('data-replay-game')) || 1;
-        loadRowReplay(slot, gNum).catch(() => {});
-        return;
-      }
-    }
-    if (target.closest(ignoreSelector)) return;
-    const row = target.closest('tr.battle-row');
-    if (row) toggleBattleRow(row);
+    const replayLink = target?.closest('a[data-replay-log]');
+    if (!replayLink) return;
+    const detailRow = replayLink.closest('tr.battle-detail-row');
+    const slot = detailRow?.querySelector<ReplaySlotElement>('.battle-detail[data-match-id]');
+    if (!slot) return;
+    ev.preventDefault();
+    const gNum = Number(replayLink.getAttribute('data-replay-game')) || 1;
+    loadRowReplay(slot, gNum).catch(() => {});
   });
-  container.addEventListener('keydown', ev => {
-    const keyEv = ev as KeyboardEvent;
-    if (keyEv.key !== 'Enter' && keyEv.key !== ' ') return;
-    const target = keyEv.target as Element | null;
-    const row = target?.closest('tr.battle-row');
-    if (row && target === row) {
-      keyEv.preventDefault();
-      toggleBattleRow(row);
-    }
+  fmt.bindExpandableRows(container, {
+    rowSelector: 'tr.battle-row',
+    ignoreSelector: opts?.ignoreSelector ?? 'a',
+    requireExactKeyTarget: true,
+    onToggle: toggleBattleRow,
   });
 }
 
@@ -489,19 +478,10 @@ export function mountDiagnosticReplayController(opts: DiagnosticReplayOptions): 
     loadDiagReplayInto(wrap, allIds[0], allIds, allLabels).catch(() => {});
   };
 
-  document.addEventListener('click', ev => {
-    const target = ev.target as Element | null;
-    const row = target?.closest?.(opts.rowSelector);
-    if (!row) return;
-    if (target?.closest?.('a, button, input, select, textarea')) return;
-    toggleDiagRow(row);
-  });
-  document.addEventListener('keydown', ev => {
-    if (ev.key !== 'Enter' && ev.key !== ' ') return;
-    const target = ev.target as Element | null;
-    if (target?.matches?.(opts.rowSelector)) {
-      ev.preventDefault();
-      toggleDiagRow(target);
-    }
+  fmt.bindExpandableRows(document, {
+    rowSelector: opts.rowSelector,
+    ignoreSelector: 'a, button, input, select, textarea',
+    requireExactKeyTarget: true,
+    onToggle: toggleDiagRow,
   });
 }

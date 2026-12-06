@@ -63,36 +63,27 @@ const STEPS = 10;
   if (queueTbody) {
     queueTbody.addEventListener('click', ev => {
       const target = ev.target as Element | null;
-      if (!target) return;
-      const wtlBtn = target.closest<HTMLElement>('button[data-wtl]');
-      if (wtlBtn) {
-        ev.stopPropagation();
-        const s = Number(wtlBtn.dataset.wtlStep);
-        overrides[s] = (wtlBtn.dataset.wtl as mm.QueueOutcomeMode) || 'E';
-        for (let k = s + 1; k < STEPS; k++) overrides[k] = 'E';
-        renderQueue();
-        return;
-      }
-      if (target.closest('a, button')) return;
-      const tr = target.closest<HTMLElement>('tr.battle-row[data-mm-step]');
-      if (!tr) return;
-      const s = Number(tr.dataset.mmStep);
-      const det = queueTbody.querySelector(`tr[data-mm-detail="${s}"]`);
-      const open = !expanded.has(s);
-      if (open) expanded.add(s);
-      else expanded.delete(s);
-      tr.classList.toggle('expanded', open);
-      tr.setAttribute('aria-expanded', open ? 'true' : 'false');
-      det?.classList.toggle('hide', !open);
+      const wtlBtn = target?.closest<HTMLElement>('button[data-wtl]');
+      if (!wtlBtn) return;
+      ev.stopPropagation();
+      const s = Number(wtlBtn.dataset.wtlStep);
+      overrides[s] = (wtlBtn.dataset.wtl as mm.QueueOutcomeMode) || 'E';
+      for (let k = s + 1; k < STEPS; k++) overrides[k] = 'E';
+      renderQueue();
     });
-    queueTbody.addEventListener('keydown', ev => {
-      if (ev.key !== 'Enter' && ev.key !== ' ') return;
-      const target = ev.target as Element | null;
-      if (!target || target.closest('a, button')) return;
-      const tr = target.closest<HTMLElement>('tr.battle-row[data-mm-step]');
-      if (!tr) return;
-      ev.preventDefault();
-      tr.click();
+    fmt.bindExpandableRows(queueTbody, {
+      rowSelector: 'tr.battle-row[data-mm-step]',
+      ignoreSelector: 'a, button',
+      onToggle: tr => {
+        const s = Number(tr.dataset.mmStep);
+        const det = queueTbody.querySelector(`tr[data-mm-detail="${s}"]`);
+        const open = !expanded.has(s);
+        if (open) expanded.add(s);
+        else expanded.delete(s);
+        tr.classList.toggle('expanded', open);
+        tr.setAttribute('aria-expanded', open ? 'true' : 'false');
+        det?.classList.toggle('hide', !open);
+      },
     });
   }
 

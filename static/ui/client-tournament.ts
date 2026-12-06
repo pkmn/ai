@@ -979,66 +979,40 @@ document.addEventListener('DOMContentLoaded', () => {
       return keepCur ? selectedTable : (liveTbs[0]?.table ?? getTables()[0]?.table ?? 1);
     };
 
-    es.addEventListener('snapshot', ev => {
-      try {
-        const doc = JSON.parse(ev.data) as {
-          status?: db.TournamentStatus;
-          completedGames?: number;
-          archiveHref?: string;
-          standings?: tour.TournamentStandingDisplay[];
-          crosstable?: typeof crosstable;
-          broadcast?: arena.LiveBroadcast;
-          games?: tour.TournamentGameDisplay[];
-        };
-        status = doc.status || status;
-        completedGames = Number(doc.completedGames) || 0;
-        archiveHref = doc.archiveHref;
-        if (Array.isArray(doc.standings)) standings = doc.standings;
-        if (Array.isArray(doc.crosstable)) crosstable = doc.crosstable;
-        broadcast = doc.broadcast;
-        syncAllTableClocks(Date.now(), false);
-        if (
-          crosstable.some(c => c.stage === 'Superfinal') ||
-          (Array.isArray(doc.games) && doc.games.some(g => g.stage === 'Superfinal')) ||
-          getLiveTables().some(tb => tb.stage === 'Superfinal')
-        ) {
-          hasSuperfinal = true;
+    fmt.onJsonEvent<{
+      status?: db.TournamentStatus;
+      completedGames?: number;
+      archiveHref?: string;
+      standings?: tour.TournamentStandingDisplay[];
+      crosstable?: typeof crosstable;
+      broadcast?: arena.LiveBroadcast;
+      games?: tour.TournamentGameDisplay[];
+    }>(es, 'snapshot', doc => {
+      status = doc.status || status;
+      completedGames = Number(doc.completedGames) || 0;
+      archiveHref = doc.archiveHref;
+      if (Array.isArray(doc.standings)) standings = doc.standings;
+      if (Array.isArray(doc.crosstable)) crosstable = doc.crosstable;
+      broadcast = doc.broadcast;
+      syncAllTableClocks(Date.now(), false);
+      if (
+        crosstable.some(c => c.stage === 'Superfinal') ||
+        (Array.isArray(doc.games) && doc.games.some(g => g.stage === 'Superfinal')) ||
+        getLiveTables().some(tb => tb.stage === 'Superfinal')
+      ) {
+        hasSuperfinal = true;
+      }
+      if (Array.isArray(doc.games)) {
+        for (let i = Math.min(doc.games.length, pageSize) - 1; i >= 0; i--) {
+          prependCompletedGameRow(doc.games[i]);
         }
-        if (Array.isArray(doc.games)) {
-          for (let i = Math.min(doc.games.length, pageSize) - 1; i >= 0; i--) {
-            prependCompletedGameRow(doc.games[i]);
-          }
-        }
-        syncLiveGameRows();
-        renderArchiveMeta();
-        renderStandings();
-        renderCrosstable();
+      }
+      syncLiveGameRows();
+      renderArchiveMeta();
+      renderStandings();
+      renderCrosstable();
 
-        if (broadcast && getTables().length > 0) {
-          if (pendingHashTable !== undefined && getTable(pendingHashTable)) {
-            const hashNum = pendingHashTable;
-            pendingHashTable = undefined;
-            showLiveTable(hashNum, 'auto', false);
-          } else {
-            showLiveTable(pickTargetTable(), false, false);
-          }
-        } else if (liveSec) {
-          liveSec.classList.add('hide');
-          renderClocks(undefined);
-        }
-
-        if (status === 'completed' && !broadcast) es.close();
-      } catch {}
-    });
-
-    es.addEventListener('broadcast', ev => {
-      try {
-        broadcast = JSON.parse(ev.data) as arena.LiveBroadcast;
-        syncAllTableClocks(Date.now(), false);
-        if (getLiveTables().some(tb => tb.stage === 'Superfinal')) hasSuperfinal = true;
-        syncLiveGameRows();
-        renderStandings();
-        renderCrosstable();
+      if (broadcast && getTables().length > 0) {
         if (pendingHashTable !== undefined && getTable(pendingHashTable)) {
           const hashNum = pendingHashTable;
           pendingHashTable = undefined;
@@ -1046,145 +1020,157 @@ document.addEventListener('DOMContentLoaded', () => {
         } else {
           showLiveTable(pickTargetTable(), false, false);
         }
-      } catch {}
+      } else if (liveSec) {
+        liveSec.classList.add('hide');
+        renderClocks(undefined);
+      }
+
+      if (status === 'completed' && !broadcast) es.close();
     });
 
-    es.addEventListener('table-load', ev => {
-      try {
-        const data = JSON.parse(ev.data) as {
-          broadcast?: arena.LiveBroadcast;
-          table?: arena.BroadcastTable;
-        };
-        if (data.broadcast) broadcast = data.broadcast;
-        const loaded = data.table;
-        const nowMillis = Date.now();
-        syncAllTableClocks(nowMillis, false);
-        if (loaded) {
-          syncTableClock(getTable(loaded.table) || loaded, nowMillis, true);
-          if (loaded.stage === 'Superfinal') hasSuperfinal = true;
-        }
-        syncLiveGameRows();
-        renderStandings();
-        renderCrosstable();
-        if (pendingHashTable !== undefined && getTable(pendingHashTable)) {
-          const hashNum = pendingHashTable;
-          pendingHashTable = undefined;
-          showLiveTable(hashNum, 'auto', false);
-        } else {
-          const cur = getTable(selectedTable);
-          const wasHidden = !liveSec || liveSec.classList.contains('hide');
-          const curInactive = !cur || cur.idle || cur.live === false;
-          const canSwitchToLoaded = Boolean(
-            loaded &&
-            (loaded.table === selectedTable ||
-              wasHidden ||
-              (curInactive && !explicitTableSelection))
-          );
-          if (canSwitchToLoaded && loaded) showLiveTable(loaded.table, false, false);
-          else renderTableNav();
-        }
-      } catch {}
+    fmt.onJsonEvent<arena.LiveBroadcast>(es, 'broadcast', nextBroadcast => {
+      broadcast = nextBroadcast;
+      syncAllTableClocks(Date.now(), false);
+      if (getLiveTables().some(tb => tb.stage === 'Superfinal')) hasSuperfinal = true;
+      syncLiveGameRows();
+      renderStandings();
+      renderCrosstable();
+      if (pendingHashTable !== undefined && getTable(pendingHashTable)) {
+        const hashNum = pendingHashTable;
+        pendingHashTable = undefined;
+        showLiveTable(hashNum, 'auto', false);
+      } else {
+        showLiveTable(pickTargetTable(), false, false);
+      }
     });
 
-    es.addEventListener('table-append', ev => {
-      try {
-        const data = JSON.parse(ev.data) as {
-          table: number;
-          lines?: string[];
-          p1Lines?: string[];
-          p2Lines?: string[];
-          p1?: arena.BroadcastTable['p1'];
-          p2?: arena.BroadcastTable['p2'];
-          winHistory?: arena.WinHistoryPoint[];
-          live?: boolean;
-          updatedAt?: number;
-        };
-        if (!broadcast || !Array.isArray(broadcast.tables)) return;
-        const tb = getTable(data.table);
-        if (!tb) return;
-        const newLines = Array.isArray(data.lines) ? data.lines : [];
-        const newP1Lines = Array.isArray(data.p1Lines) ? data.p1Lines : undefined;
-        const newP2Lines = Array.isArray(data.p2Lines) ? data.p2Lines : undefined;
-        tb.lines = (Array.isArray(tb.lines) ? tb.lines : []).concat(newLines).slice(-10000);
-        if (newP1Lines) {
-          tb.p1Lines = (Array.isArray(tb.p1Lines) ? tb.p1Lines : [])
-            .concat(newP1Lines)
-            .slice(-10000);
-        }
-        if (newP2Lines) {
-          tb.p2Lines = (Array.isArray(tb.p2Lines) ? tb.p2Lines : [])
-            .concat(newP2Lines)
-            .slice(-10000);
-        }
-        if (data.p1) tb.p1 = data.p1;
-        if (data.p2) tb.p2 = data.p2;
-        if (Array.isArray(data.winHistory)) tb.winHistory = data.winHistory;
-        if (typeof data.live === 'boolean') tb.live = data.live;
-        if (data.updatedAt) tb.updatedAt = data.updatedAt;
-        const nowMillis = Date.now();
-        syncTableClock(tb, nowMillis, newLines.length > 0);
+    fmt.onJsonEvent<{
+      broadcast?: arena.LiveBroadcast;
+      table?: arena.BroadcastTable;
+    }>(es, 'table-load', data => {
+      if (data.broadcast) broadcast = data.broadcast;
+      const loaded = data.table;
+      const nowMillis = Date.now();
+      syncAllTableClocks(nowMillis, false);
+      if (loaded) {
+        syncTableClock(getTable(loaded.table) || loaded, nowMillis, true);
+        if (loaded.stage === 'Superfinal') hasSuperfinal = true;
+      }
+      syncLiveGameRows();
+      renderStandings();
+      renderCrosstable();
+      if (pendingHashTable !== undefined && getTable(pendingHashTable)) {
+        const hashNum = pendingHashTable;
+        pendingHashTable = undefined;
+        showLiveTable(hashNum, 'auto', false);
+      } else {
+        const cur = getTable(selectedTable);
+        const wasHidden = !liveSec || liveSec.classList.contains('hide');
+        const curInactive = !cur || cur.idle || cur.live === false;
+        const canSwitchToLoaded = Boolean(
+          loaded &&
+          (loaded.table === selectedTable ||
+            wasHidden ||
+            (curInactive && !explicitTableSelection))
+        );
+        if (canSwitchToLoaded && loaded) showLiveTable(loaded.table, false, false);
+        else renderTableNav();
+      }
+    });
 
-        if (gamesTbody) {
-          const liveRow = gamesTbody.querySelector(
-            `tr.live-game-row[data-live-game-table="${tb.table}"]`
-          );
-          if (liveRow) {
-            const turn = tour.parseLatestTurnFromLines(tb.lines);
-            if (turn !== undefined) {
-              const tip = `Spectate live on ${tb.label} (Turn ${turn})`;
-              liveRow.querySelectorAll('[data-live-table]').forEach(el => {
-                el.setAttribute('title', tip);
-              });
-            }
-          }
-        }
+    fmt.onJsonEvent<{
+      table: number;
+      lines?: string[];
+      p1Lines?: string[];
+      p2Lines?: string[];
+      p1?: arena.BroadcastTable['p1'];
+      p2?: arena.BroadcastTable['p2'];
+      winHistory?: arena.WinHistoryPoint[];
+      live?: boolean;
+      updatedAt?: number;
+    }>(es, 'table-append', data => {
+      if (!broadcast || !Array.isArray(broadcast.tables)) return;
+      const tb = getTable(data.table);
+      if (!tb) return;
+      const newLines = Array.isArray(data.lines) ? data.lines : [];
+      const newP1Lines = Array.isArray(data.p1Lines) ? data.p1Lines : undefined;
+      const newP2Lines = Array.isArray(data.p2Lines) ? data.p2Lines : undefined;
+      tb.lines = (Array.isArray(tb.lines) ? tb.lines : []).concat(newLines).slice(-10000);
+      if (newP1Lines) {
+        tb.p1Lines = (Array.isArray(tb.p1Lines) ? tb.p1Lines : [])
+          .concat(newP1Lines)
+          .slice(-10000);
+      }
+      if (newP2Lines) {
+        tb.p2Lines = (Array.isArray(tb.p2Lines) ? tb.p2Lines : [])
+          .concat(newP2Lines)
+          .slice(-10000);
+      }
+      if (data.p1) tb.p1 = data.p1;
+      if (data.p2) tb.p2 = data.p2;
+      if (Array.isArray(data.winHistory)) tb.winHistory = data.winHistory;
+      if (typeof data.live === 'boolean') tb.live = data.live;
+      if (data.updatedAt) tb.updatedAt = data.updatedAt;
+      const nowMillis = Date.now();
+      syncTableClock(tb, nowMillis, newLines.length > 0);
 
-        if (tb.table === selectedTable) {
-          if (tb.p1 && tb.p2) {
-            renderClocks(tb, nowMillis);
-            renderBroadcastAi(tb);
-          }
-          const p1Pokemon = Array.isArray(tb.p1?.pokemon) ? tb.p1.pokemon : undefined;
-          const p2Pokemon = Array.isArray(tb.p2?.pokemon) ? tb.p2.pokemon : undefined;
-          if (pendingPayload && Array.isArray(pendingPayload.lines)) {
-            pendingPayload.lines = tb.lines;
-            pendingPayload.p1Lines = tb.p1Lines;
-            pendingPayload.p2Lines = tb.p2Lines;
-            pendingPayload.p1Pokemon = p1Pokemon;
-            pendingPayload.p2Pokemon = p2Pokemon;
-            pendingPayload.live = tb.live !== false;
-          }
-          if (viewerReady && newLines.length > 0) {
-            viewer.postToFrame(frame, {
-              type: 'append',
-              lines: newLines,
-              p1Lines: newP1Lines,
-              p2Lines: newP2Lines,
-              p1Pokemon,
-              p2Pokemon,
+      if (gamesTbody) {
+        const liveRow = gamesTbody.querySelector(
+          `tr.live-game-row[data-live-game-table="${tb.table}"]`
+        );
+        if (liveRow) {
+          const turn = tour.parseLatestTurnFromLines(tb.lines);
+          if (turn !== undefined) {
+            const tip = `Spectate live on ${tb.label} (Turn ${turn})`;
+            liveRow.querySelectorAll('[data-live-table]').forEach(el => {
+              el.setAttribute('title', tip);
             });
           }
         }
-      } catch {}
+      }
+
+      if (tb.table === selectedTable) {
+        if (tb.p1 && tb.p2) {
+          renderClocks(tb, nowMillis);
+          renderBroadcastAi(tb);
+        }
+        const p1Pokemon = Array.isArray(tb.p1?.pokemon) ? tb.p1.pokemon : undefined;
+        const p2Pokemon = Array.isArray(tb.p2?.pokemon) ? tb.p2.pokemon : undefined;
+        if (pendingPayload && Array.isArray(pendingPayload.lines)) {
+          pendingPayload.lines = tb.lines;
+          pendingPayload.p1Lines = tb.p1Lines;
+          pendingPayload.p2Lines = tb.p2Lines;
+          pendingPayload.p1Pokemon = p1Pokemon;
+          pendingPayload.p2Pokemon = p2Pokemon;
+          pendingPayload.live = tb.live !== false;
+        }
+        if (viewerReady && newLines.length > 0) {
+          viewer.postToFrame(frame, {
+            type: 'append',
+            lines: newLines,
+            p1Lines: newP1Lines,
+            p2Lines: newP2Lines,
+            p1Pokemon,
+            p2Pokemon,
+          });
+        }
+      }
     });
 
-    es.addEventListener('table-idle', ev => {
-      try {
-        const data = JSON.parse(ev.data) as {broadcast?: arena.LiveBroadcast; table?: number};
-        if (data.broadcast) broadcast = data.broadcast;
-        syncAllTableClocks(Date.now(), false);
-        syncLiveGameRows();
-        renderStandings();
-        renderCrosstable();
-        renderTableNav();
-        if (data.table === selectedTable) {
-          renderClocks(undefined);
-          const tb = getTable(selectedTable);
-          if (seriesRightEl && tb) {
-            seriesRightEl.innerHTML = tour.renderSeriesRightHtml(tb, getLiveTables());
-          }
+    fmt.onJsonEvent<{broadcast?: arena.LiveBroadcast; table?: number}>(es, 'table-idle', data => {
+      if (data.broadcast) broadcast = data.broadcast;
+      syncAllTableClocks(Date.now(), false);
+      syncLiveGameRows();
+      renderStandings();
+      renderCrosstable();
+      renderTableNav();
+      if (data.table === selectedTable) {
+        renderClocks(undefined);
+        const tb = getTable(selectedTable);
+        if (seriesRightEl && tb) {
+          seriesRightEl.innerHTML = tour.renderSeriesRightHtml(tb, getLiveTables());
         }
-      } catch {}
+      }
     });
 
     es.addEventListener('broadcast-end', ev => {
@@ -1203,60 +1189,51 @@ document.addEventListener('DOMContentLoaded', () => {
       if (status === 'completed') es.close();
     });
 
-    es.addEventListener('game-complete', ev => {
-      try {
-        const data = JSON.parse(ev.data) as {
-          status?: db.TournamentStatus;
-          completedGames?: number;
-          archiveHref?: string;
-          standings?: tour.TournamentStandingDisplay[];
-          crosstable?: typeof crosstable;
-          broadcast?: arena.LiveBroadcast;
-          game?: tour.TournamentGameDisplay;
-        };
-        if (data.status) status = data.status;
-        if (data.completedGames !== undefined) completedGames = Number(data.completedGames) || 0;
-        if (data.archiveHref !== undefined) archiveHref = data.archiveHref;
-        if (Array.isArray(data.standings)) standings = data.standings;
-        if (Array.isArray(data.crosstable)) crosstable = data.crosstable;
-        broadcast = data.broadcast;
-        const nowMillis = Date.now();
-        syncAllTableClocks(nowMillis, false);
-        if (data.game?.stage === 'Superfinal') hasSuperfinal = true;
+    fmt.onJsonEvent<{
+      status?: db.TournamentStatus;
+      completedGames?: number;
+      archiveHref?: string;
+      standings?: tour.TournamentStandingDisplay[];
+      crosstable?: typeof crosstable;
+      broadcast?: arena.LiveBroadcast;
+      game?: tour.TournamentGameDisplay;
+    }>(es, 'game-complete', data => {
+      if (data.status) status = data.status;
+      if (data.completedGames !== undefined) completedGames = Number(data.completedGames) || 0;
+      if (data.archiveHref !== undefined) archiveHref = data.archiveHref;
+      if (Array.isArray(data.standings)) standings = data.standings;
+      if (Array.isArray(data.crosstable)) crosstable = data.crosstable;
+      broadcast = data.broadcast;
+      const nowMillis = Date.now();
+      syncAllTableClocks(nowMillis, false);
+      if (data.game?.stage === 'Superfinal') hasSuperfinal = true;
 
-        syncLiveGameRows();
-        if (data.game) prependCompletedGameRow(data.game);
-        renderArchiveMeta();
-        renderStandings();
-        renderCrosstable();
-        renderTableNav();
+      syncLiveGameRows();
+      if (data.game) prependCompletedGameRow(data.game);
+      renderArchiveMeta();
+      renderStandings();
+      renderCrosstable();
+      renderTableNav();
 
-        const tb = getTable(selectedTable);
-        if (tb?.p1 && tb.p2 && !tb.idle) {
-          renderClocks(tb, nowMillis);
-          if (seriesRightEl) {
-            seriesRightEl.innerHTML = tour.renderSeriesRightHtml(tb, getLiveTables());
-          }
-        } else {
-          renderClocks(undefined);
+      const tb = getTable(selectedTable);
+      if (tb?.p1 && tb.p2 && !tb.idle) {
+        renderClocks(tb, nowMillis);
+        if (seriesRightEl) {
+          seriesRightEl.innerHTML = tour.renderSeriesRightHtml(tb, getLiveTables());
         }
+      } else {
+        renderClocks(undefined);
+      }
 
-        if (status === 'completed' && !broadcast) es.close();
-      } catch {}
+      if (status === 'completed' && !broadcast) es.close();
     });
 
-    es.addEventListener('status', ev => {
-      try {
-        const data = JSON.parse(ev.data) as {
-          status?: db.TournamentStatus;
-          archiveHref?: string;
-        };
-        if (data.status) status = data.status;
-        if (data.archiveHref !== undefined) archiveHref = data.archiveHref;
-        renderArchiveMeta();
-        renderStandings();
-        if (status === 'completed' && !broadcast) es.close();
-      } catch {}
+    fmt.onJsonEvent<{status?: db.TournamentStatus; archiveHref?: string}>(es, 'status', data => {
+      if (data.status) status = data.status;
+      if (data.archiveHref !== undefined) archiveHref = data.archiveHref;
+      renderArchiveMeta();
+      renderStandings();
+      if (status === 'completed' && !broadcast) es.close();
     });
   }
 });

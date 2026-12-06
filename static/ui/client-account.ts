@@ -738,35 +738,32 @@ document.addEventListener('DOMContentLoaded', () => {
     };
     const diagTickTimer = setInterval(tickDiagClocks, 1000);
     const es = new EventSource('/api/account/diagnostic/stream');
-    es.addEventListener('diagnostic', ev => {
-      try {
-        const snap = JSON.parse(ev.data) as arena.LiveDiagnostic;
-        liveSnap = snap;
-        liveBox.classList.remove('hide');
-        if (titleEl) titleEl.textContent = `${snap.version} — ${snap.targetName}`;
-        if (metaEl) {
-          metaEl.innerHTML = String(diag.renderLiveDiagnosticMeta(snap, diagNowSeconds()));
-        }
-        if (aiEl) {
-          const html = ai.renderAiPanelHtml(
-            snap.p1.name || 'P1',
-            snap.p2.name || 'P2',
-            snap.p1.info,
-            snap.p2.info,
-            snap.winHistory,
-            {interactive: false, metric: aiEl.dataset.aiMetric as ai.AiChartMetric | undefined}
-          );
-          aiEl.innerHTML = html;
-          aiEl.classList.toggle('hide', !html);
-        }
-        if (Array.isArray(snap.lines) && snap.lines.length > 0) {
-          const snapKey = `${snap.versionId || ''}:${snap.format || ''}`;
-          flushLiveLines(
-            {lines: snap.lines, p1Lines: snap.p1Lines, p2Lines: snap.p2Lines},
-            snapKey
-          );
-        }
-      } catch {}
+    fmt.onJsonEvent<arena.LiveDiagnostic>(es, 'diagnostic', snap => {
+      liveSnap = snap;
+      liveBox.classList.remove('hide');
+      if (titleEl) titleEl.textContent = `${snap.version} — ${snap.targetName}`;
+      if (metaEl) {
+        metaEl.innerHTML = String(diag.renderLiveDiagnosticMeta(snap, diagNowSeconds()));
+      }
+      if (aiEl) {
+        const html = ai.renderAiPanelHtml(
+          snap.p1.name || 'P1',
+          snap.p2.name || 'P2',
+          snap.p1.info,
+          snap.p2.info,
+          snap.winHistory,
+          {interactive: false, metric: aiEl.dataset.aiMetric as ai.AiChartMetric | undefined}
+        );
+        aiEl.innerHTML = html;
+        aiEl.classList.toggle('hide', !html);
+      }
+      if (Array.isArray(snap.lines) && snap.lines.length > 0) {
+        const snapKey = `${snap.versionId || ''}:${snap.format || ''}`;
+        flushLiveLines(
+          {lines: snap.lines, p1Lines: snap.p1Lines, p2Lines: snap.p2Lines},
+          snapKey
+        );
+      }
     });
     const finishLiveDiag = () => {
       clearInterval(diagTickTimer);

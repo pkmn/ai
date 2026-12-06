@@ -534,27 +534,16 @@ document.addEventListener('DOMContentLoaded', () => {
   else applyInitParams();
 
   if (versionsSec) {
-    const toggleVersionRow = (row: Element) => {
-      const detail = row.nextElementSibling;
-      if (!detail?.classList.contains('battle-detail-row')) return;
-      const open = !detail.classList.toggle('hide');
-      row.classList.toggle('expanded', open);
-      row.setAttribute('aria-expanded', open ? 'true' : 'false');
-    };
-    versionsSec.addEventListener('click', ev => {
-      const target = ev.target as Element | null;
-      if (target?.closest('a,button,th,input,label')) return;
-      const row = target?.closest('tr.battle-row[data-vrow]');
-      if (row) toggleVersionRow(row);
-    });
-    versionsSec.addEventListener('keydown', ev => {
-      if (ev.key !== 'Enter' && ev.key !== ' ') return;
-      const target = ev.target as Element | null;
-      if (target?.closest('a,button,th,input,label')) return;
-      const row = target?.closest('tr.battle-row[data-vrow]');
-      if (!row) return;
-      ev.preventDefault();
-      toggleVersionRow(row);
+    fmt.bindExpandableRows(versionsSec, {
+      rowSelector: 'tr.battle-row[data-vrow]',
+      ignoreSelector: 'a, button, th, input, label',
+      onToggle: row => {
+        const detail = row.nextElementSibling;
+        if (!detail?.classList.contains('battle-detail-row')) return;
+        const open = !detail.classList.toggle('hide');
+        row.classList.toggle('expanded', open);
+        row.setAttribute('aria-expanded', open ? 'true' : 'false');
+      },
     });
     versionsSec.addEventListener('input', ev => {
       const target = ev.target as Element | null;
@@ -621,10 +610,6 @@ document.addEventListener('DOMContentLoaded', () => {
   viewer.bindBattleTableInteractions(matchesSec);
 
   setInterval(() => {
-    const nowSec = Math.floor(Date.now() / 1000);
-    document.querySelectorAll('td[data-ts]').forEach(el => {
-      const ts = Number(el.getAttribute('data-ts'));
-      if (ts > 0) el.textContent = fmt.formatRelativeTime(nowSec, ts);
-    });
+    fmt.refreshRelativeTimestamps(document);
   }, 30000);
 });

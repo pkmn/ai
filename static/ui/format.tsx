@@ -1011,6 +1011,65 @@ export async function postJson<T extends Record<string, unknown> = Record<string
   return data;
 }
 
+export function refreshRelativeTimestamps(
+  rootEl: ParentNode | null | undefined,
+  nowSec = Math.floor(Date.now() / 1000)
+): void {
+  if (!rootEl) return;
+  rootEl.querySelectorAll('td[data-ts]').forEach(td => {
+    const ts = Number(td.getAttribute('data-ts'));
+    if (Number.isFinite(ts) && ts > 0) td.textContent = formatRelativeTime(nowSec, ts);
+  });
+}
+
+export function bindExpandableRows(
+  container: EventTarget | null | undefined,
+  opts: {
+    rowSelector: string;
+    ignoreSelector?: string;
+    requireExactKeyTarget?: boolean;
+    onToggle: (row: HTMLTableRowElement) => void;
+  }
+): void {
+  if (!container) return;
+  const ignoreSelector = opts.ignoreSelector ?? 'a, button, input, label';
+  container.addEventListener('click', ev => {
+    const target = ev.target as Element | null;
+    if (!target || target.closest(ignoreSelector)) return;
+    const row = target.closest<HTMLTableRowElement>(opts.rowSelector);
+    if (row) opts.onToggle(row);
+  });
+  container.addEventListener('keydown', ev => {
+    const keyEv = ev as KeyboardEvent;
+    if (keyEv.key !== 'Enter' && keyEv.key !== ' ') return;
+    const target = keyEv.target as Element | null;
+    if (!target) return;
+    if (opts.requireExactKeyTarget) {
+      if (!target.matches(opts.rowSelector)) return;
+      keyEv.preventDefault();
+      opts.onToggle(target as HTMLTableRowElement);
+      return;
+    }
+    if (target.closest(ignoreSelector)) return;
+    const row = target.closest<HTMLTableRowElement>(opts.rowSelector);
+    if (!row) return;
+    keyEv.preventDefault();
+    opts.onToggle(row);
+  });
+}
+
+export function onJsonEvent<T>(
+  es: EventSource,
+  eventName: string,
+  handler: (data: T) => void
+): void {
+  es.addEventListener(eventName, ev => {
+    try {
+      handler(JSON.parse((ev as MessageEvent<string>).data) as T);
+    } catch {}
+  });
+}
+
 export function rawHtml(html: string): Html {
   return raw(html);
 }
