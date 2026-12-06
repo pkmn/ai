@@ -19,8 +19,6 @@ import {humanizePackedTeam} from './teams';
 
 export type LiveBroadcast = arena.LiveBroadcast;
 
-const TOURNAMENT_SCRIPT = bundleClient('client-tournament');
-
 const TOURNAMENTS_STYLE = fs.readFileSync(util.root('static', 'style', 'tournaments.css'), 'utf8');
 const VIEWER_STYLE = fs.readFileSync(util.root('static', 'style', 'viewer.css'), 'utf8');
 const RANDBATS_DIR = util.root('static', 'randbats');
@@ -2784,7 +2782,7 @@ export function renderTournamentPage(opts: {
       <script id='tournament-init' type='application/json'>
         {util.raw(util.safeJson({viewerInit: broadcastRes.viewerInit, pageInit}))}
       </script>
-      <script>{util.raw(TOURNAMENT_SCRIPT)}</script>
+      <script>{util.raw(bundleClient('client-tournament'))}</script>
     </>
   );
 

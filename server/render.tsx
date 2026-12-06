@@ -76,10 +76,6 @@ export const formatGamePlayerTelemetryNode = fmt.formatGamePlayerTelemetryNode;
 export const liveDisplaySeats = battlesUi.liveDisplaySeats;
 export const battleInlineDetailHtml = battlesUi.battleInlineDetailHtml;
 
-const LADDER_SCRIPT = bundleClient('client-ladder');
-const HUB_SCRIPT = bundleClient('client-hub');
-const BATTLES_SCRIPT = bundleClient('client-battles');
-
 export interface StandingsEntry {
   rank?: number;
   rankMin?: number;
@@ -1961,7 +1957,7 @@ function renderLadderHtml(opts: {
         ))}
       </section>
       {ladderBottomNote}
-      <script>{util.raw(LADDER_SCRIPT)}</script>
+      <script>{util.raw(bundleClient('client-ladder'))}</script>
     </>
   );
 
@@ -2306,7 +2302,7 @@ function renderArenaHubHtml(opts: {
         <h3><a href='#tournaments' className='subtle'>Tournaments</a></h3>
         {util.raw(tournamentsSummaryHtml)}
       </section>
-      <script>{util.raw(HUB_SCRIPT)}</script>
+      <script>{util.raw(bundleClient('client-hub'))}</script>
     </>
   );
 
@@ -2578,7 +2574,7 @@ function renderBattlesPage(opts: {
           restartBannerText: build.ARENA_RESTART_BANNER_TEXT,
         }))}
       </script>
-      <script>{util.raw(BATTLES_SCRIPT)}</script>
+      <script>{util.raw(bundleClient('client-battles'))}</script>
     </>
   );
 

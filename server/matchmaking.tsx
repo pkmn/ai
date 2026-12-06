@@ -9,8 +9,6 @@ import * as arena from './arena';
 import {bundleClient} from './bundle';
 import * as ratings from './ratings';
 
-const CLIENT_SCRIPT = bundleClient('client-matchmaking');
-
 const QUEUE_STEPS = 10;
 const ENTRANT_ROLLOUT_STEPS = 25;
 
@@ -304,7 +302,7 @@ function renderDisclosureShell(opts: {
         </div>
       </details>
       <script type='application/json' id='mm-data'>{util.raw(util.safeJson(opts.payload))}</script>
-      <script>{util.raw(CLIENT_SCRIPT)}</script>
+      <script>{util.raw(bundleClient('client-matchmaking'))}</script>
     </section>
   );
 }

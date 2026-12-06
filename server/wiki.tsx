@@ -20,8 +20,6 @@ import * as util from '../static/util';
 import * as auth from './auth';
 import {bundleClient} from './bundle';
 
-const PAGER_SCRIPT = bundleClient('client-pager');
-
 const execFileAsync = promisify(execFile);
 
 const WIKI_DIR = process.env.MOCK === '1' ? util.root('.mock', 'wiki') : util.root('wiki');
@@ -2017,7 +2015,7 @@ export function register(app: polka.Polka, wiki: Wiki): Wiki {
               );
             })}
           </util.PaginatedTable>
-          <script>{util.raw(PAGER_SCRIPT)}</script>
+          <script>{util.raw(bundleClient('client-pager'))}</script>
         </>
       ) : (
         <p>No history for this page yet.</p>

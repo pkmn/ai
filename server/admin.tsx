@@ -235,8 +235,6 @@ const STYLE =
   `${render.AI_PANEL_STYLE}\n${render.LIVE_PANEL_STYLE}\n` +
   fs.readFileSync(util.root('static', 'style', 'admin.css'), 'utf8');
 
-const ADMIN_SCRIPT = bundleClient('client-admin');
-
 function sendHtml(res: http.ServerResponse, status: number, html: string) {
   res.writeHead(status, {
     'Content-Type': 'text/html; charset=utf-8',
@@ -3205,7 +3203,7 @@ export function renderAdminPage(opts: {
 
       {renderWikiEditsSection(snapshot.wikiEdits, snapshot.totalWikiEdits)}
 
-      <script>{ADMIN_SCRIPT}</script>
+      <script>{bundleClient('client-admin')}</script>
     </>
   );
 

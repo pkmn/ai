@@ -3,7 +3,7 @@ import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 
-import * as account from '../server/account';
+import * as arena from '../server/arena';
 import * as ratings from '../server/ratings';
 
 import * as db from './db';
@@ -122,7 +122,7 @@ export function validateOciRegistryRef(cleanRef: string): void {
   } catch {
     throw new Error(`Invalid OCI registry authority: ${authority}`);
   }
-  if (parsedAuthority.port !== '' || !account.isAllowedOciRegistryHost(parsedAuthority.hostname)) {
+  if (parsedAuthority.port !== '' || !arena.isAllowedOciRegistryHost(parsedAuthority.hostname)) {
     throw new Error(`Disallowed OCI registry host: ${parsedAuthority.hostname}`);
   }
 }
@@ -815,7 +815,7 @@ async function resolveGitHubReleaseAssetUrl(
     asset = findMatchingGitHubAsset(release.assets, cleanUrl, ref.assetName);
   }
 
-  if (!asset || typeof asset.url !== 'string' || !account.isGitHubReleaseAssetApiUrl(asset.url)) {
+  if (!asset || typeof asset.url !== 'string' || !arena.isGitHubReleaseAssetApiUrl(asset.url)) {
     throw new Error(`GitHub release asset "${ref.assetName}" not found`);
   }
   return new URL(asset.url);
@@ -907,7 +907,7 @@ export async function downloadAndUnpackBundle(opts: {
                 `Bundle redirect/download target must use HTTPS (got ${currentUrl.protocol})`
               );
             }
-            if (currentUrl.port !== '' || !account.isAllowedBundleHost(currentUrl.hostname)) {
+            if (currentUrl.port !== '' || !arena.isAllowedBundleHost(currentUrl.hostname)) {
               throw new Error('Bundle download target must use a supported artifact host');
             }
           }
@@ -916,7 +916,7 @@ export async function downloadAndUnpackBundle(opts: {
           if (authHeader && authOrigin && currentUrl.origin === authOrigin) {
             headers.authorization = authHeader;
           }
-          if (account.isGitHubReleaseAssetApiUrl(currentUrl.toString())) {
+          if (arena.isGitHubReleaseAssetApiUrl(currentUrl.toString())) {
             headers.accept = 'application/octet-stream';
             headers['user-agent'] = 'pkmn-arena';
           } else if (isGitHubContentsApiUrl(currentUrl)) {

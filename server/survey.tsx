@@ -12,8 +12,6 @@ import {Auth, isAdmin, isCrossSiteRequest} from './auth';
 import {bundleClient} from './bundle';
 import * as discord from './discord';
 
-const SURVEY_SCRIPT = bundleClient('client-survey');
-
 const SURVEY_STYLE = fs.readFileSync(util.root('static', 'style', 'survey.css'), 'utf8');
 const MAX_BODY_BYTES = 32 * 1024;
 export const MAX_NOTES_LENGTH = 2000;
@@ -823,7 +821,7 @@ function renderSurveyPage(params: RenderSurveyPageParams): string {
       <script id='survey-data' type='application/json'>
         {util.raw(util.safeJson(clientPayload))}
       </script>
-      <script>{util.raw(SURVEY_SCRIPT)}</script>
+      <script>{util.raw(bundleClient('client-survey'))}</script>
     </>
   );
 

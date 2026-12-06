@@ -22,8 +22,6 @@ import * as render from './render';
 import * as arenaStats from './stats';
 
 const PROFILE_STYLE = fs.readFileSync(util.root('static', 'style', 'profile.css'), 'utf8');
-const PROFILE_SCRIPT = bundleClient('client-profile');
-const PAGER_SCRIPT = bundleClient('client-pager');
 
 interface VersionDynamicStats {
   rank: string;
@@ -2492,7 +2490,7 @@ export function renderAgentProfileHtml(opts: {
         </section>
 
         {tournamentEntries.length > util.TABLE_PAGE_SIZE && (
-          <script>{util.raw(PAGER_SCRIPT)}</script>
+          <script>{util.raw(bundleClient('client-pager'))}</script>
         )}
       </>
     );
@@ -2666,7 +2664,7 @@ export function renderAgentProfileHtml(opts: {
           agentLinks: defaultBundle.agentLinks,
         }))}
       </script>
-      <script>{util.raw(PROFILE_SCRIPT)}</script>
+      <script>{util.raw(bundleClient('client-profile'))}</script>
     </>
   );
 
