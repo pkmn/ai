@@ -12,6 +12,8 @@ import * as statsUi from './stats';
   const showTipAt = (x: number, y: number, html: string) => {
     if (!tip) return;
     tip.innerHTML = html;
+    tip.style.left = '0px';
+    tip.style.top = '0px';
     tip.classList.remove('hide');
     const pad = 12;
     let left = x + pad;
@@ -25,6 +27,8 @@ import * as statsUi from './stats';
   const showTipForEl = (el: Element, html: string) => {
     if (!tip) return;
     tip.innerHTML = html;
+    tip.style.left = '0px';
+    tip.style.top = '0px';
     tip.classList.remove('hide');
     const rect = el.getBoundingClientRect();
     const r = tip.getBoundingClientRect();
@@ -48,6 +52,10 @@ import * as statsUi from './stats';
     if (tip) tip.classList.add('hide');
   };
   window.addEventListener('scroll', hideTip, {capture: true, passive: true});
+  window.addEventListener('resize', hideTip, {passive: true});
+  document.addEventListener('keydown', ev => {
+    if (ev.key === 'Escape') hideTip();
+  });
   document.addEventListener('pointerdown', ev => {
     lastPtr = ev.pointerType;
     const target = ev.target as Element | null;
@@ -57,6 +65,7 @@ import * as statsUi from './stats';
   let tpMetric: 'matches' | 'hours' = 'matches';
   let tpRange = 30;
   const renderThroughput = () => {
+    hideTip();
     const el = document.getElementById('throughput-svg');
     if (!el) return;
     const ladders = data.ladders || [];
@@ -72,10 +81,11 @@ import * as statsUi from './stats';
         const d = slice[Number(bar.getAttribute('data-day'))];
         return d ? String(statsUi.renderThroughputTooltipNode(d, ladders, tpMetric)) : undefined;
       };
-      bar.addEventListener('mousemove', ev => {
-        if (lastPtr === 'touch' || lastPtr === 'pen') return;
+      bar.addEventListener('pointermove', ev => {
+        const pe = ev as PointerEvent;
+        if (pe.pointerType !== 'mouse') return;
         const html = renderHtml();
-        if (html) showTipAt((ev as MouseEvent).clientX, (ev as MouseEvent).clientY, html);
+        if (html) showTipAt(pe.clientX, pe.clientY, html);
       });
       bar.addEventListener('click', () => {
         if (lastPtr === 'mouse') return;
@@ -86,8 +96,8 @@ import * as statsUi from './stats';
         const html = renderHtml();
         if (html) showTipForEl(bar, html);
       });
-      bar.addEventListener('mouseleave', () => {
-        if (lastPtr !== 'touch' && lastPtr !== 'pen') hideTip();
+      bar.addEventListener('pointerleave', ev => {
+        if ((ev as PointerEvent).pointerType === 'mouse') hideTip();
       });
     });
   };
@@ -110,6 +120,7 @@ import * as statsUi from './stats';
   let sortDir = -1;
 
   const renderScatter = (rows: statsUi.StatsAgentRow[]) => {
+    hideTip();
     const el = document.getElementById('scatter-svg');
     if (!el) return;
     const {node, points} = statsUi.renderScatterChartNode({
@@ -129,10 +140,11 @@ import * as statsUi from './stats';
         const p = points[Number(dot.getAttribute('data-idx'))];
         return p ? String(statsUi.renderScatterTooltipNode(p)) : undefined;
       };
-      dot.addEventListener('mousemove', ev => {
-        if (lastPtr === 'touch' || lastPtr === 'pen') return;
+      dot.addEventListener('pointermove', ev => {
+        const pe = ev as PointerEvent;
+        if (pe.pointerType !== 'mouse') return;
         const html = renderHtml();
-        if (html) showTipAt((ev as MouseEvent).clientX, (ev as MouseEvent).clientY, html);
+        if (html) showTipAt(pe.clientX, pe.clientY, html);
       });
       dot.addEventListener('click', () => {
         if (lastPtr === 'mouse') return;
@@ -143,8 +155,8 @@ import * as statsUi from './stats';
         const html = renderHtml();
         if (html) showTipForEl(dot, html);
       });
-      dot.addEventListener('mouseleave', () => {
-        if (lastPtr !== 'touch' && lastPtr !== 'pen') hideTip();
+      dot.addEventListener('pointerleave', ev => {
+        if ((ev as PointerEvent).pointerType === 'mouse') hideTip();
       });
     });
   };

@@ -186,15 +186,19 @@ const STEPS = 10;
     if (!target?.closest('.mm-term')) clearTermHighlight();
   }, true);
   window.addEventListener('scroll', clearTermHighlight, {capture: true, passive: true});
+  window.addEventListener('resize', clearTermHighlight, {passive: true});
+  document.addEventListener('keydown', ev => {
+    if (ev.key === 'Escape') clearTermHighlight();
+  });
 
   document.querySelectorAll<HTMLElement>('.mm-term').forEach(term => {
     const cls = `hl-${term.dataset.hl ?? ''}`;
-    term.addEventListener('mouseenter', () => {
-      if (lastPtr === 'touch' || lastPtr === 'pen') return;
+    term.addEventListener('pointerenter', ev => {
+      if (ev.pointerType !== 'mouse') return;
       document.querySelectorAll('.mm-table').forEach(tbl => tbl.classList.add(cls));
     });
-    term.addEventListener('mouseleave', () => {
-      if (lastPtr === 'touch' || lastPtr === 'pen') return;
+    term.addEventListener('pointerleave', ev => {
+      if (ev.pointerType !== 'mouse') return;
       document.querySelectorAll('.mm-table').forEach(tbl => tbl.classList.remove(cls));
     });
     term.addEventListener('click', () => {
