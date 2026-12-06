@@ -879,7 +879,7 @@ describe('populated Arena leaderboard views', () => {
     const lbHtml = await h.getText('/arena/ladders/rby/');
     expect(lbHtml).toContain('viewBox="0 0 760 245"');
     expect(lbHtml).toContain('<polygon ');
-    expect(lbHtml).toContain('title="1.1.0"');
+    expect(lbHtml).toContain('<title>1.1.0</title>');
     const polylines = Array.from(
       lbHtml.matchAll(/<polyline[^>]*points="([^"]+)"/g),
       m => m[1].trim().split(/\s+/).map(pt => Number(pt.split(',')[0]))
@@ -5099,7 +5099,7 @@ describe('JSON route parity & retired pool archives', () => {
       )![1].split(' ');
       expect(bestDottedPts).toHaveLength(2); // only b0 -> b1 (before 1.0.0 graduated)
       expect(bestSolidPts).toHaveLength(4); // b1 -> b2 -> b3 -> b4 (all ranked, no 1900 spike)
-      expect(bestPane).toContain('title="1.1.0"');
+      expect(bestPane).toContain('<title>1.1.0</title>');
 
       // Confidence band fades plottable provisional segments linearly from `0` to full `0.1` at
       // the ranked transition, using distinct gradient IDs per mode pane.
@@ -6889,7 +6889,7 @@ describe('ladder history & matchups top-10 cap', () => {
   test('styles retired History versions distinctly from stitched Best curves', () => {
     const bestHistory = /data-mode="best"[^>]*>([\s\S]*?)<\/figure>/.exec(historySection)![1];
     const allHistory = /data-mode="all"[^>]*>([\s\S]*?)<\/figure>/.exec(historySection)![1];
-    expect(bestHistory).toContain('title="2.0.0"');
+    expect(bestHistory).toContain('<title>2.0.0</title>');
     expect(allHistory).toContain('fill-opacity="0.65"');
     expect(allHistory).toContain('fill-opacity="0.75"');
     expect(allHistory).toContain('Foul Play 1.0.0');

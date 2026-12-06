@@ -1075,7 +1075,9 @@ function renderHistorySection(
           const cx = mapX(pts[k].bucketAt);
           const cy = mapY(pts[k].elo);
           svgElements.push(
-            <circle cx={cx} cy={cy} r='2.5' fill={color} title={pts[k].version} />
+            <circle cx={cx} cy={cy} r='2.5' fill={color}>
+              <title>{pts[k].version}</title>
+            </circle>
           );
         }
       }
