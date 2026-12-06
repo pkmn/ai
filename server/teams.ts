@@ -9,7 +9,7 @@
 // pools — because rejecting a submission for colliding with another agent's secret pool would
 // create a membership-inference oracle leaking private tournament teams.
 
-import {execFile} from 'child_process';
+import {execFile, spawn} from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import {promisify} from 'util';
@@ -79,6 +79,44 @@ const inflightVgcBotRefreshes = new Map<string, Promise<void>>();
 export const VGC_BOT_RECONSTRUCT_SCRIPT = root('private', 'teams', 'reconstruct-teams.ts');
 export const PKMN_TEAMS_SYNC_SCRIPT = root('private', 'teams', 'sync-pkmn-teams.ts');
 
+async function runNodeScript(
+  args: string[],
+  options: {inheritStdio?: boolean; timeoutMillis?: number}
+): Promise<{stdout: string; stderr: string}> {
+  if (!options.inheritStdio) {
+    return execFileAsync(process.execPath, args, {
+      timeout: options.timeoutMillis,
+      maxBuffer: 4 * 1024 * 1024,
+    });
+  }
+  await new Promise<void>((resolve, reject) => {
+    const child = spawn(process.execPath, args, {stdio: 'inherit'});
+    let timer: NodeJS.Timeout | undefined;
+    let timedOut = false;
+    if (options.timeoutMillis && options.timeoutMillis > 0) {
+      timer = setTimeout(() => {
+        timedOut = true;
+        child.kill('SIGTERM');
+      }, options.timeoutMillis);
+    }
+    child.on('error', err => {
+      if (timer) clearTimeout(timer);
+      reject(err);
+    });
+    child.on('close', (code, signal) => {
+      if (timer) clearTimeout(timer);
+      if (code === 0) {
+        resolve();
+      } else if (timedOut) {
+        reject(new Error(`Script timed out after ${options.timeoutMillis}ms: ${args[0]}`));
+      } else {
+        reject(new Error(`Script exited with ${signal ? `signal ${signal}` : `code ${code}`}`));
+      }
+    });
+  });
+  return {stdout: '', stderr: ''};
+}
+
 export interface PkmnTeamsSyncOptions {
   poolsDir?: string;
   scriptPath?: string;
@@ -87,6 +125,7 @@ export interface PkmnTeamsSyncOptions {
   noPush?: boolean;
   skipScrape?: boolean;
   quiet?: boolean;
+  inheritStdio?: boolean;
   timeoutMillis?: number;
 }
 
@@ -103,9 +142,9 @@ export async function runPkmnTeamsSync(
   if (options.noPush) args.push('--no-push');
   if (options.skipScrape) args.push('--skip-scrape');
   if (options.quiet) args.push('--quiet');
-  const {stdout, stderr} = await execFileAsync(process.execPath, args, {
-    timeout: options.timeoutMillis,
-    maxBuffer: 4 * 1024 * 1024,
+  const {stdout, stderr} = await runNodeScript(args, {
+    inheritStdio: options.inheritStdio,
+    timeoutMillis: options.timeoutMillis,
   });
   return {ran: true, stdout, stderr};
 }
@@ -118,6 +157,7 @@ export interface VgcBotSyncOptions {
   keepArchives?: boolean;
   force?: boolean;
   quiet?: boolean;
+  inheritStdio?: boolean;
   maxLiveLogs?: number;
   timeoutMillis?: number;
 }
@@ -145,9 +185,9 @@ export async function runVgcBotPoolSync(
   if (options.maxLiveLogs !== undefined) {
     args.push('--max-live-logs', String(options.maxLiveLogs));
   }
-  const {stdout, stderr} = await execFileAsync(process.execPath, args, {
-    timeout: options.timeoutMillis,
-    maxBuffer: 4 * 1024 * 1024,
+  const {stdout, stderr} = await runNodeScript(args, {
+    inheritStdio: options.inheritStdio,
+    timeoutMillis: options.timeoutMillis,
   });
   return {ran: true, stdout, stderr};
 }

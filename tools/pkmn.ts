@@ -264,13 +264,15 @@ export async function runPkmnCli(argv: string[], options: Options = {}): Promise
       redditFeed: flags.get('reddit-feed'),
       noPush: flags.has('no-push'),
       skipScrape: flags.has('skip-scrape'),
+      inheritStdio: !options.log,
     });
     if (!res.ran) {
       log('Skipping: private/teams/sync-pkmn-teams.ts not found.');
       return;
     }
-    if (res.stdout.trim()) {
-      for (const line of res.stdout.trim().split('\n')) log(line);
+    for (const chunk of [res.stdout, res.stderr]) {
+      if (!chunk.trim()) continue;
+      for (const line of chunk.trim().split('\n')) log(line);
     }
     return;
   }
@@ -295,13 +297,15 @@ export async function runPkmnCli(argv: string[], options: Options = {}): Promise
         noLive: flags.has('no-live'),
         keepArchives: flags.has('keep-archives'),
         force: flags.has('force'),
+        inheritStdio: !options.log,
       });
       if (!res.ran) {
         log(`Skipping ${fmt}: private/teams/reconstruct-teams.ts not found.`);
         continue;
       }
-      if (res.stdout.trim()) {
-        for (const line of res.stdout.trim().split('\n')) log(line);
+      for (const chunk of [res.stdout, res.stderr]) {
+        if (!chunk.trim()) continue;
+        for (const line of chunk.trim().split('\n')) log(line);
       }
     }
     return;
