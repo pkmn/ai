@@ -211,8 +211,8 @@ pkmn ALL=(root) NOPASSWD: \
 
 *(If `pkmn.cc-links.service` is co-hosted on the same VPS, append its explicit `start`/`stop`/`restart`/`reload` entries as well.)*
 
-Enable `systemd` units (`pkmn.ai-server.service`, `pkmn.ai-backup.service`, `pkmn.ai-backup.timer`)
-and run the initial deploy:
+Enable `systemd` units (`pkmn.ai-server.service`, `pkmn.ai-backup.{service,timer}`,
+`pkmn.ai-pools.{service,timer}`) and run the initial deploy:
 
 ```sh
 for f in /home/pkmn/ai/config/*.{service,timer}; do

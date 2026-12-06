@@ -15,7 +15,7 @@ import * as discordApi from '../server/discord';
 import * as render from '../server/render';
 import * as sim from '../server/sim';
 import * as smogon from '../server/smogon';
-import {validateHarvestedTeamsForVersion} from '../server/teams';
+import {runVgcBotPoolSync, validateHarvestedTeamsForVersion} from '../server/teams';
 import {syncStaticLiveBanner} from '../static/build';
 import {copyFileAtomic, root, writeFileAtomic} from '../static/util';
 
@@ -49,6 +49,8 @@ const USAGE = [
   '  reassign-developer <github-login> <target-agent-slug|--none> ' +
     '[--smogon <username.id|id|username>] [--projects <path>] [--offline]',
   '  sync-projects [--projects <path>] [--offline]',
+  '  sync-pools [--format <format>] [--dir <path>] [--live-only] [--no-live] ' +
+    '[--keep-archives] [--force]',
   '  create-tournament <id> --name "..." --format <format> --version <sim_version> ' +
     '--starts <iso|unix> [--team <harvested|random|pools|custom>] [--games <n>] ' +
     '[--batch <n>] [--tables <n>] [--hardware "..."] [--rules \'<json>\'] ' +
@@ -64,7 +66,9 @@ const USAGE = [
   '  session [--github <login>] [--github-id <id>] [--discord <id>:<username>] [--ttl <seconds>]',
 ].join('\n');
 
-const BOOLEAN_FLAGS = new Set(['help', 'offline', 'none', 'dry-run']);
+const BOOLEAN_FLAGS = new Set([
+  'help', 'offline', 'none', 'dry-run', 'live-only', 'no-live', 'keep-archives', 'force',
+]);
 const ALLOWED_FLAGS_BY_CMD: Record<string, ReadonlySet<string>> = {
   quarantine: new Set(['reason']),
   unquarantine: new Set(),
@@ -89,6 +93,7 @@ const ALLOWED_FLAGS_BY_CMD: Record<string, ReadonlySet<string>> = {
   'install-sim': new Set(['sim', 'dex', 'mods', 'randoms']),
   'reassign-developer': new Set(['none', 'smogon', 'projects', 'offline']),
   'sync-projects': new Set(['projects', 'offline']),
+  'sync-pools': new Set(['format', 'dir', 'live-only', 'no-live', 'keep-archives', 'force']),
   'create-tournament': new Set([
     'name',
     'format',
@@ -235,6 +240,38 @@ export async function runPkmnCli(argv: string[], options: Options = {}): Promise
     };
     const token = auth.signToken(payload, secret);
     log(`${auth.SESSION_COOKIE}=${encodeURIComponent(token)}`);
+    return;
+  }
+
+  if (cmd === 'sync-pools') {
+    if (positional.length > 1) {
+      throw new Error(
+        'Usage: pkmn sync-pools [--format <format>] [--dir <path>] ' +
+        '[--live-only] [--no-live] [--keep-archives] [--force]'
+      );
+    }
+    const explicitFormat = flags.get('format')?.trim();
+    const formats = explicitFormat ? [explicitFormat] : db.loadActiveVgcBotFormats();
+    if (!formats.length) {
+      log('No active/upcoming vgc.bot pools configured in config/ladders.yml.');
+      return;
+    }
+    for (const fmt of formats) {
+      const res = await runVgcBotPoolSync(fmt, {
+        poolsDir: flags.get('dir'),
+        liveOnly: flags.has('live-only'),
+        noLive: flags.has('no-live'),
+        keepArchives: flags.has('keep-archives'),
+        force: flags.has('force'),
+      });
+      if (!res.ran) {
+        log(`Skipping ${fmt}: private/teams/reconstruct-teams.ts not found.`);
+        continue;
+      }
+      if (res.stdout.trim()) {
+        for (const line of res.stdout.trim().split('\n')) log(line);
+      }
+    }
     return;
   }
 

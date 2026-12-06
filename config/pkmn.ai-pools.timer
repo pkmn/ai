@@ -1,0 +1,12 @@
+# systemctl enable --now /home/pkmn/ai/config/pkmn.ai-pools.timer
+
+[Unit]
+Description=Sync dynamic vgc.bot team blocklists hourly
+
+[Timer]
+OnCalendar=hourly
+Persistent=true
+RandomizedDelaySec=120
+
+[Install]
+WantedBy=timers.target

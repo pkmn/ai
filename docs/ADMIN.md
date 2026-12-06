@@ -35,6 +35,7 @@ concurrent use alongside `pkmn.ai-server`, which auto-invalidates its ETag cache
 | :--- | :--- |
 | `lookup-smogon <user\|slug.id\|id\|url>` | Resolve a Smogon user's immutable XenForo ID and ban status. |
 | `sync-projects [--projects <path>] [--offline]` | Sync `arena:` blocks from `static/projects.yml` into `agents`/`developers`. |
+| `sync-pools [--format <fmt>] [--live-only]` | Sync dynamic `vgc.bot` team blocklists into `/var/lib/pkmn/pools/vgc.bot/<format>`. |
 | `reassign-developer <github> <slug\|--none> [...]` | Move/remove a GitHub developer in `projects.yml` + SQLite. |
 | `quarantine <slug> <ver> [--reason "..."]` | Quarantine an agent version across ladders and recompute ratings. |
 | `unquarantine <slug> <ver>` | Restore a quarantined version and recompute ratings. |
@@ -163,8 +164,10 @@ cp stats/stats/gen9randombattle.json static/randbats/gen9randombattle.json
 
 > [!NOTE]
 > `team: pools` ladders (`VGC`) don't use `ladder_teams`: competitors submit 20-team rosters via
-> `/account/`, validated against `pools:` blocklists in `config/ladders.yml`, stored in
-> `agent_ladder_teams`, and pulled by the runner via `GET /api/arena/pending-submissions`.
+> `/account/`, validated against `pools:` blocklists in `config/ladders.yml` (static submodules under
+> `teams/` plus runtime `vgc.bot/<format>` pools synced hourly via `pkmn.ai-pools.timer` and refreshed
+> on-demand via `--live-only` before submission into `/var/lib/pkmn/pools/vgc.bot/<format>`), stored
+> in `agent_ladder_teams`, and pulled by the runner via `GET /api/arena/pending-submissions`.
 
 ## 5. Ladder Lifecycle, Anchors, `@pkmn/sim` & Rotation
 
