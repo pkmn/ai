@@ -116,13 +116,14 @@ export function installViewerMessageBridge(opts: ViewerBridgeOptions = {}): void
   const slotSelector = opts.slotSelector ?? '.battle-detail[data-match-id]';
 
   window.addEventListener('message', ev => {
+    if (!ev.source || ev.origin !== 'null') return;
     const raw = ev.data;
     if (!raw || typeof raw !== 'object') return;
     const data = raw as Record<string, unknown>;
     const frames = document.querySelectorAll<HTMLIFrameElement>(frameSelector);
     let matchedFrame: HTMLIFrameElement | undefined;
     for (const f of Array.from(frames)) {
-      if (ev.source === f.contentWindow) {
+      if (f.contentWindow && ev.source === f.contentWindow) {
         matchedFrame = f;
         break;
       }
@@ -140,33 +141,26 @@ export function installViewerMessageBridge(opts: ViewerBridgeOptions = {}): void
       return;
     }
     if (opts.onFrameMessage?.(matchedFrame, data, ev) === true) return;
+    if (!matchedFrame.classList.contains('replay-viewer-frame')) return;
+    const slot = matchedFrame.closest<ReplaySlotElement>(slotSelector);
+    if (!slot) return;
     if (data.type === 'playback' && typeof data.turn === 'number') {
-      document.querySelectorAll<ReplaySlotElement>(slotSelector).forEach(slot => {
-        const f = slot.querySelector<HTMLIFrameElement>('iframe.replay-viewer-frame');
-        if (ev.source === f?.contentWindow) {
-          renderReplayAiPanel(slot, data.turn as number);
-        }
-      });
+      renderReplayAiPanel(slot, data.turn);
       return;
     }
     if (data.type !== 'ready') return;
-    document.querySelectorAll<ReplaySlotElement>(slotSelector).forEach(slot => {
-      const f = slot.querySelector<HTMLIFrameElement>('iframe.replay-viewer-frame');
-      if (!f) return;
-      if (ev.source !== f.contentWindow) return;
-      slot._viewerReady = true;
-      syncFramePrefs(f);
-      if (Array.isArray(slot._pendingLines) && slot._pendingLines.length > 0) {
-        postToFrame(f, {
-          type: 'load',
-          lines: slot._pendingLines,
-          p1Lines: slot._pendingP1Lines,
-          p2Lines: slot._pendingP2Lines,
-          live: false,
-          side: 'p1',
-        });
-      }
-    });
+    slot._viewerReady = true;
+    syncFramePrefs(matchedFrame);
+    if (Array.isArray(slot._pendingLines) && slot._pendingLines.length > 0) {
+      postToFrame(matchedFrame, {
+        type: 'load',
+        lines: slot._pendingLines,
+        p1Lines: slot._pendingP1Lines,
+        p2Lines: slot._pendingP2Lines,
+        live: false,
+        side: 'p1',
+      });
+    }
   });
 }
 
