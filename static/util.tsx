@@ -6,6 +6,11 @@ import * as path from 'path';
 import {Child, Component, Fragment, Html, escapeHtml, h, raw} from './dom';
 import * as fmt from './ui/format';
 
+// Install JSX globals for Node SSR/build/tests while keeping `static/dom.ts` side-effect-free so
+// esbuild tree-shakes it out of zero-JSX browser bundles (`server/bundle.ts` injects `dom.ts`).
+(globalThis as unknown as {h: typeof h; Fragment: typeof Fragment}).h = h;
+(globalThis as unknown as {h: typeof h; Fragment: typeof Fragment}).Fragment = Fragment;
+
 export type {Child, Component};
 export type {
   LocalizedTitleAttrs,

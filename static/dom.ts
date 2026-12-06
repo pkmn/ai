@@ -179,6 +179,3 @@ export function h(
 export function Fragment(props?: {children?: Child}): Html {
   return new Html(props?.children !== undefined ? renderChildren([props.children]) : '');
 }
-
-(globalThis as unknown as {h: typeof h; Fragment: typeof Fragment}).h = h;
-(globalThis as unknown as {h: typeof h; Fragment: typeof Fragment}).Fragment = Fragment;
