@@ -978,7 +978,6 @@ const VIEWER_SCRIPT = `
 export const speciesToMinispriteSlug = util.speciesToMinispriteSlug;
 export const parsePackedTeamSpecies = tourUi.parsePackedTeamSpecies;
 export type PackedTeamSet = tourUi.PackedTeamSet;
-export type QualificationStatus = tourUi.QualificationStatus;
 export type RoundRobinQualification = tourUi.RoundRobinQualification;
 
 const EV_STAT_KEYS = [

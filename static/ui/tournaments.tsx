@@ -1,6 +1,6 @@
 import type * as db from '../../db';
 import type * as arena from '../../server/arena';
-import {Child, Html, raw} from '../dom';
+import {Child, Html} from '../dom';
 
 import {BattleGameCard} from './battles';
 import * as fmt from './format';
@@ -1077,8 +1077,4 @@ export function renderTournamentArchiveMetaInner(opts: {
       )
     </>
   );
-}
-
-export function rawSeriesHtml(html: string): Html {
-  return raw(html);
 }

@@ -18,9 +18,9 @@ export const MAX_NOTES_LENGTH = 2000;
 const SMOGON_CORE_URL =
   'https://www.smogon.com/forums/threads/smogons-official-core-metagames.3513352/';
 
-export type InterestLevel = 'none' | 'interested' | 'support' | 'entered';
-export type StoredLevel = 'interested' | 'support' | 'entered';
-export type Modifier = 'blitz' | 'teambuilding' | 'draft' | 'limited';
+export type InterestLevel = surveyUi.SurveyInterestLevel;
+export type StoredLevel = surveyUi.SurveyStoredLevel;
+export type Modifier = surveyUi.SurveyModifier;
 
 export interface ModifierMeta {
   id: Modifier;
@@ -42,37 +42,10 @@ export interface FormatGroup {
   formats: readonly Format[];
 }
 
-export interface StoredPick {
-  level: StoredLevel;
-  mods: Modifier[];
-}
-
-export interface FormatAggregate {
-  id: string;
-  entered: number;
-  support: number;
-  interested: number;
-  total: number;
-  blitz: number;
-  teambuilding: number;
-  draft: number;
-  limited: number;
-}
-
-export interface ResultsSummary {
-  respondentCount: number;
-  formats: FormatAggregate[];
-}
-
-export interface AdminResponseItem {
-  discordId: string;
-  discordUsername: string;
-  project?: {slug: string; name: string};
-  picks: Record<string, StoredPick>;
-  notes: string;
-  createdAt: number;
-  updatedAt: number;
-}
+export type StoredPick = surveyUi.SurveyStoredPick;
+export type FormatAggregate = surveyUi.SurveyFormatAggregate;
+export type ResultsSummary = surveyUi.SurveyResultsSummary;
+export type AdminResponseItem = surveyUi.SurveyAdminResponseItem;
 
 export interface Options {
   db: db.Database;

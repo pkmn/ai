@@ -22,8 +22,10 @@ import * as fmt from './format';
   });
   sync();
 
-  root.querySelectorAll<HTMLTableRowElement>('tr.pool-row').forEach(tr => {
-    const toggle = () => {
+  fmt.bindExpandableRows(root, {
+    rowSelector: 'tr.pool-row',
+    ignoreSelector: 'a',
+    onToggle: tr => {
       const id = tr.getAttribute('data-pool-id');
       if (!id) return;
       const detail = root.querySelector<HTMLElement>(`tr[data-pool-detail="${id}"]`);
@@ -33,17 +35,7 @@ import * as fmt from './format';
       const arrow = tr.querySelector('.battle-toggle');
       if (arrow) arrow.textContent = open ? '\u25be' : '\u25b8';
       if (open) sweep(detail);
-    };
-    tr.addEventListener('click', ev => {
-      if ((ev.target as Element | null)?.closest('a')) return;
-      toggle();
-    });
-    tr.addEventListener('keydown', ev => {
-      if (ev.key === 'Enter' || ev.key === ' ') {
-        ev.preventDefault();
-        toggle();
-      }
-    });
+    },
   });
 
   root.querySelectorAll<HTMLTableElement>('table.stats-table').forEach(table => {

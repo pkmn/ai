@@ -74,6 +74,26 @@ import * as statsUi from './stats';
     if (!target?.closest('.tp-bar, .sc-dot')) hideTip();
   });
 
+  const bindTooltipTrigger = (el: Element, renderHtml: () => string | undefined) => {
+    el.addEventListener('pointermove', ev => {
+      const pe = ev as PointerEvent;
+      if (pe.pointerType !== 'mouse') return;
+      showTipAt(pe.clientX, pe.clientY, el, renderHtml);
+    });
+    el.addEventListener('click', () => {
+      if (lastPtr === 'mouse') return;
+      if (activeTipEl === el && tip && !tip.classList.contains('hide')) {
+        hideTip();
+        return;
+      }
+      const html = renderHtml();
+      if (html) showTipForEl(el, html);
+    });
+    el.addEventListener('pointerleave', ev => {
+      if ((ev as PointerEvent).pointerType === 'mouse') hideTip();
+    });
+  };
+
   let tpMetric: 'matches' | 'hours' = 'matches';
   let tpRange = 30;
   const renderThroughput = () => {
@@ -89,26 +109,9 @@ import * as statsUi from './stats';
     });
     el.innerHTML = String(node);
     el.querySelectorAll('.tp-bar').forEach(bar => {
-      const renderHtml = () => {
+      bindTooltipTrigger(bar, () => {
         const d = slice[Number(bar.getAttribute('data-day'))];
         return d ? String(statsUi.renderThroughputTooltipNode(d, ladders, tpMetric)) : undefined;
-      };
-      bar.addEventListener('pointermove', ev => {
-        const pe = ev as PointerEvent;
-        if (pe.pointerType !== 'mouse') return;
-        showTipAt(pe.clientX, pe.clientY, bar, renderHtml);
-      });
-      bar.addEventListener('click', () => {
-        if (lastPtr === 'mouse') return;
-        if (activeTipEl === bar && tip && !tip.classList.contains('hide')) {
-          hideTip();
-          return;
-        }
-        const html = renderHtml();
-        if (html) showTipForEl(bar, html);
-      });
-      bar.addEventListener('pointerleave', ev => {
-        if ((ev as PointerEvent).pointerType === 'mouse') hideTip();
       });
     });
   };
@@ -147,26 +150,9 @@ import * as statsUi from './stats';
     el.classList.remove('hide');
     el.innerHTML = String(node);
     el.querySelectorAll('.sc-dot').forEach(dot => {
-      const renderHtml = () => {
+      bindTooltipTrigger(dot, () => {
         const p = points[Number(dot.getAttribute('data-idx'))];
         return p ? String(statsUi.renderScatterTooltipNode(p)) : undefined;
-      };
-      dot.addEventListener('pointermove', ev => {
-        const pe = ev as PointerEvent;
-        if (pe.pointerType !== 'mouse') return;
-        showTipAt(pe.clientX, pe.clientY, dot, renderHtml);
-      });
-      dot.addEventListener('click', () => {
-        if (lastPtr === 'mouse') return;
-        if (activeTipEl === dot && tip && !tip.classList.contains('hide')) {
-          hideTip();
-          return;
-        }
-        const html = renderHtml();
-        if (html) showTipForEl(dot, html);
-      });
-      dot.addEventListener('pointerleave', ev => {
-        if ((ev as PointerEvent).pointerType === 'mouse') hideTip();
       });
     });
   };

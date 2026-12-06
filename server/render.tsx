@@ -69,7 +69,6 @@ const LADDER_VISUAL_LIMIT = SERIES_COLORS.length;
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 export const FORMAT_TITLES = fmt.FORMAT_TITLES;
-export const swapWinHistory = aiUi.swapWinHistory;
 export const renderAiWinChartHtml = aiUi.renderAiWinChartHtml;
 export const renderAiPanelHtml = aiUi.renderAiPanelHtml;
 export const formatGamePlayerTelemetryNode = fmt.formatGamePlayerTelemetryNode;
@@ -246,12 +245,6 @@ export interface ProjectMeta {
   source?: string;
   engine?: projects.Project['engine'];
   language?: string | string[];
-}
-
-// Escapes `<` as `\u003c` so inline `<script>` JSON payloads can never break out via `</script>`.
-export function safeInlineJson(value: unknown): string {
-  if (value === undefined) return 'undefined';
-  return JSON.stringify(value).replace(/</g, '\\u003c');
 }
 
 function buildLadderTeamsDocument(
@@ -2567,7 +2560,7 @@ function renderBattlesPage(opts: {
         </util.PaginatedTable>
       </section>
       <script id='battles-init' type='application/json'>
-        {util.raw(safeInlineJson({
+        {util.raw(util.safeJson({
           state: initialState,
           agentLinks,
           ladderMeta,

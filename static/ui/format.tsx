@@ -1,7 +1,7 @@
 import type * as db from '../../db';
 import type * as arena from '../../server/arena';
 import type * as ratings from '../../server/ratings';
-import {Child, Html, raw} from '../dom';
+import {Child} from '../dom';
 
 // Pure isomorphic formatting, timer, and shared TSX primitives used identically by Node SSR and
 // esbuild-bundled browser scripts. Keep zero Node-only imports in `static/ui/*`.
@@ -294,18 +294,6 @@ export function renderAgentLink(
 ): Child {
   const inner = bold ? <strong>{name}</strong> : name;
   return href ? <a href={href} className='subtle'>{inner}</a> : inner;
-}
-
-export function renderAgentWithVersion(
-  agent: {slug: string; name: string; version: string},
-  href: string | undefined,
-  bold: boolean
-): Child {
-  return (
-    <>
-      {renderAgentLink(agent.name, href, bold)} <code className='muted'>{agent.version}</code>
-    </>
-  );
 }
 
 export function renderEloDeltaNode(
@@ -1065,8 +1053,4 @@ export function onJsonEvent<T>(
       handler(JSON.parse((ev as MessageEvent<string>).data) as T);
     } catch {}
   });
-}
-
-export function rawHtml(html: string): Html {
-  return raw(html);
 }

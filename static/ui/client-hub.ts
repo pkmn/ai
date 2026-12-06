@@ -15,20 +15,9 @@ document.addEventListener('DOMContentLoaded', () => {
       sub.classList.toggle('hide', !open);
     });
   };
-  laddersSec.addEventListener('click', ev => {
-    const target = ev.target as Element | null;
-    if (target?.closest('a, button, input, select, label')) return;
-    const row = target?.closest('tr.battle-row[data-slot]');
-    if (row) toggleSlot(row);
-  });
-  laddersSec.addEventListener('keydown', ev => {
-    if (ev.key !== 'Enter' && ev.key !== ' ') return;
-    const target = ev.target as Element | null;
-    if (target?.closest('a, button, input, select, label')) return;
-    const row = target?.closest('tr.battle-row[data-slot]');
-    if (row) {
-      ev.preventDefault();
-      toggleSlot(row);
-    }
+  fmt.bindExpandableRows(laddersSec, {
+    rowSelector: 'tr.battle-row[data-slot]',
+    ignoreSelector: 'a, button, input, select, label',
+    onToggle: toggleSlot,
   });
 });

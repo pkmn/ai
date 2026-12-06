@@ -47,7 +47,6 @@ const renderAgentCell = mmUi.renderMatchmakingAgentCell;
 export const renderMatchupInline = mmUi.renderMatchupInline;
 export const formatMillinats = fmt.formatMillinats;
 export const renderPickFactors = fmt.renderPickFactors;
-export const renderPickReason = fmt.renderPickReason;
 
 function renderFormulaBox(includeAging: boolean): util.Child {
   return (
