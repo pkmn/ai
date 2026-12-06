@@ -90,7 +90,7 @@ substrings) to capture only affected states, and `--tolerance <px>` to relax pix
    published individual team stats), `upcoming` ladder,
    and `/arena/survey/` (signed-out Discord gate, non-guild `403`, competitor form with locked
    `Already Entered` formats, community `Results`, and admin `Responses`).
-4. **`battles`:** Live VGC (`Initializing (/ready)`, `Team Preview` 6 HP circles, mid-battle 4
+4. **`battles`:** Live VGC (`Initializing`, `Team Preview` 6 HP circles, mid-battle 4
    brought, `Game 2 / 2` w/ Game 1 summary, coarse integer live win% + hover crosshair/tooltip, picked-by factor breakdown, + redacted `P1`/`P2 Known`
    provenance), expanded Matchmaking (`All` cross-ladder `Ladders` + `1`…`10` `Queue` + expanded
    formula definitions and format-scoped `VGC` `W/T/L` projection), live Singles
@@ -102,7 +102,7 @@ substrings) to capture only affected states, and `--tolerance <px>` to relax pix
 5. **`tournaments`:** Completed `#1` (`#superfinal-banner`, `Round Robin`/`Superfinal` standings
    switcher, `SF` badges, `1-replays.tar.zst`, expanded game replay), live Bo3 `#2` multi-table
    (`Qualification` clinch/elimination column, `Table 1` dual-thinking w/ multi-metric `/info` chart,
-   `Table 2` P1 committed / P2 thinking, idle `● Watch T1`, `Upcoming` Berger schedule, `Usage`
+   `Table 2` P1 committed / P2 thinking, idle `Watch T1`, `Upcoming` Berger schedule, `Usage`
    species stats (usage %, items, abilities, Tera, moves), clickable full-team drawer,
    expanded Bo3 `Game 1`/`2`/`3` switcher, offline log fallback), scheduled `#3` (with & without
    entrants).
@@ -112,11 +112,11 @@ substrings) to capture only affected states, and `--tolerance <px>` to relax pix
    rejections, `10/20`, `20/20`), form error, `Eligible` ranked w/ locked VGC pool & prefilled
    artifact URL/targets, generated Submission API token banner (`rotate`/`revoke` + `curl` snippet),
    `Ineligible`
-   (`PENDING` smoke test, `Diagnostic Live` running self-play viewer + multi-metric `/info` + live clocks/RAM/elapsed, `Staged Diagnostic`
-   awaiting Activate/Discard w/ arrow-expanded replay + `/info` panel + `STDERR`/`log` links + `/info` status notice (`full` vs `partial`/`none` encouragement in `account-staged-no-info`), 24h
+   (`Pending` smoke test, `Diagnostic Live` running self-play viewer + multi-metric `/info` + live clocks/RAM/elapsed, `Staged Diagnostic`
+   awaiting Activate/Discard w/ arrow-expanded replay + `/info` panel + `STDERR`/`log` links + `/info` encouragement notice for `partial`/`none` in `account-staged-no-info`, 24h
    failed/discarded smoke-test limit reusing version labels, 14d cooldown (partial & all ladders) w/
    Tournament `#3` open (and `●`/`◑`/`○` full/partial/none `/info` status dots),
-   provisional w/ ranking ETA & `○` non-`/info` dot, `QUARANTINED (DM sent)` banner (with remaining open ladders
+   provisional w/ ranking ETA & `○` non-`/info` dot, quarantined history row (with remaining open ladders
    still selectable), Smogon-banned `smogon_standing = 'bad'`), and `/admin/` dashboard (`403` non-admin, overview w/ 24h match &
    diagnostic run totals, configured smoke cadence, open `registration` issues, manually-linked
    vs. role-inferred Discord handles, and `●`/`◑`/`○` `/info` indicator orbs on `Entered` pills, condensed 6-column Ladders table (`Wait`, `Next`, `Slot P1` win rate & McNemar p-value, expandable `Status`/`Sim`/`Anchor`/`Cache`/`Slot P1`/`Next` + live battle tracker),

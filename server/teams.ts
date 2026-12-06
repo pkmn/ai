@@ -748,9 +748,9 @@ async function loadValidatedSampleTeam(
   };
 }
 
-// Uniformly samples a distinct non-mirror pair from `teams/teams/<format>/` via on-demand
-// rejection sampling (partial Fisher-Yates without replacement), validating only drawn files
-// against `version` instead of pre-validating the entire directory.
+// Uniformly samples a distinct non-mirror pair from `<POOLS_DIR>/pkmn/teams/<format>/` via
+// on-demand rejection sampling (partial Fisher-Yates without replacement), validating only drawn
+// files against `version` instead of pre-validating the entire directory.
 export async function sampleSmokePair(
   format: string,
   rngNextInt: (max: number) => number,

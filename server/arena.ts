@@ -3403,7 +3403,7 @@ export function register(app: polka.Polka, options: Options): Handle {
       );
       const tournaments = await Promise.all(
         db.getTournaments().filter(t => t.status !== 'completed').map(async t => {
-          // Harvested tournaments smoke-test strictly against public `teams/teams` pools so
+          // Harvested tournaments smoke-test strictly against public `pkmn/teams` runtime pools so
           // private harvested ladder pools are never exposed in smoke-test payloads or logs.
           const teamPool = t.team === 'pools' ? resolveTournamentTeamPool(db, t) : [];
           const smokeTeams = t.team === 'harvested' && neededTournaments.has(t.id)

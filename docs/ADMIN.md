@@ -17,8 +17,8 @@ npm run deploy:arena    # pull main on Mac mini arena, compile, verify build/are
 On `pkmn.ai`, `./deploy` pulls `origin/main`, updates sparse submodules (`teams/pkmn_stuff`), runs
 `npm install --omit=dev` if `package.json` changed, reloads `systemd`/`nginx` on `config/` changes,
 builds `public/`, and restarts `pkmn.ai-server` as needed. Whenever `pkmn.ai-server` restarts,
-`./deploy` creates `/home/pkmn/ai/.maintenance` and removes it once HTTP smoke checks pass so `nginx`
-smoke checks pass so `nginx` serves `503` `/maintenance.html` (and JSON `503` on `/api/*` and
+`./deploy` creates `/home/pkmn/ai/.maintenance` and removes it once HTTP smoke checks pass so
+`nginx` serves `503` `/maintenance.html` (and JSON `503` on `/api/*` and
 `*.json`) with `Retry-After: 30` — passed through by Cloudflare instead of a generic `502` error
 page. For manual maintenance windows, `touch /home/pkmn/ai/.maintenance` and `rm -f` it afterward
 (`./deploy` preserves a pre-existing `.maintenance` file).
@@ -212,8 +212,8 @@ npm run pkmn -- install-sim vgc-2026-12 --sim https://github.com/pkmn/ps/tarball
 
 ### Rotating a Ladder
 
-Install any new `@pkmn/sim` version on both hosts, add any new `pools` blocklists under `teams/` and
-`config/ladders.yml`, then run:
+Install any new `@pkmn/sim` version on both hosts, configure any new `pools` blocklists in
+`config/ladders.yml` (syncing runtime `vgc.bot` / `pkmn/teams` pools if needed), then run:
 
 ```sh
 npm run pkmn -- rotate-ladder gen9championsvgc2026regmc \
