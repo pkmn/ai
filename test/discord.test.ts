@@ -2397,7 +2397,7 @@ describe('Arena Discord notifications', () => {
       const sentMessages: Array<{recipientOrChannel: string; content: string}> = [];
       globalThis.fetch = ((url: string, init?: RequestInit) => {
         const u = String(url);
-        const body = init?.body ? JSON.parse(String(init.body)) : {};
+        const body = typeof init?.body === 'string' ? JSON.parse(init.body) : {};
         if (u.endsWith('/users/@me/channels')) {
           if (body.recipient_id === '1002') {
             return Promise.resolve({status: 500, ok: false, text: () => Promise.resolve('err')});
