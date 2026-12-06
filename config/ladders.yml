@@ -36,4 +36,4 @@
   pools:
     - teams/teams/gen9championsvgc2026regmc
     - teams/pkmn_stuff/teams/Teams_real
-    - teams/vgc.bot/gen9championsvgc2026regmc
+    - vgc.bot/gen9championsvgc2026regmc
