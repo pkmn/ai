@@ -2412,9 +2412,7 @@ function renderLadderRuntimeTable(agents: readonly AgentComputeRow[]): util.Chil
                 data-col={String(cBrier)}
                 data-type='num'
                 data-asc='1'
-                title={
-                  'Mean per-game /info win-probability Brier score (lower is better)'
-                }
+                title='Mean per-game win-probability Brier score (lower is better)'
               >
                 Brier
               </th>
@@ -2853,7 +2851,7 @@ export function renderArenaPage(opts: {
           </div>
           <div
             className='stats-kpi-card'
-            title='Total Arena wall-clock compute time and 7-day runner active utilization'
+            title='Total Arena compute time and 7-day active utilization'
           >
             <div className='muted stats-kpi-label'>Wall-Clock</div>
             <div className='stats-kpi-val num'>{formatHours(data.totalWallSeconds)}</div>
@@ -3119,20 +3117,16 @@ export function renderArenaPage(opts: {
                 >
                   Elo
                 </th>
-                <th className='num sortable' data-sort='matches' title='Completed matches'>
+                <th className='num sortable' data-sort='matches'>
                   Matches
                 </th>
-                <th
-                  className='num sortable'
-                  data-sort='wallSeconds'
-                  title='Match wall-clock time and share'
-                >
+                <th className='num sortable' data-sort='wallSeconds'>
                   Wall
                 </th>
                 <th
                   className='num sortable'
                   data-sort='thinkSeconds'
-                  title='Self think time while active (not SIGSTOP-paused)'
+                  title='Active think time (excluding opponent turns)'
                 >
                   Think
                 </th>
@@ -3149,7 +3143,7 @@ export function renderArenaPage(opts: {
                 <th
                   className='num sortable'
                   data-sort='brier'
-                  title='Mean per-game /info win-probability Brier score (lower is better)'
+                  title='Mean per-game win-probability Brier score (lower is better)'
                 >
                   Brier
                 </th>

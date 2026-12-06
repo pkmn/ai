@@ -1273,7 +1273,7 @@ describe('project de-registration', () => {
       expect(html).toContain('>Invalid choice<');
       expect(html).not.toContain('>Invalid-choice forfeits<');
       expect(html).toContain('>Can&#39;t move<');
-      expect(html).toContain('>Unavailable choices (info)<');
+      expect(html).toContain('>Unavailable choices<');
       expect(html).toContain('class="info-dot full yes"');
       expect(html).not.toContain('class="info-dot none muted"');
       expect(html).toContain('<tt>6.1</tt> CPU');

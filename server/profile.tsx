@@ -761,19 +761,19 @@ function renderVersionsPane(opts: {
             </th>
             <th className='num'>GXE</th>
             <th className='num' title={render.WTL_HEADER_TITLE}>W–T–L</th>
-            <th className='num' title='Mean /ready initialization time'>Init</th>
+            <th className='num' title='Mean startup initialization time'>Init</th>
             {hasTeamPreview && (
               <th className='num' title='Mean team preview selection time'>Preview</th>
             )}
             <th className='num' title='Mean regular turn decision time'>Turn</th>
-            <th className='num' title='Mean / Peak XNU physical memory footprint'>RAM</th>
+            <th className='num' title='Mean physical memory footprint (hover row for peak)'>RAM</th>
             {hasCpu && (
-              <th className='num' title='Mean host-measured CPU utilization (effective cores)'>
+              <th className='num' title='Mean CPU utilization (effective cores)'>
                 CPU
               </th>
             )}
             {hasGpu && (
-              <th className='num' title='Mean host-measured Metal GPU utilization'>
+              <th className='num' title='Mean GPU utilization'>
                 GPU
               </th>
             )}
@@ -963,12 +963,9 @@ function renderVersionsPane(opts: {
                       <div className='battle-detail-line'>
                         <span
                           className='muted'
-                          title={
-                            'Informational [Unavailable choice] retries ' +
-                                '(not counted as faults)'
-                          }
+                          title='Retries after unavailable choices (not counted as faults)'
                         >
-                          Unavailable choices (info)
+                          Unavailable choices
                         </span>
                         <span>{renderCount(e.unavailableChoices, false)}</span>
                       </div>
@@ -1156,7 +1153,7 @@ function renderHeadToHeadPane(opts: {
     // samples (e.g. 1-0 = +50% over expectation) don't masquerade as non-transitive counterpicks.
     if (total >= 10 && resid >= 4.5) {
       residNode = <span className='yes'>{residText}</span>;
-      residTip = `Best Matchup (${residText} over expectation)`;
+      residTip = `Relative outperformance vs. expectation (${residText})`;
     } else if (total >= 10 && resid <= -4.5) {
       residNode = <span className='no'>{residText}</span>;
       residTip = `Relative underperformance vs. expectation (${residText})`;
@@ -1256,7 +1253,7 @@ function renderHeadToHeadPane(opts: {
   const hasCompare = cmpOptNodes.length > 1;
 
   const thWtl = render.WTL_HEADER_TITLE;
-  const thExp = 'Expected Score %';
+  const thExp = 'Expected score from Elo difference';
   const thDelta = 'Actual Score % - Expected Score %';
   const thStr = 'Current streak (Longest Win / Loss streak vs. Opponent)';
   const thLos = 'Pairwise Likelihood of Superiority';

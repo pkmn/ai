@@ -220,7 +220,6 @@ function renderQueueTable(
               <th
                 id='mm-ladder-th'
                 className={showCross ? undefined : 'hide'}
-                title='Ladder selected for this projected match'
               >
                 Ladder
               </th>
@@ -229,7 +228,7 @@ function renderQueueTable(
             <th>Player 2</th>
             <th
               className='center'
-              title='E: Expected Fisher · W: 2–0 P1 · T: 1–1 · L: 0–2 P2'
+              title='E: Expected outcome · W: 2–0 P1 · T: 1–1 · L: 0–2 P2'
             >
               Outcome
             </th>
@@ -413,7 +412,7 @@ export function renderBattlesSection(
             <table className='mm-table' id='mm-cross-table'>
               <thead>
                 <tr>
-                  <th title='Active or settling ladder'>Ladder</th>
+                  <th>Ladder</th>
                   <th className='num' title='Eligible active entrants competing on this ladder'>
                     Active
                   </th>
@@ -590,7 +589,7 @@ export function renderLadderSection(
                 <th className='num' title='Current MAP Elo and 95% confidence interval'>
                   Elo
                 </th>
-                <th className='num' title='Completed matches on this ladder'>Matches</th>
+                <th className='num'>Matches</th>
                 <th
                   className='num'
                   title='Current rating rank / optimistic upper-confidence-bound rank (θ + 1.5σ)'

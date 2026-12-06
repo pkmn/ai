@@ -166,7 +166,7 @@ export function renderQueueRowPair(opts: {
               className={r.mode === 'E' ? 'wtl-btn active-e' : 'wtl-btn'}
               data-wtl-step={String(r.step)}
               data-wtl='E'
-              title='Expected Fisher'
+              title='Expected outcome (no override)'
             >
               E
             </button>
