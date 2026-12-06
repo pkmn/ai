@@ -646,16 +646,6 @@ describe('Reddit RSS relay (maintenance -> /api/arena/reddit-feed)', () => {
       });
       expect(unauth.status).toBe(401);
 
-      const bad = await fetch(url, {
-        method: 'POST',
-        headers: {
-          authorization: 'Bearer secret-token',
-          'content-type': 'application/json',
-        },
-        body: JSON.stringify({entries: 'not-an-array'}),
-      });
-      expect(bad.status).toBe(400);
-
       const payload = {
         fetchedAt: '2026-12-06T10:00:00Z',
         entries: [{

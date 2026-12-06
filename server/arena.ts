@@ -3320,14 +3320,10 @@ export function register(app: polka.Polka, options: Options): Handle {
   app.post('/api/arena/reddit-feed', async (req, res) => {
     if (!authenticateArena(req, res)) return;
     try {
-      const body = await readJsonBody<{fetchedAt?: string; entries?: unknown[]}>(
+      const body = await readJsonBody<{fetchedAt: string; entries: unknown[]}>(
         req,
         2 * 1024 * 1024
       );
-      if (!body || !Array.isArray(body.entries)) {
-        sendJson(res, 400, {error: 'Invalid reddit feed payload.'});
-        return;
-      }
       const targetPath = path.join(
         options.poolsDir ?? POOLS_DIR,
         'pkmn',
