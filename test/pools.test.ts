@@ -165,9 +165,11 @@ function makeTempDir(prefix: string): string {
 }
 
 describe('runtime pools resolution', () => {
-  test('resolvePoolDir maps vgc.bot entries under runtime poolsDir', () => {
+  test('resolvePoolDir maps vgc.bot and pkmn/teams entries under runtime poolsDir', () => {
     expect(dbMod.resolvePoolDir('vgc.bot/gen9championsvgc2026regmc', '/var/lib/pkmn/pools'))
       .toBe('/var/lib/pkmn/pools/vgc.bot/gen9championsvgc2026regmc');
+    expect(dbMod.resolvePoolDir('pkmn/teams/gen9championsvgc2026regmc', '/var/lib/pkmn/pools'))
+      .toBe('/var/lib/pkmn/pools/pkmn/teams/gen9championsvgc2026regmc');
   });
 
   test('resolvePoolDir maps static teams entries relative to repo root', () => {
@@ -256,6 +258,30 @@ describe('loadReferencePool mtime reload', () => {
       fs.writeFileSync(path.join(poolDir, 'team-one'), TEAM_ONE);
       const loaded = serverTeams.loadReferencePool('gen9championsvgc2026regmc', [poolDir]);
       expect(loaded.map(e => e.id)).toEqual(['team-one']);
+    } finally {
+      fs.rmSync(dir, {recursive: true, force: true});
+    }
+  });
+
+  test('reloads reference pool when README.md updates without .cursor.json', () => {
+    const dir = makeTempDir('pkmn-pool-readme-');
+    try {
+      const poolDir = path.join(dir, 'pkmn', 'teams', 'gen9championsvgc2026regmc');
+      fs.mkdirSync(poolDir, {recursive: true});
+      fs.writeFileSync(path.join(poolDir, 'team-one'), TEAM_ONE);
+      fs.writeFileSync(path.join(poolDir, 'README.md'), '# initial\n');
+
+      const first = serverTeams.loadReferencePool('gen9championsvgc2026regmc', [poolDir]);
+      expect(first.map(e => e.id)).toEqual(['team-one']);
+
+      fs.writeFileSync(path.join(poolDir, 'team-two'), TEAM_TWO);
+      const readmePath = path.join(poolDir, 'README.md');
+      fs.writeFileSync(readmePath, '# updated\n| row |\n');
+      const future = new Date(Date.now() + 5000);
+      fs.utimesSync(readmePath, future, future);
+
+      const second = serverTeams.loadReferencePool('gen9championsvgc2026regmc', [poolDir]);
+      expect(second.map(e => e.id)).toEqual(['team-one', 'team-two']);
     } finally {
       fs.rmSync(dir, {recursive: true, force: true});
     }
@@ -684,5 +710,62 @@ describe('Reddit RSS relay (maintenance -> /api/arena/reddit-feed)', () => {
         pasteIds: ['0123456789abcdef', 'fedcba9876543210'],
       },
     ]);
+  });
+});
+
+const REGULATIONS_SCRIPT = util.root('private', 'teams', 'regulations.ts');
+const CLEAN_TEAMS_SCRIPT = util.root('private', 'teams', 'clean-teams.ts');
+const describeWithTeamsScripts =
+  fs.existsSync(REGULATIONS_SCRIPT) && fs.existsSync(CLEAN_TEAMS_SCRIPT)
+    ? describe
+    : describe.skip;
+
+describeWithTeamsScripts('private/teams regulation dates and layered usage stats', () => {
+  test('championsRegForDate maps historical and active Champions dates', async () => {
+    const regMod = await import(pathToFileURL(REGULATIONS_SCRIPT).href) as {
+      championsRegForDate: (date?: string) => {vgcFormat: string; code: string};
+      championsFormatForCode: (code: string, kind: 'vgc' | 'bss') => string;
+    };
+    expect(regMod.championsRegForDate('2026-05-01').vgcFormat).toBe('gen9championsvgc2026regma');
+    expect(regMod.championsRegForDate('2026-07-01').vgcFormat).toBe('gen9championsvgc2026regmb');
+    expect(regMod.championsRegForDate('2026-10-01').vgcFormat).toBe('gen9championsvgc2026regmc');
+    expect(regMod.championsRegForDate('2026-12-06').vgcFormat).toBe('gen9championsvgc2026regmd');
+    expect(regMod.championsFormatForCode('me', 'vgc')).toBe('gen9championsvgc2026regme');
+  });
+
+  test('loadLayeredUsageStats fills missing new-regulation species from prior stats', async () => {
+    const cleanMod = await import(pathToFileURL(CLEAN_TEAMS_SCRIPT).href) as {
+      loadLayeredUsageStats: (
+        format: string,
+        options: {smogonDir?: string; cacheDir?: string; noFetch?: boolean}
+      ) => Promise<Map<string, {usage: number}>>;
+    };
+    const tmpDir = makeTempDir('pkmn-layered-stats-');
+    try {
+      const statsDir = path.join(tmpDir, 'smogon', 'data', 'stats');
+      fs.mkdirSync(statsDir, {recursive: true});
+      fs.writeFileSync(path.join(statsDir, 'gen9championsvgc2026regmd.json'), JSON.stringify({
+        pokemon: {
+          Heatran: {usage: {raw: 0.42}},
+          Incineroar: {usage: {raw: 0.61}},
+        },
+      }));
+      fs.writeFileSync(path.join(statsDir, 'gen9championsvgc2026.json'), JSON.stringify({
+        pokemon: {
+          Incineroar: {usage: {raw: 0.99}},
+          Armarouge: {usage: {raw: 0.25}},
+        },
+      }));
+      const merged = await cleanMod.loadLayeredUsageStats('gen9championsvgc2026regmd', {
+        smogonDir: path.join(tmpDir, 'smogon'),
+        cacheDir: path.join(tmpDir, 'cache'),
+        noFetch: true,
+      });
+      expect(merged.get('heatran')?.usage).toBe(0.42);
+      expect(merged.get('incineroar')?.usage).toBe(0.61);
+      expect(merged.get('armarouge')?.usage).toBe(0.25);
+    } finally {
+      fs.rmSync(tmpDir, {recursive: true, force: true});
+    }
   });
 });

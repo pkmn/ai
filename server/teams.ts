@@ -77,6 +77,38 @@ const speciesCache = new Map<string, string[]>();
 const inflightVgcBotRefreshes = new Map<string, Promise<void>>();
 
 export const VGC_BOT_RECONSTRUCT_SCRIPT = root('private', 'teams', 'reconstruct-teams.ts');
+export const PKMN_TEAMS_SYNC_SCRIPT = root('private', 'teams', 'sync-pkmn-teams.ts');
+
+export interface PkmnTeamsSyncOptions {
+  poolsDir?: string;
+  scriptPath?: string;
+  repo?: string;
+  redditFeed?: string;
+  noPush?: boolean;
+  skipScrape?: boolean;
+  quiet?: boolean;
+  timeoutMillis?: number;
+}
+
+export async function runPkmnTeamsSync(
+  options: PkmnTeamsSyncOptions = {}
+): Promise<{ran: boolean; stdout: string; stderr: string}> {
+  const scriptPath = options.scriptPath ?? PKMN_TEAMS_SYNC_SCRIPT;
+  if (!fs.existsSync(scriptPath)) {
+    return {ran: false, stdout: '', stderr: ''};
+  }
+  const args = [scriptPath, '--dir', options.poolsDir ?? POOLS_DIR];
+  if (options.repo) args.push('--repo', options.repo);
+  if (options.redditFeed) args.push('--reddit-feed', options.redditFeed);
+  if (options.noPush) args.push('--no-push');
+  if (options.skipScrape) args.push('--skip-scrape');
+  if (options.quiet) args.push('--quiet');
+  const {stdout, stderr} = await execFileAsync(process.execPath, args, {
+    timeout: options.timeoutMillis,
+    maxBuffer: 4 * 1024 * 1024,
+  });
+  return {ran: true, stdout, stderr};
+}
 
 export interface VgcBotSyncOptions {
   poolsDir?: string;
@@ -169,7 +201,7 @@ export function clearReferencePoolCache() {
 
 export {TEAM_HASH_LEN, hashTeam, parsePoolTeamLabel};
 export type {ParsedPoolTeamLabel};
-export const SAMPLES_DIR = root('teams', 'teams');
+export const SAMPLES_DIR = path.join(POOLS_DIR, 'pkmn', 'teams');
 
 export interface CanonicalPoolEntry {
   canonicalPacked: string;
@@ -773,8 +805,10 @@ function computePoolSignature(resolvedDirs: readonly string[]): string {
       continue;
     }
     const cursorStat = fs.statSync(path.join(dir, '.cursor.json'), {throwIfNoEntry: false});
+    const readmeStat = fs.statSync(path.join(dir, 'README.md'), {throwIfNoEntry: false});
     const cursorPart = cursorStat ? `${cursorStat.mtimeMs}:${cursorStat.size}` : 'none';
-    parts.push(`${dir}:${dirStat.mtimeMs}:${cursorPart}`);
+    const readmePart = readmeStat ? `${readmeStat.mtimeMs}:${readmeStat.size}` : 'none';
+    parts.push(`${dir}:${dirStat.mtimeMs}:${cursorPart}:${readmePart}`);
   }
   return parts.join('|');
 }

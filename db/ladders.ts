@@ -203,7 +203,9 @@ export const POOLS_DIR =
     : root('db', 'data', 'pools');
 
 export function resolvePoolDir(entry: string, poolsDir = POOLS_DIR): string {
-  if (entry.startsWith('vgc.bot/')) return path.join(poolsDir, entry);
+  if (entry.startsWith('vgc.bot/') || entry.startsWith('pkmn/teams/')) {
+    return path.join(poolsDir, entry);
+  }
   return root(entry);
 }
 
