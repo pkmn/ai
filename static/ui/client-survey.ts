@@ -200,21 +200,11 @@ interface SurveyBootstrap {
       const reqSeq = state.editSeq;
       saveBtn.disabled = true;
       setStatus('<span class="muted">Saving&hellip;</span>');
-      void fetch('/api/survey', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json', Accept: 'application/json'},
-        body: JSON.stringify({picks: state.picks, notes: state.notes}),
-      })
-        .then(r => r.json().then(j => ({ok: r.ok, body: j as Record<string, unknown>})))
-        .then(res => {
-          if (!res.ok) {
-            const errMsg = typeof res.body.error === 'string' ? res.body.error : 'Save failed.';
-            setStatus(`<span class="no">${escapeHtml(errMsg)}</span>`);
-            return;
-          }
-          state.results = res.body.results as survey.SurveyResultsSummary;
-          if (Array.isArray(res.body.responses)) {
-            state.responses = res.body.responses as survey.SurveyAdminResponseItem[];
+      fmt.postJson('/api/survey', {picks: state.picks, notes: state.notes})
+        .then(body => {
+          state.results = body.results as survey.SurveyResultsSummary;
+          if (Array.isArray(body.responses)) {
+            state.responses = body.responses as survey.SurveyAdminResponseItem[];
           }
           if (state.editSeq === reqSeq) {
             state.dirty = false;
@@ -224,8 +214,11 @@ interface SurveyBootstrap {
           renderResultsTable();
           renderResponsesTable();
         })
-        .catch(() => {
-          setStatus('<span class="no">Network error while saving. Please try again.</span>');
+        .catch(err => {
+          const errMsg = err instanceof Error && err.message
+            ? err.message
+            : 'Network error while saving. Please try again.';
+          setStatus(`<span class="no">${escapeHtml(errMsg)}</span>`);
         })
         .finally(() => {
           saveBtn.disabled = false;

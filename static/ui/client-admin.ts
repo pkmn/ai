@@ -85,22 +85,68 @@ document.addEventListener('DOMContentLoaded', () => {
     return pt ? pt.text(text) : text;
   };
 
-  const postJson = async (url: string, body: Record<string, unknown>) => {
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-      },
-      body: JSON.stringify(body),
-    });
-    const data = await res.json().catch(() => ({})) as Record<string, unknown>;
-    if (!res.ok) {
-      throw new Error(
-        typeof data.error === 'string' ? data.error : `Request failed (${res.status})`
-      );
+  const errorMessage = (err: unknown, fallback: string): string =>
+    (err instanceof Error && err.message ? err.message : fallback);
+
+  const mountInlineConfirm = (opts: {
+    actionBtn: HTMLButtonElement;
+    confirmClass: string;
+    confirmLabel: string;
+    hideSiblings?: boolean;
+    reasonPlaceholder?: string;
+    fallbackError: string;
+    onConfirm: (reason?: string) => Promise<unknown>;
+  }) => {
+    const group = opts.actionBtn.closest('.action-group');
+    if (!group || group.querySelector(`.${opts.confirmClass}`)) return;
+    const hidden = opts.hideSiblings
+      ? Array.from(group.querySelectorAll('button'))
+      : [opts.actionBtn];
+    hidden.forEach(b => b.classList.add('hide'));
+
+    let input: HTMLInputElement | undefined;
+    if (opts.reasonPlaceholder) {
+      input = document.createElement('input');
+      input.type = 'text';
+      input.className = 'reason-input';
+      input.placeholder = opts.reasonPlaceholder;
+      input.maxLength = 240;
+      group.appendChild(input);
     }
-    return data;
+
+    const confirmBtn = document.createElement('button');
+    confirmBtn.type = 'button';
+    confirmBtn.className = `btn-sm btn-danger inline-confirm ${opts.confirmClass}`;
+    confirmBtn.textContent = opts.confirmLabel;
+
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.className = 'btn-sm';
+    cancelBtn.textContent = 'Cancel';
+
+    const cleanup = () => {
+      input?.remove();
+      confirmBtn.remove();
+      cancelBtn.remove();
+      hidden.forEach(b => b.classList.remove('hide'));
+    };
+
+    cancelBtn.addEventListener('click', cleanup);
+    confirmBtn.addEventListener('click', () => {
+      confirmBtn.disabled = true;
+      cancelBtn.disabled = true;
+      if (input) input.disabled = true;
+      opts.onConfirm(input ? (input.value.trim() || undefined) : undefined)
+        .then(() => { window.location.reload(); })
+        .catch(err => {
+          cleanup();
+          showFeedback(errorMessage(err, opts.fallbackError), true);
+        });
+    });
+
+    group.appendChild(confirmBtn);
+    group.appendChild(cancelBtn);
+    input?.focus();
   };
 
   const projectsTbody = document.getElementById('projects-tbody') as HTMLTableSectionElement | null;
@@ -179,7 +225,7 @@ document.addEventListener('DOMContentLoaded', () => {
         cb.disabled = true;
         cb.dataset.pending = '1';
         try {
-          const data = await postJson(
+          const data = await fmt.postJson(
             `/api/admin/agents/${encodeURIComponent(slug)}/ladders`,
             {slot, qualified}
           );
@@ -215,14 +261,11 @@ document.addEventListener('DOMContentLoaded', () => {
         if (action === 'refund') {
           const slug = actionBtn.dataset.agent || '';
           actionBtn.disabled = true;
-          postJson(`/api/admin/agents/${encodeURIComponent(slug)}/refund-cooldown`, {})
+          fmt.postJson(`/api/admin/agents/${encodeURIComponent(slug)}/refund-cooldown`, {})
             .then(() => { window.location.reload(); })
             .catch(err => {
               actionBtn.disabled = false;
-              showFeedback(
-                err instanceof Error && err.message ? err.message : 'Failed refunding cooldown.',
-                true
-              );
+              showFeedback(errorMessage(err, 'Failed refunding cooldown.'), true);
             });
           return;
         }
@@ -230,7 +273,7 @@ document.addEventListener('DOMContentLoaded', () => {
           const slug = actionBtn.dataset.agent || '';
           const nextUnlimited = actionBtn.dataset.unlimited !== 'true';
           actionBtn.disabled = true;
-          postJson(
+          fmt.postJson(
             `/api/admin/agents/${encodeURIComponent(slug)}/smoke-limit`,
             {unlimited: nextUnlimited}
           ).then(data => {
@@ -255,12 +298,7 @@ document.addEventListener('DOMContentLoaded', () => {
               false
             );
           }).catch(err => {
-            showFeedback(
-              err instanceof Error && err.message
-                ? err.message
-                : 'Failed updating 3/24h diagnostic limit.',
-              true
-            );
+            showFeedback(errorMessage(err, 'Failed updating 3/24h diagnostic limit.'), true);
           }).finally(() => {
             actionBtn.disabled = false;
           });
@@ -270,204 +308,76 @@ document.addEventListener('DOMContentLoaded', () => {
           const slug = actionBtn.dataset.agent || '';
           const version = actionBtn.dataset.version || '';
           actionBtn.disabled = true;
-          postJson(
+          fmt.postJson(
             `/api/admin/versions/${encodeURIComponent(slug)}/` +
               `${encodeURIComponent(version)}/unquarantine`,
             {}
           ).then(() => { window.location.reload(); }).catch(err => {
             actionBtn.disabled = false;
-            showFeedback(
-              err instanceof Error && err.message
-                ? err.message
-                : 'Failed unquarantining version.',
-              true
-            );
+            showFeedback(errorMessage(err, 'Failed unquarantining version.'), true);
           });
           return;
         }
         if (action === 'retire') {
-          const group = actionBtn.closest('.action-group');
-          if (!group || group.querySelector('.confirm-retire')) return;
-          actionBtn.classList.add('hide');
-
-          const confirmBtn = document.createElement('button');
-          confirmBtn.type = 'button';
-          confirmBtn.className = 'btn-sm btn-danger inline-confirm confirm-retire';
-          confirmBtn.textContent = 'Confirm retire';
-
-          const cancelBtn = document.createElement('button');
-          cancelBtn.type = 'button';
-          cancelBtn.className = 'btn-sm';
-          cancelBtn.textContent = 'Cancel';
-
-          const cleanup = () => {
-            confirmBtn.remove();
-            cancelBtn.remove();
-            actionBtn.classList.remove('hide');
-          };
-
-          cancelBtn.addEventListener('click', cleanup);
-          confirmBtn.addEventListener('click', () => {
-            confirmBtn.disabled = true;
-            cancelBtn.disabled = true;
-            const ladderEnc = encodeURIComponent(actionBtn.dataset.ladder || '');
-            const agentEnc = encodeURIComponent(actionBtn.dataset.agent || '');
-            const verEnc = encodeURIComponent(actionBtn.dataset.version || '');
-            postJson(`/api/admin/ladders/${ladderEnc}/entries/${agentEnc}/${verEnc}/retire`, {})
-              .then(() => { window.location.reload(); })
-              .catch(err => {
-                cleanup();
-                showFeedback(
-                  err instanceof Error && err.message ? err.message : 'Failed retiring entry.',
-                  true
-                );
-              });
+          const ladderEnc = encodeURIComponent(actionBtn.dataset.ladder || '');
+          const agentEnc = encodeURIComponent(actionBtn.dataset.agent || '');
+          const verEnc = encodeURIComponent(actionBtn.dataset.version || '');
+          mountInlineConfirm({
+            actionBtn,
+            confirmClass: 'confirm-retire',
+            confirmLabel: 'Confirm retire',
+            fallbackError: 'Failed retiring entry.',
+            onConfirm: () => fmt.postJson(
+              `/api/admin/ladders/${ladderEnc}/entries/${agentEnc}/${verEnc}/retire`,
+              {}
+            ),
           });
-
-          group.appendChild(confirmBtn);
-          group.appendChild(cancelBtn);
           return;
         }
         if (action === 'discard') {
-          const group = actionBtn.closest('.action-group');
-          if (!group || group.querySelector('.confirm-discard')) return;
-          const siblings = Array.from(group.querySelectorAll('button'));
-          siblings.forEach(b => b.classList.add('hide'));
-
-          const confirmBtn = document.createElement('button');
-          confirmBtn.type = 'button';
-          confirmBtn.className = 'btn-sm btn-danger inline-confirm confirm-discard';
-          confirmBtn.textContent = 'Confirm discard';
-
-          const cancelBtn = document.createElement('button');
-          cancelBtn.type = 'button';
-          cancelBtn.className = 'btn-sm';
-          cancelBtn.textContent = 'Cancel';
-
-          const cleanup = () => {
-            confirmBtn.remove();
-            cancelBtn.remove();
-            siblings.forEach(b => b.classList.remove('hide'));
-          };
-
-          cancelBtn.addEventListener('click', cleanup);
-          confirmBtn.addEventListener('click', () => {
-            confirmBtn.disabled = true;
-            cancelBtn.disabled = true;
-            const verIdEnc = encodeURIComponent(actionBtn.dataset.versionId || '');
-            postJson(`/api/admin/versions/${verIdEnc}/discard`, {})
-              .then(() => { window.location.reload(); })
-              .catch(err => {
-                cleanup();
-                showFeedback(
-                  err instanceof Error && err.message
-                    ? err.message
-                    : 'Failed discarding staged version.',
-                  true
-                );
-              });
+          const verIdEnc = encodeURIComponent(actionBtn.dataset.versionId || '');
+          mountInlineConfirm({
+            actionBtn,
+            confirmClass: 'confirm-discard',
+            confirmLabel: 'Confirm discard',
+            hideSiblings: true,
+            fallbackError: 'Failed discarding staged version.',
+            onConfirm: () => fmt.postJson(`/api/admin/versions/${verIdEnc}/discard`, {}),
           });
-
-          group.appendChild(confirmBtn);
-          group.appendChild(cancelBtn);
           return;
         }
         if (action === 'wipe' || action === 'wipe-pool') {
-          const group = actionBtn.closest('.action-group');
-          if (!group || group.querySelector('.confirm-wipe')) return;
-          const siblings = Array.from(group.querySelectorAll('button'));
-          siblings.forEach(b => b.classList.add('hide'));
-
-          const confirmBtn = document.createElement('button');
-          confirmBtn.type = 'button';
-          confirmBtn.className = 'btn-sm btn-danger inline-confirm confirm-wipe';
-          confirmBtn.textContent = 'Confirm wipe';
-
-          const cancelBtn = document.createElement('button');
-          cancelBtn.type = 'button';
-          cancelBtn.className = 'btn-sm';
-          cancelBtn.textContent = 'Cancel';
-
-          const cleanup = () => {
-            confirmBtn.remove();
-            cancelBtn.remove();
-            siblings.forEach(b => b.classList.remove('hide'));
-          };
-
-          cancelBtn.addEventListener('click', cleanup);
-          confirmBtn.addEventListener('click', () => {
-            confirmBtn.disabled = true;
-            cancelBtn.disabled = true;
-            const url = action === 'wipe-pool'
-              ? `/api/admin/agents/${encodeURIComponent(actionBtn.dataset.agent || '')}/pools/` +
-                `${encodeURIComponent(actionBtn.dataset.ladder || '')}/wipe`
-              : `/api/admin/versions/${encodeURIComponent(actionBtn.dataset.versionId || '')}/wipe`;
-            const errMsg = action === 'wipe-pool'
+          const url = action === 'wipe-pool'
+            ? `/api/admin/agents/${encodeURIComponent(actionBtn.dataset.agent || '')}/pools/` +
+              `${encodeURIComponent(actionBtn.dataset.ladder || '')}/wipe`
+            : `/api/admin/versions/${encodeURIComponent(actionBtn.dataset.versionId || '')}/wipe`;
+          mountInlineConfirm({
+            actionBtn,
+            confirmClass: 'confirm-wipe',
+            confirmLabel: 'Confirm wipe',
+            hideSiblings: true,
+            fallbackError: action === 'wipe-pool'
               ? 'Failed wiping saved teams.'
-              : 'Failed wiping version.';
-            postJson(url, {})
-              .then(() => { window.location.reload(); })
-              .catch(err => {
-                cleanup();
-                showFeedback(err instanceof Error && err.message ? err.message : errMsg, true);
-              });
+              : 'Failed wiping version.',
+            onConfirm: () => fmt.postJson(url, {}),
           });
-
-          group.appendChild(confirmBtn);
-          group.appendChild(cancelBtn);
           return;
         }
         if (action === 'quarantine') {
-          const group = actionBtn.closest('.action-group');
-          if (!group || group.querySelector('.confirm-quarantine')) return;
-          const siblings = Array.from(group.querySelectorAll('button'));
-          siblings.forEach(b => b.classList.add('hide'));
-
-          const input = document.createElement('input');
-          input.type = 'text';
-          input.className = 'reason-input';
-          input.placeholder = 'Reason (optional)';
-          input.maxLength = 240;
-
-          const confirmBtn = document.createElement('button');
-          confirmBtn.type = 'button';
-          confirmBtn.className = 'btn-sm btn-danger inline-confirm confirm-quarantine';
-          confirmBtn.textContent = 'Confirm';
-
-          const cancelBtn = document.createElement('button');
-          cancelBtn.type = 'button';
-          cancelBtn.className = 'btn-sm';
-          cancelBtn.textContent = 'Cancel';
-
-          const cleanup = () => {
-            input.remove();
-            confirmBtn.remove();
-            cancelBtn.remove();
-            siblings.forEach(b => b.classList.remove('hide'));
-          };
-
-          cancelBtn.addEventListener('click', cleanup);
-          confirmBtn.addEventListener('click', () => {
-            confirmBtn.disabled = true;
-            cancelBtn.disabled = true;
-            input.disabled = true;
-            postJson(
-              `/api/admin/versions/${encodeURIComponent(actionBtn.dataset.agent || '')}/` +
-                `${encodeURIComponent(actionBtn.dataset.version || '')}/quarantine`,
-              {reason: input.value.trim() || undefined}
-            ).then(() => { window.location.reload(); }).catch(err => {
-              cleanup();
-              showFeedback(
-                err instanceof Error && err.message ? err.message : 'Failed quarantining version.',
-                true
-              );
-            });
+          const agentEnc = encodeURIComponent(actionBtn.dataset.agent || '');
+          const verEnc = encodeURIComponent(actionBtn.dataset.version || '');
+          mountInlineConfirm({
+            actionBtn,
+            confirmClass: 'confirm-quarantine',
+            confirmLabel: 'Confirm',
+            hideSiblings: true,
+            reasonPlaceholder: 'Reason (optional)',
+            fallbackError: 'Failed quarantining version.',
+            onConfirm: reason => fmt.postJson(
+              `/api/admin/versions/${agentEnc}/${verEnc}/quarantine`,
+              {reason}
+            ),
           });
-
-          group.appendChild(input);
-          group.appendChild(confirmBtn);
-          group.appendChild(cancelBtn);
-          input.focus();
           return;
         }
       }

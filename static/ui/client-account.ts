@@ -17,11 +17,8 @@ document.addEventListener('DOMContentLoaded', () => {
     unlinkBtn.addEventListener('click', ev => {
       ev.preventDefault();
       (async () => {
-        const res = await fetch('/api/account/discord/unlink', {
-          method: 'POST',
-          headers: {Accept: 'application/json'},
-        });
-        if (res.ok) window.location.reload();
+        await fmt.postJson('/api/account/discord/unlink');
+        window.location.reload();
       })().catch(() => {});
     });
   }
@@ -42,19 +39,13 @@ document.addEventListener('DOMContentLoaded', () => {
           }
           genBtn.disabled = true;
           try {
-            const res = await fetch('/api/account/token', {
-              method: 'POST',
-              headers: {Accept: 'application/json'},
-            });
-            const data = await res.json().catch(() => ({})) as {
-              token?: string;
-              prefix?: string;
-              error?: string;
-            };
-            if (!res.ok || !data.token) {
+            const data = await fmt.postJson<{token?: string; prefix?: string}>(
+              '/api/account/token'
+            );
+            if (!data.token) {
               if (tokenBanner) {
                 tokenBanner.classList.remove('hide');
-                tokenBanner.textContent = data.error || `Failed to generate token (${res.status})`;
+                tokenBanner.textContent = 'Failed to generate token';
               }
               genBtn.disabled = false;
               return;
@@ -145,7 +136,11 @@ document.addEventListener('DOMContentLoaded', () => {
               ].join('\n');
               tokenBanner.appendChild(example);
             }
-          } catch {
+          } catch (err) {
+            if (tokenBanner && err instanceof Error && err.message) {
+              tokenBanner.classList.remove('hide');
+              tokenBanner.textContent = err.message;
+            }
             genBtn.disabled = false;
           }
         })().catch(() => {});
@@ -161,12 +156,8 @@ document.addEventListener('DOMContentLoaded', () => {
           }
           revokeBtn.disabled = true;
           try {
-            const res = await fetch('/api/account/token/revoke', {
-              method: 'POST',
-              headers: {Accept: 'application/json'},
-            });
-            if (res.ok) window.location.reload();
-            else revokeBtn.disabled = false;
+            await fmt.postJson('/api/account/token/revoke');
+            window.location.reload();
           } catch {
             revokeBtn.disabled = false;
           }
@@ -818,27 +809,16 @@ document.addEventListener('DOMContentLoaded', () => {
           feedback.textContent = action === 'activate' ? 'Activating…' : 'Discarding…';
         }
         try {
-          const res = await fetch(`/api/account/versions/${versionId}/${action}`, {
-            method: 'POST',
-            headers: {Accept: 'application/json'},
-          });
-          const data = await res.json().catch(() => ({})) as {error?: string};
-          if (!res.ok) {
-            if (feedback) {
-              feedback.className = 'staged-feedback no';
-              const pt = fmt.getPkmnTime();
-              feedback.textContent = data.error
-                ? (pt ? pt.text(data.error) : data.error)
-                : `Action failed (${res.status})`;
-            }
-            buttons.forEach(b => { b.disabled = false; });
-            return;
-          }
+          await fmt.postJson(`/api/account/versions/${versionId}/${action}`);
           window.location.reload();
-        } catch {
+        } catch (err) {
           if (feedback) {
             feedback.className = 'staged-feedback no';
-            feedback.textContent = 'Network error updating version.';
+            const pt = fmt.getPkmnTime();
+            const msg = err instanceof Error && err.message
+              ? err.message
+              : 'Network error updating version.';
+            feedback.textContent = pt ? pt.text(msg) : msg;
           }
           buttons.forEach(b => { b.disabled = false; });
         }

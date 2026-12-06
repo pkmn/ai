@@ -993,6 +993,24 @@ export function initHpPercentToggle(): void {
   }
 }
 
+export async function postJson<T extends Record<string, unknown> = Record<string, unknown>>(
+  url: string,
+  body?: Record<string, unknown>
+): Promise<T> {
+  const headers: Record<string, string> = {Accept: 'application/json'};
+  const init: RequestInit = {method: 'POST', headers};
+  if (body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+    init.body = JSON.stringify(body);
+  }
+  const res = await fetch(url, init);
+  const data = await res.json().catch(() => ({})) as T & {error?: string};
+  if (!res.ok) {
+    throw new Error(typeof data.error === 'string' ? data.error : `Request failed (${res.status})`);
+  }
+  return data;
+}
+
 export function rawHtml(html: string): Html {
   return raw(html);
 }
