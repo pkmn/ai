@@ -12,6 +12,7 @@ import * as account from '../server/account';
 import * as admin from '../server/admin';
 import * as arena from '../server/arena';
 import * as auth from '../server/auth';
+import {bundleClient} from '../server/bundle';
 import * as discord from '../server/discord';
 import * as render from '../server/render';
 import * as teams from '../server/teams';
@@ -5056,4 +5057,60 @@ describe('mock scenarios & E2E lifecycle', () => {
       fs.rmSync(tmpDir, {recursive: true, force: true});
     }
   }, 30_000);
+
+  test('sorting #ladder-stats Pools table keeps expandable detail rows paired', async () => {
+    const browser = await chromium.launch();
+    try {
+      const page = await browser.newPage();
+      await page.setContent(`
+        <!doctype html>
+        <html><body>
+          <details id="ladder-stats" open>
+            <summary>Stats</summary>
+            <div data-stats-pane="pools">
+              <table class="stats-table">
+                <thead>
+                  <tr>
+                    <th class="sortable" data-col="0" data-type="str">Pool</th>
+                    <th class="sortable" data-col="1" data-type="num">Matches</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr class="battle-row pool-row" data-pool-id="1">
+                    <td data-val="beta">Beta</td>
+                    <td data-val="10">10</td>
+                  </tr>
+                  <tr class="battle-detail-row hide" data-pool-detail="1">
+                    <td colspan="2">Beta teams</td>
+                  </tr>
+                  <tr class="battle-row pool-row" data-pool-id="2">
+                    <td data-val="alpha">Alpha</td>
+                    <td data-val="50">50</td>
+                  </tr>
+                  <tr class="battle-detail-row hide" data-pool-detail="2">
+                    <td colspan="2">Alpha teams</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </details>
+          <script>${bundleClient('client-ladder-stats')}</script>
+        </body></html>
+      `);
+      const readOrder = () => page.evaluate(() => (
+        Array.from(document.querySelectorAll('tbody > tr')).map(tr => (
+          tr.getAttribute('data-pool-id')
+            ? `row:${tr.getAttribute('data-pool-id')}`
+            : `detail:${tr.getAttribute('data-pool-detail')}`
+        ))
+      ));
+
+      await page.locator('th[data-col="1"]').click();
+      expect(await readOrder()).toEqual(['row:2', 'detail:2', 'row:1', 'detail:1']);
+      await page.locator('th[data-col="1"]').click();
+      expect(await readOrder()).toEqual(['row:1', 'detail:1', 'row:2', 'detail:2']);
+    } finally {
+      await browser.close();
+    }
+  }, 15_000);
 });

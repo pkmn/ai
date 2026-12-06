@@ -47,6 +47,6 @@ import * as fmt from './format';
   });
 
   root.querySelectorAll<HTMLTableElement>('table.stats-table').forEach(table => {
-    fmt.bindSortableTable(table);
+    fmt.bindSortableTable(table, {includeDetailSibling: true});
   });
 })();
