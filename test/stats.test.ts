@@ -1764,6 +1764,43 @@ describe('stats computation', () => {
     }
   });
 
+  test('credits wallSeconds to prior day when a match ends at exact UTC midnight', () => {
+    const f = createMultiLadderFixture();
+    try {
+      const alpha = f.seed(f.alpha.id, '1.0.0', 'a', ['rby2026'], undefined);
+      const beta = f.seed(f.beta.id, '1.0.0', 'b', ['rby2026'], undefined);
+      const day2Start = Math.floor(NOW / 86400) * 86400;
+      const day1Start = day2Start - 86400;
+      f.db.recordCompletedMatch({
+        match: {
+          ...BASE_SIDE,
+          id: 'rby-exact-midnight',
+          ladderId: 'rby2026',
+          p1VersionId: alpha,
+          p2VersionId: beta,
+          seed: '1,2,3,102',
+          game1Outcome: 'W',
+          game2Outcome: 'W',
+          category: 'WW',
+          game1Turns: 18,
+          game2Turns: 18,
+          game1EndReason: 'win',
+          game2EndReason: 'win',
+          game1DurationMillis: 300_000,
+          game2DurationMillis: 300_000,
+          completedAt: day2Start,
+        },
+      });
+      const arenaData = stats.computeArena({db: f.db, nowSeconds: day2Start + 3600});
+      const day1 = arenaData.daily.find(d => d.daySeconds === day1Start);
+      const day2 = arenaData.daily.find(d => d.daySeconds === day2Start);
+      expect(day1?.byLadder.rby).toEqual({matches: 0, wallSeconds: 600});
+      expect(day2?.byLadder.rby).toEqual({matches: 1, wallSeconds: 0});
+    } finally {
+      f.close();
+    }
+  });
+
   const renderThroughputTicks = (
     daily: stats.LadderThroughputDay[],
     metric: 'matches' | 'hours'

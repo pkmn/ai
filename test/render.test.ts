@@ -3,6 +3,7 @@ import * as fs from 'fs';
 import * as http from 'http';
 import * as os from 'os';
 import * as path from 'path';
+import * as vm from 'vm';
 
 import {Teams} from '@pkmn/sim';
 import polka from 'polka';
@@ -11,7 +12,7 @@ import {ALL_SLOTS, Database, parseLaddersYaml} from '../db';
 import type * as db from '../db';
 import * as arena from '../server/arena';
 import * as auth from '../server/auth';
-import {bundleClient} from '../server/bundle';
+import {bundleClient, escapeInlineScript} from '../server/bundle';
 import * as profile from '../server/profile';
 import * as ratings from '../server/ratings';
 import * as render from '../server/render';
@@ -8176,7 +8177,20 @@ describe('isomorphic UI bundles and battle components', () => {
       expect(js.length).toBeGreaterThan(50);
       expect(js).not.toMatch(/<\/script/i);
       expect(js).not.toContain('<!--');
+      expect(() => new vm.Script(js)).not.toThrow();
     }
+  });
+
+  test('escapeInlineScript neutralizes closing script tags', () => {
+    const escaped = escapeInlineScript('const a = "</script>"; const b = "</SCRIPT>";');
+    expect(escaped).not.toMatch(/<\/script/i);
+    expect(() => new vm.Script(escaped)).not.toThrow();
+  });
+
+  test('escapeInlineScript neutralizes HTML comment openers', () => {
+    const escaped = escapeInlineScript('const c = "<!--comment";');
+    expect(escaped).not.toContain('<!--');
+    expect(() => new vm.Script(escaped)).not.toThrow();
   });
 
   test('renders BattleGameHeader consistently without any swap icon', () => {

@@ -5015,22 +5015,56 @@ describe('mock scenarios & E2E lifecycle', () => {
         await ramTip.tap();
         expect(await pop.evaluate(el => el.classList.contains('hide'))).toBe(true);
 
-        // 2. Touch tap on `.ai-chart-hit` opens `.ai-chart-tip` and persists after finger lift.
+        // 2. Touch tap and scrub on `.ai-chart-plot` opens/updates `.ai-chart-tip` and persists.
         const chartTip = page.locator('#live-panel .ai-chart-tip');
-        await page.locator('#live-panel .ai-chart-hit[data-turn="2"]').tap();
+        const hit1 = page.locator('#live-panel .ai-chart-hit[data-turn="1"]');
+        const hit2 = page.locator('#live-panel .ai-chart-hit[data-turn="2"]');
+        await hit2.tap();
         expect(await chartTip.evaluate(el => el.classList.contains('hide'))).toBe(false);
         expect(await chartTip.textContent()).toContain('Turn 2');
+        const box1 = await hit1.boundingBox();
+        const box2 = await hit2.boundingBox();
+        expect(box1 && box2).toBeTruthy();
+        await page.evaluate(({x1, x2, y}) => {
+          const hit = document.querySelector('#live-panel .ai-chart-hit[data-turn="2"]')!;
+          hit.dispatchEvent(new PointerEvent('pointerdown', {
+            bubbles: true, pointerType: 'touch', pointerId: 7, clientX: x2, clientY: y,
+          }));
+          document.dispatchEvent(new PointerEvent('pointermove', {
+            bubbles: true, pointerType: 'touch', pointerId: 7, clientX: x1, clientY: y,
+          }));
+          document.dispatchEvent(new PointerEvent('pointerup', {
+            bubbles: true, pointerType: 'touch', pointerId: 7, clientX: x1, clientY: y,
+          }));
+        }, {x1: box1!.x + box1!.width / 2, x2: box2!.x + box2!.width / 2, y: box1!.y + 10});
+        expect(await chartTip.textContent()).toContain('Turn 1');
         await page.locator('h1').tap();
         expect(await chartTip.evaluate(el => el.classList.contains('hide'))).toBe(true);
 
+        // 2b. Tapping `.mm-term` inside `#matchmaking` toggles highlight and dismisses outside.
+        await page.locator('#matchmaking-details .mm-summary-title').tap();
+        await page.locator('.mm-formula-summary').tap();
+        const mmTerm = page.locator('.mm-term').first();
+        const hlCls = `hl-${(await mmTerm.getAttribute('data-hl')) ?? ''}`;
+        await mmTerm.tap();
+        expect(await page.locator(`.mm-table.${hlCls}`).count()).toBeGreaterThan(0);
+        await page.locator('h1').tap();
+        expect(await page.locator(`.mm-table.${hlCls}`).count()).toBe(0);
+
         // 3. On `/arena/stats/`, tapping a sortable `th[title]` sorts AND shows `#pkmn-tooltip`,
-        //    and tapping `.tp-bar` opens `#stats-tooltip`.
+        //    and tapping `.tp-bar` / `.sc-dot` toggles `#stats-tooltip`.
         await page.goto(`${baseUrl}/arena/stats/`, {waitUntil: 'domcontentloaded'});
-        const sortTh = page.locator('th[data-sort][title]').first();
+        const readAgentOrder = () => page.evaluate(() => (
+          Array.from(document.querySelectorAll('#stats-agents-body tr')).map(tr => tr.textContent)
+        ));
+        const beforeSort = await readAgentOrder();
+        expect(beforeSort.length).toBeGreaterThanOrEqual(2);
+        const sortTh = page.locator('th[data-sort="elo"][title]').first();
         const expectedTip = (await sortTh.getAttribute('title')) ?? '';
         await sortTh.tap();
         await pop.waitFor({state: 'visible'});
         expect(await pop.textContent()).toBe(expectedTip);
+        expect(await readAgentOrder()).toEqual([...beforeSort].reverse());
 
         const bar = page.locator('#throughput-svg .tp-bar').first();
         await bar.tap();
@@ -5039,6 +5073,36 @@ describe('mock scenarios & E2E lifecycle', () => {
         expect(await pop.evaluate(el => el.classList.contains('hide'))).toBe(true);
         await bar.tap();
         expect(await statsTip.evaluate(el => el.classList.contains('hide'))).toBe(true);
+
+        await page.locator('label[for="as-rby"]').tap();
+        const dot = page.locator('#scatter-svg .sc-dot').first();
+        await dot.waitFor({state: 'visible'});
+        await dot.tap();
+        expect(await statsTip.evaluate(el => el.classList.contains('hide'))).toBe(false);
+        await dot.tap();
+        expect(await statsTip.evaluate(el => el.classList.contains('hide'))).toBe(true);
+
+        // 3b. SVG `<title>` children (e.g. rating history dots) open `#pkmn-tooltip` on tap.
+        await page.evaluate(() => {
+          const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+          svg.setAttribute('width', '40');
+          svg.setAttribute('height', '40');
+          const circle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+          circle.id = 'test-svg-dot';
+          circle.setAttribute('cx', '20');
+          circle.setAttribute('cy', '20');
+          circle.setAttribute('r', '10');
+          const title = document.createElementNS('http://www.w3.org/2000/svg', 'title');
+          title.textContent = '1.1.0';
+          circle.appendChild(title);
+          svg.appendChild(circle);
+          document.body.prepend(svg);
+        });
+        await page.locator('#test-svg-dot').tap();
+        await pop.waitFor({state: 'visible'});
+        expect(await pop.textContent()).toBe('1.1.0');
+        await page.locator('#test-svg-dot').tap();
+        expect(await pop.evaluate(el => el.classList.contains('hide'))).toBe(true);
 
         // 4. Tapping an `<a>` navigates directly (never hijacked).
         const firstLink = page.locator('a[href="/arena/"]').first();

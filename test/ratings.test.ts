@@ -2135,6 +2135,28 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
     expect(fromParsed.matchesNeeded).toBeLessThan(36);
   });
 
+  test('preserves undefined estimatedDays across precision curve serialization', () => {
+    const curve: ratings.PrecisionCurvePoint[] = [
+      {se: 80, matchesNeeded: 0},
+      {se: 40, matchesNeeded: 12, estimatedDays: 2.5},
+    ];
+    const encoded = ratings.serializePrecisionCurve(curve);
+    expect(encoded).toBe('80.00,0,;40.00,12,2.50');
+    const parsed = ratings.parsePrecisionCurve(encoded);
+    expect(parsed).toEqual([
+      {se: 80, matchesNeeded: 0},
+      {se: 40, matchesNeeded: 12, estimatedDays: 2.5},
+    ]);
+    expect(parsed?.[0].estimatedDays).toBeUndefined();
+  });
+
+  test('returns undefined when serializing precision curves shorter than 2 points', () => {
+    expect(ratings.serializePrecisionCurve(undefined)).toBeUndefined();
+    expect(ratings.serializePrecisionCurve([])).toBeUndefined();
+    expect(ratings.serializePrecisionCurve([{se: 50, matchesNeeded: 0}])).toBeUndefined();
+    expect(ratings.parsePrecisionCurve(undefined)).toEqual([]);
+  });
+
   test('preserves preceding expected Fisher updates when overriding a later queue step', () => {
     const payload: mmUi.MatchmakingClientPayload = {
       page: 'ladder',

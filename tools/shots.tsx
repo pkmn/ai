@@ -96,6 +96,7 @@ export interface Scenario {
   githubUser?: string;
   serial?: boolean;
   offline?: boolean;
+  viewportOnly?: boolean;
   expectHttpError?: number;
   setup?: (fixture: Fixture) => Promise<(() => Promise<void> | void) | void> |
     (() => Promise<void> | void) | void;
@@ -1050,6 +1051,27 @@ export function buildScenarios(wikiSha: string): Scenario[] {
       act: async page => {
         await page.locator('label[for="as-rby"]').click();
         await page.waitForSelector('#scatter-svg:not(.hide) svg');
+      },
+    },
+    {
+      name: 'arena-stats-tooltip',
+      section: 'ladders',
+      title: 'Arena Stats (Touch Tooltip)',
+      path: '/arena/stats/',
+      viewportOnly: true,
+      act: async page => {
+        const card = page.locator('.stats-kpi-card[title]').first();
+        await card.evaluate(el => {
+          const r = el.getBoundingClientRect();
+          el.dispatchEvent(new PointerEvent('pointerdown', {
+            bubbles: true,
+            pointerType: 'touch',
+            clientX: r.left + r.width / 2,
+            clientY: r.top + r.height / 2,
+          }));
+          (el as HTMLElement).click();
+        });
+        await page.waitForSelector('#pkmn-tooltip:not(.hide)');
       },
     },
     {
@@ -5340,7 +5362,11 @@ async function shootWithWorker(
       if (!wrap || wrap.scrollLeft === 0) el.style.position = "static";
     }
   })()`);
-  const rawShot = await page.screenshot({fullPage: true, animations: 'disabled', caret: 'hide'});
+  const rawShot = await page.screenshot({
+    fullPage: !scenario.viewportOnly,
+    animations: 'disabled',
+    caret: 'hide',
+  });
   const composited = await compositeFrameOverlays(rawShot, overlays);
   await fsp.writeFile(file, composited.png);
   const expectedHttpPrefix = scenario.expectHttpError
