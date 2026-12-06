@@ -1,3 +1,5 @@
+import type * as arena from '../../server/arena';
+
 import * as ai from './ai-panel';
 import {BattleGameHeader} from './battles';
 import * as fmt from './format';
@@ -12,6 +14,8 @@ interface ReplaySeatMeta {
 
 interface ReplaySlotState {
   aiTelemetry?: ai.AiTurnSnapshot[];
+  winHistory?: arena.WinHistoryPoint[];
+  lastRenderedAiTurn?: number;
   aiSeats?: {p1: ReplaySeatMeta; p2: ReplaySeatMeta};
   names?: {p1: string; p2: string};
   viewerReady?: boolean;
@@ -83,6 +87,7 @@ export function renderReplayAiPanel(
   const state = SLOT_STATES.get(slot);
   const tele = state?.aiTelemetry ?? [];
   if (tele.length === 0) {
+    if (state) state.lastRenderedAiTurn = undefined;
     panel.innerHTML = '';
     panel.classList.add('hide');
     return;
@@ -92,7 +97,12 @@ export function renderReplayAiPanel(
   for (const pt of tele) {
     if (pt.turn <= target) snap = pt;
   }
-  const winHistory = ai.buildAiChartHistory(tele);
+  if (state?.lastRenderedAiTurn === snap.turn) return;
+  const winHistory = state?.winHistory ?? ai.buildAiChartHistory(tele);
+  if (state) {
+    state.winHistory = winHistory;
+    state.lastRenderedAiTurn = snap.turn;
+  }
   const html = ai.renderAiPanelHtml(
     state?.aiSeats?.p1.name || state?.names?.p1 || 'P1',
     state?.aiSeats?.p2.name || state?.names?.p2 || 'P2',
@@ -318,6 +328,8 @@ export async function loadRowReplay(
       p2: {name: isSingleGame ? p2Name : seat2, version: isSingleGame ? p2Ver : seat2Ver},
     };
     state.aiTelemetry = ai.extractAiTelemetryFromLines(lines);
+    state.winHistory = ai.buildAiChartHistory(state.aiTelemetry);
+    state.lastRenderedAiTurn = undefined;
     renderReplayAiPanel(slot, 0);
     const frame = slot.querySelector<HTMLIFrameElement>('iframe.replay-viewer-frame');
     if (state.viewerReady && frame) {
@@ -415,6 +427,8 @@ export function mountDiagnosticReplayController(opts: DiagnosticReplayOptions): 
       };
       state.names = {p1: data.p1Name || 'P1', p2: data.p2Name || 'P2'};
       state.aiTelemetry = ai.extractAiTelemetryFromLines(lines);
+      state.winHistory = ai.buildAiChartHistory(state.aiTelemetry);
+      state.lastRenderedAiTurn = undefined;
       const tabsHtml = allIds.length > 1
         ? String(
           h(

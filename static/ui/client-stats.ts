@@ -8,24 +8,35 @@ import * as statsUi from './stats';
   const rankedMaxSe = data.rankedMaxSe || 35;
   const tip = document.getElementById('stats-tooltip');
   let activeTipEl: Element | undefined;
+  let hoverTipEl: Element | undefined;
+  let hoverTipWidth = 0;
+  let hoverTipHeight = 0;
   let lastPtr = '';
-  const showTipAt = (x: number, y: number, html: string) => {
+  const showTipAt = (x: number, y: number, el: Element, renderHtml: () => string | undefined) => {
     if (!tip) return;
-    tip.innerHTML = html;
-    tip.style.left = '0px';
-    tip.style.top = '0px';
-    tip.classList.remove('hide');
+    if (hoverTipEl !== el || tip.classList.contains('hide')) {
+      const html = renderHtml();
+      if (!html) return;
+      tip.innerHTML = html;
+      tip.style.left = '0px';
+      tip.style.top = '0px';
+      tip.classList.remove('hide');
+      const r = tip.getBoundingClientRect();
+      hoverTipWidth = r.width;
+      hoverTipHeight = r.height;
+      hoverTipEl = el;
+    }
     const pad = 12;
     let left = x + pad;
     let top = y + pad;
-    const r = tip.getBoundingClientRect();
-    if (left + r.width > window.innerWidth - 8) left = x - r.width - pad;
-    if (top + r.height > window.innerHeight - 8) top = y - r.height - pad;
+    if (left + hoverTipWidth > window.innerWidth - 8) left = x - hoverTipWidth - pad;
+    if (top + hoverTipHeight > window.innerHeight - 8) top = y - hoverTipHeight - pad;
     tip.style.left = `${Math.max(8, left)}px`;
     tip.style.top = `${Math.max(8, top)}px`;
   };
   const showTipForEl = (el: Element, html: string) => {
     if (!tip) return;
+    hoverTipEl = undefined;
     tip.innerHTML = html;
     tip.style.left = '0px';
     tip.style.top = '0px';
@@ -49,6 +60,7 @@ import * as statsUi from './stats';
   };
   const hideTip = () => {
     activeTipEl = undefined;
+    hoverTipEl = undefined;
     if (tip) tip.classList.add('hide');
   };
   window.addEventListener('scroll', hideTip, {capture: true, passive: true});
@@ -84,8 +96,7 @@ import * as statsUi from './stats';
       bar.addEventListener('pointermove', ev => {
         const pe = ev as PointerEvent;
         if (pe.pointerType !== 'mouse') return;
-        const html = renderHtml();
-        if (html) showTipAt(pe.clientX, pe.clientY, html);
+        showTipAt(pe.clientX, pe.clientY, bar, renderHtml);
       });
       bar.addEventListener('click', () => {
         if (lastPtr === 'mouse') return;
@@ -143,8 +154,7 @@ import * as statsUi from './stats';
       dot.addEventListener('pointermove', ev => {
         const pe = ev as PointerEvent;
         if (pe.pointerType !== 'mouse') return;
-        const html = renderHtml();
-        if (html) showTipAt(pe.clientX, pe.clientY, html);
+        showTipAt(pe.clientX, pe.clientY, dot, renderHtml);
       });
       dot.addEventListener('click', () => {
         if (lastPtr === 'mouse') return;
@@ -161,14 +171,19 @@ import * as statsUi from './stats';
     });
   };
 
-  const renderAgents = () => {
+  const renderAgentsTable = () => {
     const tbody = document.getElementById('stats-agents-body');
     if (!tbody) return;
     const rows = data.agentsByScope?.[scope] || [];
-    renderScatter(rows);
     tbody.innerHTML = String(
       statsUi.renderStatsAgentRowsNode({rows, sortKey, sortDir, rankedMaxSe})
     );
+  };
+
+  const renderAgents = () => {
+    const rows = data.agentsByScope?.[scope] || [];
+    renderScatter(rows);
+    renderAgentsTable();
   };
 
   document.querySelectorAll<HTMLInputElement>('input[name="agent-scope"]').forEach(r => {
@@ -188,7 +203,7 @@ import * as statsUi from './stats';
           k === 'name' || k === 'brier' || k === 'brierDelta' || k === 'meanTurnMillis'
         ) ? 1 : -1;
       }
-      renderAgents();
+      renderAgentsTable();
     });
   });
 

@@ -745,6 +745,7 @@ export function installAiChartInteraction(): void {
   if (win.__pkmnAiChartHover) return;
   win.__pkmnAiChartHover = true;
   let activeHoverPlot: HTMLElement | undefined;
+  let activeHoverHit: Element | undefined;
 
   const clearChartHover = () => {
     if (!activeHoverPlot) return;
@@ -753,13 +754,16 @@ export function installAiChartInteraction(): void {
     if (g) g.setAttribute('visibility', 'hidden');
     if (tip) tip.classList.add('hide');
     activeHoverPlot = undefined;
+    activeHoverHit = undefined;
   };
 
   const showChartHover = (hit: Element) => {
+    if (hit === activeHoverHit) return;
     const plot = hit.closest<HTMLElement>('.ai-chart-plot');
     if (!plot) return;
     if (activeHoverPlot && activeHoverPlot !== plot) clearChartHover();
     activeHoverPlot = plot;
+    activeHoverHit = hit;
     const svg = plot.querySelector<SVGSVGElement>('.ai-chart-svg');
     const g = plot.querySelector('.ai-chart-hover');
     const tip = plot.querySelector<HTMLElement>('.ai-chart-tip');
@@ -823,30 +827,44 @@ export function installAiChartInteraction(): void {
     tip.style.left = `${Math.round(left)}px`;
   };
 
-  const findNearestHit = (plot: HTMLElement, clientX: number): Element | undefined => {
+  interface ScrubContext {
+    pointerId: number;
+    left: number;
+    width: number;
+    svgW: number;
+    hits: Array<{el: Element; x: number}>;
+  }
+
+  const buildScrubContext = (plot: HTMLElement, pointerId: number): ScrubContext | undefined => {
     const svg = plot.querySelector<SVGSVGElement>('.ai-chart-svg');
     if (!svg) return undefined;
     const rect = svg.getBoundingClientRect();
     if (rect.width <= 0) return undefined;
     const vb = svg.viewBox?.baseVal;
     const svgW = vb?.width ? vb.width : 560;
-    const targetX = ((clientX - rect.left) / rect.width) * svgW;
+    const hits: Array<{el: Element; x: number}> = [];
+    plot.querySelectorAll('.ai-chart-hit').forEach(el => {
+      const hx = Number(el.getAttribute('data-x'));
+      if (Number.isFinite(hx)) hits.push({el, x: hx});
+    });
+    return {pointerId, left: rect.left, width: rect.width, svgW, hits};
+  };
+
+  const findNearestHit = (ctx: ScrubContext, clientX: number): Element | undefined => {
+    const targetX = ((clientX - ctx.left) / ctx.width) * ctx.svgW;
     let best: Element | undefined;
     let bestDist = Infinity;
-    plot.querySelectorAll('.ai-chart-hit').forEach(hit => {
-      const hx = Number(hit.getAttribute('data-x'));
-      if (!Number.isFinite(hx)) return;
-      const dist = Math.abs(hx - targetX);
+    for (const hItem of ctx.hits) {
+      const dist = Math.abs(hItem.x - targetX);
       if (dist < bestDist) {
         bestDist = dist;
-        best = hit;
+        best = hItem.el;
       }
-    });
+    }
     return best;
   };
 
-  let scrubPlot: HTMLElement | undefined;
-  let scrubPointerId: number | undefined;
+  let scrub: ScrubContext | undefined;
 
   document.addEventListener('pointerover', ev => {
     if (ev.pointerType === 'touch') return;
@@ -870,20 +888,19 @@ export function installAiChartInteraction(): void {
       return;
     }
     if (ev.pointerType === 'mouse') return;
-    const hit = target?.closest?.('.ai-chart-hit') ?? findNearestHit(plot, ev.clientX);
+    scrub = buildScrubContext(plot, ev.pointerId);
+    const hit = target?.closest?.('.ai-chart-hit') ??
+      (scrub ? findNearestHit(scrub, ev.clientX) : undefined);
     if (hit) showChartHover(hit);
-    scrubPlot = plot;
-    scrubPointerId = ev.pointerId;
   });
   document.addEventListener('pointermove', ev => {
-    if (!scrubPlot || ev.pointerId !== scrubPointerId) return;
-    const hit = findNearestHit(scrubPlot, ev.clientX);
+    if (scrub?.pointerId !== ev.pointerId) return;
+    const hit = findNearestHit(scrub, ev.clientX);
     if (hit) showChartHover(hit);
   });
   const endScrub = (ev: PointerEvent) => {
-    if (ev.pointerId === scrubPointerId) {
-      scrubPlot = undefined;
-      scrubPointerId = undefined;
+    if (scrub?.pointerId === ev.pointerId) {
+      scrub = undefined;
     }
   };
   document.addEventListener('pointerup', endScrub);
