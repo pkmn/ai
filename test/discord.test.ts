@@ -6,7 +6,7 @@ import * as path from 'path';
 
 import polka from 'polka';
 
-import {Database} from '../db';
+import {COOLDOWN_SECONDS, Database} from '../db';
 import * as discord from '../server/discord';
 import {runPkmnCli} from '../tools/pkmn';
 
@@ -1957,6 +1957,297 @@ describe('Arena Discord notifications', () => {
     }
   });
 
+  test('formats upload-eligibility DMs for initial and post-activation ladders', () => {
+    expect(discord.formatEligibilityDm({
+      agentName: 'Foul Play',
+      ladderLabels: ['RBY'],
+      hasPriorVersion: true,
+    })).toBe(
+      '**Foul Play** is now eligible to submit a new version on `RBY`. ' +
+      'Submit at [pkmn.ai/account](<https://pkmn.ai/account/>).'
+    );
+    expect(discord.formatEligibilityDm({
+      agentName: 'Foul Play',
+      ladderLabels: ['RBY', 'ADV'],
+      hasPriorVersion: false,
+    })).toBe(
+      '**Foul Play** is now eligible to submit a version on `RBY, ADV`. ' +
+      'Submit at [pkmn.ai/account](<https://pkmn.ai/account/>).'
+    );
+  });
+
+  test('DMs linked owners when 14-day cooldown and provisional status clear', async () => {
+    const db = createSeededArenaDb();
+    try {
+      const fp = db.getAgentBySlug('foul-play')!;
+      const pmariglia = db.getDeveloperByGitHub('pmariglia')!;
+      const sentMessages: Array<{recipientOrChannel: string; content: string}> = [];
+      stubDmFetch(sentMessages);
+      const state = new Map<string, string | undefined>();
+      const t0 = 1_760_000_000;
+      db.setAgentLadders('foul-play', ['rby'], t0);
+
+      // Initial eligibility DM for newly qualified RBY ladder fires once to all linked owners.
+      expect(await discord.syncEligibilityDms(db, 'discord-token', state, t0)).toBe(1);
+      expect(sentMessages.map(m => m.recipientOrChannel)).toEqual(['dm-1002', 'dm-1001']);
+      expect(sentMessages[0].content).toContain(
+        '**Foul Play** is now eligible to submit a version on `RBY`.'
+      );
+      sentMessages.length = 0;
+      expect(await discord.syncEligibilityDms(db, 'discord-token', state, t0 + 60)).toBe(0);
+      expect(sentMessages).toEqual([]);
+
+      // Submitting & activating v1 starts the 14-day cooldown and provisional state.
+      const v1 = db.createSubmission({
+        agentId: fp.id,
+        developerId: pmariglia.id,
+        version: '1.0.0',
+        package: 'bundle',
+        url: 'https://github.com/pkmn/fp-100.tar.zst',
+        sha256: SHA,
+        ladderIds: ['gen1ou20261109'],
+        now: t0 + 100,
+      });
+      db.applySubmissionStatus({versionId: v1.id, smokeStatus: 'passed', now: t0 + 110});
+
+      // After 14 days while still provisional: no DM yet.
+      const afterCooldown = t0 + 110 + COOLDOWN_SECONDS;
+      expect(await discord.syncEligibilityDms(db, 'discord-token', state, afterCooldown)).toBe(0);
+      expect(sentMessages).toEqual([]);
+
+      // Once v1 becomes non-provisional (ranked_at set) after 14d: DM sent once to both co-owners.
+      db.db.prepare(
+        'UPDATE ladder_entries SET se = 25.0, ranked_at = ? WHERE version_id = ?'
+      ).run(afterCooldown + 3600, v1.id);
+      expect(
+        await discord.syncEligibilityDms(db, 'discord-token', state, afterCooldown + 3660)
+      ).toBe(1);
+      expect(sentMessages.map(m => m.recipientOrChannel)).toEqual(['dm-1002', 'dm-1001']);
+      expect(sentMessages[0].content).toContain(
+        '**Foul Play** is now eligible to submit a new version on `RBY`.'
+      );
+
+      // Subsequent syncs and failed/discarded smoke tests do not re-send the DM.
+      sentMessages.length = 0;
+      expect(
+        await discord.syncEligibilityDms(db, 'discord-token', state, afterCooldown + 3720)
+      ).toBe(0);
+      const vFail = db.createSubmission({
+        agentId: fp.id,
+        developerId: pmariglia.id,
+        version: '1.1.0-bad',
+        package: 'bundle',
+        url: 'https://github.com/pkmn/fp-bad.tar.zst',
+        sha256: SHA,
+        ladderIds: ['gen1ou20261109'],
+        now: afterCooldown + 3800,
+      });
+      db.applySubmissionStatus({
+        versionId: vFail.id,
+        smokeStatus: 'failed',
+        smokeError: 'crash',
+        now: afterCooldown + 3810,
+      });
+      expect(
+        await discord.syncEligibilityDms(db, 'discord-token', state, afterCooldown + 3900)
+      ).toBe(0);
+      expect(sentMessages).toEqual([]);
+    } finally {
+      db.close();
+    }
+  });
+
+  test('consolidates multi-ladder unlocks, respects pending builds, and handles refunds/rotations',
+    async () => {
+      const db = createSeededArenaDb();
+      try {
+        const fp = db.getAgentBySlug('foul-play')!;
+        const pmariglia = db.getDeveloperByGitHub('pmariglia')!;
+        const sentMessages: Array<{recipientOrChannel: string; content: string}> = [];
+        stubDmFetch(sentMessages);
+        const state = new Map<string, string | undefined>();
+        const t0 = 1_760_000_000;
+
+        // Qualify for both RBY and SV -> consolidated single DM for both open ladders.
+        db.setAgentLadders('foul-play', ['rby', 'sv'], t0);
+        expect(await discord.syncEligibilityDms(db, 'discord-token', state, t0)).toBe(1);
+        expect(sentMessages.map(m => m.recipientOrChannel)).toEqual(['dm-1002', 'dm-1001']);
+        expect(sentMessages[0].content).toContain('on `RBY, SV`');
+        sentMessages.length = 0;
+
+        // Activate v1 on both RBY and SV, mark both ranked immediately.
+        const v1 = db.createSubmission({
+          agentId: fp.id,
+          developerId: pmariglia.id,
+          version: '1.0.0',
+          package: 'bundle',
+          url: 'https://github.com/pkmn/fp-100.tar.zst',
+          sha256: SHA,
+          ladderIds: ['gen1ou20261109', 'gen9ou20261109'],
+          now: t0 + 100,
+        });
+        db.applySubmissionStatus({versionId: v1.id, smokeStatus: 'passed', now: t0 + 110});
+        db.db.prepare(
+          'UPDATE ladder_entries SET se = 20.0, ranked_at = ? WHERE version_id = ?'
+        ).run(t0 + 200, v1.id);
+
+        // Before 14 days: no DM. Staff refunds cooldown -> consolidated DM for both RBY and SV.
+        expect(await discord.syncEligibilityDms(db, 'discord-token', state, t0 + 300)).toBe(0);
+        db.refundCooldown('foul-play', t0 + 400);
+        expect(await discord.syncEligibilityDms(db, 'discord-token', state, t0 + 410)).toBe(1);
+        expect(sentMessages[0].content).toContain('a new version on `RBY, SV`');
+        sentMessages.length = 0;
+
+        // Submitting before sync runs prevents a spurious DM if that build is discarded.
+        const v2 = db.createSubmission({
+          agentId: fp.id,
+          developerId: pmariglia.id,
+          version: '2.0.0',
+          package: 'bundle',
+          url: 'https://github.com/pkmn/fp-200.tar.zst',
+          sha256: SHA,
+          ladderIds: ['gen1ou20261109'],
+          now: t0 + 500,
+        });
+        db.applySubmissionStatus({versionId: v2.id, smokeStatus: 'passed', now: t0 + 510});
+        db.db.prepare(
+          'UPDATE ladder_entries SET se = 20.0, ranked_at = ? WHERE version_id = ?'
+        ).run(t0 + 600, v2.id);
+
+        // Add an open ADV ladder so granting 'adv' unlocks a new slot.
+        db.syncLaddersFromYaml(`
+- id: gen1ou20261109
+  name: RBY
+  format: gen1ou
+  team: harvested
+  status: active
+- id: gen3ou20261109
+  name: ADV
+  format: gen3ou
+  team: harvested
+  status: active
+- id: gen9ou20261109
+  name: SV
+  format: gen9ou
+  team: harvested
+  status: active
+`, t0 + 650);
+
+        const afterV2 = t0 + 510 + COOLDOWN_SECONDS;
+        // Developer submits v3 immediately before the 60s sync fires, then discards it.
+        const v3 = db.createSubmission({
+          agentId: fp.id,
+          developerId: pmariglia.id,
+          version: '3.0.0',
+          package: 'bundle',
+          url: 'https://github.com/pkmn/fp-300.tar.zst',
+          sha256: SHA,
+          ladderIds: ['gen1ou20261109'],
+          now: afterV2 + 5,
+        });
+        db.applySubmissionStatus({versionId: v3.id, smokeStatus: 'staged', now: afterV2 + 15});
+        // While v3 is staged, a newly granted ADV ladder is held until v3 resolves.
+        db.setAgentLadders('foul-play', ['rby', 'adv', 'sv'], afterV2 + 20);
+        expect(await discord.syncEligibilityDms(db, 'discord-token', state, afterV2 + 25)).toBe(0);
+        db.discardStagedVersion({versionId: v3.id, agentId: fp.id});
+
+        // After discarding v3: only newly granted ADV notifies (NOT RBY, which was just submitted).
+        expect(await discord.syncEligibilityDms(db, 'discord-token', state, afterV2 + 30)).toBe(1);
+        expect(sentMessages[0].content).toContain('a version on `ADV`');
+        expect(sentMessages[0].content).not.toContain('RBY');
+        sentMessages.length = 0;
+
+        // Rotating a ladder in a qualified slot (ADV) notifies; opening an unqualified slot (VGC)
+        // does not.
+        db.syncLaddersFromYaml(`
+- id: gen1ou20261109
+  name: RBY
+  format: gen1ou
+  team: harvested
+  status: active
+- id: gen3ou20261109
+  name: ADV (S1)
+  slot: adv
+  format: gen3ou
+  team: harvested
+  status: archived
+- id: gen3ou20261201
+  name: ADV
+  slot: adv
+  format: gen3ou
+  team: harvested
+  status: upcoming
+- id: gen9ou20261109
+  name: SV
+  format: gen9ou
+  team: harvested
+  status: active
+- id: gen9championsvgc2026regmd
+  name: VGC
+  slot: vgc
+  format: gen9vgc2026regf
+  team: pools
+  teams: 20
+  status: active
+`, afterV2 + 100);
+        expect(await discord.syncEligibilityDms(db, 'discord-token', state, afterV2 + 110)).toBe(1);
+        expect(sentMessages[0].content).toContain('a version on `ADV`');
+        expect(sentMessages[0].content).not.toContain('VGC');
+      } finally {
+        db.close();
+      }
+    });
+
+  test('caches blocked 403 eligibility DMs and retries transient errors or new co-owners',
+    async () => {
+      const db = createSeededArenaDb();
+      const warnSpy = console.warn;
+      console.warn = () => undefined;
+      try {
+        const mm = db.getAgentBySlug('metamon')!;
+        db.setAgentLadders('metamon', ['rby'], 1_760_000_000);
+        db.linkDeveloperDiscord('jakegrigsby', '1003', 'jake');
+        // Mark foul-play already notified on all open ladders so only metamon is tested here.
+        const fp = db.getAgentBySlug('foul-play')!;
+        db.markEligibilityNotified(
+          fp.id,
+          [
+            {ladderId: 'gen1ou20261109', afterVersionId: 0},
+            {ladderId: 'gen9ou20261109', afterVersionId: 0},
+          ],
+          1000
+        );
+
+        const sentMessages: Array<{recipientOrChannel: string; content: string}> = [];
+        stubDmFetch(sentMessages, new Set(['1003']));
+        const state = new Map<string, string | undefined>();
+
+        expect(await discord.syncEligibilityDms(db, 'discord-token', state, 1_760_000_000)).toBe(0);
+        expect(sentMessages).toEqual([]);
+
+        // Second sync does not hit Discord again while the same recipient/targets remain blocked.
+        let fetchCount = 0;
+        globalThis.fetch = (() => {
+          fetchCount++;
+          return Promise.resolve({status: 500, ok: false, text: () => Promise.resolve('')});
+        }) as unknown as typeof fetch;
+        expect(await discord.syncEligibilityDms(db, 'discord-token', state, 1_760_000_060)).toBe(0);
+        expect(fetchCount).toBe(0);
+
+        // Newly granted ladder changes the target set, triggering a fresh attempt.
+        db.setAgentLadders('metamon', ['rby', 'sv'], 1_760_000_100);
+        stubDmFetch(sentMessages);
+        expect(await discord.syncEligibilityDms(db, 'discord-token', state, 1_760_000_120)).toBe(1);
+        expect(sentMessages).toHaveLength(1);
+        expect(sentMessages[0].recipientOrChannel).toBe('dm-1003');
+        expect(sentMessages[0].content).toContain(`**${mm.name}**`);
+        expect(sentMessages[0].content).toContain('on `RBY, SV`');
+      } finally {
+        console.warn = warnSpy;
+        db.close();
+      }
+    });
+
   test('sends stalled-worker watchdog DMs to configured staff', async () => {
     const sent: Array<{url: string; body: string}> = [];
     globalThis.fetch = ((url: string, init?: RequestInit) => {
@@ -2266,17 +2557,22 @@ describe('Arena Discord notifications', () => {
         });
       }
       if (target.endsWith('/users/@me/channels')) {
+        const rawBody = typeof init?.body === 'string' ? init.body : '{}';
+        const body = JSON.parse(rawBody) as {recipient_id?: string};
         return Promise.resolve({
           status: 200,
           ok: true,
-          json: () => Promise.resolve({id: 'dm-staff'}),
+          json: () => Promise.resolve({id: `dm-${body.recipient_id ?? 'unknown'}`}),
         });
       }
-      if (target.includes('/channels/dm-staff/messages')) {
+      if (target.includes('/channels/dm-513513270670262284/messages')) {
         const rawBody = typeof init?.body === 'string' ? init.body : '{}';
         const body = JSON.parse(rawBody) as {content: string};
         sentMessages.push({recipientOrChannel: 'dm-staff', content: body.content});
         return Promise.resolve({status: 200, ok: true, json: () => Promise.resolve({id: 'm1'})});
+      }
+      if (target.includes('/channels/dm-')) {
+        return Promise.resolve({status: 200, ok: true, json: () => Promise.resolve({id: 'm-dm'})});
       }
       return Promise.resolve({status: 200, ok: true, json: () => Promise.resolve([])});
     };

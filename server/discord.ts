@@ -22,6 +22,7 @@ const CYCLE_MILLIS = 60_000;
 // ASN.1 SubjectPublicKeyInfo header wrapping a raw 32-byte Ed25519 public key for node:crypto.
 const ED25519_SPKI_PREFIX = Buffer.from('302a300506032b6570032100', 'hex');
 const inFlightVersionDms = new Set<number>();
+const inFlightEligibilityDms = new Set<number>();
 
 export const COMMANDS = [
   {
@@ -793,6 +794,19 @@ export function formatSubmissionDm(input: {
   return appendCodeBlockWithinLimit(header, input.smokeError);
 }
 
+export function formatEligibilityDm(input: {
+  agentName: string;
+  ladderLabels: readonly string[];
+  hasPriorVersion: boolean;
+}): string {
+  const versionPhrase = input.hasPriorVersion ? 'a new version' : 'a version';
+  const targetsPart = formatTargetsPhrase(input.ladderLabels);
+  return (
+    `**${input.agentName}** is now eligible to submit ${versionPhrase}` +
+    `${targetsPart}. Submit at ${ACCOUNT_LINK}.`
+  );
+}
+
 export function formatStaffQuarantineDm(input: {
   agentName: string;
   agentSlug: string;
@@ -1080,6 +1094,82 @@ export async function syncSubmissionDms(
     if (sent) deliveredVersions++;
   }
   return deliveredVersions;
+}
+
+async function dispatchEligibilityDm(
+  db: db.Database,
+  token: string,
+  state: Map<string, string | undefined>,
+  item: db.PendingEligibilityDmRow,
+  now: number
+): Promise<boolean> {
+  if (inFlightEligibilityDms.has(item.agentId)) return false;
+
+  const targetKey = item.ladders.map(l => `${l.ladderId}:${l.afterVersionId}`).join(',');
+  const blockedKey =
+    `eligibility-dm-blocked:${item.agentId}:${targetKey}:${item.ownerDiscordIds.join(',')}`;
+  if (state.get(blockedKey) === '1') return false;
+
+  inFlightEligibilityDms.add(item.agentId);
+  try {
+    const message = formatEligibilityDm({
+      agentName: item.agentName,
+      ladderLabels: item.ladders.map(l => l.ladderName),
+      hasPriorVersion: item.ladders.some(l => l.afterVersionId > 0),
+    });
+
+    const notifiedOwners = new Set<string>();
+    let blockedCount = 0;
+    let errorCount = 0;
+    for (const ownerId of item.ownerDiscordIds) {
+      try {
+        const outcome = await sendDirectMessage(token, ownerId, message, state);
+        if (outcome === 'sent') {
+          notifiedOwners.add(ownerId);
+        } else {
+          blockedCount++;
+        }
+      } catch (err) {
+        errorCount++;
+        console.error(
+          `Error sending eligibility DM to ${ownerId} for agent ${item.agentSlug}:`,
+          err
+        );
+      }
+    }
+
+    if (notifiedOwners.size > 0) {
+      db.markEligibilityNotified(item.agentId, item.ladders, now);
+      state.delete(blockedKey);
+      return true;
+    }
+    if (blockedCount === item.ownerDiscordIds.length && errorCount === 0) {
+      // Avoid hammering Discord every 60s when all linked owners have DMs disabled; key includes
+      // target ladders/versions and ownerDiscordIds so new unlocks or co-owners still retry.
+      state.set(blockedKey, '1');
+    }
+    return false;
+  } finally {
+    inFlightEligibilityDms.delete(item.agentId);
+  }
+}
+
+// Notifies linked Discord owners on the 60-second background cycle when an agent becomes eligible
+// to submit to one or more open ladders (after 14-day cooldown + provisional clearing, staff
+// cooldown refunds, newly granted ladder slots, or newly opened/rotated ladders in a qualified
+// slot).
+export async function syncEligibilityDms(
+  db: db.Database,
+  token: string,
+  state = new Map<string, string | undefined>(),
+  now = Math.floor(Date.now() / 1000)
+): Promise<number> {
+  let deliveredAgents = 0;
+  for (const row of db.getPendingEligibilityDms(now)) {
+    const sent = await dispatchEligibilityDm(db, token, state, row, now);
+    if (sent) deliveredAgents++;
+  }
+  return deliveredAgents;
 }
 
 async function sendStaffDm(
@@ -3450,6 +3540,7 @@ export interface SyncOnceOptions {
   onCommandsSynced?: () => void;
   onAgentDiscordMembers?: (membersByAgent: Map<number, AgentDiscordMember[]>) => void;
   config?: Config;
+  now?: number;
 }
 
 export async function syncOnce(
@@ -3542,6 +3633,14 @@ export async function syncOnce(
   } catch (err) {
     console.error('Error syncing submission DMs:', err);
     await trackSyncTaskFailure(token, config, state, 'Submission DM sync', err);
+  }
+
+  try {
+    await syncEligibilityDms(db, token, state, opts.now);
+    clearSyncTaskFailure(state, 'Eligibility DM sync');
+  } catch (err) {
+    console.error('Error syncing eligibility DMs:', err);
+    await trackSyncTaskFailure(token, config, state, 'Eligibility DM sync', err);
   }
 
   try {
