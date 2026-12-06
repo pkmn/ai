@@ -588,11 +588,11 @@ describe('account routes', () => {
       expect(preHtml).toContain('<label>Target<span class="req">*</span></label>');
       expect(preHtml).toContain('placeholder="1.0.0"');
       expect(preHtml).toContain(
-        'placeholder="Private release/registry header ' +
-          '(scrubbed after ladder fetch; keep valid through tournament)"'
+        'placeholder="Optional — for private releases or registries ' +
+          '(keep valid through tournament)"'
       );
       expect(preHtml).toContain(
-        'Paste up to 20 teams (one packed team per line or exportable with '
+        'Paste up to 20 teams (one packed team per line, or Showdown export format)'
       );
       expect(preHtml).not.toContain('validate-teams-btn');
       expect(preHtml).not.toContain('clear-teams-btn');
@@ -729,7 +729,7 @@ describe('account routes', () => {
           'title="W: 115 WW, 3 WT/TW · T: 38 WL/LW/TT · L: 22 LL, 2 TL/LT">118–38–24</td>'
         );
         expect(preHtml).toContain('Seatbelt EPERM');
-        expect(preHtml).toContain('(DM sent)');
+        expect(preHtml).not.toContain('(DM sent)');
         expect(preHtml).toContain('>Retired<');
 
         const coHtml = await (await realFetch(`${baseUrl}/account`, {
@@ -1893,8 +1893,8 @@ describe('account routes', () => {
           headers: {Cookie: cookieFor('pre')},
         })).text();
         expect(html).toContain('data-unlimited="true"');
-        expect(html).toContain('discarding deletes the staged build and frees the version label.');
-        expect(html).not.toContain('frees the version label, and counts toward the 3-per-24h');
+        expect(html).toContain('discarding frees the version label.');
+        expect(html).not.toContain('frees the version label and counts toward the 3-per-24h');
       });
 
     test('exposes anonymized smoke-test queue position on /account routes', async () => {
@@ -1925,7 +1925,7 @@ describe('account routes', () => {
         headers: {Cookie: cookieFor('pre')},
       })).text();
       expect(html).toContain('1 ahead in queue');
-      expect(html).toContain('(1 ahead)');
+      expect(html).toContain('>1 ahead<');
       expect(html).not.toContain('Foul Play');
 
       const json = await (await realFetch(`${baseUrl}/account.json`, {
@@ -2206,12 +2206,10 @@ describe('account routes', () => {
       })).text();
     }
 
-    test('renders muted /info telemetry: full notice on staged review', async () => {
+    test('omits staged /info notice when telemetry is full', async () => {
       const html = await renderStagedNoticeHtml('full');
-      expect(html).toContain('class="staged-info muted"');
-      expect(html).toContain('<code>/info</code> telemetry: full');
-      expect(html).toContain('/rules/#Protocol');
-      expect(html).not.toContain('class="staged-info staged-info-encourage"');
+      expect(html).toContain('id="staged-review"');
+      expect(html).not.toContain('class="staged-info');
     });
 
     test('renders encouragement notice for /info telemetry: partial on staged review', async () => {
@@ -2222,7 +2220,7 @@ describe('account routes', () => {
       expect(html).toContain('<code>policy</code>');
       expect(html).toContain('spectating');
       expect(html).toContain('anti-cheat');
-      expect(html).toContain('/rules/#Protocol');
+      expect(html).toContain('<a href="/rules/#Protocol">protocol</a>');
     });
 
     test('renders encouragement notice for /info telemetry: none on staged review', async () => {
@@ -2233,7 +2231,7 @@ describe('account routes', () => {
       expect(html).toContain('<code>policy</code>');
       expect(html).toContain('spectating');
       expect(html).toContain('anti-cheat');
-      expect(html).toContain('/rules/#Protocol');
+      expect(html).toContain('<a href="/rules/#Protocol">protocol</a>');
     });
 
     test('omits staged /info telemetry notice when diagnostics are absent', async () => {

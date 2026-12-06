@@ -209,7 +209,9 @@ function renderActiveSection(
               const etaSummary = eta
                 ? `~${eta.matchesNeeded} more match${etaPlural} to become ranked${etaRatePart}`
                 : '';
-              const etaTitle = eta ? `${etaSummary} — open profile precision projector` : undefined;
+              const etaTitle = eta
+                ? `${etaSummary} — view precision estimate on profile`
+                : undefined;
               const ladderKey = arena.ladderKey({
                 id: e.ladderId,
                 slot: e.slot,
@@ -517,18 +519,7 @@ export function sendDiagnosticStderrResponse(
 }
 
 function renderStagedInfoNotice(status?: util.InfoStatus): util.Child {
-  if (status === undefined) return undefined;
-  if (status === 'full') {
-    return (
-      <div className='staged-info muted'>
-        {util.renderInfoDot(status)}
-        <strong><code>/info</code> telemetry: full</strong> — emits <code>win</code> and{' '}
-        <code>policy</code> before every choice. If your agent also tracks <code>depth</code>,{' '}
-        <code>seldepth</code>, <code>nodes</code>, or <code>nps</code>, reporting them via{' '}
-        <a href='/rules/#Protocol'><code>/info</code></a> further improves spectating and replays.
-      </div>
-    );
-  }
+  if (status === undefined || status === 'full') return undefined;
   if (status === 'partial') {
     return (
       <div className='staged-info staged-info-encourage'>
@@ -539,7 +530,7 @@ function renderStagedInfoNotice(status?: util.InfoStatus): util.Child {
         <code>policy</code> (kept private), and any other search stats your agent can report (
         <code>depth</code>, <code>seldepth</code>, <code>nodes</code>, <code>nps</code>) before
         activating to improve spectating and aid anti-cheat (
-        <a href='/rules/#Protocol'>Protocol</a>).
+        <a href='/rules/#Protocol'>protocol</a>).
       </div>
     );
   }
@@ -547,11 +538,11 @@ function renderStagedInfoNotice(status?: util.InfoStatus): util.Child {
     <div className='staged-info staged-info-encourage'>
       {util.renderInfoDot(status)}
       <strong><code>/info</code> telemetry: none</strong> — no consistent <code>/info</code>{' '}
-      output was detected before every choice. We strongly encourage adding{' '}
-      <a href='/rules/#Protocol'><code>/info</code></a> with <code>win</code> probability,{' '}
-      <code>policy</code> (kept private), and any other search stats your agent can report (
-      <code>depth</code>, <code>seldepth</code>, <code>nodes</code>, <code>nps</code>) before
-      activating to improve spectating and aid anti-cheat.
+      output was detected before every choice. We strongly encourage adding <code>/info</code>{' '}
+      with <code>win</code> probability, <code>policy</code> (kept private), and any other search
+      stats your agent can report (<code>depth</code>, <code>seldepth</code>,{' '}
+      <code>nodes</code>, <code>nps</code>) before activating to improve spectating and aid
+      anti-cheat (<a href='/rules/#Protocol'>protocol</a>).
     </div>
   );
 }
@@ -658,17 +649,15 @@ function renderStagedSection(opts: {
               </div>
             </div>
             <div className='staged-meta muted'>
-              Review the diagnostic replay and <tt>STDERR</tt> log in History below before putting
-              this version live.{' '}
+              Review the diagnostic replay in History below before going live.{' '}
               {v.ladders.length > 0
-                ? `Activating archives the artifact and starts the 14-day cooldown for ${
+                ? `Activating starts the 14-day cooldown for ${
                   v.ladders.length === 1 ? 'this ladder' : 'the targeted ladders'
                 }; `
-                : 'Activating archives the artifact and enters the tournament; '}
+                : 'Activating enters the tournament; '}
               {opts.unlimitedSmokeTests
-                ? 'discarding deletes the staged build and frees the version label.'
-                : 'discarding deletes the staged build, frees the version label, and counts ' +
-                  'toward the 3-per-24h retry limit.'}
+                ? 'discarding frees the version label.'
+                : 'discarding frees the version label and counts toward the 3-per-24h retry limit.'}
             </div>
             {renderStagedInfoNotice(v.smokeInfoStatus)}
             {renderDiagnosticLinks(v.diagnostics, opts.ladderNameById)}
@@ -775,16 +764,11 @@ function renderHistorySection(
           let smokeCell: util.Child;
           if (v.smokeStatus === 'pending') {
             const queueText = v.queueAhead === undefined
-              ? undefined
+              ? '—'
               : v.queueAhead === 0
                 ? 'next in queue'
                 : `${v.queueAhead} ahead`;
-            smokeCell = (
-              <>
-                <span className='muted'>PENDING</span>
-                {queueText && <> <span className='muted'>({queueText})</span></>}
-              </>
-            );
+            smokeCell = <span className='muted'>{queueText}</span>;
           } else if (
             v.smokeStatus === 'passed' ||
             v.smokeStatus === 'staged' ||
@@ -796,20 +780,21 @@ function renderHistorySection(
                 {isRetired || v.smokeStatus === 'discarded'
                   ? <span>PASS</span>
                   : <span className='yes'>PASS</span>}
-                {v.smokeStatus === 'staged' && <> <span className='muted'>(staged)</span></>}
                 {statsText && <> <span className='muted'>({statsText})</span></>}
                 {renderDiagnosticLinks(v.diagnostics, ladderNameById)}
               </>
             );
           } else {
-            const label = v.smokeStatus === 'quarantined' ? 'QUARANTINED' : 'FAIL';
             const showInlineError = Boolean(v.smokeError) && (
               v.smokeStatus === 'quarantined' || !v.diagnostics?.length
             );
             smokeCell = (
               <>
-                <span className='no'>{label}</span>
-                {Boolean(v.notified) && <> <span className='muted'>(DM sent)</span></>}
+                {v.smokeStatus === 'quarantined'
+                  ? (!showInlineError && !v.diagnostics?.length
+                    ? <span className='muted'>—</span>
+                    : undefined)
+                  : <span className='no'>FAIL</span>}
                 {showInlineError && <div className='smoke-error muted'>{v.smokeError}</div>}
                 {renderDiagnosticLinks(v.diagnostics, ladderNameById)}
               </>
@@ -1086,7 +1071,7 @@ export function renderAccountPage(opts: {
   const initialPkgHint = !prefillUrl
     ? prefillTourneyIds.size > 0
       ? 'OCI image (linux/amd64) required'
-      : 'Auto-detected: native bundle (.tar.{gz,xz,zst}) or OCI image'
+      : ''
     : deducePackageFormat(prefillUrl) === 'bundle'
       ? 'Native bundle (darwin/arm64)'
       : prefillTourneyIds.size > 0
@@ -1099,7 +1084,7 @@ export function renderAccountPage(opts: {
   const eligibleLadderNames = currentLadders.filter(isLadderCheckable).map(l => l.name);
   const statusTitle = status.canSubmit && status.reason && eligibleLadderNames.length > 0
     ? `Eligible for ${eligibleLadderNames.join(', ')} · ${status.reason}`
-    : (status.reason ?? 'Submission status: Pending / Qualified / Eligible / Ineligible');
+    : status.reason;
 
   const needsTeamsIds = new Set(needsTeamsLadders.map(l => l.id));
 
@@ -1111,9 +1096,7 @@ export function renderAccountPage(opts: {
     const remaining = Math.max(0, count - saved);
     const pct = count > 0 ? Math.min(100, Math.round((saved / count) * 100)) : 0;
     const placeholder =
-      `Paste up to ${count} teams (one packed team per line or exportable with ` +
-      '"=== [format] Team Name ===" separators). Valid distinct teams will be saved ' +
-      'immediately upon upload and are locked for the season once your build passes.';
+      `Paste up to ${count} teams (one packed team per line, or Showdown export format)`;
     poolTeamsRow = (
       <>
         <label htmlFor='sub-teams' className='pool-teams-field hide'>
@@ -1206,7 +1189,10 @@ export function renderAccountPage(opts: {
         <div className='account-bar-row'>
           <span>
             <span className='muted'>Status:</span>{' '}
-            <span className={statusClass} {...util.localizedTitleFromText(statusTitle)}>
+            <span
+              className={statusClass}
+              {...(statusTitle ? util.localizedTitleFromText(statusTitle) : {})}
+            >
               {status.label}
             </span>
           </span>
@@ -1285,7 +1271,7 @@ export function renderAccountPage(opts: {
                 className='input-text'
                 type='text'
                 spellcheck={false}
-                placeholder='Optional — verified if given, or computed on fetch'
+                placeholder='Optional — verified on download'
               />
 
               <label htmlFor='sub-auth'>Auth Header</label>
@@ -1296,8 +1282,7 @@ export function renderAccountPage(opts: {
                 type='password'
                 autocomplete='off'
                 placeholder={
-                  'Private release/registry header ' +
-                  '(scrubbed after ladder fetch; keep valid through tournament)'
+                  'Optional — for private releases or registries (keep valid through tournament)'
                 }
               />
 
@@ -2214,7 +2199,7 @@ export function register(app: polka.Polka, options: Options) {
       // eslint-disable-next-line no-control-regex
       (payload.authToken.length > 4096 || /[\x00-\x1f\x7f]/.test(payload.authToken))
     ) {
-      sendJson(res, 400, {error: 'Invalid authToken header.'});
+      sendJson(res, 400, {error: 'Invalid Auth Header value.'});
       return;
     }
     if (db.isVersionClaimed(agent.id, payload.version)) {
@@ -2397,7 +2382,7 @@ export function register(app: polka.Polka, options: Options) {
     if (payload.authToken) {
       const secret = auth.getConfig()?.sessionSecret;
       if (!secret) {
-        sendJson(res, 503, {error: 'SESSION_SECRET is required to encrypt authToken.'});
+        sendJson(res, 503, {error: 'Server is not configured to store private auth headers.'});
         return;
       }
       authTokenEncoding = encryptSecret(payload.authToken, secret);

@@ -237,9 +237,7 @@ document.addEventListener('DOMContentLoaded', () => {
     pkgHint.classList.remove('no');
     pkgHint.classList.add('muted');
     if (!pkg) {
-      pkgHint.textContent = anyTourney
-        ? 'OCI image (linux/amd64) required'
-        : 'Auto-detected: native bundle (.tar.{gz,xz,zst}) or OCI image';
+      pkgHint.textContent = anyTourney ? 'OCI image (linux/amd64) required' : '';
     } else if (pkg === 'bundle') {
       if (anyTourney) {
         pkgHint.classList.remove('muted');
@@ -787,11 +785,10 @@ document.addEventListener('DOMContentLoaded', () => {
           const unlimited = btn.getAttribute('data-unlimited') === 'true';
           const ok = window.confirm(
             unlimited
-              ? 'Discard this staged version? It will not enter any ladder or tournament ' +
-                'and restores any staged VGC teams to saved.'
-              : 'Discard this staged version? It will not enter any ladder or tournament, ' +
-                'counts toward the 3-per-24h retry limit, and restores any staged VGC teams ' +
-                'to saved.'
+              ? 'Discard this version? It will not enter any ladder or tournament, ' +
+                'and any uploaded teams remain saved.'
+              : 'Discard this version? It will not enter any ladder or tournament, ' +
+                'counts toward the 3-per-24h retry limit, and any uploaded teams remain saved.'
           );
           if (!ok) return;
         }

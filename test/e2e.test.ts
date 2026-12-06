@@ -1216,7 +1216,7 @@ describe('mock scenarios & E2E lifecycle', () => {
             const afterFailHtml = await (await realFetch(`${baseUrl}/account/`, {
               headers: {cookie: cookieFor('scheibo')},
             })).text();
-            expect(afterFailHtml).toContain('(DM sent)');
+            expect(afterFailHtml).not.toContain('(DM sent)');
             expect(afterFailHtml).toContain('Eligible');
           },
           'pending-auth-token': async () => {
