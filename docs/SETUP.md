@@ -181,8 +181,11 @@ In the [Discord Developer Portal](https://discord.com/developers/applications/68
    (`ssh-keygen -t rsa -b 4096 -N "" -C "pkmn.ai-wiki" -f ~/.ssh/id_rsa_wiki`, as `pkmn`):
 
 ```sh
-install -d -o pkmn -g pkmn -m 0700 /var/lib/pkmn
+install -d -o pkmn -g pkmn -m 0700 /var/lib/pkmn /var/lib/pkmn/keys
 su - pkmn -c 'git clone git@github.com:pkmn/wiki.git /home/pkmn/ai/wiki'
+# Generate a write deploy key for `pkmn/teams` (`pkmn.ai-teams.service`) and register `.pub` on GitHub:
+ssh-keygen -t ed25519 -N "" -C "pkmn.ai-teams" -f /var/lib/pkmn/keys/pkmn-teams-deploy
+chown pkmn:pkmn /var/lib/pkmn/keys/pkmn-teams-deploy /var/lib/pkmn/keys/pkmn-teams-deploy.pub
 ```
 
 ## pkmn.ai
@@ -212,7 +215,7 @@ pkmn ALL=(root) NOPASSWD: \
 *(If `pkmn.cc-links.service` is co-hosted on the same VPS, append its explicit `start`/`stop`/`restart`/`reload` entries as well.)*
 
 Enable `systemd` units (`pkmn.ai-server.service`, `pkmn.ai-backup.{service,timer}`,
-`pkmn.ai-pools.{service,timer}`) and run the initial deploy:
+`pkmn.ai-pools.{service,timer}`, `pkmn.ai-teams.{service,timer}`) and run the initial deploy:
 
 ```sh
 for f in /home/pkmn/ai/config/*.{service,timer}; do

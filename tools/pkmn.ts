@@ -15,7 +15,11 @@ import * as discordApi from '../server/discord';
 import * as render from '../server/render';
 import * as sim from '../server/sim';
 import * as smogon from '../server/smogon';
-import {runVgcBotPoolSync, validateHarvestedTeamsForVersion} from '../server/teams';
+import {
+  runPkmnTeamsSync,
+  runVgcBotPoolSync,
+  validateHarvestedTeamsForVersion,
+} from '../server/teams';
 import {syncStaticLiveBanner} from '../static/build';
 import {copyFileAtomic, root, writeFileAtomic} from '../static/util';
 
@@ -51,6 +55,8 @@ const USAGE = [
   '  sync-projects [--projects <path>] [--offline]',
   '  sync-pools [--format <format>] [--dir <path>] [--live-only] [--no-live] ' +
     '[--keep-archives] [--force]',
+  '  sync-teams [--dir <path>] [--repo <url>] [--reddit-feed <path>] ' +
+    '[--no-push] [--skip-scrape]',
   '  create-tournament <id> --name "..." --format <format> --version <sim_version> ' +
     '--starts <iso|unix> [--team <harvested|random|pools|custom>] [--games <n>] ' +
     '[--batch <n>] [--tables <n>] [--hardware "..."] [--rules \'<json>\'] ' +
@@ -68,6 +74,7 @@ const USAGE = [
 
 const BOOLEAN_FLAGS = new Set([
   'help', 'offline', 'none', 'dry-run', 'live-only', 'no-live', 'keep-archives', 'force',
+  'no-push', 'skip-scrape',
 ]);
 const ALLOWED_FLAGS_BY_CMD: Record<string, ReadonlySet<string>> = {
   quarantine: new Set(['reason']),
@@ -94,6 +101,7 @@ const ALLOWED_FLAGS_BY_CMD: Record<string, ReadonlySet<string>> = {
   'reassign-developer': new Set(['none', 'smogon', 'projects', 'offline']),
   'sync-projects': new Set(['projects', 'offline']),
   'sync-pools': new Set(['format', 'dir', 'live-only', 'no-live', 'keep-archives', 'force']),
+  'sync-teams': new Set(['dir', 'repo', 'reddit-feed', 'no-push', 'skip-scrape']),
   'create-tournament': new Set([
     'name',
     'format',
@@ -240,6 +248,30 @@ export async function runPkmnCli(argv: string[], options: Options = {}): Promise
     };
     const token = auth.signToken(payload, secret);
     log(`${auth.SESSION_COOKIE}=${encodeURIComponent(token)}`);
+    return;
+  }
+
+  if (cmd === 'sync-teams') {
+    if (positional.length > 1) {
+      throw new Error(
+        'Usage: pkmn sync-teams [--dir <path>] [--repo <url>] [--reddit-feed <path>] ' +
+        '[--no-push] [--skip-scrape]'
+      );
+    }
+    const res = await runPkmnTeamsSync({
+      poolsDir: flags.get('dir'),
+      repo: flags.get('repo'),
+      redditFeed: flags.get('reddit-feed'),
+      noPush: flags.has('no-push'),
+      skipScrape: flags.has('skip-scrape'),
+    });
+    if (!res.ran) {
+      log('Skipping: private/teams/sync-pkmn-teams.ts not found.');
+      return;
+    }
+    if (res.stdout.trim()) {
+      for (const line of res.stdout.trim().split('\n')) log(line);
+    }
     return;
   }
 

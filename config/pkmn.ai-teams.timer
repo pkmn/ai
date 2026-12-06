@@ -1,0 +1,12 @@
+# systemctl enable --now /home/pkmn/ai/config/pkmn.ai-teams.timer
+
+[Unit]
+Description=Harvest, clean, and sync pkmn/teams mirror twice weekly
+
+[Timer]
+OnCalendar=Mon,Thu *-*-* 11:00:00 UTC
+Persistent=true
+RandomizedDelaySec=120
+
+[Install]
+WantedBy=timers.target

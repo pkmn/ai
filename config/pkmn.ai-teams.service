@@ -1,0 +1,29 @@
+# systemctl enable /home/pkmn/ai/config/pkmn.ai-teams.service
+
+[Unit]
+Description=Harvest, clean, and sync pkmn/teams mirror into /var/lib/pkmn/pools
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=pkmn
+Group=pkmn
+UMask=0077
+Nice=15
+IOSchedulingClass=idle
+MemoryMax=2G
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+InaccessiblePaths=-/home/pkmn/.ssh
+ReadWritePaths=/var/lib/pkmn
+WorkingDirectory=/var/lib/pkmn
+Environment=NODE_ENV=production
+Environment="GIT_SSH_COMMAND=ssh -i /var/lib/pkmn/keys/pkmn-teams-deploy -o IdentitiesOnly=yes -o UserKnownHostsFile=/var/lib/pkmn/keys/known_hosts -o StrictHostKeyChecking=accept-new"
+EnvironmentFile=/home/pkmn/ai/.env
+ExecStart=/bin/bash -euo pipefail -c 'errlog="/tmp/teams.err"; on_exit() { rc=$?; exec 2>&3; [ -f "$errlog" ] && cat "$errlog" >&2; if [ "$rc" -ne 0 ]; then /usr/bin/node /home/pkmn/ai/build/tools/pkmn notify-staff "Twice-weekly pkmn/teams sync failed (exit $rc)" --key vps-teams --cooldown 3600 --detail-file "$errlog" || true; fi; rm -f "$errlog"; }; exec 3>&2 2>"$errlog"; trap on_exit EXIT; /usr/bin/node /home/pkmn/ai/build/tools/pkmn sync-teams'
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=pkmn.ai.teams
