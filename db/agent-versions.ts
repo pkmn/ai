@@ -6,6 +6,7 @@ import {ensureAgentLadderStats} from './agent-ladder-stats';
 import * as teams from './agent-ladder-teams';
 import {getAgentLadders} from './agent-ladders';
 import {AgentRow, getAgentById} from './agents';
+import * as eligibilityNotifications from './eligibility-notifications';
 import * as entries from './ladder-entries';
 import {
   LadderSlot,
@@ -186,6 +187,20 @@ export interface PendingVersionDmRow {
   tournaments: string[];
   submittedAt: number;
   ownerDiscordIds: string[];
+}
+
+export interface PendingEligibilityLadder {
+  ladderId: string;
+  ladderName: string;
+  afterVersionId: number;
+}
+
+export interface PendingEligibilityDmRow {
+  agentId: number;
+  agentSlug: string;
+  agentName: string;
+  ownerDiscordIds: string[];
+  ladders: PendingEligibilityLadder[];
 }
 
 export interface SubmissionVersionSummary {
@@ -1186,6 +1201,10 @@ export function createSubmission(
       now
     );
     const versionId = Number(res.lastInsertRowid);
+
+    if (input.ladderIds.length > 0) {
+      eligibilityNotifications.markCurrentLaddersNotified(db, input.agentId, input.ladderIds, now);
+    }
 
     if (input.teamsByLadder) {
       teams.replacePendingTeams(db, input.agentId, input.teamsByLadder, now);
@@ -2352,4 +2371,61 @@ export function getPendingVersionDms(db: DatabaseSync): PendingVersionDmRow[] {
 
 export function markVersionNotified(db: DatabaseSync, versionId: number) {
   db.prepare('UPDATE agent_versions SET notified = 1 WHERE id = ?').run(versionId);
+}
+
+// Finds qualified agents with linked Discord owners that have at least one open ladder newly
+// eligible for submission (after 14-day cooldown + provisional clearing, cooldown refund, newly
+// granted ladder slot, or newly opened/rotated ladder in a qualified slot).
+export function getPendingEligibilityDms(
+  db: DatabaseSync,
+  now = Math.floor(Date.now() / 1000)
+): PendingEligibilityDmRow[] {
+  if (!getCurrentLadders(db).length) return [];
+
+  const candidateAgents = db.prepare(`
+    SELECT a.id, a.slug, a.name
+    FROM agents a
+    WHERE a.status = 'qualified'
+      AND EXISTS (
+        SELECT 1 FROM developers d
+        WHERE d.agent_id = a.id AND d.discord_id IS NOT NULL
+      )
+    ORDER BY a.id ASC
+  `).all() as Array<{id: number; slug: string; name: string}>;
+
+  const out: PendingEligibilityDmRow[] = [];
+  for (const agent of candidateAgents) {
+    const {summary, ladders} = evaluateLadderEligibility(db, agent.id, now);
+    if (!summary.canSubmit) continue;
+
+    const recorded = eligibilityNotifications.getRecordedForAgent(db, agent.id);
+    const newlyEligible: PendingEligibilityLadder[] = [];
+    for (const ladder of ladders) {
+      if (!ladder.canSubmit) continue;
+      const afterVersionId = eligibilityNotifications.getLatestActivatedVersionId(
+        db,
+        agent.id,
+        ladder.ladderId
+      );
+      if (recorded.get(ladder.ladderId) === afterVersionId) continue;
+      newlyEligible.push({
+        ladderId: ladder.ladderId,
+        ladderName: ladder.name,
+        afterVersionId,
+      });
+    }
+    if (!newlyEligible.length) continue;
+
+    const ownerDiscordIds = getVersionOwnerDiscordIds(db, agent.id);
+    if (!ownerDiscordIds.length) continue;
+
+    out.push({
+      agentId: agent.id,
+      agentSlug: agent.slug,
+      agentName: agent.name,
+      ownerDiscordIds,
+      ladders: newlyEligible,
+    });
+  }
+  return out;
 }

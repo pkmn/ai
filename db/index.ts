@@ -14,6 +14,7 @@ import * as config from './config';
 import * as developers from './developers';
 import * as discordMembers from './discord-members';
 import * as discordWatches from './discord-watches';
+import * as eligibilityNotifications from './eligibility-notifications';
 import * as entries from './ladder-entries';
 import * as ladderTeams from './ladder-teams';
 import * as ladders from './ladders';
@@ -758,6 +759,18 @@ export class Database extends SqliteDatabase {
     versions.markVersionNotified(this.db, versionId);
   }
 
+  getPendingEligibilityDms(now?: number): versions.PendingEligibilityDmRow[] {
+    return versions.getPendingEligibilityDms(this.db, now);
+  }
+
+  markEligibilityNotified(
+    agentId: number,
+    targets: readonly eligibilityNotifications.Target[],
+    now?: number
+  ) {
+    eligibilityNotifications.markNotified(this.db, this.txRunner, agentId, targets, now);
+  }
+
   applySubmissionStatus(
     input: versions.ApplySubmissionStatusInput
   ): versions.ApplySubmissionStatusResult {
@@ -1140,6 +1153,7 @@ export {
 } from './discord-watches';
 export type DiscordWatchView = discordWatches.View;
 export type WatchableAgent = discordWatches.WatchableAgent;
+export type EligibilityNotificationTarget = eligibilityNotifications.Target;
 export * from './ladder-entries';
 export * from './ladder-teams';
 export * from './ladders';

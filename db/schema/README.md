@@ -38,6 +38,7 @@ erDiagram
     agents ||--o{ pool_roster_exposure : "roster dealt to versions"
     agents ||--o{ tournament_entrants : "enters (max 1)"
     agents ||--o{ discord_watches : "watched by Discord users"
+    agents ||--o{ eligibility_notifications : "tracks eligibility DMs"
 
     developers ||--o{ agent_versions : "submitted by"
 
@@ -49,6 +50,7 @@ erDiagram
     ladders ||--o{ pool_roster_exposure : "tracks pools exposure"
     ladders ||--o{ rating_snapshots : "tracks 4h Elo"
     ladders ||--o{ discord_watches : "scopes watch"
+    ladders ||--o{ eligibility_notifications : "tracks eligibility DMs"
 
     agent_versions ||--o{ ladder_entries : "competes in"
     agent_versions ||--o{ smoke_diagnostics : "stores diagnostics"
@@ -78,6 +80,7 @@ erDiagram
 | `developers` | [`developers.sql`](developers.sql) | Co-owners with globally `UNIQUE` GitHub, Smogon, and Discord IDs (1 project/human). |
 | `discord_members` | [`discord-members.sql`](discord-members.sql) | Guild cache backing sub-ms `/auth/discord/validate` for `/chat/logs/`. |
 | `discord_watches` | [`discord-watches.sql`](discord-watches.sql) | One-shot Discord `/watch` live match/tournament DM subscriptions. |
+| `eligibility_notifications` | [`eligibility-notifications.sql`](eligibility-notifications.sql) | Per-`(agent_id, ladder_id)` upload-eligibility Discord DM markers keyed by latest activated version. |
 | `survey_responses` | [`survey-responses.sql`](survey-responses.sql) | Editable per-Discord-member format-interest survey responses for `/arena/survey/`. |
 | `agent_versions` | [`agent-versions.sql`](agent-versions.sql) | Bundles/OCI images, one-time encrypted pull tokens, diagnostic/staged/activation lifecycle, DM state. |
 | `smoke_diagnostics` | [`smoke-diagnostics.sql`](smoke-diagnostics.sql) | Private per-format self-play diagnostic replays (with `|ai|`), bounded 64 KiB `p1`/`p2` `stderr`, and CPU/GPU/RAM metrics. |

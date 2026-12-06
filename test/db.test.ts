@@ -96,6 +96,7 @@ describe('schema migrations', () => {
       'developers.sql',
       'discord-members.sql',
       'discord-watches.sql',
+      'eligibility-notifications.sql',
       'ladder-entries.sql',
       'ladder-teams.sql',
       'ladders.sql',
@@ -396,6 +397,135 @@ describe('schema migrations', () => {
       fresh.close();
     }
   });
+
+  test('migration 0025-eligibility-notifications.sql backfills currently eligible open ladders',
+    () => {
+      const sql25 = fs.readFileSync(
+        root('db', 'migration', '0025-eligibility-notifications.sql'),
+        'utf8'
+      );
+      expect(database.classifyMigrationSql(sql25)).toBe('additive');
+
+      const preSchemaDir = path.join(tmpDir, 'pre-schema-0025');
+      const preMigrationDir = path.join(tmpDir, 'pre-migration-0025');
+      fs.mkdirSync(preSchemaDir, {recursive: true});
+      fs.mkdirSync(preMigrationDir, {recursive: true});
+      for (const file of fs.readdirSync(database.SCHEMA_DIR)) {
+        if (!file.endsWith('.sql') || file === 'eligibility-notifications.sql') continue;
+        fs.copyFileSync(path.join(database.SCHEMA_DIR, file), path.join(preSchemaDir, file));
+      }
+      for (const file of fs.readdirSync(database.MIGRATION_DIR)) {
+        if (file === '0025-eligibility-notifications.sql') continue;
+        fs.copyFileSync(
+          path.join(database.MIGRATION_DIR, file),
+          path.join(preMigrationDir, file)
+        );
+      }
+
+      const now = Math.floor(Date.now() / 1000);
+      const dbFile = path.join(tmpDir, 'eligibility-notifications.sqlite');
+      const preDb = new database.Database(dbFile, {
+        schemaDir: preSchemaDir,
+        migrationDir: preMigrationDir,
+        now,
+      });
+      preDb.syncLadders(database.LADDERS_FILE, now - 30 * 86400);
+      preDb.syncProjectsFromYaml(`
+        - name: Alpha
+          active: 2026
+          arena:
+            owners:
+              alice: alice.1001
+        - name: Banned
+          active: 2026
+          arena:
+            owners:
+              mallory: mallory.1002
+      `, undefined, now - 30 * 86400);
+      preDb.setAgentLadders('alpha', ['rby', 'adv', 'sv', 'rand'], now - 30 * 86400);
+      preDb.setAgentLadders('banned', ['rby'], now - 30 * 86400);
+      preDb.linkDeveloperDiscord('alice', '1001', 'alice');
+      preDb.linkDeveloperDiscord('mallory', '1002', 'mallory');
+      preDb.db.prepare("UPDATE developers SET smogon_standing = 'bad' WHERE github_login = ?")
+        .run('mallory');
+
+      const alpha = preDb.getAgentBySlug('alpha')!;
+      // RBY: activated 20d ago and ranked -> already eligible (must backfill after_version_id).
+      // ADV: qualified, never submitted -> already eligible (must backfill after_version_id = 0).
+      // SV: activated 3d ago and ranked -> still on 14d cooldown (must NOT backfill).
+      // RAND: activated 20d ago, still provisional -> blocked (must NOT backfill).
+      // VGC: not qualified -> must NOT backfill.
+      preDb.db.prepare(`
+        INSERT INTO agent_versions (
+          id, agent_id, version, package, url, sha256, ladders_json, tournaments_json,
+          smoke_status, submitted_at, activated_at, notified
+        ) VALUES
+          (10, ?, '1.0', 'bundle', 'https://example.com/1.tar.zst', ?, '["gen1ou20261109"]', '[]',
+           'passed', ?, ?, 1),
+          (11, ?, '1.1', 'bundle', 'https://example.com/2.tar.zst', ?, '["gen9ou20261109"]', '[]',
+           'passed', ?, ?, 1),
+          (12, ?, '1.2', 'bundle', 'https://example.com/3.tar.zst', ?,
+           '["gen9randombattle20261109"]', '[]', 'passed', ?, ?, 1)
+      `).run(
+        alpha.id, 'a'.repeat(64), now - 20 * 86400, now - 20 * 86400,
+        alpha.id, 'b'.repeat(64), now - 3 * 86400, now - 3 * 86400,
+        alpha.id, 'c'.repeat(64), now - 20 * 86400, now - 20 * 86400
+      );
+      preDb.db.prepare(`
+        INSERT INTO ladder_entries (ladder_id, version_id, role, se, ranked_at, started_at) VALUES
+          ('gen1ou20261109', 10, 'champion', 20.0, ?, ?),
+          ('gen9ou20261109', 11, 'champion', 20.0, ?, ?),
+          ('gen9randombattle20261109', 12, 'champion', 45.0, NULL, ?)
+      `).run(
+        now - 18 * 86400, now - 20 * 86400,
+        now - 2 * 86400, now - 3 * 86400,
+        now - 20 * 86400
+      );
+      preDb.close();
+
+      const migrated = new database.Database(dbFile, {now});
+      const fresh = new database.Database(':memory:', {now});
+      try {
+        expect(compareDatabaseSchemas(migrated.db, fresh.db)).toEqual([]);
+        const rows = migrated.db.prepare(`
+          SELECT agent_id, ladder_id, after_version_id
+          FROM eligibility_notifications
+          ORDER BY agent_id ASC, ladder_id ASC
+        `).all() as Array<{agent_id: number; ladder_id: string; after_version_id: number}>;
+        expect(rows).toEqual([
+          {agent_id: alpha.id, ladder_id: 'gen1ou20261109', after_version_id: 10},
+          {agent_id: alpha.id, ladder_id: 'gen3ou20261109', after_version_id: 0},
+        ]);
+
+        // Zero retroactive DMs right after deploy.
+        expect(migrated.getPendingEligibilityDms(now)).toEqual([]);
+
+        // Once SV's 14d cooldown finishes, SV becomes pending.
+        expect(migrated.getPendingEligibilityDms(now + 12 * 86400)).toEqual([
+          {
+            agentId: alpha.id,
+            agentSlug: 'alpha',
+            agentName: 'Alpha',
+            ownerDiscordIds: ['1001'],
+            ladders: [
+              {ladderId: 'gen9ou20261109', ladderName: 'SV', afterVersionId: 11},
+            ],
+          },
+        ]);
+
+        // Once RAND clears provisional status, both SV and RAND are pending.
+        migrated.db.prepare(
+          'UPDATE ladder_entries SET se = 25.0, ranked_at = ? WHERE version_id = 12'
+        ).run(now + 12 * 86400);
+        expect(migrated.getPendingEligibilityDms(now + 12 * 86400)[0].ladders).toEqual([
+          {ladderId: 'gen9ou20261109', ladderName: 'SV', afterVersionId: 11},
+          {ladderId: 'gen9randombattle20261109', ladderName: 'RAND', afterVersionId: 12},
+        ]);
+      } finally {
+        migrated.close();
+        fresh.close();
+      }
+    });
 });
 
 describe('competitor saved teams lifecycle', () => {
@@ -3406,6 +3536,7 @@ describe('per-ladder qualification & migrations', () => {
         file === 'config.sql' ||
         file === 'smoke-diagnostics.sql' ||
         file === 'discord-watches.sql' ||
+        file === 'eligibility-notifications.sql' ||
         file === 'pool-roster-exposure.sql' ||
         !file.endsWith('.sql')
       ) {
@@ -3606,6 +3737,7 @@ describe('per-ladder qualification & migrations', () => {
         '0022-smoke-diagnostics-created-index.sql',
         '0023-drop-lcb.sql',
         '0024-rename-settled-at.sql',
+        '0025-eligibility-notifications.sql',
       ]);
       expect(migratedDb.getRatingSnapshotsForLadder('gen1ou20261109')).toEqual([
         expect.objectContaining({
