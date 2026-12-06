@@ -71,7 +71,7 @@ function renderAiStatsNode(
   info: arena.PublicAgentInfo | undefined,
   opts?: {integerWinPct?: boolean}
 ): Child {
-  if (!info) return <span className='ai-silent'>no /info telemetry</span>;
+  if (!info) return <span className='ai-silent'>no evaluation telemetry</span>;
   const parts: Child[] = [];
   if (info.win !== undefined) {
     parts.push(
@@ -98,7 +98,7 @@ function renderAiStatsNode(
       <span>NPS <span className='ai-stat-val'>{formatCompactCount(info.nps)}</span></span>
     );
   }
-  if (parts.length === 0) return <span className='ai-silent'>no /info telemetry</span>;
+  if (parts.length === 0) return <span className='ai-silent'>no evaluation telemetry</span>;
   return parts.map((part, idx) => (
     <>
       {idx > 0 && <span className='muted'>·</span>}

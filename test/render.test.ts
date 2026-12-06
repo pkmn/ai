@@ -603,7 +603,7 @@ describe('empty Arena SSR views', () => {
 
   test('renders idle live tracker on /arena/battles/', async () => {
     const battlesHtml = await h.getText('/arena/battles/');
-    expect(battlesHtml).toContain('No battle currently running — Arena is idle.');
+    expect(battlesHtml).toContain('No battle currently running.');
     expect(battlesHtml).toContain('No completed battles yet.');
     expect(battlesHtml).toContain(
       '<link rel="preconnect" href="https://play.pokemonshowdown.com">'
@@ -932,7 +932,7 @@ describe('populated Arena leaderboard views', () => {
     expect(batHtml).toContain('gen1ou-0000000999');
     expect(batHtml).not.toContain('[Gen 1] OU');
     expect(batHtml).toContain('Game 2 / 2');
-    expect(batHtml).toContain('PAUSED');
+    expect(batHtml).not.toContain('PAUSED');
     expect(batHtml).toContain('RUNNING');
     expect(batHtml).toContain('>3s<');
     expect(batHtml).toContain('>132s<');
@@ -4169,7 +4169,7 @@ describe('JSON route parity & retired pool archives', () => {
       expect(html).toContain('1950 ms/turn');
       expect(html).toContain('<tt>P1</tt>');
       expect(html).toContain('<tt>P2</tt>');
-      expect(html).toContain('Frozen by kernel SIGSTOP while P2 computes');
+      expect(html).toContain('class="slot-card paused"');
       expect(html).not.toContain('<tt>p1</tt>');
       expect(html).not.toContain('<tt>p2</tt>');
       expect(html).toMatch(
@@ -5324,7 +5324,7 @@ describe('JSON route parity & retired pool archives', () => {
     expect(oneSided).toContain('7/17');
     expect(oneSided).toContain('205.0k');
     expect(oneSided).toContain('99.0k');
-    expect(oneSided).toContain('no /info telemetry');
+    expect(oneSided).toContain('no evaluation telemetry');
     expect(oneSided).toContain('data-seek-turn="1"');
     expect(oneSided).toContain('data-seek-turn="2"');
     expect(oneSided).toContain('<span>Win probability</span>');
@@ -5349,7 +5349,7 @@ describe('JSON route parity & retired pool archives', () => {
     expect(both).toContain('P1 win%');
     expect(both).toContain('1−P2 win%');
     expect(both).toContain('Turn 1 · P1 52.0% · P2 49.0%');
-    expect(both).not.toContain('no /info telemetry');
+    expect(both).not.toContain('no evaluation telemetry');
     expect(both).not.toContain('>p1<');
     expect(both).not.toContain('>p2<');
     expect(both).not.toContain('p1 win%');
@@ -6087,7 +6087,7 @@ describe('battles smoke-testing status', () => {
       expect(panelHtml).toContain('Testing a submission for');
       expect(panelHtml).toContain('<strong>0 ERROR</strong>');
       expect(panelHtml).toContain('ladder battles will resume shortly.');
-      expect(panelHtml).not.toContain('No battle currently running — Arena is idle.');
+      expect(panelHtml).not.toContain('No battle currently running.');
 
       const liveJson = await h.getJson<{smokeTesting?: arena.LiveSmokeTest}>('/api/live.json');
       expect(liveJson.smokeTesting).toEqual({slug: '0-error', name: '0 ERROR'});
@@ -6104,7 +6104,7 @@ describe('battles smoke-testing status', () => {
       expect(idleRes.status).toBe(200);
       expect(h.arenaHandle.getState().smokeTesting).toBeUndefined();
       expect(extractLivePanel(await h.getText('/arena/battles/'))).toContain(
-        'No battle currently running — Arena is idle.'
+        'No battle currently running.'
       );
       expect((await h.getJson<{smokeTesting?: arena.LiveSmokeTest}>('/api/live.json')).smokeTesting)
         .toBeUndefined();
@@ -6134,7 +6134,7 @@ describe('battles smoke-testing status', () => {
       },
       async h => {
         const panelHtml = extractLivePanel(await h.getText('/arena/battles/'));
-        expect(panelHtml).toContain('No active heartbeat — Arena is offline or idle.');
+        expect(panelHtml).toContain('Arena is offline or idle.');
         expect(panelHtml).not.toContain('Testing a submission');
         const liveJson = await h.getJson<{smokeTesting?: arena.LiveSmokeTest}>('/api/live.json');
         expect(liveJson.smokeTesting).toBeUndefined();
@@ -6691,7 +6691,7 @@ describe('live Game 2 seat swapping', () => {
     const slotP2Html = html.slice(slotP2Idx, aiPanelIdx);
     expect(slotP1Html).toContain('<tt>P1</tt>');
     expect(slotP1Html).toContain('Foul Play');
-    expect(slotP1Html).toContain('PAUSED');
+    expect(slotP1Html).not.toContain('RUNNING');
     expect(slotP2Html).toContain('<tt>P2</tt>');
     expect(slotP2Html).toContain('Eevenator');
     expect(slotP2Html).toContain('RUNNING');

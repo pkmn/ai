@@ -1709,7 +1709,7 @@ describe('mock scenarios & E2E lifecycle', () => {
             ?.includes('vgc-sse-live-001')
         );
         expect(await livePage.locator('#state-p1').textContent()).toContain('RUNNING');
-        expect(await livePage.locator('#state-p2').textContent()).toContain('PAUSED');
+        expect(await livePage.locator('#slot-p2.paused').count()).toBe(1);
 
         // Opt-in Show HP % toggle defaults off, persists to localStorage, and survives SSE + reload
         const readHpPctUi = () => livePage.evaluate(() => ({
@@ -1785,7 +1785,7 @@ describe('mock scenarios & E2E lifecycle', () => {
           () => document.getElementById('live-panel')?.textContent?.includes('Game 2 / 2')
         );
         expect(await livePage.locator('#state-p1').textContent()).toContain('RUNNING');
-        expect(await livePage.locator('#state-p2').textContent()).toContain('PAUSED');
+        expect(await livePage.locator('#slot-p2.paused').count()).toBe(1);
         expect(await readHpPctUi()).toEqual({
           checked: true,
           expanded: true,
@@ -2397,7 +2397,7 @@ describe('mock scenarios & E2E lifecycle', () => {
           () => !document.getElementById('live-panel-wrap')?.classList.contains('replay-locked') &&
             Boolean(document.getElementById('battle-viewer-wrap')?.classList.contains('hide')) &&
             Boolean(document.getElementById('live-panel')?.textContent
-              ?.includes('No active heartbeat'))
+              ?.includes('Arena is offline or idle.'))
         );
         await livePage.waitForSelector('#battles-tbody tr#rand-sse-003');
         const topRowIds = await livePage.locator('#battles-tbody tr.battle-row').evaluateAll(
@@ -4996,10 +4996,10 @@ describe('mock scenarios & E2E lifecycle', () => {
 
         // Tapping a regular `[title]` target opens `#pkmn-tooltip` clamped in viewport, and
         // re-tapping toggles it closed.
-        const ramTip = page.locator('#live-panel span[title*="ri_phys_footprint"]').first();
+        const ramTip = page.locator('#live-panel span[title*="Physical memory"]').first();
         await ramTip.tap();
         await pop.waitFor({state: 'visible'});
-        expect(await pop.textContent()).toContain('ri_phys_footprint');
+        expect(await pop.textContent()).toContain('Physical memory (14 GiB limit)');
         const popBox = await pop.evaluate(el => {
           const r = el.getBoundingClientRect();
           return {

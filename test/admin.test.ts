@@ -2374,11 +2374,11 @@ describe('/admin dashboard & API', () => {
     expect(liveBox).toContain('Turn 24');
     expect(liveBox).toContain('Elapsed <tt id="live-elapsed">4m 12s</tt>');
     expect(liveBox).toContain(`&quot;startedAt&quot;:${now - 252}`);
-    expect(liveBox).toContain('Heartbeat <tt>#64</tt>');
+    expect(liveBox).toContain('Updated <tt id="hb-age">');
     expect(liveBox).toContain('href="/arena/battles/"');
     expect(liveBox).toContain('gen9ou-0009997');
     expect(liveBox).toContain('● RUNNING');
-    expect(liveBox).toContain('PAUSED');
+    expect(liveBox).not.toContain('PAUSED');
     expect(liveBox).toContain('1,090 MiB');
     expect(liveBox).toContain('<tt>2.9</tt> CPU');
     expect(liveBox).toContain('415 ms/turn');
@@ -2684,7 +2684,7 @@ describe('/admin dashboard & API', () => {
     const initSnap = admin.buildAdminSnapshot(db, 'scheibo', arenaHandle, now);
     const initHtml = admin.renderAdminPage({snapshot: initSnap, allLadders: db.getLadders()});
     expect(initHtml).toContain('Game 1 / 2');
-    expect(initHtml).toContain('Initializing (<code>/ready</code>)');
+    expect(initHtml).toContain('· Initializing');
     expect(initHtml).toContain('● INITIALIZING');
     expect(initHtml).toContain('id="turn-p2" class="yes">10s</strong>');
     expect(initHtml).toContain('id="bank-p2">420s</strong>');

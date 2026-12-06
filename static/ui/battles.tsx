@@ -43,7 +43,7 @@ export function liveDisplaySeats(live: arena.LiveMatch): LiveDisplaySeats {
 }
 
 export function formatLiveStepNode(live: Pick<arena.LiveMatch, 'phase' | 'turn'>): Child {
-  if (live.phase === 'init') return <> · Initializing (<code>/ready</code>)</>;
+  if (live.phase === 'init') return <> · Initializing</>;
   if (live.phase === 'preview' || live.turn === 0) return <> · Team Preview</>;
   return <>, Turn {live.turn}</>;
 }
@@ -78,7 +78,7 @@ export function BattleGameHeader(props: BattleGameHeaderProps): Html {
         <a
           href={matchIdHref}
           className='subtle'
-          title='Open full live view on /arena/battles/'
+          title='Open full live view'
         >
           <code>{matchId}</code>
         </a>
@@ -443,16 +443,16 @@ function renderLiveGame1Side(opts: {
           <span>Bank: <tt>{Math.round(side.bankSeconds)}s</tt></span>
         </span>
         <span className='telemetry-group'>
-          <span title='XNU ri_phys_footprint (14 GiB limit)'>
+          <span title='Physical memory (14 GiB limit)'>
             RAM: <tt>{ramText}</tt>
           </span>
           {side.cpuCores !== undefined && side.cpuCores > 0 && (
-            <span title='Host-measured CPU utilization (effective cores)'>
+            <span title='CPU utilization (effective cores)'>
               <tt>{side.cpuCores.toFixed(1)}</tt> CPU
             </span>
           )}
           {side.gpuPercent !== undefined && Math.round(side.gpuPercent) > 0 && (
-            <span title='Host-measured Metal GPU utilization'>
+            <span title='GPU utilization'>
               <tt>{Math.round(side.gpuPercent)}%</tt> GPU
             </span>
           )}
@@ -531,7 +531,6 @@ function renderLiveSlotCard(opts: {
   const isInit = live.phase === 'init';
   const isPreview = live.phase === 'preview';
   const isRunning = seats.activeSlot === key;
-  const otherKey = key === 'p1' ? 'p2' : 'p1';
   const timer = fmt.timerSettingsForFormat(live.format);
   const elapsed = isRunning ? Math.max(0, nowSeconds - live.turnStartedAt) : 0;
   const pausedTurnMax = isPreview ? timer.maxFirstTurnSeconds : timer.maxPerTurnSeconds;
@@ -549,26 +548,16 @@ function renderLiveSlotCard(opts: {
     <span
       className='state-running'
       id={`state-${key}`}
-      title={isInit
-        ? 'Initializing (waiting for /ready within 60s grace)'
-        : 'Currently executing (SIGCONT)'}
+      title={isInit ? 'Initializing (60s startup grace)' : 'Currently thinking'}
     >
       {'\u25cf'} {isInit ? 'INITIALIZING' : 'RUNNING'}
     </span>
-  ) : (
-    <span
-      className='state-paused'
-      id={`state-${key}`}
-      title={`Frozen by kernel SIGSTOP while ${otherKey.toUpperCase()} computes`}
-    >
-      PAUSED
-    </span>
-  );
+  ) : undefined;
 
   const timerTitle = timer.timeoutAutoChoose
-    ? `60s /ready init grace + Pokémon Showdown VGC Timer: ${timer.startingSeconds}s Your Time, ` +
+    ? `60s init grace + Pokémon Showdown VGC timer: ${timer.startingSeconds}s Your Time, ` +
       `${timer.maxFirstTurnSeconds}s preview, ${timer.maxPerTurnSeconds}s/turn`
-    : `60s /ready init grace + Pokémon Showdown RoomBattleTimer: ${timer.startingSeconds}s ` +
+    : `60s init grace + Pokémon Showdown timer: ${timer.startingSeconds}s ` +
       `max bank, ${timer.graceSeconds}s grace, +${inc}s/turn`;
   const stepLabel = isInit ? 'Init' : 'Turn';
   const turnCls = isRunning ? 'yes' : 'muted';
@@ -600,16 +589,16 @@ function renderLiveSlotCard(opts: {
           <span>Mean: <tt>{Math.round(slotData.meanTurnMillis)} ms/turn</tt></span>
         </span>
         <span className='telemetry-group'>
-          <span title='XNU ri_phys_footprint (14 GiB limit)'>
+          <span title='Physical memory (14 GiB limit)'>
             RAM: <tt>{ramText}</tt> ({ramPct}%)
           </span>
           {slotData.cpuCores !== undefined && slotData.cpuCores > 0 && (
-            <span title='Host-measured CPU utilization (effective cores)'>
+            <span title='CPU utilization (effective cores)'>
               <tt>{slotData.cpuCores.toFixed(1)}</tt> CPU
             </span>
           )}
           {slotData.gpuPercent !== undefined && Math.round(slotData.gpuPercent) > 0 && (
-            <span title='Host-measured Metal GPU utilization'>
+            <span title='GPU utilization'>
               <tt>{Math.round(slotData.gpuPercent)}%</tt> GPU
             </span>
           )}
@@ -646,7 +635,7 @@ export function renderLiveIdleMessage(
 ): Child {
   const smoke = liveDoc?.smokeTesting;
   const idleBody: Child = liveDoc?.stale
-    ? 'No active heartbeat — Arena is offline or idle.'
+    ? 'Arena is offline or idle.'
     : smoke
       ? (
         <>
@@ -655,7 +644,7 @@ export function renderLiveIdleMessage(
           {' — ladder battles will resume shortly.'}
         </>
       )
-      : 'No battle currently running — Arena is idle.';
+      : 'No battle currently running.';
   return (
     <>
       {idleBody}
@@ -740,7 +729,7 @@ export function renderLivePanelInnerNode(opts: {
               {' · '}
             </>
           )}
-          Heartbeat <tt>#{l.heartbeatSeq}</tt> (<tt id='hb-age'>{hbAge}s</tt> ago)
+          Updated <tt id='hb-age'>{hbAge}s</tt> ago
         </span>
       </div>
       {renderLiveGame1Summary(l, matchLabels, liveKey, resolveHref)}

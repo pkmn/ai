@@ -1892,7 +1892,7 @@ function renderTournamentScheduleNode(
                       {'\u25cf'} T{tb.table}
                     </a>
                   </td>
-                  <td className='num muted'>Live</td>
+                  <td className='num muted'>—</td>
                 </tr>
               );
             })}

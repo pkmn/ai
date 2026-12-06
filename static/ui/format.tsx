@@ -480,8 +480,7 @@ export function formatPoolTeamCode(
     tip = `Known to ${seatKnown} (${ownerName}) — drawn from ${ownerName}'s submitted ` +
       `seasonal pool (unknown to ${otherName})`;
   } else if (author) {
-    tip = `Submitted by ${author} — unknown to both players ` +
-      `(drawn from ${author}'s submitted seasonal pool)`;
+    tip = `Submitted by ${author} — unknown to both players`;
   } else {
     tip = 'Unknown to both players — drawn from a third-party competitor seasonal pool';
   }
@@ -567,7 +566,7 @@ export function formatGamePlayerTelemetryNode(p: GamePlayerTelemetry): Child {
         {hasCpu && (
           <span
             className='battle-detail-metric'
-            title='Host-measured CPU utilization (effective cores)'
+            title='CPU utilization (effective cores)'
           >
             <tt>{p.cpuCores!.toFixed(1)}</tt> CPU
           </span>
@@ -575,7 +574,7 @@ export function formatGamePlayerTelemetryNode(p: GamePlayerTelemetry): Child {
         {hasGpu && (
           <span
             className='battle-detail-metric'
-            title='Host-measured Metal GPU utilization'
+            title='GPU utilization'
           >
             <tt>{Math.round(p.gpuPercent!)}%</tt> GPU
           </span>

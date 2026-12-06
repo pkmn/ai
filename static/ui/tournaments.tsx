@@ -474,10 +474,10 @@ export function renderSeriesRightHtml(
     const other = liveTables.find(x => x.table !== tb.table);
     if (other) {
       return `${base} · ${String(
-        <a href='#live' className='live-pill' data-live-table={other.table}>
-          {'\u25cf'} T{other.table}
+        <a href='#live' data-live-table={other.table}>
+          Watch T{other.table}
         </a>
-      ).replace(`>● T${other.table}<`, `>● Watch T${other.table}<`)}`;
+      )}`;
     }
   }
   return base;
@@ -924,7 +924,7 @@ export function renderTournamentGameDetailNode(
       <div className='battle-detail-meta'>
         <fmt.Time epoch={completedAt} className='muted' />
         {g.preemptions > 0 ? (
-          <span>
+          <span title='Cloud VM preemptions during this match (resumed cleanly)'>
             <span className='muted'>Preemptions:</span> <code>{g.preemptions}</code>
           </span>
         ) : undefined}
