@@ -105,7 +105,10 @@ fi
 
 # Non-fatal Reddit RSS team link relay over residential IP while arena scheduling is paused.
 if [[ -n "${ARENA_SECRET:-}" ]] && command -v node >/dev/null 2>&1; then
-  node "${REPO_DIR}/build/arena/scripts/fetch-reddit-feed.js" || true
+  node "${REPO_DIR}/build/arena/scripts/fetch-reddit-feed.js" &
+  CHILD_PID=$!
+  wait "$CHILD_PID" || true
+  CHILD_PID=""
 fi
 
 exit "$ARCHIVE_RC"
