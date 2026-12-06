@@ -995,6 +995,9 @@ interface LiveGameSim {
   durationMillis: number;
   seats: {p1: LiveGameSeatSim; p2: LiveGameSeatSim};
   lines: string[];
+  p1Lines: string[];
+  p2Lines: string[];
+  extractedLineCount: number;
   fullWinHistory?: arena.WinHistoryPoint[];
   p1: LiveGamePlayerSim;
   p2: LiveGamePlayerSim;
@@ -5046,13 +5049,13 @@ export class Runner {
     return Math.round(baseMillis * factor);
   }
 
-  private async emitLiveHeartbeat(liveMatch: arena.LiveMatch) {
+  private async emitLiveHeartbeat(liveMatch: arena.LiveMatch, persist = false) {
     this.state.liveMatch = liveMatch;
     this.state.liveStale = false;
     if (this.serverUrl) {
       await this.getArenaClient().sendHeartbeat(liveMatch);
     }
-    this.saveState();
+    if (persist) this.saveState();
   }
 
   private buildActiveLiveGame(opts: {
@@ -5161,6 +5164,9 @@ export class Runner {
         p2: {name: seat2Name, mons: seat2Mons, koTurns: seat2KoTurns},
       },
       lines: [],
+      p1Lines: [],
+      p2Lines: [],
+      extractedLineCount: 0,
       fullWinHistory,
       p1: {
         bankSeconds: timer.startingSeconds,
@@ -5196,7 +5202,8 @@ export class Runner {
   private startActiveLiveSim(
     ladder: db.LadderRow,
     e1: db.LeaderboardEntryView,
-    e2: db.LeaderboardEntryView
+    e2: db.LeaderboardEntryView,
+    pick?: ratings.MatchPickBreakdown
   ): ActiveLiveSim {
     const matchSeq = this.state.matchSeq + 1;
     const prefix = ladder.slot === 'vgc' ? 'vgc' : ladder.format;
@@ -5241,22 +5248,6 @@ export class Runner {
       }
       return Math.round((68 + ((versionId * 11) % 28)) * 10) / 10;
     };
-
-    let pick: ratings.MatchPickBreakdown | undefined;
-    const mmSnap = arena.buildMatchmakingSnapshot(this.db, {
-      scheduler: buildMockSchedulerSnapshot(this.db),
-    });
-    const mmLadder = mmSnap.playableLadders.find(l => l.id === ladder.id);
-    if (mmLadder?.evaluation) {
-      const idx1 = mmLadder.agents.findIndex(a => a.versionId === e1.versionId);
-      const idx2 = mmLadder.agents.findIndex(a => a.versionId === e2.versionId);
-      const pair = mmLadder.evaluation.pairs.find(
-        p => (p.agentI === idx1 && p.agentJ === idx2) || (p.agentI === idx2 && p.agentJ === idx1)
-      );
-      if (pair) {
-        pick = ratings.toPickBreakdown(pair, mmLadder.aging.multiplier);
-      }
-    }
 
     const base: Omit<ActiveLiveSim, 'current'> = {
       ladder,
@@ -5356,12 +5347,16 @@ export class Runner {
 
     let viewer: arena.LiveViewerState | undefined;
     if (game.isPublicLive && game.lines.length > 0) {
-      const lines = [...game.lines];
-      const perspective = arena.extractPerspectiveLogs(lines);
+      if (game.lines.length > game.extractedLineCount) {
+        const delta = arena.extractPerspectiveLogs(game.lines.slice(game.extractedLineCount));
+        game.p1Lines.push(...delta.p1Lines);
+        game.p2Lines.push(...delta.p2Lines);
+        game.extractedLineCount = game.lines.length;
+      }
       viewer = {
-        lines,
+        lines: [...game.lines],
         p1: {
-          lines: perspective.p1Lines,
+          lines: [...game.p1Lines],
           pokemon: simMonsToViewerPokemon(
             'p1',
             game.seats.p1.mons,
@@ -5371,7 +5366,7 @@ export class Runner {
           ),
         },
         p2: {
-          lines: perspective.p2Lines,
+          lines: [...game.p2Lines],
           pokemon: simMonsToViewerPokemon(
             'p2',
             game.seats.p2.mons,
@@ -5742,17 +5737,19 @@ export class Runner {
           this.setNow(Math.floor(Date.now() / 1000));
         }
 
-        const pendingCount = this.serverUrl
-          ? (await this.getArenaClient().getPendingSubmissions()).submissions.length
-          : this.db.getPendingSubmissions().length;
+        if (!activeLive) {
+          const pendingCount = this.serverUrl
+            ? (await this.getArenaClient().getPendingSubmissions()).submissions.length
+            : this.db.getPendingSubmissions().length;
 
-        if (pendingCount > 0) {
-          await runGenerated('smoke all --pass');
-          if (!this.serverUrl && this.publicDir) await runGenerated('render');
-          if (!isBounded && loopState.running) {
-            await sleepMillis(this.sampleDecisionMillis(intervalMillis));
+          if (pendingCount > 0) {
+            await runGenerated('smoke all --pass');
+            if (!this.serverUrl && this.publicDir) await runGenerated('render');
+            if (!isBounded && loopState.running) {
+              await sleepMillis(this.sampleDecisionMillis(intervalMillis));
+            }
+            continue;
           }
-          continue;
         }
 
         if (!isBounded && !activeLive) {
@@ -5786,7 +5783,7 @@ export class Runner {
             const e1 = chosen.entries[choice.agentI];
             const e2 = chosen.entries[choice.agentJ];
             if (e1.versionId !== e2.versionId) {
-              activeLive = this.startActiveLiveSim(chosen.ladder, e1, e2);
+              activeLive = this.startActiveLiveSim(chosen.ladder, e1, e2, choice.breakdown);
             }
           }
           if (!activeLive) {
@@ -5889,7 +5886,7 @@ export class Runner {
           game.finished = true;
           this.setNow(Math.floor(Date.now() / 1000));
           if (game.isPublicLive) {
-            await this.emitLiveHeartbeat(this.buildActiveLiveHeartbeat(activeLive));
+            await this.emitLiveHeartbeat(this.buildActiveLiveHeartbeat(activeLive), true);
           }
           const completedGame = this.snapshotCompletedSimGame(game);
           if (game.game === 1) {
@@ -5927,6 +5924,7 @@ export class Runner {
       if (!isBounded) {
         process.off('SIGINT', stop);
         process.off('SIGTERM', stop);
+        this.saveState();
       }
     }
   }
