@@ -68,7 +68,7 @@ interface PoolEntry {
 }
 
 const MAX_SPECIES_CACHE_SIZE = 10_000;
-const poolCache = new Map<string, PoolEntry[]>();
+const poolCache = new Map<string, {signature: string; entries: PoolEntry[]}>();
 const speciesCache = new Map<string, string[]>();
 
 function cacheSpeciesIds(cacheKey: string, ids: string[]) {
@@ -681,12 +681,28 @@ export function sampleHarvestedPair(
   return {t1Packed: t1.canonicalPacked, t2Packed: t2.canonicalPacked};
 }
 
+function computePoolSignature(resolvedDirs: readonly string[]): string {
+  const parts: string[] = [];
+  for (const dir of resolvedDirs) {
+    const dirStat = fs.statSync(dir, {throwIfNoEntry: false});
+    if (!dirStat) {
+      parts.push(`${dir}:missing`);
+      continue;
+    }
+    const cursorStat = fs.statSync(path.join(dir, '.cursor.json'), {throwIfNoEntry: false});
+    const cursorPart = cursorStat ? `${cursorStat.mtimeMs}:${cursorStat.size}` : 'none';
+    parts.push(`${dir}:${dirStat.mtimeMs}:${cursorPart}`);
+  }
+  return parts.join('|');
+}
+
 export function loadReferencePool(format: string, pools: string[]): PoolEntry[] {
   const cleanFormat = toID(format);
   const resolvedDirs = pools.map(d => path.resolve(d));
   const cacheKey = `${cleanFormat}::${resolvedDirs.join('|')}`;
+  const signature = computePoolSignature(resolvedDirs);
   const cached = poolCache.get(cacheKey);
-  if (cached) return cached;
+  if (cached?.signature === signature) return cached.entries;
 
   const dex = teams.getDex(cleanFormat);
   const entries: PoolEntry[] = [];
@@ -713,7 +729,7 @@ export function loadReferencePool(format: string, pools: string[]): PoolEntry[] 
     }
   }
 
-  poolCache.set(cacheKey, entries);
+  poolCache.set(cacheKey, {signature, entries});
   return entries;
 }
 

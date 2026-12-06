@@ -1,5 +1,6 @@
 import * as fs from 'fs';
 import {DatabaseSync} from 'node:sqlite';
+import * as path from 'path';
 
 import * as yaml from 'yaml';
 
@@ -196,23 +197,54 @@ export function parseLaddersYaml(laddersYaml: string): LadderConfig[] {
 
 const ladderPoolsCache = new Map<string, {mtimeMs: number; pools: Map<string, string[]>}>();
 
-export function loadLadderPools(file = LADDERS_FILE): Map<string, string[]> {
+export const POOLS_DIR =
+  process.env.NODE_ENV === 'production' || fs.existsSync('/var/lib/pkmn')
+    ? '/var/lib/pkmn/pools'
+    : root('db', 'data', 'pools');
+
+export function resolvePoolDir(entry: string, poolsDir = POOLS_DIR): string {
+  if (entry.startsWith('vgc.bot/')) return path.join(poolsDir, entry);
+  return root(entry);
+}
+
+export function vgcBotFormatForPoolDir(poolDir: string): string | undefined {
+  const norm = poolDir.replace(/\\/g, '/').replace(/\/+$/, '');
+  const match = /(?:^|\/)vgc\.bot\/([^/]+)$/.exec(norm);
+  return match?.[1];
+}
+
+export function loadActiveVgcBotFormats(file = LADDERS_FILE): string[] {
+  if (!fs.existsSync(file)) return [];
+  const entries = parseLaddersYaml(fs.readFileSync(file, 'utf8'));
+  const formats = new Set<string>();
+  for (const entry of entries) {
+    if (entry.status !== 'upcoming' && entry.status !== 'active') continue;
+    for (const p of entry.pools ?? []) {
+      const fmt = vgcBotFormatForPoolDir(p);
+      if (fmt) formats.add(fmt);
+    }
+  }
+  return [...formats];
+}
+
+export function loadLadderPools(file = LADDERS_FILE, poolsDir = POOLS_DIR): Map<string, string[]> {
   let mtimeMs: number;
   try {
     mtimeMs = fs.statSync(file).mtimeMs;
   } catch {
     return new Map();
   }
-  const hit = ladderPoolsCache.get(file);
+  const cacheKey = `${file}::${poolsDir}`;
+  const hit = ladderPoolsCache.get(cacheKey);
   if (hit?.mtimeMs === mtimeMs) return hit.pools;
   const out = new Map<string, string[]>();
   const entries = parseLaddersYaml(fs.readFileSync(file, 'utf8'));
   for (const entry of entries) {
     if (Array.isArray(entry.pools) && entry.pools.length) {
-      out.set(entry.id, entry.pools.map(p => root(p)));
+      out.set(entry.id, entry.pools.map(p => resolvePoolDir(p, poolsDir)));
     }
   }
-  ladderPoolsCache.set(file, {mtimeMs, pools: out});
+  ladderPoolsCache.set(cacheKey, {mtimeMs, pools: out});
   return out;
 }
 
