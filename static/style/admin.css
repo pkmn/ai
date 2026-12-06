@@ -55,6 +55,12 @@ th.num {
   text-align: right;
 }
 
+.slot-p1-p {
+  display: inline-block;
+  min-width: 3.9em;
+  text-align: right;
+}
+
 .center,
 th.center {
   text-align: center;

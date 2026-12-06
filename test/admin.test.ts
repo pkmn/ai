@@ -2511,11 +2511,47 @@ describe('/admin dashboard & API', () => {
 
     expect(html).toContain('P1 81.3% (p=0.013)');
     expect(html).toContain('(~1 in 77 by chance)');
-    expect(html).toContain('91.7% <span class="no">(p=0.0020)</span>');
-    expect(html).toContain('50.0% <span class="muted">(p=1.00)</span>');
+    expect(html).toContain('91.7% <span class="slot-p1-p no">(p&lt;0.01)</span>');
+    expect(html).toContain('50.0% <span class="slot-p1-p muted">(p=1.00)</span>');
     expect(html).toContain('Slot P1:');
     expect(html).toContain('10 WL / 0 LW · p=0.0020, ~1 in 512');
     expect(html).toContain('colspan="6"');
+  });
+
+  test('uses fixed-width compact p-values in top-level rows and exact p-values in details', () => {
+    const snap = admin.buildAdminSnapshot(db, 'scheibo', arenaHandle, now);
+    const makeStats = (winPercent: number, pValue?: number): ratings.SlotP1Stats => ({
+      matches: 100,
+      score: winPercent * 2,
+      winPercent,
+      wl: 60,
+      lw: 40,
+      ...(pValue !== undefined ? {pValue} : {}),
+    });
+    const cases: ratings.SlotP1Stats[] = [
+      makeStats(57.1, 0.063),
+      makeStats(58.4, 0.048),
+      makeStats(61.2, 0.023),
+      makeStats(65.0, 0.0071),
+      makeStats(50.0, undefined),
+    ];
+    for (let i = 0; i < cases.length && i < snap.ladders.length; i++) {
+      snap.ladders[i] = {...snap.ladders[i], slotP1: cases[i]};
+    }
+    const html = admin.renderAdminPage({snapshot: snap, allLadders: db.getLadders()});
+
+    // Top-level cells use compact 2-decimal fixed-width labels consistent with class thresholds
+    expect(html).toContain('57.1% <span class="slot-p1-p muted">(p=0.06)</span>');
+    expect(html).toContain('58.4% <span class="slot-p1-p warn">(p&lt;0.05)</span>');
+    expect(html).toContain('61.2% <span class="slot-p1-p warn">(p=0.02)</span>');
+    expect(html).toContain('65.0% <span class="slot-p1-p no">(p&lt;0.01)</span>');
+    expect(html).toContain('50.0% <span class="slot-p1-p" aria-hidden="true"></span>');
+
+    // Expanded detail rows and hover titles preserve exact precision
+    expect(html).toContain('· p=0.063, ~1 in 16)');
+    expect(html).toContain('· p=0.048, ~1 in 21)');
+    expect(html).toContain('· p=0.023, ~1 in 43)');
+    expect(html).toContain('· p=0.0071, ~1 in 141)');
   });
 
   test('formats extreme McNemar slot P1 chance odds as less than 1 in 1,000,000', () => {

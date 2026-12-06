@@ -1645,7 +1645,12 @@ function renderAdminLivePanel(
   );
 }
 
-function formatSlotP1PValueLabel(p: number): string {
+function formatSlotP1PValueLabel(p: number, compact = false): string {
+  if (compact) {
+    if (p < 0.01) return 'p<0.01';
+    if (p < 0.05 && p >= 0.045) return 'p<0.05';
+    return `p=${p.toFixed(2)}`;
+  }
   if (p < 0.0001) return 'p<0.0001';
   if (p < 0.01) return `p=${p.toFixed(4)}`;
   if (p < 0.1) return `p=${p.toFixed(3)}`;
@@ -1819,13 +1824,13 @@ function renderLadderRows(
                 {slotP1 ? (
                   <>
                     {slotP1.winPercent.toFixed(1)}%
-                    {slotP1.pValue !== undefined && (
-                      <>
-                        {' '}
-                        <span className={slotP1Class(slotP1.pValue)}>
-                          ({formatSlotP1PValueLabel(slotP1.pValue)})
-                        </span>
-                      </>
+                    {' '}
+                    {slotP1.pValue !== undefined ? (
+                      <span className={`slot-p1-p ${slotP1Class(slotP1.pValue)}`}>
+                        ({formatSlotP1PValueLabel(slotP1.pValue, true)})
+                      </span>
+                    ) : (
+                      <span className='slot-p1-p' aria-hidden='true' />
                     )}
                   </>
                 ) : (
