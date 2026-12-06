@@ -848,6 +848,203 @@ describe('mock scenarios & E2E lifecycle', () => {
       }
     });
 
+  test('simulates live battles turn-by-turn from turn 0 with 1s +/- 500ms per-side decisions',
+    async () => {
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-mock-live-sim-'));
+      const publicDir = path.join(tmpDir, 'public');
+      fs.mkdirSync(publicDir, {recursive: true});
+      const db = new Database(':memory:', {now: 1_760_000_000});
+      const heartbeats: Array<arena.LiveMatch | {idle: true}> = [];
+      const app = polka();
+      const authInstance = new auth.Auth({
+        config: E2E_AUTH,
+        db,
+        isAuthorizedGitHub: login => db.getDeveloperByGitHub(login) !== undefined,
+      });
+      authInstance.register(app);
+      const arenaHandle = arena.register(app, {
+        db,
+        auth: authInstance,
+        arenaSecret: E2E_ARENA_SECRET,
+        publicDir,
+        onHeartbeat: info => {
+          heartbeats.push(info.live ? structuredClone(info.live) : {idle: true});
+        },
+      });
+      const srv = http.createServer((req, res) => {
+        void app.handler(req as polka.Request, res);
+      });
+      await new Promise<void>(resolve => srv.listen(0, '127.0.0.1', resolve));
+      const port = (srv.address() as {port: number}).port;
+      const serverUrl = `http://127.0.0.1:${port}`;
+
+      try {
+        const mockDir = path.join(tmpDir, 'mock');
+        const seedRunner = new mock.Runner({
+          db,
+          mockDir,
+          publicDir,
+        });
+        await seedRunner.runScript([
+          'reset --seed 7777 --now 2026-10-01T00:00:00Z',
+          'ladder teams sv,rby',
+          'register "AlphaAgent" --owner alphadev:alphadev.1001',
+          'register "BetaAgent" --owner betadev:betadev.1002',
+          'register "GammaAgent" --owner gammadev:gammadev.1003',
+          'register "DeltaAgent" --owner deltadev:deltadev.1004',
+          'submit alphaagent 1.0.0 sv=1620 rand=1600 vgc=1610',
+          'submit betaagent 1.0.0 sv=1500 rand=1500 vgc=1500',
+          'submit gammaagent 1.0.0 sv=1450 rand=1460 vgc=1480',
+          'submit deltaagent 1.0.0 sv=1420 rand=1430 vgc=1440',
+          'ladder anchor sv,rand,vgc betaagent@1.0.0',
+          'ladder open sv,rand,vgc',
+        ].join('\n'));
+
+        const sleeps: number[] = [];
+        const runner = new mock.Runner({
+          db,
+          mockDir,
+          publicDir,
+          serverUrl,
+          arenaSecret: E2E_ARENA_SECRET,
+          sleep: millis => {
+            sleeps.push(millis);
+            return Promise.resolve();
+          },
+        });
+
+        // 1. Private team-preview ladder (`sv`): turn 0 init + preview -> turns 1..N for G1 & G2.
+        heartbeats.length = 0;
+        sleeps.length = 0;
+        await runner.execLine('simulate --matches 1 --ladder sv');
+
+        const svFrames = heartbeats.filter(
+          (h): h is arena.LiveMatch => !('idle' in h)
+        );
+        expect(heartbeats[heartbeats.length - 1]).toEqual({idle: true});
+        expect(svFrames.length).toBeGreaterThan(20);
+        expect(sleeps).toHaveLength(svFrames.length);
+        for (const ms of sleeps) {
+          expect(ms).toBeGreaterThanOrEqual(500);
+          expect(ms).toBeLessThanOrEqual(1500);
+        }
+        expect(new Set(sleeps).size).toBeGreaterThan(5);
+
+        const svMatchId = svFrames[0].matchId;
+        expect(svFrames.every(f => f.matchId === svMatchId)).toBe(true);
+        expect(svFrames.every(f => f.viewer === undefined)).toBe(true);
+        expect(svFrames.every(f => f.coarseTelemetry === true)).toBe(true);
+
+        const svG1 = svFrames.filter(f => f.game === 1);
+        const svG2 = svFrames.filter(f => f.game === 2);
+        expect(svG1.slice(0, 4).map(f => [f.phase, f.turn, f.activeSlot])).toEqual([
+          ['init', 0, 'p1'],
+          ['init', 0, 'p2'],
+          ['preview', 0, 'p1'],
+          ['preview', 0, 'p2'],
+        ]);
+        expect(svG1.slice(4, 8).map(f => [f.phase, f.turn, f.activeSlot])).toEqual([
+          ['battle', 1, 'p1'],
+          ['battle', 1, 'p2'],
+          ['battle', 2, 'p1'],
+          ['battle', 2, 'p2'],
+        ]);
+        // Game 2 swaps Showdown seats: Match P2 (`activeSlot: 'p2'`) acts first on each turn.
+        expect(svG2.slice(0, 4).map(f => [f.phase, f.turn, f.activeSlot])).toEqual([
+          ['init', 0, 'p2'],
+          ['init', 0, 'p1'],
+          ['preview', 0, 'p2'],
+          ['preview', 0, 'p1'],
+        ]);
+        expect(svG2.slice(4, 8).map(f => [f.phase, f.turn, f.activeSlot])).toEqual([
+          ['battle', 1, 'p2'],
+          ['battle', 1, 'p1'],
+          ['battle', 2, 'p2'],
+          ['battle', 2, 'p1'],
+        ]);
+
+        const svMatch = db.getRecentMatches(5).find(m => m.id === svMatchId);
+        expect(svMatch).toBeDefined();
+        const svG1MaxTurn = svG1[svG1.length - 1].turn;
+        const svG2MaxTurn = svG2[svG2.length - 1].turn;
+        expect(svG1MaxTurn).toBe(svMatch!.games[0].turns);
+        expect(svG2MaxTurn).toBe(svMatch!.games[1].turns);
+        expect(svG2[0].game1Summary?.turns).toBe(svG1MaxTurn);
+        expect(svG1).toHaveLength(4 + svG1MaxTurn * 2);
+        expect(svG2).toHaveLength(4 + svG2MaxTurn * 2);
+        expect(svG1[0].p1.pokemon?.every(m => m.percent === 100)).toBe(true);
+        expect(
+          svG1[svG1.length - 1].p1.pokemon!.some(m => m.percent < 100) ||
+          svG1[svG1.length - 1].p2.pokemon!.some(m => m.percent < 100)
+        ).toBe(true);
+
+        // 2. Public non-preview ladder (`rand`): turn 0 init -> turns 1..N with growing viewer log.
+        heartbeats.length = 0;
+        sleeps.length = 0;
+        await runner.execLine('simulate --matches 1 --ladder rand');
+
+        const randFrames = heartbeats.filter(
+          (h): h is arena.LiveMatch => !('idle' in h)
+        );
+        const randG1 = randFrames.filter(f => f.game === 1);
+        const randG2 = randFrames.filter(f => f.game === 2);
+        expect(randG1.slice(0, 4).map(f => [f.phase, f.turn, f.activeSlot])).toEqual([
+          ['init', 0, 'p1'],
+          ['init', 0, 'p2'],
+          ['battle', 1, 'p1'],
+          ['battle', 1, 'p2'],
+        ]);
+        expect(randG1[0].viewer).toBeUndefined();
+        expect(randG1[2].viewer?.lines.includes('|turn|1')).toBe(true);
+        let prevLen = 0;
+        for (const frame of randG1.slice(2)) {
+          const curLen = frame.viewer?.lines.length ?? 0;
+          expect(curLen).toBeGreaterThanOrEqual(prevLen);
+          prevLen = curLen;
+        }
+        const finalG1Lines = randG1[randG1.length - 1].viewer?.lines ?? [];
+        expect(finalG1Lines.some(l => l.startsWith('|win|') || l === '|tie')).toBe(true);
+        const g2StartLines = randG2[2].viewer?.lines ?? [];
+        expect(g2StartLines).toContain(`|player|p1|${randG2[0].p2.name}|1`);
+        expect(g2StartLines).toContain(`|player|p2|${randG2[0].p1.name}|2`);
+
+        const randMatch = db.getRecentMatches(5).find(m => m.id === randFrames[0].matchId);
+        expect(randMatch).toBeDefined();
+        expect(randMatch!.games[0].turns).toBeGreaterThanOrEqual(18);
+        expect(randMatch!.games[0].turns).toBeLessThanOrEqual(35);
+
+        // 3. VGC pools ladder (`vgc`): realistic short doubles games (6..14 turns) & VGC timer.
+        heartbeats.length = 0;
+        sleeps.length = 0;
+        await runner.execLine('simulate --matches 1 --ladder vgc');
+
+        const vgcFrames = heartbeats.filter(
+          (h): h is arena.LiveMatch => !('idle' in h)
+        );
+        const vgcG1 = vgcFrames.filter(f => f.game === 1);
+        expect(vgcG1.slice(0, 4).map(f => [f.phase, f.turn, f.activeSlot])).toEqual([
+          ['init', 0, 'p1'],
+          ['init', 0, 'p2'],
+          ['preview', 0, 'p1'],
+          ['preview', 0, 'p2'],
+        ]);
+        // VGC `timeoutAutoChoose` preview does not deduct from the 420s Your Time bank.
+        expect(vgcG1[4].p1.bankSeconds).toBe(420);
+        expect(vgcG1[4].p2.bankSeconds).toBe(420);
+        const vgcMatch = db.getRecentMatches(5).find(m => m.id === vgcFrames[0].matchId);
+        expect(vgcMatch).toBeDefined();
+        expect(vgcMatch!.games[0].turns).toBeGreaterThanOrEqual(6);
+        expect(vgcMatch!.games[0].turns).toBeLessThanOrEqual(14);
+        expect(vgcMatch!.games[1].turns).toBeGreaterThanOrEqual(6);
+        expect(vgcMatch!.games[1].turns).toBeLessThanOrEqual(14);
+      } finally {
+        arenaHandle.close();
+        await new Promise<void>(resolve => srv.close(() => resolve()));
+        db.close();
+        fs.rmSync(tmpDir, {recursive: true, force: true});
+      }
+    });
+
   test('executes tools/scenarios/e2e.mock against Polka HTTP',
     async () => {
       const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-e2e-'));

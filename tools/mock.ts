@@ -919,6 +919,439 @@ function buildShowdownTournamentLog(opts: {
   return `${lines.join('\n')}\n`;
 }
 
+const LIVE_DECISION_INTERVAL_MILLIS = 1000;
+const LIVE_DECISION_JITTER_RATIO = 0.5;
+const READY_GRACE_SECONDS = 60;
+
+function formatHasTeamPreview(format: string): boolean {
+  const lower = format.toLowerCase();
+  return !lower.includes('random') && parseFormatGen(format) >= 5;
+}
+
+function sampleRealisticGameTurns(
+  format: string,
+  outcome: ratings.GameOutcome,
+  nextInt: (max: number) => number
+): number {
+  if (outcome === 'T') return 100;
+  const lower = format.toLowerCase();
+  if (lower.includes('vgc') || lower.includes('doubles')) {
+    return 6 + nextInt(9);
+  }
+  if (lower.includes('random')) {
+    return 18 + nextInt(18);
+  }
+  if (lower.startsWith('gen9')) {
+    return 18 + nextInt(28);
+  }
+  return 22 + nextInt(31);
+}
+
+interface SimMon {
+  species: string;
+  maxHp: number;
+  hp: number;
+  moves: string[];
+  activeSlot?: 'a' | 'b';
+  fainted: boolean;
+}
+
+interface LiveGamePlayerSim {
+  bankSeconds: number;
+  initMillis: number;
+  teamPreviewMillis?: number;
+  lastTurnMillis: number;
+  totalTurnMillis: number;
+  turnCount: number;
+  ram: number;
+  targetRam: number;
+  cpuCores: number;
+  gpuPercent?: number;
+  teamLabel?: string;
+}
+
+interface LiveGameSim {
+  game: 1 | 2;
+  format: string;
+  isDoubles: boolean;
+  isRandom: boolean;
+  gen: number;
+  hasPreview: boolean;
+  isPublicLive: boolean;
+  outcome: ratings.GameOutcome;
+  endReason: string;
+  totalTurns: number;
+  phase: arena.LivePhase;
+  turn: number;
+  stepInTurn: 0 | 1;
+  resolvedTurn: number;
+  finished: boolean;
+  durationMillis: number;
+  seat1Name: string;
+  seat2Name: string;
+  seat1Mons: SimMon[];
+  seat2Mons: SimMon[];
+  seat1KoTurns: Map<number, number>;
+  seat2KoTurns: Map<number, number>;
+  lines: string[];
+  fullWinHistory?: arena.WinHistoryPoint[];
+  p1: LiveGamePlayerSim;
+  p2: LiveGamePlayerSim;
+}
+
+interface CompletedSimGame {
+  outcome: ratings.GameOutcome;
+  turns: number;
+  endReason: string;
+  durationMillis: number;
+  p1: LiveGamePlayerSim;
+  p2: LiveGamePlayerSim;
+  p1Pokemon: arena.PokemonHealth[];
+  p2Pokemon: arena.PokemonHealth[];
+  winHistory?: arena.WinHistoryPoint[];
+  log?: string;
+}
+
+interface ActiveLiveSim {
+  ladder: db.LadderRow;
+  matchSeq: number;
+  matchId: string;
+  startedAt: number;
+  pick?: ratings.MatchPickBreakdown;
+  t1Packed: string;
+  t2Packed: string;
+  p1TeamLabel?: string;
+  p2TeamLabel?: string;
+  p1: {
+    versionId: number;
+    agentId: number;
+    slug: string;
+    name: string;
+    version: string;
+    ram: number;
+    cpuCores: number;
+    gpuPercent?: number;
+  };
+  p2: {
+    versionId: number;
+    agentId: number;
+    slug: string;
+    name: string;
+    version: string;
+    ram: number;
+    cpuCores: number;
+    gpuPercent?: number;
+  };
+  g2Outcome: ratings.GameOutcome;
+  g2Reason: string;
+  g2Turns: number;
+  game1Summary?: arena.LiveGameSummary;
+  game1Result?: CompletedSimGame;
+  current: LiveGameSim;
+}
+
+function scheduleKoTurns(
+  koCount: number,
+  totalTurns: number,
+  endsOnFinalTurn: boolean,
+  nextInt: (max: number) => number
+): Map<number, number> {
+  const map = new Map<number, number>();
+  if (koCount <= 0 || totalTurns <= 0) return map;
+  const maxEarlier = endsOnFinalTurn ? Math.max(1, totalTurns - 1) : totalTurns;
+  const earlierCount = endsOnFinalTurn ? koCount - 1 : koCount;
+  for (let i = 0; i < earlierCount; i++) {
+    const ideal = Math.round(((i + 1) * maxEarlier) / (earlierCount + 1));
+    const jitter = nextInt(3) - 1;
+    const turn = Math.max(1, Math.min(maxEarlier, ideal + jitter));
+    map.set(turn, (map.get(turn) ?? 0) + 1);
+  }
+  if (endsOnFinalTurn) {
+    map.set(totalTurns, (map.get(totalTurns) ?? 0) + 1);
+  }
+  return map;
+}
+
+function buildSimMons(
+  format: string,
+  teamPacked: string,
+  battleSize: number,
+  activeCount: number
+): SimMon[] {
+  const isChampions = format.toLowerCase().includes('champions');
+  const gen = parseFormatGen(format);
+  const dex = isChampions ? CHAMPIONS_SIM_DEX : sim.Dex.forGen(gen);
+  const parsed = tournaments.parsePackedTeamSpecies(teamPacked)
+    .map(s => dex.species.get(s).name || s);
+  const fallback = PACKED_FORMAT_TEAMS.gen9ou[0];
+  const mons: SimMon[] = [];
+  for (let i = 0; i < battleSize; i++) {
+    const species = parsed[i] ?? fallback[i % fallback.length];
+    const moves = (isChampions
+      ? getLegalChampionsMoves(species)
+      : getEraMoves(gen, species)).slice(0, 4);
+    const safeMoves = moves.length > 0
+      ? moves
+      : [gen === 1 ? 'Body Slam' : 'Earthquake', gen === 1 ? 'Hyper Beam' : 'Protect'];
+    const maxHp = 210 + ((i * 19 + species.length * 7) % 85);
+    mons.push({
+      species,
+      maxHp,
+      hp: maxHp,
+      moves: safeMoves,
+      activeSlot: i < activeCount ? (i === 0 ? 'a' : 'b') : undefined,
+      fainted: false,
+    });
+  }
+  return mons;
+}
+
+function simMonsToHealth(
+  mons: readonly SimMon[],
+  format: string,
+  inPreBattle: boolean,
+  finished: boolean
+): arena.PokemonHealth[] {
+  if (inPreBattle) {
+    return Array.from({length: 6}, () => ({percent: 100, color: 'green' as const}));
+  }
+  const active: arena.PokemonHealth[] = [];
+  const aliveBench: arena.PokemonHealth[] = [];
+  const fainted: arena.PokemonHealth[] = [];
+  for (const mon of mons) {
+    if (mon.fainted || mon.hp <= 0) {
+      fainted.push({percent: 0, color: 'fainted'});
+    } else {
+      const h = arena.computePokemonHealth(mon.hp, mon.maxHp, format);
+      if (mon.activeSlot && !finished) active.push(h);
+      else aliveBench.push(h);
+    }
+  }
+  return [...active, ...aliveBench, ...fainted];
+}
+
+function simMonsToViewerPokemon(
+  slot: 'p1' | 'p2',
+  mons: readonly SimMon[],
+  isRandom: boolean,
+  isDoubles: boolean,
+  gen: number
+) {
+  const ability = gen < 3 ? '' : gen < 9 ? 'intimidate' : 'protosynthesis';
+  const item = gen < 2 ? '' : 'leftovers';
+  return mons.map(mon => ({
+    ident: `${slot}: ${mon.species}`,
+    details: isRandom ? `${mon.species}, L80` : isDoubles ? `${mon.species}, L50` : mon.species,
+    condition: mon.fainted || mon.hp <= 0 ? '0 fnt' : `${mon.hp}/${mon.maxHp}`,
+    active: Boolean(mon.activeSlot),
+    stats: {atk: 210, def: 195, spa: 170, spd: gen === 1 ? 170 : 175, spe: 205},
+    moves: mon.moves.map(toID),
+    baseAbility: ability,
+    item,
+    pokeball: 'pokeball',
+    ability,
+    commanding: false,
+    reviving: false,
+    ...(gen >= 9 ? {teraType: 'Steel', terastallized: ''} : {}),
+  }));
+}
+
+function buildSimLogPreamble(game: LiveGameSim): string[] {
+  const tier = game.isDoubles
+    ? '[Gen 9 Champions] VGC 2026 Reg M-C'
+    : game.isRandom
+      ? `[Gen ${game.gen}] Random Battle`
+      : `[Gen ${game.gen}] OU`;
+  const p1Species = game.seat1Mons.map(m => m.species);
+  const p2Species = game.seat2Mons.map(m => m.species);
+  return [
+    `|player|p1|${game.seat1Name}|1`,
+    `|player|p2|${game.seat2Name}|2`,
+    `|gametype|${game.isDoubles ? 'doubles' : 'singles'}`,
+    `|gen|${game.gen}`,
+    `|tier|${tier}`,
+    ...buildPreStartTeamLines(game.isRandom, game.gen, p1Species, p2Species),
+  ];
+}
+
+function buildSimLogStartLines(game: LiveGameSim): string[] {
+  const detailsFor = (species: string) =>
+    game.isRandom ? `${species}, L80` : game.isDoubles ? `${species}, L50` : species;
+  const out = ['|start'];
+  for (const [slot, mons] of [['p1', game.seat1Mons], ['p2', game.seat2Mons]] as const) {
+    for (const mon of mons) {
+      if (!mon.activeSlot) continue;
+      const ident = `${slot}${mon.activeSlot}: ${mon.species}`;
+      const details = detailsFor(mon.species);
+      out.push(
+        `|split|${slot}`,
+        `|switch|${ident}|${details}|${mon.hp}/${mon.maxHp}`,
+        `|switch|${ident}|${details}|100/100`
+      );
+    }
+  }
+  out.push('|turn|1');
+  return out;
+}
+
+function buildSimAiLogLines(game: LiveGameSim, turn: number): string[] {
+  const pt = game.fullWinHistory?.find(p => p.turn === turn);
+  if (!pt) return [];
+  const seat1Win = game.game === 2 ? pt.p2 : pt.p1;
+  const seat2Win = game.game === 2 ? pt.p1 : pt.p2;
+  const seat1Depth = game.game === 2 ? pt.p2Depth : pt.p1Depth;
+  const seat2Depth = game.game === 2 ? pt.p1Depth : pt.p2Depth;
+  const seat1Nodes = game.game === 2 ? pt.p2Nodes : pt.p1Nodes;
+  const seat2Nodes = game.game === 2 ? pt.p1Nodes : pt.p2Nodes;
+  const seat1Nps = game.game === 2 ? pt.p2Nps : pt.p1Nps;
+  const seat2Nps = game.game === 2 ? pt.p1Nps : pt.p2Nps;
+  const out: string[] = [];
+  if (seat1Win !== undefined) {
+    const info: arena.PublicAgentInfo = {
+      win: seat1Win,
+      ...(seat1Depth !== undefined ? {depth: seat1Depth} : {}),
+      ...(seat1Nodes !== undefined ? {nodes: seat1Nodes} : {}),
+      ...(seat1Nps !== undefined ? {nps: seat1Nps} : {}),
+    };
+    out.push(`|ai|p1|${JSON.stringify(info)}`);
+  }
+  if (seat2Win !== undefined) {
+    const info: arena.PublicAgentInfo = {
+      win: seat2Win,
+      ...(seat2Depth !== undefined ? {depth: seat2Depth} : {}),
+      ...(seat2Nodes !== undefined ? {nodes: seat2Nodes} : {}),
+      ...(seat2Nps !== undefined ? {nps: seat2Nps} : {}),
+    };
+    out.push(`|ai|p2|${JSON.stringify(info)}`);
+  }
+  return out;
+}
+
+function resolveSimTurn(
+  game: LiveGameSim,
+  turn: number,
+  nextInt: (max: number) => number
+) {
+  const detailsFor = (species: string) =>
+    game.isRandom ? `${species}, L80` : game.isDoubles ? `${species}, L50` : species;
+  const turnLines: string[] = buildSimAiLogLines(game, turn);
+
+  const sides: Array<{
+    slot: 'p1' | 'p2';
+    oppSlot: 'p1' | 'p2';
+    mons: SimMon[];
+    oppMons: SimMon[];
+    oppKos: number;
+  }> = [
+    {
+      slot: 'p1',
+      oppSlot: 'p2',
+      mons: game.seat1Mons,
+      oppMons: game.seat2Mons,
+      oppKos: game.seat2KoTurns.get(turn) ?? 0,
+    },
+    {
+      slot: 'p2',
+      oppSlot: 'p1',
+      mons: game.seat2Mons,
+      oppMons: game.seat1Mons,
+      oppKos: game.seat1KoTurns.get(turn) ?? 0,
+    },
+  ];
+
+  for (const side of sides) {
+    const attackers = side.mons.filter(m => !m.fainted && m.activeSlot);
+    let remainingKos = side.oppKos;
+    for (const attacker of attackers) {
+      const oppActives = side.oppMons.filter(m => !m.fainted && m.activeSlot);
+      if (oppActives.length === 0) break;
+      const target = oppActives.slice().sort((a, b) => (a.hp / a.maxHp) - (b.hp / b.maxHp))[0];
+      const move = attacker.moves[(turn + nextInt(attacker.moves.length)) % attacker.moves.length];
+      const atkIdent = `${side.slot}${attacker.activeSlot}: ${attacker.species}`;
+      const defIdent = `${side.oppSlot}${target.activeSlot}: ${target.species}`;
+      turnLines.push(`|move|${atkIdent}|${move}|${defIdent}`);
+
+      if (remainingKos > 0) {
+        remainingKos--;
+        target.hp = 0;
+        target.fainted = true;
+        const freedSlot = target.activeSlot;
+        target.activeSlot = undefined;
+        turnLines.push(`|-damage|${defIdent}|0 fnt`, `|faint|${defIdent}`);
+        const replacement = side.oppMons.find(m => !m.fainted && !m.activeSlot);
+        if (replacement && freedSlot) {
+          replacement.activeSlot = freedSlot;
+          const repIdent = `${side.oppSlot}${freedSlot}: ${replacement.species}`;
+          const details = detailsFor(replacement.species);
+          const pct = Math.max(1, Math.round((replacement.hp * 100) / replacement.maxHp));
+          turnLines.push(
+            `|split|${side.oppSlot}`,
+            `|switch|${repIdent}|${details}|${replacement.hp}/${replacement.maxHp}`,
+            `|switch|${repIdent}|${details}|${pct}/100`
+          );
+        }
+      } else {
+        const minHp = Math.max(1, Math.round(target.maxHp * 0.08));
+        if (target.hp > minHp) {
+          const dmgFrac = 0.14 + (nextInt(18) / 100);
+          const dmg = Math.max(1, Math.round(target.maxHp * dmgFrac));
+          target.hp = Math.max(minHp, target.hp - dmg);
+          const pct = Math.max(1, Math.round((target.hp * 100) / target.maxHp));
+          turnLines.push(
+            `|split|${side.oppSlot}`,
+            `|-damage|${defIdent}|${target.hp}/${target.maxHp}`,
+            `|-damage|${defIdent}|${pct}/100`
+          );
+        }
+      }
+    }
+
+    // Drain any remaining scheduled KOs for this turn (e.g. if multiple KOs landed on one turn).
+    while (remainingKos > 0) {
+      const oppActives = side.oppMons.filter(m => !m.fainted && m.activeSlot);
+      const target = oppActives[0] ?? side.oppMons.find(m => !m.fainted);
+      if (!target) break;
+      remainingKos--;
+      target.hp = 0;
+      target.fainted = true;
+      const freedSlot = target.activeSlot;
+      target.activeSlot = undefined;
+      if (freedSlot) {
+        const defIdent = `${side.oppSlot}${freedSlot}: ${target.species}`;
+        turnLines.push(`|-damage|${defIdent}|0 fnt`, `|faint|${defIdent}`);
+        const replacement = side.oppMons.find(m => !m.fainted && !m.activeSlot);
+        if (replacement) {
+          replacement.activeSlot = freedSlot;
+          const repIdent = `${side.oppSlot}${freedSlot}: ${replacement.species}`;
+          const details = detailsFor(replacement.species);
+          const pct = Math.max(1, Math.round((replacement.hp * 100) / replacement.maxHp));
+          turnLines.push(
+            `|split|${side.oppSlot}`,
+            `|switch|${repIdent}|${details}|${replacement.hp}/${replacement.maxHp}`,
+            `|switch|${repIdent}|${details}|${pct}/100`
+          );
+        }
+      }
+    }
+  }
+
+  if (turn < game.totalTurns) {
+    turnLines.push(`|turn|${turn + 1}`);
+  } else {
+    const seat1Outcome: ratings.GameOutcome = game.game === 2
+      ? (game.outcome === 'W' ? 'L' : game.outcome === 'L' ? 'W' : 'T')
+      : game.outcome;
+    if (seat1Outcome === 'T') {
+      turnLines.push('|tie');
+    } else {
+      turnLines.push(`|win|${seat1Outcome === 'W' ? game.seat1Name : game.seat2Name}`);
+    }
+  }
+
+  game.lines.push(...turnLines);
+  game.resolvedTurn = turn;
+}
+
 export interface PendingSmokeConfig {
   status?: 'pass' | 'staged' | 'fail';
   error?: string;
@@ -967,6 +1400,7 @@ export interface Options {
   onTimeChange?: (nowSeconds: number) => void;
   onCheckpoint?: (name: string, runner: Runner) => Promise<void> | void;
   onDiscordSync?: (runner: Runner) => Promise<void> | void;
+  sleep?: (millis: number) => Promise<void>;
 }
 
 const ORGANIC_AGENT_POOL = [
@@ -1044,6 +1478,7 @@ export class Runner {
   private readonly onTimeChange?: (nowSeconds: number) => void;
   private readonly onCheckpoint?: (name: string, runner: Runner) => Promise<void> | void;
   private readonly onDiscordSync?: (runner: Runner) => Promise<void> | void;
+  private readonly customSleep?: (millis: number) => Promise<void>;
   private readonly devCookies: Map<string, string>;
   private readonly poolCache: Map<string, {key: string; pool: teams.CanonicalPoolEntry[]}>;
   state: State;
@@ -1077,6 +1512,7 @@ export class Runner {
     this.onTimeChange = options.onTimeChange;
     this.onCheckpoint = options.onCheckpoint;
     this.onDiscordSync = options.onDiscordSync;
+    this.customSleep = options.sleep;
     this.devCookies = new Map<string, string>();
     this.poolCache = new Map();
 
@@ -3049,6 +3485,23 @@ export class Runner {
       completedAt: opts.completedAt,
     };
 
+    return this.commitCompletedMatch({
+      ladder,
+      matchPayload,
+      game1Log,
+      game2Log,
+      shouldEmitLogs,
+    });
+  }
+
+  private async commitCompletedMatch(opts: {
+    ladder: db.LadderRow;
+    matchPayload: db.CompletedMatchPayload;
+    game1Log?: string;
+    game2Log?: string;
+    shouldEmitLogs: boolean;
+  }): Promise<{matchId: string; archivedLadder: boolean}> {
+    const {ladder, matchPayload, game1Log, game2Log, shouldEmitLogs} = opts;
     const archivedLadder = this.serverUrl
       ? (await this.getArenaClient().completeMatch({
         match: matchPayload,
@@ -3065,14 +3518,14 @@ export class Runner {
         ? path.join(this.publicDir, 'arena', 'ladders', ladder.id)
         : path.join(this.publicDir, 'arena', 'ladders', '.private', ladder.id);
       fs.mkdirSync(ladderDir, {recursive: true});
-      fs.writeFileSync(path.join(ladderDir, `${matchId}a.log`), game1Log, 'utf8');
-      fs.writeFileSync(path.join(ladderDir, `${matchId}b.log`), game2Log, 'utf8');
+      fs.writeFileSync(path.join(ladderDir, `${matchPayload.id}a.log`), game1Log, 'utf8');
+      fs.writeFileSync(path.join(ladderDir, `${matchPayload.id}b.log`), game2Log, 'utf8');
     }
     if (archivedLadder) {
       this.syncLadderFileStatuses();
     }
-    this.state.featuredBattleId = matchId;
-    return {matchId, archivedLadder};
+    this.state.featuredBattleId = matchPayload.id;
+    return {matchId: matchPayload.id, archivedLadder};
   }
 
   async playNextScheduledMatch(opts: {
@@ -4592,9 +5045,591 @@ export class Runner {
     return liveDoc;
   }
 
+  private sampleDecisionMillis(baseMillis: number): number {
+    if (baseMillis <= 0) return 0;
+    const minFactor = 1 - LIVE_DECISION_JITTER_RATIO;
+    const factor = minFactor + this.nextFloat() * (2 * LIVE_DECISION_JITTER_RATIO);
+    return Math.round(baseMillis * factor);
+  }
+
+  private async emitLiveHeartbeat(liveMatch: arena.LiveMatch) {
+    this.state.liveMatch = liveMatch;
+    this.state.liveStale = false;
+    if (this.serverUrl) {
+      await this.getArenaClient().sendHeartbeat(liveMatch);
+    }
+    this.saveState();
+  }
+
+  private buildActiveLiveGame(opts: {
+    sim: Omit<ActiveLiveSim, 'current'>;
+    game: 1 | 2;
+    outcome: ratings.GameOutcome;
+    endReason: string;
+    totalTurns: number;
+  }): LiveGameSim {
+    const {sim: matchSim, game, outcome, endReason, totalTurns} = opts;
+    const {ladder} = matchSim;
+    const isDoubles = ladder.format.toLowerCase().includes('vgc') ||
+      ladder.format.toLowerCase().includes('doubles');
+    const isRandom = ladder.format.toLowerCase().includes('random') || ladder.team === 'random';
+    const gen = parseFormatGen(ladder.format);
+    const hasPreview = formatHasTeamPreview(ladder.format);
+    const isPublicLive = arena.isLadderPublic(ladder);
+    const battleSize = isDoubles ? 4 : 6;
+    const activeCount = isDoubles ? 2 : 1;
+    const timer = arena.timerSettingsForFormat(ladder.format);
+
+    const seat1Name = game === 2 ? matchSim.p2.name : matchSim.p1.name;
+    const seat2Name = game === 2 ? matchSim.p1.name : matchSim.p2.name;
+    const seat1Outcome: ratings.GameOutcome = game === 2
+      ? (outcome === 'W' ? 'L' : outcome === 'L' ? 'W' : 'T')
+      : outcome;
+
+    const seat1Mons = buildSimMons(ladder.format, matchSim.t1Packed, battleSize, activeCount);
+    const seat2Mons = buildSimMons(ladder.format, matchSim.t2Packed, battleSize, activeCount);
+
+    let seat1KoCount: number;
+    let seat2KoCount: number;
+    let seat1EndsFinal = false;
+    let seat2EndsFinal = false;
+    if (seat1Outcome === 'T') {
+      const s1Alive = 1 + this.nextInt(Math.min(2, battleSize));
+      const s2Alive = 1 + this.nextInt(Math.min(2, battleSize));
+      seat1KoCount = battleSize - s1Alive;
+      seat2KoCount = battleSize - s2Alive;
+    } else if (seat1Outcome === 'W') {
+      const winnerAlive = 1 + this.nextInt(Math.min(4, battleSize));
+      seat1KoCount = battleSize - winnerAlive;
+      seat2KoCount = battleSize;
+      seat2EndsFinal = true;
+    } else {
+      const winnerAlive = 1 + this.nextInt(Math.min(4, battleSize));
+      seat1KoCount = battleSize;
+      seat2KoCount = battleSize - winnerAlive;
+      seat1EndsFinal = true;
+    }
+
+    const seat1KoTurns = scheduleKoTurns(seat1KoCount, totalTurns, seat1EndsFinal, this.nextInt);
+    const seat2KoTurns = scheduleKoTurns(seat2KoCount, totalTurns, seat2EndsFinal, this.nextInt);
+    const fullWinHistory = buildMockGameWinHistory({
+      format: ladder.format,
+      turns: totalTurns,
+      outcome,
+      endReason,
+      salt: matchSim.matchSeq * 2 + (game - 1),
+      coarse: !isPublicLive,
+      p1Slug: matchSim.p1.slug,
+      p2Slug: matchSim.p2.slug,
+    });
+
+    const cpuDelta = ((matchSim.matchSeq % 3) - 1) * 0.1;
+    const p1Cpu = Math.max(
+      0.1,
+      Math.round((matchSim.p1.cpuCores + (game === 1 ? cpuDelta : -cpuDelta)) * 10) / 10
+    );
+    const p2Cpu = Math.max(
+      0.1,
+      Math.round((matchSim.p2.cpuCores + (game === 1 ? -cpuDelta : cpuDelta)) * 10) / 10
+    );
+    const p1Gpu = matchSim.p1.gpuPercent !== undefined
+      ? Math.max(
+        1,
+        Math.min(100, Math.round((matchSim.p1.gpuPercent + (game === 1 ? 1.5 : -1.5)) * 10) / 10)
+      )
+      : undefined;
+    const p2Gpu = matchSim.p2.gpuPercent !== undefined
+      ? Math.max(
+        1,
+        Math.min(100, Math.round((matchSim.p2.gpuPercent + (game === 1 ? -1.5 : 1.5)) * 10) / 10)
+      )
+      : undefined;
+
+    return {
+      game,
+      format: ladder.format,
+      isDoubles,
+      isRandom,
+      gen,
+      hasPreview,
+      isPublicLive,
+      outcome,
+      endReason,
+      totalTurns,
+      phase: 'init',
+      turn: 0,
+      stepInTurn: 0,
+      resolvedTurn: -1,
+      finished: false,
+      durationMillis: 0,
+      seat1Name,
+      seat2Name,
+      seat1Mons,
+      seat2Mons,
+      seat1KoTurns,
+      seat2KoTurns,
+      lines: [],
+      fullWinHistory,
+      p1: {
+        bankSeconds: timer.startingSeconds,
+        initMillis: 0,
+        lastTurnMillis: 0,
+        totalTurnMillis: 0,
+        turnCount: 0,
+        ram: 64,
+        targetRam: matchSim.p1.ram,
+        cpuCores: p1Cpu,
+        ...(p1Gpu !== undefined ? {gpuPercent: p1Gpu} : {}),
+        ...(game === 1
+          ? (matchSim.p1TeamLabel !== undefined ? {teamLabel: matchSim.p1TeamLabel} : {})
+          : (matchSim.p2TeamLabel !== undefined ? {teamLabel: matchSim.p2TeamLabel} : {})),
+      },
+      p2: {
+        bankSeconds: timer.startingSeconds,
+        initMillis: 0,
+        lastTurnMillis: 0,
+        totalTurnMillis: 0,
+        turnCount: 0,
+        ram: 64,
+        targetRam: matchSim.p2.ram,
+        cpuCores: p2Cpu,
+        ...(p2Gpu !== undefined ? {gpuPercent: p2Gpu} : {}),
+        ...(game === 1
+          ? (matchSim.p2TeamLabel !== undefined ? {teamLabel: matchSim.p2TeamLabel} : {})
+          : (matchSim.p1TeamLabel !== undefined ? {teamLabel: matchSim.p1TeamLabel} : {})),
+      },
+    };
+  }
+
+  private startActiveLiveSim(
+    ladder: db.LadderRow,
+    e1: db.LeaderboardEntryView,
+    e2: db.LeaderboardEntryView
+  ): ActiveLiveSim {
+    const matchSeq = this.state.matchSeq + 1;
+    const prefix = ladder.slot === 'vgc' ? 'vgc' : ladder.format;
+    const matchId = `${prefix}-${String(matchSeq).padStart(7, '0')}`;
+
+    let t1Packed = samplePackedTournamentTeam(ladder.format, matchSeq);
+    let t2Packed = samplePackedTournamentTeam(ladder.format, matchSeq + 1);
+    let p1TeamLabel: string | undefined;
+    let p2TeamLabel: string | undefined;
+    if (ladder.team === 'pools') {
+      const pool = this.buildPoolForLadder(ladder);
+      const sampled = teams.samplePoolsPair(
+        pool,
+        e1.agentId,
+        e2.agentId,
+        this.nextInt,
+        ladder.min
+      );
+      t1Packed = sampled.t1Packed;
+      t2Packed = sampled.t2Packed;
+      p1TeamLabel = sampled.t1Label;
+      p2TeamLabel = sampled.t2Label;
+    }
+
+    const tieRate = ladder.team === 'harvested' ? 0.025 : 0;
+    const rating1 = this.getExpectedRating(e1.versionId, e1.agentSlug, ladder.id);
+    const rating2 = this.getExpectedRating(e2.versionId, e2.agentSlug, ladder.id);
+    const bias = this.getMatchupBiasElo(
+      {versionId: e1.versionId, slug: e1.agentSlug},
+      {versionId: e2.versionId, slug: e2.agentSlug, version: e2.version}
+    );
+    const g1Outcome = this.sampleDavidsonSingleGame(rating1, rating2, bias, tieRate);
+    const g2Outcome = this.sampleDavidsonSingleGame(rating1, rating2, bias, tieRate);
+    const g1Reason = g1Outcome === 'T' ? 'tie-100-turns' : 'win';
+    const g2Reason = g2Outcome === 'T' ? 'tie-100-turns' : 'win';
+    const g1Turns = sampleRealisticGameTurns(ladder.format, g1Outcome, this.nextInt);
+    const g2Turns = sampleRealisticGameTurns(ladder.format, g2Outcome, this.nextInt);
+
+    const gpuPercentFor = (slug: string, versionId: number): number | undefined => {
+      if (slug !== '0-error' && slug !== 'metamon' && slug !== 'pokechamp' && slug !== 'magpie') {
+        return undefined;
+      }
+      return Math.round((68 + ((versionId * 11) % 28)) * 10) / 10;
+    };
+
+    let pick: ratings.MatchPickBreakdown | undefined;
+    const mmSnap = arena.buildMatchmakingSnapshot(this.db, {
+      scheduler: buildMockSchedulerSnapshot(this.db),
+    });
+    const mmLadder = mmSnap.playableLadders.find(l => l.id === ladder.id);
+    if (mmLadder?.evaluation) {
+      const idx1 = mmLadder.agents.findIndex(a => a.versionId === e1.versionId);
+      const idx2 = mmLadder.agents.findIndex(a => a.versionId === e2.versionId);
+      const pair = mmLadder.evaluation.pairs.find(
+        p => (p.agentI === idx1 && p.agentJ === idx2) || (p.agentI === idx2 && p.agentJ === idx1)
+      );
+      if (pair) {
+        pick = ratings.toPickBreakdown(pair, mmLadder.aging.multiplier);
+      }
+    }
+
+    const base: Omit<ActiveLiveSim, 'current'> = {
+      ladder,
+      matchSeq,
+      matchId,
+      startedAt: this.state.now,
+      ...(pick ? {pick} : {}),
+      t1Packed,
+      t2Packed,
+      ...(p1TeamLabel !== undefined ? {p1TeamLabel} : {}),
+      ...(p2TeamLabel !== undefined ? {p2TeamLabel} : {}),
+      p1: {
+        versionId: e1.versionId,
+        agentId: e1.agentId,
+        slug: e1.agentSlug,
+        name: e1.agentName,
+        version: e1.version,
+        ram: 720 + ((e1.versionId * 47) % 980),
+        cpuCores: Math.round((1.6 + ((e1.versionId * 13) % 46) / 10) * 10) / 10,
+        gpuPercent: gpuPercentFor(e1.agentSlug, e1.versionId),
+      },
+      p2: {
+        versionId: e2.versionId,
+        agentId: e2.agentId,
+        slug: e2.agentSlug,
+        name: e2.agentName,
+        version: e2.version,
+        ram: 720 + ((e2.versionId * 53) % 980),
+        cpuCores: Math.round((1.6 + ((e2.versionId * 17) % 46) / 10) * 10) / 10,
+        gpuPercent: gpuPercentFor(e2.agentSlug, e2.versionId),
+      },
+      g2Outcome,
+      g2Reason,
+      g2Turns,
+    };
+
+    const current = this.buildActiveLiveGame({
+      sim: base,
+      game: 1,
+      outcome: g1Outcome,
+      endReason: g1Reason,
+      totalTurns: g1Turns,
+    });
+    return {...base, current};
+  }
+
+  private buildActiveLiveHeartbeat(
+    matchSim: ActiveLiveSim,
+    activeSlot?: 'p1' | 'p2'
+  ): arena.LiveMatch {
+    const {ladder, current: game} = matchSim;
+    const timer = arena.timerSettingsForFormat(ladder.format);
+    const inc = timer.addPerTurnSeconds;
+    const activePlayer = activeSlot === 'p2' ? game.p2 : game.p1;
+    const turnBudgetSeconds = game.phase === 'init'
+      ? READY_GRACE_SECONDS
+      : game.phase === 'preview'
+        ? (timer.timeoutAutoChoose
+          ? timer.maxFirstTurnSeconds
+          : Math.min(timer.maxFirstTurnSeconds, Math.round(activePlayer.bankSeconds)))
+        : Math.min(timer.maxPerTurnSeconds, Math.round(activePlayer.bankSeconds));
+
+    const visibleWinHistory = game.resolvedTurn >= 0 && game.fullWinHistory
+      ? game.fullWinHistory.filter(pt => pt.turn <= game.resolvedTurn)
+      : undefined;
+    const latestPt = visibleWinHistory && visibleWinHistory.length > 0
+      ? visibleWinHistory[visibleWinHistory.length - 1]
+      : undefined;
+    const p1LiveInfo: arena.PublicAgentInfo | undefined = latestPt?.p1 !== undefined
+      ? {
+        win: latestPt.p1,
+        ...(game.isPublicLive && latestPt.p1Depth !== undefined ? {depth: latestPt.p1Depth} : {}),
+        ...(game.isPublicLive && latestPt.p1Nodes !== undefined ? {nodes: latestPt.p1Nodes} : {}),
+        ...(game.isPublicLive && latestPt.p1Nps !== undefined ? {nps: latestPt.p1Nps} : {}),
+      }
+      : undefined;
+    const p2LiveInfo: arena.PublicAgentInfo | undefined = latestPt?.p2 !== undefined
+      ? {
+        win: latestPt.p2,
+        ...(game.isPublicLive && latestPt.p2Depth !== undefined ? {depth: latestPt.p2Depth} : {}),
+        ...(game.isPublicLive && latestPt.p2Nodes !== undefined ? {nodes: latestPt.p2Nodes} : {}),
+        ...(game.isPublicLive && latestPt.p2Nps !== undefined ? {nps: latestPt.p2Nps} : {}),
+      }
+      : undefined;
+
+    const inPreBattle = game.phase === 'init' || game.phase === 'preview';
+    const matchP1Mons = game.game === 2 ? game.seat2Mons : game.seat1Mons;
+    const matchP2Mons = game.game === 2 ? game.seat1Mons : game.seat2Mons;
+    const p1Mean = game.p1.turnCount > 0
+      ? Math.round(game.p1.totalTurnMillis / game.p1.turnCount)
+      : 0;
+    const p2Mean = game.p2.turnCount > 0
+      ? Math.round(game.p2.totalTurnMillis / game.p2.turnCount)
+      : 0;
+
+    let viewer: arena.LiveViewerState | undefined;
+    if (game.isPublicLive && game.lines.length > 0) {
+      const lines = [...game.lines];
+      const perspective = arena.extractPerspectiveLogs(lines);
+      viewer = {
+        lines,
+        p1: {
+          lines: perspective.p1Lines,
+          pokemon: simMonsToViewerPokemon(
+            'p1',
+            game.seat1Mons,
+            game.isRandom,
+            game.isDoubles,
+            game.gen
+          ),
+        },
+        p2: {
+          lines: perspective.p2Lines,
+          pokemon: simMonsToViewerPokemon(
+            'p2',
+            game.seat2Mons,
+            game.isRandom,
+            game.isDoubles,
+            game.gen
+          ),
+        },
+      };
+    }
+
+    this.state.heartbeatSeq++;
+    return {
+      heartbeatSeq: this.state.heartbeatSeq,
+      matchId: matchSim.matchId,
+      ladderId: ladder.id,
+      slot: ladder.slot,
+      format: ladder.format,
+      game: game.game,
+      phase: game.phase,
+      turn: game.turn,
+      ...(activeSlot ? {activeSlot} : {}),
+      ...(matchSim.pick ? {pick: matchSim.pick} : {}),
+      startedAt: matchSim.startedAt,
+      turnStartedAt: this.state.now,
+      turnBudgetSeconds,
+      incrementSeconds: inc,
+      ...(!game.isPublicLive ? {coarseTelemetry: true} : {}),
+      ...(visibleWinHistory && visibleWinHistory.length > 0
+        ? {winHistory: visibleWinHistory}
+        : {}),
+      ...(matchSim.game1Summary ? {game1Summary: matchSim.game1Summary} : {}),
+      ...(viewer ? {viewer} : {}),
+      p1: {
+        slug: matchSim.p1.slug,
+        name: matchSim.p1.name,
+        version: matchSim.p1.version,
+        bankSeconds: Math.max(0, Math.round(game.p1.bankSeconds)),
+        initMillis: game.p1.initMillis,
+        ...(game.p1.teamPreviewMillis !== undefined
+          ? {teamPreviewMillis: game.p1.teamPreviewMillis}
+          : {}),
+        lastTurnMillis: game.p1.lastTurnMillis,
+        meanTurnMillis: p1Mean,
+        ram: game.p1.ram,
+        cpuCores: game.p1.cpuCores,
+        ...(game.p1.gpuPercent !== undefined ? {gpuPercent: game.p1.gpuPercent} : {}),
+        ...(game.p1.teamLabel !== undefined ? {team: game.p1.teamLabel} : {}),
+        ...(!game.isPublicLive
+          ? {pokemon: simMonsToHealth(matchP1Mons, ladder.format, inPreBattle, game.finished)}
+          : {}),
+        ...(p1LiveInfo ? {info: p1LiveInfo} : {}),
+      },
+      p2: {
+        slug: matchSim.p2.slug,
+        name: matchSim.p2.name,
+        version: matchSim.p2.version,
+        bankSeconds: Math.max(0, Math.round(game.p2.bankSeconds)),
+        initMillis: game.p2.initMillis,
+        ...(game.p2.teamPreviewMillis !== undefined
+          ? {teamPreviewMillis: game.p2.teamPreviewMillis}
+          : {}),
+        lastTurnMillis: game.p2.lastTurnMillis,
+        meanTurnMillis: p2Mean,
+        ram: game.p2.ram,
+        cpuCores: game.p2.cpuCores,
+        ...(game.p2.gpuPercent !== undefined ? {gpuPercent: game.p2.gpuPercent} : {}),
+        ...(game.p2.teamLabel !== undefined ? {team: game.p2.teamLabel} : {}),
+        ...(!game.isPublicLive
+          ? {pokemon: simMonsToHealth(matchP2Mons, ladder.format, inPreBattle, game.finished)}
+          : {}),
+        ...(p2LiveInfo ? {info: p2LiveInfo} : {}),
+      },
+    };
+  }
+
+  private snapshotCompletedSimGame(game: LiveGameSim): CompletedSimGame {
+    const matchP1Mons = game.game === 2 ? game.seat2Mons : game.seat1Mons;
+    const matchP2Mons = game.game === 2 ? game.seat1Mons : game.seat2Mons;
+    return {
+      outcome: game.outcome,
+      turns: game.totalTurns,
+      endReason: game.endReason,
+      durationMillis: Math.max(1, game.durationMillis),
+      p1: {...game.p1},
+      p2: {...game.p2},
+      p1Pokemon: simMonsToHealth(matchP1Mons, game.format, false, true),
+      p2Pokemon: simMonsToHealth(matchP2Mons, game.format, false, true),
+      ...(game.fullWinHistory ? {winHistory: game.fullWinHistory} : {}),
+      ...(game.lines.length > 0 ? {log: `${game.lines.join('\n')}\n`} : {}),
+    };
+  }
+
+  private buildGame1Summary(g1: CompletedSimGame): arena.LiveGameSummary {
+    const winnerSlot: 'p1' | 'p2' | undefined =
+      g1.outcome === 'W' ? 'p1' : g1.outcome === 'L' ? 'p2' : undefined;
+    const p1Mean = g1.p1.turnCount > 0
+      ? Math.round(g1.p1.totalTurnMillis / g1.p1.turnCount)
+      : 0;
+    const p2Mean = g1.p2.turnCount > 0
+      ? Math.round(g1.p2.totalTurnMillis / g1.p2.turnCount)
+      : 0;
+    return {
+      ...(winnerSlot ? {winnerSlot} : {}),
+      turns: g1.turns,
+      endReason: g1.endReason,
+      p1: {
+        bankSeconds: Math.max(0, Math.round(g1.p1.bankSeconds)),
+        initMillis: g1.p1.initMillis,
+        ...(g1.p1.teamPreviewMillis !== undefined
+          ? {teamPreviewMillis: g1.p1.teamPreviewMillis}
+          : {}),
+        meanTurnMillis: p1Mean,
+        ram: g1.p1.ram,
+        cpuCores: g1.p1.cpuCores,
+        ...(g1.p1.gpuPercent !== undefined ? {gpuPercent: g1.p1.gpuPercent} : {}),
+        ...(g1.p1.teamLabel !== undefined ? {team: g1.p1.teamLabel} : {}),
+        pokemon: g1.p1Pokemon,
+      },
+      p2: {
+        bankSeconds: Math.max(0, Math.round(g1.p2.bankSeconds)),
+        initMillis: g1.p2.initMillis,
+        ...(g1.p2.teamPreviewMillis !== undefined
+          ? {teamPreviewMillis: g1.p2.teamPreviewMillis}
+          : {}),
+        meanTurnMillis: p2Mean,
+        ram: g1.p2.ram,
+        cpuCores: g1.p2.cpuCores,
+        ...(g1.p2.gpuPercent !== undefined ? {gpuPercent: g1.p2.gpuPercent} : {}),
+        ...(g1.p2.teamLabel !== undefined ? {team: g1.p2.teamLabel} : {}),
+        pokemon: g1.p2Pokemon,
+      },
+    };
+  }
+
+  private async completeActiveLiveMatch(matchSim: ActiveLiveSim, g2Result: CompletedSimGame) {
+    const g1Result = matchSim.game1Result!;
+    const {ladder, p1, p2} = matchSim;
+    this.state.matchSeq = Math.max(this.state.matchSeq + 1, matchSim.matchSeq);
+    this.state.lastMatchNumberByLadder[ladder.id] = this.state.matchSeq;
+    const category = normalizeMatchCategory(g1Result.outcome, g2Result.outcome);
+    const p1G1Mean = g1Result.p1.turnCount > 0
+      ? Math.round(g1Result.p1.totalTurnMillis / g1Result.p1.turnCount)
+      : LIVE_DECISION_INTERVAL_MILLIS;
+    const p1G2Mean = g2Result.p1.turnCount > 0
+      ? Math.round(g2Result.p1.totalTurnMillis / g2Result.p1.turnCount)
+      : LIVE_DECISION_INTERVAL_MILLIS;
+    const p2G1Mean = g1Result.p2.turnCount > 0
+      ? Math.round(g1Result.p2.totalTurnMillis / g1Result.p2.turnCount)
+      : LIVE_DECISION_INTERVAL_MILLIS;
+    const p2G2Mean = g2Result.p2.turnCount > 0
+      ? Math.round(g2Result.p2.totalTurnMillis / g2Result.p2.turnCount)
+      : LIVE_DECISION_INTERVAL_MILLIS;
+    const completedAt = Math.max(matchSim.startedAt + 1, this.state.now);
+    const shouldEmitLogs = ladder.team === 'random' || ladder.team === 'pools';
+
+    const matchPayload: db.CompletedMatchPayload = {
+      id: matchSim.matchId,
+      ladderId: ladder.id,
+      p1VersionId: p1.versionId,
+      p2VersionId: p2.versionId,
+      seed: `100,200,300,${matchSim.matchSeq}`,
+      ...(matchSim.p1TeamLabel !== undefined ? {p1TeamLabel: matchSim.p1TeamLabel} : {}),
+      ...(matchSim.p2TeamLabel !== undefined ? {p2TeamLabel: matchSim.p2TeamLabel} : {}),
+      game1Outcome: g1Result.outcome,
+      game2Outcome: g2Result.outcome,
+      category,
+      game1Turns: g1Result.turns,
+      game2Turns: g2Result.turns,
+      game1EndReason: g1Result.endReason,
+      game2EndReason: g2Result.endReason,
+      p1Game1PeakRam: g1Result.p1.ram,
+      p1Game2PeakRam: g2Result.p1.ram,
+      p2Game1PeakRam: g1Result.p2.ram,
+      p2Game2PeakRam: g2Result.p2.ram,
+      p1Game1BankSeconds: Math.max(0, Math.round(g1Result.p1.bankSeconds)),
+      p1Game2BankSeconds: Math.max(0, Math.round(g2Result.p1.bankSeconds)),
+      p2Game1BankSeconds: Math.max(0, Math.round(g1Result.p2.bankSeconds)),
+      p2Game2BankSeconds: Math.max(0, Math.round(g2Result.p2.bankSeconds)),
+      p1Game1InitMillis: g1Result.p1.initMillis,
+      p1Game2InitMillis: g2Result.p1.initMillis,
+      p2Game1InitMillis: g1Result.p2.initMillis,
+      p2Game2InitMillis: g2Result.p2.initMillis,
+      ...(g1Result.p1.teamPreviewMillis !== undefined
+        ? {
+          p1Game1TeamPreviewMillis: g1Result.p1.teamPreviewMillis,
+          p1Game2TeamPreviewMillis: g2Result.p1.teamPreviewMillis ?? g1Result.p1.teamPreviewMillis,
+          p2Game1TeamPreviewMillis: g1Result.p2.teamPreviewMillis ?? g1Result.p1.teamPreviewMillis,
+          p2Game2TeamPreviewMillis: g2Result.p2.teamPreviewMillis ?? g1Result.p1.teamPreviewMillis,
+        }
+        : {}),
+      p1Game1MeanTurnMillis: p1G1Mean,
+      p1Game2MeanTurnMillis: p1G2Mean,
+      p2Game1MeanTurnMillis: p2G1Mean,
+      p2Game2MeanTurnMillis: p2G2Mean,
+      p1Game1CpuCores: g1Result.p1.cpuCores,
+      p1Game2CpuCores: g2Result.p1.cpuCores,
+      p2Game1CpuCores: g1Result.p2.cpuCores,
+      p2Game2CpuCores: g2Result.p2.cpuCores,
+      ...(g1Result.p1.gpuPercent !== undefined
+        ? {
+          p1Game1GpuPercent: g1Result.p1.gpuPercent,
+          p1Game2GpuPercent: g2Result.p1.gpuPercent ?? g1Result.p1.gpuPercent,
+        }
+        : {}),
+      ...(g1Result.p2.gpuPercent !== undefined
+        ? {
+          p2Game1GpuPercent: g1Result.p2.gpuPercent,
+          p2Game2GpuPercent: g2Result.p2.gpuPercent ?? g1Result.p2.gpuPercent,
+        }
+        : {}),
+      p1Game1Pokemon: g1Result.p1Pokemon,
+      p1Game2Pokemon: g2Result.p1Pokemon,
+      p2Game1Pokemon: g1Result.p2Pokemon,
+      p2Game2Pokemon: g2Result.p2Pokemon,
+      ...(g1Result.winHistory ? {game1WinHistory: g1Result.winHistory} : {}),
+      ...(g2Result.winHistory ? {game2WinHistory: g2Result.winHistory} : {}),
+      startedAt: matchSim.startedAt,
+      game1DurationMillis: g1Result.durationMillis,
+      game2DurationMillis: g2Result.durationMillis,
+      completedAt,
+    };
+
+    await this.commitCompletedMatch({
+      ladder,
+      matchPayload,
+      game1Log: shouldEmitLogs ? g1Result.log : undefined,
+      game2Log: shouldEmitLogs ? g2Result.log : undefined,
+      shouldEmitLogs,
+    });
+    this.log(
+      `[mock] match complete ${ladder.slot} ${matchSim.matchId} ` +
+      `${p1.slug}@${p1.version} vs ${p2.slug}@${p2.version} ` +
+      `(${category}, ${g1Result.turns}t/${g2Result.turns}t)`
+    );
+  }
+
   private async cmdSimulate(cmd: Command) {
     const stepsArg = cmd.positional[1] !== undefined ? Number(cmd.positional[1]) : undefined;
-    const intervalMillis = Number(getFlag(cmd, 'interval') ?? 2500);
+    const intervalFlag = getFlag(cmd, 'interval');
+    const intervalMillis = intervalFlag !== undefined
+      ? Number(intervalFlag)
+      : LIVE_DECISION_INTERVAL_MILLIS;
+    if (!Number.isFinite(intervalMillis) || intervalMillis < 0) {
+      throw new Error(`Invalid simulate --interval "${String(intervalFlag)}"`);
+    }
+    const matchesFlag = getFlag(cmd, 'matches');
+    const maxMatches = matchesFlag !== undefined ? Number(matchesFlag) : Number.POSITIVE_INFINITY;
+    if (matchesFlag !== undefined && (!Number.isFinite(maxMatches) || maxMatches < 0)) {
+      throw new Error(`Invalid simulate --matches "${matchesFlag}"`);
+    }
+    const ladderFlag = getFlag(cmd, 'ladder');
     const overFlag = getFlag(cmd, 'over');
     const isBounded = stepsArg !== undefined;
     const totalSteps = stepsArg ?? Number.POSITIVE_INFINITY;
@@ -4602,35 +5637,115 @@ export class Runner {
       ? Math.max(1, Math.floor(parseDurationSeconds(overFlag) / stepsArg))
       : 30;
 
+    let activeSleepCancel: (() => void) | undefined;
     const loopState = {running: true};
     const stop = () => {
       loopState.running = false;
+      activeSleepCancel?.();
+    };
+    const sleepMillis = async (millis: number) => {
+      if (!loopState.running) return;
+      if (this.customSleep) {
+        await this.customSleep(millis);
+        return;
+      }
+      if (millis <= 0) return;
+      await new Promise<void>(resolve => {
+        const timer = setTimeout(() => {
+          activeSleepCancel = undefined;
+          resolve();
+        }, millis);
+        activeSleepCancel = () => {
+          clearTimeout(timer);
+          activeSleepCancel = undefined;
+          resolve();
+        };
+      });
     };
     if (!isBounded) {
       process.on('SIGINT', stop);
       process.on('SIGTERM', stop);
     }
 
-    interface ActiveLiveSim {
-      ladderSlot: string;
-      p1Spec: string;
-      p2Spec: string;
-      stage: number;
-      g1Winner: 'p1' | 'p2';
-    }
     let activeLive: ActiveLiveSim | undefined;
+    let completedLiveMatches = 0;
 
     const runGenerated = async (commandLine: string) => {
       this.log(`[mock] ${commandLine}`);
       await this.execLine(commandLine);
     };
 
+    const tryRunOrganicEvent = async (allowPlayFallback: boolean): Promise<boolean> => {
+      const roll = this.nextFloat();
+      const allAgents = this.db.getAllActiveAgents();
+      const runningTour = this.db.getRunningTournament();
+
+      if (roll < 0.04 && allAgents.length < 24) {
+        const existingSlugs = new Set(allAgents.map(a => a.slug));
+        const candidateName = ORGANIC_AGENT_POOL.find(
+          n => !existingSlugs.has(slugify(n).toLowerCase())
+        );
+        if (candidateName) {
+          const slug = slugify(candidateName).toLowerCase();
+          const baseElo = 1380 + this.nextInt(320);
+          await runGenerated(`register "${candidateName}" --logo auto`);
+          const openSlots = this.db.getActiveLadders().map(l => l.slot);
+          if (openSlots.length > 0) {
+            const picked = openSlots[this.nextInt(openSlots.length)];
+            await runGenerated(`submit ${slug} 0.1.0 ${picked}=${baseElo}`);
+          }
+        }
+        return true;
+      }
+      if (roll < 0.11) {
+        const activeLadders = this.db.getActiveLadders();
+        if (activeLadders.length > 0) {
+          const activeById = new Map(activeLadders.map(l => [l.id, l]));
+          const eligible = allAgents
+            .map(a => ({
+              agent: a,
+              ladders: this.db.computeAgentLadderStatuses(a.id, this.state.now)
+                .filter(s => s.canSubmit && activeById.has(s.ladderId))
+                .map(s => activeById.get(s.ladderId)!),
+            }))
+            .filter(item => item.ladders.length > 0);
+          if (eligible.length > 0) {
+            const {agent: chosen, ladders: chosenLadders} =
+              eligible[this.nextInt(eligible.length)];
+            const nextVer = this.nextAutoVersion(chosen.id);
+            const targetLadder = chosenLadders[this.nextInt(chosenLadders.length)];
+            const prevElo = this.getExpectedRating(0, chosen.slug, targetLadder.id);
+            const nextElo = Math.max(1250, Math.min(1850, prevElo - 10 + this.nextInt(35)));
+            await runGenerated(
+              `submit ${chosen.slug} ${nextVer} ${targetLadder.slot}=${nextElo}`
+            );
+          }
+          return true;
+        }
+        if (allowPlayFallback) {
+          await runGenerated('play 1');
+          return true;
+        }
+        return false;
+      }
+      if (roll < 0.20 && runningTour) {
+        await runGenerated(`tournament play ${runningTour.id} --games 1`);
+        await runGenerated(`tournament broadcast ${runningTour.id}`);
+        return true;
+      }
+      return false;
+    };
+
     try {
-      for (let step = 0; loopState.running && step < totalSteps; step++) {
+      for (
+        let step = 0;
+        loopState.running && step < totalSteps && completedLiveMatches < maxMatches;
+        step++
+      ) {
         if (isBounded) {
           this.setNow(this.state.now + stepTimeAdvance);
         } else {
-          this.setNow(Math.max(this.state.now + 1, Math.floor(Date.now() / 1000)));
+          this.setNow(Math.floor(Date.now() / 1000));
         }
 
         const pendingCount = this.serverUrl
@@ -4640,120 +5755,180 @@ export class Runner {
         if (pendingCount > 0) {
           await runGenerated('smoke all --pass');
           if (!this.serverUrl && this.publicDir) await runGenerated('render');
-        } else if (!isBounded && activeLive) {
-          activeLive.stage++;
-          const {ladderSlot, p1Spec, p2Spec, g1Winner} = activeLive;
-          if (activeLive.stage === 1) {
-            await runGenerated(
-              `live match ${ladderSlot} ${p1Spec} ${p2Spec} ` +
-              '--game 1 --turn 14 --active p2 --p1-bank 134 --p2-bank 129'
-            );
-          } else if (activeLive.stage === 2) {
-            await runGenerated(
-              `live match ${ladderSlot} ${p1Spec} ${p2Spec} ` +
-              `--game 2 --turn 8 --active p1 --g1-winner ${g1Winner} --p1-bank 126 --p2-bank 121`
-            );
-          } else {
-            await runGenerated(`match ${ladderSlot} ${p1Spec} ${p2Spec}`);
-            await runGenerated('live idle');
-            activeLive = undefined;
+          if (!isBounded && loopState.running) {
+            await sleepMillis(this.sampleDecisionMillis(intervalMillis));
           }
-          if (!this.serverUrl && this.publicDir) await runGenerated('render');
-        } else {
-          const roll = this.nextFloat();
-          const allAgents = this.db.getAllActiveAgents();
-          const runningTour = this.db.getRunningTournament();
+          continue;
+        }
 
-          if (roll < 0.04 && allAgents.length < 24) {
-            const existingSlugs = new Set(allAgents.map(a => a.slug));
-            const candidateName = ORGANIC_AGENT_POOL.find(
-              n => !existingSlugs.has(slugify(n).toLowerCase())
-            );
-            if (candidateName) {
-              const slug = slugify(candidateName).toLowerCase();
-              const baseElo = 1380 + this.nextInt(320);
-              await runGenerated(`register "${candidateName}" --logo auto`);
-              const openSlots = this.db.getActiveLadders().map(l => l.slot);
-              if (openSlots.length > 0) {
-                const picked = openSlots[this.nextInt(openSlots.length)];
-                await runGenerated(`submit ${slug} 0.1.0 ${picked}=${baseElo}`);
-              }
-            }
-          } else if (roll < 0.11) {
-            const activeLadders = this.db.getActiveLadders();
-            if (activeLadders.length > 0) {
-              const activeById = new Map(activeLadders.map(l => [l.id, l]));
-              const eligible = allAgents
-                .map(a => ({
-                  agent: a,
-                  ladders: this.db.computeAgentLadderStatuses(a.id, this.state.now)
-                    .filter(s => s.canSubmit && activeById.has(s.ladderId))
-                    .map(s => activeById.get(s.ladderId)!),
-                }))
-                .filter(item => item.ladders.length > 0);
-              if (eligible.length > 0) {
-                const {agent: chosen, ladders: chosenLadders} =
-                  eligible[this.nextInt(eligible.length)];
-                const nextVer = this.nextAutoVersion(chosen.id);
-                const targetLadder = chosenLadders[this.nextInt(chosenLadders.length)];
-                const prevElo = this.getExpectedRating(0, chosen.slug, targetLadder.id);
-                const nextElo = Math.max(1250, Math.min(1850, prevElo - 10 + this.nextInt(35)));
-                await runGenerated(
-                  `submit ${chosen.slug} ${nextVer} ${targetLadder.slot}=${nextElo}`
-                );
-              }
-            } else {
-              await runGenerated('play 1');
-            }
-          } else if (roll < 0.20 && runningTour) {
-            await runGenerated(`tournament play ${runningTour.id} --games 1`);
-            await runGenerated(`tournament broadcast ${runningTour.id}`);
-          } else if (!isBounded) {
-            const playable = this.db.getPlayableLadders();
-            const candidates: Array<{
-              ladder: db.LadderRow;
-              state: ratings.LadderMatchState;
-              entries: db.LeaderboardEntryView[];
-            }> = [];
-            for (const l of playable) {
-              const built = this.buildCandidateLadderState(l);
-              if (built) candidates.push({ladder: l, ...built});
-            }
-            if (candidates.length > 0) {
-              const choice = ratings.selectNextArenaMatch(
-                candidates.map(c => c.state),
-                this.state.matchSeq + 1
-              );
-              const chosen = candidates.find(c => c.ladder.id === choice.ladderId)!;
-              const e1 = chosen.entries[choice.agentI];
-              const e2 = chosen.entries[choice.agentJ];
-              if (e1.versionId !== e2.versionId) {
-                activeLive = {
-                  ladderSlot: chosen.ladder.slot,
-                  p1Spec: `${e1.agentSlug}@${e1.version}`,
-                  p2Spec: `${e2.agentSlug}@${e2.version}`,
-                  stage: 0,
-                  g1Winner: this.nextInt(2) === 0 ? 'p1' : 'p2',
-                };
-                const {ladderSlot, p1Spec, p2Spec} = activeLive;
-                await runGenerated(
-                  `live match ${ladderSlot} ${p1Spec} ${p2Spec} ` +
-                  '--game 1 --turn 4 --active p1 --p1-bank 146 --p2-bank 144'
-                );
-              }
-            }
-          } else {
-            await runGenerated('play 1');
+        if (!isBounded && !activeLive) {
+          const skipOrganic = ladderFlag !== undefined || matchesFlag !== undefined;
+          if (!skipOrganic && await tryRunOrganicEvent(false)) {
+            if (!this.serverUrl && this.publicDir) await runGenerated('render');
+            if (loopState.running) await sleepMillis(this.sampleDecisionMillis(intervalMillis));
+            continue;
           }
 
-          if (!this.serverUrl && this.publicDir && (!isBounded || step === totalSteps - 1)) {
-            await runGenerated('render');
+          const playable = ladderFlag
+            ? this.resolveLadders(ladderFlag)
+            : this.db.getPlayableLadders();
+          const candidates: Array<{
+            ladder: db.LadderRow;
+            state: ratings.LadderMatchState;
+            entries: db.LeaderboardEntryView[];
+          }> = [];
+          for (const l of playable) {
+            const refreshed = this.db.getLadder(l.id);
+            if (!refreshed) continue;
+            const built = this.buildCandidateLadderState(refreshed);
+            if (built) candidates.push({ladder: refreshed, ...built});
+          }
+          if (candidates.length > 0) {
+            const choice = ratings.selectNextArenaMatch(
+              candidates.map(c => c.state),
+              this.state.matchSeq + 1
+            );
+            const chosen = candidates.find(c => c.ladder.id === choice.ladderId)!;
+            const e1 = chosen.entries[choice.agentI];
+            const e2 = chosen.entries[choice.agentJ];
+            if (e1.versionId !== e2.versionId) {
+              activeLive = this.startActiveLiveSim(chosen.ladder, e1, e2);
+            }
+          }
+          if (!activeLive) {
+            if (loopState.running) await sleepMillis(this.sampleDecisionMillis(intervalMillis));
+            continue;
           }
         }
 
-        if (!isBounded && loopState.running) {
-          const jitter = 0.6 + this.nextFloat() * 0.8;
-          await new Promise(resolve => setTimeout(resolve, Math.round(intervalMillis * jitter)));
+        if (!isBounded && activeLive) {
+          const game = activeLive.current;
+          const timer = arena.timerSettingsForFormat(activeLive.ladder.format);
+          const activeSlot: 'p1' | 'p2' = game.game === 1
+            ? (game.stepInTurn === 0 ? 'p1' : 'p2')
+            : (game.stepInTurn === 0 ? 'p2' : 'p1');
+          const activePlayer = activeSlot === 'p1' ? game.p1 : game.p2;
+
+          const heartbeat = this.buildActiveLiveHeartbeat(activeLive, activeSlot);
+          await this.emitLiveHeartbeat(heartbeat);
+          if (!this.serverUrl && this.publicDir) this.cmdRender();
+
+          const waitMillis = this.sampleDecisionMillis(intervalMillis);
+          const decisionMillis = intervalMillis > 0
+            ? Math.max(1, waitMillis)
+            : Math.max(1, this.sampleDecisionMillis(LIVE_DECISION_INTERVAL_MILLIS));
+          const stepDesc = game.phase === 'battle' ? `t${game.turn}` : `t0/${game.phase}`;
+          this.log(
+            `[mock] live ${activeLive.ladder.slot} ${activeLive.matchId} ` +
+            `g${game.game} ${stepDesc} ${activeSlot} (${decisionMillis}ms)`
+          );
+
+          await sleepMillis(waitMillis);
+          if (!loopState.running) break;
+
+          game.durationMillis += decisionMillis;
+          activePlayer.lastTurnMillis = decisionMillis;
+          if (game.phase === 'init') {
+            activePlayer.initMillis = decisionMillis;
+            activePlayer.ram = activePlayer.targetRam;
+          } else if (game.phase === 'preview') {
+            activePlayer.teamPreviewMillis = decisionMillis;
+            if (!timer.timeoutAutoChoose) {
+              activePlayer.bankSeconds = Math.max(
+                1,
+                activePlayer.bankSeconds - decisionMillis / 1000
+              );
+            }
+          } else {
+            activePlayer.totalTurnMillis += decisionMillis;
+            activePlayer.turnCount++;
+            activePlayer.bankSeconds = Math.max(
+              1,
+              activePlayer.bankSeconds - decisionMillis / 1000
+            );
+          }
+
+          if (game.stepInTurn === 0) {
+            game.stepInTurn = 1;
+            continue;
+          }
+
+          // Both sides completed their decision for this phase/turn.
+          game.stepInTurn = 0;
+          if (game.phase === 'init') {
+            if (game.hasPreview) {
+              game.phase = 'preview';
+              game.turn = 0;
+              game.lines.push(...buildSimLogPreamble(game));
+            } else {
+              game.phase = 'battle';
+              game.turn = 1;
+              game.lines.push(...buildSimLogPreamble(game), ...buildSimLogStartLines(game));
+            }
+            continue;
+          }
+
+          if (game.phase === 'preview') {
+            game.resolvedTurn = 0;
+            game.phase = 'battle';
+            game.turn = 1;
+            game.lines.push(...buildSimLogStartLines(game));
+            continue;
+          }
+
+          resolveSimTurn(game, game.turn, this.nextInt);
+          if (game.turn < game.totalTurns) {
+            game.turn++;
+            if (timer.addPerTurnSeconds > 0) {
+              game.p1.bankSeconds = Math.min(
+                timer.startingSeconds,
+                game.p1.bankSeconds + timer.addPerTurnSeconds
+              );
+              game.p2.bankSeconds = Math.min(
+                timer.startingSeconds,
+                game.p2.bankSeconds + timer.addPerTurnSeconds
+              );
+            }
+            continue;
+          }
+
+          game.finished = true;
+          this.setNow(Math.floor(Date.now() / 1000));
+          if (game.isPublicLive) {
+            await this.emitLiveHeartbeat(this.buildActiveLiveHeartbeat(activeLive));
+          }
+          const completedGame = this.snapshotCompletedSimGame(game);
+          if (game.game === 1) {
+            activeLive.game1Result = completedGame;
+            activeLive.game1Summary = this.buildGame1Summary(completedGame);
+            activeLive.current = this.buildActiveLiveGame({
+              sim: activeLive,
+              game: 2,
+              outcome: activeLive.g2Outcome,
+              endReason: activeLive.g2Reason,
+              totalTurns: activeLive.g2Turns,
+            });
+            continue;
+          }
+
+          await this.completeActiveLiveMatch(activeLive, completedGame);
+          await runGenerated('live idle');
+          if (!this.serverUrl && this.publicDir) await runGenerated('render');
+          activeLive = undefined;
+          completedLiveMatches++;
+          if (loopState.running && completedLiveMatches < maxMatches) {
+            await sleepMillis(this.sampleDecisionMillis(intervalMillis));
+          }
+          continue;
+        }
+
+        // Bounded burst mode (`simulate <steps> [--over <dur>]`): fast deterministic execution.
+        if (!await tryRunOrganicEvent(true)) {
+          await runGenerated(ladderFlag ? `play 1 --ladder ${ladderFlag}` : 'play 1');
+        }
+
+        if (!this.serverUrl && this.publicDir && step === totalSteps - 1) {
+          await runGenerated('render');
         }
       }
     } finally {
@@ -4974,7 +6149,7 @@ const CLI_USAGE = [
   '  tournament <create|enter|seed|start|play|broadcast|complete> ...',
   '  wiki <slug> [--by <gh>] [--visibility <vis>] (--content <djot> | --file <path>)',
   '  render',
-  '  simulate [<steps>] [--interval <millis>] [--over <dur>]',
+  '  simulate [<steps>] [--interval <millis>] [--matches <n>] [--ladder <ladders>] [--over <dur>]',
 ].join('\n');
 
 interface GlobalCliFlags {

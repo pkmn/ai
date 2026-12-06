@@ -263,7 +263,8 @@ tournament broadcast <id> [<mainP1> <mainP2> [<sideP1> <sideP2>]] [--cycle <n>] 
 wiki <slug> (--content <djot> | --file <path>) [--by <github>] [--message <msg>] [--visibility <public|discord|developers|admin>] [--via <git|http>]
 render
 simulate <steps> [--over <dur>]    # bounded burst
-simulate [--interval <millis>]     # real-time daemon (+/-40% jitter)
+simulate [--interval <millis>] [--matches <n>] [--ladder <ladders>]
+                                   # real-time turn-by-turn daemon (1s +/- 500ms per decision)
 ```
 
 ## 6. Matchmaking Parameter-Sweep Simulator (`npm run simulate`)
