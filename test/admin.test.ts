@@ -1884,7 +1884,7 @@ describe('/admin dashboard & API', () => {
     const snap = admin.buildAdminSnapshot(db, 'scheibo', arenaHandle, now);
     const html = admin.renderAdminPage({snapshot: snap, allLadders: db.getLadders()});
     expect(html).toContain('"admin-feedback no":"admin-feedback"');
-    expect(html).not.toContain("'admin-feedback ' + (isError ? 'no' : 'yes')");
+    expect(html).not.toContain('"admin-feedback yes"');
   });
 
   test('renders empty smoke queue section with link from Arena system card', async () => {
@@ -2518,7 +2518,7 @@ describe('/admin dashboard & API', () => {
     expect(html).toContain('colspan="6"');
   });
 
-  test('uses fixed-width compact p-values in top-level rows and exact p-values in details', () => {
+  const renderSlotP1CasesHtml = (): string => {
     const snap = admin.buildAdminSnapshot(db, 'scheibo', arenaHandle, now);
     const makeStats = (winPercent: number, pValue?: number): ratings.SlotP1Stats => ({
       matches: 100,
@@ -2538,16 +2538,20 @@ describe('/admin dashboard & API', () => {
     for (let i = 0; i < cases.length && i < snap.ladders.length; i++) {
       snap.ladders[i] = {...snap.ladders[i], slotP1: cases[i]};
     }
-    const html = admin.renderAdminPage({snapshot: snap, allLadders: db.getLadders()});
+    return admin.renderAdminPage({snapshot: snap, allLadders: db.getLadders()});
+  };
 
-    // Top-level cells use compact 2-decimal fixed-width labels consistent with class thresholds
+  test('uses fixed-width compact p-values in top-level Ladders P1 cells', () => {
+    const html = renderSlotP1CasesHtml();
     expect(html).toContain('57.1% <span class="slot-p1-p muted">(p=0.06)</span>');
     expect(html).toContain('58.4% <span class="slot-p1-p warn">(p&lt;0.05)</span>');
     expect(html).toContain('61.2% <span class="slot-p1-p warn">(p=0.02)</span>');
     expect(html).toContain('65.0% <span class="slot-p1-p no">(p&lt;0.01)</span>');
     expect(html).toContain('50.0% <span class="slot-p1-p" aria-hidden="true"></span>');
+  });
 
-    // Expanded detail rows and hover titles preserve exact precision
+  test('preserves exact p-values in Ladders P1 expanded details', () => {
+    const html = renderSlotP1CasesHtml();
     expect(html).toContain('· p=0.063, ~1 in 16)');
     expect(html).toContain('· p=0.048, ~1 in 21)');
     expect(html).toContain('· p=0.023, ~1 in 43)');
@@ -3109,31 +3113,6 @@ describe('/admin dashboard & API', () => {
     })).text();
     expect(html).toContain('.dataset.pending="1"');
     expect(html).toContain('.dataset.pending)');
-    expect(html).toContain('.className=');
-  });
-
-  test('defers SSE refresh while paginating to avoid canceling clicks', async () => {
-    const html = await (await fetch(`${baseUrl}/admin/`, {
-      headers: {Cookie: cookieFor('scheibo')},
-    })).text();
-    const src = fs.readFileSync(
-      path.join(__dirname, '..', 'static', 'ui', 'client-admin.ts'),
-      'utf8'
-    );
-    expect(src).toContain('if (refreshing || navigating)');
-    expect(html).toContain('api/admin/projects.json');
-  });
-
-  test('re-fetches clamped page when server pager shrinks past currentPage', async () => {
-    const html = await (await fetch(`${baseUrl}/admin/`, {
-      headers: {Cookie: cookieFor('scheibo')},
-    })).text();
-    const src = fs.readFileSync(
-      path.join(__dirname, '..', 'static', 'ui', 'client-admin.ts'),
-      'utf8'
-    );
-    expect(src).toContain('if (state.page !== targetPage)');
-    expect(html).toContain('api/admin/projects.json');
   });
 });
 

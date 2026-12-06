@@ -20,6 +20,7 @@ import * as tournaments from '../server/tournaments';
 import * as wiki from '../server/wiki';
 import {syncStaticLiveBanner} from '../static/build';
 import * as battlesUi from '../static/ui/battles';
+import * as fmt from '../static/ui/format';
 import * as util from '../static/util';
 import {Fragment, h as jsx, raw, root} from '../static/util';
 import {hashTeam} from '../teams';
@@ -4791,8 +4792,11 @@ describe('JSON route parity & retired pool archives', () => {
       // Head-to-Head row for champion v2.0.0 vs metamon carries the pairwise breakdown.
       expect(fpHtml).toContain(`data-val="4" title="${fp2Tip}">4–1–1</td>`);
       // Shared isomorphic invertCategory flips WT->LT and TW->TL for both SSR and client.
-      const fmtSrc = fs.readFileSync(root('static', 'ui', 'format.tsx'), 'utf8');
-      expect(fmtSrc).toContain('export function invertCategory');
+      expect(fmt.invertCategory('WT')).toBe('LT');
+      expect(fmt.invertCategory('TW')).toBe('TL');
+      expect(fmt.invertCategory('WW')).toBe('LL');
+      expect(fmt.invertCategory('WL')).toBe('LW');
+      expect(fmt.invertCategory('TT')).toBe('TT');
 
       // High-versionId perspective (metamon > foul-play) inverts WW<->LL and WT<->TL on H2H.
       const metaHtml = await h.getText('/projects/metamon/');
@@ -5345,18 +5349,10 @@ describe('JSON route parity & retired pool archives', () => {
     expect(both).toContain('1−P2 win%');
     expect(both).toContain('Turn 1 · P1 52.0% · P2 49.0%');
     expect(both).not.toContain('no /info telemetry');
-
-    const aiUiSrc = fs.readFileSync(root('static', 'ui', 'ai-panel.tsx'), 'utf8');
-    expect(aiUiSrc).toContain("formatAiStripHead(p1Clean, opts?.p1Version, 'P1')");
-    expect(aiUiSrc).toContain("formatAiStripHead(p2Clean, opts?.p2Version, 'P2')");
-    expect(aiUiSrc).toContain('P1 win%');
-    expect(aiUiSrc).toContain('1−P2 win%');
-    expect(aiUiSrc).toContain('__pkmnAiChartHover');
-    expect(aiUiSrc).toContain('ai-chart-tip');
-    expect(aiUiSrc).not.toContain('>p1<');
-    expect(aiUiSrc).not.toContain('>p2<');
-    expect(aiUiSrc).not.toContain('p1 win%');
-    expect(aiUiSrc).not.toContain('1−p2 win%');
+    expect(both).not.toContain('>p1<');
+    expect(both).not.toContain('>p2<');
+    expect(both).not.toContain('p1 win%');
+    expect(both).not.toContain('1−p2 win%');
 
     const withoutStrip = render.renderAiPanelHtml(
       'Hydra',

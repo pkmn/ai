@@ -2,12 +2,12 @@ import * as fs from 'fs';
 import {DatabaseSync} from 'node:sqlite';
 import * as os from 'os';
 import * as path from 'path';
-import * as vm from 'vm';
 
 import {Database, estimateSideGameThinkSeconds, resolveMatchDuration} from '../db';
 import type * as ratings from '../server/ratings';
 import * as render from '../server/render';
 import * as stats from '../server/stats';
+import * as statsUi from '../static/ui/stats';
 import * as util from '../static/util';
 
 const NOW = 1_800_000_000;
@@ -1768,54 +1768,14 @@ describe('stats computation', () => {
     daily: stats.LadderThroughputDay[],
     metric: 'matches' | 'hours'
   ): string[] => {
-    const f = seedSlotP1StatsFixture();
-    try {
-      const arenaData = stats.computeArena({db: f.db, nowSeconds: NOW});
-      const html = stats.renderArenaPage({
-        data: {...arenaData, daily},
-        renderer: {
-          render: ({content}: {content: unknown}) => String(content),
-        } as unknown as Parameters<typeof stats.renderArenaPage>[0]['renderer'],
-        style: render.ARENA_STYLE,
-      });
-      const dataMatch =
-        /<script id="arena-stats-data" type="application\/json">([\s\S]*?)<\/script>/.exec(html);
-      const scriptMatch =
-        /<script id="arena-stats-data"[\s\S]*?<\/script><script>([\s\S]*?)<\/script>/.exec(html);
-      if (!dataMatch || !scriptMatch) throw new Error('Missing stats script payload');
-
-      const throughputEl = {innerHTML: '', querySelectorAll: () => []};
-      const metricRadios: Array<{value: string; listeners: Record<string, () => void>}> = [
-        {value: 'matches', listeners: {}},
-        {value: 'hours', listeners: {}},
-      ];
-      const makeRadio = (r: {value: string; listeners: Record<string, () => void>}) => ({
-        value: r.value,
-        addEventListener: (ev: string, fn: () => void) => { r.listeners[ev] = fn; },
-      });
-      const dataEl = {textContent: dataMatch[1]};
-      const documentStub = {
-        getElementById: (id: string) => {
-          if (id === 'arena-stats-data') return dataEl;
-          if (id === 'throughput-svg') return throughputEl;
-          return null;
-        },
-        querySelectorAll: (sel: string) => {
-          if (sel === 'input[name="tp-metric"]') return metricRadios.map(makeRadio);
-          return [];
-        },
-        addEventListener: () => {},
-      };
-      vm.runInNewContext(scriptMatch[1], {
-        document: documentStub,
-        window: {addEventListener: () => {}},
-      });
-      if (metric === 'hours') metricRadios[1].listeners.change?.();
-      return [...throughputEl.innerHTML.matchAll(/text-anchor="end"[^>]*>([^<]+)<\/text>/g)]
-        .map(m => m[1]);
-    } finally {
-      f.close();
-    }
+    const {node} = statsUi.renderThroughputChartNode({
+      daily,
+      ladders: [{slot: 'rby', name: 'RBY', color: '#4c9aff'}],
+      metric,
+      range: 30,
+    });
+    return [...String(node).matchAll(/text-anchor="end"[^>]*>([^<]+)<\/text>/g)]
+      .map(m => m[1]);
   };
 
   test('caps Wall Hours throughput Y-axis at 24h for near-full days', () => {
