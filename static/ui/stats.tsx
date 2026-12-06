@@ -42,8 +42,8 @@ export interface ArenaStatsPayload {
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-export function formatStatsDay(sec: number): string {
-  const d = new Date(sec * 1000);
+export function formatStatsDay(seconds: number): string {
+  const d = new Date(seconds * 1000);
   return `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}`;
 }
 
@@ -273,8 +273,8 @@ export function renderScatterChartNode(opts: {
   const maxElo = Math.ceil((Math.max(...elos) + 60) / 100) * 100;
   const logSpan = Math.max(0.01, maxLog - minLog);
   const eloSpan = Math.max(1, maxElo - minElo);
-  const xOf = (ms: number) => {
-    const frac = (Math.log10(Math.max(minMillis, ms)) - minLog) / logSpan;
+  const xOf = (millis: number) => {
+    const frac = (Math.log10(Math.max(minMillis, millis)) - minLog) / logSpan;
     return Math.max(padL, Math.min(padL + plotW, padL + frac * plotW));
   };
   const yOf = (elo: number) => padT + plotH - ((elo - minElo) / eloSpan) * plotH;
@@ -296,7 +296,7 @@ export function renderScatterChartNode(opts: {
   const eloTicks: number[] = [];
   for (let e = minElo; e <= maxElo; e += eloStep) eloTicks.push(e);
 
-  const msTicks = [1, 2, 5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000]
+  const millisTicks = [1, 2, 5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000]
     .filter(v => v >= minMillis && v <= maxMillis);
 
   const placed = pts.map(p => {
@@ -395,8 +395,8 @@ export function renderScatterChartNode(opts: {
             </>
           );
         })}
-        {msTicks.map(ms => {
-          const x = xOf(ms);
+        {millisTicks.map(millis => {
+          const x = xOf(millis);
           return (
             <>
               <line
@@ -415,7 +415,7 @@ export function renderScatterChartNode(opts: {
                 fill='currentColor'
                 fillOpacity='0.55'
               >
-                {ms}ms
+                {millis}ms
               </text>
             </>
           );

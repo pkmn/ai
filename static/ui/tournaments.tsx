@@ -990,13 +990,15 @@ export function renderTournamentLiveGameRow(opts: {
 export function renderTournamentCompletedGameRowPair(opts: {
   game: TournamentGameDisplay;
   bestOf: number;
-  nowSec: number;
+  nowSeconds: number;
   resolveHref: fmt.AgentHrefResolver;
   gameLogUrls?: ReadonlyArray<string | undefined>;
   hidden?: boolean;
   humanize?: (packed: string) => string;
 }): Child {
-  const {game: g, bestOf, nowSec, resolveHref, gameLogUrls, hidden = false, humanize} = opts;
+  const {
+    game: g, bestOf, nowSeconds, resolveHref, gameLogUrls, hidden = false, humanize,
+  } = opts;
   const codePrefix = g.stage === 'Superfinal' ? 'SF' : 'RR';
   const codeNum = g.stage === 'Superfinal' ? g.matchupGame : g.cycle;
   const gameCode = `${codePrefix}${codeNum}`;
@@ -1004,7 +1006,7 @@ export function renderTournamentCompletedGameRowPair(opts: {
   const p1Href = resolveHref(g.p1.slug, g.p1.name);
   const p2Href = resolveHref(g.p2.slug, g.p2.name);
   const completedAt = g.completedAt ?? 0;
-  const rel = fmt.formatRelativeTime(nowSec, completedAt);
+  const rel = fmt.formatRelativeTime(nowSeconds, completedAt);
   return (
     <>
       <tr

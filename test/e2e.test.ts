@@ -4696,8 +4696,8 @@ describe('mock scenarios & E2E lifecycle', () => {
         ladderId: string,
         p1: number,
         p2: number,
-        p1Ms: number,
-        p2Ms: number
+        p1Millis: number,
+        p2Millis: number
       ) => {
         db.recordCompletedMatch({
           match: {
@@ -4721,10 +4721,10 @@ describe('mock scenarios & E2E lifecycle', () => {
             p1Game2BankSeconds: 138,
             p2Game1BankSeconds: 135,
             p2Game2BankSeconds: 132,
-            p1Game1MeanTurnMillis: p1Ms,
-            p1Game2MeanTurnMillis: p1Ms,
-            p2Game1MeanTurnMillis: p2Ms,
-            p2Game2MeanTurnMillis: p2Ms,
+            p1Game1MeanTurnMillis: p1Millis,
+            p1Game2MeanTurnMillis: p1Millis,
+            p2Game1MeanTurnMillis: p2Millis,
+            p2Game2MeanTurnMillis: p2Millis,
             completedAt: nowSeconds - 60,
           },
         });

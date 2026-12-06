@@ -1391,7 +1391,7 @@ function renderRecentMatchesPane(opts: {
             agentSlug,
             ladderHash,
             resolveHref,
-            nowSec,
+            nowSeconds: nowSec,
             hidden: idx >= util.TABLE_PAGE_SIZE,
           }))
         )}

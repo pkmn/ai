@@ -481,11 +481,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const buildCompletedGameRowEl = (
     g: tour.TournamentGameDisplay,
-    nowSec: number
+    nowSeconds: number
   ): [HTMLTableRowElement, HTMLTableRowElement] => {
     const tmp = document.createElement('tbody');
     tmp.innerHTML = String(
-      tour.renderTournamentCompletedGameRowPair({game: g, bestOf, nowSec, resolveHref})
+      tour.renderTournamentCompletedGameRowPair({game: g, bestOf, nowSeconds, resolveHref})
     );
     return [tmp.children[0] as HTMLTableRowElement, tmp.children[1] as HTMLTableRowElement];
   };
@@ -628,13 +628,13 @@ document.addEventListener('DOMContentLoaded', () => {
         completedGames = data.total;
         renderArchiveMeta();
       }
-      const nowSec = Math.floor(Date.now() / 1000);
+      const nowSeconds = Math.floor(Date.now() / 1000);
       const frag = document.createDocumentFragment();
       for (const tb of pageLive) frag.appendChild(buildLiveGameRowEl(tb));
       const fetched = Array.isArray(data.games) ? data.games : [];
       const fetchedParts: string[] = [];
       for (const g of fetched) {
-        const pair = buildCompletedGameRowEl(g, nowSec);
+        const pair = buildCompletedGameRowEl(g, nowSeconds);
         if (gamesPage === 1) fetchedParts.push(pair[0].outerHTML, pair[1].outerHTML);
         frag.appendChild(pair[0]);
         frag.appendChild(pair[1]);
@@ -720,8 +720,8 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     const emptyRow = gamesTbody.querySelector('.empty-row');
     if (emptyRow) emptyRow.remove();
-    const nowSec = Math.floor(Date.now() / 1000);
-    const pair = buildCompletedGameRowEl(g, nowSec);
+    const nowSeconds = Math.floor(Date.now() / 1000);
+    const pair = buildCompletedGameRowEl(g, nowSeconds);
     let anchor = gamesTbody.firstElementChild;
     while (anchor?.classList.contains('live-game-row')) {
       anchor = anchor.nextElementSibling;

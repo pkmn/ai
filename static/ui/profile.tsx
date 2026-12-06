@@ -47,7 +47,7 @@ export function renderProfileMatchRowPair(opts: {
   activeVersion?: string;
   ladderHash: string;
   resolveHref: fmt.AgentHrefResolver;
-  nowSec: number;
+  nowSeconds: number;
   expanded?: boolean;
   hidden?: boolean;
 }): Child {
@@ -57,7 +57,7 @@ export function renderProfileMatchRowPair(opts: {
     activeVersion = 'all',
     ladderHash,
     resolveHref,
-    nowSec,
+    nowSeconds,
     expanded = false,
     hidden = false,
   } = opts;
@@ -79,7 +79,7 @@ export function renderProfileMatchRowPair(opts: {
   }
 
   const oppHref = resolveHref(oppSide.slug, oppSide.name, ladderHash);
-  const rel = fmt.formatRelativeTime(nowSec, m.completedAt);
+  const rel = fmt.formatRelativeTime(nowSeconds, m.completedAt);
   const rowClasses = ['battle-row'];
   if (expanded) rowClasses.push('expanded');
   if (hidden) rowClasses.push('hide');

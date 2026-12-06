@@ -2325,7 +2325,7 @@ export function renderLivePanelInner(
 ): util.Child {
   return battlesUi.renderLivePanelInnerNode({
     liveDoc,
-    nowSec,
+    nowSeconds: nowSec,
     resolveHref: (slug, name, ladderHash) => resolveAgentHref(links, slug, name, ladderHash),
     ladderMeta,
     matchIdHref: opts.matchIdHref,
@@ -2451,7 +2451,7 @@ function renderBattlesPage(opts: {
   ) : (
     historyMatches.map(m => battlesUi.renderBattleHistoryRowPair({
       match: m,
-      nowSec,
+      nowSeconds: nowSec,
       resolveHref: (slug, name, ladderHash) => resolveAgentHref(links, slug, name, ladderHash),
       ladderMeta,
     }))

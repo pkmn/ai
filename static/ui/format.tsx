@@ -152,8 +152,8 @@ export function formatElapsedSeconds(seconds: number): string {
   return `${rem}s`;
 }
 
-export function formatRelativeTime(nowSec: number, completedAt: number): string {
-  const diff = Math.max(0, nowSec - completedAt);
+export function formatRelativeTime(nowSeconds: number, completedAt: number): string {
+  const diff = Math.max(0, nowSeconds - completedAt);
   if (diff < 60) return `${diff}s ago`;
   if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
   if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
@@ -1013,12 +1013,12 @@ export async function postJson<T extends Record<string, unknown> = Record<string
 
 export function refreshRelativeTimestamps(
   rootEl: ParentNode | null | undefined,
-  nowSec = Math.floor(Date.now() / 1000)
+  nowSeconds = Math.floor(Date.now() / 1000)
 ): void {
   if (!rootEl) return;
   rootEl.querySelectorAll('td[data-ts]').forEach(td => {
     const ts = Number(td.getAttribute('data-ts'));
-    if (Number.isFinite(ts) && ts > 0) td.textContent = formatRelativeTime(nowSec, ts);
+    if (Number.isFinite(ts) && ts > 0) td.textContent = formatRelativeTime(nowSeconds, ts);
   });
 }
 

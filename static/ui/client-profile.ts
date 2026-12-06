@@ -108,7 +108,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const renderMatchesList = (
     tbody: HTMLElement | null,
     matches: readonly arena.BattleHistoryEntry[],
-    nowSec: number
+    nowSeconds: number
   ) => {
     if (!tbody) return;
     if (!matches || matches.length === 0) {
@@ -131,7 +131,7 @@ document.addEventListener('DOMContentLoaded', () => {
         activeVersion: curVer,
         ladderHash,
         resolveHref,
-        nowSec,
+        nowSeconds,
         expanded: false,
       })
     )).join('');

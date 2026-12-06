@@ -631,7 +631,7 @@ document.addEventListener('DOMContentLoaded', () => {
   let lastHbAt = sysCards?.dataset.heartbeatAt ? Number(sysCards.dataset.heartbeatAt) : NaN;
   let lastAuditAt = sysCards?.dataset.auditAt ? Number(sysCards.dataset.auditAt) : NaN;
   let lastRegAt = regSection?.dataset.checkedAt ? Number(regSection.dataset.checkedAt) : NaN;
-  let clockOffsetSec = sysCards?.dataset.generatedAt
+  let clockOffsetSeconds = sysCards?.dataset.generatedAt
     ? Number(sysCards.dataset.generatedAt) - Math.floor(Date.now() / 1000)
     : 0;
   let liveMeta: AdminLiveMeta | undefined;
@@ -646,22 +646,22 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   const tickAges = () => {
-    const nowSec = Math.floor(Date.now() / 1000) + clockOffsetSec;
+    const nowSeconds = Math.floor(Date.now() / 1000) + clockOffsetSeconds;
     const hbEl = document.getElementById('admin-hb-age');
     if (hbEl && Number.isFinite(lastHbAt)) {
-      const ageSec = Math.max(0, nowSec - lastHbAt);
-      hbEl.textContent = `${formatAge(ageSec)} ago`;
-      hbEl.className = ageSec > 900 ? 'no' : 'yes';
+      const ageSeconds = Math.max(0, nowSeconds - lastHbAt);
+      hbEl.textContent = `${formatAge(ageSeconds)} ago`;
+      hbEl.className = ageSeconds > 900 ? 'no' : 'yes';
     }
     const auditEl = document.getElementById('admin-audit-age');
     if (auditEl && Number.isFinite(lastAuditAt)) {
-      const ageSec = Math.max(0, nowSec - lastAuditAt);
-      auditEl.textContent = `${formatAge(ageSec)} ago`;
+      const ageSeconds = Math.max(0, nowSeconds - lastAuditAt);
+      auditEl.textContent = `${formatAge(ageSeconds)} ago`;
     }
     const regEl = document.getElementById('admin-reg-age');
     if (regEl && Number.isFinite(lastRegAt)) {
-      const ageSec = Math.max(0, nowSec - lastRegAt);
-      regEl.textContent = `${formatAge(ageSec)} ago`;
+      const ageSeconds = Math.max(0, nowSeconds - lastRegAt);
+      regEl.textContent = `${formatAge(ageSeconds)} ago`;
     }
     if (liveMeta && laddersTbody) {
       const livePanel = laddersTbody.querySelector(
@@ -670,17 +670,17 @@ document.addEventListener('DOMContentLoaded', () => {
       if (livePanel) {
         const liveHbEl = livePanel.querySelector('#hb-age');
         if (liveHbEl && typeof liveMeta.updatedAt === 'number') {
-          liveHbEl.textContent = `${Math.max(0, nowSec - liveMeta.updatedAt)}s`;
+          liveHbEl.textContent = `${Math.max(0, nowSeconds - liveMeta.updatedAt)}s`;
         }
         const liveElapsedEl = livePanel.querySelector('#live-elapsed');
         if (liveElapsedEl && typeof liveMeta.startedAt === 'number' && liveMeta.startedAt > 0) {
           liveElapsedEl.textContent = fmt.formatElapsedSeconds(
-            Math.max(0, nowSec - liveMeta.startedAt)
+            Math.max(0, nowSeconds - liveMeta.startedAt)
           );
         }
         if (liveMeta.activeSlot) {
           const key = liveMeta.activeSlot;
-          const dt = Math.max(0, nowSec - liveMeta.turnStartedAt);
+          const dt = Math.max(0, nowSeconds - liveMeta.turnStartedAt);
           const turnEl = livePanel.querySelector(`#turn-${key}`);
           const bankEl = livePanel.querySelector(`#bank-${key}`);
           const isVgcPreview =
@@ -704,7 +704,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const epoch = Number(el.dataset.ageEpoch);
         if (!Number.isFinite(epoch)) return;
         const suffix = el.dataset.ageSuffix || '';
-        el.textContent = `${formatAge(Math.max(0, nowSec - epoch))}${suffix}`;
+        el.textContent = `${formatAge(Math.max(0, nowSeconds - epoch))}${suffix}`;
       });
     }
   };
@@ -773,7 +773,7 @@ document.addEventListener('DOMContentLoaded', () => {
       ? {
         updatedAt: typeof liveUpdatedAt === 'number'
           ? liveUpdatedAt
-          : Math.floor(Date.now() / 1000) + clockOffsetSec,
+          : Math.floor(Date.now() / 1000) + clockOffsetSeconds,
         format: liveBattle.format,
         phase: liveBattle.phase,
         activeSlot: seatActive,
@@ -876,7 +876,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const applyRegistrations = (payload: AdminRegistrationsPayload) => {
     if (!regSection) return;
     if (typeof payload.generatedAt === 'number') {
-      clockOffsetSec = payload.generatedAt - Math.floor(Date.now() / 1000);
+      clockOffsetSeconds = payload.generatedAt - Math.floor(Date.now() / 1000);
     }
     if (typeof payload.checkedAt === 'number') {
       lastRegAt = payload.checkedAt;
@@ -896,7 +896,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const es = new EventSource('/api/admin/stream');
     fmt.onJsonEvent<AdminSystemEventPayload>(es, 'system', payload => {
       if (typeof payload.generatedAt === 'number') {
-        clockOffsetSec = payload.generatedAt - Math.floor(Date.now() / 1000);
+        clockOffsetSeconds = payload.generatedAt - Math.floor(Date.now() / 1000);
       }
       if (typeof payload.lastHeartbeatAt === 'number') {
         lastHbAt = payload.lastHeartbeatAt;
@@ -940,7 +940,7 @@ document.addEventListener('DOMContentLoaded', () => {
     });
     fmt.onJsonEvent<AdminSmokeQueuePayload>(es, 'smoke-queue', payload => {
       if (typeof payload.generatedAt === 'number') {
-        clockOffsetSec = payload.generatedAt - Math.floor(Date.now() / 1000);
+        clockOffsetSeconds = payload.generatedAt - Math.floor(Date.now() / 1000);
       }
       applySmokeQueue(payload.innerHtml, payload.queueLineHtml);
     });

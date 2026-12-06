@@ -322,12 +322,12 @@ export function battleInlineDetailHtml(
 
 export function renderBattleHistoryRowPair(opts: {
   match: arena.BattleHistoryEntry;
-  nowSec: number;
+  nowSeconds: number;
   ladderMeta: Readonly<Record<string, LadderMetaEntry>>;
   resolveHref: fmt.AgentHrefResolver;
   expanded?: boolean;
 }): Child {
-  const {match: m, nowSec, ladderMeta, resolveHref, expanded = false} = opts;
+  const {match: m, nowSeconds, ladderMeta, resolveHref, expanded = false} = opts;
   const r = fmt.renderMatchOutcomeDisplay(m.category);
   const mKey = ladderMeta[m.ladderId]?.key ?? ladderMeta[m.slot]?.key ?? m.slot;
   const p1Href = resolveHref(m.p1.slug, m.p1.name, mKey);
@@ -356,7 +356,7 @@ export function renderBattleHistoryRowPair(opts: {
     `${Math.round(m.p2.peakRam).toLocaleString('en-US')}M` +
     `${cpuSuffix}${gpuSuffix}${reasonSuffix}`;
 
-  const rel = fmt.formatRelativeTime(nowSec, m.completedAt);
+  const rel = fmt.formatRelativeTime(nowSeconds, m.completedAt);
   return (
     <>
       <tr
@@ -522,18 +522,18 @@ function renderLiveSlotCard(opts: {
   live: arena.LiveMatch;
   seats: LiveDisplaySeats;
   matchLabels: {p1: fmt.SideDisplayLabel; p2: fmt.SideDisplayLabel};
-  nowSec: number;
+  nowSeconds: number;
   ladderKey?: string;
   resolveHref: fmt.AgentHrefResolver;
 }): Child {
-  const {key, live, seats, matchLabels, nowSec, ladderKey, resolveHref} = opts;
+  const {key, live, seats, matchLabels, nowSeconds, ladderKey, resolveHref} = opts;
   const slotData = seats[key];
   const isInit = live.phase === 'init';
   const isPreview = live.phase === 'preview';
   const isRunning = seats.activeSlot === key;
   const otherKey = key === 'p1' ? 'p2' : 'p1';
   const timer = fmt.timerSettingsForFormat(live.format);
-  const elapsed = isRunning ? Math.max(0, nowSec - live.turnStartedAt) : 0;
+  const elapsed = isRunning ? Math.max(0, nowSeconds - live.turnStartedAt) : 0;
   const pausedTurnMax = isPreview ? timer.maxFirstTurnSeconds : timer.maxPerTurnSeconds;
   const budget = isRunning
     ? Math.round(live.turnBudgetSeconds)
@@ -673,15 +673,16 @@ export function renderLiveIdleMessage(
 
 export function renderLivePanelInnerNode(opts: {
   liveDoc: arena.LiveDocument | undefined;
-  nowSec: number;
+  nowSeconds: number;
   resolveHref: fmt.AgentHrefResolver;
   ladderMeta?: Readonly<Record<string, LadderMetaEntry>>;
   matchIdHref?: string;
   hidePickReason?: boolean;
   aiMetric?: ai.AiChartMetric;
 }): Child {
-  const {liveDoc, nowSec, resolveHref, ladderMeta = {}, matchIdHref, hidePickReason, aiMetric} =
-    opts;
+  const {
+    liveDoc, nowSeconds, resolveHref, ladderMeta = {}, matchIdHref, hidePickReason, aiMetric,
+  } = opts;
   if (!liveDoc?.live || liveDoc.stale) {
     return (
       <div className='live-idle muted'>
@@ -691,7 +692,7 @@ export function renderLivePanelInnerNode(opts: {
   }
 
   const l = liveDoc.live;
-  const hbAge = Math.max(0, nowSec - liveDoc.updatedAt);
+  const hbAge = Math.max(0, nowSeconds - liveDoc.updatedAt);
   const liveLadder = ladderMeta[l.ladderId] ?? (l.slot ? ladderMeta[l.slot] : undefined);
   const liveKey = liveLadder?.key ?? l.slot;
   const seats = liveDisplaySeats(l);
@@ -733,7 +734,7 @@ export function renderLivePanelInnerNode(opts: {
             <>
               <span {...fmt.localizedTitle([{prefix: 'Started ', epoch: l.startedAt}])}>
                 Elapsed <tt id='live-elapsed'>
-                  {fmt.formatElapsedSeconds(Math.max(0, nowSec - l.startedAt))}
+                  {fmt.formatElapsedSeconds(Math.max(0, nowSeconds - l.startedAt))}
                 </tt>
               </span>
               {' · '}
@@ -745,10 +746,10 @@ export function renderLivePanelInnerNode(opts: {
       {renderLiveGame1Summary(l, matchLabels, liveKey, resolveHref)}
       <div className='slots-grid'>
         {renderLiveSlotCard({
-          key: 'p1', live: l, seats, matchLabels, nowSec, ladderKey: liveKey, resolveHref,
+          key: 'p1', live: l, seats, matchLabels, nowSeconds, ladderKey: liveKey, resolveHref,
         })}
         {renderLiveSlotCard({
-          key: 'p2', live: l, seats, matchLabels, nowSec, ladderKey: liveKey, resolveHref,
+          key: 'p2', live: l, seats, matchLabels, nowSeconds, ladderKey: liveKey, resolveHref,
         })}
       </div>
       {liveAiHtml ? (

@@ -155,12 +155,12 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const renderMatchPairElements = (
     m: arena.BattleHistoryEntry,
-    nowSec: number,
+    nowSeconds: number,
     expanded: boolean
   ): [HTMLTableRowElement, HTMLTableRowElement] => {
     const tmp = document.createElement('tbody');
     tmp.innerHTML = String(
-      battles.renderBattleHistoryRowPair({match: m, nowSec, ladderMeta, resolveHref, expanded})
+      battles.renderBattleHistoryRowPair({match: m, nowSeconds, ladderMeta, resolveHref, expanded})
     );
     const tr = tmp.children[0] as HTMLTableRowElement;
     const detailTr = tmp.children[1] as HTMLTableRowElement;
@@ -189,8 +189,8 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   };
 
-  const refreshTimestamps = (nowSec: number) => {
-    fmt.refreshRelativeTimestamps(tbody, nowSec);
+  const refreshTimestamps = (nowSeconds: number) => {
+    fmt.refreshRelativeTimestamps(tbody, nowSeconds);
   };
 
   const shouldDeferMatch = (m: arena.BattleHistoryEntry | undefined): boolean => Boolean(
@@ -213,7 +213,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   };
 
-  const prependMatchIfVisible = (m: arena.BattleHistoryEntry | undefined, nowSec: number) => {
+  const prependMatchIfVisible = (m: arena.BattleHistoryEntry | undefined, nowSeconds: number) => {
     if (!m?.id) return;
     if (shouldDeferMatch(m)) {
       if (!deferredMatches.some(existing => existing.id === m.id)) {
@@ -257,7 +257,7 @@ document.addEventListener('DOMContentLoaded', () => {
         newerCount++;
       }
       if (newerCount < pageSize) {
-        const pair = renderMatchPairElements(m, nowSec, false);
+        const pair = renderMatchPairElements(m, nowSeconds, false);
         if (beforeRow) {
           tbody.insertBefore(pair[1], beforeRow);
           tbody.insertBefore(pair[0], pair[1]);
@@ -270,15 +270,15 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   };
 
-  const flushDeferredMatches = (nowSec: number) => {
+  const flushDeferredMatches = (nowSeconds: number) => {
     if (deferredMatches.length === 0) return;
     const pending = deferredMatches;
     deferredMatches = [];
     for (const m of pending) {
-      prependMatchIfVisible(m, nowSec);
+      prependMatchIfVisible(m, nowSeconds);
     }
     refreshCurrentPagerCount();
-    refreshTimestamps(nowSec);
+    refreshTimestamps(nowSeconds);
   };
 
   const renderFocusLockedLive = () => {
@@ -318,7 +318,7 @@ document.addEventListener('DOMContentLoaded', () => {
     renderFocusLockedLive();
   };
 
-  const renderLive = (nowSec: number) => {
+  const renderLive = (nowSeconds: number) => {
     if (!livePanel) return;
     if (!state.live || state.stale) {
       if (!state.stale && shownLive && (replayLocked || viewerLoaded)) {
@@ -329,9 +329,9 @@ document.addEventListener('DOMContentLoaded', () => {
       clearLiveViewer();
       if (livePanelWrap) livePanelWrap.classList.remove('replay-locked');
       livePanel.innerHTML = String(
-        battles.renderLivePanelInnerNode({liveDoc: state, nowSec, resolveHref, ladderMeta})
+        battles.renderLivePanelInnerNode({liveDoc: state, nowSeconds, resolveHref, ladderMeta})
       );
-      flushDeferredMatches(nowSec);
+      flushDeferredMatches(nowSeconds);
       return;
     }
 
@@ -367,7 +367,7 @@ document.addEventListener('DOMContentLoaded', () => {
       return;
     } else {
       clearLiveViewer();
-      flushDeferredMatches(nowSec);
+      flushDeferredMatches(nowSeconds);
     }
 
     if (livePanelWrap) livePanelWrap.classList.remove('replay-locked');
@@ -376,7 +376,7 @@ document.addEventListener('DOMContentLoaded', () => {
     livePanel.innerHTML = String(
       battles.renderLivePanelInnerNode({
         liveDoc: state,
-        nowSec,
+        nowSeconds,
         resolveHref,
         ladderMeta,
         aiMetric: liveAiMetric,
@@ -385,7 +385,7 @@ document.addEventListener('DOMContentLoaded', () => {
   };
 
   const returnToLive = (forceSeekEnd = false) => {
-    const nowSec = Math.floor(Date.now() / 1000);
+    const nowSeconds = Math.floor(Date.now() / 1000);
     const prevMatchId = shownLive?.matchId;
     replayLocked = false;
     if (!state.stale && hasViewerLines(state.live) && state.live) {
@@ -395,8 +395,8 @@ document.addEventListener('DOMContentLoaded', () => {
     } else {
       clearLiveViewer();
     }
-    flushDeferredMatches(nowSec);
-    renderLive(nowSec);
+    flushDeferredMatches(nowSeconds);
+    renderLive(nowSeconds);
   };
 
   const needsReturnToLive = (): boolean => {
@@ -452,7 +452,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   viewer.bindBattleTableInteractions(tbody);
 
-  const renderHistoryList = (matches: readonly arena.BattleHistoryEntry[], nowSec: number) => {
+  const renderHistoryList = (matches: readonly arena.BattleHistoryEntry[], nowSeconds: number) => {
     if (!tbody) return;
     const expandedIds = new Set<string>();
     tbody.querySelectorAll('tr.battle-row.expanded').forEach(r => {
@@ -466,7 +466,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     const frag = document.createDocumentFragment();
     for (const m of matches) {
-      const pair = renderMatchPairElements(m, nowSec, expandedIds.has(m.id));
+      const pair = renderMatchPairElements(m, nowSeconds, expandedIds.has(m.id));
       frag.appendChild(pair[0]);
       frag.appendChild(pair[1]);
     }
@@ -478,10 +478,10 @@ document.addEventListener('DOMContentLoaded', () => {
     currentFmt = slotFmt;
     currentPage = page;
     const seq = ++fetchSeq;
-    const nowSec = Math.floor(Date.now() / 1000);
+    const nowSeconds = Math.floor(Date.now() / 1000);
 
     if (slotFmt === 'all' && page === 1 && Array.isArray(state.recentMatches)) {
-      renderHistoryList(state.recentMatches, nowSec);
+      renderHistoryList(state.recentMatches, nowSeconds);
       refreshCurrentPagerCount();
       if (scrollHistory) document.getElementById('history')?.scrollIntoView();
       return;
@@ -520,7 +520,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const filtered = slotFmt === 'all'
           ? state.recentMatches
           : state.recentMatches.filter(m => m.slot === slotFmt);
-        renderHistoryList(filtered, nowSec);
+        renderHistoryList(filtered, nowSeconds);
         const fallbackTotal = state.countsBySlot?.[slotFmt] !== undefined
           ? Math.max(0, state.countsBySlot[slotFmt] - deferredCountFor(slotFmt))
           : filtered.length;
@@ -619,22 +619,22 @@ document.addEventListener('DOMContentLoaded', () => {
   let tickCount = 0;
   setInterval(() => {
     tickCount++;
-    const nowSec = Math.floor(Date.now() / 1000);
+    const nowSeconds = Math.floor(Date.now() / 1000);
     const hbEl = document.getElementById('hb-age');
-    if (hbEl) hbEl.textContent = `${Math.max(0, nowSec - state.updatedAt)}s`;
+    if (hbEl) hbEl.textContent = `${Math.max(0, nowSeconds - state.updatedAt)}s`;
     const elEl = document.getElementById('live-elapsed');
     if (
       elEl && !replayLocked && state.live && !state.stale &&
       typeof state.live.startedAt === 'number' && state.live.startedAt > 0
     ) {
-      elEl.textContent = fmt.formatElapsedSeconds(Math.max(0, nowSec - state.live.startedAt));
+      elEl.textContent = fmt.formatElapsedSeconds(Math.max(0, nowSeconds - state.live.startedAt));
     }
     if (!replayLocked && state.live && !state.stale && state.live.activeSlot) {
       const seats = battles.liveDisplaySeats(state.live);
       const key = seats.activeSlot;
       const slot = key ? seats[key] : undefined;
       if (slot && key) {
-        const dt = Math.max(0, nowSec - state.live.turnStartedAt);
+        const dt = Math.max(0, nowSeconds - state.live.turnStartedAt);
         const turnEl = document.getElementById(`turn-${key}`);
         const bankEl = document.getElementById(`bank-${key}`);
         const timer = fmt.timerSettingsForFormat(state.live.format);
@@ -645,7 +645,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
       }
     }
-    if (tickCount % 15 === 0) refreshTimestamps(nowSec);
+    if (tickCount % 15 === 0) refreshTimestamps(nowSeconds);
   }, 1000);
 
   const syncRestartBanner = () => {
@@ -685,7 +685,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!next) return;
     const shouldCatchUp = catchUpNextSnapshot;
     catchUpNextSnapshot = false;
-    const nowSec = Math.floor(Date.now() / 1000);
+    const nowSeconds = Math.floor(Date.now() / 1000);
     const prevKey = liveKey(state);
     const nextKey = liveKey(next);
     state = next;
@@ -693,16 +693,16 @@ document.addEventListener('DOMContentLoaded', () => {
     if (shouldCatchUp && needsReturnToLive()) {
       returnToLive(true);
     } else {
-      if (prevKey !== nextKey) renderLive(nowSec);
+      if (prevKey !== nextKey) renderLive(nowSeconds);
       if (shouldCatchUp) catchUpAfterBackground();
     }
     if (Array.isArray(next.recentMatches) && next.recentMatches.length > 0) {
       for (let i = next.recentMatches.length - 1; i >= 0; i--) {
-        prependMatchIfVisible(next.recentMatches[i], nowSec);
+        prependMatchIfVisible(next.recentMatches[i], nowSeconds);
       }
     }
     refreshCurrentPagerCount();
-    refreshTimestamps(nowSec);
+    refreshTimestamps(nowSeconds);
   };
 
   if (typeof EventSource !== 'undefined') {
@@ -714,22 +714,22 @@ document.addEventListener('DOMContentLoaded', () => {
     });
     fmt.onJsonEvent<arena.LiveDocument>(es, 'snapshot', applySnapshot);
     fmt.onJsonEvent<Partial<arena.LiveDocument>>(es, 'live', data => {
-      const nowSec = Math.floor(Date.now() / 1000);
-      state.updatedAt = data.updatedAt || nowSec;
+      const nowSeconds = Math.floor(Date.now() / 1000);
+      state.updatedAt = data.updatedAt || nowSeconds;
       state.stale = Boolean(data.stale);
       state.restarting = !state.stale && Boolean(data.restarting);
       state.smokeTesting = state.stale ? undefined : data.smokeTesting;
       state.live = state.stale ? undefined : data.live;
       state.runningTournament = data.runningTournament;
       syncRestartBanner();
-      renderLive(nowSec);
+      renderLive(nowSeconds);
     });
     fmt.onJsonEvent<Partial<arena.LiveDocument> & {match?: arena.BattleHistoryEntry}>(
       es,
       'match',
       data => {
-        const nowSec = Math.floor(Date.now() / 1000);
-        state.updatedAt = data.updatedAt || nowSec;
+        const nowSeconds = Math.floor(Date.now() / 1000);
+        state.updatedAt = data.updatedAt || nowSeconds;
         state.stale = Boolean(data.stale);
         state.restarting = !state.stale && Boolean(data.restarting);
         state.smokeTesting = state.stale ? undefined : data.smokeTesting;
@@ -738,10 +738,10 @@ document.addEventListener('DOMContentLoaded', () => {
         if (data.totalMatches !== undefined) state.totalMatches = data.totalMatches;
         if (data.countsBySlot) state.countsBySlot = data.countsBySlot;
         syncRestartBanner();
-        renderLive(nowSec);
-        if (data.match) prependMatchIfVisible(data.match, nowSec);
+        renderLive(nowSeconds);
+        if (data.match) prependMatchIfVisible(data.match, nowSeconds);
         refreshCurrentPagerCount();
-        refreshTimestamps(nowSec);
+        refreshTimestamps(nowSeconds);
       }
     );
   } else {
