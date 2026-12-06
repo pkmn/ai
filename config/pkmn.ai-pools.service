@@ -13,6 +13,7 @@ UMask=0077
 Nice=15
 IOSchedulingClass=idle
 MemoryMax=1536M
+TimeoutStartSec=30m
 NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectSystem=strict

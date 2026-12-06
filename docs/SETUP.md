@@ -183,8 +183,8 @@ In the [Discord Developer Portal](https://discord.com/developers/applications/68
 ```sh
 install -d -o pkmn -g pkmn -m 0700 /var/lib/pkmn /var/lib/pkmn/keys
 su - pkmn -c 'git clone git@github.com:pkmn/wiki.git /home/pkmn/ai/wiki'
-# Generate a write deploy key for `pkmn/teams` (`pkmn.ai-teams.service`) and register `.pub` on GitHub:
-ssh-keygen -t ed25519 -N "" -C "pkmn.ai-teams" -f /var/lib/pkmn/keys/pkmn-teams-deploy
+# Generate an RSA-4096 write deploy key for `pkmn/teams` (`pkmn.ai-teams.service`) and register `.pub` on GitHub:
+ssh-keygen -t rsa -b 4096 -N "" -C "pkmn.ai-teams" -f /var/lib/pkmn/keys/pkmn-teams-deploy
 chown pkmn:pkmn /var/lib/pkmn/keys/pkmn-teams-deploy /var/lib/pkmn/keys/pkmn-teams-deploy.pub
 ```
 
