@@ -3,12 +3,15 @@ import * as fs from 'fs';
 import * as http from 'http';
 import * as os from 'os';
 import * as path from 'path';
+import {pathToFileURL} from 'url';
 import * as zlib from 'zlib';
 
 import polka from 'polka';
 
+import * as redditFeed from '../arena/scripts/fetch-reddit-feed';
 import * as dbMod from '../db';
 import * as account from '../server/account';
+import * as arena from '../server/arena';
 import * as auth from '../server/auth';
 import * as serverTeams from '../server/teams';
 import * as util from '../static/util';
@@ -593,3 +596,93 @@ describeWithReconstruct(
     });
   }
 );
+
+describe('Reddit RSS relay (maintenance -> /api/arena/reddit-feed)', () => {
+  test('POST /api/arena/reddit-feed enforces Bearer auth and writes reddit-feed.json', async () => {
+    const tmpDir = makeTempDir('pkmn-reddit-feed-');
+    const db = new dbMod.Database(':memory:');
+    const app = polka();
+    arena.register(app, {
+      db,
+      arenaSecret: 'secret-token',
+      poolsDir: path.join(tmpDir, 'pools'),
+    });
+    const server = http.createServer((req, res) => app.handler(req as any, res));
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const {port} = server.address() as {port: number};
+    const url = `http://127.0.0.1:${port}/api/arena/reddit-feed`;
+
+    try {
+      const unauth = await fetch(url, {
+        method: 'POST',
+        headers: {'content-type': 'application/json'},
+        body: JSON.stringify({entries: []}),
+      });
+      expect(unauth.status).toBe(401);
+
+      const bad = await fetch(url, {
+        method: 'POST',
+        headers: {
+          authorization: 'Bearer secret-token',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({entries: 'not-an-array'}),
+      });
+      expect(bad.status).toBe(400);
+
+      const payload = {
+        fetchedAt: '2026-12-06T10:00:00Z',
+        entries: [{
+          source: 'r/VGC',
+          fallback: 'gen9vgc2025regi',
+          title: 'Reg M-D sample',
+          link: 'https://www.reddit.com/r/VGC/comments/abc123/reg_md/',
+          date: '2026-12-06T09:00:00Z',
+          pasteIds: ['0123456789abcdef'],
+        }],
+      };
+      const ok = await fetch(url, {
+        method: 'POST',
+        headers: {
+          authorization: 'Bearer secret-token',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify(payload),
+      });
+      expect(ok.status).toBe(200);
+      expect(await ok.json()).toEqual({ok: true, count: 1});
+
+      const saved = JSON.parse(
+        fs.readFileSync(path.join(tmpDir, 'pools', 'pkmn', 'state', 'reddit-feed.json'), 'utf8')
+      );
+      expect(saved).toEqual(payload);
+    } finally {
+      await new Promise<void>(resolve => server.close(() => resolve()));
+      db.close();
+      fs.rmSync(tmpDir, {recursive: true, force: true});
+    }
+  });
+
+  test('parseRedditRssEntries extracts title, link, published date, and pokepast IDs', () => {
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <entry>
+    <title>Reg M-D Team &amp; Guide</title>
+    <link href="https://www.reddit.com/r/VGC/comments/xyz999/reg_md/"/>
+    <published>2026-12-05T18:30:00+00:00</published>
+    <content type="html">&lt;a href="https://pokepast.es/0123456789ABCDEF"&gt;paste&lt;/a&gt;
+      and https://pokepast.es/fedcba9876543210</content>
+  </entry>
+</feed>`;
+    expect(redditFeed.parseRedditRssEntries(xml, 'r/VGC', 'gen9vgc2025regi')).toEqual([
+      {
+        source: 'r/VGC',
+        fallback: 'gen9vgc2025regi',
+        title: 'Reg M-D Team & Guide',
+        link: 'https://www.reddit.com/r/VGC/comments/xyz999/reg_md/',
+        date: '2026-12-05T18:30:00+00:00',
+        pasteIds: ['0123456789abcdef', 'fedcba9876543210'],
+      },
+    ]);
+  });
+});
