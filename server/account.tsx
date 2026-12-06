@@ -787,18 +787,19 @@ function renderHistorySection(
               </>
             );
           } else {
+            const diagLinks = renderDiagnosticLinks(v.diagnostics, ladderNameById);
             const showInlineError = Boolean(v.smokeError) && (
-              v.smokeStatus === 'quarantined' || !v.diagnostics?.length
+              v.smokeStatus === 'quarantined' || !diagLinks
             );
             smokeCell = (
               <>
                 {v.smokeStatus === 'quarantined'
-                  ? (!showInlineError && !v.diagnostics?.length
+                  ? (!showInlineError && !diagLinks
                     ? <span className='muted'>—</span>
                     : undefined)
                   : <span className='no'>FAIL</span>}
                 {showInlineError && <div className='smoke-error muted'>{v.smokeError}</div>}
-                {renderDiagnosticLinks(v.diagnostics, ladderNameById)}
+                {diagLinks}
               </>
             );
           }

@@ -40,7 +40,9 @@ interface SurveyBootstrap {
   };
 
   const updateStatus = () => {
-    setStatus(String(survey.renderSurveyStatusNode({dirty: state.dirty, saved: state.saved})));
+    setStatus(
+      String(survey.renderSurveyStatusNode({dirty: state.dirty, saved: state.saved}) ?? '')
+    );
   };
 
   const renderModsCell = (fmtId: string) => {
