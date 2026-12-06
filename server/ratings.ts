@@ -2236,11 +2236,44 @@ export function computeSlotP1Stats(counts: SlotP1Counts | undefined): SlotP1Stat
   };
 }
 
+export interface PrecisionCurveInput {
+  se: number;
+  matches?: number;
+  infoPerMatch: number;
+  matchesPerDay?: number;
+  curve?: readonly PrecisionCurvePoint[];
+  tailInfoPerMatch?: number;
+  tailMatchesPerDay?: number;
+}
+
+export function serializePrecisionCurve(
+  curve: readonly PrecisionCurvePoint[] | undefined
+): string | undefined {
+  if (!curve || curve.length <= 1) return undefined;
+  return curve.map(pt => {
+    const days = pt.estimatedDays !== undefined ? pt.estimatedDays.toFixed(2) : '';
+    return `${pt.se.toFixed(2)},${pt.matchesNeeded},${days}`;
+  }).join(';');
+}
+
+export function parsePrecisionCurve(raw: string | undefined): PrecisionCurvePoint[] {
+  if (!raw) return [];
+  return raw.split(';').map(s => {
+    const p = s.split(',');
+    const estimatedDays = p[2] === '' || p[2] === undefined ? undefined : Number(p[2]);
+    return {
+      se: Number(p[0]),
+      matchesNeeded: Number(p[1]),
+      ...(estimatedDays !== undefined && Number.isFinite(estimatedDays) ? {estimatedDays} : {}),
+    };
+  }).filter(pt => Number.isFinite(pt.se) && Number.isFinite(pt.matchesNeeded));
+}
+
 // Evaluates a custom `ci95` target against a projected precision curve (interpolating linearly in
 // Elo precision `1 / se^2` between rollout checkpoints and extrapolating past the final checkpoint
 // with the post-burst tail slope).
 export function evaluatePrecisionCurve(
-  proj: EloPrecisionProjection,
+  proj: PrecisionCurveInput,
   ci95: number,
   nowSeconds: number
 ): {matchesNeeded: number; estimatedDays?: number; estimatedAt?: number} {
@@ -2248,9 +2281,10 @@ export function evaluatePrecisionCurve(
   const targetSe = Math.max(1, ci95 / 1.96);
   if (proj.se <= targetSe) return {matchesNeeded: 0, estimatedDays: 0};
 
+  const baseMatches = proj.matches ?? 0;
   const curve = proj.curve;
   if (!curve || curve.length === 0) {
-    const matchesNeeded = projectMatchesForCi95(proj.matches, proj.se, proj.infoPerMatch, ci95);
+    const matchesNeeded = projectMatchesForCi95(baseMatches, proj.se, proj.infoPerMatch, ci95);
     const estimatedDays = proj.matchesPerDay && matchesNeeded > 0
       ? matchesNeeded / proj.matchesPerDay
       : matchesNeeded === 0
@@ -2298,7 +2332,7 @@ export function evaluatePrecisionCurve(
   const tailInfo = proj.tailInfoPerMatch ?? proj.infoPerMatch;
   const tailRate = proj.tailMatchesPerDay;
   const extraMatches = projectMatchesForCi95(
-    proj.matches + last.matchesNeeded,
+    baseMatches + last.matchesNeeded,
     last.se,
     tailInfo,
     ci95

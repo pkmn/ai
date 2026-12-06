@@ -2107,4 +2107,31 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
       expect(clientQueue[s].breakdown.info).toBeCloseTo(serverQueue[s].breakdown.info, 8);
     }
   });
+
+  test('round-trips serialized precision curves through evaluatePrecisionCurve', () => {
+    const now = 1_762_800_000;
+    const curve: ratings.PrecisionCurvePoint[] = [
+      {se: 80, matchesNeeded: 0, estimatedDays: 0},
+      {se: 40, matchesNeeded: 12, estimatedDays: 1.5},
+      {se: 25, matchesNeeded: 36, estimatedDays: 6.25},
+    ];
+    const encoded = ratings.serializePrecisionCurve(curve);
+    expect(encoded).toBe('80.00,0,0.00;40.00,12,1.50;25.00,36,6.25');
+    const parsed = ratings.parsePrecisionCurve(encoded);
+    expect(parsed).toEqual(curve);
+
+    const direct = ratings.evaluatePrecisionCurve(
+      {se: 80, infoPerMatch: 4e-5, tailInfoPerMatch: 3e-5, tailMatchesPerDay: 4, curve},
+      60,
+      now
+    );
+    const fromParsed = ratings.evaluatePrecisionCurve(
+      {se: 80, infoPerMatch: 4e-5, tailInfoPerMatch: 3e-5, tailMatchesPerDay: 4, curve: parsed},
+      60,
+      now
+    );
+    expect(fromParsed).toEqual(direct);
+    expect(fromParsed.matchesNeeded).toBeGreaterThan(12);
+    expect(fromParsed.matchesNeeded).toBeLessThan(36);
+  });
 });

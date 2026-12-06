@@ -1,4 +1,5 @@
 import type * as arena from '../../server/arena';
+import {evaluatePrecisionCurve, parsePrecisionCurve} from '../../server/ratings';
 
 import * as fmt from './format';
 import * as prof from './profile';
@@ -569,62 +570,31 @@ document.addEventListener('DOMContentLoaded', () => {
       }
       const seNow = Number(inp.dataset.se) || 350;
       const info = Number(inp.dataset.info) || 4.2e-5;
-      const rate = Number(inp.dataset.rate) || 0;
+      const rawRate = inp.dataset.rate ? Number(inp.dataset.rate) : undefined;
+      const rate = rawRate !== undefined && Number.isFinite(rawRate) && rawRate > 0
+        ? rawRate
+        : undefined;
       const nowTs = Number(inp.dataset.now) || Math.floor(Date.now() / 1000);
-      const seT = Math.max(1, ciVal / 1.96);
-      if (seNow <= seT) {
+      const parsedCurve = parsePrecisionCurve(inp.dataset.curve);
+      const evaluated = evaluatePrecisionCurve(
+        {
+          se: seNow,
+          infoPerMatch: info,
+          matchesPerDay: rate,
+          curve: parsedCurve.length > 1 ? parsedCurve : undefined,
+          tailInfoPerMatch: info,
+          tailMatchesPerDay: rate,
+        },
+        ciVal,
+        nowTs
+      );
+      if (evaluated.matchesNeeded <= 0) {
         out.innerHTML = '<span class="yes">Reached</span>';
         return;
       }
-      const precT = 1 / (seT * seT);
-      let need = 0;
-      let estDays: number | undefined;
-      const rawCurve = inp.dataset.curve || '';
-      const pts = rawCurve
-        ? rawCurve.split(';').map(s => {
-          const p = s.split(',');
-          return {se: Number(p[0]), m: Number(p[1]), d: p[2] === '' ? undefined : Number(p[2])};
-        }).filter(pt => Number.isFinite(pt.se) && Number.isFinite(pt.m))
-        : [];
-      if (pts.length > 1) {
-        let hit = false;
-        for (let i = 1; i < pts.length; i++) {
-          const prev = pts[i - 1];
-          const curr = pts[i];
-          if (curr.se <= seT) {
-            const p0 = 1 / Math.max(1, prev.se * prev.se);
-            const p1 = 1 / Math.max(1, curr.se * curr.se);
-            const f = p1 > p0 ? Math.max(0, Math.min(1, (precT - p0) / (p1 - p0))) : 1;
-            need = Math.max(1, Math.ceil(prev.m + f * (curr.m - prev.m)));
-            if (prev.d !== undefined && curr.d !== undefined) {
-              estDays = prev.d + f * (curr.d - prev.d);
-            }
-            hit = true;
-            break;
-          }
-        }
-        if (!hit) {
-          const last = pts[pts.length - 1];
-          const precLast = 1 / Math.max(1, last.se * last.se);
-          const extra = precT > precLast
-            ? Math.ceil((precT - precLast) / Math.max(1e-6, info))
-            : 0;
-          need = last.m + extra;
-          if (last.d !== undefined && rate > 0) estDays = last.d + extra / rate;
-        }
-      } else {
-        const precNow = 1 / Math.max(1, seNow * seNow);
-        need = precT > precNow ? Math.ceil((precT - precNow) / Math.max(1e-6, info)) : 0;
-        if (rate > 0 && need > 0) estDays = need / rate;
-      }
-      if (need <= 0) {
-        out.innerHTML = '<span class="yes">Reached</span>';
-        return;
-      }
-      let html = `<strong>+${need}</strong>`;
-      if (estDays !== undefined && Number.isFinite(estDays) && estDays > 0) {
-        const estEpoch = nowTs + Math.round(estDays * 86400);
-        const d = new Date(estEpoch * 1000);
+      let html = `<strong>+${evaluated.matchesNeeded}</strong>`;
+      if (evaluated.estimatedAt !== undefined && Number.isFinite(evaluated.estimatedAt)) {
+        const d = new Date(evaluated.estimatedAt * 1000);
         const pad2 = (n: number) => (n < 10 ? `0${n}` : String(n));
         const dateStr = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
         html += ` <span class="muted">(${dateStr})</span>`;

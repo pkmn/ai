@@ -893,12 +893,7 @@ function renderVersionsPane(opts: {
             : undefined;
           const customNeeded = customEval?.matchesNeeded ?? 0;
           const customEstAt = customEval?.estimatedAt;
-          const curveAttr = proj?.curve && proj.curve.length > 1
-            ? proj.curve.map(pt => {
-              const days = pt.estimatedDays !== undefined ? pt.estimatedDays.toFixed(2) : '';
-              return `${pt.se.toFixed(2)},${pt.matchesNeeded},${days}`;
-            }).join(';')
-            : undefined;
+          const curveAttr = ratings.serializePrecisionCurve(proj?.curve);
           const tailInfo = proj?.tailInfoPerMatch ?? proj?.infoPerMatch;
           const tailRate = proj?.curve && proj.curve.length > 0
             ? proj.tailMatchesPerDay
