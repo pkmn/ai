@@ -1802,7 +1802,7 @@ export function register(app: polka.Polka, wiki: Wiki): Wiki {
             type='text'
             name='message'
             value={message}
-            placeholder='Commit summary (optional)'
+            placeholder='Edit summary (optional)'
             maxLength={120}
           />
           {visibility && (

@@ -536,11 +536,7 @@ function renderSignedOutPage(liveTournament?: db.TournamentRow): string {
         scheduled tournaments. Open to all members of the <a href='/chat/'>Discord</a> — you can
         return and edit your responses anytime. Individual responses are visible to staff only.
       </p>
-      <div className='form-box signed-out-box'>
-        <p>
-          Sign in with your <strong>Discord</strong> account to submit or edit your format
-          interests and view community demand totals.
-        </p>
+      <div className='signed-out-actions'>
         <a href={loginHref} className='btn'>Sign in with Discord</a>
       </div>
     </>,
@@ -661,19 +657,17 @@ function renderSurveyPage(params: RenderSurveyPageParams): string {
                   <strong>Interested</strong> — might build or adapt an agent if supported
                 </li>
                 <li>
-                  <strong>Already Support</strong> — have an agent that already supports or can
-                  readily target this format
+                  <strong>Already Support</strong> — agent already supports or can readily target
+                  this format
                 </li>
                 <li>
-                  <span className='yes'>Already Entered</span> — auto-filled and locked where your
-                  linked project is active
+                  <span className='yes'>Already Entered</span> — locked while your linked project
+                  is active
                 </li>
               </ul>
             </div>
             <div>
-              <h4>
-                Modifiers <span className='muted'>(optional, after selecting formats)</span>
-              </h4>
+              <h4>Modifiers</h4>
               <ul>
                 {MODIFIERS.map(m => (
                   <li>

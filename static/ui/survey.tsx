@@ -61,17 +61,8 @@ export function renderSurveyFormatNameNode(fmt: SurveyFormatInfo): Child {
 
 export function renderSurveyStatusNode(opts: {dirty?: boolean; saved?: boolean}): Child {
   if (opts.dirty) return <span className='warn'>Unsaved changes</span>;
-  if (opts.saved) {
-    return (
-      <>
-        <span className='yes'>Saved</span>{' '}
-        <span className='muted'>— included in community results (editable anytime).</span>
-      </>
-    );
-  }
-  return (
-    <span className='muted'>Select formats you would target in ladders or tournaments.</span>
-  );
+  if (opts.saved) return <span className='yes'>Saved</span>;
+  return undefined;
 }
 
 export function renderSurveyModsCellInner(

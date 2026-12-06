@@ -329,14 +329,9 @@ a.btn:focus {
   border-radius: 2px;
 }
 
-.signed-out-box {
-  max-width: 60ch;
-  margin: 1.5rem auto;
+.signed-out-actions {
+  margin: 1.25rem auto;
   text-align: center;
-}
-
-.signed-out-box p {
-  margin: 0.5rem 0 1rem;
 }
 
 .resp-list {
