@@ -7,24 +7,49 @@ import * as statsUi from './stats';
 
   const rankedMaxSe = data.rankedMaxSe || 35;
   const tip = document.getElementById('stats-tooltip');
-  const showTip = (ev: MouseEvent, html: string) => {
+  let activeTipEl: Element | undefined;
+  let lastPtr = '';
+  const showTipAt = (x: number, y: number, html: string) => {
     if (!tip) return;
     tip.innerHTML = html;
     tip.classList.remove('hide');
     const pad = 12;
-    let x = ev.clientX + pad;
-    let y = ev.clientY + pad;
+    let left = x + pad;
+    let top = y + pad;
     const r = tip.getBoundingClientRect();
-    if (x + r.width > window.innerWidth - 8) x = ev.clientX - r.width - pad;
-    if (y + r.height > window.innerHeight - 8) y = ev.clientY - r.height - pad;
-    tip.style.left = `${Math.max(8, x)}px`;
-    tip.style.top = `${Math.max(8, y)}px`;
+    if (left + r.width > window.innerWidth - 8) left = x - r.width - pad;
+    if (top + r.height > window.innerHeight - 8) top = y - r.height - pad;
+    tip.style.left = `${Math.max(8, left)}px`;
+    tip.style.top = `${Math.max(8, top)}px`;
+  };
+  const showTipForEl = (el: Element, html: string) => {
+    if (!tip) return;
+    tip.innerHTML = html;
+    tip.classList.remove('hide');
+    const rect = el.getBoundingClientRect();
+    const r = tip.getBoundingClientRect();
+    const pad = 8;
+    const gap = 8;
+    const left = Math.max(
+      pad,
+      Math.min(window.innerWidth - r.width - pad, rect.left + rect.width / 2 - r.width / 2)
+    );
+    let top = rect.top - r.height - gap;
+    if (top < pad) top = rect.bottom + gap;
+    if (top + r.height > window.innerHeight - pad) {
+      top = Math.max(pad, window.innerHeight - r.height - pad);
+    }
+    tip.style.left = `${Math.round(left)}px`;
+    tip.style.top = `${Math.round(top)}px`;
+    activeTipEl = el;
   };
   const hideTip = () => {
+    activeTipEl = undefined;
     if (tip) tip.classList.add('hide');
   };
-  window.addEventListener('scroll', hideTip, {passive: true});
+  window.addEventListener('scroll', hideTip, {capture: true, passive: true});
   document.addEventListener('pointerdown', ev => {
+    lastPtr = ev.pointerType;
     const target = ev.target as Element | null;
     if (!target?.closest('.tp-bar, .sc-dot')) hideTip();
   });
@@ -43,15 +68,27 @@ import * as statsUi from './stats';
     });
     el.innerHTML = String(node);
     el.querySelectorAll('.tp-bar').forEach(bar => {
-      bar.addEventListener('mousemove', ev => {
+      const renderHtml = () => {
         const d = slice[Number(bar.getAttribute('data-day'))];
-        if (!d) return;
-        showTip(
-          ev as MouseEvent,
-          String(statsUi.renderThroughputTooltipNode(d, ladders, tpMetric))
-        );
+        return d ? String(statsUi.renderThroughputTooltipNode(d, ladders, tpMetric)) : undefined;
+      };
+      bar.addEventListener('mousemove', ev => {
+        if (lastPtr === 'touch' || lastPtr === 'pen') return;
+        const html = renderHtml();
+        if (html) showTipAt((ev as MouseEvent).clientX, (ev as MouseEvent).clientY, html);
       });
-      bar.addEventListener('mouseleave', hideTip);
+      bar.addEventListener('click', () => {
+        if (lastPtr === 'mouse') return;
+        if (activeTipEl === bar && tip && !tip.classList.contains('hide')) {
+          hideTip();
+          return;
+        }
+        const html = renderHtml();
+        if (html) showTipForEl(bar, html);
+      });
+      bar.addEventListener('mouseleave', () => {
+        if (lastPtr !== 'touch' && lastPtr !== 'pen') hideTip();
+      });
     });
   };
 
@@ -88,12 +125,27 @@ import * as statsUi from './stats';
     el.classList.remove('hide');
     el.innerHTML = String(node);
     el.querySelectorAll('.sc-dot').forEach(dot => {
-      dot.addEventListener('mousemove', ev => {
+      const renderHtml = () => {
         const p = points[Number(dot.getAttribute('data-idx'))];
-        if (!p) return;
-        showTip(ev as MouseEvent, String(statsUi.renderScatterTooltipNode(p)));
+        return p ? String(statsUi.renderScatterTooltipNode(p)) : undefined;
+      };
+      dot.addEventListener('mousemove', ev => {
+        if (lastPtr === 'touch' || lastPtr === 'pen') return;
+        const html = renderHtml();
+        if (html) showTipAt((ev as MouseEvent).clientX, (ev as MouseEvent).clientY, html);
       });
-      dot.addEventListener('mouseleave', hideTip);
+      dot.addEventListener('click', () => {
+        if (lastPtr === 'mouse') return;
+        if (activeTipEl === dot && tip && !tip.classList.contains('hide')) {
+          hideTip();
+          return;
+        }
+        const html = renderHtml();
+        if (html) showTipForEl(dot, html);
+      });
+      dot.addEventListener('mouseleave', () => {
+        if (lastPtr !== 'touch' && lastPtr !== 'pen') hideTip();
+      });
     });
   };
 

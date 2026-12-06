@@ -172,13 +172,40 @@ const STEPS = 10;
     });
   }
 
+  let lastPtr = '';
+  let activeTermCls: string | undefined;
+  const clearTermHighlight = () => {
+    if (!activeTermCls) return;
+    const cls = activeTermCls;
+    activeTermCls = undefined;
+    document.querySelectorAll('.mm-table').forEach(tbl => tbl.classList.remove(cls));
+  };
+  document.addEventListener('pointerdown', ev => {
+    lastPtr = ev.pointerType;
+    const target = ev.target as Element | null;
+    if (!target?.closest('.mm-term')) clearTermHighlight();
+  }, true);
+  window.addEventListener('scroll', clearTermHighlight, {capture: true, passive: true});
+
   document.querySelectorAll<HTMLElement>('.mm-term').forEach(term => {
     const cls = `hl-${term.dataset.hl ?? ''}`;
     term.addEventListener('mouseenter', () => {
+      if (lastPtr === 'touch' || lastPtr === 'pen') return;
       document.querySelectorAll('.mm-table').forEach(tbl => tbl.classList.add(cls));
     });
     term.addEventListener('mouseleave', () => {
+      if (lastPtr === 'touch' || lastPtr === 'pen') return;
       document.querySelectorAll('.mm-table').forEach(tbl => tbl.classList.remove(cls));
+    });
+    term.addEventListener('click', () => {
+      if (lastPtr !== 'touch' && lastPtr !== 'pen') return;
+      if (activeTermCls === cls) {
+        clearTermHighlight();
+        return;
+      }
+      clearTermHighlight();
+      activeTermCls = cls;
+      document.querySelectorAll('.mm-table').forEach(tbl => tbl.classList.add(cls));
     });
   });
 

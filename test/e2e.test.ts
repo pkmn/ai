@@ -4817,4 +4817,243 @@ describe('mock scenarios & E2E lifecycle', () => {
       fs.rmSync(tmpDir, {recursive: true, force: true});
     }
   }, 30_000);
+
+  test('touch tooltips work on 375px mobile without hijacking links or desktop', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-touch-tip-e2e-'));
+    const db = new Database(path.join(tmpDir, 'arena.sqlite'));
+    try {
+      const now = Math.floor(Date.now() / 1000);
+      db.syncLadders(undefined, now - 3600);
+      db.db.prepare("UPDATE ladders SET status = 'active'").run();
+      const ladder = db.getCurrentLadders()[0];
+      db.syncProjectsFromYaml(
+        [
+          '- name: Alpha',
+          '  active: 2026',
+          '  arena:',
+          '    owners:',
+          '      scheibo: scheibo.513513',
+          '- name: Bravo',
+          '  active: 2026',
+          '  arena:',
+          '    owners:',
+          '      pmariglia: pmariglia.535629',
+        ].join('\n'),
+        undefined,
+        now - 1000
+      );
+      const alpha = db.getAgentBySlug('alpha')!;
+      const bravo = db.getAgentBySlug('bravo')!;
+      db.setAgentLadders('alpha', [ladder.slot], now - 950);
+      db.setAgentLadders('bravo', [ladder.slot], now - 950);
+      const mkVer = (agentId: number, version: string) => {
+        const v = db.createSubmission({
+          agentId,
+          version,
+          package: 'bundle',
+          url: `https://example.com/${agentId}-${version}.tar.zst`,
+          sha256: String(agentId).repeat(64).slice(0, 64),
+          ladderIds: [ladder.id],
+          now: now - 900,
+        });
+        db.applySubmissionStatus({versionId: v.id, smokeStatus: 'passed', now: now - 850});
+        return v;
+      };
+      const va = mkVer(alpha.id, '1.0.0');
+      const vb = mkVer(bravo.id, '1.0.0');
+      db.recordCompletedMatch({
+        match: {
+          id: 'touch-tip-m1',
+          ladderId: ladder.id,
+          p1VersionId: va.id,
+          p2VersionId: vb.id,
+          seed: '1,2,3,4',
+          game1Outcome: 'W',
+          game2Outcome: 'W',
+          category: 'WW',
+          game1Turns: 14,
+          game2Turns: 16,
+          game1EndReason: 'normal',
+          game2EndReason: 'normal',
+          p1Game1PeakRam: 256,
+          p1Game2PeakRam: 256,
+          p2Game1PeakRam: 256,
+          p2Game2PeakRam: 256,
+          p1Game1BankSeconds: 140,
+          p1Game2BankSeconds: 138,
+          p2Game1BankSeconds: 135,
+          p2Game2BankSeconds: 132,
+          p1Game1MeanTurnMillis: 120,
+          p1Game2MeanTurnMillis: 110,
+          p2Game1MeanTurnMillis: 180,
+          p2Game2MeanTurnMillis: 170,
+          completedAt: now - 180,
+        },
+      });
+
+      const app = polka();
+      const arenaHandle = arena.register(app, {
+        db,
+        publicDir: tmpDir,
+        arenaSecret: E2E_ARENA_SECRET,
+      });
+      render.register(app, {
+        db,
+        arena: arenaHandle,
+        publicDir: tmpDir,
+      });
+      arenaHandle.setLiveState({
+        stale: false,
+        updatedAt: now,
+        live: {
+          heartbeatSeq: 5,
+          matchId: 'touch-live-1',
+          ladderId: ladder.id,
+          slot: ladder.slot,
+          format: ladder.format,
+          game: 1,
+          phase: 'battle',
+          turn: 4,
+          activeSlot: 'p1',
+          startedAt: now - 20,
+          turnStartedAt: now - 2,
+          turnBudgetSeconds: 150,
+          incrementSeconds: 5,
+          p1: {
+            slug: 'alpha',
+            name: 'Alpha',
+            version: '1.0.0',
+            bankSeconds: 138,
+            lastTurnMillis: 250,
+            meanTurnMillis: 210,
+            ram: 512,
+            pokemon: [
+              {percent: 86, color: 'green'},
+              {percent: 45, color: 'yellow'},
+              {percent: 0, color: 'fainted'},
+            ],
+          },
+          p2: {
+            slug: 'bravo',
+            name: 'Bravo',
+            version: '1.0.0',
+            bankSeconds: 142,
+            lastTurnMillis: 280,
+            meanTurnMillis: 240,
+            ram: 640,
+            pokemon: [
+              {percent: 72, color: 'green'},
+              {percent: 18, color: 'red'},
+            ],
+          },
+          winHistory: [
+            {turn: 0, p1: 0.50, p2: 0.50},
+            {turn: 1, p1: 0.56, p2: 0.45},
+            {turn: 2, p1: 0.63, p2: 0.39},
+            {turn: 3, p1: 0.71, p2: 0.32},
+          ],
+        },
+      });
+
+      const server = http.createServer((req, res) => {
+        void app.handler(req as polka.Request, res);
+      });
+      await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+      const baseUrl = `http://127.0.0.1:${(server.address() as {port: number}).port}`;
+      let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
+      try {
+        browser = await chromium.launch({args: ['--disable-gpu']});
+
+        // Desktop mouse clicks must NOT trigger `#pkmn-tooltip`.
+        const desktopCtx = await browser.newContext({viewport: {width: 1024, height: 768}});
+        const desktopPage = await desktopCtx.newPage();
+        desktopPage.setDefaultTimeout(4000);
+        await desktopPage.goto(`${baseUrl}/arena/battles/`, {waitUntil: 'domcontentloaded'});
+        await desktopPage.locator('#live-panel [title]').first().click();
+        expect(await desktopPage.locator('#pkmn-tooltip:not(.hide)').count()).toBe(0);
+        await desktopCtx.close();
+
+        // Mobile 375px touch context.
+        const touchCtx = await browser.newContext({
+          viewport: {width: 375, height: 667},
+          hasTouch: true,
+          isMobile: true,
+        });
+        const page = await touchCtx.newPage();
+        page.setDefaultTimeout(4000);
+        await page.goto(`${baseUrl}/arena/battles/`, {waitUntil: 'domcontentloaded'});
+
+        // 1. Tapping a `.hp-orb` toggles inline HP % without opening `#pkmn-tooltip`.
+        const orb = page.locator('#live-panel .hp-orb.green').first();
+        await orb.tap();
+        const pop = page.locator('#pkmn-tooltip');
+        const hasShowHp = await page.evaluate(
+          () => document.documentElement.classList.contains('show-hp-pct')
+        );
+        expect(hasShowHp).toBe(true);
+        expect(await page.locator('#pkmn-tooltip:not(.hide)').count()).toBe(0);
+
+        // Tapping a regular `[title]` target opens `#pkmn-tooltip` clamped in viewport, and
+        // re-tapping toggles it closed.
+        const ramTip = page.locator('#live-panel span[title*="ri_phys_footprint"]').first();
+        await ramTip.tap();
+        await pop.waitFor({state: 'visible'});
+        expect(await pop.textContent()).toContain('ri_phys_footprint');
+        const popBox = await pop.evaluate(el => {
+          const r = el.getBoundingClientRect();
+          return {
+            left: r.left,
+            right: r.right,
+            scrollWidth: document.documentElement.scrollWidth,
+            innerWidth: window.innerWidth,
+          };
+        });
+        expect(popBox.left).toBeGreaterThanOrEqual(0);
+        expect(popBox.right).toBeLessThanOrEqual(375);
+        expect(popBox.scrollWidth).toBeLessThanOrEqual(popBox.innerWidth);
+        await ramTip.tap();
+        expect(await pop.evaluate(el => el.classList.contains('hide'))).toBe(true);
+
+        // 2. Touch tap on `.ai-chart-hit` opens `.ai-chart-tip` and persists after finger lift.
+        const chartTip = page.locator('#live-panel .ai-chart-tip');
+        await page.locator('#live-panel .ai-chart-hit[data-turn="2"]').tap();
+        expect(await chartTip.evaluate(el => el.classList.contains('hide'))).toBe(false);
+        expect(await chartTip.textContent()).toContain('Turn 2');
+        await page.locator('h1').tap();
+        expect(await chartTip.evaluate(el => el.classList.contains('hide'))).toBe(true);
+
+        // 3. On `/arena/stats/`, tapping a sortable `th[title]` sorts AND shows `#pkmn-tooltip`,
+        //    and tapping `.tp-bar` opens `#stats-tooltip`.
+        await page.goto(`${baseUrl}/arena/stats/`, {waitUntil: 'domcontentloaded'});
+        const sortTh = page.locator('th[data-sort][title]').first();
+        const expectedTip = (await sortTh.getAttribute('title')) ?? '';
+        await sortTh.tap();
+        await pop.waitFor({state: 'visible'});
+        expect(await pop.textContent()).toBe(expectedTip);
+
+        const bar = page.locator('#throughput-svg .tp-bar').first();
+        await bar.tap();
+        const statsTip = page.locator('#stats-tooltip');
+        expect(await statsTip.evaluate(el => el.classList.contains('hide'))).toBe(false);
+        expect(await pop.evaluate(el => el.classList.contains('hide'))).toBe(true);
+        await bar.tap();
+        expect(await statsTip.evaluate(el => el.classList.contains('hide'))).toBe(true);
+
+        // 4. Tapping an `<a>` navigates directly (never hijacked).
+        const firstLink = page.locator('a[href="/arena/"]').first();
+        await firstLink.tap();
+        await page.waitForURL('**/arena/');
+
+        await touchCtx.close();
+      } finally {
+        await browser?.close();
+        arenaHandle.close();
+        server.closeAllConnections();
+        await new Promise<void>(resolve => server.close(() => resolve()));
+      }
+    } finally {
+      db.close();
+      fs.rmSync(tmpDir, {recursive: true, force: true});
+    }
+  }, 30_000);
 });

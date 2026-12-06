@@ -625,7 +625,33 @@ export function installAiChartInteraction(): void {
     tip.style.left = `${Math.round(left)}px`;
   };
 
+  const findNearestHit = (plot: HTMLElement, clientX: number): Element | undefined => {
+    const svg = plot.querySelector<SVGSVGElement>('.ai-chart-svg');
+    if (!svg) return undefined;
+    const rect = svg.getBoundingClientRect();
+    if (rect.width <= 0) return undefined;
+    const vb = svg.viewBox?.baseVal;
+    const svgW = vb?.width ? vb.width : 560;
+    const targetX = ((clientX - rect.left) / rect.width) * svgW;
+    let best: Element | undefined;
+    let bestDist = Infinity;
+    plot.querySelectorAll('.ai-chart-hit').forEach(hit => {
+      const hx = Number(hit.getAttribute('data-x'));
+      if (!Number.isFinite(hx)) return;
+      const dist = Math.abs(hx - targetX);
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = hit;
+      }
+    });
+    return best;
+  };
+
+  let scrubPlot: HTMLElement | undefined;
+  let scrubPointerId: number | undefined;
+
   document.addEventListener('pointerover', ev => {
+    if (ev.pointerType === 'touch') return;
     const target = ev.target as Element | null;
     const hit = target?.closest?.('.ai-chart-hit');
     if (hit) {
@@ -635,9 +661,38 @@ export function installAiChartInteraction(): void {
     }
   });
   document.addEventListener('pointerout', ev => {
+    if (ev.pointerType === 'touch') return;
     if (!ev.relatedTarget) clearChartHover();
   });
-  document.documentElement.addEventListener('pointerleave', clearChartHover);
+  document.addEventListener('pointerdown', ev => {
+    const target = ev.target as Element | null;
+    const plot = target?.closest<HTMLElement>('.ai-chart-plot');
+    if (!plot) {
+      clearChartHover();
+      return;
+    }
+    if (ev.pointerType === 'mouse') return;
+    const hit = target?.closest?.('.ai-chart-hit') ?? findNearestHit(plot, ev.clientX);
+    if (hit) showChartHover(hit);
+    scrubPlot = plot;
+    scrubPointerId = ev.pointerId;
+  });
+  document.addEventListener('pointermove', ev => {
+    if (!scrubPlot || ev.pointerId !== scrubPointerId) return;
+    const hit = findNearestHit(scrubPlot, ev.clientX);
+    if (hit) showChartHover(hit);
+  });
+  const endScrub = (ev: PointerEvent) => {
+    if (ev.pointerId === scrubPointerId) {
+      scrubPlot = undefined;
+      scrubPointerId = undefined;
+    }
+  };
+  document.addEventListener('pointerup', endScrub);
+  document.addEventListener('pointercancel', endScrub);
+  document.documentElement.addEventListener('pointerleave', ev => {
+    if (ev.pointerType !== 'touch') clearChartHover();
+  });
   document.addEventListener('click', ev => {
     const target = ev.target as Element | null;
     const btn = target?.closest?.('.ai-metric-btn');
