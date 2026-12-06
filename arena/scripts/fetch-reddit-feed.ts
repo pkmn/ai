@@ -100,6 +100,32 @@ async function fetchRss(url: string): Promise<string | undefined> {
   }
 }
 
+export async function postRedditFeed(
+  baseUrl: string,
+  secret: string,
+  entries: readonly RedditFeedEntry[]
+): Promise<boolean> {
+  if (!entries.length) {
+    console.warn('reddit-feed: no entries fetched; preserving existing reddit-feed.json');
+    return false;
+  }
+  const res = await fetch(`${baseUrl}/api/arena/reddit-feed`, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${secret}`,
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({fetchedAt: new Date().toISOString(), entries}),
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    console.error(`reddit-feed upload failed (${res.status}): ${errText}`);
+    return false;
+  }
+  return true;
+}
+
 async function main() {
   const secret = (process.env.ARENA_SECRET || '').trim();
   if (!secret) return;
@@ -140,20 +166,7 @@ async function main() {
     }
   }
 
-  const entries = [...byKey.values()];
-  const res = await fetch(`${baseUrl}/api/arena/reddit-feed`, {
-    method: 'POST',
-    headers: {
-      authorization: `Bearer ${secret}`,
-      'content-type': 'application/json',
-    },
-    body: JSON.stringify({fetchedAt: new Date().toISOString(), entries}),
-    signal: AbortSignal.timeout(15_000),
-  });
-  if (!res.ok) {
-    const errText = await res.text().catch(() => '');
-    console.error(`reddit-feed upload failed (${res.status}): ${errText}`);
-  }
+  await postRedditFeed(baseUrl, secret, [...byKey.values()]);
 }
 
 if (require.main === module) {
