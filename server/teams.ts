@@ -836,36 +836,29 @@ export function sampleHarvestedPair(
   return {t1Packed: t1.canonicalPacked, t2Packed: t2.canonicalPacked};
 }
 
-function computePoolSignature(resolvedDirs: readonly string[]): string {
-  const parts: string[] = [];
-  for (const dir of resolvedDirs) {
-    const dirStat = fs.statSync(dir, {throwIfNoEntry: false});
-    if (!dirStat) {
-      parts.push(`${dir}:missing`);
-      continue;
-    }
-    const cursorStat = fs.statSync(path.join(dir, '.cursor.json'), {throwIfNoEntry: false});
-    const readmeStat = fs.statSync(path.join(dir, 'README.md'), {throwIfNoEntry: false});
-    const cursorPart = cursorStat ? `${cursorStat.mtimeMs}:${cursorStat.size}` : 'none';
-    const readmePart = readmeStat ? `${readmeStat.mtimeMs}:${readmeStat.size}` : 'none';
-    parts.push(`${dir}:${dirStat.mtimeMs}:${cursorPart}:${readmePart}`);
-  }
-  return parts.join('|');
+function computePoolDirSignature(dir: string): string {
+  const dirStat = fs.statSync(dir, {throwIfNoEntry: false});
+  if (!dirStat) return 'missing';
+  const cursorStat = fs.statSync(path.join(dir, '.cursor.json'), {throwIfNoEntry: false});
+  const readmeStat = fs.statSync(path.join(dir, 'README.md'), {throwIfNoEntry: false});
+  const cursorPart = cursorStat ? `${cursorStat.mtimeMs}:${cursorStat.size}` : 'none';
+  const readmePart = readmeStat ? `${readmeStat.mtimeMs}:${readmeStat.size}` : 'none';
+  return `${dirStat.mtimeMs}:${cursorPart}:${readmePart}`;
 }
 
-export function loadReferencePool(format: string, pools: string[]): PoolEntry[] {
-  const cleanFormat = toID(format);
-  const resolvedDirs = pools.map(d => path.resolve(d));
-  const cacheKey = `${cleanFormat}::${resolvedDirs.join('|')}`;
-  const signature = computePoolSignature(resolvedDirs);
+function loadReferencePoolDir(
+  cleanFormat: string,
+  dir: string,
+  getDex: () => ModdedDex
+): PoolEntry[] {
+  const cacheKey = `${cleanFormat}::${dir}`;
+  const signature = computePoolDirSignature(dir);
   const cached = poolCache.get(cacheKey);
   if (cached?.signature === signature) return cached.entries;
 
-  const dex = teams.getDex(cleanFormat);
   const entries: PoolEntry[] = [];
-
-  for (const dir of resolvedDirs) {
-    if (!fs.existsSync(dir)) continue;
+  if (signature !== 'missing') {
+    const dex = getDex();
     const files = fs.readdirSync(dir)
       .filter(f => !f.startsWith('.') && f !== 'README.md')
       .sort((a, b) => a.localeCompare(b));
@@ -887,6 +880,23 @@ export function loadReferencePool(format: string, pools: string[]): PoolEntry[] 
   }
 
   poolCache.set(cacheKey, {signature, entries});
+  return entries;
+}
+
+export function loadReferencePool(format: string, pools: string[]): PoolEntry[] {
+  const cleanFormat = toID(format);
+  let dex: ModdedDex | undefined;
+  const getDex = () => (dex ??= teams.getDex(cleanFormat));
+
+  if (pools.length === 1) {
+    return loadReferencePoolDir(cleanFormat, path.resolve(pools[0]), getDex);
+  }
+  const entries: PoolEntry[] = [];
+  for (const dir of pools) {
+    for (const entry of loadReferencePoolDir(cleanFormat, path.resolve(dir), getDex)) {
+      entries.push(entry);
+    }
+  }
   return entries;
 }
 
