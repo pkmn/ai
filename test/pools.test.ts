@@ -165,9 +165,12 @@ function makeTempDir(prefix: string): string {
 }
 
 describe('runtime pools resolution', () => {
-  test('resolvePoolDir maps vgc.bot and pkmn/teams entries under runtime poolsDir', () => {
+  test('resolvePoolDir maps vgc.bot entries under runtime poolsDir', () => {
     expect(dbMod.resolvePoolDir('vgc.bot/gen9championsvgc2026regmc', '/var/lib/pkmn/pools'))
       .toBe('/var/lib/pkmn/pools/vgc.bot/gen9championsvgc2026regmc');
+  });
+
+  test('resolvePoolDir maps pkmn/teams entries under runtime poolsDir', () => {
     expect(dbMod.resolvePoolDir('pkmn/teams/gen9championsvgc2026regmc', '/var/lib/pkmn/pools'))
       .toBe('/var/lib/pkmn/pools/pkmn/teams/gen9championsvgc2026regmc');
   });
@@ -185,6 +188,9 @@ describe('runtime pools resolution', () => {
   test('vgcBotFormatForPoolDir extracts format from absolute vgc.bot paths', () => {
     expect(dbMod.vgcBotFormatForPoolDir('/var/lib/pkmn/pools/vgc.bot/gen9championsvgc2026regmd/'))
       .toBe('gen9championsvgc2026regmd');
+  });
+
+  test('vgcBotFormatForPoolDir ignores non-vgc.bot runtime paths', () => {
     expect(dbMod.vgcBotFormatForPoolDir('/var/lib/pkmn/pools/pkmn/teams/gen9championsvgc2026regmc'))
       .toBeUndefined();
   });
@@ -624,7 +630,9 @@ describeWithReconstruct(
 );
 
 describe('Reddit RSS relay (maintenance -> /api/arena/reddit-feed)', () => {
-  test('POST /api/arena/reddit-feed enforces Bearer auth and writes reddit-feed.json', async () => {
+  async function withRedditFeedServer(
+    fn: (url: string, tmpDir: string) => Promise<void>
+  ) {
     const tmpDir = makeTempDir('pkmn-reddit-feed-');
     const db = new dbMod.Database(':memory:');
     const app = polka();
@@ -636,16 +644,28 @@ describe('Reddit RSS relay (maintenance -> /api/arena/reddit-feed)', () => {
     const server = http.createServer((req, res) => app.handler(req as any, res));
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
     const {port} = server.address() as {port: number};
-    const url = `http://127.0.0.1:${port}/api/arena/reddit-feed`;
-
     try {
+      await fn(`http://127.0.0.1:${port}/api/arena/reddit-feed`, tmpDir);
+    } finally {
+      await new Promise<void>(resolve => server.close(() => resolve()));
+      db.close();
+      fs.rmSync(tmpDir, {recursive: true, force: true});
+    }
+  }
+
+  test('POST /api/arena/reddit-feed rejects requests without Bearer auth', async () => {
+    await withRedditFeedServer(async url => {
       const unauth = await fetch(url, {
         method: 'POST',
         headers: {'content-type': 'application/json'},
-        body: JSON.stringify({entries: []}),
+        body: JSON.stringify({fetchedAt: '2026-12-06T10:00:00Z', entries: []}),
       });
       expect(unauth.status).toBe(401);
+    });
+  });
 
+  test('POST /api/arena/reddit-feed writes reddit-feed.json atomically', async () => {
+    await withRedditFeedServer(async (url, tmpDir) => {
       const payload = {
         fetchedAt: '2026-12-06T10:00:00Z',
         entries: [{
@@ -672,14 +692,10 @@ describe('Reddit RSS relay (maintenance -> /api/arena/reddit-feed)', () => {
         fs.readFileSync(path.join(tmpDir, 'pools', 'pkmn', 'state', 'reddit-feed.json'), 'utf8')
       );
       expect(saved).toEqual(payload);
-    } finally {
-      await new Promise<void>(resolve => server.close(() => resolve()));
-      db.close();
-      fs.rmSync(tmpDir, {recursive: true, force: true});
-    }
+    });
   });
 
-  test('parseRedditRssEntries extracts title, link, published date, and pokepast IDs', () => {
+  test('parseRedditRssEntries parses Atom feed entries', () => {
     const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <feed xmlns="http://www.w3.org/2005/Atom">
   <entry>
@@ -701,6 +717,42 @@ describe('Reddit RSS relay (maintenance -> /api/arena/reddit-feed)', () => {
       },
     ]);
   });
+
+  test('resolveRedditCommentRssUrl normalizes https://www.reddit.com links', () => {
+    expect(
+      redditFeed.resolveRedditCommentRssUrl(
+        'https://www.reddit.com/r/stunfisk/comments/abc123/team_bazaar_tuesday/'
+      )
+    ).toBe('https://www.reddit.com/r/stunfisk/comments/abc123/team_bazaar_tuesday.rss');
+  });
+
+  test('resolveRedditCommentRssUrl rejects non-Reddit or non-HTTPS links', () => {
+    expect(
+      redditFeed.resolveRedditCommentRssUrl('https://evil.example/r/stunfisk/comments/abc/')
+    ).toBeUndefined();
+    expect(
+      redditFeed.resolveRedditCommentRssUrl('http://www.reddit.com/r/stunfisk/comments/abc/')
+    ).toBeUndefined();
+    expect(redditFeed.resolveRedditCommentRssUrl('not-a-url')).toBeUndefined();
+  });
+
+  test('postRedditFeed skips POST when zero entries were fetched', async () => {
+    const origFetch = globalThis.fetch;
+    const origWarn = console.warn;
+    let called = 0;
+    console.warn = () => undefined;
+    globalThis.fetch = (() => {
+      called++;
+      return Promise.resolve({ok: true, status: 200});
+    }) as unknown as typeof fetch;
+    try {
+      expect(await redditFeed.postRedditFeed('http://127.0.0.1:1234', 'secret', [])).toBe(false);
+      expect(called).toBe(0);
+    } finally {
+      globalThis.fetch = origFetch;
+      console.warn = origWarn;
+    }
+  });
 });
 
 const REGULATIONS_SCRIPT = util.root('private', 'teams', 'regulations.ts');
@@ -711,15 +763,20 @@ const describeWithTeamsScripts =
     : describe.skip;
 
 describeWithTeamsScripts('private/teams regulation dates and layered usage stats', () => {
-  test('championsRegForDate maps historical and active Champions dates', async () => {
+  test('championsRegForDate maps Champions regulation dates', async () => {
     const regMod = await import(pathToFileURL(REGULATIONS_SCRIPT).href) as {
       championsRegForDate: (date?: string) => {vgcFormat: string; code: string};
-      championsFormatForCode: (code: string, kind: 'vgc' | 'bss') => string;
     };
     expect(regMod.championsRegForDate('2026-05-01').vgcFormat).toBe('gen9championsvgc2026regma');
     expect(regMod.championsRegForDate('2026-07-01').vgcFormat).toBe('gen9championsvgc2026regmb');
     expect(regMod.championsRegForDate('2026-10-01').vgcFormat).toBe('gen9championsvgc2026regmc');
     expect(regMod.championsRegForDate('2026-12-06').vgcFormat).toBe('gen9championsvgc2026regmd');
+  });
+
+  test('championsFormatForCode formats Champions regulation codes', async () => {
+    const regMod = await import(pathToFileURL(REGULATIONS_SCRIPT).href) as {
+      championsFormatForCode: (code: string, kind: 'vgc' | 'bss') => string;
+    };
     expect(regMod.championsFormatForCode('me', 'vgc')).toBe('gen9championsvgc2026regme');
   });
 
