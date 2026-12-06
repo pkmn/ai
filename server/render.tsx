@@ -68,25 +68,10 @@ const LADDER_VISUAL_LIMIT = SERIES_COLORS.length;
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-export type AiChartMetric = aiUi.AiChartMetric;
-export type AiWinChartOptions = aiUi.AiWinChartOptions;
-export type SideDisplayLabel = fmt.SideDisplayLabel;
-export type LiveDisplaySeats = battlesUi.LiveDisplaySeats;
-export type GamePlayerTelemetry = fmt.GamePlayerTelemetry;
-
 export const FORMAT_TITLES = fmt.FORMAT_TITLES;
-export const renderAiStatsHtml = aiUi.renderAiStatsHtml;
-export const renderAiWinBarHtml = aiUi.renderAiWinBarHtml;
 export const swapWinHistory = aiUi.swapWinHistory;
 export const renderAiWinChartHtml = aiUi.renderAiWinChartHtml;
 export const renderAiPanelHtml = aiUi.renderAiPanelHtml;
-export const sideDisplayLabels = fmt.sideDisplayLabels;
-export const sideLabelText = fmt.sideLabelText;
-export const renderSideLabelNode = fmt.renderSideLabelNode;
-export const renderPokemonOrbsNode = fmt.renderPokemonOrbsNode;
-export const renderEloDeltaNode = fmt.renderEloDeltaNode;
-export const formatEndReasonNode = fmt.formatEndReasonNode;
-export const formatGameWinnerNode = fmt.formatGameWinnerNode;
 export const formatGamePlayerTelemetryNode = fmt.formatGamePlayerTelemetryNode;
 export const liveDisplaySeats = battlesUi.liveDisplaySeats;
 export const battleInlineDetailHtml = battlesUi.battleInlineDetailHtml;
@@ -401,14 +386,6 @@ export function resolveAgentHref(
 
 const renderAgentLink = fmt.renderAgentLink;
 
-export function formatAgentLink(
-  name: string,
-  href: string | undefined,
-  bold: boolean
-): string {
-  return String(<>{renderAgentLink(name, href, bold)}</>);
-}
-
 export const formatRelativeTime = fmt.formatRelativeTime;
 
 export function formatShortDay(dayUtc: string): string {
@@ -512,8 +489,6 @@ export function computeAdjacentLosMap(
 
   return result;
 }
-
-export const heatmapClass = fmt.heatmapClass;
 
 export interface MatchRecordCounts {
   ww: number;
@@ -1206,7 +1181,7 @@ function renderMatchupsSection(
       }
       const scorePct = ((wins + 0.5 * ties) / total) * 100;
       const scoreStr = `${scorePct.toFixed(1)}%`;
-      const cls = heatmapClass(scorePct);
+      const cls = fmt.heatmapClass(scorePct);
       const losPart = pair.lowLos !== undefined
         ? ` · LOS ${((isLow ? pair.lowLos : 1 - pair.lowLos) * 100).toFixed(1)}%`
         : '';

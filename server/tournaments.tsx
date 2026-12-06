@@ -7,6 +7,7 @@ import * as site from 'site';
 
 import type * as db from '../db';
 import {Renderer, header, injectLiveBanner} from '../static/build';
+import * as fmt from '../static/ui/format';
 import * as tourUi from '../static/ui/tournaments';
 import * as util from '../static/util';
 import {getDex} from '../teams';
@@ -1557,7 +1558,7 @@ function renderSuperfinalBannerNode(
       </div>
       <div className='sf-banner-score'>
         <div>
-          {util.raw(render.formatAgentLink(sf.p1.entrant.agentName, p1Href, true))}{' '}
+          {fmt.renderAgentLink(sf.p1.entrant.agentName, p1Href, true)}{' '}
           <code className='muted'>{sf.p1.entrant.version}</code>
           <div className='sf-side-sub muted'>
             {sf.p1.wins}–{sf.ties}–{sf.p2.wins}
@@ -1573,7 +1574,7 @@ function renderSuperfinalBannerNode(
           </span>
         </div>
         <div className='sf-side-right'>
-          {util.raw(render.formatAgentLink(sf.p2.entrant.agentName, p2Href, true))}{' '}
+          {fmt.renderAgentLink(sf.p2.entrant.agentName, p2Href, true)}{' '}
           <code className='muted'>{sf.p2.entrant.version}</code>
           <div className='sf-side-sub muted'>
             {sf.p2.wins}–{sf.ties}–{sf.p1.wins}
@@ -1648,7 +1649,7 @@ function renderTournamentStandingsNode(opts: {
               <tr className={idx >= util.TABLE_PAGE_SIZE ? 'hide' : undefined}>
                 <td><strong>{idx + 1}</strong></td>
                 <td>
-                  {util.raw(render.formatAgentLink(e.agentName, href, true))}{' '}
+                  {fmt.renderAgentLink(e.agentName, href, true)}{' '}
                   <code className='muted'>{e.version}</code>
                 </td>
                 <td className='num muted'>
@@ -1784,7 +1785,7 @@ function renderTournamentStandingsNode(opts: {
                   <tr>
                     <td><strong>{r.rank}</strong></td>
                     <td>
-                      {util.raw(render.formatAgentLink(r.ent.agentName, href, true))}{' '}
+                      {fmt.renderAgentLink(r.ent.agentName, href, true)}{' '}
                       <code className='muted'>{r.ent.version}</code>
                     </td>
                     <td className='num'>{r.wins}–{r.ties}–{r.losses}</td>
@@ -1887,8 +1888,8 @@ function renderTournamentScheduleNode(
               return (
                 <tr className='live-game-row'>
                   <td><code>{`${codePrefix}${codeNum}`}</code></td>
-                  <td>{util.raw(render.formatAgentLink(p1.name, p1Href, false))}</td>
-                  <td>{util.raw(render.formatAgentLink(p2.name, p2Href, false))}</td>
+                  <td>{fmt.renderAgentLink(p1.name, p1Href, false)}</td>
+                  <td>{fmt.renderAgentLink(p2.name, p2Href, false)}</td>
                   <td>
                     <a href='#live' className='live-pill' data-live-table={tb.table}>
                       {'\u25cf'} T{tb.table}
@@ -1905,11 +1906,11 @@ function renderTournamentScheduleNode(
                 <tr>
                   <td><code>{u.code}</code></td>
                   <td>
-                    {util.raw(render.formatAgentLink(u.p1.agentName, p1Href, false))}{' '}
+                    {fmt.renderAgentLink(u.p1.agentName, p1Href, false)}{' '}
                     <code className='muted'>{u.p1.version}</code>
                   </td>
                   <td>
-                    {util.raw(render.formatAgentLink(u.p2.agentName, p2Href, false))}{' '}
+                    {fmt.renderAgentLink(u.p2.agentName, p2Href, false)}{' '}
                     <code className='muted'>{u.p2.version}</code>
                   </td>
                   <td className='muted'>{idx === 0 ? 'Up next' : 'Queued'}</td>
@@ -2023,14 +2024,14 @@ function renderTournamentGamesNode(opts: {
             <code>{gameCode}</code>
           </a>
         </td>
-        <td>{util.raw(render.formatAgentLink(p1.name, p1Href, false))}</td>
+        <td>{fmt.renderAgentLink(p1.name, p1Href, false)}</td>
         <td>
           {renderPartyMinisprites(p1.team, {
             ownerName: p1.name, scope: 'live', slot: 'p1', format: tournament.format,
             table: tb.table,
           }) ?? '\u00a0'}
         </td>
-        <td>{util.raw(render.formatAgentLink(p2.name, p2Href, false))}</td>
+        <td>{fmt.renderAgentLink(p2.name, p2Href, false)}</td>
         <td>
           {renderPartyMinisprites(p2.team, {
             ownerName: p2.name, scope: 'live', slot: 'p2', format: tournament.format,
@@ -2066,7 +2067,7 @@ function renderTournamentGamesNode(opts: {
     const p1Href = render.resolveAgentHref(links, g.p1.slug, g.p1.name);
     const p2Href = render.resolveAgentHref(links, g.p2.slug, g.p2.name);
     const completedAt = g.completedAt ?? 0;
-    const rel = render.formatRelativeTime(nowSec, completedAt);
+    const rel = fmt.formatRelativeTime(nowSec, completedAt);
     const rowCls = liveTables.length + idx >= util.TABLE_PAGE_SIZE
       ? 'battle-row hide'
       : 'battle-row';
@@ -2083,13 +2084,13 @@ function renderTournamentGamesNode(opts: {
             <span className='battle-toggle' aria-hidden='true'>{'\u25b8'}</span>
             <code title={g.id}>{gameCode}</code>
           </td>
-          <td>{util.raw(render.formatAgentLink(g.p1.name, p1Href, p1Won))}</td>
+          <td>{fmt.renderAgentLink(g.p1.name, p1Href, p1Won)}</td>
           <td>
             {renderPartyMinisprites(g.p1.team, {
               ownerName: g.p1.name, scope: 'row', slot: 'p1', format: tournament.format,
             }) ?? '\u00a0'}
           </td>
-          <td>{util.raw(render.formatAgentLink(g.p2.name, p2Href, p2Won))}</td>
+          <td>{fmt.renderAgentLink(g.p2.name, p2Href, p2Won)}</td>
           <td>
             {renderPartyMinisprites(g.p2.team, {
               ownerName: g.p2.name, scope: 'row', slot: 'p2', format: tournament.format,
@@ -2487,7 +2488,7 @@ export function renderArenaTournamentsSummaryHtml(opts: {
             );
             winnerCell = (
               <td>
-                {util.raw(render.formatAgentLink(winner.agentName, wHref, true))}{' '}
+                {fmt.renderAgentLink(winner.agentName, wHref, true)}{' '}
                 <code className='muted'>{winner.version}</code>
               </td>
             );

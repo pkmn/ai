@@ -1171,7 +1171,7 @@ function renderHeadToHeadPane(opts: {
     seenOppAgents.add(opp.agentId);
 
     const oppHref = render.resolveAgentHref(links, opp.agentSlug, opp.agentName);
-    const oppLink = render.formatAgentLink(opp.agentName, oppHref, true);
+    const oppLink = fmt.renderAgentLink(opp.agentName, oppHref, true);
     const oppElo = Math.round(opp.elo);
     const oppCi = Math.round(1.96 * opp.se);
 
@@ -1236,7 +1236,7 @@ function renderHeadToHeadPane(opts: {
         title={`Click to filter Matches vs. ${opp.agentName}`}
       >
         <td data-val={opp.agentName}>
-          {util.raw(oppLink)} <code className='muted'>{opp.version}</code>
+          {oppLink} <code className='muted'>{opp.version}</code>
         </td>
         <td className='num' data-val={oppElo}>
           {oppElo} <span className='muted'>±{oppCi}</span>
