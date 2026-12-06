@@ -5101,8 +5101,8 @@ describe('JSON route parity & retired pool archives', () => {
       expect(bestSolidPts).toHaveLength(4); // b1 -> b2 -> b3 -> b4 (all ranked, no 1900 spike)
       expect(bestPane).toContain('title="1.1.0"');
 
-      // Confidence band fades plottable provisional segments by `(RANKED_MAX_SE / se)^2` while
-      // holding ranked points at flat `0.1`, using distinct gradient IDs per mode pane.
+      // Confidence band fades plottable provisional segments linearly from `0` to full `0.1` at
+      // the ranked transition, using distinct gradient IDs per mode pane.
       expect(activePane).toContain('<linearGradient id="history-ci-gen1ou20261109-active"');
       expect(activePane).toContain('fill="url(#history-ci-gen1ou20261109-active)"');
       const activeStops = Array.from(
@@ -5110,13 +5110,13 @@ describe('JSON route parity & retired pool archives', () => {
         m => ({offset: m[1], color: m[2], opacity: Number(m[3])})
       );
       expect(activeStops).toHaveLength(3);
-      expect(activeStops[0].opacity).toBeCloseTo(0.1 * (30 / 58) ** 2, 4);
+      expect(activeStops[0].opacity).toBe(0);
       expect(activeStops[1].opacity).toBe(0.1);
       expect(activeStops[2].opacity).toBe(0.1);
       expect(bestPane).toContain('id="history-ci-gen1ou20261109-best"');
       expect(allPane).toContain('id="history-ci-gen1ou20261109-all"');
 
-      // Profile version lineage SVG uses the same precision-weighted fade per version.
+      // Profile version lineage SVG uses the same linear provisional fade per version.
       const profileHtml = await h.getText('/projects/foul-play/');
       expect(profileHtml).toContain(`id="lineage-ci-rby-${vFpNew}"`);
       expect(profileHtml).toContain(`fill="url(#lineage-ci-rby-${vFpNew})"`);
@@ -5203,16 +5203,18 @@ describe('JSON route parity & retired pool archives', () => {
     expect(String(solid.polygon)).toContain('fill="var(--hl-symbol)" fill-opacity="0.1"');
   });
 
-  test('renderConfidenceBand fades provisional CI stops by precision into ranked segments', () => {
+  test('renderConfidenceBand fades provisional CI linearly from 0 into ranked segments', () => {
     const mapY = (elo: number) => 200 - elo * 0.1;
-    // Provisional points fade by `(30 / se)^2`; latched ranked points stay full opacity even
-    // if `se` slightly exceeds 30 later.
+    // Provisional prefix ramps linearly from `0` to `opacity` at the first ranked point (even
+    // when first plotted SE is already well below 60, as when crossing mid-bucket); latched ranked
+    // points stay full opacity even if `se` slightly exceeds 30 later.
     const faded = render.renderConfidenceBand({
       id: 'ci-faded',
       points: [
-        {x: 100, elo: 1640, se: 150, provisional: true},
-        {x: 150, elo: 1650, se: 60, provisional: true},
+        {x: 100, elo: 1640, se: 41.4, provisional: true},
+        {x: 150, elo: 1650, se: 33.6, provisional: true},
         {x: 200, elo: 1645, se: 32, provisional: false},
+        {x: 300, elo: 1640, se: 25, provisional: false},
       ],
       mapY,
       color: 'var(--hl-symbol)',
@@ -5225,9 +5227,62 @@ describe('JSON route parity & retired pool archives', () => {
       m => ({offset: m[1], color: m[2], opacity: Number(m[3])})
     );
     expect(stops).toEqual([
-      {offset: '0%', color: 'var(--hl-symbol)', opacity: 0.004},
-      {offset: '50%', color: 'var(--hl-symbol)', opacity: 0.025},
+      {offset: '0%', color: 'var(--hl-symbol)', opacity: 0},
+      {offset: '50%', color: 'var(--hl-symbol)', opacity: 0.1},
       {offset: '100%', color: 'var(--hl-symbol)', opacity: 0.1},
+    ]);
+  });
+
+  test('renderConfidenceBand ramps converging all-provisional series from 0 to endpoint SE', () => {
+    const mapY = (elo: number) => 200 - elo * 0.1;
+    const stillProv = render.renderConfidenceBand({
+      id: 'ci-prov-progress',
+      points: [
+        {x: 100, elo: 1550, se: 58, provisional: true},
+        {x: 150, elo: 1560, se: 48, provisional: true},
+        {x: 200, elo: 1570, se: 40, provisional: true},
+      ],
+      mapY,
+      color: 'var(--hl-symbol)',
+      opacity: 0.1,
+    });
+    expect(stillProv.def).toBeDefined();
+    const stops = Array.from(
+      String(stillProv.def).matchAll(
+        /offset="([^"]+)" stop-color="([^"]+)" stop-opacity="([^"]+)"/g
+      ),
+      m => ({offset: m[1], color: m[2], opacity: Number(m[3])})
+    );
+    expect(stops).toEqual([
+      {offset: '0%', color: 'var(--hl-symbol)', opacity: 0},
+      {offset: '100%', color: 'var(--hl-symbol)', opacity: 0.0563},
+    ]);
+  });
+
+  test('renderConfidenceBand softens trailing provisional points after a ranked segment', () => {
+    const mapY = (elo: number) => 200 - elo * 0.1;
+    const stitched = render.renderConfidenceBand({
+      id: 'ci-stitched',
+      points: [
+        {x: 100, elo: 1600, se: 26, provisional: false},
+        {x: 200, elo: 1610, se: 24, provisional: false},
+        {x: 300, elo: 1620, se: 45, provisional: true},
+      ],
+      mapY,
+      color: 'var(--hl-symbol)',
+      opacity: 0.1,
+    });
+    expect(stitched.def).toBeDefined();
+    const stops = Array.from(
+      String(stitched.def).matchAll(
+        /offset="([^"]+)" stop-color="([^"]+)" stop-opacity="([^"]+)"/g
+      ),
+      m => ({offset: m[1], color: m[2], opacity: Number(m[3])})
+    );
+    expect(stops).toEqual([
+      {offset: '0%', color: 'var(--hl-symbol)', opacity: 0.1},
+      {offset: '50%', color: 'var(--hl-symbol)', opacity: 0.1},
+      {offset: '100%', color: 'var(--hl-symbol)', opacity: 0.0444},
     ]);
   });
 

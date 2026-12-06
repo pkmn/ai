@@ -676,32 +676,66 @@ export function renderConfidenceBand(opts: {
   const lower = [...points].reverse().map(p => `${p.x},${mapY(p.elo - 1.96 * p.se)}`);
   const polyPts = [...upper, ...lower].join(' ');
 
-  const pointOpacity = (p: ConfidenceBandPoint): number => {
-    if (!p.provisional || p.se <= RANKED_MAX_SE) return opacity;
-    const ratio = RANKED_MAX_SE / p.se;
+  const isProvisional = (p: ConfidenceBandPoint): boolean => p.provisional && p.se > RANKED_MAX_SE;
+  const precisionOpacity = (se: number): number => {
+    const ratio = RANKED_MAX_SE / se;
     return opacity * ratio * ratio;
   };
+  const roundOpacity = (op: number): string => String(Math.round(op * 10000) / 10000);
 
   const x0 = points[0].x;
   const x1 = points[points.length - 1].x;
-  const opacities = points.map(pointOpacity);
+  const firstRankedIdx = points.findIndex(p => !isProvisional(p));
+  const uniformProvisional =
+    firstRankedIdx < 0 && points.every(p => Math.abs(p.se - points[0].se) < 1e-4);
+  const allProvisionalEndOpacity =
+    firstRankedIdx < 0 ? precisionOpacity(points[points.length - 1].se) : opacity;
+
+  // Fade provisional bands linearly from `0` at the left edge of the plotted series so bands never
+  // start with a hard vertical cliff even when an agent crosses `HISTORY_PLOT_MAX_SE` mid-bucket.
+  // Graduated series ramp linearly to full `opacity` at the first ranked point; still-provisional
+  // series ramp to their endpoint's `(RANKED_MAX_SE / se)^2` precision opacity (keeping uniform-SE
+  // stubs as a faint flat fill so single-bucket curves remain visible).
+  const opacities = points.map((p, idx) => {
+    if (!isProvisional(p)) return opacity;
+    if (firstRankedIdx > 0 && idx < firstRankedIdx) {
+      const fadeSpan = points[firstRankedIdx].x - x0;
+      return fadeSpan > 0 ? opacity * ((p.x - x0) / fadeSpan) : opacity;
+    }
+    if (firstRankedIdx < 0) {
+      if (uniformProvisional || x1 <= x0) return precisionOpacity(p.se);
+      return allProvisionalEndOpacity * ((p.x - x0) / (x1 - x0));
+    }
+    return precisionOpacity(p.se);
+  });
+
   const allEqual = opacities.every(op => Math.abs(op - opacities[0]) < 1e-4);
   if (allEqual || x1 <= x0) {
-    const fillOpacity = String(Math.round(opacities[0] * 10000) / 10000);
     return {
-      polygon: <polygon points={polyPts} fill={color} fill-opacity={fillOpacity} />,
+      polygon: (
+        <polygon points={polyPts} fill={color} fill-opacity={roundOpacity(opacities[0])} />
+      ),
     };
   }
 
-  // Scale provisional band opacity by `(RANKED_MAX_SE / se)^2` (precision normalized to the ranked
-  // threshold) while holding ranked segments at constant full `opacity`. Visual ink then scales as
-  // `height * opacity ~ SE * (1 / SE^2) = 1 / SE`, dissolving noisy 1-2 match stubs while keeping
-  // the plotted 95% CI bounds exact.
+  const keyStops: Array<{x: number; op: number}> = [{x: points[0].x, op: opacities[0]}];
+  for (let i = 1; i < points.length - 1; i++) {
+    const prev = keyStops[keyStops.length - 1];
+    const next = {x: points[i + 1].x, op: opacities[i + 1]};
+    const dx = next.x - prev.x;
+    const expected = dx > 0
+      ? prev.op + ((points[i].x - prev.x) / dx) * (next.op - prev.op)
+      : prev.op;
+    if (Math.abs(opacities[i] - expected) > 1e-4) {
+      keyStops.push({x: points[i].x, op: opacities[i]});
+    }
+  }
+  keyStops.push({x: points[points.length - 1].x, op: opacities[points.length - 1]});
+
   const span = x1 - x0;
-  const stops = points.map((p, idx) => {
-    const offset = `${Math.round(((p.x - x0) / span) * 10000) / 100}%`;
-    const stopOpacity = String(Math.round(opacities[idx] * 10000) / 10000);
-    return <stop offset={offset} stop-color={color} stop-opacity={stopOpacity} />;
+  const stops = keyStops.map(s => {
+    const offset = `${Math.round(((s.x - x0) / span) * 10000) / 100}%`;
+    return <stop offset={offset} stop-color={color} stop-opacity={roundOpacity(s.op)} />;
   });
 
   return {
