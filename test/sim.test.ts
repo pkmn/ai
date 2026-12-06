@@ -29,6 +29,15 @@ afterAll(async () => {
 });
 
 describe('multi-version @pkmn/sim support', () => {
+  test('teams/package.json exact-pins @pkmn sim packages to SIM_VERSION', () => {
+    const pkg = JSON.parse(
+      fs.readFileSync(root('teams', 'package.json'), 'utf8')
+    ) as {dependencies: Record<string, string>};
+    for (const dep of ['@pkmn/dex', '@pkmn/mods', '@pkmn/randoms', '@pkmn/sim']) {
+      expect(pkg.dependencies[dep]).toBe(SIM_VERSION);
+    }
+  });
+
   test('parseLaddersYaml defaults omitted version to SIM_VERSION', () => {
     const raw = fs.readFileSync(LADDERS_FILE, 'utf8');
     const parsed = parseLaddersYaml(raw);

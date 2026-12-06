@@ -110,16 +110,19 @@ function resolveRequireAnchor(version: string): {
   }
 
   const rootSimPkgPath = root('node_modules', '@pkmn', 'sim', 'package.json');
+  let rootPkgVersion: string | undefined;
   if (fs.existsSync(rootSimPkgPath)) {
     const pkg = JSON.parse(fs.readFileSync(rootSimPkgPath, 'utf8')) as {version: string};
+    rootPkgVersion = pkg.version;
     if (pkg.version === version) {
       return {req: createRequire(root('package.json')), pkgVersion: pkg.version};
     }
   }
 
+  const foundSuffix = rootPkgVersion ? ` (found ${rootPkgVersion})` : '';
   throw new Error(
     `Cannot find @pkmn/sim version "${version}" (checked ${versionSimPkgPath} and ` +
-    `root ${rootSimPkgPath})`
+    `root ${rootSimPkgPath}${foundSuffix})`
   );
 }
 
