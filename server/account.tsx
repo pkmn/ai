@@ -8,6 +8,7 @@ import polka from 'polka';
 import {
   isEntryRanked,
   loadLadderPools,
+  vgcBotFormatForPoolDir,
 } from '../db';
 import type * as db from '../db';
 import {header, injectLiveBanner, renderErrorPage, renderer} from '../static/build';
@@ -120,6 +121,7 @@ export interface Options {
   auth: Auth;
   arena?: arena.Handle;
   poolsByLadder?: Map<string, string[]>;
+  refreshVgcBotPool?: (format: string) => Promise<void>;
   rateLimitMaxAttempts?: number;
   now?: () => number;
   randomTokenBytes?: () => Buffer;
@@ -2342,6 +2344,13 @@ export function register(app: polka.Polka, options: Options) {
       }
 
       const pools = poolsMap.get(ladder.id) ?? [];
+      const refreshPool = options.refreshVgcBotPool ?? serverTeams.refreshVgcBotPool;
+      const vgcFormats = new Set(
+        pools.map(p => vgcBotFormatForPoolDir(p)).filter((f): f is string => Boolean(f))
+      );
+      for (const vgcFormat of vgcFormats) {
+        await refreshPool(vgcFormat);
+      }
       const result = await serverTeams.validateCompetitorTeamsIncrementalForVersion(
         payload.teams,
         {

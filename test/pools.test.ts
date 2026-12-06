@@ -1,10 +1,31 @@
+import * as crypto from 'crypto';
 import * as fs from 'fs';
+import * as http from 'http';
 import * as os from 'os';
 import * as path from 'path';
+import * as zlib from 'zlib';
+
+import polka from 'polka';
 
 import * as dbMod from '../db';
+import * as account from '../server/account';
+import * as auth from '../server/auth';
 import * as serverTeams from '../server/teams';
 import * as util from '../static/util';
+
+const SHA_A = 'a'.repeat(64);
+
+const AUTH_CFG: auth.Config = {
+  sessionSecret: 'test-session-secret-0123456789abcdef',
+  github: {
+    clientId: 'gh-client',
+    clientSecret: 'gh-secret',
+  },
+  discord: {
+    clientId: 'dc-client',
+    clientSecret: 'dc-secret',
+  },
+};
 
 const TEAM_ONE = [
   'Armarouge @ Life Orb',
@@ -118,6 +139,24 @@ const TEAM_TWO = [
   '- Zap Cannon',
 ].join('\n');
 
+const TEAM_TWO_SHOWTEAM = [
+  'Archaludon||leftovers|stamina|DragonPulse,ElectroShot,Protect,Snarl|Calm|||||50|',
+  'Farigiraf||sitrusberry|armortail|HelpingHand,Protect,Psychic,TrickRoom|Quiet|||||50|',
+  'Golisopod||golisopite|emergencyexit|IronHead,LeechLife,SuckerPunch,SwordsDance|Adamant|||||50|',
+  'Incineroar||chopleberry|intimidate|DarkestLariat,FakeOut,FlareBlitz,PartingShot|Impish|||||50|',
+  'Pelipper||focussash|drizzle|Hurricane,Protect,WeatherBall,WideGuard|Modest|||||50|',
+  'Raichu||raichunitey|lightningrod|Encore,FocusBlast,Protect,ZapCannon|Timid|||||50|',
+].join(']');
+
+const TEAM_ONE_SHOWTEAM = [
+  'Armarouge||lifeorb|flashfire|ArmorCannon,AuraSphere,ExpandingForce,Protect|Quiet|||||50|',
+  'Gallade||galladite|sharpness|Protect,PsychoCut,SacredSword,TrickRoom|Brave|||||50|',
+  'Gardevoir||gardevoirite|trace|ExpandingForce,HyperVoice,Protect,TrickRoom|Quiet|||||50|',
+  'Indeedee-F||psychicseed|psychicsurge|FollowMe,HelpingHand,Psychic,TrickRoom|Relaxed|||||50|',
+  'Torkoal||charcoal|drought|EarthPower,Eruption,Protect,WeatherBall|Quiet|||||50|',
+  'Venusaur||focussash|chlorophyll|LeafStorm,Protect,SleepPowder,SludgeBomb|Modest|||||50|',
+].join(']');
+
 function makeTempDir(prefix: string): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 }
@@ -219,3 +258,338 @@ describe('loadReferencePool mtime reload', () => {
     }
   });
 });
+
+describe('refreshVgcBotPool coalescing', () => {
+  test('coalesces concurrent refresh calls into one child process invocation', async () => {
+    const dir = makeTempDir('pkmn-refresh-coalesce-');
+    try {
+      const countFile = path.join(dir, 'count.txt');
+      const scriptPath = path.join(dir, 'fake-reconstruct.mjs');
+      fs.writeFileSync(scriptPath, [
+        "import fs from 'node:fs';",
+        `fs.appendFileSync(${JSON.stringify(countFile)}, '1\\n');`,
+        'await new Promise(r => setTimeout(r, 150));',
+      ].join('\n'));
+
+      await Promise.all([
+        serverTeams.refreshVgcBotPool('gen9championsvgc2026regmc', {poolsDir: dir, scriptPath}),
+        serverTeams.refreshVgcBotPool('gen9championsvgc2026regmc', {poolsDir: dir, scriptPath}),
+        serverTeams.refreshVgcBotPool('gen9championsvgc2026regmc', {poolsDir: dir, scriptPath}),
+      ]);
+
+      const runs = fs.readFileSync(countFile, 'utf8').trim().split('\n').filter(Boolean);
+      expect(runs).toHaveLength(1);
+    } finally {
+      fs.rmSync(dir, {recursive: true, force: true});
+    }
+  });
+
+  test('falls back cleanly without throwing when refresh script exits non-zero', async () => {
+    const dir = makeTempDir('pkmn-refresh-fail-');
+    const origError = console.error;
+    console.error = () => {};
+    try {
+      const scriptPath = path.join(dir, 'fail-reconstruct.mjs');
+      fs.writeFileSync(scriptPath, 'process.exit(1);\n');
+      await expect(
+        serverTeams.refreshVgcBotPool('gen9championsvgc2026regmc', {poolsDir: dir, scriptPath})
+      ).resolves.toBeUndefined();
+    } finally {
+      console.error = origError;
+      fs.rmSync(dir, {recursive: true, force: true});
+    }
+  });
+});
+
+describe('on-demand pool refresh in POST /api/submissions', () => {
+  let tmpDir: string;
+  let vgcPoolDir: string;
+  let db: dbMod.Database;
+  let server: http.Server;
+  let baseUrl: string;
+  let currentApp: polka.Polka | undefined;
+  let refreshedFormats: string[];
+
+  beforeAll(async () => {
+    tmpDir = makeTempDir('pkmn-account-refresh-');
+    server = http.createServer((req, res) => {
+      if (!currentApp) {
+        res.statusCode = 500;
+        res.end();
+        return;
+      }
+      currentApp.handler(req as any, res);
+    });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const addr = server.address() as {port: number};
+    baseUrl = `http://127.0.0.1:${addr.port}`;
+  });
+
+  afterAll(async () => {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    fs.rmSync(tmpDir, {recursive: true, force: true});
+  });
+
+  beforeEach(() => {
+    serverTeams.clearReferencePoolCache();
+    refreshedFormats = [];
+    vgcPoolDir = path.join(tmpDir, `run-${Math.random().toString(36).slice(2)}`,
+      'vgc.bot', 'gen9championsvgc2026regmc');
+    fs.mkdirSync(vgcPoolDir, {recursive: true});
+
+    db = new dbMod.Database(':memory:');
+    db.syncLadders();
+    const projectsYaml = [
+      '- name: TestAgent',
+      '  active: 2026',
+      '  license: MIT',
+      '  source: https://github.com/pkmn/test-agent',
+      '  language: TypeScript',
+      '  arena:',
+      '    owners:',
+      '      tester: tester.5001',
+    ].join('\n');
+    db.syncProjectsFromYaml(projectsYaml, path.join(tmpDir, 'avatars'), 1_700_000_000);
+    db.setAgentLadders('testagent', ['rby', 'vgc'], 1_700_000_000);
+    db.linkDeveloperDiscord('tester', '999000111', 'tester');
+    db.db.prepare("UPDATE ladders SET status = 'active'").run();
+    db.db.prepare('UPDATE ladders SET teams = 1 WHERE id = ?').run('gen9championsvgc2026regmc');
+    db.syncDiscordMembers([
+      {id: '999000111', username: 'tester'},
+    ], 1_700_000_000);
+
+    const authInst = new auth.Auth({
+      config: AUTH_CFG,
+      db,
+      isAuthorizedGitHub: login => login === 'tester',
+    });
+    const app = polka();
+    authInst.register(app);
+    account.register(app, {
+      db,
+      auth: authInst,
+      poolsByLadder: new Map([['gen9championsvgc2026regmc', [vgcPoolDir]]]),
+      refreshVgcBotPool: format => {
+        refreshedFormats.push(format);
+        fs.writeFileSync(path.join(vgcPoolDir, 'fresh-live-team'), TEAM_ONE);
+        const cursorPath = path.join(vgcPoolDir, '.cursor.json');
+        fs.writeFileSync(cursorPath, JSON.stringify({refreshed: refreshedFormats.length}));
+        const future = new Date(Date.now() + 5000);
+        fs.utimesSync(cursorPath, future, future);
+        return Promise.resolve();
+      },
+      now: () => 1_700_000_100,
+    });
+    currentApp = app;
+  });
+
+  afterEach(() => {
+    currentApp = undefined;
+    db.close();
+  });
+
+  const cookie = () => {
+    const exp = Math.floor(Date.now() / 1000) + 3600;
+    const tok = auth.signToken({github: {id: 1001, login: 'tester'}, exp}, AUTH_CFG.sessionSecret);
+    return `${auth.SESSION_COOKIE}=${encodeURIComponent(tok)}`;
+  };
+
+  test('rejects a team added during on-demand vgc.bot refresh', async () => {
+    const res = await fetch(`${baseUrl}/api/submissions`, {
+      method: 'POST',
+      headers: {
+        Cookie: cookie(),
+        'Content-Type': 'application/json',
+        Origin: baseUrl,
+      },
+      body: JSON.stringify({
+        version: '1.0.0',
+        package: 'bundle',
+        url: 'https://github.com/pkmn/test.tar.zst',
+        sha256: SHA_A,
+        ladders: ['VGC'],
+        teams: TEAM_ONE,
+      }),
+    });
+    expect(refreshedFormats).toEqual(['gen9championsvgc2026regmc']);
+    expect(res.status).toBe(400);
+    const body = await res.json() as {error: string};
+    expect(body.error).toContain('fresh-live-team');
+  });
+
+  test('skips vgc.bot pool refresh when submitting to non-pools ladders', async () => {
+    const res = await fetch(`${baseUrl}/api/submissions`, {
+      method: 'POST',
+      headers: {
+        Cookie: cookie(),
+        'Content-Type': 'application/json',
+        Origin: baseUrl,
+      },
+      body: JSON.stringify({
+        version: '1.0.0',
+        package: 'bundle',
+        url: 'https://github.com/pkmn/test.tar.zst',
+        sha256: SHA_A,
+        ladders: ['RBY'],
+      }),
+    });
+    expect(res.status).toBe(201);
+    expect(refreshedFormats).toEqual([]);
+  });
+});
+
+const RECONSTRUCT_SCRIPT = util.root('private', 'teams', 'reconstruct-teams.ts');
+
+const describeWithReconstruct = fs.existsSync(RECONSTRUCT_SCRIPT) ? describe : describe.skip;
+
+describeWithReconstruct(
+  'private/teams/reconstruct-teams.ts two-tier pipeline',
+  () => {
+    test('ingests archive then catches newly played OTS team via --live-only', async () => {
+      const workDir = makeTempDir('pkmn-reconstruct-e2e-');
+      const basePoolDir = path.join(workDir, 'base-pool');
+      const dataRoot = path.join(workDir, 'pools');
+      fs.mkdirSync(basePoolDir, {recursive: true});
+
+      const archiveBattle = {
+        id: 100,
+        ladder: 'gen9championsvgc2026regmcots',
+        format: 'gen9championsvgc2026regmcots',
+        teams: 'own',
+        p1: {
+          bot: {id: 'bot-a', name: 'BotA'},
+          team: ['Armarouge', 'Gallade', 'Gardevoir', 'Indeedee-F', 'Torkoal', 'Venusaur']
+            .map(species => ({species})),
+          ratingBefore: 1500,
+          ratingAfter: 1520,
+        },
+        p2: {
+          bot: {id: 'bot-b', name: 'BotB'},
+          team: ['Armarouge', 'Gallade', 'Gardevoir', 'Indeedee-F', 'Torkoal', 'Venusaur']
+            .map(species => ({species})),
+          ratingBefore: 1500,
+          ratingAfter: 1480,
+        },
+        endedAt: Date.parse('2026-11-30T12:00:00Z'),
+        log:
+          `|showteam|p1|${TEAM_ONE_SHOWTEAM}\n` +
+          `|showteam|p2|${TEAM_ONE_SHOWTEAM}\n|turn|1\n|win|BotA\n`,
+      };
+      const gzArchive = zlib.gzipSync(`${JSON.stringify(archiveBattle)}\n`);
+      const archiveSha = crypto.createHash('sha256').update(gzArchive).digest('hex');
+
+      let liveReady = false;
+      const liveLog =
+        `|showteam|p1|${TEAM_TWO_SHOWTEAM}\n` +
+        `|showteam|p2|${TEAM_ONE_SHOWTEAM}\n|turn|1\n|win|BotC\n`;
+
+      const mockServer = http.createServer((req, res) => {
+        const reqUrl = new URL(req.url ?? '/', 'http://127.0.0.1');
+        if (reqUrl.pathname === '/api/archives') {
+          res.setHeader('Content-Type', 'application/json');
+          res.end(JSON.stringify({
+            days: [{
+              day: '2026-11-30',
+              url: '/api/archives/2026-11-30.jsonl.gz',
+              battles: 1,
+              bytes: gzArchive.length,
+              sha256: archiveSha,
+            }],
+          }));
+          return;
+        }
+        if (reqUrl.pathname === '/api/archives/2026-11-30.jsonl.gz') {
+          res.end(gzArchive);
+          return;
+        }
+        if (reqUrl.pathname === '/api/battles') {
+          const after = Number(reqUrl.searchParams.get('after') ?? '0');
+          res.setHeader('Content-Type', 'application/json');
+          if (!liveReady || after >= 200) {
+            res.end(JSON.stringify({battles: [], nextBefore: null}));
+            return;
+          }
+          res.end(JSON.stringify({
+            battles: [{
+              id: 200,
+              format: 'gen9championsvgc2026regmcots',
+              teams: 'own',
+              p1: {
+                bot: {id: 'bot-c', name: 'BotC'},
+                team: ['Archaludon', 'Farigiraf', 'Golisopod', 'Incineroar', 'Pelipper', 'Raichu']
+                  .map(species => ({species})),
+                ratingBefore: 1600,
+                ratingAfter: 1615,
+              },
+              p2: archiveBattle.p1,
+              endedAt: Date.parse('2026-12-01T02:00:00Z'),
+            }],
+            nextBefore: null,
+          }));
+          return;
+        }
+        if (reqUrl.pathname === '/api/battles/200/log') {
+          res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+          res.end(liveLog);
+          return;
+        }
+        res.statusCode = 404;
+        res.end();
+      });
+
+      await new Promise<void>(resolve => mockServer.listen(0, '127.0.0.1', resolve));
+      const {port} = mockServer.address() as {port: number};
+      const apiBase = `http://127.0.0.1:${port}`;
+      const outDir = path.join(dataRoot, 'vgc.bot', 'gen9championsvgc2026regmc');
+
+      try {
+        // Layer 1 archive sync: ingests 2026-11-30, writes TEAM_ONE, deletes temp .jsonl.gz
+        const {execFile} = await import('child_process');
+        const {promisify} = await import('util');
+        const execFileAsync = promisify(execFile);
+        await execFileAsync(process.execPath, [
+          RECONSTRUCT_SCRIPT,
+          '--format', 'gen9championsvgc2026regmc',
+          '--dir', dataRoot,
+          '--pool', basePoolDir,
+          '--api-base', apiBase,
+          '--quiet',
+        ]);
+
+        expect(fs.existsSync(path.join(dataRoot, 'vgc.bot', 'archives', '2026-11-30.jsonl.gz')))
+          .toBe(false);
+        expect(fs.existsSync(path.join(dataRoot, 'vgc.bot',
+          'archive-index-gen9championsvgc2026regmc.json'))).toBe(true);
+
+        const afterArchive = serverTeams.validateCompetitorTeamsIncremental(
+          TEAM_TWO,
+          {format: 'gen9championsvgc2026regmc', pools: [outDir], teams: 1}
+        );
+        expect(afterArchive.complete).toBe(true);
+
+        // Now TEAM_TWO is played live on vgc.bot; --live-only catches it immediately!
+        liveReady = true;
+        await execFileAsync(process.execPath, [
+          RECONSTRUCT_SCRIPT,
+          '--format', 'gen9championsvgc2026regmc',
+          '--dir', dataRoot,
+          '--pool', basePoolDir,
+          '--api-base', apiBase,
+          '--live-only',
+          '--quiet',
+        ]);
+
+        const afterLive = serverTeams.validateCompetitorTeamsIncremental(
+          TEAM_TWO,
+          {format: 'gen9championsvgc2026regmc', pools: [outDir], teams: 1}
+        );
+        expect(afterLive.complete).toBe(false);
+        expect(afterLive.rejections).toHaveLength(1);
+      } finally {
+        serverTeams.clearReferencePoolCache();
+        await new Promise<void>(resolve => mockServer.close(() => resolve()));
+        fs.rmSync(workDir, {recursive: true, force: true});
+      }
+    });
+  }
+);

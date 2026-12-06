@@ -9,8 +9,10 @@
 // pools — because rejecting a submission for colliding with another agent's secret pool would
 // create a membership-inference oracle leaking private tournament teams.
 
+import {execFile} from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
+import {promisify} from 'util';
 
 import {ModdedDex} from '@pkmn/dex';
 import * as champions from '@pkmn/mods/champions';
@@ -19,7 +21,7 @@ import {TeamGenerators} from '@pkmn/randoms';
 import {PokemonSet, Team} from '@pkmn/sets';
 import * as sim from '@pkmn/sim';
 
-import {SIM_VERSION} from '../db/ladders';
+import {POOLS_DIR, SIM_VERSION} from '../db/ladders';
 import {
   ParsedPoolTeamLabel,
   TEAM_HASH_LEN,
@@ -67,9 +69,90 @@ interface PoolEntry {
   speciesSet: Set<string>;
 }
 
+const execFileAsync = promisify(execFile);
+
 const MAX_SPECIES_CACHE_SIZE = 10_000;
 const poolCache = new Map<string, {signature: string; entries: PoolEntry[]}>();
 const speciesCache = new Map<string, string[]>();
+const inflightVgcBotRefreshes = new Map<string, Promise<void>>();
+
+export const VGC_BOT_RECONSTRUCT_SCRIPT = root('private', 'teams', 'reconstruct-teams.ts');
+
+export interface VgcBotSyncOptions {
+  poolsDir?: string;
+  scriptPath?: string;
+  liveOnly?: boolean;
+  noLive?: boolean;
+  keepArchives?: boolean;
+  force?: boolean;
+  quiet?: boolean;
+  maxLiveLogs?: number;
+  timeoutMillis?: number;
+}
+
+export async function runVgcBotPoolSync(
+  format: string,
+  options: VgcBotSyncOptions = {}
+): Promise<{ran: boolean; stdout: string; stderr: string}> {
+  const scriptPath = options.scriptPath ?? VGC_BOT_RECONSTRUCT_SCRIPT;
+  if (!fs.existsSync(scriptPath)) {
+    return {ran: false, stdout: '', stderr: ''};
+  }
+  const args = [
+    scriptPath,
+    '--format',
+    format,
+    '--dir',
+    options.poolsDir ?? POOLS_DIR,
+  ];
+  if (options.liveOnly) args.push('--live-only');
+  if (options.noLive) args.push('--no-live');
+  if (options.keepArchives) args.push('--keep-archives');
+  if (options.force) args.push('--force');
+  if (options.quiet) args.push('--quiet');
+  if (options.maxLiveLogs !== undefined) {
+    args.push('--max-live-logs', String(options.maxLiveLogs));
+  }
+  const {stdout, stderr} = await execFileAsync(process.execPath, args, {
+    timeout: options.timeoutMillis,
+    maxBuffer: 4 * 1024 * 1024,
+  });
+  return {ran: true, stdout, stderr};
+}
+
+// On-demand pre-submission live-tail catch-up: coalesces concurrent submissions for the same
+// format, bounds execution under Nginx's 60s proxy timeout, and falls back to the existing
+// on-disk cache on transient network errors so a vgc.bot outage never breaks submissions.
+export async function refreshVgcBotPool(
+  format: string,
+  options: Pick<VgcBotSyncOptions, 'poolsDir' | 'scriptPath' | 'maxLiveLogs' | 'timeoutMillis'> = {}
+): Promise<void> {
+  const scriptPath = options.scriptPath ?? VGC_BOT_RECONSTRUCT_SCRIPT;
+  if (!fs.existsSync(scriptPath)) return;
+  const key = `${toID(format)}::${options.poolsDir ?? POOLS_DIR}::${scriptPath}`;
+  const existing = inflightVgcBotRefreshes.get(key);
+  if (existing) return existing;
+
+  const task = runVgcBotPoolSync(format, {
+    poolsDir: options.poolsDir,
+    scriptPath,
+    liveOnly: true,
+    quiet: true,
+    maxLiveLogs: options.maxLiveLogs ?? 100,
+    timeoutMillis: options.timeoutMillis ?? 45_000,
+  })
+    .then(() => undefined)
+    .catch(err => {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error(`[teams] On-demand vgc.bot refresh failed for ${format}: ${msg}`);
+    })
+    .finally(() => {
+      inflightVgcBotRefreshes.delete(key);
+    });
+
+  inflightVgcBotRefreshes.set(key, task);
+  return task;
+}
 
 function cacheSpeciesIds(cacheKey: string, ids: string[]) {
   if (speciesCache.size >= MAX_SPECIES_CACHE_SIZE) {
