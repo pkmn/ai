@@ -374,8 +374,10 @@ export function projectClientMatchmakingQueue(
   const showCross = data.page === 'battles' && activeScope === 'all';
   const states = selectedSpecs.map(spec => {
     const clonedPairs = spec.pairs.map(p => ({...p}));
+    const expectedSteps: Array<{i: number; j: number; variance: number}> = [];
     return {
       spec,
+      expectedSteps,
       ...buildClientProjectionEntry({
         spec,
         pairs: clonedPairs,
@@ -428,6 +430,7 @@ export function projectClientMatchmakingQueue(
     gCount++;
 
     if (mode === 'E') {
+      st.expectedSteps.push({i, j, variance: pair.variance});
       ratings.advanceExpectedProjectionEntry(
         st.entry,
         i,
@@ -456,6 +459,16 @@ export function projectClientMatchmakingQueue(
         hasResidency: data.hasResidency,
         rankedAgents: st.entry.state.rankedAgents,
       });
+      for (const exp of st.expectedSteps) {
+        ratings.advanceExpectedProjectionEntry(
+          rebuilt.entry,
+          exp.i,
+          exp.j,
+          exp.variance,
+          gCount,
+          data.exploit
+        );
+      }
       if (rebuilt.entry.state.settling && rebuilt.entry.state.rankedAgents) {
         for (const idx of rebuilt.entry.state.activeAgentIndices) {
           if (

@@ -2134,4 +2134,44 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
     expect(fromParsed.matchesNeeded).toBeGreaterThan(12);
     expect(fromParsed.matchesNeeded).toBeLessThan(36);
   });
+
+  test('preserves preceding expected-step Fisher updates when overriding a later queue step', () => {
+    const payload: mmUi.MatchmakingClientPayload = {
+      page: 'ladder',
+      initialScope: 'rby',
+      globalMatchCount: 10,
+      hasResidency: false,
+      exploit: ratings.MATCHMAKING_EXPLOIT,
+      agingRate: ratings.MATCHMAKING_AGING_RATE,
+      maxWaitCycles: ratings.MATCHMAKING_MAX_WAIT_CYCLES,
+      ladders: [{
+        id: 'rby',
+        name: 'RBY',
+        lastMatchNumber: 10,
+        anchorIndex: 0,
+        agents: [
+          {name: 'Alpha', version: '1.0.0', hot: true, playable: true},
+          {name: 'Beta', version: '1.0.0', hot: true, playable: true},
+        ],
+        pairs: [{i: 0, j: 1, ww: 2, wt: 0, split: 1, tl: 0, ll: 2}],
+      }],
+    };
+    const withoutPriorExpected = mmUi.projectClientMatchmakingQueue(
+      payload,
+      'rby',
+      ['W', 'E'],
+      2
+    ).schedule;
+    const withPriorExpected = mmUi.projectClientMatchmakingQueue(
+      payload,
+      'rby',
+      ['E', 'W', 'E'],
+      3
+    ).schedule;
+    // After 1 expected + 1 realized match on the sole pair, step 2 has strictly less remaining
+    // information gain than after 1 realized match alone.
+    expect(withPriorExpected[2].breakdown.info).toBeLessThan(
+      withoutPriorExpected[1].breakdown.info
+    );
+  });
 });
