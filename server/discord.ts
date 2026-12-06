@@ -1106,9 +1106,9 @@ async function dispatchEligibilityDm(
   if (inFlightEligibilityDms.has(item.agentId)) return false;
 
   const targetKey = item.ladders.map(l => `${l.ladderId}:${l.afterVersionId}`).join(',');
-  const blockedKey =
-    `eligibility-dm-blocked:${item.agentId}:${targetKey}:${item.ownerDiscordIds.join(',')}`;
-  if (state.get(blockedKey) === '1') return false;
+  const blockedKey = `eligibility-dm-blocked:${item.agentId}`;
+  const blockedSig = `${targetKey}:${item.ownerDiscordIds.join(',')}`;
+  if (state.get(blockedKey) === blockedSig) return false;
 
   inFlightEligibilityDms.add(item.agentId);
   try {
@@ -1144,9 +1144,9 @@ async function dispatchEligibilityDm(
       return true;
     }
     if (blockedCount === item.ownerDiscordIds.length && errorCount === 0) {
-      // Avoid hammering Discord every 60s when all linked owners have DMs disabled; key includes
+      // Avoid hammering Discord every 60s when all linked owners have DMs disabled; value encodes
       // target ladders/versions and ownerDiscordIds so new unlocks or co-owners still retry.
-      state.set(blockedKey, '1');
+      state.set(blockedKey, blockedSig);
     }
     return false;
   } finally {
