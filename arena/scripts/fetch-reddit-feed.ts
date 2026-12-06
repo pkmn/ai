@@ -47,6 +47,18 @@ export function extractPokepasteIds(text: string): string[] {
   return [...pasteIds];
 }
 
+export function resolveRedditCommentRssUrl(link: string): string | undefined {
+  try {
+    const parsed = new URL(link);
+    if (parsed.protocol !== 'https:' || parsed.hostname !== 'www.reddit.com') return undefined;
+    const trimmedPath = parsed.pathname.replace(/\/+$/, '');
+    if (!trimmedPath) return undefined;
+    return `${parsed.origin}${trimmedPath}.rss`;
+  } catch {
+    return undefined;
+  }
+}
+
 export function parseRedditRssEntries(
   xml: string,
   source: string,
@@ -144,10 +156,13 @@ async function main() {
 
     for (const entry of parseRedditRssEntries(xml, source, fallback)) {
       const pasteSet = new Set(entry.pasteIds);
-      if (/Team Bazaar Tuesday/i.test(entry.title) && entry.link && bazaarCommentFetches < 5) {
+      const commentRssUrl = /Team Bazaar Tuesday/i.test(entry.title)
+        ? resolveRedditCommentRssUrl(entry.link)
+        : undefined;
+      if (commentRssUrl && bazaarCommentFetches < 5) {
         bazaarCommentFetches++;
         await sleep(5000);
-        const commentXml = await fetchRss(`${entry.link}.rss`);
+        const commentXml = await fetchRss(commentRssUrl);
         if (commentXml) {
           for (const id of extractPokepasteIds(commentXml)) pasteSet.add(id);
         }
