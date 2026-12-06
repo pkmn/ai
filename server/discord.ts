@@ -22,7 +22,6 @@ const CYCLE_MILLIS = 60_000;
 // ASN.1 SubjectPublicKeyInfo header wrapping a raw 32-byte Ed25519 public key for node:crypto.
 const ED25519_SPKI_PREFIX = Buffer.from('302a300506032b6570032100', 'hex');
 const inFlightVersionDms = new Set<number>();
-const inFlightEligibilityDms = new Set<number>();
 
 export const COMMANDS = [
   {
@@ -1103,55 +1102,48 @@ async function dispatchEligibilityDm(
   item: db.PendingEligibilityDmRow,
   now: number
 ): Promise<boolean> {
-  if (inFlightEligibilityDms.has(item.agentId)) return false;
-
   const targetKey = item.ladders.map(l => `${l.ladderId}:${l.afterVersionId}`).join(',');
   const blockedKey = `eligibility-dm-blocked:${item.agentId}`;
   const blockedSig = `${targetKey}:${item.ownerDiscordIds.join(',')}`;
   if (state.get(blockedKey) === blockedSig) return false;
 
-  inFlightEligibilityDms.add(item.agentId);
-  try {
-    const message = formatEligibilityDm({
-      agentName: item.agentName,
-      ladderLabels: item.ladders.map(l => l.ladderName),
-      hasPriorVersion: item.ladders.some(l => l.afterVersionId > 0),
-    });
+  const message = formatEligibilityDm({
+    agentName: item.agentName,
+    ladderLabels: item.ladders.map(l => l.ladderName),
+    hasPriorVersion: item.ladders.some(l => l.afterVersionId > 0),
+  });
 
-    const notifiedOwners = new Set<string>();
-    let blockedCount = 0;
-    let errorCount = 0;
-    for (const ownerId of item.ownerDiscordIds) {
-      try {
-        const outcome = await sendDirectMessage(token, ownerId, message, state);
-        if (outcome === 'sent') {
-          notifiedOwners.add(ownerId);
-        } else {
-          blockedCount++;
-        }
-      } catch (err) {
-        errorCount++;
-        console.error(
-          `Error sending eligibility DM to ${ownerId} for agent ${item.agentSlug}:`,
-          err
-        );
+  const notifiedOwners = new Set<string>();
+  let blockedCount = 0;
+  let errorCount = 0;
+  for (const ownerId of item.ownerDiscordIds) {
+    try {
+      const outcome = await sendDirectMessage(token, ownerId, message, state);
+      if (outcome === 'sent') {
+        notifiedOwners.add(ownerId);
+      } else {
+        blockedCount++;
       }
+    } catch (err) {
+      errorCount++;
+      console.error(
+        `Error sending eligibility DM to ${ownerId} for agent ${item.agentSlug}:`,
+        err
+      );
     }
-
-    if (notifiedOwners.size > 0) {
-      db.markEligibilityNotified(item.agentId, item.ladders, now);
-      state.delete(blockedKey);
-      return true;
-    }
-    if (blockedCount === item.ownerDiscordIds.length && errorCount === 0) {
-      // Avoid hammering Discord every 60s when all linked owners have DMs disabled; value encodes
-      // target ladders/versions and ownerDiscordIds so new unlocks or co-owners still retry.
-      state.set(blockedKey, blockedSig);
-    }
-    return false;
-  } finally {
-    inFlightEligibilityDms.delete(item.agentId);
   }
+
+  if (notifiedOwners.size > 0) {
+    db.markEligibilityNotified(item.agentId, item.ladders, now);
+    state.delete(blockedKey);
+    return true;
+  }
+  if (blockedCount === item.ownerDiscordIds.length && errorCount === 0) {
+    // Avoid hammering Discord every 60s when all linked owners have DMs disabled; value encodes
+    // target ladders/versions and ownerDiscordIds so new unlocks or co-owners still retry.
+    state.set(blockedKey, blockedSig);
+  }
+  return false;
 }
 
 // Notifies linked Discord owners on the 60-second background cycle when an agent becomes eligible
@@ -3540,7 +3532,6 @@ export interface SyncOnceOptions {
   onCommandsSynced?: () => void;
   onAgentDiscordMembers?: (membersByAgent: Map<number, AgentDiscordMember[]>) => void;
   config?: Config;
-  now?: number;
 }
 
 export async function syncOnce(
@@ -3636,7 +3627,7 @@ export async function syncOnce(
   }
 
   try {
-    await syncEligibilityDms(db, token, state, opts.now);
+    await syncEligibilityDms(db, token, state);
     clearSyncTaskFailure(state, 'Eligibility DM sync');
   } catch (err) {
     console.error('Error syncing eligibility DMs:', err);

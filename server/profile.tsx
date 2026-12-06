@@ -766,7 +766,7 @@ function renderVersionsPane(opts: {
               <th className='num' title='Mean team preview selection time'>Preview</th>
             )}
             <th className='num' title='Mean regular turn decision time'>Turn</th>
-            <th className='num' title='Mean physical memory footprint (hover row for peak)'>RAM</th>
+            <th className='num' title='Mean physical memory footprint (hover value for peak)'>RAM</th>
             {hasCpu && (
               <th className='num' title='Mean CPU utilization (effective cores)'>
                 CPU

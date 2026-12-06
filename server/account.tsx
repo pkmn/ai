@@ -524,7 +524,7 @@ function renderStagedInfoNotice(status?: util.InfoStatus): util.Child {
   if (status === undefined || status === 'full') return undefined;
   if (status === 'partial') {
     return (
-      <div className='staged-info staged-info-encourage'>
+      <div className='staged-info'>
         {util.renderInfoDot(status)}
         <strong><code>/info</code> telemetry: partial</strong> — emits <code>/info</code> before
         every choice, but is missing <code>win</code> or <code>policy</code> on at least one
@@ -537,7 +537,7 @@ function renderStagedInfoNotice(status?: util.InfoStatus): util.Child {
     );
   }
   return (
-    <div className='staged-info staged-info-encourage'>
+    <div className='staged-info'>
       {util.renderInfoDot(status)}
       <strong><code>/info</code> telemetry: none</strong> — no consistent <code>/info</code>{' '}
       output was detected before every choice. We strongly encourage adding <code>/info</code>{' '}

@@ -1609,8 +1609,6 @@ function renderLadderHtml(opts: {
             : `Guaranteed #${e.rankMin} at 95% confidence`)
           : undefined;
         rankCell = <td title={rankTitle}><strong>{e.rankCurrent}</strong></td>;
-      } else if (isRetired) {
-        rankCell = <td className='muted'>—</td>;
       } else if (isSecondaryActive) {
         const anchorNote = e.isAnchor ? ' (1500 Elo anchor)' : '';
         rankCell = <td className='muted' title={`Secondary active version${anchorNote}`}>—</td>;

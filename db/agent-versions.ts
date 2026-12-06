@@ -2393,21 +2393,22 @@ export function getPendingEligibilityDms(
     ORDER BY a.id ASC
   `).all() as Array<{id: number; slug: string; name: string}>;
 
+  if (!candidateAgents.length) return [];
+
+  const recordedByAgent = eligibilityNotifications.getAllRecorded(db);
+  const latestActivatedByKey = eligibilityNotifications.getAllLatestActivatedVersionIds(db);
+
   const out: PendingEligibilityDmRow[] = [];
   for (const agent of candidateAgents) {
     const {summary, ladders} = evaluateLadderEligibility(db, agent.id, now);
     if (!summary.canSubmit) continue;
 
-    const recorded = eligibilityNotifications.getRecordedForAgent(db, agent.id);
+    const recorded = recordedByAgent.get(agent.id);
     const newlyEligible: PendingEligibilityLadder[] = [];
     for (const ladder of ladders) {
       if (!ladder.canSubmit) continue;
-      const afterVersionId = eligibilityNotifications.getLatestActivatedVersionId(
-        db,
-        agent.id,
-        ladder.ladderId
-      );
-      if (recorded.get(ladder.ladderId) === afterVersionId) continue;
+      const afterVersionId = latestActivatedByKey.get(`${agent.id}:${ladder.ladderId}`) ?? 0;
+      if (recorded?.get(ladder.ladderId) === afterVersionId) continue;
       newlyEligible.push({
         ladderId: ladder.ladderId,
         ladderName: ladder.name,

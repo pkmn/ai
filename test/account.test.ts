@@ -2214,7 +2214,7 @@ describe('account routes', () => {
 
     test('renders encouragement notice for /info telemetry: partial on staged review', async () => {
       const html = await renderStagedNoticeHtml('partial');
-      expect(html).toContain('class="staged-info staged-info-encourage"');
+      expect(html).toContain('class="staged-info"');
       expect(html).toContain('<code>/info</code> telemetry: partial');
       expect(html).toContain('<code>win</code> probability');
       expect(html).toContain('<code>policy</code>');
@@ -2225,7 +2225,7 @@ describe('account routes', () => {
 
     test('renders encouragement notice for /info telemetry: none on staged review', async () => {
       const html = await renderStagedNoticeHtml('none');
-      expect(html).toContain('class="staged-info staged-info-encourage"');
+      expect(html).toContain('class="staged-info"');
       expect(html).toContain('<code>/info</code> telemetry: none');
       expect(html).toContain('<code>win</code> probability');
       expect(html).toContain('<code>policy</code>');

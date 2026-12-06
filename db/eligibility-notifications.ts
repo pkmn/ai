@@ -2,13 +2,6 @@ import {DatabaseSync} from 'node:sqlite';
 
 import {TransactionRunner} from './index';
 
-export interface Row {
-  agentId: number;
-  ladderId: string;
-  afterVersionId: number;
-  notifiedAt: number;
-}
-
 export interface Target {
   ladderId: string;
   afterVersionId: number;
@@ -35,19 +28,45 @@ export function getLatestActivatedVersionId(
   return row?.id ?? 0;
 }
 
-export function getRecordedForAgent(
-  db: DatabaseSync,
-  agentId: number
-): Map<string, number> {
+export function getAllLatestActivatedVersionIds(db: DatabaseSync): Map<string, number> {
   const rows = db.prepare(`
-    SELECT ladder_id, after_version_id
-    FROM eligibility_notifications
-    WHERE agent_id = ?
-  `).all(agentId) as Array<{ladder_id: string; after_version_id: number}>;
-  return new Map(rows.map(r => [r.ladder_id, r.after_version_id]));
+    SELECT agent_id, ladder_id, id
+    FROM (
+      SELECT av.agent_id,
+             le.ladder_id,
+             av.id,
+             ROW_NUMBER() OVER (
+               PARTITION BY av.agent_id, le.ladder_id
+               ORDER BY COALESCE(av.activated_at, av.submitted_at) DESC, av.id DESC
+             ) AS rn
+      FROM ladder_entries le
+      JOIN agent_versions av ON av.id = le.version_id
+      WHERE av.smoke_status = 'passed'
+         OR (av.smoke_status = 'quarantined' AND av.activated_at IS NOT NULL)
+    )
+    WHERE rn = 1
+  `).all() as Array<{agent_id: number; ladder_id: string; id: number}>;
+  return new Map(rows.map(r => [`${r.agent_id}:${r.ladder_id}`, r.id]));
 }
 
-export function upsertTargets(
+export function getAllRecorded(db: DatabaseSync): Map<number, Map<string, number>> {
+  const rows = db.prepare(`
+    SELECT agent_id, ladder_id, after_version_id
+    FROM eligibility_notifications
+  `).all() as Array<{agent_id: number; ladder_id: string; after_version_id: number}>;
+  const byAgent = new Map<number, Map<string, number>>();
+  for (const r of rows) {
+    let agentMap = byAgent.get(r.agent_id);
+    if (!agentMap) {
+      agentMap = new Map();
+      byAgent.set(r.agent_id, agentMap);
+    }
+    agentMap.set(r.ladder_id, r.after_version_id);
+  }
+  return byAgent;
+}
+
+function upsertTargets(
   db: DatabaseSync,
   agentId: number,
   targets: readonly Target[],
