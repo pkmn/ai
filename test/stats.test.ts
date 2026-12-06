@@ -1835,4 +1835,47 @@ describe('stats computation', () => {
     );
     expect(ticks).toEqual(['0h', '0.5h', '1.0h', '1.5h', '2.0h']);
   });
+
+  test('uses round 50-match Y-axis ticks for mid-100s throughput peaks', () => {
+    const dayStart = Math.floor(NOW / 86400) * 86400;
+    const ticks = renderThroughputTicks(
+      [{daySeconds: dayStart, byLadder: {rby: {matches: 144, wallSeconds: 12 * 3600}}}],
+      'matches'
+    );
+    expect(ticks).toEqual(['0', '50', '100', '150']);
+  });
+
+  test('uses ticks ending in 0 or 5 for all match peaks above 10', () => {
+    const dayStart = Math.floor(NOW / 86400) * 86400;
+    for (const peak of [11, 18, 22, 35, 45, 55, 72, 90, 115, 144, 185, 280, 480, 1200]) {
+      const ticks = renderThroughputTicks(
+        [{daySeconds: dayStart, byLadder: {rby: {matches: peak, wallSeconds: 3600}}}],
+        'matches'
+      );
+      const nums = ticks.map(Number);
+      expect(nums[0]).toBe(0);
+      expect(nums[nums.length - 1]).toBeGreaterThanOrEqual(peak);
+      expect(nums.length).toBeGreaterThanOrEqual(4);
+      expect(nums.length).toBeLessThanOrEqual(6);
+      for (const n of nums) expect(n % 5).toBe(0);
+    }
+  });
+
+  test('uses round 5h ticks for mid-range Wall Hours throughput', () => {
+    const dayStart = Math.floor(NOW / 86400) * 86400;
+    const ticks = renderThroughputTicks(
+      [{daySeconds: dayStart, byLadder: {rby: {matches: 50, wallSeconds: 14 * 3600}}}],
+      'hours'
+    );
+    expect(ticks).toEqual(['0h', '5h', '10h', '15h']);
+  });
+
+  test('uses round 10h ticks for Wall Hours throughput above 24h', () => {
+    const dayStart = Math.floor(NOW / 86400) * 86400;
+    const ticks = renderThroughputTicks(
+      [{daySeconds: dayStart, byLadder: {rby: {matches: 200, wallSeconds: 30 * 3600}}}],
+      'hours'
+    );
+    expect(ticks).toEqual(['0h', '10h', '20h', '30h']);
+  });
 });

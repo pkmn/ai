@@ -57,6 +57,49 @@ export function dailyMetricValue(
   return metric === 'hours' ? c.wallSeconds / 3600 : c.matches;
 }
 
+const NICE_STEPS = [1, 2, 2.5, 5];
+const DECIMAL_HOUR_STEPS = [1, 2, 5];
+
+function niceStep(minStep: number, steps: readonly number[], integer: boolean): number {
+  const mag = Math.pow(10, Math.floor(Math.log10(minStep)));
+  for (let m = mag; Number.isFinite(m); m *= 10) {
+    for (const s of steps) {
+      const cand = Math.round(s * m * 1e9) / 1e9;
+      if (integer && !Number.isInteger(cand)) continue;
+      if (cand >= minStep - 1e-12) return cand;
+    }
+  }
+  return minStep;
+}
+
+function niceTicks(
+  target: number,
+  steps: readonly number[],
+  integer: boolean,
+  minIntervals: number
+): number[] {
+  const step = niceStep(target / 5, steps, integer);
+  const intervals = Math.max(minIntervals, Math.ceil(target / step - 1e-9));
+  return Array.from({length: intervals + 1}, (_, i) => Math.round(i * step * 1e9) / 1e9);
+}
+
+function throughputAxis(
+  peak: number,
+  metric: 'matches' | 'hours'
+): {ticks: number[]; decimalHours: boolean} {
+  if (metric === 'hours') {
+    if (peak > 20 && peak <= 24) return {ticks: [0, 6, 12, 18, 24], decimalHours: false};
+    if (peak <= 2.5) {
+      return {
+        ticks: niceTicks(Math.max(0.4, peak), DECIMAL_HOUR_STEPS, false, 4),
+        decimalHours: true,
+      };
+    }
+    return {ticks: niceTicks(Math.max(3, peak), NICE_STEPS, true, 3), decimalHours: false};
+  }
+  return {ticks: niceTicks(Math.max(4, peak), NICE_STEPS, true, 3), decimalHours: false};
+}
+
 export function renderThroughputChartNode(opts: {
   daily: readonly StatsDailyPoint[];
   ladders: readonly StatsLadderEntry[];
@@ -75,15 +118,8 @@ export function renderThroughputChartNode(opts: {
     d => ladders.reduce((s, l) => s + dailyMetricValue(d, l.slot, metric), 0)
   );
   const peak = Math.max(0, ...totals);
-  const rawMax = Math.max(metric === 'hours' ? 0.4 : 1, peak) * 1.12;
-  const useDecimalHours = metric === 'hours' && rawMax <= 3.6;
-  const maxVal = metric === 'hours'
-    ? (useDecimalHours
-      ? Math.ceil(rawMax / 0.4) * 0.4
-      : peak <= 24
-        ? Math.min(24, Math.ceil(rawMax / 4) * 4)
-        : Math.ceil(peak / 4) * 4)
-    : Math.max(1, Math.ceil(rawMax / 4)) * 4;
+  const {ticks: tickVals, decimalHours} = throughputAxis(peak, metric);
+  const maxVal = tickVals[tickVals.length - 1];
 
   const W = 780;
   const H = 175;
@@ -98,11 +134,10 @@ export function renderThroughputChartNode(opts: {
   const labelEvery = Math.max(1, Math.ceil(slice.length / 7));
   const stackOrder = [...ladders].reverse();
 
-  const ticks = [0, 1, 2, 3, 4].map(t => {
-    const val = (maxVal / 4) * t;
+  const ticks = tickVals.map((val, idx) => {
     const y = padT + plotH - (val / maxVal) * plotH;
     const lbl = metric === 'hours'
-      ? (t === 0 ? '0h' : useDecimalHours ? `${val.toFixed(1)}h` : `${Math.round(val)}h`)
+      ? (idx === 0 ? '0h' : decimalHours ? `${val.toFixed(1)}h` : `${Math.round(val)}h`)
       : String(Math.round(val));
     return (
       <>
@@ -112,8 +147,8 @@ export function renderThroughputChartNode(opts: {
           y1={y.toFixed(1)}
           y2={y.toFixed(1)}
           stroke='currentColor'
-          strokeOpacity={t === 0 ? '0.2' : '0.1'}
-          strokeDasharray={t === 0 ? undefined : '3,3'}
+          strokeOpacity={idx === 0 ? '0.2' : '0.1'}
+          strokeDasharray={idx === 0 ? undefined : '3,3'}
         />
         <text
           x={padL - 6}
