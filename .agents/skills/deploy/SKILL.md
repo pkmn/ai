@@ -7,7 +7,8 @@ description: >-
   competition exploits/exfiltration, `AGENTS.md` style/architecture, simplification,
   performance, test hygiene, and operational deploy risks; stops for feedback;
   applies one atomic commit per approved finding; summarizes all commits; produces
-  an ordered, verifiable deploy and rollback plan; and drafts a terse Discord
+  an ordered, verifiable deploy and rollback plan (gating production deploys on a
+  green GitHub Actions CI run for the pushed commit); and drafts a terse Discord
   community changelog (< 2000 chars) after deployment.
 ---
 
@@ -28,6 +29,11 @@ currently running in production (`pkmn.ai` VPS and `arena` Mac mini) against loc
   a single catch-all commit.
 - **Never push or deploy automatically** at the end of Phase 4 unless the user explicitly
   asks you to execute the deploy plan.
+- **Always wait for GitHub Actions CI to be green before deploying:** once the user
+  approves deployment and you run `git push origin main`, wait for the GitHub Actions
+  `Tests` workflow on the pushed `HEAD` SHA to finish and pass green across all matrix
+  jobs before running `npm run deploy:reload` or `npm run deploy:arena`. Never deploy a
+  commit while CI is still running or failed.
 - **Respect dirty working trees:** if unrelated uncommitted changes exist on `main`, call
   them out in Phase 0 and do not silently include or discard them.
 
@@ -262,6 +268,19 @@ Structure the deploy instructions with exact copy-pasteable commands:
    (`/opt/arena/state/match.lock`).
 2. **Exact Deployment Order & Why:**
    - **Push:** `git push origin main`
+   - **Wait for CI to be green (MANDATORY GATE):** after pushing, wait for the GitHub
+     Actions `Tests` workflow on the pushed `HEAD` SHA to complete with `success` across
+     all matrix jobs (`ubuntu-latest`, `macos-latest`) before touching either production
+     host:
+     ```sh
+     SHA=$(git rev-parse HEAD)
+     RUN_ID=$(gh run list --branch main --commit "$SHA" --workflow Tests --json databaseId --jq '.[0].databaseId')
+     gh run watch "$RUN_ID" --exit-status
+     ```
+     If the run takes a few seconds to register after `git push`, poll `gh run list`
+     until `RUN_ID` is non-empty, then `gh run watch "$RUN_ID" --exit-status`. **Do not
+     proceed to `pkmn.ai` or `arena` deployment if CI fails** — diagnose the CI failure,
+     commit and push the fix, and wait for a green CI run first.
    - **Deploy `pkmn.ai` FIRST** (`npm run deploy:reload` — or `npm run deploy:restart` if
      a forced restart is needed; explain what [deploy](../../../deploy) handles
      automatically: `./private/sync`, `npm install --omit=dev` if `package.json` changed,
