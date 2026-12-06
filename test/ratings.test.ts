@@ -2101,8 +2101,8 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
     expect(clientQueue).toHaveLength(serverQueue.length);
     for (let s = 0; s < serverQueue.length; s++) {
       expect(clientQueue[s].ladderId).toBe(serverQueue[s].ladderId);
-      expect(clientQueue[s].agentI).toBe(serverQueue[s].agentI);
-      expect(clientQueue[s].agentJ).toBe(serverQueue[s].agentJ);
+      expect(clientQueue[s].p1.index).toBe(serverQueue[s].agentI);
+      expect(clientQueue[s].p2.index).toBe(serverQueue[s].agentJ);
       expect(clientQueue[s].breakdown.variance).toBeCloseTo(serverQueue[s].breakdown.variance, 8);
       expect(clientQueue[s].breakdown.info).toBeCloseTo(serverQueue[s].breakdown.info, 8);
     }
@@ -2135,7 +2135,7 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
     expect(fromParsed.matchesNeeded).toBeLessThan(36);
   });
 
-  test('preserves preceding expected-step Fisher updates when overriding a later queue step', () => {
+  test('preserves preceding expected Fisher updates when overriding a later queue step', () => {
     const payload: mmUi.MatchmakingClientPayload = {
       page: 'ladder',
       initialScope: 'rby',

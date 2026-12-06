@@ -33,42 +33,9 @@ interface VersionDynamicStats {
   telemetry: string;
 }
 
-export interface CompareMatchRecord {
-  wins: number;
-  ties: number;
-  losses: number;
-  scorePct: number;
-}
-
-export interface CompareSharedOpponent {
-  versionId: number;
-  slug: string;
-  name: string;
-  version: string;
-  href: string;
-  elo: number;
-  ci: number;
-  rep: CompareMatchRecord;
-  target: CompareMatchRecord;
-}
-
-export interface AgentProfileComparePayload {
-  repLabel: string;
-  repName: string;
-  repVersion: string;
-  repElo: number;
-  repSe: number;
-  targetLabel: string;
-  targetName: string;
-  targetVersion: string;
-  targetRetired?: boolean;
-  targetElo: number;
-  targetSe: number;
-  diffSe?: number;
-  direct?: CompareMatchRecord;
-  los?: number;
-  shared: CompareSharedOpponent[];
-}
+export type CompareMatchRecord = profileUi.ProfileCompareRecord;
+export type CompareSharedOpponent = profileUi.ProfileCompareSharedOpponent;
+export type AgentProfileComparePayload = profileUi.ProfileCompareData;
 
 interface LadderProfileClientData {
   ladderId: string;

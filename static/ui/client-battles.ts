@@ -165,7 +165,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const tr = tmp.children[0] as HTMLTableRowElement;
     const detailTr = tmp.children[1] as HTMLTableRowElement;
     if (expanded) {
-      const slot = detailTr.querySelector<viewer.ReplaySlotElement>(
+      const slot = detailTr.querySelector<HTMLElement>(
         '.battle-detail[data-match-id]'
       );
       if (slot) viewer.loadRowReplay(slot, 1).catch(() => {});

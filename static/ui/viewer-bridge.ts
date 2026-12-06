@@ -5,19 +5,29 @@ import * as fmt from './format';
 export const SPEED_KEY = 'pkmn-viewer-speed';
 export const VALID_SPEEDS: Record<string, 1> = {slow: 1, normal: 1, fast: 1, hyperfast: 1};
 
-export interface ReplaySlotElement extends HTMLElement {
-  _aiTelemetry?: ai.AiTurnSnapshot[];
-  _aiSeat1?: string;
-  _aiSeat2?: string;
-  _aiSeat1Ver?: string;
-  _aiSeat2Ver?: string;
-  _p1Name?: string;
-  _p2Name?: string;
-  _viewerReady?: boolean;
-  _pendingLines?: string[];
-  _pendingP1Lines?: string[];
-  _pendingP2Lines?: string[];
-  _loadedLogUrl?: string;
+interface ReplaySeatMeta {
+  name: string;
+  version?: string;
+}
+
+interface ReplaySlotState {
+  aiTelemetry?: ai.AiTurnSnapshot[];
+  aiSeats?: {p1: ReplaySeatMeta; p2: ReplaySeatMeta};
+  names?: {p1: string; p2: string};
+  viewerReady?: boolean;
+  pending?: {lines: string[]; p1Lines?: string[]; p2Lines?: string[]};
+  loadedLogUrl?: string;
+}
+
+const SLOT_STATES = new WeakMap<HTMLElement, ReplaySlotState>();
+
+function getSlotState(slot: HTMLElement): ReplaySlotState {
+  let state = SLOT_STATES.get(slot);
+  if (!state) {
+    state = {};
+    SLOT_STATES.set(slot, state);
+  }
+  return state;
 }
 
 export function postToFrame(frameEl: HTMLIFrameElement | null | undefined, msg: unknown): void {
@@ -65,12 +75,13 @@ function handleRandbatsRequest(
 }
 
 export function renderReplayAiPanel(
-  slot: ReplaySlotElement | null | undefined,
+  slot: HTMLElement | null | undefined,
   activeTurn?: number
 ): void {
   const panel = slot?.querySelector<HTMLElement>('.replay-ai-panel');
   if (!slot || !panel) return;
-  const tele = Array.isArray(slot._aiTelemetry) ? slot._aiTelemetry : [];
+  const state = SLOT_STATES.get(slot);
+  const tele = state?.aiTelemetry ?? [];
   if (tele.length === 0) {
     panel.innerHTML = '';
     panel.classList.add('hide');
@@ -83,8 +94,8 @@ export function renderReplayAiPanel(
   }
   const winHistory = ai.buildAiChartHistory(tele);
   const html = ai.renderAiPanelHtml(
-    slot._aiSeat1 || slot._p1Name || 'P1',
-    slot._aiSeat2 || slot._p2Name || 'P2',
+    state?.aiSeats?.p1.name || state?.names?.p1 || 'P1',
+    state?.aiSeats?.p2.name || state?.names?.p2 || 'P2',
     snap.p1,
     snap.p2,
     winHistory,
@@ -92,8 +103,8 @@ export function renderReplayAiPanel(
       activeTurn: snap.turn,
       interactive: true,
       metric: panel.dataset.aiMetric as ai.AiChartMetric | undefined,
-      p1Version: slot._aiSeat1Ver,
-      p2Version: slot._aiSeat2Ver,
+      p1Version: state?.aiSeats?.p1.version,
+      p2Version: state?.aiSeats?.p2.version,
     }
   );
   panel.innerHTML = html;
@@ -142,21 +153,22 @@ export function installViewerMessageBridge(opts: ViewerBridgeOptions = {}): void
     }
     if (opts.onFrameMessage?.(matchedFrame, data, ev) === true) return;
     if (!matchedFrame.classList.contains('replay-viewer-frame')) return;
-    const slot = matchedFrame.closest<ReplaySlotElement>(slotSelector);
+    const slot = matchedFrame.closest<HTMLElement>(slotSelector);
     if (!slot) return;
     if (data.type === 'playback' && typeof data.turn === 'number') {
       renderReplayAiPanel(slot, data.turn);
       return;
     }
     if (data.type !== 'ready') return;
-    slot._viewerReady = true;
+    const state = getSlotState(slot);
+    state.viewerReady = true;
     syncFramePrefs(matchedFrame);
-    if (Array.isArray(slot._pendingLines) && slot._pendingLines.length > 0) {
+    if (state.pending && state.pending.lines.length > 0) {
       postToFrame(matchedFrame, {
         type: 'load',
-        lines: slot._pendingLines,
-        p1Lines: slot._pendingP1Lines,
-        p2Lines: slot._pendingP2Lines,
+        lines: state.pending.lines,
+        p1Lines: state.pending.p1Lines,
+        p2Lines: state.pending.p2Lines,
         live: false,
         side: 'p1',
       });
@@ -165,7 +177,7 @@ export function installViewerMessageBridge(opts: ViewerBridgeOptions = {}): void
 }
 
 export async function loadRowReplay(
-  slot: ReplaySlotElement | null | undefined,
+  slot: HTMLElement | null | undefined,
   gameNum: number
 ): Promise<void> {
   if (!slot) return;
@@ -270,15 +282,16 @@ export async function loadRowReplay(
     rightEl.innerHTML = pills.join(' · ');
   }
 
-  if (slot._loadedLogUrl === logUrl && Array.isArray(slot._pendingLines)) {
+  const state = getSlotState(slot);
+  if (state.loadedLogUrl === logUrl && state.pending) {
     return;
   }
-  slot._loadedLogUrl = logUrl;
+  state.loadedLogUrl = logUrl;
   try {
     const fetchUrl = `${logUrl}${logUrl.includes('?') ? '&' : '?'}side=both`;
     const res = await fetch(fetchUrl);
     if (!res.ok) {
-      if (slot._loadedLogUrl === logUrl) slot._loadedLogUrl = undefined;
+      if (state.loadedLogUrl === logUrl) state.loadedLogUrl = undefined;
       return;
     }
     const ct = String(res.headers.get('content-type') || '');
@@ -298,22 +311,20 @@ export async function loadRowReplay(
       const text = await res.text();
       lines = text.replace(/\n$/, '').split('\n');
     }
-    if (slot._loadedLogUrl !== logUrl) return;
-    slot._pendingLines = lines;
-    slot._pendingP1Lines = p1Lines;
-    slot._pendingP2Lines = p2Lines;
-    slot._aiSeat1 = isSingleGame ? p1Name : seat1;
-    slot._aiSeat2 = isSingleGame ? p2Name : seat2;
-    slot._aiSeat1Ver = isSingleGame ? p1Ver : seat1Ver;
-    slot._aiSeat2Ver = isSingleGame ? p2Ver : seat2Ver;
-    slot._aiTelemetry = ai.extractAiTelemetryFromLines(lines);
+    if (state.loadedLogUrl !== logUrl) return;
+    state.pending = {lines, p1Lines, p2Lines};
+    state.aiSeats = {
+      p1: {name: isSingleGame ? p1Name : seat1, version: isSingleGame ? p1Ver : seat1Ver},
+      p2: {name: isSingleGame ? p2Name : seat2, version: isSingleGame ? p2Ver : seat2Ver},
+    };
+    state.aiTelemetry = ai.extractAiTelemetryFromLines(lines);
     renderReplayAiPanel(slot, 0);
     const frame = slot.querySelector<HTMLIFrameElement>('iframe.replay-viewer-frame');
-    if (slot._viewerReady && frame) {
+    if (state.viewerReady && frame) {
       postToFrame(frame, {type: 'load', lines, p1Lines, p2Lines, live: false, side: 'p1'});
     }
   } catch {
-    if (slot._loadedLogUrl === logUrl) slot._loadedLogUrl = undefined;
+    if (state.loadedLogUrl === logUrl) state.loadedLogUrl = undefined;
   }
 }
 
@@ -325,8 +336,8 @@ export function toggleBattleRow(row: Element, forceOpen?: boolean): void {
   row.classList.toggle('expanded', open);
   row.setAttribute('aria-expanded', open ? 'true' : 'false');
   if (open) {
-    const slot = detail.querySelector<ReplaySlotElement>('.battle-detail[data-match-id]');
-    if (slot && !slot._loadedLogUrl) {
+    const slot = detail.querySelector<HTMLElement>('.battle-detail[data-match-id]');
+    if (slot && !SLOT_STATES.get(slot)?.loadedLogUrl) {
       loadRowReplay(slot, 1).catch(() => {});
     }
   }
@@ -342,7 +353,7 @@ export function bindBattleTableInteractions(
     const replayLink = target?.closest('a[data-replay-log]');
     if (!replayLink) return;
     const detailRow = replayLink.closest('tr.battle-detail-row');
-    const slot = detailRow?.querySelector<ReplaySlotElement>('.battle-detail[data-match-id]');
+    const slot = detailRow?.querySelector<HTMLElement>('.battle-detail[data-match-id]');
     if (!slot) return;
     ev.preventDefault();
     const gNum = Number(replayLink.getAttribute('data-replay-game')) || 1;
@@ -375,12 +386,13 @@ export function mountDiagnosticReplayController(opts: DiagnosticReplayOptions): 
   });
 
   const loadDiagReplayInto = async (
-    wrap: ReplaySlotElement,
+    wrap: HTMLElement,
     diagId: string,
     allIds: readonly string[],
     allLabels: readonly string[]
   ) => {
-    wrap._loadedLogUrl = diagId;
+    const state = getSlotState(wrap);
+    state.loadedLogUrl = diagId;
     wrap.innerHTML = '<div class="muted">Loading diagnostic replay…</div>';
     try {
       const res = await fetch(`${opts.apiPrefix}/${diagId}/log`, {
@@ -394,14 +406,15 @@ export function mountDiagnosticReplayController(opts: DiagnosticReplayOptions): 
         p1Name?: string;
         p2Name?: string;
       };
-      if (wrap._loadedLogUrl !== diagId) return;
+      if (state.loadedLogUrl !== diagId) return;
       const lines = Array.isArray(data.lines) ? data.lines : [];
-      wrap._pendingLines = lines;
-      wrap._pendingP1Lines = Array.isArray(data.p1Lines) ? data.p1Lines : undefined;
-      wrap._pendingP2Lines = Array.isArray(data.p2Lines) ? data.p2Lines : undefined;
-      wrap._p1Name = data.p1Name || 'P1';
-      wrap._p2Name = data.p2Name || 'P2';
-      wrap._aiTelemetry = ai.extractAiTelemetryFromLines(lines);
+      state.pending = {
+        lines,
+        p1Lines: Array.isArray(data.p1Lines) ? data.p1Lines : undefined,
+        p2Lines: Array.isArray(data.p2Lines) ? data.p2Lines : undefined,
+      };
+      state.names = {p1: data.p1Name || 'P1', p2: data.p2Name || 'P2'};
+      state.aiTelemetry = ai.extractAiTelemetryFromLines(lines);
       const tabsHtml = allIds.length > 1
         ? String(
           h(
@@ -439,8 +452,8 @@ export function mountDiagnosticReplayController(opts: DiagnosticReplayOptions): 
       });
       renderReplayAiPanel(wrap, 0);
     } catch {
-      if (wrap._loadedLogUrl === diagId) {
-        wrap._loadedLogUrl = undefined;
+      if (state.loadedLogUrl === diagId) {
+        state.loadedLogUrl = undefined;
         wrap.innerHTML = '<div class="no">Failed to load diagnostic replay.</div>';
       }
     }
@@ -464,7 +477,7 @@ export function mountDiagnosticReplayController(opts: DiagnosticReplayOptions): 
     detailRow.className = 'diag-replay-row';
     const td = document.createElement('td');
     td.colSpan = 6;
-    const wrap = document.createElement('div') as ReplaySlotElement;
+    const wrap = document.createElement('div');
     wrap.className = 'diag-replay-wrap';
     wrap.addEventListener('click', wev => {
       const target = wev.target as Element | null;

@@ -193,11 +193,9 @@ function renderSsrQueueRows(
       row: {
         step: idx,
         ladderName: ladder.name,
-        agentA: a,
-        agentB: b,
+        p1: {agent: a, preElo: a.elo},
+        p2: {agent: b, preElo: b.elo},
         mode: 'E',
-        preEloA: a.elo,
-        preEloB: b.elo,
         breakdown: bd,
         score,
       },

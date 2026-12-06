@@ -970,6 +970,12 @@ interface LiveGamePlayerSim {
   teamLabel?: string;
 }
 
+interface LiveGameSeatSim {
+  name: string;
+  mons: SimMon[];
+  koTurns: Map<number, number>;
+}
+
 interface LiveGameSim {
   game: 1 | 2;
   format: string;
@@ -987,12 +993,7 @@ interface LiveGameSim {
   resolvedTurn: number;
   finished: boolean;
   durationMillis: number;
-  seat1Name: string;
-  seat2Name: string;
-  seat1Mons: SimMon[];
-  seat2Mons: SimMon[];
-  seat1KoTurns: Map<number, number>;
-  seat2KoTurns: Map<number, number>;
+  seats: {p1: LiveGameSeatSim; p2: LiveGameSeatSim};
   lines: string[];
   fullWinHistory?: arena.WinHistoryPoint[];
   p1: LiveGamePlayerSim;
@@ -1012,39 +1013,32 @@ interface CompletedSimGame {
   log?: string;
 }
 
+interface ActiveLivePlayerSim {
+  versionId: number;
+  agentId: number;
+  slug: string;
+  name: string;
+  version: string;
+  ram: number;
+  cpuCores: number;
+  gpuPercent?: number;
+  teamPacked: string;
+  teamLabel?: string;
+}
+
 interface ActiveLiveSim {
   ladder: db.LadderRow;
   matchSeq: number;
   matchId: string;
   startedAt: number;
   pick?: ratings.MatchPickBreakdown;
-  t1Packed: string;
-  t2Packed: string;
-  p1TeamLabel?: string;
-  p2TeamLabel?: string;
-  p1: {
-    versionId: number;
-    agentId: number;
-    slug: string;
-    name: string;
-    version: string;
-    ram: number;
-    cpuCores: number;
-    gpuPercent?: number;
+  p1: ActiveLivePlayerSim;
+  p2: ActiveLivePlayerSim;
+  game2: {
+    outcome: ratings.GameOutcome;
+    endReason: string;
+    totalTurns: number;
   };
-  p2: {
-    versionId: number;
-    agentId: number;
-    slug: string;
-    name: string;
-    version: string;
-    ram: number;
-    cpuCores: number;
-    gpuPercent?: number;
-  };
-  g2Outcome: ratings.GameOutcome;
-  g2Reason: string;
-  g2Turns: number;
   game1Summary?: arena.LiveGameSummary;
   game1Result?: CompletedSimGame;
   current: LiveGameSim;
@@ -1162,11 +1156,11 @@ function buildSimLogPreamble(game: LiveGameSim): string[] {
     : game.isRandom
       ? `[Gen ${game.gen}] Random Battle`
       : `[Gen ${game.gen}] OU`;
-  const p1Species = game.seat1Mons.map(m => m.species);
-  const p2Species = game.seat2Mons.map(m => m.species);
+  const p1Species = game.seats.p1.mons.map(m => m.species);
+  const p2Species = game.seats.p2.mons.map(m => m.species);
   return [
-    `|player|p1|${game.seat1Name}|1`,
-    `|player|p2|${game.seat2Name}|2`,
+    `|player|p1|${game.seats.p1.name}|1`,
+    `|player|p2|${game.seats.p2.name}|2`,
     `|gametype|${game.isDoubles ? 'doubles' : 'singles'}`,
     `|gen|${game.gen}`,
     `|tier|${tier}`,
@@ -1178,7 +1172,7 @@ function buildSimLogStartLines(game: LiveGameSim): string[] {
   const detailsFor = (species: string) =>
     game.isRandom ? `${species}, L80` : game.isDoubles ? `${species}, L50` : species;
   const out = ['|start'];
-  for (const [slot, mons] of [['p1', game.seat1Mons], ['p2', game.seat2Mons]] as const) {
+  for (const [slot, mons] of [['p1', game.seats.p1.mons], ['p2', game.seats.p2.mons]] as const) {
     for (const mon of mons) {
       if (!mon.activeSlot) continue;
       const ident = `${slot}${mon.activeSlot}: ${mon.species}`;
@@ -1246,16 +1240,16 @@ function resolveSimTurn(
     {
       slot: 'p1',
       oppSlot: 'p2',
-      mons: game.seat1Mons,
-      oppMons: game.seat2Mons,
-      oppKos: game.seat2KoTurns.get(turn) ?? 0,
+      mons: game.seats.p1.mons,
+      oppMons: game.seats.p2.mons,
+      oppKos: game.seats.p2.koTurns.get(turn) ?? 0,
     },
     {
       slot: 'p2',
       oppSlot: 'p1',
-      mons: game.seat2Mons,
-      oppMons: game.seat1Mons,
-      oppKos: game.seat1KoTurns.get(turn) ?? 0,
+      mons: game.seats.p2.mons,
+      oppMons: game.seats.p1.mons,
+      oppKos: game.seats.p1.koTurns.get(turn) ?? 0,
     },
   ];
 
@@ -1344,7 +1338,7 @@ function resolveSimTurn(
     if (seat1Outcome === 'T') {
       turnLines.push('|tie');
     } else {
-      turnLines.push(`|win|${seat1Outcome === 'W' ? game.seat1Name : game.seat2Name}`);
+      turnLines.push(`|win|${seat1Outcome === 'W' ? game.seats.p1.name : game.seats.p2.name}`);
     }
   }
 
@@ -5086,8 +5080,8 @@ export class Runner {
       ? (outcome === 'W' ? 'L' : outcome === 'L' ? 'W' : 'T')
       : outcome;
 
-    const seat1Mons = buildSimMons(ladder.format, matchSim.t1Packed, battleSize, activeCount);
-    const seat2Mons = buildSimMons(ladder.format, matchSim.t2Packed, battleSize, activeCount);
+    const seat1Mons = buildSimMons(ladder.format, matchSim.p1.teamPacked, battleSize, activeCount);
+    const seat2Mons = buildSimMons(ladder.format, matchSim.p2.teamPacked, battleSize, activeCount);
 
     let seat1KoCount: number;
     let seat2KoCount: number;
@@ -5162,12 +5156,10 @@ export class Runner {
       resolvedTurn: -1,
       finished: false,
       durationMillis: 0,
-      seat1Name,
-      seat2Name,
-      seat1Mons,
-      seat2Mons,
-      seat1KoTurns,
-      seat2KoTurns,
+      seats: {
+        p1: {name: seat1Name, mons: seat1Mons, koTurns: seat1KoTurns},
+        p2: {name: seat2Name, mons: seat2Mons, koTurns: seat2KoTurns},
+      },
       lines: [],
       fullWinHistory,
       p1: {
@@ -5181,8 +5173,8 @@ export class Runner {
         cpuCores: p1Cpu,
         ...(p1Gpu !== undefined ? {gpuPercent: p1Gpu} : {}),
         ...(game === 1
-          ? (matchSim.p1TeamLabel !== undefined ? {teamLabel: matchSim.p1TeamLabel} : {})
-          : (matchSim.p2TeamLabel !== undefined ? {teamLabel: matchSim.p2TeamLabel} : {})),
+          ? (matchSim.p1.teamLabel !== undefined ? {teamLabel: matchSim.p1.teamLabel} : {})
+          : (matchSim.p2.teamLabel !== undefined ? {teamLabel: matchSim.p2.teamLabel} : {})),
       },
       p2: {
         bankSeconds: timer.startingSeconds,
@@ -5195,8 +5187,8 @@ export class Runner {
         cpuCores: p2Cpu,
         ...(p2Gpu !== undefined ? {gpuPercent: p2Gpu} : {}),
         ...(game === 1
-          ? (matchSim.p2TeamLabel !== undefined ? {teamLabel: matchSim.p2TeamLabel} : {})
-          : (matchSim.p1TeamLabel !== undefined ? {teamLabel: matchSim.p1TeamLabel} : {})),
+          ? (matchSim.p2.teamLabel !== undefined ? {teamLabel: matchSim.p2.teamLabel} : {})
+          : (matchSim.p1.teamLabel !== undefined ? {teamLabel: matchSim.p1.teamLabel} : {})),
       },
     };
   }
@@ -5272,10 +5264,6 @@ export class Runner {
       matchId,
       startedAt: this.state.now,
       ...(pick ? {pick} : {}),
-      t1Packed,
-      t2Packed,
-      ...(p1TeamLabel !== undefined ? {p1TeamLabel} : {}),
-      ...(p2TeamLabel !== undefined ? {p2TeamLabel} : {}),
       p1: {
         versionId: e1.versionId,
         agentId: e1.agentId,
@@ -5285,6 +5273,8 @@ export class Runner {
         ram: 720 + ((e1.versionId * 47) % 980),
         cpuCores: Math.round((1.6 + ((e1.versionId * 13) % 46) / 10) * 10) / 10,
         gpuPercent: gpuPercentFor(e1.agentSlug, e1.versionId),
+        teamPacked: t1Packed,
+        ...(p1TeamLabel !== undefined ? {teamLabel: p1TeamLabel} : {}),
       },
       p2: {
         versionId: e2.versionId,
@@ -5295,10 +5285,14 @@ export class Runner {
         ram: 720 + ((e2.versionId * 53) % 980),
         cpuCores: Math.round((1.6 + ((e2.versionId * 17) % 46) / 10) * 10) / 10,
         gpuPercent: gpuPercentFor(e2.agentSlug, e2.versionId),
+        teamPacked: t2Packed,
+        ...(p2TeamLabel !== undefined ? {teamLabel: p2TeamLabel} : {}),
       },
-      g2Outcome,
-      g2Reason,
-      g2Turns,
+      game2: {
+        outcome: g2Outcome,
+        endReason: g2Reason,
+        totalTurns: g2Turns,
+      },
     };
 
     const current = this.buildActiveLiveGame({
@@ -5351,8 +5345,8 @@ export class Runner {
       : undefined;
 
     const inPreBattle = game.phase === 'init' || game.phase === 'preview';
-    const matchP1Mons = game.game === 2 ? game.seat2Mons : game.seat1Mons;
-    const matchP2Mons = game.game === 2 ? game.seat1Mons : game.seat2Mons;
+    const matchP1Mons = game.game === 2 ? game.seats.p2.mons : game.seats.p1.mons;
+    const matchP2Mons = game.game === 2 ? game.seats.p1.mons : game.seats.p2.mons;
     const p1Mean = game.p1.turnCount > 0
       ? Math.round(game.p1.totalTurnMillis / game.p1.turnCount)
       : 0;
@@ -5370,7 +5364,7 @@ export class Runner {
           lines: perspective.p1Lines,
           pokemon: simMonsToViewerPokemon(
             'p1',
-            game.seat1Mons,
+            game.seats.p1.mons,
             game.isRandom,
             game.isDoubles,
             game.gen
@@ -5380,7 +5374,7 @@ export class Runner {
           lines: perspective.p2Lines,
           pokemon: simMonsToViewerPokemon(
             'p2',
-            game.seat2Mons,
+            game.seats.p2.mons,
             game.isRandom,
             game.isDoubles,
             game.gen
@@ -5455,8 +5449,8 @@ export class Runner {
   }
 
   private snapshotCompletedSimGame(game: LiveGameSim): CompletedSimGame {
-    const matchP1Mons = game.game === 2 ? game.seat2Mons : game.seat1Mons;
-    const matchP2Mons = game.game === 2 ? game.seat1Mons : game.seat2Mons;
+    const matchP1Mons = game.game === 2 ? game.seats.p2.mons : game.seats.p1.mons;
+    const matchP2Mons = game.game === 2 ? game.seats.p1.mons : game.seats.p2.mons;
     return {
       outcome: game.outcome,
       turns: game.totalTurns,
@@ -5540,8 +5534,8 @@ export class Runner {
       p1VersionId: p1.versionId,
       p2VersionId: p2.versionId,
       seed: `100,200,300,${matchSim.matchSeq}`,
-      ...(matchSim.p1TeamLabel !== undefined ? {p1TeamLabel: matchSim.p1TeamLabel} : {}),
-      ...(matchSim.p2TeamLabel !== undefined ? {p2TeamLabel: matchSim.p2TeamLabel} : {}),
+      ...(p1.teamLabel !== undefined ? {p1TeamLabel: p1.teamLabel} : {}),
+      ...(p2.teamLabel !== undefined ? {p2TeamLabel: p2.teamLabel} : {}),
       game1Outcome: g1Result.outcome,
       game2Outcome: g2Result.outcome,
       category,
@@ -5904,9 +5898,7 @@ export class Runner {
             activeLive.current = this.buildActiveLiveGame({
               sim: activeLive,
               game: 2,
-              outcome: activeLive.g2Outcome,
-              endReason: activeLive.g2Reason,
-              totalTurns: activeLive.g2Turns,
+              ...activeLive.game2,
             });
             continue;
           }

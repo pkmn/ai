@@ -95,19 +95,20 @@ export function renderMatchmakingSummary(opts: {
 
 export type QueueOutcomeMode = 'E' | 'W' | 'T' | 'L';
 
+export interface QueueRowPlayer {
+  index?: number;
+  agent: MatchmakingAgentLabel;
+  preElo: number;
+  postElo?: number;
+}
+
 export interface QueueRowRenderItem {
   step: number;
   ladderId?: string;
   ladderName: string;
-  agentI?: number;
-  agentJ?: number;
-  agentA: MatchmakingAgentLabel;
-  agentB: MatchmakingAgentLabel;
+  p1: QueueRowPlayer;
+  p2: QueueRowPlayer;
   mode: QueueOutcomeMode;
-  preEloA: number;
-  preEloB: number;
-  postEloA?: number;
-  postEloB?: number;
   breakdown: ratings.MatchPickBreakdown;
   score: number;
 }
@@ -120,10 +121,10 @@ export function renderQueueRowPair(opts: {
   const {row: r, showCross, expanded = false} = opts;
   const colSpan = showCross ? 11 : 9;
   const bd = r.breakdown;
-  const diffElo = Math.abs(Math.round(r.preEloA - r.preEloB));
+  const diffElo = Math.abs(Math.round(r.p1.preElo - r.p2.preElo));
   const p1Win = r.mode === 'W';
   const p2Win = r.mode === 'L';
-  const showDelta = r.mode !== 'E' && r.postEloA !== undefined && r.postEloB !== undefined;
+  const showDelta = r.mode !== 'E' && r.p1.postElo !== undefined && r.p2.postElo !== undefined;
 
   return (
     <>
@@ -140,21 +141,21 @@ export function renderQueueRowPair(opts: {
         {showCross && <td><strong>{r.ladderName}</strong></td>}
         <td>
           {renderMatchmakingAgentCell(
-            r.agentA,
+            r.p1.agent,
             p1Win,
             true,
             showDelta
-              ? {eloBefore: Math.round(r.preEloA), eloAfter: Math.round(r.postEloA!)}
+              ? {eloBefore: Math.round(r.p1.preElo), eloAfter: Math.round(r.p1.postElo!)}
               : undefined
           )}
         </td>
         <td>
           {renderMatchmakingAgentCell(
-            r.agentB,
+            r.p2.agent,
             p2Win,
             true,
             showDelta
-              ? {eloBefore: Math.round(r.preEloB), eloAfter: Math.round(r.postEloB!)}
+              ? {eloBefore: Math.round(r.p2.preElo), eloAfter: Math.round(r.p2.postElo!)}
               : undefined
           )}
         </td>
@@ -174,7 +175,7 @@ export function renderQueueRowPair(opts: {
               className={r.mode === 'W' ? 'wtl-btn active-w' : 'wtl-btn'}
               data-wtl-step={String(r.step)}
               data-wtl='W'
-              title={`${r.agentA.name} 2–0`}
+              title={`${r.p1.agent.name} 2–0`}
             >
               W
             </button>
@@ -192,7 +193,7 @@ export function renderQueueRowPair(opts: {
               className={r.mode === 'L' ? 'wtl-btn active-l' : 'wtl-btn'}
               data-wtl-step={String(r.step)}
               data-wtl='L'
-              title={`${r.agentB.name} 2–0`}
+              title={`${r.p2.agent.name} 2–0`}
             >
               L
             </button>
@@ -219,11 +220,11 @@ export function renderQueueRowPair(opts: {
             <span><span className='muted'>v(Δ):</span> <tt>{bd.variance.toFixed(3)}</tt></span>
             <span>
               <span className='muted'>Elo:</span>{' '}
-              <tt>{Math.round(r.preEloA)}</tt> vs. <tt>{Math.round(r.preEloB)}</tt>
+              <tt>{Math.round(r.p1.preElo)}</tt> vs. <tt>{Math.round(r.p2.preElo)}</tt>
               {showDelta && (
                 <>
                   {' \u2192 '}
-                  <tt>{Math.round(r.postEloA!)}</tt> vs. <tt>{Math.round(r.postEloB!)}</tt>
+                  <tt>{Math.round(r.p1.postElo!)}</tt> vs. <tt>{Math.round(r.p2.postElo!)}</tt>
                 </>
               )}
             </span>
@@ -493,15 +494,9 @@ export function projectClientMatchmakingQueue(
       step: s,
       ladderId: st.spec.id,
       ladderName: st.spec.name,
-      agentI: i,
-      agentJ: j,
-      agentA: st.spec.agents[i],
-      agentB: st.spec.agents[j],
+      p1: {index: i, agent: st.spec.agents[i], preElo: preEloA, postElo: postEloA},
+      p2: {index: j, agent: st.spec.agents[j], preElo: preEloB, postElo: postEloB},
       mode,
-      preEloA,
-      preEloB,
-      postEloA,
-      postEloB,
       breakdown: bd,
       score,
     });

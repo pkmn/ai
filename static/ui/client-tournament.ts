@@ -793,7 +793,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const replayLink = target.closest('a[data-replay-log]');
     if (replayLink) {
       const detailRow = replayLink.closest('tr.battle-detail-row');
-      const slot = detailRow?.querySelector<viewer.ReplaySlotElement>(
+      const slot = detailRow?.querySelector<HTMLElement>(
         '.battle-detail[data-match-id]'
       );
       if (slot) {

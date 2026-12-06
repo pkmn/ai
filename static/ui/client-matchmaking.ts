@@ -48,8 +48,8 @@ const STEPS = 10;
         mm.renderMatchmakingSummary({
           showCross,
           ladderName: first.ladderName,
-          agentA: first.agentA,
-          agentB: first.agentB,
+          agentA: first.p1.agent,
+          agentB: first.p2.agent,
         })
       );
     }
