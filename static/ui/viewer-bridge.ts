@@ -283,7 +283,10 @@ export async function loadRowReplay(
   try {
     const fetchUrl = `${logUrl}${logUrl.includes('?') ? '&' : '?'}side=both`;
     const res = await fetch(fetchUrl);
-    if (!res.ok) return;
+    if (!res.ok) {
+      if (slot._loadedLogUrl === logUrl) slot._loadedLogUrl = undefined;
+      return;
+    }
     const ct = String(res.headers.get('content-type') || '');
     let lines: string[];
     let p1Lines: string[] | undefined;
@@ -315,7 +318,9 @@ export async function loadRowReplay(
     if (slot._viewerReady && frame) {
       postToFrame(frame, {type: 'load', lines, p1Lines, p2Lines, live: false, side: 'p1'});
     }
-  } catch {}
+  } catch {
+    if (slot._loadedLogUrl === logUrl) slot._loadedLogUrl = undefined;
+  }
 }
 
 export function toggleBattleRow(row: Element, forceOpen?: boolean): void {
@@ -381,6 +386,7 @@ export function mountDiagnosticReplayController(opts: DiagnosticReplayOptions): 
     allIds: readonly string[],
     allLabels: readonly string[]
   ) => {
+    wrap._loadedLogUrl = diagId;
     wrap.innerHTML = '<div class="muted">Loading diagnostic replay…</div>';
     try {
       const res = await fetch(`${opts.apiPrefix}/${diagId}/log`, {
@@ -394,6 +400,7 @@ export function mountDiagnosticReplayController(opts: DiagnosticReplayOptions): 
         p1Name?: string;
         p2Name?: string;
       };
+      if (wrap._loadedLogUrl !== diagId) return;
       const lines = Array.isArray(data.lines) ? data.lines : [];
       wrap._pendingLines = lines;
       wrap._pendingP1Lines = Array.isArray(data.p1Lines) ? data.p1Lines : undefined;
@@ -438,7 +445,10 @@ export function mountDiagnosticReplayController(opts: DiagnosticReplayOptions): 
       });
       renderReplayAiPanel(wrap, 0);
     } catch {
-      wrap.innerHTML = '<div class="no">Failed to load diagnostic replay.</div>';
+      if (wrap._loadedLogUrl === diagId) {
+        wrap._loadedLogUrl = undefined;
+        wrap.innerHTML = '<div class="no">Failed to load diagnostic replay.</div>';
+      }
     }
   };
 
