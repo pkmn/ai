@@ -173,8 +173,8 @@ describe('runtime pools resolution', () => {
   });
 
   test('resolvePoolDir maps static teams entries relative to repo root', () => {
-    expect(dbMod.resolvePoolDir('teams/teams/gen9championsvgc2026regmc', '/var/lib/pkmn/pools'))
-      .toBe(util.root('teams/teams/gen9championsvgc2026regmc'));
+    expect(dbMod.resolvePoolDir('teams/pkmn_stuff/teams/Teams_real', '/var/lib/pkmn/pools'))
+      .toBe(util.root('teams/pkmn_stuff/teams/Teams_real'));
   });
 
   test('vgcBotFormatForPoolDir extracts format from relative vgc.bot paths', () => {
@@ -185,7 +185,7 @@ describe('runtime pools resolution', () => {
   test('vgcBotFormatForPoolDir extracts format from absolute vgc.bot paths', () => {
     expect(dbMod.vgcBotFormatForPoolDir('/var/lib/pkmn/pools/vgc.bot/gen9championsvgc2026regmd/'))
       .toBe('gen9championsvgc2026regmd');
-    expect(dbMod.vgcBotFormatForPoolDir('/home/pkmn/ai/teams/teams/gen9championsvgc2026regmc'))
+    expect(dbMod.vgcBotFormatForPoolDir('/var/lib/pkmn/pools/pkmn/teams/gen9championsvgc2026regmc'))
       .toBeUndefined();
   });
 
@@ -209,7 +209,7 @@ describe('runtime pools resolution', () => {
         '  status: active',
         '  teams: 20',
         '  pools:',
-        '    - teams/teams/gen9championsvgc2026regmc',
+        '    - pkmn/teams/gen9championsvgc2026regmc',
         '    - vgc.bot/gen9championsvgc2026regmc',
       ].join('\n'));
       expect(dbMod.loadActiveVgcBotFormats(file)).toEqual(['gen9championsvgc2026regmc']);

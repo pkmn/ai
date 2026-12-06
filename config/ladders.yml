@@ -34,6 +34,6 @@
   status: active
   teams: 20
   pools:
-    - teams/teams/gen9championsvgc2026regmc
+    - pkmn/teams/gen9championsvgc2026regmc
     - teams/pkmn_stuff/teams/Teams_real
     - vgc.bot/gen9championsvgc2026regmc

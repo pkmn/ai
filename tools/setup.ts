@@ -13,19 +13,7 @@ export interface SubmoduleSpec {
   stdinFile?: string;
 }
 
-const TEAMS_SPARSE_DIRS = [
-  'gen9championsvgc2026regmc',
-  'gen1ou',
-  'gen3ou',
-  'gen9ou',
-] as const;
-
 export const SUBMODULES: readonly SubmoduleSpec[] = [
-  {
-    path: 'teams/teams',
-    sparseDirs: TEAMS_SPARSE_DIRS,
-    sparseArgs: ['set', ...TEAMS_SPARSE_DIRS],
-  },
   {
     path: 'teams/pkmn_stuff',
     sparseDirs: ['teams'],

@@ -14,10 +14,10 @@ npm run deploy:reload   # same, restarting pkmn.ai-server only if server/db/conf
 npm run deploy:arena    # pull main on Mac mini arena, compile, verify build/arena, drain via SIGUSR1
 ```
 
-On `pkmn.ai`, `./deploy` pulls `origin/main`, updates sparse submodules (`teams/teams`,
-`teams/pkmn_stuff`), runs `npm install --omit=dev` if `package.json` changed, reloads `systemd`/
-`nginx` on `config/` changes, builds `public/`, and restarts `pkmn.ai-server` as needed. Whenever
-`pkmn.ai-server` restarts, `./deploy` creates `/home/pkmn/ai/.maintenance` and removes it once HTTP
+On `pkmn.ai`, `./deploy` pulls `origin/main`, updates sparse submodules (`teams/pkmn_stuff`), runs
+`npm install --omit=dev` if `package.json` changed, reloads `systemd`/`nginx` on `config/` changes,
+builds `public/`, and restarts `pkmn.ai-server` as needed. Whenever `pkmn.ai-server` restarts,
+`./deploy` creates `/home/pkmn/ai/.maintenance` and removes it once HTTP smoke checks pass so `nginx`
 smoke checks pass so `nginx` serves `503` `/maintenance.html` (and JSON `503` on `/api/*` and
 `*.json`) with `Retry-After: 30` — passed through by Cloudflare instead of a generic `502` error
 page. For manual maintenance windows, `touch /home/pkmn/ai/.maintenance` and `rm -f` it afterward
@@ -165,10 +165,12 @@ cp stats/stats/gen9randombattle.json static/randbats/gen9randombattle.json
 
 > [!NOTE]
 > `team: pools` ladders (`VGC`) don't use `ladder_teams`: competitors submit 20-team rosters via
-> `/account/`, validated against `pools:` blocklists in `config/ladders.yml` (static submodules under
-> `teams/` plus runtime `vgc.bot/<format>` pools synced hourly via `pkmn.ai-pools.timer` and refreshed
-> on-demand via `--live-only` before submission into `/var/lib/pkmn/pools/vgc.bot/<format>`), stored
-> in `agent_ladder_teams`, and pulled by the runner via `GET /api/arena/pending-submissions`.
+> `/account/`, validated against `pools:` blocklists in `config/ladders.yml` (the `teams/pkmn_stuff`
+> submodule plus runtime `pkmn/teams/<format>` synced twice weekly via `pkmn.ai-teams.timer` with
+> nightly Reddit RSS relay from `arena/scripts/maintenance.sh`, and runtime `vgc.bot/<format>`
+> synced hourly via `pkmn.ai-pools.timer` and refreshed on-demand via `--live-only` before
+> submission into `/var/lib/pkmn/pools/`), stored in `agent_ladder_teams`, and pulled by the runner
+> via `GET /api/arena/pending-submissions`.
 
 ## 5. Ladder Lifecycle, Anchors, `@pkmn/sim` & Rotation
 

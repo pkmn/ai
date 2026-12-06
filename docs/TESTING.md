@@ -28,12 +28,13 @@ Install headless Chromium once if missing: `npx playwright-core install chromium
 
 ```sh
 node build/teams/index.js <candidate-team.txt> \
-  teams/teams/gen9championsvgc2026regmc \
   teams/pkmn_stuff/teams/Teams_real \
+  /var/lib/pkmn/pools/pkmn/teams/gen9championsvgc2026regmc \
+  /var/lib/pkmn/pools/vgc.bot/gen9championsvgc2026regmc \
   --format=gen9championsvgc2026regmc
 ```
 
-(`vgc.bot` reconstructed teams are synced dynamically into `/var/lib/pkmn/pools/vgc.bot/<format>` on the server and checked automatically during `/account/` submission.)
+(Both `pkmn/teams` and `vgc.bot` pools are synced dynamically into `/var/lib/pkmn/pools/` on the server and checked automatically during `/account/` submission.)
 
 ## 2. Visual Regression & Visual Atlas (`npm run shots`)
 
