@@ -4,6 +4,7 @@ import * as db from '../db';
 import {RANKED_MAX_SE, isEntryRanked} from '../db/ladder-entries';
 import * as build from '../static/build';
 import * as fmt from '../static/ui/format';
+import * as statsUi from '../static/ui/stats';
 import * as util from '../static/util';
 import {getDex} from '../teams';
 
@@ -2925,7 +2926,14 @@ export function renderArenaPage(opts: {
             </span>
           ))}
         </div>
-        <figure className='chart' id='throughput-svg' />
+        <figure className='chart' id='throughput-svg'>
+          {statsUi.renderThroughputChartNode({
+            daily: clientPayload.daily,
+            ladders: clientPayload.ladders,
+            metric: 'matches',
+            range: 30,
+          }).node}
+        </figure>
       </section>
 
       <section id='ladders'>
@@ -3167,7 +3175,14 @@ export function renderArenaPage(opts: {
                 </th>
               </tr>
             </thead>
-            <tbody id='stats-agents-body' />
+            <tbody id='stats-agents-body'>
+              {statsUi.renderStatsAgentRowsNode({
+                rows: clientPayload.agentsByScope.all ?? [],
+                sortKey: 'elo',
+                sortDir: -1,
+                rankedMaxSe: RANKED_MAX_SE,
+              })}
+            </tbody>
           </table>
         </div>
       </section>
