@@ -1,23 +1,9 @@
 import {Data, PokemonSet, Team} from '@pkmn/sets';
 import type * as sim from '@pkmn/sim';
 
-import {
-  DOUBLES_INCREMENT_SECONDS,
-  MAX_TURN_SECONDS,
-  MID_TURN_INCREMENT_SECONDS,
-  SINGLES_INCREMENT_SECONDS,
-  STARTING_BANK_SECONDS,
-  STARTING_GRACE_SECONDS,
-  TimerSettings,
-  VGC_GRACE_SECONDS,
-  VGC_MAX_FIRST_TURN_SECONDS,
-  VGC_MAX_TURN_SECONDS,
-  VGC_STARTING_BANK_SECONDS,
-  timerSettingsForFormat,
-  toID,
-} from '../static/ui/format';
+import * as fmt from '../static/ui/format';
 
-export type {TimerSettings};
+export type {TimerSettings} from '../static/ui/format';
 export {
   DOUBLES_INCREMENT_SECONDS,
   MAX_TURN_SECONDS,
@@ -30,7 +16,7 @@ export {
   VGC_MAX_TURN_SECONDS,
   VGC_STARTING_BANK_SECONDS,
   timerSettingsForFormat,
-};
+} from '../static/ui/format';
 
 type FormatListArg = Parameters<typeof sim.Dex.formats.extend>[0];
 
@@ -82,7 +68,7 @@ export function resolveArenaFormatIdWithSim(
     ? inlineRaw.split(',').map(r => r.trim()).filter(Boolean)
     : [];
   const rules = inlineRules.map(r => {
-    const id = toID(r);
+    const id = fmt.toID(r);
     if (!r.startsWith('!')) {
       if (id === 'openteamsheets') return 'Force Open Team Sheets';
       if (id === 'bestof3' || id === 'bo3') return 'Best of = 3';
@@ -91,7 +77,7 @@ export function resolveArenaFormatIdWithSim(
   });
 
   const wantsOts = rules.some(r => {
-    const id = toID(r);
+    const id = fmt.toID(r);
     return !r.startsWith('!') && (id === 'openteamsheets' || id === 'forceopenteamsheets');
   });
 
@@ -103,10 +89,10 @@ export function resolveArenaFormatIdWithSim(
   const baseHasInteractiveOts =
     resolved.exists &&
     Array.isArray(resolved.ruleset) &&
-    resolved.ruleset.some(r => toID(r) === 'openteamsheets') &&
-    !resolved.ruleset.some(r => toID(r) === 'forceopenteamsheets');
+    resolved.ruleset.some(r => fmt.toID(r) === 'openteamsheets') &&
+    !resolved.ruleset.some(r => fmt.toID(r) === 'forceopenteamsheets');
 
-  if (baseHasInteractiveOts && !rules.some(r => toID(r) === 'openteamsheets')) {
+  if (baseHasInteractiveOts && !rules.some(r => fmt.toID(r) === 'openteamsheets')) {
     rules.push('!Open Team Sheets');
   }
 
@@ -119,7 +105,7 @@ export function sampleRandomPairWithSim(
   seed1: sim.PRNGSeed,
   seed2: sim.PRNGSeed
 ): {t1Packed: string; t2Packed: string} {
-  const cleanFormat = toID(format);
+  const cleanFormat = fmt.toID(format);
   const t1 = simMod.Teams.generate(cleanFormat, {seed: seed1});
   const t2 = simMod.Teams.generate(cleanFormat, {seed: seed2});
   return {
@@ -133,22 +119,26 @@ export function sampleRandomPairWithSim(
 export function resolveTimerSettingsWithSim(
   simMod: typeof sim,
   format: string
-): TimerSettings {
+): fmt.TimerSettings {
   const resolved = simMod.Dex.formats.get(format);
   const ruleTable = simMod.Dex.formats.getRuleTable(resolved);
   const raw = ruleTable.timer?.[0];
   const hasLongTurns = resolved.exists && resolved.gameType !== 'singles';
-  const addPerTurnSeconds =
-    raw?.addPerTurn ?? (hasLongTurns ? DOUBLES_INCREMENT_SECONDS : SINGLES_INCREMENT_SECONDS);
-  const maxPerTurnRaw = raw?.maxPerTurn ?? MAX_TURN_SECONDS;
+  const addPerTurnSeconds = raw?.addPerTurn ?? (
+    hasLongTurns ? fmt.DOUBLES_INCREMENT_SECONDS : fmt.SINGLES_INCREMENT_SECONDS
+  );
+  const maxPerTurnRaw = raw?.maxPerTurn ?? fmt.MAX_TURN_SECONDS;
   const maxPerTurnSeconds = maxPerTurnRaw > 0 ? maxPerTurnRaw : Infinity;
-  const maxFirstTurnRaw = raw?.maxFirstTurn ?? MAX_TURN_SECONDS;
+  const maxFirstTurnRaw = raw?.maxFirstTurn ?? fmt.MAX_TURN_SECONDS;
   const maxFirstTurnSeconds = maxFirstTurnRaw > 0 ? maxFirstTurnRaw : maxPerTurnSeconds;
   return {
-    startingSeconds: raw?.starting ?? STARTING_BANK_SECONDS,
-    graceSeconds: raw?.grace ?? STARTING_GRACE_SECONDS,
+    startingSeconds: raw?.starting ?? fmt.STARTING_BANK_SECONDS,
+    graceSeconds: raw?.grace ?? fmt.STARTING_GRACE_SECONDS,
     addPerTurnSeconds,
-    midTurnIncrementSeconds: Math.min(Math.max(0, addPerTurnSeconds), MID_TURN_INCREMENT_SECONDS),
+    midTurnIncrementSeconds: Math.min(
+      Math.max(0, addPerTurnSeconds),
+      fmt.MID_TURN_INCREMENT_SECONDS
+    ),
     maxPerTurnSeconds,
     maxFirstTurnSeconds,
     timeoutAutoChoose: raw?.timeoutAutoChoose ?? false,
@@ -280,7 +270,7 @@ export function validateTeamWithSim(
 
   if (options?.requireFullMoveset) {
     for (const s of team) {
-      const distinctMoves = new Set((s.moves ?? []).map(m => toID(m)).filter(Boolean));
+      const distinctMoves = new Set((s.moves ?? []).map(m => fmt.toID(m)).filter(Boolean));
       if (distinctMoves.size < 4) {
         const required = maxLegalMovesForSpecies(validator, s);
         if (distinctMoves.size < required) {

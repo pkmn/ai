@@ -78,9 +78,9 @@ document.addEventListener('DOMContentLoaded', () => {
   const gamesArchiveMeta = document.getElementById('games-archive-meta');
   const frame = document.getElementById('ps-viewer-frame') as HTMLIFrameElement | null;
 
-  const ensureTableNavWrap = () => {
+  const ensureTableNavWrap = (): HTMLElement | undefined => {
     if (tableNavWrap) return tableNavWrap;
-    if (!liveSec) return null;
+    if (!liveSec) return undefined;
     const el = document.createElement('div');
     el.id = 'table-nav-wrap';
     const bcastEl = liveSec.querySelector('.broadcast');
@@ -89,11 +89,11 @@ document.addEventListener('DOMContentLoaded', () => {
     tableNavWrap = el;
     return el;
   };
-  const ensureClockBarEl = () => {
+  const ensureClockBarEl = (): HTMLElement | undefined => {
     if (clockBarEl) return clockBarEl;
-    if (!liveSec) return null;
+    if (!liveSec) return undefined;
     const bcastEl = liveSec.querySelector('.broadcast');
-    if (!bcastEl) return null;
+    if (!bcastEl) return undefined;
     const el = document.createElement('div');
     el.id = 'clock-bar';
     el.className = 'clock-bar hide';
@@ -103,11 +103,11 @@ document.addEventListener('DOMContentLoaded', () => {
     clockBarEl = el;
     return el;
   };
-  const ensureBroadcastAiEl = () => {
+  const ensureBroadcastAiEl = (): HTMLElement | undefined => {
     if (broadcastAiEl) return broadcastAiEl;
-    if (!liveSec) return null;
+    if (!liveSec) return undefined;
     const bcastEl = liveSec.querySelector('.broadcast');
-    if (!bcastEl) return null;
+    if (!bcastEl) return undefined;
     const el = document.createElement('div');
     el.id = 'broadcast-ai';
     el.className = 'ai-panel hide';

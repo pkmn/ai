@@ -1,5 +1,5 @@
 import type * as arena from '../../server/arena';
-import {escapeHtml} from '../dom';
+import {Child} from '../dom';
 
 export type AiChartMetric = 'win' | 'depth' | 'nodes' | 'nps';
 
@@ -54,12 +54,57 @@ function formatAiStripHead(
   name: string | undefined,
   version: string | undefined,
   slot: 'P1' | 'P2'
-): string {
+): Child {
   const clean = cleanAiSlotName(name, slot);
-  if (!clean) return `<span class="ai-slot-tag">${slot}</span>`;
-  const verHtml = version ? ` <code class="muted">${escapeHtml(version)}</code>` : '';
-  return `<span class="ai-slot-head"><span class="ai-slot-tag">${slot}</span> ` +
-    `<span class="ai-slot-name">${escapeHtml(clean)}</span>${verHtml}</span>`;
+  if (!clean) return <span className='ai-slot-tag'>{slot}</span>;
+  return (
+    <span className='ai-slot-head'>
+      <span className='ai-slot-tag'>{slot}</span>{' '}
+      <span className='ai-slot-name'>{clean}</span>
+      {version && <> <code className='muted'>{version}</code></>}
+    </span>
+  );
+}
+
+function renderAiStatsNode(
+  slot: 'p1' | 'p2',
+  info: arena.PublicAgentInfo | undefined,
+  opts?: {integerWinPct?: boolean}
+): Child {
+  if (!info) return <span className='ai-silent'>no /info telemetry</span>;
+  const parts: Child[] = [];
+  if (info.win !== undefined) {
+    parts.push(
+      <span>
+        Win <span className={`ai-win-${slot}`}>{formatWinPct(info.win, opts?.integerWinPct)}</span>
+      </span>
+    );
+  }
+  if (info.depth !== undefined) {
+    const depthText = info.seldepth !== undefined
+      ? `${info.depth}/${info.seldepth}`
+      : `${info.depth}`;
+    parts.push(<span>Depth <span className='ai-stat-val'>{depthText}</span></span>);
+  } else if (info.seldepth !== undefined) {
+    parts.push(<span>Seldepth <span className='ai-stat-val'>{info.seldepth}</span></span>);
+  }
+  if (info.nodes !== undefined) {
+    parts.push(
+      <span>Nodes <span className='ai-stat-val'>{formatCompactCount(info.nodes)}</span></span>
+    );
+  }
+  if (info.nps !== undefined) {
+    parts.push(
+      <span>NPS <span className='ai-stat-val'>{formatCompactCount(info.nps)}</span></span>
+    );
+  }
+  if (parts.length === 0) return <span className='ai-silent'>no /info telemetry</span>;
+  return parts.map((part, idx) => (
+    <>
+      {idx > 0 && <span className='muted'>·</span>}
+      {part}
+    </>
+  ));
 }
 
 export function renderAiStatsHtml(
@@ -67,40 +112,16 @@ export function renderAiStatsHtml(
   info: arena.PublicAgentInfo | undefined,
   opts?: {integerWinPct?: boolean}
 ): string {
-  if (!info) return '<span class="ai-silent">no /info telemetry</span>';
-  const parts: string[] = [];
-  if (info.win !== undefined) {
-    parts.push(
-      `<span>Win <span class="ai-win-${slot}">${formatWinPct(info.win, opts?.integerWinPct)}` +
-      '</span></span>'
-    );
-  }
-  if (info.depth !== undefined) {
-    const depthText = info.seldepth !== undefined
-      ? `${info.depth}/${info.seldepth}`
-      : `${info.depth}`;
-    parts.push(`<span>Depth <span class="ai-stat-val">${depthText}</span></span>`);
-  } else if (info.seldepth !== undefined) {
-    parts.push(`<span>Seldepth <span class="ai-stat-val">${info.seldepth}</span></span>`);
-  }
-  if (info.nodes !== undefined) {
-    const count = formatCompactCount(info.nodes);
-    parts.push(`<span>Nodes <span class="ai-stat-val">${count}</span></span>`);
-  }
-  if (info.nps !== undefined) {
-    parts.push(`<span>NPS <span class="ai-stat-val">${formatCompactCount(info.nps)}</span></span>`);
-  }
-  if (parts.length === 0) return '<span class="ai-silent">no /info telemetry</span>';
-  return parts.join('<span class="muted">·</span>');
+  return String(renderAiStatsNode(slot, info, opts));
 }
 
-export function renderAiWinBarHtml(
+function renderAiWinBarNode(
   p1Name: string,
   p2Name: string,
   p1Info: arena.PublicAgentInfo | undefined,
   p2Info: arena.PublicAgentInfo | undefined,
   opts?: {integerWinPct?: boolean}
-): string {
+): Child {
   const p1WinRaw = p1Info?.win;
   const p2WinRaw = p2Info?.win;
   if (p1WinRaw === undefined && p2WinRaw === undefined) return '';
@@ -117,16 +138,31 @@ export function renderAiWinBarHtml(
   const tipParts: string[] = [];
   if (p1WinRaw !== undefined) tipParts.push(`${p1BarLabel}: ${formatWinPct(p1WinRaw, integer)}`);
   if (p2WinRaw !== undefined) tipParts.push(`${p2BarLabel}: ${formatWinPct(p2WinRaw, integer)}`);
-  const markHtml = p1WinRaw !== undefined && p2ViewOfP1 !== undefined
-    ? `<div class="ai-winbar-mark" style="left:calc(${(p2ViewOfP1 * 100).toFixed(1)}% - 1.5px)" ` +
-      `title="${escapeHtml(p2MarkLabel)} estimate of ${escapeHtml(p1MarkLabel)} win%: ` +
-      `${formatWinPct(p2ViewOfP1, integer)}"></div>`
-    : '';
-  return `<div class="ai-winbar-track" title="${escapeHtml(tipParts.join(' · '))}">` +
-    `<div class="ai-winbar-fill" style="width:${fillPct.toFixed(1)}%"></div>` +
-    '<div class="ai-winbar-mid" title="50%"></div>' +
-    markHtml +
-  '</div>';
+  return (
+    <div className='ai-winbar-track' title={tipParts.join(' · ')}>
+      <div className='ai-winbar-fill' style={`width:${fillPct.toFixed(1)}%`} />
+      <div className='ai-winbar-mid' title='50%' />
+      {p1WinRaw !== undefined && p2ViewOfP1 !== undefined && (
+        <div
+          className='ai-winbar-mark'
+          style={`left:calc(${(p2ViewOfP1 * 100).toFixed(1)}% - 1.5px)`}
+          title={
+            `${p2MarkLabel} estimate of ${p1MarkLabel} win%: ${formatWinPct(p2ViewOfP1, integer)}`
+          }
+        />
+      )}
+    </div>
+  );
+}
+
+export function renderAiWinBarHtml(
+  p1Name: string,
+  p2Name: string,
+  p1Info: arena.PublicAgentInfo | undefined,
+  p2Info: arena.PublicAgentInfo | undefined,
+  opts?: {integerWinPct?: boolean}
+): string {
+  return String(renderAiWinBarNode(p1Name, p2Name, p1Info, p2Info, opts));
 }
 
 export function swapWinHistory(
@@ -225,12 +261,12 @@ function niceAxisMax(maxVal: number, isDepth: boolean): number {
   return nice * exp;
 }
 
-function renderAiMetricViewHtml(
+function renderAiMetricViewNode(
   spec: AiMetricSpec,
   points: readonly arena.WinHistoryPoint[],
   opts: AiWinChartOptions | undefined,
   hidden: boolean
-): string {
+): Child {
   const hasP1 = points.some(pt => spec.pickP1(pt) !== undefined);
   const hasP2 = points.some(pt => spec.pickP2(pt) !== undefined);
   if (!hasP1 && !hasP2) return '';
@@ -305,104 +341,234 @@ function renderAiMetricViewHtml(
         ? W - padR
         : Number(((xFor(k - 1) + xFor(k)) / 2).toFixed(1));
 
-  let hits = '';
-  for (let i = 0; i < points.length; i++) {
-    const pt = points[i];
+  const hits = points.map((pt, i) => {
     const cx = xFor(i);
     const x0 = edge(i);
     const x1 = edge(i + 1);
     const rw = Math.max(0.1, x1 - x0);
     const tipParts = [`Turn ${pt.turn}`];
-    let dataAttrs = ` data-turn="${pt.turn}" data-x="${cx.toFixed(1)}"`;
     const v1 = spec.pickP1(pt);
     const v2 = spec.pickP2(pt);
-    if (v1 !== undefined) {
-      const p1Text = spec.formatTip(v1, opts?.integerWinPct);
-      tipParts.push(`P1 ${p1Text}`);
-      dataAttrs += ` data-p1="${p1Text}" data-p1-y="${yFor(v1).toFixed(1)}"`;
-    }
-    if (v2 !== undefined) {
-      const p2Text = spec.formatTip(v2, opts?.integerWinPct);
-      const v2Plot = spec.isWin ? 1 - v2 : v2;
-      tipParts.push(`P2 ${p2Text}`);
-      dataAttrs += ` data-p2="${p2Text}" data-p2-y="${yFor(v2Plot).toFixed(1)}"`;
-    }
-    if (interactive) dataAttrs += ` data-seek-turn="${pt.turn}"`;
-    hits += `<rect class="ai-chart-hit"${dataAttrs} x="${x0.toFixed(1)}" y="${padT - 4}" ` +
-      `width="${rw.toFixed(1)}" height="${plotH + 8}" fill="transparent" ` +
-      `aria-label="${escapeHtml(tipParts.join(' · '))}" />`;
-  }
+    const p1Text = v1 !== undefined ? spec.formatTip(v1, opts?.integerWinPct) : undefined;
+    const p1Y = v1 !== undefined ? yFor(v1).toFixed(1) : undefined;
+    if (p1Text !== undefined) tipParts.push(`P1 ${p1Text}`);
+    const p2Text = v2 !== undefined ? spec.formatTip(v2, opts?.integerWinPct) : undefined;
+    const p2Y = v2 !== undefined ? yFor(spec.isWin ? 1 - v2 : v2).toFixed(1) : undefined;
+    if (p2Text !== undefined) tipParts.push(`P2 ${p2Text}`);
+    return (
+      <rect
+        className='ai-chart-hit'
+        data-turn={String(pt.turn)}
+        data-x={cx.toFixed(1)}
+        data-p1={p1Text}
+        data-p1-y={p1Y}
+        data-p2={p2Text}
+        data-p2-y={p2Y}
+        data-seek-turn={interactive ? String(pt.turn) : undefined}
+        x={x0.toFixed(1)}
+        y={String(padT - 4)}
+        width={rw.toFixed(1)}
+        height={String(plotH + 8)}
+        fill='transparent'
+        aria-label={tipParts.join(' · ')}
+      />
+    );
+  });
 
   const firstLabel = `T${points[0].turn}`;
   const lastLabel = `T${points[points.length - 1].turn}`;
   const curLabel = `T${curPt.turn}`;
   const showCurLabel = points.length > 2 && activeIdx > 0 && activeIdx < points.length - 1;
 
-  return `<div class="ai-chart-view${hidden ? ' hide' : ''}" data-metric="${spec.id}">` +
-    '<div class="ai-chart-plot">' +
-      `<svg class="ai-chart-svg" viewBox="0 0 ${W} ${H}" data-pad-l="${padL}" role="img" ` +
-        `aria-label="${spec.ariaLabel}">` +
-        `<line x1="${padL}" y1="${yFor(yMax)}" x2="${W - padR}" y2="${yFor(yMax)}" ` +
-          'stroke="currentColor" stroke-opacity="0.14" stroke-width="1" />' +
-        `<line x1="${padL}" y1="${yFor(yMax / 2)}" x2="${W - padR}" y2="${yFor(yMax / 2)}" ` +
-          'stroke="currentColor" stroke-opacity="0.28" stroke-dasharray="3 3" stroke-width="1" />' +
-        `<line x1="${padL}" y1="${yFor(0)}" x2="${W - padR}" y2="${yFor(0)}" ` +
-          'stroke="currentColor" stroke-opacity="0.14" stroke-width="1" />' +
-        `<text x="${padL - 4}" y="${yFor(yMax) + 3}" text-anchor="end" fill="currentColor" ` +
-          'fill-opacity="0.55" font-size="9" font-family="monospace">' +
-          `${spec.formatTick(yMax)}</text>` +
-        `<text x="${padL - 4}" y="${yFor(yMax / 2) + 3}" text-anchor="end" fill="currentColor" ` +
-          'fill-opacity="0.55" font-size="9" font-family="monospace">' +
-          `${spec.formatTick(yMax / 2)}</text>` +
-        `<text x="${padL - 4}" y="${yFor(0) + 3}" text-anchor="end" fill="currentColor" ` +
-          'fill-opacity="0.55" font-size="9" font-family="monospace">0</text>' +
-        (p1Path
-          ? `<path d="${p1Path}" fill="none" stroke="var(--ai-p1)" stroke-width="2" ` +
-            'stroke-linejoin="round" />'
-          : '') +
-        (p2Path
-          ? `<path d="${p2Path}" fill="none" stroke="var(--ai-p2)" stroke-width="1.75" ` +
-            'stroke-dasharray="4 3" stroke-linejoin="round" />'
-          : '') +
-        `<line x1="${curX.toFixed(1)}" y1="${padT}" x2="${curX.toFixed(1)}" y2="${H - padB}" ` +
-          'stroke="currentColor" stroke-opacity="0.35" stroke-width="1" />' +
-        (curP1 !== undefined
-          ? `<circle cx="${curX.toFixed(1)}" cy="${yFor(curP1).toFixed(1)}" r="3.5" ` +
-            'fill="var(--ai-p1)" />'
-          : '') +
-        (curP2Plot !== undefined
-          ? `<circle cx="${curX.toFixed(1)}" cy="${yFor(curP2Plot).toFixed(1)}" r="3" ` +
-            'fill="var(--ai-p2)" />'
-          : '') +
-        '<g class="ai-chart-hover" visibility="hidden" pointer-events="none">' +
-          `<line class="ai-chart-hover-line" x1="0" y1="${padT}" x2="0" y2="${H - padB}" ` +
-            'stroke="currentColor" stroke-opacity="0.55" stroke-width="1" />' +
-          '<circle class="ai-chart-hover-p1" cx="0" cy="0" r="3.5" fill="var(--ai-p1)" ' +
-            'stroke="var(--bg-color)" stroke-width="1.25" visibility="hidden" />' +
-          '<circle class="ai-chart-hover-p2" cx="0" cy="0" r="3" fill="var(--ai-p2)" ' +
-            'stroke="var(--bg-color)" stroke-width="1.25" visibility="hidden" />' +
-        '</g>' +
-        `<text x="${padL}" y="${H - 4}" fill="currentColor" fill-opacity="0.55" ` +
-          `font-size="9" font-family="monospace">${firstLabel}</text>` +
-        (showCurLabel
-          ? `<text x="${curX.toFixed(1)}" y="${H - 4}" text-anchor="middle" fill="currentColor" ` +
-            `font-size="9" font-family="monospace">${curLabel}</text>`
-          : '') +
-        (points.length > 1
-          ? `<text x="${W - padR}" y="${H - 4}" text-anchor="end" fill="currentColor" ` +
-            `fill-opacity="0.55" font-size="9" font-family="monospace">${lastLabel}</text>`
-          : '') +
-        hits +
-      '</svg>' +
-      '<div class="ai-chart-tip hide" aria-hidden="true"></div>' +
-    '</div>' +
-  '</div>';
+  return (
+    <div className={`ai-chart-view${hidden ? ' hide' : ''}`} data-metric={spec.id}>
+      <div className='ai-chart-plot'>
+        <svg
+          className='ai-chart-svg'
+          viewBox={`0 0 ${W} ${H}`}
+          data-pad-l={String(padL)}
+          role='img'
+          aria-label={spec.ariaLabel}
+        >
+          <line
+            x1={String(padL)}
+            y1={String(yFor(yMax))}
+            x2={String(W - padR)}
+            y2={String(yFor(yMax))}
+            stroke='currentColor'
+            strokeOpacity='0.14'
+            strokeWidth='1'
+          />
+          <line
+            x1={String(padL)}
+            y1={String(yFor(yMax / 2))}
+            x2={String(W - padR)}
+            y2={String(yFor(yMax / 2))}
+            stroke='currentColor'
+            strokeOpacity='0.28'
+            strokeDasharray='3 3'
+            strokeWidth='1'
+          />
+          <line
+            x1={String(padL)}
+            y1={String(yFor(0))}
+            x2={String(W - padR)}
+            y2={String(yFor(0))}
+            stroke='currentColor'
+            strokeOpacity='0.14'
+            strokeWidth='1'
+          />
+          <text
+            x={String(padL - 4)}
+            y={String(yFor(yMax) + 3)}
+            textAnchor='end'
+            fill='currentColor'
+            fillOpacity='0.55'
+            fontSize='9'
+            font-family='monospace'
+          >
+            {spec.formatTick(yMax)}
+          </text>
+          <text
+            x={String(padL - 4)}
+            y={String(yFor(yMax / 2) + 3)}
+            textAnchor='end'
+            fill='currentColor'
+            fillOpacity='0.55'
+            fontSize='9'
+            font-family='monospace'
+          >
+            {spec.formatTick(yMax / 2)}
+          </text>
+          <text
+            x={String(padL - 4)}
+            y={String(yFor(0) + 3)}
+            textAnchor='end'
+            fill='currentColor'
+            fillOpacity='0.55'
+            fontSize='9'
+            font-family='monospace'
+          >
+            0
+          </text>
+          {p1Path && (
+            <path
+              d={p1Path}
+              fill='none'
+              stroke='var(--ai-p1)'
+              strokeWidth='2'
+              strokeLinejoin='round'
+            />
+          )}
+          {p2Path && (
+            <path
+              d={p2Path}
+              fill='none'
+              stroke='var(--ai-p2)'
+              strokeWidth='1.75'
+              strokeDasharray='4 3'
+              strokeLinejoin='round'
+            />
+          )}
+          <line
+            x1={curX.toFixed(1)}
+            y1={String(padT)}
+            x2={curX.toFixed(1)}
+            y2={String(H - padB)}
+            stroke='currentColor'
+            strokeOpacity='0.35'
+            strokeWidth='1'
+          />
+          {curP1 !== undefined && (
+            <circle cx={curX.toFixed(1)} cy={yFor(curP1).toFixed(1)} r='3.5' fill='var(--ai-p1)' />
+          )}
+          {curP2Plot !== undefined && (
+            <circle
+              cx={curX.toFixed(1)}
+              cy={yFor(curP2Plot).toFixed(1)}
+              r='3'
+              fill='var(--ai-p2)'
+            />
+          )}
+          <g className='ai-chart-hover' visibility='hidden' pointer-events='none'>
+            <line
+              className='ai-chart-hover-line'
+              x1='0'
+              y1={String(padT)}
+              x2='0'
+              y2={String(H - padB)}
+              stroke='currentColor'
+              strokeOpacity='0.55'
+              strokeWidth='1'
+            />
+            <circle
+              className='ai-chart-hover-p1'
+              cx='0'
+              cy='0'
+              r='3.5'
+              fill='var(--ai-p1)'
+              stroke='var(--bg-color)'
+              strokeWidth='1.25'
+              visibility='hidden'
+            />
+            <circle
+              className='ai-chart-hover-p2'
+              cx='0'
+              cy='0'
+              r='3'
+              fill='var(--ai-p2)'
+              stroke='var(--bg-color)'
+              strokeWidth='1.25'
+              visibility='hidden'
+            />
+          </g>
+          <text
+            x={String(padL)}
+            y={String(H - 4)}
+            fill='currentColor'
+            fillOpacity='0.55'
+            fontSize='9'
+            font-family='monospace'
+          >
+            {firstLabel}
+          </text>
+          {showCurLabel && (
+            <text
+              x={curX.toFixed(1)}
+              y={String(H - 4)}
+              textAnchor='middle'
+              fill='currentColor'
+              fontSize='9'
+              font-family='monospace'
+            >
+              {curLabel}
+            </text>
+          )}
+          {points.length > 1 && (
+            <text
+              x={String(W - padR)}
+              y={String(H - 4)}
+              textAnchor='end'
+              fill='currentColor'
+              fillOpacity='0.55'
+              fontSize='9'
+              font-family='monospace'
+            >
+              {lastLabel}
+            </text>
+          )}
+          {hits}
+        </svg>
+        <div className='ai-chart-tip hide' aria-hidden='true' />
+      </div>
+    </div>
+  );
 }
 
-export function renderAiWinChartHtml(
+function renderAiWinChartNode(
   points: readonly arena.WinHistoryPoint[] | undefined,
   opts?: AiWinChartOptions
-): string {
+): Child {
   if (!points || points.length === 0) return '';
   const available = AI_CHART_METRICS.filter(
     spec => points.some(pt => spec.pickP1(pt) !== undefined || spec.pickP2(pt) !== undefined)
@@ -412,57 +578,75 @@ export function renderAiWinChartHtml(
   const activeSpec = (opts?.metric
     ? available.find(s => s.id === opts.metric)
     : undefined) ?? available[0];
-  const titleAttr = opts?.title ? ` title="${escapeHtml(opts.title)}"` : '';
 
-  const headTabs = available
-    .map((s, idx) =>
-      (idx > 0 ? '<span class="muted">—</span>' : '') +
-      `<button type="button" class="link-btn ai-metric-btn" data-ai-metric="${s.id}" ` +
-      `aria-pressed="${s.id === activeSpec.id ? 'true' : 'false'}">${s.tabLabel}</button>`)
-    .join('');
-  const headLeft = available.length === 1
-    ? `<span>${activeSpec.heading}</span>`
-    : `<span class="ai-metric-tabs">${headTabs}</span>`;
-
-  const renderLegend = (spec: AiMetricSpec): string => {
+  const renderLegend = (spec: AiMetricSpec): Child => {
     const hasP1 = points.some(pt => spec.pickP1(pt) !== undefined);
     const hasP2 = points.some(pt => spec.pickP2(pt) !== undefined);
     const p1Clean = cleanAiSlotName(opts?.p1Name, 'P1');
     const p2Clean = cleanAiSlotName(opts?.p2Name, 'P2');
-    const p1Tip = p1Clean ? ` title="${escapeHtml(`P1 (${p1Clean})`)}"` : '';
-    const p2Tip = p2Clean ? ` title="${escapeHtml(`P2 (${p2Clean})`)}"` : '';
-    const parts: string[] = [];
-    if (hasP1) {
-      parts.push(
-        `<span class="ai-legend-item"${p1Tip}><span class="ai-swatch-p1"></span>` +
-        `${spec.p1Legend}</span>`
-      );
-    }
-    if (hasP2) {
-      parts.push(
-        `<span class="ai-legend-item"${p2Tip}><span class="ai-swatch-p2"></span>` +
-        `${spec.p2Legend}</span>`
-      );
-    }
-    return parts.join('');
+    return (
+      <>
+        {hasP1 && (
+          <span className='ai-legend-item' title={p1Clean ? `P1 (${p1Clean})` : undefined}>
+            <span className='ai-swatch-p1' />
+            {spec.p1Legend}
+          </span>
+        )}
+        {hasP2 && (
+          <span className='ai-legend-item' title={p2Clean ? `P2 (${p2Clean})` : undefined}>
+            <span className='ai-swatch-p2' />
+            {spec.p2Legend}
+          </span>
+        )}
+      </>
+    );
   };
 
-  const legendHtml = available.length === 1
-    ? `<span class="ai-chart-legend">${renderLegend(activeSpec)}</span>`
-    : available.map(s =>
-      `<span class="ai-chart-legend ai-chart-view${s.id === activeSpec.id ? '' : ' hide'}" ` +
-      `data-metric="${s.id}">${renderLegend(s)}</span>`).join('');
+  return (
+    <div className='ai-chart'>
+      <div className='ai-chart-head' title={opts?.title || undefined}>
+        {available.length === 1 ? (
+          <span>{activeSpec.heading}</span>
+        ) : (
+          <span className='ai-metric-tabs'>
+            {available.map((s, idx) => (
+              <>
+                {idx > 0 && <span className='muted'>—</span>}
+                <button
+                  type='button'
+                  className='link-btn ai-metric-btn'
+                  data-ai-metric={s.id}
+                  aria-pressed={s.id === activeSpec.id ? 'true' : 'false'}
+                >
+                  {s.tabLabel}
+                </button>
+              </>
+            ))}
+          </span>
+        )}
+        {available.length === 1 ? (
+          <span className='ai-chart-legend'>{renderLegend(activeSpec)}</span>
+        ) : (
+          available.map(s => (
+            <span
+              className={`ai-chart-legend ai-chart-view${s.id === activeSpec.id ? '' : ' hide'}`}
+              data-metric={s.id}
+            >
+              {renderLegend(s)}
+            </span>
+          ))
+        )}
+      </div>
+      {available.map(s => renderAiMetricViewNode(s, points, opts, s.id !== activeSpec.id))}
+    </div>
+  );
+}
 
-  const viewsHtml = available.map(s =>
-    renderAiMetricViewHtml(s, points, opts, s.id !== activeSpec.id)).join('');
-
-  return '<div class="ai-chart">' +
-    `<div class="ai-chart-head"${titleAttr}>` +
-      headLeft +
-      legendHtml +
-    '</div>' +
-    viewsHtml +
-  '</div>';
+export function renderAiWinChartHtml(
+  points: readonly arena.WinHistoryPoint[] | undefined,
+  opts?: AiWinChartOptions
+): string {
+  return String(renderAiWinChartNode(points, opts));
 }
 
 export function renderAiPanelHtml(
@@ -479,19 +663,26 @@ export function renderAiPanelHtml(
   if (!hasInfo && !hasChart) return '';
   const p1Clean = cleanAiSlotName(p1Name, 'P1');
   const p2Clean = cleanAiSlotName(p2Name, 'P2');
-  const p1Head = formatAiStripHead(p1Clean, opts?.p1Version, 'P1');
-  const p2Head = formatAiStripHead(p2Clean, opts?.p2Version, 'P2');
   const p1Full = p1Clean ? (opts?.p1Version ? `${p1Clean} ${opts.p1Version}` : p1Clean) : '';
   const p2Full = p2Clean ? (opts?.p2Version ? `${p2Clean} ${opts.p2Version}` : p2Clean) : '';
-  const stripHtml = showStrip && hasInfo
-    ? '<div class="ai-strip">' +
-        `<div class="ai-strip-side">${p1Head}${renderAiStatsHtml('p1', p1Info, opts)}</div>` +
-        `<div class="ai-strip-side">${p2Head}${renderAiStatsHtml('p2', p2Info, opts)}</div>` +
-      '</div>'
-    : '';
-  const barHtml = renderAiWinBarHtml(p1Full, p2Full, p1Info, p2Info, opts);
-  const chartHtml = renderAiWinChartHtml(winHistory, {...opts, p1Name: p1Full, p2Name: p2Full});
-  return stripHtml + barHtml + chartHtml;
+  return String(
+    <>
+      {showStrip && hasInfo && (
+        <div className='ai-strip'>
+          <div className='ai-strip-side'>
+            {formatAiStripHead(p1Clean, opts?.p1Version, 'P1')}
+            {renderAiStatsNode('p1', p1Info, opts)}
+          </div>
+          <div className='ai-strip-side'>
+            {formatAiStripHead(p2Clean, opts?.p2Version, 'P2')}
+            {renderAiStatsNode('p2', p2Info, opts)}
+          </div>
+        </div>
+      )}
+      {renderAiWinBarNode(p1Full, p2Full, p1Info, p2Info, opts)}
+      {renderAiWinChartNode(winHistory, {...opts, p1Name: p1Full, p2Name: p2Full})}
+    </>
+  );
 }
 
 export function buildAiChartHistory(tele: readonly AiTurnSnapshot[]): arena.WinHistoryPoint[] {
@@ -605,10 +796,17 @@ export function installAiChartInteraction(): void {
       }
     }
     g.setAttribute('visibility', 'visible');
-    const parts = [`<span class="ai-chart-tip-turn">Turn ${escapeHtml(turn)}</span>`];
-    if (p1) parts.push(`<span>P1 <span class="ai-win-p1">${escapeHtml(p1)}</span></span>`);
-    if (p2) parts.push(`<span>P2 <span class="ai-win-p2">${escapeHtml(p2)}</span></span>`);
-    tip.innerHTML = parts.join('<span class="muted">·</span>');
+    const tipParts: Child[] = [<span className='ai-chart-tip-turn'>Turn {turn}</span>];
+    if (p1) tipParts.push(<span>P1 <span className='ai-win-p1'>{p1}</span></span>);
+    if (p2) tipParts.push(<span>P2 <span className='ai-win-p2'>{p2}</span></span>);
+    tip.innerHTML = String(
+      tipParts.map((part, idx) => (
+        <>
+          {idx > 0 && <span className='muted'>·</span>}
+          {part}
+        </>
+      ))
+    );
     tip.classList.remove('hide');
     const vb = svg.viewBox?.baseVal;
     const svgW = vb?.width ? vb.width : 560;

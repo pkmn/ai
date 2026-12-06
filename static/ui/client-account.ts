@@ -174,7 +174,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const pkgHint = document.getElementById('sub-pkg-hint');
   const tourneyChecks = document.querySelectorAll<HTMLInputElement>('input[name="tournaments"]');
   const form = document.getElementById('submission-form') as HTMLFormElement | null;
-  const fieldset = form?.querySelector<HTMLFieldSetElement>('.form-fieldset') ?? null;
+  const fieldset = form?.querySelector<HTMLFieldSetElement>('.form-fieldset');
   const submitBtn = document.getElementById('sub-btn') as HTMLButtonElement | null;
   const teamFields = document.querySelectorAll<HTMLElement>('.pool-teams-field');
   const ladderChecks = document.querySelectorAll<HTMLInputElement>('input[name="ladders"]');
@@ -347,7 +347,7 @@ document.addEventListener('DOMContentLoaded', () => {
     let el = document.getElementById('teams-feedback');
     if (!el) {
       const panel = document.getElementById('pool-teams-panel');
-      if (!panel) return null;
+      if (!panel) return undefined;
       el = document.createElement('div');
       el.id = 'teams-feedback';
       el.className = 'teams-feedback hide';
@@ -796,7 +796,7 @@ document.addEventListener('DOMContentLoaded', () => {
           if (!ok) return;
         }
         const box = btn.closest('.staged-box');
-        const feedback = box?.querySelector('.staged-feedback') ?? null;
+        const feedback = box?.querySelector('.staged-feedback');
         const buttons = box
           ? Array.from(box.querySelectorAll<HTMLButtonElement>('.staged-action-btn'))
           : [btn];

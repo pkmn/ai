@@ -788,12 +788,9 @@ export function updateTablePager(
 
 export function bindClientTablePager(
   pager: HTMLElement,
-  opts?: {pageSize?: number; getTbody?: () => HTMLElement | null}
+  opts?: {pageSize?: number; getTbody?: () => HTMLElement | null | undefined}
 ): {apply: (resetPage?: boolean) => void} | undefined {
-  const getTbody = opts?.getTbody ?? (() => {
-    const wrap = pager.previousElementSibling;
-    return wrap ? wrap.querySelector('tbody') : null;
-  });
+  const getTbody = opts?.getTbody ?? (() => pager.previousElementSibling?.querySelector('tbody'));
   if (!getTbody()) return undefined;
   const pageSize = opts?.pageSize ?? (Number(pager.dataset.pageSize) || TABLE_PAGE_SIZE);
   const prevBtn = pager.querySelector<HTMLButtonElement>('[data-pager-prev]');

@@ -60,7 +60,7 @@ function handleRandbatsRequest(
   }
   const format = data.format;
   fetch(`/arena/viewer/randbats/${format}.json`)
-    .then(res => (res.ok ? res.json() : null))
+    .then(res => (res.ok ? res.json() : undefined))
     .then(payload => {
       if (payload) {
         postToFrame(matchedFrame, {type: 'randbats', format, data: payload});

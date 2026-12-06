@@ -86,8 +86,10 @@ document.addEventListener('DOMContentLoaded', () => {
     const slot = r.dataset.ladderSlot;
     if (slot && !hasOwn(ladderAliases, slot)) ladderAliases[slot] = r.value;
   });
-  const pendingLadderFetches: Record<string, Promise<LazyLadderPayload | null> | undefined> =
-    Object.create(null);
+  const pendingLadderFetches: Record<
+    string,
+    Promise<LazyLadderPayload | undefined> | undefined
+  > = Object.create(null);
 
   let curLad = init.defaultLadderKey;
   let curVer = 'all';
@@ -172,8 +174,8 @@ document.addEventListener('DOMContentLoaded', () => {
     const seq = ++compareFetchSeq;
     const fetchLad = curLad;
     const ladData = profileData[curLad];
-    const pane = matchupsSec?.querySelector(`.profile-pane[data-ladder="${curLad}"]`) ?? null;
-    const tbl = pane?.querySelector<HTMLTableElement>('.h2h-table') ?? null;
+    const pane = matchupsSec?.querySelector(`.profile-pane[data-ladder="${curLad}"]`);
+    const tbl = pane?.querySelector<HTMLTableElement>('.h2h-table');
     if (!tbl || !ladData) {
       if (cmpSummary) {
         cmpSummary.innerHTML = '';
@@ -374,12 +376,12 @@ document.addEventListener('DOMContentLoaded', () => {
   const appendPaneHtml = (
     sec: HTMLElement | null,
     html: string | undefined
-  ): HTMLElement | null => {
-    if (!sec || !html) return null;
+  ): HTMLElement | undefined => {
+    if (!sec || !html) return undefined;
     const tmp = document.createElement('div');
     tmp.innerHTML = html;
     const pane = tmp.firstElementChild as HTMLElement | null;
-    if (!pane) return null;
+    if (!pane) return undefined;
     sec.appendChild(pane);
     return pane;
   };
@@ -462,7 +464,9 @@ document.addEventListener('DOMContentLoaded', () => {
         pendingLadderFetches[ladKey] = fetch(url, {
           cache: 'no-cache',
           headers: {Accept: 'application/json'},
-        }).then(res => (res.ok ? res.json() as Promise<LazyLadderPayload> : null)).finally(() => {
+        }).then(
+          res => (res.ok ? res.json() as Promise<LazyLadderPayload> : undefined)
+        ).finally(() => {
           delete pendingLadderFetches[ladKey];
         });
       }

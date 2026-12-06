@@ -4,18 +4,24 @@ import * as http from 'http';
 import * as path from 'path';
 
 import {Child, Component, Fragment, Html, escapeHtml, h, raw} from './dom';
-import {
+import * as fmt from './ui/format';
+
+export type {Child, Component};
+export type {
   LocalizedTitleAttrs,
   LocalizedTitlePart,
-  PaginatedTable,
   PaginatedTableProps,
   ParsedPoolTeamLabel,
-  TABLE_PAGE_SIZE,
-  TablePager,
   TablePagerProps,
-  Time,
   TimeFormat,
   TimeProps,
+} from './ui/format';
+export {Fragment, Html, escapeHtml, h, raw};
+export {
+  PaginatedTable,
+  TABLE_PAGE_SIZE,
+  TablePager,
+  Time,
   formatElapsedSeconds,
   formatUtc,
   formatUtcDate,
@@ -29,41 +35,6 @@ import {
   speciesToMinispriteSlug,
   toID,
 } from './ui/format';
-
-export type {
-  Child,
-  Component,
-  LocalizedTitleAttrs,
-  LocalizedTitlePart,
-  PaginatedTableProps,
-  ParsedPoolTeamLabel,
-  TablePagerProps,
-  TimeFormat,
-  TimeProps,
-};
-export {
-  Fragment,
-  Html,
-  PaginatedTable,
-  TABLE_PAGE_SIZE,
-  TablePager,
-  Time,
-  escapeHtml,
-  formatElapsedSeconds,
-  formatUtc,
-  formatUtcDate,
-  formatUtcDateTime,
-  formatUtcTimestamp,
-  h,
-  localizedTitle,
-  parsePoolTeamLabel,
-  raw,
-  renderSpeciesMinispriteNodes,
-  renderSpeciesMinisprites,
-  speciesToMinispriteAbbr,
-  speciesToMinispriteSlug,
-  toID,
-};
 
 export const ROOT = path.basename(path.dirname(__dirname)) === 'build'
   ? path.join(__dirname, '..', '..')
@@ -147,7 +118,7 @@ export function validateAgentName(rawName: string): string {
       `Agent name "${name}" cannot start with a Pokémon Showdown rank or command symbol`
     );
   }
-  const id = toID(name);
+  const id = fmt.toID(name);
   if (!id || id.length > 18 || !/[a-z]/.test(id)) {
     throw new Error(`Agent name "${name}" must contain at least one ASCII letter`);
   }
@@ -339,7 +310,7 @@ export function renderLocalizedText(text: string): Child {
   while (m) {
     if (m.index > cursor) out.push(text.slice(cursor, m.index));
     const parsed = parseUtcTextMatch(m);
-    out.push(<Time epoch={parsed.epoch} format={parsed.format} />);
+    out.push(<fmt.Time epoch={parsed.epoch} format={parsed.format} />);
     cursor = m.index + m[0].length;
     m = UTC_TEXT_RE.exec(text);
   }
@@ -347,11 +318,11 @@ export function renderLocalizedText(text: string): Child {
   return out;
 }
 
-export function localizedTitleFromText(text: string): LocalizedTitleAttrs {
+export function localizedTitleFromText(text: string): fmt.LocalizedTitleAttrs {
   UTC_TEXT_RE.lastIndex = 0;
   let m = UTC_TEXT_RE.exec(text);
   if (!m) return {title: text};
-  const parts: LocalizedTitlePart[] = [];
+  const parts: fmt.LocalizedTitlePart[] = [];
   let cursor = 0;
   while (m) {
     const prefix = text.slice(cursor, m.index);
@@ -361,7 +332,7 @@ export function localizedTitleFromText(text: string): LocalizedTitleAttrs {
     m = UTC_TEXT_RE.exec(text);
   }
   if (cursor < text.length) parts.push(text.slice(cursor));
-  return localizedTitle(parts, '') as LocalizedTitleAttrs;
+  return fmt.localizedTitle(parts, '') as fmt.LocalizedTitleAttrs;
 }
 
 const CONNECTIVITY_CODES = new Set([

@@ -1,4 +1,4 @@
-import type {Child} from '../dom';
+import {Child} from '../dom';
 
 export type SurveyInterestLevel = 'none' | 'interested' | 'support' | 'entered';
 export type SurveyStoredLevel = 'interested' | 'support' | 'entered';
