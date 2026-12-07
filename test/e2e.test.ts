@@ -2883,13 +2883,15 @@ describe('mock scenarios & E2E lifecycle', () => {
         const prevWins = eC.gameWins;
         await liveClient.completeTournamentGame('2', {
           table: 2,
-          logs: [[
-            '|gametype|singles',
-            `|player|p1|${eC.agentName}|1`,
-            `|player|p2|${eD.agentName}|2`,
-            '|turn|12',
-            `|win|${eC.agentName}`,
-          ].join('\n')],
+          logs: [JSON.stringify({
+            log: [
+              '|gametype|singles',
+              `|player|p1|${eC.agentName}|1`,
+              `|player|p2|${eD.agentName}|2`,
+              '|turn|12',
+              `|win|${eC.agentName}`,
+            ],
+          })],
           game: {
             id: 't2-e2e-live-2',
             stage: 'Round Robin',

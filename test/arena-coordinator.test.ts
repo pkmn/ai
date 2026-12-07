@@ -1372,8 +1372,8 @@ describe('Coordinator', () => {
           p2Game2MeanTurnMillis: 10,
           completedAt: 1_760_000_000,
         },
-        game1Log: '|start\n|win|A\n',
-        game2Log: '|start\n|win|A\n',
+        game1Log: '{"log":["|start","|win|A"]}\n',
+        game2Log: '{"log":["|start","|win|A"]}\n',
       });
 
       expect(await h.coord.flushOutbox()).toBe(1);

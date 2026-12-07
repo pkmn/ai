@@ -1257,7 +1257,14 @@ describe('Arena SSE streams', () => {
       await tourStream.waitForEvent('snapshot');
       const gc1 = await client.completeTournamentGame('2', {
         table: 1,
-        logs: ['|gametype|singles\n|player|p1|0 ERROR|1\n|player|p2|Foul Play|2\n|win|0 ERROR\n'],
+        logs: [JSON.stringify({
+          log: [
+            '|gametype|singles',
+            '|player|p1|0 ERROR|1',
+            '|player|p2|Foul Play|2',
+            '|win|0 ERROR',
+          ],
+        })],
         game: {
           id: 't2-rr-g1',
           stage: 'Round Robin',
@@ -1410,9 +1417,9 @@ describe('Arena SSE streams', () => {
       const gc = await client.completeTournamentGame('2', {
         table: 1,
         logs: [
-          '|gametype|doubles\n|win|0 ERROR\n',
-          '|gametype|doubles\n|win|Foul Play\n',
-          '|gametype|doubles\n|win|0 ERROR\n',
+          JSON.stringify({log: ['|gametype|doubles', '|win|0 ERROR']}),
+          JSON.stringify({log: ['|gametype|doubles', '|win|Foul Play']}),
+          JSON.stringify({log: ['|gametype|doubles', '|win|0 ERROR']}),
         ],
         game: {
           id: 't2-bo3-m1',
@@ -2342,8 +2349,12 @@ describe('Arena binary archive uploads', () => {
         p2Game2MeanTurnMillis: 220,
         completedAt: 1_700_000_750,
       },
-      game1Log: '|player|p1|Foul Play|1\n|player|p2|0 ERROR|2\n|win|Foul Play\n',
-      game2Log: '|player|p1|0 ERROR|1\n|player|p2|Foul Play|2\n|win|0 ERROR\n',
+      game1Log: JSON.stringify({
+        log: ['|player|p1|Foul Play|1', '|player|p2|0 ERROR|2', '|win|Foul Play'],
+      }),
+      game2Log: JSON.stringify({
+        log: ['|player|p1|0 ERROR|1', '|player|p2|Foul Play|2', '|win|0 ERROR'],
+      }),
     });
 
     const pubDir = path.join(tmpDir, 'arena', 'ladders', 'gen9championsvgc2026regmc');
@@ -2605,8 +2616,12 @@ describe('Arena binary archive uploads', () => {
         p2Game2MeanTurnMillis: 250,
         completedAt: 1_700_000_950,
       },
-      game1Log: '|player|p1|Foul Play|1\n|player|p2|0 ERROR|2\n|win|Foul Play\n',
-      game2Log: '|player|p1|0 ERROR|1\n|player|p2|Foul Play|2\n|win|0 ERROR\n',
+      game1Log: JSON.stringify({
+        log: ['|player|p1|Foul Play|1', '|player|p2|0 ERROR|2', '|win|Foul Play'],
+      }),
+      game2Log: JSON.stringify({
+        log: ['|player|p1|0 ERROR|1', '|player|p2|Foul Play|2', '|win|0 ERROR'],
+      }),
     });
 
     const doc = ctrl.getLiveDocument(1_700_000_960);
