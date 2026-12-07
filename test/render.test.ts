@@ -507,7 +507,7 @@ describe('empty Arena SSR views', () => {
 
   test('renders /arena hub with upcoming ladder placeholders', async () => {
     const arenaHtml = await h.getText('/arena/');
-    expect(arenaHtml).toContain('<h2>Arena</h2>');
+    expect(arenaHtml).toContain('<h1>Arena</h1>');
     expect(arenaHtml).toContain('href="/rules/"');
     expect(arenaHtml).toContain('href="/arena/battles/"');
     expect(arenaHtml).toContain('href="/arena/ladders/rby/"');
@@ -6127,13 +6127,13 @@ describe('navigation cross-links', () => {
 
   test('links Ladders, Battles, and Tournaments headings back to /arena/', async () => {
     const ladderHtml = await h.getText('/arena/ladders/rby/');
-    expect(ladderHtml).toContain('<h2><a href="/arena/" class="subtle">Ladders</a></h2>');
+    expect(ladderHtml).toContain('<h1><a href="/arena/" class="subtle">Ladders</a></h1>');
 
     const battlesHtml = await h.getText('/arena/battles/');
-    expect(battlesHtml).toContain('<h2><a href="/arena/" class="subtle">Battles</a></h2>');
+    expect(battlesHtml).toContain('<h1><a href="/arena/" class="subtle">Battles</a></h1>');
 
     const tourHtml = await h.getText('/arena/tournaments/1/');
-    expect(tourHtml).toContain('<h2><a href="/arena/" class="subtle">Tournaments</a></h2>');
+    expect(tourHtml).toContain('<h1><a href="/arena/" class="subtle">Tournaments</a></h1>');
   });
 });
 

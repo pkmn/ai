@@ -793,8 +793,8 @@ export const cite = (title: string, date: Date, p?: string) => {
 
 export const header = (title: Html | string, wip = false) => String(<>
   {wip && <div id='topbar'>Under Construction: please excuse any temporary placeholders</div>}
-  <h1><a href='/' className='subtle'>pkmn.ai</a></h1>
-  <h2>{title}</h2>
+  <div className='site-title'><a href='/' className='subtle'>pkmn.ai</a></div>
+  <h1>{title}</h1>
 </>);
 
 export const style = ' [id] { scroll-margin-top: 2rem; }';
@@ -810,7 +810,7 @@ export function renderErrorPage(
     id: 'error',
     content: <p>{http.STATUS_CODES[code] ?? 'Error'}</p>,
     style: `
-      #error h2 {
+      #error header > h1 {
         text-decoration: none;
         font-size: 20vh;
         margin: 0;

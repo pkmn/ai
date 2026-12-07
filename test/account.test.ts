@@ -466,7 +466,7 @@ describe('account routes', () => {
       });
       expect(disabled.status).toBe(403);
       const html = await disabled.text();
-      expect(html).toContain('<h2>403</h2>');
+      expect(html).toContain('<h1>403</h1>');
       expect(html).toContain('<p>Forbidden</p>');
     });
 
@@ -502,7 +502,7 @@ describe('account routes', () => {
       );
       expect(cb.status).toBe(403);
       const html = await cb.text();
-      expect(html).toContain('<h2>403</h2>');
+      expect(html).toContain('<h1>403</h1>');
       expect(html).toContain('<p>Forbidden</p>');
     });
 

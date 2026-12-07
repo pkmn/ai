@@ -504,7 +504,7 @@ describe('wiki server routes', () => {
     });
     expect(res.status).toBe(403);
     const body = await res.text();
-    expect(body).toContain('<h2>403</h2>');
+    expect(body).toContain('<h1>403</h1>');
     expect(body).toContain('<p>Forbidden</p>');
   });
 
@@ -1019,7 +1019,7 @@ describe('wiki server routes', () => {
     expect(pubRes.status).toBe(200);
     const pubHtml = await pubRes.text();
     expect(pubHtml).toContain('Public project profile.');
-    expect(pubHtml).toContain('<h2><a href="/projects/0-error/" class="subtle">0 ERROR</a></h2>');
+    expect(pubHtml).toContain('<h1><a href="/projects/0-error/" class="subtle">0 ERROR</a></h1>');
 
     const pubPages = await (await realFetch(`${baseUrl}/wiki/pages`)).text();
     expect(pubPages).toContain('id="wiki-project-pages"');
@@ -1107,7 +1107,7 @@ describe('wiki server routes', () => {
     expect(saveRes.status).toBe(303);
 
     const viewHtml = await (await realFetch(`${baseUrl}/wiki/xss_check`)).text();
-    expect(viewHtml).toContain('<h2>&lt;img src=x onerror=alert(1)');
+    expect(viewHtml).toContain('<h1>&lt;img src=x onerror=alert(1)');
     expect(viewHtml).not.toContain('<img src=x');
   });
 

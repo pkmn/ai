@@ -266,7 +266,7 @@ describe('server/auth.ts routes', () => {
     );
     expect(strangerCb.status).toBe(403);
     const strangerHtml = await strangerCb.text();
-    expect(strangerHtml).toContain('<h2>403</h2>');
+    expect(strangerHtml).toContain('<h1>403</h1>');
     expect(strangerHtml).toContain('<p>Forbidden</p>');
   });
 

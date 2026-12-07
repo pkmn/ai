@@ -14,6 +14,20 @@
   --orb-red: #f47067;
 }
 
+header > .site-title {
+  color: var(--fg-accent-color);
+  font-weight: 900;
+  font-size: 4em;
+}
+
+header > .site-title + h1 {
+  margin: 0.33em 0;
+  color: var(--fg-color);
+  font-weight: bold;
+  font-size: 2em;
+  text-decoration: underline;
+}
+
 #topbar {
   position: fixed;
   top: 0;
