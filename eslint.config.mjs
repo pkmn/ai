@@ -34,6 +34,10 @@ const SOURCE_RESTRICTED_SYNTAX = [
     selector: "BinaryExpression[right.property.name='NODE_ENV'][left.value='development']",
     message: "Gate prod/dev behavior strictly on `NODE_ENV === 'production'` (or `!== 'production'`).",
   },
+  {
+    selector: "MemberExpression[object.object.name='process'][object.property.name='env'][property.name=/^(PORT|HOST|ARENA_DB_PATH|PUBLIC_URL)$/]",
+    message: "Hardcode canonical port (1234) and paths; do not read PORT/HOST/ARENA_DB_PATH/PUBLIC_URL.",
+  },
 ];
 
 export default [...pkmn, {
