@@ -2793,6 +2793,9 @@ export function renderTournamentPage(opts: {
   const html = renderer.render({
     id: 'tournaments',
     title: `${t.name} | pkmn.ai`,
+    description:
+      `${t.name} (${t.format}) — live standings, schedule, and battle replays from the ` +
+      'pkmn.ai competitive Pokémon AI Arena.',
     header: pageHeader,
     path: `/arena/tournaments/${t.id}/`,
     style: `${render.ARENA_STYLE}\n${TOURNAMENTS_STYLE}`,

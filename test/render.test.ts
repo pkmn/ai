@@ -3958,6 +3958,7 @@ describe('JSON route parity & retired pool archives', () => {
           title: `Foul Play | pkmn.ai${suffix}`,
         },
       ];
+      const seenDescriptions = new Set<string>();
       for (const route of routes) {
         const res = await fetch(`${h.baseUrl}${route.path}`);
         expect(res.status).toBe(200);
@@ -3966,7 +3967,12 @@ describe('JSON route parity & retired pool archives', () => {
         const html = await res.text();
         expect(html).toContain(`<title>${route.title}</title>`);
         expect(html).toContain(`<link rel="canonical" href="${route.canonical}">`);
+        const descMatch = /<meta name="description" content="([^"]+)">/.exec(html);
+        expect(descMatch).not.toBeNull();
+        expect(descMatch![1]).not.toBe('The home of competitive Pokémon artificial intelligence');
+        seenDescriptions.add(descMatch![1]);
       }
+      expect(seenDescriptions.size).toBe(routes.length);
     } finally {
       await h.close();
     }

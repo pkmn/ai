@@ -595,6 +595,7 @@ export function syncStaticLiveBanner(
 }
 
 export interface Page extends Omit<site.page.Page, 'content' | 'header'> {
+  description?: string;
   header?: Html | string;
   content: Html | string;
   preconnect?: readonly string[];
@@ -686,6 +687,7 @@ export class Renderer extends site.page.Renderer {
     }
 
     const pageTitle = formatPageTitle(page.title);
+    const pageDescription = escapeHtml(page.description ?? this.siteConfig.description);
     const robotsTag = page.noindex ? '<meta name="robots" content="noindex">' : '';
     const preconnectTags = (page.preconnect ?? [])
       .map(origin => `<link rel="preconnect" href="${escapeHtml(origin)}">`)
@@ -708,10 +710,11 @@ export class Renderer extends site.page.Renderer {
       return super.render({
         ...page,
         title: pageTitle,
+        description: pageDescription,
         header: headerHtml,
         content: String(page.content),
         script,
-      }, transform);
+      } as site.page.Page, transform);
     }
 
     const stylesheetHref = this.ensureStylesheetHref();
@@ -731,7 +734,7 @@ export class Renderer extends site.page.Renderer {
       '<meta name="viewport" content="width=device-width, initial-scale=1">',
       `<title>${escapeHtml(pageTitle)}</title>`,
       robotsTag,
-      `<meta name="description" content="${this.siteConfig.description}">`,
+      `<meta name="description" content="${pageDescription}">`,
       '<link rel="icon" type="image/svg+xml" href="/favicon.svg">',
       '<link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png">',
       '<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png">',
@@ -950,6 +953,9 @@ const build = async (rebuild?: boolean) => {
     fs.write(path.join(PUBLIC, 'index.html'), renderer.render({
       id: 'home',
       title: 'pkmn.ai',
+      description:
+        'The home of competitive Pokémon AI — Arena leaderboards, projects, research papers, ' +
+        'concepts, and glossary.',
       header: <h1>pkmn.ai</h1>,
       path: '',
       content: raw(
@@ -985,12 +991,27 @@ const build = async (rebuild?: boolean) => {
     };
     pruneArena(path.join(PUBLIC, 'arena'), '');
 
-    const pages: {[page: string]: string} = {
-      background: 'Background',
-      rules: 'Rules',
-      release: 'Responsible Release',
+    const pages: {[page: string]: {title: string; description: string}} = {
+      background: {
+        title: 'Background',
+        description:
+          'Background and motivation for competitive Pokémon artificial intelligence research on ' +
+          'pkmn.ai.',
+      },
+      rules: {
+        title: 'Rules',
+        description:
+          'Rules, qualification criteria, hardware limits, and subprocess protocol specification ' +
+          'for the pkmn.ai competitive Pokémon AI Arena.',
+      },
+      release: {
+        title: 'Responsible Release',
+        description:
+          'Responsible release guidelines for competitive Pokémon AI projects, model weights, ' +
+          'datasets, and Pokémon Showdown integrations.',
+      },
     };
-    for (const [page, title] of Object.entries(pages)) {
+    for (const [page, {title, description}] of Object.entries(pages)) {
       const file = path.join(STATIC, `${page}.dj`);
       const citation = page === 'background' ? cite(title, fs.stat(file).mtime) : '';
       const rendered = site.html.render(fs.read(file));
@@ -1007,6 +1028,7 @@ const build = async (rebuild?: boolean) => {
           p.note { color: rgb(var(--fg-base) / 50%); font-size: smaller; }
       ` : page === 'background' ? style : '',
         title: `${title} | pkmn.ai`,
+        description,
         header: header(title, wip),
         noindex: wip,
         content: <>{raw(body)}{raw(citation)}</>,
@@ -1019,6 +1041,9 @@ const build = async (rebuild?: boolean) => {
     renderer.create('concepts', {
       path: '/concepts/',
       title: 'Concepts | pkmn.ai',
+      description:
+        'Core concepts in competitive Pokémon AI: baselines, complexity, battle engines, ' +
+        'protocol, and game variants.',
       style: `
       ul {
         margin-top: 3em;
@@ -1047,8 +1072,37 @@ const build = async (rebuild?: boolean) => {
     actual = fs.list(path.join(PUBLIC, 'concepts'));
     expected = new Set(['index.html']);
 
-    const titles = ['Baselines', 'Complexity', 'Engines', 'Protocol', 'Variants'];
-    for (const title of titles) {
+    const conceptPages: ReadonlyArray<{title: string; description: string}> = [
+      {
+        title: 'Baselines',
+        description:
+          'Baseline competitive Pokémon AI agents and heuristic policies for benchmarking.',
+      },
+      {
+        title: 'Complexity',
+        description:
+          'Game-theoretic and state-space complexity of competitive Pokémon battling.',
+      },
+      {
+        title: 'Engines',
+        description:
+          'Battle simulator engines and implementations for competitive Pokémon AI across ' +
+          'generations and VGC formats.',
+      },
+      {
+        title: 'Protocol',
+        description:
+          'Pokémon Showdown simulator and battle protocol overview for competitive Pokémon AI ' +
+          'agents.',
+      },
+      {
+        title: 'Variants',
+        description:
+          'Game variants, information models, and scope abstractions for competitive Pokémon AI ' +
+          'research.',
+      },
+    ];
+    for (const {title, description} of conceptPages) {
       const page = title.toLowerCase();
       expected.add(page);
       const wip = title !== 'Variants';
@@ -1057,6 +1111,7 @@ const build = async (rebuild?: boolean) => {
       renderer.create(`concepts/${page}`, {
         path: `/concepts/${page}/`,
         title: `Concepts — ${title} | pkmn.ai`,
+        description,
         style: wip ? style : '',
         header: header(title, wip),
         noindex: wip,

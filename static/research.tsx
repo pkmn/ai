@@ -80,6 +80,9 @@ export function page(dir: string) {
   return {
     path: '/research/',
     title: 'Research | pkmn.ai',
+    description:
+      'Curated bibliography of academic papers and literature relevant to competitive Pokémon ' +
+      'artificial intelligence.',
     style: `
     main {
       max-width: min(105ch, calc(100% - 4vh));

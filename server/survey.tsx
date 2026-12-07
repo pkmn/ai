@@ -517,6 +517,9 @@ function renderPage(content: util.Html | string, liveTournament?: db.TournamentR
   return renderer.render({
     id: 'survey',
     title: 'Arena — Survey | pkmn.ai',
+    description:
+      'Community format interest survey for future competitive Pokémon AI ladders and ' +
+      'tournaments on pkmn.ai.',
     header: injectLiveBanner(
       header(<a href='/arena/' className='subtle'>Survey</a>),
       liveTournament

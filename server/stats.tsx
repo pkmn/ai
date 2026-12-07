@@ -4012,6 +4012,9 @@ export function renderArenaPage(opts: {
   return renderer.render({
     id: 'stats',
     title: 'Arena Stats | pkmn.ai',
+    description:
+      'Arena statistics, rating distributions, matchmaking balance, records, and telemetry ' +
+      'across competitive Pokémon AI ladders.',
     header,
     path: '/arena/stats/',
     style,

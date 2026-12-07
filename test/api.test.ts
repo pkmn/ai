@@ -5833,6 +5833,7 @@ describe('nginx & deploy maintenance config', () => {
       const html = fs.readFileSync(root('public', rel), 'utf8');
       expect(html).toMatch(noindexRe);
     }
+    const seenDescriptions = new Set<string>();
     for (const rel of [
       'index.html',
       'concepts/index.html',
@@ -5844,7 +5845,14 @@ describe('nginx & deploy maintenance config', () => {
     ]) {
       const html = fs.readFileSync(root('public', rel), 'utf8');
       expect(html).not.toContain('noindex');
+      const desc =
+        /<meta\b[^>]*\bname="description"[^>]*\bcontent="([^"]+)"/.exec(html)?.[1] ??
+        /<meta\b[^>]*\bcontent="([^"]+)"[^>]*\bname="description"/.exec(html)?.[1];
+      expect(desc).toBeTruthy();
+      expect(desc).not.toBe('The home of competitive Pokémon artificial intelligence');
+      seenDescriptions.add(desc!);
     }
+    expect(seenDescriptions.size).toBe(7);
   });
 });
 

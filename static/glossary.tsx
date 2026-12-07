@@ -19,6 +19,9 @@ export function page(dir: string) {
   return {
     path: '/glossary/',
     title: 'Glossary | pkmn.ai',
+    description:
+      'Glossary of competitive Pokémon battling and artificial intelligence terminology on ' +
+      'pkmn.ai.',
     header: header('Glossary'),
     content: <>
       {raw(intro)}

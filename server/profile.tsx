@@ -2564,6 +2564,9 @@ export function renderAgentProfileHtml(opts: {
     return renderer.render({
       id: 'agent-profile',
       title: `${agent.name} | pkmn.ai`,
+      description:
+        `${agent.name} — competitive Pokémon AI agent profile, Arena ladder ratings, ` +
+        'tournament results, and match history on pkmn.ai.',
       header: profileHeader,
       path: `/projects/${agent.slug}/`,
       style: `${render.ARENA_STYLE}\n${PROFILE_STYLE}`,
@@ -2821,6 +2824,9 @@ export function renderAgentProfileHtml(opts: {
   return renderer.render({
     id: 'agent-profile',
     title: `${agent.name} | pkmn.ai`,
+    description:
+      `${agent.name} — competitive Pokémon AI agent profile, Arena ladder ratings, ` +
+      'tournament results, and match history on pkmn.ai.',
     header: profileHeader,
     path: `/projects/${agent.slug}/`,
     style: `${render.ARENA_STYLE}\n${PROFILE_STYLE}`,
