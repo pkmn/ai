@@ -197,9 +197,10 @@ cannot be transitioned backwards via `set-ladder-status` or `rotate-ladder`). Co
 
 ### Installing a New `@pkmn/sim` Version
 
-Ladders default to `version: '0.11.0'` and run in isolated `worker_threads` (`server/sim-worker.ts`).
-`sim/` is gitignored, so install on **both** `pkmn.ai` and `arena` before activating a ladder or
-tournament referencing it:
+Omitted `version:` entries default to the installed root `@pkmn/sim` version (`SIM_VERSION`),
+while existing ladders explicitly pin their worker version in `config/ladders.yml` and run in
+isolated `worker_threads` (`server/sim-worker.ts`). `sim/` is gitignored, so install on **both**
+`pkmn.ai` and `arena` before activating a ladder or tournament referencing a pinned version:
 
 ```sh
 npm run pkmn -- install-sim 0.12.0 \
