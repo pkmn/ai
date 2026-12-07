@@ -1,11 +1,20 @@
 import pkmn from "@pkmn/eslint-config";
 
+const TS_RESTRICTED_SYNTAX = [
+  "WithStatement",
+  {
+    selector: "TSEnumDeclaration",
+    message: "Use string literal unions instead of TypeScript `enum`.",
+  },
+];
+
 export default [...pkmn, {
   ignores: ["eslint.config.mjs", ".shots/", "build/", "private/", "teams/*/", "wiki/"]
 }, {
   files: ["**/*.{ts,tsx}"],
   rules: {
     "id-denylist": ["error", "toId"],
+    "no-restricted-syntax": ["error", ...TS_RESTRICTED_SYNTAX],
   },
 }, {
   files: ["server/**/*.{ts,tsx}", "static/build.{ts,tsx}", "tools/**/*.{ts,tsx}"],
