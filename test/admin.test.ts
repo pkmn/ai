@@ -751,7 +751,7 @@ describe('/admin dashboard & API', () => {
     daemonErrors: 0,
   });
 
-  test('renders clean Arena audit summary in /admin System header', async () => {
+  test('renders clean Arena audit summary in /admin Arena card', async () => {
     const hbRes = await fetch(`${baseUrl}/api/arena/heartbeat`, {
       method: 'POST',
       headers: {

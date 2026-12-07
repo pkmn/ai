@@ -1121,17 +1121,13 @@ describe('glossary slash commands', () => {
     expect(linkRes.pendingFaqReply?.messageId).toBe('1565790270807605300');
   });
 
-  test('rejects invalid, cross-channel, cross-server, or unavailable /faq reply targets', () => {
-    const base = {
+  test('rejects invalid /faq reply target strings', () => {
+    const bad = signedInteraction({
       type: 2,
       application_id: '111',
       token: 'tok_abc',
       guild_id: '689316505560809576',
       channel_id: '689316506265321535',
-    };
-
-    const bad = signedInteraction({
-      ...base,
       data: {name: 'faq', options: [{name: 'topic', value: 'rr'}, {name: 'reply', value: 'nope'}]},
     });
     const badRes = discord.handleInteraction(bad.body, bad.headers, verifyKey, glossary, {
@@ -1142,7 +1138,16 @@ describe('glossary slash commands', () => {
       type: 4,
       data: {flags: 68, content: expect.stringContaining('Invalid message link or ID')},
     });
+  });
 
+  test('rejects cross-channel or cross-server /faq reply links', () => {
+    const base = {
+      type: 2,
+      application_id: '111',
+      token: 'tok_abc',
+      guild_id: '689316505560809576',
+      channel_id: '689316506265321535',
+    };
     const otherChan = signedInteraction({
       ...base,
       data: {
@@ -1188,9 +1193,15 @@ describe('glossary slash commands', () => {
       type: 4,
       data: {flags: 68, content: expect.stringContaining('different server')},
     });
+  });
 
+  test('rejects /faq reply when bot token is unavailable', () => {
     const unavail = signedInteraction({
-      ...base,
+      type: 2,
+      application_id: '111',
+      token: 'tok_abc',
+      guild_id: '689316505560809576',
+      channel_id: '689316506265321535',
       data: {
         name: 'faq',
         options: [{name: 'topic', value: 'rr'}, {name: 'reply', value: '1565790270'}],
@@ -1210,7 +1221,7 @@ describe('glossary slash commands', () => {
     });
   });
 
-  test('handles Reply with FAQ message context menu and select component', () => {
+  test('renders ephemeral select menu for Reply with FAQ context menu command', () => {
     const menu = signedInteraction({
       type: 2,
       channel_id: '689316506265321535',
@@ -1249,7 +1260,9 @@ describe('glossary slash commands', () => {
       label: 'simple',
       value: 'simple',
     });
+  });
 
+  test('defers Reply with FAQ select menu selection into pendingFaqReply', () => {
     const pick = signedInteraction({
       type: 3,
       application_id: '111',
@@ -1274,7 +1287,9 @@ describe('glossary slash commands', () => {
       applicationId: '111',
       interactionToken: 'tok_xyz',
     });
+  });
 
+  test('rejects malformed custom_id or unknown topic on Reply with FAQ select', () => {
     const badPick = signedInteraction({
       type: 3,
       channel_id: '689316506265321535',
@@ -1359,11 +1374,12 @@ describe('glossary slash commands', () => {
     });
   });
 
-  test('completeFaqReply reports 404/400 and 403 failures back to the interaction', async () => {
+  test('completeFaqReply reports 400, 404, or 403 failures back to the interaction', async () => {
     const origError = console.error;
     console.error = () => {};
     try {
       for (const [status, expected] of [
+        [400, 'deleted or belong to a different channel'],
         [404, 'deleted or belong to a different channel'],
         [403, 'missing permissions'],
       ] as const) {
@@ -1531,7 +1547,7 @@ describe('glossary slash commands', () => {
     const firstReq = makeSelect('release');
     const first = discord.handleInteraction(firstReq.body, firstReq.headers, verifyKey, {}, ctx);
     expect(first.pendingFaqReply?.topic).toBe('release');
-    // Even after user/target cooldown expires, reusing the same ephemeral select message is rejected
+    // Even after cooldown expires, reusing the same ephemeral select message is rejected
     now += 40;
     const secondReq = makeSelect('rules');
     const second = discord.handleInteraction(secondReq.body, secondReq.headers, verifyKey, {}, ctx);

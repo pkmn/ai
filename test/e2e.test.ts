@@ -5068,23 +5068,32 @@ describe('mock scenarios & E2E lifecycle', () => {
         expect(await page.evaluate(() => (
           getComputedStyle(document.querySelector('#matchmaking-details .mm-summary-meta')!).display
         ))).toBe('none');
-        for (const width of [1280, 744, 390, 375]) {
-          await page.setViewportSize({width, height: 667});
-          const formulaBox = await page.evaluate(() => {
-            const el = document.querySelector('.mm-formula') as HTMLElement;
-            const terms = Array.from(el.querySelectorAll<HTMLElement>('.mm-term'))
-              .filter(t => t.offsetParent !== null)
-              .map(t => t.getBoundingClientRect());
-            const topMin = Math.min(...terms.map(r => r.top));
-            const topMax = Math.max(...terms.map(r => r.top));
-            return {
-              scrollWidth: el.scrollWidth,
-              clientWidth: el.clientWidth,
-              topSpread: topMax - topMin,
-            };
-          });
-          expect(formulaBox.scrollWidth).toBeLessThanOrEqual(formulaBox.clientWidth + 1);
-          expect(formulaBox.topSpread).toBeLessThan(15);
+        const checkFormulaSingleLine = async () => {
+          for (const width of [1280, 744, 390, 375]) {
+            await page.setViewportSize({width, height: 667});
+            const formulaBox = await page.evaluate(() => {
+              const el = document.querySelector('.mm-formula') as HTMLElement;
+              const terms = Array.from(el.querySelectorAll<HTMLElement>('.mm-term'))
+                .filter(t => t.offsetParent !== null)
+                .map(t => t.getBoundingClientRect());
+              const topMin = Math.min(...terms.map(r => r.top));
+              const topMax = Math.max(...terms.map(r => r.top));
+              return {
+                scrollWidth: el.scrollWidth,
+                clientWidth: el.clientWidth,
+                topSpread: topMax - topMin,
+              };
+            });
+            expect(formulaBox.scrollWidth).toBeLessThanOrEqual(formulaBox.clientWidth + 1);
+            expect(formulaBox.topSpread).toBeLessThan(15);
+          }
+        };
+        await checkFormulaSingleLine();
+        const singleScope = page.locator('input[name="mmscope"]:not([value="all"])').first();
+        if (await singleScope.count() > 0) {
+          await singleScope.check({force: true});
+          await checkFormulaSingleLine();
+          await page.locator('input[name="mmscope"][value="all"]').check({force: true});
         }
         await page.locator('.mm-formula-summary').tap();
         const mmTerm = page.locator('.mm-term').first();

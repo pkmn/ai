@@ -11,7 +11,7 @@ import * as arenaDb from '../arena/db';
 import * as mainDb from '../db';
 import * as protocol from '../server/protocol';
 import * as sim from '../server/sim';
-import {runBackfill} from '../tools/backfill-logs';
+import {convertLegacyLogToJson, parseCliArgs, runBackfill} from '../tools/backfill-logs';
 
 const SIMPLE_AGENT_CODE = [
   '#!/usr/bin/env node',
@@ -72,7 +72,7 @@ describe('PS .log.json battle logs, inputLog replay, and backfill', () => {
     fs.rmSync(tmpDir, {recursive: true, force: true});
   });
 
-  test('protocol helpers map endReasons, scores, and extract lines cleanly', () => {
+  test('mapEndReasonToEndType classifies normal, forfeit, or forced endings', () => {
     expect(protocol.mapEndReasonToEndType('win')).toBe('normal');
     expect(protocol.mapEndReasonToEndType('tie')).toBe('normal');
     expect(protocol.mapEndReasonToEndType('timeout')).toBe('forfeit');
@@ -80,7 +80,9 @@ describe('PS .log.json battle logs, inputLog replay, and backfill', () => {
     expect(protocol.mapEndReasonToEndType('oom')).toBe('forfeit');
     expect(protocol.mapEndReasonToEndType('invalid-choice')).toBe('forfeit');
     expect(protocol.mapEndReasonToEndType('tie-1000-turns')).toBe('forced');
+  });
 
+  test('computeBattleScoreFromLog tracks faints including Revival Blessing', () => {
     expect(
       protocol.computeBattleScoreFromLog(
         [
@@ -93,7 +95,9 @@ describe('PS .log.json battle logs, inputLog replay, and backfill', () => {
         6
       )
     ).toEqual([5, 5]);
+  });
 
+  test('extractBattleLogLines reads both .log.json payloads or raw line logs', () => {
     const jsonStr = protocol.serializeBattleLogJson(
       protocol.buildBattleLogJson({
         roomid: 'test-0000001a',
@@ -115,6 +119,58 @@ describe('PS .log.json battle logs, inputLog replay, and backfill', () => {
       '|player|p1|Alpha|',
       '|win|Alpha',
     ]);
+  });
+
+  test('rewriteBlindPlayerNames rewrites hazard side tags plus [of] attributions', () => {
+    const raw = [
+      '|player|p1|Agent A|',
+      '|player|p2|Agent B|',
+      '|-sidestart|p1: Agent A|move: Stealth Rock',
+      '|-sidestart|p2: Agent B|Spikes',
+      '|-weather|Sun|[from] ability: Drought|[of] p1: Agent A',
+      '|-activate|p1a: Pika|move: Sticky Web|[of] p2: Agent B',
+      '|win|Agent A',
+    ].join('\n');
+    expect(arbiter.rewriteBlindPlayerNames(raw, 'Alpha$1', 'Beta')).toBe([
+      '|player|p1|Alpha$1|',
+      '|player|p2|Beta|',
+      '|-sidestart|p1: Alpha$1|move: Stealth Rock',
+      '|-sidestart|p2: Beta|Spikes',
+      '|-weather|Sun|[from] ability: Drought|[of] p1: Alpha$1',
+      '|-activate|p1a: Pika|move: Sticky Web|[of] p2: Beta',
+      '|win|Alpha$1',
+    ].join('\n'));
+  });
+
+  test('convertLegacyLogToJson reconstructs fields from raw log without DB metadata', () => {
+    const rawLog = [
+      '|player|p1|Alpha|',
+      '|player|p2|Beta|',
+      '|teamsize|p1|6',
+      '|teamsize|p2|6',
+      '|turn|1',
+      '|faint|p2a: Mew',
+      '|turn|2',
+      '|win|Alpha',
+    ].join('\n');
+    const {json, matchedMetadata} = convertLegacyLogToJson({
+      filename: 'custom-tourney-game-1.log',
+      rawLog,
+      mtimeSeconds: 1_760_000_000,
+      ladderId: 'gen9ou',
+      localMatches: new Map(),
+      vpsMatches: new Map(),
+    });
+    expect(matchedMetadata).toBe(false);
+    const parsed = JSON.parse(json) as protocol.BattleLogJson;
+    expect(parsed.roomid).toBe('custom-tourney-game-1');
+    expect(parsed.p1).toBe('Alpha');
+    expect(parsed.p2).toBe('Beta');
+    expect(parsed.winner).toBe('Alpha');
+    expect(parsed.turns).toBe(2);
+    expect(parsed.score).toEqual([6, 5]);
+    expect(parsed.inputLog).toBeUndefined();
+    expect(parseCliArgs(['--help']).help).toBe(true);
   });
 
   test('captured inputLog deterministically replays an entire random battle via @pkmn/sim',
@@ -562,7 +618,13 @@ describe('PS .log.json battle logs, inputLog replay, and backfill', () => {
 
   test('computeBattleScoreFromLog infers team sizes from |teamsize| lines when passed 0', () => {
     const score = protocol.computeBattleScoreFromLog(
-      ['|teamsize|p1|6', '|teamsize|p2|6', '|faint|p1a: Pika', '|faint|p2a: Zard', '|faint|p2a: Mew'],
+      [
+        '|teamsize|p1|6',
+        '|teamsize|p2|6',
+        '|faint|p1a: Pika',
+        '|faint|p2a: Zard',
+        '|faint|p2a: Mew',
+      ],
       0,
       0
     );
