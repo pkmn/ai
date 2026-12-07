@@ -5040,8 +5040,9 @@ describe('mock scenarios & E2E lifecycle', () => {
         await page.locator('h1').tap();
         expect(await chartTip.evaluate(el => el.classList.contains('hide'))).toBe(true);
 
-        // 2b. Opening Matchmaking hides its muted summary meta, and tapping `.mm-term` toggles
-        //     highlight and dismisses outside.
+        // 2b. Opening Matchmaking hides its muted summary meta, renders the formula on a single
+        //     line without horizontal overflow across all 4 captured widths, and tapping `.mm-term`
+        //     toggles highlight and dismisses outside.
         expect(await page.evaluate(() => (
           getComputedStyle(document.querySelector('#matchmaking-details .mm-summary-meta')!).display
         ))).not.toBe('none');
@@ -5049,6 +5050,24 @@ describe('mock scenarios & E2E lifecycle', () => {
         expect(await page.evaluate(() => (
           getComputedStyle(document.querySelector('#matchmaking-details .mm-summary-meta')!).display
         ))).toBe('none');
+        for (const width of [1280, 744, 390, 375]) {
+          await page.setViewportSize({width, height: 667});
+          const formulaBox = await page.evaluate(() => {
+            const el = document.querySelector('.mm-formula') as HTMLElement;
+            const terms = Array.from(el.querySelectorAll<HTMLElement>('.mm-term'))
+              .filter(t => t.offsetParent !== null)
+              .map(t => t.getBoundingClientRect());
+            const topMin = Math.min(...terms.map(r => r.top));
+            const topMax = Math.max(...terms.map(r => r.top));
+            return {
+              scrollWidth: el.scrollWidth,
+              clientWidth: el.clientWidth,
+              topSpread: topMax - topMin,
+            };
+          });
+          expect(formulaBox.scrollWidth).toBeLessThanOrEqual(formulaBox.clientWidth + 1);
+          expect(formulaBox.topSpread).toBeLessThan(15);
+        }
         await page.locator('.mm-formula-summary').tap();
         const mmTerm = page.locator('.mm-term').first();
         const hlCls = `hl-${(await mmTerm.getAttribute('data-hl')) ?? ''}`;

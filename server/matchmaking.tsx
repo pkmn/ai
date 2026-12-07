@@ -54,23 +54,23 @@ function renderFormulaBox(includeAging: boolean): util.Child {
       <summary className='mm-formula-summary'>
         <span className='mm-formula-arrow' aria-hidden='true'>{'\u25b8'}</span>
         <span className='mm-formula'>
-          {util.raw(MATH.lhs)}{' '}
+          {util.raw(MATH.lhs)}
           <span
             className='mm-term c-info'
             data-hl='info'
             title='Expected Shannon information gain (millinats)'
           >
             {util.raw(MATH.info)}
-          </span>{' '}
-          {util.raw(MATH.times)}{' '}
+          </span>
+          {util.raw(MATH.times)}
           <span
             className='mm-term c-focus'
             data-hl='focus'
             title='Top-of-ladder focus (α = 0.45)'
           >
             {util.raw(MATH.focus)}
-          </span>{' '}
-          {util.raw(MATH.times)}{' '}
+          </span>
+          {util.raw(MATH.times)}
           <span
             className='mm-term c-rep'
             data-hl='rep'
@@ -79,7 +79,7 @@ function renderFormulaBox(includeAging: boolean): util.Child {
             {util.raw(MATH.repeat)}
           </span>
           <span className={includeAging ? 'mm-aging-term' : 'mm-aging-term hide'}>
-            {' '}{util.raw(MATH.times)}{' '}
+            {util.raw(MATH.times)}
             <span
               className='mm-term c-age'
               data-hl='age'
@@ -87,8 +87,8 @@ function renderFormulaBox(includeAging: boolean): util.Child {
             >
               {util.raw(MATH.aging)}
             </span>
-          </span>{' '}
-          {util.raw(MATH.times)}{' '}
+          </span>
+          {util.raw(MATH.times)}
           <span
             className='mm-term c-res'
             data-hl='res'

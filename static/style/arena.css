@@ -726,6 +726,7 @@ main:not(:has(#matchmaking-details[open])) .live-pick-reason {
 }
 
 .mm-formula-box {
+  container-type: inline-size;
   margin-bottom: 0.85rem;
   padding: 0.55rem 0.85rem;
   background-color: var(--aside-bg-color);
@@ -735,7 +736,7 @@ main:not(:has(#matchmaking-details[open])) .live-pick-reason {
 
 .mm-formula-summary {
   display: flex;
-  gap: 0.65ch;
+  gap: 0.5ch;
   align-items: center;
   list-style: none;
   cursor: pointer;
@@ -759,17 +760,19 @@ main:not(:has(#matchmaking-details[open])) .live-pick-reason {
 }
 
 .mm-formula {
+  min-width: 0;
   overflow-x: auto;
-  font-size: 1.02em;
+  font-size: min(1.06em, 2.65cqi);
   line-height: 1.6;
+  white-space: nowrap;
 }
 
-.mm-formula math {
-  font-size: 1.04em;
+.mm-formula-box:has(.mm-aging-term.hide) .mm-formula {
+  font-size: min(1.06em, 3.45cqi);
 }
 
 .mm-term {
-  padding: 0.08rem 0.22rem;
+  padding: 0.08em 0.12em;
   border-radius: 3px;
   transition: background-color 0.12s ease;
 }
@@ -1264,6 +1267,14 @@ td.num .mini-bar-wrap > tt {
 
   .mm-disclosure-body {
     padding: 0.6rem 0.55rem 0.7rem;
+  }
+
+  .mm-formula-box {
+    padding: 0.45rem 0.5rem;
+  }
+
+  .mm-formula-summary {
+    gap: 0.35ch;
   }
 
   .mm-table th,
