@@ -4405,7 +4405,13 @@ describe('mock scenarios & E2E lifecycle', () => {
         const ctx = await browser.newContext({viewport: {width: 960, height: 720}});
         const page = await ctx.newPage();
         await page.goto(`${baseUrl}/arena/ladders/rby/`, {waitUntil: 'domcontentloaded'});
+        expect(await page.evaluate(() => (
+          getComputedStyle(document.querySelector('#ladder-stats .mm-summary-meta')!).display
+        ))).not.toBe('none');
         await page.locator('#ladder-stats > summary').click();
+        expect(await page.evaluate(() => (
+          getComputedStyle(document.querySelector('#ladder-stats .mm-summary-meta')!).display
+        ))).toBe('none');
 
         const readVisibleStats = () => page.evaluate(() => ({
           saved: localStorage.getItem('pkmn-ladder-versions'),
@@ -5041,8 +5047,15 @@ describe('mock scenarios & E2E lifecycle', () => {
         await page.locator('h1').tap();
         expect(await chartTip.evaluate(el => el.classList.contains('hide'))).toBe(true);
 
-        // 2b. Tapping `.mm-term` inside `#matchmaking` toggles highlight and dismisses outside.
+        // 2b. Opening Matchmaking hides its muted summary meta, and tapping `.mm-term` toggles
+        //     highlight and dismisses outside.
+        expect(await page.evaluate(() => (
+          getComputedStyle(document.querySelector('#matchmaking-details .mm-summary-meta')!).display
+        ))).not.toBe('none');
         await page.locator('#matchmaking-details .mm-summary-title').tap();
+        expect(await page.evaluate(() => (
+          getComputedStyle(document.querySelector('#matchmaking-details .mm-summary-meta')!).display
+        ))).toBe('none');
         await page.locator('.mm-formula-summary').tap();
         const mmTerm = page.locator('.mm-term').first();
         const hlCls = `hl-${(await mmTerm.getAttribute('data-hl')) ?? ''}`;
