@@ -699,6 +699,47 @@ describe('stats computation', () => {
     }
   });
 
+  test('renders clickable Showdown export paste panels for archived pools', () => {
+    const f = createPoolsFixture();
+    try {
+      f.raw.prepare("UPDATE ladders SET status = 'archived', archived_at = ? WHERE id = ?")
+        .run(NOW, 'vgc2026');
+      const archivedData = stats.computeLadder({
+        db: f.db,
+        ladder: f.db.getLadder('vgc2026')!,
+        entries: f.db.getLeaderboardEntries('vgc2026'),
+        resolveHref: slug => `/projects/${slug}/`,
+        nowSeconds: NOW,
+      });
+      const html = String(stats.renderLadderSection(archivedData));
+      expect(html).toContain('class="pool-team-btn"');
+      expect(html).toContain('class="pool-team-paste hide"');
+      expect(html).toContain('class="pool-paste-copy"');
+      expect(html).toContain('<pre>');
+      expect(html).not.toContain('teams.json');
+    } finally {
+      f.close();
+    }
+  });
+
+  test('withholds team export paste panels while pools ladder is active', () => {
+    const f = createPoolsFixture();
+    try {
+      const activeData = stats.computeLadder({
+        db: f.db,
+        ladder: f.db.getLadder('vgc2026')!,
+        entries: f.db.getLeaderboardEntries('vgc2026'),
+        resolveHref: slug => `/projects/${slug}/`,
+        nowSeconds: NOW,
+      });
+      const html = String(stats.renderLadderSection(activeData));
+      expect(html).not.toContain('class="pool-team-btn"');
+      expect(html).not.toContain('class="pool-team-paste');
+    } finally {
+      f.close();
+    }
+  });
+
   test('renders pending profile Pool box before first 50 matches', () => {
     const f = createPoolsFixture();
     try {

@@ -1151,7 +1151,13 @@ export function buildScenarios(wikiSha: string): Scenario[] {
         await page.locator('#ladder-stats > summary').click();
         await page.locator('label[for="ls-pools"]').click();
         const firstPoolRow = page.locator('#ladder-stats tr.pool-row').first();
-        if (await firstPoolRow.count() > 0) await firstPoolRow.click();
+        if (await firstPoolRow.count() > 0) {
+          await firstPoolRow.click();
+          const teamBtn = page.locator(
+            '#ladder-stats tr.battle-detail-row:not(.hide) button.pool-team-btn'
+          ).first();
+          if (await teamBtn.count() > 0) await teamBtn.click();
+        }
       },
     },
     {

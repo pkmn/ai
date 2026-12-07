@@ -38,6 +38,43 @@ import * as fmt from './format';
     },
   });
 
+  root.addEventListener('click', ev => {
+    const target = ev.target as Element | null;
+    const teamBtn = target?.closest<HTMLButtonElement>('button.pool-team-btn[data-pool-team]');
+    if (teamBtn) {
+      const key = teamBtn.getAttribute('data-pool-team');
+      const detail = teamBtn.closest('tr[data-pool-detail]');
+      if (!key || !detail) return;
+      const panel = detail.querySelector<HTMLElement>(`.pool-team-paste[data-pool-paste="${key}"]`);
+      if (!panel) return;
+      const willOpen = panel.classList.contains('hide');
+      detail.querySelectorAll<HTMLElement>('.pool-team-paste').forEach(el => {
+        el.classList.add('hide');
+      });
+      detail.querySelectorAll<HTMLButtonElement>('button.pool-team-btn').forEach(btn => {
+        btn.setAttribute('aria-expanded', 'false');
+        btn.classList.remove('active');
+      });
+      if (willOpen) {
+        panel.classList.remove('hide');
+        teamBtn.setAttribute('aria-expanded', 'true');
+        teamBtn.classList.add('active');
+      }
+      return;
+    }
+
+    const copyBtn = target?.closest<HTMLButtonElement>('button.pool-paste-copy');
+    if (copyBtn) {
+      const panel = copyBtn.closest('.pool-team-paste');
+      const text = panel?.querySelector('pre')?.textContent ?? '';
+      if (!text || !navigator.clipboard?.writeText) return;
+      navigator.clipboard.writeText(text).then(() => {
+        copyBtn.textContent = 'Copied';
+        setTimeout(() => { copyBtn.textContent = 'Copy'; }, 1500);
+      }).catch(() => {});
+    }
+  });
+
   root.querySelectorAll<HTMLTableElement>('table.stats-table').forEach(table => {
     fmt.bindSortableTable(table, {includeDetailSibling: true});
   });

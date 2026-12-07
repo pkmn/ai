@@ -112,6 +112,7 @@ export interface FamiliarityRow {
 export interface IndividualTeam {
   teamIndex: number;
   species: string[];
+  paste?: string;
   games: number;
   neutralPercent?: number;
   mirrorWins: number;
@@ -788,6 +789,20 @@ interface PoolFamiliarityAccum {
   faceOwnGames: number;
 }
 
+function exportTeamPaste(rawTeam: string, format: string): string | undefined {
+  const trimmed = rawTeam.trim();
+  if (!trimmed) return undefined;
+  const dex = getDex(format);
+  try {
+    const parsed = trimmed.includes('|')
+      ? Team.unpack(trimmed, dex)
+      : Team.import(trimmed, dex);
+    const exported = parsed?.export().trim();
+    if (exported) return exported;
+  } catch {}
+  return trimmed.includes('|') ? undefined : trimmed;
+}
+
 function extractSpeciesNames(rawTeam: string, format: string): string[] {
   const dex = getDex(format);
   try {
@@ -1299,16 +1314,20 @@ function computePoolsAnalytics(opts: {
 
       const teams = p.byTeam.size > 0
         ? [...p.byTeam.values()]
-          .map(tm => ({
-            teamIndex: tm.teamIndex,
-            species: extractSpeciesNames(tm.packed, ladder.format),
-            games: tm.games,
-            ...(tm.neutralGames > 0
-              ? {neutralPercent: (tm.neutralScore / tm.neutralGames) * 100}
-              : {}),
-            mirrorWins: tm.mirrorWins,
-            mirrorLosses: tm.mirrorLosses,
-          }))
+          .map(tm => {
+            const paste = exportTeamPaste(tm.packed, ladder.format);
+            return {
+              teamIndex: tm.teamIndex,
+              species: extractSpeciesNames(tm.packed, ladder.format),
+              ...(paste ? {paste} : {}),
+              games: tm.games,
+              ...(tm.neutralGames > 0
+                ? {neutralPercent: (tm.neutralScore / tm.neutralGames) * 100}
+                : {}),
+              mirrorWins: tm.mirrorWins,
+              mirrorLosses: tm.mirrorLosses,
+            };
+          })
           .sort((a, b) => (
             (b.neutralPercent ?? -1) - (a.neutralPercent ?? -1) ||
             b.games - a.games ||
@@ -2289,21 +2308,49 @@ function renderPoolStrengthTable(
                     <tr className='battle-detail-row hide' data-pool-detail={String(p.agentId)}>
                       <td colSpan={7}>
                         <div className='pool-teams-list'>
-                          {p.teams.map(t => (
-                            <div className='pool-team-item'>
-                              <code>#{t.teamIndex}</code>
-                              {util.renderSpeciesMinisprites(t.species) ?? (
-                                <span className='party-minisprites' />
-                              )}
-                              <strong className='pool-team-pct num'>
-                                {formatPct(t.neutralPercent)}
-                              </strong>
-                              <span className='pool-team-meta muted'>
-                                ({t.mirrorWins}–{t.mirrorLosses} · {t.games} games)
-                              </span>
-                            </div>
-                          ))}
+                          {p.teams.map(t => {
+                            const sprites = util.renderSpeciesMinisprites(t.species) ?? (
+                              <span className='party-minisprites' />
+                            );
+                            const teamKey = `${p.agentId}:${t.teamIndex}`;
+                            return (
+                              <div className='pool-team-item'>
+                                <code>#{t.teamIndex}</code>
+                                {t.paste ? (
+                                  <button
+                                    type='button'
+                                    className='pool-team-btn'
+                                    data-pool-team={teamKey}
+                                    aria-expanded='false'
+                                    title={`View Team #${t.teamIndex} export`}
+                                  >
+                                    {sprites}
+                                  </button>
+                                ) : sprites}
+                                <strong className='pool-team-pct num'>
+                                  {formatPct(t.neutralPercent)}
+                                </strong>
+                                <span className='pool-team-meta muted'>
+                                  ({t.mirrorWins}–{t.mirrorLosses} · {t.games} games)
+                                </span>
+                              </div>
+                            );
+                          })}
                         </div>
+                        {p.teams.map(t => t.paste ? (
+                          <div
+                            className='pool-team-paste hide'
+                            data-pool-paste={`${p.agentId}:${t.teamIndex}`}
+                          >
+                            <div className='pool-team-paste-head'>
+                              <span className='muted'>
+                                <strong>{p.name}</strong> · Team #{t.teamIndex}
+                              </span>
+                              <button type='button' className='pool-paste-copy'>Copy</button>
+                            </div>
+                            <pre>{t.paste}</pre>
+                          </div>
+                        ) : undefined)}
                       </td>
                     </tr>
                   )}

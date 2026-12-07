@@ -1127,6 +1127,70 @@ td.num .mini-bar-wrap > tt {
   text-align: right;
 }
 
+.pool-team-btn {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 4px;
+  color: inherit;
+  font: inherit;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--border-radius);
+  cursor: pointer;
+}
+
+.pool-team-btn:hover,
+.pool-team-btn[aria-expanded='true'] {
+  background-color: var(--bg-color);
+  border-color: rgb(var(--fg-base) / 22%);
+}
+
+.pool-team-paste {
+  margin-top: 0.65rem;
+  background-color: var(--bg-color);
+  border: 1px solid var(--code-border-color);
+  border-radius: var(--border-radius);
+}
+
+.pool-team-paste.hide {
+  display: none;
+}
+
+.pool-team-paste-head {
+  display: flex;
+  gap: 1ch;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.35rem 0.65rem;
+  font-size: 0.86em;
+  border-bottom: 1px solid rgb(var(--fg-base) / 10%);
+}
+
+.pool-paste-copy {
+  padding: 0.1rem 0.5rem;
+  color: var(--fg-accent-color);
+  font: inherit;
+  font-size: 0.9em;
+  background-color: var(--code-bg-color);
+  border: 1px solid var(--code-border-color);
+  border-radius: var(--border-radius);
+  cursor: pointer;
+}
+
+.pool-paste-copy:hover {
+  background-color: rgb(var(--fg-base) / 6%);
+}
+
+.pool-team-paste pre {
+  margin: 0;
+  padding: 0.55rem 0.65rem;
+  overflow-x: auto;
+  font-size: 0.84em;
+  line-height: 1.4;
+  background: transparent;
+  border: 0;
+}
+
 @media (width <= 820px) {
   .pool-teams-list {
     grid-template-columns: max-content;
