@@ -124,4 +124,14 @@ describe('repository architecture invariants', () => {
     expect(tsMods).not.toContain('types');
     expect(tsMods).toEqual(sqlSchemas);
   });
+
+  test('SQL migrations follow NNNN-kebab-case.sql numbering', () => {
+    const re = /^\d{4}-[a-z0-9-]+\.sql$/;
+    for (const dir of [root('db', 'migration'), root('arena', 'db', 'migration')]) {
+      const files = fs.readdirSync(dir).filter(f => f.endsWith('.sql')).sort();
+      for (const file of files) {
+        expect(re.test(file)).toBe(true);
+      }
+    }
+  });
 });
