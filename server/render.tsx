@@ -411,9 +411,17 @@ export function formatStreakTooltip(s: StreakDisplayInput): string | undefined {
     cur = `${ties} consecutive ${ties === 1 ? 'tie' : 'ties'}`;
   }
   let run = '';
-  if (s.currentUnbeatenStreak > s.currentWinlessStreak && s.currentUnbeatenStreak > 1) {
+  if (
+    s.currentUnbeatenStreak > s.currentWinlessStreak &&
+    s.currentUnbeatenStreak > s.currentWinStreak &&
+    s.currentUnbeatenStreak > 1
+  ) {
     run = ` (${s.currentUnbeatenStreak} unbeaten)`;
-  } else if (s.currentWinlessStreak > s.currentUnbeatenStreak && s.currentWinlessStreak > 1) {
+  } else if (
+    s.currentWinlessStreak > s.currentUnbeatenStreak &&
+    s.currentWinlessStreak > s.currentLossStreak &&
+    s.currentWinlessStreak > 1
+  ) {
     run = ` (${s.currentWinlessStreak} winless)`;
   }
   return (

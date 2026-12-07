@@ -2120,6 +2120,49 @@ describe('ladder match Elo deltas and stats routes', () => {
     expect(n4.sortVal).toBeLessThan(n3.sortVal);
   });
 
+  test('omits redundant unbeaten/winless suffix on pure win or loss tooltips', () => {
+    const pureWin = render.formatStreakTooltip({
+      matches: 5,
+      currentWinStreak: 5,
+      currentLossStreak: 0,
+      maxWinStreak: 5,
+      maxLossStreak: 0,
+      currentUnbeatenStreak: 5,
+      currentWinlessStreak: 0,
+      maxUnbeatenStreak: 5,
+      maxWinlessStreak: 0,
+    });
+    expect(pureWin).toContain('Current: 5 consecutive wins\n');
+    expect(pureWin).not.toContain('(5 unbeaten)');
+
+    const extendedWin = render.formatStreakTooltip({
+      matches: 5,
+      currentWinStreak: 2,
+      currentLossStreak: 0,
+      maxWinStreak: 2,
+      maxLossStreak: 0,
+      currentUnbeatenStreak: 4,
+      currentWinlessStreak: 0,
+      maxUnbeatenStreak: 4,
+      maxWinlessStreak: 1,
+    });
+    expect(extendedWin).toContain('Current: 2 consecutive wins (4 unbeaten)\n');
+
+    const pureLoss = render.formatStreakTooltip({
+      matches: 3,
+      currentWinStreak: 0,
+      currentLossStreak: 3,
+      maxWinStreak: 0,
+      maxLossStreak: 3,
+      currentUnbeatenStreak: 0,
+      currentWinlessStreak: 3,
+      maxUnbeatenStreak: 0,
+      maxWinlessStreak: 3,
+    });
+    expect(pureLoss).toContain('Current: 3 consecutive losses\n');
+    expect(pureLoss).not.toContain('(3 winless)');
+  });
+
   test('renders balanced profile overview with Peak and Streaks tables plus JSON streak fields',
     async () => {
       const html = await h.getText('/projects/foul-play/');
