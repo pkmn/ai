@@ -2020,6 +2020,53 @@ describe('ladder match Elo deltas and stats routes', () => {
     expect(html).toContain('id="stats-ladders-table"');
   });
 
+  test('formats unbeaten (U), winless (N), and pure-tie (T) compact streaks with tooltips', () => {
+    const u = render.computeStreakDisplay({
+      matches: 15,
+      currentWinStreak: 0,
+      currentLossStreak: 0,
+      maxWinStreak: 6,
+      maxLossStreak: 2,
+      currentUnbeatenStreak: 14,
+      currentWinlessStreak: 1,
+      maxUnbeatenStreak: 21,
+      maxWinlessStreak: 3,
+    });
+    expect(u.text).toBe('U14');
+    expect(String(u.node)).toContain('class="yes"');
+    expect(u.title).toContain('14 unbeaten');
+    expect(u.title).toContain('21 unbeaten / 3 winless');
+
+    const n = render.computeStreakDisplay({
+      matches: 10,
+      currentWinStreak: 0,
+      currentLossStreak: 0,
+      maxWinStreak: 2,
+      maxLossStreak: 3,
+      currentUnbeatenStreak: 1,
+      currentWinlessStreak: 6,
+      maxUnbeatenStreak: 4,
+      maxWinlessStreak: 6,
+    });
+    expect(n.text).toBe('N6');
+    expect(String(n.node)).toContain('class="no"');
+    expect(n.title).toContain('6 winless');
+
+    const t = render.computeStreakDisplay({
+      matches: 2,
+      currentWinStreak: 0,
+      currentLossStreak: 0,
+      maxWinStreak: 0,
+      maxLossStreak: 0,
+      currentUnbeatenStreak: 2,
+      currentWinlessStreak: 2,
+      maxUnbeatenStreak: 2,
+      maxWinlessStreak: 2,
+    });
+    expect(t.text).toBe('T2');
+    expect(t.title).toContain('2 consecutive ties');
+  });
+
   test('serves matching /arena/stats.json mirror at /arena/stats/index.json', async () => {
     const dot = await h.getJson('/arena/stats.json');
     const idx = await h.getJson('/arena/stats/index.json');

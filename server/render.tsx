@@ -387,31 +387,106 @@ export function formatShortDay(dayUtc: string): string {
   return `${m} ${dayNum}`;
 }
 
-function computeStreakLabel(entry: db.LeaderboardEntryView): {
+export interface StreakDisplayInput {
+  matches: number;
+  currentWinStreak: number;
+  currentLossStreak: number;
+  maxWinStreak: number;
+  maxLossStreak: number;
+  currentUnbeatenStreak: number;
+  currentWinlessStreak: number;
+  maxUnbeatenStreak: number;
+  maxWinlessStreak: number;
+}
+
+export function formatStreakTooltip(s: StreakDisplayInput): string | undefined {
+  if (s.matches <= 0) return undefined;
+  let cur: string;
+  if (s.currentWinStreak > 0) {
+    cur = `${s.currentWinStreak} consecutive ${s.currentWinStreak === 1 ? 'win' : 'wins'}`;
+  } else if (s.currentLossStreak > 0) {
+    cur = `${s.currentLossStreak} consecutive ${s.currentLossStreak === 1 ? 'loss' : 'losses'}`;
+  } else {
+    const ties = Math.max(1, Math.min(s.currentUnbeatenStreak, s.currentWinlessStreak));
+    cur = `${ties} consecutive ${ties === 1 ? 'tie' : 'ties'}`;
+  }
+  let run = '';
+  if (s.currentUnbeatenStreak > s.currentWinlessStreak && s.currentUnbeatenStreak > 1) {
+    run = ` (${s.currentUnbeatenStreak} unbeaten)`;
+  } else if (s.currentWinlessStreak > s.currentUnbeatenStreak && s.currentWinlessStreak > 1) {
+    run = ` (${s.currentWinlessStreak} winless)`;
+  }
+  return (
+    `Current: ${cur}${run}\n` +
+    `Longest: ${s.maxWinStreak}W / ${s.maxLossStreak}L · ` +
+    `${s.maxUnbeatenStreak} unbeaten / ${s.maxWinlessStreak} winless`
+  );
+}
+
+export function computeStreakDisplay(s: StreakDisplayInput): {
   text: string;
   node: util.Child;
+  title?: string;
+  sortVal: number;
 } {
-  if (entry.currentWinStreak >= 3) {
-    const s = `W${entry.currentWinStreak}`;
-    return {text: s, node: <span className='yes'>{s}</span>};
+  const title = formatStreakTooltip(s);
+  if (s.currentWinStreak >= 3) {
+    const t = `W${s.currentWinStreak}`;
+    return {
+      text: t,
+      node: <span className='yes'>{t}</span>,
+      title,
+      sortVal: 10000 + s.currentWinStreak,
+    };
   }
-  if (entry.currentWinStreak >= 1) {
-    const s = `W${entry.currentWinStreak}`;
-    return {text: s, node: s};
+  if (s.currentWinStreak >= 1) {
+    const t = `W${s.currentWinStreak}`;
+    return {text: t, node: t, title, sortVal: 10000 + s.currentWinStreak};
   }
-  if (entry.currentLossStreak >= 3) {
-    const s = `L${entry.currentLossStreak}`;
-    return {text: s, node: <span className='no'>{s}</span>};
+  if (s.currentLossStreak >= 3) {
+    const t = `L${s.currentLossStreak}`;
+    return {
+      text: t,
+      node: <span className='no'>{t}</span>,
+      title,
+      sortVal: -10000 - s.currentLossStreak,
+    };
   }
-  if (entry.currentLossStreak >= 1) {
-    const s = `L${entry.currentLossStreak}`;
-    return {text: s, node: s};
+  if (s.currentLossStreak >= 1) {
+    const t = `L${s.currentLossStreak}`;
+    return {text: t, node: t, title, sortVal: -10000 - s.currentLossStreak};
   }
-  if (entry.matches > 0) {
-    return {text: 'T1', node: 'T1'};
+  if (s.currentUnbeatenStreak > s.currentWinlessStreak) {
+    const t = `U${s.currentUnbeatenStreak}`;
+    return {
+      text: t,
+      node: s.currentUnbeatenStreak >= 3 ? <span className='yes'>{t}</span> : t,
+      title,
+      sortVal: s.currentUnbeatenStreak - s.currentWinlessStreak,
+    };
   }
-  return {text: '—', node: <span className='muted'>—</span>};
+  if (s.currentWinlessStreak > s.currentUnbeatenStreak) {
+    const t = `N${s.currentWinlessStreak}`;
+    return {
+      text: t,
+      node: s.currentWinlessStreak >= 3 ? <span className='no'>{t}</span> : t,
+      title,
+      sortVal: s.currentUnbeatenStreak - s.currentWinlessStreak,
+    };
+  }
+  if (s.currentUnbeatenStreak > 0) {
+    const t = `T${s.currentUnbeatenStreak}`;
+    return {text: t, node: t, title, sortVal: 0};
+  }
+  if (s.matches > 0) {
+    return {text: 'T1', node: 'T1', title, sortVal: 0};
+  }
+  return {text: '—', node: <span className='muted'>—</span>, sortVal: 0};
 }
+
+export const STREAK_HEADER_TITLE =
+  'Current match streak: W = wins, L = losses, U = unbeaten (W/T), N = winless (L/T), ' +
+  'T = pure ties';
 
 export interface AdjacentLosOptions {
   targetVersionIds?: ReadonlySet<number>;
@@ -1288,7 +1363,7 @@ function buildStandingsLadder(
       entries,
       l.status
     )) {
-      const streak = computeStreakLabel(e);
+      const streak = computeStreakDisplay(e);
       const adjLos = isRankedPrimary ? adjacentLos.get(e.versionId) : undefined;
       jsonRows.push({
         rank: isRankedPrimary ? e.rankCurrent : undefined,
@@ -1658,8 +1733,8 @@ function renderLadderHtml(opts: {
         </td>
       );
 
-      const streak = computeStreakLabel(e);
-      const streakCell = <td className='center'>{streak.node}</td>;
+      const streak = computeStreakDisplay(e);
+      const streakCell = <td className='center' title={streak.title}>{streak.node}</td>;
 
       const adjLos = isRankedPrimary ? adjacentLos.get(e.versionId) : undefined;
       const losCell = adjLos !== undefined
@@ -1687,7 +1762,7 @@ function renderLadderHtml(opts: {
 
     const thGxe = 'Expected win percentage against prior N(1500, 350^2)';
     const thWtl = WTL_HEADER_TITLE;
-    const thStreak = 'Current consecutive outright match win/loss streak';
+    const thStreak = STREAK_HEADER_TITLE;
     const thLos = 'Pairwise Likelihood of Superiority over the next-ranked agent';
     standingsPane = (
       <util.PaginatedTable
