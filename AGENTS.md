@@ -58,9 +58,11 @@ Extends [../AGENTS.md](../AGENTS.md) with rules specific to `pkmn/ai`.
 - **Config, canonical paths & single pathways:**
   - Load flat secrets from root `.env` via `--env-file-if-exists=.env`.
   - Keep mtime-cached `config/discord.yml` and `config/ladders.yml` (`version` defaults to
-    `SIM_VERSION = '0.11.0'`; pin exact `@pkmn/{dex,mods,randoms,sim}` versions in
-    `teams/package.json` matching `SIM_VERSION`; `minAgentsForTeamMode` hardcodes `4` for `pools`,
-    `2` otherwise — no `min:` key).
+    `SIM_VERSION`, the installed root `@pkmn/sim` version, while existing ladders explicitly pin
+    their worker version in `config/ladders.yml` backed by `sim/<ver>/`; exact-pin
+    `@pkmn/{dex,mods,randoms,sim}` to the same version in `teams/package.json` so root tooling can
+    track the latest release independently of pinned sim workers; `minAgentsForTeamMode` hardcodes
+    `4` for `pools`, `2` otherwise — no `min:` key).
   - Hardcode prod paths (`packages.PROD_DIRS`, `/opt/arena/state/arena.sqlite`, `/Volumes/Archive`,
     `gs://pkmn-arena`); isolate tests via one `rootDir` (`packages.dirsForRoot(rootDir)`). Note
     `private/` is a gitignored nested repo (`pkmn/private`) containing `private/audit` — search it

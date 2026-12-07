@@ -29,21 +29,34 @@ afterAll(async () => {
 });
 
 describe('multi-version @pkmn/sim support', () => {
-  test('teams/package.json exact-pins @pkmn sim packages to SIM_VERSION', () => {
+  test('teams/package.json exact-pins @pkmn sim packages to the same version', () => {
     const pkg = JSON.parse(
       fs.readFileSync(root('teams', 'package.json'), 'utf8')
     ) as {dependencies: Record<string, string>};
+    const pinned = pkg.dependencies['@pkmn/sim'];
+    expect(pinned).toMatch(/^\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?$/);
     for (const dep of ['@pkmn/dex', '@pkmn/mods', '@pkmn/randoms', '@pkmn/sim']) {
-      expect(pkg.dependencies[dep]).toBe(SIM_VERSION);
+      expect(pkg.dependencies[dep]).toBe(pinned);
     }
   });
 
   test('parseLaddersYaml defaults omitted version to SIM_VERSION', () => {
+    const parsed = parseLaddersYaml(`
+- name: RBY
+  format: gen1ou
+  id: gen1ou20261109
+  team: harvested
+`);
+    expect(parsed).toHaveLength(1);
+    expect(parsed[0].version).toBe(SIM_VERSION);
+  });
+
+  test('config/ladders.yml pins explicit versions for active ladders', () => {
     const raw = fs.readFileSync(LADDERS_FILE, 'utf8');
     const parsed = parseLaddersYaml(raw);
     expect(parsed.length).toBeGreaterThan(0);
     for (const entry of parsed) {
-      expect(entry.version).toBe(SIM_VERSION);
+      expect(entry.version).toMatch(/^\d+\.\d+\.\d+/);
     }
   });
 

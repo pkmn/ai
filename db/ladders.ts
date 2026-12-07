@@ -24,7 +24,17 @@ export const TEAM_MODES = new Set<TeamMode>(['harvested', 'random', 'pools']);
 export const LADDER_STATUSES = new Set<LadderStatus>([
   'upcoming', 'active', 'settling', 'archived',
 ]);
-export const SIM_VERSION = '0.11.0';
+function readInstalledSimVersion(): string {
+  try {
+    const pkg = JSON.parse(
+      fs.readFileSync(root('node_modules', '@pkmn', 'sim', 'package.json'), 'utf8')
+    ) as {version?: string};
+    if (pkg.version?.trim()) return pkg.version.trim();
+  } catch {}
+  return '0.11.0';
+}
+
+export const SIM_VERSION = readInstalledSimVersion();
 const SIM_VERSION_RE = /^[A-Za-z0-9._-]+$/;
 
 // `pools` ladders require >= 4 distinct active agents so every agent's submitted pool can be
