@@ -85,12 +85,8 @@ function formatArchivedGameLogJson(opts: {
   format: string;
   simVersion?: string;
   seed: PRNGSeed;
-  p1Name: string;
-  p2Name: string;
-  p1TeamPacked: string;
-  p2TeamPacked: string;
-  p1Rating?: protocol.BattleLogRating;
-  p2Rating?: protocol.BattleLogRating;
+  p1: {name: string; teamPacked: string; rating?: protocol.BattleLogRating};
+  p2: {name: string; teamPacked: string; rating?: protocol.BattleLogRating};
   winner: 'p1' | 'p2' | 'tie';
   turns: number;
   endReason: string;
@@ -100,24 +96,24 @@ function formatArchivedGameLogJson(opts: {
 }): string {
   const logLines = opts.rewrittenLog ? opts.rewrittenLog.replace(/\n$/, '').split('\n') : [];
   const p1team = opts.endData?.p1team ??
-    (opts.p1TeamPacked ? Teams.unpackTeam(opts.p1TeamPacked)?.team ?? [] : []);
+    (opts.p1.teamPacked ? Teams.unpackTeam(opts.p1.teamPacked)?.team ?? [] : []);
   const p2team = opts.endData?.p2team ??
-    (opts.p2TeamPacked ? Teams.unpackTeam(opts.p2TeamPacked)?.team ?? [] : []);
+    (opts.p2.teamPacked ? Teams.unpackTeam(opts.p2.teamPacked)?.team ?? [] : []);
   const score: [number, number] = opts.endData?.score ??
     protocol.computeBattleScoreFromLog(logLines, p1team.length, p2team.length);
   const inputLog = opts.endData
-    ? protocol.rewriteInputLogPlayerNames(opts.endData.inputLog, opts.p1Name, opts.p2Name)
+    ? protocol.rewriteInputLogPlayerNames(opts.endData.inputLog, opts.p1.name, opts.p2.name)
     : undefined;
   const winnerName =
-    opts.winner === 'p1' ? opts.p1Name : opts.winner === 'p2' ? opts.p2Name : '';
+    opts.winner === 'p1' ? opts.p1.name : opts.winner === 'p2' ? opts.p2.name : '';
   return protocol.serializeBattleLogJson(
     protocol.buildBattleLogJson({
       roomid: opts.roomid,
       format: opts.format,
       simVersion: opts.simVersion,
       seed: opts.endData?.seed ?? String(opts.seed),
-      p1: opts.p1Name,
-      p2: opts.p2Name,
+      p1: opts.p1.name,
+      p2: opts.p2.name,
       winner: winnerName,
       turns: opts.endData?.turns ?? opts.turns,
       p1team,
@@ -125,8 +121,8 @@ function formatArchivedGameLogJson(opts: {
       score,
       inputLog,
       log: logLines,
-      p1rating: opts.p1Rating ?? null,
-      p2rating: opts.p2Rating ?? null,
+      p1rating: opts.p1.rating,
+      p2rating: opts.p2.rating,
       endReason: opts.endReason,
       timestamp: opts.completedAtSeconds * 1000,
     })
@@ -1971,12 +1967,8 @@ export class Coordinator {
       format: match.format,
       simVersion: match.version ?? this.versionByLadderId.get(match.ladderId),
       seed: match.seed,
-      p1Name: match.p2.name,
-      p2Name: match.p1.name,
-      p1TeamPacked: match.p1.teamPacked,
-      p2TeamPacked: match.p2.teamPacked,
-      p1Rating: match.p2.rating,
-      p2Rating: match.p1.rating,
+      p1: {name: match.p2.name, teamPacked: match.p1.teamPacked, rating: match.p2.rating},
+      p2: {name: match.p1.name, teamPacked: match.p2.teamPacked, rating: match.p1.rating},
       winner: g2Res.winner,
       turns: g2Res.turns,
       endReason: g2Res.endReason,
@@ -2558,12 +2550,8 @@ export class Coordinator {
         format: ladder.format,
         simVersion: ladder.version,
         seed: seedStr,
-        p1Name: e1.agentName,
-        p2Name: e2.agentName,
-        p1TeamPacked: sampled.t1,
-        p2TeamPacked: sampled.t2,
-        p1Rating: match.p1.rating,
-        p2Rating: match.p2.rating,
+        p1: {name: e1.agentName, teamPacked: sampled.t1, rating: match.p1.rating},
+        p2: {name: e2.agentName, teamPacked: sampled.t2, rating: match.p2.rating},
         winner: g1Res.winner,
         turns: g1Res.turns,
         endReason: g1Res.endReason,

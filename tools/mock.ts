@@ -3529,11 +3529,8 @@ export class Runner {
           turns,
           p1team: [],
           p2team: [],
-          score: [0, 0],
-          inputLog: [],
+          score: protocol.computeBattleScoreFromLog(lines, 0, 0),
           log: lines,
-          p1rating: null,
-          p2rating: null,
           endReason,
           timestamp: matchPayload.completedAt * 1000,
         })
@@ -4679,10 +4676,7 @@ export class Runner {
               p1team,
               p2team,
               score: protocol.computeBattleScoreFromLog(lines, p1team.length, p2team.length),
-              inputLog: [],
               log: lines,
-              p1rating: null,
-              p2rating: null,
               endReason: gm?.endReason ?? 'win',
               timestamp: opts.at * 1000,
             })

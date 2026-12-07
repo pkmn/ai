@@ -15,6 +15,7 @@ import * as fs from 'fs';
 import {DatabaseSync} from 'node:sqlite';
 import * as os from 'os';
 import * as path from 'path';
+import {parseArgs} from 'util';
 import * as zlib from 'zlib';
 
 import {Teams} from '@pkmn/sim';
@@ -245,8 +246,8 @@ function countAliveFromPokemonJson(raw: string | undefined): number | undefined 
 function buildRatingObj(
   eloBefore: number | undefined,
   eloAfter: number | undefined
-): protocol.BattleLogRating | null {
-  if (eloBefore === undefined && eloAfter === undefined) return null;
+): protocol.BattleLogRating | undefined {
+  if (eloBefore === undefined && eloAfter === undefined) return undefined;
   const rating: protocol.BattleLogRating = {};
   if (eloAfter !== undefined) rating.elo = Math.round(eloAfter * 100) / 100;
   else if (eloBefore !== undefined) rating.elo = Math.round(eloBefore * 100) / 100;
@@ -336,7 +337,7 @@ export function convertLegacyLogToJson(opts: {
     ? buildRatingObj(vps?.p1EloBefore, vps?.p1EloAfter)
     : buildRatingObj(vps?.p2EloBefore, vps?.p2EloAfter);
 
-  const timestampSec = isGame2
+  const timestampSeconds = isGame2
     ? (vps?.completedAt ?? local?.completedAt ?? opts.mtimeSeconds)
     : (local?.g1CompletedAt ?? vps?.completedAt ?? local?.completedAt ?? opts.mtimeSeconds);
 
@@ -360,7 +361,7 @@ export function convertLegacyLogToJson(opts: {
     p1rating,
     p2rating,
     endReason,
-    timestamp: timestampSec * 1000,
+    timestamp: timestampSeconds * 1000,
   });
   return {
     json: protocol.serializeBattleLogJson(logObj),
@@ -438,11 +439,11 @@ function convertLooseLogDir(
     const srcPath = path.join(dir, file);
     const stat = fs.statSync(srcPath);
     if (!stat.isFile()) continue;
-    const mtimeSec = Math.floor(stat.mtimeMs / 1000);
+    const mtimeSeconds = Math.floor(stat.mtimeMs / 1000);
     const {json, matchedMetadata} = convertLegacyLogToJson({
       filename: file,
       rawLog: fs.readFileSync(srcPath, 'utf8'),
-      mtimeSeconds: mtimeSec,
+      mtimeSeconds,
       ladderId,
       localMatches,
       vpsMatches,
@@ -593,35 +594,58 @@ export async function runBackfill(options: BackfillOptions): Promise<BackfillSum
   return summary;
 }
 
-function parseCliArgs(argv: readonly string[]): BackfillOptions {
-  const opts: BackfillOptions = {};
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i];
-    if (arg === '--arena-db' && argv[i + 1]) {
-      opts.arenaDbPath = argv[++i];
-    } else if (arg === '--vps-db' && argv[i + 1]) {
-      opts.vpsDbPath = argv[++i];
-    } else if (arg === '--logs-dir' && argv[i + 1]) {
-      opts.logsDir = argv[++i];
-    } else if (arg === '--public-dir' && argv[i + 1]) {
-      opts.publicDir = argv[++i];
-    } else if (arg === '--preset' && argv[i + 1]) {
-      const val = argv[++i];
-      if (val !== 'fast' && val !== 'rolling' && val !== 'solid') {
-        throw new Error(`Invalid --preset value: ${val}`);
-      }
-      opts.preset = val;
-    } else if (arg === '--dry-run') {
-      opts.dryRun = true;
-    } else {
-      throw new Error(`Unknown or incomplete argument: ${arg}`);
+const USAGE = `Usage: node build/tools/backfill-logs.js [options]
+
+Backfills legacy .log battle logs and .tar.zst archives into PS .log.json format.
+
+Options:
+  --arena-db <path>      Arena SQLite DB (or .sqlite.zst) for teams and seeds
+  --vps-db <path>        VPS SQLite DB (or .sqlite.zst) for Elo, turns, endReason
+  --logs-dir <path>      Arena archive logs root (e.g. /Volumes/Archive/logs)
+  --public-dir <path>    Public ladders root (e.g. /home/pkmn/ai/public/arena/ladders)
+  --preset <name>        Compression preset: solid (default), rolling, or fast
+  --dry-run              Report planned conversions without modifying files
+  -h, --help             Show this help message
+`;
+
+export function parseCliArgs(argv: readonly string[]): BackfillOptions & {help?: boolean} {
+  const {values} = parseArgs({
+    args: [...argv],
+    allowPositionals: false,
+    options: {
+      'arena-db': {type: 'string'},
+      'vps-db': {type: 'string'},
+      'logs-dir': {type: 'string'},
+      'public-dir': {type: 'string'},
+      preset: {type: 'string'},
+      'dry-run': {type: 'boolean'},
+      help: {type: 'boolean', short: 'h'},
+    },
+  });
+  if (values.help) return {help: true};
+  let preset: archive.CompressionPreset | undefined;
+  if (values.preset !== undefined) {
+    if (values.preset !== 'fast' && values.preset !== 'rolling' && values.preset !== 'solid') {
+      throw new Error(`Invalid --preset value: ${values.preset}`);
     }
+    preset = values.preset;
   }
-  return opts;
+  return {
+    arenaDbPath: values['arena-db'],
+    vpsDbPath: values['vps-db'],
+    logsDir: values['logs-dir'],
+    publicDir: values['public-dir'],
+    preset,
+    dryRun: Boolean(values['dry-run']),
+  };
 }
 
 if (require.main === module) {
   const opts = parseCliArgs(process.argv.slice(2));
+  if (opts.help || (!opts.logsDir && !opts.publicDir)) {
+    process.stdout.write(USAGE);
+    process.exit(opts.help ? 0 : 1);
+  }
   void runBackfill(opts)
     .then(summary => {
       console.log('Backfill complete:', JSON.stringify(summary));

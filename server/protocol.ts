@@ -501,8 +501,8 @@ export interface BuildBattleLogJsonInput {
   score: [number, number];
   log: readonly string[];
   inputLog?: readonly string[];
-  p1rating?: BattleLogRating | null;
-  p2rating?: BattleLogRating | null;
+  p1rating?: BattleLogRating;
+  p2rating?: BattleLogRating;
   endReason?: string;
   endType?: BattleEndType;
   timestamp?: string | Date | number;

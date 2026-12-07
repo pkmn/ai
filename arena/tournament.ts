@@ -2649,8 +2649,6 @@ export class Coordinator {
               score,
               inputLog,
               log: logLines,
-              p1rating: null,
-              p2rating: null,
               endReason: gm.endReason,
               timestamp: completedAt * 1000,
             })
