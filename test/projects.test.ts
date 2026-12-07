@@ -78,6 +78,23 @@ describe('projects', () => {
     }
   });
 
+  test('arena.owners enforces at most one project per GitHub login or Smogon ID', () => {
+    const seenGithub = new Map<string, string>();
+    const seenSmogon = new Map<string, string>();
+    for (const proj of projects) {
+      const owners = proj.arena?.owners;
+      if (!owners) continue;
+      for (const [gh, smogon] of Object.entries(owners)) {
+        const ghKey = gh.toLowerCase();
+        expect(seenGithub.get(ghKey)).toBeUndefined();
+        seenGithub.set(ghKey, proj.name ?? gh);
+        const smogonId = String(smogon).split('.').pop()!;
+        expect(seenSmogon.get(smogonId)).toBeUndefined();
+        seenSmogon.set(smogonId, proj.name ?? smogonId);
+      }
+    }
+  });
+
   if (CHECK_RELEASES) {
     test('releases', async () => {
       await Promise.all(
