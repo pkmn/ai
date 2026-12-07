@@ -73,6 +73,13 @@ export default [...pkmn, {
   rules: {
     "id-denylist": ["error", "toId"],
     "no-restricted-syntax": ["error", ...TS_RESTRICTED_SYNTAX],
+    "no-restricted-imports": "off",
+    "@typescript-eslint/no-restricted-imports": ["error", {
+      paths: [{
+        name: "vitest",
+        message: "Do not import devDependency 'vitest'; use Vitest globals typed by @types/jest so production `npm install --omit=dev && tsc` succeeds.",
+      }],
+    }],
   },
 }, {
   files: SOURCE_FILES,
@@ -100,6 +107,10 @@ export default [...pkmn, {
     "no-restricted-imports": "off",
     "@typescript-eslint/no-restricted-imports": ["error", {
       paths: [
+        {
+          name: "vitest",
+          message: "Do not import devDependency 'vitest'; use Vitest globals typed by @types/jest.",
+        },
         {
           name: "@pkmn/sim",
           message: "Use server/sim.ts (versioned worker pool) for @pkmn/sim runtime calls, or use `import type`.",
