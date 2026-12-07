@@ -2896,6 +2896,47 @@ export function register(app: polka.Polka, options: Options) {
     });
   };
 
+  const SITEMAP_STATIC_PATHS = [
+    '/',
+    '/arena/',
+    '/arena/battles/',
+    '/arena/stats/',
+    '/arena/survey/',
+    '/projects/',
+    '/research/',
+    '/glossary/',
+    '/rules/',
+    '/release/',
+    '/concepts/',
+    '/concepts/variants/',
+  ];
+
+  app.get('/sitemap.xml', (req, res) => {
+    const paths = new Set<string>(SITEMAP_STATIC_PATHS);
+    for (const ladder of db.getLadders()) {
+      paths.add(arena.ladderHref(ladder));
+    }
+    for (const tournament of db.getTournaments()) {
+      paths.add(`/arena/tournaments/${encodeURIComponent(tournament.id)}/`);
+    }
+    const agents = db.getAllActiveAgents().slice().sort((a, b) => a.slug.localeCompare(b.slug));
+    for (const agent of agents) {
+      paths.add(`/projects/${encodeURIComponent(agent.slug)}/`);
+    }
+    const urls = [...paths]
+      .map(p => `  <url><loc>https://pkmn.ai${util.escapeHtml(p)}</loc></url>`)
+      .join('\n');
+    const xml =
+      '<?xml version="1.0" encoding="UTF-8"?>\n' +
+      '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' +
+      `${urls}\n` +
+      '</urlset>\n';
+    sendWithEtag(req, res, {
+      body: xml,
+      contentType: 'application/xml; charset=utf-8',
+    });
+  });
+
   app.get('/arena', (req, res) => handleArenaHub(req, res, false));
   app.get('/arena.json', (req, res) => handleArenaHub(req, res, true));
   app.get('/arena/index.json', (req, res) => handleArenaHub(req, res, true));

@@ -3973,6 +3973,22 @@ describe('JSON route parity & retired pool archives', () => {
         seenDescriptions.add(descMatch![1]);
       }
       expect(seenDescriptions.size).toBe(routes.length);
+
+      const smRes = await fetch(`${h.baseUrl}/sitemap.xml`);
+      expect(smRes.status).toBe(200);
+      expect(smRes.headers.get('content-type')).toBe('application/xml; charset=utf-8');
+      expect(smRes.headers.get('etag')).toBeTruthy();
+      const smXml = await smRes.text();
+      expect(smXml).toContain('<url><loc>https://pkmn.ai/</loc></url>');
+      expect(smXml).toContain('<url><loc>https://pkmn.ai/arena/</loc></url>');
+      expect(smXml).toContain('<url><loc>https://pkmn.ai/arena/ladders/rby/</loc></url>');
+      expect(smXml).toContain('<url><loc>https://pkmn.ai/projects/foul-play/</loc></url>');
+      expect(smXml).toContain('<url><loc>https://pkmn.ai/concepts/variants/</loc></url>');
+      expect(smXml).not.toContain('/background/');
+      expect(smXml).not.toContain('/concepts/baselines/');
+      expect(smXml).not.toContain('/wiki/');
+      expect(smXml).not.toContain('/admin');
+      expect(smXml).not.toContain('/account');
     } finally {
       await h.close();
     }

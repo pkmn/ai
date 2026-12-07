@@ -5853,6 +5853,15 @@ describe('nginx & deploy maintenance config', () => {
       seenDescriptions.add(desc!);
     }
     expect(seenDescriptions.size).toBe(7);
+
+    const robots = fs.readFileSync(root('public', 'robots.txt'), 'utf8');
+    expect(robots).toContain('Sitemap: https://pkmn.ai/sitemap.xml');
+    expect(robots).toContain('Disallow: /api/');
+    expect(robots).toContain('Disallow: /admin');
+    expect(robots).not.toContain('Disallow: /wiki');
+    const conf = fs.readFileSync(root('config', 'nginx.conf'), 'utf8');
+    expect(conf).toContain('location = /robots.txt {');
+    expect(conf).toContain('location = /sitemap.xml {');
   });
 });
 

@@ -1,0 +1,9 @@
+User-agent: *
+Disallow: /api/
+Disallow: /auth/
+Disallow: /admin
+Disallow: /account
+Disallow: /arena/viewer/
+Disallow: /chat/logs/
+
+Sitemap: https://pkmn.ai/sitemap.xml

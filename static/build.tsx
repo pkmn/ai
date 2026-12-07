@@ -866,7 +866,7 @@ const build = async (rebuild?: boolean) => {
   let expected = new Set([
     'projects', 'research', 'concepts', 'glossary', 'rules', 'release', 'chat', 'arena',
     'account', 'wiki', 'background', 'index.html', 'favicon.svg',
-    'cc.svg', 'by.svg', 'sa.svg', 'projects.bib', 'research.bib', 'llms.txt',
+    'cc.svg', 'by.svg', 'sa.svg', 'projects.bib', 'research.bib', 'llms.txt', 'robots.txt',
   ]);
   if (!rebuild) {
     const icons = await favicons(path.join(STATIC, 'favicon.svg'), {path: PUBLIC});
@@ -946,6 +946,7 @@ const build = async (rebuild?: boolean) => {
 
     const files = [
       'favicon.svg', 'cc.svg', 'by.svg', 'sa.svg', 'projects.bib', 'research.bib', 'llms.txt',
+      'robots.txt',
     ];
     for (const file of files) {
       fs.copy(path.join(STATIC, file), path.join(PUBLIC, file));
