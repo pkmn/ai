@@ -59,7 +59,7 @@ cat <<'EOF' > /etc/ssh/sshd_config.d/10-pqc-hardening.conf
 PasswordAuthentication no
 KbdInteractiveAuthentication no
 PubkeyAuthentication yes
-PermitRootLogin no
+PermitRootLogin prohibit-password
 AuthorizedKeysFile .ssh/authorized_keys
 KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com
 HostKey /etc/ssh/ssh_host_rsa_key
