@@ -76,7 +76,36 @@ export interface BackfillOptions {
   publicDir?: string;
   preset?: archive.CompressionPreset;
   dryRun?: boolean;
+  matchLockPath?: string;
   log?: (line: string) => void;
+}
+
+const MATCH_LOCK_PATH = '/opt/arena/state/match.lock';
+
+function assertNoActiveMatchLock(lockPath: string) {
+  if (!fs.existsSync(lockPath)) return;
+  let raw = '';
+  try {
+    raw = fs.readFileSync(lockPath, 'utf8').trim();
+  } catch {
+    return;
+  }
+  if (!/^\d+$/.test(raw)) return;
+  const pid = Number(raw);
+  if (!Number.isSafeInteger(pid) || pid <= 0) return;
+  let alive = false;
+  try {
+    process.kill(pid, 0);
+    alive = true;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'EPERM') alive = true;
+  }
+  if (alive) {
+    throw new Error(
+      `Refusing to backfill logs while an active match (PID ${pid}) holds ${lockPath}. ` +
+      'Acquire /opt/arena/state/maintenance.lock and wait for match.lock to clear first.'
+    );
+  }
 }
 
 export interface BackfillSummary {
@@ -436,6 +465,9 @@ export async function runBackfill(options: BackfillOptions): Promise<BackfillSum
   const log = options.log ?? (line => console.log(line));
   const preset = options.preset ?? 'solid';
   const dryRun = Boolean(options.dryRun);
+  if (!dryRun && options.logsDir) {
+    assertNoActiveMatchLock(options.matchLockPath ?? MATCH_LOCK_PATH);
+  }
   const localMatches = options.arenaDbPath
     ? loadLocalMatches(options.arenaDbPath)
     : new Map<string, LocalMatchMeta>();

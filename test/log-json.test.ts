@@ -503,4 +503,26 @@ describe('PS .log.json battle logs, inputLog replay, and backfill', () => {
       expect(second.publicLogsConverted).toBe(0);
       expect(second.entriesAlreadyJson).toBe(6);
     });
+
+  test('runBackfill refuses modifying --logs-dir while a live match holds match.lock', async () => {
+    const logsDir = path.join(tmpDir, 'locked-logs');
+    fs.mkdirSync(logsDir, {recursive: true});
+    const lockPath = path.join(tmpDir, 'match.lock');
+    fs.writeFileSync(lockPath, `${process.pid}\n`);
+
+    await expect(runBackfill({
+      logsDir,
+      matchLockPath: lockPath,
+      log: () => undefined,
+    })).rejects.toThrow(/match\.lock/);
+
+    // Dry-run is allowed even while match.lock is active
+    const dry = await runBackfill({
+      logsDir,
+      dryRun: true,
+      matchLockPath: lockPath,
+      log: () => undefined,
+    });
+    expect(dry.entriesConverted).toBe(0);
+  });
 });
