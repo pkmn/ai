@@ -85,7 +85,7 @@ const MATCH_LOCK_PATH = '/opt/arena/state/match.lock';
 
 function assertNoActiveMatchLock(lockPath: string) {
   if (!fs.existsSync(lockPath)) return;
-  let raw = '';
+  let raw: string;
   try {
     raw = fs.readFileSync(lockPath, 'utf8').trim();
   } catch {

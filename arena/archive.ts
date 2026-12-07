@@ -276,8 +276,17 @@ export async function verifyTarZst(archivePath: string): Promise<void> {
 const DISCARD_CHUNK = async () => {};
 
 interface TarWalkHandlers {
-  onPax?: (hdr: Buffer, paxBuf: Buffer, pax: {size?: number; path?: string}) => void | Promise<void>;
-  onHeader?: (hdr: Buffer, typeFlag: string, size: number, paxPath?: string) => void | Promise<void>;
+  onPax?: (
+    hdr: Buffer,
+    paxBuf: Buffer,
+    pax: {size?: number; path?: string}
+  ) => void | Promise<void>;
+  onHeader?: (
+    hdr: Buffer,
+    typeFlag: string,
+    size: number,
+    paxPath?: string
+  ) => void | Promise<void>;
   onPayloadChunk: (chunk: Buffer) => Promise<void>;
   onEntryEnd?: () => void | Promise<void>;
 }
