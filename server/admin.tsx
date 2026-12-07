@@ -3269,8 +3269,9 @@ export function renderAdminPage(opts: {
     header: injectLiveBanner(header('Admin'), liveTournament),
     path: '/admin/',
     style: STYLE,
+    noindex: true,
     content,
-  }, s => s.replace('</title>', '</title><meta name="robots" content="noindex">'));
+  });
 }
 
 export function register(app: polka.Polka, options: Options): Handle {

@@ -645,11 +645,10 @@ export function renderMatchRecordsRowsNode(opts: {
   showLadder?: boolean;
 }): Child {
   const {highlights, showLadder = false} = opts;
-  const colSpan = showLadder ? 4 : 4;
   if (highlights.length === 0) {
     return (
       <tr>
-        <td colSpan={colSpan} className='muted empty-state'>No records yet.</td>
+        <td colSpan={4} className='muted empty-state'>No records yet.</td>
       </tr>
     );
   }

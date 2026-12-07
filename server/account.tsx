@@ -1470,8 +1470,9 @@ export function renderAccountPage(opts: {
     path: '/account/',
     style: STYLE,
     preconnect: [util.SHOWDOWN_ORIGIN],
+    noindex: true,
     content,
-  }, s => s.replace('</title>', '</title><meta name="robots" content="noindex">'));
+  });
 }
 
 function parseSubmissionPayload(

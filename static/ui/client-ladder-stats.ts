@@ -38,6 +38,8 @@ import * as fmt from './format';
     },
   });
 
+  const copyTimers = new WeakMap<HTMLButtonElement, number>();
+
   root.addEventListener('click', ev => {
     const target = ev.target as Element | null;
     const teamBtn = target?.closest<HTMLButtonElement>('button.pool-team-btn[data-pool-team]');
@@ -69,8 +71,13 @@ import * as fmt from './format';
       const text = panel?.querySelector('pre')?.textContent ?? '';
       if (!text || !navigator.clipboard?.writeText) return;
       navigator.clipboard.writeText(text).then(() => {
+        const prev = copyTimers.get(copyBtn);
+        if (prev !== undefined) window.clearTimeout(prev);
         copyBtn.textContent = 'Copied';
-        setTimeout(() => { copyBtn.textContent = 'Copy'; }, 1500);
+        copyTimers.set(copyBtn, window.setTimeout(() => {
+          copyBtn.textContent = 'Copy';
+          copyTimers.delete(copyBtn);
+        }, 1500));
       }).catch(() => {});
     }
   });

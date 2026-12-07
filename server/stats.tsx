@@ -793,42 +793,43 @@ interface PoolFamiliarityAccum {
   faceOwnGames: number;
 }
 
-function exportTeamPaste(rawTeam: string, format: string): string | undefined {
+function parsePoolTeam(
+  rawTeam: string,
+  format: string
+): {species: string[]; paste?: string} {
   const trimmed = rawTeam.trim();
-  if (!trimmed) return undefined;
-  const dex = getDex(format);
-  try {
-    const parsed = trimmed.includes('|')
-      ? Team.unpack(trimmed, dex)
-      : Team.import(trimmed, dex);
-    const exported = parsed?.export().trim();
-    if (exported) return exported;
-  } catch {}
-  return trimmed.includes('|') ? undefined : trimmed;
-}
-
-function extractSpeciesNames(rawTeam: string, format: string): string[] {
-  const dex = getDex(format);
-  try {
-    const parsed = rawTeam.includes('|')
-      ? Team.unpack(rawTeam, dex)
-      : Team.import(rawTeam, dex);
-    if (parsed && parsed.team.length > 0) {
-      return parsed.team
-        .map(s => s.species || s.name)
-        .filter((n): n is string => Boolean(n));
-    }
-  } catch {}
-  if (rawTeam.includes('|')) {
-    return rawTeam
+  const isPacked = trimmed.includes('|');
+  if (trimmed) {
+    const dex = getDex(format);
+    try {
+      const parsed = isPacked
+        ? Team.unpack(trimmed, dex)
+        : Team.import(trimmed, dex);
+      if (parsed) {
+        const exported = parsed.export().trim();
+        const paste = exported || (isPacked ? undefined : trimmed);
+        if (parsed.team.length > 0) {
+          return {
+            species: parsed.team
+              .map(s => s.species || s.name)
+              .filter((n): n is string => Boolean(n)),
+            paste,
+          };
+        }
+        return {species: [], paste};
+      }
+    } catch {}
+  }
+  const species = isPacked
+    ? rawTeam
       .split(']')
       .map(slot => {
         const parts = slot.split('|');
         return (parts[1] || parts[0] || '').trim();
       })
-      .filter(Boolean);
-  }
-  return [];
+      .filter(Boolean)
+    : [];
+  return {species, paste: trimmed && !isPacked ? trimmed : undefined};
 }
 
 function computePoolsAnalytics(opts: {
@@ -1319,10 +1320,10 @@ function computePoolsAnalytics(opts: {
       const teams = p.byTeam.size > 0
         ? [...p.byTeam.values()]
           .map(tm => {
-            const paste = exportTeamPaste(tm.packed, ladder.format);
+            const {species, paste} = parsePoolTeam(tm.packed, ladder.format);
             return {
               teamIndex: tm.teamIndex,
-              species: extractSpeciesNames(tm.packed, ladder.format),
+              species,
               ...(paste ? {paste} : {}),
               games: tm.games,
               ...(tm.neutralGames > 0

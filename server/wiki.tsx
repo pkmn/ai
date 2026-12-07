@@ -243,11 +243,9 @@ function renderPageHtml(opts: {
     header: injectLiveBanner(header(opts.heading), opts.liveTournament),
     path: opts.path,
     style: STYLE,
+    noindex: true,
     content: opts.content,
-  }, s => {
-    const withRobots = s.replace('</title>', '</title><meta name="robots" content="noindex">');
-    return opts.nav ? withRobots.replace('<footer>', `${String(opts.nav)}<footer>`) : withRobots;
-  });
+  }, opts.nav ? s => s.replace('<footer>', `${String(opts.nav)}<footer>`) : undefined);
 }
 
 function wikiNav(
