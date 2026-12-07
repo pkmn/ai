@@ -436,4 +436,31 @@ describe('repository architecture invariants', () => {
     }
     expect(violations).toEqual([]);
   });
+
+  test('TSX views avoid hardcoded static inline style string attributes', () => {
+    const violations: string[] = [];
+    for (const file of listTsFiles(['server', 'static']).filter(f => f.endsWith('.tsx'))) {
+      const src = ts.createSourceFile(
+        file,
+        fs.readFileSync(file, 'utf8'),
+        ts.ScriptTarget.Latest,
+        true,
+        ts.ScriptKind.TSX
+      );
+      const visit = (node: ts.Node) => {
+        if (
+          ts.isJsxAttribute(node) &&
+          node.name.getText() === 'style' &&
+          node.initializer &&
+          ts.isStringLiteral(node.initializer)
+        ) {
+          const line = src.getLineAndCharacterOfPosition(node.getStart()).line + 1;
+          violations.push(`${path.relative(ROOT, file)}:${line}`);
+        }
+        ts.forEachChild(node, visit);
+      };
+      visit(src);
+    }
+    expect(violations).toEqual([]);
+  });
 });
