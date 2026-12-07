@@ -448,8 +448,29 @@ function runCli() {
       'max-wait': {type: 'string', default: '4'},
       seeds: {type: 'string', default: '3'},
       db: {type: 'string'},
+      help: {type: 'boolean', short: 'h', default: false},
     },
   });
+
+  if (values.help) {
+    console.log([
+      'Usage: simulate [options]',
+      '',
+      'Monte Carlo parameter sweep for selectNextArenaMatch and computeLadderRatings.',
+      '',
+      'Options:',
+      '  --ladders <n>        Synthetic playable ladders (default: 3; ignored with --db)',
+      '  --agents <n>         Active agents per ladder (default: 10)',
+      '  --matches <n>        Total 2-game matches per trial (default: 150)',
+      '  --exploit <list>     Comma-separated exploitation weights (default: 0.0,0.45,0.80)',
+      '  --aging <list>       Per-skipped-match priority growth (default: 0.50)',
+      '  --max-wait <list>    Max wait cycles before forcing a ladder (default: 4)',
+      '  --seeds <n|list>     Seed count (1..N) or comma-separated seeds (default: 3)',
+      '  --db <path>          Initialize ladders and latent Elos from SQLite DB',
+      '  -h, --help           Show this help message',
+    ].join('\n'));
+    return;
+  }
 
   const initialLadders = values.db ? loadInitialLaddersFromDb(values.db) : undefined;
   const numLadders = initialLadders?.length ?? (Number(values.ladders) || 3);
