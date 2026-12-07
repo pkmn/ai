@@ -1417,9 +1417,7 @@ export class Coordinator {
       const day = entry.name;
       const yearMonth = day.slice(0, 7);
       const dayDir = path.join(ladderDir, day);
-      const dayEntries = fs.readdirSync(dayDir);
-      if (dayEntries.some(f => f.endsWith('.log'))) continue;
-      const logFiles = dayEntries.filter(f => f.endsWith('.log.json'));
+      const logFiles = fs.readdirSync(dayDir).filter(f => f.endsWith('.log.json'));
       if (!logFiles.length) {
         fs.rmSync(dayDir, {recursive: true, force: true});
         continue;
