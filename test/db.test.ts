@@ -984,7 +984,7 @@ describe('ladders configuration', () => {
   teams: 20
   status: active
 `, 1_760_000_000);
-      expect(db.getLadder('gen9championsvgc2026regmc')!.version).toBe('0.11.0');
+      expect(db.getLadder('gen9championsvgc2026regmc')!.version).toBe(database.SIM_VERSION);
       expect(db.getLadder('gen9championsvgc2026regmc')!.min).toBe(4);
       const rotated = db.rotateLadder({
         oldLadderId: 'gen9championsvgc2026regmc',
