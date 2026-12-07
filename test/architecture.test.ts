@@ -408,4 +408,32 @@ describe('repository architecture invariants', () => {
     }
     expect(violations).toEqual([]);
   });
+
+  test('db/ modules never import server HTTP, SSR, or UI modules', () => {
+    const allowedServerModules = new Set(['ratings', 'smogon']);
+    const violations: string[] = [];
+    for (const dir of ['db', 'arena/db']) {
+      for (const file of fs.readdirSync(root(dir)).filter(f => f.endsWith('.ts'))) {
+        const full = root(dir, file);
+        const src = ts.createSourceFile(
+          full,
+          fs.readFileSync(full, 'utf8'),
+          ts.ScriptTarget.Latest,
+          true
+        );
+        for (const stmt of src.statements) {
+          if (ts.isImportDeclaration(stmt) && ts.isStringLiteral(stmt.moduleSpecifier)) {
+            const spec = stmt.moduleSpecifier.text;
+            const m = /\/server\/([^/]+)$/.exec(spec);
+            if (!m) continue;
+            if (dir === 'arena/db' && file === 'outbox.ts' && m[1] === 'arena') continue;
+            if (!allowedServerModules.has(m[1])) {
+              violations.push(`${dir}/${file} imports '${spec}'`);
+            }
+          }
+        }
+      }
+    }
+    expect(violations).toEqual([]);
+  });
 });
