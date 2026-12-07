@@ -3160,10 +3160,6 @@ async function startFixture(): Promise<Fixture> {
         updatedAt: NOW_SECONDS - 2 * 86400,
         commit: 'a1b2c3d',
       },
-      redditFeed: {
-        fetchedAt: NOW_SECONDS - 16 * 3600,
-        entries: 14,
-      },
     },
     database: {
       dbBytes: 84 * MIB,

@@ -8,10 +8,8 @@ import * as zlib from 'zlib';
 
 import polka from 'polka';
 
-import * as redditFeed from '../arena/scripts/fetch-reddit-feed';
 import * as dbMod from '../db';
 import * as account from '../server/account';
-import * as arena from '../server/arena';
 import * as auth from '../server/auth';
 import * as serverTeams from '../server/teams';
 import * as util from '../static/util';
@@ -628,132 +626,6 @@ describeWithReconstruct(
     });
   }
 );
-
-describe('Reddit RSS relay (maintenance -> /api/arena/reddit-feed)', () => {
-  async function withRedditFeedServer(
-    fn: (url: string, tmpDir: string) => Promise<void>
-  ) {
-    const tmpDir = makeTempDir('pkmn-reddit-feed-');
-    const db = new dbMod.Database(':memory:');
-    const app = polka();
-    arena.register(app, {
-      db,
-      arenaSecret: 'secret-token',
-      poolsDir: path.join(tmpDir, 'pools'),
-    });
-    const server = http.createServer((req, res) => app.handler(req as any, res));
-    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
-    const {port} = server.address() as {port: number};
-    try {
-      await fn(`http://127.0.0.1:${port}/api/arena/reddit-feed`, tmpDir);
-    } finally {
-      await new Promise<void>(resolve => server.close(() => resolve()));
-      db.close();
-      fs.rmSync(tmpDir, {recursive: true, force: true});
-    }
-  }
-
-  test('POST /api/arena/reddit-feed rejects requests without Bearer auth', async () => {
-    await withRedditFeedServer(async url => {
-      const unauth = await fetch(url, {
-        method: 'POST',
-        headers: {'content-type': 'application/json'},
-        body: JSON.stringify({fetchedAt: '2026-12-06T10:00:00Z', entries: []}),
-      });
-      expect(unauth.status).toBe(401);
-    });
-  });
-
-  test('POST /api/arena/reddit-feed writes reddit-feed.json atomically', async () => {
-    await withRedditFeedServer(async (url, tmpDir) => {
-      const payload = {
-        fetchedAt: '2026-12-06T10:00:00Z',
-        entries: [{
-          source: 'r/VGC',
-          fallback: 'gen9vgc2025regi',
-          title: 'Reg M-D sample',
-          link: 'https://www.reddit.com/r/VGC/comments/abc123/reg_md/',
-          date: '2026-12-06T09:00:00Z',
-          pasteIds: ['0123456789abcdef'],
-        }],
-      };
-      const ok = await fetch(url, {
-        method: 'POST',
-        headers: {
-          authorization: 'Bearer secret-token',
-          'content-type': 'application/json',
-        },
-        body: JSON.stringify(payload),
-      });
-      expect(ok.status).toBe(200);
-      expect(await ok.json()).toEqual({ok: true, count: 1});
-
-      const saved = JSON.parse(
-        fs.readFileSync(path.join(tmpDir, 'pools', 'pkmn', 'state', 'reddit-feed.json'), 'utf8')
-      );
-      expect(saved).toEqual(payload);
-    });
-  });
-
-  test('parseRedditRssEntries parses Atom feed entries', () => {
-    const xml = `<?xml version="1.0" encoding="UTF-8"?>
-<feed xmlns="http://www.w3.org/2005/Atom">
-  <entry>
-    <title>Reg M-D Team &amp; Guide</title>
-    <link href="https://www.reddit.com/r/VGC/comments/xyz999/reg_md/"/>
-    <published>2026-12-05T18:30:00+00:00</published>
-    <content type="html">&lt;a href="https://pokepast.es/0123456789ABCDEF"&gt;paste&lt;/a&gt;
-      and https://pokepast.es/fedcba9876543210</content>
-  </entry>
-</feed>`;
-    expect(redditFeed.parseRedditRssEntries(xml, 'r/VGC', 'gen9vgc2025regi')).toEqual([
-      {
-        source: 'r/VGC',
-        fallback: 'gen9vgc2025regi',
-        title: 'Reg M-D Team & Guide',
-        link: 'https://www.reddit.com/r/VGC/comments/xyz999/reg_md/',
-        date: '2026-12-05T18:30:00+00:00',
-        pasteIds: ['0123456789abcdef', 'fedcba9876543210'],
-      },
-    ]);
-  });
-
-  test('resolveRedditCommentRssUrl normalizes https://www.reddit.com links', () => {
-    expect(
-      redditFeed.resolveRedditCommentRssUrl(
-        'https://www.reddit.com/r/stunfisk/comments/abc123/team_bazaar_tuesday/'
-      )
-    ).toBe('https://www.reddit.com/r/stunfisk/comments/abc123/team_bazaar_tuesday.rss');
-  });
-
-  test('resolveRedditCommentRssUrl rejects non-Reddit or non-HTTPS links', () => {
-    expect(
-      redditFeed.resolveRedditCommentRssUrl('https://evil.example/r/stunfisk/comments/abc/')
-    ).toBeUndefined();
-    expect(
-      redditFeed.resolveRedditCommentRssUrl('http://www.reddit.com/r/stunfisk/comments/abc/')
-    ).toBeUndefined();
-    expect(redditFeed.resolveRedditCommentRssUrl('not-a-url')).toBeUndefined();
-  });
-
-  test('postRedditFeed skips POST when zero entries were fetched', async () => {
-    const origFetch = globalThis.fetch;
-    const origWarn = console.warn;
-    let called = 0;
-    console.warn = () => undefined;
-    globalThis.fetch = (() => {
-      called++;
-      return Promise.resolve({ok: true, status: 200});
-    }) as unknown as typeof fetch;
-    try {
-      expect(await redditFeed.postRedditFeed('http://127.0.0.1:1234', 'secret', [])).toBe(false);
-      expect(called).toBe(0);
-    } finally {
-      globalThis.fetch = origFetch;
-      console.warn = origWarn;
-    }
-  });
-});
 
 const REGULATIONS_SCRIPT = util.root('private', 'teams', 'regulations.ts');
 const CLEAN_TEAMS_SCRIPT = util.root('private', 'teams', 'clean-teams.ts');

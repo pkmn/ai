@@ -121,7 +121,6 @@ export interface PkmnTeamsSyncOptions {
   poolsDir?: string;
   scriptPath?: string;
   repo?: string;
-  redditFeed?: string;
   noPush?: boolean;
   skipScrape?: boolean;
   quiet?: boolean;
@@ -138,7 +137,6 @@ export async function runPkmnTeamsSync(
   }
   const args = [scriptPath, '--dir', options.poolsDir ?? POOLS_DIR];
   if (options.repo) args.push('--repo', options.repo);
-  if (options.redditFeed) args.push('--reddit-feed', options.redditFeed);
   if (options.noPush) args.push('--no-push');
   if (options.skipScrape) args.push('--skip-scrape');
   if (options.quiet) args.push('--quiet');

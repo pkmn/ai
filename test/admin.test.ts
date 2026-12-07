@@ -935,7 +935,7 @@ describe('/admin dashboard & API', () => {
     expect(backupsIdx).toBeGreaterThan(poolsIdx);
     expect(vpsCard).toContain('vgc.bot');
     expect(vpsCard).toContain('teams');
-    expect(vpsCard).toContain('Reddit');
+    expect(vpsCard).not.toContain('Reddit');
   });
 
   test('renders Audit card when Arena audit reports an error', async () => {

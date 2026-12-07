@@ -55,8 +55,7 @@ const USAGE = [
   '  sync-projects [--projects <path>] [--offline]',
   '  sync-pools [--format <format>] [--dir <path>] [--live-only] [--no-live] ' +
     '[--keep-archives] [--force]',
-  '  sync-teams [--dir <path>] [--repo <url>] [--reddit-feed <path>] ' +
-    '[--no-push] [--skip-scrape]',
+  '  sync-teams [--dir <path>] [--repo <url>] [--no-push] [--skip-scrape]',
   '  create-tournament <id> --name "..." --format <format> --version <sim_version> ' +
     '--starts <iso|unix> [--team <harvested|random|pools|custom>] [--games <n>] ' +
     '[--batch <n>] [--tables <n>] [--hardware "..."] [--rules \'<json>\'] ' +
@@ -101,7 +100,7 @@ const ALLOWED_FLAGS_BY_CMD: Record<string, ReadonlySet<string>> = {
   'reassign-developer': new Set(['none', 'smogon', 'projects', 'offline']),
   'sync-projects': new Set(['projects', 'offline']),
   'sync-pools': new Set(['format', 'dir', 'live-only', 'no-live', 'keep-archives', 'force']),
-  'sync-teams': new Set(['dir', 'repo', 'reddit-feed', 'no-push', 'skip-scrape']),
+  'sync-teams': new Set(['dir', 'repo', 'no-push', 'skip-scrape']),
   'create-tournament': new Set([
     'name',
     'format',
@@ -254,14 +253,12 @@ export async function runPkmnCli(argv: string[], options: Options = {}): Promise
   if (cmd === 'sync-teams') {
     if (positional.length > 1) {
       throw new Error(
-        'Usage: pkmn sync-teams [--dir <path>] [--repo <url>] [--reddit-feed <path>] ' +
-        '[--no-push] [--skip-scrape]'
+        'Usage: pkmn sync-teams [--dir <path>] [--repo <url>] [--no-push] [--skip-scrape]'
       );
     }
     const res = await runPkmnTeamsSync({
       poolsDir: flags.get('dir'),
       repo: flags.get('repo'),
-      redditFeed: flags.get('reddit-feed'),
       noPush: flags.has('no-push'),
       skipScrape: flags.has('skip-scrape'),
       inheritStdio: !options.log,

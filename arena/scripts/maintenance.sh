@@ -7,7 +7,6 @@
 #   3. Runs `archive.sh` (SQLite backup, monthly tar rollup, GCS rsync).
 #   4. Runs a non-fatal macOS `softwareupdate --list` check and stashes the result in
 #      `/opt/arena/state/updates-status.json` so `softwareupdated` never wakes mid-match.
-#   5. Relays public Reddit team RSS links to `pkmn.ai` via `fetch-reddit-feed.ts` (non-fatal).
 set -euo pipefail
 
 export PATH="/opt/arena/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
@@ -101,14 +100,6 @@ if [[ "$(uname -s)" == "Darwin" ]] && [[ -x /usr/sbin/softwareupdate ]] && comma
     fs.writeFileSync(tmp, JSON.stringify(payload) + "\n", {mode: 0o600});
     fs.renameSync(tmp, file);
   ' >/dev/null || true
-fi
-
-# Non-fatal Reddit RSS team link relay over residential IP while arena scheduling is paused.
-if [[ -n "${ARENA_SECRET:-}" ]] && command -v node >/dev/null 2>&1; then
-  node "${REPO_DIR}/build/arena/scripts/fetch-reddit-feed.js" &
-  CHILD_PID=$!
-  wait "$CHILD_PID" || true
-  CHILD_PID=""
 fi
 
 exit "$ARCHIVE_RC"

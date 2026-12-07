@@ -135,10 +135,6 @@ export interface PoolSyncStatus {
     updatedAt: number;
     commit?: string;
   };
-  redditFeed?: {
-    fetchedAt: number;
-    entries: number;
-  };
 }
 
 export interface VpsSystemInfo {
@@ -997,27 +993,7 @@ export function readPoolSyncStatus(poolsDir: string): PoolSyncStatus | undefined
     }
   } catch {}
 
-  // 3. Nightly arena Reddit RSS relay (`<poolsDir>/pkmn/state/reddit-feed.json`)
-  try {
-    const feedPath = path.join(poolsDir, 'pkmn', 'state', 'reddit-feed.json');
-    const st = fs.statSync(feedPath, {throwIfNoEntry: false});
-    if (st?.isFile()) {
-      const parsed = JSON.parse(fs.readFileSync(feedPath, 'utf8')) as {
-        fetchedAt?: string;
-        entries?: unknown[];
-      };
-      const parsedAt = parsed.fetchedAt ? Math.floor(Date.parse(parsed.fetchedAt) / 1000) : 0;
-      const fetchedAt = Number.isFinite(parsedAt) && parsedAt > 0
-        ? parsedAt
-        : Math.floor(st.mtimeMs / 1000);
-      status.redditFeed = {
-        fetchedAt,
-        entries: Array.isArray(parsed.entries) ? parsed.entries.length : 0,
-      };
-    }
-  } catch {}
-
-  return status.vgcBot || status.pkmnTeams || status.redditFeed ? status : undefined;
+  return status.vgcBot || status.pkmnTeams ? status : undefined;
 }
 
 export interface VpsMonitorOptions {

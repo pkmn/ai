@@ -937,7 +937,7 @@ describe('system telemetry parsers & TrafficTracker', () => {
     }
   });
 
-  test('readPoolSyncStatus reads vgc.bot, pkmn/teams, reddit-feed metadata', () => {
+  test('readPoolSyncStatus reads vgc.bot, pkmn/teams metadata', () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-pools-sys-'));
     try {
       const vgcDir = path.join(tmpDir, 'vgc.bot', 'gen9championsvgc2026regmc');
@@ -966,13 +966,6 @@ describe('system telemetry parsers & TrafficTracker', () => {
       const fetchTime = new Date('2026-12-07T02:00:00Z');
       fs.utimesSync(fetchHead, fetchTime, fetchTime);
 
-      const stateDir = path.join(tmpDir, 'pkmn', 'state');
-      fs.mkdirSync(stateDir, {recursive: true});
-      fs.writeFileSync(path.join(stateDir, 'reddit-feed.json'), JSON.stringify({
-        fetchedAt: '2026-12-06T10:05:00Z',
-        entries: [{title: 't1'}, {title: 't2'}],
-      }));
-
       const res = system.readPoolSyncStatus(tmpDir);
       expect(res?.vgcBot).toEqual({
         format: 'gen9championsvgc2026regmc',
@@ -985,10 +978,6 @@ describe('system telemetry parsers & TrafficTracker', () => {
       expect(res?.pkmnTeams).toEqual({
         updatedAt: Math.floor(fetchTime.getTime() / 1000),
         commit: 'abcdef1',
-      });
-      expect(res?.redditFeed).toEqual({
-        fetchedAt: Math.floor(Date.parse('2026-12-06T10:05:00Z') / 1000),
-        entries: 2,
       });
     } finally {
       fs.rmSync(tmpDir, {recursive: true, force: true});

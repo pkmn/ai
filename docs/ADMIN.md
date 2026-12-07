@@ -166,11 +166,10 @@ cp stats/stats/gen9randombattle.json static/randbats/gen9randombattle.json
 > [!NOTE]
 > `team: pools` ladders (`VGC`) don't use `ladder_teams`: competitors submit 20-team rosters via
 > `/account/`, validated against `pools:` blocklists in `config/ladders.yml` (the `teams/pkmn_stuff`
-> submodule plus runtime `pkmn/teams/<format>` synced twice weekly via `pkmn.ai-teams.timer` with
-> nightly Reddit RSS relay from `arena/scripts/maintenance.sh`, and runtime `vgc.bot/<format>`
-> synced hourly via `pkmn.ai-pools.timer` and refreshed on-demand via `--live-only` before
-> submission into `/var/lib/pkmn/pools/`), stored in `agent_ladder_teams`, and pulled by the runner
-> via `GET /api/arena/pending-submissions`.
+> submodule plus runtime `pkmn/teams/<format>` synced twice weekly via `pkmn.ai-teams.timer`,
+> and runtime `vgc.bot/<format>` synced hourly via `pkmn.ai-pools.timer` and refreshed on-demand
+> via `--live-only` before submission into `/var/lib/pkmn/pools/`), stored in `agent_ladder_teams`,
+> and pulled by the runner via `GET /api/arena/pending-submissions`.
 
 ## 5. Ladder Lifecycle, Anchors, `@pkmn/sim` & Rotation
 

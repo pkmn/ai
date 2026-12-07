@@ -462,8 +462,6 @@ const VGC_BOT_WARN_SECONDS = 2 * 3600;
 const VGC_BOT_STALE_SECONDS = 6 * 3600;
 const PKMN_TEAMS_WARN_SECONDS = Math.round(4.5 * 86400);
 const PKMN_TEAMS_STALE_SECONDS = 7 * 86400;
-const REDDIT_FEED_WARN_SECONDS = 48 * 3600;
-const REDDIT_FEED_STALE_SECONDS = 7 * 86400;
 
 function buildPoolsTooltip(
   p: system.PoolSyncStatus | undefined
@@ -479,14 +477,6 @@ function buildPoolsTooltip(
   if (p.pkmnTeams) {
     const sha = p.pkmnTeams.commit ? ` (${p.pkmnTeams.commit})` : '';
     parts.push({prefix: `pkmn/teams${sha}: `, epoch: p.pkmnTeams.updatedAt});
-  }
-  if (p.redditFeed) {
-    parts.push({
-      prefix: `Reddit relay (${p.redditFeed.entries} posts): `,
-      epoch: p.redditFeed.fetchedAt,
-    });
-  } else {
-    parts.push('Reddit relay: none');
   }
   return util.localizedTitle(parts);
 }
@@ -521,14 +511,6 @@ function renderPoolsRow(p: system.PoolSyncStatus | undefined, now: number): util
         now,
         PKMN_TEAMS_WARN_SECONDS,
         PKMN_TEAMS_STALE_SECONDS
-      )}
-      {' · '}
-      {renderPoolPart(
-        'Reddit',
-        p?.redditFeed?.fetchedAt,
-        now,
-        REDDIT_FEED_WARN_SECONDS,
-        REDDIT_FEED_STALE_SECONDS
       )}
     </>
   );

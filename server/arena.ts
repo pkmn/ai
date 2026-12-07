@@ -8,7 +8,7 @@ import polka from 'polka';
 
 import type * as db from '../db';
 import {isEntryRanked} from '../db/ladder-entries';
-import {POOLS_DIR, SLOTS} from '../db/ladders';
+import {SLOTS} from '../db/ladders';
 import * as util from '../static/util';
 
 import {Auth} from './auth';
@@ -1178,7 +1178,6 @@ export interface Options {
   publicDir?: string;
   samplesDir?: string;
   backupDir?: string;
-  poolsDir?: string;
   watchdogTimeoutMillis?: number;
   armWatchdogOnStart?: boolean;
   liveBroadcastDelayMaxMillis?: number;
@@ -3313,28 +3312,6 @@ export function register(app: polka.Polka, options: Options): Handle {
     } catch (err) {
       const status = (err as {status?: number}).status ?? 500;
       const message = err instanceof Error ? err.message : 'Alert dispatch failed.';
-      sendJson(res, status, {error: message});
-    }
-  });
-
-  app.post('/api/arena/reddit-feed', async (req, res) => {
-    if (!authenticateArena(req, res)) return;
-    try {
-      const body = await readJsonBody<{fetchedAt: string; entries: unknown[]}>(
-        req,
-        2 * 1024 * 1024
-      );
-      const targetPath = path.join(
-        options.poolsDir ?? POOLS_DIR,
-        'pkmn',
-        'state',
-        'reddit-feed.json'
-      );
-      util.writeFileAtomic(targetPath, `${JSON.stringify(body, undefined, 2)}\n`);
-      sendJson(res, 200, {ok: true, count: body.entries.length});
-    } catch (err) {
-      const status = (err as {status?: number}).status ?? 500;
-      const message = err instanceof Error ? err.message : 'Reddit feed update failed.';
       sendJson(res, status, {error: message});
     }
   });
