@@ -4504,8 +4504,6 @@ describe('per-ladder qualification & migrations', () => {
             p1Game2MeanTurnMillis: 60,
             p2Game1MeanTurnMillis: 40,
             p2Game2MeanTurnMillis: 45,
-            p1CpuCores: 6.4,
-            p2CpuCores: 1.2,
             p1Game1CpuCores: 6.1,
             p1Game2CpuCores: 6.7,
             p2Game1CpuCores: 1.1,
@@ -6894,9 +6892,7 @@ describe('discord watches', () => {
           p1Game2BankSeconds: 100,
           p2Game1BankSeconds: 100,
           p2Game2BankSeconds: 100,
-          // Zero/missing game2 cpuCores/gpuPercent must be ignored instead of halving,
-          // and match-level p1CpuCores must not fabricate a missing game2 CPU reading.
-          p1CpuCores: 2.0,
+          // Zero/missing game2 cpuCores/gpuPercent must be ignored instead of halving.
           p1Game1CpuCores: 2.0,
           p1Game2CpuCores: 0,
           // Raw mean (1.06 + 1.16) / 2 = 1.11 -> 1.1 (double-rounding would yield 1.2).

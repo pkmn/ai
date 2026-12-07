@@ -1058,8 +1058,10 @@ describe('/admin dashboard & API', () => {
           p1Game2MeanTurnMillis: 60,
           p2Game1MeanTurnMillis: 40,
           p2Game2MeanTurnMillis: 45,
-          p1CpuCores: 4.8,
-          p2CpuCores: 1.5,
+          p1Game1CpuCores: 4.8,
+          p1Game2CpuCores: 4.8,
+          p2Game1CpuCores: 1.5,
+          p2Game2CpuCores: 1.5,
           p1Errors: {
             invalidCantMove: 2,
             invalidCantSwitch: 1,
