@@ -185,4 +185,34 @@ describe('repository architecture invariants', () => {
     }
     expect(violations).toEqual([]);
   });
+
+  test('exported db/ and arena/db/ interfaces translate SQLite NULL to undefined', () => {
+    const violations: string[] = [];
+    for (const dir of ['db', 'arena/db']) {
+      for (const file of fs.readdirSync(root(dir)).filter(f => f.endsWith('.ts'))) {
+        const full = root(dir, file);
+        const src = ts.createSourceFile(
+          full,
+          fs.readFileSync(full, 'utf8'),
+          ts.ScriptTarget.Latest,
+          true
+        );
+        for (const stmt of src.statements) {
+          if (!ts.isInterfaceDeclaration(stmt) && !ts.isTypeAliasDeclaration(stmt)) continue;
+          const exported = stmt.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword);
+          if (!exported) continue;
+          let hasNull = false;
+          const visit = (node: ts.Node) => {
+            if (node.kind === ts.SyntaxKind.NullKeyword) hasNull = true;
+            ts.forEachChild(node, visit);
+          };
+          visit(stmt);
+          if (hasNull) {
+            violations.push(`${dir}/${file}: export ${stmt.name.text}`);
+          }
+        }
+      }
+    }
+    expect(violations).toEqual([]);
+  });
 });
