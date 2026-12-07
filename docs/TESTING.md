@@ -94,7 +94,7 @@ substrings) to capture only affected states, and `--tolerance <px>` to relax pix
    brought, `Game 2 / 2` w/ Game 1 summary, coarse integer live win% + hover crosshair/tooltip, picked-by factor breakdown, + redacted `P1`/`P2 Known`
    provenance), expanded Matchmaking (`All` cross-ladder `Ladders` + `1`…`10` `Queue` + expanded
    formula definitions and format-scoped `VGC` `W/T/L` projection), live Singles
-   `Game 2 / 2` w/ Game 1 `[Timeout]` & coarse live win% (default minimal orbs & opted-in `Show HP %` across live +
+   `Game 2 / 2` w/ Game 1 `[Timeout]` & coarse live win% (default minimal orbs & orb-click HP % toggle across live +
    expanded history), live `RAND` + Showdown viewer (default `Win %`, switched `Depth` multi-metric `/info` chart, & hovered arena-bundled randbats tooltip), `RAND` focus-lock replay w/ 1-line `● LIVE`
    ticker & `Return to live` button, expanded `RAND` & archived `VGC` replay rows
    (`Game 1`/`2`, revealed project authors + hashes), expanded `[Timeout]`/`[Crash]`/clean rows,

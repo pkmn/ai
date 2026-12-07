@@ -371,24 +371,6 @@ main > #live:first-child .section-head {
   margin: 0;
 }
 
-.live-hp-toggle {
-  display: inline-flex;
-  gap: 0.45ch;
-  align-items: center;
-  font-size: 0.82em;
-  white-space: nowrap;
-  cursor: pointer;
-  user-select: none;
-}
-
-.live-hp-toggle input {
-  width: 0.9em;
-  height: 0.9em;
-  margin: 0;
-  cursor: pointer;
-  accent-color: var(--link-color);
-}
-
 .broadcast .ai-panel {
   margin: 0 0 0.6rem;
 }

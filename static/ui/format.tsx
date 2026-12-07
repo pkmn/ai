@@ -946,8 +946,6 @@ const HP_PCT_KEY = 'pkmn-live-hp-percent';
 export function initHpPercentToggle(): void {
   const setShow = (show: boolean) => {
     document.documentElement.classList.toggle('show-hp-pct', show);
-    const toggle = document.getElementById('live-hp-pct') as HTMLInputElement | null;
-    if (toggle) toggle.checked = show;
     try {
       if (show) localStorage.setItem(HP_PCT_KEY, '1');
       else localStorage.removeItem(HP_PCT_KEY);
@@ -958,13 +956,6 @@ export function initHpPercentToggle(): void {
     showHp = localStorage.getItem(HP_PCT_KEY) === '1';
   } catch {}
   document.documentElement.classList.toggle('show-hp-pct', showHp);
-  const toggle = document.getElementById('live-hp-pct') as HTMLInputElement | null;
-  if (toggle) {
-    toggle.checked = showHp;
-    toggle.addEventListener('change', () => {
-      setShow(toggle.checked);
-    });
-  }
   const win = window as unknown as {__pkmnHpOrbClick?: boolean};
   if (!win.__pkmnHpOrbClick) {
     win.__pkmnHpOrbClick = true;

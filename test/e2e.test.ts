@@ -1711,25 +1711,23 @@ describe('mock scenarios & E2E lifecycle', () => {
         expect(await livePage.locator('#state-p1').textContent()).toContain('RUNNING');
         expect(await livePage.locator('#slot-p2.paused').count()).toBe(1);
 
-        // Opt-in Show HP % toggle defaults off, persists to localStorage, and survives SSE + reload
+        // Opt-in HP % toggle (via clicking HP orbs) defaults off, persists to localStorage, and
+        // survives SSE + reload (no literal checkbox).
+        expect(await livePage.locator('#live-hp-pct').count()).toBe(0);
         const readHpPctUi = () => livePage.evaluate(() => ({
-          checked: (document.getElementById('live-hp-pct') as HTMLInputElement | undefined)
-            ?.checked,
           expanded: document.documentElement.classList.contains('show-hp-pct'),
           saved: localStorage.getItem('pkmn-live-hp-percent'),
           pctVisible: getComputedStyle(document.querySelector('#live-panel .hp-pct')!).display !==
             'none',
         }));
         expect(await readHpPctUi()).toEqual({
-          checked: false,
           expanded: false,
           saved: null,
           pctVisible: false,
         });
 
-        await livePage.locator('#live-hp-pct').click();
+        await livePage.locator('#live-panel .hp-orbs').first().click();
         expect(await readHpPctUi()).toEqual({
-          checked: true,
           expanded: true,
           saved: '1',
           pctVisible: true,
@@ -1787,7 +1785,6 @@ describe('mock scenarios & E2E lifecycle', () => {
         expect(await livePage.locator('#state-p1').textContent()).toContain('RUNNING');
         expect(await livePage.locator('#slot-p2.paused').count()).toBe(1);
         expect(await readHpPctUi()).toEqual({
-          checked: true,
           expanded: true,
           saved: '1',
           pctVisible: true,
@@ -1804,7 +1801,6 @@ describe('mock scenarios & E2E lifecycle', () => {
         }
         expect(viewArena.getState().sseViewers.battles).toBeGreaterThan(0);
         expect(await readHpPctUi()).toEqual({
-          checked: true,
           expanded: true,
           saved: '1',
           pctVisible: true,
@@ -1812,7 +1808,6 @@ describe('mock scenarios & E2E lifecycle', () => {
 
         await livePage.locator('#live-panel .hp-orbs').first().click();
         expect(await readHpPctUi()).toEqual({
-          checked: false,
           expanded: false,
           saved: null,
           pctVisible: false,
@@ -1929,7 +1924,7 @@ describe('mock scenarios & E2E lifecycle', () => {
         expect(sseVgcDetail).not.toContain('aabbccddeeff');
         expect(sseVgcDetail).not.toContain('112233445566');
 
-        // Post-match expanded history row renders HP orbs and obeys the Show HP % toggle
+        // Post-match expanded history row renders HP orbs and toggles HP % on orb click
         const readDetailHpPct = () => livePage.evaluate(() => {
           const detail = document.querySelector(
             '#battles-tbody tr[data-detail-for="vgc-sse-live-001"] .battle-detail'
@@ -1939,24 +1934,23 @@ describe('mock scenarios & E2E lifecycle', () => {
             orbCount: detail?.querySelectorAll('.hp-orb').length ?? 0,
             pctText: pct?.textContent ?? '',
             pctVisible: pct ? getComputedStyle(pct).display !== 'none' : false,
-            checked: (document.getElementById('live-hp-pct') as HTMLInputElement | undefined)
-              ?.checked,
           };
         });
         expect(await readDetailHpPct()).toEqual({
           orbCount: 16,
           pctText: '84%',
           pctVisible: false,
-          checked: false,
         });
-        await livePage.locator('#live-hp-pct').click();
+        await livePage
+          .locator('#battles-tbody tr[data-detail-for="vgc-sse-live-001"] .hp-orbs')
+          .first()
+          .click();
         expect(await readDetailHpPct()).toEqual({
           orbCount: 16,
           pctText: '84%',
           pctVisible: true,
-          checked: true,
         });
-        // Clicking orbs inside the expanded history row toggles Show HP % back off
+        // Clicking orbs inside the expanded history row toggles HP % back off
         await livePage
           .locator('#battles-tbody tr[data-detail-for="vgc-sse-live-001"] .hp-orbs')
           .first()
@@ -1965,7 +1959,6 @@ describe('mock scenarios & E2E lifecycle', () => {
           orbCount: 16,
           pctText: '84%',
           pctVisible: false,
-          checked: false,
         });
 
         // Part A2: Live RAND viewer focus-lock, 1-line live ticker, spoiler deferral & return
@@ -2649,7 +2642,7 @@ describe('mock scenarios & E2E lifecycle', () => {
           turnStartedAt: nowSeconds + 12,
           turnBudgetSeconds: 55,
           incrementSeconds: 0,
-          p1: makeRandSlot(p1Entry),
+          p1: {...makeRandSlot(p1Entry), pokemon: [{percent: 88, color: 'green'}]},
           p2: makeRandSlot(p2Entry),
         });
         await livePage.waitForFunction(
@@ -2662,9 +2655,9 @@ describe('mock scenarios & E2E lifecycle', () => {
           delete (document as unknown as {hidden?: boolean}).hidden;
         });
 
-        // Re-enable Show HP % and verify it carries over to /projects/:slug/ match history and
-        // /arena/tournaments/2/ game history too!
-        await livePage.locator('#live-hp-pct').click();
+        // Re-enable HP % via orb click and verify it carries over to /projects/:slug/ match history
+        // and /arena/tournaments/2/ game history too!
+        await livePage.locator('#live-panel .hp-orbs').first().click();
         await livePage.goto(`${viewBaseUrl}/projects/${p1Entry.agentSlug}/`, {
           waitUntil: 'domcontentloaded',
         });

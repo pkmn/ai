@@ -1498,7 +1498,7 @@ export function buildScenarios(wikiSha: string): Scenario[] {
       title: 'Live + History (6v6 Singles HP %)',
       path: '/arena/battles/',
       act: async page => {
-        await page.locator('#live-hp-pct').click();
+        await page.locator('#live-panel .hp-orbs').first().click();
         await page.locator('tr.battle-row[data-fmt="sv"] td:first-child').first().click();
       },
       setup: fixture => {

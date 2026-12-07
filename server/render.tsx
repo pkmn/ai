@@ -2483,10 +2483,6 @@ function renderBattlesPage(opts: {
       <section id='live'>
         <div className='section-head'>
           <h3><a href='#live' className='subtle'>Live</a></h3>
-          <label className='live-hp-toggle muted'>
-            <input type='checkbox' id='live-hp-pct' />
-            <span>Show HP %</span>
-          </label>
         </div>
         <div className='live-panel' id='live-panel-wrap'>
           <div id='live-panel'>
