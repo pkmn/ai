@@ -5910,11 +5910,11 @@ describe('navigation cross-links', () => {
     expect(ladderHtml).toContain('Alpha vs. Beta');
   });
 
-  test('links ladder Battles link to /arena/battles/?slot=:slot#history', async () => {
+  test('links ladder Battles link to /arena/battles/?ladder=:id#history', async () => {
     const ladderHtml = await h.getText('/arena/ladders/rby/');
     expect(ladderHtml).toContain(
       '<p class="ladder-battles">' +
-      '<a href="/arena/battles/?slot=rby#history" class="subtle">Battles →</a></p>'
+      '<a href="/arena/battles/?ladder=gen1ou20261109#history" class="subtle">Battles →</a></p>'
     );
     expect(ladderHtml).not.toContain('<h3 id="battles">');
     expect(ladderHtml).not.toContain('class="heading-arrow"');
@@ -5925,6 +5925,14 @@ describe('navigation cross-links', () => {
     expect(linkIdx).toBeGreaterThan(standingsIdx);
     expect(linkIdx).toBeLessThan(standingsEndIdx);
     expect(linkIdx).toBeLessThan(historyIdx);
+  });
+
+  test('pre-filters /arena/battles/?ladder=:id while checking its slot tab', async () => {
+    const rbyHtml = await h.getText('/arena/battles/?ladder=gen1ou20261109');
+    expect(rbyHtml).toContain('id="bf-rby" value="rby" checked');
+    expect(rbyHtml).not.toContain('id="bf-all" value="all" checked');
+    expect(rbyHtml).toContain('data-fmt="rby"');
+    expect(rbyHtml).toContain('"initialLadderId":"gen1ou20261109"');
   });
 
   test('pre-filters /arena/battles/?slot=:slot on SSR', async () => {

@@ -10,6 +10,8 @@ interface BattlesBootstrap {
   agentLinks: Record<string, string>;
   ladderMeta: Record<string, battles.LadderMetaEntry>;
   restartBannerText: string;
+  initialLadderId?: string;
+  initialLadderTotal?: number;
 }
 
 interface ShownLiveMatch extends arena.LiveMatch {
@@ -42,6 +44,8 @@ document.addEventListener('DOMContentLoaded', () => {
   const historyEndpoint = state.historyEndpoint || '/api/battles.json';
   const checkedFmt = document.querySelector<HTMLInputElement>('input[name="bformat"]:checked');
   let currentFmt = checkedFmt ? checkedFmt.value : 'all';
+  let currentLadderId = init.initialLadderId || '';
+  let currentLadderTotal = init.initialLadderTotal;
   let currentPage = 1;
   let fetchSeq = 0;
   let liveViewerReady = false;
@@ -197,12 +201,21 @@ document.addEventListener('DOMContentLoaded', () => {
     m?.id && shownLive?.matchId === m.id && viewerPlaybackState !== 'finished'
   );
 
-  const deferredCountFor = (slotFmt: string): number =>
-    deferredMatches.filter(m => slotFmt === 'all' || m.slot === slotFmt).length;
+  const matchesFilter = (m: arena.BattleHistoryEntry, slotFmt: string, ladderId: string): boolean =>
+    ladderId ? m.ladderId === ladderId : (slotFmt === 'all' || m.slot === slotFmt);
+
+  const deferredCountFor = (slotFmt: string, ladderId = ''): number =>
+    deferredMatches.filter(m => matchesFilter(m, slotFmt, ladderId)).length;
 
   const refreshCurrentPagerCount = () => {
+    const hidden = deferredCountFor(currentFmt, currentLadderId);
+    if (currentLadderId) {
+      if (currentLadderTotal !== undefined) {
+        updatePager(currentPage, Math.max(0, currentLadderTotal - hidden));
+      }
+      return;
+    }
     const counts = state.countsBySlot;
-    const hidden = deferredCountFor(currentFmt);
     if (currentFmt === 'all') {
       const total = counts?.all !== undefined
         ? counts.all
@@ -238,9 +251,10 @@ document.addEventListener('DOMContentLoaded', () => {
     if (
       tbody &&
       currentPage === 1 &&
-      (currentFmt === 'all' || m.slot === currentFmt) &&
+      matchesFilter(m, currentFmt, currentLadderId) &&
       !document.getElementById(m.id)
     ) {
+      if (currentLadderId && currentLadderTotal !== undefined) currentLadderTotal++;
       const emptyRow = tbody.querySelector('.empty-row');
       if (emptyRow) emptyRow.remove();
       const existingRows = Array.from(tbody.querySelectorAll('tr.battle-row'));
@@ -477,10 +491,11 @@ document.addEventListener('DOMContentLoaded', () => {
   const loadHistoryPage = async (slotFmt: string, page: number, scrollHistory: boolean) => {
     currentFmt = slotFmt;
     currentPage = page;
+    const ladderId = currentLadderId;
     const seq = ++fetchSeq;
     const nowSeconds = Math.floor(Date.now() / 1000);
 
-    if (slotFmt === 'all' && page === 1 && Array.isArray(state.recentMatches)) {
+    if (!ladderId && slotFmt === 'all' && page === 1 && Array.isArray(state.recentMatches)) {
       renderHistoryList(state.recentMatches, nowSeconds);
       refreshCurrentPagerCount();
       if (scrollHistory) document.getElementById('history')?.scrollIntoView();
@@ -488,7 +503,10 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     try {
-      const qs = `?slot=${encodeURIComponent(slotFmt)}&page=${page}&limit=${pageSize}`;
+      const filterParam = ladderId
+        ? `ladder=${encodeURIComponent(ladderId)}`
+        : `slot=${encodeURIComponent(slotFmt)}`;
+      const qs = `?${filterParam}&page=${page}&limit=${pageSize}`;
       const res = await fetch(historyEndpoint + qs, {
         cache: 'no-cache',
         headers: {Accept: 'application/json'},
@@ -502,6 +520,7 @@ document.addEventListener('DOMContentLoaded', () => {
       };
       if (seq !== fetchSeq) return;
       if (data.countsBySlot) state.countsBySlot = data.countsBySlot;
+      if (ladderId) currentLadderTotal = data.total ?? 0;
       const fetched = Array.isArray(data.matches) ? data.matches : [];
       const visible: arena.BattleHistoryEntry[] = [];
       for (const m of fetched) {
@@ -512,18 +531,22 @@ document.addEventListener('DOMContentLoaded', () => {
         visible.push(m);
       }
       renderHistoryList(visible, Math.floor(Date.now() / 1000));
-      updatePager(data.page || page, Math.max(0, (data.total || 0) - deferredCountFor(slotFmt)));
+      updatePager(
+        data.page || page,
+        Math.max(0, (data.total || 0) - deferredCountFor(slotFmt, ladderId))
+      );
       if (scrollHistory) document.getElementById('history')?.scrollIntoView();
     } catch {
       if (seq !== fetchSeq) return;
       if (page === 1 && Array.isArray(state.recentMatches)) {
-        const filtered = slotFmt === 'all'
-          ? state.recentMatches
-          : state.recentMatches.filter(m => m.slot === slotFmt);
+        const filtered = state.recentMatches.filter(m => matchesFilter(m, slotFmt, ladderId));
         renderHistoryList(filtered, nowSeconds);
-        const fallbackTotal = state.countsBySlot?.[slotFmt] !== undefined
-          ? Math.max(0, state.countsBySlot[slotFmt] - deferredCountFor(slotFmt))
-          : filtered.length;
+        const deferred = deferredCountFor(slotFmt, ladderId);
+        const fallbackTotal = ladderId
+          ? Math.max(0, (currentLadderTotal ?? filtered.length) - deferred)
+          : state.countsBySlot?.[slotFmt] !== undefined
+            ? Math.max(0, state.countsBySlot[slotFmt] - deferred)
+            : filtered.length;
         updatePager(1, fallbackTotal);
         if (scrollHistory) document.getElementById('history')?.scrollIntoView();
       }
@@ -533,6 +556,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const syncSlotUrl = (slotFmt: string) => {
     if (!history.replaceState) return;
     const url = new URL(location.href);
+    url.searchParams.delete('ladder');
     if (slotFmt && slotFmt !== 'all') url.searchParams.set('slot', slotFmt);
     else url.searchParams.delete('slot');
     let hash = url.hash;
@@ -548,10 +572,21 @@ document.addEventListener('DOMContentLoaded', () => {
     history.replaceState(null, '', url.pathname + url.search + hash);
   };
 
-  radios.forEach(r => r.addEventListener('change', () => {
-    syncSlotUrl(r.value);
-    loadHistoryPage(r.value, 1, false).catch(() => {});
-  }));
+  const selectSlotFilter = (slotFmt: string) => {
+    currentLadderId = '';
+    currentLadderTotal = undefined;
+    syncSlotUrl(slotFmt);
+    loadHistoryPage(slotFmt, 1, false).catch(() => {});
+  };
+
+  radios.forEach(r => {
+    r.addEventListener('change', () => {
+      selectSlotFilter(r.value);
+    });
+    r.addEventListener('click', () => {
+      if (currentLadderId && r.checked) selectSlotFilter(r.value);
+    });
+  });
 
   if (prevBtn) {
     prevBtn.addEventListener('click', () => {
@@ -576,9 +611,12 @@ document.addEventListener('DOMContentLoaded', () => {
     const fmtRadio = document.getElementById(`bf-${id}`) as HTMLInputElement | null;
     if (fmtRadio?.tagName === 'INPUT' && fmtRadio.name === 'bformat') {
       const alreadyActive =
+        !currentLadderId &&
         fmtRadio.checked && currentFmt === fmtRadio.value && currentPage === 1;
       fmtRadio.checked = true;
       currentFmt = fmtRadio.value;
+      currentLadderId = '';
+      currentLadderTotal = undefined;
       document.getElementById('history')?.scrollIntoView();
       if (!alreadyActive) loadHistoryPage(currentFmt, 1, false).catch(() => {});
       return;

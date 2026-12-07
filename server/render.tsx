@@ -1883,7 +1883,7 @@ function renderLadderHtml(opts: {
             {!isUpcoming && (
               <p className='ladder-battles'>
                 <a
-                  href={`/arena/battles/?slot=${encodeURIComponent(l.slot)}#history`}
+                  href={`/arena/battles/?ladder=${encodeURIComponent(l.id)}#history`}
                   className='subtle'
                 >
                   Battles →
@@ -2333,6 +2333,7 @@ function renderBattlesPage(opts: {
   recentMatchesLimit: number;
   nowSec: number;
   initialSlot?: string;
+  initialLadderId?: string;
 }): string {
   const {
     db,
@@ -2343,6 +2344,7 @@ function renderBattlesPage(opts: {
     recentMatchesLimit,
     nowSec,
     initialSlot,
+    initialLadderId,
   } = opts;
   const {publicDir} = links;
   const countsBySlot = liveDoc?.countsBySlot ?? db.getMatchCountsBySlot();
@@ -2366,28 +2368,44 @@ function renderBattlesPage(opts: {
     seenSlots.add(l.slot);
     filterSlots.push({
       slot: l.slot,
-      name: current ? current.name : l.slot.toUpperCase(),
+      name: l.slot.toUpperCase(),
     });
   }
+  const activeLadder = initialLadderId
+    ? allLadders.find(l => l.id === initialLadderId)
+    : undefined;
   const activeSlot: 'all' | db.LadderSlot =
-    initialSlot && seenSlots.has(initialSlot as db.LadderSlot)
-      ? initialSlot as db.LadderSlot
-      : 'all';
+    activeLadder && seenSlots.has(activeLadder.slot)
+      ? activeLadder.slot
+      : initialSlot && seenSlots.has(initialSlot as db.LadderSlot)
+        ? initialSlot as db.LadderSlot
+        : 'all';
   const recentMatches = liveDoc && (liveDoc.pageSize ?? recentMatchesLimit) === recentMatchesLimit
     ? liveDoc.recentMatches
     : arena.enrichMatchViews(publicDir, db, db.getRecentMatches(recentMatchesLimit));
   const totalMatches = countsBySlot.all ?? recentMatches.length;
-  const historyMatches = activeSlot === 'all'
-    ? recentMatches
-    : arena.enrichMatchViews(publicDir, db, db.getMatchesPage({
+  let historyMatches: arena.BattleHistoryEntry[];
+  let historyTotal: number;
+  if (activeLadder) {
+    const ladderPage = db.getMatchesPage({
+      ladderId: activeLadder.id,
+      limit: recentMatchesLimit,
+      offset: 0,
+    });
+    historyMatches = arena.enrichMatchViews(publicDir, db, ladderPage.matches);
+    historyTotal = ladderPage.total;
+  } else if (activeSlot === 'all') {
+    historyMatches = recentMatches;
+    historyTotal = totalMatches;
+  } else {
+    historyMatches = arena.enrichMatchViews(publicDir, db, db.getMatchesPage({
       slot: activeSlot,
       limit: recentMatchesLimit,
       offset: 0,
       knownTotal: countsBySlot[activeSlot] ?? 0,
     }).matches);
-  const historyTotal = activeSlot === 'all'
-    ? totalMatches
-    : (countsBySlot[activeSlot] ?? historyMatches.length);
+    historyTotal = countsBySlot[activeSlot] ?? historyMatches.length;
+  }
 
   const formatFilterItems = filterSlots.map(s => (
     <>
@@ -2559,6 +2577,9 @@ function renderBattlesPage(opts: {
           agentLinks,
           ladderMeta,
           restartBannerText: build.ARENA_RESTART_BANNER_TEXT,
+          ...(activeLadder
+            ? {initialLadderId: activeLadder.id, initialLadderTotal: historyTotal}
+            : {}),
         }))}
       </script>
       <script>{util.raw(bundleClient('client-battles'))}</script>
@@ -2760,6 +2781,7 @@ export function register(app: polka.Polka, options: Options) {
     }
     const parsedUrl = new URL(req.url ?? '/arena/battles/', 'http://localhost');
     const initialSlot = parsedUrl.searchParams.get('slot')?.trim().toLowerCase() || undefined;
+    const initialLadderId = parsedUrl.searchParams.get('ladder')?.trim() || undefined;
     const state = arenaHandle.getState();
     sendWithEtag(req, res, {
       body: renderBattlesPage({
@@ -2771,6 +2793,7 @@ export function register(app: polka.Polka, options: Options) {
         recentMatchesLimit,
         nowSec,
         initialSlot,
+        initialLadderId,
       }),
       contentType: 'text/html; charset=utf-8',
     });
