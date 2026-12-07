@@ -169,4 +169,20 @@ describe('repository architecture invariants', () => {
     }
     expect(violations).toEqual([]);
   });
+
+  test('SQL schema DDL never uses abbreviated _ms/_sec/_enc columns', () => {
+    const schemaDirs = [root('db', 'schema'), root('arena', 'db', 'schema')];
+    const violations: string[] = [];
+    for (const dir of schemaDirs) {
+      for (const file of fs.readdirSync(dir).filter(f => f.endsWith('.sql'))) {
+        const text = fs.readFileSync(path.join(dir, file), 'utf8')
+          .replace(/--[^\n]*/g, '')
+          .replace(/\/\*[\s\S]*?\*\//g, '');
+        if (/\b[a-z0-9_]+_(?:ms|sec|enc)\b/i.test(text)) {
+          violations.push(path.relative(ROOT, path.join(dir, file)));
+        }
+      }
+    }
+    expect(violations).toEqual([]);
+  });
 });
