@@ -506,10 +506,11 @@ export class TimeSlicedArenaGame {
         } catch {}
       } else {
         // Queue SIGKILL before SIGCONT (dev native) or force-remove container so paused processes
-        // terminate immediately instead of waiting out the 150 ms fallback timeout.
+        // terminate immediately instead of waiting out the fallback close timeout.
         this.cleanupSlot(player);
       }
     }
+    if (player.lifecycle.closed) return;
     // Wait for `close` (not just `exit`) so stdio pipes finish draining into `stderrBuf` before
     // `buildPlayerGameResult` snapshots diagnostic output.
     await new Promise<void>(resolve => {
@@ -520,7 +521,7 @@ export class TimeSlicedArenaGame {
       const timer = setTimeout(() => {
         player.proc.off('close', onClose);
         resolve();
-      }, 150);
+      }, 1_000);
       player.proc.once('close', onClose);
     });
   }
