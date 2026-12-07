@@ -1546,6 +1546,13 @@ describe('Coordinator', () => {
     expect(script).toContain('key: "arena-archive"');
   });
 
+  test('archive.sh refuses to run while a live match holds match.lock', () => {
+    const script = fs.readFileSync(root('arena', 'scripts', 'archive.sh'), 'utf8');
+    expect(script).toContain('MATCH_LOCK="/opt/arena/state/match.lock"');
+    expect(script).toContain('refusing to run archive.sh while rated match');
+    expect(script.indexOf('ACTIVE_MATCH_PID')).toBeLessThan(script.indexOf('trap on_exit EXIT'));
+  });
+
   test('maintenance.sh coordinates maintenance.lock against match.lock before archiving', () => {
     const script = fs.readFileSync(root('arena', 'scripts', 'maintenance.sh'), 'utf8');
     const maintIdx = script.search(/mv -f ".*MAINT_LOCK.*\.tmp\.\$\$" "\$MAINT_LOCK"/);

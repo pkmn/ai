@@ -18,10 +18,22 @@ COLD_DIR="${ARCHIVE_ROOT}/cold-agents"
 BACKUP_DIR="${ARCHIVE_ROOT}/db-backups"
 VPS_BACKUP_DIR="${BACKUP_DIR}/vps"
 STATE_DB="/opt/arena/state/arena.sqlite"
+MATCH_LOCK="/opt/arena/state/match.lock"
 STATUS_FILE="/opt/arena/state/archive-status.json"
 GCS_BUCKET="gs://pkmn-arena"
 STAGE_DIR="/Volumes/Staging"
 [[ -d "$STAGE_DIR" ]] || STAGE_DIR="${TMPDIR:-/tmp}"
+
+# Fail closed if a rated match is actively running so manual/direct invocations never contend with
+# live battles; always coordinate through `maintenance.sh` (which acquires `maintenance.lock` and
+# waits for `match.lock` to clear first).
+if [[ -f "$MATCH_LOCK" ]]; then
+  ACTIVE_MATCH_PID="$(cat "$MATCH_LOCK" 2>/dev/null || true)"
+  if [[ "$ACTIVE_MATCH_PID" =~ ^[0-9]+$ ]] && kill -0 "$ACTIVE_MATCH_PID" 2>/dev/null; then
+    echo "ERROR: refusing to run archive.sh while rated match (PID ${ACTIVE_MATCH_PID}) holds ${MATCH_LOCK}; run maintenance.sh instead" >&2
+    exit 1
+  fi
+fi
 
 umask 077
 ERR_LOG="${STAGE_DIR}/archive-err.$$.log"
