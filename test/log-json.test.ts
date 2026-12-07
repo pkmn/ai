@@ -568,4 +568,68 @@ describe('PS .log.json battle logs, inputLog replay, and backfill', () => {
     );
     expect(score).toEqual([5, 4]);
   });
+
+  test('transformTarZst streams PAX-headered entries without corrupting unchanged members',
+    async () => {
+      const archivePath = path.join(tmpDir, 'pax-stream.tar.zst');
+      // Build a tar stream containing a PAX extended header (`typeFlag = 'x'`) overriding `path`
+      // followed by a regular file entry and a second already-JSON entry.
+      const paxRecordText = '2026-11-30/gen9rand-0000010a.log';
+      const paxLine = `path=${paxRecordText}\n`;
+      const paxLen = paxLine.length + String(paxLine.length + 3).length + 1;
+      const paxPayload = Buffer.from(`${paxLen} ${paxLine}`, 'utf8');
+      const encodeRawHdr = (name: string, size: number, typeFlag: string): Buffer => {
+        const hdr = Buffer.alloc(512);
+        hdr.write(name, 0, Math.min(100, name.length), 'utf8');
+        hdr.write('0000644\0', 100, 8, 'ascii');
+        hdr.write('0000000\0', 108, 8, 'ascii');
+        hdr.write('0000000\0', 116, 8, 'ascii');
+        hdr.write(`${size.toString(8).padStart(11, '0')}\0`, 124, 12, 'ascii');
+        hdr.write(`${(1700000000).toString(8).padStart(11, '0')}\0`, 136, 12, 'ascii');
+        hdr.fill(0x20, 148, 156);
+        hdr[156] = typeFlag.charCodeAt(0);
+        hdr.write('ustar\0', 257, 6, 'ascii');
+        hdr.write('00', 263, 2, 'ascii');
+        let sum = 0;
+        for (let i = 0; i < 512; i++) sum += hdr[i];
+        hdr.write(`${sum.toString(8).padStart(6, '0')}\0 `, 148, 8, 'ascii');
+        return hdr;
+      };
+      const pad512 = (buf: Buffer) => {
+        const rem = buf.length % 512;
+        return rem === 0 ? buf : Buffer.concat([buf, Buffer.alloc(512 - rem)]);
+      };
+      const legacyBody = Buffer.from('|player|p1|Alpha|\n|player|p2|Beta|\n|win|Alpha\n', 'utf8');
+      const keepBody = Buffer.from('{"log":["|win|Keep"]}\n', 'utf8');
+      const tarBuf = Buffer.concat([
+        encodeRawHdr('PaxHeaders/file', paxPayload.length, 'x'),
+        pad512(paxPayload),
+        encodeRawHdr('truncated-name', legacyBody.length, '0'),
+        pad512(legacyBody),
+        encodeRawHdr('2026-11-30/gen9rand-0000011a.log.json', keepBody.length, '0'),
+        pad512(keepBody),
+        Buffer.alloc(1024),
+      ]);
+      fs.writeFileSync(archivePath, zlib.zstdCompressSync(tarBuf));
+
+      const changed = await archive.transformTarZst(
+        archivePath,
+        entry => {
+          if (!entry.name.endsWith('.log')) return undefined;
+          return {
+            name: `${entry.name}.json`,
+            data: Buffer.from(`{"roomid":"${entry.name}"}\n`, 'utf8'),
+            mtimeSeconds: entry.mtimeSeconds,
+          };
+        },
+        {preset: 'fast'}
+      );
+      expect(changed).toBe(true);
+      const out = archive.listTarZstEntries(archivePath);
+      expect(out.map(e => e.name)).toEqual([
+        '2026-11-30/gen9rand-0000010a.log.json',
+        '2026-11-30/gen9rand-0000011a.log.json',
+      ]);
+      expect(out[1].data.toString('utf8')).toBe('{"log":["|win|Keep"]}\n');
+    });
 });

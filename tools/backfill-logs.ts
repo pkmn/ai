@@ -374,7 +374,7 @@ function preserveFileMode(filePath: string, mode: number) {
   } catch {}
 }
 
-function rewriteTarZstArchive(
+async function rewriteTarZstArchive(
   archivePath: string,
   ladderId: string,
   localMatches: ReadonlyMap<string, LocalMatchMeta>,
@@ -382,43 +382,38 @@ function rewriteTarZstArchive(
   preset: archive.CompressionPreset,
   dryRun: boolean,
   summary: BackfillSummary
-): boolean {
-  const entries = archive.listTarZstEntries(archivePath);
-  let convertedInArchive = 0;
-  const nextEntries: archive.TarEntryInput[] = [];
-  for (const entry of entries) {
-    if (entry.name.endsWith('.log.json')) {
-      summary.entriesAlreadyJson++;
-      nextEntries.push(entry);
-      continue;
-    }
-    if (!entry.name.endsWith('.log')) {
-      nextEntries.push(entry);
-      continue;
-    }
-    const {json, matchedMetadata} = convertLegacyLogToJson({
-      filename: entry.name,
-      rawLog: entry.data.toString('utf8'),
-      mtimeSeconds: entry.mtimeSeconds,
-      ladderId,
-      localMatches,
-      vpsMatches,
-    });
-    if (!matchedMetadata) summary.missingMetadata++;
-    convertedInArchive++;
-    summary.entriesConverted++;
-    nextEntries.push({
-      name: `${entry.name}.json`,
-      data: Buffer.from(json, 'utf8'),
-      mtimeSeconds: entry.mtimeSeconds,
-    });
-  }
-  if (convertedInArchive === 0) return false;
-  if (!dryRun) {
-    const origMode = fs.statSync(archivePath).mode;
-    archive.packTarEntries(nextEntries, archivePath, {preset});
-    preserveFileMode(archivePath, origMode);
-  }
+): Promise<boolean> {
+  const origMode = fs.statSync(archivePath).mode;
+  const changed = await archive.transformTarZst(
+    archivePath,
+    entry => {
+      if (entry.name.endsWith('.log.json')) {
+        summary.entriesAlreadyJson++;
+        return undefined;
+      }
+      if (!entry.name.endsWith('.log')) {
+        return undefined;
+      }
+      const {json, matchedMetadata} = convertLegacyLogToJson({
+        filename: entry.name,
+        rawLog: entry.data.toString('utf8'),
+        mtimeSeconds: entry.mtimeSeconds,
+        ladderId,
+        localMatches,
+        vpsMatches,
+      });
+      if (!matchedMetadata) summary.missingMetadata++;
+      summary.entriesConverted++;
+      return {
+        name: `${entry.name}.json`,
+        data: Buffer.from(json, 'utf8'),
+        mtimeSeconds: entry.mtimeSeconds,
+      };
+    },
+    {preset, dryRun}
+  );
+  if (!changed) return false;
+  if (!dryRun) preserveFileMode(archivePath, origMode);
   summary.archivesRewritten++;
   return true;
 }
@@ -513,7 +508,7 @@ export async function runBackfill(options: BackfillOptions): Promise<BackfillSum
         if (entry.isFile() && /^\d{4}-\d{2}\.tar\.zst$/.test(entry.name)) {
           archivedMonths.add(entry.name.slice(0, 7));
           const p = path.join(ladderDir, entry.name);
-          const changed = rewriteTarZstArchive(
+          const changed = await rewriteTarZstArchive(
             p, ladderId, localMatches, vpsMatches, preset, dryRun, summary
           );
           if (changed) {
@@ -530,7 +525,7 @@ export async function runBackfill(options: BackfillOptions): Promise<BackfillSum
           for (const f of fs.readdirSync(monthDir).sort()) {
             if (!f.endsWith('.tar.zst')) continue;
             const p = path.join(monthDir, f);
-            const changed = rewriteTarZstArchive(
+            const changed = await rewriteTarZstArchive(
               p, ladderId, localMatches, vpsMatches, preset, dryRun, summary
             );
             if (changed) {
