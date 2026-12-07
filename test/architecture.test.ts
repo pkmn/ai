@@ -1,0 +1,64 @@
+import * as fs from 'fs';
+import * as path from 'path';
+
+import * as ts from 'typescript';
+
+import {ROOT, root} from '../static/util';
+
+const SOURCE_DIRS = ['arena', 'db', 'server', 'static', 'teams', 'tools'];
+const TSCONFIG_DIRS = [...SOURCE_DIRS, 'test'];
+
+function walkFiles(dir: string, predicate: (filePath: string) => boolean): string[] {
+  const out: string[] = [];
+  if (!fs.existsSync(dir)) return out;
+  for (const entry of fs.readdirSync(dir, {withFileTypes: true})) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (entry.name === 'node_modules' || full.startsWith(root('teams', 'pkmn_stuff'))) {
+        continue;
+      }
+      out.push(...walkFiles(full, predicate));
+    } else if (predicate(full)) {
+      out.push(full);
+    }
+  }
+  return out;
+}
+
+function listTsFiles(dirs: string[]): string[] {
+  const out: string[] = [];
+  for (const dir of dirs) {
+    out.push(...walkFiles(root(dir), f => /\.(?:ts|tsx)$/.test(f)));
+  }
+  return out.sort();
+}
+
+describe('repository architecture invariants', () => {
+  test('tsconfig-included TypeScript files never import package.json devDependencies', () => {
+    const pkg = JSON.parse(fs.readFileSync(root('package.json'), 'utf8')) as {
+      devDependencies?: Record<string, string>;
+    };
+    const devDeps = new Set(Object.keys(pkg.devDependencies ?? {}));
+    const violations: string[] = [];
+    for (const file of listTsFiles(TSCONFIG_DIRS)) {
+      const src = ts.createSourceFile(
+        file,
+        fs.readFileSync(file, 'utf8'),
+        ts.ScriptTarget.Latest,
+        true
+      );
+      for (const stmt of src.statements) {
+        if (ts.isImportDeclaration(stmt) && ts.isStringLiteral(stmt.moduleSpecifier)) {
+          const spec = stmt.moduleSpecifier.text;
+          const pkgName = spec.startsWith('@')
+            ? spec.split('/').slice(0, 2).join('/')
+            : spec.split('/')[0];
+          if (devDeps.has(pkgName)) {
+            violations.push(`${path.relative(ROOT, file)} imports devDependency '${spec}'`);
+          }
+        }
+      }
+    }
+    expect(violations).toEqual([]);
+  });
+});
