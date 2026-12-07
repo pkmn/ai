@@ -2069,6 +2069,57 @@ describe('ladder match Elo deltas and stats routes', () => {
     expect(t.title).toContain('2 consecutive ties');
   });
 
+  test('orders U/N streak sort values monotonically by displayed streak length', () => {
+    const u4 = render.computeStreakDisplay({
+      matches: 4,
+      currentWinStreak: 0,
+      currentLossStreak: 0,
+      maxWinStreak: 1,
+      maxLossStreak: 0,
+      currentUnbeatenStreak: 4,
+      currentWinlessStreak: 3,
+      maxUnbeatenStreak: 4,
+      maxWinlessStreak: 3,
+    });
+    const u3 = render.computeStreakDisplay({
+      matches: 3,
+      currentWinStreak: 0,
+      currentLossStreak: 0,
+      maxWinStreak: 2,
+      maxLossStreak: 0,
+      currentUnbeatenStreak: 3,
+      currentWinlessStreak: 1,
+      maxUnbeatenStreak: 3,
+      maxWinlessStreak: 1,
+    });
+    const n3 = render.computeStreakDisplay({
+      matches: 3,
+      currentWinStreak: 0,
+      currentLossStreak: 0,
+      maxWinStreak: 0,
+      maxLossStreak: 2,
+      currentUnbeatenStreak: 1,
+      currentWinlessStreak: 3,
+      maxUnbeatenStreak: 1,
+      maxWinlessStreak: 3,
+    });
+    const n4 = render.computeStreakDisplay({
+      matches: 4,
+      currentWinStreak: 0,
+      currentLossStreak: 0,
+      maxWinStreak: 0,
+      maxLossStreak: 1,
+      currentUnbeatenStreak: 3,
+      currentWinlessStreak: 4,
+      maxUnbeatenStreak: 3,
+      maxWinlessStreak: 4,
+    });
+    expect(u4.sortVal).toBeGreaterThan(u3.sortVal);
+    expect(u3.sortVal).toBeGreaterThan(0);
+    expect(n3.sortVal).toBeLessThan(0);
+    expect(n4.sortVal).toBeLessThan(n3.sortVal);
+  });
+
   test('renders balanced profile overview with Peak and Streaks tables plus JSON streak fields',
     async () => {
       const html = await h.getText('/projects/foul-play/');

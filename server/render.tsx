@@ -462,7 +462,7 @@ export function computeStreakDisplay(s: StreakDisplayInput): {
       text: t,
       node: s.currentUnbeatenStreak >= 3 ? <span className='yes'>{t}</span> : t,
       title,
-      sortVal: s.currentUnbeatenStreak - s.currentWinlessStreak,
+      sortVal: s.currentUnbeatenStreak,
     };
   }
   if (s.currentWinlessStreak > s.currentUnbeatenStreak) {
@@ -471,7 +471,7 @@ export function computeStreakDisplay(s: StreakDisplayInput): {
       text: t,
       node: s.currentWinlessStreak >= 3 ? <span className='no'>{t}</span> : t,
       title,
-      sortVal: s.currentUnbeatenStreak - s.currentWinlessStreak,
+      sortVal: -s.currentWinlessStreak,
     };
   }
   if (s.currentUnbeatenStreak > 0) {
