@@ -507,6 +507,7 @@ export async function runBackfill(options: BackfillOptions): Promise<BackfillSum
       const entries = fs.readdirSync(ladderDir, {withFileTypes: true});
       const archivedMonths = new Set<string>();
       const memberPaths: string[] = [];
+      let membersChanged = false;
 
       for (const entry of entries) {
         if (entry.isFile() && /^\d{4}-\d{2}\.tar\.zst$/.test(entry.name)) {
@@ -515,7 +516,10 @@ export async function runBackfill(options: BackfillOptions): Promise<BackfillSum
           const changed = rewriteTarZstArchive(
             p, ladderId, localMatches, vpsMatches, preset, dryRun, summary
           );
-          if (changed) log(`Rewrote ${ladderId}/${entry.name}`);
+          if (changed) {
+            membersChanged = true;
+            log(`Rewrote ${ladderId}/${entry.name}`);
+          }
           memberPaths.push(p);
         }
       }
@@ -529,7 +533,10 @@ export async function runBackfill(options: BackfillOptions): Promise<BackfillSum
             const changed = rewriteTarZstArchive(
               p, ladderId, localMatches, vpsMatches, preset, dryRun, summary
             );
-            if (changed) log(`Rewrote ${ladderId}/${entry.name}/${f}`);
+            if (changed) {
+              if (!archivedMonths.has(entry.name)) membersChanged = true;
+              log(`Rewrote ${ladderId}/${entry.name}/${f}`);
+            }
             if (!archivedMonths.has(entry.name)) memberPaths.push(p);
           }
         } else if (entry.isDirectory() && /^\d{4}-\d{2}-\d{2}$/.test(entry.name)) {
@@ -543,14 +550,25 @@ export async function runBackfill(options: BackfillOptions): Promise<BackfillSum
 
       const flatArchive = path.join(ladderDir, `${ladderId}-logs.tar.zst`);
       if (fs.existsSync(flatArchive) && memberPaths.length > 0) {
-        memberPaths.sort();
-        if (!dryRun) {
-          const origMode = fs.statSync(flatArchive).mode;
-          await archive.mergeTarZst(memberPaths, flatArchive, {preset});
-          preserveFileMode(flatArchive, origMode);
+        let needsRebuild = membersChanged;
+        if (!needsRebuild) {
+          try {
+            const stats = await archive.verifyTarZstEntries(flatArchive);
+            if (stats.logEntries < stats.entries) needsRebuild = true;
+          } catch {
+            needsRebuild = true;
+          }
         }
-        summary.flatArchivesRebuilt++;
-        log(`Rebuilt flat archive ${ladderId}/${ladderId}-logs.tar.zst`);
+        if (needsRebuild) {
+          memberPaths.sort();
+          if (!dryRun) {
+            const origMode = fs.statSync(flatArchive).mode;
+            await archive.mergeTarZst(memberPaths, flatArchive, {preset});
+            preserveFileMode(flatArchive, origMode);
+          }
+          summary.flatArchivesRebuilt++;
+          log(`Rebuilt flat archive ${ladderId}/${ladderId}-logs.tar.zst`);
+        }
       }
     }
   }

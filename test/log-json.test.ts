@@ -499,6 +499,7 @@ describe('PS .log.json battle logs, inputLog replay, and backfill', () => {
       });
       expect(second.entriesConverted).toBe(0);
       expect(second.archivesRewritten).toBe(0);
+      expect(second.flatArchivesRebuilt).toBe(0);
       expect(second.looseLogsConverted).toBe(0);
       expect(second.publicLogsConverted).toBe(0);
       expect(second.entriesAlreadyJson).toBe(6);
