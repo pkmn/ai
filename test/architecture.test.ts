@@ -287,4 +287,18 @@ describe('repository architecture invariants', () => {
     }
     expect(violations).toEqual([]);
   });
+
+  test('config/nginx.conf quotes regexes containing brace quantifiers', () => {
+    const conf = fs.readFileSync(root('config', 'nginx.conf'), 'utf8');
+    const lines = conf.split('\n');
+    const unquotedBraceLines: string[] = [];
+    for (let i = 0; i < lines.length; i++) {
+      const trimmed = lines[i].trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+      if (/(?:^|\s)~\*?\s*[^"'\s]*\{\d/.test(trimmed)) {
+        unquotedBraceLines.push(`line ${i + 1}: ${trimmed}`);
+      }
+    }
+    expect(unquotedBraceLines).toEqual([]);
+  });
 });
