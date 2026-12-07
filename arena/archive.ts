@@ -288,7 +288,6 @@ interface TarWalkHandlers {
     paxPath?: string
   ) => void | Promise<void>;
   onPayloadChunk: (chunk: Buffer) => Promise<void>;
-  onEntryEnd?: () => void | Promise<void>;
 }
 
 async function walkTarZst(archivePath: string, handlers: TarWalkHandlers): Promise<void> {
@@ -327,7 +326,6 @@ async function walkTarZst(archivePath: string, handlers: TarWalkHandlers): Promi
       }
       if (handlers.onHeader) await handlers.onHeader(hdr, typeFlag, size, paxPath);
       if (paddedSize > 0) await reader.pipeExact(paddedSize, handlers.onPayloadChunk);
-      if (handlers.onEntryEnd) await handlers.onEntryEnd();
     }
   } finally {
     dec.destroy();
@@ -489,162 +487,6 @@ export async function mergeTarZst(
     compressor.destroy();
     await donePromise;
     fs.rmSync(tmpPath, {force: true});
-    throw err;
-  }
-}
-
-export async function transformTarZst(
-  archivePath: string,
-  transform: (entry: TarEntryInput) => TarEntryInput | undefined,
-  opts: {preset?: CompressionPreset; dryRun?: boolean} = {}
-): Promise<boolean> {
-  const dryRun = Boolean(opts.dryRun);
-  let tmpPath: string | undefined;
-  let compressor: zlib.ZstdCompress | undefined;
-  let donePromise: Promise<void> | undefined;
-  let pipelineErr: Error | undefined;
-
-  const ensureWriter = () => {
-    if (dryRun || compressor) return;
-    fs.mkdirSync(path.dirname(archivePath), {recursive: true});
-    tmpPath = `${archivePath}.tmp.${process.pid}.${Date.now()}`;
-    compressor = zlib.createZstdCompress({params: zstdParams(opts.preset ?? 'solid')});
-    const outStream = fs.createWriteStream(tmpPath);
-    donePromise = stream.promises.pipeline(compressor, outStream).catch(err => {
-      pipelineErr = err instanceof Error ? err : new Error(String(err));
-    });
-  };
-
-  const writeOut = async (chunk: Buffer): Promise<void> => {
-    if (dryRun || chunk.length === 0) return;
-    ensureWriter();
-    if (pipelineErr !== undefined) throw pipelineErr;
-    const comp = compressor!;
-    if (comp.destroyed) throw new Error(`Archive output stream closed: ${archivePath}`);
-    if (!comp.write(chunk)) {
-      await new Promise<void>((resolve, reject) => {
-        const onDrain = () => {
-          cleanup();
-          resolve();
-        };
-        const onError = (err: Error) => {
-          cleanup();
-          reject(err);
-        };
-        const onClose = () => {
-          cleanup();
-          reject(pipelineErr ?? new Error(`Archive output stream closed: ${archivePath}`));
-        };
-        const cleanup = () => {
-          comp.off('drain', onDrain);
-          comp.off('error', onError);
-          comp.off('close', onClose);
-        };
-        comp.once('drain', onDrain);
-        comp.once('error', onError);
-        comp.once('close', onClose);
-      });
-    }
-  };
-
-  let changed = false;
-  let pendingPax: Array<{hdr: Buffer; paxBuf: Buffer}> = [];
-  let curFile: {
-    hdr: Buffer;
-    name: string;
-    size: number;
-    mtimeSeconds: number;
-    chunks: Buffer[];
-    pax: Array<{hdr: Buffer; paxBuf: Buffer}>;
-  } | undefined;
-
-  try {
-    await walkTarZst(archivePath, {
-      onPax: (hdr, paxBuf) => {
-        pendingPax.push({hdr, paxBuf});
-      },
-      onHeader: async (hdr, typeFlag, size, paxPath) => {
-        const pax = pendingPax;
-        pendingPax = [];
-        if (typeFlag === '0') {
-          curFile = {
-            hdr,
-            name: readTarEntryName(hdr, paxPath),
-            size,
-            mtimeSeconds: parseTarNumber(hdr, 136, 12),
-            chunks: [],
-            pax,
-          };
-          return;
-        }
-        curFile = undefined;
-        for (const p of pax) {
-          await writeOut(p.hdr);
-          await writeOut(p.paxBuf);
-        }
-        await writeOut(hdr);
-      },
-      onPayloadChunk: async chunk => {
-        if (curFile) {
-          curFile.chunks.push(chunk);
-        } else {
-          await writeOut(chunk);
-        }
-      },
-      onEntryEnd: async () => {
-        if (!curFile) return;
-        const file = curFile;
-        curFile = undefined;
-        const raw = file.chunks.length === 1
-          ? file.chunks[0]
-          : Buffer.concat(file.chunks);
-        const data = raw.subarray(0, file.size);
-        const next = transform({
-          name: file.name,
-          data,
-          mtimeSeconds: file.mtimeSeconds,
-        });
-        if (next) {
-          changed = true;
-          if (!dryRun) {
-            await writeOut(encodeTarHeader(next.name, next.data.length, next.mtimeSeconds));
-            if (next.data.length > 0) await writeOut(next.data);
-            const rem = next.data.length % TAR_BLOCK;
-            if (rem !== 0) await writeOut(Buffer.alloc(TAR_BLOCK - rem));
-          }
-        } else if (!dryRun) {
-          for (const p of file.pax) {
-            await writeOut(p.hdr);
-            await writeOut(p.paxBuf);
-          }
-          await writeOut(file.hdr);
-          if (raw.length > 0) await writeOut(raw);
-        }
-      },
-    });
-
-    if (dryRun || !changed) {
-      if (compressor) {
-        compressor.destroy();
-        await donePromise;
-      }
-      if (tmpPath) fs.rmSync(tmpPath, {force: true});
-      return changed;
-    }
-
-    await writeOut(TAR_EOF);
-    compressor!.end();
-    await donePromise;
-    if (pipelineErr !== undefined) throw pipelineErr;
-    await verifyTarZst(tmpPath!);
-    fs.renameSync(tmpPath!, archivePath);
-    return true;
-  } catch (err) {
-    if (compressor) {
-      compressor.destroy();
-      await donePromise;
-    }
-    if (tmpPath) fs.rmSync(tmpPath, {force: true});
     throw err;
   }
 }
