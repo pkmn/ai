@@ -215,4 +215,31 @@ describe('repository architecture invariants', () => {
     }
     expect(violations).toEqual([]);
   });
+
+  test('exported TypeScript interface properties spell out Millis and Seconds', () => {
+    const violations: string[] = [];
+    for (const file of listTsFiles(SOURCE_DIRS)) {
+      const src = ts.createSourceFile(
+        file,
+        fs.readFileSync(file, 'utf8'),
+        ts.ScriptTarget.Latest,
+        true
+      );
+      for (const stmt of src.statements) {
+        if (!ts.isInterfaceDeclaration(stmt)) continue;
+        const exported = stmt.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword);
+        if (!exported) continue;
+        for (const member of stmt.members) {
+          if (
+            ts.isPropertySignature(member) &&
+            ts.isIdentifier(member.name) &&
+            /(?:Ms|Sec)$/.test(member.name.text)
+          ) {
+            violations.push(`${path.relative(ROOT, file)}: ${stmt.name.text}.${member.name.text}`);
+          }
+        }
+      }
+    }
+    expect(violations).toEqual([]);
+  });
 });
