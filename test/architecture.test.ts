@@ -92,4 +92,10 @@ describe('repository architecture invariants', () => {
     );
     expect(violations).toEqual([]);
   });
+
+  test('git-tracked code and schema filenames never use "bot"', () => {
+    const botPathRe = /(?:^|[/.-])bots?(?:[/.-]|$)/i;
+    const violations = listTrackedFiles().filter(rel => botPathRe.test(rel));
+    expect(violations).toEqual([]);
+  });
 });
