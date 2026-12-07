@@ -2026,7 +2026,7 @@ function renderLadderHtml(opts: {
         id='history'
         className={historyByMode.active.isEmpty || isUpcoming ? 'hide' : undefined}
       >
-        <h3><a href='#history' className='subtle'>History</a></h3>
+        <h2><a href='#history' className='subtle'>History</a></h2>
         {LADDER_VERSION_MODES.map(m => (
           <div
             className={m === 'active' ? 'ver-pane' : 'ver-pane hide'}
@@ -2041,7 +2041,7 @@ function renderLadderHtml(opts: {
         id='matchups'
         className={matchupsByMode.active.isEmpty || isUpcoming ? 'hide' : undefined}
       >
-        <h3><a href='#matchups' className='subtle'>Matchups</a></h3>
+        <h2><a href='#matchups' className='subtle'>Matchups</a></h2>
         {LADDER_VERSION_MODES.map(m => (
           <div
             className={m === 'active' ? 'ver-pane' : 'ver-pane hide'}
@@ -2390,7 +2390,7 @@ function renderArenaHubHtml(opts: {
         {util.raw(blurbHtml)}
       </section>
       <section id='ladders'>
-        <h3><a href='#ladders' className='subtle'>Ladders</a></h3>
+        <h2><a href='#ladders' className='subtle'>Ladders</a></h2>
         <div className='table-wrap'>
           <table className='standings-table hub-ladders'>
             <colgroup>
@@ -2415,7 +2415,7 @@ function renderArenaHubHtml(opts: {
         {stats.renderHubVitals(arenaStats)}
       </section>
       <section id='tournaments'>
-        <h3><a href='#tournaments' className='subtle'>Tournaments</a></h3>
+        <h2><a href='#tournaments' className='subtle'>Tournaments</a></h2>
         {util.raw(tournamentsSummaryHtml)}
       </section>
       <script>{util.raw(bundleClient('client-hub'))}</script>
@@ -2628,7 +2628,7 @@ function renderBattlesPage(opts: {
     <>
       <section id='live'>
         <div className='section-head'>
-          <h3><a href='#live' className='subtle'>Live</a></h3>
+          <h2><a href='#live' className='subtle'>Live</a></h2>
         </div>
         <div className='live-panel' id='live-panel-wrap'>
           <div id='live-panel'>
@@ -2653,7 +2653,7 @@ function renderBattlesPage(opts: {
       {matchmaking.renderBattlesSection(matchmakingSnapshot, activeSlot)}
       <section id='history'>
         <div className='section-head'>
-          <h3><a href='#history' className='subtle'>History</a></h3>
+          <h2><a href='#history' className='subtle'>History</a></h2>
           <nav aria-label='Format filter'>
             <ul>
               <li>

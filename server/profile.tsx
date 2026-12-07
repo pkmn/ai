@@ -1515,7 +1515,7 @@ function renderTournamentsSection(
   if (entries.length === 0) return undefined;
   return (
     <section id='tournaments'>
-      <h3><a href='#tournaments' className='subtle'>Tournaments</a></h3>
+      <h2><a href='#tournaments' className='subtle'>Tournaments</a></h2>
       <util.PaginatedTable
         head={(
           <tr>
@@ -2529,23 +2529,23 @@ export function renderAgentProfileHtml(opts: {
         <p className='empty-state muted'>No <a href='/arena/'>Arena</a> ladder entries yet.</p>
 
         <section id='versions' className='hide'>
-          <h3><a href='#versions' className='subtle'>Versions</a></h3>
+          <h2><a href='#versions' className='subtle'>Versions</a></h2>
           <p className='empty-state muted'>No versions yet.</p>
         </section>
 
         <section id='pool' className='hide'>
-          <h3><a href='#pool' className='subtle'>Team Pool</a></h3>
+          <h2><a href='#pool' className='subtle'>Team Pool</a></h2>
           <div id='profile-pool' />
         </section>
 
         <section id='matchups' className='hide'>
-          <h3><a href='#matchups' className='subtle'>Head-to-Head</a></h3>
+          <h2><a href='#matchups' className='subtle'>Head-to-Head</a></h2>
           <p className='empty-state muted'>No head-to-head matches yet.</p>
         </section>
 
         <section id='matches' className='hide'>
           <div className='matches-header'>
-            <h3><a href='#matches' className='subtle'>Matches</a></h3>
+            <h2><a href='#matches' className='subtle'>Matches</a></h2>
             <div className='ver-picker'>
               <label htmlFor='opp-select' className='muted'>Opponent</label>
               <select id='opp-select' className='min-select' aria-label='Opponent'>
@@ -2769,18 +2769,18 @@ export function renderAgentProfileHtml(opts: {
       {tournamentsSection}
 
       <section id='versions'>
-        <h3><a href='#versions' className='subtle'>Versions</a></h3>
+        <h2><a href='#versions' className='subtle'>Versions</a></h2>
         {defaultBundle.versionsPane}
       </section>
 
       <section id='pool' className={initialData.pool.all ? undefined : 'hide'}>
-        <h3><a href='#pool' className='subtle'>Team Pool</a></h3>
+        <h2><a href='#pool' className='subtle'>Team Pool</a></h2>
         <div id='profile-pool'>{util.raw(initialData.pool.all)}</div>
       </section>
 
       <section id='matchups' className={defaultBundle.matchupsEmpty ? 'hide' : undefined}>
         <div className='matches-header'>
-          <h3><a href='#matchups' className='subtle'>Head-to-Head</a></h3>
+          <h2><a href='#matchups' className='subtle'>Head-to-Head</a></h2>
           <div
             id='cmp-picker'
             className={initialData.hasCompare ? 'ver-picker' : 'ver-picker hide'}
@@ -2797,7 +2797,7 @@ export function renderAgentProfileHtml(opts: {
 
       <section id='matches'>
         <div className='matches-header'>
-          <h3><a href='#matches' className='subtle'>Matches</a></h3>
+          <h2><a href='#matches' className='subtle'>Matches</a></h2>
           <div className='ver-picker'>
             <label htmlFor='opp-select' className='muted'>Opponent</label>
             <select id='opp-select' className='min-select' aria-label='Opponent'>

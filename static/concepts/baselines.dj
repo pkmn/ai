@@ -2,43 +2,43 @@ No state eval beyond reducing HP of opponent, best matchup implicitly considers
 own HP vs opponents and multiple turns even though incredibly limited. Beyond is
 actual search
 
-### Agents
+## Agents
 
-#### $`RandomPlayer`
-
-TODO
-
-##### $`RandomAttack`
+### $`RandomPlayer`
 
 TODO
 
-#### $`MaxDamagePlayer`
+#### $`RandomAttack`
+
+TODO
+
+### $`MaxDamagePlayer`
 
 TODO (favors HO)
 - needs a model (full in stats for opponent, use randbats heuristic of 85 evs or
 252 evs depending on gen)
 - potentially need ability (Heatproof), item (AV)
 
-##### $`MaxBasePower`
+#### $`MaxBasePower`
 
 TODO
 
-##### $`MaxSimplifiedDamage`
+#### $`MaxSimplifiedDamage`
 
 TODO
 
-##### $`MaxEstimatedDamage`
+#### $`MaxEstimatedDamage`
 
 TODO
 
-#### $`BestMatchupPlayer`
+### $`BestMatchupPlayer`
 
 (favors Bulky Offense, can play HO)
 - switch if can take expected hit and KO faster than can be KOed
 - really needs some sort of opponent model
 - needs to extend model further than MDP to include potential moves
 
-### Enchancements
+## Enchancements
 
 (compare benefit)
 

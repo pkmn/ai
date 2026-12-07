@@ -3562,7 +3562,7 @@ export function renderArenaPage(opts: {
 
       <section id='throughput'>
         <div className='section-head'>
-          <h3><a href='#throughput' className='subtle'>Throughput</a></h3>
+          <h2><a href='#throughput' className='subtle'>Throughput</a></h2>
           <div className='stats-controls'>
             <nav className='inline-nav' aria-label='Throughput metric'>
               <ul>
@@ -3617,7 +3617,7 @@ export function renderArenaPage(opts: {
       </section>
 
       <section id='ladders'>
-        <h3><a href='#ladders' className='subtle'>Ladders</a></h3>
+        <h2><a href='#ladders' className='subtle'>Ladders</a></h2>
         <div className='table-wrap'>
           <table className='standings-table stats-table' id='stats-ladders-table'>
             <thead>
@@ -3730,7 +3730,7 @@ export function renderArenaPage(opts: {
 
       {data.endings.length > 0 && (
         <section id='endings'>
-          <h3><a href='#endings' className='subtle'>Endings</a></h3>
+          <h2><a href='#endings' className='subtle'>Endings</a></h2>
           <div className='endings-bar' role='img' aria-label='Game endings distribution'>
             {data.endings.map(e => (
               <span
@@ -3759,7 +3759,7 @@ export function renderArenaPage(opts: {
       {(data.highlightsByScope.all?.length ?? 0) > 0 && (
         <section id='records'>
           <div className='section-head'>
-            <h3><a href='#records' className='subtle'>Records</a></h3>
+            <h2><a href='#records' className='subtle'>Records</a></h2>
             <nav className='inline-nav' aria-label='Match records ladder filter'>
               <ul>
                 <li>
@@ -3806,7 +3806,7 @@ export function renderArenaPage(opts: {
 
       <section id='agents'>
         <div className='section-head'>
-          <h3><a href='#agents' className='subtle'>Agents</a></h3>
+          <h2><a href='#agents' className='subtle'>Agents</a></h2>
           <div className='stats-controls'>
             <nav className='inline-nav' aria-label='Agent stats view'>
               <ul>

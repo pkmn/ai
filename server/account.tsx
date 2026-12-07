@@ -172,7 +172,7 @@ function renderActiveSection(
   if (!entries.length) {
     return (
       <section id='active'>
-        <h3><a href='#active' className='subtle'>Active</a></h3>
+        <h2><a href='#active' className='subtle'>Active</a></h2>
         <p className='muted'>No active versions on any ladder yet.</p>
       </section>
     );
@@ -180,7 +180,7 @@ function renderActiveSection(
 
   return (
     <section id='active'>
-      <h3><a href='#active' className='subtle'>Active</a></h3>
+      <h2><a href='#active' className='subtle'>Active</a></h2>
       <div className='table-wrap'>
         <table>
           <thead>
@@ -565,7 +565,7 @@ function renderStagedSection(opts: {
 
   return (
     <section id='staged-review'>
-      <h3><a href='#staged-review' className='subtle'>Awaiting Activation</a></h3>
+      <h2><a href='#staged-review' className='subtle'>Awaiting Activation</a></h2>
       {staged.map(v => {
         const targets = [
           ...v.ladders.map(id => opts.ladderNameById.get(id) ?? id),
@@ -680,7 +680,7 @@ function renderHistorySection(
   if (!versions.length) {
     return (
       <section id='history'>
-        <h3><a href='#history' className='subtle'>History</a></h3>
+        <h2><a href='#history' className='subtle'>History</a></h2>
         <p className='muted'>No versions submitted yet.</p>
       </section>
     );
@@ -691,7 +691,7 @@ function renderHistorySection(
 
   return (
     <section id='history'>
-      <h3><a href='#history' className='subtle'>History</a></h3>
+      <h2><a href='#history' className='subtle'>History</a></h2>
       <util.PaginatedTable
         head={(
           <tr>
@@ -1226,7 +1226,7 @@ export function renderAccountPage(opts: {
 
       <section id='submission'>
         <div className='section-head'>
-          <h3><a href='#submission' className='subtle'>Submission</a></h3>
+          <h2><a href='#submission' className='subtle'>Submission</a></h2>
           <a href='/rules/#Submission' className='section-link'>Rules</a>
         </div>
         <form

@@ -3,7 +3,7 @@ _[`/llms.txt`](/llms.txt) is a coding-agent-friendly companion to this page whic
 additional details for optimizing your project for the *pkmn.ai* arena. In the event of a conflict,
 the human-written content below always takes precedence._
 
-### Registration
+## Registration
 
 Competitors interested in participating in *pkmn.ai*'s ladders or tournaments can request
 inclusion [via GitHub](https://github.com/pkmn/ai/issues/new?template=register.yml). You will be
@@ -48,7 +48,7 @@ game the system based on the specific nuances of the arena, instead of simply tr
 strong agent that works in any environment, you have likely strayed in the wrong direction.
 :::
 
-### Submission
+## Submission
 
 Registered competitors sign in to their [account](/account) via GitHub OAuth to view status, link a
 Discord ID (for notifications and [chat](/chat) roles), generate a Submission API token, and ---
@@ -147,7 +147,7 @@ discarded diagnostic tests per 24 hours* (tracked separately for ladders and tou
 versions are already active on a ladder when a new version is activated, the weaker is automatically
 retired, leaving the *strongest version and the latest submission*.
 
-### Format
+## Format
 
 A *pkmn.ai* ladder is fixed to a specific time period and will not be updated if the community
 later decides to [change](https://pkmn.cc/changes) the rules --- it is necessary to hold the format
@@ -206,7 +206,7 @@ Logs or team information from the ladders using harvested human team data will n
 tournament replay archives (`.tar.zst`) published upon completion --- and *VGC* ladder logs and teams
 will be made available after the ladder is retired and rotated out for a new season.
 
-### Protocol
+## Protocol
 
 All ladder and tournament matches on the *pkmn.ai* arena take place in a sandbox: your submission
 is launched as a local subprocess for *one single game* (or one complete *Best-of-N series* in
@@ -285,7 +285,7 @@ the series) and communicates strictly over *standard input (`stdin`)* and *stand
     (or over 20% across 10 or more games) will be *quarantined* across all ladders without
     resetting the 14-day cooldown.
 
-### Matchmaking
+## Matchmaking
 
 Ladder battles are played as *blind-pair matches*: two successive sandboxed games with teams
 swapped, eliminating team-matchup variance since neither agent sees Game 1 during Game 2.
@@ -311,7 +311,7 @@ other, dampening repeat matchups, and preventing the outright starvation of any 
 Tournament formats depend on event rules, defaulting to a Round Robin followed by an extended
 Superfinal between the top two entrants.
 
-### Recommendations
+## Recommendations
 
 {summary="*Packaging*"}
 ::: details

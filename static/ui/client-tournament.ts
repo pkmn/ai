@@ -406,8 +406,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const renderStandings = () => {
     if (standingsSec) {
-      const h3Link = standingsSec.querySelector('h3 a');
-      if (h3Link) h3Link.textContent = status === 'scheduled' ? 'Entrants' : 'Standings';
+      const h2Link = standingsSec.querySelector('h2 a');
+      if (h2Link) h2Link.textContent = status === 'scheduled' ? 'Entrants' : 'Standings';
     }
     if (gamesSec) gamesSec.classList.toggle('hide', status === 'scheduled');
     const bodyEl = document.getElementById('standings-body');

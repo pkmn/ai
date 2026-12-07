@@ -211,10 +211,10 @@ const ProjectCard = ({project, bibliography, arenaInfo}: {
     data-active={inactive ? undefined : 'true'}
     data-arena={isArena ? 'true' : undefined}
   >
-    <h3>
+    <h2>
       <a href={`#${id}`} className='subtle'>{title}</a>
       {project.site && <a href={project.site} className='subtle'>{raw(EXT_ICON)}</a>}
-    </h3>
+    </h2>
     <table>
       {renderProjectCompanyRow(project)}
       {project.paper && (() => {
@@ -366,7 +366,7 @@ export function page(
       .description { text-align: center; }
       .arena-agent { white-space: nowrap; }
       td:first-child { width: 8ch; }
-      h3 svg {
+      h2 svg {
         display: inline-block;
         width: 0.7em;
         height: 0.7em;

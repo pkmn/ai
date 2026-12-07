@@ -13,7 +13,7 @@ main {
   padding: 2ch;
 }
 
-h3 {
+h2 {
   margin: 1.75rem 0 0.6rem;
   font-size: 1.15em;
 }
@@ -27,7 +27,7 @@ h3 {
   margin: 1.75rem 0 0.6rem;
 }
 
-.section-head h3 {
+.section-head h2 {
   margin: 0;
 }
 

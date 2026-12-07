@@ -2760,21 +2760,21 @@ export function renderTournamentPage(opts: {
       </section>
 
       <section id='standings'>
-        <h3>
+        <h2>
           <a href='#standings' className='subtle'>
             {t.status === 'scheduled' ? 'Entrants' : 'Standings'}
           </a>
-        </h3>
+        </h2>
         {standingsNode}
       </section>
 
       <section id='crosstable' className={crossRes.isEmpty ? 'hide' : undefined}>
-        <h3><a href='#crosstable' className='subtle'>Crosstable</a></h3>
+        <h2><a href='#crosstable' className='subtle'>Crosstable</a></h2>
         {crossRes.node}
       </section>
 
       <section id='games' className={t.status === 'scheduled' ? 'hide' : undefined}>
-        <h3><a href='#games' className='subtle'>{isMultiGame ? 'Matches' : 'Games'}</a></h3>
+        <h2><a href='#games' className='subtle'>{isMultiGame ? 'Matches' : 'Games'}</a></h2>
         {gamesNode}
       </section>
 

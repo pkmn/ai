@@ -46,6 +46,12 @@ main img {
   font-size: 0.9em;
 }
 
+#projects > h2 {
+  margin: 0.33em 0;
+  font-size: 2em;
+  text-decoration: underline;
+}
+
 #wiki-nav {
   margin-top: auto;
   padding-top: 2rem;

@@ -651,7 +651,7 @@ function renderSurveyPage(params: RenderSurveyPageParams): string {
         <aside className='survey-key' aria-label='Survey key'>
           <div className='survey-key-grid'>
             <div>
-              <h4>Interest</h4>
+              <h2>Interest</h2>
               <ul>
                 <li>
                   <strong>Not Interested</strong> — not planning to target this format
@@ -670,7 +670,7 @@ function renderSurveyPage(params: RenderSurveyPageParams): string {
               </ul>
             </div>
             <div>
-              <h4>Modifiers</h4>
+              <h2>Modifiers</h2>
               <ul>
                 {MODIFIERS.map(m => (
                   <li>
@@ -684,7 +684,7 @@ function renderSurveyPage(params: RenderSurveyPageParams): string {
 
         {FORMAT_GROUPS.map(group => (
           <>
-            <h3>{group.title}</h3>
+            <h2>{group.title}</h2>
             <div className='table-wrap'>
               <table className='survey-table'>
                 <thead>

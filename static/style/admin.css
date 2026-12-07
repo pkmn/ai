@@ -13,17 +13,17 @@ main {
   padding: 2ch;
 }
 
-h3 {
+h2 {
   margin: 1.75rem 0 0.6rem;
   font-size: 1.15em;
 }
 
-h4 {
+h3 {
   margin: 0.9rem 0 0.4rem;
   font-size: 0.95em;
 }
 
-h4:first-child {
+h3:first-child {
   margin-top: 0;
 }
 
@@ -182,7 +182,7 @@ tr.ladder-row.expanded .row-toggle {
   margin: 1.75rem 0 0.6rem;
 }
 
-.section-head h3 {
+.section-head h2 {
   margin: 0;
 }
 

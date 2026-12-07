@@ -1136,7 +1136,7 @@ function renderSystemSection(
   return (
     <section id='system'>
       <div className='section-head'>
-        <h3><a href='#system' className='subtle'>System</a></h3>
+        <h2><a href='#system' className='subtle'>System</a></h2>
       </div>
       <div
         id='system-cards'
@@ -1986,7 +1986,7 @@ function renderLaddersSection(opts: {
   return (
     <section id='ladders'>
       <div className='section-head'>
-        <h3><a href='#ladders' className='subtle'>Ladders</a></h3>
+        <h2><a href='#ladders' className='subtle'>Ladders</a></h2>
         <span id='ladders-total' className='section-meta muted'>
           {renderLaddersMeta(matches24h, totalMatches, slotP1)}
         </span>
@@ -2076,7 +2076,7 @@ function renderProjectDetailPanel(
 
       {entries.length > 0 && (
         <div>
-          <h4>Ladders</h4>
+          <h3>Ladders</h3>
           <div className='table-wrap'>
             <table className='sub-table'>
               <thead>
@@ -2193,7 +2193,7 @@ function renderProjectDetailPanel(
 
       {tournaments.length > 0 && (
         <div>
-          <h4>Tournaments</h4>
+          <h3>Tournaments</h3>
           <div className='table-wrap'>
             <table className='sub-table'>
               <thead>
@@ -2265,9 +2265,9 @@ function renderProjectDetailPanel(
       )}
 
       <div>
-        <h4>
+        <h3>
           History ({versions.length > 15 ? `latest 15 of ${versions.length}` : versions.length})
-        </h4>
+        </h3>
         {versions.length === 0 ? (
           <p className='muted'>No versions submitted yet.</p>
         ) : (
@@ -2516,7 +2516,7 @@ function renderWikiEditRows(edits: wiki.RecentEdit[]): util.Html {
 function renderWikiEditsSection(edits: wiki.RecentEdit[], total: number): util.Child {
   return (
     <section id='wiki'>
-      <h3><a href='#wiki' className='subtle'>Wiki</a></h3>
+      <h2><a href='#wiki' className='subtle'>Wiki</a></h2>
       {total === 0 ? (
         <p className='muted'>No wiki edits yet.</p>
       ) : (
@@ -2859,9 +2859,9 @@ function renderRegistrationsInner(
   return (
     <>
       <div className='section-head'>
-        <h3>
+        <h2>
           <a href='#registrations' className='subtle'>Registrations ({count})</a>
-        </h3>
+        </h2>
         {checkedAt !== undefined && (
           <span className='section-meta muted' {...checkedAttrs}>
             Checked <span id='admin-reg-age'>{formatAge(now - checkedAt)} ago</span>
@@ -3124,9 +3124,9 @@ function renderSmokeQueueInner(opts: {
 
   return (
     <>
-      <h3>
+      <h2>
         <a href='#smoke-queue' className='subtle'>Smoke Queue ({total})</a>
-      </h3>
+      </h2>
       {total === 0 ? (
         <p className='muted'>No smoke tests queued or running.</p>
       ) : (
@@ -3222,11 +3222,11 @@ export function renderAdminPage(opts: {
 
       <section id='projects'>
         <div className='section-head'>
-          <h3>
+          <h2>
             <a href='#projects' className='subtle'>
               Projects (<span id='projects-total'>{snapshot.totalAgents}</span>)
             </a>
-          </h3>
+          </h2>
           {renderProjectsMeta(snapshot.submissions)}
         </div>
         {snapshot.totalAgents === 0 ? (

@@ -1952,7 +1952,7 @@ describe('tournament SSR views', () => {
       );
 
       const tourney4Html = await h.getText('/arena/tournaments/4/');
-      expect(tourney4Html).toContain('<h3><a href="#games" class="subtle">Matches</a></h3>');
+      expect(tourney4Html).toContain('<h2><a href="#games" class="subtle">Matches</a></h2>');
       expect(tourney4Html).toContain('<th>Match</th>');
       expect(tourney4Html).toContain('<strong>2</strong>–1');
       expect(tourney4Html).toContain('class="battle-detail-grid bo3-grid"');
@@ -6018,7 +6018,7 @@ describe('navigation cross-links', () => {
       '<p class="ladder-battles">' +
       '<a href="/arena/battles/?ladder=gen1ou20261109#history" class="subtle">Battles →</a></p>'
     );
-    expect(ladderHtml).not.toContain('<h3 id="battles">');
+    expect(ladderHtml).not.toContain('<h2 id="battles">');
     expect(ladderHtml).not.toContain('class="heading-arrow"');
     const standingsIdx = ladderHtml.indexOf('id="standings"');
     const linkIdx = ladderHtml.indexOf('class="ladder-battles"');
@@ -6128,7 +6128,7 @@ describe('navigation cross-links', () => {
   test('renders dedicated tournaments history table on /projects/:slug/', async () => {
     const profileHtml = await h.getText('/projects/alpha/');
     expect(profileHtml).toContain('<section id="tournaments">');
-    expect(profileHtml).toContain('<h3><a href="#tournaments" class="subtle">Tournaments</a></h3>');
+    expect(profileHtml).toContain('<h2><a href="#tournaments" class="subtle">Tournaments</a></h2>');
     expect(profileHtml.indexOf('<section id="tournaments">'))
       .toBeLessThan(profileHtml.indexOf('<section id="versions">'));
     expect(profileHtml).toContain('href="/arena/tournaments/1/"');

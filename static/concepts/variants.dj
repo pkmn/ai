@@ -6,7 +6,7 @@ into three broad categories --- those which reduce the [scope of the game](#Game
 which [increase the amount of information](#Information) revealed, and those which pare down the
 state space through arbitrary [restrictions](#Restrictions).
 
-### Game
+## Game
 
 As [detailed in the glossary](/glossary#game), the _game_ of competitive Pokémon is made up of a
 couple mostly orthogonal components --- _i.e._, [team-building](/glossary#team-building) and
@@ -14,7 +14,7 @@ couple mostly orthogonal components --- _i.e._, [team-building](/glossary#team-b
 components are treated separately, as attempting to solve competitive Pokémon as a whole approaches
 [general-game playing](https://en.wikipedia.org/wiki/General_game_playing) in terms of difficulty.
 
-### Information
+## Information
 
 Revealing information which is usually hidden or unknown can prove quite effective at making solving
 competitive Pokémon tractable, though care must be taken as doing so can dramatically impact the
@@ -52,7 +52,7 @@ nature of the game:
 Note that the preceding options aren't necessarily always mutually exclusive --- modifications can
 be combined to produce different potentially interesting gameplay variants.
 
-### Restrictions
+## Restrictions
 
 Some of the biggest reductions in [information set](/glossary#information-set) size can be obtained
 through restrictions on the rules involved with team-building:

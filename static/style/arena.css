@@ -24,7 +24,7 @@ main {
   padding: 2ch;
 }
 
-h3 {
+h2 {
   margin: 1.75rem 0 0.6rem;
   font-size: 1.15em;
 }
@@ -402,7 +402,7 @@ main > #live:first-child .section-head {
   margin-top: 0.4rem;
 }
 
-.section-head h3 {
+.section-head h2 {
   margin: 0;
 }
 
