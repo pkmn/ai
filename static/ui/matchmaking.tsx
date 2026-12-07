@@ -252,14 +252,14 @@ export function renderPairRow(opts: {
           <>
             {' '}
             <span
-              className='warn'
+              className='guard-tag'
               title={
                 p.guardReason === 'ranked'
                   ? 'Both entrants are already ranked while this ladder is settling'
                   : 'Two 0-match newcomers are not paired while played entrants exist'
               }
             >
-              {p.guardReason === 'ranked' ? 'ranked' : '0m'}
+              {p.guardReason === 'ranked' ? 'ranked' : 'unplayed'}
             </span>
           </>
         ) : undefined}

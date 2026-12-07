@@ -22,6 +22,7 @@ import * as wiki from '../server/wiki';
 import {syncStaticLiveBanner} from '../static/build';
 import * as battlesUi from '../static/ui/battles';
 import * as fmt from '../static/ui/format';
+import * as matchmakingUi from '../static/ui/matchmaking';
 import * as util from '../static/util';
 import {Fragment, h as jsx, raw, root} from '../static/util';
 import {hashTeam} from '../teams';
@@ -8208,6 +8209,43 @@ describe('context-aware profile ladder deep links', () => {
         hubJson.archivedLadders.find(l => l.id === rbyId)?.settlingEta?.estimatedAt
       ).toBeGreaterThan(now);
     });
+  });
+
+  test('renders neutral guard-tag badges for guarded matchmaking pairs', () => {
+    const basePair: ratings.ScoredPair = {
+      agentI: 0,
+      agentJ: 1,
+      info: 7.0,
+      focus: 1.5,
+      repeat: 0.3,
+      residency: 1.0,
+      score: 0,
+      pairMatches: 20,
+      seDiffElo: 30,
+      variance: 0.42,
+      guarded: true,
+      guardReason: 'ranked',
+    };
+    const rankedHtml = String(matchmakingUi.renderPairRow({
+      rankNum: 1,
+      agentA: {name: 'Alpha', version: '1.0'},
+      agentB: {name: 'Beta', version: '1.0'},
+      diffElo: 50,
+      pair: basePair,
+    }));
+    const coldHtml = String(matchmakingUi.renderPairRow({
+      rankNum: 2,
+      agentA: {name: 'Gamma', version: '1.0'},
+      agentB: {name: 'Beta', version: '1.0'},
+      diffElo: 120,
+      pair: {...basePair, pairMatches: 0, guardReason: 'newcomer'},
+    }));
+    expect(rankedHtml).toContain('class="guard-tag"');
+    expect(rankedHtml).toContain('>ranked</span>');
+    expect(rankedHtml).not.toContain('class="warn">ranked');
+    expect(coldHtml).toContain('class="guard-tag"');
+    expect(coldHtml).toContain('>unplayed</span>');
+    expect(coldHtml).not.toContain('>0m<');
   });
 });
 
