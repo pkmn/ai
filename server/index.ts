@@ -291,14 +291,14 @@ export function createServerApp(options: ServerAppOptions): ServerAppHandle {
   const gatedStaticWare: Middleware = (req, res, next) => {
     const [pathname, query] = (req.url ?? '/').split('?');
     const ladderAssetMatch = /^\/arena\/ladders\/([^/]+)\/([^/]+)$/.exec(pathname);
-    if (ladderAssetMatch && /(?:\.tar\.zst|\.log)$/i.test(ladderAssetMatch[2])) {
+    if (ladderAssetMatch && /(?:\.tar\.zst|\.log\.json)$/i.test(ladderAssetMatch[2])) {
       let ladderId = ladderAssetMatch[1];
       try {
         ladderId = decodeURIComponent(ladderId);
       } catch {}
       const ladder = db.getLadder(ladderId);
       const canServe = arena.isLadderPublic(ladder);
-      if (!canServe || (/\.log$/i.test(ladderAssetMatch[2]) && Boolean(query))) {
+      if (!canServe || (/\.log\.json$/i.test(ladderAssetMatch[2]) && Boolean(query))) {
         next();
         return;
       }
@@ -313,7 +313,7 @@ export function createServerApp(options: ServerAppOptions): ServerAppHandle {
       pathname === '/arena/viewer' ||
       pathname.startsWith('/arena/viewer/') ||
       (/^\/arena\/tournaments\/[^/]+\/[^/]+\.tar\.zst$/i.test(pathname)) ||
-      (/^\/arena\/tournaments\/[^/]+\/[^/]+\.log$/i.test(pathname) && !query);
+      (/^\/arena\/tournaments\/[^/]+\/[^/]+\.log\.json$/i.test(pathname) && !query);
     const isNonHtmlAsset = /\.[a-z0-9]{1,8}$/i.test(pathname) && !/\.html?$/i.test(pathname);
     if (!isStaticArenaAsset && (!isNonHtmlAsset || STATIC_HTML_SKIP_RE.test(pathname))) {
       next();

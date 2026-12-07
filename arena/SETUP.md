@@ -411,7 +411,7 @@ curl -fsS https://pkmn.ai/api/live.json | jq '{updatedAt, stale, live}'   # expe
 
 ## Phase 7: GCS (`gs://pkmn-arena`), Nightly Archival & Backups
 
-- `arena/coordinator.ts`: compresses completed past-day `.log` dirs into
+- `arena/coordinator.ts`: compresses completed past-day `.log.json` dirs into
   `/Volumes/Archive/logs/<ladder_id>/<YYYY-MM>/<YYYY-MM-DD>.tar.zst` on UTC rollover and
   stream-merges/uploads flat `<ladder_id>-logs.tar.zst` for `random` and retired `pools` ladders.
 - `arena/scripts/maintenance.sh` (`ai.pkmn.maintenance.plist`, daily `10:00 UTC`): acquires

@@ -3,6 +3,7 @@ import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 
+import {Teams} from '@pkmn/sets';
 import type {PRNGSeed} from '@pkmn/sim';
 
 import {SIM_VERSION} from '../db/ladders';
@@ -11,9 +12,13 @@ import {getTournamentBestOf} from '../db/tournaments';
 import * as arena from '../server/arena';
 import {
   PublicAgentInfo,
+  buildBattleLogJson,
+  computeBattleScoreFromLog,
   filterPlayerProtocolChunk,
   injectAiLogLines,
   parseAgentStdoutLine,
+  rewriteInputLogPlayerNames,
+  serializeBattleLogJson,
 } from '../server/protocol';
 import {GameOutcome} from '../server/ratings';
 import * as sim from '../server/sim';
@@ -102,6 +107,7 @@ export interface SeriesGameResult {
   turns: number;
   endReason: string;
   omniscientLog: string;
+  endData?: sim.BattleEndData;
   p1: GamePlayerStats;
   p2: GamePlayerStats;
 }
@@ -1120,6 +1126,7 @@ export class ConcurrentGame {
       finished: true,
     });
 
+    const endData = this.battle?.getEndData();
     return {
       winner: this.winner,
       outcome,
@@ -1127,6 +1134,7 @@ export class ConcurrentGame {
       turns: this.currentTurn,
       endReason: this.endReason,
       omniscientLog: this.getFullLog(),
+      ...(endData ? {endData} : {}),
       p1: this.buildSingleBattleStats(this.p1, finalHealth.p1),
       p2: this.buildSingleBattleStats(this.p2, finalHealth.p2),
     };
@@ -1396,6 +1404,7 @@ export class ConcurrentGame {
           turns: g.turns,
           endReason: g.endReason,
           omniscientLog: g.omniscientLog,
+          ...(g.endData ? {endData: g.endData} : {}),
           p1: {
             bankSeconds: g.p1.bankSeconds,
             initMillis: g.p1.initMillis,
@@ -2601,9 +2610,55 @@ export class Coordinator {
         const statusUpdate =
           params.finalTournamentStatus ?? (!markedRunning ? 'running' : undefined);
         markedRunning = true;
+        const completedAt = Math.floor(Date.now() / 1000);
+        const gameLogs = res.games.map((gm, idx) => {
+          const roomid = res.games.length === 1 ? params.gameId : `${params.gameId}-g${idx + 1}`;
+          const logLines = gm.omniscientLog
+            ? gm.omniscientLog.replace(/\n$/, '').split('\n')
+            : [];
+          const p1team = gm.endData?.p1team ??
+            (res.p1.teamPacked ? Teams.unpackTeam(res.p1.teamPacked)?.team ?? [] : []);
+          const p2team = gm.endData?.p2team ??
+            (res.p2.teamPacked ? Teams.unpackTeam(res.p2.teamPacked)?.team ?? [] : []);
+          const score: [number, number] = gm.endData?.score ??
+            computeBattleScoreFromLog(logLines, p1team.length, p2team.length);
+          const inputLog = gm.endData
+            ? rewriteInputLogPlayerNames(
+              gm.endData.inputLog,
+              p1Spec.displayName,
+              p2Spec.displayName
+            )
+            : [];
+          const winnerName = gm.outcome === 'W'
+            ? p1Spec.displayName
+            : gm.outcome === 'L'
+              ? p2Spec.displayName
+              : '';
+          return serializeBattleLogJson(
+            buildBattleLogJson({
+              roomid,
+              format: matchFormat,
+              simVersion: tourney.version,
+              seed: gm.endData?.seed ?? String(gm.seed),
+              p1: p1Spec.displayName,
+              p2: p2Spec.displayName,
+              winner: winnerName,
+              turns: gm.endData?.turns ?? gm.turns,
+              p1team,
+              p2team,
+              score,
+              inputLog,
+              log: logLines,
+              p1rating: null,
+              p2rating: null,
+              endReason: gm.endReason,
+              timestamp: completedAt * 1000,
+            })
+          );
+        });
         await this.completeGameWithRetry(tournamentId, {
           table: params.tableNum,
-          logs: res.games.map(gm => gm.omniscientLog),
+          logs: gameLogs,
           ...(statusUpdate ? {tournamentStatus: statusUpdate} : {}),
           game: {
             id: params.gameId,
@@ -2629,7 +2684,7 @@ export class Coordinator {
               p1: gm.p1,
               p2: gm.p2,
             })),
-            completedAt: Math.floor(Date.now() / 1000),
+            completedAt,
           },
         });
         return;

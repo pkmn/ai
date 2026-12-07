@@ -1251,7 +1251,7 @@ describe('Arena SSE streams', () => {
     }
   });
 
-  test('writes game .log files while streaming live tournament standings updates', async () => {
+  test('writes .log.json files while streaming live tournament standings updates', async () => {
     const tourStream = await openPersistentSse(srv.baseUrl, '/api/tournaments/2/stream');
     try {
       await tourStream.waitForEvent('snapshot');
@@ -1281,8 +1281,8 @@ describe('Arena SSE streams', () => {
         },
       });
       expect(gc1.duplicate).toBe(false);
-      expect(gc1.logHref).toBe('/arena/tournaments/2/t2-rr-g1.log');
-      expect(fs.existsSync(path.join(tmpDir, 'arena', 'tournaments', '2', 't2-rr-g1.log')))
+      expect(gc1.logHref).toBe('/arena/tournaments/2/t2-rr-g1.log.json');
+      expect(fs.existsSync(path.join(tmpDir, 'arena', 'tournaments', '2', 't2-rr-g1.log.json')))
         .toBe(true);
 
       const gcEvt = await tourStream.waitForEvent('game-complete');
@@ -1456,16 +1456,19 @@ describe('Arena SSE streams', () => {
       });
       expect(gc.duplicate).toBe(false);
       expect(gc.gameLogHrefs).toEqual([
-        '/arena/tournaments/2/t2-bo3-m1-g1.log',
-        '/arena/tournaments/2/t2-bo3-m1-g2.log',
-        '/arena/tournaments/2/t2-bo3-m1-g3.log',
+        '/arena/tournaments/2/t2-bo3-m1-g1.log.json',
+        '/arena/tournaments/2/t2-bo3-m1-g2.log.json',
+        '/arena/tournaments/2/t2-bo3-m1-g3.log.json',
       ]);
-      expect(fs.existsSync(path.join(tmpDir, 'arena', 'tournaments', '2', 't2-bo3-m1-g1.log')))
-        .toBe(true);
-      expect(fs.existsSync(path.join(tmpDir, 'arena', 'tournaments', '2', 't2-bo3-m1-g2.log')))
-        .toBe(true);
-      expect(fs.existsSync(path.join(tmpDir, 'arena', 'tournaments', '2', 't2-bo3-m1-g3.log')))
-        .toBe(true);
+      expect(
+        fs.existsSync(path.join(tmpDir, 'arena', 'tournaments', '2', 't2-bo3-m1-g1.log.json'))
+      ).toBe(true);
+      expect(
+        fs.existsSync(path.join(tmpDir, 'arena', 'tournaments', '2', 't2-bo3-m1-g2.log.json'))
+      ).toBe(true);
+      expect(
+        fs.existsSync(path.join(tmpDir, 'arena', 'tournaments', '2', 't2-bo3-m1-g3.log.json'))
+      ).toBe(true);
     } finally {
       await tourStream.close();
     }
@@ -2346,8 +2349,8 @@ describe('Arena binary archive uploads', () => {
     const pubDir = path.join(tmpDir, 'arena', 'ladders', 'gen9championsvgc2026regmc');
     const privDir = path.join(tmpDir, 'arena', 'ladders', '.private', 'gen9championsvgc2026regmc');
     expect(fs.existsSync(pubDir)).toBe(false);
-    expect(fs.existsSync(path.join(privDir, 'vgc-0000077a.log'))).toBe(true);
-    expect(fs.existsSync(path.join(privDir, 'vgc-0000077b.log'))).toBe(true);
+    expect(fs.existsSync(path.join(privDir, 'vgc-0000077a.log.json'))).toBe(true);
+    expect(fs.existsSync(path.join(privDir, 'vgc-0000077b.log.json'))).toBe(true);
     const activeDoc = ctrl.getLiveDocument(1_700_000_760);
     expect(activeDoc.recentMatches[0].games[0].logHref).toBeUndefined();
     expect(activeDoc.recentMatches[0].p1.teamLabel).toBe('P1');
@@ -2363,13 +2366,13 @@ describe('Arena binary archive uploads', () => {
     expect(doc.recentMatches[0].p1.teamAuthor).toBe('Foul Play');
     expect(doc.recentMatches[0].p2.teamLabel).toBe('112233445566');
     expect(doc.recentMatches[0].games[0].logHref).toBe(
-      '/arena/ladders/gen9championsvgc2026regmc/vgc-0000077a.log'
+      '/arena/ladders/gen9championsvgc2026regmc/vgc-0000077a.log.json'
     );
     expect(doc.recentMatches[0].games[1].logHref).toBe(
-      '/arena/ladders/gen9championsvgc2026regmc/vgc-0000077b.log'
+      '/arena/ladders/gen9championsvgc2026regmc/vgc-0000077b.log.json'
     );
     expect(fs.existsSync(privDir)).toBe(false);
-    expect(fs.existsSync(path.join(pubDir, 'vgc-0000077a.log'))).toBe(true);
+    expect(fs.existsSync(path.join(pubDir, 'vgc-0000077a.log.json'))).toBe(true);
   });
 
   test('streams live viewer with team labels on settling pools heartbeats', async () => {
@@ -2608,10 +2611,10 @@ describe('Arena binary archive uploads', () => {
 
     const doc = ctrl.getLiveDocument(1_700_000_960);
     expect(doc.recentMatches[0].games[0].logHref).toBe(
-      '/arena/ladders/gen9randombattle20261109/gen9randombattle-0000042a.log'
+      '/arena/ladders/gen9randombattle20261109/gen9randombattle-0000042a.log.json'
     );
     expect(doc.recentMatches[0].games[1].logHref).toBe(
-      '/arena/ladders/gen9randombattle20261109/gen9randombattle-0000042b.log'
+      '/arena/ladders/gen9randombattle20261109/gen9randombattle-0000042b.log.json'
     );
   });
 });
@@ -3116,19 +3119,23 @@ describe('createServerApp production HTTP hardening', () => {
   test('blocks unarchived pools ladder log files from static serving', async () => {
     const logDir = path.join(tmpDir, 'arena', 'ladders', 'gen9championsvgc2026regmc');
     fs.mkdirSync(logDir, {recursive: true});
-    fs.writeFileSync(path.join(logDir, 'vgc-001a.log'), '|player|p1|SecretSet\n', 'utf8');
+    fs.writeFileSync(
+      path.join(logDir, 'vgc-001a.log.json'),
+      JSON.stringify({log: ['|player|p1|SecretSet']}) + '\n',
+      'utf8'
+    );
 
     const handle = createServerApp({db, publicDir: tmpDir, enableDiscord: false});
     const srv = await startTestServer(handle.app);
     try {
       const activeRes = await fetch(
-        `${srv.baseUrl}/arena/ladders/gen9championsvgc2026regmc/vgc-001a.log`
+        `${srv.baseUrl}/arena/ladders/gen9championsvgc2026regmc/vgc-001a.log.json`
       );
       expect(activeRes.status).toBe(404);
 
       db.setLadderStatus('gen9championsvgc2026regmc', 'archived', 1_760_000_500);
       const archivedRes = await fetch(
-        `${srv.baseUrl}/arena/ladders/gen9championsvgc2026regmc/vgc-001a.log`
+        `${srv.baseUrl}/arena/ladders/gen9championsvgc2026regmc/vgc-001a.log.json`
       );
       expect(archivedRes.status).toBe(200);
     } finally {
@@ -5409,7 +5416,7 @@ describe('createServerApp production HTTP hardening', () => {
       );
       expect(res.status).toBe(200);
       expect(
-        fs.existsSync(path.join(tmpDir, 'arena', 'tournaments', '3', 'tour3-g0001-g3.log'))
+        fs.existsSync(path.join(tmpDir, 'arena', 'tournaments', '3', 'tour3-g0001-g3.log.json'))
       ).toBe(true);
     } finally {
       ctrl.close();

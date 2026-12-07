@@ -19,6 +19,7 @@ import * as yaml from 'yaml';
 import * as db from '../db';
 import * as arena from '../server/arena';
 import * as auth from '../server/auth';
+import * as protocol from '../server/protocol';
 import * as ratings from '../server/ratings';
 import * as render from '../server/render';
 import * as teams from '../server/teams';
@@ -3499,14 +3500,71 @@ export class Runner {
     shouldEmitLogs: boolean;
   }): Promise<{matchId: string; archivedLadder: boolean}> {
     const {ladder, matchPayload, game1Log, game2Log, shouldEmitLogs} = opts;
+    const toMockLogJson = (
+      rawLog: string | undefined,
+      suffix: 'a' | 'b',
+      turns: number,
+      endReason: string
+    ): string | undefined => {
+      if (!rawLog) return undefined;
+      if (rawLog.trimStart().startsWith('{')) return rawLog;
+      const lines = rawLog.replace(/\n$/, '').split('\n');
+      let p1 = '';
+      let p2 = '';
+      let winner = '';
+      for (const line of lines) {
+        if (line.startsWith('|player|p1|')) p1 = line.split('|')[3] ?? '';
+        else if (line.startsWith('|player|p2|')) p2 = line.split('|')[3] ?? '';
+        else if (line.startsWith('|win|')) winner = line.slice('|win|'.length).trim();
+      }
+      return protocol.serializeBattleLogJson(
+        protocol.buildBattleLogJson({
+          roomid: `${matchPayload.id}${suffix}`,
+          format: ladder.format,
+          simVersion: ladder.version,
+          seed: matchPayload.seed,
+          p1,
+          p2,
+          winner,
+          turns,
+          p1team: [],
+          p2team: [],
+          score: [0, 0],
+          inputLog: [],
+          log: lines,
+          p1rating: null,
+          p2rating: null,
+          endReason,
+          timestamp: matchPayload.completedAt * 1000,
+        })
+      );
+    };
+    const serializedG1Log = toMockLogJson(
+      game1Log,
+      'a',
+      matchPayload.game1Turns,
+      matchPayload.game1EndReason
+    );
+    const serializedG2Log = toMockLogJson(
+      game2Log,
+      'b',
+      matchPayload.game2Turns,
+      matchPayload.game2EndReason
+    );
     const archivedLadder = this.serverUrl
       ? (await this.getArenaClient().completeMatch({
         match: matchPayload,
-        ...(game1Log ? {game1Log} : {}),
-        ...(game2Log ? {game2Log} : {}),
+        ...(serializedG1Log ? {game1Log: serializedG1Log} : {}),
+        ...(serializedG2Log ? {game2Log: serializedG2Log} : {}),
       })).archivedLadder
       : this.db.recordCompletedMatch({match: matchPayload}).archivedLadder;
-    if (!this.serverUrl && shouldEmitLogs && this.publicDir && game1Log && game2Log) {
+    if (
+      !this.serverUrl &&
+      shouldEmitLogs &&
+      this.publicDir &&
+      serializedG1Log &&
+      serializedG2Log
+    ) {
       const isPublic = archivedLadder || arena.isLadderPublic(ladder);
       if (ladder.team === 'pools' && isPublic) {
         arena.promotePoolsLogs(this.publicDir, ladder.id);
@@ -3515,8 +3573,16 @@ export class Runner {
         ? path.join(this.publicDir, 'arena', 'ladders', ladder.id)
         : path.join(this.publicDir, 'arena', 'ladders', '.private', ladder.id);
       fs.mkdirSync(ladderDir, {recursive: true});
-      fs.writeFileSync(path.join(ladderDir, `${matchPayload.id}a.log`), game1Log, 'utf8');
-      fs.writeFileSync(path.join(ladderDir, `${matchPayload.id}b.log`), game2Log, 'utf8');
+      fs.writeFileSync(
+        path.join(ladderDir, `${matchPayload.id}a.log.json`),
+        serializedG1Log,
+        'utf8'
+      );
+      fs.writeFileSync(
+        path.join(ladderDir, `${matchPayload.id}b.log.json`),
+        serializedG2Log,
+        'utf8'
+      );
     }
     if (archivedLadder) {
       this.syncLadderFileStatuses();
@@ -4585,10 +4651,48 @@ export class Runner {
           completedAt: opts.at,
         };
 
+        const serializedLogs = logs.map((rawLog, idx) => {
+          if (rawLog.trimStart().startsWith('{')) return rawLog;
+          const gm = games[idx];
+          const lines = rawLog.replace(/\n$/, '').split('\n');
+          const roomid = !isMultiGame && logs.length === 1
+            ? opts.gameId
+            : `${opts.gameId}-g${idx + 1}`;
+          const p1team = p1Team ? sim.Teams.unpack(p1Team) ?? [] : [];
+          const p2team = p2Team ? sim.Teams.unpack(p2Team) ?? [] : [];
+          const gmOutcome = gm?.outcome ?? outcome;
+          const winnerName = gmOutcome === 'W'
+            ? p1Ent.agentName
+            : gmOutcome === 'L'
+              ? p2Ent.agentName
+              : '';
+          return protocol.serializeBattleLogJson(
+            protocol.buildBattleLogJson({
+              roomid,
+              format: tour.format,
+              simVersion: tour.version,
+              seed: gm?.seed ?? opts.baseSeed,
+              p1: p1Ent.agentName,
+              p2: p2Ent.agentName,
+              winner: winnerName,
+              turns: gm?.turns ?? 0,
+              p1team,
+              p2team,
+              score: protocol.computeBattleScoreFromLog(lines, p1team.length, p2team.length),
+              inputLog: [],
+              log: lines,
+              p1rating: null,
+              p2rating: null,
+              endReason: gm?.endReason ?? 'win',
+              timestamp: opts.at * 1000,
+            })
+          );
+        });
+
         if (this.serverUrl) {
           await this.getArenaClient().completeTournamentGame(id, {
             game: payload,
-            ...(logs.length > 0 ? {logs} : {}),
+            ...(serializedLogs.length > 0 ? {logs: serializedLogs} : {}),
             table: opts.table,
           });
         } else {
@@ -4596,15 +4700,20 @@ export class Runner {
             ...payload,
             status: 'completed',
           });
-          if (opts.shouldEmitLog && this.publicDir && logs.length > 0) {
+          if (opts.shouldEmitLog && this.publicDir && serializedLogs.length > 0) {
             const tourDir = path.join(this.publicDir, 'arena', 'tournaments', id);
             fs.mkdirSync(tourDir, {recursive: true});
-            fs.writeFileSync(path.join(tourDir, `${opts.gameId}.log`), logs[0], 'utf8');
-            if (isMultiGame) {
-              for (let idx = 0; idx < logs.length; idx++) {
+            if (!isMultiGame && serializedLogs.length === 1) {
+              fs.writeFileSync(
+                path.join(tourDir, `${opts.gameId}.log.json`),
+                serializedLogs[0],
+                'utf8'
+              );
+            } else {
+              for (let idx = 0; idx < serializedLogs.length; idx++) {
                 fs.writeFileSync(
-                  path.join(tourDir, `${opts.gameId}-g${idx + 1}.log`),
-                  logs[idx],
+                  path.join(tourDir, `${opts.gameId}-g${idx + 1}.log.json`),
+                  serializedLogs[idx],
                   'utf8'
                 );
               }

@@ -1934,9 +1934,21 @@ describe('tournament SSR views', () => {
       });
       const t4Dir = path.join(tmpPublic, 'arena', 'tournaments', '4');
       fs.mkdirSync(t4Dir, {recursive: true});
-      fs.writeFileSync(path.join(t4Dir, 'vgc-bo3-0001-g1.log'), '|win|Metamon\n', 'utf8');
-      fs.writeFileSync(path.join(t4Dir, 'vgc-bo3-0001-g2.log'), '|win|Foul Play\n', 'utf8');
-      fs.writeFileSync(path.join(t4Dir, 'vgc-bo3-0001-g3.log'), '|win|Metamon\n', 'utf8');
+      fs.writeFileSync(
+        path.join(t4Dir, 'vgc-bo3-0001-g1.log.json'),
+        '{"log":["|win|Metamon"]}\n',
+        'utf8'
+      );
+      fs.writeFileSync(
+        path.join(t4Dir, 'vgc-bo3-0001-g2.log.json'),
+        '{"log":["|win|Foul Play"]}\n',
+        'utf8'
+      );
+      fs.writeFileSync(
+        path.join(t4Dir, 'vgc-bo3-0001-g3.log.json'),
+        '{"log":["|win|Metamon"]}\n',
+        'utf8'
+      );
 
       const tourney4Html = await h.getText('/arena/tournaments/4/');
       expect(tourney4Html).toContain('<h3><a href="#games" class="subtle">Matches</a></h3>');
@@ -1947,9 +1959,9 @@ describe('tournament SSR views', () => {
       expect(tourney4Html).not.toContain('Seeds:');
       expect(tourney4Html).not.toContain('Seed:');
       expect(tourney4Html).not.toContain('1,2,3,4');
-      expect(tourney4Html).toContain('/arena/tournaments/4/vgc-bo3-0001-g1.log');
-      expect(tourney4Html).toContain('/arena/tournaments/4/vgc-bo3-0001-g2.log');
-      expect(tourney4Html).toContain('/arena/tournaments/4/vgc-bo3-0001-g3.log');
+      expect(tourney4Html).toContain('/arena/tournaments/4/vgc-bo3-0001-g1.log.json');
+      expect(tourney4Html).toContain('/arena/tournaments/4/vgc-bo3-0001-g2.log.json');
+      expect(tourney4Html).toContain('/arena/tournaments/4/vgc-bo3-0001-g3.log.json');
       expect(tourney4Html).toContain('data-total-games="3"');
       expect(tourney4Html).toContain('data-same-seats="1"');
     });
@@ -3249,21 +3261,28 @@ describe('JSON route parity & retired pool archives', () => {
     const randDir = path.join(tmpPublic, 'arena', 'ladders', 'gen9randombattle20261109');
     fs.mkdirSync(randDir, {recursive: true});
     fs.writeFileSync(
-      path.join(randDir, `${recent.id}a.log`),
-      [
-        '|player|p1|Foul Play|1',
-        '|player|p2|Jaxcalibur|2',
-        '|split|p1',
-        '|switch|p1a: Pikachu|Pikachu, L80|210/210',
-        '|switch|p1a: Pikachu|Pikachu, L80|100/100',
-        '|split|p2',
-        '|switch|p2a: Charizard|Charizard, L80|250/250',
-        '|switch|p2a: Charizard|Charizard, L80|100/100',
-        '|win|Foul Play',
-      ].join('\n'),
+      path.join(randDir, `${recent.id}a.log.json`),
+      JSON.stringify({
+        seed: '1,2,3,4',
+        log: [
+          '|player|p1|Foul Play|1',
+          '|player|p2|Jaxcalibur|2',
+          '|split|p1',
+          '|switch|p1a: Pikachu|Pikachu, L80|210/210',
+          '|switch|p1a: Pikachu|Pikachu, L80|100/100',
+          '|split|p2',
+          '|switch|p2a: Charizard|Charizard, L80|250/250',
+          '|switch|p2a: Charizard|Charizard, L80|100/100',
+          '|win|Foul Play',
+        ],
+      }) + '\n',
       'utf8'
     );
-    fs.writeFileSync(path.join(randDir, `${recent.id}b.log`), '|win|Jaxcalibur\n', 'utf8');
+    fs.writeFileSync(
+      path.join(randDir, `${recent.id}b.log.json`),
+      JSON.stringify({seed: '1,2,3,4', log: ['|win|Jaxcalibur']}) + '\n',
+      'utf8'
+    );
     fs.writeFileSync(
       path.join(randDir, 'gen9randombattle20261109-logs.tar.zst'),
       Buffer.from('zst'),
@@ -3275,25 +3294,30 @@ describe('JSON route parity & retired pool archives', () => {
       const html = await h.getText('/arena/battles/');
       expect(html).toContain(`data-match-id="${recent.id}"`);
       expect(html).toContain(
-        `data-g1-log="/arena/ladders/gen9randombattle20261109/${recent.id}a.log"`
+        `data-g1-log="/arena/ladders/gen9randombattle20261109/${recent.id}a.log.json"`
       );
       expect(html).toContain(
-        `data-g2-log="/arena/ladders/gen9randombattle20261109/${recent.id}b.log"`
+        `data-g2-log="/arena/ladders/gen9randombattle20261109/${recent.id}b.log.json"`
       );
       expect(html).not.toContain('&#9654; Replay');
       expect(html).not.toContain('<code>.log</code>');
+      const rawJson = await h.getJson<{seed: string; log: string[]}>(
+        `/arena/ladders/gen9randombattle20261109/${recent.id}a.log.json`
+      );
+      expect(rawJson.seed).toBe('1,2,3,4');
+      expect(rawJson.log).toContain('|win|Foul Play');
       const bothJson = await h.getJson<{
         lines: string[];
         p1Lines: string[];
         p2Lines: string[];
-      }>(`/arena/ladders/gen9randombattle20261109/${recent.id}a.log?side=both`);
+      }>(`/arena/ladders/gen9randombattle20261109/${recent.id}a.log.json?side=both`);
       expect(bothJson.p1Lines).toContain('|switch|p1a: Pikachu|Pikachu, L80|210/210');
       expect(bothJson.p1Lines).toContain('|switch|p2a: Charizard|Charizard, L80|100/100');
       expect(bothJson.p2Lines).toContain('|switch|p1a: Pikachu|Pikachu, L80|100/100');
       expect(bothJson.p2Lines).toContain('|switch|p2a: Charizard|Charizard, L80|250/250');
 
       const p1Text = await h.getText(
-        `/arena/ladders/gen9randombattle20261109/${recent.id}a.log?side=p1`
+        `/arena/ladders/gen9randombattle20261109/${recent.id}a.log.json?side=p1`
       );
       expect(p1Text).toContain('210/210');
       expect(p1Text).not.toContain('250/250');
@@ -3313,18 +3337,27 @@ describe('JSON route parity & retired pool archives', () => {
     const vgcMatch = vgcMatches[0];
     const vgcDir = path.join(tmpPublic, 'arena', 'ladders', 'gen9championsvgc2026regmc');
     fs.mkdirSync(vgcDir, {recursive: true});
-    fs.writeFileSync(path.join(vgcDir, `${vgcMatch.id}a.log`), '|win|Foul Play\n', 'utf8');
-    fs.writeFileSync(path.join(vgcDir, `${vgcMatch.id}b.log`), '|win|Jaxcalibur\n', 'utf8');
+    fs.writeFileSync(
+      path.join(vgcDir, `${vgcMatch.id}a.log.json`),
+      '{"log":["|win|Foul Play"]}\n',
+      'utf8'
+    );
+    fs.writeFileSync(
+      path.join(vgcDir, `${vgcMatch.id}b.log.json`),
+      '{"log":["|win|Jaxcalibur"]}\n',
+      'utf8'
+    );
 
     const h = await startRenderHarness({db, publicDir: tmpPublic, now: NOW + 60});
     try {
       const html = await h.getText('/arena/battles/');
       expect(html).not.toContain(
-        `/arena/ladders/gen9championsvgc2026regmc/${vgcMatch.id}a.log`
+        `/arena/ladders/gen9championsvgc2026regmc/${vgcMatch.id}a.log.json`
       );
       expect(
-        (await h.getRaw(`/arena/ladders/gen9championsvgc2026regmc/${vgcMatch.id}a.log?side=both`))
-          .status
+        (await h.getRaw(
+          `/arena/ladders/gen9championsvgc2026regmc/${vgcMatch.id}a.log.json?side=both`
+        )).status
       ).toBe(404);
     } finally {
       await h.close();
@@ -3345,21 +3378,27 @@ describe('JSON route parity & retired pool archives', () => {
     );
     fs.mkdirSync(stagedDir, {recursive: true});
     fs.writeFileSync(
-      path.join(stagedDir, `${vgcMatch.id}a.log`),
-      [
-        '|player|p1|Foul Play|1',
-        '|player|p2|Jaxcalibur|2',
-        '|gametype|doubles',
-        '|gen|9',
-        '|tier|[Gen 9 Champions] VGC 2026 Reg M-C',
-        '|split|p1',
-        '|switch|p1a: Incineroar|Incineroar|202/202',
-        '|switch|p1a: Incineroar|Incineroar|100/100',
-        '|win|Foul Play',
-      ].join('\n'),
+      path.join(stagedDir, `${vgcMatch.id}a.log.json`),
+      JSON.stringify({
+        log: [
+          '|player|p1|Foul Play|1',
+          '|player|p2|Jaxcalibur|2',
+          '|gametype|doubles',
+          '|gen|9',
+          '|tier|[Gen 9 Champions] VGC 2026 Reg M-C',
+          '|split|p1',
+          '|switch|p1a: Incineroar|Incineroar|202/202',
+          '|switch|p1a: Incineroar|Incineroar|100/100',
+          '|win|Foul Play',
+        ],
+      }) + '\n',
       'utf8'
     );
-    fs.writeFileSync(path.join(stagedDir, `${vgcMatch.id}b.log`), '|win|Jaxcalibur\n', 'utf8');
+    fs.writeFileSync(
+      path.join(stagedDir, `${vgcMatch.id}b.log.json`),
+      '{"log":["|win|Jaxcalibur"]}\n',
+      'utf8'
+    );
 
     await runPkmnCli(
       ['set-ladder-status', 'gen9championsvgc2026regmc', 'archived'],
@@ -3371,13 +3410,13 @@ describe('JSON route parity & retired pool archives', () => {
       const html = await h.getText('/arena/battles/');
       expect(html).toContain(`data-match-id="${vgcMatch.id}"`);
       expect(html).toContain(
-        `data-g1-log="/arena/ladders/gen9championsvgc2026regmc/${vgcMatch.id}a.log"`
+        `data-g1-log="/arena/ladders/gen9championsvgc2026regmc/${vgcMatch.id}a.log.json"`
       );
       expect(html).toContain(
-        `data-g2-log="/arena/ladders/gen9championsvgc2026regmc/${vgcMatch.id}b.log"`
+        `data-g2-log="/arena/ladders/gen9championsvgc2026regmc/${vgcMatch.id}b.log.json"`
       );
       const bothJson = await h.getJson<{lines: string[]; p1Lines: string[]; p2Lines: string[]}>(
-        `/arena/ladders/gen9championsvgc2026regmc/${vgcMatch.id}a.log?side=both`
+        `/arena/ladders/gen9championsvgc2026regmc/${vgcMatch.id}a.log.json?side=both`
       );
       expect(bothJson.p1Lines).toContain('|switch|p1a: Incineroar|Incineroar|202/202');
       expect(bothJson.p2Lines).toContain('|switch|p1a: Incineroar|Incineroar|100/100');
@@ -3395,8 +3434,16 @@ describe('JSON route parity & retired pool archives', () => {
       db.setLadderStatus('gen9championsvgc2026regmc', 'archived', NOW + 10);
       const vgcDir = path.join(tmpPublic, 'arena', 'ladders', 'gen9championsvgc2026regmc');
       fs.mkdirSync(vgcDir, {recursive: true});
-      fs.writeFileSync(path.join(vgcDir, `${vgcMatch.id}a.log`), '|win|Foul Play\n', 'utf8');
-      fs.writeFileSync(path.join(vgcDir, `${vgcMatch.id}b.log`), '|win|Jaxcalibur\n', 'utf8');
+      fs.writeFileSync(
+        path.join(vgcDir, `${vgcMatch.id}a.log.json`),
+        '{"log":["|win|Foul Play"]}\n',
+        'utf8'
+      );
+      fs.writeFileSync(
+        path.join(vgcDir, `${vgcMatch.id}b.log.json`),
+        '{"log":["|win|Jaxcalibur"]}\n',
+        'utf8'
+      );
 
       const h = await startRenderHarness({db, publicDir: tmpPublic, now: NOW + 60});
       try {
@@ -3404,7 +3451,7 @@ describe('JSON route parity & retired pool archives', () => {
           `/projects/${vgcMatch.p1.slug}/ladders/gen9championsvgc2026regmc.json`
         );
         expect(vgcPane.matchesPaneHtml).toContain(
-          `data-g1-log="/arena/ladders/gen9championsvgc2026regmc/${vgcMatch.id}a.log"`
+          `data-g1-log="/arena/ladders/gen9championsvgc2026regmc/${vgcMatch.id}a.log.json"`
         );
       } finally {
         await h.close();
@@ -4302,12 +4349,12 @@ describe('JSON route parity & retired pool archives', () => {
   });
 
   test('rejects encoded parent-traversal tournament log paths with 404', async () => {
-    const escapedPath = path.join(tmpPublic, 'arena', 'escaped.log');
+    const escapedPath = path.join(tmpPublic, 'arena', 'escaped.log.json');
     fs.mkdirSync(path.dirname(escapedPath), {recursive: true});
-    fs.writeFileSync(escapedPath, '|turn|1\n');
+    fs.writeFileSync(escapedPath, '{"log":["|turn|1"]}\n');
     const h = await startRenderHarness({db, publicDir: tmpPublic, now: NOW});
     try {
-      const res = await fetch(`${h.baseUrl}/arena/tournaments/%2e%2e/escaped.log`);
+      const res = await fetch(`${h.baseUrl}/arena/tournaments/%2e%2e/escaped.log.json`);
       expect(res.status).toBe(404);
     } finally {
       await h.close();
@@ -4315,12 +4362,12 @@ describe('JSON route parity & retired pool archives', () => {
   });
 
   test('rejects tournament log requests for nonexistent tournament ids with 404', async () => {
-    const roguePath = path.join(tmpPublic, 'arena', 'tournaments', '999', 'game1.log');
+    const roguePath = path.join(tmpPublic, 'arena', 'tournaments', '999', 'game1.log.json');
     fs.mkdirSync(path.dirname(roguePath), {recursive: true});
-    fs.writeFileSync(roguePath, '|turn|1\n');
+    fs.writeFileSync(roguePath, '{"log":["|turn|1"]}\n');
     const h = await startRenderHarness({db, publicDir: tmpPublic, now: NOW});
     try {
-      const res = await fetch(`${h.baseUrl}/arena/tournaments/999/game1.log`);
+      const res = await fetch(`${h.baseUrl}/arena/tournaments/999/game1.log.json`);
       expect(res.status).toBe(404);
     } finally {
       await h.close();
@@ -6393,8 +6440,8 @@ describe('project profile wiki visibility gating', () => {
       'exact replays are published once the ladder stops accepting entries'
     );
 
-    // When public `.log` replays are exposed, omit duplicate card charts (the replay viewer panel
-    // renders the exact interactive chart from the log).
+    // When public `.log.json` replays are exposed, omit duplicate card charts (the replay viewer
+    // panel renders the exact interactive chart from the log).
     const withReplayHtml = render.battleInlineDetailHtml({
       ...baseMatch,
       id: 'gen9randombattle-0000903',
@@ -6402,8 +6449,8 @@ describe('project profile wiki visibility gating', () => {
       ladderName: 'RAND',
       teamMode: 'random',
       games: [
-        {...baseMatch.games[0], logHref: '/arena/ladders/rand/gen9randombattle-0000903a.log'},
-        {...baseMatch.games[1], logHref: '/arena/ladders/rand/gen9randombattle-0000903b.log'},
+        {...baseMatch.games[0], logHref: '/arena/ladders/rand/gen9randombattle-0000903a.log.json'},
+        {...baseMatch.games[1], logHref: '/arena/ladders/rand/gen9randombattle-0000903b.log.json'},
       ],
     });
     expect(withReplayHtml).not.toContain('ai-chart');

@@ -4,6 +4,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import {promisify} from 'util';
 
+import {Teams} from '@pkmn/sets';
 import type {PRNGSeed} from '@pkmn/sim';
 
 import {
@@ -13,6 +14,7 @@ import {
 } from '../db/config';
 import {Input as SmokeDiagnosticInput} from '../db/smoke-diagnostics';
 import * as arena from '../server/arena';
+import * as protocol from '../server/protocol';
 import * as ratings from '../server/ratings';
 import * as sim from '../server/sim';
 import type * as system from '../server/system';
@@ -63,6 +65,7 @@ interface MirrorPlayer {
   spec: arbiter.AgentLaunchSpec;
   teamPacked: string;
   teamLabel?: string;
+  rating?: protocol.BattleLogRating;
 }
 
 interface MirrorGameStats {
@@ -75,6 +78,59 @@ interface MirrorGameStats {
   meanTurnMillis: number;
   errors?: engine.ProtocolErrorCounts;
   pokemon?: arena.PokemonHealth[];
+}
+
+function formatArchivedGameLogJson(opts: {
+  roomid: string;
+  format: string;
+  simVersion?: string;
+  seed: PRNGSeed;
+  p1Name: string;
+  p2Name: string;
+  p1TeamPacked: string;
+  p2TeamPacked: string;
+  p1Rating?: protocol.BattleLogRating;
+  p2Rating?: protocol.BattleLogRating;
+  winner: 'p1' | 'p2' | 'tie';
+  turns: number;
+  endReason: string;
+  rewrittenLog: string;
+  endData?: sim.BattleEndData;
+  completedAtSeconds: number;
+}): string {
+  const logLines = opts.rewrittenLog ? opts.rewrittenLog.replace(/\n$/, '').split('\n') : [];
+  const p1team = opts.endData?.p1team ??
+    (opts.p1TeamPacked ? Teams.unpackTeam(opts.p1TeamPacked)?.team ?? [] : []);
+  const p2team = opts.endData?.p2team ??
+    (opts.p2TeamPacked ? Teams.unpackTeam(opts.p2TeamPacked)?.team ?? [] : []);
+  const score: [number, number] = opts.endData?.score ??
+    protocol.computeBattleScoreFromLog(logLines, p1team.length, p2team.length);
+  const inputLog = opts.endData
+    ? protocol.rewriteInputLogPlayerNames(opts.endData.inputLog, opts.p1Name, opts.p2Name)
+    : [];
+  const winnerName =
+    opts.winner === 'p1' ? opts.p1Name : opts.winner === 'p2' ? opts.p2Name : '';
+  return protocol.serializeBattleLogJson(
+    protocol.buildBattleLogJson({
+      roomid: opts.roomid,
+      format: opts.format,
+      simVersion: opts.simVersion,
+      seed: opts.endData?.seed ?? String(opts.seed),
+      p1: opts.p1Name,
+      p2: opts.p2Name,
+      winner: winnerName,
+      turns: opts.endData?.turns ?? opts.turns,
+      p1team,
+      p2team,
+      score,
+      inputLog,
+      log: logLines,
+      p1rating: opts.p1Rating ?? null,
+      p2rating: opts.p2Rating ?? null,
+      endReason: opts.endReason,
+      timestamp: opts.completedAtSeconds * 1000,
+    })
+  );
 }
 
 function summarizeGameStats(g: Omit<MirrorGameStats, 'pokemon'>) {
@@ -1309,7 +1365,7 @@ export class Coordinator {
       const day = formatUtcDate(daySeconds);
       const dir = path.join(this.dirs.logs, ladderId, day);
       fs.mkdirSync(dir, {recursive: true, mode: 0o700});
-      fs.writeFileSync(path.join(dir, `${matchId}${suffix}.log`), log, {
+      fs.writeFileSync(path.join(dir, `${matchId}${suffix}.log.json`), log, {
         encoding: 'utf8',
         mode: 0o600,
       });
@@ -1324,13 +1380,13 @@ export class Coordinator {
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : String(err);
       console.error(
-        `Failed writing battle log to archive (${ladderId}/${matchId}${suffix}.log):`,
+        `Failed writing battle log to archive (${ladderId}/${matchId}${suffix}.log.json):`,
         err
       );
       this.archiveLogWriteAlerted = true;
       this.notifyAlert({
         key: 'archive-log-write',
-        message: `Failed writing battle log to archive (${ladderId}/${matchId}${suffix}.log)`,
+        message: `Failed writing battle log to archive (${ladderId}/${matchId}${suffix}.log.json)`,
         detail: errMsg,
       });
     }
@@ -1344,7 +1400,7 @@ export class Coordinator {
   ): string | undefined {
     try {
       const day = formatUtcDate(daySeconds);
-      const file = path.join(this.dirs.logs, ladderId, day, `${matchId}${suffix}.log`);
+      const file = path.join(this.dirs.logs, ladderId, day, `${matchId}${suffix}.log.json`);
       if (fs.existsSync(file)) return fs.readFileSync(file, 'utf8');
     } catch {}
     return undefined;
@@ -1365,7 +1421,7 @@ export class Coordinator {
       const day = entry.name;
       const yearMonth = day.slice(0, 7);
       const dayDir = path.join(ladderDir, day);
-      const logFiles = fs.readdirSync(dayDir).filter(f => f.endsWith('.log'));
+      const logFiles = fs.readdirSync(dayDir).filter(f => f.endsWith('.log.json'));
       if (!logFiles.length) {
         fs.rmSync(dayDir, {recursive: true, force: true});
         continue;
@@ -1402,7 +1458,7 @@ export class Coordinator {
         return true;
       }
       if (entry.isDirectory() && /^\d{4}-\d{2}-\d{2}$/.test(entry.name)) {
-        if (fs.readdirSync(path.join(ladderDir, entry.name)).some(f => f.endsWith('.log'))) {
+        if (fs.readdirSync(path.join(ladderDir, entry.name)).some(f => f.endsWith('.log.json'))) {
           return true;
         }
       } else if (entry.isDirectory() && /^\d{4}-\d{2}$/.test(entry.name)) {
@@ -1908,7 +1964,25 @@ export class Coordinator {
       match.p2.name,
       match.p1.name
     );
-    this.writeArchivedGameLog(match.ladderId, match.id, 'b', g2Log, match.startedAt);
+    const g2LogJson = formatArchivedGameLogJson({
+      roomid: `${match.id}b`,
+      format: match.format,
+      simVersion: match.version ?? this.versionByLadderId.get(match.ladderId),
+      seed: match.seed,
+      p1Name: match.p2.name,
+      p2Name: match.p1.name,
+      p1TeamPacked: match.p1.teamPacked,
+      p2TeamPacked: match.p2.teamPacked,
+      p1Rating: match.p2.rating,
+      p2Rating: match.p1.rating,
+      winner: g2Res.winner,
+      turns: g2Res.turns,
+      endReason: g2Res.endReason,
+      rewrittenLog: g2Log,
+      endData: g2Res.endData,
+      completedAtSeconds: completedAt,
+    });
+    this.writeArchivedGameLog(match.ladderId, match.id, 'b', g2LogJson, match.startedAt);
 
     const matchTimers = await sim.getTimerSettings(match.format, match.version);
     const g2WinHistory = swapWinHistory(g2Res.winHistory);
@@ -2038,7 +2112,7 @@ export class Coordinator {
       ...(sendLogs
         ? {
           ...(g1Log !== undefined ? {game1Log: g1Log} : {}),
-          game2Log: g2Log,
+          game2Log: g2LogJson,
         }
         : {}),
     };
@@ -2343,6 +2417,7 @@ export class Coordinator {
         spec: p1Spec,
         teamPacked: sampled.t1,
         teamLabel: sampled.t1Label,
+        rating: {elo: e1.elo, se: e1.se, games: e1.matches * 2},
       },
       p2: {
         versionId: e2.versionId,
@@ -2353,6 +2428,7 @@ export class Coordinator {
         spec: p2Spec,
         teamPacked: sampled.t2,
         teamLabel: sampled.t2Label,
+        rating: {elo: e2.elo, se: e2.se, games: e2.matches * 2},
       },
       ...(pick ? {pick} : {}),
       scheduler: this.getSchedulerSnapshot(now),
@@ -2469,13 +2545,31 @@ export class Coordinator {
         return {matchId, ladderId: ladder.id, archivedLadder: false};
       }
 
+      const g1CompletedAt = Math.floor(Date.now() / 1000);
       const g1Log = arbiter.rewriteBlindPlayerNames(
         g1Res.omniscientLog,
         e1.agentName,
         e2.agentName
       );
-      this.writeArchivedGameLog(ladder.id, matchId, 'a', g1Log, now);
-      const g1CompletedAt = Math.floor(Date.now() / 1000);
+      const g1LogJson = formatArchivedGameLogJson({
+        roomid: `${matchId}a`,
+        format: ladder.format,
+        simVersion: ladder.version,
+        seed: seedStr,
+        p1Name: e1.agentName,
+        p2Name: e2.agentName,
+        p1TeamPacked: sampled.t1,
+        p2TeamPacked: sampled.t2,
+        p1Rating: match.p1.rating,
+        p2Rating: match.p2.rating,
+        winner: g1Res.winner,
+        turns: g1Res.turns,
+        endReason: g1Res.endReason,
+        rewrittenLog: g1Log,
+        endData: g1Res.endData,
+        completedAtSeconds: g1CompletedAt,
+      });
+      this.writeArchivedGameLog(ladder.id, matchId, 'a', g1LogJson, now);
       const ladderTimers = await sim.getTimerSettings(ladder.format, ladder.version);
       const g1P1Info = heartbeatSlotInfo(g1Res.p1.info, isRandom);
       const g1P2Info = heartbeatSlotInfo(g1Res.p2.info, isRandom);
@@ -2578,7 +2672,7 @@ export class Coordinator {
           ...(g1Res.p2.errors ? {errors: g1Res.p2.errors} : {}),
         },
         ...(g1Res.winHistory?.length ? {winHistory: g1Res.winHistory} : {}),
-        log: g1Log,
+        log: g1LogJson,
       });
       return {matchId, ladderId: ladder.id, archivedLadder};
     } catch (err) {

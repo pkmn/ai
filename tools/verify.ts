@@ -554,7 +554,7 @@ export async function verifyLogArchive(
   const compressedBytes = fs.statSync(archivePath).size;
   const stats = await archive.verifyTarZstEntries(archivePath);
   if (stats.logEntries <= 0) {
-    throw new Error(`Log archive contains no .log entries: ${archivePath}`);
+    throw new Error(`Log archive contains no .log.json entries: ${archivePath}`);
   }
   return {
     source: opts.source ?? archivePath,

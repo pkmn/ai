@@ -8,7 +8,15 @@ import {SIM_VERSION} from '../db/ladders';
 import {root} from '../static/util';
 
 import * as simOps from './sim-ops';
-import type {ParentMessage, RpcRequest, WorkerInitData, WorkerMessage} from './sim-worker';
+import type {
+  BattleEndData,
+  ParentMessage,
+  RpcRequest,
+  WorkerInitData,
+  WorkerMessage,
+} from './sim-worker';
+
+export type {BattleEndData};
 
 class PushStream implements AsyncIterable<string> {
   private readonly queue: string[] = [];
@@ -85,6 +93,7 @@ export interface BattleHandle {
   getPokemon(slot: 'p1' | 'p2'): unknown[] | undefined;
   getWaveInfo(): {waveId: number; activeSides: number};
   getLog(): string[];
+  getEndData(): BattleEndData | undefined;
 }
 
 interface PendingRpc {
@@ -106,6 +115,7 @@ interface ActiveBattleState {
   pendingWrites: Map<number, () => void>;
   logLines: string[];
   finalLog?: string[];
+  endData?: BattleEndData;
   destroyed: boolean;
 }
 
@@ -209,6 +219,7 @@ function getWorker(version: string): WorkerEntry {
         const b = entry.battles.get(msg.battleId);
         if (!b) return;
         if (msg.log.length > 0) b.finalLog = msg.log;
+        if (msg.endData) b.endData = msg.endData;
         resolvePendingWrites(b);
         b.p1.end();
         b.p2.end();
@@ -342,6 +353,9 @@ export function createBattle(version = SIM_VERSION): BattleHandle {
     },
     getLog(): string[] {
       return state.finalLog ?? state.logLines;
+    },
+    getEndData(): BattleEndData | undefined {
+      return state.endData;
     },
   };
 }

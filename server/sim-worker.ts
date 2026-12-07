@@ -64,6 +64,15 @@ export interface BattleChunk {
   activeSides?: number;
 }
 
+export interface BattleEndData {
+  seed: string;
+  turns: number;
+  p1team: unknown[];
+  p2team: unknown[];
+  score: [number, number];
+  inputLog: string[];
+}
+
 export type WorkerMessage = {
   type: 'battle:chunks';
   battleId: string;
@@ -76,6 +85,7 @@ export type WorkerMessage = {
   type: 'battle:end';
   battleId: string;
   log: string[];
+  endData?: BattleEndData;
 } | {
   type: 'battle:error';
   battleId: string;
@@ -246,10 +256,26 @@ function startBattle(battleId: string) {
     if (!active.ended) {
       flushPendingChunks(battleId, active);
       active.ended = true;
+      const b = stream.battle;
       post({
         type: 'battle:end',
         battleId,
-        log: stream.battle?.log ? [...stream.battle.log] : [],
+        log: b?.log ? [...b.log] : [],
+        ...(b
+          ? {
+            endData: {
+              seed: String(b.prngSeed),
+              turns: b.turn,
+              p1team: b.sides[0]?.team ? [...b.sides[0].team] : [],
+              p2team: b.sides[1]?.team ? [...b.sides[1].team] : [],
+              score: [
+                b.sides[0]?.pokemonLeft ?? 0,
+                b.sides[1]?.pokemonLeft ?? 0,
+              ] as [number, number],
+              inputLog: [...b.inputLog],
+            },
+          }
+          : {}),
       });
     }
     battles.delete(battleId);

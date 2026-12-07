@@ -234,11 +234,12 @@ its internal field delimiter. **Never** parse `|utm|` with naive `line.split('|'
     - `depth`, `seldepth`, `nodes`, `nps`: non-negative integers (`depth` = nominal/completed
       depth; `seldepth` = selective/max depth reached).
     - `policy`: object of at most 8 legal Showdown choices mapped to numbers in `[0, 1]`.
-      **`policy` is always stripped from public live broadcasts, UI, and archived `.log` files**
+      **`policy` is always stripped from public live broadcasts, UI, and archived `.log.json` files**
       (used only in private anti-cheating evaluation).
-  - Live spectator broadcasts coalesce `/info` updates to at most **1 Hz**, and archived `.log`
+  - Live spectator broadcasts coalesce `/info` updates to at most **1 Hz**, and archived `.log.json`
     files record only the **final collapsed snapshot** before each accepted choice as
-    `|ai|<slot>|<JSON>`.
+    `|ai|<slot>|<JSON>` inside the Showdown JSON `log` array (alongside `seed`, `p1team`, `p2team`,
+    `score`, `turns`, `winner`, `endType`, and `inputLog`).
   - Visibility matches replays: live and archived on `RAND` and tournaments; live and archived once
     closed to entries (`settling` / `archived`) on `VGC` (`pools`); never exposed on harvested-team
     ladders (`RBY`, `ADV`, `SV`). On ladders, emit `/info` **before** your choice newline so

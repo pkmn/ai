@@ -282,7 +282,7 @@ function setupRotatedSeasons(
           fs.renameSync(archiveDir, privateDir);
         } else {
           for (const f of fs.readdirSync(archiveDir)) {
-            if (f.endsWith('.log')) {
+            if (f.endsWith('.log.json')) {
               fs.renameSync(path.join(archiveDir, f), path.join(privateDir, f));
             }
           }
@@ -3356,7 +3356,7 @@ async function startFixture(): Promise<Fixture> {
       parsed.pathname === '/arena/viewer' ||
       parsed.pathname.startsWith('/arena/viewer/') ||
       /\.tar\.zst$/i.test(parsed.pathname) ||
-      (/\.log$/i.test(parsed.pathname) && !parsed.search)
+      (/\.log\.json$/i.test(parsed.pathname) && !parsed.search)
     );
     if (isStaticArenaAsset) {
       serveStaticResponse(res, parsed.pathname);

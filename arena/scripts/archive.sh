@@ -350,7 +350,7 @@ if [[ "$GCS_SYNC_ENABLED" -eq 1 ]]; then
           const rel = relBase ? `${relBase}/${entry.name}` : entry.name;
           if (entry.isDirectory()) {
             walk(full, rel);
-          } else if (entry.isFile() && (entry.name.endsWith(".tar.zst") || entry.name.endsWith(".log"))) {
+          } else if (entry.isFile() && (entry.name.endsWith(".tar.zst") || entry.name.endsWith(".log.json"))) {
             const st = fs.statSync(full);
             if (st.mtimeMs > latestMtime) {
               latestMtime = st.mtimeMs;

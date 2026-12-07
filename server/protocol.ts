@@ -453,3 +453,172 @@ export function extractPerspectiveLogs(
   }
   return {p1Lines, p2Lines};
 }
+
+export type BattleEndType = 'normal' | 'forfeit' | 'forced';
+
+export interface BattleLogRating {
+  elo?: number;
+  oldelo?: number;
+  se?: number;
+  gxe?: number;
+  games?: number;
+}
+
+// Upstream Pokémon Showdown `.log.json` schema (`sim/battle.ts#sendUpdates` +
+// `server/room-battle.ts#logBattle`), with omniscient `log` (including `|ai|` lines), full
+// `p1team`/`p2team`, `seed`, and `inputLog` for deterministic replayability.
+export interface BattleLogJson {
+  winner: string;
+  seed: string;
+  turns: number;
+  p1: string;
+  p2: string;
+  p1team: unknown[];
+  p2team: unknown[];
+  score: [number, number];
+  inputLog?: string[];
+  log: string[];
+  p1rating: BattleLogRating | null;
+  p2rating: BattleLogRating | null;
+  endType: BattleEndType;
+  timestamp: string;
+  roomid: string;
+  format: string;
+  endReason?: string;
+  simVersion?: string;
+}
+
+export interface BuildBattleLogJsonInput {
+  roomid: string;
+  format: string;
+  seed: string;
+  p1: string;
+  p2: string;
+  winner: string;
+  turns: number;
+  p1team: unknown[];
+  p2team: unknown[];
+  score: [number, number];
+  log: readonly string[];
+  inputLog?: readonly string[];
+  p1rating?: BattleLogRating | null;
+  p2rating?: BattleLogRating | null;
+  endReason?: string;
+  endType?: BattleEndType;
+  timestamp?: string | Date | number;
+  simVersion?: string;
+}
+
+export function mapEndReasonToEndType(endReason: string | undefined): BattleEndType {
+  if (!endReason || endReason === 'win' || endReason === 'tie' || endReason === 'normal') {
+    return 'normal';
+  }
+  if (
+    endReason === 'forfeit' ||
+    endReason === 'timeout' ||
+    endReason === 'crash' ||
+    endReason === 'oom' ||
+    endReason === 'invalid-choice'
+  ) {
+    return 'forfeit';
+  }
+  return 'forced';
+}
+
+export function rewriteInputLogPlayerNames(
+  inputLog: readonly string[],
+  p1Name: string,
+  p2Name: string
+): string[] {
+  return inputLog.map(line => {
+    if (line.startsWith('>player p1 ')) {
+      try {
+        const spec = JSON.parse(line.slice('>player p1 '.length)) as Record<string, unknown>;
+        spec.name = p1Name;
+        return `>player p1 ${JSON.stringify(spec)}`;
+      } catch {
+        return line;
+      }
+    }
+    if (line.startsWith('>player p2 ')) {
+      try {
+        const spec = JSON.parse(line.slice('>player p2 '.length)) as Record<string, unknown>;
+        spec.name = p2Name;
+        return `>player p2 ${JSON.stringify(spec)}`;
+      } catch {
+        return line;
+      }
+    }
+    return line;
+  });
+}
+
+export function computeBattleScoreFromLog(
+  lines: readonly string[],
+  p1TeamSize: number,
+  p2TeamSize: number
+): [number, number] {
+  let p1Left = Math.max(0, p1TeamSize);
+  let p2Left = Math.max(0, p2TeamSize);
+  for (const line of lines) {
+    if (line.startsWith('|faint|p1')) {
+      p1Left = Math.max(0, p1Left - 1);
+    } else if (line.startsWith('|faint|p2')) {
+      p2Left = Math.max(0, p2Left - 1);
+    } else if (line.includes('|[from] move: Revival Blessing')) {
+      if (line.startsWith('|-heal|p1')) {
+        p1Left = Math.min(p1TeamSize, p1Left + 1);
+      } else if (line.startsWith('|-heal|p2')) {
+        p2Left = Math.min(p2TeamSize, p2Left + 1);
+      }
+    }
+  }
+  return [p1Left, p2Left];
+}
+
+export function buildBattleLogJson(input: BuildBattleLogJsonInput): BattleLogJson {
+  const ts = input.timestamp instanceof Date
+    ? input.timestamp.toString()
+    : typeof input.timestamp === 'number'
+      ? new Date(input.timestamp).toString()
+      : input.timestamp ?? new Date().toString();
+  const endType = input.endType ?? mapEndReasonToEndType(input.endReason);
+  const out: BattleLogJson = {
+    winner: input.winner,
+    seed: input.seed,
+    turns: input.turns,
+    p1: input.p1,
+    p2: input.p2,
+    p1team: input.p1team,
+    p2team: input.p2team,
+    score: input.score,
+    ...(input.inputLog !== undefined ? {inputLog: [...input.inputLog]} : {}),
+    log: [...input.log],
+    p1rating: input.p1rating ?? null,
+    p2rating: input.p2rating ?? null,
+    endType,
+    timestamp: ts,
+    roomid: input.roomid,
+    format: input.format,
+    ...(input.endReason ? {endReason: input.endReason} : {}),
+    ...(input.simVersion ? {simVersion: input.simVersion} : {}),
+  };
+  return out;
+}
+
+export function serializeBattleLogJson(log: BattleLogJson): string {
+  return `${JSON.stringify(log)}\n`;
+}
+
+export function extractBattleLogLines(rawContent: string): string[] {
+  const trimmed = rawContent.trimStart();
+  if (trimmed.startsWith('{')) {
+    const parsed = JSON.parse(trimmed) as {log?: unknown};
+    if (Array.isArray(parsed.log)) {
+      return parsed.log.map(line => String(line));
+    }
+    return [];
+  }
+  if (!rawContent) return [];
+  return rawContent.replace(/\n$/, '').split('\n');
+}

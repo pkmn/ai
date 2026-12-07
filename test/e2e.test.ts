@@ -1297,7 +1297,7 @@ describe('mock scenarios & E2E lifecycle', () => {
             expect(settlingBattles.matches.length).toBeGreaterThan(0);
             const firstSettling = settlingBattles.matches[0];
             expect(firstSettling.games[0].logHref).toBe(
-              `/arena/ladders/gen9championsvgc2026regmc/${firstSettling.id}a.log`
+              `/arena/ladders/gen9championsvgc2026regmc/${firstSettling.id}a.log.json`
             );
             const settlingTeamsRes = await realFetch(
               `${baseUrl}/arena/ladders/gen9championsvgc2026regmc/teams.json`
@@ -1318,10 +1318,10 @@ describe('mock scenarios & E2E lifecycle', () => {
             expect(archivedBattles.matches.length).toBeGreaterThan(0);
             const firstArchived = archivedBattles.matches[0];
             expect(firstArchived.games[0].logHref).toBe(
-              `/arena/ladders/gen9championsvgc2026regmc/${firstArchived.id}a.log`
+              `/arena/ladders/gen9championsvgc2026regmc/${firstArchived.id}a.log.json`
             );
             expect(firstArchived.games[1].logHref).toBe(
-              `/arena/ladders/gen9championsvgc2026regmc/${firstArchived.id}b.log`
+              `/arena/ladders/gen9championsvgc2026regmc/${firstArchived.id}b.log.json`
             );
             const replayBothRes = await realFetch(
               `${baseUrl}${firstArchived.games[0].logHref}?side=both`
@@ -1528,7 +1528,7 @@ describe('mock scenarios & E2E lifecycle', () => {
           res.on('close', () => battleSseResponses.delete(res));
         }
         const isStaticAsset = pathname.startsWith('/arena/viewer/') ||
-          (pathname.endsWith('.log') && !parsedUrl.search) ||
+          (pathname.endsWith('.log.json') && !parsedUrl.search) ||
           (/\.[a-z0-9]{1,8}$/i.test(pathname) && !/\.html?$/i.test(pathname) &&
             !pathname.startsWith('/api/') && !pathname.startsWith('/projects/') &&
             !pathname.startsWith('/arena/'));

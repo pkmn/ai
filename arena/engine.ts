@@ -269,7 +269,9 @@ export function resolveClockTimers(
 
 const BLIND_NAME_RE = new RegExp(
   '(\\|player\\|p1\\|Agent A\\||\\|player\\|p2\\|Agent B\\||' +
-    '\\|win\\|Agent A\\b|\\|win\\|Agent B\\b|☆Agent A\\||☆Agent B\\|)',
+    '\\|win\\|Agent A\\b|\\|win\\|Agent B\\b|☆Agent A\\||☆Agent B\\||' +
+    '\\|p1: Agent A(?=[|\\n]|$)|\\|p2: Agent B(?=[|\\n]|$)|' +
+    '\\[of\\] p1: Agent A(?=[|\\n]|$)|\\[of\\] p2: Agent B(?=[|\\n]|$))',
   'g'
 );
 
@@ -292,6 +294,14 @@ export function rewriteBlindPlayerNames(
         return `☆${p1DisplayName}|`;
       case '☆Agent B|':
         return `☆${p2DisplayName}|`;
+      case '|p1: Agent A':
+        return `|p1: ${p1DisplayName}`;
+      case '|p2: Agent B':
+        return `|p2: ${p2DisplayName}`;
+      case '[of] p1: Agent A':
+        return `[of] p1: ${p1DisplayName}`;
+      case '[of] p2: Agent B':
+        return `[of] p2: ${p2DisplayName}`;
       default:
         return token;
     }

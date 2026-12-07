@@ -967,7 +967,7 @@ const build = async (rebuild?: boolean) => {
           ALL_SLOTS.some(slot => rel === `ladders/${slot}/index.html`) ||
           (runningTournament !== undefined &&
             rel === `tournaments/${runningTournament.id}/index.html`) ||
-          /(?:\.tar\.zst|\.log)$/i.test(entry.name);
+          /(?:\.tar\.zst|\.log\.json)$/i.test(entry.name);
         if (!keep) nodeFs.unlinkSync(full);
       }
     };

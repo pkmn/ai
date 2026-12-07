@@ -172,21 +172,40 @@ describe('Coordinator HTTP & TournamentCoordinator', () => {
           expect(recorded[0].games[1].outcome).toBe('W');
           expect(recorded[0].category).toBe('LW');
           const randLogDir = path.join(publicDir, 'arena', 'ladders', 'gen9randombattle202611');
-          const g1Published = fs.readFileSync(
-            path.join(randLogDir, `${recorded[0].id}a.log`),
-            'utf8'
-          );
-          const g2Published = fs.readFileSync(
-            path.join(randLogDir, `${recorded[0].id}b.log`),
-            'utf8'
-          );
-          expect(g1Published).toContain('|player|p1|');
-          expect(g1Published).toContain('|split|p1\n');
-          expect(g1Published).toContain('|split|p2\n');
-          expect(g1Published).not.toContain('Agent A');
-          expect(g1Published).not.toContain('Agent B');
-          expect(g2Published).toContain('|player|p1|');
-          expect(g2Published).not.toContain('Agent A');
+          const g1Published = JSON.parse(
+            fs.readFileSync(path.join(randLogDir, `${recorded[0].id}a.log.json`), 'utf8')
+          ) as {
+            seed: string;
+            p1: string;
+            p2: string;
+            p1team: unknown[];
+            p2team: unknown[];
+            inputLog: string[];
+            log: string[];
+            score: [number, number];
+            endType: string;
+          };
+          const g2Published = JSON.parse(
+            fs.readFileSync(path.join(randLogDir, `${recorded[0].id}b.log.json`), 'utf8')
+          ) as typeof g1Published;
+          const g1Joined = g1Published.log.join('\n');
+          const g2Joined = g2Published.log.join('\n');
+          expect(g1Published.seed).toBe(recorded[0].seed);
+          expect(g2Published.seed).toBe(recorded[0].seed);
+          expect(g1Published.p1team).toHaveLength(6);
+          expect(g1Published.p2team).toHaveLength(6);
+          expect(g2Published.p1team).toEqual(g1Published.p1team);
+          expect(g2Published.p2team).toEqual(g1Published.p2team);
+          expect(g1Published.inputLog.some(l => l.startsWith('>start '))).toBe(true);
+          expect(g1Published.inputLog.join('\n')).not.toContain('Agent A');
+          expect(g1Published.inputLog.join('\n')).not.toContain('Agent B');
+          expect(g1Joined).toContain('|player|p1|');
+          expect(g1Joined).toContain('|split|p1\n');
+          expect(g1Joined).toContain('|split|p2\n');
+          expect(g1Joined).not.toContain('Agent A');
+          expect(g1Joined).not.toContain('Agent B');
+          expect(g2Joined).toContain('|player|p1|');
+          expect(g2Joined).not.toContain('Agent A');
 
           expect(await coord.publishLadderArchive('gen9randombattle202611')).toBe(true);
           expect(
@@ -297,10 +316,10 @@ describe('Coordinator HTTP & TournamentCoordinator', () => {
             );
             expect(fs.existsSync(vgcPubDir)).toBe(false);
             expect(
-              fs.existsSync(path.join(vgcPrivDir, 'gen9championsvgc2026regmc-0000001a.log'))
+              fs.existsSync(path.join(vgcPrivDir, 'gen9championsvgc2026regmc-0000001a.log.json'))
             ).toBe(true);
             expect(
-              fs.existsSync(path.join(vgcPrivDir, 'gen9championsvgc2026regmc-0000001b.log'))
+              fs.existsSync(path.join(vgcPrivDir, 'gen9championsvgc2026regmc-0000001b.log.json'))
             ).toBe(true);
 
             db.setLadderStatus(
@@ -322,10 +341,10 @@ describe('Coordinator HTTP & TournamentCoordinator', () => {
               fs.existsSync(path.join(vgcPubDir, 'gen9championsvgc2026regmc-logs.tar.zst'))
             ).toBe(true);
             expect(
-              fs.existsSync(path.join(vgcPubDir, 'gen9championsvgc2026regmc-0000001a.log'))
+              fs.existsSync(path.join(vgcPubDir, 'gen9championsvgc2026regmc-0000001a.log.json'))
             ).toBe(true);
             expect(
-              fs.existsSync(path.join(vgcPubDir, 'gen9championsvgc2026regmc-0000001b.log'))
+              fs.existsSync(path.join(vgcPubDir, 'gen9championsvgc2026regmc-0000001b.log.json'))
             ).toBe(true);
           } finally {
             if (prevDev === undefined) delete process.env.ARENA_DEV;
@@ -595,7 +614,16 @@ describe('Coordinator HTTP & TournamentCoordinator', () => {
       expect(db.getTournament('9')?.status).toBe('completed');
       expect(db.getTournamentEntrants('9').map(e => e.finalRank)).toEqual([1, 2, 3]);
       const tourLogDir = path.join(publicDir, 'arena', 'tournaments', '9');
-      expect(fs.readdirSync(tourLogDir).filter(f => f.endsWith('.log'))).toHaveLength(8);
+      const tourLogFiles = fs.readdirSync(tourLogDir).filter(f => f.endsWith('.log.json'));
+      expect(tourLogFiles).toHaveLength(8);
+      const sampleTourLog = JSON.parse(
+        fs.readFileSync(path.join(tourLogDir, tourLogFiles[0]), 'utf8')
+      ) as {seed: string; inputLog: string[]; p1team: unknown[]; p2team: unknown[]; log: string[]};
+      expect(sampleTourLog.seed).toBeTruthy();
+      expect(sampleTourLog.p1team.length).toBeGreaterThan(0);
+      expect(sampleTourLog.p2team.length).toBeGreaterThan(0);
+      expect(sampleTourLog.inputLog.some(l => l.startsWith('>start '))).toBe(true);
+      expect(sampleTourLog.log.length).toBeGreaterThan(0);
 
       // Verify a harvested tournament locks the identical CRN team pair across all RR pairings
       db.syncLaddersFromYaml([

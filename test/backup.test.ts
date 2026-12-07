@@ -126,8 +126,14 @@ function makeSeededArenaBackupZst(dir: string, filename: string): string {
 function makeSampleLogArchive(dir: string, filename: string): string {
   const logDir = path.join(dir, 'raw-logs');
   fs.mkdirSync(logDir, {recursive: true});
-  fs.writeFileSync(path.join(logDir, 'gen9ou-0000001a.log'), '|start\n|turn|1\n|win|P1\n');
-  fs.writeFileSync(path.join(logDir, 'gen9ou-0000001b.log'), '|start\n|turn|1\n|win|P2\n');
+  fs.writeFileSync(
+    path.join(logDir, 'gen9ou-0000001a.log.json'),
+    JSON.stringify({log: ['|start', '|turn|1', '|win|P1']}) + '\n'
+  );
+  fs.writeFileSync(
+    path.join(logDir, 'gen9ou-0000001b.log.json'),
+    JSON.stringify({log: ['|start', '|turn|1', '|win|P2']}) + '\n'
+  );
   const dest = path.join(dir, filename);
   archive.packDirectoryLogs(logDir, dest, {prefix: '2026-12-01', preset: 'fast'});
   return dest;
@@ -566,10 +572,10 @@ describe('backups and verification', () => {
     const {matchId: playedId, ladderId: playedLadderId} = res.matchesPlayed[0];
     expect(
       fs.existsSync(path.join(tmpDir, 'public', 'arena', 'ladders', playedLadderId,
-        `${playedId}a.log`))
+        `${playedId}a.log.json`))
     ).toBe(true);
     expect(
-      fs.existsSync(root('public', 'arena', 'ladders', playedLadderId, `${playedId}a.log`))
+      fs.existsSync(root('public', 'arena', 'ladders', playedLadderId, `${playedId}a.log.json`))
     ).toBe(false);
 
     const checkVps = new db.Database(vpsSqlite, {readOnly: true});

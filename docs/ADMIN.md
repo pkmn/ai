@@ -239,8 +239,8 @@ npm run pkmn -- replay-ratings gen3ou20261109
 
 ### Publishing Closed `pools` Archives (`<ladder_id>-logs.tar.zst`)
 
-`harvested` ladders never publish logs/teams; `random` ladders publish live `.log` replays and daily
-rolling `<id>-logs.tar.zst`; `pools` ladders stage `.log` files in
+`harvested` ladders never publish logs/teams; `random` ladders publish live `.log.json` replays and
+daily rolling `<id>-logs.tar.zst`; `pools` ladders stage `.log.json` files in
 `public/arena/ladders/.private/<id>/` while open (`upcoming`/`active`) and promote them—alongside
 live battle broadcasts, daily rolling `<id>-logs.tar.zst` (finalized on `archived`), and dynamic
 `/arena/ladders/<id>/teams.json`—once `status IN ('settling', 'archived')`:
@@ -293,7 +293,7 @@ first-line `{% visibility: developers %}` (default), `{% visibility: discord %}`
 ## 7. Tournament Operations
 
 Tournaments run on ephemeral GCP `g2-custom-24-49152` Spot VMs (`1× L4 24 GB`, `24 vCPUs`,
-`48 GB RAM` per agent) with `ARENA_PONDER=1`, public teams, and live `.log` replays.
+`48 GB RAM` per agent) with `ARENA_PONDER=1`, public teams, and live `.log.json` replays.
 
 - **Naming & rules:** `Tournament #<N>: <Format>` at `/arena/tournaments/<id>/`. Optional
   `static/tours/<id>.dj` renders beneath the event header in all states (no `.json` endpoint).

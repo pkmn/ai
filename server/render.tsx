@@ -2895,7 +2895,7 @@ export function register(app: polka.Polka, options: Options) {
     if (
       !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(rawId) ||
       rawId.includes('..') ||
-      !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.log$/.test(rawFile) ||
+      !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.log\.json$/.test(rawFile) ||
       rawFile.includes('..')
     ) {
       sendHtmlNotFound(res);
@@ -2922,7 +2922,7 @@ export function register(app: polka.Polka, options: Options) {
     const rawText = fs.readFileSync(logPath, 'utf8');
     const side = new URL(req.url ?? '/', 'http://localhost').searchParams.get('side');
     if (side === 'both') {
-      const lines = rawText.replace(/\n$/, '').split('\n');
+      const lines = arena.extractBattleLogLines(rawText);
       const {p1Lines, p2Lines} = arena.extractPerspectiveLogs(lines);
       res.statusCode = 200;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -2931,7 +2931,7 @@ export function register(app: polka.Polka, options: Options) {
       return;
     }
     if (side === 'p1' || side === 'p2') {
-      const lines = rawText.replace(/\n$/, '').split('\n');
+      const lines = arena.extractBattleLogLines(rawText);
       const {p1Lines, p2Lines} = arena.extractPerspectiveLogs(lines);
       const chosen = side === 'p2' ? p2Lines : p1Lines;
       res.statusCode = 200;
@@ -2941,7 +2941,7 @@ export function register(app: polka.Polka, options: Options) {
       return;
     }
     res.statusCode = 200;
-    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.setHeader('Cache-Control', 'public, max-age=86400');
     res.end(rawText);
   };

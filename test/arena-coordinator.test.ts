@@ -575,17 +575,30 @@ describe('Coordinator', () => {
         expect(Object.keys(mon).sort()).toEqual(['color', 'percent']);
       }
 
-      // Archived game logs include unified per-decision |ai| lines (with host timing/RAM).
+      // Archived game logs are PS `.log.json` files with seed, teams, inputLog, and |ai| lines.
       const logsLadderDir = path.join(h.dirs.logs, 'gen9customgame');
       const dayDirs = fs.readdirSync(logsLadderDir).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d));
       expect(dayDirs).toHaveLength(1);
       const dayDir = path.join(logsLadderDir, dayDirs[0]);
-      const logFiles = fs.readdirSync(dayDir).filter(f => f.endsWith('.log')).sort();
+      const logFiles = fs.readdirSync(dayDir).filter(f => f.endsWith('.log.json')).sort();
       expect(logFiles).toHaveLength(2);
       for (const lf of logFiles) {
-        const aiLines = fs.readFileSync(path.join(dayDir, lf), 'utf8')
-          .split('\n')
-          .filter(l => l.startsWith('|ai|'));
+        const parsed = JSON.parse(fs.readFileSync(path.join(dayDir, lf), 'utf8')) as {
+          seed: string;
+          p1team: unknown[];
+          p2team: unknown[];
+          inputLog: string[];
+          log: string[];
+          score: [number, number];
+        };
+        expect(parsed.seed).toBeTruthy();
+        expect(parsed.p1team.length).toBeGreaterThan(0);
+        expect(parsed.p2team.length).toBeGreaterThan(0);
+        expect(parsed.inputLog.some(l => l.startsWith('>start '))).toBe(true);
+        expect(parsed.inputLog.some(l => l.startsWith('>player p1 '))).toBe(true);
+        expect(parsed.inputLog.some(l => l.startsWith('>p1 '))).toBe(true);
+        expect(parsed.score).toHaveLength(2);
+        const aiLines = parsed.log.filter(l => l.startsWith('|ai|'));
         expect(aiLines.length).toBeGreaterThan(0);
         expect(aiLines.some(l => l.includes('"wall":') && l.includes('"ram":'))).toBe(true);
       }
@@ -765,19 +778,19 @@ describe('Coordinator', () => {
       const todayDir = path.join(h.archiveLogsDir, 'gen1ou', '2026-11-19');
       fs.mkdirSync(pastDayDir, {recursive: true});
       fs.mkdirSync(todayDir, {recursive: true});
-      fs.writeFileSync(path.join(pastDayDir, 'gen1ou-0000001a.log'), '|start\n|win|A\n');
-      fs.writeFileSync(path.join(todayDir, 'gen1ou-0000002a.log'), '|start\n|win|B\n');
+      fs.writeFileSync(path.join(pastDayDir, 'gen1ou-0000001a.log.json'), '{"log":["|win|A"]}\n');
+      fs.writeFileSync(path.join(todayDir, 'gen1ou-0000002a.log.json'), '{"log":["|win|B"]}\n');
 
       expect(h.coord.compressCompletedDays('gen1ou', '2026-11-19')).toBe(true);
       const dayArchive = path.join(h.archiveLogsDir, 'gen1ou', '2026-11', '2026-11-18.tar.zst');
       expect(fs.existsSync(dayArchive)).toBe(true);
       expect(fs.existsSync(pastDayDir)).toBe(false);
-      expect(fs.existsSync(path.join(todayDir, 'gen1ou-0000002a.log'))).toBe(true);
+      expect(fs.existsSync(path.join(todayDir, 'gen1ou-0000002a.log.json'))).toBe(true);
       expect(archive.listTarZstEntries(dayArchive).map(e => ({
         name: e.name,
         text: e.data.toString('utf8'),
       }))).toEqual([
-        {name: '2026-11-18/gen1ou-0000001a.log', text: '|start\n|win|A\n'},
+        {name: '2026-11-18/gen1ou-0000001a.log.json', text: '{"log":["|win|A"]}\n'},
       ]);
     } finally {
       h.stateDb.close();
@@ -815,9 +828,9 @@ describe('Coordinator', () => {
         fs.mkdirSync(octDay1, {recursive: true});
         fs.mkdirSync(octDay2, {recursive: true});
         fs.mkdirSync(novDay1, {recursive: true});
-        fs.writeFileSync(path.join(octDay1, 'm1a.log'), '|win|Oct1\n');
-        fs.writeFileSync(path.join(octDay2, 'm2a.log'), '|win|Oct2\n');
-        fs.writeFileSync(path.join(novDay1, 'm3a.log'), '|win|Nov1\n');
+        fs.writeFileSync(path.join(octDay1, 'm1a.log.json'), '{"log":["|win|Oct1"]}\n');
+        fs.writeFileSync(path.join(octDay2, 'm2a.log.json'), '{"log":["|win|Oct2"]}\n');
+        fs.writeFileSync(path.join(novDay1, 'm3a.log.json'), '{"log":["|win|Nov1"]}\n');
 
         // Pack October days and roll them into a monthly 2026-10.tar.zst archive.
         expect(h.coord.compressCompletedDays('gen9rand', '2026-11-02')).toBe(true);
@@ -840,17 +853,17 @@ describe('Coordinator', () => {
           name: e.name,
           text: e.data.toString('utf8'),
         }))).toEqual([
-          {name: '2026-10-30/m1a.log', text: '|win|Oct1\n'},
-          {name: '2026-10-31/m2a.log', text: '|win|Oct2\n'},
-          {name: '2026-11-01/m3a.log', text: '|win|Nov1\n'},
+          {name: '2026-10-30/m1a.log.json', text: '{"log":["|win|Oct1"]}\n'},
+          {name: '2026-10-31/m2a.log.json', text: '{"log":["|win|Oct2"]}\n'},
+          {name: '2026-11-01/m3a.log.json', text: '{"log":["|win|Nov1"]}\n'},
         ]);
         const tarList = execFileSync('tar', ['-tf', published], {encoding: 'utf8'})
           .trim()
           .split('\n');
         expect(tarList).toEqual([
-          '2026-10-30/m1a.log',
-          '2026-10-31/m2a.log',
-          '2026-11-01/m3a.log',
+          '2026-10-30/m1a.log.json',
+          '2026-10-31/m2a.log.json',
+          '2026-11-01/m3a.log.json',
         ]);
       } finally {
         h.stateDb.close();
@@ -861,7 +874,7 @@ describe('Coordinator', () => {
     const dir = fs.mkdtempSync(path.join(tmpDir, 'bad-zst-'));
     const logDir = path.join(dir, '2026-11-01');
     fs.mkdirSync(logDir, {recursive: true});
-    fs.writeFileSync(path.join(logDir, 'm1a.log'), '|start\n|win|A\n');
+    fs.writeFileSync(path.join(logDir, 'm1a.log.json'), '{"log":["|start","|win|A"]}\n');
     const out = path.join(dir, '2026-11-01.tar.zst');
     archive.packDirectoryLogs(logDir, out, {prefix: '2026-11-01', preset: 'fast'});
     await expect(archive.verifyTarZst(out)).resolves.toBeUndefined();
@@ -878,7 +891,7 @@ describe('Coordinator', () => {
     const roDir = path.join(dir, 'readonly');
     fs.mkdirSync(logDir, {recursive: true});
     fs.mkdirSync(roDir, {recursive: true});
-    fs.writeFileSync(path.join(logDir, 'm1a.log'), '|start\n|win|A\n'.repeat(2048));
+    fs.writeFileSync(path.join(logDir, 'm1a.log.json'), '|start\n|win|A\n'.repeat(2048));
     const src = path.join(dir, '2026-11-01.tar.zst');
     archive.packDirectoryLogs(logDir, src, {prefix: '2026-11-01', preset: 'fast'});
 
@@ -1310,7 +1323,7 @@ describe('Coordinator', () => {
     try {
       const dayDir = path.join(h.archiveLogsDir, 'gen9rand', '2026-11-18');
       fs.mkdirSync(dayDir, {recursive: true});
-      fs.writeFileSync(path.join(dayDir, 'gen9rand-0000001a.log'), '|start\n|win|A\n');
+      fs.writeFileSync(path.join(dayDir, 'gen9rand-0000001a.log.json'), '{"log":["|win|A"]}\n');
 
       (h.coord.client as unknown as {
         completeMatch: () => Promise<{ok: true; duplicate: false; archivedLadder: boolean}>;
@@ -1375,7 +1388,10 @@ describe('Coordinator', () => {
     try {
       const pastDayDir = path.join(h.archiveLogsDir, 'gen9customgame', '2020-01-01');
       fs.mkdirSync(pastDayDir, {recursive: true});
-      fs.writeFileSync(path.join(pastDayDir, 'gen9customgame-0000001a.log'), '|start\n|win|A\n');
+      fs.writeFileSync(
+        path.join(pastDayDir, 'gen9customgame-0000001a.log.json'),
+        '{"log":["|win|A"]}\n'
+      );
 
       // Zero local agents registered -> ladder is idle and schedules no match.
       const played = await h.coord.playNextScheduledMatch([h.ladderSnap]);
@@ -1496,7 +1512,7 @@ describe('Coordinator', () => {
       expect(h.alerts).toHaveLength(1);
       expect(h.alerts[0]).toMatchObject({key: 'archive-log-write'});
       expect(h.alerts[0].resolved).toBeUndefined();
-      expect(h.alerts[0].message).toContain('gen9customgame-0000001a.log');
+      expect(h.alerts[0].message).toContain('gen9customgame-0000001a.log.json');
     } finally {
       h.stateDb.close();
     }
@@ -1858,8 +1874,8 @@ describe('Coordinator', () => {
       const todayDir = path.join(ladderDir, '2025-10-09');
       fs.mkdirSync(yesterdayDir, {recursive: true});
       fs.mkdirSync(todayDir, {recursive: true});
-      fs.writeFileSync(path.join(yesterdayDir, 'match1a.log'), '|turn|1\n');
-      fs.writeFileSync(path.join(todayDir, 'match2a.log'), '|turn|2\n');
+      fs.writeFileSync(path.join(yesterdayDir, 'match1a.log.json'), '{"log":["|turn|1"]}\n');
+      fs.writeFileSync(path.join(todayDir, 'match2a.log.json'), '{"log":["|turn|2"]}\n');
 
       // 2025-10-09T12:00:00Z
       const nowSec = Math.floor(Date.UTC(2025, 9, 9, 12, 0, 0) / 1000);
@@ -1872,7 +1888,7 @@ describe('Coordinator', () => {
       expect(published).toBe(1);
       expect(h.uploadedArchives.map(u => u.ladderId)).toEqual([ladderId]);
       expect(fs.existsSync(yesterdayDir)).toBe(false);
-      expect(fs.existsSync(path.join(todayDir, 'match2a.log'))).toBe(true);
+      expect(fs.existsSync(path.join(todayDir, 'match2a.log.json'))).toBe(true);
     } finally {
       h.stateDb.close();
     }
@@ -1887,7 +1903,7 @@ describe('Coordinator', () => {
         const today = new Date().toISOString().slice(0, 10);
         const todayDir = path.join(ladderDir, today);
         fs.mkdirSync(todayDir, {recursive: true});
-        fs.writeFileSync(path.join(todayDir, 'finala.log'), '|turn|1\n');
+        fs.writeFileSync(path.join(todayDir, 'finala.log.json'), '{"log":["|turn|1"]}\n');
 
         const settlingSnap: coordinator.LadderSnapshot = {
           id: ladderId,
@@ -1901,7 +1917,7 @@ describe('Coordinator', () => {
         };
         await h.coord.playNextScheduledMatch([settlingSnap]);
         expect(h.uploadedArchives).toEqual([]);
-        expect(fs.existsSync(path.join(todayDir, 'finala.log'))).toBe(true);
+        expect(fs.existsSync(path.join(todayDir, 'finala.log.json'))).toBe(true);
 
         // Next poll omits the ladder (archived out-of-band): finalize solid archive with today.
         await h.coord.playNextScheduledMatch([]);
@@ -1919,7 +1935,7 @@ describe('Coordinator', () => {
       const ladderDir = path.join(h.dirs.logs, ladderId);
       const dayDir = path.join(ladderDir, '2025-10-09');
       fs.mkdirSync(dayDir, {recursive: true});
-      fs.writeFileSync(path.join(dayDir, 'finala.log'), '|turn|1\n');
+      fs.writeFileSync(path.join(dayDir, 'finala.log.json'), '{"log":["|turn|1"]}\n');
 
       const nowSec = Math.floor(Date.UTC(2025, 9, 9, 18, 0, 0) / 1000);
       expect(await h.coord.publishPoolsLadders([], nowSec, undefined, undefined, [ladderId]))
@@ -1944,7 +1960,7 @@ describe('Coordinator', () => {
         const ladderDir = path.join(h.dirs.logs, ladderId);
         const dayDir = path.join(ladderDir, '2025-10-09');
         fs.mkdirSync(dayDir, {recursive: true});
-        fs.writeFileSync(path.join(dayDir, 'finala.log'), '|turn|1\n');
+        fs.writeFileSync(path.join(dayDir, 'finala.log.json'), '{"log":["|turn|1"]}\n');
 
         const nowSec = Math.floor(Date.UTC(2025, 9, 9, 18, 0, 0) / 1000);
         const origError = console.error;

@@ -316,7 +316,7 @@ export async function verifyTarZstEntries(
       const name = prefix ? `${prefix}/${rawName}` : rawName;
       entries++;
       uncompressedBytes += size;
-      if (name.endsWith('.log')) logEntries++;
+      if (name.endsWith('.log.json')) logEntries++;
     },
     onPayloadChunk: DISCARD_CHUNK,
   });
@@ -326,24 +326,23 @@ export async function verifyTarZstEntries(
   return {entries, logEntries, uncompressedBytes};
 }
 
-export function packDirectoryLogs(
-  srcDir: string,
-  destArchive: string,
-  opts: {prefix?: string; preset?: CompressionPreset} = {}
-): number {
-  const logFiles = fs.readdirSync(srcDir).filter(f => f.endsWith('.log')).sort();
-  if (logFiles.length === 0) return 0;
+export interface TarEntryInput {
+  name: string;
+  data: Buffer;
+  mtimeSeconds: number;
+}
 
-  const prefix = opts.prefix ? opts.prefix.replace(/^\/+|\/+$/g, '') : '';
+export function packTarEntries(
+  entries: readonly TarEntryInput[],
+  destArchive: string,
+  opts: {preset?: CompressionPreset} = {}
+): number {
+  if (entries.length === 0) return 0;
   const parts: Buffer[] = [];
-  for (const file of logFiles) {
-    const full = path.join(srcDir, file);
-    const stat = fs.statSync(full);
-    const data = fs.readFileSync(full);
-    const entryName = prefix ? `${prefix}/${file}` : file;
-    parts.push(encodeTarHeader(entryName, data.length, Math.floor(stat.mtimeMs / 1000)));
-    if (data.length > 0) parts.push(data);
-    const rem = data.length % TAR_BLOCK;
+  for (const entry of entries) {
+    parts.push(encodeTarHeader(entry.name, entry.data.length, entry.mtimeSeconds));
+    if (entry.data.length > 0) parts.push(entry.data);
+    const rem = entry.data.length % TAR_BLOCK;
     if (rem !== 0) parts.push(Buffer.alloc(TAR_BLOCK - rem));
   }
   parts.push(TAR_EOF);
@@ -363,7 +362,28 @@ export function packDirectoryLogs(
     fs.rmSync(tmpPath, {force: true});
     throw err;
   }
-  return logFiles.length;
+  return entries.length;
+}
+
+export function packDirectoryLogs(
+  srcDir: string,
+  destArchive: string,
+  opts: {prefix?: string; preset?: CompressionPreset} = {}
+): number {
+  const logFiles = fs.readdirSync(srcDir).filter(f => f.endsWith('.log.json')).sort();
+  if (logFiles.length === 0) return 0;
+
+  const prefix = opts.prefix ? opts.prefix.replace(/^\/+|\/+$/g, '') : '';
+  const entries: TarEntryInput[] = logFiles.map(file => {
+    const full = path.join(srcDir, file);
+    const stat = fs.statSync(full);
+    return {
+      name: prefix ? `${prefix}/${file}` : file,
+      data: fs.readFileSync(full),
+      mtimeSeconds: Math.floor(stat.mtimeMs / 1000),
+    };
+  });
+  return packTarEntries(entries, destArchive, {preset: opts.preset});
 }
 
 export async function mergeTarZst(
@@ -443,9 +463,11 @@ export async function mergeTarZst(
   }
 }
 
-export function listTarZstEntries(archivePath: string): Array<{name: string; data: Buffer}> {
+export function listTarZstEntries(
+  archivePath: string
+): Array<{name: string; data: Buffer; mtimeSeconds: number}> {
   const tarBuf = zlib.zstdDecompressSync(fs.readFileSync(archivePath));
-  const entries: Array<{name: string; data: Buffer}> = [];
+  const entries: Array<{name: string; data: Buffer; mtimeSeconds: number}> = [];
   let offset = 0;
   while (offset + TAR_BLOCK <= tarBuf.length) {
     const hdr = tarBuf.subarray(offset, offset + TAR_BLOCK);
@@ -453,6 +475,7 @@ export function listTarZstEntries(archivePath: string): Array<{name: string; dat
     if (isZeroBlock(hdr)) break;
     verifyHeaderChecksum(hdr);
     const size = parseTarNumber(hdr, 124, 12);
+    const mtimeSeconds = parseTarNumber(hdr, 136, 12);
     const typeFlag = hdr[156] === 0 ? '0' : String.fromCharCode(hdr[156]);
     const rawName = readCString(hdr, 0, 100);
     const magic = readCString(hdr, 257, 263);
@@ -461,7 +484,7 @@ export function listTarZstEntries(archivePath: string): Array<{name: string; dat
     const padded = Math.ceil(size / TAR_BLOCK) * TAR_BLOCK;
     const data = tarBuf.subarray(offset, offset + size);
     offset += padded;
-    if (typeFlag === '0') entries.push({name, data});
+    if (typeFlag === '0') entries.push({name, data, mtimeSeconds});
   }
   return entries;
 }

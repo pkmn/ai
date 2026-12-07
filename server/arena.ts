@@ -12,13 +12,13 @@ import {SLOTS} from '../db/ladders';
 import * as util from '../static/util';
 
 import {Auth} from './auth';
-import {PublicAgentInfo, extractPerspectiveLogs} from './protocol';
+import {PublicAgentInfo, extractBattleLogLines, extractPerspectiveLogs} from './protocol';
 import * as ratings from './ratings';
 import * as simOps from './sim-ops';
 import * as system from './system';
 import * as teams from './teams';
 
-export {extractPerspectiveLogs};
+export {extractBattleLogLines, extractPerspectiveLogs};
 export type {PublicAgentInfo};
 
 const GITHUB_RELEASE_ASSET_API_RE = /^\/repos\/[^/]+\/[^/]+\/releases\/assets\/\d+$/;
@@ -170,7 +170,7 @@ export function turnIncrementSeconds(format: string, rules?: readonly string[]):
 }
 
 const MAX_BODY_BYTES = 1024 * 1024;
-const MAX_MATCH_COMPLETE_BODY_BYTES = 2 * 1024 * 1024;
+const MAX_MATCH_COMPLETE_BODY_BYTES = 4 * 1024 * 1024;
 const MAX_GAME_COMPLETE_BODY_BYTES = 8 * 1024 * 1024;
 const MAX_ARCHIVE_BYTES = 512 * 1024 * 1024;
 const RECENT_MATCHES_LIMIT = 25;
@@ -594,7 +594,7 @@ export function listTournamentLogFiles(publicDir: string, tournamentId: string):
   const dir = path.join(publicDir, 'arena', 'tournaments', tournamentId);
   if (!fs.existsSync(dir)) return new Set();
   try {
-    return new Set(fs.readdirSync(dir).filter(f => f.endsWith('.log')));
+    return new Set(fs.readdirSync(dir).filter(f => f.endsWith('.log.json')));
   } catch {
     return new Set();
   }
@@ -613,9 +613,9 @@ export function enrichTournamentGame(
     const exists = logFiles ? logFiles.has(rel) : fs.existsSync(path.join(tourDir, rel));
     return exists ? `/arena/tournaments/${idEnc}/${encodeURIComponent(rel)}` : undefined;
   };
-  const singleHref = checkLog(`${g.id}.log`);
+  const singleHref = checkLog(`${g.id}.log.json`);
   const games: TournamentGameDetailEntry[] = g.games.map(gm => {
-    const gNumHref = checkLog(`${g.id}-g${gm.gameNumber}.log`);
+    const gNumHref = checkLog(`${g.id}-g${gm.gameNumber}.log.json`);
     const fallbackHref = gm.gameNumber === 1 && g.games.length === 1 ? singleHref : undefined;
     const logHref = gNumHref ?? fallbackHref;
     return {
@@ -1100,8 +1100,8 @@ export function enrichMatchView(
   }
   const idEnc = encodeURIComponent(m.ladderId);
   const ladderDir = path.join(publicDir, 'arena', 'ladders', m.ladderId);
-  const g1Rel = `${m.id}a.log`;
-  const g2Rel = `${m.id}b.log`;
+  const g1Rel = `${m.id}a.log.json`;
+  const g2Rel = `${m.id}b.log.json`;
   const game1LogHref = fs.existsSync(path.join(ladderDir, g1Rel))
     ? `/arena/ladders/${idEnc}/${encodeURIComponent(g1Rel)}`
     : undefined;
@@ -2411,14 +2411,15 @@ function safeSecretEquals(provided: string, expected: string): boolean {
 }
 
 const SAFE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
-const SAFE_LOG_FILE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.log$/;
+const SAFE_LOG_FILE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.log\.json$/;
 const SSE_KEEPALIVE_MILLIS = 25_000;
 const MAX_TABLE_LINES = 10_000;
-const MAX_TOURNAMENT_LOG_BYTES = 512 * 1024;
+const MAX_TOURNAMENT_LOG_BYTES = 1024 * 1024;
 
-// Moves staged per-game `.log` files for a `pools` ladder from `public/arena/ladders/.private/<id>`
-// (blocked by nginx's dot-path rule while the season is open) into `public/arena/ladders/<id>`
-// once the ladder transitions to `status === 'settling'` or `'archived'`.
+// Moves staged per-game `.log.json` files for a `pools` ladder from
+// `public/arena/ladders/.private/<id>` (blocked by nginx's dot-path rule while the season is open)
+// into `public/arena/ladders/<id>` once the ladder transitions to `status === 'settling'` or
+// `'archived'`.
 export function promotePoolsLogs(publicDir: string, ladderId: string): boolean {
   if (!SAFE_ID_RE.test(ladderId)) return false;
   const privateRoot = path.join(publicDir, 'arena', 'ladders', '.private');
@@ -3808,8 +3809,8 @@ export function register(app: polka.Polka, options: Options): Handle {
         const ladderDir = isPublic
           ? path.join(publicDir, 'arena', 'ladders', ladderRow.id)
           : path.join(publicDir, 'arena', 'ladders', '.private', ladderRow.id);
-        const g1Path = path.join(ladderDir, `${match.id}a.log`);
-        const g2Path = path.join(ladderDir, `${match.id}b.log`);
+        const g1Path = path.join(ladderDir, `${match.id}a.log.json`);
+        const g2Path = path.join(ladderDir, `${match.id}b.log.json`);
         if (rawG1Log !== undefined && (!duplicate || !fs.existsSync(g1Path))) {
           util.writeFileAtomic(g1Path, rawG1Log.endsWith('\n') ? rawG1Log : `${rawG1Log}\n`);
         }
@@ -4150,7 +4151,7 @@ export function register(app: polka.Polka, options: Options): Handle {
       if (body.logs) {
         for (const entry of body.logs) {
           if (Buffer.byteLength(entry, 'utf8') > MAX_TOURNAMENT_LOG_BYTES) {
-            sendJson(res, 413, {error: 'Tournament game log exceeds 512 KiB limit.'});
+            sendJson(res, 413, {error: 'Tournament game log exceeds 1 MiB limit.'});
             return;
           }
         }
@@ -4167,10 +4168,10 @@ export function register(app: polka.Polka, options: Options): Handle {
       };
       if (body.logs) {
         if (body.logs.length === 1 && game.games.length <= 1) {
-          writeLogIfNeeded(`${game.id}.log`, body.logs[0]);
+          writeLogIfNeeded(`${game.id}.log.json`, body.logs[0]);
         } else {
           body.logs.forEach((content, idx) => {
-            writeLogIfNeeded(`${game.id}-g${idx + 1}.log`, content);
+            writeLogIfNeeded(`${game.id}-g${idx + 1}.log.json`, content);
           });
         }
       }

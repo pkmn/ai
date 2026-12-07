@@ -2049,12 +2049,12 @@ function renderTournamentGamesNode(opts: {
     const codePrefix = g.stage === 'Superfinal' ? 'SF' : 'RR';
     const codeNum = g.stage === 'Superfinal' ? g.matchupGame : g.cycle;
     const gameCode = `${codePrefix}${codeNum}`;
-    const singleLogRel = `${g.id}.log`;
+    const singleLogRel = `${g.id}.log.json`;
     const singleLogUrl = resolvedLogs.has(singleLogRel)
       ? `${tourPrefix}${encodeURIComponent(singleLogRel)}`
       : undefined;
     const gameLogUrls = g.games.map(gm => {
-      const gRel = `${g.id}-g${gm.gameNumber}.log`;
+      const gRel = `${g.id}-g${gm.gameNumber}.log.json`;
       if (resolvedLogs.has(gRel)) return `${tourPrefix}${encodeURIComponent(gRel)}`;
       return gm.gameNumber === 1 && g.games.length === 1 ? singleLogUrl : undefined;
     });

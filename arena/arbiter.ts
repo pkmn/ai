@@ -102,6 +102,7 @@ export interface ArenaGameResult {
   turns: number;
   endReason: string;
   omniscientLog: string;
+  endData?: sim.BattleEndData;
   p1: PlayerGameResult;
   p2: PlayerGameResult;
   winHistory?: arena.WinHistoryPoint[];
@@ -1105,12 +1106,14 @@ export class TimeSlicedArenaGame {
         this.winner === 'p1' ? 'W' : this.winner === 'p2' ? 'L' : 'T';
 
       const winHistory = this.infoCoalescer.getWinHistory();
+      const endData = this.battle?.getEndData();
       return {
         winner: this.winner,
         outcome,
         turns: this.currentTurn,
         endReason: this.endReason,
         omniscientLog: this.getOmniscientLog(),
+        ...(endData ? {endData} : {}),
         p1: this.buildPlayerGameResult(p1, 0),
         p2: this.buildPlayerGameResult(p2, 1),
         ...(winHistory.length > 0 ? {winHistory} : {}),
