@@ -299,36 +299,6 @@ describe('system telemetry parsers & TrafficTracker', () => {
     }
   });
 
-  test('ArenaHostMonitor falls back to legacy gcsSyncedAt when vpsGcsSyncedAt is absent',
-    async () => {
-      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-vps-gcs-legacy-'));
-      try {
-        const statusFile = path.join(tmpDir, 'archive-status.json');
-        const now = Math.floor(Date.UTC(2026, 11, 1, 10, 5, 0) / 1000);
-        fs.writeFileSync(statusFile, JSON.stringify({
-          completedAt: now - 60,
-          backupAt: now - 90,
-          vpsBackupAt: now - 80,
-          gcsSyncedAt: now - 60,
-        }));
-        const monitor = new system.ArenaHostMonitor({
-          stateDbPath: ':memory:',
-          getOutboxCount: () => 0,
-          isArchiveMounted: () => false,
-          archiveStatusPath: statusFile,
-          requireGcsSync: true,
-          now: () => now,
-        });
-        await monitor.refreshFast();
-        const legacy = monitor.getSnapshot();
-        expect(legacy?.backups.lastArchiveUploadAt).toBe(now - 60);
-        expect(legacy?.vpsBackup?.lastArchiveUploadAt).toBe(now - 60);
-        expect(legacy?.vpsBackup?.archiveError).toBeUndefined();
-      } finally {
-        fs.rmSync(tmpDir, {recursive: true, force: true});
-      }
-    });
-
   test('ArenaHostMonitor keeps explicit vpsGcsSyncedAt independent from Arena backups',
     async () => {
       const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-vps-gcs-split-'));
@@ -365,7 +335,7 @@ describe('system telemetry parsers & TrafficTracker', () => {
       }
     });
 
-  test('ArenaHostMonitor ignores legacy gcsSyncedAt fallback when vpsError is set', async () => {
+  test('ArenaHostMonitor reports vpsError without fabricating vpsGcsSyncedAt', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-vps-gcs-err-'));
     try {
       const statusFile = path.join(tmpDir, 'archive-status.json');

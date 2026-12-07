@@ -72,10 +72,6 @@ write_status() {
       const now = Math.floor(Date.now() / 1000);
       const next = {
         ...prev,
-        ...(prev.vpsGcsSyncedAt === undefined && prev.vpsBackupAt && prev.gcsSyncedAt &&
-            prev.gcsSyncedAt >= prev.vpsBackupAt && !prev.error
-          ? {vpsGcsSyncedAt: prev.gcsSyncedAt}
-          : {}),
         completedAt: now,
         ...(process.env.BACKUP_AT ? {backupAt: Number(process.env.BACKUP_AT)} : {}),
         ...(process.env.BACKUP_BYTES ? {backupBytes: Number(process.env.BACKUP_BYTES)} : {}),

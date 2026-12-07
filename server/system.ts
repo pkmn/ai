@@ -1696,15 +1696,7 @@ export class ArenaHostMonitor {
         : {}),
       checkedAt: nowSeconds,
     };
-    const vpsGcsSyncedAt = archiveStatus?.vpsGcsSyncedAt ?? (
-      !archiveStatus?.vpsError &&
-      !archiveStatus?.error &&
-      archiveStatus?.vpsBackupAt !== undefined &&
-      archiveStatus?.gcsSyncedAt !== undefined &&
-      archiveStatus.gcsSyncedAt >= archiveStatus.vpsBackupAt
-        ? archiveStatus.gcsSyncedAt
-        : undefined
-    );
+    const vpsGcsSyncedAt = archiveStatus?.vpsGcsSyncedAt;
     const vpsBackup: RemoteBackupStatus | undefined =
       vpsGcsSyncedAt !== undefined || archiveStatus?.vpsError
         ? {
