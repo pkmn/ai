@@ -797,6 +797,27 @@ describe('Coordinator', () => {
     }
   });
 
+  test('compressCompletedDays preserves directories containing legacy .log files', () => {
+    const h = createMockCoordHarness('compress-days-legacy');
+    try {
+      const legacyOnlyDir = path.join(h.archiveLogsDir, 'gen1ou', '2026-11-17');
+      const mixedDir = path.join(h.archiveLogsDir, 'gen1ou', '2026-11-18');
+      fs.mkdirSync(legacyOnlyDir, {recursive: true});
+      fs.mkdirSync(mixedDir, {recursive: true});
+      fs.writeFileSync(path.join(legacyOnlyDir, 'gen1ou-0000001a.log'), '|win|A\n');
+      fs.writeFileSync(path.join(mixedDir, 'gen1ou-0000002a.log'), '|win|B\n');
+      fs.writeFileSync(path.join(mixedDir, 'gen1ou-0000002b.log.json'), '{"log":["|win|C"]}\n');
+
+      expect(h.coord.compressCompletedDays('gen1ou', '2026-11-19')).toBe(false);
+      expect(fs.existsSync(path.join(legacyOnlyDir, 'gen1ou-0000001a.log'))).toBe(true);
+      expect(fs.existsSync(path.join(mixedDir, 'gen1ou-0000002a.log'))).toBe(true);
+      expect(fs.existsSync(path.join(mixedDir, 'gen1ou-0000002b.log.json'))).toBe(true);
+      expect(fs.existsSync(path.join(h.archiveLogsDir, 'gen1ou', '2026-11'))).toBe(false);
+    } finally {
+      h.stateDb.close();
+    }
+  });
+
   test('publishLadderArchive stream-merges monthly and daily .tar.zst into one flat .tar.zst',
     async () => {
       const h = createMockCoordHarness('merge-flat-zst');
