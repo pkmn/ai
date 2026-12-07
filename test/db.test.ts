@@ -526,6 +526,189 @@ describe('schema migrations', () => {
         fresh.close();
       }
     });
+
+  test('migrations 0026 + 0027 add and backfill unbeaten/winless streaks accurately', () => {
+    const sql26 = fs.readFileSync(
+      root('db', 'migration', '0026-unbeaten-winless-streaks.sql'),
+      'utf8'
+    );
+    const sql27 = fs.readFileSync(
+      root('db', 'migration', '0027-backfill-unbeaten-winless-streaks.sql'),
+      'utf8'
+    );
+    expect(database.classifyMigrationSql(sql26)).toBe('additive');
+    expect(database.classifyMigrationSql(sql27)).toBe('destructive');
+
+    const preSchemaDir = path.join(tmpDir, 'pre-schema-0026');
+    const preMigrationDir = path.join(tmpDir, 'pre-migration-0026');
+    fs.mkdirSync(preSchemaDir, {recursive: true});
+    fs.mkdirSync(preMigrationDir, {recursive: true});
+    const stripNewCols = (s: string) => {
+      const re = new RegExp(
+        '^\\s*(?:current_unbeaten_streak|current_winless_streak|' +
+        'max_unbeaten_streak|max_winless_streak|' +
+        'low_unbeaten_streak|high_unbeaten_streak|' +
+        'low_max_unbeaten_streak|high_max_unbeaten_streak)\\b[^\\n]*\\n',
+        'gm'
+      );
+      return s.replace(re, '');
+    };
+    for (const file of fs.readdirSync(database.SCHEMA_DIR)) {
+      if (!file.endsWith('.sql')) continue;
+      const content = fs.readFileSync(path.join(database.SCHEMA_DIR, file), 'utf8');
+      fs.writeFileSync(path.join(preSchemaDir, file), stripNewCols(content));
+    }
+    for (const file of fs.readdirSync(database.MIGRATION_DIR)) {
+      if (
+        file === '0026-unbeaten-winless-streaks.sql' ||
+        file === '0027-backfill-unbeaten-winless-streaks.sql'
+      ) continue;
+      fs.copyFileSync(
+        path.join(database.MIGRATION_DIR, file),
+        path.join(preMigrationDir, file)
+      );
+    }
+
+    const now = 1_760_000_000;
+    const dbFile = path.join(tmpDir, 'unbeaten-backfill.sqlite');
+    const preDb = new database.Database(dbFile, {
+      schemaDir: preSchemaDir,
+      migrationDir: preMigrationDir,
+      now,
+    });
+    preDb.syncLadders(database.LADDERS_FILE, now - 1000);
+    preDb.syncProjectsFromYaml(`
+      - name: Alpha
+        active: 2026
+        arena:
+          owners:
+            alice: alice.1001
+      - name: Beta
+        active: 2026
+        arena:
+          owners:
+            bob: bob.1002
+    `, undefined, now - 1000);
+    const alpha = preDb.getAgentBySlug('alpha')!;
+    const beta = preDb.getAgentBySlug('beta')!;
+    const lid = 'gen1ou20261109';
+    preDb.db.prepare(`
+      INSERT INTO agent_versions (
+        id, agent_id, version, package, url, sha256, ladders_json, tournaments_json,
+        smoke_status, submitted_at, activated_at, notified
+      ) VALUES
+        (1, ?, '1.0', 'bundle', 'https://example.com/a1.tar.zst', ?, ?, '[]', 'passed', ?, ?, 1),
+        (2, ?, '1.1', 'bundle', 'https://example.com/a2.tar.zst', ?, ?, '[]', 'passed', ?, ?, 1),
+        (3, ?, '1.0', 'bundle', 'https://example.com/b1.tar.zst', ?, ?, '[]', 'passed', ?, ?, 1)
+    `).run(
+      alpha.id, 'a'.repeat(64), JSON.stringify([lid]), now - 900, now - 900,
+      alpha.id, 'b'.repeat(64), JSON.stringify([lid]), now - 800, now - 800,
+      beta.id, 'c'.repeat(64), JSON.stringify([lid]), now - 900, now - 900
+    );
+    preDb.db.prepare(`
+      INSERT INTO ladder_entries (ladder_id, version_id, role, matches, started_at) VALUES
+        (?, 1, 'retired', 4, ?),
+        (?, 2, 'champion', 3, ?),
+        (?, 3, 'champion', 5, ?)
+    `).run(lid, now - 900, lid, now - 800, lid, now - 900);
+    preDb.db.prepare(`
+      INSERT INTO agent_ladder_stats (ladder_id, agent_id) VALUES (?, ?), (?, ?)
+    `).run(lid, alpha.id, lid, beta.id);
+    preDb.db.prepare(`
+      INSERT INTO pair_aggregates (ladder_id, low_version_id, high_version_id) VALUES
+        (?, 1, 2), (?, 1, 3), (?, 2, 3)
+    `).run(lid, lid, lid);
+
+    const insMatch = preDb.db.prepare(`
+      INSERT INTO matches (
+        id, ladder_id, p1_version_id, p2_version_id, seed,
+        game1_outcome, game2_outcome, category,
+        game1_turns, game2_turns, game1_end_reason, game2_end_reason,
+        p1_game1_peak_ram, p1_game2_peak_ram, p2_game1_peak_ram, p2_game2_peak_ram,
+        p1_game1_bank_seconds, p1_game2_bank_seconds, p2_game1_bank_seconds, p2_game2_bank_seconds,
+        p1_game1_mean_turn_millis, p1_game2_mean_turn_millis,
+        p2_game1_mean_turn_millis, p2_game2_mean_turn_millis,
+        completed_at
+      ) VALUES (
+        ?, ?, ?, ?, '1,2,3,4',
+        'W', 'W', ?,
+        10, 10, 'win', 'win',
+        50, 50, 50, 50,
+        100, 100, 100, 100,
+        5, 5, 5, 5,
+        ?
+      )
+    `);
+    // Inter-project history for Alpha (v1 then v2) vs Beta (v3):
+    // m1: v1 vs v3 -> WW (Alpha W, Beta L)
+    // m2: v1 vs v3 -> WL (Alpha T, Beta T)
+    // m3: v1 vs v2 -> LL (civil war! v1 L, v2 W; MUST NOT affect agent_ladder_stats!)
+    // m4: v3 vs v1 -> LL (v3 L -> Alpha v1 W!)
+    // m5: v2 vs v3 -> WT (Alpha v2 W, Beta L)
+    // m6: v2 vs v3 -> WL (Alpha v2 T, Beta T)
+    //
+    // Expected:
+    // - Alpha family (m1 W, m2 T, m4 W, m5 W, m6 T): curU=5, maxU=5, curN=1, maxN=1
+    // - Beta family  (m1 L, m2 T, m4 L, m5 L, m6 T): curU=1, maxU=1, curN=5, maxN=5
+    // - v1 entry     (m1 W, m2 T, m3 L, m4 W):       curU=1, maxU=2, curN=0, maxN=2
+    // - v2 entry     (m3 W, m5 W, m6 T):             curU=3, maxU=3, curN=1, maxN=1
+    // - pair (1, 3)  (m1 W, m2 T, m4 W):             lowU=3, maxLowU=3, highU=0, maxHighU=1
+    // - pair (2, 3)  (m5 W, m6 T):                   lowU=2, maxLowU=2, highU=1, maxHighU=1
+    insMatch.run('m1', lid, 1, 3, 'WW', now - 60);
+    insMatch.run('m2', lid, 1, 3, 'WL', now - 50);
+    insMatch.run('m3', lid, 1, 2, 'LL', now - 40);
+    insMatch.run('m4', lid, 3, 1, 'LL', now - 30);
+    insMatch.run('m5', lid, 2, 3, 'WT', now - 20);
+    insMatch.run('m6', lid, 2, 3, 'WL', now - 10);
+    preDb.close();
+
+    const migrated = new database.Database(dbFile, {now});
+    const fresh = new database.Database(':memory:', {now});
+    try {
+      expect(compareDatabaseSchemas(migrated.db, fresh.db)).toEqual([]);
+
+      const alphaStats = migrated.getAgentLadderStats(lid, alpha.id)!;
+      expect(alphaStats.currentUnbeatenStreak).toBe(5);
+      expect(alphaStats.maxUnbeatenStreak).toBe(5);
+      expect(alphaStats.currentWinlessStreak).toBe(1);
+      expect(alphaStats.maxWinlessStreak).toBe(1);
+
+      const betaStats = migrated.getAgentLadderStats(lid, beta.id)!;
+      expect(betaStats.currentUnbeatenStreak).toBe(1);
+      expect(betaStats.maxUnbeatenStreak).toBe(1);
+      expect(betaStats.currentWinlessStreak).toBe(5);
+      expect(betaStats.maxWinlessStreak).toBe(5);
+
+      const entries = migrated.getLeaderboardEntries(lid);
+      const v1 = entries.find(e => e.versionId === 1)!;
+      expect(v1.currentUnbeatenStreak).toBe(1);
+      expect(v1.maxUnbeatenStreak).toBe(2);
+      expect(v1.currentWinlessStreak).toBe(0);
+      expect(v1.maxWinlessStreak).toBe(2);
+
+      const v2 = entries.find(e => e.versionId === 2)!;
+      expect(v2.currentUnbeatenStreak).toBe(3);
+      expect(v2.maxUnbeatenStreak).toBe(3);
+      expect(v2.currentWinlessStreak).toBe(1);
+      expect(v2.maxWinlessStreak).toBe(1);
+
+      const pairs = migrated.getPairAggregatesForLadder(lid);
+      const p13 = pairs.find(p => p.lowVersionId === 1 && p.highVersionId === 3)!;
+      expect(p13.lowUnbeatenStreak).toBe(3);
+      expect(p13.lowMaxUnbeatenStreak).toBe(3);
+      expect(p13.highUnbeatenStreak).toBe(0);
+      expect(p13.highMaxUnbeatenStreak).toBe(1);
+
+      const p23 = pairs.find(p => p.lowVersionId === 2 && p.highVersionId === 3)!;
+      expect(p23.lowUnbeatenStreak).toBe(2);
+      expect(p23.lowMaxUnbeatenStreak).toBe(2);
+      expect(p23.highUnbeatenStreak).toBe(1);
+      expect(p23.highMaxUnbeatenStreak).toBe(1);
+    } finally {
+      migrated.close();
+      fresh.close();
+    }
+  });
 });
 
 describe('competitor saved teams lifecycle', () => {
@@ -3569,7 +3752,8 @@ describe('per-ladder qualification & migrations', () => {
         const addedCols = new RegExp(
           '^\\s*(mean_cpu_cores|cpu_matches|mean_gpu_percent|gpu_matches|' +
           'invalid_choices|invalid_cant_move|invalid_cant_switch|invalid_target|' +
-          'invalid_other|unavailable_choices)\\b'
+          'invalid_other|unavailable_choices|current_unbeaten_streak|current_winless_streak|' +
+          'max_unbeaten_streak|max_winless_streak)\\b'
         );
         sql = sql
           .split('\n')
@@ -3583,7 +3767,15 @@ describe('per-ladder qualification & migrations', () => {
           .replace('ranked_at INTEGER,', 'settled_at INTEGER,');
       }
       if (file === 'agent-ladder-stats.sql') {
-        sql = sql.replace('max_elo REAL,', 'max_lcb REAL,\n  max_elo REAL,');
+        const addedCols = new RegExp(
+          '^\\s*(current_unbeaten_streak|current_winless_streak|' +
+          'max_unbeaten_streak|max_winless_streak)\\b'
+        );
+        sql = sql
+          .split('\n')
+          .filter(line => !addedCols.test(line))
+          .join('\n')
+          .replace('max_elo REAL,', 'max_lcb REAL,\n  max_elo REAL,');
       }
       if (file === 'matches.sql') {
         const addedCols = new RegExp(
@@ -3624,7 +3816,11 @@ describe('per-ladder qualification & migrations', () => {
           );
       }
       if (file === 'pair-aggregates.sql') {
-        sql = sql.split('\n').filter(line => !/^\s*(low_known|high_known)\b/.test(line)).join('\n');
+        const addedCols = new RegExp(
+          '^\\s*(low_known|high_known|low_unbeaten_streak|high_unbeaten_streak|' +
+          'low_max_unbeaten_streak|high_max_unbeaten_streak)\\b'
+        );
+        sql = sql.split('\n').filter(line => !addedCols.test(line)).join('\n');
       }
       if (file === 'agent-ladder-teams.sql') {
         sql = sql.split('\n').filter(line => !/^\s*uses\b/.test(line)).join('\n');
@@ -3738,6 +3934,8 @@ describe('per-ladder qualification & migrations', () => {
         '0023-drop-lcb.sql',
         '0024-rename-settled-at.sql',
         '0025-eligibility-notifications.sql',
+        '0026-unbeaten-winless-streaks.sql',
+        '0027-backfill-unbeaten-winless-streaks.sql',
       ]);
       expect(migratedDb.getRatingSnapshotsForLadder('gen1ou20261109')).toEqual([
         expect.objectContaining({
@@ -4840,9 +5038,13 @@ describe('discord watches', () => {
         if (file === 'smoke-diagnostics.sql') continue;
         let schemaSql = fs.readFileSync(path.join(database.SCHEMA_DIR, file), 'utf8');
         if (file === 'ladder-entries.sql') {
+          const addedCols = new RegExp(
+            '^\\s*(mean_gpu_percent|gpu_matches|current_unbeaten_streak|' +
+            'current_winless_streak|max_unbeaten_streak|max_winless_streak)\\b'
+          );
           schemaSql = schemaSql
             .split('\n')
-            .filter(line => !/^\s*(mean_gpu_percent|gpu_matches)\b/.test(line))
+            .filter(line => !addedCols.test(line))
             .join('\n')
             .replace(
               'se REAL NOT NULL DEFAULT 350.0,',
@@ -4851,7 +5053,21 @@ describe('discord watches', () => {
             .replace('max_elo REAL,', 'max_lcb REAL,\n  max_elo REAL,')
             .replace('ranked_at INTEGER,', 'settled_at INTEGER,');
         } else if (file === 'agent-ladder-stats.sql') {
-          schemaSql = schemaSql.replace('max_elo REAL,', 'max_lcb REAL,\n  max_elo REAL,');
+          const addedCols = new RegExp(
+            '^\\s*(current_unbeaten_streak|current_winless_streak|' +
+            'max_unbeaten_streak|max_winless_streak)\\b'
+          );
+          schemaSql = schemaSql
+            .split('\n')
+            .filter(line => !addedCols.test(line))
+            .join('\n')
+            .replace('max_elo REAL,', 'max_lcb REAL,\n  max_elo REAL,');
+        } else if (file === 'pair-aggregates.sql') {
+          const addedCols = new RegExp(
+            '^\\s*(low_unbeaten_streak|high_unbeaten_streak|' +
+            'low_max_unbeaten_streak|high_max_unbeaten_streak)\\b'
+          );
+          schemaSql = schemaSql.split('\n').filter(line => !addedCols.test(line)).join('\n');
         } else if (file === 'rating-snapshots.sql') {
           schemaSql = schemaSql.replace(
             'se REAL NOT NULL,',
@@ -4882,7 +5098,9 @@ describe('discord watches', () => {
           file === '0021-match-metrics.sql' ||
           file === '0022-smoke-diagnostics-created-index.sql' ||
           file === '0023-drop-lcb.sql' ||
-          file === '0024-rename-settled-at.sql'
+          file === '0024-rename-settled-at.sql' ||
+          file === '0026-unbeaten-winless-streaks.sql' ||
+          file === '0027-backfill-unbeaten-winless-streaks.sql'
         ) {
           continue;
         }
@@ -5122,10 +5340,20 @@ describe('discord watches', () => {
             .join('\n')
             .replace(/p2_game2_cpu_cores REAL,/, 'p2_game2_cpu_cores REAL');
         } else if (file === 'ladder-entries.sql') {
+          const addedCols = new RegExp(
+            '^\\s*(mean_gpu_percent|gpu_matches|current_unbeaten_streak|' +
+            'current_winless_streak|max_unbeaten_streak|max_winless_streak)\\b'
+          );
           schemaSql = schemaSql
             .split('\n')
-            .filter(line => !/^\s*(mean_gpu_percent|gpu_matches)\b/.test(line))
+            .filter(line => !addedCols.test(line))
             .join('\n');
+        } else if (file === 'agent-ladder-stats.sql') {
+          const addedCols = new RegExp(
+            '^\\s*(current_unbeaten_streak|current_winless_streak|' +
+            'max_unbeaten_streak|max_winless_streak)\\b'
+          );
+          schemaSql = schemaSql.split('\n').filter(line => !addedCols.test(line)).join('\n');
         } else if (file === 'smoke-diagnostics.sql') {
           schemaSql = schemaSql
             .split('\n')
@@ -5138,9 +5366,13 @@ describe('discord watches', () => {
             .filter(line => !/^\s*(p[12]_pokemon)\b/.test(line))
             .join('\n');
         } else if (file === 'pair-aggregates.sql') {
+          const addedCols = new RegExp(
+            '^\\s*(low_known|high_known|low_unbeaten_streak|high_unbeaten_streak|' +
+            'low_max_unbeaten_streak|high_max_unbeaten_streak)\\b'
+          );
           schemaSql = schemaSql
             .split('\n')
-            .filter(line => !/^\s*(low_known|high_known)\b/.test(line))
+            .filter(line => !addedCols.test(line))
             .join('\n');
         } else if (file === 'agent-ladder-teams.sql') {
           schemaSql = schemaSql
@@ -5158,7 +5390,9 @@ describe('discord watches', () => {
           file === '0016-backfill-pools-known.sql' ||
           file === '0018-gpu-telemetry.sql' ||
           file === '0020-match-elo.sql' ||
-          file === '0021-match-metrics.sql'
+          file === '0021-match-metrics.sql' ||
+          file === '0026-unbeaten-winless-streaks.sql' ||
+          file === '0027-backfill-unbeaten-winless-streaks.sql'
         ) {
           continue;
         }
@@ -5289,10 +5523,20 @@ describe('discord watches', () => {
             .join('\n')
             .replace(/p2_game2_pokemon TEXT,/, 'p2_game2_pokemon TEXT');
         } else if (file === 'ladder-entries.sql') {
+          const addedCols = new RegExp(
+            '^\\s*(mean_gpu_percent|gpu_matches|current_unbeaten_streak|' +
+            'current_winless_streak|max_unbeaten_streak|max_winless_streak)\\b'
+          );
           schemaSql = schemaSql
             .split('\n')
-            .filter(line => !/^\s*(mean_gpu_percent|gpu_matches)\b/.test(line))
+            .filter(line => !addedCols.test(line))
             .join('\n');
+        } else if (file === 'agent-ladder-stats.sql') {
+          const addedCols = new RegExp(
+            '^\\s*(current_unbeaten_streak|current_winless_streak|' +
+            'max_unbeaten_streak|max_winless_streak)\\b'
+          );
+          schemaSql = schemaSql.split('\n').filter(line => !addedCols.test(line)).join('\n');
         } else if (file === 'smoke-diagnostics.sql') {
           schemaSql = schemaSql
             .split('\n')
@@ -5300,9 +5544,13 @@ describe('discord watches', () => {
             .join('\n')
             .replace(/created_at INTEGER NOT NULL,/, 'created_at INTEGER NOT NULL');
         } else if (file === 'pair-aggregates.sql') {
+          const addedCols = new RegExp(
+            '^\\s*(low_known|high_known|low_unbeaten_streak|high_unbeaten_streak|' +
+            'low_max_unbeaten_streak|high_max_unbeaten_streak)\\b'
+          );
           schemaSql = schemaSql
             .split('\n')
-            .filter(line => !/^\s*(low_known|high_known)\b/.test(line))
+            .filter(line => !addedCols.test(line))
             .join('\n');
         } else if (file === 'agent-ladder-teams.sql') {
           schemaSql = schemaSql
@@ -5319,7 +5567,9 @@ describe('discord watches', () => {
           file === '0016-backfill-pools-known.sql' ||
           file === '0018-gpu-telemetry.sql' ||
           file === '0020-match-elo.sql' ||
-          file === '0021-match-metrics.sql'
+          file === '0021-match-metrics.sql' ||
+          file === '0026-unbeaten-winless-streaks.sql' ||
+          file === '0027-backfill-unbeaten-winless-streaks.sql'
         ) {
           continue;
         }
@@ -5440,9 +5690,13 @@ describe('discord watches', () => {
         if (!file.endsWith('.sql') || file === 'pool-roster-exposure.sql') continue;
         let schemaSql = fs.readFileSync(path.join(database.SCHEMA_DIR, file), 'utf8');
         if (file === 'pair-aggregates.sql') {
+          const addedCols = new RegExp(
+            '^\\s*(low_known|high_known|low_unbeaten_streak|high_unbeaten_streak|' +
+            'low_max_unbeaten_streak|high_max_unbeaten_streak)\\b'
+          );
           schemaSql = schemaSql
             .split('\n')
-            .filter(line => !/^\s*(low_known|high_known)\b/.test(line))
+            .filter(line => !addedCols.test(line))
             .join('\n');
         } else if (file === 'agent-ladder-teams.sql') {
           schemaSql = schemaSql
@@ -5460,10 +5714,20 @@ describe('discord watches', () => {
             .join('\n')
             .replace(/game2_win_history TEXT,/, 'game2_win_history TEXT');
         } else if (file === 'ladder-entries.sql') {
+          const addedCols = new RegExp(
+            '^\\s*(mean_gpu_percent|gpu_matches|current_unbeaten_streak|' +
+            'current_winless_streak|max_unbeaten_streak|max_winless_streak)\\b'
+          );
           schemaSql = schemaSql
             .split('\n')
-            .filter(line => !/^\s*(mean_gpu_percent|gpu_matches)\b/.test(line))
+            .filter(line => !addedCols.test(line))
             .join('\n');
+        } else if (file === 'agent-ladder-stats.sql') {
+          const addedCols = new RegExp(
+            '^\\s*(current_unbeaten_streak|current_winless_streak|' +
+            'max_unbeaten_streak|max_winless_streak)\\b'
+          );
+          schemaSql = schemaSql.split('\n').filter(line => !addedCols.test(line)).join('\n');
         } else if (file === 'smoke-diagnostics.sql') {
           schemaSql = schemaSql
             .split('\n')
@@ -5479,7 +5743,9 @@ describe('discord watches', () => {
           file === '0016-backfill-pools-known.sql' ||
           file === '0018-gpu-telemetry.sql' ||
           file === '0020-match-elo.sql' ||
-          file === '0021-match-metrics.sql'
+          file === '0021-match-metrics.sql' ||
+          file === '0026-unbeaten-winless-streaks.sql' ||
+          file === '0027-backfill-unbeaten-winless-streaks.sql'
         ) {
           continue;
         }

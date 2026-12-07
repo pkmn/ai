@@ -1023,6 +1023,10 @@ export class Database extends SqliteDatabase {
     return stats.getAgentLadderStats(this.db, ladderId, agentId);
   }
 
+  getAgentLadderStatsMap(ladderId: string): Map<number, stats.AgentLadderStatsRow> {
+    return stats.loadAgentLadderStatsMap(this.db, ladderId);
+  }
+
   getRecentMatchesForAgentOnLadder(
     agentId: number,
     ladderId: string,

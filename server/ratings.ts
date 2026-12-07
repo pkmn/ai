@@ -74,12 +74,21 @@ export interface StreakState {
   currentLossStreak: number;
   maxWinStreak: number;
   maxLossStreak: number;
+  currentUnbeatenStreak: number;
+  currentWinlessStreak: number;
+  maxUnbeatenStreak: number;
+  maxWinlessStreak: number;
 }
 
 export interface PairwiseStreakState {
   currentStreak: number;
   lowMaxWinStreak: number;
   highMaxWinStreak: number;
+  // By symmetry between low and high: low's unbeaten run is high's winless run, and vice versa.
+  lowUnbeatenStreak: number;
+  highUnbeatenStreak: number;
+  lowMaxUnbeatenStreak: number;
+  highMaxUnbeatenStreak: number;
 }
 
 export interface LadderMatchState {
@@ -1218,13 +1227,31 @@ export function applyMatchOutcomeToStreaks(
     row.currentWinStreak += 1;
     row.currentLossStreak = 0;
     if (row.currentWinStreak > row.maxWinStreak) row.maxWinStreak = row.currentWinStreak;
+    row.currentUnbeatenStreak += 1;
+    row.currentWinlessStreak = 0;
+    if (row.currentUnbeatenStreak > row.maxUnbeatenStreak) {
+      row.maxUnbeatenStreak = row.currentUnbeatenStreak;
+    }
   } else if (outcome === 'L') {
     row.currentLossStreak += 1;
     row.currentWinStreak = 0;
     if (row.currentLossStreak > row.maxLossStreak) row.maxLossStreak = row.currentLossStreak;
+    row.currentWinlessStreak += 1;
+    row.currentUnbeatenStreak = 0;
+    if (row.currentWinlessStreak > row.maxWinlessStreak) {
+      row.maxWinlessStreak = row.currentWinlessStreak;
+    }
   } else {
     row.currentWinStreak = 0;
     row.currentLossStreak = 0;
+    row.currentUnbeatenStreak += 1;
+    row.currentWinlessStreak += 1;
+    if (row.currentUnbeatenStreak > row.maxUnbeatenStreak) {
+      row.maxUnbeatenStreak = row.currentUnbeatenStreak;
+    }
+    if (row.currentWinlessStreak > row.maxWinlessStreak) {
+      row.maxWinlessStreak = row.currentWinlessStreak;
+    }
   }
 }
 
@@ -1237,14 +1264,32 @@ export function applyPairwiseStreakUpdate(
     if (pairRow.currentStreak > pairRow.lowMaxWinStreak) {
       pairRow.lowMaxWinStreak = pairRow.currentStreak;
     }
+    pairRow.lowUnbeatenStreak += 1;
+    pairRow.highUnbeatenStreak = 0;
+    if (pairRow.lowUnbeatenStreak > pairRow.lowMaxUnbeatenStreak) {
+      pairRow.lowMaxUnbeatenStreak = pairRow.lowUnbeatenStreak;
+    }
   } else if (lowOutcome === 'L') {
     pairRow.currentStreak = pairRow.currentStreak < 0 ? pairRow.currentStreak - 1 : -1;
     const highStreak = -pairRow.currentStreak;
     if (highStreak > pairRow.highMaxWinStreak) {
       pairRow.highMaxWinStreak = highStreak;
     }
+    pairRow.highUnbeatenStreak += 1;
+    pairRow.lowUnbeatenStreak = 0;
+    if (pairRow.highUnbeatenStreak > pairRow.highMaxUnbeatenStreak) {
+      pairRow.highMaxUnbeatenStreak = pairRow.highUnbeatenStreak;
+    }
   } else {
     pairRow.currentStreak = 0;
+    pairRow.lowUnbeatenStreak += 1;
+    pairRow.highUnbeatenStreak += 1;
+    if (pairRow.lowUnbeatenStreak > pairRow.lowMaxUnbeatenStreak) {
+      pairRow.lowMaxUnbeatenStreak = pairRow.lowUnbeatenStreak;
+    }
+    if (pairRow.highUnbeatenStreak > pairRow.highMaxUnbeatenStreak) {
+      pairRow.highMaxUnbeatenStreak = pairRow.highUnbeatenStreak;
+    }
   }
 }
 

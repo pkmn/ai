@@ -45,5 +45,10 @@ CREATE TABLE IF NOT EXISTS agent_ladder_stats (
   top100_entered_at INTEGER,
   top100_max_streak_seconds INTEGER NOT NULL DEFAULT 0,
   top100_total_seconds INTEGER NOT NULL DEFAULT 0,
+  -- Cross-version consecutive unbeaten (W/T) and winless (L/T) streaks against distinct rivals.
+  current_unbeaten_streak INTEGER NOT NULL DEFAULT 0,
+  current_winless_streak INTEGER NOT NULL DEFAULT 0,
+  max_unbeaten_streak INTEGER NOT NULL DEFAULT 0,
+  max_winless_streak INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (ladder_id, agent_id)
 );

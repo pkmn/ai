@@ -519,6 +519,8 @@ export function recordCompletedMatch(
     const selectEntryCounters = db.prepare(`
       SELECT matches, current_win_streak, current_loss_streak,
              max_win_streak, max_loss_streak,
+             current_unbeaten_streak, current_winless_streak,
+             max_unbeaten_streak, max_winless_streak,
              mean_init_millis, mean_team_preview_millis, team_preview_matches,
              mean_turn_millis, mean_ram, peak_ram, mean_cpu_cores, cpu_matches,
              mean_gpu_percent, gpu_matches
@@ -537,6 +539,10 @@ export function recordCompletedMatch(
           current_loss_streak = ?,
           max_win_streak = ?,
           max_loss_streak = ?,
+          current_unbeaten_streak = ?,
+          current_winless_streak = ?,
+          max_unbeaten_streak = ?,
+          max_winless_streak = ?,
           crashes = crashes + ?,
           timeouts = timeouts + ?,
           ooms = ooms + ?,
@@ -593,6 +599,10 @@ export function recordCompletedMatch(
         current_loss_streak: number;
         max_win_streak: number;
         max_loss_streak: number;
+        current_unbeaten_streak: number;
+        current_winless_streak: number;
+        max_unbeaten_streak: number;
+        max_winless_streak: number;
         mean_init_millis: number;
         mean_team_preview_millis: number | null;
         team_preview_matches: number;
@@ -609,6 +619,10 @@ export function recordCompletedMatch(
         currentLossStreak: cur.current_loss_streak,
         maxWinStreak: cur.max_win_streak,
         maxLossStreak: cur.max_loss_streak,
+        currentUnbeatenStreak: cur.current_unbeaten_streak,
+        currentWinlessStreak: cur.current_winless_streak,
+        maxUnbeatenStreak: cur.max_unbeaten_streak,
+        maxWinlessStreak: cur.max_winless_streak,
       };
       ratings.applyMatchOutcomeToStreaks(streaks, outcome);
       const d = categoryDeltas(m.category, invert);
@@ -646,6 +660,10 @@ export function recordCompletedMatch(
         streaks.currentLossStreak,
         streaks.maxWinStreak,
         streaks.maxLossStreak,
+        streaks.currentUnbeatenStreak,
+        streaks.currentWinlessStreak,
+        streaks.maxUnbeatenStreak,
+        streaks.maxWinlessStreak,
         faults.crashes,
         faults.timeouts,
         faults.ooms,

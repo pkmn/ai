@@ -45,6 +45,12 @@ CREATE TABLE IF NOT EXISTS pair_aggregates (
   -- Count of completed `pools` matches between this pair where `high_version_id`'s project authored
   -- one of the two teams (used for L1 online `own` vs `opp` balancing).
   high_known INTEGER NOT NULL DEFAULT 0,
+  -- Consecutive unbeaten (W/T) streaks per side; by symmetry low's unbeaten run is high's winless
+  -- run and vice versa.
+  low_unbeaten_streak INTEGER NOT NULL DEFAULT 0,
+  high_unbeaten_streak INTEGER NOT NULL DEFAULT 0,
+  low_max_unbeaten_streak INTEGER NOT NULL DEFAULT 0,
+  high_max_unbeaten_streak INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (ladder_id, low_version_id, high_version_id),
   CHECK (low_version_id < high_version_id)
 );

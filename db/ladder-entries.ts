@@ -82,6 +82,12 @@ export interface LeaderboardEntryView {
   ll: number;
   currentWinStreak: number;
   currentLossStreak: number;
+  maxWinStreak: number;
+  maxLossStreak: number;
+  currentUnbeatenStreak: number;
+  currentWinlessStreak: number;
+  maxUnbeatenStreak: number;
+  maxWinlessStreak: number;
   rankedAt?: number;
 }
 
@@ -132,6 +138,10 @@ export interface AgentLadderProfileEntry {
   currentLossStreak: number;
   maxWinStreak: number;
   maxLossStreak: number;
+  currentUnbeatenStreak: number;
+  currentWinlessStreak: number;
+  maxUnbeatenStreak: number;
+  maxWinlessStreak: number;
   bestRank?: number;
   bestRankAt?: number;
   maxElo?: number;
@@ -373,6 +383,10 @@ export function getAgentLadderProfileEntries(
       le.current_loss_streak,
       le.max_win_streak,
       le.max_loss_streak,
+      le.current_unbeaten_streak,
+      le.current_winless_streak,
+      le.max_unbeaten_streak,
+      le.max_winless_streak,
       le.best_rank,
       le.best_rank_at,
       le.max_elo,
@@ -456,6 +470,10 @@ export function getAgentLadderProfileEntries(
     currentLossStreak: r.current_loss_streak as number,
     maxWinStreak: r.max_win_streak as number,
     maxLossStreak: r.max_loss_streak as number,
+    currentUnbeatenStreak: r.current_unbeaten_streak as number,
+    currentWinlessStreak: r.current_winless_streak as number,
+    maxUnbeatenStreak: r.max_unbeaten_streak as number,
+    maxWinlessStreak: r.max_winless_streak as number,
     bestRank: (r.best_rank as number | null) ?? undefined,
     bestRankAt: (r.best_rank_at as number | null) ?? undefined,
     maxElo: (r.max_elo as number | null) ?? undefined,
@@ -553,6 +571,12 @@ export function getLeaderboardEntries(
       le.ll,
       le.current_win_streak,
       le.current_loss_streak,
+      le.max_win_streak,
+      le.max_loss_streak,
+      le.current_unbeaten_streak,
+      le.current_winless_streak,
+      le.max_unbeaten_streak,
+      le.max_winless_streak,
       le.ranked_at
     FROM ladder_entries le
     JOIN agent_versions av ON av.id = le.version_id
@@ -591,6 +615,12 @@ export function getLeaderboardEntries(
     ll: r.ll as number,
     currentWinStreak: r.current_win_streak as number,
     currentLossStreak: r.current_loss_streak as number,
+    maxWinStreak: r.max_win_streak as number,
+    maxLossStreak: r.max_loss_streak as number,
+    currentUnbeatenStreak: r.current_unbeaten_streak as number,
+    currentWinlessStreak: r.current_winless_streak as number,
+    maxUnbeatenStreak: r.max_unbeaten_streak as number,
+    maxWinlessStreak: r.max_winless_streak as number,
     rankedAt: (r.ranked_at as number | null) ?? undefined,
   }));
 }
@@ -1512,6 +1542,10 @@ export function replayLadderRatings(
         currentLossStreak: existing.currentLossStreak,
         maxWinStreak: existing.maxWinStreak,
         maxLossStreak: existing.maxLossStreak,
+        currentUnbeatenStreak: existing.currentUnbeatenStreak,
+        currentWinlessStreak: existing.currentWinlessStreak,
+        maxUnbeatenStreak: existing.maxUnbeatenStreak,
+        maxWinlessStreak: existing.maxWinlessStreak,
       });
     }
 

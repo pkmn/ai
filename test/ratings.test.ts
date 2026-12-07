@@ -682,12 +682,16 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
     }
   });
 
-  test('updates version consecutive win or loss streaks in O(1)', () => {
+  test('updates version consecutive win, loss, unbeaten, and winless streaks in O(1)', () => {
     const streaks: ratings.StreakState = {
       currentWinStreak: 0,
       currentLossStreak: 0,
       maxWinStreak: 0,
       maxLossStreak: 0,
+      currentUnbeatenStreak: 0,
+      currentWinlessStreak: 0,
+      maxUnbeatenStreak: 0,
+      maxWinlessStreak: 0,
     };
     for (const o of ['W', 'W', 'W', 'T', 'L', 'L', 'W'] as const) {
       ratings.applyMatchOutcomeToStreaks(streaks, o);
@@ -697,14 +701,37 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
       currentLossStreak: 0,
       maxWinStreak: 3,
       maxLossStreak: 2,
+      currentUnbeatenStreak: 1,
+      currentWinlessStreak: 0,
+      maxUnbeatenStreak: 4,
+      maxWinlessStreak: 3,
+    });
+
+    // Ties preserve unbeaten/winless runs and min(unbeaten, winless) tracks trailing ties.
+    for (const o of ['T', 'W', 'T', 'T'] as const) {
+      ratings.applyMatchOutcomeToStreaks(streaks, o);
+    }
+    expect(streaks).toEqual({
+      currentWinStreak: 0,
+      currentLossStreak: 0,
+      maxWinStreak: 3,
+      maxLossStreak: 2,
+      currentUnbeatenStreak: 5,
+      currentWinlessStreak: 2,
+      maxUnbeatenStreak: 5,
+      maxWinlessStreak: 3,
     });
   });
 
-  test('updates signed pairwise head-to-head streaks in O(1)', () => {
+  test('updates signed pairwise head-to-head and symmetric unbeaten streaks in O(1)', () => {
     const pair: ratings.PairwiseStreakState = {
       currentStreak: 0,
       lowMaxWinStreak: 0,
       highMaxWinStreak: 0,
+      lowUnbeatenStreak: 0,
+      highUnbeatenStreak: 0,
+      lowMaxUnbeatenStreak: 0,
+      highMaxUnbeatenStreak: 0,
     };
     for (const o of ['W', 'W', 'L', 'L', 'L', 'T', 'W'] as const) {
       ratings.applyPairwiseStreakUpdate(pair, o);
@@ -713,6 +740,10 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
       currentStreak: 1,
       lowMaxWinStreak: 2,
       highMaxWinStreak: 3,
+      lowUnbeatenStreak: 2,
+      highUnbeatenStreak: 0,
+      lowMaxUnbeatenStreak: 2,
+      highMaxUnbeatenStreak: 4,
     });
   });
 

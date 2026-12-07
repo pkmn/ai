@@ -14,6 +14,10 @@ export interface PairAggregateRow {
   currentStreak: number;
   lowMaxWinStreak: number;
   highMaxWinStreak: number;
+  lowUnbeatenStreak: number;
+  highUnbeatenStreak: number;
+  lowMaxUnbeatenStreak: number;
+  highMaxUnbeatenStreak: number;
   lowLos?: number;
   lowKnown: number;
   highKnown: number;
@@ -70,28 +74,41 @@ export function upsertPairAggregateForMatch(
   knownDelta: {low: number; high: number} = {low: 0, high: 0}
 ) {
   const existingPair = db.prepare(`
-    SELECT current_streak, low_max_win_streak, high_max_win_streak
+    SELECT current_streak, low_max_win_streak, high_max_win_streak,
+           low_unbeaten_streak, high_unbeaten_streak,
+           low_max_unbeaten_streak, high_max_unbeaten_streak
     FROM pair_aggregates
     WHERE ladder_id = ? AND low_version_id = ? AND high_version_id = ?
   `).get(ladderId, lowVersionId, highVersionId) as {
     current_streak: number;
     low_max_win_streak: number;
     high_max_win_streak: number;
+    low_unbeaten_streak: number;
+    high_unbeaten_streak: number;
+    low_max_unbeaten_streak: number;
+    high_max_unbeaten_streak: number;
   } | undefined;
 
   const pairStreaks: ratings.PairwiseStreakState = {
     currentStreak: existingPair?.current_streak ?? 0,
     lowMaxWinStreak: existingPair?.low_max_win_streak ?? 0,
     highMaxWinStreak: existingPair?.high_max_win_streak ?? 0,
+    lowUnbeatenStreak: existingPair?.low_unbeaten_streak ?? 0,
+    highUnbeatenStreak: existingPair?.high_unbeaten_streak ?? 0,
+    lowMaxUnbeatenStreak: existingPair?.low_max_unbeaten_streak ?? 0,
+    highMaxUnbeatenStreak: existingPair?.high_max_unbeaten_streak ?? 0,
   };
   ratings.applyPairwiseStreakUpdate(pairStreaks, lowOutcome);
 
   db.prepare(`
     INSERT INTO pair_aggregates (
       ladder_id, low_version_id, high_version_id, ww, wt, split, tl, ll,
-      current_streak, low_max_win_streak, high_max_win_streak, low_known, high_known
+      current_streak, low_max_win_streak, high_max_win_streak,
+      low_unbeaten_streak, high_unbeaten_streak,
+      low_max_unbeaten_streak, high_max_unbeaten_streak,
+      low_known, high_known
     )
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(ladder_id, low_version_id, high_version_id) DO UPDATE SET
       ww = pair_aggregates.ww + excluded.ww,
       wt = pair_aggregates.wt + excluded.wt,
@@ -101,6 +118,10 @@ export function upsertPairAggregateForMatch(
       current_streak = excluded.current_streak,
       low_max_win_streak = excluded.low_max_win_streak,
       high_max_win_streak = excluded.high_max_win_streak,
+      low_unbeaten_streak = excluded.low_unbeaten_streak,
+      high_unbeaten_streak = excluded.high_unbeaten_streak,
+      low_max_unbeaten_streak = excluded.low_max_unbeaten_streak,
+      high_max_unbeaten_streak = excluded.high_max_unbeaten_streak,
       low_known = pair_aggregates.low_known + excluded.low_known,
       high_known = pair_aggregates.high_known + excluded.high_known
   `).run(
@@ -115,6 +136,10 @@ export function upsertPairAggregateForMatch(
     pairStreaks.currentStreak,
     pairStreaks.lowMaxWinStreak,
     pairStreaks.highMaxWinStreak,
+    pairStreaks.lowUnbeatenStreak,
+    pairStreaks.highUnbeatenStreak,
+    pairStreaks.lowMaxUnbeatenStreak,
+    pairStreaks.highMaxUnbeatenStreak,
     knownDelta.low,
     knownDelta.high
   );
@@ -151,6 +176,10 @@ const PAIR_AGGREGATE_COLS = `
   current_streak,
   low_max_win_streak,
   high_max_win_streak,
+  low_unbeaten_streak,
+  high_unbeaten_streak,
+  low_max_unbeaten_streak,
+  high_max_unbeaten_streak,
   low_los,
   low_known,
   high_known
@@ -169,6 +198,10 @@ function mapPairAggregateRow(r: Record<string, unknown>): PairAggregateRow {
     currentStreak: r.current_streak as number,
     lowMaxWinStreak: r.low_max_win_streak as number,
     highMaxWinStreak: r.high_max_win_streak as number,
+    lowUnbeatenStreak: r.low_unbeaten_streak as number,
+    highUnbeatenStreak: r.high_unbeaten_streak as number,
+    lowMaxUnbeatenStreak: r.low_max_unbeaten_streak as number,
+    highMaxUnbeatenStreak: r.high_max_unbeaten_streak as number,
     lowLos: (r.low_los as number | null) ?? undefined,
     lowKnown: r.low_known as number,
     highKnown: r.high_known as number,

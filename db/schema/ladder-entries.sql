@@ -120,6 +120,12 @@ CREATE TABLE IF NOT EXISTS ladder_entries (
   mean_gpu_percent REAL NOT NULL DEFAULT 0.0,
   -- Number of matches on this ladder that reported GPU utilization for this entry.
   gpu_matches INTEGER NOT NULL DEFAULT 0,
+  -- Consecutive unbeaten (W/T, reset on L) and winless (L/T, reset on W) match streaks.
+  -- min(current_unbeaten_streak, current_winless_streak) equals the trailing consecutive-tie count.
+  current_unbeaten_streak INTEGER NOT NULL DEFAULT 0,
+  current_winless_streak INTEGER NOT NULL DEFAULT 0,
+  max_unbeaten_streak INTEGER NOT NULL DEFAULT 0,
+  max_winless_streak INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (ladder_id, version_id)
 );
 
