@@ -10,6 +10,10 @@ const TS_RESTRICTED_SYNTAX = [
     selector: "VariableDeclarator[id.name=/^DEFAULT_/]",
     message: "Do not prefix constants with `DEFAULT_`; name constants directly.",
   },
+  {
+    selector: "TSTypeAliasDeclaration > TSUnionType > TSLiteralType > Literal[value=/^[a-z0-9]+_[a-z0-9_]+$/]",
+    message: "Avoid `snake_case` in TypeScript string literal unions.",
+  },
 ];
 
 export default [...pkmn, {
