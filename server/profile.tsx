@@ -2473,26 +2473,50 @@ export function renderAgentProfileHtml(opts: {
 
   const ladderKeys = computeLadderKeys(ladders);
   const defaultLadderKey = ladderKeys[0];
-  const formatNavParts: util.Child[] = [];
+  const defaultLadder = ladders[0];
+  const slotOrder: readonly db.LadderSlot[] = ['rby', 'adv', 'sv', 'rand', 'vgc'];
+  const slotSeasonsMap = new Map<
+    db.LadderSlot,
+    Array<{key: string; id: string; name: string; status: db.LadderStatus}>
+  >();
   for (let i = 0; i < ladders.length; i++) {
     const l = ladders[i];
-    const lKey = ladderKeys[i];
+    const list = slotSeasonsMap.get(l.slot) ?? [];
+    list.push({key: ladderKeys[i], id: l.id, name: l.name, status: l.status});
+    slotSeasonsMap.set(l.slot, list);
+  }
+  const orderedSlots = Array.from(slotSeasonsMap.keys()).sort((a, b) => {
+    const ai = slotOrder.indexOf(a);
+    const bi = slotOrder.indexOf(b);
+    return (ai === -1 ? 99 : ai) - (bi === -1 ? 99 : bi) || a.localeCompare(b);
+  });
+  const slotSeasons: Record<
+    string,
+    Array<{key: string; id: string; name: string; status: db.LadderStatus}>
+  > = {};
+  for (const s of orderedSlots) slotSeasons[s] = slotSeasonsMap.get(s)!;
+
+  const formatNavParts: util.Child[] = [];
+  for (let i = 0; i < orderedSlots.length; i++) {
+    const slot = orderedSlots[i];
     if (i > 0) formatNavParts.push(' — ');
     formatNavParts.push(
       <li>
         <input
           type='radio'
-          name='ladder'
-          id={`lad-${lKey}`}
-          value={lKey}
-          data-ladder-id={l.id.toLowerCase()}
-          data-ladder-slot={l.slot}
-          checked={i === 0}
+          name='slot'
+          id={`lad-${slot}`}
+          value={slot}
+          checked={slot === defaultLadder.slot}
         />
-        <label htmlFor={`lad-${lKey}`}>{l.name}</label>
+        <label htmlFor={`lad-${slot}`}>{slot.toUpperCase()}</label>
       </li>
     );
   }
+  const defaultSlotSeasons = slotSeasons[defaultLadder.slot];
+  const showInitialSeasonPicker =
+    defaultSlotSeasons.length > 1 ||
+    defaultSlotSeasons[0].name.toLowerCase() !== defaultLadder.slot;
 
   // Hybrid SSR: render only the default ladder into the initial HTML payload; non-default ladders
   // load lazily via `GET /projects/:slug/ladders/:key.json` when selected or opened via `#<key>`.
@@ -2520,6 +2544,20 @@ export function renderAgentProfileHtml(opts: {
         <nav aria-label='Format'>
           <ul>{formatNavParts}</ul>
         </nav>
+        <span id='season-sep' className={showInitialSeasonPicker ? 'muted' : 'muted hide'}>·</span>
+        <div
+          id='season-picker'
+          className={showInitialSeasonPicker ? 'ver-picker' : 'ver-picker hide'}
+        >
+          <label htmlFor='season-select' className='muted'>Season</label>
+          <select id='season-select' className='min-select' aria-label='Season'>
+            {defaultSlotSeasons.map(s => (
+              <option value={s.key} selected={s.key === defaultLadderKey}>
+                {s.name}
+              </option>
+            ))}
+          </select>
+        </div>
         <span id='ver-sep' className={initialData.multiVersion ? 'muted' : 'muted hide'}>·</span>
         <div
           id='ver-picker'
@@ -2626,6 +2664,7 @@ export function renderAgentProfileHtml(opts: {
         {util.raw(util.safeJson({
           profileData: profileDataMap,
           defaultLadderKey,
+          slotSeasons,
           agentSlug: agent.slug,
           agentLinks: defaultBundle.agentLinks,
         }))}

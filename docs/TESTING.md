@@ -43,10 +43,10 @@ Run [`tools/shots.tsx`](../tools/shots.tsx) whenever editing TSX views, CSS, Djo
 scripts:
 
 ```sh
-npm run shots -- --list                          # list all 7 sections and 147 scenario names
+npm run shots -- --list                          # list all 7 sections and 148 scenario names
 npm run shots -- --baseline --only ladders,battles  # snapshot only affected states before edits
 npm run build && npm run shots -- --only ladders,battles # capture & diff targeted states (4 viewports x 2 themes)
-npm run shots -- --baseline && npm run shots     # full 147-state capture (for shared layout/global CSS)
+npm run shots -- --baseline && npm run shots     # full 148-state capture (for shared layout/global CSS)
 open .shots/index.html                           # inspect Visual Atlas
 npm run clean && npm test                        # remove mock artifacts from public/ afterward
 ```
@@ -65,16 +65,17 @@ substrings) to capture only affected states, and `--tolerance <px>` to relax pix
   is strict `0`-pixel outside viewers (unless `--tolerance` is passed) and tolerates up to `25%`
   sprite/animation variance inside unchanged viewer frames.
 
-**7 Atlas Sections (147 states):**
+**7 Atlas Sections (148 states):**
 1. **`static`:** Home (normal, signed-out default profile icon, manual Light/Dark theme overrides,
    `● LIVE` `#topbar`, and opened `#site-menu` dropdown), Background (`Under Construction`),
    Concepts + 5 subpages (`baselines`, `complexity`, `engines`, `protocol`, `variants`), Glossary,
    Release, Research, Arena Rules, `404`, `Maintenance`.
 2. **`projects`:** Filters (`Active`/`All`/`Inactive`), champion profile (`/projects/0-error/`,
-   VGC `pools` familiarity & pool summary, version & `Precision ETA` projector, H2H & in-place
-   Common Opponents `Compare` picker, expanded telemetry, empty filter, dedicated `#tournaments`
-   history table), provisional w/ company & ranking ETA (`/projects/pokerus/`), qualified w/ 0
-   entries (`/projects/cynthiai/`), pending (`/projects/asterai/`).
+   VGC `pools` familiarity & pool summary, rotated-season slot-only Format nav with `#season-select`,
+   version & `Precision ETA` projector, H2H & in-place Common Opponents `Compare` picker, expanded
+   telemetry, empty filter, dedicated `#tournaments` history table), provisional w/ company &
+   ranking ETA (`/projects/pokerus/`), qualified w/ 0 entries (`/projects/cynthiai/`), pending
+   (`/projects/asterai/`).
 3. **`ladders`:** Active hub (with `Stats →` summary bar below `Ladders`), `/arena/stats/`
    (KPIs, daily stacked throughput chart, ladder breakdown, game endings, sortable agent efficiency
    table with paired `ΔBrier`, per-ladder Elo-vs.-latency scatter in each ladder's color, and touch

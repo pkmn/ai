@@ -8209,6 +8209,19 @@ describe('context-aware profile ladder deep links', () => {
         hubJson.archivedLadders.find(l => l.id === rbyId)?.settlingEta?.estimatedAt
       ).toBeGreaterThan(now);
     });
+
+  test('renders slot-only format nav with Season dropdown on rotated profiles', async () => {
+    await withRotatedSettlingLadder(async ({h: h2}) => {
+      const profileHtml = await h2.getText('/projects/alpha/');
+      const navMatch = /<nav aria-label="Format"><ul>([\s\S]*?)<\/ul><\/nav>/.exec(profileHtml);
+      expect(navMatch).not.toBeNull();
+      expect(navMatch![1]).toContain('>RBY</label>');
+      expect(navMatch![1]).not.toContain('RBY (Season 1)');
+      expect(profileHtml).toContain('id="season-select"');
+      expect(profileHtml).toContain('>RBY (Season 1)</option>');
+    });
+  });
+
   });
 
   test('renders neutral guard-tag badges for guarded matchmaking pairs', () => {

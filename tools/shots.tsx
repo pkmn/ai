@@ -792,6 +792,14 @@ export function buildScenarios(wikiSha: string): Scenario[] {
       click: 'label[for="lad-vgc"]',
     },
     {
+      name: 'project-profile-seasons',
+      section: 'projects',
+      title: 'Profile (Rotated Seasons)',
+      path: '/projects/0-error/',
+      setup: fixture => setupRotatedSeasons(fixture, 'archived'),
+      click: 'label[for="lad-vgc"]',
+    },
+    {
       name: 'project-profile-version',
       section: 'projects',
       title: 'Profile (Version)',

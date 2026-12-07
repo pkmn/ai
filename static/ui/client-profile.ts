@@ -27,9 +27,17 @@ interface ProfileClientLadderData {
   reign?: Record<string, string>;
 }
 
+interface ProfileSeasonOption {
+  key: string;
+  id: string;
+  name: string;
+  status: string;
+}
+
 interface ProfileBootstrap {
   profileData: Record<string, ProfileClientLadderData>;
   defaultLadderKey: string;
+  slotSeasons: Record<string, ProfileSeasonOption[]>;
   agentSlug: string;
   agentLinks: Record<string, string>;
 }
@@ -46,9 +54,12 @@ document.addEventListener('DOMContentLoaded', () => {
   const init = fmt.readJsonScript<ProfileBootstrap>('profile-init');
   if (!init) return;
 
-  const {profileData, agentSlug, agentLinks} = init;
+  const {profileData, slotSeasons, agentSlug, agentLinks} = init;
   const resolveHref = fmt.makeMapHrefResolver(agentLinks);
-  const ladderRadios = document.querySelectorAll<HTMLInputElement>('input[name="ladder"]');
+  const slotRadios = document.querySelectorAll<HTMLInputElement>('input[name="slot"]');
+  const seasonSelect = document.getElementById('season-select') as HTMLSelectElement | null;
+  const seasonPicker = document.getElementById('season-picker');
+  const seasonSep = document.getElementById('season-sep');
   const verSelect = document.getElementById('ver-select') as HTMLSelectElement | null;
   const verPicker = document.getElementById('ver-picker');
   const verSep = document.getElementById('ver-sep');
@@ -73,19 +84,27 @@ document.addEventListener('DOMContentLoaded', () => {
   const versionsSec = document.getElementById('versions');
   const matchupsSec = document.getElementById('matchups');
   const matchesSec = document.getElementById('matches');
-  const knownLadders = new Set(Array.from(ladderRadios).map(r => r.value));
+  const knownLadders = new Set<string>();
+  const slotByKey: Record<string, string> = Object.create(null);
   const ladderAliases: Record<string, string> = Object.create(null);
-  ladderRadios.forEach(r => {
-    ladderAliases[r.value] = r.value;
-  });
-  ladderRadios.forEach(r => {
-    const lid = r.dataset.ladderId;
-    if (lid && !hasOwn(ladderAliases, lid)) ladderAliases[lid] = r.value;
-  });
-  ladderRadios.forEach(r => {
-    const slot = r.dataset.ladderSlot;
-    if (slot && !hasOwn(ladderAliases, slot)) ladderAliases[slot] = r.value;
-  });
+  for (const [slot, seasons] of Object.entries(slotSeasons)) {
+    for (const s of seasons) {
+      knownLadders.add(s.key);
+      slotByKey[s.key] = slot;
+      ladderAliases[s.key] = s.key;
+    }
+  }
+  for (const seasons of Object.values(slotSeasons)) {
+    for (const s of seasons) {
+      const lid = s.id.toLowerCase();
+      if (!hasOwn(ladderAliases, lid)) ladderAliases[lid] = s.key;
+    }
+  }
+  for (const [slot, seasons] of Object.entries(slotSeasons)) {
+    if (seasons.length > 0 && !hasOwn(ladderAliases, slot)) {
+      ladderAliases[slot] = seasons[0].key;
+    }
+  }
   const pendingLadderFetches: Record<
     string,
     Promise<LazyLadderPayload | undefined> | undefined
@@ -413,13 +432,33 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   };
 
+  const syncSlotAndSeason = (ladKey: string) => {
+    const slot = slotByKey[ladKey];
+    slotRadios.forEach(r => { r.checked = r.value === slot; });
+    const seasons = slot ? (slotSeasons[slot] || []) : [];
+    const showSeason =
+      seasons.length > 1 ||
+      (seasons.length === 1 && seasons[0].name.toLowerCase() !== slot);
+    if (seasonSelect) {
+      seasonSelect.replaceChildren(...seasons.map(s => {
+        const opt = document.createElement('option');
+        opt.value = s.key;
+        opt.textContent = s.name;
+        return opt;
+      }));
+      seasonSelect.value = ladKey;
+    }
+    if (seasonPicker) seasonPicker.classList.toggle('hide', !showSeason);
+    if (seasonSep) seasonSep.classList.toggle('hide', !showSeason);
+  };
+
   const showLadder = (ladKey: string) => {
     const ladData = profileData[ladKey];
     if (!ladData) return;
     curLad = ladKey;
     curVer = 'all';
     curOpp = 'all';
-    ladderRadios.forEach(r => { r.checked = r.value === ladKey; });
+    syncSlotAndSeason(ladKey);
     document.querySelectorAll<HTMLElement>('.profile-pane').forEach(p => {
       const isCurrent = p.dataset.ladder === ladKey;
       p.classList.toggle('hide', !isCurrent);
@@ -456,7 +495,7 @@ document.addEventListener('DOMContentLoaded', () => {
       showLadder(ladKey);
       return true;
     }
-    ladderRadios.forEach(r => { if (r.value === ladKey) r.checked = true; });
+    syncSlotAndSeason(ladKey);
     try {
       if (!pendingLadderFetches[ladKey]) {
         const url =
@@ -475,7 +514,7 @@ document.addEventListener('DOMContentLoaded', () => {
     } catch {}
     if (seq !== ladderSwitchSeq) return false;
     if (!hasOwn(profileData, ladKey)) {
-      ladderRadios.forEach(r => { r.checked = r.value === curLad; });
+      syncSlotAndSeason(curLad);
       return false;
     }
     showLadder(ladKey);
@@ -494,11 +533,19 @@ document.addEventListener('DOMContentLoaded', () => {
   cmpSelect?.addEventListener('change', () => {
     applyCompare(cmpSelect.value || 'none').catch(() => {});
   });
-  ladderRadios.forEach(r => r.addEventListener('change', () => {
-    applyLadder(r.value).then(ok => {
-      if (ok && curLad === r.value) syncUrl(`#${r.value}`);
+  slotRadios.forEach(r => r.addEventListener('change', () => {
+    const target = slotSeasons[r.value]?.[0]?.key;
+    if (!target) return;
+    applyLadder(target).then(ok => {
+      if (ok && curLad === target) syncUrl(`#${target}`);
     }).catch(() => {});
   }));
+  seasonSelect?.addEventListener('change', () => {
+    const target = seasonSelect.value;
+    applyLadder(target).then(ok => {
+      if (ok && curLad === target) syncUrl(`#${target}`);
+    }).catch(() => {});
+  });
 
   const applyHash = async () => {
     if (!location.hash) return;
