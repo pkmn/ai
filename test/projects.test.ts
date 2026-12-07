@@ -51,6 +51,25 @@ describe('projects', () => {
     }
   });
 
+  test('SVG avatars contain no scripts, handlers, foreignObject, images, or external URLs', () => {
+    const avatarsDir = path.join(STATIC, 'avatars');
+    const svgs = fs.readdirSync(avatarsDir).filter(f => f.endsWith('.svg'));
+    const unsafeRe = /<script|\bon[a-z]+\s*=|javascript:|<foreignObject|<image/i;
+    const urlRe = /https?:\/\/[^\s"'<>]+/gi;
+    const allowedNamespaces = new Set([
+      'http://www.w3.org/2000/svg',
+      'http://www.w3.org/1999/xlink',
+    ]);
+    for (const file of svgs) {
+      const content = fs.readFileSync(path.join(avatarsDir, file), 'utf8');
+      expect(unsafeRe.test(content)).toBe(false);
+      const urls = content.match(urlRe) ?? [];
+      for (const url of urls) {
+        expect(allowedNamespaces.has(url)).toBe(true);
+      }
+    }
+  });
+
   if (CHECK_RELEASES) {
     test('releases', async () => {
       await Promise.all(
