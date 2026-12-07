@@ -6,12 +6,12 @@ setup (`systemd`, `nginx`, `certbot`, backups), see [SETUP.md](SETUP.md).
 
 ## 1. Deployments & Operator CLI (`pkmn`)
 
-From your laptop (all web deploy scripts run `./private/sync` if present; see `private/SETUP.md`):
+From your laptop (see `private/SETUP.md` for `pkmn/private` setup):
 
 ```sh
-npm run deploy          # sync .env/private/, pull main on pkmn.ai, rebuild public/, restart pkmn.ai-server
+npm run deploy          # pull main + private/ on pkmn.ai, rebuild public/, restart pkmn.ai-server
 npm run deploy:reload   # same, restarting pkmn.ai-server only if server/db/config/template files changed
-npm run deploy:arena    # pull main on Mac mini arena, compile, verify build/arena, drain via SIGUSR1
+npm run deploy:arena    # pull main + private/ on Mac mini arena, compile, verify build/arena, drain via SIGUSR1
 ```
 
 On `pkmn.ai`, `./deploy` pulls `origin/main`, updates sparse submodules (`teams/pkmn_stuff`), runs

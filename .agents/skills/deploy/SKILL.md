@@ -283,7 +283,7 @@ Structure the deploy instructions with exact copy-pasteable commands:
      commit and push the fix, and wait for a green CI run first.
    - **Deploy `pkmn.ai` FIRST** (`npm run deploy:reload` — or `npm run deploy:restart` if
      a forced restart is needed; explain what [deploy](../../../deploy) handles
-     automatically: `./private/sync`, `npm install --omit=dev` if `package.json` changed,
+     automatically: pulling `main` + `private/`, `npm install --omit=dev` if `package.json` changed,
      submodules, `systemctl daemon-reload` if unit/timer changed, build, server restart,
      smoke check, `./private/deploy`, `nginx -t && service nginx reload`).
    - **Deploy `arena` SECOND (ONLY if needed)** — required if `<ARENA_HEAD>..HEAD` touches

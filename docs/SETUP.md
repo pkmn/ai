@@ -176,7 +176,7 @@ In the [Discord Developer Portal](https://discord.com/developers/applications/68
    name `pkmn.ai`, homepage `https://pkmn.ai`, callback `https://pkmn.ai/auth/github/callback`,
    **Enable Device Flow** unchecked.
 2. Put `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, and 32-byte hex `SESSION_SECRET` / `ARENA_SECRET`
-   (`openssl rand -hex 32`) in `.env`, then sync with `./private/sync`.
+   (`openssl rand -hex 32`) in `/home/pkmn/ai/.env`.
 3. Provision SQLite dir (as `root`) and clone `pkmn/wiki` with an **RSA-4096** write deploy key
    (`ssh-keygen -t rsa -b 4096 -N "" -C "pkmn.ai-wiki" -f ~/.ssh/id_rsa_wiki`, as `pkmn`):
 
