@@ -272,4 +272,19 @@ describe('repository architecture invariants', () => {
       expect(ladder.min).toBeUndefined();
     }
   });
+
+  test('stylesheets contain no thick left-hand accent fingernail borders', () => {
+    const cssFiles = [
+      ...walkFiles(root('static', 'style'), f => f.endsWith('.css')),
+      ...walkFiles(root('tools'), f => f.endsWith('.css')),
+    ];
+    const violations: string[] = [];
+    for (const file of cssFiles) {
+      const text = fs.readFileSync(file, 'utf8');
+      if (/border-left:\s*[2-9]\d*px\b/i.test(text)) {
+        violations.push(path.relative(ROOT, file));
+      }
+    }
+    expect(violations).toEqual([]);
+  });
 });
