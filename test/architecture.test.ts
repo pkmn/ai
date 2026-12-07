@@ -134,4 +134,23 @@ describe('repository architecture invariants', () => {
       }
     }
   });
+
+  test('SQL schemas and migrations never bake DEFAULT into version TEXT NOT NULL', () => {
+    const sqlDirs = [
+      root('db', 'schema'),
+      root('db', 'migration'),
+      root('arena', 'db', 'schema'),
+      root('arena', 'db', 'migration'),
+    ];
+    const violations: string[] = [];
+    for (const dir of sqlDirs) {
+      for (const file of fs.readdirSync(dir).filter(f => f.endsWith('.sql'))) {
+        const text = fs.readFileSync(path.join(dir, file), 'utf8');
+        if (/\bversion\s+TEXT\s+NOT\s+NULL\s+DEFAULT\b/i.test(text)) {
+          violations.push(path.relative(ROOT, path.join(dir, file)));
+        }
+      }
+    }
+    expect(violations).toEqual([]);
+  });
 });
