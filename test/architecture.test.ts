@@ -111,4 +111,17 @@ describe('repository architecture invariants', () => {
     expect(tsMods).not.toContain('types');
     expect(tsMods).toEqual(sqlSchemas);
   });
+
+  test('arena/db/ modules map 1-to-1 to arena/db/schema/*.sql without types.ts', () => {
+    const tsMods = fs.readdirSync(root('arena', 'db'))
+      .filter(f => f.endsWith('.ts') && f !== 'index.ts')
+      .map(f => f.slice(0, -3))
+      .sort();
+    const sqlSchemas = fs.readdirSync(root('arena', 'db', 'schema'))
+      .filter(f => f.endsWith('.sql') && f !== 'schema-migrations.sql')
+      .map(f => f.slice(0, -4))
+      .sort();
+    expect(tsMods).not.toContain('types');
+    expect(tsMods).toEqual(sqlSchemas);
+  });
 });
