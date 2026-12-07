@@ -3819,7 +3819,7 @@ describe('createServerApp production HTTP hardening', () => {
     }
   });
 
-  test('sanitizes and persists final pokemon health on match-complete and tournament game-complete',
+  test('sanitizes final pokemon health persisted on match-complete or tournament game-complete',
     async () => {
       db.syncLaddersFromYaml(LADDERS_YAML, 1_760_000_000);
       syncQualifiedProjects(db, tmpDir, 1_760_000_000);

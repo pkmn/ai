@@ -463,4 +463,36 @@ describe('repository architecture invariants', () => {
     }
     expect(violations).toEqual([]);
   });
+
+  test('non-E2E unit tests avoid multi-clause grab-bag descriptions with repeated "and"', () => {
+    const violations: string[] = [];
+    for (const file of listTsFiles(['test'])) {
+      if (file.endsWith('e2e.test.ts')) continue;
+      const src = ts.createSourceFile(
+        file,
+        fs.readFileSync(file, 'utf8'),
+        ts.ScriptTarget.Latest,
+        true
+      );
+      const visit = (node: ts.Node) => {
+        if (
+          ts.isCallExpression(node) &&
+          ts.isIdentifier(node.expression) &&
+          node.expression.text === 'test' &&
+          node.arguments.length >= 2 &&
+          ts.isStringLiteral(node.arguments[0])
+        ) {
+          const title = node.arguments[0].text;
+          const conjunctions = title.match(/\b(?:and|&)\b/gi) ?? [];
+          if (conjunctions.length >= 2) {
+            const line = src.getLineAndCharacterOfPosition(node.getStart()).line + 1;
+            violations.push(`${path.relative(ROOT, file)}:${line}: ${title}`);
+          }
+        }
+        ts.forEachChild(node, visit);
+      };
+      visit(src);
+    }
+    expect(violations).toEqual([]);
+  });
 });
