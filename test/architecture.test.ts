@@ -306,4 +306,16 @@ describe('repository architecture invariants', () => {
     const conf = fs.readFileSync(root('config', 'nginx.conf'), 'utf8');
     expect(conf).toContain('error_page 552 =503 @maintenance_html;');
   });
+
+  test('systemd units avoid shell braced-var expansion inside ExecStart=', () => {
+    const services = fs.readdirSync(root('config')).filter(f => f.endsWith('.service')).sort();
+    expect(services.length).toBeGreaterThan(0);
+    for (const file of services) {
+      const content = fs.readFileSync(root('config', file), 'utf8');
+      const execLines = content.split('\n').filter(l => /^\s*ExecStart=/.test(l));
+      for (const line of execLines) {
+        expect(line).not.toMatch(/\$\{[a-z_][a-z0-9_]*\}/i);
+      }
+    }
+  });
 });
