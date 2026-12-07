@@ -1934,7 +1934,7 @@ export interface Options {
 //   1. `processPendingSubmissions` pulls & smoke-tests `linux/amd64` tournament OCI submissions on
 //      GCP inside `bwrap` (`tourney-agent`) so Mac minis never touch `amd64` tournament artifacts.
 //   2. `runTournament` drives crash-resumable Double Round-Robin waves + Superfinal across
-//      `parallelTables` with live table broadcasts and immediate `.log` replay publication.
+//      `parallelTables` with live table broadcasts and immediate `.log.json` replay publication.
 export class Coordinator {
   readonly client: arena.Client;
   private readonly baselineSpec: AgentSpec;

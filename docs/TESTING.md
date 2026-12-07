@@ -21,6 +21,7 @@ Install headless Chromium once if missing: `npx playwright-core install chromium
 | `test/protocol.test.ts` | Stdio parsing & chat/covert-channel elision across `@pkmn/sim` (`server/protocol.ts`). |
 | `test/db.test.ts` | Schema bootstrap, `db/migration/NNNN-*.sql`, project/Smogon sync, ladder lifecycle/rotation, match aggregation (`db/`). |
 | `test/{auth,account,admin,wiki,discord,api,render,projects,system}.test.ts` | OAuth cookies, submission gating & 1-NN uniqueness, `/admin` dashboard & telemetry, Git wiki revisions/visibility, Discord sync & `/watch`, `/api/arena/*`, dynamic SSR HTML/`.json`, VPS/Arena telemetry parsers. |
+| `test/{architecture,log-json}.test.ts` | Repo style/architecture invariants (`AGENTS.md`, SQL, nginx, systemd, `llms.txt`) and PS `.log.json` / `inputLog` replay + archive backfill (`tools/backfill-logs.ts`). |
 | `test/{arena-*,sim,setup}.test.ts` | Mac mini & GCP unpacking/sandbox/time-slicing/tournaments/coordinator, multi-version `@pkmn/sim` worker isolation, repo setup/submodules. |
 | `test/e2e.test.ts` | Runs [`tools/scenarios/e2e.mock`](../tools/scenarios/e2e.mock) in Live HTTP Server Mode + Playwright live SSE flows (plus 900-match Elo convergence under `CI` / `RUN_SLOW_TESTS=1`). |
 
@@ -295,6 +296,7 @@ npm run simulate -- --db db/data/arena.sqlite --matches 200 --exploit 0.0,0.45 -
 | `--max-wait <list>` | `4` | Force a ladder after `maxWaitCycles * L` skipped matches. |
 | `--seeds <n\|list>` | `3` | Count (`1..N`) or explicit Mulberry32 seed list. |
 | `--db <path>` | unset | Initialize ladders and true Elo vectors from an existing SQLite DB. |
+| `-h, --help` | false | Print CLI usage and exit `0`. |
 
 **Output metrics:**
 - `info gain` (`nats/match`): Mean prior-to-posterior information gain per match.

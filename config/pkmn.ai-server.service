@@ -24,7 +24,7 @@ SyslogIdentifier=pkmn.ai.server
 User=pkmn
 Group=pkmn
 # Keep group read/execute (`0640`/`0750`) so `nginx` (`www-data` in group `pkmn`) can serve
-# dynamically written `.log`/`.tar.zst`/HTML files in `public/` and `chat/logs/`, while `/var/lib/pkmn`
+# dynamically written `.log.json`/`.tar.zst`/HTML files in `public/` and `chat/logs/`, while `/var/lib/pkmn`
 # is `0700` and SQLite DBs/backups are explicitly `0600`.
 UMask=0027
 # Isolate the running web daemon in a read-only mount namespace with `PR_SET_NO_NEW_PRIVS` so a

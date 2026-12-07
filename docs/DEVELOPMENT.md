@@ -95,7 +95,7 @@ Scripts load root `.env` via `--env-file-if-exists=.env`. All secrets are option
 ## 5. Architecture & Workflows
 
 Hybrid static + dynamic SSR/SSE ([DESIGN.md](DESIGN.md)): Nginx serves static Djot/YAML/BibTeX
-pages, `/arena/viewer/`, and `.tar.zst`/`.log` archives from `public/`; Node (`server/`) renders
+pages, `/arena/viewer/`, and `.tar.zst`/`.log.json` archives from `public/`; Node (`server/`) renders
 DB-backed Arena/Project HTML & `.json` via an ETag `304` + WAL-token cache, streams SSE
 (`/api/battles/stream`, `/api/tournaments/:id/stream`), and serves OAuth, `/account`, `/wiki`,
 `/api/battles.json`, Discord webhooks, and `/api/arena/*`.
