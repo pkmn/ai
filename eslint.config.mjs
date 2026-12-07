@@ -6,6 +6,10 @@ const TS_RESTRICTED_SYNTAX = [
     selector: "TSEnumDeclaration",
     message: "Use string literal unions instead of TypeScript `enum`.",
   },
+  {
+    selector: "VariableDeclarator[id.name=/^DEFAULT_/]",
+    message: "Do not prefix constants with `DEFAULT_`; name constants directly.",
+  },
 ];
 
 export default [...pkmn, {
