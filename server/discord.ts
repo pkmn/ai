@@ -23,7 +23,7 @@ const CYCLE_MILLIS = 60_000;
 const ED25519_SPKI_PREFIX = Buffer.from('302a300506032b6570032100', 'hex');
 const inFlightVersionDms = new Set<number>();
 
-export const COMMANDS = [
+export const COMMANDS: Command[] = [
   {
     type: 1,
     name: 'define',
@@ -49,6 +49,12 @@ export const COMMANDS = [
         description: 'FAQ topic to look up',
         required: true,
         autocomplete: true,
+      },
+      {
+        type: 3,
+        name: 'reply',
+        description: 'Message link or ID to reply to',
+        required: false,
       },
     ],
   },
@@ -204,6 +210,10 @@ export interface ActionRowComponent {
 
 export interface Interaction {
   type: number;
+  application_id?: string;
+  token?: string;
+  guild_id?: string;
+  channel_id?: string;
   member?: {user?: User};
   user?: User;
   data?: {
@@ -217,6 +227,22 @@ export interface Interaction {
       focused?: boolean;
     }>;
   };
+}
+
+export interface PendingFaqReply {
+  channelId: string;
+  messageId: string;
+  topic: string;
+  content: string;
+  applicationId: string;
+  interactionToken: string;
+}
+
+export interface InteractionResult {
+  status: number;
+  headers: Record<string, string>;
+  body?: string;
+  pendingFaqReply?: PendingFaqReply;
 }
 
 export interface LiveMatchSnapshot {
@@ -241,6 +267,7 @@ export interface LiveTournamentGameSnapshot {
 export interface InteractionContext {
   db?: db.Database;
   faq?: Record<string, FaqEntry>;
+  canReply?: boolean;
   getLiveMatch?: () => LiveMatchSnapshot | undefined;
   getLiveTournamentGames?: () => LiveTournamentGameSnapshot[];
   nowSeconds?: () => number;
@@ -3303,13 +3330,132 @@ export function verifySignature(
   }
 }
 
+const SNOWFLAKE_RE = /^\d{1,20}$/;
+const INTERACTION_TOKEN_RE = /^[A-Za-z0-9._-]+$/;
+const MESSAGE_LINK_RE = new RegExp(
+  '^https://(?:(?:ptb|canary)\\.)?discord(?:app)?\\.com/channels/' +
+  '(\\d{1,20}|@me)/(\\d{1,20})/(\\d{1,20})(?:[/?#].*)?$',
+  'i'
+);
+const CHANNEL_MESSAGE_RE = /^(\d{1,20})-(\d{1,20})$/;
+
+export function parseMessageTarget(
+  raw: string
+): {guildId?: string; channelId?: string; messageId: string} | undefined {
+  let trimmed = raw.trim();
+  if (trimmed.startsWith('<') && trimmed.endsWith('>')) {
+    trimmed = trimmed.slice(1, -1).trim();
+  }
+  if (!trimmed) return undefined;
+  if (SNOWFLAKE_RE.test(trimmed)) return {messageId: trimmed};
+  const pair = CHANNEL_MESSAGE_RE.exec(trimmed);
+  if (pair) return {channelId: pair[1], messageId: pair[2]};
+  const link = MESSAGE_LINK_RE.exec(trimmed);
+  if (link) return {guildId: link[1], channelId: link[2], messageId: link[3]};
+  return undefined;
+}
+
+async function editInteractionResponse(
+  applicationId: string,
+  interactionToken: string,
+  payload: {content: string; components?: ActionRowComponent[]}
+): Promise<void> {
+  const res = await fetch(
+    `${DISCORD_API}/webhooks/${applicationId}/${interactionToken}/messages/@original`,
+    {
+      method: 'PATCH',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(15_000),
+    }
+  );
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(`Discord interaction webhook PATCH failed (${res.status}): ${text}`);
+  }
+}
+
+export async function completeFaqReply(
+  token: string,
+  reply: PendingFaqReply
+): Promise<boolean> {
+  let statusMessage: string;
+  let ok = false;
+  try {
+    await discordRequest(token, `/channels/${reply.channelId}/messages`, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        content: reply.content,
+        flags: 4,
+        message_reference: {
+          message_id: reply.messageId,
+          fail_if_not_exists: true,
+        },
+        allowed_mentions: {
+          parse: [],
+          replied_user: true,
+        },
+      }),
+    });
+    statusMessage = `Replied with **${reply.topic}**.`;
+    ok = true;
+  } catch (err) {
+    console.error('Error posting FAQ reply:', err);
+    const status = (err as {status?: number})?.status;
+    if (status === 400 || status === 404) {
+      statusMessage =
+        'Could not reply to that message ' +
+        '(it may have been deleted or belong to a different channel).';
+    } else if (status === 403) {
+      statusMessage = 'Could not post FAQ reply (missing permissions in this channel).';
+    } else {
+      statusMessage = 'Could not post FAQ reply due to a Discord API error.';
+    }
+  }
+  try {
+    await editInteractionResponse(reply.applicationId, reply.interactionToken, {
+      content: statusMessage,
+      components: [],
+    });
+  } catch (err) {
+    console.error('Error updating FAQ reply interaction:', err);
+  }
+  return ok;
+}
+
+function buildPendingFaqReply(
+  interaction: Interaction,
+  messageId: string,
+  found: {topic: string; answer: string}
+): PendingFaqReply | undefined {
+  const channelId = interaction.channel_id;
+  const applicationId = interaction.application_id;
+  const interactionToken = interaction.token;
+  if (
+    !channelId || !SNOWFLAKE_RE.test(channelId) ||
+    !applicationId || !SNOWFLAKE_RE.test(applicationId) ||
+    !interactionToken || !INTERACTION_TOKEN_RE.test(interactionToken)
+  ) {
+    return undefined;
+  }
+  return {
+    channelId,
+    messageId,
+    topic: found.topic,
+    content: formatFaqReply(found.topic, found.answer),
+    applicationId,
+    interactionToken,
+  };
+}
+
 export function handleInteraction(
   body: string | Buffer,
   reqHeaders: http.IncomingHttpHeaders,
   verifyKey: string | undefined,
   glossary: Record<string, string>,
   ctx: InteractionContext = {}
-): {status: number; headers: Record<string, string>; body?: string} {
+): InteractionResult {
   const sig = reqHeaders['x-signature-ed25519'];
   const ts = reqHeaders['x-signature-timestamp'];
   if (
@@ -3341,6 +3487,7 @@ export function handleInteraction(
   const cmd = interaction.data?.name;
   const termOpt = interaction.data?.options?.find(o => o.name === 'term')?.value ?? '';
   const topicOpt = interaction.data?.options?.find(o => o.name === 'topic')?.value ?? '';
+  const replyOpt = interaction.data?.options?.find(o => o.name === 'reply')?.value?.trim() ?? '';
 
   if (interaction.type === 4 && cmd === 'define') {
     const choices = autocompleteGlossary(termOpt, glossary);
@@ -3415,16 +3562,49 @@ export function handleInteraction(
     const faq = ctx.faq ?? {};
     const found = lookupFaq(topicOpt, faq);
     if (found) {
+      if (!replyOpt) {
+        return {
+          status: 200,
+          headers: jsonHeaders,
+          body: JSON.stringify({
+            type: 4,
+            data: {
+              content: formatFaqReply(found.topic, found.answer),
+              flags: 4,
+            },
+          }),
+        };
+      }
+      if (ctx.canReply === false) {
+        return ephemeralReply('FAQ replies are temporarily unavailable.');
+      }
+      const target = parseMessageTarget(replyOpt);
+      if (!target) {
+        return ephemeralReply(
+          'Invalid message link or ID for `reply`. Right-click a message and choose ' +
+          '**Copy Message Link** or **Copy Message ID**.'
+        );
+      }
+      if (target.guildId && interaction.guild_id && target.guildId !== interaction.guild_id) {
+        return ephemeralReply(
+          'That message link is from a different server — run `/faq` in the same channel ' +
+          'as the message.'
+        );
+      }
+      if (target.channelId && target.channelId !== interaction.channel_id) {
+        return ephemeralReply(
+          'That message is in a different channel — run `/faq` in the same channel as the message.'
+        );
+      }
+      const pendingFaqReply = buildPendingFaqReply(interaction, target.messageId, found);
+      if (!pendingFaqReply) {
+        return ephemeralReply('FAQ replies are temporarily unavailable.');
+      }
       return {
         status: 200,
         headers: jsonHeaders,
-        body: JSON.stringify({
-          type: 4,
-          data: {
-            content: formatFaqReply(found.topic, found.answer),
-            flags: 4,
-          },
-        }),
+        body: JSON.stringify({type: 5, data: {flags: 64}}),
+        pendingFaqReply,
       };
     }
     const safeTopic = topicOpt.replace(/[`\r\n]+/g, ' ').trim().slice(0, 100);
@@ -3785,11 +3965,17 @@ export function register(app: polka.Polka, options: Options): Handle {
       const result = handleInteraction(rawBody, req.headers, verifyKey, glossary, {
         db: options.db,
         faq: currentFaq(),
+        canReply: Boolean(token),
         getLiveMatch: options.getLiveMatch,
         getLiveTournamentGames: options.getLiveTournamentGames,
       });
       res.writeHead(result.status, result.headers);
       res.end(result.body);
+      if (result.pendingFaqReply && token) {
+        void completeFaqReply(token, result.pendingFaqReply).catch(err => {
+          console.error('Error completing FAQ reply:', err);
+        });
+      }
     } catch (err) {
       console.error('Error handling interaction:', err);
       res.writeHead(500);

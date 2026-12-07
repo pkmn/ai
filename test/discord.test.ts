@@ -1030,6 +1030,280 @@ describe('glossary slash commands', () => {
     });
   });
 
+  test('parses raw message IDs, channel-message pairs, and Discord message links', () => {
+    expect(discord.parseMessageTarget('1565790270807605300')).toEqual({
+      messageId: '1565790270807605300',
+    });
+    expect(discord.parseMessageTarget('689316506265321535-1565790270807605300')).toEqual({
+      channelId: '689316506265321535',
+      messageId: '1565790270807605300',
+    });
+    expect(
+      discord.parseMessageTarget(
+        '<https://ptb.discord.com/channels/689316505560809576/689316506265321535/1565790270807605300>'
+      )
+    ).toEqual({
+      guildId: '689316505560809576',
+      channelId: '689316506265321535',
+      messageId: '1565790270807605300',
+    });
+    expect(
+      discord.parseMessageTarget(
+        'https://canary.discordapp.com/channels/@me/689316506265321535/1565790270807605300?foo=1'
+      )
+    ).toEqual({
+      guildId: '@me',
+      channelId: '689316506265321535',
+      messageId: '1565790270807605300',
+    });
+    expect(discord.parseMessageTarget('')).toBeUndefined();
+    expect(discord.parseMessageTarget('not-an-id')).toBeUndefined();
+    expect(
+      discord.parseMessageTarget('http://discord.com/channels/1/2/3')
+    ).toBeUndefined();
+    expect(
+      discord.parseMessageTarget('https://evil.example/channels/1/2/3')
+    ).toBeUndefined();
+  });
+
+  test('defers /faq with reply option for message IDs and links', () => {
+    const byId = signedInteraction({
+      type: 2,
+      application_id: '111',
+      token: 'tok_abc.123',
+      guild_id: '689316505560809576',
+      channel_id: '689316506265321535',
+      data: {
+        name: 'faq',
+        options: [
+          {name: 'topic', value: 'rr'},
+          {name: 'reply', value: '1565790270807605300'},
+        ],
+      },
+    });
+    const res = discord.handleInteraction(byId.body, byId.headers, verifyKey, glossary, {
+      faq: SAMPLE_FAQ,
+    });
+    expect(res.status).toBe(200);
+    expect(JSON.parse(res.body!)).toEqual({type: 5, data: {flags: 64}});
+    expect(res.pendingFaqReply).toEqual({
+      channelId: '689316506265321535',
+      messageId: '1565790270807605300',
+      topic: 'release',
+      content: expect.stringContaining('**release**:'),
+      applicationId: '111',
+      interactionToken: 'tok_abc.123',
+    });
+
+    const byLink = signedInteraction({
+      type: 2,
+      application_id: '111',
+      token: 'tok_abc.123',
+      guild_id: '689316505560809576',
+      channel_id: '689316506265321535',
+      data: {
+        name: 'faq',
+        options: [
+          {name: 'topic', value: 'OM'},
+          {
+            name: 'reply',
+            value:
+              'https://discord.com/channels/689316505560809576/689316506265321535/1565790270807605300',
+          },
+        ],
+      },
+    });
+    const linkRes = discord.handleInteraction(byLink.body, byLink.headers, verifyKey, glossary, {
+      faq: SAMPLE_FAQ,
+    });
+    expect(linkRes.status).toBe(200);
+    expect(JSON.parse(linkRes.body!)).toEqual({type: 5, data: {flags: 64}});
+    expect(linkRes.pendingFaqReply?.messageId).toBe('1565790270807605300');
+  });
+
+  test('rejects invalid, cross-channel, cross-server, or unavailable /faq reply targets', () => {
+    const base = {
+      type: 2,
+      application_id: '111',
+      token: 'tok_abc',
+      guild_id: '689316505560809576',
+      channel_id: '689316506265321535',
+    };
+
+    const bad = signedInteraction({
+      ...base,
+      data: {name: 'faq', options: [{name: 'topic', value: 'rr'}, {name: 'reply', value: 'nope'}]},
+    });
+    const badRes = discord.handleInteraction(bad.body, bad.headers, verifyKey, glossary, {
+      faq: SAMPLE_FAQ,
+    });
+    expect(badRes.pendingFaqReply).toBeUndefined();
+    expect(JSON.parse(badRes.body!)).toMatchObject({
+      type: 4,
+      data: {flags: 68, content: expect.stringContaining('Invalid message link or ID')},
+    });
+
+    const otherChan = signedInteraction({
+      ...base,
+      data: {
+        name: 'faq',
+        options: [
+          {name: 'topic', value: 'rr'},
+          {name: 'reply', value: 'https://discord.com/channels/689316505560809576/999/1565790270'},
+        ],
+      },
+    });
+    const chanRes = discord.handleInteraction(
+      otherChan.body,
+      otherChan.headers,
+      verifyKey,
+      glossary,
+      {faq: SAMPLE_FAQ}
+    );
+    expect(chanRes.pendingFaqReply).toBeUndefined();
+    expect(JSON.parse(chanRes.body!)).toMatchObject({
+      type: 4,
+      data: {flags: 68, content: expect.stringContaining('different channel')},
+    });
+
+    const otherGuild = signedInteraction({
+      ...base,
+      data: {
+        name: 'faq',
+        options: [
+          {name: 'topic', value: 'rr'},
+          {name: 'reply', value: 'https://discord.com/channels/999/689316506265321535/1565790270'},
+        ],
+      },
+    });
+    const guildRes = discord.handleInteraction(
+      otherGuild.body,
+      otherGuild.headers,
+      verifyKey,
+      glossary,
+      {faq: SAMPLE_FAQ}
+    );
+    expect(guildRes.pendingFaqReply).toBeUndefined();
+    expect(JSON.parse(guildRes.body!)).toMatchObject({
+      type: 4,
+      data: {flags: 68, content: expect.stringContaining('different server')},
+    });
+
+    const unavail = signedInteraction({
+      ...base,
+      data: {
+        name: 'faq',
+        options: [{name: 'topic', value: 'rr'}, {name: 'reply', value: '1565790270'}],
+      },
+    });
+    const unavailRes = discord.handleInteraction(
+      unavail.body,
+      unavail.headers,
+      verifyKey,
+      glossary,
+      {faq: SAMPLE_FAQ, canReply: false}
+    );
+    expect(unavailRes.pendingFaqReply).toBeUndefined();
+    expect(JSON.parse(unavailRes.body!)).toMatchObject({
+      type: 4,
+      data: {flags: 68, content: 'FAQ replies are temporarily unavailable.'},
+    });
+  });
+
+  test('completeFaqReply posts channel reply and updates interaction', async () => {
+    const calls: Array<{
+      method: string;
+      url: string;
+      headers: Record<string, string>;
+      body?: string;
+    }> = [];
+    globalThis.fetch = ((url: string, init?: RequestInit) => {
+      calls.push({
+        method: init?.method ?? 'GET',
+        url: String(url),
+        headers: (init?.headers ?? {}) as Record<string, string>,
+        body: init?.body as string | undefined,
+      });
+      return Promise.resolve({status: 200, ok: true, json: () => Promise.resolve({id: 'm1'})});
+    }) as unknown as typeof fetch;
+
+    const ok = await discord.completeFaqReply('bot-tok', {
+      channelId: '689316506265321535',
+      messageId: '1565790270807605300',
+      topic: 'release',
+      content: '**release**: See guidelines.',
+      applicationId: '111',
+      interactionToken: 'tok_xyz',
+    });
+    expect(ok).toBe(true);
+    expect(calls).toHaveLength(2);
+    expect(calls[0].method).toBe('POST');
+    expect(calls[0].url).toBe('https://discord.com/api/v10/channels/689316506265321535/messages');
+    expect(calls[0].headers.Authorization).toBe('Bot bot-tok');
+    expect(JSON.parse(calls[0].body!)).toEqual({
+      content: '**release**: See guidelines.',
+      flags: 4,
+      message_reference: {
+        message_id: '1565790270807605300',
+        fail_if_not_exists: true,
+      },
+      allowed_mentions: {
+        parse: [],
+        replied_user: true,
+      },
+    });
+    expect(calls[1].method).toBe('PATCH');
+    expect(calls[1].url).toBe(
+      'https://discord.com/api/v10/webhooks/111/tok_xyz/messages/@original'
+    );
+    expect(calls[1].headers.Authorization).toBeUndefined();
+    expect(JSON.parse(calls[1].body!)).toEqual({
+      content: 'Replied with **release**.',
+      components: [],
+    });
+  });
+
+  test('completeFaqReply reports 404/400 and 403 failures back to the interaction', async () => {
+    const origError = console.error;
+    console.error = () => {};
+    try {
+      for (const [status, expected] of [
+        [404, 'deleted or belong to a different channel'],
+        [403, 'missing permissions'],
+      ] as const) {
+        const patchBodies: string[] = [];
+        globalThis.fetch = ((url: string, init?: RequestInit) => {
+          if (String(url).includes('/channels/')) {
+            return Promise.resolve({
+              status,
+              ok: false,
+              text: () => Promise.resolve('err'),
+            });
+          }
+          patchBodies.push(init?.body as string);
+          return Promise.resolve({status: 200, ok: true, json: () => Promise.resolve({})});
+        }) as unknown as typeof fetch;
+
+        const ok = await discord.completeFaqReply('bot-tok', {
+          channelId: '689316506265321535',
+          messageId: '1565790270807605300',
+          topic: 'release',
+          content: '**release**: See guidelines.',
+          applicationId: '111',
+          interactionToken: 'tok_xyz',
+        });
+        expect(ok).toBe(false);
+        expect(patchBodies).toHaveLength(1);
+        expect(JSON.parse(patchBodies[0])).toEqual({
+          content: expect.stringContaining(expected),
+          components: [],
+        });
+      }
+    } finally {
+      console.error = origError;
+    }
+  });
+
   test('registers /define command via PUT when missing on guild', async () => {
     const calls: Array<{method: string; url: string; body?: string}> = [];
     globalThis.fetch = ((url: string, init?: RequestInit) => {
@@ -1113,6 +1387,31 @@ describe('glossary slash commands', () => {
       expect(faqBody.type).toBe(4);
       expect(faqBody.data.flags).toBe(4);
       expect(faqBody.data.content).toContain('https://github.com/pkmn/teams');
+
+      // Reply flow reports unavailable when no bot token is configured on the server.
+      const faqReplyCmd = signedInteraction({
+        type: 2,
+        application_id: '111',
+        token: 'tok_abc',
+        channel_id: '689316506265321535',
+        data: {
+          name: 'faq',
+          options: [
+            {name: 'topic', value: 'teams'},
+            {name: 'reply', value: '1565790270807605300'},
+          ],
+        },
+      });
+      const faqReplyRes = await realFetch(`${baseUrl}/discord/interactions`, {
+        method: 'POST',
+        headers: faqReplyCmd.headers,
+        body: faqReplyCmd.body,
+      });
+      expect(faqReplyRes.status).toBe(200);
+      expect(await faqReplyRes.json()).toEqual({
+        type: 4,
+        data: {content: 'FAQ replies are temporarily unavailable.', flags: 68},
+      });
 
       // Unsigned request returns 401.
       const unauth = await realFetch(`${baseUrl}/discord/interactions`, {
