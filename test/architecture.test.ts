@@ -335,4 +335,16 @@ describe('repository architecture invariants', () => {
       }
       expect(missing).toEqual([]);
     });
+
+  test('static/llms.txt stays aligned with core quantitative limits in static/rules.dj', () => {
+    const rules = fs.readFileSync(root('static', 'rules.dj'), 'utf8');
+    const llms = fs.readFileSync(root('static', 'llms.txt'), 'utf8');
+    const coreTokens = [
+      '14 GiB', '500 MiB', '4 GB', '14-day', '14336', '256', 'Metal 4.1', '20', '25',
+    ];
+    for (const token of coreTokens) {
+      expect(rules).toContain(token);
+      expect(llms).toContain(token);
+    }
+  });
 });
