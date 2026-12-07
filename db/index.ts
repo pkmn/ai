@@ -904,6 +904,10 @@ export class Database extends SqliteDatabase {
     return matches.getLastCompletedAtByLadder(this.db);
   }
 
+  getMatchBoundsByLadder(): Map<string, matches.LadderMatchBounds> {
+    return matches.getMatchBoundsByLadder(this.db);
+  }
+
   getMatchMetrics(
     opts?: {ladderId?: string; ladderIds?: readonly string[]; includeWinHistory?: boolean}
   ): matches.MatchMetricRow[] {

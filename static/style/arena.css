@@ -197,13 +197,45 @@ tr.battle-detail-row > td {
   border-top: 1px dashed rgb(var(--fg-base) / 15%);
 }
 
+table.hub-ladders {
+  width: 100%;
+  min-width: 31rem;
+  table-layout: fixed;
+}
+
+table.hub-ladders col.col-ladder {
+  width: 28%;
+}
+
+table.hub-ladders col.col-leader {
+  width: 34%;
+}
+
+table.hub-ladders col.col-entrants,
+table.hub-ladders col.col-matches {
+  width: 13%;
+}
+
+table.hub-ladders col.col-last {
+  width: 12%;
+}
+
 tr.season-detail-row > td {
+  vertical-align: middle;
   background-color: var(--aside-bg-color);
   border-top: 1px dashed rgb(var(--fg-base) / 15%);
 }
 
 td.season-name-cell {
-  padding-left: 2.1ch;
+  padding-left: 1.5ch;
+  white-space: normal;
+}
+
+.season-meta {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.82em;
+  line-height: 1.3;
 }
 
 .ext svg {

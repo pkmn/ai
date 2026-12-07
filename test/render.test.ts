@@ -8190,8 +8190,8 @@ describe('context-aware profile ladder deep links', () => {
     await withRotatedSettlingLadder(async ({h: h2, rbyId, now}) => {
       const upcomingHtml = await h2.getText('/arena/ladders/rby/');
       expect(upcomingHtml).toContain('<strong>Upcoming</strong>');
-      expect(upcomingHtml).toContain('accepting entries (0/2 min)');
-      expect(upcomingHtml).toContain('expected to open after');
+      expect(upcomingHtml).toContain('accepting entries · expected to open after');
+      expect(upcomingHtml).not.toContain('min)');
       expect(upcomingHtml).toContain('RBY (Season 1)');
 
       const upcomingJson = await h2.getJson<{
@@ -8209,7 +8209,8 @@ describe('context-aware profile ladder deep links', () => {
   test('exposes settling archive ETA on /arena hub past seasons', async () => {
     await withRotatedSettlingLadder(async ({h: h2, rbyId, now}) => {
       const hubHtml = await h2.getText('/arena/');
-      expect(hubHtml).toContain('(settling · est.');
+      expect(hubHtml).toContain('class="season-meta muted">settling · est.');
+      expect(hubHtml).not.toContain('class="battle-toggle"');
       const hubJson = await h2.getJson<{
         archivedLadders: Array<{id: string; settlingEta?: {estimatedAt?: number}}>;
       }>('/arena.json');
@@ -8217,6 +8218,74 @@ describe('context-aware profile ladder deep links', () => {
         hubJson.archivedLadders.find(l => l.id === rbyId)?.settlingEta?.estimatedAt
       ).toBeGreaterThan(now);
     });
+  });
+
+  test('renders archived ladder status note from first to last battle', async () => {
+    const t0 = 1_760_000_000;
+    const d = new Database(':memory:', {now: t0});
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-render-archived-note-'));
+    try {
+      d.syncLadders(undefined, t0);
+      d.syncProjectsFromYaml(
+        '- name: Alpha\n  active: 2026\n  arena: {qualified: true, owners: {al: al.1}}\n' +
+        '- name: Beta\n  active: 2026\n  arena: {qualified: true, owners: {be: be.2}}\n',
+        undefined,
+        t0
+      );
+      const rby = d.getActiveLadderBySlot('rby')!;
+      d.db.prepare("UPDATE ladders SET status = 'active' WHERE id = ?").run(rby.id);
+      const a = d.getAgentBySlug('alpha')!;
+      const b = d.getAgentBySlug('beta')!;
+      d.setAgentLadders('alpha', ['rby'], t0);
+      d.setAgentLadders('beta', ['rby'], t0);
+      const va = d.createSubmission({
+        agentId: a.id, version: '1.0', package: 'bundle',
+        url: 'https://example.com/a.tar.gz', sha256: 'a'.repeat(64),
+        ladderIds: [rby.id], now: t0,
+      });
+      const vb = d.createSubmission({
+        agentId: b.id, version: '1.0', package: 'bundle',
+        url: 'https://example.com/b.tar.gz', sha256: 'b'.repeat(64),
+        ladderIds: [rby.id], now: t0,
+      });
+      d.applySubmissionStatus({versionId: va.id, smokeStatus: 'passed', now: t0 + 10});
+      d.applySubmissionStatus({versionId: vb.id, smokeStatus: 'passed', now: t0 + 10});
+      const firstAt = t0 + 2 * 86400;
+      const lastAt = t0 + 12 * 86400;
+      for (const [id, ts] of [['m-1', firstAt], ['m-2', lastAt]] as const) {
+        d.recordCompletedMatch({
+          match: {
+            id, ladderId: rby.id, p1VersionId: va.id, p2VersionId: vb.id, seed: '1,2,3,4',
+            game1Outcome: 'W', game2Outcome: 'L', category: 'WL',
+            game1Turns: 10, game2Turns: 10, game1EndReason: 'win', game2EndReason: 'win',
+            p1Game1PeakRam: 128, p1Game2PeakRam: 128, p2Game1PeakRam: 128, p2Game2PeakRam: 128,
+            p1Game1BankSeconds: 100, p1Game2BankSeconds: 100,
+            p2Game1BankSeconds: 100, p2Game2BankSeconds: 100,
+            p1Game1MeanTurnMillis: 10, p1Game2MeanTurnMillis: 10,
+            p2Game1MeanTurnMillis: 10, p2Game2MeanTurnMillis: 10,
+            completedAt: ts,
+          },
+        });
+      }
+      d.db.prepare(
+        "UPDATE ladders SET status = 'archived', name = 'RBY Season 1', archived_at = ? " +
+        'WHERE id = ?'
+      ).run(t0 + 20 * 86400, rby.id);
+      const h2 = await startRenderHarness({db: d, publicDir: dir, now: t0 + 21 * 86400});
+      try {
+        const html = await h2.getText(`/arena/ladders/${rby.id}/`);
+        expect(html).toContain('<strong>Archived</strong> — ');
+        expect(html).toContain(`data-epoch="${firstAt}"`);
+        expect(html).toContain(`data-epoch="${lastAt}"`);
+        expect(html).not.toContain(`data-epoch="${t0 + 20 * 86400}"`);
+      } finally {
+        await h2.close();
+      }
+    } finally {
+      d.close();
+      fs.rmSync(dir, {recursive: true, force: true});
+    }
+  });
 
   test('renders slot-only format nav with Season dropdown on rotated profiles', async () => {
     await withRotatedSettlingLadder(async ({h: h2}) => {
@@ -8228,8 +8297,6 @@ describe('context-aware profile ladder deep links', () => {
       expect(profileHtml).toContain('id="season-select"');
       expect(profileHtml).toContain('>RBY (Season 1)</option>');
     });
-  });
-
   });
 
   test('renders neutral guard-tag badges for guarded matchmaking pairs', () => {

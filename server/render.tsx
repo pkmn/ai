@@ -1785,14 +1785,44 @@ function renderLadderHtml(opts: {
         )}
       </p>
     );
+  } else if (l.status === 'archived') {
+    const bounds = db.getMatchBoundsByLadder().get(l.id);
+    if (bounds) {
+      ladderStatusNote = (
+        <p className='ladder-status muted'>
+          <strong>Archived</strong> —{' '}
+          {bounds.firstAt === bounds.lastAt ? (
+            <util.Time epoch={bounds.firstAt} format='date' />
+          ) : (
+            <>
+              <util.Time epoch={bounds.firstAt} format='date' />
+              {' \u2013 '}
+              <util.Time epoch={bounds.lastAt} format='date' />
+            </>
+          )}
+        </p>
+      );
+    } else if (l.archivedAt !== undefined) {
+      ladderStatusNote = (
+        <p className='ladder-status muted'>
+          <strong>Archived</strong> — <util.Time epoch={l.archivedAt} format='date' />
+        </p>
+      );
+    } else {
+      ladderStatusNote = (
+        <p className='ladder-status muted'>
+          <strong>Archived</strong>
+        </p>
+      );
+    }
   } else if (l.status === 'upcoming') {
     const activeUpcoming = entries.filter(
       e => e.role === 'champion' || e.role === 'challenger'
     );
     const distinctUpcoming = new Set(activeUpcoming.map(e => e.agentId)).size;
-    const readiness = distinctUpcoming < l.min
-      ? `accepting entries (${distinctUpcoming}/${l.min} min)`
-      : `${distinctUpcoming} entrants ready`;
+    const readiness = distinctUpcoming >= l.min
+      ? `${distinctUpcoming} entrants ready`
+      : 'accepting entries';
     if (settlingSibling) {
       const siblingEta = arena.projectArenaSettlingEtas(db, {
         targetLadderIds: new Set([settlingSibling.id]),
@@ -1816,7 +1846,7 @@ function renderLadderHtml(opts: {
     } else if (activeUpcoming.length > 0) {
       ladderStatusNote = (
         <p className='ladder-status muted'>
-          <strong>Upcoming</strong> — {readiness} before matchmaking begins
+          <strong>Upcoming</strong> — {readiness}
         </p>
       );
     }
@@ -2092,7 +2122,7 @@ function renderArenaHubHtml(opts: {
   const allLadders = db.getLadders();
   const pastLadders = getSortedPastLadders(allLadders);
   const hubSummaries = db.getLadderHubSummaries();
-  const lastCompletedByLadder = db.getLastCompletedAtByLadder();
+  const matchBoundsByLadder = db.getMatchBoundsByLadder();
   const arenaStats = stats.computeHubVitals(db, nowSec);
 
   const settlingPastIds = pastLadders.filter(l => l.status === 'settling').map(l => l.id);
@@ -2119,7 +2149,6 @@ function renderArenaHubHtml(opts: {
     const ladderHref = `/arena/ladders/${encodeURIComponent(l.slot)}/`;
     const ladderCell = (
       <td>
-        {hasPast && <span className='battle-toggle' aria-hidden='true'>{'\u25b8'}</span>}
         <a href={ladderHref} className='subtle' title={fmtTitle}>
           <strong><tt>{l.name}</tt></strong>
         </a>
@@ -2157,7 +2186,7 @@ function renderArenaHubHtml(opts: {
         </td>
       );
     } else if (l.status !== 'upcoming') {
-      const lastTs = lastCompletedByLadder.get(l.id);
+      const lastTs = matchBoundsByLadder.get(l.id)?.lastAt;
       if (lastTs !== undefined) {
         lastCell = (
           <td
@@ -2205,7 +2234,8 @@ function renderArenaHubHtml(opts: {
       ) : (
         <td className='muted'>—</td>
       );
-      const pastLastTs = lastCompletedByLadder.get(past.id);
+      const pastBounds = matchBoundsByLadder.get(past.id);
+      const pastLastTs = pastBounds?.lastAt;
       const pastLastCell = pastLastTs !== undefined ? (
         <td
           className='num muted'
@@ -2224,23 +2254,33 @@ function renderArenaHubHtml(opts: {
           <td className='season-name-cell'>
             <a href={pastHref} className='subtle' title={pastFmtTitle}>
               <strong><tt>{past.name}</tt></strong>
-            </a>{' '}
-            <span className='muted'>
+            </a>
+            <span className='season-meta muted'>
               {past.status === 'settling' ? (
                 <>
-                  (settling
+                  settling
                   {pastSettlingEta?.estimatedAt !== undefined && (
                     <>
                       {' · est. '}
                       <util.Time epoch={pastSettlingEta.estimatedAt} format='date' />
                     </>
                   )}
-                  )
                 </>
+              ) : pastBounds ? (
+                pastBounds.firstAt === pastBounds.lastAt ? (
+                  <util.Time epoch={pastBounds.firstAt} format='date' />
+                ) : (
+                  <>
+                    <util.Time epoch={pastBounds.firstAt} format='date' />
+                    {' \u2013 '}
+                    <util.Time epoch={pastBounds.lastAt} format='date' />
+                  </>
+                )
               ) : (
                 <>
-                  (<util.Time epoch={past.createdAt} format='date' />{' \u2013 '}
-                  <util.Time epoch={endTs} format='date' />)
+                  <util.Time epoch={past.createdAt} format='date' />
+                  {' \u2013 '}
+                  <util.Time epoch={endTs} format='date' />
                 </>
               )}
             </span>
@@ -2274,7 +2314,14 @@ function renderArenaHubHtml(opts: {
       <section id='ladders'>
         <h3><a href='#ladders' className='subtle'>Ladders</a></h3>
         <div className='table-wrap'>
-          <table className='standings-table'>
+          <table className='standings-table hub-ladders'>
+            <colgroup>
+              <col className='col-ladder' />
+              <col className='col-leader' />
+              <col className='col-entrants' />
+              <col className='col-matches' />
+              <col className='col-last' />
+            </colgroup>
             <thead>
               <tr>
                 <th>Ladder</th>

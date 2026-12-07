@@ -1144,6 +1144,33 @@ export function getLastCompletedAtByLadder(db: DatabaseSync): Map<string, number
   return map;
 }
 
+export interface LadderMatchBounds {
+  firstAt: number;
+  lastAt: number;
+}
+
+export function getMatchBoundsByLadder(db: DatabaseSync): Map<string, LadderMatchBounds> {
+  const rows = db.prepare(`
+    SELECT
+      ladder_id,
+      MIN(completed_at) AS first_completed_at,
+      MAX(completed_at) AS last_completed_at
+    FROM matches
+    GROUP BY ladder_id
+  `).all() as Array<{
+    ladder_id: string;
+    first_completed_at: number | null;
+    last_completed_at: number | null;
+  }>;
+  const map = new Map<string, LadderMatchBounds>();
+  for (const r of rows) {
+    if (r.first_completed_at !== null && r.last_completed_at !== null) {
+      map.set(r.ladder_id, {firstAt: r.first_completed_at, lastAt: r.last_completed_at});
+    }
+  }
+  return map;
+}
+
 export function getLadderMatchSequenceSummary(
   db: DatabaseSync,
   ladderIds?: readonly string[]

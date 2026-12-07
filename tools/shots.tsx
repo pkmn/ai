@@ -885,7 +885,7 @@ export function buildScenarios(wikiSha: string): Scenario[] {
       title: 'Hub (Seasons)',
       path: '/arena/',
       setup: fixture => setupRotatedSeasons(fixture, 'both'),
-      click: 'tr.battle-row[data-slot="vgc"] .battle-toggle',
+      click: 'tr.battle-row[data-slot="vgc"] td:nth-child(2)',
     },
     {
       name: 'arena-prelaunch',

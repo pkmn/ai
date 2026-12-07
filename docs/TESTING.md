@@ -88,8 +88,9 @@ substrings) to capture only affected states, and `--tolerance <px>` to relax pix
    pre-50-match pending states, and
    `Runtime`), RAND (`<id>-logs.tar.zst`),
    `settling` season (`#season-select` + projected archive ETA), `upcoming` rotating season
-   (expected open ETA linked to sibling `settling` season), `archived` season (`<id>-logs.tar.zst` + expandable
-   published individual team stats), `upcoming` ladder,
+   (expected open ETA linked to sibling `settling` season), `archived` season (`<id>-logs.tar.zst` +
+   first-to-last battle date range + expandable published individual team stats with clickable
+   Showdown export paste), `upcoming` ladder,
    and `/arena/survey/` (signed-out Discord gate, non-guild `403`, competitor form with locked
    `Already Entered` formats, community `Results`, and admin `Responses`).
 4. **`battles`:** Live VGC (`Initializing`, `Team Preview` 6 HP circles, mid-battle 4
