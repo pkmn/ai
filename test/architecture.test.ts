@@ -61,4 +61,21 @@ describe('repository architecture invariants', () => {
     }
     expect(violations).toEqual([]);
   });
+
+  test('no TypeScript file disables no-shadow, no-floating-promises, or no-misused-promises',
+    () => {
+      const bannedRe = new RegExp(
+        'eslint-disable[^\\n]*\\b(?:@typescript-eslint/)?' +
+        '(?:no-shadow|no-floating-promises|no-misused-promises)\\b'
+      );
+      const violations: string[] = [];
+      for (const file of listTsFiles(TSCONFIG_DIRS)) {
+        if (file === root('test', 'architecture.test.ts')) continue;
+        const text = fs.readFileSync(file, 'utf8');
+        if (bannedRe.test(text)) {
+          violations.push(path.relative(ROOT, file));
+        }
+      }
+      expect(violations).toEqual([]);
+    });
 });
