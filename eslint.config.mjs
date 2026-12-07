@@ -1,5 +1,31 @@
 import pkmn from "@pkmn/eslint-config";
 
+const BOT_IDENT_RE = /(?:^|[^a-zA-Z])bots?(?:$|[^a-z])|[a-z]Bots?(?:$|[A-Z0-9_])|^Bots?[A-Z]/;
+
+const pkmnLocalPlugin = {
+  rules: {
+    "no-bot-identifier": {
+      meta: {
+        type: "suggestion",
+        docs: {description: "Use 'agent' or 'project' instead of 'bot' in identifiers."},
+        schema: [],
+      },
+      create(context) {
+        return {
+          Identifier(node) {
+            if (BOT_IDENT_RE.test(node.name.replace(/vgcBot/gi, ""))) {
+              context.report({
+                node,
+                message: `Avoid 'bot' in identifier '${node.name}'; use 'agent' or 'project'.`,
+              });
+            }
+          },
+        };
+      },
+    },
+  },
+};
+
 const SOURCE_FILES = [
   "arena/**/*.{ts,tsx}",
   "db/**/*.{ts,tsx}",
@@ -53,6 +79,13 @@ export default [...pkmn, {
   rules: {
     "max-params": ["error", 8],
     "no-restricted-syntax": ["error", ...TS_RESTRICTED_SYNTAX, ...SOURCE_RESTRICTED_SYNTAX],
+  },
+}, {
+  files: SOURCE_FILES,
+  ignores: ["server/discord.ts"],
+  plugins: {"pkmn-local": pkmnLocalPlugin},
+  rules: {
+    "pkmn-local/no-bot-identifier": "error",
   },
 }, {
   files: ["server/**/*.{ts,tsx}", "static/build.{ts,tsx}", "tools/**/*.{ts,tsx}"],
