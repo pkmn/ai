@@ -600,6 +600,7 @@ export interface Page extends Omit<site.page.Page, 'content' | 'header'> {
   preconnect?: readonly string[];
   preloadImages?: readonly string[];
   topControls?: boolean;
+  noindex?: boolean;
 }
 
 const BUILT_STYLESHEET_RE = /^index\.[0-9a-f]{8}\.css$/;
@@ -677,6 +678,7 @@ export class Renderer extends site.page.Renderer {
       }
     }
 
+    const robotsTag = page.noindex ? '<meta name="robots" content="noindex">' : '';
     const preconnectTags = (page.preconnect ?? [])
       .map(origin => `<link rel="preconnect" href="${escapeHtml(origin)}">`)
       .join('');
@@ -691,7 +693,7 @@ export class Renderer extends site.page.Renderer {
         const cleaned = IS_PRODUCTION ? s : s.replace(GTAG_RE, '');
         const withHead = cleaned.replace(
           '</head>',
-          `${preconnectTags}${preloadTags}<script>${EARLY_THEME_SCRIPT}</script></head>`
+          `${robotsTag}${preconnectTags}${preloadTags}<script>${EARLY_THEME_SCRIPT}</script></head>`
         );
         return replace ? replace(withHead) : withHead;
       };
@@ -719,6 +721,7 @@ export class Renderer extends site.page.Renderer {
       '<meta charset="utf-8">',
       '<meta name="viewport" content="width=device-width, initial-scale=1">',
       `<title>${escapeHtml(page.title)}</title>`,
+      robotsTag,
       `<meta name="description" content="${this.siteConfig.description}">`,
       '<link rel="icon" type="image/svg+xml" href="/favicon.svg">',
       '<link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png">',
@@ -985,6 +988,7 @@ const build = async (rebuild?: boolean) => {
       const body = page === 'rules'
         ? rendered.replaceAll('href="/llms.txt/"', 'href="/llms.txt"')
         : rendered;
+      const wip = page === 'background';
       renderer.create(page, {
         path: `/${page}/`,
         style: page === 'release' ? `
@@ -994,7 +998,8 @@ const build = async (rebuild?: boolean) => {
           p.note { color: rgb(var(--fg-base) / 50%); font-size: smaller; }
       ` : page === 'background' ? style : '',
         title: `${title} | pkmn.ai`,
-        header: header(title, page === 'background'),
+        header: header(title, wip),
+        noindex: wip,
         content: <>{raw(body)}{raw(citation)}</>,
       });
     }
@@ -1045,6 +1050,7 @@ const build = async (rebuild?: boolean) => {
         title: `Concepts — ${title} | pkmn.ai`,
         style: wip ? style : '',
         header: header(title, wip),
+        noindex: wip,
         content: <>{raw(site.html.render(fs.read(file)))}{raw(citation)}</>,
       });
     }

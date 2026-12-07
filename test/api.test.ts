@@ -5815,6 +5815,35 @@ describe('nginx & deploy maintenance config', () => {
     expect(html).not.toContain('rel="canonical"');
     expect(html).not.toContain('id="top-nav"');
   });
+
+  test('built WIP static pages emit robots noindex while finished pages remain indexable', () => {
+    const noindexRe = new RegExp(
+      '<meta\\b[^>]*\\bname="robots"[^>]*\\bcontent="noindex"' +
+      '|<meta\\b[^>]*\\bcontent="noindex"[^>]*\\bname="robots"'
+    );
+    for (const rel of [
+      'background/index.html',
+      'concepts/baselines/index.html',
+      'concepts/complexity/index.html',
+      'concepts/engines/index.html',
+      'concepts/protocol/index.html',
+    ]) {
+      const html = fs.readFileSync(root('public', rel), 'utf8');
+      expect(html).toMatch(noindexRe);
+    }
+    for (const rel of [
+      'index.html',
+      'concepts/index.html',
+      'concepts/variants/index.html',
+      'glossary/index.html',
+      'research/index.html',
+      'rules/index.html',
+      'release/index.html',
+    ]) {
+      const html = fs.readFileSync(root('public', rel), 'utf8');
+      expect(html).not.toContain('noindex');
+    }
+  });
 });
 
 describe('buildMatchmakingSnapshot', () => {
