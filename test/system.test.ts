@@ -983,4 +983,44 @@ describe('system telemetry parsers & TrafficTracker', () => {
       fs.rmSync(tmpDir, {recursive: true, force: true});
     }
   });
+
+  test('VpsHostMonitor caches readPoolSyncStatus across rapid samples', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-pools-ttl-'));
+    try {
+      const dbPath = path.join(tmpDir, 'arena.sqlite');
+      fs.writeFileSync(dbPath, '');
+      const vgcDir = path.join(tmpDir, 'vgc.bot', 'gen9championsvgc2026regmc');
+      fs.mkdirSync(vgcDir, {recursive: true});
+      const cursorPath = path.join(vgcDir, '.cursor.json');
+      fs.writeFileSync(cursorPath, JSON.stringify({
+        updatedAt: '2026-12-07T01:00:00Z',
+        exportedTeamsCount: 100,
+      }));
+      let now = 1_760_000_000;
+      const mon = new system.VpsHostMonitor({
+        dbPath,
+        backupDir: path.join(tmpDir, 'backups'),
+        poolsDir: tmpDir,
+        tlsCertPath: path.join(tmpDir, 'missing.pem'),
+        now: () => now,
+      });
+      const input = {
+        sse: {battles: 0, live: 0, tournaments: 0, admin: 0},
+        arenaFaults24h: {matches: 0, faults: 0},
+      };
+      expect(mon.sampleNow(input).pools?.vgcBot?.teams).toBe(100);
+      fs.writeFileSync(cursorPath, JSON.stringify({
+        updatedAt: '2026-12-07T02:00:00Z',
+        exportedTeamsCount: 200,
+      }));
+      // Within 60s window, cached snapshot is returned without re-reading disk
+      now += 15;
+      expect(mon.sampleNow(input).pools?.vgcBot?.teams).toBe(100);
+      // After 60s, pool status refreshes
+      now += 50;
+      expect(mon.sampleNow(input).pools?.vgcBot?.teams).toBe(200);
+    } finally {
+      fs.rmSync(tmpDir, {recursive: true, force: true});
+    }
+  });
 });

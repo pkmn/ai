@@ -1084,6 +1084,8 @@ export class VpsHostMonitor {
   private tlsChecked: boolean;
   private cachedBackups: BackupStatus | undefined;
   private lastBackupScanAt: number | undefined;
+  private cachedPools: PoolSyncStatus | undefined;
+  private lastPoolsScanAt: number | undefined;
   private cachedMacMem: {usedBytes: number; swapTotalBytes: number; swapUsedBytes: number} |
     undefined;
   private probeTimer: ReturnType<typeof setInterval> | undefined;
@@ -1110,6 +1112,8 @@ export class VpsHostMonitor {
     this.tlsChecked = false;
     this.cachedBackups = undefined;
     this.lastBackupScanAt = undefined;
+    this.cachedPools = undefined;
+    this.lastPoolsScanAt = undefined;
     this.cachedMacMem = undefined;
     this.probeTimer = undefined;
     this.tlsTimer = undefined;
@@ -1197,7 +1201,7 @@ export class VpsHostMonitor {
     const network = this.sampleNetwork(nowSeconds, nowMillis, input.lastHeartbeatAt);
     const updates = this.sampleUpdates(nowSeconds);
     const backups = this.sampleBackups(nowSeconds);
-    const pools = readPoolSyncStatus(this.poolsDir);
+    const pools = this.samplePools(nowSeconds);
     const database = statDatabaseFiles(this.dbPath);
     const traffic = this.traffic
       ? this.traffic.snapshot(input.sse, nowSeconds)
@@ -1358,6 +1362,15 @@ export class VpsHostMonitor {
       rebootRequired = fs.existsSync(VPS_REBOOT_PATH);
     } catch {}
     return parseUbuntuUpdates(text, rebootRequired, nowSeconds);
+  }
+
+  private samplePools(nowSeconds: number): PoolSyncStatus | undefined {
+    if (this.lastPoolsScanAt !== undefined && nowSeconds - this.lastPoolsScanAt < 60) {
+      return this.cachedPools;
+    }
+    this.cachedPools = readPoolSyncStatus(this.poolsDir);
+    this.lastPoolsScanAt = nowSeconds;
+    return this.cachedPools;
   }
 
   private sampleBackups(nowSeconds: number): BackupStatus {
