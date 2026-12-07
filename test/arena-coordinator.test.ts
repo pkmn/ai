@@ -1947,8 +1947,14 @@ describe('Coordinator', () => {
         fs.writeFileSync(path.join(dayDir, 'finala.log'), '|turn|1\n');
 
         const nowSec = Math.floor(Date.UTC(2025, 9, 9, 18, 0, 0) / 1000);
-        expect(await h.coord.publishPoolsLadders([], nowSec, undefined, undefined, [ladderId]))
-          .toBe(0);
+        const origError = console.error;
+        console.error = () => undefined;
+        try {
+          expect(await h.coord.publishPoolsLadders([], nowSec, undefined, undefined, [ladderId]))
+            .toBe(0);
+        } finally {
+          console.error = origError;
+        }
         expect(h.uploadedArchives).toEqual([]);
         expect(fs.existsSync(path.join(ladderDir, '.archive-finalized'))).toBe(false);
 
@@ -2087,7 +2093,14 @@ describe('Coordinator', () => {
           } as unknown as serverArena.MatchCompletePayload
         );
 
-        const flushed = await coord.flushOutbox();
+        const origError = console.error;
+        console.error = () => undefined;
+        let flushed: number;
+        try {
+          flushed = await coord.flushOutbox();
+        } finally {
+          console.error = origError;
+        }
         expect(flushed).toBe(1);
         expect(delivered).toEqual(['healthy-m2']);
         expect(stateDb.listOutbox()).toEqual([]);
