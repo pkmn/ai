@@ -2253,7 +2253,7 @@ export function renderBattleViewerPage(publicDir: string) {
         <meta name='robots' content='noindex' />
         <meta http-equiv='Content-Security-Policy' content={VIEWER_META_CSP} />
         <link rel='preconnect' href={util.SHOWDOWN_ORIGIN} />
-        <title>Battle Viewer | pkmn.ai</title>
+        <title>Battle Viewer | pkmn.ai – the home of competitive Pokémon AI</title>
         <style id='viewer-style'>{VIEWER_STYLE}</style>
       </head>
       <body>

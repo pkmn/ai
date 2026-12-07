@@ -5807,7 +5807,9 @@ describe('nginx & deploy maintenance config', () => {
 
   test('renderMaintenancePage emits self-contained HTML without nav or canonical', () => {
     const html = renderMaintenancePage();
-    expect(html).toContain('<title>Maintenance | pkmn.ai</title>');
+    expect(html).toContain(
+      '<title>Maintenance | pkmn.ai \u2013 the home of competitive Pok\u00e9mon AI</title>'
+    );
     expect(html).toContain('Scheduled maintenance — back shortly');
     expect(html).toContain('is briefly down for a planned update. Please try again in a moment.');
     expect(html).toContain('See <a href="/chat">Discord</a> for updates.');

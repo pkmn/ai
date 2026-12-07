@@ -621,6 +621,13 @@ function findBuiltStylesheet(publicDir: string, stylesheetPath: string): string 
   return newestFile ? `/${newestFile}` : undefined;
 }
 
+export const TITLE_SUFFIX = ' \u2013 the home of competitive Pok\u00e9mon AI';
+
+function formatPageTitle(title: string): string {
+  if (!title || title.endsWith(TITLE_SUFFIX)) return title;
+  return title.endsWith('pkmn.ai') ? `${title}${TITLE_SUFFIX}` : title;
+}
+
 export class Renderer extends site.page.Renderer {
   private readonly siteConfig: site.page.Site;
   private stylesheetHref: string | undefined;
@@ -678,6 +685,7 @@ export class Renderer extends site.page.Renderer {
       }
     }
 
+    const pageTitle = formatPageTitle(page.title);
     const robotsTag = page.noindex ? '<meta name="robots" content="noindex">' : '';
     const preconnectTags = (page.preconnect ?? [])
       .map(origin => `<link rel="preconnect" href="${escapeHtml(origin)}">`)
@@ -699,6 +707,7 @@ export class Renderer extends site.page.Renderer {
       };
       return super.render({
         ...page,
+        title: pageTitle,
         header: headerHtml,
         content: String(page.content),
         script,
@@ -720,7 +729,7 @@ export class Renderer extends site.page.Renderer {
       '<!doctype html><html lang="en"><head>',
       '<meta charset="utf-8">',
       '<meta name="viewport" content="width=device-width, initial-scale=1">',
-      `<title>${escapeHtml(page.title)}</title>`,
+      `<title>${escapeHtml(pageTitle)}</title>`,
       robotsTag,
       `<meta name="description" content="${this.siteConfig.description}">`,
       '<link rel="icon" type="image/svg+xml" href="/favicon.svg">',
