@@ -1920,73 +1920,70 @@ describe('stats computation', () => {
     expect(ticks).toEqual(['0h', '10h', '20h', '30h']);
   });
 
-  test('computes match highlights plus career records across ladder or arena stats', () => {
+  function seedRecordsFixture() {
     const f = createMultiLadderFixture();
-    try {
-      const alpha = f.seed(f.alpha.id, '1.0.0', 'a', ['rby2026'], undefined);
-      const beta = f.seed(f.beta.id, '1.0.0', 'b', ['rby2026'], undefined);
-      const baseTs = NOW - 3600;
-      // Record 11 matches so counterpick (>=10 H2H), upset, longest game, and fastest win populate.
-      for (let i = 0; i < 10; i++) {
-        f.db.recordCompletedMatch({
-          match: {
-            ...BASE_SIDE,
-            id: `rby-rec-${i}`,
-            ladderId: 'rby2026',
-            p1VersionId: alpha,
-            p2VersionId: beta,
-            seed: `1,2,3,${200 + i}`,
-            game1Outcome: 'W',
-            game2Outcome: i === 2 ? 'L' : 'W',
-            category: i === 2 ? 'WL' : 'WW',
-            game1Turns: i === 0 ? 6 : 22,
-            game2Turns: i === 1 ? 85 : 20,
-            game1EndReason: 'win',
-            game2EndReason: 'win',
-            completedAt: baseTs + i * 60,
-          },
-        });
-      }
-      // Force Elo before upset match so Beta is a big underdog and wins 2-0.
-      f.db.db.prepare(
-        'UPDATE ladder_entries SET elo = 1750 WHERE ladder_id = ? AND version_id = ?'
-      ).run('rby2026', alpha);
-      f.db.db.prepare(
-        'UPDATE ladder_entries SET elo = 1480 WHERE ladder_id = ? AND version_id = ?'
-      ).run('rby2026', beta);
+    const alpha = f.seed(f.alpha.id, '1.0.0', 'a', ['rby2026'], undefined);
+    const beta = f.seed(f.beta.id, '1.0.0', 'b', ['rby2026'], undefined);
+    const baseTs = NOW - 3600;
+    for (let i = 0; i < 10; i++) {
       f.db.recordCompletedMatch({
         match: {
           ...BASE_SIDE,
-          id: 'rby-upset',
+          id: `rby-rec-${i}`,
           ladderId: 'rby2026',
           p1VersionId: alpha,
           p2VersionId: beta,
-          seed: '1,2,3,299',
-          game1Outcome: 'L',
-          game2Outcome: 'L',
-          category: 'LL',
-          game1Turns: 18,
-          game2Turns: 15,
+          seed: `1,2,3,${200 + i}`,
+          game1Outcome: 'W',
+          game2Outcome: i === 2 ? 'L' : 'W',
+          category: i === 2 ? 'WL' : 'WW',
+          game1Turns: i === 0 ? 6 : 22,
+          game2Turns: i === 1 ? 85 : 20,
           game1EndReason: 'win',
           game2EndReason: 'win',
-          completedAt: baseTs + 900,
+          completedAt: baseTs + i * 60,
         },
       });
-      f.db.db.prepare(
-        'UPDATE matches SET p1_elo_before = 1750, p2_elo_before = 1480 WHERE id = ?'
-      ).run('rby-upset');
+    }
+    f.db.db.prepare(
+      'UPDATE ladder_entries SET elo = 1750 WHERE ladder_id = ? AND version_id = ?'
+    ).run('rby2026', alpha);
+    f.db.db.prepare(
+      'UPDATE ladder_entries SET elo = 1480 WHERE ladder_id = ? AND version_id = ?'
+    ).run('rby2026', beta);
+    f.db.recordCompletedMatch({
+      match: {
+        ...BASE_SIDE,
+        id: 'rby-upset',
+        ladderId: 'rby2026',
+        p1VersionId: alpha,
+        p2VersionId: beta,
+        seed: '1,2,3,299',
+        game1Outcome: 'L',
+        game2Outcome: 'L',
+        category: 'LL',
+        game1Turns: 18,
+        game2Turns: 15,
+        game1EndReason: 'win',
+        game2EndReason: 'win',
+        completedAt: baseTs + 900,
+      },
+    });
+    f.db.db.prepare(
+      'UPDATE matches SET p1_elo_before = 1750, p2_elo_before = 1480 WHERE id = ?'
+    ).run('rby-upset');
+    return f;
+  }
 
-      const ladder = f.db.getLadder('rby2026')!;
+  test('computes ladder match highlights for upsets, longest games, fastest wins', () => {
+    const f = seedRecordsFixture();
+    try {
       const ladderData = stats.computeLadder({
         db: f.db,
-        ladder,
+        ladder: f.db.getLadder('rby2026')!,
         entries: f.db.getLeaderboardEntries('rby2026'),
         nowSeconds: NOW,
       });
-      const kinds = ladderData.highlights.map(x => x.kind);
-      expect(kinds).toContain('upset');
-      expect(kinds).toContain('longest-game');
-      expect(kinds).toContain('fastest-win');
       const upset = ladderData.highlights.find(x => x.kind === 'upset');
       const longest = ladderData.highlights.find(x => x.kind === 'longest-game');
       const fastest = ladderData.highlights.find(x => x.kind === 'fastest-win');
@@ -1996,17 +1993,36 @@ describe('stats computation', () => {
       expect(longest?.matchHref).toBe('/arena/battles/#rby-rec-1');
       expect(fastest?.value).toBe('6 turns');
       expect(fastest?.matchHref).toBe('/arena/battles/#rby-rec-0');
+    } finally {
+      f.close();
+    }
+  });
 
+  test('renders ladder career records disclosure with battle anchor links', () => {
+    const f = seedRecordsFixture();
+    try {
+      const ladderData = stats.computeLadder({
+        db: f.db,
+        ladder: f.db.getLadder('rby2026')!,
+        entries: f.db.getLeaderboardEntries('rby2026'),
+        nowSeconds: NOW,
+      });
       const alphaRec = ladderData.records.find(r => r.slug === 'alpha')!;
       expect(alphaRec.maxUnbeatenStreak).toBe(10);
       expect(alphaRec.maxWinStreak).toBe(7);
-
       const ladderHtml = String(stats.renderLadderSection(ladderData));
       expect(ladderHtml).toContain('id="ls-records"');
       expect(ladderHtml).toContain('Biggest Upset');
       expect(ladderHtml).toContain('href="/arena/battles/#rby-upset"');
       expect(ladderHtml).not.toContain('def.');
+    } finally {
+      f.close();
+    }
+  });
 
+  test('aggregates Arena-wide highlights with career records on /arena/stats', () => {
+    const f = seedRecordsFixture();
+    try {
       const arenaData = stats.computeArena({db: f.db, nowSeconds: NOW});
       expect(arenaData.highlightsByScope.all.find(x => x.kind === 'upset')?.value).toBe('+270 Elo');
       expect(arenaData.recordsByScope.all.find(r => r.slug === 'alpha')?.maxUnbeatenStreak).toBe(

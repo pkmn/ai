@@ -3190,7 +3190,7 @@ describe('createServerApp production HTTP hardening', () => {
     }
   });
 
-  test('sets X-Robots-Tag: noindex on .json and /api/ responses only', async () => {
+  test('sets X-Robots-Tag: noindex on .json or /api/ responses', async () => {
     const handle = createServerApp({db, publicDir: tmpDir, enableDiscord: false});
     const srv = await startTestServer(handle.app);
     try {
@@ -3198,9 +3198,13 @@ describe('createServerApp production HTTP hardening', () => {
       expect(jsonRes.status).toBe(200);
       expect(jsonRes.headers.get('x-robots-tag')).toBe('noindex');
 
-      const apiRes = await fetch(`${srv.baseUrl}/api/live.json`);
-      expect(apiRes.status).toBe(200);
-      expect(apiRes.headers.get('x-robots-tag')).toBe('noindex');
+      const apiJsonRes = await fetch(`${srv.baseUrl}/api/live.json`);
+      expect(apiJsonRes.status).toBe(200);
+      expect(apiJsonRes.headers.get('x-robots-tag')).toBe('noindex');
+
+      const apiStreamRes = await fetch(`${srv.baseUrl}/api/battles/stream`, {method: 'HEAD'});
+      expect(apiStreamRes.status).toBe(200);
+      expect(apiStreamRes.headers.get('x-robots-tag')).toBe('noindex');
 
       const htmlRes = await fetch(`${srv.baseUrl}/arena/`);
       expect(htmlRes.status).toBe(200);
@@ -5839,7 +5843,7 @@ describe('nginx & deploy maintenance config', () => {
     expect(html).not.toContain('id="top-nav"');
   });
 
-  test('built WIP static pages emit robots noindex while finished pages remain indexable', () => {
+  test('built WIP static pages emit robots noindex', () => {
     const noindexRe = new RegExp(
       '<meta\\b[^>]*\\bname="robots"[^>]*\\bcontent="noindex"' +
       '|<meta\\b[^>]*\\bcontent="noindex"[^>]*\\bname="robots"'
@@ -5854,6 +5858,9 @@ describe('nginx & deploy maintenance config', () => {
       const html = fs.readFileSync(root('public', rel), 'utf8');
       expect(html).toMatch(noindexRe);
     }
+  });
+
+  test('finished static pages stay indexable with unique meta descriptions', () => {
     const seenDescriptions = new Set<string>();
     for (const rel of [
       'index.html',
@@ -5874,12 +5881,17 @@ describe('nginx & deploy maintenance config', () => {
       seenDescriptions.add(desc!);
     }
     expect(seenDescriptions.size).toBe(7);
+  });
 
+  test('public/robots.txt declares sitemap with crawler disallows', () => {
     const robots = fs.readFileSync(root('public', 'robots.txt'), 'utf8');
     expect(robots).toContain('Sitemap: https://pkmn.ai/sitemap.xml');
     expect(robots).toContain('Disallow: /api/');
     expect(robots).toContain('Disallow: /admin');
     expect(robots).not.toContain('Disallow: /wiki');
+  });
+
+  test('nginx.conf configures SEO redirects with robots headers', () => {
     const conf = fs.readFileSync(root('config', 'nginx.conf'), 'utf8');
     expect(conf).toContain('location = /robots.txt {');
     expect(conf).toContain('location = /sitemap.xml {');
@@ -5887,7 +5899,9 @@ describe('nginx & deploy maintenance config', () => {
     expect(conf).toContain(
       'rewrite ^/(?:papers|agents)$ https://pkmn.ai/projects/ permanent;'
     );
+  });
 
+  test('homepage emits canonical link with Schema.org JSON-LD', () => {
     const homeHtml = fs.readFileSync(root('public', 'index.html'), 'utf8');
     const canonicalRe = new RegExp(
       '<link\\b[^>]*\\bhref="https://pkmn\\.ai/"[^>]*\\brel="canonical"' +

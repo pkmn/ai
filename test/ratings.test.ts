@@ -682,7 +682,7 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
     }
   });
 
-  test('updates version consecutive win, loss, unbeaten, and winless streaks in O(1)', () => {
+  test('updates version consecutive win, loss, unbeaten, winless streaks in O(1)', () => {
     const streaks: ratings.StreakState = {
       currentWinStreak: 0,
       currentLossStreak: 0,
@@ -723,7 +723,7 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
     });
   });
 
-  test('updates signed pairwise head-to-head and symmetric unbeaten streaks in O(1)', () => {
+  test('updates signed pairwise streaks with symmetric unbeaten runs in O(1)', () => {
     const pair: ratings.PairwiseStreakState = {
       currentStreak: 0,
       lowMaxWinStreak: 0,

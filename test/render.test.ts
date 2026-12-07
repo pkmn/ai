@@ -2022,7 +2022,7 @@ describe('ladder match Elo deltas and stats routes', () => {
     expect(html).toContain('id="av-records"');
   });
 
-  test('formats unbeaten (U), winless (N), and pure-tie (T) compact streaks with tooltips', () => {
+  test('formats unbeaten (U) compact streaks with tooltips', () => {
     const u = render.computeStreakDisplay({
       matches: 15,
       currentWinStreak: 0,
@@ -2038,7 +2038,9 @@ describe('ladder match Elo deltas and stats routes', () => {
     expect(String(u.node)).toContain('class="yes"');
     expect(u.title).toContain('14 unbeaten');
     expect(u.title).toContain('21 unbeaten / 3 winless');
+  });
 
+  test('formats winless (N) compact streaks with tooltips', () => {
     const n = render.computeStreakDisplay({
       matches: 10,
       currentWinStreak: 0,
@@ -2053,7 +2055,9 @@ describe('ladder match Elo deltas and stats routes', () => {
     expect(n.text).toBe('N6');
     expect(String(n.node)).toContain('class="no"');
     expect(n.title).toContain('6 winless');
+  });
 
+  test('formats pure-tie (T) compact streaks with tooltips', () => {
     const t = render.computeStreakDisplay({
       matches: 2,
       currentWinStreak: 0,
@@ -2163,35 +2167,36 @@ describe('ladder match Elo deltas and stats routes', () => {
     expect(pureLoss).not.toContain('(3 winless)');
   });
 
-  test('renders balanced profile overview with Peak and Streaks tables plus JSON streak fields',
-    async () => {
-      const html = await h.getText('/projects/foul-play/');
-      expect(html).toContain('id="profile-peak"');
-      expect(html).toContain('id="profile-streaks"');
-      expect(html).toContain('id="streaks-tbody"');
-      expect(html).not.toContain('id="stat-peak"');
-      expect(html).not.toContain('id="stat-streak"');
+  test('renders balanced profile overview with Peak or Streaks tables', async () => {
+    const html = await h.getText('/projects/foul-play/');
+    expect(html).toContain('id="profile-peak"');
+    expect(html).toContain('id="profile-streaks"');
+    expect(html).toContain('id="streaks-tbody"');
+    expect(html).not.toContain('id="stat-peak"');
+    expect(html).not.toContain('id="stat-streak"');
+  });
 
-      const doc = await h.getJson<{
-        ladders: Array<{
-          slot: string;
-          stats?: {
-            currentUnbeatenStreak: number;
-            currentWinlessStreak: number;
-            maxUnbeatenStreak: number;
-            maxWinlessStreak: number;
-          };
-          versions: Array<{
-            currentUnbeatenStreak: number;
-            maxUnbeatenStreak: number;
-          }>;
+  test('exposes unbeaten/winless streak fields in /projects/:slug.json', async () => {
+    const doc = await h.getJson<{
+      ladders: Array<{
+        slot: string;
+        stats?: {
+          currentUnbeatenStreak: number;
+          currentWinlessStreak: number;
+          maxUnbeatenStreak: number;
+          maxWinlessStreak: number;
+        };
+        versions: Array<{
+          currentUnbeatenStreak: number;
+          maxUnbeatenStreak: number;
         }>;
-      }>('/projects/foul-play.json');
-      const rby = doc.ladders.find(l => l.slot === 'rby')!;
-      expect(typeof rby.stats?.maxUnbeatenStreak).toBe('number');
-      expect(typeof rby.stats?.maxWinlessStreak).toBe('number');
-      expect(typeof rby.versions[0]?.maxUnbeatenStreak).toBe('number');
-    });
+      }>;
+    }>('/projects/foul-play.json');
+    const rby = doc.ladders.find(l => l.slot === 'rby')!;
+    expect(typeof rby.stats?.maxUnbeatenStreak).toBe('number');
+    expect(typeof rby.stats?.maxWinlessStreak).toBe('number');
+    expect(typeof rby.versions[0]?.maxUnbeatenStreak).toBe('number');
+  });
 
   test('serves matching /arena/stats.json mirror at /arena/stats/index.json', async () => {
     const dot = await h.getJson('/arena/stats.json');
@@ -4067,7 +4072,14 @@ describe('JSON route parity & retired pool archives', () => {
         seenDescriptions.add(descMatch![1]);
       }
       expect(seenDescriptions.size).toBe(routes.length);
+    } finally {
+      await h.close();
+    }
+  });
 
+  test('serves /sitemap.xml with canonical public URLs excluding private/WIP routes', async () => {
+    const h = await startRenderHarness({db, publicDir: tmpPublic});
+    try {
       const smRes = await fetch(`${h.baseUrl}/sitemap.xml`);
       expect(smRes.status).toBe(200);
       expect(smRes.headers.get('content-type')).toBe('application/xml; charset=utf-8');
@@ -4087,6 +4099,37 @@ describe('JSON route parity & retired pool archives', () => {
       await h.close();
     }
   });
+
+  test('excludes disabled agents while including tournaments or archived ladders in /sitemap.xml',
+    async () => {
+      db.db.prepare("UPDATE agents SET status = 'disabled' WHERE slug = 'metamon'").run();
+      db.db.prepare(
+        `INSERT INTO ladders (id, slot, name, format, version, team, status, min, teams, created_at)
+         VALUES ('gen1ou20250101', 'rby', 'RBY (2025)', 'gen1ou', '0.11.0', 'harvested',
+           'archived', 2, 0, 1700000000)`
+      ).run();
+      db.db.prepare(
+        `INSERT INTO tournaments (
+          id, name, format, version, team, games_per_matchup, parallel_tables,
+          hardware, status, starts_at
+        ) VALUES ('2026-test-cup', 'Test Cup', 'gen1ou', '0.11.0', 'harvested',
+          10, 2, 'NVIDIA L4', 'completed', 1700000000)`
+      ).run();
+      const h = await startRenderHarness({db, publicDir: tmpPublic});
+      try {
+        const smXml = await h.getText('/sitemap.xml');
+        expect(smXml).not.toContain('/projects/metamon/');
+        expect(smXml).toContain('<url><loc>https://pkmn.ai/arena/ladders/gen1ou20250101/</loc></url>');
+        expect(smXml).toContain(
+          '<url><loc>https://pkmn.ai/arena/tournaments/2026-test-cup/</loc></url>'
+        );
+      } finally {
+        await h.close();
+        db.db.prepare("UPDATE agents SET status = 'qualified' WHERE slug = 'metamon'").run();
+        db.db.prepare("DELETE FROM ladders WHERE id = 'gen1ou20250101'").run();
+        db.db.prepare("DELETE FROM tournaments WHERE id = '2026-test-cup'").run();
+      }
+    });
 
   test('renders opponent filter controls on agent profile pages', async () => {
     const h = await startRenderHarness({db, publicDir: tmpPublic});

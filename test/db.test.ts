@@ -527,7 +527,7 @@ describe('schema migrations', () => {
       }
     });
 
-  test('migrations 0026 + 0027 add and backfill unbeaten/winless streaks accurately', () => {
+  test('migrations 0026 + 0027 backfill unbeaten/winless streaks accurately', () => {
     const sql26 = fs.readFileSync(
       root('db', 'migration', '0026-unbeaten-winless-streaks.sql'),
       'utf8'
@@ -10011,7 +10011,7 @@ describe('ranked gate and Top-K reign invariants', () => {
     }
   });
 
-  test('getMatchBoundsByLadder returns earliest and latest completed timestamps per ladder', () => {
+  test('getMatchBoundsByLadder returns earliest/latest completed timestamps per ladder', () => {
     const t0 = 1_760_000_000;
     const db = new database.Database(':memory:', {now: t0});
     try {
