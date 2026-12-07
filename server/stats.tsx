@@ -1654,28 +1654,31 @@ function computeLadderAgentRecords(opts: {
   ladder: db.LadderRow;
   entries: readonly db.LeaderboardEntryView[];
   familyStatsMap: ReadonlyMap<number, db.AgentLadderStatsRow>;
+  classifiedByVersion: ReadonlyMap<number, arena.ClassifiedLadderEntry>;
   resolveHref?: AgentHrefResolver;
   nowSeconds: number;
 }): statsUi.AgentRecordRow[] {
-  const {ladder, entries, familyStatsMap, resolveHref, nowSeconds} = opts;
+  const {ladder, entries, familyStatsMap, classifiedByVersion, resolveHref, nowSeconds} = opts;
+  const activeAgents = new Set<number>();
+  const bestAgents = new Set<number>();
+  for (const cls of classifiedByVersion.values()) {
+    if (cls.isEffectiveActive) activeAgents.add(cls.entry.agentId);
+    if (cls.isBestOverall) bestAgents.add(cls.entry.agentId);
+  }
   const byAgent = new Map<number, {
     slug: string;
     name: string;
-    active: boolean;
     matches: number;
   }>();
   for (const e of entries) {
-    const isActive = e.role === 'champion' || e.role === 'challenger';
     const cur = byAgent.get(e.agentId);
     if (!cur) {
       byAgent.set(e.agentId, {
         slug: e.agentSlug,
         name: e.agentName,
-        active: isActive,
         matches: e.matches,
       });
     } else {
-      cur.active = cur.active || isActive;
       cur.matches += e.matches;
     }
   }
@@ -1712,8 +1715,8 @@ function computeLadderAgentRecords(opts: {
       href: resolveHref ? resolveHref(info.slug, info.name, ladder) : undefined,
       ladderSlot: ladder.slot,
       ladderName: ladder.name,
-      active: info.active,
-      best: true,
+      active: activeAgents.has(agentId),
+      best: bestAgents.has(agentId),
       peakElo,
       peakEloCi,
       bestRank: fam?.bestRank,
@@ -2004,6 +2007,7 @@ export function computeArena(opts: {
       ladder: l,
       entries: entriesListByLadder.get(l.id) ?? [],
       familyStatsMap: database.getAgentLadderStatsMap(l.id),
+      classifiedByVersion: classifiedByLadder.get(l.id) ?? new Map(),
       resolveHref,
       nowSeconds,
     });
@@ -2116,6 +2120,7 @@ export function computeLadder(opts: {
     ladder,
     entries,
     familyStatsMap: database.getAgentLadderStatsMap(ladder.id),
+    classifiedByVersion,
     resolveHref,
     nowSeconds,
   });
@@ -3156,6 +3161,7 @@ function renderLadderRecordsPane(
               rows: records,
               sortKey: 'peakElo',
               sortDir: -1,
+              omitEmptyRow: true,
             })}
             <tr className={hasActive ? 'stats-empty-row hide' : 'stats-empty-row'}>
               <td colSpan={8} className='muted empty-state'>

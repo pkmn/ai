@@ -750,6 +750,7 @@ export function renderAgentRecordRowsNode(opts: {
   sortDir: number;
   showLadder?: boolean;
   includeMatches?: boolean;
+  omitEmptyRow?: boolean;
 }): Child {
   const {
     rows,
@@ -757,9 +758,11 @@ export function renderAgentRecordRowsNode(opts: {
     sortDir,
     showLadder = false,
     includeMatches = false,
+    omitEmptyRow = false,
   } = opts;
   const colSpan = 8 + (showLadder ? 1 : 0) + (includeMatches ? 1 : 0);
   if (rows.length === 0) {
+    if (omitEmptyRow) return undefined;
     return (
       <tr>
         <td colSpan={colSpan} className='muted empty-state'>No records yet.</td>
@@ -788,7 +791,7 @@ export function renderAgentRecordRowsNode(opts: {
           : undefined;
         return (
           <tr
-            className={isRetired ? 'secondary' : undefined}
+            className={isRetired ? 'secondary hide' : undefined}
             data-active={r.active ? 'true' : undefined}
             data-best={r.best ? 'true' : undefined}
             data-retired={isRetired ? 'true' : undefined}

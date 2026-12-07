@@ -2026,4 +2026,117 @@ describe('stats computation', () => {
       f.close();
     }
   });
+
+  test('classifies archived ladder records as active without retired badges', () => {
+    const f = createMultiLadderFixture();
+    try {
+      const alpha = f.seed(f.alpha.id, '1.0.0', 'a', ['rby2026'], undefined);
+      const beta = f.seed(f.beta.id, '1.0.0', 'b', ['rby2026'], undefined);
+      f.db.recordCompletedMatch({
+        match: {
+          ...BASE_SIDE,
+          id: 'arch-rec-1',
+          ladderId: 'rby2026',
+          p1VersionId: alpha,
+          p2VersionId: beta,
+          seed: '1,2,3,401',
+          game1Outcome: 'W',
+          game2Outcome: 'W',
+          category: 'WW',
+          game1Turns: 15,
+          game2Turns: 18,
+          game1EndReason: 'win',
+          game2EndReason: 'win',
+          completedAt: NOW - 1200,
+        },
+      });
+      f.db.db.prepare(
+        "UPDATE ladders SET status = 'archived', archived_at = ? WHERE id = 'rby2026'"
+      ).run(NOW - 600);
+      f.db.db.prepare(
+        "UPDATE ladder_entries SET role = 'retired', retired_at = ? WHERE ladder_id = 'rby2026'"
+      ).run(NOW - 600);
+
+      const ladder = f.db.getLadder('rby2026')!;
+      const data = stats.computeLadder({
+        db: f.db,
+        ladder,
+        entries: f.db.getLeaderboardEntries('rby2026'),
+        nowSeconds: NOW,
+      });
+      expect(data.records.every(r => r.active && r.best)).toBe(true);
+      const html = String(stats.renderLadderSection(data));
+      const pane = html.slice(html.indexOf('data-stats-pane="records"'));
+      expect(pane).not.toContain('(retired)');
+      expect(pane).toContain('class="stats-empty-row hide"');
+    } finally {
+      f.close();
+    }
+  });
+
+  test('hides retired agent rows initially in ladder records pane', () => {
+    const f = createMultiLadderFixture();
+    try {
+      const alpha = f.seed(f.alpha.id, '1.0.0', 'a', ['rby2026'], undefined);
+      const beta = f.seed(f.beta.id, '1.0.0', 'b', ['rby2026'], undefined);
+      f.db.recordCompletedMatch({
+        match: {
+          ...BASE_SIDE,
+          id: 'ret-rec-1',
+          ladderId: 'rby2026',
+          p1VersionId: alpha,
+          p2VersionId: beta,
+          seed: '1,2,3,402',
+          game1Outcome: 'W',
+          game2Outcome: 'W',
+          category: 'WW',
+          game1Turns: 15,
+          game2Turns: 18,
+          game1EndReason: 'win',
+          game2EndReason: 'win',
+          completedAt: NOW - 1200,
+        },
+      });
+      f.db.db.prepare(
+        "UPDATE ladder_entries SET role = 'retired', retired_at = ? WHERE version_id = ?"
+      ).run(NOW - 600, beta);
+
+      const data = stats.computeLadder({
+        db: f.db,
+        ladder: f.db.getLadder('rby2026')!,
+        entries: f.db.getLeaderboardEntries('rby2026'),
+        nowSeconds: NOW,
+      });
+      const betaRec = data.records.find(r => r.slug === 'beta')!;
+      expect(betaRec.active).toBe(false);
+      expect(betaRec.best).toBe(false);
+      const html = String(stats.renderLadderSection(data));
+      const pane = html.slice(html.indexOf('data-stats-pane="records"'));
+      expect(pane).toContain('class="secondary hide"');
+    } finally {
+      f.close();
+    }
+  });
+
+  test('renders a single empty row in ladder records pane when empty', () => {
+    const f = createMultiLadderFixture();
+    try {
+      const data = stats.computeLadder({
+        db: f.db,
+        ladder: f.db.getLadder('rby2026')!,
+        entries: [],
+        nowSeconds: NOW,
+      });
+      const html = String(stats.renderLadderSection({
+        ...data,
+        summary: {...data.summary, matches: 1},
+        records: [],
+      }));
+      const pane = html.slice(html.indexOf('data-stats-pane="records"'));
+      expect(pane).toContain('No records for this filter.');
+      expect(pane).not.toContain('No records yet.');
+    } finally {
+      f.close();
+    }
+  });
 });
