@@ -3751,7 +3751,7 @@ export function register(app: polka.Polka, options: Options): Handle {
         if (val === undefined) return undefined;
         if (Buffer.byteLength(val, 'utf8') > MAX_TOURNAMENT_LOG_BYTES) {
           console.warn(
-            `Skipping oversized ${key} on match "${match.id}" (> 512 KiB) while preserving rating`
+            `Skipping oversized ${key} on match "${match.id}" (> 1 MiB) while preserving rating`
           );
           return undefined;
         }
