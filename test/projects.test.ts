@@ -70,6 +70,14 @@ describe('projects', () => {
     }
   });
 
+  test('projects.yml site URLs exclude third-party ladder profile links', () => {
+    const bannedSiteRe =
+      /^https?:\/\/(?:www\.)?(?:vgc\.bot\/bots\/|pkmn\.bot\/|pokemonshowdown\.com\/users\/)/i;
+    for (const proj of projects) {
+      if (proj.site) expect(bannedSiteRe.test(proj.site)).toBe(false);
+    }
+  });
+
   if (CHECK_RELEASES) {
     test('releases', async () => {
       await Promise.all(
