@@ -768,9 +768,13 @@ describe('/admin dashboard & API', () => {
     const html = await (await fetch(`${baseUrl}/admin/`, {
       headers: {Cookie: cookieFor('scheibo')},
     })).text();
-    expect(html).toContain('Audit: 201 battles · <span id="admin-audit-age">59s ago</span>');
-    expect(html).not.toContain('<dt>Audit</dt>');
+    expect(html).toContain('<dt>Audit</dt>');
+    expect(html).toContain(
+      '<span class="yes">201 battles</span> · ' +
+      '<span id="admin-audit-age" class="muted">59s ago</span>'
+    );
     expect(html).not.toContain('sys-card sys-wide');
+    expect(html).not.toContain('24h util');
   });
 
   test('renders archiveErrorAt age with failure tooltip in /admin Arena backups', async () => {
@@ -904,14 +908,34 @@ describe('/admin dashboard & API', () => {
     const html = await (await fetch(`${baseUrl}/admin/`, {
       headers: {Cookie: cookieFor('scheibo')},
     })).text();
-    expect(html).toContain('Audit: 410 battles · <span id="admin-audit-age">5m ago</span>');
+    expect(html).toContain('<dt>Audit</dt>');
+    expect(html).toContain(
+      '<span class="no">410 battles</span> · ' +
+      '<span id="admin-audit-age" class="muted">5m ago</span>'
+    );
     expect(html).toContain('<span class="sys-title">Audit</span>');
     expect(html).toContain('<th class="num">Battles</th>');
     expect(html).not.toContain('Telemetry Audit');
     expect(html).not.toContain('1 flag');
-    expect(html).not.toContain('<dt>Audit</dt>');
     expect(html).toContain('telemetry anomaly');
     expect(html).toContain('title="flagged across 25 battles"');
+  });
+
+  test('renders Pools row after Errors before Backups on pkmn.ai card', async () => {
+    const html = await (await fetch(`${baseUrl}/admin/`, {
+      headers: {Cookie: cookieFor('scheibo')},
+    })).text();
+    const vpsCardEnd = html.indexOf('<span class="sys-title">Arena</span>');
+    const vpsCard = html.slice(0, vpsCardEnd);
+    const errorsIdx = vpsCard.indexOf('<dt>Errors</dt>');
+    const poolsIdx = vpsCard.indexOf('<dt>Pools</dt>');
+    const backupsIdx = vpsCard.indexOf('<dt>Backups</dt>');
+    expect(errorsIdx).toBeGreaterThan(0);
+    expect(poolsIdx).toBeGreaterThan(errorsIdx);
+    expect(backupsIdx).toBeGreaterThan(poolsIdx);
+    expect(vpsCard).toContain('vgc.bot');
+    expect(vpsCard).toContain('teams');
+    expect(vpsCard).toContain('Reddit');
   });
 
   test('renders Audit card when Arena audit reports an error', async () => {

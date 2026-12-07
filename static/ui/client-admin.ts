@@ -50,7 +50,6 @@ interface AdminSystemEventPayload {
   generatedAt?: number;
   lastHeartbeatAt?: number;
   arena?: {audit?: {completedAt?: number}};
-  auditMetaHtml?: string;
   cardsHtml?: string;
   liveBattle?: AdminLiveBattlePayload;
   liveUpdatedAt?: number;
@@ -621,7 +620,6 @@ document.addEventListener('DOMContentLoaded', () => {
     errorMsg: 'Failed loading wiki edits page.',
   });
 
-  const sysHead = document.getElementById('system-head');
   const sysCards = document.getElementById('system-cards');
   const laddersTotalEl = document.getElementById('ladders-total');
   const laddersTbody = document.getElementById('ladders-tbody') as HTMLTableSectionElement | null;
@@ -909,17 +907,6 @@ document.addEventListener('DOMContentLoaded', () => {
       } else {
         lastAuditAt = NaN;
         sysCards.dataset.auditAt = '';
-      }
-      if (typeof payload.auditMetaHtml === 'string') {
-        const existing = document.getElementById('admin-audit-meta');
-        if (payload.auditMetaHtml) {
-          if (existing) existing.outerHTML = payload.auditMetaHtml;
-          else if (sysHead) sysHead.insertAdjacentHTML('beforeend', payload.auditMetaHtml);
-          const updated = document.getElementById('admin-audit-meta');
-          if (updated) localizeNode(updated);
-        } else if (existing) {
-          existing.remove();
-        }
       }
       if (typeof payload.cardsHtml === 'string') {
         sysCards.innerHTML = payload.cardsHtml;

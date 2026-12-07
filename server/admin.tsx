@@ -178,7 +178,6 @@ export interface AdminSnapshot {
     unsentDmCount: number;
     discordMemberCount: number;
     smokeCadence: db.SmokeCadence;
-    util24h?: db.RecentUtilizationSummary;
   };
   liveBattle?: AdminLiveBattle;
   liveUpdatedAt?: number;
@@ -459,6 +458,111 @@ function renderProbeBadge(
   );
 }
 
+const VGC_BOT_WARN_SECONDS = 2 * 3600;
+const VGC_BOT_STALE_SECONDS = 6 * 3600;
+const PKMN_TEAMS_WARN_SECONDS = Math.round(4.5 * 86400);
+const PKMN_TEAMS_STALE_SECONDS = 7 * 86400;
+const REDDIT_FEED_WARN_SECONDS = 48 * 3600;
+const REDDIT_FEED_STALE_SECONDS = 7 * 86400;
+
+function buildPoolsTooltip(
+  p: system.PoolSyncStatus | undefined
+): util.LocalizedTitleAttrs | Record<string, never> {
+  if (!p) return {};
+  const parts: util.LocalizedTitlePart[] = [];
+  if (p.vgcBot) {
+    const meta = [`${p.vgcBot.teams.toLocaleString('en-US')} teams`];
+    if (p.vgcBot.liveTeams) meta.push(`${p.vgcBot.liveTeams} live`);
+    if (p.vgcBot.lastBattleId !== undefined) meta.push(`#${p.vgcBot.lastBattleId}`);
+    parts.push({prefix: `vgc.bot (${meta.join(', ')}): `, epoch: p.vgcBot.updatedAt});
+  }
+  if (p.pkmnTeams) {
+    const sha = p.pkmnTeams.commit ? ` (${p.pkmnTeams.commit})` : '';
+    parts.push({prefix: `pkmn/teams${sha}: `, epoch: p.pkmnTeams.updatedAt});
+  }
+  if (p.redditFeed) {
+    parts.push({
+      prefix: `Reddit relay (${p.redditFeed.entries} posts): `,
+      epoch: p.redditFeed.fetchedAt,
+    });
+  } else {
+    parts.push('Reddit relay: none');
+  }
+  return util.localizedTitle(parts);
+}
+
+function renderPoolPart(
+  label: string,
+  epoch: number | undefined,
+  now: number,
+  warnSeconds: number,
+  staleSeconds: number
+): util.Child {
+  if (epoch === undefined) return <span className='muted'>{label} none</span>;
+  const age = Math.max(0, now - epoch);
+  const cls = age >= staleSeconds ? 'no' : age >= warnSeconds ? 'warn' : 'yes';
+  return <span className={cls}>{label} {formatAge(age)} ago</span>;
+}
+
+function renderPoolsRow(p: system.PoolSyncStatus | undefined, now: number): util.Child {
+  return (
+    <>
+      {renderPoolPart(
+        'vgc.bot',
+        p?.vgcBot?.updatedAt,
+        now,
+        VGC_BOT_WARN_SECONDS,
+        VGC_BOT_STALE_SECONDS
+      )}
+      {' · '}
+      {renderPoolPart(
+        'teams',
+        p?.pkmnTeams?.updatedAt,
+        now,
+        PKMN_TEAMS_WARN_SECONDS,
+        PKMN_TEAMS_STALE_SECONDS
+      )}
+      {' · '}
+      {renderPoolPart(
+        'Reddit',
+        p?.redditFeed?.fetchedAt,
+        now,
+        REDDIT_FEED_WARN_SECONDS,
+        REDDIT_FEED_STALE_SECONDS
+      )}
+    </>
+  );
+}
+
+function renderArenaAuditRow(
+  audit: system.TelemetryAuditStatus | undefined,
+  now: number
+): util.Child {
+  if (!audit) return <span className='muted'>none</span>;
+  const age = Math.max(0, now - audit.completedAt);
+  if (audit.error) {
+    return (
+      <>
+        <span className='no'>error</span>
+        {' · '}
+        <span id='admin-audit-age' className='muted'>{formatAge(age)} ago</span>
+      </>
+    );
+  }
+  const hasHigh = audit.flags.some(f => f.severity === 'high');
+  const cls = hasHigh ? 'no' : audit.flags.length > 0 ? 'warn' : 'yes';
+  return (
+    <>
+      <span className={cls}>
+        {audit.gamesScanned.toLocaleString('en-US')}{' '}
+        {audit.gamesScanned === 1 ? 'battle' : 'battles'}
+      </span>
+      {' · '}
+      <span id='admin-audit-age' className='muted'>{formatAge(age)} ago</span>
+    </>
+  );
+}
+
 function buildBackupTooltip(
   b: system.BackupStatus
 ): util.LocalizedTitleAttrs | Record<string, never> {
@@ -582,7 +686,6 @@ interface SystemCardExtras {
   stagedCount: number;
   unsentDms: number;
   smokeCadence: db.SmokeCadence;
-  util24h?: db.RecentUtilizationSummary;
 }
 
 function formatSmokeCadence(cadence: db.SmokeCadence): {
@@ -844,6 +947,9 @@ function renderSystemCards(
             </span>
           </dd>
 
+          <dt>Pools</dt>
+          <dd {...buildPoolsTooltip(vps.pools)}>{renderPoolsRow(vps.pools, now)}</dd>
+
           <dt>Backups</dt>
           <dd {...buildBackupTooltip(vps.backups)}>
             {renderBackupDbPart(vps.backups, now)}
@@ -950,24 +1056,6 @@ function renderSystemCards(
                 )}
               </span>
               {renderArenaQueueLine(extras, arenaSys.outboxPending)}
-              {extras.util24h && extras.util24h.windowSeconds > 0 && (() => {
-                const active = extras.util24h.matchSeconds + extras.util24h.smokeSeconds;
-                const pct = Math.min(100, (active / extras.util24h.windowSeconds) * 100);
-                const matchH = (extras.util24h.matchSeconds / 3600).toFixed(1);
-                const smokeM = Math.round(extras.util24h.smokeSeconds / 60);
-                return (
-                  <span
-                    className='sys-line muted'
-                    title={
-                      'Estimated 24h runner active utilization ' +
-                      '(matches + diagnostic smoke tests)'
-                    }
-                  >
-                    24h util <strong className='num'>{pct.toFixed(0)}%</strong> ({matchH}h match
-                    {' · '}{smokeM}m smoke)
-                  </span>
-                );
-              })()}
             </dd>
 
             <dt>Errors</dt>
@@ -980,6 +1068,15 @@ function renderSystemCards(
                 24h faults {vps.arenaFaults24h.faults}/{vps.arenaFaults24h.matches} (
                 {faultRatePct.toFixed(1)}%)
               </span>
+            </dd>
+
+            <dt>Audit</dt>
+            <dd
+              {...(arenaSys.audit
+                ? util.localizedTitle([{prefix: 'Checked ', epoch: arenaSys.audit.completedAt}])
+                : {})}
+            >
+              {renderArenaAuditRow(arenaSys.audit, now)}
             </dd>
 
             <dt>Backups</dt>
@@ -1048,24 +1145,6 @@ function renderSystemCards(
   );
 }
 
-function renderSystemAuditMeta(
-  audit: system.TelemetryAuditStatus | undefined,
-  now: number
-): util.Html | undefined {
-  if (!audit) return undefined;
-  return (
-    <span
-      id='admin-audit-meta'
-      className='section-meta muted'
-      {...util.localizedTitle([{prefix: 'Checked ', epoch: audit.completedAt}])}
-    >
-      Audit: {audit.gamesScanned.toLocaleString('en-US')}{' '}
-      {audit.gamesScanned === 1 ? 'battle' : 'battles'} ·{' '}
-      <span id='admin-audit-age'>{formatAge(now - audit.completedAt)} ago</span>
-    </span>
-  );
-}
-
 function renderSystemSection(
   sys: AdminSystemSnapshot,
   now: number,
@@ -1074,9 +1153,8 @@ function renderSystemSection(
   const auditCompletedAt = sys.arena?.audit?.completedAt;
   return (
     <section id='system'>
-      <div id='system-head' className='section-head'>
+      <div className='section-head'>
         <h3><a href='#system' className='subtle'>System</a></h3>
-        {renderSystemAuditMeta(sys.arena?.audit, now)}
       </div>
       <div
         id='system-cards'
@@ -1585,7 +1663,6 @@ export function buildAdminSnapshot(
 
   const submissions = database.getSubmissionAdminSummary(now);
   const smokeCadence = database.getSmokeCadence();
-  const util24h = database.getRecentUtilizationSummary(now);
   const {liveBattle, liveUpdatedAt} = extractAdminLiveBattle(arenaHandle, now);
 
   return {
@@ -1600,7 +1677,6 @@ export function buildAdminSnapshot(
       unsentDmCount: database.getPendingVersionDms().length,
       discordMemberCount: database.countDiscordMembers(),
       smokeCadence,
-      util24h,
     },
     ...(liveBattle ? {liveBattle, liveUpdatedAt} : {}),
     ladders,
@@ -3128,7 +3204,6 @@ export function renderAdminPage(opts: {
     stagedCount,
     unsentDmCount,
     smokeCadence,
-    util24h,
   } = snapshot.health;
   const runningIds = new Set(runningSmokeTests.map(r => r.versionId));
   const queuedSmoke = pendingSubmissions.filter(p => !runningIds.has(p.versionId)).length;
@@ -3144,7 +3219,6 @@ export function renderAdminPage(opts: {
         stagedCount,
         unsentDms: unsentDmCount,
         smokeCadence,
-        util24h,
       })}
       {renderLaddersSection({
         ladders: snapshot.ladders,
@@ -3337,14 +3411,12 @@ export function register(app: polka.Polka, options: Options): Handle {
       pendingSubmissions: view.pendingSubmissions,
       vps: sys.vps,
       ...(sys.arena ? {arena: sys.arena} : {}),
-      auditMetaHtml: renderSystemAuditMeta(sys.arena?.audit, now)?.toString() ?? '',
       cardsHtml: renderSystemCards(sys, now, {
         runningSmoke: view.runningSmokeTests.length,
         queuedSmoke: view.queuedCount,
         stagedCount: view.stagedCount,
         unsentDms,
         smokeCadence: view.smokeCadence,
-        util24h: db.getRecentUtilizationSummary(now),
       }).toString(),
       liveBattleHtml: liveBattle
         ? renderAdminLivePanel(liveBattle, liveUpdatedAt ?? now, now).toString()

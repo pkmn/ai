@@ -936,4 +936,62 @@ describe('system telemetry parsers & TrafficTracker', () => {
       fs.rmSync(tmpDir, {recursive: true, force: true});
     }
   });
+
+  test('readPoolSyncStatus reads vgc.bot, pkmn/teams, reddit-feed metadata', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-pools-sys-'));
+    try {
+      const vgcDir = path.join(tmpDir, 'vgc.bot', 'gen9championsvgc2026regmc');
+      fs.mkdirSync(vgcDir, {recursive: true});
+      fs.writeFileSync(path.join(vgcDir, '.cursor.json'), JSON.stringify({
+        updatedAt: '2026-12-07T01:00:00Z',
+        exportedTeamsCount: 2853,
+        liveTeamsCount: 4,
+        lastDay: '2026-12-06',
+        lastBattleId: 1064540,
+      }));
+      const livePath = path.join(tmpDir, 'vgc.bot', 'live-state-gen9championsvgc2026regmc.json');
+      fs.writeFileSync(livePath, JSON.stringify({lastBattleId: 1066866}));
+      const liveTime = new Date('2026-12-07T03:00:00Z');
+      fs.utimesSync(livePath, liveTime, liveTime);
+
+      const teamsGit = path.join(tmpDir, 'pkmn', 'teams', '.git', 'refs', 'heads');
+      fs.mkdirSync(teamsGit, {recursive: true});
+      const headPath = path.join(tmpDir, 'pkmn', 'teams', '.git', 'HEAD');
+      fs.writeFileSync(headPath, 'ref: refs/heads/main\n');
+      const headTime = new Date('2026-12-07T01:00:00Z');
+      fs.utimesSync(headPath, headTime, headTime);
+      fs.writeFileSync(path.join(teamsGit, 'main'), 'abcdef1234567890abcdef1234567890abcdef12\n');
+      const fetchHead = path.join(tmpDir, 'pkmn', 'teams', '.git', 'FETCH_HEAD');
+      fs.writeFileSync(fetchHead, '');
+      const fetchTime = new Date('2026-12-07T02:00:00Z');
+      fs.utimesSync(fetchHead, fetchTime, fetchTime);
+
+      const stateDir = path.join(tmpDir, 'pkmn', 'state');
+      fs.mkdirSync(stateDir, {recursive: true});
+      fs.writeFileSync(path.join(stateDir, 'reddit-feed.json'), JSON.stringify({
+        fetchedAt: '2026-12-06T10:05:00Z',
+        entries: [{title: 't1'}, {title: 't2'}],
+      }));
+
+      const res = system.readPoolSyncStatus(tmpDir);
+      expect(res?.vgcBot).toEqual({
+        format: 'gen9championsvgc2026regmc',
+        updatedAt: Math.floor(liveTime.getTime() / 1000),
+        teams: 2853,
+        liveTeams: 4,
+        lastDay: '2026-12-06',
+        lastBattleId: 1066866,
+      });
+      expect(res?.pkmnTeams).toEqual({
+        updatedAt: Math.floor(fetchTime.getTime() / 1000),
+        commit: 'abcdef1',
+      });
+      expect(res?.redditFeed).toEqual({
+        fetchedAt: Math.floor(Date.parse('2026-12-06T10:05:00Z') / 1000),
+        entries: 2,
+      });
+    } finally {
+      fs.rmSync(tmpDir, {recursive: true, force: true});
+    }
+  });
 });

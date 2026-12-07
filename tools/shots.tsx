@@ -3147,6 +3147,24 @@ async function startFixture(): Promise<Fixture> {
       backupCount: 30,
       checkedAt: NOW_SECONDS - 4 * 3600 + 60,
     },
+    pools: {
+      vgcBot: {
+        format: 'gen9championsvgc2026regmc',
+        updatedAt: NOW_SECONDS - 18 * 60,
+        teams: 2853,
+        liveTeams: 12,
+        lastDay: '2026-12-06',
+        lastBattleId: 1066866,
+      },
+      pkmnTeams: {
+        updatedAt: NOW_SECONDS - 2 * 86400,
+        commit: 'a1b2c3d',
+      },
+      redditFeed: {
+        fetchedAt: NOW_SECONDS - 16 * 3600,
+        entries: 14,
+      },
+    },
     database: {
       dbBytes: 84 * MIB,
       walBytes: Math.round(3.2 * MIB),

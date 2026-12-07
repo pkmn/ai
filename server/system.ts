@@ -6,6 +6,7 @@ import * as os from 'os';
 import * as path from 'path';
 import * as tls from 'tls';
 
+import {POOLS_DIR} from '../db/ladders';
 import * as util from '../static/util';
 
 export interface LoadMetrics {
@@ -121,6 +122,25 @@ export interface ArenaFaultsSummary {
   faults: number;
 }
 
+export interface PoolSyncStatus {
+  vgcBot?: {
+    format: string;
+    updatedAt: number;
+    teams: number;
+    liveTeams?: number;
+    lastDay?: string;
+    lastBattleId?: number;
+  };
+  pkmnTeams?: {
+    updatedAt: number;
+    commit?: string;
+  };
+  redditFeed?: {
+    fetchedAt: number;
+    entries: number;
+  };
+}
+
 export interface VpsSystemInfo {
   collectedAt: number;
   hostname: string;
@@ -133,6 +153,7 @@ export interface VpsSystemInfo {
   network: NetworkMetrics;
   updates?: UpdateStatus;
   backups: BackupStatus;
+  pools?: PoolSyncStatus;
   database: DatabaseStorageMetrics;
   traffic: TrafficMetrics;
   tlsCert?: TlsCertStatus;
@@ -865,10 +886,145 @@ export class TrafficTracker {
   }
 }
 
+function readGitHeadCommit(repoDir: string): string | undefined {
+  try {
+    const gitDir = path.join(repoDir, '.git');
+    const head = fs.readFileSync(path.join(gitDir, 'HEAD'), 'utf8').trim();
+    let sha = head;
+    if (head.startsWith('ref: ')) {
+      const refName = head.slice(5).trim();
+      const refPath = path.join(gitDir, refName);
+      if (fs.existsSync(refPath)) {
+        sha = fs.readFileSync(refPath, 'utf8').trim();
+      } else {
+        const packed = fs.readFileSync(path.join(gitDir, 'packed-refs'), 'utf8');
+        const line = packed.split('\n').find(l => !l.startsWith('#') && l.endsWith(` ${refName}`));
+        sha = line ? line.split(' ')[0] : '';
+      }
+    }
+    return /^[0-9a-f]{7,40}$/i.test(sha) ? sha.slice(0, 7) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function readPoolSyncStatus(poolsDir: string): PoolSyncStatus | undefined {
+  const status: PoolSyncStatus = {};
+
+  // 1. Dynamic vgc.bot pool (`<poolsDir>/vgc.bot/<format>/.cursor.json` + `live-state-<fmt>.json`)
+  try {
+    const vgcRoot = path.join(poolsDir, 'vgc.bot');
+    if (fs.existsSync(vgcRoot)) {
+      let best: PoolSyncStatus['vgcBot'];
+      for (const entry of fs.readdirSync(vgcRoot, {withFileTypes: true})) {
+        if (!entry.isDirectory() || entry.name === 'archives' || entry.name.startsWith('.')) {
+          continue;
+        }
+        const cursorPath = path.join(vgcRoot, entry.name, '.cursor.json');
+        const cursorStat = fs.statSync(cursorPath, {throwIfNoEntry: false});
+        if (!cursorStat?.isFile()) continue;
+        try {
+          const parsed = JSON.parse(fs.readFileSync(cursorPath, 'utf8')) as {
+            updatedAt?: string;
+            exportedTeamsCount?: number;
+            liveTeamsCount?: number;
+            lastDay?: string;
+            lastBattleId?: number;
+            liveLastBattleId?: number;
+          };
+          const parsedAt = parsed.updatedAt ? Math.floor(Date.parse(parsed.updatedAt) / 1000) : 0;
+          let updatedAt = Number.isFinite(parsedAt) && parsedAt > 0
+            ? parsedAt
+            : Math.floor(cursorStat.mtimeMs / 1000);
+          let lastBattleId = parsed.liveLastBattleId ?? parsed.lastBattleId;
+          // `syncLiveTail` only rewrites `.cursor.json` when teams change, whereas `live-state-*`
+          // updates on every hourly scan.
+          const livePath = path.join(vgcRoot, `live-state-${entry.name}.json`);
+          const liveStat = fs.statSync(livePath, {throwIfNoEntry: false});
+          if (liveStat?.isFile()) {
+            const liveMtime = Math.floor(liveStat.mtimeMs / 1000);
+            if (liveMtime > updatedAt) updatedAt = liveMtime;
+            try {
+              const live = JSON.parse(fs.readFileSync(livePath, 'utf8')) as {
+                lastBattleId?: number;
+              };
+              if (
+                typeof live.lastBattleId === 'number' &&
+                (lastBattleId === undefined || live.lastBattleId > lastBattleId)
+              ) {
+                lastBattleId = live.lastBattleId;
+              }
+            } catch {}
+          }
+          const cand: NonNullable<PoolSyncStatus['vgcBot']> = {
+            format: entry.name,
+            updatedAt,
+            teams: typeof parsed.exportedTeamsCount === 'number' ? parsed.exportedTeamsCount : 0,
+            ...(typeof parsed.liveTeamsCount === 'number'
+              ? {liveTeams: parsed.liveTeamsCount}
+              : {}),
+            ...(parsed.lastDay ? {lastDay: parsed.lastDay} : {}),
+            ...(typeof lastBattleId === 'number' ? {lastBattleId} : {}),
+          };
+          if (!best || cand.updatedAt > best.updatedAt) best = cand;
+        } catch {}
+      }
+      if (best) status.vgcBot = best;
+    }
+  } catch {}
+
+  // 2. Runtime pkmn/teams mirror (`<poolsDir>/pkmn/{teams,work,state}`)
+  try {
+    const pkmnRoot = path.join(poolsDir, 'pkmn');
+    const teamsDir = path.join(pkmnRoot, 'teams');
+    const mtimeCandidates = [
+      path.join(teamsDir, '.git', 'FETCH_HEAD'),
+      path.join(teamsDir, '.git', 'HEAD'),
+      path.join(pkmnRoot, 'work', '.git', 'FETCH_HEAD'),
+      path.join(pkmnRoot, 'state', 'teams-db.json'),
+    ];
+    let latestMillis = 0;
+    for (const p of mtimeCandidates) {
+      const st = fs.statSync(p, {throwIfNoEntry: false});
+      if (st && st.mtimeMs > latestMillis) latestMillis = st.mtimeMs;
+    }
+    if (latestMillis > 0) {
+      const commit = readGitHeadCommit(teamsDir);
+      status.pkmnTeams = {
+        updatedAt: Math.floor(latestMillis / 1000),
+        ...(commit ? {commit} : {}),
+      };
+    }
+  } catch {}
+
+  // 3. Nightly arena Reddit RSS relay (`<poolsDir>/pkmn/state/reddit-feed.json`)
+  try {
+    const feedPath = path.join(poolsDir, 'pkmn', 'state', 'reddit-feed.json');
+    const st = fs.statSync(feedPath, {throwIfNoEntry: false});
+    if (st?.isFile()) {
+      const parsed = JSON.parse(fs.readFileSync(feedPath, 'utf8')) as {
+        fetchedAt?: string;
+        entries?: unknown[];
+      };
+      const parsedAt = parsed.fetchedAt ? Math.floor(Date.parse(parsed.fetchedAt) / 1000) : 0;
+      const fetchedAt = Number.isFinite(parsedAt) && parsedAt > 0
+        ? parsedAt
+        : Math.floor(st.mtimeMs / 1000);
+      status.redditFeed = {
+        fetchedAt,
+        entries: Array.isArray(parsed.entries) ? parsed.entries.length : 0,
+      };
+    }
+  } catch {}
+
+  return status.vgcBot || status.pkmnTeams || status.redditFeed ? status : undefined;
+}
+
 export interface VpsMonitorOptions {
   dbPath: string;
   traffic?: TrafficTracker;
   backupDir?: string;
+  poolsDir?: string;
   tlsCertPath?: string;
   tlsProbe?: {host: string; port: number; servername: string};
   now?: () => number;
@@ -941,6 +1097,7 @@ export class VpsHostMonitor {
   private readonly dbPath: string;
   private readonly traffic: TrafficTracker | undefined;
   private readonly backupDir: string;
+  private readonly poolsDir: string;
   private readonly tlsCertPath: string;
   private readonly tlsProbe: {host: string; port: number; servername: string} | undefined;
   private readonly now: () => number;
@@ -960,6 +1117,7 @@ export class VpsHostMonitor {
     this.dbPath = opts.dbPath;
     this.traffic = opts.traffic;
     this.backupDir = opts.backupDir ?? VPS_BACKUP_DIR;
+    this.poolsDir = opts.poolsDir ?? POOLS_DIR;
     this.tlsCertPath = opts.tlsCertPath ?? VPS_TLS_CERT_PATH;
     // `/etc/letsencrypt/{live,archive}` are `0700 root:root` under `User=pkmn`, so Linux prod
     // falls back to probing local Nginx on loopback `:443` when the PEM file is unreadable.
@@ -1063,6 +1221,7 @@ export class VpsHostMonitor {
     const network = this.sampleNetwork(nowSeconds, nowMillis, input.lastHeartbeatAt);
     const updates = this.sampleUpdates(nowSeconds);
     const backups = this.sampleBackups(nowSeconds);
+    const pools = readPoolSyncStatus(this.poolsDir);
     const database = statDatabaseFiles(this.dbPath);
     const traffic = this.traffic
       ? this.traffic.snapshot(input.sse, nowSeconds)
@@ -1098,6 +1257,7 @@ export class VpsHostMonitor {
       network,
       ...(updates ? {updates} : {}),
       backups,
+      ...(pools ? {pools} : {}),
       database,
       traffic,
       ...(tlsCert ? {tlsCert} : {}),
