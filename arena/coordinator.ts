@@ -107,7 +107,7 @@ function formatArchivedGameLogJson(opts: {
     protocol.computeBattleScoreFromLog(logLines, p1team.length, p2team.length);
   const inputLog = opts.endData
     ? protocol.rewriteInputLogPlayerNames(opts.endData.inputLog, opts.p1Name, opts.p2Name)
-    : [];
+    : undefined;
   const winnerName =
     opts.winner === 'p1' ? opts.p1Name : opts.winner === 'p2' ? opts.p2Name : '';
   return protocol.serializeBattleLogJson(

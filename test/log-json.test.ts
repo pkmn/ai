@@ -559,4 +559,13 @@ describe('PS .log.json battle logs, inputLog replay, and backfill', () => {
     expect(fs.statSync(`${loosePath}.json`).mode & 0o777).toBe(0o600);
     expect(fs.statSync(monthArchive).mode & 0o777).toBe(0o600);
   });
+
+  test('computeBattleScoreFromLog infers team sizes from |teamsize| lines when passed 0', () => {
+    const score = protocol.computeBattleScoreFromLog(
+      ['|teamsize|p1|6', '|teamsize|p2|6', '|faint|p1a: Pika', '|faint|p2a: Zard', '|faint|p2a: Mew'],
+      0,
+      0
+    );
+    expect(score).toEqual([5, 4]);
+  });
 });

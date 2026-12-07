@@ -558,8 +558,22 @@ export function computeBattleScoreFromLog(
   p1TeamSize: number,
   p2TeamSize: number
 ): [number, number] {
-  let p1Left = Math.max(0, p1TeamSize);
-  let p2Left = Math.max(0, p2TeamSize);
+  let p1Cap = Math.max(0, p1TeamSize);
+  let p2Cap = Math.max(0, p2TeamSize);
+  if (p1Cap === 0 || p2Cap === 0) {
+    for (const line of lines) {
+      if (p1Cap === 0 && line.startsWith('|teamsize|p1|')) {
+        const n = parseInt(line.slice('|teamsize|p1|'.length), 10);
+        if (Number.isInteger(n) && n > 0) p1Cap = n;
+      } else if (p2Cap === 0 && line.startsWith('|teamsize|p2|')) {
+        const n = parseInt(line.slice('|teamsize|p2|'.length), 10);
+        if (Number.isInteger(n) && n > 0) p2Cap = n;
+      }
+      if (p1Cap > 0 && p2Cap > 0) break;
+    }
+  }
+  let p1Left = p1Cap;
+  let p2Left = p2Cap;
   for (const line of lines) {
     if (line.startsWith('|faint|p1')) {
       p1Left = Math.max(0, p1Left - 1);
@@ -567,9 +581,9 @@ export function computeBattleScoreFromLog(
       p2Left = Math.max(0, p2Left - 1);
     } else if (line.includes('|[from] move: Revival Blessing')) {
       if (line.startsWith('|-heal|p1')) {
-        p1Left = Math.min(p1TeamSize, p1Left + 1);
+        p1Left = Math.min(p1Cap, p1Left + 1);
       } else if (line.startsWith('|-heal|p2')) {
-        p2Left = Math.min(p2TeamSize, p2Left + 1);
+        p2Left = Math.min(p2Cap, p2Left + 1);
       }
     }
   }

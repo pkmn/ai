@@ -2628,7 +2628,7 @@ export class Coordinator {
               p1Spec.displayName,
               p2Spec.displayName
             )
-            : [];
+            : undefined;
           const winnerName = gm.outcome === 'W'
             ? p1Spec.displayName
             : gm.outcome === 'L'

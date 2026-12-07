@@ -264,9 +264,9 @@ export function convertLegacyLogToJson(opts: {
 }): {json: string; matchedMetadata: boolean} {
   const base = path.posix.basename(opts.filename);
   const matchRe = /^(.+)([ab])\.log$/.exec(base);
-  const matchId = matchRe ? matchRe[1] : base.replace(/\.log$/, '');
-  const suffix = matchRe ? (matchRe[2] as 'a' | 'b') : 'a';
-  const isGame2 = suffix === 'b';
+  const roomid = base.replace(/\.log$/, '');
+  const matchId = matchRe ? matchRe[1] : roomid;
+  const isGame2 = matchRe?.[2] === 'b';
 
   const local = opts.localMatches.get(matchId);
   const vps = opts.vpsMatches.get(matchId);
@@ -345,7 +345,7 @@ export function convertLegacyLogToJson(opts: {
   const seed = local?.seed ?? vps?.seed ?? '';
 
   const logObj = protocol.buildBattleLogJson({
-    roomid: `${matchId}${suffix}`,
+    roomid,
     format,
     simVersion,
     seed,
