@@ -374,4 +374,20 @@ describe('repository architecture invariants', () => {
       db.close();
     }
   });
+
+  test('server HTML 403/404 responses use generic renderErrorPage instead of custom pages', () => {
+    const violations: string[] = [];
+    for (const file of listTsFiles(['server'])) {
+      const lines = fs.readFileSync(file, 'utf8').split('\n');
+      for (let i = 0; i < lines.length; i++) {
+        if (/\bsendHtml\s*\(\s*res\s*,\s*(?:403|404)\b/.test(lines[i])) {
+          const windowText = lines.slice(i, i + 3).join(' ');
+          if (!windowText.includes('renderErrorPage')) {
+            violations.push(`${path.relative(ROOT, file)}:${i + 1}`);
+          }
+        }
+      }
+    }
+    expect(violations).toEqual([]);
+  });
 });
