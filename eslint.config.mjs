@@ -25,6 +25,17 @@ const TS_RESTRICTED_SYNTAX = [
   },
 ];
 
+const SOURCE_RESTRICTED_SYNTAX = [
+  {
+    selector: "BinaryExpression[left.property.name='NODE_ENV'][right.value='development']",
+    message: "Gate prod/dev behavior strictly on `NODE_ENV === 'production'` (or `!== 'production'`).",
+  },
+  {
+    selector: "BinaryExpression[right.property.name='NODE_ENV'][left.value='development']",
+    message: "Gate prod/dev behavior strictly on `NODE_ENV === 'production'` (or `!== 'production'`).",
+  },
+];
+
 export default [...pkmn, {
   ignores: ["eslint.config.mjs", ".shots/", "build/", "private/", "teams/*/", "wiki/"]
 }, {
@@ -37,6 +48,7 @@ export default [...pkmn, {
   files: SOURCE_FILES,
   rules: {
     "max-params": ["error", 8],
+    "no-restricted-syntax": ["error", ...TS_RESTRICTED_SYNTAX, ...SOURCE_RESTRICTED_SYNTAX],
   },
 }, {
   files: ["server/**/*.{ts,tsx}", "static/build.{ts,tsx}", "tools/**/*.{ts,tsx}"],
