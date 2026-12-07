@@ -98,4 +98,17 @@ describe('repository architecture invariants', () => {
     const violations = listTrackedFiles().filter(rel => botPathRe.test(rel));
     expect(violations).toEqual([]);
   });
+
+  test('db/ modules map 1-to-1 to db/schema/*.sql without db/types.ts', () => {
+    const tsMods = fs.readdirSync(root('db'))
+      .filter(f => f.endsWith('.ts') && f !== 'index.ts')
+      .map(f => f.slice(0, -3))
+      .sort();
+    const sqlSchemas = fs.readdirSync(root('db', 'schema'))
+      .filter(f => f.endsWith('.sql') && f !== 'schema-migrations.sql')
+      .map(f => f.slice(0, -4))
+      .sort();
+    expect(tsMods).not.toContain('types');
+    expect(tsMods).toEqual(sqlSchemas);
+  });
 });
