@@ -267,6 +267,13 @@ export function createServerApp(options: ServerAppOptions): ServerAppHandle {
   installSafeErrorHandlers(app, db);
   const traffic = new system.TrafficTracker();
   app.use(traffic.middleware());
+  app.use((req, res, next) => {
+    const pathname = (req.url ?? '/').split('?', 1)[0];
+    if (pathname.startsWith('/api/') || /\.json$/i.test(pathname)) {
+      res.setHeader('X-Robots-Tag', 'noindex');
+    }
+    next();
+  });
   const vpsMonitor = new system.VpsHostMonitor({
     dbPath: db.dbPath,
     backupDir: options.backupDir,

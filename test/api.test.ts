@@ -3190,6 +3190,27 @@ describe('createServerApp production HTTP hardening', () => {
     }
   });
 
+  test('sets X-Robots-Tag: noindex on .json and /api/ responses only', async () => {
+    const handle = createServerApp({db, publicDir: tmpDir, enableDiscord: false});
+    const srv = await startTestServer(handle.app);
+    try {
+      const jsonRes = await fetch(`${srv.baseUrl}/arena.json`);
+      expect(jsonRes.status).toBe(200);
+      expect(jsonRes.headers.get('x-robots-tag')).toBe('noindex');
+
+      const apiRes = await fetch(`${srv.baseUrl}/api/live.json`);
+      expect(apiRes.status).toBe(200);
+      expect(apiRes.headers.get('x-robots-tag')).toBe('noindex');
+
+      const htmlRes = await fetch(`${srv.baseUrl}/arena/`);
+      expect(htmlRes.status).toBe(200);
+      expect(htmlRes.headers.get('x-robots-tag')).toBeNull();
+    } finally {
+      handle.close();
+      await srv.close();
+    }
+  });
+
   test('serves /llms.txt as plain text from publicDir', async () => {
     fs.writeFileSync(path.join(tmpDir, 'llms.txt'), '# pkmn.ai\n', 'utf8');
     const handle = createServerApp({db, publicDir: tmpDir, enableDiscord: false});
@@ -5862,6 +5883,24 @@ describe('nginx & deploy maintenance config', () => {
     const conf = fs.readFileSync(root('config', 'nginx.conf'), 'utf8');
     expect(conf).toContain('location = /robots.txt {');
     expect(conf).toContain('location = /sitemap.xml {');
+    expect(conf).toContain('add_header X-Robots-Tag "noindex" always;');
+    expect(conf).toContain(
+      'rewrite ^/(?:papers|agents)$ https://pkmn.ai/projects/ permanent;'
+    );
+
+    const homeHtml = fs.readFileSync(root('public', 'index.html'), 'utf8');
+    const canonicalRe = new RegExp(
+      '<link\\b[^>]*\\bhref="https://pkmn\\.ai/"[^>]*\\brel="canonical"' +
+      '|<link\\b[^>]*\\brel="canonical"[^>]*\\bhref="https://pkmn\\.ai/"'
+    );
+    expect(homeHtml).toMatch(canonicalRe);
+    expect(homeHtml).not.toMatch(/\b(?:og:|twitter:)/);
+    const ldMatch =
+      /<script\b[^>]*type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/.exec(homeHtml);
+    expect(ldMatch).not.toBeNull();
+    const ld = JSON.parse(ldMatch![1]) as {'@context': string; '@graph': Array<{'@type': string}>};
+    expect(ld['@context']).toBe('https://schema.org');
+    expect(ld['@graph'].map(n => n['@type'])).toEqual(['WebSite', 'Organization']);
   });
 });
 

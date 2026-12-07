@@ -2861,7 +2861,7 @@ describe('SSR cache invalidation', () => {
       expect((await h.getRaw('/arena/battles/vgc-0000001')).status).toBe(404);
       expect((await h.getRaw('/arena/battles/vgc-0000001.json')).status).toBe(404);
       const aliasRedirect = await h.getRaw('/battles', {redirect: 'manual'});
-      expect(aliasRedirect.status).toBe(302);
+      expect(aliasRedirect.status).toBe(301);
       expect(aliasRedirect.headers.get('location')).toBe('/arena/battles/');
     } finally {
       await h.close();

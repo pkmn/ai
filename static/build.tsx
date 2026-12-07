@@ -16,7 +16,7 @@ import {renderBattleViewerPage} from '../server/tournaments';
 
 import * as glossary from './glossary';
 import * as research from './research';
-import {Html, copyFileAtomic, escapeHtml, raw, root, writeFileAtomic} from './util';
+import {Html, copyFileAtomic, escapeHtml, raw, root, safeJson, writeFileAtomic} from './util';
 
 const fs = site.fs;
 
@@ -602,6 +602,7 @@ export interface Page extends Omit<site.page.Page, 'content' | 'header'> {
   preloadImages?: readonly string[];
   topControls?: boolean;
   noindex?: boolean;
+  jsonLd?: Record<string, unknown>;
 }
 
 const BUILT_STYLESHEET_RE = /^index\.[0-9a-f]{8}\.css$/;
@@ -689,6 +690,9 @@ export class Renderer extends site.page.Renderer {
     const pageTitle = formatPageTitle(page.title);
     const pageDescription = escapeHtml(page.description ?? this.siteConfig.description);
     const robotsTag = page.noindex ? '<meta name="robots" content="noindex">' : '';
+    const jsonLdTag = page.jsonLd
+      ? `<script type="application/ld+json">${safeJson(page.jsonLd)}</script>`
+      : '';
     const preconnectTags = (page.preconnect ?? [])
       .map(origin => `<link rel="preconnect" href="${escapeHtml(origin)}">`)
       .join('');
@@ -703,7 +707,8 @@ export class Renderer extends site.page.Renderer {
         const cleaned = IS_PRODUCTION ? s : s.replace(GTAG_RE, '');
         const withHead = cleaned.replace(
           '</head>',
-          `${robotsTag}${preconnectTags}${preloadTags}<script>${EARLY_THEME_SCRIPT}</script></head>`
+          `${robotsTag}${jsonLdTag}${preconnectTags}${preloadTags}` +
+          `<script>${EARLY_THEME_SCRIPT}</script></head>`
         );
         return replace ? replace(withHead) : withHead;
       };
@@ -739,6 +744,7 @@ export class Renderer extends site.page.Renderer {
       '<link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png">',
       '<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png">',
       `<link rel="canonical" href="${this.siteConfig.url}${page.path}">`,
+      jsonLdTag,
       preconnectTags,
       preloadTags,
       analytics,
@@ -951,14 +957,33 @@ const build = async (rebuild?: boolean) => {
     for (const file of files) {
       fs.copy(path.join(STATIC, file), path.join(PUBLIC, file));
     }
+    const homeDescription =
+      'The home of competitive Pokémon AI — Arena leaderboards, projects, research papers, ' +
+      'concepts, and glossary.';
     fs.write(path.join(PUBLIC, 'index.html'), renderer.render({
       id: 'home',
       title: 'pkmn.ai',
-      description:
-        'The home of competitive Pokémon AI — Arena leaderboards, projects, research papers, ' +
-        'concepts, and glossary.',
+      description: homeDescription,
       header: <h1>pkmn.ai</h1>,
-      path: '',
+      path: '/',
+      jsonLd: {
+        '@context': 'https://schema.org',
+        '@graph': [
+          {
+            '@type': 'WebSite',
+            name: 'pkmn.ai',
+            url: 'https://pkmn.ai/',
+            description: homeDescription,
+          },
+          {
+            '@type': 'Organization',
+            name: 'pkmn.ai',
+            url: 'https://pkmn.ai/',
+            logo: 'https://pkmn.ai/android-chrome-512x512.png',
+            sameAs: ['https://github.com/pkmn/ai', 'https://pkmn.cc'],
+          },
+        ],
+      },
       content: raw(
         site.html.render(fs.read(path.join(STATIC, 'index.dj')).replace('<a', '<a class="subtle"'))
       ),

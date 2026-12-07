@@ -2855,18 +2855,18 @@ export function register(app: polka.Polka, options: Options) {
 
   for (const prefix of HUB_REDIRECT_ALIASES) {
     app.get(prefix, (_req, res) => {
-      res.writeHead(302, {Location: '/arena/'});
+      res.writeHead(301, {Location: '/arena/'});
       res.end();
     });
   }
 
   for (const prefix of BATTLE_REDIRECT_ALIASES) {
     app.get(prefix, (_req, res) => {
-      res.writeHead(302, {Location: '/arena/battles/'});
+      res.writeHead(301, {Location: '/arena/battles/'});
       res.end();
     });
     app.get(`${prefix}.json`, (_req, res) => {
-      res.writeHead(302, {Location: '/arena/battles.json'});
+      res.writeHead(301, {Location: '/arena/battles.json'});
       res.end();
     });
   }
