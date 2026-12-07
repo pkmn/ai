@@ -1726,7 +1726,25 @@ describe('mock scenarios & E2E lifecycle', () => {
           pctVisible: false,
         });
 
-        await livePage.locator('#live-panel .hp-orbs').first().click();
+        const firstOrbs = livePage.locator('#live-panel .hp-orbs').first();
+        expect(await firstOrbs.getAttribute('role')).toBe('button');
+        expect(await firstOrbs.getAttribute('tabindex')).toBe('0');
+        expect(await firstOrbs.getAttribute('aria-pressed')).toBe('false');
+        await firstOrbs.focus();
+        await livePage.keyboard.press('Enter');
+        expect(await readHpPctUi()).toEqual({
+          expanded: true,
+          saved: '1',
+          pctVisible: true,
+        });
+        expect(await firstOrbs.getAttribute('aria-pressed')).toBe('true');
+        await livePage.keyboard.press('Space');
+        expect(await readHpPctUi()).toEqual({
+          expanded: false,
+          saved: null,
+          pctVisible: false,
+        });
+        await firstOrbs.click();
         expect(await readHpPctUi()).toEqual({
           expanded: true,
           saved: '1',

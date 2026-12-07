@@ -342,7 +342,13 @@ export function renderPokemonOrbsNode(
 ): Child {
   if (!pokemon || pokemon.length === 0) return undefined;
   return (
-    <span className='hp-orbs' aria-label='Pokémon health'>
+    <span
+      className='hp-orbs'
+      role='button'
+      tabIndex={0}
+      aria-pressed='false'
+      aria-label='Toggle Pokémon HP percentages'
+    >
       {pokemon.map(m => {
         const pct = Math.max(0, Math.min(100, Math.round(Number(m.percent) || 0)));
         const color =
@@ -944,8 +950,15 @@ export function installMinispriteFallback(): (rootEl?: ParentNode) => void {
 const HP_PCT_KEY = 'pkmn-live-hp-percent';
 
 export function initHpPercentToggle(): void {
+  const syncAria = (show: boolean) => {
+    const val = show ? 'true' : 'false';
+    for (const el of document.querySelectorAll('.hp-orbs')) {
+      el.setAttribute('aria-pressed', val);
+    }
+  };
   const setShow = (show: boolean) => {
     document.documentElement.classList.toggle('show-hp-pct', show);
+    syncAria(show);
     try {
       if (show) localStorage.setItem(HP_PCT_KEY, '1');
       else localStorage.removeItem(HP_PCT_KEY);
@@ -956,12 +969,21 @@ export function initHpPercentToggle(): void {
     showHp = localStorage.getItem(HP_PCT_KEY) === '1';
   } catch {}
   document.documentElement.classList.toggle('show-hp-pct', showHp);
+  syncAria(showHp);
   const win = window as unknown as {__pkmnHpOrbClick?: boolean};
   if (!win.__pkmnHpOrbClick) {
     win.__pkmnHpOrbClick = true;
     document.addEventListener('click', ev => {
       const t = ev.target as HTMLElement | null;
       if (t?.closest?.('.hp-orbs')) {
+        setShow(!document.documentElement.classList.contains('show-hp-pct'));
+      }
+    });
+    document.addEventListener('keydown', ev => {
+      if (ev.key !== 'Enter' && ev.key !== ' ') return;
+      const t = ev.target as HTMLElement | null;
+      if (t?.closest?.('.hp-orbs')) {
+        ev.preventDefault();
         setShow(!document.documentElement.classList.contains('show-hp-pct'));
       }
     });
@@ -1007,7 +1029,7 @@ export function bindExpandableRows(
   }
 ): void {
   if (!container) return;
-  const ignoreSelector = opts.ignoreSelector ?? 'a, button, input, label';
+  const ignoreSelector = opts.ignoreSelector ?? 'a, button, input, label, .hp-orbs';
   container.addEventListener('click', ev => {
     const target = ev.target as Element | null;
     if (!target || target.closest(ignoreSelector)) return;

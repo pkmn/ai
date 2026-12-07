@@ -734,6 +734,7 @@ document.addEventListener('DOMContentLoaded', () => {
     laddersTbody.addEventListener('keydown', ev => {
       if (ev.key !== 'Enter' && ev.key !== ' ') return;
       const target = ev.target as Element | null;
+      if (target?.closest('.hp-orbs')) return;
       if (target?.closest('a, button, input, label')) return;
       const row = target?.closest<HTMLTableRowElement>('tr.ladder-row');
       if (row) {
