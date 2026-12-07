@@ -584,7 +584,7 @@ document.addEventListener('DOMContentLoaded', () => {
       selectSlotFilter(r.value);
     });
     r.addEventListener('click', () => {
-      if (currentLadderId && r.checked) selectSlotFilter(r.value);
+      if (currentLadderId && r.checked && r.value === currentFmt) selectSlotFilter(r.value);
     });
   });
 
