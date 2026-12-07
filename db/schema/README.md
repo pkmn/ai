@@ -21,7 +21,7 @@ synchronously via Node's `node:sqlite` (`DatabaseSync`) in WAL mode.
    ([`agent_ladder_teams`](agent-ladder-teams.sql) is internal; [`matches`](matches.sql) stores
    anonymized provenance like `'0 ERROR Team #4'`). Conversely, [`tournament_matches`](tournament-matches.sql)
    stores public `p1_team`/`p2_team` sheets and [`tournament_games`](tournament-games.sql) stores
-   per-game outcomes, telemetry, and `.log` replay IDs.
+   per-game outcomes, telemetry, and `.log.json` replay IDs.
 4. **Units & Casing:** Durations use `_millis` or `_seconds`; timestamps (`*_at`) are Unix epoch
    seconds (`INTEGER`); memory (`*ram`) is MiB. `db/*.ts` translates SQL `snake_case`/`NULL` at the
    row boundary to `camelCase`/`undefined`.
@@ -94,4 +94,4 @@ erDiagram
 | `tournaments` | [`tournaments.sql`](tournaments.sql) | Cloud-GPU tournament configs, hardware specs, schedule lifecycle. |
 | `tournament_entrants` | [`tournament-entrants.sql`](tournament-entrants.sql) | Locked rosters (1 version/agent), match points, Sonneborn-Berger tiebreakers. |
 | `tournament_matches` | [`tournament-matches.sql`](tournament-matches.sql) | Round Robin / Superfinal matches, public packed teams, series outcomes. |
-| `tournament_games` | [`tournament-games.sql`](tournament-games.sql) | Per-game outcomes (1 for Bo1, up to $N$ for Bo$N$), telemetry, `.log` replay IDs. |
+| `tournament_games` | [`tournament-games.sql`](tournament-games.sql) | Per-game outcomes (1 for Bo1, up to $N$ for Bo$N$), telemetry, `.log.json` replay IDs. |

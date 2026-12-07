@@ -3754,7 +3754,6 @@ function contentTypeForPath(pathname: string): string {
       return 'text/html; charset=utf-8';
     case '.json':
       return 'application/json; charset=utf-8';
-    case '.log':
     case '.txt':
       return 'text/plain; charset=utf-8';
     case '.ico':

@@ -625,14 +625,6 @@ export function serializeBattleLogJson(log: BattleLogJson): string {
 }
 
 export function extractBattleLogLines(rawContent: string): string[] {
-  const trimmed = rawContent.trimStart();
-  if (trimmed.startsWith('{')) {
-    const parsed = JSON.parse(trimmed) as {log?: unknown};
-    if (Array.isArray(parsed.log)) {
-      return parsed.log.map(line => String(line));
-    }
-    return [];
-  }
-  if (!rawContent) return [];
-  return rawContent.replace(/\n$/, '').split('\n');
+  const parsed = JSON.parse(rawContent) as {log?: unknown};
+  return Array.isArray(parsed.log) ? parsed.log.map(line => String(line)) : [];
 }

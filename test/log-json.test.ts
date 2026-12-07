@@ -75,7 +75,7 @@ describe('PS .log.json battle logs and inputLog replay', () => {
     expect(score).toEqual([5, 4]);
   });
 
-  test('extractBattleLogLines reads both .log.json payloads or raw line logs', () => {
+  test('extractBattleLogLines extracts log lines from .log.json payloads', () => {
     const jsonStr = protocol.serializeBattleLogJson(
       protocol.buildBattleLogJson({
         roomid: 'test-0000001a',
@@ -93,10 +93,6 @@ describe('PS .log.json battle logs and inputLog replay', () => {
       })
     );
     expect(protocol.extractBattleLogLines(jsonStr)).toEqual(['|player|p1|Alpha|', '|win|Alpha']);
-    expect(protocol.extractBattleLogLines('|player|p1|Alpha|\n|win|Alpha\n')).toEqual([
-      '|player|p1|Alpha|',
-      '|win|Alpha',
-    ]);
   });
 
   test('rewriteBlindPlayerNames rewrites hazard side tags plus [of] attributions', () => {
