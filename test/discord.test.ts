@@ -1505,6 +1505,43 @@ describe('glossary slash commands', () => {
       .toBeDefined();
   });
 
+  test('Reply with FAQ select menu deduplicates repeat submissions on the same message', () => {
+    const guard = new discord.FaqReplyGuard();
+    let now = Math.floor(Date.now() / 1000);
+    const makeSelect = (topic: string) => signedInteraction({
+      type: 3,
+      application_id: '111',
+      token: 'tok_sel',
+      guild_id: '222',
+      channel_id: '689316506265321535',
+      message: {id: 'ephemeral_msg_999'},
+      member: {user: {id: 'u1', username: 'alice'}, permissions: String(1n << 11n)},
+      data: {
+        custom_id: 'faq:reply:1565790270807605300',
+        component_type: 3,
+        values: [topic],
+      },
+    });
+    const ctx = {
+      faq: {release: 'See guidelines.', rules: 'See rules.'},
+      canReply: true,
+      faqReplyGuard: guard,
+      nowSeconds: () => now,
+    };
+    const firstReq = makeSelect('release');
+    const first = discord.handleInteraction(firstReq.body, firstReq.headers, verifyKey, {}, ctx);
+    expect(first.pendingFaqReply?.topic).toBe('release');
+    // Even after user/target cooldown expires, reusing the same ephemeral select message is rejected
+    now += 40;
+    const secondReq = makeSelect('rules');
+    const second = discord.handleInteraction(secondReq.body, secondReq.headers, verifyKey, {}, ctx);
+    expect(second.pendingFaqReply).toBeUndefined();
+    expect(JSON.parse(second.body!)).toEqual({
+      type: 7,
+      data: {content: 'Already replied.', components: []},
+    });
+  });
+
   test('registers /define command via PUT when missing on guild', async () => {
     const calls: Array<{method: string; url: string; body?: string}> = [];
     globalThis.fetch = ((url: string, init?: RequestInit) => {

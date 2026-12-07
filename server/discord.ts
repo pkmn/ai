@@ -3377,6 +3377,20 @@ const THREAD_CHANNEL_TYPES = new Set([10, 11, 12]);
 export class FaqReplyGuard {
   private readonly recentByUser = new Map<string, number>();
   private readonly recentByTarget = new Map<string, number>();
+  private readonly handledComponents = new Map<string, number>();
+
+  claimComponentMessage(componentMessageId: string | undefined, nowSeconds: number): boolean {
+    if (!componentMessageId) return true;
+    if (this.handledComponents.size > 128) {
+      for (const [k, ts] of this.handledComponents) {
+        if (nowSeconds - ts >= 900) this.handledComponents.delete(k);
+      }
+    }
+    const prev = this.handledComponents.get(componentMessageId);
+    if (prev !== undefined && nowSeconds - prev < 900) return false;
+    this.handledComponents.set(componentMessageId, nowSeconds);
+    return true;
+  }
 
   checkAndRecord(
     userId: string | undefined,
@@ -3447,16 +3461,21 @@ async function editInteractionResponse(
     components?: Array<ActionRowComponent<ButtonComponent | StringSelectComponent>>;
   }
 ): Promise<void> {
-  const res = await fetch(
-    `${DISCORD_API}/webhooks/${applicationId}/${interactionToken}/messages/@original`,
-    {
+  const url = `${DISCORD_API}/webhooks/${applicationId}/${interactionToken}/messages/@original`;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const res = await fetch(url, {
       method: 'PATCH',
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify(payload),
       signal: AbortSignal.timeout(15_000),
+    });
+    if (res.ok) return;
+    if (res.status === 429 && attempt === 0) {
+      const retryAfter = Number(res.headers?.get('retry-after') ?? '1');
+      const waitMillis = Math.min(5_000, Math.max(100, Math.ceil((retryAfter || 1) * 1000)));
+      await new Promise(resolve => setTimeout(resolve, waitMillis));
+      continue;
     }
-  );
-  if (!res.ok) {
     const text = await res.text().catch(() => '');
     throw new Error(`Discord interaction webhook PATCH failed (${res.status}): ${text}`);
   }
@@ -3614,6 +3633,12 @@ function handleFaqReplyComponent(
     return updateEphemeralReply('FAQ replies are temporarily unavailable.');
   }
   const nowSeconds = ctx.nowSeconds ? ctx.nowSeconds() : Math.floor(Date.now() / 1000);
+  if (
+    ctx.faqReplyGuard &&
+    !ctx.faqReplyGuard.claimComponentMessage(interaction.message?.id, nowSeconds)
+  ) {
+    return updateEphemeralReply('Already replied.');
+  }
   if (
     ctx.faqReplyGuard &&
     !ctx.faqReplyGuard.checkAndRecord(
