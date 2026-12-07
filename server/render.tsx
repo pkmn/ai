@@ -1438,6 +1438,7 @@ function buildLadderDocument(opts: {
       db,
       ladder: l,
       entries,
+      pairs,
       resolveHref: links
         ? (slug, name) => resolveAgentHref(links, slug, name, arena.ladderKey(l))
         : undefined,
@@ -1869,7 +1870,7 @@ function renderLadderHtml(opts: {
       </p>
     );
   } else if (l.status === 'archived') {
-    const bounds = db.getMatchBoundsByLadder().get(l.id);
+    const bounds = db.getMatchBoundsForLadder(l.id);
     if (bounds) {
       ladderStatusNote = (
         <p className='ladder-status muted'>
@@ -2025,6 +2026,7 @@ function renderLadderHtml(opts: {
             db,
             ladder: l,
             entries,
+            pairs,
             resolveHref: (slug, name) => resolveAgentHref(links, slug, name),
             nowSeconds: nowSec,
           })

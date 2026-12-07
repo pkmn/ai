@@ -1182,6 +1182,20 @@ export function getMatchBoundsByLadder(db: DatabaseSync): Map<string, LadderMatc
   return map;
 }
 
+export function getMatchBoundsForLadder(
+  db: DatabaseSync,
+  ladderId: string
+): LadderMatchBounds | undefined {
+  const first = db.prepare(
+    'SELECT completed_at FROM matches WHERE ladder_id = ? ORDER BY completed_at ASC LIMIT 1'
+  ).get(ladderId) as {completed_at: number} | undefined;
+  if (!first) return undefined;
+  const last = db.prepare(
+    'SELECT completed_at FROM matches WHERE ladder_id = ? ORDER BY completed_at DESC LIMIT 1'
+  ).get(ladderId) as {completed_at: number} | undefined;
+  return {firstAt: first.completed_at, lastAt: last?.completed_at ?? first.completed_at};
+}
+
 export function getLadderMatchSequenceSummary(
   db: DatabaseSync,
   ladderIds?: readonly string[]

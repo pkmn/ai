@@ -10057,6 +10057,8 @@ describe('ranked gate and Top-K reign invariants', () => {
       }
       const bounds = db.getMatchBoundsByLadder();
       expect(bounds.get(rby.id)).toEqual({firstAt: t0 + 100, lastAt: t0 + 900});
+      expect(db.getMatchBoundsForLadder(rby.id)).toEqual({firstAt: t0 + 100, lastAt: t0 + 900});
+      expect(db.getMatchBoundsForLadder('missing')).toBeUndefined();
     } finally {
       db.close();
     }

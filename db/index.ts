@@ -908,6 +908,10 @@ export class Database extends SqliteDatabase {
     return matches.getMatchBoundsByLadder(this.db);
   }
 
+  getMatchBoundsForLadder(ladderId: string): matches.LadderMatchBounds | undefined {
+    return matches.getMatchBoundsForLadder(this.db, ladderId);
+  }
+
   getMatchMetrics(
     opts?: {ladderId?: string; ladderIds?: readonly string[]; includeWinHistory?: boolean}
   ): matches.MatchMetricRow[] {

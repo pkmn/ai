@@ -2079,6 +2079,7 @@ export function computeLadder(opts: {
   db: db.Database;
   ladder: db.LadderRow;
   entries: readonly db.LeaderboardEntryView[];
+  pairs?: readonly db.PairAggregateRow[];
   resolveHref?: AgentHrefResolver;
   nowSeconds: number;
   totalArenaWallSeconds?: number;
@@ -2128,9 +2129,10 @@ export function computeLadder(opts: {
     resolveHref,
     nowSeconds,
   });
+  const pairs = opts.pairs ?? database.getPairAggregatesForLadder(ladder.id);
   const highlights = computeMatchRecords({
     matches,
-    pairsByLadder: new Map([[ladder.id, database.getPairAggregatesForLadder(ladder.id)]]),
+    pairsByLadder: new Map([[ladder.id, pairs]]),
     entriesByLadder: new Map([[ladder.id, entryMap]]),
     ladderById: new Map([[ladder.id, ladder]]),
     resolveHref,
