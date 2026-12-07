@@ -1691,7 +1691,8 @@ function computeLadderAgentRecords(opts: {
       ? Math.max(0, nowSeconds - fam.top1EnteredAt)
       : 0;
     const top1MaxSeconds = Math.max(fam?.top1MaxStreakSeconds ?? 0, curTop1);
-    const top1TotalSeconds = fam?.top1TotalSeconds ?? 0;
+    const top1TotalSeconds = Math.max(fam?.top1TotalSeconds ?? 0, top1MaxSeconds);
+    const top1Live = curTop1 > 0 && curTop1 >= (fam?.top1MaxStreakSeconds ?? 0);
     const peakElo = fam?.maxElo !== undefined ? Math.round(fam.maxElo) : undefined;
     const peakEloCi = fam?.maxEloSe !== undefined ? Math.round(1.96 * fam.maxEloSe) : undefined;
     const maxUnbeatenStreak = fam?.maxUnbeatenStreak ?? 0;
@@ -1722,7 +1723,7 @@ function computeLadderAgentRecords(opts: {
       bestRank: fam?.bestRank,
       top1MaxSeconds,
       top1TotalSeconds,
-      top1Live: curTop1 > 0,
+      top1Live,
       maxUnbeatenStreak,
       currentUnbeatenStreak,
       maxWinStreak,
@@ -1780,7 +1781,10 @@ function aggregateArenaAgentRecords(
         if (r.bestRank !== undefined && (cur.bestRank === undefined || r.bestRank < cur.bestRank)) {
           cur.bestRank = r.bestRank;
         }
-        if (r.top1MaxSeconds > cur.top1MaxSeconds) {
+        if (
+          r.top1MaxSeconds > cur.top1MaxSeconds ||
+          (r.top1MaxSeconds === cur.top1MaxSeconds && r.top1Live && !cur.top1Live)
+        ) {
           cur.top1MaxSeconds = r.top1MaxSeconds;
           cur.top1TotalSeconds = r.top1TotalSeconds;
           cur.top1Live = r.top1Live;

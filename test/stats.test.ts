@@ -2139,4 +2139,91 @@ describe('stats computation', () => {
       f.close();
     }
   });
+
+  test('clamps #1 reign total to at least the longest ongoing reign', () => {
+    const f = createMultiLadderFixture();
+    try {
+      const alpha = f.seed(f.alpha.id, '1.0.0', 'a', ['rby2026'], undefined);
+      const beta = f.seed(f.beta.id, '1.0.0', 'b', ['rby2026'], undefined);
+      f.db.recordCompletedMatch({
+        match: {
+          ...BASE_SIDE,
+          id: 'reign-rec-1',
+          ladderId: 'rby2026',
+          p1VersionId: alpha,
+          p2VersionId: beta,
+          seed: '1,2,3,403',
+          game1Outcome: 'W',
+          game2Outcome: 'W',
+          category: 'WW',
+          game1Turns: 15,
+          game2Turns: 18,
+          game1EndReason: 'win',
+          game2EndReason: 'win',
+          completedAt: NOW - 3600,
+        },
+      });
+      f.db.db.prepare(
+        `UPDATE agent_ladder_stats
+         SET top1_entered_at = ?, top1_max_streak_seconds = 0, top1_total_seconds = 0
+         WHERE ladder_id = 'rby2026' AND agent_id = ?`
+      ).run(NOW - 1800, f.alpha.id);
+
+      const data = stats.computeLadder({
+        db: f.db,
+        ladder: f.db.getLadder('rby2026')!,
+        entries: f.db.getLeaderboardEntries('rby2026'),
+        nowSeconds: NOW,
+      });
+      const alphaRec = data.records.find(r => r.slug === 'alpha')!;
+      expect(alphaRec.top1MaxSeconds).toBe(1800);
+      expect(alphaRec.top1TotalSeconds).toBe(1800);
+      expect(alphaRec.top1Live).toBe(true);
+    } finally {
+      f.close();
+    }
+  });
+
+  test('highlights #1 reign live only when current reign reaches the record', () => {
+    const f = createMultiLadderFixture();
+    try {
+      const alpha = f.seed(f.alpha.id, '1.0.0', 'a', ['rby2026'], undefined);
+      const beta = f.seed(f.beta.id, '1.0.0', 'b', ['rby2026'], undefined);
+      f.db.recordCompletedMatch({
+        match: {
+          ...BASE_SIDE,
+          id: 'reign-rec-2',
+          ladderId: 'rby2026',
+          p1VersionId: alpha,
+          p2VersionId: beta,
+          seed: '1,2,3,404',
+          game1Outcome: 'W',
+          game2Outcome: 'W',
+          category: 'WW',
+          game1Turns: 15,
+          game2Turns: 18,
+          game1EndReason: 'win',
+          game2EndReason: 'win',
+          completedAt: NOW - 3600,
+        },
+      });
+      f.db.db.prepare(
+        `UPDATE agent_ladder_stats
+         SET top1_entered_at = ?, top1_max_streak_seconds = 864000, top1_total_seconds = 900000
+         WHERE ladder_id = 'rby2026' AND agent_id = ?`
+      ).run(NOW - 3600, f.beta.id);
+
+      const data = stats.computeLadder({
+        db: f.db,
+        ladder: f.db.getLadder('rby2026')!,
+        entries: f.db.getLeaderboardEntries('rby2026'),
+        nowSeconds: NOW,
+      });
+      const betaRec = data.records.find(r => r.slug === 'beta')!;
+      expect(betaRec.top1MaxSeconds).toBe(864000);
+      expect(betaRec.top1Live).toBe(false);
+    } finally {
+      f.close();
+    }
+  });
 });
