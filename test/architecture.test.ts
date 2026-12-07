@@ -3,6 +3,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 
 import * as ts from 'typescript';
+import * as yaml from 'yaml';
 
 import {ROOT, root} from '../static/util';
 
@@ -260,5 +261,15 @@ describe('repository architecture invariants', () => {
       }
     }
     expect(violations).toEqual([]);
+  });
+
+  test('config/ladders.yml omits redundant min: keys', () => {
+    const ladders = yaml.parse(
+      fs.readFileSync(root('config', 'ladders.yml'), 'utf8')
+    ) as Array<Record<string, unknown>>;
+    expect(Array.isArray(ladders)).toBe(true);
+    for (const ladder of ladders) {
+      expect(ladder.min).toBeUndefined();
+    }
   });
 });
