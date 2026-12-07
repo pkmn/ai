@@ -1,5 +1,14 @@
 import pkmn from "@pkmn/eslint-config";
 
+const SOURCE_FILES = [
+  "arena/**/*.{ts,tsx}",
+  "db/**/*.{ts,tsx}",
+  "server/**/*.{ts,tsx}",
+  "static/**/*.{ts,tsx}",
+  "teams/**/*.{ts,tsx}",
+  "tools/**/*.{ts,tsx}",
+];
+
 const TS_RESTRICTED_SYNTAX = [
   "WithStatement",
   {
@@ -23,6 +32,11 @@ export default [...pkmn, {
   rules: {
     "id-denylist": ["error", "toId"],
     "no-restricted-syntax": ["error", ...TS_RESTRICTED_SYNTAX],
+  },
+}, {
+  files: SOURCE_FILES,
+  rules: {
+    "max-params": ["error", 8],
   },
 }, {
   files: ["server/**/*.{ts,tsx}", "static/build.{ts,tsx}", "tools/**/*.{ts,tsx}"],
