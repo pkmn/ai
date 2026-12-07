@@ -318,4 +318,21 @@ describe('repository architecture invariants', () => {
       }
     }
   });
+
+  test('systemd units invoking build/tools/pkmn under ProtectSystem=strict set WorkingDirectory',
+    () => {
+      const services = fs.readdirSync(root('config')).filter(f => f.endsWith('.service')).sort();
+      const missing: string[] = [];
+      for (const file of services) {
+        const content = fs.readFileSync(root('config', file), 'utf8');
+        if (
+          content.includes('ProtectSystem=strict') &&
+          content.includes('build/tools/pkmn') &&
+          !/^\s*WorkingDirectory=\/var\/lib\/pkmn\b/m.test(content)
+        ) {
+          missing.push(file);
+        }
+      }
+      expect(missing).toEqual([]);
+    });
 });
