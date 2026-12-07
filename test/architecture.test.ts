@@ -390,4 +390,22 @@ describe('repository architecture invariants', () => {
     }
     expect(violations).toEqual([]);
   });
+
+  test('server Map caches are strictly mtime-keyed static asset parsers or reference pools', () => {
+    const allowed = new Set([root('server', 'teams.ts')]);
+    const violations: string[] = [];
+    for (const file of listTsFiles(['server'])) {
+      if (allowed.has(file)) continue;
+      const lines = fs.readFileSync(file, 'utf8').split('\n');
+      for (let i = 0; i < lines.length; i++) {
+        if (/\bconst\s+\w*cache\w*\s*=\s*new\s+Map\b/i.test(lines[i])) {
+          const decl = lines.slice(i, i + 4).join(' ');
+          if (!decl.includes('mtimeMs')) {
+            violations.push(`${path.relative(ROOT, file)}:${i + 1}`);
+          }
+        }
+      }
+    }
+    expect(violations).toEqual([]);
+  });
 });
