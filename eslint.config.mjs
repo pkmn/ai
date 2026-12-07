@@ -1,6 +1,15 @@
 import pkmn from "@pkmn/eslint-config";
 
 const BOT_IDENT_RE = /(?:^|[^a-zA-Z])bots?(?:$|[^a-z])|[a-z]Bots?(?:$|[A-Z0-9_])|^Bots?[A-Z]/;
+const DISCORD_ALLOWED_BOT_IDENTS = new Set([
+  "bot",
+  "Bot",
+  "bot_id",
+  "DISCORD_BOT_TOKEN",
+  "isOwnBotMessage",
+  "ownBotId",
+  "VGC_BOT_TOKEN",
+]);
 
 const pkmnLocalPlugin = {
   rules: {
@@ -11,8 +20,10 @@ const pkmnLocalPlugin = {
         schema: [],
       },
       create(context) {
+        const isDiscord = context.filename.replace(/\\/g, "/").endsWith("/server/discord.ts");
         return {
           Identifier(node) {
+            if (isDiscord && DISCORD_ALLOWED_BOT_IDENTS.has(node.name)) return;
             if (BOT_IDENT_RE.test(node.name.replace(/vgcBot/gi, ""))) {
               context.report({
                 node,
@@ -64,6 +75,10 @@ const SOURCE_RESTRICTED_SYNTAX = [
     selector: "MemberExpression[object.object.name='process'][object.property.name='env'][property.name=/^(PORT|HOST|ARENA_DB_PATH|PUBLIC_URL)$/]",
     message: "Hardcode canonical port (1234) and paths; do not read PORT/HOST/ARENA_DB_PATH/PUBLIC_URL.",
   },
+  {
+    selector: "MemberExpression[object.object.name='process'][object.property.name='env'][property.value=/^(PORT|HOST|ARENA_DB_PATH|PUBLIC_URL)$/]",
+    message: "Hardcode canonical port (1234) and paths; do not read PORT/HOST/ARENA_DB_PATH/PUBLIC_URL.",
+  },
 ];
 
 export default [...pkmn, {
@@ -89,7 +104,6 @@ export default [...pkmn, {
   },
 }, {
   files: SOURCE_FILES,
-  ignores: ["server/discord.ts"],
   plugins: {"pkmn-local": pkmnLocalPlugin},
   rules: {
     "pkmn-local/no-bot-identifier": "error",

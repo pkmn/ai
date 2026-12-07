@@ -50,6 +50,15 @@ describe('repository architecture invariants', () => {
     };
     const devDeps = new Set(Object.keys(pkg.devDependencies ?? {}));
     const violations: string[] = [];
+    const checkSpec = (file: string, spec: string) => {
+      if (spec.startsWith('.') || spec.startsWith('/')) return;
+      const pkgName = spec.startsWith('@')
+        ? spec.split('/').slice(0, 2).join('/')
+        : spec.split('/')[0];
+      if (devDeps.has(pkgName)) {
+        violations.push(`${path.relative(ROOT, file)} imports devDependency '${spec}'`);
+      }
+    };
     for (const file of listTsFiles(TSCONFIG_DIRS)) {
       const src = ts.createSourceFile(
         file,
@@ -57,17 +66,25 @@ describe('repository architecture invariants', () => {
         ts.ScriptTarget.Latest,
         true
       );
-      for (const stmt of src.statements) {
-        if (ts.isImportDeclaration(stmt) && ts.isStringLiteral(stmt.moduleSpecifier)) {
-          const spec = stmt.moduleSpecifier.text;
-          const pkgName = spec.startsWith('@')
-            ? spec.split('/').slice(0, 2).join('/')
-            : spec.split('/')[0];
-          if (devDeps.has(pkgName)) {
-            violations.push(`${path.relative(ROOT, file)} imports devDependency '${spec}'`);
-          }
+      const visit = (node: ts.Node) => {
+        if (
+          (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
+          node.moduleSpecifier &&
+          ts.isStringLiteral(node.moduleSpecifier)
+        ) {
+          checkSpec(file, node.moduleSpecifier.text);
+        } else if (
+          ts.isCallExpression(node) &&
+          node.arguments.length >= 1 &&
+          ts.isStringLiteral(node.arguments[0]) &&
+          ((ts.isIdentifier(node.expression) && node.expression.text === 'require') ||
+            node.expression.kind === ts.SyntaxKind.ImportKeyword)
+        ) {
+          checkSpec(file, node.arguments[0].text);
         }
-      }
+        ts.forEachChild(node, visit);
+      };
+      visit(src);
     }
     expect(violations).toEqual([]);
   });
@@ -166,7 +183,7 @@ describe('repository architecture invariants', () => {
         const text = fs.readFileSync(path.join(dir, file), 'utf8')
           .replace(/--[^\n]*/g, '')
           .replace(/\/\*[\s\S]*?\*\//g, '');
-        if (/\b[a-z0-9_]*bots?[a-z0-9_]*\b/i.test(text)) {
+        if (/(?:^|[^a-z0-9])(?:[a-z0-9_]*_)?bots?(?:_[a-z0-9_]*)?(?:$|[^a-z0-9])/i.test(text)) {
           violations.push(path.relative(ROOT, path.join(dir, file)));
         }
       }
@@ -343,7 +360,8 @@ describe('repository architecture invariants', () => {
     const rules = fs.readFileSync(root('static', 'rules.dj'), 'utf8');
     const llms = fs.readFileSync(root('static', 'llms.txt'), 'utf8');
     const coreTokens = [
-      '14 GiB', '500 MiB', '4 GB', '14-day', '14336', '256', 'Metal 4.1', '20', '25',
+      '14 GiB', '500 MiB', '4 GB', '14-day', '14336', '256', 'Metal 4.1',
+      '20 distinct', '25,000', '32 OCI layers',
     ];
     for (const token of coreTokens) {
       expect(rules).toContain(token);
@@ -424,10 +442,11 @@ describe('repository architecture invariants', () => {
         for (const stmt of src.statements) {
           if (ts.isImportDeclaration(stmt) && ts.isStringLiteral(stmt.moduleSpecifier)) {
             const spec = stmt.moduleSpecifier.text;
-            const m = /\/server\/([^/]+)$/.exec(spec);
+            const m = /\/server(?:\/([^/]+))?$/.exec(spec);
             if (!m) continue;
-            if (dir === 'arena/db' && file === 'outbox.ts' && m[1] === 'arena') continue;
-            if (!allowedServerModules.has(m[1])) {
+            const target = m[1];
+            if (dir === 'arena/db' && file === 'outbox.ts' && target === 'arena') continue;
+            if (!target || !allowedServerModules.has(target)) {
               violations.push(`${dir}/${file} imports '${spec}'`);
             }
           }
