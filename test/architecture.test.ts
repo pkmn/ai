@@ -242,4 +242,23 @@ describe('repository architecture invariants', () => {
     }
     expect(violations).toEqual([]);
   });
+
+  test('shared static/util.tsx helpers are not re-defined across source modules', () => {
+    const sharedRe = /export\s+(?:const|function)\s+(?:ROOT|root|slugify|toID|escapeHtml)\b/;
+    const allowed = new Set([
+      root('static', 'util.tsx'),
+      root('static', 'dom.ts'),
+      root('static', 'ui', 'format.tsx'),
+    ]);
+    const violations: string[] = [];
+    for (const file of listTsFiles(SOURCE_DIRS)) {
+      if (allowed.has(file)) continue;
+      const text = fs.readFileSync(file, 'utf8');
+      const buildDirCheck = "path.basename(path.dirname(__dirname)) === 'build'";
+      if (sharedRe.test(text) || text.includes(buildDirCheck)) {
+        violations.push(path.relative(ROOT, file));
+      }
+    }
+    expect(violations).toEqual([]);
+  });
 });
