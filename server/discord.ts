@@ -233,7 +233,9 @@ export interface Interaction {
   token?: string;
   guild_id?: string;
   channel_id?: string;
-  member?: {user?: User};
+  channel?: {id?: string; type?: number};
+  message?: {id?: string};
+  member?: {user?: User; permissions?: string};
   user?: User;
   data?: {
     type?: number;
@@ -258,6 +260,7 @@ export interface PendingFaqReply {
   content: string;
   applicationId: string;
   interactionToken: string;
+  userId?: string;
 }
 
 export interface InteractionResult {
@@ -290,6 +293,7 @@ export interface InteractionContext {
   db?: db.Database;
   faq?: Record<string, FaqEntry>;
   canReply?: boolean;
+  faqReplyGuard?: FaqReplyGuard;
   getLiveMatch?: () => LiveMatchSnapshot | undefined;
   getLiveTournamentGames?: () => LiveTournamentGameSnapshot[];
   nowSeconds?: () => number;
@@ -3363,6 +3367,61 @@ const CHANNEL_MESSAGE_RE = /^(\d{1,20})-(\d{1,20})$/;
 const FAQ_REPLY_COMMAND = 'Reply with FAQ';
 const FAQ_REPLY_PREFIX = 'faq:reply:';
 const FAQ_REPLY_RE = /^faq:reply:(\d{1,20})$/;
+const FAQ_REPLY_USER_COOLDOWN_SECONDS = 10;
+const FAQ_REPLY_TARGET_COOLDOWN_SECONDS = 30;
+const PERM_ADMINISTRATOR = 1n << 3n;
+const PERM_SEND_MESSAGES = 1n << 11n;
+const PERM_SEND_MESSAGES_IN_THREADS = 1n << 38n;
+const THREAD_CHANNEL_TYPES = new Set([10, 11, 12]);
+
+export class FaqReplyGuard {
+  private readonly recentByUser = new Map<string, number>();
+  private readonly recentByTarget = new Map<string, number>();
+
+  checkAndRecord(
+    userId: string | undefined,
+    channelId: string,
+    messageId: string,
+    nowSeconds: number
+  ): boolean {
+    if (this.recentByUser.size > 128) {
+      for (const [k, ts] of this.recentByUser) {
+        if (nowSeconds - ts >= FAQ_REPLY_USER_COOLDOWN_SECONDS) this.recentByUser.delete(k);
+      }
+    }
+    if (this.recentByTarget.size > 128) {
+      for (const [k, ts] of this.recentByTarget) {
+        if (nowSeconds - ts >= FAQ_REPLY_TARGET_COOLDOWN_SECONDS) this.recentByTarget.delete(k);
+      }
+    }
+    if (userId) {
+      const prevUser = this.recentByUser.get(userId);
+      if (prevUser !== undefined && nowSeconds - prevUser < FAQ_REPLY_USER_COOLDOWN_SECONDS) {
+        return false;
+      }
+    }
+    const targetKey = `${channelId}:${messageId}`;
+    const prevTarget = this.recentByTarget.get(targetKey);
+    if (prevTarget !== undefined && nowSeconds - prevTarget < FAQ_REPLY_TARGET_COOLDOWN_SECONDS) {
+      return false;
+    }
+    if (userId) this.recentByUser.set(userId, nowSeconds);
+    this.recentByTarget.set(targetKey, nowSeconds);
+    return true;
+  }
+}
+
+function canMemberSendFaqReply(interaction: Interaction): boolean {
+  const perms = interaction.member?.permissions;
+  if (perms === undefined) return true;
+  if (!/^\d+$/.test(perms)) return false;
+  const bits = BigInt(perms);
+  if ((bits & PERM_ADMINISTRATOR) !== 0n) return true;
+  const inThread =
+    interaction.channel?.type !== undefined && THREAD_CHANNEL_TYPES.has(interaction.channel.type);
+  const required = inThread ? PERM_SEND_MESSAGES_IN_THREADS : PERM_SEND_MESSAGES;
+  return (bits & required) !== 0n;
+}
 
 export function parseMessageTarget(
   raw: string
@@ -3428,6 +3487,12 @@ export async function completeFaqReply(
     });
     statusMessage = `Replied with **${reply.topic}**.`;
     ok = true;
+    if (process.env.NODE_ENV === 'production') {
+      console.info(
+        `FAQ reply posted: topic="${reply.topic}" channel=${reply.channelId} ` +
+        `message=${reply.messageId} user=${reply.userId ?? 'unknown'}`
+      );
+    }
   } catch (err) {
     console.error('Error posting FAQ reply:', err);
     const status = (err as {status?: number})?.status;
@@ -3475,6 +3540,7 @@ function buildPendingFaqReply(
   ) {
     return undefined;
   }
+  const userId = interaction.member?.user?.id ?? interaction.user?.id;
   return {
     channelId,
     messageId,
@@ -3482,6 +3548,7 @@ function buildPendingFaqReply(
     content: formatFaqReply(found.topic, found.answer),
     applicationId,
     interactionToken,
+    ...(userId ? {userId} : {}),
   };
 }
 
@@ -3491,6 +3558,9 @@ function handleFaqReplyCommand(
 ): InteractionResult {
   if (ctx.canReply === false) {
     return ephemeralReply('FAQ replies are temporarily unavailable.');
+  }
+  if (!canMemberSendFaqReply(interaction)) {
+    return ephemeralReply('You do not have permission to send messages in this channel.');
   }
   const targetId = interaction.data?.target_id;
   const channelId = interaction.channel_id;
@@ -3531,6 +3601,9 @@ function handleFaqReplyComponent(
   if (ctx.canReply === false) {
     return updateEphemeralReply('FAQ replies are temporarily unavailable.');
   }
+  if (!canMemberSendFaqReply(interaction)) {
+    return updateEphemeralReply('You do not have permission to send messages in this channel.');
+  }
   const selected = interaction.data?.values?.[0] ?? '';
   const found = lookupFaq(selected, ctx.faq ?? {});
   if (!found) {
@@ -3539,6 +3612,18 @@ function handleFaqReplyComponent(
   const pendingFaqReply = buildPendingFaqReply(interaction, match[1], found);
   if (!pendingFaqReply) {
     return updateEphemeralReply('FAQ replies are temporarily unavailable.');
+  }
+  const nowSeconds = ctx.nowSeconds ? ctx.nowSeconds() : Math.floor(Date.now() / 1000);
+  if (
+    ctx.faqReplyGuard &&
+    !ctx.faqReplyGuard.checkAndRecord(
+      pendingFaqReply.userId,
+      pendingFaqReply.channelId,
+      pendingFaqReply.messageId,
+      nowSeconds
+    )
+  ) {
+    return updateEphemeralReply('Please wait a moment before sending another FAQ reply.');
   }
   return {
     status: 200,
@@ -3681,6 +3766,9 @@ export function handleInteraction(
       if (ctx.canReply === false) {
         return ephemeralReply('FAQ replies are temporarily unavailable.');
       }
+      if (!canMemberSendFaqReply(interaction)) {
+        return ephemeralReply('You do not have permission to send messages in this channel.');
+      }
       const target = parseMessageTarget(replyOpt);
       if (!target) {
         return ephemeralReply(
@@ -3702,6 +3790,18 @@ export function handleInteraction(
       const pendingFaqReply = buildPendingFaqReply(interaction, target.messageId, found);
       if (!pendingFaqReply) {
         return ephemeralReply('FAQ replies are temporarily unavailable.');
+      }
+      const nowSeconds = ctx.nowSeconds ? ctx.nowSeconds() : Math.floor(Date.now() / 1000);
+      if (
+        ctx.faqReplyGuard &&
+        !ctx.faqReplyGuard.checkAndRecord(
+          pendingFaqReply.userId,
+          pendingFaqReply.channelId,
+          pendingFaqReply.messageId,
+          nowSeconds
+        )
+      ) {
+        return ephemeralReply('Please wait a moment before sending another FAQ reply.');
       }
       return {
         status: 200,
@@ -4056,6 +4156,8 @@ export function register(app: polka.Polka, options: Options): Handle {
     return next;
   };
 
+  const faqReplyGuard = new FaqReplyGuard();
+
   app.post('/discord/interactions', async (req, res) => {
     let rawBody: Buffer;
     try {
@@ -4073,6 +4175,7 @@ export function register(app: polka.Polka, options: Options): Handle {
         db: options.db,
         faq: currentFaq(),
         canReply: Boolean(token),
+        faqReplyGuard,
         getLiveMatch: options.getLiveMatch,
         getLiveTournamentGames: options.getLiveTournamentGames,
       });

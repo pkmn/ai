@@ -1400,6 +1400,111 @@ describe('glossary slash commands', () => {
     }
   });
 
+  test('/faq reply rejects members lacking SEND_MESSAGES permission', () => {
+    const req = signedInteraction({
+      type: 2,
+      application_id: '111',
+      token: 'tok_perm',
+      guild_id: '222',
+      channel_id: '689316506265321535',
+      member: {user: {id: 'u1', username: 'alice'}, permissions: '0'},
+      data: {
+        name: 'faq',
+        options: [
+          {name: 'topic', value: 'release'},
+          {name: 'reply', value: '1565790270807605300'},
+        ],
+      },
+    });
+    const res = discord.handleInteraction(req.body, req.headers, verifyKey, {}, {
+      faq: {release: 'See guidelines.'},
+      canReply: true,
+    });
+    expect(res.status).toBe(200);
+    expect(res.pendingFaqReply).toBeUndefined();
+    expect(JSON.parse(res.body!).data.content).toContain('do not have permission');
+  });
+
+  test('/faq reply enforces SEND_MESSAGES_IN_THREADS inside thread channels', () => {
+    const sendOnly = String(1n << 11n);
+    const sendInThreads = String(1n << 38n);
+    const makeReq = (permissions: string) => signedInteraction({
+      type: 2,
+      application_id: '111',
+      token: 'tok_thread',
+      guild_id: '222',
+      channel_id: '689316506265321535',
+      channel: {id: '689316506265321535', type: 11},
+      member: {user: {id: 'u1', username: 'alice'}, permissions},
+      data: {
+        name: 'faq',
+        options: [
+          {name: 'topic', value: 'release'},
+          {name: 'reply', value: '1565790270807605300'},
+        ],
+      },
+    });
+    const deniedReq = makeReq(sendOnly);
+    const denied = discord.handleInteraction(
+      deniedReq.body,
+      deniedReq.headers,
+      verifyKey,
+      {},
+      {faq: {release: 'See guidelines.'}, canReply: true}
+    );
+    expect(denied.pendingFaqReply).toBeUndefined();
+    const allowedReq = makeReq(sendInThreads);
+    const allowed = discord.handleInteraction(
+      allowedReq.body,
+      allowedReq.headers,
+      verifyKey,
+      {},
+      {faq: {release: 'See guidelines.'}, canReply: true}
+    );
+    expect(allowed.pendingFaqReply?.userId).toBe('u1');
+  });
+
+  test('FaqReplyGuard rate-limits rapid repeat FAQ replies per user or target message', () => {
+    const guard = new discord.FaqReplyGuard();
+    let now = Math.floor(Date.now() / 1000);
+    const reqFor = (userId: string, messageId: string) => signedInteraction({
+      type: 2,
+      application_id: '111',
+      token: 'tok_rl',
+      guild_id: '222',
+      channel_id: '689316506265321535',
+      member: {user: {id: userId, username: userId}, permissions: String(1n << 11n)},
+      data: {
+        name: 'faq',
+        options: [
+          {name: 'topic', value: 'release'},
+          {name: 'reply', value: messageId},
+        ],
+      },
+    });
+    const ctx = {
+      faq: {release: 'See guidelines.'},
+      canReply: true,
+      faqReplyGuard: guard,
+      nowSeconds: () => now,
+    };
+    const r1 = reqFor('u1', '100001');
+    expect(discord.handleInteraction(r1.body, r1.headers, verifyKey, {}, ctx).pendingFaqReply)
+      .toBeDefined();
+    // Same user within 10s cooldown is rejected even on a different message
+    const r2 = reqFor('u1', '100002');
+    expect(discord.handleInteraction(r2.body, r2.headers, verifyKey, {}, ctx).pendingFaqReply)
+      .toBeUndefined();
+    // Different user targeting the same message within 30s is also rejected
+    const r3 = reqFor('u2', '100001');
+    expect(discord.handleInteraction(r3.body, r3.headers, verifyKey, {}, ctx).pendingFaqReply)
+      .toBeUndefined();
+    // After 30s, both cooldowns expire
+    now += 31;
+    expect(discord.handleInteraction(r3.body, r3.headers, verifyKey, {}, ctx).pendingFaqReply)
+      .toBeDefined();
+  });
+
   test('registers /define command via PUT when missing on guild', async () => {
     const calls: Array<{method: string; url: string; body?: string}> = [];
     globalThis.fetch = ((url: string, init?: RequestInit) => {
