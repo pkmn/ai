@@ -1584,11 +1584,8 @@ describe('Coordinator', () => {
     expect(script).not.toContain('ARENA_STATE_DIR');
     expect(script).not.toContain('ARENA_MAINT_WAIT_SECONDS');
 
-    const setupScript = fs.readFileSync(root('arena', 'scripts', 'setup-arena.sh'), 'utf8');
-    expect(setupScript).toContain('launchctl bootout system/ai.pkmn.archive');
     const deployScript = fs.readFileSync(root('arena', 'scripts', 'deploy.sh'), 'utf8');
     expect(deployScript).toContain('[ ! -f "$dst" ] || ! cmp -s "$src" "$dst"');
-    expect(deployScript).toContain('ai.pkmn.archive.plist');
 
     const archiveScript = fs.readFileSync(root('arena', 'scripts', 'archive.sh'), 'utf8');
     expect(archiveScript).not.toContain('softwareupdate');

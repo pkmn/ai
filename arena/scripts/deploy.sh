@@ -164,9 +164,6 @@ for pair in \
         NEEDS_SETUP=1
     fi
 done
-if [ -f /Library/LaunchDaemons/ai.pkmn.archive.plist ]; then
-    NEEDS_SETUP=1
-fi
 if [ -x /opt/arena/bin/limit ] && [ arena/bin/limit.c -nt /opt/arena/bin/limit ]; then
     NEEDS_SETUP=1
 fi
