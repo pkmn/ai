@@ -1,10 +1,13 @@
 import {execFileSync} from 'child_process';
 import * as fs from 'fs';
+import * as http from 'http';
 import * as path from 'path';
 
 import * as ts from 'typescript';
 import * as yaml from 'yaml';
 
+import {Database} from '../db';
+import {createServerApp} from '../server';
 import {ROOT, root} from '../static/util';
 
 const SOURCE_DIRS = ['arena', 'db', 'server', 'static', 'teams', 'tools'];
@@ -345,6 +348,30 @@ describe('repository architecture invariants', () => {
     for (const token of coreTokens) {
       expect(rules).toContain(token);
       expect(llms).toContain(token);
+    }
+  });
+
+  test('static non-SQLite pages do not expose .json mirrors', async () => {
+    const db = new Database(':memory:');
+    const handle = createServerApp({
+      db,
+      publicDir: root('public'),
+      enableDiscord: false,
+      enableMonitors: false,
+      armWatchdogOnStart: false,
+    });
+    await new Promise<void>(resolve => handle.app.listen(0, '127.0.0.1', resolve));
+    const addr = (handle.app.server as http.Server).address();
+    const port = typeof addr === 'object' && addr ? addr.port : 0;
+    try {
+      for (const route of ['/projects.json', '/glossary.json', '/research.json', '/rules.json']) {
+        const res = await fetch(`http://127.0.0.1:${port}${route}`);
+        expect(res.status).toBe(404);
+      }
+    } finally {
+      handle.close();
+      await new Promise<void>(resolve => (handle.app.server as http.Server).close(() => resolve()));
+      db.close();
     }
   });
 });
