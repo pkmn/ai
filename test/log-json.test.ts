@@ -525,4 +525,37 @@ describe('PS .log.json battle logs, inputLog replay, and backfill', () => {
     });
     expect(dry.entriesConverted).toBe(0);
   });
+
+  test('runBackfill preserves file permissions during conversion', async () => {
+    const logsDir = path.join(tmpDir, 'mode-logs');
+    const ladderDir = path.join(logsDir, 'gen9rand');
+    const dayDir = path.join(ladderDir, '2026-12-07');
+    fs.mkdirSync(dayDir, {recursive: true});
+
+    const loosePath = path.join(dayDir, 'gen9rand-0000009a.log');
+    fs.writeFileSync(loosePath, '|player|p1|Alpha|\n|player|p2|Beta|\n|win|Alpha\n', {mode: 0o600});
+    fs.chmodSync(loosePath, 0o600);
+
+    const monthArchive = path.join(ladderDir, '2026-11.tar.zst');
+    archive.packTarEntries(
+      [{
+        name: '2026-11-30/gen9rand-0000008a.log',
+        data: Buffer.from('|player|p1|Alpha|\n|player|p2|Beta|\n|win|Alpha\n', 'utf8'),
+        mtimeSeconds: 1700000000,
+      }],
+      monthArchive,
+      {preset: 'fast'}
+    );
+    fs.chmodSync(monthArchive, 0o600);
+
+    await runBackfill({
+      logsDir,
+      preset: 'fast',
+      matchLockPath: path.join(tmpDir, 'no-match.lock'),
+      log: () => undefined,
+    });
+
+    expect(fs.statSync(`${loosePath}.json`).mode & 0o777).toBe(0o600);
+    expect(fs.statSync(monthArchive).mode & 0o777).toBe(0o600);
+  });
 });

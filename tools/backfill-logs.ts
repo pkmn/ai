@@ -368,6 +368,12 @@ export function convertLegacyLogToJson(opts: {
   };
 }
 
+function preserveFileMode(filePath: string, mode: number) {
+  try {
+    fs.chmodSync(filePath, mode & 0o777);
+  } catch {}
+}
+
 function rewriteTarZstArchive(
   archivePath: string,
   ladderId: string,
@@ -409,7 +415,9 @@ function rewriteTarZstArchive(
   }
   if (convertedInArchive === 0) return false;
   if (!dryRun) {
+    const origMode = fs.statSync(archivePath).mode;
     archive.packTarEntries(nextEntries, archivePath, {preset});
+    preserveFileMode(archivePath, origMode);
   }
   summary.archivesRewritten++;
   return true;
@@ -448,6 +456,7 @@ function convertLooseLogDir(
     const dstPath = `${srcPath}.json`;
     if (!dryRun) {
       writeFileAtomic(dstPath, json);
+      preserveFileMode(dstPath, stat.mode);
       try {
         fs.utimesSync(dstPath, stat.atime, stat.mtime);
       } catch {}
@@ -536,7 +545,9 @@ export async function runBackfill(options: BackfillOptions): Promise<BackfillSum
       if (fs.existsSync(flatArchive) && memberPaths.length > 0) {
         memberPaths.sort();
         if (!dryRun) {
+          const origMode = fs.statSync(flatArchive).mode;
           await archive.mergeTarZst(memberPaths, flatArchive, {preset});
+          preserveFileMode(flatArchive, origMode);
         }
         summary.flatArchivesRebuilt++;
         log(`Rebuilt flat archive ${ladderId}/${ladderId}-logs.tar.zst`);
