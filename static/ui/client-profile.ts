@@ -67,6 +67,11 @@ document.addEventListener('DOMContentLoaded', () => {
   const cmpSelect = document.getElementById('cmp-select') as HTMLSelectElement | null;
   const cmpPicker = document.getElementById('cmp-picker');
   const cmpSummary = document.getElementById('cmp-summary');
+  const peakWrap = document.getElementById('profile-peak');
+  const peakTbody = document.getElementById('peak-tbody');
+  const careerGrid = document.getElementById('profile-career-grid');
+  const streaksWrap = document.getElementById('profile-streaks');
+  const streaksTbody = document.getElementById('streaks-tbody');
   const reignWrap = document.querySelector('.table-wrap.reign');
   let reignTbody = document.getElementById('reign-tbody');
   const ensureReignTbody = () => {
@@ -348,6 +353,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!ladData) return;
     const s = ladData.vstats[curVer] || ladData.vstats.all;
     const pt = fmt.getPkmnTime();
+    let hasStreaks = false;
     if (s) {
       const rankEl = document.getElementById('stat-rank');
       if (rankEl) {
@@ -358,32 +364,39 @@ document.addEventListener('DOMContentLoaded', () => {
       if (eloEl) eloEl.innerHTML = s.elo;
       const gxeEl = document.getElementById('stat-gxe');
       if (gxeEl) gxeEl.innerHTML = s.gxe;
-      const peakEl = document.getElementById('stat-peak');
-      if (peakEl) {
-        peakEl.innerHTML = s.peak;
-        pt?.localize(peakEl);
-      }
       const recEl = document.getElementById('stat-record');
       if (recEl) recEl.innerHTML = s.record;
-      const strEl = document.getElementById('stat-streak');
-      if (strEl) strEl.innerHTML = s.streak;
       const telEl = document.getElementById('stat-telemetry');
       if (telEl) telEl.innerHTML = s.telemetry;
+      if (peakTbody) {
+        peakTbody.innerHTML = s.peak;
+        pt?.localize(peakTbody);
+      }
+      if (peakWrap) peakWrap.classList.toggle('hide', !s.peak);
+      if (streaksTbody) streaksTbody.innerHTML = s.streak;
+      hasStreaks = Boolean(s.streak);
+      if (streaksWrap) streaksWrap.classList.toggle('hide', !hasStreaks);
     }
+    const poolSec = document.getElementById('pool');
     const poolEl = document.getElementById('profile-pool');
     if (poolEl) {
       const poolHtml = ladData.pool
         ? (ladData.pool[curVer] !== undefined ? ladData.pool[curVer] : (ladData.pool.all || ''))
         : '';
       poolEl.innerHTML = poolHtml;
-      poolEl.classList.toggle('hide', !poolHtml);
+      (poolSec || poolEl).classList.toggle('hide', !poolHtml);
     }
     const reignHtml = ladData.reign
       ? (ladData.reign[curVer] !== undefined ? ladData.reign[curVer] : (ladData.reign.all || ''))
       : '';
     const tbody = reignHtml ? ensureReignTbody() : reignTbody;
     if (tbody) tbody.innerHTML = reignHtml;
-    if (reignWrap) reignWrap.classList.toggle('hide', !reignHtml);
+    const hasReign = Boolean(reignHtml);
+    if (reignWrap) reignWrap.classList.toggle('hide', !hasReign);
+    if (careerGrid) {
+      careerGrid.classList.toggle('hide', !hasStreaks && !hasReign);
+      careerGrid.classList.toggle('two-col', hasStreaks && hasReign);
+    }
     applyMatchesPager(false).catch(() => {});
     if (matchupsSec) {
       matchupsSec.querySelectorAll<HTMLElement>('tr.opp-row').forEach(row => {

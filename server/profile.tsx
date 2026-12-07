@@ -58,9 +58,10 @@ function formatDurationCell(seconds: number, boldDays = false): util.Html {
   const days = `${(seconds / 86400).toFixed(1)}d`;
   const hours = `${Math.round(seconds / 3600).toLocaleString('en-US')}h`;
   return (
-    <>
-      {boldDays ? <strong>{days}</strong> : days} <span className='muted'>({hours})</span>
-    </>
+    <span title={`${days} (${hours})`}>
+      {boldDays ? <strong>{days}</strong> : days}
+      <span className='muted reign-hours'> ({hours})</span>
+    </span>
   );
 }
 
@@ -139,13 +140,51 @@ function buildReignRowsHtml(
   );
 }
 
-function formatCurStreakNode(winStreak: number, lossStreak: number, played: number): util.Child {
-  if (winStreak >= 3) return <span className='yes'>W{winStreak}</span>;
-  if (winStreak >= 1) return `W${winStreak}`;
-  if (lossStreak >= 3) return <span className='no'>L{lossStreak}</span>;
-  if (lossStreak >= 1) return `L${lossStreak}`;
-  if (played > 0) return 'T1';
-  return <span className='muted'>—</span>;
+function buildStreaksRowsHtml(s: render.StreakDisplayInput): string {
+  if (s.matches <= 0) return '';
+  const tip = render.formatStreakTooltip(s);
+  const curW: util.Child = s.currentWinStreak >= 3
+    ? <span className='yes'>{s.currentWinStreak}</span>
+    : s.currentWinStreak > 0
+      ? String(s.currentWinStreak)
+      : <span className='muted'>—</span>;
+  const curL: util.Child = s.currentLossStreak >= 3
+    ? <span className='no'>{s.currentLossStreak}</span>
+    : s.currentLossStreak > 0
+      ? String(s.currentLossStreak)
+      : <span className='muted'>—</span>;
+  const showCurU = s.currentUnbeatenStreak > 0 &&
+    s.currentUnbeatenStreak >= s.currentWinlessStreak;
+  const showCurN = s.currentWinlessStreak > 0 &&
+    s.currentWinlessStreak >= s.currentUnbeatenStreak;
+  const curU: util.Child = showCurU
+    ? (s.currentUnbeatenStreak >= 3 && s.currentUnbeatenStreak > s.currentWinlessStreak
+      ? <span className='yes'>{s.currentUnbeatenStreak}</span>
+      : String(s.currentUnbeatenStreak))
+    : <span className='muted'>—</span>;
+  const curN: util.Child = showCurN
+    ? (s.currentWinlessStreak >= 3 && s.currentWinlessStreak > s.currentUnbeatenStreak
+      ? <span className='no'>{s.currentWinlessStreak}</span>
+      : String(s.currentWinlessStreak))
+    : <span className='muted'>—</span>;
+  return String(
+    <>
+      <tr title={tip}>
+        <td><strong>Current</strong></td>
+        <td className='num'>{curW}</td>
+        <td className='num'>{curL}</td>
+        <td className='num'>{curU}</td>
+        <td className='num'>{curN}</td>
+      </tr>
+      <tr title={tip}>
+        <td><strong>Longest</strong></td>
+        <td className='num'>{s.maxWinStreak}</td>
+        <td className='num'>{s.maxLossStreak}</td>
+        <td className='num'>{s.maxUnbeatenStreak}</td>
+        <td className='num'>{s.maxWinlessStreak}</td>
+      </tr>
+    </>
+  );
 }
 
 interface LadderLink {
@@ -153,7 +192,7 @@ interface LadderLink {
   name: string;
 }
 
-function formatPeakHtml(opts: {
+function formatPeakRowHtml(opts: {
   bestRank?: number;
   bestRankAt?: number;
   maxElo: number;
@@ -189,18 +228,43 @@ function formatPeakHtml(opts: {
     ? util.localizedTitle([{prefix: 'Peak GXE achieved ', epoch: opts.maxGxeAt, format: 'date'}])
     : {};
   return String(
-    <>
-      {opts.bestRank !== undefined && (
-        <>
-          <span {...rankTip}><strong>#{opts.bestRank}</strong></span>
-          {' · '}
-        </>
-      )}
-      <span {...eloTip}>
-        {Math.round(opts.maxElo)} <span className='muted'>±{pCi}</span>
-      </span>{' '}
-      <span className='muted' {...gxeTip}>({pGxe}% GXE)</span>
-    </>
+    <tr>
+      <td {...rankTip}>
+        {opts.bestRank !== undefined ? (
+          <>
+            <strong>#{opts.bestRank}</strong>
+            {opts.bestRankAt !== undefined && (
+              <span className='muted peak-meta'>
+                {' · '}
+                <util.Time epoch={opts.bestRankAt} format='date' />
+              </span>
+            )}
+          </>
+        ) : (
+          <span className='muted'>—</span>
+        )}
+      </td>
+      <td className='center' {...eloTip}>
+        <strong>{Math.round(opts.maxElo)}</strong> <span className='muted'>±{pCi}</span>
+        {opts.maxEloVersion ? (
+          <span className='muted peak-meta'> · <code>{opts.maxEloVersion}</code></span>
+        ) : opts.maxEloAt !== undefined ? (
+          <span className='muted peak-meta'>
+            {' · '}
+            <util.Time epoch={opts.maxEloAt} format='date' />
+          </span>
+        ) : undefined}
+      </td>
+      <td className='num' {...gxeTip}>
+        <strong>{pGxe}%</strong>
+        {opts.maxGxeAt !== undefined && (
+          <span className='muted peak-meta'>
+            {' · '}
+            <util.Time epoch={opts.maxGxeAt} format='date' />
+          </span>
+        )}
+      </td>
+    </tr>
   );
 }
 
@@ -296,9 +360,9 @@ function buildVersionDynamicStats(
   const elo = String(<><strong>{eloRounded}</strong> <span className='muted'>±{ci}</span></>);
   const gxe = `${entry.gxe.toFixed(1)}%`;
 
-  let peak: string;
+  let peak = '';
   if (entry.maxElo !== undefined) {
-    peak = formatPeakHtml({
+    peak = formatPeakRowHtml({
       bestRank: entry.bestRank,
       bestRankAt: entry.bestRankAt,
       maxElo: entry.maxElo,
@@ -307,8 +371,6 @@ function buildVersionDynamicStats(
       maxGxe: entry.maxGxe ?? entry.gxe,
       maxGxeAt: entry.maxGxeAt,
     });
-  } else {
-    peak = String(<span className='muted'>{entry.role === 'retired' ? '—' : 'Provisional'}</span>);
   }
 
   const wins = entry.ww + entry.wt;
@@ -320,16 +382,7 @@ function buildVersionDynamicStats(
     </span>
   );
 
-  const curNode = formatCurStreakNode(
-    entry.currentWinStreak,
-    entry.currentLossStreak,
-    entry.matches
-  );
-  const streak = String(
-    <>
-      {curNode} <span className='muted'>(max {entry.maxWinStreak}W / {entry.maxLossStreak}L)</span>
-    </>
-  );
+  const streak = buildStreaksRowsHtml(entry);
 
   const initMillis = Math.round(entry.meanInitMillis);
   const turnMillis = Math.round(entry.meanTurnMillis);
@@ -404,7 +457,7 @@ function buildAllVersionsDynamicStats(
     const maxEloVersion = familyStats.maxEloVersionId !== undefined
       ? entries.find(e => e.versionId === familyStats.maxEloVersionId)?.version
       : undefined;
-    peak = formatPeakHtml({
+    peak = formatPeakRowHtml({
       bestRank: familyStats.bestRank,
       bestRankAt: familyStats.bestRankAt,
       maxElo: familyStats.maxElo,
@@ -418,19 +471,17 @@ function buildAllVersionsDynamicStats(
 
   let streak = base.streak;
   if (familyStats) {
-    const curNode = formatCurStreakNode(
-      familyStats.currentWinStreak,
-      familyStats.currentLossStreak,
-      totalPlayed
-    );
-    streak = String(
-      <>
-        {curNode}{' '}
-        <span className='muted'>
-          (max {familyStats.maxWinStreak}W / {familyStats.maxLossStreak}L)
-        </span>
-      </>
-    );
+    streak = buildStreaksRowsHtml({
+      matches: totalPlayed,
+      currentWinStreak: familyStats.currentWinStreak,
+      currentLossStreak: familyStats.currentLossStreak,
+      maxWinStreak: familyStats.maxWinStreak,
+      maxLossStreak: familyStats.maxLossStreak,
+      currentUnbeatenStreak: familyStats.currentUnbeatenStreak,
+      currentWinlessStreak: familyStats.currentWinlessStreak,
+      maxUnbeatenStreak: familyStats.maxUnbeatenStreak,
+      maxWinlessStreak: familyStats.maxWinlessStreak,
+    });
   }
 
   return {
@@ -1164,12 +1215,21 @@ function renderHeadToHeadPane(opts: {
     const signedCur = isLow ? pair.currentStreak : -pair.currentStreak;
     const maxW = isLow ? pair.lowMaxWinStreak : pair.highMaxWinStreak;
     const maxL = isLow ? pair.highMaxWinStreak : pair.lowMaxWinStreak;
-    let curStrNode: util.Child;
-    if (signedCur >= 3) curStrNode = <span className='yes'>W{signedCur}</span>;
-    else if (signedCur >= 1) curStrNode = `W${signedCur}`;
-    else if (signedCur <= -3) curStrNode = <span className='no'>L{-signedCur}</span>;
-    else if (signedCur <= -1) curStrNode = `L${-signedCur}`;
-    else curStrNode = 'T1';
+    const curU = isLow ? pair.lowUnbeatenStreak : pair.highUnbeatenStreak;
+    const curN = isLow ? pair.highUnbeatenStreak : pair.lowUnbeatenStreak;
+    const maxU = isLow ? pair.lowMaxUnbeatenStreak : pair.highMaxUnbeatenStreak;
+    const maxN = isLow ? pair.highMaxUnbeatenStreak : pair.lowMaxUnbeatenStreak;
+    const streakDisp = render.computeStreakDisplay({
+      matches: total,
+      currentWinStreak: signedCur > 0 ? signedCur : 0,
+      currentLossStreak: signedCur < 0 ? -signedCur : 0,
+      maxWinStreak: maxW,
+      maxLossStreak: maxL,
+      currentUnbeatenStreak: curU,
+      currentWinlessStreak: curN,
+      maxUnbeatenStreak: maxU,
+      maxWinlessStreak: maxN,
+    });
 
     let losVal = pair.lowLos !== undefined
       ? (isLow ? pair.lowLos : 1 - pair.lowLos)
@@ -1219,8 +1279,8 @@ function renderHeadToHeadPane(opts: {
         <td className='num' data-val={resid.toFixed(1)} title={residTip}>
           {residNode}
         </td>
-        <td className='center' data-val={signedCur}>
-          {curStrNode} <span className='muted'>({maxW}W/{maxL}L)</span>
+        <td className='center' data-val={streakDisp.sortVal} title={streakDisp.title}>
+          {streakDisp.node}
         </td>
         <td className='num' data-val={losPct.toFixed(1)}>
           {losPct.toFixed(1)}%
@@ -1257,7 +1317,7 @@ function renderHeadToHeadPane(opts: {
   const thWtl = render.WTL_HEADER_TITLE;
   const thExp = 'Expected score from Elo difference';
   const thDelta = 'Actual Score % - Expected Score %';
-  const thStr = 'Current streak (Longest Win / Loss streak vs. Opponent)';
+  const thStr = render.STREAK_HEADER_TITLE;
   const thLos = 'Pairwise Likelihood of Superiority';
 
   return {
@@ -1694,6 +1754,10 @@ export function buildAgentProfileDocument(opts: {
         currentLossStreak: familyStats.currentLossStreak,
         maxWinStreak: familyStats.maxWinStreak,
         maxLossStreak: familyStats.maxLossStreak,
+        currentUnbeatenStreak: familyStats.currentUnbeatenStreak,
+        currentWinlessStreak: familyStats.currentWinlessStreak,
+        maxUnbeatenStreak: familyStats.maxUnbeatenStreak,
+        maxWinlessStreak: familyStats.maxWinlessStreak,
         reign: {
           top1: {
             enteredAt: familyStats.top1EnteredAt,
@@ -1767,8 +1831,14 @@ export function buildAgentProfileDocument(opts: {
           invalidOther: e.invalidOther,
           unavailableChoices: e.unavailableChoices,
         },
+        currentWinStreak: e.currentWinStreak,
+        currentLossStreak: e.currentLossStreak,
         maxWinStreak: e.maxWinStreak,
         maxLossStreak: e.maxLossStreak,
+        currentUnbeatenStreak: e.currentUnbeatenStreak,
+        currentWinlessStreak: e.currentWinlessStreak,
+        maxUnbeatenStreak: e.maxUnbeatenStreak,
+        maxWinlessStreak: e.maxWinlessStreak,
         submittedAt: e.submittedAt,
         rankedAt: e.rankedAt,
         retiredAt: e.retiredAt,
@@ -2384,10 +2454,6 @@ export function renderAgentProfileHtml(opts: {
                 <td id='stat-gxe'><span className='muted'>—</span></td>
               </tr>
               <tr>
-                <td><strong>Peak</strong></td>
-                <td id='stat-peak'><span className='muted'>—</span></td>
-              </tr>
-              <tr>
                 <td><strong>Matches</strong></td>
                 <td id='stat-record'>
                   <span
@@ -2399,32 +2465,62 @@ export function renderAgentProfileHtml(opts: {
                 </td>
               </tr>
               <tr>
-                <td><strong>Streak</strong></td>
-                <td id='stat-streak'><span className='muted'>—</span></td>
-              </tr>
-              <tr>
                 <td><strong>Telemetry</strong></td>
                 <td id='stat-telemetry'><span className='muted'>—</span></td>
               </tr>
             </table>
           </div>
 
-          <div id='profile-pool' className='hide' />
-
-          <div className='table-wrap reign hide'>
+          <div id='profile-peak' className='table-wrap peak-wrap hide'>
             <table>
               <thead>
                 <tr>
-                  <th>Reign</th>
-                  <th className='num'>Current Streak</th>
-                  <th className='num'>Longest Streak</th>
-                  <th className='num'>Total Duration</th>
+                  <th>Best Rank</th>
+                  <th className='center'>Peak Elo</th>
+                  <th className='num'>Peak GXE</th>
                 </tr>
               </thead>
-              <tbody id='reign-tbody'>
-                {util.raw(emptyReign)}
-              </tbody>
+              <tbody id='peak-tbody' />
             </table>
+          </div>
+
+          <div id='profile-career-grid' className='profile-career-grid hide'>
+            <div id='profile-streaks' className='table-wrap streaks hide'>
+              <table>
+                <thead>
+                  <tr>
+                    <th>Streaks</th>
+                    <th className='num' title='Consecutive outright wins (2–0 or 1.5–0.5)'>Win</th>
+                    <th className='num' title='Consecutive outright losses (0–2 or 0.5–1.5)'>
+                      Loss
+                    </th>
+                    <th className='num' title='Consecutive matches without a loss (W or T)'>
+                      Unbeaten
+                    </th>
+                    <th className='num' title='Consecutive matches without a win (L or T)'>
+                      Winless
+                    </th>
+                  </tr>
+                </thead>
+                <tbody id='streaks-tbody' />
+              </table>
+            </div>
+
+            <div className='table-wrap reign hide'>
+              <table>
+                <thead>
+                  <tr>
+                    <th>Reign</th>
+                    <th className='num'>Current</th>
+                    <th className='num'>Longest</th>
+                    <th className='num'>Total</th>
+                  </tr>
+                </thead>
+                <tbody id='reign-tbody'>
+                  {util.raw(emptyReign)}
+                </tbody>
+              </table>
+            </div>
           </div>
         </section>
 
@@ -2435,6 +2531,11 @@ export function renderAgentProfileHtml(opts: {
         <section id='versions' className='hide'>
           <h3><a href='#versions' className='subtle'>Versions</a></h3>
           <p className='empty-state muted'>No versions yet.</p>
+        </section>
+
+        <section id='pool' className='hide'>
+          <h3><a href='#pool' className='subtle'>Team Pool</a></h3>
+          <div id='profile-pool' />
         </section>
 
         <section id='matchups' className='hide'>
@@ -2584,16 +2685,8 @@ export function renderAgentProfileHtml(opts: {
             <tr><td><strong>Elo</strong></td><td id='stat-elo'>{util.raw(initStats.elo)}</td></tr>
             <tr><td><strong>GXE</strong></td><td id='stat-gxe'>{util.raw(initStats.gxe)}</td></tr>
             <tr>
-              <td><strong>Peak</strong></td>
-              <td id='stat-peak'>{util.raw(initStats.peak)}</td>
-            </tr>
-            <tr>
               <td><strong>Matches</strong></td>
               <td id='stat-record'>{util.raw(initStats.record)}</td>
-            </tr>
-            <tr>
-              <td><strong>Streak</strong></td>
-              <td id='stat-streak'>{util.raw(initStats.streak)}</td>
             </tr>
             <tr>
               <td><strong>Telemetry</strong></td>
@@ -2602,24 +2695,71 @@ export function renderAgentProfileHtml(opts: {
           </table>
         </div>
 
-        <div id='profile-pool' className={initialData.pool.all ? undefined : 'hide'}>
-          {util.raw(initialData.pool.all)}
-        </div>
-
-        <div className={initialData.reign.all ? 'table-wrap reign' : 'table-wrap reign hide'}>
+        <div
+          id='profile-peak'
+          className={initStats.peak ? 'table-wrap peak-wrap' : 'table-wrap peak-wrap hide'}
+        >
           <table>
             <thead>
               <tr>
-                <th>Reign</th>
-                <th className='num'>Current Streak</th>
-                <th className='num'>Longest Streak</th>
-                <th className='num'>Total Duration</th>
+                <th>Best Rank</th>
+                <th className='center'>Peak Elo</th>
+                <th className='num'>Peak GXE</th>
               </tr>
             </thead>
-            <tbody id='reign-tbody'>
-              {util.raw(initialData.reign.all)}
-            </tbody>
+            <tbody id='peak-tbody'>{util.raw(initStats.peak)}</tbody>
           </table>
+        </div>
+
+        <div
+          id='profile-career-grid'
+          className={
+            !initStats.streak && !initialData.reign.all
+              ? 'profile-career-grid hide'
+              : initStats.streak && initialData.reign.all
+                ? 'profile-career-grid two-col'
+                : 'profile-career-grid'
+          }
+        >
+          <div
+            id='profile-streaks'
+            className={initStats.streak ? 'table-wrap streaks' : 'table-wrap streaks hide'}
+          >
+            <table>
+              <thead>
+                <tr>
+                  <th>Streaks</th>
+                  <th className='num' title='Consecutive outright wins (2–0 or 1.5–0.5)'>Win</th>
+                  <th className='num' title='Consecutive outright losses (0–2 or 0.5–1.5)'>
+                    Loss
+                  </th>
+                  <th className='num' title='Consecutive matches without a loss (W or T)'>
+                    Unbeaten
+                  </th>
+                  <th className='num' title='Consecutive matches without a win (L or T)'>
+                    Winless
+                  </th>
+                </tr>
+              </thead>
+              <tbody id='streaks-tbody'>{util.raw(initStats.streak)}</tbody>
+            </table>
+          </div>
+
+          <div className={initialData.reign.all ? 'table-wrap reign' : 'table-wrap reign hide'}>
+            <table>
+              <thead>
+                <tr>
+                  <th>Reign</th>
+                  <th className='num'>Current</th>
+                  <th className='num'>Longest</th>
+                  <th className='num'>Total</th>
+                </tr>
+              </thead>
+              <tbody id='reign-tbody'>
+                {util.raw(initialData.reign.all)}
+              </tbody>
+            </table>
+          </div>
         </div>
       </section>
 
@@ -2628,6 +2768,11 @@ export function renderAgentProfileHtml(opts: {
       <section id='versions'>
         <h3><a href='#versions' className='subtle'>Versions</a></h3>
         {defaultBundle.versionsPane}
+      </section>
+
+      <section id='pool' className={initialData.pool.all ? undefined : 'hide'}>
+        <h3><a href='#pool' className='subtle'>Team Pool</a></h3>
+        <div id='profile-pool'>{util.raw(initialData.pool.all)}</div>
       </section>
 
       <section id='matchups' className={defaultBundle.matchupsEmpty ? 'hide' : undefined}>

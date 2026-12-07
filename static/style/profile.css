@@ -91,6 +91,31 @@ h2 svg {
   margin: 1rem 0 1.25rem;
 }
 
+.peak-wrap {
+  margin-top: 1.25rem;
+}
+
+.profile-career-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 2.5ch;
+  align-items: start;
+  margin-top: 1.25rem;
+}
+
+.profile-career-grid.two-col {
+  grid-template-columns: 1fr 1fr;
+}
+
+.profile-career-grid.two-col .reign-hours {
+  display: none;
+}
+
+.profile-career-grid .table-wrap {
+  min-width: 0;
+  margin-top: 0;
+}
+
 .reign {
   margin-top: 1.25rem;
 }
@@ -99,7 +124,6 @@ h2 svg {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 2.5ch;
-  margin-top: 1.25rem;
 }
 
 .profile-pool-box {
@@ -180,9 +204,14 @@ th.sortable:hover {
 @media (width < 768px) {
   .grid-2,
   .profile-pool-grid,
+  .profile-career-grid.two-col,
   .precision-grid {
     grid-template-columns: 1fr;
     gap: 1.25rem;
+  }
+
+  .profile-career-grid.two-col .reign-hours {
+    display: inline;
   }
 }
 
@@ -191,5 +220,11 @@ th.sortable:hover {
   table:not(.kv) td {
     padding: 0.3rem 0.38rem;
     font-size: 0.84em;
+  }
+
+  .peak-meta,
+  .reign-hours,
+  .profile-career-grid.two-col .reign-hours {
+    display: none;
   }
 }

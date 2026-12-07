@@ -2067,6 +2067,36 @@ describe('ladder match Elo deltas and stats routes', () => {
     expect(t.title).toContain('2 consecutive ties');
   });
 
+  test('renders balanced profile overview with Peak and Streaks tables plus JSON streak fields',
+    async () => {
+      const html = await h.getText('/projects/foul-play/');
+      expect(html).toContain('id="profile-peak"');
+      expect(html).toContain('id="profile-streaks"');
+      expect(html).toContain('id="streaks-tbody"');
+      expect(html).not.toContain('id="stat-peak"');
+      expect(html).not.toContain('id="stat-streak"');
+
+      const doc = await h.getJson<{
+        ladders: Array<{
+          slot: string;
+          stats?: {
+            currentUnbeatenStreak: number;
+            currentWinlessStreak: number;
+            maxUnbeatenStreak: number;
+            maxWinlessStreak: number;
+          };
+          versions: Array<{
+            currentUnbeatenStreak: number;
+            maxUnbeatenStreak: number;
+          }>;
+        }>;
+      }>('/projects/foul-play.json');
+      const rby = doc.ladders.find(l => l.slot === 'rby')!;
+      expect(typeof rby.stats?.maxUnbeatenStreak).toBe('number');
+      expect(typeof rby.stats?.maxWinlessStreak).toBe('number');
+      expect(typeof rby.versions[0]?.maxUnbeatenStreak).toBe('number');
+    });
+
   test('serves matching /arena/stats.json mirror at /arena/stats/index.json', async () => {
     const dot = await h.getJson('/arena/stats.json');
     const idx = await h.getJson('/arena/stats/index.json');
