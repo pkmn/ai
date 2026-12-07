@@ -1,3 +1,4 @@
+import {execFileSync} from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -31,6 +32,11 @@ function listTsFiles(dirs: string[]): string[] {
     out.push(...walkFiles(root(dir), f => /\.(?:ts|tsx)$/.test(f)));
   }
   return out.sort();
+}
+
+function listTrackedFiles(): string[] {
+  const stdout = execFileSync('git', ['ls-files'], {cwd: ROOT, encoding: 'utf8'});
+  return stdout.split('\n').map(l => l.trim()).filter(Boolean);
 }
 
 describe('repository architecture invariants', () => {
@@ -78,4 +84,12 @@ describe('repository architecture invariants', () => {
       }
       expect(violations).toEqual([]);
     });
+
+  test('git-tracked filenames use kebab-case without underscores outside external data', () => {
+    const exemptPrefixes = ['teams/pkmn_stuff', '.github/ISSUE_TEMPLATE/'];
+    const violations = listTrackedFiles().filter(
+      rel => !exemptPrefixes.some(p => rel.startsWith(p)) && rel.includes('_')
+    );
+    expect(violations).toEqual([]);
+  });
 });
