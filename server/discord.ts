@@ -59,6 +59,10 @@ export const COMMANDS: Command[] = [
     ],
   },
   {
+    type: 3,
+    name: 'Reply with FAQ',
+  },
+  {
     type: 1,
     name: 'watch',
     description: 'Get a one-shot DM when an agent or matchup goes live',
@@ -190,7 +194,7 @@ export interface Command {
   id?: string;
   type: number;
   name: string;
-  description: string;
+  description?: string;
   options?: CommandOption[];
 }
 
@@ -203,9 +207,24 @@ export interface ButtonComponent {
   disabled?: boolean;
 }
 
-export interface ActionRowComponent {
+export interface StringSelectOption {
+  label: string;
+  value: string;
+  description?: string;
+}
+
+export interface StringSelectComponent {
+  type: 3;
+  custom_id: string;
+  options: StringSelectOption[];
+  placeholder?: string;
+}
+
+export interface ActionRowComponent<
+  T extends ButtonComponent | StringSelectComponent = ButtonComponent
+> {
   type: 1;
-  components: ButtonComponent[];
+  components: T[];
 }
 
 export interface Interaction {
@@ -217,9 +236,12 @@ export interface Interaction {
   member?: {user?: User};
   user?: User;
   data?: {
+    type?: number;
     name?: string;
+    target_id?: string;
     custom_id?: string;
     component_type?: number;
+    values?: string[];
     options?: Array<{
       name: string;
       type?: number;
@@ -3013,7 +3035,7 @@ function getInteractionUserId(interaction: Interaction): string | undefined {
 
 function ephemeralReply(
   content: string,
-  components?: ActionRowComponent[]
+  components?: Array<ActionRowComponent<ButtonComponent | StringSelectComponent>>
 ): {status: number; headers: Record<string, string>; body: string} {
   return {
     status: 200,
@@ -3338,6 +3360,9 @@ const MESSAGE_LINK_RE = new RegExp(
   'i'
 );
 const CHANNEL_MESSAGE_RE = /^(\d{1,20})-(\d{1,20})$/;
+const FAQ_REPLY_COMMAND = 'Reply with FAQ';
+const FAQ_REPLY_PREFIX = 'faq:reply:';
+const FAQ_REPLY_RE = /^faq:reply:(\d{1,20})$/;
 
 export function parseMessageTarget(
   raw: string
@@ -3358,7 +3383,10 @@ export function parseMessageTarget(
 async function editInteractionResponse(
   applicationId: string,
   interactionToken: string,
-  payload: {content: string; components?: ActionRowComponent[]}
+  payload: {
+    content: string;
+    components?: Array<ActionRowComponent<ButtonComponent | StringSelectComponent>>;
+  }
 ): Promise<void> {
   const res = await fetch(
     `${DISCORD_API}/webhooks/${applicationId}/${interactionToken}/messages/@original`,
@@ -3424,6 +3452,14 @@ export async function completeFaqReply(
   return ok;
 }
 
+function updateEphemeralReply(content: string): InteractionResult {
+  return {
+    status: 200,
+    headers: {'content-type': 'application/json; charset=utf-8'},
+    body: JSON.stringify({type: 7, data: {content, components: []}}),
+  };
+}
+
 function buildPendingFaqReply(
   interaction: Interaction,
   messageId: string,
@@ -3446,6 +3482,69 @@ function buildPendingFaqReply(
     content: formatFaqReply(found.topic, found.answer),
     applicationId,
     interactionToken,
+  };
+}
+
+function handleFaqReplyCommand(
+  interaction: Interaction,
+  ctx: InteractionContext
+): InteractionResult {
+  if (ctx.canReply === false) {
+    return ephemeralReply('FAQ replies are temporarily unavailable.');
+  }
+  const targetId = interaction.data?.target_id;
+  const channelId = interaction.channel_id;
+  if (!targetId || !SNOWFLAKE_RE.test(targetId) || !channelId || !SNOWFLAKE_RE.test(channelId)) {
+    return ephemeralReply('Could not identify the target message.');
+  }
+  const entries = normalizeFaqEntries(ctx.faq ?? {}).slice(0, 25);
+  if (entries.length === 0) {
+    return ephemeralReply('No FAQ topics are configured.');
+  }
+  const options: StringSelectOption[] = entries.map(e => ({
+    label: e.topic.slice(0, 100),
+    value: e.topic.slice(0, 100),
+    ...(e.aliases.length ? {description: e.aliases.join(', ').slice(0, 100)} : {}),
+  }));
+  return ephemeralReply('Choose an FAQ topic to reply with:', [
+    {
+      type: 1,
+      components: [
+        {
+          type: 3,
+          custom_id: `${FAQ_REPLY_PREFIX}${targetId}`,
+          placeholder: 'Select an FAQ topic…',
+          options,
+        },
+      ],
+    },
+  ]);
+}
+
+function handleFaqReplyComponent(
+  interaction: Interaction,
+  ctx: InteractionContext
+): InteractionResult {
+  const customId = interaction.data?.custom_id ?? '';
+  const match = FAQ_REPLY_RE.exec(customId);
+  if (!match) return {status: 400, headers: {}};
+  if (ctx.canReply === false) {
+    return updateEphemeralReply('FAQ replies are temporarily unavailable.');
+  }
+  const selected = interaction.data?.values?.[0] ?? '';
+  const found = lookupFaq(selected, ctx.faq ?? {});
+  if (!found) {
+    return updateEphemeralReply('Unknown FAQ topic.');
+  }
+  const pendingFaqReply = buildPendingFaqReply(interaction, match[1], found);
+  if (!pendingFaqReply) {
+    return updateEphemeralReply('FAQ replies are temporarily unavailable.');
+  }
+  return {
+    status: 200,
+    headers: {'content-type': 'application/json; charset=utf-8'},
+    body: JSON.stringify({type: 6}),
+    pendingFaqReply,
   };
 }
 
@@ -3482,6 +3581,10 @@ export function handleInteraction(
 
   if (interaction.type === 3 && interaction.data?.custom_id?.startsWith('watch:')) {
     return handleWatchComponent(interaction, ctx);
+  }
+
+  if (interaction.type === 3 && interaction.data?.custom_id?.startsWith(FAQ_REPLY_PREFIX)) {
+    return handleFaqReplyComponent(interaction, ctx);
   }
 
   const cmd = interaction.data?.name;
@@ -3616,6 +3719,10 @@ export function handleInteraction(
     return ephemeralReply(`Unknown FAQ topic: \`${safeTopic}\`.${hint}`);
   }
 
+  if (interaction.type === 2 && cmd === FAQ_REPLY_COMMAND) {
+    return handleFaqReplyCommand(interaction, ctx);
+  }
+
   if (interaction.type === 2 && cmd === 'watch') {
     return handleWatchCommand(interaction, ctx);
   }
@@ -3647,7 +3754,7 @@ export async function syncCommands(
       .map(c => ({
         type: c.type ?? 1,
         name: c.name,
-        description: c.description,
+        description: c.description ?? '',
         options: (c.options ?? []).map(o => ({
           type: o.type,
           name: o.name,
@@ -3656,7 +3763,7 @@ export async function syncCommands(
           autocomplete: Boolean(o.autocomplete),
         })),
       }))
-      .sort((a, b) => a.name.localeCompare(b.name));
+      .sort((a, b) => a.type - b.type || a.name.localeCompare(b.name));
 
   if (JSON.stringify(normalize(current)) !== JSON.stringify(normalize(COMMANDS))) {
     await discordRequest(

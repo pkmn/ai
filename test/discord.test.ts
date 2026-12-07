@@ -1210,6 +1210,102 @@ describe('glossary slash commands', () => {
     });
   });
 
+  test('handles Reply with FAQ message context menu and select component', () => {
+    const menu = signedInteraction({
+      type: 2,
+      channel_id: '689316506265321535',
+      data: {type: 3, name: 'Reply with FAQ', target_id: '1565790270807605300'},
+    });
+    const menuRes = discord.handleInteraction(menu.body, menu.headers, verifyKey, glossary, {
+      faq: SAMPLE_FAQ,
+    });
+    expect(menuRes.status).toBe(200);
+    const parsed = JSON.parse(menuRes.body!) as {
+      type: number;
+      data: {
+        content: string;
+        flags: number;
+        components: Array<{
+          type: number;
+          components: Array<{
+            type: number;
+            custom_id: string;
+            options: Array<{label: string; value: string; description?: string}>;
+          }>;
+        }>;
+      };
+    };
+    expect(parsed.type).toBe(4);
+    expect(parsed.data.flags).toBe(68);
+    const select = parsed.data.components[0].components[0];
+    expect(select.type).toBe(3);
+    expect(select.custom_id).toBe('faq:reply:1565790270807605300');
+    expect(select.options).toContainEqual({
+      label: 'release',
+      value: 'release',
+      description: 'rr',
+    });
+    expect(select.options).toContainEqual({
+      label: 'simple',
+      value: 'simple',
+    });
+
+    const pick = signedInteraction({
+      type: 3,
+      application_id: '111',
+      token: 'tok_xyz',
+      channel_id: '689316506265321535',
+      data: {
+        component_type: 3,
+        custom_id: 'faq:reply:1565790270807605300',
+        values: ['release'],
+      },
+    });
+    const pickRes = discord.handleInteraction(pick.body, pick.headers, verifyKey, glossary, {
+      faq: SAMPLE_FAQ,
+    });
+    expect(pickRes.status).toBe(200);
+    expect(JSON.parse(pickRes.body!)).toEqual({type: 6});
+    expect(pickRes.pendingFaqReply).toEqual({
+      channelId: '689316506265321535',
+      messageId: '1565790270807605300',
+      topic: 'release',
+      content: expect.stringContaining('**release**:'),
+      applicationId: '111',
+      interactionToken: 'tok_xyz',
+    });
+
+    const badPick = signedInteraction({
+      type: 3,
+      channel_id: '689316506265321535',
+      data: {component_type: 3, custom_id: 'faq:reply:not-a-snowflake', values: ['release']},
+    });
+    expect(
+      discord.handleInteraction(badPick.body, badPick.headers, verifyKey, glossary, {
+        faq: SAMPLE_FAQ,
+      }).status
+    ).toBe(400);
+
+    const unknownPick = signedInteraction({
+      type: 3,
+      application_id: '111',
+      token: 'tok_xyz',
+      channel_id: '689316506265321535',
+      data: {component_type: 3, custom_id: 'faq:reply:1565790270807605300', values: ['nope']},
+    });
+    const unknownRes = discord.handleInteraction(
+      unknownPick.body,
+      unknownPick.headers,
+      verifyKey,
+      glossary,
+      {faq: SAMPLE_FAQ}
+    );
+    expect(JSON.parse(unknownRes.body!)).toEqual({
+      type: 7,
+      data: {content: 'Unknown FAQ topic.', components: []},
+    });
+  });
+
   test('completeFaqReply posts channel reply and updates interaction', async () => {
     const calls: Array<{
       method: string;
@@ -1339,7 +1435,8 @@ describe('glossary slash commands', () => {
         });
       }
       if (method === 'PUT') {
-        currentCmds = JSON.parse(init?.body as string) as object[];
+        const sent = JSON.parse(init?.body as string) as discord.Command[];
+        currentCmds = sent.map(c => ({description: '', ...c}));
       }
       return Promise.resolve({status: 200, ok: true, json: () => Promise.resolve(currentCmds)});
     }) as unknown as typeof fetch;
