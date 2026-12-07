@@ -301,4 +301,9 @@ describe('repository architecture invariants', () => {
     }
     expect(unquotedBraceLines).toEqual([]);
   });
+
+  test('config/nginx.conf routes maintenance error_page to a named @location', () => {
+    const conf = fs.readFileSync(root('config', 'nginx.conf'), 'utf8');
+    expect(conf).toContain('error_page 552 =503 @maintenance_html;');
+  });
 });
