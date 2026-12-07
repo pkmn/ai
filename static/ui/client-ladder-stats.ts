@@ -8,8 +8,8 @@ import * as fmt from './format';
   const radios = root.querySelectorAll<HTMLInputElement>('input[name="ladder-stats-tab"]');
   const panes = root.querySelectorAll<HTMLElement>('[data-stats-pane]');
   const sync = () => {
-    const checked = Array.from(radios).find(r => r.checked);
-    const val = checked ? checked.value : 'fam';
+    const checked = Array.from(radios).find(r => r.checked) ?? radios[0];
+    const val = checked ? checked.value : 'run';
     panes.forEach(p => {
       const show = p.getAttribute('data-stats-pane') === val;
       p.classList.toggle('hide', !show);

@@ -33,11 +33,59 @@ export interface StatsAgentRow {
   provisional?: boolean;
 }
 
+export type MatchRecordKind = 'upset' | 'counterpick' | 'longest-game' | 'fastest-win';
+
+export interface MatchRecordHighlight {
+  kind: MatchRecordKind;
+  label: string;
+  title: string;
+  value: string;
+  matchId?: string;
+  matchHref?: string;
+  subject: string;
+  subjectHref?: string;
+  subjectVersion?: string;
+  subjectBold?: boolean;
+  opponent?: string;
+  opponentHref?: string;
+  opponentVersion?: string;
+  detail?: string;
+  ladderSlot?: string;
+  ladderName?: string;
+  completedAt?: number;
+}
+
+export interface AgentRecordRow {
+  agentId: number;
+  slug: string;
+  name: string;
+  href?: string;
+  ladderSlot?: string;
+  ladderName?: string;
+  active?: boolean;
+  best?: boolean;
+  peakElo?: number;
+  peakEloCi?: number;
+  bestRank?: number;
+  top1MaxSeconds: number;
+  top1TotalSeconds: number;
+  top1Live?: boolean;
+  maxUnbeatenStreak: number;
+  currentUnbeatenStreak: number;
+  maxWinStreak: number;
+  maxWinlessStreak: number;
+  maxLossStreak: number;
+  matches: number;
+  tooltip?: string;
+}
+
 export interface ArenaStatsPayload {
   rankedMaxSe: number;
   ladders: StatsLadderEntry[];
   daily: StatsDailyPoint[];
   agentsByScope: Record<string, StatsAgentRow[]>;
+  recordsByScope: Record<string, AgentRecordRow[]>;
+  highlightsByScope: Record<string, MatchRecordHighlight[]>;
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -578,6 +626,249 @@ export function renderStatsAgentRowsNode(opts: {
             <td className={cleanCls ? `num ${cleanCls}` : 'num'}>
               {a.cleanPercent.toFixed(1)}%
             </td>
+          </tr>
+        );
+      })}
+    </>
+  );
+}
+
+export function formatReignDuration(seconds: number): string {
+  if (seconds <= 0) return '—';
+  if (seconds >= 86400) return `${(seconds / 86400).toFixed(1)}d`;
+  const hours = Math.max(1, Math.round(seconds / 3600));
+  return `${hours}h`;
+}
+
+export function renderMatchRecordsRowsNode(opts: {
+  highlights: readonly MatchRecordHighlight[];
+  showLadder?: boolean;
+}): Child {
+  const {highlights, showLadder = false} = opts;
+  const colSpan = showLadder ? 4 : 4;
+  if (highlights.length === 0) {
+    return (
+      <tr>
+        <td colSpan={colSpan} className='muted empty-state'>No records yet.</td>
+      </tr>
+    );
+  }
+  return (
+    <>
+      {highlights.map(rec => {
+        const boldSubj = rec.subjectBold !== false;
+        const matchBody = rec.matchHref ? (
+          <a href={rec.matchHref} className='subtle'>
+            {boldSubj ? <strong>{rec.subject}</strong> : rec.subject}
+            {rec.subjectVersion && (
+              <>
+                {' '}
+                <code className='muted records-hide-sm'>{rec.subjectVersion}</code>
+              </>
+            )}
+            {rec.opponent && (
+              <>
+                {' '}
+                <span className='muted'>vs.</span>{' '}
+                {rec.opponent}
+                {rec.opponentVersion && (
+                  <>
+                    {' '}
+                    <code className='muted records-hide-sm'>{rec.opponentVersion}</code>
+                  </>
+                )}
+              </>
+            )}
+            {rec.detail && (
+              <span className='muted records-hide-sm'> ({rec.detail})</span>
+            )}
+          </a>
+        ) : (
+          <>
+            {fmt.renderAgentLink(rec.subject, rec.subjectHref, boldSubj)}
+            {rec.subjectVersion && (
+              <>
+                {' '}
+                <code className='muted records-hide-sm'>{rec.subjectVersion}</code>
+              </>
+            )}
+            {rec.opponent && (
+              <>
+                {' '}
+                <span className='muted'>vs.</span>{' '}
+                {fmt.renderAgentLink(rec.opponent, rec.opponentHref, false)}
+                {rec.opponentVersion && (
+                  <>
+                    {' '}
+                    <code className='muted records-hide-sm'>{rec.opponentVersion}</code>
+                  </>
+                )}
+              </>
+            )}
+            {rec.detail && (
+              <span className='muted records-hide-sm'> ({rec.detail})</span>
+            )}
+          </>
+        );
+        return (
+          <tr title={rec.title}>
+            <td><strong>{rec.label}</strong></td>
+            <td className='num'>{rec.value}</td>
+            <td className='record-match-cell'>{matchBody}</td>
+            {showLadder ? (
+              <td className='num records-hide-sm'>
+                {rec.ladderName
+                  ? <tt className='muted'>{rec.ladderName}</tt>
+                  : <span className='muted'>—</span>}
+              </td>
+            ) : (
+              <td className='num muted records-hide-sm'>
+                {rec.completedAt !== undefined ? formatStatsDay(rec.completedAt) : '—'}
+              </td>
+            )}
+          </tr>
+        );
+      })}
+    </>
+  );
+}
+
+export type AgentRecordSortKey =
+  'name' |
+  'peakElo' |
+  'bestRank' |
+  'top1MaxSeconds' |
+  'maxUnbeatenStreak' |
+  'maxWinStreak' |
+  'maxWinlessStreak' |
+  'maxLossStreak' |
+  'matches';
+
+export function renderAgentRecordRowsNode(opts: {
+  rows: readonly AgentRecordRow[];
+  sortKey: AgentRecordSortKey;
+  sortDir: number;
+  showLadder?: boolean;
+  includeMatches?: boolean;
+}): Child {
+  const {
+    rows,
+    sortKey,
+    sortDir,
+    showLadder = false,
+    includeMatches = false,
+  } = opts;
+  const colSpan = 8 + (showLadder ? 1 : 0) + (includeMatches ? 1 : 0);
+  if (rows.length === 0) {
+    return (
+      <tr>
+        <td colSpan={colSpan} className='muted empty-state'>No records yet.</td>
+      </tr>
+    );
+  }
+  const sorted = [...rows].sort((a, b) => {
+    if (sortKey === 'name') {
+      return a.name.localeCompare(b.name) * sortDir;
+    }
+    const av = a[sortKey];
+    const bv = b[sortKey];
+    const na = typeof av === 'number' ? av : (sortDir > 0 ? 1e9 : -1e9);
+    const nb = typeof bv === 'number' ? bv : (sortDir > 0 ? 1e9 : -1e9);
+    return (na - nb) * sortDir || a.name.localeCompare(b.name);
+  });
+
+  return (
+    <>
+      {sorted.map(r => {
+        const isRetired = r.active === false;
+        const reignTitle = r.top1MaxSeconds > 0
+          ? `Longest continuous #1 reign: ${formatReignDuration(r.top1MaxSeconds)}` +
+            ` · Total #1: ${formatReignDuration(r.top1TotalSeconds)}` +
+            (r.top1Live ? ' (ongoing)' : '')
+          : undefined;
+        return (
+          <tr
+            className={isRetired ? 'secondary' : undefined}
+            data-active={r.active ? 'true' : undefined}
+            data-best={r.best ? 'true' : undefined}
+            data-retired={isRetired ? 'true' : undefined}
+            title={r.tooltip}
+          >
+            <td data-val={r.name.toLowerCase()}>
+              {fmt.renderAgentLink(r.name, r.href, !isRetired)}
+              {isRetired && (
+                <>
+                  {' '}
+                  <span className='muted'>(retired)</span>
+                </>
+              )}
+            </td>
+            {showLadder && (
+              <td className='records-hide-sm' data-val={(r.ladderName ?? '').toLowerCase()}>
+                {r.ladderName
+                  ? <tt className='muted'>{r.ladderName}</tt>
+                  : <span className='muted'>—</span>}
+              </td>
+            )}
+            <td
+              className='num'
+              data-val={r.peakElo !== undefined ? String(r.peakElo) : ''}
+            >
+              {r.peakElo !== undefined ? (
+                <>
+                  <strong>{r.peakElo}</strong>
+                  {r.peakEloCi !== undefined && (
+                    <span className='muted records-hide-sm'> ±{r.peakEloCi}</span>
+                  )}
+                </>
+              ) : (
+                <span className='muted'>—</span>
+              )}
+            </td>
+            <td
+              className='num records-hide-sm'
+              data-val={r.bestRank !== undefined ? String(r.bestRank) : ''}
+            >
+              {r.bestRank !== undefined ? `#${r.bestRank}` : <span className='muted'>—</span>}
+            </td>
+            <td
+              className='num'
+              data-val={String(r.top1MaxSeconds)}
+              title={reignTitle}
+            >
+              {r.top1MaxSeconds > 0 ? (
+                r.top1Live ? (
+                  <span className='yes'>{formatReignDuration(r.top1MaxSeconds)}</span>
+                ) : (
+                  formatReignDuration(r.top1MaxSeconds)
+                )
+              ) : (
+                <span className='muted'>—</span>
+              )}
+            </td>
+            <td className='num' data-val={String(r.maxUnbeatenStreak)}>
+              {r.maxUnbeatenStreak > 0 ? (
+                r.currentUnbeatenStreak > 0 && r.currentUnbeatenStreak === r.maxUnbeatenStreak
+                  ? <span className='yes'>{r.maxUnbeatenStreak}</span>
+                  : <strong>{r.maxUnbeatenStreak}</strong>
+              ) : (
+                <span className='muted'>—</span>
+              )}
+            </td>
+            <td className='num' data-val={String(r.maxWinStreak)}>
+              {r.maxWinStreak > 0 ? r.maxWinStreak : <span className='muted'>—</span>}
+            </td>
+            <td className='num records-hide-sm muted' data-val={String(r.maxWinlessStreak)}>
+              {r.maxWinlessStreak > 0 ? r.maxWinlessStreak : '—'}
+            </td>
+            <td className='num records-hide-sm muted' data-val={String(r.maxLossStreak)}>
+              {r.maxLossStreak > 0 ? r.maxLossStreak : '—'}
+            </td>
+            {includeMatches && (
+              <td className='num records-hide-sm' data-val={String(r.matches)}>
+                {r.matches.toLocaleString('en-US')}
+              </td>
+            )}
           </tr>
         );
       })}

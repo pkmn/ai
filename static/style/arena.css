@@ -1110,6 +1110,16 @@ td.num .mini-bar-wrap > tt {
   margin: 0;
 }
 
+.records-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
+.record-match-cell {
+  white-space: normal;
+}
+
 .split-bar-cell {
   display: inline-flex;
   gap: 0.6ch;
@@ -1427,6 +1437,10 @@ td.num .mini-bar-wrap > tt {
   .standings-table td {
     padding: 0.28rem 0.24rem;
     font-size: 0.8em;
+  }
+
+  .records-hide-sm {
+    display: none;
   }
 
   table.matrix th,

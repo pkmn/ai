@@ -130,13 +130,38 @@ import * as statsUi from './stats';
   });
 
   let scope = 'all';
+  let agentView: 'compute' | 'records' = 'compute';
   let sortKey: keyof statsUi.StatsAgentRow = 'elo';
   let sortDir = -1;
+  let recSortKey: statsUi.AgentRecordSortKey = 'peakElo';
+  let recSortDir = -1;
+  let recordScope = 'all';
+
+  const renderMatchRecords = () => {
+    const tbody = document.getElementById('stats-records-body');
+    if (!tbody) return;
+    const showLadder = recordScope === 'all';
+    const lastCol = document.getElementById('records-last-col');
+    if (lastCol) lastCol.textContent = showLadder ? 'Ladder' : 'Date';
+    const highlights = data.highlightsByScope?.[recordScope] || [];
+    tbody.innerHTML = String(statsUi.renderMatchRecordsRowsNode({highlights, showLadder}));
+  };
+
+  document.querySelectorAll<HTMLInputElement>('input[name="record-scope"]').forEach(r => {
+    r.addEventListener('change', () => {
+      recordScope = r.value;
+      renderMatchRecords();
+    });
+  });
 
   const renderScatter = (rows: statsUi.StatsAgentRow[]) => {
     hideTip();
     const el = document.getElementById('scatter-svg');
     if (!el) return;
+    if (agentView !== 'compute') {
+      el.classList.add('hide');
+      return;
+    }
     const {node, points} = statsUi.renderScatterChartNode({
       rows,
       ladders: data.ladders || [],
@@ -166,12 +191,44 @@ import * as statsUi from './stats';
     );
   };
 
-  const renderAgents = () => {
-    const rows = data.agentsByScope?.[scope] || [];
-    renderScatter(rows);
-    renderAgentsTable();
+  const renderAgentRecordsTable = () => {
+    const tbody = document.getElementById('stats-agent-records-body');
+    if (!tbody) return;
+    const showLadder = scope === 'all';
+    const ladderTh = document.getElementById('rec-ladder-th');
+    if (ladderTh) ladderTh.classList.toggle('hide', !showLadder);
+    const rows = data.recordsByScope?.[scope] || [];
+    tbody.innerHTML = String(
+      statsUi.renderAgentRecordRowsNode({
+        rows,
+        sortKey: recSortKey,
+        sortDir: recSortDir,
+        showLadder,
+        includeMatches: true,
+      })
+    );
   };
 
+  const renderAgents = () => {
+    const computeWrap = document.getElementById('stats-agents-compute');
+    const recordsWrap = document.getElementById('stats-agents-records');
+    if (computeWrap) computeWrap.classList.toggle('hide', agentView !== 'compute');
+    if (recordsWrap) recordsWrap.classList.toggle('hide', agentView !== 'records');
+    const rows = data.agentsByScope?.[scope] || [];
+    renderScatter(rows);
+    if (agentView === 'compute') {
+      renderAgentsTable();
+    } else {
+      renderAgentRecordsTable();
+    }
+  };
+
+  document.querySelectorAll<HTMLInputElement>('input[name="agent-view"]').forEach(r => {
+    r.addEventListener('change', () => {
+      agentView = r.value === 'records' ? 'records' : 'compute';
+      renderAgents();
+    });
+  });
   document.querySelectorAll<HTMLInputElement>('input[name="agent-scope"]').forEach(r => {
     r.addEventListener('change', () => {
       scope = r.value;
@@ -192,10 +249,23 @@ import * as statsUi from './stats';
       renderAgentsTable();
     });
   });
+  document.querySelectorAll('th[data-rec-sort]').forEach(th => {
+    th.addEventListener('click', () => {
+      const k = (th.getAttribute('data-rec-sort') || 'peakElo') as statsUi.AgentRecordSortKey;
+      if (recSortKey === k) {
+        recSortDir *= -1;
+      } else {
+        recSortKey = k;
+        recSortDir = (k === 'name' || k === 'bestRank') ? 1 : -1;
+      }
+      renderAgentRecordsTable();
+    });
+  });
 
   const laddersTable = document.getElementById('stats-ladders-table') as HTMLTableElement | null;
   if (laddersTable) fmt.bindSortableTable(laddersTable);
 
   renderThroughput();
+  renderMatchRecords();
   renderAgents();
 })();

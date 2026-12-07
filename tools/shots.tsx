@@ -193,6 +193,8 @@ function setupRotatedSeasons(
             ladder_id, version_id, role, is_anchor, retired_at, elo, se, gxe,
             rank_current, rank_min, rank_max, matches, ww, wt, split, tl, ll,
             current_win_streak, current_loss_streak, max_win_streak, max_loss_streak,
+            current_unbeaten_streak, current_winless_streak, max_unbeaten_streak,
+            max_winless_streak,
             best_rank, best_rank_at, max_elo, max_elo_se, max_elo_at,
             max_gxe, max_gxe_at, top1_entered_at, top1_max_streak_seconds, top1_total_seconds,
             top10_entered_at, top10_max_streak_seconds, top10_total_seconds,
@@ -204,6 +206,8 @@ function setupRotatedSeasons(
             'gen9championsvgc2026regmd', version_id, role, is_anchor, retired_at, elo, se, gxe,
             rank_current, rank_min, rank_max, matches, ww, wt, split, tl, ll,
             current_win_streak, current_loss_streak, max_win_streak, max_loss_streak,
+            current_unbeaten_streak, current_winless_streak, max_unbeaten_streak,
+            max_winless_streak,
             best_rank, best_rank_at, max_elo, max_elo_se, max_elo_at,
             max_gxe, max_gxe_at, top1_entered_at, top1_max_streak_seconds, top1_total_seconds,
             top10_entered_at, top10_max_streak_seconds, top10_total_seconds,
@@ -227,6 +231,8 @@ function setupRotatedSeasons(
             ladder_id, version_id, role, is_anchor, retired_at, elo, se, gxe,
             rank_current, rank_min, rank_max, matches, ww, wt, split, tl, ll,
             current_win_streak, current_loss_streak, max_win_streak, max_loss_streak,
+            current_unbeaten_streak, current_winless_streak, max_unbeaten_streak,
+            max_winless_streak,
             best_rank, best_rank_at, max_elo, max_elo_se, max_elo_at,
             max_gxe, max_gxe_at, top1_entered_at, top1_max_streak_seconds, top1_total_seconds,
             top10_entered_at, top10_max_streak_seconds, top10_total_seconds,
@@ -238,6 +244,8 @@ function setupRotatedSeasons(
             'gen9championsvgc2026regmb', version_id, 'retired', is_anchor, ?, elo, se, gxe,
             rank_current, rank_min, rank_max, matches, ww, wt, split, tl, ll,
             current_win_streak, current_loss_streak, max_win_streak, max_loss_streak,
+            current_unbeaten_streak, current_winless_streak, max_unbeaten_streak,
+            max_winless_streak,
             best_rank, best_rank_at, max_elo, max_elo_se, max_elo_at,
             max_gxe, max_gxe_at, top1_entered_at, top1_max_streak_seconds, top1_total_seconds,
             top10_entered_at, top10_max_streak_seconds, top10_total_seconds,
@@ -1062,6 +1070,16 @@ export function buildScenarios(wikiSha: string): Scenario[] {
       },
     },
     {
+      name: 'arena-stats-records',
+      section: 'ladders',
+      title: 'Arena Stats (Records)',
+      path: '/arena/stats/',
+      act: async page => {
+        await page.locator('label[for="av-records"]').click();
+        await page.waitForSelector('#stats-agents-records:not(.hide)');
+      },
+    },
+    {
       name: 'arena-stats-tooltip',
       section: 'ladders',
       title: 'Arena Stats (Touch Tooltip)',
@@ -1126,6 +1144,16 @@ export function buildScenarios(wikiSha: string): Scenario[] {
       act: async page => {
         await page.locator('#ladder-stats > summary').click();
         await page.locator('label[for="ls-run"]').click();
+      },
+    },
+    {
+      name: 'arena-ladder-vgc-stats-records',
+      section: 'ladders',
+      title: 'VGC (Stats — Records)',
+      path: '/arena/ladders/vgc/',
+      act: async page => {
+        await page.locator('#ladder-stats > summary').click();
+        await page.locator('label[for="ls-records"]').click();
       },
     },
     {

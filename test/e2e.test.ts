@@ -4432,7 +4432,8 @@ describe('mock scenarios & E2E lifecycle', () => {
             document.querySelector('input[name="versions"]:checked') as HTMLInputElement
           )?.value,
           statsVersions: Array.from(document.querySelectorAll(
-            '#ladder-stats table.stats-table tbody tr:not(.hide):not(.stats-empty-row)'
+            '#ladder-stats [data-stats-pane]:not(.hide) ' +
+            'table.stats-table tbody tr:not(.hide):not(.stats-empty-row)'
           )).map(tr => tr.querySelector('td')?.textContent?.trim() ?? ''),
           standingsCount: document.querySelectorAll(
             '#standings .standings-table tbody tr:not(.hide)'

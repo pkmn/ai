@@ -154,6 +154,8 @@ export interface LadderData {
   generatedAt: number;
   summary: LadderSummary;
   agents: AgentComputeRow[];
+  records: statsUi.AgentRecordRow[];
+  highlights: statsUi.MatchRecordHighlight[];
   familiarity?: FamiliarityRow[];
   poolStrength?: PoolStrengthRow[];
   expectedOwnPercent?: number;
@@ -178,6 +180,8 @@ export interface ArenaData {
   daily: LadderThroughputDay[];
   endings: EndReasonCount[];
   agentsByScope: Record<string, AgentComputeRow[]>;
+  recordsByScope: Record<string, statsUi.AgentRecordRow[]>;
+  highlightsByScope: Record<string, statsUi.MatchRecordHighlight[]>;
 }
 
 export interface AgentLadderMetrics {
@@ -1369,6 +1373,454 @@ function computePoolsAnalytics(opts: {
   };
 }
 
+function computeMatchRecords(opts: {
+  matches: readonly db.MatchMetricRow[];
+  pairsByLadder: ReadonlyMap<string, readonly db.PairAggregateRow[]>;
+  entriesByLadder: ReadonlyMap<string, ReadonlyMap<number, db.LeaderboardEntryView>>;
+  ladderById: ReadonlyMap<string, db.LadderRow>;
+  resolveHref?: AgentHrefResolver;
+}): statsUi.MatchRecordHighlight[] {
+  const {matches, pairsByLadder, entriesByLadder, ladderById, resolveHref} = opts;
+  const hrefFor = (slug: string, name: string, ladder?: db.LadderRow) =>
+    resolveHref ? resolveHref(slug, name, ladder) : undefined;
+
+  let bestUpset: {
+    matchId: string;
+    gap: number;
+    winner: db.MatchMetricPlayer;
+    loser: db.MatchMetricPlayer;
+    winnerElo: number;
+    loserElo: number;
+    scoreText: string;
+    completedAt: number;
+    ladder?: db.LadderRow;
+  } | undefined;
+  let longestGame: {
+    matchId: string;
+    turns: number;
+    subject: db.MatchMetricPlayer;
+    opponent: db.MatchMetricPlayer;
+    subjectBold: boolean;
+    endReason: string;
+    completedAt: number;
+    ladder?: db.LadderRow;
+  } | undefined;
+  let fastestWin: {
+    matchId: string;
+    turns: number;
+    winner: db.MatchMetricPlayer;
+    loser: db.MatchMetricPlayer;
+    completedAt: number;
+    ladder?: db.LadderRow;
+  } | undefined;
+
+  for (const m of matches) {
+    const ladder = ladderById.get(m.ladderId);
+    if (
+      m.p1.agentId !== m.p2.agentId &&
+      m.p1.eloBefore !== undefined &&
+      m.p2.eloBefore !== undefined
+    ) {
+      const t = ratings.toTernaryMatchOutcome(m.category);
+      if (t.p1 === 'W' && m.p2.eloBefore > m.p1.eloBefore) {
+        const gap = m.p2.eloBefore - m.p1.eloBefore;
+        if (
+          gap >= 1 &&
+          (!bestUpset || gap > bestUpset.gap ||
+            (gap === bestUpset.gap && m.completedAt > bestUpset.completedAt))
+        ) {
+          bestUpset = {
+            matchId: m.id,
+            gap,
+            winner: m.p1,
+            loser: m.p2,
+            winnerElo: m.p1.eloBefore,
+            loserElo: m.p2.eloBefore,
+            scoreText: m.category === 'WW' ? '2–0' : '1.5–0.5',
+            completedAt: m.completedAt,
+            ladder,
+          };
+        }
+      } else if (t.p2 === 'W' && m.p1.eloBefore > m.p2.eloBefore) {
+        const gap = m.p1.eloBefore - m.p2.eloBefore;
+        if (
+          gap >= 1 &&
+          (!bestUpset || gap > bestUpset.gap ||
+            (gap === bestUpset.gap && m.completedAt > bestUpset.completedAt))
+        ) {
+          bestUpset = {
+            matchId: m.id,
+            gap,
+            winner: m.p2,
+            loser: m.p1,
+            winnerElo: m.p2.eloBefore,
+            loserElo: m.p1.eloBefore,
+            scoreText: m.category === 'LL' ? '2–0' : '1.5–0.5',
+            completedAt: m.completedAt,
+            ladder,
+          };
+        }
+      }
+    }
+
+    for (const g of m.games) {
+      if (g.turns > 0) {
+        if (
+          !longestGame || g.turns > longestGame.turns ||
+          (g.turns === longestGame.turns && m.completedAt > longestGame.completedAt)
+        ) {
+          const p2Won = g.outcome === 'L';
+          longestGame = {
+            matchId: m.id,
+            turns: g.turns,
+            subject: p2Won ? m.p2 : m.p1,
+            opponent: p2Won ? m.p1 : m.p2,
+            subjectBold: g.outcome === 'W' || g.outcome === 'L',
+            endReason: normalizeEndReason(g.endReason),
+            completedAt: m.completedAt,
+            ladder,
+          };
+        }
+        if (normalizeEndReason(g.endReason) === 'win' &&
+          (g.outcome === 'W' || g.outcome === 'L')) {
+          const winner = g.outcome === 'W' ? m.p1 : m.p2;
+          const loser = g.outcome === 'W' ? m.p2 : m.p1;
+          if (
+            !fastestWin || g.turns < fastestWin.turns ||
+            (g.turns === fastestWin.turns && m.completedAt > fastestWin.completedAt)
+          ) {
+            fastestWin = {
+              matchId: m.id,
+              turns: g.turns,
+              winner,
+              loser,
+              completedAt: m.completedAt,
+              ladder,
+            };
+          }
+        }
+      }
+    }
+  }
+
+  let bestCounterpick: {
+    resid: number;
+    over: db.LeaderboardEntryView;
+    under: db.LeaderboardEntryView;
+    wins: number;
+    ties: number;
+    losses: number;
+    actualPct: number;
+    expectedPct: number;
+    ladder?: db.LadderRow;
+  } | undefined;
+
+  for (const [ladderId, pairs] of pairsByLadder) {
+    const entryMap = entriesByLadder.get(ladderId);
+    if (!entryMap) continue;
+    const ladder = ladderById.get(ladderId);
+    for (const p of pairs) {
+      const total = p.ww + p.wt + p.split + p.tl + p.ll;
+      if (total < 10) continue;
+      const low = entryMap.get(p.lowVersionId);
+      const high = entryMap.get(p.highVersionId);
+      if (!low || !high || low.agentId === high.agentId) continue;
+      const lowWins = p.ww + p.wt;
+      const highWins = p.ll + p.tl;
+      const lowActual = ((lowWins + 0.5 * p.split) / total) * 100;
+      const lowExp = ratings.expectedMatchScore((low.elo - high.elo) / ratings.ELO_SCALE) * 100;
+      const lowResid = lowActual - lowExp;
+      const resid = Math.abs(lowResid);
+      if (resid < 0.5) continue;
+      const over = lowResid >= 0 ? low : high;
+      const under = lowResid >= 0 ? high : low;
+      const wins = lowResid >= 0 ? lowWins : highWins;
+      const losses = lowResid >= 0 ? highWins : lowWins;
+      const actualPct = lowResid >= 0 ? lowActual : 100 - lowActual;
+      const expectedPct = lowResid >= 0 ? lowExp : 100 - lowExp;
+      if (!bestCounterpick || resid > bestCounterpick.resid) {
+        bestCounterpick = {
+          resid,
+          over,
+          under,
+          wins,
+          ties: p.split,
+          losses,
+          actualPct,
+          expectedPct,
+          ladder,
+        };
+      }
+    }
+  }
+
+  const battleHref = (id: string) => `/arena/battles/#${encodeURIComponent(id)}`;
+  const out: statsUi.MatchRecordHighlight[] = [];
+  if (bestUpset) {
+    const u = bestUpset;
+    out.push({
+      kind: 'upset',
+      label: 'Biggest Upset',
+      title:
+        `Largest pre-match Elo underdog win: ${Math.round(u.winnerElo)} vs. ` +
+        `${Math.round(u.loserElo)} (${u.scoreText})`,
+      value: `+${Math.round(u.gap)} Elo`,
+      matchId: u.matchId,
+      matchHref: battleHref(u.matchId),
+      subject: u.winner.name,
+      subjectHref: hrefFor(u.winner.slug, u.winner.name, u.ladder),
+      subjectVersion: u.winner.version,
+      subjectBold: true,
+      opponent: u.loser.name,
+      opponentHref: hrefFor(u.loser.slug, u.loser.name, u.ladder),
+      opponentVersion: u.loser.version,
+      detail: u.scoreText,
+      ladderSlot: u.ladder?.slot,
+      ladderName: u.ladder?.name,
+      completedAt: u.completedAt,
+    });
+  }
+  if (bestCounterpick) {
+    const c = bestCounterpick;
+    out.push({
+      kind: 'counterpick',
+      label: 'Biggest Counterpick',
+      title:
+        'Largest score outperformance vs. Elo expectation over ≥10 H2H matches ' +
+        `(${c.actualPct.toFixed(1)}% actual vs. ${c.expectedPct.toFixed(1)}% expected)`,
+      value: `+${c.resid.toFixed(1)}%`,
+      subject: c.over.agentName,
+      subjectHref: hrefFor(c.over.agentSlug, c.over.agentName, c.ladder),
+      subjectVersion: c.over.version,
+      subjectBold: true,
+      opponent: c.under.agentName,
+      opponentHref: hrefFor(c.under.agentSlug, c.under.agentName, c.ladder),
+      opponentVersion: c.under.version,
+      detail: `${c.wins}–${c.ties}–${c.losses}`,
+      ladderSlot: c.ladder?.slot,
+      ladderName: c.ladder?.name,
+    });
+  }
+  if (longestGame) {
+    const g = longestGame;
+    const endLbl = g.endReason !== 'win' ? g.endReason : undefined;
+    out.push({
+      kind: 'longest-game',
+      label: 'Longest Game',
+      title: `Highest turn count in a single completed game (${g.turns} turns, ${g.endReason})`,
+      value: `${g.turns} ${g.turns === 1 ? 'turn' : 'turns'}`,
+      matchId: g.matchId,
+      matchHref: battleHref(g.matchId),
+      subject: g.subject.name,
+      subjectHref: hrefFor(g.subject.slug, g.subject.name, g.ladder),
+      subjectVersion: g.subject.version,
+      subjectBold: g.subjectBold,
+      opponent: g.opponent.name,
+      opponentHref: hrefFor(g.opponent.slug, g.opponent.name, g.ladder),
+      opponentVersion: g.opponent.version,
+      detail: endLbl,
+      ladderSlot: g.ladder?.slot,
+      ladderName: g.ladder?.name,
+      completedAt: g.completedAt,
+    });
+  }
+  if (fastestWin) {
+    const f = fastestWin;
+    out.push({
+      kind: 'fastest-win',
+      label: 'Fastest Win',
+      title:
+        `Fewest turns to win a single game cleanly via normal KO (${f.turns} ` +
+        `${f.turns === 1 ? 'turn' : 'turns'}, excludes faults/forfeits)`,
+      value: `${f.turns} ${f.turns === 1 ? 'turn' : 'turns'}`,
+      matchId: f.matchId,
+      matchHref: battleHref(f.matchId),
+      subject: f.winner.name,
+      subjectHref: hrefFor(f.winner.slug, f.winner.name, f.ladder),
+      subjectVersion: f.winner.version,
+      subjectBold: true,
+      opponent: f.loser.name,
+      opponentHref: hrefFor(f.loser.slug, f.loser.name, f.ladder),
+      opponentVersion: f.loser.version,
+      ladderSlot: f.ladder?.slot,
+      ladderName: f.ladder?.name,
+      completedAt: f.completedAt,
+    });
+  }
+  return out;
+}
+
+function computeLadderAgentRecords(opts: {
+  ladder: db.LadderRow;
+  entries: readonly db.LeaderboardEntryView[];
+  familyStatsMap: ReadonlyMap<number, db.AgentLadderStatsRow>;
+  resolveHref?: AgentHrefResolver;
+  nowSeconds: number;
+}): statsUi.AgentRecordRow[] {
+  const {ladder, entries, familyStatsMap, resolveHref, nowSeconds} = opts;
+  const byAgent = new Map<number, {
+    slug: string;
+    name: string;
+    active: boolean;
+    matches: number;
+  }>();
+  for (const e of entries) {
+    const isActive = e.role === 'champion' || e.role === 'challenger';
+    const cur = byAgent.get(e.agentId);
+    if (!cur) {
+      byAgent.set(e.agentId, {
+        slug: e.agentSlug,
+        name: e.agentName,
+        active: isActive,
+        matches: e.matches,
+      });
+    } else {
+      cur.active = cur.active || isActive;
+      cur.matches += e.matches;
+    }
+  }
+
+  const rows: statsUi.AgentRecordRow[] = [];
+  for (const [agentId, info] of byAgent) {
+    const fam = familyStatsMap.get(agentId);
+    if (info.matches <= 0 && !fam) continue;
+    const curTop1 = fam?.top1EnteredAt !== undefined
+      ? Math.max(0, nowSeconds - fam.top1EnteredAt)
+      : 0;
+    const top1MaxSeconds = Math.max(fam?.top1MaxStreakSeconds ?? 0, curTop1);
+    const top1TotalSeconds = fam?.top1TotalSeconds ?? 0;
+    const peakElo = fam?.maxElo !== undefined ? Math.round(fam.maxElo) : undefined;
+    const peakEloCi = fam?.maxEloSe !== undefined ? Math.round(1.96 * fam.maxEloSe) : undefined;
+    const maxUnbeatenStreak = fam?.maxUnbeatenStreak ?? 0;
+    const currentUnbeatenStreak = fam?.currentUnbeatenStreak ?? 0;
+    const maxWinStreak = fam?.maxWinStreak ?? 0;
+    const maxWinlessStreak = fam?.maxWinlessStreak ?? 0;
+    const maxLossStreak = fam?.maxLossStreak ?? 0;
+    const tooltipParts = [
+      peakElo !== undefined
+        ? `Peak Elo: ${peakElo}${peakEloCi !== undefined ? ` ±${peakEloCi}` : ''}`
+        : 'Peak Elo: Provisional',
+      fam?.bestRank !== undefined ? `Best Rank: #${fam.bestRank}` : undefined,
+      `Longest streaks: ${maxUnbeatenStreak} unbeaten / ${maxWinStreak}W / ` +
+        `${maxWinlessStreak} winless / ${maxLossStreak}L`,
+    ].filter((x): x is string => Boolean(x));
+
+    rows.push({
+      agentId,
+      slug: info.slug,
+      name: info.name,
+      href: resolveHref ? resolveHref(info.slug, info.name, ladder) : undefined,
+      ladderSlot: ladder.slot,
+      ladderName: ladder.name,
+      active: info.active,
+      best: true,
+      peakElo,
+      peakEloCi,
+      bestRank: fam?.bestRank,
+      top1MaxSeconds,
+      top1TotalSeconds,
+      top1Live: curTop1 > 0,
+      maxUnbeatenStreak,
+      currentUnbeatenStreak,
+      maxWinStreak,
+      maxWinlessStreak,
+      maxLossStreak,
+      matches: info.matches,
+      tooltip: tooltipParts.join('\n'),
+    });
+  }
+
+  return rows.sort(
+    (a, b) =>
+      (b.peakElo ?? -1e9) - (a.peakElo ?? -1e9) ||
+      b.maxUnbeatenStreak - a.maxUnbeatenStreak ||
+      b.top1MaxSeconds - a.top1MaxSeconds ||
+      a.name.localeCompare(b.name)
+  );
+}
+
+function aggregateArenaAgentRecords(
+  perLadder: ReadonlyArray<{ladder: db.LadderRow; rows: readonly statsUi.AgentRecordRow[]}>,
+  resolveHref?: AgentHrefResolver
+): statsUi.AgentRecordRow[] {
+  const byAgent = new Map<number, {
+    row: statsUi.AgentRecordRow;
+    peakLadder?: string;
+    unbeatenLadder?: string;
+    reignLadder?: string;
+  }>();
+  for (const {ladder, rows} of perLadder) {
+    for (const r of rows) {
+      if (!r.active) continue;
+      const existing = byAgent.get(r.agentId);
+      if (!existing) {
+        byAgent.set(r.agentId, {
+          row: {
+            ...r,
+            href: resolveHref ? resolveHref(r.slug, r.name) : r.href,
+            ladderSlot: ladder.slot,
+            ladderName: ladder.name,
+          },
+          peakLadder: r.peakElo !== undefined ? ladder.name : undefined,
+          unbeatenLadder: r.maxUnbeatenStreak > 0 ? ladder.name : undefined,
+          reignLadder: r.top1MaxSeconds > 0 ? ladder.name : undefined,
+        });
+      } else {
+        const cur = existing.row;
+        if (r.peakElo !== undefined && (cur.peakElo === undefined || r.peakElo > cur.peakElo)) {
+          cur.peakElo = r.peakElo;
+          cur.peakEloCi = r.peakEloCi;
+          cur.ladderSlot = ladder.slot;
+          cur.ladderName = ladder.name;
+          existing.peakLadder = ladder.name;
+        }
+        if (r.bestRank !== undefined && (cur.bestRank === undefined || r.bestRank < cur.bestRank)) {
+          cur.bestRank = r.bestRank;
+        }
+        if (r.top1MaxSeconds > cur.top1MaxSeconds) {
+          cur.top1MaxSeconds = r.top1MaxSeconds;
+          cur.top1TotalSeconds = r.top1TotalSeconds;
+          cur.top1Live = r.top1Live;
+          existing.reignLadder = ladder.name;
+        }
+        if (r.maxUnbeatenStreak > cur.maxUnbeatenStreak) {
+          cur.maxUnbeatenStreak = r.maxUnbeatenStreak;
+          cur.currentUnbeatenStreak = r.currentUnbeatenStreak;
+          existing.unbeatenLadder = ladder.name;
+        }
+        if (r.maxWinStreak > cur.maxWinStreak) cur.maxWinStreak = r.maxWinStreak;
+        if (r.maxWinlessStreak > cur.maxWinlessStreak) cur.maxWinlessStreak = r.maxWinlessStreak;
+        if (r.maxLossStreak > cur.maxLossStreak) cur.maxLossStreak = r.maxLossStreak;
+        cur.matches += r.matches;
+      }
+    }
+  }
+  const out: statsUi.AgentRecordRow[] = [];
+  for (const {row, peakLadder, unbeatenLadder, reignLadder} of byAgent.values()) {
+    const parts = [
+      row.peakElo !== undefined
+        ? `Peak Elo: ${row.peakElo}${peakLadder ? ` (${peakLadder})` : ''}`
+        : undefined,
+      row.top1MaxSeconds > 0
+        ? `Longest #1 Reign: ${statsUi.formatReignDuration(row.top1MaxSeconds)}` +
+          `${reignLadder ? ` (${reignLadder})` : ''}`
+        : undefined,
+      `Longest streaks: ${row.maxUnbeatenStreak} unbeaten` +
+        `${unbeatenLadder ? ` (${unbeatenLadder})` : ''} / ${row.maxWinStreak}W / ` +
+        `${row.maxWinlessStreak} winless / ${row.maxLossStreak}L`,
+    ].filter((x): x is string => Boolean(x));
+    row.tooltip = parts.join('\n');
+    out.push(row);
+  }
+  return out.sort(
+    (a, b) =>
+      (b.peakElo ?? -1e9) - (a.peakElo ?? -1e9) ||
+      b.maxUnbeatenStreak - a.maxUnbeatenStreak ||
+      b.top1MaxSeconds - a.top1MaxSeconds ||
+      a.name.localeCompare(b.name)
+  );
+}
+
 export function computeArena(opts: {
   db: db.Database;
   resolveHref?: AgentHrefResolver;
@@ -1381,14 +1833,21 @@ export function computeArena(opts: {
 
   const matchesByLadder = new Map<string, db.MatchMetricRow[]>();
   const entriesByLadder = new Map<string, Map<number, db.LeaderboardEntryView>>();
+  const entriesListByLadder = new Map<string, db.LeaderboardEntryView[]>();
+  const pairsByLadder = new Map<string, db.PairAggregateRow[]>();
+  const ladderById = new Map<string, db.LadderRow>();
   const classifiedByLadder = new Map<string, Map<number, arena.ClassifiedLadderEntry>>();
   const allEntriesByVersion = new Map<number, db.LeaderboardEntryView>();
   const allClassifiedByVersion = new Map<number, arena.ClassifiedLadderEntry>();
   for (const l of currentLadders) {
+    ladderById.set(l.id, l);
     matchesByLadder.set(l.id, []);
+    const lEntries = database.getLeaderboardEntries(l.id);
+    entriesListByLadder.set(l.id, lEntries);
+    pairsByLadder.set(l.id, database.getPairAggregatesForLadder(l.id));
     const map = new Map<number, db.LeaderboardEntryView>();
     const clsMap = new Map<number, arena.ClassifiedLadderEntry>();
-    for (const cls of arena.classifyLadderEntries(database.getLeaderboardEntries(l.id), l.status)) {
+    for (const cls of arena.classifyLadderEntries(lEntries, l.status)) {
       const e = cls.entry;
       map.set(e.versionId, e);
       clsMap.set(e.versionId, cls);
@@ -1516,6 +1975,17 @@ export function computeArena(opts: {
       allClassifiedByVersion
     ).filter(r => r.active),
   };
+  const recordsByScope: Record<string, statsUi.AgentRecordRow[]> = {};
+  const highlightsByScope: Record<string, statsUi.MatchRecordHighlight[]> = {
+    all: computeMatchRecords({
+      matches: allMatches,
+      pairsByLadder,
+      entriesByLadder,
+      ladderById,
+      resolveHref,
+    }),
+  };
+  const perLadderRecords: Array<{ladder: db.LadderRow; rows: statsUi.AgentRecordRow[]}> = [];
   for (const l of currentLadders) {
     const lMatches = matchesByLadder.get(l.id) ?? [];
     const lWall = lMatches.reduce((s, m) => s + m.wallSeconds, 0);
@@ -1530,7 +2000,24 @@ export function computeArena(opts: {
       undefined,
       classifiedByLadder.get(l.id) ?? new Map()
     ).filter(r => r.active);
+    const lRecords = computeLadderAgentRecords({
+      ladder: l,
+      entries: entriesListByLadder.get(l.id) ?? [],
+      familyStatsMap: database.getAgentLadderStatsMap(l.id),
+      resolveHref,
+      nowSeconds,
+    });
+    perLadderRecords.push({ladder: l, rows: lRecords});
+    recordsByScope[l.slot] = lRecords.filter(r => r.active);
+    highlightsByScope[l.slot] = computeMatchRecords({
+      matches: lMatches,
+      pairsByLadder: new Map([[l.id, pairsByLadder.get(l.id) ?? []]]),
+      entriesByLadder: new Map([[l.id, entriesByLadder.get(l.id) ?? new Map()]]),
+      ladderById: new Map([[l.id, l]]),
+      resolveHref,
+    });
   }
+  recordsByScope.all = aggregateArenaAgentRecords(perLadderRecords, resolveHref);
 
   return {
     generatedAt: nowSeconds,
@@ -1551,6 +2038,8 @@ export function computeArena(opts: {
     daily,
     endings,
     agentsByScope,
+    recordsByScope,
+    highlightsByScope,
   };
 }
 
@@ -1623,6 +2112,21 @@ export function computeLadder(opts: {
     })
     : undefined;
 
+  const records = computeLadderAgentRecords({
+    ladder,
+    entries,
+    familyStatsMap: database.getAgentLadderStatsMap(ladder.id),
+    resolveHref,
+    nowSeconds,
+  });
+  const highlights = computeMatchRecords({
+    matches,
+    pairsByLadder: new Map([[ladder.id, database.getPairAggregatesForLadder(ladder.id)]]),
+    entriesByLadder: new Map([[ladder.id, entryMap]]),
+    ladderById: new Map([[ladder.id, ladder]]),
+    resolveHref,
+  });
+
   return {
     ladderId: ladder.id,
     slot: ladder.slot,
@@ -1631,6 +2135,8 @@ export function computeLadder(opts: {
     generatedAt: nowSeconds,
     summary,
     agents,
+    records,
+    highlights,
     ...(pools ? {
       familiarity: pools.familiarity,
       poolStrength: pools.poolStrength,
@@ -2574,6 +3080,113 @@ function renderLadderRuntimeTable(agents: readonly AgentComputeRow[]): util.Chil
   );
 }
 
+function renderLadderRecordsPane(
+  records: readonly statsUi.AgentRecordRow[],
+  highlights: readonly statsUi.MatchRecordHighlight[]
+): util.Child {
+  const hasActive = records.some(r => r.active ?? true);
+  return (
+    <div className='records-stack'>
+      <div className='table-wrap'>
+        <table className='standings-table stats-table'>
+          <thead>
+            <tr>
+              <th className='sortable' data-col='0' data-type='str'>Agent</th>
+              <th
+                className='num sortable'
+                data-col='1'
+                data-type='num'
+                title='Peak non-provisional MAP Elo across versions'
+              >
+                Peak Elo
+              </th>
+              <th
+                className='num sortable records-hide-sm'
+                data-col='2'
+                data-type='num'
+                data-asc='1'
+                title='Best official non-provisional rank achieved'
+              >
+                Best #
+              </th>
+              <th
+                className='num sortable'
+                data-col='3'
+                data-type='num'
+                title='Longest continuous time held at #1 across versions'
+              >
+                #1 Reign
+              </th>
+              <th
+                className='num sortable'
+                data-col='4'
+                data-type='num'
+                title='Longest consecutive unbeaten streak (W or T)'
+              >
+                Unbeaten
+              </th>
+              <th
+                className='num sortable'
+                data-col='5'
+                data-type='num'
+                title='Longest consecutive outright win streak'
+              >
+                Win
+              </th>
+              <th
+                className='num sortable records-hide-sm'
+                data-col='6'
+                data-type='num'
+                title='Longest consecutive winless streak (L or T)'
+              >
+                Winless
+              </th>
+              <th
+                className='num sortable records-hide-sm'
+                data-col='7'
+                data-type='num'
+                title='Longest consecutive outright loss streak'
+              >
+                Loss
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {statsUi.renderAgentRecordRowsNode({
+              rows: records,
+              sortKey: 'peakElo',
+              sortDir: -1,
+            })}
+            <tr className={hasActive ? 'stats-empty-row hide' : 'stats-empty-row'}>
+              <td colSpan={8} className='muted empty-state'>
+                No records for this filter.
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      {highlights.length > 0 && (
+        <div className='table-wrap'>
+          <table className='standings-table'>
+            <thead>
+              <tr>
+                <th>Record</th>
+                <th className='num'>Value</th>
+                <th>Match / Pair</th>
+                <th className='num records-hide-sm'>Date</th>
+              </tr>
+            </thead>
+            <tbody>
+              {statsUi.renderMatchRecordsRowsNode({highlights})}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function renderLadderSection(data: LadderData): util.Child {
   if (data.summary.matches === 0) return undefined;
   const s = data.summary;
@@ -2634,10 +3247,10 @@ export function renderLadderSection(data: LadderData): util.Child {
             </div>
           </div>
 
-          {isPools ? (
-            <>
-              <nav className='subnav stats-subnav' aria-label='Ladder stats view'>
-                <ul>
+          <nav className='subnav stats-subnav' aria-label='Ladder stats view'>
+            <ul>
+              {isPools ? (
+                <>
                   <li>
                     <input type='radio' name='ladder-stats-tab' id='ls-fam' value='fam' checked />
                     <label htmlFor='ls-fam'>Familiarity</label>
@@ -2652,8 +3265,30 @@ export function renderLadderSection(data: LadderData): util.Child {
                     <input type='radio' name='ladder-stats-tab' id='ls-run' value='run' />
                     <label htmlFor='ls-run'>Runtime</label>
                   </li>
-                </ul>
-              </nav>
+                  {' — '}
+                  <li>
+                    <input type='radio' name='ladder-stats-tab' id='ls-records' value='records' />
+                    <label htmlFor='ls-records'>Records</label>
+                  </li>
+                </>
+              ) : (
+                <>
+                  <li>
+                    <input type='radio' name='ladder-stats-tab' id='ls-run' value='run' checked />
+                    <label htmlFor='ls-run'>Runtime</label>
+                  </li>
+                  {' — '}
+                  <li>
+                    <input type='radio' name='ladder-stats-tab' id='ls-records' value='records' />
+                    <label htmlFor='ls-records'>Records</label>
+                  </li>
+                </>
+              )}
+            </ul>
+          </nav>
+
+          {isPools && (
+            <>
               <div data-stats-pane='fam'>
                 {renderFamiliarityTable(data.familiarity ?? [], data.expectedOwnPercent)}
               </div>
@@ -2665,13 +3300,14 @@ export function renderLadderSection(data: LadderData): util.Child {
                   data.generatedAt
                 )}
               </div>
-              <div data-stats-pane='run' className='hide'>
-                {renderLadderRuntimeTable(data.agents)}
-              </div>
             </>
-          ) : (
-            renderLadderRuntimeTable(data.agents)
           )}
+          <div data-stats-pane='run' className={isPools ? 'hide' : undefined}>
+            {renderLadderRuntimeTable(data.agents)}
+          </div>
+          <div data-stats-pane='records' className='hide'>
+            {renderLadderRecordsPane(data.records, data.highlights)}
+          </div>
           <script>{util.raw(bundleClient('client-ladder-stats'))}</script>
         </div>
       </details>
@@ -2855,7 +3491,7 @@ export function renderArenaPage(opts: {
   restarting?: boolean;
 }): string {
   const {data, renderer, style, liveTournament, restarting} = opts;
-  const clientPayload = {
+  const clientPayload: statsUi.ArenaStatsPayload = {
     rankedMaxSe: RANKED_MAX_SE,
     ladders: data.ladders.map((l, idx) => ({
       slot: l.slot,
@@ -2864,6 +3500,8 @@ export function renderArenaPage(opts: {
     })),
     daily: data.daily,
     agentsByScope: data.agentsByScope,
+    recordsByScope: data.recordsByScope,
+    highlightsByScope: data.highlightsByScope,
   };
   const safeJson = util.safeJson(clientPayload);
 
@@ -3118,31 +3756,95 @@ export function renderArenaPage(opts: {
         </section>
       )}
 
+      {(data.highlightsByScope.all?.length ?? 0) > 0 && (
+        <section id='records'>
+          <div className='section-head'>
+            <h3><a href='#records' className='subtle'>Records</a></h3>
+            <nav className='inline-nav' aria-label='Match records ladder filter'>
+              <ul>
+                <li>
+                  <input type='radio' name='record-scope' id='rs-all' value='all' checked />
+                  <label htmlFor='rs-all'>All</label>
+                </li>
+                {data.ladders.map(l => (
+                  <>
+                    {' — '}
+                    <li>
+                      <input
+                        type='radio'
+                        name='record-scope'
+                        id={`rs-${l.slot}`}
+                        value={l.slot}
+                      />
+                      <label htmlFor={`rs-${l.slot}`}>{l.name}</label>
+                    </li>
+                  </>
+                ))}
+              </ul>
+            </nav>
+          </div>
+          <div className='table-wrap'>
+            <table className='standings-table'>
+              <thead>
+                <tr>
+                  <th>Record</th>
+                  <th className='num'>Value</th>
+                  <th>Match / Pair</th>
+                  <th className='num records-hide-sm' id='records-last-col'>Ladder</th>
+                </tr>
+              </thead>
+              <tbody id='stats-records-body'>
+                {statsUi.renderMatchRecordsRowsNode({
+                  highlights: clientPayload.highlightsByScope.all ?? [],
+                  showLadder: true,
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
       <section id='agents'>
         <div className='section-head'>
           <h3><a href='#agents' className='subtle'>Agents</a></h3>
-          <nav className='inline-nav' aria-label='Agent stats ladder filter'>
-            <ul>
-              <li>
-                <input type='radio' name='agent-scope' id='as-all' value='all' checked />
-                <label htmlFor='as-all'>All</label>
-              </li>
-              {data.ladders.map(l => (
-                <>
-                  {' — '}
-                  <li>
-                    <input
-                      type='radio'
-                      name='agent-scope'
-                      id={`as-${l.slot}`}
-                      value={l.slot}
-                    />
-                    <label htmlFor={`as-${l.slot}`}>{l.name}</label>
-                  </li>
-                </>
-              ))}
-            </ul>
-          </nav>
+          <div className='stats-controls'>
+            <nav className='inline-nav' aria-label='Agent stats view'>
+              <ul>
+                <li>
+                  <input type='radio' name='agent-view' id='av-compute' value='compute' checked />
+                  <label htmlFor='av-compute'>Compute</label>
+                </li>
+                {' — '}
+                <li>
+                  <input type='radio' name='agent-view' id='av-records' value='records' />
+                  <label htmlFor='av-records'>Records</label>
+                </li>
+              </ul>
+            </nav>
+            <span className='muted' aria-hidden='true'>·</span>
+            <nav className='inline-nav' aria-label='Agent stats ladder filter'>
+              <ul>
+                <li>
+                  <input type='radio' name='agent-scope' id='as-all' value='all' checked />
+                  <label htmlFor='as-all'>All</label>
+                </li>
+                {data.ladders.map(l => (
+                  <>
+                    {' — '}
+                    <li>
+                      <input
+                        type='radio'
+                        name='agent-scope'
+                        id={`as-${l.slot}`}
+                        value={l.slot}
+                      />
+                      <label htmlFor={`as-${l.slot}`}>{l.name}</label>
+                    </li>
+                  </>
+                ))}
+              </ul>
+            </nav>
+          </div>
         </div>
         <figure
           className='chart hide'
@@ -3152,7 +3854,7 @@ export function renderArenaPage(opts: {
             'dashed line marks Pareto frontier'
           }
         />
-        <div className='table-wrap'>
+        <div className='table-wrap' id='stats-agents-compute'>
           <table className='standings-table stats-table'>
             <thead>
               <tr>
@@ -3219,6 +3921,77 @@ export function renderArenaPage(opts: {
                 sortKey: 'elo',
                 sortDir: -1,
                 rankedMaxSe: RANKED_MAX_SE,
+              })}
+            </tbody>
+          </table>
+        </div>
+        <div className='table-wrap hide' id='stats-agents-records'>
+          <table className='standings-table stats-table'>
+            <thead>
+              <tr>
+                <th className='sortable' data-rec-sort='name'>Agent</th>
+                <th className='records-hide-sm' id='rec-ladder-th'>Ladder</th>
+                <th
+                  className='num sortable'
+                  data-rec-sort='peakElo'
+                  title='Peak non-provisional MAP Elo'
+                >
+                  Peak Elo
+                </th>
+                <th
+                  className='num sortable records-hide-sm'
+                  data-rec-sort='bestRank'
+                  title='Best official non-provisional rank'
+                >
+                  Best #
+                </th>
+                <th
+                  className='num sortable'
+                  data-rec-sort='top1MaxSeconds'
+                  title='Longest continuous time held at #1'
+                >
+                  #1 Reign
+                </th>
+                <th
+                  className='num sortable'
+                  data-rec-sort='maxUnbeatenStreak'
+                  title='Longest consecutive unbeaten streak (W or T)'
+                >
+                  Unbeaten
+                </th>
+                <th
+                  className='num sortable'
+                  data-rec-sort='maxWinStreak'
+                  title='Longest consecutive outright win streak'
+                >
+                  Win
+                </th>
+                <th
+                  className='num sortable records-hide-sm'
+                  data-rec-sort='maxWinlessStreak'
+                  title='Longest consecutive winless streak (L or T)'
+                >
+                  Winless
+                </th>
+                <th
+                  className='num sortable records-hide-sm'
+                  data-rec-sort='maxLossStreak'
+                  title='Longest consecutive outright loss streak'
+                >
+                  Loss
+                </th>
+                <th className='num sortable records-hide-sm' data-rec-sort='matches'>
+                  Matches
+                </th>
+              </tr>
+            </thead>
+            <tbody id='stats-agent-records-body'>
+              {statsUi.renderAgentRecordRowsNode({
+                rows: clientPayload.recordsByScope.all ?? [],
+                sortKey: 'peakElo',
+                sortDir: -1,
+                showLadder: true,
+                includeMatches: true,
               })}
             </tbody>
           </table>

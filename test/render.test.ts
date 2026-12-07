@@ -2018,6 +2018,8 @@ describe('ladder match Elo deltas and stats routes', () => {
     expect(html).toContain('id="throughput-svg"');
     expect(html).toContain('id="scatter-svg"');
     expect(html).toContain('id="stats-ladders-table"');
+    expect(html).toContain('id="records"');
+    expect(html).toContain('id="av-records"');
   });
 
   test('formats unbeaten (U), winless (N), and pure-tie (T) compact streaks with tooltips', () => {
