@@ -192,41 +192,42 @@ interface LadderLink {
   name: string;
 }
 
+function peakTip(
+  label: string,
+  version: string | undefined,
+  epoch: number | undefined
+) {
+  if (version) {
+    return util.localizedTitle([
+      epoch !== undefined
+        ? {prefix: `${label} achieved on ${version} · `, epoch, format: 'date'}
+        : `${label} achieved on ${version}`,
+    ]);
+  }
+  return epoch !== undefined
+    ? util.localizedTitle([{prefix: `${label} achieved `, epoch, format: 'date'}])
+    : {};
+}
+
 function formatPeakRowHtml(opts: {
   bestRank?: number;
   bestRankAt?: number;
+  bestRankVersion?: string;
   maxElo: number;
   maxEloSe: number;
   maxEloAt?: number;
   maxEloVersion?: string;
   maxGxe: number;
   maxGxeAt?: number;
+  maxGxeVersion?: string;
 }): string {
   const pCi = Math.round(1.96 * opts.maxEloSe);
   const pGxe = opts.maxGxe.toFixed(1);
-  const rankTip = opts.bestRank !== undefined && opts.bestRankAt !== undefined
-    ? util.localizedTitle([
-      {prefix: `Best rank #${opts.bestRank} achieved `, epoch: opts.bestRankAt, format: 'date'},
-    ])
+  const rankTip = opts.bestRank !== undefined
+    ? peakTip(`Best rank #${opts.bestRank}`, opts.bestRankVersion, opts.bestRankAt)
     : {};
-  const eloParts: util.LocalizedTitlePart[] = [];
-  if (opts.maxEloVersion) {
-    eloParts.push(
-      opts.maxEloAt !== undefined
-        ? {
-          prefix: `Peak Elo achieved on ${opts.maxEloVersion} · `,
-          epoch: opts.maxEloAt,
-          format: 'date',
-        }
-        : `Peak Elo achieved on ${opts.maxEloVersion}`
-    );
-  } else if (opts.maxEloAt !== undefined) {
-    eloParts.push({prefix: 'Peak Elo achieved ', epoch: opts.maxEloAt, format: 'date'});
-  }
-  const eloTip = util.localizedTitle(eloParts);
-  const gxeTip = opts.maxGxeAt !== undefined
-    ? util.localizedTitle([{prefix: 'Peak GXE achieved ', epoch: opts.maxGxeAt, format: 'date'}])
-    : {};
+  const eloTip = peakTip('Peak Elo', opts.maxEloVersion, opts.maxEloAt);
+  const gxeTip = peakTip('Peak GXE', opts.maxGxeVersion, opts.maxGxeAt);
   return String(
     <tr>
       <td {...rankTip}>
@@ -246,14 +247,12 @@ function formatPeakRowHtml(opts: {
       </td>
       <td className='center' {...eloTip}>
         <strong>{Math.round(opts.maxElo)}</strong> <span className='muted'>±{pCi}</span>
-        {opts.maxEloVersion ? (
-          <span className='muted peak-meta'> · <code>{opts.maxEloVersion}</code></span>
-        ) : opts.maxEloAt !== undefined ? (
+        {opts.maxEloAt !== undefined && (
           <span className='muted peak-meta'>
             {' · '}
             <util.Time epoch={opts.maxEloAt} format='date' />
           </span>
-        ) : undefined}
+        )}
       </td>
       <td className='num' {...gxeTip}>
         <strong>{pGxe}%</strong>
@@ -454,18 +453,32 @@ function buildAllVersionsDynamicStats(
 
   let peak = base.peak;
   if (familyStats?.maxElo !== undefined) {
+    const bestRankVersion = familyStats.bestRank !== undefined
+      ? (entries.find(
+        e => e.bestRank === familyStats.bestRank && e.bestRankAt === familyStats.bestRankAt
+      ) ?? entries.find(e => e.bestRank === familyStats.bestRank))?.version
+      : undefined;
     const maxEloVersion = familyStats.maxEloVersionId !== undefined
       ? entries.find(e => e.versionId === familyStats.maxEloVersionId)?.version
+      : undefined;
+    const maxGxeVersion = familyStats.maxGxe !== undefined
+      ? (entries.find(
+        e => e.maxGxeAt !== undefined && e.maxGxeAt === familyStats.maxGxeAt
+      ) ?? entries
+        .filter(e => e.maxGxe !== undefined)
+        .sort((a, b) => (b.maxGxe ?? -1) - (a.maxGxe ?? -1))[0])?.version
       : undefined;
     peak = formatPeakRowHtml({
       bestRank: familyStats.bestRank,
       bestRankAt: familyStats.bestRankAt,
+      bestRankVersion,
       maxElo: familyStats.maxElo,
       maxEloSe: familyStats.maxEloSe ?? rep.se,
       maxEloAt: familyStats.maxEloAt,
       maxEloVersion,
       maxGxe: familyStats.maxGxe ?? rep.gxe,
       maxGxeAt: familyStats.maxGxeAt,
+      maxGxeVersion,
     });
   }
 

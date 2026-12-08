@@ -1013,9 +1013,12 @@ describe('populated Arena leaderboard views', () => {
 
   test('renders career peak tooltips across all-versions or single-version views', async () => {
     const foulProfileHtml = await h.getText('/projects/foul-play/');
-    expect(foulProfileHtml).toContain('Best rank #1 achieved ');
+    expect(foulProfileHtml).toContain('Best rank #1 achieved on ');
     expect(foulProfileHtml).toContain('Peak Elo achieved on ');
-    expect(foulProfileHtml).toContain('Peak GXE achieved ');
+    expect(foulProfileHtml).toContain('Peak GXE achieved on ');
+    // Peak Elo cell renders the date inline (not a <code> version tag).
+    const peakTbody = /<tbody id="peak-tbody">([\s\S]*?)<\/tbody>/.exec(foulProfileHtml)?.[1] ?? '';
+    expect(peakTbody).not.toContain('<code>');
     // Single-version dynamic stats omit the `on <version>` suffix in their Peak Elo tooltip.
     expect(foulProfileHtml).toContain('Peak Elo achieved {0:date}');
   });
