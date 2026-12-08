@@ -110,6 +110,10 @@ faq:
       _Olympus Mons_, the colloquial name for the **pkmn.ai** [arena](<https://pkmn.ai/arena>)
       featuring battles on sandboxed, dedicated hardware and ladders which utilize blind-pair
       matches to eliminate team variance.
+  quickstart:
+    aliases: [getting started, resources]
+    answer: |
+      [pkmn.ai/wiki/getting-started](<https://pkmn.ai/wiki/getting-started>)
   release:
     aliases: [rr]
     answer: |
@@ -131,12 +135,6 @@ faq:
       archives and a logs API. On the **pkmn.ai** [arena](<https://pkmn.ai/arena>), random ladders
       and tournaments publish public logs, VGC ladders publish logs once rotated out, and all
       other ladders never publish logs.
-  research:
-    aliases: [papers, literature, resources, getting started]
-    answer: |
-      Start with [pkmn.ai/research](<https://pkmn.ai/research>) for papers and literature,
-      [pkmn.ai/projects](<https://pkmn.ai/projects>) for existing agents and engines, and
-      [pkmn.ai/glossary](<https://pkmn.ai/glossary>) for terminology.
   roles:
     aliases: [blue, yellow, red]
     answer: |
