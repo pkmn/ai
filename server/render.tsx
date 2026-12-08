@@ -2402,14 +2402,7 @@ function renderArenaHubHtml(opts: {
       <section id='ladders'>
         <h2><a href='#ladders' className='subtle'>Ladders</a></h2>
         <div className='table-wrap'>
-          <table className='standings-table hub-ladders'>
-            <colgroup>
-              <col className='col-ladder' />
-              <col className='col-leader' />
-              <col className='col-entrants' />
-              <col className='col-matches' />
-              <col className='col-last' />
-            </colgroup>
+          <table className='standings-table'>
             <thead>
               <tr>
                 <th>Ladder</th>
