@@ -2040,6 +2040,8 @@ describe('stats computation', () => {
       expect(ladderHtml).toContain('Biggest Upset');
       expect(ladderHtml).toContain('href="/arena/battles/#rby-upset"');
       expect(ladderHtml).not.toContain('def.');
+      const pane = ladderHtml.slice(ladderHtml.indexOf('data-stats-pane="records"'));
+      expect(pane.indexOf('Biggest Upset')).toBeLessThan(pane.indexOf('Peak Elo'));
     } finally {
       f.close();
     }
@@ -2064,8 +2066,8 @@ describe('stats computation', () => {
       expect(arenaHtml).toContain('id="av-records"');
       expect(arenaHtml).toContain('id="stats-agents-records"');
       expect(arenaHtml).not.toContain('name="record-scope"');
-      expect(arenaHtml.indexOf('id="stats-agents-records"')).toBeLessThan(
-        arenaHtml.indexOf('id="stats-match-records"')
+      expect(arenaHtml.indexOf('id="stats-match-records"')).toBeLessThan(
+        arenaHtml.indexOf('id="stats-agents-records"')
       );
     } finally {
       f.close();

@@ -3116,6 +3116,24 @@ function renderLadderRecordsPane(
   const hasActive = records.some(r => r.active ?? true);
   return (
     <div className='records-stack'>
+      {highlights.length > 0 && (
+        <div className='table-wrap'>
+          <table className='standings-table'>
+            <thead>
+              <tr>
+                <th>Record</th>
+                <th className='num'>Value</th>
+                <th>Match / Pair</th>
+                <th className='num records-hide-sm'>Date</th>
+              </tr>
+            </thead>
+            <tbody>
+              {statsUi.renderMatchRecordsRowsNode({highlights})}
+            </tbody>
+          </table>
+        </div>
+      )}
+
       <div className='table-wrap'>
         <table className='standings-table stats-table'>
           <thead>
@@ -3195,24 +3213,6 @@ function renderLadderRecordsPane(
           </tbody>
         </table>
       </div>
-
-      {highlights.length > 0 && (
-        <div className='table-wrap'>
-          <table className='standings-table'>
-            <thead>
-              <tr>
-                <th>Record</th>
-                <th className='num'>Value</th>
-                <th>Match / Pair</th>
-                <th className='num records-hide-sm'>Date</th>
-              </tr>
-            </thead>
-            <tbody>
-              {statsUi.renderMatchRecordsRowsNode({highlights})}
-            </tbody>
-          </table>
-        </div>
-      )}
     </div>
   );
 }
@@ -3905,6 +3905,29 @@ export function renderArenaPage(opts: {
           </table>
         </div>
         <div className='records-stack hide' id='records'>
+          <div
+            className={(clientPayload.highlightsByScope.all?.length ?? 0) > 0
+              ? 'table-wrap'
+              : 'table-wrap hide'}
+            id='stats-match-records'
+          >
+            <table className='standings-table'>
+              <thead>
+                <tr>
+                  <th>Record</th>
+                  <th className='num'>Value</th>
+                  <th>Match / Pair</th>
+                  <th className='num records-hide-sm' id='records-last-col'>Ladder</th>
+                </tr>
+              </thead>
+              <tbody id='stats-records-body'>
+                {statsUi.renderMatchRecordsRowsNode({
+                  highlights: clientPayload.highlightsByScope.all ?? [],
+                  showLadder: true,
+                })}
+              </tbody>
+            </table>
+          </div>
           <div className='table-wrap' id='stats-agents-records'>
             <table className='standings-table stats-table'>
               <thead>
@@ -3972,29 +3995,6 @@ export function renderArenaPage(opts: {
                   sortDir: -1,
                   showLadder: true,
                   includeMatches: true,
-                })}
-              </tbody>
-            </table>
-          </div>
-          <div
-            className={(clientPayload.highlightsByScope.all?.length ?? 0) > 0
-              ? 'table-wrap'
-              : 'table-wrap hide'}
-            id='stats-match-records'
-          >
-            <table className='standings-table'>
-              <thead>
-                <tr>
-                  <th>Record</th>
-                  <th className='num'>Value</th>
-                  <th>Match / Pair</th>
-                  <th className='num records-hide-sm' id='records-last-col'>Ladder</th>
-                </tr>
-              </thead>
-              <tbody id='stats-records-body'>
-                {statsUi.renderMatchRecordsRowsNode({
-                  highlights: clientPayload.highlightsByScope.all ?? [],
-                  showLadder: true,
                 })}
               </tbody>
             </table>
