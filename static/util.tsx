@@ -33,7 +33,9 @@ export {
   formatUtcDateTime,
   formatUtcTimestamp,
   localizedTitle,
+  localizedTitleFromText,
   parsePoolTeamLabel,
+  parseUtcTextParts,
   renderSpeciesMinispriteNodes,
   renderSpeciesMinisprites,
   speciesToMinispriteAbbr,
@@ -290,54 +292,22 @@ export function copyFileAtomic(srcPath: string, destPath: string) {
   }
 }
 
-const UTC_TEXT_RE = /\b(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})(?::(\d{2}))? UTC\b/g;
-
-function parseUtcTextMatch(m: RegExpExecArray): {epoch: number; format: 'datetime' | 'timestamp'} {
-  const epoch = Math.floor(Date.UTC(
-    Number(m[1]),
-    Number(m[2]) - 1,
-    Number(m[3]),
-    Number(m[4]),
-    Number(m[5]),
-    m[6] ? Number(m[6]) : 0
-  ) / 1000);
-  return {epoch, format: m[6] ? 'timestamp' : 'datetime'};
-}
-
 // Splits plain prose containing server-formatted `YYYY-MM-DD HH:MM[:SS] UTC` timestamps into text
 // segments and `<Time>` elements so client-side localization converts them to the viewer's zone.
 export function renderLocalizedText(text: string): Child {
-  UTC_TEXT_RE.lastIndex = 0;
-  let m = UTC_TEXT_RE.exec(text);
-  if (!m) return text;
+  const parts = fmt.parseUtcTextParts(text);
+  if (parts.length === 1 && typeof parts[0] === 'string') return text;
   const out: Child[] = [];
-  let cursor = 0;
-  while (m) {
-    if (m.index > cursor) out.push(text.slice(cursor, m.index));
-    const parsed = parseUtcTextMatch(m);
-    out.push(<fmt.Time epoch={parsed.epoch} format={parsed.format} />);
-    cursor = m.index + m[0].length;
-    m = UTC_TEXT_RE.exec(text);
+  for (const part of parts) {
+    if (typeof part === 'string') {
+      out.push(part);
+    } else {
+      if (part.prefix) out.push(part.prefix);
+      out.push(<fmt.Time epoch={part.epoch} format={part.format} />);
+      if (part.suffix) out.push(part.suffix);
+    }
   }
-  if (cursor < text.length) out.push(text.slice(cursor));
   return out;
-}
-
-export function localizedTitleFromText(text: string): fmt.LocalizedTitleAttrs {
-  UTC_TEXT_RE.lastIndex = 0;
-  let m = UTC_TEXT_RE.exec(text);
-  if (!m) return {title: text};
-  const parts: fmt.LocalizedTitlePart[] = [];
-  let cursor = 0;
-  while (m) {
-    const prefix = text.slice(cursor, m.index);
-    const parsed = parseUtcTextMatch(m);
-    parts.push({prefix, epoch: parsed.epoch, format: parsed.format});
-    cursor = m.index + m[0].length;
-    m = UTC_TEXT_RE.exec(text);
-  }
-  if (cursor < text.length) parts.push(text.slice(cursor));
-  return fmt.localizedTitle(parts, '') as fmt.LocalizedTitleAttrs;
 }
 
 const CONNECTIVITY_CODES = new Set([

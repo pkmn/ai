@@ -218,6 +218,38 @@ export function localizedTitle(
   };
 }
 
+const UTC_TEXT_RE = /\b(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})(?::(\d{2}))? UTC\b/g;
+
+export function parseUtcTextParts(text: string): LocalizedTitlePart[] {
+  UTC_TEXT_RE.lastIndex = 0;
+  let m = UTC_TEXT_RE.exec(text);
+  if (!m) return [text];
+  const parts: LocalizedTitlePart[] = [];
+  let cursor = 0;
+  while (m) {
+    const prefix = text.slice(cursor, m.index);
+    const epoch = Math.floor(Date.UTC(
+      Number(m[1]),
+      Number(m[2]) - 1,
+      Number(m[3]),
+      Number(m[4]),
+      Number(m[5]),
+      m[6] ? Number(m[6]) : 0
+    ) / 1000);
+    parts.push({prefix, epoch, format: m[6] ? 'timestamp' : 'datetime'});
+    cursor = m.index + m[0].length;
+    m = UTC_TEXT_RE.exec(text);
+  }
+  if (cursor < text.length) parts.push(text.slice(cursor));
+  return parts;
+}
+
+export function localizedTitleFromText(text: string): LocalizedTitleAttrs {
+  const parts = parseUtcTextParts(text);
+  if (parts.length === 1 && typeof parts[0] === 'string') return {title: text};
+  return localizedTitle(parts, '') as LocalizedTitleAttrs;
+}
+
 export interface TimeProps {
   epoch: number;
   format?: TimeFormat;
