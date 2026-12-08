@@ -46,6 +46,11 @@ main img {
   font-size: 0.9em;
 }
 
+.wiki-content li > ul,
+.wiki-content li > ol {
+  margin: 0;
+}
+
 #projects > h2 {
   margin: 0.33em 0;
   font-size: 2em;

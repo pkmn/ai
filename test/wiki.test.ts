@@ -262,6 +262,27 @@ describe('wiki helpers', () => {
     expect(html).not.toMatch(/[\u2610\u2611\u21a9]/);
   });
 
+  test('renderDjot unwraps direct paragraphs inside tight nested list items', () => {
+    const tight = wiki.renderDjot([
+      '- parent',
+      '',
+      '  - child',
+      '',
+      '- sibling',
+    ].join('\n'));
+    expect(tight).not.toContain('<p>');
+    expect(tight).toContain('<li>\nparent\n<ul>\n<li>child</li>\n</ul>\n</li>');
+    expect(tight).toContain('<li>sibling</li>');
+
+    const loose = wiki.renderDjot([
+      '- first',
+      '',
+      '- second',
+    ].join('\n'));
+    expect(loose).toContain('<li>\n<p>first</p>\n</li>');
+    expect(loose).toContain('<li>\n<p>second</p>\n</li>');
+  });
+
   test('renderDjot renders GFM-style tables with inline formatting', () => {
     const raw = [
       '| Move | Accuracy |',

@@ -610,8 +610,15 @@ export function renderDjot(rawText: string, save?: {title?: string; summary?: st
   };
 
   const renderListItemBlocks = (blocks: djot.Block[], tight: boolean, depth: number): string => {
-    if (tight && blocks.length === 1 && blocks[0].tag === 'para') {
-      return renderInlines(blocks[0].children, depth);
+    if (tight) {
+      if (blocks.length === 1 && blocks[0].tag === 'para') {
+        return renderInlines(blocks[0].children, depth);
+      }
+      return `\n${blocks.map(b => (
+        b.tag === 'para'
+          ? `${renderInlines(b.children, depth + 1)}\n`
+          : renderBlock(b, undefined, depth)
+      )).join('')}`;
     }
     return `\n${renderBlocks(blocks, undefined, depth)}`;
   };
