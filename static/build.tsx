@@ -390,9 +390,9 @@ const SITE_MENU_PRIMARY: readonly SiteMenuItem[] = [
     match: p => p === '/projects' || p.startsWith('/projects/'),
   },
   {
-    href: '/rules/',
+    href: '/arena/rules/',
     label: 'Rules',
-    match: p => p === '/rules',
+    match: p => p === '/arena/rules',
   },
 ];
 
@@ -563,8 +563,12 @@ export function syncStaticLiveBanner(
       const rel = relDir ? `${relDir}/${entry.name}` : entry.name;
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) {
+        if (rel === 'arena') {
+          const rulesDir = path.join(full, 'rules');
+          if (nodeFs.existsSync(rulesDir)) visitDir(rulesDir, 'arena/rules');
+          continue;
+        }
         if (
-          rel === 'arena' ||
           rel === 'api' ||
           rel === 'chat' ||
           rel === 'account' ||
@@ -870,7 +874,7 @@ const build = async (rebuild?: boolean) => {
 
   let actual = fs.list(PUBLIC);
   let expected = new Set([
-    'projects', 'research', 'concepts', 'glossary', 'rules', 'release', 'chat', 'arena',
+    'projects', 'research', 'concepts', 'glossary', 'release', 'chat', 'arena',
     'account', 'wiki', 'background', 'index.html', 'favicon.svg',
     'cc.svg', 'by.svg', 'sa.svg', 'projects.bib', 'research.bib', 'llms.txt', 'robots.txt',
   ]);
@@ -1008,6 +1012,7 @@ const build = async (rebuild?: boolean) => {
           rel === 'battles/index.html' ||
           rel === 'stats/index.html' ||
           rel === 'survey/index.html' ||
+          rel === 'rules/index.html' ||
           ALL_SLOTS.some(slot => rel === `ladders/${slot}/index.html`) ||
           (runningTournament !== undefined &&
             rel === `tournaments/${runningTournament.id}/index.html`) ||
@@ -1017,7 +1022,7 @@ const build = async (rebuild?: boolean) => {
     };
     pruneArena(path.join(PUBLIC, 'arena'), '');
 
-    const pages: {[page: string]: {title: string; description: string}} = {
+    const pages: {[page: string]: {title: string; description: string; out?: string}} = {
       background: {
         title: 'Background',
         description:
@@ -1029,6 +1034,7 @@ const build = async (rebuild?: boolean) => {
         description:
           'Rules, qualification criteria, hardware limits, and subprocess protocol specification ' +
           'for the pkmn.ai competitive Pokémon AI Arena.',
+        out: 'arena/rules',
       },
       release: {
         title: 'Responsible Release',
@@ -1037,7 +1043,8 @@ const build = async (rebuild?: boolean) => {
           'datasets, and Pokémon Showdown integrations.',
       },
     };
-    for (const [page, {title, description}] of Object.entries(pages)) {
+    for (const [page, {title, description, out}] of Object.entries(pages)) {
+      const target = out ?? page;
       const file = path.join(STATIC, `${page}.dj`);
       const citation = page === 'background' ? cite(title, fs.stat(file).mtime) : '';
       const rendered = site.html.render(fs.read(file));
@@ -1045,8 +1052,11 @@ const build = async (rebuild?: boolean) => {
         ? rendered.replaceAll('href="/llms.txt/"', 'href="/llms.txt"')
         : rendered;
       const wip = page === 'background';
-      renderer.create(page, {
-        path: `/${page}/`,
+      const heading = page === 'rules'
+        ? <a href='/arena/' className='subtle'>{title}</a>
+        : title;
+      renderer.create(target, {
+        path: `/${target}/`,
         style: page === 'release' ? `
           span.email b { display: none; }
           span.email { font-family: monospace; }
@@ -1055,7 +1065,7 @@ const build = async (rebuild?: boolean) => {
       ` : page === 'background' ? style : '',
         title: `${title} | pkmn.ai`,
         description,
-        header: header(title, wip),
+        header: header(heading, wip),
         noindex: wip,
         content: <>{raw(body)}{raw(citation)}</>,
       });

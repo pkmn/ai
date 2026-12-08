@@ -532,7 +532,7 @@ function renderStagedInfoNotice(status?: util.InfoStatus): util.Child {
         <code>policy</code> (kept private), and any other search stats your agent can report (
         <code>depth</code>, <code>seldepth</code>, <code>nodes</code>, <code>nps</code>) before
         activating to improve spectating and aid anti-cheat (
-        <a href='/rules/#Protocol'>protocol</a>).
+        <a href='/arena/rules/#Protocol'>protocol</a>).
       </div>
     );
   }
@@ -544,7 +544,7 @@ function renderStagedInfoNotice(status?: util.InfoStatus): util.Child {
       with <code>win</code> probability, <code>policy</code> (kept private), and any other search
       stats your agent can report (<code>depth</code>, <code>seldepth</code>,{' '}
       <code>nodes</code>, <code>nps</code>) before activating to improve spectating and aid
-      anti-cheat (<a href='/rules/#Protocol'>protocol</a>).
+      anti-cheat (<a href='/arena/rules/#Protocol'>protocol</a>).
     </div>
   );
 }
@@ -1227,7 +1227,7 @@ export function renderAccountPage(opts: {
       <section id='submission'>
         <div className='section-head'>
           <h2><a href='#submission' className='subtle'>Submission</a></h2>
-          <a href='/rules/#Submission' className='section-link'>Rules</a>
+          <a href='/arena/rules/#Submission' className='section-link'>Rules</a>
         </div>
         <form
           id='submission-form'

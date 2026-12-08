@@ -3231,14 +3231,38 @@ describe('createServerApp production HTTP hardening', () => {
   });
 
   test('redirects static HTML directories without trailing slash', async () => {
-    fs.mkdirSync(path.join(tmpDir, 'rules'), {recursive: true});
-    fs.writeFileSync(path.join(tmpDir, 'rules', 'index.html'), '<html></html>', 'utf8');
+    fs.mkdirSync(path.join(tmpDir, 'release'), {recursive: true});
+    fs.writeFileSync(path.join(tmpDir, 'release', 'index.html'), '<html></html>', 'utf8');
     const handle = createServerApp({db, publicDir: tmpDir, enableDiscord: false});
     const srv = await startTestServer(handle.app);
     try {
-      const res = await fetch(`${srv.baseUrl}/rules?v=1`, {redirect: 'manual'});
+      const res = await fetch(`${srv.baseUrl}/release?v=1`, {redirect: 'manual'});
       expect(res.status).toBe(301);
-      expect(res.headers.get('location')).toBe('/rules/?v=1');
+      expect(res.headers.get('location')).toBe('/release/?v=1');
+    } finally {
+      handle.close();
+      await srv.close();
+    }
+  });
+
+  test('redirects legacy /rules paths permanently to /arena/rules/', async () => {
+    fs.mkdirSync(path.join(tmpDir, 'arena', 'rules'), {recursive: true});
+    fs.writeFileSync(
+      path.join(tmpDir, 'arena', 'rules', 'index.html'),
+      '<html><body>Rules</body></html>',
+      'utf8'
+    );
+    const handle = createServerApp({db, publicDir: tmpDir, enableDiscord: false});
+    const srv = await startTestServer(handle.app);
+    try {
+      for (const oldPath of ['/rules', '/rules/', '/rules/index.html']) {
+        const res = await fetch(`${srv.baseUrl}${oldPath}?v=1`, {redirect: 'manual'});
+        expect(res.status).toBe(301);
+        expect(res.headers.get('location')).toBe('/arena/rules/?v=1');
+      }
+      const res = await fetch(`${srv.baseUrl}/arena/rules/`);
+      expect(res.status).toBe(200);
+      expect(await res.text()).toContain('Rules');
     } finally {
       handle.close();
       await srv.close();
@@ -3289,8 +3313,8 @@ describe('createServerApp production HTTP hardening', () => {
 
   test('canonicalizes protocol-relative directory redirects in static HTML', async () => {
     fs.writeFileSync(path.join(tmpDir, 'index.html'), '<html>home</html>', 'utf8');
-    fs.mkdirSync(path.join(tmpDir, 'rules'), {recursive: true});
-    fs.writeFileSync(path.join(tmpDir, 'rules', 'index.html'), '<html>rules</html>', 'utf8');
+    fs.mkdirSync(path.join(tmpDir, 'release'), {recursive: true});
+    fs.writeFileSync(path.join(tmpDir, 'release', 'index.html'), '<html>release</html>', 'utf8');
     const handle = createServerApp({db, publicDir: tmpDir, enableDiscord: false});
     const srv = await startTestServer(handle.app);
     const port = Number(new URL(srv.baseUrl).port);
@@ -3306,11 +3330,11 @@ describe('createServerApp production HTTP hardening', () => {
     );
     try {
       expect(await rawGet('//evil.com/..')).toEqual({status: 301, location: '/'});
-      expect(await rawGet('//evil.com/../rules?v=1')).toEqual({
+      expect(await rawGet('//evil.com/../release?v=1')).toEqual({
         status: 301,
-        location: '/rules/?v=1',
+        location: '/release/?v=1',
       });
-      expect(await rawGet('//rules')).toEqual({status: 301, location: '/rules/'});
+      expect(await rawGet('//release')).toEqual({status: 301, location: '/release/'});
     } finally {
       handle.close();
       await srv.close();
@@ -3320,8 +3344,8 @@ describe('createServerApp production HTTP hardening', () => {
   test('blocks percent-encoded skip prefixes in static HTML middleware', async () => {
     fs.mkdirSync(path.join(tmpDir, 'private'), {recursive: true});
     fs.writeFileSync(path.join(tmpDir, 'private', 'index.html'), '<html>secret</html>', 'utf8');
-    fs.mkdirSync(path.join(tmpDir, 'rules'), {recursive: true});
-    fs.writeFileSync(path.join(tmpDir, 'rules', 'index.html'), '<html>rules</html>', 'utf8');
+    fs.mkdirSync(path.join(tmpDir, 'release'), {recursive: true});
+    fs.writeFileSync(path.join(tmpDir, 'release', 'index.html'), '<html>release</html>', 'utf8');
     const handle = createServerApp({db, publicDir: tmpDir, enableDiscord: false});
     const srv = await startTestServer(handle.app);
     const port = Number(new URL(srv.baseUrl).port);
@@ -3335,7 +3359,7 @@ describe('createServerApp production HTTP hardening', () => {
     });
     try {
       expect(await rawStatus('/%70rivate/')).toBe(404);
-      expect(await rawStatus('/rules/../private/')).toBe(404);
+      expect(await rawStatus('/release/../private/')).toBe(404);
       expect(await rawStatus('/PRIVATE/')).toBe(404);
     } finally {
       handle.close();
@@ -3345,7 +3369,7 @@ describe('createServerApp production HTTP hardening', () => {
 
   test('blocks dot-segment internal error HTML files in static HTML middleware', async () => {
     fs.writeFileSync(path.join(tmpDir, '404.html'), '<html>static 404</html>', 'utf8');
-    fs.mkdirSync(path.join(tmpDir, 'rules'), {recursive: true});
+    fs.mkdirSync(path.join(tmpDir, 'release'), {recursive: true});
     const handle = createServerApp({db, publicDir: tmpDir, enableDiscord: false});
     const srv = await startTestServer(handle.app);
     const port = Number(new URL(srv.baseUrl).port);
@@ -3359,7 +3383,7 @@ describe('createServerApp production HTTP hardening', () => {
     });
     try {
       expect(await rawStatus('/./404.html')).toBe(404);
-      expect(await rawStatus('/rules/../404.html')).toBe(404);
+      expect(await rawStatus('/release/../404.html')).toBe(404);
     } finally {
       handle.close();
       await srv.close();
@@ -5868,7 +5892,7 @@ describe('nginx & deploy maintenance config', () => {
       'concepts/variants/index.html',
       'glossary/index.html',
       'research/index.html',
-      'rules/index.html',
+      'arena/rules/index.html',
       'release/index.html',
     ]) {
       const html = fs.readFileSync(root('public', rel), 'utf8');
@@ -5899,6 +5923,10 @@ describe('nginx & deploy maintenance config', () => {
     expect(conf).toContain(
       'rewrite ^/(?:papers|agents)$ https://pkmn.ai/projects/ permanent;'
     );
+    expect(conf).toContain(
+      'rewrite ^/rules(?:/(?:index\\.html)?)?$ https://pkmn.ai/arena/rules/ permanent;'
+    );
+    expect(conf).toContain('location ^~ /arena/rules/ {');
   });
 
   test('homepage emits canonical link with Schema.org JSON-LD', () => {

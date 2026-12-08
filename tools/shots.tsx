@@ -747,7 +747,7 @@ export function buildScenarios(wikiSha: string): Scenario[] {
       name: 'rules',
       section: 'static',
       title: 'Rules',
-      path: '/rules/',
+      path: '/arena/rules/',
     },
     {
       name: 'not-found',
@@ -3024,7 +3024,7 @@ function copyStaticPublicHtml(srcPublic: string, dstPublic: string) {
     'glossary',
     'release',
     'research',
-    'rules',
+    'arena/rules',
   ]) {
     const srcDir = path.join(srcPublic, dir);
     if (fs.existsSync(srcDir)) {

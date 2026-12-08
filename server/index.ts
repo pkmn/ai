@@ -202,7 +202,12 @@ export function createStaticHtmlMiddleware(publicDir: string) {
     }
     const rel = path.relative(publicRoot, resolved);
     const canonicalPath = rel ? `/${rel.split(path.sep).join('/')}` : '/';
-    if (STATIC_HTML_SKIP_RE.test(canonicalPath) || STATIC_ERROR_HTML_RE.test(canonicalPath)) {
+    const isStaticArenaPage =
+      canonicalPath === '/arena/rules' || canonicalPath === '/arena/rules/index.html';
+    if (
+      (!isStaticArenaPage && STATIC_HTML_SKIP_RE.test(canonicalPath)) ||
+      STATIC_ERROR_HTML_RE.test(canonicalPath)
+    ) {
       next();
       return;
     }
@@ -344,6 +349,17 @@ export function createServerApp(options: ServerAppOptions): ServerAppHandle {
     }),
   });
   wikiInstance.auth.register(app);
+  app.use((req, res, next) => {
+    if (req.method === 'GET' || req.method === 'HEAD') {
+      const [rawPath, query] = (req.url ?? '/').split('?', 2);
+      if (/^\/rules(?:\/(?:index\.html)?)?$/i.test(rawPath)) {
+        res.writeHead(301, {Location: `/arena/rules/${query ? `?${query}` : ''}`});
+        res.end();
+        return;
+      }
+    }
+    next();
+  });
   app.use(createStaticHtmlMiddleware(publicDir));
   let getArenaLastContactAt = (): number | undefined => undefined;
   let getLiveMatch = (): arena.LiveMatch | undefined => undefined;

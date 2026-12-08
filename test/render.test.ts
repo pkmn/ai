@@ -178,7 +178,8 @@ function seedStaticPublicAssets(tmpPublic: string) {
     }
   }
   for (const dir of [
-    'glossary', 'research', 'concepts', 'rules', 'release', 'background', 'chat', 'account', 'wiki',
+    'glossary', 'research', 'concepts', 'arena/rules', 'release', 'background', 'chat', 'account',
+    'wiki',
   ]) {
     const srcDir = path.join(realPublic, dir);
     if (fs.existsSync(srcDir)) {
@@ -508,7 +509,7 @@ describe('empty Arena SSR views', () => {
   test('renders /arena hub with upcoming ladder placeholders', async () => {
     const arenaHtml = await h.getText('/arena/');
     expect(arenaHtml).toContain('<h1>Arena</h1>');
-    expect(arenaHtml).toContain('href="/rules/"');
+    expect(arenaHtml).toContain('href="/arena/rules/"');
     expect(arenaHtml).toContain('href="/arena/battles/"');
     expect(arenaHtml).toContain('href="/arena/ladders/rby/"');
     expect(arenaHtml).toContain('Upcoming');
@@ -1125,11 +1126,11 @@ describe('populated Arena leaderboard views', () => {
     expect(res.headers.get('location')).toBe('/projects/#eevenator');
   });
 
-  test('emits /llms.txt and links to it without a trailing slash on /rules/', () => {
+  test('emits /llms.txt and links to it without a trailing slash on /arena/rules/', () => {
     const llmsTxt = fs.readFileSync(path.join(tmpPublic, 'llms.txt'), 'utf8');
     expect(llmsTxt).toContain('# pkmn.ai');
 
-    const rulesHtml = fs.readFileSync(path.join(tmpPublic, 'rules', 'index.html'), 'utf8');
+    const rulesHtml = fs.readFileSync(path.join(tmpPublic, 'arena', 'rules', 'index.html'), 'utf8');
     expect(rulesHtml).toContain('href="/llms.txt"');
     expect(rulesHtml).not.toContain('href="/llms.txt/"');
   });
@@ -2988,7 +2989,7 @@ describe('SSR cache invalidation', () => {
       try {
         expect(fs.readFileSync(path.join(tmpPublic, 'index.html'), 'utf8'))
           .toContain('<span>\u25cf LIVE</span> Tournament #2: VGC 2026 Reg M-C OTS BO3');
-        expect(fs.readFileSync(path.join(tmpPublic, 'rules', 'index.html'), 'utf8'))
+        expect(fs.readFileSync(path.join(tmpPublic, 'arena', 'rules', 'index.html'), 'utf8'))
           .toContain('<span>\u25cf LIVE</span> Tournament #2: VGC 2026 Reg M-C OTS BO3');
         expect(fs.readFileSync(path.join(tmpPublic, 'background', 'index.html'), 'utf8'))
           .not.toContain('\u25cf LIVE');
@@ -3144,7 +3145,7 @@ describe('JSON route parity & retired pool archives', () => {
         '/projects',
         '/glossary',
         '/research',
-        '/rules',
+        '/arena/rules',
         '/background',
         '/arena/battles/vgc-retire-01',
       ]) {

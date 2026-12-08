@@ -2220,7 +2220,7 @@ describe('account routes', () => {
       expect(html).toContain('<code>policy</code>');
       expect(html).toContain('spectating');
       expect(html).toContain('anti-cheat');
-      expect(html).toContain('<a href="/rules/#Protocol">protocol</a>');
+      expect(html).toContain('<a href="/arena/rules/#Protocol">protocol</a>');
     });
 
     test('renders encouragement notice for /info telemetry: none on staged review', async () => {
@@ -2231,7 +2231,7 @@ describe('account routes', () => {
       expect(html).toContain('<code>policy</code>');
       expect(html).toContain('spectating');
       expect(html).toContain('anti-cheat');
-      expect(html).toContain('<a href="/rules/#Protocol">protocol</a>');
+      expect(html).toContain('<a href="/arena/rules/#Protocol">protocol</a>');
     });
 
     test('omits staged /info telemetry notice when diagnostics are absent', async () => {
@@ -3332,7 +3332,7 @@ describe('account routes', () => {
       expect(res.status).toBe(200);
       const html = await res.text();
       expect(html.match(/class="account-bar-row"/g)).toHaveLength(2);
-      expect(html).toContain('<a href="/rules/#Submission" class="section-link">Rules</a>');
+      expect(html).toContain('<a href="/arena/rules/#Submission" class="section-link">Rules</a>');
     });
 
     test('withholds provisional rank above SE 30 on /account', async () => {

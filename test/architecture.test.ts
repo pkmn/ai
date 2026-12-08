@@ -382,7 +382,9 @@ describe('repository architecture invariants', () => {
     const addr = (handle.app.server as http.Server).address();
     const port = typeof addr === 'object' && addr ? addr.port : 0;
     try {
-      for (const route of ['/projects.json', '/glossary.json', '/research.json', '/rules.json']) {
+      for (const route of [
+        '/projects.json', '/glossary.json', '/research.json', '/arena/rules.json',
+      ]) {
         const res = await fetch(`http://127.0.0.1:${port}${route}`);
         expect(res.status).toBe(404);
       }

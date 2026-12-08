@@ -2,9 +2,9 @@
 
 > Competitive Pokémon AI evaluation arena. This document is a self-contained reference for coding
 > agents building, optimizing, packaging, and verifying submissions for https://pkmn.ai. In the
-> event of a conflict, https://pkmn.ai/rules/ always takes precedence.
+> event of a conflict, https://pkmn.ai/arena/rules/ always takes precedence.
 
-- Rules & overview: https://pkmn.ai/rules/
+- Rules & overview: https://pkmn.ai/arena/rules/
 - Account & submission portal: https://pkmn.ai/account/
 - Arena hub (ladders & tournaments): https://pkmn.ai/arena/
 - Responsible release policy: https://pkmn.ai/release/

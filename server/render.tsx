@@ -2908,7 +2908,7 @@ export function register(app: polka.Polka, options: Options) {
     '/projects/',
     '/research/',
     '/glossary/',
-    '/rules/',
+    '/arena/rules/',
     '/release/',
     '/concepts/',
     '/concepts/variants/',
