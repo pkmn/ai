@@ -2044,8 +2044,8 @@ describe('ladder match Elo deltas and stats routes', () => {
     expect(u.title).toContain('21 unbeaten / 3 winless');
   });
 
-  test('formats winless (N) compact streaks with tooltips', () => {
-    const n = render.computeStreakDisplay({
+  test('formats slump (S) compact streaks with tooltips', () => {
+    const s = render.computeStreakDisplay({
       matches: 10,
       currentWinStreak: 0,
       currentLossStreak: 0,
@@ -2056,9 +2056,9 @@ describe('ladder match Elo deltas and stats routes', () => {
       maxUnbeatenStreak: 4,
       maxWinlessStreak: 6,
     });
-    expect(n.text).toBe('N6');
-    expect(String(n.node)).toContain('class="no"');
-    expect(n.title).toContain('6 winless');
+    expect(s.text).toBe('S6');
+    expect(String(s.node)).toContain('class="no"');
+    expect(s.title).toContain('6 winless');
   });
 
   test('formats pure-tie (T) compact streaks with tooltips', () => {
@@ -2077,7 +2077,7 @@ describe('ladder match Elo deltas and stats routes', () => {
     expect(t.title).toContain('2 consecutive ties');
   });
 
-  test('orders U/N streak sort values monotonically by displayed streak length', () => {
+  test('orders U/S streak sort values monotonically by displayed streak length', () => {
     const u4 = render.computeStreakDisplay({
       matches: 4,
       currentWinStreak: 0,

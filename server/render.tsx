@@ -474,7 +474,7 @@ export function computeStreakDisplay(s: StreakDisplayInput): {
     };
   }
   if (s.currentWinlessStreak > s.currentUnbeatenStreak) {
-    const t = `N${s.currentWinlessStreak}`;
+    const t = `S${s.currentWinlessStreak}`;
     return {
       text: t,
       node: s.currentWinlessStreak >= 3 ? <span className='no'>{t}</span> : t,
@@ -493,7 +493,7 @@ export function computeStreakDisplay(s: StreakDisplayInput): {
 }
 
 export const STREAK_HEADER_TITLE =
-  'Current match streak: W = wins, L = losses, U = unbeaten (W/T), N = winless (L/T), ' +
+  'Current match streak: W = wins, L = losses, U = unbeaten (W/T), S = slump (winless, L/T), ' +
   'T = pure ties';
 
 export interface AdjacentLosOptions {
