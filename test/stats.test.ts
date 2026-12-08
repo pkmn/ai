@@ -2267,4 +2267,55 @@ describe('stats computation', () => {
       f.close();
     }
   });
+
+  test('omits redundant ladder tags in Arena records tooltip when matching row ladder', () => {
+    const f = seedRecordsFixture();
+    try {
+      const arenaData = stats.computeArena({db: f.db, nowSeconds: NOW});
+      const alphaRec = arenaData.recordsByScope.all.find(r => r.slug === 'alpha')!;
+      expect(alphaRec.ladderName).toBe('RBY');
+      expect(alphaRec.tooltip).not.toContain('(RBY)');
+      expect(alphaRec.tooltip).toContain('10 unbeaten / 1 winless / 7W / 1L');
+    } finally {
+      f.close();
+    }
+  });
+
+  test('marks ongoing record unbeaten streaks with (ongoing) in cell tooltips', () => {
+    const f = createMultiLadderFixture();
+    try {
+      const alpha = f.seed(f.alpha.id, '1.0.0', 'a', ['rby2026'], undefined);
+      const beta = f.seed(f.beta.id, '1.0.0', 'b', ['rby2026'], undefined);
+      f.db.recordCompletedMatch({
+        match: {
+          ...BASE_SIDE,
+          id: 'unb-live-1',
+          ladderId: 'rby2026',
+          p1VersionId: alpha,
+          p2VersionId: beta,
+          seed: '1,2,3,405',
+          game1Outcome: 'W',
+          game2Outcome: 'W',
+          category: 'WW',
+          game1Turns: 15,
+          game2Turns: 18,
+          game1EndReason: 'win',
+          game2EndReason: 'win',
+          completedAt: NOW - 1200,
+        },
+      });
+      const data = stats.computeLadder({
+        db: f.db,
+        ladder: f.db.getLadder('rby2026')!,
+        entries: f.db.getLeaderboardEntries('rby2026'),
+        nowSeconds: NOW,
+      });
+      const alphaRec = data.records.find(r => r.slug === 'alpha')!;
+      expect(alphaRec.tooltip).toContain('1 unbeaten (ongoing)');
+      const html = String(stats.renderLadderSection(data));
+      expect(html).toContain('title="Longest unbeaten streak: 1 (ongoing)"');
+    } finally {
+      f.close();
+    }
+  });
 });

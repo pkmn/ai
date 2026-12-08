@@ -171,17 +171,17 @@ function buildStreaksRowsHtml(s: render.StreakDisplayInput): string {
     <>
       <tr title={tip}>
         <td><strong>Current</strong></td>
-        <td className='num'>{curW}</td>
-        <td className='num'>{curL}</td>
         <td className='num'>{curU}</td>
         <td className='num'>{curN}</td>
+        <td className='num'>{curW}</td>
+        <td className='num'>{curL}</td>
       </tr>
       <tr title={tip}>
         <td><strong>Longest</strong></td>
-        <td className='num'>{s.maxWinStreak}</td>
-        <td className='num'>{s.maxLossStreak}</td>
         <td className='num'>{s.maxUnbeatenStreak}</td>
         <td className='num'>{s.maxWinlessStreak}</td>
+        <td className='num'>{s.maxWinStreak}</td>
+        <td className='num'>{s.maxLossStreak}</td>
       </tr>
     </>
   );
@@ -2490,15 +2490,15 @@ export function renderAgentProfileHtml(opts: {
                 <thead>
                   <tr>
                     <th>Streaks</th>
-                    <th className='num' title='Consecutive outright wins (2–0 or 1.5–0.5)'>Win</th>
-                    <th className='num' title='Consecutive outright losses (0–2 or 0.5–1.5)'>
-                      Loss
-                    </th>
                     <th className='num' title='Consecutive matches without a loss (W or T)'>
                       Unbeaten
                     </th>
                     <th className='num' title='Consecutive matches without a win (L or T)'>
                       Winless
+                    </th>
+                    <th className='num' title='Consecutive outright wins (2–0 or 1.5–0.5)'>Win</th>
+                    <th className='num' title='Consecutive outright losses (0–2 or 0.5–1.5)'>
+                      Loss
                     </th>
                   </tr>
                 </thead>
@@ -2732,15 +2732,15 @@ export function renderAgentProfileHtml(opts: {
               <thead>
                 <tr>
                   <th>Streaks</th>
-                  <th className='num' title='Consecutive outright wins (2–0 or 1.5–0.5)'>Win</th>
-                  <th className='num' title='Consecutive outright losses (0–2 or 0.5–1.5)'>
-                    Loss
-                  </th>
                   <th className='num' title='Consecutive matches without a loss (W or T)'>
                     Unbeaten
                   </th>
                   <th className='num' title='Consecutive matches without a win (L or T)'>
                     Winless
+                  </th>
+                  <th className='num' title='Consecutive outright wins (2–0 or 1.5–0.5)'>Win</th>
+                  <th className='num' title='Consecutive outright losses (0–2 or 0.5–1.5)'>
+                    Loss
                   </th>
                 </tr>
               </thead>

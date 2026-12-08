@@ -426,8 +426,8 @@ export function formatStreakTooltip(s: StreakDisplayInput): string | undefined {
   }
   return (
     `Current: ${cur}${run}\n` +
-    `Longest: ${s.maxWinStreak}W / ${s.maxLossStreak}L · ` +
-    `${s.maxUnbeatenStreak} unbeaten / ${s.maxWinlessStreak} winless`
+    `Longest: ${s.maxUnbeatenStreak} unbeaten / ${s.maxWinlessStreak} winless · ` +
+    `${s.maxWinStreak}W / ${s.maxLossStreak}L`
   );
 }
 

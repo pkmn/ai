@@ -1710,13 +1710,18 @@ function computeLadderAgentRecords(opts: {
     const maxWinStreak = fam?.maxWinStreak ?? 0;
     const maxWinlessStreak = fam?.maxWinlessStreak ?? 0;
     const maxLossStreak = fam?.maxLossStreak ?? 0;
+    const unbeatenLive = maxUnbeatenStreak > 0 && currentUnbeatenStreak === maxUnbeatenStreak;
     const tooltipParts = [
       peakElo !== undefined
         ? `Peak Elo: ${peakElo}${peakEloCi !== undefined ? ` ±${peakEloCi}` : ''}`
         : 'Peak Elo: Provisional',
       fam?.bestRank !== undefined ? `Best Rank: #${fam.bestRank}` : undefined,
-      `Longest streaks: ${maxUnbeatenStreak} unbeaten / ${maxWinStreak}W / ` +
-        `${maxWinlessStreak} winless / ${maxLossStreak}L`,
+      top1MaxSeconds > 0
+        ? `Longest #1 Reign: ${statsUi.formatReignDuration(top1MaxSeconds)}` +
+          `${top1Live ? ' (ongoing)' : ''}`
+        : undefined,
+      `Longest streaks: ${maxUnbeatenStreak} unbeaten${unbeatenLive ? ' (ongoing)' : ''} / ` +
+        `${maxWinlessStreak} winless / ${maxWinStreak}W / ${maxLossStreak}L`,
     ].filter((x): x is string => Boolean(x));
 
     rows.push({
@@ -1759,7 +1764,6 @@ function aggregateArenaAgentRecords(
 ): statsUi.AgentRecordRow[] {
   const byAgent = new Map<number, {
     row: statsUi.AgentRecordRow;
-    peakLadder?: string;
     unbeatenLadder?: string;
     reignLadder?: string;
   }>();
@@ -1775,7 +1779,6 @@ function aggregateArenaAgentRecords(
             ladderSlot: ladder.slot,
             ladderName: ladder.name,
           },
-          peakLadder: r.peakElo !== undefined ? ladder.name : undefined,
           unbeatenLadder: r.maxUnbeatenStreak > 0 ? ladder.name : undefined,
           reignLadder: r.top1MaxSeconds > 0 ? ladder.name : undefined,
         });
@@ -1786,7 +1789,6 @@ function aggregateArenaAgentRecords(
           cur.peakEloCi = r.peakEloCi;
           cur.ladderSlot = ladder.slot;
           cur.ladderName = ladder.name;
-          existing.peakLadder = ladder.name;
         }
         if (r.bestRank !== undefined && (cur.bestRank === undefined || r.bestRank < cur.bestRank)) {
           cur.bestRank = r.bestRank;
@@ -1813,18 +1815,24 @@ function aggregateArenaAgentRecords(
     }
   }
   const out: statsUi.AgentRecordRow[] = [];
-  for (const {row, peakLadder, unbeatenLadder, reignLadder} of byAgent.values()) {
+  for (const {row, unbeatenLadder, reignLadder} of byAgent.values()) {
+    const reignOther = reignLadder && reignLadder !== row.ladderName ? ` (${reignLadder})` : '';
+    const unbeatenOther = unbeatenLadder && unbeatenLadder !== row.ladderName
+      ? ` (${unbeatenLadder})`
+      : '';
+    const unbeatenLive = row.maxUnbeatenStreak > 0 &&
+      row.currentUnbeatenStreak === row.maxUnbeatenStreak;
     const parts = [
       row.peakElo !== undefined
-        ? `Peak Elo: ${row.peakElo}${peakLadder ? ` (${peakLadder})` : ''}`
+        ? `Peak Elo: ${row.peakElo}${row.peakEloCi !== undefined ? ` ±${row.peakEloCi}` : ''}`
         : undefined,
       row.top1MaxSeconds > 0
         ? `Longest #1 Reign: ${statsUi.formatReignDuration(row.top1MaxSeconds)}` +
-          `${reignLadder ? ` (${reignLadder})` : ''}`
+          `${row.top1Live ? ' (ongoing)' : ''}${reignOther}`
         : undefined,
       `Longest streaks: ${row.maxUnbeatenStreak} unbeaten` +
-        `${unbeatenLadder ? ` (${unbeatenLadder})` : ''} / ${row.maxWinStreak}W / ` +
-        `${row.maxWinlessStreak} winless / ${row.maxLossStreak}L`,
+        `${unbeatenLive ? ' (ongoing)' : ''}${unbeatenOther} / ` +
+        `${row.maxWinlessStreak} winless / ${row.maxWinStreak}W / ${row.maxLossStreak}L`,
     ].filter((x): x is string => Boolean(x));
     row.tooltip = parts.join('\n');
     out.push(row);
@@ -3147,20 +3155,20 @@ function renderLadderRecordsPane(
                 Unbeaten
               </th>
               <th
-                className='num sortable'
-                data-col='5'
-                data-type='num'
-                title='Longest consecutive outright win streak'
-              >
-                Win
-              </th>
-              <th
                 className='num sortable records-hide-sm'
-                data-col='6'
+                data-col='5'
                 data-type='num'
                 title='Longest consecutive winless streak (L or T)'
               >
                 Winless
+              </th>
+              <th
+                className='num sortable'
+                data-col='6'
+                data-type='num'
+                title='Longest consecutive outright win streak'
+              >
+                Win
               </th>
               <th
                 className='num sortable records-hide-sm'
@@ -3982,18 +3990,18 @@ export function renderArenaPage(opts: {
                   Unbeaten
                 </th>
                 <th
-                  className='num sortable'
-                  data-rec-sort='maxWinStreak'
-                  title='Longest consecutive outright win streak'
-                >
-                  Win
-                </th>
-                <th
                   className='num sortable records-hide-sm'
                   data-rec-sort='maxWinlessStreak'
                   title='Longest consecutive winless streak (L or T)'
                 >
                   Winless
+                </th>
+                <th
+                  className='num sortable'
+                  data-rec-sort='maxWinStreak'
+                  title='Longest consecutive outright win streak'
+                >
+                  Win
                 </th>
                 <th
                   className='num sortable records-hide-sm'

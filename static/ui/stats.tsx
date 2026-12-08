@@ -785,8 +785,18 @@ export function renderAgentRecordRowsNode(opts: {
         const isRetired = r.active === false;
         const reignTitle = r.top1MaxSeconds > 0
           ? `Longest continuous #1 reign: ${formatReignDuration(r.top1MaxSeconds)}` +
-            ` · Total #1: ${formatReignDuration(r.top1TotalSeconds)}` +
-            (r.top1Live ? ' (ongoing)' : '')
+            `${r.top1Live ? ' (ongoing)' : ''} · ` +
+            `Total #1: ${formatReignDuration(r.top1TotalSeconds)}`
+          : undefined;
+        const unbeatenLive = r.maxUnbeatenStreak > 0 &&
+          r.currentUnbeatenStreak === r.maxUnbeatenStreak;
+        const unbeatenTitle = r.maxUnbeatenStreak > 0
+          ? unbeatenLive
+            ? `Longest unbeaten streak: ${r.maxUnbeatenStreak} (ongoing)`
+            : r.currentUnbeatenStreak > 0
+              ? `Longest unbeaten streak: ${r.maxUnbeatenStreak} · ` +
+                `Current: ${r.currentUnbeatenStreak}`
+              : `Longest unbeaten streak: ${r.maxUnbeatenStreak}`
           : undefined;
         return (
           <tr
@@ -848,20 +858,24 @@ export function renderAgentRecordRowsNode(opts: {
                 <span className='muted'>—</span>
               )}
             </td>
-            <td className='num' data-val={String(r.maxUnbeatenStreak)}>
+            <td
+              className='num'
+              data-val={String(r.maxUnbeatenStreak)}
+              title={unbeatenTitle}
+            >
               {r.maxUnbeatenStreak > 0 ? (
-                r.currentUnbeatenStreak > 0 && r.currentUnbeatenStreak === r.maxUnbeatenStreak
+                unbeatenLive
                   ? <span className='yes'>{r.maxUnbeatenStreak}</span>
                   : <strong>{r.maxUnbeatenStreak}</strong>
               ) : (
                 <span className='muted'>—</span>
               )}
             </td>
-            <td className='num' data-val={String(r.maxWinStreak)}>
-              {r.maxWinStreak > 0 ? r.maxWinStreak : <span className='muted'>—</span>}
-            </td>
             <td className='num records-hide-sm muted' data-val={String(r.maxWinlessStreak)}>
               {r.maxWinlessStreak > 0 ? r.maxWinlessStreak : '—'}
+            </td>
+            <td className='num' data-val={String(r.maxWinStreak)}>
+              {r.maxWinStreak > 0 ? r.maxWinStreak : <span className='muted'>—</span>}
             </td>
             <td className='num records-hide-sm muted' data-val={String(r.maxLossStreak)}>
               {r.maxLossStreak > 0 ? r.maxLossStreak : '—'}
