@@ -3786,96 +3786,45 @@ export function renderArenaPage(opts: {
         </section>
       )}
 
-      {(data.highlightsByScope.all?.length ?? 0) > 0 && (
-        <section id='records'>
-          <div className='section-head'>
-            <h2><a href='#records' className='subtle'>Records</a></h2>
-            <nav className='inline-nav' aria-label='Match records ladder filter'>
-              <ul>
-                <li>
-                  <input type='radio' name='record-scope' id='rs-all' value='all' checked />
-                  <label htmlFor='rs-all'>All</label>
-                </li>
-                {data.ladders.map(l => (
-                  <>
-                    {' — '}
-                    <li>
-                      <input
-                        type='radio'
-                        name='record-scope'
-                        id={`rs-${l.slot}`}
-                        value={l.slot}
-                      />
-                      <label htmlFor={`rs-${l.slot}`}>{l.name}</label>
-                    </li>
-                  </>
-                ))}
-              </ul>
-            </nav>
-          </div>
-          <div className='table-wrap'>
-            <table className='standings-table'>
-              <thead>
-                <tr>
-                  <th>Record</th>
-                  <th className='num'>Value</th>
-                  <th>Match / Pair</th>
-                  <th className='num records-hide-sm' id='records-last-col'>Ladder</th>
-                </tr>
-              </thead>
-              <tbody id='stats-records-body'>
-                {statsUi.renderMatchRecordsRowsNode({
-                  highlights: clientPayload.highlightsByScope.all ?? [],
-                  showLadder: true,
-                })}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      )}
-
       <section id='agents'>
-        <div className='section-head'>
-          <h2><a href='#agents' className='subtle'>Agents</a></h2>
-          <div className='stats-controls'>
-            <nav className='inline-nav' aria-label='Agent stats view'>
-              <ul>
-                <li>
-                  <input type='radio' name='agent-view' id='av-compute' value='compute' checked />
-                  <label htmlFor='av-compute'>Compute</label>
-                </li>
-                {' — '}
-                <li>
-                  <input type='radio' name='agent-view' id='av-records' value='records' />
-                  <label htmlFor='av-records'>Records</label>
-                </li>
-              </ul>
-            </nav>
-            <span className='muted' aria-hidden='true'>·</span>
-            <nav className='inline-nav' aria-label='Agent stats ladder filter'>
-              <ul>
-                <li>
-                  <input type='radio' name='agent-scope' id='as-all' value='all' checked />
-                  <label htmlFor='as-all'>All</label>
-                </li>
-                {data.ladders.map(l => (
-                  <>
-                    {' — '}
-                    <li>
-                      <input
-                        type='radio'
-                        name='agent-scope'
-                        id={`as-${l.slot}`}
-                        value={l.slot}
-                      />
-                      <label htmlFor={`as-${l.slot}`}>{l.name}</label>
-                    </li>
-                  </>
-                ))}
-              </ul>
-            </nav>
-          </div>
+        <div className='stats-scope-bar'>
+          <nav className='inline-nav' aria-label='Agent stats ladder filter'>
+            <ul>
+              <li>
+                <input type='radio' name='agent-scope' id='as-all' value='all' checked />
+                <label htmlFor='as-all'>All</label>
+              </li>
+              {data.ladders.map(l => (
+                <>
+                  {' — '}
+                  <li>
+                    <input
+                      type='radio'
+                      name='agent-scope'
+                      id={`as-${l.slot}`}
+                      value={l.slot}
+                    />
+                    <label htmlFor={`as-${l.slot}`}>{l.name}</label>
+                  </li>
+                </>
+              ))}
+            </ul>
+          </nav>
+          <nav className='inline-nav' aria-label='Agent stats view'>
+            <ul>
+              <li>
+                <input type='radio' name='agent-view' id='av-compute' value='compute' checked />
+                <label htmlFor='av-compute'>Compute</label>
+              </li>
+              {' — '}
+              <li>
+                <input type='radio' name='agent-view' id='av-records' value='records' />
+                <label htmlFor='av-records'>Records</label>
+              </li>
+            </ul>
+          </nav>
         </div>
+        <h2><a href='#agents' className='subtle'>Agents</a></h2>
         <figure
           className='chart hide'
           id='scatter-svg'
@@ -3955,76 +3904,101 @@ export function renderArenaPage(opts: {
             </tbody>
           </table>
         </div>
-        <div className='table-wrap hide' id='stats-agents-records'>
-          <table className='standings-table stats-table'>
-            <thead>
-              <tr>
-                <th className='sortable' data-rec-sort='name'>Agent</th>
-                <th className='records-hide-sm' id='rec-ladder-th'>Ladder</th>
-                <th
-                  className='num sortable'
-                  data-rec-sort='peakElo'
-                  title='Peak non-provisional MAP Elo'
-                >
-                  Peak Elo
-                </th>
-                <th
-                  className='num sortable records-hide-sm'
-                  data-rec-sort='bestRank'
-                  title='Best official non-provisional rank'
-                >
-                  Best #
-                </th>
-                <th
-                  className='num sortable'
-                  data-rec-sort='top1MaxSeconds'
-                  title='Longest continuous time held at #1'
-                >
-                  #1 Reign
-                </th>
-                <th
-                  className='num sortable'
-                  data-rec-sort='maxUnbeatenStreak'
-                  title='Longest consecutive unbeaten streak (W or T)'
-                >
-                  Unbeaten
-                </th>
-                <th
-                  className='num sortable records-hide-sm'
-                  data-rec-sort='maxWinlessStreak'
-                  title='Longest consecutive winless streak (L or T)'
-                >
-                  Winless
-                </th>
-                <th
-                  className='num sortable'
-                  data-rec-sort='maxWinStreak'
-                  title='Longest consecutive outright win streak'
-                >
-                  Win
-                </th>
-                <th
-                  className='num sortable records-hide-sm'
-                  data-rec-sort='maxLossStreak'
-                  title='Longest consecutive outright loss streak'
-                >
-                  Loss
-                </th>
-                <th className='num sortable records-hide-sm' data-rec-sort='matches'>
-                  Matches
-                </th>
-              </tr>
-            </thead>
-            <tbody id='stats-agent-records-body'>
-              {statsUi.renderAgentRecordRowsNode({
-                rows: clientPayload.recordsByScope.all ?? [],
-                sortKey: 'peakElo',
-                sortDir: -1,
-                showLadder: true,
-                includeMatches: true,
-              })}
-            </tbody>
-          </table>
+        <div className='records-stack hide' id='records'>
+          <div className='table-wrap' id='stats-agents-records'>
+            <table className='standings-table stats-table'>
+              <thead>
+                <tr>
+                  <th className='sortable' data-rec-sort='name'>Agent</th>
+                  <th className='records-hide-sm' id='rec-ladder-th'>Ladder</th>
+                  <th
+                    className='num sortable'
+                    data-rec-sort='peakElo'
+                    title='Peak non-provisional MAP Elo'
+                  >
+                    Peak Elo
+                  </th>
+                  <th
+                    className='num sortable records-hide-sm'
+                    data-rec-sort='bestRank'
+                    title='Best official non-provisional rank'
+                  >
+                    Best #
+                  </th>
+                  <th
+                    className='num sortable'
+                    data-rec-sort='top1MaxSeconds'
+                    title='Longest continuous time held at #1'
+                  >
+                    #1 Reign
+                  </th>
+                  <th
+                    className='num sortable'
+                    data-rec-sort='maxUnbeatenStreak'
+                    title='Longest consecutive unbeaten streak (W or T)'
+                  >
+                    Unbeaten
+                  </th>
+                  <th
+                    className='num sortable records-hide-sm'
+                    data-rec-sort='maxWinlessStreak'
+                    title='Longest consecutive winless streak (L or T)'
+                  >
+                    Winless
+                  </th>
+                  <th
+                    className='num sortable'
+                    data-rec-sort='maxWinStreak'
+                    title='Longest consecutive outright win streak'
+                  >
+                    Win
+                  </th>
+                  <th
+                    className='num sortable records-hide-sm'
+                    data-rec-sort='maxLossStreak'
+                    title='Longest consecutive outright loss streak'
+                  >
+                    Loss
+                  </th>
+                  <th className='num sortable records-hide-sm' data-rec-sort='matches'>
+                    Matches
+                  </th>
+                </tr>
+              </thead>
+              <tbody id='stats-agent-records-body'>
+                {statsUi.renderAgentRecordRowsNode({
+                  rows: clientPayload.recordsByScope.all ?? [],
+                  sortKey: 'peakElo',
+                  sortDir: -1,
+                  showLadder: true,
+                  includeMatches: true,
+                })}
+              </tbody>
+            </table>
+          </div>
+          <div
+            className={(clientPayload.highlightsByScope.all?.length ?? 0) > 0
+              ? 'table-wrap'
+              : 'table-wrap hide'}
+            id='stats-match-records'
+          >
+            <table className='standings-table'>
+              <thead>
+                <tr>
+                  <th>Record</th>
+                  <th className='num'>Value</th>
+                  <th>Match / Pair</th>
+                  <th className='num records-hide-sm' id='records-last-col'>Ladder</th>
+                </tr>
+              </thead>
+              <tbody id='stats-records-body'>
+                {statsUi.renderMatchRecordsRowsNode({
+                  highlights: clientPayload.highlightsByScope.all ?? [],
+                  showLadder: true,
+                })}
+              </tbody>
+            </table>
+          </div>
         </div>
       </section>
 

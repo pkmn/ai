@@ -135,24 +135,18 @@ import * as statsUi from './stats';
   let sortDir = -1;
   let recSortKey: statsUi.AgentRecordSortKey = 'peakElo';
   let recSortDir = -1;
-  let recordScope = 'all';
 
   const renderMatchRecords = () => {
+    const wrap = document.getElementById('stats-match-records');
     const tbody = document.getElementById('stats-records-body');
     if (!tbody) return;
-    const showLadder = recordScope === 'all';
+    const showLadder = scope === 'all';
     const lastCol = document.getElementById('records-last-col');
     if (lastCol) lastCol.textContent = showLadder ? 'Ladder' : 'Date';
-    const highlights = data.highlightsByScope?.[recordScope] || [];
+    const highlights = data.highlightsByScope?.[scope] || [];
+    if (wrap) wrap.classList.toggle('hide', highlights.length === 0);
     tbody.innerHTML = String(statsUi.renderMatchRecordsRowsNode({highlights, showLadder}));
   };
-
-  document.querySelectorAll<HTMLInputElement>('input[name="record-scope"]').forEach(r => {
-    r.addEventListener('change', () => {
-      recordScope = r.value;
-      renderMatchRecords();
-    });
-  });
 
   const renderScatter = (rows: statsUi.StatsAgentRow[]) => {
     hideTip();
@@ -211,15 +205,16 @@ import * as statsUi from './stats';
 
   const renderAgents = () => {
     const computeWrap = document.getElementById('stats-agents-compute');
-    const recordsWrap = document.getElementById('stats-agents-records');
+    const recordsPane = document.getElementById('records');
     if (computeWrap) computeWrap.classList.toggle('hide', agentView !== 'compute');
-    if (recordsWrap) recordsWrap.classList.toggle('hide', agentView !== 'records');
+    if (recordsPane) recordsPane.classList.toggle('hide', agentView !== 'records');
     const rows = data.agentsByScope?.[scope] || [];
     renderScatter(rows);
     if (agentView === 'compute') {
       renderAgentsTable();
     } else {
       renderAgentRecordsTable();
+      renderMatchRecords();
     }
   };
 
@@ -266,6 +261,5 @@ import * as statsUi from './stats';
   if (laddersTable) fmt.bindSortableTable(laddersTable);
 
   renderThroughput();
-  renderMatchRecords();
   renderAgents();
 })();

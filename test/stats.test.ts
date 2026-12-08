@@ -2063,6 +2063,10 @@ describe('stats computation', () => {
       expect(arenaHtml).toContain('id="records"');
       expect(arenaHtml).toContain('id="av-records"');
       expect(arenaHtml).toContain('id="stats-agents-records"');
+      expect(arenaHtml).not.toContain('name="record-scope"');
+      expect(arenaHtml.indexOf('id="stats-agents-records"')).toBeLessThan(
+        arenaHtml.indexOf('id="stats-match-records"')
+      );
     } finally {
       f.close();
     }

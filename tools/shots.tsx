@@ -1076,7 +1076,7 @@ export function buildScenarios(wikiSha: string): Scenario[] {
       path: '/arena/stats/',
       act: async page => {
         await page.locator('label[for="av-records"]').click();
-        await page.waitForSelector('#stats-agents-records:not(.hide)');
+        await page.waitForSelector('#records:not(.hide)');
       },
     },
     {
