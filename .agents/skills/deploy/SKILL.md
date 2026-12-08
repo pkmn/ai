@@ -31,9 +31,16 @@ currently running in production (`pkmn.ai` VPS and `arena` Mac mini) against loc
   asks you to execute the deploy plan.
 - **Always wait for GitHub Actions CI to be green before deploying:** once the user
   approves deployment and you run `git push origin main`, wait for the GitHub Actions
-  `Tests` workflow on the pushed `HEAD` SHA to finish and pass green across all matrix
-  jobs before running `npm run deploy:reload` or `npm run deploy:arena`. Never deploy a
-  commit while CI is still running or failed.
+  `Tests` workflow on the pushed `HEAD` SHA to finish and pass green before running
+  `npm run deploy:reload` or `npm run deploy:arena`. Never deploy a commit while a
+  required job is still running or any job has failed.
+  - **Arena-impacting changes** (anything affecting the Mac mini arena): wait for
+    **both** `ubuntu-latest` and `macos-latest`.
+  - **`pkmn.ai`-only changes** (no arena Mac mini impact): wait for `ubuntu-latest` to
+    pass, then check `macos-latest` — if `macos-latest` is still `queued`, proceed with
+    `npm run deploy:reload` rather than blocking on GitHub's macOS queue; if
+    `macos-latest` is already `in_progress` or failed, wait for it (and fix any failure)
+    before deploying.
 - **Respect dirty working trees:** if unrelated uncommitted changes exist on `main`, call
   them out in Phase 0 and do not silently include or discard them.
 
@@ -269,18 +276,28 @@ Structure the deploy instructions with exact copy-pasteable commands:
 2. **Exact Deployment Order & Why:**
    - **Push:** `git push origin main`
    - **Wait for CI to be green (MANDATORY GATE):** after pushing, wait for the GitHub
-     Actions `Tests` workflow on the pushed `HEAD` SHA to complete with `success` across
-     all matrix jobs (`ubuntu-latest`, `macos-latest`) before touching either production
-     host:
-     ```sh
-     SHA=$(git rev-parse HEAD)
-     RUN_ID=$(gh run list --branch main --commit "$SHA" --workflow Tests --json databaseId --jq '.[0].databaseId')
-     gh run watch "$RUN_ID" --exit-status
-     ```
+     Actions `Tests` workflow on the pushed `HEAD` SHA before touching production:
+     - **Arena-impacting changes:** wait for **both** `build (ubuntu-latest)` and
+       `build (macos-latest)` to complete with `success`:
+       ```sh
+       SHA=$(git rev-parse HEAD)
+       RUN_ID=$(gh run list --branch main --commit "$SHA" --workflow Tests --json databaseId --jq '.[0].databaseId')
+       gh run watch "$RUN_ID" --exit-status
+       ```
+     - **`pkmn.ai`-only changes (no arena Mac mini impact):** wait for
+       `build (ubuntu-latest)` to complete with `success`, then inspect
+       `build (macos-latest)`:
+       ```sh
+       gh run view "$RUN_ID" --json jobs --jq '.jobs[] | "\(.name): \(.status) / \(.conclusion)"'
+       ```
+       If `macos-latest` is still `queued` (not yet running), do not block `pkmn.ai`
+       deployment on GitHub's macOS runner queue. If `macos-latest` is already
+       `in_progress` or completed with a failure, wait for it (`gh run watch "$RUN_ID"
+       --exit-status`) before deploying.
      If the run takes a few seconds to register after `git push`, poll `gh run list`
-     until `RUN_ID` is non-empty, then `gh run watch "$RUN_ID" --exit-status`. **Do not
-     proceed to `pkmn.ai` or `arena` deployment if CI fails** — diagnose the CI failure,
-     commit and push the fix, and wait for a green CI run first.
+     until `RUN_ID` is non-empty. **Do not proceed to `pkmn.ai` or `arena` deployment if
+     any CI job fails** — diagnose the CI failure, commit and push the fix, and wait for
+     a green CI run first.
    - **Deploy `pkmn.ai` FIRST** (`npm run deploy:reload` — or `npm run deploy:restart` if
      a forced restart is needed; explain what [deploy](../../../deploy) handles
      automatically: pulling `main` + `private/`, `npm install --omit=dev` if `package.json` changed,
