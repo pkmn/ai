@@ -6,7 +6,7 @@ import * as path from 'path';
 
 import polka from 'polka';
 
-import {ALL_SLOTS, Database} from '../db';
+import {ALL_SLOTS, COOLDOWN_SECONDS, Database, FAILED_SMOKE_WINDOW_SECONDS} from '../db';
 import * as admin from '../server/admin';
 import * as arena from '../server/arena';
 import * as auth from '../server/auth';
@@ -481,6 +481,159 @@ describe('/admin dashboard & API', () => {
     expect(actionsMatch).not.toBeNull();
     expect(actionsMatch![1]).toContain('data-action="refund"');
     expect(actionsMatch![1]).toContain('data-action="smoke-limit"');
+  });
+
+  test('exposes exact eligibility timestamps in /admin tooltips and /admin.json', async () => {
+    const zero = db.getAgentBySlug('0-error')!;
+    const rbyActivateAt = now + 5;
+    const v1 = db.createSubmission({
+      agentId: zero.id,
+      version: '1.0.0',
+      package: 'bundle',
+      url: 'https://github.com/pkmn/0-error-1.0.0.tar.zst',
+      sha256: SHA_A,
+      ladderIds: ['gen1ou20261109'],
+      now,
+    });
+    db.applySubmissionStatus({versionId: v1.id, smokeStatus: 'passed', now: rbyActivateAt});
+
+    // Submit a second ladder later so RBY and ADV have distinct exact cooldown expiry epochs.
+    const advActivateAt = now + 125;
+    const v2 = db.createSubmission({
+      agentId: zero.id,
+      version: '1.1.0',
+      package: 'bundle',
+      url: 'https://github.com/pkmn/0-error-1.1.0.tar.zst',
+      sha256: SHA_B,
+      ladderIds: ['gen3ou20261109'],
+      now: now + 120,
+    });
+    db.applySubmissionStatus({versionId: v2.id, smokeStatus: 'passed', now: advActivateAt});
+
+    // Also submit a shared multi-ladder version for foul-play so same-timestamp ladders group.
+    const fp = db.getAgentBySlug('foul-play')!;
+    const fpActivateAt = now + 205;
+    const fpVer = db.createSubmission({
+      agentId: fp.id,
+      version: '2.0.0',
+      package: 'bundle',
+      url: 'https://github.com/pkmn/fp-2.0.0.tar.zst',
+      sha256: SHA_A,
+      ladderIds: ['gen3ou20261109', 'gen9ou20261109'],
+      now: now + 200,
+    });
+    db.applySubmissionStatus({versionId: fpVer.id, smokeStatus: 'passed', now: fpActivateAt});
+
+    now += 300;
+    const rbyEligibleAt = rbyActivateAt + COOLDOWN_SECONDS;
+    const advEligibleAt = advActivateAt + COOLDOWN_SECONDS;
+    const fpEligibleAt = fpActivateAt + COOLDOWN_SECONDS;
+
+    const html = await (await fetch(`${baseUrl}/admin/`, {
+      headers: {Cookie: cookieFor('scheibo')},
+    })).text();
+
+    const zeroRow = /<tr[^>]*data-agent-row="0-error"[\s\S]*?<\/tr>/.exec(html)?.[0] ?? '';
+    const zeroDetailStart = html.indexOf('data-detail-for="0-error"');
+    const fpRowStart = html.indexOf('data-agent-row="foul-play"');
+    const zeroDetail = html.slice(zeroDetailStart, fpRowStart);
+    const fpRow = /<tr[^>]*data-agent-row="foul-play"[\s\S]*?<\/tr>/.exec(html)?.[0] ?? '';
+
+    // 1. Multi-ladder distinct cooldowns list per-ladder epochs soonest-first on status-reason
+    //    and Refund button, plus per-version timestamps on active chips and detail panel rows.
+    expect(zeroRow).toContain(
+      'data-title-tmpl="14-day cooldown active on RBY (14d), ADV (14d).\n' +
+      'RBY (1.0.0): eligible {0}\nADV (1.1.0): eligible {1}" ' +
+      `data-title-epochs="${rbyEligibleAt},${advEligibleAt}"`
+    );
+    expect(zeroRow).toContain(
+      'data-title-tmpl="Waive cooldown\nRBY (1.0.0): eligible {0}\nADV (1.1.0): eligible {1}" ' +
+      `data-title-epochs="${rbyEligibleAt},${advEligibleAt}"`
+    );
+    expect(zeroRow).toContain(
+      'data-title-tmpl="RBY 1.0.0 (0 matches) · Reupload eligible {0}" ' +
+      `data-title-epochs="${rbyEligibleAt}"`
+    );
+    expect(zeroRow).toContain(
+      'data-title-tmpl="ADV 1.1.0 (0 matches) · Reupload eligible {0}" ' +
+      `data-title-epochs="${advEligibleAt}"`
+    );
+    expect(zeroDetail).toContain(
+      `data-title-tmpl="Reupload eligible {0}" data-title-epochs="${rbyEligibleAt}"`
+    );
+    expect(zeroDetail).toContain(
+      'data-title-tmpl="Activated {0} · Reupload eligible {1}" ' +
+      `data-title-epochs="${rbyActivateAt},${rbyEligibleAt}"`
+    );
+
+    // 2. Shared version across multiple ladders groups onto a single timestamp line.
+    expect(fpRow).toContain(
+      'data-title-tmpl="14-day cooldown active on ADV, SV (14d remaining after 2.0.0).\n' +
+      `ADV, SV (2.0.0): eligible {0}" data-title-epochs="${fpEligibleAt}"`
+    );
+    expect(fpRow).toContain(
+      'data-title-tmpl="Waive cooldown (ADV, SV eligible {0})" ' +
+      `data-title-epochs="${fpEligibleAt}"`
+    );
+
+    // 3. /admin.json exposes per-ladder nextEligibleAt epochs.
+    const snap = await (await fetch(`${baseUrl}/admin.json`, {
+      headers: {Cookie: cookieFor('scheibo')},
+    })).json() as admin.AdminSnapshot;
+    const zeroSnap = snap.agents.find(a => a.agent.slug === '0-error')!;
+    const byId = new Map(zeroSnap.ladderStatuses.map(l => [l.ladderId, l]));
+    expect(byId.get('gen1ou20261109')?.nextEligibleAt).toBe(rbyEligibleAt);
+    expect(byId.get('gen3ou20261109')?.nextEligibleAt).toBe(advEligibleAt);
+
+    // 4. Mutation API returns ladderStatuses alongside submissionStatus for live tooltip updates.
+    const toggleRes = await fetch(`${baseUrl}/api/admin/agents/0-error/ladders`, {
+      method: 'POST',
+      headers: {Cookie: cookieFor('scheibo'), 'Content-Type': 'application/json'},
+      body: JSON.stringify({slot: 'sv', qualified: true}),
+    });
+    expect(toggleRes.status).toBe(200);
+    const toggleData = await toggleRes.json() as {
+      ladderStatuses: Array<{ladderId: string; nextEligibleAt?: number}>;
+    };
+    const toggleById = new Map(toggleData.ladderStatuses.map(l => [l.ladderId, l]));
+    expect(toggleById.get('gen1ou20261109')?.nextEligibleAt).toBe(rbyEligibleAt);
+    expect(toggleById.get('gen3ou20261109')?.nextEligibleAt).toBe(advEligibleAt);
+  });
+
+  test('exposes exact retry timestamp tooltip for 3/24h smoke limit on /admin', async () => {
+    const zero = db.getAgentBySlug('0-error')!;
+    const firstFailedAt = now + 17;
+    for (let i = 0; i < 3; i++) {
+      const submittedAt = firstFailedAt + i * 10;
+      const v = db.createSubmission({
+        agentId: zero.id,
+        version: `0.2.${i}`,
+        package: 'bundle',
+        url: `https://github.com/pkmn/0-error-0.2.${i}.tar.zst`,
+        sha256: SHA_A,
+        ladderIds: ['gen1ou20261109'],
+        now: submittedAt,
+      });
+      db.applySubmissionStatus({
+        versionId: v.id,
+        smokeStatus: 'failed',
+        smokeError: 'boom',
+        now: submittedAt + 5,
+      });
+    }
+    now += 100;
+    const retryAt = firstFailedAt + FAILED_SMOKE_WINDOW_SECONDS;
+
+    const html = await (await fetch(`${baseUrl}/admin/`, {
+      headers: {Cookie: cookieFor('scheibo')},
+    })).text();
+    const zeroRow = /<tr[^>]*data-agent-row="0-error"[\s\S]*?<\/tr>/.exec(html)?.[0] ?? '';
+    expect(zeroRow).toContain(
+      'data-title-tmpl="Waive 24h diagnostic limit (eligible {0})" ' +
+      `data-title-epochs="${retryAt}"`
+    );
+    expect(zeroRow).toContain('Eligible: {1}"');
+    expect(zeroRow).toContain(`,${retryAt}"`);
   });
 
   test('omits .status-actions for disabled projects without eligibility buttons', async () => {

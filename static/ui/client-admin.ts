@@ -1,4 +1,10 @@
-import {formatAdminReason, formatAge} from './admin-format';
+import {
+  EligibilityLadderInfo,
+  buildEligibilityReasonTitle,
+  buildRefundButtonTitle,
+  formatAdminReason,
+  formatAge,
+} from './admin-format';
 import * as ai from './ai-panel';
 import * as fmt from './format';
 import * as viewer from './viewer-bridge';
@@ -167,7 +173,8 @@ document.addEventListener('DOMContentLoaded', () => {
     const updateRowStatus = (
       row: HTMLTableRowElement | null,
       slug: string,
-      st: SubmissionStatusPayload | undefined
+      st: SubmissionStatusPayload | undefined,
+      ladderStatuses?: readonly EligibilityLadderInfo[]
     ) => {
       if (!row || !st) return;
       const labelEl = row.querySelector<HTMLElement>('.status-label');
@@ -180,8 +187,15 @@ document.addEventListener('DOMContentLoaded', () => {
       }
       if (reasonEl) {
         const reasonText = localizeText(st.reason || '');
+        const reasonTitle = buildEligibilityReasonTitle(st, ladderStatuses);
         reasonEl.textContent = formatAdminReason(reasonText);
-        reasonEl.title = reasonText;
+        if ('title' in reasonTitle && reasonTitle.title) {
+          reasonEl.title = reasonTitle.title;
+        } else {
+          reasonEl.removeAttribute('title');
+        }
+        reasonEl.removeAttribute('data-title-tmpl');
+        reasonEl.removeAttribute('data-title-epochs');
         reasonEl.classList.toggle('hide', !st.reason);
       }
       const head = row.querySelector<HTMLElement>('.status-head');
@@ -204,6 +218,14 @@ document.addEventListener('DOMContentLoaded', () => {
             const limitBtn = actions.querySelector('button[data-action="smoke-limit"]');
             actions.insertBefore(refundBtn, limitBtn || null);
           }
+          const refundTitle = buildRefundButtonTitle(st, ladderStatuses);
+          if ('title' in refundTitle && refundTitle.title) {
+            refundBtn.title = refundTitle.title;
+          } else {
+            refundBtn.removeAttribute('title');
+          }
+          refundBtn.removeAttribute('data-title-tmpl');
+          refundBtn.removeAttribute('data-title-epochs');
         } else if (refundBtn) {
           refundBtn.remove();
           if (actions?.children.length === 0) {
@@ -231,7 +253,8 @@ document.addEventListener('DOMContentLoaded', () => {
           updateRowStatus(
             cb.closest('tr'),
             slug,
-            data.submissionStatus as SubmissionStatusPayload | undefined
+            data.submissionStatus as SubmissionStatusPayload | undefined,
+            data.ladderStatuses as EligibilityLadderInfo[] | undefined
           );
           showFeedback(
             `${qualified ? 'Enabled ' : 'Disabled '}${slot.toUpperCase()} for ${slug}.`,
@@ -289,7 +312,8 @@ document.addEventListener('DOMContentLoaded', () => {
               updateRowStatus(
                 row,
                 slug,
-                data.submissionStatus as SubmissionStatusPayload | undefined
+                data.submissionStatus as SubmissionStatusPayload | undefined,
+                data.ladderStatuses as EligibilityLadderInfo[] | undefined
               );
             }
             showFeedback(

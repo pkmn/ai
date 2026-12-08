@@ -6,7 +6,12 @@ import polka from 'polka';
 import {ALL_SLOTS, isEntryRanked} from '../db';
 import type * as db from '../db';
 import {header, injectLiveBanner, renderErrorPage, renderer} from '../static/build';
-import {formatAdminReason, formatAge} from '../static/ui/admin-format';
+import {
+  buildEligibilityReasonTitle,
+  buildRefundButtonTitle,
+  formatAdminReason,
+  formatAge,
+} from '../static/ui/admin-format';
 import * as util from '../static/util';
 
 import * as account from './account';
@@ -129,6 +134,7 @@ export interface AdminAgentItem {
   discordRoleMembers: AgentDiscordMember[];
   qualifiedLadders: db.LadderSlot[];
   submissionStatus: db.SubmissionStatus;
+  ladderStatuses: db.LadderSubmissionStatus[];
   pools: AdminPoolProgress[];
   tournaments: db.AgentTournamentEntryView[];
   entries: db.AdminEntryView[];
@@ -1416,12 +1422,15 @@ export function buildAdminAgentsPage(
         });
       }
     }
+    const {summary: submissionStatus, ladders: ladderStatuses} =
+      database.evaluateLadderEligibility(agent.id, now);
     return {
       agent,
       developers: devsByAgent.get(agent.id) ?? [],
       discordRoleMembers: discordRoleMembersByAgent?.get(agent.id) ?? [],
       qualifiedLadders: laddersByAgent.get(agent.id) ?? [],
-      submissionStatus: database.computeAgentSubmissionStatus(agent.id, now),
+      submissionStatus,
+      ladderStatuses,
       pools,
       tournaments: tourneysByAgent.get(agent.id) ?? [],
       entries: entriesByAgent.get(agent.id) ?? [],
@@ -2038,7 +2047,20 @@ function renderProjectDetailPanel(
   ladderNameById: ReadonlyMap<string, string>,
   wipeableVersionIds: ReadonlySet<number>
 ): util.Child {
-  const {agent, entries, versions, pools, tournaments} = item;
+  const {agent, entries, versions, pools, tournaments, ladderStatuses} = item;
+  const cooldownByLadder = new Map<string, {version: string; nextEligibleAt: number}>();
+  const cooldownByVersion = new Map<string, number>();
+  for (const ls of ladderStatuses) {
+    if (ls.nextEligibleAt !== undefined && ls.cooldownVersion) {
+      cooldownByLadder.set(ls.ladderId, {
+        version: ls.cooldownVersion,
+        nextEligibleAt: ls.nextEligibleAt,
+      });
+      if (!cooldownByVersion.has(ls.cooldownVersion)) {
+        cooldownByVersion.set(ls.cooldownVersion, ls.nextEligibleAt);
+      }
+    }
+  }
   const activeMeta: util.Child[] = [];
   if (pools.length > 0) {
     activeMeta.push(
@@ -2099,11 +2121,18 @@ function renderProjectDetailPanel(
                   const faultTip = formatEntryFaultTooltip(e) ?? 'No recorded faults';
                   const hasCpu = e.cpuMatches > 0 && e.meanCpuCores > 0;
                   const hasGpu = e.gpuMatches > 0 && Math.round(e.meanGpuPercent) > 0;
+                  const cooldown = cooldownByLadder.get(e.ladderId);
+                  const versionTitleAttrs =
+                    cooldown?.version === e.version
+                      ? util.localizedTitle([
+                        {prefix: 'Reupload eligible ', epoch: cooldown.nextEligibleAt},
+                      ])
+                      : {};
                   return (
                     <tr>
                       <td>{e.ladderName}</td>
                       <td>
-                        <code>{e.version}</code>
+                        <code {...versionTitleAttrs}>{e.version}</code>
                         {util.renderInfoDot(e.smokeInfoStatus)}
                         {e.role === 'quarantined' && (
                           <> <span className='no'>(quarantined)</span></>
@@ -2365,10 +2394,27 @@ function renderProjectDetailPanel(
                   } else if (v.smokeStatus === 'failed') {
                     stateEl = <span className='muted'>Rejected</span>;
                   } else if (v.smokeStatus === 'quarantined') {
-                    stateEl = <span className='no'>Quarantined</span>;
+                    const stateParts: util.LocalizedTitlePart[] = [];
+                    if (v.activatedAt !== undefined) {
+                      stateParts.push({prefix: 'Activated ', epoch: v.activatedAt});
+                    }
+                    const nextEligibleAt = cooldownByVersion.get(v.version);
+                    if (nextEligibleAt !== undefined) {
+                      stateParts.push({prefix: 'Reupload eligible ', epoch: nextEligibleAt});
+                    }
+                    const stateAttrs = stateParts.length > 0 ? util.localizedTitle(stateParts) : {};
+                    stateEl = <span className='no' {...stateAttrs}>Quarantined</span>;
                   } else {
-                    const activatedAttrs = v.activatedAt !== undefined
-                      ? util.localizedTitle([{prefix: 'Activated ', epoch: v.activatedAt}])
+                    const stateParts: util.LocalizedTitlePart[] = [];
+                    if (v.activatedAt !== undefined) {
+                      stateParts.push({prefix: 'Activated ', epoch: v.activatedAt});
+                    }
+                    const nextEligibleAt = cooldownByVersion.get(v.version);
+                    if (nextEligibleAt !== undefined) {
+                      stateParts.push({prefix: 'Reupload eligible ', epoch: nextEligibleAt});
+                    }
+                    const activatedAttrs = stateParts.length > 0
+                      ? util.localizedTitle(stateParts)
                       : {};
                     const label = v.activeLadderNames.length > 0
                       ? `Active (${v.activeLadderNames.join(', ')})`
@@ -2557,8 +2603,17 @@ function renderProjectRows(
   return (
     <>
       {agents.map(item => {
-        const {agent, developers, qualifiedLadders, submissionStatus} = item;
+        const {agent, developers, qualifiedLadders, submissionStatus, ladderStatuses} = item;
         const qualifiedSet = new Set(qualifiedLadders);
+        const cooldownByLadder = new Map<string, {version: string; nextEligibleAt: number}>();
+        for (const ls of ladderStatuses) {
+          if (ls.nextEligibleAt !== undefined && ls.cooldownVersion) {
+            cooldownByLadder.set(ls.ladderId, {
+              version: ls.cooldownVersion,
+              nextEligibleAt: ls.nextEligibleAt,
+            });
+          }
+        }
         const isDisabled = agent.status === 'disabled';
         const statusClass = submissionStatus.label === 'Eligible'
           ? 'yes'
@@ -2688,6 +2743,7 @@ function renderProjectRows(
                             className='btn-sm'
                             data-action='refund'
                             data-agent={agent.slug}
+                            {...buildRefundButtonTitle(submissionStatus, ladderStatuses)}
                           >
                             Refund
                           </button>
@@ -2717,9 +2773,7 @@ function renderProjectRows(
                         ? 'muted status-reason'
                         : 'muted status-reason hide'
                     }
-                    {...(submissionStatus.reason
-                      ? util.localizedTitleFromText(submissionStatus.reason)
-                      : {})}
+                    {...buildEligibilityReasonTitle(submissionStatus, ladderStatuses)}
                   >
                     {util.renderLocalizedText(conciseReason)}
                   </span>
@@ -2749,25 +2803,43 @@ function renderProjectRows(
                           ? `${e.ladderName} ${e.version} ` +
                             `(${e.matches} matches · ${faults.join(', ')})`
                           : `${e.ladderName} ${e.version} (${e.matches} matches)`;
+                        const cooldown = cooldownByLadder.get(e.ladderId);
+                        const chipTitleAttrs =
+                          cooldown?.version === e.version
+                            ? util.localizedTitle([
+                              tip,
+                              {prefix: 'Reupload eligible ', epoch: cooldown.nextEligibleAt},
+                            ])
+                            : {title: tip};
                         return (
                           <span
                             className={faults.length > 0 ? 'chip chip-warn' : 'chip'}
-                            title={tip}
+                            {...chipTitleAttrs}
                           >
                             {e.ladderName} {e.version}
                             {util.renderInfoDot(e.smokeInfoStatus)}
                           </span>
                         );
                       })}
-                      {quarantinedEntries.map(e => (
-                        <span
-                          className='chip chip-bad'
-                          title={`Quarantined on ${e.ladderName}`}
-                        >
-                          {e.ladderName} {e.version} [Q]
-                          {util.renderInfoDot(e.smokeInfoStatus)}
-                        </span>
-                      ))}
+                      {quarantinedEntries.map(e => {
+                        const cooldown = cooldownByLadder.get(e.ladderId);
+                        const chipTitleAttrs =
+                          cooldown?.version === e.version
+                            ? util.localizedTitle([
+                              `Quarantined on ${e.ladderName}`,
+                              {prefix: 'Reupload eligible ', epoch: cooldown.nextEligibleAt},
+                            ])
+                            : {title: `Quarantined on ${e.ladderName}`};
+                        return (
+                          <span
+                            className='chip chip-bad'
+                            {...chipTitleAttrs}
+                          >
+                            {e.ladderName} {e.version} [Q]
+                            {util.renderInfoDot(e.smokeInfoStatus)}
+                          </span>
+                        );
+                      })}
                       {stagedVersions.map(v => (
                         <span
                           className='chip chip-warn'
@@ -3791,11 +3863,14 @@ export function register(app: polka.Polka, options: Options): Handle {
       }
       notifyHeartbeat(true);
       notifyProjects(true);
+      const {summary: submissionStatus, ladders: ladderStatuses} =
+        db.evaluateLadderEligibility(result.agent.id, now);
       sendJson(res, 200, {
         ok: true,
         agent: result.agent,
         qualifiedLadders: result.slots,
-        submissionStatus: db.computeAgentSubmissionStatus(result.agent.id, now),
+        submissionStatus,
+        ladderStatuses,
       });
     } catch (err: any) {
       const status = typeof err?.status === 'number'
@@ -3812,10 +3887,13 @@ export function register(app: polka.Polka, options: Options): Handle {
     try {
       const agent = db.refundCooldown(slug, now);
       notifyProjects(true);
+      const {summary: submissionStatus, ladders: ladderStatuses} =
+        db.evaluateLadderEligibility(agent.id, now);
       sendJson(res, 200, {
         ok: true,
         agent,
-        submissionStatus: db.computeAgentSubmissionStatus(agent.id, now),
+        submissionStatus,
+        ladderStatuses,
       });
     } catch (err: any) {
       const status = /not found/i.test(String(err?.message)) ? 404 : 400;
@@ -3842,10 +3920,13 @@ export function register(app: polka.Polka, options: Options): Handle {
     try {
       const agent = db.setUnlimitedSmokeTests(slug, body.unlimited, now);
       notifyProjects(true);
+      const {summary: submissionStatus, ladders: ladderStatuses} =
+        db.evaluateLadderEligibility(agent.id, now);
       sendJson(res, 200, {
         ok: true,
         agent,
-        submissionStatus: db.computeAgentSubmissionStatus(agent.id, now),
+        submissionStatus,
+        ladderStatuses,
       });
     } catch (err: any) {
       const status = /not found/i.test(String(err?.message)) ? 404 : 400;

@@ -1,3 +1,17 @@
+import * as fmt from './format';
+
+export interface EligibilityStatusSummary {
+  reason?: string;
+  nextEligibleAt?: number;
+}
+
+export interface EligibilityLadderInfo {
+  ladderId?: string;
+  name: string;
+  nextEligibleAt?: number;
+  cooldownVersion?: string;
+}
+
 export function formatAge(seconds: number): string {
   const s = Math.max(0, Math.floor(seconds));
   if (s < 60) return `${s}s`;
@@ -31,4 +45,93 @@ export function formatAdminReason(reason?: string): string {
     .split(/\. (?=[A-Z0-9])/)
     .map((p, i, arr) => formatAdminReasonPart(i < arr.length - 1 ? `${p}.` : p))
     .join(' ');
+}
+
+interface CooldownGroup {
+  names: string[];
+  version: string;
+  nextEligibleAt: number;
+}
+
+function groupLadderCooldowns(
+  ladderStatuses?: readonly EligibilityLadderInfo[]
+): CooldownGroup[] {
+  if (!ladderStatuses?.length) return [];
+  const active = ladderStatuses
+    .filter(
+      (l): l is EligibilityLadderInfo & {nextEligibleAt: number; cooldownVersion: string} =>
+        l.nextEligibleAt !== undefined && Boolean(l.cooldownVersion)
+    )
+    .sort((a, b) => a.nextEligibleAt - b.nextEligibleAt);
+  const groups: CooldownGroup[] = [];
+  const byKey = new Map<string, CooldownGroup>();
+  for (const l of active) {
+    const key = `${l.nextEligibleAt}\0${l.cooldownVersion}`;
+    const existing = byKey.get(key);
+    if (existing) {
+      existing.names.push(l.name);
+    } else {
+      const group: CooldownGroup = {
+        names: [l.name],
+        version: l.cooldownVersion,
+        nextEligibleAt: l.nextEligibleAt,
+      };
+      byKey.set(key, group);
+      groups.push(group);
+    }
+  }
+  return groups;
+}
+
+export function buildEligibilityReasonTitle(
+  status: EligibilityStatusSummary,
+  ladderStatuses?: readonly EligibilityLadderInfo[]
+): fmt.LocalizedTitleAttrs | Record<string, never> {
+  if (!status.reason) return {};
+  const parts: fmt.LocalizedTitlePart[] = [...fmt.parseUtcTextParts(status.reason)];
+  const groups = groupLadderCooldowns(ladderStatuses);
+  if (groups.length > 0) {
+    for (const g of groups) {
+      parts.push('\n', {
+        prefix: `${g.names.join(', ')} (${g.version}): eligible `,
+        epoch: g.nextEligibleAt,
+      });
+    }
+  } else if (status.nextEligibleAt !== undefined) {
+    parts.push('\n', {prefix: 'Eligible: ', epoch: status.nextEligibleAt});
+  }
+  return fmt.localizedTitle(parts, '');
+}
+
+export function buildRefundButtonTitle(
+  status: EligibilityStatusSummary,
+  ladderStatuses?: readonly EligibilityLadderInfo[]
+): fmt.LocalizedTitleAttrs | Record<string, never> {
+  const groups = groupLadderCooldowns(ladderStatuses);
+  if (groups.length === 1) {
+    const g = groups[0];
+    return fmt.localizedTitle([{
+      prefix: `Waive cooldown (${g.names.join(', ')} eligible `,
+      epoch: g.nextEligibleAt,
+      suffix: ')',
+    }], '');
+  }
+  if (groups.length > 1) {
+    const parts: fmt.LocalizedTitlePart[] = ['Waive cooldown'];
+    for (const g of groups) {
+      parts.push('\n', {
+        prefix: `${g.names.join(', ')} (${g.version}): eligible `,
+        epoch: g.nextEligibleAt,
+      });
+    }
+    return fmt.localizedTitle(parts, '');
+  }
+  if (status.nextEligibleAt !== undefined) {
+    return fmt.localizedTitle([{
+      prefix: 'Waive 24h diagnostic limit (eligible ',
+      epoch: status.nextEligibleAt,
+      suffix: ')',
+    }], '');
+  }
+  return {};
 }
