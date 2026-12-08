@@ -685,6 +685,50 @@ describe('wiki server routes', () => {
     expect(res.headers.get('location')).toBe('/wiki/projects/0_ERROR');
   });
 
+  test('redirects general wiki slug variants matching existing page by toID', async () => {
+    const save = await postWiki('Getting_Started', 'scheibo', {
+      content: '# Getting Started\n\nWelcome aboard.',
+      message: 'Create Getting Started',
+      action: 'save',
+    });
+    expect(save.status).toBe(303);
+
+    const aliases = ['Getting-Started', 'getting-started', 'getting_started', 'gettingstarted'];
+    for (const alias of aliases) {
+      const view = await realFetch(`${baseUrl}/wiki/${alias}`, {redirect: 'manual'});
+      expect(view.status).toBe(302);
+      expect(view.headers.get('location')).toBe('/wiki/Getting_Started');
+
+      const edit = await realFetch(`${baseUrl}/wiki/${alias}/edit`, {
+        headers: {Cookie: sessionCookie('scheibo')},
+        redirect: 'manual',
+      });
+      expect(edit.status).toBe(302);
+      expect(edit.headers.get('location')).toBe('/wiki/Getting_Started/edit');
+    }
+
+    // Saving via an alias updates the canonical page rather than creating a duplicate file.
+    const update = await postWiki('getting-started', 'scheibo', {
+      content: '# Getting Started\n\nUpdated via alias.',
+      message: 'Update via alias',
+      action: 'save',
+    });
+    expect(update.status).toBe(303);
+    expect(update.headers.get('location')).toBe('/wiki/Getting_Started');
+    expect(fs.existsSync(path.join(wikiDir, 'getting-started.dj'))).toBe(false);
+    expect(fs.readFileSync(path.join(wikiDir, 'Getting_Started.dj'), 'utf8'))
+      .toContain('Updated via alias.');
+  });
+
+  test('does not conflate distinct Unicode-only slugs with empty toID', async () => {
+    await postWiki(encodeURIComponent('日本語'), 'scheibo', {
+      content: '# 日本語\n\nJapanese notes.',
+      action: 'save',
+    });
+    expect(wikiInstance.resolveSlug('中文')).toBe('中文');
+    expect(wikiInstance.resolveSlug('日本語')).toBe('日本語');
+  });
+
   test('renders visible project pages on /wiki/projects linked from /wiki/pages', async () => {
     const emptyRes = await realFetch(`${baseUrl}/wiki/projects`);
     expect(emptyRes.status).toBe(200);

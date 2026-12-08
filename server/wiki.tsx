@@ -926,25 +926,39 @@ export class Wiki {
     const normalized = alreadyDecoded ? normalizeDecodedSlug(slug) : normalizeSlug(slug);
     if (isProjectNamespace(normalized)) {
       const tail = normalized.slice(PROJECTS_PREFIX.length);
-      return this.projectAliases.get(tail.toLowerCase()) ?? normalized;
+      const tailId = util.toID(foldDiacritics(tail));
+      return this.projectAliases.get(tail.toLowerCase()) ??
+        (tailId ? this.projectAliases.get(tailId) : undefined) ??
+        normalized;
     }
     if (normalized.toLowerCase() === 'index') return 'index';
     if (normalized && fs.existsSync(this.wikiDir)) {
-      if (fs.existsSync(path.join(this.wikiDir, `${normalized}.dj`))) {
-        return normalized;
-      }
-      const lowerTarget = `${normalized.toLowerCase()}.dj`;
+      const exactFile = `${normalized}.dj`;
+      const lowerTarget = exactFile.toLowerCase();
+      const targetId = util.toID(foldDiacritics(normalized));
+      let lowerMatch: string | undefined;
+      let idMatch: string | undefined;
       try {
         for (const entry of fs.readdirSync(this.wikiDir)) {
-          if (entry.toLowerCase() === lowerTarget && entry.endsWith('.dj')) {
-            return entry.slice(0, -3);
+          if (!entry.endsWith('.dj')) continue;
+          if (entry === exactFile) return normalized;
+          const stem = entry.slice(0, -3);
+          if (entry.toLowerCase() === lowerTarget) {
+            if (!lowerMatch || stem < lowerMatch) lowerMatch = stem;
+          } else if (targetId && util.toID(foldDiacritics(stem)) === targetId) {
+            if (!idMatch || stem < idMatch) idMatch = stem;
           }
         }
       } catch {}
+      if (lowerMatch) return lowerMatch;
+      if (idMatch) return idMatch;
     }
     if (normalized) {
       const lower = normalized.toLowerCase();
-      const reserved = this.projectAliases.get(lower) ?? this.reservedProjectAliases.get(lower);
+      const id = util.toID(foldDiacritics(normalized));
+      const reserved = this.projectAliases.get(lower) ??
+        this.reservedProjectAliases.get(lower) ??
+        (id ? (this.projectAliases.get(id) ?? this.reservedProjectAliases.get(id)) : undefined);
       if (reserved) return reserved;
     }
     return normalized;
