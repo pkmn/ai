@@ -1415,12 +1415,22 @@ function computeMatchRecords(opts: {
     ladder?: db.LadderRow;
   } | undefined;
 
+  const wasNonProvisionalBefore = (
+    entry: db.LeaderboardEntryView | undefined,
+    completedAt: number
+  ): boolean => Boolean(
+    entry && (entry.isAnchor || (entry.rankedAt !== undefined && completedAt > entry.rankedAt))
+  );
+
   for (const m of matches) {
     const ladder = ladderById.get(m.ladderId);
+    const ladderEntries = entriesByLadder.get(m.ladderId);
     if (
       m.p1.agentId !== m.p2.agentId &&
       m.p1.eloBefore !== undefined &&
-      m.p2.eloBefore !== undefined
+      m.p2.eloBefore !== undefined &&
+      wasNonProvisionalBefore(ladderEntries?.get(m.p1.versionId), m.completedAt) &&
+      wasNonProvisionalBefore(ladderEntries?.get(m.p2.versionId), m.completedAt)
     ) {
       const t = ratings.toTernaryMatchOutcome(m.category);
       if (t.p1 === 'W' && m.p2.eloBefore > m.p1.eloBefore) {
@@ -1575,7 +1585,6 @@ function computeMatchRecords(opts: {
       opponent: u.loser.name,
       opponentHref: hrefFor(u.loser.slug, u.loser.name, u.ladder),
       opponentVersion: u.loser.version,
-      detail: u.scoreText,
       ladderSlot: u.ladder?.slot,
       ladderName: u.ladder?.name,
       completedAt: u.completedAt,
@@ -1588,7 +1597,8 @@ function computeMatchRecords(opts: {
       label: 'Biggest Counterpick',
       title:
         'Largest score outperformance vs. Elo expectation over ≥10 H2H matches ' +
-        `(${c.actualPct.toFixed(1)}% actual vs. ${c.expectedPct.toFixed(1)}% expected)`,
+        `(${c.wins}–${c.ties}–${c.losses}; ${c.actualPct.toFixed(1)}% actual vs. ` +
+        `${c.expectedPct.toFixed(1)}% expected)`,
       value: `+${c.resid.toFixed(1)}%`,
       subject: c.over.agentName,
       subjectHref: hrefFor(c.over.agentSlug, c.over.agentName, c.ladder),
@@ -1597,7 +1607,6 @@ function computeMatchRecords(opts: {
       opponent: c.under.agentName,
       opponentHref: hrefFor(c.under.agentSlug, c.under.agentName, c.ladder),
       opponentVersion: c.under.version,
-      detail: `${c.wins}–${c.ties}–${c.losses}`,
       ladderSlot: c.ladder?.slot,
       ladderName: c.ladder?.name,
     });

@@ -1946,11 +1946,11 @@ describe('stats computation', () => {
       });
     }
     f.db.db.prepare(
-      'UPDATE ladder_entries SET elo = 1750 WHERE ladder_id = ? AND version_id = ?'
-    ).run('rby2026', alpha);
+      'UPDATE ladder_entries SET elo = 1750, ranked_at = ? WHERE ladder_id = ? AND version_id = ?'
+    ).run(baseTs, 'rby2026', alpha);
     f.db.db.prepare(
-      'UPDATE ladder_entries SET elo = 1480 WHERE ladder_id = ? AND version_id = ?'
-    ).run('rby2026', beta);
+      'UPDATE ladder_entries SET elo = 1480, ranked_at = ? WHERE ladder_id = ? AND version_id = ?'
+    ).run(baseTs, 'rby2026', beta);
     f.db.recordCompletedMatch({
       match: {
         ...BASE_SIDE,
@@ -1989,10 +1989,35 @@ describe('stats computation', () => {
       const fastest = ladderData.highlights.find(x => x.kind === 'fastest-win');
       expect(upset?.value).toBe('+270 Elo');
       expect(upset?.matchHref).toBe('/arena/battles/#rby-upset');
+      expect(upset?.detail).toBeUndefined();
+      expect(upset?.title).toContain('(2–0)');
+      const counterpick = ladderData.highlights.find(x => x.kind === 'counterpick');
+      expect(counterpick?.detail).toBeUndefined();
+      expect(counterpick?.title).toMatch(/\d+–\d+–\d+/);
       expect(longest?.value).toBe('85 turns');
       expect(longest?.matchHref).toBe('/arena/battles/#rby-rec-1');
       expect(fastest?.value).toBe('6 turns');
       expect(fastest?.matchHref).toBe('/arena/battles/#rby-rec-0');
+    } finally {
+      f.close();
+    }
+  });
+
+  test('excludes provisional matches from Biggest Upset', () => {
+    const f = seedRecordsFixture();
+    try {
+      // Mark beta as not yet ranked until after rby-upset completed.
+      f.db.db.prepare(
+        "UPDATE ladder_entries SET ranked_at = NULL WHERE ladder_id = 'rby2026' AND version_id = " +
+        '(SELECT p2_version_id FROM matches WHERE id = ?)'
+      ).run('rby-upset');
+      const ladderData = stats.computeLadder({
+        db: f.db,
+        ladder: f.db.getLadder('rby2026')!,
+        entries: f.db.getLeaderboardEntries('rby2026'),
+        nowSeconds: NOW,
+      });
+      expect(ladderData.highlights.find(x => x.kind === 'upset')).toBeUndefined();
     } finally {
       f.close();
     }
