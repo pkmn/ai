@@ -1965,7 +1965,6 @@ export function register(app: polka.Polka, options: Options) {
       };
     }
     const activeEntries = db.getActiveEntriesForAgent(agent.id);
-    const retiredEntries = db.getRetiredEntriesForAgent(agent.id);
     const versions = db.getVersionsForAgent(agent.id);
     const liveDiagnostic = options.arena?.getLiveDiagnostic(agent.id);
     const hasBadSmogon = db.getDevelopersForAgent(agent.id).some(d => d.smogonStanding === 'bad');
@@ -1973,18 +1972,6 @@ export function register(app: polka.Polka, options: Options) {
     const openLadderIdsForOptions = currentLadders
       .filter(l => (l.status === 'upcoming' || l.status === 'active') && qualifiedSlots.has(l.slot))
       .map(l => l.id);
-    const replacementOptionsByLadder = openLadderIdsForOptions.length > 0
-      ? db.getReplacementOptionsByLadder(agent.id, openLadderIdsForOptions)
-      : new Map<string, db.LadderReplacementOptions>();
-    const nonAnchorActiveByLadder = new Map<string, number>();
-    for (const e of activeEntries) {
-      if (!e.isAnchor && e.ladderStatus === 'active') {
-        nonAnchorActiveByLadder.set(
-          e.ladderId,
-          (nonAnchorActiveByLadder.get(e.ladderId) ?? 0) + 1
-        );
-      }
-    }
 
     const rankingEtas = new Map<string, RankingEta>();
     const provisionalEntries = activeEntries.filter(
@@ -2014,6 +2001,19 @@ export function register(app: polka.Polka, options: Options) {
 
     if (wantsJson) {
       const needsTeamsIds = new Set(needsTeamsLadders.map(l => l.id));
+      const retiredEntries = db.getRetiredEntriesForAgent(agent.id);
+      const replacementOptionsByLadder = openLadderIdsForOptions.length > 0
+        ? db.getReplacementOptionsByLadder(agent.id, openLadderIdsForOptions)
+        : new Map<string, db.LadderReplacementOptions>();
+      const nonAnchorActiveByLadder = new Map<string, number>();
+      for (const e of activeEntries) {
+        if (!e.isAnchor && e.ladderStatus === 'active') {
+          nonAnchorActiveByLadder.set(
+            e.ladderId,
+            (nonAnchorActiveByLadder.get(e.ladderId) ?? 0) + 1
+          );
+        }
+      }
       sendJson(res, 200, {
         developer: {
           github: developer.githubLogin,
@@ -2164,6 +2164,16 @@ export function register(app: polka.Polka, options: Options) {
     const reactivateBlocksByLadder = retiredOpenLadderIds.length > 0
       ? db.getPerLadderActivationBlocks(agent.id, retiredOpenLadderIds, now)
       : undefined;
+    const openOptionSet = new Set(openLadderIdsForOptions);
+    const htmlOptionLadderIds = [
+      ...new Set([
+        ...stagedLadderIds,
+        ...(canManageEntries ? retiredOpenLadderIds : []),
+      ]),
+    ].filter(id => openOptionSet.has(id));
+    const replacementOptionsByLadder = htmlOptionLadderIds.length > 0
+      ? db.getReplacementOptionsByLadder(agent.id, htmlOptionLadderIds)
+      : new Map<string, db.LadderReplacementOptions>();
 
     const html = renderAccountPage({
       developer,
