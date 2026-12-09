@@ -515,6 +515,10 @@ tr.ladder-live-row.expanded .ladder-live-pill {
   font-size: 0.88em;
 }
 
+.admin-confirm-field.hide {
+  display: none;
+}
+
 .admin-confirm-prompt {
   color: rgb(var(--fg-base) / 70%);
 }

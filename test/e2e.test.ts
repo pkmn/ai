@@ -4368,6 +4368,7 @@ describe('mock scenarios & E2E lifecycle', () => {
           await page.goto(`${baseUrl}/admin/`, {waitUntil: 'domcontentloaded'});
 
           const dialog = page.locator('#admin-confirm-dialog');
+          const reasonField = page.locator('#admin-confirm-reason-field');
           const input = page.locator('#admin-confirm-input');
           const submit = page.locator('#admin-confirm-submit');
 
@@ -4375,6 +4376,7 @@ describe('mock scenarios & E2E lifecycle', () => {
           await page.locator('tr[data-agent-row="alpha"] button[data-action="smoke-limit"]')
             .click();
           await dialog.waitFor({state: 'visible'});
+          expect(await reasonField.isVisible()).toBe(false);
           // Clicking inside the dialog's inner padding must not dismiss it.
           await dialog.click({position: {x: 6, y: 6}});
           expect(await dialog.isVisible()).toBe(true);
@@ -4396,6 +4398,7 @@ describe('mock scenarios & E2E lifecycle', () => {
           // 2. Refund cooldown requires typing one of the active cooldown ladders (ADV vs RBY).
           await page.locator('tr[data-agent-row="alpha"] button[data-action="refund"]').click();
           await dialog.waitFor({state: 'visible'});
+          expect(await reasonField.isVisible()).toBe(false);
           expect(await submit.isDisabled()).toBe(true);
           await input.fill('Alpha');
           expect(await submit.isDisabled()).toBe(true);
@@ -4419,6 +4422,7 @@ describe('mock scenarios & E2E lifecycle', () => {
             'tr[data-detail-for="alpha"] button[data-action="quarantine"]'
           ).first().click();
           await dialog.waitFor({state: 'visible'});
+          expect(await reasonField.isVisible()).toBe(true);
           expect(await submit.isDisabled()).toBe(true);
           await page.locator('#admin-confirm-reason').fill('Repeated protocol timeouts');
           await input.fill('Alpha');
