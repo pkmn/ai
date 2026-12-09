@@ -634,6 +634,7 @@ describe('/admin dashboard & API', () => {
     );
     expect(zeroRow).toContain('Eligible: {1}"');
     expect(zeroRow).toContain(`,${retryAt}"`);
+    expect(zeroRow).toContain('data-refund-targets="[{&quot;target&quot;:&quot;smoke&quot;');
   });
 
   test('shows retry and sibling-version eligibility timestamps on version pills', async () => {
@@ -3396,17 +3397,20 @@ describe('/admin dashboard & API', () => {
     expect(html).toContain('tr.ladder-live-detail:not(.hide) .live-panel');
   });
 
-  test('marks inline confirmation buttons so SSE project refreshes preserve them', async () => {
-    const html = await (await fetch(`${baseUrl}/admin/`, {
-      headers: {Cookie: cookieFor('scheibo')},
-    })).text();
-    expect(html).toContain('btn-sm btn-danger inline-confirm ');
-    expect(html).toContain('confirm-retire');
-    expect(html).toContain('confirm-discard');
-    expect(html).toContain('confirm-wipe');
-    expect(html).toContain('confirm-quarantine');
-    expect(html).toContain('button[data-action="unquarantine"]:disabled');
-  });
+  test('renders typed confirmation dialog outside projects tbody for all destructive actions',
+    async () => {
+      const html = await (await fetch(`${baseUrl}/admin/`, {
+        headers: {Cookie: cookieFor('scheibo')},
+      })).text();
+      expect(html).toContain('id="admin-confirm-dialog"');
+      expect(html).toContain('id="admin-confirm-reason"');
+      expect(html).toContain('Confirm retire');
+      expect(html).toContain('Confirm discard');
+      expect(html).toContain('Confirm wipe');
+      expect(html).toContain('Confirm quarantine');
+      expect(html).toContain('Confirm unquarantine');
+      expect(html).not.toContain('inline-confirm');
+    });
 
   test('tracks in-flight ladder checkbox toggles with dataset.pending', async () => {
     const html = await (await fetch(`${baseUrl}/admin/`, {

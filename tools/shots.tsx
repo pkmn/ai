@@ -2672,6 +2672,17 @@ export function buildScenarios(wikiSha: string): Scenario[] {
       },
     },
     {
+      name: 'admin-confirm',
+      section: 'account',
+      title: 'Admin (Refund Confirm Modal)',
+      path: '/admin/',
+      githubUser: 'scheibo',
+      act: async page => {
+        await page.locator('tr[data-agent-row="0-error"] button[data-action="refund"]').click();
+        await page.locator('#admin-confirm-dialog[open]').waitFor({state: 'visible'});
+      },
+    },
+    {
       name: 'admin-audit',
       section: 'account',
       title: 'Admin (Audit Flags)',

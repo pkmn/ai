@@ -4231,12 +4231,14 @@ describe('mock scenarios & E2E lifecycle', () => {
           {timeout: 4000}
         );
 
-        // 2. Open Alpha detail -> Quarantine inline confirm + type a reason.
+        // 2. Open Alpha detail -> Quarantine confirmation dialog + type a reason.
         await page.locator('tr[data-agent-row="alpha"] .row-toggle').click();
         await page.locator(
           'tr[data-detail-for="alpha"] button[data-action="quarantine"]'
         ).first().click();
-        const reasonInput = page.locator('tr[data-detail-for="alpha"] input.reason-input');
+        const confirmDialog = page.locator('#admin-confirm-dialog');
+        await confirmDialog.waitFor({state: 'visible'});
+        const reasonInput = page.locator('#admin-confirm-reason');
         await reasonInput.fill('hold-open');
 
         // Re-enable Bravo in DB and push a live `projects` SSE event.
@@ -4251,11 +4253,11 @@ describe('mock scenarios & E2E lifecycle', () => {
           return Boolean(cb && !cb.disabled && !cb.parentElement?.classList.contains('disabled'));
         }, undefined, {timeout: 4000});
 
-        // Alpha's open Quarantine confirmation and typed reason must survive the SSE refresh.
+        // Alpha's open Quarantine dialog and typed reason must survive the SSE refresh.
+        expect(await confirmDialog.isVisible()).toBe(true);
         expect(await reasonInput.inputValue()).toBe('hold-open');
-        expect(
-          await page.locator('tr[data-detail-for="alpha"] .inline-confirm').count()
-        ).toBe(1);
+        await page.locator('#admin-confirm-cancel').click();
+        await confirmDialog.waitFor({state: 'hidden'});
 
         // 3. Navigate to Page 2, then shrink total rows from 26 -> 25 and push SSE refresh:
         // pager must clamp to Page 1 and re-fetch Page 1 instead of showing an empty table.
@@ -4292,6 +4294,153 @@ describe('mock scenarios & E2E lifecycle', () => {
       fs.rmSync(tmpDir, {recursive: true, force: true});
     }
   }, 30_000);
+
+  test('/admin requires typed confirmation for per-ladder refund and smoke-limit toggle',
+    async () => {
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-admin-confirm-e2e-'));
+      const db = new Database(path.join(tmpDir, 'arena.sqlite'));
+      try {
+        const now = Math.floor(Date.now() / 1000);
+        db.syncLadders(undefined, now - 3600);
+        db.db.prepare("UPDATE ladders SET status = 'active'").run();
+        const rby = db.getCurrentLadders().find(l => l.slot === 'rby')!;
+        const adv = db.getCurrentLadders().find(l => l.slot === 'adv')!;
+
+        db.syncProjectsFromYaml(
+          '- name: Alpha\n' +
+          '  active: 2026\n' +
+          '  arena:\n' +
+          '    owners:\n' +
+          '      scheibo: scheibo.513513\n',
+          undefined,
+          now - 1000
+        );
+        const alpha = db.getAgentBySlug('alpha')!;
+        db.setAgentLadders('alpha', ['rby', 'adv'], now - 900);
+        const v1 = db.createSubmission({
+          agentId: alpha.id,
+          version: '1.0.0',
+          package: 'bundle',
+          url: 'https://github.com/pkmn/alpha-1.0.0.tar.zst',
+          sha256: 'a'.repeat(64),
+          ladderIds: [rby.id, adv.id],
+          now: now - 800,
+        });
+        db.applySubmissionStatus({versionId: v1.id, smokeStatus: 'passed', now: now - 700});
+
+        const authInstance = new auth.Auth({config: E2E_AUTH, db});
+        const app = polka();
+        const arenaHandle = arena.register(app, {
+          db,
+          auth: authInstance,
+          publicDir: tmpDir,
+          arenaSecret: E2E_ARENA_SECRET,
+        });
+        const adminHandle = admin.register(app, {
+          db,
+          auth: authInstance,
+          arena: arenaHandle,
+          publicDir: tmpDir,
+        });
+
+        const server = http.createServer((req, res) => {
+          void app.handler(req as polka.Request, res);
+        });
+        await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+        const baseUrl = `http://127.0.0.1:${(server.address() as {port: number}).port}`;
+
+        let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
+        try {
+          browser = await chromium.launch({args: ['--disable-gpu']});
+          const ctx = await browser.newContext({viewport: {width: 1200, height: 900}});
+          const token = auth.signToken(
+            {github: {id: 1001, login: 'scheibo'}, exp: now + 3600},
+            E2E_AUTH.sessionSecret
+          );
+          await ctx.addCookies([{
+            name: auth.SESSION_COOKIE,
+            value: encodeURIComponent(token),
+            url: baseUrl,
+          }]);
+
+          const page = await ctx.newPage();
+          page.setDefaultTimeout(4000);
+          await page.goto(`${baseUrl}/admin/`, {waitUntil: 'domcontentloaded'});
+
+          const dialog = page.locator('#admin-confirm-dialog');
+          const input = page.locator('#admin-confirm-input');
+          const submit = page.locator('#admin-confirm-submit');
+
+          // 1. Toggle Limited -> Unlimited requires typing the project name.
+          await page.locator('tr[data-agent-row="alpha"] button[data-action="smoke-limit"]')
+            .click();
+          await dialog.waitFor({state: 'visible'});
+          expect(await submit.isDisabled()).toBe(true);
+          await input.fill('Wrong');
+          expect(await submit.isDisabled()).toBe(true);
+          await input.fill('alpha');
+          expect(await submit.isDisabled()).toBe(false);
+          await submit.click();
+          await dialog.waitFor({state: 'hidden'});
+          await page.waitForFunction(() => {
+            const btn = document.querySelector(
+              'tr[data-agent-row="alpha"] button[data-action="smoke-limit"]'
+            );
+            return btn?.textContent === 'Unlimited';
+          }, undefined, {timeout: 4000});
+          expect(db.getAgentBySlug('alpha')?.unlimitedSmokeTests).toBe(true);
+
+          // 2. Refund cooldown requires typing one of the active cooldown ladders (ADV vs RBY).
+          await page.locator('tr[data-agent-row="alpha"] button[data-action="refund"]').click();
+          await dialog.waitFor({state: 'visible'});
+          expect(await submit.isDisabled()).toBe(true);
+          await input.fill('Alpha');
+          expect(await submit.isDisabled()).toBe(true);
+          await input.fill('VGC');
+          expect(await submit.isDisabled()).toBe(true);
+          await input.fill('adv');
+          expect(await submit.isDisabled()).toBe(false);
+          await Promise.all([
+            page.waitForNavigation({waitUntil: 'domcontentloaded'}),
+            submit.click(),
+          ]);
+
+          const after = db.evaluateLadderEligibility(alpha.id, Math.floor(Date.now() / 1000));
+          const bySlot = new Map(after.ladders.map(l => [l.slot, l]));
+          expect(bySlot.get('adv')?.nextEligibleAt).toBeUndefined();
+          expect(bySlot.get('rby')?.nextEligibleAt).toBeDefined();
+
+          // 3. Quarantine uses the same dialog with an optional reason field.
+          await page.locator('tr[data-agent-row="alpha"] .row-toggle').click();
+          await page.locator(
+            'tr[data-detail-for="alpha"] button[data-action="quarantine"]'
+          ).first().click();
+          await dialog.waitFor({state: 'visible'});
+          expect(await submit.isDisabled()).toBe(true);
+          await page.locator('#admin-confirm-reason').fill('Repeated protocol timeouts');
+          await input.fill('Alpha');
+          expect(await submit.isDisabled()).toBe(false);
+          await Promise.all([
+            page.waitForNavigation({waitUntil: 'domcontentloaded'}),
+            submit.click(),
+          ]);
+          const ver = db.getVersionsForAgent(alpha.id).find(v => v.version === '1.0.0');
+          expect(ver?.smokeStatus).toBe('quarantined');
+          expect(ver?.smokeError).toBe('Repeated protocol timeouts');
+
+          await ctx.close();
+        } finally {
+          await browser?.close();
+          adminHandle.close();
+          arenaHandle.close();
+          server.closeAllConnections();
+          await new Promise<void>(resolve => server.close(() => resolve()));
+        }
+      } finally {
+        db.close();
+        fs.rmSync(tmpDir, {recursive: true, force: true});
+      }
+    }, 30_000);
 
   test('persists Active/Best/All filter in localStorage and filters ladder Stats', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-ladder-ver-filter-'));

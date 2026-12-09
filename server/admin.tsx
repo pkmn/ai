@@ -13,6 +13,7 @@ import {
   buildRefundButtonTitle,
   formatAdminReason,
   formatAge,
+  serializeRefundTargets,
 } from '../static/ui/admin-format';
 import * as util from '../static/util';
 
@@ -2077,6 +2078,8 @@ function renderProjectDetailPanel(
                     data-action='wipe-pool'
                     data-agent={agent.slug}
                     data-ladder={p.ladderId}
+                    data-agent-name={agent.name}
+                    data-ladder-name={p.ladderName}
                     title={`Wipe saved ${p.ladderName} teams for ${agent.name}`}
                   >
                     Wipe
@@ -2171,6 +2174,7 @@ function renderProjectDetailPanel(
                               className='btn-sm'
                               data-action='unquarantine'
                               data-agent={agent.slug}
+                              data-agent-name={agent.name}
                               data-version={e.version}
                             >
                               Unquarantine
@@ -2184,6 +2188,8 @@ function renderProjectDetailPanel(
                                 data-ladder={e.ladderId}
                                 data-agent={agent.slug}
                                 data-version={e.version}
+                                data-agent-name={agent.name}
+                                data-ladder-name={e.ladderName}
                                 disabled={e.isAnchor}
                                 title={
                                   e.isAnchor
@@ -2198,6 +2204,7 @@ function renderProjectDetailPanel(
                                 className='btn-sm btn-danger'
                                 data-action='quarantine'
                                 data-agent={agent.slug}
+                                data-agent-name={agent.name}
                                 data-version={e.version}
                               >
                                 Quarantine
@@ -2462,6 +2469,7 @@ function renderProjectDetailPanel(
                               data-action='discard'
                               data-version-id={String(v.id)}
                               data-agent={agent.slug}
+                              data-agent-name={agent.name}
                               data-version={v.version}
                               title={`Discard staged version ${v.version}`}
                             >
@@ -2474,6 +2482,7 @@ function renderProjectDetailPanel(
                               className='btn-sm btn-danger'
                               data-action='quarantine'
                               data-agent={agent.slug}
+                              data-agent-name={agent.name}
                               data-version={v.version}
                             >
                               Quarantine
@@ -2485,6 +2494,7 @@ function renderProjectDetailPanel(
                               className='btn-sm'
                               data-action='unquarantine'
                               data-agent={agent.slug}
+                              data-agent-name={agent.name}
                               data-version={v.version}
                             >
                               Unquarantine
@@ -2497,6 +2507,7 @@ function renderProjectDetailPanel(
                               data-action='wipe'
                               data-version-id={String(v.id)}
                               data-agent={agent.slug}
+                              data-agent-name={agent.name}
                               data-version={v.version}
                               title={
                                 `Wipe unplayed version ${v.version} from DB and runner archives`
@@ -2626,6 +2637,7 @@ function renderProjectRows(
             <tr
               className={isDisabled ? 'project-row secondary' : 'project-row'}
               data-agent-row={agent.slug}
+              data-agent-name={agent.name}
               tabIndex={0}
               aria-expanded='false'
             >
@@ -2730,6 +2742,11 @@ function renderProjectRows(
                             className='btn-sm'
                             data-action='refund'
                             data-agent={agent.slug}
+                            data-agent-name={agent.name}
+                            data-refund-targets={serializeRefundTargets(
+                              submissionStatus,
+                              ladderStatuses
+                            )}
                             {...buildRefundButtonTitle(submissionStatus, ladderStatuses)}
                           >
                             Refund
@@ -2741,6 +2758,7 @@ function renderProjectRows(
                             className={agent.unlimitedSmokeTests ? 'btn-sm btn-warn' : 'btn-sm'}
                             data-action='smoke-limit'
                             data-agent={agent.slug}
+                            data-agent-name={agent.name}
                             data-unlimited={agent.unlimitedSmokeTests ? 'true' : 'false'}
                             title={
                               agent.unlimitedSmokeTests
@@ -3318,6 +3336,50 @@ export function renderAdminPage(opts: {
       </section>
 
       {renderWikiEditsSection(snapshot.wikiEdits, snapshot.totalWikiEdits)}
+
+      <dialog
+        id='admin-confirm-dialog'
+        className='admin-confirm-dialog'
+        aria-labelledby='admin-confirm-title'
+      >
+        <form method='dialog' className='admin-confirm-form'>
+          <h3 id='admin-confirm-title' className='admin-confirm-title' />
+          <div id='admin-confirm-body' className='admin-confirm-body' />
+          <label id='admin-confirm-reason-field' className='admin-confirm-field hide'>
+            <span className='admin-confirm-prompt'>Reason (optional):</span>
+            <input
+              id='admin-confirm-reason'
+              type='text'
+              className='admin-confirm-input'
+              maxLength={240}
+              placeholder='Reason (optional)'
+            />
+          </label>
+          <label className='admin-confirm-field'>
+            <span id='admin-confirm-prompt' className='admin-confirm-prompt' />
+            <input
+              id='admin-confirm-input'
+              type='text'
+              className='admin-confirm-input'
+              autoComplete='off'
+              spellCheck={false}
+            />
+          </label>
+          <div className='admin-confirm-actions'>
+            <button
+              id='admin-confirm-submit'
+              type='submit'
+              className='btn-sm btn-danger'
+              disabled
+            >
+              Confirm
+            </button>
+            <button id='admin-confirm-cancel' type='button' className='btn-sm'>
+              Cancel
+            </button>
+          </div>
+        </form>
+      </dialog>
 
       <script>{bundleClient('client-admin')}</script>
     </>

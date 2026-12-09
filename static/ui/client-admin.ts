@@ -5,6 +5,8 @@ import {
   buildRefundButtonTitle,
   formatAdminReason,
   formatAge,
+  parseRefundTargets,
+  serializeRefundTargets,
 } from './admin-format';
 import * as ai from './ai-panel';
 import * as fmt from './format';
@@ -94,65 +96,139 @@ document.addEventListener('DOMContentLoaded', () => {
   const errorMessage = (err: unknown, fallback: string): string =>
     (err instanceof Error && err.message ? err.message : fallback);
 
-  const mountInlineConfirm = (opts: {
-    actionBtn: HTMLButtonElement;
-    confirmClass: string;
-    confirmLabel: string;
-    hideSiblings?: boolean;
-    reasonPlaceholder?: string;
+  const confirmDialog = document.getElementById('admin-confirm-dialog') as HTMLDialogElement | null;
+  const confirmForm = confirmDialog?.querySelector<HTMLFormElement>('.admin-confirm-form') ?? null;
+  const confirmTitleEl = document.getElementById('admin-confirm-title');
+  const confirmBodyEl = document.getElementById('admin-confirm-body');
+  const confirmReasonField = document.getElementById('admin-confirm-reason-field');
+  const confirmReasonInput =
+    document.getElementById('admin-confirm-reason') as HTMLInputElement | null;
+  const confirmPromptEl = document.getElementById('admin-confirm-prompt');
+  const confirmInput = document.getElementById('admin-confirm-input') as HTMLInputElement | null;
+  const confirmSubmitBtn =
+    document.getElementById('admin-confirm-submit') as HTMLButtonElement | null;
+  const confirmCancelBtn =
+    document.getElementById('admin-confirm-cancel') as HTMLButtonElement | null;
+
+  let activeConfirm: {
+    matchValue: (raw: string) => string | undefined;
+    onConfirm: (matched: string, reason?: string) => Promise<void>;
+    hasReason: boolean;
     fallbackError: string;
-    onConfirm: (reason?: string) => Promise<unknown>;
-  }) => {
-    const group = opts.actionBtn.closest('.action-group');
-    if (!group || group.querySelector(`.${opts.confirmClass}`)) return;
-    const hidden = opts.hideSiblings
-      ? Array.from(group.querySelectorAll('button'))
-      : [opts.actionBtn];
-    hidden.forEach(b => b.classList.add('hide'));
+    busy: boolean;
+  } | null = null;
 
-    let input: HTMLInputElement | undefined;
-    if (opts.reasonPlaceholder) {
-      input = document.createElement('input');
-      input.type = 'text';
-      input.className = 'reason-input';
-      input.placeholder = opts.reasonPlaceholder;
-      input.maxLength = 240;
-      group.appendChild(input);
-    }
+  const setConfirmControlsDisabled = (disabled: boolean) => {
+    if (confirmReasonInput) confirmReasonInput.disabled = disabled;
+    if (confirmInput) confirmInput.disabled = disabled;
+    if (confirmSubmitBtn) confirmSubmitBtn.disabled = disabled;
+    if (confirmCancelBtn) confirmCancelBtn.disabled = disabled;
+  };
 
-    const confirmBtn = document.createElement('button');
-    confirmBtn.type = 'button';
-    confirmBtn.className = `btn-sm btn-danger inline-confirm ${opts.confirmClass}`;
-    confirmBtn.textContent = opts.confirmLabel;
-
-    const cancelBtn = document.createElement('button');
-    cancelBtn.type = 'button';
-    cancelBtn.className = 'btn-sm';
-    cancelBtn.textContent = 'Cancel';
-
-    const cleanup = () => {
-      input?.remove();
-      confirmBtn.remove();
-      cancelBtn.remove();
-      hidden.forEach(b => b.classList.remove('hide'));
-    };
-
-    cancelBtn.addEventListener('click', cleanup);
-    confirmBtn.addEventListener('click', () => {
-      confirmBtn.disabled = true;
-      cancelBtn.disabled = true;
-      if (input) input.disabled = true;
-      opts.onConfirm(input ? (input.value.trim() || undefined) : undefined)
-        .then(() => { window.location.reload(); })
-        .catch(err => {
-          cleanup();
-          showFeedback(errorMessage(err, opts.fallbackError), true);
-        });
+  if (confirmDialog && confirmForm && confirmInput && confirmSubmitBtn && confirmCancelBtn) {
+    confirmInput.addEventListener('input', () => {
+      if (!activeConfirm || activeConfirm.busy) return;
+      confirmSubmitBtn.disabled = activeConfirm.matchValue(confirmInput.value) === undefined;
     });
 
-    group.appendChild(confirmBtn);
-    group.appendChild(cancelBtn);
-    input?.focus();
+    confirmCancelBtn.addEventListener('click', () => {
+      if (activeConfirm?.busy) return;
+      confirmDialog.close();
+    });
+
+    confirmDialog.addEventListener('click', ev => {
+      if (ev.target === confirmDialog && !activeConfirm?.busy) {
+        confirmDialog.close();
+      }
+    });
+
+    confirmDialog.addEventListener('cancel', ev => {
+      if (activeConfirm?.busy) ev.preventDefault();
+    });
+
+    confirmDialog.addEventListener('close', () => {
+      if (!activeConfirm?.busy) {
+        activeConfirm = null;
+        setConfirmControlsDisabled(false);
+      }
+    });
+
+    confirmForm.addEventListener('submit', ev => {
+      ev.preventDefault();
+      if (!activeConfirm || activeConfirm.busy) return;
+      const matched = activeConfirm.matchValue(confirmInput.value);
+      if (matched === undefined) return;
+      const reason = activeConfirm.hasReason && confirmReasonInput
+        ? (confirmReasonInput.value.trim() || undefined)
+        : undefined;
+      const pending = activeConfirm;
+      pending.busy = true;
+      setConfirmControlsDisabled(true);
+      pending.onConfirm(matched, reason).then(() => {
+        pending.busy = false;
+        activeConfirm = null;
+        setConfirmControlsDisabled(false);
+        if (confirmDialog.open) confirmDialog.close();
+      }).catch(err => {
+        pending.busy = false;
+        activeConfirm = null;
+        setConfirmControlsDisabled(false);
+        if (confirmDialog.open) confirmDialog.close();
+        showFeedback(errorMessage(err, pending.fallbackError), true);
+      });
+    });
+  }
+
+  const openConfirmDialog = (opts: {
+    title: string;
+    bodyNodes: Node[];
+    prompt: string;
+    placeholder: string;
+    reasonPlaceholder?: string;
+    submitLabel: string;
+    submitClass?: string;
+    matchValue: (raw: string) => string | undefined;
+    fallbackError: string;
+    onConfirm: (matched: string, reason?: string) => Promise<void>;
+  }) => {
+    if (
+      !confirmDialog || !confirmTitleEl || !confirmBodyEl || !confirmPromptEl ||
+      !confirmInput || !confirmSubmitBtn
+    ) return;
+    if (confirmDialog.open) confirmDialog.close();
+    confirmTitleEl.textContent = opts.title;
+    confirmBodyEl.replaceChildren(...opts.bodyNodes);
+    const hasReason = Boolean(opts.reasonPlaceholder && confirmReasonField && confirmReasonInput);
+    if (confirmReasonField && confirmReasonInput) {
+      confirmReasonField.classList.toggle('hide', !hasReason);
+      confirmReasonInput.value = '';
+      confirmReasonInput.disabled = false;
+      if (opts.reasonPlaceholder) confirmReasonInput.placeholder = opts.reasonPlaceholder;
+    }
+    confirmPromptEl.textContent = opts.prompt;
+    confirmInput.value = '';
+    confirmInput.placeholder = opts.placeholder;
+    confirmInput.disabled = false;
+    confirmSubmitBtn.textContent = opts.submitLabel;
+    confirmSubmitBtn.className = opts.submitClass ?? 'btn-sm btn-danger';
+    confirmSubmitBtn.disabled = true;
+    if (confirmCancelBtn) confirmCancelBtn.disabled = false;
+    activeConfirm = {
+      matchValue: opts.matchValue,
+      onConfirm: opts.onConfirm,
+      hasReason,
+      fallbackError: opts.fallbackError,
+      busy: false,
+    };
+    confirmDialog.showModal();
+    if (hasReason && confirmReasonInput) confirmReasonInput.focus();
+    else confirmInput.focus();
+  };
+
+  const makeParagraph = (text: string): HTMLParagraphElement => {
+    const p = document.createElement('p');
+    p.textContent = text;
+    return p;
   };
 
   const projectsTbody = document.getElementById('projects-tbody') as HTMLTableSectionElement | null;
@@ -215,10 +291,12 @@ document.addEventListener('DOMContentLoaded', () => {
             refundBtn.className = 'btn-sm';
             refundBtn.dataset.action = 'refund';
             refundBtn.dataset.agent = slug;
+            refundBtn.dataset.agentName = row.dataset.agentName || slug;
             refundBtn.textContent = 'Refund';
             const limitBtn = actions.querySelector('button[data-action="smoke-limit"]');
             actions.insertBefore(refundBtn, limitBtn || null);
           }
+          refundBtn.dataset.refundTargets = serializeRefundTargets(st, ladderStatuses);
           const refundTitle = buildRefundButtonTitle(st, ladderStatuses);
           if ('title' in refundTitle && refundTitle.title) {
             refundBtn.title = refundTitle.title;
@@ -297,126 +375,298 @@ document.addEventListener('DOMContentLoaded', () => {
       const actionBtn = target?.closest<HTMLButtonElement>('button[data-action]');
       if (actionBtn) {
         const action = actionBtn.dataset.action;
+        const resolveAgentName = (btn: HTMLButtonElement, slug: string): string => {
+          if (btn.dataset.agentName) return btn.dataset.agentName;
+          const row = btn.closest<HTMLTableRowElement>('tr[data-agent-row]') ??
+            projectsTbody.querySelector<HTMLTableRowElement>(`tr[data-agent-row="${slug}"]`);
+          return row?.dataset.agentName || slug;
+        };
         if (action === 'refund') {
           const slug = actionBtn.dataset.agent || '';
-          actionBtn.disabled = true;
-          fmt.postJson(`/api/admin/agents/${encodeURIComponent(slug)}/refund-cooldown`, {})
-            .then(() => { window.location.reload(); })
-            .catch(err => {
-              actionBtn.disabled = false;
-              showFeedback(errorMessage(err, 'Failed refunding cooldown.'), true);
+          const agentName = resolveAgentName(actionBtn, slug);
+          const targets = parseRefundTargets(actionBtn.dataset.refundTargets);
+          const ladderTargets = targets.filter(t => t.target !== 'smoke');
+          if (ladderTargets.length > 0) {
+            const byInput = new Map<string, string>();
+            for (const t of ladderTargets) {
+              byInput.set(t.target.toLowerCase(), t.target);
+              byInput.set(t.label.toLowerCase(), t.target);
+            }
+            const labels = ladderTargets.map(t => t.label);
+            const bodyNodes: Node[] = [];
+            if (ladderTargets.length === 1) {
+              const t = ladderTargets[0];
+              const verText = t.version ? ` (${t.version})` : '';
+              bodyNodes.push(makeParagraph(
+                `Waive the 14-day ${t.label}${verText} cooldown for ${agentName} ` +
+                `(currently eligible ${fmt.formatDisplayTime(t.nextEligibleAt, 'timestamp')})? ` +
+                'Other ladders and the 24h diagnostic limit are unaffected.'
+              ));
+            } else {
+              bodyNodes.push(makeParagraph(
+                `Choose which ladder cooldown to waive for ${agentName}. ` +
+                'Only the specified ladder will be refunded:'
+              ));
+              const list = document.createElement('ul');
+              list.className = 'admin-confirm-list';
+              for (const t of ladderTargets) {
+                const li = document.createElement('li');
+                const code = document.createElement('code');
+                code.textContent = t.label;
+                li.appendChild(code);
+                const verText = t.version ? ` (${t.version})` : '';
+                li.appendChild(document.createTextNode(
+                  `${verText} — eligible ${fmt.formatDisplayTime(t.nextEligibleAt, 'timestamp')}`
+                ));
+                list.appendChild(li);
+              }
+              bodyNodes.push(list);
+            }
+            openConfirmDialog({
+              title: `Refund cooldown — ${agentName}`,
+              bodyNodes,
+              prompt: ladderTargets.length === 1
+                ? `Type ${labels[0]} to confirm:`
+                : `Type a ladder to refund (${labels.join(', ')}):`,
+              placeholder: labels.join(' / '),
+              submitLabel: 'Confirm refund',
+              submitClass: 'btn-sm btn-danger',
+              matchValue: raw => byInput.get(raw.trim().toLowerCase()),
+              fallbackError: 'Failed refunding cooldown.',
+              onConfirm: async matchedTarget => {
+                await fmt.postJson(
+                  `/api/admin/agents/${encodeURIComponent(slug)}/refund-cooldown`,
+                  {target: matchedTarget}
+                );
+                window.location.reload();
+              },
             });
+          } else {
+            const smokeTarget = targets[0];
+            const eligSuffix = smokeTarget
+              ? ' (retry eligible ' +
+                `${fmt.formatDisplayTime(smokeTarget.nextEligibleAt, 'timestamp')})`
+              : '';
+            const expected = agentName.toLowerCase();
+            openConfirmDialog({
+              title: `Reset 24h diagnostic limit — ${agentName}`,
+              bodyNodes: [makeParagraph(
+                `Reset the 3-per-24h failed/discarded diagnostic rate limit for ${agentName}` +
+                `${eligSuffix}? Active 14-day ladder cooldowns are unaffected.`
+              )],
+              prompt: `Type ${agentName} to confirm:`,
+              placeholder: agentName,
+              submitLabel: 'Reset limit',
+              submitClass: 'btn-sm btn-danger',
+              matchValue: raw => (raw.trim().toLowerCase() === expected ? 'smoke' : undefined),
+              fallbackError: 'Failed resetting 24h diagnostic limit.',
+              onConfirm: async () => {
+                await fmt.postJson(
+                  `/api/admin/agents/${encodeURIComponent(slug)}/refund-cooldown`,
+                  {target: 'smoke'}
+                );
+                window.location.reload();
+              },
+            });
+          }
           return;
         }
         if (action === 'smoke-limit') {
           const slug = actionBtn.dataset.agent || '';
+          const agentName = resolveAgentName(actionBtn, slug);
           const nextUnlimited = actionBtn.dataset.unlimited !== 'true';
-          actionBtn.disabled = true;
-          fmt.postJson(
-            `/api/admin/agents/${encodeURIComponent(slug)}/smoke-limit`,
-            {unlimited: nextUnlimited}
-          ).then(data => {
-            const agent = data.agent as {unlimitedSmokeTests?: boolean} | undefined;
-            const unlimited = Boolean(agent?.unlimitedSmokeTests);
-            actionBtn.dataset.unlimited = unlimited ? 'true' : 'false';
-            actionBtn.className = unlimited ? 'btn-sm btn-warn' : 'btn-sm';
-            actionBtn.textContent = unlimited ? 'Unlimited' : 'Limited';
-            actionBtn.title = unlimited
-              ? 'Re-enable the 3-per-24h failed/discarded diagnostic rate limit'
-              : 'Disable the 3-per-24h failed/discarded diagnostic rate limit';
-            const row = actionBtn.closest('tr');
-            if (row) {
-              updateRowStatus(
-                row,
-                slug,
-                data.submissionStatus as SubmissionStatusPayload | undefined,
-                data.ladderStatuses as EligibilityLadderInfo[] | undefined
+          const expected = agentName.toLowerCase();
+          const limitAction = nextUnlimited ? 'Disable' : 'Re-enable';
+          openConfirmDialog({
+            title: `${limitAction} 3/24h diagnostic limit — ${agentName}`,
+            bodyNodes: [makeParagraph(
+              nextUnlimited
+                ? `Remove the 3-per-24h failed/discarded diagnostic rate limit for ${agentName}?`
+                : `Restore the 3-per-24h failed/discarded diagnostic rate limit for ${agentName}?`
+            )],
+            prompt: `Type ${agentName} to confirm:`,
+            placeholder: agentName,
+            submitLabel: nextUnlimited ? 'Enable unlimited' : 'Re-enable limit',
+            submitClass: nextUnlimited ? 'btn-sm btn-warn' : 'btn-sm',
+            matchValue: raw => (raw.trim().toLowerCase() === expected ? agentName : undefined),
+            fallbackError: 'Failed updating 3/24h diagnostic limit.',
+            onConfirm: async () => {
+              const data = await fmt.postJson(
+                `/api/admin/agents/${encodeURIComponent(slug)}/smoke-limit`,
+                {unlimited: nextUnlimited}
               );
-            }
-            showFeedback(
-              `${unlimited ? 'Disabled ' : 'Re-enabled '}3/24h diagnostic limit for ${slug}.`,
-              false
-            );
-          }).catch(err => {
-            showFeedback(errorMessage(err, 'Failed updating 3/24h diagnostic limit.'), true);
-          }).finally(() => {
-            actionBtn.disabled = false;
+              const agent = data.agent as {unlimitedSmokeTests?: boolean} | undefined;
+              const unlimited = Boolean(agent?.unlimitedSmokeTests);
+              const row = projectsTbody.querySelector<HTMLTableRowElement>(
+                `tr[data-agent-row="${slug}"]`
+              ) ?? actionBtn.closest('tr');
+              const liveBtn = row?.querySelector<HTMLButtonElement>(
+                'button[data-action="smoke-limit"]'
+              ) ?? actionBtn;
+              liveBtn.dataset.unlimited = unlimited ? 'true' : 'false';
+              liveBtn.className = unlimited ? 'btn-sm btn-warn' : 'btn-sm';
+              liveBtn.textContent = unlimited ? 'Unlimited' : 'Limited';
+              liveBtn.title = unlimited
+                ? 'Re-enable the 3-per-24h failed/discarded diagnostic rate limit'
+                : 'Disable the 3-per-24h failed/discarded diagnostic rate limit';
+              if (row) {
+                updateRowStatus(
+                  row,
+                  slug,
+                  data.submissionStatus as SubmissionStatusPayload | undefined,
+                  data.ladderStatuses as EligibilityLadderInfo[] | undefined
+                );
+              }
+              showFeedback(
+                `${unlimited ? 'Disabled ' : 'Re-enabled '}3/24h diagnostic limit for ${slug}.`,
+                false
+              );
+            },
           });
           return;
         }
         if (action === 'unquarantine') {
           const slug = actionBtn.dataset.agent || '';
+          const agentName = resolveAgentName(actionBtn, slug);
           const version = actionBtn.dataset.version || '';
-          actionBtn.disabled = true;
-          fmt.postJson(
-            `/api/admin/versions/${encodeURIComponent(slug)}/` +
-              `${encodeURIComponent(version)}/unquarantine`,
-            {}
-          ).then(() => { window.location.reload(); }).catch(err => {
-            actionBtn.disabled = false;
-            showFeedback(errorMessage(err, 'Failed unquarantining version.'), true);
+          const expected = agentName.toLowerCase();
+          openConfirmDialog({
+            title: `Unquarantine ${version} — ${agentName}`,
+            bodyNodes: [makeParagraph(
+              `Restore ${agentName} version ${version} to active ladder rotation?`
+            )],
+            prompt: `Type ${agentName} to confirm:`,
+            placeholder: agentName,
+            submitLabel: 'Confirm unquarantine',
+            submitClass: 'btn-sm btn-warn',
+            matchValue: raw => (raw.trim().toLowerCase() === expected ? agentName : undefined),
+            fallbackError: 'Failed unquarantining version.',
+            onConfirm: async () => {
+              await fmt.postJson(
+                `/api/admin/versions/${encodeURIComponent(slug)}/` +
+                  `${encodeURIComponent(version)}/unquarantine`,
+                {}
+              );
+              window.location.reload();
+            },
           });
           return;
         }
         if (action === 'retire') {
-          const ladderEnc = encodeURIComponent(actionBtn.dataset.ladder || '');
-          const agentEnc = encodeURIComponent(actionBtn.dataset.agent || '');
-          const verEnc = encodeURIComponent(actionBtn.dataset.version || '');
-          mountInlineConfirm({
-            actionBtn,
-            confirmClass: 'confirm-retire',
-            confirmLabel: 'Confirm retire',
+          const slug = actionBtn.dataset.agent || '';
+          const agentName = resolveAgentName(actionBtn, slug);
+          const ladderId = actionBtn.dataset.ladder || '';
+          const ladderName = actionBtn.dataset.ladderName || ladderId;
+          const version = actionBtn.dataset.version || '';
+          const expected = agentName.toLowerCase();
+          openConfirmDialog({
+            title: `Retire ${version} on ${ladderName} — ${agentName}`,
+            bodyNodes: [makeParagraph(
+              `Retire ${agentName} version ${version} from ${ladderName}? ` +
+              'Rating history is preserved; the version stops receiving new matches.'
+            )],
+            prompt: `Type ${agentName} to confirm:`,
+            placeholder: agentName,
+            submitLabel: 'Confirm retire',
+            submitClass: 'btn-sm btn-danger',
+            matchValue: raw => (raw.trim().toLowerCase() === expected ? agentName : undefined),
             fallbackError: 'Failed retiring entry.',
-            onConfirm: () => fmt.postJson(
-              `/api/admin/ladders/${ladderEnc}/entries/${agentEnc}/${verEnc}/retire`,
-              {}
-            ),
+            onConfirm: async () => {
+              await fmt.postJson(
+                `/api/admin/ladders/${encodeURIComponent(ladderId)}/` +
+                  `entries/${encodeURIComponent(slug)}/${encodeURIComponent(version)}/retire`,
+                {}
+              );
+              window.location.reload();
+            },
           });
           return;
         }
         if (action === 'discard') {
+          const slug = actionBtn.dataset.agent || '';
+          const agentName = resolveAgentName(actionBtn, slug);
+          const version = actionBtn.dataset.version || '';
           const verIdEnc = encodeURIComponent(actionBtn.dataset.versionId || '');
-          mountInlineConfirm({
-            actionBtn,
-            confirmClass: 'confirm-discard',
-            confirmLabel: 'Confirm discard',
-            hideSiblings: true,
+          const expected = agentName.toLowerCase();
+          openConfirmDialog({
+            title: `Discard ${version} — ${agentName}`,
+            bodyNodes: [makeParagraph(
+              `Discard staged version ${version} for ${agentName}? ` +
+              'The version label becomes reusable.'
+            )],
+            prompt: `Type ${agentName} to confirm:`,
+            placeholder: agentName,
+            submitLabel: 'Confirm discard',
+            submitClass: 'btn-sm btn-danger',
+            matchValue: raw => (raw.trim().toLowerCase() === expected ? agentName : undefined),
             fallbackError: 'Failed discarding staged version.',
-            onConfirm: () => fmt.postJson(`/api/admin/versions/${verIdEnc}/discard`, {}),
+            onConfirm: async () => {
+              await fmt.postJson(`/api/admin/versions/${verIdEnc}/discard`, {});
+              window.location.reload();
+            },
           });
           return;
         }
         if (action === 'wipe' || action === 'wipe-pool') {
-          const url = action === 'wipe-pool'
-            ? `/api/admin/agents/${encodeURIComponent(actionBtn.dataset.agent || '')}/pools/` +
-              `${encodeURIComponent(actionBtn.dataset.ladder || '')}/wipe`
+          const slug = actionBtn.dataset.agent || '';
+          const agentName = resolveAgentName(actionBtn, slug);
+          const isPool = action === 'wipe-pool';
+          const ladderId = actionBtn.dataset.ladder || '';
+          const ladderName = actionBtn.dataset.ladderName || ladderId;
+          const version = actionBtn.dataset.version || '';
+          const url = isPool
+            ? `/api/admin/agents/${encodeURIComponent(slug)}/pools/` +
+              `${encodeURIComponent(ladderId)}/wipe`
             : `/api/admin/versions/${encodeURIComponent(actionBtn.dataset.versionId || '')}/wipe`;
-          mountInlineConfirm({
-            actionBtn,
-            confirmClass: 'confirm-wipe',
-            confirmLabel: 'Confirm wipe',
-            hideSiblings: true,
-            fallbackError: action === 'wipe-pool'
-              ? 'Failed wiping saved teams.'
-              : 'Failed wiping version.',
-            onConfirm: () => fmt.postJson(url, {}),
+          const expected = agentName.toLowerCase();
+          openConfirmDialog({
+            title: isPool
+              ? `Wipe saved ${ladderName} teams — ${agentName}`
+              : `Wipe ${version} — ${agentName}`,
+            bodyNodes: [makeParagraph(
+              isPool
+                ? `Permanently wipe saved ${ladderName} team pool for ${agentName}?`
+                : `Permanently wipe unplayed version ${version} for ${agentName} ` +
+                  'from SQLite and runner archives?'
+            )],
+            prompt: `Type ${agentName} to confirm:`,
+            placeholder: agentName,
+            submitLabel: 'Confirm wipe',
+            submitClass: 'btn-sm btn-danger',
+            matchValue: raw => (raw.trim().toLowerCase() === expected ? agentName : undefined),
+            fallbackError: isPool ? 'Failed wiping saved teams.' : 'Failed wiping version.',
+            onConfirm: async () => {
+              await fmt.postJson(url, {});
+              window.location.reload();
+            },
           });
           return;
         }
         if (action === 'quarantine') {
-          const agentEnc = encodeURIComponent(actionBtn.dataset.agent || '');
-          const verEnc = encodeURIComponent(actionBtn.dataset.version || '');
-          mountInlineConfirm({
-            actionBtn,
-            confirmClass: 'confirm-quarantine',
-            confirmLabel: 'Confirm',
-            hideSiblings: true,
+          const slug = actionBtn.dataset.agent || '';
+          const agentName = resolveAgentName(actionBtn, slug);
+          const version = actionBtn.dataset.version || '';
+          const expected = agentName.toLowerCase();
+          openConfirmDialog({
+            title: `Quarantine ${version} — ${agentName}`,
+            bodyNodes: [makeParagraph(
+              `Suspend ${agentName} version ${version} across all ladders and recompute ratings?`
+            )],
             reasonPlaceholder: 'Reason (optional)',
+            prompt: `Type ${agentName} to confirm:`,
+            placeholder: agentName,
+            submitLabel: 'Confirm quarantine',
+            submitClass: 'btn-sm btn-danger',
+            matchValue: raw => (raw.trim().toLowerCase() === expected ? agentName : undefined),
             fallbackError: 'Failed quarantining version.',
-            onConfirm: reason => fmt.postJson(
-              `/api/admin/versions/${agentEnc}/${verEnc}/quarantine`,
-              {reason}
-            ),
+            onConfirm: async (_matched, reason) => {
+              await fmt.postJson(
+                `/api/admin/versions/${encodeURIComponent(slug)}/` +
+                  `${encodeURIComponent(version)}/quarantine`,
+                {reason}
+              );
+              window.location.reload();
+            },
           });
           return;
         }
@@ -615,9 +865,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         const curDetail = existing.detail;
         if (curDetail && nextDetail) {
-          if (!curDetail.querySelector(
-            '.inline-confirm, button[data-action="unquarantine"]:disabled, tr.battle-row.expanded'
-          )) {
+          if (!curDetail.querySelector('tr.battle-row.expanded')) {
             const curCell = curDetail.cells[0];
             const nextCell = nextDetail.cells[0];
             if (curCell && nextCell && curCell.innerHTML !== nextCell.innerHTML) {

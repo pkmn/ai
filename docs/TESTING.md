@@ -43,10 +43,10 @@ Run [`tools/shots.tsx`](../tools/shots.tsx) whenever editing TSX views, CSS, Djo
 scripts:
 
 ```sh
-npm run shots -- --list                          # list all 7 sections and 150 scenario names
+npm run shots -- --list                          # list all 7 sections and 151 scenario names
 npm run shots -- --baseline --only ladders,battles  # snapshot only affected states before edits
 npm run build && npm run shots -- --only ladders,battles # capture & diff targeted states (4 viewports x 2 themes)
-npm run shots -- --baseline && npm run shots     # full 150-state capture (for shared layout/global CSS)
+npm run shots -- --baseline && npm run shots     # full 151-state capture (for shared layout/global CSS)
 open .shots/index.html                           # inspect Visual Atlas
 npm run clean && npm test                        # remove mock artifacts from public/ afterward
 ```
@@ -65,7 +65,7 @@ substrings) to capture only affected states, and `--tolerance <px>` to relax pix
   is strict `0`-pixel outside viewers (unless `--tolerance` is passed) and tolerates up to `25%`
   sprite/animation variance inside unchanged viewer frames.
 
-**7 Atlas Sections (150 states):**
+**7 Atlas Sections (151 states):**
 1. **`static`:** Home (normal, signed-out default profile icon, manual Light/Dark theme overrides,
    `● LIVE` `#topbar`, and opened `#site-menu` dropdown), Background (`Under Construction`),
    Concepts + 5 subpages (`baselines`, `complexity`, `engines`, `protocol`, `variants`), Glossary,
@@ -125,7 +125,7 @@ substrings) to capture only affected states, and `--tolerance <px>` to relax pix
    vs. role-inferred Discord handles, and `●`/`◑`/`○` `/info` indicator orbs on `Entered` pills, condensed 6-column Ladders table (`Wait`, `Next`, `Slot P1` win rate & McNemar p-value, expandable `Status`/`Sim`/`Anchor`/`Cache`/`Slot P1`/`Next` + live battle tracker),
    live smoke queue table w/ running & FIFO queued ladder/tournament
    submissions, expanded project detail panel w/ 3/24h smoke-limit toggle &
-   throttled smoke cadence, telemetry audit flags + Arena backup error age (`admin-audit`), upcoming saved-pool wipe button, staged diagnostic replay + discard
+   throttled smoke cadence, typed ladder-refund confirmation modal (`admin-confirm`), telemetry audit flags + Arena backup error age (`admin-audit`), upcoming saved-pool wipe button, staged diagnostic replay + discard
    view, and paginated Projects/Wiki page 2).
 7. **`wiki`:** Index, `/wiki/pages`, `/wiki/projects`, `developers`/`discord` project pages, public & project editors
    (visibility bar, live Djot preview), revision history/snapshot/diff, owner redirect & non-owner

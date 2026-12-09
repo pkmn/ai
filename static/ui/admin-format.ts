@@ -7,9 +7,17 @@ export interface EligibilityStatusSummary {
 
 export interface EligibilityLadderInfo {
   ladderId?: string;
+  slot?: string;
   name: string;
   nextEligibleAt?: number;
   cooldownVersion?: string;
+}
+
+export interface RefundTarget {
+  target: string;
+  label: string;
+  nextEligibleAt: number;
+  version?: string;
 }
 
 export function formatAge(seconds: number): string {
@@ -188,4 +196,78 @@ export function buildDetailVersionTitle(
     ]);
   }
   return {};
+}
+
+export function collectRefundTargets(
+  status: EligibilityStatusSummary,
+  ladderStatuses?: readonly EligibilityLadderInfo[]
+): RefundTarget[] {
+  const perLadder: RefundTarget[] = [];
+  if (ladderStatuses?.length) {
+    const seen = new Set<string>();
+    const active = ladderStatuses
+      .filter(
+        (l): l is EligibilityLadderInfo & {
+          slot: string;
+          nextEligibleAt: number;
+          cooldownVersion: string;
+        } => l.nextEligibleAt !== undefined && Boolean(l.cooldownVersion) && Boolean(l.slot)
+      )
+      .sort((a, b) => a.nextEligibleAt - b.nextEligibleAt);
+    for (const l of active) {
+      if (seen.has(l.slot)) continue;
+      seen.add(l.slot);
+      perLadder.push({
+        target: l.slot,
+        label: l.name,
+        nextEligibleAt: l.nextEligibleAt,
+        version: l.cooldownVersion,
+      });
+    }
+  }
+  if (perLadder.length > 0) return perLadder;
+  if (status.nextEligibleAt !== undefined) {
+    return [{
+      target: 'smoke',
+      label: '24h diagnostic limit',
+      nextEligibleAt: status.nextEligibleAt,
+    }];
+  }
+  return [];
+}
+
+export function serializeRefundTargets(
+  status: EligibilityStatusSummary,
+  ladderStatuses?: readonly EligibilityLadderInfo[]
+): string {
+  return JSON.stringify(collectRefundTargets(status, ladderStatuses));
+}
+
+export function parseRefundTargets(raw?: string): RefundTarget[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    const out: RefundTarget[] = [];
+    for (const item of parsed) {
+      if (!item || typeof item !== 'object') continue;
+      const obj = item as Record<string, unknown>;
+      if (
+        typeof obj.target === 'string' &&
+        typeof obj.label === 'string' &&
+        typeof obj.nextEligibleAt === 'number' &&
+        Number.isFinite(obj.nextEligibleAt)
+      ) {
+        out.push({
+          target: obj.target,
+          label: obj.label,
+          nextEligibleAt: obj.nextEligibleAt,
+          ...(typeof obj.version === 'string' ? {version: obj.version} : {}),
+        });
+      }
+    }
+    return out;
+  } catch {
+    return [];
+  }
 }
