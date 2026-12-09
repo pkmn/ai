@@ -78,6 +78,33 @@ faq:
       ensure that you have your agent set up integration testing and strict RNG fuzzing with
       Pokémon Showdown as the oracle. If your simulator is not at least 200x faster than Pokémon
       Showdown, it is too slow.
+  Foul Play:
+    aliases: [fp, settings]
+    answer: |
+      [pmariglia/foul-play](<https://github.com/pmariglia/foul-play>) (`8f541f8`) + release
+      [pmariglia/poke-engine](<https://github.com/pmariglia/poke-engine>) MCTS settings:
+
+      - **[pkmn.bot](<https://pkmn.bot>)** (`gen9randombattle`;
+        [fork](<https://github.com/scheibo/foul-play/tree/pkmn.bot>)): Apple M1 Pro (10 cores:
+        8P+2E, shared with Metamon); `poke-engine` `0.0.48` (`terastallization`);
+        `--search-parallelism 9 --search-threads 1 --search-time-ms 5000` (1 concurrent battle).
+        36 × 2.5s early game (≤3 opp. mons & 0 active moves revealed), 18 × 5.0s mid/late
+        (~11s/turn; ~3–9s endgame) — **~2.7M–3.3M iter/s** (~300k–360k/worker), **~29M–36M
+        iter/turn** (~820k/world early, ~1.8M–2.0M/world mid/late).
+      - **[pkmn.ai](<https://pkmn.ai/projects/foul-play>)** (`gen3ou`, `gen9ou`,
+        `gen9randombattle` anchor; [fork](<https://github.com/scheibo/foul-play/tree/pkmn.ai>)):
+        Apple M6 Mac mini (10 cores: 2S+4P+4E, 14 GiB RAM, exclusive CPU); `poke-engine`
+        (`gen3` / `terastallization`);
+        `--parallelism 10 --search-threads 1 --search-time-ms 3000 --max-iterations 1850000`
+        (14 GiB RAM cap). 20 × 3.0s normal turns & team preview (37M cap), 10 × 3.0s force
+        switches (throttled past turn 100/200 or ≤60s bank; ~5.5–5.9s mean/turn) — **~4.2M–4.9M
+        iter/s** (~420k–490k/worker; ~4.5M/s Gen 9, ~4.8M/s Gen 3), **~28M–34M iter/turn**
+        (~1.4M–1.7M/world; 37M cap in endgames; ~15M–17M force switch).
+
+      **Local testing:** Match MCTS work rather than wall time — aim for **~30M–35M total
+      iterations/turn** (~1.5M–2.0M/world across 18–20 determinizations) by scaling
+      `--search-time-ms` to your machine's `poke-engine` iter/s (shown per world in Foul Play's
+      `INFO` logs).
   invite:
     aliases: [link, discord]
     answer: |
