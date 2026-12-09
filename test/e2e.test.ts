@@ -4375,6 +4375,9 @@ describe('mock scenarios & E2E lifecycle', () => {
           await page.locator('tr[data-agent-row="alpha"] button[data-action="smoke-limit"]')
             .click();
           await dialog.waitFor({state: 'visible'});
+          // Clicking inside the dialog's inner padding must not dismiss it.
+          await dialog.click({position: {x: 6, y: 6}});
+          expect(await dialog.isVisible()).toBe(true);
           expect(await submit.isDisabled()).toBe(true);
           await input.fill('Wrong');
           expect(await submit.isDisabled()).toBe(true);

@@ -464,7 +464,7 @@ tr.ladder-live-row.expanded .ladder-live-pill {
   width: min(46ch, calc(100vw - 2rem));
   max-width: calc(100vw - 2rem);
   margin: auto;
-  padding: 1rem 1.25rem;
+  padding: 0;
   color: var(--fg-color);
   background-color: var(--bg-color);
   border: 1px solid var(--aside-border-color);
@@ -479,6 +479,7 @@ tr.ladder-live-row.expanded .ladder-live-pill {
   display: flex;
   flex-direction: column;
   gap: 0.7rem;
+  padding: 1rem 1.25rem;
 }
 
 .admin-confirm-title {
