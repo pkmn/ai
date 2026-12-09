@@ -2717,7 +2717,7 @@ export function unquarantineVersion(
       const ladder = getLadder(db, ladderId);
       if (!ladder) continue;
       if (ladder.status === 'archived') {
-        db.prepare(`
+        const res = db.prepare(`
           UPDATE ladder_entries
           SET role = 'retired',
               retired_at = COALESCE(retired_at, ?),
@@ -2727,6 +2727,18 @@ export function unquarantineVersion(
               invalid_choices = 0
           WHERE ladder_id = ? AND version_id = ? AND role = 'quarantined'
         `).run(now, ladderId, ver.id);
+        if (res.changes > 0) {
+          const row = db.prepare(
+            'SELECT retired_at FROM ladder_entries WHERE ladder_id = ? AND version_id = ?'
+          ).get(ladderId, ver.id) as {retired_at: number | null} | undefined;
+          entryEvents.recordLadderEntryEvent(
+            db,
+            ladderId,
+            ver.id,
+            'retired',
+            row?.retired_at ?? now
+          );
+        }
         continue;
       }
 

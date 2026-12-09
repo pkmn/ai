@@ -7,6 +7,7 @@ import * as yaml from 'yaml';
 import * as ratings from '../server/ratings';
 import {root} from '../static/util';
 
+import * as entryEvents from './ladder-entry-events';
 import {countLadderTeams} from './ladder-teams';
 
 import {TransactionRunner} from './index';
@@ -433,11 +434,21 @@ export function validateLadderActivation(db: DatabaseSync, ladder: LadderRow): v
 }
 
 function finalizeArchivedLadderEntries(db: DatabaseSync, ladderId: string, now: number): void {
+  const activeRows = db.prepare(`
+    SELECT version_id
+    FROM ladder_entries
+    WHERE ladder_id = ? AND role IN ('champion', 'challenger')
+  `).all(ladderId) as Array<{version_id: number}>;
+
   db.prepare(`
     UPDATE ladder_entries
     SET role = 'retired', retired_at = ?
     WHERE ladder_id = ? AND role IN ('champion', 'challenger')
   `).run(now, ladderId);
+
+  for (const r of activeRows) {
+    entryEvents.recordLadderEntryEvent(db, ladderId, r.version_id, 'retired', now);
+  }
 
   const prevRow = db.prepare(
     'SELECT MAX(completed_at) AS prev FROM matches WHERE ladder_id = ?'

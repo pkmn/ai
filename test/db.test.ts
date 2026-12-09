@@ -10623,4 +10623,72 @@ describe('ranked gate and Top-K reign invariants', () => {
       db.close();
     }
   });
+
+  test('replayLadderRatings preserves Top-1 clocks after agent suspension', () => {
+    const {db, versionIds, now} = createRankedField(3);
+    try {
+      const ladderId = 'gen9randombattle';
+      db.setLadderAnchor(ladderId, 'agent03', '1.0.0', now + 50);
+      let ts = now + 100;
+      let seq = 1;
+      for (let round = 0; round < 35; round++) {
+        for (const [i, j, cat] of [
+          [versionIds[0], versionIds[1], round % 4 === 0 ? 'LL' : round % 4 === 1 ? 'WL' : 'WW'],
+          [versionIds[0], versionIds[2], round % 5 === 0 ? 'LL' : round % 3 === 0 ? 'WL' : 'WW'],
+          [versionIds[1], versionIds[2], round % 3 === 0 ? 'WW' : round % 3 === 1 ? 'LL' : 'WL'],
+        ] as const) {
+          ts += 1800;
+          recordPair(db, `susp-p1-${seq++}`, i, j, cat, ts);
+        }
+      }
+
+      // Suspend agent01 (currently #1) by omitting it from projects.yml.
+      const suspendAt = ts + 600;
+      db.syncProjectsFromYaml(
+        '- name: Agent02\n  active: 2026\n  arena: {qualified: true, owners: {a2: a2.2}}\n' +
+        '- name: Agent03\n  active: 2026\n  arena: {qualified: true, owners: {a3: a3.3}}\n',
+        undefined,
+        suspendAt
+      );
+
+      const eventsAfterSuspend = db.getLadderEntryEvents(ladderId)
+        .filter(e => e.versionId === versionIds[0]);
+      expect(eventsAfterSuspend.some(e => e.event === 'retired' && e.at === suspendAt)).toBe(true);
+
+      ts = suspendAt;
+      for (let round = 0; round < 8; round++) {
+        ts += 1800;
+        recordPair(db, `susp-p2-${seq++}`, versionIds[1], versionIds[2], 'WW', ts);
+      }
+
+      const selectTop1 = () => db.db.prepare(`
+        SELECT version_id, role, top1_entered_at, top1_max_streak_seconds, top1_total_seconds
+        FROM ladder_entries
+        WHERE ladder_id = ?
+        ORDER BY version_id ASC
+      `).all(ladderId);
+      const liveRows = selectTop1();
+
+      db.replayLadderRatings(ladderId);
+      expect(selectTop1()).toEqual(liveRows);
+    } finally {
+      db.close();
+    }
+  });
+
+  test('archiving a ladder records retired lifecycle events for active entries', () => {
+    const {db, versionIds, now} = createRankedField(2);
+    try {
+      const ladderId = 'gen9randombattle';
+      const archiveAt = now + 1000;
+      db.setLadderStatus(ladderId, 'archived', archiveAt);
+      const retiredEvents = db.getLadderEntryEvents(ladderId)
+        .filter(e => e.event === 'retired' && e.at === archiveAt)
+        .map(e => e.versionId)
+        .sort((a, b) => a - b);
+      expect(retiredEvents).toEqual(versionIds.slice().sort((a, b) => a - b));
+    } finally {
+      db.close();
+    }
+  });
 });

@@ -11,6 +11,7 @@ import * as util from '../static/util';
 import * as agentLadders from './agent-ladders';
 import * as developers from './developers';
 import {recomputeLadderRatings} from './ladder-entries';
+import * as entryEvents from './ladder-entry-events';
 import * as ladders from './ladders';
 import {snapshotBucketAt} from './rating-snapshots';
 
@@ -302,8 +303,8 @@ function applyResolvedProjects(
 
     if (suspendedAgentIds.size > 0) {
       const affectedLadders = new Set<string>();
-      const selectActiveLadders = db.prepare(`
-        SELECT DISTINCT le.ladder_id
+      const selectActiveEntries = db.prepare(`
+        SELECT le.ladder_id, le.version_id
         FROM ladder_entries le
         JOIN agent_versions av ON av.id = le.version_id
         WHERE av.agent_id = ? AND le.role IN ('champion', 'challenger')
@@ -326,9 +327,15 @@ function applyResolvedProjects(
 
       for (const agentId of suspendedAgentIds) {
         deleteScheduledEntrants.run(agentId);
-        const rows = selectActiveLadders.all(agentId) as Array<{ladder_id: string}>;
-        for (const r of rows) affectedLadders.add(r.ladder_id);
+        const rows = selectActiveEntries.all(agentId) as Array<{
+          ladder_id: string;
+          version_id: number;
+        }>;
         retireAgentEntries.run(now, agentId);
+        for (const r of rows) {
+          affectedLadders.add(r.ladder_id);
+          entryEvents.recordLadderEntryEvent(db, r.ladder_id, r.version_id, 'retired', now);
+        }
         db.prepare(
           'UPDATE agent_versions SET auth_token_encoding = NULL WHERE agent_id = ?'
         ).run(agentId);
