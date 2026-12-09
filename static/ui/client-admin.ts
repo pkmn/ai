@@ -116,7 +116,7 @@ document.addEventListener('DOMContentLoaded', () => {
     hasReason: boolean;
     fallbackError: string;
     busy: boolean;
-  } | null = null;
+  } | undefined;
 
   const setConfirmControlsDisabled = (disabled: boolean) => {
     if (confirmReasonInput) confirmReasonInput.disabled = disabled;
@@ -148,7 +148,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     confirmDialog.addEventListener('close', () => {
       if (!activeConfirm?.busy) {
-        activeConfirm = null;
+        activeConfirm = undefined;
         setConfirmControlsDisabled(false);
       }
     });
@@ -164,16 +164,14 @@ document.addEventListener('DOMContentLoaded', () => {
       const pending = activeConfirm;
       pending.busy = true;
       setConfirmControlsDisabled(true);
-      pending.onConfirm(matched, reason).then(() => {
+      const finish = () => {
         pending.busy = false;
-        activeConfirm = null;
+        activeConfirm = undefined;
         setConfirmControlsDisabled(false);
         if (confirmDialog.open) confirmDialog.close();
-      }).catch(err => {
-        pending.busy = false;
-        activeConfirm = null;
-        setConfirmControlsDisabled(false);
-        if (confirmDialog.open) confirmDialog.close();
+      };
+      pending.onConfirm(matched, reason).then(finish, err => {
+        finish();
         showFeedback(errorMessage(err, pending.fallbackError), true);
       });
     });
@@ -229,6 +227,31 @@ document.addEventListener('DOMContentLoaded', () => {
     const p = document.createElement('p');
     p.textContent = text;
     return p;
+  };
+
+  const openProjectConfirm = (opts: {
+    agentName: string;
+    title: string;
+    body: string;
+    reasonPlaceholder?: string;
+    submitLabel: string;
+    submitClass?: string;
+    fallbackError: string;
+    onConfirm: (reason?: string) => Promise<void>;
+  }) => {
+    const expected = opts.agentName.toLowerCase();
+    openConfirmDialog({
+      title: opts.title,
+      bodyNodes: [makeParagraph(opts.body)],
+      prompt: `Type ${opts.agentName} to confirm:`,
+      placeholder: opts.agentName,
+      reasonPlaceholder: opts.reasonPlaceholder,
+      submitLabel: opts.submitLabel,
+      submitClass: opts.submitClass,
+      matchValue: raw => (raw.trim().toLowerCase() === expected ? opts.agentName : undefined),
+      fallbackError: opts.fallbackError,
+      onConfirm: (_matched, reason) => opts.onConfirm(reason),
+    });
   };
 
   const projectsTbody = document.getElementById('projects-tbody') as HTMLTableSectionElement | null;
@@ -447,18 +470,13 @@ document.addEventListener('DOMContentLoaded', () => {
               ? ' (retry eligible ' +
                 `${fmt.formatDisplayTime(smokeTarget.nextEligibleAt, 'timestamp')})`
               : '';
-            const expected = agentName.toLowerCase();
-            openConfirmDialog({
+            openProjectConfirm({
+              agentName,
               title: `Reset 24h diagnostic limit — ${agentName}`,
-              bodyNodes: [makeParagraph(
+              body:
                 `Reset the 3-per-24h failed/discarded diagnostic rate limit for ${agentName}` +
-                `${eligSuffix}? Active 14-day ladder cooldowns are unaffected.`
-              )],
-              prompt: `Type ${agentName} to confirm:`,
-              placeholder: agentName,
+                `${eligSuffix}? Active 14-day ladder cooldowns are unaffected.`,
               submitLabel: 'Reset limit',
-              submitClass: 'btn-sm btn-danger',
-              matchValue: raw => (raw.trim().toLowerCase() === expected ? 'smoke' : undefined),
               fallbackError: 'Failed resetting 24h diagnostic limit.',
               onConfirm: async () => {
                 await fmt.postJson(
@@ -475,20 +493,15 @@ document.addEventListener('DOMContentLoaded', () => {
           const slug = actionBtn.dataset.agent || '';
           const agentName = resolveAgentName(actionBtn, slug);
           const nextUnlimited = actionBtn.dataset.unlimited !== 'true';
-          const expected = agentName.toLowerCase();
           const limitAction = nextUnlimited ? 'Disable' : 'Re-enable';
-          openConfirmDialog({
+          openProjectConfirm({
+            agentName,
             title: `${limitAction} 3/24h diagnostic limit — ${agentName}`,
-            bodyNodes: [makeParagraph(
-              nextUnlimited
-                ? `Remove the 3-per-24h failed/discarded diagnostic rate limit for ${agentName}?`
-                : `Restore the 3-per-24h failed/discarded diagnostic rate limit for ${agentName}?`
-            )],
-            prompt: `Type ${agentName} to confirm:`,
-            placeholder: agentName,
+            body: nextUnlimited
+              ? `Remove the 3-per-24h failed/discarded diagnostic rate limit for ${agentName}?`
+              : `Restore the 3-per-24h failed/discarded diagnostic rate limit for ${agentName}?`,
             submitLabel: nextUnlimited ? 'Enable unlimited' : 'Re-enable limit',
             submitClass: nextUnlimited ? 'btn-sm btn-warn' : 'btn-sm',
-            matchValue: raw => (raw.trim().toLowerCase() === expected ? agentName : undefined),
             fallbackError: 'Failed updating 3/24h diagnostic limit.',
             onConfirm: async () => {
               const data = await fmt.postJson(
@@ -529,17 +542,12 @@ document.addEventListener('DOMContentLoaded', () => {
           const slug = actionBtn.dataset.agent || '';
           const agentName = resolveAgentName(actionBtn, slug);
           const version = actionBtn.dataset.version || '';
-          const expected = agentName.toLowerCase();
-          openConfirmDialog({
+          openProjectConfirm({
+            agentName,
             title: `Unquarantine ${version} — ${agentName}`,
-            bodyNodes: [makeParagraph(
-              `Restore ${agentName} version ${version} to active ladder rotation?`
-            )],
-            prompt: `Type ${agentName} to confirm:`,
-            placeholder: agentName,
+            body: `Restore ${agentName} version ${version} to active ladder rotation?`,
             submitLabel: 'Confirm unquarantine',
             submitClass: 'btn-sm btn-warn',
-            matchValue: raw => (raw.trim().toLowerCase() === expected ? agentName : undefined),
             fallbackError: 'Failed unquarantining version.',
             onConfirm: async () => {
               await fmt.postJson(
@@ -558,18 +566,13 @@ document.addEventListener('DOMContentLoaded', () => {
           const ladderId = actionBtn.dataset.ladder || '';
           const ladderName = actionBtn.dataset.ladderName || ladderId;
           const version = actionBtn.dataset.version || '';
-          const expected = agentName.toLowerCase();
-          openConfirmDialog({
+          openProjectConfirm({
+            agentName,
             title: `Retire ${version} on ${ladderName} — ${agentName}`,
-            bodyNodes: [makeParagraph(
+            body:
               `Retire ${agentName} version ${version} from ${ladderName}? ` +
-              'Rating history is preserved; the version stops receiving new matches.'
-            )],
-            prompt: `Type ${agentName} to confirm:`,
-            placeholder: agentName,
+              'Rating history is preserved; the version stops receiving new matches.',
             submitLabel: 'Confirm retire',
-            submitClass: 'btn-sm btn-danger',
-            matchValue: raw => (raw.trim().toLowerCase() === expected ? agentName : undefined),
             fallbackError: 'Failed retiring entry.',
             onConfirm: async () => {
               await fmt.postJson(
@@ -587,18 +590,13 @@ document.addEventListener('DOMContentLoaded', () => {
           const agentName = resolveAgentName(actionBtn, slug);
           const version = actionBtn.dataset.version || '';
           const verIdEnc = encodeURIComponent(actionBtn.dataset.versionId || '');
-          const expected = agentName.toLowerCase();
-          openConfirmDialog({
+          openProjectConfirm({
+            agentName,
             title: `Discard ${version} — ${agentName}`,
-            bodyNodes: [makeParagraph(
+            body:
               `Discard staged version ${version} for ${agentName}? ` +
-              'The version label becomes reusable.'
-            )],
-            prompt: `Type ${agentName} to confirm:`,
-            placeholder: agentName,
+              'The version label becomes reusable.',
             submitLabel: 'Confirm discard',
-            submitClass: 'btn-sm btn-danger',
-            matchValue: raw => (raw.trim().toLowerCase() === expected ? agentName : undefined),
             fallbackError: 'Failed discarding staged version.',
             onConfirm: async () => {
               await fmt.postJson(`/api/admin/versions/${verIdEnc}/discard`, {});
@@ -618,22 +616,16 @@ document.addEventListener('DOMContentLoaded', () => {
             ? `/api/admin/agents/${encodeURIComponent(slug)}/pools/` +
               `${encodeURIComponent(ladderId)}/wipe`
             : `/api/admin/versions/${encodeURIComponent(actionBtn.dataset.versionId || '')}/wipe`;
-          const expected = agentName.toLowerCase();
-          openConfirmDialog({
+          openProjectConfirm({
+            agentName,
             title: isPool
               ? `Wipe saved ${ladderName} teams — ${agentName}`
               : `Wipe ${version} — ${agentName}`,
-            bodyNodes: [makeParagraph(
-              isPool
-                ? `Permanently wipe saved ${ladderName} team pool for ${agentName}?`
-                : `Permanently wipe unplayed version ${version} for ${agentName} ` +
-                  'from SQLite and runner archives?'
-            )],
-            prompt: `Type ${agentName} to confirm:`,
-            placeholder: agentName,
+            body: isPool
+              ? `Permanently wipe saved ${ladderName} team pool for ${agentName}?`
+              : `Permanently wipe unplayed version ${version} for ${agentName} ` +
+                'from SQLite and runner archives?',
             submitLabel: 'Confirm wipe',
-            submitClass: 'btn-sm btn-danger',
-            matchValue: raw => (raw.trim().toLowerCase() === expected ? agentName : undefined),
             fallbackError: isPool ? 'Failed wiping saved teams.' : 'Failed wiping version.',
             onConfirm: async () => {
               await fmt.postJson(url, {});
@@ -646,20 +638,15 @@ document.addEventListener('DOMContentLoaded', () => {
           const slug = actionBtn.dataset.agent || '';
           const agentName = resolveAgentName(actionBtn, slug);
           const version = actionBtn.dataset.version || '';
-          const expected = agentName.toLowerCase();
-          openConfirmDialog({
+          openProjectConfirm({
+            agentName,
             title: `Quarantine ${version} — ${agentName}`,
-            bodyNodes: [makeParagraph(
-              `Suspend ${agentName} version ${version} across all ladders and recompute ratings?`
-            )],
+            body:
+              `Suspend ${agentName} version ${version} across all ladders and recompute ratings?`,
             reasonPlaceholder: 'Reason (optional)',
-            prompt: `Type ${agentName} to confirm:`,
-            placeholder: agentName,
             submitLabel: 'Confirm quarantine',
-            submitClass: 'btn-sm btn-danger',
-            matchValue: raw => (raw.trim().toLowerCase() === expected ? agentName : undefined),
             fallbackError: 'Failed quarantining version.',
-            onConfirm: async (_matched, reason) => {
+            onConfirm: async reason => {
               await fmt.postJson(
                 `/api/admin/versions/${encodeURIComponent(slug)}/` +
                   `${encodeURIComponent(version)}/quarantine`,
@@ -859,7 +846,6 @@ document.addEventListener('DOMContentLoaded', () => {
               continue;
             }
           }
-          if (c === 3 && ct.querySelector('button:disabled')) continue;
           if (ct.className !== nt.className) ct.className = nt.className;
           if (ct.innerHTML !== nt.innerHTML) ct.innerHTML = nt.innerHTML;
         }
