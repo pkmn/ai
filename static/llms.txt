@@ -113,12 +113,18 @@ account/submission operations; cannot edit wiki pages, unlink Discord, or rotate
   ladders and tournaments). Regular ladder matches discard `stderr` and publish host-measured CPU
   and Metal GPU utilization alongside fixed-enum protocol error aggregates on `/projects/:slug/`.
 - **Ladders (concurrency, cooldown & qualification):** Requires a qualified project. Up to **2
-  active versions** concurrently per ladder (if 2 are already active when a staged version is
-  activated, the weaker retires, leaving the strongest + latest). A single submission may target
+  active versions** concurrently per ladder: if 2 non-anchor versions are already active when a
+  staged version is activated, the developer chooses which active version to retire (defaulting to
+  the weaker one, showing correlated `LOS` and warning if overriding at `LOS ≥ 80%`). Developers may
+  also voluntarily retire one non-provisional active version (`2 → 1` only; full withdrawal stays
+  staff-only; retiring never resets the 14-day cooldown) and reactivate a previously retired version
+  on an open qualified ladder (preserving its match history and SE, subject to the same per-ladder
+  14-day cooldown and no-provisional gate, and acting as a chosen swap when 2 non-anchor versions
+  are already active). A single submission may target
   one or multiple eligible ladders, with at most **1 pending or staged ladder build** per project at
   a time. Both the **14-day cooldown** and the **provisional gate** (`SE(R) ≤ 30 Elo`, i.e.,
-  `σ̂ ≤ 0.173` nats / 95% CI `≈ ±59 Elo`) are enforced **per ladder**, so activating or ranking a
-  version on one ladder does not block submissions to other qualified ladders.
+  `σ̂ ≤ 0.173` nats / 95% CI `≈ ±59 Elo`) are enforced **per ladder**, so activating, reactivating,
+  or ranking a version on one ladder does not block submissions to other qualified ladders.
 - **Tournaments (entry cutoff & independence):** Open to registered projects (including `Pending`),
   independent of ladder cooldowns, ladder provisional status, and ladder quarantine. Tournaments close at
   `00:00:00 UTC` strictly before start time and accept only the first activated entry per project

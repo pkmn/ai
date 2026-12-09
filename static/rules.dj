@@ -122,7 +122,8 @@ concurrently per ladder, and may target one or multiple eligible ladders with a 
 (with at most one ladder submission pending or awaiting activation per project at a time). A new
 submission may target a given ladder once both hold *for that ladder*:
 
-  - *14 days* have elapsed since the project's last activated submission targeting that ladder.
+  - *14 days* have elapsed since the project's last activated or reactivated submission targeting
+    that ladder.
   - all of the project's *active versions on that ladder are no longer provisional*, having reached
     $`\text{SE}(R) \le 30\text{ Elo}` ($`\hat{\sigma} \le 0.173` nats, 95% CI
     $`\approx \pm 59\text{ Elo}`).
@@ -144,8 +145,10 @@ entering the ladder/tournament, and starting the 14-day cooldown for the targete
 reuse, and restoring any staged VGC team paste back to saved). Neither failed nor discarded
 diagnostic tests trigger the 14-day cooldown, but each project is limited to at most *3 failed or
 discarded diagnostic tests per 24 hours* (tracked separately for ladders and tournaments). If 2
-versions are already active on a ladder when a new version is activated, the weaker is automatically
-retired, leaving the *strongest version and the latest submission*.
+versions are already active on a ladder when a new version is activated, the developer chooses which
+to retire (defaulting to the weaker one). Developers may also retire one of two ranked active
+versions early or reactivate a previously retired version (subject to the same cooldown and
+provisional checks).
 
 ## Format
 
