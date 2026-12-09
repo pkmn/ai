@@ -43,10 +43,10 @@ Run [`tools/shots.tsx`](../tools/shots.tsx) whenever editing TSX views, CSS, Djo
 scripts:
 
 ```sh
-npm run shots -- --list                          # list all 7 sections and 151 scenario names
+npm run shots -- --list                          # list all 7 sections and 153 scenario names
 npm run shots -- --baseline --only ladders,battles  # snapshot only affected states before edits
 npm run build && npm run shots -- --only ladders,battles # capture & diff targeted states (4 viewports x 2 themes)
-npm run shots -- --baseline && npm run shots     # full 151-state capture (for shared layout/global CSS)
+npm run shots -- --baseline && npm run shots     # full 153-state capture (for shared layout/global CSS)
 open .shots/index.html                           # inspect Visual Atlas
 npm run clean && npm test                        # remove mock artifacts from public/ afterward
 ```
@@ -65,7 +65,7 @@ substrings) to capture only affected states, and `--tolerance <px>` to relax pix
   is strict `0`-pixel outside viewers (unless `--tolerance` is passed) and tolerates up to `25%`
   sprite/animation variance inside unchanged viewer frames.
 
-**7 Atlas Sections (151 states):**
+**7 Atlas Sections (153 states):**
 1. **`static`:** Home (normal, signed-out default profile icon, manual Light/Dark theme overrides,
    `● LIVE` `#topbar`, and opened `#site-menu` dropdown), Background (`Under Construction`),
    Concepts + 5 subpages (`baselines`, `complexity`, `engines`, `protocol`, `variants`), Glossary,
@@ -116,7 +116,7 @@ substrings) to capture only affected states, and `--tolerance <px>` to relax pix
    artifact URL/targets, generated Submission API token banner (`rotate`/`revoke` + `curl` snippet),
    `Ineligible`
    (`Pending` smoke test, `Diagnostic Live` running self-play viewer + multi-metric `/info` + live clocks/RAM/elapsed, `Staged Diagnostic`
-   awaiting Activate/Discard w/ arrow-expanded replay + `/info` panel + `STDERR`/`log` links + `/info` encouragement notice for `partial`/`none` in `account-staged-no-info`, 24h
+   awaiting Activate/Discard w/ arrow-expanded replay + `/info` panel + `STDERR`/`log` links + `/info` encouragement notice for `partial`/`none` in `account-staged-no-info`, `Staged (Replacement Picker)` choosing between 2 active non-anchor versions with correlated `LOS` & `≥ 80%` override warning, `Reactivate Swap Modal` reactivating a retired version with 2-active swap selection, voluntary `2 → 1` `(retire)` links on ranked Active rows, 24h
    failed/discarded smoke-test limit reusing version labels, 14d cooldown (partial & all ladders) w/
    Tournament `#3` open (and `●`/`◑`/`○` full/partial/none `/info` status dots),
    provisional w/ ranking ETA & `○` non-`/info` dot, quarantined history row (with remaining open ladders

@@ -2317,6 +2317,63 @@ export function buildScenarios(wikiSha: string): Scenario[] {
       }),
     },
     {
+      name: 'account-staged-replace',
+      section: 'account',
+      title: 'Staged (Replacement Picker)',
+      path: '/account/',
+      setup: fixture => withSavepoint(fixture, raw => {
+        const agentRow = raw.prepare("SELECT id FROM agents WHERE slug = '0-error'")
+          .get() as {id: number};
+        raw.prepare(
+          'UPDATE agent_ladders SET cooldown_refunded_at = ? WHERE agent_id = ?'
+        ).run(NOW_SECONDS - 60, agentRow.id);
+        const res = raw.prepare(
+          `INSERT INTO agent_versions (
+            agent_id, version, package, url, sha256, ladders_json, tournaments_json,
+            unpacked_bytes, smoke_status, smoke_duration_millis, smoke_init_millis,
+            smoke_turn_millis, smoke_peak_ram, submitted_at, notified
+          ) VALUES (?, '1.3.0', 'bundle',
+            'https://github.com/scheibo/0-error/releases/download/v1.3.0/agent.tar.zst',
+            ?, ?, '[]', 210000000, 'staged', 15200, 118, 28, 384, ?, 1)`
+        ).run(
+          agentRow.id,
+          'd'.repeat(64),
+          JSON.stringify([RBY_LADDER_ID]),
+          NOW_SECONDS - 30
+        );
+        raw.prepare(
+          `INSERT INTO smoke_diagnostics (
+            version_id, ladder_id, format, turns, end_reason, duration_millis,
+            battle_log, p1_stderr, p2_stderr, p1_cpu_cores, p2_cpu_cores,
+            p1_peak_ram, p2_peak_ram, info_status, created_at
+          ) VALUES (?, ?, 'gen1ou', 2, 'win', 15200, '|turn|1\n|win|0 ERROR (P1)',
+            'init ok', 'init ok', 4.1, 4.0, 384, 380, 'full', ?)`
+        ).run(Number(res.lastInsertRowid), RBY_LADDER_ID, NOW_SECONDS - 20);
+      }),
+      act: async page => {
+        const sel = page.locator('.staged-retire-select').first();
+        const higherId = await sel.getAttribute('data-higher-id');
+        if (higherId) await sel.selectOption(higherId);
+      },
+    },
+    {
+      name: 'account-reactivate',
+      section: 'account',
+      title: 'Reactivate Swap Modal',
+      path: '/account/',
+      setup: fixture => withSavepoint(fixture, raw => {
+        const agentRow = raw.prepare("SELECT id FROM agents WHERE slug = '0-error'")
+          .get() as {id: number};
+        raw.prepare(
+          'UPDATE agent_ladders SET cooldown_refunded_at = ? WHERE agent_id = ?'
+        ).run(NOW_SECONDS - 60, agentRow.id);
+      }),
+      act: async page => {
+        await page.locator('.reactivate-entry-btn:not([disabled])').first().click();
+        await page.locator('#account-action-dialog[open]').waitFor({state: 'visible'});
+      },
+    },
+    {
       name: 'account-ineligible-smoke-limit',
       section: 'account',
       title: 'Smoke Limit',
