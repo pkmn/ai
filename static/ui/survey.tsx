@@ -160,7 +160,7 @@ export function renderSurveyResponsesRows(opts: {
     const msg = opts.responses.length === 0
       ? 'No responses yet.'
       : 'No responses match this filter.';
-    return <tr><td colSpan={4} className='muted'>{msg}</td></tr>;
+    return <tr><td colSpan={3} className='muted'>{msg}</td></tr>;
   }
 
   return (
@@ -179,7 +179,7 @@ export function renderSurveyResponsesRows(opts: {
           const mods = p.mods.length > 0
             ? ` + ${p.mods.map(m => modLabels.get(m) ?? m).join(', ')}`
             : '';
-          if (items.length > 0) items.push(' · ');
+          if (items.length > 0) items.push(' ');
           items.push(
             <span className='resp-item'>
               <strong>{f.name}</strong> ({lvl}{mods})
@@ -188,18 +188,20 @@ export function renderSurveyResponsesRows(opts: {
         }
         return (
           <tr>
-            <td><code>@{r.discordUsername}</code></td>
-            <td className={r.project ? undefined : 'muted'}>
+            <td className='resp-user'><code>@{r.discordUsername}</code></td>
+            <td className={`resp-proj${r.project ? '' : ' resp-proj-empty muted'}`}>
               {r.project
                 ? <a href={`/projects/${encodeURIComponent(r.project.slug)}/`}>{r.project.name}</a>
                 : '—'}
             </td>
-            <td className='wrap'>
-              <div className='resp-list'>
-                {items.length > 0 ? items : <span className='muted'>—</span>}
-              </div>
+            <td className='wrap resp-body'>
+              {items.length > 0 ? (
+                <div className='resp-list'>{items}</div>
+              ) : !r.notes ? (
+                <span className='muted'>—</span>
+              ) : undefined}
+              {r.notes && <p className='resp-notes'>{r.notes}</p>}
             </td>
-            <td className={`wrap${r.notes ? '' : ' muted'}`}>{r.notes || '—'}</td>
           </tr>
         );
       })}

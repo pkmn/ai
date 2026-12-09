@@ -6150,7 +6150,10 @@ export async function seed(options: SeedOptions): Promise<SeedResult> {
         'current-singles': {level: 'interested', mods: []},
         'multi-singles': {level: 'support', mods: []},
       },
-      notes: 'Multi-generation singles formats are our main focus.',
+      notes:
+        'Multi-generation singles formats are our main focus, especially if we can reuse one ' +
+        'evaluation pipeline across old gens.\nWould also be interested in occasional Blitz ' +
+        'side-events if turn clocks stay above 1s.',
       offset: 7200,
     },
     {
@@ -6191,7 +6194,7 @@ export async function seed(options: SeedOptions): Promise<SeedResult> {
         bw: {level: 'interested', mods: []},
         xy: {level: 'interested', mods: []},
       },
-      notes: 'GSC and DPP OU please!',
+      notes: '',
       offset: 18000,
     },
   ];

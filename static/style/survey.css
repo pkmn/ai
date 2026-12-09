@@ -334,16 +334,44 @@ a.btn:focus {
   text-align: center;
 }
 
+.responses-table td.resp-body {
+  width: 100%;
+}
+
 .resp-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.25rem 0.75ch;
+  line-height: 1.55;
   white-space: normal;
 }
 
 .resp-item {
+  display: inline-block;
+  margin-right: 0.35ch;
   font-size: 0.88em;
-  white-space: nowrap;
+  vertical-align: top;
+}
+
+.resp-item:last-child {
+  margin-right: 0;
+}
+
+.resp-item:not(:last-child)::after {
+  margin-left: 0.65ch;
+  color: rgb(var(--fg-base) / 45%);
+  content: '·';
+}
+
+.resp-notes {
+  margin: 0;
+  font-size: 0.9em;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.resp-list + .resp-notes {
+  margin-top: 0.45rem;
+  padding-top: 0.4rem;
+  border-top: 1px dashed rgb(var(--fg-base) / 15%);
 }
 
 @media (width >= 900px) {
@@ -384,29 +412,42 @@ a.btn:focus {
     gap: 0.65rem;
   }
 
-  table.survey-table thead {
+  table.survey-table thead,
+  table.responses-table thead {
     display: none;
   }
 
   table.survey-table,
   table.survey-table tbody,
   table.survey-table tr,
-  table.survey-table td {
+  table.survey-table td,
+  table.responses-table,
+  table.responses-table tbody,
+  table.responses-table tr,
+  table.responses-table td {
     display: block;
     width: 100%;
   }
 
-  table.survey-table tr {
+  table.survey-table tr,
+  table.responses-table tr {
     padding: 0.55rem 0;
     border-top: 1px solid rgb(var(--fg-base) / 15%);
   }
 
-  table.survey-table tr:first-child {
+  table.survey-table tr:first-child,
+  table.responses-table tr:first-child {
     border-top: 1px solid var(--fg-accent-color);
   }
 
   table.survey-table td {
     padding: 0.22rem 0;
+    border-top: none;
+  }
+
+  table.responses-table td {
+    padding: 0.15rem 0;
+    white-space: normal;
     border-top: none;
   }
 
@@ -416,6 +457,26 @@ a.btn:focus {
 
   table.survey-table td.mods-col.mods-empty {
     display: none;
+  }
+
+  table.responses-table td.resp-user,
+  table.responses-table td.resp-proj {
+    display: inline;
+    width: auto;
+  }
+
+  table.responses-table td.resp-proj:not(.resp-proj-empty)::before {
+    margin: 0 0.6ch;
+    color: rgb(var(--fg-base) / 50%);
+    content: '·';
+  }
+
+  table.responses-table td.resp-proj-empty {
+    display: none;
+  }
+
+  table.responses-table td.resp-body {
+    margin-top: 0.35rem;
   }
 
   .interest-group {

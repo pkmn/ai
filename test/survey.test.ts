@@ -6,6 +6,7 @@ import polka from 'polka';
 import {Database} from '../db';
 import {Auth, SESSION_COOKIE, signToken} from '../server/auth';
 import * as survey from '../server/survey';
+import * as surveyUi from '../static/ui/survey';
 
 const SECRET = 'survey-test-session-secret';
 
@@ -647,5 +648,43 @@ describe('server/survey', () => {
       await fetch(`${srv.baseUrl}/arena/survey.json`, {headers: {Cookie: ghAdminCookie}})
     ).json() as {responses?: survey.AdminResponseItem[]};
     expect(ghAdminJson.responses).toHaveLength(1);
+  });
+
+  test('renders notes inside the response cell below selections', () => {
+    const html = String(surveyUi.renderSurveyResponsesRows({
+      responses: [{
+        discordId: '100001',
+        discordUsername: 'open_cover',
+        project: {slug: 'magpie', name: 'Magpie'},
+        picks: {rby: {level: 'entered', mods: ['blitz']}},
+        notes: 'Line one\nLine two',
+        createdAt: 1,
+        updatedAt: 1,
+      }],
+      formats: [{id: 'rby', name: 'RBY'}],
+      modifiers: [{id: 'blitz', label: 'Blitz'}],
+      filter: 'all',
+    }));
+    expect(html.match(/<td\b/g)).toHaveLength(3);
+    expect(html).toContain('class="resp-list"');
+    expect(html).toContain('<p class="resp-notes">Line one\nLine two</p>');
+  });
+
+  test('omits notes block when a response has no notes', () => {
+    const html = String(surveyUi.renderSurveyResponsesRows({
+      responses: [{
+        discordId: '100001',
+        discordUsername: 'open_cover',
+        picks: {rby: {level: 'interested', mods: []}},
+        notes: '',
+        createdAt: 1,
+        updatedAt: 1,
+      }],
+      formats: [{id: 'rby', name: 'RBY'}],
+      modifiers: [],
+      filter: 'all',
+    }));
+    expect(html).toContain('resp-proj-empty');
+    expect(html).not.toContain('resp-notes');
   });
 });

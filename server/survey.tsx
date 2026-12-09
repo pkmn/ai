@@ -497,13 +497,12 @@ function renderResponsesPane(responses: readonly AdminResponseItem[]) {
         </div>
       </div>
       <div className='table-wrap'>
-        <table>
+        <table className='responses-table'>
           <thead>
             <tr>
               <th>Discord</th>
               <th>Project</th>
-              <th>Selections</th>
-              <th>Notes</th>
+              <th>Response</th>
             </tr>
           </thead>
           <tbody id='responses-tbody' />
