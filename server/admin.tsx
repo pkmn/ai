@@ -3,7 +3,7 @@ import * as http from 'http';
 
 import polka from 'polka';
 
-import {ALL_SLOTS, isEntryRanked} from '../db';
+import {ALL_SLOTS, isEntryRanked, parseCooldownRefundTarget} from '../db';
 import type * as db from '../db';
 import {header, injectLiveBanner, renderErrorPage, renderer} from '../static/build';
 import {
@@ -3880,12 +3880,37 @@ export function register(app: polka.Polka, options: Options): Handle {
     }
   });
 
-  app.post('/api/admin/agents/:slug/refund-cooldown', (req, res) => {
+  app.post('/api/admin/agents/:slug/refund-cooldown', async (req, res) => {
     if (!requireAdminMutation(req, res)) return;
     const slug = decodeParam(req.params.slug);
+    let body: Record<string, unknown>;
+    try {
+      const raw = await util.readBody(req, MAX_ADMIN_BODY_BYTES, 'Admin payload too large.');
+      body = (raw.trim() ? JSON.parse(raw) : {}) as Record<string, unknown>;
+    } catch (err: any) {
+      sendJson(res, err?.status ?? 400, {error: err?.message || 'Invalid JSON body.'});
+      return;
+    }
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      sendJson(res, 400, {error: 'Invalid JSON body.'});
+      return;
+    }
+    let target: db.CooldownRefundTarget | undefined;
+    if (body.target !== undefined) {
+      if (typeof body.target !== 'string' || !body.target.trim()) {
+        sendJson(res, 400, {error: 'Invalid refund target.'});
+        return;
+      }
+      try {
+        target = parseCooldownRefundTarget(body.target);
+      } catch (err: any) {
+        sendJson(res, 400, {error: err?.message || 'Invalid refund target.'});
+        return;
+      }
+    }
     const now = getNow();
     try {
-      const agent = db.refundCooldown(slug, now);
+      const agent = db.refundCooldown(slug, now, target);
       notifyProjects(true);
       const {summary: submissionStatus, ladders: ladderStatuses} =
         db.evaluateLadderEligibility(agent.id, now);

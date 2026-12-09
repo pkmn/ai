@@ -24,8 +24,9 @@ CREATE TABLE IF NOT EXISTS agents (
   --   'qualified': at least one ladder slot granted in `agent_ladders`
   --   'disabled': removed from `arena:` in projects.yml or revoked due to bad Smogon standing
   status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'qualified', 'disabled')),
-  -- Unix timestamp (seconds) up to which staff manually waived the 14-day submission cooldown via
-  -- `pkmn refund-cooldown <slug>` (failed smoke tests never start the cooldown in the first place).
+  -- Unix timestamp (seconds) up to which staff manually waived the rolling 24h failed/discarded
+  -- smoke-test budget via `pkmn refund-cooldown <slug> [smoke]` or `/admin` (per-ladder 14-day
+  -- cooldown waivers live on `agent_ladders.cooldown_refunded_at`).
   cooldown_refunded_at INTEGER,
   -- Unix timestamp (seconds) when this agent row was created or last updated.
   updated_at INTEGER NOT NULL,

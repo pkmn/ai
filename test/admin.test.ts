@@ -636,6 +636,49 @@ describe('/admin dashboard & API', () => {
     expect(zeroRow).toContain(`,${retryAt}"`);
   });
 
+  test('refund-cooldown API supports per-ladder and smoke targets without collateral waivers',
+    async () => {
+      const zero = db.getAgentBySlug('0-error')!;
+      const v1 = db.createSubmission({
+        agentId: zero.id,
+        version: '1.0.0',
+        package: 'bundle',
+        url: 'https://github.com/pkmn/0-error-1.0.0.tar.zst',
+        sha256: SHA_A,
+        ladderIds: ['gen1ou20261109', 'gen3ou20261109'],
+        now,
+      });
+      db.applySubmissionStatus({versionId: v1.id, smokeStatus: 'passed', now: now + 5});
+      now += 10;
+
+      const badRes = await fetch(`${baseUrl}/api/admin/agents/0-error/refund-cooldown`, {
+        method: 'POST',
+        headers: {Cookie: cookieFor('scheibo'), 'Content-Type': 'application/json'},
+        body: JSON.stringify({target: 'bogus'}),
+      });
+      expect(badRes.status).toBe(400);
+
+      const unqualRes = await fetch(`${baseUrl}/api/admin/agents/0-error/refund-cooldown`, {
+        method: 'POST',
+        headers: {Cookie: cookieFor('scheibo'), 'Content-Type': 'application/json'},
+        body: JSON.stringify({target: 'vgc'}),
+      });
+      expect(unqualRes.status).toBe(400);
+
+      const rbyRes = await fetch(`${baseUrl}/api/admin/agents/0-error/refund-cooldown`, {
+        method: 'POST',
+        headers: {Cookie: cookieFor('scheibo'), 'Content-Type': 'application/json'},
+        body: JSON.stringify({target: 'RBY'}),
+      });
+      expect(rbyRes.status).toBe(200);
+      const rbyData = await rbyRes.json() as {
+        ladderStatuses: Array<{slot: string; nextEligibleAt?: number}>;
+      };
+      const bySlot = new Map(rbyData.ladderStatuses.map(l => [l.slot, l]));
+      expect(bySlot.get('rby')?.nextEligibleAt).toBeUndefined();
+      expect(bySlot.get('adv')?.nextEligibleAt).toBeDefined();
+    });
+
   test('omits .status-actions for disabled projects without eligibility buttons', async () => {
     db.db.prepare("UPDATE agents SET status = 'disabled' WHERE slug = 'newcomer'").run();
     const html = await (await fetch(`${baseUrl}/admin/`, {

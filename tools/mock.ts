@@ -2121,9 +2121,11 @@ export class Runner {
 
   private cmdRefundCooldown(cmd: Command) {
     const spec = cmd.positional[1];
-    if (!spec) throw new Error('Usage: refund-cooldown <agent>');
+    if (!spec) throw new Error('Usage: refund-cooldown <agent> [rby|adv|sv|rand|vgc|smoke]');
     const agent = this.resolveAgent(spec);
-    this.db.refundCooldown(agent.slug, this.state.now);
+    const rawTarget = cmd.positional[2];
+    const target = rawTarget ? db.parseCooldownRefundTarget(rawTarget) : undefined;
+    this.db.refundCooldown(agent.slug, this.state.now, target);
   }
 
   private async cmdDiscord(cmd: Command) {
@@ -6232,7 +6234,8 @@ const CLI_USAGE = [
   '  rng <seed>',
   '  register <name> [--owner <gh[:smogon]>...] [--pending|--disabled] [--logo <file|auto>]' +
     ' [--company <name>] [--company-url <url>]',
-  '  qualify <agent> | disable <agent> | reassign <gh> <agent|--none> | refund-cooldown <agent>',
+  '  qualify <agent> | disable <agent> | reassign <gh> <agent|--none> | ' +
+    'refund-cooldown <agent> [slot|smoke]',
   '  discord <link|unlink|sync> ...',
   '  ladder <open|status|add|rotate|anchor|teams|archive> ...',
   '  submit <agent> [<ver>] [<ladder>[=<rating>] ...] [--smoke <pass|pending|fail>] ...',

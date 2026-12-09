@@ -229,7 +229,7 @@ checkpoint <name>                                          # programmatic callba
 register <name> [--owner <github[:smogon[.id]]> ...] [--discord <id:user|user|none> ...] \
   [--company <name>] [--company-url <url>] [--logo <file|auto>] [--ladders <slots>] \
   [--pending] [--disabled] [--banned] [--no-guild]
-qualify <agent> [<slots|all|none>...] | disable <agent> | refund-cooldown <agent>
+qualify <agent> [<slots|all|none>...] | disable <agent> | refund-cooldown <agent> [slot|smoke]
 reassign <github> <target-agent|--none> [--smogon <username.id>]
 discord link <github> [<id>:<user>] [--no-guild] | discord unlink <github> | discord sync
 

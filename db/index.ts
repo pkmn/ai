@@ -474,8 +474,16 @@ export class Database extends SqliteDatabase {
     return agents.getAgentById(this.db, id);
   }
 
-  refundCooldown(agentSlug: string, now?: number): agents.AgentRow {
-    return agents.refundCooldown(this.db, agentSlug, now);
+  refundCooldown(
+    agentSlug: string,
+    now?: number,
+    target?: agents.CooldownRefundTarget
+  ): agents.AgentRow {
+    return agents.refundCooldown(this.db, this.txRunner, agentSlug, now, target);
+  }
+
+  getAgentLadderCooldownRefunds(agentId: number): Map<ladders.LadderSlot, number> {
+    return agentLadders.getAgentLadderCooldownRefunds(this.db, agentId);
   }
 
   setUnlimitedSmokeTests(agentSlug: string, unlimited: boolean, now?: number): agents.AgentRow {

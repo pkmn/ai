@@ -95,6 +95,41 @@ export function deleteAgentLadders(db: DatabaseSync, agentId: number): void {
   db.prepare('DELETE FROM agent_ladders WHERE agent_id = ?').run(agentId);
 }
 
+export function getAgentLadderCooldownRefunds(
+  db: DatabaseSync,
+  agentId: number
+): Map<LadderSlot, number> {
+  const rows = db.prepare(`
+    SELECT slot, cooldown_refunded_at
+    FROM agent_ladders
+    WHERE agent_id = ? AND cooldown_refunded_at IS NOT NULL
+  `).all(agentId) as Array<{slot: LadderSlot; cooldown_refunded_at: number}>;
+  return new Map(rows.map(r => [r.slot, r.cooldown_refunded_at]));
+}
+
+export function refundAgentLadderCooldown(
+  db: DatabaseSync,
+  agentId: number,
+  slot: LadderSlot,
+  now = Math.floor(Date.now() / 1000)
+): boolean {
+  const res = db.prepare(
+    'UPDATE agent_ladders SET cooldown_refunded_at = ?, updated_at = ? ' +
+    'WHERE agent_id = ? AND slot = ?'
+  ).run(now, now, agentId, slot);
+  return Number(res.changes) > 0;
+}
+
+export function refundAllAgentLadderCooldowns(
+  db: DatabaseSync,
+  agentId: number,
+  now = Math.floor(Date.now() / 1000)
+): void {
+  db.prepare(
+    'UPDATE agent_ladders SET cooldown_refunded_at = ?, updated_at = ? WHERE agent_id = ?'
+  ).run(now, now, agentId);
+}
+
 function resolveAgent(db: DatabaseSync, agentSlugOrId: string | number): AgentRow {
   const agent = typeof agentSlugOrId === 'number'
     ? getAgentById(db, agentSlugOrId)

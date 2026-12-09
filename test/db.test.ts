@@ -3936,6 +3936,8 @@ describe('per-ladder qualification & migrations', () => {
         '0025-eligibility-notifications.sql',
         '0026-unbeaten-winless-streaks.sql',
         '0027-backfill-unbeaten-winless-streaks.sql',
+        '0028-agent-ladder-cooldown-refund.sql',
+        '0029-backfill-agent-ladder-cooldown-refund.sql',
       ]);
       expect(migratedDb.getRatingSnapshotsForLadder('gen1ou20261109')).toEqual([
         expect.objectContaining({
@@ -4401,6 +4403,175 @@ describe('per-ladder qualification & migrations', () => {
       expect(db.computeAgentSubmissionStatus(alpha.id, tTour + 2_000).canSubmit).toBe(true);
     } finally {
       db.close();
+    }
+  });
+
+  test('per-ladder refundCooldown waives only the requested ladder slot', () => {
+    const db = new database.Database(':memory:', {now: 1_760_000_000});
+    try {
+      db.syncLadders(undefined, 1_760_000_000);
+      db.syncProjectsFromYaml(
+        '- name: Alpha\n  active: 2026\n  arena:\n    owners:\n      a: a.1\n',
+        undefined,
+        1_760_000_000
+      );
+      db.setAgentLadders('alpha', ['rby', 'adv'], 1_760_000_000);
+      const alpha = db.getAgentBySlug('alpha')!;
+      const t0 = 1_760_000_100;
+      const v1 = db.createSubmission({
+        agentId: alpha.id,
+        version: '1.0.0',
+        package: 'bundle',
+        url: 'https://github.com/pkmn/alpha-1.0.0.tar.zst',
+        sha256: 'a'.repeat(64),
+        ladderIds: ['gen1ou20261109', 'gen3ou20261109'],
+        now: t0,
+      });
+      db.applySubmissionStatus({versionId: v1.id, smokeStatus: 'passed', now: t0 + 10});
+      db.db.prepare(
+        'UPDATE ladder_entries SET ranked_at = ?, se = 20 WHERE version_id = ?'
+      ).run(t0 + 15, v1.id);
+
+      db.refundCooldown('alpha', t0 + 20, 'rby');
+
+      const {ladders} = db.evaluateLadderEligibility(alpha.id, t0 + 30);
+      const bySlot = new Map(ladders.map(l => [l.slot, l]));
+      expect(bySlot.get('rby')?.canSubmit).toBe(true);
+      expect(bySlot.get('rby')?.nextEligibleAt).toBeUndefined();
+      expect(bySlot.get('adv')?.nextEligibleAt).toBe(t0 + 10 + database.COOLDOWN_SECONDS);
+      expect(db.getAgentById(alpha.id)?.cooldownRefundedAt).toBeUndefined();
+      expect(db.getAgentLadderCooldownRefunds(alpha.id).get('rby')).toBe(t0 + 20);
+      expect(db.getAgentLadderCooldownRefunds(alpha.id).get('adv')).toBeUndefined();
+    } finally {
+      db.close();
+    }
+  });
+
+  test('smoke refundCooldown resets 24h diagnostic limit without waiving ladder cooldowns', () => {
+    const db = new database.Database(':memory:', {now: 1_760_000_000});
+    try {
+      db.syncLadders(undefined, 1_760_000_000);
+      db.syncProjectsFromYaml(
+        '- name: Alpha\n  active: 2026\n  arena:\n    owners:\n      a: a.1\n',
+        undefined,
+        1_760_000_000
+      );
+      db.setAgentLadders('alpha', ['rby', 'adv'], 1_760_000_000);
+      const alpha = db.getAgentBySlug('alpha')!;
+      const t0 = 1_760_000_100;
+      const v1 = db.createSubmission({
+        agentId: alpha.id,
+        version: '1.0.0',
+        package: 'bundle',
+        url: 'https://github.com/pkmn/alpha-1.0.0.tar.zst',
+        sha256: 'a'.repeat(64),
+        ladderIds: ['gen1ou20261109'],
+        now: t0,
+      });
+      db.applySubmissionStatus({versionId: v1.id, smokeStatus: 'passed', now: t0 + 10});
+      for (let i = 0; i < database.MAX_FAILED_SMOKE_TESTS; i++) {
+        const vf = db.createSubmission({
+          agentId: alpha.id,
+          version: `2.0.${i}`,
+          package: 'bundle',
+          url: `https://github.com/pkmn/alpha-2.0.${i}.tar.zst`,
+          sha256: 'b'.repeat(64),
+          ladderIds: ['gen3ou20261109'],
+          now: t0 + 100 + i * 10,
+        });
+        db.applySubmissionStatus({
+          versionId: vf.id,
+          smokeStatus: 'failed',
+          smokeError: 'boom',
+          now: t0 + 105 + i * 10,
+        });
+      }
+
+      db.refundCooldown('alpha', t0 + 200, 'smoke');
+
+      const {ladders} = db.evaluateLadderEligibility(alpha.id, t0 + 210);
+      const bySlot = new Map(ladders.map(l => [l.slot, l]));
+      expect(bySlot.get('adv')?.canSubmit).toBe(true);
+      expect(bySlot.get('rby')?.nextEligibleAt).toBe(t0 + 10 + database.COOLDOWN_SECONDS);
+    } finally {
+      db.close();
+    }
+  });
+
+  test('migrations 0028 and 0029 backfill per-ladder cooldown refunds cleanly', () => {
+    const addSql = fs.readFileSync(
+      root('db', 'migration', '0028-agent-ladder-cooldown-refund.sql'),
+      'utf8'
+    );
+    const backfillSql = fs.readFileSync(
+      root('db', 'migration', '0029-backfill-agent-ladder-cooldown-refund.sql'),
+      'utf8'
+    );
+    expect(database.classifyMigrationSql(addSql)).toBe('additive');
+    expect(database.classifyMigrationSql(backfillSql)).toBe('destructive');
+
+    const migTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-ladder-refund-mig-'));
+    try {
+      const preSchemaDir = path.join(migTmpDir, 'pre-schema');
+      const preMigrationDir = path.join(migTmpDir, 'pre-migration');
+      fs.mkdirSync(preSchemaDir, {recursive: true});
+      fs.mkdirSync(preMigrationDir, {recursive: true});
+      for (const file of fs.readdirSync(database.SCHEMA_DIR)) {
+        if (!file.endsWith('.sql')) continue;
+        let schemaSql = fs.readFileSync(path.join(database.SCHEMA_DIR, file), 'utf8');
+        if (file === 'agent-ladders.sql') {
+          schemaSql = schemaSql
+            .split('\n')
+            .filter(line => !/^\s*cooldown_refunded_at\b/.test(line))
+            .join('\n');
+        }
+        fs.writeFileSync(path.join(preSchemaDir, file), schemaSql);
+      }
+      for (const file of fs.readdirSync(database.MIGRATION_DIR)) {
+        if (
+          file === '0028-agent-ladder-cooldown-refund.sql' ||
+          file === '0029-backfill-agent-ladder-cooldown-refund.sql'
+        ) continue;
+        fs.copyFileSync(
+          path.join(database.MIGRATION_DIR, file),
+          path.join(preMigrationDir, file)
+        );
+      }
+
+      const dbFile = path.join(migTmpDir, 'arena.sqlite');
+      const preDb = new database.Database(dbFile, {
+        schemaDir: preSchemaDir,
+        migrationDir: preMigrationDir,
+        now: 1000,
+      });
+      preDb.db.exec(
+        'INSERT INTO agents (slug, name, status, cooldown_refunded_at, updated_at) ' +
+        "VALUES ('alpha', 'Alpha', 'qualified', 1500, 1000)"
+      );
+      const alphaId = (preDb.db.prepare("SELECT id FROM agents WHERE slug = 'alpha'").get() as {
+        id: number;
+      }).id;
+      preDb.db.prepare(
+        'INSERT INTO agent_ladders (agent_id, slot, updated_at) VALUES (?, ?, ?)'
+      ).run(alphaId, 'rby', 1000);
+      preDb.db.prepare(
+        'INSERT INTO agent_ladders (agent_id, slot, updated_at) VALUES (?, ?, ?)'
+      ).run(alphaId, 'vgc', 1000);
+      preDb.close();
+
+      const migrated = new database.Database(dbFile, {now: 2000});
+      const fresh = new database.Database(':memory:', {now: 2000});
+      try {
+        expect(compareDatabaseSchemas(migrated.db, fresh.db)).toEqual([]);
+        const refunds = migrated.getAgentLadderCooldownRefunds(alphaId);
+        expect(refunds.get('rby')).toBe(1500);
+        expect(refunds.get('vgc')).toBe(1500);
+      } finally {
+        migrated.close();
+        fresh.close();
+      }
+    } finally {
+      fs.rmSync(migTmpDir, {recursive: true, force: true});
     }
   });
 

@@ -4,7 +4,7 @@ import {formatUtcDateTime, validateVersion} from '../static/util';
 
 import {ensureAgentLadderStats} from './agent-ladder-stats';
 import * as teams from './agent-ladder-teams';
-import {getAgentLadders} from './agent-ladders';
+import {getAgentLadderCooldownRefunds, getAgentLadders} from './agent-ladders';
 import {AgentRow, getAgentById} from './agents';
 import * as eligibilityNotifications from './eligibility-notifications';
 import * as entries from './ladder-entries';
@@ -699,14 +699,18 @@ interface PerLadderBlockInfo {
 function loadPerLadderBlocks(
   db: DatabaseSync,
   agentId: number,
-  refundedAt: number,
   now: number
 ): PerLadderBlockInfo {
   // Include `'quarantined'` versions that previously activated (`activated_at IS NOT NULL`) so a
   // competitor cannot intentionally crash/auto-quarantine a provisional version to evade the 14-day
-  // submission cooldown (staff can still explicitly waive infra glitches via `refundCooldown`).
-  // The cooldown starts when the version is activated (`COALESCE(activated_at, submitted_at)`).
-  const cooldownCutoff = Math.max(now - COOLDOWN_SECONDS, refundedAt);
+  // submission cooldown (staff can still explicitly waive infra glitches per ladder via
+  // `refundCooldown`). Cooldown starts at activation (`COALESCE(activated_at, submitted_at)`).
+  const slotRefunds = getAgentLadderCooldownRefunds(db, agentId);
+  const slotByLadderId = new Map(
+    (db.prepare('SELECT id, slot FROM ladders').all() as Array<{id: string; slot: LadderSlot}>)
+      .map(r => [r.id, r.slot])
+  );
+  const cooldownCutoff = now - COOLDOWN_SECONDS;
   const passedRows = db.prepare(
     `SELECT COALESCE(activated_at, submitted_at) AS cooldown_start, version, ladders_json
      FROM agent_versions
@@ -725,12 +729,14 @@ function loadPerLadderBlocks(
   for (const row of passedRows) {
     const lids = JSON.parse(row.ladders_json) as string[];
     for (const lid of lids) {
-      if (!cooldownByLadder.has(lid)) {
-        cooldownByLadder.set(lid, {
-          cooldownStart: row.cooldown_start,
-          version: row.version,
-        });
-      }
+      if (cooldownByLadder.has(lid)) continue;
+      const slot = slotByLadderId.get(lid);
+      const slotRefundedAt = slot ? (slotRefunds.get(slot) ?? 0) : 0;
+      if (row.cooldown_start <= slotRefundedAt) continue;
+      cooldownByLadder.set(lid, {
+        cooldownStart: row.cooldown_start,
+        version: row.version,
+      });
     }
   }
 
@@ -953,7 +959,7 @@ export function evaluateLadderEligibility(
     };
   }
 
-  const blocks = loadPerLadderBlocks(db, agentId, refundedAt, now);
+  const blocks = loadPerLadderBlocks(db, agentId, now);
 
   const ladders: LadderSubmissionStatus[] = openLadders.map(l => {
     if (!qualifiedSlots.has(l.slot)) {
@@ -1030,7 +1036,7 @@ export function getPerLadderActivationBlocks(
   if (!ladderIds.length) return out;
   const agent = getAgentById(db, agentId);
   if (!agent) return out;
-  const blocks = loadPerLadderBlocks(db, agentId, agent.cooldownRefundedAt ?? 0, now);
+  const blocks = loadPerLadderBlocks(db, agentId, now);
   for (const ladderId of ladderIds) {
     const ladder = getLadder(db, ladderId);
     if (!ladder) continue;
@@ -1783,7 +1789,7 @@ export function activateStagedVersion(
           {status: hadQualifiedTarget ? 400 : 403}
         );
       }
-      const blocks = loadPerLadderBlocks(db, prev.agentId, agent.cooldownRefundedAt ?? 0, now);
+      const blocks = loadPerLadderBlocks(db, prev.agentId, now);
       for (const ladderId of openLadderIds) {
         const ladder = getLadder(db, ladderId)!;
         const block = getPerLadderBlockReason(ladderId, ladder.name, blocks, now);

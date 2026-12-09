@@ -41,7 +41,7 @@ concurrent use alongside `pkmn.ai-server`, which auto-invalidates its ETag cache
 | `quarantine <slug> <ver> [--reason "..."]` | Quarantine an agent version across ladders and recompute ratings. |
 | `unquarantine <slug> <ver>` | Restore a quarantined version and recompute ratings. |
 | `retire <ladder_id> <slug> <ver>` | Retire an active non-anchor version on `<ladder_id>` without revoking qualification. |
-| `refund-cooldown <slug>` | Clear the 14-day submission cooldown and 24h failed smoke-test budget on `<slug>`. |
+| `refund-cooldown <slug> [slot\|smoke]` | Clear a specific ladder's 14-day cooldown, the 24h failed smoke budget (`smoke`), or all waivers on `<slug>`. |
 | `set-smoke-cadence <n> [--every <k>]` | Set max ladder smoke tests per coordinator cycle (`0` pauses) and cycle interval `k` (default `1`). |
 | `set-anchor <ladder_id> <slug> <ver>` | Pin `<slug>@<ver>` to `1500` Elo on `<ladder_id>` and recompute ratings. |
 | `set-ladder-status <ladder_id> <status>` | Set `<ladder_id>` to `upcoming`, `active`, `settling`, or `archived`. |
@@ -127,7 +127,7 @@ ladder, quarantine/unquarantine a version).
 npm run pkmn -- quarantine foul-play 1.2.0 --reason "Repeated protocol framing timeouts on SV"
 npm run pkmn -- unquarantine foul-play 1.2.0
 npm run pkmn -- retire gen1ou20261109 foul-play 1.2.0
-npm run pkmn -- refund-cooldown foul-play
+npm run pkmn -- refund-cooldown foul-play vgc     # waive one ladder's 14-day cooldown (or `smoke`, or omit for all)
 npm run pkmn -- set-smoke-cadence 1 --every 5   # throttle to 1 smoke test every 5 matches
 npm run pkmn -- set-smoke-cadence 3             # burst up to 3 smoke tests per cycle
 npm run pkmn -- set-smoke-cadence 0             # pause smoke-test ingestion temporarily

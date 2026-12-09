@@ -17,6 +17,7 @@ import {snapshotBucketAt} from './rating-snapshots';
 import {TransactionRunner} from './index';
 
 export type AgentStatus = 'pending' | 'qualified' | 'disabled';
+export type CooldownRefundTarget = ladders.LadderSlot | 'smoke';
 
 export const PROJECTS_FILE = process.env.MOCK === '1'
   ? util.root('.mock', 'static', 'projects.yml')
@@ -609,16 +610,41 @@ export function getAgentsPage(
   return {agents: rows.map(mapAgentRow), total};
 }
 
+export function parseCooldownRefundTarget(raw: string): CooldownRefundTarget {
+  const clean = raw.trim().toLowerCase();
+  if (clean === 'smoke') return 'smoke';
+  return agentLadders.normalizeLadderSlot(clean);
+}
+
 export function refundCooldown(
   db: DatabaseSync,
+  inTransaction: TransactionRunner,
   agentSlug: string,
-  now = Math.floor(Date.now() / 1000)
+  now = Math.floor(Date.now() / 1000),
+  target?: CooldownRefundTarget
 ): AgentRow {
-  const agent = getAgentBySlug(db, agentSlug);
-  if (!agent) throw new Error(`Agent "${agentSlug}" not found`);
-  db.prepare('UPDATE agents SET cooldown_refunded_at = ?, updated_at = ? WHERE id = ?')
-    .run(now, now, agent.id);
-  return getAgentById(db, agent.id)!;
+  return inTransaction(() => {
+    const agent = getAgentBySlug(db, agentSlug);
+    if (!agent) throw new Error(`Agent "${agentSlug}" not found`);
+    if (target === 'smoke') {
+      db.prepare('UPDATE agents SET cooldown_refunded_at = ?, updated_at = ? WHERE id = ?')
+        .run(now, now, agent.id);
+    } else if (target !== undefined) {
+      const slot = agentLadders.normalizeLadderSlot(target);
+      if (agent.status === 'disabled') {
+        throw new Error(`Agent "${agent.slug}" is disabled`);
+      }
+      if (!agentLadders.refundAgentLadderCooldown(db, agent.id, slot, now)) {
+        throw new Error(`Agent "${agent.slug}" is not qualified for ladder slot "${slot}"`);
+      }
+      db.prepare('UPDATE agents SET updated_at = ? WHERE id = ?').run(now, agent.id);
+    } else {
+      db.prepare('UPDATE agents SET cooldown_refunded_at = ?, updated_at = ? WHERE id = ?')
+        .run(now, now, agent.id);
+      agentLadders.refundAllAgentLadderCooldowns(db, agent.id, now);
+    }
+    return getAgentById(db, agent.id)!;
+  });
 }
 
 export function setUnlimitedSmokeTests(

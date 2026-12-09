@@ -39,7 +39,7 @@ const USAGE = [
   '  quarantine <agent-slug> <version> [--reason "..."]',
   '  unquarantine <agent-slug> <version>',
   '  retire <ladder_id> <agent-slug> <version>',
-  '  refund-cooldown <agent-slug>',
+  '  refund-cooldown <agent-slug> [rby|adv|sv|rand|vgc|smoke]',
   '  set-smoke-cadence <per-cycle> [--every <cycles>]',
   '  set-ladders <agent-slug> <slot...|all|none>',
   '  set-anchor <ladder_id> <agent-slug> <version>',
@@ -529,14 +529,23 @@ export async function runPkmnCli(argv: string[], options: Options = {}): Promise
         return;
       }
       case 'refund-cooldown': {
-        const [slug] = positional.slice(1);
-        if (!slug) {
-          throw new Error('Usage: pkmn refund-cooldown <agent-slug>');
+        const [slug, rawTarget] = positional.slice(1);
+        if (!slug || positional.length > 3) {
+          throw new Error('Usage: pkmn refund-cooldown <agent-slug> [rby|adv|sv|rand|vgc|smoke]');
         }
-        const agent = database.refundCooldown(slug, now);
-        log(
-          `Refunded 14-day cooldown and 24h failed smoke budget for ${agent.name} (${agent.slug})`
-        );
+        const target = rawTarget ? db.parseCooldownRefundTarget(rawTarget) : undefined;
+        const agent = database.refundCooldown(slug, now, target);
+        if (target === 'smoke') {
+          log(`Refunded 24h failed smoke budget for ${agent.name} (${agent.slug})`);
+        } else if (target) {
+          log(
+            `Refunded 14-day ${target.toUpperCase()} cooldown for ${agent.name} (${agent.slug})`
+          );
+        } else {
+          log(
+            `Refunded 14-day cooldown and 24h failed smoke budget for ${agent.name} (${agent.slug})`
+          );
+        }
         return;
       }
       case 'set-smoke-cadence': {

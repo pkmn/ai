@@ -14,5 +14,8 @@ CREATE TABLE IF NOT EXISTS agent_ladders (
   slot TEXT NOT NULL CHECK (slot IN ('rby', 'adv', 'sv', 'rand', 'vgc')),
   -- Unix timestamp (seconds) when this slot grant was recorded.
   updated_at INTEGER NOT NULL,
+  -- Unix timestamp (seconds) up to which staff manually waived the 14-day submission cooldown on
+  -- this ladder slot via `pkmn refund-cooldown <slug> <slot>` or `/admin`.
+  cooldown_refunded_at INTEGER,
   PRIMARY KEY (agent_id, slot)
 );
