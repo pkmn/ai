@@ -58,7 +58,7 @@ export function getLadderEntryEvents(
 export function getRecentReactivationsForAgent(
   db: DatabaseSync,
   agentId: number,
-  cutoffSec: number
+  cutoffSeconds: number
 ): RecentReactivationRow[] {
   const rows = db.prepare(`
     SELECT e.ladder_id, e.version_id, av.version, e.at
@@ -68,7 +68,7 @@ export function getRecentReactivationsForAgent(
       AND e.event = 'reactivated'
       AND e.at > ?
     ORDER BY e.at DESC, e.id DESC
-  `).all(agentId, cutoffSec) as Array<{
+  `).all(agentId, cutoffSeconds) as Array<{
     ladder_id: string;
     version_id: number;
     version: string;
