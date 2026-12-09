@@ -637,7 +637,7 @@ describe('/admin dashboard & API', () => {
     expect(zeroRow).toContain('data-refund-targets="[{&quot;target&quot;:&quot;smoke&quot;');
   });
 
-  test('shows retry and sibling-version eligibility timestamps on version pills', async () => {
+  test('shows sibling-version cooldown timestamps on /admin version pills', async () => {
     const zero = db.getAgentBySlug('0-error')!;
     const v1 = db.createSubmission({
       agentId: zero.id,
@@ -682,41 +682,69 @@ describe('/admin dashboard & API', () => {
       'data-title-tmpl="RBY 1.1.0 (0 matches) · Reupload eligible {0}" ' +
       `data-title-epochs="${v2EligibleAt}"`
     );
-
-    // Exhaust the 3/24h failed diagnostic limit: version pills surface Retry eligible <epoch>.
-    const firstFailedAt = now + 20;
-    for (let i = 0; i < 3; i++) {
-      const vf = db.createSubmission({
-        agentId: zero.id,
-        version: `1.2.${i}`,
-        package: 'bundle',
-        url: `https://github.com/pkmn/0-error-1.2.${i}.tar.zst`,
-        sha256: SHA_A,
-        ladderIds: ['gen3ou20261109'],
-        now: firstFailedAt + i * 10,
-      });
-      db.applySubmissionStatus({
-        versionId: vf.id,
-        smokeStatus: 'failed',
-        smokeError: 'boom',
-        now: firstFailedAt + i * 10 + 5,
-      });
-    }
-    now = firstFailedAt + 100;
-    const retryAt = firstFailedAt + FAILED_SMOKE_WINDOW_SECONDS;
-
-    const htmlLimit = await (await fetch(`${baseUrl}/admin/`, {
-      headers: {Cookie: cookieFor('scheibo')},
-    })).text();
-    const zeroLimitRow =
-      /<tr[^>]*data-agent-row="0-error"[\s\S]*?<\/tr>/.exec(htmlLimit)?.[0] ?? '';
-    expect(zeroLimitRow).toContain(
-      'data-title-tmpl="RBY 1.0.0 (0 matches) · Retry eligible {0}" ' +
-      `data-title-epochs="${retryAt}"`
-    );
   });
 
-  test('refund-cooldown API supports per-ladder and smoke targets without collateral waivers',
+  test('shows 24h retry timestamps on /admin version pills when diagnostic limit is hit',
+    async () => {
+      const zero = db.getAgentBySlug('0-error')!;
+      const v1 = db.createSubmission({
+        agentId: zero.id,
+        version: '1.0.0',
+        package: 'bundle',
+        url: 'https://github.com/pkmn/0-error-1.0.0.tar.zst',
+        sha256: SHA_A,
+        ladderIds: ['gen1ou20261109'],
+        now,
+      });
+      db.applySubmissionStatus({versionId: v1.id, smokeStatus: 'passed', now: now + 5});
+      const firstFailedAt = now + 20;
+      for (let i = 0; i < 3; i++) {
+        const vf = db.createSubmission({
+          agentId: zero.id,
+          version: `1.2.${i}`,
+          package: 'bundle',
+          url: `https://github.com/pkmn/0-error-1.2.${i}.tar.zst`,
+          sha256: SHA_A,
+          ladderIds: ['gen3ou20261109'],
+          now: firstFailedAt + i * 10,
+        });
+        db.applySubmissionStatus({
+          versionId: vf.id,
+          smokeStatus: 'failed',
+          smokeError: 'boom',
+          now: firstFailedAt + i * 10 + 5,
+        });
+      }
+      now = firstFailedAt + 100;
+      const retryAt = firstFailedAt + FAILED_SMOKE_WINDOW_SECONDS;
+
+      const html = await (await fetch(`${baseUrl}/admin/`, {
+        headers: {Cookie: cookieFor('scheibo')},
+      })).text();
+      const zeroRow = /<tr[^>]*data-agent-row="0-error"[\s\S]*?<\/tr>/.exec(html)?.[0] ?? '';
+      expect(zeroRow).toContain(
+        'data-title-tmpl="RBY 1.0.0 (0 matches) · Retry eligible {0}" ' +
+        `data-title-epochs="${retryAt}"`
+      );
+    });
+
+  test('rejects invalid or unqualified refund-cooldown targets with 400', async () => {
+    const badRes = await fetch(`${baseUrl}/api/admin/agents/0-error/refund-cooldown`, {
+      method: 'POST',
+      headers: {Cookie: cookieFor('scheibo'), 'Content-Type': 'application/json'},
+      body: JSON.stringify({target: 'bogus'}),
+    });
+    expect(badRes.status).toBe(400);
+
+    const unqualRes = await fetch(`${baseUrl}/api/admin/agents/0-error/refund-cooldown`, {
+      method: 'POST',
+      headers: {Cookie: cookieFor('scheibo'), 'Content-Type': 'application/json'},
+      body: JSON.stringify({target: 'vgc'}),
+    });
+    expect(unqualRes.status).toBe(400);
+  });
+
+  test('refunds a single ladder cooldown via admin API without waiving other ladders',
     async () => {
       const zero = db.getAgentBySlug('0-error')!;
       const v1 = db.createSubmission({
@@ -731,20 +759,6 @@ describe('/admin dashboard & API', () => {
       db.applySubmissionStatus({versionId: v1.id, smokeStatus: 'passed', now: now + 5});
       now += 10;
 
-      const badRes = await fetch(`${baseUrl}/api/admin/agents/0-error/refund-cooldown`, {
-        method: 'POST',
-        headers: {Cookie: cookieFor('scheibo'), 'Content-Type': 'application/json'},
-        body: JSON.stringify({target: 'bogus'}),
-      });
-      expect(badRes.status).toBe(400);
-
-      const unqualRes = await fetch(`${baseUrl}/api/admin/agents/0-error/refund-cooldown`, {
-        method: 'POST',
-        headers: {Cookie: cookieFor('scheibo'), 'Content-Type': 'application/json'},
-        body: JSON.stringify({target: 'vgc'}),
-      });
-      expect(unqualRes.status).toBe(400);
-
       const rbyRes = await fetch(`${baseUrl}/api/admin/agents/0-error/refund-cooldown`, {
         method: 'POST',
         headers: {Cookie: cookieFor('scheibo'), 'Content-Type': 'application/json'},
@@ -757,6 +771,53 @@ describe('/admin dashboard & API', () => {
       const bySlot = new Map(rbyData.ladderStatuses.map(l => [l.slot, l]));
       expect(bySlot.get('rby')?.nextEligibleAt).toBeUndefined();
       expect(bySlot.get('adv')?.nextEligibleAt).toBeDefined();
+    });
+
+  test('refunds 24h diagnostic limit via admin API without waiving ladder cooldowns',
+    async () => {
+      const zero = db.getAgentBySlug('0-error')!;
+      const v1 = db.createSubmission({
+        agentId: zero.id,
+        version: '1.0.0',
+        package: 'bundle',
+        url: 'https://github.com/pkmn/0-error-1.0.0.tar.zst',
+        sha256: SHA_A,
+        ladderIds: ['gen1ou20261109'],
+        now,
+      });
+      const v1ActivateAt = now + 5;
+      db.applySubmissionStatus({versionId: v1.id, smokeStatus: 'passed', now: v1ActivateAt});
+      for (let i = 0; i < 3; i++) {
+        const vf = db.createSubmission({
+          agentId: zero.id,
+          version: `1.1.${i}`,
+          package: 'bundle',
+          url: `https://github.com/pkmn/0-error-1.1.${i}.tar.zst`,
+          sha256: SHA_B,
+          ladderIds: ['gen3ou20261109'],
+          now: now + 20 + i * 10,
+        });
+        db.applySubmissionStatus({
+          versionId: vf.id,
+          smokeStatus: 'failed',
+          smokeError: 'boom',
+          now: now + 25 + i * 10,
+        });
+      }
+      now += 100;
+
+      const smokeRes = await fetch(`${baseUrl}/api/admin/agents/0-error/refund-cooldown`, {
+        method: 'POST',
+        headers: {Cookie: cookieFor('scheibo'), 'Content-Type': 'application/json'},
+        body: JSON.stringify({target: 'smoke'}),
+      });
+      expect(smokeRes.status).toBe(200);
+      const smokeData = await smokeRes.json() as {
+        ladderStatuses: Array<{slot: string; canSubmit: boolean; nextEligibleAt?: number}>;
+      };
+      const bySlot = new Map(smokeData.ladderStatuses.map(l => [l.slot, l]));
+      expect(bySlot.get('adv')?.canSubmit).toBe(true);
+      expect(bySlot.get('rby')?.nextEligibleAt).toBe(v1ActivateAt + COOLDOWN_SECONDS);
     });
 
   test('omits .status-actions for disabled projects without eligibility buttons', async () => {
