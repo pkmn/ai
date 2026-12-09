@@ -10691,4 +10691,54 @@ describe('ranked gate and Top-K reign invariants', () => {
       db.close();
     }
   });
+
+  test('getReplacementOptionsByLadder defaults to older versionId on exact ties', () => {
+    const t0 = 1_760_000_000;
+    const db = new database.Database(':memory:', {now: t0});
+    try {
+      db.syncLadders(undefined, t0);
+      db.syncProjectsFromYaml(
+        '- name: Alpha\n  active: 2026\n  arena: {qualified: true, owners: {al: al.1}}\n',
+        undefined,
+        t0
+      );
+      const rby = db.getActiveLadderBySlot('rby')!;
+      db.db.prepare("UPDATE ladders SET status = 'upcoming' WHERE id = ?").run(rby.id);
+      const alpha = db.getAgentBySlug('alpha')!;
+      db.setAgentLadders('alpha', ['rby'], t0);
+      const v1 = db.createSubmission({
+        agentId: alpha.id, version: '1.0', package: 'bundle',
+        url: 'https://example.com/1.tar.zst', sha256: 'a'.repeat(64),
+        ladderIds: [rby.id], now: t0,
+      });
+      db.applySubmissionStatus({versionId: v1.id, smokeStatus: 'passed', now: t0 + 10});
+
+      const t2 = t0 + database.COOLDOWN_SECONDS + 100;
+      const v2 = db.createSubmission({
+        agentId: alpha.id, version: '2.0', package: 'bundle',
+        url: 'https://example.com/2.tar.zst', sha256: 'b'.repeat(64),
+        ladderIds: [rby.id], now: t2,
+      });
+      db.applySubmissionStatus({versionId: v2.id, smokeStatus: 'passed', now: t2 + 10});
+
+      const opt = db.getReplacementOptionsByLadder(alpha.id, [rby.id]).get(rby.id)!;
+      expect(opt.defaultRetireVersionId).toBe(v1.id);
+      expect(opt.lower.versionId).toBe(v1.id);
+      expect(opt.higher.versionId).toBe(v2.id);
+
+      const t3 = t2 + database.COOLDOWN_SECONDS + 100;
+      const v3 = db.createSubmission({
+        agentId: alpha.id, version: '3.0', package: 'bundle',
+        url: 'https://example.com/3.tar.zst', sha256: 'c'.repeat(64),
+        ladderIds: [rby.id], now: t3,
+      });
+      db.applySubmissionStatus({versionId: v3.id, smokeStatus: 'staged', now: t3 + 10});
+      const activated = db.activateStagedVersion({
+        versionId: v3.id, agentId: alpha.id, now: t3 + 20,
+      });
+      expect(activated.retiredByLadder[rby.id]).toBe(opt.defaultRetireVersionId);
+    } finally {
+      db.close();
+    }
+  });
 });

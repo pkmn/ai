@@ -440,7 +440,7 @@ export function getReplacementOptionsByLadder(
         (isEntryRanked(a) ? 0 : 1) - (isEntryRanked(b) ? 0 : 1) ||
         b.elo - a.elo ||
         a.se - b.se ||
-        a.versionId - b.versionId
+        b.versionId - a.versionId
     );
     const higherEntry = sorted[0];
     const lowerEntry = sorted[sorted.length - 1];
