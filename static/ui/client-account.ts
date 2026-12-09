@@ -775,12 +775,54 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
+  interface SwapCandidate {
+    versionId: number;
+    version: string;
+    elo: number;
+    ci: number;
+    matches: number;
+  }
+
+  interface SwapOptions {
+    higher: SwapCandidate;
+    lower: SwapCandidate;
+    defaultRetireVersionId: number;
+    los: number;
+    warnThreshold: number;
+  }
+
+  const updateStagedRetireWarning = (sel: HTMLSelectElement) => {
+    const row = sel.closest('.staged-retire-row');
+    const warn = row?.querySelector('.staged-retire-warn');
+    if (!warn) return;
+    const higherId = sel.dataset.higherId || '';
+    const higherVer = sel.dataset.higherVersion || '';
+    const lowerVer = sel.dataset.lowerVersion || '';
+    const los = Number(sel.dataset.los || 0);
+    const threshold = Number(sel.dataset.warnThreshold || 0.8);
+    if (sel.value === higherId && los >= threshold) {
+      warn.textContent =
+        `Warning: ${higherVer} leads ${lowerVer} at ${Math.round(los * 100)}% LOS.`;
+      warn.classList.remove('hide');
+    } else {
+      warn.textContent = '';
+      warn.classList.add('hide');
+    }
+  };
+
+  document.querySelectorAll<HTMLSelectElement>('.staged-retire-select').forEach(sel => {
+    updateStagedRetireWarning(sel);
+    sel.addEventListener('change', () => updateStagedRetireWarning(sel));
+  });
+
   document.querySelectorAll<HTMLButtonElement>('.staged-action-btn').forEach(btn => {
     btn.addEventListener('click', () => {
       (async () => {
         const versionId = btn.getAttribute('data-version-id');
         const action = btn.getAttribute('data-action');
         if (!versionId || !action) return;
+        const box = btn.closest('.staged-box');
+        let body: Record<string, unknown> | undefined;
         if (action === 'discard') {
           const unlimited = btn.getAttribute('data-unlimited') === 'true';
           const ok = window.confirm(
@@ -791,8 +833,43 @@ document.addEventListener('DOMContentLoaded', () => {
                 'counts toward the 3-per-24h retry limit, and any uploaded teams remain saved.'
           );
           if (!ok) return;
+        } else if (action === 'activate' && box) {
+          const selects = Array.from(
+            box.querySelectorAll<HTMLSelectElement>('.staged-retire-select')
+          );
+          const retireByLadder: Record<string, number> = {};
+          const warnings: string[] = [];
+          for (const sel of selects) {
+            const ladderId = sel.dataset.ladderId || '';
+            const chosenId = Number(sel.value);
+            if (ladderId && Number.isInteger(chosenId) && chosenId > 0) {
+              retireByLadder[ladderId] = chosenId;
+            }
+            const higherId = sel.dataset.higherId || '';
+            const los = Number(sel.dataset.los || 0);
+            const threshold = Number(sel.dataset.warnThreshold || 0.8);
+            if (sel.value === higherId && los >= threshold) {
+              const ladderName = sel.dataset.ladderName || ladderId;
+              const higherVer = sel.dataset.higherVersion || '';
+              const lowerVer = sel.dataset.lowerVersion || '';
+              warnings.push(
+                `${ladderName}: retire ${higherVer} over ${lowerVer} ` +
+                `(${Math.round(los * 100)}% LOS in favor of ${higherVer})`
+              );
+            }
+          }
+          if (warnings.length > 0) {
+            const ok = window.confirm(
+              'You selected to retire a higher-rated version with strong ' +
+              `statistical separation:\n\n${warnings.join('\n')}\n\n` +
+              'Continue with activation?'
+            );
+            if (!ok) return;
+          }
+          if (Object.keys(retireByLadder).length > 0) {
+            body = {retireByLadder};
+          }
         }
-        const box = btn.closest('.staged-box');
         const feedback = box?.querySelector('.staged-feedback');
         const buttons = box
           ? Array.from(box.querySelectorAll<HTMLButtonElement>('.staged-action-btn'))
@@ -803,7 +880,7 @@ document.addEventListener('DOMContentLoaded', () => {
           feedback.textContent = action === 'activate' ? 'Activating…' : 'Discarding…';
         }
         try {
-          await fmt.postJson(`/api/account/versions/${versionId}/${action}`);
+          await fmt.postJson(`/api/account/versions/${versionId}/${action}`, body);
           window.location.reload();
         } catch (err) {
           if (feedback) {
@@ -817,6 +894,194 @@ document.addEventListener('DOMContentLoaded', () => {
           buttons.forEach(b => { b.disabled = false; });
         }
       })().catch(() => {});
+    });
+  });
+
+  const actionDialog = document.getElementById('account-action-dialog') as HTMLDialogElement | null;
+  const dialogForm = actionDialog?.querySelector<HTMLFormElement>('.account-dialog-form') ?? null;
+  const dialogTitle = document.getElementById('account-dialog-title');
+  const dialogBody = document.getElementById('account-dialog-body');
+  const dialogSwap = document.getElementById('account-dialog-swap');
+  const dialogSwapSelect =
+    document.getElementById('account-dialog-swap-select') as HTMLSelectElement | null;
+  const dialogSwapLos = document.getElementById('account-dialog-swap-los');
+  const dialogSwapWarn = document.getElementById('account-dialog-swap-warn');
+  const dialogError = document.getElementById('account-dialog-error');
+  const dialogSubmit = document.getElementById('account-dialog-submit') as HTMLButtonElement | null;
+  const dialogCancel = document.getElementById('account-dialog-cancel') as HTMLButtonElement | null;
+
+  let activeDialogAction: {
+    url: string;
+    submitLabel: string;
+    pendingLabel: string;
+    swap?: SwapOptions;
+  } | undefined;
+
+  const updateDialogSwapWarning = () => {
+    if (!dialogSwapWarn || !dialogSwapSelect || !activeDialogAction?.swap) {
+      dialogSwapWarn?.classList.add('hide');
+      return;
+    }
+    const {higher, lower, los, warnThreshold} = activeDialogAction.swap;
+    if (Number(dialogSwapSelect.value) === higher.versionId && los >= warnThreshold) {
+      dialogSwapWarn.textContent =
+        `Warning: ${higher.version} leads ${lower.version} at ${Math.round(los * 100)}% LOS.`;
+      dialogSwapWarn.classList.remove('hide');
+    } else {
+      dialogSwapWarn.textContent = '';
+      dialogSwapWarn.classList.add('hide');
+    }
+  };
+
+  dialogSwapSelect?.addEventListener('change', updateDialogSwapWarning);
+  dialogCancel?.addEventListener('click', () => {
+    actionDialog?.close();
+  });
+
+  const openActionDialog = (opts: {
+    title: string;
+    body: string;
+    url: string;
+    submitLabel: string;
+    pendingLabel: string;
+    swap?: SwapOptions;
+  }) => {
+    if (!actionDialog || !dialogTitle || !dialogBody || !dialogSubmit) return;
+    activeDialogAction = {
+      url: opts.url,
+      submitLabel: opts.submitLabel,
+      pendingLabel: opts.pendingLabel,
+      swap: opts.swap,
+    };
+    dialogTitle.textContent = opts.title;
+    dialogBody.textContent = opts.body;
+    dialogSubmit.textContent = opts.submitLabel;
+    dialogSubmit.disabled = false;
+    if (dialogCancel) dialogCancel.disabled = false;
+    if (dialogError) {
+      dialogError.textContent = '';
+      dialogError.classList.add('hide');
+    }
+    if (dialogSwap && dialogSwapSelect && dialogSwapLos) {
+      if (opts.swap) {
+        const {higher, lower, los} = opts.swap;
+        dialogSwapSelect.textContent = '';
+        const loOpt = document.createElement('option');
+        loOpt.value = String(lower.versionId);
+        loOpt.textContent =
+          `${lower.version} (${lower.elo} ±${lower.ci}, ${lower.matches}m)`;
+        loOpt.selected = true;
+        dialogSwapSelect.appendChild(loOpt);
+        const hiOpt = document.createElement('option');
+        hiOpt.value = String(higher.versionId);
+        hiOpt.textContent =
+          `${higher.version} (${higher.elo} ±${higher.ci}, ${higher.matches}m)`;
+        dialogSwapSelect.appendChild(hiOpt);
+        dialogSwapLos.textContent =
+          `LOS: ${higher.version} > ${lower.version} (${Math.round(los * 100)}%)`;
+        dialogSwap.classList.remove('hide');
+        updateDialogSwapWarning();
+      } else {
+        dialogSwap.classList.add('hide');
+        dialogSwapWarn?.classList.add('hide');
+      }
+    }
+    actionDialog.showModal();
+  };
+
+  dialogForm?.addEventListener('submit', ev => {
+    ev.preventDefault();
+    if (!activeDialogAction || !dialogSubmit) return;
+    const action = activeDialogAction;
+    (async () => {
+      let body: Record<string, unknown> | undefined;
+      if (action.swap && dialogSwapSelect) {
+        const chosenId = Number(dialogSwapSelect.value);
+        if (Number.isInteger(chosenId) && chosenId > 0) {
+          body = {retireVersionId: chosenId};
+        }
+      }
+      dialogSubmit.disabled = true;
+      dialogSubmit.textContent = action.pendingLabel;
+      if (dialogCancel) dialogCancel.disabled = true;
+      if (dialogError) {
+        dialogError.textContent = '';
+        dialogError.classList.add('hide');
+      }
+      try {
+        await fmt.postJson(action.url, body);
+        window.location.reload();
+      } catch (err) {
+        if (dialogError) {
+          const pt = fmt.getPkmnTime();
+          const msg = err instanceof Error && err.message
+            ? err.message
+            : 'Request failed.';
+          dialogError.textContent = pt ? pt.text(msg) : msg;
+          dialogError.classList.remove('hide');
+        }
+        dialogSubmit.disabled = false;
+        dialogSubmit.textContent = action.submitLabel;
+        if (dialogCancel) dialogCancel.disabled = false;
+      }
+    })().catch(() => {});
+  });
+
+  document.querySelectorAll<HTMLButtonElement>('.retire-entry-btn').forEach(btn => {
+    btn.addEventListener('click', ev => {
+      ev.stopPropagation();
+      const ladderId = btn.dataset.ladderId;
+      const ladderName = btn.dataset.ladderName || ladderId || '';
+      const versionId = btn.dataset.versionId;
+      const version = btn.dataset.version || '';
+      const elo = btn.dataset.elo || '';
+      const ci = btn.dataset.ci || '';
+      const matches = btn.dataset.matches || '0';
+      if (!ladderId || !versionId) return;
+      openActionDialog({
+        title: `Retire ${version} on ${ladderName}`,
+        body:
+          `Retire ${version} (${elo} ±${ci}, ${matches}m) on ${ladderName}? ` +
+          'Its match history stays in the rating graph and it can be reactivated later ' +
+          '(subject to the 14-day cooldown). Retiring does not reset your submission cooldown.',
+        url: `/api/account/entries/${encodeURIComponent(ladderId)}/${versionId}/retire`,
+        submitLabel: 'Retire',
+        pendingLabel: 'Retiring…',
+      });
+    });
+  });
+
+  document.querySelectorAll<HTMLButtonElement>('.reactivate-entry-btn').forEach(btn => {
+    btn.addEventListener('click', ev => {
+      ev.stopPropagation();
+      if (btn.disabled) return;
+      const ladderId = btn.dataset.ladderId;
+      const ladderName = btn.dataset.ladderName || ladderId || '';
+      const versionId = btn.dataset.versionId;
+      const version = btn.dataset.version || '';
+      const elo = btn.dataset.elo || '';
+      const ci = btn.dataset.ci || '';
+      const matches = btn.dataset.matches || '0';
+      if (!ladderId || !versionId) return;
+      let swap: SwapOptions | undefined;
+      if (btn.dataset.swap) {
+        try {
+          swap = JSON.parse(btn.dataset.swap) as SwapOptions;
+        } catch {}
+      }
+      openActionDialog({
+        title: `Reactivate ${version} on ${ladderName}`,
+        body: swap
+          ? `Reactivate ${version} (${elo} ±${ci}, ${matches}m) on ${ladderName} and choose ` +
+            'which active version to retire. Starts a 14-day cooldown on this ladder.'
+          : `Reactivate ${version} (${elo} ±${ci}, ${matches}m) on ${ladderName}? ` +
+            'Its historical ratings and match record are preserved, and reactivating starts a ' +
+            '14-day cooldown on this ladder.',
+        url: `/api/account/entries/${encodeURIComponent(ladderId)}/${versionId}/reactivate`,
+        submitLabel: 'Reactivate',
+        pendingLabel: 'Reactivating…',
+        swap,
+      });
     });
   });
 

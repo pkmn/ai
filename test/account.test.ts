@@ -3563,5 +3563,157 @@ describe('account routes', () => {
       expect(html).toContain('~');
       expect(html).toContain('more matches');
     });
+
+    test('replacement picker, voluntary retirement, and reactivation endpoints + UI', async () => {
+      const zero = db.getAgentBySlug('0-error')!;
+      const rbyId = 'gen1ou20261109';
+      db.db.prepare("UPDATE ladders SET status = 'active' WHERE id = ?").run(rbyId);
+
+      // Seed two ranked active versions v1 (1600 ±39) and v2 (1630 ±49) on RBY for 0-error.
+      const t1 = currentNow - 35 * 86400;
+      const v1 = db.createSubmission({
+        agentId: zero.id,
+        version: '1.0.0',
+        package: 'bundle',
+        url: 'https://github.com/pkmn/0-error/releases/download/v1.0.0/0-error.tar.zst',
+        sha256: SHA_A,
+        ladderIds: [rbyId],
+        now: t1,
+      });
+      db.applySubmissionStatus({
+        versionId: v1.id, smokeStatus: 'passed', sha256: SHA_A, unpackedBytes: 1024, now: t1 + 5,
+      });
+      db.db.prepare(
+        'UPDATE ladder_entries SET elo = 1600, se = 20, ranked_at = ?, matches = 80 ' +
+        'WHERE ladder_id = ? AND version_id = ?'
+      ).run(t1 + 1000, rbyId, v1.id);
+
+      const t2 = currentNow - 16 * 86400;
+      const v2 = db.createSubmission({
+        agentId: zero.id,
+        version: '1.1.0',
+        package: 'bundle',
+        url: 'https://github.com/pkmn/0-error/releases/download/v1.1.0/0-error.tar.zst',
+        sha256: SHA_B,
+        ladderIds: [rbyId],
+        now: t2,
+      });
+      db.applySubmissionStatus({
+        versionId: v2.id, smokeStatus: 'passed', sha256: SHA_B, unpackedBytes: 1024, now: t2 + 5,
+      });
+      db.db.prepare(
+        'UPDATE ladder_entries SET elo = 1630, se = 25, ranked_at = ?, matches = 40 ' +
+        'WHERE ladder_id = ? AND version_id = ?'
+      ).run(t2 + 1000, rbyId, v2.id);
+
+      // Stage v3 targeting RBY and verify SSR replacement picker + /account.json metadata.
+      const v3 = db.createSubmission({
+        agentId: zero.id,
+        version: '1.2.0',
+        package: 'bundle',
+        url: 'https://github.com/pkmn/0-error/releases/download/v1.2.0/0-error.tar.zst',
+        sha256: 'c'.repeat(64),
+        ladderIds: [rbyId],
+        now: currentNow - 60,
+      });
+      db.applySubmissionStatus({
+        versionId: v3.id, smokeStatus: 'staged', sha256: 'c'.repeat(64), unpackedBytes: 1024,
+        now: currentNow - 30,
+      });
+
+      const pageRes = await fetch(`${baseUrl}/account/`, {
+        headers: {Cookie: cookieFor('pre')},
+      });
+      expect(pageRes.status).toBe(200);
+      const html = await pageRes.text();
+      expect(html).toContain('staged-retire-select');
+      expect(html).toContain('data-warn-threshold="0.8"');
+      expect(html).toContain('retire-entry-btn');
+      expect(html).toContain('id="account-action-dialog"');
+
+      const jsonRes = await fetch(`${baseUrl}/account.json`, {
+        headers: {Cookie: cookieFor('pre')},
+      });
+      expect(jsonRes.status).toBe(200);
+      const acctJson = await jsonRes.json() as {
+        activeEntries: Array<{versionId: number; canRetire: boolean}>;
+        replacementOptions: Record<string, {
+          defaultRetireVersionId: number;
+          los: number;
+          warnThreshold: number;
+        }>;
+      };
+      expect(acctJson.activeEntries.every(e => e.canRetire)).toBe(true);
+      expect(acctJson.replacementOptions[rbyId]?.defaultRetireVersionId).toBe(v1.id);
+      expect(acctJson.replacementOptions[rbyId]?.warnThreshold).toBe(0.8);
+
+      // Activate v3 explicitly choosing to retire v2 (higher Elo) instead of v1.
+      const actRes = await fetch(`${baseUrl}/api/account/versions/${v3.id}/activate`, {
+        method: 'POST',
+        headers: {Cookie: cookieFor('pre'), 'Content-Type': 'application/json'},
+        body: JSON.stringify({retireByLadder: {[rbyId]: v2.id}}),
+      });
+      expect(actRes.status).toBe(200);
+      const actBody = await actRes.json() as {ok: boolean; retiredByLadder: Record<string, number>};
+      expect(actBody.ok).toBe(true);
+      expect(actBody.retiredByLadder[rbyId]).toBe(v2.id);
+
+      // Mark v3 ranked; voluntary retirement of v1 (2 -> 1) succeeds, while second retire (1 -> 0)
+      // fails with 409, and reactivation during cooldown fails with 429.
+      db.db.prepare(
+        'UPDATE ladder_entries SET elo = 1615, se = 24, ranked_at = ?, matches = 45 ' +
+        'WHERE ladder_id = ? AND version_id = ?'
+      ).run(currentNow + 100, rbyId, v3.id);
+
+      const retireRes = await fetch(`${baseUrl}/api/account/entries/${rbyId}/${v1.id}/retire`, {
+        method: 'POST',
+        headers: {Cookie: cookieFor('pre')},
+      });
+      expect(retireRes.status).toBe(200);
+
+      const retireLastRes = await fetch(`${baseUrl}/api/account/entries/${rbyId}/${v3.id}/retire`, {
+        method: 'POST',
+        headers: {Cookie: cookieFor('pre')},
+      });
+      expect(retireLastRes.status).toBe(409);
+
+      const reactEarlyRes = await fetch(
+        `${baseUrl}/api/account/entries/${rbyId}/${v2.id}/reactivate`,
+        {
+          method: 'POST',
+          headers: {Cookie: cookieFor('pre')},
+        }
+      );
+      expect(reactEarlyRes.status).toBe(429);
+
+      // Advance clock past 14-day cooldown: reactivate v2 cleanly, then swap-reactivate v1 retiring
+      // v3 after another 14 days.
+      currentNow += COOLDOWN_SECONDS + 100;
+      const reactRes = await fetch(
+        `${baseUrl}/api/account/entries/${rbyId}/${v2.id}/reactivate`,
+        {
+          method: 'POST',
+          headers: {Cookie: cookieFor('pre')},
+        }
+      );
+      expect(reactRes.status).toBe(200);
+      const reactBody = await reactRes.json() as {ok: boolean; retiredVersionId?: number};
+      expect(reactBody.ok).toBe(true);
+      expect(reactBody.retiredVersionId).toBeUndefined();
+
+      currentNow += COOLDOWN_SECONDS + 100;
+      const swapRes = await fetch(
+        `${baseUrl}/api/account/entries/${rbyId}/${v1.id}/reactivate`,
+        {
+          method: 'POST',
+          headers: {Cookie: cookieFor('pre'), 'Content-Type': 'application/json'},
+          body: JSON.stringify({retireVersionId: v3.id}),
+        }
+      );
+      expect(swapRes.status).toBe(200);
+      const swapBody = await swapRes.json() as {ok: boolean; retiredVersionId?: number};
+      expect(swapBody.ok).toBe(true);
+      expect(swapBody.retiredVersionId).toBe(v3.id);
+    });
   });
 });

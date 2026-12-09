@@ -6,6 +6,7 @@ import * as querystring from 'querystring';
 import polka from 'polka';
 
 import {
+  RETIRE_OVERRIDE_LOS_WARNING,
   isEntryRanked,
   loadLadderPools,
   vgcBotFormatForPoolDir,
@@ -167,7 +168,8 @@ export interface RankingEta {
 function renderActiveSection(
   entries: db.ActiveEntryView[],
   agentSlug: string,
-  rankingEtas?: ReadonlyMap<string, RankingEta>
+  rankingEtas?: ReadonlyMap<string, RankingEta>,
+  canManageEntries = true
 ): util.Html {
   if (!entries.length) {
     return (
@@ -176,6 +178,13 @@ function renderActiveSection(
         <p className='muted'>No active versions on any ladder yet.</p>
       </section>
     );
+  }
+
+  const nonAnchorActiveByLadder = new Map<string, number>();
+  for (const e of entries) {
+    if (!e.isAnchor && e.ladderStatus === 'active') {
+      nonAnchorActiveByLadder.set(e.ladderId, (nonAnchorActiveByLadder.get(e.ladderId) ?? 0) + 1);
+    }
   }
 
   return (
@@ -222,8 +231,38 @@ function renderActiveSection(
               const projHref =
                 `/projects/${encodeURIComponent(agentSlug)}/` +
                 `#${encodeURIComponent(ladderKey.toLowerCase())}`;
+              const canRetire =
+                canManageEntries &&
+                !e.isAnchor &&
+                e.ladderStatus === 'active' &&
+                ranked &&
+                (nonAnchorActiveByLadder.get(e.ladderId) ?? 0) >= 2;
               const statusNode: util.Child = ranked ? (
-                <span className='yes'>Ranked</span>
+                <>
+                  <span className='yes'>Ranked</span>
+                  {canRetire && (
+                    <>
+                      {' '}
+                      <span className='muted'>
+                        (
+                        <button
+                          type='button'
+                          className='link-btn retire-entry-btn'
+                          data-ladder-id={e.ladderId}
+                          data-ladder-name={e.ladderName}
+                          data-version-id={String(e.versionId)}
+                          data-version={e.version}
+                          data-elo={String(elo)}
+                          data-ci={String(ci)}
+                          data-matches={String(e.matches)}
+                        >
+                          retire
+                        </button>
+                        )
+                      </span>
+                    </>
+                  )}
+                </>
               ) : (
                 <>
                   <span className='muted'>Provisional</span>
@@ -555,6 +594,7 @@ function renderStagedSection(opts: {
   openLadderIds: ReadonlySet<string>;
   qualifiedOpenLadderIds: ReadonlySet<string>;
   stagedLadderBlocks?: ReadonlyMap<string, string>;
+  replacementOptionsByLadder?: ReadonlyMap<string, db.LadderReplacementOptions>;
   agentQualified: boolean;
   unlimitedSmokeTests: boolean;
   tournamentById: Map<string, db.TournamentSubmissionStatus>;
@@ -608,6 +648,10 @@ function renderStagedSection(opts: {
         const shortSha = v.sha256
           ? `sha256:${v.sha256.slice(0, 4)}…${v.sha256.slice(-4)}`
           : undefined;
+        const replacementTargets = v.ladders
+          .filter(id => opts.qualifiedOpenLadderIds.has(id))
+          .map(id => opts.replacementOptionsByLadder?.get(id))
+          .filter((r): r is db.LadderReplacementOptions => r !== undefined);
         return (
           <div className='staged-box' data-version-id={v.id}>
             <div className='staged-head'>
@@ -661,6 +705,46 @@ function renderStagedSection(opts: {
                 ? 'discarding frees the version label.'
                 : 'discarding frees the version label and counts toward the 3-per-24h retry limit.'}
             </div>
+            {replacementTargets.length > 0 && (
+              <div className='staged-retire-list'>
+                {replacementTargets.map(opt => {
+                  const hiElo = Math.round(opt.higher.elo);
+                  const hiCi = Math.round(opt.higher.ci95);
+                  const loElo = Math.round(opt.lower.elo);
+                  const loCi = Math.round(opt.lower.ci95);
+                  const losPct = Math.round(opt.los * 100);
+                  return (
+                    <div className='staged-retire-row'>
+                      <label className='staged-retire-label'>
+                        <span>Replace on <tt>{opt.ladderName}</tt>:</span>
+                        <select
+                          className='min-select staged-retire-select'
+                          data-ladder-id={opt.ladderId}
+                          data-ladder-name={opt.ladderName}
+                          data-higher-id={String(opt.higher.versionId)}
+                          data-higher-version={opt.higher.version}
+                          data-lower-version={opt.lower.version}
+                          data-los={opt.los.toFixed(4)}
+                          data-warn-threshold={String(RETIRE_OVERRIDE_LOS_WARNING)}
+                        >
+                          <option value={String(opt.lower.versionId)} selected={true}>
+                            {opt.lower.version} ({loElo} ±{loCi}, {opt.lower.matches}m)
+                          </option>
+                          <option value={String(opt.higher.versionId)}>
+                            {opt.higher.version} ({hiElo} ±{hiCi}, {opt.higher.matches}m)
+                          </option>
+                        </select>
+                      </label>
+                      <span className='muted staged-retire-los'>
+                        LOS: <code>{opt.higher.version}</code> &gt;{' '}
+                        <code>{opt.lower.version}</code> ({losPct}%)
+                      </span>
+                      <div className='staged-retire-warn no hide' />
+                    </div>
+                  );
+                })}
+              </div>
+            )}
             {renderStagedInfoNotice(v.smokeInfoStatus)}
             {renderDiagnosticLinks(v.diagnostics, opts.ladderNameById)}
             <div className='staged-feedback hide' />
@@ -675,7 +759,15 @@ function renderHistorySection(
   versions: db.VersionHistoryView[],
   ladderById: Map<string, db.LadderRow>,
   ladderNameById: Map<string, string>,
-  opts: {canReuse?: boolean; claimedVersions?: ReadonlySet<string>} = {}
+  opts: {
+    canReuse?: boolean;
+    claimedVersions?: ReadonlySet<string>;
+    canManageEntries?: boolean;
+    qualifiedOpenLadderIds?: ReadonlySet<string>;
+    inFlightLadderIds?: ReadonlySet<string>;
+    reactivateBlocksByLadder?: ReadonlyMap<string, string>;
+    replacementOptionsByLadder?: ReadonlyMap<string, db.LadderReplacementOptions>;
+  } = {}
 ): util.Html {
   if (!versions.length) {
     return (
@@ -688,6 +780,11 @@ function renderHistorySection(
 
   const canReuse = Boolean(opts.canReuse);
   const claimedVersions = opts.claimedVersions ?? new Set<string>();
+  const canManageEntries = Boolean(opts.canManageEntries);
+  const qualifiedOpenLadderIds = opts.qualifiedOpenLadderIds ?? new Set<string>();
+  const inFlightLadderIds = opts.inFlightLadderIds ?? new Set<string>();
+  const reactivateBlocksByLadder = opts.reactivateBlocksByLadder;
+  const replacementOptionsByLadder = opts.replacementOptionsByLadder;
 
   return (
     <section id='history'>
@@ -827,6 +924,74 @@ function renderHistorySection(
             stateCell = <span className='muted'>Retired</span>;
           }
 
+          const reactivatableLadders = canManageEntries && v.smokeStatus === 'passed'
+            ? (v.retiredLadders ?? []).filter(r => qualifiedOpenLadderIds.has(r.ladderId))
+            : [];
+          const reactivateControls: util.Child = reactivatableLadders.length > 0 ? (
+            <div className='history-entry-actions muted'>
+              {reactivatableLadders.map((r, i) => {
+                const inFlightReason = inFlightLadderIds.has(r.ladderId)
+                  ? `A submission targeting ${r.ladderName} is already pending or staged.`
+                  : undefined;
+                const blockReason = inFlightReason ?? reactivateBlocksByLadder?.get(r.ladderId);
+                const label = reactivatableLadders.length === 1 && v.ladders.length === 1
+                  ? 'reactivate'
+                  : `reactivate ${r.ladderName}`;
+                const swapOpt = replacementOptionsByLadder?.get(r.ladderId);
+                const swapJson = swapOpt ? JSON.stringify({
+                  higher: {
+                    versionId: swapOpt.higher.versionId,
+                    version: swapOpt.higher.version,
+                    elo: Math.round(swapOpt.higher.elo),
+                    ci: Math.round(swapOpt.higher.ci95),
+                    matches: swapOpt.higher.matches,
+                  },
+                  lower: {
+                    versionId: swapOpt.lower.versionId,
+                    version: swapOpt.lower.version,
+                    elo: Math.round(swapOpt.lower.elo),
+                    ci: Math.round(swapOpt.lower.ci95),
+                    matches: swapOpt.lower.matches,
+                  },
+                  defaultRetireVersionId: swapOpt.defaultRetireVersionId,
+                  los: Number(swapOpt.los.toFixed(4)),
+                  warnThreshold: RETIRE_OVERRIDE_LOS_WARNING,
+                }) : undefined;
+                const btn = blockReason ? (
+                  <button
+                    type='button'
+                    className='link-btn reactivate-entry-btn'
+                    disabled={true}
+                    {...util.localizedTitleFromText(blockReason)}
+                  >
+                    {label}
+                  </button>
+                ) : (
+                  <button
+                    type='button'
+                    className='link-btn reactivate-entry-btn'
+                    data-ladder-id={r.ladderId}
+                    data-ladder-name={r.ladderName}
+                    data-version-id={String(v.id)}
+                    data-version={v.version}
+                    data-elo={String(Math.round(r.elo))}
+                    data-ci={String(Math.round(1.96 * r.se))}
+                    data-matches={String(r.matches)}
+                    data-swap={swapJson}
+                  >
+                    {label}
+                  </button>
+                );
+                return (
+                  <>
+                    {i > 0 && ' · '}
+                    <span className='reuse-wrap'>({btn})</span>
+                  </>
+                );
+              })}
+            </div>
+          ) : undefined;
+
           const playableDiags = (v.diagnostics ?? []).filter(d => d.hasLog);
           const classes: string[] = [];
           if (playableDiags.length > 0) classes.push('battle-row');
@@ -884,7 +1049,7 @@ function renderHistorySection(
                 )}
               </td>
               <td className='wrap'>{smokeCell}</td>
-              <td>{stateCell}</td>
+              <td>{stateCell}{reactivateControls}</td>
               <td className='num muted'>
                 <util.Time
                   epoch={v.submittedAt}
@@ -906,6 +1071,9 @@ export function renderAccountPage(opts: {
   status: db.SubmissionStatus;
   ladderStatuses?: db.LadderSubmissionStatus[];
   stagedLadderBlocks?: ReadonlyMap<string, string>;
+  reactivateBlocksByLadder?: ReadonlyMap<string, string>;
+  replacementOptionsByLadder?: ReadonlyMap<string, db.LadderReplacementOptions>;
+  canManageEntries?: boolean;
   qualifiedSlots?: ReadonlySet<db.LadderSlot>;
   tournamentStatuses?: db.TournamentSubmissionStatus[];
   currentLadders: db.LadderRow[];
@@ -925,6 +1093,9 @@ export function renderAccountPage(opts: {
     status,
     ladderStatuses = [],
     stagedLadderBlocks,
+    reactivateBlocksByLadder,
+    replacementOptionsByLadder,
+    canManageEntries = agent.status === 'qualified',
     qualifiedSlots = new Set<db.LadderSlot>(),
     tournamentStatuses = [],
     currentLadders,
@@ -1166,6 +1337,16 @@ export function renderAccountPage(opts: {
   );
   const tournamentById = new Map(tournamentStatuses.map(t => [t.tournamentId, t]));
   const hasPending = versions.some(v => v.smokeStatus === 'pending');
+  const inFlightLadderIds = new Set(
+    versions
+      .filter(v => v.smokeStatus === 'pending' || v.smokeStatus === 'staged')
+      .flatMap(v => v.ladders)
+  );
+  const derivedReactivateBlocks = reactivateBlocksByLadder ?? new Map(
+    ladderStatuses
+      .filter(s => !s.canSubmit && s.reason)
+      .map(s => [s.ladderId, s.reason!])
+  );
   const content = (
     <>
       <div className='account-bar' id='account'>
@@ -1216,13 +1397,14 @@ export function renderAccountPage(opts: {
         openLadderIds,
         qualifiedOpenLadderIds,
         stagedLadderBlocks,
+        replacementOptionsByLadder,
         agentQualified: agent.status === 'qualified',
         unlimitedSmokeTests: agent.unlimitedSmokeTests,
         tournamentById,
         now,
       })}
 
-      {renderActiveSection(activeEntries, agent.slug, rankingEtas)}
+      {renderActiveSection(activeEntries, agent.slug, rankingEtas, canManageEntries)}
 
       <section id='submission'>
         <div className='section-head'>
@@ -1456,8 +1638,46 @@ export function renderAccountPage(opts: {
         versions,
         ladderById,
         ladderNameById,
-        {canReuse: canSubmitAny, claimedVersions}
+        {
+          canReuse: canSubmitAny,
+          claimedVersions,
+          canManageEntries,
+          qualifiedOpenLadderIds,
+          inFlightLadderIds,
+          reactivateBlocksByLadder: derivedReactivateBlocks,
+          replacementOptionsByLadder,
+        }
       )}
+
+      <dialog
+        id='account-action-dialog'
+        className='account-dialog'
+        aria-labelledby='account-dialog-title'
+      >
+        <form method='dialog' className='account-dialog-form'>
+          <h3 id='account-dialog-title' className='account-dialog-title' />
+          <div id='account-dialog-body' className='account-dialog-body' />
+          <div id='account-dialog-swap' className='account-dialog-swap hide'>
+            <label htmlFor='account-dialog-swap-select' className='account-dialog-swap-label'>
+              Version to retire:
+            </label>
+            <select id='account-dialog-swap-select' className='min-select' />
+            <div id='account-dialog-swap-los' className='muted account-dialog-swap-los' />
+            <div id='account-dialog-swap-warn' className='no account-dialog-swap-warn hide' />
+          </div>
+          <div id='account-dialog-error' className='no account-dialog-error hide' />
+          <div className='account-dialog-actions'>
+            <button id='account-dialog-submit' type='submit' className='btn'>Confirm</button>
+            <button
+              id='account-dialog-cancel'
+              type='button'
+              className='btn btn-secondary'
+            >
+              Cancel
+            </button>
+          </div>
+        </form>
+      </dialog>
 
       <script>{bundleClient('client-account')}</script>
     </>
@@ -1745,8 +1965,26 @@ export function register(app: polka.Polka, options: Options) {
       };
     }
     const activeEntries = db.getActiveEntriesForAgent(agent.id);
+    const retiredEntries = db.getRetiredEntriesForAgent(agent.id);
     const versions = db.getVersionsForAgent(agent.id);
     const liveDiagnostic = options.arena?.getLiveDiagnostic(agent.id);
+    const hasBadSmogon = db.getDevelopersForAgent(agent.id).some(d => d.smogonStanding === 'bad');
+    const canManageEntries = agent.status === 'qualified' && !hasBadSmogon;
+    const openLadderIdsForOptions = currentLadders
+      .filter(l => (l.status === 'upcoming' || l.status === 'active') && qualifiedSlots.has(l.slot))
+      .map(l => l.id);
+    const replacementOptionsByLadder = openLadderIdsForOptions.length > 0
+      ? db.getReplacementOptionsByLadder(agent.id, openLadderIdsForOptions)
+      : new Map<string, db.LadderReplacementOptions>();
+    const nonAnchorActiveByLadder = new Map<string, number>();
+    for (const e of activeEntries) {
+      if (!e.isAnchor && e.ladderStatus === 'active') {
+        nonAnchorActiveByLadder.set(
+          e.ladderId,
+          (nonAnchorActiveByLadder.get(e.ladderId) ?? 0) + 1
+        );
+      }
+    }
 
     const rankingEtas = new Map<string, RankingEta>();
     const provisionalEntries = activeEntries.filter(
@@ -1827,8 +2065,28 @@ export function register(app: polka.Polka, options: Options) {
         }),
         activeEntries: activeEntries.map(e => {
           const eta = rankingEtas.get(`${e.ladderId}:${e.versionId}`);
-          return eta ? {...e, rankingEta: eta} : e;
+          const canRetire =
+            canManageEntries &&
+            !e.isAnchor &&
+            e.ladderStatus === 'active' &&
+            isEntryRanked(e) &&
+            (nonAnchorActiveByLadder.get(e.ladderId) ?? 0) >= 2;
+          return {
+            ...e,
+            canRetire,
+            ...(eta ? {rankingEta: eta} : {}),
+          };
         }),
+        retiredEntries,
+        replacementOptions: Object.fromEntries(
+          [...replacementOptionsByLadder.entries()].map(([ladderId, opt]) => [
+            ladderId,
+            {
+              ...opt,
+              warnThreshold: RETIRE_OVERRIDE_LOS_WARNING,
+            },
+          ])
+        ),
         ...(liveDiagnostic
           ? {
             liveDiagnostic: {
@@ -1887,6 +2145,7 @@ export function register(app: polka.Polka, options: Options) {
           submittedAt: v.submittedAt,
           activatedAt: v.activatedAt,
           activeLadderNames: v.activeLadderNames,
+          retiredLadders: v.retiredLadders,
           tournamentNames: v.tournamentNames,
         })),
       });
@@ -1899,6 +2158,12 @@ export function register(app: polka.Polka, options: Options) {
     const stagedLadderBlocks = stagedLadderIds.length > 0
       ? db.getPerLadderActivationBlocks(agent.id, stagedLadderIds, now)
       : undefined;
+    const retiredOpenLadderIds = [
+      ...new Set(versions.flatMap(v => v.retiredLadders.map(r => r.ladderId))),
+    ];
+    const reactivateBlocksByLadder = retiredOpenLadderIds.length > 0
+      ? db.getPerLadderActivationBlocks(agent.id, retiredOpenLadderIds, now)
+      : undefined;
 
     const html = renderAccountPage({
       developer,
@@ -1906,6 +2171,9 @@ export function register(app: polka.Polka, options: Options) {
       status,
       ladderStatuses,
       stagedLadderBlocks,
+      reactivateBlocksByLadder,
+      replacementOptionsByLadder,
+      canManageEntries,
       qualifiedSlots,
       tournamentStatuses,
       currentLadders,
@@ -2040,7 +2308,7 @@ export function register(app: polka.Polka, options: Options) {
     sendDiagnosticStderrResponse(req, res, diag, session.agent);
   });
 
-  app.post('/api/account/versions/:id/activate', (req, res) => {
+  app.post('/api/account/versions/:id/activate', async (req, res) => {
     if (isCrossSiteRequest(req)) {
       sendJson(res, 403, {error: 'Cross-site requests are not allowed.'});
       return;
@@ -2052,10 +2320,46 @@ export function register(app: polka.Polka, options: Options) {
       sendJson(res, 400, {error: 'Invalid version ID.'});
       return;
     }
+    let retireByLadder: Record<string, number> | undefined;
+    try {
+      const rawBody = (await util.readBody(req, 64 * 1024)).trim();
+      if (rawBody) {
+        const parsed = JSON.parse(rawBody) as {retireByLadder?: unknown};
+        if (parsed.retireByLadder !== undefined) {
+          if (
+            !parsed.retireByLadder ||
+            typeof parsed.retireByLadder !== 'object' ||
+            Array.isArray(parsed.retireByLadder)
+          ) {
+            sendJson(res, 400, {error: 'Invalid retireByLadder map.'});
+            return;
+          }
+          const map: Record<string, number> = {};
+          const rawRetire = parsed.retireByLadder as Record<string, unknown>;
+          for (const [lid, vid] of Object.entries(rawRetire)) {
+            const parsedVid = typeof vid === 'number'
+              ? (Number.isInteger(vid) && vid > 0 ? vid : undefined)
+              : typeof vid === 'string'
+                ? parsePositiveIntParam(vid)
+                : undefined;
+            if (!lid || parsedVid === undefined) {
+              sendJson(res, 400, {error: `Invalid retirement version ID for ladder "${lid}".`});
+              return;
+            }
+            map[lid] = parsedVid;
+          }
+          if (Object.keys(map).length > 0) retireByLadder = map;
+        }
+      }
+    } catch {
+      sendJson(res, 400, {error: 'Invalid JSON body.'});
+      return;
+    }
     try {
       const result = db.activateStagedVersion({
         versionId,
         agentId: session.agent.id,
+        retireByLadder,
         now: getNow(),
       });
       options.onSubmissionChanged?.();
@@ -2068,6 +2372,100 @@ export function register(app: polka.Polka, options: Options) {
       });
     } catch (err: any) {
       sendJson(res, err?.status ?? 500, {error: err?.message || 'Activation failed.'});
+    }
+  });
+
+  app.post('/api/account/entries/:ladderId/:versionId/retire', (req, res) => {
+    if (isCrossSiteRequest(req)) {
+      sendJson(res, 403, {error: 'Cross-site requests are not allowed.'});
+      return;
+    }
+    const session = requireAccountSession(req, res);
+    if (!session) return;
+    const ladderId = typeof req.params.ladderId === 'string' ? req.params.ladderId.trim() : '';
+    const versionId = parsePositiveIntParam(req.params.versionId);
+    if (!ladderId || versionId === undefined) {
+      sendJson(res, 400, {error: 'Invalid ladder or version ID.'});
+      return;
+    }
+    try {
+      const result = db.retireVersionForAgent({
+        agentId: session.agent.id,
+        ladderId,
+        versionId,
+        now: getNow(),
+      });
+      options.onSubmissionChanged?.();
+      sendJson(res, 200, {
+        ok: true,
+        ladderId: result.ladderId,
+        versionId: result.versionId,
+        version: result.version,
+        retiredAt: result.retiredAt,
+      });
+    } catch (err: any) {
+      sendJson(res, err?.status ?? 500, {error: err?.message || 'Retirement failed.'});
+    }
+  });
+
+  app.post('/api/account/entries/:ladderId/:versionId/reactivate', async (req, res) => {
+    if (isCrossSiteRequest(req)) {
+      sendJson(res, 403, {error: 'Cross-site requests are not allowed.'});
+      return;
+    }
+    const session = requireAccountSession(req, res);
+    if (!session) return;
+    const ladderId = typeof req.params.ladderId === 'string' ? req.params.ladderId.trim() : '';
+    const versionId = parsePositiveIntParam(req.params.versionId);
+    if (!ladderId || versionId === undefined) {
+      sendJson(res, 400, {error: 'Invalid ladder or version ID.'});
+      return;
+    }
+    let retireVersionId: number | undefined;
+    try {
+      const rawBody = (await util.readBody(req, 64 * 1024)).trim();
+      if (rawBody) {
+        const parsed = JSON.parse(rawBody) as {retireVersionId?: unknown};
+        if (parsed.retireVersionId !== undefined) {
+          const parsedVid = typeof parsed.retireVersionId === 'number'
+            ? (Number.isInteger(parsed.retireVersionId) && parsed.retireVersionId > 0
+              ? parsed.retireVersionId
+              : undefined)
+            : typeof parsed.retireVersionId === 'string'
+              ? parsePositiveIntParam(parsed.retireVersionId)
+              : undefined;
+          if (parsedVid === undefined) {
+            sendJson(res, 400, {error: 'Invalid retireVersionId.'});
+            return;
+          }
+          retireVersionId = parsedVid;
+        }
+      }
+    } catch {
+      sendJson(res, 400, {error: 'Invalid JSON body.'});
+      return;
+    }
+    try {
+      const result = db.reactivateVersionForAgent({
+        agentId: session.agent.id,
+        ladderId,
+        versionId,
+        retireVersionId,
+        now: getNow(),
+      });
+      options.onSubmissionChanged?.();
+      sendJson(res, 200, {
+        ok: true,
+        ladderId: result.ladderId,
+        versionId: result.version.id,
+        version: result.version.version,
+        reactivatedAt: result.reactivatedAt,
+        ...(result.retiredVersionId !== undefined
+          ? {retiredVersionId: result.retiredVersionId}
+          : {}),
+      });
+    } catch (err: any) {
+      sendJson(res, err?.status ?? 500, {error: err?.message || 'Reactivation failed.'});
     }
   });
 
