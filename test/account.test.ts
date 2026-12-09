@@ -3564,12 +3564,11 @@ describe('account routes', () => {
       expect(html).toContain('more matches');
     });
 
-    test('replacement picker, voluntary retirement, and reactivation endpoints + UI', async () => {
+    const seedTwoRankedRbyVersions = () => {
       const zero = db.getAgentBySlug('0-error')!;
       const rbyId = 'gen1ou20261109';
       db.db.prepare("UPDATE ladders SET status = 'active' WHERE id = ?").run(rbyId);
 
-      // Seed two ranked active versions v1 (1600 ±39) and v2 (1630 ±49) on RBY for 0-error.
       const t1 = currentNow - 35 * 86400;
       const v1 = db.createSubmission({
         agentId: zero.id,
@@ -3606,9 +3605,12 @@ describe('account routes', () => {
         'WHERE ladder_id = ? AND version_id = ?'
       ).run(t2 + 1000, rbyId, v2.id);
 
-      // Stage v3 targeting RBY and verify SSR replacement picker + /account.json metadata.
+      return {zero, rbyId, v1, v2};
+    };
+
+    const stageRbyVersion = (agentId: number, rbyId: string) => {
       const v3 = db.createSubmission({
-        agentId: zero.id,
+        agentId,
         version: '1.2.0',
         package: 'bundle',
         url: 'https://github.com/pkmn/0-error/releases/download/v1.2.0/0-error.tar.zst',
@@ -3620,6 +3622,12 @@ describe('account routes', () => {
         versionId: v3.id, smokeStatus: 'staged', sha256: 'c'.repeat(64), unpackedBytes: 1024,
         now: currentNow - 30,
       });
+      return v3;
+    };
+
+    test('renders staged replacement picker controls on /account/', async () => {
+      const {zero, rbyId} = seedTwoRankedRbyVersions();
+      stageRbyVersion(zero.id, rbyId);
 
       const pageRes = await fetch(`${baseUrl}/account/`, {
         headers: {Cookie: cookieFor('pre')},
@@ -3630,6 +3638,11 @@ describe('account routes', () => {
       expect(html).toContain('data-warn-threshold="0.8"');
       expect(html).toContain('retire-entry-btn');
       expect(html).toContain('id="account-action-dialog"');
+    });
+
+    test('exposes canRetire with replacementOptions on /account.json', async () => {
+      const {zero, rbyId, v1} = seedTwoRankedRbyVersions();
+      stageRbyVersion(zero.id, rbyId);
 
       const jsonRes = await fetch(`${baseUrl}/account.json`, {
         headers: {Cookie: cookieFor('pre')},
@@ -3646,8 +3659,12 @@ describe('account routes', () => {
       expect(acctJson.activeEntries.every(e => e.canRetire)).toBe(true);
       expect(acctJson.replacementOptions[rbyId]?.defaultRetireVersionId).toBe(v1.id);
       expect(acctJson.replacementOptions[rbyId]?.warnThreshold).toBe(0.8);
+    });
 
-      // Activate v3 explicitly choosing to retire v2 (higher Elo) instead of v1.
+    test('POST /api/account/versions/:id/activate honors retireByLadder', async () => {
+      const {zero, rbyId, v2} = seedTwoRankedRbyVersions();
+      const v3 = stageRbyVersion(zero.id, rbyId);
+
       const actRes = await fetch(`${baseUrl}/api/account/versions/${v3.id}/activate`, {
         method: 'POST',
         headers: {Cookie: cookieFor('pre'), 'Content-Type': 'application/json'},
@@ -3657,63 +3674,170 @@ describe('account routes', () => {
       const actBody = await actRes.json() as {ok: boolean; retiredByLadder: Record<string, number>};
       expect(actBody.ok).toBe(true);
       expect(actBody.retiredByLadder[rbyId]).toBe(v2.id);
+    });
 
-      // Mark v3 ranked; voluntary retirement of v1 (2 -> 1) succeeds, while second retire (1 -> 0)
-      // fails with 409, and reactivation during cooldown fails with 429.
+    test('POST /api/account/versions/:id/activate rejects bad retireByLadder', async () => {
+      const {zero, rbyId} = seedTwoRankedRbyVersions();
+      const v3 = stageRbyVersion(zero.id, rbyId);
+
+      const res = await fetch(`${baseUrl}/api/account/versions/${v3.id}/activate`, {
+        method: 'POST',
+        headers: {Cookie: cookieFor('pre'), 'Content-Type': 'application/json'},
+        body: JSON.stringify({retireByLadder: {[rbyId]: -1}}),
+      });
+      expect(res.status).toBe(400);
+    });
+
+    test('POST /api/account/entries/:ladderId/:versionId/retire retires surplus', async () => {
+      const {rbyId, v1} = seedTwoRankedRbyVersions();
+
+      const res = await fetch(`${baseUrl}/api/account/entries/${rbyId}/${v1.id}/retire`, {
+        method: 'POST',
+        headers: {Cookie: cookieFor('pre')},
+      });
+      expect(res.status).toBe(200);
+      const body = await res.json() as {ok: boolean; versionId: number};
+      expect(body.ok).toBe(true);
+      expect(body.versionId).toBe(v1.id);
+    });
+
+    test('POST /api/account/entries/:ladderId/:versionId/retire rejects last active', async () => {
+      const {rbyId, v1, v2} = seedTwoRankedRbyVersions();
+      await fetch(`${baseUrl}/api/account/entries/${rbyId}/${v1.id}/retire`, {
+        method: 'POST',
+        headers: {Cookie: cookieFor('pre')},
+      });
+
+      const res = await fetch(`${baseUrl}/api/account/entries/${rbyId}/${v2.id}/retire`, {
+        method: 'POST',
+        headers: {Cookie: cookieFor('pre')},
+      });
+      expect(res.status).toBe(409);
+    });
+
+    test('POST /api/account/entries/:ladderId/:versionId/retire rejects cross-site', async () => {
+      const {rbyId, v1} = seedTwoRankedRbyVersions();
+
+      const res = await fetch(`${baseUrl}/api/account/entries/${rbyId}/${v1.id}/retire`, {
+        method: 'POST',
+        headers: {
+          Cookie: cookieFor('pre'),
+          Origin: 'https://evil.example',
+          'Sec-Fetch-Site': 'cross-site',
+        },
+      });
+      expect(res.status).toBe(403);
+    });
+
+    test('POST /api/account/entries/:ladderId/:versionId/retire rejects rival owner', async () => {
+      const {rbyId, v1} = seedTwoRankedRbyVersions();
+
+      const res = await fetch(`${baseUrl}/api/account/entries/${rbyId}/${v1.id}/retire`, {
+        method: 'POST',
+        headers: {Cookie: cookieFor('pmariglia')},
+      });
+      expect(res.status).toBe(403);
+    });
+
+    test('POST /api/account/entries/:ladderId/:versionId/reactivate hits cooldown', async () => {
+      const {zero, rbyId, v2} = seedTwoRankedRbyVersions();
+      const v3 = stageRbyVersion(zero.id, rbyId);
+      db.activateStagedVersion({
+        versionId: v3.id, agentId: zero.id, retireByLadder: {[rbyId]: v2.id}, now: currentNow,
+      });
       db.db.prepare(
         'UPDATE ladder_entries SET elo = 1615, se = 24, ranked_at = ?, matches = 45 ' +
         'WHERE ladder_id = ? AND version_id = ?'
       ).run(currentNow + 100, rbyId, v3.id);
 
-      const retireRes = await fetch(`${baseUrl}/api/account/entries/${rbyId}/${v1.id}/retire`, {
+      const res = await fetch(`${baseUrl}/api/account/entries/${rbyId}/${v2.id}/reactivate`, {
         method: 'POST',
         headers: {Cookie: cookieFor('pre')},
       });
-      expect(retireRes.status).toBe(200);
+      expect(res.status).toBe(429);
+    });
 
-      const retireLastRes = await fetch(`${baseUrl}/api/account/entries/${rbyId}/${v3.id}/retire`, {
+    test('POST /api/account/entries/:ladderId/:versionId/reactivate restores entry', async () => {
+      const {zero, rbyId, v1} = seedTwoRankedRbyVersions();
+      db.retireVersionForAgent({
+        agentId: zero.id, ladderId: rbyId, versionId: v1.id, now: currentNow,
+      });
+
+      const res = await fetch(`${baseUrl}/api/account/entries/${rbyId}/${v1.id}/reactivate`, {
         method: 'POST',
         headers: {Cookie: cookieFor('pre')},
       });
-      expect(retireLastRes.status).toBe(409);
+      expect(res.status).toBe(200);
+      const body = await res.json() as {ok: boolean; retiredVersionId?: number};
+      expect(body.ok).toBe(true);
+      expect(body.retiredVersionId).toBeUndefined();
+    });
 
-      const reactEarlyRes = await fetch(
-        `${baseUrl}/api/account/entries/${rbyId}/${v2.id}/reactivate`,
-        {
-          method: 'POST',
-          headers: {Cookie: cookieFor('pre')},
-        }
-      );
-      expect(reactEarlyRes.status).toBe(429);
-
-      // Advance clock past 14-day cooldown: reactivate v2 cleanly, then swap-reactivate v1 retiring
-      // v3 after another 14 days.
-      currentNow += COOLDOWN_SECONDS + 100;
-      const reactRes = await fetch(
-        `${baseUrl}/api/account/entries/${rbyId}/${v2.id}/reactivate`,
-        {
-          method: 'POST',
-          headers: {Cookie: cookieFor('pre')},
-        }
-      );
-      expect(reactRes.status).toBe(200);
-      const reactBody = await reactRes.json() as {ok: boolean; retiredVersionId?: number};
-      expect(reactBody.ok).toBe(true);
-      expect(reactBody.retiredVersionId).toBeUndefined();
+    test('POST /api/account/entries/:ladderId/:versionId/reactivate swaps chosen', async () => {
+      const {zero, rbyId, v2} = seedTwoRankedRbyVersions();
+      const v3 = stageRbyVersion(zero.id, rbyId);
+      db.activateStagedVersion({
+        versionId: v3.id, agentId: zero.id, retireByLadder: {[rbyId]: v2.id}, now: currentNow,
+      });
+      db.db.prepare(
+        'UPDATE ladder_entries SET elo = 1615, se = 24, ranked_at = ?, matches = 45 ' +
+        'WHERE ladder_id = ? AND version_id = ?'
+      ).run(currentNow + 100, rbyId, v3.id);
 
       currentNow += COOLDOWN_SECONDS + 100;
-      const swapRes = await fetch(
+      const res = await fetch(`${baseUrl}/api/account/entries/${rbyId}/${v2.id}/reactivate`, {
+        method: 'POST',
+        headers: {Cookie: cookieFor('pre'), 'Content-Type': 'application/json'},
+        body: JSON.stringify({retireVersionId: v3.id}),
+      });
+      expect(res.status).toBe(200);
+      const body = await res.json() as {ok: boolean; retiredVersionId?: number};
+      expect(body.ok).toBe(true);
+      expect(body.retiredVersionId).toBe(v3.id);
+    });
+
+    test('POST /api/account/entries/:ladderId/:versionId/reactivate rejects bad body', async () => {
+      const {zero, rbyId, v1} = seedTwoRankedRbyVersions();
+      db.retireVersionForAgent({
+        agentId: zero.id, ladderId: rbyId, versionId: v1.id, now: currentNow,
+      });
+
+      const badJsonRes = await fetch(
         `${baseUrl}/api/account/entries/${rbyId}/${v1.id}/reactivate`,
         {
           method: 'POST',
           headers: {Cookie: cookieFor('pre'), 'Content-Type': 'application/json'},
-          body: JSON.stringify({retireVersionId: v3.id}),
+          body: '{not-json',
         }
       );
-      expect(swapRes.status).toBe(200);
-      const swapBody = await swapRes.json() as {ok: boolean; retiredVersionId?: number};
-      expect(swapBody.ok).toBe(true);
-      expect(swapBody.retiredVersionId).toBe(v3.id);
+      expect(badJsonRes.status).toBe(400);
+
+      const badIdRes = await fetch(
+        `${baseUrl}/api/account/entries/${rbyId}/${v1.id}/reactivate`,
+        {
+          method: 'POST',
+          headers: {Cookie: cookieFor('pre'), 'Content-Type': 'application/json'},
+          body: JSON.stringify({retireVersionId: 0}),
+        }
+      );
+      expect(badIdRes.status).toBe(400);
+    });
+
+    test('POST /api/account/entries/:ladderId/:versionId/reactivate blocks CSRF', async () => {
+      const {zero, rbyId, v1} = seedTwoRankedRbyVersions();
+      db.retireVersionForAgent({
+        agentId: zero.id, ladderId: rbyId, versionId: v1.id, now: currentNow,
+      });
+
+      const res = await fetch(`${baseUrl}/api/account/entries/${rbyId}/${v1.id}/reactivate`, {
+        method: 'POST',
+        headers: {
+          Cookie: cookieFor('pre'),
+          Origin: 'https://evil.example',
+          'Sec-Fetch-Site': 'cross-site',
+        },
+      });
+      expect(res.status).toBe(403);
     });
   });
 });
