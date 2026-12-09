@@ -798,12 +798,12 @@ function getPerLadderBlockReason(
 //      awaiting activation in `'staged'`.
 //   3. Fewer than `MAX_FAILED_SMOKE_TESTS` (3) ladder smoke tests may have failed or been
 //      discarded in the rolling 24-hour window (`FAILED_SMOKE_WINDOW_SECONDS`), unless cleared
-//      via `cooldown_refunded_at` or bypassed via `unlimited_smoke_tests`.
+//      via `agents.cooldown_refunded_at` or bypassed via `unlimited_smoke_tests`.
 //   Per-ladder gates:
 //   4. At least 14 days (`COOLDOWN_SECONDS`) must have elapsed since the latest `'passed'` (or
 //      activated `'quarantined'`) submission targeting that ladder (unless staff waived it via
-//      `cooldown_refunded_at`). Tournament-only submissions and failed/discarded smoke tests
-//      never trigger the 14-day cooldown.
+//      `agent_ladders.cooldown_refunded_at`). Tournament-only submissions and failed/discarded
+//      smoke tests never trigger the 14-day cooldown.
 //   5. Every active entry on that ladder must be non-provisional (`ranked_at IS NOT NULL` /
 //      `se <= 30`) so projects cannot churn provisional Challengers before the rating graph absorbs
 //      them.
