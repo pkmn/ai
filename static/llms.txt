@@ -81,9 +81,11 @@ programmatically via the Submission API using a revocable per-developer token ge
 Headless API endpoints accepting `Authorization: Bearer <PKMN_AI_TOKEN>` (scoped strictly to
 account/submission operations; cannot edit wiki pages, unlink Discord, or rotate/revoke tokens):
 - `POST https://pkmn.ai/api/submissions` — JSON body `{version, url, sha256?, authToken?, ladders?, tournaments?, teams?}` → `201 {ok, versionId, version, smokeStatus}`
-- `GET https://pkmn.ai/account.json` — eligibility, ladders, tournaments, saved team counts, live diagnostic, and version history (including `sha256`, `smoke`, and diagnostic `logHref` / `stderrHref`)
+- `GET https://pkmn.ai/account.json` — eligibility, ladders, tournaments, saved team counts, active entries (`canRetire`), retired entries, `replacementOptions` (correlated `LOS` & `warnThreshold`), live diagnostic, and version history (including `sha256`, `smoke`, and diagnostic `logHref` / `stderrHref`)
 - `GET https://pkmn.ai/api/account/diagnostics/:id/{log,stderr}` — download diagnostic replay JSON/log or stderr text
-- `POST https://pkmn.ai/api/account/versions/:id/{activate,discard}` — activate or discard a `staged` version
+- `POST https://pkmn.ai/api/account/versions/:id/{activate,discard}` — activate (optional JSON body `{retireByLadder?: Record<string, number>}` when 2 non-anchor versions are active) or discard a `staged` version
+- `POST https://pkmn.ai/api/account/entries/:ladderId/:versionId/retire` — voluntarily retire one non-provisional active version on an active ladder (`2 → 1` only)
+- `POST https://pkmn.ai/api/account/entries/:ladderId/:versionId/reactivate` — reactivate a retired version on an open qualified ladder (optional JSON body `{retireVersionId?: number}` when 2 non-anchor versions are active; starts a 14-day cooldown on that ladder)
 
 ### Hard Artifact Limits (Enforced by Arena Unpacker)
 - **Size cap:** **≤ 500 MiB compressed AND ≤ 500 MiB unpacked on disk** (sum of regular files and
