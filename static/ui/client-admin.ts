@@ -1,5 +1,6 @@
 import {
   EligibilityLadderInfo,
+  buildChipTitle,
   buildEligibilityReasonTitle,
   buildRefundButtonTitle,
   formatAdminReason,
@@ -232,6 +233,22 @@ document.addEventListener('DOMContentLoaded', () => {
             actions.remove();
           }
         }
+      }
+      if (ladderStatuses) {
+        const statusByLadder = new Map<string, EligibilityLadderInfo>();
+        for (const ls of ladderStatuses) {
+          if (ls.ladderId) statusByLadder.set(ls.ladderId, ls);
+        }
+        row.querySelectorAll<HTMLElement>('.chip[data-chip-ladder]').forEach(chip => {
+          const lid = chip.dataset.chipLadder || '';
+          const ver = chip.dataset.chipVersion || '';
+          const tip = chip.dataset.chipTip || '';
+          if (!lid || !tip) return;
+          const nextAttrs = buildChipTitle(tip, ver, statusByLadder.get(lid));
+          chip.title = nextAttrs.title;
+          chip.removeAttribute('data-title-tmpl');
+          chip.removeAttribute('data-title-epochs');
+        });
       }
     };
 

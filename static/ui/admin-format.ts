@@ -135,3 +135,57 @@ export function buildRefundButtonTitle(
   }
   return {};
 }
+
+export function buildChipTitle(
+  baseTip: string,
+  version: string,
+  ladderStatus?: EligibilityLadderInfo
+): fmt.LocalizedTitleAttrs {
+  if (ladderStatus?.nextEligibleAt !== undefined) {
+    if (ladderStatus.cooldownVersion === version) {
+      return fmt.localizedTitle([
+        baseTip,
+        {prefix: 'Reupload eligible ', epoch: ladderStatus.nextEligibleAt},
+      ]) as fmt.LocalizedTitleAttrs;
+    }
+    if (ladderStatus.cooldownVersion) {
+      return fmt.localizedTitle([
+        baseTip,
+        {
+          prefix: 'Reupload eligible ',
+          epoch: ladderStatus.nextEligibleAt,
+          suffix: ` (after ${ladderStatus.cooldownVersion})`,
+        },
+      ]) as fmt.LocalizedTitleAttrs;
+    }
+    return fmt.localizedTitle([
+      baseTip,
+      {prefix: 'Retry eligible ', epoch: ladderStatus.nextEligibleAt},
+    ]) as fmt.LocalizedTitleAttrs;
+  }
+  return {title: baseTip};
+}
+
+export function buildDetailVersionTitle(
+  version: string,
+  ladderStatus?: EligibilityLadderInfo
+): fmt.LocalizedTitleAttrs | Record<string, never> {
+  if (ladderStatus?.nextEligibleAt !== undefined) {
+    if (ladderStatus.cooldownVersion === version) {
+      return fmt.localizedTitle([
+        {prefix: 'Reupload eligible ', epoch: ladderStatus.nextEligibleAt},
+      ]);
+    }
+    if (ladderStatus.cooldownVersion) {
+      return fmt.localizedTitle([{
+        prefix: 'Reupload eligible ',
+        epoch: ladderStatus.nextEligibleAt,
+        suffix: ` (after ${ladderStatus.cooldownVersion})`,
+      }]);
+    }
+    return fmt.localizedTitle([
+      {prefix: 'Retry eligible ', epoch: ladderStatus.nextEligibleAt},
+    ]);
+  }
+  return {};
+}

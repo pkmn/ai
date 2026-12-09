@@ -7,6 +7,8 @@ import {ALL_SLOTS, isEntryRanked, parseCooldownRefundTarget} from '../db';
 import type * as db from '../db';
 import {header, injectLiveBanner, renderErrorPage, renderer} from '../static/build';
 import {
+  buildChipTitle,
+  buildDetailVersionTitle,
   buildEligibilityReasonTitle,
   buildRefundButtonTitle,
   formatAdminReason,
@@ -2048,14 +2050,10 @@ function renderProjectDetailPanel(
   wipeableVersionIds: ReadonlySet<number>
 ): util.Child {
   const {agent, entries, versions, pools, tournaments, ladderStatuses} = item;
-  const cooldownByLadder = new Map<string, {version: string; nextEligibleAt: number}>();
+  const statusByLadder = new Map(ladderStatuses.map(ls => [ls.ladderId, ls]));
   const cooldownByVersion = new Map<string, number>();
   for (const ls of ladderStatuses) {
     if (ls.nextEligibleAt !== undefined && ls.cooldownVersion) {
-      cooldownByLadder.set(ls.ladderId, {
-        version: ls.cooldownVersion,
-        nextEligibleAt: ls.nextEligibleAt,
-      });
       if (!cooldownByVersion.has(ls.cooldownVersion)) {
         cooldownByVersion.set(ls.cooldownVersion, ls.nextEligibleAt);
       }
@@ -2121,13 +2119,10 @@ function renderProjectDetailPanel(
                   const faultTip = formatEntryFaultTooltip(e) ?? 'No recorded faults';
                   const hasCpu = e.cpuMatches > 0 && e.meanCpuCores > 0;
                   const hasGpu = e.gpuMatches > 0 && Math.round(e.meanGpuPercent) > 0;
-                  const cooldown = cooldownByLadder.get(e.ladderId);
-                  const versionTitleAttrs =
-                    cooldown?.version === e.version
-                      ? util.localizedTitle([
-                        {prefix: 'Reupload eligible ', epoch: cooldown.nextEligibleAt},
-                      ])
-                      : {};
+                  const versionTitleAttrs = buildDetailVersionTitle(
+                    e.version,
+                    statusByLadder.get(e.ladderId)
+                  );
                   return (
                     <tr>
                       <td>{e.ladderName}</td>
@@ -2605,15 +2600,7 @@ function renderProjectRows(
       {agents.map(item => {
         const {agent, developers, qualifiedLadders, submissionStatus, ladderStatuses} = item;
         const qualifiedSet = new Set(qualifiedLadders);
-        const cooldownByLadder = new Map<string, {version: string; nextEligibleAt: number}>();
-        for (const ls of ladderStatuses) {
-          if (ls.nextEligibleAt !== undefined && ls.cooldownVersion) {
-            cooldownByLadder.set(ls.ladderId, {
-              version: ls.cooldownVersion,
-              nextEligibleAt: ls.nextEligibleAt,
-            });
-          }
-        }
+        const statusByLadder = new Map(ladderStatuses.map(ls => [ls.ladderId, ls]));
         const isDisabled = agent.status === 'disabled';
         const statusClass = submissionStatus.label === 'Eligible'
           ? 'yes'
@@ -2803,17 +2790,17 @@ function renderProjectRows(
                           ? `${e.ladderName} ${e.version} ` +
                             `(${e.matches} matches · ${faults.join(', ')})`
                           : `${e.ladderName} ${e.version} (${e.matches} matches)`;
-                        const cooldown = cooldownByLadder.get(e.ladderId);
-                        const chipTitleAttrs =
-                          cooldown?.version === e.version
-                            ? util.localizedTitle([
-                              tip,
-                              {prefix: 'Reupload eligible ', epoch: cooldown.nextEligibleAt},
-                            ])
-                            : {title: tip};
+                        const chipTitleAttrs = buildChipTitle(
+                          tip,
+                          e.version,
+                          statusByLadder.get(e.ladderId)
+                        );
                         return (
                           <span
                             className={faults.length > 0 ? 'chip chip-warn' : 'chip'}
+                            data-chip-ladder={e.ladderId}
+                            data-chip-version={e.version}
+                            data-chip-tip={tip}
                             {...chipTitleAttrs}
                           >
                             {e.ladderName} {e.version}
@@ -2822,17 +2809,18 @@ function renderProjectRows(
                         );
                       })}
                       {quarantinedEntries.map(e => {
-                        const cooldown = cooldownByLadder.get(e.ladderId);
-                        const chipTitleAttrs =
-                          cooldown?.version === e.version
-                            ? util.localizedTitle([
-                              `Quarantined on ${e.ladderName}`,
-                              {prefix: 'Reupload eligible ', epoch: cooldown.nextEligibleAt},
-                            ])
-                            : {title: `Quarantined on ${e.ladderName}`};
+                        const tip = `Quarantined on ${e.ladderName}`;
+                        const chipTitleAttrs = buildChipTitle(
+                          tip,
+                          e.version,
+                          statusByLadder.get(e.ladderId)
+                        );
                         return (
                           <span
                             className='chip chip-bad'
+                            data-chip-ladder={e.ladderId}
+                            data-chip-version={e.version}
+                            data-chip-tip={tip}
                             {...chipTitleAttrs}
                           >
                             {e.ladderName} {e.version} [Q]

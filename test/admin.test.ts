@@ -636,6 +636,85 @@ describe('/admin dashboard & API', () => {
     expect(zeroRow).toContain(`,${retryAt}"`);
   });
 
+  test('shows retry and sibling-version eligibility timestamps on version pills', async () => {
+    const zero = db.getAgentBySlug('0-error')!;
+    const v1 = db.createSubmission({
+      agentId: zero.id,
+      version: '1.0.0',
+      package: 'bundle',
+      url: 'https://github.com/pkmn/0-error-1.0.0.tar.zst',
+      sha256: SHA_A,
+      ladderIds: ['gen1ou20261109'],
+      now,
+    });
+    db.applySubmissionStatus({versionId: v1.id, smokeStatus: 'passed', now: now + 5});
+    db.db.prepare(
+      'UPDATE ladder_entries SET ranked_at = ?, se = 20 WHERE ladder_id = ? AND version_id = ?'
+    ).run(now + 10, 'gen1ou20261109', v1.id);
+
+    // Activate a second version on RBY after the first cooldown expires so both 1.0.0 and 1.1.0
+    // are active together while 1.1.0 owns the 14-day cooldown.
+    now += COOLDOWN_SECONDS + 100;
+    const v2 = db.createSubmission({
+      agentId: zero.id,
+      version: '1.1.0',
+      package: 'bundle',
+      url: 'https://github.com/pkmn/0-error-1.1.0.tar.zst',
+      sha256: SHA_B,
+      ladderIds: ['gen1ou20261109'],
+      now,
+    });
+    const v2ActivateAt = now + 5;
+    db.applySubmissionStatus({versionId: v2.id, smokeStatus: 'passed', now: v2ActivateAt});
+    now += 10;
+    const v2EligibleAt = v2ActivateAt + COOLDOWN_SECONDS;
+
+    const html = await (await fetch(`${baseUrl}/admin/`, {
+      headers: {Cookie: cookieFor('scheibo')},
+    })).text();
+    const zeroRow = /<tr[^>]*data-agent-row="0-error"[\s\S]*?<\/tr>/.exec(html)?.[0] ?? '';
+    expect(zeroRow).toContain(
+      'data-title-tmpl="RBY 1.0.0 (0 matches) · Reupload eligible {0} (after 1.1.0)" ' +
+      `data-title-epochs="${v2EligibleAt}"`
+    );
+    expect(zeroRow).toContain(
+      'data-title-tmpl="RBY 1.1.0 (0 matches) · Reupload eligible {0}" ' +
+      `data-title-epochs="${v2EligibleAt}"`
+    );
+
+    // Exhaust the 3/24h failed diagnostic limit: version pills surface Retry eligible <epoch>.
+    const firstFailedAt = now + 20;
+    for (let i = 0; i < 3; i++) {
+      const vf = db.createSubmission({
+        agentId: zero.id,
+        version: `1.2.${i}`,
+        package: 'bundle',
+        url: `https://github.com/pkmn/0-error-1.2.${i}.tar.zst`,
+        sha256: SHA_A,
+        ladderIds: ['gen3ou20261109'],
+        now: firstFailedAt + i * 10,
+      });
+      db.applySubmissionStatus({
+        versionId: vf.id,
+        smokeStatus: 'failed',
+        smokeError: 'boom',
+        now: firstFailedAt + i * 10 + 5,
+      });
+    }
+    now = firstFailedAt + 100;
+    const retryAt = firstFailedAt + FAILED_SMOKE_WINDOW_SECONDS;
+
+    const htmlLimit = await (await fetch(`${baseUrl}/admin/`, {
+      headers: {Cookie: cookieFor('scheibo')},
+    })).text();
+    const zeroLimitRow =
+      /<tr[^>]*data-agent-row="0-error"[\s\S]*?<\/tr>/.exec(htmlLimit)?.[0] ?? '';
+    expect(zeroLimitRow).toContain(
+      'data-title-tmpl="RBY 1.0.0 (0 matches) · Retry eligible {0}" ' +
+      `data-title-epochs="${retryAt}"`
+    );
+  });
+
   test('refund-cooldown API supports per-ladder and smoke targets without collateral waivers',
     async () => {
       const zero = db.getAgentBySlug('0-error')!;
