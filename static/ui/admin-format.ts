@@ -244,30 +244,5 @@ export function serializeRefundTargets(
 }
 
 export function parseRefundTargets(raw?: string): RefundTarget[] {
-  if (!raw) return [];
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) return [];
-    const out: RefundTarget[] = [];
-    for (const item of parsed) {
-      if (!item || typeof item !== 'object') continue;
-      const obj = item as Record<string, unknown>;
-      if (
-        typeof obj.target === 'string' &&
-        typeof obj.label === 'string' &&
-        typeof obj.nextEligibleAt === 'number' &&
-        Number.isFinite(obj.nextEligibleAt)
-      ) {
-        out.push({
-          target: obj.target,
-          label: obj.label,
-          nextEligibleAt: obj.nextEligibleAt,
-          ...(typeof obj.version === 'string' ? {version: obj.version} : {}),
-        });
-      }
-    }
-    return out;
-  } catch {
-    return [];
-  }
+  return raw ? JSON.parse(raw) as RefundTarget[] : [];
 }
