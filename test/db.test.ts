@@ -4498,6 +4498,26 @@ describe('per-ladder qualification & migrations', () => {
     }
   });
 
+  test('refundCooldown rejects disabled agents for all targets', () => {
+    const db = new database.Database(':memory:', {now: 1_760_000_000});
+    try {
+      db.syncLadders(undefined, 1_760_000_000);
+      db.syncProjectsFromYaml(
+        '- name: Alpha\n  active: 2026\n  arena:\n    owners:\n      a: a.1\n',
+        undefined,
+        1_760_000_000
+      );
+      db.setAgentLadders('alpha', ['rby'], 1_760_000_000);
+      db.db.prepare("UPDATE agents SET status = 'disabled' WHERE slug = 'alpha'").run();
+
+      expect(() => db.refundCooldown('alpha', 1_760_000_100)).toThrow(/disabled/);
+      expect(() => db.refundCooldown('alpha', 1_760_000_100, 'smoke')).toThrow(/disabled/);
+      expect(() => db.refundCooldown('alpha', 1_760_000_100, 'rby')).toThrow(/disabled/);
+    } finally {
+      db.close();
+    }
+  });
+
   test('migrations 0028 and 0029 backfill per-ladder cooldown refunds cleanly', () => {
     const addSql = fs.readFileSync(
       root('db', 'migration', '0028-agent-ladder-cooldown-refund.sql'),

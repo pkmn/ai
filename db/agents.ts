@@ -626,14 +626,14 @@ export function refundCooldown(
   return inTransaction(() => {
     const agent = getAgentBySlug(db, agentSlug);
     if (!agent) throw new Error(`Agent "${agentSlug}" not found`);
+    if (agent.status === 'disabled') {
+      throw new Error(`Agent "${agent.slug}" is disabled`);
+    }
     if (target === 'smoke') {
       db.prepare('UPDATE agents SET cooldown_refunded_at = ?, updated_at = ? WHERE id = ?')
         .run(now, now, agent.id);
     } else if (target !== undefined) {
       const slot = agentLadders.normalizeLadderSlot(target);
-      if (agent.status === 'disabled') {
-        throw new Error(`Agent "${agent.slug}" is disabled`);
-      }
       if (!agentLadders.refundAgentLadderCooldown(db, agent.id, slot, now)) {
         throw new Error(`Agent "${agent.slug}" is not qualified for ladder slot "${slot}"`);
       }
