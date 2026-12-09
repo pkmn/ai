@@ -144,58 +144,41 @@ export function buildRefundButtonTitle(
   return {};
 }
 
+function versionEligibilityPart(
+  version: string,
+  ladderStatus?: EligibilityLadderInfo
+): fmt.LocalizedTitlePart | undefined {
+  if (ladderStatus?.nextEligibleAt === undefined) return undefined;
+  if (ladderStatus.cooldownVersion === version) {
+    return {prefix: 'Reupload eligible ', epoch: ladderStatus.nextEligibleAt};
+  }
+  if (ladderStatus.cooldownVersion) {
+    return {
+      prefix: 'Reupload eligible ',
+      epoch: ladderStatus.nextEligibleAt,
+      suffix: ` (after ${ladderStatus.cooldownVersion})`,
+    };
+  }
+  return {prefix: 'Retry eligible ', epoch: ladderStatus.nextEligibleAt};
+}
+
 export function buildChipTitle(
   baseTip: string,
   version: string,
   ladderStatus?: EligibilityLadderInfo
 ): fmt.LocalizedTitleAttrs {
-  if (ladderStatus?.nextEligibleAt !== undefined) {
-    if (ladderStatus.cooldownVersion === version) {
-      return fmt.localizedTitle([
-        baseTip,
-        {prefix: 'Reupload eligible ', epoch: ladderStatus.nextEligibleAt},
-      ]) as fmt.LocalizedTitleAttrs;
-    }
-    if (ladderStatus.cooldownVersion) {
-      return fmt.localizedTitle([
-        baseTip,
-        {
-          prefix: 'Reupload eligible ',
-          epoch: ladderStatus.nextEligibleAt,
-          suffix: ` (after ${ladderStatus.cooldownVersion})`,
-        },
-      ]) as fmt.LocalizedTitleAttrs;
-    }
-    return fmt.localizedTitle([
-      baseTip,
-      {prefix: 'Retry eligible ', epoch: ladderStatus.nextEligibleAt},
-    ]) as fmt.LocalizedTitleAttrs;
-  }
-  return {title: baseTip};
+  const part = versionEligibilityPart(version, ladderStatus);
+  return part
+    ? fmt.localizedTitle([baseTip, part]) as fmt.LocalizedTitleAttrs
+    : {title: baseTip};
 }
 
 export function buildDetailVersionTitle(
   version: string,
   ladderStatus?: EligibilityLadderInfo
 ): fmt.LocalizedTitleAttrs | Record<string, never> {
-  if (ladderStatus?.nextEligibleAt !== undefined) {
-    if (ladderStatus.cooldownVersion === version) {
-      return fmt.localizedTitle([
-        {prefix: 'Reupload eligible ', epoch: ladderStatus.nextEligibleAt},
-      ]);
-    }
-    if (ladderStatus.cooldownVersion) {
-      return fmt.localizedTitle([{
-        prefix: 'Reupload eligible ',
-        epoch: ladderStatus.nextEligibleAt,
-        suffix: ` (after ${ladderStatus.cooldownVersion})`,
-      }]);
-    }
-    return fmt.localizedTitle([
-      {prefix: 'Retry eligible ', epoch: ladderStatus.nextEligibleAt},
-    ]);
-  }
-  return {};
+  const part = versionEligibilityPart(version, ladderStatus);
+  return part ? fmt.localizedTitle([part]) : {};
 }
 
 export function collectRefundTargets(
