@@ -1510,6 +1510,78 @@ function scrubInactiveAuthToken(db: DatabaseSync, versionId: number) {
   `).run(versionId);
 }
 
+function retireExcessNonAnchorEntries(
+  db: DatabaseSync,
+  opts: {
+    ladderId: string;
+    ladderName: string;
+    agentId: number;
+    excludeVersionId: number;
+    retireVersionId?: number;
+    now: number;
+  }
+): number | undefined {
+  const {ladderId, ladderName, agentId, excludeVersionId, retireVersionId, now} = opts;
+  const otherNonAnchorActive = db.prepare(`
+    SELECT le.version_id
+    FROM ladder_entries le
+    JOIN agent_versions av ON av.id = le.version_id
+    WHERE le.ladder_id = ?
+      AND av.agent_id = ?
+      AND le.version_id != ?
+      AND le.role IN ('champion', 'challenger')
+      AND le.is_anchor = 0
+    ORDER BY
+      ${entries.PROVISIONAL_FIRST_SQL} ASC,
+      le.elo ASC,
+      le.se DESC,
+      le.version_id ASC
+  `).all(ladderId, agentId, excludeVersionId) as Array<{version_id: number}>;
+
+  const retireEntry = db.prepare(`
+    UPDATE ladder_entries
+    SET role = 'retired',
+        retired_at = ?,
+        rank_current = NULL,
+        rank_min = NULL,
+        rank_max = NULL
+    WHERE ladder_id = ? AND version_id = ? AND is_anchor = 0
+  `);
+
+  let retiredVersionId: number | undefined;
+  const retireOne = (versionId: number) => {
+    retireEntry.run(now, ladderId, versionId);
+    entryEvents.recordLadderEntryEvent(db, ladderId, versionId, 'retired', now);
+    scrubInactiveAuthToken(db, versionId);
+    retiredVersionId = versionId;
+  };
+
+  if (retireVersionId !== undefined) {
+    if (otherNonAnchorActive.length < 2) {
+      throw Object.assign(
+        new Error(`No active version needs to be retired on ${ladderName}.`),
+        {status: 400}
+      );
+    }
+    const chosenIdx = otherNonAnchorActive.findIndex(r => r.version_id === retireVersionId);
+    if (chosenIdx === -1) {
+      throw Object.assign(
+        new Error(
+          `Version ${retireVersionId} is not an active non-anchor version on ${ladderName}.`
+        ),
+        {status: 400}
+      );
+    }
+    const [chosen] = otherNonAnchorActive.splice(chosenIdx, 1);
+    retireOne(chosen.version_id);
+  }
+
+  while (otherNonAnchorActive.length >= 2) {
+    retireOne(otherNonAnchorActive.shift()!.version_id);
+  }
+  return retiredVersionId;
+}
+
 function enrollActivatedVersion(
   db: DatabaseSync,
   version: AgentVersionRow,
@@ -1531,30 +1603,6 @@ function enrollActivatedVersion(
     }
   }
   const retiredByLadder: Record<string, number> = {};
-  const retireEntry = db.prepare(`
-    UPDATE ladder_entries
-    SET role = 'retired',
-        retired_at = ?,
-        rank_current = NULL,
-        rank_min = NULL,
-        rank_max = NULL
-    WHERE ladder_id = ? AND version_id = ? AND is_anchor = 0
-  `);
-  const selectOtherNonAnchorActive = db.prepare(`
-    SELECT le.version_id
-    FROM ladder_entries le
-    JOIN agent_versions av ON av.id = le.version_id
-    WHERE le.ladder_id = ?
-      AND av.agent_id = ?
-      AND le.version_id != ?
-      AND le.role IN ('champion', 'challenger')
-      AND le.is_anchor = 0
-    ORDER BY
-      ${entries.PROVISIONAL_FIRST_SQL} ASC,
-      le.elo ASC,
-      le.se DESC,
-      le.version_id ASC
-  `);
   const upsertEntry = db.prepare(`
     INSERT INTO ladder_entries (
       ladder_id, version_id, role,
@@ -1585,43 +1633,15 @@ function enrollActivatedVersion(
     if (!ladder) continue;
     teams.promotePendingTeams(db, ladderId, version.agentId);
 
-    const otherNonAnchorActive = selectOtherNonAnchorActive.all(
+    const retiredId = retireExcessNonAnchorEntries(db, {
       ladderId,
-      version.agentId,
-      version.id
-    ) as Array<{version_id: number}>;
-
-    const chosenRetireId = retireByLadder?.[ladderId];
-    if (chosenRetireId !== undefined) {
-      if (otherNonAnchorActive.length < 2) {
-        throw Object.assign(
-          new Error(`No active version needs to be retired on ${ladder.name}.`),
-          {status: 400}
-        );
-      }
-      const chosenIdx = otherNonAnchorActive.findIndex(r => r.version_id === chosenRetireId);
-      if (chosenIdx === -1) {
-        throw Object.assign(
-          new Error(
-            `Version ${chosenRetireId} is not an active non-anchor version on ${ladder.name}.`
-          ),
-          {status: 400}
-        );
-      }
-      const [chosen] = otherNonAnchorActive.splice(chosenIdx, 1);
-      retireEntry.run(now, ladderId, chosen.version_id);
-      entryEvents.recordLadderEntryEvent(db, ladderId, chosen.version_id, 'retired', now);
-      scrubInactiveAuthToken(db, chosen.version_id);
-      retiredByLadder[ladderId] = chosen.version_id;
-    }
-
-    while (otherNonAnchorActive.length >= 2) {
-      const weakest = otherNonAnchorActive.shift()!;
-      retireEntry.run(now, ladderId, weakest.version_id);
-      entryEvents.recordLadderEntryEvent(db, ladderId, weakest.version_id, 'retired', now);
-      scrubInactiveAuthToken(db, weakest.version_id);
-      retiredByLadder[ladderId] = weakest.version_id;
-    }
+      ladderName: ladder.name,
+      agentId: version.agentId,
+      excludeVersionId: version.id,
+      retireVersionId: retireByLadder?.[ladderId],
+      now,
+    });
+    if (retiredId !== undefined) retiredByLadder[ladderId] = retiredId;
 
     upsertEntry.run(
       ladderId,
@@ -2279,64 +2299,14 @@ export function reactivateVersionForAgent(
       );
     }
 
-    const otherNonAnchorActive = db.prepare(`
-      SELECT le.version_id
-      FROM ladder_entries le
-      JOIN agent_versions av ON av.id = le.version_id
-      WHERE le.ladder_id = ?
-        AND av.agent_id = ?
-        AND le.version_id != ?
-        AND le.role IN ('champion', 'challenger')
-        AND le.is_anchor = 0
-      ORDER BY
-        ${entries.PROVISIONAL_FIRST_SQL} ASC,
-        le.elo ASC,
-        le.se DESC,
-        le.version_id ASC
-    `).all(input.ladderId, input.agentId, input.versionId) as Array<{version_id: number}>;
-
-    let retiredVersionId: number | undefined;
-    const retireEntry = db.prepare(`
-      UPDATE ladder_entries
-      SET role = 'retired',
-          retired_at = ?,
-          rank_current = NULL,
-          rank_min = NULL,
-          rank_max = NULL
-      WHERE ladder_id = ? AND version_id = ? AND is_anchor = 0
-    `);
-
-    if (input.retireVersionId !== undefined) {
-      if (otherNonAnchorActive.length < 2) {
-        throw Object.assign(
-          new Error(`No active version needs to be retired on ${ladder.name}.`),
-          {status: 400}
-        );
-      }
-      const chosenIdx = otherNonAnchorActive.findIndex(r => r.version_id === input.retireVersionId);
-      if (chosenIdx === -1) {
-        throw Object.assign(
-          new Error(
-            `Version ${input.retireVersionId} is not an active non-anchor ` +
-            `version on ${ladder.name}.`
-          ),
-          {status: 400}
-        );
-      }
-      const [chosen] = otherNonAnchorActive.splice(chosenIdx, 1);
-      retireEntry.run(now, input.ladderId, chosen.version_id);
-      entryEvents.recordLadderEntryEvent(db, input.ladderId, chosen.version_id, 'retired', now);
-      scrubInactiveAuthToken(db, chosen.version_id);
-      retiredVersionId = chosen.version_id;
-    }
-
-    while (otherNonAnchorActive.length >= 2) {
-      const weakest = otherNonAnchorActive.shift()!;
-      retireEntry.run(now, input.ladderId, weakest.version_id);
-      entryEvents.recordLadderEntryEvent(db, input.ladderId, weakest.version_id, 'retired', now);
-      scrubInactiveAuthToken(db, weakest.version_id);
-      retiredVersionId = weakest.version_id;
-    }
+    const retiredVersionId = retireExcessNonAnchorEntries(db, {
+      ladderId: input.ladderId,
+      ladderName: ladder.name,
+      agentId: input.agentId,
+      excludeVersionId: input.versionId,
+      retireVersionId: input.retireVersionId,
+      now,
+    });
 
     db.prepare(`
       UPDATE ladder_entries

@@ -2257,6 +2257,12 @@ export function register(app: polka.Polka, options: Options) {
     return Number.isSafeInteger(n) && n > 0 ? n : undefined;
   };
 
+  const parsePositiveIntValue = (raw: unknown): number | undefined => {
+    if (typeof raw === 'number') return Number.isSafeInteger(raw) && raw > 0 ? raw : undefined;
+    if (typeof raw === 'string') return parsePositiveIntParam(raw);
+    return undefined;
+  };
+
   app.get('/api/account/diagnostic/stream', (req, res) => {
     const session = requireAccountSession(req, res);
     if (!session) return;
@@ -2347,11 +2353,7 @@ export function register(app: polka.Polka, options: Options) {
           const map: Record<string, number> = {};
           const rawRetire = parsed.retireByLadder as Record<string, unknown>;
           for (const [lid, vid] of Object.entries(rawRetire)) {
-            const parsedVid = typeof vid === 'number'
-              ? (Number.isInteger(vid) && vid > 0 ? vid : undefined)
-              : typeof vid === 'string'
-                ? parsePositiveIntParam(vid)
-                : undefined;
+            const parsedVid = parsePositiveIntValue(vid);
             if (!lid || parsedVid === undefined) {
               sendJson(res, 400, {error: `Invalid retirement version ID for ladder "${lid}".`});
               return;
@@ -2437,13 +2439,7 @@ export function register(app: polka.Polka, options: Options) {
       if (rawBody) {
         const parsed = JSON.parse(rawBody) as {retireVersionId?: unknown};
         if (parsed.retireVersionId !== undefined) {
-          const parsedVid = typeof parsed.retireVersionId === 'number'
-            ? (Number.isInteger(parsed.retireVersionId) && parsed.retireVersionId > 0
-              ? parsed.retireVersionId
-              : undefined)
-            : typeof parsed.retireVersionId === 'string'
-              ? parsePositiveIntParam(parsed.retireVersionId)
-              : undefined;
+          const parsedVid = parsePositiveIntValue(parsed.retireVersionId);
           if (parsedVid === undefined) {
             sendJson(res, 400, {error: 'Invalid retireVersionId.'});
             return;
