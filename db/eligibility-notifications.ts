@@ -22,7 +22,21 @@ export function getLatestActivatedVersionId(
         av.smoke_status = 'passed'
         OR (av.smoke_status = 'quarantined' AND av.activated_at IS NOT NULL)
       )
-    ORDER BY COALESCE(av.activated_at, av.submitted_at) DESC, av.id DESC
+    ORDER BY
+      MAX(
+        COALESCE(av.activated_at, av.submitted_at),
+        COALESCE(
+          (
+            SELECT MAX(e.at)
+            FROM ladder_entry_events e
+            WHERE e.ladder_id = le.ladder_id
+              AND e.version_id = le.version_id
+              AND e.event = 'reactivated'
+          ),
+          0
+        )
+      ) DESC,
+      av.id DESC
     LIMIT 1
   `).get(ladderId, agentId) as {id: number} | undefined;
   return row?.id ?? 0;
@@ -37,7 +51,21 @@ export function getAllLatestActivatedVersionIds(db: DatabaseSync): Map<string, n
              av.id,
              ROW_NUMBER() OVER (
                PARTITION BY av.agent_id, le.ladder_id
-               ORDER BY COALESCE(av.activated_at, av.submitted_at) DESC, av.id DESC
+               ORDER BY
+                 MAX(
+                   COALESCE(av.activated_at, av.submitted_at),
+                   COALESCE(
+                     (
+                       SELECT MAX(e.at)
+                       FROM ladder_entry_events e
+                       WHERE e.ladder_id = le.ladder_id
+                         AND e.version_id = le.version_id
+                         AND e.event = 'reactivated'
+                     ),
+                     0
+                   )
+                 ) DESC,
+                 av.id DESC
              ) AS rn
       FROM ladder_entries le
       JOIN agent_versions av ON av.id = le.version_id
@@ -47,6 +75,12 @@ export function getAllLatestActivatedVersionIds(db: DatabaseSync): Map<string, n
     WHERE rn = 1
   `).all() as Array<{agent_id: number; ladder_id: string; id: number}>;
   return new Map(rows.map(r => [`${r.agent_id}:${r.ladder_id}`, r.id]));
+}
+
+export function clearForAgentLadder(db: DatabaseSync, agentId: number, ladderId: string) {
+  db.prepare(
+    'DELETE FROM eligibility_notifications WHERE agent_id = ? AND ladder_id = ?'
+  ).run(agentId, ladderId);
 }
 
 export function getAllRecorded(db: DatabaseSync): Map<number, Map<string, number>> {

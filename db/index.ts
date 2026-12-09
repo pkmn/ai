@@ -16,6 +16,7 @@ import * as discordMembers from './discord-members';
 import * as discordWatches from './discord-watches';
 import * as eligibilityNotifications from './eligibility-notifications';
 import * as entries from './ladder-entries';
+import * as entryEvents from './ladder-entry-events';
 import * as ladderTeams from './ladder-teams';
 import * as ladders from './ladders';
 import * as matches from './matches';
@@ -791,6 +792,33 @@ export class Database extends SqliteDatabase {
     return versions.activateStagedVersion(this.db, this.txRunner, input);
   }
 
+  retireVersionForAgent(
+    input: versions.RetireVersionForAgentInput
+  ): versions.RetireVersionForAgentResult {
+    return versions.retireVersionForAgent(this.db, this.txRunner, input);
+  }
+
+  reactivateVersionForAgent(
+    input: versions.ReactivateVersionForAgentInput
+  ): versions.ReactivateVersionForAgentResult {
+    return versions.reactivateVersionForAgent(this.db, this.txRunner, input);
+  }
+
+  getRetiredEntriesForAgent(agentId: number): entries.RetiredEntryView[] {
+    return entries.getRetiredEntriesForAgent(this.db, agentId);
+  }
+
+  getReplacementOptionsByLadder(
+    agentId: number,
+    ladderIds?: readonly string[]
+  ): Map<string, entries.LadderReplacementOptions> {
+    return entries.getReplacementOptionsByLadder(this.db, agentId, ladderIds);
+  }
+
+  getLadderEntryEvents(ladderId: string): entryEvents.LadderEntryEventRow[] {
+    return entryEvents.getLadderEntryEvents(this.db, ladderId);
+  }
+
   discardStagedVersion(
     input: versions.DiscardStagedVersionInput
   ): versions.AgentVersionRow {
@@ -1175,6 +1203,7 @@ export type DiscordWatchView = discordWatches.View;
 export type WatchableAgent = discordWatches.WatchableAgent;
 export type EligibilityNotificationTarget = eligibilityNotifications.Target;
 export * from './ladder-entries';
+export * from './ladder-entry-events';
 export * from './ladder-teams';
 export * from './ladders';
 export * from './matches';

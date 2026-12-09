@@ -8,8 +8,10 @@ import {getAgentLadderCooldownRefunds, getAgentLadders} from './agent-ladders';
 import {AgentRow, getAgentById} from './agents';
 import * as eligibilityNotifications from './eligibility-notifications';
 import * as entries from './ladder-entries';
+import * as entryEvents from './ladder-entry-events';
 import {
   LadderSlot,
+  LadderStatus,
   archiveLadderInPlace,
   canSettleLadder,
   getCurrentLadders,
@@ -31,6 +33,7 @@ export const COOLDOWN_SECONDS = 14 * 24 * 60 * 60;
 export const FAILED_SMOKE_WINDOW_SECONDS = 24 * 60 * 60;
 export const MAX_FAILED_SMOKE_TESTS = 3;
 export const MAX_RETAINED_FAILED_VERSIONS = 5;
+export const RETIRE_OVERRIDE_LOS_WARNING = 0.80;
 
 export interface AgentVersionRow {
   id: number;
@@ -56,8 +59,20 @@ export interface AgentVersionRow {
   notified: boolean;
 }
 
+export interface RetiredLadderSummary {
+  ladderId: string;
+  ladderName: string;
+  slot: LadderSlot;
+  ladderStatus: LadderStatus;
+  elo: number;
+  se: number;
+  matches: number;
+  retiredAt?: number;
+}
+
 export interface VersionHistoryView extends AgentVersionRow {
   activeLadderNames: string[];
+  retiredLadders: RetiredLadderSummary[];
   tournamentNames: string[];
   tournamentEntries: Array<{id: string; name: string}>;
   queueAhead?: number;
@@ -148,7 +163,37 @@ export interface ApplySubmissionStatusInput {
 export interface ActivateStagedVersionInput {
   versionId: number;
   agentId: number;
+  retireByLadder?: Record<string, number>;
   now?: number;
+}
+
+export interface RetireVersionForAgentInput {
+  agentId: number;
+  ladderId: string;
+  versionId: number;
+  now?: number;
+}
+
+export interface RetireVersionForAgentResult {
+  ladderId: string;
+  versionId: number;
+  version: string;
+  retiredAt: number;
+}
+
+export interface ReactivateVersionForAgentInput {
+  agentId: number;
+  ladderId: string;
+  versionId: number;
+  retireVersionId?: number;
+  now?: number;
+}
+
+export interface ReactivateVersionForAgentResult {
+  version: AgentVersionRow;
+  ladderId: string;
+  reactivatedAt: number;
+  retiredVersionId?: number;
 }
 
 export interface DiscardStagedVersionInput {
@@ -357,6 +402,61 @@ export function getVersionsForAgent(db: DatabaseSync, agentId: number): VersionH
     activeByVersion.set(r.version_id, list);
   }
 
+  const retiredRows = db.prepare(`
+    SELECT
+      le.version_id,
+      le.ladder_id,
+      l.name,
+      l.slot,
+      l.status,
+      le.elo,
+      le.se,
+      le.matches,
+      le.retired_at
+    FROM ladder_entries le
+    JOIN agent_versions av ON av.id = le.version_id
+    JOIN ladders l ON l.id = le.ladder_id
+    WHERE av.agent_id = ?
+      AND av.smoke_status = 'passed'
+      AND le.role = 'retired'
+      AND l.status IN ('upcoming', 'active')
+    ORDER BY
+      CASE l.slot
+        WHEN 'rby' THEN 0
+        WHEN 'adv' THEN 1
+        WHEN 'sv' THEN 2
+        WHEN 'rand' THEN 3
+        WHEN 'vgc' THEN 4
+        ELSE 5
+      END ASC
+  `).all(agentId) as Array<{
+    version_id: number;
+    ladder_id: string;
+    name: string;
+    slot: LadderSlot;
+    status: LadderStatus;
+    elo: number;
+    se: number;
+    matches: number;
+    retired_at: number | null;
+  }>;
+
+  const retiredByVersion = new Map<number, RetiredLadderSummary[]>();
+  for (const r of retiredRows) {
+    const list = retiredByVersion.get(r.version_id) ?? [];
+    list.push({
+      ladderId: r.ladder_id,
+      ladderName: r.name,
+      slot: r.slot,
+      ladderStatus: r.status,
+      elo: r.elo,
+      se: r.se,
+      matches: r.matches,
+      retiredAt: r.retired_at ?? undefined,
+    });
+    retiredByVersion.set(r.version_id, list);
+  }
+
   const entrantRows = db.prepare(`
     SELECT te.version_id, te.tournament_id, t.name
     FROM tournament_entrants te
@@ -400,6 +500,7 @@ export function getVersionsForAgent(db: DatabaseSync, agentId: number): VersionH
     return {
       ...mapped,
       activeLadderNames: activeByVersion.get(v.id) ?? [],
+      retiredLadders: retiredByVersion.get(v.id) ?? [],
       tournamentNames,
       tournamentEntries,
       ...(queueAhead !== undefined ? {queueAhead} : {}),
@@ -736,6 +837,18 @@ function loadPerLadderBlocks(
       cooldownByLadder.set(lid, {
         cooldownStart: row.cooldown_start,
         version: row.version,
+      });
+    }
+  }
+  for (const r of entryEvents.getRecentReactivationsForAgent(db, agentId, cooldownCutoff)) {
+    const slot = slotByLadderId.get(r.ladderId);
+    const slotRefundedAt = slot ? (slotRefunds.get(slot) ?? 0) : 0;
+    if (r.at <= slotRefundedAt) continue;
+    const prev = cooldownByLadder.get(r.ladderId);
+    if (!prev || r.at > prev.cooldownStart) {
+      cooldownByLadder.set(r.ladderId, {
+        cooldownStart: r.at,
+        version: r.version,
       });
     }
   }
@@ -1379,14 +1492,44 @@ export function getPendingSubmissions(
   });
 }
 
+function scrubInactiveAuthToken(db: DatabaseSync, versionId: number) {
+  db.prepare(`
+    UPDATE agent_versions
+    SET auth_token_encoding = NULL
+    WHERE id = ?
+      AND auth_token_encoding IS NOT NULL
+      AND smoke_status = 'passed'
+      AND NOT EXISTS (
+        SELECT 1
+        FROM ladder_entries le
+        JOIN ladders l ON l.id = le.ladder_id
+        WHERE le.version_id = agent_versions.id
+          AND le.role IN ('champion', 'challenger')
+          AND l.status IN ('upcoming', 'active', 'settling')
+      )
+  `).run(versionId);
+}
+
 function enrollActivatedVersion(
   db: DatabaseSync,
   version: AgentVersionRow,
   ladderIds: readonly string[],
   tournamentIds: readonly string[],
   telemetry: {initMillis: number; turnMillis: number; peakRam: number},
-  now: number
+  now: number,
+  retireByLadder?: Record<string, number>
 ): Record<string, number> {
+  const targetLadderSet = new Set(ladderIds);
+  if (retireByLadder) {
+    for (const lid of Object.keys(retireByLadder)) {
+      if (!targetLadderSet.has(lid)) {
+        throw Object.assign(
+          new Error(`Cannot specify a replacement target for untargeted ladder "${lid}".`),
+          {status: 400}
+        );
+      }
+    }
+  }
   const retiredByLadder: Record<string, number> = {};
   const retireEntry = db.prepare(`
     UPDATE ladder_entries
@@ -1448,9 +1591,35 @@ function enrollActivatedVersion(
       version.id
     ) as Array<{version_id: number}>;
 
+    const chosenRetireId = retireByLadder?.[ladderId];
+    if (chosenRetireId !== undefined) {
+      if (otherNonAnchorActive.length < 2) {
+        throw Object.assign(
+          new Error(`No active version needs to be retired on ${ladder.name}.`),
+          {status: 400}
+        );
+      }
+      const chosenIdx = otherNonAnchorActive.findIndex(r => r.version_id === chosenRetireId);
+      if (chosenIdx === -1) {
+        throw Object.assign(
+          new Error(
+            `Version ${chosenRetireId} is not an active non-anchor version on ${ladder.name}.`
+          ),
+          {status: 400}
+        );
+      }
+      const [chosen] = otherNonAnchorActive.splice(chosenIdx, 1);
+      retireEntry.run(now, ladderId, chosen.version_id);
+      entryEvents.recordLadderEntryEvent(db, ladderId, chosen.version_id, 'retired', now);
+      scrubInactiveAuthToken(db, chosen.version_id);
+      retiredByLadder[ladderId] = chosen.version_id;
+    }
+
     while (otherNonAnchorActive.length >= 2) {
       const weakest = otherNonAnchorActive.shift()!;
       retireEntry.run(now, ladderId, weakest.version_id);
+      entryEvents.recordLadderEntryEvent(db, ladderId, weakest.version_id, 'retired', now);
+      scrubInactiveAuthToken(db, weakest.version_id);
       retiredByLadder[ladderId] = weakest.version_id;
     }
 
@@ -1464,8 +1633,16 @@ function enrollActivatedVersion(
       telemetry.peakRam,
       now
     );
+    entryEvents.recordLadderEntryEvent(db, ladderId, version.id, 'activated', now);
     entries.promoteRemainingActiveToChampion(db, ladderId, version.agentId);
     ensureAgentLadderStats(db, ladderId, version.agentId);
+    if (
+      retiredByLadder[ladderId] !== undefined &&
+      ladder.status !== 'archived' &&
+      ladder.status !== 'upcoming'
+    ) {
+      entries.recomputeLadderRatings(db, ladderId, now, undefined, snapshotBucketAt(now));
+    }
   }
 
   for (const tournamentId of tournamentIds) {
@@ -1861,10 +2038,326 @@ export function activateStagedVersion(
         turnMillis: prev.smokeTurnMillis ?? 0,
         peakRam: prev.smokePeakRam ?? 0,
       },
-      now
+      now,
+      input.retireByLadder
     );
 
     return {version: getVersionById(db, prev.id)!, agent, retiredByLadder};
+  });
+}
+
+// Developer-initiated voluntary early retirement (`2 -> 1` non-anchor active entries only).
+// Requires the target version to be non-provisional (`ranked_at IS NOT NULL` / `se <= 30`) on an
+// active ladder, preserves historical rating edges, and never resets or waives the 14-day cooldown.
+export function retireVersionForAgent(
+  db: DatabaseSync,
+  inTransaction: TransactionRunner,
+  input: RetireVersionForAgentInput
+): RetireVersionForAgentResult {
+  const now = input.now ?? Math.floor(Date.now() / 1000);
+  return inTransaction(() => {
+    const agent = getAgentById(db, input.agentId);
+    if (!agent || agent.status === 'disabled') {
+      throw Object.assign(new Error('Project is disabled.'), {status: 403});
+    }
+    const badSmogon = db.prepare(
+      "SELECT 1 FROM developers WHERE agent_id = ? AND smogon_standing = 'bad' LIMIT 1"
+    ).get(input.agentId);
+    if (badSmogon) {
+      throw Object.assign(
+        new Error('Smogon account for this project is not in good standing.'),
+        {status: 403}
+      );
+    }
+
+    const ladder = getLadder(db, input.ladderId);
+    if (!ladder) {
+      throw Object.assign(new Error(`Unknown ladder "${input.ladderId}".`), {status: 404});
+    }
+    if (ladder.status !== 'active') {
+      throw Object.assign(
+        new Error(
+          'Voluntary retirement is only allowed on active ladders ' +
+          `(${ladder.name} is ${ladder.status}).`
+        ),
+        {status: 409}
+      );
+    }
+
+    const ver = getVersionById(db, input.versionId);
+    if (!ver) {
+      throw Object.assign(new Error(`Unknown versionId ${input.versionId}.`), {status: 404});
+    }
+    if (ver.agentId !== input.agentId) {
+      throw Object.assign(new Error('Forbidden.'), {status: 403});
+    }
+
+    const row = db.prepare(`
+      SELECT role, is_anchor, se, ranked_at
+      FROM ladder_entries
+      WHERE ladder_id = ? AND version_id = ?
+    `).get(input.ladderId, input.versionId) as {
+      role: entries.EntryRole;
+      is_anchor: number;
+      se: number;
+      ranked_at: number | null;
+    } | undefined;
+    if (!row) {
+      throw Object.assign(
+        new Error(`Version "${ver.version}" has no entry on ${ladder.name}.`),
+        {status: 404}
+      );
+    }
+    if (row.is_anchor === 1) {
+      throw Object.assign(
+        new Error(`Cannot retire the 1500 Elo anchor on ${ladder.name}.`),
+        {status: 400}
+      );
+    }
+    if (row.role !== 'champion' && row.role !== 'challenger') {
+      throw Object.assign(
+        new Error(`Version "${ver.version}" is not active on ${ladder.name} (${row.role}).`),
+        {status: 409}
+      );
+    }
+    if (!entries.isEntryRanked({se: row.se, rankedAt: row.ranked_at ?? undefined})) {
+      throw Object.assign(
+        new Error(
+          `Cannot retire provisional version "${ver.version}" on ${ladder.name} ` +
+          `(SE=${row.se.toFixed(1)} > ${entries.RANKED_MAX_SE}); wait until it becomes ranked.`
+        ),
+        {status: 409}
+      );
+    }
+
+    const activeCount = (db.prepare(`
+      SELECT COUNT(*) AS cnt
+      FROM ladder_entries le
+      JOIN agent_versions av ON av.id = le.version_id
+      WHERE le.ladder_id = ?
+        AND av.agent_id = ?
+        AND le.role IN ('champion', 'challenger')
+        AND le.is_anchor = 0
+    `).get(input.ladderId, input.agentId) as {cnt: number}).cnt;
+    if (activeCount < 2) {
+      throw Object.assign(
+        new Error(
+          `You must keep at least one active version on ${ladder.name}. ` +
+          'Contact staff to withdraw completely.'
+        ),
+        {status: 409}
+      );
+    }
+
+    db.prepare(`
+      UPDATE ladder_entries
+      SET role = 'retired',
+          retired_at = ?,
+          rank_current = NULL,
+          rank_min = NULL,
+          rank_max = NULL
+      WHERE ladder_id = ? AND version_id = ? AND is_anchor = 0
+    `).run(now, input.ladderId, input.versionId);
+    entryEvents.recordLadderEntryEvent(db, input.ladderId, input.versionId, 'retired', now);
+    scrubInactiveAuthToken(db, input.versionId);
+    entries.recomputeLadderRatings(db, input.ladderId, now, undefined, snapshotBucketAt(now));
+
+    return {
+      ladderId: input.ladderId,
+      versionId: input.versionId,
+      version: ver.version,
+      retiredAt: now,
+    };
+  });
+}
+
+// Developer-initiated reactivation of a previously retired version on an open qualified ladder.
+// Shares the standard per-ladder 14-day activation cooldown and no-provisional-active-entry gate,
+// starts a fresh 14-day cooldown on `ladderId` (without affecting other ladders), and acts as a
+// swap when 2 non-anchor versions are already active (retiring `retireVersionId` or the weakest).
+export function reactivateVersionForAgent(
+  db: DatabaseSync,
+  inTransaction: TransactionRunner,
+  input: ReactivateVersionForAgentInput
+): ReactivateVersionForAgentResult {
+  const now = input.now ?? Math.floor(Date.now() / 1000);
+  return inTransaction(() => {
+    const agent = getAgentById(db, input.agentId);
+    if (!agent || agent.status === 'disabled') {
+      throw Object.assign(new Error('Project is disabled.'), {status: 403});
+    }
+    const badSmogon = db.prepare(
+      "SELECT 1 FROM developers WHERE agent_id = ? AND smogon_standing = 'bad' LIMIT 1"
+    ).get(input.agentId);
+    if (badSmogon) {
+      throw Object.assign(
+        new Error('Smogon account for this project is not in good standing.'),
+        {status: 403}
+      );
+    }
+    if (agent.status !== 'qualified') {
+      throw Object.assign(
+        new Error('Project qualification is pending staff review.'),
+        {status: 403}
+      );
+    }
+
+    const ladder = getLadder(db, input.ladderId);
+    if (!ladder) {
+      throw Object.assign(new Error(`Unknown ladder "${input.ladderId}".`), {status: 404});
+    }
+    if (ladder.status !== 'upcoming' && ladder.status !== 'active') {
+      throw Object.assign(
+        new Error(`Ladder ${ladder.name} is closed to entries (${ladder.status}).`),
+        {status: 409}
+      );
+    }
+    const qualifiedSlots = new Set(getAgentLadders(db, input.agentId));
+    if (!qualifiedSlots.has(ladder.slot)) {
+      throw Object.assign(
+        new Error(`${agent.name} is not qualified for ${ladder.name}.`),
+        {status: 403}
+      );
+    }
+
+    const inflight = db.prepare(`
+      SELECT version, smoke_status, ladders_json
+      FROM agent_versions
+      WHERE agent_id = ? AND smoke_status IN ('pending', 'staged') AND ladders_json != '[]'
+      ORDER BY id DESC
+    `).all(input.agentId) as Array<{version: string; smoke_status: string; ladders_json: string}>;
+    for (const row of inflight) {
+      const lids = JSON.parse(row.ladders_json) as string[];
+      if (lids.includes(input.ladderId)) {
+        throw Object.assign(
+          new Error(
+            `Version "${row.version}" is already ${row.smoke_status} for ${ladder.name}; ` +
+            'activate or discard it before reactivating another version.'
+          ),
+          {status: 409}
+        );
+      }
+    }
+
+    const blocks = loadPerLadderBlocks(db, input.agentId, now);
+    const block = getPerLadderBlockReason(input.ladderId, ladder.name, blocks, now);
+    if (block) {
+      throw Object.assign(new Error(block.reason), {status: 429});
+    }
+
+    const ver = getVersionById(db, input.versionId);
+    if (!ver) {
+      throw Object.assign(new Error(`Unknown versionId ${input.versionId}.`), {status: 404});
+    }
+    if (ver.agentId !== input.agentId) {
+      throw Object.assign(new Error('Forbidden.'), {status: 403});
+    }
+    if (ver.smokeStatus !== 'passed') {
+      throw Object.assign(
+        new Error(
+          `Version "${ver.version}" has status "${ver.smokeStatus}" and cannot be reactivated.`
+        ),
+        {status: 409}
+      );
+    }
+
+    const entryRow = db.prepare(`
+      SELECT role
+      FROM ladder_entries
+      WHERE ladder_id = ? AND version_id = ?
+    `).get(input.ladderId, input.versionId) as {role: entries.EntryRole} | undefined;
+    if (!entryRow) {
+      throw Object.assign(
+        new Error(`Version "${ver.version}" has never competed on ${ladder.name}.`),
+        {status: 404}
+      );
+    }
+    if (entryRow.role !== 'retired') {
+      throw Object.assign(
+        new Error(`Version "${ver.version}" is not retired on ${ladder.name} (${entryRow.role}).`),
+        {status: 409}
+      );
+    }
+
+    const otherNonAnchorActive = db.prepare(`
+      SELECT le.version_id
+      FROM ladder_entries le
+      JOIN agent_versions av ON av.id = le.version_id
+      WHERE le.ladder_id = ?
+        AND av.agent_id = ?
+        AND le.version_id != ?
+        AND le.role IN ('champion', 'challenger')
+        AND le.is_anchor = 0
+      ORDER BY
+        ${entries.PROVISIONAL_FIRST_SQL} ASC,
+        le.elo ASC,
+        le.se DESC,
+        le.version_id ASC
+    `).all(input.ladderId, input.agentId, input.versionId) as Array<{version_id: number}>;
+
+    let retiredVersionId: number | undefined;
+    const retireEntry = db.prepare(`
+      UPDATE ladder_entries
+      SET role = 'retired',
+          retired_at = ?,
+          rank_current = NULL,
+          rank_min = NULL,
+          rank_max = NULL
+      WHERE ladder_id = ? AND version_id = ? AND is_anchor = 0
+    `);
+
+    if (input.retireVersionId !== undefined) {
+      if (otherNonAnchorActive.length < 2) {
+        throw Object.assign(
+          new Error(`No active version needs to be retired on ${ladder.name}.`),
+          {status: 400}
+        );
+      }
+      const chosenIdx = otherNonAnchorActive.findIndex(r => r.version_id === input.retireVersionId);
+      if (chosenIdx === -1) {
+        throw Object.assign(
+          new Error(
+            `Version ${input.retireVersionId} is not an active non-anchor ` +
+            `version on ${ladder.name}.`
+          ),
+          {status: 400}
+        );
+      }
+      const [chosen] = otherNonAnchorActive.splice(chosenIdx, 1);
+      retireEntry.run(now, input.ladderId, chosen.version_id);
+      entryEvents.recordLadderEntryEvent(db, input.ladderId, chosen.version_id, 'retired', now);
+      scrubInactiveAuthToken(db, chosen.version_id);
+      retiredVersionId = chosen.version_id;
+    }
+
+    while (otherNonAnchorActive.length >= 2) {
+      const weakest = otherNonAnchorActive.shift()!;
+      retireEntry.run(now, input.ladderId, weakest.version_id);
+      entryEvents.recordLadderEntryEvent(db, input.ladderId, weakest.version_id, 'retired', now);
+      scrubInactiveAuthToken(db, weakest.version_id);
+      retiredVersionId = weakest.version_id;
+    }
+
+    db.prepare(`
+      UPDATE ladder_entries
+      SET role = 'challenger', retired_at = NULL
+      WHERE ladder_id = ? AND version_id = ?
+    `).run(input.ladderId, input.versionId);
+    entryEvents.recordLadderEntryEvent(db, input.ladderId, input.versionId, 'reactivated', now);
+    eligibilityNotifications.clearForAgentLadder(db, input.agentId, input.ladderId);
+
+    if (ladder.status === 'upcoming') {
+      entries.promoteRemainingActiveToChampion(db, input.ladderId, input.agentId);
+    } else {
+      entries.recomputeLadderRatings(db, input.ladderId, now, undefined, snapshotBucketAt(now));
+    }
+
+    return {
+      version: getVersionById(db, input.versionId)!,
+      ladderId: input.ladderId,
+      reactivatedAt: now,
+      ...(retiredVersionId !== undefined ? {retiredVersionId} : {}),
+    };
   });
 }
 
@@ -2271,6 +2764,13 @@ export function unquarantineVersion(
           ooms = 0,
           invalid_choices = 0
       `).run(ladderId, ver.id, nextRole, now, retiredAt);
+      entryEvents.recordLadderEntryEvent(
+        db,
+        ladderId,
+        ver.id,
+        nextRole === 'retired' ? 'retired' : 'restored',
+        now
+      );
 
       ensureAgentLadderStats(db, ladderId, ver.agentId);
 
