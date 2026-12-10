@@ -1948,14 +1948,14 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
     expect(t30.estimatedDays).toBeGreaterThan(0);
   });
 
-  test('projectArenaPrecisionReport unpins covariance gauge by Fisher degree not match count', () => {
+  test('projectArenaPrecisionReport unpins covariance gauge by Fisher degree', () => {
     const now = 1_762_800_000;
     const pairs: ratings.PairMatchCounts[] = [
       {i: 0, j: 1, ww: 15, wt: 0, split: 20, tl: 0, ll: 15},
       {i: 0, j: 2, ww: 15, wt: 0, split: 20, tl: 0, ll: 15},
       {i: 1, j: 2, ww: 15, wt: 0, split: 20, tl: 0, ll: 15},
     ];
-    // Vertex 3 has zero edges in the passed graph (e.g. prior matches were vs. a quarantined build).
+    // Vertex 3 has zero edges in the passed graph (e.g. matches were vs. a quarantined build).
     const solved = ratings.computeLadderRatings(4, pairs, {anchorIndex: 0});
     const run = (orphanMatches: number) => ratings.projectArenaPrecisionReport({
       ladders: [{
@@ -2099,6 +2099,47 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
     const vPlugExtreme = ratings.matchScoreVariance(3.0, 0.5, 0);
     const vMargExtreme = ratings.expectedMatchScoreVariance(3.0, 2.0, 0.5, 0);
     expect(vMargExtreme).toBeGreaterThan(vPlugExtreme);
+  });
+
+  test('projectArenaPrecisionReport marginalizes newcomer Fisher info', () => {
+    const now = 1_762_800_000;
+    const oppSe = 20;
+    const newcomerSe = 350;
+    const proj = ratings.projectArenaPrecisionReport({
+      ladders: [{
+        id: 'rby',
+        status: 'active',
+        minAgents: 2,
+        lastMatchNumber: 50,
+        secondsPerMatch: 600,
+        agents: [
+          {
+            versionId: 1, agentId: 1, elo: 1500, se: oppSe, matches: 80,
+            rankedAt: now - 86400, isAnchor: true,
+          },
+          {
+            versionId: 2, agentId: 2, elo: 1500, se: oppSe, matches: 80,
+            rankedAt: now - 86400,
+          },
+          {versionId: 3, agentId: 3, elo: 1500, se: newcomerSe, matches: 0},
+        ],
+        pairMatches: [],
+      }],
+      globalMatchCount: 50,
+      nowSeconds: now,
+    }).versions.get('rby')!.get(3)!;
+
+    const varOpp = (oppSe / ratings.ELO_SCALE) ** 2;
+    const varNew = (newcomerSe / ratings.ELO_SCALE) ** 2;
+    const stepSe = (v: number) =>
+      ratings.ELO_SCALE / Math.sqrt(1 / varNew + (3 / 2) * (v / (1 + 0.5 * v * varOpp)));
+    const plugInSe1 = stepSe(ratings.matchScoreVariance(0, 0, 0));
+    const margSe1 = stepSe(ratings.expectedMatchScoreVariance(0, varNew + varOpp, 0, 0));
+
+    // Match 1 knot must reflect marginalized Fisher info (higher remaining SE than plug-in v(0)).
+    expect(proj.curve![1].matchesNeeded).toBe(1);
+    expect(proj.curve![1].se).toBeCloseTo(margSe1, 8);
+    expect(proj.curve![1].se).toBeGreaterThan(plugInSe1 + 10);
   });
 
   const buildSettlingGuardState = (): ratings.LadderMatchState => ({
