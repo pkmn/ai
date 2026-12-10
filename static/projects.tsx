@@ -56,7 +56,7 @@ const RANKING = [
   'MissingNo.Zero', // #1 in 5 randbats gens & #5 gen9randbats (2453 Elo/93.4% GXE/1999 Glicko)
   'Xatu Zero', // top gen9ou (2002 Elo/88.0% GXE/1876 Glicko), gen9uu & gen9monotype
   'Pokérus', // top gen9ou (1955 Elo/82.4% GXE/1791 Glicko) & #5 gen9ubers
-  'MysteriousWind', // top VGC Bo1 & Bo3 (1889 Elo/91.0% GXE/1937 Glicko) & #1 vgc.bot OTS/CTS
+  'Diagenesis', // top VGC Bo1 & Bo3 (1889 Elo/91.0% GXE/1937 Glicko) & #1 vgc.bot OTS/CTS
   'mikumiku', // top VGC (1857 Elo/81.2% GXE/ 1775 Glicko)
   'nessie', // top VGC Bo3 (1639 Elo/75.7% GXE/1714 Glicko)
   'mewstruck', // top VGC (1942 Elo/81.0% GXE/1774 Glicko)
@@ -78,7 +78,7 @@ const RANKING = [
   'Chimera', // #6 vgc.bot OTS Random & #10 OTS
   'hotpot01', // #4 vgc.bot CTS Random & #12 CTS
   'toodlebot', // vgc.bot OTS Random ~1659 Glicko
-  'CalmMindAI', // VGC 1627 Elo/70.5% GXE/1664 Glicko & #8 vgc.bot CTS
+  'Calm Mind', // VGC 1627 Elo/70.5% GXE/1664 Glicko & #8 vgc.bot CTS
   'Mamun', // top 500 on 7 gen9 singles ladders (#7 UU, #24 LC, #49 Ubers, #348 OU)
   'IHTFP Abra', // reached #8 in gen4randombattle, ~1693 Elo
   'Athena', // reached #33 in gen7randombattle, ~1800 Elo

@@ -1073,12 +1073,6 @@
     logo: {width: 96, height: 96}
     owners:
       lucaspellegrinelli: lucaspll.765230
-- name: MysteriousWind
-  active: 2026 # October 11
-  engine: Custom
-  platform:
-    - name: Pokémon Showdown!
-      url: https://github.com/smogon/pokemon-showdown
 - name: Chimera
   active: 2026 # October 13
   engine:
@@ -1103,7 +1097,7 @@
   platform:
     - name: Pokémon Showdown!
       url: https://github.com/smogon/pokemon-showdown
-- name: CalmMindAI
+- name: Calm Mind
   active: 2026 # October 17
   platform:
     - name: Pokémon Showdown!
