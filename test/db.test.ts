@@ -10097,10 +10097,10 @@ describe('ranked gate and Top-K reign invariants', () => {
       }
       const now = t0 + 100 + 5 * 605 + 600;
       const tp = db.getArenaThroughputStats([rby.id], now);
-      const rbySec = tp.secondsPerMatchByLadder.get(rby.id)!;
+      const rbySeconds = tp.secondsPerMatchByLadder.get(rby.id)!;
       // Elapsed span is 3625s vs 3600s wall time (~1.007x duty), never inflated to a 24h window.
-      expect(rbySec).toBeGreaterThanOrEqual(600);
-      expect(rbySec).toBeLessThan(615);
+      expect(rbySeconds).toBeGreaterThanOrEqual(600);
+      expect(rbySeconds).toBeLessThan(615);
       expect(tp.totalMatchesPerDay).toBeGreaterThan(140);
     } finally {
       db.close();
@@ -10200,7 +10200,7 @@ describe('ranked gate and Top-K reign invariants', () => {
       const vMed = mk(beta.id, 'b');
       const vFast = mk(gamma.id, 'c');
 
-      const rec = (id: string, p1: number, p2: number, wallSec: number, at: number) => {
+      const rec = (id: string, p1: number, p2: number, wallSeconds: number, at: number) => {
         db.recordCompletedMatch({
           match: {
             id, ladderId: rby.id, p1VersionId: p1, p2VersionId: p2, seed: '1,2,3,4',
@@ -10211,8 +10211,8 @@ describe('ranked gate and Top-K reign invariants', () => {
             p2Game1BankSeconds: 100, p2Game2BankSeconds: 100,
             p1Game1MeanTurnMillis: 10, p1Game2MeanTurnMillis: 10,
             p2Game1MeanTurnMillis: 10, p2Game2MeanTurnMillis: 10,
-            startedAt: at - wallSec,
-            game1DurationMillis: wallSec * 500, game2DurationMillis: wallSec * 500,
+            startedAt: at - wallSeconds,
+            game1DurationMillis: wallSeconds * 500, game2DurationMillis: wallSeconds * 500,
             completedAt: at,
           },
         });
@@ -10223,12 +10223,12 @@ describe('ranked gate and Top-K reign invariants', () => {
         rec(`fast-${i}`, vFast.id, vMed.id, 300, t0 + 3000 + i * 2000);
       }
       const tp = db.getArenaThroughputStats([rby.id], t0 + 15000);
-      const byVer = tp.secondsPerMatchByVersion.get(rby.id)!;
-      const slowSec = byVer.get(vSlow.id)!;
-      const fastSec = byVer.get(vFast.id)!;
-      const ladderSec = tp.secondsPerMatchByLadder.get(rby.id)!;
-      expect(slowSec).toBeGreaterThan(ladderSec * 1.25);
-      expect(fastSec).toBeLessThan(ladderSec * 0.75);
+      const byVersion = tp.secondsPerMatchByVersion.get(rby.id)!;
+      const slowSeconds = byVersion.get(vSlow.id)!;
+      const fastSeconds = byVersion.get(vFast.id)!;
+      const ladderSeconds = tp.secondsPerMatchByLadder.get(rby.id)!;
+      expect(slowSeconds).toBeGreaterThan(ladderSeconds * 1.25);
+      expect(fastSeconds).toBeLessThan(ladderSeconds * 0.75);
     } finally {
       db.close();
     }

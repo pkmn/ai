@@ -2057,7 +2057,7 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
 
   test('projectArenaEloPrecision scales ETA by per-version secondsPerMatch during bursts', () => {
     const now = 1_762_800_000;
-    const run = (newcomerSec: number) => ratings.projectArenaEloPrecision({
+    const run = (newcomerSeconds: number) => ratings.projectArenaEloPrecision({
       ladders: [{
         id: 'rand',
         status: 'active',
@@ -2075,7 +2075,7 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
           },
           {
             versionId: 3, agentId: 3, elo: 1520, se: 65, matches: 10,
-            secondsPerMatch: newcomerSec,
+            secondsPerMatch: newcomerSeconds,
           },
         ],
         pairMatches: [],

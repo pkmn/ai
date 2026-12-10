@@ -2883,13 +2883,14 @@ export function projectArenaPrecisionReport(
     const k = chosen.k;
 
     if (hasClock) {
-      const lSec = chosen.ladder.secondsPerMatch!;
+      const ladderSeconds = chosen.ladder.secondsPerMatch!;
       const si = chosen.ladder.agents[i].secondsPerMatch;
       const sj = chosen.ladder.agents[j].secondsPerMatch;
-      const matchSec = si !== undefined || sj !== undefined
-        ? Math.max(0.25 * lSec, Math.min(3.0 * lSec, (si ?? lSec) + (sj ?? lSec) - lSec))
-        : lSec;
-      elapsedSeconds += matchSec;
+      const sumSeconds = (si ?? ladderSeconds) + (sj ?? ladderSeconds) - ladderSeconds;
+      const matchSeconds = si !== undefined || sj !== undefined
+        ? Math.max(0.25 * ladderSeconds, Math.min(3.0 * ladderSeconds, sumSeconds))
+        : ladderSeconds;
+      elapsedSeconds += matchSeconds;
       if (elapsedSeconds > maxElapsedSeconds) break;
     }
 

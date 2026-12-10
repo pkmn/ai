@@ -1891,14 +1891,14 @@ export function projectArenaPrecision(
       )
       : undefined;
 
-    const versionSecs = throughput.secondsPerMatchByVersion.get(ladder.id);
+    const secondsByVersion = throughput.secondsPerMatchByVersion.get(ladder.id);
     const indexByVersion = new Map<number, number>();
     const agents: ratings.PrecisionRolloutAgent[] = [];
     for (const e of entries) {
       const active =
         (e.role === 'champion' || e.role === 'challenger') &&
         (!rosterIds || rosterIds.has(e.agentId));
-      const versionSec = versionSecs?.get(e.versionId);
+      const versionSeconds = secondsByVersion?.get(e.versionId);
       indexByVersion.set(e.versionId, agents.length);
       agents.push({
         versionId: e.versionId,
@@ -1909,7 +1909,7 @@ export function projectArenaPrecision(
         ...(e.rankedAt !== undefined ? {rankedAt: e.rankedAt} : {}),
         isAnchor: e.isAnchor,
         ...(!active ? {retired: true} : {}),
-        ...(versionSec !== undefined ? {secondsPerMatch: versionSec} : {}),
+        ...(versionSeconds !== undefined ? {secondsPerMatch: versionSeconds} : {}),
       });
     }
 
