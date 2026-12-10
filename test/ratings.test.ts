@@ -1948,6 +1948,61 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
     expect(t30.estimatedDays).toBeGreaterThan(0);
   });
 
+  test('projectArenaPrecisionReport unpins covariance gauge by Fisher degree not match count', () => {
+    const now = 1_762_800_000;
+    const pairs: ratings.PairMatchCounts[] = [
+      {i: 0, j: 1, ww: 15, wt: 0, split: 20, tl: 0, ll: 15},
+      {i: 0, j: 2, ww: 15, wt: 0, split: 20, tl: 0, ll: 15},
+      {i: 1, j: 2, ww: 15, wt: 0, split: 20, tl: 0, ll: 15},
+    ];
+    // Vertex 3 has zero edges in the passed graph (e.g. prior matches were vs. a quarantined build).
+    const solved = ratings.computeLadderRatings(4, pairs, {anchorIndex: 0});
+    const run = (orphanMatches: number) => ratings.projectArenaPrecisionReport({
+      ladders: [{
+        id: 'rby',
+        status: 'active',
+        minAgents: 2,
+        lastMatchNumber: 150,
+        secondsPerMatch: 600,
+        sigmaTau: solved.sigmaTau,
+        tieKappa: solved.tieKappa,
+        covariance: solved.covariance,
+        degree: solved.degree,
+        agents: [
+          {
+            versionId: 1, agentId: 1, elo: solved.elo[0], se: solved.eloStd[0],
+            matches: 100, rankedAt: now - 86400, isAnchor: true,
+          },
+          {
+            versionId: 2, agentId: 2, elo: solved.elo[1], se: solved.eloStd[1],
+            matches: 100, rankedAt: now - 86400,
+          },
+          {
+            versionId: 3, agentId: 3, elo: solved.elo[2], se: solved.eloStd[2],
+            matches: 100, rankedAt: now - 86400,
+          },
+          {
+            versionId: 4, agentId: 4, elo: solved.elo[3], se: solved.eloStd[3],
+            matches: orphanMatches,
+          },
+        ],
+        pairMatches: pairs.map(p => ({
+          i: p.i, j: p.j, matches: p.ww + p.wt + p.split + p.tl + p.ll,
+        })),
+      }],
+      globalMatchCount: 150,
+      nowSeconds: now,
+    }).versions.get('rby')!;
+
+    const withZero = run(0);
+    const withOrphan = run(5);
+    expect(withOrphan.get(4)!.rankedMatchesNeeded).toBe(withZero.get(4)!.rankedMatchesNeeded);
+    expect(withOrphan.get(4)!.curve![1].se).toBeCloseTo(withZero.get(4)!.curve![1].se, 8);
+    expect(withOrphan.get(2)!.targets[0].matchesNeeded).toBe(
+      withZero.get(2)!.targets[0].matchesNeeded
+    );
+  });
+
   test('projectArenaEloPrecision scales ETA by per-version secondsPerMatch during bursts', () => {
     const now = 1_762_800_000;
     const run = (newcomerSec: number) => ratings.projectArenaEloPrecision({

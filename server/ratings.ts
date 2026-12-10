@@ -2772,14 +2772,6 @@ export function projectArenaPrecisionReport(
     if (ladder.covariance?.length === k * k) {
       cov = new Float64Array(ladder.covariance);
       unpinnedCov = new Float64Array(k * k);
-      hasPlayed = new Uint8Array(k);
-      for (let i = 0; i < k; i++) {
-        if (matches[i] > 0) {
-          hasPlayed[i] = 1;
-          playedCount++;
-        }
-      }
-      writeGaugeAdjustedCovariance(cov, unpinnedCov, k, hasPlayed, gaugeShift(playedCount));
       if (ladder.degree?.length === k) {
         degree = new Float64Array(ladder.degree);
       } else {
@@ -2794,6 +2786,17 @@ export function projectArenaPrecisionReport(
           }
         }
       }
+      // Match `assembleLaplaceCovariance`'s gauge vector (`degree[i] > 0`) rather than
+      // `matches[i] > 0`: an entry whose only prior matches were against a filtered/quarantined
+      // version has `matches > 0` but `degree === 0` and was never included in the gauge pin.
+      hasPlayed = new Uint8Array(k);
+      for (let i = 0; i < k; i++) {
+        if (degree[i] > 0) {
+          hasPlayed[i] = 1;
+          playedCount++;
+        }
+      }
+      writeGaugeAdjustedCovariance(cov, unpinnedCov, k, hasPlayed, gaugeShift(playedCount));
       uScratch = new Float64Array(k);
       seScratch = new Float64Array(k);
       swScratch = new Float64Array(k);
