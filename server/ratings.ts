@@ -2485,12 +2485,39 @@ interface TrackedRolloutAgent {
   milestoneFlags: Set<number>;
 }
 
+const SQRT3 = Math.sqrt(3);
+
+// 3-point Gauss-Hermite expectation of per-match Fisher information `E[v(Delta)]` over
+// `Delta ~ N(delta, varDiff)` (nodes `delta +/- sqrt(3 * varDiff)` with weights 1/6, 2/3, 1/6).
+// Prevents plug-in `v(delta_hat)` from over-crediting 0-match newcomers at `delta = 0` or
+// under-crediting transiently extreme early ratings.
+export function expectedMatchScoreVariance(
+  delta: number,
+  varDiff: number,
+  sigmaTau = 0,
+  tieKappa = 0,
+  vCenter?: number
+): number {
+  const v0 = vCenter ?? matchScoreVariance(delta, sigmaTau, tieKappa);
+  if (varDiff <= 1e-3) return v0;
+  const sd = Math.sqrt(varDiff) * SQRT3;
+  return (
+    (2 / 3) * v0 +
+    (1 / 6) * (
+      matchScoreVariance(delta - sd, sigmaTau, tieKappa) +
+      matchScoreVariance(delta + sd, sigmaTau, tieKappa)
+    )
+  );
+}
+
 interface SimRolloutLadder {
   ladder: PrecisionRolloutLadder;
   tracked: boolean;
   done: boolean;
   k: number;
   activeIndices: number[];
+  sigmaTau: number;
+  tieKappa: number;
   theta: Float64Array;
   sigma: Float64Array;
   varArr: Float64Array;
@@ -2782,6 +2809,8 @@ export function projectArenaPrecisionReport(
       done: false,
       k,
       activeIndices,
+      sigmaTau,
+      tieKappa,
       theta,
       sigma,
       varArr,
@@ -2874,7 +2903,17 @@ export function projectArenaPrecisionReport(
       if (elapsedSeconds > maxElapsedSeconds) break;
     }
 
-    const vij = chosen.vMat[i * k + j];
+    const v0 = chosen.vMat[i * k + j];
+    const varDiff = chosen.cov
+      ? Math.max(1e-12, chosen.cov[i * k + i] + chosen.cov[j * k + j] - 2 * chosen.cov[i * k + j])
+      : chosen.varArr[i] + chosen.varArr[j];
+    const vij = expectedMatchScoreVariance(
+      chosen.theta[i] - chosen.theta[j],
+      varDiff,
+      chosen.sigmaTau,
+      chosen.tieKappa,
+      v0
+    );
 
     if (chosen.cov && chosen.unpinnedCov && chosen.degree && chosen.hasPlayed) {
       applyExpectedFisherCovarianceUpdate(chosen.unpinnedCov, k, i, j, vij, chosen.uScratch);

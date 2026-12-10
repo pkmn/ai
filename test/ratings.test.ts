@@ -1983,6 +1983,17 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
     expect(slow.rankedDays!).toBeGreaterThan(fast.rankedDays! * 2.5);
   });
 
+  test('expectedMatchScoreVariance tempers plug-in Fisher info under large uncertainty', () => {
+    const vPlugZero = ratings.matchScoreVariance(0, 0.8, 0);
+    const vMargZero = ratings.expectedMatchScoreVariance(0, 4.0, 0.8, 0);
+    expect(vMargZero).toBeLessThan(vPlugZero);
+    expect(ratings.expectedMatchScoreVariance(0, 1e-4, 0.8, 0)).toBeCloseTo(vPlugZero, 12);
+
+    const vPlugExtreme = ratings.matchScoreVariance(3.0, 0.5, 0);
+    const vMargExtreme = ratings.expectedMatchScoreVariance(3.0, 2.0, 0.5, 0);
+    expect(vMargExtreme).toBeGreaterThan(vPlugExtreme);
+  });
+
   const buildSettlingGuardState = (): ratings.LadderMatchState => ({
     id: 'vgc-old',
     activeAgentIndices: [0, 1, 2, 3],
