@@ -1894,8 +1894,9 @@ export function projectArenaPrecision(
     const indexByVersion = new Map<number, number>();
     const agents: ratings.PrecisionRolloutAgent[] = [];
     for (const e of entries) {
-      if (e.role !== 'champion' && e.role !== 'challenger') continue;
-      if (rosterIds && !rosterIds.has(e.agentId)) continue;
+      const active =
+        (e.role === 'champion' || e.role === 'challenger') &&
+        (!rosterIds || rosterIds.has(e.agentId));
       indexByVersion.set(e.versionId, agents.length);
       agents.push({
         versionId: e.versionId,
@@ -1905,6 +1906,7 @@ export function projectArenaPrecision(
         matches: e.matches,
         ...(e.rankedAt !== undefined ? {rankedAt: e.rankedAt} : {}),
         isAnchor: e.isAnchor,
+        ...(!active ? {retired: true} : {}),
       });
     }
 
@@ -1918,7 +1920,11 @@ export function projectArenaPrecision(
       pairMatches.push({i, j, matches: n});
     }
 
-    const {sigmaTau, tieKappa} = cached?.params ?? ratings.estimateIndexedParams(entries, pairAggs);
+    const {covariance, degree, sigmaTau, tieKappa} = ratings.computeIndexedCovariance(
+      entries,
+      pairAggs,
+      cached?.params
+    );
     const secondsPerMatch = throughput.secondsPerMatchByLadder.get(ladder.id);
 
     const unplayable = rosterIds !== undefined && rosterIds.size < Math.max(2, ladder.min);
@@ -1933,6 +1939,8 @@ export function projectArenaPrecision(
       tieKappa,
       agents,
       pairMatches,
+      covariance,
+      degree,
     });
   }
 

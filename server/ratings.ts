@@ -319,7 +319,18 @@ function solvePairwiseLaplace<T extends PairDerivativeTerm>(
     if (maxStep < 1e-12) break;
   }
 
-  // Assemble the exact negative Hessian at the converged MAP optimum for Laplace covariance.
+  return assembleLaplaceCovariance(M, priorPrecision, theta, pairs, evalTerm, minHessianWeight, H);
+}
+
+function assembleLaplaceCovariance<T extends PairDerivativeTerm>(
+  M: number,
+  priorPrecision: number,
+  theta: Float64Array,
+  pairs: readonly T[],
+  evalTerm: (pair: T, delta: number) => {w: number},
+  minHessianWeight = 0,
+  H = new Float64Array(M * M)
+): {covariance: Float64Array; hasPlayed: Uint8Array; playedCount: number; degree: Float64Array} {
   H.fill(0);
   const hasPlayed = new Uint8Array(M);
   const degree = new Float64Array(M);
@@ -374,9 +385,10 @@ function solvePairwiseLaplace<T extends PairDerivativeTerm>(
 function computeEffectiveEloStd(
   covariance: Float64Array,
   degree: Float64Array,
-  M: number
+  M: number,
+  eloStd: Float64Array = new Float64Array(M),
+  Sw: Float64Array = new Float64Array(M)
 ): Float64Array {
-  const eloStd = new Float64Array(M);
   let D = 0;
   let S2 = 0;
   for (let i = 0; i < M; i++) {
@@ -385,7 +397,6 @@ function computeEffectiveEloStd(
     S2 += d * d;
   }
 
-  const Sw = new Float64Array(M);
   let wSw = 0;
   if (D > 0) {
     const invD = 1 / D;
@@ -399,6 +410,8 @@ function computeEffectiveEloStd(
       Sw[i] = sum;
       if (degree[i] > 0) wSw += (degree[i] * invD) * sum;
     }
+  } else {
+    Sw.fill(0);
   }
 
   for (let i = 0; i < M; i++) {
@@ -1590,9 +1603,9 @@ function applyExpectedFisherCovarianceUpdate(
   M: number,
   i: number,
   j: number,
-  w: number
+  w: number,
+  u: Float64Array = new Float64Array(M)
 ): void {
-  const u = new Float64Array(M);
   for (let k = 0; k < M; k++) {
     u[k] = cov[k * M + i] - cov[k * M + j];
   }
@@ -2007,6 +2020,59 @@ export function estimateIndexedParams(
   return estimateParamsAtTheta(indexedPairs, theta);
 }
 
+// Fast single-inversion Laplace covariance & Fisher degree at DB-stored MAP ratings (`theta`),
+// avoiding Newton/profile re-optimization when ratings are already persisted.
+export function computeIndexedCovariance(
+  entries: ReadonlyArray<{versionId: number; elo: number}>,
+  pairs: readonly IndexedPairAggregate[],
+  params?: {sigmaTau: number; tieKappa: number}
+): {covariance: Float64Array; degree: Float64Array; sigmaTau: number; tieKappa: number} {
+  const M = entries.length;
+  if (M === 0) {
+    return {
+      covariance: new Float64Array(0),
+      degree: new Float64Array(0),
+      sigmaTau: 0,
+      tieKappa: 0,
+    };
+  }
+  const indexByVer = new Map<number, number>();
+  const theta = new Float64Array(M);
+  for (let i = 0; i < M; i++) {
+    indexByVer.set(entries[i].versionId, i);
+    theta[i] = (entries[i].elo - 1500) / ELO_SCALE;
+  }
+  const indexedPairs: PairMatchCounts[] = [];
+  for (const p of pairs) {
+    const idxLow = indexByVer.get(p.lowVersionId);
+    const idxHigh = indexByVer.get(p.highVersionId);
+    if (idxLow === undefined || idxHigh === undefined || idxLow === idxHigh) continue;
+    if (p.ww + p.wt + p.split + p.tl + p.ll === 0) continue;
+    indexedPairs.push({
+      i: idxLow,
+      j: idxHigh,
+      ww: p.ww,
+      wt: p.wt,
+      split: p.split,
+      tl: p.tl,
+      ll: p.ll,
+    });
+  }
+  const {sigmaTau, tieKappa} = params ?? estimateParamsAtTheta(indexedPairs, theta);
+  const cTau = new Float64Array(QUAD_HALF_POINTS);
+  const cHalf = new Float64Array(QUAD_HALF_POINTS);
+  const loops = fillQuadratureNodes(sigmaTau, cTau, cHalf);
+  const logKappa = tieKappa > 0 ? Math.log(tieKappa) : -Infinity;
+  const {covariance, degree} = assembleLaplaceCovariance(
+    M,
+    PRIOR_PRECISION,
+    theta,
+    indexedPairs,
+    (p, delta) => evalPairTerm(p, delta, loops, cTau, cHalf, tieKappa, logKappa)
+  );
+  return {covariance, degree, sigmaTau, tieKappa};
+}
+
 // Baseline per-match Elo precision gain (~1 / 154^2 Elo^-2) used to stabilize small-sample
 // SE/CI projections before a version accumulates enough matches to measure its own empirical slope.
 export const MATCH_INFO_PRIOR = 1 / (154 * 154);
@@ -2057,6 +2123,7 @@ export interface PrecisionRolloutAgent {
   matches: number;
   rankedAt?: number;
   isAnchor?: boolean;
+  retired?: boolean;
 }
 
 export interface PrecisionRolloutLadder {
@@ -2070,6 +2137,8 @@ export interface PrecisionRolloutLadder {
   unplayable?: boolean;
   agents: readonly PrecisionRolloutAgent[];
   pairMatches: ReadonlyArray<{i: number; j: number; matches: number}>;
+  covariance?: Float64Array;
+  degree?: Float64Array;
 }
 
 export interface LadderSettlingEta {
@@ -2420,10 +2489,19 @@ interface SimRolloutLadder {
   tracked: boolean;
   done: boolean;
   k: number;
+  activeIndices: number[];
   theta: Float64Array;
   sigma: Float64Array;
   varArr: Float64Array;
   tau: Float64Array;
+  cov?: Float64Array;
+  unpinnedCov?: Float64Array;
+  degree?: Float64Array;
+  hasPlayed?: Uint8Array;
+  playedCount: number;
+  uScratch?: Float64Array;
+  seScratch?: Float64Array;
+  swScratch?: Float64Array;
   matches: Int32Array;
   ranked: Uint8Array;
   initProvisionalCount: number;
@@ -2449,9 +2527,11 @@ interface SimRolloutLadder {
 function refreshRolloutTopPair(sim: SimRolloutLadder, exploit: number): void {
   const {
     k,
+    activeIndices,
     theta,
     sigma,
     varArr,
+    cov,
     matches,
     ranked,
     pairMatches,
@@ -2461,33 +2541,40 @@ function refreshRolloutTopPair(sim: SimRolloutLadder, exploit: number): void {
     ucbRank,
     topW,
   } = sim;
+  const kActive = activeIndices.length;
   const isSettling = sim.ladder.status === 'settling';
   ucbIdx.sort((a, b) => (theta[b] + 1.5 * sigma[b]) - (theta[a] + 1.5 * sigma[a]) || a - b);
   let hasPlayed = false;
-  for (let r = 0; r < k; r++) {
+  for (let r = 0; r < kActive; r++) {
     const idx = ucbIdx[r];
     ucbRank[idx] = r;
     if (matches[idx] > 0) hasPlayed = true;
   }
-  const rankSpan = Math.max(12, k - 1);
-  for (let i = 0; i < k; i++) {
+  const rankSpan = Math.max(12, kActive - 1);
+  for (let a = 0; a < kActive; a++) {
+    const i = activeIndices[a];
     const q = Math.min(rank[i], ucbRank[i]) / rankSpan;
     topW[i] = (1 - exploit) + exploit * 4.0 * Math.exp(-3.5 * q);
   }
   let bestScore = -1;
   let bi = -1;
   let bj = -1;
-  for (let i = 0; i < k; i++) {
+  for (let a = 0; a < kActive; a++) {
+    const i = activeIndices[a];
     const wi = topW[i];
     const vi = varArr[i];
     const mi0 = matches[i] === 0;
     const siRanked = isSettling && ranked[i] === 1;
     const row = i * k;
-    for (let j = i + 1; j < k; j++) {
+    for (let b = a + 1; b < kActive; b++) {
+      const j = activeIndices[b];
       if (hasPlayed && mi0 && matches[j] === 0) continue;
       if (siRanked && ranked[j] === 1) continue;
       const vij = vMat[row + j];
-      const info = 0.5 * Math.log(1 + vij * (vi + varArr[j]));
+      const varDiff = cov
+        ? Math.max(1e-12, cov[row + i] + cov[j * k + j] - 2 * cov[row + j])
+        : vi + varArr[j];
+      const info = 0.5 * Math.log(1 + vij * varDiff);
       const score = (info * Math.sqrt(wi * topW[j])) / (1 + 0.15 * pairMatches[row + j]);
       if (score > bestScore) {
         bestScore = score;
@@ -2501,14 +2588,15 @@ function refreshRolloutTopPair(sim: SimRolloutLadder, exploit: number): void {
   sim.bestScore = bestScore;
 }
 
-// Fast diagonal-precision cross-ladder matchmaking rollout for Elo convergence and settling ETAs.
+// Cross-ladder expected-Fisher matchmaking rollout for Elo convergence and settling ETAs.
 //
 // Assumes fixed expected ratings (`theta`), no synthetic future entrants/re-uploads, and simulates
 // the real active-learning scheduler (`info * sqrt(w_i w_j) * repeat * aging` with `4K` starvation
-// and the settling-ladder ranked-vs-ranked guard) across all playable ladders in one pass. Uses
-// the O(1) marginal precision update `dTau_i = (k/(k-1)) * v_ij / (1 + ((k-2)/(k-1)) * v_ij *
-// sigma_j^2)`, which matches `computeEffectiveEloStd` leave-one-out gauge scaling across small
-// (`k=2` exact) and large fields without O(M^2) covariance matrix updates.
+// and the settling-ladder ranked-vs-ranked guard) across all playable ladders in one pass. When
+// `ladder.covariance` is supplied, uses exact gauge-unpinned Sherman-Morrison covariance updates
+// and `computeEffectiveEloStd` over the full graph (including retired entries) with cached `vMat`;
+// otherwise falls back to the O(1) diagonal precision update for synthetic callers without a
+// full covariance matrix.
 export function projectArenaPrecisionReport(
   opts: ArenaPrecisionRolloutOptions
 ): ArenaPrecisionReport {
@@ -2531,27 +2619,32 @@ export function projectArenaPrecisionReport(
 
   for (const ladder of ladders) {
     const isTarget = !targetLadderIds || targetLadderIds.has(ladder.id);
-    const distinctAgents = new Set<number>();
-    for (const a of ladder.agents) distinctAgents.add(a.agentId);
-    const minNeeded = ladder.status === 'settling' ? 2 : Math.max(2, ladder.minAgents);
     const k = ladder.agents.length;
-
+    const activeIndices: number[] = [];
+    const distinctAgents = new Set<number>();
     let provisionalCount = 0;
-    for (const a of ladder.agents) {
+    for (let i = 0; i < k; i++) {
+      const a = ladder.agents[i];
+      if (a.retired) continue;
+      activeIndices.push(i);
+      distinctAgents.add(a.agentId);
       const isRanked = a.rankedAt !== undefined || a.se <= RANKED_MAX_SE;
       if (!isRanked) provisionalCount++;
     }
+    const kActive = activeIndices.length;
+    const minNeeded = ladder.status === 'settling' ? 2 : Math.max(2, ladder.minAgents);
 
     const playable =
       !ladder.unplayable &&
-      k >= 2 &&
+      kActive >= 2 &&
       distinctAgents.size >= minNeeded &&
       !(ladder.status === 'settling' && provisionalCount === 0);
 
     if (!playable) {
       if (isTarget) {
         const byVer = new Map<number, EloPrecisionProjection>();
-        for (const a of ladder.agents) {
+        for (const idx of activeIndices) {
+          const a = ladder.agents[idx];
           byVer.set(
             a.versionId,
             projectEloPrecision({
@@ -2596,7 +2689,7 @@ export function projectArenaPrecisionReport(
       const isRanked = a.rankedAt !== undefined || a.se <= RANKED_MAX_SE;
       ranked[i] = isRanked ? 1 : 0;
 
-      if (isTarget && !a.isAnchor && mode === 'full') {
+      if (isTarget && !a.retired && !a.isAnchor && mode === 'full') {
         const spec = opts.targets ?? defaultPrecisionTargets(isRanked);
         const reached: Array<{matchesNeeded: number; estimatedDays?: number} | undefined> =
           new Array(spec.length);
@@ -2640,21 +2733,60 @@ export function projectArenaPrecisionReport(
       }
     }
 
-    const byTheta = Array.from({length: k}, (_, i) => i).sort(
-      (a, b) => theta[b] - theta[a] || a - b
-    );
+    let cov: Float64Array | undefined;
+    let unpinnedCov: Float64Array | undefined;
+    let degree: Float64Array | undefined;
+    let hasPlayed: Uint8Array | undefined;
+    let playedCount = 0;
+    let uScratch: Float64Array | undefined;
+    let seScratch: Float64Array | undefined;
+    let swScratch: Float64Array | undefined;
+    if (ladder.covariance?.length === k * k) {
+      cov = new Float64Array(ladder.covariance);
+      unpinnedCov = new Float64Array(k * k);
+      hasPlayed = new Uint8Array(k);
+      for (let i = 0; i < k; i++) {
+        if (matches[i] > 0) {
+          hasPlayed[i] = 1;
+          playedCount++;
+        }
+      }
+      writeGaugeAdjustedCovariance(cov, unpinnedCov, k, hasPlayed, gaugeShift(playedCount));
+      if (ladder.degree?.length === k) {
+        degree = new Float64Array(ladder.degree);
+      } else {
+        degree = new Float64Array(k);
+        for (let i = 0; i < k; i++) {
+          for (let j = i + 1; j < k; j++) {
+            const n = pairMatches[i * k + j];
+            if (n <= 0) continue;
+            const w = n * vMat[i * k + j];
+            degree[i] += w;
+            degree[j] += w;
+          }
+        }
+      }
+      uScratch = new Float64Array(k);
+      seScratch = new Float64Array(k);
+      swScratch = new Float64Array(k);
+    }
+
+    const byTheta = activeIndices.slice().sort((a, b) => theta[b] - theta[a] || a - b);
     const rank = new Int32Array(k);
-    for (let r = 0; r < k; r++) rank[byTheta[r]] = r;
+    for (let r = 0; r < kActive; r++) rank[byTheta[r]] = r;
 
     const sim: SimRolloutLadder = {
       ladder,
       tracked: isTarget,
       done: false,
       k,
+      activeIndices,
       theta,
       sigma,
       varArr,
       tau,
+      ...(cov ? {cov, unpinnedCov, degree, hasPlayed, uScratch, seScratch, swScratch} : {}),
+      playedCount,
       matches,
       ranked,
       initProvisionalCount: provisionalCount,
@@ -2663,11 +2795,11 @@ export function projectArenaPrecisionReport(
       pairMatches,
       vMat,
       rank,
-      ucbIdx: Array.from({length: k}, (_, i) => i),
+      ucbIdx: activeIndices.slice(),
       ucbRank: new Int32Array(k),
       topW: new Float64Array(k),
-      cliqueScale: k / (k - 1),
-      oppScale: (k - 2) / (k - 1),
+      cliqueScale: kActive / (kActive - 1),
+      oppScale: (kActive - 2) / (kActive - 1),
       lastMatchNumber: ladder.lastMatchNumber,
       bestI: -1,
       bestJ: -1,
@@ -2735,15 +2867,48 @@ export function projectArenaPrecisionReport(
     const j = chosen.bestJ;
     const k = chosen.k;
     const vij = chosen.vMat[i * k + j];
-    const varI = chosen.varArr[i];
-    const varJ = chosen.varArr[j];
 
-    chosen.tau[i] += chosen.cliqueScale * (vij / (1 + chosen.oppScale * vij * varJ));
-    chosen.tau[j] += chosen.cliqueScale * (vij / (1 + chosen.oppScale * vij * varI));
-    chosen.varArr[i] = 1 / chosen.tau[i];
-    chosen.varArr[j] = 1 / chosen.tau[j];
-    chosen.sigma[i] = Math.sqrt(chosen.varArr[i]);
-    chosen.sigma[j] = Math.sqrt(chosen.varArr[j]);
+    if (chosen.cov && chosen.unpinnedCov && chosen.degree && chosen.hasPlayed) {
+      applyExpectedFisherCovarianceUpdate(chosen.unpinnedCov, k, i, j, vij, chosen.uScratch);
+      if (!chosen.hasPlayed[i]) {
+        chosen.hasPlayed[i] = 1;
+        chosen.playedCount++;
+      }
+      if (!chosen.hasPlayed[j]) {
+        chosen.hasPlayed[j] = 1;
+        chosen.playedCount++;
+      }
+      chosen.degree[i] += vij;
+      chosen.degree[j] += vij;
+      writeGaugeAdjustedCovariance(
+        chosen.unpinnedCov,
+        chosen.cov,
+        k,
+        chosen.hasPlayed,
+        -gaugeShift(chosen.playedCount)
+      );
+      const nextStd = computeEffectiveEloStd(
+        chosen.cov,
+        chosen.degree,
+        k,
+        chosen.seScratch,
+        chosen.swScratch
+      );
+      for (let m = 0; m < k; m++) {
+        const s = nextStd[m] / ELO_SCALE;
+        chosen.sigma[m] = s;
+        chosen.varArr[m] = s * s;
+      }
+    } else {
+      const varI = chosen.varArr[i];
+      const varJ = chosen.varArr[j];
+      chosen.tau[i] += chosen.cliqueScale * (vij / (1 + chosen.oppScale * vij * varJ));
+      chosen.tau[j] += chosen.cliqueScale * (vij / (1 + chosen.oppScale * vij * varI));
+      chosen.varArr[i] = 1 / chosen.tau[i];
+      chosen.varArr[j] = 1 / chosen.tau[j];
+      chosen.sigma[i] = Math.sqrt(chosen.varArr[i]);
+      chosen.sigma[j] = Math.sqrt(chosen.varArr[j]);
+    }
     chosen.matches[i] += 1;
     chosen.matches[j] += 1;
     chosen.pairMatches[i * k + j] += 1;
@@ -2751,6 +2916,14 @@ export function projectArenaPrecisionReport(
     chosen.ladderMatchesPlayed += 1;
 
     const daysNow = hasClock ? elapsedSeconds / 86400 : 0;
+    if (chosen.cov) {
+      for (const idx of chosen.activeIndices) {
+        if (!chosen.ranked[idx] && chosen.sigma[idx] * ELO_SCALE <= RANKED_MAX_SE) {
+          chosen.ranked[idx] = 1;
+          chosen.provisionalCount--;
+        }
+      }
+    }
     for (const idx of [i, j]) {
       const curSe = chosen.sigma[idx] * ELO_SCALE;
       const curMatches = chosen.matches[idx];
@@ -2812,7 +2985,7 @@ export function projectArenaPrecisionReport(
         // entrants.
         let sumExtra = 0;
         let maxExtra = 0;
-        for (let i = 0; i < sim.k; i++) {
+        for (const i of sim.activeIndices) {
           if (sim.ranked[i] === 1) continue;
           const curSe = sim.sigma[i] * ELO_SCALE;
           const info = estimateMatchInfoPerMatch(sim.matches[i], curSe);

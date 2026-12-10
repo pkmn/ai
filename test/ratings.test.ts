@@ -1862,6 +1862,92 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
     expect(Math.abs(a1.matchesPerDay! - a2.matchesPerDay!) / a1.matchesPerDay!).toBeLessThan(0.25);
   });
 
+  test('computeIndexedCovariance matches computeLadderRatings covariance at MAP Elo', () => {
+    const pairs: ratings.PairMatchCounts[] = [
+      {i: 0, j: 1, ww: 12, wt: 1, split: 14, tl: 0, ll: 6},
+      {i: 0, j: 2, ww: 15, wt: 0, split: 10, tl: 1, ll: 4},
+      {i: 1, j: 2, ww: 8, wt: 0, split: 12, tl: 0, ll: 9},
+      {i: 0, j: 3, ww: 4, wt: 0, split: 6, tl: 0, ll: 5},
+    ];
+    const solved = ratings.computeLadderRatings(4, pairs, {anchorIndex: 0});
+    const entries = [0, 1, 2, 3].map(i => ({versionId: 10 + i, elo: solved.elo[i]}));
+    const indexedPairs: ratings.IndexedPairAggregate[] = pairs.map(p => ({
+      lowVersionId: 10 + p.i,
+      highVersionId: 10 + p.j,
+      ww: p.ww,
+      wt: p.wt,
+      split: p.split,
+      tl: p.tl,
+      ll: p.ll,
+    }));
+    const covRes = ratings.computeIndexedCovariance(entries, indexedPairs, {
+      sigmaTau: solved.sigmaTau,
+      tieKappa: solved.tieKappa,
+    });
+    for (let i = 0; i < solved.covariance.length; i++) {
+      expect(covRes.covariance[i]).toBeCloseTo(solved.covariance[i], 10);
+    }
+    for (let i = 0; i < solved.degree.length; i++) {
+      expect(covRes.degree[i]).toBeCloseTo(solved.degree[i], 10);
+    }
+  });
+
+  test('projectArenaPrecisionReport keeps retired entries in covariance unscheduled', () => {
+    const now = 1_762_800_000;
+    const pairs: ratings.PairMatchCounts[] = [
+      {i: 0, j: 1, ww: 14, wt: 0, split: 20, tl: 0, ll: 10},
+      {i: 0, j: 2, ww: 12, wt: 0, split: 18, tl: 0, ll: 14},
+      {i: 1, j: 2, ww: 10, wt: 0, split: 22, tl: 0, ll: 12},
+      // Retired version 3 played 15 matches in the historical graph.
+      {i: 0, j: 3, ww: 4, wt: 0, split: 7, tl: 0, ll: 4},
+    ];
+    const solved = ratings.computeLadderRatings(4, pairs, {anchorIndex: 0});
+    const report = ratings.projectArenaPrecisionReport({
+      ladders: [{
+        id: 'rby',
+        status: 'active',
+        minAgents: 2,
+        lastMatchNumber: 150,
+        secondsPerMatch: 600,
+        sigmaTau: solved.sigmaTau,
+        tieKappa: solved.tieKappa,
+        covariance: solved.covariance,
+        degree: solved.degree,
+        agents: [
+          {
+            versionId: 1, agentId: 1, elo: solved.elo[0], se: solved.eloStd[0],
+            matches: 103, rankedAt: now - 86400, isAnchor: true,
+          },
+          {
+            versionId: 2, agentId: 2, elo: solved.elo[1], se: solved.eloStd[1],
+            matches: 88, rankedAt: now - 86400,
+          },
+          {
+            versionId: 3, agentId: 3, elo: solved.elo[2], se: solved.eloStd[2],
+            matches: 88, rankedAt: now - 86400,
+          },
+          {
+            versionId: 4, agentId: 4, elo: solved.elo[3], se: solved.eloStd[3],
+            matches: 15, retired: true,
+          },
+        ],
+        pairMatches: pairs.map(p => ({
+          i: p.i, j: p.j, matches: p.ww + p.wt + p.split + p.tl + p.ll,
+        })),
+      }],
+      globalMatchCount: 150,
+      nowSeconds: now,
+    });
+    const byVer = report.versions.get('rby')!;
+    expect(byVer.has(4)).toBe(false);
+    expect(byVer.has(2)).toBe(true);
+    expect(byVer.has(3)).toBe(true);
+    const p2 = byVer.get(2)!;
+    const t30 = p2.targets.find(t => t.ci95 === 30)!;
+    expect(t30.matchesNeeded).toBeGreaterThan(0);
+    expect(t30.estimatedDays).toBeGreaterThan(0);
+  });
+
   const buildSettlingGuardState = (): ratings.LadderMatchState => ({
     id: 'vgc-old',
     activeAgentIndices: [0, 1, 2, 3],
