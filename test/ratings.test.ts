@@ -1828,6 +1828,40 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
     expect(evalProv.estimatedAt).toBeUndefined();
   });
 
+  test('projectArenaEloPrecision ignores sub-day 1-match milestones for matchesPerDay', () => {
+    const now = 1_762_800_000;
+    const projected = ratings.projectArenaEloPrecision({
+      ladders: [{
+        id: 'vgc',
+        status: 'active',
+        minAgents: 2,
+        lastMatchNumber: 100,
+        secondsPerMatch: 600,
+        agents: [
+          // Just 1 match away from ±40 (SE ~ 20.41): discrete wait phase must not spike ~/d.
+          {versionId: 1, agentId: 1, elo: 1620, se: 20.5, matches: 140, rankedAt: now - 5 * 86400},
+          {versionId: 2, agentId: 2, elo: 1610, se: 20.55, matches: 140, rankedAt: now - 5 * 86400},
+          {versionId: 3, agentId: 3, elo: 1580, se: 20.6, matches: 140, rankedAt: now - 5 * 86400},
+          {versionId: 4, agentId: 4, elo: 1550, se: 20.7, matches: 140, rankedAt: now - 5 * 86400},
+          {versionId: 5, agentId: 5, elo: 1500, se: 21.0, matches: 140, rankedAt: now - 5 * 86400},
+          {versionId: 6, agentId: 6, elo: 1480, se: 21.2, matches: 140, rankedAt: now - 5 * 86400},
+        ],
+        pairMatches: [],
+      }],
+      globalMatchCount: 100,
+      nowSeconds: now,
+    });
+    const byVer = projected.get('vgc')!;
+    const a1 = byVer.get(1)!;
+    const a2 = byVer.get(2)!;
+    // Ladder runs 144 matches/day (288 agent-matches/day across 6 entrants => ~48/d average).
+    // Neither 1-match-away entrant should spike to 100+/d or collapse to <20/d.
+    expect(a1.targets.find(t => t.ci95 === 40)!.matchesNeeded).toBeLessThan(10);
+    expect(a1.matchesPerDay!).toBeGreaterThan(30);
+    expect(a1.matchesPerDay!).toBeLessThan(80);
+    expect(Math.abs(a1.matchesPerDay! - a2.matchesPerDay!) / a1.matchesPerDay!).toBeLessThan(0.25);
+  });
+
   const buildSettlingGuardState = (): ratings.LadderMatchState => ({
     id: 'vgc-old',
     activeAgentIndices: [0, 1, 2, 3],

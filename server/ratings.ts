@@ -2135,6 +2135,8 @@ export function projectMatchesForCi95(
 const ROLLOUT_MAX_STEPS = 4000;
 const ROLLOUT_MAX_DAYS = 365;
 const ROLLOUT_MIN_RATE_SAMPLE_MATCHES = 8;
+const ROLLOUT_MIN_RATE_HORIZON_MATCHES = 10;
+const ROLLOUT_MIN_RATE_HORIZON_DAYS = 1;
 
 function defaultPrecisionTargets(ranked: boolean): readonly PrecisionTarget[] {
   return ranked
@@ -2948,12 +2950,30 @@ export function projectArenaPrecisionReport(
         }
       }
 
-      const primaryRow = !tr.initRanked && rankedRow && rankedRow.matchesNeeded > 0
+      const isStableRateRow = (
+        t: PrecisionProjectionRow | undefined
+      ): t is PrecisionProjectionRow =>
+        t !== undefined &&
+        t.matchesNeeded > 0 &&
+        t.estimatedDays !== undefined &&
+        t.estimatedDays > 0 &&
+        (
+          t.matchesNeeded >= ROLLOUT_MIN_RATE_HORIZON_MATCHES ||
+          t.estimatedDays >= ROLLOUT_MIN_RATE_HORIZON_DAYS
+        );
+      const stableRow = !tr.initRanked && isStableRateRow(rankedRow)
+        ? rankedRow
+        : targets.find(isStableRateRow);
+      const fallbackRow = !tr.initRanked && rankedRow && rankedRow.matchesNeeded > 0
         ? rankedRow
         : targets.find(t => t.matchesNeeded > 0 && t.estimatedDays !== undefined);
-      const matchesPerDay = primaryRow?.estimatedDays && primaryRow.estimatedDays > 0
-        ? primaryRow.matchesNeeded / primaryRow.estimatedDays
-        : tailMatchesPerDay;
+      const matchesPerDay = stableRow?.estimatedDays
+        ? stableRow.matchesNeeded / stableRow.estimatedDays
+        : tailMatchesPerDay !== undefined
+          ? tailMatchesPerDay
+          : fallbackRow?.estimatedDays && fallbackRow.estimatedDays > 0
+            ? fallbackRow.matchesNeeded / fallbackRow.estimatedDays
+            : undefined;
 
       // Compact monotonic SE curve for client-side custom ±CI interpolation (~10–20 knots).
       const curve: PrecisionCurvePoint[] = [
