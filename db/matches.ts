@@ -1770,12 +1770,23 @@ export function getArenaThroughputStats(
     return {totalMatchesPerDay: 0, secondsPerMatchByLadder};
   }
 
-  const firstRow = db.prepare(
-    'SELECT MIN(completed_at) AS first_at FROM matches'
-  ).get() as {first_at: number | null} | undefined;
-  const arenaFirstAt = firstRow?.first_at ?? earliest7d ?? nowSeconds;
-  const spanDays = Math.max(1, Math.min(7, (nowSeconds - arenaFirstAt) / 86400));
-  const spanSeconds = spanDays * 86400;
+  const firstRow = db.prepare(`
+    SELECT MIN(
+      CASE
+        WHEN started_at IS NOT NULL AND started_at < completed_at
+          THEN CAST(started_at AS REAL)
+        ELSE completed_at - (${SQL_MATCH_WALL_SECONDS})
+      END
+    ) AS first_started_at
+    FROM matches
+  `).get() as {first_started_at: number | null} | undefined;
+  const arenaFirstStartedAt = firstRow?.first_started_at ?? earliest7d ?? nowSeconds;
+  // Bound elapsed time to the 7-day window without artificially inflating sub-24h cold-start spans
+  // (clamping to 1 day would blow up `dutyFactor = spanSeconds / totalWallSeconds7d` by 10-30x on
+  // day 1). Flooring at `totalWallSeconds7d` prevents dutyFactor < 1 from clock skew.
+  const elapsedSeconds = Math.min(7 * 86400, Math.max(0, nowSeconds - arenaFirstStartedAt));
+  const spanSeconds = Math.max(1, totalWallSeconds7d, elapsedSeconds);
+  const spanDays = spanSeconds / 86400;
   const totalMatchesPerDay = totalMatches7d / spanDays;
   const fallbackSecondsPerMatch = spanSeconds / totalMatches7d;
   const hasWall = totalWallSeconds7d > 0;
