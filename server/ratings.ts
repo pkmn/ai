@@ -1989,22 +1989,20 @@ export function solveIndexedRatings(
   };
 }
 
-// Fast fixed-theta MAP estimation of `(sigmaTau, tieKappa)` from DB-stored ratings + pair counts.
-export function estimateIndexedParams(
+function indexEntriesAndPairs(
   entries: ReadonlyArray<{versionId: number; elo: number}>,
   pairs: readonly IndexedPairAggregate[]
-): {sigmaTau: number; tieKappa: number} {
-  if (entries.length === 0 || pairs.length === 0) return {sigmaTau: 0, tieKappa: 0};
-  const indexByVer = new Map<number, number>();
+): {theta: Float64Array; indexedPairs: PairMatchCounts[]} {
+  const indexByVersion = new Map<number, number>();
   const theta = new Float64Array(entries.length);
   for (let i = 0; i < entries.length; i++) {
-    indexByVer.set(entries[i].versionId, i);
+    indexByVersion.set(entries[i].versionId, i);
     theta[i] = (entries[i].elo - 1500) / ELO_SCALE;
   }
   const indexedPairs: PairMatchCounts[] = [];
   for (const p of pairs) {
-    const idxLow = indexByVer.get(p.lowVersionId);
-    const idxHigh = indexByVer.get(p.highVersionId);
+    const idxLow = indexByVersion.get(p.lowVersionId);
+    const idxHigh = indexByVersion.get(p.highVersionId);
     if (idxLow === undefined || idxHigh === undefined || idxLow === idxHigh) continue;
     if (p.ww + p.wt + p.split + p.tl + p.ll === 0) continue;
     indexedPairs.push({
@@ -2017,6 +2015,16 @@ export function estimateIndexedParams(
       ll: p.ll,
     });
   }
+  return {theta, indexedPairs};
+}
+
+// Fast fixed-theta MAP estimation of `(sigmaTau, tieKappa)` from DB-stored ratings + pair counts.
+export function estimateIndexedParams(
+  entries: ReadonlyArray<{versionId: number; elo: number}>,
+  pairs: readonly IndexedPairAggregate[]
+): {sigmaTau: number; tieKappa: number} {
+  if (entries.length === 0 || pairs.length === 0) return {sigmaTau: 0, tieKappa: 0};
+  const {theta, indexedPairs} = indexEntriesAndPairs(entries, pairs);
   return estimateParamsAtTheta(indexedPairs, theta);
 }
 
@@ -2036,28 +2044,7 @@ export function computeIndexedCovariance(
       tieKappa: 0,
     };
   }
-  const indexByVer = new Map<number, number>();
-  const theta = new Float64Array(M);
-  for (let i = 0; i < M; i++) {
-    indexByVer.set(entries[i].versionId, i);
-    theta[i] = (entries[i].elo - 1500) / ELO_SCALE;
-  }
-  const indexedPairs: PairMatchCounts[] = [];
-  for (const p of pairs) {
-    const idxLow = indexByVer.get(p.lowVersionId);
-    const idxHigh = indexByVer.get(p.highVersionId);
-    if (idxLow === undefined || idxHigh === undefined || idxLow === idxHigh) continue;
-    if (p.ww + p.wt + p.split + p.tl + p.ll === 0) continue;
-    indexedPairs.push({
-      i: idxLow,
-      j: idxHigh,
-      ww: p.ww,
-      wt: p.wt,
-      split: p.split,
-      tl: p.tl,
-      ll: p.ll,
-    });
-  }
+  const {theta, indexedPairs} = indexEntriesAndPairs(entries, pairs);
   const {sigmaTau, tieKappa} = params ?? estimateParamsAtTheta(indexedPairs, theta);
   const cTau = new Float64Array(QUAD_HALF_POINTS);
   const cHalf = new Float64Array(QUAD_HALF_POINTS);
