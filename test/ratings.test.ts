@@ -2003,6 +2003,58 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
     );
   });
 
+  test('projectArenaPrecisionReport records milestones crossed indirectly via covariance', () => {
+    const now = 1_762_800_000;
+    // Two tight pairs (0-1, 2-3) linked by a thin bridge (1-3) and 2 direct games (0-2):
+    // entrants 0 and 2 start provisional (~30.57 SE). Match 1 pairs 0 vs 2; Match 2 pairs 2 vs 1,
+    // indirectly pulling bystander 0 below SE <= 30 and completing settling on that same match.
+    const pairs: ratings.PairMatchCounts[] = [
+      {i: 0, j: 1, ww: 60, wt: 0, split: 0, tl: 0, ll: 60},
+      {i: 2, j: 3, ww: 60, wt: 0, split: 0, tl: 0, ll: 60},
+      {i: 1, j: 3, ww: 15, wt: 0, split: 0, tl: 0, ll: 15},
+      {i: 0, j: 2, ww: 1, wt: 0, split: 0, tl: 0, ll: 1},
+    ];
+    const solved = ratings.computeLadderRatings(4, pairs);
+    expect(solved.eloStd[0]).toBeGreaterThan(ratings.RANKED_MAX_SE);
+    expect(solved.eloStd[2]).toBeGreaterThan(ratings.RANKED_MAX_SE);
+
+    const report = ratings.projectArenaPrecisionReport({
+      ladders: [{
+        id: 'settle-indirect',
+        status: 'settling',
+        minAgents: 2,
+        lastMatchNumber: 50,
+        secondsPerMatch: 600,
+        sigmaTau: solved.sigmaTau,
+        tieKappa: solved.tieKappa,
+        covariance: solved.covariance,
+        degree: solved.degree,
+        agents: [0, 1, 2, 3].map(i => ({
+          versionId: i + 1,
+          agentId: i + 1,
+          elo: solved.elo[i],
+          se: solved.eloStd[i],
+          matches: i === 0 || i === 2 ? 122 : 150,
+          ...(i === 1 || i === 3 ? {rankedAt: now - 86400} : {}),
+        })),
+        pairMatches: pairs.map(p => ({i: p.i, j: p.j, matches: p.ww + p.ll})),
+      }],
+      globalMatchCount: 50,
+      nowSeconds: now,
+    });
+
+    const settle = report.settling.get('settle-indirect')!;
+    const v1 = report.versions.get('settle-indirect')!.get(1)!;
+    const v3 = report.versions.get('settle-indirect')!.get(3)!;
+    expect(settle.matchesRemaining).toBe(2);
+    expect(settle.estimatedAt).toBe(now + 1200);
+    // Bystander v1 played only match 1 (1 own match), then crossed Ranked on match 2 indirectly.
+    expect(v1.rankedMatchesNeeded).toBe(1);
+    expect(v1.rankedAt).toBe(settle.estimatedAt);
+    expect(v3.rankedMatchesNeeded).toBe(2);
+    expect(v3.rankedAt).toBe(settle.estimatedAt);
+  });
+
   test('projectArenaEloPrecision scales ETA by per-version secondsPerMatch during bursts', () => {
     const now = 1_762_800_000;
     const run = (newcomerSec: number) => ratings.projectArenaEloPrecision({

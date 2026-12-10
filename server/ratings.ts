@@ -2966,39 +2966,34 @@ export function projectArenaPrecisionReport(
     chosen.ladderMatchesPlayed += 1;
 
     const daysNow = hasClock ? elapsedSeconds / 86400 : 0;
-    if (chosen.cov) {
-      for (const idx of chosen.activeIndices) {
-        if (!chosen.ranked[idx] && chosen.sigma[idx] * ELO_SCALE <= RANKED_MAX_SE) {
-          chosen.ranked[idx] = 1;
-          chosen.provisionalCount--;
-        }
-      }
-    }
-    for (const idx of [i, j]) {
+    const touched = chosen.cov ? chosen.activeIndices : [i, j];
+    for (const idx of touched) {
       const curSe = chosen.sigma[idx] * ELO_SCALE;
-      const curMatches = chosen.matches[idx];
       if (!chosen.ranked[idx] && curSe <= RANKED_MAX_SE) {
         chosen.ranked[idx] = 1;
         chosen.provisionalCount--;
       }
       const tr = chosen.trackers[idx];
-      if (tr) {
-        const added = curMatches - tr.initMatches;
-        const sampleIndex = tr.history.length;
+      if (!tr) continue;
+      const isParticipant = idx === i || idx === j;
+      const added = chosen.matches[idx] - tr.initMatches;
+      let sampleIndex: number | undefined;
+      if (isParticipant) {
+        sampleIndex = tr.history.length;
         tr.history.push({se: curSe, added, days: daysNow});
-        if (tr.pendingTargets > 0) {
-          for (let t = 0; t < tr.spec.length; t++) {
-            if (tr.reached[t] !== undefined) continue;
-            const target = tr.spec[t];
-            const targetSe = target.targetSe ?? target.ci95 / 1.96;
-            if (curSe <= targetSe) {
-              tr.reached[t] = {
-                matchesNeeded: added,
-                ...(hasClock ? {estimatedDays: daysNow} : {}),
-              };
-              tr.pendingTargets--;
-              tr.milestoneFlags.add(sampleIndex);
-            }
+      }
+      if (tr.pendingTargets > 0) {
+        for (let t = 0; t < tr.spec.length; t++) {
+          if (tr.reached[t] !== undefined) continue;
+          const target = tr.spec[t];
+          const targetSe = target.targetSe ?? target.ci95 / 1.96;
+          if (curSe <= targetSe) {
+            tr.reached[t] = {
+              matchesNeeded: added,
+              ...(hasClock ? {estimatedDays: daysNow} : {}),
+            };
+            tr.pendingTargets--;
+            if (sampleIndex !== undefined) tr.milestoneFlags.add(sampleIndex);
           }
         }
       }
@@ -3110,7 +3105,8 @@ export function projectArenaPrecisionReport(
         const targetSe = t.targetSe ?? t.ci95 / 1.96;
         const hit = tr.reached[idx];
         if (hit !== undefined) {
-          const estimatedAt = hit.estimatedDays !== undefined && hit.matchesNeeded > 0
+          const estimatedAt = hit.estimatedDays !== undefined &&
+            (hit.matchesNeeded > 0 || hit.estimatedDays > 0)
             ? nowSeconds + Math.round(hit.estimatedDays * 86400)
             : undefined;
           return {
