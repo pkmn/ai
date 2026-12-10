@@ -1740,7 +1740,13 @@ export function getArenaThroughputStats(
       ladder_id,
       COUNT(*) AS cnt,
       COALESCE(SUM(${SQL_MATCH_WALL_SECONDS}), 0) AS wall_seconds,
-      MIN(completed_at) AS first_7d
+      MIN(
+        CASE
+          WHEN started_at IS NOT NULL AND started_at < completed_at
+            THEN CAST(started_at AS REAL)
+          ELSE completed_at - (${SQL_MATCH_WALL_SECONDS})
+        END
+      ) AS first_started_at
     FROM matches
     WHERE completed_at >= ?
     GROUP BY ladder_id
@@ -1748,12 +1754,12 @@ export function getArenaThroughputStats(
     ladder_id: string;
     cnt: number;
     wall_seconds: number;
-    first_7d: number | null;
+    first_started_at: number | null;
   }>;
 
   let totalMatches7d = 0;
   let totalWallSeconds7d = 0;
-  let earliest7d: number | undefined;
+  let earliestStarted7d: number | undefined;
   const byLadder = new Map<string, {count: number; wallSeconds: number}>();
   for (const r of rows) {
     const count = Number(r.cnt ?? 0);
@@ -1761,8 +1767,10 @@ export function getArenaThroughputStats(
     if (count <= 0) continue;
     totalMatches7d += count;
     totalWallSeconds7d += wallSeconds;
-    if (r.first_7d !== null) {
-      earliest7d = earliest7d === undefined ? r.first_7d : Math.min(earliest7d, r.first_7d);
+    if (r.first_started_at !== null) {
+      earliestStarted7d = earliestStarted7d === undefined
+        ? r.first_started_at
+        : Math.min(earliestStarted7d, r.first_started_at);
     }
     byLadder.set(r.ladder_id, {count, wallSeconds});
   }
@@ -1773,21 +1781,18 @@ export function getArenaThroughputStats(
     return {totalMatchesPerDay: 0, secondsPerMatchByLadder, secondsPerMatchByVersion};
   }
 
-  const firstRow = db.prepare(`
-    SELECT MIN(
-      CASE
-        WHEN started_at IS NOT NULL AND started_at < completed_at
-          THEN CAST(started_at AS REAL)
-        ELSE completed_at - (${SQL_MATCH_WALL_SECONDS})
-      END
-    ) AS first_started_at
-    FROM matches
-  `).get() as {first_started_at: number | null} | undefined;
-  const arenaFirstStartedAt = firstRow?.first_started_at ?? earliest7d ?? nowSeconds;
+  // Avoid scanning historical matches once the arena is older than 7 days: any row with
+  // `completed_at < cutoff7d` strictly implies `first_started_at < cutoff7d` (since
+  // `SQL_MATCH_WALL_SECONDS >= 0`), so the elapsed span is capped at the full 7-day window.
+  const hasOlderMatch = db.prepare(
+    'SELECT 1 FROM matches WHERE completed_at < ? LIMIT 1'
+  ).get(cutoff7d) !== undefined;
   // Bound elapsed time to the 7-day window without artificially inflating sub-24h cold-start spans
   // (clamping to 1 day would blow up `dutyFactor = spanSeconds / totalWallSeconds7d` by 10-30x on
   // day 1). Flooring at `totalWallSeconds7d` prevents dutyFactor < 1 from clock skew.
-  const elapsedSeconds = Math.min(7 * 86400, Math.max(0, nowSeconds - arenaFirstStartedAt));
+  const elapsedSeconds = hasOlderMatch
+    ? 7 * 86400
+    : Math.min(7 * 86400, Math.max(0, nowSeconds - (earliestStarted7d ?? nowSeconds)));
   const spanSeconds = Math.max(1, totalWallSeconds7d, elapsedSeconds);
   const spanDays = spanSeconds / 86400;
   const totalMatchesPerDay = totalMatches7d / spanDays;

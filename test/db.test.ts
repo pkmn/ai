@@ -10107,6 +10107,66 @@ describe('ranked gate and Top-K reign invariants', () => {
     }
   });
 
+  test('getArenaThroughputStats caps elapsed span at 7 days when older matches exist', () => {
+    const t0 = 1_760_000_000;
+    const db = new database.Database(':memory:', {now: t0});
+    try {
+      db.syncLadders(undefined, t0);
+      db.syncProjectsFromYaml(
+        '- name: Alpha\n  active: 2026\n  arena: {qualified: true, owners: {al: al.1}}\n' +
+        '- name: Beta\n  active: 2026\n  arena: {qualified: true, owners: {be: be.2}}\n',
+        undefined,
+        t0
+      );
+      const rby = db.getActiveLadderBySlot('rby')!;
+      db.db.prepare("UPDATE ladders SET status = 'active' WHERE id = ?").run(rby.id);
+      const alpha = db.getAgentBySlug('alpha')!;
+      const beta = db.getAgentBySlug('beta')!;
+      db.setAgentLadders('alpha', ['rby'], t0);
+      db.setAgentLadders('beta', ['rby'], t0);
+      const v1 = db.createSubmission({
+        agentId: alpha.id, version: '1.0', package: 'bundle',
+        url: 'https://example.com/a.tar.gz', sha256: 'a'.repeat(64),
+        ladderIds: [rby.id], now: t0,
+      });
+      const v2 = db.createSubmission({
+        agentId: beta.id, version: '1.0', package: 'bundle',
+        url: 'https://example.com/b.tar.gz', sha256: 'b'.repeat(64),
+        ladderIds: [rby.id], now: t0,
+      });
+      db.applySubmissionStatus({versionId: v1.id, smokeStatus: 'passed', now: t0 + 10});
+      db.applySubmissionStatus({versionId: v2.id, smokeStatus: 'passed', now: t0 + 10});
+
+      const rec = (id: string, start: number) => {
+        db.recordCompletedMatch({
+          match: {
+            id, ladderId: rby.id, p1VersionId: v1.id, p2VersionId: v2.id,
+            seed: '1,2,3,4', game1Outcome: 'W', game2Outcome: 'L', category: 'WL',
+            game1Turns: 10, game2Turns: 10, game1EndReason: 'win', game2EndReason: 'win',
+            p1Game1PeakRam: 128, p1Game2PeakRam: 128, p2Game1PeakRam: 128, p2Game2PeakRam: 128,
+            p1Game1BankSeconds: 100, p1Game2BankSeconds: 100,
+            p2Game1BankSeconds: 100, p2Game2BankSeconds: 100,
+            p1Game1MeanTurnMillis: 10, p1Game2MeanTurnMillis: 10,
+            p2Game1MeanTurnMillis: 10, p2Game2MeanTurnMillis: 10,
+            startedAt: start, game1DurationMillis: 300_000, game2DurationMillis: 300_000,
+            completedAt: start + 600,
+          },
+        });
+      };
+      // One historical match 10 days ago, plus 7 recent matches in the last hour.
+      const now = t0 + 10 * 86400;
+      rec('old-0', t0 + 100);
+      for (let i = 0; i < 7; i++) rec(`recent-${i}`, now - 5000 + i * 605);
+
+      const tp = db.getArenaThroughputStats([rby.id], now);
+      // 7 matches over the full 7-day span = 1 match/day (not inflated by the 1-hour recent burst).
+      expect(tp.totalMatchesPerDay).toBeCloseTo(1, 6);
+      expect(tp.fallbackSecondsPerMatch).toBeCloseTo(86400, 3);
+    } finally {
+      db.close();
+    }
+  });
+
   test('getArenaThroughputStats distinguishes slow from fast versions on the same ladder', () => {
     const t0 = 1_760_000_000;
     const db = new database.Database(':memory:', {now: t0});
