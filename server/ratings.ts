@@ -2124,6 +2124,7 @@ export interface PrecisionRolloutAgent {
   rankedAt?: number;
   isAnchor?: boolean;
   retired?: boolean;
+  secondsPerMatch?: number;
 }
 
 export interface PrecisionRolloutLadder {
@@ -2858,14 +2859,21 @@ export function projectArenaPrecisionReport(
     }
     if (!chosen || chosen.bestI < 0 || chosen.bestJ < 0) break;
 
-    if (hasClock) {
-      elapsedSeconds += chosen.ladder.secondsPerMatch!;
-      if (elapsedSeconds > maxElapsedSeconds) break;
-    }
-
     const i = chosen.bestI;
     const j = chosen.bestJ;
     const k = chosen.k;
+
+    if (hasClock) {
+      const lSec = chosen.ladder.secondsPerMatch!;
+      const si = chosen.ladder.agents[i].secondsPerMatch;
+      const sj = chosen.ladder.agents[j].secondsPerMatch;
+      const matchSec = si !== undefined || sj !== undefined
+        ? Math.max(0.25 * lSec, Math.min(3.0 * lSec, (si ?? lSec) + (sj ?? lSec) - lSec))
+        : lSec;
+      elapsedSeconds += matchSec;
+      if (elapsedSeconds > maxElapsedSeconds) break;
+    }
+
     const vij = chosen.vMat[i * k + j];
 
     if (chosen.cov && chosen.unpinnedCov && chosen.degree && chosen.hasPlayed) {

@@ -10107,6 +10107,73 @@ describe('ranked gate and Top-K reign invariants', () => {
     }
   });
 
+  test('getArenaThroughputStats distinguishes slow from fast versions on the same ladder', () => {
+    const t0 = 1_760_000_000;
+    const db = new database.Database(':memory:', {now: t0});
+    try {
+      db.syncLadders(undefined, t0);
+      db.syncProjectsFromYaml(
+        '- name: Alpha\n  active: 2026\n  arena: {qualified: true, owners: {al: al.1}}\n' +
+        '- name: Beta\n  active: 2026\n  arena: {qualified: true, owners: {be: be.2}}\n' +
+        '- name: Gamma\n  active: 2026\n  arena: {qualified: true, owners: {ga: ga.3}}\n',
+        undefined,
+        t0
+      );
+      const rby = db.getActiveLadderBySlot('rby')!;
+      db.db.prepare("UPDATE ladders SET status = 'active' WHERE id = ?").run(rby.id);
+      const alpha = db.getAgentBySlug('alpha')!;
+      const beta = db.getAgentBySlug('beta')!;
+      const gamma = db.getAgentBySlug('gamma')!;
+      db.setAgentLadders('alpha', ['rby'], t0);
+      db.setAgentLadders('beta', ['rby'], t0);
+      db.setAgentLadders('gamma', ['rby'], t0);
+      const mk = (agentId: number, ch: string) => {
+        const v = db.createSubmission({
+          agentId, version: '1.0', package: 'bundle',
+          url: `https://example.com/${ch}.tar.gz`, sha256: ch.repeat(64),
+          ladderIds: [rby.id], now: t0,
+        });
+        db.applySubmissionStatus({versionId: v.id, smokeStatus: 'passed', now: t0 + 10});
+        return v;
+      };
+      const vSlow = mk(alpha.id, 'a');
+      const vMed = mk(beta.id, 'b');
+      const vFast = mk(gamma.id, 'c');
+
+      const rec = (id: string, p1: number, p2: number, wallSec: number, at: number) => {
+        db.recordCompletedMatch({
+          match: {
+            id, ladderId: rby.id, p1VersionId: p1, p2VersionId: p2, seed: '1,2,3,4',
+            game1Outcome: 'W', game2Outcome: 'L', category: 'WL',
+            game1Turns: 10, game2Turns: 10, game1EndReason: 'win', game2EndReason: 'win',
+            p1Game1PeakRam: 128, p1Game2PeakRam: 128, p2Game1PeakRam: 128, p2Game2PeakRam: 128,
+            p1Game1BankSeconds: 100, p1Game2BankSeconds: 100,
+            p2Game1BankSeconds: 100, p2Game2BankSeconds: 100,
+            p1Game1MeanTurnMillis: 10, p1Game2MeanTurnMillis: 10,
+            p2Game1MeanTurnMillis: 10, p2Game2MeanTurnMillis: 10,
+            startedAt: at - wallSec,
+            game1DurationMillis: wallSec * 500, game2DurationMillis: wallSec * 500,
+            completedAt: at,
+          },
+        });
+      };
+      // Alpha vs Beta takes 1200s; Gamma vs Beta takes 300s.
+      for (let i = 0; i < 6; i++) {
+        rec(`slow-${i}`, vSlow.id, vMed.id, 1200, t0 + 2000 + i * 2000);
+        rec(`fast-${i}`, vFast.id, vMed.id, 300, t0 + 3000 + i * 2000);
+      }
+      const tp = db.getArenaThroughputStats([rby.id], t0 + 15000);
+      const byVer = tp.secondsPerMatchByVersion.get(rby.id)!;
+      const slowSec = byVer.get(vSlow.id)!;
+      const fastSec = byVer.get(vFast.id)!;
+      const ladderSec = tp.secondsPerMatchByLadder.get(rby.id)!;
+      expect(slowSec).toBeGreaterThan(ladderSec * 1.25);
+      expect(fastSec).toBeLessThan(ladderSec * 0.75);
+    } finally {
+      db.close();
+    }
+  });
+
   test('getTournamentTeamOutcomes returns only completed rows with non-null teams', () => {
     const t0 = 1_760_000_000;
     const db = new database.Database(':memory:', {now: t0});

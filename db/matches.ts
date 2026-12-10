@@ -1719,14 +1719,16 @@ export interface ArenaThroughputStats {
   totalMatchesPerDay: number;
   fallbackSecondsPerMatch?: number;
   secondsPerMatchByLadder: Map<string, number>;
+  secondsPerMatchByVersion: Map<string, Map<number, number>>;
 }
 
 const WALL_DURATION_PRIOR_MATCHES = 5;
+const VERSION_WALL_PRIOR_MATCHES = 3;
 
-// Measures recent (7-day) arena match throughput and converts per-ladder empirical wall-clock
-// match duration into expected calendar seconds per match (accounting for runner overhead/duty
-// cycle via `spanSeconds / totalWallSeconds7d` and shrinking small-sample ladders toward the
-// arena-wide mean duration).
+// Measures recent (7-day) arena match throughput and converts per-ladder and per-version empirical
+// wall-clock match durations into expected calendar seconds per match (accounting for runner
+// overhead/duty cycle via `spanSeconds / totalWallSeconds7d` and shrinking small samples toward
+// the arena/ladder mean).
 export function getArenaThroughputStats(
   db: DatabaseSync,
   ladderIds: readonly string[],
@@ -1766,8 +1768,9 @@ export function getArenaThroughputStats(
   }
 
   const secondsPerMatchByLadder = new Map<string, number>();
+  const secondsPerMatchByVersion = new Map<string, Map<number, number>>();
   if (totalMatches7d <= 0) {
-    return {totalMatchesPerDay: 0, secondsPerMatchByLadder};
+    return {totalMatchesPerDay: 0, secondsPerMatchByLadder, secondsPerMatchByVersion};
   }
 
   const firstRow = db.prepare(`
@@ -1793,17 +1796,63 @@ export function getArenaThroughputStats(
   const meanWallGlobal = hasWall ? totalWallSeconds7d / totalMatches7d : 0;
   const dutyFactor = hasWall ? spanSeconds / totalWallSeconds7d : 0;
 
+  const meanWallByLadder = new Map<string, number>();
   for (const ladderId of ladderIds) {
     const stats = byLadder.get(ladderId);
     if (hasWall && stats && stats.wallSeconds > 0) {
       const meanWall =
         (stats.wallSeconds + WALL_DURATION_PRIOR_MATCHES * meanWallGlobal) /
         (stats.count + WALL_DURATION_PRIOR_MATCHES);
+      meanWallByLadder.set(ladderId, meanWall);
       secondsPerMatchByLadder.set(ladderId, meanWall * dutyFactor);
     } else {
+      meanWallByLadder.set(ladderId, meanWallGlobal);
       secondsPerMatchByLadder.set(ladderId, fallbackSecondsPerMatch);
     }
   }
 
-  return {totalMatchesPerDay, fallbackSecondsPerMatch, secondsPerMatchByLadder};
+  if (hasWall && ladderIds.length > 0) {
+    const placeholders = ladderIds.map(() => '?').join(', ');
+    const verRows = db.prepare(`
+      SELECT ladder_id, version_id, COUNT(*) AS cnt, COALESCE(SUM(wall_s), 0) AS wall_seconds
+      FROM (
+        SELECT ladder_id, p1_version_id AS version_id, (${SQL_MATCH_WALL_SECONDS}) AS wall_s
+        FROM matches
+        WHERE completed_at >= ? AND ladder_id IN (${placeholders})
+        UNION ALL
+        SELECT ladder_id, p2_version_id AS version_id, (${SQL_MATCH_WALL_SECONDS}) AS wall_s
+        FROM matches
+        WHERE completed_at >= ? AND ladder_id IN (${placeholders})
+      )
+      GROUP BY ladder_id, version_id
+    `).all(cutoff7d, ...ladderIds, cutoff7d, ...ladderIds) as Array<{
+      ladder_id: string;
+      version_id: number;
+      cnt: number;
+      wall_seconds: number;
+    }>;
+
+    for (const r of verRows) {
+      const count = Number(r.cnt ?? 0);
+      const wallSeconds = Math.max(0, Number(r.wall_seconds ?? 0));
+      const ladderMean = meanWallByLadder.get(r.ladder_id);
+      if (count <= 0 || wallSeconds <= 0 || !ladderMean || ladderMean <= 0) continue;
+      const shrunkMean =
+        (wallSeconds + VERSION_WALL_PRIOR_MATCHES * ladderMean) /
+        (count + VERSION_WALL_PRIOR_MATCHES);
+      let byVer = secondsPerMatchByVersion.get(r.ladder_id);
+      if (!byVer) {
+        byVer = new Map<number, number>();
+        secondsPerMatchByVersion.set(r.ladder_id, byVer);
+      }
+      byVer.set(Number(r.version_id), shrunkMean * dutyFactor);
+    }
+  }
+
+  return {
+    totalMatchesPerDay,
+    fallbackSecondsPerMatch,
+    secondsPerMatchByLadder,
+    secondsPerMatchByVersion,
+  };
 }

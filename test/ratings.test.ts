@@ -1948,6 +1948,41 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
     expect(t30.estimatedDays).toBeGreaterThan(0);
   });
 
+  test('projectArenaEloPrecision scales ETA by per-version secondsPerMatch during bursts', () => {
+    const now = 1_762_800_000;
+    const run = (newcomerSec: number) => ratings.projectArenaEloPrecision({
+      ladders: [{
+        id: 'rand',
+        status: 'active',
+        minAgents: 2,
+        lastMatchNumber: 100,
+        secondsPerMatch: 800,
+        agents: [
+          {
+            versionId: 1, agentId: 1, elo: 1500, se: 24, matches: 80,
+            rankedAt: now - 86400, isAnchor: true, secondsPerMatch: 800,
+          },
+          {
+            versionId: 2, agentId: 2, elo: 1550, se: 24, matches: 80,
+            rankedAt: now - 86400, secondsPerMatch: 800,
+          },
+          {
+            versionId: 3, agentId: 3, elo: 1520, se: 65, matches: 10,
+            secondsPerMatch: newcomerSec,
+          },
+        ],
+        pairMatches: [],
+      }],
+      globalMatchCount: 100,
+      nowSeconds: now,
+    }).get('rand')!.get(3)!;
+
+    const slow = run(1400);
+    const fast = run(400);
+    expect(slow.rankedMatchesNeeded).toBe(fast.rankedMatchesNeeded);
+    expect(slow.rankedDays!).toBeGreaterThan(fast.rankedDays! * 2.5);
+  });
+
   const buildSettlingGuardState = (): ratings.LadderMatchState => ({
     id: 'vgc-old',
     activeAgentIndices: [0, 1, 2, 3],
