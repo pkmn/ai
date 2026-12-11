@@ -8,10 +8,10 @@ pins:
   - This server is a place to discuss competitive Pokémon development projects and ideas. While affiliated with [pkmn.cc](<https://pkmn.cc>) & [pkmn.ai](<https://pkmn.ai>), any projects from the community that center around the competitive aspect of Pokémon are welcome (_e.g._, AI, calculators, team builders, extensions, engines, UIs, tooling, etc).
   - There is one channel by design.
   - |-
-    1. Do not post AI-generated text.
-    2. Do not ask people to share their code or work.
+    1. Lurk and read the chat to get a sense of how things work here before jumping in; search existing resources first (_e.g._, `/faq`, [Getting Started](<https://pkmn.ai/wiki/getting-started>), or [chat logs](<https://pkmn.ai/chat/logs>)) instead of asking basic questions.
+    2. Do not post AI-generated or AI-rewritten text as your own; share clearly labeled AI artifacts via links, screenshots, or brief quotes.
     3. Do not discuss plans or methods for breaking TPCi, Smogon, or Pokémon Showdown rules, or openly admit to doing so.
-    4. Every rule that applies in similar servers also applies here; when in doubt, lurk before chatting to get a sense of how things work.
+    4. Every rule that applies in similar servers also applies here; use common sense, and don't expect warnings for things that would obviously get you banned elsewhere.
 
 # External vgc.bot / pkmn.bot partner leaderboard role sync (VGC_BOT_TOKEN).
 # Native pkmn.ai arena roles use config/ladders.yml (discord) and SQLite developers.discord_id.
