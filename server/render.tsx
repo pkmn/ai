@@ -852,6 +852,14 @@ function renderHistorySection(
   const seasonById = new Map<string, db.LadderRow>(
     (slotSeasons ?? [ladder]).map(s => [s.id, s])
   );
+  const seasonOrder = new Map<string, number>();
+  [...(slotSeasons ?? [ladder])]
+    .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))
+    .forEach((s, idx) => seasonOrder.set(s.id, idx));
+  const compareSeasonPoints = (a: PlottedPoint, b: PlottedPoint) =>
+    a.bucketAt - b.bucketAt ||
+    (seasonOrder.get(a.ladderId) ?? 0) - (seasonOrder.get(b.ladderId) ?? 0) ||
+    a.ladderId.localeCompare(b.ladderId);
   const snapsByKey = new Map<number, db.LadderSnapshotHistoryRow[]>();
   for (const s of snapshots) {
     if (s.matches <= 0) continue;
@@ -944,9 +952,7 @@ function renderHistorySection(
       });
     }
 
-    const pts = [...bySeasonBucket.values()].sort(
-      (a, b) => a.bucketAt - b.bucketAt || a.ladderId.localeCompare(b.ladderId)
-    );
+    const pts = [...bySeasonBucket.values()].sort(compareSeasonPoints);
     for (const pt of pts) {
       allBucketsSet.add(pt.bucketAt);
       const prevMin = earliestBucketByLadder.get(pt.ladderId);
@@ -984,7 +990,7 @@ function renderHistorySection(
       for (const sPts of bySeason.values()) {
         combined.push(...downsampleHistorySeries(sPts, spanSeconds));
       }
-      combined.sort((a, b) => a.bucketAt - b.bucketAt || a.ladderId.localeCompare(b.ladderId));
+      combined.sort(compareSeasonPoints);
       seriesByKey.set(key, combined);
     }
   }

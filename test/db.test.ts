@@ -2238,6 +2238,72 @@ describe('ladder activation invariants', () => {
     expect(db.setLadderStatus('gen1ou20261109', 'active', 1_760_000_080).status).toBe('active');
   });
 
+  test('setLadderStatus rejects moving an active ladder back to upcoming', () => {
+    const packedRby = validateHarvestedTeams(generateValidHarvestedTeams('gen1ou', 4), 'gen1ou');
+    db.replaceLadderTeams('gen1ou20261109', packedRby, 1_760_000_020);
+    const alpha = db.getAgentBySlug('alpha')!;
+    const beta = db.getAgentBySlug('beta')!;
+    const vAlpha = db.createSubmission({
+      agentId: alpha.id,
+      version: '1.0',
+      package: 'bundle',
+      url: 'https://example.com/a-1.0.tar.zst',
+      sha256: 'a'.repeat(64),
+      ladderIds: ['gen1ou20261109'],
+      now: 1_760_000_030,
+    });
+    const vBeta = db.createSubmission({
+      agentId: beta.id,
+      version: '1.0',
+      package: 'bundle',
+      url: 'https://example.com/b-1.0.tar.zst',
+      sha256: 'b'.repeat(64),
+      ladderIds: ['gen1ou20261109'],
+      now: 1_760_000_031,
+    });
+    db.applySubmissionStatus({versionId: vAlpha.id, smokeStatus: 'passed', now: 1_760_000_040});
+    db.applySubmissionStatus({versionId: vBeta.id, smokeStatus: 'passed', now: 1_760_000_041});
+    db.setLadderAnchor('gen1ou20261109', 'alpha', '1.0', 1_760_000_050);
+    db.setLadderStatus('gen1ou20261109', 'active', 1_760_000_060);
+    expect(() => db.setLadderStatus('gen1ou20261109', 'upcoming', 1_760_000_070))
+      .toThrow(/Cannot transition ladder "gen1ou20261109" backwards from "active" to "upcoming"/);
+  });
+
+  test('setLadderStatus rejects activating an upcoming ladder while predecessor is settling', () => {
+    db.rotateLadder({
+      oldLadderId: 'gen1ou20261109',
+      archivedName: 'RBY S1',
+      next: {id: 'gen1ou20261201', name: 'RBY S2'},
+      now: 1_760_000_080,
+    });
+    expect(() => db.setLadderStatus('gen1ou20261201', 'active', 1_760_000_090))
+      .toThrow(/Slot "rby" still has settling ladder "gen1ou20261109"/);
+  });
+
+  test('parseLaddersYaml rejects overlapping live ladders in the same slot', () => {
+    const overlappingYaml = [
+      '- name: Reg M-C',
+      '  slot: vgc',
+      '  format: gen9championsvgc2026regmc',
+      '  id: vgc-regmc',
+      '  team: pools',
+      '  teams: 20',
+      '  status: settling',
+      '- name: Reg M-D',
+      '  slot: vgc',
+      '  format: gen9championsvgc2026regmd',
+      '  id: vgc-regmd',
+      '  team: pools',
+      '  teams: 20',
+      '  status: active',
+    ].join('\n');
+    expect(() => database.parseLaddersYaml(overlappingYaml))
+      .toThrow(/Multiple live ladders configured for slot "vgc"/);
+
+    const allowedYaml = overlappingYaml.replace('status: active', 'status: upcoming');
+    expect(database.parseLaddersYaml(allowedYaml)).toHaveLength(2);
+  });
+
   test('setLadderStatus rejects moving a settling ladder back to active', () => {
     db.setLadderStatus('gen1ou20261109', 'settling', 1_760_000_080);
     expect(() => db.setLadderStatus('gen1ou20261109', 'active', 1_760_000_090))
@@ -7113,8 +7179,11 @@ describe('discord watches', () => {
   test('activateStagedVersion re-checks per-ladder settlement and cooldown', () => {
     const db = new database.Database(':memory:', {now: 1_700_000_000});
     try {
-      db.syncLaddersFromYaml(sampleLadders, 1_700_000_000);
-      db.setLadderStatus('gen1ou20261109', 'upcoming', 1_700_000_000);
+      db.syncLaddersFromYaml(
+        sampleLadders.replace('id: gen1ou20261109\n  team: harvested\n  status: active',
+          'id: gen1ou20261109\n  team: harvested\n  status: upcoming'),
+        1_700_000_000
+      );
       db.syncProjectsFromYaml(sampleProjects, undefined, 1_700_000_000);
       const alpha = db.getAgentBySlug('alpha')!;
       const beta = db.getAgentBySlug('beta')!;

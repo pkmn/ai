@@ -1818,6 +1818,12 @@ function renderLadderRows(
   includeLivePanel = true
 ): util.Html {
   const anyPinned = ladders.some(l => l.pinned);
+  const liveBySlot = new Map<db.LadderSlot, db.LadderRow>();
+  for (const item of ladders) {
+    if (item.ladder.status === 'active' || item.ladder.status === 'settling') {
+      liveBySlot.set(item.ladder.slot, item.ladder);
+    }
+  }
   return (
     <>
       {ladders.map(({ladder, summary, slotP1, matchmaking: mm, settled, pinned}) => {
@@ -2061,18 +2067,25 @@ function renderLadderRows(
                         Archive
                       </button>
                     )}
-                    {ladder.status === 'upcoming' && (
-                      <button
-                        type='button'
-                        className='btn-sm'
-                        data-ladder-status-action='active'
-                        data-ladder-id={ladder.id}
-                        data-ladder-name={fullLadderName}
-                        title='Activate this upcoming ladder for matchmaking'
-                      >
-                        Activate
-                      </button>
-                    )}
+                    {ladder.status === 'upcoming' && (() => {
+                      const blockingLive = liveBySlot.get(ladder.slot);
+                      const blocked = blockingLive !== undefined && blockingLive.id !== ladder.id;
+                      return (
+                        <button
+                          type='button'
+                          className='btn-sm'
+                          data-ladder-status-action='active'
+                          data-ladder-id={ladder.id}
+                          data-ladder-name={fullLadderName}
+                          disabled={blocked}
+                          title={blocked
+                            ? `Archive ${arena.formatLadderFullName(blockingLive)} before activating`
+                            : 'Activate this upcoming ladder for matchmaking'}
+                        >
+                          Activate
+                        </button>
+                      );
+                    })()}
                   </span>
                 </div>
               </td>

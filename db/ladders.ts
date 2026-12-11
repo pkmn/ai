@@ -187,6 +187,7 @@ export function parseLaddersYaml(laddersYaml: string): LadderConfig[] {
 
   const seenIds = new Set<string>();
   const activeSlots = new Map<LadderSlot, string>();
+  const liveSlots = new Map<LadderSlot, string>();
 
   for (const entry of entries) {
     const id = entry?.id?.trim();
@@ -228,6 +229,9 @@ export function parseLaddersYaml(laddersYaml: string): LadderConfig[] {
     }
     seenIds.add(id);
 
+    // Slot invariant: transitions progress `upcoming -> active -> settling -> archived`.
+    // Only an `upcoming` successor may coexist with a `settling` predecessor in the same slot;
+    // at most one ladder in `('upcoming', 'active')` and at most one in `('active', 'settling')`.
     if (status === 'active' || status === 'upcoming') {
       const prev = activeSlots.get(slot);
       if (prev) {
@@ -236,6 +240,15 @@ export function parseLaddersYaml(laddersYaml: string): LadderConfig[] {
         );
       }
       activeSlots.set(slot, id);
+    }
+    if (status === 'active' || status === 'settling') {
+      const prev = liveSlots.get(slot);
+      if (prev) {
+        throw new Error(
+          `Multiple live ladders configured for slot "${slot}": "${prev}" and "${id}"`
+        );
+      }
+      liveSlots.set(slot, id);
     }
   }
 
@@ -658,10 +671,7 @@ export function setLadderStatus(
     const ladder = getLadder(db, ladderId);
     if (!ladder) throw new Error(`Ladder "${ladderId}" not found`);
 
-    if (
-      (ladder.status === 'settling' || ladder.status === 'archived') &&
-      STATUS_PROGRESSION[status] < STATUS_PROGRESSION[ladder.status]
-    ) {
+    if (STATUS_PROGRESSION[status] < STATUS_PROGRESSION[ladder.status]) {
       throw new Error(
         `Cannot transition ladder "${ladderId}" backwards from "${ladder.status}" to "${status}"`
       );
@@ -674,6 +684,19 @@ export function setLadderStatus(
       `).get(ladder.slot, ladderId) as {id: string} | undefined;
       if (conflict) {
         throw new Error(`Slot "${ladder.slot}" already has current ladder "${conflict.id}"`);
+      }
+    }
+
+    if (status === 'active' || status === 'settling') {
+      const conflict = db.prepare(`
+        SELECT id, status FROM ladders
+        WHERE slot = ? AND id != ? AND status IN ('active', 'settling')
+      `).get(ladder.slot, ladderId) as {id: string; status: LadderStatus} | undefined;
+      if (conflict) {
+        throw new Error(
+          `Slot "${ladder.slot}" still has ${conflict.status} ladder "${conflict.id}"; ` +
+          `archive it before moving "${ladderId}" to "${status}"`
+        );
       }
     }
 
@@ -807,6 +830,17 @@ export function rotateLadder(
     const nextOldStatus: LadderStatus = oldLadder.status === 'archived'
       ? 'archived'
       : 'settling';
+    if (nextOldStatus === 'settling') {
+      const conflict = db.prepare(`
+        SELECT id, status FROM ladders
+        WHERE slot = ? AND id != ? AND status IN ('active', 'settling')
+      `).get(oldLadder.slot, oldLadder.id) as {id: string; status: LadderStatus} | undefined;
+      if (conflict) {
+        throw new Error(
+          `Slot "${oldLadder.slot}" already has ${conflict.status} ladder "${conflict.id}"`
+        );
+      }
+    }
     const archivedAt = nextOldStatus === 'archived' ? (oldLadder.archivedAt ?? now) : null;
 
     db.prepare(`
@@ -831,6 +865,15 @@ export function rotateLadder(
           );
         }
       } else {
+        const slotConflict = db.prepare(`
+          SELECT id FROM ladders
+          WHERE slot = ? AND id != ? AND status IN ('upcoming', 'active')
+        `).get(oldLadder.slot, oldLadder.id) as {id: string} | undefined;
+        if (slotConflict) {
+          throw new Error(
+            `Slot "${oldLadder.slot}" already has current ladder "${slotConflict.id}"`
+          );
+        }
         const team = next.team ?? oldLadder.team;
         const min = minAgentsForTeamMode(team);
         const teams = next.teams !== undefined
