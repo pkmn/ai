@@ -326,15 +326,23 @@ export function renderBattlesSection(
     ? laddersById.get(snapshot.pinnedLadderId)
     : undefined;
   const showAging = showCross && !pinnedLadder;
+  const displayScoreFor = (l: arena.MatchmakingLadderSummary): number => {
+    const tp = l.topPair;
+    if (!tp) return 0;
+    return pinnedLadder
+      ? tp.breakdown.score / Math.max(1e-9, tp.breakdown.aging)
+      : tp.breakdown.score;
+  };
   const sortedSummaries = playable.slice().sort((a, b) => {
     if (pinnedLadder) {
       if (a.id === pinnedLadder.id) return -1;
       if (b.id === pinnedLadder.id) return 1;
+      return displayScoreFor(b) - displayScoreFor(a);
     }
     const sa = a.aging.starved ? 1 : 0;
     const sb = b.aging.starved ? 1 : 0;
     if (sa !== sb) return sb - sa;
-    return (b.topPair?.breakdown.score ?? 0) - (a.topPair?.breakdown.score ?? 0);
+    return displayScoreFor(b) - displayScoreFor(a);
   });
 
   const scopedLadder = matchedLadder;

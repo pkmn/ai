@@ -752,37 +752,6 @@ export function countDistinctActiveLadderAgents(db: DatabaseSync, ladderId: stri
   return row.cnt;
 }
 
-export function canSettleLadder(db: DatabaseSync, ladder: LadderRow): boolean {
-  const minActiveAgents = ladder.status === 'settling' ? 2 : Math.max(2, ladder.min);
-  if (countDistinctActiveLadderAgents(db, ladder.id) < minActiveAgents) {
-    return false;
-  }
-  if (ladder.status === 'settling' && ladder.team === 'pools') {
-    const poolRow = db.prepare(`
-      SELECT COUNT(DISTINCT alt.agent_id) AS cnt
-      FROM agent_ladder_teams alt
-      WHERE alt.ladder_id = ? AND alt.status = 'active'
-    `).get(ladder.id) as {cnt: number};
-    if (poolRow.cnt < Math.max(2, ladder.min)) {
-      return false;
-    }
-  }
-  const provisional = db.prepare(`
-    SELECT 1
-    FROM ladder_entries le
-    JOIN agent_versions av ON av.id = le.version_id
-    JOIN agents a ON a.id = av.agent_id
-    WHERE le.ladder_id = ?
-      AND le.role IN ('champion', 'challenger')
-      AND av.smoke_status = 'passed'
-      AND a.status != 'disabled'
-      AND le.ranked_at IS NULL
-      AND le.se > ?
-    LIMIT 1
-  `).get(ladder.id, ratings.RANKED_MAX_SE);
-  return provisional !== undefined;
-}
-
 export function isLadderSettled(db: DatabaseSync, ladder: LadderRow): boolean {
   if (ladder.status !== 'settling') return false;
   const provisional = db.prepare(`
@@ -799,16 +768,6 @@ export function isLadderSettled(db: DatabaseSync, ladder: LadderRow): boolean {
     LIMIT 1
   `).get(ladder.id, ratings.RANKED_MAX_SE);
   return provisional === undefined;
-}
-
-export function archiveLadderInPlace(db: DatabaseSync, ladderId: string, now: number): void {
-  db.prepare(`
-    UPDATE ladders
-    SET status = 'archived', archived_at = COALESCE(archived_at, ?)
-    WHERE id = ?
-  `).run(now, ladderId);
-  finalizeArchivedLadderEntries(db, ladderId, now);
-  config.clearPinnedLadderIfMatches(db, ladderId, now);
 }
 
 // Rotates a seasonal regulation (e.g. VGC Reg M-C -> Reg M-D) without losing historical matches or

@@ -142,7 +142,8 @@ export interface ExpectedOpenAfterSummary {
   ladderId: string;
   name: string;
   href: string;
-  settlingEta: ratings.LadderSettlingEta;
+  settled: boolean;
+  settlingEta?: ratings.LadderSettlingEta;
 }
 
 export interface LadderDocument extends StandingsLadder {
@@ -1602,14 +1603,16 @@ function buildLadderDocument(opts: {
         targetLadderIds: new Set([settlingSibling.id]),
         nowSeconds: nowSec,
       }).get(settlingSibling.id);
-      if (siblingEta) {
-        expectedOpenAfter = {
-          ladderId: settlingSibling.id,
-          name: settlingSibling.name,
-          href: arena.ladderHref(settlingSibling),
-          settlingEta: siblingEta,
-        };
-      }
+      const siblingSettled = siblingEta
+        ? siblingEta.provisionalCount === 0
+        : db.isLadderSettled(settlingSibling);
+      expectedOpenAfter = {
+        ladderId: settlingSibling.id,
+        name: settlingSibling.name,
+        href: arena.ladderHref(settlingSibling),
+        settled: siblingSettled,
+        ...(siblingEta ? {settlingEta: siblingEta} : {}),
+      };
     }
   }
 

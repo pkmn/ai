@@ -380,9 +380,9 @@ function resolvePayloadSideTelemetry(m: CompletedMatchPayload, side: 'p1' | 'p2'
 
 // Atomically ingests a completed 2-game blind-pair match in a single `BEGIN IMMEDIATE` SQLite
 // transaction: deduplicates by `match.id` (so runner outbox retries after tunnel reconnects are
-// idempotent), updates per-version and pairwise sufficient statistics, runs the warm-started
-// Newton-Raphson random-effects logistic rating solve, and auto-archives `'settling'` seasons once
-// their final provisional entry becomes ranked (`se <= 30`).
+// idempotent), updates per-version and pairwise sufficient statistics, and runs the warm-started
+// Newton-Raphson random-effects logistic rating solve. Settling seasons remain `'settling'` until
+// an admin explicitly archives them via `setLadderStatus`.
 export function recordCompletedMatch(
   db: DatabaseSync,
   inTransaction: TransactionRunner,

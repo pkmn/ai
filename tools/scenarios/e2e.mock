@@ -3,7 +3,7 @@
 # Drives a live Polka HTTP server through pre-launch qualification, opening ladders, smoke test
 # failure + Discord DM, one-time encrypted authToken delivery, VGC `min >= 4` pool gating, anchor
 # settlement, 14-day cooldowns + locked seasonal team reuse, 3rd-version retirement, Discord role
-# sync, seasonal ladder rotation + auto-archival (`teams.json` + `.tar.zst` logs), and auto-quarantine.
+# sync, seasonal ladder rotation + manual archival (`teams.json` + `.tar.zst` logs), and auto-quarantine.
 
 reset --seed 20261110
 

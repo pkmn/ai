@@ -4377,8 +4377,8 @@ export function register(app: polka.Polka, options: Options): Handle {
       const playableEntries = entries.filter(e => e.role !== 'retired');
       const playableAgents = new Set(playableEntries.map(e => e.agentId));
       // On a `settling` `pools` ladder, retain all locked seasonal rosters in `agent_ladder_teams`
-      // (matching `canSettleLadder`) so 2-3 remaining active agents can finish settling without
-      // deadlocking when another competitor is quarantined or disabled.
+      // so 2-3 remaining active agents can finish settling without deadlocking when another
+      // competitor is quarantined or disabled.
       const roster = l.team === 'pools'
         ? db.getPlayableRosterForLadder(l.id, l.status, playableAgents)
           .map(r => ({
