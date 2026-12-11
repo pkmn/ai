@@ -171,8 +171,21 @@ function setupRotatedSeasons(
     raw => {
       const isNextUpcoming = mode !== 'archived';
       const nextStatus = isNextUpcoming ? 'upcoming' : 'active';
-      const regMcArchivedAt = NOW_SECONDS - 86400 * 3;
+      const shiftSeconds = 86400 * 6;
+      const regMcArchivedAt = NOW_SECONDS - shiftSeconds;
       const regMdCreatedAt = isNextUpcoming ? NOW_SECONDS - 600 : regMcArchivedAt + 3600;
+      if (mode === 'archived') {
+        // Shift Reg M-C history back so Reg M-C cleanly precedes Reg M-D with zero overlap.
+        raw.prepare(
+          'UPDATE matches SET completed_at = completed_at - ? WHERE ladder_id = ?'
+        ).run(shiftSeconds, VGC_LADDER_ID);
+        raw.prepare(
+          'UPDATE rating_snapshots SET bucket_at = bucket_at - ? WHERE ladder_id = ?'
+        ).run(shiftSeconds, VGC_LADDER_ID);
+        raw.prepare(
+          'UPDATE ladders SET created_at = created_at - ? WHERE id = ?'
+        ).run(shiftSeconds, VGC_LADDER_ID);
+      }
       raw.prepare(
         `INSERT INTO ladders (
           id, slot, name, format, version, team, status, min, teams, created_at
@@ -192,8 +205,9 @@ function setupRotatedSeasons(
           LIMIT 2`
         ).run(regMdCreatedAt, VGC_LADDER_ID);
       } else {
-        // Seed top 4 entrants into Reg M-D with real matches so Standings, Matchups, History,
-        // and Profile Versions lineage are all mathematically consistent after the changeover.
+        // Seed top 4 entrants into Reg M-D with 5 days of matches so entrants clear the
+        // HISTORY_PLOT_MAX_SE gate and Standings, Matchups, History (with Reg M-C | Reg M-D
+        // divider), and Profile Versions lineage are all mathematically consistent.
         raw.prepare(
           `INSERT INTO ladder_entries (
             ladder_id, version_id, role, is_anchor, started_at, elo, se, gxe, matches
@@ -212,18 +226,29 @@ function setupRotatedSeasons(
         ).all() as Array<{version_id: number}>;
         const vIds = regMdEntries.map(r => r.version_id);
         if (vIds.length >= 4) {
-          const schedule: Array<[number, number, 'W' | 'L' | 'T', 'W' | 'L' | 'T', number]> = [
-            [vIds[1], vIds[0], 'W', 'W', regMdCreatedAt + 3600 * 6],
-            [vIds[2], vIds[3], 'W', 'L', regMdCreatedAt + 3600 * 14],
-            [vIds[1], vIds[2], 'W', 'W', regMdCreatedAt + 3600 * 24],
-            [vIds[3], vIds[0], 'W', 'W', regMdCreatedAt + 3600 * 32],
-            [vIds[1], vIds[3], 'W', 'L', regMdCreatedAt + 3600 * 44],
-            [vIds[2], vIds[0], 'W', 'W', regMdCreatedAt + 3600 * 54],
-            [vIds[1], vIds[0], 'W', 'W', regMdCreatedAt + 3600 * 62],
-            [vIds[2], vIds[3], 'W', 'W', NOW_SECONDS - 3600],
+          // Round-robin pairs with varied outcomes so ratings separate realistically and reach
+          // SE <= 65 (plottable provisional/settled) over 5 days.
+          const pairPattern: Array<[number, number, 'W' | 'L', 'W' | 'L']> = [
+            [1, 0, 'W', 'W'],
+            [2, 3, 'W', 'L'],
+            [1, 2, 'W', 'W'],
+            [3, 0, 'W', 'L'],
+            [1, 3, 'W', 'W'],
+            [2, 0, 'W', 'W'],
+            [1, 2, 'W', 'L'],
+            [0, 3, 'W', 'L'],
+            [2, 3, 'W', 'W'],
+            [1, 0, 'W', 'L'],
+            [2, 0, 'W', 'L'],
+            [1, 3, 'W', 'L'],
           ];
-          for (let i = 0; i < schedule.length; i++) {
-            const [p1VersionId, p2VersionId, g1, g2, completedAt] = schedule[i];
+          const totalMatches = 72;
+          const spanSeconds = Math.max(3600, NOW_SECONDS - 1800 - regMdCreatedAt);
+          for (let i = 0; i < totalMatches; i++) {
+            const [a, b, g1, g2] = pairPattern[i % pairPattern.length];
+            const completedAt = Math.round(
+              regMdCreatedAt + ((i + 1) / totalMatches) * spanSeconds
+            );
             const category = g1 === 'W' && g2 === 'W'
               ? 'WW'
               : g1 === 'L' && g2 === 'L'
@@ -233,8 +258,8 @@ function setupRotatedSeasons(
               match: {
                 id: `regmd-shot-${String(i + 1).padStart(4, '0')}`,
                 ladderId: 'gen9championsvgc2026regmd',
-                p1VersionId,
-                p2VersionId,
+                p1VersionId: vIds[a],
+                p2VersionId: vIds[b],
                 seed: `1,2,3,${900 + i}`,
                 game1Outcome: g1,
                 game2Outcome: g2,
@@ -312,9 +337,6 @@ function setupRotatedSeasons(
            SET role = 'retired', retired_at = ?
            WHERE ladder_id = ? AND role IN ('champion', 'challenger')`
         ).run(regMcArchivedAt, VGC_LADDER_ID);
-        raw.prepare(
-          'DELETE FROM rating_snapshots WHERE ladder_id = ? AND bucket_at > ?'
-        ).run(VGC_LADDER_ID, regMcArchivedAt);
       } else if (mode === 'settled') {
         raw.prepare(
           `UPDATE ladder_entries
