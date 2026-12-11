@@ -2037,7 +2037,7 @@ function renderLadderRows(
                   {nextPair && (
                     <span>
                       <span className='muted'>Next:</span>{' '}
-                      {matchmaking.renderPickFactors(nextPair.breakdown)}
+                      {matchmaking.renderPickFactors(nextPair.breakdown, {showAging: !anyPinned})}
                     </span>
                   )}
                   <span className='action-group'>

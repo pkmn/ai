@@ -667,10 +667,12 @@ export function renderLivePanelInnerNode(opts: {
   ladderMeta?: Readonly<Record<string, LadderMetaEntry>>;
   matchIdHref?: string;
   hidePickReason?: boolean;
+  hidePickAging?: boolean;
   aiMetric?: ai.AiChartMetric;
 }): Child {
   const {
-    liveDoc, nowSeconds, resolveHref, ladderMeta = {}, matchIdHref, hidePickReason, aiMetric,
+    liveDoc, nowSeconds, resolveHref, ladderMeta = {}, matchIdHref, hidePickReason, hidePickAging,
+    aiMetric,
   } = opts;
   if (!liveDoc?.live || liveDoc.stale) {
     return (
@@ -744,7 +746,7 @@ export function renderLivePanelInnerNode(opts: {
       {liveAiHtml ? (
         <div className='ai-panel' data-ai-metric={aiMetric}>{raw(liveAiHtml)}</div>
       ) : undefined}
-      {!hidePickReason && l.pick && fmt.renderPickReason(l.pick)}
+      {!hidePickReason && l.pick && fmt.renderPickReason(l.pick, {showAging: !hidePickAging})}
     </>
   );
 }

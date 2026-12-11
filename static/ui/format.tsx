@@ -622,7 +622,12 @@ export function formatGamePlayerTelemetryNode(p: GamePlayerTelemetry): Child {
   );
 }
 
-export function renderPickFactors(pick: ratings.MatchPickBreakdown): Child {
+export function renderPickFactors(
+  pick: ratings.MatchPickBreakdown,
+  opts?: {showAging?: boolean}
+): Child {
+  const showAging = opts?.showAging ?? true;
+  const score = showAging ? pick.score : pick.score / Math.max(1e-9, pick.aging);
   return (
     <span className='pick-factors'>
       <tt className='c-info' title='Expected Shannon information gain (millinats)'>
@@ -634,23 +639,30 @@ export function renderPickFactors(pick: ratings.MatchPickBreakdown): Child {
       <tt className='c-rep' title='Pairwise repeat damper'>
         R<span className='pf-full'>epeat</span> {pick.repeat.toFixed(2)}
       </tt>{' × '}
-      <tt className='c-age' title='Cross-ladder aging multiplier'>
-        A<span className='pf-full'>ging</span> {pick.aging.toFixed(2)}
-      </tt>{' × '}
+      {showAging && (
+        <>
+          <tt className='c-age' title='Cross-ladder aging multiplier'>
+            A<span className='pf-full'>ging</span> {pick.aging.toFixed(2)}
+          </tt>{' × '}
+        </>
+      )}
       <tt className='c-res' title='Runner SSD cache bonus'>
         C<span className='pf-full'>ache</span> {pick.residency.toFixed(2)}
       </tt>
       {' = '}
-      <strong><tt>{formatMillinats(pick.score)}</tt></strong>
+      <strong><tt>{formatMillinats(score)}</tt></strong>
     </span>
   );
 }
 
-export function renderPickReason(pick: ratings.MatchPickBreakdown | undefined): Child {
+export function renderPickReason(
+  pick: ratings.MatchPickBreakdown | undefined,
+  opts?: {showAging?: boolean}
+): Child {
   if (!pick || typeof pick.score !== 'number') return undefined;
   return (
     <div className='live-pick-reason'>
-      <span>{renderPickFactors(pick)}</span>
+      <span>{renderPickFactors(pick, opts)}</span>
     </div>
   );
 }

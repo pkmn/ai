@@ -10,6 +10,7 @@ interface BattlesBootstrap {
   agentLinks: Record<string, string>;
   ladderMeta: Record<string, battles.LadderMetaEntry>;
   restartBannerText: string;
+  hidePickAging?: boolean;
   initialLadderId?: string;
   initialLadderTotal?: number;
 }
@@ -29,6 +30,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const agentLinks = init.agentLinks;
   const ladderMeta = init.ladderMeta;
   const restartBannerText = init.restartBannerText;
+  const hidePickAging = Boolean(init.hidePickAging);
   const resolveHref = fmt.makeMapHrefResolver(agentLinks);
 
   const livePanelWrap = document.getElementById('live-panel-wrap');
@@ -393,6 +395,7 @@ document.addEventListener('DOMContentLoaded', () => {
         nowSeconds,
         resolveHref,
         ladderMeta,
+        hidePickAging,
         aiMetric: liveAiMetric,
       })
     );

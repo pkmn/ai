@@ -2699,7 +2699,7 @@ export function renderLivePanelInner(
   nowSec: number,
   links: AgentLinkContext,
   ladderMeta: Readonly<Record<string, {name: string; href: string; key?: string}>> = {},
-  opts: {matchIdHref?: string; hidePickReason?: boolean} = {}
+  opts: {matchIdHref?: string; hidePickReason?: boolean; hidePickAging?: boolean} = {}
 ): util.Child {
   return battlesUi.renderLivePanelInnerNode({
     liveDoc,
@@ -2708,6 +2708,7 @@ export function renderLivePanelInner(
     ladderMeta,
     matchIdHref: opts.matchIdHref,
     hidePickReason: opts.hidePickReason,
+    hidePickAging: opts.hidePickAging,
   });
 }
 
@@ -2895,7 +2896,9 @@ function renderBattlesPage(opts: {
         </div>
         <div className='live-panel' id='live-panel-wrap'>
           <div id='live-panel'>
-            {renderLivePanelInner(liveDoc, nowSec, links, ladderMeta)}
+            {renderLivePanelInner(liveDoc, nowSec, links, ladderMeta, {
+              hidePickAging: Boolean(matchmakingSnapshot.pinnedLadderId),
+            })}
           </div>
           <div
             className={`battle-viewer-wrap${liveMatchWithLines ? '' : ' hide'}`}
@@ -2968,6 +2971,7 @@ function renderBattlesPage(opts: {
           agentLinks,
           ladderMeta,
           restartBannerText: build.ARENA_RESTART_BANNER_TEXT,
+          ...(matchmakingSnapshot.pinnedLadderId ? {hidePickAging: true} : {}),
           ...(activeLadder
             ? {initialLadderId: activeLadder.id, initialLadderTotal: historyTotal}
             : {}),

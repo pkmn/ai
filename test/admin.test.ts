@@ -3521,6 +3521,8 @@ describe('/admin dashboard & API', () => {
       // Pin/Unpin client handler goes through the typed confirmation dialog.
       expect(html).toContain('Confirm pin');
       expect(html).toContain('Confirm unpin');
+      // Aging does not factor into pick breakdowns when a ladder is pinned.
+      expect(html).not.toContain('class="c-age"');
     });
 
   test('archives a settling ladder via /api/admin/ladders/:id/status and clears pin', async () => {
