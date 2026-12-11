@@ -3107,6 +3107,29 @@ describe('Coordinator', () => {
     }
   });
 
+  test('playNextScheduledMatch pauses instead of falling back when pinned ladder is unschedulable',
+    async () => {
+      const h = createMockCoordHarness('pinned-unschedulable');
+      try {
+        installLocalAgent(h, {versionId: 30, agentId: 1, slug: 'foul-play', version: '3.0.0'});
+        installLocalAgent(h, {versionId: 25, agentId: 2, slug: 'pokechamp', version: '1.0.0'});
+        const emptyPinned: coordinator.LadderSnapshot = {
+          ...h.ladderSnap,
+          id: 'gen9ou20261109',
+          slot: 'sv',
+          entries: [],
+        };
+        const played = await h.coord.playNextScheduledMatch(
+          [h.ladderSnap, emptyPinned],
+          [],
+          emptyPinned.id
+        );
+        expect(played).toBeUndefined();
+      } finally {
+        h.stateDb.close();
+      }
+    });
+
   test('swapWinHistory flips multi-metric telemetry across Game 2 seats', () => {
     expect(coordinator.swapWinHistory([
       {

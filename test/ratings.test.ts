@@ -2539,4 +2539,44 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
       withoutPriorExpected[1].breakdown.info
     );
   });
+
+  test('projectClientMatchmakingQueue restricts cross-ladder queue to pinnedLadderId', () => {
+    const payload: mmUi.MatchmakingClientPayload = {
+      page: 'battles',
+      initialScope: 'all',
+      pinnedLadderId: 'vgc',
+      globalMatchCount: 20,
+      hasResidency: false,
+      exploit: ratings.MATCHMAKING_EXPLOIT,
+      agingRate: ratings.MATCHMAKING_AGING_RATE,
+      maxWaitCycles: ratings.MATCHMAKING_MAX_WAIT_CYCLES,
+      ladders: [
+        {
+          id: 'rby',
+          name: 'RBY',
+          lastMatchNumber: 0,
+          anchorIndex: 0,
+          agents: [
+            {name: 'Alpha', version: '1.0.0', hot: true, playable: true},
+            {name: 'Beta', version: '1.0.0', hot: true, playable: true},
+          ],
+          pairs: [{i: 0, j: 1, ww: 1, wt: 0, split: 0, tl: 0, ll: 1}],
+        },
+        {
+          id: 'vgc',
+          name: 'VGC',
+          lastMatchNumber: 20,
+          anchorIndex: 0,
+          agents: [
+            {name: 'Alpha', version: '1.0.0', hot: true, playable: true},
+            {name: 'Gamma', version: '1.0.0', hot: true, playable: true},
+          ],
+          pairs: [{i: 0, j: 1, ww: 1, wt: 0, split: 0, tl: 0, ll: 1}],
+        },
+      ],
+    };
+    const res = mmUi.projectClientMatchmakingQueue(payload, 'all', [], 4);
+    expect(res.schedule).toHaveLength(4);
+    expect(res.schedule.every(s => s.ladderId === 'vgc')).toBe(true);
+  });
 });

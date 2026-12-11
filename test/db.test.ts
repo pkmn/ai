@@ -1188,7 +1188,46 @@ describe('ladders configuration', () => {
     }
   });
 
-  test('setPinnedLadderId validates status and auto-clears on archive', () => {
+  test('setPinnedLadderId rejects non-live ladders', () => {
+    const db = new database.Database(':memory:');
+    try {
+      db.syncLaddersFromYaml(`
+- name: ADV
+  format: gen3ou
+  version: '0.11.0'
+  id: gen3ou20261109
+  team: harvested
+  status: upcoming
+`, 1_760_000_000);
+      expect(() => db.setPinnedLadderId('gen3ou20261109')).toThrow(/Only active or settling/);
+    } finally {
+      db.close();
+    }
+  });
+
+  test('setPinnedLadderId persists through settling until archive clears it', () => {
+    const db = new database.Database(':memory:');
+    try {
+      db.syncLaddersFromYaml(`
+- name: RBY
+  format: gen1ou
+  version: '0.11.0'
+  id: gen1ou20261109
+  team: harvested
+  status: active
+`, 1_760_000_000);
+      expect(db.setPinnedLadderId('gen1ou20261109', 1_760_000_010)).toBe('gen1ou20261109');
+      expect(db.getPinnedLadderId()).toBe('gen1ou20261109');
+      db.setLadderStatus('gen1ou20261109', 'settling', 1_760_000_020);
+      expect(db.getPinnedLadderId()).toBe('gen1ou20261109');
+      db.setLadderStatus('gen1ou20261109', 'archived', 1_760_000_030);
+      expect(db.getPinnedLadderId()).toBeUndefined();
+    } finally {
+      db.close();
+    }
+  });
+
+  test('getRecentMatchesForAgentOnLadders returns newest matches across multiple ladders', () => {
     const db = new database.Database(':memory:');
     try {
       db.syncLaddersFromYaml(`
@@ -1203,15 +1242,83 @@ describe('ladders configuration', () => {
   version: '0.11.0'
   id: gen3ou20261109
   team: harvested
-  status: upcoming
+  status: active
 `, 1_760_000_000);
-      expect(() => db.setPinnedLadderId('gen3ou20261109')).toThrow(/Only active or settling/);
-      expect(db.setPinnedLadderId('gen1ou20261109', 1_760_000_010)).toBe('gen1ou20261109');
-      expect(db.getPinnedLadderId()).toBe('gen1ou20261109');
-      db.setLadderStatus('gen1ou20261109', 'settling', 1_760_000_020);
-      expect(db.getPinnedLadderId()).toBe('gen1ou20261109');
-      db.setLadderStatus('gen1ou20261109', 'archived', 1_760_000_030);
-      expect(db.getPinnedLadderId()).toBeUndefined();
+      db.syncProjectsFromYaml(`
+- name: Alpha
+  arena:
+    owners:
+      alice: alice.1
+- name: Beta
+  arena:
+    owners:
+      bob: bob.2
+`, undefined, 1_760_000_000);
+      const alpha = db.getAgentBySlug('alpha')!;
+      const beta = db.getAgentBySlug('beta')!;
+      db.setAgentLadders(alpha.id, ['rby', 'adv'], 1_760_000_000);
+      db.setAgentLadders(beta.id, ['rby', 'adv'], 1_760_000_000);
+      const vA = db.createSubmission({
+        agentId: alpha.id,
+        version: '1.0',
+        package: 'bundle',
+        url: 'https://example.com/a.tar.zst',
+        sha256: 'a'.repeat(64),
+        ladderIds: ['gen1ou20261109', 'gen3ou20261109'],
+        now: 1_760_000_001,
+      });
+      const vB = db.createSubmission({
+        agentId: beta.id,
+        version: '1.0',
+        package: 'bundle',
+        url: 'https://example.com/b.tar.zst',
+        sha256: 'b'.repeat(64),
+        ladderIds: ['gen1ou20261109', 'gen3ou20261109'],
+        now: 1_760_000_002,
+      });
+      db.applySubmissionStatus({versionId: vA.id, smokeStatus: 'passed', now: 1_760_000_003});
+      db.applySubmissionStatus({versionId: vB.id, smokeStatus: 'passed', now: 1_760_000_004});
+      const rec = (id: string, ladderId: string, completedAt: number) =>
+        db.recordCompletedMatch({
+          match: {
+            id,
+            ladderId,
+            p1VersionId: vA.id,
+            p2VersionId: vB.id,
+            seed: '1,2,3,4',
+            game1Outcome: 'W',
+            game2Outcome: 'W',
+            category: 'WW',
+            game1Turns: 10,
+            game2Turns: 10,
+            game1EndReason: 'win',
+            game2EndReason: 'win',
+            p1Game1PeakRam: 100,
+            p1Game2PeakRam: 100,
+            p2Game1PeakRam: 100,
+            p2Game2PeakRam: 100,
+            p1Game1BankSeconds: 100,
+            p1Game2BankSeconds: 100,
+            p2Game1BankSeconds: 100,
+            p2Game2BankSeconds: 100,
+            p1Game1MeanTurnMillis: 10,
+            p1Game2MeanTurnMillis: 10,
+            p2Game1MeanTurnMillis: 10,
+            p2Game2MeanTurnMillis: 10,
+            completedAt,
+          },
+        });
+      rec('m-rby-1', 'gen1ou20261109', 1_760_000_100);
+      rec('m-adv-1', 'gen3ou20261109', 1_760_000_200);
+      rec('m-rby-2', 'gen1ou20261109', 1_760_000_300);
+
+      const top2 = db.getRecentMatchesForAgentOnLadders(
+        alpha.id,
+        ['gen1ou20261109', 'gen3ou20261109'],
+        2
+      );
+      expect(top2.map(m => m.id)).toEqual(['m-rby-2', 'm-adv-1']);
+      expect(db.getRecentMatchesForAgentOnLadders(alpha.id, [])).toEqual([]);
     } finally {
       db.close();
     }

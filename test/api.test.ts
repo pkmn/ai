@@ -2094,11 +2094,15 @@ describe('pkmn CLI commands', () => {
     expect(db.getLadder('gen1ou20261109')!.status).toBe('archived');
   });
 
-  test('pin-ladder sets, displays, and clears matchmaking pin', async () => {
+  test('pin-ladder sets then displays the active matchmaking pin', async () => {
     await runPkmnCli(['pin-ladder', 'gen1ou20261109'], {db, now: 1_760_000_550, log});
     expect(db.getPinnedLadderId()).toBe('gen1ou20261109');
     await runPkmnCli(['pin-ladder'], {db, now: 1_760_000_555, log});
     expect(logs[logs.length - 1]).toContain('gen1ou20261109');
+  });
+
+  test('pin-ladder none clears the matchmaking pin', async () => {
+    db.setPinnedLadderId('gen1ou20261109', 1_760_000_550);
     await runPkmnCli(['pin-ladder', 'none'], {db, now: 1_760_000_560, log});
     expect(db.getPinnedLadderId()).toBeUndefined();
   });
@@ -2482,6 +2486,17 @@ describe('Arena binary archive uploads', () => {
     const snap = await client.getPlayableLadders();
     expect(snap.unpublishedPoolsLadders).toEqual([]);
     expect(snap.archivedPoolsLadders).toEqual(['gen9championsvgc2026regmc']);
+  });
+
+  test('exposes pinnedLadderId on GET /api/arena/ladders', async () => {
+    const client = new arena.Client({serverUrl: srv.baseUrl, arenaSecret: ARENA_SECRET});
+    expect((await client.getPlayableLadders()).pinnedLadderId).toBeUndefined();
+
+    db.setPinnedLadderId('gen9championsvgc2026regmc', 1_700_000_750);
+    expect((await client.getPlayableLadders()).pinnedLadderId).toBe('gen9championsvgc2026regmc');
+
+    db.setPinnedLadderId(undefined, 1_700_000_760);
+    expect((await client.getPlayableLadders()).pinnedLadderId).toBeUndefined();
   });
 
   test('accepts PUT /api/arena/ladders/:id/archive on active random ladders', async () => {

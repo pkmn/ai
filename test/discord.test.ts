@@ -1020,8 +1020,9 @@ describe('glossary slash commands', () => {
       value: 'release',
       description: 'rr',
     });
+  });
 
-    // Rejects reply option without a topic
+  test('rejects /faq reply option when topic is omitted', () => {
     const missingTopic = signedInteraction({
       type: 2,
       member: ESTABLISHED_MEMBER,
@@ -1040,20 +1041,20 @@ describe('glossary slash commands', () => {
     });
   });
 
-  test('responds to /faq ephemerally and shows Broadcast only to established members', () => {
-    const nowSec = Math.floor(Date.now() / 1000);
+  test('responds to /faq ephemerally with Broadcast for established members', () => {
+    const nowSeconds = Math.floor(Date.now() / 1000);
     const estCmd = signedInteraction({
       type: 2,
       member: {
         user: {id: 'u1', username: 'alice'},
         permissions: String(1n << 11n),
-        joined_at: new Date((nowSec - 7 * 86400) * 1000).toISOString(), // exactly 7 days
+        joined_at: new Date((nowSeconds - 7 * 86400) * 1000).toISOString(), // exactly 7 days
       },
       data: {name: 'faq', options: [{name: 'topic', value: 'rr'}]},
     });
     const estRes = discord.handleInteraction(estCmd.body, estCmd.headers, verifyKey, glossary, {
       faq: SAMPLE_FAQ,
-      nowSeconds: () => nowSec,
+      nowSeconds: () => nowSeconds,
     });
     expect(estRes.status).toBe(200);
     const estParsed = JSON.parse(estRes.body!) as {
@@ -1084,20 +1085,23 @@ describe('glossary slash commands', () => {
       label: 'Broadcast',
       custom_id: 'faq:broadcast:release',
     });
+  });
 
+  test('omits Broadcast on /faq for new members, unpermitted channels, or missing bot token', () => {
+    const nowSeconds = Math.floor(Date.now() / 1000);
     // 1 second shy of 7 days: no Broadcast button
     const newCmd = signedInteraction({
       type: 2,
       member: {
         user: {id: 'u2', username: 'newbie'},
         permissions: String(1n << 11n),
-        joined_at: new Date((nowSec - 7 * 86400 + 1) * 1000).toISOString(),
+        joined_at: new Date((nowSeconds - 7 * 86400 + 1) * 1000).toISOString(),
       },
       data: {name: 'faq', options: [{name: 'topic', value: 'rr'}]},
     });
     const newRes = discord.handleInteraction(newCmd.body, newCmd.headers, verifyKey, glossary, {
       faq: SAMPLE_FAQ,
-      nowSeconds: () => nowSec,
+      nowSeconds: () => nowSeconds,
     });
     const newParsed = JSON.parse(newRes.body!) as {
       data: {flags: number; content: string; components: unknown[]};
@@ -1106,7 +1110,6 @@ describe('glossary slash commands', () => {
     expect(newParsed.data.content).toContain('**release**:');
     expect(newParsed.data.components).toHaveLength(1);
 
-    // Missing joined_at or SEND_MESSAGES or canReply=false: also no Broadcast button
     const noPermCmd = signedInteraction({
       type: 2,
       member: {...ESTABLISHED_MEMBER, permissions: '0'},
@@ -1119,18 +1122,23 @@ describe('glossary slash commands', () => {
     ) as {data: {components: unknown[]}};
     expect(noPermParsed.data.components).toHaveLength(1);
 
+    const estCmd = signedInteraction({
+      type: 2,
+      member: ESTABLISHED_MEMBER,
+      data: {name: 'faq', options: [{name: 'topic', value: 'rr'}]},
+    });
     const noTokenParsed = JSON.parse(
       discord.handleInteraction(estCmd.body, estCmd.headers, verifyKey, glossary, {
         faq: SAMPLE_FAQ,
         canReply: false,
-        nowSeconds: () => nowSec,
+        nowSeconds: () => nowSeconds,
       }).body!
     ) as {data: {components: unknown[]}};
     expect(noTokenParsed.data.components).toHaveLength(1);
   });
 
-  test('/faq public:true posts for established members and stays ephemeral for new members', () => {
-    const nowSec = Math.floor(Date.now() / 1000);
+  test('/faq public:true posts publicly for established members with rate limiting', () => {
+    const nowSeconds = Math.floor(Date.now() / 1000);
     const guard = new discord.FaqReplyGuard();
     const estPub = signedInteraction({
       type: 2,
@@ -1147,7 +1155,7 @@ describe('glossary slash commands', () => {
     const res = discord.handleInteraction(estPub.body, estPub.headers, verifyKey, glossary, {
       faq: SAMPLE_FAQ,
       faqReplyGuard: guard,
-      nowSeconds: () => nowSec,
+      nowSeconds: () => nowSeconds,
     });
     expect(res.status).toBe(200);
     const parsed = JSON.parse(res.body!) as {type: number; data: {content: string; flags: number}};
@@ -1159,21 +1167,23 @@ describe('glossary slash commands', () => {
     const repeat = discord.handleInteraction(estPub.body, estPub.headers, verifyKey, glossary, {
       faq: SAMPLE_FAQ,
       faqReplyGuard: guard,
-      nowSeconds: () => nowSec,
+      nowSeconds: () => nowSeconds,
     });
     expect(JSON.parse(repeat.body!)).toMatchObject({
       type: 4,
       data: {flags: 68, content: expect.stringContaining('wait a moment')},
     });
+  });
 
-    // New member passing public:true silently gets ephemeral answer without Broadcast
+  test('/faq public:true falls back to ephemeral for new members or rejects muted members', () => {
+    const nowSeconds = Math.floor(Date.now() / 1000);
     const newPub = signedInteraction({
       type: 2,
       channel_id: '689316506265321535',
       member: {
         user: {id: 'u_new', username: 'newbie'},
         permissions: String(1n << 11n),
-        joined_at: new Date((nowSec - 2 * 86400) * 1000).toISOString(),
+        joined_at: new Date((nowSeconds - 2 * 86400) * 1000).toISOString(),
       },
       data: {
         name: 'faq',
@@ -1185,7 +1195,7 @@ describe('glossary slash commands', () => {
     });
     const newRes = discord.handleInteraction(newPub.body, newPub.headers, verifyKey, glossary, {
       faq: SAMPLE_FAQ,
-      nowSeconds: () => nowSec,
+      nowSeconds: () => nowSeconds,
     });
     const newParsed = JSON.parse(newRes.body!) as {
       type: number;
@@ -1196,7 +1206,6 @@ describe('glossary slash commands', () => {
     expect(newParsed.data.content).toContain('**release**:');
     expect(newParsed.data.components).toHaveLength(1);
 
-    // Established member without SEND_MESSAGES gets a permission error
     const mutedPub = signedInteraction({
       type: 2,
       channel_id: '689316506265321535',
@@ -1214,7 +1223,7 @@ describe('glossary slash commands', () => {
       mutedPub.headers,
       verifyKey,
       glossary,
-      {faq: SAMPLE_FAQ, nowSeconds: () => nowSec}
+      {faq: SAMPLE_FAQ, nowSeconds: () => nowSeconds}
     );
     expect(JSON.parse(mutedRes.body!)).toMatchObject({
       type: 4,
@@ -1222,9 +1231,8 @@ describe('glossary slash commands', () => {
     });
   });
 
-  test('faq:browse updates ephemeral message in place and faq:broadcast posts publicly', () => {
-    const nowSec = Math.floor(Date.now() / 1000);
-    const guard = new discord.FaqReplyGuard();
+  test('faq:browse updates ephemeral message in place with member-appropriate actions', () => {
+    const nowSeconds = Math.floor(Date.now() / 1000);
     const browseEst = signedInteraction({
       type: 3,
       channel_id: '689316506265321535',
@@ -1236,7 +1244,7 @@ describe('glossary slash commands', () => {
       browseEst.headers,
       verifyKey,
       glossary,
-      {faq: SAMPLE_FAQ, nowSeconds: () => nowSec}
+      {faq: SAMPLE_FAQ, nowSeconds: () => nowSeconds}
     );
     const browseParsed = JSON.parse(browseRes.body!) as {
       type: number;
@@ -1250,8 +1258,7 @@ describe('glossary slash commands', () => {
     expect(browseParsed.data.components).toHaveLength(2);
     expect(browseParsed.data.components[1].components[0].custom_id).toBe('faq:broadcast:OM');
 
-    // New member browsing sees only the dropdown
-    const recentJoinedAt = new Date((nowSec - 86400) * 1000).toISOString();
+    const recentJoinedAt = new Date((nowSeconds - 86400) * 1000).toISOString();
     const browseNew = signedInteraction({
       type: 3,
       channel_id: '689316506265321535',
@@ -1265,13 +1272,17 @@ describe('glossary slash commands', () => {
     const browseNewParsed = JSON.parse(
       discord.handleInteraction(browseNew.body, browseNew.headers, verifyKey, glossary, {
         faq: SAMPLE_FAQ,
-        nowSeconds: () => nowSec,
+        nowSeconds: () => nowSeconds,
       }).body!
     ) as {type: number; data: {components: unknown[]}};
     expect(browseNewParsed.type).toBe(7);
     expect(browseNewParsed.data.components).toHaveLength(1);
+  });
 
-    // Broadcast button click by new member is rejected (defense in depth)
+  test('faq:broadcast enforces 7-day gate, rate limits cleanly, and prevents double-post', () => {
+    const nowSeconds = Math.floor(Date.now() / 1000);
+    const guard = new discord.FaqReplyGuard();
+    const recentJoinedAt = new Date((nowSeconds - 86400) * 1000).toISOString();
     const badBroadcast = signedInteraction({
       type: 3,
       application_id: '111',
@@ -1290,7 +1301,7 @@ describe('glossary slash commands', () => {
       badBroadcast.headers,
       verifyKey,
       glossary,
-      {faq: SAMPLE_FAQ, faqReplyGuard: guard, nowSeconds: () => nowSec}
+      {faq: SAMPLE_FAQ, faqReplyGuard: guard, nowSeconds: () => nowSeconds}
     );
     expect(badBcRes.pendingFaqReply).toBeUndefined();
     expect(JSON.parse(badBcRes.body!)).toMatchObject({
@@ -1298,8 +1309,7 @@ describe('glossary slash commands', () => {
       data: {content: expect.stringContaining('7 days')},
     });
 
-    // Broadcast button click by established member defers into pendingFaqReply without messageId
-    let now = nowSec;
+    let now = nowSeconds;
     const makeBroadcast = (msgId: string, topic = 'OM') => signedInteraction({
       type: 3,
       application_id: '111',
@@ -1492,12 +1502,12 @@ describe('glossary slash commands', () => {
     expect(linkRes.pendingFaqReply?.messageId).toBe('1565790270807605300');
   });
 
-  test('gates /faq reply and Reply with FAQ behind 7-day server membership', () => {
-    const nowSec = Math.floor(Date.now() / 1000);
+  test('gates /faq reply behind 7-day server membership', () => {
+    const nowSeconds = Math.floor(Date.now() / 1000);
     const newMember = {
       user: {id: 'u_new', username: 'newbie'},
       permissions: String(1n << 11n),
-      joined_at: new Date((nowSec - 4 * 86400) * 1000).toISOString(),
+      joined_at: new Date((nowSeconds - 4 * 86400) * 1000).toISOString(),
     };
     const replySlash = signedInteraction({
       type: 2,
@@ -1519,14 +1529,22 @@ describe('glossary slash commands', () => {
       replySlash.headers,
       verifyKey,
       glossary,
-      {faq: SAMPLE_FAQ, nowSeconds: () => nowSec}
+      {faq: SAMPLE_FAQ, nowSeconds: () => nowSeconds}
     );
     expect(slashRes.pendingFaqReply).toBeUndefined();
     expect(JSON.parse(slashRes.body!)).toMatchObject({
       type: 4,
       data: {flags: 68, content: expect.stringContaining('7 days')},
     });
+  });
 
+  test('gates Reply with FAQ context menu and select component behind 7-day membership', () => {
+    const nowSeconds = Math.floor(Date.now() / 1000);
+    const newMember = {
+      user: {id: 'u_new', username: 'newbie'},
+      permissions: String(1n << 11n),
+      joined_at: new Date((nowSeconds - 4 * 86400) * 1000).toISOString(),
+    };
     const contextMenu = signedInteraction({
       type: 2,
       channel_id: '689316506265321535',
@@ -1538,7 +1556,7 @@ describe('glossary slash commands', () => {
       contextMenu.headers,
       verifyKey,
       glossary,
-      {faq: SAMPLE_FAQ, nowSeconds: () => nowSec}
+      {faq: SAMPLE_FAQ, nowSeconds: () => nowSeconds}
     );
     expect(JSON.parse(menuRes.body!)).toMatchObject({
       type: 4,
@@ -1562,7 +1580,7 @@ describe('glossary slash commands', () => {
       selectComponent.headers,
       verifyKey,
       glossary,
-      {faq: SAMPLE_FAQ, nowSeconds: () => nowSec}
+      {faq: SAMPLE_FAQ, nowSeconds: () => nowSeconds}
     );
     expect(compRes.pendingFaqReply).toBeUndefined();
     expect(JSON.parse(compRes.body!)).toMatchObject({
