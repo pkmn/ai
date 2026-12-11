@@ -680,9 +680,14 @@ function renderVersionsLineageSvg(
       const spanStart = sIdx === 0 ? xLeft : x;
       const spanEnd = sIdx + 1 < dividers.length ? dividers[sIdx + 1].x : xRight;
       const spanWidth = spanEnd - spanStart;
-      if (spanWidth >= 48) {
-        const labelXPos = Math.round(((spanStart + spanEnd) / 2) * 10) / 10;
-        seasonDividerLabels.push(<text x={labelXPos} y='14'>{sInfo.name}</text>);
+      const estWidth = render.estimateHistoryLabelWidth(sInfo.name, false);
+      if (spanWidth >= estWidth + 8) {
+        const half = estWidth / 2;
+        const labelXPos = Math.max(
+          spanStart + half + 4,
+          Math.min(spanEnd - half - 4, (spanStart + spanEnd) / 2)
+        );
+        seasonDividerLabels.push(<text x={Math.round(labelXPos * 10) / 10} y='14'>{sInfo.name}</text>);
       }
     }
   }
@@ -718,7 +723,7 @@ function renderVersionsLineageSvg(
     const sk = seriesKeyFor(e.ladderId, e.versionId);
     const pts = ptsBySeries.get(sk) ?? [];
     if (pts.length === 0) continue;
-    const coords = pts.length === 1
+    const coords = pts.length === 1 && maxBucket <= minBucket
       ? [
         {x: xLeft, y: mapY(pts[0].elo), pt: pts[0]},
         {x: xRight, y: mapY(pts[0].elo), pt: pts[0]},
@@ -727,19 +732,21 @@ function renderVersionsLineageSvg(
 
     const isPrimary = sk === primarySeriesKey;
     const ci = Math.round(1.96 * e.se);
-    const band = render.renderConfidenceBand({
-      id: `lineage-ci-${ladderKey}-${isMultiSeason ? `${e.ladderId}-` : ''}${e.versionId}`,
-      points: coords.map(c => ({
-        x: c.x,
-        elo: c.pt.elo,
-        se: c.pt.se,
-        provisional: c.pt.provisional,
-      })),
-      mapY,
-      color: isPrimary ? 'var(--hl-symbol)' : 'currentColor',
-      opacity: isPrimary ? 0.1 : 0.06,
-    });
-    if (band.def) svgDefs.push(band.def);
+    const band = coords.length >= 2
+      ? render.renderConfidenceBand({
+        id: `lineage-ci-${ladderKey}-${isMultiSeason ? `${e.ladderId}-` : ''}${e.versionId}`,
+        points: coords.map(c => ({
+          x: c.x,
+          elo: c.pt.elo,
+          se: c.pt.se,
+          provisional: c.pt.provisional,
+        })),
+        mapY,
+        color: isPrimary ? 'var(--hl-symbol)' : 'currentColor',
+        opacity: isPrimary ? 0.1 : 0.06,
+      })
+      : undefined;
+    if (band?.def) svgDefs.push(band.def);
     const linePts = coords.map(c => `${c.x},${c.y}`).join(' ');
     const last = coords[coords.length - 1];
     const seasonTag = isMultiSeason && seasonMeta?.get(e.ladderId)
@@ -750,27 +757,33 @@ function renderVersionsLineageSvg(
     const labelY = Math.max(22, last.y - 10);
 
     if (isPrimary) {
-      seriesEls.push(
-        band.polygon,
-        <polyline
-          fill='none'
-          stroke='var(--hl-symbol)'
-          stroke-width='2.25'
-          points={linePts}
-        />,
-        <circle cx={last.x} cy={last.y} r='3' fill='var(--hl-symbol)' />
-      );
+      if (band) seriesEls.push(band.polygon);
+      if (coords.length >= 2) {
+        seriesEls.push(
+          <polyline
+            fill='none'
+            stroke='var(--hl-symbol)'
+            stroke-width='2.25'
+            points={linePts}
+          />
+        );
+      }
+      seriesEls.push(<circle cx={last.x} cy={last.y} r='3' fill='var(--hl-symbol)' />);
     } else {
       const op = e.role === 'retired' ? '0.45' : '0.65';
+      if (band) seriesEls.push(band.polygon);
+      if (coords.length >= 2) {
+        seriesEls.push(
+          <polyline
+            fill='none'
+            stroke='currentColor'
+            stroke-opacity={op}
+            stroke-width='1.6'
+            points={linePts}
+          />
+        );
+      }
       seriesEls.push(
-        band.polygon,
-        <polyline
-          fill='none'
-          stroke='currentColor'
-          stroke-opacity={op}
-          stroke-width='1.6'
-          points={linePts}
-        />,
         <circle cx={last.x} cy={last.y} r='2.5' fill='currentColor' fill-opacity={op} />
       );
     }
@@ -994,6 +1007,7 @@ function renderVersionsPane(opts: {
                 : e.retiredAt;
             } else if (rowArchivedAt !== undefined) {
               tenureParts.push({prefix: 'Archived ', epoch: rowArchivedAt, format: 'date'});
+              tenureEnd = rowArchivedAt;
             }
             const tenureDays = Math.max(0, Math.floor((tenureEnd - e.startedAt) / 86400));
             tenureParts.push(`${tenureDays}d on ladder`);

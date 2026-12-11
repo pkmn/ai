@@ -615,7 +615,7 @@ function truncateHistoryLabel(name: string, maxChars: number): string {
 const HISTORY_NARROW_CHARS = 'ilIjtfr.,:;!\'| ()[]/-';
 const HISTORY_WIDE_CHARS = 'MW@%…';
 
-function estimateHistoryLabelWidth(text: string, bold: boolean): number {
+export function estimateHistoryLabelWidth(text: string, bold: boolean): number {
   // Approximate rendered SVG width (viewBox units at font-size 10.5) for proportional sans-serif
   // fonts (Roboto / Helvetica Neue / Arial), with small headroom for cross-OS metric variance.
   let width = 0;
@@ -1318,11 +1318,11 @@ function renderHistorySection(
       const spanEnd = sIdx + 1 < dividers.length ? dividers[sIdx + 1].x : xRight;
       const spanWidth = spanEnd - spanStart;
       const estWidth = estimateHistoryLabelWidth(sRow.name, false);
-      if (spanWidth >= Math.min(estWidth + 8, 48)) {
-        const half = Math.min(estWidth / 2, Math.max(0, spanWidth / 2 - 2));
+      if (spanWidth >= estWidth + 8) {
+        const half = estWidth / 2;
         const labelXPos = Math.max(
-          spanStart + half + 2,
-          Math.min(spanEnd - half - 2, (spanStart + spanEnd) / 2)
+          spanStart + half + 4,
+          Math.min(spanEnd - half - 4, (spanStart + spanEnd) / 2)
         );
         seasonDividerLabels.push(
           <text x={Math.round(labelXPos * 10) / 10} y={yTop - 10}>{sRow.name}</text>
