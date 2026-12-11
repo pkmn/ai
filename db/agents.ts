@@ -347,9 +347,6 @@ function applyResolvedProjects(
         if (l && l.status !== 'archived') {
           recomputeLadderRatings(db, ladderId, now, undefined, bucketAt);
         }
-        if (l?.status === 'settling' && !ladders.canSettleLadder(db, l)) {
-          ladders.archiveLadderInPlace(db, l.id, now);
-        }
       }
     }
   });

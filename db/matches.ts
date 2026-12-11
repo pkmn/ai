@@ -784,13 +784,7 @@ export function recordCompletedMatch(
       WHERE id = ?
     `).run(p1EloBefore, p1EloAfter, p2EloBefore, p2EloAfter, m.id);
 
-    let archivedLadder = false;
-    if (ladder.status === 'settling' && !ladders.canSettleLadder(db, ladder)) {
-      ladders.archiveLadderInPlace(db, m.ladderId, m.completedAt);
-      archivedLadder = true;
-    }
-
-    return {duplicate: false, archivedLadder};
+    return {duplicate: false, archivedLadder: false};
   });
 }
 
@@ -1238,6 +1232,68 @@ export function getRecentMatches(db: DatabaseSync, limit = 25): RecentMatchView[
     ORDER BY m.completed_at DESC, m.id DESC
     LIMIT ?
   `).all(limit) as Array<Record<string, unknown>>;
+  return rows.map(mapRecentMatchRow);
+}
+
+export function getRecentMatchesForAgentOnLadders(
+  db: DatabaseSync,
+  agentId: number,
+  ladderIds: readonly string[],
+  limit = 25
+): RecentMatchView[] {
+  if (limit <= 0 || ladderIds.length === 0) return [];
+  if (ladderIds.length === 1) {
+    return getRecentMatchesForAgentOnLadder(db, agentId, ladderIds[0], limit);
+  }
+  const versionRows = db.prepare(
+    'SELECT id FROM agent_versions WHERE agent_id = ? ORDER BY id ASC'
+  ).all(agentId) as Array<{id: number}>;
+  if (versionRows.length === 0) return [];
+
+  const p1Stmt = db.prepare(`
+    SELECT id, completed_at
+    FROM matches
+    WHERE ladder_id = ? AND p1_version_id = ?
+    ORDER BY completed_at DESC, id DESC
+    LIMIT ?
+  `);
+  const p2Stmt = db.prepare(`
+    SELECT id, completed_at
+    FROM matches
+    WHERE ladder_id = ? AND p2_version_id = ?
+    ORDER BY completed_at DESC, id DESC
+    LIMIT ?
+  `);
+
+  const seen = new Map<string, number>();
+  for (const ladderId of ladderIds) {
+    for (const {id: versionId} of versionRows) {
+      for (const r of p1Stmt.all(ladderId, versionId, limit) as Array<{
+        id: string;
+        completed_at: number;
+      }>) {
+        seen.set(r.id, r.completed_at);
+      }
+      for (const r of p2Stmt.all(ladderId, versionId, limit) as Array<{
+        id: string;
+        completed_at: number;
+      }>) {
+        seen.set(r.id, r.completed_at);
+      }
+    }
+  }
+  if (seen.size === 0) return [];
+
+  const topIds = [...seen.entries()]
+    .sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? 1 : a[0] > b[0] ? -1 : 0))
+    .slice(0, limit)
+    .map(([id]) => id);
+  const placeholders = topIds.map(() => '?').join(', ');
+  const rows = db.prepare(`
+    ${RECENT_MATCH_SELECT_SQL}
+    WHERE m.id IN (${placeholders})
+    ORDER BY m.completed_at DESC, m.id DESC
+  `).all(...topIds) as Array<Record<string, unknown>>;
   return rows.map(mapRecentMatchRow);
 }
 

@@ -38,7 +38,8 @@ CREATE TABLE IF NOT EXISTS ladders (
   -- Lifecycle state:
   --   'upcoming': open for initial competitor submissions before matchmaking begins
   --   'active': open for submissions and active-learning matchmaking
-  --   'settling': closed to new submissions before archiving; runs until all active entries settle
+  --   'settling': closed to new submissions before archiving; prioritizes provisional entries until
+  --     settled, then continues normal matchmaking until manually archived by an admin
   --   'archived': frozen historical leaderboard retained for profile/archive browsing
   status TEXT NOT NULL DEFAULT 'upcoming'
     CHECK (status IN ('upcoming', 'active', 'settling', 'archived')),

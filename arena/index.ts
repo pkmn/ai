@@ -299,6 +299,7 @@ export async function runDaemon(opts: {
           const initialSnap = await client.getPlayableLadders();
           let ladders = initialSnap.ladders;
           let quarantinedVersionIds = initialSnap.quarantinedVersionIds ?? [];
+          let pinnedLadderId = initialSnap.pinnedLadderId;
           const activatedVersionIds = [
             ...(initialSnap.activatedVersionIds ?? []),
             ...ladders.flatMap(l => l.entries
@@ -349,9 +350,14 @@ export async function runDaemon(opts: {
             const refreshed = await client.getPlayableLadders();
             ladders = refreshed.ladders;
             quarantinedVersionIds = refreshed.quarantinedVersionIds ?? [];
+            pinnedLadderId = refreshed.pinnedLadderId;
           }
           if (!shouldYieldForPause?.()) {
-            played = await coord.playNextScheduledMatch(ladders, quarantinedVersionIds);
+            played = await coord.playNextScheduledMatch(
+              ladders,
+              quarantinedVersionIds,
+              pinnedLadderId
+            );
             smokeCadence.recordCycle(ingested, Boolean(played));
           }
         } finally {

@@ -3598,7 +3598,11 @@ export class Runner {
     faultRate?: number;
     emitHeartbeats?: boolean;
   } = {}): Promise<{matchId: string; ladderId: string; archivedLadder: boolean} | undefined> {
-    const targetLadders = opts.ladders ?? this.db.getPlayableLadders();
+    const playableLadders = opts.ladders ?? this.db.getPlayableLadders();
+    const pinnedId = opts.ladders ? undefined : this.db.getPinnedLadderId();
+    const targetLadders = pinnedId && playableLadders.some(l => l.id === pinnedId)
+      ? playableLadders.filter(l => l.id === pinnedId)
+      : playableLadders;
     const candidates: Array<{
       ladder: db.LadderRow;
       state: ratings.LadderMatchState;

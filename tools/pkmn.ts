@@ -41,6 +41,7 @@ const USAGE = [
   '  retire <ladder_id> <agent-slug> <version>',
   '  refund-cooldown <agent-slug> [rby|adv|sv|rand|vgc|smoke]',
   '  set-smoke-cadence <per-cycle> [--every <cycles>]',
+  '  pin-ladder [ladder_id|slot|none]',
   '  set-ladders <agent-slug> <slot...|all|none>',
   '  set-anchor <ladder_id> <agent-slug> <version>',
   '  set-ladder-status <ladder_id> <upcoming|active|settling|archived>',
@@ -81,6 +82,7 @@ const ALLOWED_FLAGS_BY_CMD: Record<string, ReadonlySet<string>> = {
   retire: new Set(),
   'refund-cooldown': new Set(),
   'set-smoke-cadence': new Set(['every']),
+  'pin-ladder': new Set(),
   'set-ladders': new Set(),
   'set-anchor': new Set(),
   'set-ladder-status': new Set(),
@@ -574,6 +576,52 @@ export async function runPkmnCli(argv: string[], options: Options = {}): Promise
             `every ${cadence.everyCycles} cycles`
           );
         }
+        return;
+      }
+      case 'pin-ladder': {
+        const [rawTarget] = positional.slice(1);
+        if (positional.length > 2) {
+          throw new Error('Usage: pkmn pin-ladder [ladder_id|slot|none]');
+        }
+        if (!rawTarget) {
+          const current = database.getPinnedLadderId();
+          if (!current) {
+            log('No ladder pinned (normal cross-ladder matchmaking)');
+          } else {
+            const ladder = database.getLadder(current);
+            log(
+              ladder
+                ? `Pinned ladder: ${ladder.id} (${ladder.name}, status=${ladder.status})`
+                : `Pinned ladder: ${current}`
+            );
+          }
+          return;
+        }
+        const lower = rawTarget.trim().toLowerCase();
+        if (lower === 'none' || lower === 'clear' || lower === 'off') {
+          database.setPinnedLadderId(undefined, now);
+          log('Cleared matchmaking ladder pin');
+          return;
+        }
+        let target = database.getLadder(rawTarget.trim());
+        if (!target) {
+          const bySlot = database
+            .getPlayableLadders()
+            .filter(l => l.slot.toLowerCase() === lower);
+          if (bySlot.length === 1) {
+            target = bySlot[0];
+          } else if (bySlot.length > 1) {
+            throw new Error(
+              `Ambiguous slot "${rawTarget}" (${bySlot.map(l => l.id).join(', ')}); ` +
+              'specify an exact ladder_id.'
+            );
+          }
+        }
+        if (!target) {
+          throw new Error(`Ladder "${rawTarget}" not found`);
+        }
+        database.setPinnedLadderId(target.id, now);
+        log(`Pinned matchmaking to ${target.id} (${target.name}, status=${target.status})`);
         return;
       }
       case 'set-ladders': {

@@ -390,6 +390,14 @@ export class Database extends SqliteDatabase {
     return config.setSmokeCadence(this.db, cadence, now);
   }
 
+  getPinnedLadderId(): string | undefined {
+    return config.getPinnedLadderId(this.db);
+  }
+
+  setPinnedLadderId(ladderId: string | undefined, now?: number): string | undefined {
+    return config.setPinnedLadderId(this.db, ladderId, now);
+  }
+
   syncLaddersFromYaml(laddersYaml: string, now?: number) {
     ladders.syncLaddersFromYaml(this.db, this.txRunner, laddersYaml, now);
   }
@@ -424,6 +432,10 @@ export class Database extends SqliteDatabase {
 
   setLadderStatus(ladderId: string, status: ladders.LadderStatus, now?: number): ladders.LadderRow {
     return ladders.setLadderStatus(this.db, this.txRunner, ladderId, status, now);
+  }
+
+  isLadderSettled(ladder: ladders.LadderRow): boolean {
+    return ladders.isLadderSettled(this.db, ladder);
   }
 
   countLadderTeams(ladderId: string): number {
@@ -1032,6 +1044,13 @@ export class Database extends SqliteDatabase {
     return snapshots.getRatingSnapshotsForLadder(this.db, ladderId, agentFilter);
   }
 
+  getRatingSnapshotsForLadders(
+    ladderIds: readonly string[],
+    agentFilter?: number | number[]
+  ): snapshots.LadderSnapshotHistoryRow[] {
+    return snapshots.getRatingSnapshotsForLadders(this.db, ladderIds, agentFilter);
+  }
+
   getAllActiveAgents(): agents.AgentRow[] {
     return agents.getAllActiveAgents(this.db);
   }
@@ -1073,6 +1092,14 @@ export class Database extends SqliteDatabase {
     limit?: number
   ): matches.RecentMatchView[] {
     return matches.getRecentMatchesForAgentOnLadder(this.db, agentId, ladderId, limit);
+  }
+
+  getRecentMatchesForAgentOnLadders(
+    agentId: number,
+    ladderIds: readonly string[],
+    limit?: number
+  ): matches.RecentMatchView[] {
+    return matches.getRecentMatchesForAgentOnLadders(this.db, agentId, ladderIds, limit);
   }
 
   getRecentFaultSummary(now?: number, windowSeconds?: number): matches.RecentFaultSummary {

@@ -1991,7 +1991,7 @@ describe('pkmn CLI commands', () => {
     expect(fpRow.elo).toBeCloseTo(1500, 5);
   });
 
-  test('rotate-ladder archives settled seasons immediately while staging successor', async () => {
+  test('rotate-ladder transitions outgoing season to settling and stages successor', async () => {
     await runPkmnCli(
       [
         'rotate-ladder',
@@ -2005,7 +2005,8 @@ describe('pkmn CLI commands', () => {
     );
     const oldVgc = db.getLadder('gen9championsvgc2026regmc')!;
     const newVgc = db.getLadder('gen9championsvgc2026regmd')!;
-    expect(oldVgc.status).toBe('archived');
+    expect(oldVgc.status).toBe('settling');
+    expect(db.isLadderSettled(oldVgc)).toBe(true);
     expect(oldVgc.name).toBe('VGC 2026 Reg M-C');
     expect(oldVgc.slot).toBe('vgc');
     expect(newVgc.status).toBe('upcoming');
@@ -2013,7 +2014,7 @@ describe('pkmn CLI commands', () => {
     expect(newVgc.teams).toBe(20);
   });
 
-  test('rotate-ladder transitions unsettled seasons to settling until final match', async () => {
+  test('rotate-ladder keeps settled season in settling until manually archived', async () => {
     const metaAgent = db.getAgentBySlug('metamon')!;
     const vMeta = db.createSubmission({
       agentId: metaAgent.id,
@@ -2039,10 +2040,11 @@ describe('pkmn CLI commands', () => {
       {db, now: 1_760_000_530, log}
     );
     expect(db.getLadder('gen1ou20261109')!.status).toBe('settling');
+    expect(db.isLadderSettled(db.getLadder('gen1ou20261109')!)).toBe(false);
     expect(db.getLadder('gen1ou20270101')!.status).toBe('upcoming');
 
-    let archived = false;
-    for (let i = 1; i <= 90 && !archived; i++) {
+    let settled = false;
+    for (let i = 1; i <= 90 && !settled; i++) {
       const pairs: Array<[number, number]> = [
         [vMeta.id, vFpId],
         [vZeroId, vFpId],
@@ -2079,10 +2081,26 @@ describe('pkmn CLI commands', () => {
           completedAt: 1_760_000_600 + i,
         },
       });
-      archived = res.archivedLadder;
+      expect(res.archivedLadder).toBe(false);
+      settled = db.isLadderSettled(db.getLadder('gen1ou20261109')!);
     }
-    expect(archived).toBe(true);
+    expect(settled).toBe(true);
+    expect(db.getLadder('gen1ou20261109')!.status).toBe('settling');
+
+    await runPkmnCli(
+      ['set-ladder-status', 'gen1ou20261109', 'archived'],
+      {db, now: 1_760_000_900, log}
+    );
     expect(db.getLadder('gen1ou20261109')!.status).toBe('archived');
+  });
+
+  test('pin-ladder sets, displays, and clears matchmaking pin', async () => {
+    await runPkmnCli(['pin-ladder', 'gen1ou20261109'], {db, now: 1_760_000_550, log});
+    expect(db.getPinnedLadderId()).toBe('gen1ou20261109');
+    await runPkmnCli(['pin-ladder'], {db, now: 1_760_000_555, log});
+    expect(logs[logs.length - 1]).toContain('gen1ou20261109');
+    await runPkmnCli(['pin-ladder', 'none'], {db, now: 1_760_000_560, log});
+    expect(db.getPinnedLadderId()).toBeUndefined();
   });
 
   test('session mints valid cookie bound to developer numeric GitHub ID', async () => {

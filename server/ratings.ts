@@ -1407,27 +1407,28 @@ function computeLadderTopWeights(
   return {rank, ucbRank, topWeight, hasPlayed};
 }
 
+function hasProvisionalSettlingWork(ladder: LadderMatchState): boolean {
+  if (!ladder.settling || !ladder.rankedAgents) return false;
+  for (const idx of ladder.activeAgentIndices) {
+    if (ladder.rankedAgents[idx] === 0) return true;
+  }
+  return false;
+}
+
 function pairGuardReason(
   ladder: LadderMatchState,
   hasPlayed: boolean,
+  guardRanked: boolean,
   i: number,
   j: number
 ): PairGuardReason | undefined {
   if (hasPlayed && ladder.agentMatches[i] === 0 && ladder.agentMatches[j] === 0) {
     return 'newcomer';
   }
-  if (ladder.settling && ladder.rankedAgents?.[i] === 1 && ladder.rankedAgents[j] === 1) {
+  if (guardRanked && ladder.rankedAgents?.[i] === 1 && ladder.rankedAgents[j] === 1) {
     return 'ranked';
   }
   return undefined;
-}
-
-function hasSchedulableSettlingWork(ladder: LadderMatchState): boolean {
-  if (!ladder.settling || !ladder.rankedAgents) return true;
-  for (const idx of ladder.activeAgentIndices) {
-    if (ladder.rankedAgents[idx] === 0) return true;
-  }
-  return false;
 }
 
 function scoreMatchmakingPair(
@@ -1480,12 +1481,13 @@ function findTopMatchmakingPair(
   const act = ladder.activeAgentIndices;
   const k = act.length;
   const {topWeight, hasPlayed} = computeLadderTopWeights(ladder, exploit);
+  const guardRanked = hasProvisionalSettlingWork(ladder);
   let best: ScoredPair | undefined;
   for (let a = 0; a < k; a++) {
     const i = act[a];
     for (let b = a + 1; b < k; b++) {
       const j = act[b];
-      if (pairGuardReason(ladder, hasPlayed, i, j) !== undefined) continue;
+      if (pairGuardReason(ladder, hasPlayed, guardRanked, i, j) !== undefined) continue;
       const pair = scoreMatchmakingPair(ladder, topWeight, i, j);
       if (!best || pair.score > best.score) best = pair;
     }
@@ -1534,13 +1536,14 @@ export function evaluateLadderMatchmaking(
   const act = ladder.activeAgentIndices;
   const k = act.length;
   const {rank, ucbRank, topWeight, hasPlayed} = computeLadderTopWeights(ladder, exploit);
+  const guardRanked = hasProvisionalSettlingWork(ladder);
 
   const pairs: ScoredPair[] = [];
   for (let a = 0; a < k; a++) {
     const i = act[a];
     for (let b = a + 1; b < k; b++) {
       const j = act[b];
-      const reason = pairGuardReason(ladder, hasPlayed, i, j);
+      const reason = pairGuardReason(ladder, hasPlayed, guardRanked, i, j);
       pairs.push(scoreMatchmakingPair(ladder, topWeight, i, j, reason));
     }
   }
@@ -1563,7 +1566,7 @@ export function selectNextArenaMatch(
   maxWaitCycles = MATCHMAKING_MAX_WAIT_CYCLES
 ): NextMatchChoice {
   const activeLadders = ladders.filter(
-    l => countDistinctActiveAgents(l) >= Math.max(2, l.minAgents) && hasSchedulableSettlingWork(l)
+    l => countDistinctActiveAgents(l) >= Math.max(2, l.minAgents)
   );
   if (activeLadders.length === 0) {
     throw new Error('No ladder meets its minimum distinct active agents');
@@ -2557,7 +2560,7 @@ function refreshRolloutTopPair(sim: SimRolloutLadder, exploit: number): void {
     topW,
   } = sim;
   const kActive = activeIndices.length;
-  const isSettling = sim.ladder.status === 'settling';
+  const isSettling = sim.ladder.status === 'settling' && sim.provisionalCount > 0;
   ucbIdx.sort((a, b) => (theta[b] + 1.5 * sigma[b]) - (theta[a] + 1.5 * sigma[a]) || a - b);
   let hasPlayed = false;
   for (let r = 0; r < kActive; r++) {
@@ -2652,8 +2655,7 @@ export function projectArenaPrecisionReport(
     const playable =
       !ladder.unplayable &&
       kActive >= 2 &&
-      distinctAgents.size >= minNeeded &&
-      !(ladder.status === 'settling' && provisionalCount === 0);
+      distinctAgents.size >= minNeeded;
 
     if (!playable) {
       if (isTarget) {
@@ -2812,6 +2814,9 @@ export function projectArenaPrecisionReport(
       initProvisionalCount: provisionalCount,
       provisionalCount,
       ladderMatchesPlayed: 0,
+      ...(ladder.status === 'settling' && provisionalCount === 0
+        ? {settledMatchesRemaining: 0, settledAtDays: 0}
+        : {}),
       pairMatches,
       vMat,
       rank,
@@ -2842,7 +2847,9 @@ export function projectArenaPrecisionReport(
   const allTrackedSatisfied = (): boolean => {
     for (const sim of trackedSims) {
       if (sim.done) continue;
-      if (sim.ladder.status === 'settling') return false;
+      if (sim.ladder.status === 'settling' && sim.settledMatchesRemaining === undefined) {
+        return false;
+      }
       if (mode === 'settling') continue;
       for (const tr of sim.trackers) {
         if (!tr) continue;
@@ -2987,8 +2994,11 @@ export function projectArenaPrecisionReport(
       }
     }
 
-    if (chosen.ladder.status === 'settling' && chosen.provisionalCount <= 0) {
-      chosen.done = true;
+    if (
+      chosen.ladder.status === 'settling' &&
+      chosen.provisionalCount <= 0 &&
+      chosen.settledMatchesRemaining === undefined
+    ) {
       chosen.settledMatchesRemaining = chosen.ladderMatchesPlayed;
       if (hasClock) chosen.settledAtDays = daysNow;
     }

@@ -1028,6 +1028,8 @@ export function normalizeLiveViewer(input?: LiveViewerInput): LiveViewerState | 
   };
 }
 
+export {formatLadderFullName} from '../db';
+
 export function ladderKey(ladder: {id: string; slot: string; status: db.LadderStatus}): string {
   return ladder.status === 'archived' || ladder.status === 'settling'
     ? ladder.id
@@ -1533,9 +1535,6 @@ export function buildLadderMatchState(
   const minActiveAgents = ladder.status === 'settling' ? 2 : Math.max(2, ladder.min);
   if (distinctAgents.size < minActiveAgents) return undefined;
   if (rosterAgentIds && rosterAgentIds.size < Math.max(2, ladder.min)) return undefined;
-  if (ladder.status === 'settling' && activeEntries.every(e => isEntryRanked(e))) {
-    return undefined;
-  }
 
   const M = entries.length;
   const indexByVersion = new Map<number, number>();
@@ -1546,7 +1545,10 @@ export function buildLadderMatchState(
   const agentMatches = new Int32Array(M);
   const pairMatches = new Int32Array(M * M);
 
-  const isSettling = ladder.status === 'settling';
+  // Guard ranked-vs-ranked pairs while provisional entries remain on a settling ladder; once all
+  // active entries are ranked (settled), lift the guard so close top races keep playing out until
+  // an admin manually archives the season.
+  const isSettling = ladder.status === 'settling' && activeEntries.some(e => !isEntryRanked(e));
   const rankedAgents = isSettling ? new Uint8Array(M) : undefined;
 
   for (let i = 0; i < M; i++) {
@@ -1663,6 +1665,7 @@ export interface MatchmakingSnapshot {
   ladders: MatchmakingLadderSummary[];
   playableLadders: MatchmakingLadderSummary[];
   nextGlobalLadderId?: string;
+  pinnedLadderId?: string;
 }
 
 export function buildMatchmakingSnapshot(
@@ -1672,6 +1675,7 @@ export function buildMatchmakingSnapshot(
     resolveHref?: (slug: string, name: string, ladder: db.LadderRow) => string | undefined;
     ladders?: readonly db.LadderRow[];
     includeAging?: boolean;
+    pinnedLadderId?: string | null;
     preloaded?: ReadonlyMap<string, {
       entries: db.LeaderboardEntryView[];
       pairs: db.PairAggregateRow[];
@@ -1680,6 +1684,9 @@ export function buildMatchmakingSnapshot(
 ): MatchmakingSnapshot {
   const {scheduler, resolveHref, preloaded} = opts;
   const includeAging = opts.includeAging ?? true;
+  const rawPinned = opts.pinnedLadderId === null
+    ? undefined
+    : (opts.pinnedLadderId ?? database.getPinnedLadderId());
   const currentLadders = opts.ladders ?? database.getPlayableLadders();
   const candidateLadders = currentLadders.filter(
     l => l.status === 'active' || l.status === 'settling'
@@ -1820,16 +1827,25 @@ export function buildMatchmakingSnapshot(
     }
   }
 
+  const pinnedLadderId = rawPinned && playableLadders.some(l => l.id === rawPinned)
+    ? rawPinned
+    : undefined;
+
   let nextGlobalLadderId: string | undefined;
   if (includeAging && playableLadders.length > 0) {
-    const starved = playableLadders.filter(l => l.aging.starved);
-    const pool = starved.length > 0 ? starved : playableLadders;
-    let bestScore = -1;
-    for (const l of pool) {
-      if (!l.topPair) continue;
-      if (l.topPair.breakdown.score > bestScore) {
-        bestScore = l.topPair.breakdown.score;
-        nextGlobalLadderId = l.id;
+    if (pinnedLadderId) {
+      const pinned = playableLadders.find(l => l.id === pinnedLadderId);
+      if (pinned?.topPair) nextGlobalLadderId = pinned.id;
+    } else {
+      const starved = playableLadders.filter(l => l.aging.starved);
+      const pool = starved.length > 0 ? starved : playableLadders;
+      let bestScore = -1;
+      for (const l of pool) {
+        if (!l.topPair) continue;
+        if (l.topPair.breakdown.score > bestScore) {
+          bestScore = l.topPair.breakdown.score;
+          nextGlobalLadderId = l.id;
+        }
       }
     }
   }
@@ -1843,6 +1859,7 @@ export function buildMatchmakingSnapshot(
     ladders,
     playableLadders,
     nextGlobalLadderId,
+    ...(pinnedLadderId ? {pinnedLadderId} : {}),
   };
 }
 
@@ -1862,9 +1879,13 @@ export function projectArenaPrecision(
   }
 ): ratings.ArenaPrecisionReport {
   const {targetLadderIds, nowSeconds, mode = 'full', preloaded} = opts;
-  const candidateLadders = database.getPlayableLadders().filter(
+  const allPlayable = database.getPlayableLadders().filter(
     l => l.status === 'active' || l.status === 'settling'
   );
+  const pinnedLadderId = database.getPinnedLadderId();
+  const candidateLadders = pinnedLadderId && allPlayable.some(l => l.id === pinnedLadderId)
+    ? allPlayable.filter(l => l.id === pinnedLadderId)
+    : allPlayable;
   if (candidateLadders.length === 0) {
     return {versions: new Map(), settling: new Map()};
   }
@@ -2067,6 +2088,7 @@ export interface PlayableLaddersResponse {
   stagedVersionIds?: number[];
   knownVersionIds?: number[];
   smokeCadence?: db.SmokeCadence;
+  pinnedLadderId?: string;
 }
 
 export class Client {
@@ -4411,6 +4433,10 @@ export function register(app: polka.Polka, options: Options): Handle {
     const stagedVersionIds = db.getStagedLadderVersionIds();
     const knownVersionIds = db.getAllVersionIds();
     const smokeCadence = db.getSmokeCadence();
+    const rawPinned = db.getPinnedLadderId();
+    const pinnedLadderId = rawPinned && ladders.some(l => l.id === rawPinned)
+      ? rawPinned
+      : undefined;
     sendJson(res, 200, {
       ladders,
       unpublishedPoolsLadders,
@@ -4420,6 +4446,7 @@ export function register(app: polka.Polka, options: Options): Handle {
       stagedVersionIds,
       knownVersionIds,
       smokeCadence,
+      ...(pinnedLadderId ? {pinnedLadderId} : {}),
     });
   });
 

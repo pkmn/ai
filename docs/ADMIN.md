@@ -43,11 +43,12 @@ concurrent use alongside `pkmn.ai-server`, which auto-invalidates its ETag cache
 | `retire <ladder_id> <slug> <ver>` | Retire an active non-anchor version on `<ladder_id>` without revoking qualification. |
 | `refund-cooldown <slug> [slot\|smoke]` | Clear a specific ladder's 14-day cooldown, the 24h failed smoke budget (`smoke`), or all waivers on `<slug>`. |
 | `set-smoke-cadence <n> [--every <k>]` | Set max ladder smoke tests per coordinator cycle (`0` pauses) and cycle interval `k` (default `1`). |
+| `pin-ladder [ladder_id\|slot\|none]` | Pin matchmaking exclusively to one active/settling ladder (or clear pin). |
 | `set-anchor <ladder_id> <slug> <ver>` | Pin `<slug>@<ver>` to `1500` Elo on `<ladder_id>` and recompute ratings. |
 | `set-ladder-status <ladder_id> <status>` | Set `<ladder_id>` to `upcoming`, `active`, `settling`, or `archived`. |
 | `replay-ratings [ladder_id]` | Rebuild derived ratings, ranks, peaks, Top-K reigns, LOS, and 4-hourly snapshots chronologically. |
 | `upload-ladder-teams <ladder_id> <file>` | Validate and atomically replace `harvested` teams in `ladder_teams`. |
-| `rotate-ladder <old_id> --name "..." [--new <id> ...]` | Transition `<old_id>` to `settling`/`archived` and optionally stage `<new_id>`. |
+| `rotate-ladder <old_id> --name "..." [--new <id> ...]` | Transition `<old_id>` to `settling` and optionally stage `<new_id>` as `upcoming`. |
 | `install-sim <ver> [--sim <spec> ...]` | Install isolated `@pkmn/sim` under `sim/<ver>/` and verify worker boot. |
 | `publish-ladder-archive <ladder_id> <file>` | Publish `<ladder_id>-logs.tar.zst` (`random` or `settling`/`archived` `pools` ladders). |
 | `create-tournament <id> --name "..." --format <fmt> --version <ver> ...` | Create/update a tournament (`scheduled`/`running`/`completed`). |
@@ -217,15 +218,19 @@ Install any new `@pkmn/sim` version on both hosts, configure any new `pools` blo
 
 ```sh
 npm run pkmn -- rotate-ladder gen9championsvgc2026regmc \
-  --name "VGC 2026 Reg M-C" \
-  --new gen9championsvgc2026regmd --new-name "VGC" \
+  --name "Reg M-C" \
+  --new gen9championsvgc2026regmd --new-name "Reg M-D" \
   --format gen9championsvgc2026regmd --version 0.12.0 --team pools --teams 20
 ```
 
-Atomically renames the outgoing ladder, transitions it to `settling` if enough active projects (4 for
-`pools`, 2 otherwise) still have provisional versions (`ranked_at IS NULL` and `SE > 30`)—auto-archiving once
-all active entries become ranked—or directly to `archived` (`retired` entries), and stages the successor as `upcoming` under
-the same URL slot. Commit the updated `config/ladders.yml` and deploy.
+Atomically renames the outgoing ladder, transitions it to `settling` (closed to new uploads), and
+stages the successor as `upcoming` under the same URL slot. While provisional entries remain
+(`ranked_at IS NULL` and `SE > 30`), settling matchmaking prioritizes provisional entries; once all
+active entries are ranked, the ladder indicates **Settled** and lifts the ranked-vs-ranked guard so
+close top races can play out until an admin explicitly archives it (`set-ladder-status <old_id>
+archived` or `/admin`) and activates the successor (`set-ladder-status <new_id> active` or `/admin`).
+Use `pkmn pin-ladder <id>` (or `/admin`) to force matchmaking exclusively onto a single active or
+settling ladder (auto-clears on archive). Commit the updated `config/ladders.yml` and deploy.
 
 ### Replaying Ladder Ratings
 

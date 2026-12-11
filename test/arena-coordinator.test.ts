@@ -3054,6 +3054,59 @@ describe('Coordinator', () => {
     }
   });
 
+  test('playNextScheduledMatch restricts scheduling exclusively to pinnedLadderId', async () => {
+    const h = createMockCoordHarness('pinned-ladder');
+    const origRunDesc = Object.getOwnPropertyDescriptor(
+      arbiter.TimeSlicedArenaGame.prototype,
+      'run'
+    )!;
+    const fakeResult: arbiter.ArenaGameResult = {
+      outcome: 'W',
+      winner: 'p1',
+      turns: 2,
+      endReason: 'win',
+      omniscientLog: '|turn|1\n|win|Agent A\n',
+      p1: {
+        bankSeconds: 50,
+        peakRam: 128,
+        initMillis: 50,
+        lastTurnMillis: 10,
+        meanTurnMillis: 10,
+      },
+      p2: {
+        bankSeconds: 50,
+        peakRam: 64,
+        initMillis: 40,
+        lastTurnMillis: 10,
+        meanTurnMillis: 10,
+      },
+    };
+    Object.defineProperty(arbiter.TimeSlicedArenaGame.prototype, 'run', {
+      configurable: true,
+      writable: true,
+      value() { return Promise.resolve(fakeResult); },
+    });
+    try {
+      installLocalAgent(h, {versionId: 30, agentId: 1, slug: 'foul-play', version: '3.0.0'});
+      installLocalAgent(h, {versionId: 25, agentId: 2, slug: 'pokechamp', version: '1.0.0'});
+      const otherLadder: coordinator.LadderSnapshot = {
+        ...h.ladderSnap,
+        id: 'gen9ou20261109',
+        slot: 'sv',
+        status: 'settling',
+      };
+      const played = await h.coord.playNextScheduledMatch(
+        [h.ladderSnap, otherLadder],
+        [],
+        otherLadder.id
+      );
+      expect(played?.ladderId).toBe(otherLadder.id);
+    } finally {
+      Object.defineProperty(arbiter.TimeSlicedArenaGame.prototype, 'run', origRunDesc);
+      h.stateDb.close();
+    }
+  });
+
   test('swapWinHistory flips multi-metric telemetry across Game 2 seats', () => {
     expect(coordinator.swapWinHistory([
       {

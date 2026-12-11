@@ -1766,7 +1766,7 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
     expect(projected.get('sv')!.get(10)!.matchesPerDay).toBeGreaterThan(0);
   });
 
-  test('projectArenaEloPrecision stops settling ladders once all entrants are ranked', () => {
+  test('projectArenaEloPrecision continues settling ladders past ranked into normal play', () => {
     const now = 1_762_800_000;
     const projected = ratings.projectArenaEloPrecision({
       ladders: [{
@@ -1787,14 +1787,13 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
     const rankedVet = projected.get('vgc')!.get(1)!;
     const provisional = projected.get('vgc')!.get(2)!;
     expect(provisional.rankedAt).toBeDefined();
-    // Settling ladder archives right after version 2 becomes ranked, so version 1's unreached ±20
-    // target should not extrapolate a date past archival.
+    // Settling ladders no longer auto-archive once settled, so precision targets continue cleanly.
     const vet20 = rankedVet.targets.find(t => t.ci95 === 20)!;
     expect(vet20.matchesNeeded).toBeGreaterThan(0);
-    expect(vet20.estimatedAt).toBeUndefined();
+    expect(vet20.estimatedAt).toBeGreaterThan(now);
   });
 
-  test('evaluatePrecisionCurve omits dates past settling ladder archival', () => {
+  test('evaluatePrecisionCurve projects dates past settling until manual archive', () => {
     const now = 1_762_800_000;
     const projected = ratings.projectArenaEloPrecision({
       ladders: [{
@@ -1814,18 +1813,13 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
     });
     const rankedVet = projected.get('vgc')!.get(1)!;
     const provisional = projected.get('vgc')!.get(2)!;
-    // Version 1 reaches ±40 before archival (so matchesPerDay is populated), while ±20 lies past
-    // archival where tailMatchesPerDay is intentionally undefined.
     expect(rankedVet.matchesPerDay).toBeGreaterThan(0);
-    expect(rankedVet.tailMatchesPerDay).toBeUndefined();
     const evalVet = ratings.evaluatePrecisionCurve(rankedVet, 20, now);
     expect(evalVet.matchesNeeded).toBeGreaterThan(0);
-    expect(evalVet.estimatedDays).toBeUndefined();
-    expect(evalVet.estimatedAt).toBeUndefined();
-    // Version 2 also omits dates past archival for tighter targets beyond Ranked.
+    expect(evalVet.estimatedAt).toBeGreaterThan(now);
     const evalProv = ratings.evaluatePrecisionCurve(provisional, 20, now);
     expect(evalProv.matchesNeeded).toBeGreaterThan(0);
-    expect(evalProv.estimatedAt).toBeUndefined();
+    expect(evalProv.estimatedAt).toBeGreaterThan(now);
   });
 
   test('projectArenaEloPrecision ignores sub-day 1-match milestones for matchesPerDay', () => {
@@ -2172,18 +2166,20 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
     expect([choice.agentI, choice.agentJ]).toContain(3);
   });
 
-  test('projectExpectedMatchQueue halts settling ladder once final entrant ranks', () => {
+  test('projectExpectedMatchQueue lifts ranked guard once final settling entrant ranks', () => {
     const almostRanked: ratings.LadderMatchState = {
       ...buildSettlingGuardState(),
       sigma: new Float64Array([0.15, 0.15, 0.15, 30.2 / ratings.ELO_SCALE]),
       agentMatches: new Int32Array([40, 40, 40, 40]),
     };
     const queue = ratings.projectExpectedMatchQueue([almostRanked], 6, 10);
-    expect(queue).toHaveLength(1);
+    expect(queue).toHaveLength(10);
+    // Step 0 settles the final provisional entrant; subsequent steps lift the guard for top races.
     expect([queue[0].agentI, queue[0].agentJ]).toContain(3);
+    expect([queue[1].agentI, queue[1].agentJ]).toEqual([0, 1]);
   });
 
-  test('projectExpectedMatchQueue latches third active entrants crossing SE <= 30', () => {
+  test('projectExpectedMatchQueue latches third active entrants and lifts ranked guard', () => {
     const pairs: ratings.PairMatchCounts[] = [
       {i: 0, j: 1, ww: 12, wt: 0, split: 4, tl: 0, ll: 12},
       {i: 0, j: 2, ww: 25, wt: 0, split: 6, tl: 0, ll: 25},
@@ -2208,13 +2204,13 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
       lastMatchNumber: 50,
       settling: true,
       // Entrants 0 and 2 both start unlatched with SE <= 30; step 0 picks 0 vs 1 (fewer repeats),
-      // so entrant 2 is only latched if all active indices are scanned after step 0.
+      // latching both 0 and 2 so step 1+ lifts the ranked guard and continues normal matchmaking.
       rankedAgents: new Uint8Array([0, 1, 0]),
     };
     expect(solved.eloStd[0]).toBeLessThanOrEqual(ratings.RANKED_MAX_SE);
     expect(solved.eloStd[2]).toBeLessThanOrEqual(ratings.RANKED_MAX_SE);
     const steps = ratings.projectExpectedMatchQueue([state], 50, 5);
-    expect(steps).toHaveLength(1);
+    expect(steps).toHaveLength(5);
     expect([steps[0].agentI, steps[0].agentJ]).toEqual([0, 1]);
   });
 

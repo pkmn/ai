@@ -9,8 +9,6 @@ import {
   LadderSlot,
   LadderStatus,
   SLOT_ORDER_SQL,
-  archiveLadderInPlace,
-  canSettleLadder,
   getLadder,
 } from './ladders';
 import {loadPairAggregates, updatePairAggregateLos} from './pair-aggregates';
@@ -2583,9 +2581,6 @@ export function retireLadderEntry(
 
     if (ladder.status !== 'archived') {
       recomputeLadderRatings(db, ladderId, now, undefined, snapshotBucketAt(now));
-    }
-    if (ladder.status === 'settling' && !canSettleLadder(db, ladder)) {
-      archiveLadderInPlace(db, ladder.id, now);
     }
   });
 }

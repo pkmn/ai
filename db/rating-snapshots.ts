@@ -126,6 +126,18 @@ export function getRatingSnapshotsForLadder(
   }));
 }
 
+export function getRatingSnapshotsForLadders(
+  db: DatabaseSync,
+  ladderIds: readonly string[],
+  agentFilter?: number | number[]
+): LadderSnapshotHistoryRow[] {
+  const out: LadderSnapshotHistoryRow[] = [];
+  for (const ladderId of ladderIds) {
+    out.push(...getRatingSnapshotsForLadder(db, ladderId, agentFilter));
+  }
+  return out;
+}
+
 // Overwrites each version's row for `bucketAt` (4-hour UTC window) on every post-match solve so
 // historical SVG charts show early intraday curves without storing per-match snapshots.
 export function upsertRatingSnapshots(

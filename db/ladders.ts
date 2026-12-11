@@ -7,6 +7,7 @@ import * as yaml from 'yaml';
 import * as ratings from '../server/ratings';
 import {root} from '../static/util';
 
+import * as config from './config';
 import * as entryEvents from './ladder-entry-events';
 import {countLadderTeams} from './ladder-teams';
 
@@ -58,6 +59,7 @@ export const SLOT_ORDER_SQL = `
 // Canonical field order mirrors config/ladders.yml.
 export interface LadderConfig {
   name: string;
+  slot?: LadderSlot;
   format: string;
   version?: string;
   id: string;
@@ -132,15 +134,49 @@ function mapLadderRow(raw: RawLadderRow): LadderRow {
   };
 }
 
+// Formats a ladder's full display label as `<SLOT> (<Name>)` when `name` is a ruleset name
+// (e.g. `slot: 'vgc', name: 'Reg M-C'` -> `'VGC (Reg M-C)'`), or `<SLOT>` / `name` as-is when
+// `name` already equals or begins with the uppercase slot token.
+export function formatLadderFullName(ladder: {slot: LadderSlot; name: string}): string {
+  const slotUpper = ladder.slot.toUpperCase();
+  const clean = ladder.name.trim();
+  if (!clean || clean.toLowerCase() === ladder.slot) return slotUpper;
+  const upper = clean.toUpperCase();
+  if (upper.startsWith(`${slotUpper} `) || upper.startsWith(`${slotUpper}(`)) return clean;
+  return `${slotUpper} (${clean})`;
+}
+
+function inferSlotFromFormat(format: string): LadderSlot | undefined {
+  const f = format.toLowerCase();
+  if (f.includes('vgc')) return 'vgc';
+  if (f.includes('randombattle') && !f.includes('doubles')) return 'rand';
+  if (f.startsWith('gen1ou')) return 'rby';
+  if (f.startsWith('gen3ou')) return 'adv';
+  if (f.startsWith('gen9ou')) return 'sv';
+  return undefined;
+}
+
 // Infers the canonical URL slot ('rby' | 'adv' | 'sv' | 'rand' | 'vgc') from a ladder's display
-// name ('VGC' or an archived season title such as 'VGC 2026 Reg M-C') so config/ladders.yml does
-// not need a redundant `slot` key.
-export function inferLadderSlot(name: string): LadderSlot {
+// name ('VGC', 'VGC (Reg M-C)') or, when `name` is a bare ruleset name ('Reg M-C'), from `format`.
+export function inferLadderSlot(name: string, format?: string): LadderSlot {
   const token = name.trim().split(/\s+/)[0]?.toLowerCase() as LadderSlot;
-  if (!SLOTS.has(token)) {
-    throw new Error(`Cannot infer valid ladder slot from name "${name}"`);
+  if (SLOTS.has(token)) return token;
+  if (format) {
+    const fromFmt = inferSlotFromFormat(format);
+    if (fromFmt) return fromFmt;
   }
-  return token;
+  throw new Error(`Cannot infer valid ladder slot from name "${name}"`);
+}
+
+function resolveConfigSlot(entry: {slot?: LadderSlot; name: string; format: string}): LadderSlot {
+  if (entry.slot !== undefined) {
+    const s = String(entry.slot).trim().toLowerCase() as LadderSlot;
+    if (!SLOTS.has(s)) {
+      throw new Error(`Invalid ladder slot "${String(entry.slot)}" for "${entry.name}"`);
+    }
+    return s;
+  }
+  return inferLadderSlot(entry.name, entry.format);
 }
 
 export function parseLaddersYaml(laddersYaml: string): LadderConfig[] {
@@ -162,7 +198,7 @@ export function parseLaddersYaml(laddersYaml: string): LadderConfig[] {
     if (!id || !name || !format) {
       throw new Error(`Invalid ladder entry in ladders.yml: ${JSON.stringify(entry)}`);
     }
-    const slot = inferLadderSlot(name);
+    const slot = resolveConfigSlot({slot: entry.slot, name, format});
     if (!TEAM_MODES.has(team)) {
       throw new Error(`Invalid team mode "${String(team)}" for "${id}"`);
     }
@@ -309,7 +345,7 @@ export function syncLaddersFromYaml(
       if (existing && STATUS_PROGRESSION[existing.status] > STATUS_PROGRESSION[status]) {
         status = existing.status;
       }
-      const slot = inferLadderSlot(cfg.name);
+      const slot = resolveConfigSlot({slot: cfg.slot, name: cfg.name, format: cfg.format});
       const cfgName = cfg.name.trim();
       const preserveRotatedTitle =
         existing &&
@@ -651,6 +687,7 @@ export function setLadderStatus(
 
     if (status === 'archived') {
       finalizeArchivedLadderEntries(db, ladderId, now);
+      config.clearPinnedLadderIfMatches(db, ladderId, now);
     }
 
     return getLadder(db, ladderId)!;
@@ -723,6 +760,24 @@ export function canSettleLadder(db: DatabaseSync, ladder: LadderRow): boolean {
   return provisional !== undefined;
 }
 
+export function isLadderSettled(db: DatabaseSync, ladder: LadderRow): boolean {
+  if (ladder.status !== 'settling') return false;
+  const provisional = db.prepare(`
+    SELECT 1
+    FROM ladder_entries le
+    JOIN agent_versions av ON av.id = le.version_id
+    JOIN agents a ON a.id = av.agent_id
+    WHERE le.ladder_id = ?
+      AND le.role IN ('champion', 'challenger')
+      AND av.smoke_status = 'passed'
+      AND a.status != 'disabled'
+      AND le.ranked_at IS NULL
+      AND le.se > ?
+    LIMIT 1
+  `).get(ladder.id, ratings.RANKED_MAX_SE);
+  return provisional === undefined;
+}
+
 export function archiveLadderInPlace(db: DatabaseSync, ladderId: string, now: number): void {
   db.prepare(`
     UPDATE ladders
@@ -730,12 +785,13 @@ export function archiveLadderInPlace(db: DatabaseSync, ladderId: string, now: nu
     WHERE id = ?
   `).run(now, ladderId);
   finalizeArchivedLadderEntries(db, ladderId, now);
+  config.clearPinnedLadderIfMatches(db, ladderId, now);
 }
 
 // Rotates a seasonal regulation (e.g. VGC Reg M-C -> Reg M-D) without losing historical matches or
-// ratings: if `>= min` distinct active projects remain on `oldLadderId` and still have provisional
-// ratings (`ranked_at IS NULL AND se > 30`), the outgoing season enters `'settling'` so in-flight
-// competitors finish reaching `SE <= 30` before freezing into `'archived'`.
+// ratings: transitions the outgoing season to `'settling'` (never auto-archiving) so in-flight
+// competitors finish reaching `SE <= 30` and tight races can play out until an admin explicitly
+// archives the season.
 export function rotateLadder(
   db: DatabaseSync,
   inTransaction: TransactionRunner,
@@ -750,7 +806,7 @@ export function rotateLadder(
 
     const nextOldStatus: LadderStatus = oldLadder.status === 'archived'
       ? 'archived'
-      : canSettleLadder(db, oldLadder) ? 'settling' : 'archived';
+      : 'settling';
     const archivedAt = nextOldStatus === 'archived' ? (oldLadder.archivedAt ?? now) : null;
 
     db.prepare(`

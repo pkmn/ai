@@ -911,6 +911,41 @@ describe('ladders configuration', () => {
 `)).toThrow(/Multiple current ladders configured for slot "vgc"/);
   });
 
+  test('infers slot from format or explicit slot for bare ruleset names', () => {
+    const db = new database.Database(':memory:');
+    try {
+      db.syncLaddersFromYaml(`
+- name: Reg M-C
+  format: gen9championsvgc2026regmc
+  id: gen9championsvgc2026regmc
+  team: pools
+  status: settling
+  teams: 20
+- name: Reg M-D
+  slot: vgc
+  format: gen9championsvgc2026regmd
+  id: gen9championsvgc2026regmd
+  team: pools
+  status: upcoming
+  teams: 20
+`, 1_760_000_000);
+      expect(db.getLadder('gen9championsvgc2026regmc')?.slot).toBe('vgc');
+      expect(db.getLadder('gen9championsvgc2026regmc')?.name).toBe('Reg M-C');
+      expect(db.getLadder('gen9championsvgc2026regmd')?.slot).toBe('vgc');
+      expect(db.getLadder('gen9championsvgc2026regmd')?.name).toBe('Reg M-D');
+    } finally {
+      db.close();
+    }
+  });
+
+  test('formatLadderFullName prefixes bare ruleset names with uppercase slot', () => {
+    expect(database.formatLadderFullName({slot: 'vgc', name: 'Reg M-C'})).toBe('VGC (Reg M-C)');
+    expect(database.formatLadderFullName({slot: 'vgc', name: 'VGC'})).toBe('VGC');
+    expect(database.formatLadderFullName({slot: 'vgc', name: 'VGC (Reg M-C)'}))
+      .toBe('VGC (Reg M-C)');
+    expect(database.formatLadderFullName({slot: 'rby', name: 'RBY'})).toBe('RBY');
+  });
+
   test('syncs archived seasons alongside active slot replacements', () => {
     const db = new database.Database(':memory:');
     try {
@@ -964,6 +999,7 @@ describe('ladders configuration', () => {
         next: {id: 'gen9championsvgc2026regmd'},
         now: 1_765_000_000,
       });
+      db.setLadderStatus('gen9championsvgc2026regmc', 'archived', 1_765_000_000);
       db.syncLaddersFromYaml(laddersYaml, 1_766_000_000);
       const oldVgc = db.getLadder('gen9championsvgc2026regmc')!;
       expect(oldVgc.name).toBe('VGC 2026 Reg M-C');
@@ -1132,7 +1168,7 @@ describe('ladders configuration', () => {
     }
   });
 
-  test('archives outgoing ladder immediately on rotation when distinct projects < min', () => {
+  test('keeps outgoing ladder in settling on rotation until manually archived', () => {
     const db = new database.Database(':memory:');
     try {
       const ladderId = seedTwoProjectsWithFourActiveVersions(db);
@@ -1142,8 +1178,40 @@ describe('ladders configuration', () => {
         next: {id: 'gen9championsvgc2026regmd'},
         now: 1_766_000_000,
       });
-      expect(rotated.oldLadder.status).toBe('archived');
+      expect(rotated.oldLadder.status).toBe('settling');
+      expect(db.getLeaderboardEntries(ladderId).some(e => e.role !== 'retired')).toBe(true);
+      db.setLadderStatus(ladderId, 'archived', 1_766_000_100);
+      expect(db.getLadder(ladderId)!.status).toBe('archived');
       expect(db.getLeaderboardEntries(ladderId).every(e => e.role === 'retired')).toBe(true);
+    } finally {
+      db.close();
+    }
+  });
+
+  test('setPinnedLadderId validates status and auto-clears on archive', () => {
+    const db = new database.Database(':memory:');
+    try {
+      db.syncLaddersFromYaml(`
+- name: RBY
+  format: gen1ou
+  version: '0.11.0'
+  id: gen1ou20261109
+  team: harvested
+  status: active
+- name: ADV
+  format: gen3ou
+  version: '0.11.0'
+  id: gen3ou20261109
+  team: harvested
+  status: upcoming
+`, 1_760_000_000);
+      expect(() => db.setPinnedLadderId('gen3ou20261109')).toThrow(/Only active or settling/);
+      expect(db.setPinnedLadderId('gen1ou20261109', 1_760_000_010)).toBe('gen1ou20261109');
+      expect(db.getPinnedLadderId()).toBe('gen1ou20261109');
+      db.setLadderStatus('gen1ou20261109', 'settling', 1_760_000_020);
+      expect(db.getPinnedLadderId()).toBe('gen1ou20261109');
+      db.setLadderStatus('gen1ou20261109', 'archived', 1_760_000_030);
+      expect(db.getPinnedLadderId()).toBeUndefined();
     } finally {
       db.close();
     }
@@ -3940,6 +4008,7 @@ describe('per-ladder qualification & migrations', () => {
         '0028-agent-ladder-cooldown-refund.sql',
         '0029-backfill-agent-ladder-cooldown-refund.sql',
         '0030-ladder-entry-events.sql',
+        '0031-pinned-ladder.sql',
       ]);
       expect(migratedDb.getRatingSnapshotsForLadder('gen1ou20261109')).toEqual([
         expect.objectContaining({
@@ -10644,6 +10713,30 @@ describe('ranked gate and Top-K reign invariants', () => {
       expect(() => db.retireVersionForAgent({
         agentId: alpha.id, ladderId: rby.id, versionId: v1.id, now: t2 + 200,
       })).toThrow(/anchor/);
+    } finally {
+      db.close();
+    }
+  });
+
+  test('retireVersionForAgent rejects retiring a version on a settling ladder', () => {
+    const {db, t2, rby, alpha, v2} = createReplacementFixture();
+    try {
+      db.setLadderStatus(rby.id, 'settling', t2 + 150);
+      expect(() => db.retireVersionForAgent({
+        agentId: alpha.id, ladderId: rby.id, versionId: v2.id, now: t2 + 200,
+      })).toThrow(/only allowed on active ladders.*settling/);
+    } finally {
+      db.close();
+    }
+  });
+
+  test('retireVersionForAgent rejects retiring a version on an archived ladder', () => {
+    const {db, t2, rby, alpha, v2} = createReplacementFixture();
+    try {
+      db.setLadderStatus(rby.id, 'archived', t2 + 150);
+      expect(() => db.retireVersionForAgent({
+        agentId: alpha.id, ladderId: rby.id, versionId: v2.id, now: t2 + 200,
+      })).toThrow(/only allowed on active ladders.*archived/);
     } finally {
       db.close();
     }

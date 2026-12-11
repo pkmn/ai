@@ -12,8 +12,6 @@ import * as entryEvents from './ladder-entry-events';
 import {
   LadderSlot,
   LadderStatus,
-  archiveLadderInPlace,
-  canSettleLadder,
   getCurrentLadders,
   getLadder,
 } from './ladders';
@@ -1904,9 +1902,6 @@ export function applySubmissionStatus(
         const l = getLadder(db, row.ladder_id);
         if (l && l.status !== 'archived') {
           entries.recomputeLadderRatings(db, row.ladder_id, now, undefined, bucketAt);
-        }
-        if (l?.status === 'settling' && !canSettleLadder(db, l)) {
-          archiveLadderInPlace(db, l.id, now);
         }
       }
     }

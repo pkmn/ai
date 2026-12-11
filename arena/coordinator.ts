@@ -2237,7 +2237,8 @@ export class Coordinator {
 
   async playNextScheduledMatch(
     ladders: readonly LadderSnapshot[],
-    quarantinedVersionIds: readonly number[] = []
+    quarantinedVersionIds: readonly number[] = [],
+    pinnedLadderId?: string
   ): Promise<{matchId: string; ladderId: string; archivedLadder: boolean} | undefined> {
     const currentSettlingPools = new Set<string>();
     for (const ladder of ladders) {
@@ -2329,16 +2330,19 @@ export class Coordinator {
       if (state) candidates.push({ladder, entries: ladder.entries, state});
     }
 
-    if (candidates.length === 0) return undefined;
+    const schedulable = pinnedLadderId
+      ? candidates.filter(c => c.ladder.id === pinnedLadderId)
+      : candidates;
+    if (schedulable.length === 0) return undefined;
 
     const globalSeq = this.stateDb.getGlobalMatchCount();
     const choice = ratings.selectNextArenaMatch(
-      candidates.map(c => c.state),
+      schedulable.map(c => c.state),
       globalSeq,
       ratings.MATCHMAKING_EXPLOIT
     );
 
-    const chosen = candidates.find(c => c.ladder.id === choice.ladderId)!;
+    const chosen = schedulable.find(c => c.ladder.id === choice.ladderId)!;
     const e1 = chosen.entries[choice.agentI];
     const e2 = chosen.entries[choice.agentJ];
 

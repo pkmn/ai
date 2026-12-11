@@ -78,13 +78,14 @@ settle rby
 discord sync
 checkpoint discord-synced
 
-# 7. Seasonal VGC rotation -> `settling` -> finish settling -> auto-`archived` + `teams.json`
+# 7. Seasonal VGC rotation -> `settling` -> finish settling -> manual `archived` + `teams.json`
 submit foul-play 1.1.0 vgc=1530 --by pmariglia --teams none
 ladder rotate gen9championsvgc2026regmc --archive-name "VGC 2026 Reg M-C" \
   --new gen9championsvgc2027regma --new-name VGC --format gen9championsvgc2026regmc
 checkpoint vgc-rotated
 
 settle gen9championsvgc2026regmc
+ladder status gen9championsvgc2026regmc archived
 ladder archive gen9championsvgc2026regmc
 render
 checkpoint vgc-archived
