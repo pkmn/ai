@@ -706,7 +706,10 @@ function renderVersionsLineageSvg(
       xLabels.push(<text x={x0} y='212'>{dayLabel}</text>);
     }
   }
-  xLabels.push(<text x={xRight} y='212'>Today</text>);
+  const endTickLabel = maxBucket === nowBucket
+    ? 'Today'
+    : render.formatShortDay(util.formatUtcDate(maxBucket));
+  xLabels.push(<text x={xRight} y='212'>{endTickLabel}</text>);
 
   const svgDefs: util.Html[] = [];
   const seriesEls: util.Html[] = [];
