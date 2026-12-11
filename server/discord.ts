@@ -46,14 +46,20 @@ export const COMMANDS: Command[] = [
       {
         type: 3,
         name: 'topic',
-        description: 'FAQ topic to look up',
-        required: true,
+        description: 'FAQ topic to look up (omit to browse privately)',
+        required: false,
         autocomplete: true,
       },
       {
         type: 3,
         name: 'reply',
-        description: 'Message link or ID to reply to',
+        description: 'Message link or ID to reply to publicly',
+        required: false,
+      },
+      {
+        type: 5,
+        name: 'public',
+        description: 'Post the FAQ publicly to the channel',
         required: false,
       },
     ],
@@ -211,6 +217,7 @@ export interface StringSelectOption {
   label: string;
   value: string;
   description?: string;
+  default?: boolean;
 }
 
 export interface StringSelectComponent {
@@ -235,7 +242,7 @@ export interface Interaction {
   channel_id?: string;
   channel?: {id?: string; type?: number};
   message?: {id?: string};
-  member?: {user?: User; permissions?: string};
+  member?: {user?: User; permissions?: string; joined_at?: string};
   user?: User;
   data?: {
     type?: number;
@@ -247,7 +254,7 @@ export interface Interaction {
     options?: Array<{
       name: string;
       type?: number;
-      value?: string;
+      value?: string | boolean;
       focused?: boolean;
     }>;
   };
@@ -255,7 +262,7 @@ export interface Interaction {
 
 export interface PendingFaqReply {
   channelId: string;
-  messageId: string;
+  messageId?: string;
   topic: string;
   content: string;
   applicationId: string;
@@ -3156,10 +3163,9 @@ function handleWatchCommand(
     return ephemeralReply('Match watches are temporarily unavailable.');
   }
 
-  const opts = interaction.data?.options ?? [];
-  const agentRaw = opts.find(o => o.name === 'agent')?.value?.trim() ?? '';
-  const opponentRaw = opts.find(o => o.name === 'opponent')?.value?.trim() ?? '';
-  const eventRaw = opts.find(o => o.name === 'event')?.value?.trim() ?? '';
+  const agentRaw = getStringOption(interaction, 'agent').trim();
+  const opponentRaw = getStringOption(interaction, 'opponent').trim();
+  const eventRaw = getStringOption(interaction, 'event').trim();
 
   if (!agentRaw) {
     if (opponentRaw || eventRaw) {
@@ -3365,8 +3371,14 @@ const MESSAGE_LINK_RE = new RegExp(
 );
 const CHANNEL_MESSAGE_RE = /^(\d{1,20})-(\d{1,20})$/;
 const FAQ_REPLY_COMMAND = 'Reply with FAQ';
+const FAQ_BROWSE_ID = 'faq:browse';
+const FAQ_BROADCAST_PREFIX = 'faq:broadcast:';
 const FAQ_REPLY_PREFIX = 'faq:reply:';
 const FAQ_REPLY_RE = /^faq:reply:(\d{1,20})$/;
+// Matches Discord's 7-day "New Member" (green leaf) badge duration.
+const NEW_MEMBER_SECONDS = 7 * 24 * 60 * 60;
+const FAQ_NEW_MEMBER_REPLY_MSG =
+  'Public FAQ replies unlock after 7 days in the server — use `/faq` to browse FAQs privately.';
 const FAQ_REPLY_USER_COOLDOWN_SECONDS = 10;
 const FAQ_REPLY_TARGET_COOLDOWN_SECONDS = 30;
 const PERM_ADMINISTRATOR = 1n << 3n;
@@ -3379,6 +3391,12 @@ export class FaqReplyGuard {
   private readonly recentByTarget = new Map<string, number>();
   private readonly handledComponents = new Map<string, number>();
 
+  hasClaimedComponent(componentMessageId: string | undefined, nowSeconds: number): boolean {
+    if (!componentMessageId) return false;
+    const prev = this.handledComponents.get(componentMessageId);
+    return prev !== undefined && nowSeconds - prev < 900;
+  }
+
   claimComponentMessage(componentMessageId: string | undefined, nowSeconds: number): boolean {
     if (!componentMessageId) return true;
     if (this.handledComponents.size > 128) {
@@ -3386,8 +3404,7 @@ export class FaqReplyGuard {
         if (nowSeconds - ts >= 900) this.handledComponents.delete(k);
       }
     }
-    const prev = this.handledComponents.get(componentMessageId);
-    if (prev !== undefined && nowSeconds - prev < 900) return false;
+    if (this.hasClaimedComponent(componentMessageId, nowSeconds)) return false;
     this.handledComponents.set(componentMessageId, nowSeconds);
     return true;
   }
@@ -3425,6 +3442,23 @@ export class FaqReplyGuard {
   }
 }
 
+function getStringOption(interaction: Interaction, name: string): string {
+  const val = interaction.data?.options?.find(o => o.name === name)?.value;
+  return typeof val === 'string' ? val : '';
+}
+
+function getBooleanOption(interaction: Interaction, name: string): boolean {
+  return interaction.data?.options?.find(o => o.name === name)?.value === true;
+}
+
+function isMemberEstablished(interaction: Interaction, nowSeconds: number): boolean {
+  const joinedAt = interaction.member?.joined_at;
+  if (!joinedAt) return false;
+  const joinedMs = Date.parse(joinedAt);
+  if (!Number.isFinite(joinedMs)) return false;
+  return nowSeconds * 1000 - joinedMs >= NEW_MEMBER_SECONDS * 1000;
+}
+
 function canMemberSendFaqReply(interaction: Interaction): boolean {
   const perms = interaction.member?.permissions;
   if (perms === undefined) return true;
@@ -3435,6 +3469,10 @@ function canMemberSendFaqReply(interaction: Interaction): boolean {
     interaction.channel?.type !== undefined && THREAD_CHANNEL_TYPES.has(interaction.channel.type);
   const required = inThread ? PERM_SEND_MESSAGES_IN_THREADS : PERM_SEND_MESSAGES;
   return (bits & required) !== 0n;
+}
+
+function canMemberPostPublicFaq(interaction: Interaction, nowSeconds: number): boolean {
+  return isMemberEstablished(interaction, nowSeconds) && canMemberSendFaqReply(interaction);
 }
 
 export function parseMessageTarget(
@@ -3488,34 +3526,39 @@ export async function completeFaqReply(
   let statusMessage: string;
   let ok = false;
   try {
+    const body: Record<string, unknown> = {
+      content: reply.content,
+      flags: 4,
+      allowed_mentions: reply.messageId ? {parse: [], replied_user: true} : {parse: []},
+    };
+    if (reply.messageId) {
+      body.message_reference = {
+        message_id: reply.messageId,
+        fail_if_not_exists: true,
+      };
+    }
     await discordRequest(token, `/channels/${reply.channelId}/messages`, {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({
-        content: reply.content,
-        flags: 4,
-        message_reference: {
-          message_id: reply.messageId,
-          fail_if_not_exists: true,
-        },
-        allowed_mentions: {
-          parse: [],
-          replied_user: true,
-        },
-      }),
+      body: JSON.stringify(body),
     });
-    statusMessage = `Replied with **${reply.topic}**.`;
+    statusMessage = reply.messageId
+      ? `Replied with **${reply.topic}**.`
+      : `Posted **${reply.topic}** to the channel.`;
     ok = true;
     if (process.env.NODE_ENV === 'production') {
       console.info(
-        `FAQ reply posted: topic="${reply.topic}" channel=${reply.channelId} ` +
-        `message=${reply.messageId} user=${reply.userId ?? 'unknown'}`
+        reply.messageId
+          ? `FAQ reply posted: topic="${reply.topic}" channel=${reply.channelId} ` +
+            `message=${reply.messageId} user=${reply.userId ?? 'unknown'}`
+          : `FAQ broadcast posted: topic="${reply.topic}" channel=${reply.channelId} ` +
+            `user=${reply.userId ?? 'unknown'}`
       );
     }
   } catch (err) {
     console.error('Error posting FAQ reply:', err);
     const status = (err as {status?: number})?.status;
-    if (status === 400 || status === 404) {
+    if (reply.messageId && (status === 400 || status === 404)) {
       statusMessage =
         'Could not reply to that message ' +
         '(it may have been deleted or belong to a different channel).';
@@ -3536,17 +3579,20 @@ export async function completeFaqReply(
   return ok;
 }
 
-function updateEphemeralReply(content: string): InteractionResult {
+function updateEphemeralReply(
+  content: string,
+  components: Array<ActionRowComponent<ButtonComponent | StringSelectComponent>> = []
+): InteractionResult {
   return {
     status: 200,
     headers: {'content-type': 'application/json; charset=utf-8'},
-    body: JSON.stringify({type: 7, data: {content, components: []}}),
+    body: JSON.stringify({type: 7, data: {content, components}}),
   };
 }
 
 function buildPendingFaqReply(
   interaction: Interaction,
-  messageId: string,
+  messageId: string | undefined,
   found: {topic: string; answer: string}
 ): PendingFaqReply | undefined {
   const channelId = interaction.channel_id;
@@ -3562,12 +3608,127 @@ function buildPendingFaqReply(
   const userId = interaction.member?.user?.id ?? interaction.user?.id;
   return {
     channelId,
-    messageId,
+    ...(messageId ? {messageId} : {}),
     topic: found.topic,
     content: formatFaqReply(found.topic, found.answer),
     applicationId,
     interactionToken,
     ...(userId ? {userId} : {}),
+  };
+}
+
+function buildFaqBrowseComponents(
+  faq: Record<string, FaqEntry>,
+  selected?: string,
+  showBroadcast = false
+): Array<ActionRowComponent<ButtonComponent | StringSelectComponent>> {
+  const entries = normalizeFaqEntries(faq).slice(0, 25);
+  if (entries.length === 0) return [];
+  const options: StringSelectOption[] = entries.map(e => ({
+    label: e.topic.slice(0, 100),
+    value: e.topic.slice(0, 100),
+    ...(e.aliases.length ? {description: e.aliases.join(', ').slice(0, 100)} : {}),
+    ...(selected && e.topic === selected ? {default: true} : {}),
+  }));
+  const rows: Array<ActionRowComponent<ButtonComponent | StringSelectComponent>> = [
+    {
+      type: 1,
+      components: [
+        {
+          type: 3,
+          custom_id: FAQ_BROWSE_ID,
+          placeholder: 'Select an FAQ topic…',
+          options,
+        },
+      ],
+    },
+  ];
+  if (selected && showBroadcast) {
+    rows.push({
+      type: 1,
+      components: [
+        {
+          type: 2,
+          style: 2,
+          label: 'Broadcast',
+          custom_id:
+            `${FAQ_BROADCAST_PREFIX}${selected.slice(0, 100 - FAQ_BROADCAST_PREFIX.length)}`,
+        },
+      ],
+    });
+  }
+  return rows;
+}
+
+function handleFaqBrowseComponent(
+  interaction: Interaction,
+  ctx: InteractionContext
+): InteractionResult {
+  const faq = ctx.faq ?? {};
+  const selected = interaction.data?.values?.[0] ?? '';
+  const found = lookupFaq(selected, faq);
+  const nowSeconds = ctx.nowSeconds ? ctx.nowSeconds() : Math.floor(Date.now() / 1000);
+  const showBroadcast =
+    ctx.canReply !== false && canMemberPostPublicFaq(interaction, nowSeconds);
+  const components = buildFaqBrowseComponents(faq, found?.topic, showBroadcast);
+  if (!found) {
+    return updateEphemeralReply('Unknown FAQ topic.', components);
+  }
+  return updateEphemeralReply(formatFaqReply(found.topic, found.answer), components);
+}
+
+function handleFaqBroadcastComponent(
+  interaction: Interaction,
+  ctx: InteractionContext
+): InteractionResult {
+  const customId = interaction.data?.custom_id ?? '';
+  const topic = customId.slice(FAQ_BROADCAST_PREFIX.length);
+  const faq = ctx.faq ?? {};
+  const found = lookupFaq(topic, faq);
+  const nowSeconds = ctx.nowSeconds ? ctx.nowSeconds() : Math.floor(Date.now() / 1000);
+  const browseOnly = buildFaqBrowseComponents(faq, found?.topic, false);
+  if (ctx.canReply === false) {
+    return updateEphemeralReply('FAQ broadcasting is temporarily unavailable.', browseOnly);
+  }
+  if (!isMemberEstablished(interaction, nowSeconds)) {
+    return updateEphemeralReply(FAQ_NEW_MEMBER_REPLY_MSG, browseOnly);
+  }
+  if (!canMemberSendFaqReply(interaction)) {
+    return updateEphemeralReply(
+      'You do not have permission to send messages in this channel.',
+      browseOnly
+    );
+  }
+  if (!found) {
+    return updateEphemeralReply('Unknown FAQ topic.', browseOnly);
+  }
+  const pendingFaqReply = buildPendingFaqReply(interaction, undefined, found);
+  if (!pendingFaqReply) {
+    return updateEphemeralReply('FAQ broadcasting is temporarily unavailable.', browseOnly);
+  }
+  if (ctx.faqReplyGuard?.hasClaimedComponent(interaction.message?.id, nowSeconds)) {
+    return updateEphemeralReply('Already posted.');
+  }
+  if (
+    ctx.faqReplyGuard &&
+    !ctx.faqReplyGuard.checkAndRecord(
+      pendingFaqReply.userId,
+      pendingFaqReply.channelId,
+      `faq:${found.topic}`,
+      nowSeconds
+    )
+  ) {
+    return updateEphemeralReply(
+      'Please wait a moment before posting another FAQ.',
+      buildFaqBrowseComponents(faq, found.topic, true)
+    );
+  }
+  ctx.faqReplyGuard?.claimComponentMessage(interaction.message?.id, nowSeconds);
+  return {
+    status: 200,
+    headers: {'content-type': 'application/json; charset=utf-8'},
+    body: JSON.stringify({type: 6}),
+    pendingFaqReply,
   };
 }
 
@@ -3577,6 +3738,10 @@ function handleFaqReplyCommand(
 ): InteractionResult {
   if (ctx.canReply === false) {
     return ephemeralReply('FAQ replies are temporarily unavailable.');
+  }
+  const nowSeconds = ctx.nowSeconds ? ctx.nowSeconds() : Math.floor(Date.now() / 1000);
+  if (!isMemberEstablished(interaction, nowSeconds)) {
+    return ephemeralReply(FAQ_NEW_MEMBER_REPLY_MSG);
   }
   if (!canMemberSendFaqReply(interaction)) {
     return ephemeralReply('You do not have permission to send messages in this channel.');
@@ -3620,6 +3785,10 @@ function handleFaqReplyComponent(
   if (ctx.canReply === false) {
     return updateEphemeralReply('FAQ replies are temporarily unavailable.');
   }
+  const nowSeconds = ctx.nowSeconds ? ctx.nowSeconds() : Math.floor(Date.now() / 1000);
+  if (!isMemberEstablished(interaction, nowSeconds)) {
+    return updateEphemeralReply(FAQ_NEW_MEMBER_REPLY_MSG);
+  }
   if (!canMemberSendFaqReply(interaction)) {
     return updateEphemeralReply('You do not have permission to send messages in this channel.');
   }
@@ -3632,7 +3801,6 @@ function handleFaqReplyComponent(
   if (!pendingFaqReply) {
     return updateEphemeralReply('FAQ replies are temporarily unavailable.');
   }
-  const nowSeconds = ctx.nowSeconds ? ctx.nowSeconds() : Math.floor(Date.now() / 1000);
   if (
     ctx.faqReplyGuard &&
     !ctx.faqReplyGuard.claimComponentMessage(interaction.message?.id, nowSeconds)
@@ -3644,7 +3812,7 @@ function handleFaqReplyComponent(
     !ctx.faqReplyGuard.checkAndRecord(
       pendingFaqReply.userId,
       pendingFaqReply.channelId,
-      pendingFaqReply.messageId,
+      pendingFaqReply.messageId!,
       nowSeconds
     )
   ) {
@@ -3693,14 +3861,23 @@ export function handleInteraction(
     return handleWatchComponent(interaction, ctx);
   }
 
+  if (interaction.type === 3 && interaction.data?.custom_id === FAQ_BROWSE_ID) {
+    return handleFaqBrowseComponent(interaction, ctx);
+  }
+
+  if (interaction.type === 3 && interaction.data?.custom_id?.startsWith(FAQ_BROADCAST_PREFIX)) {
+    return handleFaqBroadcastComponent(interaction, ctx);
+  }
+
   if (interaction.type === 3 && interaction.data?.custom_id?.startsWith(FAQ_REPLY_PREFIX)) {
     return handleFaqReplyComponent(interaction, ctx);
   }
 
   const cmd = interaction.data?.name;
-  const termOpt = interaction.data?.options?.find(o => o.name === 'term')?.value ?? '';
-  const topicOpt = interaction.data?.options?.find(o => o.name === 'topic')?.value ?? '';
-  const replyOpt = interaction.data?.options?.find(o => o.name === 'reply')?.value?.trim() ?? '';
+  const termOpt = getStringOption(interaction, 'term');
+  const topicOpt = getStringOption(interaction, 'topic');
+  const replyOpt = getStringOption(interaction, 'reply').trim();
+  const publicOpt = getBooleanOption(interaction, 'public');
 
   if (interaction.type === 4 && cmd === 'define') {
     const choices = autocompleteGlossary(termOpt, glossary);
@@ -3722,14 +3899,14 @@ export function handleInteraction(
 
   if (interaction.type === 4 && cmd === 'watch') {
     const focused = interaction.data?.options?.find(o => o.focused);
-    const query = focused?.value ?? '';
+    const query = typeof focused?.value === 'string' ? focused.value : '';
     let choices: Array<{name: string; value: string}> = [];
     if (ctx.db) {
       if (focused?.name === 'agent') {
-        const oppVal = interaction.data?.options?.find(o => o.name === 'opponent')?.value;
+        const oppVal = getStringOption(interaction, 'opponent') || undefined;
         choices = autocompleteWatchAgents(query, ctx.db, oppVal);
       } else if (focused?.name === 'opponent') {
-        const agentVal = interaction.data?.options?.find(o => o.name === 'agent')?.value;
+        const agentVal = getStringOption(interaction, 'agent') || undefined;
         choices = autocompleteWatchAgents(query, ctx.db, agentVal);
       } else if (focused?.name === 'event') {
         choices = autocompleteWatchEvents(query, ctx.db);
@@ -3773,25 +3950,63 @@ export function handleInteraction(
 
   if (interaction.type === 2 && cmd === 'faq') {
     const faq = ctx.faq ?? {};
-    const found = lookupFaq(topicOpt, faq);
+    const trimmedTopic = topicOpt.trim();
+    if (!trimmedTopic) {
+      if (replyOpt) {
+        return ephemeralReply('Please specify a `topic` when using `reply`.');
+      }
+      const components = buildFaqBrowseComponents(faq, undefined, false);
+      if (components.length === 0) {
+        return ephemeralReply('No FAQ topics are configured.');
+      }
+      return ephemeralReply('Select an FAQ topic below to read it privately:', components);
+    }
+    const found = lookupFaq(trimmedTopic, faq);
     if (found) {
+      const nowSeconds = ctx.nowSeconds ? ctx.nowSeconds() : Math.floor(Date.now() / 1000);
+      const established = isMemberEstablished(interaction, nowSeconds);
+      const canSend = canMemberSendFaqReply(interaction);
       if (!replyOpt) {
-        return {
-          status: 200,
-          headers: jsonHeaders,
-          body: JSON.stringify({
-            type: 4,
-            data: {
-              content: formatFaqReply(found.topic, found.answer),
-              flags: 4,
-            },
-          }),
-        };
+        if (publicOpt && established) {
+          if (!canSend) {
+            return ephemeralReply('You do not have permission to send messages in this channel.');
+          }
+          if (
+            ctx.faqReplyGuard &&
+            !ctx.faqReplyGuard.checkAndRecord(
+              getInteractionUserId(interaction),
+              interaction.channel_id ?? 'unknown',
+              `faq:${found.topic}`,
+              nowSeconds
+            )
+          ) {
+            return ephemeralReply('Please wait a moment before posting another FAQ.');
+          }
+          return {
+            status: 200,
+            headers: jsonHeaders,
+            body: JSON.stringify({
+              type: 4,
+              data: {
+                content: formatFaqReply(found.topic, found.answer),
+                flags: 4,
+              },
+            }),
+          };
+        }
+        const showBroadcast = ctx.canReply !== false && established && canSend;
+        return ephemeralReply(
+          formatFaqReply(found.topic, found.answer),
+          buildFaqBrowseComponents(faq, found.topic, showBroadcast)
+        );
       }
       if (ctx.canReply === false) {
         return ephemeralReply('FAQ replies are temporarily unavailable.');
       }
-      if (!canMemberSendFaqReply(interaction)) {
+      if (!established) {
+        return ephemeralReply(FAQ_NEW_MEMBER_REPLY_MSG);
+      }
+      if (!canSend) {
         return ephemeralReply('You do not have permission to send messages in this channel.');
       }
       const target = parseMessageTarget(replyOpt);
@@ -3816,13 +4031,12 @@ export function handleInteraction(
       if (!pendingFaqReply) {
         return ephemeralReply('FAQ replies are temporarily unavailable.');
       }
-      const nowSeconds = ctx.nowSeconds ? ctx.nowSeconds() : Math.floor(Date.now() / 1000);
       if (
         ctx.faqReplyGuard &&
         !ctx.faqReplyGuard.checkAndRecord(
           pendingFaqReply.userId,
           pendingFaqReply.channelId,
-          pendingFaqReply.messageId,
+          pendingFaqReply.messageId!,
           nowSeconds
         )
       ) {

@@ -972,10 +972,17 @@ describe('glossary slash commands', () => {
     });
   });
 
-  test('responds to /faq with formatted FAQ entry', () => {
+  const ESTABLISHED_MEMBER = {
+    user: {id: 'u_est', username: 'veteran'},
+    permissions: String(1n << 11n),
+    joined_at: '2025-01-01T00:00:00.000000+00:00',
+  };
+
+  test('responds to bare /faq with an ephemeral topic browser', () => {
     const cmd = signedInteraction({
       type: 2,
-      data: {name: 'faq', options: [{name: 'topic', value: 'rr'}]},
+      member: ESTABLISHED_MEMBER,
+      data: {name: 'faq'},
     });
     const res = discord.handleInteraction(cmd.body, cmd.headers, verifyKey, glossary, {
       faq: SAMPLE_FAQ,
@@ -983,12 +990,374 @@ describe('glossary slash commands', () => {
     expect(res.status).toBe(200);
     const parsed = JSON.parse(res.body!) as {
       type: number;
-      data: {content: string; flags: number};
+      data: {
+        content: string;
+        flags: number;
+        components: Array<{
+          type: number;
+          components: Array<{
+            type: number;
+            custom_id: string;
+            options?: Array<{
+              label: string;
+              value: string;
+              description?: string;
+              default?: boolean;
+            }>;
+          }>;
+        }>;
+      };
     };
+    expect(parsed.type).toBe(4);
+    expect(parsed.data.flags).toBe(68);
+    expect(parsed.data.content).toContain('Select an FAQ topic');
+    expect(parsed.data.components).toHaveLength(1);
+    const select = parsed.data.components[0].components[0];
+    expect(select.type).toBe(3);
+    expect(select.custom_id).toBe('faq:browse');
+    expect(select.options).toContainEqual({
+      label: 'release',
+      value: 'release',
+      description: 'rr',
+    });
+
+    // Rejects reply option without a topic
+    const missingTopic = signedInteraction({
+      type: 2,
+      member: ESTABLISHED_MEMBER,
+      data: {name: 'faq', options: [{name: 'reply', value: '1565790270807605300'}]},
+    });
+    const missingRes = discord.handleInteraction(
+      missingTopic.body,
+      missingTopic.headers,
+      verifyKey,
+      glossary,
+      {faq: SAMPLE_FAQ}
+    );
+    expect(JSON.parse(missingRes.body!)).toMatchObject({
+      type: 4,
+      data: {flags: 68, content: expect.stringContaining('specify a `topic`')},
+    });
+  });
+
+  test('responds to /faq ephemerally and shows Broadcast only to established members', () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const estCmd = signedInteraction({
+      type: 2,
+      member: {
+        user: {id: 'u1', username: 'alice'},
+        permissions: String(1n << 11n),
+        joined_at: new Date((nowSec - 7 * 86400) * 1000).toISOString(), // exactly 7 days
+      },
+      data: {name: 'faq', options: [{name: 'topic', value: 'rr'}]},
+    });
+    const estRes = discord.handleInteraction(estCmd.body, estCmd.headers, verifyKey, glossary, {
+      faq: SAMPLE_FAQ,
+      nowSeconds: () => nowSec,
+    });
+    expect(estRes.status).toBe(200);
+    const estParsed = JSON.parse(estRes.body!) as {
+      type: number;
+      data: {
+        content: string;
+        flags: number;
+        components: Array<{
+          components: Array<{
+            type: number;
+            custom_id: string;
+            label?: string;
+            options?: Array<{value: string; default?: boolean}>;
+          }>;
+        }>;
+      };
+    };
+    expect(estParsed.type).toBe(4);
+    expect(estParsed.data.flags).toBe(68);
+    expect(estParsed.data.content).toContain('**release**:');
+    expect(estParsed.data.content).toContain('<https://pkmn.ai/release>');
+    expect(estParsed.data.components).toHaveLength(2);
+    expect(
+      estParsed.data.components[0].components[0].options?.find(o => o.value === 'release')?.default
+    ).toBe(true);
+    expect(estParsed.data.components[1].components[0]).toMatchObject({
+      type: 2,
+      label: 'Broadcast',
+      custom_id: 'faq:broadcast:release',
+    });
+
+    // 1 second shy of 7 days: no Broadcast button
+    const newCmd = signedInteraction({
+      type: 2,
+      member: {
+        user: {id: 'u2', username: 'newbie'},
+        permissions: String(1n << 11n),
+        joined_at: new Date((nowSec - 7 * 86400 + 1) * 1000).toISOString(),
+      },
+      data: {name: 'faq', options: [{name: 'topic', value: 'rr'}]},
+    });
+    const newRes = discord.handleInteraction(newCmd.body, newCmd.headers, verifyKey, glossary, {
+      faq: SAMPLE_FAQ,
+      nowSeconds: () => nowSec,
+    });
+    const newParsed = JSON.parse(newRes.body!) as {
+      data: {flags: number; content: string; components: unknown[]};
+    };
+    expect(newParsed.data.flags).toBe(68);
+    expect(newParsed.data.content).toContain('**release**:');
+    expect(newParsed.data.components).toHaveLength(1);
+
+    // Missing joined_at or SEND_MESSAGES or canReply=false: also no Broadcast button
+    const noPermCmd = signedInteraction({
+      type: 2,
+      member: {...ESTABLISHED_MEMBER, permissions: '0'},
+      data: {name: 'faq', options: [{name: 'topic', value: 'rr'}]},
+    });
+    const noPermParsed = JSON.parse(
+      discord.handleInteraction(noPermCmd.body, noPermCmd.headers, verifyKey, glossary, {
+        faq: SAMPLE_FAQ,
+      }).body!
+    ) as {data: {components: unknown[]}};
+    expect(noPermParsed.data.components).toHaveLength(1);
+
+    const noTokenParsed = JSON.parse(
+      discord.handleInteraction(estCmd.body, estCmd.headers, verifyKey, glossary, {
+        faq: SAMPLE_FAQ,
+        canReply: false,
+        nowSeconds: () => nowSec,
+      }).body!
+    ) as {data: {components: unknown[]}};
+    expect(noTokenParsed.data.components).toHaveLength(1);
+  });
+
+  test('/faq public:true posts for established members and stays ephemeral for new members', () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const guard = new discord.FaqReplyGuard();
+    const estPub = signedInteraction({
+      type: 2,
+      channel_id: '689316506265321535',
+      member: ESTABLISHED_MEMBER,
+      data: {
+        name: 'faq',
+        options: [
+          {name: 'topic', value: 'rr'},
+          {name: 'public', value: true},
+        ],
+      },
+    });
+    const res = discord.handleInteraction(estPub.body, estPub.headers, verifyKey, glossary, {
+      faq: SAMPLE_FAQ,
+      faqReplyGuard: guard,
+      nowSeconds: () => nowSec,
+    });
+    expect(res.status).toBe(200);
+    const parsed = JSON.parse(res.body!) as {type: number; data: {content: string; flags: number}};
     expect(parsed.type).toBe(4);
     expect(parsed.data.flags).toBe(4);
     expect(parsed.data.content).toContain('**release**:');
-    expect(parsed.data.content).toContain('<https://pkmn.ai/release>');
+
+    // Immediate repeat by same user is rate-limited ephemerally
+    const repeat = discord.handleInteraction(estPub.body, estPub.headers, verifyKey, glossary, {
+      faq: SAMPLE_FAQ,
+      faqReplyGuard: guard,
+      nowSeconds: () => nowSec,
+    });
+    expect(JSON.parse(repeat.body!)).toMatchObject({
+      type: 4,
+      data: {flags: 68, content: expect.stringContaining('wait a moment')},
+    });
+
+    // New member passing public:true silently gets ephemeral answer without Broadcast
+    const newPub = signedInteraction({
+      type: 2,
+      channel_id: '689316506265321535',
+      member: {
+        user: {id: 'u_new', username: 'newbie'},
+        permissions: String(1n << 11n),
+        joined_at: new Date((nowSec - 2 * 86400) * 1000).toISOString(),
+      },
+      data: {
+        name: 'faq',
+        options: [
+          {name: 'topic', value: 'rr'},
+          {name: 'public', value: true},
+        ],
+      },
+    });
+    const newRes = discord.handleInteraction(newPub.body, newPub.headers, verifyKey, glossary, {
+      faq: SAMPLE_FAQ,
+      nowSeconds: () => nowSec,
+    });
+    const newParsed = JSON.parse(newRes.body!) as {
+      type: number;
+      data: {content: string; flags: number; components: unknown[]};
+    };
+    expect(newParsed.type).toBe(4);
+    expect(newParsed.data.flags).toBe(68);
+    expect(newParsed.data.content).toContain('**release**:');
+    expect(newParsed.data.components).toHaveLength(1);
+
+    // Established member without SEND_MESSAGES gets a permission error
+    const mutedPub = signedInteraction({
+      type: 2,
+      channel_id: '689316506265321535',
+      member: {...ESTABLISHED_MEMBER, permissions: '0'},
+      data: {
+        name: 'faq',
+        options: [
+          {name: 'topic', value: 'rr'},
+          {name: 'public', value: true},
+        ],
+      },
+    });
+    const mutedRes = discord.handleInteraction(
+      mutedPub.body,
+      mutedPub.headers,
+      verifyKey,
+      glossary,
+      {faq: SAMPLE_FAQ, nowSeconds: () => nowSec}
+    );
+    expect(JSON.parse(mutedRes.body!)).toMatchObject({
+      type: 4,
+      data: {flags: 68, content: expect.stringContaining('do not have permission')},
+    });
+  });
+
+  test('faq:browse updates ephemeral message in place and faq:broadcast posts publicly', () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const guard = new discord.FaqReplyGuard();
+    const browseEst = signedInteraction({
+      type: 3,
+      channel_id: '689316506265321535',
+      member: ESTABLISHED_MEMBER,
+      data: {component_type: 3, custom_id: 'faq:browse', values: ['OM']},
+    });
+    const browseRes = discord.handleInteraction(
+      browseEst.body,
+      browseEst.headers,
+      verifyKey,
+      glossary,
+      {faq: SAMPLE_FAQ, nowSeconds: () => nowSec}
+    );
+    const browseParsed = JSON.parse(browseRes.body!) as {
+      type: number;
+      data: {
+        content: string;
+        components: Array<{components: Array<{custom_id: string; label?: string}>}>;
+      };
+    };
+    expect(browseParsed.type).toBe(7);
+    expect(browseParsed.data.content).toContain('**OM**');
+    expect(browseParsed.data.components).toHaveLength(2);
+    expect(browseParsed.data.components[1].components[0].custom_id).toBe('faq:broadcast:OM');
+
+    // New member browsing sees only the dropdown
+    const recentJoinedAt = new Date((nowSec - 86400) * 1000).toISOString();
+    const browseNew = signedInteraction({
+      type: 3,
+      channel_id: '689316506265321535',
+      member: {
+        user: {id: 'u_new', username: 'newbie'},
+        permissions: String(1n << 11n),
+        joined_at: recentJoinedAt,
+      },
+      data: {component_type: 3, custom_id: 'faq:browse', values: ['OM']},
+    });
+    const browseNewParsed = JSON.parse(
+      discord.handleInteraction(browseNew.body, browseNew.headers, verifyKey, glossary, {
+        faq: SAMPLE_FAQ,
+        nowSeconds: () => nowSec,
+      }).body!
+    ) as {type: number; data: {components: unknown[]}};
+    expect(browseNewParsed.type).toBe(7);
+    expect(browseNewParsed.data.components).toHaveLength(1);
+
+    // Broadcast button click by new member is rejected (defense in depth)
+    const badBroadcast = signedInteraction({
+      type: 3,
+      application_id: '111',
+      token: 'tok_bc',
+      channel_id: '689316506265321535',
+      message: {id: 'eph_1'},
+      member: {
+        user: {id: 'u_new', username: 'newbie'},
+        permissions: String(1n << 11n),
+        joined_at: recentJoinedAt,
+      },
+      data: {component_type: 2, custom_id: 'faq:broadcast:OM'},
+    });
+    const badBcRes = discord.handleInteraction(
+      badBroadcast.body,
+      badBroadcast.headers,
+      verifyKey,
+      glossary,
+      {faq: SAMPLE_FAQ, faqReplyGuard: guard, nowSeconds: () => nowSec}
+    );
+    expect(badBcRes.pendingFaqReply).toBeUndefined();
+    expect(JSON.parse(badBcRes.body!)).toMatchObject({
+      type: 7,
+      data: {content: expect.stringContaining('7 days')},
+    });
+
+    // Broadcast button click by established member defers into pendingFaqReply without messageId
+    let now = nowSec;
+    const makeBroadcast = (msgId: string, topic = 'OM') => signedInteraction({
+      type: 3,
+      application_id: '111',
+      token: 'tok_bc',
+      channel_id: '689316506265321535',
+      message: {id: msgId},
+      member: ESTABLISHED_MEMBER,
+      data: {component_type: 2, custom_id: `faq:broadcast:${topic}`},
+    });
+    const bc1 = makeBroadcast('eph_100', 'OM');
+    const bc1Res = discord.handleInteraction(bc1.body, bc1.headers, verifyKey, glossary, {
+      faq: SAMPLE_FAQ,
+      faqReplyGuard: guard,
+      nowSeconds: () => now,
+    });
+    expect(JSON.parse(bc1Res.body!)).toEqual({type: 6});
+    expect(bc1Res.pendingFaqReply).toEqual({
+      channelId: '689316506265321535',
+      topic: 'OM',
+      content: expect.stringContaining('**OM**'),
+      applicationId: '111',
+      interactionToken: 'tok_bc',
+      userId: 'u_est',
+    });
+
+    // Rapid second broadcast on another ephemeral message is rate-limited without poisoning claim
+    const bc2 = makeBroadcast('eph_200', 'release');
+    const bc2Res = discord.handleInteraction(bc2.body, bc2.headers, verifyKey, glossary, {
+      faq: SAMPLE_FAQ,
+      faqReplyGuard: guard,
+      nowSeconds: () => now,
+    });
+    expect(bc2Res.pendingFaqReply).toBeUndefined();
+    expect(JSON.parse(bc2Res.body!)).toMatchObject({
+      type: 7,
+      data: {content: expect.stringContaining('wait a moment')},
+    });
+
+    // After cooldown expires, retrying eph_200 works while re-clicking eph_100 says Already posted
+    now += 15;
+    const bc2Retry = discord.handleInteraction(bc2.body, bc2.headers, verifyKey, glossary, {
+      faq: SAMPLE_FAQ,
+      faqReplyGuard: guard,
+      nowSeconds: () => now,
+    });
+    expect(bc2Retry.pendingFaqReply?.topic).toBe('release');
+
+    now += 15;
+    const bc1Dup = discord.handleInteraction(bc1.body, bc1.headers, verifyKey, glossary, {
+      faq: SAMPLE_FAQ,
+      faqReplyGuard: guard,
+      nowSeconds: () => now,
+    });
+    expect(bc1Dup.pendingFaqReply).toBeUndefined();
+    expect(JSON.parse(bc1Dup.body!)).toEqual({
+      type: 7,
+      data: {content: 'Already posted.', components: []},
+    });
   });
 
   test('responds ephemerally when /faq receives an unknown topic', () => {
@@ -1073,6 +1442,7 @@ describe('glossary slash commands', () => {
       token: 'tok_abc.123',
       guild_id: '689316505560809576',
       channel_id: '689316506265321535',
+      member: {joined_at: '2025-01-01T00:00:00Z'},
       data: {
         name: 'faq',
         options: [
@@ -1101,6 +1471,7 @@ describe('glossary slash commands', () => {
       token: 'tok_abc.123',
       guild_id: '689316505560809576',
       channel_id: '689316506265321535',
+      member: {joined_at: '2025-01-01T00:00:00Z'},
       data: {
         name: 'faq',
         options: [
@@ -1121,6 +1492,85 @@ describe('glossary slash commands', () => {
     expect(linkRes.pendingFaqReply?.messageId).toBe('1565790270807605300');
   });
 
+  test('gates /faq reply and Reply with FAQ behind 7-day server membership', () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const newMember = {
+      user: {id: 'u_new', username: 'newbie'},
+      permissions: String(1n << 11n),
+      joined_at: new Date((nowSec - 4 * 86400) * 1000).toISOString(),
+    };
+    const replySlash = signedInteraction({
+      type: 2,
+      application_id: '111',
+      token: 'tok_new',
+      guild_id: '689316505560809576',
+      channel_id: '689316506265321535',
+      member: newMember,
+      data: {
+        name: 'faq',
+        options: [
+          {name: 'topic', value: 'rr'},
+          {name: 'reply', value: '1565790270807605300'},
+        ],
+      },
+    });
+    const slashRes = discord.handleInteraction(
+      replySlash.body,
+      replySlash.headers,
+      verifyKey,
+      glossary,
+      {faq: SAMPLE_FAQ, nowSeconds: () => nowSec}
+    );
+    expect(slashRes.pendingFaqReply).toBeUndefined();
+    expect(JSON.parse(slashRes.body!)).toMatchObject({
+      type: 4,
+      data: {flags: 68, content: expect.stringContaining('7 days')},
+    });
+
+    const contextMenu = signedInteraction({
+      type: 2,
+      channel_id: '689316506265321535',
+      member: newMember,
+      data: {type: 3, name: 'Reply with FAQ', target_id: '1565790270807605300'},
+    });
+    const menuRes = discord.handleInteraction(
+      contextMenu.body,
+      contextMenu.headers,
+      verifyKey,
+      glossary,
+      {faq: SAMPLE_FAQ, nowSeconds: () => nowSec}
+    );
+    expect(JSON.parse(menuRes.body!)).toMatchObject({
+      type: 4,
+      data: {flags: 68, content: expect.stringContaining('7 days')},
+    });
+
+    const selectComponent = signedInteraction({
+      type: 3,
+      application_id: '111',
+      token: 'tok_new',
+      channel_id: '689316506265321535',
+      member: newMember,
+      data: {
+        component_type: 3,
+        custom_id: 'faq:reply:1565790270807605300',
+        values: ['release'],
+      },
+    });
+    const compRes = discord.handleInteraction(
+      selectComponent.body,
+      selectComponent.headers,
+      verifyKey,
+      glossary,
+      {faq: SAMPLE_FAQ, nowSeconds: () => nowSec}
+    );
+    expect(compRes.pendingFaqReply).toBeUndefined();
+    expect(JSON.parse(compRes.body!)).toMatchObject({
+      type: 7,
+      data: {content: expect.stringContaining('7 days'), components: []},
+    });
+  });
+
   test('rejects invalid /faq reply target strings', () => {
     const bad = signedInteraction({
       type: 2,
@@ -1128,6 +1578,7 @@ describe('glossary slash commands', () => {
       token: 'tok_abc',
       guild_id: '689316505560809576',
       channel_id: '689316506265321535',
+      member: ESTABLISHED_MEMBER,
       data: {name: 'faq', options: [{name: 'topic', value: 'rr'}, {name: 'reply', value: 'nope'}]},
     });
     const badRes = discord.handleInteraction(bad.body, bad.headers, verifyKey, glossary, {
@@ -1147,6 +1598,7 @@ describe('glossary slash commands', () => {
       token: 'tok_abc',
       guild_id: '689316505560809576',
       channel_id: '689316506265321535',
+      member: ESTABLISHED_MEMBER,
     };
     const otherChan = signedInteraction({
       ...base,
@@ -1225,6 +1677,7 @@ describe('glossary slash commands', () => {
     const menu = signedInteraction({
       type: 2,
       channel_id: '689316506265321535',
+      member: ESTABLISHED_MEMBER,
       data: {type: 3, name: 'Reply with FAQ', target_id: '1565790270807605300'},
     });
     const menuRes = discord.handleInteraction(menu.body, menu.headers, verifyKey, glossary, {
@@ -1268,6 +1721,7 @@ describe('glossary slash commands', () => {
       application_id: '111',
       token: 'tok_xyz',
       channel_id: '689316506265321535',
+      member: {joined_at: '2025-01-01T00:00:00Z'},
       data: {
         component_type: 3,
         custom_id: 'faq:reply:1565790270807605300',
@@ -1306,6 +1760,7 @@ describe('glossary slash commands', () => {
       application_id: '111',
       token: 'tok_xyz',
       channel_id: '689316506265321535',
+      member: ESTABLISHED_MEMBER,
       data: {component_type: 3, custom_id: 'faq:reply:1565790270807605300', values: ['nope']},
     });
     const unknownRes = discord.handleInteraction(
@@ -1374,6 +1829,37 @@ describe('glossary slash commands', () => {
     });
   });
 
+  test('completeFaqReply broadcasts without message_reference when no messageId', async () => {
+    const calls: Array<{method: string; url: string; body?: string}> = [];
+    globalThis.fetch = ((url: string, init?: RequestInit) => {
+      calls.push({
+        method: init?.method ?? 'GET',
+        url: String(url),
+        body: init?.body as string | undefined,
+      });
+      return Promise.resolve({status: 200, ok: true, json: () => Promise.resolve({id: 'm2'})});
+    }) as unknown as typeof fetch;
+
+    const ok = await discord.completeFaqReply('bot-tok', {
+      channelId: '689316506265321535',
+      topic: 'release',
+      content: '**release**: See guidelines.',
+      applicationId: '111',
+      interactionToken: 'tok_bc',
+    });
+    expect(ok).toBe(true);
+    expect(calls).toHaveLength(2);
+    expect(JSON.parse(calls[0].body!)).toEqual({
+      content: '**release**: See guidelines.',
+      flags: 4,
+      allowed_mentions: {parse: []},
+    });
+    expect(JSON.parse(calls[1].body!)).toEqual({
+      content: 'Posted **release** to the channel.',
+      components: [],
+    });
+  });
+
   test('completeFaqReply reports 400, 404, or 403 failures back to the interaction', async () => {
     const origError = console.error;
     console.error = () => {};
@@ -1423,7 +1909,11 @@ describe('glossary slash commands', () => {
       token: 'tok_perm',
       guild_id: '222',
       channel_id: '689316506265321535',
-      member: {user: {id: 'u1', username: 'alice'}, permissions: '0'},
+      member: {
+        user: {id: 'u1', username: 'alice'},
+        permissions: '0',
+        joined_at: '2025-01-01T00:00:00Z',
+      },
       data: {
         name: 'faq',
         options: [
@@ -1451,7 +1941,11 @@ describe('glossary slash commands', () => {
       guild_id: '222',
       channel_id: '689316506265321535',
       channel: {id: '689316506265321535', type: 11},
-      member: {user: {id: 'u1', username: 'alice'}, permissions},
+      member: {
+        user: {id: 'u1', username: 'alice'},
+        permissions,
+        joined_at: '2025-01-01T00:00:00Z',
+      },
       data: {
         name: 'faq',
         options: [
@@ -1489,7 +1983,11 @@ describe('glossary slash commands', () => {
       token: 'tok_rl',
       guild_id: '222',
       channel_id: '689316506265321535',
-      member: {user: {id: userId, username: userId}, permissions: String(1n << 11n)},
+      member: {
+        user: {id: userId, username: userId},
+        permissions: String(1n << 11n),
+        joined_at: '2025-01-01T00:00:00Z',
+      },
       data: {
         name: 'faq',
         options: [
@@ -1531,7 +2029,11 @@ describe('glossary slash commands', () => {
       guild_id: '222',
       channel_id: '689316506265321535',
       message: {id: 'ephemeral_msg_999'},
-      member: {user: {id: 'u1', username: 'alice'}, permissions: String(1n << 11n)},
+      member: {
+        user: {id: 'u1', username: 'alice'},
+        permissions: String(1n << 11n),
+        joined_at: '2025-01-01T00:00:00Z',
+      },
       data: {
         custom_id: 'faq:reply:1565790270807605300',
         component_type: 3,
@@ -1627,7 +2129,7 @@ describe('glossary slash commands', () => {
       expect(res.status).toBe(200);
       expect(await res.json()).toEqual({type: 1});
 
-      // Signed /faq command serves config/discord.yml faq entries.
+      // Signed /faq serves config/discord.yml faq entries ephemerally by default.
       const faqCmd = signedInteraction({
         type: 2,
         data: {name: 'faq', options: [{name: 'topic', value: 'teams'}]},
@@ -1640,7 +2142,7 @@ describe('glossary slash commands', () => {
       expect(faqRes.status).toBe(200);
       const faqBody = await faqRes.json() as {type: number; data: {content: string; flags: number}};
       expect(faqBody.type).toBe(4);
-      expect(faqBody.data.flags).toBe(4);
+      expect(faqBody.data.flags).toBe(68);
       expect(faqBody.data.content).toContain('https://github.com/pkmn/teams');
 
       // Reply flow reports unavailable when no bot token is configured on the server.
