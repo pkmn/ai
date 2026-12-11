@@ -1675,7 +1675,7 @@ export function buildMatchmakingSnapshot(
     resolveHref?: (slug: string, name: string, ladder: db.LadderRow) => string | undefined;
     ladders?: readonly db.LadderRow[];
     includeAging?: boolean;
-    pinnedLadderId?: string | null;
+    pinnedLadderId?: string;
     preloaded?: ReadonlyMap<string, {
       entries: db.LeaderboardEntryView[];
       pairs: db.PairAggregateRow[];
@@ -1684,9 +1684,9 @@ export function buildMatchmakingSnapshot(
 ): MatchmakingSnapshot {
   const {scheduler, resolveHref, preloaded} = opts;
   const includeAging = opts.includeAging ?? true;
-  const rawPinned = opts.pinnedLadderId === null
-    ? undefined
-    : (opts.pinnedLadderId ?? database.getPinnedLadderId());
+  const rawPinned = 'pinnedLadderId' in opts
+    ? opts.pinnedLadderId
+    : database.getPinnedLadderId();
   const currentLadders = opts.ladders ?? database.getPlayableLadders();
   const candidateLadders = currentLadders.filter(
     l => l.status === 'active' || l.status === 'settling'
@@ -1827,7 +1827,7 @@ export function buildMatchmakingSnapshot(
     }
   }
 
-  const pinnedLadderId = rawPinned && playableLadders.some(l => l.id === rawPinned)
+  const pinnedLadderId = rawPinned && candidateLadders.some(l => l.id === rawPinned)
     ? rawPinned
     : undefined;
 

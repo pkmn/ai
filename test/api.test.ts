@@ -6038,6 +6038,26 @@ describe('buildMatchmakingSnapshot', () => {
       db.close();
     }
   });
+
+  test('keeps pinnedLadderId and leaves nextGlobalLadderId unset when pinned is unplayable', () => {
+    const {db, rby, versions} = seedThreeEntrantLadder('active');
+    try {
+      db.setPinnedLadderId(rby.id, 1050);
+      const snap = arena.buildMatchmakingSnapshot(db, {
+        scheduler: {
+          globalMatchCount: 4,
+          lastMatchByLadder: {[rby.id]: 2},
+          hotVersionIds: [],
+          unavailableVersionIds: [versions[0].version.id, versions[1].version.id],
+        },
+      });
+      expect(snap.playableLadders).toEqual([]);
+      expect(snap.pinnedLadderId).toBe(rby.id);
+      expect(snap.nextGlobalLadderId).toBeUndefined();
+    } finally {
+      db.close();
+    }
+  });
 });
 
 describe('sanitizeWinHistory telemetry privacy', () => {

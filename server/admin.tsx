@@ -1561,7 +1561,7 @@ function collectAdminLadders(
   const mmSnap = arena.buildMatchmakingSnapshot(database, {
     scheduler: arenaState && !arenaState.stale ? arenaState.scheduler : undefined,
     ladders: visibleLadders,
-    pinnedLadderId: pinnedLadderId ?? null,
+    pinnedLadderId,
     resolveHref: (slug, _name, ladder) =>
       `/projects/${encodeURIComponent(slug)}/` +
       `#${encodeURIComponent(arena.ladderKey(ladder).toLowerCase())}`,
