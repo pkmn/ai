@@ -2070,6 +2070,9 @@ function renderLadderRows(
                     {ladder.status === 'upcoming' && (() => {
                       const blockingLive = liveBySlot.get(ladder.slot);
                       const blocked = blockingLive !== undefined && blockingLive.id !== ladder.id;
+                      const blockedTitle = blocked
+                        ? `Archive ${arena.formatLadderFullName(blockingLive)} before activating`
+                        : 'Activate this upcoming ladder for matchmaking';
                       return (
                         <button
                           type='button'
@@ -2078,9 +2081,7 @@ function renderLadderRows(
                           data-ladder-id={ladder.id}
                           data-ladder-name={fullLadderName}
                           disabled={blocked}
-                          title={blocked
-                            ? `Archive ${arena.formatLadderFullName(blockingLive)} before activating`
-                            : 'Activate this upcoming ladder for matchmaking'}
+                          title={blockedTitle}
                         >
                           Activate
                         </button>

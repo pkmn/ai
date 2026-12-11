@@ -2376,7 +2376,7 @@ describe('ladder activation invariants', () => {
       .toThrow(/Cannot transition ladder "gen1ou20261109" backwards from "active" to "upcoming"/);
   });
 
-  test('setLadderStatus rejects activating an upcoming ladder while predecessor is settling', () => {
+  test('setLadderStatus blocks activating upcoming ladder while predecessor is settling', () => {
     db.rotateLadder({
       oldLadderId: 'gen1ou20261109',
       archivedName: 'RBY S1',

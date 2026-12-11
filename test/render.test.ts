@@ -8753,8 +8753,9 @@ describe('context-aware profile ladder deep links', () => {
       expect(profileHtml).toMatch(
         /<strong>Current<\/strong><\/td>(?:<td class="num"><span class="muted">—<\/span><\/td>){4}/
       );
-      expect(profileHtml).toMatch(
-        /<strong>Longest<\/strong><\/td><td class="num">9<\/td><td class="num">0<\/td><td class="num">7<\/td>/
+      expect(profileHtml).toContain(
+        '<strong>Longest</strong></td><td class="num">9</td><td class="num">0</td>' +
+        '<td class="num">7</td>'
       );
       expect(profileHtml).toContain('1.0d');
     });

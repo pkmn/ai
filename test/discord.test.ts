@@ -1087,7 +1087,7 @@ describe('glossary slash commands', () => {
     });
   });
 
-  test('omits Broadcast on /faq for new members, unpermitted channels, or missing bot token', () => {
+  test('omits Broadcast on /faq for new members, muted channels, or missing bot token', () => {
     const nowSeconds = Math.floor(Date.now() / 1000);
     // 1 second shy of 7 days: no Broadcast button
     const newCmd = signedInteraction({
