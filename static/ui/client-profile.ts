@@ -7,6 +7,7 @@ import * as viewer from './viewer-bridge';
 
 interface ProfileClientLadderData {
   ladderId: string;
+  slotScope?: string;
   ladderHash?: string;
   optionsHtml: string;
   oppOptionsHtml?: string;
@@ -292,8 +293,11 @@ document.addEventListener('DOMContentLoaded', () => {
     fmt.updateTablePager(pager, matchPage, expectedTotal, pageSize);
 
     try {
+      const scopeParam = ladData.slotScope
+        ? `slot=${encodeURIComponent(ladData.slotScope)}`
+        : `ladder=${encodeURIComponent(ladData.ladderId)}`;
       let qs =
-        `?ladder=${encodeURIComponent(ladData.ladderId)}&agent=${encodeURIComponent(agentSlug)}` +
+        `?${scopeParam}&agent=${encodeURIComponent(agentSlug)}` +
         `&page=${matchPage}&limit=${pageSize}`;
       if (curVer !== 'all') qs += `&version=${encodeURIComponent(curVer)}`;
       if (curOpp !== 'all') qs += `&vs=${encodeURIComponent(curOpp)}`;

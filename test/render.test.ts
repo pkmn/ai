@@ -8342,6 +8342,7 @@ describe('context-aware profile ladder deep links', () => {
 
   const withRotatedSettlingLadder = async (
     fn: (ctx: {
+      db: Database;
       h: Awaited<ReturnType<typeof startRenderHarness>>;
       rbyId: string;
       now: number;
@@ -8401,7 +8402,7 @@ describe('context-aware profile ladder deep links', () => {
 
       const h2 = await startRenderHarness({db: d, publicDir: dir, now});
       try {
-        await fn({h: h2, rbyId: rby.id, now});
+        await fn({db: d, h: h2, rbyId: rby.id, now});
       } finally {
         await h2.close();
       }
@@ -8411,13 +8412,13 @@ describe('context-aware profile ladder deep links', () => {
     }
   };
 
-  test('renders settling archive ETA on settling ladder views', async () => {
+  test('renders settling ETA on settling ladder views', async () => {
     await withRotatedSettlingLadder(async ({h: h2, rbyId, now}) => {
       const settlingHtml = await h2.getText(`/arena/ladders/${rbyId}/`);
       expect(settlingHtml).toContain('class="ladder-status muted"');
       expect(settlingHtml).toContain('<strong>Settling</strong>');
       expect(settlingHtml).toContain('2 provisional entries remaining');
-      expect(settlingHtml).toContain('est. archived');
+      expect(settlingHtml).toContain('est. settled');
       expect(settlingHtml).toContain('href="/arena/ladders/rby/"');
 
       const settlingJson = await h2.getJson<{
@@ -8530,15 +8531,199 @@ describe('context-aware profile ladder deep links', () => {
     }
   });
 
-  test('renders slot-only format nav with Season dropdown on rotated profiles', async () => {
+  test('renders slot-only format nav with Ruleset dropdown on rotated profiles', async () => {
     await withRotatedSettlingLadder(async ({h: h2}) => {
       const profileHtml = await h2.getText('/projects/alpha/');
       const navMatch = /<nav aria-label="Format"><ul>([\s\S]*?)<\/ul><\/nav>/.exec(profileHtml);
       expect(navMatch).not.toBeNull();
       expect(navMatch![1]).toContain('>RBY</label>');
       expect(navMatch![1]).not.toContain('RBY (Season 1)');
+      expect(profileHtml).toContain('>Ruleset</label>');
       expect(profileHtml).toContain('id="season-select"');
       expect(profileHtml).toContain('>RBY (Season 1)</option>');
+    });
+  });
+
+  test('renders settled banner when settling ladder has no provisional entries', async () => {
+    await withRotatedSettlingLadder(async ({db: d, h: h2, rbyId}) => {
+      d.db.prepare(
+        'UPDATE ladder_entries SET se = 20, ranked_at = 1760000100 WHERE ladder_id = ?'
+      ).run(rbyId);
+      const html = await h2.getText(`/arena/ladders/${rbyId}/`);
+      expect(html).toContain('<strong>Settled</strong> — all entries ranked · awaiting archive');
+      const doc = await h2.getJson<{settled?: boolean}>(`/arena/ladders/${rbyId}.json`);
+      expect(doc.settled).toBe(true);
+      const upcomingHtml = await h2.getText('/arena/ladders/rby/');
+      expect(upcomingHtml).toContain('awaiting archive of');
+    });
+  });
+
+  test('hides stats/history on upcoming rotated slot pages', async () => {
+    await withRotatedSettlingLadder(async ({db: d, h: h2, rbyId}) => {
+      d.db.prepare(
+        'UPDATE ladder_entries SET se = 25, ranked_at = 1760000100 WHERE ladder_id = ?'
+      ).run(rbyId);
+      const slotHtml = await h2.getText('/arena/ladders/rby/');
+      expect(slotHtml).not.toContain('id="stats"');
+      expect(slotHtml).toContain('<section id="history" class="hide">');
+      const slotDoc = await h2.getJson<{stats?: unknown}>('/arena/ladders/rby.json');
+      expect(slotDoc.stats).toBeUndefined();
+    });
+  });
+
+  test('shows rotated trajectories on the slot page once successor is active', async () => {
+    await withRotatedSettlingLadder(async ({db: d, h: h2, rbyId, now}) => {
+      d.db.prepare(
+        'UPDATE ladder_entries SET se = 25, ranked_at = 1760000100 WHERE ladder_id = ?'
+      ).run(rbyId);
+      const newRby = d.getCurrentLadders().find(l => l.slot === 'rby')!;
+      d.db.prepare(
+        "UPDATE ladders SET status = 'active', name = 'RBY (Season 2)' WHERE id = ?"
+      ).run(newRby.id);
+      const alpha = d.getAgentBySlug('alpha')!;
+      const alphaVer = d.getAgentLadderProfileEntries(alpha.id, rbyId)[0];
+      // Season 1 ranked snapshot early in the timeline; Season 2 starts mid-timeline.
+      d.db.prepare(`
+        INSERT OR REPLACE INTO rating_snapshots (
+          ladder_id, version_id, bucket_at, elo, se, gxe, rank_current, matches
+        ) VALUES (?, ?, ?, 1550, 25, 57, 1, 20)
+      `).run(rbyId, alphaVer.versionId, now - 86400);
+      d.db.prepare(`
+        INSERT INTO ladder_entries (
+          ladder_id, version_id, role, is_anchor, elo, se, gxe, matches, ww, ranked_at
+        ) VALUES (?, ?, 'champion', 0, 1580, 25, 60, 20, 12, ?)
+      `).run(newRby.id, alphaVer.versionId, now - 1800);
+      d.db.prepare(`
+        INSERT OR REPLACE INTO rating_snapshots (
+          ladder_id, version_id, bucket_at, elo, se, gxe, rank_current, matches
+        ) VALUES (?, ?, ?, 1580, 25, 60, 1, 20)
+      `).run(newRby.id, alphaVer.versionId, now - 43200);
+      const slotHtml = await h2.getText('/arena/ladders/rby/');
+      expect(slotHtml).toContain('<section id="history">');
+      expect(slotHtml).toContain('id="stats"');
+      // Both Season 0 and Season 1 ladder names label the multi-season chart spans.
+      expect(slotHtml).toContain('>RBY (Season 1)</text>');
+      expect(slotHtml).toContain('>RBY (Season 2)</text>');
+      // Format nav strictly shows slot ID (`RBY`), never the season name.
+      expect(slotHtml).toContain('<strong>RBY</strong></a>');
+      expect(slotHtml).not.toContain('<strong>RBY (Season 2)</strong></a>');
+    });
+  });
+
+  test('hides Wait/Aging in Matchmaking when a ladder is pinned', async () => {
+    await withRotatedSettlingLadder(async ({db: d, h: h2, rbyId}) => {
+      // Seed a second playable ladder (SV) so non-pinned dimming is exercised.
+      const sv = d.getActiveLadderBySlot('sv')!;
+      const alpha = d.getAgentBySlug('alpha')!;
+      const beta = d.getAgentBySlug('beta')!;
+      const alphaVer = d.getAgentLadderProfileEntries(alpha.id, rbyId)[0];
+      const betaVer = d.getAgentLadderProfileEntries(beta.id, rbyId)[0];
+      d.db.prepare(`
+        INSERT INTO ladder_entries (
+          ladder_id, version_id, role, is_anchor, elo, se, gxe, matches
+        ) VALUES (?, ?, 'champion', 0, 1520, 40, 52, 5),
+                 (?, ?, 'champion', 1, 1500, 40, 50, 5)
+      `).run(sv.id, alphaVer.versionId, sv.id, betaVer.versionId);
+
+      d.setPinnedLadderId(rbyId);
+      const battlesHtml = await h2.getText('/arena/battles/');
+      const mmMatch = /<section id="matchmaking">[\s\S]*?<\/section>/.exec(battlesHtml);
+      expect(mmMatch).not.toBeNull();
+      const mmHtml = mmMatch![0];
+      // Strict slot IDs in Matchmaking nav & tables; no `(pinned)` label.
+      expect(mmHtml).not.toContain('(pinned)');
+      expect(mmHtml).not.toContain('>RBY (Season 1)<');
+      expect(mmHtml).toContain('<strong>RBY</strong>');
+      // Paused rows are dimmed; Wait & Aging columns are hidden while pinned.
+      expect(mmHtml).toContain('<tr class="secondary">');
+      expect(mmHtml).not.toContain('>Wait</th>');
+      expect(mmHtml).toContain('id="mm-age-th" class="num col-age c-age hide"');
+    });
+  });
+
+  test('aggregates multi-season slot reigns under All seasons on project profiles', async () => {
+    await withRotatedSettlingLadder(async ({db: d, h: h2, rbyId, now}) => {
+      const alpha = d.getAgentBySlug('alpha')!;
+      const beta = d.getAgentBySlug('beta')!;
+      const alphaVer = d.getAgentLadderProfileEntries(alpha.id, rbyId)[0];
+      const betaVer = d.getAgentLadderProfileEntries(beta.id, rbyId)[0];
+      const newRby = d.getCurrentLadders().find(l => l.slot === 'rby')!;
+      d.db.prepare(`
+        INSERT INTO ladder_entries (
+          ladder_id, version_id, role, is_anchor, elo, se, gxe, rank_current, matches, ww, ranked_at
+        ) VALUES (?, ?, 'champion', 0, 1620, 22, 66, 1, 20, 14, ?)
+      `).run(newRby.id, alphaVer.versionId, now - 7200);
+      d.db.prepare(`
+        INSERT INTO ladder_entries (
+          ladder_id, version_id, role, is_anchor, elo, se, gxe, rank_current, matches, ll, ranked_at
+        ) VALUES (?, ?, 'champion', 1, 1500, 22, 50, 2, 20, 14, ?)
+      `).run(newRby.id, betaVer.versionId, now - 7200);
+      d.db.prepare(`
+        INSERT OR REPLACE INTO agent_ladder_stats (
+          ladder_id, agent_id, best_rank, max_elo, max_elo_se,
+          top1_max_streak_seconds, top1_total_seconds
+        ) VALUES (?, ?, 1, 1680, 20, 86400, 172800)
+      `).run(rbyId, alpha.id);
+      d.db.prepare(`
+        INSERT OR REPLACE INTO agent_ladder_stats (
+          ladder_id, agent_id, best_rank, max_elo, max_elo_se,
+          top1_max_streak_seconds, top1_total_seconds
+        ) VALUES (?, ?, 1, 1620, 22, 43200, 86400)
+      `).run(newRby.id, alpha.id);
+
+      const profileHtml = await h2.getText('/projects/alpha/');
+      expect(profileHtml).toContain('>All</option>');
+      // Total #1 reign sums 172800s (2.0d) + 86400s (1.0d) = 259200s (3.0d), while longest = 1.0d.
+      expect(profileHtml).toContain('3.0d');
+      expect(profileHtml).toContain('1.0d');
+    });
+  });
+
+  test('renders SLOT (Name) in hub expanded past rows for bare ruleset names', async () => {
+    await withRotatedSettlingLadder(async ({db: d, h: h2, rbyId}) => {
+      d.db.prepare("UPDATE ladders SET name = '2026 S1' WHERE id = ?").run(rbyId);
+      const hubHtml = await h2.getText('/arena/');
+      expect(hubHtml).toContain('<strong><tt>RBY (2026 S1)</tt></strong>');
+      const ladderHtml = await h2.getText(`/arena/ladders/${rbyId}/`);
+      expect(ladderHtml).toContain('>Ruleset</label>');
+      expect(ladderHtml).toContain('>2026 S1</option>');
+    });
+  });
+
+  test('shows no current reign during provisional season gap while keeping total', async () => {
+    await withRotatedSettlingLadder(async ({db: d, h: h2, rbyId, now}) => {
+      const alpha = d.getAgentBySlug('alpha')!;
+      const beta = d.getAgentBySlug('beta')!;
+      const alphaVer = d.getAgentLadderProfileEntries(alpha.id, rbyId)[0];
+      const betaVer = d.getAgentLadderProfileEntries(beta.id, rbyId)[0];
+      const newRby = d.getCurrentLadders().find(l => l.slot === 'rby')!;
+      // Alpha held an active #1 reign on the outgoing season before archival.
+      d.db.prepare(`
+        INSERT OR REPLACE INTO agent_ladder_stats (
+          ladder_id, agent_id, best_rank, max_elo, max_elo_se,
+          top1_entered_at, top1_max_streak_seconds, top1_total_seconds
+        ) VALUES (?, ?, 1, 1680, 20, ?, 86400, 86400)
+      `).run(rbyId, alpha.id, now - 86400);
+      // Archiving closes the outgoing reign clock; activating the successor starts provisional.
+      d.setLadderStatus(rbyId, 'archived', now - 3600);
+      d.db.prepare("UPDATE ladders SET status = 'active' WHERE id = ?").run(newRby.id);
+      d.db.prepare(`
+        INSERT INTO ladder_entries (
+          ladder_id, version_id, role, is_anchor, elo, se, gxe, matches, ww
+        ) VALUES (?, ?, 'champion', 0, 1520, 120, 52, 2, 2)
+      `).run(newRby.id, alphaVer.versionId);
+      d.db.prepare(`
+        INSERT INTO ladder_entries (
+          ladder_id, version_id, role, is_anchor, elo, se, gxe, matches, ll
+        ) VALUES (?, ?, 'champion', 1, 1500, 120, 50, 2, 2)
+      `).run(newRby.id, betaVer.versionId);
+
+      const profileHtml = await h2.getText('/projects/alpha/');
+      // Current reign cell is '—' during the provisional gap; longest & total preserve Season 1.
+      expect(profileHtml).toMatch(
+        /<strong>Top 1<\/strong><\/td><td class="num"><span class="muted">—<\/span><\/td>/
+      );
+      expect(profileHtml).toContain('1.0d');
     });
   });
 

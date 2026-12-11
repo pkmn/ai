@@ -172,7 +172,7 @@ function setupRotatedSeasons(
       raw.prepare(
         `INSERT INTO ladders (
           id, slot, name, format, version, team, status, min, teams, created_at
-        ) VALUES (?, 'vgc', 'VGC', 'gen9championsvgc2026regmd', '0.11.0', 'pools', ?,
+        ) VALUES (?, 'vgc', 'Reg M-D', 'gen9championsvgc2026regmd', '0.11.0', 'pools', ?,
           4, 20, ?)`
       ).run('gen9championsvgc2026regmd', nextStatus, NOW_SECONDS - 600);
       if (mode === 'rotating') {
@@ -223,7 +223,7 @@ function setupRotatedSeasons(
         raw.prepare(
           `INSERT INTO ladders (
             id, slot, name, format, version, team, status, min, teams, created_at, archived_at
-          ) VALUES (?, 'vgc', 'VGC (Reg M-B)', 'gen9championsvgc2026regmb', '0.11.0', 'pools',
+          ) VALUES (?, 'vgc', 'Reg M-B', 'gen9championsvgc2026regmb', '0.11.0', 'pools',
             'archived', 4, 20, ?, ?)`
         ).run('gen9championsvgc2026regmb', NOW_SECONDS - 86400 * 14, NOW_SECONDS - 86400 * 7);
         raw.prepare(
@@ -260,7 +260,7 @@ function setupRotatedSeasons(
       const targetStatus = mode === 'archived' ? 'archived' : 'settling';
       raw.prepare(
         `UPDATE ladders
-         SET name = 'VGC (Reg M-C)', status = ?, archived_at = ?
+         SET name = 'Reg M-C', status = ?, archived_at = ?
          WHERE id = ?`
       ).run(targetStatus, mode === 'archived' ? NOW_SECONDS - 3600 : null, VGC_LADDER_ID);
       if (mode === 'archived') {

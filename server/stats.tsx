@@ -1758,6 +1758,97 @@ function computeLadderAgentRecords(opts: {
   );
 }
 
+function mergeSlotAgentRecords(opts: {
+  perSeason: ReadonlyArray<{ladder: db.LadderRow; rows: readonly statsUi.AgentRecordRow[]}>;
+  primaryLadder: db.LadderRow;
+  resolveHref?: AgentHrefResolver;
+}): statsUi.AgentRecordRow[] {
+  const {perSeason, primaryLadder, resolveHref} = opts;
+  const byAgent = new Map<number, statsUi.AgentRecordRow>();
+  for (const {rows} of perSeason) {
+    for (const r of rows) {
+      const existing = byAgent.get(r.agentId);
+      if (!existing) {
+        byAgent.set(r.agentId, {
+          ...r,
+          href: resolveHref ? resolveHref(r.slug, r.name, primaryLadder) : r.href,
+          ladderSlot: primaryLadder.slot,
+          ladderName: primaryLadder.name,
+        });
+      } else {
+        existing.active = existing.active || r.active;
+        existing.best = existing.best || r.best;
+        if (
+          r.peakElo !== undefined &&
+          (existing.peakElo === undefined || r.peakElo > existing.peakElo)
+        ) {
+          existing.peakElo = r.peakElo;
+          existing.peakEloCi = r.peakEloCi;
+        }
+        if (
+          r.bestRank !== undefined &&
+          (existing.bestRank === undefined || r.bestRank < existing.bestRank)
+        ) {
+          existing.bestRank = r.bestRank;
+        }
+        existing.top1TotalSeconds += r.top1TotalSeconds;
+        if (
+          r.top1MaxSeconds > existing.top1MaxSeconds ||
+          (r.top1MaxSeconds === existing.top1MaxSeconds && r.top1Live && !existing.top1Live)
+        ) {
+          existing.top1MaxSeconds = r.top1MaxSeconds;
+          existing.top1Live = r.top1Live;
+        }
+        if (r.maxUnbeatenStreak > existing.maxUnbeatenStreak) {
+          existing.maxUnbeatenStreak = r.maxUnbeatenStreak;
+          existing.currentUnbeatenStreak = r.currentUnbeatenStreak;
+        } else if (
+          r.maxUnbeatenStreak === existing.maxUnbeatenStreak &&
+          r.currentUnbeatenStreak > existing.currentUnbeatenStreak
+        ) {
+          existing.currentUnbeatenStreak = r.currentUnbeatenStreak;
+        }
+        if (r.maxWinStreak > existing.maxWinStreak) existing.maxWinStreak = r.maxWinStreak;
+        if (r.maxWinlessStreak > existing.maxWinlessStreak) {
+          existing.maxWinlessStreak = r.maxWinlessStreak;
+        }
+        if (r.maxLossStreak > existing.maxLossStreak) existing.maxLossStreak = r.maxLossStreak;
+        existing.matches += r.matches;
+      }
+    }
+  }
+  const out: statsUi.AgentRecordRow[] = [];
+  for (const row of byAgent.values()) {
+    const unbeatenLive = row.maxUnbeatenStreak > 0 &&
+      row.currentUnbeatenStreak === row.maxUnbeatenStreak;
+    const tooltipParts = [
+      row.peakElo !== undefined
+        ? `Peak Elo: ${row.peakElo}${row.peakEloCi !== undefined ? ` ±${row.peakEloCi}` : ''}`
+        : 'Peak Elo: Provisional',
+      row.bestRank !== undefined ? `Best Rank: #${row.bestRank}` : undefined,
+      row.top1MaxSeconds > 0
+        ? `Longest #1 Reign: ${statsUi.formatReignDuration(row.top1MaxSeconds)}` +
+          `${row.top1Live ? ' (ongoing)' : ''}` +
+          (row.top1TotalSeconds > row.top1MaxSeconds
+            ? ` (${statsUi.formatReignDuration(row.top1TotalSeconds)} total)`
+            : '')
+        : undefined,
+      `Longest streaks: ${row.maxUnbeatenStreak} unbeaten` +
+        `${unbeatenLive ? ' (ongoing)' : ''} / ` +
+        `${row.maxWinlessStreak} winless / ${row.maxWinStreak}W / ${row.maxLossStreak}L`,
+    ].filter((x): x is string => Boolean(x));
+    row.tooltip = tooltipParts.join('\n');
+    out.push(row);
+  }
+  return out.sort(
+    (a, b) =>
+      (b.peakElo ?? -1e9) - (a.peakElo ?? -1e9) ||
+      b.maxUnbeatenStreak - a.maxUnbeatenStreak ||
+      b.top1MaxSeconds - a.top1MaxSeconds ||
+      a.name.localeCompare(b.name)
+  );
+}
+
 function aggregateArenaAgentRecords(
   perLadder: ReadonlyArray<{ladder: db.LadderRow; rows: readonly statsUi.AgentRecordRow[]}>,
   resolveHref?: AgentHrefResolver
@@ -1852,8 +1943,23 @@ export function computeArena(opts: {
   nowSeconds: number;
 }): ArenaData {
   const {db: database, resolveHref, nowSeconds} = opts;
+  const allLadders = database.getLadders();
   const currentLadders = database.getCurrentLadders();
-  const ladderIds = currentLadders.map(l => l.id);
+  const currentBySlot = new Map(currentLadders.map(l => [l.slot, l]));
+  const laddersBySlot = new Map<db.LadderSlot, db.LadderRow[]>();
+  for (const l of allLadders) {
+    const list = laddersBySlot.get(l.slot) ?? [];
+    list.push(l);
+    laddersBySlot.set(l.slot, list);
+  }
+  const slotGroups: Array<{slot: db.LadderSlot; primary: db.LadderRow; ladders: db.LadderRow[]}> =
+    [];
+  for (const [slot, list] of laddersBySlot) {
+    const primary = currentBySlot.get(slot) ?? list[list.length - 1];
+    slotGroups.push({slot, primary, ladders: list});
+  }
+
+  const ladderIds = allLadders.map(l => l.id);
   const allMatches = ladderIds.length > 0 ? database.getMatchMetrics({ladderIds}) : [];
 
   const matchesByLadder = new Map<string, db.MatchMetricRow[]>();
@@ -1864,7 +1970,46 @@ export function computeArena(opts: {
   const classifiedByLadder = new Map<string, Map<number, arena.ClassifiedLadderEntry>>();
   const allEntriesByVersion = new Map<number, db.LeaderboardEntryView>();
   const allClassifiedByVersion = new Map<number, arena.ClassifiedLadderEntry>();
-  for (const l of currentLadders) {
+  const mergeClassifiedVersion = (
+    entriesMap: Map<number, db.LeaderboardEntryView>,
+    clsMap: Map<number, arena.ClassifiedLadderEntry>,
+    cls: arena.ClassifiedLadderEntry
+  ) => {
+    const e = cls.entry;
+    const prevCls = clsMap.get(e.versionId);
+    const prev = prevCls?.entry;
+    const better = !prevCls ||
+      (cls.isEffectiveActive && !prevCls.isEffectiveActive) ||
+      (cls.isEffectiveActive === prevCls.isEffectiveActive && (
+        (e.matches > 0 && prev!.matches === 0) ||
+        ((e.matches > 0) === (prev!.matches > 0) && (
+          (isEntryRanked(e) && !isEntryRanked(prev!)) ||
+          (isEntryRanked(e) === isEntryRanked(prev!) && (
+            e.elo > prev!.elo || (e.elo === prev!.elo && e.se < prev!.se)
+          ))
+        ))
+      ));
+    if (better) entriesMap.set(e.versionId, e);
+    if (!prevCls) {
+      clsMap.set(e.versionId, cls);
+    } else if (cls.isEffectiveActive && prevCls.isEffectiveActive) {
+      const isSecondaryActive = prevCls.isSecondaryActive && cls.isSecondaryActive;
+      const isProvisional = prevCls.isProvisional && cls.isProvisional;
+      clsMap.set(e.versionId, {
+        entry: better ? e : prevCls.entry,
+        isEffectiveActive: true,
+        isRetired: false,
+        isProvisional,
+        isBestActive: !isSecondaryActive,
+        isBestOverall: prevCls.isBestOverall || cls.isBestOverall,
+        isSecondaryActive,
+        isRankedPrimary: prevCls.isRankedPrimary || cls.isRankedPrimary,
+      });
+    } else if (better) {
+      clsMap.set(e.versionId, cls);
+    }
+  };
+  for (const l of allLadders) {
     ladderById.set(l.id, l);
     matchesByLadder.set(l.id, []);
     const lEntries = database.getLeaderboardEntries(l.id);
@@ -1876,38 +2021,7 @@ export function computeArena(opts: {
       const e = cls.entry;
       map.set(e.versionId, e);
       clsMap.set(e.versionId, cls);
-      const prevCls = allClassifiedByVersion.get(e.versionId);
-      const prev = prevCls?.entry;
-      const better = !prevCls ||
-        (cls.isEffectiveActive && !prevCls.isEffectiveActive) ||
-        (cls.isEffectiveActive === prevCls.isEffectiveActive && (
-          (e.matches > 0 && prev!.matches === 0) ||
-          ((e.matches > 0) === (prev!.matches > 0) && (
-            (isEntryRanked(e) && !isEntryRanked(prev!)) ||
-            (isEntryRanked(e) === isEntryRanked(prev!) && (
-              e.elo > prev!.elo || (e.elo === prev!.elo && e.se < prev!.se)
-            ))
-          ))
-        ));
-      if (better) allEntriesByVersion.set(e.versionId, e);
-      if (!prevCls) {
-        allClassifiedByVersion.set(e.versionId, cls);
-      } else if (cls.isEffectiveActive && prevCls.isEffectiveActive) {
-        const isSecondaryActive = prevCls.isSecondaryActive && cls.isSecondaryActive;
-        const isProvisional = prevCls.isProvisional && cls.isProvisional;
-        allClassifiedByVersion.set(e.versionId, {
-          entry: better ? e : prevCls.entry,
-          isEffectiveActive: true,
-          isRetired: false,
-          isProvisional,
-          isBestActive: !isSecondaryActive,
-          isBestOverall: prevCls.isBestOverall || cls.isBestOverall,
-          isSecondaryActive,
-          isRankedPrimary: prevCls.isRankedPrimary || cls.isRankedPrimary,
-        });
-      } else if (better) {
-        allClassifiedByVersion.set(e.versionId, cls);
-      }
+      mergeClassifiedVersion(allEntriesByVersion, allClassifiedByVersion, cls);
     }
     entriesByLadder.set(l.id, map);
     classifiedByLadder.set(l.id, clsMap);
@@ -1974,8 +2088,16 @@ export function computeArena(opts: {
     Math.min(7 * DAY_SECONDS, Math.max(3600, nowSeconds - firstUtilTs))
   );
 
-  const ladderSummaries = currentLadders.map(l => (
-    summarizeLadderMatches(l, matchesByLadder.get(l.id) ?? [], totalWallSeconds, nowSeconds)
+  const matchesBySlot = new Map<db.LadderSlot, db.MatchMetricRow[]>();
+  for (const g of slotGroups) {
+    const combined: db.MatchMetricRow[] = [];
+    for (const l of g.ladders) combined.push(...(matchesByLadder.get(l.id) ?? []));
+    combined.sort((a, b) => a.completedAt - b.completedAt);
+    matchesBySlot.set(g.slot, combined);
+  }
+
+  const ladderSummaries = slotGroups.map(g => (
+    summarizeLadderMatches(g.primary, matchesBySlot.get(g.slot) ?? [], totalWallSeconds, nowSeconds)
   ));
   const {endings, cleanPercent} = computeEndings(allMatches);
 
@@ -2011,35 +2133,56 @@ export function computeArena(opts: {
     }),
   };
   const perLadderRecords: Array<{ladder: db.LadderRow; rows: statsUi.AgentRecordRow[]}> = [];
-  for (const l of currentLadders) {
-    const lMatches = matchesByLadder.get(l.id) ?? [];
-    const lWall = lMatches.reduce((s, m) => s + m.wallSeconds, 0);
+  for (const g of slotGroups) {
+    const l = g.primary;
+    const slotMatches = matchesBySlot.get(g.slot) ?? [];
+    const slotWall = slotMatches.reduce((s, m) => s + m.wallSeconds, 0);
     const ladderResolveHref = resolveHref
       ? (slug: string, name: string) => resolveHref(slug, name, l)
       : undefined;
-    agentsByScope[l.slot] = aggregateAgents(
-      lMatches,
-      entriesByLadder.get(l.id) ?? new Map(),
+    const slotEntries = new Map<number, db.LeaderboardEntryView>();
+    const slotClassified = new Map<number, arena.ClassifiedLadderEntry>();
+    const slotPairsByLadder = new Map<string, db.PairAggregateRow[]>();
+    const slotEntriesByLadder = new Map<string, Map<number, db.LeaderboardEntryView>>();
+    const slotLadderById = new Map<string, db.LadderRow>();
+    const perSeasonRecords: Array<{ladder: db.LadderRow; rows: statsUi.AgentRecordRow[]}> = [];
+    for (const season of g.ladders) {
+      slotPairsByLadder.set(season.id, pairsByLadder.get(season.id) ?? []);
+      slotEntriesByLadder.set(season.id, entriesByLadder.get(season.id) ?? new Map());
+      slotLadderById.set(season.id, season);
+      for (const cls of (classifiedByLadder.get(season.id)?.values() ?? [])) {
+        mergeClassifiedVersion(slotEntries, slotClassified, cls);
+      }
+      perSeasonRecords.push({
+        ladder: season,
+        rows: computeLadderAgentRecords({
+          ladder: season,
+          entries: entriesListByLadder.get(season.id) ?? [],
+          familyStatsMap: database.getAgentLadderStatsMap(season.id),
+          classifiedByVersion: classifiedByLadder.get(season.id) ?? new Map(),
+          resolveHref,
+          nowSeconds,
+        }),
+      });
+    }
+    agentsByScope[g.slot] = aggregateAgents(
+      slotMatches,
+      slotEntries,
       ladderResolveHref,
-      lWall,
+      slotWall,
       undefined,
-      classifiedByLadder.get(l.id) ?? new Map()
+      slotClassified
     ).filter(r => r.active);
-    const lRecords = computeLadderAgentRecords({
-      ladder: l,
-      entries: entriesListByLadder.get(l.id) ?? [],
-      familyStatsMap: database.getAgentLadderStatsMap(l.id),
-      classifiedByVersion: classifiedByLadder.get(l.id) ?? new Map(),
-      resolveHref,
-      nowSeconds,
-    });
-    perLadderRecords.push({ladder: l, rows: lRecords});
-    recordsByScope[l.slot] = lRecords.filter(r => r.active);
-    highlightsByScope[l.slot] = computeMatchRecords({
-      matches: lMatches,
-      pairsByLadder: new Map([[l.id, pairsByLadder.get(l.id) ?? []]]),
-      entriesByLadder: new Map([[l.id, entriesByLadder.get(l.id) ?? new Map()]]),
-      ladderById: new Map([[l.id, l]]),
+    const slotRecords = perSeasonRecords.length === 1
+      ? perSeasonRecords[0].rows
+      : mergeSlotAgentRecords({perSeason: perSeasonRecords, primaryLadder: l, resolveHref});
+    perLadderRecords.push({ladder: l, rows: slotRecords});
+    recordsByScope[g.slot] = slotRecords.filter(r => r.active);
+    highlightsByScope[g.slot] = computeMatchRecords({
+      matches: slotMatches,
+      pairsByLadder: slotPairsByLadder,
+      entriesByLadder: slotEntriesByLadder,
+      ladderById: slotLadderById,
       resolveHref,
     });
   }
@@ -2078,7 +2221,7 @@ export interface HubVitals {
 }
 
 export function computeHubVitals(database: db.Database, nowSeconds: number): HubVitals {
-  const ladderIds = database.getCurrentLadders().map(l => l.id);
+  const ladderIds = database.getLadders().map(l => l.id);
   const m = database.getArenaHubMetrics(ladderIds, nowSeconds);
   const totalGames = m.totalMatches * 2;
   const firstTs = m.firstCompletedAt ?? nowSeconds;
@@ -2098,19 +2241,19 @@ export function computeLadder(opts: {
   ladder: db.LadderRow;
   entries: readonly db.LeaderboardEntryView[];
   pairs?: readonly db.PairAggregateRow[];
+  slotLadders?: readonly db.LadderRow[];
   resolveHref?: AgentHrefResolver;
   nowSeconds: number;
   totalArenaWallSeconds?: number;
 }): LadderData {
-  const {db: database, ladder, entries, resolveHref, nowSeconds} = opts;
+  const {db: database, ladder, entries, slotLadders, resolveHref, nowSeconds} = opts;
   const matches = database.getMatchMetrics({ladderId: ladder.id});
   const totalArenaWall = opts.totalArenaWallSeconds ?? (() => {
-    const ids = database.getCurrentLadders().map(l => l.id);
+    const ids = database.getLadders().map(l => l.id);
     if (!ids.includes(ladder.id)) ids.push(ladder.id);
     return database.getTotalWallSeconds(ids);
   })();
 
-  const summary = summarizeLadderMatches(ladder, matches, totalArenaWall, nowSeconds);
   const entryMap = new Map<number, db.LeaderboardEntryView>();
   for (const e of entries) entryMap.set(e.versionId, e);
   const classifiedByVersion = new Map(
@@ -2119,14 +2262,108 @@ export function computeLadder(opts: {
   const ladderResolveHref = resolveHref
     ? (slug: string, name: string) => resolveHref(slug, name, ladder)
     : undefined;
-  const agents = aggregateAgents(
-    matches,
-    entryMap,
-    ladderResolveHref,
-    summary.wallSeconds,
-    undefined,
-    classifiedByVersion
-  );
+  const pairs = opts.pairs ?? database.getPairAggregatesForLadder(ladder.id);
+  const multiSeasonSlot = slotLadders && slotLadders.length > 1 ? slotLadders : undefined;
+
+  let summary: LadderSummary;
+  let agents: AgentComputeRow[];
+  let records: statsUi.AgentRecordRow[];
+  let highlights: statsUi.MatchRecordHighlight[];
+  if (multiSeasonSlot) {
+    const perSeasonRecords: Array<{ladder: db.LadderRow; rows: statsUi.AgentRecordRow[]}> = [];
+    const slotMatches: db.MatchMetricRow[] = [];
+    const slotPairsByLadder = new Map<string, db.PairAggregateRow[]>();
+    const slotEntriesByLadder = new Map<string, Map<number, db.LeaderboardEntryView>>();
+    const slotLadderById = new Map<string, db.LadderRow>();
+    const slotEntryMap = new Map<number, db.LeaderboardEntryView>();
+    const slotClsMap = new Map<number, arena.ClassifiedLadderEntry>();
+    for (const season of multiSeasonSlot) {
+      const sEntries = season.id === ladder.id
+        ? entries
+        : database.getLeaderboardEntries(season.id);
+      const sPairs = season.id === ladder.id
+        ? pairs
+        : database.getPairAggregatesForLadder(season.id);
+      const sEntryMap = season.id === ladder.id
+        ? entryMap
+        : new Map(sEntries.map(e => [e.versionId, e]));
+      const sClsList = arena.classifyLadderEntries(sEntries, season.status);
+      const sClsMap = season.id === ladder.id
+        ? classifiedByVersion
+        : new Map(sClsList.map(c => [c.entry.versionId, c]));
+      const sMatches = season.id === ladder.id
+        ? matches
+        : database.getMatchMetrics({ladderId: season.id});
+      slotMatches.push(...sMatches);
+      slotPairsByLadder.set(season.id, [...sPairs]);
+      slotEntriesByLadder.set(season.id, sEntryMap);
+      slotLadderById.set(season.id, season);
+      for (const cls of sClsList) {
+        if (!slotClsMap.has(cls.entry.versionId) || season.id === ladder.id) {
+          slotEntryMap.set(cls.entry.versionId, cls.entry);
+          slotClsMap.set(cls.entry.versionId, cls);
+        }
+      }
+      perSeasonRecords.push({
+        ladder: season,
+        rows: computeLadderAgentRecords({
+          ladder: season,
+          entries: sEntries,
+          familyStatsMap: database.getAgentLadderStatsMap(season.id),
+          classifiedByVersion: sClsMap,
+          resolveHref,
+          nowSeconds,
+        }),
+      });
+    }
+    slotMatches.sort((a, b) => a.completedAt - b.completedAt);
+    summary = summarizeLadderMatches(ladder, slotMatches, totalArenaWall, nowSeconds);
+    agents = aggregateAgents(
+      slotMatches,
+      slotEntryMap,
+      ladderResolveHref,
+      summary.wallSeconds,
+      undefined,
+      slotClsMap
+    );
+    records = mergeSlotAgentRecords({
+      perSeason: perSeasonRecords,
+      primaryLadder: ladder,
+      resolveHref,
+    });
+    highlights = computeMatchRecords({
+      matches: slotMatches,
+      pairsByLadder: slotPairsByLadder,
+      entriesByLadder: slotEntriesByLadder,
+      ladderById: slotLadderById,
+      resolveHref,
+    });
+  } else {
+    summary = summarizeLadderMatches(ladder, matches, totalArenaWall, nowSeconds);
+    agents = aggregateAgents(
+      matches,
+      entryMap,
+      ladderResolveHref,
+      summary.wallSeconds,
+      undefined,
+      classifiedByVersion
+    );
+    records = computeLadderAgentRecords({
+      ladder,
+      entries,
+      familyStatsMap: database.getAgentLadderStatsMap(ladder.id),
+      classifiedByVersion,
+      resolveHref,
+      nowSeconds,
+    });
+    highlights = computeMatchRecords({
+      matches,
+      pairsByLadder: new Map([[ladder.id, pairs]]),
+      entriesByLadder: new Map([[ladder.id, entryMap]]),
+      ladderById: new Map([[ladder.id, ladder]]),
+      resolveHref,
+    });
+  }
 
   const pools = ladder.team === 'pools'
     ? computePoolsAnalytics({
@@ -2138,23 +2375,6 @@ export function computeLadder(opts: {
       classifiedByVersion,
     })
     : undefined;
-
-  const records = computeLadderAgentRecords({
-    ladder,
-    entries,
-    familyStatsMap: database.getAgentLadderStatsMap(ladder.id),
-    classifiedByVersion,
-    resolveHref,
-    nowSeconds,
-  });
-  const pairs = opts.pairs ?? database.getPairAggregatesForLadder(ladder.id);
-  const highlights = computeMatchRecords({
-    matches,
-    pairsByLadder: new Map([[ladder.id, pairs]]),
-    entriesByLadder: new Map([[ladder.id, entryMap]]),
-    ladderById: new Map([[ladder.id, ladder]]),
-    resolveHref,
-  });
 
   return {
     ladderId: ladder.id,
@@ -3720,7 +3940,9 @@ export function renderArenaPage(opts: {
                   <tr>
                     <td data-val={String(slotOrder)}>
                       <i className='swatch' style={`background:${ladderColor(l.slot, idx)}`} />
-                      <a href={l.href} className='subtle'><strong><tt>{l.name}</tt></strong></a>
+                      <a href={l.href} className='subtle'>
+                        <strong><tt>{l.slot.toUpperCase()}</tt></strong>
+                      </a>
                     </td>
                     <td className='num' data-val={String(l.matches)}>
                       {l.matches.toLocaleString('en-US')}
@@ -3804,7 +4026,7 @@ export function renderArenaPage(opts: {
                       id={`as-${l.slot}`}
                       value={l.slot}
                     />
-                    <label htmlFor={`as-${l.slot}`}>{l.name}</label>
+                    <label htmlFor={`as-${l.slot}`}>{l.slot.toUpperCase()}</label>
                   </li>
                 </>
               ))}

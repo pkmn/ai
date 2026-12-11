@@ -87,7 +87,7 @@ substrings) to capture only affected states, and `--tolerance <px>` to relax pix
    Matchmaking `Queue` w/ interactive `E/W/T/L` projection, `Entrants`, and `Pairs`, plus collapsible
    `Stats` disclosure for `Familiarity`, `Team Pools` 2-column minisprite grid in batched &
    pre-50-match pending states, `Runtime`, and `Records`), RAND (`<id>-logs.tar.zst`),
-   `settling` season (`#season-select` + projected archive ETA), `upcoming` rotating season
+   `settling` season (`#season-select` + projected settled ETA), `upcoming` rotating season
    (expected open ETA linked to sibling `settling` season), `archived` season (`<id>-logs.tar.zst` +
    first-to-last battle date range + expandable published individual team stats with clickable
    Showdown export paste), `upcoming` ladder,

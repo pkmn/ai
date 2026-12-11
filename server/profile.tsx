@@ -39,6 +39,7 @@ export type AgentProfileComparePayload = profileUi.ProfileCompareData;
 
 interface LadderProfileClientData {
   ladderId: string;
+  slotScope?: string;
   ladderHash: string;
   multiVersion: boolean;
   optionsHtml: string;
@@ -512,20 +513,36 @@ function buildAllVersionsDynamicStats(
   };
 }
 
+function shortSeasonTag(seasonName: string, slot: string): string {
+  const clean = seasonName.trim();
+  const prefix = `${slot.toUpperCase()} `;
+  if (clean.toLowerCase() === slot.toLowerCase()) return 'current';
+  const stripped = clean.toUpperCase().startsWith(prefix)
+    ? clean.slice(prefix.length).trim()
+    : clean;
+  const paren = /^\((.+)\)$/.exec(stripped);
+  return paren ? paren[1].trim() : stripped;
+}
+
 function renderVersionsLineageSvg(
   agentName: string,
   ladderKey: string,
   entriesDesc: db.AgentLadderProfileEntry[],
   snapshots: db.LadderSnapshotHistoryRow[],
-  nowSec: number
+  nowSec: number,
+  seasonMeta?: ReadonlyMap<string, {name: string; archivedAt?: number}>
 ): util.Html | undefined {
   const entriesChron = [...entriesDesc].reverse();
+  const isMultiSeason = Boolean(seasonMeta && seasonMeta.size > 1);
+  const seriesKeyFor = (ladderId: string, versionId: number) =>
+    isMultiSeason ? `${ladderId}:${versionId}` : String(versionId);
   const nowBucket = snapshotBucketAt(nowSec);
-  const snapsByVer = new Map<number, db.LadderSnapshotHistoryRow[]>();
+  const snapsBySeries = new Map<string, db.LadderSnapshotHistoryRow[]>();
   for (const s of snapshots) {
-    const list = snapsByVer.get(s.versionId) ?? [];
+    const sk = seriesKeyFor(s.ladderId, s.versionId);
+    const list = snapsBySeries.get(sk) ?? [];
     list.push(s);
-    snapsByVer.set(s.versionId, list);
+    snapsBySeries.set(sk, list);
   }
 
   interface LineagePoint {
@@ -536,10 +553,16 @@ function renderVersionsLineageSvg(
   }
 
   const allBucketsSet = new Set<number>();
-  const rawPtsByVer = new Map<number, LineagePoint[]>();
+  const rawPtsBySeries = new Map<string, LineagePoint[]>();
+  const earliestBucketByLadder = new Map<string, number>();
 
   for (const e of entriesChron) {
-    const rawSnaps = (snapsByVer.get(e.versionId) ?? []).filter(
+    const sk = seriesKeyFor(e.ladderId, e.versionId);
+    const sMeta = seasonMeta?.get(e.ladderId);
+    const endBucket = sMeta?.archivedAt !== undefined
+      ? snapshotBucketAt(sMeta.archivedAt)
+      : nowBucket;
+    const rawSnaps = (snapsBySeries.get(sk) ?? []).filter(
       r => r.matches > 0 && render.isPlottableHistorySe(r.se, r.rankCurrent)
     );
     const pts: LineagePoint[] = rawSnaps.map(r => ({
@@ -554,15 +577,21 @@ function renderVersionsLineageSvg(
     if (entryPlottable) {
       if (pts.length === 0) {
         pts.push({bucketAt: startBucket, elo: e.elo, se: e.se, provisional: entryProvisional});
-        if (e.role !== 'retired' && nowBucket > startBucket) {
-          pts.push({bucketAt: nowBucket, elo: e.elo, se: e.se, provisional: entryProvisional});
+        if (e.role !== 'retired' && endBucket > startBucket) {
+          pts.push({bucketAt: endBucket, elo: e.elo, se: e.se, provisional: entryProvisional});
         }
-      } else if (e.role !== 'retired' && pts[pts.length - 1].bucketAt < nowBucket) {
-        pts.push({bucketAt: nowBucket, elo: e.elo, se: e.se, provisional: entryProvisional});
+      } else if (e.role !== 'retired' && pts[pts.length - 1].bucketAt < endBucket) {
+        pts.push({bucketAt: endBucket, elo: e.elo, se: e.se, provisional: entryProvisional});
       }
     }
-    for (const pt of pts) allBucketsSet.add(pt.bucketAt);
-    rawPtsByVer.set(e.versionId, pts);
+    for (const pt of pts) {
+      allBucketsSet.add(pt.bucketAt);
+      const prevMin = earliestBucketByLadder.get(e.ladderId);
+      if (prevMin === undefined || pt.bucketAt < prevMin) {
+        earliestBucketByLadder.set(e.ladderId, pt.bucketAt);
+      }
+    }
+    rawPtsBySeries.set(sk, pts);
   }
 
   const allBuckets = [...allBucketsSet].sort((a, b) => a - b);
@@ -571,13 +600,13 @@ function renderVersionsLineageSvg(
   const maxBucket = allBuckets[allBuckets.length - 1];
   const spanSeconds = Math.max(0, maxBucket - minBucket);
 
-  const ptsByVer = new Map<number, LineagePoint[]>();
-  for (const [verId, pts] of rawPtsByVer) {
-    ptsByVer.set(verId, render.downsampleHistorySeries(pts, spanSeconds));
+  const ptsBySeries = new Map<string, LineagePoint[]>();
+  for (const [sk, pts] of rawPtsBySeries) {
+    ptsBySeries.set(sk, render.downsampleHistorySeries(pts, spanSeconds));
   }
 
   const plottedElos: number[] = [];
-  for (const pts of ptsByVer.values()) {
+  for (const pts of ptsBySeries.values()) {
     for (const pt of pts) plottedElos.push(pt.elo);
   }
   const {min: axisMin, max: axisMax, step} = render.computeEloAxis(plottedElos);
@@ -619,15 +648,44 @@ function renderVersionsLineageSvg(
   const activeEntries = entriesChron
     .filter(e => e.role === 'champion' || e.role === 'challenger')
     .sort(compareProfileEntries);
-  const primaryVerId = (activeEntries[0] ?? entriesChron[entriesChron.length - 1])?.versionId;
+  const primaryEntry = activeEntries[0] ?? entriesChron[entriesChron.length - 1];
+  const primarySeriesKey = primaryEntry
+    ? seriesKeyFor(primaryEntry.ladderId, primaryEntry.versionId)
+    : undefined;
 
   const releaseDividers: util.Html[] = [];
+  const seasonDividerLines: util.Html[] = [];
+  const seasonDividerLabels: util.Html[] = [];
   const xLabels: util.Html[] = [];
   const seenLabelX = new Set<number>();
 
+  if (isMultiSeason && earliestBucketByLadder.size > 1) {
+    const orderedSeasons = [...earliestBucketByLadder.entries()].sort((a, b) => a[1] - b[1]);
+    const dividers = orderedSeasons.map(([lid, bAt], idx) => ({
+      lid,
+      bAt,
+      x: idx === 0 ? xLeft : mapX(bAt),
+    }));
+    for (let sIdx = 0; sIdx < dividers.length; sIdx++) {
+      const {lid, bAt, x} = dividers[sIdx];
+      if (sIdx > 0 && bAt > minBucket && bAt < maxBucket) {
+        seasonDividerLines.push(<line x1={x} y1='18' x2={x} y2='195' />);
+      }
+      const sInfo = seasonMeta?.get(lid);
+      if (!sInfo) continue;
+      const spanStart = sIdx === 0 ? xLeft : x;
+      const spanEnd = sIdx + 1 < dividers.length ? dividers[sIdx + 1].x : xRight;
+      const spanWidth = spanEnd - spanStart;
+      if (spanWidth >= 48) {
+        const labelXPos = Math.round(((spanStart + spanEnd) / 2) * 10) / 10;
+        seasonDividerLabels.push(<text x={labelXPos} y='14'>{sInfo.name}</text>);
+      }
+    }
+  }
+
   for (let i = 0; i < entriesChron.length; i++) {
     const e = entriesChron[i];
-    const pts = ptsByVer.get(e.versionId) ?? [];
+    const pts = ptsBySeries.get(seriesKeyFor(e.ladderId, e.versionId)) ?? [];
     if (pts.length === 0) continue;
     const x0 = pts.length === 1 && entriesChron.length === 1 ? xLeft : mapX(pts[0].bucketAt);
     if (i > 0 && x0 > xLeft + 25 && x0 < xRight - 25) {
@@ -653,7 +711,8 @@ function renderVersionsLineageSvg(
   }> = [];
 
   for (const e of entriesChron) {
-    const pts = ptsByVer.get(e.versionId) ?? [];
+    const sk = seriesKeyFor(e.ladderId, e.versionId);
+    const pts = ptsBySeries.get(sk) ?? [];
     if (pts.length === 0) continue;
     const coords = pts.length === 1
       ? [
@@ -662,10 +721,10 @@ function renderVersionsLineageSvg(
       ]
       : pts.map(pt => ({x: mapX(pt.bucketAt), y: mapY(pt.elo), pt}));
 
-    const isPrimary = e.versionId === primaryVerId;
+    const isPrimary = sk === primarySeriesKey;
     const ci = Math.round(1.96 * e.se);
     const band = render.renderConfidenceBand({
-      id: `lineage-ci-${ladderKey}-${e.versionId}`,
+      id: `lineage-ci-${ladderKey}-${isMultiSeason ? `${e.ladderId}-` : ''}${e.versionId}`,
       points: coords.map(c => ({
         x: c.x,
         elo: c.pt.elo,
@@ -679,8 +738,11 @@ function renderVersionsLineageSvg(
     if (band.def) svgDefs.push(band.def);
     const linePts = coords.map(c => `${c.x},${c.y}`).join(' ');
     const last = coords[coords.length - 1];
-    const labelText = `${e.version} (${Math.round(e.elo)} ±${ci})`;
-    const labelX = Math.min(xRight - 115, Math.max(xLeft + 10, last.x - 110));
+    const seasonTag = isMultiSeason && seasonMeta?.get(e.ladderId)
+      ? ` ${shortSeasonTag(seasonMeta.get(e.ladderId)!.name, ladderKey)}`
+      : '';
+    const labelText = `${e.version}${seasonTag} (${Math.round(e.elo)} ±${ci})`;
+    const labelX = Math.min(xRight - 140, Math.max(xLeft + 10, last.x - 135));
     const labelY = Math.max(22, last.y - 10);
 
     if (isPrimary) {
@@ -716,8 +778,8 @@ function renderVersionsLineageSvg(
     const cur = pendingLabels[i];
     for (let j = 0; j < i; j++) {
       const prev = pendingLabels[j];
-      if (Math.abs(cur.x - prev.x) < 115 && cur.y - prev.y < 14) {
-        cur.y = Math.min(yBottom + 4, prev.y + 14);
+      if (Math.abs(cur.x - prev.x) < 140 && cur.y - prev.y < 16) {
+        cur.y = Math.min(yBottom + 4, prev.y + 16);
       }
     }
   }
@@ -754,6 +816,16 @@ function renderVersionsLineageSvg(
         <g stroke='currentColor' stroke-opacity='0.12' stroke-width='1'>
           {gridLines}
         </g>
+        {seasonDividerLines.length > 0 && (
+          <g stroke='currentColor' stroke-opacity='0.24' stroke-width='1' stroke-dasharray='3,3'>
+            {seasonDividerLines}
+          </g>
+        )}
+        {seasonDividerLabels.length > 0 && (
+          <g fill='currentColor' fill-opacity='0.5' font-size='10' text-anchor='middle'>
+            {seasonDividerLabels}
+          </g>
+        )}
         {releaseDividers.length > 0 && (
           <g stroke='currentColor' stroke-opacity='0.2' stroke-width='1' stroke-dasharray='2,3'>
             {releaseDividers}
@@ -780,6 +852,7 @@ function renderVersionsPane(opts: {
   projections: ReadonlyMap<number, ratings.EloPrecisionProjection>;
   nowSec: number;
   archivedAt?: number;
+  seasonMeta?: ReadonlyMap<string, {name: string; archivedAt?: number}>;
 }): util.Html {
   const {
     agentName,
@@ -790,12 +863,18 @@ function renderVersionsPane(opts: {
     projections,
     nowSec,
     archivedAt,
+    seasonMeta,
   } = opts;
   const endRefSec = archivedAt ?? nowSec;
+  const isMultiSeason = Boolean(seasonMeta && seasonMeta.size > 1);
   const entriesChron = [...entriesDesc].reverse();
-  const prevEloByVer = new Map<number, number>();
+  const prevEloByKey = new Map<string, number>();
   for (let i = 1; i < entriesChron.length; i++) {
-    prevEloByVer.set(entriesChron[i].versionId, entriesChron[i - 1].elo);
+    const prev = entriesChron[i - 1];
+    const cur = entriesChron[i];
+    if (!isMultiSeason || prev.ladderId === cur.ladderId) {
+      prevEloByKey.set(`${cur.ladderId}:${cur.versionId}`, prev.elo);
+    }
   }
 
   const activePrimary = entriesDesc
@@ -814,7 +893,9 @@ function renderVersionsPane(opts: {
 
   return (
     <div className={isDefault ? 'profile-pane' : 'profile-pane hide'} data-ladder={ladderKey}>
-      {renderVersionsLineageSvg(agentName, ladderKey, entriesDesc, snapshots, endRefSec)}
+      {renderVersionsLineageSvg(
+        agentName, ladderKey, entriesDesc, snapshots, endRefSec, seasonMeta
+      )}
       <util.PaginatedTable
         head={(
           <tr>
@@ -854,11 +935,14 @@ function renderVersionsPane(opts: {
         }}
       >
         {entriesDesc.flatMap((e, idx) => {
-          const isPrimary = activePrimary?.versionId === e.versionId;
+          const isPrimary = activePrimary?.versionId === e.versionId &&
+            activePrimary?.ladderId === e.ladderId;
           const isRetired = e.role === 'retired';
           const eloRounded = Math.round(e.elo);
           const ci = Math.round(1.96 * e.se);
-          const prevElo = prevEloByVer.get(e.versionId);
+          const prevElo = prevEloByKey.get(`${e.ladderId}:${e.versionId}`);
+          const sInfo = isMultiSeason ? seasonMeta?.get(e.ladderId) : undefined;
+          const rowArchivedAt = sInfo?.archivedAt ?? archivedAt;
 
           let deltaCell: util.Html;
           if (prevElo === undefined) {
@@ -901,11 +985,11 @@ function renderVersionsPane(opts: {
             let tenureEnd = endRefSec;
             if (isRetired && e.retiredAt) {
               tenureParts.push({prefix: 'Retired ', epoch: e.retiredAt, format: 'date'});
-              tenureEnd = archivedAt !== undefined
-                ? Math.min(e.retiredAt, archivedAt)
+              tenureEnd = rowArchivedAt !== undefined
+                ? Math.min(e.retiredAt, rowArchivedAt)
                 : e.retiredAt;
-            } else if (archivedAt !== undefined) {
-              tenureParts.push({prefix: 'Archived ', epoch: archivedAt, format: 'date'});
+            } else if (rowArchivedAt !== undefined) {
+              tenureParts.push({prefix: 'Archived ', epoch: rowArchivedAt, format: 'date'});
             }
             const tenureDays = Math.max(0, Math.floor((tenureEnd - e.startedAt) / 86400));
             tenureParts.push(`${tenureDays}d on ladder`);
@@ -944,7 +1028,18 @@ function renderVersionsPane(opts: {
                   ? <code><strong>{e.version}</strong></code>
                   : <code>{e.version}</code>}
                 {util.renderInfoDot(e.infoStatus)}
-                {isRetired && <> <span className='muted'>(retired)</span></>}
+                {sInfo && (
+                  <>
+                    {' '}
+                    <span className='muted' title={sInfo.name}>
+                      ({shortSeasonTag(sInfo.name, ladderKey)})
+                    </span>
+                  </>
+                )}
+                {isRetired && !sInfo && <> <span className='muted'>(retired)</span></>}
+                {isRetired && sInfo && sInfo.archivedAt === undefined && (
+                  <> <span className='muted'>retired</span></>
+                )}
               </td>
               <td className='num'>
                 {isPrimary ? <strong>{eloRounded}</strong> : eloRounded}{' '}
@@ -1714,9 +1809,13 @@ export function resolveAgentLogo(
 }
 
 function computeLadderKeys(ladders: db.LadderRow[]): string[] {
+  const slotCounts = new Map<db.LadderSlot, number>();
+  for (const l of ladders) slotCounts.set(l.slot, (slotCounts.get(l.slot) ?? 0) + 1);
   const usedKeys = new Set<string>();
   return ladders.map(l => {
-    const base = l.status !== 'archived' ? l.slot : l.id.toLowerCase();
+    const base = (slotCounts.get(l.slot) ?? 0) > 1
+      ? l.id.toLowerCase()
+      : (l.status !== 'archived' ? l.slot : l.id.toLowerCase());
     const key = usedKeys.has(base) ? l.id.toLowerCase() : base;
     usedKeys.add(key);
     return key;
@@ -2208,6 +2307,592 @@ function buildLadderProfileBundle(opts: {
   };
 }
 
+function mergeAgentLadderStatsAcrossSeasons(
+  agentId: number,
+  perSeasonStats: ReadonlyArray<db.AgentLadderStatsRow | undefined>
+): db.AgentLadderStatsRow | undefined {
+  const present = perSeasonStats.filter((s): s is db.AgentLadderStatsRow => s !== undefined);
+  if (present.length === 0) return undefined;
+  const first = present[0];
+  const merged: db.AgentLadderStatsRow = {
+    agentId,
+    currentWinStreak: first.currentWinStreak,
+    currentLossStreak: first.currentLossStreak,
+    maxWinStreak: first.maxWinStreak,
+    maxLossStreak: first.maxLossStreak,
+    currentUnbeatenStreak: first.currentUnbeatenStreak,
+    currentWinlessStreak: first.currentWinlessStreak,
+    maxUnbeatenStreak: first.maxUnbeatenStreak,
+    maxWinlessStreak: first.maxWinlessStreak,
+    top1EnteredAt: first.top1EnteredAt,
+    top1MaxStreakSeconds: first.top1MaxStreakSeconds,
+    top1TotalSeconds: first.top1TotalSeconds,
+    top10EnteredAt: first.top10EnteredAt,
+    top10MaxStreakSeconds: first.top10MaxStreakSeconds,
+    top10TotalSeconds: first.top10TotalSeconds,
+    top100EnteredAt: first.top100EnteredAt,
+    top100MaxStreakSeconds: first.top100MaxStreakSeconds,
+    top100TotalSeconds: first.top100TotalSeconds,
+    bestRank: first.bestRank,
+    bestRankAt: first.bestRankAt,
+    maxElo: first.maxElo,
+    maxEloSe: first.maxEloSe,
+    maxEloAt: first.maxEloAt,
+    maxEloVersionId: first.maxEloVersionId,
+    maxGxe: first.maxGxe,
+    maxGxeAt: first.maxGxeAt,
+  };
+  for (let i = 1; i < present.length; i++) {
+    const s = present[i];
+    if (
+      s.bestRank !== undefined &&
+      (merged.bestRank === undefined || s.bestRank < merged.bestRank)
+    ) {
+      merged.bestRank = s.bestRank;
+      merged.bestRankAt = s.bestRankAt;
+    }
+    if (s.maxElo !== undefined && (merged.maxElo === undefined || s.maxElo > merged.maxElo)) {
+      merged.maxElo = s.maxElo;
+      merged.maxEloSe = s.maxEloSe;
+      merged.maxEloAt = s.maxEloAt;
+      merged.maxEloVersionId = s.maxEloVersionId;
+    }
+    if (s.maxGxe !== undefined && (merged.maxGxe === undefined || s.maxGxe > merged.maxGxe)) {
+      merged.maxGxe = s.maxGxe;
+      merged.maxGxeAt = s.maxGxeAt;
+    }
+    merged.maxWinStreak = Math.max(merged.maxWinStreak, s.maxWinStreak);
+    merged.maxLossStreak = Math.max(merged.maxLossStreak, s.maxLossStreak);
+    merged.maxUnbeatenStreak = Math.max(merged.maxUnbeatenStreak, s.maxUnbeatenStreak);
+    merged.maxWinlessStreak = Math.max(merged.maxWinlessStreak, s.maxWinlessStreak);
+    if (merged.top1EnteredAt === undefined && s.top1EnteredAt !== undefined) {
+      merged.top1EnteredAt = s.top1EnteredAt;
+    }
+    if (merged.top10EnteredAt === undefined && s.top10EnteredAt !== undefined) {
+      merged.top10EnteredAt = s.top10EnteredAt;
+    }
+    if (merged.top100EnteredAt === undefined && s.top100EnteredAt !== undefined) {
+      merged.top100EnteredAt = s.top100EnteredAt;
+    }
+    merged.top1MaxStreakSeconds = Math.max(merged.top1MaxStreakSeconds, s.top1MaxStreakSeconds);
+    merged.top1TotalSeconds += s.top1TotalSeconds;
+    merged.top10MaxStreakSeconds = Math.max(merged.top10MaxStreakSeconds, s.top10MaxStreakSeconds);
+    merged.top10TotalSeconds += s.top10TotalSeconds;
+    merged.top100MaxStreakSeconds = Math.max(
+      merged.top100MaxStreakSeconds,
+      s.top100MaxStreakSeconds
+    );
+    merged.top100TotalSeconds += s.top100TotalSeconds;
+  }
+  return merged;
+}
+
+function buildSlotProfileBundle(opts: {
+  db: db.Database;
+  agent: db.AgentRow;
+  slot: db.LadderSlot;
+  seasons: readonly db.LadderRow[];
+  isDefault: boolean;
+  links: render.AgentLinkContext;
+  nowSec: number;
+}): LadderProfileBundle {
+  const {db, agent, slot, seasons, isDefault, links, nowSec} = opts;
+  const {publicDir} = links;
+  const primaryLadder = seasons[0];
+  const agentLinks: Record<string, string> = {};
+  const registerAgentLink = (slug: string, name: string) => {
+    if (Object.prototype.hasOwnProperty.call(agentLinks, slug)) return;
+    agentLinks[slug] = render.resolveAgentHref(links, slug, name) ?? '';
+  };
+  registerAgentLink(agent.slug, agent.name);
+
+  const seasonMeta = new Map<string, {name: string; archivedAt?: number}>(
+    seasons.map(s => [
+      s.id,
+      {name: s.name, archivedAt: s.status === 'archived' ? s.archivedAt : undefined},
+    ])
+  );
+  const perSeasonData = seasons.map(s => {
+    const agentEntries = db.getAgentLadderProfileEntries(agent.id, s.id);
+    const allEntries = db.getLeaderboardEntries(s.id);
+    const pairs = db.getPairAggregatesForAgentOnLadder(s.id, agent.id);
+    const familyStats = db.getAgentLadderStats(s.id, agent.id);
+    return {ladder: s, agentEntries, allEntries, pairs, familyStats};
+  });
+
+  const allAgentEntries: db.AgentLadderProfileEntry[] = [];
+  for (const s of perSeasonData) {
+    allAgentEntries.push(...s.agentEntries);
+    for (const e of s.allEntries) registerAgentLink(e.agentSlug, e.agentName);
+  }
+  const snapshots = db.getRatingSnapshotsForLadders(
+    seasons.map(s => s.id),
+    agent.id
+  );
+  const recentMatches = db.getRecentMatchesForAgentOnLadders(
+    agent.id,
+    seasons.map(s => s.id)
+  );
+  for (const m of recentMatches) {
+    registerAgentLink(m.p1.slug, m.p1.name);
+    registerAgentLink(m.p2.slug, m.p2.name);
+  }
+  const enrichedMatches = arena.enrichMatchViews(publicDir, db, recentMatches);
+
+  const primarySeason = perSeasonData.find(s => s.agentEntries.some(e => e.matches > 0)) ??
+    perSeasonData[0];
+  const primaryAdjacentLos = render.computeAdjacentLosMap(
+    primarySeason.allEntries,
+    primarySeason.pairs,
+    primarySeason.ladder.status,
+    {
+      targetVersionIds: new Set(primarySeason.agentEntries.map(e => e.versionId)),
+      loadAllPairs: () => db.getPairAggregatesForLadder(primarySeason.ladder.id),
+    }
+  );
+
+  const mergedFamilyStats = mergeAgentLadderStatsAcrossSeasons(
+    agent.id,
+    perSeasonData.map(s => s.familyStats)
+  );
+
+  const oppMap = new Map<string, {slug: string; name: string; count: number}>();
+  const oppCounts: Record<string, Record<string, number>> = {all: {all: 0}};
+  const uniqueVersions = new Map<string, db.AgentLadderProfileEntry[]>();
+  for (const e of allAgentEntries) {
+    const list = uniqueVersions.get(e.version) ?? [];
+    list.push(e);
+    uniqueVersions.set(e.version, list);
+    if (!oppCounts[e.version]) oppCounts[e.version] = {all: 0};
+  }
+
+  interface AggH2h {
+    slug: string;
+    name: string;
+    version: string;
+    elo?: number;
+    se?: number;
+    ww: number;
+    wt: number;
+    split: number;
+    tl: number;
+    ll: number;
+    los?: number;
+    streak?: ReturnType<typeof render.computeStreakDisplay>;
+  }
+  const aggH2hByOpp = new Map<string, AggH2h>();
+
+  for (const s of perSeasonData) {
+    const verById = new Map<number, db.LadderVersionIdentity>();
+    const oppEntryByAgent = new Map<number, db.LeaderboardEntryView>();
+    for (const e of s.allEntries) {
+      verById.set(e.versionId, {
+        versionId: e.versionId,
+        version: e.version,
+        agentId: e.agentId,
+        agentSlug: e.agentSlug,
+        agentName: e.agentName,
+      });
+      if (e.agentId !== agent.id && !oppEntryByAgent.has(e.agentId)) {
+        oppEntryByAgent.set(e.agentId, e);
+      }
+      if (e.agentId !== agent.id && !oppMap.has(e.agentSlug)) {
+        oppMap.set(e.agentSlug, {slug: e.agentSlug, name: e.agentName, count: 0});
+      }
+    }
+    const missingVerIds = new Set<number>();
+    for (const p of s.pairs) {
+      if (!verById.has(p.lowVersionId)) missingVerIds.add(p.lowVersionId);
+      if (!verById.has(p.highVersionId)) missingVerIds.add(p.highVersionId);
+    }
+    if (missingVerIds.size > 0) {
+      for (const v of db.getVersionIdentitiesByIds([...missingVerIds])) {
+        verById.set(v.versionId, v);
+      }
+    }
+
+    for (const p of s.pairs) {
+      const count = p.ww + p.wt + p.split + p.tl + p.ll;
+      if (count <= 0) continue;
+      const low = verById.get(p.lowVersionId);
+      const high = verById.get(p.highVersionId);
+      if (!low || !high) continue;
+      if (low.agentId === agent.id && high.agentId === agent.id) {
+        oppCounts.all.all += count;
+        const lowBucket = oppCounts[low.version] ?? (oppCounts[low.version] = {all: 0});
+        lowBucket.all += count;
+        if (high.version !== low.version) {
+          const highBucket = oppCounts[high.version] ?? (oppCounts[high.version] = {all: 0});
+          highBucket.all += count;
+        }
+        continue;
+      }
+      const isLow = low.agentId === agent.id;
+      const ourEntry = isLow ? low : (high.agentId === agent.id ? high : undefined);
+      const oppEntry = isLow ? high : (high.agentId === agent.id ? low : undefined);
+      if (!ourEntry || !oppEntry) continue;
+
+      oppCounts.all.all += count;
+      oppCounts.all[oppEntry.agentSlug] = (oppCounts.all[oppEntry.agentSlug] ?? 0) + count;
+      const verBucket = oppCounts[ourEntry.version] ?? (oppCounts[ourEntry.version] = {all: 0});
+      verBucket.all += count;
+      verBucket[oppEntry.agentSlug] = (verBucket[oppEntry.agentSlug] ?? 0) + count;
+
+      const oppRec = oppMap.get(oppEntry.agentSlug);
+      if (oppRec) {
+        oppRec.count += count;
+      } else {
+        oppMap.set(oppEntry.agentSlug, {
+          slug: oppEntry.agentSlug,
+          name: oppEntry.agentName,
+          count,
+        });
+      }
+
+      const counts = render.perspectiveMatchCounts(p, isLow);
+      const curH2h = aggH2hByOpp.get(oppEntry.agentSlug);
+      const latestOpp = oppEntryByAgent.get(oppEntry.agentId);
+      if (!curH2h) {
+        const signedCur = isLow ? p.currentStreak : -p.currentStreak;
+        const losVal = p.lowLos !== undefined ? (isLow ? p.lowLos : 1 - p.lowLos) : undefined;
+        aggH2hByOpp.set(oppEntry.agentSlug, {
+          slug: oppEntry.agentSlug,
+          name: oppEntry.agentName,
+          version: latestOpp?.version ?? oppEntry.version,
+          elo: latestOpp?.elo,
+          se: latestOpp?.se,
+          ww: counts.ww,
+          wt: counts.wt,
+          split: counts.split,
+          tl: counts.tl,
+          ll: counts.ll,
+          los: losVal,
+          streak: render.computeStreakDisplay({
+            matches: count,
+            currentWinStreak: signedCur > 0 ? signedCur : 0,
+            currentLossStreak: signedCur < 0 ? -signedCur : 0,
+            maxWinStreak: isLow ? p.lowMaxWinStreak : p.highMaxWinStreak,
+            maxLossStreak: isLow ? p.highMaxWinStreak : p.lowMaxWinStreak,
+            currentUnbeatenStreak: isLow ? p.lowUnbeatenStreak : p.highUnbeatenStreak,
+            currentWinlessStreak: isLow ? p.highUnbeatenStreak : p.lowUnbeatenStreak,
+            maxUnbeatenStreak: isLow ? p.lowMaxUnbeatenStreak : p.highMaxUnbeatenStreak,
+            maxWinlessStreak: isLow ? p.highMaxUnbeatenStreak : p.lowMaxUnbeatenStreak,
+          }),
+        });
+      } else {
+        curH2h.ww += counts.ww;
+        curH2h.wt += counts.wt;
+        curH2h.split += counts.split;
+        curH2h.tl += counts.tl;
+        curH2h.ll += counts.ll;
+      }
+    }
+  }
+
+  const versionKeys = [...uniqueVersions.keys()];
+  const optNodes = (
+    <>
+      <option value='all' selected={true}>All ({versionKeys.length})</option>
+      {versionKeys.map(ver => {
+        const list = uniqueVersions.get(ver)!;
+        const isAnyActive = list.some(e => e.role !== 'retired');
+        return <option value={ver}>{ver} ({isAnyActive ? 'active' : 'retired'})</option>;
+      })}
+    </>
+  );
+
+  const sortedOpps = [...oppMap.values()].sort(
+    (a, b) => b.count - a.count || a.name.localeCompare(b.name)
+  );
+  const oppOptNodes = (
+    <>
+      <option value='all' selected={true}>All ({oppCounts.all.all})</option>
+      {sortedOpps.map(o => (
+        <option value={o.slug}>{o.name} ({o.count})</option>
+      ))}
+    </>
+  );
+
+  const ladderLink: LadderLink = {
+    href: `/arena/ladders/${encodeURIComponent(slot)}/`,
+    name: primaryLadder.name,
+  };
+  const ladderHash = slot;
+  const ladderLinks: render.AgentLinkContext = {...links, ladderHash};
+  const resolveHref = (slug: string, name: string) =>
+    render.resolveAgentHref(ladderLinks, slug, name);
+
+  const projections = new Map<number, ratings.EloPrecisionProjection>();
+  if (primaryLadder.status === 'active' || primaryLadder.status === 'settling') {
+    const activeNonAnchor = primarySeason.agentEntries.filter(
+      e => (e.role === 'champion' || e.role === 'challenger') && !e.isAnchor
+    );
+    if (activeNonAnchor.length > 0) {
+      const projected = arena.projectArenaLadderPrecision(db, {
+        targetLadderIds: new Set([primaryLadder.id]),
+        nowSeconds: nowSec,
+      }).get(primaryLadder.id);
+      for (const e of activeNonAnchor) {
+        projections.set(
+          e.versionId,
+          projected?.get(e.versionId) ?? ratings.projectEloPrecision({
+            matches: e.matches,
+            se: e.se,
+            rankedAt: e.rankedAt,
+            nowSeconds: nowSec,
+          })
+        );
+      }
+    }
+  }
+
+  const vstats: Record<string, VersionDynamicStats> = {
+    all: buildAllVersionsDynamicStats(
+      allAgentEntries,
+      mergedFamilyStats,
+      primaryAdjacentLos,
+      ladderLink,
+      projections
+    ),
+  };
+  const reign: Record<string, string> = {
+    all: buildReignRowsHtml(
+      mergedFamilyStats ?? {
+        top1MaxStreakSeconds: 0,
+        top1TotalSeconds: 0,
+        top10MaxStreakSeconds: 0,
+        top10TotalSeconds: 0,
+        top100MaxStreakSeconds: 0,
+        top100TotalSeconds: 0,
+      },
+      nowSec
+    ),
+  };
+
+  for (const [ver, list] of uniqueVersions) {
+    const latest = list[0];
+    const totals: render.MatchRecordCounts = {ww: 0, wt: 0, split: 0, tl: 0, ll: 0};
+    let top1EnteredAt: number | undefined;
+    let top1Max = 0;
+    let top1Total = 0;
+    let top10EnteredAt: number | undefined;
+    let top10Max = 0;
+    let top10Total = 0;
+    let top100EnteredAt: number | undefined;
+    let top100Max = 0;
+    let top100Total = 0;
+    for (const e of list) {
+      totals.ww += e.ww;
+      totals.wt += e.wt;
+      totals.split += e.split;
+      totals.tl += e.tl;
+      totals.ll += e.ll;
+      if (top1EnteredAt === undefined && e.top1EnteredAt !== undefined) {
+        top1EnteredAt = e.top1EnteredAt;
+      }
+      top1Max = Math.max(top1Max, e.top1MaxStreakSeconds);
+      top1Total += e.top1TotalSeconds;
+      if (top10EnteredAt === undefined && e.top10EnteredAt !== undefined) {
+        top10EnteredAt = e.top10EnteredAt;
+      }
+      top10Max = Math.max(top10Max, e.top10MaxStreakSeconds);
+      top10Total += e.top10TotalSeconds;
+      if (top100EnteredAt === undefined && e.top100EnteredAt !== undefined) {
+        top100EnteredAt = e.top100EnteredAt;
+      }
+      top100Max = Math.max(top100Max, e.top100MaxStreakSeconds);
+      top100Total += e.top100TotalSeconds;
+    }
+    const baseVer = buildVersionDynamicStats(
+      latest,
+      primaryAdjacentLos,
+      ladderLink,
+      projections.get(latest.versionId)
+    );
+    const totalW = totals.ww + totals.wt;
+    const totalL = totals.ll + totals.tl;
+    const totalT = totals.split;
+    vstats[ver] = {
+      ...baseVer,
+      record: String(
+        <span title={render.formatMatchRecordTooltip(totals)}>
+          {totalW}–{totalT}–{totalL}
+        </span>
+      ),
+    };
+    reign[ver] = buildReignRowsHtml(
+      {
+        top1EnteredAt,
+        top1MaxStreakSeconds: top1Max,
+        top1TotalSeconds: top1Total,
+        top10EnteredAt,
+        top10MaxStreakSeconds: top10Max,
+        top10TotalSeconds: top10Total,
+        top100EnteredAt,
+        top100MaxStreakSeconds: top100Max,
+        top100TotalSeconds: top100Total,
+      },
+      nowSec
+    );
+  }
+
+  const pool = arenaStats.computeProfilePoolSections({
+    db,
+    agent,
+    ladder: primaryLadder,
+    entries: primarySeason.allEntries,
+    agentEntries: primarySeason.agentEntries,
+    resolveHref,
+    nowSeconds: nowSec,
+  });
+
+  const versionsPane = renderVersionsPane({
+    agentName: agent.name,
+    ladderKey: slot,
+    isDefault,
+    entriesDesc: allAgentEntries,
+    snapshots,
+    projections,
+    nowSec,
+    seasonMeta,
+  });
+
+  const h2hList = [...aggH2hByOpp.values()].sort(
+    (a, b) =>
+      (b.ww + b.wt + b.split + b.tl + b.ll) - (a.ww + a.wt + a.split + a.tl + a.ll) ||
+      a.name.localeCompare(b.name)
+  );
+  const matchupsEmpty = h2hList.length === 0;
+  const matchupsPane = matchupsEmpty ? (
+    <div
+      className={isDefault ? 'table-wrap profile-pane' : 'table-wrap profile-pane hide'}
+      data-ladder={slot}
+      data-empty='true'
+    >
+      <p className='empty-state muted'>No head-to-head matches yet.</p>
+    </div>
+  ) : (
+    <div className={isDefault ? 'profile-pane' : 'profile-pane hide'} data-ladder={slot}>
+      <util.PaginatedTable
+        className='h2h-table'
+        head={(
+          <tr>
+            <th className='sortable' data-col='0' data-type='str'>Opponent</th>
+            <th className='num sortable' data-col='1' data-type='num'>Elo</th>
+            <th
+              className='num sortable'
+              data-col='2'
+              data-type='num'
+              title={render.WTL_HEADER_TITLE}
+            >
+              W–T–L
+            </th>
+            <th className='num sortable' data-col='3' data-type='num'>Score</th>
+            <th
+              className='center sortable'
+              data-col='4'
+              data-type='num'
+              title={render.STREAK_HEADER_TITLE}
+            >
+              Streak
+            </th>
+          </tr>
+        )}
+        pager={{
+          label: 'Head-to-head pagination',
+          total: h2hList.length,
+          singular: 'opponent',
+          plural: 'opponents',
+        }}
+      >
+        {h2hList.map((o, idx) => {
+          const wins = o.ww + o.wt;
+          const losses = o.ll + o.tl;
+          const ties = o.split;
+          const total = wins + losses + ties;
+          const scorePct = total > 0 ? ((wins + 0.5 * ties) / total) * 100 : 0;
+          const oppHref = render.resolveAgentHref(ladderLinks, o.slug, o.name);
+          const oppLink = fmt.renderAgentLink(o.name, oppHref, true);
+          const rowCls = idx >= util.TABLE_PAGE_SIZE ? 'opp-row hide' : 'opp-row';
+          return (
+            <tr
+              className={rowCls}
+              data-opp={o.slug}
+              title={`Click to filter Matches vs. ${o.name}`}
+            >
+              <td data-val={o.name}>
+                {oppLink} <code className='muted'>{o.version}</code>
+              </td>
+              <td className='num' data-val={o.elo !== undefined ? Math.round(o.elo) : -1}>
+                {o.elo !== undefined ? (
+                  <>
+                    {Math.round(o.elo)}{' '}
+                    <span className='muted'>±{Math.round(1.96 * (o.se ?? 0))}</span>
+                  </>
+                ) : (
+                  <span className='muted'>—</span>
+                )}
+              </td>
+              <td className='num' data-val={wins} title={render.formatMatchRecordTooltip(o)}>
+                {wins}–{ties}–{losses}
+              </td>
+              <td className='num' data-val={scorePct.toFixed(1)}>
+                {scorePct >= 50
+                  ? <strong>{scorePct.toFixed(1)}%</strong>
+                  : `${scorePct.toFixed(1)}%`}
+              </td>
+              <td
+                className='center'
+                data-val={o.streak?.sortVal ?? 0}
+                title={o.streak?.title}
+              >
+                {o.streak?.node ?? <span className='muted'>—</span>}
+              </td>
+            </tr>
+          );
+        })}
+      </util.PaginatedTable>
+    </div>
+  );
+
+  const matchesPane = renderRecentMatchesPane({
+    agentSlug: agent.slug,
+    ladderKey: slot,
+    ladderHash,
+    isDefault,
+    matches: enrichedMatches,
+    totalMatches: oppCounts.all.all,
+    agentLinks,
+    nowSec,
+  });
+
+  const clientData: LadderProfileClientData = {
+    ladderId: primaryLadder.id,
+    slotScope: slot,
+    ladderHash,
+    multiVersion: versionKeys.length > 1,
+    optionsHtml: String(optNodes),
+    oppOptionsHtml: String(oppOptNodes),
+    compareOptionsHtml: String(<option value='none' selected={true}>None</option>),
+    hasCompare: false,
+    oppCounts,
+    vstats,
+    reign,
+    pool,
+  };
+
+  return {
+    ladderKey: slot,
+    clientData,
+    versionsPane,
+    matchupsPane,
+    matchesPane,
+    matchupsEmpty,
+    agentLinks,
+    latestEntry: allAgentEntries[0],
+  };
+}
+
 export function buildAgentProfileLadderPayload(opts: {
   db: db.Database;
   agent: db.AgentRow;
@@ -2220,6 +2905,27 @@ export function buildAgentProfileLadderPayload(opts: {
   if (ladders.length === 0) return undefined;
   const ladderKeys = computeLadderKeys(ladders);
   const needle = ladderKey.toLowerCase();
+  const slotMatches = ladders.filter(l => l.slot === needle);
+  if (slotMatches.length > 1) {
+    const bundle = buildSlotProfileBundle({
+      db,
+      agent,
+      slot: slotMatches[0].slot,
+      seasons: slotMatches,
+      isDefault: false,
+      links,
+      nowSec,
+    });
+    return {
+      ladderKey: bundle.ladderKey,
+      clientData: bundle.clientData,
+      versionsPaneHtml: String(bundle.versionsPane),
+      matchupsPaneHtml: String(bundle.matchupsPane),
+      matchesPaneHtml: String(bundle.matchesPane),
+      matchupsEmpty: bundle.matchupsEmpty,
+      agentLinks: bundle.agentLinks,
+    };
+  }
   const idx = ladderKeys.findIndex(k => k === needle);
   if (idx < 0) return undefined;
   const bundle = buildLadderProfileBundle({
@@ -2589,15 +3295,18 @@ export function renderAgentProfileHtml(opts: {
   }
 
   const ladderKeys = computeLadderKeys(ladders);
-  const defaultLadderKey = ladderKeys[0];
   const defaultLadder = ladders[0];
   const slotOrder: readonly db.LadderSlot[] = ['rby', 'adv', 'sv', 'rand', 'vgc'];
+  const slotLaddersMap = new Map<db.LadderSlot, db.LadderRow[]>();
   const slotSeasonsMap = new Map<
     db.LadderSlot,
     Array<{key: string; id: string; name: string; status: db.LadderStatus}>
   >();
   for (let i = 0; i < ladders.length; i++) {
     const l = ladders[i];
+    const rowList = slotLaddersMap.get(l.slot) ?? [];
+    rowList.push(l);
+    slotLaddersMap.set(l.slot, rowList);
     const list = slotSeasonsMap.get(l.slot) ?? [];
     list.push({key: ladderKeys[i], id: l.id, name: l.name, status: l.status});
     slotSeasonsMap.set(l.slot, list);
@@ -2611,7 +3320,17 @@ export function renderAgentProfileHtml(opts: {
     string,
     Array<{key: string; id: string; name: string; status: db.LadderStatus}>
   > = {};
-  for (const s of orderedSlots) slotSeasons[s] = slotSeasonsMap.get(s)!;
+  for (const s of orderedSlots) {
+    const list = slotSeasonsMap.get(s)!;
+    if (list.length > 1) {
+      slotSeasons[s] = [
+        {key: s, id: s, name: 'All', status: list[0].status},
+        ...list,
+      ];
+    } else {
+      slotSeasons[s] = list;
+    }
+  }
 
   const formatNavParts: util.Child[] = [];
   for (let i = 0; i < orderedSlots.length; i++) {
@@ -2631,21 +3350,33 @@ export function renderAgentProfileHtml(opts: {
     );
   }
   const defaultSlotSeasons = slotSeasons[defaultLadder.slot];
+  const defaultLadderKey = defaultSlotSeasons[0].key;
+  const defaultSlotLadders = slotLaddersMap.get(defaultLadder.slot)!;
   const showInitialSeasonPicker =
     defaultSlotSeasons.length > 1 ||
     defaultSlotSeasons[0].name.toLowerCase() !== defaultLadder.slot;
 
   // Hybrid SSR: render only the default ladder into the initial HTML payload; non-default ladders
   // load lazily via `GET /projects/:slug/ladders/:key.json` when selected or opened via `#<key>`.
-  const defaultBundle = buildLadderProfileBundle({
-    db,
-    agent,
-    ladder: ladders[0],
-    ladderKey: defaultLadderKey,
-    isDefault: true,
-    links,
-    nowSec,
-  });
+  const defaultBundle = defaultSlotLadders.length > 1
+    ? buildSlotProfileBundle({
+      db,
+      agent,
+      slot: defaultLadder.slot,
+      seasons: defaultSlotLadders,
+      isDefault: true,
+      links,
+      nowSec,
+    })
+    : buildLadderProfileBundle({
+      db,
+      agent,
+      ladder: ladders[0],
+      ladderKey: defaultLadderKey,
+      isDefault: true,
+      links,
+      nowSec,
+    });
   const latestArtifact = ladders.length > 1
     ? db.getLatestAgentLadderArtifact(agent.id)
     : defaultBundle.latestEntry;
@@ -2666,8 +3397,8 @@ export function renderAgentProfileHtml(opts: {
           id='season-picker'
           className={showInitialSeasonPicker ? 'ver-picker' : 'ver-picker hide'}
         >
-          <label htmlFor='season-select' className='muted'>Season</label>
-          <select id='season-select' className='min-select' aria-label='Season'>
+          <label htmlFor='season-select' className='muted'>Ruleset</label>
+          <select id='season-select' className='min-select' aria-label='Ruleset'>
             {defaultSlotSeasons.map(s => (
               <option value={s.key} selected={s.key === defaultLadderKey}>
                 {s.name}

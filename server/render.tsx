@@ -149,6 +149,7 @@ export interface LadderDocument extends StandingsLadder {
   pairings: LadderPairingSummary[];
   snapshots: LadderSnapshotPoint[];
   stats?: stats.LadderData;
+  settled?: boolean;
   settlingEta?: ratings.LadderSettlingEta;
   expectedOpenAfter?: ExpectedOpenAfterSummary;
 }
@@ -160,6 +161,7 @@ export interface ArchivedLadderSummary {
   format: string;
   team: db.TeamMode;
   status: 'settling' | 'archived';
+  settled?: boolean;
   archivedAt?: number;
   settlingEta?: ratings.LadderSettlingEta;
   href: string;
@@ -832,9 +834,11 @@ function renderHistorySection(
   selected: readonly arena.ClassifiedLadderEntry[],
   snapshots: readonly db.LadderSnapshotHistoryRow[],
   nowSec: number,
-  mode: LadderVersionMode
+  mode: LadderVersionMode,
+  slotSeasons?: readonly db.LadderRow[]
 ): {node: util.Child; isEmpty: boolean} {
   const isArchived = ladder.status === 'archived';
+  const isSlotHistory = Boolean(slotSeasons && slotSeasons.length > 1);
   if (selected.length === 0) {
     return {
       node: <p className='empty-state muted'>No rating history yet.</p>,
@@ -842,9 +846,12 @@ function renderHistorySection(
     };
   }
 
-  const stitchByAgent = mode === 'best';
+  const stitchByAgent = mode === 'best' || (isSlotHistory && mode === 'active');
   const endRefSec = isArchived ? (ladder.archivedAt ?? nowSec) : nowSec;
   const nowBucket = snapshotBucketAt(endRefSec);
+  const seasonById = new Map<string, db.LadderRow>(
+    (slotSeasons ?? [ladder]).map(s => [s.id, s])
+  );
   const snapsByKey = new Map<number, db.LadderSnapshotHistoryRow[]>();
   for (const s of snapshots) {
     if (s.matches <= 0) continue;
@@ -855,6 +862,7 @@ function renderHistorySection(
   }
 
   interface PlottedPoint {
+    ladderId: string;
     bucketAt: number;
     versionId: number;
     version: string;
@@ -868,24 +876,27 @@ function renderHistorySection(
 
   const rawSeriesByKey = new Map<number, PlottedPoint[]>();
   const allBucketsSet = new Set<number>();
+  const earliestBucketByLadder = new Map<string, number>();
 
   for (const item of selected) {
     const e = item.entry;
     const key = stitchByAgent ? e.agentId : e.versionId;
     const raw = snapsByKey.get(key) ?? [];
 
-    const byBucket = new Map<number, PlottedPoint>();
+    const bySeasonBucket = new Map<string, PlottedPoint>();
     for (const r of raw) {
       if (!isPlottableHistorySe(r.se, r.rankCurrent)) continue;
       const provisional = isProvisionalPoint(r.se, r.rankCurrent);
-      const prev = byBucket.get(r.bucketAt);
+      const bk = isSlotHistory ? `${r.ladderId}:${r.bucketAt}` : String(r.bucketAt);
+      const prev = bySeasonBucket.get(bk);
       // In stitched `best` mode, prefer ranked snapshots over a newly submitted provisional
       // version in the same bucket so early low-match spikes don't override a ranked curve.
       const beatsPrev =
         !prev ||
         (prev.provisional !== provisional ? !provisional : r.elo > prev.elo);
       if (beatsPrev) {
-        byBucket.set(r.bucketAt, {
+        bySeasonBucket.set(bk, {
+          ladderId: r.ladderId,
           bucketAt: r.bucketAt,
           versionId: r.versionId,
           version: r.version,
@@ -899,13 +910,31 @@ function renderHistorySection(
     // Keep live/stitched curves reaching `nowBucket` at current Elo once the entry clears the
     // history SE gate, while letting retired versions end at their last recorded snapshot.
     const entryPlottable = isEntryRanked(e) || e.se <= HISTORY_PLOT_MAX_SE;
+    const entryLadder = seasonById.get(e.ladderId) ?? ladder;
+    const entrySeasonArchived = entryLadder.status === 'archived';
     const shouldExtendToNow =
-      entryPlottable && (stitchByAgent || isArchived || !item.isRetired || byBucket.size === 0);
+      entryPlottable &&
+      !entrySeasonArchived &&
+      (stitchByAgent || !item.isRetired || bySeasonBucket.size === 0);
     if (shouldExtendToNow) {
-      const targetBucket = !isArchived && item.isRetired && e.retiredAt !== undefined
+      const targetBucket = !entrySeasonArchived && item.isRetired && e.retiredAt !== undefined
         ? snapshotBucketAt(e.retiredAt)
         : nowBucket;
-      byBucket.set(targetBucket, {
+      const bk = isSlotHistory ? `${e.ladderId}:${targetBucket}` : String(targetBucket);
+      bySeasonBucket.set(bk, {
+        ladderId: e.ladderId,
+        bucketAt: targetBucket,
+        versionId: e.versionId,
+        version: e.version,
+        elo: e.elo,
+        se: e.se,
+        provisional: !isEntryRanked(e),
+      });
+    } else if (entryPlottable && entrySeasonArchived && bySeasonBucket.size === 0) {
+      const targetBucket = snapshotBucketAt(entryLadder.archivedAt ?? endRefSec);
+      const bk = isSlotHistory ? `${e.ladderId}:${targetBucket}` : String(targetBucket);
+      bySeasonBucket.set(bk, {
+        ladderId: e.ladderId,
         bucketAt: targetBucket,
         versionId: e.versionId,
         version: e.version,
@@ -915,8 +944,16 @@ function renderHistorySection(
       });
     }
 
-    const pts = [...byBucket.values()].sort((a, b) => a.bucketAt - b.bucketAt);
-    for (const pt of pts) allBucketsSet.add(pt.bucketAt);
+    const pts = [...bySeasonBucket.values()].sort(
+      (a, b) => a.bucketAt - b.bucketAt || a.ladderId.localeCompare(b.ladderId)
+    );
+    for (const pt of pts) {
+      allBucketsSet.add(pt.bucketAt);
+      const prevMin = earliestBucketByLadder.get(pt.ladderId);
+      if (prevMin === undefined || pt.bucketAt < prevMin) {
+        earliestBucketByLadder.set(pt.ladderId, pt.bucketAt);
+      }
+    }
     rawSeriesByKey.set(key, pts);
   }
 
@@ -934,7 +971,22 @@ function renderHistorySection(
 
   const seriesByKey = new Map<number, PlottedPoint[]>();
   for (const [key, pts] of rawSeriesByKey) {
-    seriesByKey.set(key, downsampleHistorySeries(pts, spanSeconds));
+    if (!isSlotHistory) {
+      seriesByKey.set(key, downsampleHistorySeries(pts, spanSeconds));
+    } else {
+      const bySeason = new Map<string, PlottedPoint[]>();
+      for (const pt of pts) {
+        const list = bySeason.get(pt.ladderId) ?? [];
+        list.push(pt);
+        bySeason.set(pt.ladderId, list);
+      }
+      const combined: PlottedPoint[] = [];
+      for (const sPts of bySeason.values()) {
+        combined.push(...downsampleHistorySeries(sPts, spanSeconds));
+      }
+      combined.sort((a, b) => a.bucketAt - b.bucketAt || a.ladderId.localeCompare(b.ladderId));
+      seriesByKey.set(key, combined);
+    }
   }
 
   const plottedElos: number[] = [];
@@ -1074,20 +1126,34 @@ function renderHistorySection(
       : pts.map(pt => ({x: mapX(pt.bucketAt), y: mapY(pt.elo), pt}));
 
     if (aIdx === ciLeaderIdx && coords.length >= 2) {
-      const band = renderConfidenceBand({
-        id: `history-ci-${ladder.id}-${mode}`,
-        points: coords.map(c => ({
-          x: c.x,
-          elo: c.pt.elo,
-          se: c.pt.se,
-          provisional: c.pt.provisional,
-        })),
-        mapY,
-        color,
-        opacity: 0.1,
+      const seasonSegments: Array<typeof coords> = [];
+      for (const c of coords) {
+        const lastSeg = seasonSegments[seasonSegments.length - 1];
+        if (lastSeg?.[0].pt.ladderId === c.pt.ladderId) {
+          lastSeg.push(c);
+        } else {
+          seasonSegments.push([c]);
+        }
+      }
+      seasonSegments.forEach((seg, segIdx) => {
+        if (seg.length < 2) return;
+        const band = renderConfidenceBand({
+          id: seasonSegments.length > 1
+            ? `history-ci-${ladder.id}-${mode}-${segIdx}`
+            : `history-ci-${ladder.id}-${mode}`,
+          points: seg.map(c => ({
+            x: c.x,
+            elo: c.pt.elo,
+            se: c.pt.se,
+            provisional: c.pt.provisional,
+          })),
+          mapY,
+          color,
+          opacity: 0.1,
+        });
+        if (band.def) svgDefs.push(band.def);
+        svgElements.push(band.polygon);
       });
-      if (band.def) svgDefs.push(band.def);
-      svgElements.push(band.polygon);
     }
 
     const strokeW = aIdx === 0 ? '2.25' : aIdx === 1 ? '1.85' : '1.65';
@@ -1095,9 +1161,13 @@ function renderHistorySection(
     if (coords.length >= 2) {
       const runs: Array<{provisional: boolean; coords: typeof coords}> = [];
       for (let k = 1; k < coords.length; k++) {
+        if (coords[k].pt.ladderId !== coords[k - 1].pt.ladderId) continue;
         const segProvisional = coords[k - 1].pt.provisional || coords[k].pt.provisional;
         const lastRun = runs[runs.length - 1];
-        if (lastRun?.provisional === segProvisional) {
+        if (
+          lastRun?.provisional === segProvisional &&
+          lastRun.coords[lastRun.coords.length - 1] === coords[k - 1]
+        ) {
           lastRun.coords.push(coords[k]);
         } else {
           runs.push({provisional: segProvisional, coords: [coords[k - 1], coords[k]]});
@@ -1129,6 +1199,20 @@ function renderHistorySection(
           />
         );
       }
+      // Plot isolated single-bucket season points when multi-season series don't form a 2+ segment.
+      const singleSeasonBuckets = new Set(runs.flatMap(r => r.coords));
+      for (const c of coords) {
+        if (singleSeasonBuckets.has(c)) continue;
+        svgElements.push(
+          <circle
+            cx={c.x}
+            cy={c.y}
+            r='3'
+            fill={color}
+            fill-opacity={isRetiredLine ? '0.65' : c.pt.provisional ? '0.8' : undefined}
+          />
+        );
+      }
     } else {
       svgElements.push(
         <circle
@@ -1143,7 +1227,7 @@ function renderHistorySection(
 
     if (stitchByAgent) {
       for (let k = 1; k < pts.length; k++) {
-        if (pts[k].versionId !== pts[k - 1].versionId) {
+        if (pts[k].ladderId === pts[k - 1].ladderId && pts[k].versionId !== pts[k - 1].versionId) {
           const cx = mapX(pts[k].bucketAt);
           const cy = mapY(pts[k].elo);
           svgElements.push(
@@ -1206,6 +1290,41 @@ function renderHistorySection(
     </text>
   ));
 
+  const seasonDividerLines: util.Child[] = [];
+  const seasonDividerLabels: util.Child[] = [];
+  if (isSlotHistory && earliestBucketByLadder.size > 1) {
+    const orderedSeasons = [...earliestBucketByLadder.entries()].sort((a, b) => a[1] - b[1]);
+    const dividers = orderedSeasons.map(([lid, bAt], idx) => ({
+      lid,
+      bAt,
+      x: idx === 0 ? xLeft : mapX(bAt),
+    }));
+    for (let sIdx = 0; sIdx < dividers.length; sIdx++) {
+      const {lid, bAt, x} = dividers[sIdx];
+      if (sIdx > 0 && bAt > minBucket && bAt < maxBucket) {
+        seasonDividerLines.push(
+          <line x1={x} y1={yTop - 6} x2={x} y2={yBottom + 10} />
+        );
+      }
+      const sRow = seasonById.get(lid);
+      if (!sRow) continue;
+      const spanStart = sIdx === 0 ? xLeft : x;
+      const spanEnd = sIdx + 1 < dividers.length ? dividers[sIdx + 1].x : xRight;
+      const spanWidth = spanEnd - spanStart;
+      const estWidth = estimateHistoryLabelWidth(sRow.name, false);
+      if (spanWidth >= Math.min(estWidth + 8, 48)) {
+        const half = Math.min(estWidth / 2, Math.max(0, spanWidth / 2 - 2));
+        const labelXPos = Math.max(
+          spanStart + half + 2,
+          Math.min(spanEnd - half - 2, (spanStart + spanEnd) / 2)
+        );
+        seasonDividerLabels.push(
+          <text x={Math.round(labelXPos * 10) / 10} y={yTop - 10}>{sRow.name}</text>
+        );
+      }
+    }
+  }
+
   const ariaLabel = `${ladder.name} Top Agent Rating History`;
   return {
     node: (
@@ -1215,6 +1334,16 @@ function renderHistorySection(
           <g stroke='currentColor' stroke-opacity='0.12' stroke-width='1'>
             {gridLines}
           </g>
+          {seasonDividerLines.length > 0 && (
+            <g stroke='currentColor' stroke-opacity='0.24' stroke-width='1' stroke-dasharray='3,3'>
+              {seasonDividerLines}
+            </g>
+          )}
+          {seasonDividerLabels.length > 0 && (
+            <g fill='currentColor' fill-opacity='0.5' font-size='10' text-anchor='middle'>
+              {seasonDividerLabels}
+            </g>
+          )}
           <g fill='currentColor' fill-opacity='0.5' font-size='11' text-anchor='end'>
             {yLabels}
           </g>
@@ -1433,12 +1562,16 @@ function buildLadderDocument(opts: {
   ));
   const standingsLadder = buildStandingsLadder(l, entries, pairs, urlKey, publicDir);
   const entryByVer = new Map(entries.map(e => [e.versionId, e]));
+  const allSlotSeasons = urlKey === l.slot && l.status !== 'upcoming'
+    ? db.getLadders().filter(s => s.slot === l.slot)
+    : [];
   const ladderStats = l.status !== 'upcoming'
     ? stats.computeLadder({
       db,
       ladder: l,
       entries,
       pairs,
+      slotLadders: allSlotSeasons.length > 1 ? allSlotSeasons : undefined,
       resolveHref: links
         ? (slug, name) => resolveAgentHref(links, slug, name, arena.ladderKey(l))
         : undefined,
@@ -1474,8 +1607,12 @@ function buildLadderDocument(opts: {
     }
   }
 
+  const settled = l.status === 'settling' &&
+    (settlingEta ? settlingEta.provisionalCount === 0 : db.isLadderSettled(l));
+
   return {
     ...standingsLadder,
+    ...(settled ? {settled: true} : {}),
     ...(settlingEta ? {settlingEta} : {}),
     ...(expectedOpenAfter ? {expectedOpenAfter} : {}),
     pairings: pairs.map(p => {
@@ -1545,21 +1682,6 @@ function renderLadderHtml(opts: {
   const entries = db.getLeaderboardEntries(l.id);
   const pairs = db.getPairAggregatesForLadder(l.id);
   const classified = arena.classifyLadderEntries(entries, l.status);
-  const selectedByMode: Record<LadderVersionMode, arena.ClassifiedLadderEntry[]> = {
-    active: selectLadderEntriesForMode(classified, 'active'),
-    best: selectLadderEntriesForMode(classified, 'best'),
-    all: selectLadderEntriesForMode(classified, 'all'),
-  };
-  const historyAgentIds = new Set<number>();
-  for (const mode of LADDER_VERSION_MODES) {
-    for (const item of selectedByMode[mode]) historyAgentIds.add(item.entry.agentId);
-  }
-  const snapshots = historyAgentIds.size > 0
-    ? db.getRatingSnapshotsForLadder(l.id, [...historyAgentIds])
-    : [];
-  const adjacentLos = computeAdjacentLosMap(entries, pairs, l.status);
-  const isArchived = l.status === 'archived';
-
   const seasonRank: Record<db.LadderStatus, number> = {
     active: 0,
     upcoming: 0,
@@ -1575,16 +1697,68 @@ function renderLadderHtml(opts: {
         b.id.localeCompare(a.id)
     );
   const multiSeason = slotSeasons.length > 1;
+  const isSlotPage = urlKey === l.slot && multiSeason && l.status !== 'upcoming';
+
+  const selectedByMode: Record<LadderVersionMode, arena.ClassifiedLadderEntry[]> = {
+    active: selectLadderEntriesForMode(classified, 'active'),
+    best: selectLadderEntriesForMode(classified, 'best'),
+    all: selectLadderEntriesForMode(classified, 'all'),
+  };
+  const historySelectedByMode: Record<LadderVersionMode, arena.ClassifiedLadderEntry[]> =
+    isSlotPage
+      ? (() => {
+        const allSeasonClassified = slotSeasons.map(s => ({
+          season: s,
+          classified: s.id === l.id
+            ? classified
+            : arena.classifyLadderEntries(db.getLeaderboardEntries(s.id), s.status),
+        }));
+        const mergeForMode = (mode: LadderVersionMode): arena.ClassifiedLadderEntry[] => {
+          const out: arena.ClassifiedLadderEntry[] = [];
+          const seen = new Set<number>();
+          for (const {classified: clsList} of allSeasonClassified) {
+            for (const item of clsList) {
+              if (item.entry.matches <= 0) continue;
+              if (mode === 'active' && !item.isEffectiveActive) continue;
+              if (mode === 'best' && !item.isBestOverall) continue;
+              const dedupeKey = mode === 'all' ? item.entry.versionId : item.entry.agentId;
+              if (seen.has(dedupeKey)) continue;
+              seen.add(dedupeKey);
+              out.push(item);
+              if (out.length >= LADDER_VISUAL_LIMIT) return out;
+            }
+          }
+          return out;
+        };
+        return {
+          active: mergeForMode('active'),
+          best: mergeForMode('best'),
+          all: mergeForMode('all'),
+        };
+      })()
+      : selectedByMode;
+  const historyAgentIds = new Set<number>();
+  for (const mode of LADDER_VERSION_MODES) {
+    for (const item of historySelectedByMode[mode]) historyAgentIds.add(item.entry.agentId);
+  }
+  const snapshots = historyAgentIds.size > 0
+    ? (isSlotPage
+      ? db.getRatingSnapshotsForLadders(slotSeasons.map(s => s.id), [...historyAgentIds])
+      : db.getRatingSnapshotsForLadder(l.id, [...historyAgentIds]))
+    : [];
+  const adjacentLos = computeAdjacentLosMap(entries, pairs, l.status);
+  const isArchived = l.status === 'archived';
 
   const formatNavItems: util.Child[] = [];
   currentLadders.forEach((other, idx) => {
     if (idx > 0) formatNavItems.push(' — ');
     const href = `/arena/ladders/${encodeURIComponent(other.slot)}/`;
     const isCurrent = other.slot === l.slot;
+    const slotLabel = other.slot.toUpperCase();
     formatNavItems.push(
       <li id={other.slot}>
         <a href={href} className='subtle' aria-current={isCurrent ? 'page' : undefined}>
-          {isCurrent ? <strong>{other.name}</strong> : other.name}
+          {isCurrent ? <strong>{slotLabel}</strong> : slotLabel}
         </a>
       </li>
     );
@@ -1845,16 +2019,27 @@ function renderLadderHtml(opts: {
     const provisionalCount = settlingEta?.provisionalCount ?? entries.filter(
       e => (e.role === 'champion' || e.role === 'challenger') && !isEntryRanked(e)
     ).length;
+    const isSettled = provisionalCount === 0;
     const provisionalText =
       `${provisionalCount} provisional ${provisionalCount === 1 ? 'entry' : 'entries'} remaining`;
     const matchCount = settlingEta?.matchesRemaining ?? 0;
     const matchesText = `~${matchCount} ${matchCount === 1 ? 'match' : 'matches'}`;
-    ladderStatusNote = (
+    ladderStatusNote = isSettled ? (
+      <p className='ladder-status muted'>
+        <strong>Settled</strong> — all entries ranked · awaiting archive
+        {upcomingSibling && (
+          <>
+            {' · next: '}
+            <a href={arena.ladderHref(upcomingSibling)}>{upcomingSibling.name}</a>
+          </>
+        )}
+      </p>
+    ) : (
       <p className='ladder-status muted'>
         <strong>Settling</strong> — {provisionalText}
         {settlingEta?.estimatedAt !== undefined ? (
           <>
-            {' · est. archived '}
+            {' · est. settled '}
             <util.Time epoch={settlingEta.estimatedAt} format='date' />
             {matchCount > 0 && <> ({matchesText})</>}
           </>
@@ -1912,17 +2097,29 @@ function renderLadderHtml(opts: {
         targetLadderIds: new Set([settlingSibling.id]),
         nowSeconds: nowSec,
       }).get(settlingSibling.id);
+      const siblingSettled = siblingEta
+        ? siblingEta.provisionalCount === 0
+        : db.isLadderSettled(settlingSibling);
       ladderStatusNote = (
         <p className='ladder-status muted'>
           <strong>Upcoming</strong> — {readiness}
-          {' · expected to open after '}
-          <a href={arena.ladderHref(settlingSibling)}>{settlingSibling.name}</a>
-          {' settles'}
-          {siblingEta?.estimatedAt !== undefined && (
+          {siblingSettled ? (
             <>
-              {' (est. '}
-              <util.Time epoch={siblingEta.estimatedAt} format='date' />
-              {')'}
+              {' · awaiting archive of '}
+              <a href={arena.ladderHref(settlingSibling)}>{settlingSibling.name}</a>
+            </>
+          ) : (
+            <>
+              {' · expected to open after '}
+              <a href={arena.ladderHref(settlingSibling)}>{settlingSibling.name}</a>
+              {' settles'}
+              {siblingEta?.estimatedAt !== undefined && (
+                <>
+                  {' (est. '}
+                  <util.Time epoch={siblingEta.estimatedAt} format='date' />
+                  {')'}
+                </>
+              )}
             </>
           )}
         </p>
@@ -1936,10 +2133,17 @@ function renderLadderHtml(opts: {
     }
   }
 
+  const historySeasons = isSlotPage ? slotSeasons : undefined;
   const historyByMode = {
-    active: renderHistorySection(l, selectedByMode.active, snapshots, nowSec, 'active'),
-    best: renderHistorySection(l, selectedByMode.best, snapshots, nowSec, 'best'),
-    all: renderHistorySection(l, selectedByMode.all, snapshots, nowSec, 'all'),
+    active: renderHistorySection(
+      l, historySelectedByMode.active, snapshots, nowSec, 'active', historySeasons
+    ),
+    best: renderHistorySection(
+      l, historySelectedByMode.best, snapshots, nowSec, 'best', historySeasons
+    ),
+    all: renderHistorySection(
+      l, historySelectedByMode.all, snapshots, nowSec, 'all', historySeasons
+    ),
   };
   const pairMap = new Map<string, db.PairAggregateRow>();
   for (const p of pairs) {
@@ -1962,8 +2166,8 @@ function renderLadderHtml(opts: {
         id='season-picker'
         className={multiSeason ? 'season-bar' : 'season-bar hide'}
       >
-        <label htmlFor='season-select' className='muted'>Season</label>
-        <select id='season-select' className='min-select' aria-label='Season'>
+        <label htmlFor='season-select' className='muted'>Ruleset</label>
+        <select id='season-select' className='min-select' aria-label='Ruleset'>
           {slotSeasons.map(s => (
             <option value={arena.ladderHref(s)} selected={s.id === l.id}>
               {s.name}
@@ -2027,6 +2231,7 @@ function renderLadderHtml(opts: {
             ladder: l,
             entries,
             pairs,
+            slotLadders: isSlotPage ? slotSeasons : undefined,
             resolveHref: (slug, name) => resolveAgentHref(links, slug, name),
             nowSeconds: nowSec,
           })
@@ -2073,11 +2278,12 @@ function renderLadderHtml(opts: {
     liveTournament,
     restarting
   );
+  const fullLadderName = arena.formatLadderFullName(l);
   return renderer.render({
     id: 'leaderboard',
-    title: `Arena — ${l.name} | pkmn.ai`,
+    title: `Arena — ${fullLadderName} | pkmn.ai`,
     description:
-      `Live ratings, standings, and match history for the ${l.name} (${l.format}) ` +
+      `Live ratings, standings, and match history for the ${fullLadderName} (${l.format}) ` +
       'competitive Pokémon AI ladder on pkmn.ai.',
     header: ladderHeader,
     path: `/arena/ladders/${urlKey}/`,
@@ -2140,6 +2346,8 @@ function buildStandingsDocument(opts: {
       ? `/arena/ladders/${urlEnc}/teams.json`
       : undefined;
     const settlingEta = l.status === 'settling' ? settlingEtas.get(l.id) : undefined;
+    const settled = l.status === 'settling' &&
+      (settlingEta ? settlingEta.provisionalCount === 0 : db.isLadderSettled(l));
     return {
       id: l.id,
       slot: l.slot,
@@ -2147,6 +2355,7 @@ function buildStandingsDocument(opts: {
       format: l.format,
       team: l.team,
       status: l.status as 'settling' | 'archived',
+      ...(settled ? {settled: true} : {}),
       archivedAt: l.archivedAt,
       ...(settlingEta ? {settlingEta} : {}),
       href: `/arena/ladders/${urlEnc}/`,
@@ -2238,7 +2447,7 @@ function renderArenaHubHtml(opts: {
     const ladderCell = (
       <td>
         <a href={ladderHref} className='subtle' title={fmtTitle}>
-          <strong><tt>{l.name}</tt></strong>
+          <strong><tt>{l.slot.toUpperCase()}</tt></strong>
         </a>
       </td>
     );
@@ -2337,23 +2546,29 @@ function renderArenaHubHtml(opts: {
       );
 
       const pastSettlingEta = past.status === 'settling' ? settlingEtas.get(past.id) : undefined;
+      const pastSettled = past.status === 'settling' &&
+        (pastSettlingEta ? pastSettlingEta.provisionalCount === 0 : db.isLadderSettled(past));
       ladderSummaryRows.push(
         <tr className='season-detail-row hide' data-season-for={l.slot}>
           <td className='season-name-cell'>
             <a href={pastHref} className='subtle' title={pastFmtTitle}>
-              <strong><tt>{past.name}</tt></strong>
+              <strong><tt>{arena.formatLadderFullName(past)}</tt></strong>
             </a>
             <span className='season-meta muted'>
               {past.status === 'settling' ? (
-                <>
-                  settling
-                  {pastSettlingEta?.estimatedAt !== undefined && (
-                    <>
-                      {' · est. '}
-                      <util.Time epoch={pastSettlingEta.estimatedAt} format='date' />
-                    </>
-                  )}
-                </>
+                pastSettled ? (
+                  'settled'
+                ) : (
+                  <>
+                    settling
+                    {pastSettlingEta?.estimatedAt !== undefined && (
+                      <>
+                        {' · est. '}
+                        <util.Time epoch={pastSettlingEta.estimatedAt} format='date' />
+                      </>
+                    )}
+                  </>
+                )
               ) : pastBounds ? (
                 pastBounds.firstAt === pastBounds.lastAt ? (
                   <util.Time epoch={pastBounds.firstAt} format='date' />
@@ -2486,7 +2701,11 @@ function renderBattlesPage(opts: {
   }
   const ladderMeta: Record<string, {name: string; href: string; key: string}> = {};
   for (const l of allLadders) {
-    const entry = {name: l.name, href: arena.ladderHref(l), key: arena.ladderKey(l)};
+    const entry = {
+      name: arena.formatLadderFullName(l),
+      href: arena.ladderHref(l),
+      key: arena.ladderKey(l),
+    };
     ladderMeta[l.id] = entry;
     if (currentBySlot.get(l.slot)?.id === l.id) ladderMeta[l.slot] = entry;
   }
@@ -2549,7 +2768,7 @@ function renderBattlesPage(opts: {
           value={s.slot}
           checked={activeSlot === s.slot}
         />
-        <label htmlFor={`bf-${s.slot}`}>{s.name}</label>
+        <label htmlFor={`bf-${s.slot}`}>{s.slot.toUpperCase()}</label>
       </li>
     </>
   ));

@@ -2324,4 +2324,110 @@ describe('stats computation', () => {
       f.close();
     }
   });
+
+  test('aggregates archived seasons into slot totals, hub vitals, and reign records', () => {
+    const f = createMultiLadderFixture();
+    try {
+      const alpha = f.seed(f.alpha.id, '1.0.0', 'a', ['vgc2026'], TEAM_A);
+      const beta = f.seed(f.beta.id, '1.0.0', 'b', ['vgc2026'], TEAM_B);
+      f.db.recordCompletedMatch({
+        match: {
+          ...BASE_SIDE,
+          id: 'vgc-s1-m1',
+          ladderId: 'vgc2026',
+          p1VersionId: alpha,
+          p2VersionId: beta,
+          seed: '1,2,3,501',
+          game1Outcome: 'W',
+          game2Outcome: 'W',
+          category: 'WW',
+          game1Turns: 12,
+          game2Turns: 14,
+          game1EndReason: 'win',
+          game2EndReason: 'win',
+          completedAt: NOW - 86_400 * 3,
+        },
+      });
+      f.raw.prepare(`
+        UPDATE ladder_entries
+        SET rank_current = 1, ranked_at = ?, se = 20, elo = 1650
+        WHERE ladder_id = 'vgc2026' AND version_id = ?
+      `).run(NOW - 86_400 * 3, alpha);
+      f.raw.prepare(`
+        INSERT OR REPLACE INTO agent_ladder_stats (
+          ladder_id, agent_id, best_rank, max_elo, max_elo_se,
+          top1_max_streak_seconds, top1_total_seconds
+        ) VALUES ('vgc2026', ?, 1, 1650, 20, 86400, 86400)
+      `).run(f.alpha.id);
+
+      f.db.rotateLadder({
+        oldLadderId: 'vgc2026',
+        archivedName: 'VGC 2026 Reg M-C',
+        next: {id: 'vgc2026regmd', name: 'VGC'},
+        now: NOW - 86_400,
+      });
+      f.db.setLadderStatus('vgc2026', 'archived', NOW - 86_400);
+
+      const vitals = stats.computeHubVitals(f.db, NOW);
+      expect(vitals.totalMatches).toBe(1);
+
+      const arenaData = stats.computeArena({db: f.db, nowSeconds: NOW});
+      expect(arenaData.totalMatches).toBe(1);
+      const vgcRow = arenaData.ladders.find(l => l.slot === 'vgc')!;
+      expect(vgcRow.matches).toBe(1);
+      const alphaRec = arenaData.recordsByScope.vgc.find(r => r.slug === 'alpha')!;
+      expect(alphaRec.peakElo).toBe(1650);
+      expect(alphaRec.top1MaxSeconds).toBe(86400);
+      expect(alphaRec.top1TotalSeconds).toBe(86400);
+    } finally {
+      f.close();
+    }
+  });
+
+  test('marks archived reign non-live during provisional successor season', () => {
+    const f = createMultiLadderFixture();
+    try {
+      const alpha = f.seed(f.alpha.id, '1.0.0', 'a', ['vgc2026'], TEAM_A);
+      const beta = f.seed(f.beta.id, '1.0.0', 'b', ['vgc2026'], TEAM_B);
+      f.raw.prepare(`
+        UPDATE ladder_entries
+        SET rank_current = 1, ranked_at = ?, se = 20, elo = 1650
+        WHERE ladder_id = 'vgc2026' AND version_id = ?
+      `).run(NOW - 86_400 * 3, alpha);
+      f.raw.prepare(`
+        INSERT OR REPLACE INTO agent_ladder_stats (
+          ladder_id, agent_id, best_rank, max_elo, max_elo_se,
+          top1_entered_at, top1_max_streak_seconds, top1_total_seconds
+        ) VALUES ('vgc2026', ?, 1, 1650, 20, ?, 86400, 86400)
+      `).run(f.alpha.id, NOW - 86_400 * 2);
+
+      f.db.rotateLadder({
+        oldLadderId: 'vgc2026',
+        archivedName: 'VGC 2026 Reg M-C',
+        next: {id: 'vgc2026regmd', name: 'VGC'},
+        now: NOW - 86_400,
+      });
+      f.db.setLadderStatus('vgc2026', 'archived', NOW - 86_400);
+      f.raw.prepare("UPDATE ladders SET status = 'active' WHERE id = 'vgc2026regmd'").run();
+      f.raw.prepare(`
+        INSERT INTO ladder_entries (
+          ladder_id, version_id, role, is_anchor, elo, se, gxe, matches
+        ) VALUES ('vgc2026regmd', ?, 'champion', 0, 1500, 120, 50, 1)
+      `).run(alpha);
+      f.raw.prepare(`
+        INSERT INTO ladder_entries (
+          ladder_id, version_id, role, is_anchor, elo, se, gxe, matches
+        ) VALUES ('vgc2026regmd', ?, 'champion', 1, 1500, 120, 50, 1)
+      `).run(beta);
+
+      const arenaData = stats.computeArena({db: f.db, nowSeconds: NOW});
+      const alphaRec = arenaData.recordsByScope.vgc.find(r => r.slug === 'alpha')!;
+      expect(alphaRec.top1Live).toBe(false);
+      expect(alphaRec.top1MaxSeconds).toBe(86400);
+      expect(alphaRec.top1TotalSeconds).toBe(86400);
+      expect(alphaRec.tooltip).not.toContain('(ongoing)');
+    } finally {
+      f.close();
+    }
+  });
 });
