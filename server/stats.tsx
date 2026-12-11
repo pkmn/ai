@@ -2275,12 +2275,14 @@ export function computeLadder(opts: {
   let highlights: statsUi.MatchRecordHighlight[];
   if (multiSeasonSlot) {
     const perSeasonRecords: Array<{ladder: db.LadderRow; rows: statsUi.AgentRecordRow[]}> = [];
-    const slotMatches: db.MatchMetricRow[] = [];
+    const slotMatches = database.getMatchMetrics({
+      ladderIds: multiSeasonSlot.map(s => s.id),
+    });
     const slotPairsByLadder = new Map<string, db.PairAggregateRow[]>();
     const slotEntriesByLadder = new Map<string, Map<number, db.LeaderboardEntryView>>();
     const slotLadderById = new Map<string, db.LadderRow>();
     const slotEntryMap = new Map<number, db.LeaderboardEntryView>();
-    const slotClsMap = new Map<number, arena.ClassifiedLadderEntry>();
+    const slotClassifiedByVersion = new Map<number, arena.ClassifiedLadderEntry>();
     for (const season of multiSeasonSlot) {
       const sEntries = season.id === ladder.id
         ? entries
@@ -2295,15 +2297,11 @@ export function computeLadder(opts: {
       const sClsMap = season.id === ladder.id
         ? classifiedByVersion
         : new Map(sClsList.map(c => [c.entry.versionId, c]));
-      const sMatches = season.id === ladder.id
-        ? matches
-        : database.getMatchMetrics({ladderId: season.id});
-      slotMatches.push(...sMatches);
       slotPairsByLadder.set(season.id, [...sPairs]);
       slotEntriesByLadder.set(season.id, sEntryMap);
       slotLadderById.set(season.id, season);
       for (const cls of sClsList) {
-        mergeClassifiedVersion(slotEntryMap, slotClsMap, cls);
+        mergeClassifiedVersion(slotEntryMap, slotClassifiedByVersion, cls);
       }
       perSeasonRecords.push({
         ladder: season,
@@ -2317,7 +2315,6 @@ export function computeLadder(opts: {
         }),
       });
     }
-    slotMatches.sort((a, b) => a.completedAt - b.completedAt);
     summary = summarizeLadderMatches(ladder, slotMatches, totalArenaWall, nowSeconds);
     agents = aggregateAgents(
       slotMatches,
@@ -2325,7 +2322,7 @@ export function computeLadder(opts: {
       ladderResolveHref,
       summary.wallSeconds,
       undefined,
-      slotClsMap
+      slotClassifiedByVersion
     );
     records = mergeSlotAgentRecords({
       perSeason: perSeasonRecords,

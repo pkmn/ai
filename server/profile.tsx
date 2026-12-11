@@ -658,39 +658,23 @@ function renderVersionsLineageSvg(
     : undefined;
 
   const releaseDividers: util.Html[] = [];
-  const seasonDividerLines: util.Html[] = [];
-  const seasonDividerLabels: util.Html[] = [];
   const xLabels: util.Html[] = [];
   const seenLabelX = new Set<number>();
 
-  if (isMultiSeason && earliestBucketByLadder.size > 1) {
-    const orderedSeasons = [...earliestBucketByLadder.entries()].sort((a, b) => a[1] - b[1]);
-    const dividers = orderedSeasons.map(([lid, bAt], idx) => ({
-      lid,
-      bAt,
-      x: idx === 0 ? xLeft : mapX(bAt),
-    }));
-    for (let sIdx = 0; sIdx < dividers.length; sIdx++) {
-      const {lid, bAt, x} = dividers[sIdx];
-      if (sIdx > 0 && bAt > minBucket && bAt < maxBucket) {
-        seasonDividerLines.push(<line x1={x} y1='18' x2={x} y2='195' />);
-      }
-      const sInfo = seasonMeta?.get(lid);
-      if (!sInfo) continue;
-      const spanStart = sIdx === 0 ? xLeft : x;
-      const spanEnd = sIdx + 1 < dividers.length ? dividers[sIdx + 1].x : xRight;
-      const spanWidth = spanEnd - spanStart;
-      const estWidth = render.estimateHistoryLabelWidth(sInfo.name, false);
-      if (spanWidth >= estWidth + 8) {
-        const half = estWidth / 2;
-        const labelXPos = Math.max(
-          spanStart + half + 4,
-          Math.min(spanEnd - half - 4, (spanStart + spanEnd) / 2)
-        );
-        seasonDividerLabels.push(<text x={Math.round(labelXPos * 10) / 10} y='14'>{sInfo.name}</text>);
-      }
-    }
-  }
+  const {lines: seasonDividerLines, labels: seasonDividerLabels} = isMultiSeason
+    ? render.renderSeasonDividers({
+      earliestBucketByLadder,
+      labelFor: lid => seasonMeta?.get(lid)?.name,
+      minBucket,
+      maxBucket,
+      xLeft,
+      xRight,
+      lineY1: 18,
+      lineY2: 195,
+      labelY: 14,
+      mapX,
+    })
+    : {lines: [], labels: []};
 
   for (let i = 0; i < entriesChron.length; i++) {
     const e = entriesChron[i];
@@ -882,7 +866,7 @@ function renderVersionsPane(opts: {
     archivedAt,
     seasonMeta,
   } = opts;
-  const endRefSec = archivedAt ?? nowSec;
+  const endRefSeconds = archivedAt ?? nowSec;
   const isMultiSeason = Boolean(seasonMeta && seasonMeta.size > 1);
   const entriesChron = [...entriesDesc].reverse();
   const prevEloByKey = new Map<string, number>();
@@ -911,7 +895,7 @@ function renderVersionsPane(opts: {
   return (
     <div className={isDefault ? 'profile-pane' : 'profile-pane hide'} data-ladder={ladderKey}>
       {renderVersionsLineageSvg(
-        agentName, ladderKey, entriesDesc, snapshots, endRefSec, seasonMeta
+        agentName, ladderKey, entriesDesc, snapshots, endRefSeconds, seasonMeta
       )}
       <util.PaginatedTable
         head={(
@@ -999,7 +983,7 @@ function renderVersionsPane(opts: {
           const tenureParts: util.LocalizedTitlePart[] = [];
           if (e.startedAt > 0) {
             tenureParts.push({prefix: 'Entered ladder ', epoch: e.startedAt, format: 'date'});
-            let tenureEnd = endRefSec;
+            let tenureEnd = endRefSeconds;
             if (isRetired && e.retiredAt) {
               tenureParts.push({prefix: 'Retired ', epoch: e.retiredAt, format: 'date'});
               tenureEnd = rowArchivedAt !== undefined
@@ -2035,6 +2019,46 @@ interface LadderProfileBundle {
   latestEntry?: db.AgentLadderProfileEntry;
 }
 
+function computeActiveProjections(opts: {
+  db: db.Database;
+  ladder: db.LadderRow;
+  agentEntries: readonly db.AgentLadderProfileEntry[];
+  allEntries: db.LeaderboardEntryView[];
+  loadAllPairs: () => db.PairAggregateRow[];
+  params?: {sigmaTau: number; tieKappa: number};
+  nowSeconds: number;
+}): Map<string, ratings.EloPrecisionProjection> {
+  const {db, ladder, agentEntries, allEntries, loadAllPairs, params, nowSeconds} = opts;
+  const projections = new Map<string, ratings.EloPrecisionProjection>();
+  if (ladder.status !== 'active' && ladder.status !== 'settling') return projections;
+  const activeNonAnchor = agentEntries.filter(
+    e => (e.role === 'champion' || e.role === 'challenger') && !e.isAnchor
+  );
+  if (activeNonAnchor.length === 0) return projections;
+  const preloaded = new Map([[ladder.id, {
+    entries: allEntries,
+    pairs: loadAllPairs(),
+    ...(params ? {params} : {}),
+  }]]);
+  const projected = arena.projectArenaLadderPrecision(db, {
+    targetLadderIds: new Set([ladder.id]),
+    nowSeconds,
+    preloaded,
+  }).get(ladder.id);
+  for (const e of activeNonAnchor) {
+    projections.set(
+      projectionKey(ladder.id, e.versionId),
+      projected?.get(e.versionId) ?? ratings.projectEloPrecision({
+        matches: e.matches,
+        se: e.se,
+        rankedAt: e.rankedAt,
+        nowSeconds,
+      })
+    );
+  }
+  return projections;
+}
+
 function buildLadderProfileBundle(opts: {
   db: db.Database;
   agent: db.AgentRow;
@@ -2183,35 +2207,15 @@ function buildLadderProfileBundle(opts: {
   const getLadderParams = () =>
     (cachedLadderParams ??= ratings.estimateIndexedParams(allEntries, loadAllPairs()));
 
-  const projections = new Map<string, ratings.EloPrecisionProjection>();
-  if (l.status === 'active' || l.status === 'settling') {
-    const activeNonAnchor = agentEntries.filter(
-      e => (e.role === 'champion' || e.role === 'challenger') && !e.isAnchor
-    );
-    if (activeNonAnchor.length > 0) {
-      const preloaded = new Map([[l.id, {
-        entries: allEntries,
-        pairs: loadAllPairs(),
-        params: getLadderParams(),
-      }]]);
-      const projected = arena.projectArenaLadderPrecision(db, {
-        targetLadderIds: new Set([l.id]),
-        nowSeconds: nowSec,
-        preloaded,
-      }).get(l.id);
-      for (const e of activeNonAnchor) {
-        projections.set(
-          projectionKey(l.id, e.versionId),
-          projected?.get(e.versionId) ?? ratings.projectEloPrecision({
-            matches: e.matches,
-            se: e.se,
-            rankedAt: e.rankedAt,
-            nowSeconds: nowSec,
-          })
-        );
-      }
-    }
-  }
+  const projections = computeActiveProjections({
+    db,
+    ladder: l,
+    agentEntries,
+    allEntries,
+    loadAllPairs,
+    params: getLadderParams(),
+    nowSeconds: nowSec,
+  });
 
   const vstats: Record<string, VersionDynamicStats> = {
     all: buildAllVersionsDynamicStats(
@@ -2482,7 +2486,6 @@ function buildSlotProfileBundle(opts: {
     split: number;
     tl: number;
     ll: number;
-    los?: number;
     streak?: ReturnType<typeof render.computeStreakDisplay>;
   }
   const aggH2hByOpp = new Map<string, AggH2h>();
@@ -2566,7 +2569,6 @@ function buildSlotProfileBundle(opts: {
       const latestOpp = oppEntryByAgent.get(oppEntry.agentId);
       if (!curH2h) {
         const signedCur = isLow ? p.currentStreak : -p.currentStreak;
-        const losVal = p.lowLos !== undefined ? (isLow ? p.lowLos : 1 - p.lowLos) : undefined;
         aggH2hByOpp.set(oppEntry.agentSlug, {
           slug: oppEntry.agentSlug,
           name: oppEntry.agentName,
@@ -2578,7 +2580,6 @@ function buildSlotProfileBundle(opts: {
           split: counts.split,
           tl: counts.tl,
           ll: counts.ll,
-          los: losVal,
           streak: render.computeStreakDisplay({
             matches: count,
             currentWinStreak: signedCur > 0 ? signedCur : 0,
@@ -2634,35 +2635,15 @@ function buildSlotProfileBundle(opts: {
   const resolveHref = (slug: string, name: string) =>
     render.resolveAgentHref(ladderLinks, slug, name);
 
-  const projections = new Map<string, ratings.EloPrecisionProjection>();
   const currentSeason = perSeasonData[0];
-  if (primaryLadder.status === 'active' || primaryLadder.status === 'settling') {
-    const activeNonAnchor = currentSeason.agentEntries.filter(
-      e => (e.role === 'champion' || e.role === 'challenger') && !e.isAnchor
-    );
-    if (activeNonAnchor.length > 0) {
-      const preloaded = new Map([[primaryLadder.id, {
-        entries: currentSeason.allEntries,
-        pairs: db.getPairAggregatesForLadder(primaryLadder.id),
-      }]]);
-      const projected = arena.projectArenaLadderPrecision(db, {
-        targetLadderIds: new Set([primaryLadder.id]),
-        nowSeconds: nowSec,
-        preloaded,
-      }).get(primaryLadder.id);
-      for (const e of activeNonAnchor) {
-        projections.set(
-          projectionKey(primaryLadder.id, e.versionId),
-          projected?.get(e.versionId) ?? ratings.projectEloPrecision({
-            matches: e.matches,
-            se: e.se,
-            rankedAt: e.rankedAt,
-            nowSeconds: nowSec,
-          })
-        );
-      }
-    }
-  }
+  const projections = computeActiveProjections({
+    db,
+    ladder: primaryLadder,
+    agentEntries: currentSeason.agentEntries,
+    allEntries: currentSeason.allEntries,
+    loadAllPairs: () => db.getPairAggregatesForLadder(primaryLadder.id),
+    nowSeconds: nowSec,
+  });
 
   const vstats: Record<string, VersionDynamicStats> = {
     all: buildAllVersionsDynamicStats(
@@ -2829,7 +2810,7 @@ function buildSlotProfileBundle(opts: {
           const losses = o.ll + o.tl;
           const ties = o.split;
           const total = wins + losses + ties;
-          const scorePct = total > 0 ? ((wins + 0.5 * ties) / total) * 100 : 0;
+          const scorePercent = total > 0 ? ((wins + 0.5 * ties) / total) * 100 : 0;
           const oppHref = render.resolveAgentHref(ladderLinks, o.slug, o.name);
           const oppLink = fmt.renderAgentLink(o.name, oppHref, true);
           const rowCls = idx >= util.TABLE_PAGE_SIZE ? 'opp-row hide' : 'opp-row';
@@ -2855,10 +2836,10 @@ function buildSlotProfileBundle(opts: {
               <td className='num' data-val={wins} title={render.formatMatchRecordTooltip(o)}>
                 {wins}–{ties}–{losses}
               </td>
-              <td className='num' data-val={scorePct.toFixed(1)}>
-                {scorePct >= 50
-                  ? <strong>{scorePct.toFixed(1)}%</strong>
-                  : `${scorePct.toFixed(1)}%`}
+              <td className='num' data-val={scorePercent.toFixed(1)}>
+                {scorePercent >= 50
+                  ? <strong>{scorePercent.toFixed(1)}%</strong>
+                  : `${scorePercent.toFixed(1)}%`}
               </td>
               <td
                 className='center'

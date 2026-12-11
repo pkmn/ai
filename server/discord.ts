@@ -3454,9 +3454,9 @@ function getBooleanOption(interaction: Interaction, name: string): boolean {
 function isMemberEstablished(interaction: Interaction, nowSeconds: number): boolean {
   const joinedAt = interaction.member?.joined_at;
   if (!joinedAt) return false;
-  const joinedMs = Date.parse(joinedAt);
-  if (!Number.isFinite(joinedMs)) return false;
-  return nowSeconds * 1000 - joinedMs >= NEW_MEMBER_SECONDS * 1000;
+  const joinedMillis = Date.parse(joinedAt);
+  if (!Number.isFinite(joinedMillis)) return false;
+  return nowSeconds * 1000 - joinedMillis >= NEW_MEMBER_SECONDS * 1000;
 }
 
 function canMemberSendFaqReply(interaction: Interaction): boolean {
@@ -3558,14 +3558,15 @@ export async function completeFaqReply(
   } catch (err) {
     console.error('Error posting FAQ reply:', err);
     const status = (err as {status?: number})?.status;
+    const targetLabel = reply.messageId ? 'FAQ reply' : 'FAQ';
     if (reply.messageId && (status === 400 || status === 404)) {
       statusMessage =
         'Could not reply to that message ' +
         '(it may have been deleted or belong to a different channel).';
     } else if (status === 403) {
-      statusMessage = 'Could not post FAQ reply (missing permissions in this channel).';
+      statusMessage = `Could not post ${targetLabel} (missing permissions in this channel).`;
     } else {
-      statusMessage = 'Could not post FAQ reply due to a Discord API error.';
+      statusMessage = `Could not post ${targetLabel} due to a Discord API error.`;
     }
   }
   try {
@@ -3617,19 +3618,25 @@ function buildPendingFaqReply(
   };
 }
 
-function buildFaqBrowseComponents(
+function buildFaqSelectOptions(
   faq: Record<string, FaqEntry>,
-  selected?: string,
-  showBroadcast = false
-): Array<ActionRowComponent<ButtonComponent | StringSelectComponent>> {
-  const entries = normalizeFaqEntries(faq).slice(0, 25);
-  if (entries.length === 0) return [];
-  const options: StringSelectOption[] = entries.map(e => ({
+  selected?: string
+): StringSelectOption[] {
+  return normalizeFaqEntries(faq).slice(0, 25).map(e => ({
     label: e.topic.slice(0, 100),
     value: e.topic.slice(0, 100),
     ...(e.aliases.length ? {description: e.aliases.join(', ').slice(0, 100)} : {}),
     ...(selected && e.topic === selected ? {default: true} : {}),
   }));
+}
+
+function buildFaqBrowseComponents(
+  faq: Record<string, FaqEntry>,
+  selected?: string,
+  showBroadcast = false
+): Array<ActionRowComponent<ButtonComponent | StringSelectComponent>> {
+  const options = buildFaqSelectOptions(faq, selected);
+  if (options.length === 0) return [];
   const rows: Array<ActionRowComponent<ButtonComponent | StringSelectComponent>> = [
     {
       type: 1,
@@ -3751,15 +3758,10 @@ function handleFaqReplyCommand(
   if (!targetId || !SNOWFLAKE_RE.test(targetId) || !channelId || !SNOWFLAKE_RE.test(channelId)) {
     return ephemeralReply('Could not identify the target message.');
   }
-  const entries = normalizeFaqEntries(ctx.faq ?? {}).slice(0, 25);
-  if (entries.length === 0) {
+  const options = buildFaqSelectOptions(ctx.faq ?? {});
+  if (options.length === 0) {
     return ephemeralReply('No FAQ topics are configured.');
   }
-  const options: StringSelectOption[] = entries.map(e => ({
-    label: e.topic.slice(0, 100),
-    value: e.topic.slice(0, 100),
-    ...(e.aliases.length ? {description: e.aliases.join(', ').slice(0, 100)} : {}),
-  }));
   return ephemeralReply('Choose an FAQ topic to reply with:', [
     {
       type: 1,

@@ -830,6 +830,63 @@ function formatHistoryTick(epochSeconds: number, showTime: boolean): string {
   return `${day} ${hh}:00`;
 }
 
+export function renderSeasonDividers(opts: {
+  earliestBucketByLadder: ReadonlyMap<string, number>;
+  labelFor: (ladderId: string) => string | undefined;
+  minBucket: number;
+  maxBucket: number;
+  xLeft: number;
+  xRight: number;
+  lineY1: number;
+  lineY2: number;
+  labelY: number;
+  mapX: (bucketAt: number) => number;
+}): {lines: util.Child[]; labels: util.Child[]} {
+  const {
+    earliestBucketByLadder, labelFor, minBucket, maxBucket,
+    xLeft, xRight, lineY1, lineY2, labelY, mapX,
+  } = opts;
+  const lines: util.Child[] = [];
+  const labels: util.Child[] = [];
+  if (earliestBucketByLadder.size <= 1) return {lines, labels};
+  const orderedSeasons = [...earliestBucketByLadder.entries()].sort((a, b) => a[1] - b[1]);
+  const dividers = orderedSeasons.map(([lid, bAt], idx) => ({
+    lid,
+    bAt,
+    x: idx === 0 ? xLeft : mapX(bAt),
+  }));
+  for (let sIdx = 0; sIdx < dividers.length; sIdx++) {
+    const {lid, bAt, x} = dividers[sIdx];
+    if (sIdx > 0 && bAt > minBucket && bAt < maxBucket) {
+      lines.push(<line x1={x} y1={lineY1} x2={x} y2={lineY2} />);
+    }
+    const label = labelFor(lid);
+    if (!label) continue;
+    const spanStart = sIdx === 0 ? xLeft : x;
+    const spanEnd = sIdx + 1 < dividers.length ? dividers[sIdx + 1].x : xRight;
+    const spanWidth = spanEnd - spanStart;
+    const estWidth = estimateHistoryLabelWidth(label, false);
+    if (spanWidth >= estWidth + 8) {
+      const half = estWidth / 2;
+      const labelXPos = Math.max(
+        spanStart + half + 4,
+        Math.min(spanEnd - half - 4, (spanStart + spanEnd) / 2)
+      );
+      labels.push(<text x={Math.round(labelXPos * 10) / 10} y={labelY}>{label}</text>);
+    }
+  }
+  return {lines, labels};
+}
+
+function isLadderSettledWithEta(
+  db: db.Database,
+  ladder: db.LadderRow,
+  eta: ratings.LadderSettlingEta | undefined
+): boolean {
+  if (ladder.status !== 'settling') return false;
+  return eta ? eta.provisionalCount === 0 : db.isLadderSettled(ladder);
+}
+
 function renderHistorySection(
   ladder: db.LadderRow,
   selected: readonly arena.ClassifiedLadderEntry[],
@@ -848,8 +905,8 @@ function renderHistorySection(
   }
 
   const stitchByAgent = mode === 'best' || (isSlotHistory && mode === 'active');
-  const endRefSec = isArchived ? (ladder.archivedAt ?? nowSec) : nowSec;
-  const nowBucket = snapshotBucketAt(endRefSec);
+  const endRefSeconds = isArchived ? (ladder.archivedAt ?? nowSec) : nowSec;
+  const nowBucket = snapshotBucketAt(endRefSeconds);
   const seasonById = new Map<string, db.LadderRow>(
     (slotSeasons ?? [ladder]).map(s => [s.id, s])
   );
@@ -940,7 +997,7 @@ function renderHistorySection(
         provisional: !isEntryRanked(e),
       });
     } else if (entryPlottable && entrySeasonArchived && bySeasonBucket.size === 0) {
-      const targetBucket = snapshotBucketAt(entryLadder.archivedAt ?? endRefSec);
+      const targetBucket = snapshotBucketAt(entryLadder.archivedAt ?? endRefSeconds);
       const bk = isSlotHistory ? `${e.ladderId}:${targetBucket}` : String(targetBucket);
       bySeasonBucket.set(bk, {
         ladderId: e.ladderId,
@@ -1297,40 +1354,20 @@ function renderHistorySection(
     </text>
   ));
 
-  const seasonDividerLines: util.Child[] = [];
-  const seasonDividerLabels: util.Child[] = [];
-  if (isSlotHistory && earliestBucketByLadder.size > 1) {
-    const orderedSeasons = [...earliestBucketByLadder.entries()].sort((a, b) => a[1] - b[1]);
-    const dividers = orderedSeasons.map(([lid, bAt], idx) => ({
-      lid,
-      bAt,
-      x: idx === 0 ? xLeft : mapX(bAt),
-    }));
-    for (let sIdx = 0; sIdx < dividers.length; sIdx++) {
-      const {lid, bAt, x} = dividers[sIdx];
-      if (sIdx > 0 && bAt > minBucket && bAt < maxBucket) {
-        seasonDividerLines.push(
-          <line x1={x} y1={yTop - 6} x2={x} y2={yBottom + 10} />
-        );
-      }
-      const sRow = seasonById.get(lid);
-      if (!sRow) continue;
-      const spanStart = sIdx === 0 ? xLeft : x;
-      const spanEnd = sIdx + 1 < dividers.length ? dividers[sIdx + 1].x : xRight;
-      const spanWidth = spanEnd - spanStart;
-      const estWidth = estimateHistoryLabelWidth(sRow.name, false);
-      if (spanWidth >= estWidth + 8) {
-        const half = estWidth / 2;
-        const labelXPos = Math.max(
-          spanStart + half + 4,
-          Math.min(spanEnd - half - 4, (spanStart + spanEnd) / 2)
-        );
-        seasonDividerLabels.push(
-          <text x={Math.round(labelXPos * 10) / 10} y={yTop - 10}>{sRow.name}</text>
-        );
-      }
-    }
-  }
+  const {lines: seasonDividerLines, labels: seasonDividerLabels} = isSlotHistory
+    ? renderSeasonDividers({
+      earliestBucketByLadder,
+      labelFor: lid => seasonById.get(lid)?.name,
+      minBucket,
+      maxBucket,
+      xLeft,
+      xRight,
+      lineY1: yTop - 6,
+      lineY2: yBottom + 10,
+      labelY: yTop - 10,
+      mapX,
+    })
+    : {lines: [], labels: []};
 
   const ariaLabel = `${ladder.name} Top Agent Rating History`;
   return {
@@ -1603,9 +1640,7 @@ function buildLadderDocument(opts: {
         targetLadderIds: new Set([settlingSibling.id]),
         nowSeconds: nowSec,
       }).get(settlingSibling.id);
-      const siblingSettled = siblingEta
-        ? siblingEta.provisionalCount === 0
-        : db.isLadderSettled(settlingSibling);
+      const siblingSettled = isLadderSettledWithEta(db, settlingSibling, siblingEta);
       expectedOpenAfter = {
         ladderId: settlingSibling.id,
         name: settlingSibling.name,
@@ -1616,8 +1651,7 @@ function buildLadderDocument(opts: {
     }
   }
 
-  const settled = l.status === 'settling' &&
-    (settlingEta ? settlingEta.provisionalCount === 0 : db.isLadderSettled(l));
+  const settled = isLadderSettledWithEta(db, l, settlingEta);
 
   return {
     ...standingsLadder,
@@ -2106,9 +2140,7 @@ function renderLadderHtml(opts: {
         targetLadderIds: new Set([settlingSibling.id]),
         nowSeconds: nowSec,
       }).get(settlingSibling.id);
-      const siblingSettled = siblingEta
-        ? siblingEta.provisionalCount === 0
-        : db.isLadderSettled(settlingSibling);
+      const siblingSettled = isLadderSettledWithEta(db, settlingSibling, siblingEta);
       ladderStatusNote = (
         <p className='ladder-status muted'>
           <strong>Upcoming</strong> — {readiness}
