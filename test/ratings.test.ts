@@ -2212,6 +2212,8 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
     const steps = ratings.projectExpectedMatchQueue([state], 50, 5);
     expect(steps).toHaveLength(5);
     expect([steps[0].agentI, steps[0].agentJ]).toEqual([0, 1]);
+    // Step 0 latches both 0 and 2 (SE <= 30), lifting the ranked guard so step 1 plays [0, 1] again.
+    expect([steps[1].agentI, steps[1].agentJ]).toEqual([0, 1]);
   });
 
   test('projectArenaPrecisionReport returns fast settling ETA excluding ranked pairs', () => {

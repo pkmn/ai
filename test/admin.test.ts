@@ -1806,6 +1806,8 @@ describe('/admin dashboard & API', () => {
         {path: '/api/admin/versions/0-error/1.0/quarantine', body: {reason: 'test'}},
         {path: '/api/admin/versions/0-error/1.0/unquarantine', body: {}},
         {path: '/api/admin/ladders/gen1ou20261109/entries/0-error/1.0/retire', body: {}},
+        {path: '/api/admin/ladders/pin', body: {ladderId: 'gen1ou20261109'}},
+        {path: '/api/admin/ladders/gen1ou20261109/status', body: {status: 'settling'}},
       ];
       for (const ep of postEndpoints) {
         const unauth = await fetch(`${baseUrl}${ep.path}`, {
@@ -3542,6 +3544,64 @@ describe('/admin dashboard & API', () => {
     expect(res.status).toBe(200);
     expect(db.getLadder(rby.id)!.status).toBe('archived');
     expect(db.getPinnedLadderId()).toBeUndefined();
+  });
+
+  test('unpins matchmaking via /api/admin/ladders/pin with null ladderId', async () => {
+    const rby = db.getCurrentLadders().find(l => l.slot === 'rby')!;
+    db.setPinnedLadderId(rby.id, now - 5);
+    const res = await fetch(`${baseUrl}/api/admin/ladders/pin`, {
+      method: 'POST',
+      headers: {Cookie: cookieFor('scheibo'), 'Content-Type': 'application/json'},
+      body: JSON.stringify({ladderId: null}),
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ok: true, pinnedLadderId: null});
+    expect(db.getPinnedLadderId()).toBeUndefined();
+  });
+
+  test('rejects invalid payloads and conflicting transitions on /api/admin/ladders/*', async () => {
+    const adminHeaders = {Cookie: cookieFor('scheibo'), 'Content-Type': 'application/json'};
+    const rby = db.getCurrentLadders().find(l => l.slot === 'rby')!;
+
+    const nullPin = await fetch(`${baseUrl}/api/admin/ladders/pin`, {
+      method: 'POST',
+      headers: adminHeaders,
+      body: 'null',
+    });
+    expect(nullPin.status).toBe(400);
+
+    const missingPin = await fetch(`${baseUrl}/api/admin/ladders/pin`, {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify({ladderId: 'no-such-ladder'}),
+    });
+    expect(missingPin.status).toBe(404);
+
+    const nullStatus = await fetch(
+      `${baseUrl}/api/admin/ladders/${encodeURIComponent(rby.id)}/status`,
+      {method: 'POST', headers: adminHeaders, body: 'null'}
+    );
+    expect(nullStatus.status).toBe(400);
+
+    const badStatus = await fetch(
+      `${baseUrl}/api/admin/ladders/${encodeURIComponent(rby.id)}/status`,
+      {method: 'POST', headers: adminHeaders, body: JSON.stringify({status: 'upcoming'})}
+    );
+    expect(badStatus.status).toBe(400);
+
+    db.rotateLadder({
+      oldLadderId: rby.id,
+      archivedName: 'RBY (Season 1)',
+      next: {id: 'gen1ou20261201', name: 'RBY (Season 2)'},
+      now: now - 10,
+    });
+    // Activating upcoming successor while predecessor is still settling is rejected with 400.
+    const conflictActivate = await fetch(`${baseUrl}/api/admin/ladders/gen1ou20261201/status`, {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify({status: 'active'}),
+    });
+    expect(conflictActivate.status).toBe(400);
   });
 });
 

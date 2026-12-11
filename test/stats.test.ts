@@ -2430,4 +2430,75 @@ describe('stats computation', () => {
       f.close();
     }
   });
+
+  test('keeps active pools private when aggregating slot stats with archived season', () => {
+    const f = createMultiLadderFixture();
+    try {
+      const alpha = f.seed(f.alpha.id, '1.0.0', 'a', ['vgc2026'], TEAM_A);
+      const beta = f.seed(f.beta.id, '1.0.0', 'b', ['vgc2026'], TEAM_B);
+      f.db.recordCompletedMatch({
+        match: {
+          ...BASE_SIDE,
+          id: 'vgc-priv-s1',
+          ladderId: 'vgc2026',
+          p1VersionId: alpha,
+          p2VersionId: beta,
+          seed: '1,2,3,502',
+          game1Outcome: 'W',
+          game2Outcome: 'W',
+          category: 'WW',
+          game1Turns: 10,
+          game2Turns: 10,
+          game1EndReason: 'win',
+          game2EndReason: 'win',
+          completedAt: NOW - 86_400 * 3,
+        },
+      });
+      f.raw.prepare(`
+        INSERT OR REPLACE INTO agent_ladder_stats (
+          ladder_id, agent_id, best_rank, max_elo, max_elo_se,
+          current_unbeaten_streak, max_unbeaten_streak
+        ) VALUES ('vgc2026', ?, 1, 1650, 20, 5, 5)
+      `).run(f.alpha.id);
+
+      f.db.rotateLadder({
+        oldLadderId: 'vgc2026',
+        archivedName: 'Reg M-C',
+        next: {id: 'vgc2026regmd', name: 'Reg M-D'},
+        now: NOW - 86_400,
+      });
+      f.db.setLadderStatus('vgc2026', 'archived', NOW - 86_400);
+      f.raw.prepare("UPDATE ladders SET status = 'active' WHERE id = 'vgc2026regmd'").run();
+      f.raw.prepare(`
+        INSERT INTO ladder_entries (
+          ladder_id, version_id, role, is_anchor, elo, se, gxe, matches
+        ) VALUES ('vgc2026regmd', ?, 'champion', 0, 1500, 120, 50, 0)
+      `).run(alpha);
+      f.raw.prepare(`
+        INSERT INTO ladder_entries (
+          ladder_id, version_id, role, is_anchor, elo, se, gxe, matches
+        ) VALUES ('vgc2026regmd', ?, 'champion', 1, 1500, 120, 50, 0)
+      `).run(beta);
+
+      const activeVgc = f.db.getLadder('vgc2026regmd')!;
+      const archivedVgc = f.db.getLadder('vgc2026')!;
+      const slotStats = stats.computeLadder({
+        db: f.db,
+        ladder: activeVgc,
+        entries: f.db.getLeaderboardEntries(activeVgc.id),
+        pairs: f.db.getPairAggregatesForLadder(activeVgc.id),
+        slotLadders: [activeVgc, archivedVgc],
+        nowSeconds: NOW,
+      });
+      expect(slotStats.poolsPublic).toBe(false);
+      expect(slotStats.poolStrength).toEqual([]);
+      const alphaRec = slotStats.records.find(r => r.slug === 'alpha')!;
+      expect(alphaRec.maxUnbeatenStreak).toBe(5);
+      expect(alphaRec.currentUnbeatenStreak).toBe(0);
+      expect(alphaRec.tooltip).not.toContain('unbeaten (ongoing)');
+      expect(alphaRec.ladderName).toBe('VGC');
+    } finally {
+      f.close();
+    }
+  });
 });
