@@ -528,13 +528,19 @@ function shortSeasonTag(seasonName: string, slot: string): string {
   return paren ? paren[1].trim() : stripped;
 }
 
+interface SeasonMeta {
+  name: string;
+  createdAt: number;
+  archivedAt?: number;
+}
+
 function renderVersionsLineageSvg(
   agentName: string,
   ladderKey: string,
   entriesDesc: db.AgentLadderProfileEntry[],
   snapshots: db.LadderSnapshotHistoryRow[],
   nowSec: number,
-  seasonMeta?: ReadonlyMap<string, {name: string; archivedAt?: number}>
+  seasonMeta?: ReadonlyMap<string, SeasonMeta>
 ): util.Html | undefined {
   const entriesChron = [...entriesDesc].reverse();
   const isMultiSeason = Boolean(seasonMeta && seasonMeta.size > 1);
@@ -567,7 +573,9 @@ function renderVersionsLineageSvg(
       ? snapshotBucketAt(sMeta.archivedAt)
       : nowBucket;
     const rawSnaps = (snapsBySeries.get(sk) ?? []).filter(
-      r => r.matches > 0 && render.isPlottableHistorySe(r.se, r.rankCurrent)
+      r => r.matches > 0 &&
+        render.isPlottableHistorySe(r.se, r.rankCurrent) &&
+        (sMeta?.archivedAt === undefined || r.bucketAt <= endBucket)
     );
     const pts: LineagePoint[] = rawSnaps.map(r => ({
       bucketAt: r.bucketAt,
@@ -575,16 +583,22 @@ function renderVersionsLineageSvg(
       se: r.se,
       provisional: r.rankCurrent === undefined && r.se > RANKED_MAX_SE,
     }));
-    const startBucket = snapshotBucketAt(e.submittedAt);
+    const entryStart = Math.max(
+      e.startedAt > 0 ? e.startedAt : e.submittedAt,
+      sMeta?.createdAt ?? 0
+    );
+    const startBucket = Math.min(endBucket, snapshotBucketAt(entryStart));
     const entryProvisional = !isEntryRanked(e);
-    const entryPlottable = !entryProvisional || e.se <= render.HISTORY_PLOT_MAX_SE;
+    const entryPlottable = e.matches > 0 &&
+      (!entryProvisional || e.se <= render.HISTORY_PLOT_MAX_SE);
+    const isLiveEntry = sMeta?.archivedAt === undefined && e.role !== 'retired';
     if (entryPlottable) {
       if (pts.length === 0) {
         pts.push({bucketAt: startBucket, elo: e.elo, se: e.se, provisional: entryProvisional});
-        if (e.role !== 'retired' && endBucket > startBucket) {
+        if (isLiveEntry && endBucket > startBucket) {
           pts.push({bucketAt: endBucket, elo: e.elo, se: e.se, provisional: entryProvisional});
         }
-      } else if (e.role !== 'retired' && pts[pts.length - 1].bucketAt < endBucket) {
+      } else if (isLiveEntry && pts[pts.length - 1].bucketAt < endBucket) {
         pts.push({bucketAt: endBucket, elo: e.elo, se: e.se, provisional: entryProvisional});
       }
     }
@@ -853,7 +867,7 @@ function renderVersionsPane(opts: {
   projections: ReadonlyMap<string, ratings.EloPrecisionProjection>;
   nowSec: number;
   archivedAt?: number;
-  seasonMeta?: ReadonlyMap<string, {name: string; archivedAt?: number}>;
+  seasonMeta?: ReadonlyMap<string, SeasonMeta>;
 }): util.Html {
   const {
     agentName,
@@ -2415,10 +2429,14 @@ function buildSlotProfileBundle(opts: {
   };
   registerAgentLink(agent.slug, agent.name);
 
-  const seasonMeta = new Map<string, {name: string; archivedAt?: number}>(
+  const seasonMeta = new Map<string, SeasonMeta>(
     seasons.map(s => [
       s.id,
-      {name: s.name, archivedAt: s.status === 'archived' ? s.archivedAt : undefined},
+      {
+        name: s.name,
+        createdAt: s.createdAt,
+        archivedAt: s.status === 'archived' ? s.archivedAt : undefined,
+      },
     ])
   );
   const perSeasonData = seasons.map(s => {
