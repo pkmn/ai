@@ -87,16 +87,18 @@ substrings) to capture only affected states, and `--tolerance <px>` to relax pix
    Matchmaking `Queue` w/ interactive `E/W/T/L` projection, `Entrants`, and `Pairs`, plus collapsible
    `Stats` disclosure for `Familiarity`, `Team Pools` 2-column minisprite grid in batched &
    pre-50-match pending states, `Runtime`, and `Records`), RAND (`<id>-logs.tar.zst`),
-   `settling` season (`#season-select` + projected settled ETA), `upcoming` rotating season
-   (expected open ETA linked to sibling `settling` season), `archived` season (`<id>-logs.tar.zst` +
-   first-to-last battle date range + expandable published individual team stats with clickable
-   Showdown export paste), `upcoming` ladder,
+   `settling` season (`#season-select` + projected settled ETA), `settled` season (all entries
+   ranked, awaiting archive), `upcoming` rotating season (expected open ETA linked to sibling
+   `settling` season), active multi-ruleset slot (`arena-ladder-vgc-seasons`), `archived` season
+   (`<id>-logs.tar.zst` + first-to-last battle date range + expandable published individual team
+   stats with clickable Showdown export paste), `upcoming` ladder,
    and `/arena/survey/` (signed-out Discord gate, non-guild `403`, competitor form with locked
    `Already Entered` formats, community `Results`, and admin `Responses`).
 4. **`battles`:** Live VGC (`Initializing`, `Team Preview` 6 HP circles, mid-battle 4
    brought, `Game 2 / 2` w/ Game 1 summary, coarse integer live win% + hover crosshair/tooltip, picked-by factor breakdown, + redacted `P1`/`P2 Known`
    provenance), expanded Matchmaking (`All` cross-ladder `Ladders` + `1`…`10` `Queue` + expanded
-   formula definitions and format-scoped `VGC` `W/T/L` projection), live Singles
+   formula definitions, pinned-ladder Matchmaking hiding `Wait`/`Aging` while dimming paused
+   ladders (`arena-battles-matchmaking-pinned`), and format-scoped `VGC` `W/T/L` projection), live Singles
    `Game 2 / 2` w/ Game 1 `[Timeout]` & coarse live win% (default minimal orbs & orb-click HP % toggle across live +
    expanded history), live `RAND` + Showdown viewer (default `Win %`, switched `Depth` multi-metric `/info` chart, & hovered arena-bundled randbats tooltip), `RAND` focus-lock replay w/ 1-line `● LIVE`
    ticker & `Return to live` button, expanded `RAND` & archived `VGC` replay rows
@@ -124,7 +126,7 @@ substrings) to capture only affected states, and `--tolerance <px>` to relax pix
    diagnostic run totals, configured smoke cadence, open `registration` issues, manually-linked
    vs. role-inferred Discord handles, and `●`/`◑`/`○` `/info` indicator orbs on `Entered` pills, condensed 6-column Ladders table (`Wait`, `Next`, `Slot P1` win rate & McNemar p-value, expandable `Status`/`Sim`/`Anchor`/`Cache`/`Slot P1`/`Next` + live battle tracker),
    live smoke queue table w/ running & FIFO queued ladder/tournament
-   submissions, expanded project detail panel w/ 3/24h smoke-limit toggle &
+   submissions, pinned/settled ladder lifecycle controls (`admin-pinned`), expanded project detail panel w/ 3/24h smoke-limit toggle &
    throttled smoke cadence, typed ladder-refund confirmation modal (`admin-confirm`), telemetry audit flags + Arena backup error age (`admin-audit`), upcoming saved-pool wipe button, staged diagnostic replay + discard
    view, and paginated Projects/Wiki page 2).
 7. **`wiki`:** Index, `/wiki/pages`, `/wiki/projects`, `developers`/`discord` project pages, public & project editors

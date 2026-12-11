@@ -157,7 +157,7 @@ function withSavepoint(
 
 function setupRotatedSeasons(
   fixture: Fixture,
-  mode: 'settling' | 'archived' | 'both' | 'rotating'
+  mode: 'settling' | 'settled' | 'archived' | 'both' | 'rotating'
 ): () => void {
   const archiveDir = path.join(fixture.publicDir, 'arena', 'ladders', VGC_LADDER_ID);
   const privateDir = path.join(fixture.publicDir, 'arena', 'ladders', '.private', VGC_LADDER_ID);
@@ -168,14 +168,15 @@ function setupRotatedSeasons(
   return withSavepoint(
     fixture,
     raw => {
-      const nextStatus = mode === 'rotating' ? 'upcoming' : 'active';
+      const isNextUpcoming = mode === 'rotating' || mode === 'settling' || mode === 'settled';
+      const nextStatus = isNextUpcoming ? 'upcoming' : 'active';
       raw.prepare(
         `INSERT INTO ladders (
           id, slot, name, format, version, team, status, min, teams, created_at
         ) VALUES (?, 'vgc', 'Reg M-D', 'gen9championsvgc2026regmd', '0.11.0', 'pools', ?,
           4, 20, ?)`
       ).run('gen9championsvgc2026regmd', nextStatus, NOW_SECONDS - 600);
-      if (mode === 'rotating') {
+      if (isNextUpcoming) {
         raw.prepare(
           `INSERT INTO ladder_entries (
             ladder_id, version_id, role, is_anchor, elo, se, gxe, matches
@@ -269,6 +270,12 @@ function setupRotatedSeasons(
            SET role = 'retired', retired_at = ?
            WHERE ladder_id = ? AND role IN ('champion', 'challenger')`
         ).run(NOW_SECONDS - 3600, VGC_LADDER_ID);
+      } else if (mode === 'settled') {
+        raw.prepare(
+          `UPDATE ladder_entries
+           SET se = MIN(se, 24), ranked_at = COALESCE(ranked_at, ?)
+           WHERE ladder_id = ? AND role IN ('champion', 'challenger')`
+        ).run(NOW_SECONDS - 1800, VGC_LADDER_ID);
       } else {
         // Ensure at least one active entrant remains provisional so settling ETA renders in shots.
         raw.prepare(
@@ -1164,11 +1171,25 @@ export function buildScenarios(wikiSha: string): Scenario[] {
       setup: fixture => setupRotatedSeasons(fixture, 'settling'),
     },
     {
+      name: 'arena-ladder-settled',
+      section: 'ladders',
+      title: 'VGC (Settled)',
+      path: `/arena/ladders/${VGC_LADDER_ID}/`,
+      setup: fixture => setupRotatedSeasons(fixture, 'settled'),
+    },
+    {
       name: 'arena-ladder-upcoming-rotating',
       section: 'ladders',
       title: 'VGC (Upcoming — Rotating)',
       path: '/arena/ladders/vgc/',
       setup: fixture => setupRotatedSeasons(fixture, 'rotating'),
+    },
+    {
+      name: 'arena-ladder-vgc-seasons',
+      section: 'ladders',
+      title: 'VGC (Multi-Ruleset Slot)',
+      path: '/arena/ladders/vgc/',
+      setup: fixture => setupRotatedSeasons(fixture, 'archived'),
     },
     {
       name: 'arena-ladder-archived',
@@ -1291,6 +1312,24 @@ export function buildScenarios(wikiSha: string): Scenario[] {
         await page.locator('#matchmaking-details .mm-summary-title').click();
         await page.locator('input[name="mmscope"][data-slot="vgc"] + label').click();
         await page.locator('#mm-queue-tbody button[data-wtl-step="0"][data-wtl="W"]').click();
+      },
+    },
+    {
+      name: 'arena-battles-matchmaking-pinned',
+      section: 'battles',
+      title: 'Matchmaking (Pinned)',
+      path: '/arena/battles/',
+      setup: fixture => withSavepoint(fixture, raw => {
+        raw.prepare(
+          `INSERT INTO config (id, pinned_ladder_id, updated_at)
+           VALUES (1, ?, ?)
+           ON CONFLICT(id) DO UPDATE SET
+             pinned_ladder_id = excluded.pinned_ladder_id,
+             updated_at = excluded.updated_at`
+        ).run(VGC_LADDER_ID, NOW_SECONDS);
+      }),
+      act: async page => {
+        await page.locator('#matchmaking-details .mm-summary-title').click();
       },
     },
     {
@@ -2726,6 +2765,32 @@ export function buildScenarios(wikiSha: string): Scenario[] {
         await page.locator('tr.ladder-live-row .ladder-live-pill').click();
         await page.locator('tr.ladder-row:not(.ladder-live-row) .row-toggle').first().click();
         await page.locator('tr[data-agent-row="0-error"] .row-toggle').click();
+      },
+    },
+    {
+      name: 'admin-pinned',
+      section: 'account',
+      title: 'Admin (Pinned Settled Ladder)',
+      path: '/admin/',
+      githubUser: 'scheibo',
+      setup: fixture => {
+        const undoSeasons = setupRotatedSeasons(fixture, 'settled');
+        const undoPin = withSavepoint(fixture, raw => {
+          raw.prepare(
+            `INSERT INTO config (id, pinned_ladder_id, updated_at)
+             VALUES (1, ?, ?)
+             ON CONFLICT(id) DO UPDATE SET
+               pinned_ladder_id = excluded.pinned_ladder_id,
+               updated_at = excluded.updated_at`
+          ).run(VGC_LADDER_ID, NOW_SECONDS);
+        });
+        return () => {
+          undoPin();
+          undoSeasons();
+        };
+      },
+      act: async page => {
+        await page.locator(`tr[data-ladder-id="${VGC_LADDER_ID}"] .row-toggle`).click();
       },
     },
     {
