@@ -1586,7 +1586,7 @@ function computeMatchRecords(opts: {
       opponentHref: hrefFor(u.loser.slug, u.loser.name, u.ladder),
       opponentVersion: u.loser.version,
       ladderSlot: u.ladder?.slot,
-      ladderName: u.ladder?.name,
+      ladderName: u.ladder ? arena.formatLadderFullName(u.ladder) : undefined,
       completedAt: u.completedAt,
     });
   }
@@ -1608,7 +1608,7 @@ function computeMatchRecords(opts: {
       opponentHref: hrefFor(c.under.agentSlug, c.under.agentName, c.ladder),
       opponentVersion: c.under.version,
       ladderSlot: c.ladder?.slot,
-      ladderName: c.ladder?.name,
+      ladderName: c.ladder ? arena.formatLadderFullName(c.ladder) : undefined,
     });
   }
   if (longestGame) {
@@ -1630,7 +1630,7 @@ function computeMatchRecords(opts: {
       opponentVersion: g.opponent.version,
       detail: endLbl,
       ladderSlot: g.ladder?.slot,
-      ladderName: g.ladder?.name,
+      ladderName: g.ladder ? arena.formatLadderFullName(g.ladder) : undefined,
       completedAt: g.completedAt,
     });
   }
@@ -1653,7 +1653,7 @@ function computeMatchRecords(opts: {
       opponentHref: hrefFor(f.loser.slug, f.loser.name, f.ladder),
       opponentVersion: f.loser.version,
       ladderSlot: f.ladder?.slot,
-      ladderName: f.ladder?.name,
+      ladderName: f.ladder ? arena.formatLadderFullName(f.ladder) : undefined,
       completedAt: f.completedAt,
     });
   }
@@ -1775,7 +1775,7 @@ function mergeSlotAgentRecords(opts: {
           ...r,
           href: resolveHref ? resolveHref(r.slug, r.name, primaryLadder) : r.href,
           ladderSlot: primaryLadder.slot,
-          ladderName: primaryLadder.name,
+          ladderName: primaryLadder.slot.toUpperCase(),
         });
       } else {
         existing.active = existing.active || r.active;
@@ -1861,6 +1861,7 @@ function aggregateArenaAgentRecords(
     reignLadder?: string;
   }>();
   for (const {ladder, rows} of perLadder) {
+    const slotLabel = ladder.slot.toUpperCase();
     for (const r of rows) {
       if (!r.active) continue;
       const existing = byAgent.get(r.agentId);
@@ -1870,10 +1871,10 @@ function aggregateArenaAgentRecords(
             ...r,
             href: resolveHref ? resolveHref(r.slug, r.name) : r.href,
             ladderSlot: ladder.slot,
-            ladderName: ladder.name,
+            ladderName: slotLabel,
           },
-          unbeatenLadder: r.maxUnbeatenStreak > 0 ? ladder.name : undefined,
-          reignLadder: r.top1MaxSeconds > 0 ? ladder.name : undefined,
+          unbeatenLadder: r.maxUnbeatenStreak > 0 ? slotLabel : undefined,
+          reignLadder: r.top1MaxSeconds > 0 ? slotLabel : undefined,
         });
       } else {
         const cur = existing.row;
@@ -1881,7 +1882,7 @@ function aggregateArenaAgentRecords(
           cur.peakElo = r.peakElo;
           cur.peakEloCi = r.peakEloCi;
           cur.ladderSlot = ladder.slot;
-          cur.ladderName = ladder.name;
+          cur.ladderName = slotLabel;
         }
         if (r.bestRank !== undefined && (cur.bestRank === undefined || r.bestRank < cur.bestRank)) {
           cur.bestRank = r.bestRank;
@@ -1893,12 +1894,12 @@ function aggregateArenaAgentRecords(
           cur.top1MaxSeconds = r.top1MaxSeconds;
           cur.top1TotalSeconds = r.top1TotalSeconds;
           cur.top1Live = r.top1Live;
-          existing.reignLadder = ladder.name;
+          existing.reignLadder = slotLabel;
         }
         if (r.maxUnbeatenStreak > cur.maxUnbeatenStreak) {
           cur.maxUnbeatenStreak = r.maxUnbeatenStreak;
           cur.currentUnbeatenStreak = r.currentUnbeatenStreak;
-          existing.unbeatenLadder = ladder.name;
+          existing.unbeatenLadder = slotLabel;
         }
         if (r.maxWinStreak > cur.maxWinStreak) cur.maxWinStreak = r.maxWinStreak;
         if (r.maxWinlessStreak > cur.maxWinlessStreak) cur.maxWinlessStreak = r.maxWinlessStreak;
@@ -3745,7 +3746,7 @@ export function renderArenaPage(opts: {
     rankedMaxSe: RANKED_MAX_SE,
     ladders: data.ladders.map((l, idx) => ({
       slot: l.slot,
-      name: l.name,
+      name: l.slot.toUpperCase(),
       color: ladderColor(l.slot, idx),
     })),
     daily: data.daily,
@@ -3852,7 +3853,7 @@ export function renderArenaPage(opts: {
           {data.ladders.map((l, idx) => (
             <span className='stats-legend-item'>
               <i className='swatch' style={`background:${ladderColor(l.slot, idx)}`} />
-              <tt>{l.name}</tt>
+              <tt>{l.slot.toUpperCase()}</tt>
             </span>
           ))}
         </div>
