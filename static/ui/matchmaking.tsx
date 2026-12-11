@@ -30,6 +30,7 @@ export interface MatchmakingClientPayload {
   agingRate: number;
   maxWaitCycles: number;
   hasResidency: boolean;
+  pinnedLadderId?: string;
   ladders: SerializedMatchmakingLadder[];
 }
 
@@ -80,13 +81,14 @@ export function renderMatchupInline(
 
 export function renderMatchmakingSummary(opts: {
   showCross: boolean;
+  pinned?: boolean;
   ladderName: string;
   agentA: MatchmakingAgentLabel;
   agentB: MatchmakingAgentLabel;
 }): Child {
   return (
     <>
-      {'Next: '}
+      {opts.pinned && opts.showCross ? 'Pinned: ' : 'Next: '}
       {opts.showCross && <><strong>{opts.ladderName}</strong>{' — '}</>}
       {renderMatchupInline(opts.agentA, opts.agentB)}
     </>
@@ -116,10 +118,11 @@ export interface QueueRowRenderItem {
 export function renderQueueRowPair(opts: {
   row: QueueRowRenderItem;
   showCross: boolean;
+  showAging?: boolean;
   expanded?: boolean;
 }): Child {
-  const {row: r, showCross, expanded = false} = opts;
-  const colSpan = showCross ? 11 : 9;
+  const {row: r, showCross, showAging = showCross, expanded = false} = opts;
+  const colSpan = 9 + (showCross ? 1 : 0) + (showAging ? 1 : 0);
   const bd = r.breakdown;
   const diffElo = Math.abs(Math.round(r.p1.preElo - r.p2.preElo));
   const p1Win = r.mode === 'W';
@@ -202,7 +205,7 @@ export function renderQueueRowPair(opts: {
         <td className='num col-info'>{fmt.formatMillinats(bd.info)}</td>
         <td className='num col-focus'>{bd.focus.toFixed(2)}×</td>
         <td className='num col-rep'>{bd.repeat.toFixed(2)}×</td>
-        {showCross && <td className='num col-age'>{bd.aging.toFixed(2)}×</td>}
+        {showAging && <td className='num col-age'>{bd.aging.toFixed(2)}×</td>}
         <td className='num col-res'>{bd.residency.toFixed(2)}×</td>
         <td className='num'><strong>{fmt.formatMillinats(r.score)}</strong></td>
       </tr>
@@ -367,12 +370,16 @@ export function projectClientMatchmakingQueue(
   overrides: readonly QueueOutcomeMode[],
   steps = 10
 ): {schedule: QueueRowRenderItem[]; overrideCount: number} {
+  const pinnedSpec = data.pinnedLadderId
+    ? data.ladders.find(l => l.id === data.pinnedLadderId)
+    : undefined;
   const selectedSpecs = activeScope === 'all'
-    ? data.ladders
+    ? (pinnedSpec ? [pinnedSpec] : data.ladders)
     : data.ladders.filter(l => l.id === activeScope);
   if (selectedSpecs.length === 0) return {schedule: [], overrideCount: 0};
 
   const showCross = data.page === 'battles' && activeScope === 'all';
+  const showAging = showCross && !pinnedSpec;
   const states = selectedSpecs.map(spec => {
     const clonedPairs = spec.pairs.map(p => ({...p}));
     const expectedSteps: Array<{i: number; j: number; variance: number}> = [];
@@ -489,7 +496,7 @@ export function projectClientMatchmakingQueue(
     }
 
     const bd = ratings.toPickBreakdown(pair, aging);
-    const score = showCross ? bd.score : bd.score / Math.max(1e-9, bd.aging);
+    const score = showAging ? bd.score : bd.score / Math.max(1e-9, bd.aging);
     schedule.push({
       step: s,
       ladderId: st.spec.id,

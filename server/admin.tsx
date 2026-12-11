@@ -119,6 +119,8 @@ export interface AdminLadderItem {
   summary: db.LadderAdminSummary;
   slotP1?: ratings.SlotP1Stats;
   matchmaking?: AdminLadderMatchmaking;
+  settled?: boolean;
+  pinned?: boolean;
 }
 
 export interface AdminPoolProgress {
@@ -190,6 +192,7 @@ export interface AdminSnapshot {
   };
   liveBattle?: AdminLiveBattle;
   liveUpdatedAt?: number;
+  pinnedLadderId?: string;
   ladders: AdminLadderItem[];
   matches24h: number;
   totalMatches: number;
@@ -1526,17 +1529,39 @@ function collectAdminLadders(
 ): {
   currentLadders: db.LadderRow[];
   ladders: AdminLadderItem[];
+  pinnedLadderId?: string;
   matches24h: number;
   totalMatches: number;
   slotP1?: ratings.SlotP1Stats;
 } {
   const currentLadders = database.getCurrentLadders();
   const settlingLadders = database.getPlayableLadders().filter(l => l.status === 'settling');
+  const slotOrder: Record<db.LadderSlot, number> = {rby: 0, adv: 1, sv: 2, rand: 3, vgc: 4};
+  const statusOrder: Record<db.LadderStatus, number> = {
+    active: 0,
+    settling: 1,
+    upcoming: 2,
+    archived: 3,
+  };
+  const visibleLadders = [...currentLadders, ...settlingLadders].sort(
+    (a, b) =>
+      (slotOrder[a.slot] ?? 99) - (slotOrder[b.slot] ?? 99) ||
+      statusOrder[a.status] - statusOrder[b.status] ||
+      b.createdAt - a.createdAt ||
+      a.id.localeCompare(b.id)
+  );
   const ladderSummaries = database.getLadderAdminSummaries(now);
   const arenaState = arenaHandle?.getState();
+  const rawPinned = database.getPinnedLadderId();
+  const pinnedLadderId = rawPinned && visibleLadders.some(
+    l => l.id === rawPinned && (l.status === 'active' || l.status === 'settling')
+  )
+    ? rawPinned
+    : undefined;
   const mmSnap = arena.buildMatchmakingSnapshot(database, {
     scheduler: arenaState && !arenaState.stale ? arenaState.scheduler : undefined,
-    ladders: settlingLadders.length > 0 ? [...currentLadders, ...settlingLadders] : currentLadders,
+    ladders: visibleLadders,
+    pinnedLadderId: pinnedLadderId ?? null,
     resolveHref: (slug, _name, ladder) =>
       `/projects/${encodeURIComponent(slug)}/` +
       `#${encodeURIComponent(arena.ladderKey(ladder).toLowerCase())}`,
@@ -1546,7 +1571,7 @@ function collectAdminLadders(
   let slotP1Score = 0;
   let slotP1Wl = 0;
   let slotP1Lw = 0;
-  const ladders: AdminLadderItem[] = currentLadders.map(ladder => {
+  const ladders: AdminLadderItem[] = visibleLadders.map(ladder => {
     const ml = mmByLadder.get(ladder.id);
     const tp = ml?.topPair;
     const mm: AdminLadderMatchmaking | undefined = ml ? {
@@ -1591,11 +1616,15 @@ function collectAdminLadders(
       slotP1Wl += summary.slotP1.wl;
       slotP1Lw += summary.slotP1.lw;
     }
+    const settled = ladder.status === 'settling' && summary.provisionalEntries === 0;
+    const pinned = pinnedLadderId === ladder.id;
     return {
       ladder,
       summary,
       ...(slotP1 ? {slotP1} : {}),
       ...(mm ? {matchmaking: mm} : {}),
+      ...(settled ? {settled: true} : {}),
+      ...(pinned ? {pinned: true} : {}),
     };
   });
   const matches24h = ladders.reduce((acc, item) => acc + item.summary.matches24h, 0);
@@ -1605,7 +1634,14 @@ function collectAdminLadders(
       ? {matches: slotP1Matches, score: slotP1Score, wl: slotP1Wl, lw: slotP1Lw}
       : undefined
   );
-  return {currentLadders, ladders, matches24h, totalMatches, ...(slotP1 ? {slotP1} : {})};
+  return {
+    currentLadders,
+    ladders,
+    ...(pinnedLadderId ? {pinnedLadderId} : {}),
+    matches24h,
+    totalMatches,
+    ...(slotP1 ? {slotP1} : {}),
+  };
 }
 
 export function buildAdminSnapshot(
@@ -1618,7 +1654,7 @@ export function buildAdminSnapshot(
   registrations: RegistrationIssuesSnapshot = {issues: []},
   discordRoleMembersByAgent?: ReadonlyMap<number, AgentDiscordMember[]>
 ): AdminSnapshot {
-  const {currentLadders, ladders, matches24h, totalMatches, slotP1} =
+  const {currentLadders, ladders, pinnedLadderId, matches24h, totalMatches, slotP1} =
     collectAdminLadders(database, arenaHandle, now);
   const arenaState = arenaHandle?.getState();
 
@@ -1673,6 +1709,7 @@ export function buildAdminSnapshot(
       smokeCadence,
     },
     ...(liveBattle ? {liveBattle, liveUpdatedAt} : {}),
+    ...(pinnedLadderId ? {pinnedLadderId} : {}),
     ladders,
     matches24h,
     totalMatches,
@@ -1780,12 +1817,17 @@ function renderLadderRows(
   now: number,
   includeLivePanel = true
 ): util.Html {
+  const anyPinned = ladders.some(l => l.pinned);
   return (
     <>
-      {ladders.map(({ladder, summary, slotP1, matchmaking: mm}) => {
-        const statusClass = ladder.status === 'active'
+      {ladders.map(({ladder, summary, slotP1, matchmaking: mm, settled, pinned}) => {
+        const slotLabel = ladder.slot.toUpperCase();
+        const fullLadderName = arena.formatLadderFullName(ladder);
+        const statusLabel = settled ? 'settled' : ladder.status;
+        const statusClass = ladder.status === 'active' || settled
           ? 'yes'
           : ladder.status === 'settling' ? 'warn' : 'muted';
+        const pausedByPin = anyPinned && !pinned;
         const total = summary.activeEntries;
         const ranked = Math.max(0, total - summary.provisionalEntries);
         const anchorHref = summary.anchor
@@ -1812,13 +1854,14 @@ function renderLadderRows(
           ? `${summary.anchor.agentName} ${summary.anchor.version}`
           : 'none';
         const ladderTitle =
-          `${ladder.id} · ${ladder.format} · ${ladder.status} · ` +
-      `@pkmn/sim ${ladder.version} · Anchor: ${anchorLabel}`;
+          `${fullLadderName} (${ladder.id}) · ${ladder.format} · ${statusLabel}` +
+          `${pinned ? ' · pinned' : ''} · ` +
+          `@pkmn/sim ${ladder.version} · Anchor: ${anchorLabel}`;
         const unavailCount = mm?.unavailableAgents.length ?? 0;
         const entrantsTitle =
           `${ranked} ranked of ${total} active entries ` +
       `(${summary.eligibleAgents} eligible)`;
-        const hasWait = mm !== undefined && mm.maxWait > 0;
+        const hasWait = !anyPinned && mm !== undefined && mm.maxWait > 0;
         const waitRatio = hasWait ? mm.wait / mm.maxWait : 0;
         const waitCls = mm?.starved || waitRatio >= 0.8
           ? 'no'
@@ -1827,10 +1870,15 @@ function renderLadderRows(
         const slotP1Odds = slotP1?.pValue !== undefined
           ? formatSlotP1ChanceOdds(slotP1.pValue)
           : undefined;
+        const ladderHref = arena.ladderHref(ladder);
+        const canPin = ladder.status === 'active' || ladder.status === 'settling';
+        const rowClasses = ['ladder-row'];
+        if (isLive) rowClasses.push('ladder-live-row');
+        if (pausedByPin) rowClasses.push('secondary');
         return (
           <>
             <tr
-              className={isLive ? 'ladder-row ladder-live-row' : 'ladder-row'}
+              className={rowClasses.join(' ')}
               data-ladder-id={ladder.id}
               tabIndex={0}
               aria-expanded='false'
@@ -1838,13 +1886,16 @@ function renderLadderRows(
               <td title={ladderTitle}>
                 <span className='row-toggle' aria-hidden='true'>{'\u25b8'}</span>
                 <a
-                  href={`/arena/ladders/${encodeURIComponent(ladder.slot)}/`}
+                  href={ladderHref}
                   className='subtle'
                 >
-                  <strong>{ladder.name}</strong>
+                  <strong>{slotLabel}</strong>
                 </a>
-                {ladder.status !== 'active' && (
-                  <> <span className={statusClass}>{ladder.status}</span></>
+                {settled && (
+                  <span className='status-tag settled'>settled</span>
+                )}
+                {ladder.status === 'upcoming' && (
+                  <span className='status-tag'>upcoming</span>
                 )}
                 <span
                   className={isLive
@@ -1922,9 +1973,17 @@ function renderLadderRows(
                     : undefined}
                 </div>
                 <div className='ladder-meta-slot detail-kv'>
+                  {fullLadderName !== slotLabel && (
+                    <span>
+                      <span className='muted'>Ladder:</span>{' '}
+                      <strong>{fullLadderName}</strong>
+                    </span>
+                  )}
                   <span>
                     <span className='muted'>Status:</span>{' '}
-                    <span className={statusClass}>{ladder.status}</span>
+                    <span className={statusClass}>
+                      {settled ? 'settling (settled)' : ladder.status}
+                    </span>
                   </span>
                   <span>
                     <span className='muted'>Sim:</span>{' '}
@@ -1975,6 +2034,46 @@ function renderLadderRows(
                       {matchmaking.renderPickFactors(nextPair.breakdown)}
                     </span>
                   )}
+                  <span className='action-group'>
+                    {canPin && (
+                      <button
+                        type='button'
+                        className={pinned ? 'btn-sm btn-warn' : 'btn-sm'}
+                        data-ladder-pin={ladder.id}
+                        data-ladder-name={fullLadderName}
+                        data-pinned={pinned ? 'true' : 'false'}
+                        title={pinned
+                          ? 'Unpin matchmaking to resume normal cross-ladder rotation'
+                          : 'Pin matchmaking exclusively to this ladder'}
+                      >
+                        {pinned ? 'Unpin' : 'Pin'}
+                      </button>
+                    )}
+                    {ladder.status === 'settling' && (
+                      <button
+                        type='button'
+                        className='btn-sm btn-danger'
+                        data-ladder-status-action='archived'
+                        data-ladder-id={ladder.id}
+                        data-ladder-name={fullLadderName}
+                        title='Freeze and archive this settling ladder'
+                      >
+                        Archive
+                      </button>
+                    )}
+                    {ladder.status === 'upcoming' && (
+                      <button
+                        type='button'
+                        className='btn-sm'
+                        data-ladder-status-action='active'
+                        data-ladder-id={ladder.id}
+                        data-ladder-name={fullLadderName}
+                        title='Activate this upcoming ladder for matchmaking'
+                      >
+                        Activate
+                      </button>
+                    )}
+                  </span>
                 </div>
               </td>
             </tr>
@@ -4172,6 +4271,70 @@ export function register(app: polka.Polka, options: Options): Handle {
         ? err.status
         : /not found/i.test(String(err?.message)) ? 404 : 400;
       sendJson(res, status, {error: err?.message || 'Failed unquarantining version.'});
+    }
+  });
+
+  app.post('/api/admin/ladders/pin', async (req, res) => {
+    if (!requireAdminMutation(req, res)) return;
+    let body: Record<string, unknown>;
+    try {
+      const raw = await util.readBody(req, MAX_ADMIN_BODY_BYTES, 'Admin payload too large.');
+      body = (raw.trim() ? JSON.parse(raw) : {}) as Record<string, unknown>;
+    } catch (err: any) {
+      sendJson(res, err?.status ?? 400, {error: err?.message || 'Malformed JSON body.'});
+      return;
+    }
+    const rawLadderId = body.ladderId;
+    if (rawLadderId !== null && rawLadderId !== undefined && typeof rawLadderId !== 'string') {
+      sendJson(res, 400, {error: 'Expected {ladderId: string | null}.'});
+      return;
+    }
+    const now = getNow();
+    try {
+      const pinnedLadderId = db.setPinnedLadderId(
+        typeof rawLadderId === 'string' && rawLadderId.trim() ? rawLadderId.trim() : undefined,
+        now
+      );
+      notifyHeartbeat(true);
+      sendJson(res, 200, {ok: true, pinnedLadderId: pinnedLadderId ?? null});
+    } catch (err: any) {
+      const status = typeof err?.status === 'number'
+        ? err.status
+        : /not found/i.test(String(err?.message)) ? 404 : 400;
+      sendJson(res, status, {error: err?.message || 'Failed updating matchmaking pin.'});
+    }
+  });
+
+  app.post('/api/admin/ladders/:ladderId/status', async (req, res) => {
+    if (!requireAdminMutation(req, res)) return;
+    const ladderId = decodeParam(req.params.ladderId);
+    let body: Record<string, unknown>;
+    try {
+      const raw = await util.readBody(req, MAX_ADMIN_BODY_BYTES, 'Admin payload too large.');
+      body = (raw.trim() ? JSON.parse(raw) : {}) as Record<string, unknown>;
+    } catch (err: any) {
+      sendJson(res, err?.status ?? 400, {error: err?.message || 'Malformed JSON body.'});
+      return;
+    }
+    const statusVal = body.status;
+    if (statusVal !== 'active' && statusVal !== 'settling' && statusVal !== 'archived') {
+      sendJson(res, 400, {error: 'Expected {status: "active" | "settling" | "archived"}.'});
+      return;
+    }
+    const now = getNow();
+    try {
+      const updated = db.setLadderStatus(ladderId, statusVal, now);
+      if (arena.isPoolsLadderPublic(updated)) {
+        arena.promotePoolsLogs(options.publicDir ?? arena.PUBLIC_DIR, updated.id);
+      }
+      notifyHeartbeat(true);
+      notifyProjects(true);
+      sendJson(res, 200, {ok: true, ladder: updated});
+    } catch (err: any) {
+      const status = typeof err?.status === 'number'
+        ? err.status
+        : /not found/i.test(String(err?.message)) ? 404 : 400;
+      sendJson(res, status, {error: err?.message || 'Failed updating ladder status.'});
     }
   });
 

@@ -288,10 +288,14 @@ function renderActiveSection(
                 slot: e.slot,
                 status: e.ladderStatus,
               });
+              const fullLadderName = arena.formatLadderFullName({
+                slot: e.slot,
+                name: e.ladderName,
+              });
               const ladderCell = (
                 <td>
                   <a href={href} className='subtle'>
-                    <tt>{e.ladderName}</tt>
+                    <tt>{fullLadderName}</tt>
                   </a>
                 </td>
               );
@@ -1324,7 +1328,7 @@ export function renderAccountPage(opts: {
   }
 
   const ladderById = new Map(allLadders.map(l => [l.id, l]));
-  const ladderNameById = new Map(allLadders.map(l => [l.id, l.name]));
+  const ladderNameById = new Map(allLadders.map(l => [l.id, arena.formatLadderFullName(l)]));
   const openLadderIds = new Set(
     currentLadders.filter(l => l.status === 'upcoming' || l.status === 'active').map(l => l.id)
   );
@@ -1598,14 +1602,16 @@ export function renderAccountPage(opts: {
                             data-needs-teams={canCheck && needsTeams ? 'true' : undefined}
                             data-required-teams={canCheck && needsTeams ? requiredCount : undefined}
                             data-saved-teams={canCheck && needsTeams ? savedCount : undefined}
-                            data-ladder-name={canCheck && needsTeams ? l.name : undefined}
+                            data-ladder-name={
+                              canCheck && needsTeams ? arena.formatLadderFullName(l) : undefined
+                            }
                             data-upcoming={
                               canCheck && needsTeams
                                 ? (l.status === 'upcoming' ? 'true' : 'false')
                                 : undefined
                             }
                           />{' '}
-                          {l.name}
+                          {l.slot.toUpperCase()}
                           {needsTeams ? (
                             <span className='muted pool-status-hint'>{hintText}</span>
                           ) : (

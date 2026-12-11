@@ -22,20 +22,24 @@ const STEPS = 10;
 
   const renderQueue = () => {
     const showCross = data.page === 'battles' && scope === 'all';
+    const isPinned = Boolean(
+      data.pinnedLadderId && data.ladders.some(l => l.id === data.pinnedLadderId)
+    );
+    const showAging = showCross && !isPinned;
     const res = mm.projectClientMatchmakingQueue(data, scope, overrides, STEPS);
     const tbody = document.getElementById('mm-queue-tbody');
     if (!tbody) return;
 
     document.getElementById('mm-cross-wrap')?.classList.toggle('hide', !showCross);
     document.getElementById('mm-ladder-th')?.classList.toggle('hide', !showCross);
-    document.getElementById('mm-age-th')?.classList.toggle('hide', !showCross);
+    document.getElementById('mm-age-th')?.classList.toggle('hide', !showAging);
     const heading = document.getElementById('mm-queue-heading');
     if (heading) {
       const scoped = data.ladders.find(l => l.id === scope);
       heading.textContent = showCross ? 'Queue' : (scoped ? `${scoped.name} Queue` : 'Queue');
     }
     document.querySelectorAll('.mm-aging-term, .mm-aging-def').forEach(el => {
-      el.classList.toggle('hide', !showCross);
+      el.classList.toggle('hide', !showAging);
     });
 
     lastOverrideCount = res.overrideCount;
@@ -47,6 +51,7 @@ const STEPS = 10;
       summaryEl.innerHTML = String(
         mm.renderMatchmakingSummary({
           showCross,
+          pinned: isPinned,
           ladderName: first.ladderName,
           agentA: first.p1.agent,
           agentB: first.p2.agent,
@@ -55,7 +60,9 @@ const STEPS = 10;
     }
 
     tbody.innerHTML = res.schedule
-      .map(row => String(mm.renderQueueRowPair({row, showCross, expanded: expanded.has(row.step)})))
+      .map(row => String(
+        mm.renderQueueRowPair({row, showCross, showAging, expanded: expanded.has(row.step)})
+      ))
       .join('');
   };
 

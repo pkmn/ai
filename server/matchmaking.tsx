@@ -154,14 +154,15 @@ interface ClientPayload {
   agingRate: number;
   maxWaitCycles: number;
   hasResidency: boolean;
+  pinnedLadderId?: string;
   ladders: SerializedLadderPayload[];
 }
 
 function serializeLadder(l: arena.MatchmakingLadderSummary): SerializedLadderPayload {
-  const settling = l.status === 'settling';
+  const settling = Boolean(l.matchState?.settling);
   return {
     id: l.id,
-    name: l.name,
+    name: l.slot.toUpperCase(),
     lastMatchNumber: l.aging.lastMatchNumber,
     anchorIndex: l.anchorIndex,
     ...(settling ? {settling: true} : {}),
@@ -180,25 +181,27 @@ function serializeLadder(l: arena.MatchmakingLadderSummary): SerializedLadderPay
 function renderSsrQueueRows(
   steps: readonly ratings.ProjectedMatchStep[],
   laddersById: ReadonlyMap<string, arena.MatchmakingLadderSummary>,
-  showLadderAndAging: boolean
+  showCross: boolean,
+  showAging: boolean
 ): util.Child {
   return steps.map((row, idx) => {
     const ladder = laddersById.get(row.ladderId)!;
     const a = ladder.agents[row.agentI];
     const b = ladder.agents[row.agentJ];
     const bd = row.breakdown;
-    const score = showLadderAndAging ? bd.score : bd.score / Math.max(1e-9, bd.aging);
+    const score = showAging ? bd.score : bd.score / Math.max(1e-9, bd.aging);
     return mmUi.renderQueueRowPair({
       row: {
         step: idx,
-        ladderName: ladder.name,
+        ladderName: ladder.slot.toUpperCase(),
         p1: {agent: a, preElo: a.elo},
         p2: {agent: b, preElo: b.elo},
         mode: 'E',
         breakdown: bd,
         score,
       },
-      showCross: showLadderAndAging,
+      showCross,
+      showAging,
       expanded: false,
     });
   });
@@ -207,9 +210,9 @@ function renderSsrQueueRows(
 function renderQueueTable(
   steps: readonly ratings.ProjectedMatchStep[],
   laddersById: ReadonlyMap<string, arena.MatchmakingLadderSummary>,
-  opts: {hasCrossColumns: boolean; showCross: boolean}
+  opts: {hasCrossColumns: boolean; showCross: boolean; showAging?: boolean}
 ): util.Child {
-  const {hasCrossColumns, showCross} = opts;
+  const {hasCrossColumns, showCross, showAging = showCross} = opts;
   return (
     <div className='table-wrap'>
       <table className='mm-table' id='mm-queue-table'>
@@ -253,7 +256,7 @@ function renderQueueTable(
             {hasCrossColumns && (
               <th
                 id='mm-age-th'
-                className={`num col-age c-age${showCross ? '' : ' hide'}`}
+                className={`num col-age c-age${showAging ? '' : ' hide'}`}
                 title='Cross-ladder aging multiplier 1 + 0.50 × (wait / K)'
               >
                 A<span className='pf-full'>ging</span>
@@ -269,7 +272,7 @@ function renderQueueTable(
           </tr>
         </thead>
         <tbody id='mm-queue-tbody'>
-          {renderSsrQueueRows(steps, laddersById, showCross)}
+          {renderSsrQueueRows(steps, laddersById, showCross, showAging)}
         </tbody>
       </table>
     </div>
@@ -317,14 +320,17 @@ export function renderBattlesSection(
   const scope = matchedLadder ? matchedLadder.id : 'all';
   const showCross = scope === 'all';
   const laddersById = new Map(playable.map(l => [l.id, l]));
-  const slotCounts = new Map<db.LadderSlot, number>();
-  for (const l of playable) slotCounts.set(l.slot, (slotCounts.get(l.slot) ?? 0) + 1);
-  const labelFor = (l: arena.MatchmakingLadderSummary): string =>
-    (slotCounts.get(l.slot) ?? 0) > 1 && l.status === 'settling'
-      ? `${l.name} (settling)`
-      : l.name;
+  const slotLabelFor = (l: arena.MatchmakingLadderSummary): string => l.slot.toUpperCase();
 
+  const pinnedLadder = snapshot.pinnedLadderId
+    ? laddersById.get(snapshot.pinnedLadderId)
+    : undefined;
+  const showAging = showCross && !pinnedLadder;
   const sortedSummaries = playable.slice().sort((a, b) => {
+    if (pinnedLadder) {
+      if (a.id === pinnedLadder.id) return -1;
+      if (b.id === pinnedLadder.id) return 1;
+    }
     const sa = a.aging.starved ? 1 : 0;
     const sb = b.aging.starved ? 1 : 0;
     if (sa !== sb) return sb - sa;
@@ -332,8 +338,11 @@ export function renderBattlesSection(
   });
 
   const scopedLadder = matchedLadder;
+  const queueStates = showCross
+    ? (pinnedLadder ? [pinnedLadder.matchState!] : playable.map(l => l.matchState!))
+    : [scopedLadder!.matchState!];
   const steps = ratings.projectExpectedMatchQueue(
-    showCross ? playable.map(l => l.matchState!) : [scopedLadder!.matchState!],
+    queueStates,
     snapshot.globalMatchCount,
     QUEUE_STEPS,
     snapshot.exploit,
@@ -345,8 +354,8 @@ export function renderBattlesSection(
   const firstLadder = firstStep ? laddersById.get(firstStep.ladderId) : undefined;
   const summaryNode: util.Child = firstStep && firstLadder ? (
     <>
-      {'Next: '}
-      {showCross && <><strong>{firstLadder.name}</strong>{' — '}</>}
+      {pinnedLadder && showCross ? 'Pinned: ' : 'Next: '}
+      {showCross && <><strong>{slotLabelFor(firstLadder)}</strong>{' — '}</>}
       {renderMatchupInline(
         firstLadder.agents[firstStep.agentI],
         firstLadder.agents[firstStep.agentJ]
@@ -362,12 +371,13 @@ export function renderBattlesSection(
     agingRate: snapshot.agingRate,
     maxWaitCycles: snapshot.maxWaitCycles,
     hasResidency: snapshot.hasResidency,
+    ...(pinnedLadder ? {pinnedLadderId: pinnedLadder.id} : {}),
     ladders: playable.map(serializeLadder),
   };
 
   return renderDisclosureShell({
     summary: summaryNode,
-    includeAging: showCross,
+    includeAging: showAging,
     payload,
     children: (
       <>
@@ -397,7 +407,7 @@ export function renderBattlesSection(
                         data-slot={l.slot}
                         checked={scope === l.id}
                       />
-                      <label htmlFor={`mms-${l.id}`}>{labelFor(l)}</label>
+                      <label htmlFor={`mms-${l.id}`} title={l.name}>{slotLabelFor(l)}</label>
                     </li>
                   </>
                 ))}
@@ -416,27 +426,33 @@ export function renderBattlesSection(
                   <th className='num' title='Eligible active entrants competing on this ladder'>
                     Active
                   </th>
-                  <th
-                    className='num'
-                    title={
-                      'Global matches since this ladder last played / starvation limit (4K); ' +
-                      'forced next at 4K'
-                    }
-                  >
-                    Wait
-                  </th>
-                  <th
-                    className='num col-age c-age'
-                    title='Cross-ladder aging multiplier: 1 + 0.50 × (wait / K)'
-                  >
-                    A<span className='pf-full'>ging</span>
-                  </th>
+                  {!pinnedLadder && (
+                    <>
+                      <th
+                        className='num'
+                        title={
+                          'Global matches since this ladder last played / starvation limit (4K); ' +
+                          'forced next at 4K'
+                        }
+                      >
+                        Wait
+                      </th>
+                      <th
+                        className='num col-age c-age'
+                        title='Cross-ladder aging multiplier: 1 + 0.50 × (wait / K)'
+                      >
+                        A<span className='pf-full'>ging</span>
+                      </th>
+                    </>
+                  )}
                   <th title='Highest-scoring next matchup on this ladder'>Top Candidate</th>
                   <th
                     className='num'
                     title={
-                      'Top candidate effective priority score ' +
-                      '(Info × Focus × Repeat × Aging × Cache)'
+                      pinnedLadder
+                        ? 'Top candidate priority score (Info × Focus × Repeat × Cache)'
+                        : 'Top candidate effective priority score ' +
+                          '(Info × Focus × Repeat × Aging × Cache)'
                     }
                   >
                     Score
@@ -451,32 +467,45 @@ export function renderBattlesSection(
                   const fillCls =
                     l.aging.starved || pct >= 80 ? 'danger' : pct >= 50 ? 'warn' : 'ok';
                   const tp = l.topPair;
+                  const isPinned = pinnedLadder?.id === l.id;
+                  const isPausedByPin = Boolean(pinnedLadder && !isPinned);
+                  const displayScore = tp
+                    ? (pinnedLadder
+                      ? tp.breakdown.score / Math.max(1e-9, tp.breakdown.aging)
+                      : tp.breakdown.score)
+                    : undefined;
                   return (
-                    <tr>
-                      <td>{idx === 0 ? <strong>{labelFor(l)}</strong> : labelFor(l)}</td>
-                      <td className='num'>{l.activeCount}</td>
-                      <td className='num'>
-                        <span className='mini-bar-wrap'>
-                          <span className='mini-bar'>
-                            <span
-                              className={`mini-bar-fill ${fillCls}`}
-                              style={`width:${pct}%`}
-                            />
-                          </span>
-                          <tt>{l.aging.wait}/{l.aging.maxWait}</tt>
-                        </span>
+                    <tr className={isPausedByPin ? 'secondary' : undefined}>
+                      <td title={l.name}>
+                        {idx === 0 ? <strong>{slotLabelFor(l)}</strong> : slotLabelFor(l)}
                       </td>
-                      <td className='num col-age'>{l.aging.multiplier.toFixed(2)}×</td>
+                      <td className='num'>{l.activeCount}</td>
+                      {!pinnedLadder && (
+                        <>
+                          <td className='num'>
+                            <span className='mini-bar-wrap'>
+                              <span className='mini-bar'>
+                                <span
+                                  className={`mini-bar-fill ${fillCls}`}
+                                  style={`width:${pct}%`}
+                                />
+                              </span>
+                              <tt>{l.aging.wait}/{l.aging.maxWait}</tt>
+                            </span>
+                          </td>
+                          <td className='num col-age'>{l.aging.multiplier.toFixed(2)}×</td>
+                        </>
+                      )}
                       <td>
                         {tp
                           ? renderMatchupInline(l.agents[tp.agentI], l.agents[tp.agentJ])
                           : <span className='muted'>—</span>}
                       </td>
                       <td className='num'>
-                        {tp
+                        {displayScore !== undefined
                           ? (idx === 0
-                            ? <strong>{formatMillinats(tp.breakdown.score)}</strong>
-                            : formatMillinats(tp.breakdown.score))
+                            ? <strong>{formatMillinats(displayScore)}</strong>
+                            : formatMillinats(displayScore))
                           : '—'}
                       </td>
                     </tr>
@@ -487,9 +516,9 @@ export function renderBattlesSection(
           </div>
         </div>
         <div className='sub-heading' id='mm-queue-heading'>
-          {showCross ? 'Queue' : `${scopedLadder!.name} Queue`}
+          {showCross ? 'Queue' : `${slotLabelFor(scopedLadder!)} Queue`}
         </div>
-        {renderQueueTable(steps, laddersById, {hasCrossColumns: true, showCross})}
+        {renderQueueTable(steps, laddersById, {hasCrossColumns: true, showCross, showAging})}
       </>
     ),
   });

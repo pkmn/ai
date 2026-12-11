@@ -3739,6 +3739,48 @@ describe('account routes', () => {
       expect(res.status).toBe(403);
     });
 
+    test('POST /api/account/entries/:ladderId/:versionId/retire rejects settling', async () => {
+      const {rbyId, v1} = seedTwoRankedRbyVersions();
+      db.setLadderStatus(rbyId, 'settling', currentNow);
+
+      const res = await fetch(`${baseUrl}/api/account/entries/${rbyId}/${v1.id}/retire`, {
+        method: 'POST',
+        headers: {Cookie: cookieFor('pre')},
+      });
+      expect(res.status).toBe(409);
+      const body = await res.json() as {error: string};
+      expect(body.error).toContain('settling');
+    });
+
+    test('POST /api/account/entries/:ladderId/:versionId/retire rejects archived', async () => {
+      const {rbyId, v1} = seedTwoRankedRbyVersions();
+      db.setLadderStatus(rbyId, 'archived', currentNow);
+
+      const res = await fetch(`${baseUrl}/api/account/entries/${rbyId}/${v1.id}/retire`, {
+        method: 'POST',
+        headers: {Cookie: cookieFor('pre')},
+      });
+      expect(res.status).toBe(409);
+      const body = await res.json() as {error: string};
+      expect(body.error).toContain('archived');
+    });
+
+    test('sets canRetire false on /account.json once ladder is settling', async () => {
+      const {rbyId} = seedTwoRankedRbyVersions();
+      db.setLadderStatus(rbyId, 'settling', currentNow);
+
+      const res = await fetch(`${baseUrl}/account.json`, {
+        headers: {Cookie: cookieFor('pre')},
+      });
+      expect(res.status).toBe(200);
+      const doc = await res.json() as {
+        activeEntries: Array<{ladderId: string; canRetire: boolean}>;
+      };
+      const rbyEntries = doc.activeEntries.filter(e => e.ladderId === rbyId);
+      expect(rbyEntries).toHaveLength(2);
+      expect(rbyEntries.every(e => !e.canRetire)).toBe(true);
+    });
+
     test('POST /api/account/entries/:ladderId/:versionId/reactivate hits cooldown', async () => {
       const {zero, rbyId, v2} = seedTwoRankedRbyVersions();
       const v3 = stageRbyVersion(zero.id, rbyId);

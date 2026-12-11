@@ -134,6 +134,10 @@ tr.secondary td {
   color: rgb(var(--fg-base) / 55%);
 }
 
+tr.ladder-row.secondary td strong {
+  font-weight: normal;
+}
+
 tr.project-row,
 tr.ladder-row {
   cursor: pointer;
@@ -221,6 +225,25 @@ tr.ladder-row.expanded .row-toggle {
 .ladder-live-pill {
   margin-left: 0.65ch;
   vertical-align: 1px;
+}
+
+.status-tag {
+  display: inline-block;
+  margin-left: 0.5ch;
+  padding: 0 0.45em;
+  color: rgb(var(--fg-base) / 62%);
+  font-weight: normal;
+  font-size: 0.8em;
+  line-height: 1.45;
+  vertical-align: 1px;
+  border: 1px solid rgb(var(--fg-base) / 22%);
+  border-radius: 3px;
+}
+
+.status-tag.settled {
+  color: var(--hl-string);
+  background-color: color-mix(in oklab, var(--hl-string) 7%, transparent);
+  border-color: color-mix(in oklab, var(--hl-string) 45%, transparent);
 }
 
 .ladder-live-pill.hide {

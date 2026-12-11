@@ -3480,6 +3480,69 @@ describe('/admin dashboard & API', () => {
     expect(html).toContain('.dataset.pending="1"');
     expect(html).toContain('.dataset.pending)');
   });
+
+  test('pins a settled ladder via /api/admin/ladders/pin using slot IDs',
+    async () => {
+      const rby = db.getCurrentLadders().find(l => l.slot === 'rby')!;
+      db.rotateLadder({
+        oldLadderId: rby.id,
+        archivedName: 'RBY (Season 1)',
+        next: {id: 'gen1ou20261201', name: 'RBY (Season 2)'},
+        now: now - 10,
+      });
+      expect(db.isLadderSettled(db.getLadder(rby.id)!)).toBe(true);
+
+      const pinRes = await fetch(`${baseUrl}/api/admin/ladders/pin`, {
+        method: 'POST',
+        headers: {Cookie: cookieFor('scheibo'), 'Content-Type': 'application/json'},
+        body: JSON.stringify({ladderId: rby.id}),
+      });
+      expect(pinRes.status).toBe(200);
+      expect(db.getPinnedLadderId()).toBe(rby.id);
+
+      const html = await (await fetch(`${baseUrl}/admin/`, {
+        headers: {Cookie: cookieFor('scheibo')},
+      })).text();
+      // Primary ladder rows strictly show slot IDs; full season name appears in detail drawer.
+      expect(html).not.toContain('<strong>RBY (Season 1)</strong></a>');
+      expect(html).toContain('<strong>RBY</strong></a>');
+      expect(html).toContain('RBY (Season 1)');
+      // Settled uses neutral/subtle 1px tag; no inline `pinned` or `settling` tags on rows.
+      expect(html).toContain('<span class="status-tag settled">settled</span>');
+      expect(html).toContain('<span class="status-tag">upcoming</span>');
+      expect(html).not.toContain('>pinned</span>');
+      expect(html).not.toContain('>settling</span>');
+      // Non-pinned rows are dimmed with `secondary`.
+      expect(html).toContain('class="ladder-row secondary"');
+      expect(html).toContain(`data-ladder-pin="${rby.id}"`);
+      expect(html).toContain('data-ladder-status-action="archived"');
+      // Pin/Unpin client handler goes through the typed confirmation dialog.
+      expect(html).toContain('Confirm pin');
+      expect(html).toContain('Confirm unpin');
+    });
+
+  test('archives a settling ladder via /api/admin/ladders/:id/status and clears pin', async () => {
+    const rby = db.getCurrentLadders().find(l => l.slot === 'rby')!;
+    db.rotateLadder({
+      oldLadderId: rby.id,
+      archivedName: 'RBY (Season 1)',
+      next: {id: 'gen1ou20261201', name: 'RBY'},
+      now: now - 10,
+    });
+    db.setPinnedLadderId(rby.id, now - 5);
+
+    const res = await fetch(
+      `${baseUrl}/api/admin/ladders/${encodeURIComponent(rby.id)}/status`,
+      {
+        method: 'POST',
+        headers: {Cookie: cookieFor('scheibo'), 'Content-Type': 'application/json'},
+        body: JSON.stringify({status: 'archived'}),
+      }
+    );
+    expect(res.status).toBe(200);
+    expect(db.getLadder(rby.id)!.status).toBe('archived');
+    expect(db.getPinnedLadderId()).toBeUndefined();
+  });
 });
 
 describe('/admin recent wiki edits', () => {

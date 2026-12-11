@@ -1001,6 +1001,69 @@ document.addEventListener('DOMContentLoaded', () => {
   if (laddersTbody) {
     laddersTbody.addEventListener('click', ev => {
       const target = ev.target as Element | null;
+      const pinBtn = target?.closest<HTMLButtonElement>('button[data-ladder-pin]');
+      if (pinBtn) {
+        ev.stopPropagation();
+        const ladderId = pinBtn.dataset.ladderPin || '';
+        const ladderName = pinBtn.dataset.ladderName || ladderId;
+        const isPinned = pinBtn.dataset.pinned === 'true';
+        const expected = ladderId.toLowerCase();
+        openConfirmDialog({
+          title: isPinned
+            ? `Unpin matchmaking (${ladderName})`
+            : `Pin matchmaking to ${ladderName}`,
+          bodyNodes: [makeParagraph(
+            isPinned
+              ? `Unpin matchmaking from ${ladderName} (${ladderId})? ` +
+                'Normal cross-ladder rotation will resume across all active ladders.'
+              : `Pin matchmaking exclusively to ${ladderName} (${ladderId})? ` +
+                'All other ladders will be paused until you unpin or archive this ladder.'
+          )],
+          prompt: `Type ${ladderId} to confirm:`,
+          placeholder: ladderId,
+          submitLabel: isPinned ? 'Confirm unpin' : 'Confirm pin',
+          submitClass: isPinned ? 'btn-sm' : 'btn-sm btn-warn',
+          matchValue: raw => (raw.trim().toLowerCase() === expected ? ladderId : undefined),
+          fallbackError: 'Failed updating matchmaking pin.',
+          onConfirm: async () => {
+            await fmt.postJson('/api/admin/ladders/pin', {ladderId: isPinned ? null : ladderId});
+            window.location.reload();
+          },
+        });
+        return;
+      }
+      const statusBtn = target?.closest<HTMLButtonElement>('button[data-ladder-status-action]');
+      if (statusBtn) {
+        ev.stopPropagation();
+        const nextStatus = statusBtn.dataset.ladderStatusAction || '';
+        const ladderId = statusBtn.dataset.ladderId || '';
+        const ladderName = statusBtn.dataset.ladderName || ladderId;
+        const isArchive = nextStatus === 'archived';
+        const expected = ladderId.toLowerCase();
+        openConfirmDialog({
+          title: isArchive ? `Archive ${ladderName}` : `Activate ${ladderName}`,
+          bodyNodes: [makeParagraph(
+            isArchive
+              ? `Archive ${ladderName} (${ladderId})? All active entries will be retired, ` +
+                'reign clocks closed, and no further matches will be scheduled.'
+              : `Activate ${ladderName} (${ladderId}) for live matchmaking?`
+          )],
+          prompt: `Type ${ladderId} to confirm:`,
+          placeholder: ladderId,
+          submitLabel: isArchive ? 'Confirm archive' : 'Confirm activate',
+          submitClass: isArchive ? 'btn-sm btn-danger' : 'btn-sm',
+          matchValue: raw => (raw.trim().toLowerCase() === expected ? ladderId : undefined),
+          fallbackError: `Failed updating ${ladderName} status.`,
+          onConfirm: async () => {
+            await fmt.postJson(
+              `/api/admin/ladders/${encodeURIComponent(ladderId)}/status`,
+              {status: nextStatus}
+            );
+            window.location.reload();
+          },
+        });
+        return;
+      }
       if (target?.closest('.hp-orbs')) return;
       if (target?.closest('a, button, input, label')) return;
       const row = target?.closest<HTMLTableRowElement>('tr.ladder-row');
