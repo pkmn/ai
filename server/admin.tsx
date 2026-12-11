@@ -1869,9 +1869,9 @@ function renderLadderRows(
       `(${summary.eligibleAgents} eligible)`;
         const hasWait = !anyPinned && mm !== undefined && mm.maxWait > 0;
         const waitRatio = hasWait ? mm.wait / mm.maxWait : 0;
-        const waitCls = mm?.starved || waitRatio >= 0.8
-          ? 'no'
-          : (waitRatio >= 0.5 ? 'warn' : '');
+        const waitCls = !hasWait
+          ? ''
+          : (mm.starved || waitRatio >= 0.8 ? 'no' : (waitRatio >= 0.5 ? 'warn' : ''));
         const nextPair = mm?.next;
         const slotP1Odds = slotP1?.pValue !== undefined
           ? formatSlotP1ChanceOdds(slotP1.pValue)

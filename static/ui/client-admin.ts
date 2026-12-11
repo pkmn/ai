@@ -1138,6 +1138,7 @@ document.addEventListener('DOMContentLoaded', () => {
           const id = curRow.dataset.ladderId || '';
           const isLive = Boolean(activeLadderId && id === activeLadderId);
           curRow.classList.toggle('ladder-live-row', isLive);
+          curRow.classList.toggle('secondary', nextRow.classList.contains('secondary'));
           const curCells = curRow.cells;
           const nextCells = nextRow.cells;
           for (let c = 0; c < curCells.length && c < nextCells.length; c++) {
