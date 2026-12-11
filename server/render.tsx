@@ -832,6 +832,8 @@ function formatHistoryTick(epochSeconds: number, showTime: boolean): string {
 
 export function renderSeasonDividers(opts: {
   earliestBucketByLadder: ReadonlyMap<string, number>;
+  latestBucketByLadder?: ReadonlyMap<string, number>;
+  seasonStartFor?: (ladderId: string) => number | undefined;
   labelFor: (ladderId: string) => string | undefined;
   minBucket: number;
   maxBucket: number;
@@ -843,18 +845,27 @@ export function renderSeasonDividers(opts: {
   mapX: (bucketAt: number) => number;
 }): {lines: util.Child[]; labels: util.Child[]} {
   const {
-    earliestBucketByLadder, labelFor, minBucket, maxBucket,
+    earliestBucketByLadder, latestBucketByLadder, seasonStartFor, labelFor, minBucket, maxBucket,
     xLeft, xRight, lineY1, lineY2, labelY, mapX,
   } = opts;
   const lines: util.Child[] = [];
   const labels: util.Child[] = [];
   if (earliestBucketByLadder.size <= 1) return {lines, labels};
   const orderedSeasons = [...earliestBucketByLadder.entries()].sort((a, b) => a[1] - b[1]);
-  const dividers = orderedSeasons.map(([lid, bAt], idx) => ({
-    lid,
-    bAt,
-    x: idx === 0 ? xLeft : mapX(bAt),
-  }));
+  const dividers = orderedSeasons.map(([lid, bAt], idx) => {
+    if (idx === 0) return {lid, bAt, x: xLeft};
+    // Place the changeover divider at the new ruleset's actual start boundary (when it lies cleanly
+    // between the previous ruleset's end and the new ruleset's first plottable snapshot) so the
+    // initial provisional ramp sits inside the new ruleset's span rather than the old one's.
+    const prevLast = latestBucketByLadder?.get(orderedSeasons[idx - 1][0]);
+    const rawStart = seasonStartFor?.(lid);
+    const dividerBucket = rawStart !== undefined &&
+      rawStart <= bAt &&
+      (prevLast === undefined || rawStart >= prevLast)
+      ? rawStart
+      : bAt;
+    return {lid, bAt: dividerBucket, x: mapX(dividerBucket)};
+  });
   for (let sIdx = 0; sIdx < dividers.length; sIdx++) {
     const {lid, bAt, x} = dividers[sIdx];
     if (sIdx > 0 && bAt > minBucket && bAt < maxBucket) {
@@ -943,6 +954,7 @@ function renderHistorySection(
   const rawSeriesByKey = new Map<number, PlottedPoint[]>();
   const allBucketsSet = new Set<number>();
   const earliestBucketByLadder = new Map<string, number>();
+  const latestBucketByLadder = new Map<string, number>();
 
   for (const item of selected) {
     const e = item.entry;
@@ -1016,6 +1028,10 @@ function renderHistorySection(
       const prevMin = earliestBucketByLadder.get(pt.ladderId);
       if (prevMin === undefined || pt.bucketAt < prevMin) {
         earliestBucketByLadder.set(pt.ladderId, pt.bucketAt);
+      }
+      const prevMax = latestBucketByLadder.get(pt.ladderId);
+      if (prevMax === undefined || pt.bucketAt > prevMax) {
+        latestBucketByLadder.set(pt.ladderId, pt.bucketAt);
       }
     }
     rawSeriesByKey.set(key, pts);
@@ -1357,6 +1373,11 @@ function renderHistorySection(
   const {lines: seasonDividerLines, labels: seasonDividerLabels} = isSlotHistory
     ? renderSeasonDividers({
       earliestBucketByLadder,
+      latestBucketByLadder,
+      seasonStartFor: lid => {
+        const s = seasonById.get(lid);
+        return s ? snapshotBucketAt(s.createdAt) : undefined;
+      },
       labelFor: lid => seasonById.get(lid)?.name,
       minBucket,
       maxBucket,

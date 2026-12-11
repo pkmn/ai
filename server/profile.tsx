@@ -565,6 +565,7 @@ function renderVersionsLineageSvg(
   const allBucketsSet = new Set<number>();
   const rawPtsBySeries = new Map<string, LineagePoint[]>();
   const earliestBucketByLadder = new Map<string, number>();
+  const latestBucketByLadder = new Map<string, number>();
 
   for (const e of entriesChron) {
     const sk = seriesKeyFor(e.ladderId, e.versionId);
@@ -607,6 +608,10 @@ function renderVersionsLineageSvg(
       const prevMin = earliestBucketByLadder.get(e.ladderId);
       if (prevMin === undefined || pt.bucketAt < prevMin) {
         earliestBucketByLadder.set(e.ladderId, pt.bucketAt);
+      }
+      const prevMax = latestBucketByLadder.get(e.ladderId);
+      if (prevMax === undefined || pt.bucketAt > prevMax) {
+        latestBucketByLadder.set(e.ladderId, pt.bucketAt);
       }
     }
     rawPtsBySeries.set(sk, pts);
@@ -678,6 +683,11 @@ function renderVersionsLineageSvg(
   const {lines: seasonDividerLines, labels: seasonDividerLabels} = isMultiSeason
     ? render.renderSeasonDividers({
       earliestBucketByLadder,
+      latestBucketByLadder,
+      seasonStartFor: lid => {
+        const s = seasonMeta?.get(lid);
+        return s ? snapshotBucketAt(s.createdAt) : undefined;
+      },
       labelFor: lid => seasonMeta?.get(lid)?.name,
       minBucket,
       maxBucket,
