@@ -8727,6 +8727,65 @@ describe('context-aware profile ladder deep links', () => {
     });
   });
 
+  test('resets live streaks across ruleset boundaries when unplayed in new ruleset', async () => {
+    await withRotatedSettlingLadder(async ({db: d, h: h2, rbyId, now}) => {
+      const alpha = d.getAgentBySlug('alpha')!;
+      const alphaVer = d.getAgentLadderProfileEntries(alpha.id, rbyId)[0];
+      const newRby = d.getCurrentLadders().find(l => l.slot === 'rby')!;
+      d.db.prepare(`
+        INSERT OR REPLACE INTO agent_ladder_stats (
+          ladder_id, agent_id, best_rank, max_elo, max_elo_se,
+          current_win_streak, max_win_streak, current_unbeaten_streak, max_unbeaten_streak,
+          top1_max_streak_seconds, top1_total_seconds
+        ) VALUES (?, ?, 1, 1680, 20, 7, 7, 9, 9, 86400, 86400)
+      `).run(rbyId, alpha.id);
+      d.setLadderStatus(rbyId, 'archived', now - 3600);
+      d.db.prepare("UPDATE ladders SET status = 'active' WHERE id = ?").run(newRby.id);
+      // Alpha is registered on the new ruleset with 0 matches played so far.
+      d.db.prepare(`
+        INSERT INTO ladder_entries (
+          ladder_id, version_id, role, is_anchor, elo, se, gxe, matches
+        ) VALUES (?, ?, 'champion', 0, 1500, 350, 50, 0)
+      `).run(newRby.id, alphaVer.versionId);
+
+      const profileHtml = await h2.getText('/projects/alpha/');
+      // Live streaks row is all '—', while Longest row keeps 9 unbeaten and 7 wins from Season 1.
+      expect(profileHtml).toMatch(
+        /<strong>Current<\/strong><\/td>(?:<td class="num"><span class="muted">—<\/span><\/td>){4}/
+      );
+      expect(profileHtml).toMatch(
+        /<strong>Longest<\/strong><\/td><td class="num">9<\/td><td class="num">0<\/td><td class="num">7<\/td>/
+      );
+      expect(profileHtml).toContain('1.0d');
+    });
+  });
+
+  test('scopes live precision projections to active ruleset rows only', async () => {
+    await withRotatedSettlingLadder(async ({db: d, h: h2, rbyId, now}) => {
+      const alpha = d.getAgentBySlug('alpha')!;
+      const beta = d.getAgentBySlug('beta')!;
+      const alphaVer = d.getAgentLadderProfileEntries(alpha.id, rbyId)[0];
+      const betaVer = d.getAgentLadderProfileEntries(beta.id, rbyId)[0];
+      const newRby = d.getCurrentLadders().find(l => l.slot === 'rby')!;
+      d.setLadderStatus(rbyId, 'archived', now - 3600);
+      d.db.prepare("UPDATE ladders SET status = 'active' WHERE id = ?").run(newRby.id);
+      d.db.prepare(`
+        INSERT INTO ladder_entries (
+          ladder_id, version_id, role, is_anchor, elo, se, gxe, matches, ww
+        ) VALUES (?, ?, 'champion', 0, 1520, 120, 52, 2, 2)
+      `).run(newRby.id, alphaVer.versionId);
+      d.db.prepare(`
+        INSERT INTO ladder_entries (
+          ladder_id, version_id, role, is_anchor, elo, se, gxe, matches, ll
+        ) VALUES (?, ?, 'champion', 1, 1500, 120, 50, 2, 2)
+      `).run(newRby.id, betaVer.versionId);
+
+      const profileHtml = await h2.getText('/projects/alpha/');
+      const precisionGrids = profileHtml.match(/class="battle-detail-grid precision-grid"/g) ?? [];
+      expect(precisionGrids).toHaveLength(1);
+    });
+  });
+
   test('renders neutral guard-tag badges for guarded matchmaking pairs', () => {
     const basePair: ratings.ScoredPair = {
       agentI: 0,

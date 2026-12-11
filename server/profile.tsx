@@ -420,12 +420,16 @@ function buildVersionDynamicStats(
   };
 }
 
+function projectionKey(ladderId: string, versionId: number): string {
+  return `${ladderId}:${versionId}`;
+}
+
 function buildAllVersionsDynamicStats(
   entries: db.AgentLadderProfileEntry[],
   familyStats: db.AgentLadderStatsRow | undefined,
   adjacentLos: ReadonlyMap<number, number>,
   ladder: LadderLink,
-  projections?: ReadonlyMap<number, ratings.EloPrecisionProjection>
+  projections?: ReadonlyMap<string, ratings.EloPrecisionProjection>
 ): VersionDynamicStats {
   const activeEntries = entries
     .filter(e => e.role === 'champion' || e.role === 'challenger')
@@ -435,7 +439,7 @@ function buildAllVersionsDynamicStats(
     rep,
     adjacentLos,
     ladder,
-    projections?.get(rep.versionId)
+    projections?.get(projectionKey(rep.ladderId, rep.versionId))
   );
 
   const totals: render.MatchRecordCounts = {ww: 0, wt: 0, split: 0, tl: 0, ll: 0};
@@ -849,7 +853,7 @@ function renderVersionsPane(opts: {
   isDefault: boolean;
   entriesDesc: db.AgentLadderProfileEntry[];
   snapshots: db.LadderSnapshotHistoryRow[];
-  projections: ReadonlyMap<number, ratings.EloPrecisionProjection>;
+  projections: ReadonlyMap<string, ratings.EloPrecisionProjection>;
   nowSec: number;
   archivedAt?: number;
   seasonMeta?: ReadonlyMap<string, {name: string; archivedAt?: number}>;
@@ -999,7 +1003,9 @@ function renderVersionsPane(opts: {
             ...tenureParts,
           ];
 
-          const proj = projections.get(e.versionId);
+          const proj = isRetired || rowArchivedAt !== undefined
+            ? undefined
+            : projections.get(projectionKey(e.ladderId, e.versionId));
           const customDefaultCi = proj
             ? Math.min(350, Math.max(5, Math.floor((proj.ci95 - 1) / 5) * 5))
             : 30;
@@ -2163,7 +2169,7 @@ function buildLadderProfileBundle(opts: {
   const getLadderParams = () =>
     (cachedLadderParams ??= ratings.estimateIndexedParams(allEntries, loadAllPairs()));
 
-  const projections = new Map<number, ratings.EloPrecisionProjection>();
+  const projections = new Map<string, ratings.EloPrecisionProjection>();
   if (l.status === 'active' || l.status === 'settling') {
     const activeNonAnchor = agentEntries.filter(
       e => (e.role === 'champion' || e.role === 'challenger') && !e.isAnchor
@@ -2181,7 +2187,7 @@ function buildLadderProfileBundle(opts: {
       }).get(l.id);
       for (const e of activeNonAnchor) {
         projections.set(
-          e.versionId,
+          projectionKey(l.id, e.versionId),
           projected?.get(e.versionId) ?? ratings.projectEloPrecision({
             matches: e.matches,
             se: e.se,
@@ -2230,7 +2236,7 @@ function buildLadderProfileBundle(opts: {
       e,
       adjacentLos,
       ladderLink,
-      projections.get(e.versionId)
+      projections.get(projectionKey(e.ladderId, e.versionId))
     );
     reign[e.version] = buildReignRowsHtml(
       {
@@ -2313,37 +2319,31 @@ function mergeAgentLadderStatsAcrossSeasons(
 ): db.AgentLadderStatsRow | undefined {
   const present = perSeasonStats.filter((s): s is db.AgentLadderStatsRow => s !== undefined);
   if (present.length === 0) return undefined;
-  const first = present[0];
+  // Live W/U/S/L streaks and ongoing Top-K reign clocks belong strictly to the current ruleset
+  // (`perSeasonStats[0]`) and reset across ruleset boundaries; only cumulative reign totals and
+  // all-time slot highs carry over from archived rulesets.
+  const current = perSeasonStats[0];
   const merged: db.AgentLadderStatsRow = {
     agentId,
-    currentWinStreak: first.currentWinStreak,
-    currentLossStreak: first.currentLossStreak,
-    maxWinStreak: first.maxWinStreak,
-    maxLossStreak: first.maxLossStreak,
-    currentUnbeatenStreak: first.currentUnbeatenStreak,
-    currentWinlessStreak: first.currentWinlessStreak,
-    maxUnbeatenStreak: first.maxUnbeatenStreak,
-    maxWinlessStreak: first.maxWinlessStreak,
-    top1EnteredAt: first.top1EnteredAt,
-    top1MaxStreakSeconds: first.top1MaxStreakSeconds,
-    top1TotalSeconds: first.top1TotalSeconds,
-    top10EnteredAt: first.top10EnteredAt,
-    top10MaxStreakSeconds: first.top10MaxStreakSeconds,
-    top10TotalSeconds: first.top10TotalSeconds,
-    top100EnteredAt: first.top100EnteredAt,
-    top100MaxStreakSeconds: first.top100MaxStreakSeconds,
-    top100TotalSeconds: first.top100TotalSeconds,
-    bestRank: first.bestRank,
-    bestRankAt: first.bestRankAt,
-    maxElo: first.maxElo,
-    maxEloSe: first.maxEloSe,
-    maxEloAt: first.maxEloAt,
-    maxEloVersionId: first.maxEloVersionId,
-    maxGxe: first.maxGxe,
-    maxGxeAt: first.maxGxeAt,
+    currentWinStreak: current?.currentWinStreak ?? 0,
+    currentLossStreak: current?.currentLossStreak ?? 0,
+    maxWinStreak: 0,
+    maxLossStreak: 0,
+    currentUnbeatenStreak: current?.currentUnbeatenStreak ?? 0,
+    currentWinlessStreak: current?.currentWinlessStreak ?? 0,
+    maxUnbeatenStreak: 0,
+    maxWinlessStreak: 0,
+    top1EnteredAt: current?.top1EnteredAt,
+    top1MaxStreakSeconds: 0,
+    top1TotalSeconds: 0,
+    top10EnteredAt: current?.top10EnteredAt,
+    top10MaxStreakSeconds: 0,
+    top10TotalSeconds: 0,
+    top100EnteredAt: current?.top100EnteredAt,
+    top100MaxStreakSeconds: 0,
+    top100TotalSeconds: 0,
   };
-  for (let i = 1; i < present.length; i++) {
-    const s = present[i];
+  for (const s of present) {
     if (
       s.bestRank !== undefined &&
       (merged.bestRank === undefined || s.bestRank < merged.bestRank)
@@ -2365,15 +2365,6 @@ function mergeAgentLadderStatsAcrossSeasons(
     merged.maxLossStreak = Math.max(merged.maxLossStreak, s.maxLossStreak);
     merged.maxUnbeatenStreak = Math.max(merged.maxUnbeatenStreak, s.maxUnbeatenStreak);
     merged.maxWinlessStreak = Math.max(merged.maxWinlessStreak, s.maxWinlessStreak);
-    if (merged.top1EnteredAt === undefined && s.top1EnteredAt !== undefined) {
-      merged.top1EnteredAt = s.top1EnteredAt;
-    }
-    if (merged.top10EnteredAt === undefined && s.top10EnteredAt !== undefined) {
-      merged.top10EnteredAt = s.top10EnteredAt;
-    }
-    if (merged.top100EnteredAt === undefined && s.top100EnteredAt !== undefined) {
-      merged.top100EnteredAt = s.top100EnteredAt;
-    }
     merged.top1MaxStreakSeconds = Math.max(merged.top1MaxStreakSeconds, s.top1MaxStreakSeconds);
     merged.top1TotalSeconds += s.top1TotalSeconds;
     merged.top10MaxStreakSeconds = Math.max(merged.top10MaxStreakSeconds, s.top10MaxStreakSeconds);
@@ -2622,19 +2613,25 @@ function buildSlotProfileBundle(opts: {
   const resolveHref = (slug: string, name: string) =>
     render.resolveAgentHref(ladderLinks, slug, name);
 
-  const projections = new Map<number, ratings.EloPrecisionProjection>();
+  const projections = new Map<string, ratings.EloPrecisionProjection>();
+  const currentSeason = perSeasonData[0];
   if (primaryLadder.status === 'active' || primaryLadder.status === 'settling') {
-    const activeNonAnchor = primarySeason.agentEntries.filter(
+    const activeNonAnchor = currentSeason.agentEntries.filter(
       e => (e.role === 'champion' || e.role === 'challenger') && !e.isAnchor
     );
     if (activeNonAnchor.length > 0) {
+      const preloaded = new Map([[primaryLadder.id, {
+        entries: currentSeason.allEntries,
+        pairs: db.getPairAggregatesForLadder(primaryLadder.id),
+      }]]);
       const projected = arena.projectArenaLadderPrecision(db, {
         targetLadderIds: new Set([primaryLadder.id]),
         nowSeconds: nowSec,
+        preloaded,
       }).get(primaryLadder.id);
       for (const e of activeNonAnchor) {
         projections.set(
-          e.versionId,
+          projectionKey(primaryLadder.id, e.versionId),
           projected?.get(e.versionId) ?? ratings.projectEloPrecision({
             matches: e.matches,
             se: e.se,
@@ -2707,7 +2704,7 @@ function buildSlotProfileBundle(opts: {
       latest,
       primaryAdjacentLos,
       ladderLink,
-      projections.get(latest.versionId)
+      projections.get(projectionKey(latest.ladderId, latest.versionId))
     );
     const totalW = totals.ww + totals.wt;
     const totalL = totals.ll + totals.tl;
@@ -2736,12 +2733,13 @@ function buildSlotProfileBundle(opts: {
     );
   }
 
+  const poolSeason = currentSeason.agentEntries.length > 0 ? currentSeason : primarySeason;
   const pool = arenaStats.computeProfilePoolSections({
     db,
     agent,
-    ladder: primaryLadder,
-    entries: primarySeason.allEntries,
-    agentEntries: primarySeason.agentEntries,
+    ladder: poolSeason.ladder,
+    entries: poolSeason.allEntries,
+    agentEntries: poolSeason.agentEntries,
     resolveHref,
     nowSeconds: nowSec,
   });
