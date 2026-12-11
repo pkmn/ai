@@ -4292,7 +4292,12 @@ export function register(app: polka.Polka, options: Options): Handle {
     let body: Record<string, unknown>;
     try {
       const raw = await util.readBody(req, MAX_ADMIN_BODY_BYTES, 'Admin payload too large.');
-      body = (raw.trim() ? JSON.parse(raw) : {}) as Record<string, unknown>;
+      const parsed: unknown = raw.trim() ? JSON.parse(raw) : {};
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        sendJson(res, 400, {error: 'Expected JSON object body.'});
+        return;
+      }
+      body = parsed as Record<string, unknown>;
     } catch (err: any) {
       sendJson(res, err?.status ?? 400, {error: err?.message || 'Malformed JSON body.'});
       return;
@@ -4324,7 +4329,12 @@ export function register(app: polka.Polka, options: Options): Handle {
     let body: Record<string, unknown>;
     try {
       const raw = await util.readBody(req, MAX_ADMIN_BODY_BYTES, 'Admin payload too large.');
-      body = (raw.trim() ? JSON.parse(raw) : {}) as Record<string, unknown>;
+      const parsed: unknown = raw.trim() ? JSON.parse(raw) : {};
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        sendJson(res, 400, {error: 'Expected JSON object body.'});
+        return;
+      }
+      body = parsed as Record<string, unknown>;
     } catch (err: any) {
       sendJson(res, err?.status ?? 400, {error: err?.message || 'Malformed JSON body.'});
       return;
