@@ -1706,7 +1706,9 @@ function computeLadderAgentRecords(opts: {
     const peakElo = fam?.maxElo !== undefined ? Math.round(fam.maxElo) : undefined;
     const peakEloCi = fam?.maxEloSe !== undefined ? Math.round(1.96 * fam.maxEloSe) : undefined;
     const maxUnbeatenStreak = fam?.maxUnbeatenStreak ?? 0;
-    const currentUnbeatenStreak = fam?.currentUnbeatenStreak ?? 0;
+    const currentUnbeatenStreak = ladder.status === 'archived'
+      ? 0
+      : (fam?.currentUnbeatenStreak ?? 0);
     const maxWinStreak = fam?.maxWinStreak ?? 0;
     const maxWinlessStreak = fam?.maxWinlessStreak ?? 0;
     const maxLossStreak = fam?.maxLossStreak ?? 0;
@@ -1937,6 +1939,46 @@ function aggregateArenaAgentRecords(
   );
 }
 
+function mergeClassifiedVersion(
+  entriesMap: Map<number, db.LeaderboardEntryView>,
+  clsMap: Map<number, arena.ClassifiedLadderEntry>,
+  cls: arena.ClassifiedLadderEntry
+) {
+  const e = cls.entry;
+  const prevCls = clsMap.get(e.versionId);
+  const prev = prevCls?.entry;
+  const better = !prevCls ||
+    (cls.isEffectiveActive && !prevCls.isEffectiveActive) ||
+    (cls.isEffectiveActive === prevCls.isEffectiveActive && (
+      (e.matches > 0 && prev!.matches === 0) ||
+      ((e.matches > 0) === (prev!.matches > 0) && (
+        (isEntryRanked(e) && !isEntryRanked(prev!)) ||
+        (isEntryRanked(e) === isEntryRanked(prev!) && (
+          e.elo > prev!.elo || (e.elo === prev!.elo && e.se < prev!.se)
+        ))
+      ))
+    ));
+  if (better) entriesMap.set(e.versionId, e);
+  if (!prevCls) {
+    clsMap.set(e.versionId, cls);
+  } else if (cls.isEffectiveActive && prevCls.isEffectiveActive) {
+    const isSecondaryActive = prevCls.isSecondaryActive && cls.isSecondaryActive;
+    const isProvisional = prevCls.isProvisional && cls.isProvisional;
+    clsMap.set(e.versionId, {
+      entry: better ? e : prevCls.entry,
+      isEffectiveActive: true,
+      isRetired: false,
+      isProvisional,
+      isBestActive: !isSecondaryActive,
+      isBestOverall: prevCls.isBestOverall || cls.isBestOverall,
+      isSecondaryActive,
+      isRankedPrimary: prevCls.isRankedPrimary || cls.isRankedPrimary,
+    });
+  } else if (better) {
+    clsMap.set(e.versionId, cls);
+  }
+}
+
 export function computeArena(opts: {
   db: db.Database;
   resolveHref?: AgentHrefResolver;
@@ -1970,45 +2012,6 @@ export function computeArena(opts: {
   const classifiedByLadder = new Map<string, Map<number, arena.ClassifiedLadderEntry>>();
   const allEntriesByVersion = new Map<number, db.LeaderboardEntryView>();
   const allClassifiedByVersion = new Map<number, arena.ClassifiedLadderEntry>();
-  const mergeClassifiedVersion = (
-    entriesMap: Map<number, db.LeaderboardEntryView>,
-    clsMap: Map<number, arena.ClassifiedLadderEntry>,
-    cls: arena.ClassifiedLadderEntry
-  ) => {
-    const e = cls.entry;
-    const prevCls = clsMap.get(e.versionId);
-    const prev = prevCls?.entry;
-    const better = !prevCls ||
-      (cls.isEffectiveActive && !prevCls.isEffectiveActive) ||
-      (cls.isEffectiveActive === prevCls.isEffectiveActive && (
-        (e.matches > 0 && prev!.matches === 0) ||
-        ((e.matches > 0) === (prev!.matches > 0) && (
-          (isEntryRanked(e) && !isEntryRanked(prev!)) ||
-          (isEntryRanked(e) === isEntryRanked(prev!) && (
-            e.elo > prev!.elo || (e.elo === prev!.elo && e.se < prev!.se)
-          ))
-        ))
-      ));
-    if (better) entriesMap.set(e.versionId, e);
-    if (!prevCls) {
-      clsMap.set(e.versionId, cls);
-    } else if (cls.isEffectiveActive && prevCls.isEffectiveActive) {
-      const isSecondaryActive = prevCls.isSecondaryActive && cls.isSecondaryActive;
-      const isProvisional = prevCls.isProvisional && cls.isProvisional;
-      clsMap.set(e.versionId, {
-        entry: better ? e : prevCls.entry,
-        isEffectiveActive: true,
-        isRetired: false,
-        isProvisional,
-        isBestActive: !isSecondaryActive,
-        isBestOverall: prevCls.isBestOverall || cls.isBestOverall,
-        isSecondaryActive,
-        isRankedPrimary: prevCls.isRankedPrimary || cls.isRankedPrimary,
-      });
-    } else if (better) {
-      clsMap.set(e.versionId, cls);
-    }
-  };
   for (const l of allLadders) {
     ladderById.set(l.id, l);
     matchesByLadder.set(l.id, []);
@@ -2299,10 +2302,7 @@ export function computeLadder(opts: {
       slotEntriesByLadder.set(season.id, sEntryMap);
       slotLadderById.set(season.id, season);
       for (const cls of sClsList) {
-        if (!slotClsMap.has(cls.entry.versionId) || season.id === ladder.id) {
-          slotEntryMap.set(cls.entry.versionId, cls.entry);
-          slotClsMap.set(cls.entry.versionId, cls);
-        }
+        mergeClassifiedVersion(slotEntryMap, slotClsMap, cls);
       }
       perSeasonRecords.push({
         ladder: season,

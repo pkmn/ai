@@ -2516,7 +2516,14 @@ function buildSlotProfileBundle(opts: {
       }
     }
 
-    for (const p of s.pairs) {
+    // Sort pairs newest-version-first within each season so cross-ruleset H2H metadata (version,
+    // Elo, streak) deterministically reflects the latest matchup rather than SQLite scan order.
+    const sortedPairs = [...s.pairs].sort(
+      (a, b) =>
+        Math.max(b.lowVersionId, b.highVersionId) - Math.max(a.lowVersionId, a.highVersionId) ||
+        Math.min(b.lowVersionId, b.highVersionId) - Math.min(a.lowVersionId, a.highVersionId)
+    );
+    for (const p of sortedPairs) {
       const count = p.ww + p.wt + p.split + p.tl + p.ll;
       if (count <= 0) continue;
       const low = verById.get(p.lowVersionId);
