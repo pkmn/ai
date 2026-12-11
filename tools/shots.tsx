@@ -22,6 +22,7 @@ import {Browser, BrowserContext, Frame, Page, Request, Route, chromium} from 'pl
 import polka from 'polka';
 
 import {Database} from '../db';
+import * as dbMatches from '../db/matches';
 import * as account from '../server/account';
 import * as admin from '../server/admin';
 import * as arena from '../server/arena';
@@ -168,56 +169,97 @@ function setupRotatedSeasons(
   return withSavepoint(
     fixture,
     raw => {
-      const isNextUpcoming = mode === 'rotating' || mode === 'settling' || mode === 'settled';
+      const isNextUpcoming = mode !== 'archived';
       const nextStatus = isNextUpcoming ? 'upcoming' : 'active';
+      const regMcArchivedAt = NOW_SECONDS - 86400 * 3;
+      const regMdCreatedAt = isNextUpcoming ? NOW_SECONDS - 600 : regMcArchivedAt + 3600;
       raw.prepare(
         `INSERT INTO ladders (
           id, slot, name, format, version, team, status, min, teams, created_at
         ) VALUES (?, 'vgc', 'Reg M-D', 'gen9championsvgc2026regmd', '0.11.0', 'pools', ?,
           4, 20, ?)`
-      ).run('gen9championsvgc2026regmd', nextStatus, NOW_SECONDS - 600);
+      ).run('gen9championsvgc2026regmd', nextStatus, regMdCreatedAt);
       if (isNextUpcoming) {
         raw.prepare(
           `INSERT INTO ladder_entries (
-            ladder_id, version_id, role, is_anchor, elo, se, gxe, matches
+            ladder_id, version_id, role, is_anchor, started_at, elo, se, gxe, matches
           )
           SELECT
-            'gen9championsvgc2026regmd', version_id, 'champion', 0, 1500, 350, 50, 0
+            'gen9championsvgc2026regmd', version_id, 'champion', 0, ?, 1500, 350, 50, 0
           FROM ladder_entries
           WHERE ladder_id = ? AND role = 'champion'
           ORDER BY elo DESC
           LIMIT 2`
-        ).run(VGC_LADDER_ID);
+        ).run(regMdCreatedAt, VGC_LADDER_ID);
       } else {
+        // Seed top 4 entrants into Reg M-D with real matches so Standings, Matchups, History,
+        // and Profile Versions lineage are all mathematically consistent after the changeover.
         raw.prepare(
           `INSERT INTO ladder_entries (
-            ladder_id, version_id, role, is_anchor, retired_at, elo, se, gxe,
-            rank_current, rank_min, rank_max, matches, ww, wt, split, tl, ll,
-            current_win_streak, current_loss_streak, max_win_streak, max_loss_streak,
-            current_unbeaten_streak, current_winless_streak, max_unbeaten_streak,
-            max_winless_streak,
-            best_rank, best_rank_at, max_elo, max_elo_se, max_elo_at,
-            max_gxe, max_gxe_at, top1_entered_at, top1_max_streak_seconds, top1_total_seconds,
-            top10_entered_at, top10_max_streak_seconds, top10_total_seconds,
-            top100_entered_at, top100_max_streak_seconds, top100_total_seconds,
-            mean_init_millis, mean_team_preview_millis, team_preview_matches,
-            mean_turn_millis, mean_ram, peak_ram, ranked_at
+            ladder_id, version_id, role, is_anchor, started_at, elo, se, gxe, matches
           )
           SELECT
-            'gen9championsvgc2026regmd', version_id, role, is_anchor, retired_at, elo, se, gxe,
-            rank_current, rank_min, rank_max, matches, ww, wt, split, tl, ll,
-            current_win_streak, current_loss_streak, max_win_streak, max_loss_streak,
-            current_unbeaten_streak, current_winless_streak, max_unbeaten_streak,
-            max_winless_streak,
-            best_rank, best_rank_at, max_elo, max_elo_se, max_elo_at,
-            max_gxe, max_gxe_at, top1_entered_at, top1_max_streak_seconds, top1_total_seconds,
-            top10_entered_at, top10_max_streak_seconds, top10_total_seconds,
-            top100_entered_at, top100_max_streak_seconds, top100_total_seconds,
-            mean_init_millis, mean_team_preview_millis, team_preview_matches,
-            mean_turn_millis, mean_ram, peak_ram, ranked_at
+            'gen9championsvgc2026regmd', version_id, 'champion', is_anchor, ?, 1500, 350, 50, 0
           FROM ladder_entries
-          WHERE ladder_id = ?`
-        ).run(VGC_LADDER_ID);
+          WHERE ladder_id = ? AND role = 'champion'
+          ORDER BY is_anchor DESC, elo DESC
+          LIMIT 4`
+        ).run(regMdCreatedAt, VGC_LADDER_ID);
+        const regMdEntries = raw.prepare(
+          `SELECT version_id FROM ladder_entries
+           WHERE ladder_id = 'gen9championsvgc2026regmd'
+           ORDER BY is_anchor DESC, version_id ASC`
+        ).all() as Array<{version_id: number}>;
+        const vIds = regMdEntries.map(r => r.version_id);
+        if (vIds.length >= 4) {
+          const schedule: Array<[number, number, 'W' | 'L' | 'T', 'W' | 'L' | 'T', number]> = [
+            [vIds[1], vIds[0], 'W', 'W', regMdCreatedAt + 3600 * 6],
+            [vIds[2], vIds[3], 'W', 'L', regMdCreatedAt + 3600 * 14],
+            [vIds[1], vIds[2], 'W', 'W', regMdCreatedAt + 3600 * 24],
+            [vIds[3], vIds[0], 'W', 'W', regMdCreatedAt + 3600 * 32],
+            [vIds[1], vIds[3], 'W', 'L', regMdCreatedAt + 3600 * 44],
+            [vIds[2], vIds[0], 'W', 'W', regMdCreatedAt + 3600 * 54],
+            [vIds[1], vIds[0], 'W', 'W', regMdCreatedAt + 3600 * 62],
+            [vIds[2], vIds[3], 'W', 'W', NOW_SECONDS - 3600],
+          ];
+          for (let i = 0; i < schedule.length; i++) {
+            const [p1VersionId, p2VersionId, g1, g2, completedAt] = schedule[i];
+            const category = g1 === 'W' && g2 === 'W'
+              ? 'WW'
+              : g1 === 'L' && g2 === 'L'
+                ? 'LL'
+                : 'WL';
+            dbMatches.recordCompletedMatch(raw, fn => fn(), {
+              match: {
+                id: `regmd-shot-${String(i + 1).padStart(4, '0')}`,
+                ladderId: 'gen9championsvgc2026regmd',
+                p1VersionId,
+                p2VersionId,
+                seed: `1,2,3,${900 + i}`,
+                game1Outcome: g1,
+                game2Outcome: g2,
+                category,
+                game1Turns: 8 + (i % 5),
+                game2Turns: 9 + (i % 4),
+                game1EndReason: 'win',
+                game2EndReason: 'win',
+                p1Game1PeakRam: 780,
+                p1Game2PeakRam: 810,
+                p2Game1PeakRam: 720,
+                p2Game2PeakRam: 740,
+                p1Game1BankSeconds: 410,
+                p1Game2BankSeconds: 405,
+                p2Game1BankSeconds: 415,
+                p2Game2BankSeconds: 400,
+                p1Game1MeanTurnMillis: 260,
+                p1Game2MeanTurnMillis: 280,
+                p2Game1MeanTurnMillis: 240,
+                p2Game2MeanTurnMillis: 255,
+                completedAt,
+              },
+            });
+          }
+        }
       }
 
       if (mode === 'both') {
@@ -263,13 +305,16 @@ function setupRotatedSeasons(
         `UPDATE ladders
          SET name = 'Reg M-C', status = ?, archived_at = ?
          WHERE id = ?`
-      ).run(targetStatus, mode === 'archived' ? NOW_SECONDS - 3600 : null, VGC_LADDER_ID);
+      ).run(targetStatus, mode === 'archived' ? regMcArchivedAt : null, VGC_LADDER_ID);
       if (mode === 'archived') {
         raw.prepare(
           `UPDATE ladder_entries
            SET role = 'retired', retired_at = ?
            WHERE ladder_id = ? AND role IN ('champion', 'challenger')`
-        ).run(NOW_SECONDS - 3600, VGC_LADDER_ID);
+        ).run(regMcArchivedAt, VGC_LADDER_ID);
+        raw.prepare(
+          'DELETE FROM rating_snapshots WHERE ladder_id = ? AND bucket_at > ?'
+        ).run(VGC_LADDER_ID, regMcArchivedAt);
       } else if (mode === 'settled') {
         raw.prepare(
           `UPDATE ladder_entries
