@@ -5478,7 +5478,21 @@ describe('JSON route parity & retired pool archives', () => {
     expect(historyChart.computeScaledElo(1500, 2000, false)).toBe(1500);
   });
 
-  test('computeScaledGxe switches to PS RD 130 with piecewise rpr mapping when shifted', () => {
+  test('historyChart constants stay in parity with server/ratings', () => {
+    expect(historyChart.GXE_PRIOR_RD).toBe(ratings.GXE_PRIOR_ELO_STD);
+    expect(historyChart.GXE_C).toBe(ratings.GXE_C);
+    expect(historyChart.RANKED_MAX_SE).toBe(ratings.RANKED_MAX_SE);
+  });
+
+  test('clampAnchorElo clamps bounds, rounds integers, or falls back to 1500', () => {
+    expect(historyChart.clampAnchorElo(NaN)).toBe(1500);
+    expect(historyChart.clampAnchorElo(Infinity)).toBe(1500);
+    expect(historyChart.clampAnchorElo(500)).toBe(1000);
+    expect(historyChart.clampAnchorElo(9999)).toBe(3500);
+    expect(historyChart.clampAnchorElo(1612.6)).toBe(1613);
+  });
+
+  test('computeScaledGxe converts shifted ratings onto PS RD 130 scale', () => {
     const randRef: historyChart.PsLadderReference = {
       format: 'gen9randombattle', elo: 2427, rpr: 1964, gxe: 92.1, username: 'CinccinoNew',
     };
@@ -5489,9 +5503,12 @@ describe('JSON route parity & retired pool archives', () => {
     expect(mid).toBeGreaterThan(70);
     expect(mid).toBeLessThan(85);
     expect(historyChart.computeScaledGxe(1500, 30, randRef.elo, randRef, false)).toBe(50);
+  });
 
-    // Low-Elo PS formats (`gen1ou`, slope > 1) cap extrapolation slope at 1 above `psRef.elo`
-    // and map 1:1 below 1500, while high-Elo formats (`gen9randombattle`, slope < 1) keep slope.
+  test('computePsAnchorRpr caps extrapolation slope at 1 above psRef.elo', () => {
+    const randRef: historyChart.PsLadderReference = {
+      format: 'gen9randombattle', elo: 2427, rpr: 1964, gxe: 92.1, username: 'CinccinoNew',
+    };
     const rbyRef: historyChart.PsLadderReference = {
       format: 'gen1ou', elo: 1612, rpr: 1786, gxe: 81.9, username: 'SpaceHunterX',
     };
@@ -5512,7 +5529,36 @@ describe('JSON route parity & retired pool archives', () => {
     expect(historyChart.computeScaledGxe(1500, 30, 1700, lowRprRef)).toBeGreaterThan(50);
   });
 
-  test('renders inline anchor Elo input only on ladders with an anchor entry', async () => {
+  test('historyChart.renderNode draws an off-tick dashed anchor gridline for non-100 anchors', () => {
+    const spec: historyChart.Spec = {
+      ladderId: 'gen1ou20261109',
+      mode: 'active',
+      ariaLabel: 'RBY History',
+      minBucket: 1_760_000_000,
+      maxBucket: 1_760_086_400,
+      nowBucket: 1_760_086_400,
+      allBuckets: [1_760_000_000, 1_760_086_400],
+      showTime: false,
+      isArchived: false,
+      stitchByAgent: false,
+      series: [{
+        displayName: 'Alpha',
+        versionSuffix: '',
+        color: '#2563eb',
+        bold: true,
+        retired: false,
+        points: [
+          {bucketAt: 1_760_000_000, elo: 1500, se: 25, provisional: false},
+          {bucketAt: 1_760_086_400, elo: 1620, se: 20, provisional: false},
+        ],
+      }],
+    };
+    const svg = String(historyChart.renderNode(spec, 1612));
+    expect(svg).toContain('stroke-dasharray="3,3"');
+    expect(svg).toContain('Alpha (1732)');
+  });
+
+  const setupAnchorLadderHarness = async () => {
     const dayStart = Math.floor(Date.UTC(2026, 10, 28, 0) / 1000);
     const scaleDb = new Database(':memory:', {now: dayStart + 8 * 3600});
     scaleDb.syncLadders(undefined, dayStart);
@@ -5533,16 +5579,27 @@ describe('JSON route parity & retired pool archives', () => {
       publicDir: tmpPublic,
       now: dayStart + 8 * 3600,
     });
-    try {
-      // Without a cached `ps_ladders` snapshot, the anchor input renders cleanly with Arena 1500.
-      const uncachedHtml = await h.getText('/arena/ladders/rby/');
-      expect(uncachedHtml).toContain('id="anchor-elo"');
-      expect(uncachedHtml).toContain('id="anchor-elo-menu"');
-      expect(uncachedHtml).toContain('data-anchor-preset="1500"');
-      expect(uncachedHtml).not.toContain('PS #1');
-      expect(uncachedHtml).toContain('id="ladder-history-data"');
+    return {dayStart, scaleDb, h};
+  };
 
-      // Once `ps_ladders` is populated, the `PS #1` preset appears with the cached Elo & tooltip.
+  test('renders inline anchor Elo input with Arena 1500 preset before PS sync', async () => {
+    const {scaleDb, h} = await setupAnchorLadderHarness();
+    try {
+      const html = await h.getText('/arena/ladders/rby/');
+      expect(html).toContain('id="anchor-elo"');
+      expect(html).toContain('id="anchor-elo-menu"');
+      expect(html).toContain('data-anchor-preset="1500"');
+      expect(html).not.toContain('PS #1');
+      expect(html).toContain('id="ladder-history-data"');
+    } finally {
+      await h.close();
+      scaleDb.close();
+    }
+  });
+
+  test('renders cached PS #1 preset tooltip once ps_ladders is populated', async () => {
+    const {dayStart, scaleDb, h} = await setupAnchorLadderHarness();
+    try {
       scaleDb.upsertPsLadder({
         ladderId: 'gen1ou20261109',
         format: 'gen1ou',
@@ -5557,8 +5614,15 @@ describe('JSON route parity & retired pool archives', () => {
       expect(rbyHtml).toContain('data-anchor-preset="1612"');
       expect(rbyHtml).toContain('SpaceHunterX');
       expect(rbyHtml).toContain('81.9% GXE');
+    } finally {
+      await h.close();
+      scaleDb.close();
+    }
+  });
 
-      // HTML comment / script sequences in untrusted PS usernames remain valid JSON.
+  test('escapes HTML script sequences inside #ladder-history-data as valid JSON', async () => {
+    const {dayStart, scaleDb, h} = await setupAnchorLadderHarness();
+    try {
       scaleDb.upsertPsLadder({
         ladderId: 'gen1ou20261109',
         format: 'gen1ou',
@@ -5577,7 +5641,15 @@ describe('JSON route parity & retired pool archives', () => {
       expect(payloadMatch![1]).not.toContain('<!--');
       expect(payloadMatch![1]).not.toContain('-->');
       expect(JSON.parse(payloadMatch![1]).psRef.username).toBe('<!--</script>-->');
+    } finally {
+      await h.close();
+      scaleDb.close();
+    }
+  });
 
+  test('omits inline anchor Elo controls on upcoming ladders', async () => {
+    const {scaleDb, h} = await setupAnchorLadderHarness();
+    try {
       const upcomingHtml = await h.getText('/arena/ladders/adv/');
       expect(upcomingHtml).not.toContain('id="anchor-elo"');
       expect(upcomingHtml).not.toContain('id="anchor-elo-menu"');
