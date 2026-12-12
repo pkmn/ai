@@ -247,4 +247,62 @@ describe('server/showdown', () => {
       db.close();
     }
   });
+
+  test('startSync.stop aborts in-flight fetches without writing to a closed database', async () => {
+    const db = new Database(':memory:', {now: 1_760_000_000});
+    db.syncLadders(undefined, 1_760_000_000);
+    const rby = db.getLadders().find(l => l.slot === 'rby')!;
+    db.db.prepare("UPDATE ladders SET status = 'upcoming'").run();
+    db.db.prepare("UPDATE ladders SET status = 'active' WHERE id = ?").run(rby.id);
+    let aborted = false;
+    let releaseFetch!: () => void;
+    const fetchStarted = new Promise<void>(resolve => { releaseFetch = resolve; });
+    let resolveResponse!: (res: Response) => void;
+    const fetchImpl: typeof fetch = (_input, init) => {
+      releaseFetch();
+      init?.signal?.addEventListener('abort', () => { aborted = true; });
+      return new Promise<Response>(resolve => { resolveResponse = resolve; });
+    };
+    const handle = showdown.startSync(db, {enabled: false, fetchImpl});
+    const pending = handle.syncNow();
+    await fetchStarted;
+    handle.stop();
+    db.close();
+    resolveResponse(jsonResponse({
+      toplist: [{username: 'SpaceHunterX', elo: 1612, rpr: 1786, rprd: 32, gxe: 81.9}],
+    }));
+    expect(await pending).toBe(0);
+    expect(aborted).toBe(true);
+  });
+
+  test('syncShowdownLadders does not overwrite a ladder archived mid-poll', async () => {
+    const now = 1_760_000_000;
+    const db = new Database(':memory:', {now});
+    try {
+      db.syncLadders(undefined, now - 86_400);
+      const rby = db.getLadders().find(l => l.slot === 'rby')!;
+      db.db.prepare("UPDATE ladders SET status = 'upcoming'").run();
+      db.db.prepare("UPDATE ladders SET status = 'active' WHERE id = ?").run(rby.id);
+      db.upsertPsLadder({
+        ladderId: rby.id,
+        format: 'gen1ou',
+        elo: 1612,
+        rpr: 1786,
+        rprd: 32,
+        gxe: 81.9,
+        username: 'FrozenChampion',
+        fetchedAt: now - 3600,
+      });
+      const fetchImpl: typeof fetch = () => {
+        db.db.prepare("UPDATE ladders SET status = 'archived' WHERE id = ?").run(rby.id);
+        return Promise.resolve(jsonResponse({
+          toplist: [{username: 'PostArchive', elo: 1700, rpr: 1850, rprd: 30, gxe: 85.0}],
+        }));
+      };
+      expect(await showdown.syncShowdownLadders(db, {fetchImpl, now: () => now})).toBe(0);
+      expect(db.getPsLadder(rby.id)?.username).toBe('FrozenChampion');
+    } finally {
+      db.close();
+    }
+  });
 });

@@ -35,6 +35,7 @@ export interface LadderReference {
 export interface SyncOptions {
   fetchImpl?: typeof fetch;
   now?: () => number;
+  signal?: AbortSignal;
 }
 
 export interface StartSyncOptions extends SyncOptions {
@@ -116,13 +117,15 @@ export function parseTopHumanReference(
 
 export async function fetchLadderReference(
   format: string,
-  fetchImpl: typeof fetch = fetch
+  fetchImpl: typeof fetch = fetch,
+  signal?: AbortSignal
 ): Promise<LadderReference | undefined> {
   const url = buildLadderUrl(format);
   if (!url) return undefined;
+  const timeout = AbortSignal.timeout(TIMEOUT_MILLIS);
   const res = await fetchImpl(url, {
     redirect: 'error',
-    signal: AbortSignal.timeout(TIMEOUT_MILLIS),
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     headers: {
       Accept: 'application/json',
       'User-Agent': 'pkmn.ai',
@@ -147,6 +150,8 @@ export async function syncShowdownLadders(
   options: SyncOptions = {}
 ): Promise<number> {
   const fetchImpl = options.fetchImpl ?? fetch;
+  const signal = options.signal;
+  if (signal?.aborted) return 0;
   const nowSec = (options.now ?? (() => Math.floor(Date.now() / 1000)))();
   const ladders = db.getLadders().filter(
     l => l.status === 'active' || l.status === 'settling'
@@ -164,10 +169,12 @@ export async function syncShowdownLadders(
 
   let updated = 0;
   for (const [format, targets] of byFormat) {
+    if (signal?.aborted) break;
     let ref: LadderReference | undefined;
     try {
-      ref = await fetchLadderReference(format, fetchImpl);
+      ref = await fetchLadderReference(format, fetchImpl, signal);
     } catch (err) {
+      if (signal?.aborted) break;
       if (isConnectivityError(err)) {
         console.warn(`Pokémon Showdown unreachable for ${format}; retaining cached reference.`);
       } else {
@@ -175,8 +182,11 @@ export async function syncShowdownLadders(
       }
       continue;
     }
-    if (!ref) continue;
+    if (!ref || signal?.aborted) continue;
     for (const l of targets) {
+      if (signal?.aborted) break;
+      const current = db.getLadder(l.id);
+      if (!current || (current.status !== 'active' && current.status !== 'settling')) continue;
       db.upsertPsLadder({
         ladderId: l.id,
         format: ref.format,
@@ -198,6 +208,10 @@ export function startSync(db: Database, options: StartSyncOptions = {}): Handle 
     process.env.NODE_ENV === 'production' && process.env.MOCK !== '1'
   );
   const intervalMillis = options.intervalMillis ?? POLL_INTERVAL_MILLIS;
+  const stopController = new AbortController();
+  const signal = options.signal
+    ? AbortSignal.any([options.signal, stopController.signal])
+    : stopController.signal;
   let inFlight = false;
   let stopped = false;
 
@@ -205,7 +219,7 @@ export function startSync(db: Database, options: StartSyncOptions = {}): Handle 
     if (stopped || inFlight) return 0;
     inFlight = true;
     try {
-      return await syncShowdownLadders(db, options);
+      return await syncShowdownLadders(db, {...options, signal});
     } finally {
       inFlight = false;
     }
@@ -228,6 +242,7 @@ export function startSync(db: Database, options: StartSyncOptions = {}): Handle 
     syncNow,
     stop: () => {
       stopped = true;
+      stopController.abort();
       if (timer) {
         clearInterval(timer);
         timer = undefined;
