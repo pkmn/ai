@@ -1115,18 +1115,34 @@ const ARROW_NAV_IGNORE_SELECTOR =
   'input, textarea, select, [role="textbox"], [role="combobox"], [role="listbox"], [role="slider"]';
 const ARROW_NAV_OVERLAY_SELECTOR =
   'details#site-menu[open], dialog[open], [role="listbox"]:not(.hide)';
+const ARROW_NAV_HIDDEN_SELECTOR = '.hide, [hidden], details:not([open])';
+const BOUND_ARROW_NAVS = new WeakSet<Element>();
 
 export function bindHorizontalArrowNav(
   target: Element | null | undefined | (() => Element | null | undefined)
 ): void {
+  if (!target) return;
+  if (typeof target !== 'function') {
+    if (BOUND_ARROW_NAVS.has(target)) return;
+    BOUND_ARROW_NAVS.add(target);
+  }
   const resolveNav = typeof target === 'function' ? target : () => target;
   document.addEventListener('keydown', ev => {
-    if (ev.defaultPrevented || ev.metaKey || ev.ctrlKey || ev.altKey || ev.shiftKey) return;
+    if (
+      ev.defaultPrevented ||
+      ev.isComposing ||
+      ev.metaKey ||
+      ev.ctrlKey ||
+      ev.altKey ||
+      ev.shiftKey
+    ) {
+      return;
+    }
     const delta = ev.key === 'ArrowLeft' ? -1 : ev.key === 'ArrowRight' ? 1 : 0;
     if (delta === 0) return;
 
     const nav = resolveNav();
-    if (!nav || !nav.isConnected || nav.closest('.hide')) return;
+    if (!nav || !nav.isConnected || nav.closest(ARROW_NAV_HIDDEN_SELECTOR)) return;
     if (document.querySelector(ARROW_NAV_OVERLAY_SELECTOR)) return;
 
     const active = ev.target instanceof Element ? ev.target : document.activeElement;
@@ -1135,6 +1151,7 @@ export function bindHorizontalArrowNav(
     if (
       !inNavRadio &&
       ((active instanceof HTMLElement && active.isContentEditable) ||
+        active?.closest('[contenteditable]:not([contenteditable="false"])') ||
         active?.closest(ARROW_NAV_IGNORE_SELECTOR))
     ) {
       return;
@@ -1142,7 +1159,7 @@ export function bindHorizontalArrowNav(
 
     const radios = Array.from(
       nav.querySelectorAll<HTMLInputElement>('input[type="radio"]:not(:disabled)')
-    );
+    ).filter(r => !r.closest('.hide, [hidden]'));
     if (radios.length > 0) {
       // Suppress native radio-group arrow wrap-around even when clamped at the ends.
       if (inNavRadio) ev.preventDefault();
@@ -1163,7 +1180,9 @@ export function bindHorizontalArrowNav(
       return;
     }
 
-    const links = Array.from(nav.querySelectorAll<HTMLAnchorElement>('a[href]'));
+    const links = Array.from(
+      nav.querySelectorAll<HTMLAnchorElement>('a[href]:not([aria-disabled="true"])')
+    ).filter(a => !a.closest('.hide, [hidden]'));
     if (links.length < 2) return;
     const idx = links.findIndex(a => a.getAttribute('aria-current') === 'page');
     if (idx === -1) return;
