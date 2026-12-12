@@ -158,4 +158,6 @@ import * as fmt from './format';
       }
     });
   }
+
+  fmt.bindHorizontalArrowNav(document.querySelector('main > nav[aria-label="Format"]'));
 })();

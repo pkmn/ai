@@ -116,6 +116,7 @@ interface SurveyBootstrap {
       }
     });
   });
+  fmt.bindHorizontalArrowNav(document.querySelector('nav[aria-label="Survey views"]'));
 
   const syncTabFromHash = () => {
     const hash = window.location.hash.replace(/^#/, '');

@@ -557,6 +557,9 @@ document.addEventListener('DOMContentLoaded', () => {
       if (ok && curLad === target) syncUrl(`#${target}`);
     }).catch(() => {});
   }));
+  fmt.bindHorizontalArrowNav(
+    document.querySelector('.controls-bar > nav[aria-label="Format"]')
+  );
   seasonSelect?.addEventListener('change', () => {
     const target = seasonSelect.value;
     applyLadder(target).then(ok => {

@@ -743,6 +743,11 @@ document.addEventListener('DOMContentLoaded', () => {
       pendingHashTable = undefined;
       showLiveTable(num, false, true);
     });
+    fmt.bindHorizontalArrowNav(() => (
+      liveSec.classList.contains('hide')
+        ? undefined
+        : liveSec.querySelector('#table-nav-wrap nav[aria-label="Broadcast table"]')
+    ));
   }
 
   if (gamesTbody) {
