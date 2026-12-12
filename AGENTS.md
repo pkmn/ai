@@ -40,12 +40,14 @@ Extends [../AGENTS.md](../AGENTS.md) with rules specific to `pkmn/ai`.
 - **`db/` boundaries:** Contains only `db/index.ts` (connection + migrations) and 1-to-1
   `db/<table>.ts` owning both TS interfaces and SQL queries for `db/schema/<table>.sql` (migrations
   in `db/migration/NNNN-*.sql`, tracked in `schema_migrations`). Pure math (`server/ratings.ts`),
-  API clients (`server/smogon.ts`), auth (`server/auth.ts`, `server/account.tsx`), and protocol
+  API clients (`server/smogon.ts`, `server/showdown.ts`), auth (`server/auth.ts`,
+  `server/account.tsx`), and protocol
   (`server/protocol.ts`) live in `server/` — never a catch-all `db/types.ts`.
 - **SQLite & side-effect isolation:** Dev SQLite lives in gitignored `db/data/` (never `private/`,
   watched by `site.serve`); prod auto-opens `/var/lib/pkmn/arena.sqlite` when `/var/lib/pkmn` exists
   or `NODE_ENV=production` (no `ARENA_DB_PATH`). Gate prod side effects (`server/discord.ts` 60s
-  sync, `server/wiki.tsx` `git push`, `https://pkmn.ai` OAuth origin, `Secure` cookies) strictly on
+  sync, `server/showdown.ts` hourly sync, `server/wiki.tsx` `git push`, `https://pkmn.ai` OAuth
+  origin, `Secure` cookies) strictly on
   `NODE_ENV === 'production'`. Server always listens on port `1234` (no `PORT`/`HOST`):
   `127.0.0.1:1234` in prod, `site.serve` otherwise.
 - **Immutable external IDs:** Key external account uniqueness on immutable numeric/Snowflake IDs

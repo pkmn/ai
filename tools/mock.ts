@@ -2344,6 +2344,7 @@ export class Runner {
         arena.promotePoolsLogs(this.publicDir, rotated.oldLadder.id);
       }
       this.syncLadderFileStatuses();
+      this.seedMockPsLadders();
       return;
     }
     if (sub === 'anchor') {

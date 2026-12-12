@@ -75,7 +75,7 @@ Scripts load root `.env` via `--env-file-if-exists=.env`. All secrets are option
 | :--- | :--- | :--- |
 | `DEV_AUTH` | unset | `1` enables loopback-only `GET /auth/dev` persona picker and ephemeral `SESSION_SECRET`. |
 | `MOCK` | unset (`1` seeded) | Reads `.mock/{ladders.yml,static/projects.yml,static/avatars/,wiki/}`. |
-| `NODE_ENV` | unset | `'production'` enables `https://pkmn.ai` OAuth origin, `Secure` cookies, wiki `git push`, and 60s Discord sync. |
+| `NODE_ENV` | unset | `'production'` enables `https://pkmn.ai` OAuth origin, `Secure` cookies, wiki `git push`, 60s Discord sync, and hourly Pokémon Showdown ladder sync. |
 | `SESSION_SECRET` | random hex (`DEV_AUTH=1`) | HMAC-SHA256 key for `pkmn_session` cookies and HKDF key for encrypted pull tokens. |
 | `ARENA_SECRET` | unset | Bearer token for `/api/arena/*` control-plane RPCs. |
 | `GITHUB_CLIENT_ID` / `_SECRET` | unset | GitHub OAuth2 (`/auth/github`). |
@@ -89,8 +89,9 @@ Scripts load root `.env` via `--env-file-if-exists=.env`. All secrets are option
   `db/data/` (never `private/`, which `site.serve()` watches). Production opens
   `/var/lib/pkmn/arena.sqlite` automatically when `/var/lib/pkmn` exists or `NODE_ENV=production`.
   The server always listens on `:1234` (`127.0.0.1:1234` in prod; `site.serve()` otherwise).
-- **Side-effect isolation:** Outside `NODE_ENV=production`, `server/discord.ts` disables live sync/DMs
-  and `server/wiki.tsx` skips `git push` even if `.env` holds production tokens.
+- **Side-effect isolation:** Outside `NODE_ENV=production`, `server/discord.ts` disables live sync/DMs,
+  `server/showdown.ts` disables hourly Pokémon Showdown polling, and `server/wiki.tsx` skips `git push`
+  even if `.env` holds production tokens.
 
 ## 5. Architecture & Workflows
 

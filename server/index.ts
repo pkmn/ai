@@ -374,7 +374,7 @@ export function createServerApp(options: ServerAppOptions): ServerAppHandle {
       getLiveMatch: () => getLiveMatch(),
       getLiveTournamentGames: () => getLiveTournamentGames(),
     });
-  const showdownHandle = options.enableShowdown === false
+  const showdownHandle = options.enableShowdown === false || isMock
     ? undefined
     : showdown.startSync(db, {enabled: options.enableShowdown});
   let notifyAdminHeartbeat: (immediate?: boolean) => void = () => {};

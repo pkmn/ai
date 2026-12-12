@@ -207,9 +207,7 @@ export async function syncLadders(
 }
 
 export function startSync(db: Database, options: StartSyncOptions = {}): Handle {
-  const enabled = options.enabled ?? (
-    process.env.NODE_ENV === 'production' && process.env.MOCK !== '1'
-  );
+  const enabled = options.enabled ?? process.env.NODE_ENV === 'production';
   const intervalMillis = options.intervalMillis ?? POLL_INTERVAL_MILLIS;
   const stopController = new AbortController();
   const signal = options.signal

@@ -244,6 +244,15 @@ npm run pkmn -- replay-ratings            # all active/settling ladders
 npm run pkmn -- replay-ratings gen3ou20261109
 ```
 
+### Pokémon Showdown Human Reference Sync (`ps_ladders`)
+
+In production (`NODE_ENV=production`), `server/showdown.ts` polls
+`https://pokemonshowdown.com/ladder/<format>.json` (which excludes `users.group = 10` automated
+accounts server-side) on boot and hourly thereafter for all `active` and `settling` ladders, caching
+the `#1` human snapshot in `ps_ladders` to power the opt-in `PS #1` anchor preset on ladder pages.
+`upcoming` ladders are skipped, `archived` ladders are never re-polled (permanently freezing their
+final human reference), and transient outages or rotated-out `404` formats retain cached snapshots.
+
 ### Publishing Closed `pools` Archives (`<ladder_id>-logs.tar.zst`)
 
 `harvested` ladders never publish logs/teams; `random` ladders publish live `.log.json` replays and
