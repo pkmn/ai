@@ -1,0 +1,219 @@
+// Hourly Pokémon Showdown human-ladder reference poller.
+//
+// `GET https://pokemonshowdown.com/ladder/<format>.json` excludes automated accounts
+// (`users.group = 10`) server-side by default. We poll active and settling ladders hourly in
+// production and persist the #1 human snapshot in `ps_ladders`, freezing archived ladders at
+// their final observed human reference.
+
+import {Database} from '../db';
+import {isConnectivityError, parseJsonResponse, toID} from '../static/util';
+
+const PS_HOST = 'pokemonshowdown.com';
+const PS_LADDER_BASE = `https://${PS_HOST}/ladder/`;
+export const POLL_INTERVAL_MILLIS = 60 * 60 * 1000;
+export const TIMEOUT_MILLIS = 10_000;
+const FORMAT_ID_RE = /^[a-z0-9]+$/;
+
+export interface LadderReference {
+  format: string;
+  elo: number;
+  rpr: number;
+  rprd: number;
+  gxe: number;
+  username: string;
+}
+
+export interface SyncOptions {
+  fetchImpl?: typeof fetch;
+  now?: () => number;
+}
+
+export interface StartSyncOptions extends SyncOptions {
+  enabled?: boolean;
+  intervalMillis?: number;
+}
+
+export interface Handle {
+  syncNow: () => Promise<number>;
+  stop: () => void;
+}
+
+export function buildLadderUrl(format: string): URL | undefined {
+  const id = toID(format);
+  if (!id || !FORMAT_ID_RE.test(id)) return undefined;
+  const u = new URL(`${id}.json`, PS_LADDER_BASE);
+  if (
+    u.protocol !== 'https:' ||
+    u.port !== '' ||
+    u.username ||
+    u.password ||
+    u.hostname !== PS_HOST
+  ) {
+    return undefined;
+  }
+  return u;
+}
+
+function asFiniteNumber(value: unknown): number | undefined {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : undefined;
+  if (typeof value === 'string' && value.trim() !== '') {
+    const n = Number(value);
+    return Number.isFinite(n) ? n : undefined;
+  }
+  return undefined;
+}
+
+export function parseTopHumanReference(
+  format: string,
+  payload: unknown
+): LadderReference | undefined {
+  if (!payload || typeof payload !== 'object') return undefined;
+  const toplist = (payload as {toplist?: unknown}).toplist;
+  if (!Array.isArray(toplist) || toplist.length === 0) return undefined;
+
+  const id = toID(format);
+  if (!id || !FORMAT_ID_RE.test(id)) return undefined;
+
+  for (const entry of toplist) {
+    if (!entry || typeof entry !== 'object') continue;
+    const row = entry as Record<string, unknown>;
+    const elo = asFiniteNumber(row.elo);
+    const rpr = asFiniteNumber(row.rpr);
+    const rprd = asFiniteNumber(row.rprd);
+    const gxe = asFiniteNumber(row.gxe);
+    const rawUsername = typeof row.username === 'string' ? row.username.trim() : '';
+    if (
+      elo === undefined || elo <= 0 ||
+      rpr === undefined || rpr <= 0 ||
+      rprd === undefined || rprd < 0 ||
+      gxe === undefined || gxe < 0 || gxe > 100 ||
+      !rawUsername
+    ) {
+      continue;
+    }
+    return {
+      format: id,
+      elo,
+      rpr,
+      rprd,
+      gxe,
+      username: rawUsername.slice(0, 64),
+    };
+  }
+  return undefined;
+}
+
+export async function fetchLadderReference(
+  format: string,
+  fetchImpl: typeof fetch = fetch
+): Promise<LadderReference | undefined> {
+  const url = buildLadderUrl(format);
+  if (!url) return undefined;
+  const res = await fetchImpl(url, {
+    redirect: 'error',
+    signal: AbortSignal.timeout(TIMEOUT_MILLIS),
+    headers: {
+      Accept: 'application/json',
+      'User-Agent': 'pkmn.ai',
+    },
+  });
+  if (!res.ok) return undefined;
+  const body = await parseJsonResponse<unknown>(res, `Pokémon Showdown ladder ${format}`);
+  return parseTopHumanReference(format, body);
+}
+
+// Polls active and settling ladders from Pokémon Showdown and upserts their #1 human snapshots.
+// Skips `upcoming` (not yet running) and `archived` (permanently frozen at last observed ref).
+export async function syncShowdownLadders(
+  db: Database,
+  options: SyncOptions = {}
+): Promise<number> {
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const nowSec = (options.now ?? (() => Math.floor(Date.now() / 1000)))();
+  const ladders = db.getLadders().filter(
+    l => l.status === 'active' || l.status === 'settling'
+  );
+  if (ladders.length === 0) return 0;
+
+  const byFormat = new Map<string, typeof ladders>();
+  for (const l of ladders) {
+    const id = toID(l.format);
+    if (!id) continue;
+    const list = byFormat.get(id) ?? [];
+    list.push(l);
+    byFormat.set(id, list);
+  }
+
+  let updated = 0;
+  for (const [format, targets] of byFormat) {
+    let ref: LadderReference | undefined;
+    try {
+      ref = await fetchLadderReference(format, fetchImpl);
+    } catch (err) {
+      if (isConnectivityError(err)) {
+        console.warn(`Pokémon Showdown unreachable for ${format}; retaining cached reference.`);
+      } else {
+        console.warn(`Failed fetching Pokémon Showdown ladder ${format}:`, err);
+      }
+      continue;
+    }
+    if (!ref) continue;
+    for (const l of targets) {
+      db.upsertPsLadder({
+        ladderId: l.id,
+        format: ref.format,
+        elo: ref.elo,
+        rpr: ref.rpr,
+        rprd: ref.rprd,
+        gxe: ref.gxe,
+        username: ref.username,
+        fetchedAt: nowSec,
+      });
+      updated++;
+    }
+  }
+  return updated;
+}
+
+export function startSync(db: Database, options: StartSyncOptions = {}): Handle {
+  const enabled = options.enabled ?? (
+    process.env.NODE_ENV === 'production' && process.env.MOCK !== '1'
+  );
+  const intervalMillis = options.intervalMillis ?? POLL_INTERVAL_MILLIS;
+  let inFlight = false;
+  let stopped = false;
+
+  const syncNow = async (): Promise<number> => {
+    if (stopped || inFlight) return 0;
+    inFlight = true;
+    try {
+      return await syncShowdownLadders(db, options);
+    } finally {
+      inFlight = false;
+    }
+  };
+
+  let timer: ReturnType<typeof setInterval> | undefined;
+  if (enabled) {
+    void syncNow().catch(err => {
+      console.warn('Initial Pokémon Showdown ladder sync failed:', err);
+    });
+    timer = setInterval(() => {
+      void syncNow().catch(err => {
+        console.warn('Scheduled Pokémon Showdown ladder sync failed:', err);
+      });
+    }, intervalMillis);
+    timer.unref();
+  }
+
+  return {
+    syncNow,
+    stop: () => {
+      stopped = true;
+      if (timer) {
+        clearInterval(timer);
+        timer = undefined;
+      }
+    },
+  };
+}

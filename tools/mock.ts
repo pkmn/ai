@@ -1805,6 +1805,7 @@ export class Runner {
       } else {
         this.db.syncLaddersFromYaml(rawLadders, this.state.now);
       }
+      this.seedMockPsLadders();
     }
 
     if (this.mockDir) {
@@ -1822,6 +1823,34 @@ export class Runner {
     }
 
     this.db.syncProjects(this.projectsFile, this.avatarsDir, this.state.now);
+  }
+
+  private seedMockPsLadders() {
+    const refs: Record<
+      string,
+      {elo: number; rpr: number; rprd: number; gxe: number; username: string}
+    > = {
+      gen1ou: {elo: 1612, rpr: 1786, rprd: 32, gxe: 81.9, username: 'SpaceHunterX'},
+      gen3ou: {elo: 1855, rpr: 1785, rprd: 26, gxe: 82.0, username: 'fullsendcrashout'},
+      gen9ou: {elo: 1941, rpr: 1875, rprd: 42, gxe: 87.9, username: 'gflowers'},
+      gen9randombattle: {elo: 2427, rpr: 1964, rprd: 29, gxe: 92.1, username: 'CinccinoNew'},
+      gen9championsvgc2026regmc: {
+        elo: 1859, rpr: 1772, rprd: 39, gxe: 80.8, username: 'v stepped into',
+      },
+      gen9championsvgc2026regmd: {
+        elo: 1754, rpr: 1719, rprd: 27, gxe: 76.2, username: 'spottedwoot',
+      },
+    };
+    for (const l of this.db.getLadders()) {
+      const ref = refs[l.format];
+      if (!ref || this.db.getPsLadder(l.id)) continue;
+      this.db.upsertPsLadder({
+        ladderId: l.id,
+        format: l.format,
+        ...ref,
+        fetchedAt: this.state.now,
+      });
+    }
   }
 
   private cmdTime(cmd: Command) {
@@ -2274,6 +2303,7 @@ export class Runner {
         fs.writeFileSync(this.laddersFile, yaml.stringify(filtered), 'utf8');
       }
       this.db.syncLaddersFromYaml(yaml.stringify(filtered), this.state.now);
+      this.seedMockPsLadders();
       return;
     }
     if (sub === 'rotate') {

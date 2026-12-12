@@ -50,6 +50,7 @@ erDiagram
     ladders ||--o{ pair_aggregates : "aggregates H2H"
     ladders ||--o{ pool_roster_exposure : "tracks pools exposure"
     ladders ||--o{ rating_snapshots : "tracks 4h Elo"
+    ladders ||--o| ps_ladders : "caches PS #1"
     ladders ||--o{ discord_watches : "scopes watch"
     ladders ||--o{ eligibility_notifications : "tracks eligibility DMs"
 
@@ -93,6 +94,7 @@ erDiagram
 | `pair_aggregates` | [`pair-aggregates.sql`](pair-aggregates.sql) | Canonical `low < high` 5-category blind-pair counts (`ww/wt/split/tl/ll`), H2H streaks, LOS, and `pools` own-team counts (`low_known`/`high_known`). |
 | `pool_roster_exposure` | [`pool-roster-exposure.sql`](pool-roster-exposure.sql) | Per-`(version_id, roster_agent_id)` expected vs. actual roster exposure counts for balanced `pools` team selection. |
 | `rating_snapshots` | [`rating-snapshots.sql`](rating-snapshots.sql) | 4-hourly UTC Elo/SE/GXE/rank snapshots for rating charts. |
+| `ps_ladders` | [`ps-ladders.sql`](ps-ladders.sql) | Cached Pokémon Showdown #1 human-ladder reference snapshots (Elo, Glicko `rpr`/`rprd`, GXE) per ladder, frozen on archival. |
 | `tournaments` | [`tournaments.sql`](tournaments.sql) | Cloud-GPU tournament configs, hardware specs, schedule lifecycle. |
 | `tournament_entrants` | [`tournament-entrants.sql`](tournament-entrants.sql) | Locked rosters (1 version/agent), match points, Sonneborn-Berger tiebreakers. |
 | `tournament_matches` | [`tournament-matches.sql`](tournament-matches.sql) | Round Robin / Superfinal matches, public packed teams, series outcomes. |

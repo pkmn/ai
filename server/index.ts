@@ -19,6 +19,7 @@ import * as arena from './arena';
 import {Auth} from './auth';
 import * as discord from './discord';
 import * as render from './render';
+import * as showdown from './showdown';
 import * as survey from './survey';
 import * as system from './system';
 import * as wiki from './wiki';
@@ -40,6 +41,7 @@ export interface ServerAppOptions {
   arenaSecret?: string;
   enableDiscord?: boolean;
   enableMonitors?: boolean;
+  enableShowdown?: boolean;
   armWatchdogOnStart?: boolean;
 }
 
@@ -372,6 +374,9 @@ export function createServerApp(options: ServerAppOptions): ServerAppHandle {
       getLiveMatch: () => getLiveMatch(),
       getLiveTournamentGames: () => getLiveTournamentGames(),
     });
+  const showdownHandle = options.enableShowdown === false
+    ? undefined
+    : showdown.startSync(db, {enabled: options.enableShowdown});
   let notifyAdminHeartbeat: (immediate?: boolean) => void = () => {};
   let notifyAdminSmokeQueue: (immediate?: boolean) => void = () => {};
   let notifyAdminProjects: (immediate?: boolean) => void = () => {};
@@ -510,6 +515,7 @@ export function createServerApp(options: ServerAppOptions): ServerAppHandle {
       adminHandle.close();
       arenaHandle.close();
       discordHandle?.stop();
+      showdownHandle?.stop();
     },
   };
 }

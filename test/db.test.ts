@@ -104,6 +104,7 @@ describe('schema migrations', () => {
       'matches.sql',
       'pair-aggregates.sql',
       'pool-roster-exposure.sql',
+      'ps-ladders.sql',
       'rating-snapshots.sql',
       'schema-migrations.sql',
       'smoke-diagnostics.sql',
@@ -4182,6 +4183,7 @@ describe('per-ladder qualification & migrations', () => {
         '0029-backfill-agent-ladder-cooldown-refund.sql',
         '0030-ladder-entry-events.sql',
         '0031-pinned-ladder.sql',
+        '0032-ps-ladders.sql',
       ]);
       expect(migratedDb.getRatingSnapshotsForLadder('gen1ou20261109')).toEqual([
         expect.objectContaining({
@@ -4194,6 +4196,43 @@ describe('per-ladder qualification & migrations', () => {
       expect(migratedDb.getVersionBySlugAndLabel('magpie', '1.0.0')?.notified).toBe(true);
       expect(migratedDb.getPendingVersionDms()).toEqual([]);
       expect(migratedDb.getRecentMatches(10)).toHaveLength(1);
+      migratedDb.upsertPsLadder({
+        ladderId: 'gen1ou20261109',
+        format: 'gen1ou',
+        elo: 1612.2,
+        rpr: 1785.9,
+        rprd: 32.1,
+        gxe: 81.9,
+        username: 'SpaceHunterX',
+        fetchedAt: 1_760_000_000,
+      });
+      expect(migratedDb.getPsLadder('gen1ou20261109')).toEqual({
+        ladderId: 'gen1ou20261109',
+        format: 'gen1ou',
+        elo: 1612.2,
+        rpr: 1785.9,
+        rprd: 32.1,
+        gxe: 81.9,
+        username: 'SpaceHunterX',
+        fetchedAt: 1_760_000_000,
+      });
+      migratedDb.upsertPsLadder({
+        ladderId: 'gen1ou20261109',
+        format: 'gen1ou',
+        elo: 1650,
+        rpr: 1805,
+        rprd: 30,
+        gxe: 83.4,
+        username: 'UpdatedPlayer',
+        fetchedAt: 1_760_003_600,
+      });
+      expect(migratedDb.getAllPsLadders()).toEqual([
+        expect.objectContaining({
+          ladderId: 'gen1ou20261109',
+          elo: 1650,
+          username: 'UpdatedPlayer',
+        }),
+      ]);
       expect(
         migratedDb.db.prepare('SELECT COUNT(*) AS n FROM tournament_matches').get()
       ).toEqual({n: 1});

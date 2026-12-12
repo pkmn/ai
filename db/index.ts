@@ -22,6 +22,7 @@ import * as ladders from './ladders';
 import * as matches from './matches';
 import * as pairs from './pair-aggregates';
 import * as poolExposure from './pool-roster-exposure';
+import * as psLadders from './ps-ladders';
 import * as snapshots from './rating-snapshots';
 import * as smokeDiagnostics from './smoke-diagnostics';
 import * as surveyResponses from './survey-responses';
@@ -1212,6 +1213,18 @@ export class Database extends SqliteDatabase {
   getAllSurveyResponses(): surveyResponses.SurveyResponseView[] {
     return surveyResponses.getAllSurveyResponses(this.db);
   }
+
+  getPsLadder(ladderId: string): psLadders.PsLadderRow | undefined {
+    return psLadders.getPsLadder(this.db, ladderId);
+  }
+
+  getAllPsLadders(): psLadders.PsLadderRow[] {
+    return psLadders.getAllPsLadders(this.db);
+  }
+
+  upsertPsLadder(input: psLadders.UpsertPsLadderInput): void {
+    psLadders.upsertPsLadder(this.db, input);
+  }
 }
 
 export * from './agent-ladder-stats';
@@ -1236,6 +1249,7 @@ export * from './ladders';
 export * from './matches';
 export * from './pair-aggregates';
 export type PoolRosterExposureSnapshot = poolExposure.Snapshot;
+export * from './ps-ladders';
 export * from './rating-snapshots';
 export type InfoStatus = smokeDiagnostics.InfoStatus;
 export const combineInfoStatus = smokeDiagnostics.combineInfoStatus;
