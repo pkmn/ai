@@ -21,7 +21,6 @@ export const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 const MAX_PS_RATING = 5000;
 const MIN_PS_RATING = 1000;
 const MAX_PS_RPRD = 500;
-const FORMAT_ID_RE = /^[a-z0-9]+$/;
 
 export interface LadderReference {
   format: string;
@@ -50,7 +49,7 @@ export interface Handle {
 
 export function buildLadderUrl(format: string): URL | undefined {
   const id = toID(format);
-  if (!id || !FORMAT_ID_RE.test(id)) return undefined;
+  if (!id) return undefined;
   const u = new URL(`${id}.json`, PS_LADDER_BASE);
   if (
     u.protocol !== 'https:' ||
@@ -82,7 +81,7 @@ export function parseTopHumanReference(
   if (!Array.isArray(toplist) || toplist.length === 0) return undefined;
 
   const id = toID(format);
-  if (!id || !FORMAT_ID_RE.test(id)) return undefined;
+  if (!id) return undefined;
 
   for (const entry of toplist) {
     if (!entry || typeof entry !== 'object') continue;
@@ -156,9 +155,7 @@ export async function syncLadders(
   const signal = options.signal;
   if (signal?.aborted) return 0;
   const nowSeconds = (options.now ?? (() => Math.floor(Date.now() / 1000)))();
-  const ladders = db.getLadders().filter(
-    l => l.status === 'active' || l.status === 'settling'
-  );
+  const ladders = db.getPlayableLadders();
   if (ladders.length === 0) return 0;
 
   const byFormat = new Map<string, typeof ladders>();
@@ -170,34 +167,39 @@ export async function syncLadders(
     byFormat.set(id, list);
   }
 
-  let updated = 0;
-  for (const [format, targets] of byFormat) {
-    if (signal?.aborted) break;
-    let ref: LadderReference | undefined;
-    try {
-      ref = await fetchLadderReference(format, fetchImpl, signal);
-    } catch (err) {
-      if (signal?.aborted) break;
-      if (isConnectivityError(err)) {
-        console.warn(`Pokémon Showdown unreachable for ${format}; retaining cached reference.`);
-      } else {
-        console.warn(`Failed fetching Pokémon Showdown ladder ${format}:`, err);
+  const results = await Promise.all(
+    [...byFormat.entries()].map(async ([format, targets]) => {
+      if (signal?.aborted) return undefined;
+      try {
+        const ref = await fetchLadderReference(format, fetchImpl, signal);
+        return ref ? {ref, targets} : undefined;
+      } catch (err) {
+        if (signal?.aborted) return undefined;
+        if (isConnectivityError(err)) {
+          console.warn(`Pokémon Showdown unreachable for ${format}; retaining cached reference.`);
+        } else {
+          console.warn(`Failed fetching Pokémon Showdown ladder ${format}:`, err);
+        }
+        return undefined;
       }
-      continue;
-    }
-    if (!ref || signal?.aborted) continue;
-    for (const l of targets) {
-      if (signal?.aborted) break;
+    })
+  );
+
+  if (signal?.aborted) return 0;
+  let updated = 0;
+  for (const item of results) {
+    if (!item) continue;
+    for (const l of item.targets) {
       const current = db.getLadder(l.id);
       if (!current || (current.status !== 'active' && current.status !== 'settling')) continue;
       db.upsertPsLadder({
         ladderId: l.id,
-        format: ref.format,
-        elo: ref.elo,
-        rpr: ref.rpr,
-        rprd: ref.rprd,
-        gxe: ref.gxe,
-        username: ref.username,
+        format: item.ref.format,
+        elo: item.ref.elo,
+        rpr: item.ref.rpr,
+        rprd: item.ref.rprd,
+        gxe: item.ref.gxe,
+        username: item.ref.username,
         fetchedAt: nowSeconds,
       });
       updated++;

@@ -103,10 +103,13 @@ interface LadderHistoryPayload {
     });
   };
 
+  let syncActiveHistoryChart = () => {};
+
   const applyMode = () => {
     applyStandings();
     applyStats();
     syncVerSection(historySec);
+    syncActiveHistoryChart();
     syncVerSection(matchupsSec);
   };
 
@@ -183,7 +186,19 @@ interface LadderHistoryPayload {
     const historySpecs = parsedHistory?.history ?? {};
 
     let anchorElo = historyChart.ARENA_ANCHOR_ELO;
-    let renderedChartAnchor = historyChart.ARENA_ANCHOR_ELO;
+    const renderedChartAnchorByMode: Record<string, number> = {
+      active: historyChart.ARENA_ANCHOR_ELO,
+      best: historyChart.ARENA_ANCHOR_ELO,
+      all: historyChart.ARENA_ANCHOR_ELO,
+    };
+    syncActiveHistoryChart = () => {
+      if (!historySec || renderedChartAnchorByMode[mode] === anchorElo) return;
+      const pane = historySec.querySelector<HTMLElement>(`.ver-pane[data-mode="${mode}"]`);
+      const spec = historySpecs[mode];
+      if (!pane || !spec) return;
+      renderedChartAnchorByMode[mode] = anchorElo;
+      pane.innerHTML = String(historyChart.renderNode(spec, anchorElo));
+    };
 
     const getPresets = (): HTMLButtonElement[] =>
       anchorMenu
@@ -266,18 +281,14 @@ interface LadderHistoryPayload {
       rows.forEach(row => {
         const baseElo = Number(row.dataset.elo);
         const se = Number(row.dataset.se);
-        if (!Number.isFinite(baseElo) || !Number.isFinite(se)) return;
         const hasPlayed = Number(row.dataset.matches ?? '1') > 0;
         const eloTd = row.cells[2];
         if (eloTd && !row.dataset.anchor) {
-          const nextElo = String(
-            Math.round(historyChart.computeScaledElo(baseElo, anchorElo, hasPlayed))
-          );
-          const strong = eloTd.querySelector('strong');
-          if (strong) {
-            strong.textContent = nextElo;
-          } else if (eloTd.firstChild?.nodeType === Node.TEXT_NODE) {
-            eloTd.firstChild.nodeValue = `${nextElo} `;
+          const eloEl = eloTd.querySelector('.elo-val');
+          if (eloEl) {
+            eloEl.textContent = String(
+              Math.round(historyChart.computeScaledElo(baseElo, anchorElo, hasPlayed))
+            );
           }
         }
         const gxeTd = row.cells[3];
@@ -308,7 +319,6 @@ interface LadderHistoryPayload {
         matchmakingRoot.dataset.anchorShift = String(delta);
         matchmakingRoot.querySelectorAll<HTMLElement>('td[data-elo]').forEach(td => {
           const baseElo = Number(td.dataset.elo);
-          if (!Number.isFinite(baseElo)) return;
           const hasPlayed = Number(td.dataset.matches ?? '1') > 0;
           const eloEl = td.querySelector('.elo-val');
           if (eloEl) {
@@ -322,17 +332,13 @@ interface LadderHistoryPayload {
 
       if (statsRoot) {
         statsRoot.querySelectorAll<HTMLElement>('td[data-peak-elo]').forEach(td => {
-          const basePeak = Number(td.dataset.peakElo);
-          if (!Number.isFinite(basePeak)) return;
-          const shifted = Math.round(basePeak + delta);
+          const shifted = Math.round(Number(td.dataset.peakElo) + delta);
           td.dataset.val = String(shifted);
           const eloEl = td.querySelector('.elo-val');
           if (eloEl) eloEl.textContent = String(shifted);
         });
         statsRoot.querySelectorAll<HTMLElement>('tr[data-peak-elo]').forEach(tr => {
-          const basePeak = Number(tr.dataset.peakElo);
-          if (!Number.isFinite(basePeak)) return;
-          const shifted = Math.round(basePeak + delta);
+          const shifted = Math.round(Number(tr.dataset.peakElo) + delta);
           const ci = tr.dataset.peakEloCi;
           const peakLine = `Peak Elo: ${shifted}${ci ? ` ±${ci}` : ''}`;
           const prevTitle = tr.getAttribute('title') ?? '';
@@ -343,7 +349,6 @@ interface LadderHistoryPayload {
           const wBase = Number(tr.dataset.upsetWinnerElo);
           const lBase = Number(tr.dataset.upsetLoserElo);
           const score = tr.dataset.upsetScore ?? '';
-          if (!Number.isFinite(wBase) || !Number.isFinite(lBase)) return;
           tr.setAttribute(
             'title',
             `Largest pre-match Elo underdog win: ${Math.round(wBase + delta)} vs. ` +
@@ -352,15 +357,7 @@ interface LadderHistoryPayload {
         });
       }
 
-      if (historySec && anchorElo !== renderedChartAnchor) {
-        renderedChartAnchor = anchorElo;
-        historySec.querySelectorAll<HTMLElement>('.ver-pane[data-mode]').forEach(pane => {
-          const paneMode = pane.dataset.mode;
-          const spec = paneMode ? historySpecs[paneMode] : undefined;
-          if (!spec) return;
-          pane.innerHTML = String(historyChart.renderNode(spec, anchorElo));
-        });
-      }
+      syncActiveHistoryChart();
     };
 
     const rawAnchor = new URLSearchParams(window.location.search).get('anchor')?.trim();
@@ -457,10 +454,12 @@ interface LadderHistoryPayload {
 
     anchorInput.addEventListener('change', () => {
       const raw = anchorInput.value.trim();
-      anchorElo = raw === ''
+      const nextAnchor = raw === ''
         ? historyChart.ARENA_ANCHOR_ELO
         : historyChart.clampAnchorElo(Number(raw));
-      anchorInput.value = String(anchorElo);
+      anchorInput.value = String(nextAnchor);
+      if (nextAnchor === anchorElo) return;
+      anchorElo = nextAnchor;
       applyAnchor();
       syncUrl();
     });

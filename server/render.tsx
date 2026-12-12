@@ -67,8 +67,6 @@ type LadderVersionMode = 'active' | 'best' | 'all';
 const LADDER_VERSION_MODES: readonly LadderVersionMode[] = ['active', 'best', 'all'];
 const LADDER_VISUAL_LIMIT = SERIES_COLORS.length;
 
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-
 export const FORMAT_TITLES = fmt.FORMAT_TITLES;
 export const renderAiWinChartHtml = aiUi.renderAiWinChartHtml;
 export const renderAiPanelHtml = aiUi.renderAiPanelHtml;
@@ -381,15 +379,7 @@ const renderAgentLink = fmt.renderAgentLink;
 
 export const formatRelativeTime = fmt.formatRelativeTime;
 
-export function formatShortDay(dayUtc: string): string {
-  const parts = dayUtc.split('-');
-  if (parts.length !== 3) return dayUtc;
-  const monthIdx = Number(parts[1]) - 1;
-  const dayNum = Number(parts[2]);
-  const m = MONTHS[monthIdx];
-  if (!m || !Number.isFinite(dayNum)) return dayUtc;
-  return `${m} ${dayNum}`;
-}
+export const formatShortDay = historyChart.formatShortDay;
 
 export interface StreakDisplayInput {
   matches: number;
@@ -868,6 +858,7 @@ function renderHistorySection(
     agentCounts.set(item.entry.agentId, (agentCounts.get(item.entry.agentId) ?? 0) + 1);
   }
 
+  const multiSeasonSpec = isSlotHistory && earliestBucketByLadder.size > 1;
   const series: historyChart.SeriesSpec[] = [];
   for (let aIdx = 0; aIdx < selected.length; aIdx++) {
     const item = selected[aIdx];
@@ -884,12 +875,19 @@ function renderHistorySection(
       color: SERIES_COLORS[aIdx % SERIES_COLORS.length],
       bold: aIdx <= 1,
       retired: !isArchived && item.isRetired,
-      points: pts,
+      points: pts.map(pt => ({
+        ...(multiSeasonSpec ? {ladderId: pt.ladderId} : {}),
+        bucketAt: pt.bucketAt,
+        ...(stitchByAgent ? {versionId: pt.versionId, version: pt.version} : {}),
+        elo: Math.round(pt.elo * 10) / 10,
+        se: Math.round(pt.se * 10) / 10,
+        provisional: pt.provisional,
+      })),
     });
   }
 
   const seasons: historyChart.SeasonSpec[] | undefined =
-    isSlotHistory && earliestBucketByLadder.size > 1
+    multiSeasonSpec
       ? [...earliestBucketByLadder.entries()].map(([lid, earliestBucket]) => {
         const s = seasonById.get(lid);
         return {
@@ -1488,7 +1486,9 @@ function renderLadderHtml(opts: {
         </td>
       ) : (
         <td className='num'>
-          {isRankedPrimary ? <strong>{eloRounded}</strong> : eloRounded}{' '}
+          {isRankedPrimary
+            ? <strong className='elo-val'>{eloRounded}</strong>
+            : <span className='elo-val'>{eloRounded}</span>}{' '}
           <span className='muted'>±{ci95}</span>
         </td>
       );

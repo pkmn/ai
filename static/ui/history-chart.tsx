@@ -76,7 +76,7 @@ export function computeScaledGxe(
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-function formatShortDay(dayUtc: string): string {
+export function formatShortDay(dayUtc: string): string {
   const parts = dayUtc.split('-');
   if (parts.length !== 3) return dayUtc;
   const m = MONTHS[Number(parts[1]) - 1];
@@ -302,10 +302,10 @@ export function renderSeasonDividers(opts: {
 }
 
 export interface PointSpec {
-  ladderId: string;
+  ladderId?: string;
   bucketAt: number;
-  versionId: number;
-  version: string;
+  versionId?: number;
+  version?: string;
   elo: number;
   se: number;
   provisional: boolean;
@@ -471,6 +471,8 @@ export function renderNode(
   const svgElements: Child[] = [];
   const ciLeaderIdx = spec.series.findIndex(s => s.points.length >= 2);
 
+  const ptLadder = (pt: PointSpec): string => pt.ladderId ?? spec.ladderId;
+
   for (let aIdx = spec.series.length - 1; aIdx >= 0; aIdx--) {
     const s = spec.series[aIdx];
     const pts = s.points;
@@ -488,7 +490,7 @@ export function renderNode(
       const seasonSegments: Array<typeof coords> = [];
       for (const c of coords) {
         const lastSeg = seasonSegments[seasonSegments.length - 1];
-        if (lastSeg?.[0].pt.ladderId === c.pt.ladderId) {
+        if (lastSeg && ptLadder(lastSeg[0].pt) === ptLadder(c.pt)) {
           lastSeg.push(c);
         } else {
           seasonSegments.push([c]);
@@ -520,7 +522,7 @@ export function renderNode(
     if (coords.length >= 2) {
       const runs: Array<{provisional: boolean; coords: typeof coords}> = [];
       for (let k = 1; k < coords.length; k++) {
-        if (coords[k].pt.ladderId !== coords[k - 1].pt.ladderId) continue;
+        if (ptLadder(coords[k].pt) !== ptLadder(coords[k - 1].pt)) continue;
         const segProvisional = coords[k - 1].pt.provisional || coords[k].pt.provisional;
         const lastRun = runs[runs.length - 1];
         if (
@@ -585,12 +587,15 @@ export function renderNode(
 
     if (stitchByAgent) {
       for (let k = 1; k < pts.length; k++) {
-        if (pts[k].ladderId === pts[k - 1].ladderId && pts[k].versionId !== pts[k - 1].versionId) {
+        if (
+          ptLadder(pts[k]) === ptLadder(pts[k - 1]) &&
+          pts[k].versionId !== pts[k - 1].versionId
+        ) {
           const cx = mapX(pts[k].bucketAt);
           const cy = mapY(pts[k].elo + delta);
           svgElements.push(
             <circle cx={cx} cy={cy} r='2.5' fill={color}>
-              <title>{pts[k].version}</title>
+              <title>{pts[k].version ?? ''}</title>
             </circle>
           );
         }
