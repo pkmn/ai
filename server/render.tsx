@@ -3517,6 +3517,7 @@ export function register(app: polka.Polka, options: Options) {
         id: 'projects',
         ...projectsPage,
         header: build.injectLiveBanner(projectsPage.header, db.getRunningTournament()),
+        script: bundleClient('client-projects'),
       }),
       contentType: 'text/html; charset=utf-8',
     });
