@@ -26,7 +26,7 @@ import * as util from '../static/util';
 import {getDex, hashTeam} from '../teams';
 
 import * as arena from './arena';
-import {bundleClient, escapeInlineScript} from './bundle';
+import {bundleClient} from './bundle';
 import * as matchmaking from './matchmaking';
 import * as profile from './profile';
 import * as ratings from './ratings';
@@ -1919,7 +1919,7 @@ function renderLadderHtml(opts: {
       )}
       {historyPayload && (
         <script id='ladder-history-data' type='application/json'>
-          {util.raw(escapeInlineScript(JSON.stringify(historyPayload)))}
+          {util.raw(util.safeJson(historyPayload))}
         </script>
       )}
       <script>{util.raw(bundleClient('client-ladder'))}</script>

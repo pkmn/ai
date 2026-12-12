@@ -170,7 +170,6 @@ interface LadderHistoryPayload {
 
   const anchorInput = document.getElementById('anchor-elo') as HTMLInputElement | null;
   if (anchorInput) {
-    const historyDataEl = document.getElementById('ladder-history-data');
     const anchorMenu = document.getElementById('anchor-elo-menu');
     const thGxe = document.getElementById('th-gxe');
     const arenaGxeTitle =
@@ -179,17 +178,9 @@ interface LadderHistoryPayload {
     const psGxeTitle =
       'Estimated PS GXE (expected win percentage against a random PS ladder player, RD 130)';
 
-    let psRef: historyChart.PsLadderReference | undefined;
-    let historySpecs: Record<string, historyChart.HistoryChartSpec | undefined> = {};
-    if (historyDataEl?.textContent) {
-      try {
-        const parsed = JSON.parse(historyDataEl.textContent) as LadderHistoryPayload;
-        psRef = parsed.psRef;
-        historySpecs = parsed.history ?? {};
-      } catch {
-        historySpecs = {};
-      }
-    }
+    const parsedHistory = fmt.readJsonScript<LadderHistoryPayload>('ladder-history-data');
+    const psRef = parsedHistory?.psRef;
+    const historySpecs = parsedHistory?.history ?? {};
 
     let anchorElo = historyChart.ARENA_ANCHOR_ELO;
     let renderedChartAnchor = historyChart.ARENA_ANCHOR_ELO;

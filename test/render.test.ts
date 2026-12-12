@@ -5549,6 +5549,27 @@ describe('JSON route parity & retired pool archives', () => {
       expect(rbyHtml).toContain('data-anchor-preset="1612"');
       expect(rbyHtml).toContain('SpaceHunterX');
       expect(rbyHtml).toContain('81.9% GXE');
+
+      // HTML comment / script sequences in untrusted PS usernames remain valid JSON.
+      scaleDb.upsertPsLadder({
+        ladderId: 'gen1ou20261109',
+        format: 'gen1ou',
+        elo: 1612,
+        rpr: 1786,
+        rprd: 32,
+        gxe: 81.9,
+        username: '<!--</script>-->',
+        fetchedAt: dayStart + 8 * 3600,
+      });
+      const escapedHtml = await h.getText('/arena/ladders/rby/');
+      const payloadMatch =
+        /<script id="ladder-history-data" type="application\/json">([\s\S]*?)<\/script>/
+          .exec(escapedHtml);
+      expect(payloadMatch).not.toBeNull();
+      expect(payloadMatch![1]).not.toContain('<!--');
+      expect(payloadMatch![1]).not.toContain('-->');
+      expect(JSON.parse(payloadMatch![1]).psRef.username).toBe('<!--</script>-->');
+
       const upcomingHtml = await h.getText('/arena/ladders/adv/');
       expect(upcomingHtml).not.toContain('id="anchor-elo"');
       expect(upcomingHtml).not.toContain('id="anchor-elo-menu"');
