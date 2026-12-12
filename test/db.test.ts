@@ -11339,4 +11339,77 @@ describe('ranked gate and Top-K reign invariants', () => {
       db.close();
     }
   });
+
+  test('recomputeLadderRatings preserves frozen GXE on archived ladders', () => {
+    const t0 = 1_760_000_000;
+    const db = new database.Database(':memory:', {now: t0});
+    try {
+      db.syncLadders(undefined, t0);
+      db.syncProjectsFromYaml(
+        '- name: Alpha\n  active: 2026\n  arena: {qualified: true, owners: {a: a.1}}\n' +
+        '- name: Beta\n  active: 2026\n  arena: {qualified: true, owners: {b: b.2}}\n' +
+        '- name: Gamma\n  active: 2026\n  arena: {qualified: true, owners: {c: c.3}}\n',
+        undefined,
+        t0
+      );
+      const rand = db.getActiveLadderBySlot('rand')!;
+      db.db.prepare("UPDATE ladders SET status = 'active' WHERE id = ?").run(rand.id);
+      const alpha = db.getAgentBySlug('alpha')!;
+      const beta = db.getAgentBySlug('beta')!;
+      const gamma = db.getAgentBySlug('gamma')!;
+      db.setAgentLadders('alpha', ['rand'], t0);
+      db.setAgentLadders('beta', ['rand'], t0);
+      db.setAgentLadders('gamma', ['rand'], t0);
+      const enroll = (agentId: number, ch: string) => {
+        const sub = db.createSubmission({
+          agentId, version: '1.0.0', package: 'bundle',
+          url: `https://example.com/${ch}.tar.zst`, sha256: ch.repeat(64),
+          ladderIds: [rand.id], now: t0,
+        });
+        db.applySubmissionStatus({versionId: sub.id, smokeStatus: 'passed', now: t0 + 10});
+        return sub.id;
+      };
+      const aId = enroll(alpha.id, 'a');
+      const bId = enroll(beta.id, 'b');
+      const gId = enroll(gamma.id, 'c');
+      db.setLadderAnchor(rand.id, 'beta', '1.0.0', t0 + 20);
+      const recordPair = (
+        id: string,
+        p1VersionId: number,
+        p2VersionId: number,
+        g2: 'W' | 'L',
+        completedAt: number
+      ) => {
+        db.recordCompletedMatch({
+          match: {
+            id, ladderId: rand.id, p1VersionId, p2VersionId,
+            seed: '1,2,3,4', game1Outcome: 'W', game2Outcome: g2,
+            category: g2 === 'W' ? 'WW' : 'WL',
+            game1Turns: 10, game2Turns: 10, game1EndReason: 'normal', game2EndReason: 'normal',
+            p1Game1PeakRam: 400, p1Game2PeakRam: 400, p2Game1PeakRam: 400, p2Game2PeakRam: 400,
+            p1Game1BankSeconds: 120, p1Game2BankSeconds: 120,
+            p2Game1BankSeconds: 120, p2Game2BankSeconds: 120,
+            p1Game1MeanTurnMillis: 50, p1Game2MeanTurnMillis: 50,
+            p2Game1MeanTurnMillis: 60, p2Game2MeanTurnMillis: 60,
+            completedAt,
+          },
+        });
+      };
+      for (let k = 0; k < 10; k++) {
+        recordPair(`arch-gxe-ab-${k}`, aId, bId, k % 2 === 0 ? 'W' : 'L', t0 + 100 + k * 60);
+        recordPair(`arch-gxe-ag-${k}`, aId, gId, 'W', t0 + 130 + k * 60);
+      }
+      // Retire weak Gamma before archiving so pre-archive GXE reflects only Alpha + Beta.
+      db.retireLadderEntry(rand.id, 'gamma', '1.0.0', t0 + 1000);
+      const preArchiveGxe = db.getLeaderboardEntries(rand.id).find(e => e.versionId === aId)!.gxe;
+      db.setLadderStatus(rand.id, 'settling', t0 + 1100);
+      db.setLadderStatus(rand.id, 'archived', t0 + 1200);
+      db.recomputeLadderRatings(rand.id, t0 + 1300);
+      const postRecomputeGxe =
+        db.getLeaderboardEntries(rand.id).find(e => e.versionId === aId)!.gxe;
+      expect(postRecomputeGxe).toBeCloseTo(preArchiveGxe, 8);
+    } finally {
+      db.close();
+    }
+  });
 });

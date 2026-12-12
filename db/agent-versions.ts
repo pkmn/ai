@@ -2584,8 +2584,11 @@ export function wipeVersion(
 
     const bucketAt = snapshotBucketAt(now);
     for (const row of entryRows) {
-      entries.promoteRemainingActiveToChampion(db, row.ladder_id, ver.agentId);
-      entries.recomputeLadderRatings(db, row.ladder_id, now, undefined, bucketAt);
+      const ladder = getLadder(db, row.ladder_id);
+      if (ladder && ladder.status !== 'archived') {
+        entries.promoteRemainingActiveToChampion(db, row.ladder_id, ver.agentId);
+        entries.recomputeLadderRatings(db, row.ladder_id, now, undefined, bucketAt);
+      }
       const remainingEntries = db.prepare(`
         SELECT 1 FROM ladder_entries le
         JOIN agent_versions av ON av.id = le.version_id

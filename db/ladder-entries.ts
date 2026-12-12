@@ -1490,6 +1490,9 @@ export function recomputeLadderRatings(
         v.versionId,
         {
           role: v.role,
+          gxe: v.gxe,
+          maxGxe: v.maxGxe,
+          maxGxeAt: v.maxGxeAt,
           rankCurrent: v.rankCurrent,
           rankMin: v.rankMin,
           rankMax: v.rankMax,
@@ -1521,6 +1524,9 @@ export function recomputeLadderRatings(
       const snap = frozenStandings.get(v.versionId);
       if (!snap) continue;
       v.role = snap.role;
+      v.gxe = snap.gxe;
+      v.maxGxe = snap.maxGxe;
+      v.maxGxeAt = snap.maxGxeAt;
       v.rankCurrent = snap.rankCurrent;
       v.rankMin = snap.rankMin;
       v.rankMax = snap.rankMax;
