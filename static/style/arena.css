@@ -112,7 +112,7 @@ h2 {
   font-variant-numeric: tabular-nums;
   text-align: right;
   background-color: var(--bg-color);
-  border: 1px solid var(--code-border-color);
+  border: 1px solid rgb(var(--fg-base) / 22%);
   border-radius: var(--border-radius);
   transition: width 0.12s ease, border-color 0.12s ease;
   appearance: textfield;
@@ -153,9 +153,13 @@ h2 {
   min-width: 11ch;
   padding: 0.2rem;
   background-color: var(--bg-color);
-  border: 1px solid var(--code-border-color);
+  border: 1px solid rgb(var(--fg-base) / 16%);
   border-radius: var(--border-radius);
-  box-shadow: 0 4px 12px rgb(0 0 0 / 12%);
+  box-shadow: 0 6px 20px rgb(0 0 0 / 12%);
+}
+
+:root[data-theme='dark'] .anchor-elo-menu {
+  box-shadow: 0 6px 22px rgb(0 0 0 / 48%);
 }
 
 .anchor-elo-menu.hide {
@@ -180,7 +184,7 @@ h2 {
 
 .anchor-preset:hover,
 .anchor-preset:focus-visible {
-  background-color: var(--code-bg-color);
+  background-color: var(--aside-bg-color);
   outline: none;
 }
 
