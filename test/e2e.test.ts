@@ -5583,6 +5583,15 @@ describe('mock scenarios & E2E lifecycle', () => {
         expect(reset.mmQueueFirstElo).toBe(base.mmQueueFirstElo);
         expect(reset.recordTitle).toBe(base.recordTitle);
 
+        // Keyboard users can Tab into #anchor-elo-menu and select PS #1 with ArrowDown + Enter.
+        await page.locator('#anchor-elo').focus();
+        await page.keyboard.press('Tab');
+        await page.keyboard.press('ArrowDown');
+        await page.keyboard.press('Enter');
+        const kbPs = await readState();
+        expect(kbPs.anchorVal).toBe('1612');
+        expect(kbPs.menuOpen).toBe(false);
+
         await ctx.close();
       } finally {
         await browser?.close();

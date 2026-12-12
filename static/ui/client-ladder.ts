@@ -185,23 +185,31 @@ interface LadderHistoryPayload {
     let anchorElo = historyChart.ARENA_ANCHOR_ELO;
     let renderedChartAnchor = historyChart.ARENA_ANCHOR_ELO;
 
+    const getPresets = (): HTMLButtonElement[] =>
+      anchorMenu
+        ? Array.from(anchorMenu.querySelectorAll<HTMLButtonElement>('.anchor-preset'))
+        : [];
+
     const syncPresetHighlight = () => {
-      if (!anchorMenu) return;
-      anchorMenu.querySelectorAll<HTMLButtonElement>('.anchor-preset').forEach(btn => {
+      for (const btn of getPresets()) {
         const val = Number(btn.dataset.anchorPreset);
         const active = val === anchorElo;
         btn.classList.toggle('active', active);
         btn.setAttribute('aria-selected', active ? 'true' : 'false');
-      });
+      }
     };
 
     const placeMenu = () => {
       if (!anchorMenu || anchorMenu.classList.contains('hide')) return;
       const rect = anchorInput.getBoundingClientRect();
+      const topbar = document.getElementById('topbar');
+      const topbarBottom = topbar ? Math.max(0, topbar.getBoundingClientRect().bottom) : 0;
+      const wrapRect = anchorInput.closest('.table-wrap')?.getBoundingClientRect();
       if (
         (rect.width === 0 && rect.height === 0) ||
-        rect.bottom <= 0 ||
-        rect.top >= window.innerHeight
+        rect.bottom <= topbarBottom ||
+        rect.top >= window.innerHeight ||
+        (wrapRect && (rect.right <= wrapRect.left || rect.left >= wrapRect.right))
       ) {
         anchorMenu.classList.add('hide');
         return;
@@ -211,14 +219,15 @@ interface LadderHistoryPayload {
       const menuRect = anchorMenu.getBoundingClientRect();
       const pad = 8;
       const gap = 4;
+      const minTop = topbarBottom + pad;
       const left = Math.max(
         pad,
         Math.min(window.innerWidth - menuRect.width - pad, rect.right - menuRect.width)
       );
       const belowTop = rect.bottom + gap;
       const top = belowTop + menuRect.height <= window.innerHeight - pad
-        ? belowTop
-        : Math.max(pad, rect.top - menuRect.height - gap);
+        ? Math.max(minTop, belowTop)
+        : Math.max(minTop, rect.top - menuRect.height - gap);
       anchorMenu.style.left = `${Math.round(left)}px`;
       anchorMenu.style.top = `${Math.round(top)}px`;
     };
@@ -361,22 +370,57 @@ interface LadderHistoryPayload {
       applyAnchor();
     }
 
-    anchorInput.addEventListener('focus', openMenu);
-    anchorInput.addEventListener('blur', () => {
+    let selectingPreset = false;
+    const scheduleCloseIfUnfocused = () => {
       window.setTimeout(() => {
+        if (selectingPreset) return;
         const focused = document.activeElement;
         if (focused !== anchorInput && !anchorMenu?.contains(focused)) {
           closeMenu();
         }
       }, 0);
-    });
+    };
+
+    const resetAnchor = () => {
+      anchorElo = historyChart.ARENA_ANCHOR_ELO;
+      anchorInput.value = String(anchorElo);
+      applyAnchor();
+      syncUrl();
+      closeMenu();
+      anchorInput.blur();
+    };
+
+    anchorInput.addEventListener('focus', openMenu);
+    anchorInput.addEventListener('blur', scheduleCloseIfUnfocused);
 
     if (anchorMenu) {
+      anchorMenu.addEventListener('pointerdown', () => {
+        selectingPreset = true;
+      });
+      anchorMenu.addEventListener('pointercancel', () => {
+        selectingPreset = false;
+      });
       anchorMenu.addEventListener('mousedown', ev => {
         // Keep focus from dismissing the menu before click fires on the preset option.
         ev.preventDefault();
       });
+      anchorMenu.addEventListener('focusout', scheduleCloseIfUnfocused);
+      anchorMenu.addEventListener('keydown', ev => {
+        const presets = getPresets();
+        const idx = presets.indexOf(document.activeElement as HTMLButtonElement);
+        if (ev.key === 'ArrowDown' && presets.length > 0) {
+          ev.preventDefault();
+          presets[(idx + 1 + presets.length) % presets.length].focus();
+        } else if (ev.key === 'ArrowUp' && presets.length > 0) {
+          ev.preventDefault();
+          presets[(idx - 1 + presets.length) % presets.length].focus();
+        } else if (ev.key === 'Escape') {
+          ev.preventDefault();
+          resetAnchor();
+        }
+      });
       anchorMenu.addEventListener('click', ev => {
+        selectingPreset = false;
         const target = ev.target as Element | null;
         const btn = target?.closest<HTMLButtonElement>('.anchor-preset');
         if (!btn) return;
@@ -421,15 +465,21 @@ interface LadderHistoryPayload {
 
     anchorInput.addEventListener('keydown', ev => {
       if (ev.key === 'Escape') {
-        anchorElo = historyChart.ARENA_ANCHOR_ELO;
-        anchorInput.value = String(anchorElo);
-        applyAnchor();
-        syncUrl();
-        closeMenu();
-        anchorInput.blur();
+        resetAnchor();
       } else if (ev.key === 'Enter') {
         closeMenu();
         anchorInput.blur();
+      } else if (
+        ev.key === 'Tab' &&
+        !ev.shiftKey &&
+        anchorMenu &&
+        !anchorMenu.classList.contains('hide')
+      ) {
+        const firstPreset = getPresets()[0];
+        if (firstPreset) {
+          ev.preventDefault();
+          firstPreset.focus();
+        }
       }
     });
   }
