@@ -36,7 +36,7 @@ CREATE TABLE IF NOT EXISTS ladder_entries (
   elo REAL NOT NULL DEFAULT 1500.0,
   -- Posterior standard error SE(R) in Elo points from the inverse Hessian of the MAP objective.
   se REAL NOT NULL DEFAULT 350.0,
-  -- Expected win percentage (0..100) against the prior population N(1500, 350^2), marginalizing SE.
+  -- Expected win percentage (0..100) against the active ladder field mean (RD = 130), marginalizing SE.
   gxe REAL NOT NULL DEFAULT 50.0,
   -- Peak non-provisional MAP Elo (`ranked_at IS NOT NULL` / `se <= 30`), its concurrent SE, and timestamp.
   max_elo REAL,

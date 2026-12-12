@@ -1169,9 +1169,16 @@ function applyRatingsToEntriesAndFamilies(opts: {
   const deltaSeconds = creditClock ? Math.min(3600, rawElapsed) : 0;
   const uncountedSeconds = rawElapsed - deltaSeconds;
   const tick: ratings.ClockTick = {nowSeconds: nowSec, deltaSeconds, uncountedSeconds};
+  const activeGxePool: number[] = [];
+  for (let i = 0; i < M; i++) {
+    if (entries[i].role === 'champion' || entries[i].role === 'challenger') {
+      activeGxePool.push(i);
+    }
+  }
   const res = ratings.computeLadderRatings(M, pairs, {
     anchorIndex,
     warmStartTheta,
+    gxePoolIndices: activeGxePool,
   });
 
   const activeIndicesByAgent = new Map<number, number[]>();

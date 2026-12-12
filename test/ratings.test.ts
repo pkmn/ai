@@ -612,7 +612,67 @@ describe('normalCdf, LOS, expectedMatchScore, and rank bounds', () => {
     }
     expect(ratings.ELO_SCALE).toBeCloseTo(173.71779276, 6);
     expect(ratings.GXE_C).toBeCloseTo(1.00724e-5, 9);
+    expect(ratings.GXE_PRIOR_ELO_STD).toBe(130);
   });
+
+  test('computes GXE against active played field mean (RD 130) while keeping 350 Elo MAP prior',
+    () => {
+      const res = ratings.computeLadderRatings(
+        3,
+        [{i: 0, j: 1, ww: 20, wt: 0, split: 10, tl: 0, ll: 5}],
+        {anchorIndex: 1}
+      );
+      expect(res.elo[1]).toBeCloseTo(1500, 6);
+      expect(res.eloStd[2]).toBeCloseTo(350, 5);
+      // Unplayed entrant retains the neutral 50% GXE prior.
+      expect(res.gxe[2]).toBeCloseTo(50, 6);
+      const meanElo = (res.elo[0] + res.elo[1]) / 2;
+      const denom0 = 400 * Math.sqrt(
+        1 + ratings.GXE_C * (res.eloStd[0] * res.eloStd[0] + 130 * 130)
+      );
+      const denom1 = 400 * Math.sqrt(
+        1 + ratings.GXE_C * (res.eloStd[1] * res.eloStd[1] + 130 * 130)
+      );
+      expect(res.gxe[0]).toBeCloseTo(
+        100 / (1 + Math.pow(10, -(res.elo[0] - meanElo) / denom0)),
+        8
+      );
+      expect(res.gxe[1]).toBeCloseTo(
+        100 / (1 + Math.pow(10, -(res.elo[1] - meanElo) / denom1)),
+        8
+      );
+      expect(res.gxe[0]).toBeGreaterThan(50);
+      expect(res.gxe[1]).toBeLessThan(50);
+      expect(res.gxe[0] + res.gxe[1]).toBeCloseTo(100, 8);
+
+      // `gxePoolIndices` restricts the reference field mean to active entries (excluding retired),
+      // and falls back to all played entries when the pool has no played entries (archived).
+      const withRetired = ratings.computeLadderRatings(
+        3,
+        [
+          {i: 0, j: 1, ww: 15, wt: 0, split: 10, tl: 0, ll: 5},
+          {i: 0, j: 2, ww: 25, wt: 0, split: 2, tl: 0, ll: 0},
+        ],
+        {anchorIndex: 1, gxePoolIndices: [0, 1]}
+      );
+      const activeMean = (withRetired.elo[0] + withRetired.elo[1]) / 2;
+      const d0 = 400 * Math.sqrt(
+        1 + ratings.GXE_C * (withRetired.eloStd[0] * withRetired.eloStd[0] + 130 * 130)
+      );
+      expect(withRetired.gxe[0]).toBeCloseTo(
+        100 / (1 + Math.pow(10, -(withRetired.elo[0] - activeMean) / d0)),
+        8
+      );
+      const archivedFallback = ratings.computeLadderRatings(
+        3,
+        [
+          {i: 0, j: 1, ww: 15, wt: 0, split: 10, tl: 0, ll: 5},
+          {i: 0, j: 2, ww: 25, wt: 0, split: 2, tl: 0, ll: 0},
+        ],
+        {anchorIndex: 1, gxePoolIndices: []}
+      );
+      expect(archivedFallback.gxe[0]).toBeGreaterThan(withRetired.gxe[0]);
+    });
 
   test('incorporates off-diagonal covariance in pairwise LOS', () => {
     const pairs: ratings.PairMatchCounts[] = [

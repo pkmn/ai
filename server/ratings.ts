@@ -17,6 +17,9 @@ export const ELO_SCALE = 400 / Math.LN10;
 // win-probability curve against a Gaussian opponent + posterior rating distribution for GXE.
 export const GXE_C = (3 * Math.LN10 * Math.LN10) / (400 * 400 * Math.PI * Math.PI);
 const PRIOR_ELO_STD = 350;
+// Opponent-pool spread for GXE (matching PS's `GLICKO_RD_MAX = 130` and the ~1400–2000 Elo
+// qualified Arena field), kept decoupled from the weakly informative `350` MAP prior.
+export const GXE_PRIOR_ELO_STD = 130;
 const PRIOR_PRECISION = 1 / ((PRIOR_ELO_STD / ELO_SCALE) * (PRIOR_ELO_STD / ELO_SCALE));
 // Half-Normal prior scale on latent team-matchup spread `sigmaTau` (~217 Elo) so tiny split-heavy
 // samples stay bounded while 90+ match ladders track the MLE within a few Elo.
@@ -431,6 +434,9 @@ function computeEffectiveEloStd(
 export interface RatingOptions {
   anchorIndex?: number;
   warmStartTheta?: Float64Array;
+  // Indices defining the reference opponent pool whose played Elo mean centers GXE.
+  // Defaults to all played entries (and falls back to all played entries if empty, e.g. archived).
+  gxePoolIndices?: readonly number[];
 }
 
 export interface MatchCategoryMoments {
@@ -920,6 +926,7 @@ export function computeLadderRatings(
   const {
     anchorIndex = -1,
     warmStartTheta,
+    gxePoolIndices,
   } = options;
   const anchorElo = 1500;
   const M = numAgents;
@@ -1021,10 +1028,37 @@ export function computeLadderRatings(
     theta[i] = centeredTheta;
     elo[i] = anchorElo + ELO_SCALE * centeredTheta;
     ci95[i] = 1.96 * eloStd[i];
+  }
+
+  let gxePoolSum = 0;
+  let gxePoolCount = 0;
+  if (gxePoolIndices) {
+    for (const i of gxePoolIndices) {
+      if (i >= 0 && i < M && hasPlayed[i]) {
+        gxePoolSum += elo[i];
+        gxePoolCount++;
+      }
+    }
+  }
+  if (gxePoolCount === 0) {
+    for (let i = 0; i < M; i++) {
+      if (hasPlayed[i]) {
+        gxePoolSum += elo[i];
+        gxePoolCount++;
+      }
+    }
+  }
+  const gxeMeanElo = gxePoolCount > 0 ? gxePoolSum / gxePoolCount : anchorElo;
+
+  for (let i = 0; i < M; i++) {
+    if (!hasPlayed[i]) {
+      gxe[i] = 50;
+      continue;
+    }
     const denom = 400 * Math.sqrt(
-      1 + GXE_C * (eloStd[i] * eloStd[i] + PRIOR_ELO_STD * PRIOR_ELO_STD)
+      1 + GXE_C * (eloStd[i] * eloStd[i] + GXE_PRIOR_ELO_STD * GXE_PRIOR_ELO_STD)
     );
-    gxe[i] = 100 / (1 + Math.pow(10, -(elo[i] - anchorElo) / denom));
+    gxe[i] = 100 / (1 + Math.pow(10, -(elo[i] - gxeMeanElo) / denom));
   }
 
   return {theta, elo, eloStd, ci95, gxe, covariance, degree, sigmaTau, tieKappa};
