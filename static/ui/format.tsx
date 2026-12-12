@@ -1110,3 +1110,66 @@ export function onJsonEvent<T>(
     } catch {}
   });
 }
+
+const ARROW_NAV_IGNORE_SELECTOR =
+  'input, textarea, select, [role="textbox"], [role="combobox"], [role="listbox"], [role="slider"]';
+const ARROW_NAV_OVERLAY_SELECTOR =
+  'details#site-menu[open], dialog[open], [role="listbox"]:not(.hide)';
+
+export function bindHorizontalArrowNav(
+  target: Element | null | undefined | (() => Element | null | undefined)
+): void {
+  const resolveNav = typeof target === 'function' ? target : () => target;
+  document.addEventListener('keydown', ev => {
+    if (ev.defaultPrevented || ev.metaKey || ev.ctrlKey || ev.altKey || ev.shiftKey) return;
+    const delta = ev.key === 'ArrowLeft' ? -1 : ev.key === 'ArrowRight' ? 1 : 0;
+    if (delta === 0) return;
+
+    const nav = resolveNav();
+    if (!nav || !nav.isConnected || nav.closest('.hide')) return;
+    if (document.querySelector(ARROW_NAV_OVERLAY_SELECTOR)) return;
+
+    const active = ev.target instanceof Element ? ev.target : document.activeElement;
+    const inNavRadio =
+      active instanceof HTMLInputElement && active.type === 'radio' && nav.contains(active);
+    if (
+      !inNavRadio &&
+      ((active instanceof HTMLElement && active.isContentEditable) ||
+        active?.closest(ARROW_NAV_IGNORE_SELECTOR))
+    ) {
+      return;
+    }
+
+    const radios = Array.from(
+      nav.querySelectorAll<HTMLInputElement>('input[type="radio"]:not(:disabled)')
+    );
+    if (radios.length > 0) {
+      // Suppress native radio-group arrow wrap-around even when clamped at the ends.
+      if (inNavRadio) ev.preventDefault();
+      if (radios.length < 2) return;
+      const idx = radios.findIndex(r => r.checked);
+      if (idx === -1) return;
+      const nextIdx = idx + delta;
+      if (nextIdx < 0 || nextIdx >= radios.length) return;
+      ev.preventDefault();
+      const next = radios[nextIdx];
+      next.checked = true;
+      if (inNavRadio) next.focus({preventScroll: true});
+      next.dispatchEvent(new Event('change', {bubbles: true}));
+      if (inNavRadio && !next.isConnected) {
+        resolveNav()?.querySelector<HTMLInputElement>('input[type="radio"]:checked')
+          ?.focus({preventScroll: true});
+      }
+      return;
+    }
+
+    const links = Array.from(nav.querySelectorAll<HTMLAnchorElement>('a[href]'));
+    if (links.length < 2) return;
+    const idx = links.findIndex(a => a.getAttribute('aria-current') === 'page');
+    if (idx === -1) return;
+    const nextIdx = idx + delta;
+    if (nextIdx < 0 || nextIdx >= links.length) return;
+    ev.preventDefault();
+    window.location.href = links[nextIdx].href;
+  });
+}
