@@ -31,7 +31,7 @@ export interface Project {
   name?: string;
   identifier?: string;
   site?: string;
-  paper?: string;
+  paper?: string | string[];
   company?: Company;
   active: number | [number, number];
   license?: string;
@@ -185,6 +185,58 @@ export function renderProjectLanguageRow(project: Pick<Project, 'language'>): Ht
   );
 }
 
+const MONTHS = [
+  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+];
+
+function formatPaperMonth(month: string): string {
+  const n = Number(month);
+  return Number.isInteger(n) && n >= 1 && n <= 12 ? MONTHS[n - 1] : month;
+}
+
+export function renderProjectPaperRow(
+  project: Pick<Project, 'paper'>,
+  bibliography: {[key: string]: bibtex.Entry}
+): Html | undefined {
+  if (!project.paper) return undefined;
+  const keys = Array.isArray(project.paper) ? project.paper : [project.paper];
+  if (keys.length === 0) return undefined;
+  if (keys.length === 1) {
+    const p = bibliography[keys[0]];
+    return <tr>
+      <td><strong>Paper</strong></td>
+      <td><a href={p.fields.url} className='subtle'><em>{p.fields.title}</em></a></td>
+    </tr>;
+  }
+  const entries = keys.map(k => bibliography[k]);
+  const years = new Set(entries.map(p => p.fields.year).filter(Boolean));
+  const months = new Set(entries.map(p => p.fields.month).filter(Boolean));
+  const showYear = years.size > 1;
+  const showMonth = !showYear && years.size === 1 && months.size > 1;
+  const formatDate = (p: bibtex.Entry) => {
+    if (showYear) return p.fields.year;
+    if (showMonth) {
+      return p.fields.month
+        ? `${formatPaperMonth(p.fields.month)} ${p.fields.year}`
+        : p.fields.year;
+    }
+    return undefined;
+  };
+  return <tr>
+    <td className='paper-label'><strong>Papers</strong></td>
+    <td className='paper-stack'>
+      {entries.map(p => {
+        const date = formatDate(p);
+        return <div className='paper-item'>
+          <a href={p.fields.url} className='subtle'><em>{p.fields.title}</em></a>
+          {date && <>{' '}<span className='paper-date'>({date})</span></>}
+        </div>;
+      })}
+    </td>
+  </tr>;
+}
+
 const ProjectCard = ({project, bibliography, arenaInfo}: {
   project: Project;
   bibliography: {[key: string]: bibtex.Entry};
@@ -194,9 +246,10 @@ const ProjectCard = ({project, bibliography, arenaInfo}: {
   const identifier = project.source && /^https:\/\/git(hub|lab).com/.test(project.source)
     ? project.source.slice(19)
     : undefined;
+  const primaryPaper = Array.isArray(project.paper) ? project.paper[0] : project.paper;
   const id =
-    (project.name ?? identifier ?? project.paper ?? project.identifier)!.replaceAll(' ', '');
-  const rawLabel = project.name ?? identifier ?? project.paper ?? project.identifier ?? '';
+    (project.name ?? identifier ?? primaryPaper ?? project.identifier)!.replaceAll(' ', '');
+  const rawLabel = project.name ?? identifier ?? primaryPaper ?? project.identifier ?? '';
   const slug = slugify(rawLabel).toLowerCase();
   const isArena = Boolean(project.arena || arenaInfo);
 
@@ -217,13 +270,7 @@ const ProjectCard = ({project, bibliography, arenaInfo}: {
     </h2>
     <table>
       {renderProjectCompanyRow(project)}
-      {project.paper && (() => {
-        const p = bibliography[project.paper];
-        return <tr>
-          <td><strong>Paper</strong></td>
-          <td><a href={p.fields.url} className='subtle'><em>{p.fields.title}</em></a></td>
-        </tr>;
-      })()}
+      {renderProjectPaperRow(project, bibliography)}
       {renderProjectActiveRow(project)}
       {isArena && <tr>
         <td><strong>Arena</strong></td>
@@ -366,6 +413,11 @@ export function page(
       .description { text-align: center; }
       .arena-agent { white-space: nowrap; }
       td:first-child { width: 8ch; }
+      .paper-label { vertical-align: top; }
+      .paper-stack { padding-top: 0; padding-bottom: 0; }
+      .paper-item { padding: 0.33rem 0; }
+      .paper-item + .paper-item { border-top: 1px solid rgb(var(--fg-base) / 12%); }
+      .paper-date { color: rgb(var(--fg-base) / 55%); font-size: 0.9em; white-space: nowrap; }
       h2 svg {
         display: inline-block;
         width: 0.7em;

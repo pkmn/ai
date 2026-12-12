@@ -275,10 +275,11 @@
   engine: Custom
 - name: VGC AI Framework
   active: 2019 # October 31
-  paper: Reis:2021
-  # paper: Reis:2025
-  # paper: Reis:2026
-  # paper: Reis:2026b
+  paper:
+    - Reis:2021
+    - Reis:2025
+    - Reis:2026
+    - Reis:2026b
   license: MIT
   source: https://gitlab.com/DracoStriker/pokemon-vgc-engine
   engine:
@@ -1215,11 +1216,16 @@
     - name: Pokémon Showdown!
       url: https://github.com/smogon/pokemon-showdown
 - identifier: Mamun
-  paper: Mamun:2026
-  # paper: Mamun:2026b
-  # paper: Mamun:2026c
+  paper:
+    - Mamun:2026
+    - Mamun:2026b
+    - Mamun:2026c
+    - Mamun:2026d
   active: 2026 # November 19
-  engine: Custom
+  engine:
+    - Custom
+    - name: poke-engine
+      url: https://github.com/pmariglia/poke-engine
   language: [Rust, Python]
   platform:
     - name: Pokémon Showdown!

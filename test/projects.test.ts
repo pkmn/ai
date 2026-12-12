@@ -1,10 +1,11 @@
 import * as fs from 'fs';
 import * as path from 'path';
 
+import * as bibtex from '@retorquere/bibtex-parser';
 import * as yaml from 'yaml';
 
 import {parseArenaProjects} from '../db';
-import {Project} from '../static/projects';
+import {Project, renderProjectPaperRow} from '../static/projects';
 import {root} from '../static/util';
 
 const STATIC = root('static');
@@ -96,6 +97,83 @@ describe('projects', () => {
         seenSmogon.set(smogonId, proj.name ?? smogonId);
       }
     }
+  });
+
+  test('projects.yml paper keys exist in projects.bib', () => {
+    const bib = bibtex.parse(
+      fs.readFileSync(path.join(STATIC, 'projects.bib'), 'utf8'),
+      {sentenceCase: false}
+    );
+    const keys = new Set(bib.entries.map(e => (
+      e.key === 'DellAcqua:2022' ? 'Dell’Acqua:2022' : e.key
+    )));
+    for (const proj of projects) {
+      if (!proj.paper) continue;
+      const list = Array.isArray(proj.paper) ? proj.paper : [proj.paper];
+      for (const k of list) expect(keys.has(k)).toBe(true);
+    }
+  });
+
+  test('renderProjectPaperRow leaves single-paper rows untouched', () => {
+    const bib = {
+      'A:2024': {
+        key: 'A:2024',
+        fields: {title: 'Alpha', year: '2024', url: 'https://example.com/a'},
+      },
+    } as unknown as {[key: string]: bibtex.Entry};
+    const html = String(renderProjectPaperRow({paper: 'A:2024'}, bib));
+    expect(html).toContain('<td><strong>Paper</strong></td>');
+    expect(html).not.toContain('paper-stack');
+    expect(html).not.toContain('(2024)');
+  });
+
+  test('renderProjectPaperRow appends years when multi-paper years differ', () => {
+    const bib = {
+      'A:2021': {
+        key: 'A:2021',
+        fields: {title: 'First', year: '2021', url: 'https://example.com/1'},
+      },
+      'A:2026': {
+        key: 'A:2026',
+        fields: {title: 'Second', year: '2026', url: 'https://example.com/2'},
+      },
+    } as unknown as {[key: string]: bibtex.Entry};
+    const html = String(renderProjectPaperRow({paper: ['A:2021', 'A:2026']}, bib));
+    expect(html).toContain('<strong>Papers</strong>');
+    expect(html).toContain('<span class="paper-date">(2021)</span>');
+    expect(html).toContain('<span class="paper-date">(2026)</span>');
+  });
+
+  test('renderProjectPaperRow appends months when same-year multi-paper months differ', () => {
+    const bib = {
+      'M:2026': {
+        key: 'M:2026',
+        fields: {title: 'First', year: '2026', month: '11', url: 'https://example.com/1'},
+      },
+      'M:2026b': {
+        key: 'M:2026b',
+        fields: {title: 'Second', year: '2026', month: '12', url: 'https://example.com/2'},
+      },
+    } as unknown as {[key: string]: bibtex.Entry};
+    const html = String(renderProjectPaperRow({paper: ['M:2026', 'M:2026b']}, bib));
+    expect(html).toContain('<span class="paper-date">(Nov 2026)</span>');
+    expect(html).toContain('<span class="paper-date">(Dec 2026)</span>');
+  });
+
+  test('renderProjectPaperRow omits dates when same-year papers lack distinct months', () => {
+    const bib = {
+      'S:2026': {
+        key: 'S:2026',
+        fields: {title: 'First', year: '2026', url: 'https://example.com/1'},
+      },
+      'S:2026b': {
+        key: 'S:2026b',
+        fields: {title: 'Second', year: '2026', url: 'https://example.com/2'},
+      },
+    } as unknown as {[key: string]: bibtex.Entry};
+    const html = String(renderProjectPaperRow({paper: ['S:2026', 'S:2026b']}, bib));
+    expect(html).toContain('<strong>Papers</strong>');
+    expect(html).not.toContain('paper-date');
   });
 
   if (CHECK_RELEASES) {
