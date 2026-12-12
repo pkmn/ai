@@ -5592,6 +5592,12 @@ describe('mock scenarios & E2E lifecycle', () => {
         expect(kbPs.anchorVal).toBe('1612');
         expect(kbPs.menuOpen).toBe(false);
 
+        // Blank whitespace `?anchor=%20` is ignored rather than coerced to 0 -> 1000.
+        await page.goto(`${baseUrl}/arena/ladders/rby/?anchor=%20`, {
+          waitUntil: 'domcontentloaded',
+        });
+        expect((await readState()).anchorVal).toBe('1500');
+
         await ctx.close();
       } finally {
         await browser?.close();

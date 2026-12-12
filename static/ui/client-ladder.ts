@@ -363,11 +363,13 @@ interface LadderHistoryPayload {
       }
     };
 
-    const rawAnchor = new URLSearchParams(window.location.search).get('anchor');
-    if (rawAnchor !== null && rawAnchor !== '' && Number.isFinite(Number(rawAnchor))) {
+    const rawAnchor = new URLSearchParams(window.location.search).get('anchor')?.trim();
+    if (rawAnchor && Number.isFinite(Number(rawAnchor))) {
       anchorElo = historyChart.clampAnchorElo(Number(rawAnchor));
       anchorInput.value = String(anchorElo);
       applyAnchor();
+    } else {
+      anchorInput.value = String(anchorElo);
     }
 
     let selectingPreset = false;
