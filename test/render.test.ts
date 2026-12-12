@@ -5504,6 +5504,14 @@ describe('JSON route parity & retired pool archives', () => {
     );
   });
 
+  test('computePsAnchorRpr falls back to 1:1 mapping when psRef.rpr <= 1500', () => {
+    const lowRprRef: historyChart.PsLadderReference = {
+      format: 'gen9newformat', elo: 1620, rpr: 1450, gxe: 45.0, username: 'EarlyLeader',
+    };
+    expect(historyChart.computePsAnchorRpr(1700, lowRprRef)).toBe(1700);
+    expect(historyChart.computeScaledGxe(1500, 30, 1700, lowRprRef)).toBeGreaterThan(50);
+  });
+
   test('renders inline anchor Elo input only on ladders with an anchor entry', async () => {
     const dayStart = Math.floor(Date.UTC(2026, 10, 28, 0) / 1000);
     const scaleDb = new Database(':memory:', {now: dayStart + 8 * 3600});

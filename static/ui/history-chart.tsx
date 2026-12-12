@@ -34,7 +34,12 @@ export function clampAnchorElo(value: number): number {
 //   - `anchorElo > psRef.elo` caps extrapolation slope at 1 so low-Elo PS formats (`gen1ou`,
 //     where #1 human Elo is ~1612 and `rpr` is ~1786) don't explode above PS #1.
 export function computePsAnchorRpr(anchorElo: number, psRef?: PsLadderReference): number {
-  if (!psRef || psRef.elo <= ARENA_ANCHOR_ELO || anchorElo <= ARENA_ANCHOR_ELO) {
+  if (
+    !psRef ||
+    psRef.elo <= ARENA_ANCHOR_ELO ||
+    psRef.rpr <= ARENA_ANCHOR_ELO ||
+    anchorElo <= ARENA_ANCHOR_ELO
+  ) {
     return anchorElo;
   }
   const slope = (psRef.rpr - ARENA_ANCHOR_ELO) / (psRef.elo - ARENA_ANCHOR_ELO);
