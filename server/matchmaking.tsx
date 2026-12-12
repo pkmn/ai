@@ -675,8 +675,8 @@ export function renderLadderSection(
               return (
                 <tr className={idx >= util.TABLE_PAGE_SIZE ? 'hide' : undefined}>
                   <td>{renderAgentCell(a, false, true)}</td>
-                  <td className='num'>
-                    {Math.round(a.elo)}{' '}
+                  <td className='num' data-elo={String(a.elo)} data-matches={String(a.matches)}>
+                    <span className='elo-val'>{Math.round(a.elo)}</span>{' '}
                     <span className='muted'>±{Math.round(1.96 * a.se)}</span>
                   </td>
                   <td className='num'>{a.matches}</td>

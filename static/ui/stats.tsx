@@ -53,6 +53,9 @@ export interface MatchRecordHighlight {
   ladderSlot?: string;
   ladderName?: string;
   completedAt?: number;
+  upsetWinnerElo?: number;
+  upsetLoserElo?: number;
+  upsetScore?: string;
 }
 
 export interface AgentRecordRow {
@@ -710,7 +713,16 @@ export function renderMatchRecordsRowsNode(opts: {
           </>
         );
         return (
-          <tr title={rec.title}>
+          <tr
+            title={rec.title}
+            data-upset-winner-elo={
+              rec.upsetWinnerElo !== undefined ? String(rec.upsetWinnerElo) : undefined
+            }
+            data-upset-loser-elo={
+              rec.upsetLoserElo !== undefined ? String(rec.upsetLoserElo) : undefined
+            }
+            data-upset-score={rec.upsetScore}
+          >
             <td><strong>{rec.label}</strong></td>
             <td className='num'>{rec.value}</td>
             <td className='record-match-cell'>{matchBody}</td>
@@ -804,6 +816,8 @@ export function renderAgentRecordRowsNode(opts: {
             data-active={r.active ? 'true' : undefined}
             data-best={r.best ? 'true' : undefined}
             data-retired={isRetired ? 'true' : undefined}
+            data-peak-elo={r.peakElo !== undefined ? String(r.peakElo) : undefined}
+            data-peak-elo-ci={r.peakEloCi !== undefined ? String(r.peakEloCi) : undefined}
             title={r.tooltip}
           >
             <td data-val={r.name.toLowerCase()}>
@@ -825,10 +839,11 @@ export function renderAgentRecordRowsNode(opts: {
             <td
               className='num'
               data-val={r.peakElo !== undefined ? String(r.peakElo) : ''}
+              data-peak-elo={r.peakElo !== undefined ? String(r.peakElo) : undefined}
             >
               {r.peakElo !== undefined ? (
                 <>
-                  <strong>{r.peakElo}</strong>
+                  <strong className='elo-val'>{r.peakElo}</strong>
                   {r.peakEloCi !== undefined && (
                     <span className='muted records-hide-sm'> ±{r.peakEloCi}</span>
                   )}

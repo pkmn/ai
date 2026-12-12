@@ -22,6 +22,7 @@ import * as wiki from '../server/wiki';
 import {syncStaticLiveBanner} from '../static/build';
 import * as battlesUi from '../static/ui/battles';
 import * as fmt from '../static/ui/format';
+import * as historyChart from '../static/ui/history-chart';
 import * as matchmakingUi from '../static/ui/matchmaking';
 import * as util from '../static/util';
 import {Fragment, h as jsx, raw, root} from '../static/util';
@@ -785,7 +786,9 @@ describe('populated Arena leaderboard views', () => {
     expect(anchorRow.ci95).toBeGreaterThan(0);
     expect(anchorRow.rank).toBeUndefined();
     expect(lbHtml).toContain(
-      `<td class="num">1500 <span class="muted">±${anchorRow.ci95}</span></td>`
+      '<input id="anchor-elo" class="anchor-elo-input" type="number" inputMode="numeric" ' +
+      'min="1000" max="3500" step="100" value="1500" aria-label="Anchor Elo"> ' +
+      `<span class="muted">±${anchorRow.ci95}</span>`
     );
   });
 
@@ -2397,7 +2400,10 @@ describe('SSR cache invalidation', () => {
     try {
       const initialHtml = await h.getText('/arena/ladders/rby/');
       expect(initialHtml).toMatch(
-        /<td class="num"><strong>1500<\/strong> <span class="muted">±[1-9]\d*<\/span><\/td>/
+        new RegExp(
+          '<td class="num"><input id="anchor-elo" class="anchor-elo-input anchor-ranked"' +
+          '[^>]*value="1500"[^>]*> <span class="muted">±[1-9]\\d*</span></td>'
+        )
       );
     } finally {
       await h.close();
@@ -2440,7 +2446,12 @@ describe('SSR cache invalidation', () => {
       expect(tr10).toContain('data-active="true"');
       expect(tr10).not.toContain('data-best="true"');
       expect(tr10).not.toContain('data-retired="true"');
-      expect(tr10).toMatch(/<td class="num">1500 <span class="muted">±[1-9]\d*<\/span><\/td>/);
+      expect(tr10).toMatch(
+        new RegExp(
+          '<td class="num"><input id="anchor-elo" class="anchor-elo-input"' +
+          '[^>]*value="1500"[^>]*> <span class="muted">±[1-9]\\d*</span></td>'
+        )
+      );
     } finally {
       await h.close();
     }
@@ -5444,6 +5455,106 @@ describe('JSON route parity & retired pool archives', () => {
       expect(axis).toEqual(expected);
       expect((axis.max - 1500) % axis.step).toBe(0);
       expect((1500 - axis.min) % axis.step).toBe(0);
+    }
+  });
+
+  test('computeEloAxis shifts bounds around a custom anchor Elo', () => {
+    expect(historyChart.computeEloAxis([1842, 2137], 1842)).toEqual({
+      min: 1800,
+      max: 2200,
+      step: 100,
+    });
+    expect(historyChart.computeEloAxis([1950, 2750], 2460)).toEqual({
+      min: 1900,
+      max: 2900,
+      step: 200,
+    });
+  });
+
+  test('computeScaledElo shifts played entrants while leaving unplayed unshifted', () => {
+    expect(historyChart.computeScaledElo(1500, 1500)).toBe(1500);
+    expect(historyChart.computeScaledElo(1500, 2000)).toBe(2000);
+    expect(historyChart.computeScaledElo(1620, 2000)).toBe(2120);
+    expect(historyChart.computeScaledElo(1500, 2000, false)).toBe(1500);
+  });
+
+  test('computeScaledGxe switches to PS RD 130 with piecewise rpr mapping when shifted', () => {
+    const randRef: historyChart.PsLadderReference = {
+      format: 'gen9randombattle', elo: 2427, rpr: 1964, gxe: 92.1, username: 'CinccinoNew',
+    };
+    expect(historyChart.computeScaledGxe(1500, 30, 1500, randRef)).toBeCloseTo(50, 5);
+    expect(Number(historyChart.computeScaledGxe(1500, 29, randRef.elo, randRef).toFixed(1)))
+      .toBe(randRef.gxe);
+    const mid = historyChart.computeScaledGxe(1500, 30, 2000, randRef);
+    expect(mid).toBeGreaterThan(70);
+    expect(mid).toBeLessThan(85);
+    expect(historyChart.computeScaledGxe(1500, 30, randRef.elo, randRef, false)).toBe(50);
+
+    // Low-Elo PS formats (`gen1ou`, slope > 1) cap extrapolation slope at 1 above `psRef.elo`
+    // and map 1:1 below 1500, while high-Elo formats (`gen9randombattle`, slope < 1) keep slope.
+    const rbyRef: historyChart.PsLadderReference = {
+      format: 'gen1ou', elo: 1612, rpr: 1786, gxe: 81.9, username: 'SpaceHunterX',
+    };
+    expect(historyChart.computePsAnchorRpr(1400, rbyRef)).toBe(1400);
+    expect(historyChart.computePsAnchorRpr(1612, rbyRef)).toBeCloseTo(1786, 6);
+    expect(historyChart.computePsAnchorRpr(1712, rbyRef)).toBeCloseTo(1886, 6);
+    expect(historyChart.computePsAnchorRpr(2627, randRef)).toBeCloseTo(
+      1964 + 200 * ((1964 - 1500) / (2427 - 1500)),
+      6
+    );
+  });
+
+  test('renders inline anchor Elo input only on ladders with an anchor entry', async () => {
+    const dayStart = Math.floor(Date.UTC(2026, 10, 28, 0) / 1000);
+    const scaleDb = new Database(':memory:', {now: dayStart + 8 * 3600});
+    scaleDb.syncLadders(undefined, dayStart);
+    syncTestProjects(scaleDb, path.join(tmpDir, 'avatars'), dayStart);
+    forceLadderActive(scaleDb, 'gen1ou20261109');
+    const vFp = createVersionAndPassSmoke(
+      scaleDb, 'foul-play', '1.0.0', ['gen1ou20261109'], dayStart
+    );
+    const vMeta = createVersionAndPassSmoke(
+      scaleDb, 'metamon', '1.0.0', ['gen1ou20261109'], dayStart
+    );
+    playMatch(scaleDb, 'gen1ou20261109', vFp, vMeta, 'W', 'W', dayStart + 3600);
+    scaleDb.db.prepare(
+      'UPDATE ladder_entries SET is_anchor = 1 WHERE ladder_id = ? AND version_id = ?'
+    ).run('gen1ou20261109', vMeta);
+    const h = await startRenderHarness({
+      db: scaleDb,
+      publicDir: tmpPublic,
+      now: dayStart + 8 * 3600,
+    });
+    try {
+      // Without a cached `ps_ladders` snapshot, the anchor input renders cleanly with Arena 1500.
+      const uncachedHtml = await h.getText('/arena/ladders/rby/');
+      expect(uncachedHtml).toContain('id="anchor-elo"');
+      expect(uncachedHtml).toContain('id="anchor-elo-menu"');
+      expect(uncachedHtml).toContain('data-anchor-preset="1500"');
+      expect(uncachedHtml).not.toContain('PS #1');
+      expect(uncachedHtml).toContain('id="ladder-history-data"');
+
+      // Once `ps_ladders` is populated, the `PS #1` preset appears with the cached Elo & tooltip.
+      scaleDb.upsertPsLadder({
+        ladderId: 'gen1ou20261109',
+        format: 'gen1ou',
+        elo: 1612,
+        rpr: 1786,
+        rprd: 32,
+        gxe: 81.9,
+        username: 'SpaceHunterX',
+        fetchedAt: dayStart + 8 * 3600,
+      });
+      const rbyHtml = await h.getText('/arena/ladders/rby/');
+      expect(rbyHtml).toContain('data-anchor-preset="1612"');
+      expect(rbyHtml).toContain('SpaceHunterX');
+      expect(rbyHtml).toContain('81.9% GXE');
+      const upcomingHtml = await h.getText('/arena/ladders/adv/');
+      expect(upcomingHtml).not.toContain('id="anchor-elo"');
+      expect(upcomingHtml).not.toContain('id="anchor-elo-menu"');
+    } finally {
+      await h.close();
+      scaleDb.close();
     }
   });
 

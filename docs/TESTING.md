@@ -43,10 +43,10 @@ Run [`tools/shots.tsx`](../tools/shots.tsx) whenever editing TSX views, CSS, Djo
 scripts:
 
 ```sh
-npm run shots -- --list                          # list all 7 sections and 157 scenario names
+npm run shots -- --list                          # list all 7 sections and 159 scenario names
 npm run shots -- --baseline --only ladders,battles  # snapshot only affected states before edits
 npm run build && npm run shots -- --only ladders,battles # capture & diff targeted states (4 viewports x 2 themes)
-npm run shots -- --baseline && npm run shots     # full 157-state capture (for shared layout/global CSS)
+npm run shots -- --baseline && npm run shots     # full 159-state capture (for shared layout/global CSS)
 open .shots/index.html                           # inspect Visual Atlas
 npm run clean && npm test                        # remove mock artifacts from public/ afterward
 ```
@@ -65,7 +65,7 @@ substrings) to capture only affected states, and `--tolerance <px>` to relax pix
   is strict `0`-pixel outside viewers (unless `--tolerance` is passed) and tolerates up to `25%`
   sprite/animation variance inside unchanged viewer frames.
 
-**7 Atlas Sections (157 states):**
+**7 Atlas Sections (159 states):**
 1. **`static`:** Home (normal, signed-out default profile icon, manual Light/Dark theme overrides,
    `● LIVE` `#topbar`, and opened `#site-menu` dropdown), Background (`Under Construction`),
    Concepts + 5 subpages (`baselines`, `complexity`, `engines`, `protocol`, `variants`), Glossary,
@@ -83,7 +83,9 @@ substrings) to capture only affected states, and `--tolerance <px>` to relax pix
    tooltip popover), expandable past seasons, pre-launch hub,
    restarting `#topbar` hub,
    RBY (`Active`/`Best`/`All` with filter-responsive top-10 History chart & capped 10×10 Matchups
-   matrix, secondary `1500` anchor with real 95% CI), VGC `pools` (plus collapsed/expanded
+   matrix, inline editable anchor Elo input `arena-ladder-rby-anchor-focus` & `?anchor=2000` recalc
+   `arena-ladder-rby-anchor-2000`, secondary `1500` anchor with real 95% CI),
+   VGC `pools` (plus collapsed/expanded
    Matchmaking `Queue` w/ interactive `E/W/T/L` projection, `Entrants`, and `Pairs`, plus collapsible
    `Stats` disclosure for `Familiarity`, `Team Pools` 2-column minisprite grid in batched &
    pre-50-match pending states, `Runtime`, and `Records`), RAND (`<id>-logs.tar.zst`),

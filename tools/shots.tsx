@@ -1021,6 +1021,21 @@ export function buildScenarios(wikiSha: string): Scenario[] {
       click: 'label[for="ver-all"]',
     },
     {
+      name: 'arena-ladder-rby-anchor-focus',
+      section: 'ladders',
+      title: 'RBY (Anchor Input Focused)',
+      path: '/arena/ladders/rby/',
+      act: async page => {
+        await page.locator('#anchor-elo').focus();
+      },
+    },
+    {
+      name: 'arena-ladder-rby-anchor-2000',
+      section: 'ladders',
+      title: 'RBY (Anchor 2000)',
+      path: '/arena/ladders/rby/?anchor=2000',
+    },
+    {
       name: 'arena-ladder-rby-anchor',
       section: 'ladders',
       title: 'RBY (Anchor + 2 Active)',

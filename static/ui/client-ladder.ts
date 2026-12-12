@@ -1,4 +1,10 @@
 import * as fmt from './format';
+import * as historyChart from './history-chart';
+
+interface LadderHistoryPayload {
+  psRef?: historyChart.PsLadderReference;
+  history: Record<string, historyChart.HistoryChartSpec | undefined>;
+}
 
 (() => {
   const VER_KEY = 'pkmn-ladder-versions';
@@ -16,6 +22,7 @@ import * as fmt from './format';
   const nextBtn = document.getElementById('standings-pager-next');
   const pageSize = Number(pager?.dataset.pageSize) || fmt.TABLE_PAGE_SIZE;
   const statsRoot = document.getElementById('ladder-stats');
+  const matchmakingRoot = document.getElementById('matchmaking');
   const historySec = document.getElementById('history');
   const matchupsSec = document.getElementById('matchups');
 
@@ -160,4 +167,274 @@ import * as fmt from './format';
   }
 
   fmt.bindHorizontalArrowNav(document.querySelector('main > nav[aria-label="Format"]'));
+
+  const anchorInput = document.getElementById('anchor-elo') as HTMLInputElement | null;
+  if (anchorInput) {
+    const historyDataEl = document.getElementById('ladder-history-data');
+    const anchorMenu = document.getElementById('anchor-elo-menu');
+    const thGxe = document.getElementById('th-gxe');
+    const arenaGxeTitle =
+      thGxe?.getAttribute('title') ??
+      'Expected win percentage against active ladder field (RD 130)';
+    const psGxeTitle =
+      'Estimated PS GXE (expected win percentage against a random PS ladder player, RD 130)';
+
+    let psRef: historyChart.PsLadderReference | undefined;
+    let historySpecs: Record<string, historyChart.HistoryChartSpec | undefined> = {};
+    if (historyDataEl?.textContent) {
+      try {
+        const parsed = JSON.parse(historyDataEl.textContent) as LadderHistoryPayload;
+        psRef = parsed.psRef;
+        historySpecs = parsed.history ?? {};
+      } catch {
+        historySpecs = {};
+      }
+    }
+
+    let anchorElo = historyChart.ARENA_ANCHOR_ELO;
+    let renderedChartAnchor = historyChart.ARENA_ANCHOR_ELO;
+
+    const syncPresetHighlight = () => {
+      if (!anchorMenu) return;
+      anchorMenu.querySelectorAll<HTMLButtonElement>('.anchor-preset').forEach(btn => {
+        const val = Number(btn.dataset.anchorPreset);
+        const active = val === anchorElo;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-selected', active ? 'true' : 'false');
+      });
+    };
+
+    const placeMenu = () => {
+      if (!anchorMenu || anchorMenu.classList.contains('hide')) return;
+      const rect = anchorInput.getBoundingClientRect();
+      if (
+        (rect.width === 0 && rect.height === 0) ||
+        rect.bottom <= 0 ||
+        rect.top >= window.innerHeight
+      ) {
+        anchorMenu.classList.add('hide');
+        return;
+      }
+      anchorMenu.style.left = '0px';
+      anchorMenu.style.top = '0px';
+      const menuRect = anchorMenu.getBoundingClientRect();
+      const pad = 8;
+      const gap = 4;
+      const left = Math.max(
+        pad,
+        Math.min(window.innerWidth - menuRect.width - pad, rect.right - menuRect.width)
+      );
+      const belowTop = rect.bottom + gap;
+      const top = belowTop + menuRect.height <= window.innerHeight - pad
+        ? belowTop
+        : Math.max(pad, rect.top - menuRect.height - gap);
+      anchorMenu.style.left = `${Math.round(left)}px`;
+      anchorMenu.style.top = `${Math.round(top)}px`;
+    };
+
+    const openMenu = () => {
+      if (!anchorMenu) return;
+      syncPresetHighlight();
+      anchorMenu.classList.remove('hide');
+      placeMenu();
+      window.requestAnimationFrame(placeMenu);
+    };
+
+    const closeMenu = () => {
+      if (!anchorMenu) return;
+      anchorMenu.classList.add('hide');
+    };
+
+    const syncUrl = () => {
+      try {
+        const url = new URL(window.location.href);
+        if (anchorElo === historyChart.ARENA_ANCHOR_ELO) {
+          url.searchParams.delete('anchor');
+        } else {
+          url.searchParams.set('anchor', String(anchorElo));
+        }
+        window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+      } catch {}
+    };
+
+    const applyAnchor = () => {
+      const isShifted = anchorElo !== historyChart.ARENA_ANCHOR_ELO;
+      const delta = anchorElo - historyChart.ARENA_ANCHOR_ELO;
+      if (thGxe) thGxe.setAttribute('title', isShifted ? psGxeTitle : arenaGxeTitle);
+      syncPresetHighlight();
+
+      rows.forEach(row => {
+        const baseElo = Number(row.dataset.elo);
+        const se = Number(row.dataset.se);
+        if (!Number.isFinite(baseElo) || !Number.isFinite(se)) return;
+        const hasPlayed = Number(row.dataset.matches ?? '1') > 0;
+        const eloTd = row.cells[2];
+        if (eloTd && !row.dataset.anchor) {
+          const nextElo = String(
+            Math.round(historyChart.computeScaledElo(baseElo, anchorElo, hasPlayed))
+          );
+          const strong = eloTd.querySelector('strong');
+          if (strong) {
+            strong.textContent = nextElo;
+          } else if (eloTd.firstChild?.nodeType === Node.TEXT_NODE) {
+            eloTd.firstChild.nodeValue = `${nextElo} `;
+          }
+        }
+        const gxeTd = row.cells[3];
+        if (gxeTd) {
+          if (!isShifted && row.dataset.gxe !== undefined) {
+            gxeTd.textContent = `${row.dataset.gxe}%`;
+          } else {
+            gxeTd.textContent = `${historyChart.computeScaledGxe(
+              baseElo,
+              se,
+              anchorElo,
+              psRef,
+              hasPlayed
+            ).toFixed(1)}%`;
+          }
+          gxeTd.classList.toggle('gxe-est', isShifted && hasPlayed);
+        }
+        const secAnchor = row.querySelector<HTMLElement>('[data-secondary-anchor]');
+        if (secAnchor) {
+          secAnchor.setAttribute(
+            'title',
+            `Secondary active version (${anchorElo} Elo anchor)`
+          );
+        }
+      });
+
+      if (matchmakingRoot) {
+        matchmakingRoot.querySelectorAll<HTMLElement>('td[data-elo]').forEach(td => {
+          const baseElo = Number(td.dataset.elo);
+          if (!Number.isFinite(baseElo)) return;
+          const hasPlayed = Number(td.dataset.matches ?? '1') > 0;
+          const eloEl = td.querySelector('.elo-val');
+          if (eloEl) {
+            eloEl.textContent = String(
+              Math.round(historyChart.computeScaledElo(baseElo, anchorElo, hasPlayed))
+            );
+          }
+        });
+      }
+
+      if (statsRoot) {
+        statsRoot.querySelectorAll<HTMLElement>('td[data-peak-elo]').forEach(td => {
+          const basePeak = Number(td.dataset.peakElo);
+          if (!Number.isFinite(basePeak)) return;
+          const shifted = Math.round(basePeak + delta);
+          td.dataset.val = String(shifted);
+          const eloEl = td.querySelector('.elo-val');
+          if (eloEl) eloEl.textContent = String(shifted);
+        });
+        statsRoot.querySelectorAll<HTMLElement>('tr[data-peak-elo]').forEach(tr => {
+          const basePeak = Number(tr.dataset.peakElo);
+          if (!Number.isFinite(basePeak)) return;
+          const shifted = Math.round(basePeak + delta);
+          const ci = tr.dataset.peakEloCi;
+          tr.setAttribute('title', `Peak Elo: ${shifted}${ci ? ` ±${ci}` : ''}`);
+        });
+        statsRoot.querySelectorAll<HTMLElement>('tr[data-upset-winner-elo]').forEach(tr => {
+          const wBase = Number(tr.dataset.upsetWinnerElo);
+          const lBase = Number(tr.dataset.upsetLoserElo);
+          const score = tr.dataset.upsetScore ?? '';
+          if (!Number.isFinite(wBase) || !Number.isFinite(lBase)) return;
+          tr.setAttribute(
+            'title',
+            `Largest pre-match Elo underdog win: ${Math.round(wBase + delta)} vs. ` +
+            `${Math.round(lBase + delta)} (${score})`
+          );
+        });
+      }
+
+      if (historySec && anchorElo !== renderedChartAnchor) {
+        renderedChartAnchor = anchorElo;
+        historySec.querySelectorAll<HTMLElement>('.ver-pane[data-mode]').forEach(pane => {
+          const paneMode = pane.dataset.mode;
+          const spec = paneMode ? historySpecs[paneMode] : undefined;
+          if (!spec) return;
+          pane.innerHTML = String(historyChart.renderHistoryChartNode(spec, anchorElo));
+        });
+      }
+    };
+
+    const rawAnchor = new URLSearchParams(window.location.search).get('anchor');
+    if (rawAnchor !== null && rawAnchor !== '' && Number.isFinite(Number(rawAnchor))) {
+      anchorElo = historyChart.clampAnchorElo(Number(rawAnchor));
+      anchorInput.value = String(anchorElo);
+      applyAnchor();
+    }
+
+    anchorInput.addEventListener('focus', openMenu);
+    anchorInput.addEventListener('blur', () => {
+      window.setTimeout(() => {
+        const focused = document.activeElement;
+        if (focused !== anchorInput && !anchorMenu?.contains(focused)) {
+          closeMenu();
+        }
+      }, 0);
+    });
+
+    if (anchorMenu) {
+      anchorMenu.addEventListener('mousedown', ev => {
+        // Keep focus from dismissing the menu before click fires on the preset option.
+        ev.preventDefault();
+      });
+      anchorMenu.addEventListener('click', ev => {
+        const target = ev.target as Element | null;
+        const btn = target?.closest<HTMLButtonElement>('.anchor-preset');
+        if (!btn) return;
+        const val = Number(btn.dataset.anchorPreset);
+        if (!Number.isFinite(val)) return;
+        anchorElo = historyChart.clampAnchorElo(val);
+        anchorInput.value = String(anchorElo);
+        applyAnchor();
+        syncUrl();
+        closeMenu();
+        anchorInput.blur();
+      });
+    }
+
+    anchorInput.addEventListener('transitionend', placeMenu);
+    window.addEventListener('scroll', placeMenu, {capture: true, passive: true});
+    window.addEventListener('resize', placeMenu, {passive: true});
+
+    anchorInput.addEventListener('input', () => {
+      const parsed = Number(anchorInput.value);
+      if (
+        !Number.isFinite(parsed) ||
+        parsed < historyChart.MIN_ANCHOR_ELO ||
+        parsed > historyChart.MAX_ANCHOR_ELO
+      ) {
+        return;
+      }
+      anchorElo = Math.round(parsed);
+      applyAnchor();
+      syncUrl();
+    });
+
+    anchorInput.addEventListener('change', () => {
+      const raw = anchorInput.value.trim();
+      anchorElo = raw === ''
+        ? historyChart.ARENA_ANCHOR_ELO
+        : historyChart.clampAnchorElo(Number(raw));
+      anchorInput.value = String(anchorElo);
+      applyAnchor();
+      syncUrl();
+    });
+
+    anchorInput.addEventListener('keydown', ev => {
+      if (ev.key === 'Escape') {
+        anchorElo = historyChart.ARENA_ANCHOR_ELO;
+        anchorInput.value = String(anchorElo);
+        applyAnchor();
+        syncUrl();
+        closeMenu();
+        anchorInput.blur();
+      } else if (ev.key === 'Enter') {
+        closeMenu();
+        anchorInput.blur();
+      }
+    });
+  }
 })();

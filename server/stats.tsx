@@ -1588,6 +1588,9 @@ function computeMatchRecords(opts: {
       ladderSlot: u.ladder?.slot,
       ladderName: u.ladder ? arena.formatLadderFullName(u.ladder) : undefined,
       completedAt: u.completedAt,
+      upsetWinnerElo: u.winnerElo,
+      upsetLoserElo: u.loserElo,
+      upsetScore: u.scoreText,
     });
   }
   if (bestCounterpick) {

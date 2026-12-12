@@ -5390,6 +5390,191 @@ describe('mock scenarios & E2E lifecycle', () => {
     }
   }, 15_000);
 
+  test('inline #anchor-elo popover recalculates ladder page and resets on Escape', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-e2e-anchor-'));
+    const nowSeconds = 1_760_000_000;
+    const db = new Database(':memory:', {now: nowSeconds});
+    try {
+      db.syncLadders(undefined, nowSeconds - 86400);
+      db.syncProjectsFromYaml(
+        '- name: Alpha\n  active: 2026\n  arena: {qualified: true, owners: {a: a.1}}\n' +
+        '- name: AnchorRef\n  active: 2026\n  arena: {qualified: true, owners: {b: b.2}}\n',
+        undefined,
+        nowSeconds - 86400
+      );
+      const rby = db.getActiveLadderBySlot('rby')!;
+      db.db.prepare("UPDATE ladders SET status = 'active' WHERE id = ?").run(rby.id);
+      const alpha = db.getAgentBySlug('alpha')!;
+      const anchorAgent = db.getAgentBySlug('anchorref')!;
+      db.setAgentLadders('alpha', ['rby'], nowSeconds - 86400);
+      db.setAgentLadders('anchorref', ['rby'], nowSeconds - 86400);
+      const enroll = (agentId: number, ver: string, ch: string) => {
+        const sub = db.createSubmission({
+          agentId,
+          version: ver,
+          package: 'oci',
+          url: `ghcr.io/pkmn-ai/test:${agentId}-${ver}`,
+          sha256: ch.repeat(64),
+          ladderIds: [rby.id],
+          now: nowSeconds - 86400,
+        });
+        db.applySubmissionStatus({
+          versionId: sub.id,
+          smokeStatus: 'passed',
+          now: nowSeconds - 86395,
+        });
+        return sub.id;
+      };
+      const aId = enroll(alpha.id, '1.0.0', 'a');
+      const bId = enroll(anchorAgent.id, '1.0.0', 'b');
+      db.db.prepare(
+        'UPDATE ladder_entries SET is_anchor = 1 WHERE ladder_id = ? AND version_id = ?'
+      ).run(rby.id, bId);
+      for (let k = 0; k < 25; k++) {
+        const g2: 'W' | 'L' = k % 3 === 0 ? 'L' : 'W';
+        db.recordCompletedMatch({
+          match: {
+            id: `rby-anc-${k}`,
+            ladderId: rby.id,
+            p1VersionId: aId,
+            p2VersionId: bId,
+            seed: '1,2,3,4',
+            game1Outcome: 'W',
+            game2Outcome: g2,
+            category: `W${g2}`,
+            game1Turns: 10,
+            game2Turns: 10,
+            game1EndReason: 'normal',
+            game2EndReason: 'normal',
+            p1Game1PeakRam: 400,
+            p1Game2PeakRam: 400,
+            p2Game1PeakRam: 400,
+            p2Game2PeakRam: 400,
+            p1Game1BankSeconds: 120,
+            p1Game2BankSeconds: 120,
+            p2Game1BankSeconds: 120,
+            p2Game2BankSeconds: 120,
+            p1Game1MeanTurnMillis: 50,
+            p1Game2MeanTurnMillis: 50,
+            p2Game1MeanTurnMillis: 60,
+            p2Game2MeanTurnMillis: 60,
+            completedAt: nowSeconds - 7170 + k * 60,
+          },
+        });
+      }
+      db.upsertPsLadder({
+        ladderId: 'gen1ou20261109',
+        format: 'gen1ou',
+        elo: 1612,
+        rpr: 1786,
+        rprd: 32,
+        gxe: 81.9,
+        username: 'SpaceHunterX',
+        fetchedAt: nowSeconds,
+      });
+
+      const app = polka();
+      const arenaHandle = arena.register(app, {
+        db,
+        arenaSecret: E2E_ARENA_SECRET,
+        publicDir: tmpDir,
+        now: () => nowSeconds,
+      });
+      render.register(app, {
+        db,
+        arena: arenaHandle,
+        publicDir: tmpDir,
+        now: () => nowSeconds,
+      });
+      const server = http.createServer((req, res) => {
+        void app.handler(req as polka.Request, res);
+      });
+      await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+      const baseUrl = `http://127.0.0.1:${(server.address() as {port: number}).port}`;
+      let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
+      try {
+        browser = await chromium.launch({args: ['--disable-gpu']});
+        const ctx = await browser.newContext({viewport: {width: 960, height: 720}});
+        const page = await ctx.newPage();
+        await page.goto(`${baseUrl}/arena/ladders/rby/`, {waitUntil: 'domcontentloaded'});
+
+        const readState = () => page.evaluate(() => {
+          const rows = Array.from(
+            document.querySelectorAll<HTMLTableRowElement>('#standings .standings-table tbody tr')
+          );
+          const alphaRow = rows.find(r => r.textContent?.includes('Alpha'))!;
+          const anchorRow = rows.find(r => r.dataset.anchor === 'true')!;
+          const mmAnchor = document.querySelector<HTMLElement>(
+            '#mm-pane-entrants td[data-elo] .elo-val'
+          );
+          return {
+            url: window.location.search,
+            anchorVal: (document.getElementById('anchor-elo') as HTMLInputElement).value,
+            menuOpen: !document.getElementById('anchor-elo-menu')!.classList.contains('hide'),
+            alphaElo: Number((alphaRow.cells[2].textContent ?? '').split('±')[0].trim()),
+            alphaGxe: alphaRow.cells[3].textContent?.trim(),
+            alphaEst: alphaRow.cells[3].classList.contains('gxe-est'),
+            anchorGxe: anchorRow.cells[3].textContent?.trim(),
+            anchorEst: anchorRow.cells[3].classList.contains('gxe-est'),
+            mmFirstElo: Number(mmAnchor?.textContent),
+            historyText: document.querySelector('#history .ver-pane:not(.hide) svg')?.textContent,
+          };
+        });
+
+        const base = await readState();
+        expect(base.anchorVal).toBe('1500');
+        expect(base.menuOpen).toBe(false);
+        expect(base.alphaEst).toBe(false);
+        // Anchor is below the active played field mean (Alpha beat AnchorRef 16-4), so its
+        // canonical Arena GXE is below 50% and Alpha's is symmetrically above 50%.
+        expect(Number(base.anchorGxe?.replace('%', ''))).toBeLessThan(50);
+        expect(Number(base.alphaGxe?.replace('%', ''))).toBeGreaterThan(50);
+
+        await page.locator('#anchor-elo').click();
+        expect((await readState()).menuOpen).toBe(true);
+
+        await page.locator('#anchor-elo-menu button[data-anchor-preset="1612"]').click();
+        const ps = await readState();
+        expect(ps.menuOpen).toBe(false);
+        expect(ps.url).toBe('?anchor=1612');
+        expect(ps.anchorVal).toBe('1612');
+        expect(ps.alphaElo).toBe(base.alphaElo + 112);
+        expect(ps.alphaEst).toBe(true);
+        expect(ps.anchorEst).toBe(true);
+        expect(Number(ps.anchorGxe?.replace('%', ''))).toBeGreaterThan(75);
+        expect(ps.mmFirstElo).toBe(base.mmFirstElo + 112);
+        expect(ps.historyText).toContain(`(${ps.alphaElo})`);
+
+        await page.reload({waitUntil: 'domcontentloaded'});
+        const reloaded = await readState();
+        expect(reloaded.anchorVal).toBe('1612');
+        expect(reloaded.alphaElo).toBe(ps.alphaElo);
+        expect(reloaded.alphaEst).toBe(true);
+
+        await page.locator('#anchor-elo').focus();
+        await page.keyboard.press('Escape');
+        const reset = await readState();
+        expect(reset.url).toBe('');
+        expect(reset.anchorVal).toBe('1500');
+        expect(reset.alphaElo).toBe(base.alphaElo);
+        expect(reset.alphaEst).toBe(false);
+        expect(reset.anchorGxe).toBe(base.anchorGxe);
+        expect(reset.alphaGxe).toBe(base.alphaGxe);
+        expect(reset.mmFirstElo).toBe(base.mmFirstElo);
+
+        await ctx.close();
+      } finally {
+        await browser?.close();
+        arenaHandle.close();
+        server.closeAllConnections();
+        await new Promise<void>(resolve => server.close(() => resolve()));
+      }
+    } finally {
+      db.close();
+      fs.rmSync(tmpDir, {recursive: true, force: true});
+    }
+  }, 30_000);
+
   test('left/right arrow keys switch clamped top-level selectors across pages', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-e2e-arrows-'));
     const nowSeconds = 1_760_000_000;
