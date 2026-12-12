@@ -6,13 +6,21 @@
 // their final observed human reference.
 
 import {Database} from '../db';
-import {isConnectivityError, parseJsonResponse, toID} from '../static/util';
+import {
+  isConnectivityError,
+  parseJsonResponse,
+  stripControlAndBidiChars,
+  toID,
+} from '../static/util';
 
 const PS_HOST = 'pokemonshowdown.com';
 const PS_LADDER_BASE = `https://${PS_HOST}/ladder/`;
 export const POLL_INTERVAL_MILLIS = 60 * 60 * 1000;
 export const TIMEOUT_MILLIS = 10_000;
 export const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
+const MAX_PS_RATING = 5000;
+const MIN_PS_RATING = 1000;
+const MAX_PS_RPRD = 500;
 const FORMAT_ID_RE = /^[a-z0-9]+$/;
 
 export interface LadderReference {
@@ -82,11 +90,13 @@ export function parseTopHumanReference(
     const rpr = asFiniteNumber(row.rpr);
     const rprd = asFiniteNumber(row.rprd);
     const gxe = asFiniteNumber(row.gxe);
-    const rawUsername = typeof row.username === 'string' ? row.username.trim() : '';
+    const rawUsername = typeof row.username === 'string'
+      ? stripControlAndBidiChars(row.username).trim()
+      : '';
     if (
-      elo === undefined || elo <= 0 ||
-      rpr === undefined || rpr <= 0 ||
-      rprd === undefined || rprd < 0 ||
+      elo === undefined || elo < MIN_PS_RATING || elo > MAX_PS_RATING ||
+      rpr === undefined || rpr < MIN_PS_RATING || rpr > MAX_PS_RATING ||
+      rprd === undefined || rprd < 0 || rprd > MAX_PS_RPRD ||
       gxe === undefined || gxe < 0 || gxe > 100 ||
       !rawUsername
     ) {

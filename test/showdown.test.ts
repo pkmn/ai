@@ -59,6 +59,27 @@ describe('server/showdown', () => {
     })).toBeUndefined();
   });
 
+  test('parseTopHumanReference rejects out-of-range PS ratings', () => {
+    expect(showdown.parseTopHumanReference('gen1ou', {
+      toplist: [
+        {username: 'TooHighElo', elo: 1e100, rpr: 1800, rprd: 30, gxe: 80},
+        {username: 'TooLowElo', elo: 500, rpr: 1800, rprd: 30, gxe: 80},
+        {username: 'TooHighRprd', elo: 1800, rpr: 1800, rprd: 999, gxe: 80},
+      ],
+    })).toBeUndefined();
+  });
+
+  test('parseTopHumanReference strips ASCII control and Unicode Bidi characters from username',
+    () => {
+      const parsed = showdown.parseTopHumanReference('gen1ou', {
+        toplist: [
+          {username: '\u0000\u202e\n', elo: 1800, rpr: 1800, rprd: 30, gxe: 80},
+          {username: 'Spoof\r\n\u202eName\u2066', elo: 1800, rpr: 1800, rprd: 30, gxe: 80},
+        ],
+      });
+      expect(parsed?.username).toBe('SpoofName');
+    });
+
   test('fetchLadderReference enforces redirect=error and returns undefined on HTTP errors',
     async () => {
       const seen: Array<{url: string; redirect?: RequestRedirect}> = [];

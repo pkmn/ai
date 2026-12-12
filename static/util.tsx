@@ -83,21 +83,30 @@ const PS_ZALGO_RE = new RegExp(
 );
 const PS_LEADING_RANK_RE = /^[~&@%+*!#/\-§]/;
 
+function isControlOrBidiCode(c: number): boolean {
+  return (
+    c <= 0x1f ||
+    (c >= 0x7f && c <= 0x9f) ||
+    c === 0x200e ||
+    c === 0x200f ||
+    (c >= 0x202a && c <= 0x202e) ||
+    (c >= 0x2066 && c <= 0x2069)
+  );
+}
+
 function hasControlOrBidiChar(s: string): boolean {
   for (let i = 0; i < s.length; i++) {
-    const c = s.charCodeAt(i);
-    if (
-      c <= 0x1f ||
-      (c >= 0x7f && c <= 0x9f) ||
-      c === 0x200e ||
-      c === 0x200f ||
-      (c >= 0x202a && c <= 0x202e) ||
-      (c >= 0x2066 && c <= 0x2069)
-    ) {
-      return true;
-    }
+    if (isControlOrBidiCode(s.charCodeAt(i))) return true;
   }
   return false;
+}
+
+export function stripControlAndBidiChars(s: string): string {
+  let out = '';
+  for (let i = 0; i < s.length; i++) {
+    if (!isControlOrBidiCode(s.charCodeAt(i))) out += s[i];
+  }
+  return out;
 }
 
 // Validates that an Arena agent display name conforms to Pokémon Showdown username conventions
