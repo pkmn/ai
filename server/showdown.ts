@@ -12,6 +12,7 @@ const PS_HOST = 'pokemonshowdown.com';
 const PS_LADDER_BASE = `https://${PS_HOST}/ladder/`;
 export const POLL_INTERVAL_MILLIS = 60 * 60 * 1000;
 export const TIMEOUT_MILLIS = 10_000;
+export const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 const FORMAT_ID_RE = /^[a-z0-9]+$/;
 
 export interface LadderReference {
@@ -117,8 +118,15 @@ export async function fetchLadderReference(
       'User-Agent': 'pkmn.ai',
     },
   });
-  if (!res.ok) return undefined;
-  const body = await parseJsonResponse<unknown>(res, `Pokémon Showdown ladder ${format}`);
+  if (!res.ok) {
+    await res.body?.cancel().catch(() => {});
+    return undefined;
+  }
+  const body = await parseJsonResponse<unknown>(
+    res,
+    `Pokémon Showdown ladder ${format}`,
+    MAX_RESPONSE_BYTES
+  );
   return parseTopHumanReference(format, body);
 }
 

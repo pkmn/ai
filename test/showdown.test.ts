@@ -84,6 +84,45 @@ describe('server/showdown', () => {
       expect(missing).toBeUndefined();
     });
 
+  test('fetchLadderReference cancels non-OK response streams', async () => {
+    let cancelled = false;
+    const stream = new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('not found'));
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    const fetchImpl: typeof fetch = () => Promise.resolve(new Response(stream, {status: 404}));
+    expect(await showdown.fetchLadderReference('gen1ou', fetchImpl)).toBeUndefined();
+    expect(cancelled).toBe(true);
+  });
+
+  test('fetchLadderReference rejects oversized responses exceeding MAX_RESPONSE_BYTES', async () => {
+    let cancelled = false;
+    const chunk = new Uint8Array(512 * 1024).fill(97);
+    let sent = 0;
+    const stream = new ReadableStream({
+      pull(controller) {
+        if (sent < 6) {
+          sent++;
+          controller.enqueue(chunk);
+        } else {
+          controller.close();
+        }
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    const fetchImpl: typeof fetch = () => Promise.resolve(
+      new Response(stream, {status: 200, headers: {'Content-Type': 'application/json'}})
+    );
+    await expect(showdown.fetchLadderReference('gen1ou', fetchImpl)).rejects.toThrow(/exceeded/);
+    expect(cancelled).toBe(true);
+  });
+
   test('syncShowdownLadders polls active/settling ladders, freezes archived, and retains cache',
     async () => {
       const now = 1_760_000_000;

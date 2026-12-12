@@ -348,13 +348,67 @@ export function isConnectivityError(err: unknown): boolean {
   return rec.cause !== undefined && rec.cause !== err && isConnectivityError(rec.cause);
 }
 
-export async function parseJsonResponse<T>(res: Response, label: string): Promise<T> {
+async function readResponseTextBounded(
+  res: Response,
+  maxBytes: number,
+  label: string
+): Promise<string> {
+  if (!res.body) {
+    const text = await res.text();
+    if (Buffer.byteLength(text, 'utf8') > maxBytes) {
+      throw new Error(`${label} response exceeded ${maxBytes} bytes`);
+    }
+    return text;
+  }
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const {done, value} = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new Error(`${label} response exceeded ${maxBytes} bytes`);
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks, total).toString('utf8');
+}
+
+export async function parseJsonResponse<T>(
+  res: Response,
+  label: string,
+  maxBytes?: number
+): Promise<T> {
   const contentType = res.headers?.get?.('content-type') ?? '';
   if (/text\/html/i.test(contentType)) {
+    await res.body?.cancel().catch(() => {});
     throw Object.assign(
       new Error(`${label} returned HTML instead of JSON (captive portal or outage)`),
       {connectivity: true}
     );
+  }
+  if (maxBytes !== undefined) {
+    const contentLength = Number(res.headers?.get?.('content-length') ?? '');
+    if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+      await res.body?.cancel().catch(() => {});
+      throw new Error(`${label} response exceeded ${maxBytes} bytes`);
+    }
+    const text = await readResponseTextBounded(res, maxBytes, label);
+    try {
+      return JSON.parse(text) as T;
+    } catch (err) {
+      throw Object.assign(
+        new Error(`${label} returned invalid JSON (captive portal or outage)`),
+        {connectivity: true, cause: err}
+      );
+    }
   }
   try {
     return await res.json() as T;
