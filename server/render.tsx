@@ -1471,7 +1471,7 @@ function renderLadderHtml(opts: {
 
       const eloRounded = Math.round(e.elo);
       const ci95 = Math.round(1.96 * e.se);
-      const eloCell = e.isAnchor ? (
+      const eloCell = e.isAnchor && e.matches > 0 ? (
         <td className='num'>
           <input
             id='anchor-elo'
@@ -1745,7 +1745,7 @@ function renderLadderHtml(opts: {
     all: renderMatchupsSection(selectedByMode.all, pairMap, links),
   };
 
-  const hasAnchor = !isUpcoming && entries.some(e => e.isAnchor);
+  const hasAnchor = !isUpcoming && entries.some(e => e.isAnchor && e.matches > 0);
   const psRow = hasAnchor ? db.getPsLadder(l.id) : undefined;
   const psRef: historyChart.PsLadderReference | undefined = psRow
     ? {

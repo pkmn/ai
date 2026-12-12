@@ -5587,6 +5587,34 @@ describe('JSON route parity & retired pool archives', () => {
     }
   });
 
+  test('omits inline anchor Elo input when anchor entry has zero completed matches', async () => {
+    const dayStart = Math.floor(Date.UTC(2026, 10, 28, 0) / 1000);
+    const zeroDb = new Database(':memory:', {now: dayStart + 8 * 3600});
+    zeroDb.syncLadders(undefined, dayStart);
+    syncTestProjects(zeroDb, path.join(tmpDir, 'avatars'), dayStart);
+    forceLadderActive(zeroDb, 'gen1ou20261109');
+    const vMeta = createVersionAndPassSmoke(
+      zeroDb, 'metamon', '1.0.0', ['gen1ou20261109'], dayStart
+    );
+    zeroDb.db.prepare(
+      'UPDATE ladder_entries SET is_anchor = 1 WHERE ladder_id = ? AND version_id = ?'
+    ).run('gen1ou20261109', vMeta);
+    const h = await startRenderHarness({
+      db: zeroDb,
+      publicDir: tmpPublic,
+      now: dayStart + 8 * 3600,
+    });
+    try {
+      const html = await h.getText('/arena/ladders/rby/');
+      expect(html).not.toContain('id="anchor-elo"');
+      expect(html).not.toContain('id="anchor-elo-menu"');
+      expect(html).not.toContain('id="ladder-history-data"');
+    } finally {
+      await h.close();
+      zeroDb.close();
+    }
+  });
+
   test('omits profile lineage chart while every version exceeds HISTORY_PLOT_MAX_SE', async () => {
     const dayStart = Math.floor(Date.UTC(2026, 10, 28, 0) / 1000);
     const earlyDb = new Database(':memory:', {now: dayStart + 8 * 3600});
