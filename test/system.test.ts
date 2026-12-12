@@ -693,11 +693,15 @@ describe('system telemetry parsers & TrafficTracker', () => {
       '-keyout', keyPath, '-out', certPath,
       '-days', '45', '-subj', '/CN=pkmn.ai',
     ], {stdio: 'ignore'});
+    const openSockets = new Set<tls.TLSSocket>();
     const tlsSrv = tls.createServer({
       key: fs.readFileSync(keyPath),
       cert: fs.readFileSync(certPath),
     }, socket => {
-      socket.end();
+      openSockets.add(socket);
+      socket.on('close', () => openSockets.delete(socket));
+      socket.on('error', () => {});
+      socket.resume();
     });
     await new Promise<void>(resolve => tlsSrv.listen(0, '127.0.0.1', resolve));
     const addr = tlsSrv.address() as {port: number};
@@ -719,6 +723,7 @@ describe('system telemetry parsers & TrafficTracker', () => {
       });
       expect(sample.tlsCert?.expiresAt).toBe(cert!.expiresAt);
     } finally {
+      for (const s of openSockets) s.destroy();
       await new Promise<void>(resolve => tlsSrv.close(() => resolve()));
       fs.rmSync(dir, {recursive: true, force: true});
     }
