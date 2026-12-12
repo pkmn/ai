@@ -5513,6 +5513,9 @@ describe('mock scenarios & E2E lifecycle', () => {
           const mmAnchor = document.querySelector<HTMLElement>(
             '#mm-pane-entrants td[data-elo] .elo-val'
           );
+          const mmQueueFirstElo = document.querySelector<HTMLElement>(
+            '#mm-queue-tbody tt[data-mm-elo]'
+          );
           const recordRow = document.querySelector<HTMLElement>(
             '#ladder-stats tr[data-peak-elo]'
           );
@@ -5526,6 +5529,7 @@ describe('mock scenarios & E2E lifecycle', () => {
             anchorGxe: anchorRow.cells[3].textContent?.trim(),
             anchorEst: anchorRow.cells[3].classList.contains('gxe-est'),
             mmFirstElo: Number(mmAnchor?.textContent),
+            mmQueueFirstElo: Number(mmQueueFirstElo?.textContent),
             recordTitle: recordRow?.getAttribute('title') ?? '',
             historyText: document.querySelector('#history .ver-pane:not(.hide) svg')?.textContent,
           };
@@ -5553,6 +5557,7 @@ describe('mock scenarios & E2E lifecycle', () => {
         expect(ps.anchorEst).toBe(true);
         expect(Number(ps.anchorGxe?.replace('%', ''))).toBeGreaterThan(75);
         expect(ps.mmFirstElo).toBe(base.mmFirstElo + 112);
+        expect(ps.mmQueueFirstElo).toBe(base.mmQueueFirstElo + 112);
         expect(ps.recordTitle).toContain('Longest streaks:');
         expect(ps.recordTitle).not.toBe(base.recordTitle);
         expect(ps.historyText).toContain(`(${ps.alphaElo})`);
@@ -5573,6 +5578,7 @@ describe('mock scenarios & E2E lifecycle', () => {
         expect(reset.anchorGxe).toBe(base.anchorGxe);
         expect(reset.alphaGxe).toBe(base.alphaGxe);
         expect(reset.mmFirstElo).toBe(base.mmFirstElo);
+        expect(reset.mmQueueFirstElo).toBe(base.mmQueueFirstElo);
         expect(reset.recordTitle).toBe(base.recordTitle);
 
         await ctx.close();

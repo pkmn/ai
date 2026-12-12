@@ -120,8 +120,9 @@ export function renderQueueRowPair(opts: {
   showCross: boolean;
   showAging?: boolean;
   expanded?: boolean;
+  eloShift?: number;
 }): Child {
-  const {row: r, showCross, showAging = showCross, expanded = false} = opts;
+  const {row: r, showCross, showAging = showCross, expanded = false, eloShift = 0} = opts;
   const colSpan = 9 + (showCross ? 1 : 0) + (showAging ? 1 : 0);
   const bd = r.breakdown;
   const diffElo = Math.abs(Math.round(r.p1.preElo - r.p2.preElo));
@@ -148,7 +149,10 @@ export function renderQueueRowPair(opts: {
             p1Win,
             true,
             showDelta
-              ? {eloBefore: Math.round(r.p1.preElo), eloAfter: Math.round(r.p1.postElo!)}
+              ? {
+                eloBefore: Math.round(r.p1.preElo + eloShift),
+                eloAfter: Math.round(r.p1.postElo! + eloShift),
+              }
               : undefined
           )}
         </td>
@@ -158,7 +162,10 @@ export function renderQueueRowPair(opts: {
             p2Win,
             true,
             showDelta
-              ? {eloBefore: Math.round(r.p2.preElo), eloAfter: Math.round(r.p2.postElo!)}
+              ? {
+                eloBefore: Math.round(r.p2.preElo + eloShift),
+                eloAfter: Math.round(r.p2.postElo! + eloShift),
+              }
               : undefined
           )}
         </td>
@@ -223,11 +230,19 @@ export function renderQueueRowPair(opts: {
             <span><span className='muted'>v(Δ):</span> <tt>{bd.variance.toFixed(3)}</tt></span>
             <span>
               <span className='muted'>Elo:</span>{' '}
-              <tt>{Math.round(r.p1.preElo)}</tt> vs. <tt>{Math.round(r.p2.preElo)}</tt>
+              <tt data-mm-elo={String(r.p1.preElo)}>{Math.round(r.p1.preElo + eloShift)}</tt>
+              {' vs. '}
+              <tt data-mm-elo={String(r.p2.preElo)}>{Math.round(r.p2.preElo + eloShift)}</tt>
               {showDelta && (
                 <>
                   {' \u2192 '}
-                  <tt>{Math.round(r.p1.postElo!)}</tt> vs. <tt>{Math.round(r.p2.postElo!)}</tt>
+                  <tt data-mm-elo={String(r.p1.postElo!)}>
+                    {Math.round(r.p1.postElo! + eloShift)}
+                  </tt>
+                  {' vs. '}
+                  <tt data-mm-elo={String(r.p2.postElo!)}>
+                    {Math.round(r.p2.postElo! + eloShift)}
+                  </tt>
                 </>
               )}
             </span>

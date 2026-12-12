@@ -296,6 +296,7 @@ interface LadderHistoryPayload {
       });
 
       if (matchmakingRoot) {
+        matchmakingRoot.dataset.anchorShift = String(delta);
         matchmakingRoot.querySelectorAll<HTMLElement>('td[data-elo]').forEach(td => {
           const baseElo = Number(td.dataset.elo);
           if (!Number.isFinite(baseElo)) return;
@@ -307,6 +308,7 @@ interface LadderHistoryPayload {
             );
           }
         });
+        matchmakingRoot.dispatchEvent(new Event('pkmn-anchor-change'));
       }
 
       if (statsRoot) {

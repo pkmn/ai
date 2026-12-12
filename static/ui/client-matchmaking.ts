@@ -13,6 +13,8 @@ const STEPS = 10;
   const overrides: mm.QueueOutcomeMode[] = new Array<mm.QueueOutcomeMode>(STEPS).fill('E');
   const expanded = new Set<number>();
 
+  const matchmakingRoot = document.getElementById('matchmaking');
+  const readEloShift = (): number => Number(matchmakingRoot?.dataset.anchorShift) || 0;
   const resetBtn = document.getElementById('mm-reset');
   let activeTab = 'queue';
   let lastOverrideCount = 0;
@@ -59,12 +61,30 @@ const STEPS = 10;
       );
     }
 
+    const eloShift = readEloShift();
     tbody.innerHTML = res.schedule
       .map(row => String(
-        mm.renderQueueRowPair({row, showCross, showAging, expanded: expanded.has(row.step)})
+        mm.renderQueueRowPair({
+          row,
+          showCross,
+          showAging,
+          expanded: expanded.has(row.step),
+          eloShift,
+        })
       ))
       .join('');
   };
+
+  matchmakingRoot?.addEventListener('pkmn-anchor-change', () => {
+    if (lastOverrideCount > 0) {
+      renderQueue();
+      return;
+    }
+    const shift = readEloShift();
+    matchmakingRoot.querySelectorAll<HTMLElement>('tt[data-mm-elo]').forEach(tt => {
+      tt.textContent = String(Math.round(Number(tt.dataset.mmElo) + shift));
+    });
+  });
 
   const queueTbody = document.getElementById('mm-queue-tbody');
   if (queueTbody) {
