@@ -15,6 +15,7 @@ import * as auth from '../server/auth';
 import {bundleClient} from '../server/bundle';
 import * as discord from '../server/discord';
 import * as render from '../server/render';
+import * as survey from '../server/survey';
 import * as teams from '../server/teams';
 import * as tournaments from '../server/tournaments';
 import {root} from '../static/util';
@@ -5388,4 +5389,287 @@ describe('mock scenarios & E2E lifecycle', () => {
       await browser.close();
     }
   }, 15_000);
+
+  test('left/right arrow keys switch clamped top-level selectors across pages', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-e2e-arrows-'));
+    const nowSeconds = 1_760_000_000;
+    const db = new Database(':memory:', {now: nowSeconds});
+    try {
+      db.syncLadders(undefined, nowSeconds - 86400);
+      db.db.prepare("UPDATE ladders SET status = 'active'").run();
+      db.syncProjectsFromYaml(
+        '- name: Alpha\n  active: 2026\n  arena: {qualified: true, owners: {a: a.1}}\n' +
+        '- name: Beta\n  active: 2026\n  arena: {qualified: true, owners: {b: b.2}}\n',
+        undefined,
+        nowSeconds - 86400
+      );
+      db.syncDiscordMembers([{id: '100003', username: 'member_only'}], nowSeconds - 3600);
+      const rby = db.getActiveLadderBySlot('rby')!;
+      const adv = db.getActiveLadderBySlot('adv')!;
+      const alpha = db.getAgentBySlug('alpha')!;
+      const beta = db.getAgentBySlug('beta')!;
+      db.setAgentLadders('alpha', ['rby', 'adv'], nowSeconds - 86400);
+      db.setAgentLadders('beta', ['rby', 'adv'], nowSeconds - 86400);
+      const enroll = (agentId: number, ver: string, ch: string, ladderIds: string[]) => {
+        const sub = db.createSubmission({
+          agentId,
+          version: ver,
+          package: 'oci',
+          url: `ghcr.io/pkmn-ai/test:${agentId}-${ver}`,
+          sha256: ch.repeat(64),
+          ladderIds,
+          now: nowSeconds - 86400,
+        });
+        db.applySubmissionStatus({
+          versionId: sub.id,
+          smokeStatus: 'passed',
+          now: nowSeconds - 86395,
+        });
+        return sub.id;
+      };
+      const aId = enroll(alpha.id, '1.0.0', 'a', [rby.id, adv.id]);
+      const bId = enroll(beta.id, '1.0.0', 'b', [rby.id, adv.id]);
+      db.db.prepare(
+        'UPDATE ladder_entries SET is_anchor = 1 WHERE ladder_id = ? AND version_id = ?'
+      ).run(rby.id, bId);
+
+      db.upsertTournament({
+        id: '1',
+        name: 'Tournament #1: Test',
+        format: 'gen1ou',
+        version: rby.version,
+        status: 'running',
+        gamesPerMatchup: 1,
+        parallelTables: 2,
+        hardware: 'CPU',
+        startsAt: nowSeconds - 600,
+      });
+      db.upsertTournamentEntrant({
+        tournamentId: '1',
+        agentId: alpha.id,
+        versionId: aId,
+        seed: 1,
+      });
+      db.upsertTournamentEntrant({
+        tournamentId: '1',
+        agentId: beta.id,
+        versionId: bId,
+        seed: 2,
+      });
+
+      const authInstance = new auth.Auth({db, config: E2E_AUTH});
+      const app = polka();
+      authInstance.register(app);
+      const arenaHandle = arena.register(app, {
+        db,
+        auth: authInstance,
+        arenaSecret: E2E_ARENA_SECRET,
+        publicDir: tmpDir,
+        now: () => nowSeconds,
+      });
+      const p1Clock: arena.BroadcastPlayer = {
+        slug: 'alpha',
+        name: 'Alpha',
+        version: '1.0.0',
+        bankSeconds: 150,
+        thinking: true,
+        incrementSeconds: 0,
+      };
+      const p2Clock: arena.BroadcastPlayer = {
+        slug: 'beta',
+        name: 'Beta',
+        version: '1.0.0',
+        bankSeconds: 150,
+        thinking: false,
+        incrementSeconds: 0,
+      };
+      arenaHandle.setTournamentBroadcast({
+        tournamentId: '1',
+        updatedAt: nowSeconds,
+        seriesLeftHtml: 'Alpha vs. Beta',
+        seriesRightHtml: 'Game 1',
+        p1: p1Clock,
+        p2: p2Clock,
+        lines: ['|turn|1'],
+        live: true,
+        tables: [
+          {
+            table: 1,
+            label: 'Table 1',
+            stage: 'Round Robin',
+            gameId: 't1-g1',
+            live: true,
+            p1: p1Clock,
+            p2: p2Clock,
+            lines: ['|turn|1'],
+          },
+          {
+            table: 2,
+            label: 'Table 2',
+            stage: 'Round Robin',
+            gameId: 't1-g2',
+            live: true,
+            p1: {...p2Clock, bankSeconds: 140},
+            p2: {...p1Clock, bankSeconds: 140},
+            lines: ['|turn|2'],
+          },
+        ],
+      });
+      survey.register(app, {
+        db,
+        auth: authInstance,
+        staffDiscordIds: ['513513270670262284'],
+        now: () => nowSeconds,
+      });
+      render.register(app, {
+        db,
+        arena: arenaHandle,
+        publicDir: tmpDir,
+        now: () => nowSeconds,
+      });
+
+      const server = http.createServer((req, res) => {
+        void app.handler(req as polka.Request, res);
+      });
+      await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+      const baseUrl = `http://127.0.0.1:${(server.address() as {port: number}).port}`;
+      let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
+      try {
+        browser = await chromium.launch({args: ['--disable-gpu']});
+        const ctx = await browser.newContext({viewport: {width: 960, height: 720}});
+        const token = auth.signToken(
+          {
+            discord: {id: '100003', username: 'member_only'},
+            exp: Math.floor(Date.now() / 1000) + 3600,
+          },
+          E2E_AUTH.sessionSecret
+        );
+        await ctx.addCookies([{
+          name: auth.SESSION_COOKIE,
+          value: encodeURIComponent(token),
+          url: baseUrl,
+        }]);
+        const page = await ctx.newPage();
+
+        // 1. Ladder format nav (/arena/ladders/:key/)
+        await page.goto(`${baseUrl}/arena/ladders/rby/`, {waitUntil: 'domcontentloaded'});
+        await page.keyboard.press('ArrowLeft');
+        expect(new URL(page.url()).pathname).toBe('/arena/ladders/rby/');
+
+        await page.keyboard.press('Shift+ArrowRight');
+        expect(new URL(page.url()).pathname).toBe('/arena/ladders/rby/');
+
+        await page.locator('#ver-active').focus();
+        await page.keyboard.press('ArrowRight');
+        expect(new URL(page.url()).pathname).toBe('/arena/ladders/rby/');
+        await page.locator('#ver-active').blur();
+
+        await page.locator('#site-menu summary').click();
+        await page.keyboard.press('ArrowRight');
+        expect(new URL(page.url()).pathname).toBe('/arena/ladders/rby/');
+        await page.keyboard.press('Escape');
+
+        await Promise.all([
+          page.waitForURL('**/arena/ladders/adv/', {waitUntil: 'domcontentloaded'}),
+          page.keyboard.press('ArrowRight'),
+        ]);
+        expect(new URL(page.url()).pathname).toBe('/arena/ladders/adv/');
+
+        await Promise.all([
+          page.waitForURL('**/arena/ladders/rby/', {waitUntil: 'domcontentloaded'}),
+          page.keyboard.press('ArrowLeft'),
+        ]);
+        expect(new URL(page.url()).pathname).toBe('/arena/ladders/rby/');
+
+        // 2. Project profile format tabs (/projects/:slug/)
+        await page.goto(`${baseUrl}/projects/alpha/`, {waitUntil: 'domcontentloaded'});
+        await page.keyboard.press('ArrowLeft');
+        expect(await page.locator('#lad-rby').isChecked()).toBe(true);
+
+        await page.keyboard.press('ArrowRight');
+        await page.waitForFunction(() => window.location.hash === '#adv');
+        expect(await page.locator('#lad-adv').isChecked()).toBe(true);
+
+        // Even when the radio itself is focused, ArrowRight clamps instead of wrapping.
+        await page.locator('label[for="lad-adv"]').click();
+        await page.keyboard.press('ArrowRight');
+        expect(await page.locator('#lad-adv').isChecked()).toBe(true);
+        expect(await page.evaluate(() => window.location.hash)).toBe('#adv');
+
+        await page.keyboard.press('ArrowLeft');
+        await page.waitForFunction(() => window.location.hash === '#rby');
+        expect(await page.locator('#lad-rby').isChecked()).toBe(true);
+
+        // 3. Projects directory filter (/projects/)
+        await page.goto(`${baseUrl}/projects/`, {waitUntil: 'domcontentloaded'});
+        expect(await page.locator('#all').isChecked()).toBe(true);
+        await page.keyboard.press('ArrowLeft');
+        expect(await page.locator('#active').isChecked()).toBe(true);
+        expect(
+          await page.locator('.project:not([data-active]):not(.hide)').count()
+        ).toBe(0);
+
+        await page.locator('label[for="active"]').click();
+        await page.keyboard.press('ArrowLeft');
+        expect(await page.locator('#active').isChecked()).toBe(true);
+
+        await page.keyboard.press('ArrowRight');
+        expect(await page.locator('#all').isChecked()).toBe(true);
+        await page.keyboard.press('ArrowRight');
+        expect(await page.locator('#inactive').isChecked()).toBe(true);
+        expect(await page.locator('.project[data-active]:not(.hide)').count()).toBe(0);
+        await page.keyboard.press('ArrowRight');
+        expect(await page.locator('#inactive').isChecked()).toBe(true);
+
+        // 4. Survey tabs (/arena/survey/)
+        await page.goto(`${baseUrl}/arena/survey/`, {waitUntil: 'domcontentloaded'});
+        expect(await page.locator('#tab-form').isChecked()).toBe(true);
+
+        await page.locator('#notes-input').focus();
+        await page.keyboard.press('ArrowRight');
+        expect(await page.locator('#tab-form').isChecked()).toBe(true);
+        await page.locator('#notes-input').blur();
+
+        await page.keyboard.press('ArrowRight');
+        expect(await page.locator('#tab-results').isChecked()).toBe(true);
+        expect(await page.locator('#pane-results').isVisible()).toBe(true);
+        await page.keyboard.press('ArrowRight');
+        expect(await page.locator('#tab-results').isChecked()).toBe(true);
+        await page.keyboard.press('ArrowLeft');
+        expect(await page.locator('#tab-form').isChecked()).toBe(true);
+
+        // 5. Tournament live broadcast tables (/arena/tournaments/:id/)
+        await page.goto(`${baseUrl}/arena/tournaments/1/`, {waitUntil: 'domcontentloaded'});
+        expect(await page.locator('input[data-table-num="1"]').isChecked()).toBe(true);
+        await page.keyboard.press('ArrowLeft');
+        expect(await page.locator('input[data-table-num="1"]').isChecked()).toBe(true);
+        await page.keyboard.press('ArrowDown');
+        expect(await page.locator('input[data-table-num="1"]').isChecked()).toBe(true);
+
+        await page.keyboard.press('ArrowRight');
+        expect(await page.locator('input[data-table-num="2"]').isChecked()).toBe(true);
+        expect(await page.evaluate(() => window.location.hash)).toBe('#table=2');
+
+        await page.locator('label[for="tb-1-2"]').click();
+        await page.keyboard.press('ArrowRight');
+        expect(await page.locator('input[data-table-num="2"]').isChecked()).toBe(true);
+
+        await page.keyboard.press('ArrowLeft');
+        expect(await page.locator('input[data-table-num="1"]').isChecked()).toBe(true);
+        expect(await page.evaluate(() => window.location.hash)).toBe('#table=1');
+        expect(await page.evaluate(() => (document.activeElement as HTMLElement | null)?.id))
+          .toBe('tb-1-1');
+
+        await ctx.close();
+      } finally {
+        await browser?.close();
+        arenaHandle.close();
+        server.closeAllConnections();
+        await new Promise<void>(resolve => server.close(() => resolve()));
+      }
+    } finally {
+      db.close();
+      fs.rmSync(tmpDir, {recursive: true, force: true});
+    }
+  }, 30_000);
 });
