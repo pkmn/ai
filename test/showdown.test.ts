@@ -120,6 +120,19 @@ describe('server/showdown', () => {
     expect(cancelled).toBe(true);
   });
 
+  test('fetchLadderReference warns on unexpected non-404 HTTP status codes', async () => {
+    const origWarn = console.warn;
+    const warned: string[] = [];
+    console.warn = (...args: unknown[]) => { warned.push(args.map(String).join(' ')); };
+    try {
+      const fetch403: typeof fetch = () => Promise.resolve(jsonResponse({}, 403));
+      expect(await showdown.fetchLadderReference('gen1ou', fetch403)).toBeUndefined();
+      expect(warned.some(m => m.includes('HTTP 403'))).toBe(true);
+    } finally {
+      console.warn = origWarn;
+    }
+  });
+
   test('fetchLadderReference rejects oversized responses exceeding MAX_RESPONSE_BYTES', async () => {
     let cancelled = false;
     const chunk = new Uint8Array(512 * 1024).fill(97);
@@ -213,10 +226,17 @@ describe('server/showdown', () => {
         expect(db.getPsLadder(randId)).toBeUndefined();
 
         // Outage or rotated-out 404 retains previously cached active snapshot.
-        const outageCount = await showdown.syncShowdownLadders(db, {
-          fetchImpl: () => Promise.resolve(jsonResponse({}, 503)),
-          now: () => now + 3600,
-        });
+        const origWarn = console.warn;
+        console.warn = () => {};
+        let outageCount: number;
+        try {
+          outageCount = await showdown.syncShowdownLadders(db, {
+            fetchImpl: () => Promise.resolve(jsonResponse({}, 503)),
+            now: () => now + 3600,
+          });
+        } finally {
+          console.warn = origWarn;
+        }
         expect(outageCount).toBe(0);
         expect(db.getPsLadder(rbyId)?.elo).toBe(1612);
         expect(db.getPsLadder(rbyId)?.fetchedAt).toBe(now);

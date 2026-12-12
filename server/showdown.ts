@@ -133,6 +133,9 @@ export async function fetchLadderReference(
   });
   if (!res.ok) {
     await res.body?.cancel().catch(() => {});
+    if (res.status !== 404) {
+      console.warn(`Pokémon Showdown ladder ${format} returned HTTP ${res.status}.`);
+    }
     return undefined;
   }
   const body = await parseJsonResponse<unknown>(
