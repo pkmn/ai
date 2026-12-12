@@ -323,7 +323,10 @@ interface LadderHistoryPayload {
           if (!Number.isFinite(basePeak)) return;
           const shifted = Math.round(basePeak + delta);
           const ci = tr.dataset.peakEloCi;
-          tr.setAttribute('title', `Peak Elo: ${shifted}${ci ? ` ±${ci}` : ''}`);
+          const peakLine = `Peak Elo: ${shifted}${ci ? ` ±${ci}` : ''}`;
+          const prevTitle = tr.getAttribute('title') ?? '';
+          const nl = prevTitle.indexOf('\n');
+          tr.setAttribute('title', nl >= 0 ? `${peakLine}${prevTitle.slice(nl)}` : peakLine);
         });
         statsRoot.querySelectorAll<HTMLElement>('tr[data-upset-winner-elo]').forEach(tr => {
           const wBase = Number(tr.dataset.upsetWinnerElo);

@@ -5430,8 +5430,14 @@ describe('mock scenarios & E2E lifecycle', () => {
       db.db.prepare(
         'UPDATE ladder_entries SET is_anchor = 1 WHERE ladder_id = ? AND version_id = ?'
       ).run(rby.id, bId);
-      for (let k = 0; k < 25; k++) {
+      for (let k = 0; k < 60; k++) {
+        const g1: 'W' | 'L' = k % 5 === 0 ? 'L' : 'W';
         const g2: 'W' | 'L' = k % 3 === 0 ? 'L' : 'W';
+        const category = (g1 === 'W' && g2 === 'W')
+          ? 'WW'
+          : (g1 === 'L' && g2 === 'L')
+            ? 'LL'
+            : 'WL';
         db.recordCompletedMatch({
           match: {
             id: `rby-anc-${k}`,
@@ -5439,9 +5445,9 @@ describe('mock scenarios & E2E lifecycle', () => {
             p1VersionId: aId,
             p2VersionId: bId,
             seed: '1,2,3,4',
-            game1Outcome: 'W',
+            game1Outcome: g1,
             game2Outcome: g2,
-            category: `W${g2}`,
+            category,
             game1Turns: 10,
             game2Turns: 10,
             game1EndReason: 'normal',
@@ -5507,6 +5513,9 @@ describe('mock scenarios & E2E lifecycle', () => {
           const mmAnchor = document.querySelector<HTMLElement>(
             '#mm-pane-entrants td[data-elo] .elo-val'
           );
+          const recordRow = document.querySelector<HTMLElement>(
+            '#ladder-stats tr[data-peak-elo]'
+          );
           return {
             url: window.location.search,
             anchorVal: (document.getElementById('anchor-elo') as HTMLInputElement).value,
@@ -5517,6 +5526,7 @@ describe('mock scenarios & E2E lifecycle', () => {
             anchorGxe: anchorRow.cells[3].textContent?.trim(),
             anchorEst: anchorRow.cells[3].classList.contains('gxe-est'),
             mmFirstElo: Number(mmAnchor?.textContent),
+            recordTitle: recordRow?.getAttribute('title') ?? '',
             historyText: document.querySelector('#history .ver-pane:not(.hide) svg')?.textContent,
           };
         });
@@ -5543,6 +5553,8 @@ describe('mock scenarios & E2E lifecycle', () => {
         expect(ps.anchorEst).toBe(true);
         expect(Number(ps.anchorGxe?.replace('%', ''))).toBeGreaterThan(75);
         expect(ps.mmFirstElo).toBe(base.mmFirstElo + 112);
+        expect(ps.recordTitle).toContain('Longest streaks:');
+        expect(ps.recordTitle).not.toBe(base.recordTitle);
         expect(ps.historyText).toContain(`(${ps.alphaElo})`);
 
         await page.reload({waitUntil: 'domcontentloaded'});
@@ -5561,6 +5573,7 @@ describe('mock scenarios & E2E lifecycle', () => {
         expect(reset.anchorGxe).toBe(base.anchorGxe);
         expect(reset.alphaGxe).toBe(base.alphaGxe);
         expect(reset.mmFirstElo).toBe(base.mmFirstElo);
+        expect(reset.recordTitle).toBe(base.recordTitle);
 
         await ctx.close();
       } finally {
