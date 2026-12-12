@@ -377,7 +377,7 @@ export function page(
     header: header('Projects'),
     content: <>
       <section><div className='description'>{raw(markdown)}</div></section>
-      <nav className='hide'>
+      <nav className='hide' aria-label='Project status filter'>
         <ul>
           <li>
             <input type='radio' value='active' name='radio' id='active' />

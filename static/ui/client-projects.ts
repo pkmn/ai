@@ -18,6 +18,8 @@ const init = () => {
   for (const r of radios) {
     r.addEventListener('change', () => applyFilter(r.id));
   }
+  const checked = radios.find(r => r.checked);
+  if (checked && checked.id !== 'all') applyFilter(checked.id);
 
   fmt.bindHorizontalArrowNav(nav);
 
