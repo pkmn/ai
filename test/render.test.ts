@@ -786,8 +786,8 @@ describe('populated Arena leaderboard views', () => {
     expect(anchorRow.ci95).toBeGreaterThan(0);
     expect(anchorRow.rank).toBeUndefined();
     expect(lbHtml).toContain(
-      '<input id="anchor-elo" class="anchor-elo-input" type="number" inputMode="numeric" ' +
-      'min="1000" max="3500" step="100" value="1500" aria-label="Anchor Elo"> ' +
+      '<input id="anchor-elo" class="anchor-elo-input" type="number" inputmode="numeric" ' +
+      'min="1000" max="3500" step="1" value="1500" aria-label="Anchor Elo"> ' +
       `<span class="muted">±${anchorRow.ci95}</span>`
     );
   });

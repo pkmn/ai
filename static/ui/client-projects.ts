@@ -31,10 +31,10 @@ const init = () => {
     } catch {
       return;
     }
-    let el = document.getElementById(raw);
+    let el: HTMLElement | undefined = document.getElementById(raw) ?? undefined;
     if (!el) {
       const slug = raw.toLowerCase();
-      el = projects.find(p => p.dataset.slug === slug) ?? null;
+      el = projects.find(p => p.dataset.slug === slug);
     }
     if (el?.classList.contains('project')) {
       el.classList.remove('hide');

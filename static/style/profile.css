@@ -47,6 +47,7 @@ header h1 svg {
   gap: 0.4rem 1.5ch;
   align-items: center;
   justify-content: center;
+  max-width: 100%;
 }
 
 .controls-pickers.hide {
@@ -57,7 +58,12 @@ header h1 svg {
   display: inline-flex;
   gap: 0.6ch;
   align-items: center;
+  max-width: 100%;
   font-size: 0.95em;
+}
+
+.ver-picker .min-select {
+  min-width: 0;
 }
 
 .ver-picker.hide {

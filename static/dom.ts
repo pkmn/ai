@@ -76,6 +76,7 @@ const ATTR_NAMES: Record<string, string> = {
   autoFocus: 'autofocus',
   spellCheck: 'spellcheck',
   contentEditable: 'contenteditable',
+  inputMode: 'inputmode',
   httpEquiv: 'http-equiv',
   strokeWidth: 'stroke-width',
   strokeOpacity: 'stroke-opacity',
