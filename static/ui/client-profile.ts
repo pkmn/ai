@@ -60,10 +60,9 @@ document.addEventListener('DOMContentLoaded', () => {
   const slotRadios = document.querySelectorAll<HTMLInputElement>('input[name="slot"]');
   const seasonSelect = document.getElementById('season-select') as HTMLSelectElement | null;
   const seasonPicker = document.getElementById('season-picker');
-  const seasonSep = document.getElementById('season-sep');
+  const controlsPickers = document.getElementById('controls-pickers');
   const verSelect = document.getElementById('ver-select') as HTMLSelectElement | null;
   const verPicker = document.getElementById('ver-picker');
-  const verSep = document.getElementById('ver-sep');
   const oppSelect = document.getElementById('opp-select') as HTMLSelectElement | null;
   const cmpSelect = document.getElementById('cmp-select') as HTMLSelectElement | null;
   const cmpPicker = document.getElementById('cmp-picker');
@@ -449,6 +448,14 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   };
 
+  const syncPickersWrap = () => {
+    if (!controlsPickers) return;
+    const hasVisible =
+      Boolean(seasonPicker && !seasonPicker.classList.contains('hide')) ||
+      Boolean(verPicker && !verPicker.classList.contains('hide'));
+    controlsPickers.classList.toggle('hide', !hasVisible);
+  };
+
   const syncSlotAndSeason = (ladKey: string) => {
     const slot = slotByKey[ladKey];
     slotRadios.forEach(r => { r.checked = r.value === slot; });
@@ -466,7 +473,7 @@ document.addEventListener('DOMContentLoaded', () => {
       seasonSelect.value = ladKey;
     }
     if (seasonPicker) seasonPicker.classList.toggle('hide', !showSeason);
-    if (seasonSep) seasonSep.classList.toggle('hide', !showSeason);
+    syncPickersWrap();
   };
 
   const showLadder = (ladKey: string) => {
@@ -490,7 +497,7 @@ document.addEventListener('DOMContentLoaded', () => {
       verSelect.value = 'all';
     }
     if (verPicker) verPicker.classList.toggle('hide', !ladData.multiVersion);
-    if (verSep) verSep.classList.toggle('hide', !ladData.multiVersion);
+    syncPickersWrap();
     if (oppSelect && ladData.oppOptionsHtml) {
       oppSelect.innerHTML = ladData.oppOptionsHtml;
       oppSelect.value = 'all';

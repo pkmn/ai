@@ -3175,12 +3175,13 @@ export function renderAgentProfileHtml(opts: {
               <li><span className='muted'>—</span></li>
             </ul>
           </nav>
-          <span className='muted'>·</span>
-          <div className='ver-picker'>
-            <label htmlFor='ver-select' className='muted'>Version</label>
-            <select id='ver-select' className='min-select' aria-label='Version'>
-              <option value='all'>All (0)</option>
-            </select>
+          <div className='controls-pickers hide'>
+            <div className='ver-picker'>
+              <label htmlFor='ver-select' className='muted'>Version</label>
+              <select id='ver-select' className='min-select' aria-label='Version'>
+                <option value='all'>All (0)</option>
+              </select>
+            </div>
           </div>
         </div>
 
@@ -3423,29 +3424,36 @@ export function renderAgentProfileHtml(opts: {
         <nav aria-label='Format'>
           <ul>{formatNavParts}</ul>
         </nav>
-        <span id='season-sep' className={showInitialSeasonPicker ? 'muted' : 'muted hide'}>·</span>
         <div
-          id='season-picker'
-          className={showInitialSeasonPicker ? 'ver-picker' : 'ver-picker hide'}
+          id='controls-pickers'
+          className={
+            showInitialSeasonPicker || initialData.multiVersion
+              ? 'controls-pickers'
+              : 'controls-pickers hide'
+          }
         >
-          <label htmlFor='season-select' className='muted'>Ruleset</label>
-          <select id='season-select' className='min-select' aria-label='Ruleset'>
-            {defaultSlotSeasons.map(s => (
-              <option value={s.key} selected={s.key === defaultLadderKey}>
-                {s.name}
-              </option>
-            ))}
-          </select>
-        </div>
-        <span id='ver-sep' className={initialData.multiVersion ? 'muted' : 'muted hide'}>·</span>
-        <div
-          id='ver-picker'
-          className={initialData.multiVersion ? 'ver-picker' : 'ver-picker hide'}
-        >
-          <label htmlFor='ver-select' className='muted'>Version</label>
-          <select id='ver-select' className='min-select' aria-label='Version'>
-            {util.raw(initialData.optionsHtml)}
-          </select>
+          <div
+            id='season-picker'
+            className={showInitialSeasonPicker ? 'ver-picker' : 'ver-picker hide'}
+          >
+            <label htmlFor='season-select' className='muted'>Ruleset</label>
+            <select id='season-select' className='min-select' aria-label='Ruleset'>
+              {defaultSlotSeasons.map(s => (
+                <option value={s.key} selected={s.key === defaultLadderKey}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div
+            id='ver-picker'
+            className={initialData.multiVersion ? 'ver-picker' : 'ver-picker hide'}
+          >
+            <label htmlFor='ver-select' className='muted'>Version</label>
+            <select id='ver-select' className='min-select' aria-label='Version'>
+              {util.raw(initialData.optionsHtml)}
+            </select>
+          </div>
         </div>
       </div>
 

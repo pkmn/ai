@@ -25,16 +25,36 @@ header h1 svg {
 }
 
 .controls-bar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 1.5ch;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 0.45rem 1.5ch;
   align-items: center;
-  justify-content: center;
+  min-height: 1.95rem;
   margin: 0.5rem 0 1.25rem;
 }
 
+.controls-bar.hide {
+  display: none;
+}
+
 .controls-bar nav {
+  grid-column: 2;
+  justify-self: center;
   margin: 0;
+}
+
+.controls-pickers {
+  display: inline-flex;
+  flex-wrap: wrap;
+  grid-column: 3;
+  gap: 0.4rem 1.5ch;
+  align-items: center;
+  justify-content: flex-end;
+  justify-self: end;
+}
+
+.controls-pickers.hide {
+  display: none;
 }
 
 .ver-picker {
@@ -202,6 +222,17 @@ th.sortable:hover {
 }
 
 @media (width < 768px) {
+  .controls-bar {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    min-height: 0;
+  }
+
+  .controls-pickers {
+    justify-content: center;
+  }
+
   .grid-2,
   .profile-pool-grid,
   .profile-career-grid.two-col,
