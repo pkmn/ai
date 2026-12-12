@@ -1214,16 +1214,16 @@ export class Database extends SqliteDatabase {
     return surveyResponses.getAllSurveyResponses(this.db);
   }
 
-  getPsLadder(ladderId: string): psLadders.PsLadderRow | undefined {
-    return psLadders.getPsLadder(this.db, ladderId);
+  getPsLadder(ladderId: string): psLadders.Row | undefined {
+    return psLadders.get(this.db, ladderId);
   }
 
-  getAllPsLadders(): psLadders.PsLadderRow[] {
-    return psLadders.getAllPsLadders(this.db);
+  getAllPsLadders(): psLadders.Row[] {
+    return psLadders.getAll(this.db);
   }
 
-  upsertPsLadder(input: psLadders.UpsertPsLadderInput): void {
-    psLadders.upsertPsLadder(this.db, input);
+  upsertPsLadder(input: psLadders.Row): void {
+    psLadders.upsert(this.db, input);
   }
 }
 
@@ -1249,7 +1249,7 @@ export * from './ladders';
 export * from './matches';
 export * from './pair-aggregates';
 export type PoolRosterExposureSnapshot = poolExposure.Snapshot;
-export * from './ps-ladders';
+export type PsLadderRow = psLadders.Row;
 export * from './rating-snapshots';
 export type InfoStatus = smokeDiagnostics.InfoStatus;
 export const combineInfoStatus = smokeDiagnostics.combineInfoStatus;

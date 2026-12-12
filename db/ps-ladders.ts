@@ -1,6 +1,6 @@
 import {DatabaseSync} from 'node:sqlite';
 
-export interface PsLadderRow {
+export interface Row {
   ladderId: string;
   format: string;
   elo: number;
@@ -11,9 +11,7 @@ export interface PsLadderRow {
   fetchedAt: number;
 }
 
-export type UpsertPsLadderInput = PsLadderRow;
-
-interface RawPsLadderRow {
+interface RawRow {
   ladder_id: string;
   format: string;
   elo: number;
@@ -24,7 +22,7 @@ interface RawPsLadderRow {
   fetched_at: number;
 }
 
-function toPsLadderRow(r: RawPsLadderRow): PsLadderRow {
+function toRow(r: RawRow): Row {
   return {
     ladderId: r.ladder_id,
     format: r.format,
@@ -37,23 +35,23 @@ function toPsLadderRow(r: RawPsLadderRow): PsLadderRow {
   };
 }
 
-export function getPsLadder(db: DatabaseSync, ladderId: string): PsLadderRow | undefined {
+export function get(db: DatabaseSync, ladderId: string): Row | undefined {
   const row = db.prepare(
     'SELECT ladder_id, format, elo, rpr, rprd, gxe, username, fetched_at ' +
     'FROM ps_ladders WHERE ladder_id = ?'
-  ).get(ladderId) as RawPsLadderRow | undefined;
-  return row ? toPsLadderRow(row) : undefined;
+  ).get(ladderId) as RawRow | undefined;
+  return row ? toRow(row) : undefined;
 }
 
-export function getAllPsLadders(db: DatabaseSync): PsLadderRow[] {
+export function getAll(db: DatabaseSync): Row[] {
   const rows = db.prepare(
     'SELECT ladder_id, format, elo, rpr, rprd, gxe, username, fetched_at ' +
     'FROM ps_ladders ORDER BY ladder_id ASC'
-  ).all() as unknown as RawPsLadderRow[];
-  return rows.map(toPsLadderRow);
+  ).all() as unknown as RawRow[];
+  return rows.map(toRow);
 }
 
-export function upsertPsLadder(db: DatabaseSync, input: UpsertPsLadderInput): void {
+export function upsert(db: DatabaseSync, input: Row): void {
   db.prepare(`
     INSERT INTO ps_ladders (ladder_id, format, elo, rpr, rprd, gxe, username, fetched_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)

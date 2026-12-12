@@ -94,7 +94,7 @@ function formatHistoryTick(epochSeconds: number, showTime: boolean): string {
 const HISTORY_NARROW_CHARS = 'ilIjtfr.,:;!\'| ()[]/-';
 const HISTORY_WIDE_CHARS = 'MW@%…';
 
-export function estimateHistoryLabelWidth(text: string, bold: boolean): number {
+export function estimateLabelWidth(text: string, bold: boolean): number {
   // Approximate rendered SVG width (viewBox units at font-size 10.5) for proportional sans-serif
   // fonts (Roboto / Helvetica Neue / Arial), with small headroom for cross-OS metric variance.
   let width = 0;
@@ -288,7 +288,7 @@ export function renderSeasonDividers(opts: {
     const spanStart = sIdx === 0 ? xLeft : x;
     const spanEnd = sIdx + 1 < dividers.length ? dividers[sIdx + 1].x : xRight;
     const spanWidth = spanEnd - spanStart;
-    const estWidth = estimateHistoryLabelWidth(label, false);
+    const estWidth = estimateLabelWidth(label, false);
     if (spanWidth >= estWidth + 8) {
       const half = estWidth / 2;
       const labelXPos = Math.max(
@@ -301,7 +301,7 @@ export function renderSeasonDividers(opts: {
   return {lines, labels};
 }
 
-export interface HistoryPointSpec {
+export interface PointSpec {
   ladderId: string;
   bucketAt: number;
   versionId: number;
@@ -311,16 +311,16 @@ export interface HistoryPointSpec {
   provisional: boolean;
 }
 
-export interface HistorySeriesSpec {
+export interface SeriesSpec {
   displayName: string;
-  verSuffix: string;
+  versionSuffix: string;
   color: string;
   bold: boolean;
   retired: boolean;
-  points: HistoryPointSpec[];
+  points: PointSpec[];
 }
 
-export interface HistorySeasonSpec {
+export interface SeasonSpec {
   id: string;
   name: string;
   earliestBucket: number;
@@ -328,7 +328,7 @@ export interface HistorySeasonSpec {
   startBucket?: number;
 }
 
-export interface HistoryChartSpec {
+export interface Spec {
   ladderId: string;
   mode: string;
   ariaLabel: string;
@@ -339,12 +339,12 @@ export interface HistoryChartSpec {
   showTime: boolean;
   isArchived: boolean;
   stitchByAgent: boolean;
-  series: HistorySeriesSpec[];
-  seasons?: HistorySeasonSpec[];
+  series: SeriesSpec[];
+  seasons?: SeasonSpec[];
 }
 
-export function renderHistoryChartNode(
-  spec: HistoryChartSpec,
+export function renderNode(
+  spec: Spec,
   anchorElo = ARENA_ANCHOR_ELO
 ): Html {
   const delta = anchorElo - ARENA_ANCHOR_ELO;
@@ -360,9 +360,9 @@ export function renderHistoryChartNode(
     const s = spec.series[aIdx];
     if (s.points.length === 0) continue;
     const lastElo = s.points[s.points.length - 1].elo + delta;
-    const text = `${s.displayName}${s.verSuffix} (${Math.round(lastElo)})`;
+    const text = `${s.displayName}${s.versionSuffix} (${Math.round(lastElo)})`;
     labelTextByIndex.set(aIdx, text);
-    const width = estimateHistoryLabelWidth(text, s.bold);
+    const width = estimateLabelWidth(text, s.bold);
     if (width > maxLabelWidth) maxLabelWidth = width;
   }
 
@@ -436,11 +436,11 @@ export function renderHistoryChartNode(
     const minTickGap = showTime ? 95 : 55;
     const tickCount = Math.min(5, allBuckets.length);
     for (let k = 0; k < tickCount; k++) {
-      const targetSec = minBucket + (k / (tickCount - 1)) * (maxBucket - minBucket);
+      const targetSeconds = minBucket + (k / (tickCount - 1)) * (maxBucket - minBucket);
       let bestBucket = allBuckets[0];
       let bestDist = Infinity;
       for (const b of allBuckets) {
-        const dist = Math.abs(b - targetSec);
+        const dist = Math.abs(b - targetSeconds);
         if (dist < bestDist) {
           bestDist = dist;
           bestBucket = b;

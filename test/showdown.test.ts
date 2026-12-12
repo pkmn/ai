@@ -157,7 +157,7 @@ describe('server/showdown', () => {
     expect(cancelled).toBe(true);
   });
 
-  test('syncShowdownLadders polls active/settling ladders, freezes archived, and retains cache',
+  test('syncLadders polls active/settling ladders, freezes archived, and retains cache',
     async () => {
       const now = 1_760_000_000;
       const db = new Database(':memory:', {now});
@@ -204,7 +204,7 @@ describe('server/showdown', () => {
           return Promise.reject(new Error(`Unexpected fetch: ${url}`));
         };
 
-        const count = await showdown.syncShowdownLadders(db, {fetchImpl, now: () => now});
+        const count = await showdown.syncLadders(db, {fetchImpl, now: () => now});
         expect(count).toBe(2);
         expect(fetched.sort()).toEqual([
           'https://pokemonshowdown.com/ladder/gen1ou.json',
@@ -230,7 +230,7 @@ describe('server/showdown', () => {
         console.warn = () => {};
         let outageCount: number;
         try {
-          outageCount = await showdown.syncShowdownLadders(db, {
+          outageCount = await showdown.syncLadders(db, {
             fetchImpl: () => Promise.resolve(jsonResponse({}, 503)),
             now: () => now + 3600,
           });
@@ -295,7 +295,7 @@ describe('server/showdown', () => {
     expect(aborted).toBe(true);
   });
 
-  test('syncShowdownLadders does not overwrite a ladder archived mid-poll', async () => {
+  test('syncLadders does not overwrite a ladder archived mid-poll', async () => {
     const now = 1_760_000_000;
     const db = new Database(':memory:', {now});
     try {
@@ -319,7 +319,7 @@ describe('server/showdown', () => {
           toplist: [{username: 'PostArchive', elo: 1700, rpr: 1850, rprd: 30, gxe: 85.0}],
         }));
       };
-      expect(await showdown.syncShowdownLadders(db, {fetchImpl, now: () => now})).toBe(0);
+      expect(await showdown.syncLadders(db, {fetchImpl, now: () => now})).toBe(0);
       expect(db.getPsLadder(rby.id)?.username).toBe('FrozenChampion');
     } finally {
       db.close();

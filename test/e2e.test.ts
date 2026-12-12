@@ -5408,12 +5408,12 @@ describe('mock scenarios & E2E lifecycle', () => {
       const anchorAgent = db.getAgentBySlug('anchorref')!;
       db.setAgentLadders('alpha', ['rby'], nowSeconds - 86400);
       db.setAgentLadders('anchorref', ['rby'], nowSeconds - 86400);
-      const enroll = (agentId: number, ver: string, ch: string) => {
+      const enroll = (agentId: number, version: string, ch: string) => {
         const sub = db.createSubmission({
           agentId,
-          version: ver,
+          version,
           package: 'oci',
-          url: `ghcr.io/pkmn-ai/test:${agentId}-${ver}`,
+          url: `ghcr.io/pkmn-ai/test:${agentId}-${version}`,
           sha256: ch.repeat(64),
           ladderIds: [rby.id],
           now: nowSeconds - 86400,
@@ -5631,12 +5631,12 @@ describe('mock scenarios & E2E lifecycle', () => {
       const beta = db.getAgentBySlug('beta')!;
       db.setAgentLadders('alpha', ['rby', 'adv'], nowSeconds - 86400);
       db.setAgentLadders('beta', ['rby', 'adv'], nowSeconds - 86400);
-      const enroll = (agentId: number, ver: string, ch: string, ladderIds: string[]) => {
+      const enroll = (agentId: number, version: string, ch: string, ladderIds: string[]) => {
         const sub = db.createSubmission({
           agentId,
-          version: ver,
+          version,
           package: 'oci',
-          url: `ghcr.io/pkmn-ai/test:${agentId}-${ver}`,
+          url: `ghcr.io/pkmn-ai/test:${agentId}-${version}`,
           sha256: ch.repeat(64),
           ladderIds,
           now: nowSeconds - 86400,

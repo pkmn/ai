@@ -148,14 +148,14 @@ export async function fetchLadderReference(
 
 // Polls active and settling ladders from Pokémon Showdown and upserts their #1 human snapshots.
 // Skips `upcoming` (not yet running) and `archived` (permanently frozen at last observed ref).
-export async function syncShowdownLadders(
+export async function syncLadders(
   db: Database,
   options: SyncOptions = {}
 ): Promise<number> {
   const fetchImpl = options.fetchImpl ?? fetch;
   const signal = options.signal;
   if (signal?.aborted) return 0;
-  const nowSec = (options.now ?? (() => Math.floor(Date.now() / 1000)))();
+  const nowSeconds = (options.now ?? (() => Math.floor(Date.now() / 1000)))();
   const ladders = db.getLadders().filter(
     l => l.status === 'active' || l.status === 'settling'
   );
@@ -198,7 +198,7 @@ export async function syncShowdownLadders(
         rprd: ref.rprd,
         gxe: ref.gxe,
         username: ref.username,
-        fetchedAt: nowSec,
+        fetchedAt: nowSeconds,
       });
       updated++;
     }
@@ -222,7 +222,7 @@ export function startSync(db: Database, options: StartSyncOptions = {}): Handle 
     if (stopped || inFlight) return 0;
     inFlight = true;
     try {
-      return await syncShowdownLadders(db, {...options, signal});
+      return await syncLadders(db, {...options, signal});
     } finally {
       inFlight = false;
     }

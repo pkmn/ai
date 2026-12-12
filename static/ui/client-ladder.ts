@@ -3,7 +3,7 @@ import * as historyChart from './history-chart';
 
 interface LadderHistoryPayload {
   psRef?: historyChart.PsLadderReference;
-  history: Record<string, historyChart.HistoryChartSpec | undefined>;
+  history: Record<string, historyChart.Spec | undefined>;
 }
 
 (() => {
@@ -358,7 +358,7 @@ interface LadderHistoryPayload {
           const paneMode = pane.dataset.mode;
           const spec = paneMode ? historySpecs[paneMode] : undefined;
           if (!spec) return;
-          pane.innerHTML = String(historyChart.renderHistoryChartNode(spec, anchorElo));
+          pane.innerHTML = String(historyChart.renderNode(spec, anchorElo));
         });
       }
     };

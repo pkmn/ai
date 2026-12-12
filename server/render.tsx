@@ -614,7 +614,7 @@ function truncateHistoryLabel(name: string, maxChars: number): string {
   return name.length > maxChars ? `${name.slice(0, maxChars - 1)}…` : name;
 }
 
-export const estimateHistoryLabelWidth = historyChart.estimateHistoryLabelWidth;
+export const estimateHistoryLabelWidth = historyChart.estimateLabelWidth;
 export type EloAxis = historyChart.EloAxis;
 export const computeEloAxis = historyChart.computeEloAxis;
 export type ConfidenceBandPoint = historyChart.ConfidenceBandPoint;
@@ -699,7 +699,7 @@ function renderHistorySection(
   nowSec: number,
   mode: LadderVersionMode,
   slotSeasons?: readonly db.LadderRow[]
-): {node: util.Child; isEmpty: boolean; spec?: historyChart.HistoryChartSpec} {
+): {node: util.Child; isEmpty: boolean; spec?: historyChart.Spec} {
   const isArchived = ladder.status === 'archived';
   const isSlotHistory = Boolean(slotSeasons && slotSeasons.length > 1);
   if (selected.length === 0) {
@@ -868,7 +868,7 @@ function renderHistorySection(
     agentCounts.set(item.entry.agentId, (agentCounts.get(item.entry.agentId) ?? 0) + 1);
   }
 
-  const series: historyChart.HistorySeriesSpec[] = [];
+  const series: historyChart.SeriesSpec[] = [];
   for (let aIdx = 0; aIdx < selected.length; aIdx++) {
     const item = selected[aIdx];
     const e = item.entry;
@@ -877,10 +877,10 @@ function renderHistorySection(
     if (pts.length === 0) continue;
     const hasDupAgent = !stitchByAgent && (agentCounts.get(e.agentId) ?? 0) > 1;
     const displayName = truncateHistoryLabel(e.agentName, hasDupAgent ? 10 : 14);
-    const verSuffix = hasDupAgent ? ` ${truncateHistoryLabel(e.version, 6)}` : '';
+    const versionSuffix = hasDupAgent ? ` ${truncateHistoryLabel(e.version, 6)}` : '';
     series.push({
       displayName,
-      verSuffix,
+      versionSuffix,
       color: SERIES_COLORS[aIdx % SERIES_COLORS.length],
       bold: aIdx <= 1,
       retired: !isArchived && item.isRetired,
@@ -888,7 +888,7 @@ function renderHistorySection(
     });
   }
 
-  const seasons: historyChart.HistorySeasonSpec[] | undefined =
+  const seasons: historyChart.SeasonSpec[] | undefined =
     isSlotHistory && earliestBucketByLadder.size > 1
       ? [...earliestBucketByLadder.entries()].map(([lid, earliestBucket]) => {
         const s = seasonById.get(lid);
@@ -902,7 +902,7 @@ function renderHistorySection(
       })
       : undefined;
 
-  const spec: historyChart.HistoryChartSpec = {
+  const spec: historyChart.Spec = {
     ladderId: ladder.id,
     mode,
     ariaLabel: `${ladder.name} Top Agent Rating History`,
@@ -918,7 +918,7 @@ function renderHistorySection(
   };
 
   return {
-    node: historyChart.renderHistoryChartNode(spec),
+    node: historyChart.renderNode(spec),
     isEmpty: false,
     spec,
   };
