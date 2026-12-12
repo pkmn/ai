@@ -1480,7 +1480,7 @@ function renderLadderHtml(opts: {
             inputMode='numeric'
             min={String(historyChart.MIN_ANCHOR_ELO)}
             max={String(historyChart.MAX_ANCHOR_ELO)}
-            step='100'
+            step='1'
             value={String(eloRounded)}
             aria-label='Anchor Elo'
           />{' '}

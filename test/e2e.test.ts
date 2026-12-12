@@ -5522,6 +5522,7 @@ describe('mock scenarios & E2E lifecycle', () => {
           return {
             url: window.location.search,
             anchorVal: (document.getElementById('anchor-elo') as HTMLInputElement).value,
+            anchorValid: (document.getElementById('anchor-elo') as HTMLInputElement).validity.valid,
             menuOpen: !document.getElementById('anchor-elo-menu')!.classList.contains('hide'),
             alphaElo: Number((alphaRow.cells[2].textContent ?? '').split('±')[0].trim()),
             alphaGxe: alphaRow.cells[3].textContent?.trim(),
@@ -5552,6 +5553,7 @@ describe('mock scenarios & E2E lifecycle', () => {
         expect(ps.menuOpen).toBe(false);
         expect(ps.url).toBe('?anchor=1612');
         expect(ps.anchorVal).toBe('1612');
+        expect(ps.anchorValid).toBe(true);
         expect(ps.alphaElo).toBe(base.alphaElo + 112);
         expect(ps.alphaEst).toBe(true);
         expect(ps.anchorEst).toBe(true);
