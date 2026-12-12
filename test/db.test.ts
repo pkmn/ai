@@ -11337,7 +11337,7 @@ describe('ranked gate and Top-K reign invariants', () => {
       const bId = enroll(beta.id, 'b');
       const gId = enroll(gamma.id, 'c');
       db.setLadderAnchor(rand.id, 'beta', '1.0.0', t0 + 20);
-      const recordPair = (
+      const recordFrozenMatch = (
         id: string,
         p1VersionId: number,
         p2VersionId: number,
@@ -11360,8 +11360,8 @@ describe('ranked gate and Top-K reign invariants', () => {
         });
       };
       for (let k = 0; k < 10; k++) {
-        recordPair(`arch-gxe-ab-${k}`, aId, bId, k % 2 === 0 ? 'W' : 'L', t0 + 100 + k * 60);
-        recordPair(`arch-gxe-ag-${k}`, aId, gId, 'W', t0 + 130 + k * 60);
+        recordFrozenMatch(`arch-gxe-ab-${k}`, aId, bId, k % 2 === 0 ? 'W' : 'L', t0 + 100 + k * 60);
+        recordFrozenMatch(`arch-gxe-ag-${k}`, aId, gId, 'W', t0 + 130 + k * 60);
       }
       // Retire weak Gamma before archiving so pre-archive GXE reflects only Alpha + Beta.
       db.retireLadderEntry(rand.id, 'gamma', '1.0.0', t0 + 1000);

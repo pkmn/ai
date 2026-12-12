@@ -5529,7 +5529,7 @@ describe('JSON route parity & retired pool archives', () => {
     expect(historyChart.computeScaledGxe(1500, 30, 1700, lowRprRef)).toBeGreaterThan(50);
   });
 
-  test('historyChart.renderNode draws an off-tick dashed anchor gridline for non-100 anchors', () => {
+  test('historyChart.renderNode draws an off-tick dashed gridline for non-100 anchors', () => {
     const spec: historyChart.Spec = {
       ladderId: 'gen1ou20261109',
       mode: 'active',

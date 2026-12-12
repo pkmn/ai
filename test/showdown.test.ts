@@ -164,7 +164,7 @@ describe('server/showdown', () => {
     }
   });
 
-  test('fetchLadderReference rejects oversized responses exceeding MAX_RESPONSE_BYTES', async () => {
+  test('fetchLadderReference rejects responses exceeding MAX_RESPONSE_BYTES', async () => {
     let cancelled = false;
     const chunk = new Uint8Array(512 * 1024).fill(97);
     let sent = 0;

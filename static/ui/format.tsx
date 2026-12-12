@@ -1116,15 +1116,14 @@ const ARROW_NAV_IGNORE_SELECTOR =
 const ARROW_NAV_OVERLAY_SELECTOR =
   'details#site-menu[open], dialog[open], [role="listbox"]:not(.hide)';
 const ARROW_NAV_HIDDEN_SELECTOR = '.hide, [hidden], details:not([open])';
-const BOUND_ARROW_NAVS = new WeakSet<Element>();
 
 export function bindHorizontalArrowNav(
   target: Element | null | undefined | (() => Element | null | undefined)
 ): void {
   if (!target) return;
   if (typeof target !== 'function') {
-    if (BOUND_ARROW_NAVS.has(target)) return;
-    BOUND_ARROW_NAVS.add(target);
+    if (target.hasAttribute('data-arrow-nav')) return;
+    target.setAttribute('data-arrow-nav', '1');
   }
   const resolveNav = typeof target === 'function' ? target : () => target;
   document.addEventListener('keydown', ev => {
