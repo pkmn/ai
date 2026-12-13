@@ -3047,7 +3047,7 @@ describe('mock scenarios & E2E lifecycle', () => {
           nyPage.on('pageerror', err => nyErrors.push(err.message));
 
           await nyPage.goto(`${viewBaseUrl}/arena/tournaments/3/`, {waitUntil: 'domcontentloaded'});
-          const t3Meta = await nyPage.locator('p.meta').first().textContent();
+          const t3Meta = await nyPage.locator('.tour-meta').first().textContent();
           expect(t3Meta).toContain('Starts 2026-04-01 20:00 EDT');
           expect(t3Meta).toContain('Entries close 2026-03-31 20:00 EDT');
           expect(t3Meta).not.toContain('UTC');

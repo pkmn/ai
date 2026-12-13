@@ -3160,6 +3160,22 @@ export function register(app: polka.Polka, options: Options) {
   app.get('/arena/tournaments/:id/index.json', (req, res) => {
     handleTournament(req, res, paramStr(req.params.id), true);
   });
+  app.get('/arena/tournaments/:id/llms.txt', (req, res) => {
+    const id = paramStr(req.params.id);
+    if (!/^[A-Za-z0-9_-]+$/.test(id)) {
+      sendHtmlNotFound(res);
+      return;
+    }
+    const txtPath = path.join(staticDir, 'tours', `${id}.txt`);
+    if (!fs.existsSync(txtPath)) {
+      sendHtmlNotFound(res);
+      return;
+    }
+    sendWithEtag(req, res, {
+      body: fs.readFileSync(txtPath, 'utf8'),
+      contentType: 'text/plain; charset=utf-8',
+    });
+  });
   app.get('/arena/tournaments/:id/:file', (req, res) => {
     serveBattleLogFile(req, res, 'tournaments', paramStr(req.params.id), paramStr(req.params.file));
   });

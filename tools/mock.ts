@@ -1713,7 +1713,7 @@ export class Runner {
         this.touchAtNow(dst);
       }
     }
-    copyStaticTours(this.baseStaticDir, this.staticDir, false);
+    copyStaticTours(this.staticDir, false);
     if (!fs.existsSync(this.projectsFile)) {
       const baseProjects = path.join(this.baseStaticDir, 'projects.yml');
       fs.copyFileSync(baseProjects, this.projectsFile);
@@ -1777,7 +1777,7 @@ export class Runner {
         this.touchAtNow(dst);
       }
     }
-    copyStaticTours(this.baseStaticDir, this.staticDir, true);
+    copyStaticTours(this.staticDir, true);
 
     const baseProjects = path.join(this.baseStaticDir, 'projects.yml');
     if (path.resolve(baseProjects) !== path.resolve(this.projectsFile)) {
@@ -4325,7 +4325,7 @@ export class Runner {
         gamesPerMatchup: Number(getFlag(cmd, 'games') ?? 8),
         batchSize: Number(getFlag(cmd, 'batch') ?? 10),
         parallelTables: Number(getFlag(cmd, 'tables') ?? 2),
-        hardware: getFlag(cmd, 'hardware') ?? 'GCP L4 Spot · 24 vCPU · 48 GB RAM',
+        hardware: getFlag(cmd, 'hardware') ?? 'GCP L4 Spot · 16 vCPU · 64 GB RAM',
         status,
         startsAt,
         completedAt: status === 'completed' ? this.state.now : undefined,
@@ -6101,15 +6101,16 @@ function parseExplicitOutcome(raw: string): ratings.MatchCategory {
   return raw as ratings.MatchCategory;
 }
 
-function copyStaticTours(baseStaticDir: string, targetStaticDir: string, overwrite: boolean) {
-  const srcDir = path.join(baseStaticDir, 'tours');
-  if (!fs.existsSync(srcDir)) return;
+const MOCK_TOURS_DIR = path.join(SCENARIOS_DIR, 'tours');
+
+function copyStaticTours(targetStaticDir: string, overwrite: boolean) {
+  if (!fs.existsSync(MOCK_TOURS_DIR)) return;
   const dstDir = path.join(targetStaticDir, 'tours');
-  if (path.resolve(srcDir) === path.resolve(dstDir)) return;
+  if (path.resolve(MOCK_TOURS_DIR) === path.resolve(dstDir)) return;
   fs.mkdirSync(dstDir, {recursive: true});
-  for (const entry of fs.readdirSync(srcDir, {withFileTypes: true})) {
+  for (const entry of fs.readdirSync(MOCK_TOURS_DIR, {withFileTypes: true})) {
     if (!entry.isFile() || !entry.name.endsWith('.dj')) continue;
-    const src = path.join(srcDir, entry.name);
+    const src = path.join(MOCK_TOURS_DIR, entry.name);
     const dst = path.join(dstDir, entry.name);
     if (overwrite || !fs.existsSync(dst)) {
       fs.copyFileSync(src, dst);

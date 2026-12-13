@@ -1654,9 +1654,18 @@ describe('tournament SSR views', () => {
       lines,
     };
 
+    const tmpStatic = path.join(tmpDir, 'static');
+    fs.mkdirSync(tmpStatic, {recursive: true});
+    for (const file of ['projects.dj', 'projects.yml', 'projects.bib', 'arena.dj']) {
+      fs.copyFileSync(root('static', file), path.join(tmpStatic, file));
+    }
+    fs.symlinkSync(root('static', 'style'), path.join(tmpStatic, 'style'));
+    fs.symlinkSync(root('tools', 'scenarios', 'tours'), path.join(tmpStatic, 'tours'));
+
     h = await startRenderHarness({
       db,
       publicDir: tmpPublic,
+      staticDir: tmpStatic,
       tournamentBroadcast: broadcast,
       now: NOW,
       withViewer: true,
@@ -1762,6 +1771,78 @@ describe('tournament SSR views', () => {
     expect(tourney2Html).toContain('Tournament #2');
     expect(tourney3Html).toContain('Tournament #3');
   });
+
+  test('renders real Tournament #1 skeleton rules from static/tours/1.dj', async () => {
+    const prodHarness = await startRenderHarness({
+      db,
+      publicDir: tmpPublic,
+      now: NOW,
+    });
+    try {
+      const html = await prodHarness.getText('/arena/tournaments/1/');
+      expect(html).toContain('<section class="tour-rules">');
+      expect(html).toContain('Tournament #1');
+      expect(html).toContain('Reg M-D');
+      expect(html).toContain('/utm');
+      expect(html).toContain('/arena/tournaments/1/llms.txt');
+      expect(html).toContain('<details><summary>');
+      expect(html).toContain('<th style="text-align: center;">Entrants (<code>N</code>)</th>');
+      expect(html).not.toContain(':—:');
+      expect(html).not.toContain(':---:');
+
+      const llmsRes = await prodHarness.getRaw('/arena/tournaments/1/llms.txt');
+      expect(llmsRes.status).toBe(200);
+      expect(llmsRes.headers.get('content-type')).toContain('text/plain');
+      const llmsBody = await llmsRes.text();
+      expect(llmsBody).toContain('gen9championsvgc2026regmdbo3');
+      expect(llmsBody).toContain('pkmn-tourney-base');
+
+      const missingLlms = await prodHarness.getRaw('/arena/tournaments/999/llms.txt');
+      expect(missingLlms.status).toBe(404);
+    } finally {
+      await prodHarness.close();
+    }
+  });
+
+  test('renders dynamic Superfinal target and scheduled maxEntrants cap in meta header',
+    async () => {
+      db.upsertTournament({
+        id: 'sf20',
+        name: 'Tournament #1: VGC 2026 Reg M-D OTS (Bo3)',
+        format: 'gen9championsvgc2026regmd',
+        version: '0.11.0',
+        rulesJson: JSON.stringify(['Open Team Sheets', 'Best-of-3']),
+        gamesPerMatchup: 4,
+        batchSize: 4,
+        superfinalPoints: 20,
+        maxEntrants: 20,
+        parallelTables: 6,
+        hardware: 'GCP L4 Spot',
+        status: 'scheduled',
+        startsAt: NOW + 14 * 86400,
+      });
+      db.upsertTournament({
+        id: 'sf0',
+        name: 'Tournament #9: No Superfinal',
+        format: 'gen9ou',
+        version: '0.11.0',
+        gamesPerMatchup: 8,
+        superfinalPoints: 0,
+        parallelTables: 2,
+        hardware: 'GCP L4 Spot',
+        status: 'scheduled',
+        startsAt: NOW + 21 * 86400,
+      });
+
+      const sf20Html = await h.getText('/arena/tournaments/sf20/');
+      expect(sf20Html).toContain('0<span class="tour-meta-cap"> / 20 cap</span>');
+      expect(sf20Html).toContain('Round-Robin + First-to-20 Superfinal');
+      expect(sf20Html).not.toContain('100-match Superfinal');
+
+      const sf0Html = await h.getText('/arena/tournaments/sf0/');
+      const sf0Meta = /<div class="tour-meta">[\s\S]*?<\/div>\s*<\/div>/.exec(sf0Html)?.[0] ?? '';
+      expect(sf0Meta).not.toContain('Superfinal');
+    });
 
   test('renders multi-table live clocks with sandboxed viewer iframe', async () => {
     const tourney2Html = await h.getText('/arena/tournaments/2/');

@@ -2567,6 +2567,37 @@ function describeTournament(
   );
 }
 
+function formatShortHardware(raw: string): string {
+  const m = /^GCP\s+[a-z0-9-]+\s*\((.+)\)$/i.exec(raw.trim());
+  if (!m) return raw;
+  return m[1]
+    .replace(/\s*\/\s*agent\s*$/i, '')
+    .replace(/\bVRAM\b/gi, '')
+    .replace(/\s*\+\s*/g, ' · ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+function hasOpenTeamSheets(format: string, rules: readonly string[]): boolean {
+  const [baseFormat, inlineRaw] = format.split('@@@');
+  const baseId = util.toID(baseFormat);
+  let ots = baseId.includes('vgc') && /bo\d+$/.test(baseId);
+  const allRules = [
+    ...(inlineRaw ? inlineRaw.split(',') : []),
+    ...rules,
+  ];
+  for (const rawRule of allRules) {
+    const trimmed = rawRule.trim();
+    if (!trimmed) continue;
+    const negated = trimmed.startsWith('!');
+    const id = util.toID(trimmed);
+    if (id === 'openteamsheets' || id === 'forceopenteamsheets') {
+      ots = !negated;
+    }
+  }
+  return ots;
+}
+
 export function renderTournamentPage(opts: {
   db: db.Database;
   renderer: Renderer;
@@ -2609,37 +2640,38 @@ export function renderTournamentPage(opts: {
   const n = entrants.length;
   const rrTotal = n >= 2 ? ((n * (n - 1)) / 2) * t.gamesPerMatchup : 0;
   const fmtTitle = render.FORMAT_TITLES[t.format] ?? t.format;
+  const fmtShort = fmtTitle.replace(/^\[Gen \d+ Champions\]\s*/i, '');
+  const fmtTooltip = `${fmtTitle} (${t.format}) · @pkmn/sim ${t.version}`;
   const timer = arena.timerSettingsForFormat(t.format, t.rules);
   const rrUnit = isMultiGame ? `Bo${t.bestOf} matches` : 'games';
-  const sfSuffix = hasSf
-    ? (isMultiGame ? ' + 100-match Superfinal' : ' + 100-game Superfinal')
-    : '';
+  const sfUnit = isMultiGame ? 'match' : 'game';
+  let sfPlayed = 0;
+  for (const p of sfPairs) sfPlayed += p.lowWins + p.highWins + p.ties;
+  const sfSuffix = t.superfinalPoints !== undefined
+    ? (t.superfinalPoints > 0
+      ? ` + First-to-${t.superfinalPoints} Superfinal`
+      : hasSf
+        ? ' + Superfinal'
+        : '')
+    : hasSf
+      ? (sfPlayed > 0 && t.status === 'completed'
+        ? ` + ${sfPlayed}-${sfUnit} Superfinal`
+        : ' + Superfinal')
+      : '';
+  const structureLabel = `Round-Robin${sfSuffix}`;
+  const structureTooltip = rrTotal > 0
+    ? `G=${t.gamesPerMatchup} (${rrTotal.toLocaleString('en-US')} ${rrUnit})${sfSuffix}`
+    : `G=${t.gamesPerMatchup}${sfSuffix}`;
+  const teamTags: string[] = [];
+  if (t.team === 'harvested') teamTags.push('Harvested Teams');
+  else if (t.team === 'pools') teamTags.push('Shared Team Pool');
+  else if (t.team === 'random') teamTags.push('Random Teams');
+  else teamTags.push('Custom Teams');
+  if (hasOpenTeamSheets(t.format, t.rules)) teamTags.push('Open Team Sheets');
+  const teamSummary = teamTags.join(' · ');
+  const shortHardware = formatShortHardware(t.hardware);
 
   const closesAt = db.getTournamentClosesAt(t.startsAt);
-  const scheduleLine: util.Child = t.status === 'scheduled' ? (
-    <>
-      Starts <util.Time epoch={t.startsAt} format='datetime' /> · Entries close{' '}
-      <util.Time epoch={closesAt} format='datetime' />
-    </>
-  ) : t.completedAt ? (
-    <>
-      Started{' '}
-      <util.Time
-        epoch={t.startsAt}
-        format='date'
-        title={[{prefix: 'Started ', epoch: t.startsAt}]}
-      /> · Completed{' '}
-      <util.Time
-        epoch={t.completedAt}
-        format='date'
-        title={[{prefix: 'Completed ', epoch: t.completedAt}]}
-      />
-    </>
-  ) : (
-    <>
-      Started <util.Time epoch={t.startsAt} format='datetime' />
-    </>
-  );
 
   let rrCompleted = 0;
   for (const p of rrPairs) rrCompleted += p.lowWins + p.highWins + p.ties;
@@ -2677,25 +2709,52 @@ export function renderTournamentPage(opts: {
     avgMatchSeconds,
   });
 
-  const progressLine: util.Child = t.status === 'running' && rrTotal > 0 ? (() => {
-    const inSf = hasSf && sfSummary !== undefined;
-    const done = inSf ? sfSummary.played : rrCompleted;
-    const total = inSf ? sfSummary.total : rrTotal;
-    const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
-    const rem = Math.max(0, total - done);
-    const etaSeconds = rem > 0 && avgMatchSeconds !== undefined
-      ? (rem * avgMatchSeconds) / Math.max(1, inSf ? 1 : t.parallelTables)
-      : undefined;
-    return (
-      <>
-        <br />
-        {inSf ? 'Superfinal' : 'Progress'}:{' '}
-        <strong>{done.toLocaleString('en-US')} / {total.toLocaleString('en-US')}</strong>{' '}
-        ({pct}%)
-        {etaSeconds !== undefined && <> · {formatEtaCompact(etaSeconds)} remaining</>}
-      </>
-    );
-  })() : undefined;
+  const progressSub: util.Child =
+    t.status === 'running' && rrTotal > 0 ? (() => {
+      const inSf = hasSf && sfSummary !== undefined;
+      const done = inSf ? sfSummary.played : rrCompleted;
+      const total = inSf ? sfSummary.total : rrTotal;
+      const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
+      const rem = Math.max(0, total - done);
+      const etaSeconds = rem > 0 && avgMatchSeconds !== undefined
+        ? (rem * avgMatchSeconds) / Math.max(1, inSf ? 1 : t.parallelTables)
+        : undefined;
+      return (
+        <>
+          {inSf ? 'Superfinal' : 'Progress'}:{' '}
+          <strong>{done.toLocaleString('en-US')} / {total.toLocaleString('en-US')}</strong>{' '}
+          ({pct}%)
+          {etaSeconds !== undefined && <> · {formatEtaCompact(etaSeconds)} left</>}
+        </>
+      );
+    })() : undefined;
+
+  const schedulePrimary: util.Child = t.status === 'scheduled' ? (
+    <>Starts <util.Time epoch={t.startsAt} format='datetime' /></>
+  ) : t.completedAt ? (
+    <>
+      Completed{' '}
+      <util.Time
+        epoch={t.completedAt}
+        format='date'
+        title={[{prefix: 'Completed ', epoch: t.completedAt}]}
+      />
+    </>
+  ) : (
+    <>Started <util.Time epoch={t.startsAt} format='datetime' /></>
+  );
+  const scheduleSub: util.Child = t.status === 'scheduled' ? (
+    <>Entries close <util.Time epoch={closesAt} format='datetime' /></>
+  ) : t.completedAt ? (
+    <>
+      Started{' '}
+      <util.Time
+        epoch={t.startsAt}
+        format='date'
+        title={[{prefix: 'Started ', epoch: t.startsAt}]}
+      />
+    </>
+  ) : progressSub;
 
   const standingsNode = renderTournamentStandingsNode({
     tournament: t,
@@ -2785,22 +2844,49 @@ export function renderTournamentPage(opts: {
         </select>
       </div>
 
-      <p className='meta'>
-        <tt>{fmtTitle}</tt> · {n} Entrants · <tt>G={t.gamesPerMatchup}</tt> Double Round-Robin (
-        {rrTotal.toLocaleString('en-US')} {rrUnit}){sfSuffix}<br />
-        {scheduleLine}<br />
-        {t.hardware} · {timer.addPerTurnSeconds > 0 ? (
-          <>
-            <tt>{timer.startingSeconds}s</tt> bank (<tt>+{timer.addPerTurnSeconds}s/turn</tt>)
-          </>
-        ) : (
-          <>
-            <tt>{timer.startingSeconds}s</tt> Your Time (<tt>{timer.maxFirstTurnSeconds}s</tt>{' '}
-            preview, <tt>{timer.maxPerTurnSeconds}s/turn</tt>)
-          </>
-        )}
-        {progressLine}
-      </p>
+      <div className='tour-meta'>
+        <div className='tour-meta-grid'>
+          <div className='tour-meta-cell'>
+            <div className='tour-meta-label'>Format</div>
+            <div className='tour-meta-val' title={fmtTooltip}>{fmtShort}</div>
+            <div className='tour-meta-sub' title={structureTooltip}>{structureLabel}</div>
+          </div>
+          <div className='tour-meta-cell'>
+            <div className='tour-meta-label'>Entrants</div>
+            <div className='tour-meta-val tour-meta-num'>
+              {n}
+              {t.status === 'scheduled' && t.maxEntrants !== undefined && (
+                <span className='tour-meta-cap'> / {t.maxEntrants} cap</span>
+              )}
+            </div>
+            <div className='tour-meta-sub'>{teamSummary}</div>
+          </div>
+          <div className='tour-meta-cell'>
+            <div className='tour-meta-label'>Schedule</div>
+            <div className='tour-meta-val'>{schedulePrimary}</div>
+            {scheduleSub && <div className='tour-meta-sub'>{scheduleSub}</div>}
+          </div>
+        </div>
+        <div className='tour-meta-specs'>
+          <span>
+            <strong>Clock:</strong>{' '}
+            {timer.addPerTurnSeconds > 0 ? (
+              <>
+                <tt>{timer.startingSeconds}s</tt> bank (<tt>+{timer.addPerTurnSeconds}s/turn</tt>)
+              </>
+            ) : (
+              <>
+                <tt>{timer.startingSeconds}s</tt> Your Time (
+                <tt>{timer.maxFirstTurnSeconds}s</tt> preview,{' '}
+                <tt>{timer.maxPerTurnSeconds}s/turn</tt>)
+              </>
+            )}
+          </span>
+          <span title={t.hardware}>
+            <strong>Hardware:</strong> {shortHardware}
+          </span>
+        </div>
+      </div>
 
       {renderTournamentRulesNode(staticDir, t.id)}
 
