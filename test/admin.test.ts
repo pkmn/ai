@@ -93,6 +93,7 @@ describe('/admin dashboard & API', () => {
     now = 1_760_000_000;
     db = new Database(':memory:');
     db.syncLadders(undefined, now);
+    db.db.prepare("DELETE FROM ladders WHERE id = 'gen9championsvgc2026regmd'").run();
     db.db.prepare("UPDATE ladders SET status = 'active'").run();
     db.syncProjectsFromYaml(PROJECTS_YAML, undefined, now);
     db.setAgentLadders('0-error', ['rby', 'adv'], now);
@@ -1932,14 +1933,14 @@ describe('/admin dashboard & API', () => {
       const activeHtml = await (await fetch(`${baseUrl}/admin`, {
         headers: {Cookie: adminCookie},
       })).text();
-      expect(activeHtml).toContain('VGC: 20/20 teams (saved)');
+      expect(activeHtml).toContain('VGC (Reg M-C): 20/20 teams (saved)');
       expect(activeHtml).not.toContain('data-action="wipe-pool"');
 
       db.db.prepare("UPDATE ladders SET status = 'upcoming' WHERE id = ?").run(vgcId);
       const upcomingHtml = await (await fetch(`${baseUrl}/admin`, {
         headers: {Cookie: adminCookie},
       })).text();
-      expect(upcomingHtml).toContain('VGC: 20/20 teams (saved)');
+      expect(upcomingHtml).toContain('VGC (Reg M-C): 20/20 teams (saved)');
       expect(upcomingHtml).toContain(
         `data-action="wipe-pool" data-agent="foul-play" data-ladder="${vgcId}"`
       );

@@ -4000,6 +4000,9 @@ describe('announce and mention resolution', () => {
     const aliases = discord.loadRoleAliases(discord.loadConfig());
     expect(aliases.Competitor).toBe('1568629775122309210');
     expect(aliases.RBY).toBe('1563716887131459685');
+    expect(aliases.VGC).toBe('1564121375558340768');
+    expect(aliases['Reg M-C']).toBe('1564121375558340768');
+    expect(aliases['Reg M-D']).toBe('1564121375558340768');
 
     const res = discord.resolveMentions(
       'Congrats @RBY, @Competitor, @Foul Play, @foul-play, @awsomebattler, ' +

@@ -4232,7 +4232,7 @@ describe('JSON route parity & retired pool archives', () => {
     const h = await startRenderHarness({db, publicDir: tmpPublic});
     try {
       const desc = extractMetaDesc(await h.getText('/arena/ladders/vgc/'));
-      expect(desc).toContain('Live standings for the VGC ([Gen 9 Champions] VGC 2026 Reg M-C)');
+      expect(desc).toContain('Live standings for the [Gen 9 Champions] VGC 2026 Reg M-C');
       expect(desc).toContain('1 ranked agent led by Foul Play (1720 Elo)');
     } finally {
       await h.close();
@@ -8573,8 +8573,9 @@ describe('context-aware profile ladder deep links', () => {
       DL_NOW - 3600
     );
 
+    db.db.prepare("DELETE FROM ladders WHERE id = 'gen9championsvgc2026regmd'").run();
     const rby = db.getActiveLadderBySlot('rby')!;
-    const vgc = db.getActiveLadderBySlot('vgc')!;
+    const vgc = db.getLadder('gen9championsvgc2026regmc')!;
     forceLadderActive(db, rby.id);
     forceLadderActive(db, vgc.id);
 

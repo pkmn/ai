@@ -4683,8 +4683,9 @@ describe('mock scenarios & E2E lifecycle', () => {
         undefined,
         nowSeconds - 3600
       );
+      db.db.prepare("DELETE FROM ladders WHERE id = 'gen9championsvgc2026regmd'").run();
       const rby = db.getActiveLadderBySlot('rby')!;
-      const vgc = db.getActiveLadderBySlot('vgc')!;
+      const vgc = db.getLadder('gen9championsvgc2026regmc')!;
       db.db.prepare("UPDATE ladders SET status = 'active' WHERE id IN (?, ?)").run(rby.id, vgc.id);
 
       const incin = db.getAgentBySlug('incin')!;
@@ -4835,8 +4836,9 @@ describe('mock scenarios & E2E lifecycle', () => {
         undefined,
         nowSeconds - 3600
       );
+      db.db.prepare("DELETE FROM ladders WHERE id = 'gen9championsvgc2026regmd'").run();
       const rby = db.getActiveLadderBySlot('rby')!;
-      const vgc = db.getActiveLadderBySlot('vgc')!;
+      const vgc = db.getLadder('gen9championsvgc2026regmc')!;
       db.db.prepare("UPDATE ladders SET status = 'active' WHERE id IN (?, ?)").run(rby.id, vgc.id);
 
       const alpha = db.getAgentBySlug('alpha')!;

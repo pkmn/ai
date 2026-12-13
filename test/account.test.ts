@@ -368,6 +368,7 @@ describe('account routes', () => {
     const nextDb = new Database(':memory:');
     db = nextDb;
     nextDb.syncLadders();
+    nextDb.db.prepare("DELETE FROM ladders WHERE id = 'gen9championsvgc2026regmd'").run();
     nextDb.db.prepare("UPDATE ladders SET status = 'upcoming'").run();
     nextDb.syncProjectsFromYaml(PROJECTS_YAML, path.join(tmpDir, 'avatars'), currentNow);
     nextDb.setAgentLadders('0-error', ALL_SLOTS, currentNow);

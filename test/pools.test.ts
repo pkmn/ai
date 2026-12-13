@@ -221,6 +221,10 @@ describe('runtime pools resolution', () => {
       fs.rmSync(dir, {recursive: true, force: true});
     }
   });
+
+  test('loadActiveVgcBotFormats selects upcoming Reg M-D in config/ladders.yml', () => {
+    expect(dbMod.loadActiveVgcBotFormats()).toEqual(['gen9championsvgc2026regmd']);
+  });
 });
 
 describe('loadReferencePool mtime reload', () => {
@@ -372,6 +376,7 @@ describe('on-demand pool refresh in POST /api/submissions', () => {
 
     db = new dbMod.Database(':memory:');
     db.syncLadders();
+    db.db.prepare("DELETE FROM ladders WHERE id = 'gen9championsvgc2026regmd'").run();
     const projectsYaml = [
       '- name: TestAgent',
       '  active: 2026',

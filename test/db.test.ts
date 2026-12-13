@@ -794,6 +794,9 @@ describe('competitor saved teams lifecycle', () => {
   beforeEach(() => {
     db = new database.Database(':memory:');
     db.syncLadders(database.LADDERS_FILE, 1_760_000_000);
+    db.db.prepare("DELETE FROM ladders WHERE id = 'gen9championsvgc2026regmd'").run();
+    db.db.prepare("UPDATE ladders SET status = 'active' WHERE id = 'gen9championsvgc2026regmc'")
+      .run();
     db.syncProjectsFromYaml(`
       - name: 0 ERROR
         active: 2026
@@ -861,12 +864,24 @@ describe('ladders configuration', () => {
     const db = new database.Database(':memory:');
     try {
       db.syncLadders(database.LADDERS_FILE, 1_760_000_000);
-      expect(db.getActiveLadders()).toHaveLength(5);
+      expect(db.getActiveLadders()).toHaveLength(4);
+      expect(db.getLadder('gen9championsvgc2026regmc')).toMatchObject({
+        id: 'gen9championsvgc2026regmc',
+        slot: 'vgc',
+        name: 'Reg M-C',
+        format: 'gen9championsvgc2026regmc',
+        version: '0.11.0',
+        team: 'pools',
+        min: 4,
+        discord: '1564121375558340768',
+        status: 'settling',
+      });
       expect(db.getCurrentLadders().map(l => ({
         id: l.id,
         slot: l.slot,
         name: l.name,
         format: l.format,
+        version: l.version,
         team: l.team,
         min: l.min,
         discord: l.discord,
@@ -877,6 +892,7 @@ describe('ladders configuration', () => {
           slot: 'rby',
           name: 'RBY',
           format: 'gen1ou',
+          version: '0.11.0',
           team: 'harvested',
           min: 2,
           discord: '1563716887131459685',
@@ -887,6 +903,7 @@ describe('ladders configuration', () => {
           slot: 'adv',
           name: 'ADV',
           format: 'gen3ou',
+          version: '0.11.0',
           team: 'harvested',
           min: 2,
           discord: '1563717163481825472',
@@ -897,6 +914,7 @@ describe('ladders configuration', () => {
           slot: 'sv',
           name: 'SV',
           format: 'gen9ou',
+          version: '0.11.0',
           team: 'harvested',
           min: 2,
           discord: '1563717708720377977',
@@ -907,20 +925,22 @@ describe('ladders configuration', () => {
           slot: 'rand',
           name: 'RAND',
           format: 'gen9randombattle',
+          version: '0.11.0',
           team: 'random',
           min: 2,
           discord: '1563718027994992752',
           status: 'active',
         },
         {
-          id: 'gen9championsvgc2026regmc',
+          id: 'gen9championsvgc2026regmd',
           slot: 'vgc',
-          name: 'VGC',
-          format: 'gen9championsvgc2026regmc',
+          name: 'Reg M-D',
+          format: 'gen9championsvgc2026regmd',
+          version: '0.11.3',
           team: 'pools',
           min: 4,
           discord: '1564121375558340768',
-          status: 'active',
+          status: 'upcoming',
         },
       ]);
     } finally {
@@ -2320,6 +2340,9 @@ describe('ladder activation invariants', () => {
   beforeEach(() => {
     db = new database.Database(':memory:');
     db.syncLadders(database.LADDERS_FILE, 1_760_000_000);
+    db.db.prepare("DELETE FROM ladders WHERE id = 'gen9championsvgc2026regmd'").run();
+    db.db.prepare("UPDATE ladders SET status = 'upcoming' WHERE id = 'gen9championsvgc2026regmc'")
+      .run();
     db.syncProjectsFromYaml(`
 - name: Alpha
   active: 2026
@@ -5254,6 +5277,10 @@ describe('per-ladder qualification & migrations', () => {
       const db = new database.Database(':memory:', {now: 1_760_000_000});
       try {
         db.syncLadders(undefined, 1_760_000_000);
+        db.db.prepare("DELETE FROM ladders WHERE id = 'gen9championsvgc2026regmd'").run();
+        db.db.prepare(
+          "UPDATE ladders SET status = 'active' WHERE id = 'gen9championsvgc2026regmc'"
+        ).run();
         db.syncProjectsFromYaml(`
 - name: Alpha
   active: 2026
@@ -6832,6 +6859,7 @@ describe('discord watches', () => {
     const db = new database.Database(':memory:', {now: 1_760_000_000});
     try {
       db.syncLadders(undefined, 1_760_000_000);
+      db.db.prepare("DELETE FROM ladders WHERE id = 'gen9championsvgc2026regmd'").run();
       db.db.prepare("UPDATE ladders SET status = 'active'").run();
       db.syncProjectsFromYaml(sampleProjects, undefined, 1_760_000_000);
       db.setAgentLadders('alpha', ['rby', 'sv', 'vgc'], 1_760_000_000);
@@ -7877,6 +7905,10 @@ describe('discord watches', () => {
       const db = new database.Database(':memory:', {now: 1_700_000_000});
       try {
         db.syncLadders(undefined, 1_700_000_000);
+        db.db.prepare("DELETE FROM ladders WHERE id = 'gen9championsvgc2026regmd'").run();
+        db.db.prepare(
+          "UPDATE ladders SET status = 'upcoming' WHERE id = 'gen9championsvgc2026regmc'"
+        ).run();
         db.syncProjectsFromYaml(sampleProjects, undefined, 1_700_000_000);
         const ladderId = 'gen9championsvgc2026regmc';
         const slugs = ['alpha', 'beta', 'gamma', 'delta'];
@@ -8036,7 +8068,7 @@ describe('discord watches', () => {
       db.syncLadders(undefined, 1_700_000_000);
       db.syncProjectsFromYaml(sampleProjects, undefined, 1_700_000_000);
       const alpha = db.getAgentBySlug('alpha')!;
-      const ladderId = 'gen9championsvgc2026regmc';
+      const ladderId = 'gen9championsvgc2026regmd';
       db.setAgentLadders(alpha.id, ['vgc'], 1_700_000_000);
       const v1 = db.createSubmission({
         agentId: alpha.id,
@@ -8513,6 +8545,7 @@ describe('saved pool team wiping', () => {
   function setupPoolDb(now = 1_760_000_000) {
     const db = new database.Database(':memory:', {now});
     db.syncLadders(undefined, now);
+    db.db.prepare("DELETE FROM ladders WHERE id = 'gen9championsvgc2026regmd'").run();
     db.db.prepare("UPDATE ladders SET status = 'upcoming'").run();
     db.syncProjectsFromYaml(sampleProjects, undefined, now);
     db.setAgentLadders('alpha', ['vgc'], now);
@@ -8538,7 +8571,7 @@ describe('saved pool team wiping', () => {
         agentId: alpha.id,
         agentSlug: 'alpha',
         ladderId: VGC_ID,
-        ladderName: 'VGC',
+        ladderName: 'Reg M-C',
         wipedCount: 20,
       });
       expect(db.getTeamsForAgentLadder(VGC_ID, alpha.id, 'saved')).toEqual([]);

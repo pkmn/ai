@@ -73,7 +73,15 @@ describe('multi-version @pkmn/sim support', () => {
   test('db.rotateLadder assigns new version while preserving archived version', () => {
     const db = new Database(':memory:');
     try {
-      db.syncLadders(LADDERS_FILE, 1_760_000_000);
+      db.syncLaddersFromYaml(`
+- name: VGC
+  format: gen9championsvgc2026regmc
+  version: '0.11.0'
+  id: gen9championsvgc2026regmc
+  team: pools
+  status: active
+  teams: 20
+`, 1_760_000_000);
       const vgc = db.getLadder('gen9championsvgc2026regmc');
       expect(vgc?.version).toBe('0.11.0');
 

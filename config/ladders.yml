@@ -30,15 +30,27 @@
   team: random
   status: active
 
-- name: VGC
+- name: Reg M-C
   format: gen9championsvgc2026regmc
   version: '0.11.0'
   id: gen9championsvgc2026regmc
   discord: '1564121375558340768'
   team: pools
-  status: active
+  status: settling
   teams: 20
   pools:
     - pkmn/teams/gen9championsvgc2026regmc
     - teams/pkmn_stuff/teams/Teams_real
     - vgc.bot/gen9championsvgc2026regmc
+
+- name: Reg M-D
+  format: gen9championsvgc2026regmd
+  version: '0.11.3'
+  id: gen9championsvgc2026regmd
+  discord: '1564121375558340768'
+  team: pools
+  status: upcoming
+  teams: 20
+  pools:
+    - pkmn/teams/gen9championsvgc2026regmd
+    - vgc.bot/gen9championsvgc2026regmd
