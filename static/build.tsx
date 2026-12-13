@@ -952,6 +952,8 @@ const build = async (rebuild?: boolean) => {
     for (const file of files) {
       fs.copy(path.join(STATIC, file), path.join(PUBLIC, file));
     }
+    // Deliberate break from the site's no-"bot" stylistic policy for SEO metadata; reused below in
+    // homepage JSON-LD `WebSite.description` (not user-visible copy) intentionally.
     const homeDescription =
       'The home of competitive Pokémon AI — rated Pokémon Showdown bot leaderboards, Arena ' +
       'ladders, projects, research papers, concepts, and glossary.';
