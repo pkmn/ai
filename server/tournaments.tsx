@@ -2516,6 +2516,57 @@ function renderTournamentRulesNode(staticDir: string, tournamentId: string): uti
   return <section className='tour-rules'>{util.raw(body)}</section>;
 }
 
+function describeTournament(
+  t: Pick<db.TournamentRow, 'name' | 'format' | 'status'>,
+  fmtTitle: string,
+  entrants: readonly db.TournamentEntrantView[],
+  sfSummary?: SuperfinalSummary
+): string {
+  const n = entrants.length;
+  if (t.status === 'scheduled') {
+    if (n > 0) {
+      const noun = n === 1 ? 'entrant' : 'entrants';
+      return (
+        `${t.name} (${fmtTitle}) — upcoming Pokémon Showdown AI and bot tournament on pkmn.ai ` +
+        `with ${n} ${noun}, schedule, and rules.`
+      );
+    }
+    return (
+      `${t.name} (${fmtTitle}) — upcoming Pokémon Showdown AI and bot tournament on pkmn.ai: ` +
+      'schedule, rules, and entrants.'
+    );
+  }
+  if (t.status === 'completed') {
+    const winner = sfSummary?.clinchedBy
+      ? sfSummary[sfSummary.clinchedBy].entrant
+      : sfSummary && sfSummary.p1.points !== sfSummary.p2.points
+        ? (sfSummary.p1.points > sfSummary.p2.points ? sfSummary.p1 : sfSummary.p2).entrant
+        : (entrants.find(e => e.finalRank === 1) ?? entrants[0]);
+    if (winner) {
+      const noun = n === 1 ? 'agent' : 'agents';
+      return (
+        `${t.name} (${fmtTitle}) — completed Pokémon Showdown AI and bot tournament on pkmn.ai ` +
+        `(${n} ${noun}, won by ${winner.agentName}), with final standings and replays.`
+      );
+    }
+    return (
+      `${t.name} (${fmtTitle}) — completed Pokémon Showdown AI and bot tournament on pkmn.ai, ` +
+      'with final standings, crosstable, and replays.'
+    );
+  }
+  if (n > 0) {
+    const noun = n === 1 ? 'agent' : 'agents';
+    return (
+      `${t.name} (${fmtTitle}) — live Pokémon Showdown AI and bot tournament on pkmn.ai ` +
+      `featuring ${n} ${noun}, standings, and battle replays.`
+    );
+  }
+  return (
+    `${t.name} (${fmtTitle}) — live Pokémon Showdown AI and bot tournament on pkmn.ai: ` +
+    'standings, crosstable, and battle replays.'
+  );
+}
+
 export function renderTournamentPage(opts: {
   db: db.Database;
   renderer: Renderer;
@@ -2793,9 +2844,7 @@ export function renderTournamentPage(opts: {
   const html = renderer.render({
     id: 'tournaments',
     title: `${t.name} | pkmn.ai`,
-    description:
-      `${t.name} (${t.format}) — live standings, schedule, and battle replays from the ` +
-      'pkmn.ai competitive Pokémon AI Arena.',
+    description: describeTournament(t, fmtTitle, entrants, sfSummary),
     header: pageHeader,
     path: `/arena/tournaments/${t.id}/`,
     style: `${render.ARENA_STYLE}\n${TOURNAMENTS_STYLE}`,

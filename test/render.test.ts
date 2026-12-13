@@ -1973,6 +1973,22 @@ describe('tournament SSR views', () => {
       expect(tourney4Html).toContain('data-total-games="3"');
       expect(tourney4Html).toContain('data-same-seats="1"');
     });
+
+  test('emits status-aware tournament meta descriptions', async () => {
+    const extractDesc = (html: string) =>
+      /<meta name="description" content="([^"]+)">/.exec(html)?.[1];
+    const completedDesc = extractDesc(await h.getText('/arena/tournaments/1/'));
+    expect(completedDesc).toContain('completed Pokémon Showdown AI and bot tournament');
+    expect(completedDesc).toContain('[Gen 1] OU');
+    expect(completedDesc).toContain('won by Jaxcalibur');
+
+    const runningDesc = extractDesc(await h.getText('/arena/tournaments/2/'));
+    expect(runningDesc).toContain('live Pokémon Showdown AI and bot tournament');
+
+    const scheduledDesc = extractDesc(await h.getText('/arena/tournaments/3/'));
+    expect(scheduledDesc).toContain('upcoming Pokémon Showdown AI and bot tournament');
+    expect(scheduledDesc).toContain('[Gen 9 Champions] VGC 2026 Reg M-C');
+  });
 });
 
 describe('ladder match Elo deltas and stats routes', () => {
