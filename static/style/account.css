@@ -13,11 +13,6 @@ main {
   padding: 2ch;
 }
 
-h2 {
-  margin: 1.75rem 0 0.6rem;
-  font-size: 1.15em;
-}
-
 .section-head {
   display: flex;
   flex-wrap: wrap;

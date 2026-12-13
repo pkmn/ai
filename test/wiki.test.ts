@@ -598,8 +598,6 @@ describe('wiki server routes', () => {
 
     const viewHtml = await (await realFetch(`${baseUrl}/wiki/gen9ou`)).text();
     expect(viewHtml).toContain('<div class="wiki-content"><section id="setup">');
-    expect(viewHtml).toContain('.wiki-content h1,');
-    expect(viewHtml).toContain('text-decoration: none;');
 
     const histHtml = await (await realFetch(`${baseUrl}/wiki/gen9ou/history`)).text();
     const sha = /href="\/wiki\/gen9ou\/([0-9a-f]{40})"/.exec(histHtml)![1];
@@ -610,23 +608,26 @@ describe('wiki server routes', () => {
     expect(pagesHtml).not.toContain('class="wiki-content"');
   });
 
-  test('scales .wiki-content headings strictly below the page title in wiki.css', () => {
-    const css = fs.readFileSync(root('static', 'style', 'wiki.css'), 'utf8');
+  test('scales h2-h6 headings strictly below h1 without underline in index.css', () => {
+    const css = fs.readFileSync(root('static', 'style', 'index.css'), 'utf8');
     const sizeOf = (selector: string) => {
-      const m = new RegExp(`${selector}[^{]*\\{[^}]*font-size:\\s*([0-9.]+)em;`).exec(css);
+      const m = new RegExp(`(?:^|\\n)${selector}\\s*\\{[^}]*font-size:\\s*([0-9.]+)em;`).exec(css);
       expect(m).not.toBeNull();
       return Number(m![1]);
     };
-    const h2 = sizeOf('\\.wiki-content h2');
-    const h3 = sizeOf('\\.wiki-content h3');
-    const h4 = sizeOf('\\.wiki-content h4');
-    const h5 = sizeOf('\\.wiki-content h5');
-    const h6 = sizeOf('\\.wiki-content h6');
-    expect(h2).toBeLessThan(2);
+    const h1 = sizeOf('h1');
+    const h2 = sizeOf('h2');
+    const h3 = sizeOf('h3');
+    const h4 = sizeOf('h4');
+    const h5 = sizeOf('h5');
+    const h6 = sizeOf('h6');
+    expect(h1).toBe(2);
+    expect(h2).toBeLessThan(h1);
     expect(h2).toBeGreaterThan(h3);
     expect(h3).toBeGreaterThan(h4);
     expect(h4).toBeGreaterThan(h5);
     expect(h5).toBeGreaterThan(h6);
+    expect(css).toContain('text-decoration: none;');
   });
 
   test('commits saved edits to git with history, snapshots, and unified diffs', async () => {

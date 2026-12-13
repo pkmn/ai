@@ -329,38 +329,6 @@ tr.live-game-row td {
   margin: 1rem auto 1.5rem;
 }
 
-.tour-rules h2 {
-  margin: 1.25rem 0 0.4rem;
-  font-size: 1.15em;
-}
-
-.tour-rules p,
-.tour-rules ul {
-  margin: 0.45rem 0;
-}
-
-.tour-rules p.note {
-  color: rgb(var(--fg-base) / 50%);
-  font-size: smaller;
-}
-
-.tour-rules table {
-  width: auto;
-  min-width: 0;
-  margin: 0.75rem auto;
-  font-size: 0.92em;
-  font-variant-numeric: tabular-nums;
-}
-
-.tour-rules table th,
-.tour-rules table td {
-  padding: 0.3rem 1rem;
-}
-
-.tour-rules table th {
-  border-bottom: 1px solid var(--fg-accent-color);
-}
-
 @media (width < 768px) {
   .team-sheet-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -370,16 +338,6 @@ tr.live-game-row td {
 @media (width < 640px) {
   .tour-meta-grid {
     grid-template-columns: 1fr;
-  }
-
-  .tour-rules table {
-    width: 100%;
-    font-size: 0.86em;
-  }
-
-  .tour-rules table th,
-  .tour-rules table td {
-    padding: 0.25rem 0.45rem;
   }
 
   nav ul {

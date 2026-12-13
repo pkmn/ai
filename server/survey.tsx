@@ -650,7 +650,7 @@ function renderSurveyPage(params: RenderSurveyPageParams): string {
         <aside className='survey-key' aria-label='Survey key'>
           <div className='survey-key-grid'>
             <div>
-              <h2>Interest</h2>
+              <h3>Interest</h3>
               <ul>
                 <li>
                   <strong>Not Interested</strong> — not planning to target this format
@@ -669,7 +669,7 @@ function renderSurveyPage(params: RenderSurveyPageParams): string {
               </ul>
             </div>
             <div>
-              <h2>Modifiers</h2>
+              <h3>Modifiers</h3>
               <ul>
                 {MODIFIERS.map(m => (
                   <li>
