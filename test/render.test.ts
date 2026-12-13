@@ -4053,7 +4053,7 @@ describe('JSON route parity & retired pool archives', () => {
   test('emits canonical URLs with ETag caching headers across dynamic SSR routes', async () => {
     const h = await startRenderHarness({db, publicDir: tmpPublic});
     try {
-      const suffix = ' \u2013 the home of competitive Pok\u00e9mon AI';
+      const suffix = ' — the home of competitive Pokémon AI';
       const routes = [
         {path: '/arena/', canonical: 'https://pkmn.ai/arena/', title: `Arena | pkmn.ai${suffix}`},
         {

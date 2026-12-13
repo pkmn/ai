@@ -627,7 +627,7 @@ function findBuiltStylesheet(publicDir: string, stylesheetPath: string): string 
   return newestFile ? `/${newestFile}` : undefined;
 }
 
-export const TITLE_SUFFIX = ' \u2013 the home of competitive Pok\u00e9mon AI';
+export const TITLE_SUFFIX = ' — the home of competitive Pokémon AI';
 
 function formatPageTitle(title: string): string {
   if (!title || title.endsWith(TITLE_SUFFIX)) return title;
