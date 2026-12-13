@@ -432,6 +432,11 @@ export function formatStreakTooltip(s: StreakDisplayInput): string | undefined {
   return `Current: ${cur}${run}\n${longest}`;
 }
 
+// Relative display and sort weight of an outright win/loss streak vs. an unbeaten/winless run:
+// in 2-game matches an even matchup has P(W)=1/4 vs. P(U)=3/4 (ln 4 / ln(4/3) ≈ 4.82), so U/S
+// overtakes W/L once the unbeaten/winless run reaches 4x the outright streak (e.g. U20 over W5).
+const WIN_STREAK_WEIGHT = 4;
+
 export function computeStreakDisplay(s: StreakDisplayInput): {
   text: string;
   node: util.Child;
@@ -439,31 +444,43 @@ export function computeStreakDisplay(s: StreakDisplayInput): {
   sortVal: number;
 } {
   const title = formatStreakTooltip(s);
-  if (s.currentWinStreak >= 3) {
-    const t = `W${s.currentWinStreak}`;
-    return {
-      text: t,
-      node: <span className='yes'>{t}</span>,
-      title,
-      sortVal: 10000 + s.currentWinStreak,
-    };
-  }
   if (s.currentWinStreak >= 1) {
+    if (s.currentUnbeatenStreak >= WIN_STREAK_WEIGHT * s.currentWinStreak) {
+      const t = `U${s.currentUnbeatenStreak}`;
+      return {
+        text: t,
+        node: <span className='yes'>{t}</span>,
+        title,
+        sortVal: 2 * s.currentUnbeatenStreak,
+      };
+    }
     const t = `W${s.currentWinStreak}`;
-    return {text: t, node: t, title, sortVal: 10000 + s.currentWinStreak};
-  }
-  if (s.currentLossStreak >= 3) {
-    const t = `L${s.currentLossStreak}`;
+    const sortVal = 2 * WIN_STREAK_WEIGHT * s.currentWinStreak - 1;
     return {
       text: t,
-      node: <span className='no'>{t}</span>,
+      node: s.currentWinStreak >= 3 ? <span className='yes'>{t}</span> : t,
       title,
-      sortVal: -10000 - s.currentLossStreak,
+      sortVal,
     };
   }
   if (s.currentLossStreak >= 1) {
+    if (s.currentWinlessStreak >= WIN_STREAK_WEIGHT * s.currentLossStreak) {
+      const t = `S${s.currentWinlessStreak}`;
+      return {
+        text: t,
+        node: <span className='no'>{t}</span>,
+        title,
+        sortVal: -2 * s.currentWinlessStreak,
+      };
+    }
     const t = `L${s.currentLossStreak}`;
-    return {text: t, node: t, title, sortVal: -10000 - s.currentLossStreak};
+    const sortVal = -(2 * WIN_STREAK_WEIGHT * s.currentLossStreak - 1);
+    return {
+      text: t,
+      node: s.currentLossStreak >= 3 ? <span className='no'>{t}</span> : t,
+      title,
+      sortVal,
+    };
   }
   if (s.currentUnbeatenStreak > s.currentWinlessStreak) {
     const t = `U${s.currentUnbeatenStreak}`;
@@ -471,7 +488,7 @@ export function computeStreakDisplay(s: StreakDisplayInput): {
       text: t,
       node: s.currentUnbeatenStreak >= 3 ? <span className='yes'>{t}</span> : t,
       title,
-      sortVal: s.currentUnbeatenStreak,
+      sortVal: 2 * s.currentUnbeatenStreak,
     };
   }
   if (s.currentWinlessStreak > s.currentUnbeatenStreak) {
@@ -480,7 +497,7 @@ export function computeStreakDisplay(s: StreakDisplayInput): {
       text: t,
       node: s.currentWinlessStreak >= 3 ? <span className='no'>{t}</span> : t,
       title,
-      sortVal: -s.currentWinlessStreak,
+      sortVal: -2 * s.currentWinlessStreak,
     };
   }
   if (s.currentUnbeatenStreak > 0) {

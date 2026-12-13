@@ -2147,6 +2147,87 @@ describe('ladder match Elo deltas and stats routes', () => {
     expect(n4.sortVal).toBeLessThan(n3.sortVal);
   });
 
+  test('elevates U over W and S over L at 4x with unified sortVal ordering', () => {
+    const streak = (
+      w: number,
+      l: number,
+      u: number,
+      n: number
+    ) => render.computeStreakDisplay({
+      matches: Math.max(w, l, u, n, 1),
+      currentWinStreak: w,
+      currentLossStreak: l,
+      maxWinStreak: w,
+      maxLossStreak: l,
+      currentUnbeatenStreak: u,
+      currentWinlessStreak: n,
+      maxUnbeatenStreak: u,
+      maxWinlessStreak: n,
+    });
+
+    const w1u3 = streak(1, 0, 3, 0);
+    expect(w1u3.text).toBe('W1');
+    expect(String(w1u3.node)).not.toContain('class="yes"');
+
+    const w1u4 = streak(1, 0, 4, 0);
+    expect(w1u4.text).toBe('U4');
+    expect(String(w1u4.node)).toContain('class="yes"');
+
+    const w5u19 = streak(5, 0, 19, 0);
+    expect(w5u19.text).toBe('W5');
+    expect(String(w5u19.node)).toContain('class="yes"');
+
+    const w5u20 = streak(5, 0, 20, 0);
+    expect(w5u20.text).toBe('U20');
+    expect(String(w5u20.node)).toContain('class="yes"');
+
+    const w5u47 = streak(5, 0, 47, 0);
+    expect(w5u47.text).toBe('U47');
+    expect(String(w5u47.node)).toContain('class="yes"');
+    expect(w5u47.title).toContain('Current: 5 consecutive wins (47 unbeaten)');
+
+    const tAfterU47 = streak(0, 0, 48, 1);
+    expect(tAfterU47.text).toBe('U48');
+    expect(tAfterU47.sortVal).toBeGreaterThan(w5u47.sortVal);
+
+    const l1n3 = streak(0, 1, 0, 3);
+    expect(l1n3.text).toBe('L1');
+    expect(String(l1n3.node)).not.toContain('class="no"');
+
+    const l1n4 = streak(0, 1, 0, 4);
+    expect(l1n4.text).toBe('S4');
+    expect(String(l1n4.node)).toContain('class="no"');
+
+    const l5n19 = streak(0, 5, 0, 19);
+    expect(l5n19.text).toBe('L5');
+    expect(String(l5n19.node)).toContain('class="no"');
+
+    const l5n20 = streak(0, 5, 0, 20);
+    expect(l5n20.text).toBe('S20');
+    expect(String(l5n20.node)).toContain('class="no"');
+
+    const ordered = [
+      l5n20,
+      l5n19,
+      streak(0, 0, 1, 19),
+      l1n4,
+      l1n3,
+      streak(0, 0, 1, 3),
+      streak(0, 0, 1, 1),
+      streak(0, 0, 3, 1),
+      w1u3,
+      w1u4,
+      streak(0, 0, 19, 1),
+      w5u19,
+      w5u20,
+      w5u47,
+      tAfterU47,
+    ];
+    for (let i = 1; i < ordered.length; i++) {
+      expect(ordered[i].sortVal).toBeGreaterThan(ordered[i - 1].sortVal);
+    }
+  });
+
   test('omits redundant unbeaten/winless suffix on pure win or loss tooltips', () => {
     const pureWin = render.formatStreakTooltip({
       matches: 5,
