@@ -279,8 +279,9 @@ In production (`NODE_ENV=production`), `server/discord.ts` runs every 60s to:
 - Sync native `#1` roles (`config/ladders.yml`), `competitor` role (`config/discord.yml`), and
   partner `vgc.bot`/`pkmn.bot` roles (`VGC_BOT_TOKEN`, resolved by `discordId`, `🤖 <Agent>` role,
   or username).
-- Enforce `pins:`, archive `#general` to `chat/logs/YYYY-MM-DD.txt`, and DM developers on smoke-test
-  pass/failure or quarantine.
+- Enforce `pins:`, archive `#general` to `chat/logs/YYYY-MM-DD.txt`, sync Guild Scheduled Events
+  for tournaments (matched by `/arena/tournaments/<id>/` location URL; requires `Create Events` +
+  `Manage Events`), and DM developers on smoke-test pass/failure or quarantine.
 - DM `staff:` (6h per-key dedup) on quarantines, stale Arena heartbeats (`> 15m` + recovery), low
   VPS/Arena disk, backup failures, `/Volumes/Archive` unmounts, `.tar.zst`/archive failures, smoke infra
   errors, repeated sync failures, and unexpected `pkmn.ai-server` exits (`ExecStopPost` ->
@@ -308,8 +309,8 @@ first-line `{% visibility: developers %}` (default), `{% visibility: discord %}`
 
 ## 7. Tournament Operations
 
-Tournaments run on ephemeral GCP `g2-custom-24-49152` Spot VMs (`1× L4 24 GB`, `24 vCPUs`,
-`48 GB RAM` per agent) with `ARENA_PONDER=1`, public teams, and live `.log.json` replays.
+Tournaments run on ephemeral GCP `g2-standard-16` Spot VMs (`1× L4 24 GB`, `16 vCPUs`,
+`64 GB RAM` per agent) with `ARENA_PONDER=1`, public teams, and live `.log.json` replays.
 
 - **Naming & rules:** `Tournament #<N>: <Format>` at `/arena/tournaments/<id>/`. Optional
   `static/tours/<id>.dj` renders beneath the event header in all states (no `.json` endpoint).
@@ -318,81 +319,107 @@ Tournaments run on ephemeral GCP `g2-custom-24-49152` Spot VMs (`1× L4 24 GB`, 
   tests may resubmit immediately. Closes automatically at `00:00:00 UTC` strictly before `startsAt`
   (e.g. `2026-12-12T18:00Z` closes `2026-12-12 00:00Z`; `2026-12-12T00:00Z` closes `2026-12-11 00:00Z`).
 
-### 7.1 Schedule (`scheduled`)
+### 7.1 Schedule (`scheduled`) & Validation Daemon
+
+First install the pinned `@pkmn/sim` version (see Section 5) on both `pkmn.ai` and the GCP
+tournament validator/coordinator, finalize `static/tours/1.dj` (and `FORMAT_TITLES` in
+`static/ui/format.tsx` if the format ID is new), then create the tournament:
 
 ```sh
-npm run pkmn -- create-tournament 3 \
-  --name "Tournament #3: VGC 2026 Reg M-D OTS BO3" \
-  --format gen9championsvgc2026regmd --version 0.11.0 \
-  --team pools --rules '["Open Team Sheets","Best-of-3"]' \
-  --games 50 --batch 10 --tables 4 --starts 2026-12-12T18:00:00Z --status scheduled
+npm run pkmn -- create-tournament 1 \
+  --name "Tournament #1: VGC 2026 Reg M-D OTS (Bo3)" \
+  --format gen9championsvgc2026regmdbo3 --version 0.11.3 \
+  --games 4 --batch 4 --superfinal 20 --max-entrants 20 --tables <K> \
+  --starts 2027-01-30T17:00:00Z --status scheduled
 ```
 
 Pass `--team harvested|pools|random` for a locked Common Random Numbers $2M$-team book, or omit for
 BYOT (`/utm <packed_team>` on first `stdout` line).
+
+While registration is open, run the GCP `linux/amd64` diagnostic validator to pull and smoke-test
+pending tournament OCI submissions:
+
+```sh
+npm run arena -- validate-tournament 1
+```
 
 ### 7.2 Seed & Bake Custom Machine Image
 
 Lock entrants and assign 1-based Berger seeds by continuous ladder Elo (ranked ahead of provisional):
 
 ```sh
-npm run pkmn -- seed-tournament 3
+npm run pkmn -- seed-tournament 1
 sqlite3 /var/lib/pkmn/arena.sqlite \
-  "SELECT seed, agent_id, version_id FROM tournament_entrants WHERE tournament_id = '3' ORDER BY seed"
+  "SELECT seed, agent_id, version_id FROM tournament_entrants WHERE tournament_id = '1' ORDER BY seed"
 ```
 
-Create a staging VM (`300GB pd-ssd`, L4 drivers, `bwrap`, `skopeo`, `umoci`,
-`/usr/local/bin/tourney-{relay,agent}`), bake entrants via `arena/scripts/bake-image.sh` (pulls
-pinned `sha256` OCI images, unpacks rootless, verifies 500 MiB cap, `/utm`, and Turn-1
-`bwrap --unshare-all` smoke game, and archives each verified OCI layout to GCS via `--archive`),
-then snapshot and delete the staging VM:
+Create a staging VM from the reusable `pkmn-tourney-base` image (`30 GB` source image pre-baked
+with Ubuntu 24.04, NVIDIA L4 drivers + `nvidia-persistenced` / `nvidia-modprobe -u -c=0` boot
+oneshot, `bwrap`, `skopeo`, `umoci`, SSH `MaxSessions`, and `/usr/local/bin/tourney-{relay,agent}`,
+resized to `300GB pd-ssd` for tournaments or `50GB` for dummy rehearsals), bake entrants via
+`arena/scripts/bake-image.sh` (pulls pinned `sha256` OCI images, unpacks rootless, verifies 500 MiB
+cap, `/utm`, and Turn-1 `bwrap --unshare-all` smoke game, and archives each verified OCI layout to
+GCS via `--archive`), then snapshot and delete the staging VM:
 
 ```sh
 gcloud compute instances create pkmn-tourney-bake --zone=us-central1-a \
-  --machine-type=g2-custom-24-49152 --accelerator=type=nvidia-l4,count=1 \
-  --maintenance-policy=TERMINATE --image-family=ubuntu-2404-lts-amd64 \
-  --image-project=ubuntu-os-cloud --boot-disk-type=pd-ssd --boot-disk-size=300GB
+  --machine-type=g2-standard-16 \
+  --maintenance-policy=TERMINATE --image=pkmn-tourney-base \
+  --boot-disk-type=pd-ssd --boot-disk-size=300GB
 
 # On pkmn-tourney-bake (archive verified entrant OCI layouts to GCS for historical preservation):
-./arena/scripts/bake-image.sh /tmp/tournament-3-entrants.tsv \
-  --archive gs://pkmn-arena/tournaments/3/agents
+./arena/scripts/bake-image.sh /tmp/tournament-1-entrants.tsv \
+  --archive gs://pkmn-arena/tournaments/1/agents
 
 # Snapshot & clean up staging VM:
 gcloud compute instances stop pkmn-tourney-bake --zone=us-central1-a
-gcloud compute images create pkmn-tourney-3 --source-disk=pkmn-tourney-bake \
+gcloud compute images create pkmn-tourney-1 --source-disk=pkmn-tourney-bake \
   --source-disk-zone=us-central1-a --storage-location=us
 gcloud compute instances delete pkmn-tourney-bake --zone=us-central1-a --quiet
 ```
 
 ### 7.3 Provision Spot Tables & Go Live (`running`)
 
-Provision $2K$ Spot VMs (`pkmn-t3-table-<1..K>-<a|b>`, TCP `22` restricted to coordinator IP) across
-L4 zones (`us-central1-{a,b,c}`, `us-east4-{a,c}`, `us-west1-b`):
+Provision $2K$ Spot VMs (`pkmn-t1-table-<1..K>-<a|b>`, TCP `22` restricted to coordinator IP) across
+global L4 zones (`us-central1-{a,b,c}`, `us-east1-{b,c,d}`, `us-east4-{a,c}`, `us-west1-{a,b,c}`,
+`us-west4-{a,c}`, `northamerica-northeast1-{b,c}`, `northamerica-northeast2-{a,b}`,
+`europe-west{1,2,3,4,6}-*`, `asia-{east1,northeast1,northeast3,south1,southeast1}-*` — booting
+from the single `us` custom image incurs zero cross-region image egress fees, and `tourney-relay`
+measures turn clocks locally so EU/Asia SSH RTT does not affect agent clocks):
 
 ```sh
-gcloud compute instances create pkmn-t3-table-1-a --zone=us-central1-a \
-  --machine-type=g2-custom-24-49152 --accelerator=type=nvidia-l4,count=1 \
+gcloud compute instances create pkmn-t1-table-1-a --zone=us-central1-a \
+  --machine-type=g2-standard-16 \
   --maintenance-policy=TERMINATE --provisioning-model=SPOT \
-  --instance-termination-action=DELETE --image=pkmn-tourney-3 --boot-disk-type=pd-ssd
+  --instance-termination-action=DELETE --image=pkmn-tourney-1 --boot-disk-type=pd-ssd
 
-npm run pkmn -- set-tournament-status 3 running
+npm run pkmn -- set-tournament-status 1 running
+
+# Saturday (Stage 1 RR only — pauses cleanly overnight keeping status='running' & turning off live broadcast):
+npm run arena -- tournament 1 \
+  --table=<vm1a>,<sock1a>,<vm1b>,<sock1b> ... --rr-only
+
+# Overnight: delete extra RR Spot VMs (tables 2..K), keeping only Table 1 (2 VMs) for Sunday.
+# Sunday (Stage 2 Superfinal — automatically skips completed RR matches and runs configured --superfinal):
+npm run arena -- tournament 1 \
+  --table=<vm1a>,<sock1a>,<vm1b>,<sock1b>
 ```
 
 Going `running` closes registration, activates the `#topbar` `● LIVE` banner, and streams live frames
-to `/api/tournaments/3/stream`. Spot preemptions retry only the interrupted match with its original
+to `/api/tournaments/1/stream`. Spot preemptions retry only the interrupted match with its original
 PRNG `seed` (no forfeit) on a replacement VM.
 
 ### 7.4 Complete, Publish Replays & Tear Down (`completed`)
 
 ```sh
-npm run pkmn -- set-tournament-status 3 completed
-npm run pkmn -- publish-tournament-archive 3 /tmp/3-replays.tar.zst
+npm run pkmn -- set-tournament-status 1 completed
+npm run pkmn -- publish-tournament-archive 1 /tmp/1-replays.tar.zst
 
-gcloud compute instances list --filter="name~'^pkmn-t3-'" \
+gcloud compute instances list --filter="name~'^pkmn-t1-'" \
   --format="csv[no-heading](name,zone)" | while IFS=, read -r name zone; do
   gcloud compute instances delete "$name" --zone="$zone" --quiet
 done
-gcloud compute images delete pkmn-tourney-3 --quiet
+gcloud compute images delete pkmn-tourney-1 --quiet
 gcloud compute instances list && gcloud compute disks list   # confirm zero orphans
 ```
 

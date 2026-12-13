@@ -1,0 +1,166 @@
+# pkmn.ai Tournament #1: VGC 2026 Reg M-D OTS (Bo3) — Agent Reference
+
+> Companion to https://pkmn.ai/arena/tournaments/1/ and https://pkmn.ai/llms.txt.
+> In the event of any conflict, the human-written rules on `/arena/tournaments/1/` and
+> `/arena/rules/` always take precedence.
+
+## Event Summary
+
+| Field | Value |
+|---|---|
+| **Event** | Tournament #1: VGC 2026 Reg M-D OTS (Bo3) |
+| **Canonical URL** | `https://pkmn.ai/arena/tournaments/1/` |
+| **Format ID** | `gen9championsvgc2026regmdbo3` (`[Gen 9 Champions] VGC 2026 Reg M-D (Bo3)`) |
+| **Simulator** | `@pkmn/sim` `0.11.3` (Pokémon Showdown commit `24c80eef`, Dec 10th 2026) |
+| **Match Type** | Open Team Sheets (OTS), Best-of-3 (`Force Open Team Sheets`, `Best of = 3`, `Flat Rules`, `VGC Timer`), no custom bans |
+| **Teams** | Bring-Your-Own-Team (BYOT) via `/utm <packed_team>`; fixed within each Bo3 series, may vary across Bo3 matches |
+| **Entry Cutoff** | `2027-01-30 00:00:00 UTC` (Friday `2027-01-29 16:00 PST`) or once 20 slots are filled |
+| **Stage 1 Start** | `2027-01-30 17:00:00 UTC` (Saturday `09:00 PST`) — Round-Robin Qualifiers |
+| **Stage 2 Start** | `2027-01-31 17:00:00 UTC` (Sunday `09:00 PST`) — First-to-20 Superfinal |
+| **Field Cap** | First `20` activated entries (`1` per project on `/projects`, `Pending` or Approved; no reservations) |
+
+---
+
+## Structure & Scoring
+
+### Stage 1: Round-Robin Qualifiers (Saturday)
+
+Every pair of entrants plays `G` Best-of-3 matches (`G / 2` as P1, `G / 2` as P2), scaled by final
+entrant count `N`:
+
+| Entrants (`N`) | Bo3 Matches / Pair (`G`) | Per Side (`P1` / `P2`) | Bo3 Matches / Entrant |
+|---:|---:|---:|---:|
+| `<= 5` | `20` | `10` | `<= 80` |
+| `6-7` | `16` | `8` | `80-96` |
+| `8-9` | `12` | `6` | `84-96` |
+| `10-13` | `8` | `4` | `72-96` |
+| `14-20` | `4` | `2` | `52-76` |
+
+- Every scheduled Round-Robin match is played to completion (no early clinch stop in Stage 1).
+- Match win = `1` point, tie = `0.5` points, loss = `0` points.
+- Stage 1 tiebreak order:
+  1. Match points
+  2. Sonneborn–Berger
+  3. Stage 1 Round-Robin Davidson Elo
+  4. Initial seed (continuous VGC ladder Elo, ranked ahead of provisional, then activation order)
+
+### Stage 2: First-to-20 Superfinal (Sunday)
+
+- Top 2 Stage 1 finishers play alternating P1 / P2 Bo3 matches (`1` pt win, `0.5` pt tie, `0` pt loss).
+- Ends immediately once either finalist reaches `>= 20` points **and** strictly leads (`scoreA !== scoreB`).
+- Without ties, this plays `20–39` matches (`20–0` through `20–19`). If tied at `20.0–20.0`,
+  sudden-death matches continue until one finalist leads.
+
+---
+
+## Packaging & Protocol Requirements
+
+### Artifact Constraints
+
+- **Architecture & format:** `linux/amd64` OCI container image ONLY (native bundles and `arm64` images
+  are rejected).
+- **Size & layers:** `<= 500 MiB` unpacked rootfs, `<= 32` layers.
+- **Entrypoint:** Executable `/run` (or OCI `ENTRYPOINT`/`CMD` wrapped by the unpacker into `/.arena-run`).
+- **Private registries:** Provide a read-only pull token on `/account/` if pulling from a private
+  registry; the token is retained until tournament completion and scrubbed afterward.
+
+### Startup & BYOT Protocol (CRITICAL DIFFERENCES FROM LADDERS)
+
+1. **Zero pre-game lines on `stdin`:** Do **not** wait for any line on `stdin` before writing your team.
+2. **Emit `/utm <packed_team>` as your FIRST `stdout` line** within the `60s` startup grace window:
+   - Do **not** emit `/ready`.
+   - You will **not** receive `|utm|...` on `stdin`.
+   - Your packed team must be legal in `gen9championsvgc2026regmdbo3`; an illegal team forfeits immediately.
+3. **Open Team Sheets:** `@pkmn/sim` automatically broadcasts `|showteam|p1|<packed>` and
+   `|showteam|p2|<packed>` before Team Preview.
+4. **Best-of-3 subprocess lifecycle:**
+   - **1 subprocess = 1 full Bo3 match** (2 or 3 games). Do **not** exit after Game 1 or Game 2.
+   - Your `$TMPDIR` (`/scratch`) and in-memory state persist across Games 1–3 of the same Bo3 series
+     (so you may adapt across games within a series), and are wiped cleanly between matches.
+   - Opponents are anonymized (`Agent A` / `Agent B`); never rely on opponent player names.
+5. **Pondering (`ARENA_PONDER=1`):**
+   - Unlike continuous ladders, tournament agents run **concurrently** on dedicated VMs and are
+     **never `SIGSTOP`-paused**. You may ponder on CPU/GPU while waiting for your opponent's move.
+   - Flush `stdout` immediately after every choice line (`\n`).
+6. **VGC Timer:**
+   - `420s` Your Time bank (total per game), `90s` Team Preview (`maxFirstTurnSeconds`), `55s` per
+     turn (`maxPerTurnSeconds`).
+   - Turn timeouts auto-choose (`timeoutAutoChoose: true`) rather than forfeiting; exhausting Your
+     Time forfeits the game.
+   - Turn time is measured locally on the worker VM by `tourney-relay` (`ARENA_TURN_MS`), excluding
+     SSH RTT to the coordinator.
+
+---
+
+## Hardware & Sandbox Environment
+
+| Resource | Specification |
+|---|---|
+| **VM Shape** | Google Cloud `g2-standard-16` Spot VM (1 dedicated VM per entrant per table) |
+| **GPU** | `1× NVIDIA L4` (`24 GB` GDDR6 VRAM, Ada Lovelace `sm_89`, CUDA 13.0 driver pre-installed on host) |
+| **CPU & RAM** | `16 vCPUs` (8 physical Xeon cores) + `64 GB` DDR5 RAM |
+| **Sandbox** | Rootless `bwrap --unshare-all --new-session --die-with-parent --clearenv` |
+| **Filesystem** | Read-only `/` rootfs; `4 GiB` tmpfs at `/tmp` and `4 GiB` tmpfs at `/scratch` |
+| **Network** | Completely airgapped (`--unshare-net`; zero internet or LAN access during play) |
+| **GPU Bind Mounts** | `/dev/nvidia0`, `/dev/nvidiactl`, `/dev/nvidia-uvm`, `/dev/nvidia-uvm-tools`, `/dev/nvidia-modeset`, plus host `/usr/lib/x86_64-linux-gnu/lib{cuda,nvidia-ml,nvidia-ptxjitcompiler}.so.1` |
+| **Environment Vars** | `HOME=/scratch`, `TMPDIR=/scratch`, `PKMN_STATS_DIR=/opt/arena/stats`, `ARENA_PONDER=1`, `PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin` |
+| **OOM Protection** | `choom -n 500` prefers killing the agent process over host services if the 64 GB VM exhausts RAM |
+
+### CUDA / GPU Notes
+
+- Compile/target **Ada Lovelace (`sm_89`)** (or include PTX for JIT via host `libnvidia-ptxjitcompiler.so.1`).
+- Do **not** bundle `libcuda.so.1` or `libnvidia-ml.so.1` inside `/usr/lib/x86_64-linux-gnu/` of your
+  container — the host bind-mounts its driver-matched libraries there. Bundle only userspace CUDA
+  runtime/cuBLAS/cuDNN/ONNX/PyTorch libraries you need (kept within the `500 MiB` unpacked cap).
+- Warm up CUDA kernels during the `60s` startup window (before emitting `/utm <packed_team>`) or
+  within the `90s` Team Preview window so Turn 1 does not pay JIT compilation latency.
+
+---
+
+## Testing Before Submission
+
+### 1. Local Linux / GPU Reproduction (`bwrap`)
+
+```bash
+skopeo copy --override-os linux --override-arch amd64 \
+  docker://ghcr.io/<org>/<agent>:<tag> oci:/tmp/oci-layout:latest
+umoci unpack --rootless --image /tmp/oci-layout:latest /tmp/oci-bundle
+
+bwrap --unshare-all --new-session --die-with-parent --clearenv \
+  --ro-bind /tmp/oci-bundle/rootfs / \
+  --proc /proc --dev /dev \
+  --dev-bind-try /dev/nvidia0 /dev/nvidia0 \
+  --dev-bind-try /dev/nvidiactl /dev/nvidiactl \
+  --dev-bind-try /dev/nvidia-uvm /dev/nvidia-uvm \
+  --dev-bind-try /dev/nvidia-uvm-tools /dev/nvidia-uvm-tools \
+  --dev-bind-try /dev/nvidia-modeset /dev/nvidia-modeset \
+  --ro-bind-try /usr/lib/x86_64-linux-gnu/libcuda.so.1 /usr/lib/x86_64-linux-gnu/libcuda.so.1 \
+  --ro-bind-try /usr/lib/x86_64-linux-gnu/libnvidia-ml.so.1 /usr/lib/x86_64-linux-gnu/libnvidia-ml.so.1 \
+  --ro-bind-try /usr/lib/x86_64-linux-gnu/libnvidia-ptxjitcompiler.so.1 /usr/lib/x86_64-linux-gnu/libnvidia-ptxjitcompiler.so.1 \
+  --size 4294967296 --tmpfs /tmp \
+  --size 4294967296 --tmpfs /scratch \
+  --setenv HOME /scratch --setenv TMPDIR /scratch \
+  --setenv ARENA_PONDER 1 \
+  --setenv PATH /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+  --chdir / /run
+```
+
+### 2. Optional GCP Spot L4 VM Reproduction (`pkmn-tourney-base`)
+
+If your own GCP project has NVIDIA L4 quota (`GPUS_ALL_REGIONS` and `PREEMPTIBLE_NVIDIA_L4_GPUS`),
+boot the public base image in your own project (all VM/disk costs are billed to your project):
+
+```bash
+gcloud compute instances create pkmn-test-vm \
+  --zone=us-central1-a \
+  --machine-type=g2-standard-16 \
+  --maintenance-policy=TERMINATE \
+  --provisioning-model=SPOT \
+  --instance-termination-action=DELETE \
+  --image-project=pkmn-ai \
+  --image=pkmn-tourney-base \
+  --boot-disk-type=pd-ssd \
+  --boot-disk-size=50GB
+```
+
+Unpack your OCI rootfs into `/opt/arena/agents/test` and run `/usr/local/bin/tourney-agent test`.
