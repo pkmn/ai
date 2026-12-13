@@ -9277,6 +9277,49 @@ describe('context-aware profile ladder deep links', () => {
     });
   });
 
+  test('exposes current streak owner versions in /projects/:slug.json', async () => {
+    await withRotatedSettlingLadder(async ({db: d, h: h2, rbyId}) => {
+      const alpha = d.getAgentBySlug('alpha')!;
+      const v1 = d.getAgentLadderProfileEntries(alpha.id, rbyId)[0];
+      d.db.prepare("UPDATE ladders SET status = 'active' WHERE id = ?").run(rbyId);
+      d.db.prepare('UPDATE ladder_entries SET ranked_at = ?, se = 20 WHERE version_id = ?')
+        .run(v1.submittedAt + 1000, v1.versionId);
+      const v2Id = createVersionAndPassSmoke(
+        d, 'alpha', '2.0.0', [rbyId], v1.submittedAt + 20 * 86_400
+      );
+      d.db.prepare(`
+        UPDATE ladder_entries
+        SET matches = 10, current_unbeaten_streak = 0, current_winless_streak = 5,
+            current_win_streak = 0, current_loss_streak = 5
+        WHERE ladder_id = ? AND version_id = ?
+      `).run(rbyId, v1.versionId);
+      d.db.prepare(`
+        INSERT OR REPLACE INTO ladder_entries (
+          ladder_id, version_id, role, is_anchor, elo, se, gxe, matches,
+          current_unbeaten_streak, current_winless_streak, current_win_streak, current_loss_streak
+        ) VALUES (?, ?, 'challenger', 0, 1750, 36, 67, 4, 4, 0, 4, 0)
+      `).run(rbyId, v2Id);
+      const doc = await h2.getJson<{
+        ladders: Array<{
+          id: string;
+          stats?: {
+            currentWinVersion?: string;
+            currentLossVersion?: string;
+            currentUnbeatenVersion?: string;
+            currentWinlessVersion?: string;
+          };
+        }>;
+      }>('/projects/alpha.json');
+      const rby = doc.ladders.find(l => l.id === rbyId)!;
+      expect(rby.stats).toMatchObject({
+        currentWinVersion: '2.0.0',
+        currentUnbeatenVersion: '2.0.0',
+        currentLossVersion: v1.version,
+        currentWinlessVersion: v1.version,
+      });
+    });
+  });
+
   test('scopes live precision projections to active ruleset rows only', async () => {
     await withRotatedSettlingLadder(async ({db: d, h: h2, rbyId, now}) => {
       const alpha = d.getAgentBySlug('alpha')!;
