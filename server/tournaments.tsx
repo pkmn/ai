@@ -2511,7 +2511,10 @@ function renderTournamentRulesNode(staticDir: string, tournamentId: string): uti
   if (!/^[A-Za-z0-9_-]+$/.test(tournamentId)) return undefined;
   const rulesPath = path.join(staticDir, 'tours', `${tournamentId}.dj`);
   if (!fs.existsSync(rulesPath)) return undefined;
-  const body = site.html.render(fs.readFileSync(rulesPath, 'utf8')).trim();
+  const body = site.html
+    .render(fs.readFileSync(rulesPath, 'utf8'))
+    .replace(/href="([^"]+\.txt)\/"/g, 'href="$1"')
+    .trim();
   if (!body) return undefined;
   return <section className='tour-rules'>{util.raw(body)}</section>;
 }

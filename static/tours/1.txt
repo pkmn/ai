@@ -63,6 +63,11 @@ entrant count `N`:
 - **Entrypoint:** Executable `/run` (or OCI `ENTRYPOINT`/`CMD` wrapped by the unpacker into `/.arena-run`).
 - **Private registries:** Provide a read-only pull token on `/account/` if pulling from a private
   registry; the token is retained until tournament completion and scrubbed afterward.
+- **Diagnostic staging:** Every submission runs a diagnostic smoke test upon upload on `/account/`.
+  Passing builds enter `staged` status so you can inspect logs, `stderr`, and telemetry before
+  activating or discarding them (slots are not reserved until activated); failed or discarded
+  builds may be resubmitted before the cutoff (up to `3` failed/discarded tests per `24h`, tracked
+  separately from continuous ladders).
 
 ### Startup & BYOT Protocol (CRITICAL DIFFERENCES FROM LADDERS)
 

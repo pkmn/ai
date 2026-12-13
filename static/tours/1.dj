@@ -1,72 +1,73 @@
 {.note}
-_[`llms.txt`](/arena/tournaments/1/llms.txt) is a coding-agent-friendly
-companion to this page with Tournament #1's exact ruleset, sandbox, and testing details. In the
-event of a conflict, the human-written rules below always take precedence._
+_[`llms.txt`](/arena/tournaments/1/llms.txt) is a coding-agent-friendly companion to this
+page with additional low-level tournament details. In the event of a conflict, the human-written
+rules below always take precedence._
 
 These tournament-specific rules supplement the general [Arena Rules](/arena/rules/) for
-**Tournament #1**.
+*Tournament #1*.
 
-## Schedule & Eligibility
+## Registration
 
-- *Dates*: Weekend of January 30–31, 2027 --- Stage 1 Round-Robin Qualifiers start Saturday at
-  `9:00 AM PST` (`2027-01-30 17:00 UTC`), followed by an overnight break and the Stage 2 Superfinal
-  starting Sunday at `9:00 AM PST` (`2027-01-31 17:00 UTC`).
-- *Registration & Cap*: Any project listed on [projects](/projects) (`Pending` or Approved) may
-  submit **one** `linux/amd64` OCI container image on [account](/account) while registration is
-  open, capped at *20 entrants* (first 20 activated entries, one per project, no reservations).
-- *Entry Cutoff*: Submissions and activation close automatically at `2027-01-30 00:00:00 UTC` (or
-  earlier once all 20 slots are filled); resubmissions after a failed or discarded diagnostic test
-  must complete before cutoff.
+The tournament will take place over the weekend of *January 30–31, 2027* and consist of two stages:
+the Round-Robin qualifier starting Saturday at `2027-01-30 17:00 UTC`, and the Superfinal starting
+Sunday at `2027-01-31 17:00 UTC`.
 
-## Format & Structure
+Any project with an Arena registration section (Pending or Approved) on the [projects](/projects)
+page may submit one `linux/amd64` OCI container image via the [account](/account) page while
+registration is open, capped at *20 activated entrants* (one per project; slots are not reserved
+while a build is pending or awaiting activation). Submissions and activation close automatically at
+`2027-01-30 00:00:00 UTC` (or earlier once all 20 slots are filled); any resubmission after a failed
+or discarded diagnostic test must complete before the deadline.
 
-- *Ruleset*: `[Gen 9 Champions] VGC 2026 Reg M-D (Bo3)` (`gen9championsvgc2026regmdbo3`), pinned to
-  [`@pkmn/sim` `0.11.3`](https://www.npmjs.com/package/@pkmn/sim/v/0.11.3) (Pokémon Showdown commit
-  [`24c80eef`](https://github.com/smogon/pokemon-showdown/commit/24c80eef)), played as *Open Team Sheets
-  (OTS)* *Best-of-3* (`Bo3`) matches under standard Reg M-D rules with no custom bans.
-- *Teams (BYOT)*: Bring-your-own-team --- before each Bo3 match, each agent writes
-  `/utm <packed_team>` with any legal Reg M-D team as its first `stdout` line within the `60s`
-  startup grace window (see [Protocol](/arena/rules/#Protocol)). Teams are fixed within a Bo3
-  series and may vary across matches.
-- *Stage 1 (Saturday Round-Robin Qualifiers)*: Every pair of entrants plays `G` Best-of-3 matches
-  (`G / 2` per side with alternating P1 / P2 slots), scaled by final entrant count `N`. Every
-  scheduled Round-Robin match is played to completion. Match wins award `1` point (`0.5` for ties,
-  `0` for losses); Stage 1 ties are broken by Sonneborn–Berger, then Stage 1 Round-Robin Elo, then
-  initial seed (ordered by continuous VGC ladder Elo, ranked ahead of provisional, then activation
-  order).
+## Format
 
-  | Entrants (`N`) | Matches / Pair (`G`) | Per Side (`P1` / `P2`) | Matches / Entrant |
-  |:---:|:---:|:---:|:---:|
-  | `≤ 5` | `20` | `10` | `≤ 80` |
-  | `6–7` | `16` | `8` | `80–96` |
-  | `8–9` | `12` | `6` | `84–96` |
-  | `10–13` | `8` | `4` | `72–96` |
-  | `14–20` | `4` | `2` | `52–76` |
+The tournament will use the `gen9championsvgc2026regmdbo3` format, running Pokémon Showdown's rules
+and mechanics as of Dec 10th 2026
+([24c80eef](https://github.com/smogon/pokemon-showdown/commit/24c80eef)/[v0.11.3](https://www.npmjs.com/package/@pkmn/sim/v/0.11.3)),
+played as *Open Team Sheets* Best-of-3 matches under standard rules. Matches are
+"bring-your-own-team" --- before each match, each agent writes `/utm <packed_team>` with any legal
+Reg M-D team as its first `stdout` line within the `60s` startup grace window (see
+[Protocol](/arena/rules/#Protocol)). Teams are fixed within a series but may vary across matches.
 
-- *Stage 2 (Sunday Superfinal)*: The top two Stage 1 finishers advance to a *First-to-20* Superfinal
-  of Best-of-3 matches (alternating P1 / P2 slots; `1` point per match win, `0.5` per tie). Play
-  ends as soon as one finalist reaches `20` points and holds the lead (typically `20–39` matches;
-  if tied at `20–20`, sudden-death matches continue until one finalist pulls ahead).
+In Saturday's *Round-Robin qualifier*, every pair of entrants plays `G` Best-of-3 matches (`G / 2`
+per side with alternating P1 / P2 slots), scaled by final entrant count `N`. Every scheduled
+Round-Robin match is played to completion. Match wins award `1` point (`0.5` for ties, `0` for
+losses); Round-Robin ties are broken by Sonneborn–Berger, then Round-Robin Elo, then initial seed
+(ordered by continuous VGC ladder Elo, ranked ahead of provisional, then activation order).
 
-## Environment & Clock
+| Entrants (`N`) | Matches / Pair (`G`) | Per Side (`P1` / `P2`) | Matches / Entrant |
+|:---:|:---:|:---:|:---:|
+| `≤ 5` | `20` | `10` | `≤ 80` |
+| `6–7` | `16` | `8` | `80–96` |
+| `8–9` | `12` | `6` | `84–96` |
+| `10–13` | `8` | `4` | `72–96` |
+| `14–20` | `4` | `2` | `52–76` |
 
-- *Hardware*: Dedicated Google Cloud `g2-standard-16` Spot GPU VM per entrant
-  (`1× NVIDIA L4 24 GB`, `16 vCPUs`, `64 GB RAM`), offline during play, across parallel tables
-  scaled to field size.
-- *Clock & Pondering*: Pokémon Showdown's VGC Timer (`420s` Your Time, `90s` Team Preview, `55s`
-  Move Time with auto-choose on turn timeout) with pondering enabled (`ARENA_PONDER=1`). Each Bo3
-  series runs in a single sandboxed subprocess with persistent `$TMPDIR` scratch across games.
-- *Publication*: Live tables, open team sheets, `/info` telemetry, and `.log.json` battle replays
-  are broadcast publicly during play, with the full `.tar.zst` replay archive downloadable upon
-  completion.
+The top two Round-Robin finishers advance to Sunday's *First-to-20 Superfinal* of Best-of-3 matches
+(alternating P1 / P2 slots; `1` point per match win, `0.5` per tie). Play ends as soon as one
+finalist reaches `20` points and holds the lead (typically `20–39` matches; if tied at `20–20`,
+sudden-death matches continue until one finalist pulls ahead).
 
-## Testing Your Submission
+## Environment
 
-Every submission runs a diagnostic smoke test upon upload on [account](/account), and failed builds
-can be resubmitted immediately before cutoff. To reproduce the exact tournament sandbox locally or
-on GCP before submitting:
+Each entrant runs on a dedicated Google Cloud `g2-standard-16` Spot GPU VM (`1× NVIDIA L4 24 GB`,
+`16 vCPUs`, `64 GB RAM`), offline during play, across parallel tables scaled to field size.
 
-{summary="*Local Linux / GPU (`bwrap` + OCI rootfs)*"}
+Matches use Pokémon Showdown's VGC Timer (`420s` Your Time, `90s` Team Preview, `55s` Move Time with
+auto-choose on turn timeout) with [pondering](/glossary#pondering) enabled (`ARENA_PONDER=1`). Each
+series runs in a single sandboxed subprocess with persistent `$TMPDIR` scratch across games. Live
+tables, open team sheets, `/info` telemetry, and `.log.json` battle replays are broadcast publicly
+during play, with the full `.tar.zst` replay archive downloadable upon completion.
+
+## Testing
+
+Every submission runs a diagnostic smoke test upon upload via the [account](/account) page. Passing
+builds await review so you can inspect diagnostic logs, `stderr`, and telemetry before choosing to
+activate or discard them; failed or discarded builds may be resubmitted before the deadline (subject
+to the standard 3 per 24h diagnostic limit). To reproduce the exact tournament sandbox locally or on
+GCP before submitting:
+
+{summary="*Local Linux / GPU*"}
 ::: details
 Unpack your `linux/amd64` OCI image with `skopeo` + `umoci` and run it inside the same rootless
 `bubblewrap` sandbox used on tournament VMs (no network, read-only rootfs, 4 GiB `/tmp` and
@@ -96,12 +97,12 @@ bwrap --unshare-all --new-session --die-with-parent --clearenv \
   --chdir / /run
 ```
 
-Verify that your process prints `/utm <packed_team>` on its first `stdout` line within `60s`
-without waiting for any `stdin` lines, and handles `|showteam|p1|` / `|showteam|p2|` and sequential
-Games 1–3 within the same process.
+Verify that your process prints `/utm <packed_team>` on its first `stdout` line within `60s` without
+waiting for any `stdin` lines, and handles `|showteam|p1|` / `|showteam|p2|` and sequential Games
+1–3 within the same process.
 :::
 
-{summary="*GCP Spot L4 VM (`pkmn-tourney-base`)*"}
+{summary="*GCP Spot L4 VM*"}
 ::: details
 If you have NVIDIA L4 GPU quota in your own GCP project, you can boot the exact tournament OS +
 driver + runner image directly (billed to your own GCP project):
@@ -121,6 +122,8 @@ gcloud compute instances create pkmn-test-vm \
 
 Once booted, unpack your image into `/opt/arena/agents/test` and invoke
 `/usr/local/bin/tourney-agent test` to exercise the exact `tourney-relay` + `bwrap` + NVIDIA L4
-runtime. *(Note: new personal GCP projects default to `0` GPU quota and require a quota increase
-for `GPUS_ALL_REGIONS` and `PREEMPTIBLE_NVIDIA_L4_GPUS`.)*
+runtime.
+
+_*Note*: new personal GCP projects default to `0` GPU quota and require a quota increase for
+`GPUS_ALL_REGIONS` and `PREEMPTIBLE_NVIDIA_L4_GPUS`._
 :::
