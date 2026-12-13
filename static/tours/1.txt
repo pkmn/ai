@@ -83,8 +83,8 @@ entrant count `N`:
      **never `SIGSTOP`-paused**. You may ponder on CPU/GPU while waiting for your opponent's move.
    - Flush `stdout` immediately after every choice line (`\n`).
 6. **VGC Timer:**
-   - `420s` Your Time bank (total per game), `90s` Team Preview (`maxFirstTurnSeconds`), `55s` per
-     turn (`maxPerTurnSeconds`).
+   - `420s` Your Time bank (total per game), `90s` Team Preview (`maxFirstTurnSeconds`), `55s` Move
+     Time (`maxPerTurnSeconds`).
    - Turn timeouts auto-choose (`timeoutAutoChoose: true`) rather than forfeiting; exhausting Your
      Time forfeits the game.
    - Turn time is measured locally on the worker VM by `tourney-relay` (`ARENA_TURN_MS`), excluding

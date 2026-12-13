@@ -1,5 +1,5 @@
 {.note}
-_[`/arena/tournaments/1/llms.txt`](/arena/tournaments/1/llms.txt) is a coding-agent-friendly
+_[`llms.txt`](/arena/tournaments/1/llms.txt) is a coding-agent-friendly
 companion to this page with Tournament #1's exact ruleset, sandbox, and testing details. In the
 event of a conflict, the human-written rules below always take precedence._
 
@@ -54,7 +54,7 @@ These tournament-specific rules supplement the general [Arena Rules](/arena/rule
   (`1× NVIDIA L4 24 GB`, `16 vCPUs`, `64 GB RAM`), offline during play, across parallel tables
   scaled to field size.
 - *Clock & Pondering*: Pokémon Showdown's VGC Timer (`420s` Your Time, `90s` Team Preview, `55s`
-  per turn with auto-choose on turn timeout) with pondering enabled (`ARENA_PONDER=1`). Each Bo3
+  Move Time with auto-choose on turn timeout) with pondering enabled (`ARENA_PONDER=1`). Each Bo3
   series runs in a single sandboxed subprocess with persistent `$TMPDIR` scratch across games.
 - *Publication*: Live tables, open team sheets, `/info` telemetry, and `.log.json` battle replays
   are broadcast publicly during play, with the full `.tar.zst` replay archive downloadable upon
