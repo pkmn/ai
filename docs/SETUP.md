@@ -163,9 +163,9 @@ In the [Discord Developer Portal](https://discord.com/developers/applications/68
    set `DISCORD_BOT_TOKEN` (plus `VGC_BOT_TOKEN`, `SMOGON_TOKEN`) in `.env`.
 4. **Installation:** Disable **User Install** and set **Install Link** to `None`.
 5. **Invite** with `Manage Roles`, `View Channels`, `Send Messages`, `Manage Messages`,
-   `Read Message History`, `Pin Messages` (`2251800082197504`):
+   `Read Message History`, `Create Events`, `Manage Events`, `Pin Messages` (`2269400858176512`):
    ```text
-   https://discord.com/oauth2/authorize?client_id=689315793569447954&scope=bot+applications.commands&permissions=2251800082197504&guild_id=689316505560809576&disable_guild_select=true
+   https://discord.com/oauth2/authorize?client_id=689315793569447954&scope=bot+applications.commands&permissions=2269400858176512&guild_id=689316505560809576&disable_guild_select=true
    ```
 6. **Roles:** In [Server Settings -> Roles](https://discord.com/channels/689316505560809576), place
    the `pkmn` role above all roles configured in `config/discord.yml` and `config/ladders.yml`.

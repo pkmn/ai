@@ -425,6 +425,11 @@ export function createServerApp(options: ServerAppOptions): ServerAppHandle {
       if (reason === 'tournament-status') {
         syncBannerFor(db, publicDir);
         notifyAdminProjects();
+        if (discordHandle) {
+          void discordHandle.syncTournamentEvents().catch(err => {
+            console.error('Error syncing tournament events on status update:', err);
+          });
+        }
       }
       if (reason === 'tournament-game-complete') notifyAdminProjects();
       if (reason === 'submission-status') {

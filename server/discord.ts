@@ -10,6 +10,7 @@ import * as yaml from 'yaml';
 
 import {Database, combineInfoStatus, inferLadderSlot, parseLaddersYaml} from '../db';
 import type * as db from '../db';
+import {FORMAT_TITLES, timerSettingsForFormat} from '../static/ui/format';
 import * as util from '../static/util';
 
 import {WatchdogAlert, isLadderPublic} from './arena';
@@ -142,6 +143,19 @@ export interface GuildRole {
   id: string;
   name: string;
   tags?: {bot_id?: string};
+}
+
+export interface GuildScheduledEvent {
+  id: string;
+  guild_id: string;
+  name: string;
+  description?: string | null;
+  scheduled_start_time: string;
+  scheduled_end_time?: string | null;
+  privacy_level: number;
+  status: 1 | 2 | 3 | 4;
+  entity_type: 1 | 2 | 3;
+  entity_metadata?: {location?: string} | null;
 }
 
 export interface Embed {
@@ -450,6 +464,16 @@ export async function fetchGuildChannels(token: string, guild: string): Promise<
 
 export async function fetchGuildRoles(token: string, guild: string): Promise<GuildRole[]> {
   return await discordRequest(token, `/guilds/${guild}/roles`) as GuildRole[];
+}
+
+export async function fetchGuildScheduledEvents(
+  token: string,
+  guild: string
+): Promise<GuildScheduledEvent[]> {
+  return await discordRequest(
+    token,
+    `/guilds/${guild}/scheduled-events`
+  ) as GuildScheduledEvent[];
 }
 
 // Normalizes partner leader payloads from vgc.bot and pkmn.bot (which serialize external "bot"
@@ -2314,6 +2338,274 @@ export async function syncPins(
   state?.set(channel, key);
 }
 
+const SCHEDULED_EVENT_PRIVACY_GUILD_ONLY = 2;
+const SCHEDULED_EVENT_ENTITY_EXTERNAL = 3;
+const SCHEDULED_EVENT_STATUS_SCHEDULED = 1;
+const SCHEDULED_EVENT_STATUS_ACTIVE = 2;
+const SCHEDULED_EVENT_STATUS_COMPLETED = 3;
+const SCHEDULED_EVENT_STATUS_CANCELED = 4;
+const TOURNAMENT_EVENT_DURATION_SECONDS = 48 * 3600;
+const RUNNING_EVENT_EXTEND_THRESHOLD_SECONDS = 3600;
+const RUNNING_EVENT_EXTEND_SECONDS = 4 * 3600;
+const TOURNAMENT_EVENT_BUCKET_SECONDS = 1800;
+const MAX_EVENT_NAME_LEN = 100;
+const MAX_EVENT_DESCRIPTION_LEN = 1000;
+
+export function tournamentEventUrl(tournamentId: string): string {
+  return `https://pkmn.ai/arena/tournaments/${encodeURIComponent(tournamentId)}/`;
+}
+
+function hasOpenTeamSheetsRule(format: string, rules: readonly string[]): boolean {
+  const [baseFormat, inlineRaw] = format.split('@@@');
+  const allRules = [
+    ...(inlineRaw ? inlineRaw.split(',') : []),
+    ...rules,
+  ];
+  const baseId = util.toID(baseFormat);
+  // Built-in VGC Bo3 formats (e.g. `gen9championsvgc2026regmdbo3`) include Force Open Team Sheets.
+  let ots = baseId.includes('vgc') && /bo\d+$/.test(baseId);
+  for (const rawRule of allRules) {
+    const trimmed = rawRule.trim();
+    if (!trimmed) continue;
+    const negated = trimmed.startsWith('!');
+    const id = util.toID(trimmed);
+    if (id === 'openteamsheets' || id === 'forceopenteamsheets') {
+      ots = !negated;
+    }
+  }
+  return ots;
+}
+
+export function formatTournamentEventDescription(
+  tournament: db.TournamentRow,
+  entrants: readonly db.TournamentEntrantView[],
+  closesAt: number
+): string {
+  const url = tournamentEventUrl(tournament.id);
+  const fmtTitle = FORMAT_TITLES[tournament.format] ?? tournament.format;
+  const tags: string[] = [];
+  if (hasOpenTeamSheetsRule(tournament.format, tournament.rules)) {
+    tags.push('Open Team Sheets');
+  }
+  if (tournament.bestOf > 1) {
+    tags.push(`Best-of-${tournament.bestOf}`);
+  }
+  if (tournament.team === 'harvested') tags.push('Harvested Teams');
+  else if (tournament.team === 'pools') tags.push('Shared Team Pool');
+  else if (tournament.team === 'random') tags.push('Random Teams');
+  else tags.push('BYOT');
+
+  const entrantCount = entrants.length;
+  const entrantLabel = tournament.status === 'scheduled' && tournament.maxEntrants !== undefined
+    ? `${entrantCount}/${tournament.maxEntrants} entrants`
+    : `${entrantCount} ${entrantCount === 1 ? 'entrant' : 'entrants'}`;
+  const unitPlural = tournament.bestOf > 1 ? `Bo${tournament.bestOf} matches` : 'games';
+  const sfSuffix = tournament.superfinalPoints && tournament.superfinalPoints > 0
+    ? ` + First-to-${tournament.superfinalPoints} SF`
+    : '';
+  let statusLine: string;
+  if (tournament.status === 'scheduled') {
+    statusLine =
+      `Entries close <t:${closesAt}:F> (<t:${closesAt}:R>) · ${entrantLabel} registered`;
+  } else if (tournament.status === 'running') {
+    statusLine =
+      `Live now · ${entrantLabel} · G=${tournament.gamesPerMatchup} ` +
+      `Round-Robin (${unitPlural}/pair)${sfSuffix}`;
+  } else {
+    const winner = entrants.find(e => e.finalRank === 1) ?? entrants[0];
+    statusLine = winner
+      ? `Completed · Winner: ${winner.agentName} (${winner.version}) · ${entrantLabel}`
+      : `Completed · ${entrantLabel}`;
+  }
+
+  const timer = timerSettingsForFormat(tournament.format, tournament.rules);
+  const clockLabel = timer.addPerTurnSeconds > 0
+    ? `${timer.startingSeconds}s bank (+${timer.addPerTurnSeconds}s/turn)`
+    : `${timer.startingSeconds}s Your Time (${timer.maxFirstTurnSeconds}s preview, ` +
+      `${timer.maxPerTurnSeconds}s/turn)`;
+
+  const lines = [
+    `${fmtTitle} · ${tags.join(' · ')}`,
+    statusLine,
+    `${tournament.hardware} · ${clockLabel}`,
+    tournament.status === 'scheduled'
+      ? `Details & rules: ${url}\nRegister: https://pkmn.ai/account/`
+      : `Standings & replays: ${url}`,
+  ];
+  return lines.join('\n').slice(0, MAX_EVENT_DESCRIPTION_LEN);
+}
+
+function parseIsoSeconds(iso?: string | null): number | undefined {
+  if (!iso) return undefined;
+  const millis = Date.parse(iso);
+  return Number.isFinite(millis) ? Math.floor(millis / 1000) : undefined;
+}
+
+// Reconciles Discord Guild Scheduled Events (`entity_type = 3`, External) with SQLite
+// `tournaments`. Events are matched idempotently by canonical `entity_metadata.location` URL so no
+// extra DB state is required, non-tournament server events are untouched, and steady-state 60s
+// cycles make zero Discord API calls when tournament metadata and entrants are unchanged.
+export async function syncTournamentEvents(
+  database: db.Database,
+  token: string,
+  config: Config,
+  state?: Map<string, string | undefined>,
+  now = Math.floor(Date.now() / 1000)
+): Promise<number> {
+  const tournaments = database.getTournaments();
+  const stateKey = `tournament-events:${config.guild}`;
+  if (tournaments.length === 0) {
+    state?.set(stateKey, '[]');
+    return 0;
+  }
+
+  const entries = [...tournaments]
+    .sort((a, b) => a.id.localeCompare(b.id))
+    .map(tournament => {
+      const entrants = database.getTournamentEntrants(tournament.id);
+      const closesAt = database.getTournamentClosesAt(tournament.startsAt);
+      const url = tournamentEventUrl(tournament.id);
+      const name = tournament.name.trim().slice(0, MAX_EVENT_NAME_LEN);
+      const description = formatTournamentEventDescription(tournament, entrants, closesAt);
+      return {tournament, entrants, url, name, description};
+    });
+
+  const hasRunning = entries.some(e => e.tournament.status === 'running');
+  const fingerprint = JSON.stringify({
+    bucket: hasRunning ? Math.floor(now / TOURNAMENT_EVENT_BUCKET_SECONDS) : 0,
+    events: entries.map(e => ({
+      id: e.tournament.id,
+      status: e.tournament.status,
+      startsAt: e.tournament.startsAt,
+      name: e.name,
+      description: e.description,
+    })),
+  });
+  if (state?.get(stateKey) === fingerprint) return 0;
+
+  const existingEvents = await fetchGuildScheduledEvents(token, config.guild);
+  const existingByUrl = new Map<string, GuildScheduledEvent>();
+  for (const ev of existingEvents) {
+    if (ev.entity_type !== SCHEDULED_EVENT_ENTITY_EXTERNAL) continue;
+    const loc = ev.entity_metadata?.location;
+    if (!loc) continue;
+    const prev = existingByUrl.get(loc);
+    if (!prev || ev.status === SCHEDULED_EVENT_STATUS_ACTIVE) {
+      existingByUrl.set(loc, ev);
+    }
+  }
+
+  let mutations = 0;
+  for (const {tournament, url, name, description} of entries) {
+    const existing = existingByUrl.get(url);
+    const baseEndSeconds = tournament.startsAt + TOURNAMENT_EVENT_DURATION_SECONDS;
+
+    if (!existing) {
+      if (tournament.status === 'completed') continue;
+      // Discord rejects POST with a past `scheduled_start_time`; clamp forward when creating late.
+      const startSeconds = Math.max(tournament.startsAt, now + 60);
+      const endSeconds = Math.max(baseEndSeconds, startSeconds + RUNNING_EVENT_EXTEND_SECONDS);
+      const created = await discordRequest(
+        token,
+        `/guilds/${config.guild}/scheduled-events`,
+        {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({
+            name,
+            description,
+            scheduled_start_time: new Date(startSeconds * 1000).toISOString(),
+            scheduled_end_time: new Date(endSeconds * 1000).toISOString(),
+            privacy_level: SCHEDULED_EVENT_PRIVACY_GUILD_ONLY,
+            entity_type: SCHEDULED_EVENT_ENTITY_EXTERNAL,
+            entity_metadata: {location: url},
+          }),
+        }
+      ) as GuildScheduledEvent;
+      mutations++;
+      if (tournament.status === 'running' && created?.id) {
+        await discordRequest(
+          token,
+          `/guilds/${config.guild}/scheduled-events/${created.id}`,
+          {
+            method: 'PATCH',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({status: SCHEDULED_EVENT_STATUS_ACTIVE}),
+          }
+        );
+        mutations++;
+      }
+      continue;
+    }
+
+    const existingStart = parseIsoSeconds(existing.scheduled_start_time);
+    const existingEnd = parseIsoSeconds(existing.scheduled_end_time);
+    const patch: Record<string, unknown> = {};
+
+    if (tournament.status === 'scheduled') {
+      if (existing.name !== name) patch.name = name;
+      if ((existing.description ?? '') !== description) patch.description = description;
+      // Discord forbids editing `scheduled_start_time` on ACTIVE events or setting it in the past.
+      const targetStart = existing.status === SCHEDULED_EVENT_STATUS_SCHEDULED &&
+        tournament.startsAt > now
+        ? tournament.startsAt
+        : (existingStart ?? Math.max(tournament.startsAt, now + 60));
+      if (
+        existing.status === SCHEDULED_EVENT_STATUS_SCHEDULED &&
+        existingStart !== targetStart
+      ) {
+        patch.scheduled_start_time = new Date(targetStart * 1000).toISOString();
+      }
+      const targetEnd = Math.max(baseEndSeconds, targetStart + RUNNING_EVENT_EXTEND_SECONDS);
+      if (existingEnd !== targetEnd) {
+        patch.scheduled_end_time = new Date(targetEnd * 1000).toISOString();
+      }
+    } else if (tournament.status === 'running') {
+      if (existing.name !== name) patch.name = name;
+      if ((existing.description ?? '') !== description) patch.description = description;
+      if (existing.status === SCHEDULED_EVENT_STATUS_SCHEDULED) {
+        patch.status = SCHEDULED_EVENT_STATUS_ACTIVE;
+      }
+      const needsExtend =
+        existingEnd === undefined ||
+        existingEnd < baseEndSeconds ||
+        existingEnd - now < RUNNING_EVENT_EXTEND_THRESHOLD_SECONDS;
+      if (needsExtend) {
+        const targetEnd = Math.max(baseEndSeconds, now + RUNNING_EVENT_EXTEND_SECONDS);
+        if (existingEnd !== targetEnd) {
+          patch.scheduled_end_time = new Date(targetEnd * 1000).toISOString();
+        }
+      }
+    } else {
+      // Completed: ACTIVE -> COMPLETED; a SCHEDULED event that never started must be CANCELED
+      // because Discord forbids direct SCHEDULED -> COMPLETED transitions.
+      if (existing.status === SCHEDULED_EVENT_STATUS_ACTIVE) {
+        if (existing.name !== name) patch.name = name;
+        if ((existing.description ?? '') !== description) patch.description = description;
+        patch.status = SCHEDULED_EVENT_STATUS_COMPLETED;
+      } else if (existing.status === SCHEDULED_EVENT_STATUS_SCHEDULED) {
+        patch.status = SCHEDULED_EVENT_STATUS_CANCELED;
+      }
+    }
+
+    if (Object.keys(patch).length > 0) {
+      await discordRequest(
+        token,
+        `/guilds/${config.guild}/scheduled-events/${existing.id}`,
+        {
+          method: 'PATCH',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify(patch),
+        }
+      );
+      mutations++;
+    }
+  }
+
+  state?.set(stateKey, fingerprint);
+  return mutations;
+}
+
 export function formatGlossary(raw: string): string {
   const blocks = raw.trim().split(/\n\s*\n/).map(block => {
     if (/^\s*(?:-\s+|\d+\.\s+)/.test(block)) {
@@ -4155,6 +4447,7 @@ export interface Handle {
   resolveStaffAlert: (alert: {key: string; message?: string}) => Promise<number>;
   notifyLiveMatch: (match: LiveMatchSnapshot) => Promise<number>;
   notifyLiveTournamentGame: (game: LiveTournamentGameSnapshot) => Promise<number>;
+  syncTournamentEvents: () => Promise<number>;
 }
 
 export interface SyncOnceOptions {
@@ -4162,6 +4455,7 @@ export interface SyncOnceOptions {
   onVerifyKey?: (key: string) => void;
   onCommandsSynced?: () => void;
   onAgentDiscordMembers?: (membersByAgent: Map<number, AgentDiscordMember[]>) => void;
+  runTournamentEvents?: (fn: () => Promise<number>) => Promise<number>;
   config?: Config;
 }
 
@@ -4176,6 +4470,7 @@ export async function syncOnce(
     onVerifyKey,
     onCommandsSynced,
     onAgentDiscordMembers,
+    runTournamentEvents,
   } = opts;
   const config = opts.config ?? loadConfig();
 
@@ -4266,6 +4561,15 @@ export async function syncOnce(
   }
 
   try {
+    const syncEvents = () => syncTournamentEvents(db, token, config, state);
+    await (runTournamentEvents ? runTournamentEvents(syncEvents) : syncEvents());
+    clearSyncTaskFailure(state, 'Tournament event sync');
+  } catch (err) {
+    console.error('Error syncing tournament events:', err);
+    await trackSyncTaskFailure(token, config, state, 'Tournament event sync', err);
+  }
+
+  try {
     db.pruneExpiredDiscordWatches();
   } catch (err) {
     console.error('Error pruning expired Discord watches:', err);
@@ -4327,6 +4631,13 @@ export function register(app: polka.Polka, options: Options): Handle {
   let timer: NodeJS.Timeout | undefined;
   let verifyKeyReady = Promise.resolve();
 
+  let tournamentEventQueue: Promise<unknown> = Promise.resolve();
+  const enqueueTournamentEventSync = (fn: () => Promise<number>): Promise<number> => {
+    const next = tournamentEventQueue.then(fn, fn);
+    tournamentEventQueue = next.catch(() => 0);
+    return next;
+  };
+
   const scheduleNext = () => {
     if (stopped || !token) return;
     timer = setTimeout(() => {
@@ -4344,6 +4655,7 @@ export function register(app: polka.Polka, options: Options): Handle {
         onAgentDiscordMembers: matched => {
           agentDiscordMembers = matched;
         },
+        runTournamentEvents: enqueueTournamentEventSync,
       })
         .catch(err => {
           console.error('Error in Discord sync cycle:', err);
@@ -4382,6 +4694,7 @@ export function register(app: polka.Polka, options: Options): Handle {
       onAgentDiscordMembers: matched => {
         agentDiscordMembers = matched;
       },
+      runTournamentEvents: enqueueTournamentEventSync,
     })
       .catch(err => {
         console.error('Error in initial Discord sync:', err);
@@ -4469,6 +4782,12 @@ export function register(app: polka.Polka, options: Options): Handle {
       if (stopped || !token) return 0;
       return enqueueWatchDm(
         deadlineMillis => notifyLiveTournamentGame(options.db, token, game, state, deadlineMillis)
+      );
+    },
+    syncTournamentEvents: async () => {
+      if (stopped || !token) return 0;
+      return enqueueTournamentEventSync(
+        () => syncTournamentEvents(options.db, token, loadConfig(), state)
       );
     },
   };
