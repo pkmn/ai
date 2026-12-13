@@ -3100,11 +3100,10 @@ export function buildAgentProfileComparePayload(opts: {
   };
 }
 
-function formatSlotList(slots: readonly db.LadderSlot[]): string {
-  const labels = slots.map(s => s.toUpperCase());
-  if (labels.length === 1) return labels[0];
-  if (labels.length === 2) return `${labels[0]} and ${labels[1]}`;
-  return `${labels.slice(0, -1).join(', ')}, and ${labels[labels.length - 1]}`;
+function formatList(items: readonly string[]): string {
+  if (items.length === 1) return items[0];
+  if (items.length === 2) return `${items[0]} and ${items[1]}`;
+  return `${items.slice(0, -1).join(', ')}, and ${items[items.length - 1]}`;
 }
 
 function describeAgentProfile(opts: {
@@ -3147,7 +3146,7 @@ function describeAgentProfile(opts: {
         ? `#${e.rankCurrent} in ${slot} (${elo} Elo)`
         : `${slot} (${elo} Elo)`;
     });
-    const list = shown.length === 2 ? `${shown[0]} and ${shown[1]}` : shown.join(', ');
+    const list = activeSummary.length > 3 ? shown.join(', ') : formatList(shown);
     if (activeSummary.length > 3) {
       return (
         `${agent.name} — competitive Pokémon Showdown AI and bot on pkmn.ai: ${list} ` +
@@ -3163,8 +3162,8 @@ function describeAgentProfile(opts: {
     const noun = orderedSlots.length === 1 ? 'ladder' : 'ladders';
     return (
       `${agent.name} — competitive Pokémon Showdown AI and bot on pkmn.ai across ` +
-      `${formatSlotList(orderedSlots)} ${noun}, with rating history, head-to-head matchups, ` +
-      'and replays.'
+      `${formatList(orderedSlots.map(s => s.toUpperCase()))} ${noun}, with rating history, ` +
+      'head-to-head matchups, and replays.'
     );
   }
   if (tournamentCount > 0) {
