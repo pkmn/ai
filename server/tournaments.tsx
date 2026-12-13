@@ -6,7 +6,7 @@ import {Team} from '@pkmn/sets';
 import * as site from 'site';
 
 import type * as db from '../db';
-import {Renderer, TITLE_SUFFIX, header, injectLiveBanner} from '../static/build';
+import {Renderer, header, injectLiveBanner} from '../static/build';
 import * as fmt from '../static/ui/format';
 import * as tourUi from '../static/ui/tournaments';
 import * as util from '../static/util';
@@ -2253,7 +2253,7 @@ export function renderBattleViewerPage(publicDir: string) {
         <meta name='robots' content='noindex' />
         <meta http-equiv='Content-Security-Policy' content={VIEWER_META_CSP} />
         <link rel='preconnect' href={util.SHOWDOWN_ORIGIN} />
-        <title>{`Battle Viewer | pkmn.ai${TITLE_SUFFIX}`}</title>
+        <title>Battle Viewer | pkmn.ai</title>
         <style id='viewer-style'>{VIEWER_STYLE}</style>
       </head>
       <body>

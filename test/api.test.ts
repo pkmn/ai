@@ -5889,9 +5889,7 @@ describe('nginx & deploy maintenance config', () => {
 
   test('renderMaintenancePage emits self-contained HTML without nav or canonical', () => {
     const html = renderMaintenancePage();
-    expect(html).toContain(
-      '<title>Maintenance | pkmn.ai — the home of competitive Pokémon AI</title>'
-    );
+    expect(html).toContain('<title>Maintenance | pkmn.ai</title>');
     expect(html).toContain('Scheduled maintenance — back shortly');
     expect(html).toContain('is briefly down for a planned update. Please try again in a moment.');
     expect(html).toContain('See <a href="/chat">Discord</a> for updates.');
@@ -5976,6 +5974,24 @@ describe('nginx & deploy maintenance config', () => {
     const ld = JSON.parse(ldMatch![1]) as {'@context': string; '@graph': Array<{'@type': string}>};
     expect(ld['@context']).toBe('https://schema.org');
     expect(ld['@graph'].map(n => n['@type'])).toEqual(['WebSite', 'Organization']);
+  });
+
+  test('emits title tagline suffix only on the homepage', () => {
+    const suffix = ' — the home of competitive Pokémon AI';
+    const homeHtml = fs.readFileSync(root('public', 'index.html'), 'utf8');
+    expect(homeHtml).toContain(`<title>pkmn.ai${suffix}</title>`);
+    for (const rel of [
+      'concepts/index.html',
+      'concepts/variants/index.html',
+      'glossary/index.html',
+      'research/index.html',
+      'arena/rules/index.html',
+      'arena/viewer/index.html',
+      'release/index.html',
+    ]) {
+      const html = fs.readFileSync(root('public', rel), 'utf8');
+      expect(html).not.toContain(suffix);
+    }
   });
 });
 

@@ -4053,23 +4053,22 @@ describe('JSON route parity & retired pool archives', () => {
   test('emits canonical URLs with ETag caching headers across dynamic SSR routes', async () => {
     const h = await startRenderHarness({db, publicDir: tmpPublic});
     try {
-      const suffix = ' — the home of competitive Pokémon AI';
       const routes = [
-        {path: '/arena/', canonical: 'https://pkmn.ai/arena/', title: `Arena | pkmn.ai${suffix}`},
+        {path: '/arena/', canonical: 'https://pkmn.ai/arena/', title: 'Arena | pkmn.ai'},
         {
           path: '/arena/ladders/rby/',
           canonical: 'https://pkmn.ai/arena/ladders/rby/',
-          title: `Arena — RBY | pkmn.ai${suffix}`,
+          title: 'Arena — RBY | pkmn.ai',
         },
         {
           path: '/arena/battles/',
           canonical: 'https://pkmn.ai/arena/battles/',
-          title: `Arena — Battles | pkmn.ai${suffix}`,
+          title: 'Arena — Battles | pkmn.ai',
         },
         {
           path: '/projects/foul-play/',
           canonical: 'https://pkmn.ai/projects/foul-play/',
-          title: `Foul Play | pkmn.ai${suffix}`,
+          title: 'Foul Play | pkmn.ai',
         },
       ];
       const seenDescriptions = new Set<string>();

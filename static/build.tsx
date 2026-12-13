@@ -627,13 +627,6 @@ function findBuiltStylesheet(publicDir: string, stylesheetPath: string): string 
   return newestFile ? `/${newestFile}` : undefined;
 }
 
-export const TITLE_SUFFIX = ' — the home of competitive Pokémon AI';
-
-function formatPageTitle(title: string): string {
-  if (!title || title.endsWith(TITLE_SUFFIX)) return title;
-  return title.endsWith('pkmn.ai') ? `${title}${TITLE_SUFFIX}` : title;
-}
-
 export class Renderer extends site.page.Renderer {
   private readonly siteConfig: site.page.Site;
   private stylesheetHref: string | undefined;
@@ -691,7 +684,6 @@ export class Renderer extends site.page.Renderer {
       }
     }
 
-    const pageTitle = formatPageTitle(page.title);
     const pageDescription = escapeHtml(page.description ?? this.siteConfig.description);
     const robotsTag = page.noindex ? '<meta name="robots" content="noindex">' : '';
     const jsonLdTag = page.jsonLd
@@ -718,7 +710,6 @@ export class Renderer extends site.page.Renderer {
       };
       return super.render({
         ...page,
-        title: pageTitle,
         description: pageDescription,
         header: headerHtml,
         content: String(page.content),
@@ -741,7 +732,7 @@ export class Renderer extends site.page.Renderer {
       '<!doctype html><html lang="en"><head>',
       '<meta charset="utf-8">',
       '<meta name="viewport" content="width=device-width, initial-scale=1">',
-      `<title>${escapeHtml(pageTitle)}</title>`,
+      `<title>${escapeHtml(page.title)}</title>`,
       robotsTag,
       `<meta name="description" content="${pageDescription}">`,
       '<link rel="icon" type="image/svg+xml" href="/favicon.svg">',
@@ -966,7 +957,7 @@ const build = async (rebuild?: boolean) => {
       'concepts, and glossary.';
     fs.write(path.join(PUBLIC, 'index.html'), renderer.render({
       id: 'home',
-      title: 'pkmn.ai',
+      title: 'pkmn.ai — the home of competitive Pokémon AI',
       description: homeDescription,
       header: <h1>pkmn.ai</h1>,
       path: '/',
