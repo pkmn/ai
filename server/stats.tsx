@@ -1707,19 +1707,14 @@ function pickBestStreak(
     const value = getValue(e);
     if (value <= 0) continue;
     const live = getLive ? getLive(e) : 0;
-    const isOngoing = live === value;
-    const bestOngoing = best !== undefined && bestLive === bestValue;
     const better =
       !best ||
       value > bestValue ||
       (value === bestValue && (
-        (isOngoing && !bestOngoing) ||
-        (isOngoing === bestOngoing && (
-          live > bestLive ||
-          (live === bestLive && (
-            e.submittedAt > best.submittedAt ||
-            (e.submittedAt === best.submittedAt && e.versionId > best.versionId)
-          ))
+        live > bestLive ||
+        (live === bestLive && (
+          e.submittedAt > best.submittedAt ||
+          (e.submittedAt === best.submittedAt && e.versionId > best.versionId)
         ))
       ));
     if (better) {
