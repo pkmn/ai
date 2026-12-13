@@ -461,7 +461,8 @@ export async function runTournamentDaemon(
     arenaSecret?: string;
     rootDir?: string;
     tables?: readonly tournament.TableBinding[];
-    superfinalGames?: number;
+    superfinalPoints?: number;
+    rrOnly?: boolean;
     maxTurns?: number;
   } = {}
 ): Promise<{roundRobinGames: number; superfinalGames: number}> {
@@ -471,7 +472,8 @@ export async function runTournamentDaemon(
     baselineSpec: createTournamentBaselineSpec(),
     rootDir: opts.rootDir,
     tables: opts.tables,
-    superfinalGames: opts.superfinalGames,
+    superfinalPoints: opts.superfinalPoints,
+    rrOnly: opts.rrOnly,
     maxTurns: opts.maxTurns,
   });
   return coord.runTournament(tournamentId);
@@ -493,12 +495,13 @@ if (require.main === module) {
     if (!tourneyId) {
       process.stderr.write(
         'Usage: arena tournament <tournament-id> ' +
-        '[--table=<vmA>,<sockA>,<vmB>,<sockB>]... [--superfinal=<N>] [--local]\n'
+        '[--table=<vmA>,<sockA>,<vmB>,<sockB>]... [--superfinal=<points>] [--rr-only] [--local]\n'
       );
       process.exit(2);
     }
     const tables: tournament.TableBinding[] = [];
-    let superfinalGames: number | undefined;
+    let superfinalPoints: number | undefined;
+    let rrOnly = false;
     for (const arg of rest) {
       if (arg.startsWith('--table=')) {
         const parts = arg.slice('--table='.length).split(',');
@@ -513,10 +516,12 @@ if (require.main === module) {
       } else if (arg.startsWith('--superfinal=')) {
         const parsed = Number(arg.slice('--superfinal='.length));
         if (!Number.isInteger(parsed) || parsed < 0) {
-          process.stderr.write(`Invalid --superfinal count: ${arg}\n`);
+          process.stderr.write(`Invalid --superfinal target points: ${arg}\n`);
           process.exit(2);
         }
-        superfinalGames = parsed;
+        superfinalPoints = parsed;
+      } else if (arg === '--rr-only') {
+        rrOnly = true;
       } else if (arg === '--local') {
         tables.push({
           vmA: {host: '127.0.0.1', controlSocket: ''},
@@ -526,7 +531,8 @@ if (require.main === module) {
     }
     void runTournamentDaemon(tourneyId, {
       ...(tables.length > 0 ? {tables} : {}),
-      ...(superfinalGames !== undefined ? {superfinalGames} : {}),
+      ...(superfinalPoints !== undefined ? {superfinalPoints} : {}),
+      ...(rrOnly ? {rrOnly} : {}),
     }).catch(onFatal);
   } else {
     void runDaemon().catch(onFatal);

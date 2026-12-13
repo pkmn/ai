@@ -189,6 +189,9 @@ interface RemoteTournamentPlayer {
 const {MAX_STDOUT_LINE_CHARS, MAX_LINE_QUEUE, MAX_LINES_PER_DECISION, rewriteBlindPlayerNames} =
   engine;
 const TOURNEY_AGENT_BIN = '/usr/local/bin/tourney-agent';
+// Safety ceiling on consecutive sudden-death overtime matches past `2 * sfTargetPoints` so a
+// deterministic tie loop cannot run indefinitely on cloud VMs.
+const MAX_SUPERFINAL_OVERTIME_GAMES = 10;
 export {rewriteBlindPlayerNames};
 
 export interface TeamPair {
@@ -1616,9 +1619,45 @@ export const L4_CANDIDATE_ZONES = [
   'us-central1-a',
   'us-central1-b',
   'us-central1-c',
+  'us-east1-b',
+  'us-east1-c',
+  'us-east1-d',
   'us-east4-a',
   'us-east4-c',
+  'us-west1-a',
   'us-west1-b',
+  'us-west1-c',
+  'us-west4-a',
+  'us-west4-c',
+  'northamerica-northeast1-b',
+  'northamerica-northeast1-c',
+  'northamerica-northeast2-a',
+  'northamerica-northeast2-b',
+  'europe-west1-b',
+  'europe-west1-c',
+  'europe-west4-a',
+  'europe-west4-b',
+  'europe-west4-c',
+  'europe-west2-a',
+  'europe-west2-b',
+  'europe-west3-a',
+  'europe-west3-b',
+  'europe-west6-b',
+  'europe-west6-c',
+  'asia-east1-a',
+  'asia-east1-b',
+  'asia-east1-c',
+  'asia-southeast1-a',
+  'asia-southeast1-b',
+  'asia-southeast1-c',
+  'asia-south1-a',
+  'asia-south1-b',
+  'asia-south1-c',
+  'asia-northeast1-a',
+  'asia-northeast1-b',
+  'asia-northeast1-c',
+  'asia-northeast3-a',
+  'asia-northeast3-b',
 ] as const;
 
 export interface ProvisionedWorkerVM {
@@ -1641,8 +1680,7 @@ export function provisionSpotWorkerVM(
       const args = [
         'compute', 'instances', 'create', vmName,
         `--zone=${zone}`,
-        '--machine-type=g2-custom-24-49152',
-        '--accelerator=type=nvidia-l4,count=1',
+        '--machine-type=g2-standard-16',
         `--provisioning-model=${provisioningModel}`,
         ...(provisioningModel === 'SPOT' ? ['--instance-termination-action=DELETE'] : []),
         '--maintenance-policy=TERMINATE',
@@ -1918,7 +1956,8 @@ export interface Options {
   baselineSpec: AgentSpec;
   rootDir?: string;
   tables?: readonly TableBinding[];
-  superfinalGames?: number;
+  superfinalPoints?: number;
+  rrOnly?: boolean;
   maxTurns?: number;
   diagnosticWallCapMillis?: number;
   prepareSubmissionRootfs?: (
@@ -1943,7 +1982,8 @@ export class Coordinator {
   private readonly rootDir?: string;
   private readonly agentsDir: string;
   private readonly tables: readonly TableBinding[];
-  private readonly superfinalGames: number;
+  private readonly superfinalPoints?: number;
+  private readonly rrOnly: boolean;
   private readonly maxTurns?: number;
   private readonly diagnosticWallCapMillis?: number;
   private readonly seedSecret: string;
@@ -1956,7 +1996,8 @@ export class Coordinator {
     this.rootDir = options.rootDir;
     this.agentsDir = options.rootDir ? path.join(options.rootDir, 'agents') : '/opt/arena/agents';
     this.tables = options.tables ?? [];
-    this.superfinalGames = options.superfinalGames ?? 100;
+    this.superfinalPoints = options.superfinalPoints;
+    this.rrOnly = Boolean(options.rrOnly);
     this.maxTurns = options.maxTurns;
     this.diagnosticWallCapMillis = options.diagnosticWallCapMillis;
     this.seedSecret = process.env.ARENA_SECRET ?? 'tournament-seed';
@@ -2371,8 +2412,9 @@ export class Coordinator {
     const matchFormat = simOps.formatWithCustomRules(tourney.format, tourney.customRules);
     const timerSettings = await sim.getTimerSettings(matchFormat, tourney.version);
     const incSeconds = timerSettings.addPerTurnSeconds;
+    const sfTargetPoints = this.superfinalPoints ?? tourney.superfinalPoints ?? 50;
     const rrPairs = Math.ceil(tourney.gamesPerMatchup / 2);
-    const sfPairs = Math.ceil(Math.max(0, this.superfinalGames) / 2);
+    const sfPairs = Math.max(0, sfTargetPoints);
     const totalPairs = Math.max(1, rrPairs + sfPairs);
     let lockedBook: TeamPair[] = [];
     if (
@@ -2397,10 +2439,6 @@ export class Coordinator {
         return {p1Team: pair.t1Packed, p2Team: pair.t2Packed};
       }));
     }
-    const pairSeeds: PRNGSeed[] = Array.from(
-      {length: totalPairs},
-      (_, idx) => this.derivePairSeed(tourney.id, idx)
-    );
 
     const rrPlayedByPair = new Map<string, number>();
     const totalGamesByVersion = new Map<number, number>(versionIds.map(v => [v, 0]));
@@ -2465,14 +2503,13 @@ export class Coordinator {
       sideA: MountedEntrant;
       sideB: MountedEntrant;
       gameIndexZeroBased: number;
-      finalTournamentStatus?: 'running' | 'completed';
-    }): Promise<void> => {
+    }): Promise<{outcome: GameOutcome; p1VersionId: number}> => {
       const sampled = this.samplePairForGame(
         lockedBook,
         params.gameIndexZeroBased
       );
       const pairIdx = Math.floor(params.gameIndexZeroBased / 2);
-      const pairSeed = pairSeeds[pairIdx % pairSeeds.length];
+      const pairSeed = this.derivePairSeed(tourney.id, pairIdx);
       const [p1Side, p2Side] = sampled.swappedSeats
         ? [params.sideB, params.sideA]
         : [params.sideA, params.sideB];
@@ -2622,8 +2659,7 @@ export class Coordinator {
         }
 
         await (broadcastChains.get(params.tableNum) ?? Promise.resolve());
-        const statusUpdate =
-          params.finalTournamentStatus ?? (!markedRunning ? 'running' : undefined);
+        const statusUpdate = !markedRunning ? 'running' : undefined;
         markedRunning = true;
         const completedAt = Math.floor(Date.now() / 1000);
         const gameLogs = res.games.map((gm, idx) => {
@@ -2700,7 +2736,7 @@ export class Coordinator {
             completedAt,
           },
         });
-        return;
+        return {outcome: res.outcome, p1VersionId: p1Ent.versionId};
       }
     };
 
@@ -2783,15 +2819,26 @@ export class Coordinator {
 
     await Promise.all(Array.from({length: tableCount}, (_, idx) => runTableWorker(idx)));
 
-    // Stage 2: Superfinal between top 2 Stage 1 finishers on Table 1
+    // Overnight / inter-stage pause: clear live broadcast while keeping status `'running'` so the
+    // operator can tear down extra RR worker VMs and resume Stage 2 Superfinal later on Table 1.
+    if (this.rrOnly) {
+      await this.client
+        .sendTournamentBroadcast(tournamentId, {off: true})
+        .catch(() => undefined);
+      return {roundRobinGames: rrCompleted, superfinalGames: 0};
+    }
+
+    // Stage 2: Superfinal between top 2 Stage 1 finishers on Table 1 (first to `sfTargetPoints`
+    // with a strict lead; if tied at `N-N`, continues into sudden death up to a safety cap).
     let sfCompleted = 0;
-    if (this.superfinalGames > 0) {
+    if (sfTargetPoints > 0) {
       const postRrState = await this.client.getTournamentState(tournamentId);
       const completedSfGames = postRrState.games
         .filter(g => g.stage === 'Superfinal' && g.outcome !== undefined)
         .sort((a, b) => a.matchupGame - b.matchupGame);
       const existingSf = completedSfGames.length;
-      if (postRrState.entrants.length >= 2 && existingSf < this.superfinalGames) {
+      const maxSfGames = sfTargetPoints * 2 + MAX_SUPERFINAL_OVERTIME_GAMES;
+      if (postRrState.entrants.length >= 2 && existingSf < maxSfGames) {
         const postEntrantByVer = new Map(postRrState.entrants.map(e => [e.versionId, e]));
         // If resuming mid-Superfinal, lock the exact two finalists from Game 1 (`matchupGame = 1`,
         // where `rrPairs * 2 + 0` is even so `p1` = `finalistA` and `p2` = `finalistB`).
@@ -2817,11 +2864,28 @@ export class Coordinator {
           vmHost: binding.vmB.host,
           controlSocket: binding.vmB.controlSocket,
         };
-        for (let gIdx = existingSf; gIdx < this.superfinalGames; gIdx++) {
+        let scoreA = 0;
+        let scoreB = 0;
+        const recordSfScore = (outcome: GameOutcome, p1VersionId: number) => {
+          const p1Pts = outcome === 'W' ? 1 : outcome === 'T' ? 0.5 : 0;
+          if (p1VersionId === finalistA.versionId) {
+            scoreA += p1Pts;
+            scoreB += 1 - p1Pts;
+          } else {
+            scoreB += p1Pts;
+            scoreA += 1 - p1Pts;
+          }
+        };
+        for (const prev of completedSfGames) {
+          if (prev.outcome !== undefined) {
+            recordSfScore(prev.outcome, prev.p1.versionId);
+          }
+        }
+        for (let gIdx = existingSf; gIdx < maxSfGames; gIdx++) {
+          if (Math.max(scoreA, scoreB) >= sfTargetPoints && scoreA !== scoreB) break;
           const matchupGame = gIdx + 1;
-          const isFinalGame = matchupGame === this.superfinalGames;
           const gameId = `t${tourney.id}-sf-g${String(matchupGame).padStart(3, '0')}`;
-          await playSingleGame({
+          const played = await playSingleGame({
             tableNum: 1,
             stage: 'Superfinal',
             cycle: 1,
@@ -2830,8 +2894,8 @@ export class Coordinator {
             sideA: sfSideA,
             sideB: sfSideB,
             gameIndexZeroBased: rrPairs * 2 + gIdx,
-            finalTournamentStatus: isFinalGame ? 'completed' : undefined,
           });
+          recordSfScore(played.outcome, played.p1VersionId);
           sfCompleted++;
         }
       }
