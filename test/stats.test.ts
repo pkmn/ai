@@ -1994,6 +1994,7 @@ describe('stats computation', () => {
       const counterpick = ladderData.highlights.find(x => x.kind === 'counterpick');
       expect(counterpick?.detail).toBeUndefined();
       expect(counterpick?.title).toMatch(/\d+–\d+–\d+/);
+      expect(longest?.label).toBe('Longest Battle');
       expect(longest?.value).toBe('85 turns');
       expect(longest?.matchHref).toBe('/arena/battles/#rby-rec-1');
       expect(fastest?.value).toBe('6 turns');
@@ -2038,6 +2039,7 @@ describe('stats computation', () => {
       const ladderHtml = String(stats.renderLadderSection(ladderData));
       expect(ladderHtml).toContain('id="ls-records"');
       expect(ladderHtml).toContain('Biggest Upset');
+      expect(ladderHtml).toContain('Longest Battle');
       expect(ladderHtml).toContain('href="/arena/battles/#rby-upset"');
       expect(ladderHtml).not.toContain('def.');
       const pane = ladderHtml.slice(ladderHtml.indexOf('data-stats-pane="records"'));

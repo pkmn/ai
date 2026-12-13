@@ -1619,7 +1619,7 @@ function computeMatchRecords(opts: {
     const endLbl = g.endReason !== 'win' ? g.endReason : undefined;
     out.push({
       kind: 'longest-game',
-      label: 'Longest Game',
+      label: 'Longest Battle',
       title: `Highest turn count in a single completed game (${g.turns} turns, ${g.endReason})`,
       value: `${g.turns} ${g.turns === 1 ? 'turn' : 'turns'}`,
       matchId: g.matchId,
