@@ -42,6 +42,17 @@ export const TABLE_PAGE_SIZE = 25;
 
 export const toID = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, '');
 
+export function formatShortHardware(raw: string): string {
+  const m = /^GCP\s+[a-z0-9-]+\s*\((.+)\)$/i.exec(raw.trim());
+  if (!m) return raw;
+  return m[1]
+    .replace(/\s*\/\s*agent\s*$/i, '')
+    .replace(/\bVRAM\b/gi, '')
+    .replace(/\s*\+\s*/g, ' · ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
 export function timerSettingsForFormat(format: string, rules?: readonly string[]): TimerSettings {
   const [baseFormat, inlineRules] = format.split('@@@');
   const allRules = [

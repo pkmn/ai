@@ -10,7 +10,7 @@ import * as yaml from 'yaml';
 
 import {Database, combineInfoStatus, inferLadderSlot, parseLaddersYaml} from '../db';
 import type * as db from '../db';
-import {FORMAT_TITLES, timerSettingsForFormat} from '../static/ui/format';
+import {FORMAT_TITLES, formatShortHardware, timerSettingsForFormat} from '../static/ui/format';
 import * as util from '../static/util';
 
 import {WatchdogAlert, isLadderPublic} from './arena';
@@ -2344,7 +2344,7 @@ const SCHEDULED_EVENT_STATUS_SCHEDULED = 1;
 const SCHEDULED_EVENT_STATUS_ACTIVE = 2;
 const SCHEDULED_EVENT_STATUS_COMPLETED = 3;
 const SCHEDULED_EVENT_STATUS_CANCELED = 4;
-const TOURNAMENT_EVENT_DURATION_SECONDS = 48 * 3600;
+const TOURNAMENT_EVENT_DURATION_SECONDS = 32 * 3600;
 const RUNNING_EVENT_EXTEND_THRESHOLD_SECONDS = 3600;
 const RUNNING_EVENT_EXTEND_SECONDS = 4 * 3600;
 const TOURNAMENT_EVENT_BUCKET_SECONDS = 1800;
@@ -2387,7 +2387,7 @@ export function formatTournamentEventDescription(
   if (hasOpenTeamSheetsRule(tournament.format, tournament.rules)) {
     tags.push('Open Team Sheets');
   }
-  if (tournament.bestOf > 1) {
+  if (tournament.bestOf > 1 && !fmtTitle.includes(`(Bo${tournament.bestOf})`)) {
     tags.push(`Best-of-${tournament.bestOf}`);
   }
   if (tournament.team === 'harvested') tags.push('Harvested Teams');
@@ -2399,18 +2399,15 @@ export function formatTournamentEventDescription(
   const entrantLabel = tournament.status === 'scheduled' && tournament.maxEntrants !== undefined
     ? `${entrantCount}/${tournament.maxEntrants} entrants`
     : `${entrantCount} ${entrantCount === 1 ? 'entrant' : 'entrants'}`;
-  const unitPlural = tournament.bestOf > 1 ? `Bo${tournament.bestOf} matches` : 'games';
-  const sfSuffix = tournament.superfinalPoints && tournament.superfinalPoints > 0
-    ? ` + First-to-${tournament.superfinalPoints} SF`
-    : '';
+  const structureLabel = tournament.superfinalPoints && tournament.superfinalPoints > 0
+    ? `Round-Robin + First-to-${tournament.superfinalPoints} Superfinal`
+    : 'Round-Robin';
   let statusLine: string;
   if (tournament.status === 'scheduled') {
     statusLine =
       `Entries close <t:${closesAt}:F> (<t:${closesAt}:R>) · ${entrantLabel} registered`;
   } else if (tournament.status === 'running') {
-    statusLine =
-      `Live now · ${entrantLabel} · G=${tournament.gamesPerMatchup} ` +
-      `Round-Robin (${unitPlural}/pair)${sfSuffix}`;
+    statusLine = `Live now · ${entrantLabel} · ${structureLabel}`;
   } else {
     const winner = entrants.find(e => e.finalRank === 1) ?? entrants[0];
     statusLine = winner
@@ -2427,7 +2424,7 @@ export function formatTournamentEventDescription(
   const lines = [
     `${fmtTitle} · ${tags.join(' · ')}`,
     statusLine,
-    `${tournament.hardware} · ${clockLabel}`,
+    `${formatShortHardware(tournament.hardware)} · ${clockLabel}`,
     tournament.status === 'scheduled'
       ? `Details & rules: ${url}\nRegister: https://pkmn.ai/account/`
       : `Standings & replays: ${url}`,

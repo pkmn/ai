@@ -5052,7 +5052,7 @@ describe('syncTournamentEvents', () => {
         superfinalPoints: 20,
         maxEntrants: 20,
         parallelTables: 6,
-        hardware: 'GCP g2-custom-24-49152 (NVIDIA L4 24 GB)',
+        hardware: 'GCP g2-standard-16 (NVIDIA L4 24 GB VRAM · 16 vCPUs + 64 GB RAM / agent)',
         status: 'scheduled',
         startsAt,
       });
@@ -5066,14 +5066,20 @@ describe('syncTournamentEvents', () => {
       expect(created.privacy_level).toBe(2);
       expect(created.entity_metadata?.location).toBe('https://pkmn.ai/arena/tournaments/1/');
       expect(created.scheduled_start_time).toBe('2027-01-30T16:00:00.000Z');
-      expect(created.scheduled_end_time).toBe('2027-02-01T16:00:00.000Z');
-      expect(created.description).toContain('[Gen 9 Champions] VGC 2026 Reg M-D');
-      expect(created.description).toContain('Open Team Sheets · Best-of-3 · BYOT');
+      expect(created.scheduled_end_time).toBe('2027-02-01T00:00:00.000Z');
+      expect(created.description).toContain(
+        '[Gen 9 Champions] VGC 2026 Reg M-D (Bo3) · Open Team Sheets · BYOT'
+      );
+      expect(created.description).not.toContain('Best-of-3');
       expect(created.description).toContain(
         `Entries close <t:${db.getTournamentClosesAt(startsAt)}:F>`
       );
       expect(created.description).toContain('0/20 entrants registered');
-      expect(created.description).toContain('420s Your Time (90s Team Preview, 55s Move Time)');
+      expect(created.description).toContain(
+        'NVIDIA L4 24 GB · 16 vCPUs · 64 GB RAM · ' +
+        '420s Your Time (90s Team Preview, 55s Move Time)'
+      );
+      expect(created.description).not.toContain('g2-standard-16');
       expect(created.description).toContain('https://pkmn.ai/account/');
       expect(events[0].name).toBe('Community Office Hours');
 
@@ -5084,7 +5090,7 @@ describe('syncTournamentEvents', () => {
 
       // Fresh state with `+00:00` ISO formatting makes GET only, zero PATCHes.
       created.scheduled_start_time = '2027-01-30T16:00:00+00:00';
-      created.scheduled_end_time = '2027-02-01T16:00:00+00:00';
+      created.scheduled_end_time = '2027-02-01T00:00:00+00:00';
       expect(await discord.syncTournamentEvents(db, 'tok', EVENT_CONFIG, new Map(), now + 60))
         .toBe(0);
       expect(calls.map(c => c.method)).toEqual(['GET']);
@@ -5116,7 +5122,7 @@ describe('syncTournamentEvents', () => {
         superfinalPoints: 20,
         maxEntrants: 20,
         parallelTables: 6,
-        hardware: 'GCP g2-custom-24-49152 (NVIDIA L4 24 GB)',
+        hardware: 'GCP g2-standard-16 (NVIDIA L4 24 GB VRAM · 16 vCPUs + 64 GB RAM / agent)',
         status: 'scheduled',
         startsAt: shiftedStart,
       });
@@ -5126,7 +5132,7 @@ describe('syncTournamentEvents', () => {
       expect(patchCall.body?.name).toBeUndefined();
       expect(patchCall.body?.description).toContain('1/20 entrants registered');
       expect(patchCall.body?.scheduled_start_time).toBe('2027-01-30T17:00:00.000Z');
-      expect(patchCall.body?.scheduled_end_time).toBe('2027-02-01T17:00:00.000Z');
+      expect(patchCall.body?.scheduled_end_time).toBe('2027-02-01T01:00:00.000Z');
 
       // Flipping to `running` transitions event to ACTIVE without sending scheduled_start_time.
       calls.length = 0;
@@ -5137,13 +5143,13 @@ describe('syncTournamentEvents', () => {
       expect(startPatch.body?.status).toBe(2);
       expect(startPatch.body?.scheduled_start_time).toBeUndefined();
       expect(startPatch.body?.description).toContain(
-        'Live now · 1 entrant · G=4 Round-Robin (Bo3 matches/pair) + First-to-20 SF'
+        'Live now · 1 entrant · Round-Robin + First-to-20 Superfinal'
       );
       expect(created.status).toBe(2);
 
-      // Extending `scheduled_end_time` when tournament runs close to the 48h mark.
+      // Extending `scheduled_end_time` when tournament runs close to the 32h mark.
       calls.length = 0;
-      const nearEndNow = shiftedStart + 47 * 3600 + 1800;
+      const nearEndNow = shiftedStart + 31 * 3600 + 1800;
       expect(await discord.syncTournamentEvents(db, 'tok', EVENT_CONFIG, state, nearEndNow))
         .toBe(1);
       const extendPatch = calls.find(c => c.method === 'PATCH')!;

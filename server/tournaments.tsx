@@ -2570,17 +2570,6 @@ function describeTournament(
   );
 }
 
-function formatShortHardware(raw: string): string {
-  const m = /^GCP\s+[a-z0-9-]+\s*\((.+)\)$/i.exec(raw.trim());
-  if (!m) return raw;
-  return m[1]
-    .replace(/\s*\/\s*agent\s*$/i, '')
-    .replace(/\bVRAM\b/gi, '')
-    .replace(/\s*\+\s*/g, ' · ')
-    .replace(/\s{2,}/g, ' ')
-    .trim();
-}
-
 function hasOpenTeamSheets(format: string, rules: readonly string[]): boolean {
   const [baseFormat, inlineRaw] = format.split('@@@');
   const baseId = util.toID(baseFormat);
@@ -2672,7 +2661,7 @@ export function renderTournamentPage(opts: {
   else teamTags.push('Custom Teams');
   if (hasOpenTeamSheets(t.format, t.rules)) teamTags.push('Open Team Sheets');
   const teamSummary = teamTags.join(' · ');
-  const shortHardware = formatShortHardware(t.hardware);
+  const shortHardware = fmt.formatShortHardware(t.hardware);
 
   const closesAt = db.getTournamentClosesAt(t.startsAt);
 
