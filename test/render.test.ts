@@ -1910,7 +1910,7 @@ describe('tournament SSR views', () => {
 
   test('renders VGC Your Time clock metadata on tournament pages', async () => {
     const html = await h.getText('/arena/tournaments/3/');
-    expect(html).toContain('<tt>420s</tt> Your Time (<tt>90s</tt> preview, <tt>55s/turn</tt>)');
+    expect(html).toContain('420s Your Time (90s Team Preview, 55s Move Time)');
   });
 
   test('renders Superfinal badges with team minisprites in tournament games', async () => {
@@ -5073,7 +5073,7 @@ describe('JSON route parity & retired pool archives', () => {
     const h = await startRenderHarness({db, publicDir: tmpPublic, now: NOW});
     try {
       const html = await h.getText('/arena/tournaments/32/');
-      expect(html).toContain('<tt>420s</tt> Your Time (<tt>90s</tt> preview, <tt>55s/turn</tt>)');
+      expect(html).toContain('420s Your Time (90s Team Preview, 55s Move Time)');
       expect(html).toContain('"isVgcTimer":true');
       const tourClientSrc = fs.readFileSync(root('static', 'ui', 'client-tournament.ts'), 'utf8');
       expect(tourClientSrc).toContain('pageInit.isVgcTimer');

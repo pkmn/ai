@@ -2849,7 +2849,7 @@ export function renderTournamentPage(opts: {
           <div className='tour-meta-cell'>
             <div className='tour-meta-label'>Format</div>
             <div className='tour-meta-val' title={fmtTooltip}>{fmtShort}</div>
-            <div className='tour-meta-sub' title={structureTooltip}>{structureLabel}</div>
+            <div className='tour-meta-sub'>{teamSummary}</div>
           </div>
           <div className='tour-meta-cell'>
             <div className='tour-meta-label'>Entrants</div>
@@ -2859,7 +2859,7 @@ export function renderTournamentPage(opts: {
                 <span className='tour-meta-cap'> / {t.maxEntrants} cap</span>
               )}
             </div>
-            <div className='tour-meta-sub'>{teamSummary}</div>
+            <div className='tour-meta-sub' title={structureTooltip}>{structureLabel}</div>
           </div>
           <div className='tour-meta-cell'>
             <div className='tour-meta-label'>Schedule</div>
@@ -2870,17 +2870,11 @@ export function renderTournamentPage(opts: {
         <div className='tour-meta-specs'>
           <span>
             <strong>Clock:</strong>{' '}
-            {timer.addPerTurnSeconds > 0 ? (
-              <>
-                <tt>{timer.startingSeconds}s</tt> bank (<tt>+{timer.addPerTurnSeconds}s/turn</tt>)
-              </>
-            ) : (
-              <>
-                <tt>{timer.startingSeconds}s</tt> Your Time (
-                <tt>{timer.maxFirstTurnSeconds}s</tt> preview,{' '}
-                <tt>{timer.maxPerTurnSeconds}s/turn</tt>)
-              </>
-            )}
+            {timer.addPerTurnSeconds > 0
+              ? `${timer.startingSeconds}s bank (+${timer.addPerTurnSeconds}s/turn)`
+              : `${timer.startingSeconds}s Your Time (` +
+                `${timer.maxFirstTurnSeconds}s Team Preview, ` +
+                `${timer.maxPerTurnSeconds}s Move Time)`}
           </span>
           <span title={t.hardware}>
             <strong>Hardware:</strong> {shortHardware}

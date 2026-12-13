@@ -5073,7 +5073,7 @@ describe('syncTournamentEvents', () => {
         `Entries close <t:${db.getTournamentClosesAt(startsAt)}:F>`
       );
       expect(created.description).toContain('0/20 entrants registered');
-      expect(created.description).toContain('420s Your Time (90s preview, 55s/turn)');
+      expect(created.description).toContain('420s Your Time (90s Team Preview, 55s Move Time)');
       expect(created.description).toContain('https://pkmn.ai/account/');
       expect(events[0].name).toBe('Community Office Hours');
 

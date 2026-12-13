@@ -2421,8 +2421,8 @@ export function formatTournamentEventDescription(
   const timer = timerSettingsForFormat(tournament.format, tournament.rules);
   const clockLabel = timer.addPerTurnSeconds > 0
     ? `${timer.startingSeconds}s bank (+${timer.addPerTurnSeconds}s/turn)`
-    : `${timer.startingSeconds}s Your Time (${timer.maxFirstTurnSeconds}s preview, ` +
-      `${timer.maxPerTurnSeconds}s/turn)`;
+    : `${timer.startingSeconds}s Your Time (${timer.maxFirstTurnSeconds}s Team Preview, ` +
+      `${timer.maxPerTurnSeconds}s Move Time)`;
 
   const lines = [
     `${fmtTitle} · ${tags.join(' · ')}`,
