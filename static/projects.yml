@@ -1270,6 +1270,18 @@
   arena:
     owners:
       Belzedar94: belzedar.767854
+- identifier: Li
+  paper: Li:2026
+  active: 2026 # December 8
+  engine:
+    - name: pokemon-showdown
+      url: https://github.com/smogon/pokemon-showdown
+    - name: poke-env
+      url: https://github.com/hsahovic/poke-env
+  language: Python
+  platform:
+    - name: Pokémon Showdown!
+      url: https://github.com/smogon/pokemon-showdown
 # https://github.com/Ed-Key/showdown-stack
 # https://github.com/BhaveshThapar/RotomAI
 # https://github.com/nebuchadneZZar01/PokeMMon
