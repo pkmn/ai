@@ -2517,7 +2517,7 @@ function renderTournamentRulesNode(staticDir: string, tournamentId: string): uti
 }
 
 function describeTournament(
-  t: Pick<db.TournamentRow, 'name' | 'format' | 'status'>,
+  t: Pick<db.TournamentRow, 'name' | 'status'>,
   fmtTitle: string,
   entrants: readonly db.TournamentEntrantView[],
   sfSummary?: SuperfinalSummary
