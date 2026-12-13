@@ -8,7 +8,7 @@ import * as path from 'path';
 import polka from 'polka';
 import * as yaml from 'yaml';
 
-import {Database, combineInfoStatus, parseLaddersYaml} from '../db';
+import {Database, combineInfoStatus, inferLadderSlot, parseLaddersYaml} from '../db';
 import type * as db from '../db';
 import * as util from '../static/util';
 
@@ -1334,8 +1334,11 @@ export function loadRoleAliases(config: Config): Record<string, string> {
     const ladders = parseLaddersYaml(fs.readFileSync(LADDERS_CONFIG_FILE, 'utf8'));
     for (const ladder of ladders) {
       if (!ladder.discord) continue;
-      if (ladder.status === 'archived' && aliases[ladder.name]) continue;
-      aliases[ladder.name] = ladder.discord;
+      const slotName = (ladder.slot ?? inferLadderSlot(ladder.name, ladder.format)).toUpperCase();
+      for (const alias of [ladder.name, slotName]) {
+        if (ladder.status === 'archived' && aliases[alias]) continue;
+        aliases[alias] = ladder.discord;
+      }
     }
   }
   if (config.competitor) {

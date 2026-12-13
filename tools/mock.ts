@@ -1794,10 +1794,22 @@ export class Runner {
     );
 
     if (fs.existsSync(this.baseLaddersFile)) {
-      const rawLadders = fs.readFileSync(this.baseLaddersFile, 'utf8').replace(
-        /status:\s*(?:upcoming|active)/g,
-        openLadders ? 'status: active' : 'status: upcoming'
-      );
+      const parsed = db.parseLaddersYaml(fs.readFileSync(this.baseLaddersFile, 'utf8'));
+      const bySlot = new Map<db.LadderSlot, db.LadderConfig>();
+      const isLiveStatus = (s?: db.LadderStatus) => s === 'active' || s === 'settling';
+      for (const entry of parsed) {
+        const slot = entry.slot ?? db.inferLadderSlot(entry.name, entry.format);
+        const existing = bySlot.get(slot);
+        if (!existing || (!isLiveStatus(existing.status) && isLiveStatus(entry.status))) {
+          bySlot.set(slot, entry);
+        }
+      }
+      const normalized = [...bySlot.entries()].map(([slot, entry]) => ({
+        ...entry,
+        name: slot.toUpperCase(),
+        status: openLadders ? 'active' : 'upcoming',
+      }));
+      const rawLadders = yaml.stringify(normalized);
       if (path.resolve(this.baseLaddersFile) !== path.resolve(this.laddersFile)) {
         fs.mkdirSync(path.dirname(this.laddersFile), {recursive: true});
         fs.writeFileSync(this.laddersFile, rawLadders, 'utf8');

@@ -1419,7 +1419,7 @@ export function buildAdminAgentsPage(
       if (counts && (counts.saved > 0 || counts.pending > 0 || counts.active > 0)) {
         pools.push({
           ladderId: pl.id,
-          ladderName: pl.name,
+          ladderName: arena.formatLadderFullName(pl),
           required: pl.teams!,
           saved: counts.saved,
           pending: counts.pending,
