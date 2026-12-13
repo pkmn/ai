@@ -59,6 +59,8 @@ export interface TurnHeartbeatInfo {
 export interface GamePlayerOptions {
   spec: AgentLaunchSpec;
   teamPacked?: string;
+  // TODO: Remove once `engine.RANDOM_UTM_MIN_VERSION_ID` is retired (defaults to `true`).
+  sendUtm?: boolean;
 }
 
 export interface ArenaGameOptions {
@@ -968,10 +970,10 @@ export class TimeSlicedArenaGame {
       const battle = sim.createBattle(this.version);
       this.battle = battle;
 
-      if (this.p1Opts.teamPacked && p1.proc.stdin.writable) {
+      if (this.p1Opts.sendUtm !== false && this.p1Opts.teamPacked && p1.proc.stdin.writable) {
         p1.proc.stdin.write(`|utm|${this.p1Opts.teamPacked}\n`);
       }
-      if (this.p2Opts.teamPacked && p2.proc.stdin.writable) {
+      if (this.p2Opts.sendUtm !== false && this.p2Opts.teamPacked && p2.proc.stdin.writable) {
         p2.proc.stdin.write(`|utm|${this.p2Opts.teamPacked}\n`);
       }
 

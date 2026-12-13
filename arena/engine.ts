@@ -880,6 +880,16 @@ export function applyDecisionTimeout(
   return 'timeout';
 }
 
+// TODO: Remove this cutoff (and per-player `sendUtm` plumbing in `arbiter.ts`, `coordinator.ts`,
+// and `tournament.ts`) once all legacy `RAND` agent versions with `id <= 68` (20, 33, 41, 48, 63,
+// 66) are retired. Withholding `|utm|` from pre-rollout versions avoids mid-version `stdin` drift
+// and preserves rating continuity (e.g. `awrorus` 2.0's `poke-env` replay-buffer quirk).
+export const RANDOM_UTM_MIN_VERSION_ID = 69;
+
+export function shouldSendUtm(isRandom: boolean, versionId: number): boolean {
+  return !isRandom || versionId >= RANDOM_UTM_MIN_VERSION_ID;
+}
+
 export async function resolveBattleConfig(opts: {
   format: string;
   version: string;

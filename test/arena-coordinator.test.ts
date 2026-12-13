@@ -614,13 +614,15 @@ describe('Coordinator', () => {
     const prevUtmLog = process.env.PKMN_TEST_UTM_LOG;
     process.env.PKMN_TEST_UTM_LOG = utmLogFile;
     try {
+      const vNew1 = engine.RANDOM_UTM_MIN_VERSION_ID;
+      const vNew2 = engine.RANDOM_UTM_MIN_VERSION_ID + 1;
       installLocalAgent(h, {
-        versionId: 30,
+        versionId: vNew1,
         agentId: 1,
         slug: 'foul-play',
         version: '3.0.0',
       });
-      installLocalAgent(h, {versionId: 25, agentId: 2, slug: 'pokechamp', version: '1.0.0'});
+      installLocalAgent(h, {versionId: vNew2, agentId: 2, slug: 'pokechamp', version: '1.0.0'});
 
       const randSnap: coordinator.LadderSnapshot = {
         ...h.ladderSnap,
@@ -628,25 +630,72 @@ describe('Coordinator', () => {
         slot: 'rand',
         format: 'gen9randombattle',
         team: 'random',
+        entries: [
+          {...h.ladderSnap.entries[0], versionId: vNew1},
+          {...h.ladderSnap.entries[1], versionId: vNew2},
+        ],
       };
       fs.writeFileSync(utmLogFile, '');
       const played = await h.coord.playNextScheduledMatch([randSnap]);
       expect(played?.ladderId).toBe('gen9randombattle20261109');
       expect(h.completedMatches).toHaveLength(1);
       const utmLines = fs.readFileSync(utmLogFile, 'utf8').trim().split('\n').filter(Boolean);
-      const v30UtmLines = utmLines
-        .filter(l => l.includes('foul-play-3.0.0-v30'))
+      const p1UtmLines = utmLines
+        .filter(l => l.includes(`foul-play-3.0.0-v${vNew1}`))
         .map(l => l.split('\t')[1]);
-      const v25UtmLines = utmLines
-        .filter(l => l.includes('pokechamp-1.0.0-v25'))
+      const p2UtmLines = utmLines
+        .filter(l => l.includes(`pokechamp-1.0.0-v${vNew2}`))
         .map(l => l.split('\t')[1]);
-      expect(v30UtmLines).toHaveLength(2);
-      expect(v30UtmLines[0]).not.toBe(v30UtmLines[1]);
-      expect(v25UtmLines).toEqual([v30UtmLines[1], v30UtmLines[0]]);
-      expect(serverTeams.extractSpeciesIdsFromPacked(v30UtmLines[0], 'gen9randombattle'))
+      expect(p1UtmLines).toHaveLength(2);
+      expect(p1UtmLines[0]).not.toBe(p1UtmLines[1]);
+      expect(p2UtmLines).toEqual([p1UtmLines[1], p1UtmLines[0]]);
+      expect(serverTeams.extractSpeciesIdsFromPacked(p1UtmLines[0], 'gen9randombattle'))
         .toHaveLength(6);
-      expect(serverTeams.extractSpeciesIdsFromPacked(v30UtmLines[1], 'gen9randombattle'))
+      expect(serverTeams.extractSpeciesIdsFromPacked(p1UtmLines[1], 'gen9randombattle'))
         .toHaveLength(6);
+    } finally {
+      if (prevUtmLog === undefined) delete process.env.PKMN_TEST_UTM_LOG;
+      else process.env.PKMN_TEST_UTM_LOG = prevUtmLog;
+      h.stateDb.close();
+    }
+  });
+
+  test('withholds |utm| from legacy versions in mixed random ladder mirror matches', async () => {
+    const h = createMockCoordHarness('rand-mirror-legacy-cutoff');
+    const prevUtmLog = process.env.PKMN_TEST_UTM_LOG;
+    process.env.PKMN_TEST_UTM_LOG = utmLogFile;
+    try {
+      const vLegacy = engine.RANDOM_UTM_MIN_VERSION_ID - 1;
+      const vNew = engine.RANDOM_UTM_MIN_VERSION_ID;
+      installLocalAgent(h, {
+        versionId: vLegacy,
+        agentId: 1,
+        slug: 'foul-play',
+        version: '3.0.0',
+      });
+      installLocalAgent(h, {versionId: vNew, agentId: 2, slug: 'pokechamp', version: '1.0.0'});
+
+      const randSnap: coordinator.LadderSnapshot = {
+        ...h.ladderSnap,
+        id: 'gen9randombattle20261109',
+        slot: 'rand',
+        format: 'gen9randombattle',
+        team: 'random',
+        entries: [
+          {...h.ladderSnap.entries[0], versionId: vLegacy},
+          {...h.ladderSnap.entries[1], versionId: vNew},
+        ],
+      };
+      fs.writeFileSync(utmLogFile, '');
+      await h.coord.playNextScheduledMatch([randSnap]);
+      const utmLines = fs.readFileSync(utmLogFile, 'utf8').trim().split('\n').filter(Boolean);
+      const legacyLines = utmLines.filter(l => l.includes(`foul-play-3.0.0-v${vLegacy}`));
+      const newLines = utmLines
+        .filter(l => l.includes(`pokechamp-1.0.0-v${vNew}`))
+        .map(l => l.split('\t')[1]);
+      expect(legacyLines).toEqual([]);
+      expect(newLines).toHaveLength(2);
+      expect(newLines[0]).not.toBe(newLines[1]);
     } finally {
       if (prevUtmLog === undefined) delete process.env.PKMN_TEST_UTM_LOG;
       else process.env.PKMN_TEST_UTM_LOG = prevUtmLog;

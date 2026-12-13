@@ -115,6 +115,8 @@ export interface SeriesGameResult {
 export interface GamePlayerOptions {
   spec: AgentSpec;
   teamPacked?: string;
+  // TODO: Remove once `engine.RANDOM_UTM_MIN_VERSION_ID` is retired (defaults to `true`).
+  sendUtm?: boolean;
 }
 
 export interface GameCallbacks {
@@ -305,6 +307,8 @@ export class ConcurrentGame {
   private readonly p2Spec: AgentSpec;
   private p1TeamPacked?: string;
   private p2TeamPacked?: string;
+  private readonly p1SendUtm: boolean;
+  private readonly p2SendUtm: boolean;
   private readonly maxTurns: number;
   private readonly maxWallMillis?: number;
   private readonly smokeStopAfterTurn?: number;
@@ -341,6 +345,8 @@ export class ConcurrentGame {
     this.p2Spec = options.p2.spec;
     this.p1TeamPacked = options.p1.teamPacked;
     this.p2TeamPacked = options.p2.teamPacked;
+    this.p1SendUtm = options.p1.sendUtm !== false;
+    this.p2SendUtm = options.p2.sendUtm !== false;
     this.maxTurns = options.maxTurns ?? arena.MAX_BATTLE_TURNS;
     this.maxWallMillis = options.maxWallMillis;
     this.smokeStopAfterTurn = options.smokeStopAfterTurn;
@@ -776,7 +782,8 @@ export class ConcurrentGame {
 
   private async resolvePlayerTeam(
     player: RemoteTournamentPlayer,
-    assignedTeam: string | undefined
+    assignedTeam: string | undefined,
+    sendUtm = true
   ): Promise<
     {ok: true; team: string} |
     {ok: false; reason: 'spot-preemption' | 'timeout' | 'crash' | 'invalid-choice'}
@@ -793,7 +800,7 @@ export class ConcurrentGame {
     // Pre-assigned teams come from `pkmn.ai` after server-side validation (`server/teams.ts` /
     // `server/sim.ts`); only untrusted `/utm` agent stdout above runs `validatePackedTeam`.
     const team = assignedTeam.trim();
-    if (team && !player.state.exited && player.proc.stdin.writable) {
+    if (sendUtm && team && !player.state.exited && player.proc.stdin.writable) {
       player.proc.stdin.write(`|utm|${team}\n`);
     }
     return {ok: true, team};
@@ -1227,14 +1234,14 @@ export class ConcurrentGame {
         this.p2TeamPacked === undefined &&
         this.p2Spec.agentId === '_baseline'
       ) {
-        p1Res = await this.resolvePlayerTeam(this.p1, undefined);
+        p1Res = await this.resolvePlayerTeam(this.p1, undefined, this.p1SendUtm);
         p2Res = p1Res.ok
-          ? await this.resolvePlayerTeam(this.p2, p1Res.team)
+          ? await this.resolvePlayerTeam(this.p2, p1Res.team, this.p2SendUtm)
           : {ok: true, team: ''};
       } else {
         [p1Res, p2Res] = await Promise.all([
-          this.resolvePlayerTeam(this.p1, this.p1TeamPacked),
-          this.resolvePlayerTeam(this.p2, this.p2TeamPacked),
+          this.resolvePlayerTeam(this.p1, this.p1TeamPacked, this.p1SendUtm),
+          this.resolvePlayerTeam(this.p2, this.p2TeamPacked, this.p2SendUtm),
         ]);
       }
 
@@ -2153,13 +2160,17 @@ export class Coordinator {
             });
           };
 
+          const isRandom =
+            meta?.team === 'random' ||
+            (meta?.team === undefined && toID(format).includes('random'));
+          const sendUtm = engine.shouldSendUtm(isRandom, sub.versionId);
           const smokeGame = new ConcurrentGame({
             format: smokeFormat,
             version: meta?.version,
             bestOf: 1,
             seed: '1,2,3,4',
-            p1: {spec: candidateSpec, teamPacked: p1TeamPacked},
-            p2: {spec: candidateSpec, teamPacked: p2TeamPacked},
+            p1: {spec: candidateSpec, teamPacked: p1TeamPacked, sendUtm},
+            p2: {spec: candidateSpec, teamPacked: p2TeamPacked, sendUtm},
             maxTurns: this.maxTurns,
             maxWallMillis:
               this.diagnosticWallCapMillis ?? engine.diagnosticWallCapMillis(smokeFormat),
@@ -2546,13 +2557,24 @@ export class Coordinator {
           }).catch(() => undefined);
         };
 
+        const isRandom =
+          tourney.team === 'random' ||
+          (tourney.team === undefined && toID(tourney.format).includes('random'));
         const game = new ConcurrentGame({
           format: matchFormat,
           version: tourney.version,
           bestOf: tourneyBestOf,
           seed: pairSeed,
-          p1: {spec: p1Spec, teamPacked: sampled.p1Team},
-          p2: {spec: p2Spec, teamPacked: sampled.p2Team},
+          p1: {
+            spec: p1Spec,
+            teamPacked: sampled.p1Team,
+            sendUtm: engine.shouldSendUtm(isRandom, p1Ent.versionId),
+          },
+          p2: {
+            spec: p2Spec,
+            teamPacked: sampled.p2Team,
+            sendUtm: engine.shouldSendUtm(isRandom, p2Ent.versionId),
+          },
           maxTurns: this.maxTurns,
           callbacks: {
             onGameStart: async info => {

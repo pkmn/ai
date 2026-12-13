@@ -991,12 +991,13 @@ export class Coordinator {
             }
 
             const gameStartMillis = Date.now();
+            const sendUtm = engine.shouldSendUtm(item.team === 'random', sub.versionId);
             const game = new arbiter.TimeSlicedArenaGame({
               format: item.format,
               version: item.version,
               seed: '1,2,3,4',
-              p1: {spec: candidateSpec, teamPacked: t1Packed},
-              p2: {spec: candidateSpec, teamPacked: t2Packed},
+              p1: {spec: candidateSpec, teamPacked: t1Packed, sendUtm},
+              p2: {spec: candidateSpec, teamPacked: t2Packed, sendUtm},
               recordAiLogs: true,
               liveInfo: true,
               maxTurns: this.maxTurns,
@@ -1880,8 +1881,16 @@ export class Coordinator {
       format: match.format,
       version: match.version ?? this.versionByLadderId.get(match.ladderId),
       seed: match.seed,
-      p1: {spec: match.p2.spec, teamPacked: match.p1.teamPacked},
-      p2: {spec: match.p1.spec, teamPacked: match.p2.teamPacked},
+      p1: {
+        spec: match.p2.spec,
+        teamPacked: match.p1.teamPacked,
+        sendUtm: engine.shouldSendUtm(isRandom, match.p2.versionId),
+      },
+      p2: {
+        spec: match.p1.spec,
+        teamPacked: match.p2.teamPacked,
+        sendUtm: engine.shouldSendUtm(isRandom, match.p1.versionId),
+      },
       recordAiLogs: true,
       liveInfo: isPublicLive,
       maxTurns: this.maxTurns,
@@ -2471,8 +2480,16 @@ export class Coordinator {
         format: ladder.format,
         version: ladder.version,
         seed: seedStr,
-        p1: {spec: p1Spec, teamPacked: sampled.t1},
-        p2: {spec: p2Spec, teamPacked: sampled.t2},
+        p1: {
+          spec: p1Spec,
+          teamPacked: sampled.t1,
+          sendUtm: engine.shouldSendUtm(isRandom, e1.versionId),
+        },
+        p2: {
+          spec: p2Spec,
+          teamPacked: sampled.t2,
+          sendUtm: engine.shouldSendUtm(isRandom, e2.versionId),
+        },
         recordAiLogs: true,
         liveInfo: isPublicLive,
         maxTurns: this.maxTurns,
