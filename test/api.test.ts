@@ -5984,6 +5984,7 @@ describe('nginx & deploy maintenance config', () => {
       'concepts/index.html',
       'concepts/variants/index.html',
       'glossary/index.html',
+      'projects/index.html',
       'research/index.html',
       'arena/rules/index.html',
       'arena/viewer/index.html',

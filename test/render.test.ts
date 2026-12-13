@@ -4107,59 +4107,159 @@ describe('JSON route parity & retired pool archives', () => {
     }
   });
 
-  test('emits dynamic ladder meta descriptions reflecting ladder status', async () => {
-    const extractDesc = (html: string) =>
-      /<meta name="description" content="([^"]+)">/.exec(html)?.[1];
+  const extractMetaDesc = (html: string) =>
+    /<meta name="description" content="([^"]+)">/.exec(html)?.[1];
+
+  const setFoulPlayEntry = (ladderId: string, elo: number, rank?: number) => {
+    forceLadderActive(db, ladderId);
+    const row = db.db.prepare(
+      'SELECT av.id FROM agent_versions av ' +
+      "JOIN agents a ON a.id = av.agent_id WHERE a.slug = 'foul-play'"
+    ).get() as {id: number};
     db.db.prepare(`
-      UPDATE ladder_entries
-      SET elo = 1720, se = 20, rank_current = 1, ranked_at = ?, matches = 20
-      WHERE ladder_id = 'gen9championsvgc2026regmc'
-        AND version_id = (
-          SELECT av.id FROM agent_versions av
-          JOIN agents a ON a.id = av.agent_id
-          WHERE a.slug = 'foul-play'
-        )
-    `).run(DAY_1 + 10);
+      INSERT INTO ladder_entries (
+        ladder_id, version_id, role, elo, se, rank_current, ranked_at, matches
+      )
+      VALUES (?, ?, 'champion', ?, ?, ?, ?, 20)
+      ON CONFLICT(ladder_id, version_id) DO UPDATE SET
+        role = 'champion',
+        elo = excluded.elo,
+        se = excluded.se,
+        rank_current = excluded.rank_current,
+        ranked_at = excluded.ranked_at,
+        matches = excluded.matches
+    `).run(ladderId, row.id, elo, rank ? 20 : 80, rank ?? null, rank ? DAY_1 + 10 : null);
+  };
+
+  test('emits active ranked ladder meta description with leader', async () => {
+    setFoulPlayEntry('gen9championsvgc2026regmc', 1720, 1);
     const h = await startRenderHarness({db, publicDir: tmpPublic});
     try {
-      const liveDesc = extractDesc(await h.getText('/arena/ladders/vgc/'));
-      expect(liveDesc).toContain('Live standings for the VGC ([Gen 9 Champions] VGC 2026 Reg M-C)');
-      expect(liveDesc).toContain('1 ranked agent led by Foul Play (1720 Elo)');
-
-      const upcomingDesc = extractDesc(await h.getText('/arena/ladders/adv/'));
-      expect(upcomingDesc).toContain('Upcoming ADV ([Gen 3] OU) Pokémon Showdown AI and bot');
-
-      db.db.prepare(
-        "UPDATE ladders SET status = 'archived', archived_at = ? " +
-        "WHERE id = 'gen9championsvgc2026regmc'"
-      ).run(DAY_1 + 20);
-      const archivedDesc = extractDesc(
-        await h.getText('/arena/ladders/gen9championsvgc2026regmc/')
-      );
-      expect(archivedDesc).toContain('Final standings');
-      expect(archivedDesc).toContain('won by Foul Play (1720 Elo)');
+      const desc = extractMetaDesc(await h.getText('/arena/ladders/vgc/'));
+      expect(desc).toContain('Live standings for the VGC ([Gen 9 Champions] VGC 2026 Reg M-C)');
+      expect(desc).toContain('1 ranked agent led by Foul Play (1720 Elo)');
     } finally {
       await h.close();
     }
   });
 
-  test('emits dynamic agent profile meta descriptions with active ladder ratings', async () => {
-    db.db.prepare(`
-      UPDATE ladder_entries
-      SET elo = 1720, se = 20, rank_current = 1, ranked_at = ?, matches = 20
-      WHERE ladder_id = 'gen9championsvgc2026regmc'
-        AND version_id = (
-          SELECT av.id FROM agent_versions av
-          JOIN agents a ON a.id = av.agent_id
-          WHERE a.slug = 'foul-play'
-        )
-    `).run(DAY_1 + 10);
+  test('emits active unranked ladder meta description without leader', async () => {
     const h = await startRenderHarness({db, publicDir: tmpPublic});
     try {
-      const html = await h.getText('/projects/foul-play/');
-      const desc = /<meta name="description" content="([^"]+)">/.exec(html)?.[1];
+      const desc = extractMetaDesc(await h.getText('/arena/ladders/rby/'));
+      expect(desc).toBe(
+        'Live standings, ratings, and match history for the RBY ([Gen 1] OU) ' +
+        'Pokémon Showdown AI and bot ladder on pkmn.ai.'
+      );
+    } finally {
+      await h.close();
+    }
+  });
+
+  test('emits upcoming ladder meta description', async () => {
+    const h = await startRenderHarness({db, publicDir: tmpPublic});
+    try {
+      const desc = extractMetaDesc(await h.getText('/arena/ladders/adv/'));
+      expect(desc).toContain('Upcoming ADV ([Gen 3] OU) Pokémon Showdown AI and bot');
+    } finally {
+      await h.close();
+    }
+  });
+
+  test('emits settling ladder meta description with leader', async () => {
+    setFoulPlayEntry('gen9championsvgc2026regmc', 1720, 1);
+    db.db.prepare(
+      "UPDATE ladders SET status = 'settling' WHERE id = 'gen9championsvgc2026regmc'"
+    ).run();
+    const h = await startRenderHarness({db, publicDir: tmpPublic});
+    try {
+      const desc = extractMetaDesc(await h.getText('/arena/ladders/gen9championsvgc2026regmc/'));
+      expect(desc).toContain('Settling standings');
+      expect(desc).toContain('1 ranked agent led by Foul Play (1720 Elo)');
+    } finally {
+      await h.close();
+    }
+  });
+
+  test('emits archived ladder meta description with winner', async () => {
+    setFoulPlayEntry('gen9championsvgc2026regmc', 1720, 1);
+    db.db.prepare(
+      "UPDATE ladders SET status = 'archived', archived_at = ? " +
+      "WHERE id = 'gen9championsvgc2026regmc'"
+    ).run(DAY_1 + 20);
+    const h = await startRenderHarness({db, publicDir: tmpPublic});
+    try {
+      const desc = extractMetaDesc(await h.getText('/arena/ladders/gen9championsvgc2026regmc/'));
+      expect(desc).toContain('Final standings');
+      expect(desc).toContain('won by Foul Play (1720 Elo)');
+    } finally {
+      await h.close();
+    }
+  });
+
+  test('emits agent profile meta description with ranked rating', async () => {
+    setFoulPlayEntry('gen9championsvgc2026regmc', 1720, 1);
+    const h = await startRenderHarness({db, publicDir: tmpPublic});
+    try {
+      const desc = extractMetaDesc(await h.getText('/projects/foul-play/'));
       expect(desc).toContain('Foul Play — competitive Pokémon Showdown AI and bot on pkmn.ai:');
       expect(desc).toContain('#1 in VGC (1720 Elo)');
+    } finally {
+      await h.close();
+    }
+  });
+
+  test('emits agent profile meta description with provisional rating', async () => {
+    setFoulPlayEntry('gen9championsvgc2026regmc', 1610);
+    const h = await startRenderHarness({db, publicDir: tmpPublic});
+    try {
+      const desc = extractMetaDesc(await h.getText('/projects/foul-play/'));
+      expect(desc).toContain('pkmn.ai: VGC (1610 Elo), with rating history');
+    } finally {
+      await h.close();
+    }
+  });
+
+  test('formats 3 active ladders with Oxford comma in profile meta description', async () => {
+    setFoulPlayEntry('gen1ou20261109', 1800, 1);
+    setFoulPlayEntry('gen3ou20261109', 1750, 2);
+    setFoulPlayEntry('gen9ou20261109', 1700, 3);
+    db.db.prepare(
+      "UPDATE ladder_entries SET matches = 0 WHERE ladder_id = 'gen9championsvgc2026regmc'"
+    ).run();
+    const h = await startRenderHarness({db, publicDir: tmpPublic});
+    try {
+      const desc = extractMetaDesc(await h.getText('/projects/foul-play/'));
+      expect(desc).toContain(
+        '#1 in RBY (1800 Elo), #2 in ADV (1750 Elo), and #3 in SV (1700 Elo), with rating history'
+      );
+    } finally {
+      await h.close();
+    }
+  });
+
+  test('truncates profile meta description beyond 3 active ladders', async () => {
+    setFoulPlayEntry('gen1ou20261109', 1800, 1);
+    setFoulPlayEntry('gen3ou20261109', 1750, 2);
+    setFoulPlayEntry('gen9ou20261109', 1700, 3);
+    setFoulPlayEntry('gen9championsvgc2026regmc', 1650, 4);
+    const h = await startRenderHarness({db, publicDir: tmpPublic});
+    try {
+      const desc = extractMetaDesc(await h.getText('/projects/foul-play/'));
+      expect(desc).toContain(
+        '#1 in RBY (1800 Elo), #2 in ADV (1750 Elo), #3 in SV (1700 Elo) across 4 ladders.'
+      );
+    } finally {
+      await h.close();
+    }
+  });
+
+  test('emits slot-list profile meta description when only archived ladders exist', async () => {
+    db.db.prepare("UPDATE ladders SET status = 'archived', archived_at = ?").run(DAY_1 + 20);
+    const h = await startRenderHarness({db, publicDir: tmpPublic});
+    try {
+      const desc = extractMetaDesc(await h.getText('/projects/foul-play/'));
+      expect(desc).toContain('across RBY and VGC ladders, with rating history');
     } finally {
       await h.close();
     }
