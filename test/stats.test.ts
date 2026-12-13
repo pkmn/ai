@@ -2466,9 +2466,8 @@ describe('stats computation', () => {
       `).run(alpha);
       f.raw.prepare(`
         INSERT OR REPLACE INTO agent_ladder_stats (
-          ladder_id, agent_id, best_rank, max_elo, max_elo_se,
-          current_unbeaten_streak, max_unbeaten_streak
-        ) VALUES ('vgc2026', ?, 1, 1650, 20, 5, 5)
+          ladder_id, agent_id, best_rank, max_elo, max_elo_se
+        ) VALUES ('vgc2026', ?, 1, 1650, 20)
       `).run(f.alpha.id);
 
       f.db.rotateLadder({

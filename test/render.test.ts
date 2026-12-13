@@ -9169,9 +9169,8 @@ describe('context-aware profile ladder deep links', () => {
       d.db.prepare(`
         INSERT OR REPLACE INTO agent_ladder_stats (
           ladder_id, agent_id, best_rank, max_elo, max_elo_se,
-          current_win_streak, max_win_streak, current_unbeaten_streak, max_unbeaten_streak,
           top1_max_streak_seconds, top1_total_seconds
-        ) VALUES (?, ?, 1, 1680, 20, 7, 7, 9, 9, 86400, 86400)
+        ) VALUES (?, ?, 1, 1680, 20, 86400, 86400)
       `).run(rbyId, alpha.id);
       d.setLadderStatus(rbyId, 'archived', now - 3600);
       d.db.prepare("UPDATE ladders SET status = 'active' WHERE id = ?").run(newRby.id);

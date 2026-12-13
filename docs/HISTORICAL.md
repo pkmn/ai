@@ -130,7 +130,7 @@ Elo, GXE, adjacent LOS ($\ge 50\%$), and history charts strictly consistent:
 
 | Step | Target | Complexity | Time | Notes |
 | :--- | :--- | :---: | :---: | :--- |
-| 1. `W/L/T` & streaks | 2 `ladder_entries`, 2 `agent_ladder_stats`, 1 `pair_aggregates` | $O(1)$ | `< 0.03 ms` | In-place count & streak updates. |
+| 1. `W/L/T` & streaks | 2 `ladder_entries`, 1 `pair_aggregates` | $O(1)$ | `< 0.03 ms` | In-place count & streak updates. |
 | 2. Davidson MAP + Cholesky | $\le \binom{M}{2}$ pairs, $M \times M$ `Float64Array` | $O(M^2 + \tfrac{1}{6}M^3)$ | `~0.75 ms` | Warm-started: 3–5 Newton steps (`~0.15 ms`) + Cholesky inv (`~0.60 ms`). |
 | 3. Rank bounds | $B \le 85$ active families | $O(B^2)$ | `~0.04 ms` | 7,225 inline `normalCdf` checks over $\boldsymbol{\Sigma}$. |
 | 4. Peaks & Top-$K$ clocks | $M$ entries + $B$ stats | $O(M)$ | `~0.02 ms` | Adds $\Delta t$ to `top{1,10,100}_total_seconds` when ranked & `rankedCount > K` (`rank_current === 1` for Top-1, `rank_max <= K` for Top-10/100). |

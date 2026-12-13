@@ -29,12 +29,6 @@ CREATE TABLE IF NOT EXISTS agent_ladder_stats (
   -- Highest non-provisional GXE achieved by any version of this agent and timestamp.
   max_gxe REAL,
   max_gxe_at INTEGER,
-  -- Unused legacy cross-version win/loss streak columns (retained to avoid a migration; streaks
-  -- are computed per version from `ladder_entries`).
-  current_win_streak INTEGER NOT NULL DEFAULT 0,
-  current_loss_streak INTEGER NOT NULL DEFAULT 0,
-  max_win_streak INTEGER NOT NULL DEFAULT 0,
-  max_loss_streak INTEGER NOT NULL DEFAULT 0,
   -- Cross-version Top-1 / Top-10 / Top-100 reign clocks (in seconds) evaluated on the agent's
   -- highest-Elo non-provisional representative version at each match step.
   top1_entered_at INTEGER,
@@ -46,11 +40,5 @@ CREATE TABLE IF NOT EXISTS agent_ladder_stats (
   top100_entered_at INTEGER,
   top100_max_streak_seconds INTEGER NOT NULL DEFAULT 0,
   top100_total_seconds INTEGER NOT NULL DEFAULT 0,
-  -- Unused legacy cross-version unbeaten/winless streak columns (retained to avoid a migration;
-  -- streaks are computed per version from `ladder_entries`).
-  current_unbeaten_streak INTEGER NOT NULL DEFAULT 0,
-  current_winless_streak INTEGER NOT NULL DEFAULT 0,
-  max_unbeaten_streak INTEGER NOT NULL DEFAULT 0,
-  max_winless_streak INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (ladder_id, agent_id)
 );

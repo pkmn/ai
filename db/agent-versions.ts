@@ -2602,10 +2602,6 @@ export function wipeVersion(
             AND best_rank IS NULL
             AND max_elo IS NULL
             AND max_gxe IS NULL
-            AND max_win_streak = 0
-            AND max_loss_streak = 0
-            AND max_unbeaten_streak = 0
-            AND max_winless_streak = 0
             AND top1_total_seconds = 0
             AND top10_total_seconds = 0
             AND top100_total_seconds = 0
