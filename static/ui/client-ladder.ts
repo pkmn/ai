@@ -331,16 +331,21 @@ interface LadderHistoryPayload {
       }
 
       if (statsRoot) {
+        const formatPeakLine = (el: HTMLElement, shifted: number) => {
+          const ci = el.dataset.peakEloCi;
+          const ver = el.dataset.peakEloVer;
+          return `Peak Elo: ${shifted}${ci ? ` ±${ci}` : ''}${ver ? ` on ${ver}` : ''}`;
+        };
         statsRoot.querySelectorAll<HTMLElement>('td[data-peak-elo]').forEach(td => {
           const shifted = Math.round(Number(td.dataset.peakElo) + delta);
           td.dataset.val = String(shifted);
           const eloEl = td.querySelector('.elo-val');
           if (eloEl) eloEl.textContent = String(shifted);
+          td.setAttribute('title', formatPeakLine(td, shifted));
         });
         statsRoot.querySelectorAll<HTMLElement>('tr[data-peak-elo]').forEach(tr => {
           const shifted = Math.round(Number(tr.dataset.peakElo) + delta);
-          const ci = tr.dataset.peakEloCi;
-          const peakLine = `Peak Elo: ${shifted}${ci ? ` ±${ci}` : ''}`;
+          const peakLine = formatPeakLine(tr, shifted);
           const prevTitle = tr.getAttribute('title') ?? '';
           const nl = prevTitle.indexOf('\n');
           tr.setAttribute('title', nl >= 0 ? `${peakLine}${prevTitle.slice(nl)}` : peakLine);

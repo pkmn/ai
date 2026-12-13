@@ -69,17 +69,35 @@ export interface AgentRecordRow {
   best?: boolean;
   peakElo?: number;
   peakEloCi?: number;
+  peakEloVersion?: string;
   bestRank?: number;
+  bestRankVersion?: string;
+  bestRankLadder?: string;
   top1MaxSeconds: number;
   top1TotalSeconds: number;
   top1Live?: boolean;
   maxUnbeatenStreak: number;
   currentUnbeatenStreak: number;
+  maxUnbeatenVersion?: string;
+  maxUnbeatenLadder?: string;
   maxWinStreak: number;
+  maxWinVersion?: string;
+  maxWinLadder?: string;
   maxWinlessStreak: number;
+  maxWinlessVersion?: string;
+  maxWinlessLadder?: string;
   maxLossStreak: number;
+  maxLossVersion?: string;
+  maxLossLadder?: string;
   matches: number;
   tooltip?: string;
+}
+
+export function formatRecordVersionSuffix(version?: string, ladder?: string): string {
+  if (version && ladder) return ` on ${version} (${ladder})`;
+  if (version) return ` on ${version}`;
+  if (ladder) return ` (${ladder})`;
+  return '';
 }
 
 export interface ArenaStatsPayload {
@@ -795,6 +813,14 @@ export function renderAgentRecordRowsNode(opts: {
     <>
       {sorted.map(r => {
         const isRetired = r.active === false;
+        const peakEloTitle = r.peakElo !== undefined
+          ? `Peak Elo: ${r.peakElo}${r.peakEloCi !== undefined ? ` ±${r.peakEloCi}` : ''}` +
+            formatRecordVersionSuffix(r.peakEloVersion)
+          : 'Peak Elo: Provisional';
+        const bestRankTitle = r.bestRank !== undefined
+          ? `Best rank: #${r.bestRank}` +
+            formatRecordVersionSuffix(r.bestRankVersion, r.bestRankLadder)
+          : undefined;
         const reignTitle = r.top1MaxSeconds > 0
           ? `Longest continuous #1 reign: ${formatReignDuration(r.top1MaxSeconds)}` +
             `${r.top1Live ? ' (ongoing)' : ''} · ` +
@@ -802,13 +828,26 @@ export function renderAgentRecordRowsNode(opts: {
           : undefined;
         const unbeatenLive = r.maxUnbeatenStreak > 0 &&
           r.currentUnbeatenStreak === r.maxUnbeatenStreak;
+        const unbeatenSuffix = formatRecordVersionSuffix(r.maxUnbeatenVersion, r.maxUnbeatenLadder);
         const unbeatenTitle = r.maxUnbeatenStreak > 0
           ? unbeatenLive
-            ? `Longest unbeaten streak: ${r.maxUnbeatenStreak} (ongoing)`
+            ? `Longest unbeaten streak: ${r.maxUnbeatenStreak}${unbeatenSuffix} (ongoing)`
             : r.currentUnbeatenStreak > 0
-              ? `Longest unbeaten streak: ${r.maxUnbeatenStreak} · ` +
+              ? `Longest unbeaten streak: ${r.maxUnbeatenStreak}${unbeatenSuffix} · ` +
                 `Current: ${r.currentUnbeatenStreak}`
-              : `Longest unbeaten streak: ${r.maxUnbeatenStreak}`
+              : `Longest unbeaten streak: ${r.maxUnbeatenStreak}${unbeatenSuffix}`
+          : undefined;
+        const winlessTitle = r.maxWinlessStreak > 0
+          ? `Longest winless streak: ${r.maxWinlessStreak}` +
+            formatRecordVersionSuffix(r.maxWinlessVersion, r.maxWinlessLadder)
+          : undefined;
+        const winTitle = r.maxWinStreak > 0
+          ? `Longest win streak: ${r.maxWinStreak}` +
+            formatRecordVersionSuffix(r.maxWinVersion, r.maxWinLadder)
+          : undefined;
+        const lossTitle = r.maxLossStreak > 0
+          ? `Longest loss streak: ${r.maxLossStreak}` +
+            formatRecordVersionSuffix(r.maxLossVersion, r.maxLossLadder)
           : undefined;
         return (
           <tr
@@ -818,6 +857,7 @@ export function renderAgentRecordRowsNode(opts: {
             data-retired={isRetired ? 'true' : undefined}
             data-peak-elo={r.peakElo !== undefined ? String(r.peakElo) : undefined}
             data-peak-elo-ci={r.peakEloCi !== undefined ? String(r.peakEloCi) : undefined}
+            data-peak-elo-ver={r.peakEloVersion}
             title={r.tooltip}
           >
             <td data-val={r.name.toLowerCase()}>
@@ -840,6 +880,9 @@ export function renderAgentRecordRowsNode(opts: {
               className='num'
               data-val={r.peakElo !== undefined ? String(r.peakElo) : ''}
               data-peak-elo={r.peakElo !== undefined ? String(r.peakElo) : undefined}
+              data-peak-elo-ci={r.peakEloCi !== undefined ? String(r.peakEloCi) : undefined}
+              data-peak-elo-ver={r.peakEloVersion}
+              title={peakEloTitle}
             >
               {r.peakElo !== undefined ? (
                 <>
@@ -855,6 +898,7 @@ export function renderAgentRecordRowsNode(opts: {
             <td
               className='num records-hide-sm'
               data-val={r.bestRank !== undefined ? String(r.bestRank) : ''}
+              title={bestRankTitle}
             >
               {r.bestRank !== undefined ? `#${r.bestRank}` : <span className='muted'>—</span>}
             </td>
@@ -886,13 +930,21 @@ export function renderAgentRecordRowsNode(opts: {
                 <span className='muted'>—</span>
               )}
             </td>
-            <td className='num records-hide-sm muted' data-val={String(r.maxWinlessStreak)}>
+            <td
+              className='num records-hide-sm muted'
+              data-val={String(r.maxWinlessStreak)}
+              title={winlessTitle}
+            >
               {r.maxWinlessStreak > 0 ? r.maxWinlessStreak : '—'}
             </td>
-            <td className='num' data-val={String(r.maxWinStreak)}>
+            <td className='num' data-val={String(r.maxWinStreak)} title={winTitle}>
               {r.maxWinStreak > 0 ? r.maxWinStreak : <span className='muted'>—</span>}
             </td>
-            <td className='num records-hide-sm muted' data-val={String(r.maxLossStreak)}>
+            <td
+              className='num records-hide-sm muted'
+              data-val={String(r.maxLossStreak)}
+              title={lossTitle}
+            >
               {r.maxLossStreak > 0 ? r.maxLossStreak : '—'}
             </td>
             {includeMatches && (

@@ -126,6 +126,10 @@ export interface LeaderboardEntryView {
   currentWinlessStreak: number;
   maxUnbeatenStreak: number;
   maxWinlessStreak: number;
+  bestRank?: number;
+  bestRankAt?: number;
+  maxElo?: number;
+  maxEloSe?: number;
   rankedAt?: number;
 }
 
@@ -761,6 +765,10 @@ export function getLeaderboardEntries(
       le.current_winless_streak,
       le.max_unbeaten_streak,
       le.max_winless_streak,
+      le.best_rank,
+      le.best_rank_at,
+      le.max_elo,
+      le.max_elo_se,
       le.ranked_at
     FROM ladder_entries le
     JOIN agent_versions av ON av.id = le.version_id
@@ -805,6 +813,10 @@ export function getLeaderboardEntries(
     currentWinlessStreak: r.current_winless_streak as number,
     maxUnbeatenStreak: r.max_unbeaten_streak as number,
     maxWinlessStreak: r.max_winless_streak as number,
+    bestRank: (r.best_rank as number | null) ?? undefined,
+    bestRankAt: (r.best_rank_at as number | null) ?? undefined,
+    maxElo: (r.max_elo as number | null) ?? undefined,
+    maxEloSe: (r.max_elo_se as number | null) ?? undefined,
     rankedAt: (r.ranked_at as number | null) ?? undefined,
   }));
 }

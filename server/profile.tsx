@@ -141,9 +141,25 @@ function buildReignRowsHtml(
   );
 }
 
-function buildStreaksRowsHtml(s: render.StreakDisplayInput): string {
+interface StreakCellVersions {
+  currentUnbeaten?: string;
+  currentWinless?: string;
+  currentWin?: string;
+  currentLoss?: string;
+  maxUnbeaten?: string;
+  maxWinless?: string;
+  maxWin?: string;
+  maxLoss?: string;
+}
+
+function buildStreaksRowsHtml(
+  s: render.StreakDisplayInput,
+  versions?: StreakCellVersions
+): string {
   if (s.matches <= 0) return '';
   const tip = render.formatStreakTooltip(s);
+  const cellTip = (label: string, value: number, version?: string) =>
+    value > 0 && version ? `${label}: ${value} on ${version}` : undefined;
   const curW: util.Child = s.currentWinStreak >= 3
     ? <span className='yes'>{s.currentWinStreak}</span>
     : s.currentWinStreak > 0
@@ -172,17 +188,61 @@ function buildStreaksRowsHtml(s: render.StreakDisplayInput): string {
     <>
       <tr title={tip}>
         <td><strong>Current</strong></td>
-        <td className='num'>{curU}</td>
-        <td className='num'>{curN}</td>
-        <td className='num'>{curW}</td>
-        <td className='num'>{curL}</td>
+        <td
+          className='num'
+          title={showCurU
+            ? cellTip('Current unbeaten streak', s.currentUnbeatenStreak, versions?.currentUnbeaten)
+            : undefined}
+        >
+          {curU}
+        </td>
+        <td
+          className='num'
+          title={showCurN
+            ? cellTip('Current winless streak', s.currentWinlessStreak, versions?.currentWinless)
+            : undefined}
+        >
+          {curN}
+        </td>
+        <td
+          className='num'
+          title={cellTip('Current win streak', s.currentWinStreak, versions?.currentWin)}
+        >
+          {curW}
+        </td>
+        <td
+          className='num'
+          title={cellTip('Current loss streak', s.currentLossStreak, versions?.currentLoss)}
+        >
+          {curL}
+        </td>
       </tr>
       <tr title={tip}>
         <td><strong>Longest</strong></td>
-        <td className='num'>{s.maxUnbeatenStreak}</td>
-        <td className='num'>{s.maxWinlessStreak}</td>
-        <td className='num'>{s.maxWinStreak}</td>
-        <td className='num'>{s.maxLossStreak}</td>
+        <td
+          className='num'
+          title={cellTip('Longest unbeaten streak', s.maxUnbeatenStreak, versions?.maxUnbeaten)}
+        >
+          {s.maxUnbeatenStreak}
+        </td>
+        <td
+          className='num'
+          title={cellTip('Longest winless streak', s.maxWinlessStreak, versions?.maxWinless)}
+        >
+          {s.maxWinlessStreak}
+        </td>
+        <td
+          className='num'
+          title={cellTip('Longest win streak', s.maxWinStreak, versions?.maxWin)}
+        >
+          {s.maxWinStreak}
+        </td>
+        <td
+          className='num'
+          title={cellTip('Longest loss streak', s.maxLossStreak, versions?.maxLoss)}
+        >
+          {s.maxLossStreak}
+        </td>
       </tr>
     </>
   );
@@ -426,6 +486,7 @@ function projectionKey(ladderId: string, versionId: number): string {
 
 function buildAllVersionsDynamicStats(
   entries: db.AgentLadderProfileEntry[],
+  liveEntries: readonly db.AgentLadderProfileEntry[],
   familyStats: db.AgentLadderStatsRow | undefined,
   adjacentLos: ReadonlyMap<number, number>,
   ladder: LadderLink,
@@ -487,20 +548,30 @@ function buildAllVersionsDynamicStats(
     });
   }
 
-  let streak = base.streak;
-  if (familyStats) {
-    streak = buildStreaksRowsHtml({
+  const bestStreaks = arenaStats.summarizeBestVersionStreaks(entries, liveEntries);
+  const streak = buildStreaksRowsHtml(
+    {
       matches: totalPlayed,
-      currentWinStreak: familyStats.currentWinStreak,
-      currentLossStreak: familyStats.currentLossStreak,
-      maxWinStreak: familyStats.maxWinStreak,
-      maxLossStreak: familyStats.maxLossStreak,
-      currentUnbeatenStreak: familyStats.currentUnbeatenStreak,
-      currentWinlessStreak: familyStats.currentWinlessStreak,
-      maxUnbeatenStreak: familyStats.maxUnbeatenStreak,
-      maxWinlessStreak: familyStats.maxWinlessStreak,
-    });
-  }
+      currentWinStreak: bestStreaks.currentWin.value,
+      currentLossStreak: bestStreaks.currentLoss.value,
+      maxWinStreak: bestStreaks.maxWin.value,
+      maxLossStreak: bestStreaks.maxLoss.value,
+      currentUnbeatenStreak: bestStreaks.currentUnbeaten.value,
+      currentWinlessStreak: bestStreaks.currentWinless.value,
+      maxUnbeatenStreak: bestStreaks.maxUnbeaten.value,
+      maxWinlessStreak: bestStreaks.maxWinless.value,
+    },
+    {
+      currentUnbeaten: bestStreaks.currentUnbeaten.version,
+      currentWinless: bestStreaks.currentWinless.version,
+      currentWin: bestStreaks.currentWin.version,
+      currentLoss: bestStreaks.currentLoss.version,
+      maxUnbeaten: bestStreaks.maxUnbeaten.version,
+      maxWinless: bestStreaks.maxWinless.version,
+      maxWin: bestStreaks.maxWin.version,
+      maxLoss: bestStreaks.maxLoss.version,
+    }
+  );
 
   return {
     rank: base.rank,
@@ -1877,6 +1948,10 @@ export function buildAgentProfileDocument(opts: {
     const recentMatches = arena.enrichMatchViews(
       publicDir, db, db.getRecentMatchesForAgentOnLadder(agent.id, l.id)
     );
+    const liveEntries = l.status === 'archived'
+      ? []
+      : agentEntries.filter(e => e.role !== 'retired');
+    const bestStreaks = arenaStats.summarizeBestVersionStreaks(agentEntries, liveEntries);
     const statsJson = familyStats
       ? {
         bestRank: familyStats.bestRank,
@@ -1893,14 +1968,18 @@ export function buildAgentProfileDocument(opts: {
           ? Math.round(familyStats.maxGxe * 10) / 10
           : undefined,
         maxGxeAt: familyStats.maxGxeAt,
-        currentWinStreak: familyStats.currentWinStreak,
-        currentLossStreak: familyStats.currentLossStreak,
-        maxWinStreak: familyStats.maxWinStreak,
-        maxLossStreak: familyStats.maxLossStreak,
-        currentUnbeatenStreak: familyStats.currentUnbeatenStreak,
-        currentWinlessStreak: familyStats.currentWinlessStreak,
-        maxUnbeatenStreak: familyStats.maxUnbeatenStreak,
-        maxWinlessStreak: familyStats.maxWinlessStreak,
+        currentWinStreak: bestStreaks.currentWin.value,
+        currentLossStreak: bestStreaks.currentLoss.value,
+        maxWinStreak: bestStreaks.maxWin.value,
+        maxWinVersion: bestStreaks.maxWin.version,
+        maxLossStreak: bestStreaks.maxLoss.value,
+        maxLossVersion: bestStreaks.maxLoss.version,
+        currentUnbeatenStreak: bestStreaks.currentUnbeaten.value,
+        currentWinlessStreak: bestStreaks.currentWinless.value,
+        maxUnbeatenStreak: bestStreaks.maxUnbeaten.value,
+        maxUnbeatenVersion: bestStreaks.maxUnbeaten.version,
+        maxWinlessStreak: bestStreaks.maxWinless.value,
+        maxWinlessVersion: bestStreaks.maxWinless.version,
         reign: {
           top1: {
             enteredAt: familyStats.top1EnteredAt,
@@ -2244,9 +2323,13 @@ function buildLadderProfileBundle(opts: {
     nowSeconds: nowSec,
   });
 
+  const liveEntries = l.status === 'archived'
+    ? []
+    : agentEntries.filter(e => e.role !== 'retired');
   const vstats: Record<string, VersionDynamicStats> = {
     all: buildAllVersionsDynamicStats(
       agentEntries,
+      liveEntries,
       familyStats,
       adjacentLos,
       ladderLink,
@@ -2676,9 +2759,13 @@ function buildSlotProfileBundle(opts: {
     nowSeconds: nowSec,
   });
 
+  const liveEntries = currentSeason.ladder.status === 'archived'
+    ? []
+    : currentSeason.agentEntries.filter(e => e.role !== 'retired');
   const vstats: Record<string, VersionDynamicStats> = {
     all: buildAllVersionsDynamicStats(
       allAgentEntries,
+      liveEntries,
       mergedFamilyStats,
       primaryAdjacentLos,
       ladderLink,

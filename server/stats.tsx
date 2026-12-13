@@ -1663,6 +1663,141 @@ function computeMatchRecords(opts: {
   return out;
 }
 
+export interface VersionStreakEntry {
+  versionId: number;
+  version: string;
+  submittedAt: number;
+  role: 'champion' | 'challenger' | 'retired';
+  matches: number;
+  currentWinStreak: number;
+  currentLossStreak: number;
+  maxWinStreak: number;
+  maxLossStreak: number;
+  currentUnbeatenStreak: number;
+  currentWinlessStreak: number;
+  maxUnbeatenStreak: number;
+  maxWinlessStreak: number;
+}
+
+export interface BestVersionStreak {
+  value: number;
+  version?: string;
+}
+
+export interface BestVersionStreaks {
+  maxUnbeaten: BestVersionStreak & {live: number};
+  maxWinless: BestVersionStreak;
+  maxWin: BestVersionStreak;
+  maxLoss: BestVersionStreak;
+  currentUnbeaten: BestVersionStreak;
+  currentWinless: BestVersionStreak;
+  currentWin: BestVersionStreak;
+  currentLoss: BestVersionStreak;
+}
+
+function pickBestStreak(
+  entries: readonly VersionStreakEntry[],
+  getValue: (e: VersionStreakEntry) => number,
+  getLive?: (e: VersionStreakEntry) => number
+): BestVersionStreak & {live: number} {
+  let bestValue = 0;
+  let bestLive = 0;
+  let best: VersionStreakEntry | undefined;
+  for (const e of entries) {
+    const value = getValue(e);
+    if (value <= 0) continue;
+    const live = getLive ? getLive(e) : 0;
+    const isOngoing = live === value;
+    const bestOngoing = best !== undefined && bestLive === bestValue;
+    const better =
+      !best ||
+      value > bestValue ||
+      (value === bestValue && (
+        (isOngoing && !bestOngoing) ||
+        (isOngoing === bestOngoing && (
+          live > bestLive ||
+          (live === bestLive && (
+            e.submittedAt > best.submittedAt ||
+            (e.submittedAt === best.submittedAt && e.versionId > best.versionId)
+          ))
+        ))
+      ));
+    if (better) {
+      bestValue = value;
+      bestLive = live;
+      best = e;
+    }
+  }
+  return {value: bestValue, live: bestLive, version: best?.version};
+}
+
+// Each streak column picks its own best single version (including blind intra-project matches) so
+// project summaries match individual version logs instead of merging versions into one timeline.
+export function summarizeBestVersionStreaks(
+  entries: readonly VersionStreakEntry[],
+  liveEntries: readonly VersionStreakEntry[] = entries
+): BestVersionStreaks {
+  const liveSet = new Set(liveEntries);
+  const stripLive = ({value, version}: BestVersionStreak & {live: number}): BestVersionStreak => ({
+    value,
+    version,
+  });
+  return {
+    maxUnbeaten: pickBestStreak(
+      entries,
+      e => e.maxUnbeatenStreak,
+      e => (liveSet.has(e) ? e.currentUnbeatenStreak : 0)
+    ),
+    maxWinless: stripLive(pickBestStreak(entries, e => e.maxWinlessStreak)),
+    maxWin: stripLive(pickBestStreak(entries, e => e.maxWinStreak)),
+    maxLoss: stripLive(pickBestStreak(entries, e => e.maxLossStreak)),
+    currentUnbeaten: stripLive(pickBestStreak(liveEntries, e => e.currentUnbeatenStreak)),
+    currentWinless: stripLive(pickBestStreak(liveEntries, e => e.currentWinlessStreak)),
+    currentWin: stripLive(pickBestStreak(liveEntries, e => e.currentWinStreak)),
+    currentLoss: stripLive(pickBestStreak(liveEntries, e => e.currentLossStreak)),
+  };
+}
+
+function formatAgentRecordTooltip(
+  row: statsUi.AgentRecordRow,
+  opts: {
+    includeBestRank: boolean;
+    includeProvisional: boolean;
+    includeReignTotal: boolean;
+    reignOther?: string;
+  }
+): string {
+  const ver = statsUi.formatRecordVersionSuffix;
+  const unbeatenLive = row.maxUnbeatenStreak > 0 &&
+    row.currentUnbeatenStreak === row.maxUnbeatenStreak;
+  const parts = [
+    row.peakElo !== undefined
+      ? `Peak Elo: ${row.peakElo}${row.peakEloCi !== undefined ? ` ±${row.peakEloCi}` : ''}` +
+        ver(row.peakEloVersion)
+      : opts.includeProvisional ? 'Peak Elo: Provisional' : undefined,
+    opts.includeBestRank && row.bestRank !== undefined
+      ? `Best Rank: #${row.bestRank}${ver(row.bestRankVersion, row.bestRankLadder)}`
+      : undefined,
+    row.top1MaxSeconds > 0
+      ? `Longest #1 Reign: ${statsUi.formatReignDuration(row.top1MaxSeconds)}` +
+        `${row.top1Live ? ' (ongoing)' : ''}${opts.reignOther ?? ''}` +
+        (opts.includeReignTotal && row.top1TotalSeconds > row.top1MaxSeconds
+          ? ` (${statsUi.formatReignDuration(row.top1TotalSeconds)} total)`
+          : '')
+      : undefined,
+    `Longest streaks: ${row.maxUnbeatenStreak} unbeaten` +
+      `${row.maxUnbeatenStreak > 0 ? ver(row.maxUnbeatenVersion, row.maxUnbeatenLadder) : ''}` +
+      `${unbeatenLive ? ' (ongoing)' : ''} / ` +
+      `${row.maxWinlessStreak} winless` +
+      `${row.maxWinlessStreak > 0 ? ver(row.maxWinlessVersion, row.maxWinlessLadder) : ''} / ` +
+      `${row.maxWinStreak}W` +
+      `${row.maxWinStreak > 0 ? ver(row.maxWinVersion, row.maxWinLadder) : ''} / ` +
+      `${row.maxLossStreak}L` +
+      `${row.maxLossStreak > 0 ? ver(row.maxLossVersion, row.maxLossLadder) : ''}`,
+  ].filter((x): x is string => Boolean(x));
+  return parts.join('\n');
+}
+
 function computeLadderAgentRecords(opts: {
   ladder: db.LadderRow;
   entries: readonly db.LeaderboardEntryView[];
@@ -1682,6 +1817,7 @@ function computeLadderAgentRecords(opts: {
     slug: string;
     name: string;
     matches: number;
+    entries: db.LeaderboardEntryView[];
   }>();
   for (const e of entries) {
     const cur = byAgent.get(e.agentId);
@@ -1690,9 +1826,11 @@ function computeLadderAgentRecords(opts: {
         slug: e.agentSlug,
         name: e.agentName,
         matches: e.matches,
+        entries: [e],
       });
     } else {
       cur.matches += e.matches;
+      cur.entries.push(e);
     }
   }
 
@@ -1700,36 +1838,46 @@ function computeLadderAgentRecords(opts: {
   for (const [agentId, info] of byAgent) {
     const fam = familyStatsMap.get(agentId);
     if (info.matches <= 0 && !fam) continue;
+    let bestElo: db.LeaderboardEntryView | undefined;
+    let bestRankEntry: db.LeaderboardEntryView | undefined;
+    for (const e of info.entries) {
+      if (
+        e.maxElo !== undefined &&
+        (!bestElo ||
+          e.maxElo > bestElo.maxElo! ||
+          (e.maxElo === bestElo.maxElo && (
+            e.submittedAt < bestElo.submittedAt ||
+            (e.submittedAt === bestElo.submittedAt && e.versionId < bestElo.versionId)
+          )))
+      ) {
+        bestElo = e;
+      }
+      if (
+        e.bestRank !== undefined &&
+        (!bestRankEntry ||
+          e.bestRank < bestRankEntry.bestRank! ||
+          (e.bestRank === bestRankEntry.bestRank && (
+            (e.bestRankAt ?? Infinity) < (bestRankEntry.bestRankAt ?? Infinity) ||
+            ((e.bestRankAt ?? Infinity) === (bestRankEntry.bestRankAt ?? Infinity) && (
+              e.submittedAt < bestRankEntry.submittedAt ||
+              (e.submittedAt === bestRankEntry.submittedAt && e.versionId < bestRankEntry.versionId)
+            ))
+          )))
+      ) {
+        bestRankEntry = e;
+      }
+    }
+    const liveEntries = ladder.status === 'archived'
+      ? []
+      : info.entries.filter(e => e.role !== 'retired');
+    const streaks = summarizeBestVersionStreaks(info.entries, liveEntries);
     const curTop1 = fam?.top1EnteredAt !== undefined
       ? Math.max(0, nowSeconds - fam.top1EnteredAt)
       : 0;
     const top1MaxSeconds = Math.max(fam?.top1MaxStreakSeconds ?? 0, curTop1);
     const top1TotalSeconds = Math.max(fam?.top1TotalSeconds ?? 0, top1MaxSeconds);
     const top1Live = curTop1 > 0 && curTop1 >= (fam?.top1MaxStreakSeconds ?? 0);
-    const peakElo = fam?.maxElo !== undefined ? Math.round(fam.maxElo) : undefined;
-    const peakEloCi = fam?.maxEloSe !== undefined ? Math.round(1.96 * fam.maxEloSe) : undefined;
-    const maxUnbeatenStreak = fam?.maxUnbeatenStreak ?? 0;
-    const currentUnbeatenStreak = ladder.status === 'archived'
-      ? 0
-      : (fam?.currentUnbeatenStreak ?? 0);
-    const maxWinStreak = fam?.maxWinStreak ?? 0;
-    const maxWinlessStreak = fam?.maxWinlessStreak ?? 0;
-    const maxLossStreak = fam?.maxLossStreak ?? 0;
-    const unbeatenLive = maxUnbeatenStreak > 0 && currentUnbeatenStreak === maxUnbeatenStreak;
-    const tooltipParts = [
-      peakElo !== undefined
-        ? `Peak Elo: ${peakElo}${peakEloCi !== undefined ? ` ±${peakEloCi}` : ''}`
-        : 'Peak Elo: Provisional',
-      fam?.bestRank !== undefined ? `Best Rank: #${fam.bestRank}` : undefined,
-      top1MaxSeconds > 0
-        ? `Longest #1 Reign: ${statsUi.formatReignDuration(top1MaxSeconds)}` +
-          `${top1Live ? ' (ongoing)' : ''}`
-        : undefined,
-      `Longest streaks: ${maxUnbeatenStreak} unbeaten${unbeatenLive ? ' (ongoing)' : ''} / ` +
-        `${maxWinlessStreak} winless / ${maxWinStreak}W / ${maxLossStreak}L`,
-    ].filter((x): x is string => Boolean(x));
-
-    rows.push({
+    const row: statsUi.AgentRecordRow = {
       agentId,
       slug: info.slug,
       name: info.name,
@@ -1738,20 +1886,31 @@ function computeLadderAgentRecords(opts: {
       ladderName: ladder.name,
       active: activeAgents.has(agentId),
       best: bestAgents.has(agentId),
-      peakElo,
-      peakEloCi,
-      bestRank: fam?.bestRank,
+      peakElo: bestElo ? Math.round(bestElo.maxElo!) : undefined,
+      peakEloCi: bestElo?.maxEloSe !== undefined ? Math.round(1.96 * bestElo.maxEloSe) : undefined,
+      peakEloVersion: bestElo?.version,
+      bestRank: bestRankEntry?.bestRank,
+      bestRankVersion: bestRankEntry?.version,
       top1MaxSeconds,
       top1TotalSeconds,
       top1Live,
-      maxUnbeatenStreak,
-      currentUnbeatenStreak,
-      maxWinStreak,
-      maxWinlessStreak,
-      maxLossStreak,
+      maxUnbeatenStreak: streaks.maxUnbeaten.value,
+      currentUnbeatenStreak: streaks.maxUnbeaten.live,
+      maxUnbeatenVersion: streaks.maxUnbeaten.version,
+      maxWinStreak: streaks.maxWin.value,
+      maxWinVersion: streaks.maxWin.version,
+      maxWinlessStreak: streaks.maxWinless.value,
+      maxWinlessVersion: streaks.maxWinless.version,
+      maxLossStreak: streaks.maxLoss.value,
+      maxLossVersion: streaks.maxLoss.version,
       matches: info.matches,
-      tooltip: tooltipParts.join('\n'),
+    };
+    row.tooltip = formatAgentRecordTooltip(row, {
+      includeBestRank: true,
+      includeProvisional: true,
+      includeReignTotal: false,
     });
+    rows.push(row);
   }
 
   return rows.sort(
@@ -1789,12 +1948,14 @@ function mergeSlotAgentRecords(opts: {
         ) {
           existing.peakElo = r.peakElo;
           existing.peakEloCi = r.peakEloCi;
+          existing.peakEloVersion = r.peakEloVersion;
         }
         if (
           r.bestRank !== undefined &&
           (existing.bestRank === undefined || r.bestRank < existing.bestRank)
         ) {
           existing.bestRank = r.bestRank;
+          existing.bestRankVersion = r.bestRankVersion;
         }
         existing.top1TotalSeconds += r.top1TotalSeconds;
         if (
@@ -1804,45 +1965,38 @@ function mergeSlotAgentRecords(opts: {
           existing.top1MaxSeconds = r.top1MaxSeconds;
           existing.top1Live = r.top1Live;
         }
-        if (r.maxUnbeatenStreak > existing.maxUnbeatenStreak) {
+        if (
+          r.maxUnbeatenStreak > existing.maxUnbeatenStreak ||
+          (r.maxUnbeatenStreak === existing.maxUnbeatenStreak &&
+            r.currentUnbeatenStreak > existing.currentUnbeatenStreak)
+        ) {
           existing.maxUnbeatenStreak = r.maxUnbeatenStreak;
           existing.currentUnbeatenStreak = r.currentUnbeatenStreak;
-        } else if (
-          r.maxUnbeatenStreak === existing.maxUnbeatenStreak &&
-          r.currentUnbeatenStreak > existing.currentUnbeatenStreak
-        ) {
-          existing.currentUnbeatenStreak = r.currentUnbeatenStreak;
+          existing.maxUnbeatenVersion = r.maxUnbeatenVersion;
         }
-        if (r.maxWinStreak > existing.maxWinStreak) existing.maxWinStreak = r.maxWinStreak;
+        if (r.maxWinStreak > existing.maxWinStreak) {
+          existing.maxWinStreak = r.maxWinStreak;
+          existing.maxWinVersion = r.maxWinVersion;
+        }
         if (r.maxWinlessStreak > existing.maxWinlessStreak) {
           existing.maxWinlessStreak = r.maxWinlessStreak;
+          existing.maxWinlessVersion = r.maxWinlessVersion;
         }
-        if (r.maxLossStreak > existing.maxLossStreak) existing.maxLossStreak = r.maxLossStreak;
+        if (r.maxLossStreak > existing.maxLossStreak) {
+          existing.maxLossStreak = r.maxLossStreak;
+          existing.maxLossVersion = r.maxLossVersion;
+        }
         existing.matches += r.matches;
       }
     }
   }
   const out: statsUi.AgentRecordRow[] = [];
   for (const row of byAgent.values()) {
-    const unbeatenLive = row.maxUnbeatenStreak > 0 &&
-      row.currentUnbeatenStreak === row.maxUnbeatenStreak;
-    const tooltipParts = [
-      row.peakElo !== undefined
-        ? `Peak Elo: ${row.peakElo}${row.peakEloCi !== undefined ? ` ±${row.peakEloCi}` : ''}`
-        : 'Peak Elo: Provisional',
-      row.bestRank !== undefined ? `Best Rank: #${row.bestRank}` : undefined,
-      row.top1MaxSeconds > 0
-        ? `Longest #1 Reign: ${statsUi.formatReignDuration(row.top1MaxSeconds)}` +
-          `${row.top1Live ? ' (ongoing)' : ''}` +
-          (row.top1TotalSeconds > row.top1MaxSeconds
-            ? ` (${statsUi.formatReignDuration(row.top1TotalSeconds)} total)`
-            : '')
-        : undefined,
-      `Longest streaks: ${row.maxUnbeatenStreak} unbeaten` +
-        `${unbeatenLive ? ' (ongoing)' : ''} / ` +
-        `${row.maxWinlessStreak} winless / ${row.maxWinStreak}W / ${row.maxLossStreak}L`,
-    ].filter((x): x is string => Boolean(x));
-    row.tooltip = tooltipParts.join('\n');
+    row.tooltip = formatAgentRecordTooltip(row, {
+      includeBestRank: true,
+      includeProvisional: true,
+      includeReignTotal: true,
+    });
     out.push(row);
   }
   return out.sort(
@@ -1860,7 +2014,11 @@ function aggregateArenaAgentRecords(
 ): statsUi.AgentRecordRow[] {
   const byAgent = new Map<number, {
     row: statsUi.AgentRecordRow;
+    bestRankLadder?: string;
     unbeatenLadder?: string;
+    winLadder?: string;
+    winlessLadder?: string;
+    lossLadder?: string;
     reignLadder?: string;
   }>();
   for (const {ladder, rows} of perLadder) {
@@ -1876,7 +2034,11 @@ function aggregateArenaAgentRecords(
             ladderSlot: ladder.slot,
             ladderName: slotLabel,
           },
+          bestRankLadder: r.bestRank !== undefined ? slotLabel : undefined,
           unbeatenLadder: r.maxUnbeatenStreak > 0 ? slotLabel : undefined,
+          winLadder: r.maxWinStreak > 0 ? slotLabel : undefined,
+          winlessLadder: r.maxWinlessStreak > 0 ? slotLabel : undefined,
+          lossLadder: r.maxLossStreak > 0 ? slotLabel : undefined,
           reignLadder: r.top1MaxSeconds > 0 ? slotLabel : undefined,
         });
       } else {
@@ -1884,11 +2046,14 @@ function aggregateArenaAgentRecords(
         if (r.peakElo !== undefined && (cur.peakElo === undefined || r.peakElo > cur.peakElo)) {
           cur.peakElo = r.peakElo;
           cur.peakEloCi = r.peakEloCi;
+          cur.peakEloVersion = r.peakEloVersion;
           cur.ladderSlot = ladder.slot;
           cur.ladderName = slotLabel;
         }
         if (r.bestRank !== undefined && (cur.bestRank === undefined || r.bestRank < cur.bestRank)) {
           cur.bestRank = r.bestRank;
+          cur.bestRankVersion = r.bestRankVersion;
+          existing.bestRankLadder = slotLabel;
         }
         if (
           r.top1MaxSeconds > cur.top1MaxSeconds ||
@@ -1899,39 +2064,53 @@ function aggregateArenaAgentRecords(
           cur.top1Live = r.top1Live;
           existing.reignLadder = slotLabel;
         }
-        if (r.maxUnbeatenStreak > cur.maxUnbeatenStreak) {
+        if (
+          r.maxUnbeatenStreak > cur.maxUnbeatenStreak ||
+          (r.maxUnbeatenStreak === cur.maxUnbeatenStreak &&
+            r.currentUnbeatenStreak > cur.currentUnbeatenStreak)
+        ) {
           cur.maxUnbeatenStreak = r.maxUnbeatenStreak;
           cur.currentUnbeatenStreak = r.currentUnbeatenStreak;
+          cur.maxUnbeatenVersion = r.maxUnbeatenVersion;
           existing.unbeatenLadder = slotLabel;
         }
-        if (r.maxWinStreak > cur.maxWinStreak) cur.maxWinStreak = r.maxWinStreak;
-        if (r.maxWinlessStreak > cur.maxWinlessStreak) cur.maxWinlessStreak = r.maxWinlessStreak;
-        if (r.maxLossStreak > cur.maxLossStreak) cur.maxLossStreak = r.maxLossStreak;
+        if (r.maxWinStreak > cur.maxWinStreak) {
+          cur.maxWinStreak = r.maxWinStreak;
+          cur.maxWinVersion = r.maxWinVersion;
+          existing.winLadder = slotLabel;
+        }
+        if (r.maxWinlessStreak > cur.maxWinlessStreak) {
+          cur.maxWinlessStreak = r.maxWinlessStreak;
+          cur.maxWinlessVersion = r.maxWinlessVersion;
+          existing.winlessLadder = slotLabel;
+        }
+        if (r.maxLossStreak > cur.maxLossStreak) {
+          cur.maxLossStreak = r.maxLossStreak;
+          cur.maxLossVersion = r.maxLossVersion;
+          existing.lossLadder = slotLabel;
+        }
         cur.matches += r.matches;
       }
     }
   }
   const out: statsUi.AgentRecordRow[] = [];
-  for (const {row, unbeatenLadder, reignLadder} of byAgent.values()) {
-    const reignOther = reignLadder && reignLadder !== row.ladderName ? ` (${reignLadder})` : '';
-    const unbeatenOther = unbeatenLadder && unbeatenLadder !== row.ladderName
-      ? ` (${unbeatenLadder})`
+  for (const entry of byAgent.values()) {
+    const {row} = entry;
+    const otherLadder = (slot?: string) => (slot && slot !== row.ladderName ? slot : undefined);
+    row.bestRankLadder = otherLadder(entry.bestRankLadder);
+    row.maxUnbeatenLadder = otherLadder(entry.unbeatenLadder);
+    row.maxWinLadder = otherLadder(entry.winLadder);
+    row.maxWinlessLadder = otherLadder(entry.winlessLadder);
+    row.maxLossLadder = otherLadder(entry.lossLadder);
+    const reignOther = entry.reignLadder && entry.reignLadder !== row.ladderName
+      ? ` (${entry.reignLadder})`
       : '';
-    const unbeatenLive = row.maxUnbeatenStreak > 0 &&
-      row.currentUnbeatenStreak === row.maxUnbeatenStreak;
-    const parts = [
-      row.peakElo !== undefined
-        ? `Peak Elo: ${row.peakElo}${row.peakEloCi !== undefined ? ` ±${row.peakEloCi}` : ''}`
-        : undefined,
-      row.top1MaxSeconds > 0
-        ? `Longest #1 Reign: ${statsUi.formatReignDuration(row.top1MaxSeconds)}` +
-          `${row.top1Live ? ' (ongoing)' : ''}${reignOther}`
-        : undefined,
-      `Longest streaks: ${row.maxUnbeatenStreak} unbeaten` +
-        `${unbeatenLive ? ' (ongoing)' : ''}${unbeatenOther} / ` +
-        `${row.maxWinlessStreak} winless / ${row.maxWinStreak}W / ${row.maxLossStreak}L`,
-    ].filter((x): x is string => Boolean(x));
-    row.tooltip = parts.join('\n');
+    row.tooltip = formatAgentRecordTooltip(row, {
+      includeBestRank: false,
+      includeProvisional: false,
+      includeReignTotal: false,
+      reignOther,
+    });
     out.push(row);
   }
   return out.sort(

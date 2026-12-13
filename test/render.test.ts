@@ -9146,6 +9146,12 @@ describe('context-aware profile ladder deep links', () => {
       const alphaVer = d.getAgentLadderProfileEntries(alpha.id, rbyId)[0];
       const newRby = d.getCurrentLadders().find(l => l.slot === 'rby')!;
       d.db.prepare(`
+        UPDATE ladder_entries
+        SET current_win_streak = 7, max_win_streak = 7,
+            current_unbeaten_streak = 9, max_unbeaten_streak = 9
+        WHERE ladder_id = ? AND version_id = ?
+      `).run(rbyId, alphaVer.versionId);
+      d.db.prepare(`
         INSERT OR REPLACE INTO agent_ladder_stats (
           ladder_id, agent_id, best_rank, max_elo, max_elo_se,
           current_win_streak, max_win_streak, current_unbeaten_streak, max_unbeaten_streak,
@@ -9167,10 +9173,45 @@ describe('context-aware profile ladder deep links', () => {
         /<strong>Current<\/strong><\/td>(?:<td class="num"><span class="muted">—<\/span><\/td>){4}/
       );
       expect(profileHtml).toContain(
-        '<strong>Longest</strong></td><td class="num">9</td><td class="num">0</td>' +
-        '<td class="num">7</td>'
+        `title="Longest unbeaten streak: 9 on ${alphaVer.version}">9</td>`
+      );
+      expect(profileHtml).toContain(
+        `title="Longest win streak: 7 on ${alphaVer.version}">7</td>`
       );
       expect(profileHtml).toContain('1.0d');
+    });
+  });
+
+  test('shows per-column best version streak tooltips on profile All view', async () => {
+    await withRotatedSettlingLadder(async ({db: d, h: h2, rbyId}) => {
+      const alpha = d.getAgentBySlug('alpha')!;
+      const v1 = d.getAgentLadderProfileEntries(alpha.id, rbyId)[0];
+      d.db.prepare("UPDATE ladders SET status = 'active' WHERE id = ?").run(rbyId);
+      d.db.prepare('UPDATE ladder_entries SET ranked_at = ?, se = 20 WHERE version_id = ?')
+        .run(v1.submittedAt + 1000, v1.versionId);
+      const v2Id = createVersionAndPassSmoke(
+        d, 'alpha', '2.0.0', [rbyId], v1.submittedAt + 20 * 86_400
+      );
+      d.db.prepare(`
+        UPDATE ladder_entries
+        SET matches = 50, current_unbeaten_streak = 2, max_unbeaten_streak = 20,
+            max_winless_streak = 15, max_win_streak = 2, max_loss_streak = 4
+        WHERE ladder_id = ? AND version_id = ?
+      `).run(rbyId, v1.versionId);
+      d.db.prepare(`
+        INSERT OR REPLACE INTO ladder_entries (
+          ladder_id, version_id, role, is_anchor, elo, se, gxe, matches,
+          current_unbeaten_streak, max_unbeaten_streak,
+          max_winless_streak, current_win_streak, max_win_streak, max_loss_streak
+        ) VALUES (?, ?, 'challenger', 0, 1750, 36, 67, 43, 43, 43, 6, 1, 3, 1)
+      `).run(rbyId, v2Id);
+
+      const profileHtml = await h2.getText('/projects/alpha/');
+      expect(profileHtml).toContain('title="Current unbeaten streak: 43 on 2.0.0"');
+      expect(profileHtml).toContain('title="Longest unbeaten streak: 43 on 2.0.0"');
+      expect(profileHtml).toContain(`title="Longest winless streak: 15 on ${v1.version}"`);
+      expect(profileHtml).toContain('title="Longest win streak: 3 on 2.0.0"');
+      expect(profileHtml).toContain(`title="Longest loss streak: 4 on ${v1.version}"`);
     });
   });
 

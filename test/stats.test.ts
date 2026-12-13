@@ -2281,7 +2281,9 @@ describe('stats computation', () => {
       const alphaRec = arenaData.recordsByScope.all.find(r => r.slug === 'alpha')!;
       expect(alphaRec.ladderName).toBe('RBY');
       expect(alphaRec.tooltip).not.toContain('(RBY)');
-      expect(alphaRec.tooltip).toContain('10 unbeaten / 1 winless / 7W / 1L');
+      expect(alphaRec.tooltip).toContain(
+        '10 unbeaten on 1.0.0 / 1 winless on 1.0.0 / 7W on 1.0.0 / 1L on 1.0.0'
+      );
     } finally {
       f.close();
     }
@@ -2317,9 +2319,9 @@ describe('stats computation', () => {
         nowSeconds: NOW,
       });
       const alphaRec = data.records.find(r => r.slug === 'alpha')!;
-      expect(alphaRec.tooltip).toContain('1 unbeaten (ongoing)');
+      expect(alphaRec.tooltip).toContain('1 unbeaten on 1.0.0 (ongoing)');
       const html = String(stats.renderLadderSection(data));
-      expect(html).toContain('title="Longest unbeaten streak: 1 (ongoing)"');
+      expect(html).toContain('title="Longest unbeaten streak: 1 on 1.0.0 (ongoing)"');
     } finally {
       f.close();
     }
@@ -2350,7 +2352,8 @@ describe('stats computation', () => {
       });
       f.raw.prepare(`
         UPDATE ladder_entries
-        SET rank_current = 1, ranked_at = ?, se = 20, elo = 1650
+        SET rank_current = 1, ranked_at = ?, se = 20, elo = 1650,
+            best_rank = 1, max_elo = 1650, max_elo_se = 20
         WHERE ladder_id = 'vgc2026' AND version_id = ?
       `).run(NOW - 86_400 * 3, alpha);
       f.raw.prepare(`
@@ -2391,7 +2394,8 @@ describe('stats computation', () => {
       const beta = f.seed(f.beta.id, '1.0.0', 'b', ['vgc2026'], TEAM_B);
       f.raw.prepare(`
         UPDATE ladder_entries
-        SET rank_current = 1, ranked_at = ?, se = 20, elo = 1650
+        SET rank_current = 1, ranked_at = ?, se = 20, elo = 1650,
+            best_rank = 1, max_elo = 1650, max_elo_se = 20
         WHERE ladder_id = 'vgc2026' AND version_id = ?
       `).run(NOW - 86_400 * 3, alpha);
       f.raw.prepare(`
@@ -2455,6 +2459,12 @@ describe('stats computation', () => {
         },
       });
       f.raw.prepare(`
+        UPDATE ladder_entries
+        SET best_rank = 1, max_elo = 1650, max_elo_se = 20,
+            current_unbeaten_streak = 5, max_unbeaten_streak = 5
+        WHERE ladder_id = 'vgc2026' AND version_id = ?
+      `).run(alpha);
+      f.raw.prepare(`
         INSERT OR REPLACE INTO agent_ladder_stats (
           ladder_id, agent_id, best_rank, max_elo, max_elo_se,
           current_unbeaten_streak, max_unbeaten_streak
@@ -2497,6 +2507,201 @@ describe('stats computation', () => {
       expect(alphaRec.currentUnbeatenStreak).toBe(0);
       expect(alphaRec.tooltip).not.toContain('unbeaten (ongoing)');
       expect(alphaRec.ladderName).toBe('VGC');
+    } finally {
+      f.close();
+    }
+  });
+
+  test('picks distinct best versions per agent record column in tooltips', () => {
+    const f = createMultiLadderFixture();
+    try {
+      const tOld = NOW - 20 * 86_400;
+      const v1 = f.seed(f.alpha.id, '1.0.0', 'a1', ['rby2026'], undefined, tOld);
+      f.raw.prepare('UPDATE ladder_entries SET ranked_at = ? WHERE version_id = ?')
+        .run(tOld + 1000, v1);
+      const v2 = f.seed(f.alpha.id, '2.0.0', 'a2', ['rby2026'], undefined, NOW - 50_000);
+      f.raw.prepare(`
+        UPDATE ladder_entries
+        SET role = 'champion', matches = 148, elo = 1588, se = 20, ranked_at = ?,
+            best_rank = 2, max_elo = 1588, max_elo_se = 20,
+            current_unbeaten_streak = 2, max_unbeaten_streak = 20,
+            max_winless_streak = 15, max_win_streak = 2, max_loss_streak = 4
+        WHERE ladder_id = 'rby2026' AND version_id = ?
+      `).run(NOW - 86_400, v1);
+      f.raw.prepare(`
+        UPDATE ladder_entries
+        SET role = 'challenger', matches = 56, elo = 1751, se = 36,
+            current_unbeaten_streak = 43, max_unbeaten_streak = 43,
+            max_winless_streak = 6, max_win_streak = 3, max_loss_streak = 1
+        WHERE ladder_id = 'rby2026' AND version_id = ?
+      `).run(v2);
+
+      const data = stats.computeLadder({
+        db: f.db,
+        ladder: f.db.getLadder('rby2026')!,
+        entries: f.db.getLeaderboardEntries('rby2026'),
+        nowSeconds: NOW,
+      });
+      const rec = data.records.find(r => r.slug === 'alpha')!;
+      expect(rec.peakElo).toBe(1588);
+      expect(rec.peakEloVersion).toBe('1.0.0');
+      expect(rec.bestRank).toBe(2);
+      expect(rec.bestRankVersion).toBe('1.0.0');
+      expect(rec.maxUnbeatenStreak).toBe(43);
+      expect(rec.currentUnbeatenStreak).toBe(43);
+      expect(rec.maxUnbeatenVersion).toBe('2.0.0');
+      expect(rec.maxWinlessStreak).toBe(15);
+      expect(rec.maxWinlessVersion).toBe('1.0.0');
+      expect(rec.maxWinStreak).toBe(3);
+      expect(rec.maxWinVersion).toBe('2.0.0');
+      expect(rec.maxLossStreak).toBe(4);
+      expect(rec.maxLossVersion).toBe('1.0.0');
+
+      const html = String(statsUi.renderAgentRecordRowsNode({
+        rows: data.records,
+        sortKey: 'peakElo',
+        sortDir: -1,
+      }));
+      expect(html).toContain('title="Peak Elo: 1588 ±39 on 1.0.0"');
+      expect(html).toContain('title="Best rank: #2 on 1.0.0"');
+      expect(html).toContain('title="Longest unbeaten streak: 43 on 2.0.0 (ongoing)"');
+      expect(html).toContain('title="Longest winless streak: 15 on 1.0.0"');
+      expect(html).toContain('title="Longest win streak: 3 on 2.0.0"');
+      expect(html).toContain('title="Longest loss streak: 4 on 1.0.0"');
+    } finally {
+      f.close();
+    }
+  });
+
+  test('includes intra-project matches in agent record unbeaten streak', () => {
+    const f = createMultiLadderFixture();
+    try {
+      const tOld = NOW - 20 * 86_400;
+      const v1 = f.seed(f.alpha.id, '1.0.0', 'a1', ['rby2026'], undefined, tOld);
+      f.raw.prepare('UPDATE ladder_entries SET ranked_at = ? WHERE version_id = ?')
+        .run(tOld + 1000, v1);
+      const v2 = f.seed(f.alpha.id, '2.0.0', 'a2', ['rby2026'], undefined, NOW - 50_000);
+      const beta = f.seed(f.beta.id, '1.0.0', 'b1', ['rby2026'], undefined);
+      f.db.recordCompletedMatch({
+        match: {
+          ...BASE_SIDE,
+          id: 'self-u-1',
+          ladderId: 'rby2026',
+          p1VersionId: v2,
+          p2VersionId: beta,
+          seed: '1,2,3,601',
+          game1Outcome: 'W',
+          game2Outcome: 'W',
+          category: 'WW',
+          game1Turns: 10,
+          game2Turns: 10,
+          game1EndReason: 'win',
+          game2EndReason: 'win',
+          completedAt: NOW - 120,
+        },
+      });
+      f.db.recordCompletedMatch({
+        match: {
+          ...BASE_SIDE,
+          id: 'self-u-2',
+          ladderId: 'rby2026',
+          p1VersionId: v2,
+          p2VersionId: v1,
+          seed: '1,2,3,602',
+          game1Outcome: 'W',
+          game2Outcome: 'L',
+          category: 'WL',
+          game1Turns: 10,
+          game2Turns: 10,
+          game1EndReason: 'win',
+          game2EndReason: 'win',
+          completedAt: NOW - 60,
+        },
+      });
+
+      const data = stats.computeLadder({
+        db: f.db,
+        ladder: f.db.getLadder('rby2026')!,
+        entries: f.db.getLeaderboardEntries('rby2026'),
+        nowSeconds: NOW,
+      });
+      const rec = data.records.find(r => r.slug === 'alpha')!;
+      expect(rec.maxUnbeatenStreak).toBe(2);
+      expect(rec.currentUnbeatenStreak).toBe(2);
+      expect(rec.maxUnbeatenVersion).toBe('2.0.0');
+    } finally {
+      f.close();
+    }
+  });
+
+  test('marks retired version record unbeaten streak non-live', () => {
+    const f = createMultiLadderFixture();
+    try {
+      const tOld = NOW - 20 * 86_400;
+      const v1 = f.seed(f.alpha.id, '1.0.0', 'a1', ['rby2026'], undefined, tOld);
+      f.raw.prepare('UPDATE ladder_entries SET ranked_at = ? WHERE version_id = ?')
+        .run(tOld + 1000, v1);
+      const v2 = f.seed(f.alpha.id, '2.0.0', 'a2', ['rby2026'], undefined, NOW - 50_000);
+      f.raw.prepare(`
+        UPDATE ladder_entries
+        SET role = 'retired', matches = 8, current_unbeaten_streak = 8, max_unbeaten_streak = 8
+        WHERE ladder_id = 'rby2026' AND version_id = ?
+      `).run(v1);
+      f.raw.prepare(`
+        UPDATE ladder_entries
+        SET role = 'champion', matches = 3, current_unbeaten_streak = 3, max_unbeaten_streak = 3
+        WHERE ladder_id = 'rby2026' AND version_id = ?
+      `).run(v2);
+
+      const data = stats.computeLadder({
+        db: f.db,
+        ladder: f.db.getLadder('rby2026')!,
+        entries: f.db.getLeaderboardEntries('rby2026'),
+        nowSeconds: NOW,
+      });
+      const rec = data.records.find(r => r.slug === 'alpha')!;
+      expect(rec.maxUnbeatenStreak).toBe(8);
+      expect(rec.currentUnbeatenStreak).toBe(0);
+      expect(rec.maxUnbeatenVersion).toBe('1.0.0');
+      expect(rec.tooltip).not.toContain('(ongoing)');
+    } finally {
+      f.close();
+    }
+  });
+
+  test('labels cross-ladder record version tooltips with the owning slot', () => {
+    const f = createMultiLadderFixture();
+    try {
+      const rbyVer = f.seed(f.alpha.id, '1.0.0', 'a-rby', ['rby2026'], undefined);
+      const vgcVer = f.seed(f.alpha.id, '2.0.0-vgc', 'a-vgc', ['vgc2026'], TEAM_A);
+      f.raw.prepare(`
+        UPDATE ladder_entries
+        SET role = 'champion', matches = 20, elo = 1700, se = 20, ranked_at = ?,
+            best_rank = 1, max_elo = 1700, max_elo_se = 20, max_win_streak = 2
+        WHERE ladder_id = 'rby2026' AND version_id = ?
+      `).run(NOW - 3600, rbyVer);
+      f.raw.prepare(`
+        UPDATE ladder_entries
+        SET role = 'champion', matches = 20, elo = 1600, se = 20, ranked_at = ?,
+            best_rank = 2, max_elo = 1600, max_elo_se = 20, max_win_streak = 6
+        WHERE ladder_id = 'vgc2026' AND version_id = ?
+      `).run(NOW - 3600, vgcVer);
+
+      const arenaData = stats.computeArena({db: f.db, nowSeconds: NOW});
+      const rec = arenaData.recordsByScope.all.find(r => r.slug === 'alpha')!;
+      expect(rec.ladderName).toBe('RBY');
+      expect(rec.peakEloVersion).toBe('1.0.0');
+      expect(rec.maxWinVersion).toBe('2.0.0-vgc');
+      expect(rec.maxWinLadder).toBe('VGC');
+      const html = String(statsUi.renderAgentRecordRowsNode({
+        rows: [rec],
+        sortKey: 'peakElo',
+        sortDir: -1,
+        showLadder: true,
+        includeMatches: true,
+      }));
+      expect(html).toContain('title="Peak Elo: 1700 ±39 on 1.0.0"');
+      expect(html).toContain('title="Longest win streak: 6 on 2.0.0-vgc (VGC)"');
     } finally {
       f.close();
     }
