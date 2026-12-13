@@ -395,6 +395,17 @@ export interface StreakDisplayInput {
 
 export function formatStreakTooltip(s: StreakDisplayInput): string | undefined {
   if (s.matches <= 0) return undefined;
+  const longest =
+    `Longest: ${s.maxUnbeatenStreak} unbeaten / ${s.maxWinlessStreak} winless · ` +
+    `${s.maxWinStreak}W / ${s.maxLossStreak}L`;
+  if (
+    s.currentWinStreak === 0 &&
+    s.currentLossStreak === 0 &&
+    s.currentUnbeatenStreak === 0 &&
+    s.currentWinlessStreak === 0
+  ) {
+    return longest;
+  }
   let cur: string;
   if (s.currentWinStreak > 0) {
     cur = `${s.currentWinStreak} consecutive ${s.currentWinStreak === 1 ? 'win' : 'wins'}`;
@@ -418,11 +429,7 @@ export function formatStreakTooltip(s: StreakDisplayInput): string | undefined {
   ) {
     run = ` (${s.currentWinlessStreak} winless)`;
   }
-  return (
-    `Current: ${cur}${run}\n` +
-    `Longest: ${s.maxUnbeatenStreak} unbeaten / ${s.maxWinlessStreak} winless · ` +
-    `${s.maxWinStreak}W / ${s.maxLossStreak}L`
-  );
+  return `Current: ${cur}${run}\n${longest}`;
 }
 
 export function computeStreakDisplay(s: StreakDisplayInput): {

@@ -157,7 +157,9 @@ function buildStreaksRowsHtml(
   versions?: StreakCellVersions
 ): string {
   if (s.matches <= 0) return '';
-  const tip = render.formatStreakTooltip(s);
+  // Per-cell titles attribute each column's owning version on `All` views; skip the single-timeline
+  // row tooltip so opposite live runs from different versions are never merged into one line.
+  const tip = versions ? undefined : render.formatStreakTooltip(s);
   const cellTip = (label: string, value: number, version?: string) =>
     value > 0 && version ? `${label}: ${value} on ${version}` : undefined;
   const curW: util.Child = s.currentWinStreak >= 3

@@ -2190,6 +2190,21 @@ describe('ladder match Elo deltas and stats routes', () => {
     expect(pureLoss).not.toContain('(3 winless)');
   });
 
+  test('formatStreakTooltip omits Current line when all current streaks are zero', () => {
+    const tip = render.formatStreakTooltip({
+      matches: 10,
+      currentWinStreak: 0,
+      currentLossStreak: 0,
+      maxWinStreak: 4,
+      maxLossStreak: 2,
+      currentUnbeatenStreak: 0,
+      currentWinlessStreak: 0,
+      maxUnbeatenStreak: 6,
+      maxWinlessStreak: 3,
+    });
+    expect(tip).toBe('Longest: 6 unbeaten / 3 winless · 4W / 2L');
+  });
+
   test('renders balanced profile overview with Peak or Streaks tables', async () => {
     const html = await h.getText('/projects/foul-play/');
     expect(html).toContain('id="profile-peak"');
@@ -9254,6 +9269,11 @@ describe('context-aware profile ladder deep links', () => {
       expect(profileHtml).toContain(
         `title="Current loss streak: 5 on ${v1.version}"><span class="no">5</span></td>`
       );
+      const streaksBody = /<tbody id="streaks-tbody">([\s\S]*?)<\/tbody>/.exec(profileHtml)?.[1];
+      expect(streaksBody).toContain('<tr><td><strong>Current</strong></td>');
+      expect(streaksBody).toContain('<tr><td><strong>Longest</strong></td>');
+      expect(streaksBody).not.toContain('consecutive wins');
+      expect(streaksBody).not.toContain('consecutive tie');
     });
   });
 
