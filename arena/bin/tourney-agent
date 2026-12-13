@@ -19,22 +19,30 @@ elif [[ ! -f "${ROOTFS}/run" || ! -x "${ROOTFS}/run" ]]; then
   exit 2
 fi
 
-# Prefer killing the agent child before sshd or system services if the 48 GB VM hits OOM
+# Prefer killing the agent child before sshd or system services if the 64 GB VM hits OOM
 choom -n 500 -p $$ >/dev/null 2>&1 || true
 
-# Save original stderr on FD 3 for preemption signaling while explicitly closing FD 3 on `curl`
-# and `tourney-relay` so neither background curl nor the sandboxed child inherits sshd's stderr FD.
+# Save original stderr on FD 3 for preemption signaling and stdin on FD 4 so the backgrounded
+# `tourney-relay` keeps real SSH stdin (POSIX non-interactive shells redirect `&` stdin to
+# `/dev/null`), while closing FD 3/4 on child processes that should not inherit them.
 exec 3>&2
+exec 4<&0
 
 RELAY_PID=""
 WATCHER_PID=""
 cleanup_runner() {
   if [[ -n "$WATCHER_PID" ]]; then
-    kill "$WATCHER_PID" 2>/dev/null || true
+    pkill -TERM -P "$WATCHER_PID" 2>/dev/null || true
+    kill -TERM "$WATCHER_PID" 2>/dev/null || true
+    wait "$WATCHER_PID" 2>/dev/null || true
+    WATCHER_PID=""
   fi
   if [[ -n "$RELAY_PID" ]]; then
     kill -TERM "$RELAY_PID" 2>/dev/null || true
+    RELAY_PID=""
   fi
+  exec 3>&- 2>/dev/null || true
+  exec 4<&- 2>/dev/null || true
 }
 trap cleanup_runner EXIT
 trap 'cleanup_runner; exit 143' TERM INT HUP
@@ -42,14 +50,20 @@ trap 'cleanup_runner; exit 143' TERM INT HUP
 # Background watcher: two-step GCE metadata ETag check + long-poll for Spot VM preemption notice.
 watch_preemption() {
   local meta_url="http://metadata.google.internal/computeMetadata/v1/instance/preempted"
-  local hdr_file
+  local hdr_file out_file curl_pid=""
   hdr_file="$(mktemp /tmp/arena-preempt-hdr.XXXXXX)"
+  out_file="$(mktemp /tmp/arena-preempt-out.XXXXXX)"
+  trap 'if [[ -n "$curl_pid" ]]; then kill "$curl_pid" 2>/dev/null || true; fi; rm -f "$hdr_file" "$out_file"; exit 0' TERM INT HUP EXIT
+
+  curl -s -f --max-time 2 -D "$hdr_file" -H "Metadata-Flavor: Google" \
+    "$meta_url" -o "$out_file" </dev/null 2>/dev/null 3>&- &
+  curl_pid=$!
+  wait "$curl_pid" 2>/dev/null || true
+  curl_pid=""
   local initial
-  initial=$(curl -s -f --max-time 2 -D "$hdr_file" -H "Metadata-Flavor: Google" \
-    "$meta_url" </dev/null 2>/dev/null 3>&- || true)
+  initial="$(cat "$out_file" 2>/dev/null || true)"
   local etag
   etag=$(awk 'tolower($1) == "etag:" { gsub(/[\r\n"]/, "", $2); print $2; exit }' "$hdr_file" 2>/dev/null || true)
-  rm -f "$hdr_file"
 
   if [[ "$initial" == "TRUE" ]]; then
     echo "ARENA_SPOT_PREEMPTED" >&3
@@ -60,18 +74,23 @@ watch_preemption() {
     return
   fi
 
+  : > "$out_file"
+  curl -s -f -H "Metadata-Flavor: Google" \
+    "${meta_url}?wait_for_change=true&last_etag=${etag}" -o "$out_file" </dev/null 2>/dev/null 3>&- &
+  curl_pid=$!
+  wait "$curl_pid" 2>/dev/null || true
+  curl_pid=""
   local changed
-  changed=$(curl -s -f -H "Metadata-Flavor: Google" \
-    "${meta_url}?wait_for_change=true&last_etag=${etag}" </dev/null 2>/dev/null 3>&- || true)
+  changed="$(cat "$out_file" 2>/dev/null || true)"
   if [[ "$changed" == "TRUE" ]]; then
     echo "ARENA_SPOT_PREEMPTED" >&3
     kill -TERM $$ 2>/dev/null || true
   fi
 }
-watch_preemption >/dev/null 2>&1 &
+watch_preemption </dev/null >/dev/null 2>&1 4<&- &
 WATCHER_PID=$!
 
-# Run `tourney-relay` outside `bwrap` with FD 3 closed so the sandboxed agent process in its
+# Run `tourney-relay` outside `bwrap` with FD 3/4 closed so the sandboxed agent process in its
 # unshared PID namespace and session cannot see `tourney-relay` or spoof `ARENA_SPOT_PREEMPTED`,
 # while keeping bash alive to run `cleanup_runner` on normal game exit.
 /usr/local/bin/tourney-relay \
@@ -100,8 +119,9 @@ WATCHER_PID=$!
     --setenv ARENA_PONDER 1 \
     --setenv PATH "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
     --chdir / \
-    "$ENTRYPOINT" 3>&- &
+    "$ENTRYPOINT" <&4 3>&- 4<&- &
 RELAY_PID=$!
+exec 4<&-
 
 set +e
 wait "$RELAY_PID"
