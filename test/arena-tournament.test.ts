@@ -133,21 +133,24 @@ describe('ConcurrentTournamentGame', () => {
     expect(utmRes.omniscientLog).toContain('|showteam|p1|');
   });
 
-  test('omits |utm| on stdin for Random Battle tournament games', async () => {
-    const tourneyRandUtmLog = path.join(tmpDir, 'tourney-rand-utm.log');
+  test('sends |utm| on stdin for Random Battle tournament games', async () => {
+    const p1UtmLog = path.join(tmpDir, 'tourney-rand-utm-p1.log');
+    const p2UtmLog = path.join(tmpDir, 'tourney-rand-utm-p2.log');
     const probeScript = path.join(tmpDir, 'tourney-rand-probe.js');
-    fs.writeFileSync(tourneyRandUtmLog, '');
+    fs.writeFileSync(p1UtmLog, '');
+    fs.writeFileSync(p2UtmLog, '');
     fs.writeFileSync(
       probeScript,
       [
         '#!/usr/bin/env node',
         'const fs = require("fs");',
         'const readline = require("readline");',
+        'const logPath = process.argv[2];',
         'process.stdout.write("/ready\\n");',
         'const rl = readline.createInterface({input: process.stdin, crlfDelay: Infinity});',
         'rl.on("line", line => {',
         '  if (line.startsWith("|utm|")) {',
-        `    fs.appendFileSync(${JSON.stringify(tourneyRandUtmLog)}, line + "\\n");`,
+        '    fs.appendFileSync(logPath, line + "\\n");',
         '    return;',
         '  }',
         '  if (!line.startsWith("|request|")) return;',
@@ -172,7 +175,7 @@ describe('ConcurrentTournamentGame', () => {
           vmHost: 'localhost',
           controlSocket: '/tmp/unused',
           localCommand: relayBin,
-          localArgs: [process.execPath, probeScript],
+          localArgs: [process.execPath, probeScript, p1UtmLog],
         },
         teamPacked: pair.t1Packed,
       },
@@ -183,7 +186,7 @@ describe('ConcurrentTournamentGame', () => {
           vmHost: 'localhost',
           controlSocket: '/tmp/unused',
           localCommand: relayBin,
-          localArgs: [process.execPath, probeScript],
+          localArgs: [process.execPath, probeScript, p2UtmLog],
         },
         teamPacked: pair.t2Packed,
       },
@@ -191,7 +194,8 @@ describe('ConcurrentTournamentGame', () => {
     }).run();
 
     expect(randRes.turns).toBeGreaterThanOrEqual(1);
-    expect(fs.readFileSync(tourneyRandUtmLog, 'utf8')).toBe('');
+    expect(fs.readFileSync(p1UtmLog, 'utf8')).toBe(`|utm|${pair.t1Packed}\n`);
+    expect(fs.readFileSync(p2UtmLog, 'utf8')).toBe(`|utm|${pair.t2Packed}\n`);
   });
 
   test('forfeits entrant immediately when first stdout line is an invalid team', async () => {

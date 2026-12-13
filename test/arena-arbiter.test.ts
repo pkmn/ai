@@ -61,21 +61,24 @@ describe('TimeSlicedArenaGame', () => {
     expect(result.omniscientLog).toContain('|player|p2|Agent B|');
   });
 
-  test('omits |utm| on stdin for Random Battle formats', async () => {
-    const randUtmLog = path.join(tmpDir, 'arbiter-rand-utm.log');
+  test('sends |utm| on stdin for Random Battle formats', async () => {
+    const p1UtmLog = path.join(tmpDir, 'arbiter-rand-utm-p1.log');
+    const p2UtmLog = path.join(tmpDir, 'arbiter-rand-utm-p2.log');
     const probeScript = path.join(tmpDir, 'arbiter-rand-probe.js');
-    fs.writeFileSync(randUtmLog, '');
+    fs.writeFileSync(p1UtmLog, '');
+    fs.writeFileSync(p2UtmLog, '');
     fs.writeFileSync(
       probeScript,
       [
         '#!/usr/bin/env node',
         'const fs = require("fs");',
         'const readline = require("readline");',
+        'const logPath = process.argv[2];',
         'process.stdout.write("/ready\\n");',
         'const rl = readline.createInterface({input: process.stdin, crlfDelay: Infinity});',
         'rl.on("line", line => {',
         '  if (line.startsWith("|utm|")) {',
-        `    fs.appendFileSync(${JSON.stringify(randUtmLog)}, line + "\\n");`,
+        '    fs.appendFileSync(logPath, line + "\\n");',
         '    return;',
         '  }',
         '  if (!line.startsWith("|request|")) return;',
@@ -94,11 +97,11 @@ describe('TimeSlicedArenaGame', () => {
       format: 'gen9randombattle',
       seed: '1,2,3,4',
       p1: {
-        spec: {mode: 'native', target: process.execPath, args: [probeScript]},
+        spec: {mode: 'native', target: process.execPath, args: [probeScript, p1UtmLog]},
         teamPacked: pair.t1Packed,
       },
       p2: {
-        spec: {mode: 'native', target: process.execPath, args: [probeScript]},
+        spec: {mode: 'native', target: process.execPath, args: [probeScript, p2UtmLog]},
         teamPacked: pair.t2Packed,
       },
       smokeStopAfterTurn: 1,
@@ -106,7 +109,8 @@ describe('TimeSlicedArenaGame', () => {
     }).run();
 
     expect(res.endReason).toBe('smoke-complete');
-    expect(fs.readFileSync(randUtmLog, 'utf8')).toBe('');
+    expect(fs.readFileSync(p1UtmLog, 'utf8')).toBe(`|utm|${pair.t1Packed}\n`);
+    expect(fs.readFileSync(p2UtmLog, 'utf8')).toBe(`|utm|${pair.t2Packed}\n`);
   });
 
   test('neutralizes embedded carriage returns in agent stdout lines', async () => {

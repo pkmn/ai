@@ -27,7 +27,7 @@ entries separately). **Use Sections 4–6 for Ladders; use Section 7 for Tournam
 | **Hardware** | Fixed Apple M6 Mac mini (macOS 27): 10 cores (`2S+4P+4E`), `14 GiB` RAM, `4 GB` `$TMPDIR`, direct Metal 4.1/ANE (native) or Vulkan (OCI) | Event-specific dedicated worker hardware (often `linux/amd64` + NVIDIA CUDA GPU); check `/arena/tournaments/<id>/` |
 | **Execution & Pondering** | **Time-sliced** (`SIGSTOP` / `podman pause` while opponent thinks); **pondering disabled**; wall clock jumps between turns | **Concurrent** (never paused); **pondering enabled by default** (`ARENA_PONDER=1` when enabled) |
 | **Subprocess Lifetime** | **1 subprocess = 1 single game** (scratch wiped before every game, including between Game 1 & Game 2 of a pair) | **1 subprocess = 1 full match** (in Best-of-N series, same subprocess & scratch persist across Games 1..N) |
-| **Teams & Startup** | Always arena-assigned or random → emit `/ready` (receives `|utm|<packed_team>` on non-Random formats) | Event-specific: pre-assigned (`/ready` → `|utm|`), random (`/ready`), or BYOT (`/utm <packed_team>` once at startup; no `/ready`, no `|utm|` back) |
+| **Teams & Startup** | Always arena-assigned (including RAND) → emit `/ready` → receives `|utm|<packed_team>` | Event-specific: pre-assigned/random (`/ready` → `|utm|`), or BYOT (`/utm <packed_team>` once at startup; no `/ready`, no `|utm|` back) |
 | **Env Vars & Limits** | `OMP/MKL/TORCH/RAYON_NUM_THREADS=10`, `ARENA_MEMORY_LIMIT_MB=14336`, `XDG_CACHE_HOME`, 256-process cap (`RLIMIT_NPROC` / `--pids-limit`) | `HOME`, `TMPDIR`, `PKMN_STATS_DIR`, `ARENA_PONDER=1` (when enabled); does **not** set ladder thread/RAM env vars or `XDG_CACHE_HOME` |
 | **Publication** | Fixed harvested-team ladders: never public; RAND: live; VGC: live & published once closed to entries (`settling` / `archived`) | Always broadcast live (logs & teams), with full `.tar.zst` replay archives published upon completion |
 
@@ -202,13 +202,12 @@ games of the series). Communication is strictly newline-delimited Pokémon Showd
    in Best-of-N tournaments).
 
 ### 3.2 Arena-Assigned Team Line (`|utm|`)
-Immediately after `/ready` is received, in every non-Random Battle format with arena-assigned teams
-(fixed/VGC ladders and pre-assigned tournaments), the very first line sent on `stdin` is:
+Immediately after `/ready` is received, in all ladders (fixed, RAND, and VGC) and non-BYOT
+tournaments (pre-assigned and random), the very first line sent on `stdin` is:
 ```text
 |utm|<packed_team>
 ```
-*(Not sent in Random Battle formats, nor in BYOT tournaments where your agent submitted its own
-team via `/utm <packed_team>`.)*
+*(Not sent in BYOT tournaments where your agent submitted its own team via `/utm <packed_team>`.)*
 This provides complete team details (unlike `|request|<JSON>`, which only includes computed stats).
 **CRITICAL PARSING BUG TO AVOID:** Pokémon Showdown's packed team format
 (`https://github.com/smogon/pokemon-showdown/blob/master/sim/TEAMS.md#packed-format`) uses `|` as

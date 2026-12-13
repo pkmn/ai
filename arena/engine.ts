@@ -883,20 +883,17 @@ export function applyDecisionTimeout(
 export async function resolveBattleConfig(opts: {
   format: string;
   version: string;
-  sendUtm?: boolean;
   timerOverrides?: TimerOverrides;
 }): Promise<{
   format: string;
   timers: ResolvedClockTimers;
-  sendUtm: boolean;
 }> {
   const format = await sim.resolveArenaFormatId(opts.format, opts.version);
   const timers = resolveClockTimers(
     await sim.getTimerSettings(format, opts.version),
     opts.timerOverrides
   );
-  const sendUtm = opts.sendUtm ?? !(await sim.isGeneratedTeamFormat(format, opts.version));
-  return {format, timers, sendUtm};
+  return {format, timers};
 }
 
 export function pumpOmniscientStream(opts: {

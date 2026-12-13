@@ -222,8 +222,7 @@ the series) and communicates strictly over *standard input (`stdin`)* and *stand
     has initialized and loaded any data or weights it needs to begin playing. Agents that fail to
     do so within *60 seconds* (or submit an illegal team in BYOT) will forfeit the game (or match,
     in Best-of-N tournaments).
-  - after `/ready` is received, in non-Random Battle formats with arena-assigned teams (ladders and
-    pre-assigned tournaments), the very first line sent to your agent's `stdin` is:
+  - after `/ready` is received, the very first line sent to your agent's `stdin` is:
 
     ```text
     |utm|<packed_team>

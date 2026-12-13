@@ -609,7 +609,7 @@ describe('Coordinator', () => {
     }
   });
 
-  test('omits |utm| across a 2-game random ladder mirror match', async () => {
+  test('sends swapped |utm| teams across a 2-game random ladder mirror match', async () => {
     const h = createMockCoordHarness('rand-mirror');
     const prevUtmLog = process.env.PKMN_TEST_UTM_LOG;
     process.env.PKMN_TEST_UTM_LOG = utmLogFile;
@@ -633,7 +633,20 @@ describe('Coordinator', () => {
       const played = await h.coord.playNextScheduledMatch([randSnap]);
       expect(played?.ladderId).toBe('gen9randombattle20261109');
       expect(h.completedMatches).toHaveLength(1);
-      expect(fs.readFileSync(utmLogFile, 'utf8')).toBe('');
+      const utmLines = fs.readFileSync(utmLogFile, 'utf8').trim().split('\n').filter(Boolean);
+      const v30UtmLines = utmLines
+        .filter(l => l.includes('foul-play-3.0.0-v30'))
+        .map(l => l.split('\t')[1]);
+      const v25UtmLines = utmLines
+        .filter(l => l.includes('pokechamp-1.0.0-v25'))
+        .map(l => l.split('\t')[1]);
+      expect(v30UtmLines).toHaveLength(2);
+      expect(v30UtmLines[0]).not.toBe(v30UtmLines[1]);
+      expect(v25UtmLines).toEqual([v30UtmLines[1], v30UtmLines[0]]);
+      expect(serverTeams.extractSpeciesIdsFromPacked(v30UtmLines[0], 'gen9randombattle'))
+        .toHaveLength(6);
+      expect(serverTeams.extractSpeciesIdsFromPacked(v30UtmLines[1], 'gen9randombattle'))
+        .toHaveLength(6);
     } finally {
       if (prevUtmLog === undefined) delete process.env.PKMN_TEST_UTM_LOG;
       else process.env.PKMN_TEST_UTM_LOG = prevUtmLog;

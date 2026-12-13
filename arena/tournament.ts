@@ -134,7 +134,6 @@ export interface GameOptions {
   seed: PRNGSeed;
   p1: GamePlayerOptions;
   p2: GamePlayerOptions;
-  sendUtm?: boolean;
   maxTurns?: number;
   maxWallMillis?: number;
   smokeStopAfterTurn?: number;
@@ -306,7 +305,6 @@ export class ConcurrentGame {
   private readonly p2Spec: AgentSpec;
   private p1TeamPacked?: string;
   private p2TeamPacked?: string;
-  private sendUtm?: boolean;
   private readonly maxTurns: number;
   private readonly maxWallMillis?: number;
   private readonly smokeStopAfterTurn?: number;
@@ -343,7 +341,6 @@ export class ConcurrentGame {
     this.p2Spec = options.p2.spec;
     this.p1TeamPacked = options.p1.teamPacked;
     this.p2TeamPacked = options.p2.teamPacked;
-    this.sendUtm = options.sendUtm;
     this.maxTurns = options.maxTurns ?? arena.MAX_BATTLE_TURNS;
     this.maxWallMillis = options.maxWallMillis;
     this.smokeStopAfterTurn = options.smokeStopAfterTurn;
@@ -796,7 +793,7 @@ export class ConcurrentGame {
     // Pre-assigned teams come from `pkmn.ai` after server-side validation (`server/teams.ts` /
     // `server/sim.ts`); only untrusted `/utm` agent stdout above runs `validatePackedTeam`.
     const team = assignedTeam.trim();
-    if (this.sendUtm && !player.state.exited && player.proc.stdin.writable) {
+    if (team && !player.state.exited && player.proc.stdin.writable) {
       player.proc.stdin.write(`|utm|${team}\n`);
     }
     return {ok: true, team};
@@ -1213,12 +1210,10 @@ export class ConcurrentGame {
     const resolved = await engine.resolveBattleConfig({
       format: this.format,
       version: this.version,
-      sendUtm: this.sendUtm,
       timerOverrides: this.timerOverrides,
     });
     this.format = resolved.format;
     this.timers = resolved.timers;
-    this.sendUtm = resolved.sendUtm;
 
     this.p1 = this.spawnRemotePlayer('p1', this.p1Spec);
     this.p2 = this.spawnRemotePlayer('p2', this.p2Spec);
@@ -2165,7 +2160,6 @@ export class Coordinator {
             seed: '1,2,3,4',
             p1: {spec: candidateSpec, teamPacked: p1TeamPacked},
             p2: {spec: candidateSpec, teamPacked: p2TeamPacked},
-            sendUtm: meta?.team !== undefined ? meta.team !== 'random' : undefined,
             maxTurns: this.maxTurns,
             maxWallMillis:
               this.diagnosticWallCapMillis ?? engine.diagnosticWallCapMillis(smokeFormat),
@@ -2559,7 +2553,6 @@ export class Coordinator {
           seed: pairSeed,
           p1: {spec: p1Spec, teamPacked: sampled.p1Team},
           p2: {spec: p2Spec, teamPacked: sampled.p2Team},
-          sendUtm: tourney.team !== undefined ? tourney.team !== 'random' : undefined,
           maxTurns: this.maxTurns,
           callbacks: {
             onGameStart: async info => {

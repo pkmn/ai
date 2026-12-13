@@ -131,7 +131,6 @@ describe('PS .log.json battle logs and inputLog replay', () => {
         seed,
         p1: {spec: {mode: 'native', target: agentScript}, teamPacked: t1Packed},
         p2: {spec: {mode: 'native', target: agentScript}, teamPacked: t2Packed},
-        sendUtm: false,
         recordAiLogs: true,
         maxTurns: 30,
         devMode: true,

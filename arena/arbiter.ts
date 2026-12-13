@@ -67,7 +67,6 @@ export interface ArenaGameOptions {
   seed: PRNGSeed;
   p1: GamePlayerOptions;
   p2: GamePlayerOptions;
-  sendUtm?: boolean;
   recordAiLogs?: boolean;
   liveInfo?: boolean;
   maxTurns?: number;
@@ -199,7 +198,6 @@ export class TimeSlicedArenaGame {
   private readonly seed: PRNGSeed;
   private readonly p1Opts: GamePlayerOptions;
   private readonly p2Opts: GamePlayerOptions;
-  private sendUtm?: boolean;
   private readonly recordAiLogs: boolean;
   private readonly liveInfo: boolean;
   private readonly maxTurns: number;
@@ -242,7 +240,6 @@ export class TimeSlicedArenaGame {
     this.seed = options.seed;
     this.p1Opts = options.p1;
     this.p2Opts = options.p2;
-    this.sendUtm = options.sendUtm;
     this.recordAiLogs = options.recordAiLogs ?? true;
     this.liveInfo = options.liveInfo ?? false;
     this.maxTurns = options.maxTurns ?? arena.MAX_BATTLE_TURNS;
@@ -940,12 +937,10 @@ export class TimeSlicedArenaGame {
     const resolved = await engine.resolveBattleConfig({
       format: this.format,
       version: this.version,
-      sendUtm: this.sendUtm,
       timerOverrides: this.timerOverrides,
     });
     this.format = resolved.format;
     this.timers = resolved.timers;
-    this.sendUtm = resolved.sendUtm;
 
     try {
       const p1Ready = await this.waitForPlayerReady('p1', this.p1Opts.spec);
@@ -973,10 +968,10 @@ export class TimeSlicedArenaGame {
       const battle = sim.createBattle(this.version);
       this.battle = battle;
 
-      if (this.sendUtm && this.p1Opts.teamPacked && p1.proc.stdin.writable) {
+      if (this.p1Opts.teamPacked && p1.proc.stdin.writable) {
         p1.proc.stdin.write(`|utm|${this.p1Opts.teamPacked}\n`);
       }
-      if (this.sendUtm && this.p2Opts.teamPacked && p2.proc.stdin.writable) {
+      if (this.p2Opts.teamPacked && p2.proc.stdin.writable) {
         p2.proc.stdin.write(`|utm|${this.p2Opts.teamPacked}\n`);
       }
 
