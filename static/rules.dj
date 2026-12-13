@@ -155,10 +155,13 @@ provisional checks).
 A *pkmn.ai* ladder is fixed to a specific time period and will not be updated if the community
 later decides to [change](https://pkmn.cc/changes) the rules --- it is necessary to hold the format
 constant to be able to compare to past versions. To support dynamic metagames, seasonal formats
-rotate and are replaced with newer rules. All current ladders use Pokémon Showdown's rules and
-mechanics as of Nov 9th 2026
+rotate and are replaced with newer rules. The *RBY*, *ADV*, *SV*, *RAND*, and settling *VGC (Reg
+M-C)* ladders use Pokémon Showdown's rules and mechanics as of Nov 9th 2026
 ([a78551b0](https://github.com/smogon/pokemon-showdown/commit/a78551b0)/
-[v0.11.0](https://www.npmjs.com/package/@pkmn/sim/v/0.11.0)).
+[v0.11.0](https://www.npmjs.com/package/@pkmn/sim/v/0.11.0)), while the *VGC (Reg M-D)* ladder
+uses Pokémon Showdown's rules and mechanics as of Dec 10th 2026
+([24c80eef](https://github.com/smogon/pokemon-showdown/commit/24c80eef)/
+[v0.11.3](https://www.npmjs.com/package/@pkmn/sim/v/0.11.3)).
 
 The competitive Pokémon formats currently eligible for *fixed* ladder submissions are:
 
@@ -180,7 +183,7 @@ Pokémon Showdown creates one. Teams come from Pokémon Showdown's random genera
 site.
 :::
 
-{summary="*VGC* (`gen9championsvgc2026regmc`)"}
+{summary="*VGC* (`gen9championsvgc2026regmd`)"}
 ::: details
 Played with *Closed Team Sheets*, this ladder will be updated to follow TPCi's VGC ruleset --- once
 a new ruleset is announced, the existing ladder will be retired and replaced with one for the new

@@ -138,7 +138,9 @@ account/submission operations; cannot edit wiki pages, unlink Discord, or rotate
 ## 2. Formats, Ladders, Hardware & Matchmaking
 
 ### Mechanics & Formats
-All current ladders run Pokémon Showdown rules as of Nov 9th 2026 (`a78551b0` / `@pkmn/sim v0.11.0`):
+Fixed ladders (`RBY`, `ADV`, `SV`), `RAND`, and the settling `VGC (Reg M-C)` ladder run Pokémon
+Showdown rules as of Nov 9th 2026 (`a78551b0` / `@pkmn/sim v0.11.0`); `VGC (Reg M-D)` runs Pokémon
+Showdown rules as of Dec 10th 2026 (`24c80eef` / `@pkmn/sim v0.11.3`):
 - **Fixed ladders** (harvested human teams assigned per match; era-matched `data.pkmn.cc` usage
   stats at `$PKMN_STATS_DIR/<format>.json`):
   - RBY: `gen1ou`
@@ -147,7 +149,7 @@ All current ladders run Pokémon Showdown rules as of Nov 9th 2026 (`a78551b0` /
 - **Seasonal ladders:**
   - RAND (`gen9randombattle`): Showdown random generator teams; era-matched `data.pkmn.cc` stats
     under `$PKMN_STATS_DIR` in the same hierarchy as the site.
-  - VGC (`gen9championsvgc2026regmc`): Closed Team Sheets. Competitors must submit **20 distinct
+  - VGC (`gen9championsvgc2026regmd`): Closed Team Sheets. Competitors must submit **20 distinct
     teams** to a shared pool (distinct from each other and from public teams). No usage stats are
     provided. Each team in the pool is played with equal probability, and each match uses at most
     one team submitted by the two competing projects combined (self-play across versions of the same
