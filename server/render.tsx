@@ -1213,6 +1213,71 @@ function buildLadderDocument(opts: {
   };
 }
 
+function formatLadderDescriptionLabel(
+  ladder: Pick<db.LadderRow, 'slot' | 'name' | 'format'>
+): string {
+  const fullName = arena.formatLadderFullName(ladder);
+  const knownFormat = FORMAT_TITLES[ladder.format];
+  if (fullName.includes('(')) {
+    return knownFormat ?? `${fullName} — ${ladder.format}`;
+  }
+  return `${fullName} (${knownFormat ?? ladder.format})`;
+}
+
+function describeLadder(
+  ladder: Pick<db.LadderRow, 'slot' | 'name' | 'format' | 'status'>,
+  entries: readonly db.LeaderboardEntryView[],
+  classified: readonly arena.ClassifiedLadderEntry[]
+): string {
+  const label = formatLadderDescriptionLabel(ladder);
+  const ranked = classified.filter(c => c.isRankedPrimary);
+  const leader = ranked[0]?.entry;
+  if (ladder.status === 'archived') {
+    if (leader) {
+      const noun = ranked.length === 1 ? 'agent' : 'agents';
+      return (
+        `Final standings for the ${label} Pokémon Showdown AI and bot ladder on pkmn.ai: ` +
+        `${ranked.length} ranked ${noun}, won by ${leader.agentName} ` +
+        `(${Math.round(leader.elo)} Elo).`
+      );
+    }
+    return (
+      `Final standings and match history for the archived ${label} Pokémon Showdown AI and bot ` +
+      'ladder on pkmn.ai.'
+    );
+  }
+  if (ladder.status === 'upcoming') {
+    const entrantIds = new Set(
+      entries
+        .filter(e => e.role === 'champion' || e.role === 'challenger')
+        .map(e => e.agentId)
+    );
+    if (entrantIds.size > 0) {
+      const noun = entrantIds.size === 1 ? 'agent' : 'agents';
+      return (
+        `Upcoming ${label} Pokémon Showdown AI and bot ladder on pkmn.ai: ` +
+        `${entrantIds.size} ${noun} entered ahead of matchmaking.`
+      );
+    }
+    return (
+      `Upcoming ${label} Pokémon Showdown AI and bot ladder on pkmn.ai — accepting entries ` +
+      'before matchmaking begins.'
+    );
+  }
+  const prefix = ladder.status === 'settling' ? 'Settling standings' : 'Live standings';
+  if (leader) {
+    const noun = ranked.length === 1 ? 'agent' : 'agents';
+    return (
+      `${prefix} for the ${label} Pokémon Showdown AI and bot ladder on pkmn.ai: ` +
+      `${ranked.length} ranked ${noun} led by ${leader.agentName} (${Math.round(leader.elo)} Elo).`
+    );
+  }
+  return (
+    `${prefix}, ratings, and match history for the ${label} Pokémon Showdown AI and bot ladder ` +
+    'on pkmn.ai.'
+  );
+}
+
 function renderLadderHtml(opts: {
   ladder: db.LadderRow;
   currentLadders: db.LadderRow[];
@@ -1936,9 +2001,7 @@ function renderLadderHtml(opts: {
   return renderer.render({
     id: 'leaderboard',
     title: `Arena — ${fullLadderName} | pkmn.ai`,
-    description:
-      `Live ratings, standings, and match history for the ${fullLadderName} (${l.format}) ` +
-      'competitive Pokémon AI ladder on pkmn.ai.',
+    description: describeLadder(l, entries, classified),
     header: ladderHeader,
     path: `/arena/ladders/${urlKey}/`,
     style: ARENA_STYLE,

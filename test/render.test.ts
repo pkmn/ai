@@ -4091,6 +4091,42 @@ describe('JSON route parity & retired pool archives', () => {
     }
   });
 
+  test('emits dynamic ladder meta descriptions reflecting ladder status', async () => {
+    const extractDesc = (html: string) =>
+      /<meta name="description" content="([^"]+)">/.exec(html)?.[1];
+    db.db.prepare(`
+      UPDATE ladder_entries
+      SET elo = 1720, se = 20, rank_current = 1, ranked_at = ?, matches = 20
+      WHERE ladder_id = 'gen9championsvgc2026regmc'
+        AND version_id = (
+          SELECT av.id FROM agent_versions av
+          JOIN agents a ON a.id = av.agent_id
+          WHERE a.slug = 'foul-play'
+        )
+    `).run(DAY_1 + 10);
+    const h = await startRenderHarness({db, publicDir: tmpPublic});
+    try {
+      const liveDesc = extractDesc(await h.getText('/arena/ladders/vgc/'));
+      expect(liveDesc).toContain('Live standings for the VGC ([Gen 9 Champions] VGC 2026 Reg M-C)');
+      expect(liveDesc).toContain('1 ranked agent led by Foul Play (1720 Elo)');
+
+      const upcomingDesc = extractDesc(await h.getText('/arena/ladders/adv/'));
+      expect(upcomingDesc).toContain('Upcoming ADV ([Gen 3] OU) Pokémon Showdown AI and bot');
+
+      db.db.prepare(
+        "UPDATE ladders SET status = 'archived', archived_at = ? " +
+        "WHERE id = 'gen9championsvgc2026regmc'"
+      ).run(DAY_1 + 20);
+      const archivedDesc = extractDesc(
+        await h.getText('/arena/ladders/gen9championsvgc2026regmc/')
+      );
+      expect(archivedDesc).toContain('Final standings');
+      expect(archivedDesc).toContain('won by Foul Play (1720 Elo)');
+    } finally {
+      await h.close();
+    }
+  });
+
   test('serves /sitemap.xml with canonical public URLs excluding private/WIP routes', async () => {
     const h = await startRenderHarness({db, publicDir: tmpPublic});
     try {
