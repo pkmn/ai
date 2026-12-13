@@ -22,9 +22,6 @@ export type RpcRequest = {
   method: 'getTimerSettings';
   format: string;
 } | {
-  method: 'isGeneratedTeamFormat';
-  format: string;
-} | {
   method: 'hasFormat';
   format: string;
 } | {
@@ -335,8 +332,6 @@ function handleRpc(req: RpcRequest): unknown {
       return simOps.resolveArenaFormatIdWithSim(simMod, req.format);
     case 'getTimerSettings':
       return simOps.resolveTimerSettingsWithSim(simMod, req.format);
-    case 'isGeneratedTeamFormat':
-      return Boolean(simMod.Dex.formats.get(req.format).team);
     case 'hasFormat':
       return Boolean(simMod.Dex.formats.get(req.format).exists);
     case 'sampleRandomPair':

@@ -374,13 +374,6 @@ export function getTimerSettings(
   return callRpc<simOps.TimerSettings>(version, {method: 'getTimerSettings', format});
 }
 
-export function isGeneratedTeamFormat(
-  format: string,
-  version = SIM_VERSION
-): Promise<boolean> {
-  return callRpc<boolean>(version, {method: 'isGeneratedTeamFormat', format});
-}
-
 export function hasFormat(
   format: string,
   version = SIM_VERSION
