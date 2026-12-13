@@ -3,7 +3,7 @@ import {DatabaseSync} from 'node:sqlite';
 import * as ratings from '../server/ratings';
 import {parsePoolTeamLabel} from '../static/util';
 
-import {ensureAgentLadderStats, updateFamilyStreaksForMatch} from './agent-ladder-stats';
+import {ensureAgentLadderStats} from './agent-ladder-stats';
 import {getVersionById} from './agent-versions';
 import {recomputeLadderRatings} from './ladder-entries';
 import * as ladders from './ladders';
@@ -726,11 +726,6 @@ export function recordCompletedMatch(
       ),
       errors: m.p2Errors,
     });
-
-    if (v1.agentId !== v2.agentId) {
-      updateFamilyStreaksForMatch(db, m.ladderId, v1.agentId, ternary.p1);
-      updateFamilyStreaksForMatch(db, m.ladderId, v2.agentId, ternary.p2);
-    }
 
     const lowVersionId = Math.min(m.p1VersionId, m.p2VersionId);
     const highVersionId = Math.max(m.p1VersionId, m.p2VersionId);

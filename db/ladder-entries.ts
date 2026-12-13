@@ -1766,18 +1766,8 @@ export function replayLadderRatings(
     }
 
     const families = new Map<number, stats.AgentLadderStatsRow>();
-    for (const [agentId, existing] of existingFamilies) {
-      families.set(agentId, {
-        ...stats.createEmptyAgentLadderStats(agentId),
-        currentWinStreak: existing.currentWinStreak,
-        currentLossStreak: existing.currentLossStreak,
-        maxWinStreak: existing.maxWinStreak,
-        maxLossStreak: existing.maxLossStreak,
-        currentUnbeatenStreak: existing.currentUnbeatenStreak,
-        currentWinlessStreak: existing.currentWinlessStreak,
-        maxUnbeatenStreak: existing.maxUnbeatenStreak,
-        maxWinlessStreak: existing.maxWinlessStreak,
-      });
+    for (const agentId of existingFamilies.keys()) {
+      families.set(agentId, stats.createEmptyAgentLadderStats(agentId));
     }
 
     type ReplayPair = ratings.PairMatchCounts & {lowVersionId: number; highVersionId: number};

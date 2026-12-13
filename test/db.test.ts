@@ -669,17 +669,24 @@ describe('schema migrations', () => {
     try {
       expect(compareDatabaseSchemas(migrated.db, fresh.db)).toEqual([]);
 
-      const alphaStats = migrated.getAgentLadderStats(lid, alpha.id)!;
-      expect(alphaStats.currentUnbeatenStreak).toBe(5);
-      expect(alphaStats.maxUnbeatenStreak).toBe(5);
-      expect(alphaStats.currentWinlessStreak).toBe(1);
-      expect(alphaStats.maxWinlessStreak).toBe(1);
-
-      const betaStats = migrated.getAgentLadderStats(lid, beta.id)!;
-      expect(betaStats.currentUnbeatenStreak).toBe(1);
-      expect(betaStats.maxUnbeatenStreak).toBe(1);
-      expect(betaStats.currentWinlessStreak).toBe(5);
-      expect(betaStats.maxWinlessStreak).toBe(5);
+      const selectFamilyStreaks = (agentId: number) => migrated.db.prepare(`
+        SELECT current_unbeaten_streak, max_unbeaten_streak,
+               current_winless_streak, max_winless_streak
+        FROM agent_ladder_stats
+        WHERE ladder_id = ? AND agent_id = ?
+      `).get(lid, agentId) as Record<string, number>;
+      expect(selectFamilyStreaks(alpha.id)).toEqual({
+        current_unbeaten_streak: 5,
+        max_unbeaten_streak: 5,
+        current_winless_streak: 1,
+        max_winless_streak: 1,
+      });
+      expect(selectFamilyStreaks(beta.id)).toEqual({
+        current_unbeaten_streak: 1,
+        max_unbeaten_streak: 1,
+        current_winless_streak: 5,
+        max_winless_streak: 5,
+      });
 
       const entries = migrated.getLeaderboardEntries(lid);
       const v1 = entries.find(e => e.versionId === 1)!;

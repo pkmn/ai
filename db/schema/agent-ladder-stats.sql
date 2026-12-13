@@ -1,15 +1,15 @@
--- Project-wide ("All Versions") career peaks, streaks, and reign clocks on a single ladder.
+-- Project-wide ("All Versions") career peaks and reign clocks on a single ladder.
 --
 -- Features: Powers the default "All Versions" view on agent profile pages (`/projects/<slug>`) so
---   an agent's unbroken #1 reign or win streak continues seamlessly when its developer upgrades from
---   `v1.0` to `v1.1`.
+--   an agent's unbroken #1 reign continues seamlessly when its developer upgrades from `v1.0` to
+--   `v1.1`.
 -- Relationships: Joins `agents` and `ladders` (with optional `max_elo_version_id` pointing to the
 --   `agent_versions` row that set the career Elo peak). Updated alongside `ladder_entries` after each
 --   match and rating solve.
--- Why standalone: Summing or taking `MAX()` across `ladder_entries` rows cannot reconstruct project-wide
---   consecutive streaks or continuous Top-K reign durations that span version handoffs (e.g. `v1.0`
---   holding #1 for 20 days and handing #1 directly to `v1.1` for 15 days yields a 35-day unbroken
---   project reign, whereas neither version's individual `top1_max_streak_seconds` exceeds 20 days).
+-- Why standalone: Summing or taking `MAX()` across `ladder_entries` rows cannot reconstruct
+--   continuous Top-K reign durations that span version handoffs (e.g. `v1.0` holding #1 for 20 days
+--   and handing #1 directly to `v1.1` for 15 days yields a 35-day unbroken project reign, whereas
+--   neither version's individual `top1_max_streak_seconds` exceeds 20 days).
 CREATE TABLE IF NOT EXISTS agent_ladder_stats (
   -- Arena agent whose cross-version career on `ladder_id` is summarized.
   agent_id INTEGER NOT NULL REFERENCES agents(id),
@@ -29,7 +29,8 @@ CREATE TABLE IF NOT EXISTS agent_ladder_stats (
   -- Highest non-provisional GXE achieved by any version of this agent and timestamp.
   max_gxe REAL,
   max_gxe_at INTEGER,
-  -- Cross-version consecutive outright match win/loss streaks against distinct rival agents.
+  -- Unused legacy cross-version win/loss streak columns (retained to avoid a migration; streaks
+  -- are computed per version from `ladder_entries`).
   current_win_streak INTEGER NOT NULL DEFAULT 0,
   current_loss_streak INTEGER NOT NULL DEFAULT 0,
   max_win_streak INTEGER NOT NULL DEFAULT 0,
@@ -45,7 +46,8 @@ CREATE TABLE IF NOT EXISTS agent_ladder_stats (
   top100_entered_at INTEGER,
   top100_max_streak_seconds INTEGER NOT NULL DEFAULT 0,
   top100_total_seconds INTEGER NOT NULL DEFAULT 0,
-  -- Cross-version consecutive unbeaten (W/T) and winless (L/T) streaks against distinct rivals.
+  -- Unused legacy cross-version unbeaten/winless streak columns (retained to avoid a migration;
+  -- streaks are computed per version from `ladder_entries`).
   current_unbeaten_streak INTEGER NOT NULL DEFAULT 0,
   current_winless_streak INTEGER NOT NULL DEFAULT 0,
   max_unbeaten_streak INTEGER NOT NULL DEFAULT 0,

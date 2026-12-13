@@ -934,7 +934,6 @@ describe('Arena live heartbeats & match completion', () => {
       'SELECT * FROM agent_ladder_stats WHERE ladder_id = ? AND agent_id = ?'
     ).get('gen1ou20261109', zeroAgent.id) as Record<string, unknown>;
     expect(famZero.best_rank).toBe(1);
-    expect(famZero.max_win_streak).toBe(4);
 
     const snapshots = db.db.prepare(
       'SELECT COUNT(*) AS cnt FROM rating_snapshots WHERE ladder_id = ?'

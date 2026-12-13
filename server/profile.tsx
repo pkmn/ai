@@ -2459,20 +2459,12 @@ function mergeAgentLadderStatsAcrossSeasons(
 ): db.AgentLadderStatsRow | undefined {
   const present = perSeasonStats.filter((s): s is db.AgentLadderStatsRow => s !== undefined);
   if (present.length === 0) return undefined;
-  // Live W/U/S/L streaks and ongoing Top-K reign clocks belong strictly to the current ruleset
-  // (`perSeasonStats[0]`) and reset across ruleset boundaries; only cumulative reign totals and
-  // all-time slot highs carry over from archived rulesets.
+  // Ongoing Top-K reign clocks belong strictly to the current ruleset (`perSeasonStats[0]`) and
+  // reset across ruleset boundaries; only cumulative reign totals and all-time slot highs carry
+  // over from archived rulesets.
   const current = perSeasonStats[0];
   const merged: db.AgentLadderStatsRow = {
     agentId,
-    currentWinStreak: current?.currentWinStreak ?? 0,
-    currentLossStreak: current?.currentLossStreak ?? 0,
-    maxWinStreak: 0,
-    maxLossStreak: 0,
-    currentUnbeatenStreak: current?.currentUnbeatenStreak ?? 0,
-    currentWinlessStreak: current?.currentWinlessStreak ?? 0,
-    maxUnbeatenStreak: 0,
-    maxWinlessStreak: 0,
     top1EnteredAt: current?.top1EnteredAt,
     top1MaxStreakSeconds: 0,
     top1TotalSeconds: 0,
@@ -2501,10 +2493,6 @@ function mergeAgentLadderStatsAcrossSeasons(
       merged.maxGxe = s.maxGxe;
       merged.maxGxeAt = s.maxGxeAt;
     }
-    merged.maxWinStreak = Math.max(merged.maxWinStreak, s.maxWinStreak);
-    merged.maxLossStreak = Math.max(merged.maxLossStreak, s.maxLossStreak);
-    merged.maxUnbeatenStreak = Math.max(merged.maxUnbeatenStreak, s.maxUnbeatenStreak);
-    merged.maxWinlessStreak = Math.max(merged.maxWinlessStreak, s.maxWinlessStreak);
     merged.top1MaxStreakSeconds = Math.max(merged.top1MaxStreakSeconds, s.top1MaxStreakSeconds);
     merged.top1TotalSeconds += s.top1TotalSeconds;
     merged.top10MaxStreakSeconds = Math.max(merged.top10MaxStreakSeconds, s.top10MaxStreakSeconds);
