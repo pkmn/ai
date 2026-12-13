@@ -58,6 +58,8 @@ export interface TournamentRow {
   bestOf: number;
   gamesPerMatchup: number;
   batchSize: number;
+  superfinalPoints?: number;
+  maxEntrants?: number;
   parallelTables: number;
   hardware: string;
   status: TournamentStatus;
@@ -74,6 +76,8 @@ export interface UpsertTournamentInput {
   rulesJson?: string;
   gamesPerMatchup: number;
   batchSize?: number;
+  superfinalPoints?: number;
+  maxEntrants?: number;
   parallelTables: number;
   hardware: string;
   status?: TournamentStatus;
@@ -90,6 +94,8 @@ interface RawTournamentRow {
   rules_json: string;
   games_per_matchup: number;
   batch_size: number;
+  superfinal_points: number | null;
+  max_entrants: number | null;
   parallel_tables: number;
   hardware: string;
   status: TournamentStatus;
@@ -109,6 +115,8 @@ function mapTournamentRow(raw: RawTournamentRow): TournamentRow {
     bestOf: getTournamentBestOf(raw.format, rules),
     gamesPerMatchup: raw.games_per_matchup,
     batchSize: raw.batch_size,
+    superfinalPoints: raw.superfinal_points ?? undefined,
+    maxEntrants: raw.max_entrants ?? undefined,
     parallelTables: raw.parallel_tables,
     hardware: raw.hardware,
     status: raw.status,
@@ -125,9 +133,10 @@ export function upsertTournament(db: DatabaseSync, input: UpsertTournamentInput)
   db.prepare(`
     INSERT INTO tournaments (
       id, name, format, version, team, rules_json, games_per_matchup,
-      batch_size, parallel_tables, hardware, status, starts_at, completed_at
+      batch_size, superfinal_points, max_entrants, parallel_tables, hardware,
+      status, starts_at, completed_at
     )
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
       name = excluded.name,
       format = excluded.format,
@@ -136,6 +145,8 @@ export function upsertTournament(db: DatabaseSync, input: UpsertTournamentInput)
       rules_json = excluded.rules_json,
       games_per_matchup = excluded.games_per_matchup,
       batch_size = excluded.batch_size,
+      superfinal_points = excluded.superfinal_points,
+      max_entrants = excluded.max_entrants,
       parallel_tables = excluded.parallel_tables,
       hardware = excluded.hardware,
       status = excluded.status,
@@ -150,6 +161,8 @@ export function upsertTournament(db: DatabaseSync, input: UpsertTournamentInput)
     input.rulesJson ?? '[]',
     input.gamesPerMatchup,
     input.batchSize ?? 10,
+    input.superfinalPoints ?? null,
+    input.maxEntrants ?? null,
     input.parallelTables,
     input.hardware,
     input.status ?? 'scheduled',
@@ -274,6 +287,8 @@ export function seedTournamentEntrants(
         `Cannot re-seed entrants for tournament '${tournamentId}' in status '${tournament.status}'`
       );
     }
+    const baseFormat = tournament.format.split('@@@')[0].trim();
+    const ladderFormat = baseFormat.replace(/bo\d+$/i, '') || baseFormat;
     const rows = db.prepare(`
       SELECT
         te.version_id,
@@ -284,7 +299,7 @@ export function seedTournamentEntrants(
           JOIN agent_versions av ON av.id = le.version_id
           JOIN ladders l ON l.id = le.ladder_id
           WHERE av.agent_id = te.agent_id
-            AND l.format = ?
+            AND l.format IN (?, ?)
             AND le.role IN ('champion', 'challenger')
             AND (le.ranked_at IS NOT NULL OR le.se <= ?)
         ) AS ranked_elo,
@@ -294,7 +309,7 @@ export function seedTournamentEntrants(
           JOIN agent_versions av ON av.id = le.version_id
           JOIN ladders l ON l.id = le.ladder_id
           WHERE av.agent_id = te.agent_id
-            AND l.format = ?
+            AND l.format IN (?, ?)
             AND le.role IN ('champion', 'challenger')
         ) AS any_elo
       FROM tournament_entrants te
@@ -309,9 +324,11 @@ export function seedTournamentEntrants(
         te.seed ASC,
         te.version_id ASC
     `).all(
-      tournament.format,
+      baseFormat,
+      ladderFormat,
       ratings.RANKED_MAX_SE,
-      tournament.format,
+      baseFormat,
+      ladderFormat,
       tournamentId
     ) as Array<{version_id: number}>;
 

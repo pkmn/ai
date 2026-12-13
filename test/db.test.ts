@@ -4126,6 +4126,13 @@ describe('per-ladder qualification & migrations', () => {
         const addedCols = /^\s*(p1|p2)_pokemon\b/;
         sql = sql.split('\n').filter(line => !addedCols.test(line)).join('\n');
       }
+      if (file === 'tournaments.sql') {
+        sql = sql
+          .split('\n')
+          .filter(line => !/^\s*(superfinal_points|max_entrants)\b/.test(line))
+          .join('\n')
+          .replace(/completed_at INTEGER,/, 'completed_at INTEGER');
+      }
       if (file === 'agent-versions.sql') {
         sql = sql.replace(
           "CHECK (smoke_status IN ('pending', 'staged', 'passed', " +
@@ -4276,6 +4283,7 @@ describe('per-ladder qualification & migrations', () => {
         '0031-pinned-ladder.sql',
         '0032-ps-ladders.sql',
         '0033-drop-agent-ladder-stats-streaks.sql',
+        '0034-tournament-superfinal-and-cap.sql',
       ]);
       expect(migratedDb.getRatingSnapshotsForLadder('gen1ou20261109')).toEqual([
         expect.objectContaining({
@@ -11459,6 +11467,117 @@ describe('ranked gate and Top-K reign invariants', () => {
       const postRecomputeGxe =
         db.getLeaderboardEntries(rand.id).find(e => e.versionId === aId)!.gxe;
       expect(postRecomputeGxe).toBeCloseTo(preArchiveGxe, 8);
+    } finally {
+      db.close();
+    }
+  });
+
+  test('enforces tournament maxEntrants on new submissions and staged activations', () => {
+    const db = new database.Database(':memory:');
+    try {
+      const now = 1_760_000_000;
+      db.syncProjectsFromYaml([
+        '- name: Alpha',
+        '  arena:',
+        '    owners:',
+        '      alice: alice.1',
+        '- name: Beta',
+        '  arena:',
+        '    owners:',
+        '      bob: bob.2',
+        '- name: Gamma',
+        '  arena:',
+        '    owners:',
+        '      carol: carol.3',
+        '- name: Delta',
+        '  arena:',
+        '    owners:',
+        '      dave: dave.4',
+      ].join('\n'), undefined, now);
+      db.upsertTournament({
+        id: 'cap1',
+        name: 'Tournament #1: Capped VGC',
+        format: 'gen9championsvgc2026regmc',
+        version: '0.11.0',
+        rulesJson: JSON.stringify(['Open Team Sheets', 'Best-of-3']),
+        gamesPerMatchup: 4,
+        batchSize: 4,
+        superfinalPoints: 20,
+        maxEntrants: 2,
+        parallelTables: 2,
+        hardware: 'GCP L4',
+        status: 'scheduled',
+        startsAt: now + 86400 * 7,
+      });
+
+      const saved = db.getTournament('cap1')!;
+      expect(saved.superfinalPoints).toBe(20);
+      expect(saved.maxEntrants).toBe(2);
+
+      const alpha = db.getAgentBySlug('alpha')!;
+      const beta = db.getAgentBySlug('beta')!;
+      const gamma = db.getAgentBySlug('gamma')!;
+      const delta = db.getAgentBySlug('delta')!;
+
+      const vA = db.createSubmission({
+        agentId: alpha.id,
+        version: '1.0',
+        package: 'oci',
+        url: 'ghcr.io/pkmn/alpha:1.0',
+        sha256: 'a'.repeat(64),
+        ladderIds: [],
+        tournamentIds: ['cap1'],
+        now,
+      });
+      const vB = db.createSubmission({
+        agentId: beta.id,
+        version: '1.0',
+        package: 'oci',
+        url: 'ghcr.io/pkmn/beta:1.0',
+        sha256: 'b'.repeat(64),
+        ladderIds: [],
+        tournamentIds: ['cap1'],
+        now: now + 1,
+      });
+      const vC = db.createSubmission({
+        agentId: gamma.id,
+        version: '1.0',
+        package: 'oci',
+        url: 'ghcr.io/pkmn/gamma:1.0',
+        sha256: 'c'.repeat(64),
+        ladderIds: [],
+        tournamentIds: ['cap1'],
+        now: now + 2,
+      });
+      // Stage Gamma before cap fills, then fill both slots with Alpha + Beta.
+      db.applySubmissionStatus({versionId: vC.id, smokeStatus: 'staged', now: now + 5});
+      db.applySubmissionStatus({versionId: vA.id, smokeStatus: 'passed', now: now + 6});
+      db.applySubmissionStatus({versionId: vB.id, smokeStatus: 'passed', now: now + 7});
+
+      // Delta cannot submit once 2/2 cap is filled.
+      const deltaStatus = db.computeAgentTournamentStatuses(delta.id, now + 10)[0];
+      expect(deltaStatus.canSubmit).toBe(false);
+      expect(deltaStatus.entrantCount).toBe(2);
+      expect(deltaStatus.maxEntrants).toBe(2);
+      expect(deltaStatus.reason).toContain('full (2/2 entrants)');
+      expect(() => db.createSubmission({
+        agentId: delta.id,
+        version: '1.0',
+        package: 'oci',
+        url: 'ghcr.io/pkmn/delta:1.0',
+        sha256: 'd'.repeat(64),
+        ladderIds: [],
+        tournamentIds: ['cap1'],
+        now: now + 10,
+      })).toThrow(/full \(2\/2 entrants\)/);
+
+      // Gamma's pre-staged build is also blocked from activating past the cap.
+      expect(() => db.activateStagedVersion({
+        versionId: vC.id,
+        agentId: gamma.id,
+        now: now + 12,
+      })).toThrow(/full \(2\/2 entrants\)/);
+      expect(db.getTournamentEntrants('cap1')).toHaveLength(2);
     } finally {
       db.close();
     }

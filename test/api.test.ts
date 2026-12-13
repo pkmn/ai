@@ -2179,6 +2179,10 @@ describe('pkmn CLI commands', () => {
         '0.11.0',
         '--games',
         '8',
+        '--superfinal',
+        '20',
+        '--max-entrants',
+        '20',
         '--tables',
         '2',
         '--starts',
@@ -2186,7 +2190,10 @@ describe('pkmn CLI commands', () => {
       ],
       {db, now: 1_760_000_620, log}
     );
-    expect(db.getTournament('3')?.status).toBe('scheduled');
+    const createdTourney = db.getTournament('3');
+    expect(createdTourney?.status).toBe('scheduled');
+    expect(createdTourney?.superfinalPoints).toBe(20);
+    expect(createdTourney?.maxEntrants).toBe(20);
 
     const tSub = db.createSubmission({
       agentId: zeroAgent.id,

@@ -647,6 +647,12 @@ function renderStagedSection(opts: {
                 : {title: 'Target tournament is no longer open for entries.'};
               break;
             }
+            if (ts.maxEntrants !== undefined && ts.entrantCount >= ts.maxEntrants) {
+              activateDisabledAttrs = {
+                title: `Entries for ${ts.name} are full (${ts.entrantCount}/${ts.maxEntrants}).`,
+              };
+              break;
+            }
           }
         }
         const shortSha = v.sha256
@@ -1502,7 +1508,10 @@ export function renderAccountPage(opts: {
                             />{' '}
                             {t.name}{' '}
                             <span className='muted'>
-                              (OCI · closes <util.Time epoch={t.closesAt} format='datetime' />)
+                              ({t.maxEntrants !== undefined
+                                ? `${t.entrantCount}/${t.maxEntrants} · `
+                                : ''}OCI · closes{' '}
+                              <util.Time epoch={t.closesAt} format='datetime' />)
                             </span>
                           </label>
                         );
@@ -1524,7 +1533,9 @@ export function renderAccountPage(opts: {
                               </>
                               : now >= t.closesAt
                                 ? 'entries closed'
-                                : 'closed'
+                                : t.maxEntrants !== undefined && t.entrantCount >= t.maxEntrants
+                                  ? `full: ${t.entrantCount}/${t.maxEntrants}`
+                                  : 'closed'
                         );
                       return (
                         <label

@@ -59,8 +59,8 @@ const USAGE = [
   '  sync-teams [--dir <path>] [--repo <url>] [--no-push] [--skip-scrape]',
   '  create-tournament <id> --name "..." --format <format> --version <sim_version> ' +
     '--starts <iso|unix> [--team <harvested|random|pools|custom>] [--games <n>] ' +
-    '[--batch <n>] [--tables <n>] [--hardware "..."] [--rules \'<json>\'] ' +
-    '[--status <scheduled|running|completed>]',
+    '[--batch <n>] [--superfinal <n>] [--max-entrants <n>] [--tables <n>] ' +
+    '[--hardware "..."] [--rules \'<json>\'] [--status <scheduled|running|completed>]',
   '  set-tournament-status <id> <scheduled|running|completed>',
   '  seed-tournament <id>',
   '  publish-tournament-archive <id> <archive.tar.zst>',
@@ -111,6 +111,8 @@ const ALLOWED_FLAGS_BY_CMD: Record<string, ReadonlySet<string>> = {
     'team',
     'games',
     'batch',
+    'superfinal',
+    'max-entrants',
     'tables',
     'hardware',
     'rules',
@@ -858,12 +860,30 @@ export async function runPkmnCli(argv: string[], options: Options = {}): Promise
         }
         const gamesPerMatchup = flags.has('games') ? Number(flags.get('games')) : 50;
         const batchSize = flags.has('batch') ? Number(flags.get('batch')) : 10;
+        const superfinalPoints = flags.has('superfinal')
+          ? Number(flags.get('superfinal'))
+          : undefined;
+        const maxEntrants = flags.has('max-entrants')
+          ? Number(flags.get('max-entrants'))
+          : undefined;
         const parallelTables = flags.has('tables') ? Number(flags.get('tables')) : 4;
         if (!Number.isInteger(gamesPerMatchup) || gamesPerMatchup < 1) {
           throw new Error('--games must be a positive integer');
         }
         if (!Number.isInteger(batchSize) || batchSize < 1) {
           throw new Error('--batch must be a positive integer');
+        }
+        if (
+          superfinalPoints !== undefined &&
+          (!Number.isInteger(superfinalPoints) || superfinalPoints < 0)
+        ) {
+          throw new Error('--superfinal must be a non-negative integer');
+        }
+        if (
+          maxEntrants !== undefined &&
+          (!Number.isInteger(maxEntrants) || maxEntrants < 2)
+        ) {
+          throw new Error('--max-entrants must be an integer >= 2');
         }
         if (!Number.isInteger(parallelTables) || parallelTables < 1) {
           throw new Error('--tables must be a positive integer');
@@ -878,7 +898,7 @@ export async function runPkmnCli(argv: string[], options: Options = {}): Promise
           throw new Error('--status must be scheduled, running, or completed');
         }
         const hardware = flags.get('hardware') ??
-          'GCP g2-custom-24-49152 (NVIDIA L4 24 GB VRAM · 24 vCPUs + 48 GB RAM / agent)';
+          'GCP g2-standard-16 (NVIDIA L4 24 GB VRAM · 16 vCPUs + 64 GB RAM / agent)';
         database.upsertTournament({
           id: tourneyId,
           name,
@@ -888,6 +908,8 @@ export async function runPkmnCli(argv: string[], options: Options = {}): Promise
           rulesJson: JSON.stringify(parsedRules),
           gamesPerMatchup,
           batchSize,
+          ...(superfinalPoints !== undefined ? {superfinalPoints} : {}),
+          ...(maxEntrants !== undefined ? {maxEntrants} : {}),
           parallelTables,
           hardware,
           status,

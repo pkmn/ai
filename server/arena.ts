@@ -436,6 +436,8 @@ export interface TournamentDocument {
   status: db.TournamentStatus;
   gamesPerMatchup: number;
   batchSize: number;
+  superfinalPoints?: number;
+  maxEntrants?: number;
   parallelTables: number;
   hardware: string;
   startsAt: number;
@@ -716,6 +718,10 @@ export function buildTournamentDocument(
     status: tournament.status,
     gamesPerMatchup: tournament.gamesPerMatchup,
     batchSize: tournament.batchSize,
+    ...(tournament.superfinalPoints !== undefined
+      ? {superfinalPoints: tournament.superfinalPoints}
+      : {}),
+    ...(tournament.maxEntrants !== undefined ? {maxEntrants: tournament.maxEntrants} : {}),
     parallelTables: tournament.parallelTables,
     hardware: tournament.hardware,
     startsAt: tournament.startsAt,
@@ -1450,6 +1456,8 @@ export interface TournamentStateResponse {
     customRules: string[];
     gamesPerMatchup: number;
     batchSize: number;
+    superfinalPoints?: number;
+    maxEntrants?: number;
     parallelTables: number;
     hardware: string;
     status: db.TournamentStatus;
@@ -2503,15 +2511,22 @@ function formatSeriesSummaryPill(
   return `<span class="muted"><tt>${label}</tt>: ${winner} (${summary.turns}t)</span>`;
 }
 
-function buildDefaultTableHeaders(tb: BroadcastTable): {left: string; right: string} {
+function buildDefaultTableHeaders(
+  tb: BroadcastTable,
+  superfinalPoints?: number
+): {left: string; right: string} {
   const left = tb.p1 && tb.p2
     ? `<strong>${util.escapeHtml(tb.p1.name)}</strong>` +
       (tb.p1.version ? ` <code class="muted">${util.escapeHtml(tb.p1.version)}</code>` : '') +
       ` vs <strong>${util.escapeHtml(tb.p2.name)}</strong>` +
       (tb.p2.version ? ` <code class="muted">${util.escapeHtml(tb.p2.version)}</code>` : '')
     : util.escapeHtml(tb.label);
-  const parts: string[] = [util.escapeHtml(tb.stage ?? 'Round Robin')];
-  if (tb.cycle !== undefined) parts.push(`Cycle ${tb.cycle}`);
+  const isSuperfinal = tb.stage === 'Superfinal';
+  const stageLabel = isSuperfinal && superfinalPoints && superfinalPoints > 0
+    ? `Superfinal (First to ${superfinalPoints})`
+    : util.escapeHtml(tb.stage ?? 'Round Robin');
+  const parts: string[] = [stageLabel];
+  if (!isSuperfinal && tb.cycle !== undefined) parts.push(`Cycle ${tb.cycle}`);
   if (tb.bestOf && tb.bestOf > 1) {
     if (tb.matchupGame !== undefined) parts.push(`Match ${tb.matchupGame}`);
     parts.push(`<strong>Game ${tb.game ?? 1} / ${tb.bestOf}</strong>`);
@@ -4057,7 +4072,7 @@ export function register(app: polka.Polka, options: Options): Handle {
         live: active.live ?? true,
         updatedAt: nowSec,
       };
-      const defaults = buildDefaultTableHeaders(nextTable);
+      const defaults = buildDefaultTableHeaders(nextTable, tournament.superfinalPoints);
       nextTable.seriesLeftHtml = mode === 'append' && prev.seriesLeftHtml
         ? prev.seriesLeftHtml
         : defaults.left;
@@ -4503,6 +4518,10 @@ export function register(app: polka.Polka, options: Options): Handle {
         bestOf: tournament.bestOf,
         gamesPerMatchup: tournament.gamesPerMatchup,
         batchSize: tournament.batchSize,
+        ...(tournament.superfinalPoints !== undefined
+          ? {superfinalPoints: tournament.superfinalPoints}
+          : {}),
+        ...(tournament.maxEntrants !== undefined ? {maxEntrants: tournament.maxEntrants} : {}),
         parallelTables: tournament.parallelTables,
         hardware: tournament.hardware,
         status: tournament.status,

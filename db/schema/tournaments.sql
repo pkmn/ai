@@ -35,5 +35,10 @@ CREATE TABLE IF NOT EXISTS tournaments (
   -- Unix timestamp (seconds) when the tournament starts (or started).
   starts_at INTEGER NOT NULL,
   -- Unix timestamp (seconds) when the tournament concluded, or NULL before completion.
-  completed_at INTEGER
+  completed_at INTEGER,
+  -- Optional Stage 2 Superfinal target points between top 2 Stage 1 finishers
+  -- (first to N points with a lead; 0 = none).
+  superfinal_points INTEGER CHECK (superfinal_points IS NULL OR superfinal_points >= 0),
+  -- Optional maximum number of activated entrants allowed to register (NULL = unlimited).
+  max_entrants INTEGER CHECK (max_entrants IS NULL OR max_entrants >= 2)
 );

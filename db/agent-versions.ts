@@ -104,6 +104,8 @@ export interface TournamentSubmissionStatus {
   format: string;
   startsAt: number;
   closesAt: number;
+  entrantCount: number;
+  maxEntrants?: number;
   canSubmit: boolean;
   enteredVersion?: string;
   pendingVersion?: string;
@@ -589,6 +591,11 @@ export function computeAgentTournamentStatuses(
   const scheduled = getScheduledTournaments(db);
   if (!scheduled.length) return [];
 
+  const countRows = db.prepare(
+    'SELECT tournament_id, COUNT(*) AS count FROM tournament_entrants GROUP BY tournament_id'
+  ).all() as Array<{tournament_id: string; count: number}>;
+  const entrantCountByTourney = new Map(countRows.map(r => [r.tournament_id, r.count]));
+
   const agent = getAgentById(db, agentId);
   const badSmogon = db.prepare(
     "SELECT 1 FROM developers WHERE agent_id = ? AND smogon_standing = 'bad' LIMIT 1"
@@ -600,6 +607,8 @@ export function computeAgentTournamentStatuses(
       format: t.format,
       startsAt: t.startsAt,
       closesAt: getTournamentClosesAt(t.startsAt),
+      entrantCount: entrantCountByTourney.get(t.id) ?? 0,
+      ...(t.maxEntrants !== undefined ? {maxEntrants: t.maxEntrants} : {}),
       canSubmit: false,
       reason: badSmogon
         ? 'Smogon account for this project is not in good standing.'
@@ -656,17 +665,23 @@ export function computeAgentTournamentStatuses(
 
   return scheduled.map(t => {
     const closesAt = getTournamentClosesAt(t.startsAt);
+    const entrantCount = entrantCountByTourney.get(t.id) ?? 0;
+    const base = {
+      tournamentId: t.id,
+      name: t.name,
+      format: t.format,
+      startsAt: t.startsAt,
+      closesAt,
+      entrantCount,
+      ...(t.maxEntrants !== undefined ? {maxEntrants: t.maxEntrants} : {}),
+    };
     const enteredVersion = enteredByTourney.get(t.id);
     const pending = pendingByTourney.get(t.id);
     const pendingVersion = pending?.version;
     const stagedVersion = stagedByTourney.get(t.id);
     if (now >= closesAt) {
       return {
-        tournamentId: t.id,
-        name: t.name,
-        format: t.format,
-        startsAt: t.startsAt,
-        closesAt,
+        ...base,
         canSubmit: false,
         enteredVersion,
         pendingVersion: enteredVersion ? undefined : pendingVersion,
@@ -676,11 +691,7 @@ export function computeAgentTournamentStatuses(
     }
     if (enteredVersion) {
       return {
-        tournamentId: t.id,
-        name: t.name,
-        format: t.format,
-        startsAt: t.startsAt,
-        closesAt,
+        ...base,
         canSubmit: false,
         enteredVersion,
         reason: `Already entered with version ${enteredVersion}.`,
@@ -691,11 +702,7 @@ export function computeAgentTournamentStatuses(
         db, 'tournament', pending.submittedAt, pending.id, [t.id]
       );
       return {
-        tournamentId: t.id,
-        name: t.name,
-        format: t.format,
-        startsAt: t.startsAt,
-        closesAt,
+        ...base,
         canSubmit: false,
         pendingVersion: pending.version,
         queueAhead,
@@ -706,11 +713,7 @@ export function computeAgentTournamentStatuses(
     }
     if (stagedVersion) {
       return {
-        tournamentId: t.id,
-        name: t.name,
-        format: t.format,
-        startsAt: t.startsAt,
-        closesAt,
+        ...base,
         canSubmit: false,
         stagedVersion,
         reason:
@@ -718,24 +721,23 @@ export function computeAgentTournamentStatuses(
           'activate or discard it before submitting another.',
       };
     }
+    if (t.maxEntrants !== undefined && entrantCount >= t.maxEntrants) {
+      return {
+        ...base,
+        canSubmit: false,
+        reason: `Entries for "${t.name}" are full (${entrantCount}/${t.maxEntrants} entrants).`,
+      };
+    }
     if (failedSmokeBlock) {
       return {
-        tournamentId: t.id,
-        name: t.name,
-        format: t.format,
-        startsAt: t.startsAt,
-        closesAt,
+        ...base,
         canSubmit: false,
         reason: failedSmokeBlock.reason,
         nextEligibleAt: failedSmokeBlock.nextEligibleAt,
       };
     }
     return {
-      tournamentId: t.id,
-      name: t.name,
-      format: t.format,
-      startsAt: t.startsAt,
-      closesAt,
+      ...base,
       canSubmit: true,
     };
   });
@@ -1670,15 +1672,18 @@ function enrollActivatedVersion(
       'SELECT 1 FROM tournament_entrants WHERE tournament_id = ? AND agent_id = ?'
     ).get(tournamentId, version.agentId);
     if (alreadyEntered) continue;
-    const maxRow = db.prepare(
-      `SELECT COALESCE(MAX(seed), 0) AS max_seed
-       FROM tournament_entrants WHERE tournament_id = ?`
-    ).get(tournamentId) as {max_seed: number};
+    const countRow = db.prepare(
+      'SELECT COUNT(*) AS count, COALESCE(MAX(seed), 0) AS max_seed ' +
+      'FROM tournament_entrants WHERE tournament_id = ?'
+    ).get(tournamentId) as {count: number; max_seed: number};
+    if (tournament.maxEntrants !== undefined && countRow.count >= tournament.maxEntrants) {
+      continue;
+    }
     upsertTournamentEntrant(db, {
       tournamentId,
       agentId: version.agentId,
       versionId: version.id,
-      seed: maxRow.max_seed + 1,
+      seed: countRow.max_seed + 1,
     });
   }
 
@@ -2018,6 +2023,20 @@ export function activateStagedVersion(
             new Error(`Already entered in "${tournament.name}".`),
             {status: 409}
           );
+        }
+        if (tournament.maxEntrants !== undefined) {
+          const entrantRow = db.prepare(
+            'SELECT COUNT(*) AS count FROM tournament_entrants WHERE tournament_id = ?'
+          ).get(tournamentId) as {count: number};
+          if (entrantRow.count >= tournament.maxEntrants) {
+            throw Object.assign(
+              new Error(
+                `Entries for "${tournament.name}" are full ` +
+                `(${entrantRow.count}/${tournament.maxEntrants} entrants).`
+              ),
+              {status: 409}
+            );
+          }
         }
         openTournamentIds.push(tournamentId);
       }
