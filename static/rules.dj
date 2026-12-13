@@ -157,11 +157,10 @@ later decides to [change](https://pkmn.cc/changes) the rules --- it is necessary
 constant to be able to compare to past versions. To support dynamic metagames, seasonal formats
 rotate and are replaced with newer rules. The *RBY*, *ADV*, *SV*, *RAND*, and settling *VGC (Reg
 M-C)* ladders use Pokémon Showdown's rules and mechanics as of Nov 9th 2026
-([a78551b0](https://github.com/smogon/pokemon-showdown/commit/a78551b0)/
-[v0.11.0](https://www.npmjs.com/package/@pkmn/sim/v/0.11.0)), while the *VGC (Reg M-D)* ladder
+([a78551b0](https://github.com/smogon/pokemon-showdown/commit/a78551b0)/[v0.11.0](https://www.npmjs.com/package/@pkmn/sim/v/0.11.0)),
+while the *VGC (Reg M-D)* ladder
 uses Pokémon Showdown's rules and mechanics as of Dec 10th 2026
-([24c80eef](https://github.com/smogon/pokemon-showdown/commit/24c80eef)/
-[v0.11.3](https://www.npmjs.com/package/@pkmn/sim/v/0.11.3)).
+([24c80eef](https://github.com/smogon/pokemon-showdown/commit/24c80eef)/[v0.11.3](https://www.npmjs.com/package/@pkmn/sim/v/0.11.3)).
 
 The competitive Pokémon formats currently eligible for *fixed* ladder submissions are:
 
