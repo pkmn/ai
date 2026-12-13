@@ -4127,6 +4127,28 @@ describe('JSON route parity & retired pool archives', () => {
     }
   });
 
+  test('emits dynamic agent profile meta descriptions with active ladder ratings', async () => {
+    db.db.prepare(`
+      UPDATE ladder_entries
+      SET elo = 1720, se = 20, rank_current = 1, ranked_at = ?, matches = 20
+      WHERE ladder_id = 'gen9championsvgc2026regmc'
+        AND version_id = (
+          SELECT av.id FROM agent_versions av
+          JOIN agents a ON a.id = av.agent_id
+          WHERE a.slug = 'foul-play'
+        )
+    `).run(DAY_1 + 10);
+    const h = await startRenderHarness({db, publicDir: tmpPublic});
+    try {
+      const html = await h.getText('/projects/foul-play/');
+      const desc = /<meta name="description" content="([^"]+)">/.exec(html)?.[1];
+      expect(desc).toContain('Foul Play — competitive Pokémon Showdown AI and bot on pkmn.ai:');
+      expect(desc).toContain('#1 in VGC (1720 Elo)');
+    } finally {
+      await h.close();
+    }
+  });
+
   test('serves /sitemap.xml with canonical public URLs excluding private/WIP routes', async () => {
     const h = await startRenderHarness({db, publicDir: tmpPublic});
     try {

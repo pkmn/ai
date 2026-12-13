@@ -3100,6 +3100,86 @@ export function buildAgentProfileComparePayload(opts: {
   };
 }
 
+function formatSlotList(slots: readonly db.LadderSlot[]): string {
+  const labels = slots.map(s => s.toUpperCase());
+  if (labels.length === 1) return labels[0];
+  if (labels.length === 2) return `${labels[0]} and ${labels[1]}`;
+  return `${labels.slice(0, -1).join(', ')}, and ${labels[labels.length - 1]}`;
+}
+
+function describeAgentProfile(opts: {
+  agent: Pick<db.AgentRow, 'name'>;
+  activeEntries: readonly db.ActiveEntryView[];
+  orderedSlots: readonly db.LadderSlot[];
+  tournamentCount: number;
+}): string {
+  const {agent, activeEntries, orderedSlots, tournamentCount} = opts;
+  const bestBySlot = new Map<db.LadderSlot, db.ActiveEntryView>();
+  for (const e of activeEntries) {
+    if (e.ladderStatus === 'upcoming' || e.matches <= 0) continue;
+    const prev = bestBySlot.get(e.slot);
+    if (
+      !prev ||
+      (isEntryRanked(e) && !isEntryRanked(prev)) ||
+      (isEntryRanked(e) === isEntryRanked(prev) && e.elo > prev.elo)
+    ) {
+      bestBySlot.set(e.slot, e);
+    }
+  }
+  const activeSummary = Array.from(bestBySlot.values()).sort((a, b) => {
+    const ar = isEntryRanked(a) ? 0 : 1;
+    const br = isEntryRanked(b) ? 0 : 1;
+    if (ar !== br) return ar - br;
+    if (
+      a.rankCurrent !== undefined &&
+      b.rankCurrent !== undefined &&
+      a.rankCurrent !== b.rankCurrent
+    ) {
+      return a.rankCurrent - b.rankCurrent;
+    }
+    return b.elo - a.elo || a.slot.localeCompare(b.slot);
+  });
+  if (activeSummary.length > 0) {
+    const shown = activeSummary.slice(0, 3).map(e => {
+      const slot = e.slot.toUpperCase();
+      const elo = Math.round(e.elo);
+      return isEntryRanked(e) && e.rankCurrent !== undefined
+        ? `#${e.rankCurrent} in ${slot} (${elo} Elo)`
+        : `${slot} (${elo} Elo)`;
+    });
+    const list = shown.length === 2 ? `${shown[0]} and ${shown[1]}` : shown.join(', ');
+    if (activeSummary.length > 3) {
+      return (
+        `${agent.name} — competitive Pokémon Showdown AI and bot on pkmn.ai: ${list} ` +
+        `across ${activeSummary.length} ladders.`
+      );
+    }
+    const tail = activeSummary.length === 1
+      ? 'with rating history, head-to-head matchups, and replays.'
+      : 'with rating history and replays.';
+    return `${agent.name} — competitive Pokémon Showdown AI and bot on pkmn.ai: ${list}, ${tail}`;
+  }
+  if (orderedSlots.length > 0) {
+    const noun = orderedSlots.length === 1 ? 'ladder' : 'ladders';
+    return (
+      `${agent.name} — competitive Pokémon Showdown AI and bot on pkmn.ai across ` +
+      `${formatSlotList(orderedSlots)} ${noun}, with rating history, head-to-head matchups, ` +
+      'and replays.'
+    );
+  }
+  if (tournamentCount > 0) {
+    const noun = tournamentCount === 1 ? 'tournament' : 'tournaments';
+    return (
+      `${agent.name} — competitive Pokémon Showdown AI and bot profile on pkmn.ai: ` +
+      `${tournamentCount} Arena ${noun}, standings, and match history.`
+    );
+  }
+  return (
+    `${agent.name} — competitive Pokémon Showdown AI and bot profile on pkmn.ai, with Arena ` +
+    'ladder ratings, tournament results, and match history.'
+  );
+}
+
 export function renderAgentProfileHtml(opts: {
   db: db.Database;
   renderer: Renderer;
@@ -3315,9 +3395,12 @@ export function renderAgentProfileHtml(opts: {
     return renderer.render({
       id: 'agent-profile',
       title: `${agent.name} | pkmn.ai`,
-      description:
-        `${agent.name} — competitive Pokémon AI agent profile, Arena ladder ratings, ` +
-        'tournament results, and match history on pkmn.ai.',
+      description: describeAgentProfile({
+        agent,
+        activeEntries: [],
+        orderedSlots: [],
+        tournamentCount: tournamentEntries.length,
+      }),
       header: profileHeader,
       path: `/projects/${agent.slug}/`,
       style: `${render.ARENA_STYLE}\n${PROFILE_STYLE}`,
@@ -3604,12 +3687,16 @@ export function renderAgentProfileHtml(opts: {
     </>
   );
 
+  const activeEntries = db.getActiveEntriesForAgent(agent.id);
   return renderer.render({
     id: 'agent-profile',
     title: `${agent.name} | pkmn.ai`,
-    description:
-      `${agent.name} — competitive Pokémon AI agent profile, Arena ladder ratings, ` +
-      'tournament results, and match history on pkmn.ai.',
+    description: describeAgentProfile({
+      agent,
+      activeEntries,
+      orderedSlots,
+      tournamentCount: tournamentEntries.length,
+    }),
     header: profileHeader,
     path: `/projects/${agent.slug}/`,
     style: `${render.ARENA_STYLE}\n${PROFILE_STYLE}`,
