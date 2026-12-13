@@ -333,8 +333,8 @@ interface LadderHistoryPayload {
       if (statsRoot) {
         const formatPeakLine = (el: HTMLElement, shifted: number) => {
           const ci = el.dataset.peakEloCi;
-          const ver = el.dataset.peakEloVer;
-          return `Peak Elo: ${shifted}${ci ? ` ±${ci}` : ''}${ver ? ` on ${ver}` : ''}`;
+          const version = el.dataset.peakEloVersion;
+          return `Peak Elo: ${shifted}${ci ? ` ±${ci}` : ''}${version ? ` on ${version}` : ''}`;
         };
         statsRoot.querySelectorAll<HTMLElement>('td[data-peak-elo]').forEach(td => {
           const shifted = Math.round(Number(td.dataset.peakElo) + delta);

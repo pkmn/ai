@@ -857,7 +857,7 @@ export function renderAgentRecordRowsNode(opts: {
             data-retired={isRetired ? 'true' : undefined}
             data-peak-elo={r.peakElo !== undefined ? String(r.peakElo) : undefined}
             data-peak-elo-ci={r.peakEloCi !== undefined ? String(r.peakEloCi) : undefined}
-            data-peak-elo-ver={r.peakEloVersion}
+            data-peak-elo-version={r.peakEloVersion}
             title={r.tooltip}
           >
             <td data-val={r.name.toLowerCase()}>
@@ -881,7 +881,7 @@ export function renderAgentRecordRowsNode(opts: {
               data-val={r.peakElo !== undefined ? String(r.peakElo) : ''}
               data-peak-elo={r.peakElo !== undefined ? String(r.peakElo) : undefined}
               data-peak-elo-ci={r.peakEloCi !== undefined ? String(r.peakEloCi) : undefined}
-              data-peak-elo-ver={r.peakEloVersion}
+              data-peak-elo-version={r.peakEloVersion}
               title={peakEloTitle}
             >
               {r.peakElo !== undefined ? (
