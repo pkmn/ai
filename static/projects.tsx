@@ -406,8 +406,8 @@ export function page(
     path: '/projects/',
     title: 'Projects | pkmn.ai',
     description:
-      'Directory of competitive Pokémon AI projects, Arena agents, research frameworks, and ' +
-      'papers.',
+      'Directory of competitive Pokémon AI projects, Pokémon Showdown bots, Arena agents, ' +
+      'research frameworks, and papers.',
     style: `
       main { width: 100%; }
       .description { text-align: center; }

@@ -953,8 +953,8 @@ const build = async (rebuild?: boolean) => {
       fs.copy(path.join(STATIC, file), path.join(PUBLIC, file));
     }
     const homeDescription =
-      'The home of competitive Pokémon AI — Arena leaderboards, projects, research papers, ' +
-      'concepts, and glossary.';
+      'The home of competitive Pokémon AI — rated Pokémon Showdown bot leaderboards, Arena ' +
+      'ladders, projects, research papers, concepts, and glossary.';
     fs.write(path.join(PUBLIC, 'index.html'), renderer.render({
       id: 'home',
       title: 'pkmn.ai — the home of competitive Pokémon AI',
@@ -1023,8 +1023,8 @@ const build = async (rebuild?: boolean) => {
       rules: {
         title: 'Rules',
         description:
-          'Rules, qualification criteria, hardware limits, and subprocess protocol specification ' +
-          'for the pkmn.ai competitive Pokémon AI Arena.',
+          'Rules, qualification criteria, hardware limits, and Pokémon Showdown subprocess ' +
+          'protocol specification for submitting bots to the pkmn.ai Arena.',
         out: 'arena/rules',
       },
       release: {

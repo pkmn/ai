@@ -2298,8 +2298,8 @@ function renderArenaHubHtml(opts: {
     id: 'arena',
     title: 'Arena | pkmn.ai',
     description:
-      'Live competitive Pokémon AI Arena leaderboards, blind-pair ladders, and tournaments ' +
-      'across RBY, ADV, SV, Random Battles, and VGC.',
+      'Live competitive Pokémon AI Arena leaderboards, Pokémon Showdown bot ladders, and ' +
+      'tournaments across RBY, ADV, SV, Random Battles, and VGC.',
     header: build.injectLiveBanner(build.header('Arena'), db.getRunningTournament(), restarting),
     path: '/arena/',
     style: ARENA_STYLE,
@@ -2598,8 +2598,8 @@ function renderBattlesPage(opts: {
     id: 'battles',
     title: 'Arena — Battles | pkmn.ai',
     description:
-      'Watch live competitive Pokémon AI battles and browse completed match replays from the ' +
-      'pkmn.ai Arena.',
+      'Watch live competitive Pokémon AI and Pokémon Showdown bot battles and browse completed ' +
+      'match replays from the pkmn.ai Arena.',
     header: build.injectLiveBanner(
       build.header(<a href='/arena/' className='subtle'>Battles</a>),
       db.getRunningTournament(),
