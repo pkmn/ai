@@ -170,17 +170,23 @@ function buildStreaksRowsHtml(
     : s.currentLossStreak > 0
       ? String(s.currentLossStreak)
       : <span className='muted'>—</span>;
+  // Only compare unbeaten vs. winless against each other when they share one timeline (e.g. hiding
+  // a trailing tie on a `W, T` run); distinct live versions on the `All` view render independently.
+  const distinctCurrentRun =
+    versions !== undefined && versions.currentUnbeaten !== versions.currentWinless;
   const showCurU = s.currentUnbeatenStreak > 0 &&
-    s.currentUnbeatenStreak >= s.currentWinlessStreak;
+    (distinctCurrentRun || s.currentUnbeatenStreak >= s.currentWinlessStreak);
   const showCurN = s.currentWinlessStreak > 0 &&
-    s.currentWinlessStreak >= s.currentUnbeatenStreak;
+    (distinctCurrentRun || s.currentWinlessStreak >= s.currentUnbeatenStreak);
   const curU: util.Child = showCurU
-    ? (s.currentUnbeatenStreak >= 3 && s.currentUnbeatenStreak > s.currentWinlessStreak
+    ? (s.currentUnbeatenStreak >= 3 &&
+      (distinctCurrentRun || s.currentUnbeatenStreak > s.currentWinlessStreak)
       ? <span className='yes'>{s.currentUnbeatenStreak}</span>
       : String(s.currentUnbeatenStreak))
     : <span className='muted'>—</span>;
   const curN: util.Child = showCurN
-    ? (s.currentWinlessStreak >= 3 && s.currentWinlessStreak > s.currentUnbeatenStreak
+    ? (s.currentWinlessStreak >= 3 &&
+      (distinctCurrentRun || s.currentWinlessStreak > s.currentUnbeatenStreak)
       ? <span className='no'>{s.currentWinlessStreak}</span>
       : String(s.currentWinlessStreak))
     : <span className='muted'>—</span>;

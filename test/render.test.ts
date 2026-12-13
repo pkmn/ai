@@ -9215,6 +9215,48 @@ describe('context-aware profile ladder deep links', () => {
     });
   });
 
+  test('renders opposite live streaks independently across distinct versions', async () => {
+    await withRotatedSettlingLadder(async ({db: d, h: h2, rbyId}) => {
+      const alpha = d.getAgentBySlug('alpha')!;
+      const v1 = d.getAgentLadderProfileEntries(alpha.id, rbyId)[0];
+      d.db.prepare("UPDATE ladders SET status = 'active' WHERE id = ?").run(rbyId);
+      d.db.prepare('UPDATE ladder_entries SET ranked_at = ?, se = 20 WHERE version_id = ?')
+        .run(v1.submittedAt + 1000, v1.versionId);
+      const v2Id = createVersionAndPassSmoke(
+        d, 'alpha', '2.0.0', [rbyId], v1.submittedAt + 20 * 86_400
+      );
+      d.db.prepare(`
+        UPDATE ladder_entries
+        SET matches = 10, current_unbeaten_streak = 0, max_unbeaten_streak = 2,
+            current_winless_streak = 5, max_winless_streak = 5,
+            current_win_streak = 0, max_win_streak = 2, current_loss_streak = 5, max_loss_streak = 5
+        WHERE ladder_id = ? AND version_id = ?
+      `).run(rbyId, v1.versionId);
+      d.db.prepare(`
+        INSERT OR REPLACE INTO ladder_entries (
+          ladder_id, version_id, role, is_anchor, elo, se, gxe, matches,
+          current_unbeaten_streak, max_unbeaten_streak,
+          current_winless_streak, max_winless_streak,
+          current_win_streak, max_win_streak, current_loss_streak, max_loss_streak
+        ) VALUES (?, ?, 'challenger', 0, 1750, 36, 67, 4, 4, 4, 0, 0, 4, 4, 0, 0)
+      `).run(rbyId, v2Id);
+
+      const profileHtml = await h2.getText('/projects/alpha/');
+      expect(profileHtml).toContain(
+        'title="Current unbeaten streak: 4 on 2.0.0"><span class="yes">4</span></td>'
+      );
+      expect(profileHtml).toContain(
+        `title="Current winless streak: 5 on ${v1.version}"><span class="no">5</span></td>`
+      );
+      expect(profileHtml).toContain(
+        'title="Current win streak: 4 on 2.0.0"><span class="yes">4</span></td>'
+      );
+      expect(profileHtml).toContain(
+        `title="Current loss streak: 5 on ${v1.version}"><span class="no">5</span></td>`
+      );
+    });
+  });
+
   test('scopes live precision projections to active ruleset rows only', async () => {
     await withRotatedSettlingLadder(async ({db: d, h: h2, rbyId, now}) => {
       const alpha = d.getAgentBySlug('alpha')!;
