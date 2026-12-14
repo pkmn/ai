@@ -18,6 +18,7 @@ import * as util from '../static/util';
 
 import * as arena from './arena';
 import {Auth, REGISTER_ISSUE_URL, isAdmin, isCrossSiteRequest} from './auth';
+import * as badges from './badges';
 import {bundleClient} from './bundle';
 import {extractPerspectiveLogs} from './protocol';
 import * as ratings from './ratings';
@@ -1075,6 +1076,187 @@ function renderHistorySection(
   );
 }
 
+function renderBadgeSection(
+  agent: db.AgentRow,
+  activeEntries: readonly db.ActiveEntryView[]
+): util.Html {
+  const slug = encodeURIComponent(agent.slug);
+  const origin = 'https://pkmn.ai';
+  const profileUrl = `${origin}/projects/${slug}/`;
+
+  const slotLabels: Record<db.LadderSlot, string> = {
+    rby: 'RBY',
+    adv: 'ADV',
+    sv: 'SV',
+    rand: 'RAND',
+    vgc: 'VGC',
+  };
+  const badgeLadders = badges.selectBestLadderStats(activeEntries);
+  const activeSlots = [...new Set(badgeLadders.map(l => l.slot))];
+  const ladderChoices: db.LadderSlot[] = activeSlots.length > 0
+    ? activeSlots
+    : ['rby', 'adv', 'sv', 'rand', 'vgc'];
+  const defaultLadder = ladderChoices[0];
+
+  const cardWidth = badges.computeCardBadgeWidth({
+    name: agent.name,
+    ladders: badgeLadders,
+    logo: agent.logo ? {uri: '', width: 22, height: 22} : undefined,
+  });
+  const pillWidths: Record<string, number> = {};
+  for (const slot of ladderChoices) {
+    pillWidths[slot] = badges.computePillBadgeWidth(
+      {name: agent.name, ladders: badgeLadders},
+      slot
+    );
+  }
+  const qs = `?ladder=${encodeURIComponent(defaultLadder)}`;
+  const previewSrc = `/projects/${slug}/badge.png${qs}`;
+  const previewSrc2x = `${previewSrc}&scale=2`;
+  const pngUrl = `${origin}${previewSrc}`;
+  const png2xUrl = `${origin}${previewSrc2x}`;
+  const svgUrl = `${origin}/projects/${slug}/badge.svg${qs}`;
+  const initialWidth = pillWidths[defaultLadder] ?? 210;
+  const bbcode = `[URL=${profileUrl}][IMG width="${initialWidth}px"]${png2xUrl}[/IMG][/URL]`;
+  const markdown = `[![${agent.name} on pkmn.ai](${svgUrl})](${profileUrl})`;
+
+  return (
+    <section id='badge'>
+      <details
+        id='badge-details'
+        className='badge-disclosure'
+        data-agent-slug={agent.slug}
+        data-agent-name={agent.name}
+        data-card-width={String(cardWidth)}
+        data-pill-widths={JSON.stringify(pillWidths)}
+      >
+        <summary>
+          <span className='badge-summary-title'>
+            <span className='badge-disclosure-arrow' aria-hidden='true'>▸</span>
+            Badge
+          </span>
+          <span className='badge-summary-meta'>
+            README Pills &amp; Signature BBCode
+          </span>
+        </summary>
+        <div className='badge-disclosure-body'>
+          <div className='badge-controls'>
+            <label className='badge-control'>
+              <span className='muted'>Style</span>
+              <select id='badge-style' className='min-select' aria-label='Badge style'>
+                <option value='pill' selected>Pill</option>
+                <option value='card'>Card</option>
+              </select>
+            </label>
+            <label id='badge-ladder-wrap' className='badge-control'>
+              <span className='muted'>Ladder</span>
+              <select id='badge-ladder' className='min-select' aria-label='Badge ladder'>
+                {ladderChoices.map((slot, idx) => (
+                  <option value={slot} selected={idx === 0}>{slotLabels[slot]}</option>
+                ))}
+              </select>
+            </label>
+            <label className='badge-control'>
+              <span className='muted'>Theme</span>
+              <select id='badge-theme' className='min-select' aria-label='Badge theme'>
+                <option value='light' selected>Light</option>
+                <option value='dark'>Dark</option>
+              </select>
+            </label>
+          </div>
+
+          <div id='badge-preview' className='badge-preview'>
+            <img
+              id='badge-preview-img'
+              src={previewSrc}
+              srcset={`${previewSrc} 1x, ${previewSrc2x} 2x`}
+              alt={`${agent.name} rating badge`}
+            />
+          </div>
+
+          <div className='badge-snippets'>
+            <div className='badge-snippet-row'>
+              <span className='badge-snippet-label'>
+                <label htmlFor='badge-bbcode'>BBCode</label>
+                <button
+                  type='button'
+                  id='badge-bbcode-info-btn'
+                  className='badge-info-btn'
+                  aria-label='About BBCode sizing'
+                  aria-expanded='false'
+                  aria-controls='badge-bbcode-info'
+                >
+                  ⓘ
+                </button>
+              </span>
+              <div className='badge-snippet-field'>
+                <input
+                  id='badge-bbcode'
+                  type='text'
+                  className='badge-code-input'
+                  value={bbcode}
+                  readonly
+                />
+                <button
+                  type='button'
+                  className='btn badge-copy-btn'
+                  data-copy-target='badge-bbcode'
+                >
+                  Copy
+                </button>
+              </div>
+              <div id='badge-bbcode-info' className='badge-info-pop hide' role='note'>
+                Uses <tt>scale=2</tt> with a fixed <tt>width</tt> so the PNG stays crisp on Retina
+                displays in XenForo. If you later join more ladders (or a pill changes width),
+                come back to copy an updated snippet — or drop <tt>width=&quot;…&quot;</tt> and{' '}
+                <tt>scale=2</tt> manually to auto-size at 1×.
+              </div>
+            </div>
+            <div className='badge-snippet-row'>
+              <label htmlFor='badge-markdown'>Markdown</label>
+              <div className='badge-snippet-field'>
+                <input
+                  id='badge-markdown'
+                  type='text'
+                  className='badge-code-input'
+                  value={markdown}
+                  readonly
+                />
+                <button
+                  type='button'
+                  className='btn badge-copy-btn'
+                  data-copy-target='badge-markdown'
+                >
+                  Copy
+                </button>
+              </div>
+            </div>
+            <div className='badge-snippet-row'>
+              <label htmlFor='badge-url'>URL</label>
+              <div className='badge-snippet-field'>
+                <input
+                  id='badge-url'
+                  type='text'
+                  className='badge-code-input'
+                  value={pngUrl}
+                  readonly
+                />
+                <button
+                  type='button'
+                  className='btn badge-copy-btn'
+                  data-copy-target='badge-url'
+                >
+                  Copy
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </details>
+    </section>
+  );
+}
+
 export function renderAccountPage(opts: {
   developer: db.DeveloperRow;
   agent: db.AgentRow;
@@ -1415,6 +1597,8 @@ export function renderAccountPage(opts: {
       })}
 
       {renderActiveSection(activeEntries, agent.slug, rankingEtas, canManageEntries)}
+
+      {renderBadgeSection(agent, activeEntries)}
 
       <section id='submission'>
         <div className='section-head'>

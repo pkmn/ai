@@ -1085,5 +1085,131 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   });
 
+  const badgeDetails = document.getElementById('badge-details') as HTMLDetailsElement | null;
+  if (badgeDetails) {
+    const slug = badgeDetails.dataset.agentSlug || '';
+    const agentName = badgeDetails.dataset.agentName || slug;
+    const defaultCardWidth = Number(badgeDetails.dataset.cardWidth || 480) || 480;
+    let pillWidths: Record<string, number> = {};
+    if (badgeDetails.dataset.pillWidths) {
+      try {
+        pillWidths = JSON.parse(badgeDetails.dataset.pillWidths) as Record<string, number>;
+      } catch {}
+    }
+    const styleSel = document.getElementById('badge-style') as HTMLSelectElement | null;
+    const ladderWrap = document.getElementById('badge-ladder-wrap');
+    const ladderSel = document.getElementById('badge-ladder') as HTMLSelectElement | null;
+    const themeSel = document.getElementById('badge-theme') as HTMLSelectElement | null;
+    const previewBox = document.getElementById('badge-preview');
+    const previewImg = document.getElementById('badge-preview-img') as HTMLImageElement | null;
+    const bbInput = document.getElementById('badge-bbcode') as HTMLInputElement | null;
+    const mdInput = document.getElementById('badge-markdown') as HTMLInputElement | null;
+    const badgeUrlInput = document.getElementById('badge-url') as HTMLInputElement | null;
+    const bbInfoBtn = document.getElementById('badge-bbcode-info-btn') as HTMLButtonElement | null;
+    const bbInfoPop = document.getElementById('badge-bbcode-info');
+
+    let curProfileUrl = '';
+    let curPng2xUrl = '';
+
+    const setBbcode = (widthPx: number) => {
+      if (!bbInput || !curProfileUrl || !curPng2xUrl) return;
+      bbInput.value =
+        `[URL=${curProfileUrl}][IMG width="${widthPx}px"]${curPng2xUrl}[/IMG][/URL]`;
+    };
+
+    const updateBadge = () => {
+      const style = styleSel?.value === 'pill' ? 'pill' : 'card';
+      const theme = themeSel?.value === 'dark' ? 'dark' : 'light';
+      const ladder = style === 'pill' && ladderSel?.value ? ladderSel.value : '';
+      if (ladderWrap) ladderWrap.classList.toggle('hide', style !== 'pill');
+
+      const params = new URLSearchParams();
+      if (style === 'pill') {
+        if (ladder) params.set('ladder', ladder);
+        else params.set('style', 'pill');
+      }
+      if (theme === 'dark') params.set('theme', 'dark');
+      const qs = params.toString();
+      const suffix = qs ? `?${qs}` : '';
+      const params2x = new URLSearchParams(params);
+      params2x.set('scale', '2');
+      const encSlug = encodeURIComponent(slug);
+      const origin = 'https://pkmn.ai';
+      curProfileUrl = `${origin}/projects/${encSlug}/`;
+      const pngPath = `/projects/${encSlug}/badge.png${suffix}`;
+      const png2xPath = `/projects/${encSlug}/badge.png?${params2x.toString()}`;
+      const pngUrl = `${origin}${pngPath}`;
+      curPng2xUrl = `${origin}${png2xPath}`;
+      const svgUrl = `${origin}/projects/${encSlug}/badge.svg${suffix}`;
+
+      if (previewImg) {
+        previewImg.src = pngPath;
+        previewImg.srcset = `${pngPath} 1x, ${png2xPath} 2x`;
+      }
+      if (previewBox) {
+        previewBox.classList.toggle('is-dark', theme === 'dark');
+        previewBox.classList.toggle('is-light', theme === 'light');
+      }
+      const fallbackWidth = style === 'pill'
+        ? (pillWidths[ladder] ?? 210)
+        : defaultCardWidth;
+      setBbcode(fallbackWidth);
+      if (mdInput) mdInput.value = `[![${agentName} on pkmn.ai](${svgUrl})](${curProfileUrl})`;
+      if (badgeUrlInput) badgeUrlInput.value = pngUrl;
+    };
+
+    previewImg?.addEventListener('load', () => {
+      if (!previewImg.naturalWidth) return;
+      const loadedSrc = previewImg.currentSrc || previewImg.src;
+      const is2x = /[?&]scale=2(?:&|$)/.test(loadedSrc);
+      const cssW = Math.round(previewImg.naturalWidth / (is2x ? 2 : 1));
+      if (cssW > 0) setBbcode(cssW);
+    });
+
+    if (bbInfoBtn && bbInfoPop) {
+      bbInfoBtn.addEventListener('click', () => {
+        const nextOpen = bbInfoPop.classList.contains('hide');
+        bbInfoPop.classList.toggle('hide', !nextOpen);
+        bbInfoBtn.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
+      });
+      document.addEventListener('keydown', ev => {
+        if (ev.key === 'Escape' && !bbInfoPop.classList.contains('hide')) {
+          bbInfoPop.classList.add('hide');
+          bbInfoBtn.setAttribute('aria-expanded', 'false');
+        }
+      });
+    }
+
+    styleSel?.addEventListener('change', updateBadge);
+    ladderSel?.addEventListener('change', updateBadge);
+    themeSel?.addEventListener('change', updateBadge);
+
+    badgeDetails.querySelectorAll<HTMLButtonElement>('.badge-copy-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const targetId = btn.dataset.copyTarget;
+        const inp = targetId ? document.getElementById(targetId) as HTMLInputElement | null : null;
+        if (!inp) return;
+        const text = inp.value;
+        const finish = () => {
+          btn.textContent = 'Copied!';
+          setTimeout(() => { btn.textContent = 'Copy'; }, 1200);
+        };
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+          navigator.clipboard.writeText(text).then(finish).catch(() => {
+            inp.select();
+            document.execCommand('copy');
+            finish();
+          });
+        } else {
+          inp.select();
+          document.execCommand('copy');
+          finish();
+        }
+      });
+    });
+
+    updateBadge();
+  }
+
   fmt.bindAllClientTablePagers();
 });

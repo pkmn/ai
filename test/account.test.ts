@@ -3940,5 +3940,39 @@ describe('account routes', () => {
       });
       expect(res.status).toBe(403);
     });
+
+    test(
+      'GET /account/ includes collapsible Badge builder with Smogon BBCode PNG and GitHub SVG',
+      async () => {
+        const res = await fetch(`${baseUrl}/account/`, {
+          headers: {Cookie: cookieFor('pre')},
+        });
+        expect(res.status).toBe(200);
+        const html = await res.text();
+        expect(html).toContain('id="badge-details"');
+        expect(html).toContain('id="badge-preview-img"');
+        expect(html).toContain('id="badge-bbcode-info-btn"');
+        expect(html).toContain('id="badge-bbcode-info"');
+        expect(html).toContain('README Pills &amp; Signature BBCode');
+        expect(html).toContain(
+          'srcset="/projects/0-error/badge.png?ladder=rby 1x, ' +
+            '/projects/0-error/badge.png?ladder=rby&amp;scale=2 2x"'
+        );
+        expect(html).toMatch(
+          new RegExp(
+            '\\[URL=https://pkmn\\.ai/projects/0-error/\\]' +
+              '\\[IMG width=&quot;\\d+px&quot;\\]' +
+              'https://pkmn\\.ai/projects/0-error/badge\\.png\\?ladder=rby&amp;scale=2' +
+              '\\[/IMG\\]\\[/URL\\]'
+          )
+        );
+        expect(html).toContain(
+          '[![0 ERROR on pkmn.ai](https://pkmn.ai/projects/0-error/badge.svg?ladder=rby)]' +
+            '(https://pkmn.ai/projects/0-error/)'
+        );
+        expect(html.indexOf('id="active"')).toBeLessThan(html.indexOf('id="badge"'));
+        expect(html.indexOf('id="badge"')).toBeLessThan(html.indexOf('id="submission"'));
+      }
+    );
   });
 });
