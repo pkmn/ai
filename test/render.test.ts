@@ -9732,7 +9732,7 @@ describe('isomorphic UI bundles and battle components', () => {
 });
 
 describe('dynamic rating badges (/projects/:slug/badge.{svg,png})', () => {
-  const sampleData: badges.AgentBadgeData = {
+  const sampleData: badges.AgentData = {
     slug: '0-error',
     name: '0 ERROR',
     status: 'qualified',
@@ -9765,31 +9765,31 @@ describe('dynamic rating badges (/projects/:slug/badge.{svg,png})', () => {
     ],
   };
 
-  test('resolveBadgeOptions defaults to card without ladder and pill with ladder', () => {
-    expect(badges.resolveBadgeOptions(new URLSearchParams(), sampleData)).toEqual({
+  test('resolveOptions defaults to card without ladder and pill with ladder', () => {
+    expect(badges.resolveOptions(new URLSearchParams(), sampleData)).toEqual({
       style: 'card',
       theme: 'light',
     });
-    expect(badges.resolveBadgeOptions(new URLSearchParams('ladder=rby&theme=dark'), sampleData))
+    expect(badges.resolveOptions(new URLSearchParams('ladder=rby&theme=dark'), sampleData))
       .toEqual({style: 'pill', ladder: 'rby', theme: 'dark'});
-    expect(badges.resolveBadgeOptions(new URLSearchParams('style=pill'), sampleData)).toEqual({
+    expect(badges.resolveOptions(new URLSearchParams('style=pill'), sampleData)).toEqual({
       style: 'pill',
       ladder: 'rby',
       theme: 'light',
     });
   });
 
-  test('renderBadgeSvg shrinks card width to fit 1-2 ladders without logo monogram', () => {
-    const expectedW = badges.computeCardBadgeWidth(sampleData);
+  test('renderSvg shrinks card width to fit 1-2 ladders without logo monogram', () => {
+    const expectedW = badges.computeCardWidth(sampleData);
     expect(expectedW).toBeLessThan(480);
     expect(expectedW).toBeGreaterThan(280);
-    const singleW = badges.computeCardBadgeWidth({
+    const singleW = badges.computeCardWidth({
       ...sampleData,
       ladders: [sampleData.ladders[0]],
     });
     expect(singleW).toBeLessThan(expectedW);
 
-    const cardLight = badges.renderBadgeSvg(sampleData, {style: 'card', theme: 'light'});
+    const cardLight = badges.renderSvg(sampleData, {style: 'card', theme: 'light'});
     expect(cardLight).toContain('<svg ');
     expect(cardLight).toContain(`width="${expectedW}"`);
     expect(cardLight).toContain('0 ERROR');
@@ -9906,8 +9906,8 @@ describe('dynamic rating badges (/projects/:slug/badge.{svg,png})', () => {
     );
   });
 
-  test('renderBadgeSvg renders shields pill for ranked and unranked ladders', () => {
-    const pillDark = badges.renderBadgeSvg(sampleData, {
+  test('renderSvg renders shields pill for ranked and unranked ladders', () => {
+    const pillDark = badges.renderSvg(sampleData, {
       style: 'pill',
       ladder: 'rby',
       theme: 'dark',
@@ -9918,16 +9918,16 @@ describe('dynamic rating badges (/projects/:slug/badge.{svg,png})', () => {
     expect(pillDark).toContain('1788 ±46');
     expect(pillDark).toContain('#161b22');
 
-    const unrankedPill = badges.renderBadgeSvg(sampleData, {style: 'pill', ladder: 'sv'});
+    const unrankedPill = badges.renderSvg(sampleData, {style: 'pill', ladder: 'sv'});
     expect(unrankedPill).toContain('pkmn.ai · SV');
     expect(unrankedPill).toContain('Unranked');
   });
 
-  test('renderBadgePng rasterizes SVG at 1x intrinsic width and supports 2x scale', async () => {
-    const w = badges.computeCardBadgeWidth(sampleData);
-    const svg = badges.renderBadgeSvg(sampleData, {style: 'card', theme: 'light'});
-    const png1x = await badges.renderBadgePng(svg, 1);
-    const png2x = await badges.renderBadgePng(svg, 2);
+  test('renderPng rasterizes SVG at 1x intrinsic width and supports 2x scale', async () => {
+    const w = badges.computeCardWidth(sampleData);
+    const svg = badges.renderSvg(sampleData, {style: 'card', theme: 'light'});
+    const png1x = await badges.renderPng(svg, 1);
+    const png2x = await badges.renderPng(svg, 2);
     // Verify PNG magic signature (89 50 4E 47) and IHDR width (w at 1x, 2*w at 2x).
     expect(png1x.subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47]))).toBe(true);
     expect(png1x.readUInt32BE(16)).toBe(w);
@@ -9974,8 +9974,8 @@ describe('dynamic rating badges (/projects/:slug/badge.{svg,png})', () => {
       const svgRes = await fetch(`${base}/projects/alpha/badge.svg`);
       expect(svgRes.status).toBe(200);
       expect(svgRes.headers.get('content-type')).toBe('image/svg+xml; charset=utf-8');
-      expect(svgRes.headers.get('cache-control')).toBe(badges.BADGE_CACHE_CONTROL);
-      expect(svgRes.headers.get('content-security-policy')).toBe(badges.BADGE_SVG_CSP);
+      expect(svgRes.headers.get('cache-control')).toBe(badges.CACHE_CONTROL);
+      expect(svgRes.headers.get('content-security-policy')).toBe(badges.SVG_CSP);
       expect(svgRes.headers.get('x-content-type-options')).toBe('nosniff');
       const etag = svgRes.headers.get('etag');
       expect(etag).toBeTruthy();
@@ -9989,7 +9989,7 @@ describe('dynamic rating badges (/projects/:slug/badge.{svg,png})', () => {
       const pngRes = await fetch(`${base}/projects/alpha/badge.png?ladder=rby&theme=dark`);
       expect(pngRes.status).toBe(200);
       expect(pngRes.headers.get('content-type')).toBe('image/png');
-      expect(pngRes.headers.get('cache-control')).toBe(badges.BADGE_CACHE_CONTROL);
+      expect(pngRes.headers.get('cache-control')).toBe(badges.CACHE_CONTROL);
       expect(pngRes.headers.get('x-content-type-options')).toBe('nosniff');
       const pngEtag = pngRes.headers.get('etag');
       expect(pngEtag).toBeTruthy();
@@ -10026,8 +10026,8 @@ describe('dynamic rating badges (/projects/:slug/badge.{svg,png})', () => {
     }
   });
 
-  test('renderBadgeSvg never reflects an unknown ladder string', () => {
-    const svg = badges.renderBadgeSvg(sampleData, {style: 'pill', ladder: 'spoofed-text'});
+  test('renderSvg never reflects an unknown ladder string', () => {
+    const svg = badges.renderSvg(sampleData, {style: 'pill', ladder: 'spoofed-text'});
     expect(svg).toContain('pkmn.ai · Arena');
     expect(svg).not.toContain('SPOOFED-TEXT');
   });

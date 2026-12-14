@@ -6,6 +6,7 @@ import * as querystring from 'querystring';
 import polka from 'polka';
 
 import {
+  ALL_SLOTS,
   RETIRE_OVERRIDE_LOS_WARNING,
   isEntryRanked,
   loadLadderPools,
@@ -1084,28 +1085,19 @@ function renderBadgeSection(
   const origin = 'https://pkmn.ai';
   const profileUrl = `${origin}/projects/${slug}/`;
 
-  const slotLabels: Record<db.LadderSlot, string> = {
-    rby: 'RBY',
-    adv: 'ADV',
-    sv: 'SV',
-    rand: 'RAND',
-    vgc: 'VGC',
-  };
   const badgeLadders = badges.selectBestLadderStats(activeEntries);
   const activeSlots = [...new Set(badgeLadders.map(l => l.slot))];
-  const ladderChoices: db.LadderSlot[] = activeSlots.length > 0
-    ? activeSlots
-    : ['rby', 'adv', 'sv', 'rand', 'vgc'];
+  const ladderChoices: db.LadderSlot[] = activeSlots.length > 0 ? activeSlots : [...ALL_SLOTS];
   const defaultLadder = ladderChoices[0];
 
-  const cardWidth = badges.computeCardBadgeWidth({
+  const cardWidth = badges.computeCardWidth({
     name: agent.name,
     ladders: badgeLadders,
     logo: agent.logo ? {uri: '', width: 22, height: 22} : undefined,
   });
   const pillWidths: Record<string, number> = {};
   for (const slot of ladderChoices) {
-    pillWidths[slot] = badges.computePillBadgeWidth(
+    pillWidths[slot] = badges.computePillWidth(
       {name: agent.name, ladders: badgeLadders},
       slot
     );
@@ -1152,7 +1144,7 @@ function renderBadgeSection(
               <span className='muted'>Ladder</span>
               <select id='badge-ladder' className='min-select' aria-label='Badge ladder'>
                 {ladderChoices.map((slot, idx) => (
-                  <option value={slot} selected={idx === 0}>{slotLabels[slot]}</option>
+                  <option value={slot} selected={idx === 0}>{badges.SLOT_LABELS[slot]}</option>
                 ))}
               </select>
             </label>

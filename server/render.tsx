@@ -3408,22 +3408,22 @@ export function register(app: polka.Polka, options: Options) {
       }
       ladderSlot = knownLadder.slot;
     }
-    const initialOpts = badges.resolveBadgeOptions(url.searchParams);
-    const data = await badges.buildAgentBadgeData({
+    const initialOpts = badges.resolveOptions(url.searchParams);
+    const data = await badges.buildAgentData({
       db,
       agent,
       theme: initialOpts.theme,
       avatarsDir,
       includeLogo: initialOpts.style === 'card',
     });
-    const opts = badges.resolveBadgeOptions(url.searchParams, data);
-    const svg = badges.renderBadgeSvg(data, {...opts, ...(ladderSlot ? {ladderSlot} : {})});
+    const opts = badges.resolveOptions(url.searchParams, data);
+    const svg = badges.renderSvg(data, {...opts, ...(ladderSlot ? {ladderSlot} : {})});
     if (format === 'svg') {
       sendWithEtag(req, res, {
         body: svg,
         contentType: 'image/svg+xml; charset=utf-8',
-        cacheControl: badges.BADGE_CACHE_CONTROL,
-        csp: badges.BADGE_SVG_CSP,
+        cacheControl: badges.CACHE_CONTROL,
+        csp: badges.SVG_CSP,
       });
       return;
     }
@@ -3431,18 +3431,18 @@ export function register(app: polka.Polka, options: Options) {
     const pngEtag =
       `"${crypto.createHash('sha1').update(`png:${scale}:`).update(svg).digest('hex')}"`;
     if (util.matchesIfNoneMatch(req.headers['if-none-match'], pngEtag)) {
-      res.setHeader('Cache-Control', badges.BADGE_CACHE_CONTROL);
+      res.setHeader('Cache-Control', badges.CACHE_CONTROL);
       res.setHeader('ETag', pngEtag);
       res.setHeader('X-Content-Type-Options', 'nosniff');
       res.statusCode = 304;
       res.end();
       return;
     }
-    const png = await badges.renderBadgePng(svg, scale);
+    const png = await badges.renderPng(svg, scale);
     sendWithEtag(req, res, {
       body: png,
       contentType: 'image/png',
-      cacheControl: badges.BADGE_CACHE_CONTROL,
+      cacheControl: badges.CACHE_CONTROL,
       etag: pngEtag,
     });
   };

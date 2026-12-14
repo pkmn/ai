@@ -8,10 +8,10 @@ import * as util from '../static/util';
 
 import * as profile from './profile';
 
-export type BadgeStyle = 'card' | 'pill';
-export type BadgeTheme = 'light' | 'dark';
+export type Style = 'card' | 'pill';
+export type Theme = 'light' | 'dark';
 
-export interface BadgeLadderStat {
+export interface LadderStat {
   ladderId: string;
   slot: db.LadderSlot;
   label: string;
@@ -25,38 +25,38 @@ export interface BadgeLadderStat {
   status: db.LadderStatus;
 }
 
-export interface BadgeLogo {
+export interface Logo {
   uri: string;
   width: number;
   height: number;
 }
 
-export interface AgentBadgeData {
+export interface AgentData {
   slug: string;
   name: string;
   status: db.AgentRow['status'];
-  ladders: BadgeLadderStat[];
-  logo?: BadgeLogo;
+  ladders: LadderStat[];
+  logo?: Logo;
 }
 
-export interface BadgeRenderOptions {
-  style?: BadgeStyle;
+export interface RenderOptions {
+  style?: Style;
   ladder?: string;
   ladderSlot?: db.LadderSlot;
-  theme?: BadgeTheme;
+  theme?: Theme;
 }
 
-export interface ResolvedBadgeOptions {
-  style: BadgeStyle;
+export interface ResolvedOptions {
+  style: Style;
   ladder?: string;
-  theme: BadgeTheme;
+  theme: Theme;
 }
 
-export const BADGE_CACHE_CONTROL = 'public, max-age=300, stale-while-revalidate=60';
-export const BADGE_SVG_CSP =
+export const CACHE_CONTROL = 'public, max-age=300, stale-while-revalidate=60';
+export const SVG_CSP =
   "default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox";
 
-const SLOT_LABELS: Record<db.LadderSlot, string> = {
+export const SLOT_LABELS: Record<db.LadderSlot, string> = {
   rby: 'RBY',
   adv: 'ADV',
   sv: 'SV',
@@ -67,11 +67,11 @@ const SLOT_LABELS: Record<db.LadderSlot, string> = {
 const LOGO_MAX_H = 22;
 const LOGO_MAX_W = 82;
 
-const logoCache = new Map<string, {mtimeMs: number; logo: BadgeLogo}>();
+const logoCache = new Map<string, {mtimeMs: number; logo: Logo}>();
 
 // Unwraps `@media (prefers-color-scheme: dark)` blocks when rasterizing dark-theme SVG logos
 // (librsvg does not evaluate prefers-color-scheme) and strips them for light-theme badges.
-export function applySvgColorScheme(svgText: string, theme: BadgeTheme): string {
+export function applySvgColorScheme(svgText: string, theme: Theme): string {
   const re = /@media\s*\(\s*prefers-color-scheme\s*:\s*dark\s*\)\s*\{/g;
   let out = '';
   let last = 0;
@@ -97,9 +97,9 @@ export function applySvgColorScheme(svgText: string, theme: BadgeTheme): string 
 
 async function loadNormalizedLogo(
   agent: Pick<db.AgentRow, 'slug' | 'logo'>,
-  theme: BadgeTheme,
+  theme: Theme,
   avatarsDir = AVATARS_DIR
-): Promise<BadgeLogo | undefined> {
+): Promise<Logo | undefined> {
   const resolved = profile.resolveAgentLogo(agent, avatarsDir);
   if (!resolved) return undefined;
   let mtimeMs: number;
@@ -133,7 +133,7 @@ async function loadNormalizedLogo(
       })
       .png({compressionLevel: 9})
       .toBuffer();
-    const logo: BadgeLogo = {
+    const logo: Logo = {
       uri: `data:image/png;base64,${png.toString('base64')}`,
       width,
       height,
@@ -157,14 +157,14 @@ const LADDER_STATUS_PRIORITY: Record<db.LadderStatus, number> = {
 // settling season or creates duplicate slot tiles, then highest-rated ranked over provisional.
 export function selectBestLadderStats(
   active: readonly db.ActiveEntryView[]
-): BadgeLadderStat[] {
+): LadderStat[] {
   const bySlot = new Map<db.LadderSlot, db.ActiveEntryView[]>();
   for (const e of active) {
     const list = bySlot.get(e.slot);
     if (list) list.push(e);
     else bySlot.set(e.slot, [e]);
   }
-  const stats: BadgeLadderStat[] = [];
+  const stats: LadderStat[] = [];
   for (const list of bySlot.values()) {
     list.sort(
       (a, b) =>
@@ -193,13 +193,13 @@ export function selectBestLadderStats(
   return stats;
 }
 
-export async function buildAgentBadgeData(opts: {
+export async function buildAgentData(opts: {
   db: db.Database;
   agent: db.AgentRow;
-  theme?: BadgeTheme;
+  theme?: Theme;
   avatarsDir?: string;
   includeLogo?: boolean;
-}): Promise<AgentBadgeData> {
+}): Promise<AgentData> {
   const {db, agent, theme = 'light', avatarsDir = AVATARS_DIR, includeLogo = true} = opts;
   const ladders = selectBestLadderStats(db.getActiveEntriesForAgent(agent.id));
   const logo = includeLogo ? await loadNormalizedLogo(agent, theme, avatarsDir) : undefined;
@@ -213,18 +213,18 @@ export async function buildAgentBadgeData(opts: {
   };
 }
 
-export function resolveBadgeOptions(
+export function resolveOptions(
   query: URLSearchParams,
-  data?: AgentBadgeData
-): ResolvedBadgeOptions {
+  data?: AgentData
+): ResolvedOptions {
   const rawTheme = (query.get('theme') ?? '').trim().toLowerCase();
-  const theme: BadgeTheme = rawTheme === 'dark' ? 'dark' : 'light';
+  const theme: Theme = rawTheme === 'dark' ? 'dark' : 'light';
 
   const rawLadder = (query.get('ladder') ?? '').trim().toLowerCase();
   const ladder = rawLadder || undefined;
 
   const rawStyle = (query.get('style') ?? '').trim().toLowerCase();
-  const style: BadgeStyle = rawStyle === 'pill'
+  const style: Style = rawStyle === 'pill'
     ? 'pill'
     : rawStyle === 'card'
       ? 'card'
@@ -252,7 +252,7 @@ interface Palette {
   pillLeftFg: string;
 }
 
-const PALETTES: Record<BadgeTheme, Palette> = {
+const PALETTES: Record<Theme, Palette> = {
   light: {
     bg: '#ffffff',
     tileBg: '#f6f8fa',
@@ -306,7 +306,7 @@ function truncateText(text: string, maxPx: number, fontSize: number, bold = fals
   return `${text.slice(0, Math.max(1, cut))}…`;
 }
 
-function rankColor(stat: BadgeLadderStat, pal: Palette): string {
+function rankColor(stat: LadderStat, pal: Palette): string {
   if (stat.isAnchor) return pal.muted;
   if (stat.rank === 1) return pal.rank1;
   if (stat.rank !== undefined && stat.rank <= 3) return pal.rankTop;
@@ -314,7 +314,7 @@ function rankColor(stat: BadgeLadderStat, pal: Palette): string {
   return pal.muted;
 }
 
-function formatRankShort(stat: BadgeLadderStat): string {
+function formatRankShort(stat: LadderStat): string {
   if (stat.isAnchor) return 'Anchor';
   if (stat.rank !== undefined) return `#${stat.rank}`;
   if (stat.matches > 0) return 'Prov.';
@@ -326,12 +326,12 @@ export function isKnownSlot(value: string): value is db.LadderSlot {
 }
 
 function findLadderStat(
-  data: Pick<AgentBadgeData, 'ladders'>,
+  data: Pick<AgentData, 'ladders'>,
   query?: string,
   fallbackSlot?: db.LadderSlot
 ): {
   label: string;
-  stat?: BadgeLadderStat;
+  stat?: LadderStat;
 } {
   if (!query) {
     const first = data.ladders[0];
@@ -347,7 +347,7 @@ function findLadderStat(
 }
 
 function computePillLayout(
-  data: Pick<AgentBadgeData, 'name' | 'ladders'>,
+  data: Pick<AgentData, 'name' | 'ladders'>,
   ladderQuery?: string,
   fallbackSlot?: db.LadderSlot
 ) {
@@ -383,17 +383,17 @@ function computePillLayout(
   return {stat, leftText, h, fontSize, padX, rightLead, rightRest, leftW, rightW, totalW};
 }
 
-export function computePillBadgeWidth(
-  data: Pick<AgentBadgeData, 'name' | 'ladders'>,
+export function computePillWidth(
+  data: Pick<AgentData, 'name' | 'ladders'>,
   ladderQuery?: string
 ): number {
   return computePillLayout(data, ladderQuery).totalW;
 }
 
-function renderPillBadgeSvg(
-  data: AgentBadgeData,
+function renderPillSvg(
+  data: AgentData,
   pal: Palette,
-  theme: BadgeTheme,
+  theme: Theme,
   ladderQuery?: string,
   fallbackSlot?: db.LadderSlot
 ): string {
@@ -442,7 +442,7 @@ function renderPillBadgeSvg(
 
 const CARD_EMPTY_MSG = 'Registered on pkmn.ai · No active ladders yet';
 
-function computeCardLayout(data: Pick<AgentBadgeData, 'name' | 'ladders' | 'logo'>) {
+function computeCardLayout(data: Pick<AgentData, 'name' | 'ladders' | 'logo'>) {
   const maxW = 480;
   const headerH = 38;
   const padX = 12;
@@ -473,13 +473,13 @@ function computeCardLayout(data: Pick<AgentBadgeData, 'name' | 'ladders' | 'logo
   return {w, h, headerH, padX, padY, tileH, gapX, gapY, brandW, ladders, cols, tileW, logoSpan};
 }
 
-export function computeCardBadgeWidth(
-  data: Pick<AgentBadgeData, 'name' | 'ladders' | 'logo'>
+export function computeCardWidth(
+  data: Pick<AgentData, 'name' | 'ladders' | 'logo'>
 ): number {
   return computeCardLayout(data).w;
 }
 
-function renderCardBadgeSvg(data: AgentBadgeData, pal: Palette): string {
+function renderCardSvg(data: AgentData, pal: Palette): string {
   const {
     w, h, headerH, padX, padY, tileH, gapX, gapY, brandW, ladders, tileW, logoSpan,
   } = computeCardLayout(data);
@@ -546,18 +546,18 @@ function renderCardBadgeSvg(data: AgentBadgeData, pal: Palette): string {
     '</svg>';
 }
 
-export function renderBadgeSvg(
-  data: AgentBadgeData,
-  opts: BadgeRenderOptions = {}
+export function renderSvg(
+  data: AgentData,
+  opts: RenderOptions = {}
 ): string {
-  const theme: BadgeTheme = opts.theme === 'dark' ? 'dark' : 'light';
+  const theme: Theme = opts.theme === 'dark' ? 'dark' : 'light';
   const pal = PALETTES[theme];
-  const style: BadgeStyle = opts.style ?? (opts.ladder ? 'pill' : 'card');
-  if (style === 'pill') return renderPillBadgeSvg(data, pal, theme, opts.ladder, opts.ladderSlot);
-  return renderCardBadgeSvg(data, pal);
+  const style: Style = opts.style ?? (opts.ladder ? 'pill' : 'card');
+  if (style === 'pill') return renderPillSvg(data, pal, theme, opts.ladder, opts.ladderSlot);
+  return renderCardSvg(data, pal);
 }
 
-export async function renderBadgePng(svg: string, scale: 1 | 2 = 1): Promise<Buffer> {
+export async function renderPng(svg: string, scale: 1 | 2 = 1): Promise<Buffer> {
   const density = scale === 2 ? 144 : 72;
   return sharp(Buffer.from(svg, 'utf8'), {density})
     .png({compressionLevel: 9})
