@@ -6,6 +6,7 @@
     "teams"
   ],
   "dependencies": {
+    "@pkmn/img": "^0.3.5",
     "@pkmn/stats": "^0.5.0",
     "@retorquere/bibtex-parser": "<=9.0.21",
     "@types/jest": "^30.0.0",

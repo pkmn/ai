@@ -1348,11 +1348,26 @@ td.num .mini-bar-wrap > tt {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
+  width: 30px;
   height: 24px;
+  overflow: hidden;
 }
 
-.party-minisprites span.sprite-fallback::after {
+.party-minisprites .picon {
+  display: block;
+  flex: 0 0 auto;
+  width: 40px;
+  height: 30px;
+  background-image: url('https://play.pokemonshowdown.com/sprites/pokemonicons-sheet.png');
+  background-repeat: no-repeat;
+  image-rendering: pixelated;
+}
+
+.sprites-offline .party-minisprites .picon {
+  display: none;
+}
+
+.sprites-offline .party-minisprites span::after {
   padding: 1px 2px;
   color: rgb(var(--fg-base) / 65%);
   font-size: 9px;
@@ -1363,14 +1378,6 @@ td.num .mini-bar-wrap > tt {
   border: 1px solid var(--code-border-color);
   border-radius: 3px;
   content: attr(data-mon);
-}
-
-.party-minisprites img {
-  width: auto;
-  max-width: none;
-  height: auto;
-  max-height: none;
-  image-rendering: pixelated;
 }
 
 .stats-table th.sortable {

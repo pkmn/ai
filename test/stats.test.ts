@@ -692,7 +692,8 @@ describe('stats computation', () => {
       expect(html).not.toContain('>Sweeps<');
       expect(html).not.toContain('>Adj Δ<');
       expect(html).toContain('class="party-minisprites"');
-      expect(html).toContain('https://www.smogon.com/forums/media/minisprites/incineroar.png');
+      expect(html).toContain('aria-label="Incineroar"');
+      expect(html).toContain('class="picon"');
       expect(html).toContain('games)');
     } finally {
       f.close();

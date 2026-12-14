@@ -1,3 +1,5 @@
+import {Icons} from '@pkmn/img';
+
 import type * as db from '../../db';
 import type * as arena from '../../server/arena';
 import type * as ratings from '../../server/ratings';
@@ -724,15 +726,21 @@ export function speciesToMinispriteAbbr(species: string): string {
   return species.replace(/[^A-Za-z0-9]/g, '').slice(0, 3).toUpperCase() || '?';
 }
 
+export const POKEMON_ICONS_URL = 'https://play.pokemonshowdown.com/sprites/pokemonicons-sheet.png';
+
 export function renderSpeciesMinispriteNodes(speciesList: readonly string[]): Child[] {
   return speciesList.slice(0, 6).map(sp => {
-    const slug = speciesToMinispriteSlug(sp);
-    if (!slug) return undefined;
-    const abbr = speciesToMinispriteAbbr(sp);
-    const src = `https://www.smogon.com/forums/media/minisprites/${slug}.png`;
+    const name = sp.trim();
+    if (!name) return undefined;
+    const abbr = speciesToMinispriteAbbr(name);
+    const icon = Icons.getPokemon(name);
     return (
-      <span title={sp} data-mon={abbr}>
-        <img src={src} alt={sp} title={sp} loading='lazy' />
+      <span title={name} data-mon={abbr} role='img' aria-label={name}>
+        <i
+          className='picon'
+          aria-hidden='true'
+          style={`background-position:${icon.left}px ${icon.top}px`}
+        />
       </span>
     );
   });
@@ -994,38 +1002,23 @@ export function bindSortableTable(
 export function installMinispriteFallback(): (rootEl?: ParentNode) => void {
   const win = window as unknown as {__sweepMinisprites?: (rootEl?: ParentNode) => void};
   if (win.__sweepMinisprites) return win.__sweepMinisprites;
-  const isHiddenMinisprite = (img: Element) => Boolean(img.closest('.hide, details:not([open])'));
-  const fallbackMinisprite = (target: EventTarget | null) => {
-    if (!(target instanceof HTMLImageElement)) return;
-    const slot = target.closest('.party-minisprites span[data-mon]');
-    if (!slot) return;
-    slot.classList.add('sprite-fallback');
-    target.removeAttribute('src');
-    target.remove();
+  const applyFallback = () => {
+    document.documentElement.classList.add('sprites-offline');
   };
-  document.addEventListener('error', ev => {
-    fallbackMinisprite(ev.target);
-  }, true);
-  const sweep = (rootEl: ParentNode = document) => {
-    const imgs = Array.from(rootEl.querySelectorAll<HTMLImageElement>('.party-minisprites img'))
-      .filter(img => !isHiddenMinisprite(img));
-    imgs.forEach(img => {
-      if (img.complete && img.naturalWidth === 0) fallbackMinisprite(img);
-    });
-    if (!imgs.length) return;
-    setTimeout(() => {
-      imgs.forEach(img => {
-        if (
-          img.isConnected &&
-          !isHiddenMinisprite(img) &&
-          (!img.complete || img.naturalWidth === 0)
-        ) {
-          fallbackMinisprite(img);
-        }
-      });
-    }, 4000);
+  const probe = new Image();
+  let settled = false;
+  probe.onload = () => {
+    settled = true;
   };
-  sweep(document);
+  probe.onerror = () => {
+    settled = true;
+    applyFallback();
+  };
+  probe.src = POKEMON_ICONS_URL;
+  setTimeout(() => {
+    if (!settled) applyFallback();
+  }, 4000);
+  const sweep = () => {};
   win.__sweepMinisprites = sweep;
   return sweep;
 }

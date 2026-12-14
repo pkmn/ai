@@ -943,7 +943,7 @@ describe('populated Arena leaderboard views', () => {
     expect(batHtml).toContain('>132s<');
     expect(batHtml).toContain('8.2%');
     expect(batHtml).toContain('9.9%');
-    expect(batHtml).not.toContain('media/minisprites/');
+    expect(batHtml).not.toContain('class="picon"');
   });
 
   test('orders Arena entries ahead of alphabetical entries on /projects/', async () => {
@@ -1960,12 +1960,9 @@ describe('tournament SSR views', () => {
     expect(tourney2Html).toContain('<tt>29 turns</tt>');
     expect(tourney2Html).toContain('RAM <tt>4,096 MiB</tt>');
     expect(tourney2Html).toContain('½–½');
-    expect(tourney2Html).toContain(
-      'https://www.smogon.com/forums/media/minisprites/dragapult.png'
-    );
-    expect(tourney2Html).toContain(
-      'https://www.smogon.com/forums/media/minisprites/pikachu.png'
-    );
+    expect(tourney2Html).toContain('aria-label="Dragapult"');
+    expect(tourney2Html).toContain('aria-label="Pikachu"');
+    expect(tourney2Html).toContain('class="picon"');
   });
 
   test('omits static rules prose from /arena/tournaments/:id/index.json', async () => {
