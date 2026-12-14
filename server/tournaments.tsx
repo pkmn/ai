@@ -2603,26 +2603,6 @@ function describeTournament(
   );
 }
 
-function hasOpenTeamSheets(format: string, rules: readonly string[]): boolean {
-  const [baseFormat, inlineRaw] = format.split('@@@');
-  const baseId = util.toID(baseFormat);
-  let ots = baseId.includes('vgc') && /bo\d+$/.test(baseId);
-  const allRules = [
-    ...(inlineRaw ? inlineRaw.split(',') : []),
-    ...rules,
-  ];
-  for (const rawRule of allRules) {
-    const trimmed = rawRule.trim();
-    if (!trimmed) continue;
-    const negated = trimmed.startsWith('!');
-    const id = util.toID(trimmed);
-    if (id === 'openteamsheets' || id === 'forceopenteamsheets') {
-      ots = !negated;
-    }
-  }
-  return ots;
-}
-
 export function renderTournamentPage(opts: {
   db: db.Database;
   renderer: Renderer;
@@ -2692,7 +2672,7 @@ export function renderTournamentPage(opts: {
   else if (t.team === 'pools') teamTags.push('Shared Team Pool');
   else if (t.team === 'random') teamTags.push('Random Teams');
   else teamTags.push('Custom Teams');
-  if (hasOpenTeamSheets(t.format, t.rules)) teamTags.push('Open Team Sheets');
+  if (fmt.hasOpenTeamSheets(t.format, t.rules)) teamTags.push('Open Team Sheets');
   const teamSummary = teamTags.join(' · ');
   const shortHardware = fmt.formatShortHardware(t.hardware);
 
@@ -2700,9 +2680,7 @@ export function renderTournamentPage(opts: {
 
   let rrCompleted = 0;
   for (const p of rrPairs) rrCompleted += p.lowWins + p.highWins + p.ties;
-  let sfCompleted = 0;
-  for (const p of sfPairs) sfCompleted += p.lowWins + p.highWins + p.ties;
-  const completedCount = rrCompleted + sfCompleted;
+  const completedCount = rrCompleted + sfPlayed;
 
   const sfSummary = hasSf
     ? computeSuperfinalSummary(entrants, sfPairs, t.status, t.superfinalPoints)
@@ -2896,12 +2874,7 @@ export function renderTournamentPage(opts: {
         </div>
         <div className='tour-meta-specs'>
           <span>
-            <strong>Clock:</strong>{' '}
-            {timer.addPerTurnSeconds > 0
-              ? `${timer.startingSeconds}s bank (+${timer.addPerTurnSeconds}s/turn)`
-              : `${timer.startingSeconds}s Your Time (` +
-                `${timer.maxFirstTurnSeconds}s Team Preview, ` +
-                `${timer.maxPerTurnSeconds}s Move Time)`}
+            <strong>Clock:</strong> {fmt.formatTimerLabel(timer)}
           </span>
           <span title={t.hardware}>
             <strong>Hardware:</strong> {shortHardware}

@@ -95,6 +95,34 @@ export function timerSettingsForFormat(format: string, rules?: readonly string[]
   };
 }
 
+export function hasOpenTeamSheets(format: string, rules: readonly string[]): boolean {
+  const [baseFormat, inlineRaw] = format.split('@@@');
+  const allRules = [
+    ...(inlineRaw ? inlineRaw.split(',') : []),
+    ...rules,
+  ];
+  const baseId = toID(baseFormat);
+  // Built-in VGC Bo3 formats (e.g. `gen9championsvgc2026regmdbo3`) include Force Open Team Sheets.
+  let ots = baseId.includes('vgc') && /bo\d+$/.test(baseId);
+  for (const rawRule of allRules) {
+    const trimmed = rawRule.trim();
+    if (!trimmed) continue;
+    const negated = trimmed.startsWith('!');
+    const id = toID(trimmed);
+    if (id === 'openteamsheets' || id === 'forceopenteamsheets') {
+      ots = !negated;
+    }
+  }
+  return ots;
+}
+
+export function formatTimerLabel(timer: TimerSettings): string {
+  return timer.addPerTurnSeconds > 0
+    ? `${timer.startingSeconds}s bank (+${timer.addPerTurnSeconds}s/turn)`
+    : `${timer.startingSeconds}s Your Time (${timer.maxFirstTurnSeconds}s Team Preview, ` +
+      `${timer.maxPerTurnSeconds}s Move Time)`;
+}
+
 export interface ParsedPoolTeamLabel {
   knownTo?: 'P1' | 'P2';
   hash?: string;

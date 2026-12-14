@@ -10,7 +10,7 @@ import * as yaml from 'yaml';
 
 import {Database, combineInfoStatus, inferLadderSlot, parseLaddersYaml} from '../db';
 import type * as db from '../db';
-import {FORMAT_TITLES, formatShortHardware, timerSettingsForFormat} from '../static/ui/format';
+import * as fmt from '../static/ui/format';
 import * as util from '../static/util';
 
 import {WatchdogAlert, isLadderPublic} from './arena';
@@ -2355,36 +2355,15 @@ export function tournamentEventUrl(tournamentId: string): string {
   return `https://pkmn.ai/arena/tournaments/${encodeURIComponent(tournamentId)}/`;
 }
 
-function hasOpenTeamSheetsRule(format: string, rules: readonly string[]): boolean {
-  const [baseFormat, inlineRaw] = format.split('@@@');
-  const allRules = [
-    ...(inlineRaw ? inlineRaw.split(',') : []),
-    ...rules,
-  ];
-  const baseId = util.toID(baseFormat);
-  // Built-in VGC Bo3 formats (e.g. `gen9championsvgc2026regmdbo3`) include Force Open Team Sheets.
-  let ots = baseId.includes('vgc') && /bo\d+$/.test(baseId);
-  for (const rawRule of allRules) {
-    const trimmed = rawRule.trim();
-    if (!trimmed) continue;
-    const negated = trimmed.startsWith('!');
-    const id = util.toID(trimmed);
-    if (id === 'openteamsheets' || id === 'forceopenteamsheets') {
-      ots = !negated;
-    }
-  }
-  return ots;
-}
-
 export function formatTournamentEventDescription(
   tournament: db.TournamentRow,
   entrants: readonly db.TournamentEntrantView[],
   closesAt: number
 ): string {
   const url = tournamentEventUrl(tournament.id);
-  const fmtTitle = FORMAT_TITLES[tournament.format] ?? tournament.format;
+  const fmtTitle = fmt.FORMAT_TITLES[tournament.format] ?? tournament.format;
   const tags: string[] = [];
-  if (hasOpenTeamSheetsRule(tournament.format, tournament.rules)) {
+  if (fmt.hasOpenTeamSheets(tournament.format, tournament.rules)) {
     tags.push('Open Team Sheets');
   }
   if (tournament.bestOf > 1 && !fmtTitle.includes(`(Bo${tournament.bestOf})`)) {
@@ -2415,16 +2394,13 @@ export function formatTournamentEventDescription(
       : `Completed · ${entrantLabel}`;
   }
 
-  const timer = timerSettingsForFormat(tournament.format, tournament.rules);
-  const clockLabel = timer.addPerTurnSeconds > 0
-    ? `${timer.startingSeconds}s bank (+${timer.addPerTurnSeconds}s/turn)`
-    : `${timer.startingSeconds}s Your Time (${timer.maxFirstTurnSeconds}s Team Preview, ` +
-      `${timer.maxPerTurnSeconds}s Move Time)`;
+  const timer = fmt.timerSettingsForFormat(tournament.format, tournament.rules);
+  const clockLabel = fmt.formatTimerLabel(timer);
 
   const lines = [
     `${fmtTitle} · ${tags.join(' · ')}`,
     statusLine,
-    `${formatShortHardware(tournament.hardware)} · ${clockLabel}`,
+    `${fmt.formatShortHardware(tournament.hardware)} · ${clockLabel}`,
     tournament.status === 'scheduled'
       ? `Details & rules: ${url}\nRegister: https://pkmn.ai/account/`
       : `Standings & replays: ${url}`,
@@ -2464,7 +2440,7 @@ export async function syncTournamentEvents(
       const url = tournamentEventUrl(tournament.id);
       const name = tournament.name.trim().slice(0, MAX_EVENT_NAME_LEN);
       const description = formatTournamentEventDescription(tournament, entrants, closesAt);
-      return {tournament, entrants, url, name, description};
+      return {tournament, url, name, description};
     });
 
   const hasRunning = entries.some(e => e.tournament.status === 'running');
