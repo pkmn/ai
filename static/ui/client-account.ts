@@ -1142,9 +1142,10 @@ document.addEventListener('DOMContentLoaded', () => {
       curPng2xUrl = `${origin}${png2xPath}`;
       const svgUrl = `${origin}/projects/${encSlug}/badge.svg${suffix}`;
 
-      if (previewImg) {
-        previewImg.src = pngPath;
-        previewImg.srcset = `${pngPath} 1x, ${png2xPath} 2x`;
+      if (previewImg && badgeDetails.open) {
+        const nextSrcset = `${pngPath} 1x, ${png2xPath} 2x`;
+        if (previewImg.getAttribute('src') !== pngPath) previewImg.src = pngPath;
+        if (previewImg.getAttribute('srcset') !== nextSrcset) previewImg.srcset = nextSrcset;
       }
       if (previewBox) {
         previewBox.classList.toggle('is-dark', theme === 'dark');
@@ -1180,6 +1181,9 @@ document.addEventListener('DOMContentLoaded', () => {
       });
     }
 
+    badgeDetails.addEventListener('toggle', () => {
+      if (badgeDetails.open) updateBadge();
+    });
     styleSel?.addEventListener('change', updateBadge);
     ladderSel?.addEventListener('change', updateBadge);
     themeSel?.addEventListener('change', updateBadge);

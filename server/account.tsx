@@ -1171,6 +1171,7 @@ function renderBadgeSection(
               src={previewSrc}
               srcset={`${previewSrc} 1x, ${previewSrc2x} 2x`}
               alt={`${agent.name} rating badge`}
+              loading='lazy'
             />
           </div>
 

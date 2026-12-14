@@ -108,11 +108,11 @@ async function loadNormalizedLogo(
   } catch {
     return undefined;
   }
-  const cacheKey = `${resolved.filePath}:${theme}`;
+  const isSvg = resolved.filePath.toLowerCase().endsWith('.svg');
+  const cacheKey = isSvg ? `${resolved.filePath}:${theme}` : resolved.filePath;
   const cached = logoCache.get(cacheKey);
   if (cached?.mtimeMs === mtimeMs) return cached.logo;
   try {
-    const isSvg = resolved.filePath.toLowerCase().endsWith('.svg');
     const input: string | Buffer = isSvg
       ? Buffer.from(applySvgColorScheme(fs.readFileSync(resolved.filePath, 'utf8'), theme), 'utf8')
       : resolved.filePath;
@@ -198,10 +198,11 @@ export async function buildAgentBadgeData(opts: {
   agent: db.AgentRow;
   theme?: BadgeTheme;
   avatarsDir?: string;
+  includeLogo?: boolean;
 }): Promise<AgentBadgeData> {
-  const {db, agent, theme = 'light', avatarsDir = AVATARS_DIR} = opts;
+  const {db, agent, theme = 'light', avatarsDir = AVATARS_DIR, includeLogo = true} = opts;
   const ladders = selectBestLadderStats(db.getActiveEntriesForAgent(agent.id));
-  const logo = await loadNormalizedLogo(agent, theme, avatarsDir);
+  const logo = includeLogo ? await loadNormalizedLogo(agent, theme, avatarsDir) : undefined;
 
   return {
     slug: agent.slug,

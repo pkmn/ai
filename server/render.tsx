@@ -2848,10 +2848,16 @@ export function register(app: polka.Polka, options: Options) {
   const sendWithEtag = (
     req: http.IncomingMessage,
     res: http.ServerResponse,
-    opts: {body: string | Buffer; contentType: string; cacheControl?: string; csp?: string}
+    opts: {
+      body: string | Buffer;
+      contentType: string;
+      cacheControl?: string;
+      csp?: string;
+      etag?: string;
+    }
   ) => {
     const body = Buffer.isBuffer(opts.body) ? opts.body : Buffer.from(opts.body, 'utf8');
-    const etag = `"${crypto.createHash('sha1').update(body).digest('hex')}"`;
+    const etag = opts.etag ?? `"${crypto.createHash('sha1').update(body).digest('hex')}"`;
     const isHtml = opts.contentType.startsWith('text/html');
     const defaultCacheControl = isHtml && build.accountContext.getStore()?.authenticated
       ? 'private, no-cache'
@@ -3402,9 +3408,14 @@ export function register(app: polka.Polka, options: Options) {
       }
       ladderSlot = knownLadder.slot;
     }
-    const theme: badges.BadgeTheme =
-      (url.searchParams.get('theme') ?? '').trim().toLowerCase() === 'dark' ? 'dark' : 'light';
-    const data = await badges.buildAgentBadgeData({db, agent, theme, avatarsDir});
+    const initialOpts = badges.resolveBadgeOptions(url.searchParams);
+    const data = await badges.buildAgentBadgeData({
+      db,
+      agent,
+      theme: initialOpts.theme,
+      avatarsDir,
+      includeLogo: initialOpts.style === 'card',
+    });
     const opts = badges.resolveBadgeOptions(url.searchParams, data);
     const svg = badges.renderBadgeSvg(data, {...opts, ...(ladderSlot ? {ladderSlot} : {})});
     if (format === 'svg') {
@@ -3417,11 +3428,22 @@ export function register(app: polka.Polka, options: Options) {
       return;
     }
     const scale: 1 | 2 = url.searchParams.get('scale') === '2' ? 2 : 1;
+    const pngEtag =
+      `"${crypto.createHash('sha1').update(`png:${scale}:`).update(svg).digest('hex')}"`;
+    if (util.matchesIfNoneMatch(req.headers['if-none-match'], pngEtag)) {
+      res.setHeader('Cache-Control', badges.BADGE_CACHE_CONTROL);
+      res.setHeader('ETag', pngEtag);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.statusCode = 304;
+      res.end();
+      return;
+    }
     const png = await badges.renderBadgePng(svg, scale);
     sendWithEtag(req, res, {
       body: png,
       contentType: 'image/png',
       cacheControl: badges.BADGE_CACHE_CONTROL,
+      etag: pngEtag,
     });
   };
 

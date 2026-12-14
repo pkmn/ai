@@ -9991,9 +9991,16 @@ describe('dynamic rating badges (/projects/:slug/badge.{svg,png})', () => {
       expect(pngRes.headers.get('content-type')).toBe('image/png');
       expect(pngRes.headers.get('cache-control')).toBe(badges.BADGE_CACHE_CONTROL);
       expect(pngRes.headers.get('x-content-type-options')).toBe('nosniff');
+      const pngEtag = pngRes.headers.get('etag');
+      expect(pngEtag).toBeTruthy();
       const pngBuf = Buffer.from(await pngRes.arrayBuffer());
       expect(pngBuf.subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47]))).toBe(true);
       expect(pngBuf.readUInt32BE(20)).toBe(22);
+
+      const pngNotMod = await fetch(`${base}/projects/alpha/badge.png?ladder=rby&theme=dark`, {
+        headers: {'If-None-Match': pngEtag!},
+      });
+      expect(pngNotMod.status).toBe(304);
 
       const missingRes = await fetch(`${base}/projects/no-such-agent/badge.png`);
       expect(missingRes.status).toBe(404);
