@@ -12,6 +12,7 @@ import {ALL_SLOTS, Database, parseLaddersYaml} from '../db';
 import type * as db from '../db';
 import * as arena from '../server/arena';
 import * as auth from '../server/auth';
+import * as badges from '../server/badges';
 import {bundleClient, escapeInlineScript} from '../server/bundle';
 import * as profile from '../server/profile';
 import * as ratings from '../server/ratings';
@@ -9702,5 +9703,232 @@ describe('isomorphic UI bundles and battle components', () => {
     expect(html).toContain('<tt>31 turns</tt>');
     expect(html).not.toContain('battle-detail-swap');
     expect(html).not.toContain('\u21c4');
+  });
+});
+
+describe('dynamic rating badges (/projects/:slug/badge.{svg,png})', () => {
+  const sampleData: badges.AgentBadgeData = {
+    slug: '0-error',
+    name: '0 ERROR',
+    status: 'qualified',
+    ladders: [
+      {
+        ladderId: 'gen1ou20261109',
+        slot: 'rby',
+        label: 'RBY',
+        version: '1.2.0',
+        elo: 1788,
+        ci95: 46,
+        matches: 139,
+        ranked: true,
+        rank: 1,
+        isAnchor: false,
+        status: 'active',
+      },
+      {
+        ladderId: 'gen9championsvgc2026regmc20261109',
+        slot: 'vgc',
+        label: 'VGC',
+        version: '1.0.0',
+        elo: 1451,
+        ci95: 205,
+        matches: 5,
+        ranked: false,
+        isAnchor: false,
+        status: 'active',
+      },
+    ],
+  };
+
+  test('resolveBadgeOptions defaults to card without ladder and pill with ladder', () => {
+    expect(badges.resolveBadgeOptions(new URLSearchParams(), sampleData)).toEqual({
+      style: 'card',
+      theme: 'light',
+    });
+    expect(badges.resolveBadgeOptions(new URLSearchParams('ladder=rby&theme=dark'), sampleData))
+      .toEqual({style: 'pill', ladder: 'rby', theme: 'dark'});
+    expect(badges.resolveBadgeOptions(new URLSearchParams('style=pill'), sampleData)).toEqual({
+      style: 'pill',
+      ladder: 'rby',
+      theme: 'light',
+    });
+  });
+
+  test('renderBadgeSvg shrinks card width to fit 1-2 ladders without logo monogram', () => {
+    const expectedW = badges.computeCardBadgeWidth(sampleData);
+    expect(expectedW).toBeLessThan(480);
+    expect(expectedW).toBeGreaterThan(280);
+    const singleW = badges.computeCardBadgeWidth({
+      ...sampleData,
+      ladders: [sampleData.ladders[0]],
+    });
+    expect(singleW).toBeLessThan(expectedW);
+
+    const cardLight = badges.renderBadgeSvg(sampleData, {style: 'card', theme: 'light'});
+    expect(cardLight).toContain('<svg ');
+    expect(cardLight).toContain(`width="${expectedW}"`);
+    expect(cardLight).toContain('0 ERROR');
+    expect(cardLight).not.toContain('T#1');
+    expect(cardLight).not.toContain('<image ');
+    expect(cardLight).toContain('RBY');
+    expect(cardLight).toContain('#1');
+    expect(cardLight).toContain('1788');
+    expect(cardLight).toContain('Prov.');
+  });
+
+  test('selectBestLadderStats prefers highest ranked entry over provisional challenger', () => {
+    const base = {
+      ladderId: 'gen9ou20261109',
+      slot: 'sv' as const,
+      ladderName: 'SV',
+      ladderStatus: 'active' as const,
+      isAnchor: false,
+      ww: 10,
+      wt: 0,
+      split: 0,
+      tl: 0,
+      ll: 5,
+    };
+    const stats = badges.selectBestLadderStats([
+      {
+        ...base,
+        versionId: 2,
+        version: 'P3-S3',
+        role: 'challenger',
+        elo: 1825,
+        se: 74,
+        matches: 8,
+        rankCurrent: undefined,
+        rankedAt: undefined,
+      },
+      {
+        ...base,
+        versionId: 1,
+        version: 'v3',
+        role: 'champion',
+        elo: 1618,
+        se: 18,
+        matches: 110,
+        rankCurrent: 2,
+        rankedAt: NOW - 3600,
+      },
+    ]);
+    expect(stats).toHaveLength(1);
+    expect(stats[0].version).toBe('v3');
+    expect(stats[0].ranked).toBe(true);
+    expect(stats[0].rank).toBe(2);
+    expect(stats[0].elo).toBe(1618);
+  });
+
+  test('applySvgColorScheme unwraps dark prefers-color-scheme media rules', () => {
+    const svg =
+      '<svg><style>.a{fill:#000}' +
+      '@media (prefers-color-scheme: dark){.a{fill:#fff}}</style></svg>';
+    expect(badges.applySvgColorScheme(svg, 'dark')).toBe(
+      '<svg><style>.a{fill:#000}.a{fill:#fff}</style></svg>'
+    );
+    expect(badges.applySvgColorScheme(svg, 'light')).toBe(
+      '<svg><style>.a{fill:#000}</style></svg>'
+    );
+  });
+
+  test('renderBadgeSvg renders shields pill for ranked and unranked ladders', () => {
+    const pillDark = badges.renderBadgeSvg(sampleData, {
+      style: 'pill',
+      ladder: 'rby',
+      theme: 'dark',
+    });
+    expect(pillDark).toContain('height="22"');
+    expect(pillDark).toContain('pkmn.ai · RBY');
+    expect(pillDark).toContain('#1');
+    expect(pillDark).toContain('1788 ±46');
+    expect(pillDark).toContain('#161b22');
+
+    const unrankedPill = badges.renderBadgeSvg(sampleData, {style: 'pill', ladder: 'sv'});
+    expect(unrankedPill).toContain('pkmn.ai · SV');
+    expect(unrankedPill).toContain('Unranked');
+  });
+
+  test('renderBadgePng rasterizes SVG at 1x intrinsic width and supports 2x scale', async () => {
+    const w = badges.computeCardBadgeWidth(sampleData);
+    const svg = badges.renderBadgeSvg(sampleData, {style: 'card', theme: 'light'});
+    const png1x = await badges.renderBadgePng(svg, 1);
+    const png2x = await badges.renderBadgePng(svg, 2);
+    // Verify PNG magic signature (89 50 4E 47) and IHDR width (w at 1x, 2*w at 2x).
+    expect(png1x.subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47]))).toBe(true);
+    expect(png1x.readUInt32BE(16)).toBe(w);
+    expect(png2x.readUInt32BE(16)).toBe(w * 2);
+  });
+
+  test('serves /projects/:slug/badge.{svg,png} with ETag caching and 404s', async () => {
+    const testDb = new Database(':memory:', {now: NOW});
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-badge-test-'));
+    const tmpPublic = path.join(tmpDir, 'public');
+    fs.mkdirSync(tmpPublic, {recursive: true});
+    const app = polka();
+    const arenaHandle = arena.register(app, {db: testDb, arenaSecret: ARENA_SECRET});
+    render.register(app, {
+      db: testDb,
+      arena: arenaHandle,
+      publicDir: tmpPublic,
+      now: () => NOW,
+    });
+    const srv = http.createServer((req, res) => app.handler(req as polka.Request, res));
+    await new Promise<void>(resolve => srv.listen(0, '127.0.0.1', resolve));
+    const base = `http://127.0.0.1:${(srv.address() as {port: number}).port}`;
+    try {
+      testDb.syncLadders(undefined, NOW);
+      forceLadderActive(testDb, 'gen1ou20261109');
+      testDb.syncProjectsFromYaml(
+        '- name: Alpha\n  slug: alpha\n  arena:\n    owner: {github: a1, smogon: a1}\n',
+        undefined,
+        NOW
+      );
+      const alpha = testDb.getAgentBySlug('alpha')!;
+      testDb.setAgentLadders(alpha.id, ['rby'], NOW);
+      const v1 = testDb.createSubmission({
+        agentId: alpha.id,
+        version: '1.0.0',
+        package: 'bundle',
+        url: 'https://example.com/alpha-1.0.0.tar.zst',
+        sha256: 'a'.repeat(64),
+        ladderIds: ['gen1ou20261109'],
+        now: NOW,
+      });
+      testDb.applySubmissionStatus({versionId: v1.id, smokeStatus: 'passed', now: NOW});
+
+      const svgRes = await fetch(`${base}/projects/alpha/badge.svg`);
+      expect(svgRes.status).toBe(200);
+      expect(svgRes.headers.get('content-type')).toBe('image/svg+xml; charset=utf-8');
+      expect(svgRes.headers.get('cache-control')).toBe(badges.BADGE_CACHE_CONTROL);
+      expect(svgRes.headers.get('content-security-policy')).toBe(badges.BADGE_SVG_CSP);
+      expect(svgRes.headers.get('x-content-type-options')).toBe('nosniff');
+      const etag = svgRes.headers.get('etag');
+      expect(etag).toBeTruthy();
+      expect(await svgRes.text()).toContain('Alpha');
+
+      const notMod = await fetch(`${base}/projects/alpha/badge.svg`, {
+        headers: {'If-None-Match': etag!},
+      });
+      expect(notMod.status).toBe(304);
+
+      const pngRes = await fetch(`${base}/projects/alpha/badge.png?ladder=rby&theme=dark`);
+      expect(pngRes.status).toBe(200);
+      expect(pngRes.headers.get('content-type')).toBe('image/png');
+      expect(pngRes.headers.get('cache-control')).toBe(badges.BADGE_CACHE_CONTROL);
+      expect(pngRes.headers.get('x-content-type-options')).toBe('nosniff');
+      const pngBuf = Buffer.from(await pngRes.arrayBuffer());
+      expect(pngBuf.subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47]))).toBe(true);
+      expect(pngBuf.readUInt32BE(20)).toBe(22);
+
+      const missingRes = await fetch(`${base}/projects/no-such-agent/badge.png`);
+      expect(missingRes.status).toBe(404);
+    } finally {
+      arenaHandle.close();
+      srv.closeAllConnections();
+      await new Promise<void>(resolve => srv.close(() => resolve()));
+      testDb.close();
+      fs.rmSync(tmpDir, {recursive: true, force: true});
+    }
   });
 });

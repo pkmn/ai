@@ -26,6 +26,7 @@ import * as util from '../static/util';
 import {getDex, hashTeam} from '../teams';
 
 import * as arena from './arena';
+import * as badges from './badges';
 import {bundleClient} from './bundle';
 import * as matchmaking from './matchmaking';
 import * as profile from './profile';
@@ -2769,7 +2770,7 @@ export function register(app: polka.Polka, options: Options) {
   const sendWithEtag = (
     req: http.IncomingMessage,
     res: http.ServerResponse,
-    opts: {body: string | Buffer; contentType: string; cacheControl?: string}
+    opts: {body: string | Buffer; contentType: string; cacheControl?: string; csp?: string}
   ) => {
     const body = Buffer.isBuffer(opts.body) ? opts.body : Buffer.from(opts.body, 'utf8');
     const etag = `"${crypto.createHash('sha1').update(body).digest('hex')}"`;
@@ -2780,11 +2781,13 @@ export function register(app: polka.Polka, options: Options) {
     res.setHeader('Cache-Control', opts.cacheControl ?? defaultCacheControl);
     if (isHtml) res.setHeader('Vary', 'Cookie');
     res.setHeader('ETag', etag);
-    if (opts.contentType === 'image/svg+xml') {
+    if (opts.contentType.startsWith('image/svg+xml')) {
       res.setHeader(
         'Content-Security-Policy',
-        "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+        opts.csp ?? "default-src 'none'; style-src 'unsafe-inline'; sandbox"
       );
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+    } else if (opts.contentType.startsWith('image/')) {
       res.setHeader('X-Content-Type-Options', 'nosniff');
     }
     if (util.matchesIfNoneMatch(req.headers['if-none-match'], etag)) {
@@ -3298,6 +3301,59 @@ export function register(app: polka.Polka, options: Options) {
     res.writeHead(302, {Location: `/projects/#${encodeURIComponent(rawParam)}`});
     res.end();
   };
+
+  const handleProjectBadge = async (
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    slug: string,
+    format: 'svg' | 'png'
+  ) => {
+    const agent = db.getAgentBySlug(slug);
+    if (!agent || agent.status === 'disabled') {
+      sendHtmlNotFound(res);
+      return;
+    }
+    const url = new URL(req.url ?? '', 'http://localhost');
+    const theme: badges.BadgeTheme =
+      (url.searchParams.get('theme') ?? '').trim().toLowerCase() === 'dark' ? 'dark' : 'light';
+    const data = await badges.buildAgentBadgeData({db, agent, theme, avatarsDir});
+    const opts = badges.resolveBadgeOptions(url.searchParams, data);
+    const svg = badges.renderBadgeSvg(data, opts);
+    if (format === 'svg') {
+      sendWithEtag(req, res, {
+        body: svg,
+        contentType: 'image/svg+xml; charset=utf-8',
+        cacheControl: badges.BADGE_CACHE_CONTROL,
+        csp: badges.BADGE_SVG_CSP,
+      });
+      return;
+    }
+    const scale: 1 | 2 = url.searchParams.get('scale') === '2' ? 2 : 1;
+    const png = await badges.renderBadgePng(svg, scale);
+    sendWithEtag(req, res, {
+      body: png,
+      contentType: 'image/png',
+      cacheControl: badges.BADGE_CACHE_CONTROL,
+    });
+  };
+
+  app.get('/projects/:slug/badge.svg', (req, res) => {
+    handleProjectBadge(req, res, paramStr(req.params.slug), 'svg').catch(() => {
+      if (!res.headersSent) {
+        res.statusCode = 500;
+        res.end();
+      }
+    });
+  });
+
+  app.get('/projects/:slug/badge.png', (req, res) => {
+    handleProjectBadge(req, res, paramStr(req.params.slug), 'png').catch(() => {
+      if (!res.headersSent) {
+        res.statusCode = 500;
+        res.end();
+      }
+    });
+  });
 
   app.get('/projects/:slug/compare.json', (req, res) => {
     const slug = paramStr(req.params.slug);
