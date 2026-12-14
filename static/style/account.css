@@ -180,8 +180,7 @@ tr.secondary td {
   justify-content: space-between;
 }
 
-.input-text,
-.min-select {
+.input-text {
   width: 100%;
   padding: 0.3rem 0.6rem;
   color: var(--fg-accent-color);
@@ -201,17 +200,6 @@ textarea.input-text {
 
 .input-short {
   width: 16ch;
-}
-
-.min-select {
-  width: auto;
-  max-width: 100%;
-  padding-right: 1.8rem;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath fill='none' stroke='%23888' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round' d='M1 1l4 4 4-4'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 0.55rem center;
-  cursor: pointer;
-  appearance: none;
 }
 
 .check-group {
@@ -413,6 +401,10 @@ textarea.input-text {
   align-items: center;
   max-width: 100%;
   font-weight: bold;
+}
+
+.staged-retire-select {
+  font-family: var(--monospace);
 }
 
 .staged-retire-los {
