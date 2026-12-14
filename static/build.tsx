@@ -705,8 +705,9 @@ export class Renderer extends site.page.Renderer {
         const cleaned = IS_PRODUCTION ? s : s.replace(GTAG_RE, '');
         const withHead = cleaned.replace(
           '</head>',
-          `${robotsTag}${jsonLdTag}${preconnectTags}${preloadTags}` +
-          `<script>${EARLY_THEME_SCRIPT}</script>${headScriptTag}</head>`
+          () =>
+            `${robotsTag}${jsonLdTag}${preconnectTags}${preloadTags}` +
+            `<script>${EARLY_THEME_SCRIPT}</script>${headScriptTag}</head>`
         );
         return replace ? replace(withHead) : withHead;
       };
