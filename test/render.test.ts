@@ -9948,6 +9948,19 @@ describe('dynamic rating badges (/projects/:slug/badge.{svg,png})', () => {
 
       const missingRes = await fetch(`${base}/projects/no-such-agent/badge.png`);
       expect(missingRes.status).toBe(404);
+
+      const badLadderSvg = await fetch(`${base}/projects/alpha/badge.svg?ladder=evil-spoof`);
+      expect(badLadderSvg.status).toBe(404);
+      const badLadderPng = await fetch(
+        `${base}/projects/alpha/badge.png?ladder=${'x'.repeat(200)}&scale=2`
+      );
+      expect(badLadderPng.status).toBe(404);
+
+      const knownIdRes = await fetch(`${base}/projects/alpha/badge.svg?ladder=gen9ou20261109`);
+      expect(knownIdRes.status).toBe(200);
+      const knownIdSvg = await knownIdRes.text();
+      expect(knownIdSvg).toContain('pkmn.ai · SV');
+      expect(knownIdSvg).toContain('Unranked');
     } finally {
       arenaHandle.close();
       srv.closeAllConnections();
@@ -9955,5 +9968,11 @@ describe('dynamic rating badges (/projects/:slug/badge.{svg,png})', () => {
       testDb.close();
       fs.rmSync(tmpDir, {recursive: true, force: true});
     }
+  });
+
+  test('renderBadgeSvg never reflects an unknown ladder string', () => {
+    const svg = badges.renderBadgeSvg(sampleData, {style: 'pill', ladder: 'spoofed-text'});
+    expect(svg).toContain('pkmn.ai · Arena');
+    expect(svg).not.toContain('SPOOFED-TEXT');
   });
 });

@@ -42,6 +42,7 @@ export interface AgentBadgeData {
 export interface BadgeRenderOptions {
   style?: BadgeStyle;
   ladder?: string;
+  ladderSlot?: db.LadderSlot;
   theme?: BadgeTheme;
 }
 
@@ -310,7 +311,15 @@ function formatRankShort(stat: BadgeLadderStat): string {
   return 'New';
 }
 
-function findLadderStat(data: Pick<AgentBadgeData, 'ladders'>, query?: string): {
+export function isKnownSlot(value: string): value is db.LadderSlot {
+  return (ALL_SLOTS as readonly string[]).includes(value);
+}
+
+function findLadderStat(
+  data: Pick<AgentBadgeData, 'ladders'>,
+  query?: string,
+  fallbackSlot?: db.LadderSlot
+): {
   label: string;
   stat?: BadgeLadderStat;
 } {
@@ -323,15 +332,16 @@ function findLadderStat(data: Pick<AgentBadgeData, 'ladders'>, query?: string): 
     l => l.slot === low || l.ladderId.toLowerCase() === low
   );
   if (matched) return {label: matched.label, stat: matched};
-  const slotMatch = ALL_SLOTS.find(s => s === low);
-  return {label: slotMatch ? SLOT_LABELS[slotMatch] : query.toUpperCase()};
+  const slotMatch = ALL_SLOTS.find(s => s === low) ?? fallbackSlot;
+  return {label: slotMatch ? SLOT_LABELS[slotMatch] : 'Arena'};
 }
 
 function computePillLayout(
   data: Pick<AgentBadgeData, 'name' | 'ladders'>,
-  ladderQuery?: string
+  ladderQuery?: string,
+  fallbackSlot?: db.LadderSlot
 ) {
-  const {label, stat} = findLadderStat(data, ladderQuery);
+  const {label, stat} = findLadderStat(data, ladderQuery, fallbackSlot);
   const leftText = `pkmn.ai · ${label}`;
   const h = 22;
   const fontSize = 11;
@@ -374,11 +384,12 @@ function renderPillBadgeSvg(
   data: AgentBadgeData,
   pal: Palette,
   theme: BadgeTheme,
-  ladderQuery?: string
+  ladderQuery?: string,
+  fallbackSlot?: db.LadderSlot
 ): string {
   const {
     stat, leftText, h, fontSize, padX, rightLead, rightRest, leftW, rightW, totalW,
-  } = computePillLayout(data, ladderQuery);
+  } = computePillLayout(data, ladderQuery, fallbackSlot);
   const rightLeadColor = stat && !stat.isAnchor && stat.rank !== undefined
     ? rankColor(stat, pal)
     : pal.muted;
@@ -532,7 +543,7 @@ export function renderBadgeSvg(
   const theme: BadgeTheme = opts.theme === 'dark' ? 'dark' : 'light';
   const pal = PALETTES[theme];
   const style: BadgeStyle = opts.style ?? (opts.ladder ? 'pill' : 'card');
-  if (style === 'pill') return renderPillBadgeSvg(data, pal, theme, opts.ladder);
+  if (style === 'pill') return renderPillBadgeSvg(data, pal, theme, opts.ladder, opts.ladderSlot);
   return renderCardBadgeSvg(data, pal);
 }
 

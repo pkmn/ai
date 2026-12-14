@@ -3392,11 +3392,21 @@ export function register(app: polka.Polka, options: Options) {
       return;
     }
     const url = new URL(req.url ?? '', 'http://localhost');
+    const rawLadder = (url.searchParams.get('ladder') ?? '').trim().toLowerCase();
+    let ladderSlot: db.LadderSlot | undefined;
+    if (rawLadder && !badges.isKnownSlot(rawLadder)) {
+      const knownLadder = db.getLadder(rawLadder);
+      if (!knownLadder) {
+        sendHtmlNotFound(res);
+        return;
+      }
+      ladderSlot = knownLadder.slot;
+    }
     const theme: badges.BadgeTheme =
       (url.searchParams.get('theme') ?? '').trim().toLowerCase() === 'dark' ? 'dark' : 'light';
     const data = await badges.buildAgentBadgeData({db, agent, theme, avatarsDir});
     const opts = badges.resolveBadgeOptions(url.searchParams, data);
-    const svg = badges.renderBadgeSvg(data, opts);
+    const svg = badges.renderBadgeSvg(data, {...opts, ...(ladderSlot ? {ladderSlot} : {})});
     if (format === 'svg') {
       sendWithEtag(req, res, {
         body: svg,
