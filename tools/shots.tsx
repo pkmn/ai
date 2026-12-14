@@ -2599,6 +2599,40 @@ export function buildScenarios(wikiSha: string): Scenario[] {
       path: '/account/',
     },
     {
+      name: 'account-badge',
+      section: 'account',
+      title: 'Badge (Pill)',
+      path: '/account/',
+      act: async page => {
+        await page.click('#badge-details > summary');
+        await page.waitForFunction(() => {
+          const img = document.getElementById('badge-preview-img') as HTMLImageElement | null;
+          return Boolean(img && img.complete && img.naturalWidth > 0);
+        });
+      },
+    },
+    {
+      name: 'account-badge-card',
+      section: 'account',
+      title: 'Badge (Dark Card)',
+      path: '/account/',
+      act: async page => {
+        await page.click('#badge-details > summary');
+        await page.selectOption('#badge-style', 'card');
+        await page.selectOption('#badge-theme', 'dark');
+        await page.click('#badge-bbcode-info-btn');
+        await page.waitForFunction(() => {
+          const img = document.getElementById('badge-preview-img') as HTMLImageElement | null;
+          return Boolean(
+            img &&
+            img.src.includes('theme=dark') &&
+            img.complete &&
+            img.naturalWidth > 0
+          );
+        });
+      },
+    },
+    {
       name: 'account-ineligible-cooldown',
       section: 'account',
       title: 'Cooldown (All)',
