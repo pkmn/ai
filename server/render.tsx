@@ -3426,7 +3426,8 @@ export function register(app: polka.Polka, options: Options) {
   };
 
   app.get('/projects/:slug/badge.svg', (req, res) => {
-    handleProjectBadge(req, res, paramStr(req.params.slug), 'svg').catch(() => {
+    handleProjectBadge(req, res, paramStr(req.params.slug), 'svg').catch((err: unknown) => {
+      console.error('[badge]', err);
       if (!res.headersSent) {
         res.statusCode = 500;
         res.end();
@@ -3435,7 +3436,8 @@ export function register(app: polka.Polka, options: Options) {
   });
 
   app.get('/projects/:slug/badge.png', (req, res) => {
-    handleProjectBadge(req, res, paramStr(req.params.slug), 'png').catch(() => {
+    handleProjectBadge(req, res, paramStr(req.params.slug), 'png').catch((err: unknown) => {
+      console.error('[badge]', err);
       if (!res.headersSent) {
         res.statusCode = 500;
         res.end();
