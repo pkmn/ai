@@ -3167,12 +3167,15 @@ export function register(app: polka.Polka, options: Options) {
       return;
     }
     const txtPath = path.join(staticDir, 'tours', `${id}.txt`);
-    if (!fs.existsSync(txtPath)) {
+    let body: string;
+    try {
+      body = fs.readFileSync(txtPath, 'utf8');
+    } catch {
       sendHtmlNotFound(res);
       return;
     }
     sendWithEtag(req, res, {
-      body: fs.readFileSync(txtPath, 'utf8'),
+      body,
       contentType: 'text/plain; charset=utf-8',
     });
   });
