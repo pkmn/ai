@@ -145,21 +145,30 @@ async function loadNormalizedLogo(
   }
 }
 
-// Picks one representative active entry per ladder (preserving canonical slot order): highest-rated
-// non-provisional entry first, falling back to highest-rated provisional if no ranked entry exists.
+const LADDER_STATUS_PRIORITY: Record<db.LadderStatus, number> = {
+  active: 0,
+  settling: 1,
+  upcoming: 2,
+  archived: 3,
+};
+
+// Picks one representative active entry per slot (preserving canonical slot order): prefers
+// active > settling > upcoming seasons so an unplayed upcoming successor never clobbers a
+// settling season or creates duplicate slot tiles, then highest-rated ranked over provisional.
 export function selectBestLadderStats(
   active: readonly db.ActiveEntryView[]
 ): BadgeLadderStat[] {
-  const byLadder = new Map<string, db.ActiveEntryView[]>();
+  const bySlot = new Map<db.LadderSlot, db.ActiveEntryView[]>();
   for (const e of active) {
-    const list = byLadder.get(e.ladderId);
+    const list = bySlot.get(e.slot);
     if (list) list.push(e);
-    else byLadder.set(e.ladderId, [e]);
+    else bySlot.set(e.slot, [e]);
   }
   const stats: BadgeLadderStat[] = [];
-  for (const list of byLadder.values()) {
+  for (const list of bySlot.values()) {
     list.sort(
       (a, b) =>
+        LADDER_STATUS_PRIORITY[a.ladderStatus] - LADDER_STATUS_PRIORITY[b.ladderStatus] ||
         (isEntryRanked(a) ? 0 : 1) - (isEntryRanked(b) ? 0 : 1) ||
         b.elo - a.elo ||
         a.se - b.se ||

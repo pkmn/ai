@@ -9845,6 +9845,55 @@ describe('dynamic rating badges (/projects/:slug/badge.{svg,png})', () => {
     expect(stats[0].elo).toBe(1618);
   });
 
+  test('selectBestLadderStats prefers settling season over unplayed upcoming successor', () => {
+    const stats = badges.selectBestLadderStats([
+      {
+        ladderId: 'gen9championsvgc2026regmd',
+        slot: 'vgc',
+        ladderName: 'Reg M-D',
+        ladderStatus: 'upcoming',
+        versionId: 2,
+        version: '2.0.0',
+        role: 'champion',
+        isAnchor: false,
+        elo: 1500,
+        se: 350,
+        matches: 0,
+        ww: 0,
+        wt: 0,
+        split: 0,
+        tl: 0,
+        ll: 0,
+        rankCurrent: undefined,
+        rankedAt: undefined,
+      },
+      {
+        ladderId: 'gen9championsvgc2026regmc',
+        slot: 'vgc',
+        ladderName: 'Reg M-C',
+        ladderStatus: 'settling',
+        versionId: 1,
+        version: '1.0.0',
+        role: 'champion',
+        isAnchor: false,
+        elo: 1458,
+        se: 28,
+        matches: 142,
+        ww: 60,
+        wt: 0,
+        split: 10,
+        tl: 0,
+        ll: 72,
+        rankCurrent: 5,
+        rankedAt: NOW - 3600,
+      },
+    ]);
+    expect(stats).toHaveLength(1);
+    expect(stats[0].ladderId).toBe('gen9championsvgc2026regmc');
+    expect(stats[0].rank).toBe(5);
+    expect(stats[0].elo).toBe(1458);
+  });
+
   test('applySvgColorScheme unwraps dark prefers-color-scheme media rules', () => {
     const svg =
       '<svg><style>.a{fill:#000}' +
