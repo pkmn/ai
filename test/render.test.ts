@@ -8336,6 +8336,51 @@ describe('CCRL/TCEC parity features', () => {
     expect(sfClinched.p1.needed).toBe(0);
   });
 
+  test('computeSuperfinalSummary uses configured superfinalPoints target', () => {
+    const entrants = [mkTourEntrant(1, 10, 'Alpha'), mkTourEntrant(2, 8, 'Beta')];
+    const sf = tournaments.computeSuperfinalSummary(
+      entrants,
+      [{lowVersionId: 1, highVersionId: 2, lowWins: 12, highWins: 9, ties: 2}],
+      'running',
+      20
+    )!;
+    expect(sf.total).toBe(40);
+    expect(sf.clinchTarget).toBe(20);
+    expect(sf.p1.points).toBe(13);
+    expect(sf.p1.needed).toBe(7);
+    expect(sf.p2.needed).toBe(10);
+    expect(sf.clinchedBy).toBeUndefined();
+  });
+
+  test('computeSuperfinalSummary handles First-to-N sudden-death tie', () => {
+    const entrants = [mkTourEntrant(1, 10, 'Alpha'), mkTourEntrant(2, 8, 'Beta')];
+    const sf = tournaments.computeSuperfinalSummary(
+      entrants,
+      [{lowVersionId: 1, highVersionId: 2, lowWins: 19, highWins: 19, ties: 2}],
+      'running',
+      20
+    )!;
+    expect(sf.played).toBe(40);
+    expect(sf.total).toBe(41);
+    expect(sf.clinchedBy).toBeUndefined();
+    expect(sf.p1.needed).toBe(1);
+    expect(sf.p2.needed).toBe(1);
+  });
+
+  test('computeSuperfinalSummary detects First-to-N clinch with strict lead', () => {
+    const entrants = [mkTourEntrant(1, 10, 'Alpha'), mkTourEntrant(2, 8, 'Beta')];
+    const sf = tournaments.computeSuperfinalSummary(
+      entrants,
+      [{lowVersionId: 1, highVersionId: 2, lowWins: 20, highWins: 14, ties: 0}],
+      'running',
+      20
+    )!;
+    expect(sf.total).toBe(40);
+    expect(sf.clinchedBy).toBe('p1');
+    expect(sf.p1.needed).toBe(0);
+    expect(sf.p2.needed).toBe(0);
+  });
+
   test('computeUpcomingTournamentMatches excludes completed or live Berger pairings', () => {
     const entrants = [1, 2, 3, 4].map(id => mkTourEntrant(id, 0, `A${id}`));
     const upcoming = tournaments.computeUpcomingTournamentMatches({

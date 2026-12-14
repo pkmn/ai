@@ -1074,7 +1074,8 @@ export interface SuperfinalSummary {
 export function computeSuperfinalSummary(
   entrants: readonly db.TournamentEntrantView[],
   sfPairs: readonly db.TournamentPairRecord[],
-  status: db.TournamentStatus
+  status: db.TournamentStatus,
+  superfinalPoints?: number
 ): SuperfinalSummary | undefined {
   if (entrants.length < 2) return undefined;
   const byVer = new Map(entrants.map(e => [e.versionId, e]));
@@ -1106,21 +1107,46 @@ export function computeSuperfinalSummary(
   const p1Points = p1Wins + 0.5 * ties;
   const p2Points = p2Wins + 0.5 * ties;
   const completed = status === 'completed';
-  // Preserve the 100-game series denominator when a Superfinal finishes early by clinching 50.5,
-  // while still supporting shorter completed test/custom series.
-  const total = completed && played > 0
-    ? (p1Points >= 50.5 || p2Points >= 50.5 ? Math.max(100, played) : played)
-    : Math.max(100, played);
-  const clinchTarget = total / 2 + 0.5;
-  const clinchedBy = p1Points >= clinchTarget
-    ? 'p1'
-    : p2Points >= clinchTarget
-      ? 'p2'
-      : completed && p1Points !== p2Points
-        ? (p1Points > p2Points ? 'p1' : 'p2')
-        : undefined;
-  const p1Needed = clinchedBy || completed ? 0 : Math.max(0, clinchTarget - p1Points);
-  const p2Needed = clinchedBy || completed ? 0 : Math.max(0, clinchTarget - p2Points);
+  const hasTarget = superfinalPoints !== undefined && superfinalPoints > 0;
+  let total: number;
+  let clinchTarget: number;
+  let clinchedBy: 'p1' | 'p2' | undefined;
+  let p1Needed: number;
+  let p2Needed: number;
+  if (hasTarget) {
+    clinchTarget = superfinalPoints;
+    clinchedBy = p1Points >= clinchTarget && p1Points > p2Points
+      ? 'p1'
+      : p2Points >= clinchTarget && p2Points > p1Points
+        ? 'p2'
+        : completed && p1Points !== p2Points
+          ? (p1Points > p2Points ? 'p1' : 'p2')
+          : undefined;
+    const regulationGames = superfinalPoints * 2;
+    total = completed && played > 0
+      ? (clinchedBy ? Math.max(regulationGames, played) : played)
+      : Math.max(regulationGames, !clinchedBy && played >= regulationGames ? played + 1 : played);
+    const suddenDeath = !clinchedBy && !completed && p1Points >= clinchTarget &&
+      p1Points === p2Points;
+    p1Needed = clinchedBy || completed ? 0 : suddenDeath ? 1 : Math.max(0, clinchTarget - p1Points);
+    p2Needed = clinchedBy || completed ? 0 : suddenDeath ? 1 : Math.max(0, clinchTarget - p2Points);
+  } else {
+    // Preserve the 100-game series denominator when a Superfinal finishes early by clinching 50.5,
+    // while still supporting shorter completed test/custom series.
+    total = completed && played > 0
+      ? (p1Points >= 50.5 || p2Points >= 50.5 ? Math.max(100, played) : played)
+      : Math.max(100, played);
+    clinchTarget = total / 2 + 0.5;
+    clinchedBy = p1Points >= clinchTarget
+      ? 'p1'
+      : p2Points >= clinchTarget
+        ? 'p2'
+        : completed && p1Points !== p2Points
+          ? (p1Points > p2Points ? 'p1' : 'p2')
+          : undefined;
+    p1Needed = clinchedBy || completed ? 0 : Math.max(0, clinchTarget - p1Points);
+    p2Needed = clinchedBy || completed ? 0 : Math.max(0, clinchTarget - p2Points);
+  }
 
   return {
     p1: {entrant: p1Entrant, points: p1Points, wins: p1Wins, needed: p1Needed},
@@ -1531,6 +1557,9 @@ function renderSuperfinalBannerNode(
   const p1Pct = sf.total > 0 ? Math.min(100, (sf.p1.points / sf.total) * 100) : 0;
   const p2Pct = sf.total > 0 ? Math.min(100 - p1Pct, (sf.p2.points / sf.total) * 100) : 0;
   const clinchLeft = sf.total > 0 ? Math.min(99, (sf.clinchTarget / sf.total) * 100) : 50.5;
+  const targetLabel = Number.isInteger(sf.clinchTarget)
+    ? String(sf.clinchTarget)
+    : sf.clinchTarget.toFixed(1);
   let clinchText: string;
   if (sf.clinchedBy === 'p1') {
     clinchText = `${sf.p1.entrant.agentName} clinched`;
@@ -1539,11 +1568,13 @@ function renderSuperfinalBannerNode(
   } else if (sf.completed) {
     clinchText = 'Series tied';
   } else if (sf.p1.points === sf.p2.points) {
-    clinchText = `First to ${sf.clinchTarget.toFixed(1)} · Tied, ${sf.p1.needed.toFixed(1)} needed`;
+    clinchText = sf.p1.points >= sf.clinchTarget
+      ? `First to ${targetLabel} · Sudden death, next win clinches`
+      : `First to ${targetLabel} · Tied, ${sf.p1.needed.toFixed(1)} needed`;
   } else {
     const leader = sf.p1.points > sf.p2.points ? sf.p1 : sf.p2;
     clinchText =
-      `First to ${sf.clinchTarget.toFixed(1)} · ` +
+      `First to ${targetLabel} · ` +
       `${leader.entrant.agentName} needs ${leader.needed.toFixed(1)}`;
   }
 
@@ -1585,7 +1616,7 @@ function renderSuperfinalBannerNode(
         <div
           className='sf-bar-clinch'
           style={`left:${clinchLeft.toFixed(1)}%`}
-          title={`Clinch threshold: ${sf.clinchTarget.toFixed(1)} pts`}
+          title={`Clinch threshold: ${targetLabel} pts`}
         />
       </div>
     </div>
@@ -2671,7 +2702,9 @@ export function renderTournamentPage(opts: {
   for (const p of sfPairs) sfCompleted += p.lowWins + p.highWins + p.ties;
   const completedCount = rrCompleted + sfCompleted;
 
-  const sfSummary = hasSf ? computeSuperfinalSummary(entrants, sfPairs, t.status) : undefined;
+  const sfSummary = hasSf
+    ? computeSuperfinalSummary(entrants, sfPairs, t.status, t.superfinalPoints)
+    : undefined;
   const sfParticipants = sfSummary
     ? new Set([sfSummary.p1.entrant.versionId, sfSummary.p2.entrant.versionId])
     : undefined;
