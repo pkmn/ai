@@ -59,7 +59,7 @@ entrant count `N`:
 
 - **Architecture & format:** `linux/amd64` OCI container image ONLY (native bundles and `arm64` images
   are rejected).
-- **Size & layers:** `<= 500 MiB` unpacked rootfs, `<= 32` layers.
+- **Size & layers:** `<= 500 MiB` compressed & unpacked rootfs, `<= 32` layers.
 - **Entrypoint:** Executable `/run` (or OCI `ENTRYPOINT`/`CMD` wrapped by the unpacker into `/.arena-run`).
 - **Private registries:** Provide a read-only pull token on `/account/` if pulling from a private
   registry; the token is retained until tournament completion and scrubbed afterward.

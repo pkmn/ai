@@ -43,10 +43,10 @@ Run [`tools/shots.tsx`](../tools/shots.tsx) whenever editing TSX views, CSS, Djo
 scripts:
 
 ```sh
-npm run shots -- --list                          # list all 7 sections and 159 scenario names
+npm run shots -- --list                          # list all 7 sections and 160 scenario names
 npm run shots -- --baseline --only ladders,battles  # snapshot only affected states before edits
 npm run build && npm run shots -- --only ladders,battles # capture & diff targeted states (4 viewports x 2 themes)
-npm run shots -- --baseline && npm run shots     # full 159-state capture (for shared layout/global CSS)
+npm run shots -- --baseline && npm run shots     # full 160-state capture (for shared layout/global CSS)
 open .shots/index.html                           # inspect Visual Atlas
 npm run clean && npm test                        # remove mock artifacts from public/ afterward
 ```
@@ -65,7 +65,7 @@ substrings) to capture only affected states, and `--tolerance <px>` to relax pix
   is strict `0`-pixel outside viewers (unless `--tolerance` is passed) and tolerates up to `25%`
   sprite/animation variance inside unchanged viewer frames.
 
-**7 Atlas Sections (159 states):**
+**7 Atlas Sections (160 states):**
 1. **`static`:** Home (normal, signed-out default profile icon, manual Light/Dark theme overrides,
    `● LIVE` `#topbar`, and opened `#site-menu` dropdown), Background (`Under Construction`),
    Concepts + 5 subpages (`baselines`, `complexity`, `engines`, `protocol`, `variants`), Glossary,
@@ -111,9 +111,10 @@ substrings) to capture only affected states, and `--tolerance <px>` to relax pix
    (`Qualification` clinch/elimination column, `Table 1` dual-thinking w/ multi-metric `/info` chart,
    `Table 2` P1 committed / P2 thinking, idle `Watch T1`, `Upcoming` Berger schedule, `Usage`
    species stats (usage %, items, abilities, Tera, moves), clickable full-team drawer,
-   expanded Bo3 `Game 1`/`2`/`3` switcher, offline log fallback), scheduled `#3` (with & without
-   entrants).
-6. **`account`:** Disabled (`403`), `Pending` (locked & Tournament `#3` open), `Qualified`
+   expanded Bo3 `Game 1`/`2`/`3` switcher, offline log fallback), scheduled `#3` (with `.tour-meta`
+   `First-to-20 Superfinal` & `maxEntrants` cap, rules table, and empty state).
+6. **`account`:** Disabled (`403`), `Pending` (locked, Tournament `#3` open w/ `N/20` cap, &
+   Tournament `#3` full w/ `full: 3/3`), `Qualified`
    pre-launch, `Eligible` new (`0` entries), `Eligible` partial (`RBY`/`ADV` enabled,
    `SV`/`RAND`/`VGC` disabled), VGC incremental validation (`0/20`, `<1.30`/`<4` moves
    rejections, `10/20`, `20/20`), form error, `Eligible` ranked w/ locked VGC pool & prefilled

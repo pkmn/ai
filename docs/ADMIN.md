@@ -313,17 +313,19 @@ Tournaments run on ephemeral GCP `g2-standard-16` Spot VMs (`1× L4 24 GB`, `16 
 `64 GB RAM` per agent) with `ARENA_PONDER=1`, public teams, and live `.log.json` replays.
 
 - **Naming & rules:** `Tournament #<N>: <Format>` at `/arena/tournaments/<id>/`. Optional
-  `static/tours/<id>.dj` renders beneath the event header in all states (no `.json` endpoint).
+  `static/tours/<id>.dj` renders beneath the event header in all states (no `.json` endpoint), and
+  optional `static/tours/<id>.txt` is served at `/arena/tournaments/<id>/llms.txt`.
 - **Submissions:** Both `Pending` and `qualified` projects may submit 1 OCI entry (`package: 'oci'`)
   per `scheduled` tournament, independent of ladder qualification/cooldown/provisional status. Failed smoke
   tests may resubmit immediately. Closes automatically at `00:00:00 UTC` strictly before `startsAt`
-  (e.g. `2026-12-12T18:00Z` closes `2026-12-12 00:00Z`; `2026-12-12T00:00Z` closes `2026-12-11 00:00Z`).
+  (e.g. `2026-12-12T18:00Z` closes `2026-12-12 00:00Z`; `2026-12-12T00:00Z` closes `2026-12-11 00:00Z`),
+  or earlier once `--max-entrants` activated slots are filled.
 
 ### 7.1 Schedule (`scheduled`) & Validation Daemon
 
 First install the pinned `@pkmn/sim` version (see Section 5) on both `pkmn.ai` and the GCP
-tournament validator/coordinator, finalize `static/tours/1.dj` (and `FORMAT_TITLES` in
-`static/ui/format.tsx` if the format ID is new), then create the tournament:
+tournament validator/coordinator, finalize `static/tours/1.dj` and `static/tours/1.txt` (and
+`FORMAT_TITLES` in `static/ui/format.tsx` if the format ID is new), then create the tournament:
 
 ```sh
 npm run pkmn -- create-tournament 1 \

@@ -1986,6 +1986,9 @@ export function buildScenarios(wikiSha: string): Scenario[] {
       section: 'tournaments',
       title: 'Scheduled',
       path: '/arena/tournaments/3/',
+      setup: fixture => withSavepoint(fixture, raw => {
+        raw.exec("UPDATE tournaments SET superfinal_points = 20, max_entrants = 20 WHERE id = '3'");
+      }),
     },
     {
       name: 'arena-tournament-empty',
@@ -2027,6 +2030,19 @@ export function buildScenarios(wikiSha: string): Scenario[] {
       title: 'Pending (Tournament)',
       path: '/account/',
       githubUser: 'asterdev',
+      setup: fixture => withSavepoint(fixture, raw => {
+        raw.exec("UPDATE tournaments SET max_entrants = 20 WHERE id = '3'");
+      }),
+    },
+    {
+      name: 'account-tournament-full',
+      section: 'account',
+      title: 'Pending (Tourney Full)',
+      path: '/account/',
+      githubUser: 'asterdev',
+      setup: fixture => withSavepoint(fixture, raw => {
+        raw.exec("UPDATE tournaments SET max_entrants = 3 WHERE id = '3'");
+      }),
     },
     {
       name: 'account-qualified-closed',
