@@ -31,6 +31,9 @@ exec 4<&0
 RELAY_PID=""
 WATCHER_PID=""
 cleanup_runner() {
+  if [[ -n "$RELAY_PID" ]]; then
+    kill -TERM "$RELAY_PID" 2>/dev/null || true
+  fi
   if [[ -n "$WATCHER_PID" ]]; then
     pkill -TERM -P "$WATCHER_PID" 2>/dev/null || true
     kill -TERM "$WATCHER_PID" 2>/dev/null || true
@@ -38,7 +41,7 @@ cleanup_runner() {
     WATCHER_PID=""
   fi
   if [[ -n "$RELAY_PID" ]]; then
-    kill -TERM "$RELAY_PID" 2>/dev/null || true
+    wait "$RELAY_PID" 2>/dev/null || true
     RELAY_PID=""
   fi
   exec 3>&- 2>/dev/null || true
@@ -50,10 +53,10 @@ trap 'cleanup_runner; exit 143' TERM INT HUP
 # Background watcher: two-step GCE metadata ETag check + long-poll for Spot VM preemption notice.
 watch_preemption() {
   local meta_url="http://metadata.google.internal/computeMetadata/v1/instance/preempted"
-  local hdr_file out_file curl_pid=""
+  local hdr_file="" out_file="" curl_pid=""
+  trap 'if [[ -n "$curl_pid" ]]; then kill "$curl_pid" 2>/dev/null || true; fi; rm -f ${hdr_file:+"$hdr_file"} ${out_file:+"$out_file"}; exit 0' TERM INT HUP EXIT
   hdr_file="$(mktemp /tmp/arena-preempt-hdr.XXXXXX)"
   out_file="$(mktemp /tmp/arena-preempt-out.XXXXXX)"
-  trap 'if [[ -n "$curl_pid" ]]; then kill "$curl_pid" 2>/dev/null || true; fi; rm -f "$hdr_file" "$out_file"; exit 0' TERM INT HUP EXIT
 
   curl -s -f --max-time 2 -D "$hdr_file" -H "Metadata-Flavor: Google" \
     "$meta_url" -o "$out_file" </dev/null 2>/dev/null 3>&- &
