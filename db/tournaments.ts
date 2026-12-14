@@ -287,8 +287,8 @@ export function seedTournamentEntrants(
         `Cannot re-seed entrants for tournament '${tournamentId}' in status '${tournament.status}'`
       );
     }
-    const baseFormat = tournament.format.split('@@@')[0].trim();
-    const ladderFormat = baseFormat.replace(/bo\d+$/i, '') || baseFormat;
+    const baseFormat = toID(tournament.format.split('@@@')[0]);
+    const ladderFormat = baseFormat.replace(/bo\d+$/, '') || baseFormat;
     const rows = db.prepare(`
       SELECT
         te.version_id,
