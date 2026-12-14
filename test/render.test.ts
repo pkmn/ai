@@ -1827,6 +1827,20 @@ describe('tournament SSR views', () => {
     }
   });
 
+  test('rejects invalid tournament IDs on /arena/tournaments/:id/llms.txt with 404', async () => {
+    const prodHarness = await startRenderHarness({
+      db,
+      publicDir: tmpPublic,
+      now: NOW,
+    });
+    try {
+      const badLlms = await prodHarness.getRaw('/arena/tournaments/1.bad/llms.txt');
+      expect(badLlms.status).toBe(404);
+    } finally {
+      await prodHarness.close();
+    }
+  });
+
   test('renders configured First-to-N Superfinal target with maxEntrants cap in meta header',
     async () => {
       db.upsertTournament({

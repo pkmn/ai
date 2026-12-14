@@ -11575,6 +11575,118 @@ describe('ranked gate and Top-K reign invariants', () => {
       db.close();
     }
   });
+
+  test('skips enrollment on direct smoke pass when tournament maxEntrants is full', () => {
+    const {db, now, alpha, beta, gamma, submitFor} = createCappedTournamentFixture();
+    try {
+      const vA = submitFor(alpha.id, 'a', now);
+      const vB = submitFor(beta.id, 'b', now + 1);
+      const vC = submitFor(gamma.id, 'c', now + 2);
+      db.applySubmissionStatus({versionId: vA.id, smokeStatus: 'passed', now: now + 6});
+      db.applySubmissionStatus({versionId: vB.id, smokeStatus: 'passed', now: now + 7});
+      db.applySubmissionStatus({versionId: vC.id, smokeStatus: 'passed', now: now + 8});
+      const entrants = db.getTournamentEntrants('cap1');
+      expect(entrants.map(e => e.agentSlug)).toEqual(['alpha', 'beta']);
+    } finally {
+      db.close();
+    }
+  });
+
+  test('seeds Bo3 tournament entrants from base continuous ladder Elo', () => {
+    const db = new database.Database(':memory:');
+    try {
+      const now = 1_760_000_000;
+      db.syncProjectsFromYaml([
+        '- name: Alpha',
+        '  arena: {owners: {alice: alice.1}}',
+        '- name: Beta',
+        '  arena: {owners: {bob: bob.2}}',
+      ].join('\n'), undefined, now);
+      db.syncLaddersFromYaml([
+        '- name: Reg M-D',
+        '  id: gen9championsvgc2026regmd',
+        '  format: gen9championsvgc2026regmd',
+        '  version: 0.11.3',
+        '  team: pools',
+        '  teams: 20',
+        '  status: active',
+      ].join('\n'), now);
+      db.upsertTournament({
+        id: 'bo3seed',
+        name: 'Tournament #1: VGC 2026 Reg M-D OTS (Bo3)',
+        format: 'Gen9ChampionsVGC2026RegMDBo3@@@Force Open Team Sheets',
+        version: '0.11.3',
+        gamesPerMatchup: 4,
+        batchSize: 4,
+        parallelTables: 2,
+        hardware: 'GCP L4',
+        status: 'scheduled',
+        startsAt: now + 86400 * 7,
+      });
+      const alpha = db.getAgentBySlug('alpha')!;
+      const beta = db.getAgentBySlug('beta')!;
+      db.setAgentLadders('alpha', ['vgc']);
+      db.setAgentLadders('beta', ['vgc']);
+      const vAlphaLadder = db.createSubmission({
+        agentId: alpha.id,
+        version: '1.0',
+        package: 'bundle',
+        url: 'https://example.com/a.tar.zst',
+        sha256: 'a'.repeat(64),
+        ladderIds: ['gen9championsvgc2026regmd'],
+        now,
+      });
+      const vBetaLadder = db.createSubmission({
+        agentId: beta.id,
+        version: '1.0',
+        package: 'bundle',
+        url: 'https://example.com/b.tar.zst',
+        sha256: 'b'.repeat(64),
+        ladderIds: ['gen9championsvgc2026regmd'],
+        now,
+      });
+      db.applySubmissionStatus({versionId: vAlphaLadder.id, smokeStatus: 'passed', now});
+      db.applySubmissionStatus({versionId: vBetaLadder.id, smokeStatus: 'passed', now});
+      db.db.prepare(
+        'UPDATE ladder_entries SET elo = 1480, se = 20, ranked_at = ? WHERE version_id = ?'
+      ).run(now, vAlphaLadder.id);
+      db.db.prepare(
+        'UPDATE ladder_entries SET elo = 1690, se = 20, ranked_at = ? WHERE version_id = ?'
+      ).run(now, vBetaLadder.id);
+
+      const vAlphaTour = db.createSubmission({
+        agentId: alpha.id,
+        version: '1.0-t',
+        package: 'oci',
+        url: 'ghcr.io/pkmn/alpha:1.0-t',
+        sha256: 'c'.repeat(64),
+        ladderIds: [],
+        tournamentIds: ['bo3seed'],
+        now: now + 1,
+      });
+      const vBetaTour = db.createSubmission({
+        agentId: beta.id,
+        version: '1.0-t',
+        package: 'oci',
+        url: 'ghcr.io/pkmn/beta:1.0-t',
+        sha256: 'd'.repeat(64),
+        ladderIds: [],
+        tournamentIds: ['bo3seed'],
+        now: now + 2,
+      });
+      db.applySubmissionStatus({versionId: vAlphaTour.id, smokeStatus: 'passed', now: now + 3});
+      db.applySubmissionStatus({versionId: vBetaTour.id, smokeStatus: 'passed', now: now + 4});
+      db.seedTournamentEntrants('bo3seed');
+
+      const seeded = db.getTournamentEntrants('bo3seed');
+      expect(seeded.map(e => [e.seed, e.agentSlug])).toEqual([
+        [1, 'beta'],
+        [2, 'alpha'],
+      ]);
+    } finally {
+      db.close();
+    }
+  });
 });
 
 describe('ps_ladders', () => {

@@ -1412,6 +1412,64 @@ describe('account routes', () => {
       expect(dup.status).toBe(409);
     });
 
+    test('renders entrant cap counter for open scheduled tournament on /account', async () => {
+      db.upsertTournament({
+        id: '3',
+        name: 'Tournament #3: VGC 2026 Reg M-D OTS BO3',
+        format: 'gen9championsvgc2026regmc',
+        version: '0.11.0',
+        gamesPerMatchup: 8,
+        maxEntrants: 2,
+        parallelTables: 2,
+        hardware: 'GCP L4 Spot',
+        status: 'scheduled',
+        startsAt: currentNow + 86400 * 7,
+      });
+      const html = await (await realFetch(`${baseUrl}/account`, {
+        headers: {Cookie: cookieFor('rookie')},
+      })).text();
+      expect(html).toContain('(0/2 · OCI · closes ');
+    });
+
+    test('disables full scheduled tournament target on /account', async () => {
+      db.upsertTournament({
+        id: '3',
+        name: 'Tournament #3: VGC 2026 Reg M-D OTS BO3',
+        format: 'gen9championsvgc2026regmc',
+        version: '0.11.0',
+        gamesPerMatchup: 8,
+        maxEntrants: 2,
+        parallelTables: 2,
+        hardware: 'GCP L4 Spot',
+        status: 'scheduled',
+        startsAt: currentNow + 86400 * 7,
+      });
+      const subA = await postSubmission('pre', {
+        version: '1.0.0-cap',
+        package: 'oci',
+        url: 'ghcr.io/pkmn/0-error:1.0.0-cap',
+        sha256: SHA_A,
+        tournaments: ['3'],
+      });
+      const subB = await postSubmission('pmariglia', {
+        version: '1.0.0-cap',
+        package: 'oci',
+        url: 'ghcr.io/pkmn/foul-play:1.0.0-cap',
+        sha256: SHA_B,
+        tournaments: ['3'],
+      });
+      const {versionId: vA} = await subA.json() as {versionId: number};
+      const {versionId: vB} = await subB.json() as {versionId: number};
+      db.applySubmissionStatus({versionId: vA, smokeStatus: 'passed', now: currentNow});
+      db.applySubmissionStatus({versionId: vB, smokeStatus: 'passed', now: currentNow});
+
+      const html = await (await realFetch(`${baseUrl}/account`, {
+        headers: {Cookie: cookieFor('rookie')},
+      })).text();
+      expect(html).toContain('(full: 2/2)');
+      expect(html).toContain('type="checkbox" name="tournaments" value="3" disabled');
+    });
+
     test('rejects mixed submissions combining ladders with tournaments', async () => {
       openLadders(['gen1ou20261109']);
       const mixed = await postSubmission('pre', {
