@@ -4671,6 +4671,128 @@ describe('mock scenarios & E2E lifecycle', () => {
     }
   }, 30_000);
 
+  test('remembers ruleset selector choice in localStorage and clears on archival', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-ladder-season-persist-'));
+    const nowSeconds = Math.floor(Date.now() / 1000);
+    const db = new Database(':memory:', {now: nowSeconds});
+    try {
+      db.syncLadders(undefined, nowSeconds);
+      const vgcSettling = db.getLadder('gen9championsvgc2026regmc')!;
+      const vgcUpcoming = db.getLadder('gen9championsvgc2026regmd')!;
+      expect(vgcSettling.status).toBe('settling');
+      expect(vgcUpcoming.status).toBe('upcoming');
+
+      const app = polka();
+      const arenaHandle = arena.register(app, {
+        db,
+        arenaSecret: E2E_ARENA_SECRET,
+        publicDir: tmpDir,
+        now: () => nowSeconds + 60,
+      });
+      render.register(app, {
+        db,
+        arena: arenaHandle,
+        publicDir: tmpDir,
+        now: () => nowSeconds + 60,
+      });
+      const server = http.createServer((req, res) => {
+        void app.handler(req as polka.Request, res);
+      });
+      await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+      const baseUrl = `http://127.0.0.1:${(server.address() as {port: number}).port}`;
+      let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
+      try {
+        browser = await chromium.launch({args: ['--disable-gpu']});
+        const ctx = await browser.newContext({viewport: {width: 960, height: 720}});
+        const page = await ctx.newPage();
+
+        // 1. Default `/arena/ladders/vgc/` renders upcoming Reg M-D with nothing stored.
+        await page.goto(`${baseUrl}/arena/ladders/vgc/`, {waitUntil: 'domcontentloaded'});
+        expect(new URL(page.url()).pathname).toBe('/arena/ladders/vgc/');
+        expect(await page.locator('#season-select').inputValue()).toBe('/arena/ladders/vgc/');
+        expect(await page.evaluate(() => localStorage.getItem('pkmn-ladder-seasons'))).toBeNull();
+
+        // 2. Switching to settling Reg M-C navigates and persists per-slot choice.
+        const settlingPath = `/arena/ladders/${vgcSettling.id}/`;
+        await Promise.all([
+          page.waitForURL(`**${settlingPath}`),
+          page.locator('#season-select').selectOption(settlingPath),
+        ]);
+        expect(
+          await page.evaluate(() => JSON.parse(localStorage.getItem('pkmn-ladder-seasons') || '{}'))
+        ).toEqual({vgc: {id: vgcSettling.id, status: 'settling'}});
+
+        // 3. Pressing Back right after switching does not trap the user in a redirect loop.
+        await page.goBack({waitUntil: 'domcontentloaded'});
+        expect(new URL(page.url()).pathname).toBe('/arena/ladders/vgc/');
+
+        // 4. Navigating to another format and clicking VGC returns directly to settling Reg M-C.
+        await page.goto(`${baseUrl}/arena/ladders/rby/`, {waitUntil: 'domcontentloaded'});
+        await Promise.all([
+          page.waitForURL(`**${settlingPath}`),
+          page.locator('main > nav[aria-label="Format"] a[href="/arena/ladders/vgc/"]').click(),
+        ]);
+        expect(new URL(page.url()).pathname).toBe(settlingPath);
+
+        // Pressing Back after an auto-redirect lands cleanly on RBY (location.replace).
+        await page.goBack({waitUntil: 'domcontentloaded'});
+        expect(new URL(page.url()).pathname).toBe('/arena/ladders/rby/');
+
+        // 5. Clicking `next: Reg M-D` on the settling page clears storage and opens Reg M-D.
+        await page.goto(`${baseUrl}${settlingPath}`, {waitUntil: 'domcontentloaded'});
+        await Promise.all([
+          page.waitForURL('**/arena/ladders/vgc/'),
+          page.locator('p.ladder-status a[data-season-status="upcoming"]').click(),
+        ]);
+        expect(new URL(page.url()).pathname).toBe('/arena/ladders/vgc/');
+        expect(await page.evaluate(() => localStorage.getItem('pkmn-ladder-seasons'))).toBeNull();
+
+        // 6. Save settling Reg M-C again, then archive Reg M-C & open Reg M-D:
+        //    visiting `/arena/ladders/vgc/` auto-clears the expired settling choice.
+        await Promise.all([
+          page.waitForURL(`**${settlingPath}`),
+          page.locator('#season-select').selectOption(settlingPath),
+        ]);
+        db.setLadderStatus(vgcSettling.id, 'archived', nowSeconds + 120);
+        db.db.prepare("UPDATE ladders SET status = 'active' WHERE id = ?").run(vgcUpcoming.id);
+        await page.goto(`${baseUrl}/arena/ladders/vgc/`, {waitUntil: 'domcontentloaded'});
+        expect(new URL(page.url()).pathname).toBe('/arena/ladders/vgc/');
+        expect(await page.evaluate(() => localStorage.getItem('pkmn-ladder-seasons'))).toBeNull();
+
+        // 7. Explicitly selecting an already-archived season IS remembered until switched back.
+        await Promise.all([
+          page.waitForURL(`**${settlingPath}`),
+          page.locator('#season-select').selectOption(settlingPath),
+        ]);
+        expect(
+          await page.evaluate(() => JSON.parse(localStorage.getItem('pkmn-ladder-seasons') || '{}'))
+        ).toEqual({vgc: {id: vgcSettling.id, status: 'archived'}});
+        await page.goto(`${baseUrl}/arena/ladders/vgc/`, {waitUntil: 'domcontentloaded'});
+        await page.waitForURL(`**${settlingPath}`);
+        expect(new URL(page.url()).pathname).toBe(settlingPath);
+
+        // Switching back to active Reg M-D clears storage and stays on `/arena/ladders/vgc/`.
+        await Promise.all([
+          page.waitForURL('**/arena/ladders/vgc/'),
+          page.locator('#season-select').selectOption('/arena/ladders/vgc/'),
+        ]);
+        expect(await page.evaluate(() => localStorage.getItem('pkmn-ladder-seasons'))).toBeNull();
+        await page.goto(`${baseUrl}/arena/ladders/vgc/`, {waitUntil: 'domcontentloaded'});
+        expect(new URL(page.url()).pathname).toBe('/arena/ladders/vgc/');
+
+        await ctx.close();
+      } finally {
+        await browser?.close();
+        arenaHandle.close();
+        server.closeAllConnections();
+        await new Promise<void>(resolve => server.close(() => resolve()));
+      }
+    } finally {
+      db.close();
+      fs.rmSync(tmpDir, {recursive: true, force: true});
+    }
+  }, 30_000);
+
   test('clicking a project in VGC context opens its VGC profile tab at top', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-e2e-vgc-link-'));
     const nowSeconds = 1_760_000_000;

@@ -160,13 +160,55 @@ interface LadderHistoryPayload {
     });
   }
 
+  const SEASON_KEY = 'pkmn-ladder-seasons';
+  const saveSeasonChoice = (slot: string, ladderId: string, status: string) => {
+    try {
+      const raw = localStorage.getItem(SEASON_KEY);
+      const parsed = raw ? JSON.parse(raw) : undefined;
+      const map: Record<string, {id: string; status: string}> =
+        parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+      if (status === 'active' || status === 'upcoming') {
+        delete map[slot];
+      } else {
+        map[slot] = {id: ladderId, status};
+      }
+      if (Object.keys(map).length === 0) {
+        localStorage.removeItem(SEASON_KEY);
+      } else {
+        localStorage.setItem(SEASON_KEY, JSON.stringify(map));
+      }
+    } catch {}
+  };
+
   const seasonSelect = document.getElementById('season-select') as HTMLSelectElement | null;
   if (seasonSelect) {
+    const slot = seasonSelect.dataset.slot;
+    const syncSeasonSelect = () => {
+      const def = Array.from(seasonSelect.options).find(o => o.defaultSelected);
+      if (def) seasonSelect.value = def.value;
+    };
+    window.addEventListener('pageshow', ev => {
+      if (ev.persisted) syncSeasonSelect();
+    });
     seasonSelect.addEventListener('change', () => {
+      const opt = seasonSelect.selectedOptions[0];
+      if (slot && opt?.dataset.ladderId && opt.dataset.status) {
+        saveSeasonChoice(slot, opt.dataset.ladderId, opt.dataset.status);
+      }
       if (seasonSelect.value) {
         window.location.href = seasonSelect.value;
       }
     });
+    if (slot) {
+      document.querySelectorAll<HTMLAnchorElement>('a[data-season-id]').forEach(link => {
+        link.addEventListener('click', ev => {
+          if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || ev.button !== 0) return;
+          const ladderId = link.dataset.seasonId;
+          const status = link.dataset.seasonStatus;
+          if (ladderId && status) saveSeasonChoice(slot, ladderId, status);
+        });
+      });
+    }
   }
 
   fmt.bindHorizontalArrowNav(document.querySelector('main > nav[aria-label="Format"]'));

@@ -602,6 +602,7 @@ export interface Page extends Omit<site.page.Page, 'content' | 'header'> {
   description?: string;
   header?: Html | string;
   content: Html | string;
+  headScript?: string;
   preconnect?: readonly string[];
   preloadImages?: readonly string[];
   topControls?: boolean;
@@ -697,6 +698,7 @@ export class Renderer extends site.page.Renderer {
         href => `<link rel="preload" as="image" href="${escapeHtml(href)}" fetchpriority="high">`
       )
       .join('');
+    const headScriptTag = page.headScript ? `<script>${page.headScript}</script>` : '';
 
     if (this.minify) {
       const transform = (s: string) => {
@@ -704,7 +706,7 @@ export class Renderer extends site.page.Renderer {
         const withHead = cleaned.replace(
           '</head>',
           `${robotsTag}${jsonLdTag}${preconnectTags}${preloadTags}` +
-          `<script>${EARLY_THEME_SCRIPT}</script></head>`
+          `<script>${EARLY_THEME_SCRIPT}</script>${headScriptTag}</head>`
         );
         return replace ? replace(withHead) : withHead;
       };
@@ -746,6 +748,7 @@ export class Renderer extends site.page.Renderer {
       `<link rel="stylesheet" href="${stylesheetHref}">`,
       styleTag,
       `<script>${EARLY_THEME_SCRIPT}</script>`,
+      headScriptTag,
       `</head>${bodyTag}`,
       `${headerTag}<main>${String(page.content)}</main>`,
       '<footer><a href="https://creativecommons.org/licenses/by-sa/4.0/">',

@@ -1303,6 +1303,46 @@ function describeLadder(
   );
 }
 
+const SEASON_STORAGE_KEY = 'pkmn-ladder-seasons';
+
+// Applied in `<head>` on canonical slot pages (`/arena/ladders/<slot>/`) with multiple seasons
+// so returning visitors jump directly to their chosen ruleset before first paint. Skips
+// `back_forward` navigations to avoid Back-button traps, and clears non-archived choices once
+// that season archives so visitors land on the newly active ruleset.
+function buildSeasonRedirectScript(
+  slot: db.LadderSlot,
+  currentLadderId: string,
+  slotSeasons: readonly db.LadderRow[]
+): string | undefined {
+  const targets: Record<string, {href: string; status: db.LadderStatus}> = {};
+  for (const s of slotSeasons) {
+    if (s.id === currentLadderId) continue;
+    targets[s.id] = {href: arena.ladderHref(s), status: s.status};
+  }
+  if (Object.keys(targets).length === 0) return undefined;
+  const cfg = util.safeJson({slot, targets});
+  return (
+    '(function(){try{' +
+    'var n=window.performance&&performance.getEntriesByType&&' +
+    "performance.getEntriesByType('navigation')[0];" +
+    "if(n&&n.type==='back_forward')return;" +
+    `var c=${cfg};` +
+    `var k='${SEASON_STORAGE_KEY}';` +
+    'var r=localStorage.getItem(k);if(!r)return;' +
+    'var m=JSON.parse(r);if(!m||typeof m!=="object"||Array.isArray(m))return;' +
+    'var e=Object.prototype.hasOwnProperty.call(m,c.slot)?m[c.slot]:null;' +
+    'if(!e||typeof e!=="object"||typeof e.id!=="string")return;' +
+    'var t=Object.prototype.hasOwnProperty.call(c.targets,e.id)?c.targets[e.id]:null;' +
+    "if(!t||(e.status!=='archived'&&t.status==='archived')){" +
+    'delete m[c.slot];' +
+    'if(Object.keys(m).length)localStorage.setItem(k,JSON.stringify(m));' +
+    'else localStorage.removeItem(k);' +
+    'return;}' +
+    'window.location.replace(t.href+window.location.search+window.location.hash);' +
+    '}catch(x){}})();'
+  );
+}
+
 function renderLadderHtml(opts: {
   ladder: db.LadderRow;
   currentLadders: db.LadderRow[];
@@ -1712,7 +1752,13 @@ function renderLadderHtml(opts: {
         {upcomingSibling && (
           <>
             {' · next: '}
-            <a href={arena.ladderHref(upcomingSibling)}>{upcomingSibling.name}</a>
+            <a
+              href={arena.ladderHref(upcomingSibling)}
+              data-season-id={upcomingSibling.id}
+              data-season-status={upcomingSibling.status}
+            >
+              {upcomingSibling.name}
+            </a>
           </>
         )}
       </p>
@@ -1731,7 +1777,13 @@ function renderLadderHtml(opts: {
         {upcomingSibling && (
           <>
             {' · next: '}
-            <a href={arena.ladderHref(upcomingSibling)}>{upcomingSibling.name}</a>
+            <a
+              href={arena.ladderHref(upcomingSibling)}
+              data-season-id={upcomingSibling.id}
+              data-season-status={upcomingSibling.status}
+            >
+              {upcomingSibling.name}
+            </a>
           </>
         )}
       </p>
@@ -1786,12 +1838,24 @@ function renderLadderHtml(opts: {
           {siblingSettled ? (
             <>
               {' · awaiting archive of '}
-              <a href={arena.ladderHref(settlingSibling)}>{settlingSibling.name}</a>
+              <a
+                href={arena.ladderHref(settlingSibling)}
+                data-season-id={settlingSibling.id}
+                data-season-status={settlingSibling.status}
+              >
+                {settlingSibling.name}
+              </a>
             </>
           ) : (
             <>
               {' · expected to open after '}
-              <a href={arena.ladderHref(settlingSibling)}>{settlingSibling.name}</a>
+              <a
+                href={arena.ladderHref(settlingSibling)}
+                data-season-id={settlingSibling.id}
+                data-season-status={settlingSibling.status}
+              >
+                {settlingSibling.name}
+              </a>
               {' settles'}
               {siblingEta?.estimatedAt !== undefined && (
                 <>
@@ -1870,9 +1934,19 @@ function renderLadderHtml(opts: {
         className={multiSeason ? 'season-bar' : 'season-bar hide'}
       >
         <label htmlFor='season-select' className='muted'>Ruleset</label>
-        <select id='season-select' className='min-select' aria-label='Ruleset'>
+        <select
+          id='season-select'
+          className='min-select'
+          aria-label='Ruleset'
+          data-slot={l.slot}
+        >
           {slotSeasons.map(s => (
-            <option value={arena.ladderHref(s)} selected={s.id === l.id}>
+            <option
+              value={arena.ladderHref(s)}
+              data-ladder-id={s.id}
+              data-status={s.status}
+              selected={s.id === l.id}
+            >
               {s.name}
             </option>
           ))}
@@ -2023,6 +2097,9 @@ function renderLadderHtml(opts: {
     restarting
   );
   const fullLadderName = arena.formatLadderFullName(l);
+  const headScript = urlKey === l.slot && multiSeason
+    ? buildSeasonRedirectScript(l.slot, l.id, slotSeasons)
+    : undefined;
   return renderer.render({
     id: 'leaderboard',
     title: `Arena — ${fullLadderName} | pkmn.ai`,
@@ -2030,6 +2107,7 @@ function renderLadderHtml(opts: {
     header: ladderHeader,
     path: `/arena/ladders/${urlKey}/`,
     style: ARENA_STYLE,
+    headScript,
     content: ladderContent,
   });
 }

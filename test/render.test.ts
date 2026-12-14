@@ -9362,6 +9362,31 @@ describe('context-aware profile ladder deep links', () => {
     });
   });
 
+  test('emits ruleset persistence metadata and early slot redirect script', async () => {
+    await withRotatedSettlingLadder(async ({h: h2, rbyId}) => {
+      const slotHtml = await h2.getText('/arena/ladders/rby/');
+      const slotHead = slotHtml.slice(0, slotHtml.indexOf('</head>'));
+      expect(slotHead).toContain('pkmn-ladder-seasons');
+      expect(slotHead).toContain(`"${rbyId}"`);
+      expect(slotHead).toContain('back_forward');
+      expect(slotHtml).toContain('id="season-select"');
+      expect(slotHtml).toContain('data-slot="rby"');
+      expect(slotHtml).toContain(`data-ladder-id="${rbyId}" data-status="settling"`);
+      expect(slotHtml).toContain(`data-season-id="${rbyId}" data-season-status="settling"`);
+
+      // Explicit season URLs never emit the early redirect script.
+      const settlingHtml = await h2.getText(`/arena/ladders/${rbyId}/`);
+      const settlingHead = settlingHtml.slice(0, settlingHtml.indexOf('</head>'));
+      expect(settlingHead).not.toContain('pkmn-ladder-seasons');
+      expect(settlingHtml).toContain('data-season-status="upcoming"');
+
+      // Single-season slots omit the early redirect script.
+      const singleHtml = await h2.getText('/arena/ladders/adv/');
+      const singleHead = singleHtml.slice(0, singleHtml.indexOf('</head>'));
+      expect(singleHead).not.toContain('pkmn-ladder-seasons');
+    });
+  });
+
   test('shows no current reign during provisional season gap while keeping total', async () => {
     await withRotatedSettlingLadder(async ({db: d, h: h2, rbyId, now}) => {
       const alpha = d.getAgentBySlug('alpha')!;
