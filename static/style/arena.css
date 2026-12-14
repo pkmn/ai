@@ -843,8 +843,11 @@ main:not(:has(#matchmaking-details[open])) .live-pick-reason {
   border-radius: var(--border-radius);
 }
 
+/* Grid rather than flex: WebKit caches 0px token widths for MathML <mn>/<mo>/upright <mi> inside
+ * a flex item sized with cqi when an enclosing <details> is opened from closed. */
 .mm-formula-summary {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
   gap: 0.5ch;
   align-items: center;
   list-style: none;
@@ -858,7 +861,6 @@ main:not(:has(#matchmaking-details[open])) .live-pick-reason {
 
 .mm-formula-arrow {
   display: inline-block;
-  flex: none;
   color: rgb(var(--fg-base) / 55%);
   transition: transform 0.12s ease;
 }
