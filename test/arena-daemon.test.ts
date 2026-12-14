@@ -1197,4 +1197,143 @@ describe('Coordinator HTTP & TournamentCoordinator', () => {
         }
       );
     }, 15_000);
+
+  test('promotes versions activated during smoke testing before scheduling the next match',
+    async () => {
+      await withRealArenaServer(
+        tmpDir,
+        'daemon-mid-smoke-activate',
+        async ({db, serverUrl, secret}) => {
+          db.syncLaddersFromYaml([
+            '- name: RAND',
+            '  id: gen9randombattle202611',
+            '  format: gen9randombattle',
+            "  version: '0.11.0'",
+            '  team: random',
+            '  status: active',
+          ].join('\n'));
+          db.syncProjectsFromYaml([
+            '- name: 0 ERROR',
+            '  active: 2026',
+            '  arena: {owners: {scheibo: pre.10544}}',
+            '- name: Foul Play',
+            '  active: 2026',
+            '  arena: {owners: {pmariglia: pmariglia.535629}}',
+            '- name: Metamon',
+            '  active: 2026',
+            '  arena: {owners: {jake: jake.10001}}',
+          ].join('\n'));
+          for (const slug of ['0-error', 'foul-play', 'metamon']) {
+            db.setAgentLadders(slug, ['rand']);
+          }
+          const zero = db.getAgentBySlug('0-error')!;
+          const fp = db.getAgentBySlug('foul-play')!;
+          const metamon = db.getAgentBySlug('metamon')!;
+
+          const zeroSub = db.createSubmission({
+            agentId: zero.id,
+            version: '1.0.0',
+            package: 'bundle',
+            url: `file://${bundleTar}`,
+            sha256: bundleSha,
+            ladderIds: ['gen9randombattle202611'],
+          });
+          db.applySubmissionStatus({versionId: zeroSub.id, smokeStatus: 'passed'});
+
+          const fpSub = db.createSubmission({
+            agentId: fp.id,
+            version: '1.0.0',
+            package: 'bundle',
+            url: `file://${bundleTar}`,
+            sha256: bundleSha,
+            ladderIds: ['gen9randombattle202611'],
+          });
+          db.applySubmissionStatus({versionId: fpSub.id, smokeStatus: 'staged'});
+
+          const metamonSub = db.createSubmission({
+            agentId: metamon.id,
+            version: '1.0.0',
+            package: 'bundle',
+            url: `file://${bundleTar}`,
+            sha256: bundleSha,
+            ladderIds: ['gen9randombattle202611'],
+          });
+
+          const daemonStatePath = path.join(tmpDir, 'daemon-mid-smoke-activate.sqlite');
+          const daemonRoot = path.join(tmpDir, 'daemon-mid-smoke-activate');
+          const dirs = packages.dirsForRoot(daemonRoot);
+          for (const target of [`0-error-1.0.0-v${zeroSub.id}`, `foul-play-1.0.0-v${fpSub.id}`]) {
+            const agentDir = path.join(dirs.agents, target);
+            fs.mkdirSync(agentDir, {recursive: true});
+            linkOrCopyExecutable(defaultAgentScript, path.join(agentDir, 'run'));
+          }
+          const seedStateDb = new arenaDb.Database(daemonStatePath);
+          try {
+            seedStateDb.upsertLocalAgent({
+              versionId: zeroSub.id,
+              agentId: zero.id,
+              slug: '0-error',
+              version: '1.0.0',
+              mode: 'native',
+              target: `0-error-1.0.0-v${zeroSub.id}`,
+              residency: 'hot',
+              unpackedBytes: 1024,
+            });
+            seedStateDb.upsertLocalAgent({
+              versionId: fpSub.id,
+              agentId: fp.id,
+              slug: 'foul-play',
+              version: '1.0.0',
+              mode: 'native',
+              target: `foul-play-1.0.0-v${fpSub.id}`,
+              residency: 'staged',
+              unpackedBytes: 1024,
+            });
+          } finally {
+            seedStateDb.close();
+          }
+
+          // Simulate developer clicking Activate on staged `fpSub` while `metamonSub` smoke-tests.
+          const origApply = db.applySubmissionStatus.bind(db);
+          let activatedDuringSmoke = false;
+          db.applySubmissionStatus = input => {
+            const result = origApply(input);
+            if (input.versionId === metamonSub.id && !activatedDuringSmoke) {
+              activatedDuringSmoke = true;
+              origApply({versionId: fpSub.id, smokeStatus: 'passed'});
+            }
+            return result;
+          };
+
+          const prevDev = process.env.ARENA_DEV;
+          process.env.ARENA_DEV = '1';
+          try {
+            await arenaIndex.runDaemon({
+              serverUrl,
+              arenaSecret: secret,
+              stateDbPath: daemonStatePath,
+              rootDir: daemonRoot,
+              maxTurns: 1,
+              once: true,
+            });
+            expect(activatedDuringSmoke).toBe(true);
+            const matches = db.getRecentMatches(5);
+            expect(matches).toHaveLength(1);
+            expect(
+              [matches[0].p1.slug, matches[0].p2.slug].sort()
+            ).toEqual(['0-error', 'foul-play']);
+
+            const verifyStateDb = new arenaDb.Database(daemonStatePath);
+            try {
+              expect(verifyStateDb.getLocalAgent(fpSub.id)?.residency).toBe('hot');
+            } finally {
+              verifyStateDb.close();
+            }
+          } finally {
+            if (prevDev === undefined) delete process.env.ARENA_DEV;
+            else process.env.ARENA_DEV = prevDev;
+          }
+        }
+      );
+    }, 15_000);
 });

@@ -296,32 +296,35 @@ export async function runDaemon(opts: {
           ? () => isPauseLockActive(stateDir)
           : undefined;
         try {
+          const syncSnapshotAgents = async (snap: arena.PlayableLaddersResponse) => {
+            const activatedVersionIds = [
+              ...(snap.activatedVersionIds ?? []),
+              ...snap.ladders.flatMap(l => l.entries
+                .filter(e => e.role === 'champion' || e.role === 'challenger')
+                .map(e => e.versionId)),
+            ];
+            const stagedVersionIds = snap.stagedVersionIds;
+            const knownVersionIds = snap.knownVersionIds;
+            if (
+              (
+                activatedVersionIds.length ||
+                stagedVersionIds !== undefined ||
+                knownVersionIds !== undefined
+              ) &&
+              !shouldYieldForPause?.()
+            ) {
+              await coord.syncActivatedAgents(activatedVersionIds, {
+                stagedVersionIds,
+                knownVersionIds,
+                shouldYield: shouldYieldForPause,
+              });
+            }
+          };
           const initialSnap = await client.getPlayableLadders();
           let ladders = initialSnap.ladders;
           let quarantinedVersionIds = initialSnap.quarantinedVersionIds ?? [];
           let pinnedLadderId = initialSnap.pinnedLadderId;
-          const activatedVersionIds = [
-            ...(initialSnap.activatedVersionIds ?? []),
-            ...ladders.flatMap(l => l.entries
-              .filter(e => e.role === 'champion' || e.role === 'challenger')
-              .map(e => e.versionId)),
-          ];
-          const stagedVersionIds = initialSnap.stagedVersionIds;
-          const knownVersionIds = initialSnap.knownVersionIds;
-          if (
-            (
-              activatedVersionIds.length ||
-              stagedVersionIds !== undefined ||
-              knownVersionIds !== undefined
-            ) &&
-            !shouldYieldForPause?.()
-          ) {
-            await coord.syncActivatedAgents(activatedVersionIds, {
-              stagedVersionIds,
-              knownVersionIds,
-              shouldYield: shouldYieldForPause,
-            });
-          }
+          await syncSnapshotAgents(initialSnap);
           if (
             (
               initialSnap.unpublishedPoolsLadders?.length ||
@@ -351,6 +354,9 @@ export async function runDaemon(opts: {
             ladders = refreshed.ladders;
             quarantinedVersionIds = refreshed.quarantinedVersionIds ?? [];
             pinnedLadderId = refreshed.pinnedLadderId;
+            // Promote any builds activated while smoke testing ran so they are immediately
+            // playable instead of excluded as staged/unavailable for the next match.
+            await syncSnapshotAgents(refreshed);
           }
           if (!shouldYieldForPause?.()) {
             played = await coord.playNextScheduledMatch(

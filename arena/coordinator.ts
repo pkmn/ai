@@ -859,6 +859,7 @@ export class Coordinator {
           smokeTesting: {slug: sub.agentSlug, name: sub.agentName, versionId: sub.versionId},
           ...(this.draining || this.isRestarting?.() ? {restarting: true} : {}),
           ...(sysInfo ? {system: sysInfo} : {}),
+          scheduler: this.getSchedulerSnapshot(),
         }).catch(() => undefined);
         smokeHeartbeatActive = true;
         processed++;
@@ -1200,6 +1201,7 @@ export class Coordinator {
         await this.client.sendHeartbeat({
           idle: true,
           ...(this.draining || this.isRestarting?.() ? {restarting: true} : {}),
+          scheduler: this.getSchedulerSnapshot(),
         }).catch(() => undefined);
       }
     }

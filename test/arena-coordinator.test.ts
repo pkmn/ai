@@ -227,6 +227,12 @@ describe('Coordinator', () => {
       expect(h.heartbeats).toContainEqual({
         idle: true,
         smokeTesting: {slug: 'foul-play', name: 'Foul Play', versionId: 30},
+        scheduler: {
+          globalMatchCount: 0,
+          lastMatchByLadder: {},
+          hotVersionIds: [],
+          unavailableVersionIds: [],
+        },
       });
       expect(h.reportedStatuses).toHaveLength(1);
       expect(h.reportedStatuses[0].smokeStatus).toBe('staged');
@@ -288,9 +294,19 @@ describe('Coordinator', () => {
         )
       ).rejects.toThrow(/missing sample team pool/);
       expect(h.getLadderTeamsCalls()).toBe(0);
+      const emptyScheduler = {
+        globalMatchCount: 0,
+        lastMatchByLadder: {},
+        hotVersionIds: [],
+        unavailableVersionIds: [],
+      };
       expect(h.heartbeats).toEqual([
-        {idle: true, smokeTesting: {slug: 'foul-play', name: 'Foul Play', versionId: 30}},
-        {idle: true},
+        {
+          idle: true,
+          smokeTesting: {slug: 'foul-play', name: 'Foul Play', versionId: 30},
+          scheduler: emptyScheduler,
+        },
+        {idle: true, scheduler: emptyScheduler},
       ]);
       expect(h.reportedStatuses).toHaveLength(0);
       expect(h.alerts).toHaveLength(1);
@@ -312,9 +328,19 @@ describe('Coordinator', () => {
           new Map([['gen9customgame', {...h.ladderSnap, format: 'gen9ou'}]])
         )
       ).rejects.toThrow(/simulated sqlite write failure/);
+      const emptyScheduler = {
+        globalMatchCount: 0,
+        lastMatchByLadder: {},
+        hotVersionIds: [],
+        unavailableVersionIds: [],
+      };
       expect(h.heartbeats).toEqual([
-        {idle: true, smokeTesting: {slug: 'foul-play', name: 'Foul Play', versionId: 30}},
-        {idle: true},
+        {
+          idle: true,
+          smokeTesting: {slug: 'foul-play', name: 'Foul Play', versionId: 30},
+          scheduler: emptyScheduler,
+        },
+        {idle: true, scheduler: emptyScheduler},
       ]);
     } finally {
       h.stateDb.close();
@@ -333,9 +359,64 @@ describe('Coordinator', () => {
       expect(processed).toBe(1);
       expect(h.stateDb.listOutbox(5)).toHaveLength(1);
       expect(h.heartbeats).toEqual([
-        {idle: true, smokeTesting: {slug: 'foul-play', name: 'Foul Play', versionId: 30}},
-        {idle: true},
+        {
+          idle: true,
+          smokeTesting: {slug: 'foul-play', name: 'Foul Play', versionId: 30},
+          scheduler: {
+            globalMatchCount: 0,
+            lastMatchByLadder: {},
+            hotVersionIds: [],
+            unavailableVersionIds: [],
+          },
+        },
+        {
+          idle: true,
+          scheduler: {
+            globalMatchCount: 0,
+            lastMatchByLadder: {},
+            hotVersionIds: [],
+            unavailableVersionIds: [30],
+          },
+        },
       ]);
+    } finally {
+      h.stateDb.close();
+    }
+  }, 15_000);
+
+  test('publishes promoted hot residency in smokeTesting heartbeats', async () => {
+    const h = createMockCoordHarness('smoke-scheduler-sync');
+    try {
+      const stagedDir = path.join(h.dirs.agents, 'miraclegpt-1.0.1-v72');
+      fs.mkdirSync(stagedDir, {recursive: true});
+      linkOrCopyExecutable(defaultAgentScript, path.join(stagedDir, 'run'));
+      h.stateDb.upsertLocalAgent({
+        versionId: 72,
+        agentId: 3996,
+        slug: 'miraclegpt',
+        version: '1.0.1',
+        mode: 'native',
+        target: 'miraclegpt-1.0.1-v72',
+        residency: 'staged',
+        unpackedBytes: 1024,
+      });
+      expect(h.coord.getSchedulerSnapshot().unavailableVersionIds).toContain(72);
+
+      expect(await h.coord.syncActivatedAgents([72])).toBe(1);
+      await h.coord.processPendingSubmissions(
+        new Map([['gen9customgame', {...h.ladderSnap, format: 'gen9ou'}]])
+      );
+
+      expect(h.heartbeats[0]).toEqual({
+        idle: true,
+        smokeTesting: {slug: 'foul-play', name: 'Foul Play', versionId: 30},
+        scheduler: {
+          globalMatchCount: 0,
+          lastMatchByLadder: {},
+          hotVersionIds: [72],
+          unavailableVersionIds: [],
+        },
+      });
     } finally {
       h.stateDb.close();
     }
