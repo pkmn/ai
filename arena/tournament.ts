@@ -2392,6 +2392,34 @@ export class Coordinator {
     throw lastErr;
   }
 
+  async completeTournamentWithRetry(tournamentId: string): Promise<void> {
+    let lastErr: unknown;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      try {
+        await this.client.sendTournamentBroadcast(tournamentId, {
+          off: true,
+          tournamentStatus: 'completed',
+        });
+        return;
+      } catch (err) {
+        lastErr = err;
+        const status = (err as {status?: unknown} | undefined)?.status;
+        if (status === 400 || status === 404 || status === 422) {
+          throw err;
+        }
+        if (attempt < 3) {
+          await new Promise(r => setTimeout(r, 250 * 2 ** attempt));
+        }
+      }
+    }
+    this.notifyAlert({
+      key: `tourney-complete-${tournamentId}`,
+      message: `Failed to mark tournament '${tournamentId}' completed`,
+      detail: lastErr instanceof Error ? lastErr.message : String(lastErr),
+    });
+    throw lastErr;
+  }
+
   async runTournament(
     tournamentId: string
   ): Promise<{roundRobinGames: number; superfinalGames: number}> {
@@ -2901,9 +2929,7 @@ export class Coordinator {
       }
     }
 
-    await this.client
-      .sendTournamentBroadcast(tournamentId, {off: true, tournamentStatus: 'completed'})
-      .catch(() => undefined);
+    await this.completeTournamentWithRetry(tournamentId);
     return {roundRobinGames: rrCompleted, superfinalGames: sfCompleted};
   }
 }

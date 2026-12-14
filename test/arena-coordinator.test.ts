@@ -1397,6 +1397,58 @@ describe('Coordinator', () => {
     expect(received[1].logs).toBeUndefined();
   });
 
+  test('completeTournamentWithRetry retries transient broadcast errors', async () => {
+    let attempts = 0;
+    const fakeClient = {
+      sendTournamentBroadcast: () => {
+        attempts++;
+        if (attempts < 2) {
+          return Promise.reject(Object.assign(new Error('Bad Gateway'), {status: 502}));
+        }
+        return Promise.resolve({ok: true});
+      },
+    } as unknown as serverArena.Client;
+    const tourCoord = new tournament.Coordinator({
+      client: fakeClient,
+      baselineSpec: {
+        agentId: '_baseline',
+        displayName: 'Baseline',
+        vmHost: '127.0.0.1',
+        controlSocket: '',
+        localCommand: defaultAgentScript,
+        localArgs: [],
+      },
+    });
+    await tourCoord.completeTournamentWithRetry('1');
+    expect(attempts).toBe(2);
+  });
+
+  test('completeTournamentWithRetry alerts on persistent completion failure', async () => {
+    const alerts: Array<{key: string; message: string}> = [];
+    const fakeClient = {
+      sendTournamentBroadcast: () =>
+        Promise.reject(Object.assign(new Error('Service Unavailable'), {status: 503})),
+      sendAlert: (payload: {key: string; message: string}) => {
+        alerts.push(payload);
+        return Promise.resolve({ok: true});
+      },
+    } as unknown as serverArena.Client;
+    const tourCoord = new tournament.Coordinator({
+      client: fakeClient,
+      baselineSpec: {
+        agentId: '_baseline',
+        displayName: 'Baseline',
+        vmHost: '127.0.0.1',
+        controlSocket: '',
+        localCommand: defaultAgentScript,
+        localArgs: [],
+      },
+    });
+    await expect(tourCoord.completeTournamentWithRetry('1')).rejects.toThrow('Service Unavailable');
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0].key).toBe('tourney-complete-1');
+  });
+
   test('prunes orphaned CAS blobs and surfaces 4 KiB stderr tail on failed smoke tests',
     async () => {
       const srcDir = path.join(tmpDir, 'bad-cas-src');
