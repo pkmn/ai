@@ -9362,7 +9362,7 @@ describe('context-aware profile ladder deep links', () => {
     });
   });
 
-  test('emits ruleset persistence metadata and early slot redirect script', async () => {
+  test('emits early slot redirect script on multi-season canonical slot page', async () => {
     await withRotatedSettlingLadder(async ({h: h2, rbyId}) => {
       const slotHtml = await h2.getText('/arena/ladders/rby/');
       const slotHead = slotHtml.slice(0, slotHtml.indexOf('</head>'));
@@ -9373,14 +9373,20 @@ describe('context-aware profile ladder deep links', () => {
       expect(slotHtml).toContain('data-slot="rby"');
       expect(slotHtml).toContain(`data-ladder-id="${rbyId}" data-status="settling"`);
       expect(slotHtml).toContain(`data-season-id="${rbyId}" data-season-status="settling"`);
+    });
+  });
 
-      // Explicit season URLs never emit the early redirect script.
+  test('omits early slot redirect script on explicit season URL', async () => {
+    await withRotatedSettlingLadder(async ({h: h2, rbyId}) => {
       const settlingHtml = await h2.getText(`/arena/ladders/${rbyId}/`);
       const settlingHead = settlingHtml.slice(0, settlingHtml.indexOf('</head>'));
       expect(settlingHead).not.toContain('pkmn-ladder-seasons');
       expect(settlingHtml).toContain('data-season-status="upcoming"');
+    });
+  });
 
-      // Single-season slots omit the early redirect script.
+  test('omits early slot redirect script on single-season slot page', async () => {
+    await withRotatedSettlingLadder(async ({h: h2}) => {
       const singleHtml = await h2.getText('/arena/ladders/adv/');
       const singleHead = singleHtml.slice(0, singleHtml.indexOf('</head>'));
       expect(singleHead).not.toContain('pkmn-ladder-seasons');
@@ -9765,13 +9771,19 @@ describe('dynamic rating badges (/projects/:slug/badge.{svg,png})', () => {
     ],
   };
 
-  test('resolveOptions defaults to card without ladder and pill with ladder', () => {
+  test('resolveOptions defaults to light card when query is empty', () => {
     expect(badges.resolveOptions(new URLSearchParams(), sampleData)).toEqual({
       style: 'card',
       theme: 'light',
     });
+  });
+
+  test('resolveOptions selects pill style when ladder is specified', () => {
     expect(badges.resolveOptions(new URLSearchParams('ladder=rby&theme=dark'), sampleData))
       .toEqual({style: 'pill', ladder: 'rby', theme: 'dark'});
+  });
+
+  test('resolveOptions selects first active slot when style=pill omits ladder', () => {
     expect(badges.resolveOptions(new URLSearchParams('style=pill'), sampleData)).toEqual({
       style: 'pill',
       ladder: 'rby',
@@ -9906,7 +9918,7 @@ describe('dynamic rating badges (/projects/:slug/badge.{svg,png})', () => {
     );
   });
 
-  test('renderSvg renders shields pill for ranked and unranked ladders', () => {
+  test('renderSvg renders dark shields pill for ranked ladder', () => {
     const pillDark = badges.renderSvg(sampleData, {
       style: 'pill',
       ladder: 'rby',
@@ -9917,24 +9929,31 @@ describe('dynamic rating badges (/projects/:slug/badge.{svg,png})', () => {
     expect(pillDark).toContain('#1');
     expect(pillDark).toContain('1788 ±46');
     expect(pillDark).toContain('#161b22');
+  });
 
+  test('renderSvg renders Unranked pill for inactive ladder slot', () => {
     const unrankedPill = badges.renderSvg(sampleData, {style: 'pill', ladder: 'sv'});
     expect(unrankedPill).toContain('pkmn.ai · SV');
     expect(unrankedPill).toContain('Unranked');
   });
 
-  test('renderPng rasterizes SVG at 1x intrinsic width and supports 2x scale', async () => {
+  test('renderPng rasterizes SVG at 1x intrinsic width', async () => {
     const w = badges.computeCardWidth(sampleData);
     const svg = badges.renderSvg(sampleData, {style: 'card', theme: 'light'});
     const png1x = await badges.renderPng(svg, 1);
-    const png2x = await badges.renderPng(svg, 2);
-    // Verify PNG magic signature (89 50 4E 47) and IHDR width (w at 1x, 2*w at 2x).
+    // Verify PNG magic signature (89 50 4E 47) and IHDR width.
     expect(png1x.subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47]))).toBe(true);
     expect(png1x.readUInt32BE(16)).toBe(w);
+  });
+
+  test('renderPng doubles intrinsic width at 2x scale', async () => {
+    const w = badges.computeCardWidth(sampleData);
+    const svg = badges.renderSvg(sampleData, {style: 'card', theme: 'light'});
+    const png2x = await badges.renderPng(svg, 2);
     expect(png2x.readUInt32BE(16)).toBe(w * 2);
   });
 
-  test('serves /projects/:slug/badge.{svg,png} with ETag caching and 404s', async () => {
+  const withBadgeServer = async (fn: (base: string) => Promise<void>) => {
     const testDb = new Database(':memory:', {now: NOW});
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-badge-test-'));
     const tmpPublic = path.join(tmpDir, 'public');
@@ -9970,53 +9989,7 @@ describe('dynamic rating badges (/projects/:slug/badge.{svg,png})', () => {
         now: NOW,
       });
       testDb.applySubmissionStatus({versionId: v1.id, smokeStatus: 'passed', now: NOW});
-
-      const svgRes = await fetch(`${base}/projects/alpha/badge.svg`);
-      expect(svgRes.status).toBe(200);
-      expect(svgRes.headers.get('content-type')).toBe('image/svg+xml; charset=utf-8');
-      expect(svgRes.headers.get('cache-control')).toBe(badges.CACHE_CONTROL);
-      expect(svgRes.headers.get('content-security-policy')).toBe(badges.SVG_CSP);
-      expect(svgRes.headers.get('x-content-type-options')).toBe('nosniff');
-      const etag = svgRes.headers.get('etag');
-      expect(etag).toBeTruthy();
-      expect(await svgRes.text()).toContain('Alpha');
-
-      const notMod = await fetch(`${base}/projects/alpha/badge.svg`, {
-        headers: {'If-None-Match': etag!},
-      });
-      expect(notMod.status).toBe(304);
-
-      const pngRes = await fetch(`${base}/projects/alpha/badge.png?ladder=rby&theme=dark`);
-      expect(pngRes.status).toBe(200);
-      expect(pngRes.headers.get('content-type')).toBe('image/png');
-      expect(pngRes.headers.get('cache-control')).toBe(badges.CACHE_CONTROL);
-      expect(pngRes.headers.get('x-content-type-options')).toBe('nosniff');
-      const pngEtag = pngRes.headers.get('etag');
-      expect(pngEtag).toBeTruthy();
-      const pngBuf = Buffer.from(await pngRes.arrayBuffer());
-      expect(pngBuf.subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47]))).toBe(true);
-      expect(pngBuf.readUInt32BE(20)).toBe(22);
-
-      const pngNotMod = await fetch(`${base}/projects/alpha/badge.png?ladder=rby&theme=dark`, {
-        headers: {'If-None-Match': pngEtag!},
-      });
-      expect(pngNotMod.status).toBe(304);
-
-      const missingRes = await fetch(`${base}/projects/no-such-agent/badge.png`);
-      expect(missingRes.status).toBe(404);
-
-      const badLadderSvg = await fetch(`${base}/projects/alpha/badge.svg?ladder=evil-spoof`);
-      expect(badLadderSvg.status).toBe(404);
-      const badLadderPng = await fetch(
-        `${base}/projects/alpha/badge.png?ladder=${'x'.repeat(200)}&scale=2`
-      );
-      expect(badLadderPng.status).toBe(404);
-
-      const knownIdRes = await fetch(`${base}/projects/alpha/badge.svg?ladder=gen9ou20261109`);
-      expect(knownIdRes.status).toBe(200);
-      const knownIdSvg = await knownIdRes.text();
-      expect(knownIdSvg).toContain('pkmn.ai · SV');
-      expect(knownIdSvg).toContain('Unranked');
+      await fn(base);
     } finally {
       arenaHandle.close();
       srv.closeAllConnections();
@@ -10024,6 +9997,83 @@ describe('dynamic rating badges (/projects/:slug/badge.{svg,png})', () => {
       testDb.close();
       fs.rmSync(tmpDir, {recursive: true, force: true});
     }
+  };
+
+  test('serves /projects/:slug/badge.svg with CSP headers', async () => {
+    await withBadgeServer(async base => {
+      const svgRes = await fetch(`${base}/projects/alpha/badge.svg`);
+      expect(svgRes.status).toBe(200);
+      expect(svgRes.headers.get('content-type')).toBe('image/svg+xml; charset=utf-8');
+      expect(svgRes.headers.get('cache-control')).toBe(badges.CACHE_CONTROL);
+      expect(svgRes.headers.get('content-security-policy')).toBe(badges.SVG_CSP);
+      expect(svgRes.headers.get('x-content-type-options')).toBe('nosniff');
+      expect(svgRes.headers.get('etag')).toBeTruthy();
+      expect(await svgRes.text()).toContain('Alpha');
+    });
+  });
+
+  test('revalidates /projects/:slug/badge.svg with 304 Not Modified', async () => {
+    await withBadgeServer(async base => {
+      const svgRes = await fetch(`${base}/projects/alpha/badge.svg`);
+      const etag = svgRes.headers.get('etag')!;
+      const notMod = await fetch(`${base}/projects/alpha/badge.svg`, {
+        headers: {'If-None-Match': etag},
+      });
+      expect(notMod.status).toBe(304);
+    });
+  });
+
+  test('serves /projects/:slug/badge.png with ETag', async () => {
+    await withBadgeServer(async base => {
+      const pngRes = await fetch(`${base}/projects/alpha/badge.png?ladder=rby&theme=dark`);
+      expect(pngRes.status).toBe(200);
+      expect(pngRes.headers.get('content-type')).toBe('image/png');
+      expect(pngRes.headers.get('cache-control')).toBe(badges.CACHE_CONTROL);
+      expect(pngRes.headers.get('x-content-type-options')).toBe('nosniff');
+      expect(pngRes.headers.get('etag')).toBeTruthy();
+      const pngBuf = Buffer.from(await pngRes.arrayBuffer());
+      expect(pngBuf.subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47]))).toBe(true);
+      expect(pngBuf.readUInt32BE(20)).toBe(22);
+    });
+  });
+
+  test('revalidates /projects/:slug/badge.png with 304 Not Modified', async () => {
+    await withBadgeServer(async base => {
+      const pngRes = await fetch(`${base}/projects/alpha/badge.png?ladder=rby&theme=dark`);
+      const pngEtag = pngRes.headers.get('etag')!;
+      const pngNotMod = await fetch(`${base}/projects/alpha/badge.png?ladder=rby&theme=dark`, {
+        headers: {'If-None-Match': pngEtag},
+      });
+      expect(pngNotMod.status).toBe(304);
+    });
+  });
+
+  test('returns 404 for unknown project on badge endpoint', async () => {
+    await withBadgeServer(async base => {
+      const missingRes = await fetch(`${base}/projects/no-such-agent/badge.png`);
+      expect(missingRes.status).toBe(404);
+    });
+  });
+
+  test('returns 404 for unknown ladder query on badge endpoints', async () => {
+    await withBadgeServer(async base => {
+      const badLadderSvg = await fetch(`${base}/projects/alpha/badge.svg?ladder=evil-spoof`);
+      expect(badLadderSvg.status).toBe(404);
+      const badLadderPng = await fetch(
+        `${base}/projects/alpha/badge.png?ladder=${'x'.repeat(200)}&scale=2`
+      );
+      expect(badLadderPng.status).toBe(404);
+    });
+  });
+
+  test('resolves known inactive ladder ID to slot label on badge.svg', async () => {
+    await withBadgeServer(async base => {
+      const knownIdRes = await fetch(`${base}/projects/alpha/badge.svg?ladder=gen9ou20261109`);
+      expect(knownIdRes.status).toBe(200);
+      const knownIdSvg = await knownIdRes.text();
+      expect(knownIdSvg).toContain('pkmn.ai · SV');
+      expect(knownIdSvg).toContain('Unranked');
+    });
   });
 
   test('renderSvg never reflects an unknown ladder string', () => {
