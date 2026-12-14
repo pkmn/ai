@@ -5022,134 +5022,186 @@ describe('syncTournamentEvents', () => {
     }
   });
 
-  test('creates, caches, updates, starts, extends, and completes a tournament event', async () => {
+  const seedScheduledTournament = (db: Database, startsAt: number) => {
+    db.upsertTournament({
+      id: '1',
+      name: 'Tournament #1: VGC 2026 Reg M-D OTS (Bo3)',
+      format: 'gen9championsvgc2026regmdbo3',
+      version: '0.11.3',
+      gamesPerMatchup: 4,
+      batchSize: 4,
+      superfinalPoints: 20,
+      maxEntrants: 20,
+      parallelTables: 6,
+      hardware: 'GCP g2-standard-16 (NVIDIA L4 24 GB VRAM · 16 vCPUs + 64 GB RAM / agent)',
+      status: 'scheduled',
+      startsAt,
+    });
+  };
+
+  const enrollFoulPlay = (db: Database, now: number) => {
+    const fp = db.getAgentBySlug('foul-play')!;
+    const dev = db.getDeveloperByGitHub('coauthor')!;
+    const ver = db.createSubmission({
+      agentId: fp.id,
+      developerId: dev.id,
+      version: '1.0.0',
+      package: 'oci',
+      url: 'ghcr.io/pkmn/foul-play:1.0.0',
+      sha256: SHA,
+      ladderIds: [],
+      tournamentIds: ['1'],
+      now,
+    });
+    db.applySubmissionStatus({versionId: ver.id, smokeStatus: 'passed', now: now + 10});
+  };
+
+  test('creates an External event for a scheduled tournament while preserving unrelated events',
+    async () => {
+      const db = createSeededArenaDb();
+      const startsAt = Math.floor(Date.parse('2027-01-30T16:00:00Z') / 1000);
+      const now = startsAt - 30 * 86400;
+      const unrelatedEvent: discord.GuildScheduledEvent = {
+        id: '111',
+        guild_id: EVENT_CONFIG.guild,
+        name: 'Community Office Hours',
+        description: 'Weekly Q&A',
+        scheduled_start_time: '2027-01-10T18:00:00+00:00',
+        scheduled_end_time: '2027-01-10T19:00:00+00:00',
+        privacy_level: 2,
+        status: 1,
+        entity_type: 3,
+        entity_metadata: {location: 'https://example.com/office-hours'},
+      };
+      const {events} = stubEventFetch([unrelatedEvent]);
+      try {
+        seedScheduledTournament(db, startsAt);
+        expect(await discord.syncTournamentEvents(db, 'tok', EVENT_CONFIG, new Map(), now)).toBe(1);
+        const created = events.find(e => e.id !== '111')!;
+        expect(created).toBeDefined();
+        expect(created.name).toBe('Tournament #1: VGC 2026 Reg M-D OTS (Bo3)');
+        expect(created.entity_type).toBe(3);
+        expect(created.privacy_level).toBe(2);
+        expect(created.entity_metadata?.location).toBe('https://pkmn.ai/arena/tournaments/1/');
+        expect(created.scheduled_start_time).toBe('2027-01-30T16:00:00.000Z');
+        expect(created.scheduled_end_time).toBe('2027-02-01T00:00:00.000Z');
+        expect(created.description).toContain(
+          '[Gen 9 Champions] VGC 2026 Reg M-D (Bo3) · Open Team Sheets · BYOT'
+        );
+        expect(created.description).not.toContain('Best-of-3');
+        expect(created.description).toContain(
+          `Entries close <t:${db.getTournamentClosesAt(startsAt)}:F>`
+        );
+        expect(created.description).toContain('0/20 entrants registered');
+        expect(created.description).toContain(
+          'NVIDIA L4 24 GB · 16 vCPUs · 64 GB RAM · ' +
+          '420s Your Time (90s Team Preview, 55s Move Time)'
+        );
+        expect(created.description).not.toContain('g2-standard-16');
+        expect(created.description).toContain('https://pkmn.ai/account/');
+        expect(events[0].name).toBe('Community Office Hours');
+      } finally {
+        db.close();
+      }
+    });
+
+  test('skips Discord API calls when tournament event fingerprint is unchanged', async () => {
     const db = createSeededArenaDb();
     const startsAt = Math.floor(Date.parse('2027-01-30T16:00:00Z') / 1000);
     const now = startsAt - 30 * 86400;
-    const unrelatedEvent: discord.GuildScheduledEvent = {
-      id: '111',
-      guild_id: EVENT_CONFIG.guild,
-      name: 'Community Office Hours',
-      description: 'Weekly Q&A',
-      scheduled_start_time: '2027-01-10T18:00:00+00:00',
-      scheduled_end_time: '2027-01-10T19:00:00+00:00',
-      privacy_level: 2,
-      status: 1,
-      entity_type: 3,
-      entity_metadata: {location: 'https://example.com/office-hours'},
-    };
-    const {events, calls} = stubEventFetch([unrelatedEvent]);
+    const {calls} = stubEventFetch([]);
     const state = new Map<string, string | undefined>();
-
     try {
-      db.upsertTournament({
-        id: '1',
-        name: 'Tournament #1: VGC 2026 Reg M-D OTS (Bo3)',
-        format: 'gen9championsvgc2026regmdbo3',
-        version: '0.11.3',
-        gamesPerMatchup: 4,
-        batchSize: 4,
-        superfinalPoints: 20,
-        maxEntrants: 20,
-        parallelTables: 6,
-        hardware: 'GCP g2-standard-16 (NVIDIA L4 24 GB VRAM · 16 vCPUs + 64 GB RAM / agent)',
-        status: 'scheduled',
-        startsAt,
-      });
-
-      // Initial sync creates External event.
+      seedScheduledTournament(db, startsAt);
       expect(await discord.syncTournamentEvents(db, 'tok', EVENT_CONFIG, state, now)).toBe(1);
-      const created = events.find(e => e.id !== '111')!;
-      expect(created).toBeDefined();
-      expect(created.name).toBe('Tournament #1: VGC 2026 Reg M-D OTS (Bo3)');
-      expect(created.entity_type).toBe(3);
-      expect(created.privacy_level).toBe(2);
-      expect(created.entity_metadata?.location).toBe('https://pkmn.ai/arena/tournaments/1/');
-      expect(created.scheduled_start_time).toBe('2027-01-30T16:00:00.000Z');
-      expect(created.scheduled_end_time).toBe('2027-02-01T00:00:00.000Z');
-      expect(created.description).toContain(
-        '[Gen 9 Champions] VGC 2026 Reg M-D (Bo3) · Open Team Sheets · BYOT'
-      );
-      expect(created.description).not.toContain('Best-of-3');
-      expect(created.description).toContain(
-        `Entries close <t:${db.getTournamentClosesAt(startsAt)}:F>`
-      );
-      expect(created.description).toContain('0/20 entrants registered');
-      expect(created.description).toContain(
-        'NVIDIA L4 24 GB · 16 vCPUs · 64 GB RAM · ' +
-        '420s Your Time (90s Team Preview, 55s Move Time)'
-      );
-      expect(created.description).not.toContain('g2-standard-16');
-      expect(created.description).toContain('https://pkmn.ai/account/');
-      expect(events[0].name).toBe('Community Office Hours');
-
-      // Steady-state repeat makes zero Discord calls.
       calls.length = 0;
       expect(await discord.syncTournamentEvents(db, 'tok', EVENT_CONFIG, state, now + 60)).toBe(0);
       expect(calls).toEqual([]);
+    } finally {
+      db.close();
+    }
+  });
 
-      // Fresh state with `+00:00` ISO formatting makes GET only, zero PATCHes.
-      created.scheduled_start_time = '2027-01-30T16:00:00+00:00';
-      created.scheduled_end_time = '2027-02-01T00:00:00+00:00';
+  test('skips PATCHes on fresh state when Discord returns +00:00 ISO timestamps', async () => {
+    const db = createSeededArenaDb();
+    const startsAt = Math.floor(Date.parse('2027-01-30T16:00:00Z') / 1000);
+    const now = startsAt - 30 * 86400;
+    const {events, calls} = stubEventFetch([]);
+    try {
+      seedScheduledTournament(db, startsAt);
+      expect(await discord.syncTournamentEvents(db, 'tok', EVENT_CONFIG, new Map(), now)).toBe(1);
+      events[0].scheduled_start_time = '2027-01-30T16:00:00+00:00';
+      events[0].scheduled_end_time = '2027-02-01T00:00:00+00:00';
+      calls.length = 0;
       expect(await discord.syncTournamentEvents(db, 'tok', EVENT_CONFIG, new Map(), now + 60))
         .toBe(0);
       expect(calls.map(c => c.method)).toEqual(['GET']);
+    } finally {
+      db.close();
+    }
+  });
 
-      // Adding an entrant and adjusting start time PATCHes only the changed fields.
+  test('patches only changed fields when entrant count or start time updates', async () => {
+    const db = createSeededArenaDb();
+    const startsAt = Math.floor(Date.parse('2027-01-30T16:00:00Z') / 1000);
+    const now = startsAt - 30 * 86400;
+    const {calls} = stubEventFetch([]);
+    const state = new Map<string, string | undefined>();
+    try {
+      seedScheduledTournament(db, startsAt);
+      expect(await discord.syncTournamentEvents(db, 'tok', EVENT_CONFIG, state, now)).toBe(1);
       calls.length = 0;
-      const fp = db.getAgentBySlug('foul-play')!;
-      const dev = db.getDeveloperByGitHub('coauthor')!;
-      const ver = db.createSubmission({
-        agentId: fp.id,
-        developerId: dev.id,
-        version: '1.0.0',
-        package: 'oci',
-        url: 'ghcr.io/pkmn/foul-play:1.0.0',
-        sha256: SHA,
-        ladderIds: [],
-        tournamentIds: ['1'],
-        now,
-      });
-      db.applySubmissionStatus({versionId: ver.id, smokeStatus: 'passed', now: now + 10});
-      const shiftedStart = startsAt + 3600;
-      db.upsertTournament({
-        id: '1',
-        name: 'Tournament #1: VGC 2026 Reg M-D OTS (Bo3)',
-        format: 'gen9championsvgc2026regmdbo3',
-        version: '0.11.3',
-        gamesPerMatchup: 4,
-        batchSize: 4,
-        superfinalPoints: 20,
-        maxEntrants: 20,
-        parallelTables: 6,
-        hardware: 'GCP g2-standard-16 (NVIDIA L4 24 GB VRAM · 16 vCPUs + 64 GB RAM / agent)',
-        status: 'scheduled',
-        startsAt: shiftedStart,
-      });
-
+      enrollFoulPlay(db, now);
+      seedScheduledTournament(db, startsAt + 3600);
       expect(await discord.syncTournamentEvents(db, 'tok', EVENT_CONFIG, state, now + 120)).toBe(1);
       const patchCall = calls.find(c => c.method === 'PATCH')!;
       expect(patchCall.body?.name).toBeUndefined();
       expect(patchCall.body?.description).toContain('1/20 entrants registered');
       expect(patchCall.body?.scheduled_start_time).toBe('2027-01-30T17:00:00.000Z');
       expect(patchCall.body?.scheduled_end_time).toBe('2027-02-01T01:00:00.000Z');
+    } finally {
+      db.close();
+    }
+  });
 
-      // Flipping to `running` transitions event to ACTIVE without sending scheduled_start_time.
+  test('transitions event to ACTIVE without editing scheduled_start_time on running', async () => {
+    const db = createSeededArenaDb();
+    const startsAt = Math.floor(Date.parse('2027-01-30T17:00:00Z') / 1000);
+    const now = startsAt - 30 * 86400;
+    const {events, calls} = stubEventFetch([]);
+    const state = new Map<string, string | undefined>();
+    try {
+      seedScheduledTournament(db, startsAt);
+      enrollFoulPlay(db, now);
+      expect(await discord.syncTournamentEvents(db, 'tok', EVENT_CONFIG, state, now)).toBe(1);
       calls.length = 0;
-      db.setTournamentStatus('1', 'running', shiftedStart);
-      expect(await discord.syncTournamentEvents(db, 'tok', EVENT_CONFIG, state, shiftedStart))
-        .toBe(1);
+      db.setTournamentStatus('1', 'running', startsAt);
+      expect(await discord.syncTournamentEvents(db, 'tok', EVENT_CONFIG, state, startsAt)).toBe(1);
       const startPatch = calls.find(c => c.method === 'PATCH')!;
       expect(startPatch.body?.status).toBe(2);
       expect(startPatch.body?.scheduled_start_time).toBeUndefined();
       expect(startPatch.body?.description).toContain(
         'Live now · 1 entrant · Round-Robin + First-to-20 Superfinal'
       );
-      expect(created.status).toBe(2);
+      expect(events[0].status).toBe(2);
+    } finally {
+      db.close();
+    }
+  });
 
-      // Extending `scheduled_end_time` when tournament runs close to the 32h mark.
+  test('extends scheduled_end_time when a running tournament nears the 32h mark', async () => {
+    const db = createSeededArenaDb();
+    const startsAt = Math.floor(Date.parse('2027-01-30T17:00:00Z') / 1000);
+    const now = startsAt - 30 * 86400;
+    const {calls} = stubEventFetch([]);
+    const state = new Map<string, string | undefined>();
+    try {
+      seedScheduledTournament(db, startsAt);
+      await discord.syncTournamentEvents(db, 'tok', EVENT_CONFIG, state, now);
+      db.setTournamentStatus('1', 'running', startsAt);
+      await discord.syncTournamentEvents(db, 'tok', EVENT_CONFIG, state, startsAt);
       calls.length = 0;
-      const nearEndNow = shiftedStart + 31 * 3600 + 1800;
+      const nearEndNow = startsAt + 31 * 3600 + 1800;
       expect(await discord.syncTournamentEvents(db, 'tok', EVENT_CONFIG, state, nearEndNow))
         .toBe(1);
       const extendPatch = calls.find(c => c.method === 'PATCH')!;
@@ -5157,41 +5209,43 @@ describe('syncTournamentEvents', () => {
         new Date((nearEndNow + 4 * 3600) * 1000).toISOString()
       );
       expect(extendPatch.body?.scheduled_start_time).toBeUndefined();
-
-      // Completing marks ACTIVE event COMPLETED (3) and records the winner.
-      calls.length = 0;
-      db.setTournamentStatus('1', 'completed', nearEndNow + 600);
-      expect(await discord.syncTournamentEvents(db, 'tok', EVENT_CONFIG, state, nearEndNow + 600))
-        .toBe(1);
-      const donePatch = calls.find(c => c.method === 'PATCH')!;
-      expect(donePatch.body?.status).toBe(3);
-      expect(donePatch.body?.description).toContain('Completed · Winner: Foul Play (1.0.0)');
-      expect(created.status).toBe(3);
     } finally {
       db.close();
     }
   });
 
-  test('handles running creation, stale scheduled cancellation, and already-completed no-op',
+  test('marks an ACTIVE event COMPLETED with winner details when tournament completes',
+    async () => {
+      const db = createSeededArenaDb();
+      const startsAt = Math.floor(Date.parse('2027-01-30T17:00:00Z') / 1000);
+      const now = startsAt - 30 * 86400;
+      const {events, calls} = stubEventFetch([]);
+      const state = new Map<string, string | undefined>();
+      try {
+        seedScheduledTournament(db, startsAt);
+        enrollFoulPlay(db, now);
+        await discord.syncTournamentEvents(db, 'tok', EVENT_CONFIG, state, now);
+        db.setTournamentStatus('1', 'running', startsAt);
+        await discord.syncTournamentEvents(db, 'tok', EVENT_CONFIG, state, startsAt);
+        calls.length = 0;
+        const doneAt = startsAt + 32 * 3600;
+        db.setTournamentStatus('1', 'completed', doneAt);
+        expect(await discord.syncTournamentEvents(db, 'tok', EVENT_CONFIG, state, doneAt)).toBe(1);
+        const donePatch = calls.find(c => c.method === 'PATCH')!;
+        expect(donePatch.body?.status).toBe(3);
+        expect(donePatch.body?.description).toContain('Completed · Winner: Foul Play (1.0.0)');
+        expect(events[0].status).toBe(3);
+      } finally {
+        db.close();
+      }
+    });
+
+  test('creates a late-running tournament event clamped forward then transitions to ACTIVE',
     async () => {
       const db = new Database(':memory:');
       const now = 1_800_000_000;
-      const staleScheduled: discord.GuildScheduledEvent = {
-        id: '222',
-        guild_id: EVENT_CONFIG.guild,
-        name: 'Tournament #2: Skipped',
-        description: '',
-        scheduled_start_time: new Date((now + 3600) * 1000).toISOString(),
-        scheduled_end_time: new Date((now + 48 * 3600) * 1000).toISOString(),
-        privacy_level: 2,
-        status: 1,
-        entity_type: 3,
-        entity_metadata: {location: 'https://pkmn.ai/arena/tournaments/2/'},
-      };
-      const {events, calls} = stubEventFetch([staleScheduled]);
-
+      const {events, calls} = stubEventFetch([]);
       try {
-        // Already running with past startsAt -> POST clamped to now+60, then PATCH status=2.
         db.upsertTournament({
           id: '1',
           name: 'Tournament #1: Live Start',
@@ -5204,44 +5258,77 @@ describe('syncTournamentEvents', () => {
           status: 'running',
           startsAt: now - 300,
         });
-        // Completed while still SCHEDULED in Discord -> CANCELED (4).
-        db.upsertTournament({
-          id: '2',
-          name: 'Tournament #2: Skipped',
-          format: 'gen9ou',
-          version: '0.11.0',
-          gamesPerMatchup: 8,
-          parallelTables: 2,
-          hardware: 'L4',
-          status: 'completed',
-          startsAt: now - 7200,
-          completedAt: now - 100,
-        });
-        // Old completed tournament with no active Discord event -> untouched.
-        db.upsertTournament({
-          id: '3',
-          name: 'Tournament #3: Historical',
-          format: 'gen9ou',
-          version: '0.11.0',
-          gamesPerMatchup: 8,
-          parallelTables: 2,
-          hardware: 'L4',
-          status: 'completed',
-          startsAt: now - 86400 * 30,
-          completedAt: now - 86400 * 28,
-        });
-
         expect(await discord.syncTournamentEvents(db, 'tok', EVENT_CONFIG, new Map(), now))
-          .toBe(3);
+          .toBe(2);
         const liveEv = events.find(e => e.entity_metadata?.location?.endsWith('/1/'))!;
         expect(liveEv.status).toBe(2);
         expect(liveEv.scheduled_start_time).toBe(new Date((now + 60) * 1000).toISOString());
         expect(liveEv.description).toContain('Harvested Teams');
-        expect(events.find(e => e.id === '222')!.status).toBe(4);
-        expect(events.find(e => e.entity_metadata?.location?.endsWith('/3/'))).toBeUndefined();
-        expect(calls.map(c => c.method)).toEqual(['GET', 'POST', 'PATCH', 'PATCH']);
+        expect(calls.map(c => c.method)).toEqual(['GET', 'POST', 'PATCH']);
       } finally {
         db.close();
       }
     });
+
+  test('cancels a stale SCHEDULED event when its tournament completes', async () => {
+    const db = new Database(':memory:');
+    const now = 1_800_000_000;
+    const staleScheduled: discord.GuildScheduledEvent = {
+      id: '222',
+      guild_id: EVENT_CONFIG.guild,
+      name: 'Tournament #2: Skipped',
+      description: '',
+      scheduled_start_time: new Date((now + 3600) * 1000).toISOString(),
+      scheduled_end_time: new Date((now + 48 * 3600) * 1000).toISOString(),
+      privacy_level: 2,
+      status: 1,
+      entity_type: 3,
+      entity_metadata: {location: 'https://pkmn.ai/arena/tournaments/2/'},
+    };
+    const {events, calls} = stubEventFetch([staleScheduled]);
+    try {
+      db.upsertTournament({
+        id: '2',
+        name: 'Tournament #2: Skipped',
+        format: 'gen9ou',
+        version: '0.11.0',
+        gamesPerMatchup: 8,
+        parallelTables: 2,
+        hardware: 'L4',
+        status: 'completed',
+        startsAt: now - 7200,
+        completedAt: now - 100,
+      });
+      expect(await discord.syncTournamentEvents(db, 'tok', EVENT_CONFIG, new Map(), now)).toBe(1);
+      expect(events.find(e => e.id === '222')!.status).toBe(4);
+      expect(calls.map(c => c.method)).toEqual(['GET', 'PATCH']);
+    } finally {
+      db.close();
+    }
+  });
+
+  test('ignores historical completed tournaments with no existing Discord event', async () => {
+    const db = new Database(':memory:');
+    const now = 1_800_000_000;
+    const {events, calls} = stubEventFetch([]);
+    try {
+      db.upsertTournament({
+        id: '3',
+        name: 'Tournament #3: Historical',
+        format: 'gen9ou',
+        version: '0.11.0',
+        gamesPerMatchup: 8,
+        parallelTables: 2,
+        hardware: 'L4',
+        status: 'completed',
+        startsAt: now - 86400 * 30,
+        completedAt: now - 86400 * 28,
+      });
+      expect(await discord.syncTournamentEvents(db, 'tok', EVENT_CONFIG, new Map(), now)).toBe(0);
+      expect(events).toHaveLength(0);
+      expect(calls.map(c => c.method)).toEqual(['GET']);
+    } finally {
+      db.close();
+    }
+  });
 });

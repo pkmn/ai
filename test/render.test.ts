@@ -1772,7 +1772,7 @@ describe('tournament SSR views', () => {
     expect(tourney3Html).toContain('Tournament #3');
   });
 
-  test('renders real Tournament #1 skeleton rules from static/tours/1.dj', async () => {
+  test('renders real Tournament #1 rules from static/tours/1.dj', async () => {
     const prodHarness = await startRenderHarness({
       db,
       publicDir: tmpPublic,
@@ -1790,14 +1790,36 @@ describe('tournament SSR views', () => {
       expect(html).toContain('<th style="text-align: center;">Entrants (<code>N</code>)</th>');
       expect(html).not.toContain(':—:');
       expect(html).not.toContain(':---:');
+    } finally {
+      await prodHarness.close();
+    }
+  });
 
+  test('serves /arena/tournaments/1/llms.txt as plain text', async () => {
+    const prodHarness = await startRenderHarness({
+      db,
+      publicDir: tmpPublic,
+      now: NOW,
+    });
+    try {
       const llmsRes = await prodHarness.getRaw('/arena/tournaments/1/llms.txt');
       expect(llmsRes.status).toBe(200);
       expect(llmsRes.headers.get('content-type')).toContain('text/plain');
       const llmsBody = await llmsRes.text();
       expect(llmsBody).toContain('gen9championsvgc2026regmdbo3');
       expect(llmsBody).toContain('pkmn-tourney-base');
+    } finally {
+      await prodHarness.close();
+    }
+  });
 
+  test('returns 404 for missing /arena/tournaments/:id/llms.txt', async () => {
+    const prodHarness = await startRenderHarness({
+      db,
+      publicDir: tmpPublic,
+      now: NOW,
+    });
+    try {
       const missingLlms = await prodHarness.getRaw('/arena/tournaments/999/llms.txt');
       expect(missingLlms.status).toBe(404);
     } finally {
@@ -1805,7 +1827,7 @@ describe('tournament SSR views', () => {
     }
   });
 
-  test('renders dynamic Superfinal target and scheduled maxEntrants cap in meta header',
+  test('renders configured First-to-N Superfinal target with maxEntrants cap in meta header',
     async () => {
       db.upsertTournament({
         id: 'sf20',
@@ -1822,28 +1844,29 @@ describe('tournament SSR views', () => {
         status: 'scheduled',
         startsAt: NOW + 14 * 86400,
       });
-      db.upsertTournament({
-        id: 'sf0',
-        name: 'Tournament #9: No Superfinal',
-        format: 'gen9ou',
-        version: '0.11.0',
-        gamesPerMatchup: 8,
-        superfinalPoints: 0,
-        parallelTables: 2,
-        hardware: 'GCP L4 Spot',
-        status: 'scheduled',
-        startsAt: NOW + 21 * 86400,
-      });
-
       const sf20Html = await h.getText('/arena/tournaments/sf20/');
       expect(sf20Html).toContain('0<span class="tour-meta-cap"> / 20 cap</span>');
       expect(sf20Html).toContain('Round-Robin + First-to-20 Superfinal');
       expect(sf20Html).not.toContain('100-match Superfinal');
-
-      const sf0Html = await h.getText('/arena/tournaments/sf0/');
-      const sf0Meta = /<div class="tour-meta">[\s\S]*?<\/div>\s*<\/div>/.exec(sf0Html)?.[0] ?? '';
-      expect(sf0Meta).not.toContain('Superfinal');
     });
+
+  test('omits Superfinal label in meta header when superfinalPoints is 0', async () => {
+    db.upsertTournament({
+      id: 'sf0',
+      name: 'Tournament #9: No Superfinal',
+      format: 'gen9ou',
+      version: '0.11.0',
+      gamesPerMatchup: 8,
+      superfinalPoints: 0,
+      parallelTables: 2,
+      hardware: 'GCP L4 Spot',
+      status: 'scheduled',
+      startsAt: NOW + 21 * 86400,
+    });
+    const sf0Html = await h.getText('/arena/tournaments/sf0/');
+    const sf0Meta = /<div class="tour-meta">[\s\S]*?<\/div>\s*<\/div>/.exec(sf0Html)?.[0] ?? '';
+    expect(sf0Meta).not.toContain('Superfinal');
+  });
 
   test('renders multi-table live clocks with sandboxed viewer iframe', async () => {
     const tourney2Html = await h.getText('/arena/tournaments/2/');
@@ -2229,81 +2252,81 @@ describe('ladder match Elo deltas and stats routes', () => {
     expect(n4.sortVal).toBeLessThan(n3.sortVal);
   });
 
-  test('elevates U over W and S over L at 4x with unified sortVal ordering', () => {
-    const streak = (
-      w: number,
-      l: number,
-      u: number,
-      n: number
-    ) => render.computeStreakDisplay({
-      matches: Math.max(w, l, u, n, 1),
-      currentWinStreak: w,
-      currentLossStreak: l,
-      maxWinStreak: w,
-      maxLossStreak: l,
-      currentUnbeatenStreak: u,
-      currentWinlessStreak: n,
-      maxUnbeatenStreak: u,
-      maxWinlessStreak: n,
-    });
+  const mkStreak = (
+    w: number,
+    l: number,
+    u: number,
+    n: number
+  ) => render.computeStreakDisplay({
+    matches: Math.max(w, l, u, n, 1),
+    currentWinStreak: w,
+    currentLossStreak: l,
+    maxWinStreak: w,
+    maxLossStreak: l,
+    currentUnbeatenStreak: u,
+    currentWinlessStreak: n,
+    maxUnbeatenStreak: u,
+    maxWinlessStreak: n,
+  });
 
-    const w1u3 = streak(1, 0, 3, 0);
+  test('elevates unbeaten streak over win streak at 4x threshold', () => {
+    const w1u3 = mkStreak(1, 0, 3, 0);
     expect(w1u3.text).toBe('W1');
     expect(String(w1u3.node)).not.toContain('class="yes"');
 
-    const w1u4 = streak(1, 0, 4, 0);
+    const w1u4 = mkStreak(1, 0, 4, 0);
     expect(w1u4.text).toBe('U4');
     expect(String(w1u4.node)).toContain('class="yes"');
 
-    const w5u19 = streak(5, 0, 19, 0);
+    const w5u19 = mkStreak(5, 0, 19, 0);
     expect(w5u19.text).toBe('W5');
     expect(String(w5u19.node)).toContain('class="yes"');
 
-    const w5u20 = streak(5, 0, 20, 0);
+    const w5u20 = mkStreak(5, 0, 20, 0);
     expect(w5u20.text).toBe('U20');
     expect(String(w5u20.node)).toContain('class="yes"');
 
-    const w5u47 = streak(5, 0, 47, 0);
+    const w5u47 = mkStreak(5, 0, 47, 0);
     expect(w5u47.text).toBe('U47');
     expect(String(w5u47.node)).toContain('class="yes"');
     expect(w5u47.title).toContain('Current: 5 consecutive wins (47 unbeaten)');
+  });
 
-    const tAfterU47 = streak(0, 0, 48, 1);
-    expect(tAfterU47.text).toBe('U48');
-    expect(tAfterU47.sortVal).toBeGreaterThan(w5u47.sortVal);
-
-    const l1n3 = streak(0, 1, 0, 3);
+  test('elevates winless streak over loss streak at 4x threshold', () => {
+    const l1n3 = mkStreak(0, 1, 0, 3);
     expect(l1n3.text).toBe('L1');
     expect(String(l1n3.node)).not.toContain('class="no"');
 
-    const l1n4 = streak(0, 1, 0, 4);
+    const l1n4 = mkStreak(0, 1, 0, 4);
     expect(l1n4.text).toBe('S4');
     expect(String(l1n4.node)).toContain('class="no"');
 
-    const l5n19 = streak(0, 5, 0, 19);
+    const l5n19 = mkStreak(0, 5, 0, 19);
     expect(l5n19.text).toBe('L5');
     expect(String(l5n19.node)).toContain('class="no"');
 
-    const l5n20 = streak(0, 5, 0, 20);
+    const l5n20 = mkStreak(0, 5, 0, 20);
     expect(l5n20.text).toBe('S20');
     expect(String(l5n20.node)).toContain('class="no"');
+  });
 
+  test('orders streak sortVal monotonically across win, unbeaten, loss, or winless tiers', () => {
     const ordered = [
-      l5n20,
-      l5n19,
-      streak(0, 0, 1, 19),
-      l1n4,
-      l1n3,
-      streak(0, 0, 1, 3),
-      streak(0, 0, 1, 1),
-      streak(0, 0, 3, 1),
-      w1u3,
-      w1u4,
-      streak(0, 0, 19, 1),
-      w5u19,
-      w5u20,
-      w5u47,
-      tAfterU47,
+      mkStreak(0, 5, 0, 20),
+      mkStreak(0, 5, 0, 19),
+      mkStreak(0, 0, 1, 19),
+      mkStreak(0, 1, 0, 4),
+      mkStreak(0, 1, 0, 3),
+      mkStreak(0, 0, 1, 3),
+      mkStreak(0, 0, 1, 1),
+      mkStreak(0, 0, 3, 1),
+      mkStreak(1, 0, 3, 0),
+      mkStreak(1, 0, 4, 0),
+      mkStreak(0, 0, 19, 1),
+      mkStreak(5, 0, 19, 0),
+      mkStreak(5, 0, 20, 0),
+      mkStreak(5, 0, 47, 0),
+      mkStreak(0, 0, 48, 1),
     ];
     for (let i = 1; i < ordered.length; i++) {
       expect(ordered[i].sortVal).toBeGreaterThan(ordered[i - 1].sortVal);

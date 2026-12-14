@@ -9,6 +9,7 @@ import * as coordinator from '../arena/coordinator';
 import * as arenaDb from '../arena/db';
 import * as packages from '../arena/packages';
 import * as tournament from '../arena/tournament';
+import {Database} from '../db';
 import * as serverArena from '../server/arena';
 import * as sim from '../server/sim';
 import {validateCompetitorTeamsIncremental} from '../server/teams';
@@ -718,209 +719,183 @@ describe('Coordinator HTTP & TournamentCoordinator', () => {
       expect(evenSeeds).toEqual(oddSeeds);
       expect(db.getTournament('10')?.status).toBe('completed');
       expect(() => db.seedTournamentEntrants('10')).toThrow(/status 'completed'/);
+    });
+  });
 
-      // Verify `--rr-only` overnight pause: finishes Stage 1 RR, clears live broadcast while
-      // keeping status `'running'`, then a follow-up run resumes straight into the configured
-      // `superfinalPoints` from tournament state and completes the event.
-      db.upsertTournament({
-        id: '11',
-        name: 'Tournament #11',
-        format: 'gen9customgame',
-        version: '0.11.0',
-        team: 'harvested',
-        gamesPerMatchup: 2,
-        batchSize: 2,
-        superfinalPoints: 2,
-        parallelTables: 2,
-        hardware: 'GCP L4',
-        status: 'scheduled',
-        startsAt: Math.floor(Date.now() / 1000) + 86400 * 7,
+  const seedTwoEntrantSuperfinalTournament = (
+    db: Database,
+    opts: {id: string; gamesPerMatchup: number; superfinalPoints: number; parallelTables?: number}
+  ) => {
+    db.syncProjectsFromYaml([
+      '- name: 0 ERROR',
+      '  active: 2026',
+      '  arena: {owners: {scheibo: pre.10544}}',
+      '- name: Foul Play',
+      '  active: 2026',
+      '  arena: {owners: {pmariglia: pmariglia.535629}}',
+    ].join('\n'));
+    db.syncLaddersFromYaml([
+      '- name: SV',
+      '  id: gen9customgame',
+      '  format: gen9customgame',
+      '  version: 0.11.0',
+      '  team: harvested',
+      '  status: active',
+    ].join('\n'));
+    db.replaceLadderTeams('gen9customgame', [TEAM_ONE, TEAM_TWO]);
+    db.upsertTournament({
+      id: opts.id,
+      name: `Tournament #${opts.id}`,
+      format: 'gen9customgame',
+      version: '0.11.0',
+      team: 'harvested',
+      gamesPerMatchup: opts.gamesPerMatchup,
+      batchSize: opts.gamesPerMatchup,
+      superfinalPoints: opts.superfinalPoints,
+      parallelTables: opts.parallelTables ?? 1,
+      hardware: 'GCP L4',
+      status: 'scheduled',
+      startsAt: Math.floor(Date.now() / 1000) + 86400 * 7,
+    });
+    for (const [idx, slug] of ['0-error', 'foul-play'].entries()) {
+      const ag = db.getAgentBySlug(slug)!;
+      const v = db.createSubmission({
+        agentId: ag.id,
+        version: `3.0.0-t${opts.id}`,
+        package: 'oci',
+        url: `ghcr.io/pkmn/${slug}:3.0.0-t${opts.id}`,
+        sha256: String(idx + 2).repeat(64),
+        ladderIds: [],
+        tournamentIds: [opts.id],
       });
-      for (const [idx, slug] of ['0-error', 'foul-play'].entries()) {
-        const ag = db.getAgentBySlug(slug)!;
-        const v = db.createSubmission({
-          agentId: ag.id,
-          version: '3.0.0-t11',
-          package: 'oci',
-          url: `ghcr.io/pkmn/${slug}:3.0.0-t11`,
-          sha256: String(idx + 8).repeat(64),
-          ladderIds: [],
-          tournamentIds: ['11'],
+      db.applySubmissionStatus({versionId: v.id, smokeStatus: 'passed', unpackedBytes: 2048});
+    }
+    db.seedTournamentEntrants(opts.id);
+  };
+
+  test('TournamentCoordinator pauses after RR with --rr-only then resumes configured Superfinal',
+    async () => {
+      await withRealArenaServer(tmpDir, 'tour-rr-only', async ({db, client}) => {
+        seedTwoEntrantSuperfinalTournament(db, {
+          id: '11',
+          gamesPerMatchup: 2,
+          superfinalPoints: 2,
+          parallelTables: 2,
         });
-        db.applySubmissionStatus({versionId: v.id, smokeStatus: 'passed', unpackedBytes: 2048});
-      }
-      db.seedTournamentEntrants('11');
-
-      const satCoord = new tournament.Coordinator({
-        client,
-        baselineSpec: {
-          agentId: '_baseline',
-          displayName: 'Baseline',
-          vmHost: '127.0.0.1',
-          controlSocket: '',
-          localCommand: relayBin,
-          localArgs: [root('arena', 'bin', 'baseline')],
-        },
-        rrOnly: true,
-        maxTurns: 1,
-        resolveEntrantSpec: entrant => ({
-          agentId: `${entrant.agentSlug}-${entrant.versionId}`,
-          displayName: entrant.agentName,
-          vmHost: '127.0.0.1',
-          controlSocket: '',
-          localCommand: relayBin,
-          localArgs: [entrant.agentSlug === '0-error' ? crashScript : defaultAgentScript],
-        }),
-      });
-      const satRes = await satCoord.runTournament('11');
-      expect(satRes).toEqual({roundRobinGames: 2, superfinalGames: 0});
-      expect(db.getTournament('11')?.status).toBe('running');
-      expect(db.getTournamentGames('11').filter(g => g.stage === 'Superfinal')).toHaveLength(0);
-
-      // Sunday resume (omits explicit superfinalPoints -> reads `tourney.superfinalPoints = 2`).
-      const sunCoord = new tournament.Coordinator({
-        client,
-        baselineSpec: {
-          agentId: '_baseline',
-          displayName: 'Baseline',
-          vmHost: '127.0.0.1',
-          controlSocket: '',
-          localCommand: relayBin,
-          localArgs: [root('arena', 'bin', 'baseline')],
-        },
-        maxTurns: 1,
-        resolveEntrantSpec: entrant => ({
-          agentId: `${entrant.agentSlug}-${entrant.versionId}`,
-          displayName: entrant.agentName,
-          vmHost: '127.0.0.1',
-          controlSocket: '',
-          localCommand: relayBin,
-          localArgs: [entrant.agentSlug === '0-error' ? crashScript : defaultAgentScript],
-        }),
-      });
-      const sunRes = await sunCoord.runTournament('11');
-      expect(sunRes).toEqual({roundRobinGames: 0, superfinalGames: 2});
-      expect(db.getTournament('11')?.status).toBe('completed');
-      expect(db.getTournamentGames('11').filter(g => g.stage === 'Superfinal')).toHaveLength(2);
-
-      // Verify Stage 1 RR always plays all G matches (even when lopsided) while Stage 2
-      // First-to-N Superfinal stops early once clinched (G=4 RR -> 4 games; FT2 SF -> 2-0 sweep).
-      db.upsertTournament({
-        id: '12',
-        name: 'Tournament #12',
-        format: 'gen9customgame',
-        version: '0.11.0',
-        team: 'harvested',
-        gamesPerMatchup: 4,
-        batchSize: 4,
-        superfinalPoints: 2,
-        parallelTables: 1,
-        hardware: 'GCP L4',
-        status: 'scheduled',
-        startsAt: Math.floor(Date.now() / 1000) + 86400 * 7,
-      });
-      for (const [idx, slug] of ['0-error', 'foul-play'].entries()) {
-        const ag = db.getAgentBySlug(slug)!;
-        const v = db.createSubmission({
-          agentId: ag.id,
-          version: '3.0.0-t12',
-          package: 'oci',
-          url: `ghcr.io/pkmn/${slug}:3.0.0-t12`,
-          sha256: String(idx + 4).repeat(64),
-          ladderIds: [],
-          tournamentIds: ['12'],
-        });
-        db.applySubmissionStatus({versionId: v.id, smokeStatus: 'passed', unpackedBytes: 2048});
-      }
-      db.seedTournamentEntrants('12');
-
-      const clinchCoord = new tournament.Coordinator({
-        client,
-        baselineSpec: {
-          agentId: '_baseline',
-          displayName: 'Baseline',
-          vmHost: '127.0.0.1',
-          controlSocket: '',
-          localCommand: relayBin,
-          localArgs: [root('arena', 'bin', 'baseline')],
-        },
-        maxTurns: 1,
-        resolveEntrantSpec: entrant => ({
-          agentId: `${entrant.agentSlug}-${entrant.versionId}`,
-          displayName: entrant.agentName,
-          vmHost: '127.0.0.1',
-          controlSocket: '',
-          localCommand: relayBin,
-          localArgs: [entrant.agentSlug === '0-error' ? crashScript : defaultAgentScript],
-        }),
-      });
-      const clinchRes = await clinchCoord.runTournament('12');
-      expect(clinchRes).toEqual({roundRobinGames: 4, superfinalGames: 2});
-      expect(db.getTournament('12')?.status).toBe('completed');
-      expect(db.getTournamentGames('12').filter(g => g.stage === 'Round Robin')).toHaveLength(4);
-      expect(db.getTournamentGames('12').filter(g => g.stage === 'Superfinal')).toHaveLength(2);
-
-      // Verify First-to-N Superfinal continues past `2 * N` into sudden death when tied at N-N:
-      // with FT1 (`superfinalPoints: 1`), two tied SF games (0.5-0.5 -> 1.0-1.0) trigger game 3.
-      db.upsertTournament({
-        id: '13',
-        name: 'Tournament #13',
-        format: 'gen9customgame',
-        version: '0.11.0',
-        team: 'harvested',
-        gamesPerMatchup: 2,
-        batchSize: 2,
-        superfinalPoints: 1,
-        parallelTables: 1,
-        hardware: 'GCP L4',
-        status: 'scheduled',
-        startsAt: Math.floor(Date.now() / 1000) + 86400 * 7,
-      });
-      for (const [idx, slug] of ['0-error', 'foul-play'].entries()) {
-        const ag = db.getAgentBySlug(slug)!;
-        const v = db.createSubmission({
-          agentId: ag.id,
-          version: '3.0.0-t13',
-          package: 'oci',
-          url: `ghcr.io/pkmn/${slug}:3.0.0-t13`,
-          sha256: String(idx + 2).repeat(64),
-          ladderIds: [],
-          tournamentIds: ['13'],
-        });
-        db.applySubmissionStatus({versionId: v.id, smokeStatus: 'passed', unpackedBytes: 2048});
-      }
-      db.seedTournamentEntrants('13');
-
-      let t13ZeroSpawns = 0;
-      const otCoord = new tournament.Coordinator({
-        client,
-        baselineSpec: {
-          agentId: '_baseline',
-          displayName: 'Baseline',
-          vmHost: '127.0.0.1',
-          controlSocket: '',
-          localCommand: relayBin,
-          localArgs: [root('arena', 'bin', 'baseline')],
-        },
-        maxTurns: 1,
-        resolveEntrantSpec: entrant => {
-          const loseThisGame = entrant.agentSlug === '0-error' && ++t13ZeroSpawns >= 5;
-          return {
+        const crashScript = path.join(tmpDir, 'instant-exit-t11.sh');
+        fs.writeFileSync(crashScript, '#!/bin/sh\nexit 1\n', {mode: 0o755});
+        const makeCoord = (rrOnly?: boolean) => new tournament.Coordinator({
+          client,
+          baselineSpec: {
+            agentId: '_baseline',
+            displayName: 'Baseline',
+            vmHost: '127.0.0.1',
+            controlSocket: '',
+            localCommand: relayBin,
+            localArgs: [root('arena', 'bin', 'baseline')],
+          },
+          rrOnly,
+          maxTurns: 1,
+          resolveEntrantSpec: entrant => ({
             agentId: `${entrant.agentSlug}-${entrant.versionId}`,
             displayName: entrant.agentName,
             vmHost: '127.0.0.1',
             controlSocket: '',
             localCommand: relayBin,
-            localArgs: [loseThisGame ? crashScript : defaultAgentScript],
-          };
-        },
+            localArgs: [entrant.agentSlug === '0-error' ? crashScript : defaultAgentScript],
+          }),
+        });
+
+        const satRes = await makeCoord(true).runTournament('11');
+        expect(satRes).toEqual({roundRobinGames: 2, superfinalGames: 0});
+        expect(db.getTournament('11')?.status).toBe('running');
+        expect(db.getTournamentGames('11').filter(g => g.stage === 'Superfinal')).toHaveLength(0);
+
+        const sunRes = await makeCoord(false).runTournament('11');
+        expect(sunRes).toEqual({roundRobinGames: 0, superfinalGames: 2});
+        expect(db.getTournament('11')?.status).toBe('completed');
+        expect(db.getTournamentGames('11').filter(g => g.stage === 'Superfinal')).toHaveLength(2);
       });
-      const otRes = await otCoord.runTournament('13');
-      expect(otRes).toEqual({roundRobinGames: 2, superfinalGames: 3});
-      expect(db.getTournament('13')?.status).toBe('completed');
-      expect(db.getTournamentGames('13').filter(g => g.stage === 'Superfinal')).toHaveLength(3);
     });
-  });
+
+  test('TournamentCoordinator completes full RR then stops First-to-N Superfinal on clinch',
+    async () => {
+      await withRealArenaServer(tmpDir, 'tour-ftn-clinch', async ({db, client}) => {
+        seedTwoEntrantSuperfinalTournament(db, {
+          id: '12',
+          gamesPerMatchup: 4,
+          superfinalPoints: 2,
+        });
+        const crashScript = path.join(tmpDir, 'instant-exit-t12.sh');
+        fs.writeFileSync(crashScript, '#!/bin/sh\nexit 1\n', {mode: 0o755});
+        const coord = new tournament.Coordinator({
+          client,
+          baselineSpec: {
+            agentId: '_baseline',
+            displayName: 'Baseline',
+            vmHost: '127.0.0.1',
+            controlSocket: '',
+            localCommand: relayBin,
+            localArgs: [root('arena', 'bin', 'baseline')],
+          },
+          maxTurns: 1,
+          resolveEntrantSpec: entrant => ({
+            agentId: `${entrant.agentSlug}-${entrant.versionId}`,
+            displayName: entrant.agentName,
+            vmHost: '127.0.0.1',
+            controlSocket: '',
+            localCommand: relayBin,
+            localArgs: [entrant.agentSlug === '0-error' ? crashScript : defaultAgentScript],
+          }),
+        });
+        const res = await coord.runTournament('12');
+        expect(res).toEqual({roundRobinGames: 4, superfinalGames: 2});
+        expect(db.getTournament('12')?.status).toBe('completed');
+        expect(db.getTournamentGames('12').filter(g => g.stage === 'Round Robin')).toHaveLength(4);
+        expect(db.getTournamentGames('12').filter(g => g.stage === 'Superfinal')).toHaveLength(2);
+      });
+    });
+
+  test('TournamentCoordinator plays sudden-death overtime past 2*N when tied in Superfinal',
+    async () => {
+      await withRealArenaServer(tmpDir, 'tour-ftn-overtime', async ({db, client}) => {
+        seedTwoEntrantSuperfinalTournament(db, {
+          id: '13',
+          gamesPerMatchup: 2,
+          superfinalPoints: 1,
+        });
+        const crashScript = path.join(tmpDir, 'instant-exit-t13.sh');
+        fs.writeFileSync(crashScript, '#!/bin/sh\nexit 1\n', {mode: 0o755});
+        let zeroSpawns = 0;
+        const coord = new tournament.Coordinator({
+          client,
+          baselineSpec: {
+            agentId: '_baseline',
+            displayName: 'Baseline',
+            vmHost: '127.0.0.1',
+            controlSocket: '',
+            localCommand: relayBin,
+            localArgs: [root('arena', 'bin', 'baseline')],
+          },
+          maxTurns: 1,
+          resolveEntrantSpec: entrant => {
+            const loseThisGame = entrant.agentSlug === '0-error' && ++zeroSpawns >= 5;
+            return {
+              agentId: `${entrant.agentSlug}-${entrant.versionId}`,
+              displayName: entrant.agentName,
+              vmHost: '127.0.0.1',
+              controlSocket: '',
+              localCommand: relayBin,
+              localArgs: [loseThisGame ? crashScript : defaultAgentScript],
+            };
+          },
+        });
+        const res = await coord.runTournament('13');
+        expect(res).toEqual({roundRobinGames: 2, superfinalGames: 3});
+        expect(db.getTournament('13')?.status).toBe('completed');
+        expect(db.getTournamentGames('13').filter(g => g.stage === 'Superfinal')).toHaveLength(3);
+      });
+    });
 
   test('runDaemon wakes immediately from idle poll sleep on SIGUSR1 drain signal', async () => {
     await withRealArenaServer(tmpDir, 'drain-sleep', async ({serverUrl, secret}) => {
