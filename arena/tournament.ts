@@ -2442,7 +2442,9 @@ export class Coordinator {
     const incSeconds = timerSettings.addPerTurnSeconds;
     const sfTargetPoints = this.superfinalPoints ?? tourney.superfinalPoints ?? 50;
     const rrPairs = Math.ceil(tourney.gamesPerMatchup / 2);
-    const sfPairs = Math.max(0, sfTargetPoints);
+    const sfPairs = sfTargetPoints > 0
+      ? sfTargetPoints + Math.ceil(MAX_SUPERFINAL_OVERTIME_GAMES / 2)
+      : 0;
     const totalPairs = Math.max(1, rrPairs + sfPairs);
     let lockedBook: TeamPair[] = [];
     if (
