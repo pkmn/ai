@@ -1786,6 +1786,7 @@ describe('tournament SSR views', () => {
       expect(html).toContain('/utm');
       expect(html).toContain('/arena/tournaments/1/llms.txt');
       expect(html).toContain('<details><summary>');
+      expect(html).toContain('<div class="table-wrap"><table>');
       expect(html).toContain('<th style="text-align: center;">Entrants (<code>N</code>)</th>');
       expect(html).not.toContain(':—:');
       expect(html).not.toContain(':---:');

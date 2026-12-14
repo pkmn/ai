@@ -2545,6 +2545,8 @@ function renderTournamentRulesNode(staticDir: string, tournamentId: string): uti
   const body = site.html
     .render(fs.readFileSync(rulesPath, 'utf8'))
     .replace(/href="([^"]+\.txt)\/"/g, 'href="$1"')
+    .replace(/<table\b/g, '<div class="table-wrap"><table')
+    .replace(/<\/table>/g, '</table></div>')
     .trim();
   if (!body) return undefined;
   return <section className='tour-rules'>{util.raw(body)}</section>;
