@@ -1732,6 +1732,39 @@ export function buildScenarios(wikiSha: string): Scenario[] {
       },
     },
     {
+      name: 'arena-battles-own-tooltip',
+      section: 'battles',
+      title: 'Live (Own-Side Tooltip)',
+      path: '/arena/battles/',
+      setup: fixture => {
+        fixture.arenaHandle.setLiveState(randLiveState);
+        return () => {
+          fixture.arenaHandle.setLiveState(fixture.defaultLiveState);
+        };
+      },
+      act: async page => {
+        const frameHandle = await page.locator('#ps-viewer-frame').elementHandle();
+        const frame = frameHandle ? await frameHandle.contentFrame() : undefined;
+        if (!frame) return;
+        await waitForViewerReady(frame);
+        const target = frame.locator('.has-tooltip[data-tooltip="activepokemon|0|0"]');
+        await target.hover();
+        await frame.waitForFunction(() => {
+          const tip = document.querySelector('#tooltipwrapper .tooltip');
+          if (!tip) return false;
+          const text = tip.textContent || '';
+          return (
+            text.includes('Leftovers') &&
+            text.includes('Protect') &&
+            text.includes('Knock Off') &&
+            !tip.querySelector('.randbats-tooltip')
+          );
+        }, {timeout: 5000});
+        await target.dispatchEvent('pointerdown');
+        await frame.waitForSelector('#tooltipwrapper.tooltip-locked .tooltip', {timeout: 5000});
+      },
+    },
+    {
       name: 'arena-battles-rand-focus-lock',
       section: 'battles',
       title: 'Live (RAND Focus-Lock)',

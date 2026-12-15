@@ -3777,8 +3777,8 @@ describe('mock scenarios & E2E lifecycle', () => {
       expect(results.milotic).toContain('Def&nbsp;</small>179');
       expect(results.milotic).toContain('Spe&nbsp;</small><i>182</i>');
 
-      expect(results.miloticKnown).toContain('class="randbats-tooltip"');
-      expect(results.miloticKnown).toContain('Bulky Attacker');
+      expect(results.miloticKnown).not.toContain('class="randbats-tooltip"');
+      expect(results.miloticKnown).not.toContain('Bulky Attacker');
 
       expect(results.arceusFiltered).toContain('Setup Sweeper');
       expect(results.arceusFiltered).not.toContain('Bulky Setup');
@@ -3805,6 +3805,541 @@ describe('mock scenarios & E2E lifecycle', () => {
       fs.rmSync(tmpDir, {recursive: true, force: true});
     }
   }, 30_000);
+
+  test('renders full watched-side tooltips across active, bench, scrubbed, and switched views',
+    async () => {
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-e2e-persp-'));
+      let server: http.Server | undefined;
+      let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
+      try {
+        viewer.renderPage(tmpDir);
+        const viewerHtml = fs.readFileSync(
+          path.join(tmpDir, 'arena', 'viewer', 'index.html'),
+          'utf8'
+        );
+        const randbatsJson = fs.readFileSync(
+          path.join(tmpDir, 'arena', 'viewer', 'randbats', 'gen9randombattle.json'),
+          'utf8'
+        );
+        server = http.createServer((req, res) => {
+          const pathname = new URL(req.url ?? '/', 'http://localhost').pathname;
+          if (pathname === '/arena/viewer/' || pathname === '/arena/viewer/index.html') {
+            res.setHeader('Content-Type', 'text/html; charset=utf-8');
+            res.end(viewerHtml);
+            return;
+          }
+          if (pathname === '/arena/viewer/randbats/gen9randombattle.json') {
+            res.setHeader('Content-Type', 'application/json; charset=utf-8');
+            res.end(randbatsJson);
+            return;
+          }
+          res.setHeader('Content-Type', 'text/html; charset=utf-8');
+          res.end('<!doctype html><html><body></body></html>');
+        });
+        const srv = server;
+        await new Promise<void>(resolve => srv.listen(0, '127.0.0.1', resolve));
+        const baseUrl = `http://127.0.0.1:${(srv.address() as {port: number}).port}`;
+
+        browser = await chromium.launch({args: ['--disable-gpu']});
+        const ctx = await browser.newContext({viewport: {width: 1280, height: 800}});
+        const page = await ctx.newPage();
+
+        await page.route('https://play.pokemonshowdown.com/**', async route => {
+          const url = route.request().url();
+          if (url.includes('/js/battle.js')) {
+            await route.fulfill({
+              status: 200,
+              contentType: 'application/javascript',
+              body: `
+                window.$ = el => [el];
+                window.toID = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+                const SPECIES = {
+                  incineroar: {
+                    exists: true, name: 'Incineroar', baseSpecies: 'Incineroar',
+                    baseStats: {hp: 95, atk: 115, def: 90, spa: 80, spd: 90, spe: 60},
+                    abilities: {'0': 'Blaze', H: 'Intimidate'},
+                  },
+                  charizard: {
+                    exists: true, name: 'Charizard', baseSpecies: 'Charizard',
+                    baseStats: {hp: 78, atk: 84, def: 78, spa: 109, spd: 85, spe: 100},
+                    abilities: {'0': 'Blaze', H: 'Solar Power'},
+                  },
+                  charizardmegay: {
+                    exists: true, name: 'Charizard-Mega-Y', baseSpecies: 'Charizard',
+                    baseStats: {hp: 78, atk: 104, def: 78, spa: 159, spd: 115, spe: 100},
+                    abilities: {'0': 'Drought'},
+                  },
+                  milotic: {
+                    exists: true, name: 'Milotic', baseSpecies: 'Milotic',
+                    baseStats: {hp: 95, atk: 60, def: 79, spa: 100, spd: 125, spe: 81},
+                    abilities: {'0': 'Marvel Scale', '1': 'Competitive'},
+                  },
+                };
+                const MOVES = {
+                  flareblitz: {name: 'Flare Blitz', pp: 15},
+                  partingshot: {name: 'Parting Shot', pp: 20},
+                  fakeout: {name: 'Fake Out', pp: 10},
+                  knockoff: {name: 'Knock Off', pp: 20},
+                  hiddenpowerice: {name: 'Hidden Power Ice', pp: 15},
+                  scald: {name: 'Scald', pp: 15},
+                  recover: {name: 'Recover', pp: 5},
+                  icebeam: {name: 'Ice Beam', pp: 10},
+                  haze: {name: 'Haze', pp: 30},
+                };
+                const NATURES = {
+                  timid: {plus: 'spe', minus: 'atk'},
+                  careful: {plus: 'spd', minus: 'spa'},
+                };
+                const dexObj = {
+                  statNamesExceptHP: ['atk', 'def', 'spa', 'spd', 'spe'],
+                  species: {get: n => SPECIES[window.toID(n)] || {
+                    exists: false, name: String(n || ''), baseSpecies: String(n || ''),
+                    baseStats: {hp: 80, atk: 80, def: 80, spa: 80, spd: 80, spe: 80},
+                    abilities: {},
+                  }},
+                  moves: {get: m => MOVES[window.toID(m)] || {name: String(m || ''), pp: 10}},
+                  natures: {get: n => NATURES[window.toID(n)] || {}},
+                };
+                dexObj.forGen = () => dexObj;
+                window.Dex = dexObj;
+                window.BattleTextParser = {
+                  statShortName: s => ({
+                    atk: 'Atk', def: 'Def', spa: 'SpA', spd: 'SpD', spe: 'Spe',
+                  })[s] || s,
+                };
+                window.BattleTooltips = function (b) { this.battle = b; };
+                window.BattleTooltips.prototype.getPPUseText = function (row) {
+                  return '&#8226; ' + row[0] + ' (' + row[1] + ' used)';
+                };
+                window.BattleTooltips.prototype.showPokemonTooltip = function (
+                  clientPokemon, serverPokemon, isActive
+                ) {
+                  // Mirrors upstream PS battle-tooltips.ts:919 and :1069
+                  if (clientPokemon && !this.battle.atQueueEnd) serverPokemon = null;
+                  const parts = ['<h2>' + clientPokemon.speciesForme + '</h2>'];
+                  if (serverPokemon) {
+                    parts.push(
+                      '<p class="hp">' + serverPokemon.hp + '/' + serverPokemon.maxhp + '</p>'
+                    );
+                    parts.push('<p class="ability">' + (serverPokemon.ability || '') + '</p>');
+                    parts.push('<p class="item">' + (serverPokemon.item || '') + '</p>');
+                    parts.push(
+                      '<p class="stats">' +
+                      serverPokemon.stats.spa + '/' + serverPokemon.stats.spe +
+                      '</p>'
+                    );
+                  } else {
+                    parts.push('<p class="range">Spe-range</p>');
+                  }
+                  if (serverPokemon && !isActive && serverPokemon.moves) {
+                    parts.push(
+                      '<p class="bench-moves">' + serverPokemon.moves.join(',') + '</p>'
+                    );
+                  } else if (clientPokemon && clientPokemon.moveTrack.length) {
+                    parts.push(
+                      '<p class="track-moves">' +
+                      clientPokemon.moveTrack.map(r => r[0]).join(',') +
+                      '</p>'
+                    );
+                  }
+                  return parts.join('');
+                };
+                window.BattleSound = { setMute() {} };
+                window.Battle = class {
+                  constructor(opts) {
+                    this.stepQueue = opts.log.slice();
+                    this.paused = Boolean(opts.paused);
+                    this.started = true;
+                    this.ended = false;
+                    this.atQueueEnd = false;
+                    this.seeking = null;
+                    this.turn = 3;
+                    this.gen = 9;
+                    this.tier = '[Gen 9] Random Battle';
+                    this.gameType = 'singles';
+                    this.dex = dexObj;
+                    this.p1 = {sideid: 'p1', n: 0};
+                    this.p2 = {sideid: 'p2', n: 1};
+                    this.mySide = this.p1;
+                    this.myPokemon = null;
+                    this.scene = { updateAcceleration() {} };
+                    window.__stubBattle = this;
+                  }
+                  parseDetails(name, ident, details, out) {
+                    const parts = String(details || '').split(',').map(s => s.trim());
+                    out.name = name || parts[0];
+                    out.speciesForme = parts[0] || '';
+                    const lvl = parts.find(p => p.startsWith('L'));
+                    out.level = lvl ? Number(lvl.slice(1)) : 100;
+                    return out;
+                  }
+                  parseHealth(cond, out) {
+                    const [hpStr, maxStr] = String(cond || '').split('/');
+                    out.hp = Number(hpStr) || 0;
+                    out.maxhp = Number(maxStr) || 0;
+                    return out;
+                  }
+                  subscribe() {}
+                  setViewpoint(side) { this.mySide = side === 'p2' ? this.p2 : this.p1; }
+                  reset() { this.myPokemon = null; }
+                  seekBy() { this.reset(); }
+                  seekTurn() { this.reset(); }
+                  setMute() {}
+                  add() {}
+                  pause() {}
+                  play() {}
+                  destroy() {}
+                };
+              `,
+            });
+            return;
+          }
+          await route.fulfill({
+            status: 200,
+            contentType: url.includes('.css') ? 'text/css' : 'application/javascript',
+            body: '',
+          });
+        });
+
+        await page.goto(`${baseUrl}/arena/`, {waitUntil: 'domcontentloaded'});
+        await page.evaluate(() => new Promise<void>((resolve, reject) => {
+          const iframe = document.createElement('iframe');
+          iframe.id = 'persp-viewer';
+          iframe.src = '/arena/viewer/';
+          iframe.setAttribute('sandbox', 'allow-scripts');
+          document.body.appendChild(iframe);
+          const timer = setTimeout(() => reject(new Error('Perspective viewer timed out')), 8000);
+          const onMsg = (ev: MessageEvent) => {
+            if (ev.source !== iframe.contentWindow) return;
+            const data = ev.data as {type?: string; format?: string};
+            if (data?.type === 'ready') {
+              iframe.contentWindow!.postMessage({
+                type: 'load',
+                lines: [
+                  '|gametype|singles',
+                  '|gen|9',
+                  '|tier|[Gen 9] Random Battle',
+                  '|start',
+                  '|turn|3',
+                ],
+                p1Pokemon: [
+                  {
+                    ident: 'p1: Incineroar',
+                    details: 'Incineroar, L50, M',
+                    condition: '47/202',
+                    stats: {atk: 139, def: 120, spa: 90, spd: 136, spe: 86},
+                    moves: ['flareblitz', 'partingshot', 'fakeout', 'hiddenpowerice'],
+                    baseAbility: 'intimidate',
+                    ability: 'intimidate',
+                    item: 'sitrusberry',
+                  },
+                  {
+                    ident: 'p1: Charizard',
+                    details: 'Charizard, L100, M',
+                    condition: '297/297',
+                    stats: {atk: 183, def: 192, spa: 317, spd: 206, spe: 328},
+                    moves: ['flareblitz', 'knockoff'],
+                    baseAbility: 'blaze',
+                    ability: 'blaze',
+                    item: 'charizarditey',
+                    evs: {spa: 252, spe: 252},
+                    ivs: {hp: 31, atk: 31, def: 31, spa: 31, spd: 31, spe: 31},
+                    nature: 'Timid',
+                  },
+                ],
+                p2Pokemon: [
+                  {
+                    ident: 'p2: Milotic',
+                    details: 'Milotic, L83, F',
+                    condition: '293/293',
+                    stats: {atk: 147, def: 179, spa: 214, spd: 256, spe: 182},
+                    moves: ['scald', 'recover', 'icebeam', 'haze'],
+                    baseAbility: 'competitive',
+                    ability: 'competitive',
+                    item: 'leftovers',
+                  },
+                ],
+                live: true,
+                side: 'p1',
+              }, '*');
+            } else if (data?.type === 'randbats' && data.format === 'gen9randombattle') {
+              fetch('/arena/viewer/randbats/' + data.format + '.json')
+                .then(r => r.json())
+                .then(payload => {
+                  iframe.contentWindow!.postMessage(
+                    {type: 'randbats', format: data.format, data: payload},
+                    '*'
+                  );
+                  // Simulate live append where Incineroar's Sitrus Berry was eaten later.
+                  iframe.contentWindow!.postMessage({
+                    type: 'append',
+                    lines: ['|turn|4'],
+                    p1Pokemon: [
+                      {
+                        ident: 'p1: Incineroar',
+                        details: 'Incineroar, L50, M',
+                        condition: '100/202',
+                        stats: {atk: 139, def: 120, spa: 90, spd: 136, spe: 86},
+                        moves: ['flareblitz', 'partingshot', 'fakeout', 'hiddenpowerice'],
+                        baseAbility: 'intimidate',
+                        ability: 'intimidate',
+                        item: '',
+                      },
+                      {
+                        ident: 'p1: Charizard',
+                        details: 'Charizard, L100, M',
+                        condition: '297/297',
+                        stats: {atk: 183, def: 192, spa: 317, spd: 206, spe: 328},
+                        moves: ['flareblitz', 'knockoff'],
+                        baseAbility: 'blaze',
+                        ability: 'blaze',
+                        item: 'charizarditey',
+                        evs: {spa: 252, spe: 252},
+                        ivs: {hp: 31, atk: 31, def: 31, spa: 31, spd: 31, spe: 31},
+                        nature: 'Timid',
+                      },
+                    ],
+                  }, '*');
+                  window.removeEventListener('message', onMsg);
+                  clearTimeout(timer);
+                  resolve();
+                })
+                .catch(reject);
+            }
+          };
+          window.addEventListener('message', onMsg);
+        }));
+
+        const frameHandle = await page.locator('#persp-viewer').elementHandle();
+        const frame = (await frameHandle.contentFrame())!;
+        await frame.waitForFunction(() => {
+          const w = window as unknown as {
+            BattleTooltips: new (b: unknown) => {
+              showPokemonTooltip: (c: unknown, s?: unknown, a?: boolean) => string;
+            };
+            __stubBattle: {p2: unknown};
+          };
+          const html = new w.BattleTooltips(w.__stubBattle).showPokemonTooltip(
+            {
+              speciesForme: 'Milotic',
+              level: 83,
+              side: w.__stubBattle.p2,
+              volatiles: {},
+              moveTrack: [],
+            },
+            null,
+            true
+          );
+          return html.includes('randbats-tooltip');
+        });
+
+        const res = await frame.evaluate(() => {
+          const w = window as unknown as {
+            BattleTooltips: new (b: unknown) => {
+              showPokemonTooltip: (c: unknown, s?: unknown, a?: boolean) => string;
+            };
+            __stubBattle: {
+              p1: unknown;
+              p2: unknown;
+              atQueueEnd: boolean;
+              myPokemon: unknown[] | null;
+            };
+          };
+          const b = w.__stubBattle;
+          const tooltips = new w.BattleTooltips(b);
+
+          // 1. Active P1 while atQueueEnd=false (mid-animation/scrubbed before berry eaten):
+          //    keeps exact turn HP (47/202), remembered initial item, exact stats, and all 4 moves.
+          b.atQueueEnd = false;
+          const p1ActiveScrubbed = tooltips.showPokemonTooltip(
+            {
+              ident: 'p1: Incineroar',
+              details: 'Incineroar, L50, M',
+              speciesForme: 'Incineroar',
+              level: 50,
+              hp: 47,
+              maxhp: 202,
+              side: b.p1,
+              volatiles: {},
+              moveTrack: [['Flare Blitz', 1], ['Hidden Power', 2]],
+            },
+            null,
+            true
+          );
+
+          // 2. Active P1 after berry was eaten (prevItem set): item cleared, no spoiler.
+          const p1ActiveAfterEat = tooltips.showPokemonTooltip(
+            {
+              ident: 'p1: Incineroar',
+              details: 'Incineroar, L50, M',
+              speciesForme: 'Incineroar',
+              level: 50,
+              hp: 100,
+              maxhp: 202,
+              item: '',
+              prevItem: 'Sitrus Berry',
+              side: b.p1,
+              volatiles: {},
+              moveTrack: [],
+            },
+            null,
+            true
+          );
+
+          // 3. Unswitched sidebar/bench P1 mon (ident='', hp=1000, maxhp=1000): uses real maxhp.
+          const p1BenchUnswitched = tooltips.showPokemonTooltip(
+            {
+              ident: '',
+              details: 'Charizard, L100, M',
+              speciesForme: 'Charizard',
+              level: 100,
+              hp: 1000,
+              maxhp: 1000,
+              side: b.p1,
+              volatiles: {},
+              moveTrack: [],
+            },
+            undefined,
+            false
+          );
+
+          // 4. Forme change (Mega Charizard Y): recomputes SpA (417) and Drought ability.
+          const p1MegaForme = tooltips.showPokemonTooltip(
+            {
+              ident: 'p1: Charizard',
+              details: 'Charizard-Mega-Y, L100, M',
+              speciesForme: 'Charizard-Mega-Y',
+              level: 100,
+              hp: 250,
+              maxhp: 297,
+              side: b.p1,
+              volatiles: {},
+              moveTrack: [],
+            },
+            null,
+            true
+          );
+
+          // 5. Opponent (P2 Milotic) while watching P1: partial info + randbats roles.
+          const p2AsOpponent = tooltips.showPokemonTooltip(
+            {
+              ident: 'p2: Milotic',
+              details: 'Milotic, L83, F',
+              speciesForme: 'Milotic',
+              level: 83,
+              hp: 100,
+              maxhp: 100,
+              side: b.p2,
+              volatiles: {},
+              moveTrack: [],
+            },
+            null,
+            true
+          );
+
+          // 6. Clicking previous preserves battle.myPokemon after reset().
+          (document.querySelector('button[data-action="previous"]') as HTMLButtonElement).click();
+          const myPokemonAfterSeek = Array.isArray(b.myPokemon) ? b.myPokemon.length : 0;
+
+          // 7. Switch sides to P2: now P2 Milotic has full exact set and NO randbats roles,
+          //    while P1 Incineroar drops to opponent-only partial view.
+          (document.querySelector('button[data-action="switch"]') as HTMLButtonElement).click();
+          const p2AsOwnSide = tooltips.showPokemonTooltip(
+            {
+              ident: 'p2: Milotic',
+              details: 'Milotic, L83, F',
+              speciesForme: 'Milotic',
+              level: 83,
+              hp: 293,
+              maxhp: 293,
+              side: b.p2,
+              volatiles: {},
+              moveTrack: [['Scald', 1]],
+            },
+            null,
+            true
+          );
+          const p1AsOpponent = tooltips.showPokemonTooltip(
+            {
+              ident: 'p1: Incineroar',
+              details: 'Incineroar, L50, M',
+              speciesForme: 'Incineroar',
+              level: 50,
+              hp: 23,
+              maxhp: 100,
+              side: b.p1,
+              volatiles: {},
+              moveTrack: [['Flare Blitz', 1]],
+            },
+            null,
+            true
+          );
+
+          return {
+            p1ActiveScrubbed,
+            p1ActiveAfterEat,
+            p1BenchUnswitched,
+            p1MegaForme,
+            p2AsOpponent,
+            myPokemonAfterSeek,
+            p2AsOwnSide,
+            p1AsOpponent,
+          };
+        });
+
+        // P1 active mid-animation/scrubbed: full HP, remembered item, exact stats, all 4 moves + PP
+        expect(res.p1ActiveScrubbed).toContain('<p class="hp">47/202</p>');
+        expect(res.p1ActiveScrubbed).toContain('<p class="item">sitrusberry</p>');
+        expect(res.p1ActiveScrubbed).toContain('<p class="stats">90/86</p>');
+        expect(res.p1ActiveScrubbed).toContain('Flare Blitz (1 used)');
+        expect(res.p1ActiveScrubbed).toContain('Parting Shot');
+        expect(res.p1ActiveScrubbed).toContain('Fake Out');
+        expect(res.p1ActiveScrubbed).toContain('Hidden Power Ice (2 used)');
+        expect(res.p1ActiveScrubbed).not.toContain('class="randbats-tooltip"');
+
+        // P1 after berry consumed: item is empty rather than re-showing initial item
+        expect(res.p1ActiveAfterEat).toContain('<p class="item"></p>');
+
+        // P1 unswitched bench: real max HP (297/297, never 1000/1000), item, stats, bench moves
+        expect(res.p1BenchUnswitched).toContain('<p class="hp">297/297</p>');
+        expect(res.p1BenchUnswitched).toContain('<p class="item">charizarditey</p>');
+        expect(res.p1BenchUnswitched).toContain('<p class="stats">317/328</p>');
+        expect(res.p1BenchUnswitched).toContain('<p class="bench-moves">flareblitz,knockoff</p>');
+
+        // P1 Mega Charizard Y: recomputes SpA (417) and single-ability Drought
+        expect(res.p1MegaForme).toContain('<p class="ability">Drought</p>');
+        expect(res.p1MegaForme).toContain('<p class="stats">417/328</p>');
+
+        // Opponent P2 while watching P1: partial range + randbats roles
+        expect(res.p2AsOpponent).toContain('<p class="range">Spe-range</p>');
+        expect(res.p2AsOpponent).toContain('class="randbats-tooltip"');
+
+        // Seek preserves myPokemon
+        expect(res.myPokemonAfterSeek).toBe(2);
+
+        // After switching sides to P2: P2 gets full details and no randbats roles, P1 gets range
+        expect(res.p2AsOwnSide).toContain('<p class="hp">293/293</p>');
+        expect(res.p2AsOwnSide).toContain('<p class="item">leftovers</p>');
+        expect(res.p2AsOwnSide).toContain('Scald (1 used)');
+        expect(res.p2AsOwnSide).toContain('Recover');
+        expect(res.p2AsOwnSide).toContain('Ice Beam');
+        expect(res.p2AsOwnSide).toContain('Haze');
+        expect(res.p2AsOwnSide).not.toContain('class="randbats-tooltip"');
+        expect(res.p1AsOpponent).toContain('<p class="range">Spe-range</p>');
+        expect(res.p1AsOpponent).not.toContain('Parting Shot');
+
+        await ctx.close();
+      } finally {
+        if (browser) await browser.close();
+        if (server) {
+          server.closeAllConnections();
+          if (server.listening) {
+            await new Promise<void>(resolve => server!.close(() => resolve()));
+          }
+        }
+        fs.rmSync(tmpDir, {recursive: true, force: true});
+      }
+    }, 30_000);
 
   test('renders disambiguated versions on profile self-matches across #ver-select', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-e2e-self-'));

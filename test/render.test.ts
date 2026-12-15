@@ -1687,8 +1687,8 @@ describe('tournament SSR views', () => {
     );
     expect(viewerHtml).toContain('.trainersprite');
     expect(viewerHtml).toContain('play.pokemonshowdown.com');
-    expect(viewerHtml).toContain('const ownPokemon = requested => {');
-    expect(viewerHtml).toContain('list.map(ownPokemon)');
+    expect(viewerHtml).toContain('const ownPokemon = (requested, side) => {');
+    expect(viewerHtml).toContain('installViewerTooltips()');
     expect(viewerHtml).toContain('battle.setViewpoint(currentSide)');
     expect(viewerHtml).toContain('state: playbackState()');
     expect(viewerHtml).toContain('class="icon-play"');
@@ -1714,7 +1714,7 @@ describe('tournament SSR views', () => {
     expect(metaCsp).not.toContain('frame-ancestors');
     expect(metaCsp).not.toContain('sandbox');
     expect(viewerHtml).toContain('<link rel="preconnect" href="https://play.pokemonshowdown.com">');
-    expect(viewerHtml).toContain('installRandbatsTooltips');
+    expect(viewerHtml).toContain('renderActiveMoveList');
     expect(viewerHtml).toContain('.randbats-tooltip');
     expect(viewerHtml).not.toContain('pkmn.github.io');
     expect(viewerHtml).not.toContain('data.pkmn.cc');

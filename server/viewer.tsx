@@ -112,6 +112,8 @@ const VIEWER_SCRIPT = `
     let controlsBound = false;
     let sideLines = {p1: [], p2: []};
     let sidePokemon = {p1: null, p2: null};
+    let sideTeam = {p1: null, p2: null};
+    let sideInitialItems = {p1: Object.create(null), p2: Object.create(null)};
     let currentSide = 'p1';
 
     const escLog = str => String(str || '')
@@ -198,18 +200,56 @@ const VIEWER_SCRIPT = `
 
     const readable = line => !line.startsWith('|request|') && !line.startsWith('|ai|');
 
-    const ownPokemon = requested => {
+    const recordInitialItems = (side, list) => {
+      if (!Array.isArray(list)) return;
+      const items = sideInitialItems[side];
+      for (const mon of list) {
+        if (!mon || typeof mon !== 'object') continue;
+        if (
+          typeof mon.ident === 'string' &&
+          mon.ident &&
+          typeof mon.item === 'string' &&
+          mon.item
+        ) {
+          if (!items[mon.ident]) items[mon.ident] = mon.item;
+        }
+      }
+    };
+
+    const ownPokemon = (requested, side) => {
       const pokemon = {...requested};
-      const name = pokemon.ident.slice(pokemon.ident.indexOf(':') + 1).trim();
-      battle.parseDetails(name, pokemon.ident, pokemon.details, pokemon);
-      battle.parseHealth(pokemon.condition, pokemon);
+      const ident = typeof pokemon.ident === 'string' ? pokemon.ident : '';
+      const name = ident.slice(ident.indexOf(':') + 1).trim();
+      if (
+        battle &&
+        typeof battle.parseDetails === 'function' &&
+        typeof pokemon.details === 'string'
+      ) {
+        battle.parseDetails(name, ident, pokemon.details, pokemon);
+      }
+      if (
+        battle &&
+        typeof battle.parseHealth === 'function' &&
+        typeof pokemon.condition === 'string'
+      ) {
+        battle.parseHealth(pokemon.condition, pokemon);
+      }
+      const remembered = side && ident ? sideInitialItems[side][ident] : '';
+      pokemon.initialItem = pokemon.item || remembered || '';
       return pokemon;
     };
 
     const applyTeam = () => {
       if (!battle) return;
-      const list = sidePokemon[currentSide];
-      battle.myPokemon = Array.isArray(list) ? list.map(ownPokemon) : null;
+      sideTeam = {
+        p1: Array.isArray(sidePokemon.p1)
+          ? sidePokemon.p1.map(mon => ownPokemon(mon, 'p1'))
+          : null,
+        p2: Array.isArray(sidePokemon.p2)
+          ? sidePokemon.p2.map(mon => ownPokemon(mon, 'p2'))
+          : null,
+      };
+      battle.myPokemon = sideTeam[currentSide] ? sideTeam[currentSide].slice() : null;
     };
 
     const notifyApp = msg => {
@@ -411,17 +451,272 @@ const VIEWER_SCRIPT = `
       return buf;
     };
 
-    // Ported from pkmn/randbats/extension/index.js using arena-bundled stats JSON instead of
-    // live upstream feeds so tooltips stay pinned to the exact arena @pkmn/sim ruleset.
-    const installRandbatsTooltips = () => {
+    const applyNature = (val, stat, nature) => {
+      if (!nature) return val;
+      if (nature.plus === stat) return tr((((val * 110) >>> 0) % 65536) / 100);
+      if (nature.minus === stat) return tr((((val * 90) >>> 0) % 65536) / 100);
+      return val;
+    };
+
+    const calcFormeStats = (battleInstance, formeName, entry, level) => {
+      if (!entry || !entry.evs || !window.Dex) return entry && entry.stats;
+      const dex = battleInstance && battleInstance.dex ? battleInstance.dex : window.Dex;
+      if (!dex || !dex.species) return entry.stats;
+      const species = dex.species.get(formeName);
+      if (!species || !species.exists || !species.baseStats) return entry.stats;
+      const rawFormat = window.toID ? window.toID(battleInstance && battleInstance.tier) : '';
+      const gen = (battleInstance && battleInstance.gen) || Number(rawFormat.charAt(3)) || 9;
+      const champions = rawFormat.includes('champions');
+      const letsgo = rawFormat.includes('letsgo');
+      const ctx = {gen, letsgo, champions};
+      const defaultIv = gen < 3 ? 30 : 31;
+      const defaultEv = gen < 3 ? 252 : 0;
+      const nature = gen >= 3 && entry.nature && dex.natures
+        ? dex.natures.get(entry.nature)
+        : null;
+      const out = {};
+      for (const stat of ['atk', 'def', 'spa', 'spd', 'spe']) {
+        const iv = champions
+          ? 31
+          : (entry.ivs && entry.ivs[stat] !== undefined ? entry.ivs[stat] : defaultIv);
+        const ev = entry.evs[stat] !== undefined ? entry.evs[stat] : defaultEv;
+        const baseVal = calcRandbatsStat(ctx, stat, species.baseStats[stat], iv, ev, level);
+        out[stat] = gen >= 3 ? applyNature(baseVal, stat, nature) : baseVal;
+      }
+      return out;
+    };
+
+    const findSideTeamEntry = (battleInstance, clientPokemon, sideid) => {
+      const list = sideTeam[sideid];
+      if (!Array.isArray(list) || list.length === 0 || !clientPokemon) return null;
+      if (clientPokemon.ident && clientPokemon.details) {
+        for (const entry of list) {
+          if (entry.ident === clientPokemon.ident && entry.details === clientPokemon.details) {
+            return entry;
+          }
+        }
+      }
+      if (clientPokemon.ident) {
+        for (const entry of list) {
+          if (entry.ident === clientPokemon.ident) return entry;
+        }
+      }
+      if (clientPokemon.details) {
+        for (const entry of list) {
+          if (entry.details === clientPokemon.details) return entry;
+        }
+      }
+      const toId = window.toID;
+      if (toId && clientPokemon.speciesForme) {
+        const targetId = toId(clientPokemon.speciesForme);
+        for (const entry of list) {
+          if (entry.speciesForme && toId(entry.speciesForme) === targetId) return entry;
+        }
+        const dex = battleInstance && battleInstance.dex ? battleInstance.dex : window.Dex;
+        if (dex && dex.species) {
+          const targetBase = toId(dex.species.get(clientPokemon.speciesForme).baseSpecies);
+          if (targetBase) {
+            for (const entry of list) {
+              if (!entry.speciesForme) continue;
+              const entryBase = toId(dex.species.get(entry.speciesForme).baseSpecies);
+              if (entryBase === targetBase) return entry;
+            }
+          }
+        }
+      }
+      return null;
+    };
+
+    const buildTurnServerPokemon = (battleInstance, clientPokemon, entry) => {
+      const resolved = {...entry};
+      const dex = battleInstance && battleInstance.dex ? battleInstance.dex : window.Dex;
+      const curForme =
+        (clientPokemon.volatiles && clientPokemon.volatiles.formechange)
+          ? clientPokemon.volatiles.formechange[1]
+          : (clientPokemon.speciesForme || entry.speciesForme || '');
+      if (curForme) resolved.speciesForme = curForme;
+
+      const knownMax = typeof entry.maxhp === 'number' && entry.maxhp > 0 ? entry.maxhp : 0;
+      const hasRealHp = Boolean(
+        clientPokemon.ident &&
+        clientPokemon.maxhp &&
+        clientPokemon.maxhp !== 100 &&
+        clientPokemon.maxhp !== 48
+      );
+      if (clientPokemon.fainted) {
+        resolved.hp = 0;
+        resolved.maxhp = hasRealHp ? clientPokemon.maxhp : (knownMax || clientPokemon.maxhp || 100);
+        resolved.fainted = true;
+      } else if (hasRealHp) {
+        resolved.hp = clientPokemon.hp;
+        resolved.maxhp = clientPokemon.maxhp;
+        resolved.fainted = false;
+      } else if (knownMax) {
+        if (!clientPokemon.ident || !clientPokemon.maxhp) {
+          resolved.hp = knownMax;
+        } else {
+          const curHp = typeof clientPokemon.hp === 'number'
+            ? clientPokemon.hp
+            : clientPokemon.maxhp;
+          resolved.hp = Math.round((curHp * knownMax) / clientPokemon.maxhp);
+        }
+        resolved.maxhp = knownMax;
+        resolved.fainted = false;
+      }
+      resolved.status = clientPokemon.status || '';
+      resolved.terastallized = clientPokemon.terastallized || '';
+      if (clientPokemon.terastallized) {
+        resolved.teraType = clientPokemon.terastallized;
+      }
+
+      if (clientPokemon.item) {
+        resolved.item = clientPokemon.item;
+      } else if (clientPokemon.prevItem) {
+        resolved.item = '';
+      } else {
+        resolved.item = entry.initialItem || entry.item || '';
+      }
+
+      const baseAbility = entry.baseAbility || entry.ability || '';
+      resolved.baseAbility = baseAbility;
+      let ability = clientPokemon.ability || '';
+      if (
+        !ability &&
+        curForme &&
+        entry.speciesForme &&
+        window.toID &&
+        window.toID(curForme) !== window.toID(entry.speciesForme) &&
+        dex &&
+        dex.species
+      ) {
+        const formeSpecies = dex.species.get(curForme);
+        if (formeSpecies && formeSpecies.abilities) {
+          const vals = Object.values(formeSpecies.abilities);
+          if (vals.length === 1 && vals[0]) ability = vals[0];
+        }
+      }
+      resolved.ability = ability || baseAbility;
+
+      if (
+        curForme &&
+        entry.speciesForme &&
+        entry.evs &&
+        window.toID &&
+        window.toID(curForme) !== window.toID(entry.speciesForme)
+      ) {
+        resolved.stats = calcFormeStats(
+          battleInstance,
+          curForme,
+          entry,
+          clientPokemon.level || entry.level || 100
+        );
+      }
+      return resolved;
+    };
+
+    const renderActiveMoveList = (tooltips, serverPokemon, moveTrack) => {
+      const dex = tooltips.battle && tooltips.battle.dex ? tooltips.battle.dex : window.Dex;
+      const matched = new Set();
+      let buf = '<p class="tooltip-section">';
+      for (const moveid of serverPokemon.moves) {
+        const move = dex && dex.moves ? dex.moves.get(moveid) : null;
+        const moveName = move && move.name ? move.name : String(moveid);
+        let line = '&#8226; ' + escLog(moveName);
+        if (Array.isArray(moveTrack)) {
+          for (let i = 0; i < moveTrack.length; i++) {
+            const row = moveTrack[i];
+            if (!row) continue;
+            const isHiddenPowerMatch =
+              moveName.startsWith('Hidden Power ') && row[0] === 'Hidden Power';
+            if (row[0] === moveName || isHiddenPowerMatch) {
+              matched.add(i);
+              if (typeof tooltips.getPPUseText === 'function') {
+                line = tooltips.getPPUseText([moveName, row[1]], true);
+              }
+              break;
+            }
+          }
+        }
+        buf += line + '<br />';
+      }
+      if (Array.isArray(moveTrack)) {
+        for (let i = 0; i < moveTrack.length; i++) {
+          if (matched.has(i) || !moveTrack[i]) continue;
+          if (typeof tooltips.getPPUseText === 'function') {
+            buf += tooltips.getPPUseText(moveTrack[i]) + '<br />';
+          } else {
+            buf += '&#8226; ' + escLog(moveTrack[i][0]) + '<br />';
+          }
+        }
+      }
+      buf += '</p>';
+      return buf;
+    };
+
+    // Enhances Showdown's tooltips in two ways:
+    // 1. For the currently watched side (battle.mySide), supplies turn-consistent serverPokemon
+    //    on both active and sidebar/bench Pokemon regardless of battle.atQueueEnd, and renders
+    //    all 4 moves on active Pokemon (Showdown hides active moves assuming move buttons exist).
+    // 2. For the opponent's side in Random Battles, appends possible roles ported from
+    //    pkmn/randbats/extension/index.js using arena-bundled stats JSON pinned to @pkmn/sim.
+    const installViewerTooltips = () => {
       const proto = window.BattleTooltips && window.BattleTooltips.prototype;
       if (!proto || typeof proto.showPokemonTooltip !== 'function') return;
       const originalTooltip = proto.showPokemonTooltip;
-      proto.showPokemonTooltip = function (clientPokemon) {
-        const original = originalTooltip.apply(this, arguments);
-        // Unlike Showdown's player client, our spectator viewer populates battle.myPokemon
-        // (serverPokemon) for the near active slot; render randbats tooltips on both sides.
-        if (!clientPokemon) return original;
+      proto.showPokemonTooltip = function (clientPokemon, serverPokemon, isActive, illusionIndex) {
+        const isOwnSide = Boolean(
+          clientPokemon &&
+          clientPokemon.side &&
+          this.battle &&
+          clientPokemon.side === this.battle.mySide
+        );
+        let resolvedServer = null;
+        let fromSideTeam = false;
+        if (isOwnSide) {
+          const entry = findSideTeamEntry(this.battle, clientPokemon, clientPokemon.side.sideid);
+          if (entry) {
+            resolvedServer = buildTurnServerPokemon(this.battle, clientPokemon, entry);
+            fromSideTeam = true;
+          } else if (serverPokemon && this.battle.atQueueEnd) {
+            resolvedServer = serverPokemon;
+          }
+        } else if ((!clientPokemon || !clientPokemon.side) && serverPokemon) {
+          resolvedServer = serverPokemon;
+        }
+
+        const renderActiveMoves = Boolean(
+          isActive &&
+          clientPokemon &&
+          resolvedServer &&
+          Array.isArray(resolvedServer.moves) &&
+          resolvedServer.moves.length > 0 &&
+          !(clientPokemon.volatiles && clientPokemon.volatiles.transform)
+        );
+        const savedMoveTrack = renderActiveMoves ? clientPokemon.moveTrack : null;
+        const hadQueueEnd = this.battle ? this.battle.atQueueEnd : false;
+        let original;
+        try {
+          if (fromSideTeam && this.battle) this.battle.atQueueEnd = true;
+          if (renderActiveMoves) clientPokemon.moveTrack = [];
+          original = originalTooltip.call(
+            this,
+            clientPokemon,
+            resolvedServer,
+            isActive,
+            illusionIndex
+          );
+        } finally {
+          if (fromSideTeam && this.battle) this.battle.atQueueEnd = hadQueueEnd;
+          if (renderActiveMoves) clientPokemon.moveTrack = savedMoveTrack;
+        }
+
+        if (renderActiveMoves) {
+          original += renderActiveMoveList(this, resolvedServer, savedMoveTrack);
+        }
+
+        // Only append randbats role hints on the opponent's side; the watched side already has
+        // its exact stats, item, ability, Tera type, and moves.
+        if (!clientPokemon || isOwnSide || resolvedServer) return original;
 
         try {
           const rawFormat = window.toID(this.battle && this.battle.tier);
@@ -641,11 +936,20 @@ const VIEWER_SCRIPT = `
         battle.reset();
         applyTeam();
       },
-      previous: () => battle && battle.seekBy(-1),
-      next: () => battle && battle.seekBy(1),
+      previous: () => {
+        if (!battle) return;
+        battle.seekBy(-1);
+        applyTeam();
+      },
+      next: () => {
+        if (!battle) return;
+        battle.seekBy(1);
+        applyTeam();
+      },
       end: () => {
         if (!battle) return;
         battle.seekTurn(Infinity);
+        applyTeam();
         if (live && battle.paused && !(battle.ended && battle.atQueueEnd)) battle.play();
       },
       toggle: () => (isPlaying() ? battle.pause() : play()),
@@ -668,8 +972,8 @@ const VIEWER_SCRIPT = `
         const wasPaused = battle.paused;
         battle.reset();
         battle.setViewpoint(currentSide);
-        applyTeam();
         battle.seekTurn(turn);
+        applyTeam();
         if (!wasPaused && !(battle.ended && battle.atQueueEnd)) battle.play();
       },
       sound: () => {
@@ -782,6 +1086,7 @@ const VIEWER_SCRIPT = `
         render();
         return;
       }
+      sideInitialItems = {p1: Object.create(null), p2: Object.create(null)};
       sidePokemon = {
         p1: Array.isArray(msg.p1Pokemon)
           ? msg.p1Pokemon
@@ -790,6 +1095,8 @@ const VIEWER_SCRIPT = `
           ? msg.p2Pokemon
           : (currentSide === 'p2' && Array.isArray(msg.pokemon) ? msg.pokemon : null),
       };
+      recordInitialItems('p1', sidePokemon.p1);
+      recordInitialItems('p2', sidePokemon.p2);
       let hash = 0;
       for (const line of sideLines.p1) {
         for (let i = 0; i < line.length; i++) {
@@ -830,8 +1137,14 @@ const VIEWER_SCRIPT = `
         const addP2 = added.p2;
         sideLines.p1.push(...addP1);
         sideLines.p2.push(...addP2);
-        if (Array.isArray(msg.p1Pokemon)) sidePokemon.p1 = msg.p1Pokemon;
-        if (Array.isArray(msg.p2Pokemon)) sidePokemon.p2 = msg.p2Pokemon;
+        if (Array.isArray(msg.p1Pokemon)) {
+          sidePokemon.p1 = msg.p1Pokemon;
+          recordInitialItems('p1', sidePokemon.p1);
+        }
+        if (Array.isArray(msg.p2Pokemon)) {
+          sidePokemon.p2 = msg.p2Pokemon;
+          recordInitialItems('p2', sidePokemon.p2);
+        }
         if (offline) {
           renderOfflineLog(sideLines[currentSide]);
           if (sideLines[currentSide].length > 0) {
@@ -861,9 +1174,18 @@ const VIEWER_SCRIPT = `
         el.speed.value = msg.speed;
         applySpeed();
       } else if (msg.type === 'team' && battle) {
-        if (Array.isArray(msg.p1Pokemon)) sidePokemon.p1 = msg.p1Pokemon;
-        if (Array.isArray(msg.p2Pokemon)) sidePokemon.p2 = msg.p2Pokemon;
-        if (Array.isArray(msg.pokemon)) sidePokemon[currentSide] = msg.pokemon;
+        if (Array.isArray(msg.p1Pokemon)) {
+          sidePokemon.p1 = msg.p1Pokemon;
+          recordInitialItems('p1', sidePokemon.p1);
+        }
+        if (Array.isArray(msg.p2Pokemon)) {
+          sidePokemon.p2 = msg.p2Pokemon;
+          recordInitialItems('p2', sidePokemon.p2);
+        }
+        if (Array.isArray(msg.pokemon)) {
+          sidePokemon[currentSide] = msg.pokemon;
+          recordInitialItems(currentSide, sidePokemon[currentSide]);
+        }
         applyTeam();
       } else if (
         msg.type === 'seek' &&
@@ -874,10 +1196,10 @@ const VIEWER_SCRIPT = `
         const target = Math.max(0, Math.floor(msg.turn));
         if (target === 0) {
           battle.reset();
-          applyTeam();
         } else {
           battle.seekTurn(target);
         }
+        applyTeam();
         render();
       } else if (msg.type === 'seekEnd' && (battle || offline)) {
         if (offline) {
@@ -949,7 +1271,7 @@ const VIEWER_SCRIPT = `
       if (window.BattleScene && window.BattleScene.prototype) {
         window.BattleScene.prototype.preloadEffects = () => {};
       }
-      installRandbatsTooltips();
+      installViewerTooltips();
 
       showStatus('Waiting for battle…');
       notifyApp({type: 'ready'});
