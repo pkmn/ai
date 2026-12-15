@@ -1484,7 +1484,7 @@ export function buildReplayServerPokemon(
       ...(teraType ? {teraType} : {}),
       ...(set.evs ? {evs: set.evs} : {}),
       ...(set.ivs ? {ivs: set.ivs} : {}),
-      ...(dex.gen >= 3 && set.nature ? {nature: set.nature} : {}),
+      ...(nature?.exists ? {nature: nature.name} : {}),
     });
   }
 

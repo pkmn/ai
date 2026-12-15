@@ -3886,9 +3886,9 @@ describe('mock scenarios & E2E lifecycle', () => {
                   icebeam: {name: 'Ice Beam', pp: 10},
                   haze: {name: 'Haze', pp: 30},
                 };
-                const NATURES = {
-                  timid: {plus: 'spe', minus: 'atk'},
-                  careful: {plus: 'spd', minus: 'spa'},
+                window.BattleNatures = {
+                  Timid: {plus: 'spe', minus: 'atk'},
+                  Careful: {plus: 'spd', minus: 'spa'},
                 };
                 const dexObj = {
                   statNamesExceptHP: ['atk', 'def', 'spa', 'spd', 'spe'],
@@ -3898,7 +3898,6 @@ describe('mock scenarios & E2E lifecycle', () => {
                     abilities: {},
                   }},
                   moves: {get: m => MOVES[window.toID(m)] || {name: String(m || ''), pp: 10}},
-                  natures: {get: n => NATURES[window.toID(n)] || {}},
                 };
                 dexObj.forGen = () => dexObj;
                 window.Dex = dexObj;

@@ -471,8 +471,11 @@ const VIEWER_SCRIPT = `
       const ctx = {gen, letsgo, champions};
       const defaultIv = gen < 3 ? 30 : 31;
       const defaultEv = gen < 3 ? 252 : 0;
-      const nature = gen >= 3 && entry.nature && dex.natures
-        ? dex.natures.get(entry.nature)
+      const natureKey = gen >= 3 && entry.nature
+        ? entry.nature.charAt(0).toUpperCase() + entry.nature.slice(1).toLowerCase()
+        : '';
+      const nature = natureKey && window.BattleNatures
+        ? window.BattleNatures[natureKey] || null
         : null;
       const out = {};
       for (const stat of ['atk', 'def', 'spa', 'spd', 'spe']) {
