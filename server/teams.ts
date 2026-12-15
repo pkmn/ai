@@ -1464,7 +1464,19 @@ export function buildReplayServerPokemon(
     const moves = Array.isArray(set.moves)
       ? set.moves.filter((m): m is string => typeof m === 'string' && m.length > 0).map(m => {
         const id = toID(m);
-        if (id === 'hiddenpower' && set.hpType) return `hiddenpower${toID(set.hpType)}`;
+        if (id === 'hiddenpower') {
+          const hpType = set.hpType || (dex.gen >= 2 && dex.gen <= 7
+            ? dex.getHiddenPower({
+              hp: ivFor('hp'),
+              atk: ivFor('atk'),
+              def: ivFor('def'),
+              spa: ivFor('spa'),
+              spd: ivFor('spd'),
+              spe: ivFor('spe'),
+            }).type
+            : '');
+          if (hpType) return `hiddenpower${toID(hpType)}`;
+        }
         return id;
       })
       : [];

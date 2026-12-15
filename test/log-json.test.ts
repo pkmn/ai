@@ -170,6 +170,20 @@ describe('PS .log.json battle logs and inputLog replay', () => {
     expect(mons[0].moves).toContain('hiddenpowerice');
   });
 
+  test('buildReplayServerPokemon derives Hidden Power type from IVs when hpType is omitted', () => {
+    const mons = serverTeams.buildReplayServerPokemon('p1', [{
+      species: 'Zapdos',
+      item: 'Leftovers',
+      ability: 'Pressure',
+      moves: ['Thunderbolt', 'Hidden Power', 'Roar', 'Rest'],
+      nature: 'Modest',
+      evs: {hp: 252, spa: 252, spe: 4},
+      ivs: {hp: 31, atk: 30, def: 30, spa: 31, spd: 31, spe: 31},
+      level: 100,
+    }], 'gen3ou');
+    expect(mons[0].moves).toContain('hiddenpowerice');
+  });
+
   test('extractBattleLogLines extracts log lines from .log.json payloads', () => {
     const jsonStr = protocol.serializeBattleLogJson(
       protocol.buildBattleLogJson({
