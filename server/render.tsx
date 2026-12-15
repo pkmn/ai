@@ -3151,18 +3151,24 @@ export function register(app: polka.Polka, options: Options) {
       sendHtmlNotFound(res);
       return;
     }
+    let fallbackFormat: string;
     if (subdir === 'ladders') {
       const ladder = db.getLadder(rawId);
       if (!arena.isLadderPublic(ladder)) {
         sendHtmlNotFound(res);
         return;
       }
+      fallbackFormat = ladder?.format ?? '';
       if (ladder?.team === 'pools') {
         arena.promotePoolsLogs(publicDir, ladder.id);
       }
-    } else if (!db.getTournament(rawId)) {
-      sendHtmlNotFound(res);
-      return;
+    } else {
+      const tournament = db.getTournament(rawId);
+      if (!tournament) {
+        sendHtmlNotFound(res);
+        return;
+      }
+      fallbackFormat = tournament.format;
     }
     const logPath = path.join(publicDir, 'arena', subdir, rawId, rawFile);
     if (!fs.existsSync(logPath)) {
@@ -3174,9 +3180,7 @@ export function register(app: polka.Polka, options: Options) {
     if (side === 'both') {
       const parsed = arena.extractBattleLogPayload(rawText);
       const {p1Lines, p2Lines} = arena.extractPerspectiveLogs(parsed.lines);
-      const format = parsed.format ||
-        (subdir === 'ladders' ? db.getLadder(rawId)?.format : db.getTournament(rawId)?.format) ||
-        '';
+      const format = parsed.format || fallbackFormat;
       const p1Pokemon = parsed.p1team
         ? teams.buildReplayServerPokemon('p1', parsed.p1team, format)
         : undefined;
