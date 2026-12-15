@@ -27,7 +27,8 @@ and mechanics as of Dec 10th 2026
 played as *Open Team Sheets* Best-of-3 matches under standard rules. Matches are
 "bring-your-own-team" --- before each match, each agent writes `/utm <packed_team>` with any legal
 Reg M-D team as its first `stdout` line within the `60s` startup grace window (see
-[Protocol](/arena/rules/#Protocol)). Teams are fixed within a series but may vary across matches.
+[Protocol](/arena/rules/#Protocol)). Teams are fixed within each Best-of-3 match but may vary across
+matches.
 
 In Saturday's *Round-Robin qualifier*, every pair of entrants plays `G` Best-of-3 matches (`G / 2`
 per side with alternating P1 / P2 slots), scaled by final entrant count `N`. Every scheduled
@@ -55,9 +56,11 @@ Each entrant runs on a dedicated Google Cloud `g2-standard-16` Spot GPU VM (`1×
 
 Matches use Pokémon Showdown's VGC Timer (`420s` Your Time, `90s` Team Preview, `55s` Move Time with
 auto-choose on turn timeout) with [pondering](/glossary#pondering) enabled (`ARENA_PONDER=1`). Each
-series runs in a single sandboxed subprocess with persistent `$TMPDIR` scratch across games. Live
-tables, open team sheets, `/info` telemetry, and `.log.json` battle replays are broadcast publicly
-during play, with the full `.tar.zst` replay archive downloadable upon completion.
+Best-of-3 match runs in a fresh sandboxed subprocess with anonymized opponents (`Agent A` /
+`Agent B`): in-memory state and `$TMPDIR` scratch persist across Games 1–3 of that match, then are
+wiped cleanly between matches (no cross-match memory or opponent identity). Live tables, open team
+sheets, `/info` telemetry, and `.log.json` battle replays are broadcast publicly during play, with
+the full `.tar.zst` replay archive downloadable upon completion.
 
 ## Testing
 
