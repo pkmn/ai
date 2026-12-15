@@ -1427,9 +1427,11 @@ export function buildReplayServerPokemon(
     const nature = dex.gen >= 3 && set.nature ? dex.natures.get(set.nature) : undefined;
     const rawName = !set.name || set.name === set.species ? sp.baseSpecies : set.name;
     const ident = `${side}: ${rawName.slice(0, 20)}`;
-    const gender = set.gender === 'M' || set.gender === 'F'
-      ? set.gender
-      : (sp.gender === 'M' || sp.gender === 'F' ? sp.gender : '');
+    const gender = dex.gen >= 2
+      ? (set.gender === 'M' || set.gender === 'F'
+        ? set.gender
+        : (sp.gender === 'M' || sp.gender === 'F' ? sp.gender : ''))
+      : '';
     const details =
       `${sp.name}${level !== 100 ? `, L${level}` : ''}` +
       `${gender ? `, ${gender}` : ''}${set.shiny ? ', shiny' : ''}`;
@@ -1494,7 +1496,7 @@ export function buildReplayServerPokemon(
       ability,
       item,
       ...(teraType ? {teraType} : {}),
-      ...(set.evs ? {evs: set.evs} : {}),
+      evs: set.evs ?? {},
       ...(set.ivs ? {ivs: set.ivs} : {}),
       ...(nature?.exists ? {nature: nature.name} : {}),
     });

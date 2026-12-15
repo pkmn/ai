@@ -184,6 +184,24 @@ describe('PS .log.json battle logs and inputLog replay', () => {
     expect(mons[0].moves).toContain('hiddenpowerice');
   });
 
+  test('buildReplayServerPokemon omits gender in Gen 1 details', () => {
+    const mons = serverTeams.buildReplayServerPokemon('p1', [{
+      species: 'Tauros',
+      moves: ['Body Slam', 'Hyper Beam', 'Blizzard', 'Earthquake'],
+      level: 100,
+    }], 'gen1ou');
+    expect(mons[0].details).toBe('Tauros');
+  });
+
+  test('buildReplayServerPokemon includes empty evs map when set.evs is omitted', () => {
+    const mons = serverTeams.buildReplayServerPokemon('p1', [{
+      species: 'Charizard',
+      moves: ['Flamethrower'],
+      level: 50,
+    }], 'gen9championsvgc2026regmc');
+    expect(mons[0].evs).toEqual({});
+  });
+
   test('extractBattleLogLines extracts log lines from .log.json payloads', () => {
     const jsonStr = protocol.serializeBattleLogJson(
       protocol.buildBattleLogJson({
