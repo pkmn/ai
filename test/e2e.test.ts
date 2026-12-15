@@ -17,7 +17,7 @@ import * as discord from '../server/discord';
 import * as render from '../server/render';
 import * as survey from '../server/survey';
 import * as teams from '../server/teams';
-import * as tournaments from '../server/tournaments';
+import * as viewer from '../server/viewer';
 import {root} from '../static/util';
 import * as teamMetric from '../teams';
 import * as mock from '../tools/mock';
@@ -1493,7 +1493,7 @@ describe('mock scenarios & E2E lifecycle', () => {
         });
       }
 
-      tournaments.renderBattleViewerPage(viewPublicDir);
+      viewer.renderPage(viewPublicDir);
       const viewApp = polka();
       new auth.Auth({db: sseDb, config: E2E_AUTH}).register(viewApp);
       viewApp.use(createStaticHtmlMiddleware(render.PUBLIC_DIR));
@@ -3346,7 +3346,7 @@ describe('mock scenarios & E2E lifecycle', () => {
 
   test('/arena/viewer/ seekEnd fast-forwards live Battle without restarting ended', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-e2e-seek-'));
-    tournaments.renderBattleViewerPage(tmpDir);
+    viewer.renderPage(tmpDir);
     const viewerHtml = fs.readFileSync(path.join(tmpDir, 'arena', 'viewer', 'index.html'), 'utf8');
     const server = http.createServer((req, res) => {
       const pathname = new URL(req.url ?? '/', 'http://localhost').pathname;
@@ -3518,7 +3518,7 @@ describe('mock scenarios & E2E lifecycle', () => {
     let server: http.Server | undefined;
     let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
     try {
-      tournaments.renderBattleViewerPage(tmpDir);
+      viewer.renderPage(tmpDir);
       const viewerHtml = fs.readFileSync(
         path.join(tmpDir, 'arena', 'viewer', 'index.html'),
         'utf8'

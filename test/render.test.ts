@@ -19,6 +19,7 @@ import * as ratings from '../server/ratings';
 import * as render from '../server/render';
 import {formatPoolTeamLabel} from '../server/teams';
 import * as tournaments from '../server/tournaments';
+import * as viewer from '../server/viewer';
 import * as wiki from '../server/wiki';
 import {syncStaticLiveBanner} from '../static/build';
 import * as battlesUi from '../static/ui/battles';
@@ -251,7 +252,7 @@ async function startRenderHarness(opts: RenderHarnessOptions) {
     ? nowOpt
     : () => nowOpt ?? NOW;
 
-  if (opts.withViewer) tournaments.renderBattleViewerPage(opts.publicDir);
+  if (opts.withViewer) viewer.renderPage(opts.publicDir);
   if (opts.syncBanner) syncStaticLiveBanner(opts.publicDir, opts.db.getRunningTournament());
 
   const app = polka();
@@ -6325,7 +6326,7 @@ describe('JSON route parity & retired pool archives', () => {
 
   test('battle viewer strips |ai| lines while supporting turn sync / seek messages', () => {
     const viewerDir = path.join(tmpDir, 'viewer-check');
-    tournaments.renderBattleViewerPage(viewerDir);
+    viewer.renderPage(viewerDir);
     const html = fs.readFileSync(
       path.join(viewerDir, 'arena', 'viewer', 'index.html'),
       'utf8'

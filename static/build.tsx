@@ -12,7 +12,7 @@ import favicons from 'favicons';
 import * as site from 'site';
 
 import {ALL_SLOTS, DB_PATH, Database, parseArenaProjects} from '../db';
-import {renderBattleViewerPage} from '../server/tournaments';
+import * as viewer from '../server/viewer';
 
 import * as glossary from './glossary';
 import * as research from './research';
@@ -993,7 +993,7 @@ const build = async (rebuild?: boolean) => {
     renderer.create('glossary', glossary.page(STATIC));
     renderer.create('research', research.page(STATIC));
 
-    renderBattleViewerPage(PUBLIC);
+    viewer.renderPage(PUBLIC);
     const pruneArena = (dir: string, relDir: string) => {
       for (const entry of nodeFs.readdirSync(dir, {withFileTypes: true})) {
         const rel = relDir ? `${relDir}/${entry.name}` : entry.name;

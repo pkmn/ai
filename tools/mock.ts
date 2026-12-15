@@ -24,6 +24,7 @@ import * as ratings from '../server/ratings';
 import * as render from '../server/render';
 import * as teams from '../server/teams';
 import * as tournaments from '../server/tournaments';
+import {renderPage as renderViewerPage} from '../server/viewer';
 import * as wiki from '../server/wiki';
 import {syncStaticLiveBanner} from '../static/build';
 import {Project} from '../static/projects';
@@ -5188,7 +5189,7 @@ export class Runner {
   cmdRender(): arena.LiveDocument {
     const liveDoc = this.buildLiveDocument();
     if (this.publicDir) {
-      tournaments.renderBattleViewerPage(this.publicDir);
+      renderViewerPage(this.publicDir);
       syncStaticLiveBanner(this.publicDir, this.db.getRunningTournament());
     }
     return liveDoc;
