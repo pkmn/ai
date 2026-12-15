@@ -194,7 +194,7 @@ function getWorker(version: string): WorkerEntry {
           if (item.channel === 'omniscient') {
             if (item.p1Pokemon !== undefined) b.p1Pokemon = item.p1Pokemon;
             if (item.p2Pokemon !== undefined) b.p2Pokemon = item.p2Pokemon;
-            b.logLines.push(item.chunk);
+            if (item.chunk) b.logLines.push(...item.chunk.split('\n'));
           } else {
             if (item.waveId !== undefined) b.waveId = item.waveId;
             if (item.activeSides !== undefined && item.activeSides > 0) {

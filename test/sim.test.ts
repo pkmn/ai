@@ -4,6 +4,7 @@ import * as path from 'path';
 
 import {Database} from '../db';
 import {LADDERS_FILE, SIM_VERSION, parseLaddersYaml} from '../db/ladders';
+import * as protocol from '../server/protocol';
 import * as sim from '../server/sim';
 import * as teams from '../server/teams';
 import {root} from '../static/util';
@@ -504,6 +505,41 @@ describe('multi-version @pkmn/sim support', () => {
 
       expect(bothReadyAtNextTick).toBe(true);
     });
+
+  test('createBattle preserves |split| directives in live logs before battle end', async () => {
+    const battle = sim.createBattle();
+    let liveChunks = '';
+    let liveLogAtTurn1: string[] = [];
+    const watchOmni = (async () => {
+      for await (const chunk of battle.streams.omniscient) {
+        liveChunks += `${chunk}\n`;
+        if (chunk.includes('|turn|1')) {
+          liveLogAtTurn1 = battle.getLog().slice();
+          await battle.destroy();
+        }
+      }
+    })();
+    const drain = async (stream: AsyncIterable<string>) => {
+      for await (const chunk of stream) void chunk;
+    };
+
+    const start = JSON.stringify({formatid: 'gen9randombattle', seed: [1, 2, 3, 4]});
+    await battle.write(`>start ${start}`);
+    await battle.write(`>player p1 ${JSON.stringify({name: 'A'})}`);
+    await battle.write(`>player p2 ${JSON.stringify({name: 'B'})}`);
+    await Promise.all([watchOmni, drain(battle.streams.p1), drain(battle.streams.p2)]);
+
+    expect(liveChunks).toContain('|split|p1');
+    expect(liveChunks).toContain('|split|p2');
+    expect(liveLogAtTurn1).toContain('|split|p1');
+    expect(liveLogAtTurn1).toContain('|split|p2');
+
+    const {p1Lines, p2Lines} = protocol.extractPerspectiveLogs(liveLogAtTurn1);
+    expect(p1Lines.some(l => l.startsWith('|switch|p2a:') && l.endsWith('|100/100'))).toBe(true);
+    expect(p2Lines.some(l => l.startsWith('|switch|p1a:') && l.endsWith('|100/100'))).toBe(true);
+    expect(p1Lines.some(l => l.startsWith('|switch|p1a:') && !l.endsWith('|100/100'))).toBe(true);
+    expect(p2Lines.some(l => l.startsWith('|switch|p2a:') && !l.endsWith('|100/100'))).toBe(true);
+  });
 
   test('sampleSmokePair samples valid pair for custom sim version while skipping illegal files',
     async () => {

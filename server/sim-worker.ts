@@ -151,6 +151,7 @@ interface ActiveBattle {
   ended: boolean;
   waveId: number;
   lastRequests: [unknown, unknown];
+  sentLogIndex: number;
   pendingChunks: BattleChunk[];
   flushScheduled: boolean;
 }
@@ -187,6 +188,7 @@ function startBattle(battleId: string) {
     ended: false,
     waveId: 0,
     lastRequests: [undefined, undefined],
+    sentLogIndex: 0,
     pendingChunks: [],
     flushScheduled: false,
   };
@@ -208,11 +210,23 @@ function startBattle(battleId: string) {
     try {
       for await (const chunk of iterable) {
         if (channel === 'omniscient') {
-          const p1Pokemon = stream.battle?.sides[0]?.getRequestData().pokemon;
-          const p2Pokemon = stream.battle?.sides[1]?.getRequestData().pokemon;
+          // `streams.omniscient` is channel `-1`, which strips `|split|pN` directives and keeps
+          // only secret exact-HP lines for both sides. Read raw deltas from `stream.battle.log`
+          // instead so live spectator streams preserve `|split|pN` for per-side perspective logs.
+          const b = stream.battle;
+          let rawChunk = chunk;
+          if (b && b.log.length > active.sentLogIndex) {
+            const end = b.sentLogPos > active.sentLogIndex ? b.sentLogPos : b.log.length;
+            rawChunk = b.log.slice(active.sentLogIndex, end).join('\n');
+            active.sentLogIndex = end;
+          } else if (b && b.log.length > 0 && !chunk.includes('|error|')) {
+            continue;
+          }
+          const p1Pokemon = b?.sides[0]?.getRequestData().pokemon;
+          const p2Pokemon = b?.sides[1]?.getRequestData().pokemon;
           enqueueChunk({
             channel,
-            chunk,
+            chunk: rawChunk,
             p1Pokemon,
             p2Pokemon,
           });
