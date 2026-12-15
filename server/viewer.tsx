@@ -216,6 +216,11 @@ const VIEWER_SCRIPT = `
       }
     };
 
+    const setSidePokemon = (side, list) => {
+      sidePokemon[side] = Array.isArray(list) ? list : null;
+      recordInitialItems(side, sidePokemon[side]);
+    };
+
     const ownPokemon = (requested, side) => {
       const pokemon = {...requested};
       const ident = typeof pokemon.ident === 'string' ? pokemon.ident : '';
@@ -1090,16 +1095,14 @@ const VIEWER_SCRIPT = `
         return;
       }
       sideInitialItems = {p1: Object.create(null), p2: Object.create(null)};
-      sidePokemon = {
-        p1: Array.isArray(msg.p1Pokemon)
-          ? msg.p1Pokemon
-          : (currentSide === 'p1' && Array.isArray(msg.pokemon) ? msg.pokemon : null),
-        p2: Array.isArray(msg.p2Pokemon)
-          ? msg.p2Pokemon
-          : (currentSide === 'p2' && Array.isArray(msg.pokemon) ? msg.pokemon : null),
-      };
-      recordInitialItems('p1', sidePokemon.p1);
-      recordInitialItems('p2', sidePokemon.p2);
+      setSidePokemon(
+        'p1',
+        Array.isArray(msg.p1Pokemon) ? msg.p1Pokemon : (currentSide === 'p1' ? msg.pokemon : null)
+      );
+      setSidePokemon(
+        'p2',
+        Array.isArray(msg.p2Pokemon) ? msg.p2Pokemon : (currentSide === 'p2' ? msg.pokemon : null)
+      );
       let hash = 0;
       for (const line of sideLines.p1) {
         for (let i = 0; i < line.length; i++) {
@@ -1140,14 +1143,8 @@ const VIEWER_SCRIPT = `
         const addP2 = added.p2;
         sideLines.p1.push(...addP1);
         sideLines.p2.push(...addP2);
-        if (Array.isArray(msg.p1Pokemon)) {
-          sidePokemon.p1 = msg.p1Pokemon;
-          recordInitialItems('p1', sidePokemon.p1);
-        }
-        if (Array.isArray(msg.p2Pokemon)) {
-          sidePokemon.p2 = msg.p2Pokemon;
-          recordInitialItems('p2', sidePokemon.p2);
-        }
+        if (Array.isArray(msg.p1Pokemon)) setSidePokemon('p1', msg.p1Pokemon);
+        if (Array.isArray(msg.p2Pokemon)) setSidePokemon('p2', msg.p2Pokemon);
         if (offline) {
           renderOfflineLog(sideLines[currentSide]);
           if (sideLines[currentSide].length > 0) {
@@ -1177,18 +1174,9 @@ const VIEWER_SCRIPT = `
         el.speed.value = msg.speed;
         applySpeed();
       } else if (msg.type === 'team' && battle) {
-        if (Array.isArray(msg.p1Pokemon)) {
-          sidePokemon.p1 = msg.p1Pokemon;
-          recordInitialItems('p1', sidePokemon.p1);
-        }
-        if (Array.isArray(msg.p2Pokemon)) {
-          sidePokemon.p2 = msg.p2Pokemon;
-          recordInitialItems('p2', sidePokemon.p2);
-        }
-        if (Array.isArray(msg.pokemon)) {
-          sidePokemon[currentSide] = msg.pokemon;
-          recordInitialItems(currentSide, sidePokemon[currentSide]);
-        }
+        if (Array.isArray(msg.p1Pokemon)) setSidePokemon('p1', msg.p1Pokemon);
+        if (Array.isArray(msg.p2Pokemon)) setSidePokemon('p2', msg.p2Pokemon);
+        if (Array.isArray(msg.pokemon)) setSidePokemon(currentSide, msg.pokemon);
         applyTeam();
       } else if (
         msg.type === 'seek' &&
