@@ -509,19 +509,19 @@ const VIEWER_SCRIPT = `
           if (entry.details === clientPokemon.details) return entry;
         }
       }
-      const toId = window.toID;
-      if (toId && clientPokemon.speciesForme) {
-        const targetId = toId(clientPokemon.speciesForme);
+      const toID = window.toID;
+      if (toID && clientPokemon.speciesForme) {
+        const targetId = toID(clientPokemon.speciesForme);
         for (const entry of list) {
-          if (entry.speciesForme && toId(entry.speciesForme) === targetId) return entry;
+          if (entry.speciesForme && toID(entry.speciesForme) === targetId) return entry;
         }
         const dex = battleInstance && battleInstance.dex ? battleInstance.dex : window.Dex;
         if (dex && dex.species) {
-          const targetBase = toId(dex.species.get(clientPokemon.speciesForme).baseSpecies);
+          const targetBase = toID(dex.species.get(clientPokemon.speciesForme).baseSpecies);
           if (targetBase) {
             for (const entry of list) {
               if (!entry.speciesForme) continue;
-              const entryBase = toId(dex.species.get(entry.speciesForme).baseSpecies);
+              const entryBase = toID(dex.species.get(entry.speciesForme).baseSpecies);
               if (entryBase === targetBase) return entry;
             }
           }

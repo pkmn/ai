@@ -32,7 +32,7 @@ import * as matchmaking from './matchmaking';
 import * as profile from './profile';
 import * as ratings from './ratings';
 import * as stats from './stats';
-import * as teamMod from './teams';
+import * as teams from './teams';
 import * as tournaments from './tournaments';
 import type * as wiki from './wiki';
 
@@ -3178,10 +3178,10 @@ export function register(app: polka.Polka, options: Options) {
         (subdir === 'ladders' ? db.getLadder(rawId)?.format : db.getTournament(rawId)?.format) ||
         '';
       const p1Pokemon = parsed.p1team
-        ? teamMod.buildReplayServerPokemon('p1', parsed.p1team, format)
+        ? teams.buildReplayServerPokemon('p1', parsed.p1team, format)
         : undefined;
       const p2Pokemon = parsed.p2team
-        ? teamMod.buildReplayServerPokemon('p2', parsed.p2team, format)
+        ? teams.buildReplayServerPokemon('p2', parsed.p2team, format)
         : undefined;
       res.statusCode = 200;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
