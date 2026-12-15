@@ -161,6 +161,7 @@ export type TelemetryAuditSeverity = 'warn' | 'high';
 export interface TelemetryAuditFlag {
   versionId: number;
   slug: string;
+  name?: string;
   version: string;
   ladderId: string;
   severity: TelemetryAuditSeverity;

@@ -1257,6 +1257,43 @@ describe('/admin dashboard & API', () => {
     expect(html).not.toContain('1 flag');
     expect(html).toContain('telemetry anomaly');
     expect(html).toContain('title="flagged across 25 battles"');
+    expect(html).toContain(
+      '<a href="/projects/0-error/#gen1ou20261109" class="subtle">0 ERROR</a>'
+    );
+  });
+
+  test('falls back to audit flag slug when agent is not in DB', async () => {
+    const hbRes = await fetch(`${baseUrl}/api/arena/heartbeat`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${ARENA_SECRET}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        idle: true,
+        system: makeAuditArenaSys({
+          completedAt: now - 300,
+          gamesScanned: 410,
+          flags: [{
+            versionId: 99,
+            slug: 'ghost-agent',
+            version: '0.1.0',
+            ladderId: 'gen1ou20261109',
+            severity: 'warn',
+            summary: 'telemetry anomaly',
+            games: 12,
+          }],
+        }),
+      }),
+    });
+    expect(hbRes.status).toBe(200);
+
+    const html = await (await fetch(`${baseUrl}/admin/`, {
+      headers: {Cookie: cookieFor('scheibo')},
+    })).text();
+    expect(html).toContain(
+      '<a href="/projects/ghost-agent/#gen1ou20261109" class="subtle">ghost-agent</a>'
+    );
   });
 
   test('renders Pools row after Errors before Backups on pkmn.ai card', async () => {

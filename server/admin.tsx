@@ -1115,7 +1115,7 @@ function renderSystemCards(
                             `#${encodeURIComponent(flag.ladderId.toLowerCase())}`}
                           className='subtle'
                         >
-                          {flag.slug}
+                          {flag.name ?? flag.slug}
                         </a>{' '}
                         <code className='muted'>{flag.version}</code>
                       </td>
@@ -1500,6 +1500,23 @@ function collectSmokeQueue(
   );
   const queuedCount = pendingSubmissions.filter(p => !runningIds.has(p.versionId)).length;
   return {pendingSubmissions, runningSmokeTests, queuedCount};
+}
+
+function enrichArenaAuditNames(
+  arenaSys: system.ArenaSystemInfo | undefined,
+  database: db.Database
+): system.ArenaSystemInfo | undefined {
+  if (!arenaSys?.audit?.flags.length) return arenaSys;
+  return {
+    ...arenaSys,
+    audit: {
+      ...arenaSys.audit,
+      flags: arenaSys.audit.flags.map(flag => {
+        const name = database.getAgentBySlug(flag.slug)?.name ?? flag.name;
+        return name ? {...flag, name} : flag;
+      }),
+    },
+  };
 }
 
 function mergeVpsBackupGcs(
@@ -3562,9 +3579,10 @@ export function register(app: polka.Polka, options: Options): Handle {
         arenaFaults24h: db.getRecentFaultSummary(now),
         lastHeartbeatAt: arenaState?.lastHeartbeatAt,
       });
+    const arenaSys = enrichArenaAuditNames(arenaState?.arenaSystem, db);
     return {
-      vps: mergeVpsBackupGcs(vps, arenaState?.arenaSystem?.vpsBackup),
-      ...(arenaState?.arenaSystem ? {arena: arenaState.arenaSystem} : {}),
+      vps: mergeVpsBackupGcs(vps, arenaSys?.vpsBackup),
+      ...(arenaSys ? {arena: arenaSys} : {}),
       ...(arenaState?.lastHeartbeatAt !== undefined
         ? {lastHeartbeatAt: arenaState.lastHeartbeatAt}
         : {}),
