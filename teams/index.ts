@@ -152,7 +152,7 @@ export function getMegaSpeciesId(
  * Computes a single real stat at `level` (50 for VGC/Champions, 100 otherwise),
  * accounting for Champions EV scaling (`2 * ev - 1`) vs standard (`floor(ev / 4)`).
  */
-function calcStat(
+export function calcStat(
   gen: number,
   stat: StatID,
   base: number,

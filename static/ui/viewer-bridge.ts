@@ -19,7 +19,13 @@ interface ReplaySlotState {
   aiSeats?: {p1: ReplaySeatMeta; p2: ReplaySeatMeta};
   names?: {p1: string; p2: string};
   viewerReady?: boolean;
-  pending?: {lines: string[]; p1Lines?: string[]; p2Lines?: string[]};
+  pending?: {
+    lines: string[];
+    p1Lines?: string[];
+    p2Lines?: string[];
+    p1Pokemon?: unknown[];
+    p2Pokemon?: unknown[];
+  };
   loadedLogUrl?: string;
 }
 
@@ -179,6 +185,8 @@ export function installViewerMessageBridge(opts: ViewerBridgeOptions = {}): void
         lines: state.pending.lines,
         p1Lines: state.pending.p1Lines,
         p2Lines: state.pending.p2Lines,
+        p1Pokemon: state.pending.p1Pokemon,
+        p2Pokemon: state.pending.p2Pokemon,
         live: false,
         side: 'p1',
       });
@@ -308,21 +316,27 @@ export async function loadRowReplay(
     let lines: string[];
     let p1Lines: string[] | undefined;
     let p2Lines: string[] | undefined;
+    let p1Pokemon: unknown[] | undefined;
+    let p2Pokemon: unknown[] | undefined;
     if (ct.includes('application/json')) {
       const payload = await res.json() as {
         lines?: string[];
         p1Lines?: string[];
         p2Lines?: string[];
+        p1Pokemon?: unknown[];
+        p2Pokemon?: unknown[];
       };
       lines = Array.isArray(payload.lines) ? payload.lines : [];
       p1Lines = Array.isArray(payload.p1Lines) ? payload.p1Lines : undefined;
       p2Lines = Array.isArray(payload.p2Lines) ? payload.p2Lines : undefined;
+      p1Pokemon = Array.isArray(payload.p1Pokemon) ? payload.p1Pokemon : undefined;
+      p2Pokemon = Array.isArray(payload.p2Pokemon) ? payload.p2Pokemon : undefined;
     } else {
       const text = await res.text();
       lines = text.replace(/\n$/, '').split('\n');
     }
     if (state.loadedLogUrl !== logUrl) return;
-    state.pending = {lines, p1Lines, p2Lines};
+    state.pending = {lines, p1Lines, p2Lines, p1Pokemon, p2Pokemon};
     state.aiSeats = {
       p1: {name: isSingleGame ? p1Name : seat1, version: isSingleGame ? p1Ver : seat1Ver},
       p2: {name: isSingleGame ? p2Name : seat2, version: isSingleGame ? p2Ver : seat2Ver},
@@ -333,7 +347,16 @@ export async function loadRowReplay(
     renderReplayAiPanel(slot, 0);
     const frame = slot.querySelector<HTMLIFrameElement>('iframe.replay-viewer-frame');
     if (state.viewerReady && frame) {
-      postToFrame(frame, {type: 'load', lines, p1Lines, p2Lines, live: false, side: 'p1'});
+      postToFrame(frame, {
+        type: 'load',
+        lines,
+        p1Lines,
+        p2Lines,
+        p1Pokemon,
+        p2Pokemon,
+        live: false,
+        side: 'p1',
+      });
     }
   } catch {
     if (state.loadedLogUrl === logUrl) state.loadedLogUrl = undefined;

@@ -32,6 +32,7 @@ import * as matchmaking from './matchmaking';
 import * as profile from './profile';
 import * as ratings from './ratings';
 import * as stats from './stats';
+import * as teamMod from './teams';
 import * as tournaments from './tournaments';
 import type * as wiki from './wiki';
 
@@ -3171,12 +3172,27 @@ export function register(app: polka.Polka, options: Options) {
     const rawText = fs.readFileSync(logPath, 'utf8');
     const side = new URL(req.url ?? '/', 'http://localhost').searchParams.get('side');
     if (side === 'both') {
-      const lines = arena.extractBattleLogLines(rawText);
-      const {p1Lines, p2Lines} = arena.extractPerspectiveLogs(lines);
+      const parsed = arena.extractBattleLogPayload(rawText);
+      const {p1Lines, p2Lines} = arena.extractPerspectiveLogs(parsed.lines);
+      const format = parsed.format ||
+        (subdir === 'ladders' ? db.getLadder(rawId)?.format : db.getTournament(rawId)?.format) ||
+        '';
+      const p1Pokemon = parsed.p1team
+        ? teamMod.buildReplayServerPokemon('p1', parsed.p1team, format)
+        : undefined;
+      const p2Pokemon = parsed.p2team
+        ? teamMod.buildReplayServerPokemon('p2', parsed.p2team, format)
+        : undefined;
       res.statusCode = 200;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
       res.setHeader('Cache-Control', 'public, max-age=86400');
-      res.end(JSON.stringify({lines, p1Lines, p2Lines}));
+      res.end(JSON.stringify({
+        lines: parsed.lines,
+        p1Lines,
+        p2Lines,
+        ...(p1Pokemon?.length ? {p1Pokemon} : {}),
+        ...(p2Pokemon?.length ? {p2Pokemon} : {}),
+      }));
       return;
     }
     if (side === 'p1' || side === 'p2') {

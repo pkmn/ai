@@ -12,13 +12,18 @@ import {SLOTS} from '../db/ladders';
 import * as util from '../static/util';
 
 import {Auth} from './auth';
-import {PublicAgentInfo, extractBattleLogLines, extractPerspectiveLogs} from './protocol';
+import {
+  PublicAgentInfo,
+  extractBattleLogLines,
+  extractBattleLogPayload,
+  extractPerspectiveLogs,
+} from './protocol';
 import * as ratings from './ratings';
 import * as simOps from './sim-ops';
 import * as system from './system';
 import * as teams from './teams';
 
-export {extractBattleLogLines, extractPerspectiveLogs};
+export {extractBattleLogLines, extractBattleLogPayload, extractPerspectiveLogs};
 export type {PublicAgentInfo};
 
 const GITHUB_RELEASE_ASSET_API_RE = /^\/repos\/[^/]+\/[^/]+\/releases\/assets\/\d+$/;

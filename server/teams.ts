@@ -1379,6 +1379,118 @@ export async function validateCompetitorTeamsIncrementalForVersion(
 
 const PACKED_STAT_KEYS = ['hp', 'atk', 'def', 'spa', 'spd', 'spe'] as const;
 
+export interface ReplayServerPokemon {
+  ident: string;
+  details: string;
+  condition: string;
+  stats: {atk: number; def: number; spa: number; spd: number; spe: number};
+  moves: string[];
+  baseAbility: string;
+  ability: string;
+  item: string;
+  teraType?: string;
+  evs?: Partial<Record<'hp' | 'atk' | 'def' | 'spa' | 'spd' | 'spe', number>>;
+  ivs?: Partial<Record<'hp' | 'atk' | 'def' | 'spa' | 'spd' | 'spe', number>>;
+  nature?: string;
+}
+
+// Converts `.log.json` `p1team`/`p2team` (`PokemonSet[]`) into `@pkmn/sim` `ServerPokemon` entries
+// matching live `side.getRequestData().pokemon`, computing exact Gen 1–9 / Champions stats and
+// preserving `evs`/`ivs`/`nature` so the viewer can recompute stats across forme changes.
+export function buildReplayServerPokemon(
+  side: 'p1' | 'p2',
+  rawTeam: readonly unknown[],
+  format = 'gen9'
+): ReplayServerPokemon[] {
+  if (!Array.isArray(rawTeam) || rawTeam.length === 0) return [];
+  const dex = teams.getDex(format || 'gen9');
+  const isChamp = Boolean((dex as {modid?: string}).modid?.startsWith('champions'));
+  const defaultLevel = teams.defaultLevelForFormat(format || 'gen9');
+  const defaultIv = dex.gen < 3 ? 30 : 31;
+  const defaultEv = dex.gen < 3 ? 252 : 0;
+  const out: ReplayServerPokemon[] = [];
+
+  for (const raw of rawTeam) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+    const set = raw as Partial<PokemonSet> & {
+      teraType?: string;
+      hpType?: string;
+      adjustLevel?: number;
+    };
+    const speciesInput = set.species || set.name;
+    if (!speciesInput) continue;
+    const sp = dex.species.get(speciesInput);
+    if (!sp.exists) continue;
+
+    const rawLevel = Number(set.adjustLevel || set.level || defaultLevel);
+    const level = Number.isFinite(rawLevel) && rawLevel > 0 ? Math.floor(rawLevel) : defaultLevel;
+    const nature = dex.gen >= 3 && set.nature ? dex.natures.get(set.nature) : undefined;
+    const rawName = !set.name || set.name === set.species ? sp.baseSpecies : set.name;
+    const ident = `${side}: ${rawName.slice(0, 20)}`;
+    const gender = set.gender === 'M' || set.gender === 'F'
+      ? set.gender
+      : (sp.gender === 'M' || sp.gender === 'F' ? sp.gender : '');
+    const details =
+      `${sp.name}${level !== 100 ? `, L${level}` : ''}` +
+      `${gender ? `, ${gender}` : ''}${set.shiny ? ', shiny' : ''}`;
+
+    const ivFor = (st: (typeof PACKED_STAT_KEYS)[number]) =>
+      isChamp ? 31 : (set.ivs?.[st] ?? defaultIv);
+    const evFor = (st: (typeof PACKED_STAT_KEYS)[number]) =>
+      set.evs?.[st] ?? defaultEv;
+
+    const computedHp = teams.calcStat(
+      dex.gen, 'hp', sp.baseStats.hp, ivFor('hp'), evFor('hp'), level, undefined, isChamp
+    );
+    const maxhp = (sp as {maxHP?: number}).maxHP || computedHp;
+    const stats = {
+      atk: teams.calcStat(
+        dex.gen, 'atk', sp.baseStats.atk, ivFor('atk'), evFor('atk'), level, nature, isChamp
+      ),
+      def: teams.calcStat(
+        dex.gen, 'def', sp.baseStats.def, ivFor('def'), evFor('def'), level, nature, isChamp
+      ),
+      spa: teams.calcStat(
+        dex.gen, 'spa', sp.baseStats.spa, ivFor('spa'), evFor('spa'), level, nature, isChamp
+      ),
+      spd: teams.calcStat(
+        dex.gen, 'spd', sp.baseStats.spd, ivFor('spd'), evFor('spd'), level, nature, isChamp
+      ),
+      spe: teams.calcStat(
+        dex.gen, 'spe', sp.baseStats.spe, ivFor('spe'), evFor('spe'), level, nature, isChamp
+      ),
+    };
+
+    const moves = Array.isArray(set.moves)
+      ? set.moves.filter((m): m is string => typeof m === 'string' && m.length > 0).map(m => {
+        const id = toID(m);
+        if (id === 'hiddenpower' && set.hpType) return `hiddenpower${toID(set.hpType)}`;
+        return id;
+      })
+      : [];
+    const ability = dex.gen >= 3 && set.ability ? toID(set.ability) : '';
+    const item = dex.gen >= 2 && set.item ? toID(set.item) : '';
+    const teraType = dex.gen === 9 && !isChamp && set.teraType ? set.teraType : undefined;
+
+    out.push({
+      ident,
+      details,
+      condition: `${maxhp}/${maxhp}`,
+      stats,
+      moves,
+      baseAbility: ability,
+      ability,
+      item,
+      ...(teraType ? {teraType} : {}),
+      ...(set.evs ? {evs: set.evs} : {}),
+      ...(set.ivs ? {ivs: set.ivs} : {}),
+      ...(dex.gen >= 3 && set.nature ? {nature: set.nature} : {}),
+    });
+  }
+
+  return out;
+}
+
 export function humanizePackedTeam(packed: string, format = 'gen9'): string {
   if (!packed.trim()) return packed;
   const dex = teams.getDex(format);

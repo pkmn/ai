@@ -624,7 +624,28 @@ export function serializeBattleLogJson(log: BattleLogJson): string {
   return `${JSON.stringify(log)}\n`;
 }
 
+export interface ParsedBattleLog {
+  lines: string[];
+  format?: string;
+  p1team?: unknown[];
+  p2team?: unknown[];
+}
+
+export function extractBattleLogPayload(rawContent: string): ParsedBattleLog {
+  const parsed = JSON.parse(rawContent) as {
+    log?: unknown;
+    format?: unknown;
+    p1team?: unknown;
+    p2team?: unknown;
+  };
+  return {
+    lines: Array.isArray(parsed.log) ? parsed.log.map(line => String(line)) : [],
+    ...(typeof parsed.format === 'string' && parsed.format ? {format: parsed.format} : {}),
+    ...(Array.isArray(parsed.p1team) && parsed.p1team.length > 0 ? {p1team: parsed.p1team} : {}),
+    ...(Array.isArray(parsed.p2team) && parsed.p2team.length > 0 ? {p2team: parsed.p2team} : {}),
+  };
+}
+
 export function extractBattleLogLines(rawContent: string): string[] {
-  const parsed = JSON.parse(rawContent) as {log?: unknown};
-  return Array.isArray(parsed.log) ? parsed.log.map(line => String(line)) : [];
+  return extractBattleLogPayload(rawContent).lines;
 }

@@ -3815,6 +3815,26 @@ describe('JSON route parity & retired pool archives', () => {
           '|switch|p1a: Incineroar|Incineroar|100/100',
           '|win|Foul Play',
         ],
+        p1team: [{
+          species: 'Incineroar',
+          item: 'Safety Goggles',
+          ability: 'Intimidate',
+          moves: ['Flare Blitz', 'Parting Shot', 'Fake Out', 'Knock Off'],
+          nature: 'Careful',
+          evs: {hp: 32, atk: 4, def: 10, spd: 14, spe: 6},
+          level: 50,
+          gender: 'M',
+        }],
+        p2team: [{
+          species: 'Ninetales',
+          item: 'Choice Specs',
+          ability: 'Drought',
+          moves: ['Heat Wave', 'Solar Beam', 'Overheat', 'Protect'],
+          nature: 'Timid',
+          evs: {spa: 32, spe: 32, hp: 2},
+          level: 50,
+          gender: 'F',
+        }],
       }) + '\n',
       'utf8'
     );
@@ -3839,11 +3859,28 @@ describe('JSON route parity & retired pool archives', () => {
       expect(html).toContain(
         `data-g2-log="/arena/ladders/gen9championsvgc2026regmc/${vgcMatch.id}b.log.json"`
       );
-      const bothJson = await h.getJson<{lines: string[]; p1Lines: string[]; p2Lines: string[]}>(
+      const bothJson = await h.getJson<{
+        lines: string[];
+        p1Lines: string[];
+        p2Lines: string[];
+        p1Pokemon?: Array<{ident: string; item: string; moves: string[]; stats: {spe: number}}>;
+        p2Pokemon?: Array<{ident: string; item: string; moves: string[]; stats: {spe: number}}>;
+      }>(
         `/arena/ladders/gen9championsvgc2026regmc/${vgcMatch.id}a.log.json?side=both`
       );
       expect(bothJson.p1Lines).toContain('|switch|p1a: Incineroar|Incineroar|202/202');
       expect(bothJson.p2Lines).toContain('|switch|p1a: Incineroar|Incineroar|100/100');
+      expect(bothJson.p1Pokemon?.[0]).toMatchObject({
+        ident: 'p1: Incineroar',
+        item: 'safetygoggles',
+        moves: ['flareblitz', 'partingshot', 'fakeout', 'knockoff'],
+        stats: {spe: 86},
+      });
+      expect(bothJson.p2Pokemon?.[0]).toMatchObject({
+        ident: 'p2: Ninetales',
+        item: 'choicespecs',
+        moves: ['heatwave', 'solarbeam', 'overheat', 'protect'],
+      });
     } finally {
       await h.close();
     }
