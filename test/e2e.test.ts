@@ -2775,8 +2775,12 @@ describe('mock scenarios & E2E lifecycle', () => {
         );
         expect(new URL(livePage.url()).hash).toBe('#table=2');
         expect(await livePage.locator('#clock-name-p2').textContent()).toBe(eD.agentName);
-        expect(await livePage.locator('#clock-sub-p1').textContent()).toBe('thinking…');
-        expect(await livePage.locator('#clock-sub-p2').textContent()).toBe('thinking…');
+        expect(await livePage.locator('#clock-pill-p1').getAttribute('class')).toContain(
+          'thinking'
+        );
+        expect(await livePage.locator('#clock-pill-p2').getAttribute('class')).toContain(
+          'thinking'
+        );
 
         // Verify BOTH sides' timers decrement simultaneously via Playwright virtual clock!
         await livePage.clock.fastForward(1500);
@@ -2846,10 +2850,12 @@ describe('mock scenarios & E2E lifecycle', () => {
           lines: [],
         });
         await livePage.waitForFunction(
-          () => document.getElementById('clock-sub-p1')?.textContent === 'committed'
+          () => document.getElementById('clock-pill-p1')?.classList.contains('committed')
         );
         expect(await livePage.locator('#clock-p1').textContent()).toBe('02:10');
-        expect(await livePage.locator('#clock-sub-p2').textContent()).toBe('thinking…');
+        expect(await livePage.locator('#clock-pill-p2').getAttribute('class')).toContain(
+          'thinking'
+        );
         expect(await livePage.locator('#clock-p2').textContent()).not.toBe('02:08');
 
         // Append new protocol lines & clocks to Table 2 -> updates live clocks & Games row!

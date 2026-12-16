@@ -1894,9 +1894,10 @@ describe('tournament SSR views', () => {
     expect(tourney2Html).toContain('02:25');
     expect(tourney2Html).toContain('01:52');
     expect(tourney2Html).toContain('class="clock-pill committed" id="clock-pill-p1"');
-    expect(tourney2Html).toContain('id="clock-sub-p1">committed<');
+    expect(tourney2Html).toContain('(choice committed, waiting for opponent)');
     expect(tourney2Html).toContain('class="clock-pill thinking" id="clock-pill-p2"');
-    expect(tourney2Html).toContain('id="clock-sub-p2">thinking…<');
+    expect(tourney2Html).toContain('(currently thinking)');
+    expect(tourney2Html).not.toContain('clock-sub');
     expect(tourney2Html).toContain('src="/arena/viewer/"');
     expect(tourney2Html).toContain('sandbox="allow-scripts"');
     expect(tourney2Html).not.toContain('allow-same-origin');
@@ -1918,16 +1919,15 @@ describe('tournament SSR views', () => {
 
       const html = await h.getText('/arena/tournaments/2/');
       expect(html).toContain('class="clock-pill thinking" id="clock-pill-p1"');
-      expect(html).toContain('id="clock-sub-p1">thinking…<');
       expect(html).toContain('class="clock-pill thinking" id="clock-pill-p2"');
-      expect(html).toContain('id="clock-sub-p2">thinking…<');
-      expect(html).not.toContain('>committed<');
+      expect(html).not.toContain('class="clock-pill committed"');
+      expect(html).not.toContain('clock-sub');
     } finally {
       h.arenaHandle.setTournamentBroadcast(prev, '2');
     }
   });
 
-  test('renders turn increments on non-thinking completed table clocks', async () => {
+  test('renders turn increment tooltip on non-thinking completed table clocks', async () => {
     const prev = h.arenaHandle.getTournamentBroadcast('2');
     try {
       const next = structuredClone(prev!);
@@ -1940,9 +1940,10 @@ describe('tournament SSR views', () => {
       h.arenaHandle.setTournamentBroadcast(next);
 
       const html = await h.getText('/arena/tournaments/2/');
-      expect(html).toContain('id="clock-sub-p1">+10s/turn<');
-      expect(html).toContain('id="clock-sub-p2">+10s/turn<');
-      expect(html).not.toContain('>committed<');
+      expect(html).toContain('id="clock-pill-p1" title="145s remaining in 150s bank (+10s/turn)"');
+      expect(html).toContain('id="clock-pill-p2" title="112s remaining in 150s bank (+10s/turn)"');
+      expect(html).not.toContain('class="clock-pill committed"');
+      expect(html).not.toContain('clock-sub');
     } finally {
       h.arenaHandle.setTournamentBroadcast(prev, '2');
     }

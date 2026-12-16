@@ -399,11 +399,6 @@ export function renderClockSide(opts: {
   const incLabel = clock.incrementSeconds > 0
     ? `+${clock.incrementSeconds}s/turn`
     : `${maxTurnSeconds}s/turn`;
-  const subText = clock.thinking
-    ? 'thinking…'
-    : committed
-      ? 'committed'
-      : incLabel;
   const rem = Math.round(bankSeconds);
   const bankTip = `${rem}s remaining in ${startingBankSeconds}s bank`;
   const tip = clock.thinking
@@ -425,7 +420,6 @@ export function renderClockSide(opts: {
       {teamBtn}
       <span className={pillCls} id={`clock-pill-${slot}`} title={tip}>
         <span className={timeCls} id={`clock-${slot}`}>{formatClockMmSs(bankSeconds)}</span>
-        <span className='clock-sub' id={`clock-sub-${slot}`}>{subText}</span>
       </span>
     </div>
   );
