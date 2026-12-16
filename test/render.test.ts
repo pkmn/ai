@@ -9355,20 +9355,35 @@ describe('context-aware profile ladder deep links', () => {
           },
         },
       });
-      const sseBody = await h2.getText('/api/battles/stream?summary=1&once=1');
-      expect(sseBody).toContain('event: status\n');
-      const dataLine = sseBody.split('\n').find(line => line.startsWith('data: '));
-      expect(dataLine).toBeDefined();
-      const doc = JSON.parse(dataLine!.slice('data: '.length)) as arena.LiveStatusDocument;
-      expect(doc.live).toEqual({
-        matchId: 'gen1ou-0000105',
-        ladderId: rbyId,
-        slot: 'rby',
-        p1Name: 'Alpha',
-        p2Name: 'Beta',
-      });
-      expect(doc.ladders[rbyId]?.matches).toBeGreaterThan(0);
-      expect(h2.arenaHandle.getState().sseViewers.battles).toBe(0);
+      const abort = new AbortController();
+      const res = await fetch(`${h2.baseUrl}/api/battles/stream?summary=1`, {signal: abort.signal});
+      expect(res.status).toBe(200);
+      const reader = res.body!.getReader();
+      const decoder = new TextDecoder();
+      let sseBody = '';
+      try {
+        while (!sseBody.includes('\n\n')) {
+          const {done, value} = await reader.read();
+          if (done) break;
+          sseBody += decoder.decode(value, {stream: true});
+        }
+        expect(sseBody).toContain('event: status\n');
+        const dataLine = sseBody.split('\n').find(line => line.startsWith('data: '));
+        expect(dataLine).toBeDefined();
+        const doc = JSON.parse(dataLine!.slice('data: '.length)) as arena.LiveStatusDocument;
+        expect(doc.live).toEqual({
+          matchId: 'gen1ou-0000105',
+          ladderId: rbyId,
+          slot: 'rby',
+          p1Name: 'Alpha',
+          p2Name: 'Beta',
+        });
+        expect(doc.ladders[rbyId]?.matches).toBeGreaterThan(0);
+        expect(h2.arenaHandle.getState().sseViewers.battles).toBe(0);
+      } finally {
+        abort.abort();
+        await reader.cancel().catch(() => {});
+      }
     });
   });
 
