@@ -5444,7 +5444,10 @@ describe('JSON route parity & retired pool archives', () => {
 
   test('renders W-T-L breakdown tooltips across ladder and profile surfaces', async () => {
     expect(render.formatMatchRecordTooltip({ww: 80, wt: 20, split: 400, tl: 5, ll: 15})).toBe(
-      'W: 80 WW, 20 WT/TW · T: 400 WL/LW/TT · L: 15 LL, 5 TL/LT'
+      '520 matches (W: 80 WW, 20 WT/TW · T: 400 WL/LW/TT · L: 15 LL, 5 TL/LT)'
+    );
+    expect(render.formatMatchRecordTooltip({ww: 1, wt: 0, split: 0, tl: 0, ll: 0})).toBe(
+      '1 match (W: 1 WW, 0 WT/TW · T: 0 WL/LW/TT · L: 0 LL, 0 TL/LT)'
     );
     expect(
       render.perspectiveMatchCounts({ww: 8, wt: 2, split: 5, tl: 1, ll: 4}, false)
@@ -5494,19 +5497,19 @@ describe('JSON route parity & retired pool archives', () => {
 
     const h = await startRenderHarness({db: tipDb, publicDir: tmpPublic, now: ts + 60});
     try {
-      const fp1Tip = 'W: 2 WW, 2 WT/TW · T: 3 WL/LW/TT · L: 3 LL, 2 TL/LT';
-      const fp2Tip = 'W: 3 WW, 1 WT/TW · T: 1 WL/LW/TT · L: 1 LL, 0 TL/LT';
-      const fpAllTip = 'W: 5 WW, 3 WT/TW · T: 4 WL/LW/TT · L: 4 LL, 2 TL/LT';
-      const metaTip = 'W: 4 WW, 2 WT/TW · T: 4 WL/LW/TT · L: 5 LL, 3 TL/LT';
-      const metaVsFp2Tip = 'W: 1 WW, 0 WT/TW · T: 1 WL/LW/TT · L: 3 LL, 1 TL/LT';
+      const fp1Tip = '12 matches (W: 2 WW, 2 WT/TW · T: 3 WL/LW/TT · L: 3 LL, 2 TL/LT)';
+      const fp2Tip = '6 matches (W: 3 WW, 1 WT/TW · T: 1 WL/LW/TT · L: 1 LL, 0 TL/LT)';
+      const fpAllTip = '18 matches (W: 5 WW, 3 WT/TW · T: 4 WL/LW/TT · L: 4 LL, 2 TL/LT)';
+      const metaTip = '18 matches (W: 4 WW, 2 WT/TW · T: 4 WL/LW/TT · L: 5 LL, 3 TL/LT)';
+      const metaVsFp2Tip = '6 matches (W: 1 WW, 0 WT/TW · T: 1 WL/LW/TT · L: 3 LL, 1 TL/LT)';
 
       const ladderHtml = await h.getText('/arena/ladders/rby/');
       expect(ladderHtml).toContain(`title="${fp1Tip}">4–3–5</td>`);
       expect(ladderHtml).toContain(`title="${fp2Tip}">4–1–1</td>`);
       expect(ladderHtml).toContain(`title="${metaTip}">6–4–8</td>`);
-      // Matchups heatmap includes total matches + breakdown for both perspectives.
-      expect(ladderHtml).toContain(`title="6 matches · ${fp2Tip}`);
-      expect(ladderHtml).toContain(`title="6 matches · ${metaVsFp2Tip}`);
+      // Matchups heatmap includes total matches + breakdown (without duplicating total) + LOS.
+      expect(ladderHtml).toContain(`title="${fp2Tip} · LOS `);
+      expect(ladderHtml).toContain(`title="${metaVsFp2Tip} · LOS `);
 
       const fpHtml = await h.getText('/projects/foul-play/');
       // Summary card defaults to all versions summed across v1.0.0 + v2.0.0.

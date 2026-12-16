@@ -727,7 +727,8 @@ describe('account routes', () => {
         expect(preHtml).toContain('href="/projects/0-error/"');
         expect(preHtml).toContain('@scheibo');
         expect(preHtml).toContain(
-          'title="W: 115 WW, 3 WT/TW · T: 38 WL/LW/TT · L: 22 LL, 2 TL/LT">118–38–24</td>'
+          'title="180 matches (W: 115 WW, 3 WT/TW · T: 38 WL/LW/TT · L: 22 LL, 2 TL/LT)">' +
+          '118–38–24</td>'
         );
         expect(preHtml).toContain('Seatbelt EPERM');
         expect(preHtml).not.toContain('(DM sent)');

@@ -605,10 +605,12 @@ export function perspectiveMatchCounts(
 }
 
 export function formatMatchRecordTooltip(counts: MatchRecordCounts): string {
+  const total = counts.ww + counts.wt + counts.split + counts.tl + counts.ll;
   return (
+    `${total} ${total === 1 ? 'match' : 'matches'} (` +
     `W: ${counts.ww} WW, ${counts.wt} WT/TW · ` +
     `T: ${counts.split} WL/LW/TT · ` +
-    `L: ${counts.ll} LL, ${counts.tl} TL/LT`
+    `L: ${counts.ll} LL, ${counts.tl} TL/LT)`
   );
 }
 
@@ -1019,7 +1021,7 @@ function renderMatchupsSection(
       const losPart = pair.lowLos !== undefined
         ? ` · LOS ${((isLow ? pair.lowLos : 1 - pair.lowLos) * 100).toFixed(1)}%`
         : '';
-      const tip = `${total} matches · ${formatMatchRecordTooltip(counts)}${losPart}`;
+      const tip = `${formatMatchRecordTooltip(counts)}${losPart}`;
       return (
         <td className={cls || undefined} title={tip}>
           {scorePct > 50 ? <strong>{scoreStr}</strong> : scoreStr}
