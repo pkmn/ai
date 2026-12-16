@@ -1025,7 +1025,8 @@
     owners:
       Fubs: Fubwubs.592374
 - name: mewstruck
-  site: https://www.smogon.com/forums/threads/3789554/
+  site: https://github.com/pkmnbotguy/mewstruck-vgc
+  #site: https://www.smogon.com/forums/threads/3789554/
   active: 2026 # October 4
   license: MIT-0
   source: https://github.com/pkmnbotguy/pkmn_stuff
