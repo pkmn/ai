@@ -1943,8 +1943,9 @@ export function buildAgentProfileDocument(opts: {
   agent: db.AgentRow;
   links: render.AgentLinkContext;
   avatarsDir?: string;
+  nowSeconds?: number;
 }): AgentProfileDocument {
-  const {db, agent, links, avatarsDir = AVATARS_DIR} = opts;
+  const {db, agent, links, avatarsDir = AVATARS_DIR, nowSeconds} = opts;
   const {publicDir, projectMeta} = links;
   const ladders = db.getAgentParticipatedLadders(agent.id);
   const logoHref = resolveAgentLogo(agent, avatarsDir)?.href;
@@ -2023,6 +2024,7 @@ export function buildAgentProfileDocument(opts: {
         agent,
         ladder: l,
         entries: db.getLeaderboardEntries(l.id),
+        nowSeconds,
       })
       : undefined;
     return {

@@ -3348,7 +3348,9 @@ export function register(app: polka.Polka, options: Options) {
         sendJsonNotFound(res, `Unknown Arena agent "${slug}".`);
         return;
       }
-      const doc = profile.buildAgentProfileDocument({db, agent, links: getLinks(), avatarsDir});
+      const doc = profile.buildAgentProfileDocument({
+        db, agent, links: getLinks(), avatarsDir, nowSeconds: getNowSec(),
+      });
       sendWithEtag(req, res, {
         body: `${JSON.stringify(doc, undefined, 2)}\n`,
         contentType: 'application/json; charset=utf-8',
