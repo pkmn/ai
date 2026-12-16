@@ -1945,7 +1945,7 @@ function renderLadderRows(
                 title={hasWait ? `Aging ${mm.aging.toFixed(2)}×` : undefined}
               >
                 {hasWait
-                  ? <tt>{mm.wait}/{mm.maxWait}</tt>
+                  ? `${mm.wait}/${mm.maxWait}`
                   : <span className='muted'>—</span>}
               </td>
               <td
@@ -2028,7 +2028,7 @@ function renderLadderRows(
                   {mm && mm.hasResidency && (
                     <span>
                       <span className='muted'>Cache:</span>{' '}
-                      <tt>{mm.hotCount}</tt> hot / <tt>{mm.coldCount}</tt> cold
+                      {mm.hotCount} hot / {mm.coldCount} cold
                       {mm.unavailableAgents.length > 0 && (
                         <>
                           {' · '}
@@ -2042,7 +2042,7 @@ function renderLadderRows(
                   {slotP1 && (
                     <span title={formatSlotP1Title(slotP1)}>
                       <span className='muted'>Slot P1:</span>{' '}
-                      <tt>{slotP1.winPercent.toFixed(1)}%</tt>{' '}
+                      {slotP1.winPercent.toFixed(1)}%{' '}
                       <span className={slotP1Class(slotP1.pValue)}>
                         ({slotP1.wl.toLocaleString('en-US')} WL /{' '}
                         {slotP1.lw.toLocaleString('en-US')} LW
@@ -3124,7 +3124,7 @@ function renderRegistrationsInner(
                     rel='noopener noreferrer'
                     className='subtle'
                   >
-                    <code>#{issue.number}</code>{' '}
+                    #{issue.number}{' '}
                     <strong>{formatRegistrationTitle(issue.title)}</strong>
                   </a>
                 </td>

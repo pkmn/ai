@@ -670,7 +670,7 @@ function renderStagedSection(opts: {
               <span>
                 <strong><code>{v.version}</code></strong>
                 {util.renderInfoDot(v.smokeInfoStatus)} passed diagnostic testing on{' '}
-                <tt>{targets.join(', ')}</tt>
+                {targets.join(', ')}
                 {(shortSha || statsText) && (
                   <>
                     {' '}
@@ -728,7 +728,7 @@ function renderStagedSection(opts: {
                   return (
                     <div className='staged-retire-row'>
                       <label className='staged-retire-label'>
-                        <span>Replace on <tt>{opt.ladderName}</tt>:</span>
+                        <span>Replace on {opt.ladderName}:</span>
                         <select
                           className='min-select staged-retire-select'
                           data-ladder-id={opt.ladderId}
@@ -1298,7 +1298,7 @@ export function renderAccountPage(opts: {
   const linkHref = '/auth/discord?intent=link&return_to=%2Faccount%2F';
   const discordView = developer.discordUsername ? (
     <span id='discord-view'>
-      <tt id='discord-val'>@{developer.discordUsername}</tt>{' '}
+      <span id='discord-val'>@{developer.discordUsername}</span>{' '}
       <span className='muted'>
         (<a href={linkHref}>change</a> /{' '}
         <a href='#account' id='discord-unlink-btn'>unlink</a>)

@@ -4438,8 +4438,8 @@ describe('mock scenarios & E2E lifecycle', () => {
           '#matches .profile-pane:not(.hide) tr[data-detail-for="gen1ou-self-e2e-001"]'
         ).innerHTML();
         const ssrSelfDetail = await readSelfDetailHtml();
-        expect(ssrSelfDetail).not.toContain('<tt>(P1)</tt>');
-        expect(ssrSelfDetail).not.toContain('<tt>(P2)</tt>');
+        expect(ssrSelfDetail).not.toContain('(P1)');
+        expect(ssrSelfDetail).not.toContain('(P2)');
         expect(ssrSelfDetail).toContain(
           '<span class="yes">0 ERROR</span> <code class="muted">1.1.0</code> won'
         );
@@ -4447,13 +4447,17 @@ describe('mock scenarios & E2E lifecycle', () => {
           '<span class="no">0 ERROR</span> <code class="muted">1.0.0</code> won'
         );
         expect(ssrSelfDetail).toContain(
-          '<tt>P1</tt> <strong>0 ERROR</strong> <code class="muted">1.1.0</code>'
+          '<span>P1 <strong>0 ERROR</strong> <code class="muted">1.1.0</code></span>'
         );
-        expect(ssrSelfDetail).toContain('<tt>P2</tt> 0 ERROR <code class="muted">1.0.0</code>');
         expect(ssrSelfDetail).toContain(
-          '<tt>P1</tt> <strong>0 ERROR</strong> <code class="muted">1.0.0</code>'
+          '<span>P2 0 ERROR <code class="muted">1.0.0</code></span>'
         );
-        expect(ssrSelfDetail).toContain('<tt>P2</tt> 0 ERROR <code class="muted">1.1.0</code>');
+        expect(ssrSelfDetail).toContain(
+          '<span>P1 <strong>0 ERROR</strong> <code class="muted">1.0.0</code></span>'
+        );
+        expect(ssrSelfDetail).toContain(
+          '<span>P2 0 ERROR <code class="muted">1.1.0</code></span>'
+        );
 
         await page.selectOption('#ver-select', '1.0.0');
         await page.waitForFunction(() => {
@@ -4465,8 +4469,8 @@ describe('mock scenarios & E2E lifecycle', () => {
             summary.querySelector('td:nth-child(2)')?.textContent?.includes('1.0.0'));
         }, {timeout: 5000});
         const filteredSelfDetail = await readSelfDetailHtml();
-        expect(filteredSelfDetail).not.toContain('<tt>(P1)</tt>');
-        expect(filteredSelfDetail).not.toContain('<tt>(P2)</tt>');
+        expect(filteredSelfDetail).not.toContain('(P1)');
+        expect(filteredSelfDetail).not.toContain('(P2)');
         expect(filteredSelfDetail).toContain(
           '<span class="no">0 ERROR</span> <code class="muted">1.1.0</code> won'
         );
@@ -4474,16 +4478,16 @@ describe('mock scenarios & E2E lifecycle', () => {
           '<span class="yes">0 ERROR</span> <code class="muted">1.0.0</code> won'
         );
         expect(filteredSelfDetail).toContain(
-          '<tt>P1</tt> <strong>0 ERROR</strong> <code class="muted">1.1.0</code>'
+          '<span>P1 <strong>0 ERROR</strong> <code class="muted">1.1.0</code></span>'
         );
         expect(filteredSelfDetail).toContain(
-          '<tt>P2</tt> 0 ERROR <code class="muted">1.0.0</code>'
+          '<span>P2 0 ERROR <code class="muted">1.0.0</code></span>'
         );
         expect(filteredSelfDetail).toContain(
-          '<tt>P1</tt> <strong>0 ERROR</strong> <code class="muted">1.0.0</code>'
+          '<span>P1 <strong>0 ERROR</strong> <code class="muted">1.0.0</code></span>'
         );
         expect(filteredSelfDetail).toContain(
-          '<tt>P2</tt> 0 ERROR <code class="muted">1.1.0</code>'
+          '<span>P2 0 ERROR <code class="muted">1.1.0</code></span>'
         );
         await ctx.close();
       } finally {

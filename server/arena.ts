@@ -2540,7 +2540,7 @@ function formatSeriesSummaryPill(
     : summary.winnerSlot === 'p2'
       ? util.escapeHtml(p2Name ?? 'P2')
       : 'Tie';
-  return `<span class="muted"><tt>${label}</tt>: ${winner} (${summary.turns}t)</span>`;
+  return `<span class="muted">${label}: ${winner} (${summary.turns}t)</span>`;
 }
 
 function buildDefaultTableHeaders(

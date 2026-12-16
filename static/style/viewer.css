@@ -151,7 +151,6 @@ body {
   color: var(--ink-soft);
   font: inherit;
   font-size: 12px;
-  font-family: monospace;
   background: var(--paper);
   border: 1px solid var(--rule);
   border-radius: 4px;

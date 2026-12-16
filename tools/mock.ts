@@ -4931,7 +4931,7 @@ export class Runner {
           ? `Round Robin · Cycle ${cycle} · Match ${game} · ` +
             `<strong>Game ${seriesGame} / ${tour.bestOf}</strong>` +
             (g1Summary
-              ? ` · <span class="muted"><tt>G1</tt>: ${escapeHtml(pr[0].name)} (8t)</span>`
+              ? ` · <span class="muted">G1: ${escapeHtml(pr[0].name)} (8t)</span>`
               : '')
           : `Round Robin · Cycle ${cycle} · Game ${game}`;
         return {

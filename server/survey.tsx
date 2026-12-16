@@ -599,7 +599,7 @@ function renderSurveyPage(params: RenderSurveyPageParams): string {
       <div className='account-bar'>
         <div className='account-bar-row'>
           <span>
-            <span className='muted'>Discord:</span> <code>@{discordUsername}</code>
+            <span className='muted'>Discord:</span> @{discordUsername}
           </span>
           {project && (
             <>

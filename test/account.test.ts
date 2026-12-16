@@ -2894,12 +2894,12 @@ describe('account routes', () => {
         const html = await renderAccountWithLiveDiagnostic({});
         expect(html).toContain('● P1 thinking');
         expect(html).toContain('Turn 4');
-        expect(html).toContain('<tt id="diag-turn">12s</tt>/150s');
+        expect(html).toContain('<span id="diag-turn">12s</span>/150s');
         expect(html).toContain('title="+15s/turn increment"');
-        expect(html).toContain('P1 <tt id="diag-p1-bank">108s</tt>');
-        expect(html).toContain('P2 <tt id="diag-p2-bank">115s</tt>');
-        expect(html).toContain('<tt>1,280 MiB</tt>');
-        expect(html).toContain('<tt id="diag-elapsed">2m 05s</tt>');
+        expect(html).toContain('P1 <span id="diag-p1-bank">108s</span>');
+        expect(html).toContain('P2 <span id="diag-p2-bank">115s</span>');
+        expect(html).toContain('1,280 MiB');
+        expect(html).toContain('<span id="diag-elapsed">2m 05s</span>');
         expect(html).toContain(
           `data-title-tmpl="Started {0}" data-title-epochs="${currentNow - 125}"`
         );
@@ -2918,8 +2918,8 @@ describe('account routes', () => {
         p2: {name: '0 ERROR (P2)', version: '3.2.0', bankSeconds: 120, thinking: false},
       });
       expect(html).toContain('Initializing');
-      expect(html).toContain('P1 <tt id="diag-p1-bank">120s</tt>');
-      expect(html).toContain('P2 <tt id="diag-p2-bank">120s</tt>');
+      expect(html).toContain('P1 <span id="diag-p1-bank">120s</span>');
+      expect(html).toContain('P2 <span id="diag-p2-bank">120s</span>');
     });
 
     test('renders VGC Team Preview diagnostic without deducting bank clocks', async () => {
@@ -2936,8 +2936,8 @@ describe('account routes', () => {
       });
       expect(html).toContain('● P2 thinking');
       expect(html).toContain('Team Preview');
-      expect(html).toContain('P1 <tt id="diag-p1-bank">420s</tt>');
-      expect(html).toContain('P2 <tt id="diag-p2-bank">420s</tt>');
+      expect(html).toContain('P1 <span id="diag-p1-bank">420s</span>');
+      expect(html).toContain('P2 <span id="diag-p2-bank">420s</span>');
     });
   });
 

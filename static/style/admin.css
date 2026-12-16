@@ -321,7 +321,6 @@ tr.ladder-live-row.expanded .ladder-live-pill {
   flex-direction: column;
   gap: 0.18rem;
   font-size: 0.88em;
-  font-family: var(--monospace);
 }
 
 .discord-list a.discord-inferred,
@@ -542,7 +541,6 @@ tr.ladder-live-row.expanded .ladder-live-pill {
   padding: 0.35rem 0.55rem;
   color: var(--fg-accent-color);
   font: inherit;
-  font-family: var(--monospace);
   background-color: var(--aside-bg-color);
   border: 1px solid var(--code-border-color);
   border-radius: var(--border-radius);
@@ -596,7 +594,6 @@ tr.ladder-live-row.expanded .ladder-live-pill {
   align-items: baseline;
   margin-top: 0.25rem;
   font-size: 0.88em;
-  font-family: var(--monospace);
 }
 
 tr.battle-row {
@@ -636,7 +633,6 @@ tr.battle-row.expanded .battle-toggle {
   align-items: center;
   margin-bottom: 0.45rem;
   font-size: 0.86em;
-  font-family: var(--monospace);
 }
 
 .diag-tab-btn.active {

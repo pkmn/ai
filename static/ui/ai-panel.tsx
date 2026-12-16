@@ -425,7 +425,6 @@ function renderAiMetricViewNode(
             fill='currentColor'
             fillOpacity='0.55'
             fontSize='9'
-            font-family='monospace'
           >
             {spec.formatTick(yMax)}
           </text>
@@ -436,7 +435,6 @@ function renderAiMetricViewNode(
             fill='currentColor'
             fillOpacity='0.55'
             fontSize='9'
-            font-family='monospace'
           >
             {spec.formatTick(yMax / 2)}
           </text>
@@ -447,7 +445,6 @@ function renderAiMetricViewNode(
             fill='currentColor'
             fillOpacity='0.55'
             fontSize='9'
-            font-family='monospace'
           >
             0
           </text>
@@ -528,7 +525,6 @@ function renderAiMetricViewNode(
             fill='currentColor'
             fillOpacity='0.55'
             fontSize='9'
-            font-family='monospace'
           >
             {firstLabel}
           </text>
@@ -539,7 +535,6 @@ function renderAiMetricViewNode(
               textAnchor='middle'
               fill='currentColor'
               fontSize='9'
-              font-family='monospace'
             >
               {curLabel}
             </text>
@@ -552,7 +547,6 @@ function renderAiMetricViewNode(
               fill='currentColor'
               fillOpacity='0.55'
               fontSize='9'
-              font-family='monospace'
             >
               {lastLabel}
             </text>

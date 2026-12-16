@@ -1286,10 +1286,10 @@ describe('project de-registration', () => {
       expect(html).toContain('>Unavailable choices<');
       expect(html).toContain('class="info-dot full yes"');
       expect(html).not.toContain('class="info-dot none muted"');
-      expect(html).toContain('<tt>6.1</tt> CPU');
-      expect(html).toContain('<tt>6.7</tt> CPU');
-      expect(html).toContain('<tt>92%</tt> GPU');
-      expect(html).toContain('<tt>95%</tt> GPU');
+      expect(html).toContain('6.1 CPU');
+      expect(html).toContain('6.7 CPU');
+      expect(html).toContain('92% GPU');
+      expect(html).toContain('95% GPU');
 
       const fpHtml = await h.getText('/projects/foul-play/');
       expect(fpHtml).not.toContain('>GPU<');
@@ -1354,12 +1354,12 @@ describe('project de-registration', () => {
         },
       });
       const battlesHtml = await h.getText('/arena/battles/');
-      expect(battlesHtml).toContain('<tt>2.9</tt> CPU');
-      expect(battlesHtml).toContain('<tt>90%</tt> GPU');
-      expect(battlesHtml).toContain('<tt>3.1</tt> CPU');
-      expect(battlesHtml).toContain('<tt>91%</tt> GPU');
-      expect(battlesHtml).toContain('<tt>6.1</tt> CPU');
-      expect(battlesHtml).toContain('<tt>92%</tt> GPU');
+      expect(battlesHtml).toContain('2.9 CPU');
+      expect(battlesHtml).toContain('90% GPU');
+      expect(battlesHtml).toContain('3.1 CPU');
+      expect(battlesHtml).toContain('91% GPU');
+      expect(battlesHtml).toContain('6.1 CPU');
+      expect(battlesHtml).toContain('92% GPU');
       expect(battlesHtml).toContain('93%/0% GPU');
       expect(battlesHtml).not.toContain('class="info-dot');
 
@@ -1887,10 +1887,10 @@ describe('tournament SSR views', () => {
   test('renders multi-table live clocks with sandboxed viewer iframe', async () => {
     const tourney2Html = await h.getText('/arena/tournaments/2/');
     expect(tourney2Html).toContain('class="clock-bar"');
-    expect(tourney2Html).toContain('<tt>P1</tt>');
-    expect(tourney2Html).toContain('<tt>P2</tt>');
-    expect(tourney2Html).not.toContain('<tt>p1</tt>');
-    expect(tourney2Html).not.toContain('<tt>p2</tt>');
+    expect(tourney2Html).toContain('<span>P1 <strong id="clock-name-p1">');
+    expect(tourney2Html).toContain('<span>P2 <strong id="clock-name-p2">');
+    expect(tourney2Html).not.toContain('<span>p1 <strong id="clock-name-p1">');
+    expect(tourney2Html).not.toContain('<span>p2 <strong id="clock-name-p2">');
     expect(tourney2Html).toContain('02:25');
     expect(tourney2Html).toContain('01:52');
     expect(tourney2Html).toContain('class="clock-pill committed" id="clock-pill-p1"');
@@ -1959,8 +1959,8 @@ describe('tournament SSR views', () => {
     expect(tourney2Html).toContain('<code title="gen9ou-0000000201">SF63</code>');
     expect(tourney2Html).toContain('<code title="gen9ou-0000000101">RR1</code>');
     expect(tourney2Html).toContain('data-detail-for="gen9ou-0000000201"');
-    expect(tourney2Html).toContain('<tt>29 turns</tt>');
-    expect(tourney2Html).toContain('RAM <tt>4,096 MiB</tt>');
+    expect(tourney2Html).toContain('29 turns');
+    expect(tourney2Html).toContain('RAM 4,096 MiB');
     expect(tourney2Html).toContain('½–½');
     expect(tourney2Html).toContain('aria-label="Dragapult"');
     expect(tourney2Html).toContain('aria-label="Pikachu"');
@@ -3149,18 +3149,18 @@ describe('SSR cache invalidation', () => {
       const g2Html = battlesIndex.slice(g2Start, g2End);
       expect(g2Html).toMatch(
         new RegExp(
-          '<tt>P1</tt> (?:<strong>)?Jaxcalibur(?:</strong>)?</span>' +
+          '<span>P1 (?:<strong>)?Jaxcalibur(?:</strong>)?</span>' +
           '<span class="battle-detail-telemetry"><span class="telemetry-group">' +
-          '<span><tt>690 ms/turn</tt>'
+          '<span><span class="battle-detail-metric">690 ms/turn</span>'
         )
       );
       expect(g2Html).toMatch(
         new RegExp(
-          '<tt>P2</tt> (?:<strong>)?Foul Play(?:</strong>)? · ' +
+          '<span>P2 (?:<strong>)?Foul Play(?:</strong>)? · ' +
           '<span class="battle-detail-metric" title="[^"]*Known to P2 \\(Foul Play\\)[^"]*">' +
           'Team: P2 Known</span>' +
           '</span><span class="battle-detail-telemetry"><span class="telemetry-group">' +
-          '<span><tt>325 ms/turn</tt>'
+          '<span><span class="battle-detail-metric">325 ms/turn</span>'
         )
       );
     } finally {
@@ -3538,13 +3538,13 @@ describe('JSON route parity & retired pool archives', () => {
       const archivedHtml = await h.getText('/arena/battles/');
       expect(archivedHtml).toMatch(
         new RegExp(
-          '<tt>P1</tt> (?:<strong>)?Foul Play(?:</strong>)? · ' +
+          '<span>P1 (?:<strong>)?Foul Play(?:</strong>)? · ' +
           `<span title="[^"]*">Team: Foul Play <code>${fpHash}</code></span>`
         )
       );
       expect(archivedHtml).toMatch(
         new RegExp(
-          '<tt>P2</tt> (?:<strong>)?Jaxcalibur(?:</strong>)? · ' +
+          '<span>P2 (?:<strong>)?Jaxcalibur(?:</strong>)? · ' +
           `<span title="[^"]*">Team: Jaxcalibur <code>${jaxHash}</code></span>`
         )
       );
@@ -4893,11 +4893,11 @@ describe('JSON route parity & retired pool archives', () => {
       expect(html).toContain('12 turns');
       expect(html).toContain('Timeout');
       expect(html).toContain('1950 ms/turn');
-      expect(html).toContain('<tt>P1</tt>');
-      expect(html).toContain('<tt>P2</tt>');
+      expect(html).toContain('<span>P1 ');
+      expect(html).toContain('<span>P2 ');
       expect(html).toContain('class="slot-card paused"');
-      expect(html).not.toContain('<tt>p1</tt>');
-      expect(html).not.toContain('<tt>p2</tt>');
+      expect(html).not.toContain('<span>p1 ');
+      expect(html).not.toContain('<span>p2 ');
       expect(html).toMatch(
         /<span[^>]*class="(?:green hp-orb|hp-orb green)"[^>]*title="98%"[^>]*>\u25cf<\/span>/
       );
@@ -7488,37 +7488,37 @@ describe('intra-project self-match labels', () => {
 
   test('disambiguates versions on profile self-match detail cards', async () => {
     const detail = await renderSelfMatchProfileDetail();
-    expect(detail).not.toContain('<tt>(P1)</tt>');
-    expect(detail).not.toContain('<tt>(P2)</tt>');
+    expect(detail).not.toContain('(P1)');
+    expect(detail).not.toContain('(P2)');
     const g1Html = detail.slice(0, detail.indexOf('Game 2'));
     expect(g1Html).toContain(
-      '<tt>P1</tt> <strong>Foul Play</strong> <code class="muted">1.4.0</code>'
+      '<span>P1 <strong>Foul Play</strong> <code class="muted">1.4.0</code></span>'
     );
-    expect(g1Html).toContain('<tt>P2</tt> Foul Play <code class="muted">1.3.0</code>');
+    expect(g1Html).toContain('<span>P2 Foul Play <code class="muted">1.3.0</code></span>');
   });
 
   test('swaps Game 2 Showdown seats on profile self-match detail cards', async () => {
     const detail = await renderSelfMatchProfileDetail();
     const g2Html = detail.slice(detail.indexOf('Game 2'));
-    expect(g2Html).toContain('<tt>P1</tt> Foul Play <code class="muted">1.3.0</code>');
+    expect(g2Html).toContain('<span>P1 Foul Play <code class="muted">1.3.0</code></span>');
     expect(g2Html).toContain(
-      '<tt>P2</tt> <strong>Foul Play</strong> <code class="muted">1.4.0</code>'
+      '<span>P2 <strong>Foul Play</strong> <code class="muted">1.4.0</code></span>'
     );
   });
 
   test('disambiguates civil-war versions in Game 1 battle detail cards', () => {
     const html = render.battleInlineDetailHtml(sampleSelfMatch);
     expect(html).toContain('SV');
-    expect(html).not.toContain('<tt>(P1)</tt>');
-    expect(html).not.toContain('<tt>(P2)</tt>');
+    expect(html).not.toContain('(P1)');
+    expect(html).not.toContain('(P2)');
     const g1Html = html.slice(0, html.indexOf('Game 2'));
     expect(g1Html).toContain(
       '<span class="yes">Mocca</span> <code class="muted">0.1.0</code> won'
     );
     expect(g1Html).toContain(
-      '<tt>P1</tt> <strong>Mocca</strong> <code class="muted">0.1.0</code>'
+      '<span>P1 <strong>Mocca</strong> <code class="muted">0.1.0</code></span>'
     );
-    expect(g1Html).toContain('<tt>P2</tt> Mocca <code class="muted">0.0.1</code>');
+    expect(g1Html).toContain('<span>P2 Mocca <code class="muted">0.0.1</code></span>');
   });
 
   test('swaps Game 2 Showdown seats with telemetry in civil-war battle detail', () => {
@@ -7527,9 +7527,9 @@ describe('intra-project self-match labels', () => {
     expect(g2Html).toContain(
       '<span class="yes">Mocca</span> <code class="muted">0.1.0</code> won'
     );
-    expect(g2Html).toContain('<tt>P1</tt> Mocca <code class="muted">0.0.1</code>');
+    expect(g2Html).toContain('<span>P1 Mocca <code class="muted">0.0.1</code></span>');
     expect(g2Html).toContain(
-      '<tt>P2</tt> <strong>Mocca</strong> <code class="muted">0.1.0</code>'
+      '<span>P2 <strong>Mocca</strong> <code class="muted">0.1.0</code></span>'
     );
     expect(g2Html).toContain('13 ms/turn');
     expect(g2Html).toContain('16 ms/turn');
@@ -7640,9 +7640,9 @@ describe('live Game 2 seat swapping', () => {
     const g1Start = html.indexOf('id="live-g1"');
     const slotsStart = html.indexOf('class="slots-grid"');
     const g1Summary = html.slice(g1Start, slotsStart);
-    expect(g1Summary).toContain('<tt>P1</tt> Eevenator <code class="muted">v8b-r2</code>');
+    expect(g1Summary).toContain('<span>P1 Eevenator <code class="muted">v8b-r2</code></span>');
     expect(g1Summary).toContain(
-      '<tt>P2</tt> <strong>Foul Play</strong> <code class="muted">2026-10-04</code>'
+      '<span>P2 <strong>Foul Play</strong> <code class="muted">2026-10-04</code></span>'
     );
   });
 
@@ -7655,10 +7655,10 @@ describe('live Game 2 seat swapping', () => {
     const aiPanelIdx = html.indexOf('class="ai-panel"');
     const slotP1Html = html.slice(slotP1Idx, slotP2Idx);
     const slotP2Html = html.slice(slotP2Idx, aiPanelIdx);
-    expect(slotP1Html).toContain('<tt>P1</tt>');
+    expect(slotP1Html).toContain('<span>P1 ');
     expect(slotP1Html).toContain('Foul Play');
     expect(slotP1Html).not.toContain('RUNNING');
-    expect(slotP2Html).toContain('<tt>P2</tt>');
+    expect(slotP2Html).toContain('<span>P2 ');
     expect(slotP2Html).toContain('Eevenator');
     expect(slotP2Html).toContain('RUNNING');
   });
@@ -7725,7 +7725,7 @@ describe('live battle panel elapsed formatting', () => {
       live: sampleLiveMatch,
       recentMatches: [],
     }, NOW, {publicDir: '', projectMeta: new Map(), profileSlugs: new Set()}));
-    expect(html).toContain('Elapsed <tt id="live-elapsed">3m 42s</tt>');
+    expect(html).toContain('Elapsed <span id="live-elapsed">3m 42s</span>');
     expect(html).toContain(`data-title-tmpl="Started {0}" data-title-epochs="${NOW - 222}"`);
   });
 
@@ -7897,7 +7897,7 @@ describe('GPU telemetry display threshold', () => {
       peakRam: 512,
       gpuPercent: 0.5,
     }));
-    expect(visible).toContain('<tt>1%</tt> GPU');
+    expect(visible).toContain('1% GPU');
   });
 });
 
@@ -8123,9 +8123,9 @@ describe('Matchmaking observability on /arena/battles/ and /arena/ladders/', () 
   test('renders live pick breakdown in millinats on /arena/battles/', async () => {
     const html = await mmH.getText('/arena/battles/');
     expect(html).toContain('class="live-pick-reason"');
-    expect(html).toContain('I<span class="pf-full">nfo</span> 512.0</tt>');
-    expect(html).toContain('C<span class="pf-full">ache</span> 1.05</tt>');
-    expect(html).toContain('<strong><tt>793.0</tt></strong>');
+    expect(html).toContain('I<span class="pf-full">nfo</span> 512.0</span>');
+    expect(html).toContain('C<span class="pf-full">ache</span> 1.05</span>');
+    expect(html).toContain('<strong>793.0</strong>');
     expect(html).toContain('millinats');
   });
 
@@ -9964,8 +9964,8 @@ describe('isomorphic UI bundles and battle components', () => {
     }).toString();
     expect(html).toContain('<strong>Game 2 / 2</strong>');
     expect(html).toContain(', Turn 14');
-    expect(html).toContain('<tt>P1</tt> Metamon');
-    expect(html).toContain('<tt>P2</tt> Foul Play');
+    expect(html).toContain('(P1 Metamon');
+    expect(html).toContain('vs P2 Foul Play');
     expect(html).not.toContain('battle-detail-swap');
     expect(html).not.toContain('\u21c4');
   });
@@ -9992,9 +9992,9 @@ describe('isomorphic UI bundles and battle components', () => {
       },
     }).toString();
     expect(html).toContain('<span>Game 2</span>');
-    expect(html).toContain('<tt>P1</tt> <strong>Metamon</strong>');
-    expect(html).toContain('<tt>P2</tt> Foul Play');
-    expect(html).toContain('<tt>31 turns</tt>');
+    expect(html).toContain('<span>P1 <strong>Metamon</strong>');
+    expect(html).toContain('<span>P2 Foul Play');
+    expect(html).toContain('· 31 turns');
     expect(html).not.toContain('battle-detail-swap');
     expect(html).not.toContain('\u21c4');
   });

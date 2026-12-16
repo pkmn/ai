@@ -420,7 +420,7 @@ export function renderClockSide(opts: {
   return (
     <div className='clock-side' id={`clock-side-${slot}`}>
       <span>
-        <tt>{slot.toUpperCase()}</tt> <strong id={`clock-name-${slot}`}>{clock.name}</strong>
+        {slot.toUpperCase()} <strong id={`clock-name-${slot}`}>{clock.name}</strong>
       </span>
       {teamBtn}
       <span className={pillCls} id={`clock-pill-${slot}`} title={tip}>
@@ -925,7 +925,7 @@ export function renderTournamentGameDetailNode(
         <fmt.Time epoch={completedAt} className='muted' />
         {g.preemptions > 0 ? (
           <span title='Cloud VM preemptions during this match (resumed cleanly)'>
-            <span className='muted'>Preemptions:</span> <code>{g.preemptions}</code>
+            <span className='muted'>Preemptions:</span> {g.preemptions}
           </span>
         ) : undefined}
       </div>

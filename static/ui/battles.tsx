@@ -96,7 +96,7 @@ export function BattleGameHeader(props: BattleGameHeaderProps): Html {
         <>
           {' '}
           <span className='muted'>
-            (<tt>P1</tt> {fmt.renderSideLabelNode(seats.p1, false)} vs <tt>P2</tt>{' '}
+            (P1 {fmt.renderSideLabelNode(seats.p1, false)} vs P2{' '}
             {fmt.renderSideLabelNode(seats.p2, false)})
           </span>
         </>
@@ -128,7 +128,7 @@ export interface BattleGameCardProps {
 function renderBattleDetailLine(seat: 'P1' | 'P2', side: BattleGameCardSide): Child {
   const labelNode = (
     <span>
-      <tt>{seat}</tt> {fmt.renderSideLabelNode(side.label, side.won)}
+      {seat} {fmt.renderSideLabelNode(side.label, side.won)}
       {side.teamCode ? <> · {side.teamCode}</> : undefined}
     </span>
   );
@@ -160,7 +160,7 @@ export function BattleGameCard(props: BattleGameCardProps): Html {
             props.winnerLabels.p2,
             props.perspectiveSlot
           )}{' '}
-          · <tt>{props.turns} turns</tt>
+          · {props.turns} turns
           {end.show ? <> · {end.node}</> : undefined}
         </span>
       </div>
@@ -256,10 +256,8 @@ export function renderBattleDetailNode(
                 className='muted'
                 title={m.durationEstimated ? 'Estimated match wall time' : 'Match wall time'}
               >
-                <tt>
-                  {m.durationEstimated ? '~' : ''}
-                  {fmt.formatElapsedSeconds(m.durationSeconds)}
-                </tt>
+                {m.durationEstimated ? '~' : ''}
+                {fmt.formatElapsedSeconds(m.durationSeconds)}
               </span>
             </>
           )}
@@ -418,7 +416,7 @@ function renderLiveGame1Side(opts: {
     <div className='live-g1-side'>
       <div className='live-g1-top'>
         <span>
-          <tt>{key.toUpperCase()}</tt> {fmt.renderAgentLink(slotMeta.name, href, won)}{' '}
+          {key.toUpperCase()} {fmt.renderAgentLink(slotMeta.name, href, won)}{' '}
           <code className='muted'>{slotMeta.version}</code>
         </span>
         {fmt.renderPokemonOrbsNode(side.pokemon)}
@@ -426,34 +424,34 @@ function renderLiveGame1Side(opts: {
       <div className='live-g1-telemetry'>
         <span className='telemetry-group'>
           <span>
-            <tt>{Math.round(side.meanTurnMillis)} ms/turn</tt>
+            {Math.round(side.meanTurnMillis)} ms/turn
             {(hasInit || hasTp) && (
               <>
                 {' '}
                 <span className='muted'>
                   (
-                  {hasInit && <><tt>{Math.round(side.initMillis!)} ms</tt> init</>}
+                  {hasInit && <>{Math.round(side.initMillis!)} ms init</>}
                   {hasInit && hasTp && ' · '}
-                  {hasTp && <><tt>{Math.round(side.teamPreviewMillis!)} ms</tt> preview</>}
+                  {hasTp && <>{Math.round(side.teamPreviewMillis!)} ms preview</>}
                   )
                 </span>
               </>
             )}
           </span>
-          <span>Bank: <tt>{Math.round(side.bankSeconds)}s</tt></span>
+          <span>Bank: {Math.round(side.bankSeconds)}s</span>
         </span>
         <span className='telemetry-group'>
           <span title='Physical memory (14 GiB limit)'>
-            RAM: <tt>{ramText}</tt>
+            RAM: {ramText}
           </span>
           {side.cpuCores !== undefined && side.cpuCores > 0 && (
             <span title='CPU utilization (effective cores)'>
-              <tt>{side.cpuCores.toFixed(1)}</tt> CPU
+              {side.cpuCores.toFixed(1)} CPU
             </span>
           )}
           {side.gpuPercent !== undefined && Math.round(side.gpuPercent) > 0 && (
             <span title='GPU utilization'>
-              <tt>{Math.round(side.gpuPercent)}%</tt> GPU
+              {Math.round(side.gpuPercent)}% GPU
             </span>
           )}
         </span>
@@ -487,7 +485,7 @@ function renderLiveGame1Summary(
       <div className='live-g1-head'>
         <span className='live-g1-label'>Game 1</span>
         <span>
-          {winnerNode} · <tt>{g1.turns} turns</tt>
+          {winnerNode} · {g1.turns} turns
           {end?.show ? <> · {end.node}</> : undefined}
         </span>
       </div>
@@ -567,7 +565,7 @@ function renderLiveSlotCard(opts: {
     <div className={`slot-card ${isRunning ? 'running' : 'paused'}`} id={`slot-${key}`}>
       <div className='slot-top'>
         <span>
-          <tt>{key.toUpperCase()}</tt> {fmt.renderAgentLink(slotData.name, href, true)}{' '}
+          {key.toUpperCase()} {fmt.renderAgentLink(slotData.name, href, true)}{' '}
           <code className='muted'>{slotData.version}</code>
         </span>
         {fmt.renderPokemonOrbsNode(slotData.pokemon)}
@@ -585,21 +583,21 @@ function renderLiveSlotCard(opts: {
       </div>
       <div className='slot-telemetry'>
         <span className='telemetry-group'>
-          <span>Last: <tt>{Math.round(slotData.lastTurnMillis)} ms</tt></span>
-          <span>Mean: <tt>{Math.round(slotData.meanTurnMillis)} ms/turn</tt></span>
+          <span>Last: {Math.round(slotData.lastTurnMillis)} ms</span>
+          <span>Mean: {Math.round(slotData.meanTurnMillis)} ms/turn</span>
         </span>
         <span className='telemetry-group'>
           <span title='Physical memory (14 GiB limit)'>
-            RAM: <tt>{ramText}</tt> ({ramPct}%)
+            RAM: {ramText} ({ramPct}%)
           </span>
           {slotData.cpuCores !== undefined && slotData.cpuCores > 0 && (
             <span title='CPU utilization (effective cores)'>
-              <tt>{slotData.cpuCores.toFixed(1)}</tt> CPU
+              {slotData.cpuCores.toFixed(1)} CPU
             </span>
           )}
           {slotData.gpuPercent !== undefined && Math.round(slotData.gpuPercent) > 0 && (
             <span title='GPU utilization'>
-              <tt>{Math.round(slotData.gpuPercent)}%</tt> GPU
+              {Math.round(slotData.gpuPercent)}% GPU
             </span>
           )}
         </span>
@@ -724,14 +722,14 @@ export function renderLivePanelInnerNode(opts: {
           {l.startedAt !== undefined && l.startedAt > 0 && (
             <>
               <span {...fmt.localizedTitle([{prefix: 'Started ', epoch: l.startedAt}])}>
-                Elapsed <tt id='live-elapsed'>
+                Elapsed <span id='live-elapsed'>
                   {fmt.formatElapsedSeconds(Math.max(0, nowSeconds - l.startedAt))}
-                </tt>
+                </span>
               </span>
               {' · '}
             </>
           )}
-          Updated <tt id='hb-age'>{hbAge}s</tt> ago
+          Updated <span id='hb-age'>{hbAge}s</span> ago
         </span>
       </div>
       {renderLiveGame1Summary(l, matchLabels, liveKey, resolveHref)}

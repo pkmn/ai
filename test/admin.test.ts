@@ -2775,19 +2775,19 @@ describe('/admin dashboard & API', () => {
     expect(liveBox).toContain('1.4.0');
     expect(liveBox).toContain('Game 2 / 2');
     expect(liveBox).toContain('Turn 24');
-    expect(liveBox).toContain('Elapsed <tt id="live-elapsed">4m 12s</tt>');
+    expect(liveBox).toContain('Elapsed <span id="live-elapsed">4m 12s</span>');
     expect(liveBox).toContain(`&quot;startedAt&quot;:${now - 252}`);
-    expect(liveBox).toContain('Updated <tt id="hb-age">');
+    expect(liveBox).toContain('Updated <span id="hb-age">');
     expect(liveBox).toContain('href="/arena/battles/"');
     expect(liveBox).toContain('gen9ou-0009997');
     expect(liveBox).toContain('● RUNNING');
     expect(liveBox).not.toContain('PAUSED');
     expect(liveBox).toContain('1,090 MiB');
-    expect(liveBox).toContain('<tt>2.9</tt> CPU');
+    expect(liveBox).toContain('2.9 CPU');
     expect(liveBox).toContain('415 ms/turn');
     expect(liveBox).toContain('id="bank-p1">126s</strong>');
     expect(liveBox).toContain('920 MiB');
-    expect(liveBox).toContain('<tt>2.2</tt> CPU');
+    expect(liveBox).toContain('2.2 CPU');
     expect(liveBox).toContain('375 ms/turn');
     expect(liveBox).toContain('id="bank-p2">127s</strong>');
     expect(liveBox).toContain('34 turns');
@@ -3207,12 +3207,12 @@ describe('/admin dashboard & API', () => {
       m => m[1].replace(/<[^>]+>/g, '').trim()
     );
     expect(headers).toEqual(['Ladder', 'Entrants', 'Wait', 'Next', 'P1', 'Matches']);
-    expect(laddersSec).toContain('<tt>2/4</tt>');
+    expect(laddersSec).toContain('>2/4</td>');
     expect(laddersSec).toContain('0 ERROR');
     expect(laddersSec).toContain('Foul Play');
     expect(laddersSec).toContain('class="ladder-meta-slot detail-kv"');
     expect(laddersSec).toContain(
-      '<span class="muted">Cache:</span> <tt>1</tt> hot / <tt>1</tt> cold'
+      '<span class="muted">Cache:</span> 1 hot / 1 cold'
     );
     expect(laddersSec).toContain('<span class="muted">Next:</span>');
   });
@@ -3299,7 +3299,7 @@ describe('/admin dashboard & API', () => {
       expect(String(startEv.data.liveBattleHtml)).toContain('rby-live-sse');
       expect(String(startEv.data.liveBattleHtml)).toContain('Turn 7');
       expect(String(startEv.data.liveBattleHtml)).toContain('640 MiB');
-      expect(String(startEv.data.liveBattleHtml)).toContain('<tt>1.5</tt> CPU');
+      expect(String(startEv.data.liveBattleHtml)).toContain('1.5 CPU');
 
       const idleRes = await fetch(`${baseUrl}/api/arena/heartbeat`, {
         method: 'POST',
@@ -3405,7 +3405,7 @@ describe('/admin dashboard & API', () => {
       const initRows = String(initEv.data.laddersRowsHtml);
       expect(initRows).toContain(`data-ladder-id="${rby.id}"`);
       expect(initRows).toContain('<span class="muted">Next:</span>');
-      expect(initRows).toContain('<tt>1</tt> hot / <tt>1</tt> cold');
+      expect(initRows).toContain('1 hot / 1 cold');
       expect(initRows).not.toContain('class="live-panel"');
 
       const nextRes = await fetch(`${baseUrl}/api/arena/heartbeat`, {
@@ -3429,8 +3429,8 @@ describe('/admin dashboard & API', () => {
       const updEv = await stream.readNextEvent();
       expect(updEv.event).toBe('system');
       const updRows = String(updEv.data.laddersRowsHtml);
-      expect(updRows).toContain('<tt>5/4</tt>');
-      expect(updRows).toContain('<tt>0</tt> hot / <tt>2</tt> cold');
+      expect(updRows).toContain('>5/4</td>');
+      expect(updRows).toContain('0 hot / 2 cold');
       expect(updRows).toMatch(/Score \d+\.\d/);
     } finally {
       stream.close();
@@ -4100,11 +4100,11 @@ describe('/admin registration issue polling', () => {
         expect(html).not.toContain('Open registration issues on GitHub');
         expect(html).toContain('id="registrations-pager"');
         expect(html).toContain('class="pager hide"');
-        expect(html).toContain('<code>#47</code> <strong>Noctowl</strong>');
+        expect(html).toContain('#47 <strong>Noctowl</strong>');
         expect(html).not.toContain('[Arena] Noctowl');
         expect(html).toContain('https://github.com/pkmn/ai/issues/47');
         expect(html).toContain('noctowldev');
-        expect(html).toContain('<code>#19</code> <strong>Foul Play</strong>');
+        expect(html).toContain('#19 <strong>Foul Play</strong>');
         expect(html).not.toContain('[Arena] Foul Play');
         expect(html).toContain('href="/projects/foul-play/"');
 
@@ -4156,7 +4156,7 @@ describe('/admin registration issue polling', () => {
 
         const regEv = await readNextEvent();
         expect(regEv.event).toBe('registrations');
-        expect(String(regEv.data.innerHtml)).toContain('<code>#48</code> <strong>Breloom</strong>');
+        expect(String(regEv.data.innerHtml)).toContain('#48 <strong>Breloom</strong>');
         expect(String(regEv.data.innerHtml)).not.toContain('[Arena] Breloom');
         ctrl.abort();
 
@@ -4168,7 +4168,7 @@ describe('/admin registration issue polling', () => {
           headers: {Cookie: adminCookie},
         })).text();
         expect(errHtml).toContain('Last poll failed: GitHub API returned HTTP 502');
-        expect(errHtml).toContain('<code>#48</code> <strong>Breloom</strong>');
+        expect(errHtml).toContain('#48 <strong>Breloom</strong>');
         expect(errHtml).not.toContain('[Arena] Breloom');
 
         // 4. >25 issues reveal TablePager and hide rows past TABLE_PAGE_SIZE.

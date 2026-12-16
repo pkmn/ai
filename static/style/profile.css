@@ -216,7 +216,7 @@ th.sortable:hover {
   padding: 0.05rem 0.25rem;
   color: var(--fg-color);
   font: inherit;
-  font-family: var(--monospace);
+  font-variant-numeric: tabular-nums;
   text-align: center;
   background-color: var(--bg-color);
   border: 1px solid var(--code-border-color);

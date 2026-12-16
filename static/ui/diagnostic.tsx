@@ -54,26 +54,26 @@ export function renderLiveDiagnosticMeta(
       {active && d.turnBudgetSeconds > 0 && (
         <>
           {' · '}
-          <tt id='diag-turn'>{turnDt}s</tt>/{Math.round(d.turnBudgetSeconds)}s
+          <span id='diag-turn'>{turnDt}s</span>/{Math.round(d.turnBudgetSeconds)}s
         </>
       )}
       {' · '}
       <span title={inc > 0 ? `+${inc}s/turn increment` : undefined}>
-        P1 <tt id='diag-p1-bank'>{p1Bank}s</tt> · P2 <tt id='diag-p2-bank'>{p2Bank}s</tt>
+        P1 <span id='diag-p1-bank'>{p1Bank}s</span> · P2 <span id='diag-p2-bank'>{p2Bank}s</span>
       </span>
       {maxRam > 0 && (
         <>
           {' · '}
-          <tt>{Math.round(maxRam).toLocaleString('en-US')} MiB</tt>
+          {Math.round(maxRam).toLocaleString('en-US')} MiB
         </>
       )}
       {d.startedAt > 0 && (
         <>
           {' · '}
           <span {...fmt.localizedTitle([{prefix: 'Started ', epoch: d.startedAt}])}>
-            <tt id='diag-elapsed'>
+            <span id='diag-elapsed'>
               {fmt.formatElapsedSeconds(Math.max(0, nowSeconds - d.startedAt))}
-            </tt>
+            </span>
           </span>
         </>
       )}

@@ -282,10 +282,8 @@ const PALETTES: Record<Theme, Palette> = {
 };
 
 const SANS_FONT = 'DejaVu Sans, Verdana, Geneva, sans-serif';
-const MONO_FONT = 'DejaVu Sans Mono, Menlo, Consolas, monospace';
 
-function estimateTextWidth(text: string, fontSize: number, bold = false, mono = false): number {
-  if (mono) return Math.ceil(text.length * fontSize * 0.63);
+function estimateTextWidth(text: string, fontSize: number, bold = false): number {
   let units = 0;
   for (const ch of text) {
     if (' ilI1|.,:;\'!'.includes(ch)) units += 0.36;
@@ -377,7 +375,7 @@ function computePillLayout(
 
   const leftW = estimateTextWidth(leftText, fontSize, true) + padX * 2 + 4;
   const leadW = estimateTextWidth(rightLead, fontSize, true);
-  const restW = rightRest ? estimateTextWidth(rightRest, fontSize, false, true) : 0;
+  const restW = rightRest ? estimateTextWidth(rightRest, fontSize) : 0;
   const rightW = leadW + restW + padX * 2 + 6;
   const totalW = leftW + rightW;
   return {stat, leftText, h, fontSize, padX, rightLead, rightRest, leftW, rightW, totalW};
@@ -408,7 +406,7 @@ function renderPillSvg(
   const rightContent = rightRest
     ? `<text x="${leftW + padX}" y="15" font-family="${SANS_FONT}" font-size="${fontSize}">` +
         `<tspan font-weight="700" fill="${rightLeadColor}">${util.escapeHtml(rightLead)}</tspan>` +
-        `<tspan dx="4" font-family="${MONO_FONT}" fill="${pal.fg}">` +
+        `<tspan dx="4" fill="${pal.fg}">` +
           `${util.escapeHtml(rightRest.trimStart())}</tspan>` +
       '</text>'
     : `<text x="${leftW + padX}" y="15" font-family="${SANS_FONT}" font-size="${fontSize}" ` +
@@ -508,12 +506,12 @@ function renderCardSvg(data: AgentData, pal: Palette): string {
       const rColor = rankColor(l, pal);
       const ratingNode = l.matches > 0
         ? `<text x="${tx + tileW - 7}" y="${ty + 17}" text-anchor="end" ` +
-            `font-family="${MONO_FONT}" font-size="10">` +
+            `font-family="${SANS_FONT}" font-size="10">` +
             `<tspan font-weight="700" fill="${pal.fg}">${l.elo}</tspan>` +
             `<tspan dx="2" fill="${pal.muted}">±${l.ci95}</tspan>` +
           '</text>'
         : `<text x="${tx + tileW - 7}" y="${ty + 17}" text-anchor="end" ` +
-            `font-family="${MONO_FONT}" font-size="10" fill="${pal.muted}">—</text>`;
+            `font-family="${SANS_FONT}" font-size="10" fill="${pal.muted}">—</text>`;
       return `<rect x="${tx}" y="${ty}" width="${tileW}" height="${tileH}" rx="4" ry="4" ` +
           `fill="${pal.tileBg}" stroke="${pal.border}"/>` +
         `<text x="${tx + 7}" y="${ty + 17}" font-family="${SANS_FONT}" font-size="10">` +
@@ -539,7 +537,7 @@ function renderCardSvg(data: AgentData, pal: Palette): string {
     logoNode +
     `<text x="${nameX}" y="24" font-family="${SANS_FONT}" font-size="13" font-weight="700" ` +
       `fill="${pal.fg}">${util.escapeHtml(displayName)}</text>` +
-    `<text x="${w - padX}" y="23" text-anchor="end" font-family="${MONO_FONT}" font-size="10.5" ` +
+    `<text x="${w - padX}" y="23" text-anchor="end" font-family="${SANS_FONT}" font-size="10.5" ` +
       `font-weight="700" fill="${pal.muted}">pkmn.ai</text>` +
     `<line x1="1" y1="${headerH}" x2="${w - 1}" y2="${headerH}" stroke="${pal.divider}"/>` +
     bodySvg +

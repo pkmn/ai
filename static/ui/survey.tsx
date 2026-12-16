@@ -188,7 +188,7 @@ export function renderSurveyResponsesRows(opts: {
         }
         return (
           <tr>
-            <td className='resp-user'><code>@{r.discordUsername}</code></td>
+            <td className='resp-user'>@{r.discordUsername}</td>
             <td className={`resp-proj${r.project ? '' : ' resp-proj-empty muted'}`}>
               {r.project
                 ? <a href={`/projects/${encodeURIComponent(r.project.slug)}/`}>{r.project.name}</a>

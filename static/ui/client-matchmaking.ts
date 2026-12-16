@@ -81,8 +81,8 @@ const STEPS = 10;
       return;
     }
     const shift = readEloShift();
-    matchmakingRoot.querySelectorAll<HTMLElement>('tt[data-mm-elo]').forEach(tt => {
-      tt.textContent = String(Math.round(Number(tt.dataset.mmElo) + shift));
+    matchmakingRoot.querySelectorAll<HTMLElement>('[data-mm-elo]').forEach(el => {
+      el.textContent = String(Math.round(Number(el.dataset.mmElo) + shift));
     });
   });
 

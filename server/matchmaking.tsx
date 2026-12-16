@@ -109,21 +109,21 @@ function renderFormulaBox(includeAging: boolean): util.Child {
         </li>
         <li>
           <strong className='c-rep'>Repeat:</strong> pairwise damper over prior head-to-head
-          matches <code>m<sub>ij</sub></code>
+          matches m<sub>ij</sub>
         </li>
         <li className={includeAging ? 'mm-aging-def' : 'mm-aging-def hide'}>
           <strong className='c-age'>Aging:</strong> linear wait boost across active ladders;
-          forced at <code>wait ≥ 4K</code>
+          forced at wait ≥ 4K
         </li>
         <li>
           <strong className='c-res'>Cache:</strong> runner SSD residency bonus (
-          <code>1.15×</code> both hot, <code>1.05×</code> one hot, <code>1.00×</code> cold)
+          1.15× both hot, 1.05× one hot, 1.00× cold)
         </li>
       </ul>
       <p className='mm-def-note'>
-        <strong>Outcome projection:</strong> <code>E</code> updates expected Fisher variance
-        (fixed ratings); <code>W</code> (2–0 P1), <code>T</code> (1–1), and <code>L</code>{' '}
-        (0–2 P2) re-solve MAP ratings and re-project downstream matchups.
+        <strong>Outcome projection:</strong> <strong>E</strong> updates expected Fisher variance
+        (fixed ratings); <strong>W</strong> (2–0 P1), <strong>T</strong> (1–1), and{' '}
+        <strong>L</strong> (0–2 P2) re-solve MAP ratings and re-project downstream matchups.
       </p>
     </details>
   );
@@ -498,7 +498,9 @@ export function renderBattlesSection(
                                   style={`width:${pct}%`}
                                 />
                               </span>
-                              <tt>{l.aging.wait}/{l.aging.maxWait}</tt>
+                              <span className='mini-bar-val'>
+                                {l.aging.wait}/{l.aging.maxWait}
+                              </span>
                             </span>
                           </td>
                           <td className='num col-age'>{l.aging.multiplier.toFixed(2)}×</td>
@@ -707,7 +709,7 @@ export function renderLadderSection(
                       <span className='mini-bar'>
                         <span className='mini-bar-fill' style={`width:${pctWidth}%`} />
                       </span>
-                      <tt>+{added}</tt> <span className='muted'>({sharePct}%)</span>
+                      <span>+{added}</span> <span className='muted'>({sharePct}%)</span>
                     </span>
                   </td>
                 </tr>

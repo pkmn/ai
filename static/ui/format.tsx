@@ -619,7 +619,7 @@ export function formatGamePlayerTelemetryNode(p: GamePlayerTelemetry): Child {
     <span className='battle-detail-telemetry'>
       <span className='telemetry-group'>
         <span>
-          <tt>{meanMillis} ms/turn</tt>
+          <span className='battle-detail-metric'>{meanMillis} ms/turn</span>
           {(hasInit || hasTp) && (
             <>
               {' '}
@@ -627,13 +627,13 @@ export function formatGamePlayerTelemetryNode(p: GamePlayerTelemetry): Child {
                 (
                 {hasInit && (
                   <span className='battle-detail-metric'>
-                    <tt>{Math.round(p.initMillis!)} ms</tt> init
+                    {Math.round(p.initMillis!)} ms init
                   </span>
                 )}
                 {hasInit && hasTp && ' · '}
                 {hasTp && (
                   <span className='battle-detail-metric'>
-                    <tt>{Math.round(p.teamPreviewMillis!)} ms</tt> preview
+                    {Math.round(p.teamPreviewMillis!)} ms preview
                   </span>
                 )}
                 )
@@ -641,16 +641,16 @@ export function formatGamePlayerTelemetryNode(p: GamePlayerTelemetry): Child {
             </>
           )}
         </span>
-        <span className='battle-detail-metric'>Bank <tt>{bankSeconds}s</tt></span>
+        <span className='battle-detail-metric'>Bank {bankSeconds}s</span>
       </span>
       <span className='telemetry-group'>
-        <span className='battle-detail-metric'>RAM <tt>{ramStr}</tt></span>
+        <span className='battle-detail-metric'>RAM {ramStr}</span>
         {hasCpu && (
           <span
             className='battle-detail-metric'
             title='CPU utilization (effective cores)'
           >
-            <tt>{p.cpuCores!.toFixed(1)}</tt> CPU
+            {p.cpuCores!.toFixed(1)} CPU
           </span>
         )}
         {hasGpu && (
@@ -658,7 +658,7 @@ export function formatGamePlayerTelemetryNode(p: GamePlayerTelemetry): Child {
             className='battle-detail-metric'
             title='GPU utilization'
           >
-            <tt>{Math.round(p.gpuPercent!)}%</tt> GPU
+            {Math.round(p.gpuPercent!)}% GPU
           </span>
         )}
       </span>
@@ -674,27 +674,27 @@ export function renderPickFactors(
   const score = showAging ? pick.score : pick.score / Math.max(1e-9, pick.aging);
   return (
     <span className='pick-factors'>
-      <tt className='c-info' title='Expected Shannon information gain (millinats)'>
+      <span className='c-info' title='Expected Shannon information gain (millinats)'>
         I<span className='pf-full'>nfo</span> {formatMillinats(pick.info)}
-      </tt>{' × '}
-      <tt className='c-focus' title='Top-of-ladder focus weight'>
+      </span>{' × '}
+      <span className='c-focus' title='Top-of-ladder focus weight'>
         F<span className='pf-full'>ocus</span> {pick.focus.toFixed(2)}
-      </tt>{' × '}
-      <tt className='c-rep' title='Pairwise repeat damper'>
+      </span>{' × '}
+      <span className='c-rep' title='Pairwise repeat damper'>
         R<span className='pf-full'>epeat</span> {pick.repeat.toFixed(2)}
-      </tt>{' × '}
+      </span>{' × '}
       {showAging && (
         <>
-          <tt className='c-age' title='Cross-ladder aging multiplier'>
+          <span className='c-age' title='Cross-ladder aging multiplier'>
             A<span className='pf-full'>ging</span> {pick.aging.toFixed(2)}
-          </tt>{' × '}
+          </span>{' × '}
         </>
       )}
-      <tt className='c-res' title='Runner SSD cache bonus'>
+      <span className='c-res' title='Runner SSD cache bonus'>
         C<span className='pf-full'>ache</span> {pick.residency.toFixed(2)}
-      </tt>
+      </span>
       {' = '}
-      <strong><tt>{formatMillinats(score)}</tt></strong>
+      <strong>{formatMillinats(score)}</strong>
     </span>
   );
 }

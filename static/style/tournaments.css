@@ -192,7 +192,6 @@
 .sf-score-mid {
   font-weight: bold;
   font-size: 1.25em;
-  font-family: var(--monospace);
   white-space: nowrap;
   text-align: center;
 }
@@ -200,7 +199,6 @@
 .sf-side-sub {
   margin-top: 0.1rem;
   font-size: 0.84em;
-  font-family: var(--monospace);
 }
 
 .sf-bar-track {
@@ -296,7 +294,6 @@ tr.battle-detail-row .team-sheet-drawer {
 .team-sheet-meta {
   color: rgb(var(--fg-base) / 62%);
   font-size: 0.88em;
-  font-family: var(--monospace);
 }
 
 .team-sheet-moves {

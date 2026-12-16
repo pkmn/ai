@@ -143,7 +143,6 @@
   display: inline;
   color: rgb(var(--fg-base) / 85%);
   font-size: 0.78em;
-  font-family: var(--monospace);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -298,7 +297,6 @@
   padding-top: 0.35rem;
   color: rgb(var(--fg-base) / 65%);
   font-size: 0.82em;
-  font-family: var(--monospace);
   border-top: 1px dashed rgb(var(--fg-base) / 14%);
 }
 

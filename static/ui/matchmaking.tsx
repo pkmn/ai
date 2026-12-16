@@ -222,27 +222,27 @@ export function renderQueueRowPair(opts: {
       >
         <td colSpan={colSpan}>
           <div className='detail-kv'>
-            <span><span className='muted'>H2H:</span> <tt>{bd.pairMatches}</tt></span>
-            <span><span className='muted'>ΔElo:</span> <tt>{diffElo}</tt></span>
+            <span><span className='muted'>H2H:</span> {bd.pairMatches}</span>
+            <span><span className='muted'>ΔElo:</span> {diffElo}</span>
             <span>
-              <span className='muted'>SE(Δ):</span> <tt>±{Math.round(bd.seDiffElo)}</tt>
+              <span className='muted'>SE(Δ):</span> ±{Math.round(bd.seDiffElo)}
             </span>
-            <span><span className='muted'>v(Δ):</span> <tt>{bd.variance.toFixed(3)}</tt></span>
+            <span><span className='muted'>v(Δ):</span> {bd.variance.toFixed(3)}</span>
             <span>
               <span className='muted'>Elo:</span>{' '}
-              <tt data-mm-elo={String(r.p1.preElo)}>{Math.round(r.p1.preElo + eloShift)}</tt>
+              <span data-mm-elo={String(r.p1.preElo)}>{Math.round(r.p1.preElo + eloShift)}</span>
               {' vs. '}
-              <tt data-mm-elo={String(r.p2.preElo)}>{Math.round(r.p2.preElo + eloShift)}</tt>
+              <span data-mm-elo={String(r.p2.preElo)}>{Math.round(r.p2.preElo + eloShift)}</span>
               {showDelta && (
                 <>
                   {' \u2192 '}
-                  <tt data-mm-elo={String(r.p1.postElo!)}>
+                  <span data-mm-elo={String(r.p1.postElo!)}>
                     {Math.round(r.p1.postElo! + eloShift)}
-                  </tt>
+                  </span>
                   {' vs. '}
-                  <tt data-mm-elo={String(r.p2.postElo!)}>
+                  <span data-mm-elo={String(r.p2.postElo!)}>
                     {Math.round(r.p2.postElo! + eloShift)}
-                  </tt>
+                  </span>
                 </>
               )}
             </span>

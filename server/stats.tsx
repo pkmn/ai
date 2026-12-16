@@ -3270,7 +3270,7 @@ function renderPoolStrengthTable(
                             const teamKey = `${p.agentId}:${t.teamIndex}`;
                             return (
                               <div className='pool-team-item'>
-                                <code>#{t.teamIndex}</code>
+                                <span className='pool-team-idx'>#{t.teamIndex}</span>
                                 {t.paste ? (
                                   <button
                                     type='button'

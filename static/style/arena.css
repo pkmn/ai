@@ -607,7 +607,6 @@ tr.battle-row.expanded .battle-toggle {
   max-width: 100%;
 }
 
-.battle-detail-line tt,
 .battle-detail-line code,
 .battle-detail-metric {
   white-space: nowrap;
@@ -942,16 +941,17 @@ table.hl-res .col-res {
   display: inline-flex;
   overflow: hidden;
   font-size: 0.82em;
-  font-family: var(--monospace);
   background-color: var(--code-bg-color);
   border: 1px solid var(--code-border-color);
   border-radius: 3px;
 }
 
 .wtl-btn {
-  padding: 0.08rem 0.42rem;
+  min-width: 1.75em;
+  padding: 0.08rem 0.35rem;
   color: rgb(var(--fg-base) / 55%);
   line-height: 1.35;
+  text-align: center;
   background: transparent;
   border: 0;
   border-left: 1px solid var(--code-border-color);
@@ -998,7 +998,7 @@ table.hl-res .col-res {
   vertical-align: middle;
 }
 
-td.num .mini-bar-wrap > tt {
+td.num .mini-bar-wrap > .mini-bar-val {
   min-width: 5.5ch;
   text-align: right;
 }
@@ -1032,7 +1032,7 @@ td.num .mini-bar-wrap > tt {
 
 .elo-delta {
   font-size: 0.84em;
-  font-family: var(--monospace);
+  font-variant-numeric: tabular-nums;
 }
 
 .stats-vitals {
@@ -1083,7 +1083,7 @@ td.num .mini-bar-wrap > tt {
   margin: 0.12rem 0;
   font-weight: bold;
   font-size: 1.35em;
-  font-family: var(--monospace);
+  font-variant-numeric: tabular-nums;
   text-align: left;
 }
 
@@ -1244,7 +1244,7 @@ td.num .mini-bar-wrap > tt {
 
 .split-nums {
   font-size: 0.84em;
-  font-family: var(--monospace);
+  font-variant-numeric: tabular-nums;
 }
 
 .pool-teams-list {
@@ -1262,13 +1262,14 @@ td.num .mini-bar-wrap > tt {
   font-size: 0.88em;
 }
 
-.pool-team-item > code {
+.pool-team-item > .pool-team-idx {
+  font-variant-numeric: tabular-nums;
   text-align: right;
 }
 
 .pool-team-pct,
 .pool-team-meta {
-  font-family: var(--monospace);
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
@@ -1380,7 +1381,6 @@ td.num .mini-bar-wrap > tt {
   padding: 1px 2px;
   color: rgb(var(--fg-base) / 65%);
   font-size: 9px;
-  font-family: var(--monospace);
   line-height: 1;
   letter-spacing: -0.03em;
   background-color: var(--code-bg-color);
