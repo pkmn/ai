@@ -9188,11 +9188,18 @@ describe('context-aware profile ladder deep links', () => {
     });
   });
 
-  test('exposes settling archive ETA on /arena hub past seasons', async () => {
-    await withRotatedSettlingLadder(async ({h: h2, rbyId, now}) => {
+  test('renders compact past-season row on /arena hub', async () => {
+    await withRotatedSettlingLadder(async ({h: h2}) => {
       const hubHtml = await h2.getText('/arena/');
-      expect(hubHtml).toContain('class="season-meta muted">settling · est.');
+      expect(hubHtml).toContain('class="season-name-cell"');
+      expect(hubHtml).toContain('<strong><tt>Season 1</tt></strong>');
+      expect(hubHtml).not.toContain('class="season-meta');
       expect(hubHtml).not.toContain('class="battle-toggle"');
+    });
+  });
+
+  test('exposes settling archive ETA in /arena.json', async () => {
+    await withRotatedSettlingLadder(async ({h: h2, rbyId, now}) => {
       const hubJson = await h2.getJson<{
         archivedLadders: Array<{id: string; settlingEta?: {estimatedAt?: number}}>;
       }>('/arena.json');
@@ -9417,11 +9424,12 @@ describe('context-aware profile ladder deep links', () => {
     });
   });
 
-  test('renders SLOT (Name) in hub expanded past rows for bare ruleset names', async () => {
+  test('renders bare ruleset names in hub expanded past rows', async () => {
     await withRotatedSettlingLadder(async ({db: d, h: h2, rbyId}) => {
       d.db.prepare("UPDATE ladders SET name = '2026 S1' WHERE id = ?").run(rbyId);
       const hubHtml = await h2.getText('/arena/');
-      expect(hubHtml).toContain('<strong><tt>RBY (2026 S1)</tt></strong>');
+      expect(hubHtml).toContain('<strong><tt>2026 S1</tt></strong>');
+      expect(hubHtml).not.toContain('<strong><tt>RBY (2026 S1)</tt></strong>');
       const ladderHtml = await h2.getText(`/arena/ladders/${rbyId}/`);
       expect(ladderHtml).toContain('>Ruleset</label>');
       expect(ladderHtml).toContain('>2026 S1</option>');

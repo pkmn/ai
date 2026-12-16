@@ -2239,6 +2239,14 @@ function buildStandingsDocument(opts: {
   };
 }
 
+function formatSeasonShortName(ladder: {slot: db.LadderSlot; name: string}): string {
+  const clean = ladder.name.trim();
+  if (!clean) return ladder.slot.toUpperCase();
+  const paren = new RegExp(`^${ladder.slot}\\s*\\((.+)\\)$`, 'i').exec(clean);
+  if (paren) return paren[1].trim();
+  return clean;
+}
+
 function renderArenaHubHtml(opts: {
   db: db.Database;
   renderer: build.Renderer;
@@ -2255,14 +2263,6 @@ function renderArenaHubHtml(opts: {
   const hubSummaries = db.getLadderHubSummaries();
   const matchBoundsByLadder = db.getMatchBoundsByLadder();
   const arenaStats = stats.computeHubVitals(db, nowSec);
-
-  const settlingPastIds = pastLadders.filter(l => l.status === 'settling').map(l => l.id);
-  const settlingEtas = settlingPastIds.length > 0
-    ? arena.projectArenaSettlingEtas(db, {
-      targetLadderIds: new Set(settlingPastIds),
-      nowSeconds: nowSec,
-    })
-    : new Map<string, ratings.LadderSettlingEta>();
 
   const pastBySlot = new Map<string, db.LadderRow[]>();
   for (const l of pastLadders) {
@@ -2293,7 +2293,7 @@ function renderArenaHubHtml(opts: {
       const wHref =
         `/projects/${encodeURIComponent(w.slug)}/?v=${encodeURIComponent(w.version)}#${wHash}`;
       leaderCell = (
-        <td>
+        <td className='hub-leader'>
           {renderAgentLink(w.name, wHref, true)}{' '}
           <code className='muted'>{w.version}</code>
         </td>
@@ -2304,7 +2304,7 @@ function renderArenaHubHtml(opts: {
         : summary?.hasActiveEntries
           ? 'Provisional'
           : 'No entries yet';
-      leaderCell = <td className='muted'>{stateLabel}</td>;
+      leaderCell = <td className='hub-leader muted'>{stateLabel}</td>;
     }
 
     const isLive = l.status !== 'upcoming' && l.status !== 'archived' &&
@@ -2351,11 +2351,10 @@ function renderArenaHubHtml(opts: {
       const pastSummary = hubSummaries.get(past.id);
       const pastHref = `/arena/ladders/${encodeURIComponent(past.id)}/`;
       const pastFmtTitle = FORMAT_TITLES[past.format] ?? past.format;
-      const endTs = past.archivedAt ?? nowSec;
       const pastW = pastSummary?.top1;
       const pastWHash = encodeURIComponent(arena.ladderKey(past).toLowerCase());
       const pastLeaderCell = pastW ? (
-        <td>
+        <td className='hub-leader'>
           {renderAgentLink(
             pastW.name,
             `/projects/${encodeURIComponent(pastW.slug)}/` +
@@ -2365,10 +2364,9 @@ function renderArenaHubHtml(opts: {
           <code className='muted'>{pastW.version}</code>
         </td>
       ) : (
-        <td className='muted'>—</td>
+        <td className='hub-leader muted'>—</td>
       );
-      const pastBounds = matchBoundsByLadder.get(past.id);
-      const pastLastTs = pastBounds?.lastAt;
+      const pastLastTs = matchBoundsByLadder.get(past.id)?.lastAt;
       const pastLastCell = pastLastTs !== undefined ? (
         <td
           className='num muted'
@@ -2381,48 +2379,12 @@ function renderArenaHubHtml(opts: {
         <td className='num muted'>—</td>
       );
 
-      const pastSettlingEta = past.status === 'settling' ? settlingEtas.get(past.id) : undefined;
-      const pastSettled = past.status === 'settling' &&
-        (pastSettlingEta ? pastSettlingEta.provisionalCount === 0 : db.isLadderSettled(past));
       ladderSummaryRows.push(
         <tr className='season-detail-row hide' data-season-for={l.slot}>
           <td className='season-name-cell'>
             <a href={pastHref} className='subtle' title={pastFmtTitle}>
-              <strong><tt>{arena.formatLadderFullName(past)}</tt></strong>
+              <strong><tt>{formatSeasonShortName(past)}</tt></strong>
             </a>
-            <span className='season-meta muted'>
-              {past.status === 'settling' ? (
-                pastSettled ? (
-                  'settled'
-                ) : (
-                  <>
-                    settling
-                    {pastSettlingEta?.estimatedAt !== undefined && (
-                      <>
-                        {' · est. '}
-                        <util.Time epoch={pastSettlingEta.estimatedAt} format='date' />
-                      </>
-                    )}
-                  </>
-                )
-              ) : pastBounds ? (
-                pastBounds.firstAt === pastBounds.lastAt ? (
-                  <util.Time epoch={pastBounds.firstAt} format='date' />
-                ) : (
-                  <>
-                    <util.Time epoch={pastBounds.firstAt} format='date' />
-                    {' \u2013 '}
-                    <util.Time epoch={pastBounds.lastAt} format='date' />
-                  </>
-                )
-              ) : (
-                <>
-                  <util.Time epoch={past.createdAt} format='date' />
-                  {' \u2013 '}
-                  <util.Time epoch={endTs} format='date' />
-                </>
-              )}
-            </span>
           </td>
           {pastLeaderCell}
           <td className='num'>{(pastSummary?.entrantCount ?? 0).toLocaleString('en-US')}</td>
@@ -2453,7 +2415,14 @@ function renderArenaHubHtml(opts: {
       <section id='ladders'>
         <h2><a href='#ladders' className='subtle'>Ladders</a></h2>
         <div className='table-wrap'>
-          <table className='standings-table'>
+          <table className='standings-table hub-ladders'>
+            <colgroup>
+              <col className='col-ladder' />
+              <col className='col-leader' />
+              <col className='col-entrants' />
+              <col className='col-matches' />
+              <col className='col-last' />
+            </colgroup>
             <thead>
               <tr>
                 <th>Ladder</th>
