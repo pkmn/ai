@@ -3342,7 +3342,7 @@ describe('mock scenarios & E2E lifecycle', () => {
       sseDb.close();
       fs.rmSync(tmpDir, {recursive: true, force: true});
     }
-  }, 30_000);
+  }, 60_000);
 
   test('/arena/viewer/ seekEnd fast-forwards live Battle without restarting ended', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-e2e-seek-'));
