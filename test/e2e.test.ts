@@ -6574,6 +6574,9 @@ describe('mock scenarios & E2E lifecycle', () => {
       const vgcSettling = db.getLadder('gen9championsvgc2026regmc')!;
       const adv = db.getActiveLadderBySlot('adv')!;
       const sv = db.getActiveLadderBySlot('sv')!;
+      db.db.prepare("UPDATE ladders SET status = 'settling' WHERE id = ?").run(vgcSettling.id);
+      db.db.prepare("UPDATE ladders SET status = 'upcoming' WHERE id = ?")
+        .run('gen9championsvgc2026regmd');
       db.db.prepare("UPDATE ladders SET status = 'active' WHERE id IN (?, ?)").run(adv.id, sv.id);
 
       const app = polka();
