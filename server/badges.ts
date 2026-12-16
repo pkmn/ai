@@ -286,8 +286,9 @@ const SANS_FONT = 'DejaVu Sans, Verdana, Geneva, sans-serif';
 function estimateTextWidth(text: string, fontSize: number, bold = false): number {
   let units = 0;
   for (const ch of text) {
-    if (' ilI1|.,:;\'!'.includes(ch)) units += 0.36;
+    if (' ilI|.,:;\'!'.includes(ch)) units += 0.36;
     else if ('fjrt()-'.includes(ch)) units += 0.44;
+    else if (ch >= '0' && ch <= '9') units += 0.64;
     else if ('MW@#%&'.includes(ch)) units += 0.88;
     else if (ch >= 'A' && ch <= 'Z') units += 0.70;
     else units += 0.58;

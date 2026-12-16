@@ -10201,6 +10201,20 @@ describe('dynamic rating badges (/projects/:slug/badge.{svg,png})', () => {
     expect(unrankedPill).toContain('Unranked');
   });
 
+  test('computePillWidth treats sans-serif digits as uniform tabular width', () => {
+    const withOnes: badges.AgentData = {
+      ...sampleData,
+      ladders: [{...sampleData.ladders[0], elo: 1111, ci95: 111}],
+    };
+    const withEights: badges.AgentData = {
+      ...sampleData,
+      ladders: [{...sampleData.ladders[0], elo: 8888, ci95: 888}],
+    };
+    expect(badges.computePillWidth(withOnes, 'rby')).toBe(
+      badges.computePillWidth(withEights, 'rby')
+    );
+  });
+
   test('renderPng rasterizes SVG at 1x intrinsic width', async () => {
     const w = badges.computeCardWidth(sampleData);
     const svg = badges.renderSvg(sampleData, {style: 'card', theme: 'light'});
