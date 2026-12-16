@@ -2,11 +2,6 @@ import type * as arena from '../../server/arena';
 
 import * as fmt from './format';
 
-interface PkmnTimeApi {
-  timestamp: (epochSeconds: number) => string;
-  localize: (root?: ParentNode) => void;
-}
-
 fmt.bindAllClientTablePagers();
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -46,9 +41,6 @@ document.addEventListener('DOMContentLoaded', () => {
     onToggle: toggleSlot,
   });
 
-  const getPkmnTime = (): PkmnTimeApi | undefined =>
-    (window as unknown as {pkmnTime?: PkmnTimeApi}).pkmnTime;
-
   const makeLivePill = (href: string): HTMLAnchorElement => {
     const a = document.createElement('a');
     a.href = href;
@@ -80,11 +72,7 @@ document.addEventListener('DOMContentLoaded', () => {
       td.setAttribute('data-ts', String(lastTs));
       td.setAttribute('data-title-tmpl', '{0}');
       td.setAttribute('data-title-epochs', String(lastTs));
-      const pkmnTime = getPkmnTime();
-      td.setAttribute(
-        'title',
-        pkmnTime ? pkmnTime.timestamp(lastTs) : fmt.formatUtcTimestamp(lastTs)
-      );
+      td.setAttribute('title', fmt.formatDisplayTime(lastTs));
       td.textContent = fmt.formatRelativeTime(nowSeconds, lastTs);
     } else {
       td.removeAttribute('data-ts');
@@ -97,16 +85,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const syncTournaments = (running?: {id: string; name: string; href: string}) => {
     if (!tournamentsSec) return;
-    const pkmnTime = getPkmnTime();
+    const pkmnTime = fmt.getPkmnTime();
     tournamentsSec.querySelectorAll<HTMLTableRowElement>('tr[data-tournament-id]').forEach(tr => {
       const id = tr.dataset.tournamentId;
-      const href = tr.dataset.tourHref || `/arena/tournaments/${encodeURIComponent(id ?? '')}/`;
       const td = tr.querySelector<HTMLElement>('td[data-tour-date]');
       if (!id || !td) return;
-      const isRunning = running?.id === id;
-      if (isRunning) {
+      if (running?.id === id) {
         if (!td.querySelector('a.live-pill')) {
-          td.replaceChildren(makeLivePill(href));
+          td.replaceChildren(makeLivePill(running.href));
         }
       } else if (td.querySelector('a.live-pill')) {
         const startsAt = Number(td.dataset.startsAt);

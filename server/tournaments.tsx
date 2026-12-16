@@ -1430,7 +1430,7 @@ export function renderArenaTournamentsSummaryHtml(opts: {
         }
 
         return (
-          <tr className={hideCls} data-tournament-id={t.id} data-tour-href={tourHref}>
+          <tr className={hideCls} data-tournament-id={t.id}>
             {dateCell}
             <td>
               <a href={tourHref} className='subtle'><strong>{displayName}</strong></a>
