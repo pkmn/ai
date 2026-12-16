@@ -1730,9 +1730,7 @@ function renderLadderHtml(opts: {
     );
   }
 
-  const isLadderLive = l.status !== 'upcoming' && l.status !== 'archived' &&
-    liveMatch !== undefined &&
-    (liveMatch.ladderId ? liveMatch.ladderId === l.id : liveMatch.slot === l.slot);
+  const isLadderLive = isLadderLiveMatch(l, liveMatch);
   const ladderLiveNote: util.Child = isLadderLive && liveMatch ? (
     <p className='ladder-live'>
       <a href='/arena/battles/' className='live-pill'>{'\u25cf'} LIVE</a>{' '}
@@ -2239,6 +2237,15 @@ function buildStandingsDocument(opts: {
   };
 }
 
+function isLadderLiveMatch(
+  ladder: Pick<db.LadderRow, 'id' | 'slot' | 'status'>,
+  liveMatch?: arena.LiveMatch
+): boolean {
+  return ladder.status !== 'upcoming' && ladder.status !== 'archived' &&
+    liveMatch !== undefined &&
+    (liveMatch.ladderId ? liveMatch.ladderId === ladder.id : liveMatch.slot === ladder.slot);
+}
+
 function formatSeasonShortName(ladder: {slot: db.LadderSlot; name: string}): string {
   const clean = ladder.name.trim();
   if (!clean) return ladder.slot.toUpperCase();
@@ -2307,9 +2314,8 @@ function renderArenaHubHtml(opts: {
       leaderCell = <td className='hub-leader muted'>{stateLabel}</td>;
     }
 
-    const isLive = l.status !== 'upcoming' && l.status !== 'archived' &&
-      liveMatch !== undefined &&
-      (liveMatch.ladderId ? liveMatch.ladderId === l.id : liveMatch.slot === l.slot);
+    const isLive = isLadderLiveMatch(l, liveMatch);
+    const slotPastLive = slotPast.some(past => isLadderLiveMatch(past, liveMatch));
     let lastCell: util.Child = <td className='num muted'>—</td>;
     if (isLive) {
       lastCell = (
@@ -2334,10 +2340,10 @@ function renderArenaHubHtml(opts: {
 
     ladderSummaryRows.push(
       <tr
-        className={hasPast ? 'battle-row' : undefined}
+        className={hasPast ? (slotPastLive ? 'battle-row expanded' : 'battle-row') : undefined}
         data-slot={hasPast ? l.slot : undefined}
         tabIndex={hasPast ? 0 : undefined}
-        aria-expanded={hasPast ? 'false' : undefined}
+        aria-expanded={hasPast ? (slotPastLive ? 'true' : 'false') : undefined}
       >
         {ladderCell}
         {leaderCell}
@@ -2366,8 +2372,13 @@ function renderArenaHubHtml(opts: {
       ) : (
         <td className='hub-leader muted'>—</td>
       );
+      const pastIsLive = isLadderLiveMatch(past, liveMatch);
       const pastLastTs = matchBoundsByLadder.get(past.id)?.lastAt;
-      const pastLastCell = pastLastTs !== undefined ? (
+      const pastLastCell = pastIsLive ? (
+        <td className='num'>
+          <a href='/arena/battles/' className='live-pill'>{'\u25cf'} LIVE</a>
+        </td>
+      ) : pastLastTs !== undefined ? (
         <td
           className='num muted'
           data-ts={pastLastTs}
@@ -2380,7 +2391,10 @@ function renderArenaHubHtml(opts: {
       );
 
       ladderSummaryRows.push(
-        <tr className='season-detail-row hide' data-season-for={l.slot}>
+        <tr
+          className={slotPastLive ? 'season-detail-row' : 'season-detail-row hide'}
+          data-season-for={l.slot}
+        >
           <td className='season-name-cell'>
             <a href={pastHref} className='subtle' title={pastFmtTitle}>
               <strong><tt>{formatSeasonShortName(past)}</tt></strong>

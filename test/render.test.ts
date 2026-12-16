@@ -9198,6 +9198,120 @@ describe('context-aware profile ladder deep links', () => {
     });
   });
 
+  test('auto-expands settling slot with live pill on /arena hub during live match', async () => {
+    await withRotatedSettlingLadder(async ({h: h2, rbyId, now}) => {
+      h2.arenaHandle.setLiveState({
+        stale: false,
+        updatedAt: now,
+        live: {
+          heartbeatSeq: 1,
+          matchId: 'gen1ou-0000101',
+          ladderId: rbyId,
+          slot: 'rby',
+          format: 'gen1ou',
+          game: 1,
+          turn: 3,
+          activeSlot: 'p1',
+          turnStartedAt: now - 2,
+          turnBudgetSeconds: 60,
+          incrementSeconds: 15,
+          p1: {
+            slug: 'alpha',
+            name: 'Alpha',
+            version: '1.0.0',
+            bankSeconds: 150,
+            lastTurnMillis: 100,
+            meanTurnMillis: 100,
+            ram: 256,
+          },
+          p2: {
+            slug: 'beta',
+            name: 'Beta',
+            version: '1.0.0',
+            bankSeconds: 150,
+            lastTurnMillis: 100,
+            meanTurnMillis: 100,
+            ram: 256,
+          },
+        },
+      });
+      const hubHtml = await h2.getText('/arena/');
+      expect(hubHtml).toContain(
+        '<tr class="battle-row expanded" data-slot="rby" tabindex="0" aria-expanded="true">'
+      );
+      expect(hubHtml).toContain('<tr class="season-detail-row" data-season-for="rby">');
+      expect(hubHtml).not.toContain('<tr class="season-detail-row hide" data-season-for="rby">');
+      const rowStart = hubHtml.indexOf('<tr class="season-detail-row" data-season-for="rby">');
+      const subRow = hubHtml.slice(rowStart, hubHtml.indexOf('</tr>', rowStart));
+      expect(subRow).toContain('class="live-pill">\u25cf LIVE</a>');
+    });
+  });
+
+  test('collapses settling slot on /arena hub once live match moves away', async () => {
+    await withRotatedSettlingLadder(async ({db: d, h: h2, rbyId, now}) => {
+      const adv = d.getActiveLadderBySlot('adv')!;
+      d.db.prepare("UPDATE ladders SET status = 'active' WHERE id = ?").run(adv.id);
+      const makeLive = (ladderId: string, slot: 'rby' | 'adv', format: string) => ({
+        heartbeatSeq: 1,
+        matchId: `${format}-0000102`,
+        ladderId,
+        slot,
+        format,
+        game: 1 as const,
+        turn: 2,
+        activeSlot: 'p1' as const,
+        turnStartedAt: now - 1,
+        turnBudgetSeconds: 60,
+        incrementSeconds: 15,
+        p1: {
+          slug: 'alpha',
+          name: 'Alpha',
+          version: '1.0.0',
+          bankSeconds: 150,
+          lastTurnMillis: 100,
+          meanTurnMillis: 100,
+          ram: 256,
+        },
+        p2: {
+          slug: 'beta',
+          name: 'Beta',
+          version: '1.0.0',
+          bankSeconds: 150,
+          lastTurnMillis: 100,
+          meanTurnMillis: 100,
+          ram: 256,
+        },
+      });
+      h2.arenaHandle.setLiveState({
+        stale: false,
+        updatedAt: now,
+        live: makeLive(rbyId, 'rby', 'gen1ou'),
+      });
+      expect(await h2.getText('/arena/')).toContain(
+        '<tr class="battle-row expanded" data-slot="rby" tabindex="0" aria-expanded="true">'
+      );
+
+      h2.arenaHandle.setLiveState({
+        stale: false,
+        updatedAt: now + 5,
+        live: makeLive(adv.id, 'adv', 'gen3ou'),
+      });
+      const movedHtml = await h2.getText('/arena/');
+      expect(movedHtml).toContain(
+        '<tr class="battle-row" data-slot="rby" tabindex="0" aria-expanded="false">'
+      );
+      expect(movedHtml).toContain('<tr class="season-detail-row hide" data-season-for="rby">');
+      const subRow = movedHtml.slice(
+        movedHtml.indexOf('<tr class="season-detail-row hide" data-season-for="rby">'),
+        movedHtml.indexOf(
+          '</tr>',
+          movedHtml.indexOf('<tr class="season-detail-row hide" data-season-for="rby">')
+        )
+      );
+      expect(subRow).not.toContain('live-pill');
+    });
+  });
+
   test('exposes settling archive ETA in /arena.json', async () => {
     await withRotatedSettlingLadder(async ({h: h2, rbyId, now}) => {
       const hubJson = await h2.getJson<{
