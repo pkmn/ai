@@ -5368,6 +5368,11 @@ describe('mock scenarios & E2E lifecycle', () => {
       const incinRby = enroll(incin.id, [rby.id], '1.0.0', 'a');
       const betaRby = enroll(beta.id, [rby.id], '1.0.0', 'b');
       const incinVgc = enroll(incin.id, [vgc.id], '2.0.0', 'c');
+      db.db.prepare(
+        'UPDATE ladder_entries SET se = 25, ranked_at = ? WHERE ladder_id = ? AND version_id = ?'
+      ).run(nowSeconds - 1600, vgc.id, incinVgc);
+      db.refundCooldown('incin', nowSeconds - 1500);
+      const incinVgc2 = enroll(incin.id, [vgc.id], '2.1.0', 'e');
       const betaVgc = enroll(beta.id, [vgc.id], '2.0.0', 'd');
 
       const record = (id: string, ladderId: string, p1: number, p2: number) => {
@@ -5403,6 +5408,7 @@ describe('mock scenarios & E2E lifecycle', () => {
       };
       record('rby-e2e-1', rby.id, incinRby, betaRby);
       record('vgc-e2e-1', vgc.id, incinVgc, betaVgc);
+      record('vgc-e2e-2', vgc.id, incinVgc2, betaVgc);
 
       const app = polka();
       const arenaHandle = arena.register(app, {
@@ -5429,32 +5435,39 @@ describe('mock scenarios & E2E lifecycle', () => {
         const page = await ctx.newPage();
 
         await page.goto(`${baseUrl}/arena/ladders/vgc/`, {waitUntil: 'domcontentloaded'});
-        await page.locator('#standings a', {hasText: 'Incin'}).first().click();
+        await page.locator('#standings tr', {hasText: '2.1.0'}).locator('a', {
+          hasText: 'Incin',
+        }).first().click();
         await page.waitForSelector('#versions .profile-pane[data-ladder="vgc"]:not(.hide)');
+        await page.waitForFunction(() => (
+          (document.getElementById('ver-select') as HTMLSelectElement | null)?.value === '2.1.0'
+        ));
 
         const afterClick = await page.evaluate(() => ({
-          url: location.pathname + location.hash,
+          url: location.pathname + location.search + location.hash,
           vgcChecked: (document.getElementById('lad-vgc') as HTMLInputElement)?.checked,
+          selectedVer: (document.getElementById('ver-select') as HTMLSelectElement)?.value,
           rbyHidden: document
             .querySelector('#versions .profile-pane[data-ladder="rby"]')
             ?.classList.contains('hide'),
           scrollY: window.scrollY,
         }));
-        expect(afterClick.url).toBe('/projects/incin/#vgc');
+        expect(afterClick.url).toBe('/projects/incin/?v=2.1.0#vgc');
         expect(afterClick.vgcChecked).toBe(true);
+        expect(afterClick.selectedVer).toBe('2.1.0');
         expect(afterClick.rbyHidden).toBe(true);
         expect(afterClick.scrollY).toBe(0);
 
-        // Clicking Beta from Incin's VGC H2H pane opens Beta's VGC tab too.
+        // Clicking Beta from Incin's VGC H2H pane opens Beta's VGC tab on version 2.0.0.
         await Promise.all([
-          page.waitForURL('**/projects/beta/#vgc', {waitUntil: 'domcontentloaded'}),
+          page.waitForURL('**/projects/beta/?v=2.0.0#vgc', {waitUntil: 'domcontentloaded'}),
           page.locator('#matchups .profile-pane[data-ladder="vgc"] a', {
             hasText: 'Beta',
           }).first().click(),
         ]);
         await page.waitForSelector('#versions .profile-pane[data-ladder="vgc"]:not(.hide)');
-        expect(await page.evaluate(() => location.pathname + location.hash))
-          .toBe('/projects/beta/#vgc');
+        expect(await page.evaluate(() => location.pathname + location.search + location.hash))
+          .toBe('/projects/beta/?v=2.0.0#vgc');
 
         // Full ladder ID hash aliases to the matching ladder tab when its profile key is slot.
         await page.goto(

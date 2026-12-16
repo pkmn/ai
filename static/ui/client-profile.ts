@@ -275,7 +275,12 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const seq = ++matchFetchSeq;
 
-    if (curVer === 'all' && curOpp === 'all' && matchPage === 1 && initialMatchHtml[curLad]) {
+    if (
+      (curVer === 'all' || !ladData.multiVersion) &&
+      curOpp === 'all' &&
+      matchPage === 1 &&
+      initialMatchHtml[curLad]
+    ) {
       if (tbody) tbody.innerHTML = initialMatchHtml[curLad];
       fmt.updateTablePager(pager, 1, expectedTotal, pageSize);
       if (scrollMatches && matchesSec) matchesSec.scrollIntoView();

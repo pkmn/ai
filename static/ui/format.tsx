@@ -344,19 +344,22 @@ export function invertCategory(
 export type AgentHrefResolver = (
   slug: string,
   name: string,
-  ladderHash?: string
+  ladderHash?: string,
+  version?: string
 ) => string | undefined;
 
 export function makeMapHrefResolver(
   agentLinks: Readonly<Record<string, string>>
 ): AgentHrefResolver {
-  return (slug, _name, ladderHash) => {
+  return (slug, _name, ladderHash, version) => {
     if (!slug) return undefined;
     const base = Object.prototype.hasOwnProperty.call(agentLinks, slug)
       ? agentLinks[slug]
       : `/projects/${encodeURIComponent(slug)}/`;
-    if (!base || !ladderHash || base.includes('#')) return base || undefined;
-    return `${base}#${encodeURIComponent(ladderHash.toLowerCase())}`;
+    if (!base || base.includes('#')) return base || undefined;
+    const query = version && !base.includes('?') ? `?v=${encodeURIComponent(version)}` : '';
+    const hash = ladderHash ? `#${encodeURIComponent(ladderHash.toLowerCase())}` : '';
+    return `${base}${query}${hash}`;
   };
 }
 

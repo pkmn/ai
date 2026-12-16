@@ -1258,7 +1258,7 @@ describe('/admin dashboard & API', () => {
     expect(html).toContain('telemetry anomaly');
     expect(html).toContain('title="flagged across 25 battles"');
     expect(html).toContain(
-      '<a href="/projects/0-error/#gen1ou20261109" class="subtle">0 ERROR</a>'
+      '<a href="/projects/0-error/?v=1.0.0#gen1ou20261109" class="subtle">0 ERROR</a>'
     );
   });
 
@@ -1292,7 +1292,7 @@ describe('/admin dashboard & API', () => {
       headers: {Cookie: cookieFor('scheibo')},
     })).text();
     expect(html).toContain(
-      '<a href="/projects/ghost-agent/#gen1ou20261109" class="subtle">ghost-agent</a>'
+      '<a href="/projects/ghost-agent/?v=0.1.0#gen1ou20261109" class="subtle">ghost-agent</a>'
     );
   });
 

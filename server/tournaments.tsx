@@ -596,8 +596,20 @@ function renderSuperfinalBannerNode(
   links: render.AgentLinkContext
 ): util.Child {
   if (!sf) return undefined;
-  const p1Href = render.resolveAgentHref(links, sf.p1.entrant.agentSlug, sf.p1.entrant.agentName);
-  const p2Href = render.resolveAgentHref(links, sf.p2.entrant.agentSlug, sf.p2.entrant.agentName);
+  const p1Href = render.resolveAgentHref(
+    links,
+    sf.p1.entrant.agentSlug,
+    sf.p1.entrant.agentName,
+    undefined,
+    sf.p1.entrant.version
+  );
+  const p2Href = render.resolveAgentHref(
+    links,
+    sf.p2.entrant.agentSlug,
+    sf.p2.entrant.agentName,
+    undefined,
+    sf.p2.entrant.version
+  );
   const unit = bestOf > 1 ? 'Match' : 'Game';
   const p1Pct = sf.total > 0 ? Math.min(100, (sf.p1.points / sf.total) * 100) : 0;
   const p2Pct = sf.total > 0 ? Math.min(100 - p1Pct, (sf.p2.points / sf.total) * 100) : 0;
@@ -717,7 +729,13 @@ function renderTournamentStandingsNode(opts: {
           }}
         >
           {ordered.map((e, idx) => {
-            const href = render.resolveAgentHref(links, e.agentSlug, e.agentName);
+            const href = render.resolveAgentHref(
+              links,
+              e.agentSlug,
+              e.agentName,
+              undefined,
+              e.version
+            );
             return (
               <tr className={idx >= util.TABLE_PAGE_SIZE ? 'hide' : undefined}>
                 <td><strong>{idx + 1}</strong></td>
@@ -759,7 +777,8 @@ function renderTournamentStandingsNode(opts: {
     losses: e.gameLosses,
     ties: e.gameTies,
   }));
-  const resolveHref = (slug: string, name: string) => render.resolveAgentHref(links, slug, name);
+  const resolveHref: fmt.AgentHrefResolver = (slug, name, hash, version) =>
+    render.resolveAgentHref(links, slug, name, hash, version);
 
   const rrTable = (
     <div id='standings-rr' className='tour-pane'>
@@ -848,7 +867,13 @@ function renderTournamentStandingsNode(opts: {
             </thead>
             <tbody>
               {sfRows.map(r => {
-                const href = render.resolveAgentHref(links, r.ent.agentSlug, r.ent.agentName);
+                const href = render.resolveAgentHref(
+                  links,
+                  r.ent.agentSlug,
+                  r.ent.agentName,
+                  undefined,
+                  r.ent.version
+                );
                 const clinchCell: util.Child = r.clinched
                   ? <span className='yes'>Clinched</span>
                   : sfSummary.clinchedBy
@@ -903,7 +928,8 @@ function renderTournamentCrosstableNode(opts: {
       ties: p.ties,
     })),
     liveTables,
-    resolveHref: (slug, name) => render.resolveAgentHref(links, slug, name),
+    resolveHref: (slug, name, hash, version) =>
+      render.resolveAgentHref(links, slug, name, hash, version),
   });
   return {
     isEmpty: res.isEmpty,
@@ -956,8 +982,12 @@ function renderTournamentScheduleNode(
               const codeNum = tb.stage === 'Superfinal'
                 ? (tb.matchupGame ?? 1)
                 : (tb.cycle ?? 1);
-              const p1Href = p1.slug ? render.resolveAgentHref(links, p1.slug, p1.name) : undefined;
-              const p2Href = p2.slug ? render.resolveAgentHref(links, p2.slug, p2.name) : undefined;
+              const p1Href = p1.slug
+                ? render.resolveAgentHref(links, p1.slug, p1.name, undefined, p1.version)
+                : undefined;
+              const p2Href = p2.slug
+                ? render.resolveAgentHref(links, p2.slug, p2.name, undefined, p2.version)
+                : undefined;
               return (
                 <tr className='live-game-row'>
                   <td><code>{`${codePrefix}${codeNum}`}</code></td>
@@ -973,8 +1003,20 @@ function renderTournamentScheduleNode(
               );
             })}
             {upcoming.map((u, idx) => {
-              const p1Href = render.resolveAgentHref(links, u.p1.agentSlug, u.p1.agentName);
-              const p2Href = render.resolveAgentHref(links, u.p2.agentSlug, u.p2.agentName);
+              const p1Href = render.resolveAgentHref(
+                links,
+                u.p1.agentSlug,
+                u.p1.agentName,
+                undefined,
+                u.p1.version
+              );
+              const p2Href = render.resolveAgentHref(
+                links,
+                u.p2.agentSlug,
+                u.p2.agentName,
+                undefined,
+                u.p2.version
+              );
               return (
                 <tr>
                   <td><code>{u.code}</code></td>
@@ -1082,8 +1124,12 @@ function renderTournamentGamesNode(opts: {
     const codePrefix = tb.stage === 'Superfinal' ? 'SF' : 'RR';
     const codeNum = tb.stage === 'Superfinal' ? (tb.matchupGame ?? 1) : (tb.cycle ?? 1);
     const gameCode = `${codePrefix}${codeNum}`;
-    const p1Href = p1.slug ? render.resolveAgentHref(links, p1.slug, p1.name) : undefined;
-    const p2Href = p2.slug ? render.resolveAgentHref(links, p2.slug, p2.name) : undefined;
+    const p1Href = p1.slug
+      ? render.resolveAgentHref(links, p1.slug, p1.name, undefined, p1.version)
+      : undefined;
+    const p2Href = p2.slug
+      ? render.resolveAgentHref(links, p2.slug, p2.name, undefined, p2.version)
+      : undefined;
     const turn = parseLatestTurnFromLines(tb.lines);
     const tip = turn !== undefined
       ? `Spectate live on ${tb.label} (Turn ${turn})`
@@ -1137,8 +1183,8 @@ function renderTournamentGamesNode(opts: {
 
     const {p1Won, p2Won, node: resNode} = renderTournamentResultNode(g, tournament.bestOf);
 
-    const p1Href = render.resolveAgentHref(links, g.p1.slug, g.p1.name);
-    const p2Href = render.resolveAgentHref(links, g.p2.slug, g.p2.name);
+    const p1Href = render.resolveAgentHref(links, g.p1.slug, g.p1.name, undefined, g.p1.version);
+    const p2Href = render.resolveAgentHref(links, g.p2.slug, g.p2.name, undefined, g.p2.version);
     const completedAt = g.completedAt ?? 0;
     const rel = fmt.formatRelativeTime(nowSec, completedAt);
     const rowCls = liveTables.length + idx >= util.TABLE_PAGE_SIZE
@@ -1371,7 +1417,8 @@ export function renderArenaTournamentsSummaryHtml(opts: {
               links,
               winner.agentSlug,
               winner.agentName,
-              arena.formatToLadderSlot(t.format)
+              arena.formatToLadderSlot(t.format),
+              winner.version
             );
             winnerCell = (
               <td>
@@ -1653,7 +1700,7 @@ export function renderTournamentPage(opts: {
 
   const agentLinks: Record<string, string> = {};
   for (const e of entrants) {
-    const href = render.resolveAgentHref(links, e.agentSlug, e.agentName);
+    const href = render.resolveAgentHref(baseLinks, e.agentSlug, e.agentName);
     if (href) agentLinks[e.agentSlug] = href;
   }
 

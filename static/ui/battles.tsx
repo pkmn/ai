@@ -330,8 +330,8 @@ export function renderBattleHistoryRowPair(opts: {
   const {match: m, nowSeconds, ladderMeta, resolveHref, expanded = false} = opts;
   const r = fmt.renderMatchOutcomeDisplay(m.category);
   const mKey = ladderMeta[m.ladderId]?.key ?? ladderMeta[m.slot]?.key ?? m.slot;
-  const p1Href = resolveHref(m.p1.slug, m.p1.name, mKey);
-  const p2Href = resolveHref(m.p2.slug, m.p2.name, mKey);
+  const p1Href = resolveHref(m.p1.slug, m.p1.name, mKey, m.p1.version);
+  const p2Href = resolveHref(m.p2.slug, m.p2.name, mKey, m.p2.version);
 
   const [g1, g2] = m.games;
   const b1 = Math.round(Math.min(g1.p1.bankSeconds, g2.p1.bankSeconds));
@@ -411,7 +411,7 @@ function renderLiveGame1Side(opts: {
   const {key, live, matchLabels, side, won, ladderKey, resolveHref} = opts;
   const slotMeta = live[key];
   const ramText = `${Math.round(side.ram).toLocaleString('en-US')} MiB`;
-  const href = resolveHref(slotMeta.slug, slotMeta.name, ladderKey);
+  const href = resolveHref(slotMeta.slug, slotMeta.name, ladderKey, slotMeta.version);
   const hasInit = side.initMillis !== undefined;
   const hasTp = side.teamPreviewMillis !== undefined;
   return (
@@ -542,7 +542,7 @@ function renderLiveSlotCard(opts: {
     : Math.round(slotData.bankSeconds);
   const inc = Math.round(live.incrementSeconds);
   const ramPct = ((slotData.ram / 14336) * 100).toFixed(1);
-  const href = resolveHref(slotData.slug, slotData.name, ladderKey);
+  const href = resolveHref(slotData.slug, slotData.name, ladderKey, slotData.version);
 
   const badge = isRunning ? (
     <span

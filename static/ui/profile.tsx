@@ -78,7 +78,7 @@ export function renderProfileMatchRowPair(opts: {
     resNode = <>T <span className='muted'>({ourCat})</span></>;
   }
 
-  const oppHref = resolveHref(oppSide.slug, oppSide.name, ladderHash);
+  const oppHref = resolveHref(oppSide.slug, oppSide.name, ladderHash, oppSide.version);
   const rel = fmt.formatRelativeTime(nowSeconds, m.completedAt);
   const rowClasses = ['battle-row'];
   if (expanded) rowClasses.push('expanded');

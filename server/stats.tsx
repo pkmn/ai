@@ -16,7 +16,8 @@ import {normalizeCanonicalPacked, parsePoolTeamLabel} from './teams';
 export type AgentHrefResolver = (
   slug: string,
   name: string,
-  ladder?: db.LadderRow
+  ladder?: db.LadderRow,
+  version?: string
 ) => string | undefined;
 
 export interface LadderThroughputDay {
@@ -500,6 +501,8 @@ interface AgentAccum {
   slug: string;
   name: string;
   version: string;
+  ladderId?: string;
+  multiLadder: boolean;
   elo?: number;
   eloSe?: number;
   matches: number;
@@ -523,7 +526,8 @@ function aggregateAgents(
   resolveHref: AgentHrefResolver | undefined,
   totalScopeWallSeconds: number,
   filterVersionId?: number,
-  classifiedByVersion?: ReadonlyMap<number, arena.ClassifiedLadderEntry>
+  classifiedByVersion?: ReadonlyMap<number, arena.ClassifiedLadderEntry>,
+  ladderById?: ReadonlyMap<string, db.LadderRow>
 ): AgentComputeRow[] {
   const byKey = new Map<number, AgentAccum>();
   const pairedGraph: PairedBrierGraph = new Map();
@@ -536,6 +540,7 @@ function aggregateAgents(
     name: string,
     version: string,
     versionId: number,
+    ladderId: string,
     completedAt: number
   ): AgentAccum => {
     const key = perVersion ? versionId : agentId;
@@ -548,6 +553,8 @@ function aggregateAgents(
         slug,
         name,
         version,
+        ladderId,
+        multiLadder: false,
         elo: entry?.elo,
         eloSe: entry?.se,
         matches: 0,
@@ -565,12 +572,15 @@ function aggregateAgents(
         latestCompletedAt: completedAt,
       };
       byKey.set(key, acc);
-    } else if (!perVersion && completedAt >= acc.latestCompletedAt) {
-      acc.version = version;
-      acc.latestCompletedAt = completedAt;
-      if (entry) {
-        acc.elo = entry.elo;
-        acc.eloSe = entry.se;
+    } else {
+      if (acc.ladderId !== ladderId) acc.multiLadder = true;
+      if (!perVersion && completedAt >= acc.latestCompletedAt) {
+        acc.version = version;
+        acc.latestCompletedAt = completedAt;
+        if (entry) {
+          acc.elo = entry.elo;
+          acc.eloSe = entry.se;
+        }
       }
     }
     return acc;
@@ -608,7 +618,15 @@ function aggregateAgents(
     for (const s of sides) {
       const p = s.player;
       if (filterVersionId !== undefined && p.versionId !== filterVersionId) continue;
-      const acc = getAcc(p.agentId, p.slug, p.name, p.version, p.versionId, m.completedAt);
+      const acc = getAcc(
+        p.agentId,
+        p.slug,
+        p.name,
+        p.version,
+        p.versionId,
+        m.ladderId,
+        m.completedAt
+      );
       acc.matches++;
       acc.wallSeconds += m.wallSeconds;
       acc.thinkSeconds += p.thinkSeconds;
@@ -673,13 +691,17 @@ function aggregateAgents(
     const meanTurnMillis = acc.matches > 0 ? acc.turnMillisSum / acc.matches : 0;
     const brierDeltaKey = perVersion ? acc.versionId! : (filterVersionId ?? acc.agentId);
     const brierDelta = pairedBrierDeltas.get(brierDeltaKey);
+    const rowVersion = champ?.version ?? acc.version;
+    const rowLadder = !acc.multiLadder && acc.ladderId
+      ? ladderById?.get(acc.ladderId)
+      : undefined;
     rows.push({
       agentId: acc.agentId,
       ...(acc.versionId !== undefined ? {versionId: acc.versionId} : {}),
       slug: acc.slug,
       name: acc.name,
-      version: champ?.version ?? acc.version,
-      href: resolveHref?.(acc.slug, acc.name),
+      version: rowVersion,
+      href: resolveHref?.(acc.slug, acc.name, rowLadder, rowVersion),
       ...(perVersion ? {
         active: cls?.isEffectiveActive ?? false,
         best: cls?.isBestOverall ?? false,
@@ -1232,7 +1254,7 @@ function computePoolsAnalytics(opts: {
       slug: f.slug,
       name: f.name,
       version: f.version,
-      href: resolveHref?.(f.slug, f.name),
+      href: resolveHref?.(f.slug, f.name, ladder, f.version),
       ...(perVersion ? {
         active: cls?.isEffectiveActive ?? false,
         best: cls?.isBestOverall ?? false,
@@ -1382,8 +1404,8 @@ function computeMatchRecords(opts: {
   resolveHref?: AgentHrefResolver;
 }): statsUi.MatchRecordHighlight[] {
   const {matches, pairsByLadder, entriesByLadder, ladderById, resolveHref} = opts;
-  const hrefFor = (slug: string, name: string, ladder?: db.LadderRow) =>
-    resolveHref ? resolveHref(slug, name, ladder) : undefined;
+  const hrefFor = (slug: string, name: string, ladder?: db.LadderRow, version?: string) =>
+    resolveHref ? resolveHref(slug, name, ladder, version) : undefined;
 
   let bestUpset: {
     matchId: string;
@@ -1579,11 +1601,11 @@ function computeMatchRecords(opts: {
       matchId: u.matchId,
       matchHref: battleHref(u.matchId),
       subject: u.winner.name,
-      subjectHref: hrefFor(u.winner.slug, u.winner.name, u.ladder),
+      subjectHref: hrefFor(u.winner.slug, u.winner.name, u.ladder, u.winner.version),
       subjectVersion: u.winner.version,
       subjectBold: true,
       opponent: u.loser.name,
-      opponentHref: hrefFor(u.loser.slug, u.loser.name, u.ladder),
+      opponentHref: hrefFor(u.loser.slug, u.loser.name, u.ladder, u.loser.version),
       opponentVersion: u.loser.version,
       ladderSlot: u.ladder?.slot,
       ladderName: u.ladder ? arena.formatLadderFullName(u.ladder) : undefined,
@@ -1604,11 +1626,11 @@ function computeMatchRecords(opts: {
         `${c.expectedPct.toFixed(1)}% expected)`,
       value: `+${c.resid.toFixed(1)}%`,
       subject: c.over.agentName,
-      subjectHref: hrefFor(c.over.agentSlug, c.over.agentName, c.ladder),
+      subjectHref: hrefFor(c.over.agentSlug, c.over.agentName, c.ladder, c.over.version),
       subjectVersion: c.over.version,
       subjectBold: true,
       opponent: c.under.agentName,
-      opponentHref: hrefFor(c.under.agentSlug, c.under.agentName, c.ladder),
+      opponentHref: hrefFor(c.under.agentSlug, c.under.agentName, c.ladder, c.under.version),
       opponentVersion: c.under.version,
       ladderSlot: c.ladder?.slot,
       ladderName: c.ladder ? arena.formatLadderFullName(c.ladder) : undefined,
@@ -1625,11 +1647,11 @@ function computeMatchRecords(opts: {
       matchId: g.matchId,
       matchHref: battleHref(g.matchId),
       subject: g.subject.name,
-      subjectHref: hrefFor(g.subject.slug, g.subject.name, g.ladder),
+      subjectHref: hrefFor(g.subject.slug, g.subject.name, g.ladder, g.subject.version),
       subjectVersion: g.subject.version,
       subjectBold: g.subjectBold,
       opponent: g.opponent.name,
-      opponentHref: hrefFor(g.opponent.slug, g.opponent.name, g.ladder),
+      opponentHref: hrefFor(g.opponent.slug, g.opponent.name, g.ladder, g.opponent.version),
       opponentVersion: g.opponent.version,
       detail: endLbl,
       ladderSlot: g.ladder?.slot,
@@ -1649,11 +1671,11 @@ function computeMatchRecords(opts: {
       matchId: f.matchId,
       matchHref: battleHref(f.matchId),
       subject: f.winner.name,
-      subjectHref: hrefFor(f.winner.slug, f.winner.name, f.ladder),
+      subjectHref: hrefFor(f.winner.slug, f.winner.name, f.ladder, f.winner.version),
       subjectVersion: f.winner.version,
       subjectBold: true,
       opponent: f.loser.name,
-      opponentHref: hrefFor(f.loser.slug, f.loser.name, f.ladder),
+      opponentHref: hrefFor(f.loser.slug, f.loser.name, f.ladder, f.loser.version),
       opponentVersion: f.loser.version,
       ladderSlot: f.ladder?.slot,
       ladderName: f.ladder ? arena.formatLadderFullName(f.ladder) : undefined,
@@ -2300,7 +2322,8 @@ export function computeArena(opts: {
       resolveHref,
       totalWallSeconds,
       undefined,
-      allClassifiedByVersion
+      allClassifiedByVersion,
+      ladderById
     ).filter(r => r.active),
   };
   const recordsByScope: Record<string, statsUi.AgentRecordRow[]> = {};
@@ -2319,7 +2342,8 @@ export function computeArena(opts: {
     const slotMatches = matchesBySlot.get(g.slot) ?? [];
     const slotWall = slotMatches.reduce((s, m) => s + m.wallSeconds, 0);
     const ladderResolveHref = resolveHref
-      ? (slug: string, name: string) => resolveHref(slug, name, l)
+      ? (slug: string, name: string, _ladder?: db.LadderRow, version?: string) =>
+        resolveHref(slug, name, l, version)
       : undefined;
     const slotEntries = new Map<number, db.LeaderboardEntryView>();
     const slotClassified = new Map<number, arena.ClassifiedLadderEntry>();
@@ -2441,7 +2465,8 @@ export function computeLadder(opts: {
     arena.classifyLadderEntries(entries, ladder.status).map(c => [c.entry.versionId, c])
   );
   const ladderResolveHref = resolveHref
-    ? (slug: string, name: string) => resolveHref(slug, name, ladder)
+    ? (slug: string, name: string, _ladder?: db.LadderRow, version?: string) =>
+      resolveHref(slug, name, ladder, version)
     : undefined;
   const pairs = opts.pairs ?? database.getPairAggregatesForLadder(ladder.id);
   const multiSeasonSlot = slotLadders && slotLadders.length > 1 ? slotLadders : undefined;
@@ -2772,7 +2797,7 @@ function computeAgentFamiliarity(
     slug: agent.slug,
     name: agent.name,
     version: version ?? '',
-    href: resolveHref?.(agent.slug, agent.name),
+    href: resolveHref?.(agent.slug, agent.name, undefined, version),
     matches: total,
     ...(expectedOwnPercent !== undefined ? {expectedOwnPercent} : {}),
     own,

@@ -758,8 +758,8 @@ describe('populated Arena leaderboard views', () => {
     expect(arenaHubHtml).toContain('<th class="num">Last</th>');
     expect(arenaHubHtml).toContain('href="/arena/ladders/rby/"');
     expect(arenaHubHtml).toContain('href="/arena/ladders/adv/"');
-    expect(arenaHubHtml).toContain('href="/projects/jaxcalibur/#rby"');
-    expect(arenaHubHtml).toContain('href="/projects/metamon/#adv"');
+    expect(arenaHubHtml).toContain('href="/projects/jaxcalibur/?v=1.1.0#rby"');
+    expect(arenaHubHtml).toContain('href="/projects/metamon/?v=1.2.0#adv"');
     expect(arenaHubHtml).toContain('<a href="/arena/battles/" class="live-pill">');
   });
 
@@ -1757,7 +1757,7 @@ describe('tournament SSR views', () => {
     expect(arenaHubHtml).toContain('href="/arena/tournaments/3/"');
     expect(arenaHubHtml).toContain('class="live-pill"');
     expect(arenaHubHtml).toContain('LIVE');
-    expect(arenaHubHtml).toContain('href="/projects/jaxcalibur/#rby"');
+    expect(arenaHubHtml).toContain('href="/projects/jaxcalibur/?v=2.1.0#rby"');
     expect(arenaHubHtml).toContain('<td class="muted">-</td>');
     expect(arenaHubHtml).not.toContain('rel="preconnect"');
   });
@@ -8928,7 +8928,7 @@ describe('context-aware profile ladder deep links', () => {
     fs.rmSync(tmpDir, {recursive: true, force: true});
   });
 
-  test('resolveAgentHref appends ladder hash only to profile URLs', () => {
+  test('resolveAgentHref appends version query with ladder hash only to profile URLs', () => {
     const links: render.AgentLinkContext = {
       publicDir: tmpPublic,
       projectMeta: new Map([['Catalog Only', {id: 'catalog-only'}]]),
@@ -8937,7 +8937,23 @@ describe('context-aware profile ladder deep links', () => {
     };
     expect(render.resolveAgentHref(links, 'incin', 'Incin')).toBe('/projects/incin/#vgc');
     expect(render.resolveAgentHref(links, 'incin', 'Incin', 'RBY')).toBe('/projects/incin/#rby');
-    expect(render.resolveAgentHref(links, 'catalog-only', 'Catalog Only'))
+    expect(render.resolveAgentHref(links, 'incin', 'Incin', undefined, '2.0.0'))
+      .toBe('/projects/incin/?v=2.0.0#vgc');
+    expect(render.resolveAgentHref(links, 'incin', 'Incin', 'RBY', '1.0.0'))
+      .toBe('/projects/incin/?v=1.0.0#rby');
+    expect(render.resolveAgentHref(links, 'catalog-only', 'Catalog Only', 'RBY', '1.0.0'))
+      .toBe('/projects/#catalog-only');
+  });
+
+  test('makeMapHrefResolver appends version query before ladder hash', () => {
+    const resolve = fmt.makeMapHrefResolver({
+      incin: '/projects/incin/',
+      'catalog-only': '/projects/#catalog-only',
+    });
+    expect(resolve('incin', 'Incin', 'VGC', '2.0.0')).toBe('/projects/incin/?v=2.0.0#vgc');
+    expect(resolve('incin', 'Incin', undefined, '2.0.0')).toBe('/projects/incin/?v=2.0.0');
+    expect(resolve('incin', 'Incin', 'VGC')).toBe('/projects/incin/#vgc');
+    expect(resolve('catalog-only', 'Catalog Only', 'VGC', '1.0.0'))
       .toBe('/projects/#catalog-only');
   });
 
@@ -8952,67 +8968,76 @@ describe('context-aware profile ladder deep links', () => {
     expect(arena.formatToLadderSlot('gen9doublesou')).toBeUndefined();
   });
 
-  test('links VGC ladder standings to #vgc', async () => {
+  test('links VGC ladder standings to specific version on #vgc', async () => {
     const html = await h.getText('/arena/ladders/vgc/');
-    expect(html).toContain('href="/projects/incin/#vgc"');
+    const standings = /<section id="standings">[\s\S]*?<\/section>/.exec(html)?.[0] ?? '';
+    expect(standings).toContain('href="/projects/incin/?v=2.0.0#vgc"');
+    expect(standings).not.toContain('href="/projects/incin/#vgc"');
     expect(html).not.toContain('href="/projects/incin/"');
   });
 
-  test('links /arena/battles/ live slot cards to the live ladder hash', async () => {
+  test('links /arena/battles/ live slot cards to live version on ladder hash', async () => {
     const html = await h.getText('/arena/battles/');
     const slotP1 = /id="slot-p1"[\s\S]*?id="slot-p2"/.exec(html)?.[0] ?? '';
-    expect(slotP1).toContain('href="/projects/incin/#vgc"');
+    expect(slotP1).toContain('href="/projects/incin/?v=2.0.0#vgc"');
   });
 
-  test('links /arena/battles/ rows to their match ladder hash', async () => {
+  test('links /arena/battles/ rows to match version on ladder hash', async () => {
     const html = await h.getText('/arena/battles/');
     const tbody = /id="battles-tbody"[\s\S]*?<\/tbody>/.exec(html)?.[0] ?? '';
-    expect(tbody).toContain('href="/projects/incin/#vgc"');
-    expect(tbody).toContain('href="/projects/incin/#rby"');
+    expect(tbody).toContain('href="/projects/incin/?v=2.0.0#vgc"');
+    expect(tbody).toContain('href="/projects/incin/?v=1.0.0#rby"');
   });
 
-  test('links /arena/stats/ per-ladder rows to #slot while keeping All unhashed', async () => {
+  test('links /arena/stats/ agent rows to versions while records stay unversioned', async () => {
     const doc = await h.getJson<{
-      agentsByScope: Record<string, Array<{slug: string; href?: string}>>;
+      agentsByScope: Record<string, Array<{slug: string; version: string; href?: string}>>;
+      recordsByScope: Record<string, Array<{slug: string; href?: string}>>;
     }>('/arena/stats.json');
     expect(doc.agentsByScope.vgc.find(a => a.slug === 'incin')?.href)
-      .toBe('/projects/incin/#vgc');
+      .toBe('/projects/incin/?v=2.0.0#vgc');
     expect(doc.agentsByScope.rby.find(a => a.slug === 'incin')?.href)
-      .toBe('/projects/incin/#rby');
-    expect(doc.agentsByScope.all.find(a => a.slug === 'incin')?.href)
+      .toBe('/projects/incin/?v=1.0.0#rby');
+    expect(doc.agentsByScope.all.find(a => a.slug === 'incin' && a.version === '2.0.0')?.href)
+      .toBe('/projects/incin/?v=2.0.0#vgc');
+    expect(doc.agentsByScope.all.find(a => a.slug === 'incin' && a.version === '1.0.0')?.href)
+      .toBe('/projects/incin/?v=1.0.0#rby');
+    expect(doc.recordsByScope.vgc.find(r => r.slug === 'incin')?.href)
+      .toBe('/projects/incin/#vgc');
+    expect(doc.recordsByScope.all.find(r => r.slug === 'incin')?.href)
       .toBe('/projects/incin/');
   });
 
-  test('links VGC tournament pages to #vgc', async () => {
+  test('links VGC tournament pages to entrant version on #vgc', async () => {
     const tourHtml = await h.getText('/arena/tournaments/vgc-open/');
-    expect(tourHtml).toContain('href="/projects/incin/#vgc"');
+    expect(tourHtml).toContain('href="/projects/incin/?v=2.0.0#vgc"');
   });
 
-  test('links /arena/ tournament winners to their format slot hash', async () => {
+  test('links /arena/ tournament winners to winning version on format slot hash', async () => {
     const hubHtml = await h.getText('/arena/');
     const tourSection = /<section id="tournaments">[\s\S]*?<\/section>/.exec(hubHtml)?.[0] ?? '';
-    expect(tourSection).toContain('href="/projects/incin/#vgc"');
+    expect(tourSection).toContain('href="/projects/incin/?v=2.0.0#vgc"');
   });
 
-  test('links profile VGC opponents to #vgc', async () => {
+  test('links profile VGC opponents to specific version on #vgc', async () => {
     const vgcPane = await h.getJson<{
       matchupsPaneHtml: string;
       matchesPaneHtml: string;
       clientData: {ladderHash: string};
     }>('/projects/beta/ladders/vgc.json');
     expect(vgcPane.clientData.ladderHash).toBe('vgc');
-    expect(vgcPane.matchupsPaneHtml).toContain('href="/projects/incin/#vgc"');
-    expect(vgcPane.matchesPaneHtml).toContain('href="/projects/incin/#vgc"');
+    expect(vgcPane.matchupsPaneHtml).toContain('href="/projects/incin/?v=2.0.0#vgc"');
+    expect(vgcPane.matchesPaneHtml).toContain('href="/projects/incin/?v=2.0.0#vgc"');
   });
 
-  test('links profile compare shared opponents to #vgc', async () => {
+  test('links profile compare shared opponents to specific version on #vgc', async () => {
     const cmp = await h.getJson<{shared: Array<{slug: string; href: string}>}>(
       `/projects/beta/compare.json?ladder=vgc&target=${vgcVerAlphaId}`
     );
-    expect(cmp.shared.find(s => s.slug === 'gamma')?.href).toBe('/projects/gamma/#vgc');
+    expect(cmp.shared.find(s => s.slug === 'gamma')?.href).toBe('/projects/gamma/?v=2.0.0#vgc');
   });
 
-  test('links archived ladders to lowercase ladder ID hash', async () => {
+  test('links archived ladders to version on lowercase ladder ID hash', async () => {
     const vgc = db.getLadders().find(l => l.slot === 'vgc')!;
     const d2 = new Database(':memory:', {now: DL_NOW});
     const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-deeplink-arch-'));
@@ -9040,7 +9065,7 @@ describe('context-aware profile ladder deep links', () => {
       const h2 = await startRenderHarness({db: d2, publicDir: dir2, now: DL_NOW});
       try {
         const html = await h2.getText(`/arena/ladders/${vgc.id}/`);
-        expect(html).toContain(`href="/projects/incin/#${vgc.id.toLowerCase()}"`);
+        expect(html).toContain(`href="/projects/incin/?v=1.0.0#${vgc.id.toLowerCase()}"`);
       } finally {
         await h2.close();
       }

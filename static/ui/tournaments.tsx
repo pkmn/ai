@@ -564,7 +564,7 @@ export function renderStandingsBodyInner(opts: {
         }}
       >
         {ordered.map((e, idx) => {
-          const href = resolveHref(e.slug, e.name);
+          const href = resolveHref(e.slug, e.name, undefined, e.version);
           const hidden = idx < start || idx >= start + pageSize;
           return (
             <tr className={hidden ? 'hide' : undefined}>
@@ -627,7 +627,7 @@ export function renderStandingsBodyInner(opts: {
     >
       {standings.map((e, idx) => {
         const rankNum = e.rank ?? idx + 1;
-        const href = resolveHref(e.slug, e.name);
+        const href = resolveHref(e.slug, e.name, undefined, e.version);
         const liveTb = findLiveTableForEntrant(liveTables, e.slug, e.name);
         const elo = Math.round(e.elo);
         const ci = Math.round(e.ci95);
@@ -737,7 +737,7 @@ export function renderCrosstableBodyInner(opts: {
           </thead>
           <tbody>
             {entrants.map(rowEnt => {
-              const rowHref = resolveHref(rowEnt.slug, rowEnt.name);
+              const rowHref = resolveHref(rowEnt.slug, rowEnt.name, undefined, rowEnt.version);
               return (
                 <tr>
                   <td>
@@ -952,8 +952,8 @@ export function renderTournamentLiveGameRow(opts: {
   const codePrefix = tb.stage === 'Superfinal' ? 'SF' : 'RR';
   const codeNum = tb.stage === 'Superfinal' ? (tb.matchupGame ?? 1) : (tb.cycle ?? 1);
   const gameCode = `${codePrefix}${codeNum}`;
-  const p1Href = p1.slug ? resolveHref(p1.slug, p1.name) : undefined;
-  const p2Href = p2.slug ? resolveHref(p2.slug, p2.name) : undefined;
+  const p1Href = p1.slug ? resolveHref(p1.slug, p1.name, undefined, p1.version) : undefined;
+  const p2Href = p2.slug ? resolveHref(p2.slug, p2.name, undefined, p2.version) : undefined;
   const turn = parseLatestTurnFromLines(tb.lines);
   const tip = turn !== undefined
     ? `Spectate live on ${tb.label} (Turn ${turn})`
@@ -1003,8 +1003,8 @@ export function renderTournamentCompletedGameRowPair(opts: {
   const codeNum = g.stage === 'Superfinal' ? g.matchupGame : g.cycle;
   const gameCode = `${codePrefix}${codeNum}`;
   const {p1Won, p2Won, node: resNode} = renderTournamentResultNode(g, bestOf);
-  const p1Href = resolveHref(g.p1.slug, g.p1.name);
-  const p2Href = resolveHref(g.p2.slug, g.p2.name);
+  const p1Href = resolveHref(g.p1.slug, g.p1.name, undefined, g.p1.version);
+  const p2Href = resolveHref(g.p2.slug, g.p2.name, undefined, g.p2.version);
   const completedAt = g.completedAt ?? 0;
   const rel = fmt.formatRelativeTime(nowSeconds, completedAt);
   return (

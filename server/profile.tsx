@@ -1403,7 +1403,13 @@ function renderHeadToHeadPane(opts: {
 
     seenOppAgents.add(opp.agentId);
 
-    const oppHref = render.resolveAgentHref(links, opp.agentSlug, opp.agentName);
+    const oppHref = render.resolveAgentHref(
+      links,
+      opp.agentSlug,
+      opp.agentName,
+      undefined,
+      opp.version
+    );
     const oppLink = fmt.renderAgentLink(opp.agentName, oppHref, true);
     const oppElo = Math.round(opp.elo);
     const oppCi = Math.round(1.96 * opp.se);
@@ -2318,8 +2324,12 @@ function buildLadderProfileBundle(opts: {
   const ladderLink: LadderLink = {href: arena.ladderHref(l), name: l.name};
   const ladderHash = arena.ladderKey(l).toLowerCase();
   const ladderLinks: render.AgentLinkContext = {...links, ladderHash};
-  const resolveHref = (slug: string, name: string) =>
-    render.resolveAgentHref(ladderLinks, slug, name);
+  const resolveHref = (
+    slug: string,
+    name: string,
+    _ladder?: db.LadderRow,
+    version?: string
+  ) => render.resolveAgentHref(ladderLinks, slug, name, undefined, version);
 
   let cachedLadderParams: {sigmaTau: number; tieKappa: number} | undefined;
   const getLadderParams = () =>
@@ -2746,8 +2756,12 @@ function buildSlotProfileBundle(opts: {
   };
   const ladderHash = slot;
   const ladderLinks: render.AgentLinkContext = {...links, ladderHash};
-  const resolveHref = (slug: string, name: string) =>
-    render.resolveAgentHref(ladderLinks, slug, name);
+  const resolveHref = (
+    slug: string,
+    name: string,
+    _ladder?: db.LadderRow,
+    version?: string
+  ) => render.resolveAgentHref(ladderLinks, slug, name, undefined, version);
 
   const currentSeason = perSeasonData[0];
   const projections = computeActiveProjections({
@@ -2929,7 +2943,13 @@ function buildSlotProfileBundle(opts: {
           const ties = o.split;
           const total = wins + losses + ties;
           const scorePercent = total > 0 ? ((wins + 0.5 * ties) / total) * 100 : 0;
-          const oppHref = render.resolveAgentHref(ladderLinks, o.slug, o.name);
+          const oppHref = render.resolveAgentHref(
+            ladderLinks,
+            o.slug,
+            o.name,
+            undefined,
+            o.version
+          );
           const oppLink = fmt.renderAgentLink(o.name, oppHref, true);
           const rowCls = idx >= util.TABLE_PAGE_SIZE ? 'opp-row hide' : 'opp-row';
           return (
@@ -3128,7 +3148,7 @@ export function buildAgentProfileComparePayload(opts: {
     const targetRec = recordFor(target.versionId, opp.versionId);
     if (!targetRec) continue;
     const oppHref = render.resolveAgentHref(
-      links, opp.agentSlug, opp.agentName, arena.ladderKey(l)
+      links, opp.agentSlug, opp.agentName, arena.ladderKey(l), opp.version
     );
     shared.push({
       versionId: opp.versionId,

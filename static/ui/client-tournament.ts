@@ -126,8 +126,8 @@ document.addEventListener('DOMContentLoaded', () => {
   const startingBankSeconds = Number(pageInit.startingBankSeconds) || 150;
   const maxTurnSeconds = Number(pageInit.maxTurnSeconds) || 150;
   const baseResolver = fmt.makeMapHrefResolver(pageInit.agentLinks || {});
-  const resolveHref: fmt.AgentHrefResolver = (slug, name) =>
-    baseResolver(slug, name, pageInit.ladderHash);
+  const resolveHref: fmt.AgentHrefResolver = (slug, name, _hash, version) =>
+    baseResolver(slug, name, pageInit.ladderHash, version);
 
   let status = pageInit.status || 'scheduled';
   let hasSuperfinal = Boolean(pageInit.hasSuperfinal);

@@ -1685,7 +1685,12 @@ export function buildMatchmakingSnapshot(
   database: db.Database,
   opts: {
     scheduler?: SchedulerSnapshot;
-    resolveHref?: (slug: string, name: string, ladder: db.LadderRow) => string | undefined;
+    resolveHref?: (
+      slug: string,
+      name: string,
+      ladder: db.LadderRow,
+      version?: string
+    ) => string | undefined;
     ladders?: readonly db.LadderRow[];
     includeAging?: boolean;
     pinnedLadderId?: string;
@@ -1758,7 +1763,7 @@ export function buildMatchmakingSnapshot(
         versionId: e.versionId,
         name: e.agentName,
         version: e.version,
-        ...(resolveHref ? {href: resolveHref(e.agentSlug, e.agentName, ladder)} : {}),
+        ...(resolveHref ? {href: resolveHref(e.agentSlug, e.agentName, ladder, e.version)} : {}),
         elo: e.elo,
         se: e.se,
         matches: e.matches,

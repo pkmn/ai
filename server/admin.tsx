@@ -1112,6 +1112,7 @@ function renderSystemCards(
                       <td>
                         <a
                           href={`/projects/${encodeURIComponent(flag.slug)}/` +
+                            `?v=${encodeURIComponent(flag.version)}` +
                             `#${encodeURIComponent(flag.ladderId.toLowerCase())}`}
                           className='subtle'
                         >
@@ -1579,8 +1580,9 @@ function collectAdminLadders(
     scheduler: arenaState && !arenaState.stale ? arenaState.scheduler : undefined,
     ladders: visibleLadders,
     pinnedLadderId,
-    resolveHref: (slug, _name, ladder) =>
+    resolveHref: (slug, _name, ladder, version) =>
       `/projects/${encodeURIComponent(slug)}/` +
+      (version ? `?v=${encodeURIComponent(version)}` : '') +
       `#${encodeURIComponent(arena.ladderKey(ladder).toLowerCase())}`,
   });
   const mmByLadder = new Map(mmSnap.ladders.map(l => [l.id, l]));
