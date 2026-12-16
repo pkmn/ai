@@ -3141,9 +3141,9 @@ export function register(app: polka.Polka, options: Options): Handle {
     core.runningTournament?.name ?? '',
   ].join('|');
 
-  const buildLiveStatusPayload = (updatedAt: number): LiveStatusDocument => {
-    const core = buildLiveStatusCore(updatedAt);
-    lastStatusKey = statusKeyOf(core);
+  const buildLiveStatusPayload = (
+    core: ReturnType<typeof buildLiveStatusCore>
+  ): LiveStatusDocument => {
     const summaries = db.getLadderHubSummaries();
     const bounds = db.getMatchBoundsByLadder();
     const ladders: Record<string, LiveStatusLadder> = {};
@@ -3157,12 +3157,15 @@ export function register(app: polka.Polka, options: Options): Handle {
   };
 
   const pushStatusIfChanged = (updatedAt: number, force = false) => {
+    if (statusStreamClients.size === 0) {
+      lastStatusKey = undefined;
+      return;
+    }
     const core = buildLiveStatusCore(updatedAt);
     const key = statusKeyOf(core);
     if (!force && key === lastStatusKey) return;
     lastStatusKey = key;
-    if (statusStreamClients.size === 0) return;
-    broadcastSseFrame(statusStreamClients, 'status', buildLiveStatusPayload(updatedAt));
+    broadcastSseFrame(statusStreamClients, 'status', buildLiveStatusPayload(core));
   };
 
   const pushBattleEvent = (event: string, data: unknown) => {
@@ -4734,14 +4737,17 @@ export function register(app: polka.Polka, options: Options): Handle {
       return;
     }
     if (summary) {
-      sendSse(res, 'status', buildLiveStatusPayload(liveUpdatedAt ?? getNowSec()));
+      const core = buildLiveStatusCore(liveUpdatedAt ?? getNowSec());
+      sendSse(res, 'status', buildLiveStatusPayload(core));
       if (once === '1' || once === 'true') {
         res.end();
         return;
       }
+      if (statusStreamClients.size === 0) lastStatusKey = statusKeyOf(core);
       statusStreamClients.add(res);
       req.on('close', () => {
         statusStreamClients.delete(res);
+        if (statusStreamClients.size === 0) lastStatusKey = undefined;
       });
       return;
     }

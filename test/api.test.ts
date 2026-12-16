@@ -1106,6 +1106,30 @@ describe('Arena SSE streams', () => {
     expect(onceEvents[0].event).toBe('snapshot');
   });
 
+  test('broadcasts external tournament status change after summary SSE probe', async () => {
+    const stream = await openPersistentSse(srv.baseUrl, '/api/battles/stream?summary=1');
+    try {
+      const initial = await stream.waitForEvent('status');
+      expect((initial.data.runningTournament as {id: string}).id).toBe('2');
+
+      db.setTournamentStatus('2', 'completed', 1_760_000_505);
+
+      const probe = await fetch(`${srv.baseUrl}/api/battles/stream?summary=1&once=1`);
+      expect(probe.status).toBe(200);
+      const probeEvents = parseSseChunks(await probe.text());
+      expect(probeEvents).toHaveLength(1);
+      expect(
+        (probeEvents[0].data as arena.LiveStatusDocument).runningTournament
+      ).toBeUndefined();
+
+      await client.sendHeartbeat({idle: true});
+      const updated = await stream.waitForEvent('status', 2);
+      expect(updated.data.runningTournament).toBeUndefined();
+    } finally {
+      await stream.close();
+    }
+  });
+
   test('streams live heartbeats then match completions over /api/battles/stream', async () => {
     const battleStream = await openPersistentSse(srv.baseUrl, '/api/battles/stream');
     try {
