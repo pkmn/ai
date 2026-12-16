@@ -1731,12 +1731,21 @@ function renderLadderHtml(opts: {
   }
 
   const isLadderLive = isLadderLiveMatch(l, liveMatch);
-  const ladderLiveNote: util.Child = isLadderLive && liveMatch ? (
-    <p className='ladder-live'>
-      <a href='/arena/battles/' className='live-pill'>{'\u25cf'} LIVE</a>{' '}
-      <a href='/arena/battles/' className='subtle'>
-        {liveMatch.p1.name} vs. {liveMatch.p2.name}
-      </a>
+  const canBeLive = l.status === 'active' || l.status === 'settling';
+  const ladderLiveNote: util.Child = canBeLive ? (
+    <p
+      id='ladder-live'
+      data-ladder-id={l.id}
+      className={isLadderLive && liveMatch ? 'ladder-live' : 'ladder-live hide'}
+    >
+      {isLadderLive && liveMatch ? (
+        <>
+          <a href='/arena/battles/' className='live-pill'>{'\u25cf'} LIVE</a>{' '}
+          <a href='/arena/battles/' className='subtle'>
+            {liveMatch.p1.name} vs. {liveMatch.p2.name}
+          </a>
+        </>
+      ) : undefined}
     </p>
   ) : undefined;
 
@@ -2316,39 +2325,44 @@ function renderArenaHubHtml(opts: {
 
     const isLive = isLadderLiveMatch(l, liveMatch);
     const slotPastLive = slotPast.some(past => isLadderLiveMatch(past, liveMatch));
-    let lastCell: util.Child = <td className='num muted'>—</td>;
+    const lastTs = l.status !== 'upcoming' ? matchBoundsByLadder.get(l.id)?.lastAt : undefined;
+    let lastCell: util.Child = <td className='num muted' data-hub-last=''>—</td>;
     if (isLive) {
       lastCell = (
-        <td className='num'>
+        <td className='num' data-hub-last='' data-last-ts={lastTs}>
           <a href='/arena/battles/' className='live-pill'>{'\u25cf'} LIVE</a>
         </td>
       );
-    } else if (l.status !== 'upcoming') {
-      const lastTs = matchBoundsByLadder.get(l.id)?.lastAt;
-      if (lastTs !== undefined) {
-        lastCell = (
-          <td
-            className='num muted'
-            data-ts={lastTs}
-            {...util.localizedTitle([{epoch: lastTs}])}
-          >
-            {formatRelativeTime(nowSec, lastTs)}
-          </td>
-        );
-      }
+    } else if (lastTs !== undefined) {
+      lastCell = (
+        <td
+          className='num muted'
+          data-hub-last=''
+          data-last-ts={lastTs}
+          data-ts={lastTs}
+          {...util.localizedTitle([{epoch: lastTs}])}
+        >
+          {formatRelativeTime(nowSec, lastTs)}
+        </td>
+      );
     }
 
     ladderSummaryRows.push(
       <tr
         className={hasPast ? (slotPastLive ? 'battle-row expanded' : 'battle-row') : undefined}
+        data-ladder-id={l.id}
+        data-ladder-status={l.status}
         data-slot={hasPast ? l.slot : undefined}
+        data-auto-expanded={hasPast && slotPastLive ? '1' : undefined}
         tabIndex={hasPast ? 0 : undefined}
         aria-expanded={hasPast ? (slotPastLive ? 'true' : 'false') : undefined}
       >
         {ladderCell}
         {leaderCell}
         <td className='num'>{(summary?.entrantCount ?? 0).toLocaleString('en-US')}</td>
-        <td className='num'>{(summary?.matchCount ?? 0).toLocaleString('en-US')}</td>
+        <td className='num' data-hub-matches=''>
+          {(summary?.matchCount ?? 0).toLocaleString('en-US')}
+        </td>
         {lastCell}
       </tr>
     );
@@ -2375,25 +2389,29 @@ function renderArenaHubHtml(opts: {
       const pastIsLive = isLadderLiveMatch(past, liveMatch);
       const pastLastTs = matchBoundsByLadder.get(past.id)?.lastAt;
       const pastLastCell = pastIsLive ? (
-        <td className='num'>
+        <td className='num' data-hub-last='' data-last-ts={pastLastTs}>
           <a href='/arena/battles/' className='live-pill'>{'\u25cf'} LIVE</a>
         </td>
       ) : pastLastTs !== undefined ? (
         <td
           className='num muted'
+          data-hub-last=''
+          data-last-ts={pastLastTs}
           data-ts={pastLastTs}
           {...util.localizedTitle([{epoch: pastLastTs}])}
         >
           {formatRelativeTime(nowSec, pastLastTs)}
         </td>
       ) : (
-        <td className='num muted'>—</td>
+        <td className='num muted' data-hub-last=''>—</td>
       );
 
       ladderSummaryRows.push(
         <tr
           className={slotPastLive ? 'season-detail-row' : 'season-detail-row hide'}
           data-season-for={l.slot}
+          data-ladder-id={past.id}
+          data-ladder-status={past.status}
         >
           <td className='season-name-cell'>
             <a href={pastHref} className='subtle' title={pastFmtTitle}>
@@ -2402,7 +2420,9 @@ function renderArenaHubHtml(opts: {
           </td>
           {pastLeaderCell}
           <td className='num'>{(pastSummary?.entrantCount ?? 0).toLocaleString('en-US')}</td>
-          <td className='num'>{(pastSummary?.matchCount ?? 0).toLocaleString('en-US')}</td>
+          <td className='num' data-hub-matches=''>
+            {(pastSummary?.matchCount ?? 0).toLocaleString('en-US')}
+          </td>
           {pastLastCell}
         </tr>
       );

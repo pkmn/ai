@@ -1395,11 +1395,11 @@ export function renderArenaTournamentsSummaryHtml(opts: {
           entrantsByTournament?.get(t.id) ?? db.getTournamentEntrants(t.id);
         const hideCls = idx >= util.TABLE_PAGE_SIZE ? 'hide' : undefined;
         const dateCell = t.status === 'running' ? (
-          <td>
+          <td data-tour-date='' data-starts-at={t.startsAt}>
             <a href={tourHref} className='live-pill'>{'\u25cf'} LIVE</a>
           </td>
         ) : (
-          <td>
+          <td data-tour-date='' data-starts-at={t.startsAt}>
             <util.Time
               epoch={t.startsAt}
               format='date'
@@ -1430,7 +1430,7 @@ export function renderArenaTournamentsSummaryHtml(opts: {
         }
 
         return (
-          <tr className={hideCls}>
+          <tr className={hideCls} data-tournament-id={t.id} data-tour-href={tourHref}>
             {dateCell}
             <td>
               <a href={tourHref} className='subtle'><strong>{displayName}</strong></a>

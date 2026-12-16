@@ -322,6 +322,28 @@ export interface LiveDocument {
   recentMatches: BattleHistoryEntry[];
 }
 
+export interface LiveStatusMatch {
+  matchId: string;
+  ladderId: string;
+  slot?: db.LadderSlot;
+  p1Name: string;
+  p2Name: string;
+}
+
+export interface LiveStatusLadder {
+  matches: number;
+  lastAt?: number;
+}
+
+export interface LiveStatusDocument {
+  updatedAt: number;
+  stale: boolean;
+  restarting?: boolean;
+  live?: LiveStatusMatch;
+  runningTournament?: {id: string; name: string; href: string};
+  ladders: Record<string, LiveStatusLadder>;
+}
+
 export interface BroadcastClock {
   name: string;
   bankSeconds: number;
@@ -3025,6 +3047,8 @@ export function register(app: polka.Polka, options: Options): Handle {
   const broadcastsByTournament = new Map<string, LiveBroadcast>();
   const lastNotifiedGameByTable = new Map<string, string>();
   const battleStreamClients = new Set<http.ServerResponse>();
+  const statusStreamClients = new Set<http.ServerResponse>();
+  let lastStatusKey: string | undefined;
   const tournamentStreamClients = new Map<string, Set<http.ServerResponse>>();
   const liveDiagnosticsByAgent = new Map<number, LiveDiagnostic>();
   const completedDiagnosticVersions = new Map<number, number>();
@@ -3032,6 +3056,9 @@ export function register(app: polka.Polka, options: Options): Handle {
 
   const keepaliveTimer = setInterval(() => {
     for (const client of battleStreamClients) {
+      if (!client.writableEnded && !client.destroyed) client.write(': keepalive\n\n');
+    }
+    for (const client of statusStreamClients) {
       if (!client.writableEnded && !client.destroyed) client.write(': keepalive\n\n');
     }
     for (const clients of tournamentStreamClients.values()) {
@@ -3073,17 +3100,6 @@ export function register(app: polka.Polka, options: Options): Handle {
     return out;
   };
 
-  const pushBattleEvent = (event: string, data: unknown) => {
-    broadcastSseFrame(battleStreamClients, event, data);
-  };
-
-  const pushTournamentEvent = (tournamentId: string, event: string, data: unknown) => {
-    const clients = tournamentStreamClients.get(tournamentId);
-    if (!clients) return;
-    broadcastSseFrame(clients, event, data);
-    if (clients.size === 0) tournamentStreamClients.delete(tournamentId);
-  };
-
   const getRunningTournamentInfo = () => {
     const running = db.getRunningTournament();
     if (!running) return undefined;
@@ -3092,6 +3108,73 @@ export function register(app: polka.Polka, options: Options): Handle {
       name: running.name,
       href: `/arena/tournaments/${encodeURIComponent(running.id)}/`,
     };
+  };
+
+  const buildLiveStatusCore = (updatedAt: number) => {
+    const live: LiveStatusMatch | undefined = !liveStale && currentLive
+      ? {
+        matchId: currentLive.matchId,
+        ladderId: currentLive.ladderId,
+        slot: currentLive.slot,
+        p1Name: currentLive.p1.name,
+        p2Name: currentLive.p2.name,
+      }
+      : undefined;
+    return {
+      updatedAt,
+      stale: liveStale,
+      ...(liveRestarting && !liveStale ? {restarting: true} : {}),
+      ...(live ? {live} : {}),
+      runningTournament: getRunningTournamentInfo(),
+    };
+  };
+
+  const statusKeyOf = (core: ReturnType<typeof buildLiveStatusCore>): string => [
+    core.stale ? '1' : '0',
+    core.restarting ? '1' : '0',
+    core.live?.matchId ?? '',
+    core.live?.ladderId ?? '',
+    core.live?.slot ?? '',
+    core.live?.p1Name ?? '',
+    core.live?.p2Name ?? '',
+    core.runningTournament?.id ?? '',
+    core.runningTournament?.name ?? '',
+  ].join('|');
+
+  const buildLiveStatusPayload = (updatedAt: number): LiveStatusDocument => {
+    const core = buildLiveStatusCore(updatedAt);
+    lastStatusKey = statusKeyOf(core);
+    const summaries = db.getLadderHubSummaries();
+    const bounds = db.getMatchBoundsByLadder();
+    const ladders: Record<string, LiveStatusLadder> = {};
+    for (const l of db.getLadders()) {
+      if (l.status === 'upcoming') continue;
+      const matches = summaries.get(l.id)?.matchCount ?? 0;
+      const lastAt = bounds.get(l.id)?.lastAt;
+      ladders[l.id] = lastAt !== undefined ? {matches, lastAt} : {matches};
+    }
+    return {...core, ladders};
+  };
+
+  const pushStatusIfChanged = (updatedAt: number, force = false) => {
+    const core = buildLiveStatusCore(updatedAt);
+    const key = statusKeyOf(core);
+    if (!force && key === lastStatusKey) return;
+    lastStatusKey = key;
+    if (statusStreamClients.size === 0) return;
+    broadcastSseFrame(statusStreamClients, 'status', buildLiveStatusPayload(updatedAt));
+  };
+
+  const pushBattleEvent = (event: string, data: unknown) => {
+    broadcastSseFrame(battleStreamClients, event, data);
+    pushStatusIfChanged(liveUpdatedAt ?? getNowSec(), event === 'match');
+  };
+
+  const pushTournamentEvent = (tournamentId: string, event: string, data: unknown) => {
+    const clients = tournamentStreamClients.get(tournamentId);
+    if (!clients) return;
+    broadcastSseFrame(clients, event, data);
+    if (clients.size === 0) tournamentStreamClients.delete(tournamentId);
   };
 
   const getActiveSmokeTesting = (): LiveSmokeTest | undefined => {
@@ -3287,6 +3370,10 @@ export function register(app: polka.Polka, options: Options): Handle {
       if (!client.writableEnded && !client.destroyed) client.end();
     }
     battleStreamClients.clear();
+    for (const client of statusStreamClients) {
+      if (!client.writableEnded && !client.destroyed) client.end();
+    }
+    statusStreamClients.clear();
     for (const clients of tournamentStreamClients.values()) {
       for (const client of clients) {
         if (!client.writableEnded && !client.destroyed) client.end();
@@ -4640,9 +4727,22 @@ export function register(app: polka.Polka, options: Options): Handle {
   app.get('/api/battles/stream', (req, res) => {
     const parsedUrl = new URL(req.url ?? '/api/battles/stream', 'http://localhost');
     const once = parsedUrl.searchParams.get('once');
+    const summary = parsedUrl.searchParams.get('summary') === '1';
     openSse(res);
     if (req.method === 'HEAD') {
       res.end();
+      return;
+    }
+    if (summary) {
+      sendSse(res, 'status', buildLiveStatusPayload(liveUpdatedAt ?? getNowSec()));
+      if (once === '1' || once === 'true') {
+        res.end();
+        return;
+      }
+      statusStreamClients.add(res);
+      req.on('close', () => {
+        statusStreamClients.delete(res);
+      });
       return;
     }
     sendSse(res, 'snapshot', getLiveDocument());

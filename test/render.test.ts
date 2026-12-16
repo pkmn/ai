@@ -9237,11 +9237,16 @@ describe('context-aware profile ladder deep links', () => {
       });
       const hubHtml = await h2.getText('/arena/');
       expect(hubHtml).toContain(
-        '<tr class="battle-row expanded" data-slot="rby" tabindex="0" aria-expanded="true">'
+        '<tr class="battle-row expanded" data-ladder-id="gen1ou20261201" ' +
+          'data-ladder-status="upcoming" data-slot="rby" data-auto-expanded="1" ' +
+          'tabindex="0" aria-expanded="true">'
       );
-      expect(hubHtml).toContain('<tr class="season-detail-row" data-season-for="rby">');
-      expect(hubHtml).not.toContain('<tr class="season-detail-row hide" data-season-for="rby">');
-      const rowStart = hubHtml.indexOf('<tr class="season-detail-row" data-season-for="rby">');
+      const subRowOpen =
+        '<tr class="season-detail-row" data-season-for="rby" ' +
+        `data-ladder-id="${rbyId}" data-ladder-status="settling">`;
+      expect(hubHtml).toContain(subRowOpen);
+      expect(hubHtml).not.toContain('class="season-detail-row hide" data-season-for="rby"');
+      const rowStart = hubHtml.indexOf(subRowOpen);
       const subRow = hubHtml.slice(rowStart, hubHtml.indexOf('</tr>', rowStart));
       expect(subRow).toContain('class="live-pill">\u25cf LIVE</a>');
     });
@@ -9288,7 +9293,9 @@ describe('context-aware profile ladder deep links', () => {
         live: makeLive(rbyId, 'rby', 'gen1ou'),
       });
       expect(await h2.getText('/arena/')).toContain(
-        '<tr class="battle-row expanded" data-slot="rby" tabindex="0" aria-expanded="true">'
+        '<tr class="battle-row expanded" data-ladder-id="gen1ou20261201" ' +
+          'data-ladder-status="upcoming" data-slot="rby" data-auto-expanded="1" ' +
+          'tabindex="0" aria-expanded="true">'
       );
 
       h2.arenaHandle.setLiveState({
@@ -9298,17 +9305,70 @@ describe('context-aware profile ladder deep links', () => {
       });
       const movedHtml = await h2.getText('/arena/');
       expect(movedHtml).toContain(
-        '<tr class="battle-row" data-slot="rby" tabindex="0" aria-expanded="false">'
+        '<tr class="battle-row" data-ladder-id="gen1ou20261201" ' +
+          'data-ladder-status="upcoming" data-slot="rby" tabindex="0" aria-expanded="false">'
       );
-      expect(movedHtml).toContain('<tr class="season-detail-row hide" data-season-for="rby">');
-      const subRow = movedHtml.slice(
-        movedHtml.indexOf('<tr class="season-detail-row hide" data-season-for="rby">'),
-        movedHtml.indexOf(
-          '</tr>',
-          movedHtml.indexOf('<tr class="season-detail-row hide" data-season-for="rby">')
-        )
-      );
+      const hiddenSubRowOpen =
+        '<tr class="season-detail-row hide" data-season-for="rby" ' +
+        `data-ladder-id="${rbyId}" data-ladder-status="settling">`;
+      expect(movedHtml).toContain(hiddenSubRowOpen);
+      const hiddenStart = movedHtml.indexOf(hiddenSubRowOpen);
+      const subRow = movedHtml.slice(hiddenStart, movedHtml.indexOf('</tr>', hiddenStart));
       expect(subRow).not.toContain('live-pill');
+    });
+  });
+
+  test('serves summary status SSE without inflating battle viewer count', async () => {
+    await withRotatedSettlingLadder(async ({h: h2, rbyId, now}) => {
+      h2.arenaHandle.setLiveState({
+        stale: false,
+        updatedAt: now,
+        live: {
+          heartbeatSeq: 1,
+          matchId: 'gen1ou-0000105',
+          ladderId: rbyId,
+          slot: 'rby',
+          format: 'gen1ou',
+          game: 1,
+          turn: 4,
+          activeSlot: 'p1',
+          turnStartedAt: now - 1,
+          turnBudgetSeconds: 60,
+          incrementSeconds: 15,
+          p1: {
+            slug: 'alpha',
+            name: 'Alpha',
+            version: '1.0.0',
+            bankSeconds: 150,
+            lastTurnMillis: 100,
+            meanTurnMillis: 100,
+            ram: 256,
+          },
+          p2: {
+            slug: 'beta',
+            name: 'Beta',
+            version: '1.0.0',
+            bankSeconds: 150,
+            lastTurnMillis: 100,
+            meanTurnMillis: 100,
+            ram: 256,
+          },
+        },
+      });
+      const sseBody = await h2.getText('/api/battles/stream?summary=1&once=1');
+      expect(sseBody).toContain('event: status\n');
+      const dataLine = sseBody.split('\n').find(line => line.startsWith('data: '));
+      expect(dataLine).toBeDefined();
+      const doc = JSON.parse(dataLine!.slice('data: '.length)) as arena.LiveStatusDocument;
+      expect(doc.live).toEqual({
+        matchId: 'gen1ou-0000105',
+        ladderId: rbyId,
+        slot: 'rby',
+        p1Name: 'Alpha',
+        p2Name: 'Beta',
+      });
+      expect(doc.ladders[rbyId]?.matches).toBeGreaterThan(0);
+      expect(h2.arenaHandle.getState().sseViewers.battles).toBe(0);
     });
   });
 

@@ -16,7 +16,10 @@ import * as viewer from '../server/viewer';
 
 import * as glossary from './glossary';
 import * as research from './research';
+import {ARENA_RESTART_BANNER_TEXT} from './ui/format';
 import {Html, copyFileAtomic, escapeHtml, raw, root, safeJson, writeFileAtomic} from './util';
+
+export {ARENA_RESTART_BANNER_TEXT};
 
 const fs = site.fs;
 
@@ -504,9 +507,6 @@ export const TOP_CONTROLS = String(
     </a>
   </div>
 );
-
-export const ARENA_RESTART_BANNER_TEXT =
-  'Arena is paused — match scheduling will resume shortly';
 
 export function formatLiveTournamentBanner(tournament?: {id: string; name: string}): string {
   if (!tournament) return '';

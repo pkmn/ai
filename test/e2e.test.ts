@@ -6564,4 +6564,174 @@ describe('mock scenarios & E2E lifecycle', () => {
       fs.rmSync(tmpDir, {recursive: true, force: true});
     }
   }, 30_000);
+
+  test('live-updates /arena/ hub settling rows and ladder LIVE bar over summary SSE', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-e2e-hub-sse-'));
+    const nowSeconds = 1_760_000_000;
+    const db = new Database(':memory:', {now: nowSeconds});
+    try {
+      db.syncLadders(undefined, nowSeconds - 3600);
+      const vgcSettling = db.getLadder('gen9championsvgc2026regmc')!;
+      const adv = db.getActiveLadderBySlot('adv')!;
+      const sv = db.getActiveLadderBySlot('sv')!;
+      db.db.prepare("UPDATE ladders SET status = 'active' WHERE id IN (?, ?)").run(adv.id, sv.id);
+
+      const app = polka();
+      const pubDir = path.join(tmpDir, 'public');
+      fs.mkdirSync(pubDir, {recursive: true});
+      const arenaHandle = arena.register(app, {
+        db, arenaSecret: E2E_ARENA_SECRET, publicDir: pubDir, now: () => nowSeconds,
+      });
+      render.register(app, {
+        db, arena: arenaHandle, publicDir: pubDir, now: () => nowSeconds,
+      });
+      const server = http.createServer((req, res) => {
+        if (req.url && /^\/index\.[^/]+\.css$/.test(req.url)) {
+          const cssPath = root('public', req.url.slice(1));
+          if (fs.existsSync(cssPath)) {
+            res.writeHead(200, {'Content-Type': 'text/css; charset=utf-8'});
+            res.end(fs.readFileSync(cssPath));
+            return;
+          }
+        }
+        void app.handler(req as polka.Request, res);
+      });
+      await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+      const baseUrl = `http://127.0.0.1:${(server.address() as {port: number}).port}`;
+
+      const makeLive = (
+        matchId: string,
+        ladderId: string,
+        slot: 'vgc' | 'adv' | 'sv',
+        format: string
+      ) => ({
+        heartbeatSeq: 1,
+        matchId,
+        ladderId,
+        slot,
+        format,
+        game: 1 as const,
+        turn: 2,
+        activeSlot: 'p1' as const,
+        turnStartedAt: nowSeconds - 1,
+        turnBudgetSeconds: 60,
+        incrementSeconds: 15,
+        p1: {
+          slug: 'alpha', name: 'Alpha', version: '1.0.0',
+          bankSeconds: 150, lastTurnMillis: 100, meanTurnMillis: 100, ram: 256,
+        },
+        p2: {
+          slug: 'beta', name: 'Beta', version: '1.0.0',
+          bankSeconds: 150, lastTurnMillis: 100, meanTurnMillis: 100, ram: 256,
+        },
+      });
+
+      let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
+      try {
+        browser = await chromium.launch({args: ['--disable-gpu']});
+        const ctx = await browser.newContext({viewport: {width: 1280, height: 900}});
+        const page = await ctx.newPage();
+
+        await page.goto(`${baseUrl}/arena/`, {waitUntil: 'domcontentloaded'});
+        const vgcParent = page.locator('tr.battle-row[data-slot="vgc"]');
+        const vgcSub = page.locator(`tr.season-detail-row[data-ladder-id="${vgcSettling.id}"]`);
+        const advRow = page.locator(`tr[data-ladder-id="${adv.id}"]`);
+        const svRow = page.locator(`tr[data-ladder-id="${sv.id}"]`);
+
+        expect(await vgcParent.getAttribute('aria-expanded')).toBe('false');
+        expect(await vgcSub.isVisible()).toBe(false);
+
+        // 1. Settling VGC Reg M-C goes live -> auto-expands and shows LIVE pill without reload.
+        arenaHandle.setLiveState({
+          stale: false,
+          updatedAt: nowSeconds,
+          live: makeLive('vgc-0000101', vgcSettling.id, 'vgc', vgcSettling.format),
+        });
+        await page.waitForFunction(
+          (id: string) => Boolean(document.querySelector(`tr[data-ladder-id="${id}"] a.live-pill`)),
+          vgcSettling.id
+        );
+        expect(await vgcParent.getAttribute('aria-expanded')).toBe('true');
+        expect(await vgcSub.isVisible()).toBe(true);
+        expect(arenaHandle.getState().sseViewers.battles).toBe(0);
+
+        // 2. Live battle moves to active ADV -> VGC auto-collapses, ADV gets LIVE pill.
+        arenaHandle.setLiveState({
+          stale: false,
+          updatedAt: nowSeconds + 5,
+          live: makeLive('gen3ou-0000201', adv.id, 'adv', 'gen3ou'),
+        });
+        await page.waitForFunction(
+          (id: string) => Boolean(document.querySelector(`tr[data-ladder-id="${id}"] a.live-pill`)),
+          adv.id
+        );
+        expect(await vgcParent.getAttribute('aria-expanded')).toBe('false');
+        expect(await vgcSub.isVisible()).toBe(false);
+        expect(await vgcSub.locator('a.live-pill').count()).toBe(0);
+        expect(await advRow.locator('a.live-pill').count()).toBe(1);
+
+        // 3. Manually expanding VGC stays open when the live battle moves to SV.
+        await vgcParent.locator('td:nth-child(2)').click();
+        expect(await vgcParent.getAttribute('aria-expanded')).toBe('true');
+        arenaHandle.setLiveState({
+          stale: false,
+          updatedAt: nowSeconds + 10,
+          live: makeLive('gen9ou-0000301', sv.id, 'sv', 'gen9ou'),
+        });
+        await page.waitForFunction(
+          (id: string) => Boolean(document.querySelector(`tr[data-ladder-id="${id}"] a.live-pill`)),
+          sv.id
+        );
+        expect(await vgcParent.getAttribute('aria-expanded')).toBe('true');
+        expect(await vgcSub.isVisible()).toBe(true);
+        expect(await svRow.locator('a.live-pill').count()).toBe(1);
+
+        // 4. Restart banner syncs live in #topbar.
+        arenaHandle.setLiveState({
+          stale: false,
+          restarting: true,
+          updatedAt: nowSeconds + 15,
+          live: undefined,
+        });
+        await page.waitForFunction(
+          () => Boolean(document.querySelector('#topbar.restarting'))
+        );
+
+        // 5. On /arena/ladders/adv/, #ladder-live shows and hides live without reload.
+        arenaHandle.setLiveState({stale: false, updatedAt: nowSeconds + 20, live: undefined});
+        await page.goto(`${baseUrl}/arena/ladders/adv/`, {waitUntil: 'domcontentloaded'});
+        const ladderLive = page.locator('#ladder-live');
+        expect(await ladderLive.isVisible()).toBe(false);
+
+        arenaHandle.setLiveState({
+          stale: false,
+          updatedAt: nowSeconds + 25,
+          live: makeLive('gen3ou-0000202', adv.id, 'adv', 'gen3ou'),
+        });
+        await page.waitForFunction(() => {
+          const el = document.getElementById('ladder-live');
+          return Boolean(el && !el.classList.contains('hide') && el.textContent?.includes('Alpha'));
+        });
+        expect(await ladderLive.isVisible()).toBe(true);
+        expect(await ladderLive.textContent()).toContain('Alpha vs. Beta');
+
+        arenaHandle.setLiveState({stale: false, updatedAt: nowSeconds + 30, live: undefined});
+        await page.waitForFunction(() => {
+          const el = document.getElementById('ladder-live');
+          return Boolean(el?.classList.contains('hide'));
+        });
+        expect(await ladderLive.isVisible()).toBe(false);
+
+        await ctx.close();
+      } finally {
+        await browser?.close();
+        arenaHandle.close();
+        server.closeAllConnections();
+        await new Promise<void>(resolve => server.close(() => resolve()));
+      }
+    } finally {
+      db.close();
+      fs.rmSync(tmpDir, {recursive: true, force: true});
+    }
+  }, 30_000);
 });

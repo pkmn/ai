@@ -1134,6 +1134,9 @@ export function bindExpandableRows(
   });
 }
 
+export const ARENA_RESTART_BANNER_TEXT =
+  'Arena is paused — match scheduling will resume shortly';
+
 export function onJsonEvent<T>(
   es: EventSource,
   eventName: string,
@@ -1144,6 +1147,77 @@ export function onJsonEvent<T>(
       handler(JSON.parse((ev as MessageEvent<string>).data) as T);
     } catch {}
   });
+}
+
+export function connectVisibilitySse(
+  url: string,
+  bind: (es: EventSource) => void
+): void {
+  if (typeof EventSource === 'undefined') return;
+  let es: EventSource | undefined;
+  const close = () => {
+    if (!es) return;
+    es.close();
+    es = undefined;
+  };
+  const open = () => {
+    if (es || document.hidden) return;
+    es = new EventSource(url);
+    bind(es);
+  };
+  open();
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) close();
+    else open();
+  });
+  window.addEventListener('pagehide', close);
+  window.addEventListener('pageshow', ev => {
+    if (ev.persisted && !document.hidden) open();
+  });
+}
+
+export function syncTopbarBanner(opts: {
+  stale?: boolean;
+  restarting?: boolean;
+  runningTournament?: {id: string; name: string; href: string};
+}): void {
+  const existing = document.getElementById('topbar');
+  const isManaged = (el: HTMLElement | null): boolean => Boolean(
+    el && (
+      el.classList.contains('restarting') ||
+      el.querySelector('a[href^="/arena/tournaments/"]')
+    )
+  );
+  if (existing && !isManaged(existing)) return;
+
+  const tour = opts.runningTournament;
+  const showRestart = !tour && Boolean(opts.restarting && !opts.stale);
+  if (!tour && !showRestart) {
+    existing?.remove();
+    return;
+  }
+
+  let bar = existing;
+  if (!bar) {
+    const hdr = document.querySelector('header');
+    if (!hdr) return;
+    bar = document.createElement('div');
+    bar.id = 'topbar';
+    hdr.insertBefore(bar, hdr.firstChild);
+  }
+  if (tour) {
+    bar.className = '';
+    const link = document.createElement('a');
+    link.href = tour.href;
+    link.className = 'subtle';
+    const badge = document.createElement('span');
+    badge.textContent = '\u25cf LIVE';
+    link.append(badge, ` ${tour.name}`);
+    bar.replaceChildren(link);
+  } else {
+    bar.className = 'restarting';
+    bar.textContent = ARENA_RESTART_BANNER_TEXT;
+  }
 }
 
 const ARROW_NAV_IGNORE_SELECTOR =

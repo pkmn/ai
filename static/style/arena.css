@@ -73,6 +73,10 @@ main {
   font-size: 0.9em;
 }
 
+.ladder-live.hide {
+  display: none;
+}
+
 .ladder-battles {
   grid-column: 3;
   justify-self: end;

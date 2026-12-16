@@ -1,3 +1,5 @@
+import type * as arena from '../../server/arena';
+
 import * as fmt from './format';
 import * as historyChart from './history-chart';
 
@@ -529,6 +531,37 @@ interface LadderHistoryPayload {
           firstPreset.focus();
         }
       }
+    });
+  }
+
+  const ladderLiveEl = document.getElementById('ladder-live');
+  const currentLadderId = ladderLiveEl?.dataset.ladderId;
+  if (ladderLiveEl && currentLadderId) {
+    const applyLadderStatus = (doc: arena.LiveStatusDocument) => {
+      fmt.syncTopbarBanner({
+        stale: doc.stale,
+        restarting: doc.restarting,
+        runningTournament: doc.runningTournament,
+      });
+      const live = !doc.stale ? doc.live : undefined;
+      if (live?.ladderId === currentLadderId) {
+        const pill = document.createElement('a');
+        pill.href = '/arena/battles/';
+        pill.className = 'live-pill';
+        pill.textContent = '\u25cf LIVE';
+        const link = document.createElement('a');
+        link.href = '/arena/battles/';
+        link.className = 'subtle';
+        link.textContent = `${live.p1Name} vs. ${live.p2Name}`;
+        ladderLiveEl.replaceChildren(pill, ' ', link);
+        ladderLiveEl.classList.remove('hide');
+      } else {
+        ladderLiveEl.replaceChildren();
+        ladderLiveEl.classList.add('hide');
+      }
+    };
+    fmt.connectVisibilitySse('/api/battles/stream?summary=1', es => {
+      fmt.onJsonEvent<arena.LiveStatusDocument>(es, 'status', applyLadderStatus);
     });
   }
 })();
