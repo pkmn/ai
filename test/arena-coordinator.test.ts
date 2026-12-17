@@ -1632,6 +1632,18 @@ describe('Coordinator', () => {
     expect(mvIdx).toBeGreaterThan(cpIdx);
   });
 
+  test('archive.sh cleans up staged SQLite WAL sidecars', () => {
+    const script = fs.readFileSync(root('arena', 'scripts', 'archive.sh'), 'utf8');
+    expect(script).toMatch(
+      /rm -f "\$TMP_DB" "\$\{TMP_DB\}-shm" "\$\{TMP_DB\}-wal" "\$\{TMP_DB\}\.zst"/
+    );
+    const checkIdx = script.indexOf('PRAGMA quick_check;');
+    const rmSidecarIdx = script.search(/rm -f "\$\{TMP_DB\}-shm" "\$\{TMP_DB\}-wal"/);
+    const zstdIdx = script.indexOf('zstd -19 -q --rm -f "$TMP_DB"');
+    expect(rmSidecarIdx).toBeGreaterThan(checkIdx);
+    expect(zstdIdx).toBeGreaterThan(rmSidecarIdx);
+  });
+
   test('archive.sh verifies today backup reached GCS after gcloud storage rsync', () => {
     const script = fs.readFileSync(root('arena', 'scripts', 'archive.sh'), 'utf8');
     const rsyncIdx = script.search(/gcloud storage rsync -r "\$BACKUP_DIR"/);

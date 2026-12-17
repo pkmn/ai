@@ -165,7 +165,7 @@ on_exit() {
       }).catch(() => {});
     ' >/dev/null 2>&1 || true
   fi
-  [[ -n "$TMP_DB" ]] && rm -f "$TMP_DB" "${TMP_DB}.zst"
+  [[ -n "$TMP_DB" ]] && rm -f "$TMP_DB" "${TMP_DB}-shm" "${TMP_DB}-wal" "${TMP_DB}.zst"
   [[ -n "$TMP_ZST" ]] && rm -f "$TMP_ZST"
   [[ -n "$TMP_VPS_ZST" ]] && rm -f "$TMP_VPS_ZST"
   [[ -n "$TMP_VPS_DEST" ]] && rm -f "$TMP_VPS_DEST"
@@ -205,6 +205,7 @@ if [[ -f "$STATE_DB" ]]; then
     echo "ERROR: SQLite quick_check failed for ${TMP_DB}: ${DB_CHECK}" >&2
     exit 1
   fi
+  rm -f "${TMP_DB}-shm" "${TMP_DB}-wal"
   zstd -19 -q --rm -f "$TMP_DB"
   cp "${TMP_DB}.zst" "$TMP_ZST"
   verify_zst_node "$TMP_ZST"
