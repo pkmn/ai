@@ -11768,7 +11768,7 @@ describe('ps_ladders', () => {
     }
   });
 
-  test('upsertPsLadder stores multiple ranks sorted ascending while replacing on conflict', () => {
+  test('getPsLadders orders multiple ranks ascending', () => {
     const db = new database.Database(':memory:', {now: 1_760_000_000});
     try {
       db.syncLadders(undefined, 1_760_000_000);
@@ -11796,6 +11796,38 @@ describe('ps_ladders', () => {
         fetchedAt: 1_760_000_000,
       });
       expect(db.getPsLadders(rby.id).map(r => r.rank)).toEqual([1, 100]);
+    } finally {
+      db.close();
+    }
+  });
+
+  test('upsertPsLadder replaces existing snapshot on (ladder_id, rank) conflict', () => {
+    const db = new database.Database(':memory:', {now: 1_760_000_000});
+    try {
+      db.syncLadders(undefined, 1_760_000_000);
+      const rby = db.getActiveLadderBySlot('rby')!;
+      db.upsertPsLadder({
+        ladderId: rby.id,
+        rank: 1,
+        format: 'gen1ou',
+        elo: 1612.2,
+        rpr: 1785.9,
+        rprd: 32.1,
+        gxe: 81.9,
+        username: 'SpaceHunterX',
+        fetchedAt: 1_760_000_000,
+      });
+      db.upsertPsLadder({
+        ladderId: rby.id,
+        rank: 100,
+        format: 'gen1ou',
+        elo: 1488,
+        rpr: 1712,
+        rprd: 38,
+        gxe: 75.5,
+        username: 'TaurosLead',
+        fetchedAt: 1_760_000_000,
+      });
       db.upsertPsLadder({
         ladderId: rby.id,
         rank: 1,
