@@ -230,6 +230,8 @@ interface LadderHistoryPayload {
     const historySpecs = parsedHistory?.history ?? {};
 
     let anchorElo = historyChart.ARENA_ANCHOR_ELO;
+    let anchorScaled = false;
+    let selectedRank: number | undefined;
     const renderedChartAnchorByMode: Record<string, number> = {
       active: historyChart.ARENA_ANCHOR_ELO,
       best: historyChart.ARENA_ANCHOR_ELO,
@@ -250,9 +252,21 @@ interface LadderHistoryPayload {
         : [];
 
     const syncPresetHighlight = () => {
-      for (const btn of getPresets()) {
-        const val = Number(btn.dataset.anchorPreset);
-        const active = val === anchorElo;
+      const presets = getPresets();
+      let activeBtn: HTMLButtonElement | undefined;
+      if (!anchorScaled) {
+        activeBtn = presets.find(btn => btn.dataset.anchorMode === 'arena');
+      } else {
+        const matchingPs = presets.filter(
+          btn => btn.dataset.anchorRank && Number(btn.dataset.anchorPreset) === anchorElo
+        );
+        activeBtn =
+          (selectedRank !== undefined
+            ? matchingPs.find(btn => Number(btn.dataset.anchorRank) === selectedRank)
+            : undefined) ?? matchingPs[0];
+      }
+      for (const btn of presets) {
+        const active = btn === activeBtn;
         btn.classList.toggle('active', active);
         btn.setAttribute('aria-selected', active ? 'true' : 'false');
       }
@@ -307,7 +321,7 @@ interface LadderHistoryPayload {
     const syncUrl = () => {
       try {
         const url = new URL(window.location.href);
-        if (anchorElo === historyChart.ARENA_ANCHOR_ELO) {
+        if (!anchorScaled) {
           url.searchParams.delete('anchor');
         } else {
           url.searchParams.set('anchor', String(anchorElo));
@@ -317,7 +331,7 @@ interface LadderHistoryPayload {
     };
 
     const applyAnchor = () => {
-      const isShifted = anchorElo !== historyChart.ARENA_ANCHOR_ELO;
+      const isShifted = anchorScaled;
       const delta = anchorElo - historyChart.ARENA_ANCHOR_ELO;
       if (thGxe) thGxe.setAttribute('title', isShifted ? psGxeTitle : arenaGxeTitle);
       syncPresetHighlight();
@@ -412,8 +426,9 @@ interface LadderHistoryPayload {
     const rawAnchor = new URLSearchParams(window.location.search).get('anchor')?.trim();
     if (rawAnchor && Number.isFinite(Number(rawAnchor))) {
       anchorElo = historyChart.clampAnchorElo(Number(rawAnchor));
+      anchorScaled = psRefs.length > 0 || anchorElo !== historyChart.ARENA_ANCHOR_ELO;
       anchorInput.value = String(anchorElo);
-      applyAnchor();
+      if (anchorScaled) applyAnchor();
     } else {
       anchorInput.value = String(anchorElo);
     }
@@ -431,6 +446,8 @@ interface LadderHistoryPayload {
 
     const resetAnchor = () => {
       anchorElo = historyChart.ARENA_ANCHOR_ELO;
+      anchorScaled = false;
+      selectedRank = undefined;
       anchorInput.value = String(anchorElo);
       applyAnchor();
       syncUrl();
@@ -472,9 +489,16 @@ interface LadderHistoryPayload {
         const target = ev.target as Element | null;
         const btn = target?.closest<HTMLButtonElement>('.anchor-preset');
         if (!btn) return;
+        if (btn.dataset.anchorMode === 'arena') {
+          resetAnchor();
+          return;
+        }
         const val = Number(btn.dataset.anchorPreset);
         if (!Number.isFinite(val)) return;
         anchorElo = historyChart.clampAnchorElo(val);
+        anchorScaled = true;
+        const rankVal = Number(btn.dataset.anchorRank);
+        selectedRank = Number.isFinite(rankVal) ? rankVal : undefined;
         anchorInput.value = String(anchorElo);
         applyAnchor();
         syncUrl();
@@ -497,6 +521,8 @@ interface LadderHistoryPayload {
         return;
       }
       anchorElo = Math.round(parsed);
+      anchorScaled = psRefs.length > 0 || anchorElo !== historyChart.ARENA_ANCHOR_ELO;
+      selectedRank = undefined;
       applyAnchor();
       syncUrl();
     });
@@ -506,9 +532,13 @@ interface LadderHistoryPayload {
       const nextAnchor = raw === ''
         ? historyChart.ARENA_ANCHOR_ELO
         : historyChart.clampAnchorElo(Number(raw));
+      const nextScaled = raw !== '' &&
+        (psRefs.length > 0 || nextAnchor !== historyChart.ARENA_ANCHOR_ELO);
       anchorInput.value = String(nextAnchor);
-      if (nextAnchor === anchorElo) return;
+      if (nextAnchor === anchorElo && nextScaled === anchorScaled) return;
       anchorElo = nextAnchor;
+      anchorScaled = nextScaled;
+      selectedRank = undefined;
       applyAnchor();
       syncUrl();
     });

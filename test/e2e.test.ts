@@ -6149,17 +6149,38 @@ describe('mock scenarios & E2E lifecycle', () => {
           },
         });
       }
-      db.upsertPsLadder({
-        ladderId: rby.id,
-        rank: 1,
-        format: 'gen1ou',
-        elo: 1612,
-        rpr: 1786,
-        rprd: 32,
-        gxe: 81.9,
-        username: 'SpaceHunterX',
-        fetchedAt: nowSeconds,
-      });
+      db.replacePsLadders(rby.id, [
+        {
+          rank: 1,
+          format: 'gen1ou',
+          elo: 1612,
+          rpr: 1786,
+          rprd: 32,
+          gxe: 81.9,
+          username: 'SpaceHunterX',
+          fetchedAt: nowSeconds,
+        },
+        {
+          rank: 10,
+          format: 'gen1ou',
+          elo: 1534,
+          rpr: 1758,
+          rprd: 34,
+          gxe: 79.7,
+          username: 'RBYVet',
+          fetchedAt: nowSeconds,
+        },
+        {
+          rank: 100,
+          format: 'gen1ou',
+          elo: 1488,
+          rpr: 1712,
+          rprd: 38,
+          gxe: 75.5,
+          username: 'TaurosLead',
+          fetchedAt: nowSeconds,
+        },
+      ]);
 
       const app = polka();
       const arenaHandle = arena.register(app, {
@@ -6201,11 +6222,15 @@ describe('mock scenarios & E2E lifecycle', () => {
           const recordRow = document.querySelector<HTMLElement>(
             '#ladder-stats tr[data-peak-elo]'
           );
+          const activePresets = Array.from(
+            document.querySelectorAll<HTMLButtonElement>('#anchor-elo-menu .anchor-preset.active')
+          ).map(btn => btn.dataset.anchorRank ?? btn.dataset.anchorMode ?? '');
           return {
             url: window.location.search,
             anchorVal: (document.getElementById('anchor-elo') as HTMLInputElement).value,
             anchorValid: (document.getElementById('anchor-elo') as HTMLInputElement).validity.valid,
             menuOpen: !document.getElementById('anchor-elo-menu')!.classList.contains('hide'),
+            activePresets,
             alphaElo: Number((alphaRow.cells[2].textContent ?? '').split('±')[0].trim()),
             alphaGxe: alphaRow.cells[3].textContent?.trim(),
             alphaEst: alphaRow.cells[3].classList.contains('gxe-est'),
@@ -6265,7 +6290,8 @@ describe('mock scenarios & E2E lifecycle', () => {
         expect(reset.mmQueueFirstElo).toBe(base.mmQueueFirstElo);
         expect(reset.recordTitle).toBe(base.recordTitle);
 
-        // Keyboard users can Tab into #anchor-elo-menu and select PS #1 with ArrowDown + Enter.
+        // Keyboard users can Tab into #anchor-elo-menu and select PS #1, #10, and #100 with
+        // ArrowDown + Enter (including PS #100 below 1500 in low-Elo formats like RBY).
         await page.locator('#anchor-elo').focus();
         await page.keyboard.press('Tab');
         await page.keyboard.press('ArrowDown');
@@ -6273,6 +6299,64 @@ describe('mock scenarios & E2E lifecycle', () => {
         const kbPs = await readState();
         expect(kbPs.anchorVal).toBe('1612');
         expect(kbPs.menuOpen).toBe(false);
+        expect(kbPs.activePresets).toEqual(['1']);
+
+        await page.locator('#anchor-elo').click();
+        await page.locator('#anchor-elo-menu button[data-anchor-rank="10"]').click();
+        const ps10 = await readState();
+        expect(ps10.url).toBe('?anchor=1534');
+        expect(ps10.anchorVal).toBe('1534');
+        expect(ps10.alphaElo).toBe(base.alphaElo + 34);
+        expect(ps10.anchorEst).toBe(true);
+        expect(Number(ps10.anchorGxe?.replace('%', ''))).toBeGreaterThan(75);
+        expect(ps10.activePresets).toEqual(['10']);
+
+        await page.locator('#anchor-elo').click();
+        await page.locator('#anchor-elo-menu button[data-anchor-rank="100"]').click();
+        const ps100 = await readState();
+        expect(ps100.url).toBe('?anchor=1488');
+        expect(ps100.anchorVal).toBe('1488');
+        expect(ps100.alphaElo).toBe(base.alphaElo - 12);
+        expect(ps100.anchorEst).toBe(true);
+        expect(Number(ps100.anchorGxe?.replace('%', ''))).toBeGreaterThan(70);
+        expect(ps100.activePresets).toEqual(['100']);
+
+        // When PS #100 happens to round to 1500, selecting it still switches to PS GXE rather
+        // than Arena GXE and highlights only PS #100 until Arena is explicitly selected.
+        db.upsertPsLadder({
+          ladderId: rby.id,
+          rank: 100,
+          format: 'gen1ou',
+          elo: 1500.2,
+          rpr: 1712,
+          rprd: 38,
+          gxe: 75.5,
+          username: 'TaurosLead',
+          fetchedAt: nowSeconds,
+        });
+        await page.goto(`${baseUrl}/arena/ladders/rby/`, {waitUntil: 'domcontentloaded'});
+        expect((await readState()).activePresets).toEqual(['arena']);
+        await page.locator('#anchor-elo').click();
+        await page.locator('#anchor-elo-menu button[data-anchor-rank="100"]').click();
+        const ps100At1500 = await readState();
+        expect(ps100At1500.url).toBe('?anchor=1500');
+        expect(ps100At1500.anchorVal).toBe('1500');
+        expect(ps100At1500.anchorEst).toBe(true);
+        expect(Number(ps100At1500.anchorGxe?.replace('%', ''))).toBeGreaterThan(70);
+        expect(ps100At1500.activePresets).toEqual(['100']);
+
+        await page.reload({waitUntil: 'domcontentloaded'});
+        const reloaded1500 = await readState();
+        expect(reloaded1500.anchorEst).toBe(true);
+        expect(reloaded1500.activePresets).toEqual(['100']);
+
+        await page.locator('#anchor-elo').click();
+        await page.locator('#anchor-elo-menu button[data-anchor-mode="arena"]').click();
+        const backToArena = await readState();
+        expect(backToArena.url).toBe('');
+        expect(backToArena.anchorEst).toBe(false);
+        expect(backToArena.anchorGxe).toBe(base.anchorGxe);
+        expect(backToArena.activePresets).toEqual(['arena']);
 
         // Blank whitespace `?anchor=%20` is ignored rather than coerced to 0 -> 1000.
         await page.goto(`${baseUrl}/arena/ladders/rby/?anchor=%20`, {

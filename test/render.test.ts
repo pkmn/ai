@@ -6060,24 +6060,39 @@ describe('JSON route parity & retired pool archives', () => {
     }
   });
 
-  test('renders cached PS #1 preset tooltip once ps_ladders is populated', async () => {
+  test('renders cached PS #1, #10, #100 preset tooltips once ps_ladders is populated', async () => {
     const {dayStart, scaleDb, h} = await setupAnchorLadderHarness();
     try {
-      scaleDb.upsertPsLadder({
-        ladderId: 'gen1ou20261109',
-        rank: 1,
-        format: 'gen1ou',
-        elo: 1612,
-        rpr: 1786,
-        rprd: 32,
-        gxe: 81.9,
-        username: 'SpaceHunterX',
-        fetchedAt: dayStart + 8 * 3600,
-      });
+      scaleDb.replacePsLadders('gen1ou20261109', [
+        {
+          rank: 1, format: 'gen1ou', elo: 1612, rpr: 1786, rprd: 32, gxe: 81.9,
+          username: 'SpaceHunterX', fetchedAt: dayStart + 8 * 3600,
+        },
+        {
+          rank: 10, format: 'gen1ou', elo: 1534, rpr: 1758, rprd: 34, gxe: 79.7,
+          username: 'RBYVet', fetchedAt: dayStart + 8 * 3600,
+        },
+        {
+          rank: 100, format: 'gen1ou', elo: 1488, rpr: 1712, rprd: 38, gxe: 75.5,
+          username: 'TaurosLead', fetchedAt: dayStart + 8 * 3600,
+        },
+      ]);
       const rbyHtml = await h.getText('/arena/ladders/rby/');
       expect(rbyHtml).toContain('data-anchor-preset="1612"');
+      expect(rbyHtml).toContain('data-anchor-rank="1"');
+      expect(rbyHtml).toContain('PS #1');
       expect(rbyHtml).toContain('SpaceHunterX');
       expect(rbyHtml).toContain('81.9% GXE');
+      expect(rbyHtml).toContain('data-anchor-preset="1534"');
+      expect(rbyHtml).toContain('data-anchor-rank="10"');
+      expect(rbyHtml).toContain('PS #10');
+      expect(rbyHtml).toContain('RBYVet');
+      expect(rbyHtml).toContain('79.7% GXE');
+      expect(rbyHtml).toContain('data-anchor-preset="1488"');
+      expect(rbyHtml).toContain('data-anchor-rank="100"');
+      expect(rbyHtml).toContain('PS #100');
+      expect(rbyHtml).toContain('TaurosLead');
+      expect(rbyHtml).toContain('75.5% GXE');
     } finally {
       await h.close();
       scaleDb.close();

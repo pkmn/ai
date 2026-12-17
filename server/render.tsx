@@ -1930,7 +1930,6 @@ function renderLadderHtml(opts: {
       fetchedAt: row.fetchedAt,
     }))
     : [];
-  const psRef = psRefs[0];
   const historyPayload = hasAnchor
     ? {
       psRefs: psRefs.length > 0 ? psRefs : undefined,
@@ -2080,27 +2079,29 @@ function renderLadderHtml(opts: {
             role='option'
             aria-selected='true'
             data-anchor-preset={String(historyChart.ARENA_ANCHOR_ELO)}
+            data-anchor-mode='arena'
           >
             <span>Arena</span>
             <span className='num muted'>{historyChart.ARENA_ANCHOR_ELO}</span>
           </button>
-          {psRef && (
+          {psRefs.map(ref => (
             <button
               type='button'
               className='anchor-preset'
               role='option'
               aria-selected='false'
-              data-anchor-preset={String(Math.round(psRef.elo))}
+              data-anchor-preset={String(Math.round(ref.elo))}
+              data-anchor-rank={String(ref.rank)}
               title={
-                `Pokémon Showdown ${psRef.format} #1 human: ${psRef.username} ` +
-                `(${psRef.gxe.toFixed(1)}% GXE` +
-                `${psRef.fetchedAt ? `, ${fmt.formatUtcDate(psRef.fetchedAt)}` : ''})`
+                `Pokémon Showdown ${ref.format} #${ref.rank} human: ${ref.username} ` +
+                `(${ref.gxe.toFixed(1)}% GXE` +
+                `${ref.fetchedAt ? `, ${fmt.formatUtcDate(ref.fetchedAt)}` : ''})`
               }
             >
-              <span>PS #1</span>
-              <span className='num muted'>{Math.round(psRef.elo)}</span>
+              <span>PS #{ref.rank}</span>
+              <span className='num muted'>{Math.round(ref.elo)}</span>
             </button>
-          )}
+          ))}
         </div>
       )}
       {historyPayload && (
