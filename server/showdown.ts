@@ -2,8 +2,8 @@
 //
 // `GET https://pokemonshowdown.com/ladder/<format>.json` excludes automated accounts
 // (`users.group = 10`) server-side by default. We poll active and settling ladders hourly in
-// production and persist the #1 human snapshot in `ps_ladders`, freezing archived ladders at
-// their final observed human reference.
+// production and persist the #1, #10, and #100 human snapshots in `ps_ladders`, freezing
+// archived ladders at their final observed human references.
 
 import {Database} from '../db';
 import {
@@ -18,11 +18,15 @@ const PS_LADDER_BASE = `https://${PS_HOST}/ladder/`;
 export const POLL_INTERVAL_MILLIS = 60 * 60 * 1000;
 export const TIMEOUT_MILLIS = 10_000;
 export const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
+export const REFERENCE_RANKS = [1, 10, 100] as const;
+const MAX_REFERENCE_RANK = REFERENCE_RANKS[REFERENCE_RANKS.length - 1];
+const REFERENCE_RANK_SET = new Set<number>(REFERENCE_RANKS);
 const MAX_PS_RATING = 5000;
 const MIN_PS_RATING = 1000;
 const MAX_PS_RPRD = 500;
 
 export interface LadderReference {
+  rank: number;
   format: string;
   elo: number;
   rpr: number;
@@ -72,55 +76,72 @@ function asFiniteNumber(value: unknown): number | undefined {
   return undefined;
 }
 
-export function parseTopHumanReference(
+function parseHumanEntry(
   format: string,
-  payload: unknown
+  rank: number,
+  entry: unknown
 ): LadderReference | undefined {
-  if (!payload || typeof payload !== 'object') return undefined;
-  const toplist = (payload as {toplist?: unknown}).toplist;
-  if (!Array.isArray(toplist) || toplist.length === 0) return undefined;
-
-  const id = toID(format);
-  if (!id) return undefined;
-
-  for (const entry of toplist) {
-    if (!entry || typeof entry !== 'object') continue;
-    const row = entry as Record<string, unknown>;
-    const elo = asFiniteNumber(row.elo);
-    const rpr = asFiniteNumber(row.rpr);
-    const rprd = asFiniteNumber(row.rprd);
-    const gxe = asFiniteNumber(row.gxe);
-    const rawUsername = typeof row.username === 'string'
-      ? stripControlAndBidiChars(row.username).trim()
-      : '';
-    if (
-      elo === undefined || elo < MIN_PS_RATING || elo > MAX_PS_RATING ||
-      rpr === undefined || rpr < MIN_PS_RATING || rpr > MAX_PS_RATING ||
-      rprd === undefined || rprd < 0 || rprd > MAX_PS_RPRD ||
-      gxe === undefined || gxe < 0 || gxe > 100 ||
-      !rawUsername
-    ) {
-      continue;
-    }
-    return {
-      format: id,
-      elo,
-      rpr,
-      rprd,
-      gxe,
-      username: rawUsername.slice(0, 64),
-    };
+  if (!entry || typeof entry !== 'object') return undefined;
+  const row = entry as Record<string, unknown>;
+  const elo = asFiniteNumber(row.elo);
+  const rpr = asFiniteNumber(row.rpr);
+  const rprd = asFiniteNumber(row.rprd);
+  const gxe = asFiniteNumber(row.gxe);
+  const rawUsername = typeof row.username === 'string'
+    ? stripControlAndBidiChars(row.username).trim()
+    : '';
+  if (
+    elo === undefined || elo < MIN_PS_RATING || elo > MAX_PS_RATING ||
+    rpr === undefined || rpr < MIN_PS_RATING || rpr > MAX_PS_RATING ||
+    rprd === undefined || rprd < 0 || rprd > MAX_PS_RPRD ||
+    gxe === undefined || gxe < 0 || gxe > 100 ||
+    !rawUsername
+  ) {
+    return undefined;
   }
-  return undefined;
+  return {
+    rank,
+    format,
+    elo,
+    rpr,
+    rprd,
+    gxe,
+    username: rawUsername.slice(0, 64),
+  };
 }
 
-export async function fetchLadderReference(
+export function parseHumanReferences(
+  format: string,
+  payload: unknown
+): LadderReference[] {
+  if (!payload || typeof payload !== 'object') return [];
+  const toplist = (payload as {toplist?: unknown}).toplist;
+  if (!Array.isArray(toplist) || toplist.length === 0) return [];
+
+  const id = toID(format);
+  if (!id) return [];
+
+  const refs: LadderReference[] = [];
+  let validCount = 0;
+  for (const entry of toplist) {
+    const parsed = parseHumanEntry(id, validCount + 1, entry);
+    if (!parsed) continue;
+    validCount++;
+    if (REFERENCE_RANK_SET.has(validCount)) {
+      refs.push(parsed);
+      if (validCount >= MAX_REFERENCE_RANK) break;
+    }
+  }
+  return refs;
+}
+
+export async function fetchLadderReferences(
   format: string,
   fetchImpl: typeof fetch = fetch,
   signal?: AbortSignal
-): Promise<LadderReference | undefined> {
+): Promise<LadderReference[]> {
   const url = buildLadderUrl(format);
-  if (!url) return undefined;
+  if (!url) return [];
   const timeout = AbortSignal.timeout(TIMEOUT_MILLIS);
   const res = await fetchImpl(url, {
     redirect: 'error',
@@ -135,18 +156,19 @@ export async function fetchLadderReference(
     if (res.status !== 404) {
       console.warn(`Pokémon Showdown ladder ${format} returned HTTP ${res.status}.`);
     }
-    return undefined;
+    return [];
   }
   const body = await parseJsonResponse<unknown>(
     res,
     `Pokémon Showdown ladder ${format}`,
     MAX_RESPONSE_BYTES
   );
-  return parseTopHumanReference(format, body);
+  return parseHumanReferences(format, body);
 }
 
-// Polls active and settling ladders from Pokémon Showdown and upserts their #1 human snapshots.
-// Skips `upcoming` (not yet running) and `archived` (permanently frozen at last observed ref).
+// Polls active and settling ladders from Pokémon Showdown and replaces their #1/#10/#100 human
+// snapshots. Skips `upcoming` (not yet running) and `archived` (permanently frozen at last
+// observed references).
 export async function syncLadders(
   db: Database,
   options: SyncOptions = {}
@@ -171,8 +193,8 @@ export async function syncLadders(
     [...byFormat.entries()].map(async ([format, targets]) => {
       if (signal?.aborted) return undefined;
       try {
-        const ref = await fetchLadderReference(format, fetchImpl, signal);
-        return ref ? {ref, targets} : undefined;
+        const refs = await fetchLadderReferences(format, fetchImpl, signal);
+        return refs.length > 0 ? {refs, targets} : undefined;
       } catch (err) {
         if (signal?.aborted) return undefined;
         if (isConnectivityError(err)) {
@@ -192,17 +214,10 @@ export async function syncLadders(
     for (const l of item.targets) {
       const current = db.getLadder(l.id);
       if (!current || (current.status !== 'active' && current.status !== 'settling')) continue;
-      db.upsertPsLadder({
-        ladderId: l.id,
-        rank: 1,
-        format: item.ref.format,
-        elo: item.ref.elo,
-        rpr: item.ref.rpr,
-        rprd: item.ref.rprd,
-        gxe: item.ref.gxe,
-        username: item.ref.username,
-        fetchedAt: nowSeconds,
-      });
+      db.replacePsLadders(
+        l.id,
+        item.refs.map(ref => ({...ref, fetchedAt: nowSeconds}))
+      );
       updated++;
     }
   }

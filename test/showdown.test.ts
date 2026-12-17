@@ -14,6 +14,16 @@ function urlOf(input: string | URL | Request): string {
   return input.url;
 }
 
+function makeToplist(count: number, startElo = 1700) {
+  return Array.from({length: count}, (_, i) => ({
+    username: `Player${i + 1}`,
+    elo: startElo - i * 2,
+    rpr: 1850 - i,
+    rprd: 30 + (i % 10),
+    gxe: Number((88 - i * 0.1).toFixed(1)),
+  }));
+}
+
 function seedLifecycleLadders(now: number) {
   const db = new Database(':memory:', {now});
   db.syncLadders(undefined, now - 86_400);
@@ -42,8 +52,8 @@ describe('server/showdown', () => {
     expect(showdown.buildLadderUrl('...')).toBeUndefined();
   });
 
-  test('parseTopHumanReference coerces numeric strings while skipping malformed rows', () => {
-    const parsed = showdown.parseTopHumanReference('gen1ou', {
+  test('parseHumanReferences coerces numeric strings while skipping malformed rows', () => {
+    const parsed = showdown.parseHumanReferences('gen1ou', {
       formatid: 'gen1ou',
       format: '[Gen 1] OU',
       toplist: [
@@ -60,52 +70,71 @@ describe('server/showdown', () => {
         },
       ],
     });
-    expect(parsed).toEqual({
+    expect(parsed).toEqual([{
+      rank: 1,
       format: 'gen1ou',
       elo: 1612.23,
       rpr: 1785.9,
       rprd: 32.1,
       gxe: 81.9,
       username: 'SpaceHunterX',
+    }]);
+  });
+
+  test('parseHumanReferences extracts #1, #10, #100 checkpoints from full toplists', () => {
+    const parsed = showdown.parseHumanReferences('gen1ou', {
+      toplist: makeToplist(150, 1700),
     });
+    expect(parsed.map(r => ({rank: r.rank, username: r.username, elo: r.elo}))).toEqual([
+      {rank: 1, username: 'Player1', elo: 1700},
+      {rank: 10, username: 'Player10', elo: 1682},
+      {rank: 100, username: 'Player100', elo: 1502},
+    ]);
   });
 
-  test('parseTopHumanReference rejects empty or non-object payloads', () => {
-    expect(showdown.parseTopHumanReference('gen1ou', {toplist: []})).toBeUndefined();
-    expect(showdown.parseTopHumanReference('gen1ou', null)).toBeUndefined();
-    expect(showdown.parseTopHumanReference('gen1ou', {
+  test('parseHumanReferences returns available ranks when toplist has under 100 players', () => {
+    const parsed = showdown.parseHumanReferences('gen1ou', {
+      toplist: makeToplist(25, 1650),
+    });
+    expect(parsed.map(r => r.rank)).toEqual([1, 10]);
+  });
+
+  test('parseHumanReferences rejects empty or non-object payloads', () => {
+    expect(showdown.parseHumanReferences('gen1ou', {toplist: []})).toEqual([]);
+    expect(showdown.parseHumanReferences('gen1ou', null)).toEqual([]);
+    expect(showdown.parseHumanReferences('gen1ou', {
       toplist: [{username: 'OutOfRange', elo: 1800, rpr: 1800, rprd: 30, gxe: 105}],
-    })).toBeUndefined();
+    })).toEqual([]);
   });
 
-  test('parseTopHumanReference rejects out-of-range PS ratings', () => {
-    expect(showdown.parseTopHumanReference('gen1ou', {
+  test('parseHumanReferences rejects out-of-range PS ratings', () => {
+    expect(showdown.parseHumanReferences('gen1ou', {
       toplist: [
         {username: 'TooHighElo', elo: 1e100, rpr: 1800, rprd: 30, gxe: 80},
         {username: 'TooLowElo', elo: 500, rpr: 1800, rprd: 30, gxe: 80},
         {username: 'TooHighRprd', elo: 1800, rpr: 1800, rprd: 999, gxe: 80},
       ],
-    })).toBeUndefined();
+    })).toEqual([]);
   });
 
-  test('parseTopHumanReference strips control or Bidi characters from username', () => {
-    const parsed = showdown.parseTopHumanReference('gen1ou', {
+  test('parseHumanReferences strips control or Bidi characters from username', () => {
+    const parsed = showdown.parseHumanReferences('gen1ou', {
       toplist: [
         {username: '\u0000\u202e\n', elo: 1800, rpr: 1800, rprd: 30, gxe: 80},
         {username: 'Spoof\r\n\u202eName\u2066', elo: 1800, rpr: 1800, rprd: 30, gxe: 80},
       ],
     });
-    expect(parsed?.username).toBe('SpoofName');
+    expect(parsed[0]?.username).toBe('SpoofName');
   });
 
-  test('parseTopHumanReference truncates overly long usernames to 64 chars', () => {
-    const parsed = showdown.parseTopHumanReference('gen1ou', {
+  test('parseHumanReferences truncates overly long usernames to 64 chars', () => {
+    const parsed = showdown.parseHumanReferences('gen1ou', {
       toplist: [{username: 'x'.repeat(100), elo: 1800, rpr: 1800, rprd: 30, gxe: 80}],
     });
-    expect(parsed?.username).toHaveLength(64);
+    expect(parsed[0]?.username).toHaveLength(64);
   });
 
-  test('fetchLadderReference requests exact PS URL with redirect=error', async () => {
+  test('fetchLadderReferences requests exact PS URL with redirect=error', async () => {
     const seen: Array<{url: string; redirect?: RequestRedirect}> = [];
     const fetchImpl: typeof fetch = (input, init) => {
       seen.push({url: urlOf(input), redirect: init?.redirect});
@@ -113,30 +142,30 @@ describe('server/showdown', () => {
         toplist: [{username: 'SpaceHunterX', elo: 1612, rpr: 1786, rprd: 32, gxe: 81.9}],
       }));
     };
-    const ok = await showdown.fetchLadderReference('gen1ou', fetchImpl);
-    expect(ok?.username).toBe('SpaceHunterX');
+    const ok = await showdown.fetchLadderReferences('gen1ou', fetchImpl);
+    expect(ok[0]?.username).toBe('SpaceHunterX');
     expect(seen[0]).toEqual({
       url: 'https://pokemonshowdown.com/ladder/gen1ou.json',
       redirect: 'error',
     });
   });
 
-  test('fetchLadderReference skips network call for invalid format IDs', async () => {
+  test('fetchLadderReferences skips network call for invalid format IDs', async () => {
     let called = false;
     const fetchImpl: typeof fetch = () => {
       called = true;
       return Promise.resolve(jsonResponse({}));
     };
-    expect(await showdown.fetchLadderReference('...', fetchImpl)).toBeUndefined();
+    expect(await showdown.fetchLadderReferences('...', fetchImpl)).toEqual([]);
     expect(called).toBe(false);
   });
 
-  test('fetchLadderReference returns undefined silently on 404', async () => {
+  test('fetchLadderReferences returns empty list silently on 404', async () => {
     const fetchImpl: typeof fetch = () => Promise.resolve(jsonResponse({error: 'not found'}, 404));
-    expect(await showdown.fetchLadderReference('gen9expiredformat', fetchImpl)).toBeUndefined();
+    expect(await showdown.fetchLadderReferences('gen9expiredformat', fetchImpl)).toEqual([]);
   });
 
-  test('fetchLadderReference cancels non-OK response streams', async () => {
+  test('fetchLadderReferences cancels non-OK response streams', async () => {
     let cancelled = false;
     const stream = new ReadableStream({
       start(controller) {
@@ -147,24 +176,24 @@ describe('server/showdown', () => {
       },
     });
     const fetchImpl: typeof fetch = () => Promise.resolve(new Response(stream, {status: 404}));
-    expect(await showdown.fetchLadderReference('gen1ou', fetchImpl)).toBeUndefined();
+    expect(await showdown.fetchLadderReferences('gen1ou', fetchImpl)).toEqual([]);
     expect(cancelled).toBe(true);
   });
 
-  test('fetchLadderReference warns on unexpected non-404 HTTP status codes', async () => {
+  test('fetchLadderReferences warns on unexpected non-404 HTTP status codes', async () => {
     const origWarn = console.warn;
     const warned: string[] = [];
     console.warn = (...args: unknown[]) => { warned.push(args.map(String).join(' ')); };
     try {
       const fetch403: typeof fetch = () => Promise.resolve(jsonResponse({}, 403));
-      expect(await showdown.fetchLadderReference('gen1ou', fetch403)).toBeUndefined();
+      expect(await showdown.fetchLadderReferences('gen1ou', fetch403)).toEqual([]);
       expect(warned.some(m => m.includes('HTTP 403'))).toBe(true);
     } finally {
       console.warn = origWarn;
     }
   });
 
-  test('fetchLadderReference rejects responses exceeding MAX_RESPONSE_BYTES', async () => {
+  test('fetchLadderReferences rejects responses exceeding MAX_RESPONSE_BYTES', async () => {
     let cancelled = false;
     const chunk = new Uint8Array(512 * 1024).fill(97);
     let sent = 0;
@@ -184,7 +213,7 @@ describe('server/showdown', () => {
     const fetchImpl: typeof fetch = () => Promise.resolve(
       new Response(stream, {status: 200, headers: {'Content-Type': 'application/json'}})
     );
-    await expect(showdown.fetchLadderReference('gen1ou', fetchImpl)).rejects.toThrow(/exceeded/);
+    await expect(showdown.fetchLadderReferences('gen1ou', fetchImpl)).rejects.toThrow(/exceeded/);
     expect(cancelled).toBe(true);
   });
 
@@ -209,7 +238,7 @@ describe('server/showdown', () => {
         fetched.push(url);
         if (url.endsWith('/gen1ou.json')) {
           return Promise.resolve(jsonResponse({
-            toplist: [{username: 'SpaceHunterX', elo: 1612, rpr: 1786, rprd: 32, gxe: 81.9}],
+            toplist: makeToplist(105, 1612),
           }));
         }
         return Promise.resolve(jsonResponse({
@@ -224,18 +253,18 @@ describe('server/showdown', () => {
         'https://pokemonshowdown.com/ladder/gen1ou.json',
         'https://pokemonshowdown.com/ladder/gen3ou.json',
       ]);
-      expect(db.getPsLadders(rbyId)).toEqual([{
-        ladderId: rbyId,
-        rank: 1,
-        format: 'gen1ou',
-        elo: 1612,
-        rpr: 1786,
-        rprd: 32,
-        gxe: 81.9,
-        username: 'SpaceHunterX',
-        fetchedAt: now,
-      }]);
-      expect(db.getPsLadders(advId)[0]?.username).toBe('fullsendcrashout');
+      expect(db.getPsLadders(rbyId).map(r => ({
+        rank: r.rank,
+        username: r.username,
+        fetchedAt: r.fetchedAt,
+      }))).toEqual([
+        {rank: 1, username: 'Player1', fetchedAt: now},
+        {rank: 10, username: 'Player10', fetchedAt: now},
+        {rank: 100, username: 'Player100', fetchedAt: now},
+      ]);
+      expect(db.getPsLadders(advId)).toEqual([
+        expect.objectContaining({rank: 1, username: 'fullsendcrashout'}),
+      ]);
       expect(db.getPsLadders(svId)[0]?.fetchedAt).toBe(now - 3600);
       expect(db.getPsLadders(randId)).toEqual([]);
     } finally {
@@ -268,6 +297,30 @@ describe('server/showdown', () => {
       expect(db.getPsLadders(rbyId)[0]?.fetchedAt).toBe(now - 3600);
     } finally {
       console.warn = origWarn;
+      db.close();
+    }
+  });
+
+  test('syncLadders prunes stale lower ranks when a later poll has fewer players', async () => {
+    const now = 1_760_000_000;
+    const {db, rbyId} = seedLifecycleLadders(now);
+    try {
+      db.replacePsLadders(rbyId, [
+        {
+          rank: 1, format: 'gen1ou', elo: 1612, rpr: 1786, rprd: 32, gxe: 81.9,
+          username: 'OldOne', fetchedAt: now - 3600,
+        },
+        {
+          rank: 100, format: 'gen1ou', elo: 1488, rpr: 1712, rprd: 38, gxe: 75.5,
+          username: 'OldHundred', fetchedAt: now - 3600,
+        },
+      ]);
+      const fetchImpl: typeof fetch = () => Promise.resolve(jsonResponse({
+        toplist: makeToplist(12, 1620),
+      }));
+      expect(await showdown.syncLadders(db, {fetchImpl, now: () => now})).toBe(2);
+      expect(db.getPsLadders(rbyId).map(r => r.rank)).toEqual([1, 10]);
+    } finally {
       db.close();
     }
   });

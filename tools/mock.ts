@@ -1841,29 +1841,53 @@ export class Runner {
   private seedMockPsLadders() {
     const refs: Record<
       string,
-      {elo: number; rpr: number; rprd: number; gxe: number; username: string}
+      Array<{
+        rank: number;
+        elo: number;
+        rpr: number;
+        rprd: number;
+        gxe: number;
+        username: string;
+      }>
     > = {
-      gen1ou: {elo: 1612, rpr: 1786, rprd: 32, gxe: 81.9, username: 'SpaceHunterX'},
-      gen3ou: {elo: 1855, rpr: 1785, rprd: 26, gxe: 82.0, username: 'fullsendcrashout'},
-      gen9ou: {elo: 1941, rpr: 1875, rprd: 42, gxe: 87.9, username: 'gflowers'},
-      gen9randombattle: {elo: 2427, rpr: 1964, rprd: 29, gxe: 92.1, username: 'CinccinoNew'},
-      gen9championsvgc2026regmc: {
-        elo: 1859, rpr: 1772, rprd: 39, gxe: 80.8, username: 'v stepped into',
-      },
-      gen9championsvgc2026regmd: {
-        elo: 1754, rpr: 1719, rprd: 27, gxe: 76.2, username: 'spottedwoot',
-      },
+      gen1ou: [
+        {rank: 1, elo: 1612, rpr: 1786, rprd: 32, gxe: 81.9, username: 'SpaceHunterX'},
+        {rank: 10, elo: 1534, rpr: 1758, rprd: 34, gxe: 79.7, username: 'RBYVet'},
+        {rank: 100, elo: 1488, rpr: 1712, rprd: 38, gxe: 75.5, username: 'TaurosLead'},
+      ],
+      gen3ou: [
+        {rank: 1, elo: 1855, rpr: 1785, rprd: 26, gxe: 82.0, username: 'fullsendcrashout'},
+        {rank: 10, elo: 1768, rpr: 1759, rprd: 33, gxe: 79.8, username: 'ADVRoxas'},
+        {rank: 100, elo: 1637, rpr: 1657, rprd: 35, gxe: 69.6, username: 'Sandstream'},
+      ],
+      gen9ou: [
+        {rank: 1, elo: 1941, rpr: 1875, rprd: 42, gxe: 87.9, username: 'gflowers'},
+        {rank: 10, elo: 1792, rpr: 1748, rprd: 32, gxe: 78.8, username: 'chillyraptor'},
+        {rank: 100, elo: 1700, rpr: 1715, rprd: 36, gxe: 75.8, username: 'KingambitMain'},
+      ],
+      gen9randombattle: [
+        {rank: 1, elo: 2427, rpr: 1964, rprd: 29, gxe: 92.1, username: 'CinccinoNew'},
+        {rank: 10, elo: 2373, rpr: 1926, rprd: 26, gxe: 90.6, username: 'RandbatsAce'},
+        {rank: 100, elo: 2216, rpr: 1850, rprd: 25, gxe: 86.5, username: 'ChoiceScarf'},
+      ],
+      gen9championsvgc2026regmc: [
+        {rank: 1, elo: 1859, rpr: 1772, rprd: 39, gxe: 80.8, username: 'v stepped into'},
+        {rank: 10, elo: 1749, rpr: 1729, rprd: 38, gxe: 77.1, username: 'FitzChivalry115'},
+        {rank: 100, elo: 1676, rpr: 1667, rprd: 43, gxe: 70.7, username: 'TrickRoomVGC'},
+      ],
+      gen9championsvgc2026regmd: [
+        {rank: 1, elo: 1754, rpr: 1719, rprd: 27, gxe: 76.2, username: 'spottedwoot'},
+        {rank: 10, elo: 1712, rpr: 1685, rprd: 29, gxe: 72.8, username: 'scribblescribble'},
+        {rank: 100, elo: 1615, rpr: 1650, rprd: 31, gxe: 69.0, username: 'FakeOutLead'},
+      ],
     };
     for (const l of this.db.getLadders()) {
-      const ref = refs[l.format];
-      if (!ref || this.db.getPsLadders(l.id).length > 0) continue;
-      this.db.upsertPsLadder({
-        ladderId: l.id,
-        rank: 1,
-        format: l.format,
-        ...ref,
-        fetchedAt: this.state.now,
-      });
+      const list = refs[l.format];
+      if (!list || this.db.getPsLadders(l.id).length > 0) continue;
+      this.db.replacePsLadders(
+        l.id,
+        list.map(ref => ({...ref, format: l.format, fetchedAt: this.state.now}))
+      );
     }
   }
 
