@@ -485,6 +485,72 @@ describe('schema migrations', () => {
     }
   });
 
+  test('migration 0035-ps-ladders-ranks.sql preserves cached #1 snapshots at rank 1', () => {
+    const sql35 = fs.readFileSync(
+      root('db', 'migration', '0035-ps-ladders-ranks.sql'),
+      'utf8'
+    );
+    expect(database.classifyMigrationSql(sql35)).toBe('destructive');
+
+    const preSchemaDir = path.join(tmpDir, 'pre-schema-0035');
+    const preMigrationDir = path.join(tmpDir, 'pre-migration-0035');
+    fs.mkdirSync(preSchemaDir, {recursive: true});
+    fs.mkdirSync(preMigrationDir, {recursive: true});
+    for (const file of fs.readdirSync(database.SCHEMA_DIR)) {
+      if (!file.endsWith('.sql')) continue;
+      if (file === 'ps-ladders.sql') {
+        fs.copyFileSync(
+          root('db', 'migration', '0032-ps-ladders.sql'),
+          path.join(preSchemaDir, file)
+        );
+      } else {
+        fs.copyFileSync(path.join(database.SCHEMA_DIR, file), path.join(preSchemaDir, file));
+      }
+    }
+    for (const file of fs.readdirSync(database.MIGRATION_DIR)) {
+      if (file === '0035-ps-ladders-ranks.sql') continue;
+      fs.copyFileSync(
+        path.join(database.MIGRATION_DIR, file),
+        path.join(preMigrationDir, file)
+      );
+    }
+
+    const dbFile = path.join(tmpDir, 'ps-ladders-ranks.sqlite');
+    const preDb = new database.Database(dbFile, {
+      schemaDir: preSchemaDir,
+      migrationDir: preMigrationDir,
+      now: 1000,
+    });
+    preDb.db.exec(
+      'INSERT INTO ladders (id, slot, name, format, version, team, min, status, created_at) ' +
+      "VALUES ('gen1ou20261109', 'rby', 'RBY', 'gen1ou', '0.11.0', " +
+      "'harvested', 2, 'active', 1000);" +
+      'INSERT INTO ps_ladders (ladder_id, format, elo, rpr, rprd, gxe, username, fetched_at) ' +
+      "VALUES ('gen1ou20261109', 'gen1ou', 1612, 1786, 32, 81.9, 'SpaceHunterX', 1500);"
+    );
+    preDb.close();
+
+    const migrated = new database.Database(dbFile, {now: 2000});
+    const fresh = new database.Database(':memory:', {now: 2000});
+    try {
+      expect(compareDatabaseSchemas(migrated.db, fresh.db)).toEqual([]);
+      expect(migrated.getPsLadders('gen1ou20261109')).toEqual([{
+        ladderId: 'gen1ou20261109',
+        rank: 1,
+        format: 'gen1ou',
+        elo: 1612,
+        rpr: 1786,
+        rprd: 32,
+        gxe: 81.9,
+        username: 'SpaceHunterX',
+        fetchedAt: 1500,
+      }]);
+    } finally {
+      migrated.close();
+      fresh.close();
+    }
+  });
+
   test('migration 0025-eligibility-notifications.sql backfills currently eligible open ladders',
     () => {
       const sql25 = fs.readFileSync(
@@ -4284,6 +4350,7 @@ describe('per-ladder qualification & migrations', () => {
         '0032-ps-ladders.sql',
         '0033-drop-agent-ladder-stats-streaks.sql',
         '0034-tournament-superfinal-and-cap.sql',
+        '0035-ps-ladders-ranks.sql',
       ]);
       expect(migratedDb.getRatingSnapshotsForLadder('gen1ou20261109')).toEqual([
         expect.objectContaining({
@@ -4296,7 +4363,7 @@ describe('per-ladder qualification & migrations', () => {
       expect(migratedDb.getVersionBySlugAndLabel('magpie', '1.0.0')?.notified).toBe(true);
       expect(migratedDb.getPendingVersionDms()).toEqual([]);
       expect(migratedDb.getRecentMatches(10)).toHaveLength(1);
-      expect(migratedDb.getPsLadder('gen1ou20261109')).toBeUndefined();
+      expect(migratedDb.getPsLadders('gen1ou20261109')).toEqual([]);
       expect(
         migratedDb.db.prepare('SELECT COUNT(*) AS n FROM tournament_matches').get()
       ).toEqual({n: 1});
@@ -11690,44 +11757,48 @@ describe('ranked gate and Top-K reign invariants', () => {
 });
 
 describe('ps_ladders', () => {
-  test('getPsLadder returns undefined when no snapshot exists', () => {
+  test('getPsLadders returns an empty list when no snapshot exists', () => {
     const db = new database.Database(':memory:', {now: 1_760_000_000});
     try {
       db.syncLadders(undefined, 1_760_000_000);
       const rby = db.getActiveLadderBySlot('rby')!;
-      expect(db.getPsLadder(rby.id)).toBeUndefined();
+      expect(db.getPsLadders(rby.id)).toEqual([]);
     } finally {
       db.close();
     }
   });
 
-  test('upsertPsLadder inserts then replaces snapshot on conflict', () => {
+  test('upsertPsLadder stores multiple ranks sorted ascending while replacing on conflict', () => {
     const db = new database.Database(':memory:', {now: 1_760_000_000});
     try {
       db.syncLadders(undefined, 1_760_000_000);
       const rby = db.getActiveLadderBySlot('rby')!;
       db.upsertPsLadder({
         ladderId: rby.id,
+        rank: 100,
         format: 'gen1ou',
-        elo: 1612.2,
-        rpr: 1785.9,
-        rprd: 32.1,
-        gxe: 81.9,
-        username: 'SpaceHunterX',
-        fetchedAt: 1_760_000_000,
-      });
-      expect(db.getPsLadder(rby.id)).toEqual({
-        ladderId: rby.id,
-        format: 'gen1ou',
-        elo: 1612.2,
-        rpr: 1785.9,
-        rprd: 32.1,
-        gxe: 81.9,
-        username: 'SpaceHunterX',
+        elo: 1488,
+        rpr: 1712,
+        rprd: 38,
+        gxe: 75.5,
+        username: 'TaurosLead',
         fetchedAt: 1_760_000_000,
       });
       db.upsertPsLadder({
         ladderId: rby.id,
+        rank: 1,
+        format: 'gen1ou',
+        elo: 1612.2,
+        rpr: 1785.9,
+        rprd: 32.1,
+        gxe: 81.9,
+        username: 'SpaceHunterX',
+        fetchedAt: 1_760_000_000,
+      });
+      expect(db.getPsLadders(rby.id).map(r => r.rank)).toEqual([1, 100]);
+      db.upsertPsLadder({
+        ladderId: rby.id,
+        rank: 1,
         format: 'gen1ou',
         elo: 1650,
         rpr: 1805,
@@ -11739,9 +11810,51 @@ describe('ps_ladders', () => {
       expect(db.getAllPsLadders()).toEqual([
         expect.objectContaining({
           ladderId: rby.id,
+          rank: 1,
           elo: 1650,
           username: 'UpdatedPlayer',
         }),
+        expect.objectContaining({
+          ladderId: rby.id,
+          rank: 100,
+          elo: 1488,
+          username: 'TaurosLead',
+        }),
+      ]);
+    } finally {
+      db.close();
+    }
+  });
+
+  test('replacePsLadders atomically drops stale ranks for a ladder', () => {
+    const db = new database.Database(':memory:', {now: 1_760_000_000});
+    try {
+      db.syncLadders(undefined, 1_760_000_000);
+      const rby = db.getActiveLadderBySlot('rby')!;
+      db.replacePsLadders(rby.id, [
+        {
+          rank: 1, format: 'gen1ou', elo: 1612, rpr: 1786, rprd: 32, gxe: 81.9,
+          username: 'TopOne', fetchedAt: 1_760_000_000,
+        },
+        {
+          rank: 100, format: 'gen1ou', elo: 1488, rpr: 1712, rprd: 38, gxe: 75.5,
+          username: 'TopHundred', fetchedAt: 1_760_000_000,
+        },
+      ]);
+      expect(db.getPsLadders(rby.id).map(r => r.rank)).toEqual([1, 100]);
+      db.replacePsLadders(rby.id, [
+        {
+          rank: 1, format: 'gen1ou', elo: 1620, rpr: 1790, rprd: 31, gxe: 82.3,
+          username: 'NewTop', fetchedAt: 1_760_003_600,
+        },
+        {
+          rank: 10, format: 'gen1ou', elo: 1540, rpr: 1760, rprd: 35, gxe: 79.9,
+          username: 'NewTen', fetchedAt: 1_760_003_600,
+        },
+      ]);
+      expect(db.getPsLadders(rby.id)).toEqual([
+        expect.objectContaining({rank: 1, username: 'NewTop'}),
+        expect.objectContaining({rank: 10, username: 'NewTen'}),
       ]);
     } finally {
       db.close();
@@ -11755,6 +11868,7 @@ describe('ps_ladders', () => {
       const rby = db.getActiveLadderBySlot('rby')!;
       db.upsertPsLadder({
         ladderId: rby.id,
+        rank: 1,
         format: 'gen1ou',
         elo: 1612,
         rpr: 1786,
@@ -11764,7 +11878,7 @@ describe('ps_ladders', () => {
         fetchedAt: 1_760_000_000,
       });
       db.db.prepare('DELETE FROM ladders WHERE id = ?').run(rby.id);
-      expect(db.getPsLadder(rby.id)).toBeUndefined();
+      expect(db.getPsLadders(rby.id)).toEqual([]);
     } finally {
       db.close();
     }

@@ -194,6 +194,7 @@ export async function syncLadders(
       if (!current || (current.status !== 'active' && current.status !== 'settling')) continue;
       db.upsertPsLadder({
         ladderId: l.id,
+        rank: 1,
         format: item.ref.format,
         elo: item.ref.elo,
         rpr: item.ref.rpr,

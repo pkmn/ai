@@ -1919,7 +1919,7 @@ function renderLadderHtml(opts: {
   };
 
   const hasAnchor = !isUpcoming && entries.some(e => e.isAnchor && e.matches > 0);
-  const psRow = hasAnchor ? db.getPsLadder(l.id) : undefined;
+  const psRow = hasAnchor ? db.getPsLadders(l.id)[0] : undefined;
   const psRef: historyChart.PsLadderReference | undefined = psRow
     ? {
       format: psRow.format,

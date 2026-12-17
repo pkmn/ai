@@ -6030,6 +6030,7 @@ describe('JSON route parity & retired pool archives', () => {
     try {
       scaleDb.upsertPsLadder({
         ladderId: 'gen1ou20261109',
+        rank: 1,
         format: 'gen1ou',
         elo: 1612,
         rpr: 1786,
@@ -6053,6 +6054,7 @@ describe('JSON route parity & retired pool archives', () => {
     try {
       scaleDb.upsertPsLadder({
         ladderId: 'gen1ou20261109',
+        rank: 1,
         format: 'gen1ou',
         elo: 1612,
         rpr: 1786,

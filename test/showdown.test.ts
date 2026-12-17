@@ -194,6 +194,7 @@ describe('server/showdown', () => {
     try {
       db.upsertPsLadder({
         ladderId: svId,
+        rank: 1,
         format: 'gen9ou',
         elo: 1941,
         rpr: 1875,
@@ -223,8 +224,9 @@ describe('server/showdown', () => {
         'https://pokemonshowdown.com/ladder/gen1ou.json',
         'https://pokemonshowdown.com/ladder/gen3ou.json',
       ]);
-      expect(db.getPsLadder(rbyId)).toEqual({
+      expect(db.getPsLadders(rbyId)).toEqual([{
         ladderId: rbyId,
+        rank: 1,
         format: 'gen1ou',
         elo: 1612,
         rpr: 1786,
@@ -232,10 +234,10 @@ describe('server/showdown', () => {
         gxe: 81.9,
         username: 'SpaceHunterX',
         fetchedAt: now,
-      });
-      expect(db.getPsLadder(advId)?.username).toBe('fullsendcrashout');
-      expect(db.getPsLadder(svId)?.fetchedAt).toBe(now - 3600);
-      expect(db.getPsLadder(randId)).toBeUndefined();
+      }]);
+      expect(db.getPsLadders(advId)[0]?.username).toBe('fullsendcrashout');
+      expect(db.getPsLadders(svId)[0]?.fetchedAt).toBe(now - 3600);
+      expect(db.getPsLadders(randId)).toEqual([]);
     } finally {
       db.close();
     }
@@ -249,6 +251,7 @@ describe('server/showdown', () => {
     try {
       db.upsertPsLadder({
         ladderId: rbyId,
+        rank: 1,
         format: 'gen1ou',
         elo: 1612,
         rpr: 1786,
@@ -262,7 +265,7 @@ describe('server/showdown', () => {
         now: () => now,
       });
       expect(count).toBe(0);
-      expect(db.getPsLadder(rbyId)?.fetchedAt).toBe(now - 3600);
+      expect(db.getPsLadders(rbyId)[0]?.fetchedAt).toBe(now - 3600);
     } finally {
       console.warn = origWarn;
       db.close();
@@ -283,8 +286,8 @@ describe('server/showdown', () => {
       };
       expect(await showdown.syncLadders(db, {fetchImpl, now: () => now})).toBe(2);
       expect(fetches).toBe(1);
-      expect(db.getPsLadder(rbyId)?.username).toBe('SpaceHunterX');
-      expect(db.getPsLadder(advId)?.username).toBe('SpaceHunterX');
+      expect(db.getPsLadders(rbyId)[0]?.username).toBe('SpaceHunterX');
+      expect(db.getPsLadders(advId)[0]?.username).toBe('SpaceHunterX');
     } finally {
       db.close();
     }
@@ -305,8 +308,8 @@ describe('server/showdown', () => {
         }));
       };
       expect(await showdown.syncLadders(db, {fetchImpl, now: () => now})).toBe(1);
-      expect(db.getPsLadder(rbyId)).toBeUndefined();
-      expect(db.getPsLadder(advId)?.username).toBe('fullsendcrashout');
+      expect(db.getPsLadders(rbyId)).toEqual([]);
+      expect(db.getPsLadders(advId)[0]?.username).toBe('fullsendcrashout');
     } finally {
       console.warn = origWarn;
       db.close();
@@ -323,6 +326,7 @@ describe('server/showdown', () => {
       db.db.prepare("UPDATE ladders SET status = 'active' WHERE id = ?").run(rby.id);
       db.upsertPsLadder({
         ladderId: rby.id,
+        rank: 1,
         format: 'gen1ou',
         elo: 1612,
         rpr: 1786,
@@ -338,7 +342,7 @@ describe('server/showdown', () => {
         }));
       };
       expect(await showdown.syncLadders(db, {fetchImpl, now: () => now})).toBe(0);
-      expect(db.getPsLadder(rby.id)?.username).toBe('FrozenChampion');
+      expect(db.getPsLadders(rby.id)[0]?.username).toBe('FrozenChampion');
     } finally {
       db.close();
     }

@@ -6151,6 +6151,7 @@ describe('mock scenarios & E2E lifecycle', () => {
       }
       db.upsertPsLadder({
         ladderId: rby.id,
+        rank: 1,
         format: 'gen1ou',
         elo: 1612,
         rpr: 1786,

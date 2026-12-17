@@ -1856,9 +1856,10 @@ export class Runner {
     };
     for (const l of this.db.getLadders()) {
       const ref = refs[l.format];
-      if (!ref || this.db.getPsLadder(l.id)) continue;
+      if (!ref || this.db.getPsLadders(l.id).length > 0) continue;
       this.db.upsertPsLadder({
         ladderId: l.id,
+        rank: 1,
         format: l.format,
         ...ref,
         fetchedAt: this.state.now,
