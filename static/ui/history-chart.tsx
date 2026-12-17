@@ -6,6 +6,7 @@ import * as fmt from './format';
 // (`server/render.tsx`) and browser client recalc (`static/ui/client-ladder.ts`).
 
 export const ARENA_ANCHOR_ELO = 1500;
+export const PS_BASE_ELO = 1000;
 export const GXE_PRIOR_RD = 130;
 export const MIN_ANCHOR_ELO = 1000;
 export const MAX_ANCHOR_ELO = 3500;
@@ -14,6 +15,7 @@ export const GXE_C = (3 * Math.LN10 * Math.LN10) / (400 * 400 * Math.PI * Math.P
 export const RANKED_MAX_SE = 30;
 
 export interface PsLadderReference {
+  rank: number;
   format: string;
   elo: number;
   rpr: number;
@@ -27,26 +29,77 @@ export function clampAnchorElo(value: number): number {
   return Math.max(MIN_ANCHOR_ELO, Math.min(MAX_ANCHOR_ELO, Math.round(value)));
 }
 
-// Maps an anchor Elo override onto PS's Glicko-1 `rpr` scale so that:
-//   - `anchorElo === psRef.elo` recovers `psRef.rpr` (and PS #1 human's exact GXE),
-//   - `anchorElo <= 1500` maps 1:1 onto `rpr` (`1500` -> `1500`, 50.0% GXE),
-//   - `1500 < anchorElo <= psRef.elo` interpolates linearly between average (1500) and PS #1,
-//   - `anchorElo > psRef.elo` caps extrapolation slope at 1 so low-Elo PS formats (`gen1ou`,
-//     where #1 human Elo is ~1612 and `rpr` is ~1786) don't explode above PS #1.
-export function computePsAnchorRpr(anchorElo: number, psRef?: PsLadderReference): number {
-  if (
-    !psRef ||
-    psRef.elo <= ARENA_ANCHOR_ELO ||
-    psRef.rpr <= ARENA_ANCHOR_ELO ||
-    anchorElo <= ARENA_ANCHOR_ELO
-  ) {
-    return anchorElo;
+// Maps an anchor Elo override onto Pokémon Showdown's Glicko-1 `rpr` scale using cached human
+// ladder checkpoints (#100, #10, #1) anchored at PS's 0-game starting baseline (1000 Elo -> 1500
+// rpr, 50.0% GXE):
+//   - Valid checkpoints (`elo > 1000`, `rpr > 1500`) are sorted by ascending Elo and passed
+//     through pool-adjacent-violators (PAVA) so non-monotonic individual `rpr` values across
+//     ranks never cause GXE to decrease as anchor Elo rises.
+//   - Between checkpoints (and from 1000 up to the lowest checkpoint), interpolates linearly;
+//     below 1000 slopes 1:1 from `(1000, 1500)`.
+//   - Above the highest checkpoint (`#1`), extrapolates with the overall `(1000, 1500) -> #1`
+//     slope capped at 1 so steep low-Elo formats don't explode above PS #1.
+//   - When no valid PS checkpoints exist, falls back to 1:1 mapping (`rpr = anchorElo`).
+export function computePsAnchorRpr(
+  anchorElo: number,
+  psRefs?: readonly PsLadderReference[]
+): number {
+  const valid = (psRefs ?? [])
+    .filter(ref => ref.elo > PS_BASE_ELO && ref.rpr > ARENA_ANCHOR_ELO)
+    .sort((a, b) => a.elo - b.elo || b.rank - a.rank);
+  if (valid.length === 0) return anchorElo;
+
+  if (anchorElo <= PS_BASE_ELO) {
+    return ARENA_ANCHOR_ELO + (anchorElo - PS_BASE_ELO);
   }
-  const slope = (psRef.rpr - ARENA_ANCHOR_ELO) / (psRef.elo - ARENA_ANCHOR_ELO);
-  if (anchorElo <= psRef.elo) {
-    return ARENA_ANCHOR_ELO + (anchorElo - ARENA_ANCHOR_ELO) * slope;
+
+  const grouped: Array<{elo: number; rprSum: number; count: number}> = [];
+  for (const ref of valid) {
+    const prev = grouped[grouped.length - 1];
+    if (prev?.elo === ref.elo) {
+      prev.rprSum += ref.rpr;
+      prev.count++;
+    } else {
+      grouped.push({elo: ref.elo, rprSum: ref.rpr, count: 1});
+    }
   }
-  return psRef.rpr + (anchorElo - psRef.elo) * Math.min(slope, 1);
+
+  const blocks: Array<{elos: number[]; rprSum: number; count: number}> = [
+    {elos: [PS_BASE_ELO], rprSum: ARENA_ANCHOR_ELO, count: 1},
+  ];
+  for (const g of grouped) {
+    blocks.push({elos: [g.elo], rprSum: g.rprSum, count: g.count});
+    while (blocks.length >= 2) {
+      const prev = blocks[blocks.length - 2];
+      const cur = blocks[blocks.length - 1];
+      if (prev.rprSum / prev.count <= cur.rprSum / cur.count) break;
+      prev.elos.push(...cur.elos);
+      prev.rprSum += cur.rprSum;
+      prev.count += cur.count;
+      blocks.pop();
+    }
+  }
+
+  const knots: Array<{elo: number; rpr: number}> = [];
+  for (const block of blocks) {
+    const rpr = block.rprSum / block.count;
+    for (const elo of block.elos) {
+      knots.push({elo, rpr});
+    }
+  }
+
+  for (let i = 1; i < knots.length; i++) {
+    const a = knots[i - 1];
+    const b = knots[i];
+    if (anchorElo <= b.elo) {
+      if (b.elo === a.elo) return b.rpr;
+      return a.rpr + ((anchorElo - a.elo) * (b.rpr - a.rpr)) / (b.elo - a.elo);
+    }
+  }
+
+  const top = knots[knots.length - 1];
+  const topSlope = Math.min((top.rpr - ARENA_ANCHOR_ELO) / (top.elo - PS_BASE_ELO), 1);
+  return top.rpr + (anchorElo - top.elo) * topSlope;
 }
 
 export function computeScaledElo(
@@ -62,13 +115,11 @@ export function computeScaledGxe(
   baseElo: number,
   se: number,
   anchorElo: number,
-  psRef?: PsLadderReference,
+  psRefs?: readonly PsLadderReference[],
   hasPlayed = true
 ): number {
   if (!hasPlayed) return 50;
-  const rAnchor = anchorElo === ARENA_ANCHOR_ELO
-    ? ARENA_ANCHOR_ELO
-    : computePsAnchorRpr(anchorElo, psRef);
+  const rAnchor = computePsAnchorRpr(anchorElo, psRefs);
   const r = rAnchor + (baseElo - ARENA_ANCHOR_ELO);
   const denom = 400 * Math.sqrt(1 + GXE_C * (se * se + GXE_PRIOR_RD * GXE_PRIOR_RD));
   return 100 / (1 + Math.pow(10, (ARENA_ANCHOR_ELO - r) / denom));

@@ -4,7 +4,7 @@ import * as fmt from './format';
 import * as historyChart from './history-chart';
 
 interface LadderHistoryPayload {
-  psRef?: historyChart.PsLadderReference;
+  psRefs?: historyChart.PsLadderReference[];
   history: Record<string, historyChart.Spec | undefined>;
 }
 
@@ -226,7 +226,7 @@ interface LadderHistoryPayload {
       'Estimated PS GXE (expected win percentage against a random PS ladder player, RD 130)';
 
     const parsedHistory = fmt.readJsonScript<LadderHistoryPayload>('ladder-history-data');
-    const psRef = parsedHistory?.psRef;
+    const psRefs = parsedHistory?.psRefs ?? [];
     const historySpecs = parsedHistory?.history ?? {};
 
     let anchorElo = historyChart.ARENA_ANCHOR_ELO;
@@ -344,7 +344,7 @@ interface LadderHistoryPayload {
               baseElo,
               se,
               anchorElo,
-              psRef,
+              psRefs,
               hasPlayed
             ).toFixed(1)}%`;
           }

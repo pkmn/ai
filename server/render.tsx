@@ -1919,20 +1919,21 @@ function renderLadderHtml(opts: {
   };
 
   const hasAnchor = !isUpcoming && entries.some(e => e.isAnchor && e.matches > 0);
-  const psRow = hasAnchor ? db.getPsLadders(l.id)[0] : undefined;
-  const psRef: historyChart.PsLadderReference | undefined = psRow
-    ? {
-      format: psRow.format,
-      elo: psRow.elo,
-      rpr: psRow.rpr,
-      gxe: psRow.gxe,
-      username: psRow.username,
-      fetchedAt: psRow.fetchedAt,
-    }
-    : undefined;
+  const psRefs: historyChart.PsLadderReference[] = hasAnchor
+    ? db.getPsLadders(l.id).map(row => ({
+      rank: row.rank,
+      format: row.format,
+      elo: row.elo,
+      rpr: row.rpr,
+      gxe: row.gxe,
+      username: row.username,
+      fetchedAt: row.fetchedAt,
+    }))
+    : [];
+  const psRef = psRefs[0];
   const historyPayload = hasAnchor
     ? {
-      psRef,
+      psRefs: psRefs.length > 0 ? psRefs : undefined,
       history: {
         active: historyByMode.active.spec,
         best: historyByMode.best.spec,

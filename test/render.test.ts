@@ -5921,39 +5921,74 @@ describe('JSON route parity & retired pool archives', () => {
   });
 
   test('computeScaledGxe converts shifted ratings onto PS RD 130 scale', () => {
-    const randRef: historyChart.PsLadderReference = {
-      format: 'gen9randombattle', elo: 2427, rpr: 1964, gxe: 92.1, username: 'CinccinoNew',
-    };
-    expect(historyChart.computeScaledGxe(1500, 30, 1500, randRef)).toBeCloseTo(50, 5);
-    expect(Number(historyChart.computeScaledGxe(1500, 29, randRef.elo, randRef).toFixed(1)))
-      .toBe(randRef.gxe);
-    const mid = historyChart.computeScaledGxe(1500, 30, 2000, randRef);
-    expect(mid).toBeGreaterThan(70);
-    expect(mid).toBeLessThan(85);
-    expect(historyChart.computeScaledGxe(1500, 30, randRef.elo, randRef, false)).toBe(50);
+    const randRefs: historyChart.PsLadderReference[] = [
+      {
+        rank: 1, format: 'gen9randombattle', elo: 2427, rpr: 1964, gxe: 92.1,
+        username: 'CinccinoNew',
+      },
+      {
+        rank: 10, format: 'gen9randombattle', elo: 2373, rpr: 1926, gxe: 90.6,
+        username: 'RandbatsAce',
+      },
+      {
+        rank: 100, format: 'gen9randombattle', elo: 2216, rpr: 1850, gxe: 86.5,
+        username: 'ChoiceScarf',
+      },
+    ];
+    expect(historyChart.computeScaledGxe(1500, 30, 1000, randRefs)).toBeCloseTo(50, 5);
+    expect(Number(historyChart.computeScaledGxe(1500, 29, 2427, randRefs).toFixed(1))).toBe(92.1);
+    expect(Number(historyChart.computeScaledGxe(1500, 26, 2373, randRefs).toFixed(1))).toBe(90.6);
+    expect(Number(historyChart.computeScaledGxe(1500, 25, 2216, randRefs).toFixed(1))).toBe(86.5);
+    expect(historyChart.computeScaledGxe(1500, 30, 2427, randRefs, false)).toBe(50);
   });
 
-  test('computePsAnchorRpr caps extrapolation slope at 1 above psRef.elo', () => {
-    const randRef: historyChart.PsLadderReference = {
-      format: 'gen9randombattle', elo: 2427, rpr: 1964, gxe: 92.1, username: 'CinccinoNew',
-    };
-    const rbyRef: historyChart.PsLadderReference = {
-      format: 'gen1ou', elo: 1612, rpr: 1786, gxe: 81.9, username: 'SpaceHunterX',
-    };
-    expect(historyChart.computePsAnchorRpr(1400, rbyRef)).toBe(1400);
-    expect(historyChart.computePsAnchorRpr(1612, rbyRef)).toBeCloseTo(1786, 6);
-    expect(historyChart.computePsAnchorRpr(1712, rbyRef)).toBeCloseTo(1886, 6);
+  test('computePsAnchorRpr interpolates checkpoints below 1500 for low-Elo formats', () => {
+    const rbyRefs: historyChart.PsLadderReference[] = [
+      {rank: 1, format: 'gen1ou', elo: 1612, rpr: 1786, gxe: 81.9, username: 'SpaceHunterX'},
+      {rank: 10, format: 'gen1ou', elo: 1534, rpr: 1758, gxe: 79.7, username: 'RBYVet'},
+      {rank: 100, format: 'gen1ou', elo: 1488, rpr: 1712, gxe: 75.5, username: 'TaurosLead'},
+    ];
+    expect(historyChart.computePsAnchorRpr(1000, rbyRefs)).toBe(1500);
+    expect(historyChart.computePsAnchorRpr(1488, rbyRefs)).toBeCloseTo(1712, 6);
+    expect(historyChart.computePsAnchorRpr(1534, rbyRefs)).toBeCloseTo(1758, 6);
+    expect(historyChart.computePsAnchorRpr(1612, rbyRefs)).toBeCloseTo(1786, 6);
+    expect(historyChart.computeScaledGxe(1500, 38, 1488, rbyRefs)).toBeCloseTo(75.5, 0);
+  });
+
+  test('computePsAnchorRpr pools non-monotonic rank rpr values monotonically via PAVA', () => {
+    const svRefs: historyChart.PsLadderReference[] = [
+      {rank: 1, format: 'gen9ou', elo: 1906, rpr: 1883, gxe: 88.3, username: 'Leader'},
+      {rank: 10, format: 'gen9ou', elo: 1792, rpr: 1748, gxe: 78.8, username: 'TopTen'},
+      {rank: 100, format: 'gen9ou', elo: 1700, rpr: 1782, gxe: 81.6, username: 'TopHundred'},
+    ];
+    expect(historyChart.computePsAnchorRpr(1700, svRefs)).toBeCloseTo(1765, 6);
+    expect(historyChart.computePsAnchorRpr(1792, svRefs)).toBeCloseTo(1765, 6);
+    expect(historyChart.computePsAnchorRpr(1906, svRefs)).toBeCloseTo(1883, 6);
+  });
+
+  test('computePsAnchorRpr caps extrapolation slope at 1 above top checkpoint', () => {
+    const steepRef: historyChart.PsLadderReference[] = [
+      {rank: 1, format: 'gen1micro', elo: 1100, rpr: 1800, gxe: 83.0, username: 'Steep'},
+    ];
+    const randRef: historyChart.PsLadderReference[] = [
+      {
+        rank: 1, format: 'gen9randombattle', elo: 2427, rpr: 1964, gxe: 92.1,
+        username: 'CinccinoNew',
+      },
+    ];
+    expect(historyChart.computePsAnchorRpr(1200, steepRef)).toBeCloseTo(1900, 6);
     expect(historyChart.computePsAnchorRpr(2627, randRef)).toBeCloseTo(
-      1964 + 200 * ((1964 - 1500) / (2427 - 1500)),
+      1964 + 200 * ((1964 - 1500) / (2427 - 1000)),
       6
     );
   });
 
-  test('computePsAnchorRpr falls back to 1:1 mapping when psRef.rpr <= 1500', () => {
-    const lowRprRef: historyChart.PsLadderReference = {
-      format: 'gen9newformat', elo: 1620, rpr: 1450, gxe: 45.0, username: 'EarlyLeader',
-    };
+  test('computePsAnchorRpr falls back to 1:1 mapping when no valid checkpoint exists', () => {
+    const lowRprRef: historyChart.PsLadderReference[] = [
+      {rank: 1, format: 'gen9newformat', elo: 1620, rpr: 1450, gxe: 45.0, username: 'EarlyLeader'},
+    ];
     expect(historyChart.computePsAnchorRpr(1700, lowRprRef)).toBe(1700);
+    expect(historyChart.computePsAnchorRpr(1700, [])).toBe(1700);
     expect(historyChart.computeScaledGxe(1500, 30, 1700, lowRprRef)).toBeGreaterThan(50);
   });
 
@@ -6070,7 +6105,7 @@ describe('JSON route parity & retired pool archives', () => {
       expect(payloadMatch).not.toBeNull();
       expect(payloadMatch![1]).not.toContain('<!--');
       expect(payloadMatch![1]).not.toContain('-->');
-      expect(JSON.parse(payloadMatch![1]).psRef.username).toBe('<!--</script>-->');
+      expect(JSON.parse(payloadMatch![1]).psRefs[0].username).toBe('<!--</script>-->');
     } finally {
       await h.close();
       scaleDb.close();
