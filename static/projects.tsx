@@ -39,7 +39,6 @@ export interface Project {
   engine?: Engine | Engine[];
   language?: string | string[];
   platform?: {name: string; url: string}[];
-  release?: {name: string; url: string};
   arena?: {
     owners: {[github: string]: string | number};
     logo?: Logo;
@@ -101,10 +100,6 @@ const RANKING = [
   'blue-sky-sea/Pokemon-MCTS-AI-Master', // 68% vs. RandomPlayer (Gen 4 Doubles)
   'Kalose, Kaya & Kim', // ~60-65% vs. RandomPlayer (Gen 1)
 ];
-
-// https://semver.org/#is-there-a-suggested-regular-expression-regex-to-check-a-semver-string
-// eslint-disable-next-line max-len
-const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$/;
 
 export function renderProjectCompanyRow(project: Pick<Project, 'company'>): Html | undefined {
   if (!project.company) return undefined;
@@ -300,16 +295,6 @@ const ProjectCard = ({project, bibliography, arenaInfo}: {
               <a href={url} className='subtle'>{name}</a>
             </>)
             : project.platform}
-        </td>
-      </tr>}
-      {project.release && <tr>
-        <td><strong>Release</strong></td>
-        <td>
-          <a href={project.release.url} className='subtle'>
-            {SEMVER.test(project.release.name)
-              ? <code>{project.release.name}</code>
-              : <i>{project.release.name}</i>}
-          </a>
         </td>
       </tr>}
     </table>

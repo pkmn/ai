@@ -24,9 +24,6 @@
   platform:
     - name: Pokémon Showdown!
       url: https://github.com/smogon/pokemon-showdown
-  release:
-    name: "0.0.1"
-    url: https://github.com/vasumv/pokemon_ai/releases/tag/0.0.1
 - name: Percymon
   active: [2014, 2017] # October 21
   paper: Ho:2014
@@ -54,9 +51,6 @@
   platform:
     - name: Pokémon Showdown!
       url: https://github.com/smogon/pokemon-showdown
-  release:
-    name: Froslass
-    url: https://github.com/dramamine/leftovers-again/releases/tag/v0.9.6
 - name: Bill's PC
   active: [2015, 2016] # September 8
   source: https://github.com/sobolews/BillsPC
@@ -104,9 +98,6 @@
   platform:
     - name: Pokémon Showdown!
       url: https://github.com/smogon/pokemon-showdown
-  release:
-    name: 2020年9月(技術書典9)
-    url: https://github.com/select766/pokeai/releases/tag/book-202505
 - name: CynthiAI
   active: [2017, 2017] # May 23
   source: https://github.com/Sisyphus25/CynthiAI
@@ -147,9 +138,6 @@
   platform:
     - name: Pokémon Showdown!
       url: https://github.com/smogon/pokemon-showdown
-  release:
-    name: "0.2.5"
-    url: https://www.npmjs.com/package/pokemon-env/v/0.2.5
 - identifier: Kalose, Kaya & Kim
   active: [2018, 2018]
   paper: Kalose:2018
@@ -207,9 +195,6 @@
   platform:
     - name: Pokémon Showdown!
       url: https://github.com/smogon/pokemon-showdown
-  release:
-    name: "PSB: Gennaro's Revenge"
-    url: https://github.com/JJonahJson/Showdown-AI-Bot/releases/tag/v1.0
 - name: Metagrok
   active: [2019, 2019] # June 16
   paper: Huang:2019
@@ -265,9 +250,6 @@
   platform:
     - name: Pokémon Showdown!
       url: https://github.com/smogon/pokemon-showdown
-  release:
-    name: "0.17.0"
-    url: https://github.com/hsahovic/poke-env/releases/tag/0.17.0
 - name: Simplified Pokemon Environment
   active: [2019, 2020] # October 31
   paper: Simoes:2021
@@ -309,9 +291,6 @@
   platform:
     - name: Pokémon Showdown!
       url: https://github.com/smogon/pokemon-showdown
-  release:
-    name: 0.21.0
-    url: https://chromewebstore.google.com/detail/pokemon-battle-predictor/efpcljpklgonmgjeiacfbfbpcecklfni
 - active: [2020, 2020] # June 13
   source: https://github.com/anthonykrivonos/pokemon-ai
   engine: Custom
@@ -393,9 +372,6 @@
   platform:
     - name: Pokémon Showdown!
       url: https://github.com/smogon/pokemon-showdown
-  release:
-    name: Project Delivery
-    url: https://github.com/MatteoH2O1999/alphaPoke/releases/tag/delivery
 - identifier: Tse
   active: [2022, 2022]
   paper: Tse:2022
@@ -433,9 +409,6 @@
   platform:
     - name: Pokémon Showdown!
       url: https://github.com/smogon/pokemon-showdown
-  release:
-    name: "1.1.0"
-    url: https://pypi.org/project/meloetta/1.1.0/
 - name: Dolly
   active: [2023, 2023] # January 8
   license: Apache-2.0
@@ -799,9 +772,6 @@
   platform:
     - name: Pokémon Showdown!
       url: https://github.com/smogon/pokemon-showdown
-  release:
-    name: "0.46.2"
-    url: https://github.com/haggyroth/nidozo/releases/tag/v0.46.2
 - name: laplacestheorems
   active: 2026 # July 15
   source: https://github.com/Nolelle/pokemon-vgc-ai
@@ -991,9 +961,6 @@
   platform:
     - name: Pokémon Showdown!
       url: https://github.com/smogon/pokemon-showdown
-  release:
-    name: "0.3.2"
-    url: https://github.com/HibikiDev/openVGCengine/releases/tag/v0.3.2
 - name: Porygoned
   active: 2026 # October 8
   platform:
