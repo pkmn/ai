@@ -5966,6 +5966,16 @@ describe('JSON route parity & retired pool archives', () => {
     expect(historyChart.computePsAnchorRpr(1906, svRefs)).toBeCloseTo(1883, 6);
   });
 
+  test('computePsAnchorRpr averages duplicate-Elo checkpoints without dividing by zero', () => {
+    const decayedRefs: historyChart.PsLadderReference[] = [
+      {rank: 1, format: 'gen9old', elo: 1500, rpr: 1660, gxe: 70.0, username: 'One'},
+      {rank: 10, format: 'gen9old', elo: 1500, rpr: 1630, gxe: 67.0, username: 'Ten'},
+      {rank: 100, format: 'gen9old', elo: 1500, rpr: 1600, gxe: 64.0, username: 'Hundred'},
+    ];
+    expect(historyChart.computePsAnchorRpr(1500, decayedRefs)).toBeCloseTo(1630, 6);
+    expect(historyChart.computePsAnchorRpr(1250, decayedRefs)).toBeCloseTo(1565, 6);
+  });
+
   test('computePsAnchorRpr caps extrapolation slope at 1 above top checkpoint', () => {
     const steepRef: historyChart.PsLadderReference[] = [
       {rank: 1, format: 'gen1micro', elo: 1100, rpr: 1800, gxe: 83.0, username: 'Steep'},

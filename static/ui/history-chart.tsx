@@ -92,7 +92,6 @@ export function computePsAnchorRpr(
     const a = knots[i - 1];
     const b = knots[i];
     if (anchorElo <= b.elo) {
-      if (b.elo === a.elo) return b.rpr;
       return a.rpr + ((anchorElo - a.elo) * (b.rpr - a.rpr)) / (b.elo - a.elo);
     }
   }
