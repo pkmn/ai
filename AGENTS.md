@@ -141,8 +141,7 @@ Extends [../AGENTS.md](../AGENTS.md) with rules specific to `pkmn/ai`.
 - Run `npm test` (`tsc -p .`, static build, `eslint --cache`, `stylelint --cache static/style/*.css
   tools/*.css`, `hyperlink public --check-anchors`, and `vitest run --testTimeout=15000 test`). Note
   `test/e2e.test.ts` already enforces `375px` Playwright overflow checks in CI.
-- **Protected tests & prose:** Never gate `test/projects.test.ts` live upstream release checks
-  behind opt-in env vars. Never rewrite human-authored Djot essays (`static/rules.dj`,
+- **Protected prose:** Never rewrite human-authored Djot essays (`static/rules.dj`,
   `static/concepts/*.dj`, `static/index.dj`) unless explicitly asked.
 - **UI screenshots:** For TSX/CSS/client changes, scope `npm run shots` with
   `--only <section|scenario,...>` (`--list` shows all targets): run `--baseline --only <targets>`
