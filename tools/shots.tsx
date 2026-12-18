@@ -1396,21 +1396,74 @@ export function buildScenarios(wikiSha: string): Scenario[] {
       },
     },
     {
-      name: 'arena-battles-matchmaking-pinned',
+      name: 'arena-battles-matchmaking-weighted',
       section: 'battles',
-      title: 'Matchmaking (Pinned)',
+      title: 'Matchmaking (Weighted Ladders)',
       path: '/arena/battles/',
       setup: fixture => withSavepoint(fixture, raw => {
-        raw.prepare(
-          `INSERT INTO config (id, pinned_ladder_id, updated_at)
-           VALUES (1, ?, ?)
-           ON CONFLICT(id) DO UPDATE SET
-             pinned_ladder_id = excluded.pinned_ladder_id,
-             updated_at = excluded.updated_at`
-        ).run(VGC_LADDER_ID, NOW_SECONDS);
+        raw.prepare('UPDATE ladders SET matchmaking_weight = 50 WHERE id = ?').run(VGC_LADDER_ID);
+        raw.prepare("UPDATE ladders SET matchmaking_weight = 0 WHERE slot = 'rand'").run();
+        const topVgc = raw.prepare(`
+          SELECT version_id FROM ladder_entries
+          WHERE ladder_id = ? AND role IN ('champion', 'challenger')
+          ORDER BY elo DESC LIMIT 3
+        `).all(VGC_LADDER_ID) as Array<{version_id: number}>;
+        if (topVgc[0]) {
+          raw.prepare(
+            'UPDATE ladder_entries SET matchmaking_weight = 70 ' +
+            'WHERE ladder_id = ? AND version_id = ?'
+          ).run(VGC_LADDER_ID, topVgc[0].version_id);
+        }
+        if (topVgc[1]) {
+          raw.prepare(
+            'UPDATE ladder_entries SET matchmaking_weight = 30 ' +
+            'WHERE ladder_id = ? AND version_id = ?'
+          ).run(VGC_LADDER_ID, topVgc[1].version_id);
+        }
+        if (topVgc[2]) {
+          raw.prepare(
+            'UPDATE ladder_entries SET matchmaking_weight = 0 ' +
+            'WHERE ladder_id = ? AND version_id = ?'
+          ).run(VGC_LADDER_ID, topVgc[2].version_id);
+        }
       }),
       act: async page => {
         await page.locator('#matchmaking-details .mm-summary-title').click();
+      },
+    },
+    {
+      name: 'arena-ladder-vgc-matchmaking-weighted',
+      section: 'ladders',
+      title: 'VGC Matchmaking (Weighted Entrants)',
+      path: '/arena/ladders/vgc/',
+      setup: fixture => withSavepoint(fixture, raw => {
+        const topVgc = raw.prepare(`
+          SELECT version_id FROM ladder_entries
+          WHERE ladder_id = ? AND role IN ('champion', 'challenger')
+          ORDER BY elo DESC LIMIT 3
+        `).all(VGC_LADDER_ID) as Array<{version_id: number}>;
+        if (topVgc[0]) {
+          raw.prepare(
+            'UPDATE ladder_entries SET matchmaking_weight = 70 ' +
+            'WHERE ladder_id = ? AND version_id = ?'
+          ).run(VGC_LADDER_ID, topVgc[0].version_id);
+        }
+        if (topVgc[1]) {
+          raw.prepare(
+            'UPDATE ladder_entries SET matchmaking_weight = 30 ' +
+            'WHERE ladder_id = ? AND version_id = ?'
+          ).run(VGC_LADDER_ID, topVgc[1].version_id);
+        }
+        if (topVgc[2]) {
+          raw.prepare(
+            'UPDATE ladder_entries SET matchmaking_weight = 0 ' +
+            'WHERE ladder_id = ? AND version_id = ?'
+          ).run(VGC_LADDER_ID, topVgc[2].version_id);
+        }
+      }),
+      act: async page => {
+        await page.locator('#matchmaking-details .mm-summary-title').click();
+        await page.locator('label[for="mm-tab-entrants"]').click();
       },
     },
     {
@@ -2915,24 +2968,42 @@ export function buildScenarios(wikiSha: string): Scenario[] {
       },
     },
     {
-      name: 'admin-pinned',
+      name: 'admin-weighted',
       section: 'account',
-      title: 'Admin (Pinned Settled Ladder)',
+      title: 'Admin (Weighted Ladders & Entrants)',
       path: '/admin/',
       githubUser: 'scheibo',
       setup: fixture => {
         const undoSeasons = setupRotatedSeasons(fixture, 'settled');
-        const undoPin = withSavepoint(fixture, raw => {
-          raw.prepare(
-            `INSERT INTO config (id, pinned_ladder_id, updated_at)
-             VALUES (1, ?, ?)
-             ON CONFLICT(id) DO UPDATE SET
-               pinned_ladder_id = excluded.pinned_ladder_id,
-               updated_at = excluded.updated_at`
-          ).run(VGC_LADDER_ID, NOW_SECONDS);
+        const undoWeights = withSavepoint(fixture, raw => {
+          raw.prepare('UPDATE ladders SET matchmaking_weight = 50 WHERE id = ?').run(VGC_LADDER_ID);
+          raw.prepare("UPDATE ladders SET matchmaking_weight = 0 WHERE slot = 'rand'").run();
+          const topVgc = raw.prepare(`
+            SELECT version_id FROM ladder_entries
+            WHERE ladder_id = ? AND role IN ('champion', 'challenger')
+            ORDER BY elo DESC LIMIT 3
+          `).all(VGC_LADDER_ID) as Array<{version_id: number}>;
+          if (topVgc[0]) {
+            raw.prepare(
+              'UPDATE ladder_entries SET matchmaking_weight = 70 ' +
+              'WHERE ladder_id = ? AND version_id = ?'
+            ).run(VGC_LADDER_ID, topVgc[0].version_id);
+          }
+          if (topVgc[1]) {
+            raw.prepare(
+              'UPDATE ladder_entries SET matchmaking_weight = 30 ' +
+              'WHERE ladder_id = ? AND version_id = ?'
+            ).run(VGC_LADDER_ID, topVgc[1].version_id);
+          }
+          if (topVgc[2]) {
+            raw.prepare(
+              'UPDATE ladder_entries SET matchmaking_weight = 0 ' +
+              'WHERE ladder_id = ? AND version_id = ?'
+            ).run(VGC_LADDER_ID, topVgc[2].version_id);
+          }
         });
         return () => {
-          undoPin();
+          undoWeights();
           undoSeasons();
         };
       },
