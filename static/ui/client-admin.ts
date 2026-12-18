@@ -1007,6 +1007,11 @@ document.addEventListener('DOMContentLoaded', () => {
       const ladderId = weightInput.dataset.ladderWeight || '';
       const raw = weightInput.value.trim();
       let weight: number | null;
+      if (weightInput.validity.badInput) {
+        showFeedback('Ladder share must be an integer between 0 and 100 (or blank).', true);
+        weightInput.value = weightInput.defaultValue;
+        return;
+      }
       if (raw === '') {
         weight = null;
       } else {
@@ -1101,6 +1106,10 @@ document.addEventListener('DOMContentLoaded', () => {
         for (const inp of inputs) {
           const vid = inp.dataset.agentWeightInput || '';
           const raw = inp.value.trim();
+          if (inp.validity.badInput) {
+            setErr('Entrant shares must be integers 0–100 (or blank for auto).');
+            return;
+          }
           if (raw === '') {
             weights[vid] = null;
           } else {
