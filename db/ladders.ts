@@ -904,7 +904,7 @@ export function getLadderWeights(db: DatabaseSync): Record<string, number> {
 export function setLadderWeights(
   db: DatabaseSync,
   inTransaction: TransactionRunner,
-  patch: Readonly<Record<string, number | null>>,
+  patch: Readonly<Record<string, number | undefined>>,
   now = Math.floor(Date.now() / 1000)
 ): Record<string, number> {
   return inTransaction(() => {
@@ -916,11 +916,11 @@ export function setLadderWeights(
       if (!ladder) {
         throw Object.assign(new Error(`Ladder "${ladderId}" not found.`), {status: 404});
       }
-      if (rawWeight !== null) {
+      if (rawWeight !== undefined) {
         if (!Number.isInteger(rawWeight) || rawWeight < 0 || rawWeight > 100) {
           throw Object.assign(
             new Error(
-              `Ladder weight for "${ladder.id}" must be an integer between 0 and 100 (or null).`
+              `Ladder weight for "${ladder.id}" must be an integer between 0 and 100 (or auto).`
             ),
             {status: 400}
           );
@@ -935,7 +935,7 @@ export function setLadderWeights(
           );
         }
       }
-      updateStmt.run(rawWeight, ladder.id);
+      updateStmt.run(rawWeight ?? null, ladder.id);
     }
 
     const {total} = db.prepare(`

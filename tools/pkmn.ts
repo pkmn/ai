@@ -603,10 +603,10 @@ export async function runPkmnCli(argv: string[], options: Options = {}): Promise
           if (!target) throw new Error(`Ladder "${raw}" not found`);
           return target;
         };
-        const parseLadderWeight = (raw: string): number | null => {
+        const parseLadderWeight = (raw: string): number | undefined => {
           const lower = raw.trim().toLowerCase();
           if (lower === 'auto' || lower === 'none' || lower === 'clear' || lower === 'off') {
-            return null;
+            return undefined;
           }
           const stripped = lower.endsWith('%') ? lower.slice(0, -1) : lower;
           if (!/^\d+$/.test(stripped)) {
@@ -653,7 +653,7 @@ export async function runPkmnCli(argv: string[], options: Options = {}): Promise
         if (args.length % 2 !== 0) {
           throw new Error('Usage: pkmn weight-ladder [ladder_id|slot <0..100|auto> ... | clear]');
         }
-        const patch: Record<string, number | null> = {};
+        const patch: Record<string, number | undefined> = {};
         for (let i = 0; i < args.length; i += 2) {
           const target = resolveLadder(args[i]);
           patch[target.id] = parseLadderWeight(args[i + 1]);
@@ -729,7 +729,7 @@ export async function runPkmnCli(argv: string[], options: Options = {}): Promise
             'Usage: pkmn weight-agent <ladder_id|slot> [<slug>@<version> <0..100|auto> ... | clear]'
           );
         }
-        const patch: Record<number, number | null> = {};
+        const patch: Record<number, number | undefined> = {};
         for (let i = 0; i < rest.length; i += 2) {
           const spec = rest[i].trim();
           const atIdx = spec.lastIndexOf('@');
@@ -744,7 +744,7 @@ export async function runPkmnCli(argv: string[], options: Options = {}): Promise
           }
           const rawW = rest[i + 1].trim().toLowerCase();
           if (rawW === 'auto' || rawW === 'none' || rawW === 'clear' || rawW === 'off') {
-            patch[ver.id] = null;
+            patch[ver.id] = undefined;
           } else {
             const stripped = rawW.endsWith('%') ? rawW.slice(0, -1) : rawW;
             if (!/^\d+$/.test(stripped)) {

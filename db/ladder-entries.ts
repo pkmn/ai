@@ -2571,7 +2571,7 @@ export function setLadderAgentWeights(
   db: DatabaseSync,
   inTransaction: TransactionRunner,
   ladderId: string,
-  patch: Readonly<Record<number, number | null>>
+  patch: Readonly<Record<number, number | undefined>>
 ): Record<number, number> {
   return inTransaction(() => {
     const cleanLadderId = ladderId.trim();
@@ -2613,11 +2613,11 @@ export function setLadderAgentWeights(
           {status: 404}
         );
       }
-      if (rawWeight !== null) {
+      if (rawWeight !== undefined) {
         if (!Number.isInteger(rawWeight) || rawWeight < 0 || rawWeight > 100) {
           throw Object.assign(
             new Error(
-              'Entrant weight must be an integer between 0 and 100 (or null to clear).'
+              'Entrant weight must be an integer between 0 and 100 (or auto to clear).'
             ),
             {status: 400}
           );
@@ -2632,7 +2632,7 @@ export function setLadderAgentWeights(
           );
         }
       }
-      updateEntry.run(rawWeight, ladder.id, versionId);
+      updateEntry.run(rawWeight ?? null, ladder.id, versionId);
     }
 
     const {total} = db.prepare(`

@@ -4571,13 +4571,13 @@ export function register(app: polka.Polka, options: Options): Handle {
         sendJson(res, 400, {error: 'Expected {weights: Record<string, number | null>}.'});
         return;
       }
-      const patch: Record<string, number | null> = {};
+      const patch: Record<string, number | undefined> = {};
       for (const [key, val] of Object.entries(rawWeights as Record<string, unknown>)) {
         if (val !== null && typeof val !== 'number') {
           sendJson(res, 400, {error: `Invalid weight for "${key}" (expected number or null).`});
           return;
         }
-        patch[key] = val;
+        patch[key] = val ?? undefined;
       }
       const weights = db.setLadderWeights(patch, now);
       notifyHeartbeat(true);
@@ -4618,7 +4618,7 @@ export function register(app: polka.Polka, options: Options): Handle {
         sendJson(res, 400, {error: 'Expected {weights: Record<string, number | null>}.'});
         return;
       }
-      const patch: Record<number, number | null> = {};
+      const patch: Record<number, number | undefined> = {};
       for (const [key, val] of Object.entries(rawWeights as Record<string, unknown>)) {
         const versionId = Number(key);
         if (!Number.isInteger(versionId) || versionId <= 0) {
@@ -4631,7 +4631,7 @@ export function register(app: polka.Polka, options: Options): Handle {
           });
           return;
         }
-        patch[versionId] = val;
+        patch[versionId] = val ?? undefined;
       }
       const weights = db.setLadderAgentWeights(ladderId, patch);
       notifyHeartbeat(true);

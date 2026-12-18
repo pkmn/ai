@@ -400,7 +400,7 @@ export class Database extends SqliteDatabase {
   }
 
   setLadderWeights(
-    patch: Readonly<Record<string, number | null>>,
+    patch: Readonly<Record<string, number | undefined>>,
     now?: number
   ): Record<string, number> {
     return ladders.setLadderWeights(this.db, this.txRunner, patch, now);
@@ -416,7 +416,7 @@ export class Database extends SqliteDatabase {
 
   setLadderAgentWeights(
     ladderId: string,
-    patch: Readonly<Record<number, number | null>>
+    patch: Readonly<Record<number, number | undefined>>
   ): Record<number, number> {
     return entries.setLadderAgentWeights(this.db, this.txRunner, ladderId, patch);
   }
