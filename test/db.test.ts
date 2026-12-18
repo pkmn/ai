@@ -38,6 +38,35 @@ function restoreLegacyAgentStreakCols(sql: string, includeUnbeaten = false): str
   return out;
 }
 
+function restorePreWeightSchema(file: string, sql: string, includePinned = true): string {
+  if (file === 'ladders.sql') {
+    const re = new RegExp(
+      ',\\n(?:\\s*--[^\\n]*\\n)*\\s*matchmaking_weight INTEGER' +
+      '[\\s\\S]*?agent_weight_epoch INTEGER NOT NULL DEFAULT 0'
+    );
+    return sql.replace(re, '');
+  }
+  if (file === 'ladder-entries.sql') {
+    return sql.replace(
+      /[ \t]*matchmaking_weight INTEGER\n[ \t]*CHECK \([^\n]+\),\n/,
+      ''
+    );
+  }
+  if (file === 'config.sql') {
+    if (includePinned) {
+      return sql.replace(
+        /ladder_weight_epoch INTEGER NOT NULL DEFAULT 0/,
+        'pinned_ladder_id TEXT REFERENCES ladders(id) ON DELETE SET NULL'
+      );
+    }
+    return sql.replace(
+      /,\n(?:\s*--[^\n]*\n)*\s*ladder_weight_epoch INTEGER NOT NULL DEFAULT 0/,
+      ''
+    );
+  }
+  return sql;
+}
+
 describe('schema migrations', () => {
   let tmpDir: string;
 
@@ -551,6 +580,65 @@ describe('schema migrations', () => {
     }
   });
 
+  test('migrations 0036 + 0037 convert pinned_ladder_id to 100% matchmaking weight', () => {
+    const sql36 = fs.readFileSync(
+      root('db', 'migration', '0036-matchmaking-weights.sql'),
+      'utf8'
+    );
+    const sql37 = fs.readFileSync(
+      root('db', 'migration', '0037-drop-pinned-ladder.sql'),
+      'utf8'
+    );
+    expect(database.classifyMigrationSql(sql36)).toBe('additive');
+    expect(database.classifyMigrationSql(sql37)).toBe('destructive');
+
+    const preSchemaDir = path.join(tmpDir, 'pre-schema-0036');
+    const preMigrationDir = path.join(tmpDir, 'pre-migration-0036');
+    fs.mkdirSync(preSchemaDir, {recursive: true});
+    fs.mkdirSync(preMigrationDir, {recursive: true});
+    for (const file of fs.readdirSync(database.SCHEMA_DIR)) {
+      if (!file.endsWith('.sql')) continue;
+      const content = fs.readFileSync(path.join(database.SCHEMA_DIR, file), 'utf8');
+      fs.writeFileSync(path.join(preSchemaDir, file), restorePreWeightSchema(file, content, true));
+    }
+    for (const file of fs.readdirSync(database.MIGRATION_DIR)) {
+      if (
+        file === '0036-matchmaking-weights.sql' ||
+        file === '0037-drop-pinned-ladder.sql'
+      ) continue;
+      fs.copyFileSync(
+        path.join(database.MIGRATION_DIR, file),
+        path.join(preMigrationDir, file)
+      );
+    }
+
+    const dbFile = path.join(tmpDir, 'pinned-to-weight.sqlite');
+    const preDb = new database.Database(dbFile, {
+      schemaDir: preSchemaDir,
+      migrationDir: preMigrationDir,
+      now: 1000,
+    });
+    preDb.db.exec(
+      'INSERT INTO ladders (id, slot, name, format, version, team, min, status, created_at) ' +
+      "VALUES ('gen1ou20261109', 'rby', 'RBY', 'gen1ou', '0.11.0', " +
+      "'harvested', 2, 'active', 1000);" +
+      'INSERT INTO config (id, smoke_tests_per_cycle, smoke_test_cycle_interval, ' +
+      "updated_at, pinned_ladder_id) VALUES (1, 2, 3, 1500, 'gen1ou20261109');"
+    );
+    preDb.close();
+
+    const migrated = new database.Database(dbFile, {now: 2000});
+    const fresh = new database.Database(':memory:', {now: 2000});
+    try {
+      expect(compareDatabaseSchemas(migrated.db, fresh.db)).toEqual([]);
+      expect(migrated.getLadderWeights()).toEqual({gen1ou20261109: 100});
+      expect(migrated.getSmokeCadence()).toEqual({maxPerCycle: 2, everyCycles: 3});
+    } finally {
+      migrated.close();
+      fresh.close();
+    }
+  });
+
   test('migration 0025-eligibility-notifications.sql backfills currently eligible open ladders',
     () => {
       const sql25 = fs.readFileSync(
@@ -710,13 +798,16 @@ describe('schema migrations', () => {
       if (!file.endsWith('.sql')) continue;
       let content = fs.readFileSync(path.join(database.SCHEMA_DIR, file), 'utf8');
       if (file === 'agent-ladder-stats.sql') content = restoreLegacyAgentStreakCols(content);
+      content = restorePreWeightSchema(file, content, true);
       fs.writeFileSync(path.join(preSchemaDir, file), stripNewCols(content));
     }
     for (const file of fs.readdirSync(database.MIGRATION_DIR)) {
       if (
         file === '0026-unbeaten-winless-streaks.sql' ||
         file === '0027-backfill-unbeaten-winless-streaks.sql' ||
-        file === '0033-drop-agent-ladder-stats-streaks.sql'
+        file === '0033-drop-agent-ladder-stats-streaks.sql' ||
+        file === '0036-matchmaking-weights.sql' ||
+        file === '0037-drop-pinned-ladder.sql'
       ) continue;
       fs.copyFileSync(
         path.join(database.MIGRATION_DIR, file),
@@ -1350,7 +1441,7 @@ describe('ladders configuration', () => {
     }
   });
 
-  test('setPinnedLadderId rejects non-live ladders', () => {
+  test('setLadderWeights rejects non-live ladders', () => {
     const db = new database.Database(':memory:');
     try {
       db.syncLaddersFromYaml(`
@@ -1361,13 +1452,38 @@ describe('ladders configuration', () => {
   team: harvested
   status: upcoming
 `, 1_760_000_000);
-      expect(() => db.setPinnedLadderId('gen3ou20261109')).toThrow(/Only active or settling/);
+      expect(() => db.setLadderWeights({gen3ou20261109: 50})).toThrow(/Only active or settling/);
     } finally {
       db.close();
     }
   });
 
-  test('setPinnedLadderId persists through settling until archive clears it', () => {
+  test('setLadderWeights rejects total shares exceeding 100%', () => {
+    const db = new database.Database(':memory:');
+    try {
+      db.syncLaddersFromYaml(`
+- name: RBY
+  format: gen1ou
+  version: '0.11.0'
+  id: gen1ou20261109
+  team: harvested
+  status: active
+- name: ADV
+  format: gen3ou
+  version: '0.11.0'
+  id: gen3ou20261109
+  team: harvested
+  status: active
+`, 1_760_000_000);
+      expect(() => db.setLadderWeights({gen1ou20261109: 70, gen3ou20261109: 40}, 1_760_000_010))
+        .toThrow(/110%/);
+      expect(db.getLadderWeights()).toEqual({});
+    } finally {
+      db.close();
+    }
+  });
+
+  test('setLadderWeights persists through settling until archive clears it', () => {
     const db = new database.Database(':memory:');
     try {
       db.syncLaddersFromYaml(`
@@ -1378,12 +1494,118 @@ describe('ladders configuration', () => {
   team: harvested
   status: active
 `, 1_760_000_000);
-      expect(db.setPinnedLadderId('gen1ou20261109', 1_760_000_010)).toBe('gen1ou20261109');
-      expect(db.getPinnedLadderId()).toBe('gen1ou20261109');
+      expect(db.setLadderWeights({gen1ou20261109: 100}, 1_760_000_010))
+        .toEqual({gen1ou20261109: 100});
+      expect(db.getLadderWeights()).toEqual({gen1ou20261109: 100});
       db.setLadderStatus('gen1ou20261109', 'settling', 1_760_000_020);
-      expect(db.getPinnedLadderId()).toBe('gen1ou20261109');
+      expect(db.getLadderWeights()).toEqual({gen1ou20261109: 100});
       db.setLadderStatus('gen1ou20261109', 'archived', 1_760_000_030);
-      expect(db.getPinnedLadderId()).toBeUndefined();
+      expect(db.getLadderWeights()).toEqual({});
+    } finally {
+      db.close();
+    }
+  });
+
+  test('setLadderAgentWeights enforces bounds per ladder', () => {
+    const db = new database.Database(':memory:', {now: 1_760_000_000});
+    try {
+      db.syncLaddersFromYaml(`
+- name: RBY
+  format: gen1ou
+  version: '0.11.0'
+  id: gen1ou20261109
+  team: harvested
+  status: active
+`, 1_760_000_000);
+      db.syncProjectsFromYaml(`
+- name: Alpha
+  active: 2026
+  arena:
+    owners:
+      alpha-dev: alpha.1001
+- name: Beta
+  active: 2026
+  arena:
+    owners:
+      beta-dev: beta.1002
+`, undefined, 1_760_000_000);
+      const a = db.getAgentBySlug('alpha')!;
+      const b = db.getAgentBySlug('beta')!;
+      db.setAgentLadders(a.id, ['rby'], 1_760_000_000);
+      db.setAgentLadders(b.id, ['rby'], 1_760_000_000);
+      const va = db.createSubmission({
+        agentId: a.id, version: '0.2.0', package: 'bundle',
+        url: 'https://example.com/a.tar.zst', sha256: 'a'.repeat(64),
+        ladderIds: ['gen1ou20261109'], now: 1_760_000_010,
+      });
+      const vb = db.createSubmission({
+        agentId: b.id, version: '4.1.6', package: 'bundle',
+        url: 'https://example.com/b.tar.zst', sha256: 'b'.repeat(64),
+        ladderIds: ['gen1ou20261109'], now: 1_760_000_011,
+      });
+      db.applySubmissionStatus({versionId: va.id, smokeStatus: 'passed', now: 1_760_000_020});
+      db.applySubmissionStatus({versionId: vb.id, smokeStatus: 'passed', now: 1_760_000_021});
+
+      expect(() => db.setLadderAgentWeights('gen1ou20261109', {[va.id]: -1}))
+        .toThrow(/between 0 and 100/);
+      expect(() => db.setLadderAgentWeights('gen1ou20261109', {[va.id]: 70, [vb.id]: 40}))
+        .toThrow(/110%/);
+      expect(db.setLadderAgentWeights('gen1ou20261109', {[va.id]: 0}))
+        .toEqual({[va.id]: 0});
+      expect(db.setLadderAgentWeights('gen1ou20261109', {[va.id]: 70, [vb.id]: 30}))
+        .toEqual({[va.id]: 70, [vb.id]: 30});
+      expect(db.getLadderAgentWeights('gen1ou20261109')).toEqual({[va.id]: 70, [vb.id]: 30});
+    } finally {
+      db.close();
+    }
+  });
+
+  test('retiring or quarantining an entry clears its matchmaking weight', () => {
+    const db = new database.Database(':memory:', {now: 1_760_000_000});
+    try {
+      db.syncLaddersFromYaml(`
+- name: RBY
+  format: gen1ou
+  version: '0.11.0'
+  id: gen1ou20261109
+  team: harvested
+  status: active
+`, 1_760_000_000);
+      db.syncProjectsFromYaml(`
+- name: Alpha
+  active: 2026
+  arena:
+    owners:
+      alpha-dev: alpha.1001
+- name: Beta
+  active: 2026
+  arena:
+    owners:
+      beta-dev: beta.1002
+`, undefined, 1_760_000_000);
+      const a = db.getAgentBySlug('alpha')!;
+      const b = db.getAgentBySlug('beta')!;
+      db.setAgentLadders(a.id, ['rby'], 1_760_000_000);
+      db.setAgentLadders(b.id, ['rby'], 1_760_000_000);
+      const va = db.createSubmission({
+        agentId: a.id, version: '1.0.0', package: 'bundle',
+        url: 'https://example.com/a.tar.zst', sha256: 'a'.repeat(64),
+        ladderIds: ['gen1ou20261109'], now: 1_760_000_010,
+      });
+      const vb = db.createSubmission({
+        agentId: b.id, version: '1.0.0', package: 'bundle',
+        url: 'https://example.com/b.tar.zst', sha256: 'b'.repeat(64),
+        ladderIds: ['gen1ou20261109'], now: 1_760_000_011,
+      });
+      db.applySubmissionStatus({versionId: va.id, smokeStatus: 'passed', now: 1_760_000_020});
+      db.applySubmissionStatus({versionId: vb.id, smokeStatus: 'passed', now: 1_760_000_021});
+      db.setLadderAgentWeights('gen1ou20261109', {[va.id]: 60, [vb.id]: 40});
+
+      db.retireLadderEntry('gen1ou20261109', 'alpha', '1.0.0', 1_760_000_030);
+      expect(db.getLadderAgentWeights('gen1ou20261109')).toEqual({[vb.id]: 40});
+
+      db.quarantineVersion('beta', '1.0.0', 'crash', 1_760_000_040);
+      expect(db.getLadderAgentWeights('gen1ou20261109')).toEqual({});
     } finally {
       db.close();
     }
@@ -4359,6 +4581,7 @@ describe('per-ladder qualification & migrations', () => {
       if (file === 'agent-ladder-teams.sql') {
         sql = sql.split('\n').filter(line => !/^\s*uses\b/.test(line)).join('\n');
       }
+      sql = restorePreWeightSchema(file, sql, false);
       fs.writeFileSync(path.join(preSchemaDir, file), sql);
     }
 
@@ -4478,6 +4701,8 @@ describe('per-ladder qualification & migrations', () => {
         '0033-drop-agent-ladder-stats-streaks.sql',
         '0034-tournament-superfinal-and-cap.sql',
         '0035-ps-ladders-ranks.sql',
+        '0036-matchmaking-weights.sql',
+        '0037-drop-pinned-ladder.sql',
       ]);
       expect(migratedDb.getRatingSnapshotsForLadder('gen1ou20261109')).toEqual([
         expect.objectContaining({
@@ -5813,6 +6038,7 @@ describe('discord watches', () => {
             .join('\n')
             .replace(/game2_win_history TEXT,/, 'game2_win_history TEXT');
         }
+        schemaSql = restorePreWeightSchema(file, schemaSql, true);
         fs.writeFileSync(path.join(preSchemaDir, file), schemaSql);
       }
       fs.copyFileSync(
@@ -5830,7 +6056,9 @@ describe('discord watches', () => {
           file === '0024-rename-settled-at.sql' ||
           file === '0026-unbeaten-winless-streaks.sql' ||
           file === '0027-backfill-unbeaten-winless-streaks.sql' ||
-          file === '0033-drop-agent-ladder-stats-streaks.sql'
+          file === '0033-drop-agent-ladder-stats-streaks.sql' ||
+          file === '0036-matchmaking-weights.sql' ||
+          file === '0037-drop-pinned-ladder.sql'
         ) {
           continue;
         }
@@ -6106,6 +6334,7 @@ describe('discord watches', () => {
             .filter(line => !/^\s*uses\b/.test(line))
             .join('\n');
         }
+        schemaSql = restorePreWeightSchema(file, schemaSql, true);
         fs.writeFileSync(path.join(preSchemaDir, file), schemaSql);
       }
       for (const file of fs.readdirSync(database.MIGRATION_DIR)) {
@@ -6119,7 +6348,9 @@ describe('discord watches', () => {
           file === '0021-match-metrics.sql' ||
           file === '0026-unbeaten-winless-streaks.sql' ||
           file === '0027-backfill-unbeaten-winless-streaks.sql' ||
-          file === '0033-drop-agent-ladder-stats-streaks.sql'
+          file === '0033-drop-agent-ladder-stats-streaks.sql' ||
+          file === '0036-matchmaking-weights.sql' ||
+          file === '0037-drop-pinned-ladder.sql'
         ) {
           continue;
         }
@@ -6281,6 +6512,7 @@ describe('discord watches', () => {
             .filter(line => !/^\s*uses\b/.test(line))
             .join('\n');
         }
+        schemaSql = restorePreWeightSchema(file, schemaSql, true);
         fs.writeFileSync(path.join(preSchemaDir, file), schemaSql);
       }
       for (const file of fs.readdirSync(database.MIGRATION_DIR)) {
@@ -6293,7 +6525,9 @@ describe('discord watches', () => {
           file === '0021-match-metrics.sql' ||
           file === '0026-unbeaten-winless-streaks.sql' ||
           file === '0027-backfill-unbeaten-winless-streaks.sql' ||
-          file === '0033-drop-agent-ladder-stats-streaks.sql'
+          file === '0033-drop-agent-ladder-stats-streaks.sql' ||
+          file === '0036-matchmaking-weights.sql' ||
+          file === '0037-drop-pinned-ladder.sql'
         ) {
           continue;
         }
@@ -6455,6 +6689,7 @@ describe('discord watches', () => {
             .join('\n')
             .replace(/created_at INTEGER NOT NULL,/, 'created_at INTEGER NOT NULL');
         }
+        schemaSql = restorePreWeightSchema(file, schemaSql, true);
         fs.writeFileSync(path.join(preSchemaDir, file), schemaSql);
       }
       for (const file of fs.readdirSync(database.MIGRATION_DIR)) {
@@ -6466,7 +6701,9 @@ describe('discord watches', () => {
           file === '0021-match-metrics.sql' ||
           file === '0026-unbeaten-winless-streaks.sql' ||
           file === '0027-backfill-unbeaten-winless-streaks.sql' ||
-          file === '0033-drop-agent-ladder-stats-streaks.sql'
+          file === '0033-drop-agent-ladder-stats-streaks.sql' ||
+          file === '0036-matchmaking-weights.sql' ||
+          file === '0037-drop-pinned-ladder.sql'
         ) {
           continue;
         }

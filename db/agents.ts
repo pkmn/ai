@@ -304,7 +304,7 @@ function applyResolvedProjects(
     if (suspendedAgentIds.size > 0) {
       const affectedLadders = new Set<string>();
       const selectActiveEntries = db.prepare(`
-        SELECT le.ladder_id, le.version_id
+        SELECT le.ladder_id, le.version_id, le.matchmaking_weight
         FROM ladder_entries le
         JOIN agent_versions av ON av.id = le.version_id
         WHERE av.agent_id = ? AND le.role IN ('champion', 'challenger')
@@ -315,7 +315,8 @@ function applyResolvedProjects(
             retired_at = ?,
             rank_current = NULL,
             rank_min = NULL,
-            rank_max = NULL
+            rank_max = NULL,
+            matchmaking_weight = NULL
         WHERE version_id IN (SELECT id FROM agent_versions WHERE agent_id = ?)
           AND role IN ('champion', 'challenger')
       `);
@@ -330,9 +331,11 @@ function applyResolvedProjects(
         const rows = selectActiveEntries.all(agentId) as Array<{
           ladder_id: string;
           version_id: number;
+          matchmaking_weight: number | null;
         }>;
         retireAgentEntries.run(now, agentId);
         for (const r of rows) {
+          if (r.matchmaking_weight !== null) ladders.resetLadderAgentWeightEpoch(db, r.ladder_id);
           affectedLadders.add(r.ladder_id);
           entryEvents.recordLadderEntryEvent(db, r.ladder_id, r.version_id, 'retired', now);
         }

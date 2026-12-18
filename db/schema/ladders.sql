@@ -46,5 +46,11 @@ CREATE TABLE IF NOT EXISTS ladders (
   -- Unix timestamp (seconds) when this ladder epoch was first registered.
   created_at INTEGER NOT NULL,
   -- Unix timestamp (seconds) when this ladder transitioned to 'archived', or NULL while live/upcoming.
-  archived_at INTEGER
+  archived_at INTEGER,
+  -- Optional operator-assigned percentage share (0..100) of total arena matches; NULL = normal pool,
+  -- 0 = paused, 100 = exclusive focus (generalizing single-ladder pinning). Sum across live ladders <= 100.
+  matchmaking_weight INTEGER
+    CHECK (matchmaking_weight IS NULL OR (matchmaking_weight >= 0 AND matchmaking_weight <= 100)),
+  -- Ladder match count snapshot when per-ladder agent matchmaking weights were last modified.
+  agent_weight_epoch INTEGER NOT NULL DEFAULT 0
 );

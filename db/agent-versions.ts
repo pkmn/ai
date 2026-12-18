@@ -9,7 +9,12 @@ import {AgentRow, getAgentById} from './agents';
 import * as eligibilityNotifications from './eligibility-notifications';
 import * as entries from './ladder-entries';
 import * as entryEvents from './ladder-entry-events';
-import {LadderSlot, getCurrentLadders, getLadder} from './ladders';
+import {
+  LadderSlot,
+  getCurrentLadders,
+  getLadder,
+  resetLadderAgentWeightEpoch,
+} from './ladders';
 import {snapshotBucketAt} from './rating-snapshots';
 import * as smokeDiagnostics from './smoke-diagnostics';
 import {upsertTournamentEntrant} from './tournament-entrants';
@@ -1430,13 +1435,19 @@ function retireExcessNonAnchorEntries(
         retired_at = ?,
         rank_current = NULL,
         rank_min = NULL,
-        rank_max = NULL
+        rank_max = NULL,
+        matchmaking_weight = NULL
     WHERE ladder_id = ? AND version_id = ? AND is_anchor = 0
   `);
 
   let retiredVersionId: number | undefined;
   const retireOne = (versionId: number) => {
+    const hadWeight = db.prepare(
+      'SELECT 1 FROM ladder_entries WHERE ladder_id = ? AND version_id = ? ' +
+      'AND matchmaking_weight IS NOT NULL'
+    ).get(ladderId, versionId);
     retireEntry.run(now, ladderId, versionId);
+    if (hadWeight) resetLadderAgentWeightEpoch(db, ladderId);
     entryEvents.recordLadderEntryEvent(db, ladderId, versionId, 'retired', now);
     scrubInactiveAuthToken(db, versionId);
     retiredVersionId = versionId;
@@ -1779,16 +1790,21 @@ export function applySubmissionStatus(
         `).run(prev.id);
       }
       const affected = db.prepare(`
-        SELECT ladder_id FROM ladder_entries
+        SELECT ladder_id, matchmaking_weight FROM ladder_entries
         WHERE version_id = ? AND role IN ('champion', 'challenger')
-      `).all(prev.id) as Array<{ladder_id: string}>;
+      `).all(prev.id) as Array<{ladder_id: string; matchmaking_weight: number | null}>;
       db.prepare(`
         UPDATE ladder_entries
-        SET role = 'quarantined', rank_current = NULL, rank_min = NULL, rank_max = NULL
+        SET role = 'quarantined',
+            rank_current = NULL,
+            rank_min = NULL,
+            rank_max = NULL,
+            matchmaking_weight = NULL
         WHERE version_id = ? AND role IN ('champion', 'challenger')
       `).run(prev.id);
       const bucketAt = snapshotBucketAt(now);
       for (const row of affected) {
+        if (row.matchmaking_weight !== null) resetLadderAgentWeightEpoch(db, row.ladder_id);
         entries.promoteRemainingActiveToChampion(db, row.ladder_id, prev.agentId);
         const l = getLadder(db, row.ladder_id);
         if (l && l.status !== 'archived') {

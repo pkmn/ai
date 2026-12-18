@@ -126,6 +126,11 @@ CREATE TABLE IF NOT EXISTS ladder_entries (
   current_winless_streak INTEGER NOT NULL DEFAULT 0,
   max_unbeaten_streak INTEGER NOT NULL DEFAULT 0,
   max_winless_streak INTEGER NOT NULL DEFAULT 0,
+  -- Optional operator-assigned percentage share (0..100) of matches on this ladder featuring this
+  -- version (0 = paused on this ladder, 1..100 = featured-slot SWRR floor; normal matchmaking
+  -- picks opponents). Sum per ladder <= 100.
+  matchmaking_weight INTEGER
+    CHECK (matchmaking_weight IS NULL OR (matchmaking_weight >= 0 AND matchmaking_weight <= 100)),
   PRIMARY KEY (ladder_id, version_id)
 );
 

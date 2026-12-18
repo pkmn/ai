@@ -83,6 +83,8 @@ export interface LadderRow {
   status: LadderStatus;
   createdAt: number;
   archivedAt?: number;
+  matchmakingWeight?: number;
+  agentWeightEpoch: number;
 }
 
 export interface StagedLadderInput {
@@ -115,6 +117,8 @@ interface RawLadderRow {
   status: LadderStatus;
   created_at: number;
   archived_at: number | null;
+  matchmaking_weight: number | null;
+  agent_weight_epoch: number;
 }
 
 function mapLadderRow(raw: RawLadderRow): LadderRow {
@@ -131,6 +135,8 @@ function mapLadderRow(raw: RawLadderRow): LadderRow {
     status: raw.status,
     createdAt: raw.created_at,
     archivedAt: raw.archived_at ?? undefined,
+    matchmakingWeight: raw.matchmaking_weight ?? undefined,
+    agentWeightEpoch: raw.agent_weight_epoch ?? 0,
   };
 }
 
@@ -491,7 +497,7 @@ function finalizeArchivedLadderEntries(db: DatabaseSync, ladderId: string, now: 
 
   db.prepare(`
     UPDATE ladder_entries
-    SET role = 'retired', retired_at = ?
+    SET role = 'retired', retired_at = ?, matchmaking_weight = NULL
     WHERE ladder_id = ? AND role IN ('champion', 'challenger')
   `).run(now, ladderId);
 
@@ -705,12 +711,20 @@ export function setLadderStatus(
     }
 
     const archivedAt = status === 'archived' ? (ladder.archivedAt ?? now) : null;
-    db.prepare('UPDATE ladders SET status = ?, archived_at = ? WHERE id = ?')
-      .run(status, archivedAt, ladderId);
-
     if (status === 'archived') {
+      db.prepare(
+        'UPDATE ladders SET status = ?, archived_at = ?, matchmaking_weight = NULL WHERE id = ?'
+      ).run(status, archivedAt, ladderId);
       finalizeArchivedLadderEntries(db, ladderId, now);
-      config.clearPinnedLadderIfMatches(db, ladderId, now);
+      if (ladder.matchmakingWeight !== undefined) {
+        const {total} = db.prepare('SELECT COUNT(*) AS total FROM matches').get() as {
+          total: number;
+        };
+        config.setLadderWeightEpoch(db, total, now);
+      }
+    } else {
+      db.prepare('UPDATE ladders SET status = ?, archived_at = ? WHERE id = ?')
+        .run(status, archivedAt, ladderId);
     }
 
     return getLadder(db, ladderId)!;
@@ -872,4 +886,96 @@ export function rotateLadder(
 
     return {oldLadder: getLadder(db, oldLadder.id)!, newLadder};
   });
+}
+
+export function getLadderWeights(db: DatabaseSync): Record<string, number> {
+  const rows = db.prepare(`
+    SELECT id, matchmaking_weight
+    FROM ladders
+    WHERE status IN ('active', 'settling')
+      AND matchmaking_weight IS NOT NULL
+    ORDER BY ${SLOT_ORDER_SQL} ASC, id ASC
+  `).all() as Array<{id: string; matchmaking_weight: number}>;
+  const out: Record<string, number> = {};
+  for (const r of rows) out[r.id] = r.matchmaking_weight;
+  return out;
+}
+
+export function setLadderWeights(
+  db: DatabaseSync,
+  inTransaction: TransactionRunner,
+  patch: Readonly<Record<string, number | null>>,
+  now = Math.floor(Date.now() / 1000)
+): Record<string, number> {
+  return inTransaction(() => {
+    const entries = Object.entries(patch);
+    const updateStmt = db.prepare('UPDATE ladders SET matchmaking_weight = ? WHERE id = ?');
+    for (const [rawId, rawWeight] of entries) {
+      const ladderId = rawId.trim();
+      const ladder = getLadder(db, ladderId);
+      if (!ladder) {
+        throw Object.assign(new Error(`Ladder "${ladderId}" not found.`), {status: 404});
+      }
+      if (rawWeight !== null) {
+        if (!Number.isInteger(rawWeight) || rawWeight < 0 || rawWeight > 100) {
+          throw Object.assign(
+            new Error(
+              `Ladder weight for "${ladder.id}" must be an integer between 0 and 100 (or null).`
+            ),
+            {status: 400}
+          );
+        }
+        if (ladder.status !== 'active' && ladder.status !== 'settling') {
+          throw Object.assign(
+            new Error(
+              `Only active or settling ladders can be weighted (ladder "${ladder.id}" is ` +
+              `${ladder.status}).`
+            ),
+            {status: 400}
+          );
+        }
+      }
+      updateStmt.run(rawWeight, ladder.id);
+    }
+
+    const {total} = db.prepare(`
+      SELECT COALESCE(SUM(matchmaking_weight), 0) AS total
+      FROM ladders
+      WHERE status IN ('active', 'settling')
+        AND matchmaking_weight IS NOT NULL
+    `).get() as {total: number};
+    if (total > 100) {
+      throw Object.assign(
+        new Error(`Total ladder weights would be ${total}% (max 100%).`),
+        {status: 400}
+      );
+    }
+
+    if (entries.length > 0) {
+      const {cnt} = db.prepare('SELECT COUNT(*) AS cnt FROM matches').get() as {cnt: number};
+      config.setLadderWeightEpoch(db, cnt, now);
+    }
+    return getLadderWeights(db);
+  });
+}
+
+export function clearLadderWeights(
+  db: DatabaseSync,
+  inTransaction: TransactionRunner,
+  now = Math.floor(Date.now() / 1000)
+): void {
+  inTransaction(() => {
+    db.prepare(
+      'UPDATE ladders SET matchmaking_weight = NULL WHERE matchmaking_weight IS NOT NULL'
+    ).run();
+    const {cnt} = db.prepare('SELECT COUNT(*) AS cnt FROM matches').get() as {cnt: number};
+    config.setLadderWeightEpoch(db, cnt, now);
+  });
+}
+
+export function resetLadderAgentWeightEpoch(db: DatabaseSync, ladderId: string): void {
+  const {cnt} = db.prepare(
+    'SELECT COUNT(*) AS cnt FROM matches WHERE ladder_id = ?'
+  ).get(ladderId) as {cnt: number};
+  db.prepare('UPDATE ladders SET agent_weight_epoch = ? WHERE id = ?').run(cnt, ladderId);
 }

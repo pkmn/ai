@@ -11,7 +11,7 @@ export interface SmokeCadence {
 interface RawConfigRow {
   smoke_tests_per_cycle: number;
   smoke_test_cycle_interval: number;
-  pinned_ladder_id: string | null;
+  ladder_weight_epoch: number;
 }
 
 export function getSmokeCadence(db: DatabaseSync): SmokeCadence {
@@ -55,56 +55,26 @@ export function setSmokeCadence(
   };
 }
 
-export function getPinnedLadderId(db: DatabaseSync): string | undefined {
+export function getLadderWeightEpoch(db: DatabaseSync): number {
   const row = db.prepare(
-    'SELECT pinned_ladder_id FROM config WHERE id = 1'
-  ).get() as Pick<RawConfigRow, 'pinned_ladder_id'> | undefined;
-  const id = row?.pinned_ladder_id?.trim();
-  return id || undefined;
+    'SELECT ladder_weight_epoch FROM config WHERE id = 1'
+  ).get() as Pick<RawConfigRow, 'ladder_weight_epoch'> | undefined;
+  return row?.ladder_weight_epoch ?? 0;
 }
 
-export function setPinnedLadderId(
+export function setLadderWeightEpoch(
   db: DatabaseSync,
-  ladderId: string | undefined,
+  epoch: number,
   now = Math.floor(Date.now() / 1000)
-): string | undefined {
-  const clean = ladderId?.trim() || undefined;
-  if (clean !== undefined) {
-    const ladder = db.prepare(
-      'SELECT id, status FROM ladders WHERE id = ?'
-    ).get(clean) as {id: string; status: string} | undefined;
-    if (!ladder) {
-      throw Object.assign(new Error(`Ladder "${clean}" not found.`), {status: 404});
-    }
-    if (ladder.status !== 'active' && ladder.status !== 'settling') {
-      throw Object.assign(
-        new Error(
-          `Only active or settling ladders can be pinned (ladder "${ladder.id}" is ` +
-          `${ladder.status}).`
-        ),
-        {status: 400}
-      );
-    }
-  }
+): void {
+  const clean = Math.max(0, Math.floor(epoch));
   db.prepare(`
     INSERT INTO config (
-      id, smoke_tests_per_cycle, smoke_test_cycle_interval, pinned_ladder_id, updated_at
+      id, smoke_tests_per_cycle, smoke_test_cycle_interval, ladder_weight_epoch, updated_at
     )
     VALUES (1, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
-      pinned_ladder_id = excluded.pinned_ladder_id,
+      ladder_weight_epoch = excluded.ladder_weight_epoch,
       updated_at = excluded.updated_at
-  `).run(SMOKE_TESTS_PER_CYCLE, SMOKE_TEST_CYCLE_INTERVAL, clean ?? null, now);
-  return clean;
-}
-
-export function clearPinnedLadderIfMatches(
-  db: DatabaseSync,
-  ladderId: string,
-  now = Math.floor(Date.now() / 1000)
-): void {
-  db.prepare(
-    'UPDATE config SET pinned_ladder_id = NULL, updated_at = ? ' +
-    'WHERE id = 1 AND pinned_ladder_id = ?'
-  ).run(now, ladderId);
+  `).run(SMOKE_TESTS_PER_CYCLE, SMOKE_TEST_CYCLE_INTERVAL, clean, now);
 }

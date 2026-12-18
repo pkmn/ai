@@ -391,12 +391,38 @@ export class Database extends SqliteDatabase {
     return config.setSmokeCadence(this.db, cadence, now);
   }
 
-  getPinnedLadderId(): string | undefined {
-    return config.getPinnedLadderId(this.db);
+  getLadderWeightEpoch(): number {
+    return config.getLadderWeightEpoch(this.db);
   }
 
-  setPinnedLadderId(ladderId: string | undefined, now?: number): string | undefined {
-    return config.setPinnedLadderId(this.db, ladderId, now);
+  getLadderWeights(): Record<string, number> {
+    return ladders.getLadderWeights(this.db);
+  }
+
+  setLadderWeights(
+    patch: Readonly<Record<string, number | null>>,
+    now?: number
+  ): Record<string, number> {
+    return ladders.setLadderWeights(this.db, this.txRunner, patch, now);
+  }
+
+  clearLadderWeights(now?: number): void {
+    ladders.clearLadderWeights(this.db, this.txRunner, now);
+  }
+
+  getLadderAgentWeights(ladderId: string): Record<number, number> {
+    return entries.getLadderAgentWeights(this.db, ladderId);
+  }
+
+  setLadderAgentWeights(
+    ladderId: string,
+    patch: Readonly<Record<number, number | null>>
+  ): Record<number, number> {
+    return entries.setLadderAgentWeights(this.db, this.txRunner, ladderId, patch);
+  }
+
+  clearLadderAgentWeights(ladderId: string): void {
+    entries.clearLadderAgentWeights(this.db, this.txRunner, ladderId);
   }
 
   syncLaddersFromYaml(laddersYaml: string, now?: number) {

@@ -11,6 +11,7 @@ import {
   LadderStatus,
   SLOT_ORDER_SQL,
   getLadder,
+  resetLadderAgentWeightEpoch,
 } from './ladders';
 import {loadPairAggregates, updatePairAggregateLos} from './pair-aggregates';
 import {
@@ -113,6 +114,7 @@ export interface LeaderboardEntryView {
   maxElo?: number;
   maxEloSe?: number;
   rankedAt?: number;
+  matchmakingWeight?: number;
 }
 
 export interface ProjectArenaLadderBadge {
@@ -454,6 +456,8 @@ export function getAgentParticipatedLadders(db: DatabaseSync, agentId: number): 
     status: r.status as LadderRow['status'],
     createdAt: r.created_at as number,
     archivedAt: (r.archived_at as number | null) ?? undefined,
+    matchmakingWeight: (r.matchmaking_weight as number | null) ?? undefined,
+    agentWeightEpoch: (r.agent_weight_epoch as number | null) ?? 0,
   }));
 }
 
@@ -688,7 +692,8 @@ export function getLeaderboardEntries(
       le.best_rank_at,
       le.max_elo,
       le.max_elo_se,
-      le.ranked_at
+      le.ranked_at,
+      le.matchmaking_weight
     FROM ladder_entries le
     JOIN agent_versions av ON av.id = le.version_id
     JOIN agents a ON a.id = av.agent_id
@@ -737,6 +742,7 @@ export function getLeaderboardEntries(
     maxElo: (r.max_elo as number | null) ?? undefined,
     maxEloSe: (r.max_elo_se as number | null) ?? undefined,
     rankedAt: (r.ranked_at as number | null) ?? undefined,
+    matchmakingWeight: (r.matchmaking_weight as number | null) ?? undefined,
   }));
 }
 
@@ -2015,19 +2021,27 @@ export function setLadderAnchor(
           retired_at = ?,
           rank_current = NULL,
           rank_min = NULL,
-          rank_max = NULL
+          rank_max = NULL,
+          matchmaking_weight = NULL
       WHERE ladder_id = ? AND version_id = ? AND is_anchor = 0
     `);
+    let clearedWeight = false;
     for (const prev of prevAnchors) {
       const nonAnchorActive = selectNonAnchorActive.all(ladderId, prev.agent_id) as Array<{
         version_id: number;
       }>;
       while (nonAnchorActive.length > 2) {
         const weakest = nonAnchorActive.shift()!;
+        const hadWeight = db.prepare(
+          'SELECT 1 FROM ladder_entries WHERE ladder_id = ? AND version_id = ? ' +
+          'AND matchmaking_weight IS NOT NULL'
+        ).get(ladderId, weakest.version_id);
+        if (hadWeight) clearedWeight = true;
         retireExcess.run(now, ladderId, weakest.version_id);
         entryEvents.recordLadderEntryEvent(db, ladderId, weakest.version_id, 'retired', now);
       }
     }
+    if (clearedWeight) resetLadderAgentWeightEpoch(db, ladderId);
 
     recomputeLadderRatings(db, ladderId, now, undefined, snapshotBucketAt(now));
   });
@@ -2193,6 +2207,7 @@ export interface AdminEntryView {
   invalidTarget: number;
   invalidOther: number;
   unavailableChoices: number;
+  matchmakingWeight?: number;
 }
 
 export function getAdminEntriesByAgent(db: DatabaseSync): Map<number, AdminEntryView[]> {
@@ -2244,7 +2259,8 @@ export function getAdminEntriesByAgent(db: DatabaseSync): Map<number, AdminEntry
       le.invalid_cant_switch,
       le.invalid_target,
       le.invalid_other,
-      le.unavailable_choices
+      le.unavailable_choices,
+      le.matchmaking_weight
     FROM ladder_entries le
     JOIN agent_versions av ON av.id = le.version_id
     JOIN ladders l ON l.id = le.ladder_id
@@ -2306,6 +2322,7 @@ export function getAdminEntriesByAgent(db: DatabaseSync): Map<number, AdminEntry
       invalidTarget: r.invalid_target as number,
       invalidOther: r.invalid_other as number,
       unavailableChoices: r.unavailable_choices as number,
+      matchmakingWeight: (r.matchmaking_weight as number | null) ?? undefined,
     });
   }
   return out;
@@ -2469,10 +2486,14 @@ export function retireLadderEntry(
       throw Object.assign(new Error(`Unknown ladder "${ladderId}"`), {status: 404});
     }
     const row = db.prepare(`
-      SELECT role, is_anchor
+      SELECT role, is_anchor, matchmaking_weight
       FROM ladder_entries
       WHERE ladder_id = ? AND version_id = ?
-    `).get(ladderId, versionId) as {role: EntryRole; is_anchor: number} | undefined;
+    `).get(ladderId, versionId) as {
+      role: EntryRole;
+      is_anchor: number;
+      matchmaking_weight: number | null;
+    } | undefined;
     if (!row) {
       throw Object.assign(
         new Error(`No ladder entry found on "${ladderId}" for versionId ${versionId}`),
@@ -2500,9 +2521,11 @@ export function retireLadderEntry(
           retired_at = ?,
           rank_current = NULL,
           rank_min = NULL,
-          rank_max = NULL
+          rank_max = NULL,
+          matchmaking_weight = NULL
       WHERE ladder_id = ? AND version_id = ?
     `).run(now, ladderId, versionId);
+    if (row.matchmaking_weight !== null) resetLadderAgentWeightEpoch(db, ladderId);
     entryEvents.recordLadderEntryEvent(db, ladderId, versionId, 'retired', now);
 
     db.prepare(`
@@ -2524,5 +2547,128 @@ export function retireLadderEntry(
     if (ladder.status !== 'archived') {
       recomputeLadderRatings(db, ladderId, now, undefined, snapshotBucketAt(now));
     }
+  });
+}
+
+export function getLadderAgentWeights(
+  db: DatabaseSync,
+  ladderId: string
+): Record<number, number> {
+  const rows = db.prepare(`
+    SELECT version_id, matchmaking_weight
+    FROM ladder_entries
+    WHERE ladder_id = ?
+      AND role IN ('champion', 'challenger')
+      AND matchmaking_weight IS NOT NULL
+    ORDER BY version_id ASC
+  `).all(ladderId) as Array<{version_id: number; matchmaking_weight: number}>;
+  const out: Record<number, number> = {};
+  for (const r of rows) out[r.version_id] = r.matchmaking_weight;
+  return out;
+}
+
+export function setLadderAgentWeights(
+  db: DatabaseSync,
+  inTransaction: TransactionRunner,
+  ladderId: string,
+  patch: Readonly<Record<number, number | null>>
+): Record<number, number> {
+  return inTransaction(() => {
+    const cleanLadderId = ladderId.trim();
+    const ladder = getLadder(db, cleanLadderId);
+    if (!ladder) {
+      throw Object.assign(new Error(`Ladder "${cleanLadderId}" not found.`), {status: 404});
+    }
+    if (ladder.status !== 'active' && ladder.status !== 'settling') {
+      throw Object.assign(
+        new Error(
+          `Only active or settling ladders support entrant weights (ladder "${ladder.id}" is ` +
+          `${ladder.status}).`
+        ),
+        {status: 400}
+      );
+    }
+
+    const selectEntry = db.prepare(`
+      SELECT role
+      FROM ladder_entries
+      WHERE ladder_id = ? AND version_id = ?
+    `);
+    const updateEntry = db.prepare(`
+      UPDATE ladder_entries
+      SET matchmaking_weight = ?
+      WHERE ladder_id = ? AND version_id = ?
+    `);
+
+    const items = Object.entries(patch);
+    for (const [rawVer, rawWeight] of items) {
+      const versionId = Number(rawVer);
+      if (!Number.isInteger(versionId) || versionId <= 0) {
+        throw Object.assign(new Error(`Invalid versionId "${rawVer}".`), {status: 400});
+      }
+      const entry = selectEntry.get(ladder.id, versionId) as {role: EntryRole} | undefined;
+      if (!entry) {
+        throw Object.assign(
+          new Error(`No ladder entry found on "${ladder.id}" for versionId ${versionId}.`),
+          {status: 404}
+        );
+      }
+      if (rawWeight !== null) {
+        if (!Number.isInteger(rawWeight) || rawWeight < 0 || rawWeight > 100) {
+          throw Object.assign(
+            new Error(
+              'Entrant weight must be an integer between 0 and 100 (or null to clear).'
+            ),
+            {status: 400}
+          );
+        }
+        if (entry.role !== 'champion' && entry.role !== 'challenger') {
+          throw Object.assign(
+            new Error(
+              `Only active entries can be weighted (versionId ${versionId} on "${ladder.id}" is ` +
+              `${entry.role}).`
+            ),
+            {status: 400}
+          );
+        }
+      }
+      updateEntry.run(rawWeight, ladder.id, versionId);
+    }
+
+    const {total} = db.prepare(`
+      SELECT COALESCE(SUM(matchmaking_weight), 0) AS total
+      FROM ladder_entries
+      WHERE ladder_id = ?
+        AND role IN ('champion', 'challenger')
+        AND matchmaking_weight IS NOT NULL
+    `).get(ladder.id) as {total: number};
+    if (total > 100) {
+      throw Object.assign(
+        new Error(`Total entrant weights on "${ladder.id}" would be ${total}% (max 100%).`),
+        {status: 400}
+      );
+    }
+
+    if (items.length > 0) resetLadderAgentWeightEpoch(db, ladder.id);
+    return getLadderAgentWeights(db, ladder.id);
+  });
+}
+
+export function clearLadderAgentWeights(
+  db: DatabaseSync,
+  inTransaction: TransactionRunner,
+  ladderId: string
+): void {
+  inTransaction(() => {
+    const cleanLadderId = ladderId.trim();
+    const ladder = getLadder(db, cleanLadderId);
+    if (!ladder) {
+      throw Object.assign(new Error(`Ladder "${cleanLadderId}" not found.`), {status: 404});
+    }
+    db.prepare(
+      'UPDATE ladder_entries SET matchmaking_weight = NULL ' +
+      'WHERE ladder_id = ? AND matchmaking_weight IS NOT NULL'
+    ).run(ladder.id);
+    resetLadderAgentWeightEpoch(db, ladder.id);
   });
 }
