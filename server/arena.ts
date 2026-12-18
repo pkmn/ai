@@ -1612,13 +1612,13 @@ export function buildLadderMatchState(
   const pairCounts: ratings.PairMatchCounts[] = [];
   let ladderMatchCount = 0;
   for (const pair of pairs) {
+    const count = pair.ww + pair.wt + pair.split + pair.tl + pair.ll;
+    ladderMatchCount += count;
     const i = indexByVersion.get(pair.lowVersionId);
     const j = indexByVersion.get(pair.highVersionId);
     if (i !== undefined && j !== undefined) {
-      const count = pair.ww + pair.wt + pair.split + pair.tl + pair.ll;
       pairMatches[i * M + j] = count;
       pairMatches[j * M + i] = count;
-      ladderMatchCount += count;
       if (count > 0) {
         pairCounts.push({
           i,
@@ -1826,12 +1826,12 @@ export function buildMatchmakingSnapshot(
     const pairs: ratings.PairMatchCounts[] = [];
     let ladderMatchCount = 0;
     for (const p of pairAggs) {
-      const i = indexByVersion.get(p.lowVersionId);
-      const j = indexByVersion.get(p.highVersionId);
-      if (i === undefined || j === undefined) continue;
       const n = p.ww + p.wt + p.split + p.tl + p.ll;
       if (n === 0) continue;
       ladderMatchCount += n;
+      const i = indexByVersion.get(p.lowVersionId);
+      const j = indexByVersion.get(p.highVersionId);
+      if (i === undefined || j === undefined) continue;
       pairs.push({i, j, ww: p.ww, wt: p.wt, split: p.split, tl: p.tl, ll: p.ll});
     }
 
@@ -2075,11 +2075,11 @@ export function projectArenaPrecision(
     for (const p of pairAggs) {
       const n = p.ww + p.wt + p.split + p.tl + p.ll;
       if (n <= 0) continue;
+      ladderMatchCount += n;
       const i = indexByVersion.get(p.lowVersionId);
       const j = indexByVersion.get(p.highVersionId);
       if (i === undefined || j === undefined || i === j) continue;
       pairMatches.push({i, j, matches: n});
-      ladderMatchCount += n;
     }
 
     const {covariance, degree, sigmaTau, tieKappa} = ratings.computeIndexedCovariance(

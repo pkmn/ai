@@ -2774,4 +2774,62 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
     const choice = ratings.selectNextArenaMatch([state!], 0);
     expect([choice.agentI, choice.agentJ].sort()).toEqual([1, 2]);
   });
+
+  test('buildLadderMatchState includes quarantined-version pairs in ladderMatchCount', () => {
+    const state = arena.buildLadderMatchState({
+      ladder: {id: 'vgc', status: 'active', min: 2, agentWeightEpoch: 8},
+      entries: [
+        {
+          versionId: 1, agentId: 1, role: 'champion',
+          elo: 1600, se: 40, matches: 5, matchmakingWeight: 50,
+        },
+        {
+          versionId: 2, agentId: 2, role: 'champion',
+          elo: 1550, se: 40, matches: 5, matchmakingWeight: 50,
+        },
+        {versionId: 3, agentId: 3, role: 'champion', elo: 1500, se: 40, matches: 5},
+      ],
+      pairs: [
+        {lowVersionId: 1, highVersionId: 2, ww: 2, wt: 0, split: 0, tl: 0, ll: 1},
+        // 5 matches involving quarantined versionId 99 (absent from leaderboard entries).
+        {lowVersionId: 1, highVersionId: 99, ww: 3, wt: 0, split: 0, tl: 0, ll: 2},
+      ],
+    });
+    expect(state?.ladderMatchCount).toBe(8);
+    // At epoch=8 with 8 matches, step 0 picks index 0, step 1 picks index 1 (never stuck at 0).
+    const steps = ratings.projectExpectedMatchQueue([state!], 0, 2);
+    expect(steps[0].breakdown.featuredAgentIndex).toBe(0);
+    expect(steps[1].breakdown.featuredAgentIndex).toBe(1);
+  });
+
+  test('projectClientMatchmakingQueue preserves hidden matches in entrant SWRR step', () => {
+    const payload: mmUi.MatchmakingClientPayload = {
+      page: 'ladder',
+      initialScope: 'vgc',
+      globalMatchCount: 10,
+      exploit: ratings.MATCHMAKING_EXPLOIT,
+      agingRate: ratings.MATCHMAKING_AGING_RATE,
+      maxWaitCycles: ratings.MATCHMAKING_MAX_WAIT_CYCLES,
+      hasResidency: false,
+      ladders: [{
+        id: 'vgc',
+        name: 'VGC',
+        lastMatchNumber: 10,
+        anchorIndex: 2,
+        agentWeightEpoch: 10,
+        ladderMatchCount: 10,
+        agents: [
+          {name: 'Alpha', version: '1.0', hot: true, playable: true, matchmakingWeight: 50},
+          {name: 'Beta', version: '1.0', hot: true, playable: true, matchmakingWeight: 50},
+          {name: 'Gamma', version: '1.0', hot: true, playable: true},
+        ],
+        // Only 4 visible matches (6 hidden from quarantined version); epoch is 10.
+        pairs: [{i: 0, j: 1, ww: 2, wt: 0, split: 0, tl: 0, ll: 2}],
+      }],
+    };
+    const res = mmUi.projectClientMatchmakingQueue(payload, 'vgc', ['W', 'E'], 2);
+    expect(res.schedule).toHaveLength(2);
+    expect(res.schedule[0].breakdown.featuredAgentIndex).toBe(0);
+    expect(res.schedule[1].breakdown.featuredAgentIndex).toBe(1);
+  });
 });

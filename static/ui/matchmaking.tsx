@@ -358,13 +358,25 @@ export function buildClientProjectionEntry(opts: {
   const solved = ratings.computeLadderRatings(M, pairs, {anchorIndex: spec.anchorIndex});
   const agentMatches = new Int32Array(M);
   const pairMatches = new Int32Array(M * M);
+  let visibleMatches = 0;
   for (const p of pairs) {
     const n = p.ww + p.wt + p.split + p.tl + p.ll;
+    visibleMatches += n;
     agentMatches[p.i] += n;
     agentMatches[p.j] += n;
     pairMatches[p.i * M + p.j] += n;
     pairMatches[p.j * M + p.i] += n;
   }
+  let initialVisibleMatches = 0;
+  if (spec.ladderMatchCount !== undefined) {
+    for (const p of spec.pairs) {
+      initialVisibleMatches += p.ww + p.wt + p.split + p.tl + p.ll;
+    }
+  }
+  const hiddenMatches = spec.ladderMatchCount !== undefined
+    ? Math.max(0, spec.ladderMatchCount - initialVisibleMatches)
+    : 0;
+  const ladderMatchCount = visibleMatches + hiddenMatches;
   const activeAgentIndices: number[] = [];
   const distinctNames = new Set<string>();
   const ranked = rankedAgents ? new Uint8Array(rankedAgents) : new Uint8Array(M);
@@ -408,6 +420,7 @@ export function buildClientProjectionEntry(opts: {
     ...(spec.matchmakingWeight !== undefined ? {matchmakingWeight: spec.matchmakingWeight} : {}),
     ...(agentWeights ? {agentWeights} : {}),
     ...(spec.agentWeightEpoch !== undefined ? {agentWeightEpoch: spec.agentWeightEpoch} : {}),
+    ...(spec.ladderMatchCount !== undefined ? {ladderMatchCount} : {}),
   };
   return {
     entry: ratings.initExpectedProjectionEntry(state, exploit),
