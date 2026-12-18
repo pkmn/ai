@@ -9607,24 +9607,31 @@ describe('context-aware profile ladder deep links', () => {
     });
   });
 
-  test('hides Wait/Aging in Matchmaking when a ladder is pinned', async () => {
+  function seedSvPlayableEntrants(d: db.Database, rbyId: string): void {
+    const sv = d.getActiveLadderBySlot('sv')!;
+    const alpha = d.getAgentBySlug('alpha')!;
+    const beta = d.getAgentBySlug('beta')!;
+    const alphaVer = d.getAgentLadderProfileEntries(alpha.id, rbyId)[0];
+    const betaVer = d.getAgentLadderProfileEntries(beta.id, rbyId)[0];
+    d.db.prepare(`
+      INSERT INTO ladder_entries (
+        ladder_id, version_id, role, is_anchor, elo, se, gxe, matches
+      ) VALUES (?, ?, 'champion', 0, 1520, 40, 52, 5),
+               (?, ?, 'champion', 1, 1500, 40, 50, 5)
+    `).run(sv.id, alphaVer.versionId, sv.id, betaVer.versionId);
+  }
+
+  test('omits Share column in Matchmaking when no ladders are weighted', async () => {
     await withRotatedSettlingLadder(async ({db: d, h: h2, rbyId}) => {
-      // Seed a second playable ladder (SV) so non-pinned dimming is exercised.
-      const sv = d.getActiveLadderBySlot('sv')!;
-      const alpha = d.getAgentBySlug('alpha')!;
-      const beta = d.getAgentBySlug('beta')!;
-      const alphaVer = d.getAgentLadderProfileEntries(alpha.id, rbyId)[0];
-      const betaVer = d.getAgentLadderProfileEntries(beta.id, rbyId)[0];
-      d.db.prepare(`
-        INSERT INTO ladder_entries (
-          ladder_id, version_id, role, is_anchor, elo, se, gxe, matches
-        ) VALUES (?, ?, 'champion', 0, 1520, 40, 52, 5),
-                 (?, ?, 'champion', 1, 1500, 40, 50, 5)
-      `).run(sv.id, alphaVer.versionId, sv.id, betaVer.versionId);
+      seedSvPlayableEntrants(d, rbyId);
+      const html = await h2.getText('/arena/battles/');
+      expect(html).not.toContain('>Share</th>');
+    });
+  });
 
-      const unweightedHtml = await h2.getText('/arena/battles/');
-      expect(unweightedHtml).not.toContain('>Share</th>');
-
+  test('renders Share column with muted dashes for unweighted ladders in partial split', async () => {
+    await withRotatedSettlingLadder(async ({db: d, h: h2, rbyId}) => {
+      seedSvPlayableEntrants(d, rbyId);
       d.setLadderWeights({[rbyId]: 50});
       const splitHtml = await h2.getText('/arena/battles/');
       const splitMm = /<section id="matchmaking">[\s\S]*?<\/section>/.exec(splitHtml)![0];
@@ -9632,21 +9639,31 @@ describe('context-aware profile ladder deep links', () => {
       expect(splitMm).toContain('<strong>50%</strong>');
       expect(splitMm).toContain('<span class="muted">—</span>');
       expect(splitMm).not.toContain('>auto<');
+    });
+  });
 
+  test('hides Wait/Aging in Matchmaking when normal pool is 0%', async () => {
+    await withRotatedSettlingLadder(async ({db: d, h: h2, rbyId}) => {
+      seedSvPlayableEntrants(d, rbyId);
       d.setLadderWeights({[rbyId]: 100});
       const battlesHtml = await h2.getText('/arena/battles/');
-      const mmMatch = /<section id="matchmaking">[\s\S]*?<\/section>/.exec(battlesHtml);
-      expect(mmMatch).not.toBeNull();
-      const mmHtml = mmMatch![0];
-      // Strict slot IDs in Matchmaking nav & tables; Share column shows 100%.
+      const mmHtml = /<section id="matchmaking">[\s\S]*?<\/section>/.exec(battlesHtml)![0];
+      expect(mmHtml).not.toContain('>Wait</th>');
+      expect(mmHtml).toContain('id="mm-age-th" class="num col-age c-age hide"');
+    });
+  });
+
+  test('dims paused ladders in Matchmaking when another ladder is weighted 100%', async () => {
+    await withRotatedSettlingLadder(async ({db: d, h: h2, rbyId}) => {
+      seedSvPlayableEntrants(d, rbyId);
+      d.setLadderWeights({[rbyId]: 100});
+      const battlesHtml = await h2.getText('/arena/battles/');
+      const mmHtml = /<section id="matchmaking">[\s\S]*?<\/section>/.exec(battlesHtml)![0];
       expect(mmHtml).not.toContain('(pinned)');
       expect(mmHtml).not.toContain('>RBY (Season 1)<');
       expect(mmHtml).toContain('<strong>RBY</strong>');
       expect(mmHtml).toContain('<strong>100%</strong>');
-      // Paused rows are dimmed; Wait & Aging columns are hidden when normal pool is 0%.
       expect(mmHtml).toContain('<tr class="secondary">');
-      expect(mmHtml).not.toContain('>Wait</th>');
-      expect(mmHtml).toContain('id="mm-age-th" class="num col-age c-age hide"');
     });
   });
 

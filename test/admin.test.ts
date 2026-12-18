@@ -3563,7 +3563,36 @@ describe('/admin dashboard & API', () => {
       expect(html).not.toContain('class="c-age"');
     });
 
-  test('archives a settling ladder and clears its matchmaking weight', async () => {
+  function seedTwoActiveRbyEntrants(suffix: string) {
+    const rby = db.getCurrentLadders().find(l => l.slot === 'rby')!;
+    const a1 = db.getAgentBySlug('0-error')!;
+    const a2 = db.getAgentBySlug('foul-play')!;
+    db.setAgentLadders(a1.id, ['rby'], now - 20);
+    db.setAgentLadders(a2.id, ['rby'], now - 20);
+    const v1 = db.createSubmission({
+      agentId: a1.id,
+      version: `9.${suffix}.1`,
+      package: 'bundle',
+      url: 'https://example.com/a1.tar.zst',
+      sha256: '1'.repeat(64),
+      ladderIds: [rby.id],
+      now: now - 15,
+    });
+    const v2 = db.createSubmission({
+      agentId: a2.id,
+      version: `9.${suffix}.2`,
+      package: 'bundle',
+      url: 'https://example.com/a2.tar.zst',
+      sha256: '2'.repeat(64),
+      ladderIds: [rby.id],
+      now: now - 14,
+    });
+    db.applySubmissionStatus({versionId: v1.id, smokeStatus: 'passed', now: now - 10});
+    db.applySubmissionStatus({versionId: v2.id, smokeStatus: 'passed', now: now - 9});
+    return {rby, v1, v2};
+  }
+
+  test('archiving a settling ladder clears its matchmaking weight', async () => {
     const rby = db.getCurrentLadders().find(l => l.slot === 'rby')!;
     db.rotateLadder({
       oldLadderId: rby.id,
@@ -3599,33 +3628,8 @@ describe('/admin dashboard & API', () => {
     expect(db.getLadderWeights()).toEqual({});
   });
 
-  test('updates per-ladder entrant weights via /api/admin/ladders/:id/agent-weights', async () => {
-    const rby = db.getCurrentLadders().find(l => l.slot === 'rby')!;
-    const a1 = db.getAgentBySlug('0-error')!;
-    const a2 = db.getAgentBySlug('foul-play')!;
-    db.setAgentLadders(a1.id, ['rby'], now - 20);
-    db.setAgentLadders(a2.id, ['rby'], now - 20);
-    const v1 = db.createSubmission({
-      agentId: a1.id,
-      version: '9.1.0',
-      package: 'bundle',
-      url: 'https://example.com/a1.tar.zst',
-      sha256: '1'.repeat(64),
-      ladderIds: [rby.id],
-      now: now - 15,
-    });
-    const v2 = db.createSubmission({
-      agentId: a2.id,
-      version: '9.2.0',
-      package: 'bundle',
-      url: 'https://example.com/a2.tar.zst',
-      sha256: '2'.repeat(64),
-      ladderIds: [rby.id],
-      now: now - 14,
-    });
-    db.applySubmissionStatus({versionId: v1.id, smokeStatus: 'passed', now: now - 10});
-    db.applySubmissionStatus({versionId: v2.id, smokeStatus: 'passed', now: now - 9});
-
+  test('sets per-ladder entrant weights via /api/admin/ladders/:id/agent-weights', async () => {
+    const {rby, v1, v2} = seedTwoActiveRbyEntrants('1');
     const res = await fetch(
       `${baseUrl}/api/admin/ladders/${encodeURIComponent(rby.id)}/agent-weights`,
       {
@@ -3641,7 +3645,11 @@ describe('/admin dashboard & API', () => {
       weights: {[v1.id]: 70, [v2.id]: 30},
     });
     expect(db.getLadderAgentWeights(rby.id)).toEqual({[v1.id]: 70, [v2.id]: 30});
+  });
 
+  test('clears per-ladder entrant weights via /api/admin/ladders/:id/agent-weights', async () => {
+    const {rby, v1, v2} = seedTwoActiveRbyEntrants('2');
+    db.setLadderAgentWeights(rby.id, {[v1.id]: 70, [v2.id]: 30});
     const clearRes = await fetch(
       `${baseUrl}/api/admin/ladders/${encodeURIComponent(rby.id)}/agent-weights`,
       {
@@ -3655,31 +3663,7 @@ describe('/admin dashboard & API', () => {
   });
 
   test('renders unavailable weighted entrants with (off) in /admin Entrant shares', async () => {
-    const rby = db.getCurrentLadders().find(l => l.slot === 'rby')!;
-    const a1 = db.getAgentBySlug('0-error')!;
-    const a2 = db.getAgentBySlug('foul-play')!;
-    db.setAgentLadders(a1.id, ['rby'], now - 20);
-    db.setAgentLadders(a2.id, ['rby'], now - 20);
-    const v1 = db.createSubmission({
-      agentId: a1.id,
-      version: '9.3.0',
-      package: 'bundle',
-      url: 'https://example.com/a1.tar.zst',
-      sha256: '3'.repeat(64),
-      ladderIds: [rby.id],
-      now: now - 15,
-    });
-    const v2 = db.createSubmission({
-      agentId: a2.id,
-      version: '9.4.0',
-      package: 'bundle',
-      url: 'https://example.com/a2.tar.zst',
-      sha256: '4'.repeat(64),
-      ladderIds: [rby.id],
-      now: now - 14,
-    });
-    db.applySubmissionStatus({versionId: v1.id, smokeStatus: 'passed', now: now - 10});
-    db.applySubmissionStatus({versionId: v2.id, smokeStatus: 'passed', now: now - 9});
+    const {rby, v1, v2} = seedTwoActiveRbyEntrants('3');
     db.setLadderAgentWeights(rby.id, {[v1.id]: 60});
     arenaHandle.setSchedulerSnapshot({
       globalMatchCount: 2,
@@ -3696,49 +3680,64 @@ describe('/admin dashboard & API', () => {
     expect(html).toContain(`data-agent-weights-clear="${rby.id}"`);
   });
 
-  test('rejects invalid payloads and conflicting transitions on /api/admin/ladders/*', async () => {
-    const adminHeaders = {Cookie: cookieFor('scheibo'), 'Content-Type': 'application/json'};
-    const rby = db.getCurrentLadders().find(l => l.slot === 'rby')!;
-
-    const nullWeights = await fetch(`${baseUrl}/api/admin/ladders/weights`, {
+  test('rejects non-object JSON payload on /api/admin/ladders/weights', async () => {
+    const res = await fetch(`${baseUrl}/api/admin/ladders/weights`, {
       method: 'POST',
-      headers: adminHeaders,
+      headers: {Cookie: cookieFor('scheibo'), 'Content-Type': 'application/json'},
       body: 'null',
     });
-    expect(nullWeights.status).toBe(400);
+    expect(res.status).toBe(400);
+  });
 
-    const missingLadder = await fetch(`${baseUrl}/api/admin/ladders/weights`, {
+  test('returns 404 for unknown ladder on /api/admin/ladders/weights', async () => {
+    const res = await fetch(`${baseUrl}/api/admin/ladders/weights`, {
       method: 'POST',
-      headers: adminHeaders,
+      headers: {Cookie: cookieFor('scheibo'), 'Content-Type': 'application/json'},
       body: JSON.stringify({weights: {'no-such-ladder': 50}}),
     });
-    expect(missingLadder.status).toBe(404);
+    expect(res.status).toBe(404);
+  });
 
-    const nullStatus = await fetch(
+  test('rejects non-object JSON payload on /api/admin/ladders/:id/status', async () => {
+    const rby = db.getCurrentLadders().find(l => l.slot === 'rby')!;
+    const res = await fetch(
       `${baseUrl}/api/admin/ladders/${encodeURIComponent(rby.id)}/status`,
-      {method: 'POST', headers: adminHeaders, body: 'null'}
+      {
+        method: 'POST',
+        headers: {Cookie: cookieFor('scheibo'), 'Content-Type': 'application/json'},
+        body: 'null',
+      }
     );
-    expect(nullStatus.status).toBe(400);
+    expect(res.status).toBe(400);
+  });
 
-    const badStatus = await fetch(
+  test('rejects invalid target status on /api/admin/ladders/:id/status', async () => {
+    const rby = db.getCurrentLadders().find(l => l.slot === 'rby')!;
+    const res = await fetch(
       `${baseUrl}/api/admin/ladders/${encodeURIComponent(rby.id)}/status`,
-      {method: 'POST', headers: adminHeaders, body: JSON.stringify({status: 'upcoming'})}
+      {
+        method: 'POST',
+        headers: {Cookie: cookieFor('scheibo'), 'Content-Type': 'application/json'},
+        body: JSON.stringify({status: 'upcoming'}),
+      }
     );
-    expect(badStatus.status).toBe(400);
+    expect(res.status).toBe(400);
+  });
 
+  test('rejects activating upcoming successor while predecessor is settling', async () => {
+    const rby = db.getCurrentLadders().find(l => l.slot === 'rby')!;
     db.rotateLadder({
       oldLadderId: rby.id,
       archivedName: 'RBY (Season 1)',
       next: {id: 'gen1ou20261201', name: 'RBY (Season 2)'},
       now: now - 10,
     });
-    // Activating upcoming successor while predecessor is still settling is rejected with 400.
-    const conflictActivate = await fetch(`${baseUrl}/api/admin/ladders/gen1ou20261201/status`, {
+    const res = await fetch(`${baseUrl}/api/admin/ladders/gen1ou20261201/status`, {
       method: 'POST',
-      headers: adminHeaders,
+      headers: {Cookie: cookieFor('scheibo'), 'Content-Type': 'application/json'},
       body: JSON.stringify({status: 'active'}),
     });
-    expect(conflictActivate.status).toBe(400);
+    expect(res.status).toBe(400);
   });
 });
 

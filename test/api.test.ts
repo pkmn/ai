@@ -2117,9 +2117,13 @@ describe('pkmn CLI commands', () => {
     expect(db.getLadder('gen1ou20261109')!.status).toBe('archived');
   });
 
-  test('weight-ladder sets then displays ladder shares', async () => {
+  test('weight-ladder assigns target ladder share', async () => {
     await runPkmnCli(['weight-ladder', 'gen1ou20261109', '50'], {db, now: 1_760_000_550, log});
     expect(db.getLadderWeights()).toEqual({gen1ou20261109: 50});
+  });
+
+  test('weight-ladder prints configured ladder shares', async () => {
+    db.setLadderWeights({gen1ou20261109: 50}, 1_760_000_550);
     await runPkmnCli(['weight-ladder'], {db, now: 1_760_000_555, log});
     expect(logs.join('\n')).toContain('gen1ou20261109');
     expect(logs.join('\n')).toContain('50%');
@@ -2131,7 +2135,7 @@ describe('pkmn CLI commands', () => {
     expect(db.getLadderWeights()).toEqual({});
   });
 
-  test('weight-agent sets then clears per-ladder entrant shares', async () => {
+  test('weight-agent assigns per-ladder entrant shares', async () => {
     const active = db.getLeaderboardEntries('gen1ou20261109').filter(
       e => e.role === 'champion' || e.role === 'challenger'
     );
@@ -2153,7 +2157,13 @@ describe('pkmn CLI commands', () => {
       [e0.versionId]: 70,
       [e1.versionId]: 30,
     });
+  });
 
+  test('weight-agent clear removes per-ladder entrant shares', async () => {
+    const active = db.getLeaderboardEntries('gen1ou20261109').filter(
+      e => e.role === 'champion' || e.role === 'challenger'
+    );
+    db.setLadderAgentWeights('gen1ou20261109', {[active[0].versionId]: 70});
     await runPkmnCli(['weight-agent', 'rby', 'clear'], {db, now: 1_760_000_560, log});
     expect(db.getLadderAgentWeights('gen1ou20261109')).toEqual({});
   });

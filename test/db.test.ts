@@ -1506,61 +1506,9 @@ describe('ladders configuration', () => {
     }
   });
 
-  test('setLadderAgentWeights enforces bounds per ladder', () => {
-    const db = new database.Database(':memory:', {now: 1_760_000_000});
-    try {
-      db.syncLaddersFromYaml(`
-- name: RBY
-  format: gen1ou
-  version: '0.11.0'
-  id: gen1ou20261109
-  team: harvested
-  status: active
-`, 1_760_000_000);
-      db.syncProjectsFromYaml(`
-- name: Alpha
-  active: 2026
-  arena:
-    owners:
-      alpha-dev: alpha.1001
-- name: Beta
-  active: 2026
-  arena:
-    owners:
-      beta-dev: beta.1002
-`, undefined, 1_760_000_000);
-      const a = db.getAgentBySlug('alpha')!;
-      const b = db.getAgentBySlug('beta')!;
-      db.setAgentLadders(a.id, ['rby'], 1_760_000_000);
-      db.setAgentLadders(b.id, ['rby'], 1_760_000_000);
-      const va = db.createSubmission({
-        agentId: a.id, version: '0.2.0', package: 'bundle',
-        url: 'https://example.com/a.tar.zst', sha256: 'a'.repeat(64),
-        ladderIds: ['gen1ou20261109'], now: 1_760_000_010,
-      });
-      const vb = db.createSubmission({
-        agentId: b.id, version: '4.1.6', package: 'bundle',
-        url: 'https://example.com/b.tar.zst', sha256: 'b'.repeat(64),
-        ladderIds: ['gen1ou20261109'], now: 1_760_000_011,
-      });
-      db.applySubmissionStatus({versionId: va.id, smokeStatus: 'passed', now: 1_760_000_020});
-      db.applySubmissionStatus({versionId: vb.id, smokeStatus: 'passed', now: 1_760_000_021});
-
-      expect(() => db.setLadderAgentWeights('gen1ou20261109', {[va.id]: -1}))
-        .toThrow(/between 0 and 100/);
-      expect(() => db.setLadderAgentWeights('gen1ou20261109', {[va.id]: 70, [vb.id]: 40}))
-        .toThrow(/110%/);
-      expect(db.setLadderAgentWeights('gen1ou20261109', {[va.id]: 0}))
-        .toEqual({[va.id]: 0});
-      expect(db.setLadderAgentWeights('gen1ou20261109', {[va.id]: 70, [vb.id]: 30}))
-        .toEqual({[va.id]: 70, [vb.id]: 30});
-      expect(db.getLadderAgentWeights('gen1ou20261109')).toEqual({[va.id]: 70, [vb.id]: 30});
-    } finally {
-      db.close();
-    }
-  });
-
-  test('retiring or quarantining an entry clears its matchmaking weight', () => {
+  function withTwoActiveRbyEntrants(
+    fn: (ctx: {db: database.Database; vaId: number; vbId: number}) => void
+  ): void {
     const db = new database.Database(':memory:', {now: 1_760_000_000});
     try {
       db.syncLaddersFromYaml(`
@@ -1599,16 +1547,54 @@ describe('ladders configuration', () => {
       });
       db.applySubmissionStatus({versionId: va.id, smokeStatus: 'passed', now: 1_760_000_020});
       db.applySubmissionStatus({versionId: vb.id, smokeStatus: 'passed', now: 1_760_000_021});
-      db.setLadderAgentWeights('gen1ou20261109', {[va.id]: 60, [vb.id]: 40});
-
-      db.retireLadderEntry('gen1ou20261109', 'alpha', '1.0.0', 1_760_000_030);
-      expect(db.getLadderAgentWeights('gen1ou20261109')).toEqual({[vb.id]: 40});
-
-      db.quarantineVersion('beta', '1.0.0', 'crash', 1_760_000_040);
-      expect(db.getLadderAgentWeights('gen1ou20261109')).toEqual({});
+      fn({db, vaId: va.id, vbId: vb.id});
     } finally {
       db.close();
     }
+  }
+
+  test('setLadderAgentWeights rejects out-of-range weights', () => {
+    withTwoActiveRbyEntrants(({db, vaId}) => {
+      expect(() => db.setLadderAgentWeights('gen1ou20261109', {[vaId]: -1}))
+        .toThrow(/between 0 and 100/);
+    });
+  });
+
+  test('setLadderAgentWeights rejects total shares exceeding 100%', () => {
+    withTwoActiveRbyEntrants(({db, vaId, vbId}) => {
+      expect(() => db.setLadderAgentWeights('gen1ou20261109', {[vaId]: 70, [vbId]: 40}))
+        .toThrow(/110%/);
+    });
+  });
+
+  test('setLadderAgentWeights allows 0% entrant pause', () => {
+    withTwoActiveRbyEntrants(({db, vaId}) => {
+      expect(db.setLadderAgentWeights('gen1ou20261109', {[vaId]: 0})).toEqual({[vaId]: 0});
+    });
+  });
+
+  test('setLadderAgentWeights persists valid entrant share split', () => {
+    withTwoActiveRbyEntrants(({db, vaId, vbId}) => {
+      expect(db.setLadderAgentWeights('gen1ou20261109', {[vaId]: 70, [vbId]: 30}))
+        .toEqual({[vaId]: 70, [vbId]: 30});
+      expect(db.getLadderAgentWeights('gen1ou20261109')).toEqual({[vaId]: 70, [vbId]: 30});
+    });
+  });
+
+  test('retireLadderEntry clears entrant matchmaking weight', () => {
+    withTwoActiveRbyEntrants(({db, vaId, vbId}) => {
+      db.setLadderAgentWeights('gen1ou20261109', {[vaId]: 60, [vbId]: 40});
+      db.retireLadderEntry('gen1ou20261109', 'alpha', '1.0.0', 1_760_000_030);
+      expect(db.getLadderAgentWeights('gen1ou20261109')).toEqual({[vbId]: 40});
+    });
+  });
+
+  test('quarantineVersion clears entrant matchmaking weight', () => {
+    withTwoActiveRbyEntrants(({db, vaId, vbId}) => {
+      db.setLadderAgentWeights('gen1ou20261109', {[vaId]: 60, [vbId]: 40});
+      db.quarantineVersion('beta', '1.0.0', 'crash', 1_760_000_040);
+      expect(db.getLadderAgentWeights('gen1ou20261109')).toEqual({[vaId]: 60});
+    });
   });
 
   test('getRecentMatchesForAgentOnLadders returns newest matches across multiple ladders', () => {
