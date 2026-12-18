@@ -2526,23 +2526,6 @@ export function buildScenarios(wikiSha: string): Scenario[] {
       },
     },
     {
-      name: 'account-reactivate',
-      section: 'account',
-      title: 'Reactivate Swap Modal',
-      path: '/account/',
-      setup: fixture => withSavepoint(fixture, raw => {
-        const agentRow = raw.prepare("SELECT id FROM agents WHERE slug = '0-error'")
-          .get() as {id: number};
-        raw.prepare(
-          'UPDATE agent_ladders SET cooldown_refunded_at = ? WHERE agent_id = ?'
-        ).run(NOW_SECONDS - 60, agentRow.id);
-      }),
-      act: async page => {
-        await page.locator('.reactivate-entry-btn:not([disabled])').first().click();
-        await page.locator('#account-action-dialog[open]').waitFor({state: 'visible'});
-      },
-    },
-    {
       name: 'account-ineligible-smoke-limit',
       section: 'account',
       title: 'Smoke Limit',
