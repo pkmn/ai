@@ -2556,23 +2556,82 @@ describe('Arena binary archive uploads', () => {
     expect(snap.archivedPoolsLadders).toEqual(['gen9championsvgc2026regmc']);
   });
 
-  test('exposes ladder matchmaking weights on GET /api/arena/ladders', async () => {
-    const client = new arena.Client({serverUrl: srv.baseUrl, arenaSecret: ARENA_SECRET});
-    const before = await client.getPlayableLadders();
-    expect(before.ladders.find(l => l.id === 'gen9championsvgc2026regmc')?.matchmakingWeight)
-      .toBeUndefined();
+  test('exposes non-zero weight epochs on GET /api/arena/ladders', async () => {
+      const fp = db.getAgentBySlug('foul-play')!;
+      const zero = db.getAgentBySlug('0-error')!;
+      const vFp = db.createSubmission({
+        agentId: fp.id,
+        version: '2.0.0',
+        package: 'bundle',
+        url: 'https://github.com/pkmn/fp-w.tar.zst',
+        sha256: 'e'.repeat(64),
+        ladderIds: ['gen9randombattle20261109'],
+        now: 1_700_000_010,
+      });
+      const vZero = db.createSubmission({
+        agentId: zero.id,
+        version: '2.0.0',
+        package: 'bundle',
+        url: 'https://github.com/pkmn/zero-w.tar.zst',
+        sha256: 'f'.repeat(64),
+        ladderIds: ['gen9randombattle20261109'],
+        now: 1_700_000_010,
+      });
+      db.applySubmissionStatus({versionId: vFp.id, smokeStatus: 'passed', now: 1_700_000_020});
+      db.applySubmissionStatus({versionId: vZero.id, smokeStatus: 'passed', now: 1_700_000_020});
+      const client = new arena.Client({serverUrl: srv.baseUrl, arenaSecret: ARENA_SECRET});
+      await client.completeMatch({
+        match: {
+          id: 'rand-weight-epoch-1',
+          ladderId: 'gen9randombattle20261109',
+          p1VersionId: vFp.id,
+          p2VersionId: vZero.id,
+          seed: '1,2,3,88',
+          game1Outcome: 'W',
+          game2Outcome: 'L',
+          category: 'WL',
+          game1Turns: 8,
+          game2Turns: 9,
+          game1EndReason: 'win',
+          game2EndReason: 'win',
+          p1Game1PeakRam: 200,
+          p1Game2PeakRam: 200,
+          p2Game1PeakRam: 200,
+          p2Game2PeakRam: 200,
+          p1Game1BankSeconds: 140,
+          p1Game2BankSeconds: 140,
+          p2Game1BankSeconds: 140,
+          p2Game2BankSeconds: 140,
+          p1Game1MeanTurnMillis: 100,
+          p1Game2MeanTurnMillis: 100,
+          p2Game1MeanTurnMillis: 100,
+          p2Game2MeanTurnMillis: 100,
+          completedAt: 1_700_000_740,
+        },
+        game1Log: JSON.stringify({log: ['|win|Foul Play']}),
+        game2Log: JSON.stringify({log: ['|win|0 ERROR']}),
+      });
 
-    db.setLadderWeights({gen9championsvgc2026regmc: 50}, 1_700_000_750);
-    const weighted = await client.getPlayableLadders();
-    expect(weighted.ladders.find(l => l.id === 'gen9championsvgc2026regmc')?.matchmakingWeight)
-      .toBe(50);
-    expect(weighted.ladderWeightEpoch).toBe(weighted.globalMatchCount);
+      const before = await client.getPlayableLadders();
+      expect(before.globalMatchCount).toBe(1);
+      expect(before.ladders.find(l => l.id === 'gen9randombattle20261109')?.matchmakingWeight)
+        .toBeUndefined();
 
-    db.clearLadderWeights(1_700_000_760);
-    const cleared = await client.getPlayableLadders();
-    expect(cleared.ladders.find(l => l.id === 'gen9championsvgc2026regmc')?.matchmakingWeight)
-      .toBeUndefined();
-  });
+      db.setLadderWeights({gen9randombattle20261109: 50}, 1_700_000_750);
+      db.setLadderAgentWeights('gen9randombattle20261109', {[vFp.id]: 70});
+      const weighted = await client.getPlayableLadders();
+      const rand = weighted.ladders.find(l => l.id === 'gen9randombattle20261109')!;
+      expect(rand.matchmakingWeight).toBe(50);
+      expect(rand.agentWeightEpoch).toBe(1);
+      expect(rand.entries.find(e => e.versionId === vFp.id)?.matchmakingWeight).toBe(70);
+      expect(weighted.globalMatchCount).toBe(1);
+      expect(weighted.ladderWeightEpoch).toBe(1);
+
+      db.clearLadderWeights(1_700_000_760);
+      const cleared = await client.getPlayableLadders();
+      expect(cleared.ladders.find(l => l.id === 'gen9randombattle20261109')?.matchmakingWeight)
+        .toBeUndefined();
+    });
 
   test('accepts PUT /api/arena/ladders/:id/archive on active random ladders', async () => {
     const okRand = await putBinary(

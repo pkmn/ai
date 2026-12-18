@@ -2877,4 +2877,109 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
     // Lower immutable versionId (10, at index 1) wins the step-0 equal-weight tie.
     expect(choice.breakdown.featuredAgentIndex).toBe(1);
   });
+
+  test('projectExpectedMatchQueue interleaves 40% featured entrant with normal pool', () => {
+    const M = 4;
+    const state: ratings.LadderMatchState = {
+      id: 'vgc',
+      activeAgentIndices: [0, 1, 2, 3],
+      agentIds: new Int32Array([1, 2, 3, 4]),
+      minAgents: 2,
+      theta: new Float64Array([0.0, 0.25, 0.22, 0.2]),
+      sigma: new Float64Array([0.2, 0.6, 0.6, 0.6]),
+      agentMatches: new Int32Array([40, 2, 2, 2]),
+      pairMatches: new Int32Array(M * M),
+      lastMatchNumber: 0,
+      agentWeights: new Uint8Array([40, 0, 0, 0]),
+      agentWeightEpoch: 0,
+      ladderMatchCount: 0,
+    };
+    const steps = ratings.projectExpectedMatchQueue([state], 0, 10);
+    const featured = steps.filter(s => s.breakdown.featuredAgentIndex === 0).length;
+    const normal = steps.filter(s => s.breakdown.featuredAgentIndex === undefined).length;
+    expect(featured).toBe(4);
+    expect(normal).toBe(6);
+  });
+
+  test('resolveCrossLadderSchedule redistributes unplayable weighted share to normal pool', () => {
+    const normalLadder = {id: 'rby'};
+    const schedule = ratings.resolveCrossLadderSchedule([normalLadder], {
+      configuredLadderWeightTotal: 50,
+      hasAnyLadderWeight: true,
+    });
+    expect(schedule.hasWeights).toBe(true);
+    expect(schedule.configuredNormalBudget).toBe(50);
+    expect(schedule.effectiveNormalWeight).toBe(100);
+    expect(schedule.weightedBuckets).toHaveLength(1);
+    expect(schedule.weightedBuckets[0].key).toBe('~normal');
+  });
+
+  test('resolveCrossLadderSchedule keeps normal pool paused when configured total is 100%', () => {
+    const playable40 = {id: 'vgc', matchmakingWeight: 40};
+    const normalLadder = {id: 'rby'};
+    const schedule = ratings.resolveCrossLadderSchedule([playable40, normalLadder], {
+      configuredLadderWeightTotal: 100,
+      hasAnyLadderWeight: true,
+    });
+    expect(schedule.configuredNormalBudget).toBe(0);
+    expect(schedule.effectiveNormalWeight).toBe(0);
+    expect(schedule.weightedBuckets.map(b => b.key)).toEqual(['L:vgc']);
+  });
+
+  test('projectArenaPrecisionReport omits calendar ETA for 0%-paused ladders', () => {
+    const makeLadder = (id: string, matchmakingWeight?: number): ratings.PrecisionRolloutLadder => {
+      const agents: ratings.PrecisionRolloutAgent[] = [
+        {versionId: 1, agentId: 1, elo: 1500, se: 120, matches: 2, isAnchor: true},
+        {versionId: 2, agentId: 2, elo: 1540, se: 120, matches: 2, isAnchor: false},
+        {versionId: 3, agentId: 3, elo: 1480, se: 120, matches: 2, isAnchor: false},
+      ];
+      return {
+        id,
+        status: 'active',
+        minAgents: 2,
+        lastMatchNumber: 0,
+        secondsPerMatch: 60,
+        ...(matchmakingWeight !== undefined ? {matchmakingWeight} : {}),
+        agents,
+        pairMatches: [{i: 0, j: 1, matches: 1}, {i: 0, j: 2, matches: 1}],
+      };
+    };
+    const report = ratings.projectArenaPrecisionReport({
+      ladders: [makeLadder('rby', 0), makeLadder('sv')],
+      globalMatchCount: 4,
+      nowSeconds: 1_760_000_000,
+      configuredLadderWeightTotal: 0,
+      hasAnyLadderWeight: true,
+      maxSteps: 400,
+    });
+    expect(report.versions.get('rby')?.get(2)?.targets[0].estimatedDays).toBeUndefined();
+    expect(report.versions.get('sv')?.get(2)?.targets[0].estimatedDays).toBeDefined();
+  });
+
+  test('projectArenaPrecisionReport excludes 0%-paused entrants from rollout targets', () => {
+    const agents: ratings.PrecisionRolloutAgent[] = [
+      {versionId: 1, agentId: 1, elo: 1500, se: 120, matches: 2, isAnchor: true},
+      {
+        versionId: 2, agentId: 2, elo: 1560, se: 120, matches: 2,
+        isAnchor: false, matchmakingWeight: 0,
+      },
+      {versionId: 3, agentId: 3, elo: 1520, se: 120, matches: 2, isAnchor: false},
+    ];
+    const report = ratings.projectArenaPrecisionReport({
+      ladders: [{
+        id: 'rby',
+        status: 'active',
+        minAgents: 2,
+        lastMatchNumber: 0,
+        secondsPerMatch: 60,
+        agents,
+        pairMatches: [{i: 0, j: 1, matches: 1}, {i: 0, j: 2, matches: 1}],
+      }],
+      globalMatchCount: 2,
+      nowSeconds: 1_760_000_000,
+      maxSteps: 40,
+    });
+    expect(report.versions.get('rby')?.get(2)).toBeUndefined();
+    expect(report.versions.get('rby')?.get(3)).toBeDefined();
+  });
 });

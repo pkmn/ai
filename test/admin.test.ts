@@ -3698,6 +3698,118 @@ describe('/admin dashboard & API', () => {
     expect(res.status).toBe(404);
   });
 
+  test('clears all ladder weights via /api/admin/ladders/weights clearAll', async () => {
+    const rby = db.getCurrentLadders().find(l => l.slot === 'rby')!;
+    db.setLadderWeights({[rby.id]: 50}, now - 5);
+    const res = await fetch(`${baseUrl}/api/admin/ladders/weights`, {
+      method: 'POST',
+      headers: {Cookie: cookieFor('scheibo'), 'Content-Type': 'application/json'},
+      body: JSON.stringify({clearAll: true}),
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ok: true, weights: {}});
+    expect(db.getLadderWeights()).toEqual({});
+  });
+
+  test('rejects non-numeric weight on /api/admin/ladders/weights', async () => {
+    const rby = db.getCurrentLadders().find(l => l.slot === 'rby')!;
+    const res = await fetch(`${baseUrl}/api/admin/ladders/weights`, {
+      method: 'POST',
+      headers: {Cookie: cookieFor('scheibo'), 'Content-Type': 'application/json'},
+      body: JSON.stringify({weights: {[rby.id]: '50'}}),
+    });
+    expect(res.status).toBe(400);
+  });
+
+  test('rejects ladder weights exceeding 100% on /api/admin/ladders/weights', async () => {
+    const rby = db.getCurrentLadders().find(l => l.slot === 'rby')!;
+    const sv = db.getCurrentLadders().find(l => l.slot === 'sv')!;
+    const res = await fetch(`${baseUrl}/api/admin/ladders/weights`, {
+      method: 'POST',
+      headers: {Cookie: cookieFor('scheibo'), 'Content-Type': 'application/json'},
+      body: JSON.stringify({weights: {[rby.id]: 60, [sv.id]: 50}}),
+    });
+    expect(res.status).toBe(400);
+  });
+
+  test('clears a single entrant weight via null on /api/admin/ladders/:id/agent-weights',
+    async () => {
+      const {rby, v1, v2} = seedTwoActiveRbyEntrants('4');
+      db.setLadderAgentWeights(rby.id, {[v1.id]: 60, [v2.id]: 40});
+      const res = await fetch(
+        `${baseUrl}/api/admin/ladders/${encodeURIComponent(rby.id)}/agent-weights`,
+        {
+          method: 'POST',
+          headers: {Cookie: cookieFor('scheibo'), 'Content-Type': 'application/json'},
+          body: JSON.stringify({weights: {[v1.id]: null}}),
+        }
+      );
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ok: true, ladderId: rby.id, weights: {[v2.id]: 40}});
+    });
+
+  test('rejects non-object JSON payload on /api/admin/ladders/:id/agent-weights', async () => {
+    const rby = db.getCurrentLadders().find(l => l.slot === 'rby')!;
+    const res = await fetch(
+      `${baseUrl}/api/admin/ladders/${encodeURIComponent(rby.id)}/agent-weights`,
+      {
+        method: 'POST',
+        headers: {Cookie: cookieFor('scheibo'), 'Content-Type': 'application/json'},
+        body: 'null',
+      }
+    );
+    expect(res.status).toBe(400);
+  });
+
+  test('rejects invalid versionId key on /api/admin/ladders/:id/agent-weights', async () => {
+    const rby = db.getCurrentLadders().find(l => l.slot === 'rby')!;
+    const res = await fetch(
+      `${baseUrl}/api/admin/ladders/${encodeURIComponent(rby.id)}/agent-weights`,
+      {
+        method: 'POST',
+        headers: {Cookie: cookieFor('scheibo'), 'Content-Type': 'application/json'},
+        body: JSON.stringify({weights: {abc: 50}}),
+      }
+    );
+    expect(res.status).toBe(400);
+  });
+
+  test('rejects non-numeric entrant weight on /api/admin/ladders/:id/agent-weights', async () => {
+    const {rby, v1} = seedTwoActiveRbyEntrants('5');
+    const res = await fetch(
+      `${baseUrl}/api/admin/ladders/${encodeURIComponent(rby.id)}/agent-weights`,
+      {
+        method: 'POST',
+        headers: {Cookie: cookieFor('scheibo'), 'Content-Type': 'application/json'},
+        body: JSON.stringify({weights: {[v1.id]: '50'}}),
+      }
+    );
+    expect(res.status).toBe(400);
+  });
+
+  test('rejects entrant weights exceeding 100% on /api/admin/ladders/:id/agent-weights',
+    async () => {
+      const {rby, v1, v2} = seedTwoActiveRbyEntrants('6');
+      const res = await fetch(
+        `${baseUrl}/api/admin/ladders/${encodeURIComponent(rby.id)}/agent-weights`,
+        {
+          method: 'POST',
+          headers: {Cookie: cookieFor('scheibo'), 'Content-Type': 'application/json'},
+          body: JSON.stringify({weights: {[v1.id]: 70, [v2.id]: 40}}),
+        }
+      );
+      expect(res.status).toBe(400);
+    });
+
+  test('returns 404 for unknown ladder on /api/admin/ladders/:id/agent-weights', async () => {
+    const res = await fetch(`${baseUrl}/api/admin/ladders/no-such-ladder/agent-weights`, {
+      method: 'POST',
+      headers: {Cookie: cookieFor('scheibo'), 'Content-Type': 'application/json'},
+      body: JSON.stringify({weights: {1: 50}}),
+    });
+    expect(res.status).toBe(404);
+  });
+
   test('rejects non-object JSON payload on /api/admin/ladders/:id/status', async () => {
     const rby = db.getCurrentLadders().find(l => l.slot === 'rby')!;
     const res = await fetch(
