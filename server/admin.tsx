@@ -114,13 +114,25 @@ export interface AdminLadderMatchmaking {
   };
 }
 
+export interface AdminLadderEntrantWeight {
+  versionId: number;
+  name: string;
+  version: string;
+  elo: number;
+  se: number;
+  matches: number;
+  href?: string;
+  matchmakingWeight?: number;
+}
+
 export interface AdminLadderItem {
   ladder: db.LadderRow;
   summary: db.LadderAdminSummary;
   slotP1?: ratings.SlotP1Stats;
   matchmaking?: AdminLadderMatchmaking;
+  entrants?: AdminLadderEntrantWeight[];
   settled?: boolean;
-  pinned?: boolean;
+  pausedByWeight?: boolean;
 }
 
 export interface AdminPoolProgress {
@@ -192,7 +204,7 @@ export interface AdminSnapshot {
   };
   liveBattle?: AdminLiveBattle;
   liveUpdatedAt?: number;
-  pinnedLadderId?: string;
+  ladderWeights: Record<string, number>;
   ladders: AdminLadderItem[];
   matches24h: number;
   totalMatches: number;
@@ -1547,7 +1559,7 @@ function collectAdminLadders(
 ): {
   currentLadders: db.LadderRow[];
   ladders: AdminLadderItem[];
-  pinnedLadderId?: string;
+  ladderWeights: Record<string, number>;
   matches24h: number;
   totalMatches: number;
   slotP1?: ratings.SlotP1Stats;
@@ -1570,16 +1582,10 @@ function collectAdminLadders(
   );
   const ladderSummaries = database.getLadderAdminSummaries(now);
   const arenaState = arenaHandle?.getState();
-  const rawPinned = database.getPinnedLadderId();
-  const pinnedLadderId = rawPinned && visibleLadders.some(
-    l => l.id === rawPinned && (l.status === 'active' || l.status === 'settling')
-  )
-    ? rawPinned
-    : undefined;
+  const ladderWeights = database.getLadderWeights();
   const mmSnap = arena.buildMatchmakingSnapshot(database, {
     scheduler: arenaState && !arenaState.stale ? arenaState.scheduler : undefined,
     ladders: visibleLadders,
-    pinnedLadderId,
     resolveHref: (slug, _name, ladder, version) =>
       `/projects/${encodeURIComponent(slug)}/` +
       (version ? `?v=${encodeURIComponent(version)}` : '') +
@@ -1620,6 +1626,24 @@ function collectAdminLadders(
         },
       } : {}),
     } : undefined;
+    const entrants: AdminLadderEntrantWeight[] | undefined = ml
+      ? ml.agents
+        .filter(a => a.playable || a.pausedByWeight)
+        .map(a => ({
+          versionId: a.versionId,
+          name: a.name,
+          version: a.version,
+          elo: a.elo,
+          se: a.se,
+          matches: a.matches,
+          ...(a.href ? {href: a.href} : {}),
+          ...(a.matchmakingWeight !== undefined ? {matchmakingWeight: a.matchmakingWeight} : {}),
+        }))
+        .sort((a, b) =>
+          (b.matchmakingWeight ?? -1) - (a.matchmakingWeight ?? -1) ||
+          b.elo - a.elo ||
+          a.versionId - b.versionId)
+      : undefined;
     const summary: db.LadderAdminSummary = ladderSummaries.get(ladder.id) ?? {
       ladderId: ladder.id,
       eligibleAgents: 0,
@@ -1636,14 +1660,15 @@ function collectAdminLadders(
       slotP1Lw += summary.slotP1.lw;
     }
     const settled = ladder.status === 'settling' && summary.provisionalEntries === 0;
-    const pinned = pinnedLadderId === ladder.id;
+    const pausedByWeight = Boolean(ml?.pausedByWeight);
     return {
       ladder,
       summary,
       ...(slotP1 ? {slotP1} : {}),
       ...(mm ? {matchmaking: mm} : {}),
+      ...(entrants && entrants.length > 0 ? {entrants} : {}),
       ...(settled ? {settled: true} : {}),
-      ...(pinned ? {pinned: true} : {}),
+      ...(pausedByWeight ? {pausedByWeight: true} : {}),
     };
   });
   const matches24h = ladders.reduce((acc, item) => acc + item.summary.matches24h, 0);
@@ -1656,7 +1681,7 @@ function collectAdminLadders(
   return {
     currentLadders,
     ladders,
-    ...(pinnedLadderId ? {pinnedLadderId} : {}),
+    ladderWeights,
     matches24h,
     totalMatches,
     ...(slotP1 ? {slotP1} : {}),
@@ -1673,7 +1698,7 @@ export function buildAdminSnapshot(
   registrations: RegistrationIssuesSnapshot = {issues: []},
   discordRoleMembersByAgent?: ReadonlyMap<number, AgentDiscordMember[]>
 ): AdminSnapshot {
-  const {currentLadders, ladders, pinnedLadderId, matches24h, totalMatches, slotP1} =
+  const {currentLadders, ladders, ladderWeights, matches24h, totalMatches, slotP1} =
     collectAdminLadders(database, arenaHandle, now);
   const arenaState = arenaHandle?.getState();
 
@@ -1728,7 +1753,7 @@ export function buildAdminSnapshot(
       smokeCadence,
     },
     ...(liveBattle ? {liveBattle, liveUpdatedAt} : {}),
-    ...(pinnedLadderId ? {pinnedLadderId} : {}),
+    ladderWeights,
     ladders,
     matches24h,
     totalMatches,
@@ -1836,7 +1861,9 @@ function renderLadderRows(
   now: number,
   includeLivePanel = true
 ): util.Html {
-  const anyPinned = ladders.some(l => l.pinned);
+  const weightedLadderIds = ladders
+    .filter(l => l.ladder.matchmakingWeight !== undefined)
+    .map(l => l.ladder.id);
   const liveBySlot = new Map<db.LadderSlot, db.LadderRow>();
   for (const item of ladders) {
     if (item.ladder.status === 'active' || item.ladder.status === 'settling') {
@@ -1845,14 +1872,16 @@ function renderLadderRows(
   }
   return (
     <>
-      {ladders.map(({ladder, summary, slotP1, matchmaking: mm, settled, pinned}) => {
+      {ladders.map(({
+        ladder, summary, slotP1, matchmaking: mm, entrants, settled, pausedByWeight,
+      }) => {
         const slotLabel = ladder.slot.toUpperCase();
         const fullLadderName = arena.formatLadderFullName(ladder);
         const statusLabel = settled ? 'settled' : ladder.status;
         const statusClass = ladder.status === 'active' || settled
           ? 'yes'
           : ladder.status === 'settling' ? 'warn' : 'muted';
-        const pausedByPin = anyPinned && !pinned;
+        const weight = ladder.matchmakingWeight;
         const total = summary.activeEntries;
         const ranked = Math.max(0, total - summary.provisionalEntries);
         const anchorHref = summary.anchor
@@ -1878,15 +1907,18 @@ function renderLadderRows(
         const anchorLabel = summary.anchor
           ? `${summary.anchor.agentName} ${summary.anchor.version}`
           : 'none';
+        const weightLabel = weight !== undefined
+          ? (weight === 0 ? 'paused (0%)' : `${weight}% share`)
+          : undefined;
         const ladderTitle =
           `${fullLadderName} (${ladder.id}) · ${ladder.format} · ${statusLabel}` +
-          `${pinned ? ' · pinned' : ''} · ` +
+          `${weightLabel ? ` · ${weightLabel}` : ''} · ` +
           `@pkmn/sim ${ladder.version} · Anchor: ${anchorLabel}`;
         const unavailCount = mm?.unavailableAgents.length ?? 0;
         const entrantsTitle =
           `${ranked} ranked of ${total} active entries ` +
       `(${summary.eligibleAgents} eligible)`;
-        const hasWait = !anyPinned && mm !== undefined && mm.maxWait > 0;
+        const hasWait = mm !== undefined && mm.maxWait > 0;
         const waitRatio = hasWait ? mm.wait / mm.maxWait : 0;
         const waitCls = !hasWait
           ? ''
@@ -1896,10 +1928,17 @@ function renderLadderRows(
           ? formatSlotP1ChanceOdds(slotP1.pValue)
           : undefined;
         const ladderHref = arena.ladderHref(ladder);
-        const canPin = ladder.status === 'active' || ladder.status === 'settling';
+        const canWeight = ladder.status === 'active' || ladder.status === 'settling';
+        const weightedEntrants = (entrants ?? []).filter(e => e.matchmakingWeight !== undefined);
+        const entrantWeightSum = weightedEntrants.reduce(
+          (sum, e) => sum + (e.matchmakingWeight ?? 0),
+          0
+        );
+        const pausedEntrantCount = weightedEntrants.filter(e => e.matchmakingWeight === 0).length;
+        const hasEntrantWeights = weightedEntrants.length > 0;
         const rowClasses = ['ladder-row'];
         if (isLive) rowClasses.push('ladder-live-row');
-        if (pausedByPin) rowClasses.push('secondary');
+        if (pausedByWeight) rowClasses.push('secondary');
         return (
           <>
             <tr
@@ -1916,6 +1955,16 @@ function renderLadderRows(
                 >
                   <strong>{slotLabel}</strong>
                 </a>
+                {weight !== undefined && (
+                  <span
+                    className={weight === 0 ? 'status-tag' : 'status-tag weighted'}
+                    title={weight === 0
+                      ? 'Paused (0% of arena matches)'
+                      : `${weight}% of arena matches`}
+                  >
+                    {weight}%
+                  </span>
+                )}
                 {settled && (
                   <span className='status-tag settled'>settled</span>
                 )}
@@ -2056,23 +2105,62 @@ function renderLadderRows(
                   {nextPair && (
                     <span>
                       <span className='muted'>Next:</span>{' '}
-                      {matchmaking.renderPickFactors(nextPair.breakdown, {showAging: !anyPinned})}
+                      {matchmaking.renderPickFactors(nextPair.breakdown, {showAging: hasWait})}
                     </span>
                   )}
                   <span className='action-group'>
-                    {canPin && (
-                      <button
-                        type='button'
-                        className={pinned ? 'btn-sm btn-warn' : 'btn-sm'}
-                        data-ladder-pin={ladder.id}
-                        data-ladder-name={fullLadderName}
-                        data-pinned={pinned ? 'true' : 'false'}
-                        title={pinned
-                          ? 'Unpin matchmaking to resume normal cross-ladder rotation'
-                          : 'Pin matchmaking exclusively to this ladder'}
-                      >
-                        {pinned ? 'Unpin' : 'Pin'}
-                      </button>
+                    {canWeight && (
+                      <>
+                        <label
+                          className='weight-inline'
+                          title={
+                            'Target % of arena matches ' +
+                            '(blank = auto, 0 = pause, 100 = exclusive)'
+                          }
+                        >
+                          <span className='muted'>Share:</span>
+                          <input
+                            type='number'
+                            className='weight-input'
+                            min='0'
+                            max='100'
+                            step='5'
+                            placeholder='auto'
+                            value={weight !== undefined ? String(weight) : ''}
+                            data-ladder-weight={ladder.id}
+                            data-ladder-name={fullLadderName}
+                            aria-label={`${fullLadderName} matchmaking share`}
+                          />
+                          <span className='muted'>%</span>
+                        </label>
+                        {weight !== 100 && (
+                          <button
+                            type='button'
+                            className='btn-sm'
+                            data-ladder-weight-preset='100'
+                            data-ladder-id={ladder.id}
+                            data-ladder-name={fullLadderName}
+                            data-other-weighted={weightedLadderIds
+                              .filter(id => id !== ladder.id)
+                              .join(',')}
+                            title='Focus 100% of arena matches exclusively on this ladder'
+                          >
+                            100%
+                          </button>
+                        )}
+                        {weight !== undefined && (
+                          <button
+                            type='button'
+                            className='btn-sm btn-warn'
+                            data-ladder-weight-preset='auto'
+                            data-ladder-id={ladder.id}
+                            data-ladder-name={fullLadderName}
+                            title='Return this ladder to normal cross-ladder matchmaking'
+                          >
+                            Auto
+                          </button>
+                        )}
+                      </>
                     )}
                     {ladder.status === 'settling' && (
                       <button
@@ -2108,6 +2196,110 @@ function renderLadderRows(
                     })()}
                   </span>
                 </div>
+                {canWeight && entrants && entrants.length >= 2 && (
+                  <div className='ladder-weights-slot' data-agent-weights-ladder={ladder.id}>
+                    <details className='ladder-weights-disclosure' open={hasEntrantWeights}>
+                      <summary>
+                        <span className='row-toggle' aria-hidden='true'>{'\u25b8'}</span>
+                        <span>Entrant shares</span>
+                        <span className='muted'>
+                          {hasEntrantWeights
+                            ? (
+                              ` · ${entrantWeightSum}% reserved / ` +
+                              `${100 - entrantWeightSum}% auto` +
+                              (pausedEntrantCount > 0 ? ` · ${pausedEntrantCount} paused` : '')
+                            )
+                            : ' · auto'}
+                        </span>
+                      </summary>
+                      <div className='table-wrap'>
+                        <table className='sub-table'>
+                          <thead>
+                            <tr>
+                              <th>Version</th>
+                              <th className='num'>Elo</th>
+                              <th className='num'>Matches</th>
+                              <th
+                                className='num'
+                                title={
+                                  'Share on this ladder ' +
+                                  '(0 = pause, 1–100 = reserved %, blank = auto)'
+                                }
+                              >
+                                Share
+                              </th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {entrants.map(e => (
+                              <tr className={e.matchmakingWeight === 0 ? 'secondary' : undefined}>
+                                <td>
+                                  {e.href ? (
+                                    <a href={e.href} className='subtle'>
+                                      {e.matchmakingWeight !== undefined && e.matchmakingWeight > 0
+                                        ? <strong>{e.name}</strong>
+                                        : e.name}
+                                    </a>
+                                  ) : (
+                                    e.matchmakingWeight !== undefined && e.matchmakingWeight > 0
+                                      ? <strong>{e.name}</strong>
+                                      : e.name
+                                  )}{' '}
+                                  <code className='muted'>{e.version}</code>
+                                </td>
+                                <td className='num'>
+                                  {Math.round(e.elo)}{' '}
+                                  <span className='muted'>±{Math.round(1.96 * e.se)}</span>
+                                </td>
+                                <td className='num'>{e.matches}</td>
+                                <td className='num'>
+                                  <input
+                                    type='number'
+                                    className='weight-input'
+                                    min='0'
+                                    max='100'
+                                    step='5'
+                                    placeholder='auto'
+                                    value={e.matchmakingWeight !== undefined
+                                      ? String(e.matchmakingWeight)
+                                      : ''}
+                                    data-agent-weight-input={String(e.versionId)}
+                                    data-initial-weight={e.matchmakingWeight !== undefined
+                                      ? String(e.matchmakingWeight)
+                                      : ''}
+                                    aria-label={`${e.name} ${e.version} share on ${fullLadderName}`}
+                                  />
+                                  <span className='muted'>%</span>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                      <div className='ladder-weights-actions'>
+                        <button
+                          type='button'
+                          className='btn-sm'
+                          data-agent-weights-save={ladder.id}
+                          data-ladder-name={fullLadderName}
+                        >
+                          Apply
+                        </button>
+                        {hasEntrantWeights && (
+                          <button
+                            type='button'
+                            className='btn-sm btn-warn'
+                            data-agent-weights-clear={ladder.id}
+                            data-ladder-name={fullLadderName}
+                          >
+                            Clear
+                          </button>
+                        )}
+                        <span className='weight-error no hide' role='alert' />
+                      </div>
+                    </details>
+                  </div>
+                )}
               </td>
             </tr>
           </>
@@ -2268,6 +2460,18 @@ function renderProjectDetailPanel(
                           <> <span className='no'>(quarantined)</span></>
                         )}
                         {e.isAnchor && <> <span className='muted'>(anchor)</span></>}
+                        {e.matchmakingWeight !== undefined && (
+                          <>
+                            {' '}
+                            <span
+                              className={e.matchmakingWeight === 0
+                                ? 'status-tag'
+                                : 'status-tag weighted'}
+                            >
+                              {e.matchmakingWeight}%
+                            </span>
+                          </>
+                        )}
                       </td>
                       <td className='num'>
                         {Math.round(e.elo)}{' '}
@@ -4308,7 +4512,7 @@ export function register(app: polka.Polka, options: Options): Handle {
     }
   });
 
-  app.post('/api/admin/ladders/pin', async (req, res) => {
+  app.post('/api/admin/ladders/weights', async (req, res) => {
     if (!requireAdminMutation(req, res)) return;
     let body: Record<string, unknown>;
     try {
@@ -4323,24 +4527,89 @@ export function register(app: polka.Polka, options: Options): Handle {
       sendJson(res, err?.status ?? 400, {error: err?.message || 'Malformed JSON body.'});
       return;
     }
-    const rawLadderId = body.ladderId;
-    if (rawLadderId !== null && rawLadderId !== undefined && typeof rawLadderId !== 'string') {
-      sendJson(res, 400, {error: 'Expected {ladderId: string | null}.'});
-      return;
-    }
     const now = getNow();
     try {
-      const pinnedLadderId = db.setPinnedLadderId(
-        typeof rawLadderId === 'string' && rawLadderId.trim() ? rawLadderId.trim() : undefined,
-        now
-      );
+      if (body.clearAll === true) {
+        db.clearLadderWeights(now);
+        notifyHeartbeat(true);
+        sendJson(res, 200, {ok: true, weights: db.getLadderWeights()});
+        return;
+      }
+      const rawWeights = body.weights;
+      if (!rawWeights || typeof rawWeights !== 'object' || Array.isArray(rawWeights)) {
+        sendJson(res, 400, {error: 'Expected {weights: Record<string, number | null>}.'});
+        return;
+      }
+      const patch: Record<string, number | null> = {};
+      for (const [key, val] of Object.entries(rawWeights as Record<string, unknown>)) {
+        if (val !== null && typeof val !== 'number') {
+          sendJson(res, 400, {error: `Invalid weight for "${key}" (expected number or null).`});
+          return;
+        }
+        patch[key] = val;
+      }
+      const weights = db.setLadderWeights(patch, now);
       notifyHeartbeat(true);
-      sendJson(res, 200, {ok: true, pinnedLadderId: pinnedLadderId ?? null});
+      sendJson(res, 200, {ok: true, weights});
     } catch (err: any) {
       const status = typeof err?.status === 'number'
         ? err.status
         : /not found/i.test(String(err?.message)) ? 404 : 400;
-      sendJson(res, status, {error: err?.message || 'Failed updating matchmaking pin.'});
+      sendJson(res, status, {error: err?.message || 'Failed updating ladder weights.'});
+    }
+  });
+
+  app.post('/api/admin/ladders/:ladderId/agent-weights', async (req, res) => {
+    if (!requireAdminMutation(req, res)) return;
+    const ladderId = decodeParam(req.params.ladderId);
+    let body: Record<string, unknown>;
+    try {
+      const raw = await util.readBody(req, MAX_ADMIN_BODY_BYTES, 'Admin payload too large.');
+      const parsed: unknown = raw.trim() ? JSON.parse(raw) : {};
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        sendJson(res, 400, {error: 'Expected JSON object body.'});
+        return;
+      }
+      body = parsed as Record<string, unknown>;
+    } catch (err: any) {
+      sendJson(res, err?.status ?? 400, {error: err?.message || 'Malformed JSON body.'});
+      return;
+    }
+    try {
+      if (body.clearAll === true) {
+        db.clearLadderAgentWeights(ladderId);
+        notifyHeartbeat(true);
+        sendJson(res, 200, {ok: true, ladderId, weights: db.getLadderAgentWeights(ladderId)});
+        return;
+      }
+      const rawWeights = body.weights;
+      if (!rawWeights || typeof rawWeights !== 'object' || Array.isArray(rawWeights)) {
+        sendJson(res, 400, {error: 'Expected {weights: Record<string, number | null>}.'});
+        return;
+      }
+      const patch: Record<number, number | null> = {};
+      for (const [key, val] of Object.entries(rawWeights as Record<string, unknown>)) {
+        const versionId = Number(key);
+        if (!Number.isInteger(versionId) || versionId <= 0) {
+          sendJson(res, 400, {error: `Invalid versionId "${key}".`});
+          return;
+        }
+        if (val !== null && typeof val !== 'number') {
+          sendJson(res, 400, {
+            error: `Invalid weight for versionId ${versionId} (expected number or null).`,
+          });
+          return;
+        }
+        patch[versionId] = val;
+      }
+      const weights = db.setLadderAgentWeights(ladderId, patch);
+      notifyHeartbeat(true);
+      sendJson(res, 200, {ok: true, ladderId, weights});
+    } catch (err: any) {
+      const status = typeof err?.status === 'number'
+        ? err.status
+        : /not found/i.test(String(err?.message)) ? 404 : 400;
+      sendJson(res, status, {error: err?.message || 'Failed updating entrant weights.'});
     }
   });
 

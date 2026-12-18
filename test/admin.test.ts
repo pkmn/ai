@@ -1844,7 +1844,8 @@ describe('/admin dashboard & API', () => {
         {path: '/api/admin/versions/0-error/1.0/quarantine', body: {reason: 'test'}},
         {path: '/api/admin/versions/0-error/1.0/unquarantine', body: {}},
         {path: '/api/admin/ladders/gen1ou20261109/entries/0-error/1.0/retire', body: {}},
-        {path: '/api/admin/ladders/pin', body: {ladderId: 'gen1ou20261109'}},
+        {path: '/api/admin/ladders/weights', body: {weights: {gen1ou20261109: 100}}},
+        {path: '/api/admin/ladders/gen1ou20261109/agent-weights', body: {clearAll: true}},
         {path: '/api/admin/ladders/gen1ou20261109/status', body: {status: 'settling'}},
       ];
       for (const ep of postEndpoints) {
@@ -3521,7 +3522,7 @@ describe('/admin dashboard & API', () => {
     expect(html).toContain('.dataset.pending)');
   });
 
-  test('pins a settled ladder via /api/admin/ladders/pin using slot IDs',
+  test('weights a settled ladder to 100% via /api/admin/ladders/weights using slot IDs',
     async () => {
       const rby = db.getCurrentLadders().find(l => l.slot === 'rby')!;
       db.rotateLadder({
@@ -3532,13 +3533,13 @@ describe('/admin dashboard & API', () => {
       });
       expect(db.isLadderSettled(db.getLadder(rby.id)!)).toBe(true);
 
-      const pinRes = await fetch(`${baseUrl}/api/admin/ladders/pin`, {
+      const weightRes = await fetch(`${baseUrl}/api/admin/ladders/weights`, {
         method: 'POST',
         headers: {Cookie: cookieFor('scheibo'), 'Content-Type': 'application/json'},
-        body: JSON.stringify({ladderId: rby.id}),
+        body: JSON.stringify({weights: {[rby.id]: 100}}),
       });
-      expect(pinRes.status).toBe(200);
-      expect(db.getPinnedLadderId()).toBe(rby.id);
+      expect(weightRes.status).toBe(200);
+      expect(db.getLadderWeights()).toEqual({[rby.id]: 100});
 
       const html = await (await fetch(`${baseUrl}/admin/`, {
         headers: {Cookie: cookieFor('scheibo')},
@@ -3547,23 +3548,21 @@ describe('/admin dashboard & API', () => {
       expect(html).not.toContain('<strong>RBY (Season 1)</strong></a>');
       expect(html).toContain('<strong>RBY</strong></a>');
       expect(html).toContain('RBY (Season 1)');
-      // Settled uses neutral/subtle 1px tag; no inline `pinned` or `settling` tags on rows.
       expect(html).toContain('<span class="status-tag settled">settled</span>');
       expect(html).toContain('<span class="status-tag">upcoming</span>');
-      expect(html).not.toContain('>pinned</span>');
+      expect(html).toContain('100%</span>');
       expect(html).not.toContain('>settling</span>');
-      // Non-pinned rows are dimmed with `secondary`.
+      // Paused rows are dimmed with `secondary`.
       expect(html).toContain('class="ladder-row secondary"');
-      expect(html).toContain(`data-ladder-pin="${rby.id}"`);
+      expect(html).toContain(`data-ladder-weight="${rby.id}"`);
       expect(html).toContain('data-ladder-status-action="archived"');
-      // Pin/Unpin client handler goes through the typed confirmation dialog.
-      expect(html).toContain('Confirm pin');
-      expect(html).toContain('Confirm unpin');
-      // Aging does not factor into pick breakdowns when a ladder is pinned.
+      // 100% preset uses typed confirmation dialog.
+      expect(html).toContain('Confirm 100%');
+      // Aging does not factor into pick breakdowns when normal pool is 0%.
       expect(html).not.toContain('class="c-age"');
     });
 
-  test('archives a settling ladder via /api/admin/ladders/:id/status and clears pin', async () => {
+  test('archives a settling ladder and clears its matchmaking weight', async () => {
     const rby = db.getCurrentLadders().find(l => l.slot === 'rby')!;
     db.rotateLadder({
       oldLadderId: rby.id,
@@ -3571,7 +3570,7 @@ describe('/admin dashboard & API', () => {
       next: {id: 'gen1ou20261201', name: 'RBY'},
       now: now - 10,
     });
-    db.setPinnedLadderId(rby.id, now - 5);
+    db.setLadderWeights({[rby.id]: 100}, now - 5);
 
     const res = await fetch(
       `${baseUrl}/api/admin/ladders/${encodeURIComponent(rby.id)}/status`,
@@ -3583,39 +3582,94 @@ describe('/admin dashboard & API', () => {
     );
     expect(res.status).toBe(200);
     expect(db.getLadder(rby.id)!.status).toBe('archived');
-    expect(db.getPinnedLadderId()).toBeUndefined();
+    expect(db.getLadderWeights()).toEqual({});
   });
 
-  test('unpins matchmaking via /api/admin/ladders/pin with null ladderId', async () => {
+  test('clears ladder weights via /api/admin/ladders/weights with null entry', async () => {
     const rby = db.getCurrentLadders().find(l => l.slot === 'rby')!;
-    db.setPinnedLadderId(rby.id, now - 5);
-    const res = await fetch(`${baseUrl}/api/admin/ladders/pin`, {
+    db.setLadderWeights({[rby.id]: 50}, now - 5);
+    const res = await fetch(`${baseUrl}/api/admin/ladders/weights`, {
       method: 'POST',
       headers: {Cookie: cookieFor('scheibo'), 'Content-Type': 'application/json'},
-      body: JSON.stringify({ladderId: null}),
+      body: JSON.stringify({weights: {[rby.id]: null}}),
     });
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ok: true, pinnedLadderId: null});
-    expect(db.getPinnedLadderId()).toBeUndefined();
+    expect(await res.json()).toEqual({ok: true, weights: {}});
+    expect(db.getLadderWeights()).toEqual({});
+  });
+
+  test('updates per-ladder entrant weights via /api/admin/ladders/:id/agent-weights', async () => {
+    const rby = db.getCurrentLadders().find(l => l.slot === 'rby')!;
+    const a1 = db.getAgentBySlug('0-error')!;
+    const a2 = db.getAgentBySlug('foul-play')!;
+    db.setAgentLadders(a1.id, ['rby'], now - 20);
+    db.setAgentLadders(a2.id, ['rby'], now - 20);
+    const v1 = db.createSubmission({
+      agentId: a1.id,
+      version: '9.1.0',
+      package: 'bundle',
+      url: 'https://example.com/a1.tar.zst',
+      sha256: '1'.repeat(64),
+      ladderIds: [rby.id],
+      now: now - 15,
+    });
+    const v2 = db.createSubmission({
+      agentId: a2.id,
+      version: '9.2.0',
+      package: 'bundle',
+      url: 'https://example.com/a2.tar.zst',
+      sha256: '2'.repeat(64),
+      ladderIds: [rby.id],
+      now: now - 14,
+    });
+    db.applySubmissionStatus({versionId: v1.id, smokeStatus: 'passed', now: now - 10});
+    db.applySubmissionStatus({versionId: v2.id, smokeStatus: 'passed', now: now - 9});
+
+    const res = await fetch(
+      `${baseUrl}/api/admin/ladders/${encodeURIComponent(rby.id)}/agent-weights`,
+      {
+        method: 'POST',
+        headers: {Cookie: cookieFor('scheibo'), 'Content-Type': 'application/json'},
+        body: JSON.stringify({weights: {[v1.id]: 70, [v2.id]: 30}}),
+      }
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      ok: true,
+      ladderId: rby.id,
+      weights: {[v1.id]: 70, [v2.id]: 30},
+    });
+    expect(db.getLadderAgentWeights(rby.id)).toEqual({[v1.id]: 70, [v2.id]: 30});
+
+    const clearRes = await fetch(
+      `${baseUrl}/api/admin/ladders/${encodeURIComponent(rby.id)}/agent-weights`,
+      {
+        method: 'POST',
+        headers: {Cookie: cookieFor('scheibo'), 'Content-Type': 'application/json'},
+        body: JSON.stringify({clearAll: true}),
+      }
+    );
+    expect(clearRes.status).toBe(200);
+    expect(db.getLadderAgentWeights(rby.id)).toEqual({});
   });
 
   test('rejects invalid payloads and conflicting transitions on /api/admin/ladders/*', async () => {
     const adminHeaders = {Cookie: cookieFor('scheibo'), 'Content-Type': 'application/json'};
     const rby = db.getCurrentLadders().find(l => l.slot === 'rby')!;
 
-    const nullPin = await fetch(`${baseUrl}/api/admin/ladders/pin`, {
+    const nullWeights = await fetch(`${baseUrl}/api/admin/ladders/weights`, {
       method: 'POST',
       headers: adminHeaders,
       body: 'null',
     });
-    expect(nullPin.status).toBe(400);
+    expect(nullWeights.status).toBe(400);
 
-    const missingPin = await fetch(`${baseUrl}/api/admin/ladders/pin`, {
+    const missingLadder = await fetch(`${baseUrl}/api/admin/ladders/weights`, {
       method: 'POST',
       headers: adminHeaders,
-      body: JSON.stringify({ladderId: 'no-such-ladder'}),
+      body: JSON.stringify({weights: {'no-such-ladder': 50}}),
     });
-    expect(missingPin.status).toBe(404);
+    expect(missingLadder.status).toBe(404);
 
     const nullStatus = await fetch(
       `${baseUrl}/api/admin/ladders/${encodeURIComponent(rby.id)}/status`,

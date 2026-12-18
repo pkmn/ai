@@ -88,8 +88,15 @@ td.wrap {
   padding: 0.75rem 1.25ch 0.85rem;
 }
 
+.ladder-weights-slot {
+  margin-top: 0.55rem;
+  padding-top: 0.45rem;
+  border-top: 1px dashed rgb(var(--fg-base) / 15%);
+}
+
 .ladder-live-detail .live-panel,
-.ladder-live-detail .ladder-meta-slot {
+.ladder-live-detail .ladder-meta-slot,
+.ladder-live-detail .ladder-weights-slot {
   position: sticky;
   left: 0;
   box-sizing: border-box;
@@ -234,6 +241,63 @@ tr.ladder-row.expanded .row-toggle {
   color: var(--hl-string);
   background-color: color-mix(in oklab, var(--hl-string) 7%, transparent);
   border-color: color-mix(in oklab, var(--hl-string) 45%, transparent);
+}
+
+.status-tag.weighted {
+  color: var(--hl-number);
+  background-color: color-mix(in oklab, var(--hl-number) 7%, transparent);
+  border-color: color-mix(in oklab, var(--hl-number) 45%, transparent);
+}
+
+.weight-inline {
+  display: inline-flex;
+  gap: 0.35ch;
+  align-items: center;
+}
+
+.weight-input {
+  width: 4.1rem;
+  padding: 0.05rem 0.3rem;
+  color: var(--fg-color);
+  font: inherit;
+  font-size: 0.9em;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  background-color: var(--bg-color);
+  border: 1px solid var(--code-border-color);
+  border-radius: var(--border-radius);
+}
+
+.ladder-weights-disclosure > summary {
+  font-size: 0.9em;
+  list-style: none;
+  cursor: pointer;
+  user-select: none;
+}
+
+.ladder-weights-disclosure > summary::-webkit-details-marker {
+  display: none;
+}
+
+.ladder-weights-disclosure[open] > summary .row-toggle {
+  color: var(--fg-accent-color);
+  transform: rotate(90deg);
+}
+
+.ladder-weights-disclosure .table-wrap {
+  margin-top: 0.45rem;
+}
+
+.ladder-weights-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 0.6ch;
+  align-items: center;
+  margin-top: 0.45rem;
+}
+
+.weight-error {
+  font-size: 0.86em;
 }
 
 .ladder-live-pill.hide {

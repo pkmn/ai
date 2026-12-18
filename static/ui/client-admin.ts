@@ -999,37 +999,157 @@ document.addEventListener('DOMContentLoaded', () => {
   fmt.initHpPercentToggle();
 
   if (laddersTbody) {
+    laddersTbody.addEventListener('change', ev => {
+      const target = ev.target as Element | null;
+      const weightInput = target?.closest<HTMLInputElement>('input[data-ladder-weight]');
+      if (!weightInput) return;
+      ev.stopPropagation();
+      const ladderId = weightInput.dataset.ladderWeight || '';
+      const raw = weightInput.value.trim();
+      let weight: number | null;
+      if (raw === '') {
+        weight = null;
+      } else {
+        const parsed = Number(raw);
+        if (!Number.isInteger(parsed) || parsed < 0 || parsed > 100) {
+          showFeedback('Ladder share must be an integer between 0 and 100 (or blank).', true);
+          weightInput.value = weightInput.defaultValue;
+          return;
+        }
+        weight = parsed;
+      }
+      weightInput.disabled = true;
+      void fmt.postJson('/api/admin/ladders/weights', {weights: {[ladderId]: weight}}).then(
+        () => window.location.reload(),
+        (err: unknown) => {
+          weightInput.disabled = false;
+          weightInput.value = weightInput.defaultValue;
+          showFeedback(
+            err instanceof Error ? err.message : 'Failed updating ladder share.',
+            true
+          );
+        }
+      );
+    });
+
     laddersTbody.addEventListener('click', ev => {
       const target = ev.target as Element | null;
-      const pinBtn = target?.closest<HTMLButtonElement>('button[data-ladder-pin]');
-      if (pinBtn) {
+      const presetBtn = target?.closest<HTMLButtonElement>('button[data-ladder-weight-preset]');
+      if (presetBtn) {
         ev.stopPropagation();
-        const ladderId = pinBtn.dataset.ladderPin || '';
-        const ladderName = pinBtn.dataset.ladderName || ladderId;
-        const isPinned = pinBtn.dataset.pinned === 'true';
-        const expected = ladderId.toLowerCase();
-        openConfirmDialog({
-          title: isPinned
-            ? `Unpin matchmaking (${ladderName})`
-            : `Pin matchmaking to ${ladderName}`,
-          bodyNodes: [makeParagraph(
-            isPinned
-              ? `Unpin matchmaking from ${ladderName} (${ladderId})? ` +
-                'Normal cross-ladder rotation will resume across all active ladders.'
-              : `Pin matchmaking exclusively to ${ladderName} (${ladderId})? ` +
-                'All other ladders will be paused until you unpin or archive this ladder.'
-          )],
-          prompt: `Type ${ladderId} to confirm:`,
-          placeholder: ladderId,
-          submitLabel: isPinned ? 'Confirm unpin' : 'Confirm pin',
-          submitClass: isPinned ? 'btn-sm' : 'btn-sm btn-warn',
-          matchValue: raw => (raw.trim().toLowerCase() === expected ? ladderId : undefined),
-          fallbackError: 'Failed updating matchmaking pin.',
-          onConfirm: async () => {
-            await fmt.postJson('/api/admin/ladders/pin', {ladderId: isPinned ? null : ladderId});
-            window.location.reload();
-          },
-        });
+        const preset = presetBtn.dataset.ladderWeightPreset || '';
+        const ladderId = presetBtn.dataset.ladderId || '';
+        const ladderName = presetBtn.dataset.ladderName || ladderId;
+        if (preset === '100') {
+          const otherIds = (presetBtn.dataset.otherWeighted || '')
+            .split(',')
+            .map(s => s.trim())
+            .filter(Boolean);
+          const expected = ladderId.toLowerCase();
+          openConfirmDialog({
+            title: `Focus 100% matchmaking on ${ladderName}`,
+            bodyNodes: [makeParagraph(
+              `Assign 100% of arena matches exclusively to ${ladderName} (${ladderId})? ` +
+              'All other ladders will be paused until you adjust or clear this share.'
+            )],
+            prompt: `Type ${ladderId} to confirm:`,
+            placeholder: ladderId,
+            submitLabel: 'Confirm 100%',
+            submitClass: 'btn-sm btn-warn',
+            matchValue: raw => (raw.trim().toLowerCase() === expected ? ladderId : undefined),
+            fallbackError: 'Failed updating ladder share.',
+            onConfirm: async () => {
+              const weights: Record<string, number | null> = {};
+              for (const oid of otherIds) weights[oid] = null;
+              weights[ladderId] = 100;
+              await fmt.postJson('/api/admin/ladders/weights', {weights});
+              window.location.reload();
+            },
+          });
+        } else {
+          presetBtn.disabled = true;
+          void fmt.postJson('/api/admin/ladders/weights', {weights: {[ladderId]: null}}).then(
+            () => window.location.reload(),
+            (err: unknown) => {
+              presetBtn.disabled = false;
+              showFeedback(
+                err instanceof Error ? err.message : 'Failed clearing ladder share.',
+                true
+              );
+            }
+          );
+        }
+        return;
+      }
+
+      const saveAgentsBtn = target?.closest<HTMLButtonElement>('button[data-agent-weights-save]');
+      if (saveAgentsBtn) {
+        ev.stopPropagation();
+        const ladderId = saveAgentsBtn.dataset.agentWeightsSave || '';
+        const slot = saveAgentsBtn.closest<HTMLElement>('.ladder-weights-slot');
+        const errEl = slot?.querySelector<HTMLElement>('.weight-error');
+        const setErr = (msg?: string) => {
+          if (!errEl) return;
+          errEl.textContent = msg || '';
+          errEl.classList.toggle('hide', !msg);
+        };
+        const inputs = slot
+          ? Array.from(slot.querySelectorAll<HTMLInputElement>('input[data-agent-weight-input]'))
+          : [];
+        const weights: Record<string, number | null> = {};
+        let sum = 0;
+        for (const inp of inputs) {
+          const vid = inp.dataset.agentWeightInput || '';
+          const raw = inp.value.trim();
+          if (raw === '') {
+            weights[vid] = null;
+          } else {
+            const parsed = Number(raw);
+            if (!Number.isInteger(parsed) || parsed < 0 || parsed > 100) {
+              setErr('Entrant shares must be integers 0–100 (or blank for auto).');
+              return;
+            }
+            sum += parsed;
+            weights[vid] = parsed;
+          }
+        }
+        if (sum > 100) {
+          setErr(`Total entrant shares would be ${sum}% (max 100%).`);
+          return;
+        }
+        setErr(undefined);
+        saveAgentsBtn.disabled = true;
+        void fmt.postJson(
+          `/api/admin/ladders/${encodeURIComponent(ladderId)}/agent-weights`,
+          {weights}
+        ).then(
+          () => window.location.reload(),
+          (err: unknown) => {
+            saveAgentsBtn.disabled = false;
+            setErr(err instanceof Error ? err.message : 'Failed updating entrant shares.');
+          }
+        );
+        return;
+      }
+
+      const clearAgentsBtn = target?.closest<HTMLButtonElement>('button[data-agent-weights-clear]');
+      if (clearAgentsBtn) {
+        ev.stopPropagation();
+        const ladderId = clearAgentsBtn.dataset.agentWeightsClear || '';
+        clearAgentsBtn.disabled = true;
+        void fmt.postJson(
+          `/api/admin/ladders/${encodeURIComponent(ladderId)}/agent-weights`,
+          {clearAll: true}
+        ).then(
+          () => window.location.reload(),
+          (err: unknown) => {
+            clearAgentsBtn.disabled = false;
+            showFeedback(
+              err instanceof Error ? err.message : 'Failed clearing entrant shares.',
+              true
+            );
+          }
+        );
         return;
       }
       const statusBtn = target?.closest<HTMLButtonElement>('button[data-ladder-status-action]');
@@ -1065,7 +1185,7 @@ document.addEventListener('DOMContentLoaded', () => {
         return;
       }
       if (target?.closest('.hp-orbs')) return;
-      if (target?.closest('a, button, input, label')) return;
+      if (target?.closest('a, button, input, label, summary, details')) return;
       const row = target?.closest<HTMLTableRowElement>('tr.ladder-row');
       if (row) toggleLadderRow(row);
     });
@@ -1073,7 +1193,7 @@ document.addEventListener('DOMContentLoaded', () => {
       if (ev.key !== 'Enter' && ev.key !== ' ') return;
       const target = ev.target as Element | null;
       if (target?.closest('.hp-orbs')) return;
-      if (target?.closest('a, button, input, label')) return;
+      if (target?.closest('a, button, input, label, summary, details')) return;
       const row = target?.closest<HTMLTableRowElement>('tr.ladder-row');
       if (row) {
         ev.preventDefault();
@@ -1154,10 +1274,32 @@ document.addEventListener('DOMContentLoaded', () => {
           const curDetail = laddersTbody.querySelector(`tr[data-ladder-detail="${id}"]`);
           const nextDetail = tmp.querySelector(`tr[data-ladder-detail="${id}"]`);
           if (curDetail && nextDetail) {
+            const activeEl = document.activeElement;
+            const metaFocused = Boolean(
+              activeEl && curDetail.querySelector('.ladder-meta-slot')?.contains(activeEl)
+            );
             const curMeta = curDetail.querySelector('.ladder-meta-slot');
             const nextMeta = nextDetail.querySelector('.ladder-meta-slot');
-            if (curMeta && nextMeta && curMeta.innerHTML !== nextMeta.innerHTML) {
+            if (!metaFocused && curMeta && nextMeta && curMeta.innerHTML !== nextMeta.innerHTML) {
               curMeta.innerHTML = nextMeta.innerHTML;
+            }
+            const curWeights = curDetail.querySelector('.ladder-weights-slot');
+            const nextWeights = nextDetail.querySelector('.ladder-weights-slot');
+            const weightsBusy = Boolean(
+              curWeights && (
+                (activeEl && curWeights.contains(activeEl)) ||
+                Array.from(
+                  curWeights.querySelectorAll<HTMLInputElement>('input[data-agent-weight-input]')
+                ).some(inp => inp.value !== (inp.dataset.initialWeight ?? ''))
+              )
+            );
+            if (!weightsBusy && curWeights && nextWeights) {
+              const wasOpen = curWeights.querySelector('details')?.hasAttribute('open') ?? false;
+              if (curWeights.innerHTML !== nextWeights.innerHTML) {
+                curWeights.innerHTML = nextWeights.innerHTML;
+                const det = curWeights.querySelector('details');
+                if (det && wasOpen) det.setAttribute('open', '');
+              }
             }
           }
         }
