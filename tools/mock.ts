@@ -3668,27 +3668,50 @@ export class Runner {
     emitHeartbeats?: boolean;
   } = {}): Promise<{matchId: string; ladderId: string; archivedLadder: boolean} | undefined> {
     const playableLadders = opts.ladders ?? this.db.getPlayableLadders();
-    const pinnedId = opts.ladders ? undefined : this.db.getPinnedLadderId();
-    const targetLadders = pinnedId && playableLadders.some(l => l.id === pinnedId)
-      ? playableLadders.filter(l => l.id === pinnedId)
-      : playableLadders;
+    const liveLadders = playableLadders.filter(
+      l => l.status === 'active' || l.status === 'settling'
+    );
+    const configuredLadderWeightTotal = opts.ladders
+      ? 0
+      : liveLadders.reduce((sum, l) => sum + (l.matchmakingWeight ?? 0), 0);
+    const hasAnyLadderWeight = !opts.ladders && (
+      configuredLadderWeightTotal > 0 ||
+      liveLadders.some(l => l.matchmakingWeight !== undefined)
+    );
     const candidates: Array<{
       ladder: db.LadderRow;
       state: ratings.LadderMatchState;
       entries: db.LeaderboardEntryView[];
     }> = [];
-    for (const l of targetLadders) {
+    for (const l of playableLadders) {
       const refreshed = this.db.getLadder(l.id);
       if (!refreshed) continue;
+      if (!opts.ladders && refreshed.matchmakingWeight === 0) continue;
       const built = this.buildCandidateLadderState(refreshed);
       if (built) candidates.push({ladder: refreshed, ...built});
     }
     if (!candidates.length) return undefined;
 
+    const scheduleOpts: ratings.ArenaScheduleOptions = opts.ladders
+      ? {}
+      : {
+        ladderWeightEpoch: this.db.getLadderWeightEpoch(),
+        configuredLadderWeightTotal,
+        hasAnyLadderWeight,
+      };
+    const schedule = ratings.resolveCrossLadderSchedule(
+      candidates.map(c => c.state),
+      scheduleOpts
+    );
+    if (schedule.hasWeights && schedule.weightedBuckets.length === 0) return undefined;
+
     const choice = ratings.selectNextArenaMatch(
       candidates.map(c => c.state),
       this.state.matchSeq + 1,
-      opts.exploit ?? 0.45
+      opts.exploit ?? 0.45,
+      ratings.MATCHMAKING_AGING_RATE,
+      ratings.MATCHMAKING_MAX_WAIT_CYCLES,
+      scheduleOpts
     );
     const chosenLadder = candidates.find(c => c.ladder.id === choice.ladderId)!;
     const e1 = chosenLadder.entries[choice.agentI];

@@ -323,7 +323,8 @@ export async function runDaemon(opts: {
           const initialSnap = await client.getPlayableLadders();
           let ladders = initialSnap.ladders;
           let quarantinedVersionIds = initialSnap.quarantinedVersionIds ?? [];
-          let pinnedLadderId = initialSnap.pinnedLadderId;
+          let globalMatchCount = initialSnap.globalMatchCount;
+          let ladderWeightEpoch = initialSnap.ladderWeightEpoch;
           await syncSnapshotAgents(initialSnap);
           if (
             (
@@ -353,7 +354,8 @@ export async function runDaemon(opts: {
             const refreshed = await client.getPlayableLadders();
             ladders = refreshed.ladders;
             quarantinedVersionIds = refreshed.quarantinedVersionIds ?? [];
-            pinnedLadderId = refreshed.pinnedLadderId;
+            globalMatchCount = refreshed.globalMatchCount;
+            ladderWeightEpoch = refreshed.ladderWeightEpoch;
             // Promote any builds activated while smoke testing ran so they are immediately
             // playable instead of excluded as staged/unavailable for the next match.
             await syncSnapshotAgents(refreshed);
@@ -362,7 +364,7 @@ export async function runDaemon(opts: {
             played = await coord.playNextScheduledMatch(
               ladders,
               quarantinedVersionIds,
-              pinnedLadderId
+              {globalMatchCount, ladderWeightEpoch}
             );
             smokeCadence.recordCycle(ingested, Boolean(played));
           }

@@ -3261,8 +3261,8 @@ describe('Coordinator', () => {
     }
   });
 
-  test('playNextScheduledMatch restricts scheduling exclusively to pinnedLadderId', async () => {
-    const h = createMockCoordHarness('pinned-ladder');
+  test('playNextScheduledMatch restricts scheduling to 100%-weighted ladder', async () => {
+    const h = createMockCoordHarness('weighted-100-ladder');
     const origRunDesc = Object.getOwnPropertyDescriptor(
       arbiter.TimeSlicedArenaGame.prototype,
       'run'
@@ -3301,11 +3301,12 @@ describe('Coordinator', () => {
         id: 'gen9ou20261109',
         slot: 'sv',
         status: 'settling',
+        matchmakingWeight: 100,
       };
       const played = await h.coord.playNextScheduledMatch(
         [h.ladderSnap, otherLadder],
         [],
-        otherLadder.id
+        {globalMatchCount: 0, ladderWeightEpoch: 0}
       );
       expect(played?.ladderId).toBe(otherLadder.id);
     } finally {
@@ -3314,28 +3315,85 @@ describe('Coordinator', () => {
     }
   });
 
-  test('playNextScheduledMatch pauses instead of falling back when pinned ladder is unschedulable',
+  test('playNextScheduledMatch pauses when 100%-weighted ladder is unschedulable',
     async () => {
-      const h = createMockCoordHarness('pinned-unschedulable');
+      const h = createMockCoordHarness('weighted-100-unschedulable');
       try {
         installLocalAgent(h, {versionId: 30, agentId: 1, slug: 'foul-play', version: '3.0.0'});
         installLocalAgent(h, {versionId: 25, agentId: 2, slug: 'pokechamp', version: '1.0.0'});
-        const emptyPinned: coordinator.LadderSnapshot = {
+        const emptyWeighted: coordinator.LadderSnapshot = {
           ...h.ladderSnap,
           id: 'gen9ou20261109',
           slot: 'sv',
+          matchmakingWeight: 100,
           entries: [],
         };
         const played = await h.coord.playNextScheduledMatch(
-          [h.ladderSnap, emptyPinned],
+          [h.ladderSnap, emptyWeighted],
           [],
-          emptyPinned.id
+          {globalMatchCount: 0, ladderWeightEpoch: 0}
         );
         expect(played).toBeUndefined();
       } finally {
         h.stateDb.close();
       }
     });
+
+  test('playNextScheduledMatch skips 0%-paused ladders in favor of normal pool', async () => {
+    const h = createMockCoordHarness('weighted-0-paused');
+    const origRunDesc = Object.getOwnPropertyDescriptor(
+      arbiter.TimeSlicedArenaGame.prototype,
+      'run'
+    )!;
+    const fakeResult: arbiter.ArenaGameResult = {
+      outcome: 'W',
+      winner: 'p1',
+      turns: 2,
+      endReason: 'win',
+      omniscientLog: '|turn|1\n|win|Agent A\n',
+      p1: {
+        bankSeconds: 50,
+        peakRam: 128,
+        initMillis: 50,
+        lastTurnMillis: 10,
+        meanTurnMillis: 10,
+      },
+      p2: {
+        bankSeconds: 50,
+        peakRam: 64,
+        initMillis: 40,
+        lastTurnMillis: 10,
+        meanTurnMillis: 10,
+      },
+    };
+    Object.defineProperty(arbiter.TimeSlicedArenaGame.prototype, 'run', {
+      configurable: true,
+      writable: true,
+      value() { return Promise.resolve(fakeResult); },
+    });
+    try {
+      installLocalAgent(h, {versionId: 30, agentId: 1, slug: 'foul-play', version: '3.0.0'});
+      installLocalAgent(h, {versionId: 25, agentId: 2, slug: 'pokechamp', version: '1.0.0'});
+      const pausedLadder: coordinator.LadderSnapshot = {
+        ...h.ladderSnap,
+        matchmakingWeight: 0,
+      };
+      const activeLadder: coordinator.LadderSnapshot = {
+        ...h.ladderSnap,
+        id: 'gen9ou20261109',
+        slot: 'sv',
+      };
+      const played = await h.coord.playNextScheduledMatch(
+        [pausedLadder, activeLadder],
+        [],
+        {globalMatchCount: 0, ladderWeightEpoch: 0}
+      );
+      expect(played?.ladderId).toBe(activeLadder.id);
+    } finally {
+      Object.defineProperty(arbiter.TimeSlicedArenaGame.prototype, 'run', origRunDesc);
+      h.stateDb.close();
+    }
+  });
 
   test('swapWinHistory flips multi-metric telemetry across Game 2 seats', () => {
     expect(coordinator.swapWinHistory([

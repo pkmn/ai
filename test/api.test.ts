@@ -2117,17 +2117,45 @@ describe('pkmn CLI commands', () => {
     expect(db.getLadder('gen1ou20261109')!.status).toBe('archived');
   });
 
-  test('pin-ladder sets then displays the active matchmaking pin', async () => {
-    await runPkmnCli(['pin-ladder', 'gen1ou20261109'], {db, now: 1_760_000_550, log});
-    expect(db.getPinnedLadderId()).toBe('gen1ou20261109');
-    await runPkmnCli(['pin-ladder'], {db, now: 1_760_000_555, log});
-    expect(logs[logs.length - 1]).toContain('gen1ou20261109');
+  test('weight-ladder sets then displays ladder shares', async () => {
+    await runPkmnCli(['weight-ladder', 'gen1ou20261109', '50'], {db, now: 1_760_000_550, log});
+    expect(db.getLadderWeights()).toEqual({gen1ou20261109: 50});
+    await runPkmnCli(['weight-ladder'], {db, now: 1_760_000_555, log});
+    expect(logs.join('\n')).toContain('gen1ou20261109');
+    expect(logs.join('\n')).toContain('50%');
   });
 
-  test('pin-ladder none clears the matchmaking pin', async () => {
-    db.setPinnedLadderId('gen1ou20261109', 1_760_000_550);
-    await runPkmnCli(['pin-ladder', 'none'], {db, now: 1_760_000_560, log});
-    expect(db.getPinnedLadderId()).toBeUndefined();
+  test('weight-ladder clear removes all ladder shares', async () => {
+    db.setLadderWeights({gen1ou20261109: 100}, 1_760_000_550);
+    await runPkmnCli(['weight-ladder', 'clear'], {db, now: 1_760_000_560, log});
+    expect(db.getLadderWeights()).toEqual({});
+  });
+
+  test('weight-agent sets then clears per-ladder entrant shares', async () => {
+    const active = db.getLeaderboardEntries('gen1ou20261109').filter(
+      e => e.role === 'champion' || e.role === 'challenger'
+    );
+    expect(active.length).toBeGreaterThanOrEqual(2);
+    const [e0, e1] = active;
+
+    await runPkmnCli(
+      [
+        'weight-agent',
+        'rby',
+        `${e0.agentSlug}@${e0.version}`,
+        '70',
+        `${e1.agentSlug}@${e1.version}`,
+        '30',
+      ],
+      {db, now: 1_760_000_550, log}
+    );
+    expect(db.getLadderAgentWeights('gen1ou20261109')).toEqual({
+      [e0.versionId]: 70,
+      [e1.versionId]: 30,
+    });
+
+    await runPkmnCli(['weight-agent', 'rby', 'clear'], {db, now: 1_760_000_560, log});
+    expect(db.getLadderAgentWeights('gen1ou20261109')).toEqual({});
   });
 
   test('session mints valid cookie bound to developer numeric GitHub ID', async () => {
@@ -2518,15 +2546,22 @@ describe('Arena binary archive uploads', () => {
     expect(snap.archivedPoolsLadders).toEqual(['gen9championsvgc2026regmc']);
   });
 
-  test('exposes pinnedLadderId on GET /api/arena/ladders', async () => {
+  test('exposes ladder matchmaking weights on GET /api/arena/ladders', async () => {
     const client = new arena.Client({serverUrl: srv.baseUrl, arenaSecret: ARENA_SECRET});
-    expect((await client.getPlayableLadders()).pinnedLadderId).toBeUndefined();
+    const before = await client.getPlayableLadders();
+    expect(before.ladders.find(l => l.id === 'gen9championsvgc2026regmc')?.matchmakingWeight)
+      .toBeUndefined();
 
-    db.setPinnedLadderId('gen9championsvgc2026regmc', 1_700_000_750);
-    expect((await client.getPlayableLadders()).pinnedLadderId).toBe('gen9championsvgc2026regmc');
+    db.setLadderWeights({gen9championsvgc2026regmc: 50}, 1_700_000_750);
+    const weighted = await client.getPlayableLadders();
+    expect(weighted.ladders.find(l => l.id === 'gen9championsvgc2026regmc')?.matchmakingWeight)
+      .toBe(50);
+    expect(weighted.ladderWeightEpoch).toBe(weighted.globalMatchCount);
 
-    db.setPinnedLadderId(undefined, 1_700_000_760);
-    expect((await client.getPlayableLadders()).pinnedLadderId).toBeUndefined();
+    db.clearLadderWeights(1_700_000_760);
+    const cleared = await client.getPlayableLadders();
+    expect(cleared.ladders.find(l => l.id === 'gen9championsvgc2026regmc')?.matchmakingWeight)
+      .toBeUndefined();
   });
 
   test('accepts PUT /api/arena/ladders/:id/archive on active random ladders', async () => {
@@ -6101,10 +6136,10 @@ describe('buildMatchmakingSnapshot', () => {
     }
   });
 
-  test('keeps pinnedLadderId and leaves nextGlobalLadderId unset when pinned is unplayable', () => {
+  test('leaves nextGlobalLadderId unset when 100%-weighted ladder is unplayable', () => {
     const {db, rby, versions} = seedThreeEntrantLadder('active');
     try {
-      db.setPinnedLadderId(rby.id, 1050);
+      db.setLadderWeights({[rby.id]: 100}, 1050);
       const snap = arena.buildMatchmakingSnapshot(db, {
         scheduler: {
           globalMatchCount: 4,
@@ -6114,7 +6149,7 @@ describe('buildMatchmakingSnapshot', () => {
         },
       });
       expect(snap.playableLadders).toEqual([]);
-      expect(snap.pinnedLadderId).toBe(rby.id);
+      expect(snap.configuredLadderWeightTotal).toBe(100);
       expect(snap.nextGlobalLadderId).toBeUndefined();
     } finally {
       db.close();

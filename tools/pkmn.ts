@@ -41,7 +41,8 @@ const USAGE = [
   '  retire <ladder_id> <agent-slug> <version>',
   '  refund-cooldown <agent-slug> [rby|adv|sv|rand|vgc|smoke]',
   '  set-smoke-cadence <per-cycle> [--every <cycles>]',
-  '  pin-ladder [ladder_id|slot|none]',
+  '  weight-ladder [ladder_id|slot <0..100|auto> ... | clear]',
+  '  weight-agent <ladder_id|slot> [<slug>@<version> <0..100|auto> ... | clear]',
   '  set-ladders <agent-slug> <slot...|all|none>',
   '  set-anchor <ladder_id> <agent-slug> <version>',
   '  set-ladder-status <ladder_id> <upcoming|active|settling|archived>',
@@ -82,7 +83,8 @@ const ALLOWED_FLAGS_BY_CMD: Record<string, ReadonlySet<string>> = {
   retire: new Set(),
   'refund-cooldown': new Set(),
   'set-smoke-cadence': new Set(['every']),
-  'pin-ladder': new Set(),
+  'weight-ladder': new Set(),
+  'weight-agent': new Set(),
   'set-ladders': new Set(),
   'set-anchor': new Set(),
   'set-ladder-status': new Set(),
@@ -580,33 +582,98 @@ export async function runPkmnCli(argv: string[], options: Options = {}): Promise
         }
         return;
       }
-      case 'pin-ladder': {
-        const [rawTarget] = positional.slice(1);
-        if (positional.length > 2) {
-          throw new Error('Usage: pkmn pin-ladder [ladder_id|slot|none]');
-        }
-        if (!rawTarget) {
-          const current = database.getPinnedLadderId();
-          if (!current) {
-            log('No ladder pinned (normal cross-ladder matchmaking)');
-          } else {
-            const ladder = database.getLadder(current);
-            log(
-              ladder
-                ? `Pinned ladder: ${ladder.id} (${ladder.name}, status=${ladder.status})`
-                : `Pinned ladder: ${current}`
-            );
+      case 'weight-ladder': {
+        const resolveLadder = (raw: string): db.LadderRow => {
+          const clean = raw.trim();
+          let target = database.getLadder(clean);
+          if (!target) {
+            const lower = clean.toLowerCase();
+            const bySlot = database
+              .getPlayableLadders()
+              .filter(l => l.slot.toLowerCase() === lower);
+            if (bySlot.length === 1) {
+              target = bySlot[0];
+            } else if (bySlot.length > 1) {
+              throw new Error(
+                `Ambiguous slot "${raw}" (${bySlot.map(l => l.id).join(', ')}); ` +
+                'specify an exact ladder_id.'
+              );
+            }
           }
+          if (!target) throw new Error(`Ladder "${raw}" not found`);
+          return target;
+        };
+        const parseLadderWeight = (raw: string): number | null => {
+          const lower = raw.trim().toLowerCase();
+          if (lower === 'auto' || lower === 'none' || lower === 'clear' || lower === 'off') {
+            return null;
+          }
+          const stripped = lower.endsWith('%') ? lower.slice(0, -1) : lower;
+          if (!/^\d+$/.test(stripped)) {
+            throw new Error(`Invalid weight "${raw}" (expected integer 0..100 or auto)`);
+          }
+          const n = parseInt(stripped, 10);
+          if (n < 0 || n > 100) {
+            throw new Error(`Invalid weight "${raw}" (expected integer 0..100 or auto)`);
+          }
+          return n;
+        };
+        const printLadderWeights = () => {
+          const weights = database.getLadderWeights();
+          const ids = Object.keys(weights);
+          if (ids.length === 0) {
+            log('No ladder weights set (normal cross-ladder matchmaking)');
+            return;
+          }
+          let total = 0;
+          for (const id of ids) {
+            const w = weights[id];
+            total += w;
+            const l = database.getLadder(id);
+            const label = l ? `${l.id} (${l.name}, status=${l.status})` : id;
+            log(`  ${label}: ${w === 0 ? '0% (paused)' : `${w}%`}`);
+          }
+          log(`Normal pool: ${Math.max(0, 100 - total)}%`);
+        };
+
+        const args = positional.slice(1);
+        if (args.length === 0) {
+          printLadderWeights();
           return;
         }
-        const lower = rawTarget.trim().toLowerCase();
-        if (lower === 'none' || lower === 'clear' || lower === 'off') {
-          database.setPinnedLadderId(undefined, now);
-          log('Cleared matchmaking ladder pin');
-          return;
+        if (args.length === 1) {
+          const lower = args[0].trim().toLowerCase();
+          if (lower === 'clear' || lower === 'none' || lower === 'reset' || lower === 'off') {
+            database.clearLadderWeights(now);
+            log('Cleared all matchmaking ladder weights');
+            return;
+          }
+          throw new Error('Usage: pkmn weight-ladder [ladder_id|slot <0..100|auto> ... | clear]');
         }
-        let target = database.getLadder(rawTarget.trim());
+        if (args.length % 2 !== 0) {
+          throw new Error('Usage: pkmn weight-ladder [ladder_id|slot <0..100|auto> ... | clear]');
+        }
+        const patch: Record<string, number | null> = {};
+        for (let i = 0; i < args.length; i += 2) {
+          const target = resolveLadder(args[i]);
+          patch[target.id] = parseLadderWeight(args[i + 1]);
+        }
+        database.setLadderWeights(patch, now);
+        log('Updated matchmaking ladder weights:');
+        printLadderWeights();
+        return;
+      }
+      case 'weight-agent': {
+        const args = positional.slice(1);
+        if (args.length === 0) {
+          throw new Error(
+            'Usage: pkmn weight-agent <ladder_id|slot> [<slug>@<version> <0..100|auto> ... | clear]'
+          );
+        }
+        const rawLadder = args[0].trim();
+        let target = database.getLadder(rawLadder);
         if (!target) {
+          const lower = rawLadder.toLowerCase();
           const bySlot = database
             .getPlayableLadders()
             .filter(l => l.slot.toLowerCase() === lower);
@@ -614,16 +681,85 @@ export async function runPkmnCli(argv: string[], options: Options = {}): Promise
             target = bySlot[0];
           } else if (bySlot.length > 1) {
             throw new Error(
-              `Ambiguous slot "${rawTarget}" (${bySlot.map(l => l.id).join(', ')}); ` +
+              `Ambiguous slot "${rawLadder}" (${bySlot.map(l => l.id).join(', ')}); ` +
               'specify an exact ladder_id.'
             );
           }
         }
-        if (!target) {
-          throw new Error(`Ladder "${rawTarget}" not found`);
+        if (!target) throw new Error(`Ladder "${rawLadder}" not found`);
+
+        const printAgentWeights = () => {
+          const weights = database.getLadderAgentWeights(target.id);
+          const entries = database.getLeaderboardEntries(target.id);
+          const byVersionId = new Map(entries.map(e => [e.versionId, e]));
+          const ids = Object.keys(weights).map(Number);
+          if (ids.length === 0) {
+            log(`No entrant weights set on ${target.id} (normal ladder matchmaking)`);
+            return;
+          }
+          let total = 0;
+          for (const vid of ids) {
+            const w = weights[vid];
+            total += w;
+            const e = byVersionId.get(vid);
+            const label = e ? `${e.agentSlug}@${e.version} (${e.agentName})` : `versionId=${vid}`;
+            log(`  ${label}: ${w === 0 ? '0% (paused)' : `${w}%`}`);
+          }
+          log(`Normal pool on ${target.id}: ${Math.max(0, 100 - total)}%`);
+        };
+
+        const rest = args.slice(1);
+        if (rest.length === 0) {
+          printAgentWeights();
+          return;
         }
-        database.setPinnedLadderId(target.id, now);
-        log(`Pinned matchmaking to ${target.id} (${target.name}, status=${target.status})`);
+        if (rest.length === 1) {
+          const lower = rest[0].trim().toLowerCase();
+          if (lower === 'clear' || lower === 'none' || lower === 'reset' || lower === 'off') {
+            database.clearLadderAgentWeights(target.id);
+            log(`Cleared all entrant weights on ${target.id}`);
+            return;
+          }
+          throw new Error(
+            'Usage: pkmn weight-agent <ladder_id|slot> [<slug>@<version> <0..100|auto> ... | clear]'
+          );
+        }
+        if (rest.length % 2 !== 0) {
+          throw new Error(
+            'Usage: pkmn weight-agent <ladder_id|slot> [<slug>@<version> <0..100|auto> ... | clear]'
+          );
+        }
+        const patch: Record<number, number | null> = {};
+        for (let i = 0; i < rest.length; i += 2) {
+          const spec = rest[i].trim();
+          const atIdx = spec.lastIndexOf('@');
+          if (atIdx <= 0 || atIdx === spec.length - 1) {
+            throw new Error(`Invalid entrant "${spec}" (expected <agent-slug>@<version>)`);
+          }
+          const slug = spec.slice(0, atIdx);
+          const version = spec.slice(atIdx + 1);
+          const ver = database.getVersionBySlugAndLabel(slug, version);
+          if (!ver) {
+            throw new Error(`Unknown agent version "${spec}"`);
+          }
+          const rawW = rest[i + 1].trim().toLowerCase();
+          if (rawW === 'auto' || rawW === 'none' || rawW === 'clear' || rawW === 'off') {
+            patch[ver.id] = null;
+          } else {
+            const stripped = rawW.endsWith('%') ? rawW.slice(0, -1) : rawW;
+            if (!/^\d+$/.test(stripped)) {
+              throw new Error(`Invalid weight "${rest[i + 1]}" (expected integer 0..100 or auto)`);
+            }
+            const n = parseInt(stripped, 10);
+            if (n < 0 || n > 100) {
+              throw new Error(`Invalid weight "${rest[i + 1]}" (expected integer 0..100 or auto)`);
+            }
+            patch[ver.id] = n;
+          }
+        }
+        database.setLadderAgentWeights(target.id, patch);
+        log(`Updated entrant weights on ${target.id}:`);
+        printAgentWeights();
         return;
       }
       case 'set-ladders': {

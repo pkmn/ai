@@ -2247,7 +2247,7 @@ export class Coordinator {
   async playNextScheduledMatch(
     ladders: readonly LadderSnapshot[],
     quarantinedVersionIds: readonly number[] = [],
-    pinnedLadderId?: string
+    scheduleOpts: {globalMatchCount?: number; ladderWeightEpoch?: number} = {}
   ): Promise<{matchId: string; ladderId: string; archivedLadder: boolean} | undefined> {
     const currentSettlingPools = new Set<string>();
     for (const ladder of ladders) {
@@ -2339,16 +2339,40 @@ export class Coordinator {
       if (state) candidates.push({ladder, entries: ladder.entries, state});
     }
 
-    const schedulable = pinnedLadderId
-      ? candidates.filter(c => c.ladder.id === pinnedLadderId)
-      : candidates;
+    const liveLadders = ladders.filter(l => l.status === 'active' || l.status === 'settling');
+    const configuredLadderWeightTotal = liveLadders.reduce(
+      (sum, l) => sum + (l.matchmakingWeight ?? 0),
+      0
+    );
+    const hasAnyLadderWeight =
+      configuredLadderWeightTotal > 0 ||
+      liveLadders.some(l => l.matchmakingWeight !== undefined);
+    const schedulable = candidates.filter(c => c.ladder.matchmakingWeight !== 0);
     if (schedulable.length === 0) return undefined;
 
+    const schedule = ratings.resolveCrossLadderSchedule(
+      schedulable.map(c => c.state),
+      {configuredLadderWeightTotal, hasAnyLadderWeight}
+    );
+    if (schedule.hasWeights && schedule.weightedBuckets.length === 0) return undefined;
+
     const globalSeq = this.stateDb.getGlobalMatchCount();
+    const ladderWeightEpoch = scheduleOpts.ladderWeightEpoch ?? 0;
+    const ladderWeightStep = scheduleOpts.globalMatchCount !== undefined
+      ? Math.max(0, scheduleOpts.globalMatchCount - ladderWeightEpoch)
+      : Math.max(0, globalSeq - ladderWeightEpoch);
     const choice = ratings.selectNextArenaMatch(
       schedulable.map(c => c.state),
       globalSeq,
-      ratings.MATCHMAKING_EXPLOIT
+      ratings.MATCHMAKING_EXPLOIT,
+      ratings.MATCHMAKING_AGING_RATE,
+      ratings.MATCHMAKING_MAX_WAIT_CYCLES,
+      {
+        ladderWeightEpoch,
+        ladderWeightStep,
+        configuredLadderWeightTotal,
+        hasAnyLadderWeight,
+      }
     );
 
     const chosen = schedulable.find(c => c.ladder.id === choice.ladderId)!;

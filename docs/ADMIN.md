@@ -43,7 +43,8 @@ concurrent use alongside `pkmn.ai-server`, which auto-invalidates its ETag cache
 | `retire <ladder_id> <slug> <ver>` | Retire an active non-anchor version on `<ladder_id>` without revoking qualification. |
 | `refund-cooldown <slug> [slot\|smoke]` | Clear a specific ladder's 14-day cooldown, the 24h failed smoke budget (`smoke`), or all waivers on `<slug>`. |
 | `set-smoke-cadence <n> [--every <k>]` | Set max ladder smoke tests per coordinator cycle (`0` pauses) and cycle interval `k` (default `1`). |
-| `pin-ladder [ladder_id\|slot\|none]` | Pin matchmaking exclusively to one active/settling ladder (or clear pin). |
+| `weight-ladder [ladder_id\|slot <0..100\|auto> ... \| clear]` | Assign target match shares (`0` pauses, `100` focuses exclusively, sum ≤ `100%`) across active/settling ladders. |
+| `weight-agent <ladder_id\|slot> [<slug>@<ver> <0..100\|auto> ... \| clear]` | Assign featured-match shares (`0` pauses on that ladder, `1..100%` reserved floor, sum ≤ `100%`) to active versions on a single ladder. |
 | `set-anchor <ladder_id> <slug> <ver>` | Pin `<slug>@<ver>` to `1500` Elo on `<ladder_id>`, waive its owner's cooldown on that slot, and recompute ratings. |
 | `set-ladder-status <ladder_id> <status>` | Set `<ladder_id>` to `upcoming`, `active`, `settling`, or `archived`. |
 | `replay-ratings [ladder_id]` | Rebuild derived ratings, ranks, peaks, Top-K reigns, LOS, and 4-hourly snapshots chronologically. |
@@ -119,7 +120,7 @@ Discord/Smogon standing, inline
 per-ladder qualification toggles, cooldowns, `/info` telemetry status dots, CPU/fault/protocol-error
 aggregates, inline expandable diagnostic smoke-run replays with `STDERR`/`log` downloads, recent
 `pkmn/wiki` git edits (linking to page, revision, and diff for moderation), plus direct actions
-(pin/unpin matchmaking to a single active or settling ladder, archive a settling ladder, activate
+(assign percentage matchmaking shares across active/settling ladders or per-ladder active versions, archive a settling ladder, activate
 an upcoming ladder once its slot has no live predecessor, refund cooldown, disable/re-enable the
 3/24h failed/discarded diagnostic rate limit per project, discard a staged version, wipe an
 unplayed version from the DB and runner archives, wipe saved competitor pool teams on an upcoming
@@ -230,8 +231,9 @@ stages the successor as `upcoming` under the same URL slot. While provisional en
 active entries are ranked, the ladder indicates **Settled** and lifts the ranked-vs-ranked guard so
 close top races can play out until an admin explicitly archives it (`set-ladder-status <old_id>
 archived` or `/admin`) and activates the successor (`set-ladder-status <new_id> active` or `/admin`).
-Use `pkmn pin-ladder <id>` (or `/admin`) to force matchmaking exclusively onto a single active or
-settling ladder (auto-clears on archive). Commit the updated `config/ladders.yml` and deploy.
+Use `pkmn weight-ladder <id> 100` (or `/admin`) to focus matchmaking exclusively onto a single active or
+settling ladder (or assign partial shares such as `pkmn weight-ladder vgc 50`, `0` to pause a single ladder,
+and `pkmn weight-agent <id> <slug>@<ver> 70 ...` for per-ladder version floors; weights auto-clear on archive/retirement/quarantine). Commit the updated `config/ladders.yml` and deploy.
 
 ### Replaying Ladder Ratings
 
