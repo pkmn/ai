@@ -3654,6 +3654,48 @@ describe('/admin dashboard & API', () => {
     expect(db.getLadderAgentWeights(rby.id)).toEqual({});
   });
 
+  test('renders unavailable weighted entrants with (off) in /admin Entrant shares', async () => {
+    const rby = db.getCurrentLadders().find(l => l.slot === 'rby')!;
+    const a1 = db.getAgentBySlug('0-error')!;
+    const a2 = db.getAgentBySlug('foul-play')!;
+    db.setAgentLadders(a1.id, ['rby'], now - 20);
+    db.setAgentLadders(a2.id, ['rby'], now - 20);
+    const v1 = db.createSubmission({
+      agentId: a1.id,
+      version: '9.3.0',
+      package: 'bundle',
+      url: 'https://example.com/a1.tar.zst',
+      sha256: '3'.repeat(64),
+      ladderIds: [rby.id],
+      now: now - 15,
+    });
+    const v2 = db.createSubmission({
+      agentId: a2.id,
+      version: '9.4.0',
+      package: 'bundle',
+      url: 'https://example.com/a2.tar.zst',
+      sha256: '4'.repeat(64),
+      ladderIds: [rby.id],
+      now: now - 14,
+    });
+    db.applySubmissionStatus({versionId: v1.id, smokeStatus: 'passed', now: now - 10});
+    db.applySubmissionStatus({versionId: v2.id, smokeStatus: 'passed', now: now - 9});
+    db.setLadderAgentWeights(rby.id, {[v1.id]: 60});
+    arenaHandle.setSchedulerSnapshot({
+      globalMatchCount: 2,
+      lastMatchByLadder: {[rby.id]: 1},
+      hotVersionIds: [v2.id],
+      unavailableVersionIds: [v1.id],
+    });
+
+    const html = await (await fetch(`${baseUrl}/admin/`, {
+      headers: {Cookie: cookieFor('scheibo')},
+    })).text();
+    expect(html).toContain(`data-agent-weight-input="${v1.id}"`);
+    expect(html).toContain('(off)');
+    expect(html).toContain(`data-agent-weights-clear="${rby.id}"`);
+  });
+
   test('rejects invalid payloads and conflicting transitions on /api/admin/ladders/*', async () => {
     const adminHeaders = {Cookie: cookieFor('scheibo'), 'Content-Type': 'application/json'};
     const rby = db.getCurrentLadders().find(l => l.slot === 'rby')!;

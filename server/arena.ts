@@ -1673,6 +1673,7 @@ export interface MatchmakingAgentData {
   hot: boolean;
   playable: boolean;
   pausedByWeight?: boolean;
+  unavailable?: boolean;
   ranked: boolean;
   matchmakingWeight?: number;
 }
@@ -1821,6 +1822,7 @@ export function buildMatchmakingSnapshot(
         hot,
         playable,
         ...(pausedByWeight ? {pausedByWeight: true} : {}),
+        ...(roleActive && inRoster && !available ? {unavailable: true} : {}),
         ranked: isEntryRanked(e),
         ...(e.matchmakingWeight !== undefined ? {matchmakingWeight: e.matchmakingWeight} : {}),
       };

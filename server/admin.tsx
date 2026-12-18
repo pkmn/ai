@@ -123,6 +123,7 @@ export interface AdminLadderEntrantWeight {
   matches: number;
   href?: string;
   matchmakingWeight?: number;
+  unavailable?: boolean;
 }
 
 export interface AdminLadderItem {
@@ -1628,7 +1629,9 @@ function collectAdminLadders(
     } : undefined;
     const entrants: AdminLadderEntrantWeight[] | undefined = ml
       ? ml.agents
-        .filter(a => a.playable || a.pausedByWeight)
+        .filter(
+          a => a.playable || a.pausedByWeight || a.unavailable || a.matchmakingWeight !== undefined
+        )
         .map(a => ({
           versionId: a.versionId,
           name: a.name,
@@ -1638,6 +1641,7 @@ function collectAdminLadders(
           matches: a.matches,
           ...(a.href ? {href: a.href} : {}),
           ...(a.matchmakingWeight !== undefined ? {matchmakingWeight: a.matchmakingWeight} : {}),
+          ...(a.unavailable ? {unavailable: true} : {}),
         }))
         .sort((a, b) =>
           (b.matchmakingWeight ?? -1) - (a.matchmakingWeight ?? -1) ||
@@ -2208,7 +2212,7 @@ function renderLadderRows(
                     })()}
                   </span>
                 </div>
-                {canWeight && entrants && entrants.length >= 2 && (
+                {canWeight && entrants && (entrants.length >= 2 || hasEntrantWeights) && (
                   <div className='ladder-weights-slot' data-agent-weights-ladder={ladder.id}>
                     <details className='ladder-weights-disclosure' open={hasEntrantWeights}>
                       <summary>
@@ -2244,7 +2248,11 @@ function renderLadderRows(
                           </thead>
                           <tbody>
                             {entrants.map(e => (
-                              <tr className={e.matchmakingWeight === 0 ? 'secondary' : undefined}>
+                              <tr
+                                className={e.matchmakingWeight === 0 || e.unavailable
+                                  ? 'secondary'
+                                  : undefined}
+                              >
                                 <td>
                                   {e.href ? (
                                     <a href={e.href} className='subtle'>
@@ -2258,6 +2266,17 @@ function renderLadderRows(
                                       : e.name
                                   )}{' '}
                                   <code className='muted'>{e.version}</code>
+                                  {e.unavailable && (
+                                    <>
+                                      {' '}
+                                      <span
+                                        className='muted'
+                                        title='Temporarily unavailable on runner'
+                                      >
+                                        (off)
+                                      </span>
+                                    </>
+                                  )}
                                 </td>
                                 <td className='num'>
                                   {Math.round(e.elo)}{' '}
