@@ -9629,7 +9629,7 @@ describe('context-aware profile ladder deep links', () => {
     });
   });
 
-  test('renders Share column with muted dashes for unweighted ladders in partial split', async () => {
+  test('renders Share column with muted dashes for unweighted ladders in split', async () => {
     await withRotatedSettlingLadder(async ({db: d, h: h2, rbyId}) => {
       seedSvPlayableEntrants(d, rbyId);
       d.setLadderWeights({[rbyId]: 50});

@@ -186,7 +186,12 @@ function renderSsrQueueRows(
 function renderQueueTable(
   steps: readonly ratings.ProjectedMatchStep[],
   laddersById: ReadonlyMap<string, arena.MatchmakingLadderSummary>,
-  opts: {hasCrossColumns: boolean; showCross: boolean; showAging?: boolean; weightedNormal?: boolean}
+  opts: {
+    hasCrossColumns: boolean;
+    showCross: boolean;
+    showAging?: boolean;
+    weightedNormal?: boolean;
+  }
 ): util.Child {
   const {hasCrossColumns, showCross, showAging = showCross, weightedNormal = false} = opts;
   return (
