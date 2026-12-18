@@ -1,3 +1,4 @@
+import * as arena from '../server/arena';
 import * as matchmaking from '../server/matchmaking';
 import * as ratings from '../server/ratings';
 import * as mmUi from '../static/ui/matchmaking';
@@ -2431,6 +2432,8 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
           name,
           status: 'active' as const,
           activeCount: M,
+          agentWeightEpoch: 0,
+          ladderMatchCount: pairs.reduce((s, p) => s + p.ww + p.wt + p.split + p.tl + p.ll, 0),
           anchorIndex,
           agents: [0, 1, 2, 3].map(idx => ({
             versionId: idx + 1,
@@ -2485,6 +2488,11 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
 
     const html = String(matchmaking.renderBattlesSection({
       globalMatchCount: 120,
+      ladderWeightEpoch: 0,
+      configuredLadderWeightTotal: 0,
+      hasAnyLadderWeight: false,
+      configuredNormalBudget: 100,
+      effectiveNormalWeight: 100,
       hasResidency: false,
       ladders: [rby.data, vgc.data, adv.data],
       playableLadders: [rby.data, vgc.data, adv.data],
@@ -2611,12 +2619,14 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
     );
   });
 
-  test('projectClientMatchmakingQueue restricts cross-ladder queue to pinnedLadderId', () => {
+  test('projectClientMatchmakingQueue restricts cross-ladder queue to 100%-weighted ladder', () => {
     const payload: mmUi.MatchmakingClientPayload = {
       page: 'battles',
       initialScope: 'all',
-      pinnedLadderId: 'vgc',
       globalMatchCount: 20,
+      ladderWeightEpoch: 20,
+      configuredLadderWeightTotal: 100,
+      hasAnyLadderWeight: true,
       hasResidency: false,
       exploit: ratings.MATCHMAKING_EXPLOIT,
       agingRate: ratings.MATCHMAKING_AGING_RATE,
@@ -2638,6 +2648,7 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
           name: 'VGC',
           lastMatchNumber: 20,
           anchorIndex: 0,
+          matchmakingWeight: 100,
           agents: [
             {name: 'Alpha', version: '1.0.0', hot: true, playable: true},
             {name: 'Gamma', version: '1.0.0', hot: true, playable: true},
@@ -2649,5 +2660,118 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
     const res = mmUi.projectClientMatchmakingQueue(payload, 'all', [], 4);
     expect(res.schedule).toHaveLength(4);
     expect(res.schedule.every(s => s.ladderId === 'vgc')).toBe(true);
+  });
+
+  test('selectWeightedBucket distributes 70/30 smoothly over a 10-step period', () => {
+    const buckets = [
+      {key: 'A:0', weight: 70, value: 'incin'},
+      {key: 'A:1', weight: 30, value: 'chimera'},
+    ];
+    const seq = Array.from(
+      {length: 10},
+      (_, step) => ratings.selectWeightedBucket(buckets, step)?.value
+    );
+    expect(seq.filter(v => v === 'incin')).toHaveLength(7);
+    expect(seq.filter(v => v === 'chimera')).toHaveLength(3);
+    // Smooth interleaving: Chimera never appears consecutively.
+    for (let i = 1; i < seq.length; i++) {
+      expect(seq[i] === 'chimera' && seq[i - 1] === 'chimera').toBe(false);
+    }
+  });
+
+  test('projectExpectedMatchQueue honors 50% ladder share with normal pool', () => {
+    const mkState = (id: string, weight?: number): ratings.LadderMatchState => ({
+      id,
+      activeAgentIndices: [0, 1],
+      agentIds: new Int32Array([1, 2]),
+      minAgents: 2,
+      theta: new Float64Array([0, 0]),
+      sigma: new Float64Array([0.5, 0.5]),
+      agentMatches: new Int32Array([5, 5]),
+      pairMatches: new Int32Array([0, 5, 5, 0]),
+      lastMatchNumber: 10,
+      ...(weight !== undefined ? {matchmakingWeight: weight} : {}),
+    });
+    const steps = ratings.projectExpectedMatchQueue(
+      [mkState('vgc', 50), mkState('rby'), mkState('rand', 0)],
+      10,
+      10,
+      ratings.MATCHMAKING_EXPLOIT,
+      ratings.MATCHMAKING_AGING_RATE,
+      ratings.MATCHMAKING_MAX_WAIT_CYCLES,
+      {ladderWeightEpoch: 10, configuredLadderWeightTotal: 50, hasAnyLadderWeight: true}
+    );
+    expect(steps.filter(s => s.ladderId === 'vgc')).toHaveLength(5);
+    expect(steps.filter(s => s.ladderId === 'rby')).toHaveLength(5);
+    expect(steps.filter(s => s.ladderId === 'rand')).toHaveLength(0);
+  });
+
+  test('projectExpectedMatchQueue enforces 70/30 per-ladder featured entrant floors', () => {
+    const M = 4;
+    const state: ratings.LadderMatchState = {
+      id: 'vgc',
+      activeAgentIndices: [0, 1, 2, 3],
+      agentIds: new Int32Array([1, 2, 3, 4]),
+      minAgents: 2,
+      theta: new Float64Array([0.2, 0.15, 0.05, 0]),
+      sigma: new Float64Array([0.4, 0.4, 0.4, 0.4]),
+      agentMatches: new Int32Array([10, 10, 10, 10]),
+      pairMatches: new Int32Array(M * M).fill(2),
+      lastMatchNumber: 0,
+      agentWeights: new Uint8Array([70, 30, 0, 0]),
+      agentWeightEpoch: 0,
+      ladderMatchCount: 0,
+    };
+    const steps = ratings.projectExpectedMatchQueue([state], 0, 10);
+    expect(steps).toHaveLength(10);
+    // Every match features at least one of agent 0 or 1; agent 0 features >= 7 and agent 1 >= 3.
+    const count0 = steps.filter(s => s.agentI === 0 || s.agentJ === 0).length;
+    const count1 = steps.filter(s => s.agentI === 1 || s.agentJ === 1).length;
+    const neither = steps.filter(
+      s => s.agentI !== 0 && s.agentJ !== 0 && s.agentI !== 1 && s.agentJ !== 1
+    ).length;
+    expect(count0).toBeGreaterThanOrEqual(7);
+    expect(count1).toBeGreaterThanOrEqual(3);
+    expect(neither).toBe(0);
+  });
+
+  test('selectNextArenaMatch falls back to normal when weighted agent is unavailable', () => {
+    const state: ratings.LadderMatchState = {
+      id: 'vgc',
+      activeAgentIndices: [1, 2],
+      agentIds: new Int32Array([1, 2, 3]),
+      minAgents: 2,
+      theta: new Float64Array([0.3, 0.1, 0]),
+      sigma: new Float64Array([0.5, 0.5, 0.5]),
+      agentMatches: new Int32Array([5, 5, 5]),
+      pairMatches: new Int32Array(9),
+      lastMatchNumber: 0,
+      // Agent 0 has 100% weight but is excluded from activeAgentIndices (broken cooldown).
+      agentWeights: new Uint8Array([100, 0, 0]),
+      agentWeightEpoch: 0,
+      ladderMatchCount: 0,
+    };
+    const choice = ratings.selectNextArenaMatch([state], 0);
+    expect(choice.ladderId).toBe('vgc');
+    expect([choice.agentI, choice.agentJ].sort()).toEqual([1, 2]);
+  });
+
+  test('buildLadderMatchState excludes 0%-paused active entrants from matchmaking pairs', () => {
+    const state = arena.buildLadderMatchState({
+      ladder: {id: 'vgc', status: 'active', min: 2},
+      entries: [
+        {
+          versionId: 1, agentId: 1, role: 'champion',
+          elo: 1700, se: 40, matches: 5, matchmakingWeight: 0,
+        },
+        {versionId: 2, agentId: 2, role: 'champion', elo: 1600, se: 40, matches: 5},
+        {versionId: 3, agentId: 3, role: 'champion', elo: 1500, se: 40, matches: 5},
+      ],
+      pairs: [],
+    });
+    expect(state).toBeDefined();
+    expect(state!.activeAgentIndices).toEqual([1, 2]);
+    const choice = ratings.selectNextArenaMatch([state!], 0);
+    expect([choice.agentI, choice.agentJ].sort()).toEqual([1, 2]);
   });
 });

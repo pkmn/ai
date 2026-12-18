@@ -135,6 +135,9 @@ interface SerializedLadderPayload {
   lastMatchNumber: number;
   anchorIndex: number;
   settling?: boolean;
+  matchmakingWeight?: number;
+  agentWeightEpoch?: number;
+  ladderMatchCount?: number;
   agents: Array<{
     name: string;
     version: string;
@@ -142,6 +145,7 @@ interface SerializedLadderPayload {
     hot: boolean;
     playable: boolean;
     ranked?: boolean;
+    matchmakingWeight?: number;
   }>;
   pairs: ratings.PairMatchCounts[];
 }
@@ -150,11 +154,13 @@ interface ClientPayload {
   page: 'battles' | 'ladder';
   initialScope: string;
   globalMatchCount: number;
+  ladderWeightEpoch?: number;
+  configuredLadderWeightTotal?: number;
+  hasAnyLadderWeight?: boolean;
   exploit: number;
   agingRate: number;
   maxWaitCycles: number;
   hasResidency: boolean;
-  pinnedLadderId?: string;
   ladders: SerializedLadderPayload[];
 }
 
@@ -166,6 +172,9 @@ function serializeLadder(l: arena.MatchmakingLadderSummary): SerializedLadderPay
     lastMatchNumber: l.aging.lastMatchNumber,
     anchorIndex: l.anchorIndex,
     ...(settling ? {settling: true} : {}),
+    ...(l.matchmakingWeight !== undefined ? {matchmakingWeight: l.matchmakingWeight} : {}),
+    ...(l.agentWeightEpoch ? {agentWeightEpoch: l.agentWeightEpoch} : {}),
+    ladderMatchCount: l.ladderMatchCount,
     agents: l.agents.map(a => ({
       name: a.name,
       version: a.version,
@@ -173,6 +182,7 @@ function serializeLadder(l: arena.MatchmakingLadderSummary): SerializedLadderPay
       hot: a.hot,
       playable: a.playable,
       ...(settling && a.ranked ? {ranked: true} : {}),
+      ...(a.matchmakingWeight !== undefined ? {matchmakingWeight: a.matchmakingWeight} : {}),
     })),
     pairs: l.pairs,
   };
@@ -194,8 +204,8 @@ function renderSsrQueueRows(
       row: {
         step: idx,
         ladderName: ladder.slot.toUpperCase(),
-        p1: {agent: a, preElo: a.elo},
-        p2: {agent: b, preElo: b.elo},
+        p1: {index: row.agentI, agent: a, preElo: a.elo},
+        p2: {index: row.agentJ, agent: b, preElo: b.elo},
         mode: 'E',
         breakdown: bd,
         score,
@@ -322,23 +332,25 @@ export function renderBattlesSection(
   const laddersById = new Map(playable.map(l => [l.id, l]));
   const slotLabelFor = (l: arena.MatchmakingLadderSummary): string => l.slot.toUpperCase();
 
-  const pinnedLadder = snapshot.pinnedLadderId
-    ? laddersById.get(snapshot.pinnedLadderId)
-    : undefined;
-  const showAging = showCross && !pinnedLadder;
+  const hasWeights = snapshot.hasAnyLadderWeight;
+  const hasNormalPool = !hasWeights || snapshot.effectiveNormalWeight > 0;
+  const showAging = showCross && hasNormalPool;
   const displayScoreFor = (l: arena.MatchmakingLadderSummary): number => {
     const tp = l.topPair;
     if (!tp) return 0;
-    return pinnedLadder
+    return !hasNormalPool || l.matchmakingWeight !== undefined
       ? tp.breakdown.score / Math.max(1e-9, tp.breakdown.aging)
       : tp.breakdown.score;
   };
   const sortedSummaries = playable.slice().sort((a, b) => {
-    if (pinnedLadder) {
-      if (a.id === pinnedLadder.id) return -1;
-      if (b.id === pinnedLadder.id) return 1;
-      return displayScoreFor(b) - displayScoreFor(a);
-    }
+    if (a.id === snapshot.nextGlobalLadderId) return -1;
+    if (b.id === snapshot.nextGlobalLadderId) return 1;
+    const pa = a.pausedByWeight ? 1 : 0;
+    const pb = b.pausedByWeight ? 1 : 0;
+    if (pa !== pb) return pa - pb;
+    const wa = a.matchmakingWeight ?? -1;
+    const wb = b.matchmakingWeight ?? -1;
+    if (wa !== wb) return wb - wa;
     const sa = a.aging.starved ? 1 : 0;
     const sb = b.aging.starved ? 1 : 0;
     if (sa !== sb) return sb - sa;
@@ -347,7 +359,7 @@ export function renderBattlesSection(
 
   const scopedLadder = matchedLadder;
   const queueStates = showCross
-    ? (pinnedLadder ? [pinnedLadder.matchState!] : playable.map(l => l.matchState!))
+    ? playable.map(l => l.matchState!)
     : [scopedLadder!.matchState!];
   const steps = ratings.projectExpectedMatchQueue(
     queueStates,
@@ -355,14 +367,21 @@ export function renderBattlesSection(
     QUEUE_STEPS,
     snapshot.exploit,
     snapshot.agingRate,
-    snapshot.maxWaitCycles
+    snapshot.maxWaitCycles,
+    showCross
+      ? {
+        ladderWeightEpoch: snapshot.ladderWeightEpoch,
+        configuredLadderWeightTotal: snapshot.configuredLadderWeightTotal,
+        hasAnyLadderWeight: snapshot.hasAnyLadderWeight,
+      }
+      : {}
   );
 
   const firstStep = steps[0];
   const firstLadder = firstStep ? laddersById.get(firstStep.ladderId) : undefined;
   const summaryNode: util.Child = firstStep && firstLadder ? (
     <>
-      {pinnedLadder && showCross ? 'Pinned: ' : 'Next: '}
+      {'Next: '}
       {showCross && <><strong>{slotLabelFor(firstLadder)}</strong>{' — '}</>}
       {renderMatchupInline(
         firstLadder.agents[firstStep.agentI],
@@ -375,11 +394,17 @@ export function renderBattlesSection(
     page: 'battles',
     initialScope: scope,
     globalMatchCount: snapshot.globalMatchCount,
+    ...(hasWeights
+      ? {
+        ladderWeightEpoch: snapshot.ladderWeightEpoch,
+        configuredLadderWeightTotal: snapshot.configuredLadderWeightTotal,
+        hasAnyLadderWeight: true,
+      }
+      : {}),
     exploit: snapshot.exploit,
     agingRate: snapshot.agingRate,
     maxWaitCycles: snapshot.maxWaitCycles,
     hasResidency: snapshot.hasResidency,
-    ...(pinnedLadder ? {pinnedLadderId: pinnedLadder.id} : {}),
     ladders: playable.map(serializeLadder),
   };
 
@@ -434,20 +459,28 @@ export function renderBattlesSection(
                   <th className='num' title='Eligible active entrants competing on this ladder'>
                     Active
                   </th>
-                  {!pinnedLadder && (
+                  {hasWeights && (
+                    <th
+                      className='num'
+                      title='Target share of arena matches (0% pauses, — shares the normal pool)'
+                    >
+                      Share
+                    </th>
+                  )}
+                  {hasNormalPool && (
                     <>
                       <th
                         className='num'
                         title={
-                          'Global matches since this ladder last played / starvation limit (4K); ' +
-                          'forced next at 4K'
+                          'Global matches since this ladder last played / starvation limit; ' +
+                          'forced next at limit'
                         }
                       >
                         Wait
                       </th>
                       <th
                         className='num col-age c-age'
-                        title='Cross-ladder aging multiplier: 1 + 0.50 × (wait / K)'
+                        title='Cross-ladder aging multiplier for normal-pool ladders'
                       >
                         A<span className='pf-full'>ging</span>
                       </th>
@@ -457,7 +490,7 @@ export function renderBattlesSection(
                   <th
                     className='num'
                     title={
-                      pinnedLadder
+                      !hasNormalPool
                         ? 'Top candidate priority score (Info × Focus × Repeat × Cache)'
                         : 'Top candidate effective priority score ' +
                           '(Info × Focus × Repeat × Aging × Cache)'
@@ -468,43 +501,67 @@ export function renderBattlesSection(
                 </tr>
               </thead>
               <tbody id='mm-cross-tbody'>
-                {sortedSummaries.map((l, idx) => {
-                  const pct = l.aging.maxWait > 0
+                {sortedSummaries.map(l => {
+                  const isNormal = l.matchmakingWeight === undefined && !l.pausedByWeight;
+                  const pct = isNormal && l.aging.maxWait > 0
                     ? Math.min(100, Math.round((l.aging.wait / l.aging.maxWait) * 100))
                     : 0;
                   const fillCls =
                     l.aging.starved || pct >= 80 ? 'danger' : pct >= 50 ? 'warn' : 'ok';
                   const tp = l.topPair;
-                  const isPinned = pinnedLadder?.id === l.id;
-                  const isPausedByPin = Boolean(pinnedLadder && !isPinned);
-                  const displayScore = tp
-                    ? (pinnedLadder
-                      ? tp.breakdown.score / Math.max(1e-9, tp.breakdown.aging)
-                      : tp.breakdown.score)
-                    : undefined;
+                  const isNextGlobal = l.id === snapshot.nextGlobalLadderId;
+                  const isPaused = Boolean(l.pausedByWeight);
+                  const displayScore = tp ? displayScoreFor(l) : undefined;
                   return (
-                    <tr className={isPausedByPin ? 'secondary' : undefined}>
+                    <tr className={isPaused ? 'secondary' : undefined}>
                       <td title={l.name}>
-                        {idx === 0 ? <strong>{slotLabelFor(l)}</strong> : slotLabelFor(l)}
+                        {isNextGlobal ? <strong>{slotLabelFor(l)}</strong> : slotLabelFor(l)}
                       </td>
                       <td className='num'>{l.activeCount}</td>
-                      {!pinnedLadder && (
-                        <>
-                          <td className='num'>
-                            <span className='mini-bar-wrap'>
-                              <span className='mini-bar'>
-                                <span
-                                  className={`mini-bar-fill ${fillCls}`}
-                                  style={`width:${pct}%`}
-                                />
+                      {hasWeights && (
+                        <td
+                          className='num'
+                          title={
+                            l.matchmakingWeight !== undefined
+                              ? (l.matchmakingWeight === 0
+                                ? 'Paused (0% of arena matches)'
+                                : `${l.matchmakingWeight}% of arena matches`)
+                              : (isPaused
+                                ? 'Paused (normal pool is 0%)'
+                                : `Normal pool (${snapshot.effectiveNormalWeight}% shared)`)
+                          }
+                        >
+                          {l.matchmakingWeight !== undefined
+                            ? (l.matchmakingWeight === 0
+                              ? <span className='muted'>0%</span>
+                              : <strong>{l.matchmakingWeight}%</strong>)
+                            : <span className='muted'>{isPaused ? '0%' : '—'}</span>}
+                        </td>
+                      )}
+                      {hasNormalPool && (
+                        isNormal ? (
+                          <>
+                            <td className='num'>
+                              <span className='mini-bar-wrap'>
+                                <span className='mini-bar'>
+                                  <span
+                                    className={`mini-bar-fill ${fillCls}`}
+                                    style={`width:${pct}%`}
+                                  />
+                                </span>
+                                <span className='mini-bar-val'>
+                                  {l.aging.wait}/{l.aging.maxWait}
+                                </span>
                               </span>
-                              <span className='mini-bar-val'>
-                                {l.aging.wait}/{l.aging.maxWait}
-                              </span>
-                            </span>
-                          </td>
-                          <td className='num col-age'>{l.aging.multiplier.toFixed(2)}×</td>
-                        </>
+                            </td>
+                            <td className='num col-age'>{l.aging.multiplier.toFixed(2)}×</td>
+                          </>
+                        ) : (
+                          <>
+                            <td className='num'><span className='muted'>—</span></td>
+                            <td className='num col-age'><span className='muted'>—</span></td>
+                          </>
+                        )
                       )}
                       <td>
                         {tp
@@ -513,7 +570,7 @@ export function renderBattlesSection(
                       </td>
                       <td className='num'>
                         {displayScore !== undefined
-                          ? (idx === 0
+                          ? (isNextGlobal
                             ? <strong>{formatMillinats(displayScore)}</strong>
                             : formatMillinats(displayScore))
                           : '—'}
@@ -567,6 +624,14 @@ export function renderLadderSection(
 
   const playableIndices = ladder.matchState.activeAgentIndices.slice().sort(
     (a, b) => ladder.agents[b].elo - ladder.agents[a].elo || a - b
+  );
+  const entrantIndices = ladder.agents
+    .map((a, idx) => (a.playable || a.pausedByWeight ? idx : -1))
+    .filter(idx => idx >= 0)
+    .sort((a, b) => ladder.agents[b].elo - ladder.agents[a].elo || a - b);
+
+  const hasAgentWeights = entrantIndices.some(
+    i => ladder.agents[i].matchmakingWeight !== undefined
   );
 
   const firstStep = queueSteps[0];
@@ -641,6 +706,14 @@ export function renderLadderSection(
                 >
                   F<span className='pf-full'>ocus</span>
                 </th>
+                {hasAgentWeights && (
+                  <th
+                    className='num'
+                    title='Reserved featured-match share on this ladder (0% pauses, — = normal)'
+                  >
+                    Share
+                  </th>
+                )}
                 <th
                   className='num'
                   title={
@@ -653,7 +726,7 @@ export function renderLadderSection(
                 <th
                   title={
                     `Projected appearances in the next ${ENTRANT_ROLLOUT_STEPS} matches on ` +
-                      `this ladder (share of ${ENTRANT_ROLLOUT_STEPS * 2} player slots)`
+                      'this ladder (% of matches)'
                   }
                 >
                   Next {ENTRANT_ROLLOUT_STEPS}
@@ -663,19 +736,24 @@ export function renderLadderSection(
             pager={{
               id: 'mm-entrants-pager',
               label: 'Entrants pagination',
-              total: playableIndices.length,
+              total: entrantIndices.length,
               singular: 'entrant',
               plural: 'entrants',
             }}
           >
-            {playableIndices.map((i, idx) => {
+            {entrantIndices.map((i, idx) => {
               const a = ladder.agents[i];
+              const isPaused = Boolean(a.pausedByWeight);
               const nextSlot = firstSeen[i];
               const added = addedCounts[i];
-              const sharePct = Math.round((added / (ENTRANT_ROLLOUT_STEPS * 2)) * 100);
+              const sharePct = Math.round((added / ENTRANT_ROLLOUT_STEPS) * 100);
               const pctWidth = Math.round((added / maxAdded) * 100);
+              const rowCls = [
+                idx >= util.TABLE_PAGE_SIZE ? 'hide' : '',
+                isPaused ? 'secondary' : '',
+              ].filter(Boolean).join(' ') || undefined;
               return (
-                <tr className={idx >= util.TABLE_PAGE_SIZE ? 'hide' : undefined}>
+                <tr className={rowCls}>
                   <td>{renderAgentCell(a, false, true)}</td>
                   <td className='num' data-elo={String(a.elo)} data-matches={String(a.matches)}>
                     <span className='elo-val'>{Math.round(a.elo)}</span>{' '}
@@ -683,11 +761,36 @@ export function renderLadderSection(
                   </td>
                   <td className='num'>{a.matches}</td>
                   <td className='num'>
-                    #{ladder.evaluation!.rank[i] + 1} / #{ladder.evaluation!.ucbRank[i] + 1}
+                    {isPaused
+                      ? <span className='muted'>—</span>
+                      : (
+                        `#${ladder.evaluation!.rank[i] + 1} / ` +
+                        `#${ladder.evaluation!.ucbRank[i] + 1}`
+                      )}
                   </td>
                   <td className='num col-focus'>
-                    {ladder.evaluation!.topWeight[i].toFixed(2)}×
+                    {isPaused
+                      ? <span className='muted'>—</span>
+                      : `${ladder.evaluation!.topWeight[i].toFixed(2)}×`}
                   </td>
+                  {hasAgentWeights && (
+                    <td
+                      className='num'
+                      title={
+                        a.matchmakingWeight === 0
+                          ? 'Paused on this ladder (0%)'
+                          : a.matchmakingWeight !== undefined
+                            ? `${a.matchmakingWeight}% reserved featured-match share`
+                            : 'Normal ladder matchmaking'
+                      }
+                    >
+                      {a.matchmakingWeight !== undefined
+                        ? (a.matchmakingWeight === 0
+                          ? <span className='muted'>0%</span>
+                          : <strong>{a.matchmakingWeight}%</strong>)
+                        : <span className='muted'>—</span>}
+                    </td>
+                  )}
                   <td className='num'>
                     {nextSlot === 1
                       ? <strong>1</strong>

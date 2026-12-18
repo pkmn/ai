@@ -24,10 +24,19 @@ const STEPS = 10;
 
   const renderQueue = () => {
     const showCross = data.page === 'battles' && scope === 'all';
-    const isPinned = Boolean(
-      data.pinnedLadderId && data.ladders.some(l => l.id === data.pinnedLadderId)
+    const crossSchedule = showCross
+      ? ratings.resolveCrossLadderSchedule(
+        data.ladders.filter(l => l.matchmakingWeight !== 0),
+        {
+          ladderWeightEpoch: data.ladderWeightEpoch ?? 0,
+          configuredLadderWeightTotal: data.configuredLadderWeightTotal,
+          hasAnyLadderWeight: data.hasAnyLadderWeight,
+        }
+      )
+      : undefined;
+    const showAging = showCross && (
+      !crossSchedule?.hasWeights || crossSchedule.effectiveNormalWeight > 0
     );
-    const showAging = showCross && !isPinned;
     const res = mm.projectClientMatchmakingQueue(data, scope, overrides, STEPS);
     const tbody = document.getElementById('mm-queue-tbody');
     if (!tbody) return;
@@ -53,7 +62,6 @@ const STEPS = 10;
       summaryEl.innerHTML = String(
         mm.renderMatchmakingSummary({
           showCross,
-          pinned: isPinned,
           ladderName: first.ladderName,
           agentA: first.p1.agent,
           agentB: first.p2.agent,

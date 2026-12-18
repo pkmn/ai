@@ -10,6 +10,7 @@ export interface SerializedMatchmakingAgent {
   hot: boolean;
   playable: boolean;
   ranked?: boolean;
+  matchmakingWeight?: number;
 }
 
 export interface SerializedMatchmakingLadder {
@@ -18,6 +19,9 @@ export interface SerializedMatchmakingLadder {
   lastMatchNumber: number;
   anchorIndex: number;
   settling?: boolean;
+  matchmakingWeight?: number;
+  agentWeightEpoch?: number;
+  ladderMatchCount?: number;
   agents: SerializedMatchmakingAgent[];
   pairs: ratings.PairMatchCounts[];
 }
@@ -26,11 +30,13 @@ export interface MatchmakingClientPayload {
   page: 'battles' | 'ladder';
   initialScope: string;
   globalMatchCount: number;
+  ladderWeightEpoch?: number;
+  configuredLadderWeightTotal?: number;
+  hasAnyLadderWeight?: boolean;
   exploit: number;
   agingRate: number;
   maxWaitCycles: number;
   hasResidency: boolean;
-  pinnedLadderId?: string;
   ladders: SerializedMatchmakingLadder[];
 }
 
@@ -81,14 +87,13 @@ export function renderMatchupInline(
 
 export function renderMatchmakingSummary(opts: {
   showCross: boolean;
-  pinned?: boolean;
   ladderName: string;
   agentA: MatchmakingAgentLabel;
   agentB: MatchmakingAgentLabel;
 }): Child {
   return (
     <>
-      {opts.pinned && opts.showCross ? 'Pinned: ' : 'Next: '}
+      {'Next: '}
       {opts.showCross && <><strong>{opts.ladderName}</strong>{' — '}</>}
       {renderMatchupInline(opts.agentA, opts.agentB)}
     </>
@@ -212,7 +217,18 @@ export function renderQueueRowPair(opts: {
         <td className='num col-info'>{fmt.formatMillinats(bd.info)}</td>
         <td className='num col-focus'>{bd.focus.toFixed(2)}×</td>
         <td className='num col-rep'>{bd.repeat.toFixed(2)}×</td>
-        {showAging && <td className='num col-age'>{bd.aging.toFixed(2)}×</td>}
+        {showAging && (
+          <td
+            className='num col-age'
+            title={bd.ladderWeight !== undefined
+              ? `Scheduled via ${bd.ladderWeight}% ladder weight`
+              : undefined}
+          >
+            {bd.ladderWeight !== undefined
+              ? <span className='muted'>—</span>
+              : `${bd.aging.toFixed(2)}×`}
+          </td>
+        )}
         <td className='num col-res'>{bd.residency.toFixed(2)}×</td>
         <td className='num'><strong>{fmt.formatMillinats(r.score)}</strong></td>
       </tr>
@@ -222,6 +238,18 @@ export function renderQueueRowPair(opts: {
       >
         <td colSpan={colSpan}>
           <div className='detail-kv'>
+            {bd.ladderWeight !== undefined && (
+              <span><span className='muted'>Share:</span> {bd.ladderWeight}%</span>
+            )}
+            {bd.featuredAgentWeight !== undefined && (
+              <span>
+                <span className='muted'>Featured:</span>{' '}
+                {bd.featuredAgentIndex === r.p1.index
+                  ? `${r.p1.agent.name} ${r.p1.agent.version}`
+                  : `${r.p2.agent.name} ${r.p2.agent.version}`}{' '}
+                ({bd.featuredAgentWeight}%)
+              </span>
+            )}
             <span><span className='muted'>H2H:</span> {bd.pairMatches}</span>
             <span><span className='muted'>ΔElo:</span> {diffElo}</span>
             <span>
@@ -340,6 +368,7 @@ export function buildClientProjectionEntry(opts: {
   const activeAgentIndices: number[] = [];
   const distinctNames = new Set<string>();
   const ranked = rankedAgents ? new Uint8Array(rankedAgents) : new Uint8Array(M);
+  let agentWeights: Uint8Array | undefined;
   for (let i = 0; i < M; i++) {
     if (spec.agents[i].playable) {
       activeAgentIndices.push(i);
@@ -347,6 +376,11 @@ export function buildClientProjectionEntry(opts: {
     }
     if (!rankedAgents && spec.settling && spec.agents[i].ranked) {
       ranked[i] = 1;
+    }
+    const w = spec.agents[i].matchmakingWeight;
+    if (w !== undefined && w > 0) {
+      if (!agentWeights) agentWeights = new Uint8Array(M);
+      agentWeights[i] = w;
     }
   }
   const sigma = new Float64Array(M);
@@ -371,6 +405,9 @@ export function buildClientProjectionEntry(opts: {
     residencyMultipliers,
     settling: spec.settling,
     rankedAgents: spec.settling ? ranked : undefined,
+    ...(spec.matchmakingWeight !== undefined ? {matchmakingWeight: spec.matchmakingWeight} : {}),
+    ...(agentWeights ? {agentWeights} : {}),
+    ...(spec.agentWeightEpoch !== undefined ? {agentWeightEpoch: spec.agentWeightEpoch} : {}),
   };
   return {
     entry: ratings.initExpectedProjectionEntry(state, exploit),
@@ -385,16 +422,25 @@ export function projectClientMatchmakingQueue(
   overrides: readonly QueueOutcomeMode[],
   steps = 10
 ): {schedule: QueueRowRenderItem[]; overrideCount: number} {
-  const pinnedSpec = data.pinnedLadderId
-    ? data.ladders.find(l => l.id === data.pinnedLadderId)
-    : undefined;
-  const selectedSpecs = activeScope === 'all'
-    ? (pinnedSpec ? [pinnedSpec] : data.ladders)
+  const showCross = data.page === 'battles' && activeScope === 'all';
+  const selectedSpecs = showCross
+    ? data.ladders.filter(l => l.matchmakingWeight !== 0)
     : data.ladders.filter(l => l.id === activeScope);
   if (selectedSpecs.length === 0) return {schedule: [], overrideCount: 0};
 
-  const showCross = data.page === 'battles' && activeScope === 'all';
-  const showAging = showCross && !pinnedSpec;
+  const scheduleOpts: ratings.ArenaScheduleOptions = showCross
+    ? {
+      ladderWeightEpoch: data.ladderWeightEpoch ?? 0,
+      configuredLadderWeightTotal: data.configuredLadderWeightTotal,
+      hasAnyLadderWeight: data.hasAnyLadderWeight,
+    }
+    : {};
+  const initCrossSchedule = showCross
+    ? ratings.resolveCrossLadderSchedule(selectedSpecs, scheduleOpts)
+    : undefined;
+  const showAging = showCross && (
+    !initCrossSchedule?.hasWeights || initCrossSchedule.effectiveNormalWeight > 0
+  );
   const states = selectedSpecs.map(spec => {
     const clonedPairs = spec.pairs.map(p => ({...p}));
     const expectedSteps: Array<{i: number; j: number; variance: number}> = [];
@@ -417,29 +463,84 @@ export function projectClientMatchmakingQueue(
 
   for (let s = 0; s < steps; s++) {
     const eligible = states.filter(st => st.entry.topPair !== undefined);
-    const K = eligible.length;
-    if (K === 0) break;
-    const starved = eligible.filter(
-      st => gCount - st.entry.state.lastMatchNumber >= data.maxWaitCycles * K
-    );
-    const pool = starved.length > 0 ? starved : eligible;
-    let best: {
-      st: (typeof states)[number];
-      pair: ratings.ScoredPair;
-      aging: number;
-      score: number;
-    } | undefined;
-    for (const st of pool) {
-      const pair = st.entry.topPair;
-      if (!pair) continue;
-      const wait = Math.max(0, gCount - st.entry.state.lastMatchNumber);
-      const aging = 1 + data.agingRate * (wait / K);
-      const score = pair.score * aging;
-      if (!best || score > best.score) best = {st, pair, aging, score};
-    }
-    if (!best) break;
+    if (eligible.length === 0) break;
 
-    const {st, pair, aging} = best;
+    let chosenSt: (typeof states)[number] | undefined;
+    let chosenAging = 1.0;
+    let chosenLadderWeight: number | undefined;
+
+    if (showCross) {
+      const cross = ratings.resolveCrossLadderSchedule(
+        eligible.map(st => ({
+          id: st.spec.id,
+          matchmakingWeight: st.spec.matchmakingWeight,
+          st,
+        })),
+        scheduleOpts
+      );
+      if (cross.hasWeights) {
+        if (cross.weightedBuckets.length === 0) break;
+        const picked = ratings.selectWeightedBucket(
+          cross.weightedBuckets,
+          Math.max(0, gCount - (data.ladderWeightEpoch ?? 0))
+        );
+        if (!picked) break;
+        if (picked.value) {
+          chosenSt = picked.value.st;
+          chosenAging = 1.0;
+          chosenLadderWeight = picked.value.matchmakingWeight;
+        } else {
+          const poolStates = cross.unweighted.map(u => u.st);
+          const K = poolStates.length;
+          if (K === 0) break;
+          const normalScale = cross.effectiveNormalWeight / 100;
+          const maxWait = Math.ceil((data.maxWaitCycles * K) / normalScale);
+          const starved = poolStates.filter(
+            st => gCount - st.entry.state.lastMatchNumber >= maxWait
+          );
+          const pool = starved.length > 0 ? starved : poolStates;
+          let bestScore = -1;
+          for (const st of pool) {
+            const pair = st.entry.topPair;
+            if (!pair) continue;
+            const wait = Math.max(0, gCount - st.entry.state.lastMatchNumber);
+            const aging = 1 + data.agingRate * ((wait * normalScale) / K);
+            const score = pair.score * aging;
+            if (score > bestScore) {
+              bestScore = score;
+              chosenSt = st;
+              chosenAging = aging;
+            }
+          }
+        }
+      }
+    }
+
+    if (!chosenSt) {
+      const K = eligible.length;
+      const starved = eligible.filter(
+        st => gCount - st.entry.state.lastMatchNumber >= data.maxWaitCycles * K
+      );
+      const pool = starved.length > 0 ? starved : eligible;
+      let bestScore = -1;
+      for (const st of pool) {
+        const pair = st.entry.topPair;
+        if (!pair) continue;
+        const wait = Math.max(0, gCount - st.entry.state.lastMatchNumber);
+        const aging = showCross ? 1 + data.agingRate * (wait / K) : 1.0;
+        const score = pair.score * aging;
+        if (score > bestScore) {
+          bestScore = score;
+          chosenSt = st;
+          chosenAging = aging;
+        }
+      }
+    }
+
+    const st = chosenSt;
+    const pair = st?.entry.topPair;
+    if (!st || !pair) break;
+    const aging = chosenAging;
     const i = pair.agentI;
     const j = pair.agentJ;
     const mode = overrides[s] || 'E';
@@ -502,7 +603,10 @@ export function projectClientMatchmakingQueue(
           }
         }
         const ev = ratings.evaluateLadderMatchmaking(rebuilt.entry.state, data.exploit);
-        rebuilt.entry.topPair = ev.pairs.find(p => !p.guarded);
+        const feat = ev.featuredAgent;
+        rebuilt.entry.topPair = feat
+          ? ev.pairs.find(p => !p.guarded && (p.agentI === feat.index || p.agentJ === feat.index))
+          : ev.pairs.find(p => !p.guarded);
       }
       st.entry = rebuilt.entry;
       st.elos = rebuilt.elos;
@@ -510,7 +614,7 @@ export function projectClientMatchmakingQueue(
       postEloB = Math.round(st.elos[j]);
     }
 
-    const bd = ratings.toPickBreakdown(pair, aging);
+    const bd = ratings.toPickBreakdown(pair, aging, chosenLadderWeight);
     const score = showAging ? bd.score : bd.score / Math.max(1e-9, bd.aging);
     schedule.push({
       step: s,

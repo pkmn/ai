@@ -9622,16 +9622,28 @@ describe('context-aware profile ladder deep links', () => {
                  (?, ?, 'champion', 1, 1500, 40, 50, 5)
       `).run(sv.id, alphaVer.versionId, sv.id, betaVer.versionId);
 
-      d.setPinnedLadderId(rbyId);
+      const unweightedHtml = await h2.getText('/arena/battles/');
+      expect(unweightedHtml).not.toContain('>Share</th>');
+
+      d.setLadderWeights({[rbyId]: 50});
+      const splitHtml = await h2.getText('/arena/battles/');
+      const splitMm = /<section id="matchmaking">[\s\S]*?<\/section>/.exec(splitHtml)![0];
+      expect(splitMm).toContain('>Share</th>');
+      expect(splitMm).toContain('<strong>50%</strong>');
+      expect(splitMm).toContain('<span class="muted">—</span>');
+      expect(splitMm).not.toContain('>auto<');
+
+      d.setLadderWeights({[rbyId]: 100});
       const battlesHtml = await h2.getText('/arena/battles/');
       const mmMatch = /<section id="matchmaking">[\s\S]*?<\/section>/.exec(battlesHtml);
       expect(mmMatch).not.toBeNull();
       const mmHtml = mmMatch![0];
-      // Strict slot IDs in Matchmaking nav & tables; no `(pinned)` label.
+      // Strict slot IDs in Matchmaking nav & tables; Share column shows 100%.
       expect(mmHtml).not.toContain('(pinned)');
       expect(mmHtml).not.toContain('>RBY (Season 1)<');
       expect(mmHtml).toContain('<strong>RBY</strong>');
-      // Paused rows are dimmed; Wait & Aging columns are hidden while pinned.
+      expect(mmHtml).toContain('<strong>100%</strong>');
+      // Paused rows are dimmed; Wait & Aging columns are hidden when normal pool is 0%.
       expect(mmHtml).toContain('<tr class="secondary">');
       expect(mmHtml).not.toContain('>Wait</th>');
       expect(mmHtml).toContain('id="mm-age-th" class="num col-age c-age hide"');

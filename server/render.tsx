@@ -2699,7 +2699,9 @@ function renderBattlesPage(opts: {
         <div className='live-panel' id='live-panel-wrap'>
           <div id='live-panel'>
             {renderLivePanelInner(liveDoc, nowSec, links, ladderMeta, {
-              hidePickAging: Boolean(matchmakingSnapshot.pinnedLadderId),
+              hidePickAging:
+                matchmakingSnapshot.hasAnyLadderWeight &&
+                matchmakingSnapshot.effectiveNormalWeight === 0,
             })}
           </div>
           <div
@@ -2773,7 +2775,10 @@ function renderBattlesPage(opts: {
           agentLinks,
           ladderMeta,
           restartBannerText: build.ARENA_RESTART_BANNER_TEXT,
-          ...(matchmakingSnapshot.pinnedLadderId ? {hidePickAging: true} : {}),
+          ...(matchmakingSnapshot.hasAnyLadderWeight &&
+            matchmakingSnapshot.effectiveNormalWeight === 0
+            ? {hidePickAging: true}
+            : {}),
           ...(activeLadder
             ? {initialLadderId: activeLadder.id, initialLadderTotal: historyTotal}
             : {}),
