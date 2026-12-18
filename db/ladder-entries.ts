@@ -56,25 +56,6 @@ export interface ActiveEntryView {
   smokeInfoStatus?: InfoStatus;
 }
 
-export interface RetiredEntryView {
-  ladderId: string;
-  slot: LadderSlot;
-  ladderName: string;
-  ladderStatus: LadderStatus;
-  versionId: number;
-  version: string;
-  elo: number;
-  se: number;
-  matches: number;
-  ww: number;
-  wt: number;
-  split: number;
-  tl: number;
-  ll: number;
-  retiredAt?: number;
-  rankedAt?: number;
-}
-
 export interface ReplacementCandidateView {
   versionId: number;
   version: string;
@@ -346,69 +327,6 @@ export function getActiveEntriesForAgent(db: DatabaseSync, agentId: number): Act
     ...(r.smoke_info_status === null || r.smoke_info_status === undefined
       ? {}
       : {smokeInfoStatus: r.smoke_info_status as InfoStatus}),
-  }));
-}
-
-export function getRetiredEntriesForAgent(
-  db: DatabaseSync,
-  agentId: number
-): RetiredEntryView[] {
-  const rows = db.prepare(`
-    SELECT
-      le.ladder_id,
-      l.slot,
-      l.name AS ladder_name,
-      l.status AS ladder_status,
-      le.version_id,
-      av.version,
-      le.elo,
-      le.se,
-      le.matches,
-      le.ww,
-      le.wt,
-      le.split,
-      le.tl,
-      le.ll,
-      le.retired_at,
-      le.ranked_at
-    FROM ladder_entries le
-    JOIN agent_versions av ON av.id = le.version_id
-    JOIN ladders l ON l.id = le.ladder_id
-    WHERE av.agent_id = ?
-      AND av.smoke_status = 'passed'
-      AND le.role = 'retired'
-      AND l.status IN ('upcoming', 'active')
-    ORDER BY
-      CASE l.slot
-        WHEN 'rby' THEN 0
-        WHEN 'adv' THEN 1
-        WHEN 'sv' THEN 2
-        WHEN 'rand' THEN 3
-        WHEN 'vgc' THEN 4
-        ELSE 5
-      END ASC,
-      COALESCE(le.retired_at, 0) DESC,
-      le.elo DESC,
-      le.version_id DESC
-  `).all(agentId) as Array<Record<string, unknown>>;
-
-  return rows.map(r => ({
-    ladderId: r.ladder_id as string,
-    slot: r.slot as LadderSlot,
-    ladderName: r.ladder_name as string,
-    ladderStatus: r.ladder_status as LadderStatus,
-    versionId: r.version_id as number,
-    version: r.version as string,
-    elo: r.elo as number,
-    se: r.se as number,
-    matches: r.matches as number,
-    ww: r.ww as number,
-    wt: r.wt as number,
-    split: r.split as number,
-    tl: r.tl as number,
-    ll: r.ll as number,
-    retiredAt: (r.retired_at as number | null) ?? undefined,
-    rankedAt: (r.ranked_at as number | null) ?? undefined,
   }));
 }
 

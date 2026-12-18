@@ -1,17 +1,16 @@
 -- Append-only active/retired lifecycle event log for `ladder_entries`.
 --
--- Features: Exact chronological Top-K reign clock replay across retire/reactivate cycles
---   (`replayLadderRatings`) and per-ladder 14-day cooldown tracking on developer reactivations
---   without mutating `agent_versions.activated_at` across unrelated ladders.
+-- Features: Exact chronological Top-K reign clock replay across retire/restore transitions
+--   (`replayLadderRatings`).
 -- Relationships: Foreign-keyed to `ladder_entries(ladder_id, version_id)` (`ON DELETE CASCADE`).
 CREATE TABLE IF NOT EXISTS ladder_entry_events (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   ladder_id TEXT NOT NULL,
   version_id INTEGER NOT NULL,
   -- 'activated': initial enrollment when a version first enters this ladder
-  -- 'reactivated': developer reactivation of a previously retired version (starts 14d cooldown)
+  -- 'reactivated': legacy historical reactivation event (retained in CHECK for existing DBs)
   -- 'restored': staff/anchor/unquarantine restoration (no developer submission cooldown)
-  -- 'retired': voluntary, replacement, staff, or archival retirement from active matchmaking
+  -- 'retired': replacement, staff, or archival retirement from active matchmaking
   event TEXT NOT NULL CHECK (event IN ('activated', 'reactivated', 'restored', 'retired')),
   -- Unix timestamp (seconds) when the transition occurred.
   at INTEGER NOT NULL,

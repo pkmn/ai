@@ -805,22 +805,6 @@ export class Database extends SqliteDatabase {
     return versions.activateStagedVersion(this.db, this.txRunner, input);
   }
 
-  retireVersionForAgent(
-    input: versions.RetireVersionForAgentInput
-  ): versions.RetireVersionForAgentResult {
-    return versions.retireVersionForAgent(this.db, this.txRunner, input);
-  }
-
-  reactivateVersionForAgent(
-    input: versions.ReactivateVersionForAgentInput
-  ): versions.ReactivateVersionForAgentResult {
-    return versions.reactivateVersionForAgent(this.db, this.txRunner, input);
-  }
-
-  getRetiredEntriesForAgent(agentId: number): entries.RetiredEntryView[] {
-    return entries.getRetiredEntriesForAgent(this.db, agentId);
-  }
-
   getReplacementOptionsByLadder(
     agentId: number,
     ladderIds?: readonly string[]

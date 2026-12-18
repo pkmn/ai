@@ -11021,216 +11021,7 @@ describe('ranked gate and Top-K reign invariants', () => {
     }
   });
 
-  test('retireVersionForAgent rejects retiring the sole active version', () => {
-    const {db, t0, sv, alpha, v1} = createReplacementFixture();
-    try {
-      expect(() => db.retireVersionForAgent({
-        agentId: alpha.id, ladderId: sv.id, versionId: v1.id, now: t0 + 200,
-      })).toThrow(/at least one active version/);
-    } finally {
-      db.close();
-    }
-  });
-
-  test('retireVersionForAgent rejects retiring a provisional version', () => {
-    const {db, t2, rby, alpha, v2} = createReplacementFixture();
-    try {
-      db.db.prepare(
-        'UPDATE ladder_entries SET se = 120, ranked_at = NULL ' +
-        'WHERE ladder_id = ? AND version_id = ?'
-      ).run(rby.id, v2.id);
-      expect(() => db.retireVersionForAgent({
-        agentId: alpha.id, ladderId: rby.id, versionId: v2.id, now: t2 + 200,
-      })).toThrow(/provisional/);
-    } finally {
-      db.close();
-    }
-  });
-
-  test('retireVersionForAgent rejects retiring the 1500 Elo anchor', () => {
-    const {db, t2, rby, alpha, v1} = createReplacementFixture();
-    try {
-      db.setLadderAnchor(rby.id, alpha.slug, v1.version, t2 + 150);
-      expect(() => db.retireVersionForAgent({
-        agentId: alpha.id, ladderId: rby.id, versionId: v1.id, now: t2 + 200,
-      })).toThrow(/anchor/);
-    } finally {
-      db.close();
-    }
-  });
-
-  test('retireVersionForAgent rejects retiring a version on a settling ladder', () => {
-    const {db, t2, rby, alpha, v2} = createReplacementFixture();
-    try {
-      db.setLadderStatus(rby.id, 'settling', t2 + 150);
-      expect(() => db.retireVersionForAgent({
-        agentId: alpha.id, ladderId: rby.id, versionId: v2.id, now: t2 + 200,
-      })).toThrow(/only allowed on active ladders.*settling/);
-    } finally {
-      db.close();
-    }
-  });
-
-  test('retireVersionForAgent rejects retiring a version on an archived ladder', () => {
-    const {db, t2, rby, alpha, v2} = createReplacementFixture();
-    try {
-      db.setLadderStatus(rby.id, 'archived', t2 + 150);
-      expect(() => db.retireVersionForAgent({
-        agentId: alpha.id, ladderId: rby.id, versionId: v2.id, now: t2 + 200,
-      })).toThrow(/only allowed on active ladders.*archived/);
-    } finally {
-      db.close();
-    }
-  });
-
-  test('retireVersionForAgent retires surplus version without clearing cooldown', () => {
-    const {db, t2, rby, alpha, v2} = createReplacementFixture();
-    try {
-      const retired = db.retireVersionForAgent({
-        agentId: alpha.id, ladderId: rby.id, versionId: v2.id, now: t2 + 300,
-      });
-      expect(retired.versionId).toBe(v2.id);
-      const elig = db.evaluateLadderEligibility(alpha.id, t2 + 1000);
-      expect(elig.ladders.find(l => l.ladderId === rby.id)?.canSubmit).toBe(false);
-    } finally {
-      db.close();
-    }
-  });
-
-  test('reactivateVersionForAgent enforces 14-day per-ladder cooldown', () => {
-    const {db, t2, rby, alpha, v2} = createReplacementFixture();
-    try {
-      db.retireVersionForAgent({
-        agentId: alpha.id, ladderId: rby.id, versionId: v2.id, now: t2 + 300,
-      });
-      expect(() => db.reactivateVersionForAgent({
-        agentId: alpha.id, ladderId: rby.id, versionId: v2.id, now: t2 + 1000,
-      })).toThrow(/14-day cooldown/);
-    } finally {
-      db.close();
-    }
-  });
-
-  test('reactivateVersionForAgent isolates cooldown to target ladder while keeping history', () => {
-    const {db, t2, rby, sv, alpha, v2} = createReplacementFixture();
-    try {
-      db.retireVersionForAgent({
-        agentId: alpha.id, ladderId: rby.id, versionId: v2.id, now: t2 + 300,
-      });
-      const tReact = t2 + database.COOLDOWN_SECONDS + 100;
-      const reactivated = db.reactivateVersionForAgent({
-        agentId: alpha.id, ladderId: rby.id, versionId: v2.id, now: tReact,
-      });
-      expect(reactivated.version.id).toBe(v2.id);
-      expect(reactivated.retiredVersionId).toBeUndefined();
-
-      const elig = db.evaluateLadderEligibility(alpha.id, tReact + 60);
-      expect(elig.ladders.find(l => l.ladderId === rby.id)?.canSubmit).toBe(false);
-      expect(elig.ladders.find(l => l.ladderId === sv.id)?.canSubmit).toBe(true);
-
-      const v2Entry = db.getActiveEntriesForAgent(alpha.id).find(
-        e => e.ladderId === rby.id && e.versionId === v2.id
-      )!;
-      expect(v2Entry.matches).toBe(40);
-      expect(v2Entry.rankedAt).toBe(t2 + 100);
-    } finally {
-      db.close();
-    }
-  });
-
-  test('reactivateVersionForAgent blocks while a staged build targets the ladder', () => {
-    const {db, t2, rby, alpha, v1} = createReplacementFixture();
-    try {
-      const t3 = t2 + database.COOLDOWN_SECONDS + 100;
-      const v3 = db.createSubmission({
-        agentId: alpha.id, version: '3.0', package: 'bundle',
-        url: 'https://example.com/3.tar.zst', sha256: 'd'.repeat(64),
-        ladderIds: [rby.id], now: t3,
-      });
-      db.applySubmissionStatus({versionId: v3.id, smokeStatus: 'staged', now: t3 + 10});
-      db.retireVersionForAgent({
-        agentId: alpha.id, ladderId: rby.id, versionId: v1.id, now: t3 + 15,
-      });
-      expect(() => db.reactivateVersionForAgent({
-        agentId: alpha.id, ladderId: rby.id, versionId: v1.id, now: t3 + 20,
-      })).toThrow(/already staged/);
-    } finally {
-      db.close();
-    }
-  });
-
-  test('reactivateVersionForAgent swaps out a developer-chosen active version', () => {
-    const {db, t2, rby, alpha, v1, v2} = createReplacementFixture();
-    try {
-      const t3 = t2 + database.COOLDOWN_SECONDS + 100;
-      const v3 = db.createSubmission({
-        agentId: alpha.id, version: '3.0', package: 'bundle',
-        url: 'https://example.com/3.tar.zst', sha256: 'd'.repeat(64),
-        ladderIds: [rby.id], now: t3,
-      });
-      db.applySubmissionStatus({versionId: v3.id, smokeStatus: 'staged', now: t3 + 10});
-      db.activateStagedVersion({
-        versionId: v3.id, agentId: alpha.id, retireByLadder: {[rby.id]: v1.id}, now: t3 + 20,
-      });
-      db.db.prepare(
-        'UPDATE ladder_entries SET elo = 1610, se = 24, ranked_at = ?, matches = 45 ' +
-        'WHERE ladder_id = ? AND version_id = ?'
-      ).run(t3 + 100, rby.id, v3.id);
-
-      const t4 = t3 + database.COOLDOWN_SECONDS + 100;
-      const swapped = db.reactivateVersionForAgent({
-        agentId: alpha.id, ladderId: rby.id, versionId: v1.id, retireVersionId: v3.id, now: t4,
-      });
-      expect(swapped.retiredVersionId).toBe(v3.id);
-      const finalActive = db.getActiveEntriesForAgent(alpha.id)
-        .filter(e => e.ladderId === rby.id)
-        .map(e => e.versionId)
-        .sort((a, b) => a - b);
-      expect(finalActive).toEqual([v1.id, v2.id].sort((a, b) => a - b));
-    } finally {
-      db.close();
-    }
-  });
-
-  test('reactivateVersionForAgent clears eligibility marker so Discord re-notifies later', () => {
-    const {db, t2, rby, alpha, v1, v2} = createReplacementFixture();
-    try {
-      db.linkDeveloperDiscord('al', '111222333444555666', 'al_discord');
-      db.retireVersionForAgent({
-        agentId: alpha.id, ladderId: rby.id, versionId: v1.id, now: t2 + 300,
-      });
-      const tEligBefore = t2 + database.COOLDOWN_SECONDS + 100;
-      db.markEligibilityNotified(
-        alpha.id,
-        [{ladderId: rby.id, afterVersionId: v2.id}],
-        tEligBefore
-      );
-      expect(
-        db.getPendingEligibilityDms(tEligBefore + 10)
-          .flatMap(d => d.ladders)
-          .some(l => l.ladderId === rby.id)
-      ).toBe(false);
-
-      const tReact = tEligBefore + 60;
-      db.reactivateVersionForAgent({
-        agentId: alpha.id, ladderId: rby.id, versionId: v1.id, now: tReact,
-      });
-      expect(
-        db.getPendingEligibilityDms(tReact + 60)
-          .flatMap(d => d.ladders)
-          .some(l => l.ladderId === rby.id)
-      ).toBe(false);
-
-      const tAfterReactCooldown = tReact + database.COOLDOWN_SECONDS + 60;
-      const dmLadders = db.getPendingEligibilityDms(tAfterReactCooldown)
-        .find(d => d.agentId === alpha.id)?.ladders ?? [];
-      expect(dmLadders.find(l => l.ladderId === rby.id)?.afterVersionId).toBe(v1.id);
-    } finally {
-      db.close();
-    }
-  });
-
-  test('replayLadderRatings preserves exact Top-1 clocks across retire/reactivate', () => {
+  test('replayLadderRatings preserves exact Top-1 clocks across retire/restore', () => {
     const {db, versionIds, now} = createRankedField(3);
     try {
       const ladderId = 'gen9randombattle';
@@ -11250,30 +11041,9 @@ describe('ranked gate and Top-K reign invariants', () => {
         }
       }
 
-      // Add a second active version for agent01 once v0 is ranked + past cooldown so agent01 can
-      // voluntarily retire v0 (2 -> 1), then play enough matches for v0Alt to become ranked too.
-      const tAlt = Math.max(ts + 600, now + database.COOLDOWN_SECONDS + 100);
-      const v0Alt = db.createSubmission({
-        agentId: agent1.id, version: '1.1.0', package: 'bundle',
-        url: 'https://example.com/a1-1.1.tar.zst', sha256: 'e'.repeat(64),
-        ladderIds: [ladderId], now: tAlt,
-      });
-      db.applySubmissionStatus({versionId: v0Alt.id, smokeStatus: 'passed', now: tAlt + 1});
-      ts = tAlt + 100;
-      for (let round = 0; round < 70; round++) {
-        ts += 1800;
-        const cat = round % 2 === 0 ? 'WW' : 'LL';
-        recordPair(db, `rr-alt-${seq++}`, versionIds[2], v0Alt.id, cat, ts);
-      }
-
-      // Voluntarily retire v0 (the #1 entry) while v0Alt stays active.
+      // Admin-retire v0 (the #1 entry).
       const retireAt = ts + 600;
-      db.retireVersionForAgent({
-        agentId: agent1.id,
-        ladderId,
-        versionId: versionIds[0],
-        now: retireAt,
-      });
+      db.retireLadderEntry(ladderId, agent1.slug, '1.0.0', retireAt);
 
       // Phase 2: Matches while v0 is retired (v1 holds #1 and accrues Top-1 clock).
       ts = retireAt;
@@ -11282,17 +11052,12 @@ describe('ranked gate and Top-K reign invariants', () => {
         recordPair(db, `rr-p2-${seq++}`, versionIds[1], versionIds[2], 'WW', ts);
       }
 
-      // Reactivate v0 after cooldown (v0 retakes #1 and resumes accruing Top-1 clock).
-      const reactivateAt = Math.max(ts + 600, tAlt + database.COOLDOWN_SECONDS + 1000);
-      db.reactivateVersionForAgent({
-        agentId: agent1.id,
-        ladderId,
-        versionId: versionIds[0],
-        now: reactivateAt,
-      });
+      // Restore v0 via admin anchor assignment (v0 retakes #1 and resumes accruing Top-1 clock).
+      const restoreAt = ts + 600;
+      db.setLadderAnchor(ladderId, agent1.slug, '1.0.0', restoreAt);
 
-      // Phase 3: More matches after reactivation.
-      ts = reactivateAt;
+      // Phase 3: More matches after restoration.
+      ts = restoreAt;
       for (let round = 0; round < 10; round++) {
         ts += 1800;
         recordPair(db, `rr-p3-${seq++}`, versionIds[0], versionIds[1], 'WW', ts);
@@ -11316,7 +11081,7 @@ describe('ranked gate and Top-K reign invariants', () => {
       const liveFamilies = selectFamilies();
       const liveSnaps = db.getRatingSnapshotsForLadder(ladderId);
 
-      // Verify both v0 and v1 accrued positive Top-1 time across the retire/reactivate gap.
+      // Verify both v0 and v1 accrued positive Top-1 time across the retire/restore gap.
       const v0Live = liveEntries.find(r => r.version_id === versionIds[0])!;
       const v1Live = liveEntries.find(r => r.version_id === versionIds[1])!;
       expect(v0Live.top1_total_seconds as number).toBeGreaterThan(0);
