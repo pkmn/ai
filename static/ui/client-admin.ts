@@ -1155,6 +1155,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         setErr(undefined);
         saveAgentsBtn.disabled = true;
+        saveAgentsBtn.dataset.saving = '1';
         void fmt.postJson(
           `/api/admin/ladders/${encodeURIComponent(ladderId)}/agent-weights`,
           {weights}
@@ -1162,6 +1163,7 @@ document.addEventListener('DOMContentLoaded', () => {
           () => window.location.reload(),
           (err: unknown) => {
             saveAgentsBtn.disabled = false;
+            delete saveAgentsBtn.dataset.saving;
             setErr(err instanceof Error ? err.message : 'Failed updating entrant shares.');
           }
         );
@@ -1173,6 +1175,7 @@ document.addEventListener('DOMContentLoaded', () => {
         ev.stopPropagation();
         const ladderId = clearAgentsBtn.dataset.agentWeightsClear || '';
         clearAgentsBtn.disabled = true;
+        clearAgentsBtn.dataset.saving = '1';
         void fmt.postJson(
           `/api/admin/ladders/${encodeURIComponent(ladderId)}/agent-weights`,
           {clearAll: true}
@@ -1180,6 +1183,7 @@ document.addEventListener('DOMContentLoaded', () => {
           () => window.location.reload(),
           (err: unknown) => {
             clearAgentsBtn.disabled = false;
+            delete clearAgentsBtn.dataset.saving;
             showFeedback(
               err instanceof Error ? err.message : 'Failed clearing entrant shares.',
               true
@@ -1345,12 +1349,20 @@ document.addEventListener('DOMContentLoaded', () => {
           const nextDetail = tmp.querySelector(`tr[data-ladder-detail="${id}"]`);
           if (curDetail && nextDetail) {
             const activeEl = document.activeElement;
-            const metaFocused = Boolean(
-              activeEl && curDetail.querySelector('.ladder-meta-slot')?.contains(activeEl)
-            );
             const curMeta = curDetail.querySelector('.ladder-meta-slot');
             const nextMeta = nextDetail.querySelector('.ladder-meta-slot');
-            if (!metaFocused && curMeta && nextMeta && curMeta.innerHTML !== nextMeta.innerHTML) {
+            const metaBusy = Boolean(
+              curMeta && (
+                (activeEl && curMeta.contains(activeEl)) ||
+                curMeta.querySelector('[data-saving]') ||
+                Array.from(
+                  curMeta.querySelectorAll<HTMLInputElement>('input[data-ladder-weight]')
+                ).some(
+                  inp => inp.value !== (inp.dataset.initialWeight ?? '') || inp.validity.badInput
+                )
+              )
+            );
+            if (!metaBusy && curMeta && nextMeta && curMeta.innerHTML !== nextMeta.innerHTML) {
               curMeta.innerHTML = nextMeta.innerHTML;
             }
             const curWeights = curDetail.querySelector('.ladder-weights-slot');
@@ -1358,17 +1370,26 @@ document.addEventListener('DOMContentLoaded', () => {
             const weightsBusy = Boolean(
               curWeights && (
                 (activeEl && curWeights.contains(activeEl)) ||
+                curWeights.querySelector('[data-saving], .weight-error:not(.hide)') ||
                 Array.from(
                   curWeights.querySelectorAll<HTMLInputElement>('input[data-agent-weight-input]')
-                ).some(inp => inp.value !== (inp.dataset.initialWeight ?? ''))
+                ).some(
+                  inp => inp.value !== (inp.dataset.initialWeight ?? '') || inp.validity.badInput
+                )
               )
             );
-            if (!weightsBusy && curWeights && nextWeights) {
-              const wasOpen = curWeights.querySelector('details')?.hasAttribute('open') ?? false;
-              if (curWeights.innerHTML !== nextWeights.innerHTML) {
-                curWeights.innerHTML = nextWeights.innerHTML;
-                const det = curWeights.querySelector('details');
-                if (det && wasOpen) det.setAttribute('open', '');
+            if (!weightsBusy) {
+              if (curWeights && nextWeights) {
+                const wasOpen = curWeights.querySelector('details')?.hasAttribute('open') ?? false;
+                const nextDet = nextWeights.querySelector('details');
+                if (nextDet) nextDet.toggleAttribute('open', wasOpen);
+                if (curWeights.innerHTML !== nextWeights.innerHTML) {
+                  curWeights.innerHTML = nextWeights.innerHTML;
+                }
+              } else if (!curWeights && nextWeights) {
+                curDetail.querySelector('td')?.appendChild(nextWeights.cloneNode(true));
+              } else if (curWeights && !nextWeights) {
+                curWeights.remove();
               }
             }
           }
