@@ -670,7 +670,7 @@ export function renderPickFactors(
   pick: ratings.MatchPickBreakdown,
   opts?: {showAging?: boolean}
 ): Child {
-  const showAging = opts?.showAging ?? true;
+  const showAging = (opts?.showAging ?? true) && pick.ladderWeight === undefined;
   const score = showAging ? pick.score : pick.score / Math.max(1e-9, pick.aging);
   return (
     <span className='pick-factors'>

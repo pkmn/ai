@@ -10085,6 +10085,23 @@ describe('isomorphic UI bundles and battle components', () => {
     expect(html).not.toContain('battle-detail-swap');
     expect(html).not.toContain('\u21c4');
   });
+
+  test('renderPickFactors omits Aging when pick has a ladderWeight', () => {
+    const html = String(fmt.renderPickFactors({
+      info: 0.012,
+      focus: 1.4,
+      repeat: 0.9,
+      aging: 1.0,
+      residency: 1.0,
+      score: 0.01512,
+      pairMatches: 2,
+      seDiffElo: 80,
+      variance: 0.25,
+      ladderWeight: 50,
+    }, {showAging: true}));
+    expect(html).not.toContain('c-age');
+    expect(html).toContain('c-info');
+  });
 });
 
 describe('dynamic rating badges (/projects/:slug/badge.{svg,png})', () => {
