@@ -2729,6 +2729,133 @@ describe('ladder activation invariants', () => {
     expect(afterMove.find(e => e.version === '1.0.0')?.role).toBe('retired');
   });
 
+  test('setLadderAnchor waives owner cooldown on the anchored ladder slot only', () => {
+    const alpha = db.getAgentBySlug('alpha')!;
+    const t0 = 1_760_000_050;
+    const v1 = db.createSubmission({
+      agentId: alpha.id,
+      version: '1.0.0',
+      package: 'bundle',
+      url: 'https://github.com/pkmn/alpha-1.0.0.tar.zst',
+      sha256: '1'.repeat(64),
+      ladderIds: ['gen1ou20261109', 'gen9ou20261109'],
+      now: t0,
+    });
+    db.applySubmissionStatus({versionId: v1.id, smokeStatus: 'passed', now: t0 + 10});
+
+    const before = new Map(
+      db.evaluateLadderEligibility(alpha.id, t0 + 20).ladders.map(l => [l.ladderId, l])
+    );
+    expect(before.get('gen1ou20261109')?.canSubmit).toBe(false);
+    expect(before.get('gen9ou20261109')?.canSubmit).toBe(false);
+
+    db.setLadderAnchor('gen1ou20261109', 'alpha', '1.0.0', t0 + 30);
+
+    const after = new Map(
+      db.evaluateLadderEligibility(alpha.id, t0 + 40).ladders.map(l => [l.ladderId, l])
+    );
+    expect(after.get('gen1ou20261109')?.canSubmit).toBe(true);
+    expect(after.get('gen9ou20261109')?.canSubmit).toBe(false);
+  });
+
+  test('setLadderAnchor unblocks immediate re-upload while anchor is provisional', () => {
+    const packedRby = validateHarvestedTeams(generateValidHarvestedTeams('gen1ou', 4), 'gen1ou');
+    db.replaceLadderTeams('gen1ou20261109', packedRby, 1_760_000_020);
+    const alpha = db.getAgentBySlug('alpha')!;
+    const beta = db.getAgentBySlug('beta')!;
+    const gamma = db.getAgentBySlug('gamma')!;
+    const t0 = 1_760_000_050;
+
+    const b1 = db.createSubmission({
+      agentId: beta.id,
+      version: '1.0.0',
+      package: 'bundle',
+      url: 'https://github.com/pkmn/beta-1.0.0.tar.zst',
+      sha256: '2'.repeat(64),
+      ladderIds: ['gen1ou20261109'],
+      now: t0,
+    });
+    const g1 = db.createSubmission({
+      agentId: gamma.id,
+      version: '1.0.0',
+      package: 'bundle',
+      url: 'https://github.com/pkmn/gamma-1.0.0.tar.zst',
+      sha256: '5'.repeat(64),
+      ladderIds: ['gen1ou20261109'],
+      now: t0 + 1,
+    });
+    db.applySubmissionStatus({versionId: b1.id, smokeStatus: 'passed', now: t0 + 5});
+    db.applySubmissionStatus({versionId: g1.id, smokeStatus: 'passed', now: t0 + 6});
+    db.setLadderAnchor('gen1ou20261109', 'beta', '1.0.0', t0 + 10);
+    db.setLadderStatus('gen1ou20261109', 'active', t0 + 15);
+
+    const a1 = db.createSubmission({
+      agentId: alpha.id,
+      version: '1.0.0',
+      package: 'bundle',
+      url: 'https://github.com/pkmn/alpha-1.0.0.tar.zst',
+      sha256: '3'.repeat(64),
+      ladderIds: ['gen1ou20261109'],
+      now: t0 + 20,
+    });
+    db.applySubmissionStatus({versionId: a1.id, smokeStatus: 'passed', now: t0 + 25});
+    db.setLadderAnchor('gen1ou20261109', 'alpha', '1.0.0', t0 + 30);
+
+    const eligAfterAnchor = db.evaluateLadderEligibility(alpha.id, t0 + 35)
+      .ladders.find(l => l.ladderId === 'gen1ou20261109')!;
+    expect(eligAfterAnchor.canSubmit).toBe(true);
+
+    const a2 = db.createSubmission({
+      agentId: alpha.id,
+      version: '1.1.0',
+      package: 'bundle',
+      url: 'https://github.com/pkmn/alpha-1.1.0.tar.zst',
+      sha256: '4'.repeat(64),
+      ladderIds: ['gen1ou20261109'],
+      now: t0 + 40,
+    });
+    db.applySubmissionStatus({versionId: a2.id, smokeStatus: 'passed', now: t0 + 45});
+
+    const eligAfterSecond = db.evaluateLadderEligibility(alpha.id, t0 + 50)
+      .ladders.find(l => l.ladderId === 'gen1ou20261109')!;
+    expect(eligAfterSecond.canSubmit).toBe(false);
+    expect(eligAfterSecond.reason).toContain('14-day cooldown');
+  });
+
+  test('setLadderAnchor does not re-waive cooldown when re-applied to existing anchor', () => {
+    const alpha = db.getAgentBySlug('alpha')!;
+    const t0 = 1_760_000_050;
+    const v1 = db.createSubmission({
+      agentId: alpha.id,
+      version: '1.0.0',
+      package: 'bundle',
+      url: 'https://github.com/pkmn/alpha-1.0.0.tar.zst',
+      sha256: '1'.repeat(64),
+      ladderIds: ['gen1ou20261109'],
+      now: t0,
+    });
+    db.applySubmissionStatus({versionId: v1.id, smokeStatus: 'passed', now: t0 + 10});
+    db.setLadderAnchor('gen1ou20261109', 'alpha', '1.0.0', t0 + 20);
+
+    const v2 = db.createSubmission({
+      agentId: alpha.id,
+      version: '1.1.0',
+      package: 'bundle',
+      url: 'https://github.com/pkmn/alpha-1.1.0.tar.zst',
+      sha256: '2'.repeat(64),
+      ladderIds: ['gen1ou20261109'],
+      now: t0 + 30,
+    });
+    db.applySubmissionStatus({versionId: v2.id, smokeStatus: 'passed', now: t0 + 40});
+
+    db.setLadderAnchor('gen1ou20261109', 'alpha', '1.0.0', t0 + 50);
+
+    const elig = db.evaluateLadderEligibility(alpha.id, t0 + 60)
+      .ladders.find(l => l.ladderId === 'gen1ou20261109')!;
+    expect(elig.canSubmit).toBe(false);
+    expect(elig.reason).toContain('14-day cooldown');
+  });
+
   test('setLadderStatus activates pools ladders once 4 distinct rosters exist', () => {
     const vgcAgents = ['alpha', 'beta', 'gamma', 'delta'];
     for (let i = 0; i < 3; i++) {
@@ -7497,7 +7624,7 @@ describe('discord watches', () => {
         ['Tauros|||Body Slam', 'Starmie|||Blizzard'],
         1_700_000_055
       );
-      db.setLadderAnchor('gen1ou20261109', 'alpha', '1.0', 1_700_000_056);
+      db.setLadderAnchor('gen1ou20261109', 'beta', '1.0', 1_700_000_056);
       db.setLadderStatus('gen1ou20261109', 'active', 1_700_000_060);
 
       let caught: {status?: number; message?: string} | undefined;
@@ -9369,8 +9496,9 @@ describe('ranked gate and Top-K reign invariants', () => {
         recordPair(db, `prov-${k}`, versionIds[0], versionIds[1], 'WL', now + 100 + k * 60);
       }
       const provEntries = db.getLeaderboardEntries('gen9randombattle');
-      expect(provEntries[0].rankedAt).toBeUndefined();
-      const blockedElig = db.evaluateLadderEligibility(provEntries[0].agentId, now + 20 * 86_400);
+      const nonAnchor = provEntries.find(e => !e.isAnchor)!;
+      expect(nonAnchor.rankedAt).toBeUndefined();
+      const blockedElig = db.evaluateLadderEligibility(nonAnchor.agentId, now + 20 * 86_400);
       const blockedSlot = blockedElig.ladders.find(l => l.ladderId === 'gen9randombattle')!;
       expect(blockedSlot.canSubmit).toBe(false);
       expect(blockedSlot.provisionalVersion).toBe('1.0.0');

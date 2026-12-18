@@ -742,7 +742,7 @@ function loadPerLadderBlocks(
   const activeEntries = entries.getActiveEntriesForAgent(db, agentId);
   const provisionalByLadder = new Map<string, entries.ActiveEntryView>();
   for (const entry of activeEntries) {
-    if (entry.ladderStatus === 'upcoming') continue;
+    if (entry.ladderStatus === 'upcoming' || entry.isAnchor) continue;
     if (!entries.isEntryRanked(entry) && !provisionalByLadder.has(entry.ladderId)) {
       provisionalByLadder.set(entry.ladderId, entry);
     }
@@ -800,12 +800,12 @@ function getPerLadderBlockReason(
 //      via `agents.cooldown_refunded_at` or bypassed via `unlimited_smoke_tests`.
 //   Per-ladder gates:
 //   4. At least 14 days (`COOLDOWN_SECONDS`) must have elapsed since the latest `'passed'` (or
-//      activated `'quarantined'`) submission targeting that ladder (unless staff waived it via
-//      `agent_ladders.cooldown_refunded_at`). Tournament-only submissions and failed/discarded
-//      smoke tests never trigger the 14-day cooldown.
-//   5. Every active entry on that ladder must be non-provisional (`ranked_at IS NOT NULL` /
-//      `se <= 30`) so projects cannot churn provisional Challengers before the rating graph absorbs
-//      them.
+//      activated `'quarantined'`) submission targeting that ladder (unless waived via
+//      `agent_ladders.cooldown_refunded_at` by staff or anchor assignment). Tournament-only
+//      submissions and failed/discarded smoke tests never trigger the 14-day cooldown.
+//   5. Every active non-anchor entry on that ladder must be non-provisional (`ranked_at IS NOT
+//      NULL` / `se <= 30`) so projects cannot churn provisional Challengers before the rating graph
+//      absorbs them.
 export function evaluateLadderEligibility(
   db: DatabaseSync,
   agentId: number,

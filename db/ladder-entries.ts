@@ -3,6 +3,7 @@ import {DatabaseSync} from 'node:sqlite';
 import * as ratings from '../server/ratings';
 
 import * as stats from './agent-ladder-stats';
+import {refundAgentLadderCooldown} from './agent-ladders';
 import * as entryEvents from './ladder-entry-events';
 import {
   LadderRow,
@@ -1949,13 +1950,15 @@ export function setLadderAnchor(
       throw new Error(`Cannot change anchor on archived ladder "${ladderId}"`);
     }
     const entry = db.prepare(`
-      SELECT le.role, av.smoke_status, a.status AS agent_status
+      SELECT le.role, le.is_anchor, av.agent_id, av.smoke_status, a.status AS agent_status
       FROM ladder_entries le
       JOIN agent_versions av ON av.id = le.version_id
       JOIN agents a ON a.id = av.agent_id
       WHERE le.ladder_id = ? AND le.version_id = ?
     `).get(ladderId, versionId) as {
       role: EntryRole;
+      is_anchor: number;
+      agent_id: number;
       smoke_status: string;
       agent_status: string;
     } | undefined;
@@ -1986,6 +1989,12 @@ export function setLadderAnchor(
       db.prepare(
         'UPDATE ladder_entries SET is_anchor = 1 WHERE ladder_id = ? AND version_id = ?'
       ).run(ladderId, versionId);
+    }
+
+    // Waive the 14-day cooldown on this ladder slot when a version is newly marked as the anchor
+    // so its owner can immediately upload a competitive entry alongside the fixed anchor slot.
+    if (entry.is_anchor === 0) {
+      refundAgentLadderCooldown(db, entry.agent_id, ladder.slot, now);
     }
 
     // If an agent previously held the anchor alongside 2 other active versions, clearing

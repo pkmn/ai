@@ -44,7 +44,7 @@ concurrent use alongside `pkmn.ai-server`, which auto-invalidates its ETag cache
 | `refund-cooldown <slug> [slot\|smoke]` | Clear a specific ladder's 14-day cooldown, the 24h failed smoke budget (`smoke`), or all waivers on `<slug>`. |
 | `set-smoke-cadence <n> [--every <k>]` | Set max ladder smoke tests per coordinator cycle (`0` pauses) and cycle interval `k` (default `1`). |
 | `pin-ladder [ladder_id\|slot\|none]` | Pin matchmaking exclusively to one active/settling ladder (or clear pin). |
-| `set-anchor <ladder_id> <slug> <ver>` | Pin `<slug>@<ver>` to `1500` Elo on `<ladder_id>` and recompute ratings. |
+| `set-anchor <ladder_id> <slug> <ver>` | Pin `<slug>@<ver>` to `1500` Elo on `<ladder_id>`, waive its owner's cooldown on that slot, and recompute ratings. |
 | `set-ladder-status <ladder_id> <status>` | Set `<ladder_id>` to `upcoming`, `active`, `settling`, or `archived`. |
 | `replay-ratings [ladder_id]` | Rebuild derived ratings, ranks, peaks, Top-K reigns, LOS, and 4-hourly snapshots chronologically. |
 | `upload-ladder-teams <ladder_id> <file>` | Validate and atomically replace `harvested` teams in `ladder_teams`. |

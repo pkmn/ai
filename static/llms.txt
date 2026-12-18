@@ -119,8 +119,10 @@ account/submission operations; cannot edit wiki pages, unlink Discord, or rotate
   retirement and full withdrawal are staff-only. A single submission may target
   one or multiple eligible ladders, with at most **1 pending or staged ladder build** per project at
   a time. Both the **14-day cooldown** and the **provisional gate** (`SE(R) ≤ 30 Elo`, i.e.,
-  `σ̂ ≤ 0.173` nats / 95% CI `≈ ±59 Elo`) are enforced **per ladder**, so activating or ranking a
-  version on one ladder does not block submissions to other qualified ladders.
+  `σ̂ ≤ 0.173` nats / 95% CI `≈ ±59 Elo`, non-anchor entries only) are enforced **per ladder**, so
+  activating or ranking a version on one ladder does not block submissions to other qualified
+  ladders; designating a version as the 1500 Elo anchor immediately waives its owner's cooldown on
+  that ladder slot.
 - **Tournaments (entry cutoff & independence):** Open to registered projects (including `Pending`),
   independent of ladder cooldowns, ladder provisional status, and ladder quarantine. Tournaments close at
   `00:00:00 UTC` strictly before start time and accept only the first activated entry per project

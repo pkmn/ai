@@ -114,8 +114,8 @@ export function refundAgentLadderCooldown(
   now = Math.floor(Date.now() / 1000)
 ): boolean {
   const res = db.prepare(
-    'UPDATE agent_ladders SET cooldown_refunded_at = ?, updated_at = ? ' +
-    'WHERE agent_id = ? AND slot = ?'
+    'UPDATE agent_ladders SET cooldown_refunded_at = MAX(COALESCE(cooldown_refunded_at, 0), ?), ' +
+    'updated_at = ? WHERE agent_id = ? AND slot = ?'
   ).run(now, now, agentId, slot);
   return Number(res.changes) > 0;
 }
