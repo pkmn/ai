@@ -3659,22 +3659,22 @@ export class Runner {
     return {matchId: matchPayload.id, archivedLadder};
   }
 
-  async playNextScheduledMatch(opts: {
-    ladders?: db.LadderRow[];
-    completedAt?: number;
-    exploit?: number;
-    tieRate?: number;
-    faultRate?: number;
-    emitHeartbeats?: boolean;
-  } = {}): Promise<{matchId: string; ladderId: string; archivedLadder: boolean} | undefined> {
-    const playableLadders = opts.ladders ?? this.db.getPlayableLadders();
+  private selectScheduledCandidate(
+    explicitLadders?: readonly db.LadderRow[],
+    exploit = 0.45
+  ): {
+    ladder: db.LadderRow;
+    entries: db.LeaderboardEntryView[];
+    choice: ratings.NextMatchChoice;
+  } | undefined {
+    const playableLadders = explicitLadders ?? this.db.getPlayableLadders();
     const liveLadders = playableLadders.filter(
       l => l.status === 'active' || l.status === 'settling'
     );
-    const configuredLadderWeightTotal = opts.ladders
+    const configuredLadderWeightTotal = explicitLadders
       ? 0
       : liveLadders.reduce((sum, l) => sum + (l.matchmakingWeight ?? 0), 0);
-    const hasAnyLadderWeight = !opts.ladders && (
+    const hasAnyLadderWeight = !explicitLadders && (
       configuredLadderWeightTotal > 0 ||
       liveLadders.some(l => l.matchmakingWeight !== undefined)
     );
@@ -3686,16 +3686,18 @@ export class Runner {
     for (const l of playableLadders) {
       const refreshed = this.db.getLadder(l.id);
       if (!refreshed) continue;
-      if (!opts.ladders && refreshed.matchmakingWeight === 0) continue;
+      if (!explicitLadders && refreshed.matchmakingWeight === 0) continue;
       const built = this.buildCandidateLadderState(refreshed);
       if (built) candidates.push({ladder: refreshed, ...built});
     }
     if (!candidates.length) return undefined;
 
-    const scheduleOpts: ratings.ArenaScheduleOptions = opts.ladders
+    const ladderWeightEpoch = this.db.getLadderWeightEpoch();
+    const scheduleOpts: ratings.ArenaScheduleOptions = explicitLadders
       ? {}
       : {
-        ladderWeightEpoch: this.db.getLadderWeightEpoch(),
+        ladderWeightEpoch,
+        ladderWeightStep: Math.max(0, this.db.getTotalMatchCount() - ladderWeightEpoch),
         configuredLadderWeightTotal,
         hasAnyLadderWeight,
       };
@@ -3708,18 +3710,32 @@ export class Runner {
     const choice = ratings.selectNextArenaMatch(
       candidates.map(c => c.state),
       this.state.matchSeq + 1,
-      opts.exploit ?? 0.45,
+      exploit,
       ratings.MATCHMAKING_AGING_RATE,
       ratings.MATCHMAKING_MAX_WAIT_CYCLES,
       scheduleOpts
     );
-    const chosenLadder = candidates.find(c => c.ladder.id === choice.ladderId)!;
-    const e1 = chosenLadder.entries[choice.agentI];
-    const e2 = chosenLadder.entries[choice.agentJ];
+    const chosen = candidates.find(c => c.ladder.id === choice.ladderId)!;
+    return {ladder: chosen.ladder, entries: chosen.entries, choice};
+  }
+
+  async playNextScheduledMatch(opts: {
+    ladders?: db.LadderRow[];
+    completedAt?: number;
+    exploit?: number;
+    tieRate?: number;
+    faultRate?: number;
+    emitHeartbeats?: boolean;
+  } = {}): Promise<{matchId: string; ladderId: string; archivedLadder: boolean} | undefined> {
+    const selected = this.selectScheduledCandidate(opts.ladders, opts.exploit ?? 0.45);
+    if (!selected) return undefined;
+    const {ladder: chosenLadder, entries, choice} = selected;
+    const e1 = entries[choice.agentI];
+    const e2 = entries[choice.agentJ];
 
     const at = opts.completedAt ?? this.state.now;
     const res = await this.executeMatchPair({
-      ladder: chosenLadder.ladder,
+      ladder: chosenLadder,
       p1: {
         versionId: e1.versionId,
         agentId: e1.agentId,
@@ -3741,7 +3757,7 @@ export class Runner {
     });
     return {
       matchId: res.matchId,
-      ladderId: chosenLadder.ladder.id,
+      ladderId: chosenLadder.id,
       archivedLadder: res.archivedLadder,
     };
   }
@@ -5961,30 +5977,19 @@ export class Runner {
             continue;
           }
 
-          const playable = ladderFlag
-            ? this.resolveLadders(ladderFlag)
-            : this.db.getPlayableLadders();
-          const candidates: Array<{
-            ladder: db.LadderRow;
-            state: ratings.LadderMatchState;
-            entries: db.LeaderboardEntryView[];
-          }> = [];
-          for (const l of playable) {
-            const refreshed = this.db.getLadder(l.id);
-            if (!refreshed) continue;
-            const built = this.buildCandidateLadderState(refreshed);
-            if (built) candidates.push({ladder: refreshed, ...built});
-          }
-          if (candidates.length > 0) {
-            const choice = ratings.selectNextArenaMatch(
-              candidates.map(c => c.state),
-              this.state.matchSeq + 1
-            );
-            const chosen = candidates.find(c => c.ladder.id === choice.ladderId)!;
-            const e1 = chosen.entries[choice.agentI];
-            const e2 = chosen.entries[choice.agentJ];
+          const selected = this.selectScheduledCandidate(
+            ladderFlag ? this.resolveLadders(ladderFlag) : undefined
+          );
+          if (selected) {
+            const e1 = selected.entries[selected.choice.agentI];
+            const e2 = selected.entries[selected.choice.agentJ];
             if (e1.versionId !== e2.versionId) {
-              activeLive = this.startActiveLiveSim(chosen.ladder, e1, e2, choice.breakdown);
+              activeLive = this.startActiveLiveSim(
+                selected.ladder,
+                e1,
+                e2,
+                selected.choice.breakdown
+              );
             }
           }
           if (!activeLive) {
