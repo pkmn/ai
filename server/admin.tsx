@@ -2128,11 +2128,23 @@ function renderLadderRows(
                             placeholder='auto'
                             value={weight !== undefined ? String(weight) : ''}
                             data-ladder-weight={ladder.id}
+                            data-initial-weight={weight !== undefined ? String(weight) : ''}
                             data-ladder-name={fullLadderName}
+                            data-other-weighted={weightedLadderIds
+                              .filter(id => id !== ladder.id)
+                              .join(',')}
                             aria-label={`${fullLadderName} matchmaking share`}
                           />
                           <span className='muted'>%</span>
                         </label>
+                        <button
+                          type='button'
+                          className='btn-sm'
+                          data-ladder-weight-save={ladder.id}
+                          title='Apply entered matchmaking share for this ladder'
+                        >
+                          Apply
+                        </button>
                         {weight !== 100 && (
                           <button
                             type='button'

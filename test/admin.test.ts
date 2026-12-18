@@ -3555,6 +3555,7 @@ describe('/admin dashboard & API', () => {
       // Paused rows are dimmed with `secondary`.
       expect(html).toContain('class="ladder-row secondary"');
       expect(html).toContain(`data-ladder-weight="${rby.id}"`);
+      expect(html).toContain(`data-ladder-weight-save="${rby.id}"`);
       expect(html).toContain('data-ladder-status-action="archived"');
       // 100% preset uses typed confirmation dialog.
       expect(html).toContain('Confirm 100%');

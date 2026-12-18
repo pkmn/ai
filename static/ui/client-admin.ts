@@ -999,17 +999,41 @@ document.addEventListener('DOMContentLoaded', () => {
   fmt.initHpPercentToggle();
 
   if (laddersTbody) {
-    laddersTbody.addEventListener('change', ev => {
-      const target = ev.target as Element | null;
-      const weightInput = target?.closest<HTMLInputElement>('input[data-ladder-weight]');
-      if (!weightInput) return;
-      ev.stopPropagation();
+    const confirmFocus100 = (ladderId: string, ladderName: string, otherIds: string[]) => {
+      const expected = ladderId.toLowerCase();
+      openConfirmDialog({
+        title: `Focus 100% matchmaking on ${ladderName}`,
+        bodyNodes: [makeParagraph(
+          `Assign 100% of arena matches exclusively to ${ladderName} (${ladderId})? ` +
+          'All other ladders will be paused until you adjust or clear this share.'
+        )],
+        prompt: `Type ${ladderId} to confirm:`,
+        placeholder: ladderId,
+        submitLabel: 'Confirm 100%',
+        submitClass: 'btn-sm btn-warn',
+        matchValue: raw => (raw.trim().toLowerCase() === expected ? ladderId : undefined),
+        fallbackError: 'Failed updating ladder share.',
+        onConfirm: async () => {
+          const weights: Record<string, number | null> = {};
+          for (const oid of otherIds) weights[oid] = null;
+          weights[ladderId] = 100;
+          await fmt.postJson('/api/admin/ladders/weights', {weights});
+          window.location.reload();
+        },
+      });
+    };
+
+    const commitLadderWeight = (
+      weightInput: HTMLInputElement,
+      saveBtn?: HTMLButtonElement | null
+    ) => {
       const ladderId = weightInput.dataset.ladderWeight || '';
+      const ladderName = weightInput.dataset.ladderName || ladderId;
       const raw = weightInput.value.trim();
       let weight: number | null;
       if (weightInput.validity.badInput) {
         showFeedback('Ladder share must be an integer between 0 and 100 (or blank).', true);
-        weightInput.value = weightInput.defaultValue;
+        weightInput.value = weightInput.dataset.initialWeight ?? weightInput.defaultValue;
         return;
       }
       if (raw === '') {
@@ -1018,27 +1042,48 @@ document.addEventListener('DOMContentLoaded', () => {
         const parsed = Number(raw);
         if (!Number.isInteger(parsed) || parsed < 0 || parsed > 100) {
           showFeedback('Ladder share must be an integer between 0 and 100 (or blank).', true);
-          weightInput.value = weightInput.defaultValue;
+          weightInput.value = weightInput.dataset.initialWeight ?? weightInput.defaultValue;
           return;
         }
         weight = parsed;
       }
+      if (weight === 100) {
+        const otherIds = (weightInput.dataset.otherWeighted || '')
+          .split(',')
+          .map(s => s.trim())
+          .filter(Boolean);
+        confirmFocus100(ladderId, ladderName, otherIds);
+        return;
+      }
       weightInput.disabled = true;
+      weightInput.dataset.saving = '1';
+      if (saveBtn) saveBtn.disabled = true;
       void fmt.postJson('/api/admin/ladders/weights', {weights: {[ladderId]: weight}}).then(
         () => window.location.reload(),
         (err: unknown) => {
           weightInput.disabled = false;
-          weightInput.value = weightInput.defaultValue;
+          delete weightInput.dataset.saving;
+          if (saveBtn) saveBtn.disabled = false;
+          weightInput.value = weightInput.dataset.initialWeight ?? weightInput.defaultValue;
           showFeedback(
             err instanceof Error ? err.message : 'Failed updating ladder share.',
             true
           );
         }
       );
-    });
+    };
 
     laddersTbody.addEventListener('click', ev => {
       const target = ev.target as Element | null;
+      const saveLadderBtn = target?.closest<HTMLButtonElement>('button[data-ladder-weight-save]');
+      if (saveLadderBtn) {
+        ev.stopPropagation();
+        const slot = saveLadderBtn.closest<HTMLElement>('.ladder-meta-slot');
+        const weightInput = slot?.querySelector<HTMLInputElement>('input[data-ladder-weight]');
+        if (weightInput) commitLadderWeight(weightInput, saveLadderBtn);
+        return;
+      }
+
       const presetBtn = target?.closest<HTMLButtonElement>('button[data-ladder-weight-preset]');
       if (presetBtn) {
         ev.stopPropagation();
@@ -1050,33 +1095,15 @@ document.addEventListener('DOMContentLoaded', () => {
             .split(',')
             .map(s => s.trim())
             .filter(Boolean);
-          const expected = ladderId.toLowerCase();
-          openConfirmDialog({
-            title: `Focus 100% matchmaking on ${ladderName}`,
-            bodyNodes: [makeParagraph(
-              `Assign 100% of arena matches exclusively to ${ladderName} (${ladderId})? ` +
-              'All other ladders will be paused until you adjust or clear this share.'
-            )],
-            prompt: `Type ${ladderId} to confirm:`,
-            placeholder: ladderId,
-            submitLabel: 'Confirm 100%',
-            submitClass: 'btn-sm btn-warn',
-            matchValue: raw => (raw.trim().toLowerCase() === expected ? ladderId : undefined),
-            fallbackError: 'Failed updating ladder share.',
-            onConfirm: async () => {
-              const weights: Record<string, number | null> = {};
-              for (const oid of otherIds) weights[oid] = null;
-              weights[ladderId] = 100;
-              await fmt.postJson('/api/admin/ladders/weights', {weights});
-              window.location.reload();
-            },
-          });
+          confirmFocus100(ladderId, ladderName, otherIds);
         } else {
           presetBtn.disabled = true;
+          presetBtn.dataset.saving = '1';
           void fmt.postJson('/api/admin/ladders/weights', {weights: {[ladderId]: null}}).then(
             () => window.location.reload(),
             (err: unknown) => {
               presetBtn.disabled = false;
+              delete presetBtn.dataset.saving;
               showFeedback(
                 err instanceof Error ? err.message : 'Failed clearing ladder share.',
                 true
@@ -1199,8 +1226,42 @@ document.addEventListener('DOMContentLoaded', () => {
       if (row) toggleLadderRow(row);
     });
     laddersTbody.addEventListener('keydown', ev => {
-      if (ev.key !== 'Enter' && ev.key !== ' ') return;
       const target = ev.target as Element | null;
+      const ladderInput = target?.closest<HTMLInputElement>('input[data-ladder-weight]');
+      if (ladderInput) {
+        if (ev.key === 'Enter') {
+          ev.preventDefault();
+          ev.stopPropagation();
+          const saveBtn = ladderInput
+            .closest<HTMLElement>('.ladder-meta-slot')
+            ?.querySelector<HTMLButtonElement>('button[data-ladder-weight-save]');
+          commitLadderWeight(ladderInput, saveBtn);
+        } else if (ev.key === 'Escape') {
+          ev.preventDefault();
+          ev.stopPropagation();
+          ladderInput.value = ladderInput.dataset.initialWeight ?? ladderInput.defaultValue;
+          ladderInput.blur();
+        }
+        return;
+      }
+      const agentInput = target?.closest<HTMLInputElement>('input[data-agent-weight-input]');
+      if (agentInput) {
+        if (ev.key === 'Enter') {
+          ev.preventDefault();
+          ev.stopPropagation();
+          agentInput
+            .closest<HTMLElement>('.ladder-weights-slot')
+            ?.querySelector<HTMLButtonElement>('button[data-agent-weights-save]')
+            ?.click();
+        } else if (ev.key === 'Escape') {
+          ev.preventDefault();
+          ev.stopPropagation();
+          agentInput.value = agentInput.dataset.initialWeight ?? '';
+          agentInput.blur();
+        }
+        return;
+      }
+      if (ev.key !== 'Enter' && ev.key !== ' ') return;
       if (target?.closest('.hp-orbs')) return;
       if (target?.closest('a, button, input, label, summary, details')) return;
       const row = target?.closest<HTMLTableRowElement>('tr.ladder-row');
