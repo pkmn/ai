@@ -1185,11 +1185,16 @@ export function getMatchBoundsForLadder(
   return {firstAt: first.completed_at, lastAt: last?.completed_at ?? first.completed_at};
 }
 
+export function getTotalMatchCount(db: DatabaseSync): number {
+  const {total} = db.prepare('SELECT COUNT(*) AS total FROM matches').get() as {total: number};
+  return total;
+}
+
 export function getLadderMatchSequenceSummary(
   db: DatabaseSync,
   ladderIds?: readonly string[]
 ): {globalMatchCount: number; lastMatchByLadder: Record<string, number>} {
-  const {total} = db.prepare('SELECT COUNT(*) AS total FROM matches').get() as {total: number};
+  const total = getTotalMatchCount(db);
   if (total === 0) return {globalMatchCount: 0, lastMatchByLadder: {}};
 
   const ids = ladderIds ?? (db.prepare(

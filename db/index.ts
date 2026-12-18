@@ -1009,6 +1009,10 @@ export class Database extends SqliteDatabase {
     return matches.getArenaThroughputStats(this.db, ladderIds, nowSeconds);
   }
 
+  getTotalMatchCount(): number {
+    return matches.getTotalMatchCount(this.db);
+  }
+
   getLadderMatchSequenceSummary(ladderIds?: readonly string[]): {
     globalMatchCount: number;
     lastMatchByLadder: Record<string, number>;

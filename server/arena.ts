@@ -4661,7 +4661,7 @@ export function register(app: polka.Polka, options: Options): Handle {
     const stagedVersionIds = db.getStagedLadderVersionIds();
     const knownVersionIds = db.getAllVersionIds();
     const smokeCadence = db.getSmokeCadence();
-    const {globalMatchCount} = db.getLadderMatchSequenceSummary();
+    const globalMatchCount = db.getTotalMatchCount();
     const ladderWeightEpoch = db.getLadderWeightEpoch();
     sendJson(res, 200, {
       ladders,
