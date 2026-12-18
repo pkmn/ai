@@ -155,6 +155,7 @@ interface ClientPayload {
   initialScope: string;
   globalMatchCount: number;
   ladderWeightEpoch?: number;
+  ladderWeightStep?: number;
   configuredLadderWeightTotal?: number;
   hasAnyLadderWeight?: boolean;
   exploit: number;
@@ -371,6 +372,7 @@ export function renderBattlesSection(
     showCross
       ? {
         ladderWeightEpoch: snapshot.ladderWeightEpoch,
+        ladderWeightStep: snapshot.ladderWeightStep,
         configuredLadderWeightTotal: snapshot.configuredLadderWeightTotal,
         hasAnyLadderWeight: snapshot.hasAnyLadderWeight,
       }
@@ -397,6 +399,7 @@ export function renderBattlesSection(
     ...(hasWeights
       ? {
         ladderWeightEpoch: snapshot.ladderWeightEpoch,
+        ladderWeightStep: snapshot.ladderWeightStep,
         configuredLadderWeightTotal: snapshot.configuredLadderWeightTotal,
         hasAnyLadderWeight: true,
       }

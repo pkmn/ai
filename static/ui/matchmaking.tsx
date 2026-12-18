@@ -31,6 +31,7 @@ export interface MatchmakingClientPayload {
   initialScope: string;
   globalMatchCount: number;
   ladderWeightEpoch?: number;
+  ladderWeightStep?: number;
   configuredLadderWeightTotal?: number;
   hasAnyLadderWeight?: boolean;
   exploit: number;
@@ -472,6 +473,8 @@ export function projectClientMatchmakingQueue(
 
   const schedule: QueueRowRenderItem[] = [];
   let gCount = data.globalMatchCount;
+  let weightStep = data.ladderWeightStep ??
+    Math.max(0, data.globalMatchCount - (data.ladderWeightEpoch ?? 0));
   let overrideCount = 0;
 
   for (let s = 0; s < steps; s++) {
@@ -495,7 +498,7 @@ export function projectClientMatchmakingQueue(
         if (cross.weightedBuckets.length === 0) break;
         const picked = ratings.selectWeightedBucket(
           cross.weightedBuckets,
-          Math.max(0, gCount - (data.ladderWeightEpoch ?? 0))
+          weightStep
         );
         if (!picked) break;
         if (picked.value) {
@@ -565,6 +568,7 @@ export function projectClientMatchmakingQueue(
     let postEloB: number | undefined;
 
     gCount++;
+    weightStep++;
 
     if (mode === 'E') {
       st.expectedSteps.push({i, j, variance: pair.variance});

@@ -2090,6 +2090,8 @@ export function projectExpectedMatchQueue(
 
   const out: ProjectedMatchStep[] = [];
   let seq = globalMatchCount;
+  let weightStep = scheduleOpts.ladderWeightStep ??
+    Math.max(0, globalMatchCount - (scheduleOpts.ladderWeightEpoch ?? 0));
 
   for (let s = 0; s < steps; s++) {
     const eligible = clones.filter(c => c.topPair !== undefined);
@@ -2106,10 +2108,7 @@ export function projectExpectedMatchQueue(
 
     if (schedule.hasWeights) {
       if (schedule.weightedBuckets.length === 0) break;
-      const picked = selectWeightedBucket(
-        schedule.weightedBuckets,
-        Math.max(0, seq - (scheduleOpts.ladderWeightEpoch ?? 0))
-      );
+      const picked = selectWeightedBucket(schedule.weightedBuckets, weightStep);
       if (!picked) break;
       if (picked.value) {
         chosenEntry = picked.value.entry;
@@ -2159,6 +2158,7 @@ export function projectExpectedMatchQueue(
 
     if (s + 1 >= steps) break;
     seq += 1;
+    weightStep += 1;
     advanceExpectedProjectionEntry(
       chosenEntry,
       pair.agentI,

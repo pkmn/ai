@@ -6155,6 +6155,45 @@ describe('buildMatchmakingSnapshot', () => {
       db.close();
     }
   });
+
+  test('anchors ladderWeightStep to DB match count when scheduler globalMatchCount drifts', () => {
+    const {db, rby, versions} = seedThreeEntrantLadder('active');
+    try {
+      db.syncLaddersFromYaml(`
+- name: SV
+  format: gen9ou
+  version: '0.11.0'
+  id: gen9ou20261109
+  team: harvested
+  status: active
+`, 1000);
+      const sv = db.getActiveLadderBySlot('sv')!;
+      for (const {version} of versions.slice(0, 2)) {
+        db.db.prepare(`
+          INSERT INTO ladder_entries (
+            ladder_id, version_id, role, is_anchor, elo, se, gxe, matches
+          ) VALUES (?, ?, 'champion', 0, 1500, 100, 50, 0)
+        `).run(sv.id, version.id);
+      }
+      // Weight RBY 50% at 0 DB matches (epoch 0): step 0 picks RBY, step 1 picks normal.
+      db.setLadderWeights({[rby.id]: 50}, 1050);
+      // Runner scheduler counter is ahead by 1 (e.g. in-flight or aborted match).
+      const snap = arena.buildMatchmakingSnapshot(db, {
+        scheduler: {
+          globalMatchCount: 1,
+          lastMatchByLadder: {[rby.id]: 1},
+          hotVersionIds: [],
+          unavailableVersionIds: [],
+        },
+      });
+      expect(snap.globalMatchCount).toBe(1);
+      expect(snap.ladderWeightEpoch).toBe(0);
+      expect(snap.ladderWeightStep).toBe(0);
+      expect(snap.nextGlobalLadderId).toBe(rby.id);
+    } finally {
+      db.close();
+    }
+  });
 });
 
 describe('sanitizeWinHistory telemetry privacy', () => {

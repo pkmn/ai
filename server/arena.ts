@@ -1718,6 +1718,7 @@ export interface MatchmakingLadderSummary {
 export interface MatchmakingSnapshot {
   globalMatchCount: number;
   ladderWeightEpoch: number;
+  ladderWeightStep: number;
   configuredLadderWeightTotal: number;
   hasAnyLadderWeight: boolean;
   configuredNormalBudget: number;
@@ -1762,6 +1763,8 @@ export function buildMatchmakingSnapshot(
   const globalMatchCount = includeAging
     ? (scheduler?.globalMatchCount ?? seqFallback?.globalMatchCount ?? 0)
     : 0;
+  const vpsGlobalMatchCount = seqFallback?.globalMatchCount ?? database.getTotalMatchCount();
+  const ladderWeightStep = Math.max(0, vpsGlobalMatchCount - ladderWeightEpoch);
   const lastMatchByLadder = includeAging
     ? (scheduler?.lastMatchByLadder ?? seqFallback?.lastMatchByLadder ?? {})
     : {};
@@ -1952,7 +1955,7 @@ export function buildMatchmakingSnapshot(
     if (schedule.hasWeights && schedule.weightedBuckets.length > 0) {
       const picked = ratings.selectWeightedBucket(
         schedule.weightedBuckets,
-        Math.max(0, globalMatchCount - ladderWeightEpoch)
+        ladderWeightStep
       );
       if (picked?.value) {
         if (picked.value.topPair) nextGlobalLadderId = picked.value.id;
@@ -1978,6 +1981,7 @@ export function buildMatchmakingSnapshot(
   return {
     globalMatchCount,
     ladderWeightEpoch,
+    ladderWeightStep,
     configuredLadderWeightTotal,
     hasAnyLadderWeight: schedule.hasWeights,
     configuredNormalBudget: schedule.configuredNormalBudget,
