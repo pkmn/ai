@@ -111,6 +111,31 @@ export interface LadderMatchState {
   residencyMultipliers?: Float64Array;
   settling?: boolean;
   rankedAgents?: Uint8Array;
+  matchmakingWeight?: number;
+  agentWeights?: Uint8Array;
+  agentWeightEpoch?: number;
+  ladderMatchCount?: number;
+}
+
+export interface WeightedBucket<T> {
+  key: string;
+  weight: number;
+  value: T;
+}
+
+export interface ArenaScheduleOptions {
+  ladderWeightEpoch?: number;
+  ladderWeightStep?: number;
+  configuredLadderWeightTotal?: number;
+  hasAnyLadderWeight?: boolean;
+}
+
+export interface CrossLadderSchedule<T extends {id: string; matchmakingWeight?: number}> {
+  weightedBuckets: Array<WeightedBucket<T | undefined>>;
+  unweighted: T[];
+  hasWeights: boolean;
+  configuredNormalBudget: number;
+  effectiveNormalWeight: number;
 }
 
 export type PairGuardReason = 'newcomer' | 'ranked';
@@ -128,6 +153,8 @@ export interface ScoredPair {
   variance: number;
   guarded?: boolean;
   guardReason?: PairGuardReason;
+  featuredAgentIndex?: number;
+  featuredAgentWeight?: number;
 }
 
 export interface LadderPairEvaluation {
@@ -135,6 +162,7 @@ export interface LadderPairEvaluation {
   ucbRank: Int32Array;
   topWeight: Float64Array;
   pairs: ScoredPair[];
+  featuredAgent?: {index: number; weight: number};
 }
 
 export interface MatchPickBreakdown {
@@ -147,6 +175,9 @@ export interface MatchPickBreakdown {
   pairMatches: number;
   seDiffElo: number;
   variance: number;
+  ladderWeight?: number;
+  featuredAgentIndex?: number;
+  featuredAgentWeight?: number;
 }
 
 export interface NextMatchChoice {
@@ -1508,6 +1539,163 @@ function scoreMatchmakingPair(
   };
 }
 
+function gcd(a: number, b: number): number {
+  let x = Math.abs(Math.floor(a));
+  let y = Math.abs(Math.floor(b));
+  while (y !== 0) {
+    const t = y;
+    y = x % y;
+    x = t;
+  }
+  return x || 1;
+}
+
+// Deterministic Nginx Smooth Weighted Round-Robin (SWRR).
+// Periodic with period `sum(weights) / gcd(weights) <= 100` for integer percentage weights.
+// Ties break by higher weight first, then lexicographical `key` (so weighted buckets precede
+// `'~normal'` at step 0, surfacing newly set weights immediately on the very next match).
+export function selectWeightedBucket<T>(
+  buckets: readonly WeightedBucket<T>[],
+  step: number
+): WeightedBucket<T> | undefined {
+  const active = buckets.filter(b => b.weight > 0);
+  if (active.length === 0) return undefined;
+  if (active.length === 1) return active[0];
+  let total = 0;
+  let g = active[0].weight;
+  for (const b of active) {
+    total += b.weight;
+    g = gcd(g, b.weight);
+  }
+  const period = Math.max(1, Math.round(total / g));
+  const idx = ((Math.floor(step) % period) + period) % period;
+  const cw = new Float64Array(active.length);
+  let picked = 0;
+  for (let t = 0; t <= idx; t++) {
+    let best = 0;
+    for (let i = 0; i < active.length; i++) {
+      cw[i] += active[i].weight;
+      if (
+        cw[i] > cw[best] ||
+        (cw[i] === cw[best] && (
+          active[i].weight > active[best].weight ||
+          (active[i].weight === active[best].weight && active[i].key < active[best].key)
+        ))
+      ) {
+        best = i;
+      }
+    }
+    cw[best] -= total;
+    picked = best;
+  }
+  return active[picked];
+}
+
+export function resolveCrossLadderSchedule<T extends {id: string; matchmakingWeight?: number}>(
+  playableLadders: readonly T[],
+  opts: ArenaScheduleOptions = {}
+): CrossLadderSchedule<T> {
+  const configuredTotal = opts.configuredLadderWeightTotal ??
+    playableLadders.reduce((sum, l) => sum + (l.matchmakingWeight ?? 0), 0);
+  const hasWeights =
+    configuredTotal > 0 ||
+    opts.hasAnyLadderWeight === true ||
+    playableLadders.some(l => l.matchmakingWeight !== undefined);
+
+  const weighted = playableLadders.filter(
+    l => l.matchmakingWeight !== undefined && l.matchmakingWeight > 0
+  );
+  const unweighted = playableLadders.filter(l => l.matchmakingWeight === undefined);
+
+  if (!hasWeights) {
+    return {
+      weightedBuckets: [],
+      unweighted,
+      hasWeights: false,
+      configuredNormalBudget: 100,
+      effectiveNormalWeight: 100,
+    };
+  }
+
+  const configuredNormalBudget = Math.max(0, 100 - configuredTotal);
+  const sumPlayableWeighted = weighted.reduce((sum, l) => sum + l.matchmakingWeight!, 0);
+  const effectiveNormalWeight = configuredNormalBudget > 0 && unweighted.length > 0
+    ? Math.max(0, 100 - sumPlayableWeighted)
+    : 0;
+
+  const weightedBuckets: Array<WeightedBucket<T | undefined>> = weighted.map(l => ({
+    key: `L:${l.id}`,
+    weight: l.matchmakingWeight!,
+    value: l,
+  }));
+  if (effectiveNormalWeight > 0) {
+    weightedBuckets.push({key: '~normal', weight: effectiveNormalWeight, value: undefined});
+  }
+
+  return {
+    weightedBuckets,
+    unweighted,
+    hasWeights: true,
+    configuredNormalBudget,
+    effectiveNormalWeight,
+  };
+}
+
+function inferLadderMatchCount(ladder: LadderMatchState): number {
+  if (ladder.ladderMatchCount !== undefined) return ladder.ladderMatchCount;
+  const M = ladder.theta.length;
+  let total = 0;
+  for (let i = 0; i < M; i++) {
+    const row = i * M;
+    for (let j = i + 1; j < M; j++) total += ladder.pairMatches[row + j];
+  }
+  return total;
+}
+
+function selectFeaturedAgent(
+  ladder: LadderMatchState,
+  hasPlayed: boolean,
+  guardRanked: boolean
+): {index: number; weight: number} | undefined {
+  const weights = ladder.agentWeights;
+  if (!weights) return undefined;
+  const act = ladder.activeAgentIndices;
+  const buckets: Array<WeightedBucket<{index: number; weight: number} | undefined>> = [];
+  let sumPlayable = 0;
+
+  for (const idx of act) {
+    const w = weights[idx] ?? 0;
+    if (w <= 0) continue;
+    let hasOpp = false;
+    for (const opp of act) {
+      if (opp === idx) continue;
+      if (pairGuardReason(ladder, hasPlayed, guardRanked, idx, opp) === undefined) {
+        hasOpp = true;
+        break;
+      }
+    }
+    if (!hasOpp) continue;
+    sumPlayable += w;
+    buckets.push({
+      key: `A:${String(idx).padStart(6, '0')}`,
+      weight: w,
+      value: {index: idx, weight: w},
+    });
+  }
+
+  // If weighted versions are temporarily unavailable (e.g. broken cooldown on runner), fall back
+  // to normal ladder matchmaking rather than stalling the ladder.
+  if (sumPlayable === 0) return undefined;
+
+  const normalWeight = Math.max(0, 100 - sumPlayable);
+  if (normalWeight > 0) {
+    buckets.push({key: '~normal', weight: normalWeight, value: undefined});
+  }
+
+  const step = Math.max(0, inferLadderMatchCount(ladder) - (ladder.agentWeightEpoch ?? 0));
+  return selectWeightedBucket(buckets, step)?.value;
+}
+
 function findTopMatchmakingPair(
   ladder: LadderMatchState,
   exploit: number
@@ -1516,15 +1704,21 @@ function findTopMatchmakingPair(
   const k = act.length;
   const {topWeight, hasPlayed} = computeLadderTopWeights(ladder, exploit);
   const guardRanked = hasProvisionalSettlingWork(ladder);
+  const featured = selectFeaturedAgent(ladder, hasPlayed, guardRanked);
   let best: ScoredPair | undefined;
   for (let a = 0; a < k; a++) {
     const i = act[a];
     for (let b = a + 1; b < k; b++) {
       const j = act[b];
+      if (featured && i !== featured.index && j !== featured.index) continue;
       if (pairGuardReason(ladder, hasPlayed, guardRanked, i, j) !== undefined) continue;
       const pair = scoreMatchmakingPair(ladder, topWeight, i, j);
       if (!best || pair.score > best.score) best = pair;
     }
+  }
+  if (best && featured) {
+    best.featuredAgentIndex = featured.index;
+    best.featuredAgentWeight = featured.weight;
   }
   return best;
 }
@@ -1549,7 +1743,11 @@ export function computeResidencyMatrix(hotFlags: readonly boolean[]): Float64Arr
   return out;
 }
 
-export function toPickBreakdown(pair: ScoredPair, aging = 1.0): MatchPickBreakdown {
+export function toPickBreakdown(
+  pair: ScoredPair,
+  aging = 1.0,
+  ladderWeight?: number
+): MatchPickBreakdown {
   return {
     info: pair.info,
     focus: pair.focus,
@@ -1560,6 +1758,13 @@ export function toPickBreakdown(pair: ScoredPair, aging = 1.0): MatchPickBreakdo
     pairMatches: pair.pairMatches,
     seDiffElo: pair.seDiffElo,
     variance: pair.variance,
+    ...(ladderWeight !== undefined ? {ladderWeight} : {}),
+    ...(pair.featuredAgentIndex !== undefined
+      ? {
+        featuredAgentIndex: pair.featuredAgentIndex,
+        featuredAgentWeight: pair.featuredAgentWeight,
+      }
+      : {}),
   };
 }
 
@@ -1571,6 +1776,7 @@ export function evaluateLadderMatchmaking(
   const k = act.length;
   const {rank, ucbRank, topWeight, hasPlayed} = computeLadderTopWeights(ladder, exploit);
   const guardRanked = hasProvisionalSettlingWork(ladder);
+  const featuredAgent = selectFeaturedAgent(ladder, hasPlayed, guardRanked);
 
   const pairs: ScoredPair[] = [];
   for (let a = 0; a < k; a++) {
@@ -1578,7 +1784,12 @@ export function evaluateLadderMatchmaking(
     for (let b = a + 1; b < k; b++) {
       const j = act[b];
       const reason = pairGuardReason(ladder, hasPlayed, guardRanked, i, j);
-      pairs.push(scoreMatchmakingPair(ladder, topWeight, i, j, reason));
+      const scored = scoreMatchmakingPair(ladder, topWeight, i, j, reason);
+      if (featuredAgent && (i === featuredAgent.index || j === featuredAgent.index)) {
+        scored.featuredAgentIndex = featuredAgent.index;
+        scored.featuredAgentWeight = featuredAgent.weight;
+      }
+      pairs.push(scored);
     }
   }
 
@@ -1589,7 +1800,7 @@ export function evaluateLadderMatchmaking(
     return y.score - x.score;
   });
 
-  return {rank, ucbRank, topWeight, pairs};
+  return {rank, ucbRank, topWeight, pairs, ...(featuredAgent ? {featuredAgent} : {})};
 }
 
 export function selectNextArenaMatch(
@@ -1597,20 +1808,53 @@ export function selectNextArenaMatch(
   globalMatchCount: number,
   exploit = MATCHMAKING_EXPLOIT,
   agingRate = MATCHMAKING_AGING_RATE,
-  maxWaitCycles = MATCHMAKING_MAX_WAIT_CYCLES
+  maxWaitCycles = MATCHMAKING_MAX_WAIT_CYCLES,
+  scheduleOpts: ArenaScheduleOptions = {}
 ): NextMatchChoice {
   const activeLadders = ladders.filter(
-    l => countDistinctActiveAgents(l) >= Math.max(2, l.minAgents)
+    l => countDistinctActiveAgents(l) >= Math.max(2, l.minAgents) && l.matchmakingWeight !== 0
   );
   if (activeLadders.length === 0) {
     throw new Error('No ladder meets its minimum distinct active agents');
   }
-  const K = activeLadders.length;
 
-  const starved = activeLadders.filter(
-    l => globalMatchCount - l.lastMatchNumber >= maxWaitCycles * K
+  const schedule = resolveCrossLadderSchedule(activeLadders, scheduleOpts);
+  if (schedule.hasWeights) {
+    if (schedule.weightedBuckets.length === 0) {
+      throw new Error('No schedulable ladder available under current matchmaking weights');
+    }
+    const step = scheduleOpts.ladderWeightStep ??
+      Math.max(0, globalMatchCount - (scheduleOpts.ladderWeightEpoch ?? 0));
+    const picked = selectWeightedBucket(schedule.weightedBuckets, step);
+    if (!picked) {
+      throw new Error('No schedulable ladder available under current matchmaking weights');
+    }
+    if (picked.value) {
+      const ladder = picked.value;
+      const pair = findTopMatchmakingPair(ladder, exploit);
+      if (!pair) {
+        throw new Error(`No eligible matchup on weighted ladder "${ladder.id}"`);
+      }
+      const breakdown = toPickBreakdown(pair, 1.0, ladder.matchmakingWeight);
+      return {
+        ladderId: ladder.id,
+        agentI: pair.agentI,
+        agentJ: pair.agentJ,
+        priorityScore: breakdown.score,
+        breakdown,
+      };
+    }
+  }
+
+  const poolLadders = schedule.hasWeights ? schedule.unweighted : activeLadders;
+  const K = poolLadders.length;
+  const normalScale = schedule.hasWeights ? schedule.effectiveNormalWeight / 100 : 1.0;
+  const maxWait = Math.ceil((maxWaitCycles * K) / normalScale);
+
+  const starved = poolLadders.filter(
+    l => globalMatchCount - l.lastMatchNumber >= maxWait
   );
-  const candidates = starved.length > 0 ? starved : activeLadders;
+  const candidates = starved.length > 0 ? starved : poolLadders;
 
   let best: NextMatchChoice | undefined;
 
@@ -1618,7 +1862,7 @@ export function selectNextArenaMatch(
     const pair = findTopMatchmakingPair(ladder, exploit);
     if (!pair) continue;
     const matchesWaiting = Math.max(0, globalMatchCount - ladder.lastMatchNumber);
-    const agingBoost = 1 + agingRate * (matchesWaiting / K);
+    const agingBoost = 1 + agingRate * ((matchesWaiting * normalScale) / K);
     const breakdown = toPickBreakdown(pair, agingBoost);
     if (!best || breakdown.score > best.priorityScore) {
       best = {
@@ -1761,6 +2005,8 @@ export function initExpectedProjectionEntry(
     agentMatches: new Int32Array(l.agentMatches),
     pairMatches: new Int32Array(l.pairMatches),
     ...(l.rankedAgents ? {rankedAgents: new Uint8Array(l.rankedAgents)} : {}),
+    ...(l.agentWeights ? {agentWeights: new Uint8Array(l.agentWeights)} : {}),
+    ladderMatchCount: inferLadderMatchCount(l),
   };
   return {
     state,
@@ -1822,6 +2068,7 @@ export function advanceExpectedProjectionEntry(
     }
   }
   chosen.lastMatchNumber = lastMatchNumber;
+  chosen.ladderMatchCount = (chosen.ladderMatchCount ?? 0) + 1;
   entry.topPair = findTopMatchmakingPair(chosen, exploit);
 }
 
@@ -1831,10 +2078,13 @@ export function projectExpectedMatchQueue(
   steps: number,
   exploit = MATCHMAKING_EXPLOIT,
   agingRate = MATCHMAKING_AGING_RATE,
-  maxWaitCycles = MATCHMAKING_MAX_WAIT_CYCLES
+  maxWaitCycles = MATCHMAKING_MAX_WAIT_CYCLES,
+  scheduleOpts: ArenaScheduleOptions = {}
 ): ProjectedMatchStep[] {
   const clones = ladders
-    .filter(l => countDistinctActiveAgents(l) >= Math.max(2, l.minAgents))
+    .filter(
+      l => countDistinctActiveAgents(l) >= Math.max(2, l.minAgents) && l.matchmakingWeight !== 0
+    )
     .map(l => initExpectedProjectionEntry(l, exploit));
   if (clones.length === 0 || steps <= 0) return [];
 
@@ -1843,38 +2093,80 @@ export function projectExpectedMatchQueue(
 
   for (let s = 0; s < steps; s++) {
     const eligible = clones.filter(c => c.topPair !== undefined);
-    const K = eligible.length;
-    if (K === 0) break;
-    const starved = eligible.filter(c => seq - c.state.lastMatchNumber >= maxWaitCycles * K);
-    const pool = starved.length > 0 ? starved : eligible;
-    let best: {
-      entry: ExpectedProjectionEntry;
-      pair: ScoredPair;
-      aging: number;
-      score: number;
-    } | undefined;
-    for (const entry of pool) {
-      const pair = entry.topPair;
-      if (!pair) continue;
-      const wait = Math.max(0, seq - entry.state.lastMatchNumber);
-      const aging = 1 + agingRate * (wait / K);
-      const score = pair.score * aging;
-      if (!best || score > best.score) {
-        best = {entry, pair, aging, score};
+    if (eligible.length === 0) break;
+
+    const schedule = resolveCrossLadderSchedule(
+      eligible.map(c => ({id: c.state.id, matchmakingWeight: c.state.matchmakingWeight, entry: c})),
+      scheduleOpts
+    );
+
+    let chosenEntry: ExpectedProjectionEntry | undefined;
+    let chosenAging = 1.0;
+    let chosenLadderWeight: number | undefined;
+
+    if (schedule.hasWeights) {
+      if (schedule.weightedBuckets.length === 0) break;
+      const picked = selectWeightedBucket(
+        schedule.weightedBuckets,
+        Math.max(0, seq - (scheduleOpts.ladderWeightEpoch ?? 0))
+      );
+      if (!picked) break;
+      if (picked.value) {
+        chosenEntry = picked.value.entry;
+        chosenAging = 1.0;
+        chosenLadderWeight = picked.value.matchmakingWeight;
       }
     }
-    if (!best) break;
-    const {entry, pair, aging} = best;
+
+    if (!chosenEntry) {
+      const poolEntries = schedule.hasWeights
+        ? schedule.unweighted.map(u => u.entry)
+        : eligible;
+      const K = poolEntries.length;
+      if (K === 0) break;
+      const normalScale = schedule.hasWeights ? schedule.effectiveNormalWeight / 100 : 1.0;
+      const maxWait = Math.ceil((maxWaitCycles * K) / normalScale);
+      const starved = poolEntries.filter(c => seq - c.state.lastMatchNumber >= maxWait);
+      const pool = starved.length > 0 ? starved : poolEntries;
+      let best: {
+        entry: ExpectedProjectionEntry;
+        aging: number;
+        score: number;
+      } | undefined;
+      for (const entry of pool) {
+        const pair = entry.topPair;
+        if (!pair) continue;
+        const wait = Math.max(0, seq - entry.state.lastMatchNumber);
+        const aging = 1 + agingRate * ((wait * normalScale) / K);
+        const score = pair.score * aging;
+        if (!best || score > best.score) {
+          best = {entry, aging, score};
+        }
+      }
+      if (!best) break;
+      chosenEntry = best.entry;
+      chosenAging = best.aging;
+    }
+
+    const pair = chosenEntry.topPair;
+    if (!pair) break;
     out.push({
-      ladderId: entry.state.id,
+      ladderId: chosenEntry.state.id,
       agentI: pair.agentI,
       agentJ: pair.agentJ,
-      breakdown: toPickBreakdown(pair, aging),
+      breakdown: toPickBreakdown(pair, chosenAging, chosenLadderWeight),
     });
 
     if (s + 1 >= steps) break;
     seq += 1;
-    advanceExpectedProjectionEntry(entry, pair.agentI, pair.agentJ, pair.variance, seq, exploit);
+    advanceExpectedProjectionEntry(
+      chosenEntry,
+      pair.agentI,
+      pair.agentJ,
+      pair.variance,
+      seq,
+      exploit
+    );
   }
 
   return out;
@@ -2149,6 +2441,7 @@ export interface PrecisionRolloutAgent {
   isAnchor?: boolean;
   retired?: boolean;
   secondsPerMatch?: number;
+  matchmakingWeight?: number;
 }
 
 export interface PrecisionRolloutLadder {
@@ -2164,6 +2457,9 @@ export interface PrecisionRolloutLadder {
   pairMatches: ReadonlyArray<{i: number; j: number; matches: number}>;
   covariance?: Float64Array;
   degree?: Float64Array;
+  matchmakingWeight?: number;
+  agentWeightEpoch?: number;
+  ladderMatchCount?: number;
 }
 
 export interface LadderSettlingEta {
@@ -2190,6 +2486,9 @@ export interface ArenaPrecisionRolloutOptions {
   maxWaitCycles?: number;
   maxSteps?: number;
   maxDays?: number;
+  ladderWeightEpoch?: number;
+  configuredLadderWeightTotal?: number;
+  hasAnyLadderWeight?: boolean;
 }
 
 export function estimateMatchInfoPerMatch(matches: number, se: number): number {
@@ -2558,7 +2857,12 @@ interface SimRolloutLadder {
   ranked: Uint8Array;
   initProvisionalCount: number;
   provisionalCount: number;
+  initLadderMatches: number;
   ladderMatchesPlayed: number;
+  agentWeightEpoch: number;
+  agentWeights?: Uint8Array;
+  matchmakingWeight?: number;
+  id: string;
   settledMatchesRemaining?: number;
   settledAtDays?: number;
   pairMatches: Int32Array;
@@ -2608,6 +2912,42 @@ function refreshRolloutTopPair(sim: SimRolloutLadder, exploit: number): void {
     const q = Math.min(rank[i], ucbRank[i]) / rankSpan;
     topW[i] = (1 - exploit) + exploit * 4.0 * Math.exp(-3.5 * q);
   }
+
+  let featuredIdx = -1;
+  if (sim.agentWeights) {
+    const buckets: Array<WeightedBucket<number | undefined>> = [];
+    let sumPlayable = 0;
+    for (let a = 0; a < kActive; a++) {
+      const i = activeIndices[a];
+      const w = sim.agentWeights[i] ?? 0;
+      if (w <= 0) continue;
+      const mi0 = matches[i] === 0;
+      const siRanked = isSettling && ranked[i] === 1;
+      let hasOpp = false;
+      for (let b = 0; b < kActive; b++) {
+        const j = activeIndices[b];
+        if (j === i) continue;
+        if (hasPlayed && mi0 && matches[j] === 0) continue;
+        if (siRanked && ranked[j] === 1) continue;
+        hasOpp = true;
+        break;
+      }
+      if (!hasOpp) continue;
+      sumPlayable += w;
+      buckets.push({key: `A:${String(i).padStart(6, '0')}`, weight: w, value: i});
+    }
+    if (sumPlayable > 0) {
+      const normalW = Math.max(0, 100 - sumPlayable);
+      if (normalW > 0) buckets.push({key: '~normal', weight: normalW, value: undefined});
+      const step = Math.max(
+        0,
+        sim.initLadderMatches + sim.ladderMatchesPlayed - sim.agentWeightEpoch
+      );
+      const picked = selectWeightedBucket(buckets, step)?.value;
+      if (picked !== undefined) featuredIdx = picked;
+    }
+  }
+
   let bestScore = -1;
   let bi = -1;
   let bj = -1;
@@ -2620,6 +2960,7 @@ function refreshRolloutTopPair(sim: SimRolloutLadder, exploit: number): void {
     const row = i * k;
     for (let b = a + 1; b < kActive; b++) {
       const j = activeIndices[b];
+      if (featuredIdx >= 0 && i !== featuredIdx && j !== featuredIdx) continue;
       if (hasPlayed && mi0 && matches[j] === 0) continue;
       if (siRanked && ranked[j] === 1) continue;
       const vij = vMat[row + j];
@@ -2663,7 +3004,16 @@ export function projectArenaPrecisionReport(
     maxWaitCycles = MATCHMAKING_MAX_WAIT_CYCLES,
     maxSteps = ROLLOUT_MAX_STEPS,
     maxDays = ROLLOUT_MAX_DAYS,
+    ladderWeightEpoch = 0,
   } = opts;
+
+  const configuredLadderWeightTotal = opts.configuredLadderWeightTotal ??
+    ladders.reduce((sum, l) => sum + (l.matchmakingWeight ?? 0), 0);
+  const hasAnyLadderWeight =
+    opts.hasAnyLadderWeight === true ||
+    configuredLadderWeightTotal > 0 ||
+    ladders.some(l => l.matchmakingWeight !== undefined);
+  const configuredNormalBudget = Math.max(0, 100 - configuredLadderWeightTotal);
 
   const versions = new Map<string, Map<number, EloPrecisionProjection>>();
   const settling = new Map<string, LadderSettlingEta>();
@@ -2677,7 +3027,7 @@ export function projectArenaPrecisionReport(
     let provisionalCount = 0;
     for (let i = 0; i < k; i++) {
       const a = ladder.agents[i];
-      if (a.retired) continue;
+      if (a.retired || a.matchmakingWeight === 0) continue;
       activeIndices.push(i);
       distinctAgents.add(a.agentId);
       const isRanked = a.rankedAt !== undefined || a.se <= RANKED_MAX_SE;
@@ -2686,8 +3036,17 @@ export function projectArenaPrecisionReport(
     const kActive = activeIndices.length;
     const minNeeded = ladder.status === 'settling' ? 2 : Math.max(2, ladder.minAgents);
 
+    const pausedByWeight =
+      ladder.matchmakingWeight === 0 ||
+      (
+        hasAnyLadderWeight &&
+        ladder.matchmakingWeight === undefined &&
+        configuredNormalBudget === 0
+      );
+
     const playable =
       !ladder.unplayable &&
+      !pausedByWeight &&
       kActive >= 2 &&
       distinctAgents.size >= minNeeded;
 
@@ -2740,7 +3099,7 @@ export function projectArenaPrecisionReport(
       const isRanked = a.rankedAt !== undefined || a.se <= RANKED_MAX_SE;
       ranked[i] = isRanked ? 1 : 0;
 
-      if (isTarget && !a.retired && !a.isAnchor && mode === 'full') {
+      if (isTarget && !a.retired && a.matchmakingWeight !== 0 && !a.isAnchor && mode === 'full') {
         const spec = opts.targets ?? defaultPrecisionTargets(isRanked);
         const reached: Array<{matchesNeeded: number; estimatedDays?: number} | undefined> =
           new Array(spec.length);
@@ -2769,10 +3128,21 @@ export function projectArenaPrecisionReport(
     }
 
     const pairMatches = new Int32Array(k * k);
+    let totalLadderMatches = 0;
     for (const p of ladder.pairMatches) {
       if (p.i < 0 || p.i >= k || p.j < 0 || p.j >= k || p.i === p.j || p.matches <= 0) continue;
       pairMatches[p.i * k + p.j] += p.matches;
       pairMatches[p.j * k + p.i] += p.matches;
+      totalLadderMatches += p.matches;
+    }
+
+    let agentWeights: Uint8Array | undefined;
+    for (let i = 0; i < k; i++) {
+      const w = ladder.agents[i].matchmakingWeight;
+      if (w !== undefined && w > 0) {
+        if (!agentWeights) agentWeights = new Uint8Array(k);
+        agentWeights[i] = w;
+      }
     }
 
     const vMat = new Float64Array(k * k);
@@ -2847,7 +3217,14 @@ export function projectArenaPrecisionReport(
       ranked,
       initProvisionalCount: provisionalCount,
       provisionalCount,
+      initLadderMatches: ladder.ladderMatchCount ?? totalLadderMatches,
       ladderMatchesPlayed: 0,
+      agentWeightEpoch: ladder.agentWeightEpoch ?? 0,
+      ...(agentWeights ? {agentWeights} : {}),
+      ...(ladder.matchmakingWeight !== undefined
+        ? {matchmakingWeight: ladder.matchmakingWeight}
+        : {}),
+      id: ladder.id,
       ...(ladder.status === 'settling' && provisionalCount === 0
         ? {settledMatchesRemaining: 0, settledAtDays: 0}
         : {}),
@@ -2901,20 +3278,40 @@ export function projectArenaPrecisionReport(
   for (let step = 0; step < maxSteps; step++) {
     if (allTrackedSatisfied()) break;
     const active = simLadders.filter(s => !s.done && s.bestI >= 0);
-    const K = active.length;
-    if (K === 0) break;
+    if (active.length === 0) break;
 
-    const starved = active.filter(s => seq - s.lastMatchNumber >= maxWaitCycles * K);
-    const pool = starved.length > 0 ? starved : active;
+    const schedule = resolveCrossLadderSchedule(active, {
+      ladderWeightEpoch,
+      configuredLadderWeightTotal,
+      hasAnyLadderWeight,
+    });
     let chosen: SimRolloutLadder | undefined;
-    let chosenScore = -1;
-    for (const sim of pool) {
-      const wait = Math.max(0, seq - sim.lastMatchNumber);
-      const aging = 1 + agingRate * (wait / K);
-      const score = sim.bestScore * aging;
-      if (score > chosenScore) {
-        chosenScore = score;
-        chosen = sim;
+    if (schedule.hasWeights) {
+      if (schedule.weightedBuckets.length === 0) break;
+      const picked = selectWeightedBucket(
+        schedule.weightedBuckets,
+        Math.max(0, seq - ladderWeightEpoch)
+      );
+      if (!picked) break;
+      if (picked.value) chosen = picked.value;
+    }
+    if (!chosen) {
+      const poolLadders = schedule.hasWeights ? schedule.unweighted : active;
+      const K = poolLadders.length;
+      if (K === 0) break;
+      const normalScale = schedule.hasWeights ? schedule.effectiveNormalWeight / 100 : 1.0;
+      const maxWait = Math.ceil((maxWaitCycles * K) / normalScale);
+      const starved = poolLadders.filter(s => seq - s.lastMatchNumber >= maxWait);
+      const pool = starved.length > 0 ? starved : poolLadders;
+      let chosenScore = -1;
+      for (const sim of pool) {
+        const wait = Math.max(0, seq - sim.lastMatchNumber);
+        const aging = 1 + agingRate * ((wait * normalScale) / K);
+        const score = sim.bestScore * aging;
+        if (score > chosenScore) {
+          chosenScore = score;
+          chosen = sim;
+        }
       }
     }
     if (!chosen || chosen.bestI < 0 || chosen.bestJ < 0) break;
