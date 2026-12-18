@@ -1580,6 +1580,7 @@ export function buildLadderMatchState(
   const indexByVersion = new Map<number, number>();
   const activeIndices: number[] = [];
   const agentIds = new Int32Array(M);
+  const versionIds = new Int32Array(M);
   const theta = new Float64Array(M);
   const sigma = new Float64Array(M);
   const agentMatches = new Int32Array(M);
@@ -1597,6 +1598,7 @@ export function buildLadderMatchState(
     indexByVersion.set(e.versionId, i);
     if (isPlayableEntry(e)) activeIndices.push(i);
     agentIds[i] = e.agentId;
+    versionIds[i] = e.versionId;
     theta[i] = (e.elo - 1500) / ratings.ELO_SCALE;
     sigma[i] = e.se / ratings.ELO_SCALE;
     agentMatches[i] = e.matches;
@@ -1656,7 +1658,7 @@ export function buildLadderMatchState(
     ...(ladder.matchmakingWeight !== undefined
       ? {matchmakingWeight: ladder.matchmakingWeight}
       : {}),
-    ...(agentWeights ? {agentWeights} : {}),
+    ...(agentWeights ? {agentWeights, versionIds} : {}),
     ...(ladder.agentWeightEpoch !== undefined ? {agentWeightEpoch: ladder.agentWeightEpoch} : {}),
     ladderMatchCount,
   };

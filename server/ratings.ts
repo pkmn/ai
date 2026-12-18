@@ -113,6 +113,7 @@ export interface LadderMatchState {
   rankedAgents?: Uint8Array;
   matchmakingWeight?: number;
   agentWeights?: Uint8Array;
+  versionIds?: Int32Array;
   agentWeightEpoch?: number;
   ladderMatchCount?: number;
 }
@@ -1552,13 +1553,13 @@ function gcd(a: number, b: number): number {
 
 // Deterministic Nginx Smooth Weighted Round-Robin (SWRR).
 // Periodic with period `sum(weights) / gcd(weights) <= 100` for integer percentage weights.
-// Ties break by higher weight first, then lexicographical `key` (so weighted buckets precede
-// `'~normal'` at step 0, surfacing newly set weights immediately on the very next match).
+// Ties break by higher weight first, then lexicographical `key` (so equal-weight buckets precede
+// `'~normal'` at step 0).
 export function selectWeightedBucket<T>(
   buckets: readonly WeightedBucket<T>[],
   step: number
 ): WeightedBucket<T> | undefined {
-  const active = buckets.filter(b => b.weight > 0);
+  const active = buckets.filter(b => Number.isFinite(b.weight) && b.weight > 0);
   if (active.length === 0) return undefined;
   if (active.length === 1) return active[0];
   let total = 0;
@@ -1568,7 +1569,8 @@ export function selectWeightedBucket<T>(
     g = gcd(g, b.weight);
   }
   const period = Math.max(1, Math.round(total / g));
-  const idx = ((Math.floor(step) % period) + period) % period;
+  const safeStep = Number.isFinite(step) ? Math.floor(step) : 0;
+  const idx = ((safeStep % period) + period) % period;
   const cw = new Float64Array(active.length);
   let picked = 0;
   for (let t = 0; t <= idx; t++) {
@@ -1676,8 +1678,9 @@ function selectFeaturedAgent(
     }
     if (!hasOpp) continue;
     sumPlayable += w;
+    const stableId = ladder.versionIds?.[idx] ?? idx;
     buckets.push({
-      key: `A:${String(idx).padStart(6, '0')}`,
+      key: `A:${String(stableId).padStart(10, '0')}`,
       weight: w,
       value: {index: idx, weight: w},
     });
@@ -2006,6 +2009,7 @@ export function initExpectedProjectionEntry(
     pairMatches: new Int32Array(l.pairMatches),
     ...(l.rankedAgents ? {rankedAgents: new Uint8Array(l.rankedAgents)} : {}),
     ...(l.agentWeights ? {agentWeights: new Uint8Array(l.agentWeights)} : {}),
+    ...(l.versionIds ? {versionIds: new Int32Array(l.versionIds)} : {}),
     ladderMatchCount: inferLadderMatchCount(l),
   };
   return {
@@ -2934,7 +2938,8 @@ function refreshRolloutTopPair(sim: SimRolloutLadder, exploit: number): void {
       }
       if (!hasOpp) continue;
       sumPlayable += w;
-      buckets.push({key: `A:${String(i).padStart(6, '0')}`, weight: w, value: i});
+      const stableId = sim.ladder.agents[i]?.versionId ?? i;
+      buckets.push({key: `A:${String(stableId).padStart(10, '0')}`, weight: w, value: i});
     }
     if (sumPlayable > 0) {
       const normalW = Math.max(0, 100 - sumPlayable);

@@ -139,6 +139,7 @@ interface SerializedLadderPayload {
   agentWeightEpoch?: number;
   ladderMatchCount?: number;
   agents: Array<{
+    versionId?: number;
     name: string;
     version: string;
     href?: string;
@@ -177,6 +178,7 @@ function serializeLadder(l: arena.MatchmakingLadderSummary): SerializedLadderPay
     ...(l.agentWeightEpoch ? {agentWeightEpoch: l.agentWeightEpoch} : {}),
     ladderMatchCount: l.ladderMatchCount,
     agents: l.agents.map(a => ({
+      versionId: a.versionId,
       name: a.name,
       version: a.version,
       ...(a.href ? {href: a.href} : {}),

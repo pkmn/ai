@@ -2489,6 +2489,7 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
     const html = String(matchmaking.renderBattlesSection({
       globalMatchCount: 120,
       ladderWeightEpoch: 0,
+      ladderWeightStep: 120,
       configuredLadderWeightTotal: 0,
       hasAnyLadderWeight: false,
       configuredNormalBudget: 100,
@@ -2831,5 +2832,49 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
     expect(res.schedule).toHaveLength(2);
     expect(res.schedule[0].breakdown.featuredAgentIndex).toBe(0);
     expect(res.schedule[1].breakdown.featuredAgentIndex).toBe(1);
+  });
+
+  test('selectWeightedBucket ignores non-finite weights without hanging', () => {
+    const buckets: Array<ratings.WeightedBucket<string>> = [
+      {key: 'bad-inf', weight: Infinity, value: 'inf'},
+      {key: 'bad-nan', weight: Number.NaN, value: 'nan'},
+      {key: 'ok-a', weight: 50, value: 'a'},
+      {key: 'ok-b', weight: 50, value: 'b'},
+    ];
+    expect(ratings.selectWeightedBucket(buckets, 0)?.value).toBe('a');
+    expect(ratings.selectWeightedBucket(buckets, 1)?.value).toBe('b');
+    expect(ratings.selectWeightedBucket([{key: 'inf', weight: Infinity, value: 'x'}], 0))
+      .toBeUndefined();
+  });
+
+  test('selectWeightedBucket treats non-finite steps as step 0', () => {
+    const buckets: Array<ratings.WeightedBucket<string>> = [
+      {key: 'ok-a', weight: 50, value: 'a'},
+      {key: 'ok-b', weight: 50, value: 'b'},
+    ];
+    expect(ratings.selectWeightedBucket(buckets, Number.NaN)?.value).toBe('a');
+    expect(ratings.selectWeightedBucket(buckets, Infinity)?.value).toBe('a');
+  });
+
+  test('selectFeaturedAgent tie-breaks equal-weight entrants by immutable versionId', () => {
+    // Index 0 has higher versionId (20) than index 1 (10), simulating an Elo rank swap.
+    const state = arena.buildLadderMatchState({
+      ladder: {id: 'vgc', status: 'active', min: 2, agentWeightEpoch: 0},
+      entries: [
+        {
+          versionId: 20, agentId: 2, role: 'champion',
+          elo: 1620, se: 40, matches: 5, matchmakingWeight: 50,
+        },
+        {
+          versionId: 10, agentId: 1, role: 'champion',
+          elo: 1600, se: 40, matches: 5, matchmakingWeight: 50,
+        },
+        {versionId: 30, agentId: 3, role: 'champion', elo: 1500, se: 40, matches: 5},
+      ],
+      pairs: [],
+    })!;
+    const choice = ratings.selectNextArenaMatch([state], 0);
+    // Lower immutable versionId (10, at index 1) wins the step-0 equal-weight tie.
+    expect(choice.breakdown.featuredAgentIndex).toBe(1);
   });
 });

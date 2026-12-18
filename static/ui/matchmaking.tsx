@@ -4,6 +4,7 @@ import {Child} from '../dom';
 import * as fmt from './format';
 
 export interface SerializedMatchmakingAgent {
+  versionId?: number;
   name: string;
   version: string;
   href?: string;
@@ -382,6 +383,7 @@ export function buildClientProjectionEntry(opts: {
   const distinctNames = new Set<string>();
   const ranked = rankedAgents ? new Uint8Array(rankedAgents) : new Uint8Array(M);
   let agentWeights: Uint8Array | undefined;
+  let versionIds: Int32Array | undefined;
   for (let i = 0; i < M; i++) {
     if (spec.agents[i].playable) {
       activeAgentIndices.push(i);
@@ -394,6 +396,10 @@ export function buildClientProjectionEntry(opts: {
     if (w !== undefined && w > 0) {
       if (!agentWeights) agentWeights = new Uint8Array(M);
       agentWeights[i] = w;
+    }
+    if (spec.agents[i].versionId !== undefined) {
+      if (!versionIds) versionIds = new Int32Array(M);
+      versionIds[i] = spec.agents[i].versionId!;
     }
   }
   const sigma = new Float64Array(M);
@@ -420,6 +426,7 @@ export function buildClientProjectionEntry(opts: {
     rankedAgents: spec.settling ? ranked : undefined,
     ...(spec.matchmakingWeight !== undefined ? {matchmakingWeight: spec.matchmakingWeight} : {}),
     ...(agentWeights ? {agentWeights} : {}),
+    ...(agentWeights && versionIds ? {versionIds} : {}),
     ...(spec.agentWeightEpoch !== undefined ? {agentWeightEpoch: spec.agentWeightEpoch} : {}),
     ...(spec.ladderMatchCount !== undefined ? {ladderMatchCount} : {}),
   };
