@@ -691,6 +691,21 @@ export function buildScenarios(wikiSha: string): Scenario[] {
     },
   };
 
+  const seedWeightedVgcEntrants = (raw: DatabaseSync): void => {
+    const topVgc = raw.prepare(`
+      SELECT version_id FROM ladder_entries
+      WHERE ladder_id = ? AND role IN ('champion', 'challenger')
+      ORDER BY elo DESC LIMIT 3
+    `).all(VGC_LADDER_ID) as Array<{version_id: number}>;
+    const weights = [70, 30, 0];
+    const update = raw.prepare(
+      'UPDATE ladder_entries SET matchmaking_weight = ? WHERE ladder_id = ? AND version_id = ?'
+    );
+    for (let i = 0; i < weights.length && i < topVgc.length; i++) {
+      update.run(weights[i], VGC_LADDER_ID, topVgc[i].version_id);
+    }
+  };
+
   return [
     // =========================================================================
     // 1. Static
@@ -1403,29 +1418,7 @@ export function buildScenarios(wikiSha: string): Scenario[] {
       setup: fixture => withSavepoint(fixture, raw => {
         raw.prepare('UPDATE ladders SET matchmaking_weight = 50 WHERE id = ?').run(VGC_LADDER_ID);
         raw.prepare("UPDATE ladders SET matchmaking_weight = 0 WHERE slot = 'rand'").run();
-        const topVgc = raw.prepare(`
-          SELECT version_id FROM ladder_entries
-          WHERE ladder_id = ? AND role IN ('champion', 'challenger')
-          ORDER BY elo DESC LIMIT 3
-        `).all(VGC_LADDER_ID) as Array<{version_id: number}>;
-        if (topVgc[0]) {
-          raw.prepare(
-            'UPDATE ladder_entries SET matchmaking_weight = 70 ' +
-            'WHERE ladder_id = ? AND version_id = ?'
-          ).run(VGC_LADDER_ID, topVgc[0].version_id);
-        }
-        if (topVgc[1]) {
-          raw.prepare(
-            'UPDATE ladder_entries SET matchmaking_weight = 30 ' +
-            'WHERE ladder_id = ? AND version_id = ?'
-          ).run(VGC_LADDER_ID, topVgc[1].version_id);
-        }
-        if (topVgc[2]) {
-          raw.prepare(
-            'UPDATE ladder_entries SET matchmaking_weight = 0 ' +
-            'WHERE ladder_id = ? AND version_id = ?'
-          ).run(VGC_LADDER_ID, topVgc[2].version_id);
-        }
+        seedWeightedVgcEntrants(raw);
       }),
       act: async page => {
         await page.locator('#matchmaking-details .mm-summary-title').click();
@@ -1437,29 +1430,7 @@ export function buildScenarios(wikiSha: string): Scenario[] {
       title: 'VGC Matchmaking (Weighted Entrants)',
       path: '/arena/ladders/vgc/',
       setup: fixture => withSavepoint(fixture, raw => {
-        const topVgc = raw.prepare(`
-          SELECT version_id FROM ladder_entries
-          WHERE ladder_id = ? AND role IN ('champion', 'challenger')
-          ORDER BY elo DESC LIMIT 3
-        `).all(VGC_LADDER_ID) as Array<{version_id: number}>;
-        if (topVgc[0]) {
-          raw.prepare(
-            'UPDATE ladder_entries SET matchmaking_weight = 70 ' +
-            'WHERE ladder_id = ? AND version_id = ?'
-          ).run(VGC_LADDER_ID, topVgc[0].version_id);
-        }
-        if (topVgc[1]) {
-          raw.prepare(
-            'UPDATE ladder_entries SET matchmaking_weight = 30 ' +
-            'WHERE ladder_id = ? AND version_id = ?'
-          ).run(VGC_LADDER_ID, topVgc[1].version_id);
-        }
-        if (topVgc[2]) {
-          raw.prepare(
-            'UPDATE ladder_entries SET matchmaking_weight = 0 ' +
-            'WHERE ladder_id = ? AND version_id = ?'
-          ).run(VGC_LADDER_ID, topVgc[2].version_id);
-        }
+        seedWeightedVgcEntrants(raw);
       }),
       act: async page => {
         await page.locator('#matchmaking-details .mm-summary-title').click();
@@ -2978,29 +2949,7 @@ export function buildScenarios(wikiSha: string): Scenario[] {
         const undoWeights = withSavepoint(fixture, raw => {
           raw.prepare('UPDATE ladders SET matchmaking_weight = 50 WHERE id = ?').run(VGC_LADDER_ID);
           raw.prepare("UPDATE ladders SET matchmaking_weight = 0 WHERE slot = 'rand'").run();
-          const topVgc = raw.prepare(`
-            SELECT version_id FROM ladder_entries
-            WHERE ladder_id = ? AND role IN ('champion', 'challenger')
-            ORDER BY elo DESC LIMIT 3
-          `).all(VGC_LADDER_ID) as Array<{version_id: number}>;
-          if (topVgc[0]) {
-            raw.prepare(
-              'UPDATE ladder_entries SET matchmaking_weight = 70 ' +
-              'WHERE ladder_id = ? AND version_id = ?'
-            ).run(VGC_LADDER_ID, topVgc[0].version_id);
-          }
-          if (topVgc[1]) {
-            raw.prepare(
-              'UPDATE ladder_entries SET matchmaking_weight = 30 ' +
-              'WHERE ladder_id = ? AND version_id = ?'
-            ).run(VGC_LADDER_ID, topVgc[1].version_id);
-          }
-          if (topVgc[2]) {
-            raw.prepare(
-              'UPDATE ladder_entries SET matchmaking_weight = 0 ' +
-              'WHERE ladder_id = ? AND version_id = ?'
-            ).run(VGC_LADDER_ID, topVgc[2].version_id);
-          }
+          seedWeightedVgcEntrants(raw);
         });
         return () => {
           undoWeights();

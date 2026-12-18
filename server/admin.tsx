@@ -2170,7 +2170,6 @@ function renderLadderRows(
                             className='btn-sm btn-warn'
                             data-ladder-weight-preset='auto'
                             data-ladder-id={ladder.id}
-                            data-ladder-name={fullLadderName}
                             title='Return this ladder to normal cross-ladder matchmaking'
                           >
                             Auto
@@ -2312,7 +2311,6 @@ function renderLadderRows(
                           type='button'
                           className='btn-sm'
                           data-agent-weights-save={ladder.id}
-                          data-ladder-name={fullLadderName}
                         >
                           Apply
                         </button>
@@ -2321,7 +2319,6 @@ function renderLadderRows(
                             type='button'
                             className='btn-sm btn-warn'
                             data-agent-weights-clear={ladder.id}
-                            data-ladder-name={fullLadderName}
                           >
                             Clear
                           </button>
@@ -2498,6 +2495,9 @@ function renderProjectDetailPanel(
                               className={e.matchmakingWeight === 0
                                 ? 'status-tag'
                                 : 'status-tag weighted'}
+                              title={e.matchmakingWeight === 0
+                                ? 'Paused on this ladder (0%)'
+                                : `${e.matchmakingWeight}% reserved featured-match share`}
                             >
                               {e.matchmakingWeight}%
                             </span>

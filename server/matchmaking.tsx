@@ -129,44 +129,7 @@ function renderFormulaBox(includeAging: boolean): util.Child {
   );
 }
 
-interface SerializedLadderPayload {
-  id: string;
-  name: string;
-  lastMatchNumber: number;
-  anchorIndex: number;
-  settling?: boolean;
-  matchmakingWeight?: number;
-  agentWeightEpoch?: number;
-  ladderMatchCount?: number;
-  agents: Array<{
-    versionId?: number;
-    name: string;
-    version: string;
-    href?: string;
-    hot: boolean;
-    playable: boolean;
-    ranked?: boolean;
-    matchmakingWeight?: number;
-  }>;
-  pairs: ratings.PairMatchCounts[];
-}
-
-interface ClientPayload {
-  page: 'battles' | 'ladder';
-  initialScope: string;
-  globalMatchCount: number;
-  ladderWeightEpoch?: number;
-  ladderWeightStep?: number;
-  configuredLadderWeightTotal?: number;
-  hasAnyLadderWeight?: boolean;
-  exploit: number;
-  agingRate: number;
-  maxWaitCycles: number;
-  hasResidency: boolean;
-  ladders: SerializedLadderPayload[];
-}
-
-function serializeLadder(l: arena.MatchmakingLadderSummary): SerializedLadderPayload {
+function serializeLadder(l: arena.MatchmakingLadderSummary): mmUi.SerializedMatchmakingLadder {
   const settling = Boolean(l.matchState?.settling);
   return {
     id: l.id,
@@ -223,9 +186,9 @@ function renderSsrQueueRows(
 function renderQueueTable(
   steps: readonly ratings.ProjectedMatchStep[],
   laddersById: ReadonlyMap<string, arena.MatchmakingLadderSummary>,
-  opts: {hasCrossColumns: boolean; showCross: boolean; showAging?: boolean}
+  opts: {hasCrossColumns: boolean; showCross: boolean; showAging?: boolean; weightedNormal?: boolean}
 ): util.Child {
-  const {hasCrossColumns, showCross, showAging = showCross} = opts;
+  const {hasCrossColumns, showCross, showAging = showCross, weightedNormal = false} = opts;
   return (
     <div className='table-wrap'>
       <table className='mm-table' id='mm-queue-table'>
@@ -270,7 +233,9 @@ function renderQueueTable(
               <th
                 id='mm-age-th'
                 className={`num col-age c-age${showAging ? '' : ' hide'}`}
-                title='Cross-ladder aging multiplier 1 + 0.50 × (wait / K)'
+                title={weightedNormal
+                  ? 'Cross-ladder aging multiplier 1 + 0.50 × (wait × normalScale / K)'
+                  : 'Cross-ladder aging multiplier 1 + 0.50 × (wait / K)'}
               >
                 A<span className='pf-full'>ging</span>
               </th>
@@ -295,7 +260,7 @@ function renderQueueTable(
 function renderDisclosureShell(opts: {
   summary: util.Child;
   includeAging: boolean;
-  payload: ClientPayload;
+  payload: mmUi.MatchmakingClientPayload;
   children: util.Child;
 }): util.Child {
   return (
@@ -394,7 +359,7 @@ export function renderBattlesSection(
     </>
   ) : undefined;
 
-  const payload: ClientPayload = {
+  const payload: mmUi.MatchmakingClientPayload = {
     page: 'battles',
     initialScope: scope,
     globalMatchCount: snapshot.globalMatchCount,
@@ -590,7 +555,12 @@ export function renderBattlesSection(
         <div className='sub-heading' id='mm-queue-heading'>
           {showCross ? 'Queue' : `${slotLabelFor(scopedLadder!)} Queue`}
         </div>
-        {renderQueueTable(steps, laddersById, {hasCrossColumns: true, showCross, showAging})}
+        {renderQueueTable(steps, laddersById, {
+          hasCrossColumns: true,
+          showCross,
+          showAging,
+          weightedNormal: hasWeights && hasNormalPool,
+        })}
       </>
     ),
   });
@@ -647,7 +617,7 @@ export function renderLadderSection(
     </>
   ) : undefined;
 
-  const payload: ClientPayload = {
+  const payload: mmUi.MatchmakingClientPayload = {
     page: 'ladder',
     initialScope: ladder.id,
     globalMatchCount: snapshot.globalMatchCount,

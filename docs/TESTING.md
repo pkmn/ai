@@ -86,7 +86,7 @@ substrings) to capture only affected states, and `--tolerance <px>` to relax pix
    matrix, inline editable anchor Elo input `arena-ladder-rby-anchor-focus` & `?anchor=2000` recalc
    `arena-ladder-rby-anchor-2000`, secondary `1500` anchor with real 95% CI),
    VGC `pools` (plus collapsed/expanded
-   Matchmaking `Queue` w/ interactive `E/W/T/L` projection, `Entrants`, and `Pairs`, plus collapsible
+   Matchmaking `Queue` w/ interactive `E/W/T/L` projection, `Entrants` including weighted entrant shares (`arena-ladder-vgc-matchmaking-weighted`), and `Pairs`, plus collapsible
    `Stats` disclosure for `Familiarity`, `Team Pools` 2-column minisprite grid in batched &
    pre-50-match pending states, `Runtime`, and `Records`), RAND (`<id>-logs.tar.zst`),
    `settling` season (`#season-select` + projected settled ETA), `settled` season (all entries
@@ -100,7 +100,7 @@ substrings) to capture only affected states, and `--tolerance <px>` to relax pix
    brought, `Game 2 / 2` w/ Game 1 summary, coarse integer live win% + hover crosshair/tooltip, picked-by factor breakdown, + redacted `P1`/`P2 Known`
    provenance), expanded Matchmaking (`All` cross-ladder `Ladders` + `1`…`10` `Queue` + expanded
    formula definitions, weighted-ladder Matchmaking showing `Share` (`50%` VGC, `0%` paused RAND) while dimming paused
-   ladders (`arena-battles-matchmaking-weighted`), per-ladder weighted Entrants (`arena-ladder-vgc-matchmaking-weighted`), and format-scoped `VGC` `W/T/L` projection), live Singles
+   ladders (`arena-battles-matchmaking-weighted`), and format-scoped `VGC` `W/T/L` projection), live Singles
    `Game 2 / 2` w/ Game 1 `[Timeout]` & coarse live win% (default minimal orbs & orb-click HP % toggle across live +
    expanded history), live `RAND` + Showdown viewer (default `Win %`, switched `Depth` multi-metric `/info` chart, hovered opponent randbats tooltip, & hovered watched-side full-details tooltip), `RAND` focus-lock replay w/ 1-line `● LIVE`
    ticker & `Return to live` button, expanded `RAND` & archived `VGC` replay rows

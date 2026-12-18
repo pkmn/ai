@@ -492,6 +492,33 @@ export function projectClientMatchmakingQueue(
     let chosenAging = 1.0;
     let chosenLadderWeight: number | undefined;
 
+    const pickByAging = (
+      poolStates: typeof eligible,
+      normalScale: number,
+      useAging: boolean
+    ): void => {
+      const K = poolStates.length;
+      if (K === 0) return;
+      const maxWait = Math.ceil((data.maxWaitCycles * K) / normalScale);
+      const starved = poolStates.filter(
+        st => gCount - st.entry.state.lastMatchNumber >= maxWait
+      );
+      const pool = starved.length > 0 ? starved : poolStates;
+      let bestScore = -1;
+      for (const st of pool) {
+        const pair = st.entry.topPair;
+        if (!pair) continue;
+        const wait = Math.max(0, gCount - st.entry.state.lastMatchNumber);
+        const aging = useAging ? 1 + data.agingRate * ((wait * normalScale) / K) : 1.0;
+        const score = pair.score * aging;
+        if (score > bestScore) {
+          bestScore = score;
+          chosenSt = st;
+          chosenAging = aging;
+        }
+      }
+    };
+
     if (showCross) {
       const cross = ratings.resolveCrossLadderSchedule(
         eligible.map(st => ({
@@ -513,51 +540,13 @@ export function projectClientMatchmakingQueue(
           chosenAging = 1.0;
           chosenLadderWeight = picked.value.matchmakingWeight;
         } else {
-          const poolStates = cross.unweighted.map(u => u.st);
-          const K = poolStates.length;
-          if (K === 0) break;
-          const normalScale = cross.effectiveNormalWeight / 100;
-          const maxWait = Math.ceil((data.maxWaitCycles * K) / normalScale);
-          const starved = poolStates.filter(
-            st => gCount - st.entry.state.lastMatchNumber >= maxWait
-          );
-          const pool = starved.length > 0 ? starved : poolStates;
-          let bestScore = -1;
-          for (const st of pool) {
-            const pair = st.entry.topPair;
-            if (!pair) continue;
-            const wait = Math.max(0, gCount - st.entry.state.lastMatchNumber);
-            const aging = 1 + data.agingRate * ((wait * normalScale) / K);
-            const score = pair.score * aging;
-            if (score > bestScore) {
-              bestScore = score;
-              chosenSt = st;
-              chosenAging = aging;
-            }
-          }
+          pickByAging(cross.unweighted.map(u => u.st), cross.effectiveNormalWeight / 100, true);
         }
       }
     }
 
     if (!chosenSt) {
-      const K = eligible.length;
-      const starved = eligible.filter(
-        st => gCount - st.entry.state.lastMatchNumber >= data.maxWaitCycles * K
-      );
-      const pool = starved.length > 0 ? starved : eligible;
-      let bestScore = -1;
-      for (const st of pool) {
-        const pair = st.entry.topPair;
-        if (!pair) continue;
-        const wait = Math.max(0, gCount - st.entry.state.lastMatchNumber);
-        const aging = showCross ? 1 + data.agingRate * (wait / K) : 1.0;
-        const score = pair.score * aging;
-        if (score > bestScore) {
-          bestScore = score;
-          chosenSt = st;
-          chosenAging = aging;
-        }
-      }
+      pickByAging(eligible, 1.0, showCross);
     }
 
     const st = chosenSt;
