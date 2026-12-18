@@ -361,7 +361,7 @@ export function renderBattlesSection(
   const scopedLadder = matchedLadder;
   const queueStates = showCross
     ? playable.map(l => l.matchState!)
-    : [scopedLadder!.matchState!];
+    : [{...scopedLadder!.matchState!, matchmakingWeight: undefined}];
   const steps = ratings.projectExpectedMatchQueue(
     queueStates,
     snapshot.globalMatchCount,
@@ -603,7 +603,7 @@ export function renderLadderSection(
 
   const laddersById = new Map([[ladder.id, ladder]]);
   const rollout = ratings.projectExpectedMatchQueue(
-    [ladder.matchState],
+    [{...ladder.matchState, matchmakingWeight: undefined}],
     snapshot.globalMatchCount,
     ENTRANT_ROLLOUT_STEPS,
     snapshot.exploit,

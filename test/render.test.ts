@@ -9650,6 +9650,18 @@ describe('context-aware profile ladder deep links', () => {
     });
   });
 
+  test('renders internal matchmaking queue on a 0%-paused ladder page', async () => {
+    await withRotatedSettlingLadder(async ({db: d, h: h2, rbyId}) => {
+      d.setLadderWeights({[rbyId]: 0});
+      const ladderHtml = await h2.getText(`/arena/ladders/${rbyId}/`);
+      const mmHtml = /<section id="matchmaking">[\s\S]*?<\/section>/.exec(ladderHtml)![0];
+      const mmMarkup = mmHtml.replace(/<script[\s\S]*?<\/script>/g, '');
+      expect(mmMarkup).toContain('Next:');
+      expect(mmMarkup).toContain('data-mm-step="0"');
+      expect(mmMarkup).not.toContain('Share:');
+    });
+  });
+
   test('aggregates multi-season slot reigns under All seasons on project profiles', async () => {
     await withRotatedSettlingLadder(async ({db: d, h: h2, rbyId, now}) => {
       const alpha = d.getAgentBySlug('alpha')!;

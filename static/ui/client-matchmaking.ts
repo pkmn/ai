@@ -57,16 +57,20 @@ const STEPS = 10;
     syncResetVisibility();
 
     const summaryEl = document.getElementById('mm-summary');
-    if (summaryEl && res.schedule[0]) {
-      const first = res.schedule[0];
-      summaryEl.innerHTML = String(
-        mm.renderMatchmakingSummary({
-          showCross,
-          ladderName: first.ladderName,
-          agentA: first.p1.agent,
-          agentB: first.p2.agent,
-        })
-      );
+    if (summaryEl) {
+      if (res.schedule[0]) {
+        const first = res.schedule[0];
+        summaryEl.innerHTML = String(
+          mm.renderMatchmakingSummary({
+            showCross,
+            ladderName: first.ladderName,
+            agentA: first.p1.agent,
+            agentB: first.p2.agent,
+          })
+        );
+      } else {
+        summaryEl.textContent = '';
+      }
     }
 
     const eloShift = readEloShift();
