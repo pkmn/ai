@@ -535,6 +535,10 @@ tr.ladder-live-row.expanded .ladder-live-pill {
   align-items: center;
 }
 
+.ladder-meta-slot .action-group {
+  flex-wrap: wrap;
+}
+
 .admin-confirm-dialog {
   box-sizing: border-box;
   width: min(46ch, calc(100vw - 2rem));
@@ -774,7 +778,8 @@ tr.battle-row.expanded .battle-toggle {
   }
 
   .ladder-live-detail .live-panel,
-  .ladder-live-detail .ladder-meta-slot {
+  .ladder-live-detail .ladder-meta-slot,
+  .ladder-live-detail .ladder-weights-slot {
     max-width: min(100%, calc(100vw - 4ch));
   }
 
