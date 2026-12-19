@@ -3818,4 +3818,265 @@ describe('account routes', () => {
       );
     });
   });
+
+  describe('mewstruck forced upload versioning', () => {
+    const MEW_LOGIN = 'mewowner';
+    const REG_MC_ID = 'gen9championsvgc2026regmc';
+    const REG_MD_ID = 'gen9championsvgc2026regmd';
+    const REG_ME_ID = 'gen9championsvgc2026regme';
+
+    const seedSavedTeams = (ladderId: string, agentId: number) => {
+      db.replaceSavedTeams(
+        ladderId,
+        agentId,
+        Array.from({length: 20}, (_, i) => `Team${i + 1}`),
+        currentNow
+      );
+    };
+
+    const seedVgcLadder = (
+      id: string,
+      name: string,
+      status: 'upcoming' | 'active' | 'settling'
+    ) => {
+      db.db.prepare(`
+        INSERT OR REPLACE INTO ladders (
+          id, slot, name, format, version, team, min, teams, discord, status, created_at
+        )
+        VALUES (?, 'vgc', ?, ?, '0.11.3', 'pools', 4, 20, '1564121375558340768', ?, ?)
+      `).run(id, name, id, status, currentNow);
+    };
+
+    let mewstruckId: number;
+
+    beforeEach(() => {
+      db.syncProjectsFromYaml(
+        `${PROJECTS_YAML}- name: mewstruck\n  active: 2026\n  arena:\n    owners:\n` +
+          `      ${MEW_LOGIN}: ${MEW_LOGIN}.610002\n`,
+        path.join(tmpDir, 'avatars'),
+        currentNow
+      );
+      mewstruckId = db.getAgentBySlug('mewstruck')!.id;
+      db.setAgentLadders('mewstruck', ['vgc'], currentNow);
+      db.db.prepare("UPDATE ladders SET status = 'settling' WHERE id = ?").run(REG_MC_ID);
+      seedVgcLadder(REG_MD_ID, 'Reg M-D', 'upcoming');
+      seedSavedTeams(REG_MD_ID, mewstruckId);
+      db.upsertTournament({
+        id: '1',
+        name: 'Tournament #1: VGC 2026 Reg M-D OTS (Bo3)',
+        format: 'gen9championsvgc2026regmdbo3',
+        version: '0.11.3',
+        gamesPerMatchup: 8,
+        parallelTables: 2,
+        hardware: 'GCP L4 Spot',
+        status: 'scheduled',
+        startsAt: currentNow + 10 * 86400,
+      });
+    });
+
+    test('forces tournament uploads to T<num> ignoring owner version', async () => {
+      const res = await postSubmission(MEW_LOGIN, {
+        version: 'ignored_invalid_version_label!',
+        url: `ghcr.io/mewowner/mewstruck@sha256:${SHA_A}`,
+        tournaments: ['1'],
+      });
+      expect(res.status).toBe(201);
+      const body = await res.json() as {versionId: number; version: string};
+      expect(body.version).toBe('T1');
+      expect(db.getVersionById(body.versionId)?.version).toBe('T1');
+    });
+
+    test('reuses T<num> when resubmitting after a failed tournament diagnostic', async () => {
+      const first = await postSubmission(MEW_LOGIN, {
+        version: 'whatever',
+        url: `ghcr.io/mewowner/mewstruck@sha256:${SHA_A}`,
+        tournaments: ['1'],
+      });
+      expect(first.status).toBe(201);
+      const firstBody = await first.json() as {versionId: number; version: string};
+      expect(firstBody.version).toBe('T1');
+
+      db.applySubmissionStatus({
+        versionId: firstBody.versionId,
+        smokeStatus: 'failed',
+        smokeError: 'oom',
+        now: currentNow + 10,
+      });
+
+      const retry = await postSubmission(MEW_LOGIN, {
+        version: '',
+        url: `ghcr.io/mewowner/mewstruck@sha256:${SHA_B}`,
+        tournaments: ['1'],
+      });
+      expect(retry.status).toBe(201);
+      const retryBody = await retry.json() as {versionId: number; version: string};
+      expect(retryBody.version).toBe('T1');
+    });
+
+    test('forces first VGC Reg M-<letter> upload to <REG>-1', async () => {
+      const res = await postSubmission(MEW_LOGIN, {
+        version: 'what_can_i_put_here',
+        url: 'https://github.com/mewowner/mewstruck/releases/download/v1/agent.tar.zst',
+        ladders: [REG_MD_ID],
+      });
+      expect(res.status).toBe(201);
+      const body = await res.json() as {versionId: number; version: string};
+      expect(body.version).toBe('MD-1');
+      expect(db.getVersionById(body.versionId)?.version).toBe('MD-1');
+    });
+
+    test('increments VGC ladder version after claimed entries in the same regulation', async () => {
+      db.db.prepare("UPDATE ladders SET status = 'active' WHERE id = ?").run(REG_MC_ID);
+      const mc1 = db.createSubmission({
+        agentId: mewstruckId,
+        version: 'MC-1',
+        package: 'bundle',
+        url: 'https://github.com/mewowner/mewstruck/releases/download/v1/mc1.tar.zst',
+        sha256: SHA_A,
+        ladderIds: [REG_MC_ID],
+        now: currentNow - 30 * 86400,
+      });
+      db.applySubmissionStatus({
+        versionId: mc1.id,
+        smokeStatus: 'passed',
+        now: currentNow - 30 * 86400 + 10,
+      });
+      db.db.prepare("UPDATE ladders SET status = 'settling' WHERE id = ?").run(REG_MC_ID);
+
+      const md1 = db.createSubmission({
+        agentId: mewstruckId,
+        version: 'MD-1',
+        package: 'bundle',
+        url: 'https://github.com/mewowner/mewstruck/releases/download/v2/md1.tar.zst',
+        sha256: SHA_A,
+        ladderIds: [REG_MD_ID],
+        now: currentNow - 20 * 86400,
+      });
+      db.applySubmissionStatus({
+        versionId: md1.id,
+        smokeStatus: 'passed',
+        now: currentNow - 20 * 86400 + 10,
+      });
+      db.db.prepare(
+        `UPDATE ladder_entries SET se = 20, matches = 35, ranked_at = ?
+         WHERE ladder_id = ? AND version_id = ?`
+      ).run(currentNow - 19 * 86400, REG_MD_ID, md1.id);
+
+      const res = await postSubmission(MEW_LOGIN, {
+        version: 'MD-1',
+        url: 'https://github.com/mewowner/mewstruck/releases/download/v3/md2.tar.zst',
+        ladders: [REG_MD_ID],
+      });
+      expect(res.status).toBe(201);
+      const body = await res.json() as {version: string};
+      expect(body.version).toBe('MD-2');
+    });
+
+    test('reuses VGC ladder version number after a discarded build', async () => {
+      const md1 = db.createSubmission({
+        agentId: mewstruckId,
+        version: 'MD-1',
+        package: 'bundle',
+        url: 'https://github.com/mewowner/mewstruck/releases/download/v1/md1.tar.zst',
+        sha256: SHA_A,
+        ladderIds: [REG_MD_ID],
+        now: currentNow - 20 * 86400,
+      });
+      db.applySubmissionStatus({
+        versionId: md1.id,
+        smokeStatus: 'passed',
+        now: currentNow - 20 * 86400 + 10,
+      });
+      db.db.prepare(
+        `UPDATE ladder_entries SET se = 20, matches = 35, ranked_at = ?
+         WHERE ladder_id = ? AND version_id = ?`
+      ).run(currentNow - 19 * 86400, REG_MD_ID, md1.id);
+
+      const first = await postSubmission(MEW_LOGIN, {
+        version: 'junk',
+        url: 'https://github.com/mewowner/mewstruck/releases/download/v2/md2a.tar.zst',
+        ladders: [REG_MD_ID],
+      });
+      expect(first.status).toBe(201);
+      const firstBody = await first.json() as {versionId: number; version: string};
+      expect(firstBody.version).toBe('MD-2');
+
+      db.applySubmissionStatus({
+        versionId: firstBody.versionId,
+        smokeStatus: 'discarded',
+        now: currentNow + 10,
+      });
+
+      const retry = await postSubmission(MEW_LOGIN, {
+        version: 'still-junk',
+        url: 'https://github.com/mewowner/mewstruck/releases/download/v3/md2b.tar.zst',
+        ladders: [REG_MD_ID],
+      });
+      expect(retry.status).toBe(201);
+      const retryBody = await retry.json() as {version: string};
+      expect(retryBody.version).toBe('MD-2');
+    });
+
+    test('starts numbering at 1 for a new VGC regulation season', async () => {
+      const md1 = db.createSubmission({
+        agentId: mewstruckId,
+        version: 'MD-1',
+        package: 'bundle',
+        url: 'https://github.com/mewowner/mewstruck/releases/download/v1/md1.tar.zst',
+        sha256: SHA_A,
+        ladderIds: [REG_MD_ID],
+        now: currentNow - 20 * 86400,
+      });
+      db.applySubmissionStatus({
+        versionId: md1.id,
+        smokeStatus: 'passed',
+        now: currentNow - 20 * 86400 + 10,
+      });
+      db.db.prepare("UPDATE ladders SET status = 'settling' WHERE id = ?").run(REG_MD_ID);
+      seedVgcLadder(REG_ME_ID, 'Reg M-E', 'upcoming');
+      seedSavedTeams(REG_ME_ID, mewstruckId);
+
+      const res = await postSubmission(MEW_LOGIN, {
+        version: 'any-label',
+        url: 'https://github.com/mewowner/mewstruck/releases/download/v2/me1.tar.zst',
+        ladders: [REG_ME_ID],
+      });
+      expect(res.status).toBe(201);
+      const body = await res.json() as {version: string};
+      expect(body.version).toBe('ME-1');
+    });
+
+    test('keeps standard version validation for non-VGC ladders', async () => {
+      openLadders(['gen1ou20261109']);
+      db.setAgentLadders('mewstruck', ['rby', 'vgc'], currentNow);
+
+      const bad = await postSubmission(MEW_LOGIN, {
+        version: 'bad version!',
+        url: 'https://github.com/mewowner/mewstruck/releases/download/v1/rby.tar.zst',
+        ladders: ['gen1ou20261109'],
+      });
+      expect(bad.status).toBe(400);
+
+      const ok = await postSubmission(MEW_LOGIN, {
+        version: '1.2.3',
+        url: 'https://github.com/mewowner/mewstruck/releases/download/v1/rby.tar.zst',
+        ladders: ['gen1ou20261109'],
+      });
+      expect(ok.status).toBe(201);
+      expect((await ok.json() as {version: string}).version).toBe('1.2.3');
+    });
+
+    test('leaves other projects version strings unchanged on VGC ladders', async () => {
+      const zeroId = db.getAgentBySlug('0-error')!.id;
+      seedSavedTeams(REG_MD_ID, zeroId);
+
+      const res = await postSubmission('pre', {
+        version: 'custom-1',
+        url: 'https://github.com/pkmn/0-error-custom.tar.zst',
+        ladders: [REG_MD_ID],
+      });
+      expect(res.status).toBe(201);
+      expect((await res.json() as {version: string}).version).toBe('custom-1');
+    });
+  });
 });
