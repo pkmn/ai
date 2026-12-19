@@ -2097,15 +2097,21 @@ describe('tournament SSR views', () => {
     const extractDesc = (html: string) =>
       /<meta name="description" content="([^"]+)">/.exec(html)?.[1];
     const completedDesc = extractDesc(await h.getText('/arena/tournaments/1/'));
-    expect(completedDesc).toContain('completed Pokémon Showdown AI and bot tournament');
+    expect(completedDesc).toContain(
+      'completed competitive Pokémon AI tournament for Pokémon Showdown bots'
+    );
     expect(completedDesc).toContain('[Gen 1] OU');
     expect(completedDesc).toContain('won by Jaxcalibur');
 
     const runningDesc = extractDesc(await h.getText('/arena/tournaments/2/'));
-    expect(runningDesc).toContain('live Pokémon Showdown AI and bot tournament');
+    expect(runningDesc).toContain(
+      'live competitive Pokémon AI tournament for Pokémon Showdown bots'
+    );
 
     const scheduledDesc = extractDesc(await h.getText('/arena/tournaments/3/'));
-    expect(scheduledDesc).toContain('upcoming Pokémon Showdown AI and bot tournament');
+    expect(scheduledDesc).toContain(
+      'upcoming competitive Pokémon AI tournament for Pokémon Showdown bots'
+    );
     expect(scheduledDesc).toContain('[Gen 9 Champions] VGC 2026 Reg M-C');
   });
 });
@@ -4334,6 +4340,11 @@ describe('JSON route parity & retired pool archives', () => {
           title: 'Arena — Battles | pkmn.ai',
         },
         {
+          path: '/projects/',
+          canonical: 'https://pkmn.ai/projects/',
+          title: 'Projects | pkmn.ai',
+        },
+        {
           path: '/projects/foul-play/',
           canonical: 'https://pkmn.ai/projects/foul-play/',
           title: 'Foul Play | pkmn.ai',
@@ -4354,6 +4365,42 @@ describe('JSON route parity & retired pool archives', () => {
         seenDescriptions.add(descMatch![1]);
       }
       expect(seenDescriptions.size).toBe(routes.length);
+    } finally {
+      await h.close();
+    }
+  });
+
+  test('emits Schema.org JSON-LD on /arena/, /arena/battles/, and /projects/', async () => {
+    const h = await startRenderHarness({db, publicDir: tmpPublic});
+    try {
+      for (const route of [
+        {
+          path: '/arena/',
+          url: 'https://pkmn.ai/arena/',
+          type: 'CollectionPage',
+          keyword: 'Pokémon ladder AI',
+        },
+        {
+          path: '/arena/battles/',
+          url: 'https://pkmn.ai/arena/battles/',
+          type: 'WebPage',
+          keyword: 'Pokémon battle AI',
+        },
+        {
+          path: '/projects/',
+          url: 'https://pkmn.ai/projects/',
+          type: 'CollectionPage',
+          keyword: 'Pokémon battle AI',
+        },
+      ]) {
+        const html = await h.getText(route.path);
+        const ldMatch = /<script type="application\/ld\+json">([\s\S]*?)<\/script>/.exec(html);
+        expect(ldMatch).not.toBeNull();
+        const ld = JSON.parse(ldMatch![1]) as {'@type': string; url: string; keywords?: string[]};
+        expect(ld['@type']).toBe(route.type);
+        expect(ld.url).toBe(route.url);
+        expect(ld.keywords).toContain(route.keyword);
+      }
     } finally {
       await h.close();
     }
@@ -4388,7 +4435,7 @@ describe('JSON route parity & retired pool archives', () => {
     const h = await startRenderHarness({db, publicDir: tmpPublic});
     try {
       const desc = extractMetaDesc(await h.getText('/arena/ladders/vgc/'));
-      expect(desc).toContain('Live standings for the [Gen 9 Champions] VGC 2026 Reg M-C');
+      expect(desc).toContain('Live standings in the [Gen 9 Champions] VGC 2026 Reg M-C');
       expect(desc).toContain('1 ranked agent led by Foul Play (1720 Elo)');
     } finally {
       await h.close();
@@ -4400,8 +4447,8 @@ describe('JSON route parity & retired pool archives', () => {
     try {
       const desc = extractMetaDesc(await h.getText('/arena/ladders/rby/'));
       expect(desc).toBe(
-        'Live standings, ratings, and match history for the RBY ([Gen 1] OU) ' +
-        'Pokémon Showdown AI and bot ladder on pkmn.ai.'
+        'Live standings, ratings, and match history from the RBY ([Gen 1] OU) ' +
+        'competitive Pokémon AI ladder for Pokémon Showdown bots on pkmn.ai.'
       );
     } finally {
       await h.close();
@@ -4412,7 +4459,9 @@ describe('JSON route parity & retired pool archives', () => {
     const h = await startRenderHarness({db, publicDir: tmpPublic});
     try {
       const desc = extractMetaDesc(await h.getText('/arena/ladders/adv/'));
-      expect(desc).toContain('Upcoming ADV ([Gen 3] OU) Pokémon Showdown AI and bot');
+      expect(desc).toContain(
+        'Upcoming ADV ([Gen 3] OU) competitive Pokémon AI ladder for Pokémon Showdown bots'
+      );
     } finally {
       await h.close();
     }
@@ -4454,7 +4503,9 @@ describe('JSON route parity & retired pool archives', () => {
     const h = await startRenderHarness({db, publicDir: tmpPublic});
     try {
       const desc = extractMetaDesc(await h.getText('/projects/foul-play/'));
-      expect(desc).toContain('Foul Play — competitive Pokémon Showdown AI and bot on pkmn.ai:');
+      expect(desc).toContain(
+        'Foul Play — competitive Pokémon AI bot for Pokémon Showdown on pkmn.ai:'
+      );
       expect(desc).toContain('#1 in VGC (1720 Elo)');
     } finally {
       await h.close();

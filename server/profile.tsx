@@ -3258,33 +3258,36 @@ function describeAgentProfile(opts: {
     const list = activeSummary.length > 3 ? shown.join(', ') : formatList(shown);
     if (activeSummary.length > 3) {
       return (
-        `${agent.name} — competitive Pokémon Showdown AI and bot on pkmn.ai: ${list} ` +
+        `${agent.name} — competitive Pokémon AI bot for Pokémon Showdown on pkmn.ai: ${list} ` +
         `across ${activeSummary.length} ladders.`
       );
     }
     const tail = activeSummary.length === 1
-      ? 'with rating history, head-to-head matchups, and replays.'
-      : 'with rating history and replays.';
-    return `${agent.name} — competitive Pokémon Showdown AI and bot on pkmn.ai: ${list}, ${tail}`;
+      ? 'with rating history, head-to-head matchups, and battle replays.'
+      : 'with rating history and battle replays.';
+    return (
+      `${agent.name} — competitive Pokémon AI bot for Pokémon Showdown on pkmn.ai: ` +
+      `${list}, ${tail}`
+    );
   }
   if (orderedSlots.length > 0) {
     const noun = orderedSlots.length === 1 ? 'ladder' : 'ladders';
     return (
-      `${agent.name} — competitive Pokémon Showdown AI and bot on pkmn.ai across ` +
+      `${agent.name} — competitive Pokémon AI bot for Pokémon Showdown on pkmn.ai across ` +
       `${formatList(orderedSlots.map(s => s.toUpperCase()))} ${noun}, with rating history, ` +
-      'head-to-head matchups, and replays.'
+      'head-to-head matchups, and battle replays.'
     );
   }
   if (tournamentCount > 0) {
     const noun = tournamentCount === 1 ? 'tournament' : 'tournaments';
     return (
-      `${agent.name} — competitive Pokémon Showdown AI and bot profile on pkmn.ai: ` +
-      `${tournamentCount} Arena ${noun}, standings, and match history.`
+      `${agent.name} — competitive Pokémon AI bot for Pokémon Showdown on pkmn.ai: ` +
+      `${tournamentCount} Arena ${noun}, standings, and battle history.`
     );
   }
   return (
-    `${agent.name} — competitive Pokémon Showdown AI and bot profile on pkmn.ai, with Arena ` +
-    'ladder ratings, tournament results, and match history.'
+    `${agent.name} — competitive Pokémon AI bot for Pokémon Showdown on pkmn.ai, with ` +
+    'Arena ladder ratings, tournament results, and battle history.'
   );
 }
 

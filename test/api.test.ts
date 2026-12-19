@@ -6105,9 +6105,35 @@ describe('nginx & deploy maintenance config', () => {
     const ldMatch =
       /<script\b[^>]*type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/.exec(homeHtml);
     expect(ldMatch).not.toBeNull();
-    const ld = JSON.parse(ldMatch![1]) as {'@context': string; '@graph': Array<{'@type': string}>};
+    const ld = JSON.parse(ldMatch![1]) as {
+      '@context': string;
+      '@graph': Array<{'@type': string; keywords?: string[]}>;
+    };
     expect(ld['@context']).toBe('https://schema.org');
     expect(ld['@graph'].map(n => n['@type'])).toEqual(['WebSite', 'Organization']);
+    expect(ld['@graph'][0].keywords).toEqual(expect.arrayContaining([
+      'competitive Pokémon AI',
+      'Pokémon battle AI',
+      'Pokémon battling AI',
+      'Pokémon ladder AI',
+    ]));
+  });
+
+  test('static hub pages emit Schema.org JSON-LD with secondary keywords', () => {
+    for (const {rel, type, url} of [
+      {rel: 'concepts/index.html', type: 'CollectionPage', url: 'https://pkmn.ai/concepts/'},
+      {rel: 'glossary/index.html', type: 'DefinedTermSet', url: 'https://pkmn.ai/glossary/'},
+      {rel: 'research/index.html', type: 'CollectionPage', url: 'https://pkmn.ai/research/'},
+    ]) {
+      const html = fs.readFileSync(root('public', rel), 'utf8');
+      const ldMatch =
+        /<script\b[^>]*type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/.exec(html);
+      expect(ldMatch).not.toBeNull();
+      const ld = JSON.parse(ldMatch![1]) as {'@type': string; url: string; keywords?: string[]};
+      expect(ld['@type']).toBe(type);
+      expect(ld.url).toBe(url);
+      expect(ld.keywords).toContain('Pokémon battling AI');
+    }
   });
 
   test('emits title tagline suffix only on the homepage', () => {

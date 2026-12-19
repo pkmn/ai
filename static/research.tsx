@@ -77,12 +77,26 @@ export function page(dir: string) {
     return as[0].localeCompare(bs[0]);
   });
 
+  const description =
+    'Curated bibliography of academic papers and literature on competitive Pokémon AI, ' +
+    'Pokémon battling, and artificial intelligence.';
+
   return {
     path: '/research/',
     title: 'Research | pkmn.ai',
-    description:
-      'Curated bibliography of academic papers and literature relevant to competitive Pokémon ' +
-      'artificial intelligence.',
+    description,
+    jsonLd: {
+      '@context': 'https://schema.org',
+      '@type': 'CollectionPage',
+      name: 'pkmn.ai Research',
+      url: 'https://pkmn.ai/research/',
+      description,
+      keywords: [
+        'competitive Pokémon AI',
+        'Pokémon battling AI',
+        'Pokémon battle AI',
+      ],
+    },
     style: `
     main {
       max-width: min(105ch, calc(100% - 4vh));

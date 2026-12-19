@@ -387,12 +387,26 @@ export function page(
     return startYear(a) - startYear(b);
   });
 
+  const description =
+    'Directory of competitive Pokémon AI battling projects, Pokémon Showdown bots, Arena ' +
+    'ladder agents, research frameworks, and papers.';
+
   return {
     path: '/projects/',
     title: 'Projects | pkmn.ai',
-    description:
-      'Directory of competitive Pokémon AI projects, Pokémon Showdown bots, Arena agents, ' +
-      'research frameworks, and papers.',
+    description,
+    jsonLd: {
+      '@context': 'https://schema.org',
+      '@type': 'CollectionPage',
+      name: 'pkmn.ai Projects',
+      url: 'https://pkmn.ai/projects/',
+      description,
+      keywords: [
+        'competitive Pokémon AI',
+        'Pokémon battle AI',
+        'Pokémon battling AI',
+      ],
+    },
     style: `
       main { width: 100%; }
       .description { text-align: center; }

@@ -16,12 +16,26 @@ export function page(dir: string) {
   const terms = Object.keys(glossary).sort((a, b) =>
     a.toLocaleLowerCase().localeCompare(b.toLocaleLowerCase()));
 
+  const description =
+    'Glossary of competitive Pokémon AI, Pokémon battling, and artificial intelligence ' +
+    'terminology on pkmn.ai.';
+
   return {
     path: '/glossary/',
     title: 'Glossary | pkmn.ai',
-    description:
-      'Glossary of competitive Pokémon battling and artificial intelligence terminology on ' +
-      'pkmn.ai.',
+    description,
+    jsonLd: {
+      '@context': 'https://schema.org',
+      '@type': 'DefinedTermSet',
+      name: 'pkmn.ai Glossary',
+      url: 'https://pkmn.ai/glossary/',
+      description,
+      keywords: [
+        'competitive Pokémon AI',
+        'Pokémon battling AI',
+        'Pokémon battle AI',
+      ],
+    },
     header: header('Glossary'),
     content: <>
       {raw(intro)}

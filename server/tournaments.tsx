@@ -1469,13 +1469,13 @@ function describeTournament(
     if (n > 0) {
       const noun = n === 1 ? 'entrant' : 'entrants';
       return (
-        `${t.name} (${fmtTitle}) — upcoming Pokémon Showdown AI and bot tournament on pkmn.ai ` +
-        `with ${n} ${noun}, schedule, and rules.`
+        `${t.name} (${fmtTitle}) — upcoming competitive Pokémon AI tournament for Pokémon ` +
+        `Showdown bots on pkmn.ai with ${n} ${noun}, schedule, and rules.`
       );
     }
     return (
-      `${t.name} (${fmtTitle}) — upcoming Pokémon Showdown AI and bot tournament on pkmn.ai: ` +
-      'schedule, rules, and entrants.'
+      `${t.name} (${fmtTitle}) — upcoming competitive Pokémon AI tournament for Pokémon ` +
+      'Showdown bots on pkmn.ai: schedule, rules, and entrants.'
     );
   }
   if (t.status === 'completed') {
@@ -1487,25 +1487,26 @@ function describeTournament(
     if (winner) {
       const noun = n === 1 ? 'agent' : 'agents';
       return (
-        `${t.name} (${fmtTitle}) — completed Pokémon Showdown AI and bot tournament on pkmn.ai ` +
-        `(${n} ${noun}, won by ${winner.agentName}), with final standings and replays.`
+        `${t.name} (${fmtTitle}) — completed competitive Pokémon AI tournament for Pokémon ` +
+        `Showdown bots on pkmn.ai (${n} ${noun}, won by ${winner.agentName}), with final ` +
+        'standings and battle replays.'
       );
     }
     return (
-      `${t.name} (${fmtTitle}) — completed Pokémon Showdown AI and bot tournament on pkmn.ai, ` +
-      'with final standings, crosstable, and replays.'
+      `${t.name} (${fmtTitle}) — completed competitive Pokémon AI tournament for Pokémon ` +
+      'Showdown bots on pkmn.ai, with final standings, crosstable, and battle replays.'
     );
   }
   if (n > 0) {
     const noun = n === 1 ? 'agent' : 'agents';
     return (
-      `${t.name} (${fmtTitle}) — live Pokémon Showdown AI and bot tournament on pkmn.ai ` +
-      `featuring ${n} ${noun}, standings, and battle replays.`
+      `${t.name} (${fmtTitle}) — live competitive Pokémon AI tournament for Pokémon Showdown ` +
+      `bots on pkmn.ai featuring ${n} ${noun}, standings, and battle replays.`
     );
   }
   return (
-    `${t.name} (${fmtTitle}) — live Pokémon Showdown AI and bot tournament on pkmn.ai: ` +
-    'standings, crosstable, and battle replays.'
+    `${t.name} (${fmtTitle}) — live competitive Pokémon AI tournament for Pokémon Showdown ` +
+    'bots on pkmn.ai: standings, crosstable, and battle replays.'
   );
 }
 

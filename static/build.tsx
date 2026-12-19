@@ -959,8 +959,8 @@ const build = async (rebuild?: boolean) => {
     // Deliberate break from the site's no-"bot" stylistic policy for SEO metadata; reused below in
     // homepage JSON-LD `WebSite.description` (not user-visible copy) intentionally.
     const homeDescription =
-      'The home of competitive Pokémon AI — rated Pokémon Showdown bot leaderboards, Arena ' +
-      'ladders, projects, research papers, concepts, and glossary.';
+      'The home of competitive Pokémon AI — live battles, rated ladders, Pokémon Showdown bot ' +
+      'leaderboards, projects, research papers, concepts, and glossary.';
     fs.write(path.join(PUBLIC, 'index.html'), renderer.render({
       id: 'home',
       title: 'pkmn.ai — the home of competitive Pokémon AI',
@@ -975,6 +975,13 @@ const build = async (rebuild?: boolean) => {
             name: 'pkmn.ai',
             url: 'https://pkmn.ai/',
             description: homeDescription,
+            keywords: [
+              'competitive Pokémon AI',
+              'Pokémon battle AI',
+              'Pokémon battling AI',
+              'Pokémon ladder AI',
+              'Pokémon Showdown AI',
+            ],
           },
           {
             '@type': 'Organization',
@@ -1029,8 +1036,8 @@ const build = async (rebuild?: boolean) => {
       rules: {
         title: 'Rules',
         description:
-          'Rules, qualification criteria, hardware limits, and Pokémon Showdown subprocess ' +
-          'protocol specification for submitting bots to the pkmn.ai Arena.',
+          'Rules, qualification criteria, hardware limits, and Pokémon Showdown protocol for ' +
+          'submitting competitive Pokémon AI bots to pkmn.ai ladders and tournaments.',
         out: 'arena/rules',
       },
       release: {
@@ -1069,12 +1076,25 @@ const build = async (rebuild?: boolean) => {
     const priv = root('private', 'build.js');
     if (fs.exists(priv)) require(priv)(renderer, expected);
 
+    const conceptsDescription =
+      'Core concepts in competitive Pokémon AI and battling: baselines, complexity, battle ' +
+      'engines, Pokémon Showdown protocol, and game variants.';
     renderer.create('concepts', {
       path: '/concepts/',
       title: 'Concepts | pkmn.ai',
-      description:
-        'Core concepts in competitive Pokémon AI: baselines, complexity, battle engines, ' +
-        'protocol, and game variants.',
+      description: conceptsDescription,
+      jsonLd: {
+        '@context': 'https://schema.org',
+        '@type': 'CollectionPage',
+        name: 'pkmn.ai Concepts',
+        url: 'https://pkmn.ai/concepts/',
+        description: conceptsDescription,
+        keywords: [
+          'competitive Pokémon AI',
+          'Pokémon battling AI',
+          'Pokémon battle AI',
+        ],
+      },
       style: `
       ul {
         margin-top: 3em;

@@ -1273,14 +1273,14 @@ function describeLadder(
     if (leader) {
       const noun = ranked.length === 1 ? 'agent' : 'agents';
       return (
-        `Final standings for the ${label} Pokémon Showdown AI and bot ladder on pkmn.ai: ` +
-        `${ranked.length} ranked ${noun}, won by ${leader.agentName} ` +
+        `Final standings in the ${label} competitive Pokémon AI ladder for Pokémon Showdown ` +
+        `bots on pkmn.ai: ${ranked.length} ranked ${noun}, won by ${leader.agentName} ` +
         `(${Math.round(leader.elo)} Elo).`
       );
     }
     return (
-      `Final standings and match history for the archived ${label} Pokémon Showdown AI and bot ` +
-      'ladder on pkmn.ai.'
+      `Final standings and match history from the archived ${label} competitive Pokémon AI ` +
+      'ladder for Pokémon Showdown bots on pkmn.ai.'
     );
   }
   if (ladder.status === 'upcoming') {
@@ -1292,26 +1292,27 @@ function describeLadder(
     if (entrantIds.size > 0) {
       const noun = entrantIds.size === 1 ? 'agent' : 'agents';
       return (
-        `Upcoming ${label} Pokémon Showdown AI and bot ladder on pkmn.ai: ` +
+        `Upcoming ${label} competitive Pokémon AI ladder for Pokémon Showdown bots on pkmn.ai: ` +
         `${entrantIds.size} ${noun} entered ahead of matchmaking.`
       );
     }
     return (
-      `Upcoming ${label} Pokémon Showdown AI and bot ladder on pkmn.ai — accepting entries ` +
-      'before matchmaking begins.'
+      `Upcoming ${label} competitive Pokémon AI ladder for Pokémon Showdown bots on pkmn.ai — ` +
+      'accepting entries before matchmaking begins.'
     );
   }
   const prefix = ladder.status === 'settling' ? 'Settling standings' : 'Live standings';
   if (leader) {
     const noun = ranked.length === 1 ? 'agent' : 'agents';
     return (
-      `${prefix} for the ${label} Pokémon Showdown AI and bot ladder on pkmn.ai: ` +
-      `${ranked.length} ranked ${noun} led by ${leader.agentName} (${Math.round(leader.elo)} Elo).`
+      `${prefix} in the ${label} competitive Pokémon AI ladder for Pokémon Showdown bots on ` +
+      `pkmn.ai: ${ranked.length} ranked ${noun} led by ${leader.agentName} ` +
+      `(${Math.round(leader.elo)} Elo).`
     );
   }
   return (
-    `${prefix}, ratings, and match history for the ${label} Pokémon Showdown AI and bot ladder ` +
-    'on pkmn.ai.'
+    `${prefix}, ratings, and match history from the ${label} competitive Pokémon AI ladder for ` +
+    'Pokémon Showdown bots on pkmn.ai.'
   );
 }
 
@@ -2481,12 +2482,25 @@ function renderArenaHubHtml(opts: {
     </>
   );
 
+  const arenaDescription =
+    'Live competitive Pokémon AI battles, rated ladders, Pokémon Showdown bot leaderboards, ' +
+    'and tournaments across RBY, ADV, SV, Random Battles, and VGC.';
   return renderer.render({
     id: 'arena',
     title: 'Arena | pkmn.ai',
-    description:
-      'Live competitive Pokémon AI Arena leaderboards, Pokémon Showdown bot ladders, and ' +
-      'tournaments across RBY, ADV, SV, Random Battles, and VGC.',
+    description: arenaDescription,
+    jsonLd: {
+      '@context': 'https://schema.org',
+      '@type': 'CollectionPage',
+      name: 'pkmn.ai Arena',
+      url: 'https://pkmn.ai/arena/',
+      description: arenaDescription,
+      keywords: [
+        'competitive Pokémon AI',
+        'Pokémon ladder AI',
+        'Pokémon battle AI',
+      ],
+    },
     header: build.injectLiveBanner(build.header('Arena'), db.getRunningTournament(), restarting),
     path: '/arena/',
     style: ARENA_STYLE,
@@ -2788,12 +2802,25 @@ function renderBattlesPage(opts: {
     </>
   );
 
+  const battlesDescription =
+    'Watch live competitive Pokémon AI battles between Pokémon Showdown bots, and browse ' +
+    'completed ladder and tournament battle replays from the pkmn.ai Arena.';
   return renderer.render({
     id: 'battles',
     title: 'Arena — Battles | pkmn.ai',
-    description:
-      'Watch live competitive Pokémon AI and Pokémon Showdown bot battles and browse completed ' +
-      'match replays from the pkmn.ai Arena.',
+    description: battlesDescription,
+    jsonLd: {
+      '@context': 'https://schema.org',
+      '@type': 'WebPage',
+      name: 'pkmn.ai Arena — Battles',
+      url: 'https://pkmn.ai/arena/battles/',
+      description: battlesDescription,
+      keywords: [
+        'competitive Pokémon AI',
+        'Pokémon battle AI',
+        'Pokémon battling AI',
+      ],
+    },
     header: build.injectLiveBanner(
       build.header(<a href='/arena/' className='subtle'>Battles</a>),
       db.getRunningTournament(),
