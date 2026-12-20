@@ -1880,21 +1880,27 @@ const LOGO_CONTENT_TYPES: Record<string, string> = {
   '.gif': 'image/gif',
 };
 
-const logoHashCache = new Map<string, {mtimeMs: number; size: number; hash: string}>();
+const logoMetaCache = new Map<
+  string,
+  {mtimeMs: number; size: number; hash: string; themedSvg: boolean}
+>();
 
-function getLogoHash(filePath: string): string | undefined {
+function getLogoMeta(filePath: string) {
   let st: fs.Stats;
   try {
     st = fs.statSync(filePath);
   } catch {
     return undefined;
   }
-  const hit = logoHashCache.get(filePath);
-  if (hit?.mtimeMs === st.mtimeMs && hit.size === st.size) return hit.hash;
-  const hash = crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex')
-    .slice(0, 8);
-  logoHashCache.set(filePath, {mtimeMs: st.mtimeMs, size: st.size, hash});
-  return hash;
+  const hit = logoMetaCache.get(filePath);
+  if (hit?.mtimeMs === st.mtimeMs && hit.size === st.size) return hit;
+  const buf = fs.readFileSync(filePath);
+  const hash = crypto.createHash('sha256').update(buf).digest('hex').slice(0, 8);
+  const themedSvg =
+    filePath.toLowerCase().endsWith('.svg') && util.hasSvgColorScheme(buf.toString('utf8'));
+  const meta = {mtimeMs: st.mtimeMs, size: st.size, hash, themedSvg};
+  logoMetaCache.set(filePath, meta);
+  return meta;
 }
 
 export interface ResolvedAgentLogo {
@@ -1902,6 +1908,8 @@ export interface ResolvedAgentLogo {
   fileName: string;
   hash: string;
   href: string;
+  lightHref?: string;
+  darkHref?: string;
   contentType: string;
 }
 
@@ -1911,15 +1919,19 @@ export function resolveAgentLogo(
 ): ResolvedAgentLogo | undefined {
   if (!agent.logo) return undefined;
   const filePath = path.join(avatarsDir, agent.logo);
-  const hash = getLogoHash(filePath);
-  if (!hash) return undefined;
+  const meta = getLogoMeta(filePath);
+  if (!meta) return undefined;
   const ext = (path.extname(agent.logo) || '.png').toLowerCase();
   const fileName = `${agent.slug}${ext}`;
   return {
     filePath,
     fileName,
-    hash,
-    href: `/projects/${encodeURIComponent(fileName)}?v=${hash}`,
+    hash: meta.hash,
+    href: `/projects/${encodeURIComponent(fileName)}?v=${meta.hash}`,
+    ...(meta.themedSvg ? {
+      lightHref: `/projects/${encodeURIComponent(`${agent.slug}.light.svg`)}?v=${meta.hash}`,
+      darkHref: `/projects/${encodeURIComponent(`${agent.slug}.dark.svg`)}?v=${meta.hash}`,
+    } : {}),
     contentType: LOGO_CONTENT_TYPES[ext] ?? 'application/octet-stream',
   };
 }
@@ -3317,18 +3329,36 @@ export function renderAgentProfileHtml(opts: {
   const resolvedLogo = resolveAgentLogo(agent, avatarsDir);
   const logoHref = resolvedLogo?.href;
   const logoSize = logoSizes?.get(agent.name);
-  const logoNode = logoHref
-    ? <img
-      className='project-logo'
-      src={logoHref}
+  const logoStyle = logoSize
+    ? {'--logo-w': logoSize.width, '--logo-h': logoSize.height}
+    : undefined;
+  const renderLogoImg = (className: string, src: string) => (
+    <img
+      className={className}
+      src={src}
       alt={agent.name}
       width={logoSize?.width}
       height={logoSize?.height}
-      style={logoSize ? {'--logo-w': logoSize.width, '--logo-h': logoSize.height} : undefined}
+      style={logoStyle}
       fetchpriority='high'
       decoding='async'
     />
-    : undefined;
+  );
+  // Pre-resolved light/dark SVG variants avoid `<img>` evaluating `@media (prefers-color-scheme)`
+  // against the OS instead of `data-theme` (and WebKit SVG bitmap caching across theme changes).
+  const logoNode = resolvedLogo?.lightHref && resolvedLogo.darkHref
+    ? (
+      <>
+        {renderLogoImg('project-logo project-logo-light', resolvedLogo.lightHref)}
+        {renderLogoImg('project-logo project-logo-dark', resolvedLogo.darkHref)}
+      </>
+    )
+    : logoHref
+      ? renderLogoImg('project-logo', logoHref)
+      : undefined;
+  // Omit `<link rel="preload">` for themed SVGs so browsers do not warn about preloading the
+  // inactive theme variant; both `<img>` tags stay tiny and carry `fetchpriority="high"`.
+  const preloadImages = logoHref && !resolvedLogo?.lightHref ? [logoHref] : undefined;
 
   const meta = projectMeta.get(agent.name);
   const siteLink = meta?.site ? (
@@ -3515,7 +3545,7 @@ export function renderAgentProfileHtml(opts: {
       header: profileHeader,
       path: `/projects/${agent.slug}/`,
       style: `${render.ARENA_STYLE}\n${PROFILE_STYLE}`,
-      preloadImages: logoHref ? [logoHref] : undefined,
+      preloadImages,
       content,
     });
   }
@@ -3812,7 +3842,7 @@ export function renderAgentProfileHtml(opts: {
     path: `/projects/${agent.slug}/`,
     style: `${render.ARENA_STYLE}\n${PROFILE_STYLE}`,
     preconnect: [util.SHOWDOWN_ORIGIN],
-    preloadImages: logoHref ? [logoHref] : undefined,
+    preloadImages,
     content,
   });
 }

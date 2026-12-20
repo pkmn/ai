@@ -17,7 +17,17 @@ import * as viewer from '../server/viewer';
 import * as glossary from './glossary';
 import * as research from './research';
 import {ARENA_RESTART_BANNER_TEXT} from './ui/format';
-import {Html, copyFileAtomic, escapeHtml, raw, root, safeJson, writeFileAtomic} from './util';
+import {
+  Html,
+  applySvgColorScheme,
+  copyFileAtomic,
+  escapeHtml,
+  hasSvgColorScheme,
+  raw,
+  root,
+  safeJson,
+  writeFileAtomic,
+} from './util';
 
 export {ARENA_RESTART_BANNER_TEXT};
 
@@ -934,6 +944,19 @@ const build = async (rebuild?: boolean) => {
         if (!nodeFs.existsSync(src)) continue;
         const ext = (path.extname(proj.logo) || '.png').toLowerCase();
         fs.copy(src, path.join(projectsDir, `${proj.slug}${ext}`));
+        if (ext === '.svg') {
+          const svg = nodeFs.readFileSync(src, 'utf8');
+          if (hasSvgColorScheme(svg)) {
+            fs.write(
+              path.join(projectsDir, `${proj.slug}.light.svg`),
+              applySvgColorScheme(svg, 'light')
+            );
+            fs.write(
+              path.join(projectsDir, `${proj.slug}.dark.svg`),
+              applySvgColorScheme(svg, 'dark')
+            );
+          }
+        }
       }
     }
     const runningTournament = getRunning();

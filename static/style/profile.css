@@ -24,6 +24,25 @@ header h1 svg {
   width: min(100%, calc(var(--logo-w) * 1px), calc(min(22dvh, 168px) * var(--logo-w) / var(--logo-h)));
 }
 
+.project-logo-dark,
+:root[data-theme="dark"] .project-logo-light {
+  display: none;
+}
+
+:root[data-theme="dark"] .project-logo-dark {
+  display: block;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) .project-logo-light {
+    display: none;
+  }
+
+  :root:not([data-theme]) .project-logo-dark {
+    display: block;
+  }
+}
+
 .controls-bar {
   display: flex;
   flex-direction: column;

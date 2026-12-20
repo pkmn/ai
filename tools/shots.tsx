@@ -966,6 +966,25 @@ export function buildScenarios(wikiSha: string): Scenario[] {
       title: 'Profile (Pending)',
       path: '/projects/asterai/',
     },
+    {
+      name: 'project-profile-svg-logo',
+      section: 'projects',
+      title: 'Profile (Themed SVG Logo)',
+      path: '/projects/cynthiai/',
+      setup: fixture => withSavepoint(fixture, raw => {
+        raw.prepare("UPDATE agents SET logo = 'magpie.svg' WHERE slug = 'cynthiai'").run();
+      }),
+    },
+    {
+      name: 'project-profile-svg-logo-override',
+      section: 'projects',
+      title: 'Profile (Themed SVG Override)',
+      path: '/projects/cynthiai/',
+      setup: fixture => withSavepoint(fixture, raw => {
+        raw.prepare("UPDATE agents SET logo = 'magpie.svg' WHERE slug = 'cynthiai'").run();
+      }),
+      click: '#theme-toggle',
+    },
 
     // =========================================================================
     // 3. Ladders
@@ -3354,6 +3373,7 @@ async function startFixture(): Promise<Fixture> {
     now: NOW_SECONDS,
     render: true,
   });
+  fs.copyFileSync(root('static', 'avatars', 'magpie.svg'), path.join(avatarsDir, 'magpie.svg'));
   const projectsFile = path.join(staticDir, 'projects.yml');
 
   // Default to the normal everyday state without a `● LIVE` topbar banner across pages; only the

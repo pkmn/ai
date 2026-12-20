@@ -396,6 +396,13 @@ describe('SSR response headers', () => {
       '<svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10"/></svg>',
       'utf8'
     );
+    fs.writeFileSync(
+      path.join(avatarsDir, 'magpie.svg'),
+      '<svg xmlns="http://www.w3.org/2000/svg"><style>.ink{fill:#121316}' +
+      '@media (prefers-color-scheme: dark){.ink{fill:#f5f6f8}}</style>' +
+      '<rect class="ink" width="10" height="10"/></svg>',
+      'utf8'
+    );
 
     db = new Database(':memory:', {now: DAY_1});
     db.syncLadders(undefined, DAY_1);
@@ -406,8 +413,15 @@ describe('SSR response headers', () => {
     logo: foul-play.svg
     owners:
       pmariglia: pmariglia.535629
+- name: Magpie
+  active: 2025
+  arena:
+    logo: {file: magpie.svg, width: 168, height: 168}
+    owners:
+      open-cover: opencover.723102
 `, avatarsDir, NOW);
     db.setAgentLadders('foul-play', ALL_SLOTS, NOW);
+    db.setAgentLadders('magpie', ALL_SLOTS, NOW);
     createVersionAndPassSmoke(db, 'foul-play', '1.0.0', ['gen1ou20261109'], DAY_1);
     h = await startRenderHarness({db, publicDir: tmpPublic, avatarsDir});
   });
@@ -452,6 +466,57 @@ describe('SSR response headers', () => {
       "default-src 'none'; style-src 'unsafe-inline'; sandbox"
     );
     expect(svgRes.headers.get('x-content-type-options')).toBe('nosniff');
+  });
+
+  test('renders single img tag without theme variants for un-themed SVG logos', async () => {
+    const html = await h.getText('/projects/foul-play/');
+    expect(html).toContain('class="project-logo" src="/projects/foul-play.svg?v=');
+    expect(html).not.toContain('class="project-logo project-logo-light"');
+    expect(html).not.toContain('class="project-logo project-logo-dark"');
+    expect((await h.getRaw('/projects/foul-play.light.svg')).status).toBe(404);
+    expect((await h.getRaw('/projects/foul-play.dark.svg')).status).toBe(404);
+  });
+
+  test('renders light and dark img variants for color-scheme SVG logos', async () => {
+    const html = await h.getText('/projects/magpie/');
+    expect(html).toContain(
+      'class="project-logo project-logo-light" src="/projects/magpie.light.svg?v='
+    );
+    expect(html).toContain(
+      'class="project-logo project-logo-dark" src="/projects/magpie.dark.svg?v='
+    );
+    expect(html).not.toContain('<link rel="preload" as="image"');
+
+    const json = JSON.parse(await h.getText('/projects/magpie.json')) as {logoHref?: string};
+    expect(json.logoHref).toMatch(/^\/projects\/magpie\.svg\?v=[0-9a-f]{8}$/);
+  });
+
+  test('serves pre-resolved light and dark SVG logo variants with strict CSP', async () => {
+    const json = JSON.parse(await h.getText('/projects/magpie.json')) as {logoHref: string};
+    const hash = new URL(json.logoHref, 'https://pkmn.ai').searchParams.get('v')!;
+
+    const lightRes = await h.getRaw(`/projects/magpie.light.svg?v=${hash}`);
+    expect(lightRes.status).toBe(200);
+    expect(lightRes.headers.get('content-type')).toBe('image/svg+xml');
+    expect(lightRes.headers.get('cache-control')).toBe('public, max-age=31536000, immutable');
+    expect(lightRes.headers.get('content-security-policy')).toBe(
+      "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+    );
+    const lightSvg = await lightRes.text();
+    expect(lightSvg).not.toContain('prefers-color-scheme');
+    expect(lightSvg).not.toContain('#f5f6f8');
+    expect(lightSvg).toContain('#121316');
+
+    const darkRes = await h.getRaw(`/projects/magpie.dark.svg?v=${hash}`);
+    expect(darkRes.status).toBe(200);
+    expect(darkRes.headers.get('content-type')).toBe('image/svg+xml');
+    expect(darkRes.headers.get('cache-control')).toBe('public, max-age=31536000, immutable');
+    expect(darkRes.headers.get('content-security-policy')).toBe(
+      "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+    );
+    const darkSvg = await darkRes.text();
+    expect(darkSvg).not.toContain('prefers-color-scheme');
+    expect(darkSvg).toContain('#f5f6f8');
   });
 
   test('supports HTTP HEAD requests with matching Content-Length or 304', async () => {
@@ -10345,12 +10410,30 @@ describe('dynamic rating badges (/projects/:slug/badge.{svg,png})', () => {
     const svg =
       '<svg><style>.a{fill:#000}' +
       '@media (prefers-color-scheme: dark){.a{fill:#fff}}</style></svg>';
+    expect(util.hasSvgColorScheme(svg)).toBe(true);
     expect(badges.applySvgColorScheme(svg, 'dark')).toBe(
       '<svg><style>.a{fill:#000}.a{fill:#fff}</style></svg>'
     );
     expect(badges.applySvgColorScheme(svg, 'light')).toBe(
       '<svg><style>.a{fill:#000}</style></svg>'
     );
+  });
+
+  test('applySvgColorScheme unwraps light prefers-color-scheme media rules', () => {
+    const svg =
+      '<svg><style>.a{fill:#fff}' +
+      '@media screen and (prefers-color-scheme: light){.a{fill:#000}}</style></svg>';
+    expect(util.hasSvgColorScheme(svg)).toBe(true);
+    expect(util.applySvgColorScheme(svg, 'light')).toBe(
+      '<svg><style>.a{fill:#fff}.a{fill:#000}</style></svg>'
+    );
+    expect(util.applySvgColorScheme(svg, 'dark')).toBe(
+      '<svg><style>.a{fill:#fff}</style></svg>'
+    );
+  });
+
+  test('hasSvgColorScheme returns false for SVGs without color-scheme media rules', () => {
+    expect(util.hasSvgColorScheme('<svg><circle r="10"/></svg>')).toBe(false);
   });
 
   test('renderSvg renders dark shields pill for ranked ladder', () => {

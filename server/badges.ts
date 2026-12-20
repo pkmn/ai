@@ -69,31 +69,7 @@ const LOGO_MAX_W = 82;
 
 const logoCache = new Map<string, {mtimeMs: number; logo: Logo}>();
 
-// Unwraps `@media (prefers-color-scheme: dark)` blocks when rasterizing dark-theme SVG logos
-// (librsvg does not evaluate prefers-color-scheme) and strips them for light-theme badges.
-export function applySvgColorScheme(svgText: string, theme: Theme): string {
-  const re = /@media\s*\(\s*prefers-color-scheme\s*:\s*dark\s*\)\s*\{/g;
-  let out = '';
-  let last = 0;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(svgText)) !== null) {
-    out += svgText.slice(last, m.index);
-    let i = m.index + m[0].length;
-    let depth = 1;
-    while (i < svgText.length && depth > 0) {
-      if (svgText[i] === '{') depth++;
-      else if (svgText[i] === '}') depth--;
-      i++;
-    }
-    if (theme === 'dark') {
-      out += svgText.slice(m.index + m[0].length, i - 1);
-    }
-    last = i;
-    re.lastIndex = i;
-  }
-  out += svgText.slice(last);
-  return out;
-}
+export const applySvgColorScheme = util.applySvgColorScheme;
 
 async function loadNormalizedLogo(
   agent: Pick<db.AgentRow, 'slug' | 'logo'>,

@@ -3337,6 +3337,96 @@ describe('mock scenarios & E2E lifecycle', () => {
           }
         }
 
+        // Themed SVG project logos (`magpie.svg`) must follow manual `#theme-toggle` overrides
+        // even when the OS `prefers-color-scheme` is the opposite theme.
+        sseDb.db.prepare("UPDATE agents SET logo = 'magpie.svg' WHERE slug = 'jaxcalibur'").run();
+        const svgLogoCtx = await browser.newContext({
+          viewport: {width: 1280, height: 900},
+          colorScheme: 'light',
+        });
+        try {
+          const svgLogoPage = await svgLogoCtx.newPage();
+          await svgLogoPage.goto(`${viewBaseUrl}/projects/jaxcalibur/`, {waitUntil: 'load'});
+          const inspectVisibleLogo = () => svgLogoPage.evaluate(() => {
+            const light = document.querySelector<HTMLImageElement>('img.project-logo-light')!;
+            const dark = document.querySelector<HTMLImageElement>('img.project-logo-dark')!;
+            const lightDisplay = getComputedStyle(light).display;
+            const darkDisplay = getComputedStyle(dark).display;
+            const visible = lightDisplay !== 'none' ? light : dark;
+            const canvas = document.createElement('canvas');
+            canvas.width = 100;
+            canvas.height = 100;
+            const ctx = canvas.getContext('2d')!;
+            ctx.drawImage(visible, 0, 0, 100, 100);
+            const {data} = ctx.getImageData(0, 0, 100, 100);
+            let darkInk = 0;
+            let lightInk = 0;
+            for (let i = 0; i < data.length; i += 4) {
+              if (data[i + 3] < 200) continue;
+              const r = data[i];
+              const g = data[i + 1];
+              const b = data[i + 2];
+              if (r < 40 && g < 40 && b < 40) darkInk++;
+              if (r > 220 && g > 220 && b > 220) lightInk++;
+            }
+            return {
+              theme: document.documentElement.getAttribute('data-theme'),
+              lightDisplay,
+              darkDisplay,
+              darkInk,
+              lightInk,
+            };
+          });
+
+          const sysLight = await inspectVisibleLogo();
+          expect(sysLight.theme).toBe('light');
+          expect(sysLight.lightDisplay).toBe('block');
+          expect(sysLight.darkDisplay).toBe('none');
+          expect(sysLight.darkInk).toBeGreaterThan(200);
+          expect(sysLight.lightInk).toBe(0);
+
+          // Light OS + Manual Dark override -> dark SVG variant (`#f5f6f8` ink) must render
+          await svgLogoPage.locator('#theme-toggle').click();
+          await svgLogoPage.waitForFunction(() => {
+            const dark = document.querySelector<HTMLImageElement>('img.project-logo-dark');
+            return Boolean(
+              dark && getComputedStyle(dark).display === 'block' &&
+              dark.complete && dark.naturalWidth > 0
+            );
+          });
+          const manualDark = await inspectVisibleLogo();
+          expect(manualDark.theme).toBe('dark');
+          expect(manualDark.lightDisplay).toBe('none');
+          expect(manualDark.darkDisplay).toBe('block');
+          expect(manualDark.lightInk).toBeGreaterThan(200);
+          expect(manualDark.darkInk).toBe(0);
+
+          // Dark OS + Manual Light override -> light SVG variant (`#121316` ink) must render
+          await svgLogoPage.emulateMedia({colorScheme: 'dark'});
+          for (let i = 0; i < 3; i++) {
+            const mode = await svgLogoPage.evaluate(
+              () => document.documentElement.getAttribute('data-theme-mode')
+            );
+            if (mode === 'light') break;
+            await svgLogoPage.locator('#theme-toggle').click();
+          }
+          await svgLogoPage.waitForFunction(() => {
+            const light = document.querySelector<HTMLImageElement>('img.project-logo-light');
+            return Boolean(
+              light && getComputedStyle(light).display === 'block' &&
+              light.complete && light.naturalWidth > 0
+            );
+          });
+          const manualLight = await inspectVisibleLogo();
+          expect(manualLight.theme).toBe('light');
+          expect(manualLight.lightDisplay).toBe('block');
+          expect(manualLight.darkDisplay).toBe('none');
+          expect(manualLight.darkInk).toBeGreaterThan(200);
+          expect(manualLight.lightInk).toBe(0);
+        } finally {
+          await svgLogoCtx.close();
+        }
+
         await liveCtx.close();
       } finally {
         await browser.close();

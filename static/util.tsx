@@ -429,6 +429,43 @@ export async function parseJsonResponse<T>(
   }
 }
 
+export type SvgColorScheme = 'light' | 'dark';
+
+const SVG_COLOR_SCHEME_RE =
+  /@media\s*(?:(?:screen|all)\s+and\s+)?\(\s*prefers-color-scheme\s*:\s*(dark|light)\s*\)\s*\{/gi;
+
+export function hasSvgColorScheme(svgText: string): boolean {
+  SVG_COLOR_SCHEME_RE.lastIndex = 0;
+  return SVG_COLOR_SCHEME_RE.test(svgText);
+}
+
+// External `<img src="*.svg">` elements evaluate `@media (prefers-color-scheme)` against the OS
+// setting rather than the page's manual `data-theme`, and librsvg ignores it when rasterizing
+// badges. Unwrapping matching blocks and stripping non-matching ones yields static light/dark SVGs.
+export function applySvgColorScheme(svgText: string, theme: SvgColorScheme): string {
+  SVG_COLOR_SCHEME_RE.lastIndex = 0;
+  let out = '';
+  let last = 0;
+  let m: RegExpExecArray | null;
+  while ((m = SVG_COLOR_SCHEME_RE.exec(svgText)) !== null) {
+    out += svgText.slice(last, m.index);
+    let i = m.index + m[0].length;
+    let depth = 1;
+    while (i < svgText.length && depth > 0) {
+      if (svgText[i] === '{') depth++;
+      else if (svgText[i] === '}') depth--;
+      i++;
+    }
+    if (m[1].toLowerCase() === theme) {
+      out += svgText.slice(m.index + m[0].length, depth === 0 ? i - 1 : i);
+    }
+    last = i;
+    SVG_COLOR_SCHEME_RE.lastIndex = i;
+  }
+  out += svgText.slice(last);
+  return out;
+}
+
 export type InfoStatus = 'none' | 'partial' | 'full';
 
 export function renderInfoDot(status?: InfoStatus): Child {

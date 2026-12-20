@@ -3412,21 +3412,31 @@ export function register(app: polka.Polka, options: Options) {
       return;
     }
 
-    // Fallback for agent logo assets (`/projects/<slug>.<ext>`) when running without Nginx
-    // (local dev / tests); production Nginx serves built files from `public/projects/` directly.
-    const dot = rawParam.lastIndexOf('.');
-    if (dot > 0) {
-      const logoAgent = db.getAgentBySlug(rawParam.slice(0, dot));
+    // Fallback for agent logo assets (`/projects/<slug>.<ext>` and themed SVG variants
+    // `/projects/<slug>.(light|dark).svg`) when running without Nginx (local dev / tests);
+    // production Nginx serves built files from `public/projects/` directly.
+    const themeSvg = /^(.+)\.(light|dark)\.svg$/.exec(rawParam);
+    const dot = themeSvg ? -1 : rawParam.lastIndexOf('.');
+    if (themeSvg || dot > 0) {
+      const logoSlug = themeSvg ? themeSvg[1] : rawParam.slice(0, dot);
+      const svgTheme = themeSvg ? (themeSvg[2] as util.SvgColorScheme) : undefined;
+      const logoAgent = db.getAgentBySlug(logoSlug);
       if (logoAgent && logoAgent.status !== 'disabled') {
         const logo = profile.resolveAgentLogo(logoAgent, avatarsDir);
-        if (logo?.fileName === rawParam) {
+        const matches = svgTheme
+          ? Boolean(logo?.lightHref && logo.darkHref)
+          : logo?.fileName === rawParam;
+        if (logo && matches) {
           const query = (req.url ?? '').split('?', 2)[1];
           const v = query ? new URLSearchParams(query).get('v') : undefined;
           const cacheControl = v === logo.hash
             ? 'public, max-age=31536000, immutable'
             : 'public, max-age=604800';
+          const body = svgTheme
+            ? util.applySvgColorScheme(fs.readFileSync(logo.filePath, 'utf8'), svgTheme)
+            : fs.readFileSync(logo.filePath);
           sendWithEtag(req, res, {
-            body: fs.readFileSync(logo.filePath),
+            body,
             contentType: logo.contentType,
             cacheControl,
           });
