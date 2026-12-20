@@ -1195,6 +1195,20 @@
   arena:
     owners:
       butter76: butter67.400508
+- name: Alkinous
+  active: 2026 # November 16
+  engine:
+    - name: just_a_simulator
+      url: https://github.com/pkmnbotguy/just_a_simulator
+    - name: poke-env
+      url: https://github.com/hsahovic/poke-env
+  language: [Rust, Python]
+  platform:
+    - name: Pokémon Showdown!
+      url: https://github.com/smogon/pokemon-showdown
+  arena:
+    owners:
+      DimK19: pkmnmasterjim.503649
 - identifier: Mamun
   paper:
     - Mamun:2026
