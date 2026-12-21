@@ -206,7 +206,8 @@ export async function syncRoles(
   vgcToken: string,
   config: Config,
   state: Map<string, string | undefined>,
-  cache: GuildCache = {}
+  cache: GuildCache = {},
+  errors?: unknown[]
 ) {
   let {members} = cache;
   const {roles} = cache;
@@ -215,6 +216,7 @@ export async function syncRoles(
     try {
       leaders.push(...await fetchLeaders(site, vgcToken));
     } catch (err) {
+      errors?.push(err);
       console.error(`Error fetching leaders from ${site}:`, err);
     }
   }
@@ -230,6 +232,7 @@ export async function syncRoles(
         resolvedRoles = await fetchGuildRoles(token, config.guild);
         state.set('roles', JSON.stringify(resolvedRoles));
       } catch (err) {
+        errors?.push(err);
         console.error(`[${leader.ladder}] Error fetching guild roles:`, err);
       }
     }
@@ -278,6 +281,7 @@ export async function syncRoles(
         if (!roles) state.delete('roles');
       }
     } catch (err) {
+      errors?.push(err);
       console.error(`[${leader.ladder}] Error syncing role:`, err);
     }
   }
@@ -360,7 +364,8 @@ export async function syncArenaRoles(
   config: Config,
   state: Map<string, string | undefined>,
   members?: GuildMember[],
-  roles?: GuildRole[]
+  roles?: GuildRole[],
+  errors?: unknown[]
 ): Promise<GuildMember[] | undefined> {
   const roleMembersByAgent = members && roles
     ? matchAgentDiscordMembers(db, members, roles)
@@ -465,6 +470,7 @@ export async function syncArenaRoles(
         state.delete(item.stateKey);
       }
     } catch (err) {
+      errors?.push(err);
       console.error(`[${item.label}] Error syncing role:`, err);
     }
   }
@@ -604,6 +610,7 @@ interface DmContext {
   token: string;
   config: Config;
   state: Map<string, string | undefined>;
+  errors?: unknown[];
 }
 
 async function dispatchVersionDm(
@@ -654,6 +661,7 @@ async function dispatchVersionDm(
           }
         } catch (err) {
           errorCount++;
+          ctx.errors?.push(err);
           console.error(
             `Error sending submission DM to ${ownerId} for version ${item.versionId}:`,
             err
@@ -697,6 +705,7 @@ async function dispatchVersionDm(
           if (outcome === 'sent') staffNotified = true;
         } catch (err) {
           staffError = true;
+          ctx.errors?.push(err);
           console.error(`Error sending quarantine staff DM to ${staffId}:`, err);
         }
       }
@@ -762,9 +771,10 @@ export async function syncSubmissionDms(
   db: db.Database,
   token: string,
   config: Config,
-  state = new Map<string, string | undefined>()
+  state = new Map<string, string | undefined>(),
+  errors?: unknown[]
 ): Promise<number> {
-  const ctx: DmContext = {db, token, config, state};
+  const ctx: DmContext = {db, token, config, state, errors};
   let deliveredVersions = 0;
   for (const row of db.getPendingVersionDms()) {
     if (row.ownerDiscordIds.length === 0 && row.smokeStatus !== 'quarantined') continue;
@@ -783,7 +793,8 @@ async function dispatchEligibilityDm(
   token: string,
   state: Map<string, string | undefined>,
   item: db.PendingEligibilityDmRow,
-  now: number
+  now: number,
+  errors?: unknown[]
 ): Promise<boolean> {
   const targetKey = item.ladders.map(l => `${l.ladderId}:${l.afterVersionId}`).join(',');
   const blockedKey = `eligibility-dm-blocked:${item.agentId}`;
@@ -809,6 +820,7 @@ async function dispatchEligibilityDm(
       }
     } catch (err) {
       errorCount++;
+      errors?.push(err);
       console.error(
         `Error sending eligibility DM to ${ownerId} for agent ${item.agentSlug}:`,
         err
@@ -837,11 +849,12 @@ export async function syncEligibilityDms(
   db: db.Database,
   token: string,
   state = new Map<string, string | undefined>(),
-  now = Math.floor(Date.now() / 1000)
+  now = Math.floor(Date.now() / 1000),
+  errors?: unknown[]
 ): Promise<number> {
   let deliveredAgents = 0;
   for (const row of db.getPendingEligibilityDms(now)) {
-    const sent = await dispatchEligibilityDm(db, token, state, row, now);
+    const sent = await dispatchEligibilityDm(db, token, state, row, now, errors);
     if (sent) deliveredAgents++;
   }
   return deliveredAgents;
@@ -1006,9 +1019,14 @@ export async function syncOnce(
   }
 
   if (vgcToken) {
+    const taskErrors: unknown[] = [];
     try {
-      await syncRoles(token, vgcToken, config, state, {members, roles});
-      clearSyncTaskFailure(state, 'Partner role sync');
+      await syncRoles(token, vgcToken, config, state, {members, roles}, taskErrors);
+      if (taskErrors.length > 0) {
+        await trackSyncTaskFailure(token, config, state, 'Partner role sync', taskErrors[0]);
+      } else {
+        await clearSyncTaskFailure(token, config, state, 'Partner role sync');
+      }
     } catch (err) {
       console.error('Error syncing partner roles:', err);
       await trackSyncTaskFailure(token, config, state, 'Partner role sync', err);
@@ -1016,35 +1034,54 @@ export async function syncOnce(
   }
 
   if (!membersFetchFailed && !rolesFetchFailed) {
+    const taskErrors: unknown[] = [];
     try {
-      members = await syncArenaRoles(db, token, config, state, members, roles);
-      clearSyncTaskFailure(state, 'Arena role sync');
+      members = await syncArenaRoles(db, token, config, state, members, roles, taskErrors);
+      if (taskErrors.length > 0) {
+        await trackSyncTaskFailure(token, config, state, 'Arena role sync', taskErrors[0]);
+      } else {
+        await clearSyncTaskFailure(token, config, state, 'Arena role sync');
+      }
     } catch (err) {
       console.error('Error syncing Arena roles:', err);
       await trackSyncTaskFailure(token, config, state, 'Arena role sync', err);
     }
   }
 
-  try {
-    await syncSubmissionDms(db, token, config, state);
-    clearSyncTaskFailure(state, 'Submission DM sync');
-  } catch (err) {
-    console.error('Error syncing submission DMs:', err);
-    await trackSyncTaskFailure(token, config, state, 'Submission DM sync', err);
+  {
+    const taskErrors: unknown[] = [];
+    try {
+      await syncSubmissionDms(db, token, config, state, taskErrors);
+      if (taskErrors.length > 0) {
+        await trackSyncTaskFailure(token, config, state, 'Submission DM sync', taskErrors[0]);
+      } else {
+        await clearSyncTaskFailure(token, config, state, 'Submission DM sync');
+      }
+    } catch (err) {
+      console.error('Error syncing submission DMs:', err);
+      await trackSyncTaskFailure(token, config, state, 'Submission DM sync', err);
+    }
   }
 
-  try {
-    await syncEligibilityDms(db, token, state);
-    clearSyncTaskFailure(state, 'Eligibility DM sync');
-  } catch (err) {
-    console.error('Error syncing eligibility DMs:', err);
-    await trackSyncTaskFailure(token, config, state, 'Eligibility DM sync', err);
+  {
+    const taskErrors: unknown[] = [];
+    try {
+      await syncEligibilityDms(db, token, state, undefined, taskErrors);
+      if (taskErrors.length > 0) {
+        await trackSyncTaskFailure(token, config, state, 'Eligibility DM sync', taskErrors[0]);
+      } else {
+        await clearSyncTaskFailure(token, config, state, 'Eligibility DM sync');
+      }
+    } catch (err) {
+      console.error('Error syncing eligibility DMs:', err);
+      await trackSyncTaskFailure(token, config, state, 'Eligibility DM sync', err);
+    }
   }
 
   try {
     const syncEvents = () => syncTournamentEvents(db, token, config, state);
     await (runTournamentEvents ? runTournamentEvents(syncEvents) : syncEvents());
-    clearSyncTaskFailure(state, 'Tournament event sync');
+    await clearSyncTaskFailure(token, config, state, 'Tournament event sync');
   } catch (err) {
     console.error('Error syncing tournament events:', err);
     await trackSyncTaskFailure(token, config, state, 'Tournament event sync', err);
@@ -1074,7 +1111,7 @@ export async function syncOnce(
 
     try {
       await syncMessages(token, config.channel, undefined, {members, channels, roles});
-      clearSyncTaskFailure(state, 'Discord chat archive sync');
+      await clearSyncTaskFailure(token, config, state, 'Discord chat archive sync');
     } catch (err) {
       console.error('Error syncing messages:', err);
       await trackSyncTaskFailure(token, config, state, 'Discord chat archive sync', err);

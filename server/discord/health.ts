@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 
 import * as util from '../../static/util';
+import {VPS_BACKUP_DIR, VPS_BACKUP_FILE_RE} from '../system';
 
 import {Config, notifyStaffAlert, resolveStaffAlert} from './client';
 
@@ -94,13 +95,13 @@ export async function checkSystemHealth(
   }
 
   const backupDir = opts.backupDir ??
-    (fs.existsSync('/var/lib/pkmn/backups') ? '/var/lib/pkmn/backups' : undefined);
+    (fs.existsSync(VPS_BACKUP_DIR) ? VPS_BACKUP_DIR : undefined);
   const maxBackupAge = opts.maxBackupAgeSeconds ?? BACKUP_MAX_AGE_SECONDS;
   if (backupDir && fs.existsSync(backupDir)) {
     let newestMtimeSec: number | undefined;
     try {
       for (const name of fs.readdirSync(backupDir)) {
-        if (!/^arena-.*\.sqlite\.zst$/.test(name)) continue;
+        if (!VPS_BACKUP_FILE_RE.test(name)) continue;
         const mtimeSec = Math.floor(fs.statSync(path.join(backupDir, name)).mtimeMs / 1000);
         if (newestMtimeSec === undefined || mtimeSec > newestMtimeSec) {
           newestMtimeSec = mtimeSec;
@@ -216,6 +217,17 @@ export async function trackSyncTaskFailure(
   }
 }
 
-export function clearSyncTaskFailure(state: Map<string, string | undefined>, task: string) {
+export async function clearSyncTaskFailure(
+  token: string,
+  config: Config,
+  state: Map<string, string | undefined>,
+  task: string
+): Promise<void> {
   state.delete(`sync-err:${task}`);
+  await resolveStaffAlert(
+    token,
+    config,
+    {key: `sync:${task}`, message: `${task} recovered.`},
+    state
+  );
 }

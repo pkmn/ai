@@ -342,8 +342,14 @@ export function loadConfig(): Config {
   return config;
 }
 
+let cachedGlossary: {mtimeMs: number; glossary: Record<string, string>} | undefined;
+
 export function loadGlossary(): Record<string, string> {
-  return yaml.parse(fs.readFileSync(GLOSSARY_FILE, 'utf8')) as Record<string, string>;
+  const mtimeMs = fs.statSync(GLOSSARY_FILE).mtimeMs;
+  if (cachedGlossary?.mtimeMs === mtimeMs) return cachedGlossary.glossary;
+  const glossary = yaml.parse(fs.readFileSync(GLOSSARY_FILE, 'utf8')) as Record<string, string>;
+  cachedGlossary = {mtimeMs, glossary};
+  return glossary;
 }
 
 export function normalizeAgentRoleId(name: string): string {

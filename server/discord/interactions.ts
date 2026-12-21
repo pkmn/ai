@@ -15,6 +15,7 @@ import {
   InteractionResult,
   LiveMatchSnapshot,
   LiveTournamentGameSnapshot,
+  MAX_RETRY_AFTER_SECONDS,
   PendingFaqReply,
   StringSelectComponent,
   StringSelectOption,
@@ -1236,7 +1237,16 @@ async function editInteractionResponse(
     if (res.ok) return;
     if (res.status === 429 && attempt === 0) {
       const retryAfter = Number(res.headers?.get('retry-after') ?? '1');
-      const waitMillis = Math.min(5_000, Math.max(100, Math.ceil((retryAfter || 1) * 1000)));
+      if (Number.isFinite(retryAfter) && retryAfter > MAX_RETRY_AFTER_SECONDS) {
+        const text = await res.text().catch(() => '');
+        throw new Error(
+          `Discord interaction webhook PATCH rate-limited (${retryAfter}s): ${text}`
+        );
+      }
+      const waitMillis = Math.max(
+        100,
+        Math.ceil((Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : 1) * 1000)
+      );
       await new Promise(resolve => setTimeout(resolve, waitMillis));
       continue;
     }
@@ -1529,10 +1539,7 @@ function handleFaqReplyComponent(
   if (!pendingFaqReply) {
     return updateEphemeralReply('FAQ replies are temporarily unavailable.');
   }
-  if (
-    ctx.faqReplyGuard &&
-    !ctx.faqReplyGuard.claimComponentMessage(interaction.message?.id, nowSeconds)
-  ) {
+  if (ctx.faqReplyGuard?.hasClaimedComponent(interaction.message?.id, nowSeconds)) {
     return updateEphemeralReply('Already replied.');
   }
   if (
@@ -1546,6 +1553,7 @@ function handleFaqReplyComponent(
   ) {
     return updateEphemeralReply('Please wait a moment before sending another FAQ reply.');
   }
+  ctx.faqReplyGuard?.claimComponentMessage(interaction.message?.id, nowSeconds);
   return {
     status: 200,
     headers: {'content-type': 'application/json; charset=utf-8'},
