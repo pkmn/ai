@@ -382,7 +382,12 @@ export class TimeSlicedArenaGame {
     engine.attachStdoutLineFramer(
       proc,
       player.io,
-      () => closeWaiter(1),
+      () => {
+        // Kill the sandboxed process tree BEFORE marking `exited = true` so a root-owned `limit`
+        // child cannot outlive a >64 KiB stdout flood when `stopPlayerForRamRead` skips `killall`.
+        this.cleanupSlot(player);
+        closeWaiter(1);
+      },
       engine.createInfoLineInterceptor(slot, this.infoCoalescer)
     );
 
@@ -447,7 +452,21 @@ export class TimeSlicedArenaGame {
       if (!player.lifecycle.exited) {
         player.io.stderrBuf.append(`[arena] pause failed: ${detail}\n`);
         this.cleanupSlot(player);
-        this.forceLose(player.slot, 'crash');
+        const isContainerPauseTimeout =
+          player.spec.mode === 'container' &&
+          (execErr.code === 'ETIMEDOUT' || detail.includes('Timed out waiting to pause container'));
+        if (isContainerPauseTimeout) {
+          this.ended = true;
+          this.winner = 'tie';
+          this.endReason = 'infra-error';
+          engine.wakeLineResolver(this.p1?.io);
+          engine.wakeLineResolver(this.p2?.io);
+          if (this.battle) {
+            void this.battle.write('>forcetie').catch(() => undefined);
+          }
+        } else {
+          this.forceLose(player.slot, 'crash');
+        }
       }
     }
   }

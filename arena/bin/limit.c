@@ -303,7 +303,27 @@ static void kill_all_target_procs(uid_t target_uid, pid_t child_pg) {
   }
 }
 
-static void write_state_u64(const char *prefix, const char *slot, unsigned long long value) {
+static int read_state_u64(int dir_fd, const char *file_name, unsigned long long *out) {
+  int fd = openat(dir_fd, file_name, O_RDONLY | O_NOFOLLOW);
+  if (fd < 0) return 0;
+  char buf[48];
+  ssize_t n = read(fd, buf, sizeof(buf) - 1);
+  close(fd);
+  if (n <= 0) return 0;
+  buf[n] = '\0';
+  char *end = NULL;
+  unsigned long long val = strtoull(buf, &end, 10);
+  if (end == buf) return 0;
+  *out = val;
+  return 1;
+}
+
+static void write_state_u64_inner(
+  const char *prefix,
+  const char *slot,
+  unsigned long long value,
+  int monotonic_max
+) {
   // Write authoritative telemetry atomically to `/opt/arena/state/peak_ram_%s`,
   // `/opt/arena/state/cpu_millis_%s`, and `/opt/arena/state/gpu_millis_%s` via
   // `O_DIRECTORY | O_NOFOLLOW`, a temp file, and `renameat` so symlink swaps fail closed and
@@ -313,6 +333,13 @@ static void write_state_u64(const char *prefix, const char *slot, unsigned long 
   char file_name[48];
   char tmp_name[80];
   snprintf(file_name, sizeof(file_name), "%s_%s", prefix, slot);
+  if (monotonic_max) {
+    unsigned long long prev = 0;
+    if (read_state_u64(dir_fd, file_name, &prev) && prev >= value) {
+      close(dir_fd);
+      return;
+    }
+  }
   snprintf(tmp_name, sizeof(tmp_name), "%s_%s.tmp.%ld", prefix, slot, (long)getpid());
   (void)unlinkat(dir_fd, tmp_name, 0);
   int fd = openat(dir_fd, tmp_name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0644);
@@ -335,18 +362,67 @@ static void write_state_u64(const char *prefix, const char *slot, unsigned long 
   close(dir_fd);
 }
 
+static void write_state_u64(const char *prefix, const char *slot, unsigned long long value) {
+  write_state_u64_inner(prefix, slot, value, 0);
+}
+
+static void write_state_u64_max(const char *prefix, const char *slot, unsigned long long value) {
+  write_state_u64_inner(prefix, slot, value, 1);
+}
+
+static void clear_state_file(const char *prefix, const char *slot) {
+  int dir_fd = open("/opt/arena/state", O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+  if (dir_fd < 0) return;
+  char file_name[48];
+  snprintf(file_name, sizeof(file_name), "%s_%s", prefix, slot);
+  (void)unlinkat(dir_fd, file_name, 0);
+  close(dir_fd);
+}
+
+static int slot_launcher_alive(const char *slot) {
+  int dir_fd = open("/opt/arena/state", O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+  if (dir_fd < 0) return 0;
+  char file_name[48];
+  snprintf(file_name, sizeof(file_name), "limit_pid_%s", slot);
+  unsigned long long raw_pid = 0;
+  int found = read_state_u64(dir_fd, file_name, &raw_pid);
+  close(dir_fd);
+  if (!found || raw_pid == 0 || raw_pid > (unsigned long long)INT32_MAX) return 0;
+  return kill((pid_t)raw_pid, 0) == 0;
+}
+
 static void write_peak_ram(const char *slot, uint64_t peak_bytes) {
   unsigned long long mib = (unsigned long long)((peak_bytes + (1024ULL * 1024ULL - 1ULL)) /
                                                 (1024ULL * 1024ULL));
-  write_state_u64("peak_ram", slot, mib);
+  write_state_u64_max("peak_ram", slot, mib);
 }
 
 static void write_cpu_millis(const char *slot, uint64_t cpu_millis) {
-  write_state_u64("cpu_millis", slot, (unsigned long long)cpu_millis);
+  write_state_u64_max("cpu_millis", slot, (unsigned long long)cpu_millis);
 }
 
 static void write_gpu_millis(const char *slot, uint64_t gpu_millis) {
-  write_state_u64("gpu_millis", slot, (unsigned long long)gpu_millis);
+  write_state_u64_max("gpu_millis", slot, (unsigned long long)gpu_millis);
+}
+
+static int is_apple_xpc_helper(pid_t ppid, const char *path) {
+  if (ppid != 1 || !path) return 0;
+  return strcmp(path, "/usr/sbin/distnoted") == 0 ||
+         strcmp(path, "/usr/sbin/cfprefsd") == 0 ||
+         strncmp(path, "/usr/libexec/", 13) == 0 ||
+         strncmp(path, "/System/Library/", 16) == 0;
+}
+
+typedef struct {
+  pid_t pid;
+  char state;
+} slot_proc_entry;
+
+static int cmp_slot_proc(const void *a, const void *b) {
+  const slot_proc_entry *pa = (const slot_proc_entry *)a;
+  const slot_proc_entry *pb = (const slot_proc_entry *)b;
+  if (pa->pid != pb->pid) return pa->pid < pb->pid ? -1 : 1;
+  return (int)pa->state - (int)pb->state;
 }
 
 static char proc_state_char(char p_stat) {
@@ -358,6 +434,176 @@ static char proc_state_char(char p_stat) {
     case SIDL: return 'I';
     default: return '?';
   }
+}
+
+static int list_non_xpc_uid_procs(
+  uid_t target_uid,
+  slot_proc_entry **out_entries,
+  size_t *out_count
+) {
+  *out_entries = NULL;
+  *out_count = 0;
+  int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_UID, (int)target_uid};
+  size_t buf_size = 0;
+  if (sysctl(mib, 4, NULL, &buf_size, NULL, 0) < 0) return -1;
+  if (buf_size == 0) return 0;
+
+  buf_size += 16 * sizeof(struct kinfo_proc);
+  struct kinfo_proc *procs = NULL;
+  for (int attempt = 0; attempt < 3; attempt++) {
+    procs = malloc(buf_size);
+    if (!procs) return -1;
+    size_t req_size = buf_size;
+    if (sysctl(mib, 4, procs, &req_size, NULL, 0) == 0) {
+      buf_size = req_size;
+      break;
+    }
+    int saved_errno = errno;
+    free(procs);
+    procs = NULL;
+    if (saved_errno != ENOMEM) {
+      errno = saved_errno;
+      return -1;
+    }
+    buf_size *= 2;
+  }
+  if (!procs) return -1;
+
+  size_t count = buf_size / sizeof(struct kinfo_proc);
+  slot_proc_entry *entries = count > 0 ? malloc(count * sizeof(slot_proc_entry)) : NULL;
+  if (count > 0 && !entries) {
+    free(procs);
+    return -1;
+  }
+  size_t kept = 0;
+  pid_t self_pid = getpid();
+  for (size_t i = 0; i < count; i++) {
+    pid_t p = procs[i].kp_proc.p_pid;
+    if (p <= 0 || p == self_pid) continue;
+    pid_t ppid = procs[i].kp_eproc.e_ppid;
+    char path[PROC_PIDPATHINFO_MAXSIZE];
+    int path_len = proc_pidpath(p, path, (uint32_t)sizeof(path));
+    if (path_len > 0) {
+      if ((size_t)path_len >= sizeof(path)) path_len = (int)sizeof(path) - 1;
+      path[path_len] = '\0';
+      if (is_apple_xpc_helper(ppid, path)) continue;
+    }
+    entries[kept].pid = p;
+    entries[kept].state = proc_state_char(procs[i].kp_proc.p_stat);
+    kept++;
+  }
+  free(procs);
+  if (kept > 1) qsort(entries, kept, sizeof(slot_proc_entry), cmp_slot_proc);
+  *out_entries = entries;
+  *out_count = kept;
+  return 0;
+}
+
+static uint64_t monotonic_millis(void) {
+  return mach_ticks_to_millis(mach_absolute_time());
+}
+
+// Directly pause all non-XPC UID processes in one root invocation and synchronously flush
+// `peak_ram`/`cpu_millis`/`gpu_millis` so `arbiter.ts` observes zero 50ms poll lag on turn end.
+static int pause_uid_slot(const char *slot, uid_t target_uid) {
+  uint64_t start_ms = monotonic_millis();
+  int saw_procs = 0;
+  for (int i = 0; i < 200; i++) {
+    slot_proc_entry *entries = NULL;
+    size_t count = 0;
+    if (list_non_xpc_uid_procs(target_uid, &entries, &count) != 0) {
+      fprintf(stderr, "Failed to list processes for UID %s\n", slot);
+      return 1;
+    }
+    free(entries);
+    if (count > 0) {
+      saw_procs = 1;
+      break;
+    }
+    if (!slot_launcher_alive(slot)) {
+      return 0;
+    }
+    if (monotonic_millis() - start_ms >= 5000ULL) break;
+    usleep(25000);
+  }
+  if (!saw_procs) {
+    fprintf(stderr, "Timed out waiting for UID %s processes to start\n", slot);
+    return 1;
+  }
+
+  uint64_t freeze_start_ms = monotonic_millis();
+  slot_proc_entry *prev_entries = NULL;
+  size_t prev_count = 0;
+  int converged = 0;
+
+  for (int i = 0; i < 80; i++) {
+    slot_proc_entry *entries = NULL;
+    size_t count = 0;
+    if (list_non_xpc_uid_procs(target_uid, &entries, &count) != 0) {
+      free(prev_entries);
+      fprintf(stderr, "Failed to list processes for UID %s\n", slot);
+      return 1;
+    }
+    if (count == 0) {
+      free(entries);
+      converged = 1;
+      break;
+    }
+    int all_stopped = 1;
+    for (size_t j = 0; j < count; j++) {
+      if (entries[j].state != 'T' && entries[j].state != 'Z') {
+        (void)kill(entries[j].pid, SIGSTOP);
+        all_stopped = 0;
+      }
+    }
+    if (all_stopped) {
+      int same = prev_entries != NULL &&
+                 prev_count == count &&
+                 memcmp(prev_entries, entries, count * sizeof(slot_proc_entry)) == 0;
+      free(prev_entries);
+      prev_entries = entries;
+      prev_count = count;
+      if (same) {
+        converged = 1;
+        break;
+      }
+    } else {
+      free(prev_entries);
+      prev_entries = NULL;
+      prev_count = 0;
+      free(entries);
+    }
+    if (monotonic_millis() - freeze_start_ms >= 4000ULL) break;
+    usleep(15000);
+  }
+  free(prev_entries);
+
+  if (!converged) {
+    fprintf(stderr, "Failed to freeze all processes for UID %s\n", slot);
+    return 1;
+  }
+
+  uint64_t used = 0;
+  uint64_t cpu_ms = 0;
+  uint64_t gpu_ms = 0;
+  sum_uid_usage(target_uid, &used, &cpu_ms, &gpu_ms);
+  if (used > 0) write_peak_ram(slot, used);
+  if (cpu_ms > 0) write_cpu_millis(slot, cpu_ms);
+  if (gpu_ms > 0) write_gpu_millis(slot, gpu_ms);
+  return 0;
+}
+
+static int resume_uid_slot(uid_t target_uid) {
+  slot_proc_entry *entries = NULL;
+  size_t count = 0;
+  if (list_non_xpc_uid_procs(target_uid, &entries, &count) != 0) return 1;
+  for (size_t i = 0; i < count; i++) {
+    if (entries[i].state != 'Z') {
+      (void)kill(entries[i].pid, SIGCONT);
+    }
+  }
+  free(entries);
+  return 0;
 }
 
 // List UID processes using immutable kernel `proc_pidpath()` rather than `ps -o comm=`
@@ -433,7 +679,12 @@ int main(int argc, char **argv) {
     fprintf(stderr, "limit must run as root via sudoers\n");
     return 126;
   }
-  if (argc == 3 && strcmp(argv[1], "--procs") == 0) {
+  if (
+    argc == 3 &&
+    (strcmp(argv[1], "--procs") == 0 ||
+      strcmp(argv[1], "--pause") == 0 ||
+      strcmp(argv[1], "--resume") == 0)
+  ) {
     const char *slot = argv[2];
     if (strcmp(slot, "p1") != 0 && strcmp(slot, "p2") != 0) {
       fprintf(stderr, "Invalid slot: %s\n", slot);
@@ -443,6 +694,12 @@ int main(int argc, char **argv) {
     if (target_pw == NULL || target_pw->pw_uid < 500) {
       fprintf(stderr, "Failed to resolve unprivileged slot user: %s\n", slot);
       return 126;
+    }
+    if (strcmp(argv[1], "--pause") == 0) {
+      return pause_uid_slot(slot, target_pw->pw_uid);
+    }
+    if (strcmp(argv[1], "--resume") == 0) {
+      return resume_uid_slot(target_pw->pw_uid);
     }
     return print_uid_procs(target_pw->pw_uid);
   }
@@ -535,6 +792,7 @@ int main(int argc, char **argv) {
 
   child_pgid = pid;
   setpgid(pid, pid);
+  write_state_u64("limit_pid", slot, (unsigned long long)getpid());
   uint64_t peak_bytes = 0;
   uint64_t last_written_mib = 0;
   uint64_t peak_cpu_millis = 0;
@@ -554,6 +812,7 @@ int main(int argc, char **argv) {
     if (w < 0) {
       if (errno == EINTR) continue;
       kill_all_target_procs(target_uid, child_pgid);
+      clear_state_file("limit_pid", slot);
       write_peak_ram(slot, peak_bytes);
       write_cpu_millis(slot, peak_cpu_millis);
       if (peak_gpu_millis > 0) write_gpu_millis(slot, peak_gpu_millis);
@@ -566,6 +825,7 @@ int main(int argc, char **argv) {
       uint64_t exit_cpu = rusage_cpu_millis(&child_ru);
       if (exit_cpu > peak_cpu_millis) peak_cpu_millis = exit_cpu;
       kill_all_target_procs(target_uid, child_pgid);
+      clear_state_file("limit_pid", slot);
       write_peak_ram(slot, peak_bytes);
       write_cpu_millis(slot, peak_cpu_millis);
       if (peak_gpu_millis > 0) write_gpu_millis(slot, peak_gpu_millis);
@@ -617,6 +877,7 @@ int main(int argc, char **argv) {
       write_peak_ram(slot, peak_bytes);
       write_cpu_millis(slot, peak_cpu_millis);
       if (peak_gpu_millis > 0) write_gpu_millis(slot, peak_gpu_millis);
+      clear_state_file("limit_pid", slot);
       return 137; // Standard SIGKILL / OOM exit code (128 + 9)
     }
 

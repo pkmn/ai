@@ -133,7 +133,9 @@ case "$ACTION" in
       "/opt/arena/state/gpu_millis_${SLOT}" 2>/dev/null || true
 
     if [[ "$MODE" == "container" ]]; then
-      exec podman run --rm -i \
+      # Omit `--rm` so cgroup v2 `memory.peak` and `cpu.stat` survive exit/OOM/crash until
+      # `arena cleanup` reads `record_container_peak_ram` and force-removes `$CONTAINER_NAME`.
+      exec podman run -i \
         --name "$CONTAINER_NAME" \
         --network=none \
         --read-only \
@@ -212,63 +214,9 @@ case "$ACTION" in
         exit 1
       fi
     elif [[ "$MODE" == "native" ]]; then
-      # If `arena run` is still wiping scratch / launching `limit`, wait separately before starting
-      # the freeze-convergence loop so startup latency cannot exhaust convergence retries. If the
-      # launcher is already gone with no UID `$SLOT` processes left, the agent has already exited.
-      # Bound loops by wall-clock `SECONDS` so `arena pause` finishes before `arbiter.ts`'s timeout.
-      saw_procs=0
-      SECONDS=0
-      for _ in {1..200}; do
-        procs="$(native_agent_procs)"
-        if [[ -n "$procs" ]]; then
-          saw_procs=1
-          break
-        fi
-        if ! native_slot_launcher_alive; then
-          exit 0
-        fi
-        if (( SECONDS >= 5 )); then
-          break
-        fi
-        sleep 0.025
-      done
-      if (( saw_procs == 0 )); then
-        echo "Timed out waiting for UID $SLOT processes to start" >&2
-        exit 1
-      fi
-
-      # Converge `killall -STOP` across consecutive process-table snapshots so racing child forks
-      # cannot escape `SIGSTOP`. Treat `:Z` zombies as already stopped: a `:T`-stopped parent cannot
-      # reap an already-dead child until resumed, so waiting for `:Z` to become `:T` deadlocks.
-      converged=0
-      prev_snap=""
-      SECONDS=0
-      for _ in {1..80}; do
-        sudo -n -u "$SLOT" /usr/bin/killall -STOP -u "$SLOT" 2>/dev/null || true
-        snap="$(native_agent_procs)"
-        if [[ -z "$snap" ]]; then
-          converged=1
-          break
-        fi
-        if ! grep -qEv ':[TZ]$' <<< "$snap"; then
-          if [[ "$snap" == "$prev_snap" ]]; then
-            converged=1
-            break
-          fi
-          prev_snap="$snap"
-        else
-          prev_snap=""
-        fi
-        if (( SECONDS >= 4 )); then
-          break
-        fi
-        sleep 0.015
-      done
-      if (( converged == 0 )); then
-        diag="$(sudo -n /opt/arena/bin/limit --procs "$SLOT" 2>/dev/null | tr '\n' ';' | sed 's/;$//' || true)"
-        echo "Failed to freeze all processes for UID $SLOT (procs=${diag:-none})" >&2
-        exit 1
-      fi
+      # Delegate directly to `limit --pause` so freeze convergence and synchronous
+      # `peak_ram`/`cpu_millis`/`gpu_millis` flushing happen in one root invocation.
+      sudo -n /opt/arena/bin/limit --pause "$SLOT"
     fi
     ;;
 
@@ -276,7 +224,7 @@ case "$ACTION" in
     if [[ "$MODE" == "container" ]]; then
       podman unpause "$CONTAINER_NAME" >/dev/null 2>&1 || true
     elif [[ "$MODE" == "native" ]]; then
-      sudo -n -u "$SLOT" /usr/bin/killall -CONT -u "$SLOT" 2>/dev/null || true
+      sudo -n /opt/arena/bin/limit --resume "$SLOT" >/dev/null 2>&1 || true
     fi
     ;;
 
