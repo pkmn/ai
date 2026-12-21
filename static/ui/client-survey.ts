@@ -1,6 +1,6 @@
 import {escapeHtml} from '../dom';
 
-import * as fmt from './format';
+import * as client from './client';
 import * as survey from './survey';
 
 interface SurveyBootstrap {
@@ -15,7 +15,7 @@ interface SurveyBootstrap {
 }
 
 (() => {
-  const data = fmt.readJsonScript<SurveyBootstrap>('survey-data');
+  const data = client.readJsonScript<SurveyBootstrap>('survey-data');
   if (!data) return;
 
   const formats = data.formats || [];
@@ -116,7 +116,7 @@ interface SurveyBootstrap {
       }
     });
   });
-  fmt.bindHorizontalArrowNav(document.querySelector('nav[aria-label="Survey views"]'));
+  client.bindHorizontalArrowNav(document.querySelector('nav[aria-label="Survey views"]'));
 
   const syncTabFromHash = () => {
     const hash = window.location.hash.replace(/^#/, '');
@@ -203,7 +203,7 @@ interface SurveyBootstrap {
       const reqSeq = state.editSeq;
       saveBtn.disabled = true;
       setStatus('<span class="muted">Saving&hellip;</span>');
-      fmt.postJson('/api/survey', {picks: state.picks, notes: state.notes})
+      client.postJson('/api/survey', {picks: state.picks, notes: state.notes})
         .then(body => {
           state.results = body.results as survey.SurveyResultsSummary;
           if (Array.isArray(body.responses)) {

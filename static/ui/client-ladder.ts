@@ -1,5 +1,6 @@
 import type * as arena from '../../server/arena';
 
+import * as client from './client';
 import * as fmt from './format';
 import * as historyChart from './history-chart';
 
@@ -64,7 +65,7 @@ interface LadderHistoryPayload {
 
   const applyStandings = () => {
     const matching = rows.filter(matchesMode);
-    const state = fmt.updateTablePager(pager, page, matching.length, pageSize);
+    const state = client.updateTablePager(pager, page, matching.length, pageSize);
     page = state.page;
     const start = (page - 1) * pageSize;
     const visible = new Set(matching.slice(start, start + pageSize));
@@ -94,7 +95,7 @@ interface LadderHistoryPayload {
           const poolId = tr.getAttribute('data-pool-id');
           if (poolId) {
             const detail = tbody.querySelector(
-              `tr[data-pool-detail="${fmt.escapeAttr(poolId)}"]`
+              `tr[data-pool-detail="${client.escapeAttr(poolId)}"]`
             );
             if (detail) detail.classList.add('hide');
             tr.setAttribute('aria-expanded', 'false');
@@ -215,7 +216,7 @@ interface LadderHistoryPayload {
     }
   }
 
-  fmt.bindHorizontalArrowNav(document.querySelector('main > nav[aria-label="Format"]'));
+  client.bindHorizontalArrowNav(document.querySelector('main > nav[aria-label="Format"]'));
 
   const anchorInput = document.getElementById('anchor-elo') as HTMLInputElement | null;
   if (anchorInput) {
@@ -227,7 +228,7 @@ interface LadderHistoryPayload {
     const psGxeTitle =
       'Estimated PS GXE (expected win percentage against a random PS ladder player, RD 130)';
 
-    const parsedHistory = fmt.readJsonScript<LadderHistoryPayload>('ladder-history-data');
+    const parsedHistory = client.readJsonScript<LadderHistoryPayload>('ladder-history-data');
     const psRefs = parsedHistory?.psRefs ?? [];
     const historySpecs = parsedHistory?.history ?? {};
 
@@ -570,7 +571,7 @@ interface LadderHistoryPayload {
   const currentLadderId = ladderLiveEl?.dataset.ladderId;
   if (ladderLiveEl && currentLadderId) {
     const applyLadderStatus = (doc: arena.LiveStatusDocument) => {
-      fmt.syncTopbarBanner({
+      client.syncTopbarBanner({
         stale: doc.stale,
         restarting: doc.restarting,
         runningTournament: doc.runningTournament,
@@ -592,8 +593,8 @@ interface LadderHistoryPayload {
         ladderLiveEl.classList.add('hide');
       }
     };
-    fmt.connectVisibilitySse('/api/battles/stream?summary=1', es => {
-      fmt.onJsonEvent<arena.LiveStatusDocument>(es, 'status', applyLadderStatus);
+    client.connectVisibilitySse('/api/battles/stream?summary=1', es => {
+      client.onJsonEvent<arena.LiveStatusDocument>(es, 'status', applyLadderStatus);
     });
   }
 })();

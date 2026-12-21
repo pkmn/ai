@@ -9,6 +9,7 @@ import {
   serializeRefundTargets,
 } from './admin-format';
 import * as ai from './ai-panel';
+import * as client from './client';
 import * as fmt from './format';
 import * as viewer from './viewer-bridge';
 
@@ -364,7 +365,7 @@ document.addEventListener('DOMContentLoaded', () => {
         cb.disabled = true;
         cb.dataset.pending = '1';
         try {
-          const data = await fmt.postJson(
+          const data = await client.postJson(
             `/api/admin/agents/${encodeURIComponent(slug)}/ladders`,
             {slot, qualified}
           );
@@ -402,7 +403,7 @@ document.addEventListener('DOMContentLoaded', () => {
           if (btn.dataset.agentName) return btn.dataset.agentName;
           const row = btn.closest<HTMLTableRowElement>('tr[data-agent-row]') ??
             projectsTbody.querySelector<HTMLTableRowElement>(
-              `tr[data-agent-row="${fmt.escapeAttr(slug)}"]`
+              `tr[data-agent-row="${client.escapeAttr(slug)}"]`
             );
           return row?.dataset.agentName || slug;
         };
@@ -459,7 +460,7 @@ document.addEventListener('DOMContentLoaded', () => {
               matchValue: raw => byInput.get(raw.trim().toLowerCase()),
               fallbackError: 'Failed refunding cooldown.',
               onConfirm: async matchedTarget => {
-                await fmt.postJson(
+                await client.postJson(
                   `/api/admin/agents/${encodeURIComponent(slug)}/refund-cooldown`,
                   {target: matchedTarget}
                 );
@@ -481,7 +482,7 @@ document.addEventListener('DOMContentLoaded', () => {
               submitLabel: 'Reset limit',
               fallbackError: 'Failed resetting 24h diagnostic limit.',
               onConfirm: async () => {
-                await fmt.postJson(
+                await client.postJson(
                   `/api/admin/agents/${encodeURIComponent(slug)}/refund-cooldown`,
                   {target: 'smoke'}
                 );
@@ -506,7 +507,7 @@ document.addEventListener('DOMContentLoaded', () => {
             submitClass: nextUnlimited ? 'btn-sm btn-warn' : 'btn-sm',
             fallbackError: 'Failed updating 3/24h diagnostic limit.',
             onConfirm: async () => {
-              const data = await fmt.postJson(
+              const data = await client.postJson(
                 `/api/admin/agents/${encodeURIComponent(slug)}/smoke-limit`,
                 {unlimited: nextUnlimited}
               );
@@ -552,7 +553,7 @@ document.addEventListener('DOMContentLoaded', () => {
             submitClass: 'btn-sm btn-warn',
             fallbackError: 'Failed unquarantining version.',
             onConfirm: async () => {
-              await fmt.postJson(
+              await client.postJson(
                 `/api/admin/versions/${encodeURIComponent(slug)}/` +
                   `${encodeURIComponent(version)}/unquarantine`,
                 {}
@@ -577,7 +578,7 @@ document.addEventListener('DOMContentLoaded', () => {
             submitLabel: 'Confirm retire',
             fallbackError: 'Failed retiring entry.',
             onConfirm: async () => {
-              await fmt.postJson(
+              await client.postJson(
                 `/api/admin/ladders/${encodeURIComponent(ladderId)}/` +
                   `entries/${encodeURIComponent(slug)}/${encodeURIComponent(version)}/retire`,
                 {}
@@ -601,7 +602,7 @@ document.addEventListener('DOMContentLoaded', () => {
             submitLabel: 'Confirm discard',
             fallbackError: 'Failed discarding staged version.',
             onConfirm: async () => {
-              await fmt.postJson(`/api/admin/versions/${verIdEnc}/discard`, {});
+              await client.postJson(`/api/admin/versions/${verIdEnc}/discard`, {});
               window.location.reload();
             },
           });
@@ -630,7 +631,7 @@ document.addEventListener('DOMContentLoaded', () => {
             submitLabel: 'Confirm wipe',
             fallbackError: isPool ? 'Failed wiping saved teams.' : 'Failed wiping version.',
             onConfirm: async () => {
-              await fmt.postJson(url, {});
+              await client.postJson(url, {});
               window.location.reload();
             },
           });
@@ -649,7 +650,7 @@ document.addEventListener('DOMContentLoaded', () => {
             submitLabel: 'Confirm quarantine',
             fallbackError: 'Failed quarantining version.',
             onConfirm: async reason => {
-              await fmt.postJson(
+              await client.postJson(
                 `/api/admin/versions/${encodeURIComponent(slug)}/` +
                   `${encodeURIComponent(version)}/quarantine`,
                 {reason}
@@ -662,7 +663,7 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     });
 
-    fmt.bindExpandableRows(projectsTbody, {
+    client.bindExpandableRows(projectsTbody, {
       rowSelector: 'tr.project-row',
       ignoreSelector: 'a, button, input, label',
       onToggle: toggleProjectRow,
@@ -711,7 +712,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!res.ok) throw new Error(`Request failed (${res.status})`);
         const data = await res.json() as AdminPagerPayload;
         if (seq !== fetchSeq) return;
-        const state = fmt.updateTablePager(
+        const state = client.updateTablePager(
           pager,
           data.page || targetPage,
           data.total || 0,
@@ -988,7 +989,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const id = row.dataset.ladderId;
     if (!id || !laddersTbody || !row.classList.contains('ladder-row')) return;
     const detailRow = laddersTbody.querySelector<HTMLTableRowElement>(
-      `tr[data-ladder-detail="${fmt.escapeAttr(id)}"]`
+      `tr[data-ladder-detail="${client.escapeAttr(id)}"]`
     );
     if (!detailRow) return;
     const open = detailRow.classList.contains('hide');
@@ -998,7 +999,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (open) tickAges();
   };
 
-  fmt.initHpPercentToggle();
+  client.initHpPercentToggle();
 
   if (laddersTbody) {
     const confirmFocus100 = (ladderId: string, ladderName: string, otherIds: string[]) => {
@@ -1019,7 +1020,7 @@ document.addEventListener('DOMContentLoaded', () => {
           const weights: Record<string, number | null> = {};
           for (const oid of otherIds) weights[oid] = null;
           weights[ladderId] = 100;
-          await fmt.postJson('/api/admin/ladders/weights', {weights});
+          await client.postJson('/api/admin/ladders/weights', {weights});
           window.location.reload();
         },
       });
@@ -1060,7 +1061,7 @@ document.addEventListener('DOMContentLoaded', () => {
       weightInput.disabled = true;
       weightInput.dataset.saving = '1';
       if (saveBtn) saveBtn.disabled = true;
-      void fmt.postJson('/api/admin/ladders/weights', {weights: {[ladderId]: weight}}).then(
+      void client.postJson('/api/admin/ladders/weights', {weights: {[ladderId]: weight}}).then(
         () => window.location.reload(),
         (err: unknown) => {
           weightInput.disabled = false;
@@ -1101,7 +1102,7 @@ document.addEventListener('DOMContentLoaded', () => {
         } else {
           presetBtn.disabled = true;
           presetBtn.dataset.saving = '1';
-          void fmt.postJson('/api/admin/ladders/weights', {weights: {[ladderId]: null}}).then(
+          void client.postJson('/api/admin/ladders/weights', {weights: {[ladderId]: null}}).then(
             () => window.location.reload(),
             (err: unknown) => {
               presetBtn.disabled = false;
@@ -1158,7 +1159,7 @@ document.addEventListener('DOMContentLoaded', () => {
         setErr(undefined);
         saveAgentsBtn.disabled = true;
         saveAgentsBtn.dataset.saving = '1';
-        void fmt.postJson(
+        void client.postJson(
           `/api/admin/ladders/${encodeURIComponent(ladderId)}/agent-weights`,
           {weights}
         ).then(
@@ -1178,7 +1179,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const ladderId = clearAgentsBtn.dataset.agentWeightsClear || '';
         clearAgentsBtn.disabled = true;
         clearAgentsBtn.dataset.saving = '1';
-        void fmt.postJson(
+        void client.postJson(
           `/api/admin/ladders/${encodeURIComponent(ladderId)}/agent-weights`,
           {clearAll: true}
         ).then(
@@ -1217,7 +1218,7 @@ document.addEventListener('DOMContentLoaded', () => {
           matchValue: raw => (raw.trim().toLowerCase() === expected ? ladderId : undefined),
           fallbackError: `Failed updating ${ladderName} status.`,
           onConfirm: async () => {
-            await fmt.postJson(
+            await client.postJson(
               `/api/admin/ladders/${encodeURIComponent(ladderId)}/status`,
               {status: nextStatus}
             );
@@ -1347,7 +1348,7 @@ document.addEventListener('DOMContentLoaded', () => {
             }
             if (ct.innerHTML !== nt.innerHTML) ct.innerHTML = nt.innerHTML;
           }
-          const escId = fmt.escapeAttr(id);
+          const escId = client.escapeAttr(id);
           const curDetail = laddersTbody.querySelector(`tr[data-ladder-detail="${escId}"]`);
           const nextDetail = tmp.querySelector(`tr[data-ladder-detail="${escId}"]`);
           if (curDetail && nextDetail) {
@@ -1406,7 +1407,7 @@ document.addEventListener('DOMContentLoaded', () => {
         laddersTbody.innerHTML = laddersRowsHtml;
         expandedIds.forEach(id => {
           if (!id) return;
-          const escId = fmt.escapeAttr(id);
+          const escId = client.escapeAttr(id);
           const r = laddersTbody.querySelector(`tr[data-ladder-id="${escId}"]`);
           const d = laddersTbody.querySelector(`tr[data-ladder-detail="${escId}"]`);
           if (r && d) {
@@ -1421,7 +1422,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const id = row.dataset.ladderId || '';
       const isLive = Boolean(activeLadderId && id === activeLadderId);
       const detailRow = laddersTbody.querySelector(
-        `tr[data-ladder-detail="${fmt.escapeAttr(id)}"]`
+        `tr[data-ladder-detail="${client.escapeAttr(id)}"]`
       );
       const liveSlot = detailRow?.querySelector('.ladder-live-slot');
       if (liveSlot) {
@@ -1433,7 +1434,7 @@ document.addEventListener('DOMContentLoaded', () => {
             localizeNode(liveSlot);
             if (activeMetric) {
               const btn = liveSlot.querySelector<HTMLButtonElement>(
-                `.ai-metric-btn[data-ai-metric="${fmt.escapeAttr(activeMetric)}"]`
+                `.ai-metric-btn[data-ai-metric="${client.escapeAttr(activeMetric)}"]`
               );
               btn?.click();
             }
@@ -1445,7 +1446,7 @@ document.addEventListener('DOMContentLoaded', () => {
   };
 
   setInterval(tickAges, 1000);
-  fmt.bindAllClientTablePagers();
+  client.bindAllClientTablePagers();
 
   let lastSmokeQueueHtml = smokeSection?.innerHTML ?? '';
   const applySmokeQueue = (innerHtml?: string, queueLineHtml?: string) => {
@@ -1453,7 +1454,7 @@ document.addEventListener('DOMContentLoaded', () => {
       lastSmokeQueueHtml = innerHtml;
       smokeSection.innerHTML = innerHtml;
       localizeNode(smokeSection);
-      fmt.bindAllClientTablePagers(smokeSection);
+      client.bindAllClientTablePagers(smokeSection);
     }
     if (typeof queueLineHtml === 'string') {
       const queueLine = document.getElementById('admin-queue-line');
@@ -1476,13 +1477,13 @@ document.addEventListener('DOMContentLoaded', () => {
     if (typeof payload.innerHtml === 'string') {
       regSection.innerHTML = payload.innerHtml;
       localizeNode(regSection);
-      fmt.bindAllClientTablePagers(regSection);
+      client.bindAllClientTablePagers(regSection);
     }
   };
 
   if (sysCards) {
-    fmt.connectVisibilitySse('/api/admin/stream', es => {
-      fmt.onJsonEvent<AdminSystemEventPayload>(es, 'system', payload => {
+    client.connectVisibilitySse('/api/admin/stream', es => {
+      client.onJsonEvent<AdminSystemEventPayload>(es, 'system', payload => {
         if (typeof payload.generatedAt === 'number') {
           clockOffsetSeconds = payload.generatedAt - Math.floor(Date.now() / 1000);
         }
@@ -1515,13 +1516,13 @@ document.addEventListener('DOMContentLoaded', () => {
           applySmokeQueue(payload.smokeQueueHtml);
         }
       });
-      fmt.onJsonEvent<AdminSmokeQueuePayload>(es, 'smoke-queue', payload => {
+      client.onJsonEvent<AdminSmokeQueuePayload>(es, 'smoke-queue', payload => {
         if (typeof payload.generatedAt === 'number') {
           clockOffsetSeconds = payload.generatedAt - Math.floor(Date.now() / 1000);
         }
         applySmokeQueue(payload.innerHtml, payload.queueLineHtml);
       });
-      fmt.onJsonEvent<AdminRegistrationsPayload>(es, 'registrations', applyRegistrations);
+      client.onJsonEvent<AdminRegistrationsPayload>(es, 'registrations', applyRegistrations);
       es.addEventListener('projects', () => {
         if (projectsPager) projectsPager.refresh().catch(() => {});
       });

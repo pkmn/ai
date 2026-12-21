@@ -2,7 +2,7 @@ import type * as arena from '../../server/arena';
 
 import * as ai from './ai-panel';
 import {BattleGameHeader} from './battles';
-import * as fmt from './format';
+import * as client from './client';
 
 export const SPEED_KEY = 'pkmn-viewer-speed';
 export const VALID_SPEEDS: Record<string, 1> = {slow: 1, normal: 1, fast: 1, hyperfast: 1};
@@ -402,7 +402,7 @@ export function bindBattleTableInteractions(
     const gNum = Number(replayLink.getAttribute('data-replay-game')) || 1;
     loadRowReplay(slot, gNum).catch(() => {});
   });
-  fmt.bindExpandableRows(container, {
+  client.bindExpandableRows(container, {
     rowSelector: 'tr.battle-row',
     ignoreSelector: opts?.ignoreSelector ?? 'a',
     requireExactKeyTarget: true,
@@ -540,7 +540,7 @@ export function mountDiagnosticReplayController(opts: DiagnosticReplayOptions): 
     loadDiagReplayInto(wrap, allIds[0], allIds, allLabels).catch(() => {});
   };
 
-  fmt.bindExpandableRows(document, {
+  client.bindExpandableRows(document, {
     rowSelector: opts.rowSelector,
     ignoreSelector: 'a, button, input, select, textarea',
     requireExactKeyTarget: true,

@@ -1,6 +1,7 @@
 import type * as arena from '../../server/arena';
 
 import * as ai from './ai-panel';
+import * as client from './client';
 import * as diag from './diagnostic';
 import * as fmt from './format';
 import * as viewer from './viewer-bridge';
@@ -17,7 +18,7 @@ document.addEventListener('DOMContentLoaded', () => {
     unlinkBtn.addEventListener('click', ev => {
       ev.preventDefault();
       (async () => {
-        await fmt.postJson('/api/account/discord/unlink');
+        await client.postJson('/api/account/discord/unlink');
         window.location.reload();
       })().catch(() => {});
     });
@@ -39,7 +40,7 @@ document.addEventListener('DOMContentLoaded', () => {
           }
           genBtn.disabled = true;
           try {
-            const data = await fmt.postJson<{token?: string; prefix?: string}>(
+            const data = await client.postJson<{token?: string; prefix?: string}>(
               '/api/account/token'
             );
             if (!data.token) {
@@ -101,7 +102,7 @@ document.addEventListener('DOMContentLoaded', () => {
               copyBtn.className = 'btn';
               copyBtn.textContent = 'Copy';
               copyBtn.addEventListener('click', () => {
-                fmt.copyToClipboard(tokenStr).then(ok => {
+                client.copyToClipboard(tokenStr).then(ok => {
                   if (!ok) return;
                   copyBtn.textContent = 'Copied';
                   setTimeout(() => { copyBtn.textContent = 'Copy'; }, 2000);
@@ -157,7 +158,7 @@ document.addEventListener('DOMContentLoaded', () => {
           }
           revokeBtn.disabled = true;
           try {
-            await fmt.postJson('/api/account/token/revoke');
+            await client.postJson('/api/account/token/revoke');
             window.location.reload();
           } catch {
             revokeBtn.disabled = false;
@@ -733,7 +734,7 @@ document.addEventListener('DOMContentLoaded', () => {
     };
     const diagTickTimer = setInterval(tickDiagClocks, 1000);
     const es = new EventSource('/api/account/diagnostic/stream');
-    fmt.onJsonEvent<arena.LiveDiagnostic>(es, 'diagnostic', snap => {
+    client.onJsonEvent<arena.LiveDiagnostic>(es, 'diagnostic', snap => {
       liveSnap = snap;
       liveBox.classList.remove('hide');
       if (titleEl) titleEl.textContent = `${snap.version} — ${snap.targetName}`;
@@ -861,7 +862,7 @@ document.addEventListener('DOMContentLoaded', () => {
           feedback.textContent = action === 'activate' ? 'Activating…' : 'Discarding…';
         }
         try {
-          await fmt.postJson(`/api/account/versions/${versionId}/${action}`, body);
+          await client.postJson(`/api/account/versions/${versionId}/${action}`, body);
           window.location.reload();
         } catch (err) {
           if (feedback) {
@@ -986,7 +987,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const targetId = btn.dataset.copyTarget;
         const inp = targetId ? document.getElementById(targetId) as HTMLInputElement | null : null;
         if (!inp) return;
-        fmt.copyToClipboard(inp.value, inp).then(ok => {
+        client.copyToClipboard(inp.value, inp).then(ok => {
           if (!ok) return;
           btn.textContent = 'Copied!';
           setTimeout(() => { btn.textContent = 'Copy'; }, 1200);
@@ -997,5 +998,5 @@ document.addEventListener('DOMContentLoaded', () => {
     updateBadge();
   }
 
-  fmt.bindAllClientTablePagers();
+  client.bindAllClientTablePagers();
 });

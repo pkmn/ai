@@ -1,6 +1,6 @@
-import * as fmt from './format';
+import * as client from './client';
 
-const bind = () => fmt.bindAllClientTablePagers();
+const bind = () => client.bindAllClientTablePagers();
 if (document.readyState === 'loading') {
   document.addEventListener('DOMContentLoaded', bind);
 } else {

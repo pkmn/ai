@@ -1,9 +1,9 @@
-import * as fmt from './format';
+import * as client from './client';
 
 (() => {
   const root = document.getElementById('ladder-stats') as HTMLDetailsElement | null;
   if (!root) return;
-  fmt.installMinispriteFallback();
+  client.installMinispriteFallback();
 
   const radios = root.querySelectorAll<HTMLInputElement>('input[name="ladder-stats-tab"]');
   const panes = root.querySelectorAll<HTMLElement>('[data-stats-pane]');
@@ -18,14 +18,14 @@ import * as fmt from './format';
   radios.forEach(r => r.addEventListener('change', sync));
   sync();
 
-  fmt.bindExpandableRows(root, {
+  client.bindExpandableRows(root, {
     rowSelector: 'tr.pool-row',
     ignoreSelector: 'a',
     onToggle: tr => {
       const id = tr.getAttribute('data-pool-id');
       if (!id) return;
       const detail = root.querySelector<HTMLElement>(
-        `tr[data-pool-detail="${fmt.escapeAttr(id)}"]`
+        `tr[data-pool-detail="${client.escapeAttr(id)}"]`
       );
       if (!detail) return;
       const open = detail.classList.toggle('hide') === false;
@@ -45,7 +45,7 @@ import * as fmt from './format';
       const detail = teamBtn.closest('tr[data-pool-detail]');
       if (!key || !detail) return;
       const panel = detail.querySelector<HTMLElement>(
-        `.pool-team-paste[data-pool-paste="${fmt.escapeAttr(key)}"]`
+        `.pool-team-paste[data-pool-paste="${client.escapeAttr(key)}"]`
       );
       if (!panel) return;
       const willOpen = panel.classList.contains('hide');
@@ -68,7 +68,7 @@ import * as fmt from './format';
     if (copyBtn) {
       const panel = copyBtn.closest('.pool-team-paste');
       const text = panel?.querySelector('pre')?.textContent ?? '';
-      fmt.copyToClipboard(text).then(ok => {
+      client.copyToClipboard(text).then(ok => {
         if (!ok) return;
         const prev = copyTimers.get(copyBtn);
         if (prev !== undefined) window.clearTimeout(prev);
@@ -82,6 +82,6 @@ import * as fmt from './format';
   });
 
   root.querySelectorAll<HTMLTableElement>('table.stats-table').forEach(table => {
-    fmt.bindSortableTable(table, {includeDetailSibling: true});
+    client.bindSortableTable(table, {includeDetailSibling: true});
   });
 })();

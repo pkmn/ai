@@ -1,8 +1,9 @@
 import type * as arena from '../../server/arena';
 
+import * as client from './client';
 import * as fmt from './format';
 
-fmt.bindAllClientTablePagers();
+client.bindAllClientTablePagers();
 
 document.addEventListener('DOMContentLoaded', () => {
   const laddersSec = document.getElementById('ladders');
@@ -35,7 +36,7 @@ document.addEventListener('DOMContentLoaded', () => {
     else if (open) dismissedMatchBySlot.delete(slot);
   };
 
-  fmt.bindExpandableRows(laddersSec, {
+  client.bindExpandableRows(laddersSec, {
     rowSelector: 'tr.battle-row[data-slot]',
     ignoreSelector: 'a, button, input, select, label',
     onToggle: toggleSlot,
@@ -114,7 +115,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const applyStatus = (doc: arena.LiveStatusDocument) => {
     const nowSeconds = Math.floor(Date.now() / 1000);
-    fmt.syncTopbarBanner({
+    client.syncTopbarBanner({
       stale: doc.stale,
       restarting: doc.restarting,
       runningTournament: doc.runningTournament,
@@ -169,11 +170,11 @@ document.addEventListener('DOMContentLoaded', () => {
     syncTournaments(doc.runningTournament);
   };
 
-  fmt.connectVisibilitySse('/api/battles/stream?summary=1', es => {
-    fmt.onJsonEvent<arena.LiveStatusDocument>(es, 'status', applyStatus);
+  client.connectVisibilitySse('/api/battles/stream?summary=1', es => {
+    client.onJsonEvent<arena.LiveStatusDocument>(es, 'status', applyStatus);
   });
 
   setInterval(() => {
-    fmt.refreshRelativeTimestamps(laddersSec);
+    client.refreshRelativeTimestamps(laddersSec);
   }, 30_000);
 });

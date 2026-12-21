@@ -2,6 +2,7 @@ import type * as arena from '../../server/arena';
 
 import type {AiChartMetric} from './ai-panel';
 import * as battles from './battles';
+import * as client from './client';
 import * as fmt from './format';
 import * as viewer from './viewer-bridge';
 
@@ -19,10 +20,10 @@ interface ShownLiveMatch extends arena.LiveMatch {
   seekEnd?: boolean;
 }
 
-fmt.initHpPercentToggle();
+client.initHpPercentToggle();
 
 document.addEventListener('DOMContentLoaded', () => {
-  const init = fmt.readJsonScript<BattlesBootstrap>('battles-init');
+  const init = client.readJsonScript<BattlesBootstrap>('battles-init');
   if (!init) return;
 
   let state: arena.LiveDocument = init.state;
@@ -178,7 +179,7 @@ document.addEventListener('DOMContentLoaded', () => {
   };
 
   const updatePager = (page: number, total: number) => {
-    fmt.updateTablePager(pager, page, total, pageSize);
+    client.updateTablePager(pager, page, total, pageSize);
   };
 
   const trimHistoryRows = () => {
@@ -194,7 +195,7 @@ document.addEventListener('DOMContentLoaded', () => {
   };
 
   const refreshTimestamps = (nowSeconds: number) => {
-    fmt.refreshRelativeTimestamps(tbody, nowSeconds);
+    client.refreshRelativeTimestamps(tbody, nowSeconds);
   };
 
   const shouldDeferMatch = (m: arena.BattleHistoryEntry | undefined): boolean => Boolean(
@@ -688,7 +689,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }, 1000);
 
   const syncRestartBanner = () => {
-    fmt.syncTopbarBanner({
+    client.syncTopbarBanner({
       stale: state.stale,
       restarting: state.restarting,
       runningTournament: state.runningTournament,
@@ -740,8 +741,8 @@ document.addEventListener('DOMContentLoaded', () => {
         catchUpNextSnapshot = true;
       }
     });
-    fmt.onJsonEvent<arena.LiveDocument>(es, 'snapshot', applySnapshot);
-    fmt.onJsonEvent<Partial<arena.LiveDocument>>(es, 'live', data => {
+    client.onJsonEvent<arena.LiveDocument>(es, 'snapshot', applySnapshot);
+    client.onJsonEvent<Partial<arena.LiveDocument>>(es, 'live', data => {
       const nowSeconds = Math.floor(Date.now() / 1000);
       state.updatedAt = data.updatedAt || nowSeconds;
       state.stale = Boolean(data.stale);
@@ -752,7 +753,7 @@ document.addEventListener('DOMContentLoaded', () => {
       syncRestartBanner();
       renderLive(nowSeconds);
     });
-    fmt.onJsonEvent<Partial<arena.LiveDocument> & {match?: arena.BattleHistoryEntry}>(
+    client.onJsonEvent<Partial<arena.LiveDocument> & {match?: arena.BattleHistoryEntry}>(
       es,
       'match',
       data => {

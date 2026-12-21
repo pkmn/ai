@@ -1,8 +1,9 @@
+import * as client from './client';
 import * as fmt from './format';
 import * as statsUi from './stats';
 
 (() => {
-  const data = fmt.readJsonScript<statsUi.ArenaStatsPayload>('arena-stats-data');
+  const data = client.readJsonScript<statsUi.ArenaStatsPayload>('arena-stats-data');
   if (!data) return;
 
   const rankedMaxSe = data.rankedMaxSe || fmt.RANKED_MAX_SE;
@@ -273,5 +274,5 @@ import * as statsUi from './stats';
   });
 
   const laddersTable = document.getElementById('stats-ladders-table') as HTMLTableElement | null;
-  if (laddersTable) fmt.bindSortableTable(laddersTable);
+  if (laddersTable) client.bindSortableTable(laddersTable);
 })();

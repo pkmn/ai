@@ -1,6 +1,7 @@
 import type * as arena from '../../server/arena';
 import {evaluatePrecisionCurve, parsePrecisionCurve} from '../../server/ratings';
 
+import * as client from './client';
 import * as fmt from './format';
 import * as prof from './profile';
 import * as viewer from './viewer-bridge';
@@ -52,7 +53,7 @@ interface LazyLadderPayload {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
-  const init = fmt.readJsonScript<ProfileBootstrap>('profile-init');
+  const init = client.readJsonScript<ProfileBootstrap>('profile-init');
   if (!init) return;
 
   const {profileData, slotSeasons, agentSlug, agentLinks} = init;
@@ -128,7 +129,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const initialMatchHtml: Record<string, string> = Object.create(null);
   const initialH2hHtml: Record<string, string> = Object.create(null);
 
-  fmt.initHpPercentToggle();
+  client.initHpPercentToggle();
   viewer.installViewerMessageBridge();
 
   const renderMatchesList = (
@@ -166,7 +167,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const wireVersionsOrMatchupsPane = (pane: Element) => {
     const pager = pane.querySelector<HTMLElement>('.pager[data-table-pager]');
     if (!pager) return;
-    const ctrl = fmt.bindClientTablePager(pager, {
+    const ctrl = client.bindClientTablePager(pager, {
       pageSize,
       getTbody: () => pane.querySelector('tbody'),
     });
@@ -174,7 +175,7 @@ document.addEventListener('DOMContentLoaded', () => {
   };
 
   const wireH2hTable = (table: HTMLTableElement) => {
-    fmt.bindSortableTable(table, {
+    client.bindSortableTable(table, {
       onSorted: () => {
         const pane = table.closest('.profile-pane');
         if (pane) panePagers.get(pane)?.reset();
@@ -189,7 +190,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const captureDefaultH2h = (ladKey: string) => {
     if (initialH2hHtml[ladKey] || !matchupsSec) return;
     const tbl = matchupsSec.querySelector(
-      `.profile-pane[data-ladder="${fmt.escapeAttr(ladKey)}"] .h2h-table`
+      `.profile-pane[data-ladder="${client.escapeAttr(ladKey)}"] .h2h-table`
     );
     if (tbl) initialH2hHtml[ladKey] = tbl.innerHTML;
   };
@@ -201,7 +202,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const fetchLad = curLad;
     const ladData = profileData[curLad];
     const pane = matchupsSec?.querySelector(
-      `.profile-pane[data-ladder="${fmt.escapeAttr(curLad)}"]`
+      `.profile-pane[data-ladder="${client.escapeAttr(curLad)}"]`
     );
     const tbl = pane?.querySelector<HTMLTableElement>('.h2h-table');
     if (!tbl || !ladData) {
@@ -256,7 +257,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const applyMatchesPager = async (scrollMatches: boolean) => {
     const ladData = profileData[curLad];
     const activeMatchPane = document.querySelector(
-      `#matches .profile-pane[data-ladder="${fmt.escapeAttr(curLad)}"]`
+      `#matches .profile-pane[data-ladder="${client.escapeAttr(curLad)}"]`
     );
     if (!ladData || !activeMatchPane) return;
     const tbody = activeMatchPane.querySelector<HTMLElement>('tbody');
@@ -286,19 +287,19 @@ document.addEventListener('DOMContentLoaded', () => {
       initialMatchHtml[curLad]
     ) {
       if (tbody) tbody.innerHTML = initialMatchHtml[curLad];
-      fmt.updateTablePager(pager, 1, expectedTotal, pageSize);
+      client.updateTablePager(pager, 1, expectedTotal, pageSize);
       if (scrollMatches && matchesSec) matchesSec.scrollIntoView();
       return;
     }
 
     if (expectedTotal === 0) {
       renderMatchesList(tbody, [], Math.floor(Date.now() / 1000));
-      fmt.updateTablePager(pager, 1, 0, pageSize);
+      client.updateTablePager(pager, 1, 0, pageSize);
       if (scrollMatches && matchesSec) matchesSec.scrollIntoView();
       return;
     }
 
-    fmt.updateTablePager(pager, matchPage, expectedTotal, pageSize);
+    client.updateTablePager(pager, matchPage, expectedTotal, pageSize);
 
     try {
       const scopeParam = ladData.slotScope
@@ -322,7 +323,7 @@ document.addEventListener('DOMContentLoaded', () => {
       if (seq !== matchFetchSeq) return;
       renderMatchesList(tbody, data.matches || [], Math.floor(Date.now() / 1000));
       const total = data.total !== undefined ? data.total : expectedTotal;
-      fmt.updateTablePager(pager, data.page || matchPage, total, pageSize);
+      client.updateTablePager(pager, data.page || matchPage, total, pageSize);
       if (scrollMatches && matchesSec) matchesSec.scrollIntoView();
     } catch {}
   };
@@ -499,7 +500,7 @@ document.addEventListener('DOMContentLoaded', () => {
     });
     if (matchupsSec) {
       const mp = matchupsSec.querySelector<HTMLElement>(
-        `.profile-pane[data-ladder="${fmt.escapeAttr(ladKey)}"]`
+        `.profile-pane[data-ladder="${client.escapeAttr(ladKey)}"]`
       );
       matchupsSec.classList.toggle('hide', !mp || mp.dataset.empty === 'true');
     }
@@ -575,7 +576,7 @@ document.addEventListener('DOMContentLoaded', () => {
       if (ok && curLad === target) syncUrl(`#${target}`);
     }).catch(() => {});
   }));
-  fmt.bindHorizontalArrowNav(
+  client.bindHorizontalArrowNav(
     document.querySelector('.controls-bar > nav[aria-label="Format"]')
   );
   seasonSelect?.addEventListener('change', () => {
@@ -623,7 +624,7 @@ document.addEventListener('DOMContentLoaded', () => {
   else applyInitParams();
 
   if (versionsSec) {
-    fmt.bindExpandableRows(versionsSec, {
+    client.bindExpandableRows(versionsSec, {
       rowSelector: 'tr.battle-row[data-vrow]',
       ignoreSelector: 'a, button, th, input, label',
       onToggle: row => {
@@ -699,6 +700,6 @@ document.addEventListener('DOMContentLoaded', () => {
   viewer.bindBattleTableInteractions(matchesSec);
 
   setInterval(() => {
-    fmt.refreshRelativeTimestamps(document);
+    client.refreshRelativeTimestamps(document);
   }, 30000);
 });

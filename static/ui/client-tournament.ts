@@ -2,6 +2,7 @@ import type * as db from '../../db';
 import type * as arena from '../../server/arena';
 
 import * as ai from './ai-panel';
+import * as client from './client';
 import * as fmt from './format';
 import * as tour from './tournaments';
 import * as viewer from './viewer-bridge';
@@ -56,11 +57,11 @@ interface TableClockState {
   p2?: {bankSeconds: number; syncMillis: number};
 }
 
-fmt.installMinispriteFallback();
-fmt.initHpPercentToggle();
+client.installMinispriteFallback();
+client.initHpPercentToggle();
 
 document.addEventListener('DOMContentLoaded', () => {
-  const init = fmt.readJsonScript<TournamentClientInit>('tournament-init');
+  const init = client.readJsonScript<TournamentClientInit>('tournament-init');
   if (!init) return;
 
   const {pageInit} = init;
@@ -450,7 +451,7 @@ document.addEventListener('DOMContentLoaded', () => {
         pageSize,
       })
     );
-    const pagerState = fmt.updateTablePager(
+    const pagerState = client.updateTablePager(
       document.getElementById('standings-pager'),
       standingsPage,
       standings.length,
@@ -500,7 +501,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const updateGamesPagerControls = () => {
     const {total} = getGamesPaginationCounts();
-    const state = fmt.updateTablePager(
+    const state = client.updateTablePager(
       document.getElementById('games-pager'),
       gamesPage,
       total,
@@ -746,7 +747,7 @@ document.addEventListener('DOMContentLoaded', () => {
       pendingHashTable = undefined;
       showLiveTable(num, false, true);
     });
-    fmt.bindHorizontalArrowNav(() => (
+    client.bindHorizontalArrowNav(() => (
       liveSec.classList.contains('hide')
         ? undefined
         : liveSec.querySelector('#table-nav-wrap nav[aria-label="Broadcast table"]')
@@ -816,7 +817,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (copyPasteBtn) {
       ev.preventDefault();
       const txt = copyPasteBtn.getAttribute('data-pokepaste') || '';
-      fmt.copyToClipboard(txt).then(ok => {
+      client.copyToClipboard(txt).then(ok => {
         if (!ok) return;
         copyPasteBtn.textContent = 'Copied ✓';
         setTimeout(() => { copyPasteBtn.textContent = 'Copy Team'; }, 1200);
@@ -986,7 +987,7 @@ document.addEventListener('DOMContentLoaded', () => {
       return keepCur ? selectedTable : (liveTbs[0]?.table ?? getTables()[0]?.table ?? 1);
     };
 
-    fmt.onJsonEvent<{
+    client.onJsonEvent<{
       status?: db.TournamentStatus;
       completedGames?: number;
       archiveHref?: string;
@@ -1038,7 +1039,7 @@ document.addEventListener('DOMContentLoaded', () => {
       if (status === 'completed' && !broadcast) es.close();
     });
 
-    fmt.onJsonEvent<arena.LiveBroadcast & {
+    client.onJsonEvent<arena.LiveBroadcast & {
       minisprites?: Record<string, [number, number]>;
     }>(es, 'broadcast', nextBroadcast => {
       fmt.registerMinispriteCoords(nextBroadcast.minisprites);
@@ -1057,7 +1058,7 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     });
 
-    fmt.onJsonEvent<{
+    client.onJsonEvent<{
       broadcast?: arena.LiveBroadcast;
       table?: arena.BroadcastTable;
       minisprites?: Record<string, [number, number]>;
@@ -1093,7 +1094,7 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     });
 
-    fmt.onJsonEvent<{
+    client.onJsonEvent<{
       table: number;
       lines?: string[];
       p1Lines?: string[];
@@ -1172,22 +1173,26 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     });
 
-    fmt.onJsonEvent<{broadcast?: arena.LiveBroadcast; table?: number}>(es, 'table-idle', data => {
-      if (data.broadcast) broadcast = data.broadcast;
-      syncAllTableClocks(Date.now(), false);
-      syncLiveGameRows();
-      renderStandings();
-      renderCrosstable();
-      renderTableNav();
-      if (data.table === selectedTable) {
-        renderClocks(undefined);
-        renderBroadcastAi(undefined);
-        const tb = getTable(selectedTable);
-        if (seriesRightEl && tb) {
-          seriesRightEl.innerHTML = tour.renderSeriesRightHtml(tb, getLiveTables());
+    client.onJsonEvent<{broadcast?: arena.LiveBroadcast; table?: number}>(
+      es,
+      'table-idle',
+      data => {
+        if (data.broadcast) broadcast = data.broadcast;
+        syncAllTableClocks(Date.now(), false);
+        syncLiveGameRows();
+        renderStandings();
+        renderCrosstable();
+        renderTableNav();
+        if (data.table === selectedTable) {
+          renderClocks(undefined);
+          renderBroadcastAi(undefined);
+          const tb = getTable(selectedTable);
+          if (seriesRightEl && tb) {
+            seriesRightEl.innerHTML = tour.renderSeriesRightHtml(tb, getLiveTables());
+          }
         }
       }
-    });
+    );
 
     es.addEventListener('broadcast-end', ev => {
       try {
@@ -1207,7 +1212,7 @@ document.addEventListener('DOMContentLoaded', () => {
       if (status === 'completed') es.close();
     });
 
-    fmt.onJsonEvent<{
+    client.onJsonEvent<{
       status?: db.TournamentStatus;
       completedGames?: number;
       archiveHref?: string;
@@ -1250,7 +1255,7 @@ document.addEventListener('DOMContentLoaded', () => {
       if (status === 'completed' && !broadcast) es.close();
     });
 
-    fmt.onJsonEvent<{status?: db.TournamentStatus; archiveHref?: string}>(es, 'status', data => {
+    client.onJsonEvent<{status?: db.TournamentStatus; archiveHref?: string}>(es, 'status', data => {
       if (data.status) status = data.status;
       if (data.archiveHref !== undefined) archiveHref = data.archiveHref;
       renderArchiveMeta();

@@ -1,4 +1,4 @@
-import * as fmt from './format';
+import * as client from './client';
 
 const init = () => {
   const nav = document.querySelector('main > nav');
@@ -21,7 +21,7 @@ const init = () => {
   const checked = radios.find(r => r.checked);
   if (checked && checked.id !== 'all') applyFilter(checked.id);
 
-  fmt.bindHorizontalArrowNav(nav);
+  client.bindHorizontalArrowNav(nav);
 
   const checkHash = () => {
     if (!location.hash) return;

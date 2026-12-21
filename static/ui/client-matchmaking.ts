@@ -1,12 +1,13 @@
 import * as ratings from '../../server/ratings';
 
+import * as client from './client';
 import * as fmt from './format';
 import * as mm from './matchmaking';
 
 const STEPS = 10;
 
 (() => {
-  const data = fmt.readJsonScript<mm.MatchmakingClientPayload>('mm-data');
+  const data = client.readJsonScript<mm.MatchmakingClientPayload>('mm-data');
   if (!data || !Array.isArray(data.ladders) || data.ladders.length === 0) return;
 
   let scope = data.initialScope || 'all';
@@ -110,7 +111,7 @@ const STEPS = 10;
       for (let k = s + 1; k < STEPS; k++) overrides[k] = 'E';
       renderQueue();
     });
-    fmt.bindExpandableRows(queueTbody, {
+    client.bindExpandableRows(queueTbody, {
       rowSelector: 'tr.battle-row[data-mm-step]',
       ignoreSelector: 'a, button',
       onToggle: tr => {
@@ -181,7 +182,7 @@ const STEPS = 10;
       const matching = idxFilter < 0
         ? pairs
         : pairs.filter(p => p.agentI === idxFilter || p.agentJ === idxFilter);
-      const state = fmt.updateTablePager(pairsPager, pairsPage, matching.length, pairPageSize);
+      const state = client.updateTablePager(pairsPager, pairsPage, matching.length, pairPageSize);
       pairsPage = state.page;
       const start = (pairsPage - 1) * pairPageSize;
       pairsTbody.innerHTML = matching.slice(start, start + pairPageSize).map((p, k) => String(
@@ -252,5 +253,5 @@ const STEPS = 10;
     });
   });
 
-  fmt.bindAllClientTablePagers(matchmakingRoot ?? document);
+  client.bindAllClientTablePagers(matchmakingRoot ?? document);
 })();
