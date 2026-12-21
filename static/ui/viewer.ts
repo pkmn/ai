@@ -234,6 +234,7 @@ const el = {
 };
 
 let battle: ViewerBattle | null = null;
+let viewerBooted = false;
 let offline = false;
 let offlineEnded = false;
 let offlineTurn = 0;
@@ -1351,6 +1352,10 @@ const onMessage = (event: MessageEvent): void => {
   if (event.source !== window.parent || event.origin !== appOrigin) return;
   const msg = event.data as ViewerMessage | null;
   if (!msg || typeof msg !== 'object') return;
+  if (msg.type === 'ping') {
+    if (viewerBooted) notifyApp({type: 'ready'});
+    return;
+  }
   if (msg.type === 'load' && (isLines(msg.lines) || isLines(msg.p1Lines))) {
     loadBattle(msg);
   } else if (msg.type === 'append' && (battle || offline) && live) {
@@ -1449,6 +1454,7 @@ const boot = async (): Promise<void> => {
     document.documentElement.dataset.offline = 'true';
     el.status.dataset.offline = 'true';
     showStatus('Battle viewer offline (play.pokemonshowdown.com unreachable).');
+    viewerBooted = true;
     notifyApp({type: 'ready'});
     setTimeout(() => {
       document.body.dataset.settled = 'true';
@@ -1482,6 +1488,7 @@ const boot = async (): Promise<void> => {
   installViewerTooltips();
 
   showStatus('Waiting for battle…');
+  viewerBooted = true;
   notifyApp({type: 'ready'});
 };
 

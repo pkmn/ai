@@ -192,6 +192,14 @@ export function installViewerMessageBridge(opts: ViewerBridgeOptions = {}): void
       });
     }
   });
+
+  // Deferred page scripts can attach after an SSR-mounted iframe already booted and posted `ready`.
+  const mountedFrames = document.querySelectorAll<HTMLIFrameElement>(frameSelector);
+  for (const frame of Array.from(mountedFrames)) {
+    if (frame.getAttribute('src') && frame.contentWindow) {
+      postToFrame(frame, {type: 'ping'});
+    }
+  }
 }
 
 export async function loadRowReplay(

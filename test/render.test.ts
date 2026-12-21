@@ -4744,6 +4744,14 @@ describe('JSON route parity & retired pool archives', () => {
     expect(tourClientSrc).toContain('viewer.syncFramePrefs(frame)');
   });
 
+  test('viewer bridge pings pre-mounted iframes to recover from deferred script ready race', () => {
+    const bridgeSrc = fs.readFileSync(root('static', 'ui', 'viewer-bridge.ts'), 'utf8');
+    const viewerSrc = fs.readFileSync(root('static', 'ui', 'viewer.ts'), 'utf8');
+    expect(bridgeSrc).toContain("postToFrame(frame, {type: 'ping'})");
+    expect(viewerSrc).toContain("if (msg.type === 'ping')");
+    expect(viewerSrc).toContain("if (viewerBooted) notifyApp({type: 'ready'})");
+  });
+
   const seedPaginatedHistory = () => {
     const jaxId = db.getAgentBySlug('jaxcalibur')!.id;
     const jaxVer = db.getAgentLadderProfileEntries(jaxId, 'gen1ou20261109')[0].versionId;
