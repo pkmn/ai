@@ -25,6 +25,7 @@ import * as httpUtil from './http';
 import {extractPerspectiveLogs} from './protocol';
 import * as ratings from './ratings';
 import * as render from './render';
+import * as sse from './sse';
 import * as serverTeams from './teams';
 
 export const isGitHubReleaseAssetApiUrl = arena.isGitHubReleaseAssetApiUrl;
@@ -2264,17 +2265,12 @@ export function register(app: polka.Polka, options: Options) {
       options.arena.subscribeDiagnostic(session.agent.id, req, res);
       return;
     }
-    res.writeHead(200, {
-      'Content-Type': 'text/event-stream; charset=utf-8',
-      'Cache-Control': 'private, no-store, no-transform',
-      Connection: 'keep-alive',
-      'X-Accel-Buffering': 'no',
-    });
+    sse.openSse(res, true);
     if (req.method === 'HEAD') {
       res.end();
       return;
     }
-    res.write(`event: idle\ndata: ${JSON.stringify({agentId: session.agent.id})}\n\n`);
+    sse.sendSse(res, 'idle', {agentId: session.agent.id});
     res.end();
   });
 

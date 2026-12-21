@@ -147,6 +147,7 @@ import {
   extractPerspectiveLogs,
 } from './protocol';
 import * as simOps from './sim-ops';
+import * as sse from './sse';
 import * as system from './system';
 import * as teams from './teams';
 
@@ -675,45 +676,7 @@ function sendJson(res: http.ServerResponse, status: number, data: unknown) {
   httpUtil.sendJson(res, status, data, {cacheControl: 'no-store'});
 }
 
-function openSse(res: http.ServerResponse, privateNoStore = false) {
-  res.statusCode = 200;
-  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
-  res.setHeader(
-    'Cache-Control',
-    privateNoStore ? 'private, no-store, no-transform' : 'no-cache, no-transform'
-  );
-  res.setHeader('Connection', 'keep-alive');
-  res.setHeader('X-Accel-Buffering', 'no');
-  res.flushHeaders?.();
-}
-
-const MAX_SSE_BUFFER_BYTES = 4 * 1024 * 1024;
-
-function sendSse(res: http.ServerResponse, event: string, data: unknown) {
-  if (res.writableEnded || res.destroyed) return;
-  res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
-}
-
-function broadcastSseFrame(
-  clients: Set<http.ServerResponse>,
-  event: string,
-  data: unknown
-) {
-  if (clients.size === 0) return;
-  const frame = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
-  for (const client of clients) {
-    if (client.writableEnded || client.destroyed) {
-      clients.delete(client);
-      continue;
-    }
-    if (client.writableLength > MAX_SSE_BUFFER_BYTES) {
-      client.destroy();
-      clients.delete(client);
-      continue;
-    }
-    client.write(frame);
-  }
-}
+const {openSse, sendSse} = sse;
 
 function readJsonBody<T>(req: http.IncomingMessage, maxBytes = MAX_BODY_BYTES): Promise<T> {
   return httpUtil.readJsonBody<T>(req, maxBytes);
@@ -803,7 +766,6 @@ function safeSecretEquals(provided: string, expected: string): boolean {
 
 const SAFE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const SAFE_LOG_FILE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.log\.json$/;
-const SSE_KEEPALIVE_MILLIS = 25_000;
 const MAX_TABLE_LINES = 10_000;
 const MAX_TOURNAMENT_LOG_BYTES = 1024 * 1024;
 
@@ -962,32 +924,20 @@ export function register(app: polka.Polka, options: Options): Handle {
 
   const broadcastsByTournament = new Map<string, LiveBroadcast>();
   const lastNotifiedGameByTable = new Map<string, string>();
-  const battleStreamClients = new Set<http.ServerResponse>();
-  const statusStreamClients = new Set<http.ServerResponse>();
+  const battleStream = new sse.SseChannel();
+  const statusStream = new sse.SseChannel();
   let lastStatusKey: string | undefined;
-  const tournamentStreamClients = new Map<string, Set<http.ServerResponse>>();
+  const tournamentStream = new sse.KeyedSseChannel<string>();
   const liveDiagnosticsByAgent = new Map<number, LiveDiagnostic>();
   const completedDiagnosticVersions = new Map<number, number>();
-  const diagnosticStreamClients = new Map<number, Set<http.ServerResponse>>();
+  const diagnosticStream = new sse.KeyedSseChannel<number>();
 
   const keepaliveTimer = setInterval(() => {
-    for (const client of battleStreamClients) {
-      if (!client.writableEnded && !client.destroyed) client.write(': keepalive\n\n');
-    }
-    for (const client of statusStreamClients) {
-      if (!client.writableEnded && !client.destroyed) client.write(': keepalive\n\n');
-    }
-    for (const clients of tournamentStreamClients.values()) {
-      for (const client of clients) {
-        if (!client.writableEnded && !client.destroyed) client.write(': keepalive\n\n');
-      }
-    }
-    for (const clients of diagnosticStreamClients.values()) {
-      for (const client of clients) {
-        if (!client.writableEnded && !client.destroyed) client.write(': keepalive\n\n');
-      }
-    }
-  }, SSE_KEEPALIVE_MILLIS);
+    battleStream.writeKeepalive();
+    statusStream.writeKeepalive();
+    tournamentStream.writeKeepalive();
+    diagnosticStream.writeKeepalive();
+  }, sse.SSE_KEEPALIVE_MILLIS);
   keepaliveTimer.unref();
 
   const DIAGNOSTIC_STALE_SECONDS = 900;
@@ -1073,7 +1023,7 @@ export function register(app: polka.Polka, options: Options): Handle {
   };
 
   const pushStatusIfChanged = (updatedAt: number, force = false) => {
-    if (statusStreamClients.size === 0) {
+    if (statusStream.size === 0) {
       lastStatusKey = undefined;
       return;
     }
@@ -1081,19 +1031,16 @@ export function register(app: polka.Polka, options: Options): Handle {
     const key = statusKeyOf(core);
     if (!force && key === lastStatusKey) return;
     lastStatusKey = key;
-    broadcastSseFrame(statusStreamClients, 'status', buildLiveStatusPayload(core));
+    statusStream.broadcast('status', buildLiveStatusPayload(core));
   };
 
   const pushBattleEvent = (event: string, data: unknown) => {
-    broadcastSseFrame(battleStreamClients, event, data);
+    battleStream.broadcast(event, data);
     pushStatusIfChanged(liveUpdatedAt ?? getNowSec(), event === 'match');
   };
 
   const pushTournamentEvent = (tournamentId: string, event: string, data: unknown) => {
-    const clients = tournamentStreamClients.get(tournamentId);
-    if (!clients) return;
-    broadcastSseFrame(clients, event, data);
-    if (clients.size === 0) tournamentStreamClients.delete(tournamentId);
+    tournamentStream.broadcast(tournamentId, event, data);
   };
 
   const getActiveSmokeTesting = (): LiveSmokeTest | undefined => {
@@ -1119,10 +1066,7 @@ export function register(app: polka.Polka, options: Options): Handle {
   };
 
   const pushDiagnosticEvent = (agentId: number, event: string, data: unknown) => {
-    const clients = diagnosticStreamClients.get(agentId);
-    if (!clients) return;
-    broadcastSseFrame(clients, event, data);
-    if (clients.size === 0) diagnosticStreamClients.delete(agentId);
+    diagnosticStream.broadcast(agentId, event, data);
   };
 
   const markDiagnosticVersionDone = (versionId: number, nowSec: number) => {
@@ -1205,20 +1149,7 @@ export function register(app: polka.Polka, options: Options): Handle {
       res.end();
       return;
     }
-    let clients = diagnosticStreamClients.get(agentId);
-    if (!clients) {
-      clients = new Set();
-      diagnosticStreamClients.set(agentId, clients);
-    }
-    const cleanup = () => {
-      const set = diagnosticStreamClients.get(agentId);
-      if (!set) return;
-      set.delete(res);
-      if (set.size === 0) diagnosticStreamClients.delete(agentId);
-    };
-    req.on('close', cleanup);
-    res.on('close', cleanup);
-    clients.add(res);
+    diagnosticStream.add(agentId, req, res);
     const active = getLiveDiagnostic(agentId);
     if (active) {
       sendSse(res, 'diagnostic', active);
@@ -1276,26 +1207,10 @@ export function register(app: polka.Polka, options: Options): Handle {
     clearWatchdog();
     clearLivePublishTimer();
     clearInterval(keepaliveTimer);
-    for (const client of battleStreamClients) {
-      if (!client.writableEnded && !client.destroyed) client.end();
-    }
-    battleStreamClients.clear();
-    for (const client of statusStreamClients) {
-      if (!client.writableEnded && !client.destroyed) client.end();
-    }
-    statusStreamClients.clear();
-    for (const clients of tournamentStreamClients.values()) {
-      for (const client of clients) {
-        if (!client.writableEnded && !client.destroyed) client.end();
-      }
-    }
-    tournamentStreamClients.clear();
-    for (const clients of diagnosticStreamClients.values()) {
-      for (const client of clients) {
-        if (!client.writableEnded && !client.destroyed) client.end();
-      }
-    }
-    diagnosticStreamClients.clear();
+    battleStream.close();
+    statusStream.close();
+    tournamentStream.close();
+    diagnosticStream.close();
     liveDiagnosticsByAgent.clear();
     livePrivacyByMatch.clear();
     liveAuthorsCache = undefined;
@@ -2685,11 +2600,9 @@ export function register(app: polka.Polka, options: Options): Handle {
         res.end();
         return;
       }
-      if (statusStreamClients.size === 0) lastStatusKey = statusKeyOf(core);
-      statusStreamClients.add(res);
-      req.on('close', () => {
-        statusStreamClients.delete(res);
-        if (statusStreamClients.size === 0) lastStatusKey = undefined;
+      if (statusStream.size === 0) lastStatusKey = statusKeyOf(core);
+      statusStream.add(req, res, () => {
+        lastStatusKey = undefined;
       });
       return;
     }
@@ -2698,10 +2611,7 @@ export function register(app: polka.Polka, options: Options): Handle {
       res.end();
       return;
     }
-    battleStreamClients.add(res);
-    req.on('close', () => {
-      battleStreamClients.delete(res);
-    });
+    battleStream.add(req, res);
   });
 
   app.get('/api/tournaments/:id/stream', (req, res) => {
@@ -2736,19 +2646,7 @@ export function register(app: polka.Polka, options: Options): Handle {
       res.end();
       return;
     }
-    let set = tournamentStreamClients.get(tournament.id);
-    if (!set) {
-      set = new Set();
-      tournamentStreamClients.set(tournament.id, set);
-    }
-    set.add(res);
-    req.on('close', () => {
-      const cur = tournamentStreamClients.get(tournament.id);
-      if (cur) {
-        cur.delete(res);
-        if (cur.size === 0) tournamentStreamClients.delete(tournament.id);
-      }
-    });
+    tournamentStream.add(tournament.id, req, res);
   });
 
   app.get('/api/tournaments/:id/games.json', (req, res) => {
@@ -2942,34 +2840,24 @@ export function register(app: polka.Polka, options: Options): Handle {
     getLiveDiagnostics,
     setLiveDiagnostic,
     subscribeDiagnostic,
-    getState: () => {
-      let tournamentViewers = 0;
-      for (const clients of tournamentStreamClients.values()) {
-        tournamentViewers += clients.size;
-      }
-      let diagnosticViewers = 0;
-      for (const clients of diagnosticStreamClients.values()) {
-        diagnosticViewers += clients.size;
-      }
-      return {
-        lastSeenAt,
-        lastContactAt,
-        lastHeartbeatAt,
-        liveUpdatedAt,
-        arenaSystem: lastArenaSystem,
-        scheduler: lastSchedulerSnapshot,
-        sseViewers: {
-          battles: battleStreamClients.size,
-          status: statusStreamClients.size,
-          tournaments: tournamentViewers,
-          diagnostics: diagnosticViewers,
-        },
-        watchdogTriggered,
-        stale: liveStale,
-        restarting: liveRestarting,
-        smokeTesting: getActiveSmokeTesting(),
-        live: currentLive,
-      };
-    },
+    getState: () => ({
+      lastSeenAt,
+      lastContactAt,
+      lastHeartbeatAt,
+      liveUpdatedAt,
+      arenaSystem: lastArenaSystem,
+      scheduler: lastSchedulerSnapshot,
+      sseViewers: {
+        battles: battleStream.size,
+        status: statusStream.size,
+        tournaments: tournamentStream.totalClients(),
+        diagnostics: diagnosticStream.totalClients(),
+      },
+      watchdogTriggered,
+      stale: liveStale,
+      restarting: liveRestarting,
+      smokeTesting: getActiveSmokeTesting(),
+      live: currentLive,
+    }),
   };
 }

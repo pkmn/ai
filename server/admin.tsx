@@ -54,6 +54,7 @@ import * as httpUtil from './http';
 import * as matchmaking from './matchmaking';
 import * as ratings from './ratings';
 import * as render from './render';
+import * as sse from './sse';
 import * as system from './system';
 import {formatTournamentName} from './tournaments';
 import * as wiki from './wiki';
@@ -104,8 +105,6 @@ export interface Handle {
 }
 
 const MAX_ADMIN_BODY_BYTES = 16 * 1024;
-const MAX_SSE_BUFFER_BYTES = 4 * 1024 * 1024;
-const SSE_KEEPALIVE_MILLIS = 25_000;
 const HEARTBEAT_PUSH_THROTTLE_MILLIS = 3000;
 const SMOKE_QUEUE_PUSH_THROTTLE_MILLIS = 1000;
 const PROJECTS_PUSH_THROTTLE_MILLIS = 1500;
@@ -3034,34 +3033,11 @@ export function register(app: polka.Polka, options: Options): Handle {
     now: getNow,
   });
 
-  const adminStreamClients = new Set<http.ServerResponse>();
-  let lastBroadcastMillis = 0;
-  let pendingBroadcastTimer: ReturnType<typeof setTimeout> | undefined;
-  let lastSmokeQueueBroadcastMillis = 0;
-  let pendingSmokeQueueTimer: ReturnType<typeof setTimeout> | undefined;
-  let lastProjectsBroadcastMillis = 0;
-  let pendingProjectsTimer: ReturnType<typeof setTimeout> | undefined;
-
-  const evictIfStalled = (client: http.ServerResponse): boolean => {
-    if (client.writableEnded || client.destroyed) {
-      adminStreamClients.delete(client);
-      return true;
-    }
-    if (client.writableLength > MAX_SSE_BUFFER_BYTES) {
-      adminStreamClients.delete(client);
-      client.destroy();
-      return true;
-    }
-    return false;
-  };
+  const adminStream = new sse.SseChannel();
 
   const keepaliveTimer = setInterval(() => {
-    for (const client of adminStreamClients) {
-      if (!evictIfStalled(client)) {
-        client.write(': keepalive\n\n');
-      }
-    }
-  }, SSE_KEEPALIVE_MILLIS);
+    adminStream.writeKeepalive();
+  }, sse.SSE_KEEPALIVE_MILLIS);
   keepaliveTimer.unref?.();
 
   const collectSystemSnapshot = (now: number): AdminSystemSnapshot => {
@@ -3072,7 +3048,7 @@ export function register(app: polka.Polka, options: Options): Handle {
         sse: {
           battles: arenaState?.sseViewers.battles ?? 0,
           tournaments: arenaState?.sseViewers.tournaments ?? 0,
-          admin: adminStreamClients.size,
+          admin: adminStream.size,
         },
         arenaFaults24h: db.getRecentFaultSummary(now),
         lastHeartbeatAt: arenaState?.lastHeartbeatAt,
@@ -3171,86 +3147,36 @@ export function register(app: polka.Polka, options: Options): Handle {
     };
   };
 
-  const pushSystemEventNow = () => {
-    if (adminStreamClients.size === 0) return;
-    lastBroadcastMillis = Date.now();
-    let frame: string;
+  const broadcastAdminEvent = (event: string, buildPayload: () => unknown) => {
+    if (adminStream.size === 0) return;
+    let payload: unknown;
     try {
-      frame = `event: system\ndata: ${JSON.stringify(buildSystemEventPayload(getNow()))}\n\n`;
+      payload = buildPayload();
     } catch (err) {
-      console.error('Failed building /api/admin/stream payload:', err);
+      console.error(`Failed building /api/admin/stream ${event} payload:`, err);
       return;
     }
-    for (const client of adminStreamClients) {
-      if (!evictIfStalled(client)) {
-        client.write(frame);
-      }
-    }
+    adminStream.broadcast(event, payload);
   };
 
-  const pushSmokeQueueEventNow = () => {
-    if (adminStreamClients.size === 0) return;
-    lastSmokeQueueBroadcastMillis = Date.now();
-    let frame: string;
-    try {
-      const payload = buildSmokeQueueEventPayload(getNow());
-      frame = `event: smoke-queue\ndata: ${JSON.stringify(payload)}\n\n`;
-    } catch (err) {
-      console.error('Failed building /api/admin/stream smoke-queue payload:', err);
-      return;
-    }
-    for (const client of adminStreamClients) {
-      if (!evictIfStalled(client)) {
-        client.write(frame);
-      }
-    }
-  };
-
-  const pushProjectsEventNow = () => {
-    if (adminStreamClients.size === 0) return;
-    lastProjectsBroadcastMillis = Date.now();
-    const frame = `event: projects\ndata: ${JSON.stringify({generatedAt: getNow()})}\n\n`;
-    for (const client of adminStreamClients) {
-      if (!evictIfStalled(client)) {
-        client.write(frame);
-      }
-    }
-  };
+  const systemPush = sse.createThrottle(HEARTBEAT_PUSH_THROTTLE_MILLIS, () => {
+    broadcastAdminEvent('system', () => buildSystemEventPayload(getNow()));
+  });
+  const smokeQueuePush = sse.createThrottle(SMOKE_QUEUE_PUSH_THROTTLE_MILLIS, () => {
+    broadcastAdminEvent('smoke-queue', () => buildSmokeQueueEventPayload(getNow()));
+  });
+  const projectsPush = sse.createThrottle(PROJECTS_PUSH_THROTTLE_MILLIS, () => {
+    broadcastAdminEvent('projects', () => ({generatedAt: getNow()}));
+  });
 
   const notifyProjects = (immediate = false) => {
-    if (adminStreamClients.size === 0) return;
-    const elapsed = Date.now() - lastProjectsBroadcastMillis;
-    if (immediate || elapsed >= PROJECTS_PUSH_THROTTLE_MILLIS) {
-      if (pendingProjectsTimer) {
-        clearTimeout(pendingProjectsTimer);
-        pendingProjectsTimer = undefined;
-      }
-      pushProjectsEventNow();
-    } else if (!pendingProjectsTimer) {
-      pendingProjectsTimer = setTimeout(() => {
-        pendingProjectsTimer = undefined;
-        pushProjectsEventNow();
-      }, PROJECTS_PUSH_THROTTLE_MILLIS - elapsed);
-      pendingProjectsTimer.unref?.();
-    }
+    if (adminStream.size === 0) return;
+    projectsPush.trigger(immediate);
   };
 
   const notifySmokeQueue = (immediate = false) => {
-    if (adminStreamClients.size === 0) return;
-    const elapsed = Date.now() - lastSmokeQueueBroadcastMillis;
-    if (immediate || elapsed >= SMOKE_QUEUE_PUSH_THROTTLE_MILLIS) {
-      if (pendingSmokeQueueTimer) {
-        clearTimeout(pendingSmokeQueueTimer);
-        pendingSmokeQueueTimer = undefined;
-      }
-      pushSmokeQueueEventNow();
-    } else if (!pendingSmokeQueueTimer) {
-      pendingSmokeQueueTimer = setTimeout(() => {
-        pendingSmokeQueueTimer = undefined;
-        pushSmokeQueueEventNow();
-      }, SMOKE_QUEUE_PUSH_THROTTLE_MILLIS - elapsed);
-      pendingSmokeQueueTimer.unref?.();
-    }
+    if (adminStream.size === 0) return;
+    smokeQueuePush.trigger(immediate);
   };
 
   const getRegistrationIssues = (): RegistrationIssuesSnapshot => {
@@ -3274,40 +3200,14 @@ export function register(app: polka.Polka, options: Options): Handle {
   });
 
   const pushRegistrationsEventNow = () => {
-    if (adminStreamClients.size === 0) return;
-    let frame: string;
-    try {
-      const payload = buildRegistrationsEventPayload(getNow());
-      frame = `event: registrations\ndata: ${JSON.stringify(payload)}\n\n`;
-    } catch (err) {
-      console.error('Failed building /api/admin/stream registrations payload:', err);
-      return;
-    }
-    for (const client of adminStreamClients) {
-      if (!evictIfStalled(client)) {
-        client.write(frame);
-      }
-    }
+    broadcastAdminEvent('registrations', () => buildRegistrationsEventPayload(getNow()));
   };
 
   const unsubscribeRegistrations = options.registrationMonitor?.onUpdate(pushRegistrationsEventNow);
 
   const notifyHeartbeat = (immediate = false) => {
-    if (adminStreamClients.size === 0) return;
-    const elapsed = Date.now() - lastBroadcastMillis;
-    if (immediate || elapsed >= HEARTBEAT_PUSH_THROTTLE_MILLIS) {
-      if (pendingBroadcastTimer) {
-        clearTimeout(pendingBroadcastTimer);
-        pendingBroadcastTimer = undefined;
-      }
-      pushSystemEventNow();
-    } else if (!pendingBroadcastTimer) {
-      pendingBroadcastTimer = setTimeout(() => {
-        pendingBroadcastTimer = undefined;
-        pushSystemEventNow();
-      }, HEARTBEAT_PUSH_THROTTLE_MILLIS - elapsed);
-      pendingBroadcastTimer.unref?.();
-    }
+    if (adminStream.size === 0) return;
+    systemPush.trigger(immediate);
   };
 
   const requireAdmin = (
@@ -3471,26 +3371,13 @@ export function register(app: polka.Polka, options: Options): Handle {
 
   app.get('/api/admin/stream', (req, res) => {
     if (!requireAdmin(req, res, true)) return;
-    res.writeHead(200, {
-      'Content-Type': 'text/event-stream; charset=utf-8',
-      'Cache-Control': 'private, no-store, no-transform',
-      Connection: 'keep-alive',
-      'X-Accel-Buffering': 'no',
-    });
-    res.flushHeaders?.();
+    sse.openSse(res, true);
     if (req.method === 'HEAD') {
       res.end();
       return;
     }
-    const cleanup = () => {
-      adminStreamClients.delete(res);
-    };
-    req.on('close', cleanup);
-    res.on('close', cleanup);
-    adminStreamClients.add(res);
-    res.write(
-      `event: system\ndata: ${JSON.stringify(buildSystemEventPayload(getNow()))}\n\n`
-    );
+    adminStream.add(req, res);
+    sse.sendSse(res, 'system', buildSystemEventPayload(getNow()));
   });
 
   app.post('/api/admin/agents/:slug/ladders', async (req, res) => {
@@ -3899,27 +3786,15 @@ export function register(app: polka.Polka, options: Options): Handle {
     notifyHeartbeat,
     notifySmokeQueue,
     notifyProjects,
-    getAdminStreamCount: () => adminStreamClients.size,
+    getAdminStreamCount: () => adminStream.size,
     close: () => {
       unsubscribeRegistrations?.();
       if (ownsVpsMonitor) vpsMonitor.stop();
       clearInterval(keepaliveTimer);
-      if (pendingBroadcastTimer) {
-        clearTimeout(pendingBroadcastTimer);
-        pendingBroadcastTimer = undefined;
-      }
-      if (pendingSmokeQueueTimer) {
-        clearTimeout(pendingSmokeQueueTimer);
-        pendingSmokeQueueTimer = undefined;
-      }
-      if (pendingProjectsTimer) {
-        clearTimeout(pendingProjectsTimer);
-        pendingProjectsTimer = undefined;
-      }
-      for (const client of adminStreamClients) {
-        if (!client.writableEnded && !client.destroyed) client.end();
-      }
-      adminStreamClients.clear();
+      systemPush.cancel();
+      smokeQueuePush.cancel();
+      projectsPush.cancel();
+      adminStream.close();
     },
   };
 }
