@@ -1,6 +1,5 @@
 require('source-map-support').install();
 
-import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as http from 'http';
 import * as path from 'path';
@@ -18,6 +17,7 @@ import * as admin from './admin';
 import * as arena from './arena';
 import {Auth} from './auth';
 import * as discord from './discord';
+import * as httpUtil from './http';
 import * as render from './render';
 import * as showdown from './showdown';
 import * as survey from './survey';
@@ -102,35 +102,24 @@ export function installSafeErrorHandlers(app: polka.Polka, db?: Database): void 
     }
     const message = http.STATUS_CODES[status] ?? 'Internal Server Error';
     if (wantsJsonError(req)) {
-      res.statusCode = status;
-      res.setHeader('Content-Type', 'application/json; charset=utf-8');
-      res.setHeader('Cache-Control', 'no-store');
-      res.end(JSON.stringify({error: message}));
+      httpUtil.sendJson(res, status, {error: message}, {cacheControl: 'no-store'});
       return;
     }
-    res.statusCode = status;
-    res.setHeader('Content-Type', 'text/html; charset=utf-8');
-    res.setHeader('Cache-Control', 'no-store');
-    res.end(build.renderErrorPage(status, safeRunningTournament()));
+    httpUtil.sendErrorHtml(res, status, safeRunningTournament(), {cacheControl: 'no-store'});
   };
 
   router.onNoMatch = (req, res) => {
     if (res.headersSent || res.writableEnded || res.destroyed) return;
     if (wantsJsonError(req)) {
-      res.statusCode = 404;
-      res.setHeader('Content-Type', 'application/json; charset=utf-8');
-      res.setHeader('Cache-Control', 'no-store');
-      res.end(JSON.stringify({error: 'Not Found'}));
+      httpUtil.sendJson(res, 404, {error: 'Not Found'}, {cacheControl: 'no-store'});
       return;
     }
-    res.statusCode = 404;
-    res.setHeader('Content-Type', 'text/html; charset=utf-8');
-    res.setHeader(
-      'Cache-Control',
-      build.accountContext.getStore()?.authenticated ? 'private, no-cache' : 'no-cache'
-    );
-    res.setHeader('Vary', 'Cookie');
-    res.end(build.renderErrorPage(404, safeRunningTournament()));
+    httpUtil.sendErrorHtml(res, 404, safeRunningTournament(), {
+      cacheControl: build.accountContext.getStore()?.authenticated
+        ? 'private, no-cache'
+        : 'no-cache',
+      vary: 'Cookie',
+    });
   };
 
   const wrapFn = (fn: RouteFn): RouteFn => (req, res, next) => {
@@ -262,19 +251,10 @@ export function createStaticHtmlMiddleware(publicDir: string) {
     }
     const rawHtml = fs.readFileSync(file, 'utf8');
     const profile = build.accountContext.getStore();
-    const body = Buffer.from(build.applyAccountProfile(rawHtml, profile), 'utf8');
-    const etag = `"${crypto.createHash('sha1').update(body).digest('hex')}"`;
-    res.setHeader('Cache-Control', profile?.authenticated ? 'private, no-cache' : 'no-cache');
-    res.setHeader('Vary', 'Cookie');
-    res.setHeader('ETag', etag);
-    if (util.matchesIfNoneMatch(req.headers['if-none-match'], etag)) {
-      res.statusCode = 304;
-      res.end();
-      return;
-    }
-    res.statusCode = 200;
-    res.setHeader('Content-Type', 'text/html; charset=utf-8');
-    res.end(body);
+    httpUtil.sendWithEtag(req, res, {
+      body: build.applyAccountProfile(rawHtml, profile),
+      contentType: 'text/html; charset=utf-8',
+    });
   };
 }
 

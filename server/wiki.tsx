@@ -19,6 +19,7 @@ import * as util from '../static/util';
 
 import * as auth from './auth';
 import {renderClientScript} from './bundle';
+import * as httpUtil from './http';
 
 const execFileAsync = promisify(execFile);
 
@@ -799,13 +800,7 @@ export function renderDjot(rawText: string, save?: {title?: string; summary?: st
   return html;
 }
 
-function sendHtml(res: http.ServerResponse, status: number, html: string) {
-  res.writeHead(status, {
-    'Content-Type': 'text/html; charset=utf-8',
-    'Cache-Control': 'private, no-store',
-  });
-  res.end(html);
-}
+const {sendHtml, redirect} = httpUtil;
 
 function sendWikiHtml(
   req: http.IncomingMessage,
@@ -817,29 +812,12 @@ function sendWikiHtml(
     sendHtml(res, 200, html);
     return;
   }
-  const body = Buffer.from(html, 'utf8');
-  const etag = `"${crypto.createHash('sha1').update(body).digest('hex')}"`;
-  res.setHeader('Cache-Control', 'no-cache');
-  res.setHeader('Vary', 'Cookie, Authorization');
-  res.setHeader('ETag', etag);
-  if (util.matchesIfNoneMatch(req.headers['if-none-match'], etag)) {
-    res.statusCode = 304;
-    res.end();
-    return;
-  }
-  res.statusCode = 200;
-  res.setHeader('Content-Type', 'text/html; charset=utf-8');
-  res.end(body);
-}
-
-function redirect(res: http.ServerResponse, location: string, status = 302, cookies?: string[]) {
-  const headers: http.OutgoingHttpHeaders = {
-    Location: location,
-    'Cache-Control': 'private, no-store',
-  };
-  if (cookies?.length) headers['Set-Cookie'] = cookies;
-  res.writeHead(status, headers);
-  res.end();
+  httpUtil.sendWithEtag(req, res, {
+    body: html,
+    contentType: 'text/html; charset=utf-8',
+    cacheControl: 'no-cache',
+    vary: 'Cookie, Authorization',
+  });
 }
 
 export interface PageRecord {

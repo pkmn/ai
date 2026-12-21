@@ -139,6 +139,7 @@ import {
   timerSettingsForFormat,
   turnIncrementSeconds,
 } from './arena/types';
+import * as httpUtil from './http';
 import {
   PublicAgentInfo,
   extractBattleLogLines,
@@ -282,14 +283,8 @@ const MAX_GAME_COMPLETE_BODY_BYTES = 8 * 1024 * 1024;
 const MAX_ARCHIVE_BYTES = 512 * 1024 * 1024;
 const RECENT_MATCHES_LIMIT = 25;
 
-function decodeRouteParam(param: string | string[] | undefined): string {
-  const raw = Array.isArray(param) ? param[0] : (param ?? '');
-  try {
-    return decodeURIComponent(raw);
-  } catch {
-    return raw;
-  }
-}
+const decodeRouteParam = (param: string | string[] | undefined): string =>
+  httpUtil.decodeParam(param, false);
 
 export interface ClassifiedLadderEntry {
   entry: db.LeaderboardEntryView;
@@ -677,10 +672,7 @@ export function enrichMatchViews(
 }
 
 function sendJson(res: http.ServerResponse, status: number, data: unknown) {
-  res.statusCode = status;
-  res.setHeader('Content-Type', 'application/json; charset=utf-8');
-  res.setHeader('Cache-Control', 'no-store');
-  res.end(JSON.stringify(data));
+  httpUtil.sendJson(res, status, data, {cacheControl: 'no-store'});
 }
 
 function openSse(res: http.ServerResponse, privateNoStore = false) {
@@ -723,17 +715,8 @@ function broadcastSseFrame(
   }
 }
 
-async function readJsonBody<T>(
-  req: http.IncomingMessage,
-  maxBytes = MAX_BODY_BYTES
-): Promise<T> {
-  const limitMiB = Math.max(1, Math.round(maxBytes / (1024 * 1024)));
-  const raw = await util.readBody(req, maxBytes, `Request body exceeds ${limitMiB} MiB limit.`);
-  try {
-    return (raw ? JSON.parse(raw) : {}) as T;
-  } catch {
-    throw Object.assign(new Error('Invalid JSON request body.'), {status: 400});
-  }
+function readJsonBody<T>(req: http.IncomingMessage, maxBytes = MAX_BODY_BYTES): Promise<T> {
+  return httpUtil.readJsonBody<T>(req, maxBytes);
 }
 
 function streamBinaryArchive(
@@ -1255,17 +1238,7 @@ export function register(app: polka.Polka, options: Options): Handle {
     res: http.ServerResponse,
     payload: string
   ) => {
-    const etag = `"${crypto.createHash('sha1').update(payload).digest('hex')}"`;
-    res.setHeader('Cache-Control', 'no-cache');
-    res.setHeader('ETag', etag);
-    if (util.matchesIfNoneMatch(req.headers['if-none-match'], etag)) {
-      res.statusCode = 304;
-      res.end();
-      return;
-    }
-    res.statusCode = 200;
-    res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    res.end(payload);
+    httpUtil.sendJsonWithEtag(req, res, payload);
   };
 
   const getLiveDocument = (): LiveDocument => {
@@ -1381,9 +1354,8 @@ export function register(app: polka.Polka, options: Options): Handle {
       sendJson(res, 503, {error: 'ARENA_SECRET is not configured on the server.'});
       return false;
     }
-    const header = req.headers.authorization;
-    const match = typeof header === 'string' ? /^Bearer\s+(\S+)$/i.exec(header.trim()) : undefined;
-    if (!match || !safeSecretEquals(match[1], expected)) {
+    const token = httpUtil.extractBearerToken(req.headers);
+    if (!token || !safeSecretEquals(token, expected)) {
       sendJson(res, 401, {error: 'Unauthorized.'});
       return false;
     }
@@ -2786,32 +2758,12 @@ export function register(app: polka.Polka, options: Options): Handle {
       sendJson(res, 404, {error: `Unknown tournament "${rawId}".`});
       return;
     }
-    const parsedUrl = new URL(req.url ?? '/', 'http://localhost');
-
-    const rawPage = parsedUrl.searchParams.get('page');
-    const parsedPage = rawPage ? Number(rawPage) : 1;
-    if (!Number.isSafeInteger(parsedPage) || parsedPage < 1 || parsedPage > 100_000) {
-      sendJson(res, 400, {error: 'page must be an integer between 1 and 100000.'});
-      return;
-    }
-
-    const rawLimit = parsedUrl.searchParams.get('limit');
-    const parsedLimit = rawLimit ? Number(rawLimit) : util.TABLE_PAGE_SIZE;
-    if (!Number.isSafeInteger(parsedLimit) || parsedLimit < 1 || parsedLimit > 100) {
-      sendJson(res, 400, {error: 'limit must be an integer between 1 and 100.'});
-      return;
-    }
-
-    const rawOffset = parsedUrl.searchParams.get('offset');
-    let resolvedOffset = (parsedPage - 1) * parsedLimit;
-    if (rawOffset !== null && rawOffset !== '') {
-      const parsedOffset = Number(rawOffset);
-      if (!Number.isSafeInteger(parsedOffset) || parsedOffset < 0 || parsedOffset > 1_000_000) {
-        sendJson(res, 400, {error: 'offset must be an integer between 0 and 1000000.'});
-        return;
-      }
-      resolvedOffset = parsedOffset;
-    }
+    const paging = httpUtil.parsePagination(req, res, {
+      allowOffset: true,
+      cacheControl: 'no-store',
+    });
+    if (!paging) return;
+    const {page: parsedPage, limit: parsedLimit, offset: resolvedOffset} = paging;
 
     const total = db.countTournamentGames(tournament.id);
     const rows = db.getTournamentGames(tournament.id, parsedLimit, resolvedOffset);
@@ -2862,19 +2814,12 @@ export function register(app: polka.Polka, options: Options): Handle {
       return;
     }
 
-    const rawPage = parsedUrl.searchParams.get('page');
-    const parsedPage = rawPage ? Number(rawPage) : 1;
-    if (!Number.isSafeInteger(parsedPage) || parsedPage < 1 || parsedPage > 100_000) {
-      sendJson(res, 400, {error: 'page must be an integer between 1 and 100000.'});
-      return;
-    }
-
-    const rawLimit = parsedUrl.searchParams.get('limit');
-    const parsedLimit = rawLimit ? Number(rawLimit) : RECENT_MATCHES_LIMIT;
-    if (!Number.isSafeInteger(parsedLimit) || parsedLimit < 1 || parsedLimit > 100) {
-      sendJson(res, 400, {error: 'limit must be an integer between 1 and 100.'});
-      return;
-    }
+    const paging = httpUtil.parsePagination(req, res, {
+      defaultLimit: RECENT_MATCHES_LIMIT,
+      cacheControl: 'no-store',
+    });
+    if (!paging) return;
+    const {page: parsedPage, limit: parsedLimit, offset} = paging;
 
     const ladderId = parsedUrl.searchParams.get('ladder')?.trim() || undefined;
     const agentSlug = parsedUrl.searchParams.get('agent')?.trim() || undefined;
@@ -2886,7 +2831,6 @@ export function register(app: polka.Polka, options: Options): Handle {
       ? (rawSlot === 'all' ? (countsBySlot.all ?? 0) : (countsBySlot[rawSlot] ?? 0))
       : undefined;
 
-    const offset = (parsedPage - 1) * parsedLimit;
     const {matches, total} = db.getMatchesPage({
       slot: rawSlot,
       ladderId,

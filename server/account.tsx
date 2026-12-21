@@ -18,9 +18,10 @@ import {renderLiveDiagnosticMeta} from '../static/ui/diagnostic';
 import * as util from '../static/util';
 
 import * as arena from './arena';
-import {Auth, REGISTER_ISSUE_URL, isAdmin, isCrossSiteRequest} from './auth';
+import {Auth, REGISTER_ISSUE_URL, isAdmin, rejectCrossSiteJson} from './auth';
 import * as badges from './badges';
 import {renderClientScript} from './bundle';
+import * as httpUtil from './http';
 import {extractPerspectiveLogs} from './protocol';
 import * as ratings from './ratings';
 import * as render from './render';
@@ -76,11 +77,8 @@ export function generateApiToken(
 }
 
 export function extractDeveloperApiToken(req: http.IncomingMessage): string | undefined {
-  const authHeader = req.headers.authorization;
-  if (typeof authHeader !== 'string') return undefined;
-  const m = /^Bearer\s+(\S+)$/i.exec(authHeader.trim());
-  if (!m?.[1].startsWith(API_TOKEN_PREFIX)) return undefined;
-  return m[1];
+  const token = httpUtil.extractBearerToken(req.headers);
+  return token?.startsWith(API_TOKEN_PREFIX) ? token : undefined;
 }
 
 export function normalizeSha256(raw: string): string | undefined {
@@ -131,13 +129,7 @@ export interface Options {
   onSubmissionChanged?: () => void;
 }
 
-function sendHtml(res: http.ServerResponse, status: number, html: string) {
-  res.writeHead(status, {
-    'Content-Type': 'text/html; charset=utf-8',
-    'Cache-Control': 'private, no-store',
-  });
-  res.end(html);
-}
+const {sendHtml, redirect} = httpUtil;
 
 function sendJson(
   res: http.ServerResponse,
@@ -145,20 +137,7 @@ function sendJson(
   payload: object,
   extraHeaders?: http.OutgoingHttpHeaders
 ) {
-  res.writeHead(status, {
-    'Content-Type': 'application/json; charset=utf-8',
-    'Cache-Control': 'private, no-store',
-    ...extraHeaders,
-  });
-  res.end(JSON.stringify(payload));
-}
-
-function redirect(res: http.ServerResponse, location: string, status = 302) {
-  res.writeHead(status, {
-    Location: location,
-    'Cache-Control': 'private, no-store',
-  });
-  res.end();
+  httpUtil.sendJson(res, status, payload, {headers: extraHeaders});
 }
 
 export interface RankingEta {
@@ -2228,9 +2207,7 @@ export function register(app: polka.Polka, options: Options) {
     sendHtml(res, 200, html);
   };
 
-  app.get('/account', (req, res) => handleGetAccount(req, res, false));
-  app.get('/account.json', (req, res) => handleGetAccount(req, res, true));
-  app.get('/account/index.json', (req, res) => handleGetAccount(req, res, true));
+  httpUtil.registerJsonMirror(app, '/account', handleGetAccount);
 
   const requireAccountSession = (
     req: http.IncomingMessage,
@@ -2250,10 +2227,7 @@ export function register(app: polka.Polka, options: Options) {
   };
 
   app.post('/api/account/token', (req, res) => {
-    if (isCrossSiteRequest(req)) {
-      sendJson(res, 403, {error: 'Cross-site requests are not allowed.'});
-      return;
-    }
+    if (rejectCrossSiteJson(req, res)) return;
     const session = requireAccountSession(req, res, false);
     if (!session) return;
     const now = getNow();
@@ -2268,22 +2242,14 @@ export function register(app: polka.Polka, options: Options) {
   });
 
   app.post('/api/account/token/revoke', (req, res) => {
-    if (isCrossSiteRequest(req)) {
-      sendJson(res, 403, {error: 'Cross-site requests are not allowed.'});
-      return;
-    }
+    if (rejectCrossSiteJson(req, res)) return;
     const session = requireAccountSession(req, res, false);
     if (!session) return;
     db.revokeDeveloperApiToken(session.developer.githubLogin);
     sendJson(res, 200, {ok: true});
   });
 
-  const parsePositiveIntParam = (raw: string | string[] | undefined): number | undefined => {
-    const val = Array.isArray(raw) ? raw[0] : raw;
-    if (!val || !/^\d+$/.test(val)) return undefined;
-    const n = Number(val);
-    return Number.isSafeInteger(n) && n > 0 ? n : undefined;
-  };
+  const {parsePositiveIntParam} = httpUtil;
 
   const parsePositiveIntValue = (raw: unknown): number | undefined => {
     if (typeof raw === 'number') return Number.isSafeInteger(raw) && raw > 0 ? raw : undefined;
@@ -2353,10 +2319,7 @@ export function register(app: polka.Polka, options: Options) {
   });
 
   app.post('/api/account/versions/:id/activate', async (req, res) => {
-    if (isCrossSiteRequest(req)) {
-      sendJson(res, 403, {error: 'Cross-site requests are not allowed.'});
-      return;
-    }
+    if (rejectCrossSiteJson(req, res)) return;
     const session = requireAccountSession(req, res);
     if (!session) return;
     const versionId = parsePositiveIntParam(req.params.id);
@@ -2416,10 +2379,7 @@ export function register(app: polka.Polka, options: Options) {
   });
 
   app.post('/api/account/versions/:id/discard', (req, res) => {
-    if (isCrossSiteRequest(req)) {
-      sendJson(res, 403, {error: 'Cross-site requests are not allowed.'});
-      return;
-    }
+    if (rejectCrossSiteJson(req, res)) return;
     const session = requireAccountSession(req, res);
     if (!session) return;
     const versionId = parsePositiveIntParam(req.params.id);
@@ -2444,10 +2404,7 @@ export function register(app: polka.Polka, options: Options) {
   });
 
   app.post('/api/submissions', async (req, res) => {
-    if (isCrossSiteRequest(req)) {
-      sendJson(res, 403, {error: 'Cross-site requests are not allowed.'});
-      return;
-    }
+    if (rejectCrossSiteJson(req, res)) return;
     const session = requireAccountSession(req, res, true);
     if (!session) return;
     const {developer, agent, viaApiToken} = session;

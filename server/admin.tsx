@@ -47,9 +47,10 @@ import {
   mergeVpsBackupGcs,
 } from './admin/snapshot';
 import * as arena from './arena';
-import {Auth, isAdmin, isCrossSiteRequest} from './auth';
+import {Auth, isAdmin, rejectCrossSiteJson} from './auth';
 import {renderClientScript} from './bundle';
 import type {AgentDiscordMember} from './discord';
+import * as httpUtil from './http';
 import * as matchmaking from './matchmaking';
 import * as ratings from './ratings';
 import * as render from './render';
@@ -136,37 +137,15 @@ const STYLE =
   `${render.AI_PANEL_STYLE}\n${render.LIVE_PANEL_STYLE}\n` +
   fs.readFileSync(util.root('static', 'style', 'admin.css'), 'utf8');
 
-function sendHtml(res: http.ServerResponse, status: number, html: string) {
-  res.writeHead(status, {
-    'Content-Type': 'text/html; charset=utf-8',
-    'Cache-Control': 'private, no-store',
-  });
-  res.end(html);
-}
+const {decodeParam, parsePositiveIntParam, redirect, sendHtml, sendJson} = httpUtil;
 
-function sendJson(res: http.ServerResponse, status: number, payload: unknown) {
-  res.writeHead(status, {
-    'Content-Type': 'application/json; charset=utf-8',
-    'Cache-Control': 'private, no-store',
-  });
-  res.end(JSON.stringify(payload));
-}
-
-function redirect(res: http.ServerResponse, location: string) {
-  res.writeHead(302, {
-    Location: location,
-    'Cache-Control': 'private, no-store',
-  });
-  res.end();
-}
-
-function decodeParam(raw: string | string[] | undefined): string {
-  if (typeof raw !== 'string' || !raw) return '';
-  try {
-    return decodeURIComponent(raw).trim();
-  } catch {
-    return raw.trim();
-  }
+function sendAdminError(res: http.ServerResponse, err: unknown, fallback: string) {
+  const rec = err as {status?: unknown; message?: unknown} | undefined;
+  const msg = typeof rec?.message === 'string' && rec.message ? rec.message : fallback;
+  const status = typeof rec?.status === 'number'
+    ? rec.status
+    : /not found/i.test(msg) ? 404 : 400;
+  sendJson(res, status, {error: msg});
 }
 
 function formatUptime(seconds: number): string {
@@ -3360,10 +3339,7 @@ export function register(app: polka.Polka, options: Options): Handle {
     req: http.IncomingMessage,
     res: http.ServerResponse
   ): string | undefined => {
-    if (isCrossSiteRequest(req)) {
-      sendJson(res, 403, {error: 'Cross-site requests are not allowed.'});
-      return undefined;
-    }
+    if (rejectCrossSiteJson(req, res)) return undefined;
     return requireAdmin(req, res, true);
   };
 
@@ -3394,25 +3370,8 @@ export function register(app: polka.Polka, options: Options): Handle {
     })),
   });
 
-  const parseAdminPagination = (
-    req: http.IncomingMessage,
-    res: http.ServerResponse
-  ): {page: number; limit: number; offset: number} | undefined => {
-    const parsedUrl = new URL(req.url ?? '/', 'http://localhost');
-    const rawPage = parsedUrl.searchParams.get('page');
-    const page = rawPage ? Number(rawPage) : 1;
-    if (!Number.isSafeInteger(page) || page < 1 || page > 100_000) {
-      sendJson(res, 400, {error: 'page must be an integer between 1 and 100000.'});
-      return undefined;
-    }
-    const rawLimit = parsedUrl.searchParams.get('limit');
-    const limit = rawLimit ? Number(rawLimit) : util.TABLE_PAGE_SIZE;
-    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
-      sendJson(res, 400, {error: 'limit must be an integer between 1 and 100.'});
-      return undefined;
-    }
-    return {page, limit, offset: (page - 1) * limit};
-  };
+  const parseAdminPagination = (req: http.IncomingMessage, res: http.ServerResponse) =>
+    httpUtil.parsePagination(req, res);
 
   const handleGetAdmin = async (
     req: http.IncomingMessage,
@@ -3457,9 +3416,7 @@ export function register(app: polka.Polka, options: Options): Handle {
     sendHtml(res, 200, html);
   };
 
-  app.get('/admin', (req, res) => handleGetAdmin(req, res, false));
-  app.get('/admin.json', (req, res) => handleGetAdmin(req, res, true));
-  app.get('/admin/index.json', (req, res) => handleGetAdmin(req, res, true));
+  httpUtil.registerJsonMirror(app, '/admin', handleGetAdmin);
 
   app.get('/api/admin/projects.json', (req, res) => {
     if (!requireAdmin(req, res, true)) return;
@@ -3539,14 +3496,13 @@ export function register(app: polka.Polka, options: Options): Handle {
   app.post('/api/admin/agents/:slug/ladders', async (req, res) => {
     if (!requireAdminMutation(req, res)) return;
     const slug = decodeParam(req.params.slug);
-    let body: Record<string, unknown>;
-    try {
-      const raw = await util.readBody(req, MAX_ADMIN_BODY_BYTES, 'Admin payload too large.');
-      body = (raw.trim() ? JSON.parse(raw) : {}) as Record<string, unknown>;
-    } catch (err: any) {
-      sendJson(res, err?.status ?? 400, {error: err?.message || 'Malformed JSON body.'});
-      return;
-    }
+    const body = await httpUtil.readJsonObject(
+      req,
+      res,
+      MAX_ADMIN_BODY_BYTES,
+      'Admin payload too large.'
+    );
+    if (!body) return;
 
     const now = getNow();
     try {
@@ -3572,29 +3528,21 @@ export function register(app: polka.Polka, options: Options): Handle {
         submissionStatus,
         ladderStatuses,
       });
-    } catch (err: any) {
-      const status = typeof err?.status === 'number'
-        ? err.status
-        : /not found/i.test(String(err?.message)) ? 404 : 400;
-      sendJson(res, status, {error: err?.message || 'Failed updating ladder qualification.'});
+    } catch (err) {
+      sendAdminError(res, err, 'Failed updating ladder qualification.');
     }
   });
 
   app.post('/api/admin/agents/:slug/refund-cooldown', async (req, res) => {
     if (!requireAdminMutation(req, res)) return;
     const slug = decodeParam(req.params.slug);
-    let body: Record<string, unknown>;
-    try {
-      const raw = await util.readBody(req, MAX_ADMIN_BODY_BYTES, 'Admin payload too large.');
-      body = (raw.trim() ? JSON.parse(raw) : {}) as Record<string, unknown>;
-    } catch (err: any) {
-      sendJson(res, err?.status ?? 400, {error: err?.message || 'Invalid JSON body.'});
-      return;
-    }
-    if (!body || typeof body !== 'object' || Array.isArray(body)) {
-      sendJson(res, 400, {error: 'Invalid JSON body.'});
-      return;
-    }
+    const body = await httpUtil.readJsonObject(
+      req,
+      res,
+      MAX_ADMIN_BODY_BYTES,
+      'Admin payload too large.'
+    );
+    if (!body) return;
     let target: db.CooldownRefundTarget | undefined;
     if (body.target !== undefined) {
       if (typeof body.target !== 'string' || !body.target.trim()) {
@@ -3620,23 +3568,21 @@ export function register(app: polka.Polka, options: Options): Handle {
         submissionStatus,
         ladderStatuses,
       });
-    } catch (err: any) {
-      const status = /not found/i.test(String(err?.message)) ? 404 : 400;
-      sendJson(res, status, {error: err?.message || 'Failed refunding cooldown.'});
+    } catch (err) {
+      sendAdminError(res, err, 'Failed refunding cooldown.');
     }
   });
 
   app.post('/api/admin/agents/:slug/smoke-limit', async (req, res) => {
     if (!requireAdminMutation(req, res)) return;
     const slug = decodeParam(req.params.slug);
-    let body: Record<string, unknown>;
-    try {
-      const raw = await util.readBody(req, MAX_ADMIN_BODY_BYTES, 'Admin payload too large.');
-      body = (raw.trim() ? JSON.parse(raw) : {}) as Record<string, unknown>;
-    } catch (err: any) {
-      sendJson(res, err?.status ?? 400, {error: err?.message || 'Malformed JSON body.'});
-      return;
-    }
+    const body = await httpUtil.readJsonObject(
+      req,
+      res,
+      MAX_ADMIN_BODY_BYTES,
+      'Admin payload too large.'
+    );
+    if (!body) return;
     if (typeof body.unlimited !== 'boolean') {
       sendJson(res, 400, {error: 'Expected {unlimited: boolean}.'});
       return;
@@ -3653,20 +3599,10 @@ export function register(app: polka.Polka, options: Options): Handle {
         submissionStatus,
         ladderStatuses,
       });
-    } catch (err: any) {
-      const status = /not found/i.test(String(err?.message)) ? 404 : 400;
-      sendJson(res, status, {
-        error: err?.message || 'Failed updating 3/24h diagnostic limit.',
-      });
+    } catch (err) {
+      sendAdminError(res, err, 'Failed updating 3/24h diagnostic limit.');
     }
   });
-
-  const parsePositiveIntParam = (raw: string | string[] | undefined): number | undefined => {
-    const val = Array.isArray(raw) ? raw[0] : raw;
-    if (!val || !/^\d+$/.test(val)) return undefined;
-    const n = Number(val);
-    return Number.isSafeInteger(n) && n > 0 ? n : undefined;
-  };
 
   const resolveAdminDiagnostic = (
     req: http.IncomingMessage & {params: Record<string, string | string[] | undefined>},
@@ -3767,17 +3703,16 @@ export function register(app: polka.Polka, options: Options): Handle {
     if (!requireAdminMutation(req, res)) return;
     const slug = decodeParam(req.params.slug);
     const version = decodeParam(req.params.version);
-    let reason: string | undefined;
-    try {
-      const raw = await util.readBody(req, MAX_ADMIN_BODY_BYTES, 'Admin payload too large.');
-      const parsed = (raw.trim() ? JSON.parse(raw) : {}) as Record<string, unknown>;
-      if (typeof parsed.reason === 'string' && parsed.reason.trim()) {
-        reason = parsed.reason.trim().slice(0, 500);
-      }
-    } catch (err: any) {
-      sendJson(res, err?.status ?? 400, {error: err?.message || 'Malformed JSON body.'});
-      return;
-    }
+    const body = await httpUtil.readJsonObject(
+      req,
+      res,
+      MAX_ADMIN_BODY_BYTES,
+      'Admin payload too large.'
+    );
+    if (!body) return;
+    const reason = typeof body.reason === 'string' && body.reason.trim()
+      ? body.reason.trim().slice(0, 500)
+      : undefined;
 
     const now = getNow();
     try {
@@ -3797,11 +3732,8 @@ export function register(app: polka.Polka, options: Options): Handle {
       const safe = {...result.version};
       delete safe.authTokenEncoding;
       sendJson(res, 200, {ok: true, version: safe});
-    } catch (err: any) {
-      const status = typeof err?.status === 'number'
-        ? err.status
-        : /not found/i.test(String(err?.message)) ? 404 : 400;
-      sendJson(res, status, {error: err?.message || 'Failed quarantining version.'});
+    } catch (err) {
+      sendAdminError(res, err, 'Failed quarantining version.');
     }
   });
 
@@ -3817,29 +3749,20 @@ export function register(app: polka.Polka, options: Options): Handle {
       const safe = {...updated};
       delete safe.authTokenEncoding;
       sendJson(res, 200, {ok: true, version: safe});
-    } catch (err: any) {
-      const status = typeof err?.status === 'number'
-        ? err.status
-        : /not found/i.test(String(err?.message)) ? 404 : 400;
-      sendJson(res, status, {error: err?.message || 'Failed unquarantining version.'});
+    } catch (err) {
+      sendAdminError(res, err, 'Failed unquarantining version.');
     }
   });
 
   app.post('/api/admin/ladders/weights', async (req, res) => {
     if (!requireAdminMutation(req, res)) return;
-    let body: Record<string, unknown>;
-    try {
-      const raw = await util.readBody(req, MAX_ADMIN_BODY_BYTES, 'Admin payload too large.');
-      const parsed: unknown = raw.trim() ? JSON.parse(raw) : {};
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        sendJson(res, 400, {error: 'Expected JSON object body.'});
-        return;
-      }
-      body = parsed as Record<string, unknown>;
-    } catch (err: any) {
-      sendJson(res, err?.status ?? 400, {error: err?.message || 'Malformed JSON body.'});
-      return;
-    }
+    const body = await httpUtil.readJsonObject(
+      req,
+      res,
+      MAX_ADMIN_BODY_BYTES,
+      'Admin payload too large.'
+    );
+    if (!body) return;
     const now = getNow();
     try {
       if (body.clearAll === true) {
@@ -3864,30 +3787,21 @@ export function register(app: polka.Polka, options: Options): Handle {
       const weights = db.setLadderWeights(patch, now);
       notifyHeartbeat(true);
       sendJson(res, 200, {ok: true, weights});
-    } catch (err: any) {
-      const status = typeof err?.status === 'number'
-        ? err.status
-        : /not found/i.test(String(err?.message)) ? 404 : 400;
-      sendJson(res, status, {error: err?.message || 'Failed updating ladder weights.'});
+    } catch (err) {
+      sendAdminError(res, err, 'Failed updating ladder weights.');
     }
   });
 
   app.post('/api/admin/ladders/:ladderId/agent-weights', async (req, res) => {
     if (!requireAdminMutation(req, res)) return;
     const ladderId = decodeParam(req.params.ladderId);
-    let body: Record<string, unknown>;
-    try {
-      const raw = await util.readBody(req, MAX_ADMIN_BODY_BYTES, 'Admin payload too large.');
-      const parsed: unknown = raw.trim() ? JSON.parse(raw) : {};
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        sendJson(res, 400, {error: 'Expected JSON object body.'});
-        return;
-      }
-      body = parsed as Record<string, unknown>;
-    } catch (err: any) {
-      sendJson(res, err?.status ?? 400, {error: err?.message || 'Malformed JSON body.'});
-      return;
-    }
+    const body = await httpUtil.readJsonObject(
+      req,
+      res,
+      MAX_ADMIN_BODY_BYTES,
+      'Admin payload too large.'
+    );
+    if (!body) return;
     try {
       if (body.clearAll === true) {
         db.clearLadderAgentWeights(ladderId);
@@ -3918,30 +3832,21 @@ export function register(app: polka.Polka, options: Options): Handle {
       const weights = db.setLadderAgentWeights(ladderId, patch);
       notifyHeartbeat(true);
       sendJson(res, 200, {ok: true, ladderId, weights});
-    } catch (err: any) {
-      const status = typeof err?.status === 'number'
-        ? err.status
-        : /not found/i.test(String(err?.message)) ? 404 : 400;
-      sendJson(res, status, {error: err?.message || 'Failed updating entrant weights.'});
+    } catch (err) {
+      sendAdminError(res, err, 'Failed updating entrant weights.');
     }
   });
 
   app.post('/api/admin/ladders/:ladderId/status', async (req, res) => {
     if (!requireAdminMutation(req, res)) return;
     const ladderId = decodeParam(req.params.ladderId);
-    let body: Record<string, unknown>;
-    try {
-      const raw = await util.readBody(req, MAX_ADMIN_BODY_BYTES, 'Admin payload too large.');
-      const parsed: unknown = raw.trim() ? JSON.parse(raw) : {};
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        sendJson(res, 400, {error: 'Expected JSON object body.'});
-        return;
-      }
-      body = parsed as Record<string, unknown>;
-    } catch (err: any) {
-      sendJson(res, err?.status ?? 400, {error: err?.message || 'Malformed JSON body.'});
-      return;
-    }
+    const body = await httpUtil.readJsonObject(
+      req,
+      res,
+      MAX_ADMIN_BODY_BYTES,
+      'Admin payload too large.'
+    );
+    if (!body) return;
     const statusVal = body.status;
     if (statusVal !== 'active' && statusVal !== 'settling' && statusVal !== 'archived') {
       sendJson(res, 400, {error: 'Expected {status: "active" | "settling" | "archived"}.'});

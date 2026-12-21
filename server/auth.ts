@@ -7,6 +7,8 @@ import * as db from '../db';
 import {accountContext, header, renderErrorPage, renderer} from '../static/build';
 import {escapeHtml} from '../static/util';
 
+import * as httpUtil from './http';
+
 export const SESSION_COOKIE = 'pkmn_session';
 export const STATE_COOKIE = 'pkmn_oauth_state';
 export const SESSION_TTL_SECONDS = 30 * 24 * 60 * 60;
@@ -168,12 +170,18 @@ export function sanitizeReturnTo(raw: unknown, fallback = '/'): string {
 // `/chat/logs/` via `/chat/logs/token`) or all browser `pkmn_session` cookies (browsers can send
 // duplicate cookies when host-only and `Domain=.pkmn.ai` cookies coexist).
 export function extractSessionTokens(headers: http.IncomingHttpHeaders): string[] {
-  const auth = headers.authorization;
-  if (typeof auth === 'string') {
-    const m = /^Bearer\s+(\S+)$/i.exec(auth.trim());
-    if (m) return [m[1]];
-  }
+  const bearer = httpUtil.extractBearerToken(headers);
+  if (bearer) return [bearer];
   return parseCookieValues(headers.cookie, SESSION_COOKIE);
+}
+
+export function rejectCrossSiteJson(
+  req: http.IncomingMessage,
+  res: http.ServerResponse
+): boolean {
+  if (!isCrossSiteRequest(req)) return false;
+  httpUtil.sendJson(res, 403, {error: 'Cross-site requests are not allowed.'});
+  return true;
 }
 
 export function isLoopbackAddress(remoteAddress: string | undefined): boolean {
@@ -214,29 +222,10 @@ function sendHtml(
   html: string,
   cookies?: string[]
 ) {
-  const headers: http.OutgoingHttpHeaders = {
-    'Content-Type': 'text/html; charset=utf-8',
-    'Cache-Control': 'private, no-store',
-  };
-  if (cookies?.length) headers['Set-Cookie'] = cookies;
-  res.writeHead(status, headers);
-  res.end(html);
+  httpUtil.sendHtml(res, status, html, {cookies});
 }
 
-function redirect(
-  res: http.ServerResponse,
-  location: string,
-  status = 302,
-  cookies?: string[]
-) {
-  const headers: http.OutgoingHttpHeaders = {
-    Location: location,
-    'Cache-Control': 'private, no-store',
-  };
-  if (cookies?.length) headers['Set-Cookie'] = cookies;
-  res.writeHead(status, headers);
-  res.end();
-}
+const {redirect} = httpUtil;
 
 function inferOrigin(req: http.IncomingMessage): string {
   if (process.env.NODE_ENV === 'production') {
@@ -756,22 +745,14 @@ export class Auth {
       }
       const ghLogin = this.getGitHubUser(req);
       if (!ghLogin || !this.isAuthorizedGitHub(ghLogin)) {
-        res.writeHead(401, {
-          'Content-Type': 'application/json; charset=utf-8',
-          'Cache-Control': 'private, no-store',
-        });
-        res.end(JSON.stringify({error: 'Unauthorized'}));
+        httpUtil.sendJson(res, 401, {error: 'Unauthorized'});
         return;
       }
 
       this.db?.unlinkDeveloperDiscord(ghLogin);
 
       if (req.headers.accept?.includes('application/json')) {
-        res.writeHead(200, {
-          'Content-Type': 'application/json; charset=utf-8',
-          'Cache-Control': 'private, no-store',
-        });
-        res.end(JSON.stringify({ok: true}));
+        httpUtil.sendJson(res, 200, {ok: true});
         return;
       }
       redirect(res, '/account/', 303);

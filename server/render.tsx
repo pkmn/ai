@@ -26,6 +26,7 @@ import {getDex, hashTeam} from '../teams';
 import * as arena from './arena';
 import * as badges from './badges';
 import {renderClientScript} from './bundle';
+import * as httpUtil from './http';
 import * as matchmaking from './matchmaking';
 import * as profile from './profile';
 import type * as ratings from './ratings';
@@ -2572,67 +2573,17 @@ export function register(app: polka.Polka, options: Options) {
     };
   };
 
-  const sendWithEtag = (
-    req: http.IncomingMessage,
-    res: http.ServerResponse,
-    opts: {
-      body: string | Buffer;
-      contentType: string;
-      cacheControl?: string;
-      csp?: string;
-      etag?: string;
-    }
-  ) => {
-    const body = Buffer.isBuffer(opts.body) ? opts.body : Buffer.from(opts.body, 'utf8');
-    const etag = opts.etag ?? `"${crypto.createHash('sha1').update(body).digest('hex')}"`;
-    const isHtml = opts.contentType.startsWith('text/html');
-    const defaultCacheControl = isHtml && build.accountContext.getStore()?.authenticated
-      ? 'private, no-cache'
-      : 'no-cache';
-    res.setHeader('Cache-Control', opts.cacheControl ?? defaultCacheControl);
-    if (isHtml) res.setHeader('Vary', 'Cookie');
-    res.setHeader('ETag', etag);
-    if (opts.contentType.startsWith('image/svg+xml')) {
-      res.setHeader(
-        'Content-Security-Policy',
-        opts.csp ?? "default-src 'none'; style-src 'unsafe-inline'; sandbox"
-      );
-      res.setHeader('X-Content-Type-Options', 'nosniff');
-    } else if (opts.contentType.startsWith('image/')) {
-      res.setHeader('X-Content-Type-Options', 'nosniff');
-    }
-    if (util.matchesIfNoneMatch(req.headers['if-none-match'], etag)) {
-      res.statusCode = 304;
-      res.end();
-      return;
-    }
-    res.statusCode = 200;
-    res.setHeader('Content-Type', opts.contentType);
-    res.end(body);
-  };
+  const {sendWithEtag} = httpUtil;
 
   const sendJsonNotFound = (res: http.ServerResponse, message = 'Not found.') => {
-    res.statusCode = 404;
-    res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    res.setHeader('Cache-Control', 'no-store');
-    res.end(JSON.stringify({error: message}));
+    httpUtil.sendJson(res, 404, {error: message}, {cacheControl: 'no-store'});
   };
 
   const sendHtmlNotFound = (res: http.ServerResponse) => {
-    res.statusCode = 404;
-    res.setHeader('Content-Type', 'text/html; charset=utf-8');
-    res.setHeader('Cache-Control', 'private, no-store');
-    res.end(build.renderErrorPage(404, db.getRunningTournament()));
+    httpUtil.sendErrorHtml(res, 404, db.getRunningTournament());
   };
 
-  const paramStr = (val: string | string[] | undefined): string => {
-    const rawVal = typeof val === 'string' ? val : '';
-    try {
-      return decodeURIComponent(rawVal).trim();
-    } catch {
-      return rawVal.trim();
-    }
-  };
+  const paramStr = httpUtil.decodeParam;
 
   for (const prefix of HUB_REDIRECT_ALIASES) {
     app.get(prefix, (_req, res) => {
@@ -2718,9 +2669,7 @@ export function register(app: polka.Polka, options: Options) {
     });
   });
 
-  app.get('/arena', (req, res) => handleArenaHub(req, res, false));
-  app.get('/arena.json', (req, res) => handleArenaHub(req, res, true));
-  app.get('/arena/index.json', (req, res) => handleArenaHub(req, res, true));
+  httpUtil.registerJsonMirror(app, '/arena', handleArenaHub);
 
   const handleBattles = (req: http.IncomingMessage, res: http.ServerResponse, asJson: boolean) => {
     const nowSec = getNowSec();
@@ -2752,9 +2701,7 @@ export function register(app: polka.Polka, options: Options) {
     });
   };
 
-  app.get('/arena/battles', (req, res) => handleBattles(req, res, false));
-  app.get('/arena/battles.json', (req, res) => handleBattles(req, res, true));
-  app.get('/arena/battles/index.json', (req, res) => handleBattles(req, res, true));
+  httpUtil.registerJsonMirror(app, '/arena/battles', handleBattles);
 
   const handleStats = (req: http.IncomingMessage, res: http.ServerResponse, asJson: boolean) => {
     const nowSec = getNowSec();
@@ -2785,9 +2732,7 @@ export function register(app: polka.Polka, options: Options) {
     });
   };
 
-  app.get('/arena/stats', (req, res) => handleStats(req, res, false));
-  app.get('/arena/stats.json', (req, res) => handleStats(req, res, true));
-  app.get('/arena/stats/index.json', (req, res) => handleStats(req, res, true));
+  httpUtil.registerJsonMirror(app, '/arena/stats', handleStats);
 
   app.get('/arena/ladders/:id/teams.json', (req, res) => {
     const id = paramStr(req.params.id);

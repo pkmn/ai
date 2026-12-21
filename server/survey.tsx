@@ -8,9 +8,10 @@ import {header, injectLiveBanner, renderErrorPage, renderer} from '../static/bui
 import * as surveyUi from '../static/ui/survey';
 import * as util from '../static/util';
 
-import {Auth, isAdmin, isCrossSiteRequest} from './auth';
+import {Auth, isAdmin, rejectCrossSiteJson} from './auth';
 import {renderClientScript} from './bundle';
 import * as discord from './discord';
+import * as httpUtil from './http';
 
 const SURVEY_STYLE = fs.readFileSync(util.root('static', 'style', 'survey.css'), 'utf8');
 const MAX_BODY_BYTES = 32 * 1024;
@@ -383,21 +384,11 @@ function effectiveFormPicks(
 }
 
 function sendJson(res: http.ServerResponse, status: number, payload: unknown) {
-  res.writeHead(status, {
-    'Content-Type': 'application/json; charset=utf-8',
-    'Cache-Control': 'private, no-store',
-    Vary: 'Cookie',
-  });
-  res.end(JSON.stringify(payload));
+  httpUtil.sendJson(res, status, payload, {vary: 'Cookie'});
 }
 
 function sendHtml(res: http.ServerResponse, status: number, html: string) {
-  res.writeHead(status, {
-    'Content-Type': 'text/html; charset=utf-8',
-    'Cache-Control': 'private, no-store',
-    Vary: 'Cookie',
-  });
-  res.end(html);
+  httpUtil.sendHtml(res, status, html, {vary: 'Cookie'});
 }
 
 function renderFormatNameNode(fmt: Format) {
@@ -902,10 +893,7 @@ export function register(app: polka.Polka, options: Options) {
   app.get('/arena/survey/index.json', (req, res) => handleGetSurvey(req, res, true));
 
   app.post('/api/survey', async (req, res) => {
-    if (isCrossSiteRequest(req)) {
-      sendJson(res, 403, {error: 'Cross-site requests are not allowed.'});
-      return;
-    }
+    if (rejectCrossSiteJson(req, res)) return;
     const authStatus = authInstance.verifyDiscordAuth(req);
     if (authStatus === 'unauthenticated') {
       sendJson(res, 401, {error: 'Discord login required.'});
