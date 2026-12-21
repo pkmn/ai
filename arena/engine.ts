@@ -1099,3 +1099,66 @@ export function classifySmokeGame(
   }
   return {kind: 'ok'};
 }
+
+export interface ShowdownRequestLike {
+  wait?: boolean;
+  teamPreview?: boolean;
+  active?: Array<{
+    moves?: Array<{disabled?: boolean | string}>;
+    trapped?: boolean;
+    maybeTrapped?: boolean;
+    canMegaEvo?: boolean;
+    canMegaEvoX?: boolean;
+    canMegaEvoY?: boolean;
+    canUltraBurst?: boolean;
+    canZMove?: Array<unknown> | null;
+    canDynamax?: boolean;
+    canTerastallize?: string;
+  } | null>;
+  forceSwitch?: boolean[];
+  side?: {
+    pokemon?: Array<{active?: boolean; condition?: string}>;
+  };
+}
+
+// Counts approximate legal actions in a `@pkmn/sim` battle request for archived decision logs.
+export function countLegalChoices(req: ShowdownRequestLike): number | undefined {
+  if (req.teamPreview) return undefined;
+  const party = Array.isArray(req.side?.pokemon) ? req.side.pokemon : [];
+  const aliveBench = party.filter(
+    p => !p.active && typeof p.condition === 'string' && !p.condition.endsWith(' fnt')
+  ).length;
+  if (Array.isArray(req.forceSwitch)) {
+    const needed = req.forceSwitch.filter(Boolean).length;
+    if (needed === 0) return undefined;
+    return Math.max(1, aliveBench);
+  }
+  if (Array.isArray(req.active) && req.active.length > 0) {
+    let total = 1;
+    let counted = false;
+    for (const slot of req.active) {
+      if (!slot) continue;
+      const moves = Array.isArray(slot.moves)
+        ? slot.moves.filter(m => !m.disabled).length
+        : 0;
+      const hasGimmick = Boolean(
+        slot.canMegaEvo ||
+        slot.canMegaEvoX ||
+        slot.canMegaEvoY ||
+        slot.canUltraBurst ||
+        slot.canDynamax ||
+        slot.canTerastallize
+      );
+      const zMoves = Array.isArray(slot.canZMove) ? slot.canZMove.filter(Boolean).length : 0;
+      const moveChoices = moves * (hasGimmick ? 2 : 1) + zMoves;
+      // Intentionally ignore `maybeTrapped`: unconfirmed trapping abilities (e.g. Magnet Pull,
+      // Arena Trap) still permit switch attempts until Showdown refuses one and sets `trapped`.
+      const switches = slot.trapped ? 0 : aliveBench;
+      const slotChoices = Math.max(1, moveChoices + switches);
+      total *= slotChoices;
+      counted = true;
+    }
+    return counted ? total : undefined;
+  }
+  return undefined;
+}

@@ -22,6 +22,7 @@ import * as simOps from '../server/sim-ops';
 import {toID} from '../static/util';
 import * as teams from '../teams';
 
+import * as diag from './diagnostics';
 import * as engine from './engine';
 import * as oci from './oci';
 import * as packages from './packages';
@@ -1811,7 +1812,7 @@ export class Coordinator {
   }
 
   private notifyAlert(alert: arena.StaffAlertPayload) {
-    Promise.resolve(this.client.sendAlert?.(alert)).catch(() => undefined);
+    diag.sendAlertBestEffort(this.client, alert);
   }
 
   private resolveEntrantSpec(mounted: MountedEntrant): AgentSpec {
@@ -2011,9 +2012,7 @@ export class Coordinator {
             });
           };
 
-          const isRandom =
-            meta?.team === 'random' ||
-            (meta?.team === undefined && toID(format).includes('random'));
+          const isRandom = diag.isRandomTeamMode(format, meta?.team);
           const sendUtm = engine.shouldSendUtm(isRandom, sub.agentSlug, sub.version);
           const p1SmokeSpec: AgentSpec = {
             ...candidateSpec,
@@ -2148,18 +2147,16 @@ export class Coordinator {
   }
 
   private async reportSubmissionStatus(payload: arena.SubmissionStatusPayload): Promise<void> {
-    try {
-      await this.client.reportSubmissionStatus(payload);
-    } catch (err) {
-      const status = (err as {status?: unknown} | undefined)?.status;
-      if (status === 413 && payload.diagnostics?.length) {
-        const stripped = {...payload};
+    await diag.with413StrippedRetry(
+      p => this.client.reportSubmissionStatus(p),
+      payload,
+      p => {
+        if (!p.diagnostics?.length) return undefined;
+        const stripped = {...p};
         delete stripped.diagnostics;
-        await this.client.reportSubmissionStatus(stripped);
-        return;
+        return stripped;
       }
-      throw err;
-    }
+    );
   }
 
   private samplePairForGame(
@@ -2187,55 +2184,42 @@ export class Coordinator {
     tournamentId: string,
     payload: arena.TournamentGameCompletePayload
   ): Promise<arena.TournamentGameCompleteResponse> {
-    let lastErr: unknown;
     let currentPayload = payload;
-    for (let attempt = 0; attempt < 4; attempt++) {
-      try {
-        return await this.client.completeTournamentGame(tournamentId, currentPayload);
-      } catch (err) {
-        lastErr = err;
-        const status = (err as {status?: unknown} | undefined)?.status;
-        if (status === 413 && currentPayload.logs !== undefined) {
-          // Retry once with oversized replay logs stripped so authoritative match standings are
-          // never lost when a long Best-of-N series exceeds a server or proxy payload cap.
-          currentPayload = {...currentPayload, logs: undefined};
-          continue;
+    return diag.withControlPlaneRetry(
+      () => diag.with413StrippedRetry(
+        p => this.client.completeTournamentGame(tournamentId, p),
+        currentPayload,
+        p => {
+          if (p.logs === undefined) return undefined;
+          currentPayload = {...p, logs: undefined};
+          return currentPayload;
         }
-        if (status === 400 || status === 404 || status === 413 || status === 422) {
-          throw err;
-        }
-        await new Promise(r => setTimeout(r, 250 * 2 ** attempt));
-      }
-    }
-    throw lastErr;
+      ),
+      {isFatalStatus: s => s === 400 || s === 404 || s === 413 || s === 422}
+    );
   }
 
   async completeTournamentWithRetry(tournamentId: string): Promise<void> {
-    let lastErr: unknown;
-    for (let attempt = 0; attempt < 4; attempt++) {
-      try {
-        await this.client.sendTournamentBroadcast(tournamentId, {
+    try {
+      await diag.withControlPlaneRetry(
+        () => this.client.sendTournamentBroadcast(tournamentId, {
           off: true,
           tournamentStatus: 'completed',
-        });
-        return;
-      } catch (err) {
-        lastErr = err;
-        const status = (err as {status?: unknown} | undefined)?.status;
-        if (status === 400 || status === 404 || status === 422) {
-          throw err;
-        }
-        if (attempt < 3) {
-          await new Promise(r => setTimeout(r, 250 * 2 ** attempt));
-        }
+        })
+      );
+      return;
+    } catch (err) {
+      const status = diag.getHttpErrorStatus(err);
+      if (status === 400 || status === 404 || status === 422) {
+        throw err;
       }
+      this.notifyAlert({
+        key: `tourney-complete-${tournamentId}`,
+        message: `Failed to mark tournament '${tournamentId}' completed`,
+        detail: err instanceof Error ? err.message : String(err),
+      });
+      throw err;
     }
-    this.notifyAlert({
-      key: `tourney-complete-${tournamentId}`,
-      message: `Failed to mark tournament '${tournamentId}' completed`,
-      detail: lastErr instanceof Error ? lastErr.message : String(lastErr),
-    });
-    throw lastErr;
   }
 
   async runTournament(
@@ -2442,9 +2426,7 @@ export class Coordinator {
           }).catch(() => undefined);
         };
 
-        const isRandom =
-          tourney.team === 'random' ||
-          (tourney.team === undefined && toID(tourney.format).includes('random'));
+        const isRandom = diag.isRandomTeamMode(tourney.format, tourney.team);
         const game = new ConcurrentGame({
           format: matchFormat,
           version: tourney.version,

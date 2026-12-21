@@ -151,67 +151,7 @@ export function computeEffectiveGpuPercent(
   return percent > 0 ? percent : undefined;
 }
 
-interface ShowdownRequestLike {
-  teamPreview?: boolean;
-  active?: Array<{
-    moves?: Array<{disabled?: boolean | string}>;
-    trapped?: boolean;
-    maybeTrapped?: boolean;
-    canMegaEvo?: boolean;
-    canMegaEvoX?: boolean;
-    canMegaEvoY?: boolean;
-    canUltraBurst?: boolean;
-    canZMove?: Array<unknown> | null;
-    canDynamax?: boolean;
-    canTerastallize?: string;
-  } | null>;
-  forceSwitch?: boolean[];
-  side?: {
-    pokemon?: Array<{active?: boolean; condition?: string}>;
-  };
-}
-
-// Counts approximate legal actions in a `@pkmn/sim` battle request for archived decision logs.
-export function countLegalChoices(req: ShowdownRequestLike): number | undefined {
-  if (req.teamPreview) return undefined;
-  const party = Array.isArray(req.side?.pokemon) ? req.side.pokemon : [];
-  const aliveBench = party.filter(
-    p => !p.active && typeof p.condition === 'string' && !p.condition.endsWith(' fnt')
-  ).length;
-  if (Array.isArray(req.forceSwitch)) {
-    const needed = req.forceSwitch.filter(Boolean).length;
-    if (needed === 0) return undefined;
-    return Math.max(1, aliveBench);
-  }
-  if (Array.isArray(req.active) && req.active.length > 0) {
-    let total = 1;
-    let counted = false;
-    for (const slot of req.active) {
-      if (!slot) continue;
-      const moves = Array.isArray(slot.moves)
-        ? slot.moves.filter(m => !m.disabled).length
-        : 0;
-      const hasGimmick = Boolean(
-        slot.canMegaEvo ||
-        slot.canMegaEvoX ||
-        slot.canMegaEvoY ||
-        slot.canUltraBurst ||
-        slot.canDynamax ||
-        slot.canTerastallize
-      );
-      const zMoves = Array.isArray(slot.canZMove) ? slot.canZMove.filter(Boolean).length : 0;
-      const moveChoices = moves * (hasGimmick ? 2 : 1) + zMoves;
-      // Intentionally ignore `maybeTrapped`: unconfirmed trapping abilities (e.g. Magnet Pull,
-      // Arena Trap) still permit switch attempts until Showdown refuses one and sets `trapped`.
-      const switches = slot.trapped ? 0 : aliveBench;
-      const slotChoices = Math.max(1, moveChoices + switches);
-      total *= slotChoices;
-      counted = true;
-    }
-    return counted ? total : undefined;
-  }
-  return undefined;
-}
+export const countLegalChoices = engine.countLegalChoices;
 
 export class TimeSlicedArenaGame {
   private readonly version: string;
@@ -575,43 +515,32 @@ export class TimeSlicedArenaGame {
     });
   }
 
+  private readStateMetric(
+    prefix: string,
+    player: SandboxedPlayer,
+    minValue: number
+  ): number | undefined {
+    if (this.devMode) return undefined;
+    const stateFile = `/opt/arena/state/${prefix}_${player.slot}`;
+    try {
+      if (fs.existsSync(stateFile)) {
+        const val = Number(fs.readFileSync(stateFile, 'utf8').trim());
+        if (Number.isFinite(val) && val >= minValue) return Math.round(val);
+      }
+    } catch {}
+    return undefined;
+  }
+
   private readPeakRam(player: SandboxedPlayer): number {
-    if (!this.devMode) {
-      const stateFile = `/opt/arena/state/peak_ram_${player.slot}`;
-      try {
-        if (fs.existsSync(stateFile)) {
-          const val = Number(fs.readFileSync(stateFile, 'utf8').trim());
-          if (Number.isFinite(val) && val > 0) return Math.round(val);
-        }
-      } catch {}
-    }
-    return 64;
+    return this.readStateMetric('peak_ram', player, 1) ?? 64;
   }
 
   private readCpuMillis(player: SandboxedPlayer): number | undefined {
-    if (!this.devMode) {
-      const stateFile = `/opt/arena/state/cpu_millis_${player.slot}`;
-      try {
-        if (fs.existsSync(stateFile)) {
-          const val = Number(fs.readFileSync(stateFile, 'utf8').trim());
-          if (Number.isFinite(val) && val >= 0) return Math.round(val);
-        }
-      } catch {}
-    }
-    return undefined;
+    return this.readStateMetric('cpu_millis', player, 0);
   }
 
   private readGpuMillis(player: SandboxedPlayer): number | undefined {
-    if (!this.devMode) {
-      const stateFile = `/opt/arena/state/gpu_millis_${player.slot}`;
-      try {
-        if (fs.existsSync(stateFile)) {
-          const val = Number(fs.readFileSync(stateFile, 'utf8').trim());
-          if (Number.isFinite(val) && val >= 0) return Math.round(val);
-        }
-      } catch {}
-    }
-    return undefined;
+    return this.readStateMetric('gpu_millis', player, 0);
   }
 
   private readLineWithTimeout(
@@ -749,23 +678,17 @@ export class TimeSlicedArenaGame {
         remainingBudgetMillis = this.readyGraceMillis - elapsedMillis;
 
         if (timedOut) {
-          this.ended = true;
-          this.winner = player.slot === 'p1' ? 'p2' : 'p1';
-          this.endReason = 'timeout';
+          this.forceLose(player.slot, 'timeout');
           return false;
         }
         if (line === undefined) {
-          this.ended = true;
-          this.winner = player.slot === 'p1' ? 'p2' : 'p1';
-          this.endReason = player.lifecycle.exitCode === 137 ? 'oom' : 'crash';
+          this.forceLose(player.slot, player.lifecycle.exitCode === 137 ? 'oom' : 'crash');
           return false;
         }
 
         linesRead++;
         if (linesRead > engine.MAX_LINES_PER_DECISION) {
-          this.ended = true;
-          this.winner = player.slot === 'p1' ? 'p2' : 'p1';
-          this.endReason = 'crash';
+          this.forceLose(player.slot, 'crash');
           return false;
         }
 
@@ -778,9 +701,7 @@ export class TimeSlicedArenaGame {
           return !this.ended;
         }
         if (remainingBudgetMillis <= 0) {
-          this.ended = true;
-          this.winner = player.slot === 'p1' ? 'p2' : 'p1';
-          this.endReason = 'timeout';
+          this.forceLose(player.slot, 'timeout');
           return false;
         }
       }
@@ -802,7 +723,7 @@ export class TimeSlicedArenaGame {
   ): Promise<boolean> {
     if (!player.io.pendingRequestJson || this.ended) return false;
 
-    const req = JSON.parse(player.io.pendingRequestJson) as ShowdownRequestLike;
+    const req = JSON.parse(player.io.pendingRequestJson) as engine.ShowdownRequestLike;
     player.io.pendingRequestJson = undefined;
     const legalChoices = countLegalChoices(req);
 
@@ -1197,20 +1118,7 @@ export class TimeSlicedArenaGame {
     return computeEffectiveGpuPercent(this.readGpuMillis(player), this.activeWallMillis(player));
   }
 
-  private buildTurnSlotInfo(
-    player: SandboxedPlayer | undefined,
-    sideIdx: 0 | 1
-  ): TurnSlotInfo {
-    if (!player) {
-      return {
-        bankSeconds: Math.max(0, Math.round(this.timers.startingBankMillis / 1000)),
-        ram: 64,
-        initMillis: 0,
-        lastTurnMillis: 0,
-        meanTurnMillis: 0,
-      };
-    }
-    const slot = sideIdx === 0 ? 'p1' : 'p2';
+  private buildSlotTelemetry(player: SandboxedPlayer, slot: PlayerSlot) {
     const pokemon = this.battle?.getPokemon(slot);
     const info = this.liveInfo
       ? this.infoCoalescer.getLive(slot)
@@ -1239,6 +1147,22 @@ export class TimeSlicedArenaGame {
     };
   }
 
+  private buildTurnSlotInfo(
+    player: SandboxedPlayer | undefined,
+    sideIdx: 0 | 1
+  ): TurnSlotInfo {
+    if (!player) {
+      return {
+        bankSeconds: Math.max(0, Math.round(this.timers.startingBankMillis / 1000)),
+        ram: 64,
+        initMillis: 0,
+        lastTurnMillis: 0,
+        meanTurnMillis: 0,
+      };
+    }
+    return this.buildSlotTelemetry(player, sideIdx === 0 ? 'p1' : 'p2');
+  }
+
   private buildPlayerGameResult(
     player: SandboxedPlayer | undefined,
     sideIdx: 0 | 1
@@ -1255,32 +1179,11 @@ export class TimeSlicedArenaGame {
         errors: engine.emptyProtocolErrorCounts(),
       };
     }
-    const pokemon = this.battle?.getPokemon(slot);
-    const info = this.liveInfo
-      ? this.infoCoalescer.getLive(slot)
-      : this.infoCoalescer.getCommittedLatest(slot);
-    const teamPreviewMillis = player.telemetry.teamPreviewCount > 0
-      ? Math.round(player.telemetry.totalTeamPreviewMillis / player.telemetry.teamPreviewCount)
-      : undefined;
-    const cpuCores = this.computeCpuCores(player);
-    const gpuPercent = this.computeGpuPercent(player);
+    const {ram, ...telemetry} = this.buildSlotTelemetry(player, slot);
     const stderr = player.io.stderrBuf.format();
     return {
-      bankSeconds: Math.max(
-        0,
-        Math.round(Math.min(player.turn.bankMillis, this.timers.startingBankMillis) / 1000)
-      ),
-      peakRam: this.readPeakRam(player),
-      ...(cpuCores !== undefined ? {cpuCores} : {}),
-      ...(gpuPercent !== undefined ? {gpuPercent} : {}),
-      initMillis: Math.round(player.telemetry.initMillis),
-      ...(teamPreviewMillis !== undefined ? {teamPreviewMillis} : {}),
-      meanTurnMillis: player.telemetry.turnDecisionCount > 0
-        ? Math.round(player.telemetry.totalTurnDecisionMillis / player.telemetry.turnDecisionCount)
-        : 0,
-      lastTurnMillis: Math.round(player.telemetry.lastDecisionMillis),
-      ...(pokemon !== undefined ? {pokemon} : {}),
-      ...(info !== undefined ? {info} : {}),
+      ...telemetry,
+      peakRam: ram,
       infoCompliance: this.infoCoalescer.getCompliance(slot),
       errors: {...player.errors},
       ...(player.lifecycle.exitCode !== undefined ? {exitCode: player.lifecycle.exitCode} : {}),

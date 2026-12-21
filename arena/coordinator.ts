@@ -23,6 +23,7 @@ import {formatUtcDate, toID, writeFileAtomic} from '../static/util';
 import * as arbiter from './arbiter';
 import * as archive from './archive';
 import * as db from './db';
+import * as diag from './diagnostics';
 import * as engine from './engine';
 import * as packages from './packages';
 
@@ -297,17 +298,12 @@ function isPlayerFault(result: arbiter.ArenaGameResult, slot: 'p1' | 'p2'): bool
     (slot === 'p2' && result.winner === 'p1');
 }
 
-function getHttpErrorStatus(err: unknown): number | undefined {
-  const status = (err as {status?: unknown} | undefined)?.status;
-  return typeof status === 'number' ? status : undefined;
-}
-
 // Only drop outbox payloads on definitive schema/duplicate rejections (`400`, `409`, `422`).
 // Auth/tunnel/proxy errors (`401`, `403`, `404`), timeouts (`408`), rate limits (`429`), and 5xx
 // errors remain queued so transient Nginx reloads, Cloudflare Tunnel flaps, or secret rotations
 // never lose completed matches or smoke-test reports.
 function isPermanentClientError(err: unknown): boolean {
-  const status = getHttpErrorStatus(err);
+  const status = diag.getHttpErrorStatus(err);
   return status === 400 || status === 409 || status === 422;
 }
 
@@ -633,7 +629,7 @@ export class Coordinator {
   }
 
   private notifyAlert(alert: arena.StaffAlertPayload) {
-    Promise.resolve(this.client.sendAlert?.(alert)).catch(() => undefined);
+    diag.sendAlertBestEffort(this.client, alert);
   }
 
   private resolveLaunchSpec(mode: db.ExecutionMode, target: string): arbiter.AgentLaunchSpec {
@@ -647,36 +643,24 @@ export class Coordinator {
   }
 
   private async sendMatchComplete(payload: arena.MatchCompletePayload): Promise<void> {
-    try {
-      await this.client.completeMatch(payload);
-    } catch (err) {
-      // If oversized replay logs hit `413 Payload Too Large`, retry once with logs stripped so the
-      // authoritative match rating result is still recorded.
-      if (
-        getHttpErrorStatus(err) === 413 &&
-        (payload.game1Log !== undefined || payload.game2Log !== undefined)
-      ) {
-        await this.client.completeMatch({match: payload.match});
-        return;
-      }
-      throw err;
-    }
+    await diag.with413StrippedRetry(
+      p => this.client.completeMatch(p),
+      payload,
+      p => (p.game1Log !== undefined || p.game2Log !== undefined ? {match: p.match} : undefined)
+    );
   }
 
   private async sendSubmissionStatus(payload: arena.SubmissionStatusPayload): Promise<void> {
-    try {
-      await this.client.reportSubmissionStatus(payload);
-    } catch (err) {
-      // If oversized diagnostic logs/stderr hit `413 Payload Too Large`, retry once with
-      // `diagnostics` stripped so the authoritative submission status never deadlocks the outbox.
-      if (getHttpErrorStatus(err) === 413 && payload.diagnostics?.length) {
-        const stripped = {...payload};
+    await diag.with413StrippedRetry(
+      p => this.client.reportSubmissionStatus(p),
+      payload,
+      p => {
+        if (!p.diagnostics?.length) return undefined;
+        const stripped = {...p};
         delete stripped.diagnostics;
-        await this.client.reportSubmissionStatus(stripped);
-        return;
+        return stripped;
       }
-      throw err;
-    }
+    );
   }
 
   async flushOutbox(): Promise<number> {
@@ -1141,44 +1125,48 @@ export class Coordinator {
     return processed;
   }
 
-  private async reportSubmissionOrOutbox(payload: arena.SubmissionStatusPayload): Promise<boolean> {
+  private async deliverOrOutbox<T extends db.OutboxPayload>(
+    endpoint: 'submission-status' | 'match-complete',
+    payload: T,
+    send: (p: T) => Promise<void>,
+    rejectLabel: string
+  ): Promise<boolean> {
     if (this.stateDb.listOutbox(1).length > 0) {
       await this.flushOutbox();
       if (this.stateDb.listOutbox(1).length > 0) {
-        this.stateDb.enqueueOutbox('submission-status', payload);
+        this.stateDb.enqueueOutbox(endpoint, payload);
         return false;
       }
     }
     try {
-      await this.sendSubmissionStatus(payload);
+      await send(payload);
       return true;
     } catch (err) {
       if (isPermanentClientError(err)) {
-        console.error('Submission status permanently rejected by server:', err);
+        console.error(`${rejectLabel} permanently rejected by server:`, err);
         return false;
       }
-      this.stateDb.enqueueOutbox('submission-status', payload);
+      this.stateDb.enqueueOutbox(endpoint, payload);
       return false;
     }
   }
 
+  private reportSubmissionOrOutbox(payload: arena.SubmissionStatusPayload): Promise<boolean> {
+    return this.deliverOrOutbox(
+      'submission-status',
+      payload,
+      p => this.sendSubmissionStatus(p),
+      'Submission status'
+    );
+  }
+
   private async completeMatchOrOutbox(payload: arena.MatchCompletePayload): Promise<void> {
-    if (this.stateDb.listOutbox(1).length > 0) {
-      await this.flushOutbox();
-      if (this.stateDb.listOutbox(1).length > 0) {
-        this.stateDb.enqueueOutbox('match-complete', payload);
-        return;
-      }
-    }
-    try {
-      await this.sendMatchComplete(payload);
-    } catch (err) {
-      if (isPermanentClientError(err)) {
-        console.error('Match completion permanently rejected by server:', err);
-        return;
-      }
-      this.stateDb.enqueueOutbox('match-complete', payload);
-    }
+    await this.deliverOrOutbox(
+      'match-complete',
+      payload,
+      p => this.sendMatchComplete(p),
+      'Match completion'
+    );
   }
 
   private toHarvestedEntries(
