@@ -4355,7 +4355,8 @@ describe('JSON route parity & retired pool archives', () => {
       ],
     });
     expect(gallery).toContain('pkmn.ai Visual Atlas');
-    expect(gallery).toContain("'All (' + totalVisible + ')'");
+    expect(gallery).toContain('id="atlas-data"');
+    expect(gallery).toContain('All (');
     expect(gallery).not.toContain('search-input');
     expect(gallery).not.toContain('carousel-desc');
     expect(gallery).not.toContain('grid-item-desc');
