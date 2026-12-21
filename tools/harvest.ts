@@ -16,6 +16,13 @@ import {
 } from '@pkmn/stats';
 import stringify from 'json-stringify-pretty-compact';
 
+import {
+  TAR_BLOCK,
+  isZeroBlock,
+  parsePaxRecords,
+  parseTarNumber,
+  readTarEntryName,
+} from '../arena/tar';
 import {LADDERS_FILE, SIM_VERSION, parseLaddersYaml} from '../db/ladders';
 import * as serverTeams from '../server/teams';
 import {root} from '../static/util';
@@ -103,7 +110,6 @@ const FORMAT_DEFAULTS: Record<string, {
 const ELO_MIN = 1000;
 const ELO_BINS = 2001;
 const GXE_BINS = 1001;
-const TAR_BLOCK = 512;
 
 interface Percentiles {
   p50: number;
@@ -373,33 +379,6 @@ function metagameReportFromBuckets(
   return s;
 }
 
-function parseTarInt(field: Buffer): number {
-  if (field[0] & 0x80) {
-    let val = field[0] & 0x7f;
-    for (let i = 1; i < field.length; i++) val = val * 256 + field[i];
-    return val;
-  }
-  const str = field.toString('ascii').split('\0')[0].trim();
-  return str ? parseInt(str, 8) : 0;
-}
-
-function parsePax(data: Buffer): Map<string, string> {
-  const out = new Map<string, string>();
-  let i = 0;
-  while (i < data.length) {
-    const sp = data.indexOf(0x20, i);
-    if (sp === -1) break;
-    const len = parseInt(data.subarray(i, sp).toString('ascii'), 10);
-    if (!Number.isFinite(len) || len <= 0) break;
-    let rec = data.subarray(sp + 1, i + len).toString('utf8');
-    if (rec.endsWith('\n')) rec = rec.slice(0, -1);
-    const eq = rec.indexOf('=');
-    if (eq !== -1) out.set(rec.slice(0, eq), rec.slice(eq + 1));
-    i += len;
-  }
-  return out;
-}
-
 async function runPass1(flags: Map<string, string>) {
   const format = toID(flags.get('format'));
   const archive = flags.get('archive');
@@ -583,19 +562,12 @@ async function runPass1(flags: Map<string, string>) {
       if (tarState === 'hdr') {
         if (bufferedLen < TAR_BLOCK) break;
         const hdr = takeBytes(TAR_BLOCK);
-        let allZero = true;
-        for (let i = 0; i < TAR_BLOCK; i++) {
-          if (hdr[i] !== 0) {
-            allZero = false;
-            break;
-          }
-        }
-        if (allZero) {
+        if (isZeroBlock(hdr)) {
           tarEof = true;
           break;
         }
         entryType = String.fromCharCode(hdr[156]);
-        entrySize = parseTarInt(hdr.subarray(124, 136));
+        entrySize = parseTarNumber(hdr, 124, 12);
         const paxSize = pax.get('size');
         if (paxSize !== undefined) entrySize = Number(paxSize);
         entryPadded = Math.ceil(entrySize / TAR_BLOCK) * TAR_BLOCK;
@@ -605,16 +577,7 @@ async function runPass1(flags: Map<string, string>) {
           continue;
         }
 
-        const paxPath = pax.get('path');
-        if (paxPath !== undefined) {
-          entryName = paxPath;
-        } else if (gnuLongName !== undefined) {
-          entryName = gnuLongName;
-        } else {
-          const namePart = hdr.subarray(0, 100).toString('utf8').split('\0')[0];
-          const prefixPart = hdr.subarray(345, 500).toString('utf8').split('\0')[0];
-          entryName = prefixPart ? `${prefixPart}/${namePart}` : namePart;
-        }
+        entryName = readTarEntryName(hdr, pax.get('path') ?? gnuLongName);
         pax.clear();
         gnuLongName = undefined;
         tarState = 'data';
@@ -631,7 +594,7 @@ async function runPass1(flags: Map<string, string>) {
           continue;
         }
         if (entryType === 'x') {
-          for (const [k, v] of parsePax(body)) pax.set(k, v);
+          for (const [k, v] of Object.entries(parsePaxRecords(body))) pax.set(k, v);
           continue;
         }
         if (entryType === 'g') continue;

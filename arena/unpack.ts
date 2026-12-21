@@ -4,6 +4,16 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as zlib from 'zlib';
 
+import {
+  TAR_BLOCK,
+  isZeroBlock,
+  parsePaxRecords,
+  parseTarNumber,
+  readCString,
+  readTarEntryName,
+  verifyHeaderChecksum,
+} from './tar';
+
 export const MAX_BYTES = 500 * 1024 * 1024;
 export const MAX_FILES = 25_000;
 export const CAS_MIN_BYTES = 64 * 1024;
@@ -28,67 +38,6 @@ interface TarEntry {
   type: 'file' | 'dir' | 'symlink' | 'hardlink' | 'special';
   linkname: string;
   data: Buffer;
-}
-
-function readCString(buf: Buffer, start: number, end: number): string {
-  let i = start;
-  while (i < end && buf[i] !== 0) i++;
-  return buf.subarray(start, i).toString('utf8');
-}
-
-function parseOctalOrBase256(buf: Buffer, offset: number, length: number): number {
-  const first = buf[offset];
-  if ((first & 0x80) !== 0) {
-    let val = 0;
-    for (let i = 1; i < length; i++) {
-      val = val * 256 + buf[offset + i];
-    }
-    return val;
-  }
-  const str = readCString(buf, offset, offset + length).trim();
-  if (!str) return 0;
-  const parsed = parseInt(str, 8);
-  if (!Number.isFinite(parsed) || parsed < 0) {
-    throw new Error(`Corrupt tar numeric field "${str}"`);
-  }
-  return parsed;
-}
-
-function verifyHeaderChecksum(block: Buffer): void {
-  const expected = parseOctalOrBase256(block, 148, 8);
-  let unsignedSum = 0;
-  let signedSum = 0;
-  for (let i = 0; i < 512; i++) {
-    const byte = i >= 148 && i < 156 ? 0x20 : block[i];
-    unsignedSum += byte;
-    signedSum += byte > 127 ? byte - 256 : byte;
-  }
-  if (unsignedSum !== expected && signedSum !== expected) {
-    throw new Error('Corrupt tar header checksum');
-  }
-}
-
-// PAX record lengths (`<len> <key>=<value>\n`) count UTF-8 bytes rather than UTF-16 code units,
-// so slice on the raw Buffer before decoding multi-byte paths/linkpaths.
-function parsePaxRecords(data: Buffer): Record<string, string> {
-  const out: Record<string, string> = {};
-  let offset = 0;
-  while (offset < data.length) {
-    const spaceIdx = data.indexOf(0x20, offset);
-    if (spaceIdx < 0) break;
-    const len = parseInt(data.subarray(offset, spaceIdx).toString('utf8'), 10);
-    if (!Number.isFinite(len) || len <= spaceIdx - offset + 1 || offset + len > data.length) {
-      throw new Error('Corrupt PAX extended header record');
-    }
-    const endIdx = data[offset + len - 1] === 0x0a ? offset + len - 1 : offset + len;
-    const body = data.subarray(spaceIdx + 1, endIdx);
-    const eqIdx = body.indexOf(0x3d);
-    if (eqIdx > 0) {
-      out[body.subarray(0, eqIdx).toString('utf8')] = body.subarray(eqIdx + 1).toString('utf8');
-    }
-    offset += len;
-  }
-  return out;
 }
 
 // Inspects magic bytes rather than the staging filename suffix so extensionless endpoints
@@ -147,7 +96,7 @@ function decompressArchive(archivePath: string): Buffer {
 }
 
 function parseTarBuffer(tarBuf: Buffer): TarEntry[] {
-  if (tarBuf.length === 0 || tarBuf.length % 512 !== 0) {
+  if (tarBuf.length === 0 || tarBuf.length % TAR_BLOCK !== 0) {
     throw new Error('Corrupt or truncated tar stream');
   }
 
@@ -157,35 +106,25 @@ function parseTarBuffer(tarBuf: Buffer): TarEntry[] {
   let nextLongLink: string | undefined;
   let nextPax: Record<string, string> = {};
 
-  while (offset + 512 <= tarBuf.length) {
-    const header = tarBuf.subarray(offset, offset + 512);
-    offset += 512;
+  while (offset + TAR_BLOCK <= tarBuf.length) {
+    const header = tarBuf.subarray(offset, offset + TAR_BLOCK);
+    offset += TAR_BLOCK;
 
-    let allZero = true;
-    for (let i = 0; i < 512; i++) {
-      if (header[i] !== 0) {
-        allZero = false;
-        break;
-      }
-    }
-    if (allZero) break;
+    if (isZeroBlock(header)) break;
 
     verifyHeaderChecksum(header);
 
-    const rawName = readCString(header, 0, 100);
-    const mode = parseOctalOrBase256(header, 100, 8);
-    let size = parseOctalOrBase256(header, 124, 12);
+    const mode = parseTarNumber(header, 100, 8);
+    let size = parseTarNumber(header, 124, 12);
     const typeFlag = header[156] === 0 ? '0' : String.fromCharCode(header[156]);
     const rawLink = readCString(header, 157, 257);
-    const magic = readCString(header, 257, 263);
-    const prefix = magic.startsWith('ustar') ? readCString(header, 345, 500) : '';
 
     if (nextPax.size !== undefined) {
       const paxSize = parseInt(nextPax.size, 10);
       if (Number.isFinite(paxSize) && paxSize >= 0) size = paxSize;
     }
 
-    const paddedSize = Math.ceil(size / 512) * 512;
+    const paddedSize = Math.ceil(size / TAR_BLOCK) * TAR_BLOCK;
     if (offset + paddedSize > tarBuf.length) {
       throw new Error('Truncated tar entry payload');
     }
@@ -208,8 +147,7 @@ function parseTarBuffer(tarBuf: Buffer): TarEntry[] {
       continue;
     }
 
-    const combinedName = prefix ? `${prefix}/${rawName}` : rawName;
-    const name = nextPax.path ?? nextLongName ?? combinedName;
+    const name = readTarEntryName(header, nextPax.path ?? nextLongName);
     const linkname = nextPax.linkpath ?? nextLongLink ?? rawLink;
     nextLongName = undefined;
     nextLongLink = undefined;

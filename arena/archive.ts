@@ -3,9 +3,17 @@ import * as path from 'path';
 import * as stream from 'stream';
 import * as zlib from 'zlib';
 
+import {
+  TAR_BLOCK,
+  isZeroBlock,
+  parsePaxRecords,
+  parseTarNumber,
+  readTarEntryName,
+  verifyHeaderChecksum,
+} from './tar';
+
 export type CompressionPreset = 'fast' | 'rolling' | 'solid';
 
-const TAR_BLOCK = 512;
 const TAR_EOF = Buffer.alloc(TAR_BLOCK * 2);
 // 128 MiB windowLog matches `zstd --long` default (`ZSTD_WINDOWLOG_LIMIT_DEFAULT = 27`), so every
 // standard decoder (`tar -xf`, `zstdcat`, Python `zstandard`, Node `zlib`) reads it without flags.
@@ -78,84 +86,14 @@ export function encodeTarHeader(entryPath: string, size: number, mtimeSeconds: n
   return hdr;
 }
 
-function isZeroBlock(block: Buffer): boolean {
-  for (let i = 0; i < TAR_BLOCK; i++) {
-    if (block[i] !== 0) return false;
-  }
-  return true;
-}
-
-function readCString(buf: Buffer, start: number, end: number): string {
-  let i = start;
-  while (i < end && buf[i] !== 0) i++;
-  return buf.subarray(start, i).toString('utf8');
-}
-
-function parseTarNumber(buf: Buffer, offset: number, length: number): number {
-  const first = buf[offset];
-  if ((first & 0x80) !== 0) {
-    let val = 0;
-    for (let i = 1; i < length; i++) val = val * 256 + buf[offset + i];
-    return val;
-  }
-  const str = readCString(buf, offset, offset + length).trim();
-  if (!str) return 0;
-  const parsed = parseInt(str, 8);
-  if (!Number.isFinite(parsed) || parsed < 0) {
-    throw new Error(`Corrupt tar numeric field "${str}"`);
-  }
-  return parsed;
-}
-
-function verifyHeaderChecksum(block: Buffer): void {
-  const expected = parseTarNumber(block, 148, 8);
-  let unsignedSum = 0;
-  let signedSum = 0;
-  for (let i = 0; i < TAR_BLOCK; i++) {
-    const byte = i >= 148 && i < 156 ? 0x20 : block[i];
-    unsignedSum += byte;
-    signedSum += byte > 127 ? byte - 256 : byte;
-  }
-  if (unsignedSum !== expected && signedSum !== expected) {
-    throw new Error('Corrupt tar header checksum');
-  }
-}
-
 function parsePaxHeaders(payload: Buffer): {size?: number; path?: string} {
-  let offset = 0;
+  const records = parsePaxRecords(payload);
   let size: number | undefined;
-  let paxPath: string | undefined;
-  while (offset < payload.length) {
-    const sp = payload.indexOf(0x20, offset);
-    if (sp < 0) break;
-    const len = parseInt(payload.subarray(offset, sp).toString('utf8'), 10);
-    if (!Number.isFinite(len) || len <= sp - offset + 1 || offset + len > payload.length) {
-      throw new Error('Corrupt PAX extended header record');
-    }
-    const end = payload[offset + len - 1] === 0x0a ? offset + len - 1 : offset + len;
-    const body = payload.subarray(sp + 1, end);
-    const eq = body.indexOf(0x3d);
-    if (eq > 0) {
-      const key = body.subarray(0, eq).toString('utf8');
-      const val = body.subarray(eq + 1).toString('utf8');
-      if (key === 'size') {
-        const parsed = parseInt(val, 10);
-        if (Number.isFinite(parsed) && parsed >= 0) size = parsed;
-      } else if (key === 'path') {
-        paxPath = val;
-      }
-    }
-    offset += len;
+  if (records.size !== undefined) {
+    const parsed = parseInt(records.size, 10);
+    if (Number.isFinite(parsed) && parsed >= 0) size = parsed;
   }
-  return {size, path: paxPath};
-}
-
-function readTarEntryName(hdr: Buffer, paxPath?: string): string {
-  if (paxPath !== undefined) return paxPath;
-  const rawName = readCString(hdr, 0, 100);
-  const magic = readCString(hdr, 257, 263);
-  const prefix = magic.startsWith('ustar') ? readCString(hdr, 345, 500) : '';
-  return prefix ? `${prefix}/${rawName}` : rawName;
+  return {size, path: records.path};
 }
 
 class ChunkReader {
@@ -255,7 +193,7 @@ class ChunkReader {
   }
 }
 
-function openZstdStream(filePath: string): zlib.ZstdDecompress {
+export function openZstdStream(filePath: string): zlib.ZstdDecompress {
   const src = fs.createReadStream(filePath);
   const dec = zlib.createZstdDecompress();
   src.on('error', err => dec.destroy(err));
