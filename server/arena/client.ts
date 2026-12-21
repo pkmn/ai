@@ -121,10 +121,17 @@ export interface PlayableLaddersResponse {
   ladderWeightEpoch?: number;
 }
 
+export type HeartbeatObserver = (
+  rttMillis: number,
+  ok: boolean,
+  error?: string,
+  hasSystem?: boolean
+) => void;
+
 export class Client {
   readonly serverUrl: string;
   private readonly arenaSecret: string;
-  private heartbeatObserver: ((rttMillis: number, ok: boolean, error?: string) => void) | undefined;
+  private heartbeatObserver: HeartbeatObserver | undefined;
 
   constructor(options: ClientOptions) {
     this.serverUrl = validateControlPlaneServerUrl(options.serverUrl);
@@ -132,7 +139,7 @@ export class Client {
     this.heartbeatObserver = undefined;
   }
 
-  setHeartbeatObserver(cb?: (rttMillis: number, ok: boolean, error?: string) => void): void {
+  setHeartbeatObserver(cb?: HeartbeatObserver): void {
     this.heartbeatObserver = cb;
   }
 
@@ -255,17 +262,18 @@ export class Client {
 
   async sendHeartbeat(payload: HeartbeatPayload): Promise<HeartbeatResponse> {
     const start = Date.now();
+    const hasSystem = Boolean(payload.system);
     try {
       const res = await this.requestJson<HeartbeatResponse>(
         'POST',
         '/api/arena/heartbeat',
         payload
       );
-      this.heartbeatObserver?.(Date.now() - start, true);
+      this.heartbeatObserver?.(Date.now() - start, true, undefined, hasSystem);
       return res;
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      this.heartbeatObserver?.(Date.now() - start, false, msg);
+      this.heartbeatObserver?.(Date.now() - start, false, msg, hasSystem);
       throw err;
     }
   }

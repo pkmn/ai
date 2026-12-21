@@ -16,7 +16,7 @@ export interface ClientAssetManifest {
 
 const INLINE_ENTRIES = new Set(['client-early-theme', 'client-chrome']);
 const ASSET_RETAIN_MILLIS = 14 * 86_400 * 1000;
-const BUNDLES = new Map<string, string>();
+const BUNDLES = new Map<string, {mtimeMs: number; code: string}>();
 const manifestCache = new Map<string, {mtimeMs: number; manifest: ClientAssetManifest}>();
 
 export function escapeInlineScript(code: string): string {
@@ -48,19 +48,16 @@ function compileClientEntry(entryName: string): string {
 }
 
 export function bundleInlineFile(entryPath: string): string {
+  const mtimeMs = fs.statSync(entryPath).mtimeMs;
   const existing = BUNDLES.get(entryPath);
-  if (existing !== undefined) return existing;
-  const bundled = escapeInlineScript(compileEntryPath(entryPath));
-  BUNDLES.set(entryPath, bundled);
-  return bundled;
+  if (existing?.mtimeMs === mtimeMs) return existing.code;
+  const code = escapeInlineScript(compileEntryPath(entryPath));
+  BUNDLES.set(entryPath, {mtimeMs, code});
+  return code;
 }
 
 export function bundleClient(entryName: string): string {
-  const existing = BUNDLES.get(entryName);
-  if (existing !== undefined) return existing;
-  const bundled = escapeInlineScript(compileClientEntry(entryName));
-  BUNDLES.set(entryName, bundled);
-  return bundled;
+  return bundleInlineFile(util.root('static', 'ui', `${entryName}.ts`));
 }
 
 export function buildClientAssets(

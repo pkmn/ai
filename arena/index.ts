@@ -212,8 +212,8 @@ export async function runDaemon(opts: {
     })
     : undefined;
   if (hostMonitor) {
-    client.setHeartbeatObserver((rttMillis, ok, err) => {
-      hostMonitor.recordHeartbeatRtt(rttMillis, ok, err);
+    client.setHeartbeatObserver((rttMillis, ok, err, hasSystem) => {
+      hostMonitor.recordHeartbeatRtt(rttMillis, ok, err, hasSystem);
     });
   }
 

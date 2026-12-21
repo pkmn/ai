@@ -511,6 +511,9 @@ export function listTarZstEntries(
       size = nextPaxSize;
     }
     const padded = Math.ceil(size / TAR_BLOCK) * TAR_BLOCK;
+    if (offset + size > tarBuf.length) {
+      throw new Error('Truncated tar entry payload');
+    }
     const data = tarBuf.subarray(offset, offset + size);
     offset += padded;
     if (typeFlag === 'x') {

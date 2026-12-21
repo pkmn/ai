@@ -1534,7 +1534,12 @@ export class ArenaHostMonitor {
     }
   }
 
-  recordHeartbeatRtt(rttMillis: number, ok: boolean, error?: string): void {
+  recordHeartbeatRtt(
+    rttMillis: number,
+    ok: boolean,
+    error?: string,
+    hasSystem = true
+  ): void {
     const checkedAt = this.now();
     const prev = this.internalProbe;
     this.internalProbe = {
@@ -1544,7 +1549,7 @@ export class ArenaHostMonitor {
       checkedAt,
       ...(error ? {error} : {}),
     };
-    if (ok) {
+    if (ok && hasSystem) {
       if (this.pendingSendRevision > this.sentRevision) {
         this.sentRevision = this.pendingSendRevision;
       }

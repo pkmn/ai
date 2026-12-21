@@ -294,6 +294,12 @@ describe('system telemetry parsers & TrafficTracker', () => {
       arenaNow += 5;
       monitor.recordDaemonErrors(1);
       expect((await monitor.takePendingSnapshot())?.daemonErrors).toBe(1);
+
+      // A heartbeat without a system payload must not acknowledge the pending revision.
+      monitor.recordHeartbeatRtt(19, true, undefined, false);
+      expect((await monitor.takePendingSnapshot())?.daemonErrors).toBe(1);
+      monitor.recordHeartbeatRtt(19, true, undefined, true);
+      expect(await monitor.takePendingSnapshot()).toBeUndefined();
     } finally {
       fs.rmSync(tmpDir, {recursive: true, force: true});
     }
