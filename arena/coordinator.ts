@@ -25,6 +25,7 @@ import * as archive from './archive';
 import * as db from './db';
 import * as diag from './diagnostics';
 import * as engine from './engine';
+import * as logArchive from './log-archive';
 import * as packages from './packages';
 
 export type LadderSnapshot = arena.PlayableLadderSnapshot;
@@ -216,7 +217,6 @@ interface LadderFaultCounter {
 
 const {FAULT_REASONS, INFRA_VOID_REASONS} = engine;
 const BROKEN_AGENT_COOLDOWN_SECONDS = 300;
-const FINALIZED_ARCHIVE_MARKER = '.archive-finalized';
 const PODMAN_MACHINE_NAME = 'podman-machine-default';
 const PODMAN_READY_TIMEOUT_MILLIS = 30_000;
 const PODMAN_READY_POLL_MILLIS = 500;
@@ -1304,14 +1304,7 @@ export class Coordinator {
     daySeconds: number
   ) {
     try {
-      packages.assertArchiveVolumeMounted(this.dirs.logs);
-      const day = formatUtcDate(daySeconds);
-      const dir = path.join(this.dirs.logs, ladderId, day);
-      fs.mkdirSync(dir, {recursive: true, mode: 0o700});
-      fs.writeFileSync(path.join(dir, `${matchId}${suffix}.log.json`), log, {
-        encoding: 'utf8',
-        mode: 0o600,
-      });
+      logArchive.writeArchivedGameLog(this.dirs.logs, ladderId, matchId, suffix, log, daySeconds);
       if (this.archiveLogWriteAlerted) {
         this.archiveLogWriteAlerted = false;
         this.notifyAlert({
@@ -1341,12 +1334,7 @@ export class Coordinator {
     suffix: 'a' | 'b',
     daySeconds: number
   ): string | undefined {
-    try {
-      const day = formatUtcDate(daySeconds);
-      const file = path.join(this.dirs.logs, ladderId, day, `${matchId}${suffix}.log.json`);
-      if (fs.existsSync(file)) return fs.readFileSync(file, 'utf8');
-    } catch {}
-    return undefined;
+    return logArchive.readArchivedGameLog(this.dirs.logs, ladderId, matchId, suffix, daySeconds);
   }
 
   // The coordinator owns daily `.tar.zst` log compression for all ladders on UTC day rollover
@@ -1354,51 +1342,10 @@ export class Coordinator {
   // `archived` `pools`). `archive.sh` owns `/Volumes/Archive` mount checks, SQLite `.backup`/zstd,
   // monthly `.tar.zst` rollups, and GCS.
   compressCompletedDays(ladderId: string, excludeDay?: string): boolean {
-    const ladderDir = path.join(this.dirs.logs, ladderId);
-    if (!fs.existsSync(ladderDir)) return false;
-
-    let compressedAny = false;
-    for (const entry of fs.readdirSync(ladderDir, {withFileTypes: true})) {
-      if (!entry.isDirectory() || !/^\d{4}-\d{2}-\d{2}$/.test(entry.name)) continue;
-      if (excludeDay && entry.name === excludeDay) continue;
-      const day = entry.name;
-      const yearMonth = day.slice(0, 7);
-      const dayDir = path.join(ladderDir, day);
-      const logFiles = fs.readdirSync(dayDir).filter(f => f.endsWith('.log.json'));
-      if (!logFiles.length) {
-        fs.rmSync(dayDir, {recursive: true, force: true});
-        continue;
-      }
-
-      const monthDir = path.join(ladderDir, yearMonth);
-      fs.mkdirSync(monthDir, {recursive: true, mode: 0o700});
-      const dayArchive = path.join(monthDir, `${day}.tar.zst`);
-      try {
-        const preset = this.devMode ? 'fast' : 'solid';
-        if (fs.existsSync(dayArchive)) {
-          // Merge late-arriving logs into the existing daily archive instead of overwriting.
-          const merged = new Map<string, archive.TarEntryInput>();
-          for (const existing of archive.listTarZstEntries(dayArchive)) {
-            merged.set(existing.name, existing);
-          }
-          for (const file of logFiles.sort()) {
-            const full = path.join(dayDir, file);
-            const st = fs.statSync(full);
-            const name = `${day}/${file}`;
-            merged.set(name, {
-              name,
-              data: fs.readFileSync(full),
-              mtimeSeconds: Math.floor(st.mtimeMs / 1000),
-            });
-          }
-          const ordered = [...merged.values()].sort((a, b) => a.name.localeCompare(b.name));
-          archive.packTarEntries(ordered, dayArchive, {preset});
-        } else {
-          archive.packDirectoryLogs(dayDir, dayArchive, {prefix: day, preset});
-        }
-        fs.rmSync(dayDir, {recursive: true, force: true});
-        compressedAny = true;
-      } catch (err) {
+    return logArchive.compressCompletedDaysInDir(this.dirs.logs, ladderId, {
+      excludeDay,
+      preset: this.devMode ? 'fast' : 'solid',
+      onError: (day, dayArchive, err) => {
         const errMsg = err instanceof Error ? err.message : String(err);
         console.error(`Failed to compress daily archive ${dayArchive}:`, err);
         this.notifyAlert({
@@ -1406,34 +1353,16 @@ export class Coordinator {
           message: `Daily log compression failed for ${ladderId} (${day})`,
           detail: errMsg,
         });
-      }
-    }
-    return compressedAny;
+      },
+    });
   }
 
   private hasLocalArchiveMembers(ladderId: string): boolean {
-    const ladderDir = path.join(this.dirs.logs, ladderId);
-    if (!fs.existsSync(ladderDir)) return false;
-    for (const entry of fs.readdirSync(ladderDir, {withFileTypes: true})) {
-      if (entry.isFile() && /^\d{4}-\d{2}\.tar\.zst$/.test(entry.name)) {
-        return true;
-      }
-      if (entry.isDirectory() && /^\d{4}-\d{2}-\d{2}$/.test(entry.name)) {
-        if (fs.readdirSync(path.join(ladderDir, entry.name)).some(f => f.endsWith('.log.json'))) {
-          return true;
-        }
-      } else if (entry.isDirectory() && /^\d{4}-\d{2}$/.test(entry.name)) {
-        if (fs.readdirSync(path.join(ladderDir, entry.name)).some(f => f.endsWith('.tar.zst'))) {
-          return true;
-        }
-      }
-    }
-    return false;
+    return logArchive.hasLocalArchiveMembers(this.dirs.logs, ladderId);
   }
 
   private needsArchivedFinalization(ladderId: string): boolean {
-    if (!this.hasLocalArchiveMembers(ladderId)) return false;
-    return !fs.existsSync(path.join(this.dirs.logs, ladderId, FINALIZED_ARCHIVE_MARKER));
+    return logArchive.needsArchivedFinalization(this.dirs.logs, ladderId);
   }
 
   private async finalizeArchivedLadder(
@@ -1467,25 +1396,8 @@ export class Coordinator {
 
     this.compressCompletedDays(ladderId, excludeDay);
 
-    const entries = fs.readdirSync(ladderDir, {withFileTypes: true});
-    const archivedMonths = new Set<string>();
-    const archiveMembers: string[] = [];
-    for (const entry of entries) {
-      if (entry.isFile() && /^\d{4}-\d{2}\.tar\.zst$/.test(entry.name)) {
-        archivedMonths.add(entry.name.slice(0, 7));
-        archiveMembers.push(entry.name);
-      }
-    }
-    for (const entry of entries) {
-      if (!entry.isDirectory() || !/^\d{4}-\d{2}$/.test(entry.name)) continue;
-      if (archivedMonths.has(entry.name)) continue;
-      const monthDir = path.join(ladderDir, entry.name);
-      for (const f of fs.readdirSync(monthDir).sort()) {
-        if (f.endsWith('.tar.zst')) archiveMembers.push(path.join(entry.name, f));
-      }
-    }
+    const archiveMembers = logArchive.listLadderArchiveMembers(ladderDir);
     if (archiveMembers.length === 0) return false;
-    archiveMembers.sort();
 
     const archivePath = path.join(ladderDir, `${ladderId}-logs.tar.zst`);
     try {
@@ -1495,7 +1407,7 @@ export class Coordinator {
       const bytes = fs.readFileSync(archivePath);
       await this.client.uploadLadderArchive(ladderId, bytes);
       if (excludeDay === undefined) {
-        writeFileAtomic(path.join(ladderDir, FINALIZED_ARCHIVE_MARKER), `${Date.now()}\n`);
+        logArchive.markArchiveFinalized(ladderDir);
       }
       this.archivePublishCooldownByLadder.delete(ladderId);
       return true;
