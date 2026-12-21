@@ -67,77 +67,97 @@ function formatDurationCell(seconds: number, boldDays = false): util.Html {
   );
 }
 
+interface ReignStats {
+  top1EnteredAt?: number;
+  top1MaxStreakSeconds: number;
+  top1TotalSeconds: number;
+  top10EnteredAt?: number;
+  top10MaxStreakSeconds: number;
+  top10TotalSeconds: number;
+  top100EnteredAt?: number;
+  top100MaxStreakSeconds: number;
+  top100TotalSeconds: number;
+}
+
+const EMPTY_REIGN_STATS: ReignStats = {
+  top1MaxStreakSeconds: 0,
+  top1TotalSeconds: 0,
+  top10MaxStreakSeconds: 0,
+  top10TotalSeconds: 0,
+  top100MaxStreakSeconds: 0,
+  top100TotalSeconds: 0,
+};
+
+function mergeReignStats(list: readonly ReignStats[]): ReignStats {
+  const merged: ReignStats = {...EMPTY_REIGN_STATS};
+  for (const e of list) {
+    if (merged.top1EnteredAt === undefined && e.top1EnteredAt !== undefined) {
+      merged.top1EnteredAt = e.top1EnteredAt;
+    }
+    merged.top1MaxStreakSeconds = Math.max(merged.top1MaxStreakSeconds, e.top1MaxStreakSeconds);
+    merged.top1TotalSeconds += e.top1TotalSeconds;
+    if (merged.top10EnteredAt === undefined && e.top10EnteredAt !== undefined) {
+      merged.top10EnteredAt = e.top10EnteredAt;
+    }
+    merged.top10MaxStreakSeconds = Math.max(merged.top10MaxStreakSeconds, e.top10MaxStreakSeconds);
+    merged.top10TotalSeconds += e.top10TotalSeconds;
+    if (merged.top100EnteredAt === undefined && e.top100EnteredAt !== undefined) {
+      merged.top100EnteredAt = e.top100EnteredAt;
+    }
+    merged.top100MaxStreakSeconds = Math.max(
+      merged.top100MaxStreakSeconds,
+      e.top100MaxStreakSeconds
+    );
+    merged.top100TotalSeconds += e.top100TotalSeconds;
+  }
+  return merged;
+}
+
 // Computes live, longest, and cumulative Top 1 / Top 10 / Top 100 reign durations.
 // If the entrant currently occupies a tier (`top*_entered_at` is set), the ongoing reign since the
 // last match (`nowSec - enteredAt`) is compared against `maxStreakSeconds`; `totalSeconds` already
 // accumulates elapsed intervals on every `recomputeLadderRatings` pass.
-function buildReignRowsHtml(
-  stats: {
-    top1EnteredAt?: number;
-    top1MaxStreakSeconds: number;
-    top1TotalSeconds: number;
-    top10EnteredAt?: number;
-    top10MaxStreakSeconds: number;
-    top10TotalSeconds: number;
-    top100EnteredAt?: number;
-    top100MaxStreakSeconds: number;
-    top100TotalSeconds: number;
-  },
-  nowSec: number
-): string {
-  const cur1 = stats.top1EnteredAt !== undefined
-    ? Math.max(0, nowSec - stats.top1EnteredAt)
-    : 0;
-  const max1 = Math.max(stats.top1MaxStreakSeconds, cur1);
-  const tot1 = stats.top1TotalSeconds;
-  const has1 = cur1 > 0 || max1 > 0 || tot1 > 0;
+function buildReignRowsHtml(stats: ReignStats, nowSec: number): string {
+  const tiers = [
+    {
+      label: 'Top 1',
+      tip: 'Official #1 (rank = 1, > 1 ranked)',
+      enteredAt: stats.top1EnteredAt,
+      maxStreak: stats.top1MaxStreakSeconds,
+      total: stats.top1TotalSeconds,
+    },
+    {
+      label: 'Top 10',
+      tip: 'Guaranteed Top 10 at 95% confidence (> 10 ranked)',
+      enteredAt: stats.top10EnteredAt,
+      maxStreak: stats.top10MaxStreakSeconds,
+      total: stats.top10TotalSeconds,
+    },
+    {
+      label: 'Top 100',
+      tip: 'Guaranteed Top 100 at 95% confidence (> 100 ranked)',
+      enteredAt: stats.top100EnteredAt,
+      maxStreak: stats.top100MaxStreakSeconds,
+      total: stats.top100TotalSeconds,
+    },
+  ].map(t => {
+    const cur = t.enteredAt !== undefined ? Math.max(0, nowSec - t.enteredAt) : 0;
+    const max = Math.max(t.maxStreak, cur);
+    return {label: t.label, tip: t.tip, cur, max, total: t.total};
+  }).filter(t => t.cur > 0 || t.max > 0 || t.total > 0);
 
-  const cur10 = stats.top10EnteredAt !== undefined
-    ? Math.max(0, nowSec - stats.top10EnteredAt)
-    : 0;
-  const max10 = Math.max(stats.top10MaxStreakSeconds, cur10);
-  const tot10 = stats.top10TotalSeconds;
-  const has10 = cur10 > 0 || max10 > 0 || tot10 > 0;
-
-  const cur100 = stats.top100EnteredAt !== undefined
-    ? Math.max(0, nowSec - stats.top100EnteredAt)
-    : 0;
-  const max100 = Math.max(stats.top100MaxStreakSeconds, cur100);
-  const tot100 = stats.top100TotalSeconds;
-  const has100 = cur100 > 0 || max100 > 0 || tot100 > 0;
-
-  if (!has1 && !has10 && !has100) return '';
-
-  const t1Tip = 'Official #1 (rank = 1, > 1 ranked)';
-  const t10Tip = 'Guaranteed Top 10 at 95% confidence (> 10 ranked)';
-  const t100Tip = 'Guaranteed Top 100 at 95% confidence (> 100 ranked)';
+  if (!tiers.length) return '';
 
   return String(
     <>
-      {has1 && (
+      {tiers.map(t => (
         <tr>
-          <td title={t1Tip}><strong>Top 1</strong></td>
-          <td className='num'>{formatDurationCell(cur1, cur1 > 0)}</td>
-          <td className='num'>{formatDurationCell(max1)}</td>
-          <td className='num'>{formatDurationCell(tot1)}</td>
+          <td title={t.tip}><strong>{t.label}</strong></td>
+          <td className='num'>{formatDurationCell(t.cur, t.cur > 0)}</td>
+          <td className='num'>{formatDurationCell(t.max)}</td>
+          <td className='num'>{formatDurationCell(t.total)}</td>
         </tr>
-      )}
-      {has10 && (
-        <tr>
-          <td title={t10Tip}><strong>Top 10</strong></td>
-          <td className='num'>{formatDurationCell(cur10, cur10 > 0)}</td>
-          <td className='num'>{formatDurationCell(max10)}</td>
-          <td className='num'>{formatDurationCell(tot10)}</td>
-        </tr>
-      )}
-      {has100 && (
-        <tr>
-          <td title={t100Tip}><strong>Top 100</strong></td>
-          <td className='num'>{formatDurationCell(cur100, cur100 > 0)}</td>
-          <td className='num'>{formatDurationCell(max100)}</td>
-          <td className='num'>{formatDurationCell(tot100)}</td>
-        </tr>
-      )}
+      ))}
     </>
   );
 }
@@ -2133,6 +2153,122 @@ function computeActiveProjections(opts: {
   return projections;
 }
 
+interface OpponentOption {
+  slug: string;
+  name: string;
+  count: number;
+}
+
+function hydratePairVersionIds(
+  database: db.Database,
+  allEntries: readonly db.LeaderboardEntryView[],
+  pairs: readonly db.PairAggregateRow[],
+  agentId: number,
+  oppMap: Map<string, OpponentOption>,
+  oppEntryByAgent?: Map<number, db.LeaderboardEntryView>
+): Map<number, db.LadderVersionIdentity> {
+  const verById = new Map<number, db.LadderVersionIdentity>();
+  for (const e of allEntries) {
+    verById.set(e.versionId, {
+      versionId: e.versionId,
+      version: e.version,
+      agentId: e.agentId,
+      agentSlug: e.agentSlug,
+      agentName: e.agentName,
+    });
+    if (e.agentId !== agentId) {
+      if (oppEntryByAgent && !oppEntryByAgent.has(e.agentId)) {
+        oppEntryByAgent.set(e.agentId, e);
+      }
+      if (!oppMap.has(e.agentSlug)) {
+        oppMap.set(e.agentSlug, {slug: e.agentSlug, name: e.agentName, count: 0});
+      }
+    }
+  }
+  const missingVerIds = new Set<number>();
+  for (const p of pairs) {
+    if (!verById.has(p.lowVersionId)) missingVerIds.add(p.lowVersionId);
+    if (!verById.has(p.highVersionId)) missingVerIds.add(p.highVersionId);
+  }
+  if (missingVerIds.size > 0) {
+    for (const v of database.getVersionIdentitiesByIds([...missingVerIds])) {
+      verById.set(v.versionId, v);
+    }
+  }
+  return verById;
+}
+
+function accumulateOpponentCounts(
+  pairs: readonly db.PairAggregateRow[],
+  verById: ReadonlyMap<number, db.LadderVersionIdentity>,
+  agentId: number,
+  oppCounts: Record<string, Record<string, number>>,
+  oppMap: Map<string, OpponentOption>,
+  onOpponentPair?: (
+    pair: db.PairAggregateRow,
+    isLow: boolean,
+    oppEntry: db.LadderVersionIdentity,
+    count: number
+  ) => void
+) {
+  for (const p of pairs) {
+    const count = p.ww + p.wt + p.split + p.tl + p.ll;
+    if (count <= 0) continue;
+    const low = verById.get(p.lowVersionId);
+    const high = verById.get(p.highVersionId);
+    if (!low || !high) continue;
+    if (low.agentId === agentId && high.agentId === agentId) {
+      oppCounts.all.all += count;
+      const lowBucket = oppCounts[low.version] ?? (oppCounts[low.version] = {all: 0});
+      lowBucket.all += count;
+      if (high.version !== low.version) {
+        const highBucket = oppCounts[high.version] ?? (oppCounts[high.version] = {all: 0});
+        highBucket.all += count;
+      }
+      continue;
+    }
+    const isLow = low.agentId === agentId;
+    const ourEntry = isLow ? low : (high.agentId === agentId ? high : undefined);
+    const oppEntry = isLow ? high : (high.agentId === agentId ? low : undefined);
+    if (!ourEntry || !oppEntry) continue;
+
+    oppCounts.all.all += count;
+    oppCounts.all[oppEntry.agentSlug] = (oppCounts.all[oppEntry.agentSlug] ?? 0) + count;
+    const verBucket = oppCounts[ourEntry.version] ?? (oppCounts[ourEntry.version] = {all: 0});
+    verBucket.all += count;
+    verBucket[oppEntry.agentSlug] = (verBucket[oppEntry.agentSlug] ?? 0) + count;
+
+    const oppRec = oppMap.get(oppEntry.agentSlug);
+    if (oppRec) {
+      oppRec.count += count;
+    } else {
+      oppMap.set(oppEntry.agentSlug, {
+        slug: oppEntry.agentSlug,
+        name: oppEntry.agentName,
+        count,
+      });
+    }
+    onOpponentPair?.(p, isLow, oppEntry, count);
+  }
+}
+
+function renderOpponentOptions(
+  oppMap: ReadonlyMap<string, OpponentOption>,
+  totalCount: number
+) {
+  const sortedOpps = [...oppMap.values()].sort(
+    (a, b) => b.count - a.count || a.name.localeCompare(b.name)
+  );
+  return (
+    <>
+      <option value='all' selected={true}>All ({totalCount})</option>
+      {sortedOpps.map(o => (
+        <option value={o.slug}>{o.name} ({o.count})</option>
+      ))}
+    </>
+  );
+}
+
 function buildLadderProfileBundle(opts: {
   db: db.Database;
   agent: db.AgentRow;
@@ -2184,30 +2320,8 @@ function buildLadderProfileBundle(opts: {
     </>
   );
 
-  const verById = new Map<number, db.LadderVersionIdentity>();
-  const oppMap = new Map<string, {slug: string; name: string; count: number}>();
-  for (const e of allEntries) {
-    verById.set(e.versionId, {
-      versionId: e.versionId,
-      version: e.version,
-      agentId: e.agentId,
-      agentSlug: e.agentSlug,
-      agentName: e.agentName,
-    });
-    if (e.agentId !== agent.id && !oppMap.has(e.agentSlug)) {
-      oppMap.set(e.agentSlug, {slug: e.agentSlug, name: e.agentName, count: 0});
-    }
-  }
-  const missingVerIds = new Set<number>();
-  for (const p of pairs) {
-    if (!verById.has(p.lowVersionId)) missingVerIds.add(p.lowVersionId);
-    if (!verById.has(p.highVersionId)) missingVerIds.add(p.highVersionId);
-  }
-  if (missingVerIds.size > 0) {
-    for (const v of db.getVersionIdentitiesByIds([...missingVerIds])) {
-      verById.set(v.versionId, v);
-    }
-  }
+  const oppMap = new Map<string, OpponentOption>();
+  const verById = hydratePairVersionIds(db, allEntries, pairs, agent.id, oppMap);
 
   const oppCounts: Record<string, Record<string, number>> = {
     all: {all: 0},
@@ -2215,61 +2329,9 @@ function buildLadderProfileBundle(opts: {
   for (const e of agentEntries) {
     oppCounts[e.version] = {all: 0};
   }
+  accumulateOpponentCounts(pairs, verById, agent.id, oppCounts, oppMap);
 
-  for (const p of pairs) {
-    const count = p.ww + p.wt + p.split + p.tl + p.ll;
-    if (count <= 0) continue;
-    const low = verById.get(p.lowVersionId);
-    const high = verById.get(p.highVersionId);
-    if (!low || !high) continue;
-    if (low.agentId === agent.id && high.agentId === agent.id) {
-      oppCounts.all.all += count;
-      const lowBucket = oppCounts[low.version] ?? (oppCounts[low.version] = {all: 0});
-      lowBucket.all += count;
-      if (high.version !== low.version) {
-        const highBucket = oppCounts[high.version] ?? (oppCounts[high.version] = {all: 0});
-        highBucket.all += count;
-      }
-      continue;
-    }
-    const ourEntry = low.agentId === agent.id
-      ? low
-      : (high.agentId === agent.id ? high : undefined);
-    const oppEntry = low.agentId === agent.id
-      ? high
-      : (high.agentId === agent.id ? low : undefined);
-    if (!ourEntry || !oppEntry) continue;
-
-    oppCounts.all.all += count;
-    oppCounts.all[oppEntry.agentSlug] = (oppCounts.all[oppEntry.agentSlug] ?? 0) + count;
-
-    const verBucket = oppCounts[ourEntry.version] ?? (oppCounts[ourEntry.version] = {all: 0});
-    verBucket.all += count;
-    verBucket[oppEntry.agentSlug] = (verBucket[oppEntry.agentSlug] ?? 0) + count;
-
-    const oppRec = oppMap.get(oppEntry.agentSlug);
-    if (oppRec) {
-      oppRec.count += count;
-    } else {
-      oppMap.set(oppEntry.agentSlug, {
-        slug: oppEntry.agentSlug,
-        name: oppEntry.agentName,
-        count,
-      });
-    }
-  }
-
-  const sortedOpps = [...oppMap.values()].sort(
-    (a, b) => b.count - a.count || a.name.localeCompare(b.name)
-  );
-  const oppOptNodes = (
-    <>
-      <option value='all' selected={true}>All ({oppCounts.all.all})</option>
-      {sortedOpps.map(o => (
-        <option value={o.slug}>{o.name} ({o.count})</option>
-      ))}
-    </>
-  );
+  const oppOptNodes = renderOpponentOptions(oppMap, oppCounts.all.all);
 
   const ladderLink: LadderLink = {href: arena.ladderHref(l), name: l.name};
   const ladderHash = arena.ladderKey(l).toLowerCase();
@@ -2318,17 +2380,7 @@ function buildLadderProfileBundle(opts: {
     nowSeconds: nowSec,
   });
   const reign: Record<string, string> = {
-    all: buildReignRowsHtml(
-      familyStats ?? {
-        top1MaxStreakSeconds: 0,
-        top1TotalSeconds: 0,
-        top10MaxStreakSeconds: 0,
-        top10TotalSeconds: 0,
-        top100MaxStreakSeconds: 0,
-        top100TotalSeconds: 0,
-      },
-      nowSec
-    ),
+    all: buildReignRowsHtml(familyStats ?? EMPTY_REIGN_STATS, nowSec),
   };
 
   for (const e of agentEntries) {
@@ -2338,20 +2390,7 @@ function buildLadderProfileBundle(opts: {
       ladderLink,
       projections.get(projectionKey(e.ladderId, e.versionId))
     );
-    reign[e.version] = buildReignRowsHtml(
-      {
-        top1EnteredAt: e.top1EnteredAt,
-        top1MaxStreakSeconds: e.top1MaxStreakSeconds,
-        top1TotalSeconds: e.top1TotalSeconds,
-        top10EnteredAt: e.top10EnteredAt,
-        top10MaxStreakSeconds: e.top10MaxStreakSeconds,
-        top10TotalSeconds: e.top10TotalSeconds,
-        top100EnteredAt: e.top100EnteredAt,
-        top100MaxStreakSeconds: e.top100MaxStreakSeconds,
-        top100TotalSeconds: e.top100TotalSeconds,
-      },
-      nowSec
-    );
+    reign[e.version] = buildReignRowsHtml(e, nowSec);
   }
 
   const versionsPane = renderVersionsPane({
@@ -2539,7 +2578,7 @@ function buildSlotProfileBundle(opts: {
     perSeasonData.map(s => s.familyStats)
   );
 
-  const oppMap = new Map<string, {slug: string; name: string; count: number}>();
+  const oppMap = new Map<string, OpponentOption>();
   const oppCounts: Record<string, Record<string, number>> = {all: {all: 0}};
   const uniqueVersions = new Map<string, db.AgentLadderProfileEntry[]>();
   for (const e of allAgentEntries) {
@@ -2565,33 +2604,15 @@ function buildSlotProfileBundle(opts: {
   const aggH2hByOpp = new Map<string, AggH2h>();
 
   for (const s of perSeasonData) {
-    const verById = new Map<number, db.LadderVersionIdentity>();
     const oppEntryByAgent = new Map<number, db.LeaderboardEntryView>();
-    for (const e of s.allEntries) {
-      verById.set(e.versionId, {
-        versionId: e.versionId,
-        version: e.version,
-        agentId: e.agentId,
-        agentSlug: e.agentSlug,
-        agentName: e.agentName,
-      });
-      if (e.agentId !== agent.id && !oppEntryByAgent.has(e.agentId)) {
-        oppEntryByAgent.set(e.agentId, e);
-      }
-      if (e.agentId !== agent.id && !oppMap.has(e.agentSlug)) {
-        oppMap.set(e.agentSlug, {slug: e.agentSlug, name: e.agentName, count: 0});
-      }
-    }
-    const missingVerIds = new Set<number>();
-    for (const p of s.pairs) {
-      if (!verById.has(p.lowVersionId)) missingVerIds.add(p.lowVersionId);
-      if (!verById.has(p.highVersionId)) missingVerIds.add(p.highVersionId);
-    }
-    if (missingVerIds.size > 0) {
-      for (const v of db.getVersionIdentitiesByIds([...missingVerIds])) {
-        verById.set(v.versionId, v);
-      }
-    }
+    const verById = hydratePairVersionIds(
+      db,
+      s.allEntries,
+      s.pairs,
+      agent.id,
+      oppMap,
+      oppEntryByAgent
+    );
 
     // Sort pairs newest-version-first within each season so cross-ruleset H2H metadata (version,
     // Elo, streak) deterministically reflects the latest matchup rather than SQLite scan order.
@@ -2600,80 +2621,50 @@ function buildSlotProfileBundle(opts: {
         Math.max(b.lowVersionId, b.highVersionId) - Math.max(a.lowVersionId, a.highVersionId) ||
         Math.min(b.lowVersionId, b.highVersionId) - Math.min(a.lowVersionId, a.highVersionId)
     );
-    for (const p of sortedPairs) {
-      const count = p.ww + p.wt + p.split + p.tl + p.ll;
-      if (count <= 0) continue;
-      const low = verById.get(p.lowVersionId);
-      const high = verById.get(p.highVersionId);
-      if (!low || !high) continue;
-      if (low.agentId === agent.id && high.agentId === agent.id) {
-        oppCounts.all.all += count;
-        const lowBucket = oppCounts[low.version] ?? (oppCounts[low.version] = {all: 0});
-        lowBucket.all += count;
-        if (high.version !== low.version) {
-          const highBucket = oppCounts[high.version] ?? (oppCounts[high.version] = {all: 0});
-          highBucket.all += count;
+    accumulateOpponentCounts(
+      sortedPairs,
+      verById,
+      agent.id,
+      oppCounts,
+      oppMap,
+      (p, isLow, oppEntry, count) => {
+        const counts = render.perspectiveMatchCounts(p, isLow);
+        const curH2h = aggH2hByOpp.get(oppEntry.agentSlug);
+        const latestOpp = oppEntryByAgent.get(oppEntry.agentId);
+        if (!curH2h) {
+          const signedCur = isLow ? p.currentStreak : -p.currentStreak;
+          aggH2hByOpp.set(oppEntry.agentSlug, {
+            slug: oppEntry.agentSlug,
+            name: oppEntry.agentName,
+            version: latestOpp?.version ?? oppEntry.version,
+            elo: latestOpp?.elo,
+            se: latestOpp?.se,
+            ww: counts.ww,
+            wt: counts.wt,
+            split: counts.split,
+            tl: counts.tl,
+            ll: counts.ll,
+            streak: render.computeStreakDisplay({
+              matches: count,
+              currentWinStreak: signedCur > 0 ? signedCur : 0,
+              currentLossStreak: signedCur < 0 ? -signedCur : 0,
+              maxWinStreak: isLow ? p.lowMaxWinStreak : p.highMaxWinStreak,
+              maxLossStreak: isLow ? p.highMaxWinStreak : p.lowMaxWinStreak,
+              currentUnbeatenStreak: isLow ? p.lowUnbeatenStreak : p.highUnbeatenStreak,
+              currentWinlessStreak: isLow ? p.highUnbeatenStreak : p.lowUnbeatenStreak,
+              maxUnbeatenStreak: isLow ? p.lowMaxUnbeatenStreak : p.highMaxUnbeatenStreak,
+              maxWinlessStreak: isLow ? p.highMaxUnbeatenStreak : p.lowMaxUnbeatenStreak,
+            }),
+          });
+        } else {
+          curH2h.ww += counts.ww;
+          curH2h.wt += counts.wt;
+          curH2h.split += counts.split;
+          curH2h.tl += counts.tl;
+          curH2h.ll += counts.ll;
         }
-        continue;
       }
-      const isLow = low.agentId === agent.id;
-      const ourEntry = isLow ? low : (high.agentId === agent.id ? high : undefined);
-      const oppEntry = isLow ? high : (high.agentId === agent.id ? low : undefined);
-      if (!ourEntry || !oppEntry) continue;
-
-      oppCounts.all.all += count;
-      oppCounts.all[oppEntry.agentSlug] = (oppCounts.all[oppEntry.agentSlug] ?? 0) + count;
-      const verBucket = oppCounts[ourEntry.version] ?? (oppCounts[ourEntry.version] = {all: 0});
-      verBucket.all += count;
-      verBucket[oppEntry.agentSlug] = (verBucket[oppEntry.agentSlug] ?? 0) + count;
-
-      const oppRec = oppMap.get(oppEntry.agentSlug);
-      if (oppRec) {
-        oppRec.count += count;
-      } else {
-        oppMap.set(oppEntry.agentSlug, {
-          slug: oppEntry.agentSlug,
-          name: oppEntry.agentName,
-          count,
-        });
-      }
-
-      const counts = render.perspectiveMatchCounts(p, isLow);
-      const curH2h = aggH2hByOpp.get(oppEntry.agentSlug);
-      const latestOpp = oppEntryByAgent.get(oppEntry.agentId);
-      if (!curH2h) {
-        const signedCur = isLow ? p.currentStreak : -p.currentStreak;
-        aggH2hByOpp.set(oppEntry.agentSlug, {
-          slug: oppEntry.agentSlug,
-          name: oppEntry.agentName,
-          version: latestOpp?.version ?? oppEntry.version,
-          elo: latestOpp?.elo,
-          se: latestOpp?.se,
-          ww: counts.ww,
-          wt: counts.wt,
-          split: counts.split,
-          tl: counts.tl,
-          ll: counts.ll,
-          streak: render.computeStreakDisplay({
-            matches: count,
-            currentWinStreak: signedCur > 0 ? signedCur : 0,
-            currentLossStreak: signedCur < 0 ? -signedCur : 0,
-            maxWinStreak: isLow ? p.lowMaxWinStreak : p.highMaxWinStreak,
-            maxLossStreak: isLow ? p.highMaxWinStreak : p.lowMaxWinStreak,
-            currentUnbeatenStreak: isLow ? p.lowUnbeatenStreak : p.highUnbeatenStreak,
-            currentWinlessStreak: isLow ? p.highUnbeatenStreak : p.lowUnbeatenStreak,
-            maxUnbeatenStreak: isLow ? p.lowMaxUnbeatenStreak : p.highMaxUnbeatenStreak,
-            maxWinlessStreak: isLow ? p.highMaxUnbeatenStreak : p.lowMaxUnbeatenStreak,
-          }),
-        });
-      } else {
-        curH2h.ww += counts.ww;
-        curH2h.wt += counts.wt;
-        curH2h.split += counts.split;
-        curH2h.tl += counts.tl;
-        curH2h.ll += counts.ll;
-      }
-    }
+    );
   }
 
   const versionKeys = [...uniqueVersions.keys()];
@@ -2688,17 +2679,7 @@ function buildSlotProfileBundle(opts: {
     </>
   );
 
-  const sortedOpps = [...oppMap.values()].sort(
-    (a, b) => b.count - a.count || a.name.localeCompare(b.name)
-  );
-  const oppOptNodes = (
-    <>
-      <option value='all' selected={true}>All ({oppCounts.all.all})</option>
-      {sortedOpps.map(o => (
-        <option value={o.slug}>{o.name} ({o.count})</option>
-      ))}
-    </>
-  );
+  const oppOptNodes = renderOpponentOptions(oppMap, oppCounts.all.all);
 
   const ladderLink: LadderLink = {
     href: `/arena/ladders/${encodeURIComponent(slot)}/`,
@@ -2737,52 +2718,18 @@ function buildSlotProfileBundle(opts: {
     ),
   };
   const reign: Record<string, string> = {
-    all: buildReignRowsHtml(
-      mergedFamilyStats ?? {
-        top1MaxStreakSeconds: 0,
-        top1TotalSeconds: 0,
-        top10MaxStreakSeconds: 0,
-        top10TotalSeconds: 0,
-        top100MaxStreakSeconds: 0,
-        top100TotalSeconds: 0,
-      },
-      nowSec
-    ),
+    all: buildReignRowsHtml(mergedFamilyStats ?? EMPTY_REIGN_STATS, nowSec),
   };
 
   for (const [ver, list] of uniqueVersions) {
     const latest = list[0];
     const totals: render.MatchRecordCounts = {ww: 0, wt: 0, split: 0, tl: 0, ll: 0};
-    let top1EnteredAt: number | undefined;
-    let top1Max = 0;
-    let top1Total = 0;
-    let top10EnteredAt: number | undefined;
-    let top10Max = 0;
-    let top10Total = 0;
-    let top100EnteredAt: number | undefined;
-    let top100Max = 0;
-    let top100Total = 0;
     for (const e of list) {
       totals.ww += e.ww;
       totals.wt += e.wt;
       totals.split += e.split;
       totals.tl += e.tl;
       totals.ll += e.ll;
-      if (top1EnteredAt === undefined && e.top1EnteredAt !== undefined) {
-        top1EnteredAt = e.top1EnteredAt;
-      }
-      top1Max = Math.max(top1Max, e.top1MaxStreakSeconds);
-      top1Total += e.top1TotalSeconds;
-      if (top10EnteredAt === undefined && e.top10EnteredAt !== undefined) {
-        top10EnteredAt = e.top10EnteredAt;
-      }
-      top10Max = Math.max(top10Max, e.top10MaxStreakSeconds);
-      top10Total += e.top10TotalSeconds;
-      if (top100EnteredAt === undefined && e.top100EnteredAt !== undefined) {
-        top100EnteredAt = e.top100EnteredAt;
-      }
-      top100Max = Math.max(top100Max, e.top100MaxStreakSeconds);
-      top100Total += e.top100TotalSeconds;
     }
     const baseVer = buildVersionDynamicStats(
       latest,
@@ -2801,20 +2748,7 @@ function buildSlotProfileBundle(opts: {
         </span>
       ),
     };
-    reign[ver] = buildReignRowsHtml(
-      {
-        top1EnteredAt,
-        top1MaxStreakSeconds: top1Max,
-        top1TotalSeconds: top1Total,
-        top10EnteredAt,
-        top10MaxStreakSeconds: top10Max,
-        top10TotalSeconds: top10Total,
-        top100EnteredAt,
-        top100MaxStreakSeconds: top100Max,
-        top100TotalSeconds: top100Total,
-      },
-      nowSec
-    );
+    reign[ver] = buildReignRowsHtml(mergeReignStats(list), nowSec);
   }
 
   const poolSeason = currentSeason.agentEntries.length > 0 ? currentSeason : primarySeason;
