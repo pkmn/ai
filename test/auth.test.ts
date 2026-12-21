@@ -7,6 +7,8 @@ import type * as db from '../db';
 import * as auth from '../server/auth';
 import * as build from '../static/build';
 
+import {extractCookieMap} from './http-helpers';
+
 const AUTH_CFG: auth.Config = {
   sessionSecret: 'test-unified-session-secret',
   github: {
@@ -32,22 +34,6 @@ const PROJECTS_YAML = `
     owners:
       pmariglia: pmariglia.535629
 `;
-
-function extractCookieMap(res: Response): Record<string, string> {
-  const getSetCookie = (res.headers as unknown as {getSetCookie?: () => string[]}).getSetCookie;
-  const rawCookies = getSetCookie
-    ? getSetCookie.call(res.headers)
-    : (res.headers.get('set-cookie') ? [res.headers.get('set-cookie')!] : []);
-  const out: Record<string, string> = {};
-  for (const raw of rawCookies) {
-    const first = raw.split(';')[0];
-    const eq = first.indexOf('=');
-    if (eq > 0) {
-      out[first.slice(0, eq).trim()] = decodeURIComponent(first.slice(eq + 1).trim());
-    }
-  }
-  return out;
-}
 
 describe('auth config helpers', () => {
   test('sanitizeReturnTo preserves relative local paths', () => {

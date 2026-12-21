@@ -12,6 +12,12 @@ import * as wiki from '../server/wiki';
 import {root, slugify} from '../static/util';
 import * as mock from '../tools/mock';
 
+import {
+  LoopbackServerHandle,
+  createTemplateWikiRepo,
+  startLoopbackServer,
+} from './http-helpers';
+
 const AUTH_CFG: auth.Config = {
   sessionSecret: 'test-session-secret',
   github: {
@@ -368,28 +374,13 @@ describe('wiki helpers', () => {
   });
 });
 
-function copyDirSync(src: string, dst: string) {
-  fs.mkdirSync(dst, {recursive: true});
-  for (const entry of fs.readdirSync(src, {withFileTypes: true})) {
-    const srcPath = path.join(src, entry.name);
-    const dstPath = path.join(dst, entry.name);
-    if (entry.isDirectory()) {
-      copyDirSync(srcPath, dstPath);
-    } else if (entry.isSymbolicLink()) {
-      fs.symlinkSync(fs.readlinkSync(srcPath), dstPath);
-    } else {
-      fs.copyFileSync(srcPath, dstPath);
-    }
-  }
-}
-
 describe('wiki server routes', () => {
   let suiteTmpDir: string;
   let templateWikiDir: string;
   let tmpDir: string;
   let wikiDir: string;
   let projectsFile: string;
-  let server: http.Server | undefined;
+  let loopback: LoopbackServerHandle | undefined;
   let wikiInstance: wiki.Wiki;
   let baseUrl: string;
   let discordMembers: Set<string>;
@@ -399,33 +390,18 @@ describe('wiki server routes', () => {
   beforeAll(async () => {
     suiteTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-wiki-suite-'));
     templateWikiDir = path.join(suiteTmpDir, 'wiki-template');
-    fs.mkdirSync(templateWikiDir, {recursive: true});
-    const gitEnv = {...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null'};
-    execFileSync('git', ['init', '--template=', '-b', 'main'], {cwd: templateWikiDir, env: gitEnv});
-    execFileSync('git', ['config', 'user.name', 'test'], {cwd: templateWikiDir, env: gitEnv});
-    execFileSync('git', ['config', 'user.email', 'test@pkmn.ai'], {
-      cwd: templateWikiDir,
-      env: gitEnv,
-    });
-    execFileSync('git', ['config', 'commit.gpgsign', 'false'], {cwd: templateWikiDir, env: gitEnv});
-    execFileSync('git', ['config', 'gc.auto', '0'], {cwd: templateWikiDir, env: gitEnv});
-    execFileSync('git', ['config', 'maintenance.auto', 'false'], {
-      cwd: templateWikiDir,
-      env: gitEnv,
-    });
-    fs.writeFileSync(
-      path.join(templateWikiDir, 'index.dj'),
-      '# Home\n\nWelcome to [Gen 9](gen9ou).\n'
+    createTemplateWikiRepo(
+      templateWikiDir,
+      '# Home\n\nWelcome to [Gen 9](gen9ou).\n',
+      'Initial commit'
     );
-    execFileSync('git', ['add', 'index.dj'], {cwd: templateWikiDir, env: gitEnv});
-    execFileSync('git', ['commit', '-m', 'Initial commit'], {cwd: templateWikiDir, env: gitEnv});
 
     tmpDir = path.join(suiteTmpDir, 'run');
     wikiDir = path.join(tmpDir, 'wiki');
     projectsFile = path.join(tmpDir, 'projects.yml');
     discordMembers = new Set(['513513270670262284']);
     fs.mkdirSync(tmpDir, {recursive: true});
-    copyDirSync(templateWikiDir, wikiDir);
+    fs.cpSync(templateWikiDir, wikiDir, {recursive: true});
     fs.writeFileSync(projectsFile, PROJECTS_YAML, 'utf8');
 
     const app = polka();
@@ -442,21 +418,15 @@ describe('wiki server routes', () => {
     wikiInstance.auth.register(app);
     wiki.register(app, wikiInstance);
 
-    const nextServer = http.createServer((req, res) => app.handler(req as polka.Request, res));
-    server = nextServer;
-    await new Promise<void>(resolve => nextServer.listen(0, '127.0.0.1', resolve));
-    const addr = nextServer.address() as {port: number};
-    baseUrl = `http://127.0.0.1:${addr.port}`;
+    loopback = await startLoopbackServer((req, res) => app.handler(req as polka.Request, res));
+    baseUrl = loopback.baseUrl;
   });
 
   afterAll(async () => {
     globalThis.fetch = realFetch;
-    if (server) {
-      server.closeAllConnections();
-      if (server.listening) {
-        await new Promise<void>(resolve => server!.close(() => resolve()));
-      }
-      server = undefined;
+    if (loopback) {
+      await loopback.close();
+      loopback = undefined;
     }
     if (suiteTmpDir) fs.rmSync(suiteTmpDir, {recursive: true, force: true});
   });
@@ -465,7 +435,7 @@ describe('wiki server routes', () => {
     discordMembers = new Set(['513513270670262284']);
     if (wikiDirty) {
       fs.rmSync(wikiDir, {recursive: true, force: true});
-      copyDirSync(templateWikiDir, wikiDir);
+      fs.cpSync(templateWikiDir, wikiDir, {recursive: true});
       wikiDirty = false;
     }
   });

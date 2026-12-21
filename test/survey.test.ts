@@ -1,5 +1,4 @@
 import * as http from 'http';
-import * as net from 'net';
 
 import polka from 'polka';
 
@@ -7,6 +6,8 @@ import {Database} from '../db';
 import {Auth, SESSION_COOKIE, signToken} from '../server/auth';
 import * as survey from '../server/survey';
 import * as surveyUi from '../static/ui/survey';
+
+import {startLoopbackServer} from './http-helpers';
 
 const SECRET = 'survey-test-session-secret';
 
@@ -87,15 +88,12 @@ async function startSurveyServer(opts?: {staffDiscordIds?: string[]}): Promise<T
     now: () => handle.now,
   });
 
-  const server = http.createServer((req, res) => {
+  const loopback = await startLoopbackServer((req, res) => {
     void (app.handler as http.RequestListener)(req, res);
   });
-  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
-  const addr = server.address() as net.AddressInfo;
-  handle.baseUrl = `http://127.0.0.1:${addr.port}`;
+  handle.baseUrl = loopback.baseUrl;
   handle.close = async () => {
-    server.closeAllConnections();
-    await new Promise<void>(resolve => server.close(() => resolve()));
+    await loopback.close();
     database.close();
   };
   activeServers.push(handle);

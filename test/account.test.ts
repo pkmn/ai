@@ -1,6 +1,4 @@
-import {execFileSync} from 'child_process';
 import * as fs from 'fs';
-import * as http from 'http';
 import * as os from 'os';
 import * as path from 'path';
 
@@ -17,6 +15,12 @@ import {clearReferencePoolCache, splitSubmittedTeams} from '../server/teams';
 import * as wiki from '../server/wiki';
 import {generateValidVgcTeams} from '../tools/mock';
 import {runPkmnCli} from '../tools/pkmn';
+
+import {
+  LoopbackServerHandle,
+  createTemplateWikiRepo,
+  startLoopbackServer,
+} from './http-helpers';
 
 const AUTH_CFG: auth.Config = {
   sessionSecret: 'test-account-session-secret',
@@ -260,21 +264,6 @@ describe('submission helpers', () => {
     });
 });
 
-function copyDirSync(src: string, dst: string) {
-  fs.mkdirSync(dst, {recursive: true});
-  for (const entry of fs.readdirSync(src, {withFileTypes: true})) {
-    const srcPath = path.join(src, entry.name);
-    const dstPath = path.join(dst, entry.name);
-    if (entry.isDirectory()) {
-      copyDirSync(srcPath, dstPath);
-    } else if (entry.isSymbolicLink()) {
-      fs.symlinkSync(fs.readlinkSync(srcPath), dstPath);
-    } else {
-      fs.copyFileSync(srcPath, dstPath);
-    }
-  }
-}
-
 describe('account routes', () => {
   let suiteTmpDir: string;
   let templateWikiDir: string;
@@ -283,7 +272,7 @@ describe('account routes', () => {
   let wikiDir: string;
   let projectsFile: string;
   let db: db.Database;
-  let server: http.Server | undefined;
+  let loopback: LoopbackServerHandle | undefined;
   let currentApp: polka.Polka | undefined;
   let baseUrl: string;
   let currentNow: number;
@@ -294,37 +283,21 @@ describe('account routes', () => {
   beforeAll(async () => {
     suiteTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-account-suite-'));
     templateWikiDir = path.join(suiteTmpDir, 'wiki-template');
-    fs.mkdirSync(templateWikiDir, {recursive: true});
-    const gitEnv = {...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null'};
-    execFileSync('git', ['init', '--template=', '-b', 'main'], {cwd: templateWikiDir, env: gitEnv});
-    execFileSync('git', ['config', 'user.name', 'test'], {cwd: templateWikiDir, env: gitEnv});
-    execFileSync('git', ['config', 'user.email', 'test@pkmn.ai'], {
-      cwd: templateWikiDir,
-      env: gitEnv,
-    });
-    execFileSync('git', ['config', 'commit.gpgsign', 'false'], {cwd: templateWikiDir, env: gitEnv});
-    execFileSync('git', ['config', 'gc.auto', '0'], {cwd: templateWikiDir, env: gitEnv});
-    execFileSync('git', ['config', 'maintenance.auto', 'false'], {
-      cwd: templateWikiDir,
-      env: gitEnv,
-    });
-    fs.writeFileSync(path.join(templateWikiDir, 'index.dj'), '# Home\n');
-    execFileSync('git', ['add', 'index.dj'], {cwd: templateWikiDir, env: gitEnv});
-    execFileSync('git', ['commit', '-m', 'Init'], {cwd: templateWikiDir, env: gitEnv});
+    createTemplateWikiRepo(templateWikiDir);
 
     tmpDir = path.join(suiteTmpDir, 'shared');
     poolDir = path.join(tmpDir, 'vgc-pool');
     wikiDir = path.join(tmpDir, 'wiki');
     projectsFile = path.join(tmpDir, 'projects.yml');
     fs.mkdirSync(poolDir, {recursive: true});
-    copyDirSync(templateWikiDir, wikiDir);
+    fs.cpSync(templateWikiDir, wikiDir, {recursive: true});
     fs.writeFileSync(projectsFile, PROJECTS_YAML, 'utf8');
     fs.writeFileSync(path.join(poolDir, 'public000001'), PUBLIC_CLONE_VGC, 'utf8');
     clearReferencePoolCache();
 
     // Reuse one listening socket across tests to avoid ephemeral port churn / TIME_WAIT
     // collisions under parallel Vitest runs while still swapping a fresh app & DB per test.
-    const nextServer = http.createServer((req, res) => {
+    loopback = await startLoopbackServer((req, res) => {
       if (!currentApp) {
         res.statusCode = 503;
         res.end();
@@ -332,20 +305,14 @@ describe('account routes', () => {
       }
       void currentApp.handler(req as polka.Request, res);
     });
-    server = nextServer;
-    await new Promise<void>(resolve => nextServer.listen(0, '127.0.0.1', resolve));
-    const addr = nextServer.address() as {port: number};
-    baseUrl = `http://127.0.0.1:${addr.port}`;
+    baseUrl = loopback.baseUrl;
   });
 
   afterAll(async () => {
     currentApp = undefined;
-    if (server) {
-      server.closeAllConnections();
-      if (server.listening) {
-        await new Promise<void>(resolve => server!.close(() => resolve()));
-      }
-      server = undefined;
+    if (loopback) {
+      await loopback.close();
+      loopback = undefined;
     }
     clearReferencePoolCache();
     if (suiteTmpDir) fs.rmSync(suiteTmpDir, {recursive: true, force: true});
@@ -359,7 +326,7 @@ describe('account routes', () => {
   beforeEach(() => {
     if (wikiDirty) {
       fs.rmSync(wikiDir, {recursive: true, force: true});
-      copyDirSync(templateWikiDir, wikiDir);
+      fs.cpSync(templateWikiDir, wikiDir, {recursive: true});
       fs.writeFileSync(projectsFile, PROJECTS_YAML, 'utf8');
       wikiDirty = false;
     }

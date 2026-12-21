@@ -13,6 +13,12 @@ const ORIGINALS: Record<ConsoleMethod, (...args: unknown[]) => void> = {
 
 let unexpected: string[] = [];
 
+export function silenceConsole(...methods: ConsoleMethod[]): void {
+  for (const method of methods) {
+    console[method] = () => undefined;
+  }
+}
+
 beforeEach(() => {
   unexpected = [];
   for (const method of METHODS) {

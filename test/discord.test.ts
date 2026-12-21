@@ -78,7 +78,6 @@ interface Call {
 }
 
 const realFetch = globalThis.fetch;
-const realLog = console.log;
 
 function stubFetch(
   leaders: discord.Leader[],
@@ -122,7 +121,6 @@ describe('syncRoles', () => {
   });
 
   afterEach(() => {
-    console.log = realLog;
     globalThis.fetch = realFetch;
   });
 
@@ -2294,7 +2292,6 @@ describe('Arena Discord roles', () => {
   });
 
   afterEach(() => {
-    console.log = realLog;
     globalThis.fetch = realFetch;
   });
 
@@ -2619,7 +2616,6 @@ describe('Arena Discord notifications', () => {
   });
 
   afterEach(() => {
-    console.log = realLog;
     globalThis.fetch = realFetch;
   });
 
