@@ -1393,70 +1393,7 @@ function retireExcessNonAnchorEntries(
     now: number;
   }
 ): number | undefined {
-  const {ladderId, ladderName, agentId, excludeVersionId, retireVersionId, now} = opts;
-  const otherNonAnchorActive = db.prepare(`
-    SELECT le.version_id
-    FROM ladder_entries le
-    JOIN agent_versions av ON av.id = le.version_id
-    WHERE le.ladder_id = ?
-      AND av.agent_id = ?
-      AND le.version_id != ?
-      AND le.role IN ('champion', 'challenger')
-      AND le.is_anchor = 0
-    ORDER BY
-      ${entries.PROVISIONAL_FIRST_SQL} ASC,
-      le.elo ASC,
-      le.se DESC,
-      le.version_id ASC
-  `).all(ladderId, agentId, excludeVersionId) as Array<{version_id: number}>;
-
-  const retireEntry = db.prepare(`
-    UPDATE ladder_entries
-    SET role = 'retired',
-        retired_at = ?,
-        rank_current = NULL,
-        rank_min = NULL,
-        rank_max = NULL,
-        matchmaking_weight = NULL
-    WHERE ladder_id = ? AND version_id = ? AND is_anchor = 0
-  `);
-
-  let retiredVersionId: number | undefined;
-  const retireOne = (versionId: number) => {
-    const hadWeight = db.prepare(
-      'SELECT 1 FROM ladder_entries WHERE ladder_id = ? AND version_id = ? ' +
-      'AND matchmaking_weight IS NOT NULL'
-    ).get(ladderId, versionId);
-    retireEntry.run(now, ladderId, versionId);
-    if (hadWeight) resetLadderAgentWeightEpoch(db, ladderId);
-    entryEvents.recordLadderEntryEvent(db, ladderId, versionId, 'retired', now);
-    retiredVersionId = versionId;
-  };
-
-  if (retireVersionId !== undefined) {
-    if (otherNonAnchorActive.length < 2) {
-      throw Object.assign(
-        new Error(`No active version needs to be retired on ${ladderName}.`),
-        {status: 400}
-      );
-    }
-    const chosenIdx = otherNonAnchorActive.findIndex(r => r.version_id === retireVersionId);
-    if (chosenIdx === -1) {
-      throw Object.assign(
-        new Error(
-          `Version ${retireVersionId} is not an active non-anchor version on ${ladderName}.`
-        ),
-        {status: 400}
-      );
-    }
-    const [chosen] = otherNonAnchorActive.splice(chosenIdx, 1);
-    retireOne(chosen.version_id);
-  }
-
-  while (otherNonAnchorActive.length >= 2) {
-    retireOne(otherNonAnchorActive.shift()!.version_id);
-  }
-  return retiredVersionId;
+  return entries.trimExcessNonAnchorEntries(db, {...opts, maxActive: 1});
 }
 
 function enrollActivatedVersion(

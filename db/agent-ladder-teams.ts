@@ -214,26 +214,52 @@ export function replacePendingTeams(
   }
 }
 
+function transitionPoolStatus(
+  db: DatabaseSync,
+  ladderId: string,
+  agentId: number,
+  from: TeamPoolStatus,
+  to: TeamPoolStatus,
+  onConflict: 'replace' | 'keep-target'
+): void {
+  const hasFrom = db.prepare(
+    `SELECT 1 FROM agent_ladder_teams
+     WHERE ladder_id = ? AND agent_id = ? AND status = ?
+     LIMIT 1`
+  ).get(ladderId, agentId, from);
+  if (!hasFrom) return;
+
+  if (onConflict === 'keep-target') {
+    const hasTo = db.prepare(
+      `SELECT 1 FROM agent_ladder_teams
+       WHERE ladder_id = ? AND agent_id = ? AND status = ?
+       LIMIT 1`
+    ).get(ladderId, agentId, to);
+    if (hasTo) {
+      db.prepare(`
+        DELETE FROM agent_ladder_teams
+        WHERE ladder_id = ? AND agent_id = ? AND status = ?
+      `).run(ladderId, agentId, from);
+      return;
+    }
+  } else {
+    db.prepare(`
+      DELETE FROM agent_ladder_teams
+      WHERE ladder_id = ? AND agent_id = ? AND status = ?
+    `).run(ladderId, agentId, to);
+  }
+  db.prepare(`
+    UPDATE agent_ladder_teams
+    SET status = ?
+    WHERE ladder_id = ? AND agent_id = ? AND status = ?
+  `).run(to, ladderId, agentId, from);
+}
+
 // Atomically swaps any staged `'pending'` roster into `'active'` when a submission passes smoke
 // testing. If no replacement paste was uploaded with the new version, the existing `'active'`
 // roster remains live unchanged.
 export function promotePendingTeams(db: DatabaseSync, ladderId: string, agentId: number) {
-  const hasPending = db.prepare(
-    `SELECT 1 FROM agent_ladder_teams
-     WHERE ladder_id = ? AND agent_id = ? AND status = 'pending'
-     LIMIT 1`
-  ).get(ladderId, agentId);
-  if (!hasPending) return;
-
-  db.prepare(`
-    DELETE FROM agent_ladder_teams
-    WHERE ladder_id = ? AND agent_id = ? AND status = 'active'
-  `).run(ladderId, agentId);
-  db.prepare(`
-    UPDATE agent_ladder_teams
-    SET status = 'active'
-    WHERE ladder_id = ? AND agent_id = ? AND status = 'pending'
-  `).run(ladderId, agentId);
+  transitionPoolStatus(db, ladderId, agentId, 'pending', 'active', 'replace');
 }
 
 export function deletePendingTeams(db: DatabaseSync, ladderIds: string[], agentId: number) {
@@ -284,24 +310,8 @@ export function revertPendingTeamsToSaved(
   ladderIds: string[],
   agentId: number
 ) {
-  const hasPending = db.prepare(`
-    SELECT 1 FROM agent_ladder_teams
-    WHERE ladder_id = ? AND agent_id = ? AND status = 'pending'
-    LIMIT 1
-  `);
-  const clearSaved = db.prepare(`
-    DELETE FROM agent_ladder_teams
-    WHERE ladder_id = ? AND agent_id = ? AND status = 'saved'
-  `);
-  const revert = db.prepare(`
-    UPDATE agent_ladder_teams
-    SET status = 'saved'
-    WHERE ladder_id = ? AND agent_id = ? AND status = 'pending'
-  `);
   for (const ladderId of ladderIds) {
-    if (!hasPending.get(ladderId, agentId)) continue;
-    clearSaved.run(ladderId, agentId);
-    revert.run(ladderId, agentId);
+    transitionPoolStatus(db, ladderId, agentId, 'pending', 'saved', 'replace');
   }
 }
 
@@ -312,21 +322,7 @@ export function revertActiveTeamsToSaved(
   ladderId: string,
   agentId: number
 ) {
-  const hasActive = db.prepare(`
-    SELECT 1 FROM agent_ladder_teams
-    WHERE ladder_id = ? AND agent_id = ? AND status = 'active'
-    LIMIT 1
-  `).get(ladderId, agentId);
-  if (!hasActive) return;
-  db.prepare(`
-    DELETE FROM agent_ladder_teams
-    WHERE ladder_id = ? AND agent_id = ? AND status = 'saved'
-  `).run(ladderId, agentId);
-  db.prepare(`
-    UPDATE agent_ladder_teams
-    SET status = 'saved'
-    WHERE ladder_id = ? AND agent_id = ? AND status = 'active'
-  `).run(ladderId, agentId);
+  transitionPoolStatus(db, ladderId, agentId, 'active', 'saved', 'replace');
 }
 
 // Demotes an agent's `'active'` pool to `'pending'` when an admin wipes the agent's last
@@ -337,29 +333,7 @@ export function demoteActiveTeamsToPending(
   ladderId: string,
   agentId: number
 ) {
-  const hasActive = db.prepare(`
-    SELECT 1 FROM agent_ladder_teams
-    WHERE ladder_id = ? AND agent_id = ? AND status = 'active'
-    LIMIT 1
-  `).get(ladderId, agentId);
-  if (!hasActive) return;
-  const hasPending = db.prepare(`
-    SELECT 1 FROM agent_ladder_teams
-    WHERE ladder_id = ? AND agent_id = ? AND status = 'pending'
-    LIMIT 1
-  `).get(ladderId, agentId);
-  if (hasPending) {
-    db.prepare(`
-      DELETE FROM agent_ladder_teams
-      WHERE ladder_id = ? AND agent_id = ? AND status = 'active'
-    `).run(ladderId, agentId);
-    return;
-  }
-  db.prepare(`
-    UPDATE agent_ladder_teams
-    SET status = 'pending'
-    WHERE ladder_id = ? AND agent_id = ? AND status = 'active'
-  `).run(ladderId, agentId);
+  transitionPoolStatus(db, ladderId, agentId, 'active', 'pending', 'keep-target');
 }
 
 // Returns `(agentId -> Set<ladderId>)` for saved `pools` rosters that are safe to wipe:

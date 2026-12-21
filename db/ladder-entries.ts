@@ -1978,7 +1978,73 @@ export function setLadderAnchor(
 
     // If an agent previously held the anchor alongside 2 other active versions, clearing
     // `is_anchor = 0` leaves 3 non-anchor active versions—trim excess back to the 2-version cap.
-    const selectNonAnchorActive = db.prepare(`
+    for (const prev of prevAnchors) {
+      trimExcessNonAnchorEntries(db, {ladderId, agentId: prev.agent_id, maxActive: 2, now});
+    }
+
+    recomputeLadderRatings(db, ladderId, now, undefined, snapshotBucketAt(now));
+  });
+}
+
+export function retireActiveLadderEntry(
+  db: DatabaseSync,
+  ladderId: string,
+  versionId: number,
+  now: number,
+  opts: {nonAnchorOnly?: boolean} = {}
+): boolean {
+  const row = db.prepare(
+    'SELECT matchmaking_weight FROM ladder_entries WHERE ladder_id = ? AND version_id = ?' +
+    (opts.nonAnchorOnly ? ' AND is_anchor = 0' : '')
+  ).get(ladderId, versionId) as {matchmaking_weight: number | null} | undefined;
+  const info = db.prepare(`
+    UPDATE ladder_entries
+    SET role = 'retired',
+        retired_at = ?,
+        rank_current = NULL,
+        rank_min = NULL,
+        rank_max = NULL,
+        matchmaking_weight = NULL
+    WHERE ladder_id = ? AND version_id = ?${opts.nonAnchorOnly ? ' AND is_anchor = 0' : ''}
+  `).run(now, ladderId, versionId);
+  if (Number(info.changes) === 0) return false;
+  if (row?.matchmaking_weight !== null && row?.matchmaking_weight !== undefined) {
+    resetLadderAgentWeightEpoch(db, ladderId);
+  }
+  entryEvents.recordLadderEntryEvent(db, ladderId, versionId, 'retired', now);
+  return true;
+}
+
+export function trimExcessNonAnchorEntries(
+  db: DatabaseSync,
+  opts: {
+    ladderId: string;
+    ladderName?: string;
+    agentId: number;
+    excludeVersionId?: number;
+    retireVersionId?: number;
+    maxActive: number;
+    now: number;
+  }
+): number | undefined {
+  const {ladderId, ladderName, agentId, excludeVersionId, retireVersionId, maxActive, now} = opts;
+  const rows = (excludeVersionId !== undefined
+    ? db.prepare(`
+      SELECT le.version_id
+      FROM ladder_entries le
+      JOIN agent_versions av ON av.id = le.version_id
+      WHERE le.ladder_id = ?
+        AND av.agent_id = ?
+        AND le.version_id != ?
+        AND le.role IN ('champion', 'challenger')
+        AND le.is_anchor = 0
+      ORDER BY
+        ${PROVISIONAL_FIRST_SQL} ASC,
+        le.elo ASC,
+        le.se DESC,
+        le.version_id ASC
+    `).all(ladderId, agentId, excludeVersionId)
+    : db.prepare(`
       SELECT le.version_id
       FROM ladder_entries le
       JOIN agent_versions av ON av.id = le.version_id
@@ -1986,38 +2052,42 @@ export function setLadderAnchor(
         AND av.agent_id = ?
         AND le.role IN ('champion', 'challenger')
         AND le.is_anchor = 0
-      ORDER BY ${PROVISIONAL_FIRST_SQL} ASC, le.elo ASC, le.se DESC, le.version_id ASC
-    `);
-    const retireExcess = db.prepare(`
-      UPDATE ladder_entries
-      SET role = 'retired',
-          retired_at = ?,
-          rank_current = NULL,
-          rank_min = NULL,
-          rank_max = NULL,
-          matchmaking_weight = NULL
-      WHERE ladder_id = ? AND version_id = ? AND is_anchor = 0
-    `);
-    let clearedWeight = false;
-    for (const prev of prevAnchors) {
-      const nonAnchorActive = selectNonAnchorActive.all(ladderId, prev.agent_id) as Array<{
-        version_id: number;
-      }>;
-      while (nonAnchorActive.length > 2) {
-        const weakest = nonAnchorActive.shift()!;
-        const hadWeight = db.prepare(
-          'SELECT 1 FROM ladder_entries WHERE ladder_id = ? AND version_id = ? ' +
-          'AND matchmaking_weight IS NOT NULL'
-        ).get(ladderId, weakest.version_id);
-        if (hadWeight) clearedWeight = true;
-        retireExcess.run(now, ladderId, weakest.version_id);
-        entryEvents.recordLadderEntryEvent(db, ladderId, weakest.version_id, 'retired', now);
-      }
-    }
-    if (clearedWeight) resetLadderAgentWeightEpoch(db, ladderId);
+      ORDER BY
+        ${PROVISIONAL_FIRST_SQL} ASC,
+        le.elo ASC,
+        le.se DESC,
+        le.version_id ASC
+    `).all(ladderId, agentId)) as Array<{version_id: number}>;
 
-    recomputeLadderRatings(db, ladderId, now, undefined, snapshotBucketAt(now));
-  });
+  let retiredVersionId: number | undefined;
+  const retireOne = (versionId: number) => {
+    retireActiveLadderEntry(db, ladderId, versionId, now, {nonAnchorOnly: true});
+    retiredVersionId = versionId;
+  };
+
+  if (retireVersionId !== undefined) {
+    const label = ladderName ?? ladderId;
+    if (rows.length <= maxActive) {
+      throw Object.assign(
+        new Error(`No active version needs to be retired on ${label}.`),
+        {status: 400}
+      );
+    }
+    const chosenIdx = rows.findIndex(r => r.version_id === retireVersionId);
+    if (chosenIdx === -1) {
+      throw Object.assign(
+        new Error(`Version ${retireVersionId} is not an active non-anchor version on ${label}.`),
+        {status: 400}
+      );
+    }
+    const [chosen] = rows.splice(chosenIdx, 1);
+    retireOne(chosen.version_id);
+  }
+
+  while (rows.length > maxActive) {
+    retireOne(rows.shift()!.version_id);
+  }
+  return retiredVersionId;
 }
 
 // Resolves the #1-ranked active agent (non-provisional, when > 1 ranked) on each active ladder
@@ -2488,18 +2558,7 @@ export function retireLadderEntry(
       );
     }
 
-    db.prepare(`
-      UPDATE ladder_entries
-      SET role = 'retired',
-          retired_at = ?,
-          rank_current = NULL,
-          rank_min = NULL,
-          rank_max = NULL,
-          matchmaking_weight = NULL
-      WHERE ladder_id = ? AND version_id = ?
-    `).run(now, ladderId, versionId);
-    if (row.matchmaking_weight !== null) resetLadderAgentWeightEpoch(db, ladderId);
-    entryEvents.recordLadderEntryEvent(db, ladderId, versionId, 'retired', now);
+    retireActiveLadderEntry(db, ladderId, versionId, now);
 
     if (ladder.status !== 'archived') {
       recomputeLadderRatings(db, ladderId, now, undefined, snapshotBucketAt(now));

@@ -585,22 +585,23 @@ export class Database extends sqlite.SqliteDatabase {
   }
 
   setLadderAnchor(ladderId: string, agentSlug: string, version: string, now?: number) {
-    const ver = this.getVersionBySlugAndLabel(agentSlug, version);
-    if (!ver) {
-      throw new Error(`Version "${version}" not found for agent "${agentSlug}"`);
-    }
-    entries.setLadderAnchor(this.db, this.txRunner, ladderId, ver.id, now);
+    this.inTransaction(() => {
+      const ver = this.getVersionBySlugAndLabel(agentSlug, version);
+      if (!ver) {
+        throw sqlite.httpError(404, `Version "${version}" not found for agent "${agentSlug}"`);
+      }
+      entries.setLadderAnchor(this.db, this.txRunner, ladderId, ver.id, now);
+    });
   }
 
   retireLadderEntry(ladderId: string, agentSlug: string, version: string, now?: number) {
-    const ver = this.getVersionBySlugAndLabel(agentSlug, version);
-    if (!ver) {
-      throw Object.assign(
-        new Error(`Version "${version}" not found for agent "${agentSlug}"`),
-        {status: 404}
-      );
-    }
-    entries.retireLadderEntry(this.db, this.txRunner, ladderId, ver.id, now);
+    this.inTransaction(() => {
+      const ver = this.getVersionBySlugAndLabel(agentSlug, version);
+      if (!ver) {
+        throw sqlite.httpError(404, `Version "${version}" not found for agent "${agentSlug}"`);
+      }
+      entries.retireLadderEntry(this.db, this.txRunner, ladderId, ver.id, now);
+    });
   }
 
   getAdminEntriesByAgent(): Map<number, entries.AdminEntryView[]> {

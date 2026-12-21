@@ -10,8 +10,7 @@ import * as util from '../static/util';
 
 import * as agentLadders from './agent-ladders';
 import * as developers from './developers';
-import {recomputeLadderRatings} from './ladder-entries';
-import * as entryEvents from './ladder-entry-events';
+import {recomputeLadderRatings, retireActiveLadderEntry} from './ladder-entries';
 import * as ladders from './ladders';
 import type {TransactionRunner} from './ops/tx';
 import {snapshotBucketAt} from './rating-snapshots';
@@ -321,21 +320,10 @@ function applyResolvedProjects(
     if (suspendedAgentIds.size > 0) {
       const affectedLadders = new Set<string>();
       const selectActiveEntries = db.prepare(`
-        SELECT le.ladder_id, le.version_id, le.matchmaking_weight
+        SELECT le.ladder_id, le.version_id
         FROM ladder_entries le
         JOIN agent_versions av ON av.id = le.version_id
         WHERE av.agent_id = ? AND le.role IN ('champion', 'challenger')
-      `);
-      const retireAgentEntries = db.prepare(`
-        UPDATE ladder_entries
-        SET role = 'retired',
-            retired_at = ?,
-            rank_current = NULL,
-            rank_min = NULL,
-            rank_max = NULL,
-            matchmaking_weight = NULL
-        WHERE version_id IN (SELECT id FROM agent_versions WHERE agent_id = ?)
-          AND role IN ('champion', 'challenger')
       `);
       const deleteScheduledEntrants = db.prepare(`
         DELETE FROM tournament_entrants
@@ -348,13 +336,10 @@ function applyResolvedProjects(
         const rows = selectActiveEntries.all(agentId) as Array<{
           ladder_id: string;
           version_id: number;
-          matchmaking_weight: number | null;
         }>;
-        retireAgentEntries.run(now, agentId);
         for (const r of rows) {
-          if (r.matchmaking_weight !== null) ladders.resetLadderAgentWeightEpoch(db, r.ladder_id);
+          retireActiveLadderEntry(db, r.ladder_id, r.version_id, now);
           affectedLadders.add(r.ladder_id);
-          entryEvents.recordLadderEntryEvent(db, r.ladder_id, r.version_id, 'retired', now);
         }
         db.prepare(
           'UPDATE agent_versions SET auth_token_encoding = NULL WHERE agent_id = ?'

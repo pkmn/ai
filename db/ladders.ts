@@ -641,10 +641,7 @@ export function setLadderStatus(
       ).run(status, archivedAt, ladderId);
       finalizeArchivedLadderEntries(db, ladderId, now);
       if (ladder.matchmakingWeight !== undefined) {
-        const {total} = db.prepare('SELECT COUNT(*) AS total FROM matches').get() as {
-          total: number;
-        };
-        config.setLadderWeightEpoch(db, total, now);
+        resetLadderWeightEpoch(db, now);
       }
     } else {
       db.prepare('UPDATE ladders SET status = ?, archived_at = ? WHERE id = ?')
@@ -876,8 +873,7 @@ export function setLadderWeights(
     }
 
     if (entries.length > 0) {
-      const {cnt} = db.prepare('SELECT COUNT(*) AS cnt FROM matches').get() as {cnt: number};
-      config.setLadderWeightEpoch(db, cnt, now);
+      resetLadderWeightEpoch(db, now);
     }
     return getLadderWeights(db);
   });
@@ -892,9 +888,13 @@ export function clearLadderWeights(
     db.prepare(
       'UPDATE ladders SET matchmaking_weight = NULL WHERE matchmaking_weight IS NOT NULL'
     ).run();
-    const {cnt} = db.prepare('SELECT COUNT(*) AS cnt FROM matches').get() as {cnt: number};
-    config.setLadderWeightEpoch(db, cnt, now);
+    resetLadderWeightEpoch(db, now);
   });
+}
+
+export function resetLadderWeightEpoch(db: DatabaseSync, now: number): void {
+  const {cnt} = db.prepare('SELECT COUNT(*) AS cnt FROM matches').get() as {cnt: number};
+  config.setLadderWeightEpoch(db, cnt, now);
 }
 
 export function resetLadderAgentWeightEpoch(db: DatabaseSync, ladderId: string): void {
