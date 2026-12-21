@@ -11,7 +11,9 @@ CREATE TABLE IF NOT EXISTS ladder_entry_events (
   -- 'reactivated': legacy historical reactivation event (retained in CHECK for existing DBs)
   -- 'restored': staff/anchor/unquarantine restoration (no developer submission cooldown)
   -- 'retired': replacement, staff, or archival retirement from active matchmaking
-  event TEXT NOT NULL CHECK (event IN ('activated', 'reactivated', 'restored', 'retired')),
+  -- 'quarantined': fault quarantine suspending the version from active matchmaking
+  event TEXT NOT NULL
+    CHECK (event IN ('activated', 'reactivated', 'restored', 'retired', 'quarantined')),
   -- Unix timestamp (seconds) when the transition occurred.
   at INTEGER NOT NULL,
   FOREIGN KEY (ladder_id, version_id)

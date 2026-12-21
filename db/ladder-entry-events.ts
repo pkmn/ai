@@ -1,6 +1,7 @@
 import {DatabaseSync} from 'node:sqlite';
 
-export type LadderEntryEventType = 'activated' | 'reactivated' | 'restored' | 'retired';
+export type LadderEntryEventType =
+  'activated' | 'reactivated' | 'restored' | 'retired' | 'quarantined';
 
 export interface LadderEntryEventRow {
   id: number;

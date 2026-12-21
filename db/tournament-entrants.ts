@@ -347,6 +347,7 @@ export function recomputeTournamentStandings(
     JOIN tournament_matches tm ON tm.id = tg.match_id
     WHERE tm.tournament_id = ?
       AND tm.status = 'completed'
+      AND tg.outcome IS NOT NULL
     ORDER BY tg.match_id ASC, tg.game_number ASC
   `).all(tournamentId) as Array<{
     match_id: string;
@@ -469,8 +470,8 @@ export function recomputeTournamentStandings(
       versionId: ent.versionId,
       seed: ent.seed,
       finalRank: assignFinalRanks ? rankByIdx[i] : ent.finalRank,
-      elo: hasRatedGames ? Math.round(displayRatings.elo[i]) : ent.elo,
-      se: hasRatedGames ? Math.round(displayRatings.eloStd[i]) : ent.se,
+      elo: hasRatedGames ? displayRatings.elo[i] : ent.elo,
+      se: hasRatedGames ? displayRatings.eloStd[i] : ent.se,
       gameWins: wins[i],
       gameLosses: losses[i],
       gameTies: ties[i],

@@ -1803,6 +1803,7 @@ export function applySubmissionStatus(
       `).run(prev.id);
       const bucketAt = snapshotBucketAt(now);
       for (const row of affected) {
+        entryEvents.recordLadderEntryEvent(db, row.ladder_id, prev.id, 'quarantined', now);
         if (row.matchmaking_weight !== null) resetLadderAgentWeightEpoch(db, row.ladder_id);
         entries.promoteRemainingActiveToChampion(db, row.ladder_id, prev.agentId);
         const l = getLadder(db, row.ladder_id);
@@ -2343,7 +2344,11 @@ export function unquarantineVersion(
               crashes = 0,
               timeouts = 0,
               ooms = 0,
-              invalid_choices = 0
+              invalid_choices = 0,
+              invalid_cant_move = 0,
+              invalid_cant_switch = 0,
+              invalid_target = 0,
+              invalid_other = 0
           WHERE ladder_id = ? AND version_id = ? AND role = 'quarantined'
         `).run(now, ladderId, ver.id);
         if (res.changes > 0) {
@@ -2393,7 +2398,11 @@ export function unquarantineVersion(
           crashes = 0,
           timeouts = 0,
           ooms = 0,
-          invalid_choices = 0
+          invalid_choices = 0,
+          invalid_cant_move = 0,
+          invalid_cant_switch = 0,
+          invalid_target = 0,
+          invalid_other = 0
       `).run(ladderId, ver.id, nextRole, now, retiredAt);
       entryEvents.recordLadderEntryEvent(
         db,
@@ -2418,6 +2427,12 @@ export function unquarantineVersion(
         'SELECT 1 FROM tournament_entrants WHERE tournament_id = ? AND agent_id = ?'
       ).get(tournamentId, ver.agentId);
       if (alreadyEntered) continue;
+      if (tournament.maxEntrants !== undefined) {
+        const countRow = db.prepare(
+          'SELECT COUNT(*) AS cnt FROM tournament_entrants WHERE tournament_id = ?'
+        ).get(tournamentId) as {cnt: number};
+        if (countRow.cnt >= tournament.maxEntrants) continue;
+      }
       const maxRow = db.prepare(
         `SELECT COALESCE(MAX(seed), 0) AS max_seed
          FROM tournament_entrants WHERE tournament_id = ?`

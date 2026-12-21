@@ -1363,6 +1363,7 @@ export interface ClockTick {
   nowSeconds: number;
   deltaSeconds: number;
   uncountedSeconds?: number;
+  credit?: boolean;
 }
 
 export function advanceTopKClock(
@@ -1371,13 +1372,23 @@ export function advanceTopKClock(
   tick: ClockTick
 ): TopKClock {
   const {enteredAt} = clock;
-  const {nowSeconds, deltaSeconds, uncountedSeconds = 0} = tick;
+  const {nowSeconds, deltaSeconds, uncountedSeconds = 0, credit = true} = tick;
   let nextEntered = enteredAt;
   let nextMax = clock.maxStreakSeconds;
   let nextTotal = clock.totalSeconds;
 
+  if (!credit) {
+    if (enteredAt !== undefined) {
+      nextEntered = qualifiesNow ? enteredAt : undefined;
+    } else if (qualifiesNow) {
+      nextEntered = nowSeconds;
+    }
+    return {enteredAt: nextEntered, maxStreakSeconds: nextMax, totalSeconds: nextTotal};
+  }
+
   if (enteredAt !== undefined) {
-    nextTotal += deltaSeconds;
+    const creditedDelta = Math.min(deltaSeconds, Math.max(0, nowSeconds - enteredAt));
+    nextTotal += creditedDelta;
     const effectiveEntered = Math.max(
       Math.min(nowSeconds, enteredAt + Math.max(0, uncountedSeconds)),
       nowSeconds - nextTotal

@@ -9,8 +9,8 @@ export interface DeveloperRow {
   agentId: number;
   githubId?: number;
   githubLogin: string;
-  smogonId: number;
-  smogonUsername: string;
+  smogonId?: number;
+  smogonUsername?: string;
   smogonStanding: SmogonStanding;
   discordId?: string;
   discordUsername?: string;
@@ -33,8 +33,8 @@ interface RawDeveloperRow {
   agent_id: number;
   github_id: number | null;
   github_login: string;
-  smogon_id: number;
-  smogon_username: string;
+  smogon_id: number | null;
+  smogon_username: string | null;
   smogon_standing: SmogonStanding;
   discord_id: string | null;
   discord_username: string | null;
@@ -51,8 +51,8 @@ function mapDeveloperRow(raw: RawDeveloperRow): DeveloperRow {
     agentId: raw.agent_id,
     githubId: raw.github_id ?? undefined,
     githubLogin: raw.github_login,
-    smogonId: raw.smogon_id,
-    smogonUsername: raw.smogon_username,
+    smogonId: raw.smogon_id ?? undefined,
+    smogonUsername: raw.smogon_username ?? undefined,
     smogonStanding: raw.smogon_standing,
     discordId: raw.discord_id ?? undefined,
     discordUsername: raw.discord_username ?? undefined,
@@ -248,10 +248,13 @@ export function pruneInactiveDevelopers(
   activeSmogonIds: Set<number> = new Set()
 ) {
   const allDevs = db.prepare('SELECT id, github_login, smogon_id FROM developers')
-    .all() as Array<{id: number; github_login: string; smogon_id: number}>;
+    .all() as Array<{id: number; github_login: string; smogon_id: number | null}>;
   const deleteDevById = db.prepare('DELETE FROM developers WHERE id = ?');
   for (const dev of allDevs) {
-    if (!activeGitHubs.has(dev.github_login.toLowerCase()) && !activeSmogonIds.has(dev.smogon_id)) {
+    if (
+      !activeGitHubs.has(dev.github_login.toLowerCase()) &&
+      (dev.smogon_id === null || !activeSmogonIds.has(dev.smogon_id))
+    ) {
       deleteDevById.run(dev.id);
     }
   }

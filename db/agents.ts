@@ -379,11 +379,11 @@ export function syncProjectsFromYaml(
           return {github: owner.github, smogonId: owner.smogonId, smogonUsername};
         }
 
-        if (existing) {
+        if (existing?.smogonId !== undefined) {
           return {
             github: owner.github,
             smogonId: existing.smogonId,
-            smogonUsername: existing.smogonUsername,
+            smogonUsername: existing.smogonUsername ?? String(existing.smogonId),
           };
         }
 
@@ -472,7 +472,12 @@ export async function syncProjectsFromYamlWithSmogon(
         continue;
       }
 
-      if (existing && !unreachable && refreshNames && (smogonToken || options.lookupSmogon)) {
+      if (
+        existing?.smogonId !== undefined &&
+        !unreachable &&
+        refreshNames &&
+        (smogonToken || options.lookupSmogon)
+      ) {
         try {
           const profile = await lookup(existing.smogonId, smogonToken);
           if (profile.banned) {
@@ -489,17 +494,20 @@ export async function syncProjectsFromYamlWithSmogon(
           owners.push({
             github: owner.github,
             smogonId: existing.smogonId,
-            smogonUsername: existing.smogonUsername,
+            smogonUsername: existing.smogonUsername ?? String(existing.smogonId),
           });
         }
         continue;
       }
 
-      if (existing && (unreachable || (!smogonToken && !options.lookupSmogon))) {
+      if (
+        existing?.smogonId !== undefined &&
+        (unreachable || (!smogonToken && !options.lookupSmogon))
+      ) {
         owners.push({
           github: owner.github,
           smogonId: existing.smogonId,
-          smogonUsername: existing.smogonUsername,
+          smogonUsername: existing.smogonUsername ?? String(existing.smogonId),
         });
         continue;
       }

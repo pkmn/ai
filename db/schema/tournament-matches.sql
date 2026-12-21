@@ -21,8 +21,6 @@ CREATE TABLE IF NOT EXISTS tournament_matches (
   completed_at INTEGER
 );
 
-CREATE INDEX IF NOT EXISTS idx_tournament_matches_tournament_status
-  ON tournament_matches(tournament_id, status);
 CREATE INDEX IF NOT EXISTS idx_tournament_matches_completed
   ON tournament_matches(tournament_id, status, completed_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS idx_tournament_matches_p1_version

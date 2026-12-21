@@ -24,6 +24,3 @@ CREATE TABLE IF NOT EXISTS outbox (
   -- Unix timestamp (seconds) of the most recent delivery attempt, or NULL.
   updated_at INTEGER
 );
-
-CREATE INDEX IF NOT EXISTS idx_outbox_created
-  ON outbox(id ASC);

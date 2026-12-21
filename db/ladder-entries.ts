@@ -1099,12 +1099,16 @@ function applyRatingsToEntriesAndFamilies(opts: {
   const M = entries.length;
   // Cap per-match wall-clock increments at 3600s so runner maintenance or downtime never inflates
   // an incumbent's Top-K reign duration. Zero-credit admin recomputes (`creditClock = false`)
-  // still advance `uncountedSeconds` by the idle gap since the last match so multi-reign clocks
-  // never inflate `maxStreakSeconds`.
+  // leave active `enteredAt` untouched so the next match credits the full interval accurately.
   const rawElapsed = prevMatchSec !== undefined ? Math.max(0, nowSec - prevMatchSec) : 0;
   const deltaSeconds = creditClock ? Math.min(3600, rawElapsed) : 0;
-  const uncountedSeconds = rawElapsed - deltaSeconds;
-  const tick: ratings.ClockTick = {nowSeconds: nowSec, deltaSeconds, uncountedSeconds};
+  const uncountedSeconds = creditClock ? rawElapsed - deltaSeconds : 0;
+  const tick: ratings.ClockTick = {
+    nowSeconds: nowSec,
+    deltaSeconds,
+    uncountedSeconds,
+    credit: creditClock,
+  };
   const activeGxePool: number[] = [];
   for (let i = 0; i < M; i++) {
     if (entries[i].role === 'champion' || entries[i].role === 'challenger') {
@@ -1659,9 +1663,10 @@ export function replayLadderRatings(
     }
 
     const hasEventsByIdx = new Uint8Array(entries.length);
+    const hasQuarantineEventByIdx = new Uint8Array(entries.length);
     const transitions: Array<{
       idx: number;
-      event: 'retired' | 'reactivated' | 'restored';
+      event: 'retired' | 'quarantined' | 'reactivated' | 'restored';
       at: number;
       id: number;
     }> = [];
@@ -1669,13 +1674,14 @@ export function replayLadderRatings(
       const idx = indexByVersionId.get(ev.versionId);
       if (idx === undefined) continue;
       hasEventsByIdx[idx] = 1;
-      if (ev.event !== 'activated' && finalRoles[idx] !== 'quarantined') {
+      if (ev.event === 'quarantined') hasQuarantineEventByIdx[idx] = 1;
+      if (ev.event !== 'activated') {
         transitions.push({idx, event: ev.event, at: ev.at, id: ev.id});
       }
     }
 
-    // Track each quarantined version's last played match so it remains active (accruing ranks,
-    // reigns, and snapshots) during its played career and transitions to 'quarantined' afterward.
+    // Legacy fallback for pre-migration quarantined entries without a recorded `'quarantined'`
+    // event: keep them active during their played career and quarantine after their last match.
     const lastMatchAtByIdx = new Map<number, number>();
     for (const m of matchRows) {
       const i1 = indexByVersionId.get(m.p1_version_id);
@@ -1684,7 +1690,11 @@ export function replayLadderRatings(
       if (i2 !== undefined) lastMatchAtByIdx.set(i2, m.completed_at);
     }
     for (let i = 0; i < entries.length; i++) {
-      if (finalRoles[i] === 'quarantined' && !lastMatchAtByIdx.has(i)) {
+      if (
+        finalRoles[i] === 'quarantined' &&
+        !hasQuarantineEventByIdx[i] &&
+        !lastMatchAtByIdx.has(i)
+      ) {
         entries[i].role = 'quarantined';
       }
     }
@@ -1733,17 +1743,26 @@ export function replayLadderRatings(
     };
 
     let transitionPtr = 0;
-    const applyTransitionsUpTo = (cutoffAt: number, includeRetireAtCutoff: boolean) => {
+    const isDeactivatingEvent = (ev: (typeof transitions)[number]) =>
+      ev.event === 'retired' || ev.event === 'quarantined';
+    const applyTransitionsUpTo = (cutoffAt: number, includeDeactivateAtCutoff: boolean) => {
       while (transitionPtr < transitions.length) {
         const first = transitions[transitionPtr];
         if (first.at > cutoffAt) break;
-        if (first.at === cutoffAt && !includeRetireAtCutoff && first.event === 'retired') break;
+        if (first.at === cutoffAt && !includeDeactivateAtCutoff && isDeactivatingEvent(first)) {
+          break;
+        }
         const groupAt = first.at;
         let anyChanged = false;
         while (transitionPtr < transitions.length && transitions[transitionPtr].at === groupAt) {
           const ev = transitions[transitionPtr];
-          if (ev.at === cutoffAt && !includeRetireAtCutoff && ev.event === 'retired') break;
-          const nextRole: EntryRole = ev.event === 'retired' ? 'retired' : 'challenger';
+          if (ev.at === cutoffAt && !includeDeactivateAtCutoff && isDeactivatingEvent(ev)) break;
+          const nextRole: EntryRole =
+            ev.event === 'retired'
+              ? 'retired'
+              : ev.event === 'quarantined'
+                ? 'quarantined'
+                : 'challenger';
           if (entries[ev.idx].role !== nextRole) {
             entries[ev.idx].role = nextRole;
             anyChanged = true;
@@ -1820,7 +1839,7 @@ export function replayLadderRatings(
           retiredAtByIdx[eIdx] !== undefined
         ) {
           entries[eIdx].role = m.completed_at >= retiredAtByIdx[eIdx]! ? 'retired' : 'challenger';
-        } else if (finalRoles[eIdx] === 'quarantined') {
+        } else if (finalRoles[eIdx] === 'quarantined' && !hasQuarantineEventByIdx[eIdx]) {
           const lastAt = lastMatchAtByIdx.get(eIdx);
           entries[eIdx].role = lastAt !== undefined && m.completed_at <= lastAt
             ? 'challenger'

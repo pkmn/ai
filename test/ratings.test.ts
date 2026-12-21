@@ -860,6 +860,29 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
     expect(605_800 - clk.enteredAt!).toBe(3600);
   });
 
+  test('preserves Top-K enteredAt across zero-credit recomputes before next match', () => {
+    let clk = ratings.advanceTopKClock(
+      {maxStreakSeconds: 0, totalSeconds: 0},
+      true,
+      {nowSeconds: 1000, deltaSeconds: 0}
+    );
+    // Zero-credit admin recompute mid-interval must not shift enteredAt forward.
+    clk = ratings.advanceTopKClock(clk, true, {
+      nowSeconds: 1500,
+      deltaSeconds: 0,
+      uncountedSeconds: 0,
+      credit: false,
+    });
+    expect(clk).toEqual({enteredAt: 1000, maxStreakSeconds: 0, totalSeconds: 0});
+    // Next match credits the full 1000s interval cleanly.
+    clk = ratings.advanceTopKClock(clk, true, {
+      nowSeconds: 2000,
+      deltaSeconds: 1000,
+      uncountedSeconds: 0,
+    });
+    expect(clk).toEqual({enteredAt: 1000, maxStreakSeconds: 1000, totalSeconds: 1000});
+  });
+
   test('throws when no ladder meets minAgents', () => {
     expect(() =>
       ratings.selectNextArenaMatch(

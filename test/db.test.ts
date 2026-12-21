@@ -4689,6 +4689,8 @@ describe('per-ladder qualification & migrations', () => {
         '0035-ps-ladders-ranks.sql',
         '0036-matchmaking-weights.sql',
         '0037-drop-pinned-ladder.sql',
+        '0038-ladder-entry-events-quarantined.sql',
+        '0039-drop-redundant-tournament-index.sql',
       ]);
       expect(migratedDb.getRatingSnapshotsForLadder('gen1ou20261109')).toEqual([
         expect.objectContaining({
@@ -10235,7 +10237,24 @@ describe('ranked gate and Top-K reign invariants', () => {
       };
       expect(row.top1_max_streak_seconds).toBe(50000);
       expect(row.top1_total_seconds).toBe(50600);
-      expect(row.top1_entered_at).toBe(lastMatchAt + 55_000 - 600);
+      // Zero-credit admin recompute must not shift entered_at forward before the next match.
+      expect(row.top1_entered_at).toBe(lastMatchAt - 600);
+
+      // A subsequent match after the outage credits the capped 3600s interval without wiping
+      // the pre-outage 600s streak (600 + 3600 = 4200s active run).
+      recordPair(db, 'reign-post-outage', versionIds[0], versionIds[1], 'WW', lastMatchAt + 55_600);
+      const after = db.db.prepare(`
+        SELECT top1_entered_at, top1_max_streak_seconds, top1_total_seconds
+        FROM ladder_entries
+        WHERE ladder_id = 'gen9randombattle' AND version_id = ?
+      `).get(versionIds[0]) as {
+        top1_entered_at: number | null;
+        top1_max_streak_seconds: number;
+        top1_total_seconds: number;
+      };
+      expect(after.top1_max_streak_seconds).toBe(50000);
+      expect(after.top1_total_seconds).toBe(54200);
+      expect(lastMatchAt + 55_600 - after.top1_entered_at!).toBe(4200);
     } finally {
       db.close();
     }
