@@ -8,7 +8,7 @@ import {Input as SmokeDiagnosticInput} from '../../db/smoke-diagnostics';
 import * as arena from '../../server/arena';
 import {GameOutcome} from '../../server/ratings';
 import * as sim from '../../server/sim';
-import * as simOps from '../../server/sim-ops';
+import * as simOps from '../../server/sim/ops';
 import {toID} from '../../static/util';
 import * as diag from '../diagnostics';
 import * as engine from '../engine';

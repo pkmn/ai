@@ -4,10 +4,10 @@ import * as path from 'path';
 import {Data, PokemonSet, Team} from '@pkmn/sets';
 import type * as sim from '@pkmn/sim';
 
-import * as fmt from '../static/ui/format';
-import {root} from '../static/util';
+import * as fmt from '../../static/ui/format';
+import {root} from '../../static/util';
 
-export type {TimerSettings} from '../static/ui/format';
+export type {TimerSettings} from '../../static/ui/format';
 export {
   DOUBLES_INCREMENT_SECONDS,
   MAX_TURN_SECONDS,
@@ -20,7 +20,7 @@ export {
   VGC_MAX_TURN_SECONDS,
   VGC_STARTING_BANK_SECONDS,
   timerSettingsForFormat,
-} from '../static/ui/format';
+} from '../../static/ui/format';
 
 type FormatListArg = Parameters<typeof sim.Dex.formats.extend>[0];
 

@@ -24,7 +24,7 @@ import {
   readTarEntryName,
 } from '../arena/tar';
 import {LADDERS_FILE, SIM_VERSION, parseLaddersYaml} from '../db/ladders';
-import {resolveSimPackagePath} from '../server/sim-ops';
+import {resolveSimPackagePath} from '../server/sim/ops';
 import * as serverTeams from '../server/teams';
 import {root} from '../static/util';
 import * as teams from '../teams';

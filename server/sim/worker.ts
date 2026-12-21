@@ -5,9 +5,9 @@ import {parentPort, workerData} from 'worker_threads';
 
 import type * as simTypes from '@pkmn/sim';
 
-import {root} from '../static/util';
+import {root} from '../../static/util';
 
-import * as simOps from './sim-ops';
+import * as simOps from './ops';
 
 export interface WorkerInitData {
   version: string;
@@ -156,7 +156,7 @@ interface ActiveBattle {
 const battles = new Map<string, ActiveBattle>();
 const port = parentPort;
 if (!port) {
-  throw new Error('server/sim-worker must be run as a worker_threads Worker');
+  throw new Error('server/sim/worker must be run as a worker_threads Worker');
 }
 
 function post(msg: WorkerMessage) {

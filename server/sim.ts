@@ -7,14 +7,14 @@ import type {PRNGSeed} from '@pkmn/sim';
 import {SIM_VERSION} from '../db/ladders';
 import {root} from '../static/util';
 
-import * as simOps from './sim-ops';
+import * as simOps from './sim/ops';
 import type {
   BattleEndData,
   ParentMessage,
   RpcRequest,
   WorkerInitData,
   WorkerMessage,
-} from './sim-worker';
+} from './sim/worker';
 
 export type {BattleEndData};
 
@@ -139,11 +139,11 @@ function resolvePendingWrites(battle: ActiveBattleState) {
 }
 
 function resolveWorkerScript(): string {
-  const sameDirJs = path.join(__dirname, 'sim-worker.js');
+  const sameDirJs = path.join(__dirname, 'sim', 'worker.js');
   if (fs.existsSync(sameDirJs)) return sameDirJs;
-  const builtJs = root('build', 'server', 'sim-worker.js');
+  const builtJs = root('build', 'server', 'sim', 'worker.js');
   if (fs.existsSync(builtJs)) return builtJs;
-  throw new Error('Missing compiled server/sim-worker.js; run `npm run compile` first');
+  throw new Error('Missing compiled server/sim/worker.js; run `npm run compile` first');
 }
 
 function updateWorkerRef(entry: WorkerEntry) {

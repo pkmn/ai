@@ -7,7 +7,7 @@ import * as util from '../../static/util';
 import type {Auth} from '../auth';
 import type {PublicAgentInfo} from '../protocol';
 import type * as ratings from '../ratings';
-import * as simOps from '../sim-ops';
+import * as simOps from '../sim/ops';
 import type * as system from '../system';
 
 export {formatLadderFullName, timerSettingsForFormat};

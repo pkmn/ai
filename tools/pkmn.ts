@@ -14,7 +14,7 @@ import * as auth from '../server/auth';
 import * as discordApi from '../server/discord';
 import * as render from '../server/render';
 import * as sim from '../server/sim';
-import {resolveSimPackagePath} from '../server/sim-ops';
+import {resolveSimPackagePath} from '../server/sim/ops';
 import * as smogon from '../server/smogon';
 import {
   runPkmnTeamsSync,

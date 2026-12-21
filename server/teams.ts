@@ -33,7 +33,7 @@ import {
 import * as teams from '../teams';
 
 import {validateTeam} from './sim';
-import * as simOps from './sim-ops';
+import * as simOps from './sim/ops';
 
 // `@pkmn/mods` requires parent mods (`champions`) to be registered on `@pkmn/sim`'s `Dex`
 // before child mods (`championsregmb`). We also extend the base `sim.Dex.formats` table so

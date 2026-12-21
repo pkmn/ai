@@ -71,7 +71,7 @@ import {
   extractBattleLogPayload,
   extractPerspectiveLogs,
 } from './protocol';
-import * as simOps from './sim-ops';
+import * as simOps from './sim/ops';
 import * as sse from './sse';
 import * as system from './system';
 import * as teams from './teams';
