@@ -10,11 +10,12 @@
  * directory, and repeat iteratively for each subsequent team.
  *
  * Usage:
- *   bun index.ts <team-file> <pool-dir...> --format=<format>
+ *   node build/teams <team-file> <pool-dir...> --format=<format>
  */
 
 import * as fs from 'fs';
 import * as path from 'path';
+import {parseArgs} from 'util';
 
 import {Dex, ID, ModData, ModdedDex, Nature, StatID, toID} from '@pkmn/dex';
 import * as champions from '@pkmn/mods/champions';
@@ -218,45 +219,30 @@ function canonMove(dex: ModdedDex, m: string): ID {
   return mv.exists && mv.stallingMove ? ('protect' as ID) : id;
 }
 
-interface PreparedSetMetrics {
+interface SetMetrics {
   rawMoveLen: number;
   canonMoves: Set<ID>;
   itemId: ID;
   abilId: ID;
   teraId: ID;
-  statVecByLevel: Map<number, Record<StatID, number>>;
+  statVec?: Record<StatID, number>;
 }
 
-const preparedSetCache = new WeakMap<object, Map<ModdedDex, PreparedSetMetrics>>();
-
-function getPreparedSetMetrics(
+function computeSetMetrics(
   dex: ModdedDex,
   set: Partial<PokemonSet>,
   defaultLevel: number,
   needStats: boolean
-): PreparedSetMetrics {
-  let byDex = preparedSetCache.get(set);
-  if (!byDex) {
-    byDex = new Map();
-    preparedSetCache.set(set, byDex);
-  }
-  let metrics = byDex.get(dex);
-  if (!metrics) {
-    const rawMoves = set.moves || [];
-    metrics = {
-      rawMoveLen: rawMoves.length,
-      canonMoves: new Set(rawMoves.map(m => canonMove(dex, m))),
-      itemId: toID(set.item),
-      abilId: toID(set.ability),
-      teraId: toID(set.teraType),
-      statVecByLevel: new Map(),
-    };
-    byDex.set(dex, metrics);
-  }
-  if (needStats && !metrics.statVecByLevel.has(defaultLevel)) {
-    metrics.statVecByLevel.set(defaultLevel, getStatVector(dex, set, defaultLevel));
-  }
-  return metrics;
+): SetMetrics {
+  const rawMoves = set.moves || [];
+  return {
+    rawMoveLen: rawMoves.length,
+    canonMoves: new Set(rawMoves.map(m => canonMove(dex, m))),
+    itemId: toID(set.item),
+    abilId: toID(set.ability),
+    teraId: toID(set.teraType),
+    ...(needStats ? {statVec: getStatVector(dex, set, defaultLevel)} : {}),
+  };
 }
 
 /**
@@ -284,8 +270,8 @@ export function setDistance(
   const wTera = dex.gen === 9 && !isChamp ? 0.10 : 0;
   const totalW = wMoves + wItem + wAbil + wStats + wTera;
 
-  const mA = getPreparedSetMetrics(dex, a, defaultLevel, wStats > 0);
-  const mB = getPreparedSetMetrics(dex, b, defaultLevel, wStats > 0);
+  const mA = computeSetMetrics(dex, a, defaultLevel, wStats > 0);
+  const mB = computeSetMetrics(dex, b, defaultLevel, wStats > 0);
 
   // 1. Moveset distance: unshared canonicalized moves divided by raw move slot count so
   //    carrying duplicate Protect variants (e.g. Protect + Detect) cannot shrink the denominator
@@ -325,8 +311,8 @@ export function setDistance(
   //    - Otherwise use a minor-creep deadband of L1 <= 0.08, scaling linearly to 1.0 at L1 = 0.50.
   let dStats = 0;
   if (wStats > 0) {
-    const vecA = mA.statVecByLevel.get(defaultLevel)!;
-    const vecB = mB.statVecByLevel.get(defaultLevel)!;
+    const vecA = mA.statVec!;
+    const vecB = mB.statVec!;
     let statL1 = 0;
     for (const st of STATS) statL1 += Math.abs(vecA[st] - vecB[st]);
     const nonStatDiff = dMoves + dItem + dAbil + dTera;
@@ -384,14 +370,22 @@ export function parseTeam(dex: ModdedDex, text: string): Partial<PokemonSet>[] {
 }
 
 if (require.main === module) {
-  const args = process.argv.slice(2);
-  const flags = args.filter(a => a.startsWith('--'));
-  const positional = args.filter(a => !a.startsWith('--'));
+  let values: {format?: string};
+  let positionals: string[];
+  try {
+    ({values, positionals} = parseArgs({
+      args: process.argv.slice(2),
+      options: {format: {type: 'string'}},
+      allowPositionals: true,
+    }));
+  } catch (err) {
+    console.error(err instanceof Error ? err.message : String(err));
+    console.error('Usage: node build/teams <team-file> <pool-dir...> --format=<format>');
+    process.exit(1);
+  }
 
-  const formatFlag = flags.find(f => f.startsWith('--format='))?.slice('--format='.length);
-  const [teamFile, ...blocklistDirs] = positional;
-
-  const format = toID(formatFlag);
+  const [teamFile, ...blocklistDirs] = positionals;
+  const format = toID(values.format);
 
   if (!teamFile || !blocklistDirs.length || !format) {
     console.error('Usage: node build/teams <team-file> <pool-dir...> --format=<format>');
@@ -402,6 +396,10 @@ if (require.main === module) {
   const defaultLevel = defaultLevelForFormat(format);
 
   const candidate = parseTeam(dex, fs.readFileSync(teamFile, 'utf8'));
+  if (candidate.length === 0) {
+    console.error(`ERROR ${path.basename(teamFile)}: empty or unparseable team file`);
+    process.exit(1);
+  }
 
   let minD = Infinity;
   let closestId = '';
@@ -410,7 +408,10 @@ if (require.main === module) {
       .readdirSync(blocklistDir)
       .filter(f => !f.startsWith('.') && f !== 'README.md');
     for (const id of blocklistFiles) {
-      const poolTeam = parseTeam(dex, fs.readFileSync(path.join(blocklistDir, id), 'utf8'));
+      const fullPath = path.join(blocklistDir, id);
+      if (!fs.statSync(fullPath, {throwIfNoEntry: false})?.isFile()) continue;
+      const poolTeam = parseTeam(dex, fs.readFileSync(fullPath, 'utf8'));
+      if (poolTeam.length === 0) continue;
       const d = teamDistance(dex, candidate, poolTeam, defaultLevel);
       if (d < minD) {
         minD = d;

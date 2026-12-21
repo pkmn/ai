@@ -53,16 +53,6 @@ export function ensureSimConfigured() {
 
 ensureSimConfigured();
 
-function getValidator(format: string): sim.TeamValidator {
-  ensureSimConfigured();
-  const id = toID(format);
-  const resolved = sim.Dex.formats.get(id);
-  if (!resolved.exists) {
-    throw new Error(`Unknown format '${format}'.`);
-  }
-  return new sim.TeamValidator(resolved);
-}
-
 interface PoolEntry {
   id: string;
   sets: Partial<PokemonSet>[];
@@ -71,9 +61,7 @@ interface PoolEntry {
 
 const execFileAsync = promisify(execFile);
 
-const MAX_SPECIES_CACHE_SIZE = 10_000;
 const poolCache = new Map<string, {signature: string; entries: PoolEntry[]}>();
-const speciesCache = new Map<string, string[]>();
 const inflightVgcBotRefreshes = new Map<string, Promise<void>>();
 
 export const VGC_BOT_RECONSTRUCT_SCRIPT = root('private', 'teams', 'reconstruct-teams.ts');
@@ -224,17 +212,8 @@ export async function refreshVgcBotPool(
   return task;
 }
 
-function cacheSpeciesIds(cacheKey: string, ids: string[]) {
-  if (speciesCache.size >= MAX_SPECIES_CACHE_SIZE) {
-    const oldestKey = speciesCache.keys().next().value;
-    if (oldestKey !== undefined) speciesCache.delete(oldestKey);
-  }
-  speciesCache.set(cacheKey, ids);
-}
-
 export function clearReferencePoolCache() {
   poolCache.clear();
-  speciesCache.clear();
 }
 
 export {TEAM_HASH_LEN, hashTeam, parsePoolTeamLabel};
@@ -368,47 +347,60 @@ export function redactPoolTeamLabel(label: string | undefined): 'P1' | 'P2' | un
 }
 
 // Maps each canonical packed team short-hash in an archived ladder's roster to its submitting
-// project name(s), matching the hashes produced by `buildCanonicalTeamPool` and `teams.json`.
+// project name(s), delegating deduplication to `buildCanonicalTeamPool` so shiny/gender/cosmetic
+// variants submitted by multiple agents attribute all co-authors cleanly.
 export function buildPoolAuthorsByHash(
   roster: ReadonlyArray<{agentName: string; teams: ReadonlyArray<{packed: string}>}>,
-  format = 'gen9championsvgc2026regmc'
+  format: string
 ): Map<string, string> {
-  const namesByHash = new Map<string, Set<string>>();
-  for (const entry of roster) {
+  const nameByIndex = new Map<number, string>();
+  const rawHashToDedupeKey = new Map<string, string>();
+  const rosterEntries: RosterEntry[] = roster.map((entry, idx) => {
+    nameByIndex.set(idx, entry.agentName);
+    const rawTeams: string[] = [];
     for (const t of entry.teams) {
       const canonicalPacked = normalizeCanonicalPacked(t.packed, format);
       if (!canonicalPacked) continue;
-      const hash = teams.hashTeam(canonicalPacked);
-      let names = namesByHash.get(hash);
-      if (!names) {
-        names = new Set();
-        namesByHash.set(hash, names);
-      }
-      names.add(entry.agentName);
+      rawTeams.push(canonicalPacked);
+      rawHashToDedupeKey.set(
+        teams.hashTeam(canonicalPacked),
+        canonicalDedupeKey(canonicalPacked, format)
+      );
     }
-  }
+    return {agentId: idx, agentName: entry.agentName, teams: rawTeams};
+  });
+  const pool = buildCanonicalTeamPool(rosterEntries, format);
+  const authorsByDedupeKey = new Map<string, string>();
   const out = new Map<string, string>();
-  for (const [hash, names] of namesByHash) {
-    out.set(hash, [...names].sort().join(', '));
+  for (const entry of pool) {
+    const names = [...entry.owners]
+      .map(id => nameByIndex.get(id))
+      .filter((n): n is string => Boolean(n))
+      .sort()
+      .join(', ');
+    if (!names) continue;
+    const dedupeKey = canonicalDedupeKey(entry.canonicalPacked, format);
+    authorsByDedupeKey.set(dedupeKey, names);
+    out.set(teams.hashTeam(entry.canonicalPacked), names);
+  }
+  for (const [rawHash, dedupeKey] of rawHashToDedupeKey) {
+    if (!out.has(rawHash)) {
+      const names = authorsByDedupeKey.get(dedupeKey);
+      if (names) out.set(rawHash, names);
+    }
   }
   return out;
 }
 
 export function extractSpeciesIdsFromPacked(packed: string, format: string): string[] {
-  const cacheKey = `${format}:${packed}`;
-  const cached = speciesCache.get(cacheKey);
-  if (cached) return cached;
-
   try {
     const dex = teams.getDex(format);
     const parsed = teams.parseTeam(dex, packed);
     if (parsed.length > 0) {
-      const ids = parsed.map(s => toID(s.species ?? s.name ?? 'unknown')).sort();
-      cacheSpeciesIds(cacheKey, ids);
-      return ids;
+      return parsed.map(s => toID(s.species ?? s.name ?? 'unknown')).sort();
     }
   } catch {}
-  const fallback = packed
+  return packed
     .split(']')
     .filter(Boolean)
     .map(mon => {
@@ -416,8 +408,6 @@ export function extractSpeciesIdsFromPacked(packed: string, format: string): str
       return toID(parts[1] || parts[0] || 'unknown');
     })
     .sort();
-  cacheSpeciesIds(cacheKey, fallback);
-  return fallback;
 }
 
 export function normalizeCanonicalPacked(rawTeam: string, format: string): string {
@@ -459,7 +449,7 @@ function canonicalDedupeKey(canonicalPacked: string, format: string): string {
 
 export function buildCanonicalTeamPool(
   teamsByAgent: Iterable<RosterEntry>,
-  format = 'gen9championsvgc2026regmc'
+  format: string
 ): CanonicalPoolEntry[] {
   const byPacked = new Map<string, CanonicalPoolEntry>();
   for (const {agentId, teams: rawTeams} of teamsByAgent) {
@@ -834,14 +824,18 @@ export function sampleHarvestedPair(
   return {t1Packed: t1.canonicalPacked, t2Packed: t2.canonicalPacked};
 }
 
-function computePoolDirSignature(dir: string): string {
+function computePoolDirSignature(dir: string): {signature: string; files: string[]} {
   const dirStat = fs.statSync(dir, {throwIfNoEntry: false});
-  if (!dirStat) return 'missing';
-  const cursorStat = fs.statSync(path.join(dir, '.cursor.json'), {throwIfNoEntry: false});
-  const readmeStat = fs.statSync(path.join(dir, 'README.md'), {throwIfNoEntry: false});
-  const cursorPart = cursorStat ? `${cursorStat.mtimeMs}:${cursorStat.size}` : 'none';
-  const readmePart = readmeStat ? `${readmeStat.mtimeMs}:${readmeStat.size}` : 'none';
-  return `${dirStat.mtimeMs}:${cursorPart}:${readmePart}`;
+  if (!dirStat) return {signature: 'missing', files: []};
+  const files = fs.readdirSync(dir)
+    .filter(f => !f.startsWith('.') && f !== 'README.md')
+    .sort((a, b) => a.localeCompare(b));
+  const parts = [`${dirStat.mtimeMs}`];
+  for (const file of files) {
+    const st = fs.statSync(path.join(dir, file), {throwIfNoEntry: false});
+    if (st?.isFile()) parts.push(`${file}:${st.mtimeMs}:${st.size}`);
+  }
+  return {signature: parts.join('|'), files};
 }
 
 function loadReferencePoolDir(
@@ -850,16 +844,13 @@ function loadReferencePoolDir(
   getDex: () => ModdedDex
 ): PoolEntry[] {
   const cacheKey = `${cleanFormat}::${dir}`;
-  const signature = computePoolDirSignature(dir);
+  const {signature, files} = computePoolDirSignature(dir);
   const cached = poolCache.get(cacheKey);
   if (cached?.signature === signature) return cached.entries;
 
   const entries: PoolEntry[] = [];
   if (signature !== 'missing') {
     const dex = getDex();
-    const files = fs.readdirSync(dir)
-      .filter(f => !f.startsWith('.') && f !== 'README.md')
-      .sort((a, b) => a.localeCompare(b));
     for (const file of files) {
       const full = path.join(dir, file);
       try {
@@ -932,67 +923,17 @@ export function splitSubmittedTeams(raw: string | string[]): string[] {
   return [trimmed];
 }
 
-function validateAndCanonicalizeSingleTeam(
-  dex: ModdedDex,
-  validator: sim.TeamValidator,
-  rawTeam: string,
-  teamIndex: number,
-  options?: {requireFullMoveset?: boolean; defaultLevel?: number}
-): {canonicalPacked: string; uniquenessSets: Partial<PokemonSet>[]; speciesSet: Set<string>} {
-  const label = `Team #${teamIndex + 1}`;
-  const imported = Team.import(rawTeam.trim(), dex);
-  const rawSets = (imported?.team ?? []).filter(s => s && (s.species || s.name));
-
-  // VGC formats on Showdown allow 4-6 Pokémon per team (`minTeamSize = 4`), whereas Arena
-  // pools require full 6-Pokémon teams both by tournament rule and because `teamDistance` in
-  // `[0, 6]` sums species contributions over all 6 slots.
-  if (rawSets.length !== 6) {
-    throw new Error(`${label} must contain 6 Pokémon (found ${rawSets.length}).`);
+function unwrapValidatedTeam(
+  label: string,
+  formatId: string,
+  check: simOps.ValidateTeamResult
+): string {
+  if (check.problems?.length || !check.packed) {
+    const formatName = check.formatName || formatId;
+    const details = check.problems?.join('; ') || 'Empty or unparseable team.';
+    throw new Error(`${label} is illegal in ${formatName}: ${details}`);
   }
-
-  // `TeamValidator.validateTeam` normalizes sets in place (clamping over-50 levels to 50 in
-  // VGC/Champions, correcting spoofed single-option abilities like Wonder Guard on Terapagos, and
-  // clearing illegal fields) while checking learnsets, banlists, Species/Item Clauses, and Stat
-  // Point caps. Retain `validatedSets` so downstream canonicalization packs the normalized sets!
-  const validatedSets = structuredClone(rawSets) as sim.PokemonSet[];
-  const problems = validator.validateTeam(validatedSets);
-  if (problems?.length) {
-    throw new Error(`${label} is illegal in ${validator.format.name}: ${problems.join('; ')}`);
-  }
-
-  // Prevent move-deletion gaming of `dMoves` on competitor-submitted `pools` rosters by requiring
-  // 4 distinct moves unless the species has fewer than 4 legal moves in the format (e.g. Ditto).
-  if (options?.requireFullMoveset) {
-    for (const s of validatedSets) {
-      const distinctMoves = new Set((s.moves ?? []).map(m => toID(m)).filter(Boolean));
-      if (distinctMoves.size < 4) {
-        const required = simOps.maxLegalMovesForSpecies(validator, s);
-        if (distinctMoves.size < required) {
-          const spName = dex.species.get(s.species || s.name || '').name || 'Pokémon';
-          throw new Error(
-            `${label}: ${spName} must have ${required} moves (found ${distinctMoves.size}).`
-          );
-        }
-      }
-    }
-  }
-
-  // `@pkmn/sets` `Team.canonicalize` sorts all 6 team slots and 4 move slots into a deterministic
-  // canonical order for packed storage (neutralizing Team Preview slot-order watermarking) and
-  // preserves explicit under-leveled sets (`s.level = s.level || (champions ? 50 : 100)`), `shiny`,
-  // `gender`, and non-`battleOnly` visual/cosmetic formes (e.g. Gastrodon-East,
-  // Sinistcha-Masterpiece, Maushold-Four) for legality and battle mechanics. For 1-NN uniqueness
-  // checking and cross-competitor pool ownership deduplication, `canonSpecies` collapses cosmetic
-  // and ability-identical formes to their base species ID.
-  const canonicalSets = Team.canonicalize(validatedSets, dex);
-  const canonicalPacked = new Team(canonicalSets, dex).pack();
-  const entry = toUniquenessEntry(dex, canonicalSets, label, options?.defaultLevel);
-
-  return {
-    canonicalPacked,
-    uniquenessSets: entry.sets,
-    speciesSet: entry.speciesSet,
-  };
+  return check.packed;
 }
 
 function toUniquenessEntry(
@@ -1064,197 +1005,156 @@ export interface IncrementalValidationResult {
   complete: boolean;
 }
 
+class IncrementalTeamValidator {
+  private readonly requiredCount: number;
+  private readonly format: string;
+  private readonly rawFormat: string;
+  private readonly dex: ModdedDex;
+  private readonly defaultLevel: number;
+  private readonly workingPool: PoolEntry[];
+  private readonly allSaved: string[];
+  private readonly preExistingSet: Set<string>;
+  private readonly seenExistingInPaste = new Set<string>();
+  private readonly rejections: RejectedTeam[] = [];
+  private newlySavedCount = 0;
+  readonly chunks: string[];
+  readonly boundedChunks: string[];
+  readonly maxChunks: number;
+
+  constructor(
+    rawInput: string | string[],
+    options: Options,
+    existingSavedPacked: string[] = []
+  ) {
+    this.requiredCount = options.teams;
+    this.rawFormat = options.format;
+    this.format = toID(options.format);
+    this.dex = teams.getDex(this.format);
+    this.defaultLevel = teams.defaultLevelForFormat(this.format);
+
+    this.workingPool = [...loadReferencePool(this.format, options.pools)];
+    this.allSaved = [...existingSavedPacked];
+    this.preExistingSet = new Set(existingSavedPacked);
+
+    for (let i = 0; i < existingSavedPacked.length; i++) {
+      const sets = teams.parseTeam(this.dex, existingSavedPacked[i]);
+      this.workingPool.push(
+        toUniquenessEntry(this.dex, sets, `saved-team-${i + 1}`, this.defaultLevel)
+      );
+    }
+
+    this.chunks = splitSubmittedTeams(rawInput);
+    this.maxChunks = Math.max(50, this.requiredCount * 2);
+    this.boundedChunks = this.chunks.length > this.maxChunks
+      ? this.chunks.slice(0, this.maxChunks)
+      : this.chunks;
+  }
+
+  addResult(i: number, check: simOps.ValidateTeamResult): void {
+    const label = `Team #${i + 1}`;
+    const canonicalPacked = unwrapValidatedTeam(label, this.rawFormat, check);
+    const canonicalSets = teams.parseTeam(this.dex, canonicalPacked);
+    const entry = toUniquenessEntry(this.dex, canonicalSets, label, this.defaultLevel);
+
+    // Re-uploading a full .txt after replacing bad teams keeps already-saved distinct teams,
+    // while a second duplicate copy within the same paste is still checked and rejected.
+    if (
+      this.preExistingSet.has(canonicalPacked) &&
+      !this.seenExistingInPaste.has(canonicalPacked)
+    ) {
+      this.seenExistingInPaste.add(canonicalPacked);
+      return;
+    }
+
+    if (this.allSaved.length >= this.requiredCount) {
+      this.rejections.push({
+        index: i + 1,
+        reason:
+          `Team #${i + 1} skipped: ${this.requiredCount}/${this.requiredCount} distinct teams ` +
+          'already saved.',
+      });
+      return;
+    }
+
+    if (this.workingPool.length > 0) {
+      const {minD, closestId} = minDistanceAgainstPool(
+        this.dex,
+        {sets: entry.sets, speciesSet: entry.speciesSet},
+        this.workingPool,
+        this.defaultLevel
+      );
+      if (minD < teams.THRESHOLD) {
+        this.rejections.push({
+          index: i + 1,
+          reason:
+            `Team #${i + 1} failed uniqueness check: distance=${minD.toFixed(3)} < ` +
+            `${teams.THRESHOLD.toFixed(2)} (closest=${closestId}).`,
+          closestId,
+          distance: minD,
+        });
+        return;
+      }
+    }
+
+    const nextSlot = this.allSaved.length + 1;
+    this.workingPool.push({
+      id: `submitted-team-${nextSlot}`,
+      sets: entry.sets,
+      speciesSet: entry.speciesSet,
+    });
+    this.allSaved.push(canonicalPacked);
+    this.newlySavedCount++;
+  }
+
+  addError(i: number, err: unknown): void {
+    const message = err instanceof Error ? err.message : undefined;
+    this.rejections.push({
+      index: i + 1,
+      reason: message || `Team #${i + 1} is invalid.`,
+    });
+  }
+
+  finish(): IncrementalValidationResult {
+    if (this.chunks.length > this.maxChunks) {
+      this.rejections.push({
+        index: this.maxChunks + 1,
+        reason:
+          `Teams #${this.maxChunks + 1}–#${this.chunks.length} skipped: ` +
+          `paste at most ${this.maxChunks} teams per validation request.`,
+      });
+    }
+    const remainingCount = Math.max(0, this.requiredCount - this.allSaved.length);
+    return {
+      allSaved: this.allSaved,
+      newlySavedCount: this.newlySavedCount,
+      requiredCount: this.requiredCount,
+      remainingCount,
+      rejections: this.rejections,
+      complete: remainingCount === 0 && this.allSaved.length === this.requiredCount,
+    };
+  }
+}
+
 export function validateCompetitorTeamsIncremental(
   rawInput: string | string[],
   options: Options,
   existingSavedPacked: string[] = []
 ): IncrementalValidationResult {
-  const requiredCount = options.teams;
-  const threshold = teams.THRESHOLD;
-  const format = toID(options.format);
-  const dex = teams.getDex(format);
-  const validator = getValidator(format);
-  const defaultLevel = teams.defaultLevelForFormat(format);
-
-  const refPool = loadReferencePool(format, options.pools);
-  const workingPool: PoolEntry[] = [...refPool];
-  const allSaved = [...existingSavedPacked];
-  const preExistingSet = new Set(existingSavedPacked);
-  const seenExistingInPaste = new Set<string>();
-
-  for (let i = 0; i < existingSavedPacked.length; i++) {
-    const sets = teams.parseTeam(dex, existingSavedPacked[i]);
-    workingPool.push(toUniquenessEntry(dex, sets, `saved-team-${i + 1}`, defaultLevel));
-  }
-
-  const chunks = splitSubmittedTeams(rawInput);
-  const maxChunks = Math.max(50, requiredCount * 2);
-  const boundedChunks = chunks.length > maxChunks ? chunks.slice(0, maxChunks) : chunks;
-  const rejections: RejectedTeam[] = [];
-  let newlySavedCount = 0;
-
-  for (let i = 0; i < boundedChunks.length; i++) {
+  ensureSimConfigured();
+  const state = new IncrementalTeamValidator(rawInput, options, existingSavedPacked);
+  for (let i = 0; i < state.boundedChunks.length; i++) {
     try {
-      const {canonicalPacked, uniquenessSets, speciesSet} = validateAndCanonicalizeSingleTeam(
-        dex,
-        validator,
-        boundedChunks[i],
-        i,
-        {requireFullMoveset: true, defaultLevel}
-      );
-
-      // Re-uploading a full .txt after replacing bad teams keeps already-saved distinct teams,
-      // while a second duplicate copy within the same paste is still checked and rejected.
-      if (preExistingSet.has(canonicalPacked) && !seenExistingInPaste.has(canonicalPacked)) {
-        seenExistingInPaste.add(canonicalPacked);
-        continue;
-      }
-
-      if (allSaved.length >= requiredCount) {
-        rejections.push({
-          index: i + 1,
-          reason:
-            `Team #${i + 1} skipped: ${requiredCount}/${requiredCount} distinct teams ` +
-            'already saved.',
-        });
-        continue;
-      }
-
-      if (workingPool.length > 0) {
-        const {minD, closestId} = minDistanceAgainstPool(
-          dex,
-          {sets: uniquenessSets, speciesSet},
-          workingPool,
-          defaultLevel
-        );
-        if (minD < threshold) {
-          rejections.push({
-            index: i + 1,
-            reason:
-              `Team #${i + 1} failed uniqueness check: distance=${minD.toFixed(3)} < ` +
-              `${threshold.toFixed(2)} (closest=${closestId}).`,
-            closestId,
-            distance: minD,
-          });
-          continue;
-        }
-      }
-
-      const nextSlot = allSaved.length + 1;
-      workingPool.push({
-        id: `submitted-team-${nextSlot}`,
-        sets: uniquenessSets,
-        speciesSet,
+      const check = simOps.validateTeamWithSim(sim, options.format, state.boundedChunks[i], {
+        requireSixPokemon: true,
+        requireFullMoveset: true,
+        canonicalize: true,
       });
-      allSaved.push(canonicalPacked);
-      newlySavedCount++;
-    } catch (err: any) {
-      rejections.push({
-        index: i + 1,
-        reason: err?.message || `Team #${i + 1} is invalid.`,
-      });
+      state.addResult(i, check);
+    } catch (err) {
+      state.addError(i, err);
     }
   }
-
-  if (chunks.length > maxChunks) {
-    rejections.push({
-      index: maxChunks + 1,
-      reason:
-        `Teams #${maxChunks + 1}–#${chunks.length} skipped: ` +
-        `paste at most ${maxChunks} teams per validation request.`,
-    });
-  }
-
-  const remainingCount = Math.max(0, requiredCount - allSaved.length);
-  return {
-    allSaved,
-    newlySavedCount,
-    requiredCount,
-    remainingCount,
-    rejections,
-    complete: remainingCount === 0 && allSaved.length === requiredCount,
-  };
-}
-
-export function validateHarvestedTeams(rawInput: string | string[], formatId: string): string[] {
-  const format = toID(formatId);
-  const dex = teams.getDex(format);
-  const validator = getValidator(format);
-  const chunks = splitSubmittedTeams(rawInput);
-
-  if (chunks.length < 2) {
-    throw new Error(
-      `Harvested ladder ${formatId} requires at least 2 valid teams (received ${chunks.length}).`
-    );
-  }
-
-  const packedOut: string[] = [];
-  const distinctSpeciesSets = new Set<string>();
-  for (let i = 0; i < chunks.length; i++) {
-    const {canonicalPacked, speciesSet} = validateAndCanonicalizeSingleTeam(
-      dex,
-      validator,
-      chunks[i],
-      i
-    );
-    packedOut.push(canonicalPacked);
-    distinctSpeciesSets.add([...speciesSet].sort().join('|'));
-  }
-
-  if (distinctSpeciesSets.size < 2) {
-    throw new Error(
-      `Harvested ladder ${formatId} requires at least 2 non-mirror teams with distinct species.`
-    );
-  }
-
-  return packedOut;
-}
-
-export async function validateHarvestedTeamsForVersion(
-  rawInput: string | string[],
-  formatId: string,
-  version = SIM_VERSION
-): Promise<string[]> {
-  if (version === SIM_VERSION) {
-    return validateHarvestedTeams(rawInput, formatId);
-  }
-  const format = toID(formatId);
-  const dex = teams.getDex(format);
-  const defaultLevel = teams.defaultLevelForFormat(format);
-  const chunks = splitSubmittedTeams(rawInput);
-
-  if (chunks.length < 2) {
-    throw new Error(
-      `Harvested ladder ${formatId} requires at least 2 valid teams (received ${chunks.length}).`
-    );
-  }
-
-  const packedOut: string[] = [];
-  const distinctSpeciesSets = new Set<string>();
-  for (let i = 0; i < chunks.length; i++) {
-    const label = `Team #${i + 1}`;
-    const check = await validateTeam(formatId, chunks[i], version, {
-      requireSixPokemon: true,
-      canonicalize: true,
-    });
-    if (check.problems?.length || !check.packed) {
-      const formatName = check.formatName || formatId;
-      const details = check.problems?.join('; ') || 'Empty or unparseable team.';
-      throw new Error(`${label} is illegal in ${formatName}: ${details}`);
-    }
-    const sets = teams.parseTeam(dex, check.packed);
-    const entry = toUniquenessEntry(dex, sets, label, defaultLevel);
-    packedOut.push(check.packed);
-    distinctSpeciesSets.add([...entry.speciesSet].sort().join('|'));
-  }
-
-  if (distinctSpeciesSets.size < 2) {
-    throw new Error(
-      `Harvested ladder ${formatId} requires at least 2 non-mirror teams with distinct species.`
-    );
-  }
-
-  return packedOut;
+  return state.finish();
 }
 
 export async function validateCompetitorTeamsIncrementalForVersion(
@@ -1266,115 +1166,84 @@ export async function validateCompetitorTeamsIncrementalForVersion(
   if (version === SIM_VERSION) {
     return validateCompetitorTeamsIncremental(rawInput, options, existingSavedPacked);
   }
-  const requiredCount = options.teams;
-  const threshold = teams.THRESHOLD;
-  const format = toID(options.format);
-  const dex = teams.getDex(format);
-  const defaultLevel = teams.defaultLevelForFormat(format);
-
-  const refPool = loadReferencePool(format, options.pools);
-  const workingPool: PoolEntry[] = [...refPool];
-  const allSaved = [...existingSavedPacked];
-  const preExistingSet = new Set(existingSavedPacked);
-  const seenExistingInPaste = new Set<string>();
-
-  for (let i = 0; i < existingSavedPacked.length; i++) {
-    const sets = teams.parseTeam(dex, existingSavedPacked[i]);
-    workingPool.push(toUniquenessEntry(dex, sets, `saved-team-${i + 1}`, defaultLevel));
-  }
-
-  const chunks = splitSubmittedTeams(rawInput);
-  const maxChunks = Math.max(50, requiredCount * 2);
-  const boundedChunks = chunks.length > maxChunks ? chunks.slice(0, maxChunks) : chunks;
-  const rejections: RejectedTeam[] = [];
-  let newlySavedCount = 0;
-
-  for (let i = 0; i < boundedChunks.length; i++) {
-    const label = `Team #${i + 1}`;
+  const state = new IncrementalTeamValidator(rawInput, options, existingSavedPacked);
+  for (let i = 0; i < state.boundedChunks.length; i++) {
     try {
-      const check = await validateTeam(options.format, boundedChunks[i], version, {
+      const check = await validateTeam(options.format, state.boundedChunks[i], version, {
         requireSixPokemon: true,
         requireFullMoveset: true,
         canonicalize: true,
       });
-      if (check.problems?.length || !check.packed) {
-        const formatName = check.formatName || options.format;
-        const details = check.problems?.join('; ') || 'Empty or unparseable team.';
-        throw new Error(`${label} is illegal in ${formatName}: ${details}`);
-      }
-      const canonicalPacked = check.packed;
-      const canonicalSets = teams.parseTeam(dex, canonicalPacked);
-      const entry = toUniquenessEntry(dex, canonicalSets, label, defaultLevel);
-
-      if (preExistingSet.has(canonicalPacked) && !seenExistingInPaste.has(canonicalPacked)) {
-        seenExistingInPaste.add(canonicalPacked);
-        continue;
-      }
-
-      if (allSaved.length >= requiredCount) {
-        rejections.push({
-          index: i + 1,
-          reason:
-            `Team #${i + 1} skipped: ${requiredCount}/${requiredCount} distinct teams ` +
-            'already saved.',
-        });
-        continue;
-      }
-
-      if (workingPool.length > 0) {
-        const {minD, closestId} = minDistanceAgainstPool(
-          dex,
-          {sets: entry.sets, speciesSet: entry.speciesSet},
-          workingPool,
-          defaultLevel
-        );
-        if (minD < threshold) {
-          rejections.push({
-            index: i + 1,
-            reason:
-              `Team #${i + 1} failed uniqueness check: distance=${minD.toFixed(3)} < ` +
-              `${threshold.toFixed(2)} (closest=${closestId}).`,
-            closestId,
-            distance: minD,
-          });
-          continue;
-        }
-      }
-
-      const nextSlot = allSaved.length + 1;
-      workingPool.push({
-        id: `submitted-team-${nextSlot}`,
-        sets: entry.sets,
-        speciesSet: entry.speciesSet,
-      });
-      allSaved.push(canonicalPacked);
-      newlySavedCount++;
-    } catch (err: any) {
-      rejections.push({
-        index: i + 1,
-        reason: err?.message || `Team #${i + 1} is invalid.`,
-      });
+      state.addResult(i, check);
+    } catch (err) {
+      state.addError(i, err);
     }
   }
+  return state.finish();
+}
 
-  if (chunks.length > maxChunks) {
-    rejections.push({
-      index: maxChunks + 1,
-      reason:
-        `Teams #${maxChunks + 1}–#${chunks.length} skipped: ` +
-        `paste at most ${maxChunks} teams per validation request.`,
-    });
+function finalizeHarvestedTeams(
+  formatId: string,
+  checks: readonly simOps.ValidateTeamResult[]
+): string[] {
+  const format = toID(formatId);
+  const dex = teams.getDex(format);
+  const defaultLevel = teams.defaultLevelForFormat(format);
+  const packedOut: string[] = [];
+  const distinctSpeciesSets = new Set<string>();
+  for (let i = 0; i < checks.length; i++) {
+    const label = `Team #${i + 1}`;
+    const canonicalPacked = unwrapValidatedTeam(label, formatId, checks[i]);
+    const sets = teams.parseTeam(dex, canonicalPacked);
+    const entry = toUniquenessEntry(dex, sets, label, defaultLevel);
+    packedOut.push(canonicalPacked);
+    distinctSpeciesSets.add([...entry.speciesSet].sort().join('|'));
   }
+  if (distinctSpeciesSets.size < 2) {
+    throw new Error(
+      `Harvested ladder ${formatId} requires at least 2 non-mirror teams with distinct species.`
+    );
+  }
+  return packedOut;
+}
 
-  const remainingCount = Math.max(0, requiredCount - allSaved.length);
-  return {
-    allSaved,
-    newlySavedCount,
-    requiredCount,
-    remainingCount,
-    rejections,
-    complete: remainingCount === 0 && allSaved.length === requiredCount,
-  };
+export function validateHarvestedTeams(rawInput: string | string[], formatId: string): string[] {
+  ensureSimConfigured();
+  const chunks = splitSubmittedTeams(rawInput);
+  if (chunks.length < 2) {
+    throw new Error(
+      `Harvested ladder ${formatId} requires at least 2 valid teams (received ${chunks.length}).`
+    );
+  }
+  const checks = chunks.map(chunk => simOps.validateTeamWithSim(sim, formatId, chunk, {
+    requireSixPokemon: true,
+    canonicalize: true,
+  }));
+  return finalizeHarvestedTeams(formatId, checks);
+}
+
+export async function validateHarvestedTeamsForVersion(
+  rawInput: string | string[],
+  formatId: string,
+  version = SIM_VERSION
+): Promise<string[]> {
+  if (version === SIM_VERSION) {
+    return validateHarvestedTeams(rawInput, formatId);
+  }
+  const chunks = splitSubmittedTeams(rawInput);
+  if (chunks.length < 2) {
+    throw new Error(
+      `Harvested ladder ${formatId} requires at least 2 valid teams (received ${chunks.length}).`
+    );
+  }
+  const checks: simOps.ValidateTeamResult[] = [];
+  for (const chunk of chunks) {
+    checks.push(await validateTeam(formatId, chunk, version, {
+      requireSixPokemon: true,
+      canonicalize: true,
+    }));
+  }
+  return finalizeHarvestedTeams(formatId, checks);
 }
 
 const PACKED_STAT_KEYS = ['hp', 'atk', 'def', 'spa', 'spd', 'spe'] as const;
@@ -1511,9 +1380,12 @@ export function humanizePackedTeam(packed: string, format = 'gen9'): string {
   try {
     const parsed = packed.includes('|') ? Team.unpack(packed, dex) : Team.import(packed, dex);
     if (!parsed || parsed.team.length === 0) return packed;
+    const rawMonEvFields = packed.includes('|')
+      ? packed.split(']').map(m => m.split('|')[6] ?? '')
+      : undefined;
     return parsed.team
       .filter(s => Boolean(s.species || s.name))
-      .map(s => {
+      .map((s, idx) => {
         const species = (s.species || s.name)!;
         const nick = s.name && s.name !== species ? s.name : '';
         const item = s.item ? (dex.items.get(s.item).name || s.item) : '';
@@ -1524,16 +1396,51 @@ export function humanizePackedTeam(packed: string, format = 'gen9'): string {
           .join(',');
         const sEvs = s.evs;
         const sIvs = s.ivs;
-        const evs = sEvs
-          ? PACKED_STAT_KEYS.map(k => (sEvs[k] ? String(sEvs[k]) : '')).join(',')
-          : '';
+        const rawEvField = rawMonEvFields?.[idx];
+        let evs = '';
+        if (sEvs) {
+          if (dex.gen < 3) {
+            const hasExplicitEvs = rawEvField !== undefined
+              ? rawEvField.length > 0
+              : PACKED_STAT_KEYS.some(k => sEvs[k] !== undefined && sEvs[k] !== 252);
+            if (hasExplicitEvs) {
+              evs = PACKED_STAT_KEYS.map(k => (
+                sEvs[k] !== undefined && sEvs[k] !== 252 ? String(sEvs[k]) : '252'
+              )).join(',');
+            }
+          } else {
+            evs = PACKED_STAT_KEYS.map(k => (sEvs[k] ? String(sEvs[k]) : '')).join(',');
+          }
+        }
         const ivs = sIvs
           ? PACKED_STAT_KEYS.map(k => (
             sIvs[k] !== undefined && sIvs[k] !== 31 ? String(sIvs[k]) : ''
           )).join(',')
           : '';
-        const teraType = (s as {teraType?: string}).teraType;
-        const extra = teraType ? `,,,,,${teraType}` : '';
+        const extraSet = s as Partial<PokemonSet> & {
+          happiness?: number;
+          hpType?: string;
+          pokeball?: string;
+          gigantamax?: boolean;
+          dynamaxLevel?: number;
+          teraType?: string;
+        };
+        const extraParts = [
+          extraSet.happiness !== undefined && extraSet.happiness !== 255
+            ? String(extraSet.happiness)
+            : '',
+          extraSet.hpType ?? '',
+          extraSet.pokeball ?? '',
+          extraSet.gigantamax ? 'G' : '',
+          extraSet.dynamaxLevel !== undefined && extraSet.dynamaxLevel !== 10
+            ? String(extraSet.dynamaxLevel)
+            : '',
+          extraSet.teraType ?? '',
+        ];
+        while (extraParts.length > 0 && extraParts[extraParts.length - 1] === '') {
+          extraParts.pop();
+        }
+        const extra = extraParts.join(',');
         return [
           nick,
           species,

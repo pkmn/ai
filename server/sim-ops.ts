@@ -287,7 +287,7 @@ export function validateTeamWithSim(
   if (options?.canonicalize) {
     const canonicalSets = Team.canonicalize(team, dexAdapter);
     return {
-      packed: new Team(canonicalSets).pack(),
+      packed: new Team(canonicalSets, dexAdapter).pack(),
       formatName: validator.format.name,
     };
   }

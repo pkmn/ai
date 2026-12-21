@@ -58,7 +58,7 @@ describe('pools team sampling', () => {
     const twoAgentPool = teams.buildCanonicalTeamPool([
       {agentId: 1, agentName: '0 ERROR', teams: agent1Teams},
       {agentId: 2, agentName: 'Foul Play', teams: agent2Teams},
-    ]);
+    ], 'gen9championsvgc2026regmc');
     expect(() => teams.samplePoolsPair(twoAgentPool, 1, 2, mock.createRng(1)))
       .toThrow(/min >= 4/);
 
@@ -66,7 +66,7 @@ describe('pools team sampling', () => {
       {agentId: 1, agentName: '0 ERROR', teams: agent1Teams},
       {agentId: 2, agentName: 'Foul Play', teams: agent2Teams},
       {agentId: 3, agentName: "Mew's Truck", teams: agent3Teams},
-    ]);
+    ], 'gen9championsvgc2026regmc');
     expect(() => teams.samplePoolsPair(threeAgentPool, 1, 2, mock.createRng(1)))
       .toThrow(/min >= 4/);
   });
@@ -77,7 +77,7 @@ describe('pools team sampling', () => {
       {agentId: 2, agentName: 'Foul Play', teams: [agent1Teams[0], ...agent2Teams.slice(1)]},
       {agentId: 3, agentName: "Mew's Truck", teams: [agent1Teams[1], ...agent3Teams.slice(1)]},
       {agentId: 4, agentName: 'Metamon', teams: agent4Teams},
-    ]);
+    ], 'gen9championsvgc2026regmc');
     const byPacked = new Map(fourAgentPool.map(e => [e.canonicalPacked, e]));
     const rng = mock.createRng(42);
 
@@ -111,7 +111,7 @@ describe('pools team sampling', () => {
       {agentId: 2, agentName: 'Foul Play', teams: agent2Teams},
       {agentId: 3, agentName: "Mew's Truck", teams: agent3Teams},
       {agentId: 4, agentName: 'Metamon', teams: agent4Teams},
-    ]);
+    ], 'gen9championsvgc2026regmc');
     const byPacked = new Map(fourAgentPool.map(e => [e.canonicalPacked, e]));
     const rng = mock.createRng(77);
 
@@ -148,18 +148,55 @@ describe('pools team sampling', () => {
   });
 
   test('buildPoolAuthorsByHash maps canonical team hashes to sorted submitter names', () => {
+    const format = 'gen9championsvgc2026regmc';
     const pool = teams.buildCanonicalTeamPool([
       {agentId: 1, agentName: 'Foul Play', teams: [agent1Teams[0]]},
       {agentId: 2, agentName: '0 ERROR', teams: [agent1Teams[0], agent2Teams[0]]},
-    ]);
+    ], format);
     const sharedHash = teams.hashTeam(pool[0].canonicalPacked);
     const secondHash = teams.hashTeam(pool[1].canonicalPacked);
     const authors = teams.buildPoolAuthorsByHash([
       {agentName: 'Foul Play', teams: [{packed: agent1Teams[0]}]},
       {agentName: '0 ERROR', teams: [{packed: agent1Teams[0]}, {packed: agent2Teams[0]}]},
-    ]);
+    ], format);
     expect(authors.get(sharedHash)).toBe('0 ERROR, Foul Play');
     expect(authors.get(secondHash)).toBe('0 ERROR');
+
+    const shinyVariant = agent1Teams[0].replace(/Level: 50/g, 'Level: 50\nShiny: Yes');
+    const dedupeAuthors = teams.buildPoolAuthorsByHash([
+      {agentName: 'Foul Play', teams: [{packed: agent1Teams[0]}]},
+      {agentName: '0 ERROR', teams: [{packed: shinyVariant}]},
+    ], format);
+    expect(dedupeAuthors.get(sharedHash)).toBe('0 ERROR, Foul Play');
+  });
+
+  test('humanizePackedTeam preserves Gen 1-2 zero EVs and Gen 2-8 extra fields', () => {
+    const rbyZeroAtk =
+      'Alakazam|||none|psychic,recover,thunderwave,seismictoss||252,0,252,252,252,252|||||';
+    expect(teams.humanizePackedTeam(rbyZeroAtk, 'gen1ou')).toContain('|252,0,252,252,252,252|');
+    const rbyDefaultEvs =
+      'Alakazam|||none|psychic,recover,thunderwave,seismictoss|||||||';
+    expect(teams.humanizePackedTeam(rbyDefaultEvs, 'gen1ou')).toContain('||');
+
+    const gen8Extras =
+      'Charizard||heavydutyboots|solarpower|flamethrower,airslash,roost,focusblast|' +
+      'Timid|,,,252,4,252||,0,,,,|||120,Ice,pokeball,G,8';
+    const humanizedGen8 = teams.humanizePackedTeam(gen8Extras, 'gen8ou');
+    expect(humanizedGen8).toContain('|120,Ice,Poke Ball,G,8');
+  });
+
+  test('setDistance recomputes accurately after mutating set properties in place', () => {
+    const dex = teamMetric.getDex('gen9ou');
+    const setA = {
+      species: 'pikachu',
+      item: 'lightball',
+      ability: 'static',
+      moves: ['thunderbolt', 'surf', 'voltswitch', 'grassknot'],
+    };
+    const setB = {...setA, moves: [...setA.moves]};
+    expect(teamMetric.setDistance(dex, setA, setB, 100)).toBe(0);
+    setB.item = 'choicespecs';
+    expect(teamMetric.setDistance(dex, setA, setB, 100)).toBeGreaterThan(0);
   });
 
   test('buildCanonicalTeamPool deduplicates cosmetic forme, shiny, gender, or Lv100 sets', () => {
@@ -418,7 +455,7 @@ describe('pools team sampling', () => {
       agentId: id,
       agentName: `Agent ${id}`,
       teams: [makeTeam(id)],
-    })));
+    })), 'gen9championsvgc2026regmc');
     const fixedZero = () => 0;
 
     // pairKnownDelta > 0 -> B gets own team (P2:...), never A.
@@ -460,7 +497,7 @@ describe('pools team sampling', () => {
       agentId: id,
       agentName: `Agent ${id}`,
       teams: [makeTeam(id)],
-    })));
+    })), 'gen9championsvgc2026regmc');
     const ownersOf = (packed: string) =>
       [...pool.find(e => e.canonicalPacked === packed)!.owners][0];
 
@@ -503,7 +540,7 @@ describe('pools team sampling', () => {
       {agentId: 2, agentName: 'A2', teams: [teamWith('B')]},
       {agentId: 3, agentName: 'A3', teams: [cLow, cHigh]},
       {agentId: 4, agentName: 'A4', teams: [teamWith('D')]},
-    ]);
+    ], 'gen9championsvgc2026regmc');
     const teamUses = new Map<string, number>([
       [teams.hashTeam(aLow), 0],
       [teams.hashTeam(aHigh), 2],
@@ -530,7 +567,7 @@ describe('pools team sampling', () => {
       {agentId: 2, agentName: 'A2', teams: [teamWith('B')]},
       {agentId: 3, agentName: 'A3', teams: [cLow]},
       {agentId: 4, agentName: 'A4', teams: [teamWith('D')]},
-    ]);
+    ], 'gen9championsvgc2026regmc');
     const fallback = teams.samplePoolsPair(degPool, 1, 2, mock.createRng(7), 4, {
       pairKnownDelta: -1,
       p1KnownDelta: 0,
