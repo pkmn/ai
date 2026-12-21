@@ -367,30 +367,56 @@ export function getReplacementOptionsByLadder(
     const higherEntry = sorted[0];
     const lowerEntry = sorted[sorted.length - 1];
 
-    const rawEntries = db.prepare(`
-      SELECT version_id, is_anchor, elo
-      FROM ladder_entries
-      WHERE ladder_id = ?
-      ORDER BY version_id ASC
-    `).all(ladderId) as Array<{version_id: number; is_anchor: number; elo: number}>;
-    const indexByVersionId = new Map<number, number>();
-    let anchorIndex = -1;
-    const warmStart = new Float64Array(rawEntries.length);
-    for (let i = 0; i < rawEntries.length; i++) {
-      indexByVersionId.set(rawEntries[i].version_id, i);
-      if (rawEntries[i].is_anchor === 1 && anchorIndex === -1) anchorIndex = i;
-      warmStart[i] = (rawEntries[i].elo - 1500) / ratings.ELO_SCALE;
-    }
-    const hiIdx = indexByVersionId.get(higherEntry.versionId);
-    const loIdx = indexByVersionId.get(lowerEntry.versionId);
+    const pairLow = Math.min(higherEntry.versionId, lowerEntry.versionId);
+    const pairHigh = Math.max(higherEntry.versionId, lowerEntry.versionId);
+    const storedPair = db.prepare(`
+      SELECT low_los
+      FROM pair_aggregates
+      WHERE ladder_id = ? AND low_version_id = ? AND high_version_id = ?
+    `).get(ladderId, pairLow, pairHigh) as {low_los: number | null} | undefined;
+
     let los = 0.5;
-    if (hiIdx !== undefined && loIdx !== undefined) {
-      const {pairs} = loadPairAggregates(db, ladderId, indexByVersionId);
-      const solved = ratings.computeLadderRatings(rawEntries.length, pairs, {
-        anchorIndex,
-        warmStartTheta: warmStart,
-      });
-      los = ratings.computeLOS(solved.theta, solved.covariance, rawEntries.length, hiIdx, loIdx);
+    if (storedPair?.low_los !== undefined && storedPair.low_los !== null) {
+      los = higherEntry.versionId === pairLow ? storedPair.low_los : 1 - storedPair.low_los;
+    } else {
+      const rawEntries = db.prepare(`
+        SELECT version_id, elo
+        FROM ladder_entries
+        WHERE ladder_id = ?
+        ORDER BY version_id ASC
+      `).all(ladderId) as Array<{version_id: number; elo: number}>;
+      const indexedEntries = rawEntries.map(r => ({versionId: r.version_id, elo: r.elo}));
+      const hiIdx = indexedEntries.findIndex(r => r.versionId === higherEntry.versionId);
+      const loIdx = indexedEntries.findIndex(r => r.versionId === lowerEntry.versionId);
+      if (hiIdx !== -1 && loIdx !== -1) {
+        const pairRows = db.prepare(`
+          SELECT low_version_id, high_version_id, ww, wt, split, tl, ll
+          FROM pair_aggregates
+          WHERE ladder_id = ?
+        `).all(ladderId) as Array<{
+          low_version_id: number;
+          high_version_id: number;
+          ww: number;
+          wt: number;
+          split: number;
+          tl: number;
+          ll: number;
+        }>;
+        const indexedPairs = pairRows.map(p => ({
+          lowVersionId: p.low_version_id,
+          highVersionId: p.high_version_id,
+          ww: p.ww,
+          wt: p.wt,
+          split: p.split,
+          tl: p.tl,
+          ll: p.ll,
+        }));
+        const theta = new Float64Array(
+          indexedEntries.map(e => (e.elo - 1500) / ratings.ELO_SCALE)
+        );
+        const {covariance} = ratings.computeIndexedCovariance(indexedEntries, indexedPairs);
+        los = ratings.computeLOS(theta, covariance, indexedEntries.length, hiIdx, loIdx);
+      }
     }
 
     const toCandidate = (e: ActiveEntryView): ReplacementCandidateView => ({

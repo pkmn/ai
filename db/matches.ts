@@ -1241,14 +1241,13 @@ export function getRecentMatchesForAgentOnLadders(
   limit = 25
 ): RecentMatchView[] {
   if (limit <= 0 || ladderIds.length === 0) return [];
-  if (ladderIds.length === 1) {
-    return getRecentMatchesForAgentOnLadder(db, agentId, ladderIds[0], limit);
-  }
   const versionRows = db.prepare(
     'SELECT id FROM agent_versions WHERE agent_id = ? ORDER BY id ASC'
   ).all(agentId) as Array<{id: number}>;
   if (versionRows.length === 0) return [];
 
+  // Seek covering indexes `idx_matches_p1_completed` / `idx_matches_p2_completed` per version so
+  // rare or inactive agents avoid scanning all ladder matches in `idx_matches_ladder_completed`.
   const p1Stmt = db.prepare(`
     SELECT id, completed_at
     FROM matches
@@ -1302,57 +1301,7 @@ export function getRecentMatchesForAgentOnLadder(
   ladderId: string,
   limit = 25
 ): RecentMatchView[] {
-  if (limit <= 0) return [];
-  const versionRows = db.prepare(
-    'SELECT id FROM agent_versions WHERE agent_id = ? ORDER BY id ASC'
-  ).all(agentId) as Array<{id: number}>;
-  if (versionRows.length === 0) return [];
-
-  // Seek covering indexes `idx_matches_p1_completed` / `idx_matches_p2_completed` per version so
-  // rare or inactive agents avoid scanning all ladder matches in `idx_matches_ladder_completed`.
-  const p1Stmt = db.prepare(`
-    SELECT id, completed_at
-    FROM matches
-    WHERE ladder_id = ? AND p1_version_id = ?
-    ORDER BY completed_at DESC, id DESC
-    LIMIT ?
-  `);
-  const p2Stmt = db.prepare(`
-    SELECT id, completed_at
-    FROM matches
-    WHERE ladder_id = ? AND p2_version_id = ?
-    ORDER BY completed_at DESC, id DESC
-    LIMIT ?
-  `);
-
-  const seen = new Map<string, number>();
-  for (const {id: versionId} of versionRows) {
-    for (const r of p1Stmt.all(ladderId, versionId, limit) as Array<{
-      id: string;
-      completed_at: number;
-    }>) {
-      seen.set(r.id, r.completed_at);
-    }
-    for (const r of p2Stmt.all(ladderId, versionId, limit) as Array<{
-      id: string;
-      completed_at: number;
-    }>) {
-      seen.set(r.id, r.completed_at);
-    }
-  }
-  if (seen.size === 0) return [];
-
-  const topIds = [...seen.entries()]
-    .sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? 1 : a[0] > b[0] ? -1 : 0))
-    .slice(0, limit)
-    .map(([id]) => id);
-  const placeholders = topIds.map(() => '?').join(', ');
-  const rows = db.prepare(`
-    ${RECENT_MATCH_SELECT_SQL}
-    WHERE m.id IN (${placeholders})
-    ORDER BY m.completed_at DESC, m.id DESC
-  `).all(...topIds) as Array<Record<string, unknown>>;
-  return rows.map(mapRecentMatchRow);
+  return getRecentMatchesForAgentOnLadders(db, agentId, [ladderId], limit);
 }
 
 export interface RecentFaultSummary {

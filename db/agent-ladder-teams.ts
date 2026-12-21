@@ -87,9 +87,10 @@ export function getPlayableRosterForLadder(
   db: DatabaseSync,
   ladderId: string,
   ladderStatus: LadderStatus,
-  playableAgentIds?: ReadonlySet<number>
+  playableAgentIds?: ReadonlySet<number>,
+  preloadedActive?: LadderRosterEntry[]
 ): LadderRosterEntry[] {
-  const active = getActiveRosterForLadder(db, ladderId);
+  const active = preloadedActive ?? getActiveRosterForLadder(db, ladderId);
   if (ladderStatus === 'settling') return active;
   if (playableAgentIds) {
     return active.filter(r => playableAgentIds.has(r.agentId));

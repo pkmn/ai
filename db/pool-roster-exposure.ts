@@ -50,7 +50,7 @@ export function recordMatch(
   if (!allActive.length) return;
   const playableRoster = ladderStatus === 'settling'
     ? allActive
-    : getPlayableRosterForLadder(db, ladderId, ladderStatus);
+    : getPlayableRosterForLadder(db, ladderId, ladderStatus, undefined, allActive);
 
   const byHash = new Map<string, Array<{agentId: number; teamIndex: number}>>();
   for (const r of allActive) {

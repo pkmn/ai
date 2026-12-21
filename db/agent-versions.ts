@@ -2551,9 +2551,27 @@ export function getPendingEligibilityDms(
 
   const recordedByAgent = eligibilityNotifications.getAllRecorded(db);
   const latestActivatedByKey = eligibilityNotifications.getAllLatestActivatedVersionIds(db);
+  const ownerRows = db.prepare(`
+    SELECT agent_id, discord_id
+    FROM developers
+    WHERE discord_id IS NOT NULL
+    ORDER BY agent_id ASC, github_login ASC
+  `).all() as Array<{agent_id: number; discord_id: string}>;
+  const ownersByAgent = new Map<number, string[]>();
+  for (const r of ownerRows) {
+    let list = ownersByAgent.get(r.agent_id);
+    if (!list) {
+      list = [];
+      ownersByAgent.set(r.agent_id, list);
+    }
+    if (!list.includes(r.discord_id)) list.push(r.discord_id);
+  }
 
   const out: PendingEligibilityDmRow[] = [];
   for (const agent of candidateAgents) {
+    const ownerDiscordIds = ownersByAgent.get(agent.id);
+    if (!ownerDiscordIds?.length) continue;
+
     const {summary, ladders} = evaluateLadderEligibility(db, agent.id, now);
     if (!summary.canSubmit) continue;
 
@@ -2570,9 +2588,6 @@ export function getPendingEligibilityDms(
       });
     }
     if (!newlyEligible.length) continue;
-
-    const ownerDiscordIds = getVersionOwnerDiscordIds(db, agent.id);
-    if (!ownerDiscordIds.length) continue;
 
     out.push({
       agentId: agent.id,

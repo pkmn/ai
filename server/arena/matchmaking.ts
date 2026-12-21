@@ -118,7 +118,7 @@ export function buildLadderMatchState(
   }
 
   const solved = pairCounts.length > 0
-    ? ratings.computeLadderRatings(M, pairCounts, {warmStartTheta: theta})
+    ? ratings.computeIndexedCovariance(entries, pairs)
     : undefined;
 
   return {
