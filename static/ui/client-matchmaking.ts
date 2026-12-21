@@ -220,16 +220,8 @@ const STEPS = 10;
     activeTermCls = undefined;
     document.querySelectorAll('.mm-table').forEach(tbl => tbl.classList.remove(cls));
   };
-  document.addEventListener('pointerdown', ev => {
-    lastPtr = ev.pointerType;
-    const target = ev.target as Element | null;
-    if (!target?.closest('.mm-term')) clearTermHighlight();
-  }, true);
-  window.addEventListener('scroll', clearTermHighlight, {capture: true, passive: true});
-  window.addEventListener('resize', clearTermHighlight, {passive: true});
-  document.addEventListener('keydown', ev => {
-    if (ev.key === 'Escape') clearTermHighlight();
-  });
+  document.addEventListener('pointerdown', ev => { lastPtr = ev.pointerType; }, true);
+  client.bindDismiss(clearTermHighlight, {insideSelector: '.mm-term'});
 
   document.querySelectorAll<HTMLElement>('.mm-term').forEach(term => {
     const cls = `hl-${term.dataset.hl ?? ''}`;

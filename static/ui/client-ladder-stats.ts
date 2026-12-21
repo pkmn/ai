@@ -7,16 +7,14 @@ import * as client from './client';
 
   const radios = root.querySelectorAll<HTMLInputElement>('input[name="ladder-stats-tab"]');
   const panes = root.querySelectorAll<HTMLElement>('[data-stats-pane]');
-  const sync = () => {
-    const checked = Array.from(radios).find(r => r.checked) ?? radios[0];
-    const val = checked ? checked.value : 'run';
+  const showPane = (val: string) => {
     panes.forEach(p => {
-      const show = p.getAttribute('data-stats-pane') === val;
-      p.classList.toggle('hide', !show);
+      p.classList.toggle('hide', p.getAttribute('data-stats-pane') !== val);
     });
   };
-  radios.forEach(r => r.addEventListener('change', sync));
-  sync();
+  client.bindRadioTabs({radios, onSelect: showPane});
+  const initialRadio = Array.from(radios).find(r => r.checked) ?? radios[0];
+  showPane(initialRadio ? initialRadio.value : 'run');
 
   client.bindExpandableRows(root, {
     rowSelector: 'tr.pool-row',
@@ -34,8 +32,6 @@ import * as client from './client';
       if (arrow) arrow.textContent = open ? '\u25be' : '\u25b8';
     },
   });
-
-  const copyTimers = new WeakMap<HTMLButtonElement, number>();
 
   root.addEventListener('click', ev => {
     const target = ev.target as Element | null;
@@ -68,15 +64,9 @@ import * as client from './client';
     if (copyBtn) {
       const panel = copyBtn.closest('.pool-team-paste');
       const text = panel?.querySelector('pre')?.textContent ?? '';
-      client.copyToClipboard(text).then(ok => {
-        if (!ok) return;
-        const prev = copyTimers.get(copyBtn);
-        if (prev !== undefined) window.clearTimeout(prev);
-        copyBtn.textContent = 'Copied';
-        copyTimers.set(copyBtn, window.setTimeout(() => {
-          copyBtn.textContent = 'Copy';
-          copyTimers.delete(copyBtn);
-        }, 1500));
+      client.flashCopyButton(copyBtn, text, {
+        copiedLabel: 'Copied',
+        durationMillis: 1500,
       }).catch(() => {});
     }
   });

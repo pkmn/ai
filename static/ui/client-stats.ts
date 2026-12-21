@@ -42,21 +42,7 @@ import * as statsUi from './stats';
     tip.style.left = '0px';
     tip.style.top = '0px';
     tip.classList.remove('hide');
-    const rect = el.getBoundingClientRect();
-    const r = tip.getBoundingClientRect();
-    const pad = 8;
-    const gap = 8;
-    const left = Math.max(
-      pad,
-      Math.min(window.innerWidth - r.width - pad, rect.left + rect.width / 2 - r.width / 2)
-    );
-    let top = rect.top - r.height - gap;
-    if (top < pad) top = rect.bottom + gap;
-    if (top + r.height > window.innerHeight - pad) {
-      top = Math.max(pad, window.innerHeight - r.height - pad);
-    }
-    tip.style.left = `${Math.round(left)}px`;
-    tip.style.top = `${Math.round(top)}px`;
+    client.placeAnchoredPopup(tip, el.getBoundingClientRect(), {margin: 8, gap: 8});
     activeTipEl = el;
   };
   const hideTip = () => {
@@ -64,16 +50,8 @@ import * as statsUi from './stats';
     hoverTipEl = undefined;
     if (tip) tip.classList.add('hide');
   };
-  window.addEventListener('scroll', hideTip, {capture: true, passive: true});
-  window.addEventListener('resize', hideTip, {passive: true});
-  document.addEventListener('keydown', ev => {
-    if (ev.key === 'Escape') hideTip();
-  });
-  document.addEventListener('pointerdown', ev => {
-    lastPtr = ev.pointerType;
-    const target = ev.target as Element | null;
-    if (!target?.closest('.tp-bar, .sc-dot')) hideTip();
-  });
+  document.addEventListener('pointerdown', ev => { lastPtr = ev.pointerType; });
+  client.bindDismiss(hideTip, {insideSelector: '.tp-bar, .sc-dot'});
 
   const bindDelegatedTooltips = (
     container: HTMLElement | null,

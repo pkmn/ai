@@ -889,12 +889,12 @@ document.addEventListener('DOMContentLoaded', () => {
         bbInfoPop.classList.toggle('hide', !nextOpen);
         bbInfoBtn.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
       });
-      document.addEventListener('keydown', ev => {
-        if (ev.key === 'Escape' && !bbInfoPop.classList.contains('hide')) {
+      client.bindDismiss(() => {
+        if (!bbInfoPop.classList.contains('hide')) {
           bbInfoPop.classList.add('hide');
           bbInfoBtn.setAttribute('aria-expanded', 'false');
         }
-      });
+      }, {onScroll: false, onResize: false, onOutsidePointer: false});
     }
 
     badgeDetails.addEventListener('toggle', () => {
