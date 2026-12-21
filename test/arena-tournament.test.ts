@@ -389,6 +389,34 @@ describe('ConcurrentTournamentGame', () => {
     expect(() => tournament.finalizeUnpackedOciRootfs(bundleDir)).toThrow(/unsafe symlink/i);
   });
 
+  test('finalizeUnpackedOciRootfs rejects sparse files exceeding 500 MiB apparent size', () => {
+    const bundleDir = path.join(tmpDir, 'oci-sparse-bomb');
+    const rootfsDir = path.join(bundleDir, 'rootfs');
+    fs.mkdirSync(rootfsDir, {recursive: true});
+    fs.writeFileSync(path.join(rootfsDir, 'run'), '#!/bin/sh\necho default\n', {mode: 0o755});
+    const sparsePath = path.join(rootfsDir, 'sparse.bin');
+    const fd = fs.openSync(sparsePath, 'w');
+    try {
+      fs.ftruncateSync(fd, 501 * 1024 * 1024);
+    } finally {
+      fs.closeSync(fd);
+    }
+
+    expect(() => tournament.finalizeUnpackedOciRootfs(bundleDir)).toThrow(/exceeds 500 MiB/i);
+  });
+
+  test('finalizeUnpackedOciRootfs rejects symlinked /opt/arena/stats bind target', () => {
+    const bundleDir = path.join(tmpDir, 'oci-stats-symlink');
+    const rootfsDir = path.join(bundleDir, 'rootfs');
+    const outsideDir = path.join(tmpDir, 'oci-outside-stats');
+    fs.mkdirSync(path.join(rootfsDir, 'opt', 'arena'), {recursive: true});
+    fs.mkdirSync(outsideDir, {recursive: true});
+    fs.writeFileSync(path.join(rootfsDir, 'run'), '#!/bin/sh\necho default\n', {mode: 0o755});
+    fs.symlinkSync(outsideDir, path.join(rootfsDir, 'opt', 'arena', 'stats'));
+
+    expect(() => tournament.finalizeUnpackedOciRootfs(bundleDir)).toThrow(/unsafe symlink/i);
+  });
+
   test('selectNextBatch schedules sticky-VM matchup waves', () => {
     const matchups = [
       {agentA: 1, agentB: 2, gamesPlayed: 10, gamesTarget: 20, inFlight: false},

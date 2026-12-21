@@ -56,6 +56,12 @@ if [[ -n "$ARCHIVE_GCS" && "$ARCHIVE_GCS" != gs://* ]]; then
 fi
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ARENA_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
+REPO_DIR="$(cd "${ARENA_DIR}/.." && pwd)"
+BAKE_CLI="${REPO_DIR}/build/arena/bake.js"
+if [[ ! -f "$BAKE_CLI" ]]; then
+  echo "ERROR: Compiled OCI bake helper missing at ${BAKE_CLI} (run 'npm run compile' first)" >&2
+  exit 1
+fi
 
 sudo apt-get update -y
 sudo apt-get install -y bubblewrap skopeo umoci jq util-linux zstd gcc libc6-dev curl
@@ -91,76 +97,6 @@ sudo install -o root -g root -m 0755 "${ARENA_DIR}/bin/tourney-agent" /usr/local
 sudo mkdir -p /opt/arena/agents /opt/arena/stats
 sudo chown -R "$(id -u):$(id -g)" /opt/arena/agents
 sudo chmod 0755 /opt/arena/stats
-
-write_skopeo_authfile() {
-  local image_ref="$1"
-  local raw_token="$2"
-  local auth_file="$3"
-  local clean="${raw_token#Authorization: }"
-  clean="${clean#authorization: }"
-  clean="${clean#Bearer }"
-  clean="${clean#bearer }"
-  clean="${clean#Basic }"
-  clean="${clean#basic }"
-  local creds="$clean"
-  if [[ "$creds" != *:* ]]; then
-    creds="oauth2:${creds}"
-  fi
-  local first_seg="${image_ref%%/*}"
-  local host="$first_seg"
-  if [[ "$first_seg" == "$image_ref" || ( "$first_seg" != *.* && "$first_seg" != *:* && "$first_seg" != "localhost" ) || "$first_seg" == "docker.io" || "$first_seg" == "index.docker.io" || "$first_seg" == "registry-1.docker.io" ]]; then
-    host="https://index.docker.io/v1/"
-  fi
-  local b64
-  b64="$(printf '%s' "$creds" | base64 | tr -d '\r\n')"
-  umask 077
-  if [[ "$host" == "https://index.docker.io/v1/" ]]; then
-    jq -n --arg auth "$b64" '{auths: {"https://index.docker.io/v1/": {auth: $auth}, "docker.io": {auth: $auth}, "registry-1.docker.io": {auth: $auth}}}' > "$auth_file"
-  else
-    jq -n --arg host "$host" --arg auth "$b64" '{auths: {($host): {auth: $auth}}}' > "$auth_file"
-  fi
-  chmod 0600 "$auth_file"
-}
-
-strip_tag_or_digest() {
-  local ref="$1"
-  ref="${ref%@*}"
-  local last_slash="${ref##*/}"
-  if [[ "$last_slash" == *:* ]]; then
-    local prefix="${ref%/*}"
-    local repo="${last_slash%%:*}"
-    if [[ "$prefix" == "$ref" ]]; then
-      printf '%s' "$repo"
-    else
-      printf '%s/%s' "$prefix" "$repo"
-    fi
-  else
-    printf '%s' "$ref"
-  fi
-}
-
-ensure_safe_rootfs_dir() {
-  local rootfs="$1"
-  local rel="$2"
-  local cur="$rootfs"
-  local IFS='/'
-  local part
-  for part in $rel; do
-    [[ -z "$part" ]] && continue
-    cur="${cur}/${part}"
-    if [[ -L "$cur" ]]; then
-      echo "ERROR: Unsafe symlink at OCI mount target ${rel}" >&2
-      return 1
-    fi
-    if [[ -e "$cur" && ! -d "$cur" ]]; then
-      echo "ERROR: Non-directory at OCI mount target ${rel}" >&2
-      return 1
-    fi
-    if [[ ! -d "$cur" ]]; then
-      mkdir "$cur"
-    fi
-  done
-}
 
 smoke_test_agent() {
   local agent_id="$1"
@@ -241,132 +177,34 @@ while IFS=$'\t' read -r AGENT_ID IMAGE_URL SHA_AND_CREDS; do
   fi
 
   CLEAN_IMAGE="${IMAGE_URL#docker://}"
-  REPO_REF="$(strip_tag_or_digest "$CLEAN_IMAGE")"
 
   echo "==> Baking entrant ${AGENT_ID} from ${CLEAN_IMAGE}"
   WORK_DIR="$(mktemp -d "/tmp/oci-${AGENT_ID}-XXXXXX")"
   chmod 0700 "$WORK_DIR"
-  SKOPEO_ARGS=()
-  if [[ -n "$CREDS" ]]; then
-    AUTH_FILE="${WORK_DIR}/auth.json"
-    write_skopeo_authfile "$CLEAN_IMAGE" "$CREDS" "$AUTH_FILE"
-    SKOPEO_ARGS+=(--authfile "$AUTH_FILE")
-  fi
-
-  # 1. Inspect remote manifest/index directly to disk so trailing newlines are preserved when hashing
-  MANIFEST_FILE="${WORK_DIR}/manifest.json"
-  skopeo inspect --raw "${SKOPEO_ARGS[@]}" "docker://${CLEAN_IMAGE}" > "$MANIFEST_FILE"
-  OUTER_SHA="$(sha256sum "$MANIFEST_FILE" | awk '{print $1}')"
-  if [[ -n "$EXPECTED_SHA" ]]; then
-    CLEAN_EXPECTED="$(printf '%s' "$EXPECTED_SHA" | tr 'A-F' 'a-f' | sed 's/^sha256://')"
-    if [[ "$CLEAN_EXPECTED" != "$OUTER_SHA" ]]; then
-      echo "ERROR: ${AGENT_ID} OCI manifest digest mismatch (expected ${CLEAN_EXPECTED}, got ${OUTER_SHA})" >&2
-      rm -rf "$WORK_DIR"
-      exit 1
-    fi
-  fi
-
-  TARGET_SHA="$OUTER_SHA"
-  if jq -e '.manifests != null' "$MANIFEST_FILE" >/dev/null 2>&1; then
-    AMD64_DIGEST="$(jq -r '
-      [.manifests[] | select(.platform.os == "linux" and .platform.architecture == "amd64")][0].digest // ""
-    ' "$MANIFEST_FILE")"
-    if [[ -z "$AMD64_DIGEST" ]]; then
-      echo "ERROR: ${AGENT_ID} multi-arch index has no linux/amd64 manifest" >&2
-      rm -rf "$WORK_DIR"
-      exit 1
-    fi
-    TARGET_SHA="${AMD64_DIGEST#sha256:}"
-    skopeo inspect --raw "${SKOPEO_ARGS[@]}" "docker://${REPO_REF}@sha256:${TARGET_SHA}" > "$MANIFEST_FILE"
-  fi
-
-  LAYER_COUNT="$(jq -r '.layers | length' "$MANIFEST_FILE")"
-  COMPRESSED_BYTES="$(jq -r '[.layers[].size] | add // 0' "$MANIFEST_FILE")"
-  if (( LAYER_COUNT == 0 || LAYER_COUNT > 32 )); then
-    echo "ERROR: ${AGENT_ID} has invalid layer count (${LAYER_COUNT})" >&2
-    rm -rf "$WORK_DIR"
-    exit 1
-  fi
-  if (( COMPRESSED_BYTES > 524288000 )); then
-    echo "ERROR: ${AGENT_ID} compressed layers exceed 500 MiB (${COMPRESSED_BYTES} bytes)" >&2
-    rm -rf "$WORK_DIR"
-    exit 1
-  fi
-
-  # 2. Pull digest-pinned linux/amd64 OCI layout and unpack rootfs via umoci
-  PINNED_REF="${REPO_REF}@sha256:${TARGET_SHA}"
-  skopeo copy --override-os linux --override-arch amd64 "${SKOPEO_ARGS[@]}" \
-    "docker://${PINNED_REF}" "oci:${WORK_DIR}/layout:latest"
-  rm -f "${WORK_DIR}/auth.json"
-  umoci unpack --rootless --image "${WORK_DIR}/layout:latest" "${WORK_DIR}/bundle"
-
-  ROOTFS_STAGE="${WORK_DIR}/bundle/rootfs"
-  if [[ -L "$ROOTFS_STAGE" || ! -d "$ROOTFS_STAGE" ]]; then
-    echo "ERROR: ${AGENT_ID} unpacked rootfs is not a directory" >&2
-    rm -rf "$WORK_DIR"
-    exit 1
-  fi
-
-  # Synthesize /.arena-run from OCI config.json Entrypoint/Cmd when /run is absent or an FHS directory
-  if [[ ! -f "${ROOTFS_STAGE}/run" || -L "${ROOTFS_STAGE}/run" || ! -x "${ROOTFS_STAGE}/run" ]]; then
-    if [[ -e "${ROOTFS_STAGE}/.arena-run" || -L "${ROOTFS_STAGE}/.arena-run" ]]; then
-      echo "ERROR: ${AGENT_ID} contains colliding /.arena-run path" >&2
-      rm -rf "$WORK_DIR"
-      exit 1
-    fi
-    PROC_ARGS="$(jq -r '(.process.args // []) | map(@sh) | join(" ")' "${WORK_DIR}/bundle/config.json")"
-    if [[ -n "$PROC_ARGS" ]]; then
-      PROC_CWD="$(jq -r '.process.cwd // "/"' "${WORK_DIR}/bundle/config.json")"
-      {
-        echo "#!/bin/sh"
-        jq -r '(.process.env // [])[]
-          | select((startswith("HOME=") or startswith("TMPDIR=") or startswith("XDG_CACHE_HOME=") or startswith("PKMN_STATS_DIR=") or startswith("ARENA_PONDER=")) | not)
-          | "export " + (@sh)' "${WORK_DIR}/bundle/config.json"
-        printf 'cd %s\n' "$(printf '%s' "$PROC_CWD" | jq -r '@sh' -R)"
-        printf 'exec %s "$@"\n' "$PROC_ARGS"
-      } > "${ROOTFS_STAGE}/.arena-run"
-      chmod 0755 "${ROOTFS_STAGE}/.arena-run"
-    fi
-  fi
-
-  if [[ ( ! -f "${ROOTFS_STAGE}/run" || -L "${ROOTFS_STAGE}/run" || ! -x "${ROOTFS_STAGE}/run" ) && ( ! -f "${ROOTFS_STAGE}/.arena-run" || ! -x "${ROOTFS_STAGE}/.arena-run" ) ]]; then
-    echo "ERROR: ${AGENT_ID} is missing executable /run (and has no OCI Entrypoint/Cmd)" >&2
-    rm -rf "$WORK_DIR"
-    exit 1
-  fi
-
-  # Verify bwrap mountpoint directories and NVIDIA driver bind targets without following symlinks
-  for mnt_dir in tmp scratch proc dev usr/lib/x86_64-linux-gnu; do
-    if ! ensure_safe_rootfs_dir "$ROOTFS_STAGE" "$mnt_dir"; then
-      rm -rf "$WORK_DIR"
-      exit 1
-    fi
-  done
-  for nvlib in libcuda.so.1 libnvidia-ml.so.1 libnvidia-ptxjitcompiler.so.1; do
-    nv_target="${ROOTFS_STAGE}/usr/lib/x86_64-linux-gnu/${nvlib}"
-    if [[ -L "$nv_target" ]]; then
-      echo "ERROR: ${AGENT_ID} has symlink at NVIDIA bind target ${nvlib}" >&2
-      rm -rf "$WORK_DIR"
-      exit 1
-    fi
-    if [[ ! -e "$nv_target" ]]; then
-      touch "$nv_target"
-    fi
-  done
-
   DEST_DIR="/opt/arena/agents/${AGENT_ID}"
   sudo rm -rf "$DEST_DIR"
-  sudo mv "$ROOTFS_STAGE" "$DEST_DIR"
-  rm -rf "${WORK_DIR}/bundle"
 
-  # 3. Verify unpacked size <= 500 MiB and lock down read-only permissions
-  UNPACKED_KB="$(sudo du -sk "$DEST_DIR" | awk '{print $1}')"
-  if (( UNPACKED_KB > 512000 )); then
-    echo "ERROR: ${AGENT_ID} unpacked rootfs exceeds 500 MiB (${UNPACKED_KB} KiB)" >&2
-    sudo rm -rf "$DEST_DIR"
+  # 1-3. Pull, verify registry allowlist / manifest digest / layers / apparent 500 MiB cap /
+  # symlink-safe mountpoints, synthesize /.arena-run if needed, and unpack via compiled TS helper.
+  BAKE_ARGS=(--agent-id "$AGENT_ID" --image "$CLEAN_IMAGE")
+  if [[ -n "$EXPECTED_SHA" ]]; then
+    BAKE_ARGS+=(--sha256 "$EXPECTED_SHA")
+  fi
+  if [[ -n "$CREDS" ]]; then
+    TOKEN_FILE="${WORK_DIR}/auth.token"
+    (umask 077 && printf '%s' "$CREDS" > "$TOKEN_FILE")
+    BAKE_ARGS+=(--auth-token-file "$TOKEN_FILE")
+  fi
+  if [[ -n "$ARCHIVE_GCS" ]]; then
+    BAKE_ARGS+=(--layout-out "${WORK_DIR}/layout")
+  fi
+  BAKE_JSON="$(node "$BAKE_CLI" "${BAKE_ARGS[@]}")" || {
     rm -rf "$WORK_DIR"
     exit 1
-  fi
+  }
+  rm -f "${WORK_DIR}/auth.token"
+  TARGET_SHA="$(printf '%s' "$BAKE_JSON" | jq -r '.sha256')"
+
   sudo chown -R root:root "$DEST_DIR"
   sudo chmod -R a+rX,u+w,go-w "$DEST_DIR"
 

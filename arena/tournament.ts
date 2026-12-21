@@ -1761,6 +1761,40 @@ function ensureSafeEmptyRootfsFile(rootfsDir: string, relFile: string) {
   }
 }
 
+// Walks `dir` without following symlinks and sums apparent regular-file bytes (deduplicating
+// hardlinks by `(dev, ino)`). Measuring apparent size closes sparse-file bypasses where `du -sk`
+// reports 0 allocated blocks for multi-gigabyte sparse files.
+function computeApparentDirectoryBytes(dir: string): number {
+  let total = 0;
+  const seenInodes = new Set<string>();
+  const stack = [dir];
+  while (stack.length > 0) {
+    const cur = stack.pop()!;
+    let entries: string[];
+    try {
+      entries = fs.readdirSync(cur);
+    } catch {
+      continue;
+    }
+    for (const name of entries) {
+      const full = path.join(cur, name);
+      const st = lstatIfExists(full);
+      if (!st || st.isSymbolicLink()) continue;
+      if (st.isDirectory()) {
+        stack.push(full);
+      } else if (st.isFile()) {
+        if (st.nlink > 1) {
+          const key = `${st.dev}:${st.ino}`;
+          if (seenInodes.has(key)) continue;
+          seenInodes.add(key);
+        }
+        total += st.size;
+      }
+    }
+  }
+  return total;
+}
+
 export function finalizeUnpackedOciRootfs(bundleDir: string): number {
   const rootfsDir = path.join(bundleDir, 'rootfs');
   const rootStat = lstatIfExists(rootfsDir);
@@ -1823,19 +1857,21 @@ export function finalizeUnpackedOciRootfs(bundleDir: string): number {
     throw new Error('OCI rootfs is missing executable /run and has no OCI Entrypoint/Cmd');
   }
 
-  const duKb = Number(
-    execFileSync('du', ['-sk', rootfsDir], {encoding: 'utf8', timeout: 30_000})
-      .trim()
-      .split(/\s+/)[0]
-  );
-  const unpackedBytes = Number.isFinite(duKb) ? duKb * 1024 : 0;
+  const unpackedBytes = computeApparentDirectoryBytes(rootfsDir);
   if (unpackedBytes <= 0 || unpackedBytes > packages.MAX_IMAGE_BYTES) {
     throw new Error(
       `Unpacked tournament rootfs size (${unpackedBytes} B) exceeds 500 MiB cap`
     );
   }
 
-  for (const subDir of ['tmp', 'scratch', 'proc', 'dev', 'usr/lib/x86_64-linux-gnu']) {
+  for (const subDir of [
+    'tmp',
+    'scratch',
+    'proc',
+    'dev',
+    'opt/arena/stats',
+    'usr/lib/x86_64-linux-gnu',
+  ]) {
     ensureSafeRootfsDir(rootfsDir, subDir);
   }
   for (const nvLib of [
@@ -1856,6 +1892,7 @@ export function unpackOciRootfs(opts: {
   targetId: string;
   expectedSha256?: string;
   authToken?: string;
+  keepLayoutDir?: string;
   rootDir?: string;
 }): packages.UnpackResult {
   if (!/^[A-Za-z0-9_][A-Za-z0-9._-]*$/.test(opts.targetId) || opts.targetId.includes('..')) {
@@ -1911,6 +1948,10 @@ export function unpackOciRootfs(opts: {
     const destDir = path.join(agentsDir, opts.targetId);
     fs.rmSync(destDir, {recursive: true, force: true});
     fs.renameSync(rootfsDir, destDir);
+    if (opts.keepLayoutDir) {
+      fs.rmSync(opts.keepLayoutDir, {recursive: true, force: true});
+      fs.renameSync(path.join(workDir, 'layout'), opts.keepLayoutDir);
+    }
     return {
       unpackedBytes,
       sha256: inspected.indexSha256 ?? inspected.manifestSha256,
