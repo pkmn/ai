@@ -1,5 +1,4 @@
 :root {
-  --monospace: monospace;
   --chart-7: #c93b76;
   --chart-8: #2e8b7a;
   --chart-9: #6b5ce7;
@@ -194,10 +193,6 @@ main {
   margin: 1.25rem 0 0;
   font-size: 0.88em;
   text-align: center;
-}
-
-.warn {
-  color: var(--ai-p2);
 }
 
 .guard-tag {
@@ -1117,15 +1112,6 @@ td.num .mini-bar-wrap > .mini-bar-val {
   align-items: center;
 }
 
-.swatch {
-  display: inline-block;
-  width: 0.65em;
-  height: 0.65em;
-  margin-right: 0.4ch;
-  vertical-align: -0.04em;
-  border-radius: 2px;
-}
-
 .stats-legend-item .swatch {
   margin-right: 0;
 }
@@ -1365,15 +1351,6 @@ td.num .mini-bar-wrap > .mini-bar-val {
   border: 1px solid var(--code-border-color);
   border-radius: 3px;
   content: attr(data-mon);
-}
-
-.stats-table th.sortable {
-  cursor: pointer;
-  user-select: none;
-}
-
-.stats-table th.sortable:hover {
-  text-decoration: underline;
 }
 
 .tp-bar,

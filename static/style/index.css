@@ -1,6 +1,7 @@
 :root {
   color-scheme: light;
 
+  --monospace: monospace;
   --orb-green: #22a54f;
   --orb-yellow: #df9f00;
   --orb-red: #dc3c31;
@@ -438,6 +439,24 @@ dfn {
 .warn {
   color: var(--hl-number);
   font-weight: bold;
+}
+
+.swatch {
+  display: inline-block;
+  width: 0.7em;
+  height: 0.7em;
+  margin-right: 0.35ch;
+  vertical-align: -0.06em;
+  border-radius: 2px;
+}
+
+th.sortable {
+  cursor: pointer;
+  user-select: none;
+}
+
+th.sortable:hover {
+  text-decoration: underline;
 }
 
 .table-wrap {

@@ -183,15 +183,6 @@ header h1 svg {
   white-space: normal;
 }
 
-th.sortable {
-  cursor: pointer;
-  user-select: none;
-}
-
-th.sortable:hover {
-  text-decoration: underline;
-}
-
 .matches-header {
   display: flex;
   flex-wrap: wrap;
