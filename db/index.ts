@@ -20,7 +20,10 @@ import * as ladders from './ladders';
 import * as matches from './matches';
 import * as agentOps from './ops/agents';
 import * as ladderOps from './ops/ladders';
+import * as matchOps from './ops/matches';
+import * as ratingOps from './ops/ratings';
 import * as sqlite from './ops/sqlite';
+import * as submissionOps from './ops/submissions';
 import * as tournamentOps from './ops/tournaments';
 import * as pairs from './pair-aggregates';
 import * as poolExposure from './pool-roster-exposure';
@@ -452,7 +455,7 @@ export class Database extends sqlite.SqliteDatabase {
   }
 
   createSubmission(input: versions.CreateSubmissionInput): versions.AgentVersionRow {
-    return versions.createSubmission(this.db, this.txRunner, input);
+    return submissionOps.createSubmission(this.db, this.txRunner, input);
   }
 
   countStagedVersions(): number {
@@ -494,13 +497,13 @@ export class Database extends sqlite.SqliteDatabase {
   applySubmissionStatus(
     input: versions.ApplySubmissionStatusInput
   ): versions.ApplySubmissionStatusResult {
-    return versions.applySubmissionStatus(this.db, this.txRunner, input);
+    return submissionOps.applySubmissionStatus(this.db, this.txRunner, input);
   }
 
   activateStagedVersion(
     input: versions.ActivateStagedVersionInput
   ): versions.ApplySubmissionStatusResult {
-    return versions.activateStagedVersion(this.db, this.txRunner, input);
+    return submissionOps.activateStagedVersion(this.db, this.txRunner, input);
   }
 
   getReplacementOptionsByLadder(
@@ -517,7 +520,7 @@ export class Database extends sqlite.SqliteDatabase {
   discardStagedVersion(
     input: versions.DiscardStagedVersionInput
   ): versions.AgentVersionRow {
-    return versions.discardStagedVersion(this.db, this.txRunner, input);
+    return submissionOps.discardStagedVersion(this.db, this.txRunner, input);
   }
 
   clearVersionAuthToken(versionId: number) {
@@ -541,7 +544,7 @@ export class Database extends sqlite.SqliteDatabase {
   }
 
   wipeVersion(versionId: number, now?: number): versions.WipeVersionResult {
-    return versions.wipeVersion(this.db, this.txRunner, versionId, now);
+    return submissionOps.wipeVersion(this.db, this.txRunner, versionId, now);
   }
 
   getSmokeDiagnosticsForVersion(versionId: number): smokeDiagnostics.Row[] {
@@ -558,7 +561,7 @@ export class Database extends sqlite.SqliteDatabase {
     reason?: string,
     now?: number
   ): versions.ApplySubmissionStatusResult {
-    return versions.quarantineVersion(this.db, this.txRunner, agentSlug, version, reason, now);
+    return submissionOps.quarantineVersion(this.db, this.txRunner, agentSlug, version, reason, now);
   }
 
   unquarantineVersion(
@@ -566,7 +569,7 @@ export class Database extends sqlite.SqliteDatabase {
     version: string,
     now?: number
   ): versions.AgentVersionRow {
-    return versions.unquarantineVersion(this.db, this.txRunner, agentSlug, version, now);
+    return submissionOps.unquarantineVersion(this.db, this.txRunner, agentSlug, version, now);
   }
 
   recomputeLadderRatings(
@@ -575,11 +578,11 @@ export class Database extends sqlite.SqliteDatabase {
     prevMatchSec?: number,
     bucketAt?: number
   ): RatingResult {
-    return entries.recomputeLadderRatings(this.db, ladderId, nowSec, prevMatchSec, bucketAt);
+    return ratingOps.recomputeLadderRatings(this.db, ladderId, nowSec, prevMatchSec, bucketAt);
   }
 
   replayLadderRatings(ladderId: string): entries.ReplayLadderRatingsResult {
-    return entries.replayLadderRatings(this.db, this.txRunner, ladderId);
+    return ratingOps.replayLadderRatings(this.db, this.txRunner, ladderId);
   }
 
   setLadderAnchor(ladderId: string, agentSlug: string, version: string, now?: number) {
@@ -613,7 +616,7 @@ export class Database extends sqlite.SqliteDatabase {
   recordCompletedMatch(
     input: matches.RecordMatchInput
   ): {duplicate: boolean} {
-    return matches.recordCompletedMatch(this.db, this.txRunner, input);
+    return matchOps.recordCompletedMatch(this.db, this.txRunner, input);
   }
 
   getRecentMatches(limit?: number): matches.RecentMatchView[] {
@@ -921,6 +924,16 @@ export * from './ladder-entry-events';
 export * from './ladder-teams';
 export * from './ladders';
 export * from './matches';
+export {recordCompletedMatch} from './ops/matches';
+export {
+  activateStagedVersion,
+  applySubmissionStatus,
+  createSubmission,
+  discardStagedVersion,
+  quarantineVersion,
+  unquarantineVersion,
+  wipeVersion,
+} from './ops/submissions';
 export * from './ops/agents';
 export * from './ops/ladders';
 export * from './ops/tournaments';

@@ -23,7 +23,7 @@ import polka from 'polka';
 import sharp from 'sharp';
 
 import {Database} from '../db';
-import * as dbMatches from '../db/matches';
+import * as dbMatches from '../db/ops/matches';
 import * as account from '../server/account';
 import * as admin from '../server/admin';
 import * as arena from '../server/arena';
