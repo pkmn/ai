@@ -245,7 +245,7 @@ function renderPageHtml(opts: {
     style: STYLE,
     noindex: true,
     content: opts.content,
-  }, opts.nav ? s => s.replace('<footer>', `${String(opts.nav)}<footer>`) : undefined);
+  }, opts.nav ? s => s.replace('<footer>', () => `${String(opts.nav)}<footer>`) : undefined);
 }
 
 function wikiNav(
@@ -315,7 +315,9 @@ function resolveWikiHref(rawHref: string | undefined): string {
   if (!decoded || decoded.includes('\ufffd')) return '#';
   if (decoded.startsWith('#')) return trimmed;
   if (decoded.startsWith('/')) {
-    return decoded.startsWith('//') ? '#' : trimmed;
+    return decoded.startsWith('//') || decoded.startsWith('/\\') || trimmed.includes('\\')
+      ? '#'
+      : trimmed;
   }
   const schemeMatch = /^([a-zA-Z][a-zA-Z0-9+.-]*):/.exec(decoded);
   if (schemeMatch) {
@@ -753,7 +755,11 @@ export function renderDjot(rawText: string, save?: {title?: string; summary?: st
           }).join('');
           return `${String(<tr>{util.raw(cells)}</tr>)}\n`;
         }).join('');
-        return `${String(<table>{util.raw(`\n${captionHtml}${rowsHtml}`)}</table>)}\n`;
+        return `${String(
+          <div className='table-wrap'>
+            <table>{util.raw(`\n${captionHtml}${rowsHtml}`)}</table>
+          </div>
+        )}\n`;
       }
     }
   };

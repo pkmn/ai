@@ -48,11 +48,21 @@ describe('server/showdown', () => {
     expect(showdown.buildLadderUrl('Gen9 Champions VGC 2026 Reg MD')?.toString()).toBe(
       'https://pokemonshowdown.com/ladder/gen9championsvgc2026regmd.json'
     );
+    expect(showdown.buildLadderUrl('gen9ou@@@Sleep Clause Mod')?.toString()).toBe(
+      'https://pokemonshowdown.com/ladder/gen9ou.json'
+    );
     expect(showdown.buildLadderUrl('')).toBeUndefined();
     expect(showdown.buildLadderUrl('...')).toBeUndefined();
   });
 
-  test('parseHumanReferences coerces numeric strings while skipping malformed rows', () => {
+  test('parseHumanReferences coerces numeric strings while preserving true 1-based ranks', () => {
+    const filler = Array.from({length: 6}, (_, i) => ({
+      username: `Player${i + 4}`,
+      elo: 1500 - i,
+      rpr: 1500 - i,
+      rprd: 30,
+      gxe: 60,
+    }));
     const parsed = showdown.parseHumanReferences('gen1ou', {
       formatid: 'gen1ou',
       format: '[Gen 1] OU',
@@ -60,6 +70,7 @@ describe('server/showdown', () => {
         null,
         {username: '', elo: 2000, rpr: 1900, rprd: 25, gxe: 95},
         {username: 'BadNum', elo: 'NaN', rpr: 1800, rprd: 30, gxe: 80},
+        ...filler,
         {
           userid: 'spacehunterx',
           username: '  SpaceHunterX  ',
@@ -71,7 +82,7 @@ describe('server/showdown', () => {
       ],
     });
     expect(parsed).toEqual([{
-      rank: 1,
+      rank: 10,
       format: 'gen1ou',
       elo: 1612.23,
       rpr: 1785.9,
@@ -118,9 +129,11 @@ describe('server/showdown', () => {
   });
 
   test('parseHumanReferences strips control or Bidi characters from username', () => {
+    expect(showdown.parseHumanReferences('gen1ou', {
+      toplist: [{username: '\u0000\u202e\n', elo: 1800, rpr: 1800, rprd: 30, gxe: 80}],
+    })).toEqual([]);
     const parsed = showdown.parseHumanReferences('gen1ou', {
       toplist: [
-        {username: '\u0000\u202e\n', elo: 1800, rpr: 1800, rprd: 30, gxe: 80},
         {username: 'Spoof\r\n\u202eName\u2066', elo: 1800, rpr: 1800, rprd: 30, gxe: 80},
       ],
     });

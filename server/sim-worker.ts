@@ -253,9 +253,14 @@ function startBattle(battleId: string) {
         }
       }
     } catch (err) {
-      flushPendingChunks(battleId, active);
-      const msg = err instanceof Error ? err.message : String(err);
-      post({type: 'battle:error', battleId, error: msg});
+      if (!active.ended) {
+        flushPendingChunks(battleId, active);
+        active.ended = true;
+        const msg = err instanceof Error ? err.message : String(err);
+        post({type: 'battle:error', battleId, error: msg});
+        void Promise.resolve(stream.destroy()).catch(() => undefined);
+        battles.delete(battleId);
+      }
     }
   };
 
@@ -319,6 +324,7 @@ function writeBattle(battleId: string, chunk: string, writeId?: number) {
           battleId,
           error: err instanceof Error ? err.message : String(err),
         });
+        void Promise.resolve(active.stream.destroy()).catch(() => undefined);
         battles.delete(battleId);
       }
     })

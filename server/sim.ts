@@ -280,13 +280,17 @@ function callRpc<T>(
     const timer = setTimeout(() => {
       const pending = entry.rpcs.get(id);
       if (!pending) return;
-      entry.rpcs.delete(id);
-      updateWorkerRef(entry);
-      pending.reject(
-        new Error(
-          `sim-worker (${version}) RPC '${request.method}' timed out after ${timeoutMillis}ms`
-        )
+      const err = new Error(
+        `sim-worker (${version}) RPC '${request.method}' timed out after ${timeoutMillis}ms`
       );
+      if (workers.get(version) === entry) {
+        failEntry(entry, err);
+        void entry.worker.terminate().catch(() => {});
+      } else {
+        entry.rpcs.delete(id);
+        updateWorkerRef(entry);
+        pending.reject(err);
+      }
     }, timeoutMillis);
     timer.unref();
     entry.rpcs.set(id, {

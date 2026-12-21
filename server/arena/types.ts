@@ -501,7 +501,7 @@ export interface Handle {
     liveUpdatedAt?: number;
     arenaSystem?: system.ArenaSystemInfo;
     scheduler?: SchedulerSnapshot;
-    sseViewers: {battles: number; tournaments: number};
+    sseViewers: {battles: number; status: number; tournaments: number; diagnostics: number};
     watchdogTriggered: boolean;
     stale: boolean;
     restarting: boolean;

@@ -52,7 +52,7 @@ export interface Handle {
 }
 
 export function buildLadderUrl(format: string): URL | undefined {
-  const id = toID(format);
+  const id = toID(format.split('@@@')[0]);
   if (!id) return undefined;
   const u = new URL(`${id}.json`, PS_LADDER_BASE);
   if (
@@ -118,19 +118,16 @@ export function parseHumanReferences(
   const toplist = (payload as {toplist?: unknown}).toplist;
   if (!Array.isArray(toplist) || toplist.length === 0) return [];
 
-  const id = toID(format);
+  const id = toID(format.split('@@@')[0]);
   if (!id) return [];
 
   const refs: LadderReference[] = [];
-  let validCount = 0;
-  for (const entry of toplist) {
-    const parsed = parseHumanEntry(id, validCount + 1, entry);
-    if (!parsed) continue;
-    validCount++;
-    if (REFERENCE_RANK_SET.has(validCount)) {
-      refs.push(parsed);
-      if (validCount >= MAX_REFERENCE_RANK) break;
-    }
+  for (let i = 0; i < toplist.length; i++) {
+    const rank = i + 1;
+    if (rank > MAX_REFERENCE_RANK) break;
+    if (!REFERENCE_RANK_SET.has(rank)) continue;
+    const parsed = parseHumanEntry(id, rank, toplist[i]);
+    if (parsed) refs.push(parsed);
   }
   return refs;
 }

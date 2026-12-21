@@ -574,7 +574,15 @@ export function computeBattleScoreFromLog(
   }
   let p1Left = p1Cap;
   let p2Left = p2Cap;
-  for (const line of lines) {
+  for (let i = 0; i < lines.length; i++) {
+    let line = lines[i];
+    if (line.startsWith('|split|')) {
+      // Omniscient logs encode secret + public variants as `|split|pN`, secretLine, publicLine.
+      // Inspect only the secret line and skip the duplicate public line so effects like Revival
+      // Blessing (`|-heal|...|[from] move: Revival Blessing`) are not counted twice.
+      line = lines[i + 1] ?? '';
+      i += 2;
+    }
     if (line.startsWith('|faint|p1')) {
       p1Left = Math.max(0, p1Left - 1);
     } else if (line.startsWith('|faint|p2')) {

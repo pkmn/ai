@@ -111,7 +111,7 @@ const renderChildren = (children: Child[], rawText = false): string => {
       out += child.html;
     } else if (Array.isArray(child)) {
       out += renderChildren(child, rawText);
-    } else if (typeof child !== 'boolean' && child !== undefined) {
+    } else if (typeof child !== 'boolean' && child !== undefined && child !== null) {
       const str = String(child);
       out += rawText ? str : escapeHtml(str);
     }
@@ -136,7 +136,7 @@ export function h(
     for (const rawName in attributes) {
       if (!Object.prototype.hasOwnProperty.call(attributes, rawName)) continue;
       const value = attributes[rawName];
-      if (rawName === 'key' || value === undefined) continue;
+      if (rawName === 'key' || value === undefined || value === null) continue;
 
       const name = ATTR_NAMES[rawName] ?? rawName;
       if (name === 'class') {

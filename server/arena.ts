@@ -389,7 +389,9 @@ export function resolveTournamentTeamPool(
   tournament: Pick<db.TournamentRow, 'format' | 'team'>
 ): string[] {
   if (tournament.team !== 'harvested' && tournament.team !== 'pools') return [];
-  const allLadders = db.getLadders().filter(l => l.format === tournament.format);
+  const allLadders = db.getLadders()
+    .filter(l => l.format === tournament.format)
+    .sort((a, b) => b.createdAt - a.createdAt || b.id.localeCompare(a.id));
   if (tournament.team === 'harvested') {
     const harvestedLadder =
       allLadders.find(l => l.team === 'harvested' && l.status !== 'archived') ??
@@ -932,6 +934,21 @@ export function register(app: polka.Polka, options: Options): Handle {
   // Retain per-match Game 1 and Game 2 live privacy states until `match-complete` consumes them so
   // persisted post-match win% charts match the exact jittered charts spectators saw live.
   const livePrivacyByMatch = new Map<string, {g1?: LivePrivacyState; g2?: LivePrivacyState}>();
+  let liveAuthorsCache: {key: string; authorsByHash: ReadonlyMap<string, string>} | undefined;
+  const getMatchAuthorsByHash = (
+    matchId: string,
+    ladder: db.LadderRow | undefined
+  ): ReadonlyMap<string, string> | undefined => {
+    if (ladder?.team !== 'pools') return undefined;
+    const key = `${matchId}:${ladder.id}`;
+    if (liveAuthorsCache?.key === key) return liveAuthorsCache.authorsByHash;
+    const authorsByHash = teams.buildPoolAuthorsByHash(
+      db.getActiveRosterForLadder(ladder.id),
+      ladder.format
+    );
+    liveAuthorsCache = {key, authorsByHash};
+    return authorsByHash;
+  };
   const getOrCreateLivePrivacyState = (matchId: string, game: 1 | 2): LivePrivacyState => {
     let entry = livePrivacyByMatch.get(matchId);
     if (!entry) {
@@ -1257,13 +1274,14 @@ export function register(app: polka.Polka, options: Options): Handle {
     res.end(payload);
   };
 
-  const getLiveDocument = (): LiveDocument => {
+  const getLiveDocument = (nowSeconds?: number): LiveDocument => {
     const countsBySlot = db.getMatchCountsBySlot();
     const recentMatches = enrichMatchViews(
       publicDir, db, db.getRecentMatches(RECENT_MATCHES_LIMIT)
     );
+    const updatedAt = liveUpdatedAt ?? recentMatches[0]?.completedAt ?? nowSeconds ?? 0;
     return {
-      ...buildLiveEventPayload(liveUpdatedAt ?? recentMatches[0]?.completedAt ?? 0),
+      ...buildLiveEventPayload(updatedAt),
       pageSize: RECENT_MATCHES_LIMIT,
       totalMatches: countsBySlot.all ?? recentMatches.length,
       countsBySlot,
@@ -1313,6 +1331,15 @@ export function register(app: polka.Polka, options: Options): Handle {
     diagnosticStreamClients.clear();
     liveDiagnosticsByAgent.clear();
     livePrivacyByMatch.clear();
+    liveAuthorsCache = undefined;
+  };
+
+  const clearNonTournamentDiagnostics = () => {
+    for (const [agentId, snap] of liveDiagnosticsByAgent) {
+      if (snap.tournament) continue;
+      liveDiagnosticsByAgent.delete(agentId);
+      pushDiagnosticEvent(agentId, 'done', {versionId: snap.versionId});
+    }
   };
 
   const armWatchdog = (seenAtSec: number) => {
@@ -1329,9 +1356,11 @@ export function register(app: polka.Polka, options: Options): Handle {
       const stalledMatchId = latestReceivedLive?.matchId ?? currentLive?.matchId ?? lastMatchId;
       currentLive = undefined;
       latestReceivedLive = undefined;
+      liveAuthorsCache = undefined;
       liveStale = true;
       liveRestarting = false;
       liveSmokeTesting = undefined;
+      clearNonTournamentDiagnostics();
       liveUpdatedAt = getNowSec();
       pushBattleEvent('live', buildLiveEventPayload(liveUpdatedAt));
       Promise.resolve(
@@ -1488,6 +1517,7 @@ export function register(app: polka.Polka, options: Options): Handle {
               `Failed decrypting authToken for pending version ${sub.versionId}:`,
               decryptErr
             );
+            throw decryptErr;
           }
         }
         return {
@@ -1547,6 +1577,8 @@ export function register(app: polka.Polka, options: Options): Handle {
         authToken = decryptSecret(ver.authTokenEncoding, sessionSecret);
       } catch (err) {
         console.error(`Failed decrypting authToken for activated version ${versionId}:`, err);
+        sendJson(res, 500, {error: `Failed decrypting authToken for version ${versionId}.`});
+        return;
       }
     }
     sendJson(res, 200, {
@@ -1648,6 +1680,7 @@ export function register(app: polka.Polka, options: Options): Handle {
     liveStale = false;
     liveRestarting = restarting;
     liveSmokeTesting = undefined;
+    clearNonTournamentDiagnostics();
     liveUpdatedAt = updatedAt;
     pushBattleEvent('live', buildLiveEventPayload(updatedAt));
     if (currentLive.matchId !== lastNotifiedMatchId) {
@@ -1676,6 +1709,7 @@ export function register(app: polka.Polka, options: Options): Handle {
         clearLivePublishTimer();
         currentLive = undefined;
         latestReceivedLive = undefined;
+        liveAuthorsCache = undefined;
         liveStale = false;
         liveRestarting = Boolean(body.restarting);
         liveSmokeTesting = body.smokeTesting
@@ -1688,11 +1722,7 @@ export function register(app: polka.Polka, options: Options): Handle {
           }
           : undefined;
         if (!liveSmokeTesting) {
-          for (const [agentId, snap] of liveDiagnosticsByAgent) {
-            if (snap.tournament) continue;
-            liveDiagnosticsByAgent.delete(agentId);
-            pushDiagnosticEvent(agentId, 'done', {versionId: snap.versionId});
-          }
+          clearNonTournamentDiagnostics();
         }
         liveUpdatedAt = nowSec;
         armWatchdog(nowSec);
@@ -1727,7 +1757,7 @@ export function register(app: polka.Polka, options: Options): Handle {
       const ladder = db.getLadder(frame.ladderId);
       const allowViewer = isLadderPublic(ladder);
       const authorsByHash = allowViewer && ladder?.team === 'pools'
-        ? teams.buildPoolAuthorsByHash(db.getActiveRosterForLadder(ladder.id), ladder.format)
+        ? getMatchAuthorsByHash(frame.matchId, ladder)
         : undefined;
       const sameActiveTurn = (
         latestReceivedLive?.matchId === frame.matchId &&
@@ -2035,8 +2065,14 @@ export function register(app: polka.Polka, options: Options): Handle {
 
       const active = tableUpdate as Extract<TournamentBroadcastPayload, {mode?: 'load' | 'append'}>;
       const mode = active.mode === 'append' ? 'append' : 'load';
-      const p1 = active.p1 ? {...active.p1} : prev.p1!;
-      const p2 = active.p2 ? {...active.p2} : prev.p2!;
+      const rawP1 = active.p1 ?? prev.p1;
+      const rawP2 = active.p2 ?? prev.p2;
+      if (!rawP1 || !rawP2) {
+        sendJson(res, 400, {error: 'Broadcast update requires p1 and p2 player state.'});
+        return;
+      }
+      const p1 = {...rawP1};
+      const p2 = {...rawP2};
       if (p1.team) p1.team = teams.humanizePackedTeam(p1.team, tournament.format);
       if (p2.team) p2.team = teams.humanizePackedTeam(p2.team, tournament.format);
       if (mode === 'append') {
@@ -2059,13 +2095,22 @@ export function register(app: polka.Polka, options: Options): Handle {
       const mergedLines = mode === 'append'
         ? [...prevLines, ...incomingLines].slice(-MAX_TABLE_LINES)
         : incomingLines.slice(-MAX_TABLE_LINES);
+      const hasBoundarySplit = (lines: readonly string[]): boolean => {
+        const len = lines.length;
+        return Boolean(
+          (len >= 1 && lines[len - 1]?.startsWith('|split|')) ||
+          (len >= 2 && lines[len - 2]?.startsWith('|split|'))
+        );
+      };
       const chunkPersp = mode === 'append' ? extractPerspectiveLogs(incomingLines) : undefined;
       const canAppendPersp = Boolean(
         chunkPersp &&
+        !prev.idle &&
         prev.p1Lines &&
         prev.p2Lines &&
         prevLines.length + incomingLines.length <= MAX_TABLE_LINES &&
-        !incomingLines[incomingLines.length - 1]?.startsWith('|split|')
+        !hasBoundarySplit(prevLines) &&
+        !hasBoundarySplit(incomingLines)
       );
       const mergedPersp = canAppendPersp && chunkPersp
         ? {
@@ -2107,7 +2152,7 @@ export function register(app: polka.Polka, options: Options): Handle {
       const normalized = normalizeLiveBroadcast({...existing, updatedAt: nowSec, tables}, nowSec);
       broadcastsByTournament.set(tournament.id, normalized);
 
-      if (mode === 'append' && chunkPersp) {
+      if (mode === 'append' && canAppendPersp && chunkPersp) {
         pushTournamentEvent(tournament.id, 'table-append', {
           table: tableNum,
           lines: incomingLines,
@@ -2958,6 +3003,10 @@ export function register(app: polka.Polka, options: Options): Handle {
       for (const clients of tournamentStreamClients.values()) {
         tournamentViewers += clients.size;
       }
+      let diagnosticViewers = 0;
+      for (const clients of diagnosticStreamClients.values()) {
+        diagnosticViewers += clients.size;
+      }
       return {
         lastSeenAt,
         lastContactAt,
@@ -2967,7 +3016,9 @@ export function register(app: polka.Polka, options: Options): Handle {
         scheduler: lastSchedulerSnapshot,
         sseViewers: {
           battles: battleStreamClients.size,
+          status: statusStreamClients.size,
           tournaments: tournamentViewers,
+          diagnostics: diagnosticViewers,
         },
         watchdogTriggered,
         stale: liveStale,

@@ -337,7 +337,7 @@ export function parseProcNetDev(text: string): NetCounterSample | undefined {
     const iface = rawLine.slice(0, colon).trim();
     if (!iface || iface === 'lo' || /^(?:docker|veth|br-|virbr|wg)/.test(iface)) continue;
     const nums = rawLine.slice(colon + 1).trim().split(/\s+/);
-    if (nums.length < 11) continue;
+    if (nums.length < 12) continue;
     const sample: NetCounterSample = {
       iface,
       rxBytes: Number(nums[0]) || 0,
@@ -1468,6 +1468,7 @@ export class ArenaHostMonitor {
   private revision: number;
   private sentRevision: number;
   private lastSentOutbox: number;
+  private pendingSendOutbox: number;
   private pendingSendRevision: number;
 
   constructor(opts: ArenaMonitorOptions) {
@@ -1503,6 +1504,7 @@ export class ArenaHostMonitor {
     this.revision = 0;
     this.sentRevision = 0;
     this.lastSentOutbox = -1;
+    this.pendingSendOutbox = -1;
     this.pendingSendRevision = 0;
   }
 
@@ -1542,8 +1544,14 @@ export class ArenaHostMonitor {
       checkedAt,
       ...(error ? {error} : {}),
     };
-    if (ok && this.pendingSendRevision > this.sentRevision) {
-      this.sentRevision = this.pendingSendRevision;
+    if (ok) {
+      if (this.pendingSendRevision > this.sentRevision) {
+        this.sentRevision = this.pendingSendRevision;
+      }
+      if (this.pendingSendOutbox >= 0) {
+        this.lastSentOutbox = this.pendingSendOutbox;
+        this.pendingSendOutbox = -1;
+      }
     }
     if (this.latest) {
       this.latest = {
@@ -1596,7 +1604,7 @@ export class ArenaHostMonitor {
       return undefined;
     }
     this.pendingSendRevision = this.revision;
-    this.lastSentOutbox = snap.outboxPending;
+    this.pendingSendOutbox = snap.outboxPending;
     return snap;
   }
 
@@ -1752,10 +1760,7 @@ export class ArenaHostMonitor {
       swapUsedBytes: 0,
       processRssBytes: process.memoryUsage().rss,
     };
-    const network: NetworkMetrics = {
-      ...(this.internalProbe ? {internal: this.internalProbe} : {}),
-      ...(this.externalProbe ? {external: this.externalProbe} : {}),
-    };
+    const network: NetworkMetrics = {};
 
     if (process.platform === 'darwin') {
       if (!archiveMounted) {
@@ -1851,6 +1856,10 @@ export class ArenaHostMonitor {
         }
       }
     }
+
+    // Attach latest probes after awaits so concurrent probe completions aren't overwritten.
+    if (this.internalProbe) network.internal = this.internalProbe;
+    if (this.externalProbe) network.external = this.externalProbe;
 
     const backups = this.cachedBackups ?? this.refreshBackups(nowSeconds);
     const audit = this.readAuditStatus();

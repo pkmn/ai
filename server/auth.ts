@@ -279,9 +279,11 @@ export class Auth {
 
   getConfig(): Config | undefined {
     if (this.explicitConfig) return this.explicitConfig;
-    const env = this.explicitDevAuth
+    const env = this.explicitDevAuth === true
       ? {...process.env, DEV_AUTH: '1'}
-      : process.env;
+      : this.explicitDevAuth === false
+        ? {...process.env, DEV_AUTH: '0'}
+        : process.env;
     return loadConfig(env);
   }
 

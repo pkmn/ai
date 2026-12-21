@@ -83,6 +83,14 @@ export function installSafeErrorHandlers(app: polka.Polka, db?: Database): void 
     add: (method: string, pattern: string, ...fns: RouteFn[]) => unknown;
   };
 
+  const safeRunningTournament = () => {
+    try {
+      return db?.getRunningTournament();
+    } catch {
+      return undefined;
+    }
+  };
+
   router.onError = (err, req, res) => {
     const status = resolveSafeHttpStatus(err);
     if (status >= 500) {
@@ -103,7 +111,7 @@ export function installSafeErrorHandlers(app: polka.Polka, db?: Database): void 
     res.statusCode = status;
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.setHeader('Cache-Control', 'no-store');
-    res.end(build.renderErrorPage(status, db?.getRunningTournament()));
+    res.end(build.renderErrorPage(status, safeRunningTournament()));
   };
 
   router.onNoMatch = (req, res) => {
@@ -122,7 +130,7 @@ export function installSafeErrorHandlers(app: polka.Polka, db?: Database): void 
       build.accountContext.getStore()?.authenticated ? 'private, no-cache' : 'no-cache'
     );
     res.setHeader('Vary', 'Cookie');
-    res.end(build.renderErrorPage(404, db?.getRunningTournament()));
+    res.end(build.renderErrorPage(404, safeRunningTournament()));
   };
 
   const wrapFn = (fn: RouteFn): RouteFn => (req, res, next) => {
@@ -140,6 +148,18 @@ export function installSafeErrorHandlers(app: polka.Polka, db?: Database): void 
 
   const origAdd = router.add.bind(router);
   router.add = (method, pattern, ...fns) => origAdd(method, pattern, ...fns.map(wrapFn));
+
+  const origUse = (
+    app.use as (base: string | RouteFn, ...fns: RouteFn[]) => unknown
+  ).bind(app);
+  (app as unknown as {use: (base: string | RouteFn, ...fns: RouteFn[]) => unknown}).use = (
+    base,
+    ...fns
+  ) => (
+    typeof base === 'function'
+      ? origUse(wrapFn(base), ...fns.map(wrapFn))
+      : origUse(base, ...fns.map(wrapFn))
+  );
 
   for (const verb of ['get', 'post', 'put', 'delete', 'patch', 'head', 'all'] as const) {
     const rec = router as unknown as Record<
@@ -306,7 +326,19 @@ export function createServerApp(options: ServerAppOptions): ServerAppHandle {
     ? (serveStatic(util.root('public')) as unknown as Middleware)
     : undefined;
   const gatedStaticWare: Middleware = (req, res, next) => {
-    const [pathname, query] = (req.url ?? '/').split('?');
+    const [rawPathname, query] = (req.url ?? '/').split('?');
+    let decodedPath: string;
+    try {
+      decodedPath = decodeURIComponent(rawPathname);
+    } catch {
+      next();
+      return;
+    }
+    if (decodedPath.includes('\0')) {
+      next();
+      return;
+    }
+    const pathname = path.posix.normalize(decodedPath);
     if (pathname.startsWith('/assets/') && fallbackAssetsWare) {
       staticWare(req, res, err => {
         if (err) {
@@ -548,9 +580,7 @@ if (require.main === module) {
   try {
     db.syncProjects();
   } catch (err) {
-    if (isMock || !process.env.SMOGON_TOKEN) {
-      console.error('Offline project sync failed:', err);
-    }
+    console.error('Offline project sync failed:', err);
   }
 
   if (!isMock && process.env.SMOGON_TOKEN) {
