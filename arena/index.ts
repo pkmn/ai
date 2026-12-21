@@ -1,5 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import {parseArgs} from 'util';
 
 import * as arena from '../server/arena';
 import * as system from '../server/system';
@@ -481,12 +482,27 @@ if (require.main === module) {
     process.exit(1);
   };
   if (sub === 'validate-tournament') {
-    const once = process.argv.includes('--once');
-    const tourneyArg = process.argv.slice(3).find(a => !a.startsWith('--'));
-    void runTournamentValidationDaemon({tournamentId: tourneyArg, once}).catch(onFatal);
+    const {values, positionals} = parseArgs({
+      args: process.argv.slice(3),
+      allowPositionals: true,
+      options: {once: {type: 'boolean', default: false}},
+    });
+    void runTournamentValidationDaemon({
+      tournamentId: positionals[0],
+      once: values.once,
+    }).catch(onFatal);
   } else if (sub === 'tournament') {
-    const rest = process.argv.slice(3);
-    const tourneyId = rest.find(a => !a.startsWith('--'));
+    const {values, positionals} = parseArgs({
+      args: process.argv.slice(3),
+      allowPositionals: true,
+      options: {
+        table: {type: 'string', multiple: true},
+        superfinal: {type: 'string'},
+        'rr-only': {type: 'boolean', default: false},
+        local: {type: 'boolean', default: false},
+      },
+    });
+    const tourneyId = positionals[0];
     if (!tourneyId) {
       process.stderr.write(
         'Usage: arena tournament <tournament-id> ' +
@@ -495,39 +511,38 @@ if (require.main === module) {
       process.exit(2);
     }
     const tables: tournament.TableBinding[] = [];
-    let superfinalPoints: number | undefined;
-    let rrOnly = false;
-    for (const arg of rest) {
-      if (arg.startsWith('--table=')) {
-        const parts = arg.slice('--table='.length).split(',');
-        if (parts.length !== 4) {
-          process.stderr.write(`Invalid --table binding: ${arg}\n`);
-          process.exit(2);
-        }
-        tables.push({
-          vmA: {host: parts[0], controlSocket: parts[1]},
-          vmB: {host: parts[2], controlSocket: parts[3]},
-        });
-      } else if (arg.startsWith('--superfinal=')) {
-        const parsed = Number(arg.slice('--superfinal='.length));
-        if (!Number.isInteger(parsed) || parsed < 0) {
-          process.stderr.write(`Invalid --superfinal target points: ${arg}\n`);
-          process.exit(2);
-        }
-        superfinalPoints = parsed;
-      } else if (arg === '--rr-only') {
-        rrOnly = true;
-      } else if (arg === '--local') {
-        tables.push({
-          vmA: {host: '127.0.0.1', controlSocket: ''},
-          vmB: {host: '127.0.0.1', controlSocket: ''},
-        });
+    for (const rawTable of values.table ?? []) {
+      const parts = rawTable.split(',');
+      if (parts.length !== 4) {
+        process.stderr.write(`Invalid --table binding: --table=${rawTable}\n`);
+        process.exit(2);
       }
+      tables.push({
+        vmA: {host: parts[0], controlSocket: parts[1]},
+        vmB: {host: parts[2], controlSocket: parts[3]},
+      });
+    }
+    if (values.local) {
+      tables.push({
+        vmA: {host: '127.0.0.1', controlSocket: ''},
+        vmB: {host: '127.0.0.1', controlSocket: ''},
+      });
+    }
+    let superfinalPoints: number | undefined;
+    if (values.superfinal !== undefined) {
+      const parsed = Number(values.superfinal);
+      if (!Number.isInteger(parsed) || parsed < 0) {
+        process.stderr.write(
+          `Invalid --superfinal target points: --superfinal=${values.superfinal}\n`
+        );
+        process.exit(2);
+      }
+      superfinalPoints = parsed;
     }
     void runTournamentDaemon(tourneyId, {
       ...(tables.length > 0 ? {tables} : {}),
       ...(superfinalPoints !== undefined ? {superfinalPoints} : {}),
-      ...(rrOnly ? {rrOnly} : {}),
+      ...(values['rr-only'] ? {rrOnly: true} : {}),
     }).catch(onFatal);
   } else {
     void runDaemon().catch(onFatal);

@@ -1600,7 +1600,7 @@ describe('Coordinator', () => {
     expect(script).toMatch(/archives\/\$\{LATEST_LOG_REL\}/);
     expect(script).toContain('vpsGcsSyncedAt');
     expect(script).toContain('next.vpsError');
-    expect(script).toContain('key: "vps-archive"');
+    expect(script).toContain('send_archive_alert "vps-archive"');
   });
 
   test('archive.sh passes bash syntax check', () => {
@@ -1693,7 +1693,7 @@ describe('Coordinator', () => {
     const script = fs.readFileSync(root('arena', 'scripts', 'archive.sh'), 'utf8');
     expect(script).toContain('trap on_exit EXIT');
     expect(script).toContain('/api/arena/alert');
-    expect(script).toContain('key: "arena-archive"');
+    expect(script).toContain('send_archive_alert "arena-archive"');
   });
 
   test('archive.sh refuses to run while a live match holds match.lock', () => {

@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as stream from 'stream';
+import {parseArgs} from 'util';
 import * as zlib from 'zlib';
 
 import {
@@ -472,32 +473,49 @@ export function listTarZstEntries(
   return entries;
 }
 
+export async function verifyZstFile(filePath: string): Promise<number> {
+  let bytes = 0;
+  const sink = new stream.Writable({
+    write(chunk: Buffer, _enc, cb) {
+      bytes += chunk.length;
+      cb();
+    },
+  });
+  await stream.promises.pipeline(
+    fs.createReadStream(filePath),
+    zlib.createZstdDecompress(),
+    sink
+  );
+  if (bytes === 0) throw new Error(`Decompressed file is empty: ${filePath}`);
+  return bytes;
+}
+
 if (require.main === module) {
-  const args = process.argv.slice(2);
-  const cmd = args[0];
-  let preset: CompressionPreset = 'solid';
-  const positional: string[] = [];
-  for (let i = 1; i < args.length; i++) {
-    const a = args[i];
-    if (a.startsWith('--preset=')) {
-      const val = a.slice('--preset='.length);
-      if (val !== 'fast' && val !== 'rolling' && val !== 'solid') {
-        throw new Error(`Invalid --preset value: ${val}`);
-      }
-      preset = val;
-    } else {
-      positional.push(a);
-    }
+  const [cmd, ...rest] = process.argv.slice(2);
+  const {values, positionals} = parseArgs({
+    args: rest,
+    allowPositionals: true,
+    options: {
+      preset: {type: 'string', default: 'solid'},
+    },
+  });
+  const preset = values.preset;
+  if (preset !== 'fast' && preset !== 'rolling' && preset !== 'solid') {
+    throw new Error(`Invalid --preset value: ${preset}`);
   }
-  if (cmd === 'merge' && positional.length >= 2) {
-    const [dest, ...inputs] = positional;
-    void mergeTarZst(inputs, dest, {preset}).catch(err => {
-      console.error(err instanceof Error ? err.message : err);
-      process.exit(1);
-    });
+  const onError = (err: unknown) => {
+    console.error(err instanceof Error ? err.message : err);
+    process.exit(1);
+  };
+  if (cmd === 'merge' && positionals.length >= 2) {
+    const [dest, ...inputs] = positionals;
+    void mergeTarZst(inputs, dest, {preset}).catch(onError);
+  } else if (cmd === 'verify' && positionals.length === 1) {
+    void verifyZstFile(positionals[0]).catch(onError);
   } else {
     console.error(
-      'Usage: archive merge [--preset=solid|rolling|fast] <dest.tar.zst> <in1.tar.zst> [...]'
+      'Usage: archive merge [--preset=solid|rolling|fast] <dest.tar.zst> <in1.tar.zst> [...]\n' +
+      '       archive verify <file.zst>'
     );
     process.exit(2);
   }

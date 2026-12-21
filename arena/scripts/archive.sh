@@ -94,30 +94,35 @@ write_status() {
     ' >/dev/null 2>&1 || true
 }
 verify_zst_node() {
-  local target="$1"
-  TARGET="$target" node -e '
+  node /opt/arena/repo/build/arena/archive verify "$1"
+}
+send_archive_alert() {
+  local key="$1"
+  local message="$2"
+  local log_file="${3:-}"
+  local fallback="${4:-}"
+  [[ -n "${ARENA_SECRET:-}" ]] && command -v node >/dev/null 2>&1 || return 0
+  ALERT_KEY="$key" ALERT_MSG="$message" ALERT_LOG="$log_file" ALERT_FALLBACK="$fallback" node -e '
     const fs = require("fs");
-    const zlib = require("zlib");
-    const stream = require("stream");
-    (async () => {
-      let bytes = 0;
-      const sink = new stream.Writable({
-        write(chunk, _enc, cb) {
-          bytes += chunk.length;
-          cb();
-        },
-      });
-      await stream.promises.pipeline(
-        fs.createReadStream(process.env.TARGET),
-        zlib.createZstdDecompress(),
-        sink
-      );
-      if (bytes === 0) throw new Error("Decompressed backup is empty");
-    })().catch(err => {
-      console.error(err instanceof Error ? err.message : String(err));
-      process.exit(1);
-    });
-  '
+    const url = (process.env.ARENA_SERVER_URL || "http://127.0.0.1:1234").replace(/\/+$/, "");
+    const logDetail = process.env.ALERT_LOG && fs.existsSync(process.env.ALERT_LOG)
+      ? fs.readFileSync(process.env.ALERT_LOG, "utf8").trim()
+      : "";
+    const detail = (logDetail || process.env.ALERT_FALLBACK || "").trim().slice(-3072);
+    fetch(`${url}/api/arena/alert`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${process.env.ARENA_SECRET}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        key: process.env.ALERT_KEY,
+        message: process.env.ALERT_MSG,
+        ...(detail ? {detail} : {}),
+      }),
+      signal: AbortSignal.timeout(10000),
+    }).catch(() => {});
+  ' >/dev/null 2>&1 || true
 }
 on_exit() {
   local rc=$?
@@ -131,28 +136,7 @@ on_exit() {
       detail="$(tail -n 5 "$ERR_LOG" 2>/dev/null | tr '\n' ' ' | cut -c1-240 || true)"
     fi
     write_status "${detail:-archive.sh exited ${rc}}"
-  fi
-  if [[ "$rc" -ne 0 && "$ARENA_OK" -eq 0 && -n "${ARENA_SECRET:-}" ]] && command -v node >/dev/null 2>&1; then
-    ARENA_ALERT_RC="$rc" ARENA_ALERT_LOG="$ERR_LOG" node -e '
-      const fs = require("fs");
-      const url = (process.env.ARENA_SERVER_URL || "http://127.0.0.1:1234").replace(/\/+$/, "");
-      const detail = fs.existsSync(process.env.ARENA_ALERT_LOG)
-        ? fs.readFileSync(process.env.ARENA_ALERT_LOG, "utf8").trim().slice(-3072)
-        : "";
-      fetch(`${url}/api/arena/alert`, {
-        method: "POST",
-        headers: {
-          authorization: `Bearer ${process.env.ARENA_SECRET}`,
-          "content-type": "application/json",
-        },
-        body: JSON.stringify({
-          key: "arena-archive",
-          message: `Nightly arena archive failed (exit ${process.env.ARENA_ALERT_RC})`,
-          ...(detail ? {detail} : {}),
-        }),
-        signal: AbortSignal.timeout(10000),
-      }).catch(() => {});
-    ' >/dev/null 2>&1 || true
+    send_archive_alert "arena-archive" "Nightly arena archive failed (exit ${rc})" "$ERR_LOG"
   fi
   [[ -n "$TMP_DB" ]] && rm -f "$TMP_DB" "${TMP_DB}-shm" "${TMP_DB}-wal" "${TMP_DB}.zst"
   [[ -n "$TMP_ZST" ]] && rm -f "$TMP_ZST"
@@ -404,28 +388,6 @@ if [[ -n "$VPS_ERR_MSG" ]]; then
   else
     echo "ERROR: ${VPS_ERR_MSG}" >&2
   fi
-  if [[ -n "${ARENA_SECRET:-}" ]] && command -v node >/dev/null 2>&1; then
-    VPS_ALERT_LOG="$VPS_ERR_LOG" VPS_ALERT_MSG="$VPS_ERR_MSG" node -e '
-      const fs = require("fs");
-      const url = (process.env.ARENA_SERVER_URL || "http://127.0.0.1:1234").replace(/\/+$/, "");
-      const logDetail = process.env.VPS_ALERT_LOG && fs.existsSync(process.env.VPS_ALERT_LOG)
-        ? fs.readFileSync(process.env.VPS_ALERT_LOG, "utf8").trim()
-        : "";
-      const detail = (logDetail || process.env.VPS_ALERT_MSG || "").trim().slice(-3072);
-      fetch(`${url}/api/arena/alert`, {
-        method: "POST",
-        headers: {
-          authorization: `Bearer ${process.env.ARENA_SECRET}`,
-          "content-type": "application/json",
-        },
-        body: JSON.stringify({
-          key: "vps-archive",
-          message: "Nightly VPS off-site backup sync failed",
-          ...(detail ? {detail} : {}),
-        }),
-        signal: AbortSignal.timeout(10000),
-      }).catch(() => {});
-    ' >/dev/null 2>&1 || true
-  fi
+  send_archive_alert "vps-archive" "Nightly VPS off-site backup sync failed" "$VPS_ERR_LOG" "$VPS_ERR_MSG"
   exit 1
 fi

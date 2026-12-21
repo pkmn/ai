@@ -261,6 +261,16 @@ static void queue_to_agent(
 static volatile pid_t child_pgid = 0;
 static volatile sig_atomic_t term_requested = 0;
 
+static int wait_child_grace(pid_t pid, int *status, int max_iters) {
+  for (int i = 0; i < max_iters; i++) {
+    pid_t w = waitpid(pid, status, WNOHANG);
+    if (w == pid || (w < 0 && errno != EINTR)) return 1;
+    struct timespec ts = {0, 10000000};
+    nanosleep(&ts, NULL);
+  }
+  return 0;
+}
+
 static void handle_term_signal(int sig) {
   (void)sig;
   term_requested = 1;
@@ -494,34 +504,14 @@ done:
   if (out_eof && !term_requested && child_pgid > 0) {
     // Allow bubblewrap to exit naturally after its grandchild closes stdout (e.g. OOM exit 137)
     // before sending SIGTERM (which would rewrite the exit code to 143).
-    for (int i = 0; i < 5; i++) {
-      pid_t w = waitpid(pid, &status, WNOHANG);
-      if (w == pid || (w < 0 && errno != EINTR)) {
-        reaped = 1;
-        break;
-      }
-      struct timespec ts = {0, 10000000};
-      nanosleep(&ts, NULL);
-    }
+    reaped = wait_child_grace(pid, &status, 5);
   }
   if (!reaped && child_pgid > 0) {
     // Send SIGTERM first and allow a brief reap window so bubblewrap waits on its child and folds
     // grandchild `ru_maxrss` into our `RUSAGE_CHILDREN` before escalating to SIGKILL.
     kill(-child_pgid, SIGTERM);
     kill(child_pgid, SIGTERM);
-    for (int i = 0; i < 15; i++) {
-      pid_t w = waitpid(pid, &status, WNOHANG);
-      if (w == pid) {
-        reaped = 1;
-        break;
-      }
-      if (w < 0 && errno != EINTR) {
-        reaped = 1;
-        break;
-      }
-      struct timespec ts = {0, 10000000};
-      nanosleep(&ts, NULL);
-    }
+    reaped = wait_child_grace(pid, &status, 15);
     if (!reaped) {
       kill(-child_pgid, SIGKILL);
       kill(child_pgid, SIGKILL);
