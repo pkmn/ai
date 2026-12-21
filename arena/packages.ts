@@ -1192,7 +1192,7 @@ export function evictColdAgentsIfNeeded(
         fs.rmSync(unpack.casRefFileForBundle(dirs.cas, hotDir), {force: true});
       }
     } else if (!opts.evictContainerFn) {
-      execFileSync('podman', ['rmi', v.target], {timeout: 30_000});
+      execFileSync('podman', ['rmi', '-f', v.target], {timeout: 30_000});
     }
 
     stateDb.setAgentResidency(v.versionId, 'cold');

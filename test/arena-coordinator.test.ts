@@ -2306,7 +2306,10 @@ describe('Coordinator', () => {
             "CHECK (residency IN ('hot', 'cold'))"
           );
         } else if (file === 'local-matches.sql') {
-          const droppedCol = /^\s*(g1_p[12]_pokemon|g1_win_history|g1_duration_millis)\b/;
+          const droppedCol = new RegExp(
+            '^\\s*(g1_p[12]_pokemon|g1_win_history|g1_duration_millis|' +
+            'g1_p[12]_cpu_cores|g1_p[12]_gpu_percent|g1_p[12]_errors_json)\\b'
+          );
           sql = sql
             .split('\n')
             .filter(line => !droppedCol.test(line))

@@ -1212,6 +1212,14 @@ export class Coordinator {
     }));
   }
 
+  seedLadderMetadata(ladders: readonly LadderSnapshot[]): void {
+    for (const ladder of ladders) {
+      if (ladder.version) this.versionByLadderId.set(ladder.id, ladder.version);
+      this.teamModeByLadderId.set(ladder.id, ladder.team);
+      this.statusByLadderId.set(ladder.id, ladder.status);
+    }
+  }
+
   private async loadHarvestedTeamsForLadder(
     ladderId: string,
     format: string
@@ -1220,30 +1228,47 @@ export class Coordinator {
     if (cached && cached.length >= 2) return cached;
 
     const localFile = path.join(this.dirs.teams, `${ladderId}.txt`);
+    let localLines: string[] | undefined;
+    let localEtag: string | undefined;
     if (fs.existsSync(localFile)) {
       const lines = fs.readFileSync(localFile, 'utf8')
         .split(/\r?\n/)
         .map(l => l.trim())
         .filter(Boolean);
       if (lines.length >= 2) {
-        const entries = this.toHarvestedEntries(lines, format);
+        localLines = lines;
+        const digest = crypto.createHash('sha256').update(lines.join('\n')).digest('hex');
+        localEtag = `"${digest}"`;
+      } else {
+        fs.rmSync(localFile, {force: true});
+      }
+    }
+
+    try {
+      const remote = await this.client.getLadderTeams(ladderId, localEtag);
+      if (remote.notModified && localLines) {
+        const entries = this.toHarvestedEntries(localLines, format);
         this.harvestedCache.set(ladderId, entries);
         return entries;
       }
-      fs.rmSync(localFile, {force: true});
+      const cleanTeams = remote.teams.map(t => t.trim()).filter(Boolean);
+      if (cleanTeams.length < 2) {
+        throw new Error(`Ladder '${ladderId}' returned fewer than 2 harvested teams`);
+      }
+      fs.mkdirSync(this.dirs.teams, {recursive: true, mode: 0o700});
+      writeFileAtomic(localFile, `${cleanTeams.join('\n')}\n`);
+      fs.chmodSync(localFile, 0o600);
+      const entries = this.toHarvestedEntries(cleanTeams, format);
+      this.harvestedCache.set(ladderId, entries);
+      return entries;
+    } catch (err) {
+      if (localLines) {
+        const entries = this.toHarvestedEntries(localLines, format);
+        this.harvestedCache.set(ladderId, entries);
+        return entries;
+      }
+      throw err;
     }
-
-    const remote = await this.client.getLadderTeams(ladderId);
-    const cleanTeams = remote.teams.map(t => t.trim()).filter(Boolean);
-    if (cleanTeams.length < 2) {
-      throw new Error(`Ladder '${ladderId}' returned fewer than 2 harvested teams`);
-    }
-    fs.mkdirSync(this.dirs.teams, {recursive: true, mode: 0o700});
-    writeFileAtomic(localFile, `${cleanTeams.join('\n')}\n`);
-    fs.chmodSync(localFile, 0o600);
-    const entries = this.toHarvestedEntries(cleanTeams, format);
-    this.harvestedCache.set(ladderId, entries);
-    return entries;
   }
 
   private async sampleMatchTeams(
@@ -1377,10 +1402,28 @@ export class Coordinator {
       fs.mkdirSync(monthDir, {recursive: true, mode: 0o700});
       const dayArchive = path.join(monthDir, `${day}.tar.zst`);
       try {
-        archive.packDirectoryLogs(dayDir, dayArchive, {
-          prefix: day,
-          preset: this.devMode ? 'fast' : 'solid',
-        });
+        const preset = this.devMode ? 'fast' : 'solid';
+        if (fs.existsSync(dayArchive)) {
+          // Merge late-arriving logs into the existing daily archive instead of overwriting.
+          const merged = new Map<string, archive.TarEntryInput>();
+          for (const existing of archive.listTarZstEntries(dayArchive)) {
+            merged.set(existing.name, existing);
+          }
+          for (const file of logFiles.sort()) {
+            const full = path.join(dayDir, file);
+            const st = fs.statSync(full);
+            const name = `${day}/${file}`;
+            merged.set(name, {
+              name,
+              data: fs.readFileSync(full),
+              mtimeSeconds: Math.floor(st.mtimeMs / 1000),
+            });
+          }
+          const ordered = [...merged.values()].sort((a, b) => a.name.localeCompare(b.name));
+          archive.packTarEntries(ordered, dayArchive, {preset});
+        } else {
+          archive.packDirectoryLogs(dayDir, dayArchive, {prefix: day, preset});
+        }
         fs.rmSync(dayDir, {recursive: true, force: true});
         compressedAny = true;
       } catch (err) {
@@ -1709,7 +1752,7 @@ export class Coordinator {
     match: MirrorMatchContext,
     frame: MirrorHeartbeatFrame
   ): Promise<void> {
-    this.heartbeatSeq++;
+    const seq = ++this.heartbeatSeq;
     // Never spawn host probe subprocesses during mid-turn `/info` broadcasts while an agent
     // is actively thinking on the clock.
     const sysInfo = frame.midTurnInfo ? undefined : await this.getSystemInfo?.();
@@ -1717,7 +1760,7 @@ export class Coordinator {
       ? undefined
       : (match.scheduler ?? this.getSchedulerSnapshot());
     await this.client.sendHeartbeat({
-      heartbeatSeq: this.heartbeatSeq,
+      heartbeatSeq: seq,
       matchId: match.id,
       ladderId: match.ladderId,
       format: match.format,
@@ -1935,8 +1978,8 @@ export class Coordinator {
 
     const matchTimers = await sim.getTimerSettings(match.format, match.version);
     const g2WinHistory = swapWinHistory(g2Res.winHistory);
-    const g2P1Info = heartbeatSlotInfo(g2Res.p2.info, isRandom);
-    const g2P2Info = heartbeatSlotInfo(g2Res.p1.info, isRandom);
+    const g2P1Info = heartbeatSlotInfo(g2Res.p2.info, isPublicLive);
+    const g2P2Info = heartbeatSlotInfo(g2Res.p1.info, isPublicLive);
     await this.sendMatchHeartbeat(match, {
       game: 2,
       turn: g2Res.turns,
@@ -1965,10 +2008,10 @@ export class Coordinator {
         team: match.p1.teamLabel,
         ...(g2P2Info ? {info: g2P2Info} : {}),
       },
-      ...(isRandom || g2Res.p1.pokemon || g2Res.p2.pokemon
+      ...(isPublicLive || g2Res.p1.pokemon || g2Res.p2.pokemon
         ? {
           viewer: {
-            ...(isRandom ? {lines: g2Log.split('\n')} : {}),
+            ...(isPublicLive ? {lines: g2Log.split('\n')} : {}),
             p1Pokemon: g2Res.p1.pokemon,
             p2Pokemon: g2Res.p2.pokemon,
           },
@@ -2116,10 +2159,14 @@ export class Coordinator {
   ): Promise<'resumed' | 'aborted'> {
     packages.ensureAgentResident(this.stateDb, cp.p1.versionId, {dirs: this.dirs});
     packages.ensureAgentResident(this.stateDb, cp.p2.versionId, {dirs: this.dirs});
-    packages.evictColdAgentsIfNeeded(this.stateDb, {
-      dirs: this.dirs,
-      pinnedVersionIds: new Set([cp.p1.versionId, cp.p2.versionId]),
-    });
+    try {
+      packages.evictColdAgentsIfNeeded(this.stateDb, {
+        dirs: this.dirs,
+        pinnedVersionIds: new Set([cp.p1.versionId, cp.p2.versionId]),
+      });
+    } catch (err) {
+      console.warn(`Non-fatal cold-agent eviction error before resuming ${cp.id}:`, err);
+    }
 
     const g1 = cp.g1;
     if (!g1 || INFRA_VOID_REASONS.has(g1.endReason)) {
@@ -2172,6 +2219,9 @@ export class Coordinator {
           initMillis: g1.p1.initMillis,
           teamPreviewMillis: g1.p1.teamPreviewMillis,
           meanTurnMillis: g1.p1.turnMillis,
+          ...(g1.p1.cpuCores !== undefined ? {cpuCores: g1.p1.cpuCores} : {}),
+          ...(g1.p1.gpuPercent !== undefined ? {gpuPercent: g1.p1.gpuPercent} : {}),
+          ...(g1.p1.errors ? {errors: g1.p1.errors} : {}),
           ...(g1.p1.pokemon ? {pokemon: g1.p1.pokemon} : {}),
         },
         p2: {
@@ -2180,6 +2230,9 @@ export class Coordinator {
           initMillis: g1.p2.initMillis,
           teamPreviewMillis: g1.p2.teamPreviewMillis,
           meanTurnMillis: g1.p2.turnMillis,
+          ...(g1.p2.cpuCores !== undefined ? {cpuCores: g1.p2.cpuCores} : {}),
+          ...(g1.p2.gpuPercent !== undefined ? {gpuPercent: g1.p2.gpuPercent} : {}),
+          ...(g1.p2.errors ? {errors: g1.p2.errors} : {}),
           ...(g1.p2.pokemon ? {pokemon: g1.p2.pokemon} : {}),
         },
         ...(g1.winHistory?.length ? {winHistory: g1.winHistory} : {}),
@@ -2358,10 +2411,14 @@ export class Coordinator {
         `Missing local agent registration for versionId ${e1.versionId} or ${e2.versionId}`
       );
     }
-    packages.evictColdAgentsIfNeeded(this.stateDb, {
-      dirs: this.dirs,
-      pinnedVersionIds: new Set([e1.versionId, e2.versionId]),
-    });
+    try {
+      packages.evictColdAgentsIfNeeded(this.stateDb, {
+        dirs: this.dirs,
+        pinnedVersionIds: new Set([e1.versionId, e2.versionId]),
+      });
+    } catch (err) {
+      console.warn(`Non-fatal cold-agent eviction error before match on ${ladder.id}:`, err);
+    }
 
     const seq = this.stateDb.nextMatchSequence(ladder.id);
     const matchId = `${ladder.id}-${String(seq).padStart(7, '0')}`;
@@ -2551,8 +2608,8 @@ export class Coordinator {
       });
       this.writeArchivedGameLog(ladder.id, matchId, 'a', g1LogJson, now);
       const ladderTimers = await sim.getTimerSettings(ladder.format, ladder.version);
-      const g1P1Info = heartbeatSlotInfo(g1Res.p1.info, isRandom);
-      const g1P2Info = heartbeatSlotInfo(g1Res.p2.info, isRandom);
+      const g1P1Info = heartbeatSlotInfo(g1Res.p1.info, isPublicLive);
+      const g1P2Info = heartbeatSlotInfo(g1Res.p2.info, isPublicLive);
       await this.sendMatchHeartbeat(match, {
         game: 1,
         turn: g1Res.turns,
@@ -2580,10 +2637,10 @@ export class Coordinator {
           team: sampled.t2Label,
           ...(g1P2Info ? {info: g1P2Info} : {}),
         },
-        ...(isRandom || g1Res.p1.pokemon || g1Res.p2.pokemon
+        ...(isPublicLive || g1Res.p1.pokemon || g1Res.p2.pokemon
           ? {
             viewer: {
-              ...(isRandom ? {lines: g1Log.split('\n')} : {}),
+              ...(isPublicLive ? {lines: g1Log.split('\n')} : {}),
               p1Pokemon: g1Res.p1.pokemon,
               p2Pokemon: g1Res.p2.pokemon,
             },
@@ -2610,6 +2667,9 @@ export class Coordinator {
           initMillis: g1Res.p1.initMillis,
           teamPreviewMillis: g1Res.p1.teamPreviewMillis,
           turnMillis: g1Res.p1.meanTurnMillis,
+          ...(g1Res.p1.cpuCores !== undefined ? {cpuCores: g1Res.p1.cpuCores} : {}),
+          ...(g1Res.p1.gpuPercent !== undefined ? {gpuPercent: g1Res.p1.gpuPercent} : {}),
+          errors: g1Res.p1.errors,
           ...(g1FinalHealth.p1.length > 0 ? {pokemon: g1FinalHealth.p1} : {}),
         },
         p2: {
@@ -2618,6 +2678,9 @@ export class Coordinator {
           initMillis: g1Res.p2.initMillis,
           teamPreviewMillis: g1Res.p2.teamPreviewMillis,
           turnMillis: g1Res.p2.meanTurnMillis,
+          ...(g1Res.p2.cpuCores !== undefined ? {cpuCores: g1Res.p2.cpuCores} : {}),
+          ...(g1Res.p2.gpuPercent !== undefined ? {gpuPercent: g1Res.p2.gpuPercent} : {}),
+          errors: g1Res.p2.errors,
           ...(g1FinalHealth.p2.length > 0 ? {pokemon: g1FinalHealth.p2} : {}),
         },
         ...(g1Res.winHistory?.length ? {winHistory: g1Res.winHistory} : {}),

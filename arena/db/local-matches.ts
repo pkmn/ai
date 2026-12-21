@@ -28,12 +28,23 @@ export interface CheckpointPlayer {
   teamLabel?: string;
 }
 
+export interface CheckpointProtocolErrors {
+  invalidCantMove: number;
+  invalidCantSwitch: number;
+  invalidTarget: number;
+  invalidOther: number;
+  unavailableChoices: number;
+}
+
 export interface CheckpointGameStats {
   bankSeconds: number;
   ram: number;
   initMillis?: number;
   teamPreviewMillis?: number;
   turnMillis: number;
+  cpuCores?: number;
+  gpuPercent?: number;
+  errors?: CheckpointProtocolErrors;
   pokemon?: PokemonHealth[];
 }
 
@@ -133,6 +144,43 @@ interface RawLocalMatchRow {
   g1_p2_pokemon: string | null;
   g1_win_history: string | null;
   g1_duration_millis: number | null;
+  g1_p1_cpu_cores: number | null;
+  g1_p2_cpu_cores: number | null;
+  g1_p1_gpu_percent: number | null;
+  g1_p2_gpu_percent: number | null;
+  g1_p1_errors_json: string | null;
+  g1_p2_errors_json: string | null;
+}
+
+function parseErrorsJson(raw: string | null): CheckpointProtocolErrors | undefined {
+  if (!raw) return undefined;
+  try {
+    const parsed = JSON.parse(raw) as Partial<CheckpointProtocolErrors>;
+    if (!parsed || typeof parsed !== 'object') return undefined;
+    return {
+      invalidCantMove: Number(parsed.invalidCantMove) || 0,
+      invalidCantSwitch: Number(parsed.invalidCantSwitch) || 0,
+      invalidTarget: Number(parsed.invalidTarget) || 0,
+      invalidOther: Number(parsed.invalidOther) || 0,
+      unavailableChoices: Number(parsed.unavailableChoices) || 0,
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+function serializeErrorsJson(errors?: CheckpointProtocolErrors): string | null {
+  if (!errors) return null;
+  if (
+    errors.invalidCantMove === 0 &&
+    errors.invalidCantSwitch === 0 &&
+    errors.invalidTarget === 0 &&
+    errors.invalidOther === 0 &&
+    errors.unavailableChoices === 0
+  ) {
+    return null;
+  }
+  return JSON.stringify(errors);
 }
 
 function mapLocalMatchRow(raw: RawLocalMatchRow): LocalMatchCheckpoint {
@@ -183,6 +231,11 @@ function mapLocalMatchRow(raw: RawLocalMatchRow): LocalMatchCheckpoint {
             initMillis: raw.g1_p1_init_millis ?? undefined,
             teamPreviewMillis: raw.g1_p1_team_preview_millis ?? undefined,
             turnMillis: raw.g1_p1_turn_millis!,
+            ...(raw.g1_p1_cpu_cores !== null ? {cpuCores: raw.g1_p1_cpu_cores} : {}),
+            ...(raw.g1_p1_gpu_percent !== null ? {gpuPercent: raw.g1_p1_gpu_percent} : {}),
+            ...(parseErrorsJson(raw.g1_p1_errors_json)
+              ? {errors: parseErrorsJson(raw.g1_p1_errors_json)}
+              : {}),
             ...(g1P1Pokemon !== undefined ? {pokemon: g1P1Pokemon} : {}),
           },
           p2: {
@@ -191,6 +244,11 @@ function mapLocalMatchRow(raw: RawLocalMatchRow): LocalMatchCheckpoint {
             initMillis: raw.g1_p2_init_millis ?? undefined,
             teamPreviewMillis: raw.g1_p2_team_preview_millis ?? undefined,
             turnMillis: raw.g1_p2_turn_millis!,
+            ...(raw.g1_p2_cpu_cores !== null ? {cpuCores: raw.g1_p2_cpu_cores} : {}),
+            ...(raw.g1_p2_gpu_percent !== null ? {gpuPercent: raw.g1_p2_gpu_percent} : {}),
+            ...(parseErrorsJson(raw.g1_p2_errors_json)
+              ? {errors: parseErrorsJson(raw.g1_p2_errors_json)}
+              : {}),
             ...(g1P2Pokemon !== undefined ? {pokemon: g1P2Pokemon} : {}),
           },
           ...(g1WinHistory !== undefined ? {winHistory: g1WinHistory} : {}),
@@ -266,6 +324,12 @@ export function checkpointGame1Complete(db: DatabaseSync, input: CompleteGame1In
         g1_p2_pokemon = ?,
         g1_win_history = ?,
         g1_duration_millis = ?,
+        g1_p1_cpu_cores = ?,
+        g1_p2_cpu_cores = ?,
+        g1_p1_gpu_percent = ?,
+        g1_p2_gpu_percent = ?,
+        g1_p1_errors_json = ?,
+        g1_p2_errors_json = ?,
         g1_completed_at = ?
     WHERE id = ?
   `).run(
@@ -286,6 +350,12 @@ export function checkpointGame1Complete(db: DatabaseSync, input: CompleteGame1In
     serializePokemonHealth(input.p2.pokemon),
     serializeWinHistory(input.winHistory),
     input.durationMillis !== undefined ? Math.max(0, Math.round(input.durationMillis)) : null,
+    input.p1.cpuCores ?? null,
+    input.p2.cpuCores ?? null,
+    input.p1.gpuPercent ?? null,
+    input.p2.gpuPercent ?? null,
+    serializeErrorsJson(input.p1.errors),
+    serializeErrorsJson(input.p2.errors),
     completedAt,
     input.id
   );

@@ -497,21 +497,34 @@ export function listTarZstEntries(
   const tarBuf = zlib.zstdDecompressSync(fs.readFileSync(archivePath));
   const entries: Array<{name: string; data: Buffer; mtimeSeconds: number}> = [];
   let offset = 0;
+  let nextPaxPath: string | undefined;
+  let nextPaxSize: number | undefined;
   while (offset + TAR_BLOCK <= tarBuf.length) {
     const hdr = tarBuf.subarray(offset, offset + TAR_BLOCK);
     offset += TAR_BLOCK;
     if (isZeroBlock(hdr)) break;
     verifyHeaderChecksum(hdr);
-    const size = parseTarNumber(hdr, 124, 12);
-    const mtimeSeconds = parseTarNumber(hdr, 136, 12);
     const typeFlag = hdr[156] === 0 ? '0' : String.fromCharCode(hdr[156]);
-    const rawName = readCString(hdr, 0, 100);
-    const magic = readCString(hdr, 257, 263);
-    const prefix = magic.startsWith('ustar') ? readCString(hdr, 345, 500) : '';
-    const name = prefix ? `${prefix}/${rawName}` : rawName;
+    let size = parseTarNumber(hdr, 124, 12);
+    const mtimeSeconds = parseTarNumber(hdr, 136, 12);
+    if (typeFlag !== 'x' && typeFlag !== 'g' && nextPaxSize !== undefined) {
+      size = nextPaxSize;
+    }
     const padded = Math.ceil(size / TAR_BLOCK) * TAR_BLOCK;
     const data = tarBuf.subarray(offset, offset + size);
     offset += padded;
+    if (typeFlag === 'x') {
+      const pax = parsePaxHeaders(data);
+      nextPaxPath = pax.path ?? nextPaxPath;
+      nextPaxSize = pax.size ?? nextPaxSize;
+      continue;
+    }
+    const paxPath = typeFlag !== 'g' ? nextPaxPath : undefined;
+    if (typeFlag !== 'g') {
+      nextPaxPath = undefined;
+      nextPaxSize = undefined;
+    }
+    const name = readTarEntryName(hdr, paxPath);
     if (typeFlag === '0') entries.push({name, data, mtimeSeconds});
   }
   return entries;

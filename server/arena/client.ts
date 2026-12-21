@@ -294,11 +294,42 @@ export class Client {
     );
   }
 
-  getLadderTeams(ladderId: string): Promise<LadderTeamsResponse> {
-    return this.requestJson<LadderTeamsResponse>(
-      'GET',
-      `/api/arena/ladders/${encodeURIComponent(ladderId)}/teams`
-    );
+  async getLadderTeams(
+    ladderId: string,
+    ifNoneMatch?: string
+  ): Promise<LadderTeamsResponse & {notModified?: boolean}> {
+    const endpoint = `/api/arena/ladders/${encodeURIComponent(ladderId)}/teams`;
+    const headers: Record<string, string> = {
+      authorization: `Bearer ${this.arenaSecret}`,
+      accept: 'application/json',
+    };
+    if (ifNoneMatch) headers['if-none-match'] = ifNoneMatch;
+    const res = await fetch(`${this.serverUrl}${endpoint}`, {
+      method: 'GET',
+      headers,
+      signal: AbortSignal.timeout(CLIENT_TIMEOUT_MILLIS),
+    });
+    if (res.status === 304) {
+      await res.body?.cancel().catch(() => {});
+      return {ladderId, format: '', count: 0, sha256: '', teams: [], notModified: true};
+    }
+    const text = await res.text();
+    let parsed: unknown;
+    try {
+      parsed = text ? (JSON.parse(text) as unknown) : {};
+    } catch {
+      parsed = {error: text};
+    }
+    if (!res.ok) {
+      const errMsg = parsed && typeof parsed === 'object' && 'error' in parsed
+        ? String(parsed.error)
+        : text;
+      throw Object.assign(
+        new Error(`GET ${endpoint} failed (${res.status}): ${errMsg}`),
+        {status: res.status}
+      );
+    }
+    return parsed as LadderTeamsResponse;
   }
 
   getTournamentState(tournamentId: string): Promise<TournamentStateResponse> {

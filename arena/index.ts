@@ -239,7 +239,7 @@ export async function runDaemon(opts: {
   process.on('SIGUSR1', stop);
 
   try {
-    await coord.recoverIncompleteMatches();
+    let recovered = false;
     let consecutiveCycleErrors = 0;
     let lastHostCheckAt = 0;
     const smokeCadence = new coordinator.SmokeCadenceTracker();
@@ -309,6 +309,11 @@ export async function runDaemon(opts: {
           let quarantinedVersionIds = initialSnap.quarantinedVersionIds ?? [];
           let globalMatchCount = initialSnap.globalMatchCount;
           let ladderWeightEpoch = initialSnap.ladderWeightEpoch;
+          if (!recovered && !shouldYieldForPause?.()) {
+            coord.seedLadderMetadata(ladders);
+            await coord.recoverIncompleteMatches();
+            recovered = true;
+          }
           await syncSnapshotAgents(initialSnap);
           if (
             (
