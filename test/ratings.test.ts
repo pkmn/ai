@@ -1702,7 +1702,7 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
         pairMatches.push({i, j, matches: 3});
       }
     }
-    const projected = ratings.projectArenaEloPrecision({
+    const projected = ratings.projectArenaPrecisionReport({
       ladders: [{
         id: 'rby',
         status: 'active',
@@ -1714,7 +1714,7 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
       }],
       globalMatchCount: 100,
       nowSeconds: now,
-    });
+    }).versions;
     const byVer = projected.get('rby')!;
     const top = byVer.get(1)!;
     const bottom = byVer.get(12)!;
@@ -1747,7 +1747,7 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
       se: 350,
       matches: 0,
     });
-    const projected = ratings.projectArenaEloPrecision({
+    const projected = ratings.projectArenaPrecisionReport({
       ladders: [{
         id: 'adv',
         status: 'active',
@@ -1759,7 +1759,7 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
       }],
       globalMatchCount: 200,
       nowSeconds: now,
-    });
+    }).versions;
     const newcomer = projected.get('adv')!.get(11)!;
     expect(newcomer.ranked).toBe(false);
     expect(newcomer.rankedMatchesNeeded).toBeGreaterThan(25);
@@ -1807,7 +1807,7 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
       {versionId: 4, agentId: 4, elo: 1550, se: 350, matches: 0},
     ];
     const svAgents = rankedField(10);
-    const projected = ratings.projectArenaEloPrecision({
+    const projected = ratings.projectArenaPrecisionReport({
       ladders: [
         {
           id: 'rby',
@@ -1830,7 +1830,7 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
       ],
       globalMatchCount: 50,
       nowSeconds: now,
-    });
+    }).versions;
     const newcomer = projected.get('rby')!.get(4)!;
     // With 24 matches/day arena-wide and cross-ladder surge, newcomer should rank well before
     // a naive 50/50 split would allow.
@@ -1840,7 +1840,7 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
 
   test('projectArenaEloPrecision continues settling ladders past ranked into normal play', () => {
     const now = 1_762_800_000;
-    const projected = ratings.projectArenaEloPrecision({
+    const projected = ratings.projectArenaPrecisionReport({
       ladders: [{
         id: 'vgc',
         status: 'settling',
@@ -1855,7 +1855,7 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
       }],
       globalMatchCount: 20,
       nowSeconds: now,
-    });
+    }).versions;
     const rankedVet = projected.get('vgc')!.get(1)!;
     const provisional = projected.get('vgc')!.get(2)!;
     expect(provisional.rankedAt).toBeDefined();
@@ -1867,7 +1867,7 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
 
   test('evaluatePrecisionCurve projects dates past settling until manual archive', () => {
     const now = 1_762_800_000;
-    const projected = ratings.projectArenaEloPrecision({
+    const projected = ratings.projectArenaPrecisionReport({
       ladders: [{
         id: 'vgc',
         status: 'settling',
@@ -1882,7 +1882,7 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
       }],
       globalMatchCount: 20,
       nowSeconds: now,
-    });
+    }).versions;
     const rankedVet = projected.get('vgc')!.get(1)!;
     const provisional = projected.get('vgc')!.get(2)!;
     expect(rankedVet.matchesPerDay).toBeGreaterThan(0);
@@ -1896,7 +1896,7 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
 
   test('projectArenaEloPrecision ignores sub-day 1-match milestones for matchesPerDay', () => {
     const now = 1_762_800_000;
-    const projected = ratings.projectArenaEloPrecision({
+    const projected = ratings.projectArenaPrecisionReport({
       ladders: [{
         id: 'vgc',
         status: 'active',
@@ -1916,7 +1916,7 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
       }],
       globalMatchCount: 100,
       nowSeconds: now,
-    });
+    }).versions;
     const byVer = projected.get('vgc')!;
     const a1 = byVer.get(1)!;
     const a2 = byVer.get(2)!;
@@ -2123,7 +2123,7 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
 
   test('projectArenaEloPrecision scales ETA by per-version secondsPerMatch during bursts', () => {
     const now = 1_762_800_000;
-    const run = (newcomerSeconds: number) => ratings.projectArenaEloPrecision({
+    const run = (newcomerSeconds: number) => ratings.projectArenaPrecisionReport({
       ladders: [{
         id: 'rand',
         status: 'active',
@@ -2148,7 +2148,7 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
       }],
       globalMatchCount: 100,
       nowSeconds: now,
-    }).get('rand')!.get(3)!;
+    }).versions.get('rand')!.get(3)!;
 
     const slow = run(1400);
     const fast = run(400);
@@ -2503,7 +2503,7 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
     }));
     const dataMatch =
       /<script type="application\/json" id="mm-data">([\s\S]*?)<\/script>/.exec(html);
-    const scriptMatch = /<script>([\s\S]*?)<\/script>\s*<\/section>/.exec(html);
+    const scriptMatch = /<script\b[^>]*>([\s\S]*?)<\/script>\s*<\/section>/.exec(html);
     expect(dataMatch).not.toBeNull();
     expect(scriptMatch).not.toBeNull();
 
@@ -2981,5 +2981,79 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
     });
     expect(report.versions.get('rby')?.get(2)).toBeUndefined();
     expect(report.versions.get('rby')?.get(3)).toBeDefined();
+  });
+
+  test('initExpectedProjectionEntry unpins gauge using Fisher degree over match count', () => {
+    const res = ratings.computeLadderRatings(3, [
+      {i: 0, j: 1, ww: 5, wt: 0, split: 5, tl: 0, ll: 5},
+    ]);
+    const state: ratings.LadderMatchState = {
+      id: 'rby',
+      minAgents: 2,
+      activeAgentIndices: [0, 1, 2],
+      agentIds: new Int32Array([1, 2, 3]),
+      theta: res.theta,
+      sigma: new Float64Array(Array.from(res.eloStd, s => s / ratings.ELO_SCALE)),
+      covariance: res.covariance,
+      // Agent 2 has non-zero match count (e.g. only vs quarantined version) but 0 Fisher degree.
+      agentMatches: new Int32Array([15, 15, 3]),
+      pairMatches: new Int32Array([0, 15, 0, 15, 0, 0, 0, 0, 0]),
+      lastMatchNumber: 15,
+    };
+    const entry = ratings.initExpectedProjectionEntry(state);
+    expect(entry.playedCount).toBe(2);
+    expect(entry.hasPlayed[2]).toBe(0);
+    expect(entry.unpinnedCov[2 * 3 + 0]).toBeCloseTo(0, 6);
+  });
+
+  test('projectArenaPrecisionReport keeps paused provisionals unsettled when settling', () => {
+    const now = 1_760_000_000;
+    const report = ratings.projectArenaPrecisionReport({
+      ladders: [{
+        id: 'vgc2026',
+        status: 'settling',
+        minAgents: 2,
+        lastMatchNumber: 50,
+        secondsPerMatch: 600,
+        agents: [
+          {versionId: 1, agentId: 1, elo: 1500, se: 20, matches: 60, rankedAt: now - 86400},
+          {versionId: 2, agentId: 2, elo: 1540, se: 22, matches: 50, rankedAt: now - 86400},
+          {
+            versionId: 3, agentId: 3, elo: 1510, se: 95, matches: 5,
+            matchmakingWeight: 0,
+          },
+        ],
+        pairMatches: [{i: 0, j: 1, matches: 50}],
+      }],
+      globalMatchCount: 50,
+      nowSeconds: now,
+      mode: 'settling',
+      maxSteps: 100,
+    });
+    const eta = report.settling.get('vgc2026')!;
+    expect(eta.provisionalCount).toBe(1);
+    expect(eta.estimatedDays).toBeUndefined();
+  });
+
+  test('projectArenaPrecisionReport excludes anchor from unplayable fallback versions', () => {
+    const now = 1_760_000_000;
+    const report = ratings.projectArenaPrecisionReport({
+      ladders: [{
+        id: 'rby',
+        status: 'active',
+        minAgents: 2,
+        lastMatchNumber: 0,
+        unplayable: true,
+        agents: [
+          {versionId: 1, agentId: 1, elo: 1500, se: 40, matches: 10, isAnchor: true},
+          {versionId: 2, agentId: 2, elo: 1550, se: 40, matches: 10, isAnchor: false},
+        ],
+        pairMatches: [],
+      }],
+      globalMatchCount: 0,
+      nowSeconds: now,
+    });
+    expect(report.versions.get('rby')?.has(1)).toBe(false);
+    expect(report.versions.get('rby')?.has(2)).toBe(true);
   });
 });

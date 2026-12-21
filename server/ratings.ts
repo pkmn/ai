@@ -277,36 +277,59 @@ interface LaplaceSolveOptions<T extends PairDerivativeTerm> {
   minHessianWeight?: number;
 }
 
-function solvePairwiseLaplace<T extends PairDerivativeTerm>(
-  opts: LaplaceSolveOptions<T>
-): {covariance: Float64Array; hasPlayed: Uint8Array; playedCount: number; degree: Float64Array} {
+interface NewtonScratch {
+  grad: Float64Array;
+  H: Float64Array;
+  L: Float64Array;
+  step: Float64Array;
+  scratch: Float64Array;
+  cand: Float64Array;
+}
+
+interface PairwiseNewtonOptions<T extends PairDerivativeTerm> {
+  count: number;
+  priorPrecision: number;
+  theta: Float64Array;
+  pairs: readonly T[];
+  evalTerm: (pair: T, delta: number) => {ll: number; g: number; w: number};
+  evalLogLik?: (pair: T, delta: number) => number;
+  tol: number;
+  buf?: NewtonScratch;
+}
+
+function runPairwiseNewton<T extends PairDerivativeTerm>(
+  opts: PairwiseNewtonOptions<T>
+): {obj: number; H: Float64Array} {
   const {
     count: M,
     priorPrecision,
     theta,
     pairs,
     evalTerm,
-    minHessianWeight = 0,
+    evalLogLik,
+    tol,
   } = opts;
-  const evalLogPosterior = (x: Float64Array): number => {
+  const grad = opts.buf?.grad ?? new Float64Array(M);
+  const H = opts.buf?.H ?? new Float64Array(M * M);
+  const L = opts.buf?.L ?? new Float64Array(M * M);
+  const step = opts.buf?.step ?? new Float64Array(M);
+  const scratch = opts.buf?.scratch ?? new Float64Array(M);
+  const cand = opts.buf?.cand ?? new Float64Array(M);
+
+  const evalObj = (x: Float64Array): number => {
     let val = 0;
     for (let i = 0; i < M; i++) val -= 0.5 * priorPrecision * x[i] * x[i];
     for (const p of pairs) {
-      val += evalTerm(p, x[p.i] - x[p.j]).ll;
+      const delta = x[p.i] - x[p.j];
+      val += evalLogLik ? evalLogLik(p, delta) : evalTerm(p, delta).ll;
     }
     return val;
   };
 
-  const grad = new Float64Array(M);
-  const H = new Float64Array(M * M);
-  const L = new Float64Array(M * M);
-  const step = new Float64Array(M);
-  const scratch = new Float64Array(M);
-  const cand = new Float64Array(M);
-
   // Full-matrix Cholesky Newton method with backtracking line search.
   // Unlike diagonal Jacobi updates (which oscillate on bipartite match graphs where
   // lambda_max(D^{-1} H) ~= 2), exact Newton converges quadratically to < 1e-12 in 4-6 steps.
+  let lastObj = 0;
   for (let iter = 0; iter < 25; iter++) {
     H.fill(0);
     let obj = 0;
@@ -327,21 +350,28 @@ function solvePairwiseLaplace<T extends PairDerivativeTerm>(
       H[i * M + j] -= w;
       H[j * M + i] -= w;
     }
+    lastObj = obj;
 
     let maxGrad = 0;
     for (let i = 0; i < M; i++) {
       const ag = Math.abs(grad[i]);
       if (ag > maxGrad) maxGrad = ag;
     }
-    if (maxGrad < 1e-12) break;
+    if (maxGrad < tol) break;
 
     choleskyDecompose(H, M, L);
     solveCholesky(L, grad, M, step, scratch);
 
     let alpha = 1.0;
+    let candObj = obj;
+    let accepted = false;
     while (alpha > 1e-6) {
       for (let i = 0; i < M; i++) cand[i] = theta[i] + alpha * step[i];
-      if (evalLogPosterior(cand) >= obj - 1e-12) break;
+      candObj = evalObj(cand);
+      if (candObj >= obj - 1e-12) {
+        accepted = true;
+        break;
+      }
       alpha *= 0.5;
     }
 
@@ -351,9 +381,32 @@ function solvePairwiseLaplace<T extends PairDerivativeTerm>(
       theta[i] += d;
       if (Math.abs(d) > maxStep) maxStep = Math.abs(d);
     }
-    if (maxStep < 1e-12) break;
+    lastObj = accepted ? candObj : evalObj(theta);
+    if (maxStep < tol) break;
   }
 
+  return {obj: lastObj, H};
+}
+
+function solvePairwiseLaplace<T extends PairDerivativeTerm>(
+  opts: LaplaceSolveOptions<T>
+): {covariance: Float64Array; hasPlayed: Uint8Array; playedCount: number; degree: Float64Array} {
+  const {
+    count: M,
+    priorPrecision,
+    theta,
+    pairs,
+    evalTerm,
+    minHessianWeight = 0,
+  } = opts;
+  const {H} = runPairwiseNewton({
+    count: M,
+    priorPrecision,
+    theta,
+    pairs,
+    evalTerm,
+    tol: 1e-12,
+  });
   return assembleLaplaceCovariance(M, priorPrecision, theta, pairs, evalTerm, minHessianWeight, H);
 }
 
@@ -364,7 +417,7 @@ function assembleLaplaceCovariance<T extends PairDerivativeTerm>(
   pairs: readonly T[],
   evalTerm: (pair: T, delta: number) => {w: number},
   minHessianWeight = 0,
-  H = new Float64Array(M * M)
+  H: Float64Array = new Float64Array(M * M)
 ): {covariance: Float64Array; hasPlayed: Uint8Array; playedCount: number; degree: Float64Array} {
   H.fill(0);
   const hasPlayed = new Uint8Array(M);
@@ -701,15 +754,6 @@ function optimizeTieKappa(
   return Math.exp(0.5 * (lo + hi));
 }
 
-interface NewtonScratch {
-  grad: Float64Array;
-  H: Float64Array;
-  L: Float64Array;
-  step: Float64Array;
-  scratch: Float64Array;
-  cand: Float64Array;
-}
-
 function solveThetaProfileObjective(
   M: number,
   pairs: readonly PairMatchCounts[],
@@ -722,80 +766,17 @@ function solveThetaProfileObjective(
 ): number {
   const loops = fillQuadratureNodes(sigmaTau, cTau, cHalf);
   const logKappa = tieKappa > 0 ? Math.log(tieKappa) : -Infinity;
-  const {grad, H, L, step, scratch, cand} = buf;
-  const evalObj = (x: Float64Array): number => {
-    let val = 0;
-    for (let i = 0; i < M; i++) val -= 0.5 * PRIOR_PRECISION * x[i] * x[i];
-    for (const p of pairs) {
-      val += evalPairLogLik(p, x[p.i] - x[p.j], loops, cTau, cHalf, tieKappa, logKappa);
-    }
-    return val;
-  };
-
-  let lastObj = 0;
-  for (let iter = 0; iter < 25; iter++) {
-    H.fill(0);
-    let obj = 0;
-    for (let i = 0; i < M; i++) {
-      grad[i] = -PRIOR_PRECISION * theta[i];
-      H[i * M + i] = PRIOR_PRECISION;
-      obj -= 0.5 * PRIOR_PRECISION * theta[i] * theta[i];
-    }
-    for (const p of pairs) {
-      const {i, j} = p;
-      const {ll, g, w} = evalPairTerm(
-        p,
-        theta[i] - theta[j],
-        loops,
-        cTau,
-        cHalf,
-        tieKappa,
-        logKappa
-      );
-      obj += ll;
-      grad[i] += g;
-      grad[j] -= g;
-      H[i * M + i] += w;
-      H[j * M + j] += w;
-      H[i * M + j] -= w;
-      H[j * M + i] -= w;
-    }
-    lastObj = obj;
-
-    let maxGrad = 0;
-    for (let i = 0; i < M; i++) {
-      const ag = Math.abs(grad[i]);
-      if (ag > maxGrad) maxGrad = ag;
-    }
-    if (maxGrad < 1e-6) break;
-
-    choleskyDecompose(H, M, L);
-    solveCholesky(L, grad, M, step, scratch);
-
-    let alpha = 1.0;
-    let candObj = obj;
-    let accepted = false;
-    while (alpha > 1e-6) {
-      for (let i = 0; i < M; i++) cand[i] = theta[i] + alpha * step[i];
-      candObj = evalObj(cand);
-      if (candObj >= obj - 1e-12) {
-        accepted = true;
-        break;
-      }
-      alpha *= 0.5;
-    }
-
-    let maxStep = 0;
-    for (let i = 0; i < M; i++) {
-      const d = alpha * step[i];
-      theta[i] += d;
-      if (Math.abs(d) > maxStep) maxStep = Math.abs(d);
-    }
-    lastObj = accepted ? candObj : evalObj(theta);
-    if (maxStep < 1e-6) break;
-  }
-
-  return lastObj - 0.5 * (sigmaTau / PRIOR_TEAM_STD) * (sigmaTau / PRIOR_TEAM_STD);
+  const {obj} = runPairwiseNewton({
+    count: M,
+    priorPrecision: PRIOR_PRECISION,
+    theta,
+    pairs,
+    evalTerm: (p, delta) => evalPairTerm(p, delta, loops, cTau, cHalf, tieKappa, logKappa),
+    evalLogLik: (p, delta) => evalPairLogLik(p, delta, loops, cTau, cHalf, tieKappa, logKappa),
+    tol: 1e-6,
+    buf,
+  });
+  return obj - 0.5 * (sigmaTau / PRIOR_TEAM_STD) * (sigmaTau / PRIOR_TEAM_STD);
 }
 
 function optimizeSigmaTauProfile(
@@ -1806,6 +1787,68 @@ export function evaluateLadderMatchmaking(
   return {rank, ucbRank, topWeight, pairs, ...(featuredAgent ? {featuredAgent} : {})};
 }
 
+interface CrossLadderCandidate {
+  id: string;
+  matchmakingWeight?: number;
+  lastMatchNumber: number;
+}
+
+function pickNextCrossLadderCandidate<T extends CrossLadderCandidate>(
+  candidates: readonly T[],
+  opts: {
+    globalMatchCount: number;
+    weightStep: number;
+    agingRate: number;
+    maxWaitCycles: number;
+    scheduleOpts: ArenaScheduleOptions;
+    getScore: (candidate: T) => number | undefined;
+  }
+): {
+  candidate: T;
+  agingBoost: number;
+  ladderWeight?: number;
+  weightedPick: boolean;
+} | undefined {
+  const {globalMatchCount, weightStep, agingRate, maxWaitCycles, scheduleOpts, getScore} = opts;
+  const schedule = resolveCrossLadderSchedule(candidates, scheduleOpts);
+  if (schedule.hasWeights) {
+    if (schedule.weightedBuckets.length === 0) return undefined;
+    const picked = selectWeightedBucket(schedule.weightedBuckets, weightStep);
+    if (!picked) return undefined;
+    if (picked.value) {
+      return {
+        candidate: picked.value,
+        agingBoost: 1.0,
+        ladderWeight: picked.value.matchmakingWeight,
+        weightedPick: true,
+      };
+    }
+  }
+
+  const poolLadders = schedule.hasWeights ? schedule.unweighted : candidates;
+  const K = poolLadders.length;
+  if (K === 0) return undefined;
+  const normalScale = schedule.hasWeights ? schedule.effectiveNormalWeight / 100 : 1.0;
+  const maxWait = Math.ceil((maxWaitCycles * K) / normalScale);
+  const starved = poolLadders.filter(l => globalMatchCount - l.lastMatchNumber >= maxWait);
+  const pool = starved.length > 0 ? starved : poolLadders;
+
+  let best: {candidate: T; agingBoost: number; score: number} | undefined;
+  for (const candidate of pool) {
+    const baseScore = getScore(candidate);
+    if (baseScore === undefined) continue;
+    const wait = Math.max(0, globalMatchCount - candidate.lastMatchNumber);
+    const agingBoost = 1 + agingRate * ((wait * normalScale) / K);
+    const score = baseScore * agingBoost;
+    if (!best || score > best.score) {
+      best = {candidate, agingBoost, score};
+    }
+  }
+  return best
+    ? {candidate: best.candidate, agingBoost: best.agingBoost, weightedPick: false}
+    : undefined;
+}
+
 export function selectNextArenaMatch(
   ladders: LadderMatchState[],
   globalMatchCount: number,
@@ -1821,63 +1864,40 @@ export function selectNextArenaMatch(
     throw new Error('No ladder meets its minimum distinct active agents');
   }
 
-  const schedule = resolveCrossLadderSchedule(activeLadders, scheduleOpts);
-  if (schedule.hasWeights) {
-    if (schedule.weightedBuckets.length === 0) {
-      throw new Error('No schedulable ladder available under current matchmaking weights');
+  const pairsByLadder = new Map<LadderMatchState, ScoredPair | undefined>();
+  const getTopPair = (ladder: LadderMatchState): ScoredPair | undefined => {
+    if (!pairsByLadder.has(ladder)) {
+      pairsByLadder.set(ladder, findTopMatchmakingPair(ladder, exploit));
     }
-    const step = scheduleOpts.ladderWeightStep ??
-      Math.max(0, globalMatchCount - (scheduleOpts.ladderWeightEpoch ?? 0));
-    const picked = selectWeightedBucket(schedule.weightedBuckets, step);
-    if (!picked) {
-      throw new Error('No schedulable ladder available under current matchmaking weights');
-    }
-    if (picked.value) {
-      const ladder = picked.value;
-      const pair = findTopMatchmakingPair(ladder, exploit);
-      if (!pair) {
-        throw new Error(`No eligible matchup on weighted ladder "${ladder.id}"`);
-      }
-      const breakdown = toPickBreakdown(pair, 1.0, ladder.matchmakingWeight);
-      return {
-        ladderId: ladder.id,
-        agentI: pair.agentI,
-        agentJ: pair.agentJ,
-        priorityScore: breakdown.score,
-        breakdown,
-      };
-    }
+    return pairsByLadder.get(ladder);
+  };
+
+  const weightStep = scheduleOpts.ladderWeightStep ??
+    Math.max(0, globalMatchCount - (scheduleOpts.ladderWeightEpoch ?? 0));
+  const picked = pickNextCrossLadderCandidate(activeLadders, {
+    globalMatchCount,
+    weightStep,
+    agingRate,
+    maxWaitCycles,
+    scheduleOpts,
+    getScore: ladder => getTopPair(ladder)?.score,
+  });
+  if (!picked) {
+    throw new Error('No schedulable ladder available under current matchmaking weights');
   }
 
-  const poolLadders = schedule.hasWeights ? schedule.unweighted : activeLadders;
-  const K = poolLadders.length;
-  const normalScale = schedule.hasWeights ? schedule.effectiveNormalWeight / 100 : 1.0;
-  const maxWait = Math.ceil((maxWaitCycles * K) / normalScale);
-
-  const starved = poolLadders.filter(
-    l => globalMatchCount - l.lastMatchNumber >= maxWait
-  );
-  const candidates = starved.length > 0 ? starved : poolLadders;
-
-  let best: NextMatchChoice | undefined;
-
-  for (const ladder of candidates) {
-    const pair = findTopMatchmakingPair(ladder, exploit);
-    if (!pair) continue;
-    const matchesWaiting = Math.max(0, globalMatchCount - ladder.lastMatchNumber);
-    const agingBoost = 1 + agingRate * ((matchesWaiting * normalScale) / K);
-    const breakdown = toPickBreakdown(pair, agingBoost);
-    if (!best || breakdown.score > best.priorityScore) {
-      best = {
-        ladderId: ladder.id,
-        agentI: pair.agentI,
-        agentJ: pair.agentJ,
-        priorityScore: breakdown.score,
-        breakdown,
-      };
-    }
+  const pair = getTopPair(picked.candidate);
+  if (!pair) {
+    throw new Error(`No eligible matchup on weighted ladder "${picked.candidate.id}"`);
   }
-  return best!;
+  const breakdown = toPickBreakdown(pair, picked.agingBoost, picked.ladderWeight);
+  return {
+    ladderId: picked.candidate.id,
+    agentI: pair.agentI,
+    agentJ: pair.agentJ,
+    priorityScore: breakdown.score,
+    breakdown,
+  };
 }
 
 // Applies an exact Sherman-Morrison rank-1 expected-Fisher precision update
@@ -1956,6 +1976,33 @@ function initialFisherDegree(l: LadderMatchState): Float64Array {
   return deg;
 }
 
+// Matches `assembleLaplaceCovariance`'s gauge vector (`degree[i] > 0`) rather than
+// `agentMatches[i] > 0`: an entry whose only prior matches were against a filtered/quarantined
+// version has `matches > 0` but `degree === 0` and was never included in the gauge pin.
+function unpinGaugeCovariance(
+  sourceCov: Float64Array,
+  degree: Float64Array,
+  M: number
+): {
+  cov: Float64Array;
+  unpinnedCov: Float64Array;
+  hasPlayed: Uint8Array;
+  playedCount: number;
+} {
+  const cov = new Float64Array(sourceCov);
+  const unpinnedCov = new Float64Array(M * M);
+  const hasPlayed = new Uint8Array(M);
+  let playedCount = 0;
+  for (let i = 0; i < M; i++) {
+    if (degree[i] > 0) {
+      hasPlayed[i] = 1;
+      playedCount++;
+    }
+  }
+  writeGaugeAdjustedCovariance(cov, unpinnedCov, M, hasPlayed, gaugeShift(playedCount));
+  return {cov, unpinnedCov, hasPlayed, playedCount};
+}
+
 export interface ExpectedProjectionEntry {
   state: LadderMatchState & {covariance: Float64Array};
   unpinnedCov: Float64Array;
@@ -1971,34 +2018,34 @@ export function initExpectedProjectionEntry(
   exploit = MATCHMAKING_EXPLOIT
 ): ExpectedProjectionEntry {
   const M = l.theta.length;
-  const hasPlayed = new Uint8Array(M);
+  const degree = initialFisherDegree(l);
+  let cov: Float64Array;
+  let unpinnedCov: Float64Array;
+  let hasPlayed: Uint8Array;
   let playedCount = 0;
-  for (let i = 0; i < M; i++) {
-    if (l.agentMatches[i] > 0) {
-      hasPlayed[i] = 1;
-      playedCount++;
-    }
-  }
-  const unpinnedCov = new Float64Array(M * M);
-  const cov = new Float64Array(M * M);
-  const gaugePinned = l.covariance !== undefined || playedCount === 0;
   if (l.covariance) {
-    cov.set(l.covariance);
-    writeGaugeAdjustedCovariance(
-      l.covariance,
-      unpinnedCov,
-      M,
-      hasPlayed,
-      gaugeShift(playedCount)
-    );
+    const unpinned = unpinGaugeCovariance(l.covariance, degree, M);
+    cov = unpinned.cov;
+    unpinnedCov = unpinned.unpinnedCov;
+    hasPlayed = unpinned.hasPlayed;
+    playedCount = unpinned.playedCount;
   } else {
+    hasPlayed = new Uint8Array(M);
+    for (let i = 0; i < M; i++) {
+      if (degree[i] > 0) {
+        hasPlayed[i] = 1;
+        playedCount++;
+      }
+    }
+    unpinnedCov = new Float64Array(M * M);
+    cov = new Float64Array(M * M);
     for (let i = 0; i < M; i++) {
       const v = l.sigma[i] * l.sigma[i];
       unpinnedCov[i * M + i] = v;
       cov[i * M + i] = v;
     }
   }
-  const degree = initialFisherDegree(l);
+  const gaugePinned = l.covariance !== undefined || playedCount === 0;
   const state: LadderMatchState & {covariance: Float64Array} = {
     ...l,
     theta: new Float64Array(l.theta),
@@ -2101,63 +2148,31 @@ export function projectExpectedMatchQueue(
     const eligible = clones.filter(c => c.topPair !== undefined);
     if (eligible.length === 0) break;
 
-    const schedule = resolveCrossLadderSchedule(
-      eligible.map(c => ({id: c.state.id, matchmakingWeight: c.state.matchmakingWeight, entry: c})),
-      scheduleOpts
+    const picked = pickNextCrossLadderCandidate(
+      eligible.map(c => ({
+        id: c.state.id,
+        matchmakingWeight: c.state.matchmakingWeight,
+        lastMatchNumber: c.state.lastMatchNumber,
+        entry: c,
+      })),
+      {
+        globalMatchCount: seq,
+        weightStep,
+        agingRate,
+        maxWaitCycles,
+        scheduleOpts,
+        getScore: item => item.entry.topPair?.score,
+      }
     );
-
-    let chosenEntry: ExpectedProjectionEntry | undefined;
-    let chosenAging = 1.0;
-    let chosenLadderWeight: number | undefined;
-
-    if (schedule.hasWeights) {
-      if (schedule.weightedBuckets.length === 0) break;
-      const picked = selectWeightedBucket(schedule.weightedBuckets, weightStep);
-      if (!picked) break;
-      if (picked.value) {
-        chosenEntry = picked.value.entry;
-        chosenAging = 1.0;
-        chosenLadderWeight = picked.value.matchmakingWeight;
-      }
-    }
-
-    if (!chosenEntry) {
-      const poolEntries = schedule.hasWeights
-        ? schedule.unweighted.map(u => u.entry)
-        : eligible;
-      const K = poolEntries.length;
-      if (K === 0) break;
-      const normalScale = schedule.hasWeights ? schedule.effectiveNormalWeight / 100 : 1.0;
-      const maxWait = Math.ceil((maxWaitCycles * K) / normalScale);
-      const starved = poolEntries.filter(c => seq - c.state.lastMatchNumber >= maxWait);
-      const pool = starved.length > 0 ? starved : poolEntries;
-      let best: {
-        entry: ExpectedProjectionEntry;
-        aging: number;
-        score: number;
-      } | undefined;
-      for (const entry of pool) {
-        const pair = entry.topPair;
-        if (!pair) continue;
-        const wait = Math.max(0, seq - entry.state.lastMatchNumber);
-        const aging = 1 + agingRate * ((wait * normalScale) / K);
-        const score = pair.score * aging;
-        if (!best || score > best.score) {
-          best = {entry, aging, score};
-        }
-      }
-      if (!best) break;
-      chosenEntry = best.entry;
-      chosenAging = best.aging;
-    }
-
+    if (!picked) break;
+    const chosenEntry = picked.candidate.entry;
     const pair = chosenEntry.topPair;
     if (!pair) break;
     out.push({
       ladderId: chosenEntry.state.id,
       agentI: pair.agentI,
       agentJ: pair.agentJ,
-      breakdown: toPickBreakdown(pair, chosenAging, chosenLadderWeight),
+      breakdown: toPickBreakdown(pair, picked.agingBoost, picked.ladderWeight),
     });
 
     if (s + 1 >= steps) break;
@@ -2182,7 +2197,6 @@ export function computeTournamentRatings(
   numEntrants: number,
   games: TournamentGameInput[]
 ): TournamentRatingResult {
-  const anchorIndex = -1;
   const centerElo = 1500;
   const priorEloStd = 350;
   const M = numEntrants;
@@ -2246,9 +2260,7 @@ export function computeTournamentRatings(
     minHessianWeight: 1e-9,
   });
   let offset = 0;
-  if (anchorIndex >= 0 && anchorIndex < M) {
-    offset = theta[anchorIndex];
-  } else if (playedCount > 0) {
+  if (playedCount > 0) {
     let sum = 0;
     for (let i = 0; i < M; i++) {
       if (hasPlayed[i]) sum += theta[i];
@@ -2840,7 +2852,6 @@ export function expectedMatchScoreVariance(
 interface SimRolloutLadder {
   ladder: PrecisionRolloutLadder;
   tracked: boolean;
-  done: boolean;
   k: number;
   activeIndices: number[];
   sigmaTau: number;
@@ -2861,6 +2872,8 @@ interface SimRolloutLadder {
   ranked: Uint8Array;
   initProvisionalCount: number;
   provisionalCount: number;
+  activeProvisionalCount: number;
+  pausedProvisionalCount: number;
   initLadderMatches: number;
   ladderMatchesPlayed: number;
   agentWeightEpoch: number;
@@ -2902,7 +2915,7 @@ function refreshRolloutTopPair(sim: SimRolloutLadder, exploit: number): void {
     topW,
   } = sim;
   const kActive = activeIndices.length;
-  const isSettling = sim.ladder.status === 'settling' && sim.provisionalCount > 0;
+  const isSettling = sim.ladder.status === 'settling' && sim.activeProvisionalCount > 0;
   ucbIdx.sort((a, b) => (theta[b] + 1.5 * sigma[b]) - (theta[a] + 1.5 * sigma[a]) || a - b);
   let hasPlayed = false;
   for (let r = 0; r < kActive; r++) {
@@ -3029,15 +3042,21 @@ export function projectArenaPrecisionReport(
     const k = ladder.agents.length;
     const activeIndices: number[] = [];
     const distinctAgents = new Set<number>();
-    let provisionalCount = 0;
+    let activeProvisionalCount = 0;
+    let pausedProvisionalCount = 0;
     for (let i = 0; i < k; i++) {
       const a = ladder.agents[i];
-      if (a.retired || a.matchmakingWeight === 0) continue;
+      if (a.retired) continue;
+      const isRanked = a.rankedAt !== undefined || a.se <= RANKED_MAX_SE;
+      if (a.matchmakingWeight === 0) {
+        if (!isRanked) pausedProvisionalCount++;
+        continue;
+      }
       activeIndices.push(i);
       distinctAgents.add(a.agentId);
-      const isRanked = a.rankedAt !== undefined || a.se <= RANKED_MAX_SE;
-      if (!isRanked) provisionalCount++;
+      if (!isRanked) activeProvisionalCount++;
     }
+    const provisionalCount = activeProvisionalCount + pausedProvisionalCount;
     const kActive = activeIndices.length;
     const minNeeded = ladder.status === 'settling' ? 2 : Math.max(2, ladder.minAgents);
 
@@ -3060,6 +3079,7 @@ export function projectArenaPrecisionReport(
         const byVer = new Map<number, EloPrecisionProjection>();
         for (const idx of activeIndices) {
           const a = ladder.agents[idx];
+          if (a.isAnchor) continue;
           byVer.set(
             a.versionId,
             projectEloPrecision({
@@ -3168,8 +3188,6 @@ export function projectArenaPrecisionReport(
     let seScratch: Float64Array | undefined;
     let swScratch: Float64Array | undefined;
     if (ladder.covariance?.length === k * k) {
-      cov = new Float64Array(ladder.covariance);
-      unpinnedCov = new Float64Array(k * k);
       if (ladder.degree?.length === k) {
         degree = new Float64Array(ladder.degree);
       } else {
@@ -3184,17 +3202,11 @@ export function projectArenaPrecisionReport(
           }
         }
       }
-      // Match `assembleLaplaceCovariance`'s gauge vector (`degree[i] > 0`) rather than
-      // `matches[i] > 0`: an entry whose only prior matches were against a filtered/quarantined
-      // version has `matches > 0` but `degree === 0` and was never included in the gauge pin.
-      hasPlayed = new Uint8Array(k);
-      for (let i = 0; i < k; i++) {
-        if (degree[i] > 0) {
-          hasPlayed[i] = 1;
-          playedCount++;
-        }
-      }
-      writeGaugeAdjustedCovariance(cov, unpinnedCov, k, hasPlayed, gaugeShift(playedCount));
+      const unpinned = unpinGaugeCovariance(ladder.covariance, degree, k);
+      cov = unpinned.cov;
+      unpinnedCov = unpinned.unpinnedCov;
+      hasPlayed = unpinned.hasPlayed;
+      playedCount = unpinned.playedCount;
       uScratch = new Float64Array(k);
       seScratch = new Float64Array(k);
       swScratch = new Float64Array(k);
@@ -3207,7 +3219,6 @@ export function projectArenaPrecisionReport(
     const sim: SimRolloutLadder = {
       ladder,
       tracked: isTarget,
-      done: false,
       k,
       activeIndices,
       sigmaTau,
@@ -3222,6 +3233,8 @@ export function projectArenaPrecisionReport(
       ranked,
       initProvisionalCount: provisionalCount,
       provisionalCount,
+      activeProvisionalCount,
+      pausedProvisionalCount,
       initLadderMatches: ladder.ladderMatchCount ?? totalLadderMatches,
       ladderMatchesPlayed: 0,
       agentWeightEpoch: ladder.agentWeightEpoch ?? 0,
@@ -3262,8 +3275,11 @@ export function projectArenaPrecisionReport(
 
   const allTrackedSatisfied = (): boolean => {
     for (const sim of trackedSims) {
-      if (sim.done) continue;
-      if (sim.ladder.status === 'settling' && sim.settledMatchesRemaining === undefined) {
+      if (
+        sim.ladder.status === 'settling' &&
+        sim.settledMatchesRemaining === undefined &&
+        sim.activeProvisionalCount > 0
+      ) {
         return false;
       }
       if (mode === 'settling') continue;
@@ -3282,43 +3298,22 @@ export function projectArenaPrecisionReport(
 
   for (let step = 0; step < maxSteps; step++) {
     if (allTrackedSatisfied()) break;
-    const active = simLadders.filter(s => !s.done && s.bestI >= 0);
+    const active = simLadders.filter(s => s.bestI >= 0);
     if (active.length === 0) break;
 
-    const schedule = resolveCrossLadderSchedule(active, {
-      ladderWeightEpoch,
-      configuredLadderWeightTotal,
-      hasAnyLadderWeight,
+    const picked = pickNextCrossLadderCandidate(active, {
+      globalMatchCount: seq,
+      weightStep: Math.max(0, seq - ladderWeightEpoch),
+      agingRate,
+      maxWaitCycles,
+      scheduleOpts: {
+        ladderWeightEpoch,
+        configuredLadderWeightTotal,
+        hasAnyLadderWeight,
+      },
+      getScore: sim => sim.bestScore,
     });
-    let chosen: SimRolloutLadder | undefined;
-    if (schedule.hasWeights) {
-      if (schedule.weightedBuckets.length === 0) break;
-      const picked = selectWeightedBucket(
-        schedule.weightedBuckets,
-        Math.max(0, seq - ladderWeightEpoch)
-      );
-      if (!picked) break;
-      if (picked.value) chosen = picked.value;
-    }
-    if (!chosen) {
-      const poolLadders = schedule.hasWeights ? schedule.unweighted : active;
-      const K = poolLadders.length;
-      if (K === 0) break;
-      const normalScale = schedule.hasWeights ? schedule.effectiveNormalWeight / 100 : 1.0;
-      const maxWait = Math.ceil((maxWaitCycles * K) / normalScale);
-      const starved = poolLadders.filter(s => seq - s.lastMatchNumber >= maxWait);
-      const pool = starved.length > 0 ? starved : poolLadders;
-      let chosenScore = -1;
-      for (const sim of pool) {
-        const wait = Math.max(0, seq - sim.lastMatchNumber);
-        const aging = 1 + agingRate * ((wait * normalScale) / K);
-        const score = sim.bestScore * aging;
-        if (score > chosenScore) {
-          chosenScore = score;
-          chosen = sim;
-        }
-      }
-    }
+    const chosen = picked?.candidate;
     if (!chosen || chosen.bestI < 0 || chosen.bestJ < 0) break;
 
     const i = chosen.bestI;
@@ -3403,6 +3398,7 @@ export function projectArenaPrecisionReport(
       if (!chosen.ranked[idx] && curSe <= RANKED_MAX_SE) {
         chosen.ranked[idx] = 1;
         chosen.provisionalCount--;
+        chosen.activeProvisionalCount--;
       }
       const tr = chosen.trackers[idx];
       if (!tr) continue;
@@ -3424,7 +3420,11 @@ export function projectArenaPrecisionReport(
               ...(hasClock ? {estimatedDays: daysNow} : {}),
             };
             tr.pendingTargets--;
-            if (sampleIndex !== undefined) tr.milestoneFlags.add(sampleIndex);
+            if (sampleIndex === undefined) {
+              sampleIndex = tr.history.length;
+              tr.history.push({se: curSe, added, days: daysNow});
+            }
+            tr.milestoneFlags.add(sampleIndex);
           }
         }
       }
@@ -3441,7 +3441,7 @@ export function projectArenaPrecisionReport(
 
     seq += 1;
     chosen.lastMatchNumber = seq;
-    if (!chosen.done) refreshRolloutTopPair(chosen, exploit);
+    refreshRolloutTopPair(chosen, exploit);
   }
 
   const endDays = hasClock ? elapsedSeconds / 86400 : 0;
@@ -3482,9 +3482,10 @@ export function projectArenaPrecisionReport(
         const ladderRate = hasClock && sim.ladderMatchesPlayed > 0 && endDays > 0
           ? sim.ladderMatchesPlayed / endDays
           : undefined;
-        const estimatedDays = ladderRate !== undefined && extraLadderMatches > 0
-          ? endDays + extraLadderMatches / ladderRate
-          : undefined;
+        const estimatedDays =
+          sim.pausedProvisionalCount === 0 && ladderRate !== undefined && extraLadderMatches > 0
+            ? endDays + extraLadderMatches / ladderRate
+            : undefined;
         const estimatedAt = estimatedDays !== undefined && matchesRemaining > 0
           ? nowSeconds + Math.round(estimatedDays * 86400)
           : undefined;
@@ -3523,7 +3524,7 @@ export function projectArenaPrecisionReport(
         ? Math.max(1e-6, tailPrecDiff / tailMatches)
         : fallbackInfo;
       const tailDays = last ? last.days - baseDays : 0;
-      const tailMatchesPerDay = hasClock && !sim.done && tailMatches > 0 && tailDays > 0
+      const tailMatchesPerDay = hasClock && tailMatches > 0 && tailDays > 0
         ? tailMatches / tailDays
         : undefined;
 
@@ -3668,10 +3669,4 @@ export function projectArenaPrecisionReport(
   }
 
   return {versions, settling};
-}
-
-export function projectArenaEloPrecision(
-  opts: ArenaPrecisionRolloutOptions
-): Map<string, Map<number, EloPrecisionProjection>> {
-  return projectArenaPrecisionReport(opts).versions;
 }
