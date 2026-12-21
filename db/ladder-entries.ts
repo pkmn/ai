@@ -1244,45 +1244,7 @@ function applyRatingsToEntriesAndFamilies(opts: {
     const inTop1 = v.rankCurrent === 1 && rankedCount > 1;
     const inTop10 = v.rankMax !== undefined && v.rankMax <= 10 && rankedCount > 10;
     const inTop100 = v.rankMax !== undefined && v.rankMax <= 100 && rankedCount > 100;
-
-    const c1 = ratings.advanceTopKClock(
-      {
-        enteredAt: v.top1EnteredAt,
-        maxStreakSeconds: v.top1MaxStreakSeconds,
-        totalSeconds: v.top1TotalSeconds,
-      },
-      inTop1,
-      tick
-    );
-    v.top1EnteredAt = c1.enteredAt;
-    v.top1MaxStreakSeconds = c1.maxStreakSeconds;
-    v.top1TotalSeconds = c1.totalSeconds;
-
-    const c10 = ratings.advanceTopKClock(
-      {
-        enteredAt: v.top10EnteredAt,
-        maxStreakSeconds: v.top10MaxStreakSeconds,
-        totalSeconds: v.top10TotalSeconds,
-      },
-      inTop10,
-      tick
-    );
-    v.top10EnteredAt = c10.enteredAt;
-    v.top10MaxStreakSeconds = c10.maxStreakSeconds;
-    v.top10TotalSeconds = c10.totalSeconds;
-
-    const c100 = ratings.advanceTopKClock(
-      {
-        enteredAt: v.top100EnteredAt,
-        maxStreakSeconds: v.top100MaxStreakSeconds,
-        totalSeconds: v.top100TotalSeconds,
-      },
-      inTop100,
-      tick
-    );
-    v.top100EnteredAt = c100.enteredAt;
-    v.top100MaxStreakSeconds = c100.maxStreakSeconds;
-    v.top100TotalSeconds = c100.totalSeconds;
+    ratings.advanceAllTopKClocks(v, {top1: inTop1, top10: inTop10, top100: inTop100}, tick);
   }
 
   for (const agentId of agentIds) {
@@ -1315,45 +1277,7 @@ function applyRatingsToEntriesAndFamilies(opts: {
     const inTop1 = rep?.rankCurrent === 1 && rankedCount > 1;
     const inTop10 = rep?.rankMax !== undefined && rep.rankMax <= 10 && rankedCount > 10;
     const inTop100 = rep?.rankMax !== undefined && rep.rankMax <= 100 && rankedCount > 100;
-
-    const c1 = ratings.advanceTopKClock(
-      {
-        enteredAt: fam.top1EnteredAt,
-        maxStreakSeconds: fam.top1MaxStreakSeconds,
-        totalSeconds: fam.top1TotalSeconds,
-      },
-      inTop1,
-      tick
-    );
-    fam.top1EnteredAt = c1.enteredAt;
-    fam.top1MaxStreakSeconds = c1.maxStreakSeconds;
-    fam.top1TotalSeconds = c1.totalSeconds;
-
-    const c10 = ratings.advanceTopKClock(
-      {
-        enteredAt: fam.top10EnteredAt,
-        maxStreakSeconds: fam.top10MaxStreakSeconds,
-        totalSeconds: fam.top10TotalSeconds,
-      },
-      inTop10,
-      tick
-    );
-    fam.top10EnteredAt = c10.enteredAt;
-    fam.top10MaxStreakSeconds = c10.maxStreakSeconds;
-    fam.top10TotalSeconds = c10.totalSeconds;
-
-    const c100 = ratings.advanceTopKClock(
-      {
-        enteredAt: fam.top100EnteredAt,
-        maxStreakSeconds: fam.top100MaxStreakSeconds,
-        totalSeconds: fam.top100TotalSeconds,
-      },
-      inTop100,
-      tick
-    );
-    fam.top100EnteredAt = c100.enteredAt;
-    fam.top100MaxStreakSeconds = c100.maxStreakSeconds;
-    fam.top100TotalSeconds = c100.totalSeconds;
+    ratings.advanceAllTopKClocks(fam, {top1: inTop1, top10: inTop10, top100: inTop100}, tick);
   }
 
   return res;

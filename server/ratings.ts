@@ -1408,6 +1408,63 @@ export function advanceTopKClock(
   return {enteredAt: nextEntered, maxStreakSeconds: nextMax, totalSeconds: nextTotal};
 }
 
+export interface TopKClockSet {
+  top1EnteredAt?: number;
+  top1MaxStreakSeconds: number;
+  top1TotalSeconds: number;
+  top10EnteredAt?: number;
+  top10MaxStreakSeconds: number;
+  top10TotalSeconds: number;
+  top100EnteredAt?: number;
+  top100MaxStreakSeconds: number;
+  top100TotalSeconds: number;
+}
+
+export function advanceAllTopKClocks(
+  target: TopKClockSet,
+  active: {top1: boolean; top10: boolean; top100: boolean},
+  tick: ClockTick
+): void {
+  const c1 = advanceTopKClock(
+    {
+      enteredAt: target.top1EnteredAt,
+      maxStreakSeconds: target.top1MaxStreakSeconds,
+      totalSeconds: target.top1TotalSeconds,
+    },
+    active.top1,
+    tick
+  );
+  target.top1EnteredAt = c1.enteredAt;
+  target.top1MaxStreakSeconds = c1.maxStreakSeconds;
+  target.top1TotalSeconds = c1.totalSeconds;
+
+  const c10 = advanceTopKClock(
+    {
+      enteredAt: target.top10EnteredAt,
+      maxStreakSeconds: target.top10MaxStreakSeconds,
+      totalSeconds: target.top10TotalSeconds,
+    },
+    active.top10,
+    tick
+  );
+  target.top10EnteredAt = c10.enteredAt;
+  target.top10MaxStreakSeconds = c10.maxStreakSeconds;
+  target.top10TotalSeconds = c10.totalSeconds;
+
+  const c100 = advanceTopKClock(
+    {
+      enteredAt: target.top100EnteredAt,
+      maxStreakSeconds: target.top100MaxStreakSeconds,
+      totalSeconds: target.top100TotalSeconds,
+    },
+    active.top100,
+    tick
+  );
+  target.top100EnteredAt = c100.enteredAt;
+  target.top100MaxStreakSeconds = c100.maxStreakSeconds;
+  target.top100TotalSeconds = c100.totalSeconds;
+}
+
 // Active-learning cross-ladder match scheduler.
 //
 // Scores every candidate `(ladder, agentI, agentJ)` pair by:

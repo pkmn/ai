@@ -512,90 +512,46 @@ function finalizeArchivedLadderEntries(db: DatabaseSync, ladderId: string, now: 
   const deltaSeconds = Math.min(3600, rawElapsed);
   const uncountedSeconds = rawElapsed - deltaSeconds;
 
-  const openEntries = db.prepare(`
-    SELECT
-      version_id,
-      top1_entered_at, top1_max_streak_seconds, top1_total_seconds,
-      top10_entered_at, top10_max_streak_seconds, top10_total_seconds,
-      top100_entered_at, top100_max_streak_seconds, top100_total_seconds
-    FROM ladder_entries
-    WHERE ladder_id = ?
-      AND (top1_entered_at IS NOT NULL
-        OR top10_entered_at IS NOT NULL
-        OR top100_entered_at IS NOT NULL)
-  `).all(ladderId) as Array<Record<string, unknown>>;
-
-  const updateEntryClocks = db.prepare(`
-    UPDATE ladder_entries
-    SET top1_entered_at = NULL,
-        top1_max_streak_seconds = ?,
-        top1_total_seconds = ?,
-        top10_entered_at = NULL,
-        top10_max_streak_seconds = ?,
-        top10_total_seconds = ?,
-        top100_entered_at = NULL,
-        top100_max_streak_seconds = ?,
-        top100_total_seconds = ?
-    WHERE ladder_id = ? AND version_id = ?
-  `);
-
   const tick: ratings.ClockTick = {nowSeconds: now, deltaSeconds, uncountedSeconds};
+  closeOpenTopKClocks(db, 'ladder_entries', 'version_id', ladderId, tick);
+  closeOpenTopKClocks(db, 'agent_ladder_stats', 'agent_id', ladderId, tick);
+}
 
-  for (const r of openEntries) {
-    const c1 = ratings.advanceTopKClock(
-      {
-        enteredAt: (r.top1_entered_at as number | null) ?? undefined,
-        maxStreakSeconds: r.top1_max_streak_seconds as number,
-        totalSeconds: r.top1_total_seconds as number,
-      },
-      false,
-      tick
-    );
-    const c10 = ratings.advanceTopKClock(
-      {
-        enteredAt: (r.top10_entered_at as number | null) ?? undefined,
-        maxStreakSeconds: r.top10_max_streak_seconds as number,
-        totalSeconds: r.top10_total_seconds as number,
-      },
-      false,
-      tick
-    );
-    const c100 = ratings.advanceTopKClock(
-      {
-        enteredAt: (r.top100_entered_at as number | null) ?? undefined,
-        maxStreakSeconds: r.top100_max_streak_seconds as number,
-        totalSeconds: r.top100_total_seconds as number,
-      },
-      false,
-      tick
-    );
-    updateEntryClocks.run(
-      c1.maxStreakSeconds,
-      c1.totalSeconds,
-      c10.maxStreakSeconds,
-      c10.totalSeconds,
-      c100.maxStreakSeconds,
-      c100.totalSeconds,
-      ladderId,
-      r.version_id as number
-    );
-  }
+interface RawOpenClockRow {
+  entity_id: number;
+  top1_entered_at: number | null;
+  top1_max_streak_seconds: number;
+  top1_total_seconds: number;
+  top10_entered_at: number | null;
+  top10_max_streak_seconds: number;
+  top10_total_seconds: number;
+  top100_entered_at: number | null;
+  top100_max_streak_seconds: number;
+  top100_total_seconds: number;
+}
 
-  const openStats = db.prepare(`
+function closeOpenTopKClocks(
+  db: DatabaseSync,
+  table: 'ladder_entries' | 'agent_ladder_stats',
+  idCol: 'version_id' | 'agent_id',
+  ladderId: string,
+  tick: ratings.ClockTick
+): void {
+  const openRows = db.prepare(`
     SELECT
-      agent_id,
+      ${idCol} AS entity_id,
       top1_entered_at, top1_max_streak_seconds, top1_total_seconds,
       top10_entered_at, top10_max_streak_seconds, top10_total_seconds,
       top100_entered_at, top100_max_streak_seconds, top100_total_seconds
-    FROM agent_ladder_stats
+    FROM ${table}
     WHERE ladder_id = ?
       AND (top1_entered_at IS NOT NULL
         OR top10_entered_at IS NOT NULL
         OR top100_entered_at IS NOT NULL)
-  `).all(ladderId) as Array<Record<string, unknown>>;
+  `).all(ladderId) as unknown as RawOpenClockRow[];
 
-  const updateStatClocks = db.prepare(`
-    UPDATE agent_ladder_stats
+  const updateClocks = db.prepare(`
+    UPDATE ${table}
     SET top1_entered_at = NULL,
         top1_max_streak_seconds = ?,
         top1_total_seconds = ?,
@@ -605,46 +561,31 @@ function finalizeArchivedLadderEntries(db: DatabaseSync, ladderId: string, now: 
         top100_entered_at = NULL,
         top100_max_streak_seconds = ?,
         top100_total_seconds = ?
-    WHERE ladder_id = ? AND agent_id = ?
+    WHERE ladder_id = ? AND ${idCol} = ?
   `);
 
-  for (const r of openStats) {
-    const c1 = ratings.advanceTopKClock(
-      {
-        enteredAt: (r.top1_entered_at as number | null) ?? undefined,
-        maxStreakSeconds: r.top1_max_streak_seconds as number,
-        totalSeconds: r.top1_total_seconds as number,
-      },
-      false,
-      tick
-    );
-    const c10 = ratings.advanceTopKClock(
-      {
-        enteredAt: (r.top10_entered_at as number | null) ?? undefined,
-        maxStreakSeconds: r.top10_max_streak_seconds as number,
-        totalSeconds: r.top10_total_seconds as number,
-      },
-      false,
-      tick
-    );
-    const c100 = ratings.advanceTopKClock(
-      {
-        enteredAt: (r.top100_entered_at as number | null) ?? undefined,
-        maxStreakSeconds: r.top100_max_streak_seconds as number,
-        totalSeconds: r.top100_total_seconds as number,
-      },
-      false,
-      tick
-    );
-    updateStatClocks.run(
-      c1.maxStreakSeconds,
-      c1.totalSeconds,
-      c10.maxStreakSeconds,
-      c10.totalSeconds,
-      c100.maxStreakSeconds,
-      c100.totalSeconds,
+  for (const r of openRows) {
+    const clocks: ratings.TopKClockSet = {
+      top1EnteredAt: r.top1_entered_at ?? undefined,
+      top1MaxStreakSeconds: r.top1_max_streak_seconds,
+      top1TotalSeconds: r.top1_total_seconds,
+      top10EnteredAt: r.top10_entered_at ?? undefined,
+      top10MaxStreakSeconds: r.top10_max_streak_seconds,
+      top10TotalSeconds: r.top10_total_seconds,
+      top100EnteredAt: r.top100_entered_at ?? undefined,
+      top100MaxStreakSeconds: r.top100_max_streak_seconds,
+      top100TotalSeconds: r.top100_total_seconds,
+    };
+    ratings.advanceAllTopKClocks(clocks, {top1: false, top10: false, top100: false}, tick);
+    updateClocks.run(
+      clocks.top1MaxStreakSeconds,
+      clocks.top1TotalSeconds,
+      clocks.top10MaxStreakSeconds,
+      clocks.top10TotalSeconds,
+      clocks.top100MaxStreakSeconds,
+      clocks.top100TotalSeconds,
       ladderId,
-      r.agent_id as number
+      r.entity_id
     );
   }
 }
