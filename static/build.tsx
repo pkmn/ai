@@ -399,7 +399,7 @@ export class Renderer extends site.page.Renderer {
     const headScriptTag = page.headScript ? `<script>${page.headScript}</script>` : '';
     const head =
       `${robotsTag}${jsonLdTag}${preconnectTags}${preloadTags}` +
-      `<script>${earlyThemeScript}</script>${headScriptTag}`;
+      `<script>${earlyThemeScript}</script>${headScriptTag}${page.head ?? ''}`;
 
     const rendered = super.render(
       {

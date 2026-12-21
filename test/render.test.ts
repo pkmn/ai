@@ -21,7 +21,7 @@ import {formatPoolTeamLabel} from '../server/teams';
 import * as tournaments from '../server/tournaments';
 import * as viewer from '../server/viewer';
 import * as wiki from '../server/wiki';
-import {syncStaticLiveBanner} from '../static/build';
+import {renderer, syncStaticLiveBanner} from '../static/build';
 import * as battlesUi from '../static/ui/battles';
 import * as fmt from '../static/ui/format';
 import * as historyChart from '../static/ui/history-chart';
@@ -10248,6 +10248,20 @@ describe('isomorphic UI bundles and battle components', () => {
     } finally {
       fs.rmSync(tmpPub, {recursive: true, force: true});
     }
+  });
+
+  test('renderer.render preserves explicit page.head alongside default canonical meta', () => {
+    const html = renderer.render({
+      title: 'Test Page',
+      path: '/test-head/',
+      content: '<p>Hello</p>',
+      canonical: undefined,
+      description: undefined,
+      head: '<meta name="x-test-head" content="kept">',
+    });
+    expect(html).toContain('<meta name="x-test-head" content="kept">');
+    expect(html).toContain('<link rel="canonical" href="https://pkmn.ai/test-head/">');
+    expect(html).toContain('<meta name="description"');
   });
 
   test('renders BattleGameHeader consistently without any swap icon', () => {
