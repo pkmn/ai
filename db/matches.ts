@@ -7,11 +7,10 @@ import {ensureAgentLadderStats} from './agent-ladder-stats';
 import {getVersionById} from './agent-versions';
 import {recomputeLadderRatings} from './ladder-entries';
 import * as ladders from './ladders';
+import type {TransactionRunner} from './ops/tx';
 import {upsertPairAggregateForMatch} from './pair-aggregates';
 import * as poolExposure from './pool-roster-exposure';
 import {snapshotBucketAt} from './rating-snapshots';
-
-import {TransactionRunner} from './index';
 
 export type PokemonColor = 'green' | 'yellow' | 'red' | 'fainted';
 

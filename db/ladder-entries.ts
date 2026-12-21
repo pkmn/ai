@@ -13,6 +13,7 @@ import {
   getLadder,
   resetLadderAgentWeightEpoch,
 } from './ladders';
+import type {TransactionRunner} from './ops/tx';
 import {loadPairAggregates, updatePairAggregateLos} from './pair-aggregates';
 import {
   RatingSnapshotInput,
@@ -20,8 +21,6 @@ import {
   upsertRatingSnapshots,
 } from './rating-snapshots';
 import {InfoStatus, MIN_INFO_STATUS_SQL} from './smoke-diagnostics';
-
-import {TransactionRunner} from './index';
 
 export type EntryRole = 'champion' | 'challenger' | 'retired' | 'quarantined';
 

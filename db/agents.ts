@@ -13,9 +13,8 @@ import * as developers from './developers';
 import {recomputeLadderRatings} from './ladder-entries';
 import * as entryEvents from './ladder-entry-events';
 import * as ladders from './ladders';
+import type {TransactionRunner} from './ops/tx';
 import {snapshotBucketAt} from './rating-snapshots';
-
-import {TransactionRunner} from './index';
 
 export type AgentStatus = 'pending' | 'qualified' | 'disabled';
 export type CooldownRefundTarget = ladders.LadderSlot | 'smoke';
@@ -666,110 +665,4 @@ export function setUnlimitedSmokeTests(
   db.prepare('UPDATE agents SET unlimited_smoke_tests = ?, updated_at = ? WHERE id = ?')
     .run(unlimited ? 1 : 0, now, agent.id);
   return getAgentById(db, agent.id)!;
-}
-
-export interface ReassignDeveloperResult {
-  yaml: string;
-  previousProject?: string;
-  targetProject?: string;
-}
-
-// Surgically edits `arena.owners` inside `projects.yml` via `yaml.parseDocument` so inline comments
-// (e.g. `# September 6`) and flow arrays (`[2011, 2011]`) across the catalog remain untouched.
-// Removing the sole owner of Project A leaves `owners: {}` rather than deleting `arena:`, keeping
-// Project A's existing versions active on ladders while blocking further code uploads to Project A.
-export function reassignDeveloperInProjectsYaml(
-  projectsYaml: string,
-  githubLogin: string,
-  targetSlug?: string,
-  smogonSpec?: string | number
-): ReassignDeveloperResult {
-  const cleanLogin = githubLogin.trim();
-  if (!cleanLogin) {
-    throw new Error('GitHub login is required');
-  }
-  const loginLower = cleanLogin.toLowerCase();
-  const doc = yaml.parseDocument(projectsYaml);
-  if (!yaml.isSeq(doc.contents)) {
-    throw new Error('projects.yml must parse to a YAML sequence');
-  }
-
-  let previousProject: string | undefined;
-  let capturedSmogon: string | number | undefined;
-  let preservedKey = cleanLogin;
-  let targetMap: yaml.YAMLMap | undefined;
-  let targetProject: string | undefined;
-  const cleanTargetSlug = targetSlug ? util.slugify(targetSlug.trim()).toLowerCase() : undefined;
-
-  for (const item of doc.contents.items) {
-    if (!yaml.isMap(item)) continue;
-    const arenaNode = item.get('arena', true);
-    if (!yaml.isMap(arenaNode)) continue;
-
-    const nameNode = item.get('name', true);
-    const nameVal = yaml.isScalar(nameNode) ? (nameNode.value as unknown) : undefined;
-    const name = typeof nameVal === 'string' ? nameVal.trim() : '';
-    const slug = util.slugify(name).toLowerCase();
-
-    if (cleanTargetSlug && slug === cleanTargetSlug) {
-      targetMap = arenaNode;
-      targetProject = name;
-    }
-
-    const ownersNode = arenaNode.get('owners', true);
-    if (yaml.isMap(ownersNode)) {
-      for (const pair of [...ownersNode.items]) {
-        const keyStr = yaml.isScalar(pair.key) && typeof pair.key.value === 'string'
-          ? pair.key.value
-          : '';
-        if (keyStr.trim().toLowerCase() === loginLower) {
-          preservedKey = keyStr.trim();
-          if (
-            yaml.isScalar(pair.value) &&
-            pair.value.value !== undefined &&
-            pair.value.value !== null
-          ) {
-            capturedSmogon = pair.value.value as string | number;
-          }
-          previousProject = name;
-          ownersNode.delete(pair.key);
-          if (ownersNode.items.length === 0) {
-            ownersNode.flow = true;
-          }
-        }
-      }
-    }
-  }
-
-  if (cleanTargetSlug) {
-    if (!targetMap || !targetProject) {
-      throw new Error(`Target Arena project "${targetSlug}" not found in projects.yml`);
-    }
-    const resolvedSmogon = smogonSpec ?? capturedSmogon;
-    if (resolvedSmogon === undefined || String(resolvedSmogon).trim() === '') {
-      throw new Error(
-        `Smogon account is required when assigning new developer "${cleanLogin}" ` +
-        '(pass --smogon <username.id|id|username>)'
-      );
-    }
-    const existingOwners = targetMap.get('owners', true);
-    let ownersMap: yaml.YAMLMap;
-    if (yaml.isMap(existingOwners)) {
-      ownersMap = existingOwners;
-    } else {
-      ownersMap = new yaml.YAMLMap();
-      targetMap.set('owners', ownersMap);
-    }
-    ownersMap.flow = false;
-    ownersMap.set(
-      smogonSpec !== undefined ? cleanLogin : preservedKey,
-      resolvedSmogon
-    );
-  } else if (!previousProject) {
-    throw new Error(`Developer "${cleanLogin}" is not currently assigned to any Arena project`);
-  }
-
-  const outYaml = doc.toString();
-  parseArenaProjects(outYaml, '');
-  return {yaml: outYaml, previousProject, targetProject};
 }

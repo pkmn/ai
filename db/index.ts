@@ -20,6 +20,10 @@ import * as entryEvents from './ladder-entry-events';
 import * as ladderTeams from './ladder-teams';
 import * as ladders from './ladders';
 import * as matches from './matches';
+import * as agentOps from './ops/agents';
+import * as ladderOps from './ops/ladders';
+import * as tournamentOps from './ops/tournaments';
+import type {TransactionRunner} from './ops/tx';
 import * as pairs from './pair-aggregates';
 import * as poolExposure from './pool-roster-exposure';
 import * as psLadders from './ps-ladders';
@@ -30,7 +34,7 @@ import * as entrants from './tournament-entrants';
 import * as tournamentMatches from './tournament-matches';
 import * as tournaments from './tournaments';
 
-export type TransactionRunner = <T>(fn: () => T) => T;
+export type {TransactionRunner};
 
 export interface Options {
   schemaDir?: string;
@@ -478,7 +482,7 @@ export class Database extends SqliteDatabase {
   }
 
   replaceLadderTeams(ladderId: string, packedTeams: string[], now?: number): number {
-    return ladderTeams.replaceLadderTeams(this.db, this.txRunner, ladderId, packedTeams, now);
+    return ladderOps.replaceLadderTeams(this.db, this.txRunner, ladderId, packedTeams, now);
   }
 
   rotateLadder(
@@ -546,8 +550,8 @@ export class Database extends SqliteDatabase {
     agentSlugOrId: string | number,
     slots: Iterable<ladders.LadderSlot>,
     now?: number
-  ): agentLadders.SetAgentLaddersResult {
-    return agentLadders.setAgentLadders(this.db, this.txRunner, agentSlugOrId, slots, now);
+  ): agentOps.SetAgentLaddersResult {
+    return agentOps.setAgentLadders(this.db, this.txRunner, agentSlugOrId, slots, now);
   }
 
   setAgentLadder(
@@ -555,8 +559,8 @@ export class Database extends SqliteDatabase {
     slot: ladders.LadderSlot,
     qualified: boolean,
     now?: number
-  ): agentLadders.SetAgentLaddersResult {
-    return agentLadders.setAgentLadder(
+  ): agentOps.SetAgentLaddersResult {
+    return agentOps.setAgentLadder(
       this.db,
       this.txRunner,
       agentSlugOrId,
@@ -1146,7 +1150,7 @@ export class Database extends SqliteDatabase {
     status: tournaments.TournamentStatus,
     now?: number
   ): tournaments.TournamentRow {
-    return tournaments.setTournamentStatus(this.db, this.txRunner, id, status, now);
+    return tournamentOps.setTournamentStatus(this.db, this.txRunner, id, status, now);
   }
 
   seedTournamentEntrants(tournamentId: string): number {
@@ -1267,6 +1271,9 @@ export * from './ladder-entry-events';
 export * from './ladder-teams';
 export * from './ladders';
 export * from './matches';
+export * from './ops/agents';
+export * from './ops/ladders';
+export * from './ops/tournaments';
 export * from './pair-aggregates';
 export type PoolRosterExposureSnapshot = poolExposure.Snapshot;
 export type PsLadderRow = psLadders.Row;

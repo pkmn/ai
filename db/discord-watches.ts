@@ -1,6 +1,6 @@
 import {DatabaseSync} from 'node:sqlite';
 
-import {TransactionRunner} from './index';
+import type {TransactionRunner} from './ops/tx';
 
 export const MAX_WATCHES_PER_USER = 5;
 export const WATCH_TTL_SECONDS = 30 * 24 * 60 * 60;

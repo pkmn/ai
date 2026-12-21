@@ -2,11 +2,10 @@ import {DatabaseSync} from 'node:sqlite';
 
 import * as ratings from '../server/ratings';
 
+import type {TransactionRunner} from './ops/tx';
 import {recomputeTournamentStandings} from './tournament-entrants';
 import * as tournamentGames from './tournament-games';
 import {getTournament} from './tournaments';
-
-import {TransactionRunner} from './index';
 
 export type TournamentGameStage = 'Round Robin' | 'Superfinal';
 export type TournamentGameStatus = 'pending' | 'running' | 'completed';

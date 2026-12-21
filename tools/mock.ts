@@ -27,7 +27,7 @@ import * as tournaments from '../server/tournaments';
 import {renderPage as renderViewerPage} from '../server/viewer';
 import * as wiki from '../server/wiki';
 import {syncStaticLiveBanner} from '../static/build';
-import {Project} from '../static/projects';
+import {Project, reassignDeveloperInProjectsYaml} from '../static/projects';
 import {escapeHtml, root, slugify, toID, writeFileAtomic} from '../static/util';
 
 const CHAMPIONS_SIM_DEX = sim.Dex.mod('champions', champions as unknown as sim.ModData);
@@ -2176,7 +2176,7 @@ export class Runner {
         : this.nextSmogonSpec(github);
 
     this.ensureStaticInitialized();
-    const updated = db.reassignDeveloperInProjectsYaml(
+    const updated = reassignDeveloperInProjectsYaml(
       fs.readFileSync(this.projectsFile, 'utf8'),
       github,
       targetSlug,

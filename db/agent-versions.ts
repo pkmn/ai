@@ -15,12 +15,11 @@ import {
   getLadder,
   resetLadderAgentWeightEpoch,
 } from './ladders';
+import type {TransactionRunner} from './ops/tx';
 import {snapshotBucketAt} from './rating-snapshots';
 import * as smokeDiagnostics from './smoke-diagnostics';
 import {upsertTournamentEntrant} from './tournament-entrants';
 import {getScheduledTournaments, getTournament, getTournamentClosesAt} from './tournaments';
-
-import {TransactionRunner} from './index';
 
 export type PackageFormat = 'bundle' | 'oci';
 export type SmokeStatus =

@@ -2,8 +2,7 @@ import {DatabaseSync} from 'node:sqlite';
 
 import {getAgentBySlug} from './agents';
 import {LadderStatus, getLadder} from './ladders';
-
-import {TransactionRunner} from './index';
+import type {TransactionRunner} from './ops/tx';
 
 export type TeamPoolStatus = 'saved' | 'pending' | 'active';
 

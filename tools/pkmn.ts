@@ -21,6 +21,7 @@ import {
   validateHarvestedTeamsForVersion,
 } from '../server/teams';
 import {syncStaticLiveBanner} from '../static/build';
+import {reassignDeveloperInProjectsYaml} from '../static/projects';
 import {copyFileAtomic, root, writeFileAtomic} from '../static/util';
 
 export interface Options {
@@ -913,7 +914,7 @@ export async function runPkmnCli(argv: string[], options: Options = {}): Promise
         const projectsPath = flags.get('projects') ?? db.PROJECTS_FILE;
         const rawYaml = fs.readFileSync(projectsPath, 'utf8');
         const smogonSpec = flags.get('smogon');
-        const updated = db.reassignDeveloperInProjectsYaml(
+        const updated = reassignDeveloperInProjectsYaml(
           rawYaml,
           githubLogin,
           rawTarget,

@@ -511,6 +511,65 @@ describe('repository architecture invariants', () => {
     expect(violations).toEqual([]);
   });
 
+  test('db/ and arena/ module graphs contain zero runtime circular imports', () => {
+    const findCycles = (dir: string): string[] => {
+      const files = walkFiles(root(dir), f => /\.(?:ts|tsx)$/.test(f));
+      const dirAbs = root(dir);
+      const graph = new Map<string, string[]>();
+      for (const f of files) {
+        const src = ts.createSourceFile(
+          f,
+          fs.readFileSync(f, 'utf8'),
+          ts.ScriptTarget.Latest,
+          true,
+          f.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS
+        );
+        const deps: string[] = [];
+        for (const stmt of src.statements) {
+          if (
+            (ts.isImportDeclaration(stmt) || ts.isExportDeclaration(stmt)) &&
+            stmt.moduleSpecifier &&
+            ts.isStringLiteral(stmt.moduleSpecifier)
+          ) {
+            if (ts.isImportDeclaration(stmt) && stmt.importClause?.isTypeOnly) continue;
+            const spec = stmt.moduleSpecifier.text;
+            if (!spec.startsWith('./') && !spec.startsWith('../')) continue;
+            const base = path.resolve(path.dirname(f), spec);
+            const hit = [`${base}.ts`, `${base}.tsx`, path.join(base, 'index.ts')]
+              .find(c => fs.existsSync(c));
+            if (hit?.startsWith(`${dirAbs}${path.sep}`)) deps.push(hit);
+          }
+        }
+        graph.set(f, deps);
+      }
+      const cycles: string[] = [];
+      const state = new Map<string, 1 | 2>();
+      const stack: string[] = [];
+      const dfs = (u: string) => {
+        state.set(u, 1);
+        stack.push(u);
+        for (const v of graph.get(u) ?? []) {
+          if (state.get(v) === 1) {
+            cycles.push(
+              stack.slice(stack.indexOf(v)).concat(v)
+                .map(p => path.relative(ROOT, p))
+                .join(' -> ')
+            );
+          } else if (!state.has(v)) {
+            dfs(v);
+          }
+        }
+        stack.pop();
+        state.set(u, 2);
+      };
+      for (const f of graph.keys()) {
+        if (!state.has(f)) dfs(f);
+      }
+      return cycles;
+    };
+    expect([...findCycles('db'), ...findCycles('arena')]).toEqual([]);
+  });
+
   test('non-E2E unit tests avoid multi-clause grab-bag descriptions with repeated "and"', () => {
     const violations: string[] = [];
     for (const file of listTsFiles(['test'])) {
