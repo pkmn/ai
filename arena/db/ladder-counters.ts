@@ -1,13 +1,13 @@
 import {DatabaseSync} from 'node:sqlite';
 
-import {TransactionRunner} from '../../db';
+import type {TransactionRunner} from '../../db/ops/sqlite';
 
 export function nextMatchSequence(
   db: DatabaseSync,
-  txRunner: TransactionRunner,
+  inTransaction: TransactionRunner,
   format: string
 ): number {
-  return txRunner(() => {
+  return inTransaction(() => {
     const globalRow = db.prepare(
       'SELECT COALESCE(SUM(next_seq), 0) AS total FROM ladder_counters'
     ).get() as {total: number};

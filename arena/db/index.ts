@@ -1,6 +1,6 @@
 import * as fs from 'fs';
 
-import * as baseDb from '../../db';
+import * as sqlite from '../../db/ops/sqlite';
 import {root} from '../../static/util';
 
 import * as counters from './ladder-counters';
@@ -16,11 +16,11 @@ function defaultDbPath(): string {
 
 export const SCHEMA_DIR = root('arena', 'db', 'schema');
 export const MIGRATION_DIR = root('arena', 'db', 'migration');
-export const SCHEMA_FILES = baseDb.listSqlFiles(SCHEMA_DIR);
-const SCHEMA = baseDb.loadSchema(SCHEMA_DIR, MIGRATION_DIR);
+export const SCHEMA_FILES = sqlite.listSqlFiles(SCHEMA_DIR);
+const SCHEMA = sqlite.loadSchema(SCHEMA_DIR, MIGRATION_DIR);
 
-export class Database extends baseDb.SqliteDatabase {
-  constructor(dbPath = defaultDbPath(), options: baseDb.Options = {}) {
+export class Database extends sqlite.SqliteDatabase {
+  constructor(dbPath = defaultDbPath(), options: sqlite.Options = {}) {
     super(dbPath, SCHEMA, options);
   }
 
@@ -124,8 +124,13 @@ export class Database extends baseDb.SqliteDatabase {
   }
 }
 
-export {classifyMigrationSql} from '../../db';
-export type {AppliedMigration, MigrationKind, Options, TransactionRunner} from '../../db';
+export {classifyMigrationSql} from '../../db/ops/sqlite';
+export type {
+  AppliedMigration,
+  MigrationKind,
+  Options,
+  TransactionRunner,
+} from '../../db/ops/sqlite';
 export * from './ladder-counters';
 export * from './local-agents';
 export * from './local-matches';
