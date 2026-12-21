@@ -7,7 +7,7 @@ import * as yaml from 'yaml';
 
 import {parseArenaProjects} from '../db/agents';
 
-import {cite, header, style} from './build';
+import {cite, header} from './build';
 import {EXT_ICON, Html, raw, slugify} from './util';
 
 export interface ArenaBadge {
@@ -426,8 +426,7 @@ export function page(
         height: 0.7em;
         margin-left: 0.25em;
         vertical-align: middle;
-      }
-      ${style}`,
+      }`,
     header: header('Projects'),
     content: <>
       <section><div className='description'>{raw(markdown)}</div></section>

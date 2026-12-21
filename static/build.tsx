@@ -458,8 +458,6 @@ export const header = (title: Html | string, wip = false) => String(<>
   <h1>{title}</h1>
 </>);
 
-export const style = ' [id] { scroll-margin-top: 2rem; }';
-
 export function renderErrorPage(
   code: number,
   liveTournament?: {id: string; name: string}
@@ -736,7 +734,7 @@ const build = async (rebuild?: boolean) => {
         style: page === 'release' ? `
           span.email b { display: none; }
           span.email { font-family: monospace; }
-      ` : page === 'background' ? style : '',
+      ` : '',
         title: `${title} | pkmn.ai`,
         description,
         header: header(heading, wip),
@@ -835,7 +833,7 @@ const build = async (rebuild?: boolean) => {
         path: `/concepts/${page}/`,
         title: `Concepts — ${title} | pkmn.ai`,
         description,
-        style: wip ? style : '',
+        style: '',
         header: header(title, wip),
         noindex: wip,
         content: <>{raw(site.html.render(fs.read(file)))}{raw(citation)}</>,

@@ -146,6 +146,84 @@ p.note {
   top: 3.25rem;
 }
 
+.mm-disclosure,
+.badge-disclosure {
+  margin: 1rem 0 0.75rem;
+  background-color: var(--bg-color);
+  border: 1px solid var(--aside-border-color);
+  border-radius: var(--border-radius);
+}
+
+.mm-disclosure > summary,
+.badge-disclosure > summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 1.2ch;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 0.5rem 0.85rem;
+  list-style: none;
+  border-radius: var(--border-radius);
+  cursor: pointer;
+  transition: background-color 0.12s ease;
+  user-select: none;
+}
+
+.mm-disclosure > summary:hover,
+.badge-disclosure > summary:hover {
+  background-color: rgb(var(--fg-base) / 3%);
+}
+
+.mm-disclosure[open] > summary,
+.badge-disclosure[open] > summary {
+  border-bottom: 1px solid var(--aside-border-color);
+  border-radius: var(--border-radius) var(--border-radius) 0 0;
+}
+
+.mm-disclosure > summary::-webkit-details-marker,
+.badge-disclosure > summary::-webkit-details-marker {
+  display: none;
+}
+
+.mm-summary-title,
+.badge-summary-title {
+  display: inline-flex;
+  gap: 0.5ch;
+  align-items: baseline;
+  font-weight: bold;
+  font-size: 1.02em;
+}
+
+.mm-disclosure-arrow,
+.badge-disclosure-arrow {
+  display: inline-block;
+  color: rgb(var(--fg-base) / 55%);
+  font-size: 0.9em;
+  transition: transform 0.12s ease;
+}
+
+.mm-disclosure[open] .mm-disclosure-arrow,
+.badge-disclosure[open] .badge-disclosure-arrow {
+  color: var(--fg-accent-color);
+  transform: rotate(90deg);
+}
+
+.mm-summary-meta,
+.badge-summary-meta {
+  color: rgb(var(--fg-base) / 60%);
+  font-size: 0.88em;
+}
+
+.mm-disclosure[open] > summary .mm-summary-meta,
+.badge-disclosure[open] > summary .badge-summary-meta {
+  display: none;
+}
+
+.mm-disclosure-body,
+.badge-disclosure-body {
+  padding: 0.75rem 0.85rem 0.85rem;
+}
+
 #site-menu {
   position: relative;
 }
@@ -521,4 +599,34 @@ th[data-tip-active="true"],
 td[data-tip-active="true"] {
   border-radius: 0;
   outline-offset: -1.5px;
+}
+
+[id] {
+  scroll-margin-top: 2rem;
+}
+
+.num,
+th.num {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.center,
+th.center {
+  text-align: center;
+}
+
+td.wrap {
+  white-space: normal;
+}
+
+tr.secondary td {
+  color: rgb(var(--fg-base) / 55%);
+}
+
+.telemetry-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.12rem 1ch;
+  align-items: baseline;
 }

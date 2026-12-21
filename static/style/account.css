@@ -1,7 +1,3 @@
-[id] {
-  scroll-margin-top: 2rem;
-}
-
 main {
   width: 100%;
   max-width: min(105ch, calc(100% - 4vh));
@@ -31,17 +27,6 @@ main {
   color: var(--hl-name);
 }
 
-.num,
-th.num {
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-}
-
-.center,
-th.center {
-  text-align: center;
-}
-
 table {
   font-variant-numeric: tabular-nums;
   table-layout: auto;
@@ -55,14 +40,6 @@ th {
 td {
   white-space: nowrap;
   border-top: 1px solid rgb(var(--fg-base) / 15%);
-}
-
-td.wrap {
-  white-space: normal;
-}
-
-tr.secondary td {
-  color: rgb(var(--fg-base) / 55%);
 }
 
 .account-bar {
@@ -460,65 +437,6 @@ tr.battle-row.expanded .battle-toggle {
 
 .badge-disclosure {
   margin: 1.1rem 0 0.5rem;
-  background-color: var(--bg-color);
-  border: 1px solid var(--aside-border-color);
-  border-radius: var(--border-radius);
-}
-
-.badge-disclosure > summary {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.35rem 1.2ch;
-  align-items: baseline;
-  justify-content: space-between;
-  padding: 0.5rem 0.85rem;
-  list-style: none;
-  border-radius: var(--border-radius);
-  cursor: pointer;
-  transition: background-color 0.12s ease;
-  user-select: none;
-}
-
-.badge-disclosure > summary:hover {
-  background-color: rgb(var(--fg-base) / 3%);
-}
-
-.badge-disclosure[open] > summary {
-  border-bottom: 1px solid var(--aside-border-color);
-  border-radius: var(--border-radius) var(--border-radius) 0 0;
-}
-
-.badge-disclosure > summary::-webkit-details-marker {
-  display: none;
-}
-
-.badge-summary-title {
-  display: inline-flex;
-  gap: 0.5ch;
-  align-items: baseline;
-  font-weight: bold;
-  font-size: 1.02em;
-}
-
-.badge-disclosure-arrow {
-  display: inline-block;
-  color: rgb(var(--fg-base) / 55%);
-  font-size: 0.9em;
-  transition: transform 0.12s ease;
-}
-
-.badge-disclosure[open] .badge-disclosure-arrow {
-  color: var(--fg-accent-color);
-  transform: rotate(90deg);
-}
-
-.badge-summary-meta {
-  color: rgb(var(--fg-base) / 60%);
-  font-size: 0.88em;
-}
-
-.badge-disclosure[open] > summary .badge-summary-meta {
-  display: none;
 }
 
 .badge-disclosure-body {

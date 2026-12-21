@@ -1,7 +1,3 @@
-[id] {
-  scroll-margin-top: 2rem;
-}
-
 main {
   width: 100%;
   max-width: min(105ch, calc(100% - 4vh));
@@ -37,12 +33,6 @@ main {
   font-size: 0.95em;
 }
 
-.num,
-th.num {
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-}
-
 table {
   width: 100%;
   font-variant-numeric: tabular-nums;
@@ -58,10 +48,6 @@ td {
   white-space: nowrap;
   vertical-align: top;
   border-top: 1px solid rgb(var(--fg-base) / 15%);
-}
-
-td.wrap {
-  white-space: normal;
 }
 
 .survey-key {

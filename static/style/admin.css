@@ -1,7 +1,3 @@
-[id] {
-  scroll-margin-top: 2rem;
-}
-
 main {
   width: 100%;
   max-width: min(124ch, calc(100% - 4vh));
@@ -21,21 +17,10 @@ h3:first-child {
   font-weight: bold;
 }
 
-.num,
-th.num {
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-}
-
 .slot-p1-p {
   display: inline-block;
   min-width: 3.9em;
   text-align: right;
-}
-
-.center,
-th.center {
-  text-align: center;
 }
 
 table {
@@ -53,10 +38,6 @@ td {
   white-space: nowrap;
   vertical-align: top;
   border-top: 1px solid rgb(var(--fg-base) / 15%);
-}
-
-td.wrap {
-  white-space: normal;
 }
 
 .detail-row td {
@@ -107,10 +88,6 @@ td.wrap {
 
 .sub-table td.wrap {
   white-space: normal;
-}
-
-tr.secondary td {
-  color: rgb(var(--fg-base) / 55%);
 }
 
 tr.ladder-row.secondary td strong {
