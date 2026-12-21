@@ -64,11 +64,32 @@ struct err_capture {
   size_t line_len;
 };
 
+static int write_all(int fd, const char *buf, size_t len) {
+  size_t off = 0;
+  while (off < len) {
+    ssize_t w = write(fd, buf + off, len - off);
+    if (w < 0) {
+      if (errno == EINTR) continue;
+      return -1;
+    }
+    off += (size_t)w;
+  }
+  return 0;
+}
+
+static void emit_err_line(const char *body, size_t body_len) {
+  // Single write (< PIPE_BUF) prevents interleaving with out-of-band preemption notices on stderr.
+  char out[ERR_LINE_MAX + 32];
+  if (body_len > ERR_LINE_MAX) body_len = ERR_LINE_MAX;
+  memcpy(out, "ARENA_AGENT_STDERR=", 19);
+  if (body_len > 0) memcpy(out + 19, body, body_len);
+  out[19 + body_len] = '\n';
+  (void)write_all(STDERR_FILENO, out, 20 + body_len);
+}
+
 static void flush_err_line(struct err_capture *cap) {
   if (cap->line_len == 0) return;
-  fwrite("ARENA_AGENT_STDERR=", 1, 19, stderr);
-  fwrite(cap->line, 1, cap->line_len, stderr);
-  fputc('\n', stderr);
+  emit_err_line(cap->line, cap->line_len);
   cap->line_len = 0;
 }
 
@@ -77,12 +98,8 @@ static void emit_err_chunk(struct err_capture *cap, const char *buf, size_t len)
     unsigned char ch = (unsigned char)buf[i];
     if (ch == '\r' || ch == '\0') continue;
     if (ch == '\n') {
-      fwrite("ARENA_AGENT_STDERR=", 1, 19, stderr);
-      if (cap->line_len > 0) {
-        fwrite(cap->line, 1, cap->line_len, stderr);
-        cap->line_len = 0;
-      }
-      fputc('\n', stderr);
+      emit_err_line(cap->line, cap->line_len);
+      cap->line_len = 0;
       continue;
     }
     cap->line[cap->line_len++] = (char)ch;
@@ -90,7 +107,6 @@ static void emit_err_chunk(struct err_capture *cap, const char *buf, size_t len)
       flush_err_line(cap);
     }
   }
-  fflush(stderr);
 }
 
 static void feed_err_capture(struct err_capture *cap, const char *buf, size_t len) {
@@ -104,7 +120,6 @@ static void feed_err_capture(struct err_capture *cap, const char *buf, size_t le
     len -= take;
     if (len > 0 && cap->line_len > 0) {
       flush_err_line(cap);
-      fflush(stderr);
     }
   }
   if (len == 0) return;
@@ -137,7 +152,17 @@ static void finish_err_capture(struct err_capture *cap) {
   }
   if (cap->tail_len > 0) {
     if (cap->dropped > 0) {
-      fprintf(stderr, "ARENA_AGENT_STDERR=... [truncated %zu bytes] ...\n", cap->dropped);
+      char note[128];
+      int n = snprintf(
+        note,
+        sizeof(note),
+        "ARENA_AGENT_STDERR=... [truncated %zu bytes] ...\n",
+        cap->dropped
+      );
+      if (n > 0) {
+        size_t len = (size_t)n < sizeof(note) ? (size_t)n : sizeof(note) - 1;
+        (void)write_all(STDERR_FILENO, note, len);
+      }
     }
     size_t first = ERR_TAIL_CAP - cap->tail_pos;
     if (first > cap->tail_len) first = cap->tail_len;
@@ -151,7 +176,6 @@ static void finish_err_capture(struct err_capture *cap) {
     cap->tail_len = 0;
     cap->dropped = 0;
   }
-  fflush(stderr);
 }
 
 static uint64_t monotonic_ns(void) {
@@ -169,19 +193,6 @@ static int is_actionable_request(const char *line) {
       return 0;
     }
     return 1;
-  }
-  return 0;
-}
-
-static int write_all(int fd, const char *buf, size_t len) {
-  size_t off = 0;
-  while (off < len) {
-    ssize_t w = write(fd, buf + off, len - off);
-    if (w < 0) {
-      if (errno == EINTR) continue;
-      return -1;
-    }
-    off += (size_t)w;
   }
   return 0;
 }
@@ -319,6 +330,7 @@ int main(int argc, char **argv) {
 
   int timer_active = 0;
   int stdin_eof = 0;
+  int out_eof = 0;
   uint64_t req_seq = 0;
   uint64_t stdout_seq = 0;
   uint64_t turn_start_ns = 0;
@@ -420,7 +432,10 @@ int main(int argc, char **argv) {
     // 2. Agent stdout -> Arbiter
     if (fds[1].revents & (POLLIN | POLLHUP | POLLERR)) {
       ssize_t n = read(out_pipe[0], chunk, sizeof(chunk));
-      if (n <= 0) break;
+      if (n <= 0) {
+        out_eof = 1;
+        break;
+      }
       if (out_buf.len + (size_t)n >= OUT_BUF_CAP) {
         // Forward oversized partial line so the arbiter's >64 KiB flood guard kills cleanly.
         if (write_all(STDOUT_FILENO, out_buf.data, out_buf.len) < 0) goto done;
@@ -437,14 +452,19 @@ int main(int argc, char **argv) {
           uint64_t now_ns = monotonic_ns();
           uint64_t elapsed_ns = now_ns > turn_start_ns ? now_ns - turn_start_ns : 1ULL;
           uint64_t elapsed_ms = (elapsed_ns + 999999ULL) / 1000000ULL;
-          fprintf(
-            stderr,
+          char turn_line[128];
+          int tn = snprintf(
+            turn_line,
+            sizeof(turn_line),
             "ARENA_TURN_MS=%llu\t%llu\t%llu\n",
             (unsigned long long)elapsed_ms,
             (unsigned long long)req_seq,
             (unsigned long long)stdout_seq
           );
-          fflush(stderr);
+          if (tn > 0) {
+            size_t tlen = (size_t)tn < sizeof(turn_line) ? (size_t)tn : sizeof(turn_line) - 1;
+            (void)write_all(STDERR_FILENO, turn_line, tlen);
+          }
         }
         if (write_all(STDOUT_FILENO, out_buf.data, line_len) < 0) goto done;
         memmove(out_buf.data, out_buf.data + line_len, out_buf.len - line_len);
@@ -471,7 +491,20 @@ done:
   if (in_pipe[1] >= 0) {
     close(in_pipe[1]);
   }
-  if (child_pgid > 0) {
+  if (out_eof && !term_requested && child_pgid > 0) {
+    // Allow bubblewrap to exit naturally after its grandchild closes stdout (e.g. OOM exit 137)
+    // before sending SIGTERM (which would rewrite the exit code to 143).
+    for (int i = 0; i < 5; i++) {
+      pid_t w = waitpid(pid, &status, WNOHANG);
+      if (w == pid || (w < 0 && errno != EINTR)) {
+        reaped = 1;
+        break;
+      }
+      struct timespec ts = {0, 10000000};
+      nanosleep(&ts, NULL);
+    }
+  }
+  if (!reaped && child_pgid > 0) {
     // Send SIGTERM first and allow a brief reap window so bubblewrap waits on its child and folds
     // grandchild `ru_maxrss` into our `RUSAGE_CHILDREN` before escalating to SIGKILL.
     kill(-child_pgid, SIGTERM);
@@ -525,8 +558,12 @@ done:
     unsigned long long peak_mib = (unsigned long long)((ru.ru_maxrss + 1023ULL) / 1024ULL);
 #endif
     if (peak_mib < 1ULL) peak_mib = 1ULL;
-    fprintf(stderr, "ARENA_PEAK_RAM=%llu\n", peak_mib);
-    fflush(stderr);
+    char ram_line[64];
+    int rn = snprintf(ram_line, sizeof(ram_line), "ARENA_PEAK_RAM=%llu\n", peak_mib);
+    if (rn > 0) {
+      size_t rlen = (size_t)rn < sizeof(ram_line) ? (size_t)rn : sizeof(ram_line) - 1;
+      (void)write_all(STDERR_FILENO, ram_line, rlen);
+    }
   }
   if (WIFEXITED(status)) {
     int code = WEXITSTATUS(status);

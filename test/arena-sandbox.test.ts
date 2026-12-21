@@ -1,4 +1,4 @@
-import {execFileSync, spawn} from 'child_process';
+import {execFileSync, spawn, spawnSync} from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -329,6 +329,15 @@ describe('arena sandbox & tourney-relay', () => {
       ].join('\n');
       const output = execFileSync('bash', ['-c', driver], {encoding: 'utf8', timeout: 10_000});
       expect(output).toBe('/ready -> /choose move 1');
+    });
+
+    test('preserves child exit code 137 when stdout closes shortly before exit', () => {
+      const res = spawnSync(
+        relayBin,
+        ['/bin/sh', '-c', 'exec 1>&-; sleep 0.02; exit 137'],
+        {encoding: 'utf8', timeout: 5_000}
+      );
+      expect(res.status).toBe(137);
     });
   });
 
