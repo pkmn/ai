@@ -91,6 +91,8 @@ Every Arena developer needs a Smogon account in good standing and belongs to at 
      staff grant slots in SQLite.
    - `pkmn set-ladders` grants per-slot eligibility (`rby`, `adv`, `sv`, `rand`, `vgc`, `all`, or
      `none`), preserved across seasonal rotations; revoking a slot only blocks future submissions.
+   - Optional `arena.versioning: canonical` marks projects whose named version strings are canonical
+     identifiers rather than semver releases (controlling display/sorting on ladder and profile views).
 3. **Deploy or sync manually, then grant ladder slots:**
    ```sh
    npm run pkmn -- sync-projects            # verifies Smogon IDs/ban status
@@ -205,8 +207,11 @@ cannot be transitioned backwards via `set-ladder-status` or `rotate-ladder`). Co
 
 Omitted `version:` entries default to the installed root `@pkmn/sim` version (`SIM_VERSION`),
 while existing ladders explicitly pin their worker version in `config/ladders.yml` and run in
-isolated `worker_threads` (`server/sim-worker.ts`). `sim/` is gitignored, so install on **both**
-`pkmn.ai` and `arena` before activating a ladder or tournament referencing a pinned version:
+isolated `worker_threads` (`server/sim-worker.ts`). `sim/` is gitignored; both `npm run deploy` and
+`arena/scripts/deploy.sh` run `pkmn ensure-sims` automatically to install any missing pinned
+registry versions declared in `config/ladders.yml`. Use `pkmn install-sim` manually when staging a
+custom tarball or pre-installing a new version on **both** `pkmn.ai` and `arena` before activating a
+ladder or tournament:
 
 ```sh
 npm run pkmn -- install-sim 0.12.0 \

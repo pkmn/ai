@@ -745,19 +745,19 @@ export async function syncPins(
   ) as {items?: Array<{message: Message}>} | undefined;
   const items = Array.isArray(data?.items) ? data.items : [];
   const current = items.map(i => i.message);
-  let ownBotId: string | undefined;
+  let ownAppId: string | undefined;
   const cachedApp = state?.get('app');
   if (cachedApp) {
     try {
-      ownBotId = (JSON.parse(cachedApp) as {id?: string}).id;
+      ownAppId = (JSON.parse(cachedApp) as {id?: string}).id;
     } catch {}
   }
-  const isOwnBotMessage = (m: Message) =>
-    Boolean(m.author?.bot && (!ownBotId || m.author.id === ownBotId));
+  const isOwnMessage = (m: Message) =>
+    Boolean(m.author?.bot && (!ownAppId || m.author.id === ownAppId));
 
   if (
     current.length === pins.length &&
-    current.every((m, i) => isOwnBotMessage(m) && !m.edited_timestamp && m.content === pins[i])
+    current.every((m, i) => isOwnMessage(m) && !m.edited_timestamp && m.content === pins[i])
   ) {
     state?.set(channel, key);
     return;
@@ -776,7 +776,7 @@ export async function syncPins(
   for (let i = pins.length - 1; i >= 0; i--) {
     const content = pins[i];
     const existing = current.find(
-      m => !used.has(m.id) && isOwnBotMessage(m) && !m.edited_timestamp && m.content === content
+      m => !used.has(m.id) && isOwnMessage(m) && !m.edited_timestamp && m.content === content
     );
     if (existing) {
       used.add(existing.id);
@@ -796,7 +796,7 @@ export async function syncPins(
   }
 
   for (const m of current) {
-    if (isOwnBotMessage(m) && !used.has(m.id)) {
+    if (isOwnMessage(m) && !used.has(m.id)) {
       await discordRequest(
         token,
         `/channels/${channel}/messages/${m.id}`,
@@ -820,7 +820,7 @@ export async function syncPins(
     ) as Message[];
     if (Array.isArray(recent)) {
       for (const m of recent) {
-        if (m.type === 6 && isOwnBotMessage(m)) {
+        if (m.type === 6 && isOwnMessage(m)) {
           await discordRequest(
             token,
             `/channels/${channel}/messages/${m.id}`,

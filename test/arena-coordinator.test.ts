@@ -539,10 +539,7 @@ describe('Coordinator', () => {
   });
 
   test('stages self-play diagnostic without requiring baseline agent', async () => {
-    const brokenBaseline = path.join(tmpDir, 'broken-baseline.js');
-    fs.writeFileSync(brokenBaseline, 'process.exit(1);\n');
-    const h = createMockCoordHarness('selfplay-no-baseline', {
-    });
+    const h = createMockCoordHarness('selfplay-no-baseline', {});
     try {
       expect(
         await h.coord.processPendingSubmissions(

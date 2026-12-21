@@ -79,7 +79,9 @@ function createTestPolkaApp() {
 let sharedBrowser: Browser | undefined;
 
 async function launchTestBrowser(): Promise<TestBrowser> {
-  sharedBrowser ??= await chromium.launch({args: ['--disable-gpu']});
+  if (!sharedBrowser?.isConnected()) {
+    sharedBrowser = await chromium.launch({args: ['--disable-gpu']});
+  }
   const browser = sharedBrowser;
   const contexts = new Set<BrowserContext>();
   return {
