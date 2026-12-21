@@ -78,47 +78,53 @@ export interface CompletedTournamentGamePayload {
   completedAt: number;
 }
 
-export function upsertTournamentGame(db: DatabaseSync, input: UpsertTournamentGameInput) {
-  db.prepare(
-    `
-    INSERT INTO tournament_matches (
-      id, tournament_id, stage, cycle, matchup_game,
-      p1_version_id, p2_version_id, status, preemptions,
-      p1_team, p2_team, outcome, completed_at
-    )
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT(id) DO UPDATE SET
-      stage = excluded.stage,
-      cycle = excluded.cycle,
-      matchup_game = excluded.matchup_game,
-      p1_version_id = excluded.p1_version_id,
-      p2_version_id = excluded.p2_version_id,
-      status = excluded.status,
-      preemptions = excluded.preemptions,
-      p1_team = excluded.p1_team,
-      p2_team = excluded.p2_team,
-      outcome = excluded.outcome,
-      completed_at = excluded.completed_at
-    `
-  ).run(
-    input.id,
-    input.tournamentId,
-    input.stage ?? 'Round Robin',
-    input.cycle,
-    input.matchupGame,
-    input.p1.versionId,
-    input.p2.versionId,
-    input.status ?? 'pending',
-    input.preemptions ?? 0,
-    input.p1.team ?? null,
-    input.p2.team ?? null,
-    input.outcome ?? null,
-    input.completedAt ?? null
-  );
+export function upsertTournamentGame(
+  db: DatabaseSync,
+  inTransaction: TransactionRunner,
+  input: UpsertTournamentGameInput
+) {
+  inTransaction(() => {
+    db.prepare(
+      `
+      INSERT INTO tournament_matches (
+        id, tournament_id, stage, cycle, matchup_game,
+        p1_version_id, p2_version_id, status, preemptions,
+        p1_team, p2_team, outcome, completed_at
+      )
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        stage = excluded.stage,
+        cycle = excluded.cycle,
+        matchup_game = excluded.matchup_game,
+        p1_version_id = excluded.p1_version_id,
+        p2_version_id = excluded.p2_version_id,
+        status = excluded.status,
+        preemptions = excluded.preemptions,
+        p1_team = excluded.p1_team,
+        p2_team = excluded.p2_team,
+        outcome = excluded.outcome,
+        completed_at = excluded.completed_at
+      `
+    ).run(
+      input.id,
+      input.tournamentId,
+      input.stage ?? 'Round Robin',
+      input.cycle,
+      input.matchupGame,
+      input.p1.versionId,
+      input.p2.versionId,
+      input.status ?? 'pending',
+      input.preemptions ?? 0,
+      input.p1.team ?? null,
+      input.p2.team ?? null,
+      input.outcome ?? null,
+      input.completedAt ?? null
+    );
 
-  if (input.games !== undefined) {
-    tournamentGames.replaceTournamentMatchGames(db, input.id, input.games);
-  }
+    if (input.games !== undefined) {
+      tournamentGames.replaceTournamentMatchGames(db, input.id, input.games);
+    }
+  });
 }
 
 function mapTournamentGameView(
@@ -217,7 +223,7 @@ export function recordCompletedTournamentGame(
       );
     }
 
-    upsertTournamentGame(db, {
+    upsertTournamentGame(db, inTransaction, {
       id: match.id,
       tournamentId: match.tournamentId,
       stage: match.stage ?? existing?.stage ?? 'Round Robin',
@@ -238,7 +244,12 @@ export function recordCompletedTournamentGame(
       completedAt: match.completedAt,
     });
 
-    recomputeTournamentStandings(db, match.tournamentId, tournament.status === 'completed');
+    recomputeTournamentStandings(
+      db,
+      inTransaction,
+      match.tournamentId,
+      tournament.status === 'completed'
+    );
     return {duplicate: false, game: getTournamentGame(db, match.id)!};
   });
 }

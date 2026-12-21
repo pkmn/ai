@@ -28,7 +28,7 @@ export function setTournamentStatus(
       // Only recompute from `tournament_matches` when match rows exist so manual fixture tests that
       // seed pre-aggregated `tournament_entrants` rows without match rows keep their seeded scores.
       if (completedGames.count > 0) {
-        recomputeTournamentStandings(db, id, true);
+        recomputeTournamentStandings(db, inTransaction, id, true);
       }
       // Scrub retained private registry tokens once a tournament completes (unless another
       // non-completed tournament still references the same version).

@@ -160,24 +160,27 @@ export function getTeamsForAgentLadder(
 
 export function replaceSavedTeams(
   db: DatabaseSync,
+  inTransaction: TransactionRunner,
   ladderId: string,
   agentId: number,
   packedTeams: string[],
   now = Math.floor(Date.now() / 1000)
 ) {
-  db.prepare(
-    `DELETE FROM agent_ladder_teams
-     WHERE ladder_id = ? AND agent_id = ? AND status = 'saved'`
-  ).run(ladderId, agentId);
-  const insertTeam = db.prepare(`
-    INSERT INTO agent_ladder_teams (
-      agent_id, ladder_id, team_index, packed_team, status, submitted_at
-    )
-    VALUES (?, ?, ?, ?, 'saved', ?)
-  `);
-  for (let i = 0; i < packedTeams.length; i++) {
-    insertTeam.run(agentId, ladderId, i + 1, packedTeams[i], now);
-  }
+  inTransaction(() => {
+    db.prepare(
+      `DELETE FROM agent_ladder_teams
+       WHERE ladder_id = ? AND agent_id = ? AND status = 'saved'`
+    ).run(ladderId, agentId);
+    const insertTeam = db.prepare(`
+      INSERT INTO agent_ladder_teams (
+        agent_id, ladder_id, team_index, packed_team, status, submitted_at
+      )
+      VALUES (?, ?, ?, ?, 'saved', ?)
+    `);
+    for (let i = 0; i < packedTeams.length; i++) {
+      insertTeam.run(agentId, ladderId, i + 1, packedTeams[i], now);
+    }
+  });
 }
 
 export function clearSavedTeams(db: DatabaseSync, ladderId: string, agentId: number) {

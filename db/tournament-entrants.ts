@@ -2,6 +2,7 @@ import {DatabaseSync} from 'node:sqlite';
 
 import * as ratings from '../server/ratings';
 
+import type {TransactionRunner} from './ops/tx';
 import * as smokeDiagnostics from './smoke-diagnostics';
 import {getTournamentBestOf} from './tournaments';
 
@@ -307,15 +308,17 @@ export function getTournamentEntriesForAgent(
 // Superfinal swap) over all completed games for `tournamentId`.
 export function recomputeTournamentStandings(
   db: DatabaseSync,
+  inTransaction: TransactionRunner,
   tournamentId: string,
   assignFinalRanks = false
 ) {
-  const entrants = getTournamentEntrants(db, tournamentId)
-    .slice()
-    .sort((a, b) => a.seed - b.seed || a.versionId - b.versionId);
-  if (!entrants.length) return;
+  inTransaction(() => {
+    const entrants = getTournamentEntrants(db, tournamentId)
+      .slice()
+      .sort((a, b) => a.seed - b.seed || a.versionId - b.versionId);
+    if (!entrants.length) return;
 
-  const gameRows = db.prepare(`
+    const gameRows = db.prepare(`
     SELECT id, stage, matchup_game, p1_version_id, p2_version_id, outcome
     FROM tournament_matches
     WHERE tournament_id = ?
@@ -323,15 +326,15 @@ export function recomputeTournamentStandings(
       AND outcome IS NOT NULL
     ORDER BY matchup_game ASC, id ASC
   `).all(tournamentId) as Array<{
-    id: string;
-    stage: 'Round Robin' | 'Superfinal';
-    matchup_game: number;
-    p1_version_id: number;
-    p2_version_id: number;
-    outcome: ratings.GameOutcome;
-  }>;
+      id: string;
+      stage: 'Round Robin' | 'Superfinal';
+      matchup_game: number;
+      p1_version_id: number;
+      p2_version_id: number;
+      outcome: ratings.GameOutcome;
+    }>;
 
-  const subGameRows = db.prepare(`
+    const subGameRows = db.prepare(`
     SELECT tg.match_id, tg.outcome
     FROM tournament_games tg
     JOIN tournament_matches tm ON tm.id = tg.match_id
@@ -340,133 +343,134 @@ export function recomputeTournamentStandings(
       AND tg.outcome IS NOT NULL
     ORDER BY tg.match_id ASC, tg.game_number ASC
   `).all(tournamentId) as Array<{
-    match_id: string;
-    outcome: ratings.GameOutcome;
-  }>;
-  const subOutcomesByMatch = new Map<string, ratings.GameOutcome[]>();
-  for (const sg of subGameRows) {
-    let list = subOutcomesByMatch.get(sg.match_id);
-    if (!list) {
-      list = [];
-      subOutcomesByMatch.set(sg.match_id, list);
-    }
-    list.push(sg.outcome);
-  }
-
-  const M = entrants.length;
-  const idxByVer = new Map<number, number>();
-  entrants.forEach((e, idx) => idxByVer.set(e.versionId, idx));
-
-  const wins = new Int32Array(M);
-  const losses = new Int32Array(M);
-  const ties = new Int32Array(M);
-  const pairScore = new Float64Array(M * M);
-  const sfScore = new Float64Array(M);
-  const rrGames: ratings.TournamentGameInput[] = [];
-  const allGames: ratings.TournamentGameInput[] = [];
-
-  for (const g of gameRows) {
-    const i = idxByVer.get(g.p1_version_id);
-    const j = idxByVer.get(g.p2_version_id);
-    if (i === undefined || j === undefined) continue;
-    const subOutcomes = subOutcomesByMatch.get(g.id);
-    const ratingOutcomes = subOutcomes && subOutcomes.length > 0 ? subOutcomes : [g.outcome];
-    for (const out of ratingOutcomes) {
-      allGames.push({i, j, outcome: out});
-    }
-
-    if (g.stage === 'Superfinal') {
-      if (g.outcome === 'W') {
-        sfScore[i] += 1;
-      } else if (g.outcome === 'L') {
-        sfScore[j] += 1;
-      } else {
-        sfScore[i] += 0.5;
-        sfScore[j] += 0.5;
+      match_id: string;
+      outcome: ratings.GameOutcome;
+    }>;
+    const subOutcomesByMatch = new Map<string, ratings.GameOutcome[]>();
+    for (const sg of subGameRows) {
+      let list = subOutcomesByMatch.get(sg.match_id);
+      if (!list) {
+        list = [];
+        subOutcomesByMatch.set(sg.match_id, list);
       }
-      continue;
+      list.push(sg.outcome);
     }
 
-    for (const out of ratingOutcomes) {
-      rrGames.push({i, j, outcome: out});
-    }
-    if (g.outcome === 'W') {
-      wins[i]++;
-      losses[j]++;
-      pairScore[i * M + j] += 1;
-    } else if (g.outcome === 'L') {
-      losses[i]++;
-      wins[j]++;
-      pairScore[j * M + i] += 1;
-    } else {
-      ties[i]++;
-      ties[j]++;
-      pairScore[i * M + j] += 0.5;
-      pairScore[j * M + i] += 0.5;
-    }
-  }
+    const M = entrants.length;
+    const idxByVer = new Map<number, number>();
+    entrants.forEach((e, idx) => idxByVer.set(e.versionId, idx));
 
-  const points = new Float64Array(M);
-  for (let i = 0; i < M; i++) {
-    points[i] = wins[i] + 0.5 * ties[i];
-  }
-  const sb = new Float64Array(M);
-  for (let i = 0; i < M; i++) {
-    let total = 0;
-    for (let j = 0; j < M; j++) {
-      if (i !== j) total += pairScore[i * M + j] * points[j];
-    }
-    sb[i] = Math.round(total * 100) / 100;
-  }
+    const wins = new Int32Array(M);
+    const losses = new Int32Array(M);
+    const ties = new Int32Array(M);
+    const pairScore = new Float64Array(M * M);
+    const sfScore = new Float64Array(M);
+    const rrGames: ratings.TournamentGameInput[] = [];
+    const allGames: ratings.TournamentGameInput[] = [];
 
-  // Compute Stage 1 tiebreak Elo strictly from Round-Robin games so a #2 finisher losing the
-  // 100-game Superfinal against #1 can never drop below a tied #3 in Stage 1 ordering.
-  const rrRatingRes = ratings.computeTournamentRatings(M, rrGames);
-  const allRatingRes = allGames.length === rrGames.length
-    ? rrRatingRes
-    : ratings.computeTournamentRatings(M, allGames);
-  const order = entrants.map((_, idx) => idx).sort((a, b) => (
-    points[b] - points[a] ||
+    for (const g of gameRows) {
+      const i = idxByVer.get(g.p1_version_id);
+      const j = idxByVer.get(g.p2_version_id);
+      if (i === undefined || j === undefined) continue;
+      const subOutcomes = subOutcomesByMatch.get(g.id);
+      const ratingOutcomes = subOutcomes && subOutcomes.length > 0 ? subOutcomes : [g.outcome];
+      for (const out of ratingOutcomes) {
+        allGames.push({i, j, outcome: out});
+      }
+
+      if (g.stage === 'Superfinal') {
+        if (g.outcome === 'W') {
+          sfScore[i] += 1;
+        } else if (g.outcome === 'L') {
+          sfScore[j] += 1;
+        } else {
+          sfScore[i] += 0.5;
+          sfScore[j] += 0.5;
+        }
+        continue;
+      }
+
+      for (const out of ratingOutcomes) {
+        rrGames.push({i, j, outcome: out});
+      }
+      if (g.outcome === 'W') {
+        wins[i]++;
+        losses[j]++;
+        pairScore[i * M + j] += 1;
+      } else if (g.outcome === 'L') {
+        losses[i]++;
+        wins[j]++;
+        pairScore[j * M + i] += 1;
+      } else {
+        ties[i]++;
+        ties[j]++;
+        pairScore[i * M + j] += 0.5;
+        pairScore[j * M + i] += 0.5;
+      }
+    }
+
+    const points = new Float64Array(M);
+    for (let i = 0; i < M; i++) {
+      points[i] = wins[i] + 0.5 * ties[i];
+    }
+    const sb = new Float64Array(M);
+    for (let i = 0; i < M; i++) {
+      let total = 0;
+      for (let j = 0; j < M; j++) {
+        if (i !== j) total += pairScore[i * M + j] * points[j];
+      }
+      sb[i] = Math.round(total * 100) / 100;
+    }
+
+    // Compute Stage 1 tiebreak Elo strictly from Round-Robin games so a #2 finisher losing the
+    // 100-game Superfinal against #1 can never drop below a tied #3 in Stage 1 ordering.
+    const rrRatingRes = ratings.computeTournamentRatings(M, rrGames);
+    const allRatingRes = allGames.length === rrGames.length
+      ? rrRatingRes
+      : ratings.computeTournamentRatings(M, allGames);
+    const order = entrants.map((_, idx) => idx).sort((a, b) => (
+      points[b] - points[a] ||
     sb[b] - sb[a] ||
     rrRatingRes.elo[b] - rrRatingRes.elo[a] ||
     entrants[a].seed - entrants[b].seed
-  ));
+    ));
 
-  if (order.length >= 2 && (sfScore[order[0]] > 0 || sfScore[order[1]] > 0)) {
-    if (sfScore[order[1]] > sfScore[order[0]]) {
-      const tmp = order[0];
-      order[0] = order[1];
-      order[1] = tmp;
+    if (order.length >= 2 && (sfScore[order[0]] > 0 || sfScore[order[1]] > 0)) {
+      if (sfScore[order[1]] > sfScore[order[0]]) {
+        const tmp = order[0];
+        order[0] = order[1];
+        order[1] = tmp;
+      }
     }
-  }
 
-  const rankByIdx = new Int32Array(M);
-  order.forEach((entIdx, rankZero) => {
-    rankByIdx[entIdx] = rankZero + 1;
-  });
-
-  // While `final_rank` is still `NULL` (`assignFinalRanks === false`), persist `rrRatingRes` so
-  // `getTournamentEntrants` (`ORDER BY points DESC, sonneborn_berger DESC, elo DESC`) preserves
-  // exact Stage-1 tiebreak ordering throughout a live Superfinal; once finalized, persist
-  // `final_rank` alongside full-event `allRatingRes`.
-  const displayRatings = assignFinalRanks ? allRatingRes : rrRatingRes;
-  const hasRatedGames = assignFinalRanks ? allGames.length > 0 : rrGames.length > 0;
-
-  for (let i = 0; i < M; i++) {
-    const ent = entrants[i];
-    upsertTournamentEntrant(db, {
-      tournamentId,
-      agentId: ent.agentId,
-      versionId: ent.versionId,
-      seed: ent.seed,
-      finalRank: assignFinalRanks ? rankByIdx[i] : ent.finalRank,
-      elo: hasRatedGames ? displayRatings.elo[i] : ent.elo,
-      se: hasRatedGames ? displayRatings.eloStd[i] : ent.se,
-      gameWins: wins[i],
-      gameLosses: losses[i],
-      gameTies: ties[i],
-      points: points[i],
-      sonnebornBerger: sb[i],
+    const rankByIdx = new Int32Array(M);
+    order.forEach((entIdx, rankZero) => {
+      rankByIdx[entIdx] = rankZero + 1;
     });
-  }
+
+    // While `final_rank` is still `NULL` (`assignFinalRanks === false`), persist `rrRatingRes` so
+    // `getTournamentEntrants` (`ORDER BY points DESC, sonneborn_berger DESC, elo DESC`) preserves
+    // exact Stage-1 tiebreak ordering throughout a live Superfinal; once finalized, persist
+    // `final_rank` alongside full-event `allRatingRes`.
+    const displayRatings = assignFinalRanks ? allRatingRes : rrRatingRes;
+    const hasRatedGames = assignFinalRanks ? allGames.length > 0 : rrGames.length > 0;
+
+    for (let i = 0; i < M; i++) {
+      const ent = entrants[i];
+      upsertTournamentEntrant(db, {
+        tournamentId,
+        agentId: ent.agentId,
+        versionId: ent.versionId,
+        seed: ent.seed,
+        finalRank: assignFinalRanks ? rankByIdx[i] : ent.finalRank,
+        elo: hasRatedGames ? displayRatings.elo[i] : ent.elo,
+        se: hasRatedGames ? displayRatings.eloStd[i] : ent.se,
+        gameWins: wins[i],
+        gameLosses: losses[i],
+        gameTies: ties[i],
+        points: points[i],
+        sonnebornBerger: sb[i],
+      });
+    }
+  });
 }

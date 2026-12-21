@@ -360,9 +360,7 @@ export class Database extends sqlite.SqliteDatabase {
   }
 
   replaceSavedTeams(ladderId: string, agentId: number, packedTeams: string[], now?: number) {
-    this.inTransaction(() => {
-      teams.replaceSavedTeams(this.db, ladderId, agentId, packedTeams, now);
-    });
+    teams.replaceSavedTeams(this.db, this.txRunner, ladderId, agentId, packedTeams, now);
   }
 
   clearSavedTeams(ladderId: string, agentId: number) {
@@ -634,10 +632,6 @@ export class Database extends sqlite.SqliteDatabase {
     return matches.getMatchCountsBySlot(this.db);
   }
 
-  getLastCompletedAtByLadder(): Map<string, number> {
-    return matches.getLastCompletedAtByLadder(this.db);
-  }
-
   getMatchBoundsByLadder(): Map<string, matches.LadderMatchBounds> {
     return matches.getMatchBoundsByLadder(this.db);
   }
@@ -826,9 +820,7 @@ export class Database extends sqlite.SqliteDatabase {
   }
 
   recomputeTournamentStandings(tournamentId: string, assignFinalRanks = false) {
-    this.inTransaction(() => {
-      entrants.recomputeTournamentStandings(this.db, tournamentId, assignFinalRanks);
-    });
+    entrants.recomputeTournamentStandings(this.db, this.txRunner, tournamentId, assignFinalRanks);
   }
 
   getTournamentEntrants(tournamentId: string): entrants.TournamentEntrantView[] {
@@ -844,7 +836,7 @@ export class Database extends sqlite.SqliteDatabase {
   }
 
   upsertTournamentGame(input: tournamentMatches.UpsertTournamentGameInput) {
-    tournamentMatches.upsertTournamentGame(this.db, input);
+    tournamentMatches.upsertTournamentGame(this.db, this.txRunner, input);
   }
 
   getTournamentGame(gameId: string): tournamentMatches.TournamentGameView | undefined {
@@ -905,9 +897,7 @@ export class Database extends sqlite.SqliteDatabase {
   }
 
   replacePsLadders(ladderId: string, rows: readonly psLadders.Snapshot[]): void {
-    this.inTransaction(() => {
-      psLadders.replace(this.db, ladderId, rows);
-    });
+    psLadders.replace(this.db, this.txRunner, ladderId, rows);
   }
 }
 

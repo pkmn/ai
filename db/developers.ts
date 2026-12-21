@@ -98,6 +98,12 @@ export function getDevelopersForAgent(db: DatabaseSync, agentId: number): Develo
   return rows.map(mapDeveloperRow);
 }
 
+export function hasBadSmogonStanding(db: DatabaseSync, agentId: number): boolean {
+  return Boolean(db.prepare(
+    "SELECT 1 FROM developers WHERE agent_id = ? AND smogon_standing = 'bad' LIMIT 1"
+  ).get(agentId));
+}
+
 export function getDevelopersByAgent(db: DatabaseSync): Map<number, DeveloperRow[]> {
   const rows = db.prepare(
     'SELECT * FROM developers ORDER BY agent_id ASC, github_login ASC'

@@ -1829,13 +1829,13 @@ function buildStandingsDocument(opts: {
   const allLadders = db.getLadders();
   const pastLadders = getSortedPastLadders(allLadders);
   const hubSummaries = db.getLadderHubSummaries();
-  const lastCompletedByLadder = db.getLastCompletedAtByLadder();
+  const matchBoundsByLadder = db.getMatchBoundsByLadder();
 
   let latestDataAt: number | undefined;
   const bumpLatest = (ts?: number) => {
     if (ts !== undefined && (latestDataAt === undefined || ts > latestDataAt)) latestDataAt = ts;
   };
-  for (const ts of lastCompletedByLadder.values()) bumpLatest(ts);
+  for (const bounds of matchBoundsByLadder.values()) bumpLatest(bounds.lastAt);
 
   const jsonLadders: Record<string, StandingsLadder> = {};
   const preloaded = new Map<string, arena.PreloadedLadderData>();

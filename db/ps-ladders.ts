@@ -1,5 +1,7 @@
 import {DatabaseSync} from 'node:sqlite';
 
+import type {TransactionRunner} from './ops/tx';
+
 export interface Snapshot {
   rank: number;
   format: string;
@@ -74,23 +76,30 @@ export function upsert(db: DatabaseSync, input: Row): void {
   );
 }
 
-export function replace(db: DatabaseSync, ladderId: string, rows: readonly Snapshot[]): void {
-  db.prepare('DELETE FROM ps_ladders WHERE ladder_id = ?').run(ladderId);
-  const insert = db.prepare(`
-    INSERT INTO ps_ladders (ladder_id, rank, format, elo, rpr, rprd, gxe, username, fetched_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `);
-  for (const row of rows) {
-    insert.run(
-      ladderId,
-      row.rank,
-      row.format,
-      row.elo,
-      row.rpr,
-      row.rprd,
-      row.gxe,
-      row.username,
-      row.fetchedAt
-    );
-  }
+export function replace(
+  db: DatabaseSync,
+  inTransaction: TransactionRunner,
+  ladderId: string,
+  rows: readonly Snapshot[]
+): void {
+  inTransaction(() => {
+    db.prepare('DELETE FROM ps_ladders WHERE ladder_id = ?').run(ladderId);
+    const insert = db.prepare(`
+      INSERT INTO ps_ladders (ladder_id, rank, format, elo, rpr, rprd, gxe, username, fetched_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    for (const row of rows) {
+      insert.run(
+        ladderId,
+        row.rank,
+        row.format,
+        row.elo,
+        row.rpr,
+        row.rprd,
+        row.gxe,
+        row.username,
+        row.fetchedAt
+      );
+    }
+  });
 }

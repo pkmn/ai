@@ -6,6 +6,7 @@ import {ensureAgentLadderStats} from './agent-ladder-stats';
 import * as teams from './agent-ladder-teams';
 import {getAgentLadderCooldownRefunds, getAgentLadders} from './agent-ladders';
 import {AgentRow, getAgentById} from './agents';
+import {hasBadSmogonStanding} from './developers';
 import * as eligibilityNotifications from './eligibility-notifications';
 import * as entries from './ladder-entries';
 import * as entryEvents from './ladder-entry-events';
@@ -493,9 +494,7 @@ export function computeAgentTournamentStatuses(
   const entrantCountByTourney = new Map(countRows.map(r => [r.tournament_id, r.count]));
 
   const agent = getAgentById(db, agentId);
-  const badSmogon = db.prepare(
-    "SELECT 1 FROM developers WHERE agent_id = ? AND smogon_standing = 'bad' LIMIT 1"
-  ).get(agentId);
+  const badSmogon = hasBadSmogonStanding(db, agentId);
   if (!agent || agent.status === 'disabled' || badSmogon) {
     return scheduled.map(t => ({
       tournamentId: t.id,
@@ -833,10 +832,7 @@ export function evaluateLadderEligibility(
     };
   }
 
-  const badSmogon = db.prepare(
-    "SELECT 1 FROM developers WHERE agent_id = ? AND smogon_standing = 'bad' LIMIT 1"
-  ).get(agentId);
-  if (badSmogon) {
+  if (hasBadSmogonStanding(db, agentId)) {
     const reason = 'Smogon account for this project is not in good standing.';
     return {
       summary: {label: 'Ineligible', canSubmit: false, reason},
@@ -1079,10 +1075,7 @@ export function createSubmission(
     if (!agent || agent.status === 'disabled') {
       throw Object.assign(new Error('Project is disabled.'), {status: 403});
     }
-    const badSmogon = db.prepare(
-      "SELECT 1 FROM developers WHERE agent_id = ? AND smogon_standing = 'bad' LIMIT 1"
-    ).get(input.agentId);
-    if (badSmogon) {
+    if (hasBadSmogonStanding(db, input.agentId)) {
       throw Object.assign(
         new Error('Smogon account for this project is not in good standing.'),
         {status: 403}
@@ -1390,6 +1383,38 @@ function retireExcessNonAnchorEntries(
   return entries.trimExcessNonAnchorEntries(db, {...opts, maxActive: 1});
 }
 
+function enrollVersionInTournamentIfOpen(
+  db: DatabaseSync,
+  tournamentId: string,
+  agentId: number,
+  versionId: number,
+  enforceCloseAt?: number
+) {
+  const tournament = getTournament(db, tournamentId);
+  if (tournament?.status !== 'scheduled') return;
+  if (
+    enforceCloseAt !== undefined &&
+    enforceCloseAt >= getTournamentClosesAt(tournament.startsAt)
+  ) {
+    return;
+  }
+  const alreadyEntered = db.prepare(
+    'SELECT 1 FROM tournament_entrants WHERE tournament_id = ? AND agent_id = ?'
+  ).get(tournamentId, agentId);
+  if (alreadyEntered) return;
+  const countRow = db.prepare(
+    'SELECT COUNT(*) AS count, COALESCE(MAX(seed), 0) AS max_seed ' +
+    'FROM tournament_entrants WHERE tournament_id = ?'
+  ).get(tournamentId) as {count: number; max_seed: number};
+  if (tournament.maxEntrants !== undefined && countRow.count >= tournament.maxEntrants) return;
+  upsertTournamentEntrant(db, {
+    tournamentId,
+    agentId,
+    versionId,
+    seed: countRow.max_seed + 1,
+  });
+}
+
 function enrollActivatedVersion(
   db: DatabaseSync,
   version: AgentVersionRow,
@@ -1474,25 +1499,7 @@ function enrollActivatedVersion(
   }
 
   for (const tournamentId of tournamentIds) {
-    const tournament = getTournament(db, tournamentId);
-    if (tournament?.status !== 'scheduled') continue;
-    const alreadyEntered = db.prepare(
-      'SELECT 1 FROM tournament_entrants WHERE tournament_id = ? AND agent_id = ?'
-    ).get(tournamentId, version.agentId);
-    if (alreadyEntered) continue;
-    const countRow = db.prepare(
-      'SELECT COUNT(*) AS count, COALESCE(MAX(seed), 0) AS max_seed ' +
-      'FROM tournament_entrants WHERE tournament_id = ?'
-    ).get(tournamentId) as {count: number; max_seed: number};
-    if (tournament.maxEntrants !== undefined && countRow.count >= tournament.maxEntrants) {
-      continue;
-    }
-    upsertTournamentEntrant(db, {
-      tournamentId,
-      agentId: version.agentId,
-      versionId: version.id,
-      seed: countRow.max_seed + 1,
-    });
+    enrollVersionInTournamentIfOpen(db, tournamentId, version.agentId, version.id);
   }
 
   return retiredByLadder;
@@ -1584,42 +1591,8 @@ export function applySubmissionStatus(
     const resolvedSha = input.sha256 && /^[0-9a-fA-F]{64}$/.test(input.sha256.trim())
       ? input.sha256.trim().toLowerCase()
       : null;
-    if (prev.smokeStatus === input.smokeStatus) {
-      db.prepare(`
-        UPDATE agent_versions
-        SET auth_token_encoding = CASE WHEN ? = 1 THEN NULL ELSE auth_token_encoding END,
-            sha256 = CASE WHEN sha256 = '' AND ? IS NOT NULL THEN ? ELSE sha256 END,
-            unpacked_bytes = COALESCE(?, unpacked_bytes),
-            smoke_duration_millis = COALESCE(?, smoke_duration_millis),
-            smoke_init_millis = COALESCE(?, smoke_init_millis),
-            smoke_team_preview_millis = COALESCE(?, smoke_team_preview_millis),
-            smoke_turn_millis = COALESCE(?, smoke_turn_millis),
-            smoke_peak_ram = COALESCE(?, smoke_peak_ram),
-            smoke_error = ?
-        WHERE id = ?
-      `).run(
-        scrubAuth ? 1 : 0,
-        resolvedSha,
-        resolvedSha,
-        input.unpackedBytes ?? null,
-        input.smokeDurationMillis ?? null,
-        input.smokeInitMillis ?? null,
-        input.smokeTeamPreviewMillis ?? null,
-        input.smokeTurnMillis ?? null,
-        input.smokePeakRam ?? null,
-        input.smokeError !== undefined ? input.smokeError : (prev.smokeError ?? null),
-        input.versionId
-      );
-      if (input.diagnostics !== undefined) {
-        smokeDiagnostics.replaceForVersion(db, input.versionId, input.diagnostics, now);
-      }
-      return {
-        version: getVersionById(db, input.versionId)!,
-        agent,
-        retiredByLadder: {},
-      };
-    }
-    if (!VALID_TRANSITIONS[prev.smokeStatus].has(input.smokeStatus)) {
+    const isSameStatus = prev.smokeStatus === input.smokeStatus;
+    if (!isSameStatus && !VALID_TRANSITIONS[prev.smokeStatus].has(input.smokeStatus)) {
       throw Object.assign(
         new Error(
           `Invalid submission status transition from "${prev.smokeStatus}" ` +
@@ -1628,10 +1601,12 @@ export function applySubmissionStatus(
         {status: 409}
       );
     }
-    const activatedAt = input.smokeStatus === 'passed'
+    const activatedAt = !isSameStatus && input.smokeStatus === 'passed'
       ? (prev.activatedAt ?? now)
       : (prev.activatedAt ?? null);
-    const notified = input.smokeStatus === 'discarded' || input.smokeStatus === 'passed' ? 1 : 0;
+    const notified = isSameStatus
+      ? (prev.notified ? 1 : 0)
+      : (input.smokeStatus === 'discarded' || input.smokeStatus === 'passed' ? 1 : 0);
 
     db.prepare(`
       UPDATE agent_versions
@@ -1667,6 +1642,14 @@ export function applySubmissionStatus(
 
     if (input.diagnostics !== undefined) {
       smokeDiagnostics.replaceForVersion(db, input.versionId, input.diagnostics, now);
+    }
+
+    if (isSameStatus) {
+      return {
+        version: getVersionById(db, input.versionId)!,
+        agent,
+        retiredByLadder: {},
+      };
     }
 
     const ladderIds = prev.ladders;
@@ -1760,10 +1743,7 @@ export function activateStagedVersion(
     if (!agent || agent.status === 'disabled') {
       throw Object.assign(new Error('Project is disabled.'), {status: 403});
     }
-    const badSmogon = db.prepare(
-      "SELECT 1 FROM developers WHERE agent_id = ? AND smogon_standing = 'bad' LIMIT 1"
-    ).get(prev.agentId);
-    if (badSmogon) {
+    if (hasBadSmogonStanding(db, prev.agentId)) {
       throw Object.assign(
         new Error('Smogon account for this project is not in good standing.'),
         {status: 403}
@@ -2333,29 +2313,7 @@ export function unquarantineVersion(
     }
 
     for (const tournamentId of ver.tournaments) {
-      const tournament = getTournament(db, tournamentId);
-      if (tournament?.status !== 'scheduled') continue;
-      if (now >= getTournamentClosesAt(tournament.startsAt)) continue;
-      const alreadyEntered = db.prepare(
-        'SELECT 1 FROM tournament_entrants WHERE tournament_id = ? AND agent_id = ?'
-      ).get(tournamentId, ver.agentId);
-      if (alreadyEntered) continue;
-      if (tournament.maxEntrants !== undefined) {
-        const countRow = db.prepare(
-          'SELECT COUNT(*) AS cnt FROM tournament_entrants WHERE tournament_id = ?'
-        ).get(tournamentId) as {cnt: number};
-        if (countRow.cnt >= tournament.maxEntrants) continue;
-      }
-      const maxRow = db.prepare(
-        `SELECT COALESCE(MAX(seed), 0) AS max_seed
-         FROM tournament_entrants WHERE tournament_id = ?`
-      ).get(tournamentId) as {max_seed: number};
-      upsertTournamentEntrant(db, {
-        tournamentId,
-        agentId: ver.agentId,
-        versionId: ver.id,
-        seed: maxRow.max_seed + 1,
-      });
+      enrollVersionInTournamentIfOpen(db, tournamentId, ver.agentId, ver.id, now);
     }
 
     return getVersionById(db, ver.id)!;
