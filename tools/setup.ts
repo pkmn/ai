@@ -3,6 +3,7 @@ require('source-map-support').install();
 import {execFileSync, spawnSync} from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
+import {parseArgs} from 'util';
 
 import {ROOT} from '../static/util';
 
@@ -400,9 +401,23 @@ export function runSetup(
 
 if (require.main === module) {
   try {
-    const submodulesOnly = process.argv.includes('--submodules-only');
-    const update = process.argv.includes('--update');
-    runSetup(ROOT, {submodulesOnly, update});
+    const {values} = parseArgs({
+      options: {
+        'submodules-only': {type: 'boolean', default: false},
+        update: {type: 'boolean', default: false},
+        help: {type: 'boolean', short: 'h', default: false},
+      },
+      allowPositionals: false,
+      strict: true,
+    });
+    if (values.help) {
+      console.log('Usage: setup [--submodules-only] [--update]');
+      process.exit(0);
+    }
+    runSetup(ROOT, {
+      submodulesOnly: values['submodules-only'],
+      update: values.update,
+    });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     console.error(`✗ ${msg}`);

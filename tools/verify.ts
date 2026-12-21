@@ -14,6 +14,7 @@ import {DatabaseSync} from 'node:sqlite';
 import * as os from 'os';
 import * as path from 'path';
 import * as stream from 'stream';
+import {parseArgs as parseNodeArgs} from 'util';
 import * as zlib from 'zlib';
 
 import * as archive from '../arena/archive';
@@ -160,55 +161,81 @@ export interface VerifyOptions {
   listGcs?: (prefix: string, recursive?: boolean) => string;
 }
 
+const CLI_OPTIONS: Record<string, {type: 'boolean' | 'string'}> = {};
+for (const name of BOOLEAN_FLAGS) CLI_OPTIONS[name] = {type: 'boolean'};
+for (const name of VALUE_FLAGS) CLI_OPTIONS[name] = {type: 'string'};
+
 export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
-  const flags = new Map<string, string>();
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i];
-    if (!arg.startsWith('--')) {
-      throw new Error(`Unexpected positional argument: ${arg}`);
-    }
-    const eq = arg.indexOf('=');
-    const key = eq > 2 ? arg.slice(2, eq) : arg.slice(2);
-    if (!BOOLEAN_FLAGS.has(key) && !VALUE_FLAGS.has(key)) {
-      throw new Error(`Unknown flag "--${key}"`);
-    }
-    if (BOOLEAN_FLAGS.has(key)) {
-      if (eq > 2) {
-        const val = arg.slice(eq + 1);
+  // Normalize `--bool=true`/`--bool=false` before handing off to `util.parseArgs`, which rejects
+  // `=value` on boolean options.
+  const normalized: string[] = [];
+  const boolOverrides = new Map<string, boolean>();
+  for (const arg of argv) {
+    if (arg.startsWith('--') && arg.includes('=')) {
+      const eq = arg.indexOf('=');
+      const key = arg.slice(2, eq);
+      const val = arg.slice(eq + 1);
+      if (BOOLEAN_FLAGS.has(key)) {
         if (val !== 'true' && val !== 'false') {
           throw new Error(`Invalid boolean value for --${key}: ${val}`);
         }
-        flags.set(key, val);
-      } else {
-        flags.set(key, 'true');
+        boolOverrides.set(key, val === 'true');
+        continue;
       }
-      continue;
+      if (VALUE_FLAGS.has(key) && !val) {
+        throw new Error(`Missing value for --${key}`);
+      }
     }
-    if (eq > 2) {
-      const val = arg.slice(eq + 1);
-      if (!val) throw new Error(`Missing value for --${key}`);
-      flags.set(key, val);
-      continue;
-    }
-    const next = argv[i + 1];
-    if (next === undefined || next.startsWith('--')) {
-      throw new Error(`Missing value for --${key}`);
-    }
-    flags.set(key, next);
-    i++;
+    normalized.push(arg);
   }
 
-  const maxAgeRaw = flags.get('max-age-hours');
+  let parsed: ReturnType<typeof parseNodeArgs>;
+  try {
+    parsed = parseNodeArgs({
+      args: normalized,
+      options: CLI_OPTIONS,
+      allowPositionals: true,
+      strict: true,
+    });
+  } catch (err) {
+    const e = err as NodeJS.ErrnoException;
+    if (e.code === 'ERR_PARSE_ARGS_UNKNOWN_OPTION') {
+      const match = /Unknown option '([^']+)'/.exec(e.message);
+      if (match) {
+        e.message = `Unknown flag "${match[1]}"`;
+      }
+    } else if (e.code === 'ERR_PARSE_ARGS_INVALID_OPTION_VALUE') {
+      const match = /Option '([^']+)' argument is missing/.exec(e.message);
+      if (match) {
+        e.message = `Missing value for ${match[1]}`;
+      }
+    }
+    throw e;
+  }
+  if (parsed.positionals.length > 0) {
+    throw new Error(`Unexpected positional argument: ${parsed.positionals[0]}`);
+  }
+
+  const getStr = (k: string): string | undefined => {
+    const v = parsed.values[k];
+    return typeof v === 'string' ? v : undefined;
+  };
+  const getBool = (k: string): boolean => {
+    if (boolOverrides.has(k)) return boolOverrides.get(k)!;
+    return parsed.values[k] === true;
+  };
+
+  const maxAgeRaw = getStr('max-age-hours');
   const maxAgeHours = maxAgeRaw !== undefined ? Number(maxAgeRaw) : MAX_AGE_HOURS;
   if (!Number.isFinite(maxAgeHours) || maxAgeHours < 0) {
     throw new Error(`Invalid --max-age-hours value: ${maxAgeRaw}`);
   }
-  const matchesRaw = flags.get('matches');
+  const matchesRaw = getStr('matches');
   const matches = matchesRaw !== undefined ? Number(matchesRaw) : 0;
   if (!Number.isInteger(matches) || matches < 0) {
     throw new Error(`Invalid --matches value: ${matchesRaw}`);
   }
-  const turnDelayRaw = flags.get('turn-delay-millis');
+  const turnDelayRaw = getStr('turn-delay-millis');
   const turnDelayMillis = turnDelayRaw !== undefined
     ? Number(turnDelayRaw)
     : SERVE_TURN_DELAY_MILLIS;
@@ -217,20 +244,20 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
   }
 
   return {
-    bucket: (flags.get('bucket') ?? GCS_BUCKET).replace(/\/+$/, ''),
-    vpsBackup: flags.get('vps-backup'),
-    arenaBackup: flags.get('arena-backup'),
-    logArchive: flags.get('log-archive'),
+    bucket: (getStr('bucket') ?? GCS_BUCKET).replace(/\/+$/, ''),
+    vpsBackup: getStr('vps-backup'),
+    arenaBackup: getStr('arena-backup'),
+    logArchive: getStr('log-archive'),
     maxAgeHours,
-    skipVps: flags.get('skip-vps') === 'true',
-    skipArena: flags.get('skip-arena') === 'true',
-    skipLogs: flags.get('skip-logs') === 'true',
-    skipServer: flags.get('skip-server') === 'true',
-    serve: flags.get('serve') === 'true',
+    skipVps: getBool('skip-vps'),
+    skipArena: getBool('skip-arena'),
+    skipLogs: getBool('skip-logs'),
+    skipServer: getBool('skip-server'),
+    serve: getBool('serve'),
     matches,
     turnDelayMillis,
-    keepTemp: flags.get('keep-temp') === 'true',
-    help: flags.get('help') === 'true',
+    keepTemp: getBool('keep-temp'),
+    help: getBool('help'),
   };
 }
 
@@ -276,6 +303,12 @@ export function parseBackupTimestampSeconds(filePath: string): number {
     return Math.floor(
       Date.UTC(Number(y), Number(m) - 1, Number(d), Number(hh), Number(mm), Number(ss)) / 1000
     );
+  }
+  // Nightly `ai.pkmn.maintenance.plist` runs `archive.sh` at 10:00 UTC.
+  const arenaMatch = /^arena-state-(\d{4})-(\d{2})-(\d{2})\.sqlite\.zst$/.exec(base);
+  if (arenaMatch) {
+    const [, y, m, d] = arenaMatch;
+    return Math.floor(Date.UTC(Number(y), Number(m) - 1, Number(d), 10, 0, 0) / 1000);
   }
   return Math.floor(fs.statSync(filePath).mtimeMs / 1000);
 }
@@ -595,33 +628,21 @@ function writeBaselineEntrypoint(rootDir: string, turnDelayMillis: number): stri
   if (turnDelayMillis <= 0) return BASELINE_BIN;
   const delaySeconds = (turnDelayMillis / 1000).toFixed(3).replace(/\.?0+$/, '');
   const wrapperPath = path.join(rootDir, 'baseline-paced');
+  const quotedBin = BASELINE_BIN.replace(/'/g, "'\\''");
   const script = [
     '#!/usr/bin/env bash',
     'set -euo pipefail',
-    'echo "/ready"',
-    'while IFS= read -r line; do',
-    '  case "$line" in',
-    '    \\|request\\|*)',
-    '      payload="$' + '{line#\\|request\\|}"',
-    '      if [[ -z "$payload" || "$payload" == "null" || ' +
-      '"$payload" == *\'"wait":true\'* || "$payload" == *\'"wait": true\'* ]]; then',
-    '        continue',
-    '      fi',
+    `'${quotedBin}' | {`,
+    '  first=1',
+    '  while IFS= read -r out; do',
+    '    if [[ "$first" -eq 1 ]]; then',
+    '      first=0',
+    '    else',
     `      sleep ${delaySeconds}`,
-    '      if [[ "$payload" == *\'"teamPreview":true\'* || ' +
-      '"$payload" == *\'"teamPreview": true\'* ]]; then',
-    '        if [[ "$payload" == *\'"maxChosenTeamSize":4\'* || ' +
-      '"$payload" == *\'"maxChosenTeamSize": 4\'* ]]; then',
-    '          echo "/team 1234"',
-    '        else',
-    '          echo "/team 123456"',
-    '        fi',
-    '      else',
-    '        echo "default"',
-    '      fi',
-    '      ;;',
-    '  esac',
-    'done',
+    '    fi',
+    '    printf "%s\\n" "$out"',
+    '  done',
+    '}',
     '',
   ].join('\n');
   fs.writeFileSync(wrapperPath, script, {mode: 0o755});

@@ -2726,7 +2726,7 @@ export function register(app: polka.Polka, options: Options) {
 
   const handleBattles = (req: http.IncomingMessage, res: http.ServerResponse, asJson: boolean) => {
     const nowSec = getNowSec();
-    const liveDoc = arenaHandle.getLiveDocument(nowSec);
+    const liveDoc = arenaHandle.getLiveDocument();
     if (asJson) {
       sendWithEtag(req, res, {
         body: `${JSON.stringify(liveDoc, undefined, 2)}\n`,

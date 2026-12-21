@@ -422,7 +422,7 @@ export function normalizeCanonicalPacked(rawTeam: string, format: string): strin
   return trimmed;
 }
 
-function canonicalDedupeKey(canonicalPacked: string, format: string): string {
+export function canonicalDedupeKey(canonicalPacked: string, format: string): string {
   try {
     const cleanFormat = toID(format);
     const dex = teams.getDex(cleanFormat);
@@ -936,7 +936,7 @@ function unwrapValidatedTeam(
   return check.packed;
 }
 
-function toUniquenessEntry(
+export function toUniquenessEntry(
   dex: ModdedDex,
   sets: Partial<PokemonSet>[],
   id: string,

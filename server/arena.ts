@@ -1274,12 +1274,12 @@ export function register(app: polka.Polka, options: Options): Handle {
     res.end(payload);
   };
 
-  const getLiveDocument = (nowSeconds?: number): LiveDocument => {
+  const getLiveDocument = (): LiveDocument => {
     const countsBySlot = db.getMatchCountsBySlot();
     const recentMatches = enrichMatchViews(
       publicDir, db, db.getRecentMatches(RECENT_MATCHES_LIMIT)
     );
-    const updatedAt = liveUpdatedAt ?? recentMatches[0]?.completedAt ?? nowSeconds ?? 0;
+    const updatedAt = liveUpdatedAt ?? recentMatches[0]?.completedAt ?? 0;
     return {
       ...buildLiveEventPayload(updatedAt),
       pageSize: RECENT_MATCHES_LIMIT,

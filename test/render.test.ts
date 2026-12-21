@@ -4089,7 +4089,11 @@ describe('JSON route parity & retired pool archives', () => {
         'pikachu.png'
       );
       fs.mkdirSync(path.dirname(spriteFile), {recursive: true});
-      const expected = shots.encodePng({width: 4, height: 4, data: Buffer.alloc(4 * 4 * 4, 255)});
+      const expected = await shots.encodePng({
+        width: 4,
+        height: 4,
+        data: Buffer.alloc(4 * 4 * 4, 255),
+      });
       fs.writeFileSync(spriteFile, expected);
 
       const hit = await shots.fetchExternalAsset(
@@ -4200,17 +4204,17 @@ describe('JSON route parity & retired pool archives', () => {
     expect([image.data[0], image.data[1], image.data[2], image.data[3]]).toEqual([255, 0, 0, 255]);
   });
 
-  const createModifiedShotPair = (prefix: string) => {
+  const createModifiedShotPair = async (prefix: string) => {
     const beforeDir = path.join(tmpDir, `${prefix}-before`);
     const afterDir = path.join(tmpDir, `${prefix}-after`);
     const diffDir = path.join(tmpDir, `${prefix}-diff`);
     fs.mkdirSync(path.join(beforeDir, 'small', 'light'), {recursive: true});
     fs.mkdirSync(path.join(afterDir, 'small', 'light'), {recursive: true});
 
-    const imgA = shots.encodePng({width: 2, height: 2, data: Buffer.alloc(16, 120)});
+    const imgA = await shots.encodePng({width: 2, height: 2, data: Buffer.alloc(16, 120)});
     const dataB = Buffer.alloc(16, 120);
     dataB[0] = 250;
-    const imgB = shots.encodePng({width: 2, height: 2, data: dataB});
+    const imgB = await shots.encodePng({width: 2, height: 2, data: dataB});
 
     fs.writeFileSync(path.join(beforeDir, 'small', 'light', 'home.png'), imgA);
     fs.writeFileSync(path.join(afterDir, 'small', 'light', 'home.png'), imgB);
@@ -4218,7 +4222,7 @@ describe('JSON route parity & retired pool archives', () => {
   };
 
   test('compareShots returns structured pixel-diff metadata for modified images', async () => {
-    const {beforeDir, afterDir, diffDir} = createModifiedShotPair('shots-meta');
+    const {beforeDir, afterDir, diffDir} = await createModifiedShotPair('shots-meta');
     const res = await shots.compareShots(beforeDir, afterDir, diffDir, 0);
     expect(res.same).toBe(false);
     expect(res.changes).toHaveLength(1);
@@ -4231,7 +4235,7 @@ describe('JSON route parity & retired pool archives', () => {
   });
 
   test('compareShots writes diff PNGs without emitting index.html inside diffDir', async () => {
-    const {beforeDir, afterDir, diffDir} = createModifiedShotPair('shots-files');
+    const {beforeDir, afterDir, diffDir} = await createModifiedShotPair('shots-files');
     await shots.compareShots(beforeDir, afterDir, diffDir, 0);
     expect(fs.existsSync(path.join(diffDir, 'small', 'light', 'home.png'))).toBe(true);
     expect(fs.existsSync(path.join(diffDir, 'index.html'))).toBe(false);
@@ -4263,7 +4267,10 @@ describe('JSON route parity & retired pool archives', () => {
 
     const baseRaw = Buffer.alloc(width * height * 4, 120);
     for (let i = 3; i < baseRaw.length; i += 4) baseRaw[i] = 255;
-    fs.writeFileSync(path.join(beforeDir, slot), shots.encodePng({width, height, data: baseRaw}));
+    fs.writeFileSync(
+      path.join(beforeDir, slot),
+      await shots.encodePng({width, height, data: baseRaw})
+    );
     fs.writeFileSync(
       path.join(beforeDir, 'regions.json'),
       JSON.stringify({[slot]: [viewerRect]})
@@ -4275,7 +4282,10 @@ describe('JSON route parity & retired pool archives', () => {
     setPixel(spriteRaw, 3, 3, [250, 20, 20, 255]);
     setPixel(spriteRaw, 4, 3, [250, 20, 20, 255]);
     setPixel(spriteRaw, 5, 3, [250, 20, 20, 255]);
-    fs.writeFileSync(path.join(afterDir, slot), shots.encodePng({width, height, data: spriteRaw}));
+    fs.writeFileSync(
+      path.join(afterDir, slot),
+      await shots.encodePng({width, height, data: spriteRaw})
+    );
     fs.writeFileSync(
       path.join(afterDir, 'regions.json'),
       JSON.stringify({[slot]: [viewerRect]})
@@ -4288,14 +4298,20 @@ describe('JSON route parity & retired pool archives', () => {
     // 2. A single 1px change outside the viewer rect still fails strictly without viewer noise.
     const outsideRaw = Buffer.from(spriteRaw);
     setPixel(outsideRaw, 0, 0, [10, 10, 10, 255]);
-    fs.writeFileSync(path.join(afterDir, slot), shots.encodePng({width, height, data: outsideRaw}));
+    fs.writeFileSync(
+      path.join(afterDir, slot),
+      await shots.encodePng({width, height, data: outsideRaw})
+    );
 
     const outRes = await shots.compareShots(beforeDir, afterDir, diffDir, 0);
     expect(outRes.same).toBe(false);
     expect(outRes.changes[0]).toMatchObject({name: slot, pixels: 1});
 
     // 3. Viewer rect geometry shift (e.g. layout pushed viewer down by 4px) fails strictly.
-    fs.writeFileSync(path.join(afterDir, slot), shots.encodePng({width, height, data: spriteRaw}));
+    fs.writeFileSync(
+      path.join(afterDir, slot),
+      await shots.encodePng({width, height, data: spriteRaw})
+    );
     fs.writeFileSync(
       path.join(afterDir, 'regions.json'),
       JSON.stringify({[slot]: [{...viewerRect, y: viewerRect.y + 4}]})
@@ -4311,7 +4327,10 @@ describe('JSON route parity & retired pool archives', () => {
         setPixel(brokenRaw, x, y, [255, 255, 255, 255]);
       }
     }
-    fs.writeFileSync(path.join(afterDir, slot), shots.encodePng({width, height, data: brokenRaw}));
+    fs.writeFileSync(
+      path.join(afterDir, slot),
+      await shots.encodePng({width, height, data: brokenRaw})
+    );
     fs.writeFileSync(
       path.join(afterDir, 'regions.json'),
       JSON.stringify({[slot]: [viewerRect]})

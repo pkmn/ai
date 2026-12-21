@@ -2,8 +2,10 @@ require('source-map-support').install();
 
 import {spawn} from 'child_process';
 import * as fs from 'fs';
+import {createRequire} from 'module';
 import * as path from 'path';
 import * as readline from 'readline';
+import {parseArgs as parseNodeArgs} from 'util';
 import {Worker, isMainThread, parentPort, workerData} from 'worker_threads';
 
 import {Dex, ID, ModdedDex, toID} from '@pkmn/dex';
@@ -14,6 +16,7 @@ import {
 } from '@pkmn/stats';
 import stringify from 'json-stringify-pretty-compact';
 
+import {LADDERS_FILE, SIM_VERSION, parseLaddersYaml} from '../db/ladders';
 import * as serverTeams from '../server/teams';
 import {root} from '../static/util';
 import * as teams from '../teams';
@@ -144,22 +147,68 @@ interface SidecarRecord {
   t2: Array<Partial<PokemonSet>>;
 }
 
+const CLI_OPTIONS: Record<string, {type: 'string'}> = {
+  format: {type: 'string'},
+  archive: {type: 'string'},
+  out: {type: 'string'},
+  workers: {type: 'string'},
+  batch: {type: 'string'},
+  'public-dir': {type: 'string'},
+  version: {type: 'string'},
+  'pilot-min-games': {type: 'string'},
+  'pilot-max-rprd': {type: 'string'},
+  'pilot-elo': {type: 'string'},
+  'pilot-gxe': {type: 'string'},
+  'game-elo-floor': {type: 'string'},
+  'opp-elo-floor': {type: 'string'},
+  'min-games': {type: 'string'},
+  'min-wins': {type: 'string'},
+  'max-per-pilot': {type: 'string'},
+  distance: {type: 'string'},
+  'prior-k': {type: 'string'},
+  'min-tpr': {type: 'string'},
+  'min-last-ts': {type: 'string'},
+};
+
 function parseArgs(argv: string[]): {cmd: string; flags: Map<string, string>} {
-  const cmd = argv[0] || '';
+  const {values, positionals} = parseNodeArgs({
+    args: argv,
+    options: CLI_OPTIONS,
+    allowPositionals: true,
+    strict: true,
+  });
   const flags = new Map<string, string>();
-  for (let i = 1; i < argv.length; i++) {
-    const arg = argv[i];
-    if (!arg.startsWith('--')) continue;
-    const eq = arg.indexOf('=');
-    if (eq !== -1) {
-      flags.set(arg.slice(2, eq), arg.slice(eq + 1));
-    } else if (i + 1 < argv.length && !argv[i + 1].startsWith('--')) {
-      flags.set(arg.slice(2), argv[++i]);
-    } else {
-      flags.set(arg.slice(2), 'true');
+  for (const [k, v] of Object.entries(values)) {
+    if (typeof v === 'string') flags.set(k, v);
+  }
+  return {cmd: positionals[0] || '', flags};
+}
+
+function resolveSimValidator(format: ID, explicitVersion?: string): sim.TeamValidator {
+  let version = explicitVersion?.trim();
+  if (!version && fs.existsSync(LADDERS_FILE)) {
+    const ladders = parseLaddersYaml(fs.readFileSync(LADDERS_FILE, 'utf8'));
+    const match = ladders.find(l => toID(l.format) === format);
+    if (match?.version) version = match.version;
+  }
+  if (version) {
+    const versionDir = root('sim', version);
+    const versionSimPkg = path.join(versionDir, 'node_modules', '@pkmn', 'sim', 'package.json');
+    if (fs.existsSync(versionSimPkg)) {
+      const anchor = fs.existsSync(path.join(versionDir, 'package.json'))
+        ? path.join(versionDir, 'package.json')
+        : versionSimPkg;
+      const simMod = createRequire(anchor)('@pkmn/sim') as typeof sim;
+      return new simMod.TeamValidator(format);
+    }
+    if (version !== SIM_VERSION) {
+      throw new Error(
+        `Pinned @pkmn/sim version "${version}" for ${format} not installed in ${versionDir}; ` +
+        'run `npm run pkmn -- ensure-sims` first.'
+      );
     }
   }
-  return {cmd, flags};
+  return new sim.TeamValidator(format);
 }
 
 function numFlag(flags: Map<string, string>, key: string, fallback: number): number {
@@ -592,8 +641,21 @@ async function runPass1(flags: Map<string, string>) {
   });
 
   await new Promise<void>((resolve, reject) => {
-    zstdReader.on('error', reject);
-    zstdReader.stdout.on('end', () => {
+    let stdoutEnded = false;
+    let exited = false;
+    let exitCode: number | null = null;
+    let exitSignal: NodeJS.Signals | null = null;
+    const maybeDone = () => {
+      if (!stdoutEnded || !exited) return;
+      if (exitCode !== 0) {
+        reject(
+          new Error(
+            `zstdcat failed for ${archive} ` +
+            `(code=${String(exitCode)}, signal=${String(exitSignal)})`
+          )
+        );
+        return;
+      }
       if (currentBatch.length > 0) {
         dispatchBatch(currentBatch);
         currentBatch = [];
@@ -601,6 +663,17 @@ async function runPass1(flags: Map<string, string>) {
       readerDone = true;
       checkFinished();
       resolve();
+    };
+    zstdReader.on('error', reject);
+    zstdReader.on('close', (code, signal) => {
+      exited = true;
+      exitCode = code;
+      exitSignal = signal;
+      maybeDone();
+    });
+    zstdReader.stdout.on('end', () => {
+      stdoutEnded = true;
+      maybeDone();
     });
   });
 
@@ -798,32 +871,19 @@ interface PublicEntry {
 }
 
 function makeUniquenessSets(
+  format: ID,
   dex: ModdedDex,
   canonicalSets: Array<Partial<PokemonSet>>,
+  canonicalPacked: string,
   defaultLevel: number,
 ): {sets: Array<Partial<PokemonSet>>; speciesSet: Set<string>; dedupeKey: string} {
-  const uniq = structuredClone(canonicalSets);
-  for (const s of uniq) {
-    const cid = teams.canonSpecies(dex, s.species);
-    s.species = cid;
-    s.shiny = undefined;
-    s.gender = undefined;
-    if (defaultLevel === 50 && (s.level ?? defaultLevel) > defaultLevel) {
-      s.level = defaultLevel;
-    }
-  }
-  const speciesSet = new Set(uniq.map(s => String(s.species ?? '')));
-  // Build deterministic dedupe key using display species names stripped of cosmetic info
-  const keySets = structuredClone(uniq);
-  for (const s of keySets) {
-    const sp = dex.species.get(String(s.species ?? ''));
-    if (sp.exists) s.species = sp.name;
-  }
-  const dedupeKey = new Team(Team.canonicalize(keySets, dex), dex).pack();
-  return {sets: uniq, speciesSet, dedupeKey};
+  const entry = serverTeams.toUniquenessEntry(dex, canonicalSets, '', defaultLevel);
+  const dedupeKey = serverTeams.canonicalDedupeKey(canonicalPacked, format);
+  return {sets: entry.sets, speciesSet: entry.speciesSet, dedupeKey};
 }
 
 function validateAndCanonicalizeRaw(
+  format: ID,
   dex: ModdedDex,
   validator: sim.TeamValidator,
   rawTeam: Array<Partial<PokemonSet>>,
@@ -844,7 +904,13 @@ function validateAndCanonicalizeRaw(
   const canonicalSets = Team.canonicalize(cloned, dex);
   if (canonicalSets.length !== 6) return undefined;
   const canonicalPacked = new Team(canonicalSets, dex).pack();
-  const {sets, speciesSet, dedupeKey} = makeUniquenessSets(dex, canonicalSets, defaultLevel);
+  const {sets, speciesSet, dedupeKey} = makeUniquenessSets(
+    format,
+    dex,
+    canonicalSets,
+    canonicalPacked,
+    defaultLevel
+  );
   return {canonicalPacked, dedupeKey, sets, speciesSet};
 }
 
@@ -908,7 +974,13 @@ function loadPublicSamplePool(
     legalFiles++;
     const canon = Team.canonicalize(cloned, dex);
     const canonicalPacked = new Team(canon, dex).pack();
-    const {sets, speciesSet} = makeUniquenessSets(dex, canon, defaultLevel);
+    const {sets, speciesSet} = makeUniquenessSets(
+      format,
+      dex,
+      canon,
+      canonicalPacked,
+      defaultLevel
+    );
     entries.push({id: f, canonicalPacked, sets, speciesSet});
   }
   return {entries, totalFiles: files.length, legalFiles};
@@ -937,7 +1009,7 @@ function computeTprAndScore(
 async function runPass2(flags: Map<string, string>) {
   const format = toID(flags.get('format'));
   const outDir = flags.get('out');
-  const publicDir = flags.get('public-dir') || root('teams', 'teams');
+  const publicDir = flags.get('public-dir') || serverTeams.SAMPLES_DIR;
 
   const defaults = FORMAT_DEFAULTS[format];
   if (!defaults) {
@@ -956,7 +1028,7 @@ async function runPass2(flags: Map<string, string>) {
   const pass1 = JSON.parse(fs.readFileSync(pilotsPath, 'utf8')) as Pass1PilotsFile;
   const dex = teams.getDex(format);
   const defaultLevel = teams.defaultLevelForFormat(format);
-  const validator = new sim.TeamValidator(format);
+  const validator = resolveSimValidator(format, flags.get('version'));
 
   // Empirical defaults tuned per format from Pass 1 distributions, all overridable via CLI flags.
   const minPilotGames = numFlag(flags, 'pilot-min-games', 15);
@@ -1010,6 +1082,21 @@ async function runPass2(flags: Map<string, string>) {
   let illegalSides = 0;
 
   const reader = spawn('zstdcat', [sidecarPath], {stdio: ['ignore', 'pipe', 'inherit']});
+  const readerExit = new Promise<void>((resolve, reject) => {
+    reader.on('error', reject);
+    reader.on('close', (code, signal) => {
+      if (code === 0) {
+        resolve();
+      } else {
+        reject(
+          new Error(
+            `zstdcat failed for ${sidecarPath} ` +
+            `(code=${String(code)}, signal=${String(signal)})`
+          )
+        );
+      }
+    });
+  });
   const rl = readline.createInterface({input: reader.stdout, crlfDelay: Infinity});
 
   for await (const line of rl) {
@@ -1052,7 +1139,13 @@ async function runPass2(flags: Map<string, string>) {
       const rawKey = JSON.stringify(side.team);
       let validated = validationCache.get(rawKey);
       if (validated === undefined) {
-        validated = validateAndCanonicalizeRaw(dex, validator, side.team, defaultLevel) ?? false;
+        validated = validateAndCanonicalizeRaw(
+          format,
+          dex,
+          validator,
+          side.team,
+          defaultLevel
+        ) ?? false;
         if (validationCache.size < 250_000) validationCache.set(rawKey, validated);
       }
       if (!validated) {
@@ -1106,6 +1199,8 @@ async function runPass2(flags: Map<string, string>) {
       );
     }
   }
+
+  await readerExit;
 
   console.log(
     `[pass2:${format}] Sidecar=${sidecarRead.toLocaleString()} | ` +

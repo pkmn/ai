@@ -10,10 +10,12 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as readline from 'readline';
+import {parseArgs as parseNodeArgs} from 'util';
 import * as zlib from 'zlib';
 
 import * as champions from '@pkmn/mods/champions';
 import * as sim from '@pkmn/sim';
+import sharp from 'sharp';
 import * as yaml from 'yaml';
 
 import * as db from '../db';
@@ -276,36 +278,7 @@ const ZERO_ERROR_PNG_BASE64 = [
   'MDgYgLG51jOAwXkADA4GYGyu9bwL8P9Ro+bQ6QHyLQAAAABJRU5ErkJggg==',
 ].join('');
 
-const CRC32_TABLE = (() => {
-  const table = new Uint32Array(256);
-  for (let n = 0; n < 256; n++) {
-    let c = n;
-    for (let k = 0; k < 8; k++) {
-      c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
-    }
-    table[n] = c >>> 0;
-  }
-  return table;
-})();
-
-function crc32(buf: Buffer): number {
-  let c = 0xffffffff;
-  for (const byte of buf) {
-    c = CRC32_TABLE[(c ^ byte) & 0xff] ^ (c >>> 8);
-  }
-  return (c ^ 0xffffffff) >>> 0;
-}
-
-function pngChunk(type: string, data: Buffer): Buffer {
-  const len = Buffer.alloc(4);
-  len.writeUInt32BE(data.length, 0);
-  const tag = Buffer.from(type, 'ascii');
-  const crc = Buffer.alloc(4);
-  crc.writeUInt32BE(crc32(Buffer.concat([tag, data])), 0);
-  return Buffer.concat([len, tag, data, crc]);
-}
-
-function generateAvatarPng(slug: string): Buffer {
+async function generateAvatarPng(slug: string): Promise<Buffer> {
   if (slug === '0-error') {
     return Buffer.from(ZERO_ERROR_PNG_BASE64, 'base64');
   }
@@ -316,10 +289,8 @@ function generateAvatarPng(slug: string): Buffer {
   const fg = [80 + (hash & 0x9f), 80 + ((hash >>> 8) & 0x9f), 80 + ((hash >>> 16) & 0x9f)];
   const bg = [24, 28, 36];
   const size = 32;
-  const raw = Buffer.alloc(size * (1 + size * 4));
+  const rgba = Buffer.alloc(size * size * 4);
   for (let y = 0; y < size; y++) {
-    const rowOff = y * (1 + size * 4);
-    raw[rowOff] = 0;
     const gy = Math.floor(y / 4);
     for (let x = 0; x < size; x++) {
       const gx = Math.floor(x / 4);
@@ -327,25 +298,14 @@ function generateAvatarPng(slug: string): Buffer {
       const bitIdx = (gy * 4 + mirrorX) % 31;
       const on = gy > 0 && gy < 7 && mirrorX > 0 && ((hash >>> bitIdx) & 1) === 1;
       const col = on ? fg : bg;
-      const px = rowOff + 1 + x * 4;
-      raw[px] = col[0];
-      raw[px + 1] = col[1];
-      raw[px + 2] = col[2];
-      raw[px + 3] = 255;
+      const px = (y * size + x) * 4;
+      rgba[px] = col[0];
+      rgba[px + 1] = col[1];
+      rgba[px + 2] = col[2];
+      rgba[px + 3] = 255;
     }
   }
-  const ihdr = Buffer.alloc(13);
-  ihdr.writeUInt32BE(size, 0);
-  ihdr.writeUInt32BE(size, 4);
-  ihdr[8] = 8;
-  ihdr[9] = 6;
-  const sig = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
-  return Buffer.concat([
-    sig,
-    pngChunk('IHDR', ihdr),
-    pngChunk('IDAT', zlib.deflateSync(raw)),
-    pngChunk('IEND', Buffer.alloc(0)),
-  ]);
+  return sharp(rgba, {raw: {width: size, height: size, channels: 4}}).png().toBuffer();
 }
 
 function sha256OfTag(tag: string): string {
@@ -1980,13 +1940,13 @@ export class Runner {
     if (logoFlag === 'auto') {
       logo = `${slug}.png`;
       fs.mkdirSync(this.avatarsDir, {recursive: true});
-      fs.writeFileSync(path.join(this.avatarsDir, logo), generateAvatarPng(slug));
+      fs.writeFileSync(path.join(this.avatarsDir, logo), await generateAvatarPng(slug));
     } else if (logoFlag) {
       logo = logoFlag;
       const logoPath = path.join(this.avatarsDir, logo);
       if (!fs.existsSync(logoPath)) {
         fs.mkdirSync(this.avatarsDir, {recursive: true});
-        fs.writeFileSync(logoPath, generateAvatarPng(slug));
+        fs.writeFileSync(logoPath, await generateAvatarPng(slug));
       }
     }
 
@@ -6364,40 +6324,63 @@ interface GlobalCliFlags {
   remaining: string[];
 }
 
+// Extracts global CLI flags without hijacking subcommand-scoped flags like `wiki --file` or
+// `reset --now`: `-f`/`--file` is only global before the first command token, and `--now` is only
+// global before a command or for `mock seed`.
 function extractGlobalCliFlags(argv: string[]): GlobalCliFlags {
   const out: GlobalCliFlags = {help: false, remaining: []};
+  const globalTokens: string[] = [];
+  let commandToken: string | undefined;
+
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    if (arg === '-f' || arg === '--file') {
-      out.scenarioFile = argv[++i];
-    } else if (arg.startsWith('--file=')) {
-      out.scenarioFile = arg.slice('--file='.length);
-    } else if (arg === '--db') {
-      out.dbPath = argv[++i];
-    } else if (arg.startsWith('--db=')) {
-      out.dbPath = arg.slice('--db='.length);
-    } else if (arg === '--public-dir') {
-      out.publicDir = argv[++i];
-    } else if (arg.startsWith('--public-dir=')) {
-      out.publicDir = arg.slice('--public-dir='.length);
-    } else if (arg === '--server') {
-      out.serverUrl = argv[++i];
-    } else if (arg.startsWith('--server=')) {
-      out.serverUrl = arg.slice('--server='.length);
-    } else if (arg === '--secret') {
-      out.arenaSecret = argv[++i];
-    } else if (arg.startsWith('--secret=')) {
-      out.arenaSecret = arg.slice('--secret='.length);
-    } else if (arg === '--now') {
-      out.now = argv[++i];
-    } else if (arg.startsWith('--now=')) {
-      out.now = arg.slice('--now='.length);
-    } else if (arg === '-h' || (arg === '--help' && out.remaining.length === 0)) {
-      out.help = true;
+    const eq = arg.indexOf('=');
+    const flagName = arg.startsWith('--')
+      ? (eq > 2 ? arg.slice(2, eq) : arg.slice(2))
+      : undefined;
+
+    const isAlwaysGlobalValue =
+      flagName === 'db' || flagName === 'public-dir' || flagName === 'server' ||
+      flagName === 'secret';
+    const isLeadingFile = !commandToken && (arg === '-f' || flagName === 'file');
+    const isGlobalNow = (!commandToken || commandToken === 'seed') && flagName === 'now';
+    const isLeadingHelp = !commandToken && (arg === '-h' || arg === '--help');
+
+    if (isLeadingHelp) {
+      globalTokens.push(arg);
+    } else if (isAlwaysGlobalValue || isLeadingFile || isGlobalNow) {
+      globalTokens.push(arg);
+      if (eq < 0 && i + 1 < argv.length) {
+        globalTokens.push(argv[++i]);
+      }
     } else {
+      if (!commandToken && !arg.startsWith('-')) commandToken = arg;
       out.remaining.push(arg);
     }
   }
+
+  const {values} = parseNodeArgs({
+    args: globalTokens,
+    options: {
+      file: {type: 'string', short: 'f'},
+      db: {type: 'string'},
+      'public-dir': {type: 'string'},
+      server: {type: 'string'},
+      secret: {type: 'string'},
+      now: {type: 'string'},
+      help: {type: 'boolean', short: 'h', default: false},
+    },
+    allowPositionals: false,
+    strict: true,
+  });
+
+  out.scenarioFile = values.file;
+  out.dbPath = values.db;
+  out.publicDir = values['public-dir'];
+  out.serverUrl = values.server;
+  out.arenaSecret = values.secret;
+  out.now = values.now;
+  out.help = values.help;
   return out;
 }
 
@@ -6451,6 +6434,22 @@ export async function run(argv: string[]): Promise<void> {
 
   const database = new db.Database(dbPath, nowOverride !== undefined ? {now: nowOverride} : {});
   try {
+    if (isSeedAlias && !globalFlags.serverUrl) {
+      await seed({
+        db: database,
+        mockDir: useMockDir ? mockRoot : undefined,
+        staticDir,
+        avatarsDir,
+        publicDir,
+        wikiDir,
+        laddersFile,
+        now: nowOverride,
+        render: true,
+      });
+      console.log(`Seeded mock Arena DB at ${dbPath} and rendered pages into ${publicDir}`);
+      return;
+    }
+
     const runner = new Runner({
       db: database,
       mockDir: useMockDir ? mockRoot : undefined,

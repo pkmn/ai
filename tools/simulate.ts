@@ -18,6 +18,7 @@ export interface SimulationOptions {
   initialLadders?: Array<{
     id: string;
     trueElo: Float64Array;
+    anchorIndex?: number;
   }>;
 }
 
@@ -99,11 +100,11 @@ export function computeKendallTau(a: ArrayLike<number>, b: ArrayLike<number>): n
   return totalPairs > 0 ? (concordant - discordant) / totalPairs : 1;
 }
 
-function buildDefaultTrueElos(numLadders: number, agentsPerLadder: number): Array<{
-  id: string;
-  trueElo: Float64Array;
-}> {
-  const ladders: Array<{id: string; trueElo: Float64Array}> = [];
+function buildDefaultTrueElos(
+  numLadders: number,
+  agentsPerLadder: number
+): NonNullable<SimulationOptions['initialLadders']> {
+  const ladders: NonNullable<SimulationOptions['initialLadders']> = [];
   for (let l = 0; l < numLadders; l++) {
     const trueElo = new Float64Array(agentsPerLadder);
     // Index 0 is the 1500 Elo anchor; remaining agents span 1200..1850 with a competitive top pack
@@ -251,7 +252,7 @@ export function runMatchmakingSimulation(options: SimulationOptions = {}): Simul
     const solved = ratings.computeLadderRatings(
       ls.M,
       Array.from(ls.pairMap.values()),
-      {anchorIndex: 0, warmStartTheta: ls.matchState.theta}
+      {anchorIndex: ls.spec.anchorIndex ?? 0, warmStartTheta: ls.matchState.theta}
     );
     ls.matchState.theta.set(solved.theta);
     for (let a = 0; a < ls.M; a++) {
@@ -399,7 +400,7 @@ export function sweepMatchmakingParameters(grid: SweepOptions): SweepSummary[] {
 }
 
 function loadInitialLaddersFromDb(dbPath: string): SimulationOptions['initialLadders'] {
-  const db = new Database(dbPath);
+  const db = new Database(dbPath, {readOnly: true});
   try {
     const ladders = db.getPlayableLadders();
     const out: NonNullable<SimulationOptions['initialLadders']> = [];
@@ -408,9 +409,11 @@ function loadInitialLaddersFromDb(dbPath: string): SimulationOptions['initialLad
         e => e.role === 'champion' || e.role === 'challenger'
       );
       if (entries.length < 2) continue;
+      const anchorIdx = entries.findIndex(e => e.isAnchor);
       out.push({
         id: l.id,
         trueElo: new Float64Array(entries.map(e => e.elo)),
+        anchorIndex: anchorIdx >= 0 ? anchorIdx : 0,
       });
     }
     return out.length > 0 ? out : undefined;

@@ -15,11 +15,12 @@ import * as http from 'http';
 import {DatabaseSync} from 'node:sqlite';
 import * as os from 'os';
 import * as path from 'path';
-import {parseArgs, promisify} from 'util';
+import {parseArgs} from 'util';
 import * as zlib from 'zlib';
 
 import {Browser, BrowserContext, Frame, Page, Request, Route, chromium} from 'playwright-core';
 import polka from 'polka';
+import sharp from 'sharp';
 
 import {Database} from '../db';
 import * as dbMatches from '../db/matches';
@@ -68,8 +69,6 @@ const VIEWPORT_ORDER: readonly ViewportId[] = ['desktop', 'tablet', 'phone', 'sm
 const THEMES = ['light', 'dark'] as const;
 const NETWORK_QUIET_MILLIS = 25;
 const VIEWER_SETTLE_MILLIS = 50;
-const deflateAsync = promisify(zlib.deflate);
-const inflateAsync = promisify(zlib.inflate);
 
 export type SectionId =
   'static' | 'projects' | 'ladders' | 'battles' | 'tournaments' | 'account' | 'wiki';
@@ -378,7 +377,7 @@ function setupRotatedSeasons(
 
 const WIKI_MOCK_IMAGE_URL = 'https://raw.githubusercontent.com/pkmn/ai/main/docs/reg-mc-cores.png';
 
-function buildWikiMockChartPng(): Buffer {
+async function buildWikiMockChartPng(): Promise<Buffer> {
   const width = 320;
   const height = 140;
   const pixels = Buffer.alloc(width * height * 4);
@@ -3839,200 +3838,20 @@ export interface PngImage {
 
 const PNG_SIG = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 
-function pngChunk(type: string, data: Buffer): Buffer {
-  const len = Buffer.alloc(4);
-  len.writeUInt32BE(data.length, 0);
-  const tag = Buffer.from(type, 'ascii');
-  const crc = Buffer.alloc(4);
-  crc.writeUInt32BE(zlib.crc32(data, zlib.crc32(tag)) >>> 0, 0);
-  return Buffer.concat([len, tag, data, crc]);
-}
-
-function buildRawScanlines(image: PngImage): {ihdr: Buffer; raw: Buffer} {
-  const {width, height, data} = image;
-  const rowBytes = width * 4;
-  const raw = Buffer.alloc(height * (1 + rowBytes));
-  for (let y = 0; y < height; y++) {
-    const dstOff = y * (1 + rowBytes);
-    raw[dstOff] = 0;
-    data.copy(raw, dstOff + 1, y * rowBytes, (y + 1) * rowBytes);
-  }
-  const ihdr = Buffer.alloc(13);
-  ihdr.writeUInt32BE(width, 0);
-  ihdr.writeUInt32BE(height, 4);
-  ihdr[8] = 8;
-  ihdr[9] = 6;
-  return {ihdr, raw};
-}
-
-export function encodePng(image: PngImage): Buffer {
-  const {ihdr, raw} = buildRawScanlines(image);
-  return Buffer.concat([
-    PNG_SIG,
-    pngChunk('IHDR', ihdr),
-    pngChunk('IDAT', zlib.deflateSync(raw, {level: 1})),
-    pngChunk('IEND', Buffer.alloc(0)),
-  ]);
-}
-
-async function encodePngAsync(image: PngImage): Promise<Buffer> {
-  const {ihdr, raw} = buildRawScanlines(image);
-  const compressed = await deflateAsync(raw, {level: 1});
-  return Buffer.concat([
-    PNG_SIG,
-    pngChunk('IHDR', ihdr),
-    pngChunk('IDAT', compressed),
-    pngChunk('IEND', Buffer.alloc(0)),
-  ]);
-}
-
-function paethPredictor(a: number, b: number, c: number): number {
-  const p = a + b - c;
-  const pa = Math.abs(p - a);
-  const pb = Math.abs(p - b);
-  const pc = Math.abs(p - c);
-  if (pa <= pb && pa <= pc) return a;
-  if (pb <= pc) return b;
-  return c;
-}
-
-interface ParsedPngChunks {
-  width: number;
-  height: number;
-  colorType: number;
-  palette?: Buffer;
-  trns?: Buffer;
-  idat: Buffer;
-}
-
-function parsePngChunks(buf: Buffer): ParsedPngChunks {
-  if (buf.length < 8 || !buf.subarray(0, 8).equals(PNG_SIG)) {
-    throw new Error('Invalid PNG signature');
-  }
-  let width = 0;
-  let height = 0;
-  let colorType = 6;
-  let palette: Buffer | undefined;
-  let trns: Buffer | undefined;
-  const idatParts: Buffer[] = [];
-  let offset = 8;
-
-  while (offset + 8 <= buf.length) {
-    const length = buf.readUInt32BE(offset);
-    const type = buf.toString('ascii', offset + 4, offset + 8);
-    const chunk = buf.subarray(offset + 8, offset + 8 + length);
-    offset += 12 + length;
-    if (type === 'IHDR') {
-      width = chunk.readUInt32BE(0);
-      height = chunk.readUInt32BE(4);
-      colorType = chunk[9];
-    } else if (type === 'PLTE') {
-      palette = chunk;
-    } else if (type === 'tRNS') {
-      trns = chunk;
-    } else if (type === 'IDAT') {
-      idatParts.push(chunk);
-    } else if (type === 'IEND') {
-      break;
-    }
-  }
-
-  return {
-    width,
-    height,
-    colorType,
-    palette,
-    trns,
-    idat: idatParts.length === 1 ? idatParts[0] : Buffer.concat(idatParts),
-  };
-}
-
-function unfilterPng(parsed: ParsedPngChunks, inflated: Buffer): PngImage {
-  const {width, height, colorType, palette, trns} = parsed;
-  const bpp = colorType === 6 ? 4 : colorType === 2 ? 3 : colorType === 4 ? 2 : 1;
-  const rowBytes = width * bpp;
-  const stride = 1 + rowBytes;
-  const unfiltered = Buffer.alloc(height * rowBytes);
-
-  for (let y = 0; y < height; y++) {
-    const filter = inflated[y * stride];
-    const srcOff = y * stride + 1;
-    const dstOff = y * rowBytes;
-    const prevOff = (y - 1) * rowBytes;
-    if (filter === 0) {
-      inflated.copy(unfiltered, dstOff, srcOff, srcOff + rowBytes);
-    } else if (filter === 1) {
-      for (let i = 0; i < bpp; i++) {
-        unfiltered[dstOff + i] = inflated[srcOff + i];
-      }
-      for (let i = bpp; i < rowBytes; i++) {
-        unfiltered[dstOff + i] = (inflated[srcOff + i] + unfiltered[dstOff + i - bpp]) & 0xff;
-      }
-    } else if (filter === 2) {
-      if (y === 0) {
-        inflated.copy(unfiltered, dstOff, srcOff, srcOff + rowBytes);
-      } else {
-        for (let i = 0; i < rowBytes; i++) {
-          unfiltered[dstOff + i] = (inflated[srcOff + i] + unfiltered[prevOff + i]) & 0xff;
-        }
-      }
-    } else if (filter === 3) {
-      for (let i = 0; i < rowBytes; i++) {
-        const left = i >= bpp ? unfiltered[dstOff + i - bpp] : 0;
-        const up = y > 0 ? unfiltered[prevOff + i] : 0;
-        unfiltered[dstOff + i] = (inflated[srcOff + i] + ((left + up) >>> 1)) & 0xff;
-      }
-    } else if (filter === 4) {
-      for (let i = 0; i < rowBytes; i++) {
-        const left = i >= bpp ? unfiltered[dstOff + i - bpp] : 0;
-        const up = y > 0 ? unfiltered[prevOff + i] : 0;
-        const upLeft = y > 0 && i >= bpp ? unfiltered[prevOff + i - bpp] : 0;
-        unfiltered[dstOff + i] = (inflated[srcOff + i] + paethPredictor(left, up, upLeft)) & 0xff;
-      }
-    } else {
-      throw new Error(`Unsupported PNG filter type: ${filter}`);
-    }
-  }
-
-  if (colorType === 6) {
-    return {width, height, data: unfiltered};
-  }
-  const rgba = Buffer.alloc(width * height * 4);
-  const pixels = width * height;
-  for (let p = 0; p < pixels; p++) {
-    const dst = p * 4;
-    if (colorType === 2) {
-      const src = p * 3;
-      rgba[dst] = unfiltered[src];
-      rgba[dst + 1] = unfiltered[src + 1];
-      rgba[dst + 2] = unfiltered[src + 2];
-      rgba[dst + 3] = 255;
-    } else if (colorType === 4) {
-      const src = p * 2;
-      rgba[dst] = unfiltered[src];
-      rgba[dst + 1] = unfiltered[src];
-      rgba[dst + 2] = unfiltered[src];
-      rgba[dst + 3] = unfiltered[src + 1];
-    } else if (colorType === 3 && palette) {
-      const idx = unfiltered[p];
-      rgba[dst] = palette[idx * 3] ?? 0;
-      rgba[dst + 1] = palette[idx * 3 + 1] ?? 0;
-      rgba[dst + 2] = palette[idx * 3 + 2] ?? 0;
-      rgba[dst + 3] = trns && idx < trns.length ? trns[idx] : 255;
-    } else {
-      const gray = unfiltered[p];
-      rgba[dst] = gray;
-      rgba[dst + 1] = gray;
-      rgba[dst + 2] = gray;
-      rgba[dst + 3] = 255;
-    }
-  }
-  return {width, height, data: rgba};
+export async function encodePng(image: PngImage): Promise<Buffer> {
+  return sharp(image.data, {
+    raw: {width: image.width, height: image.height, channels: 4},
+  })
+    .png({compressionLevel: 1})
+    .toBuffer();
 }
 
 async function decodePngAsync(buf: Buffer): Promise<PngImage> {
-  const parsed = parsePngChunks(buf);
-  return unfilterPng(parsed, await inflateAsync(parsed.idat));
+  const {data, info} = await sharp(buf)
+    .ensureAlpha()
+    .raw()
+    .toBuffer({resolveWithObject: true});
+  return {width: info.width, height: info.height, data};
 }
 
 const EXTERNAL_HOSTS = new Set(['www.smogon.com', 'play.pokemonshowdown.com', 'github.com']);
@@ -4552,7 +4371,7 @@ export async function compareShots(
     const sizeNote = resized ? `, ${a.width}×${a.height} → ${b.width}×${b.height}` : '';
     const diffPath = path.join(diffDir, name);
     await fsp.mkdir(path.dirname(diffPath), {recursive: true});
-    await fsp.writeFile(diffPath, await encodePngAsync(image));
+    await fsp.writeFile(diffPath, await encodePng(image));
     results[idx] = {
       name,
       note: `${count} px (${pct}%)${sizeNote}`,
@@ -4676,7 +4495,7 @@ export function renderGalleryHtml(
 async function serveExternal(route: Route, forceOffline: boolean): Promise<void> {
   const url = new URL(route.request().url());
   if (url.href === WIKI_MOCK_IMAGE_URL) {
-    cachedWikiMockChartPng ??= buildWikiMockChartPng();
+    cachedWikiMockChartPng ??= await buildWikiMockChartPng();
     await route.fulfill({
       status: 200,
       contentType: 'image/png',
@@ -4973,7 +4792,7 @@ async function compositeFrameOverlays(
     }
     rects.push({x: dstX, y: dstY, width: maxCols, height: maxRows});
   }
-  return {png: await encodePngAsync(base), rects};
+  return {png: await encodePng(base), rects};
 }
 
 async function shootWithWorker(

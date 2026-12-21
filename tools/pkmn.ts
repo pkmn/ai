@@ -7,6 +7,7 @@ require('source-map-support').install();
 import {execFileSync} from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
+import {parseArgs as parseNodeArgs} from 'util';
 
 import * as db from '../db';
 import * as arena from '../server/arena';
@@ -144,27 +145,47 @@ function assertAllowedFlags(cmd: string, flags: ReadonlyMap<string, string>) {
 }
 const TOURNAMENT_ID_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
 
+const OPTION_SPECS: Record<string, {type: 'boolean' | 'string'}> = (() => {
+  const specs: Record<string, {type: 'boolean' | 'string'}> = {};
+  for (const name of BOOLEAN_FLAGS) specs[name] = {type: 'boolean'};
+  for (const allowed of Object.values(ALLOWED_FLAGS_BY_CMD)) {
+    for (const name of allowed) {
+      if (!(name in specs)) specs[name] = {type: 'string'};
+    }
+  }
+  return specs;
+})();
+
 export function parseArgs(argv: string[]): {positional: string[]; flags: Map<string, string>} {
+  const parsed = parseNodeArgs({
+    args: argv,
+    options: OPTION_SPECS,
+    allowPositionals: true,
+    strict: false,
+    tokens: true,
+  });
   const positional: string[] = [];
   const flags = new Map<string, string>();
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i];
-    if (arg.startsWith('--')) {
-      const eq = arg.indexOf('=');
-      if (eq > 2) {
-        flags.set(arg.slice(2, eq), arg.slice(eq + 1));
-      } else {
-        const key = arg.slice(2);
-        const next = argv[i + 1];
-        if (BOOLEAN_FLAGS.has(key) || next === undefined || next.startsWith('--')) {
-          flags.set(key, 'true');
-        } else {
-          flags.set(key, next);
-          i++;
-        }
+  for (const token of parsed.tokens) {
+    if (token.kind === 'positional') {
+      positional.push(token.value);
+    } else if (token.kind === 'option') {
+      if (/^-\d/.test(token.rawName)) {
+        positional.push(token.rawName);
+        continue;
       }
-    } else {
-      positional.push(arg);
+      if (!token.rawName.startsWith('--') || !(token.name in OPTION_SPECS)) {
+        throw new Error(`Unknown flag "${token.rawName}"`);
+      }
+      const spec = OPTION_SPECS[token.name];
+      if (spec.type === 'boolean') {
+        flags.set(token.name, 'true');
+      } else {
+        if (typeof token.value !== 'string') {
+          throw new Error(`Missing value for ${token.rawName}`);
+        }
+        flags.set(token.name, token.value);
+      }
     }
   }
   return {positional, flags};
@@ -239,7 +260,7 @@ export async function runPkmnCli(argv: string[], options: Options = {}): Promise
       } else if (options.db) {
         resolvedId = options.db.getDeveloperByGitHub(githubLogin)?.githubId ?? 0;
       } else if (fs.existsSync(db.DB_PATH)) {
-        const tempDb = new db.Database(db.DB_PATH);
+        const tempDb = new db.Database(db.DB_PATH, {readOnly: true});
         try {
           resolvedId = tempDb.getDeveloperByGitHub(githubLogin)?.githubId ?? 0;
         } finally {
@@ -341,7 +362,10 @@ export async function runPkmnCli(argv: string[], options: Options = {}): Promise
     }
     let detail = flags.get('detail');
     const detailFile = flags.get('detail-file');
-    if (detailFile && fs.existsSync(detailFile)) {
+    if (detailFile !== undefined) {
+      if (!fs.existsSync(detailFile)) {
+        throw new Error(`--detail-file not found: ${detailFile}`);
+      }
       const raw = fs.readFileSync(detailFile, 'utf8').trim();
       if (raw) {
         detail = raw.length > 4096 ? raw.slice(-4096) : raw;
@@ -399,7 +423,7 @@ export async function runPkmnCli(argv: string[], options: Options = {}): Promise
     }
     const dryRun = flags.has('dry-run');
     const channel = flags.get('channel');
-    if (flags.has('channel') && (!channel || channel === 'true')) {
+    if (flags.has('channel') && !channel) {
       throw new Error('--channel requires a Discord channel ID');
     }
     if (dryRun && channel) {
@@ -530,6 +554,42 @@ export async function runPkmnCli(argv: string[], options: Options = {}): Promise
     }
   };
 
+  const resolveLadderArg = (raw: string): db.LadderRow => {
+    const clean = raw.trim();
+    let target = database.getLadder(clean);
+    if (!target) {
+      const lower = clean.toLowerCase();
+      const bySlot = database
+        .getPlayableLadders()
+        .filter(l => l.slot.toLowerCase() === lower);
+      if (bySlot.length === 1) {
+        target = bySlot[0];
+      } else if (bySlot.length > 1) {
+        throw new Error(
+          `Ambiguous slot "${raw}" (${bySlot.map(l => l.id).join(', ')}); ` +
+          'specify an exact ladder_id.'
+        );
+      }
+    }
+    if (!target) throw new Error(`Ladder "${raw}" not found`);
+    return target;
+  };
+  const parseWeightArg = (raw: string): number | undefined => {
+    const lower = raw.trim().toLowerCase();
+    if (lower === 'auto' || lower === 'none' || lower === 'clear' || lower === 'off') {
+      return undefined;
+    }
+    const stripped = lower.endsWith('%') ? lower.slice(0, -1) : lower;
+    if (!/^\d+$/.test(stripped)) {
+      throw new Error(`Invalid weight "${raw}" (expected integer 0..100 or auto)`);
+    }
+    const n = parseInt(stripped, 10);
+    if (n < 0 || n > 100) {
+      throw new Error(`Invalid weight "${raw}" (expected integer 0..100 or auto)`);
+    }
+    return n;
+  };
+
   try {
     switch (cmd) {
       case 'quarantine': {
@@ -630,41 +690,6 @@ export async function runPkmnCli(argv: string[], options: Options = {}): Promise
         return;
       }
       case 'weight-ladder': {
-        const resolveLadder = (raw: string): db.LadderRow => {
-          const clean = raw.trim();
-          let target = database.getLadder(clean);
-          if (!target) {
-            const lower = clean.toLowerCase();
-            const bySlot = database
-              .getPlayableLadders()
-              .filter(l => l.slot.toLowerCase() === lower);
-            if (bySlot.length === 1) {
-              target = bySlot[0];
-            } else if (bySlot.length > 1) {
-              throw new Error(
-                `Ambiguous slot "${raw}" (${bySlot.map(l => l.id).join(', ')}); ` +
-                'specify an exact ladder_id.'
-              );
-            }
-          }
-          if (!target) throw new Error(`Ladder "${raw}" not found`);
-          return target;
-        };
-        const parseLadderWeight = (raw: string): number | undefined => {
-          const lower = raw.trim().toLowerCase();
-          if (lower === 'auto' || lower === 'none' || lower === 'clear' || lower === 'off') {
-            return undefined;
-          }
-          const stripped = lower.endsWith('%') ? lower.slice(0, -1) : lower;
-          if (!/^\d+$/.test(stripped)) {
-            throw new Error(`Invalid weight "${raw}" (expected integer 0..100 or auto)`);
-          }
-          const n = parseInt(stripped, 10);
-          if (n < 0 || n > 100) {
-            throw new Error(`Invalid weight "${raw}" (expected integer 0..100 or auto)`);
-          }
-          return n;
-        };
         const printLadderWeights = () => {
           const weights = database.getLadderWeights();
           const ids = Object.keys(weights);
@@ -702,8 +727,8 @@ export async function runPkmnCli(argv: string[], options: Options = {}): Promise
         }
         const patch: Record<string, number | undefined> = {};
         for (let i = 0; i < args.length; i += 2) {
-          const target = resolveLadder(args[i]);
-          patch[target.id] = parseLadderWeight(args[i + 1]);
+          const target = resolveLadderArg(args[i]);
+          patch[target.id] = parseWeightArg(args[i + 1]);
         }
         database.setLadderWeights(patch, now);
         log('Updated matchmaking ladder weights:');
@@ -717,23 +742,7 @@ export async function runPkmnCli(argv: string[], options: Options = {}): Promise
             'Usage: pkmn weight-agent <ladder_id|slot> [<slug>@<version> <0..100|auto> ... | clear]'
           );
         }
-        const rawLadder = args[0].trim();
-        let target = database.getLadder(rawLadder);
-        if (!target) {
-          const lower = rawLadder.toLowerCase();
-          const bySlot = database
-            .getPlayableLadders()
-            .filter(l => l.slot.toLowerCase() === lower);
-          if (bySlot.length === 1) {
-            target = bySlot[0];
-          } else if (bySlot.length > 1) {
-            throw new Error(
-              `Ambiguous slot "${rawLadder}" (${bySlot.map(l => l.id).join(', ')}); ` +
-              'specify an exact ladder_id.'
-            );
-          }
-        }
-        if (!target) throw new Error(`Ladder "${rawLadder}" not found`);
+        const target = resolveLadderArg(args[0]);
 
         const printAgentWeights = () => {
           const weights = database.getLadderAgentWeights(target.id);
@@ -789,20 +798,7 @@ export async function runPkmnCli(argv: string[], options: Options = {}): Promise
           if (!ver) {
             throw new Error(`Unknown agent version "${spec}"`);
           }
-          const rawW = rest[i + 1].trim().toLowerCase();
-          if (rawW === 'auto' || rawW === 'none' || rawW === 'clear' || rawW === 'off') {
-            patch[ver.id] = undefined;
-          } else {
-            const stripped = rawW.endsWith('%') ? rawW.slice(0, -1) : rawW;
-            if (!/^\d+$/.test(stripped)) {
-              throw new Error(`Invalid weight "${rest[i + 1]}" (expected integer 0..100 or auto)`);
-            }
-            const n = parseInt(stripped, 10);
-            if (n < 0 || n > 100) {
-              throw new Error(`Invalid weight "${rest[i + 1]}" (expected integer 0..100 or auto)`);
-            }
-            patch[ver.id] = n;
-          }
+          patch[ver.id] = parseWeightArg(rest[i + 1]);
         }
         database.setLadderAgentWeights(target.id, patch);
         log(`Updated entrant weights on ${target.id}:`);
