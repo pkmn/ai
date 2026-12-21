@@ -1,5 +1,6 @@
 import {ChildProcessWithoutNullStreams} from 'child_process';
 
+import {Teams} from '@pkmn/sets';
 import type {PRNGSeed} from '@pkmn/sim';
 
 import * as arena from '../server/arena';
@@ -880,14 +881,75 @@ export function applyDecisionTimeout(
   return 'timeout';
 }
 
-// TODO: Remove this cutoff (and per-player `sendUtm` plumbing in `arbiter.ts`, `coordinator.ts`,
-// and `tournament.ts`) once all legacy `RAND` agent versions with `id <= 68` (20, 33, 41, 48, 63,
-// 66) are retired. Withholding `|utm|` from pre-rollout versions avoids mid-version `stdin` drift
-// and preserves rating continuity (e.g. `awrorus` 2.0's `poke-env` replay-buffer quirk).
-export const RANDOM_UTM_MIN_VERSION_ID = 69;
+// TODO: Remove this opt-out set (and per-player `sendUtm` plumbing in `arbiter.ts`,
+// `coordinator.ts`, and `tournament.ts`) once all 6 legacy `RAND` agent versions below are
+// retired. Keyed on `${slug}:${version}` rather than autoincrement `versionId` so fresh dev/test
+// DBs are never affected while preserving rating continuity on prod (e.g. `awrorus` 2.0's
+// `poke-env` replay-buffer quirk).
+export const LEGACY_NO_RANDOM_UTM_VERSIONS = new Set<string>([
+  'foul-play:2026-10-04',
+  'missingnozero:v3',
+  'awsome-battler:1.0.0',
+  'awrorus:2.0',
+  'eevenator:v8b-r2',
+  'awsome-battler:2.0.0',
+]);
 
-export function shouldSendUtm(isRandom: boolean, versionId: number): boolean {
-  return !isRandom || versionId >= RANDOM_UTM_MIN_VERSION_ID;
+export function shouldSendUtm(
+  isRandom: boolean,
+  agentSlug: string,
+  version: string
+): boolean {
+  return !isRandom || !LEGACY_NO_RANDOM_UTM_VERSIONS.has(`${agentSlug}:${version}`);
+}
+
+export function formatArchivedGameLogJson(opts: {
+  roomid: string;
+  format: string;
+  simVersion?: string;
+  seed: PRNGSeed;
+  p1: {name: string; teamPacked?: string; rating?: protocol.BattleLogRating};
+  p2: {name: string; teamPacked?: string; rating?: protocol.BattleLogRating};
+  winner: 'p1' | 'p2' | 'tie';
+  turns: number;
+  endReason: string;
+  rewrittenLog: string;
+  endData?: sim.BattleEndData;
+  completedAtSeconds: number;
+}): string {
+  const logLines = opts.rewrittenLog ? opts.rewrittenLog.replace(/\n$/, '').split('\n') : [];
+  const p1team = opts.endData?.p1team ??
+    (opts.p1.teamPacked ? Teams.unpackTeam(opts.p1.teamPacked)?.team ?? [] : []);
+  const p2team = opts.endData?.p2team ??
+    (opts.p2.teamPacked ? Teams.unpackTeam(opts.p2.teamPacked)?.team ?? [] : []);
+  const score: [number, number] = opts.endData?.score ??
+    protocol.computeBattleScoreFromLog(logLines, p1team.length, p2team.length);
+  const inputLog = opts.endData
+    ? protocol.rewriteInputLogPlayerNames(opts.endData.inputLog, opts.p1.name, opts.p2.name)
+    : undefined;
+  const winnerName =
+    opts.winner === 'p1' ? opts.p1.name : opts.winner === 'p2' ? opts.p2.name : '';
+  return protocol.serializeBattleLogJson(
+    protocol.buildBattleLogJson({
+      roomid: opts.roomid,
+      format: opts.format,
+      simVersion: opts.simVersion,
+      seed: opts.endData?.seed ?? String(opts.seed),
+      p1: opts.p1.name,
+      p2: opts.p2.name,
+      winner: winnerName,
+      turns: opts.endData?.turns ?? opts.turns,
+      p1team,
+      p2team,
+      score,
+      inputLog,
+      log: logLines,
+      p1rating: opts.p1.rating,
+      p2rating: opts.p2.rating,
+      endReason: opts.endReason,
+      timestamp: opts.completedAtSeconds * 1000,
+    })
+  );
 }
 
 export async function resolveBattleConfig(opts: {

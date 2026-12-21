@@ -816,8 +816,12 @@ describe('ConcurrentTournamentGame', () => {
       expect(snaps.some(s => s.p1.info?.win === 0.67 && s.p1.info?.depth === 7)).toBe(true);
       expect(snaps.some(s => (s.winHistory?.length ?? 0) > 0)).toBe(true);
       const aiLines = res.omniscientLog.split('\n').filter(l => l.startsWith('|ai|'));
-      expect(aiLines.length).toBeGreaterThanOrEqual(2);
-      expect(aiLines.every(l => l.startsWith('|ai|p1|'))).toBe(true);
+      const p1AiLines = aiLines.filter(l => l.startsWith('|ai|p1|'));
+      const p2AiLines = aiLines.filter(l => l.startsWith('|ai|p2|'));
+      expect(p1AiLines.length).toBeGreaterThanOrEqual(2);
+      expect(p2AiLines.length).toBeGreaterThanOrEqual(2);
+      expect(p1AiLines.every(l => l.includes('"wall":'))).toBe(true);
+      expect(p2AiLines.every(l => l.includes('"wall":') && !l.includes('"win":'))).toBe(true);
       expect(aiLines.some(l => l.includes('"depth":3'))).toBe(false);
       expect(aiLines.some(l => l.includes('policy'))).toBe(false);
       expect(engine.classifyInfoStatus(res.p1.infoCompliance!)).toBe('full');

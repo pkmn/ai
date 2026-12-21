@@ -59,7 +59,7 @@ export interface TurnHeartbeatInfo {
 export interface GamePlayerOptions {
   spec: AgentLaunchSpec;
   teamPacked?: string;
-  // TODO: Remove once `engine.RANDOM_UTM_MIN_VERSION_ID` is retired (defaults to `true`).
+  // TODO: Remove once `engine.LEGACY_NO_RANDOM_UTM_VERSIONS` is retired (defaults to `true`).
   sendUtm?: boolean;
 }
 

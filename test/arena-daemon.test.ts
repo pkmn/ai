@@ -13,7 +13,6 @@ import {Database} from '../db';
 import * as serverArena from '../server/arena';
 import * as sim from '../server/sim';
 import {validateCompetitorTeamsIncremental} from '../server/teams';
-import {root} from '../static/util';
 import * as mock from '../tools/mock';
 
 import {
@@ -142,7 +141,6 @@ describe('Coordinator HTTP & TournamentCoordinator', () => {
           const coord = new coordinator.Coordinator({
             client,
             stateDb,
-            baselineSpec: {mode: 'native', target: defaultAgentScript},
             rootDir: loseRoot,
             devMode: true,
           });
@@ -413,7 +411,6 @@ describe('Coordinator HTTP & TournamentCoordinator', () => {
         const coord = new coordinator.Coordinator({
           client,
           stateDb,
-          baselineSpec: {mode: 'native', target: defaultAgentScript},
           rootDir: path.join(tmpDir, 'locked-active'),
           devMode: true,
         });
@@ -519,7 +516,6 @@ describe('Coordinator HTTP & TournamentCoordinator', () => {
         const coord = new coordinator.Coordinator({
           client,
           stateDb,
-          baselineSpec: {mode: 'native', target: defaultAgentScript},
           rootDir: path.join(tmpDir, 'upcoming'),
           devMode: true,
         });
@@ -592,14 +588,6 @@ describe('Coordinator HTTP & TournamentCoordinator', () => {
       let t9SmokeDone = false;
       const tourCoord = new tournament.Coordinator({
         client,
-        baselineSpec: {
-          agentId: '_baseline',
-          displayName: 'Baseline',
-          vmHost: '127.0.0.1',
-          controlSocket: '',
-          localCommand: relayBin,
-          localArgs: [root('arena', 'bin', 'baseline')],
-        },
         rootDir: path.join(tmpDir, 'gcp-tourney'),
         superfinalPoints: 2,
         maxTurns: 1,
@@ -672,14 +660,6 @@ describe('Coordinator HTTP & TournamentCoordinator', () => {
       });
       const noSfCoord = new tournament.Coordinator({
         client,
-        baselineSpec: {
-          agentId: '_baseline',
-          displayName: 'Baseline',
-          vmHost: '127.0.0.1',
-          controlSocket: '',
-          localCommand: relayBin,
-          localArgs: [root('arena', 'bin', 'baseline')],
-        },
         superfinalPoints: 0,
         maxTurns: 1,
         resolveEntrantSpec: entrant => ({
@@ -786,14 +766,6 @@ describe('Coordinator HTTP & TournamentCoordinator', () => {
         fs.writeFileSync(crashScript, '#!/bin/sh\nexit 1\n', {mode: 0o755});
         const makeCoord = (rrOnly?: boolean) => new tournament.Coordinator({
           client,
-          baselineSpec: {
-            agentId: '_baseline',
-            displayName: 'Baseline',
-            vmHost: '127.0.0.1',
-            controlSocket: '',
-            localCommand: relayBin,
-            localArgs: [root('arena', 'bin', 'baseline')],
-          },
           rrOnly,
           maxTurns: 1,
           resolveEntrantSpec: entrant => ({
@@ -830,14 +802,6 @@ describe('Coordinator HTTP & TournamentCoordinator', () => {
         fs.writeFileSync(crashScript, '#!/bin/sh\nexit 1\n', {mode: 0o755});
         const coord = new tournament.Coordinator({
           client,
-          baselineSpec: {
-            agentId: '_baseline',
-            displayName: 'Baseline',
-            vmHost: '127.0.0.1',
-            controlSocket: '',
-            localCommand: relayBin,
-            localArgs: [root('arena', 'bin', 'baseline')],
-          },
           maxTurns: 1,
           resolveEntrantSpec: entrant => ({
             agentId: `${entrant.agentSlug}-${entrant.versionId}`,
@@ -869,14 +833,6 @@ describe('Coordinator HTTP & TournamentCoordinator', () => {
         let zeroSpawns = 0;
         const coord = new tournament.Coordinator({
           client,
-          baselineSpec: {
-            agentId: '_baseline',
-            displayName: 'Baseline',
-            vmHost: '127.0.0.1',
-            controlSocket: '',
-            localCommand: relayBin,
-            localArgs: [root('arena', 'bin', 'baseline')],
-          },
           maxTurns: 1,
           resolveEntrantSpec: entrant => {
             const loseThisGame = entrant.agentSlug === '0-error' && ++zeroSpawns >= 5;
@@ -1019,14 +975,6 @@ describe('Coordinator HTTP & TournamentCoordinator', () => {
     };
     const coord = new tournament.Coordinator({
       client: fakeClient,
-      baselineSpec: {
-        agentId: '_baseline',
-        displayName: 'Baseline',
-        vmHost: '127.0.0.1',
-        controlSocket: '',
-        localCommand: relayBin,
-        localArgs: [root('arena', 'bin', 'baseline')],
-      },
       rootDir,
       prepareSubmissionRootfs: () => 1024,
       resolveEntrantSpec: entrant => ({

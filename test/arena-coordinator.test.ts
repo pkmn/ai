@@ -49,7 +49,6 @@ describe('Coordinator', () => {
   function createMockCoordHarness(
     prefix: string,
     opts?: {
-      baselineSpec?: arbiter.AgentLaunchSpec;
       omitSmokeTeams?: boolean;
       failArchiveUploads?: number;
       recyclePodmanVm?: () =>
@@ -147,10 +146,6 @@ describe('Coordinator', () => {
     const coord = new coordinator.Coordinator({
       client: mockClient,
       stateDb,
-      baselineSpec: opts?.baselineSpec ?? {
-        mode: 'native',
-        target: defaultAgentScript,
-      },
       rootDir,
       devMode: true,
       maxTurns: 1,
@@ -472,7 +467,6 @@ describe('Coordinator', () => {
     const coord = new coordinator.Coordinator({
       client: fakeClient,
       stateDb,
-      baselineSpec: {mode: 'native', target: defaultAgentScript},
       rootDir,
       devMode: true,
     });
@@ -548,11 +542,6 @@ describe('Coordinator', () => {
     const brokenBaseline = path.join(tmpDir, 'broken-baseline.js');
     fs.writeFileSync(brokenBaseline, 'process.exit(1);\n');
     const h = createMockCoordHarness('selfplay-no-baseline', {
-      baselineSpec: {
-        mode: 'native',
-        target: process.execPath,
-        args: [brokenBaseline],
-      },
     });
     try {
       expect(
@@ -695,8 +684,8 @@ describe('Coordinator', () => {
     const prevUtmLog = process.env.PKMN_TEST_UTM_LOG;
     process.env.PKMN_TEST_UTM_LOG = utmLogFile;
     try {
-      const vNew1 = engine.RANDOM_UTM_MIN_VERSION_ID;
-      const vNew2 = engine.RANDOM_UTM_MIN_VERSION_ID + 1;
+      const vNew1 = 101;
+      const vNew2 = 102;
       installLocalAgent(h, {
         versionId: vNew1,
         agentId: 1,
@@ -746,13 +735,13 @@ describe('Coordinator', () => {
     const prevUtmLog = process.env.PKMN_TEST_UTM_LOG;
     process.env.PKMN_TEST_UTM_LOG = utmLogFile;
     try {
-      const vLegacy = engine.RANDOM_UTM_MIN_VERSION_ID - 1;
-      const vNew = engine.RANDOM_UTM_MIN_VERSION_ID;
+      const vLegacy = 20;
+      const vNew = 102;
       installLocalAgent(h, {
         versionId: vLegacy,
         agentId: 1,
         slug: 'foul-play',
-        version: '3.0.0',
+        version: '2026-10-04',
       });
       installLocalAgent(h, {versionId: vNew, agentId: 2, slug: 'pokechamp', version: '1.0.0'});
 
@@ -763,14 +752,14 @@ describe('Coordinator', () => {
         format: 'gen9randombattle',
         team: 'random',
         entries: [
-          {...h.ladderSnap.entries[0], versionId: vLegacy},
+          {...h.ladderSnap.entries[0], versionId: vLegacy, version: '2026-10-04'},
           {...h.ladderSnap.entries[1], versionId: vNew},
         ],
       };
       fs.writeFileSync(utmLogFile, '');
       await h.coord.playNextScheduledMatch([randSnap]);
       const utmLines = fs.readFileSync(utmLogFile, 'utf8').trim().split('\n').filter(Boolean);
-      const legacyLines = utmLines.filter(l => l.includes(`foul-play-3.0.0-v${vLegacy}`));
+      const legacyLines = utmLines.filter(l => l.includes(`foul-play-2026-10-04-v${vLegacy}`));
       const newLines = utmLines
         .filter(l => l.includes(`pokechamp-1.0.0-v${vNew}`))
         .map(l => l.split('\t')[1]);
@@ -959,7 +948,6 @@ describe('Coordinator', () => {
             },
           } as unknown as serverArena.Client,
           stateDb: h.stateDb,
-          baselineSpec: {mode: 'native', target: defaultAgentScript},
           rootDir: path.dirname(h.dirs.logs),
           devMode: true,
         });
@@ -1060,7 +1048,6 @@ describe('Coordinator', () => {
       const coord = new coordinator.Coordinator({
         client: fakeClient,
         stateDb,
-        baselineSpec: {mode: 'native', target: '_baseline'},
         devMode: true,
       });
       stateDb.enqueueOutbox(
@@ -1132,7 +1119,6 @@ describe('Coordinator', () => {
       const coord = new coordinator.Coordinator({
         client: fakeClient,
         stateDb,
-        baselineSpec: {mode: 'native', target: '_baseline'},
         devMode: true,
       });
 
@@ -1360,14 +1346,6 @@ describe('Coordinator', () => {
     } as unknown as serverArena.Client;
     const tourCoord = new tournament.Coordinator({
       client: fakeClient,
-      baselineSpec: {
-        agentId: '_baseline',
-        displayName: 'Baseline',
-        vmHost: '127.0.0.1',
-        controlSocket: '',
-        localCommand: defaultAgentScript,
-        localArgs: [],
-      },
     });
     const res = await tourCoord.completeGameWithRetry('1', {
       game: {
@@ -1410,14 +1388,6 @@ describe('Coordinator', () => {
     } as unknown as serverArena.Client;
     const tourCoord = new tournament.Coordinator({
       client: fakeClient,
-      baselineSpec: {
-        agentId: '_baseline',
-        displayName: 'Baseline',
-        vmHost: '127.0.0.1',
-        controlSocket: '',
-        localCommand: defaultAgentScript,
-        localArgs: [],
-      },
     });
     await tourCoord.completeTournamentWithRetry('1');
     expect(attempts).toBe(2);
@@ -1435,14 +1405,6 @@ describe('Coordinator', () => {
     } as unknown as serverArena.Client;
     const tourCoord = new tournament.Coordinator({
       client: fakeClient,
-      baselineSpec: {
-        agentId: '_baseline',
-        displayName: 'Baseline',
-        vmHost: '127.0.0.1',
-        controlSocket: '',
-        localCommand: defaultAgentScript,
-        localArgs: [],
-      },
     });
     await expect(tourCoord.completeTournamentWithRetry('1')).rejects.toThrow('Service Unavailable');
     expect(alerts).toHaveLength(1);
@@ -2298,7 +2260,6 @@ describe('Coordinator', () => {
         const coord = new coordinator.Coordinator({
           client: fakeClient,
           stateDb,
-          baselineSpec: {mode: 'native', target: '_baseline'},
         });
         stateDb.enqueueOutbox(
           'match-complete',
@@ -2702,7 +2663,6 @@ describe('Coordinator', () => {
     const coord = new coordinator.Coordinator({
       client: fakeClient,
       stateDb,
-      baselineSpec: {mode: 'native', target: defaultAgentScript},
       rootDir,
       devMode: true,
       recyclePodmanVm: () => {
@@ -2808,7 +2768,6 @@ describe('Coordinator', () => {
         const coord = new coordinator.Coordinator({
           client: fakeClient,
           stateDb,
-          baselineSpec: {mode: 'native', target: defaultAgentScript},
           rootDir,
           devMode: true,
           recyclePodmanVm: () => undefined,
@@ -2893,7 +2852,6 @@ describe('Coordinator', () => {
       const coord = new coordinator.Coordinator({
         client: fakeClient,
         stateDb,
-        baselineSpec: {mode: 'native', target: defaultAgentScript},
         rootDir,
         devMode: true,
         recyclePodmanVm: () => undefined,

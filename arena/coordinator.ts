@@ -4,7 +4,6 @@ import * as fs from 'fs';
 import * as path from 'path';
 import {promisify} from 'util';
 
-import {Teams} from '@pkmn/sets';
 import type {PRNGSeed} from '@pkmn/sim';
 
 import {
@@ -19,7 +18,7 @@ import * as ratings from '../server/ratings';
 import * as sim from '../server/sim';
 import type * as system from '../server/system';
 import * as teams from '../server/teams';
-import {formatUtcDate, root, toID, writeFileAtomic} from '../static/util';
+import {formatUtcDate, toID, writeFileAtomic} from '../static/util';
 
 import * as arbiter from './arbiter';
 import * as archive from './archive';
@@ -78,55 +77,6 @@ interface MirrorGameStats {
   meanTurnMillis: number;
   errors?: engine.ProtocolErrorCounts;
   pokemon?: arena.PokemonHealth[];
-}
-
-function formatArchivedGameLogJson(opts: {
-  roomid: string;
-  format: string;
-  simVersion?: string;
-  seed: PRNGSeed;
-  p1: {name: string; teamPacked: string; rating?: protocol.BattleLogRating};
-  p2: {name: string; teamPacked: string; rating?: protocol.BattleLogRating};
-  winner: 'p1' | 'p2' | 'tie';
-  turns: number;
-  endReason: string;
-  rewrittenLog: string;
-  endData?: sim.BattleEndData;
-  completedAtSeconds: number;
-}): string {
-  const logLines = opts.rewrittenLog ? opts.rewrittenLog.replace(/\n$/, '').split('\n') : [];
-  const p1team = opts.endData?.p1team ??
-    (opts.p1.teamPacked ? Teams.unpackTeam(opts.p1.teamPacked)?.team ?? [] : []);
-  const p2team = opts.endData?.p2team ??
-    (opts.p2.teamPacked ? Teams.unpackTeam(opts.p2.teamPacked)?.team ?? [] : []);
-  const score: [number, number] = opts.endData?.score ??
-    protocol.computeBattleScoreFromLog(logLines, p1team.length, p2team.length);
-  const inputLog = opts.endData
-    ? protocol.rewriteInputLogPlayerNames(opts.endData.inputLog, opts.p1.name, opts.p2.name)
-    : undefined;
-  const winnerName =
-    opts.winner === 'p1' ? opts.p1.name : opts.winner === 'p2' ? opts.p2.name : '';
-  return protocol.serializeBattleLogJson(
-    protocol.buildBattleLogJson({
-      roomid: opts.roomid,
-      format: opts.format,
-      simVersion: opts.simVersion,
-      seed: opts.endData?.seed ?? String(opts.seed),
-      p1: opts.p1.name,
-      p2: opts.p2.name,
-      winner: winnerName,
-      turns: opts.endData?.turns ?? opts.turns,
-      p1team,
-      p2team,
-      score,
-      inputLog,
-      log: logLines,
-      p1rating: opts.p1.rating,
-      p2rating: opts.p2.rating,
-      endReason: opts.endReason,
-      timestamp: opts.completedAtSeconds * 1000,
-    })
-  );
 }
 
 function summarizeGameStats(g: Omit<MirrorGameStats, 'pokemon'>) {
@@ -247,7 +197,6 @@ function heartbeatSlotInfo(
 export interface Options {
   client: arena.Client;
   stateDb: db.Database;
-  baselineSpec?: arbiter.AgentLaunchSpec;
   rootDir?: string;
   devMode?: boolean;
   maxTurns?: number;
@@ -385,7 +334,6 @@ export function parsePrngSeed(seedStr: string): PRNGSeed {
 export class Coordinator {
   readonly client: arena.Client;
   readonly stateDb: db.Database;
-  private readonly baselineSpec: arbiter.AgentLaunchSpec;
   private readonly dirs: packages.Dirs;
   private readonly devMode: boolean;
   private readonly maxTurns?: number;
@@ -414,10 +362,6 @@ export class Coordinator {
   constructor(options: Options) {
     this.client = options.client;
     this.stateDb = options.stateDb;
-    this.baselineSpec = options.baselineSpec ?? {
-      mode: 'native',
-      target: root('arena', 'bin', 'baseline'),
-    };
     this.devMode = options.devMode ?? process.env.ARENA_DEV === '1';
     this.dirs = options.rootDir ? packages.dirsForRoot(options.rootDir) : packages.PROD_DIRS;
     this.maxTurns = options.maxTurns;
@@ -992,7 +936,11 @@ export class Coordinator {
             }
 
             const gameStartMillis = Date.now();
-            const sendUtm = engine.shouldSendUtm(item.team === 'random', sub.versionId);
+            const sendUtm = engine.shouldSendUtm(
+              item.team === 'random',
+              sub.agentSlug,
+              sub.version
+            );
             const game = new arbiter.TimeSlicedArenaGame({
               format: item.format,
               version: item.version,
@@ -1886,12 +1834,12 @@ export class Coordinator {
       p1: {
         spec: match.p2.spec,
         teamPacked: match.p1.teamPacked,
-        sendUtm: engine.shouldSendUtm(isRandom, match.p2.versionId),
+        sendUtm: engine.shouldSendUtm(isRandom, match.p2.slug, match.p2.version),
       },
       p2: {
         spec: match.p1.spec,
         teamPacked: match.p2.teamPacked,
-        sendUtm: engine.shouldSendUtm(isRandom, match.p1.versionId),
+        sendUtm: engine.shouldSendUtm(isRandom, match.p1.slug, match.p1.version),
       },
       recordAiLogs: true,
       liveInfo: isPublicLive,
@@ -1969,7 +1917,7 @@ export class Coordinator {
       match.p2.name,
       match.p1.name
     );
-    const g2LogJson = formatArchivedGameLogJson({
+    const g2LogJson = engine.formatArchivedGameLogJson({
       roomid: `${match.id}b`,
       format: match.format,
       simVersion: match.version ?? this.versionByLadderId.get(match.ladderId),
@@ -2509,12 +2457,12 @@ export class Coordinator {
         p1: {
           spec: p1Spec,
           teamPacked: sampled.t1,
-          sendUtm: engine.shouldSendUtm(isRandom, e1.versionId),
+          sendUtm: engine.shouldSendUtm(isRandom, e1.agentSlug, e1.version),
         },
         p2: {
           spec: p2Spec,
           teamPacked: sampled.t2,
-          sendUtm: engine.shouldSendUtm(isRandom, e2.versionId),
+          sendUtm: engine.shouldSendUtm(isRandom, e2.agentSlug, e2.version),
         },
         recordAiLogs: true,
         liveInfo: isPublicLive,
@@ -2587,7 +2535,7 @@ export class Coordinator {
         e1.agentName,
         e2.agentName
       );
-      const g1LogJson = formatArchivedGameLogJson({
+      const g1LogJson = engine.formatArchivedGameLogJson({
         roomid: `${matchId}a`,
         format: ladder.format,
         simVersion: ladder.version,

@@ -3,7 +3,7 @@ import * as path from 'path';
 
 import * as arena from '../server/arena';
 import * as system from '../server/system';
-import {isConnectivityError, root} from '../static/util';
+import {isConnectivityError} from '../static/util';
 
 import * as arbiter from './arbiter';
 import * as archive from './archive';
@@ -15,7 +15,6 @@ import * as unpack from './unpack';
 
 export {arbiter, archive, coordinator, db, packages, tournament, unpack};
 
-const BASELINE_BIN = root('arena', 'bin', 'baseline');
 const GIB = 1024 * 1024 * 1024;
 const HOST_CHECK_INTERVAL_MILLIS = 10 * 60 * 1000;
 const ARENA_DISK_LOW_PCT = 10;
@@ -176,17 +175,6 @@ function createWakeableSleep() {
   };
 }
 
-function createTournamentBaselineSpec(): tournament.AgentSpec {
-  return {
-    agentId: '_baseline',
-    displayName: 'Baseline',
-    vmHost: '127.0.0.1',
-    controlSocket: '',
-    localCommand: BASELINE_BIN,
-    localArgs: [],
-  };
-}
-
 export async function runDaemon(opts: {
   serverUrl?: string;
   arenaSecret?: string;
@@ -203,9 +191,6 @@ export async function runDaemon(opts: {
     stateDb.close();
     throw new Error('Refusing to enable ARENA_DEV=1 in NODE_ENV=production');
   }
-  const baselineSpec: arbiter.AgentLaunchSpec = isDev
-    ? {mode: 'native', target: BASELINE_BIN}
-    : {mode: 'native', target: '_baseline'};
 
   if (!isDev && !opts.once && opts.rootDir === undefined) {
     packages.tryMountArchiveVolume();
@@ -236,7 +221,6 @@ export async function runDaemon(opts: {
   const coord = new coordinator.Coordinator({
     client,
     stateDb,
-    baselineSpec,
     rootDir: opts.rootDir,
     maxTurns: opts.maxTurns,
     devMode: isDev,
@@ -425,7 +409,6 @@ export async function runTournamentValidationDaemon(opts: {
   const client = createArenaClient(opts);
   const coord = new tournament.Coordinator({
     client,
-    baselineSpec: createTournamentBaselineSpec(),
     rootDir: opts.rootDir,
   });
 
@@ -477,7 +460,6 @@ export async function runTournamentDaemon(
   const client = createArenaClient(opts);
   const coord = new tournament.Coordinator({
     client,
-    baselineSpec: createTournamentBaselineSpec(),
     rootDir: opts.rootDir,
     tables: opts.tables,
     superfinalPoints: opts.superfinalPoints,

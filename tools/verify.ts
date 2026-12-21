@@ -758,7 +758,7 @@ export async function serveRestoredArena(
       turnDelayMillis
     );
     stateDb = prepared.stateDb;
-    const {mappedAgents, baselineBin} = prepared;
+    const {mappedAgents} = prepared;
     const appHandle = createServerApp({
       db: restoredVpsDb,
       publicDir,
@@ -789,7 +789,6 @@ export async function serveRestoredArena(
     coord = new coordinator.Coordinator({
       client,
       stateDb,
-      baselineSpec: {mode: 'native', target: baselineBin},
       rootDir,
       devMode: true,
     });

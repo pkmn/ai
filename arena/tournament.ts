@@ -3,7 +3,6 @@ import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 
-import {Teams} from '@pkmn/sets';
 import type {PRNGSeed} from '@pkmn/sim';
 
 import {SIM_VERSION} from '../db/ladders';
@@ -11,14 +10,11 @@ import {Input as SmokeDiagnosticInput} from '../db/smoke-diagnostics';
 import {getTournamentBestOf} from '../db/tournaments';
 import * as arena from '../server/arena';
 import {
+  AiLogEntry,
   PublicAgentInfo,
-  buildBattleLogJson,
-  computeBattleScoreFromLog,
   filterPlayerProtocolChunk,
   injectAiLogLines,
   parseAgentStdoutLine,
-  rewriteInputLogPlayerNames,
-  serializeBattleLogJson,
 } from '../server/protocol';
 import {GameOutcome} from '../server/ratings';
 import * as sim from '../server/sim';
@@ -115,7 +111,7 @@ export interface SeriesGameResult {
 export interface GamePlayerOptions {
   spec: AgentSpec;
   teamPacked?: string;
-  // TODO: Remove once `engine.RANDOM_UTM_MIN_VERSION_ID` is retired (defaults to `true`).
+  // TODO: Remove once `engine.LEGACY_NO_RANDOM_UTM_VERSIONS` is retired (defaults to `true`).
   sendUtm?: boolean;
 }
 
@@ -321,6 +317,7 @@ export class ConcurrentGame {
   private readonly readyGraceMillis: number;
   private readonly callbacks?: GameCallbacks;
   private readonly infoCoalescer: engine.InfoCoalescer;
+  private readonly aiLogByTurn = new Map<number, {p1?: AiLogEntry[]; p2?: AiLogEntry[]}>();
 
   private battle: sim.BattleHandle | undefined = undefined;
   private battleStartedAtNs: bigint | undefined = undefined;
@@ -381,8 +378,35 @@ export class ConcurrentGame {
 
   private getFullLog(): string {
     const rawLog = this.battle?.getLog().join('\n') ?? '';
-    const withAi = injectAiLogLines(rawLog, this.infoCoalescer.getCommittedByTurn());
+    const withAi = injectAiLogLines(rawLog, this.aiLogByTurn);
     return rewriteBlindPlayerNames(withAi, this.p1Spec.displayName, this.p2Spec.displayName);
+  }
+
+  private recordDecisionAiEntry(
+    player: RemoteTournamentPlayer,
+    wallMillis: number,
+    legalChoices: number | undefined,
+    timedOut = false
+  ) {
+    const committedInfo = timedOut
+      ? undefined
+      : this.infoCoalescer.commitTurn(player.slot, this.currentTurn);
+    if (timedOut) this.infoCoalescer.clearPending(player.slot);
+    const entry: AiLogEntry = {
+      ...(committedInfo ?? {}),
+      wall: Math.max(0, Math.round(wallMillis)),
+      ...(player.telemetry.peakRam > 0 ? {ram: Math.round(player.telemetry.peakRam)} : {}),
+      ...(legalChoices !== undefined ? {choices: legalChoices} : {}),
+      ...(timedOut ? {timedOut: true} : {}),
+    };
+    let turnEntry = this.aiLogByTurn.get(this.currentTurn);
+    if (!turnEntry) {
+      turnEntry = {};
+      this.aiLogByTurn.set(this.currentTurn, turnEntry);
+    }
+    const list = turnEntry[player.slot] ?? [];
+    list.push(entry);
+    turnEntry[player.slot] = list;
   }
 
   private buildBroadcastState(): TurnBroadcastInfo {
@@ -936,7 +960,7 @@ export class ConcurrentGame {
             req.teamPreview
           );
           if (outcome === 'auto-choose') {
-            this.infoCoalescer.clearPending(player.slot);
+            this.recordDecisionAiEntry(player, totalBudgetMillis, undefined, true);
             player.state.thinking = false;
             await this.battle!.write(`>${player.slot} default`);
             return;
@@ -962,7 +986,7 @@ export class ConcurrentGame {
         engine.chargeDecisionClock(player.turn, decisionElapsedMillis);
         engine.recordDecisionTelemetry(player.telemetry, decisionElapsedMillis, req.teamPreview);
         player.state.thinking = false;
-        this.infoCoalescer.commitTurn(player.slot, this.currentTurn);
+        this.recordDecisionAiEntry(player, decisionElapsedMillis, undefined);
 
         const choiceCmd = engine.formatChoiceCommand(parsed.choice, req.teamPreview);
         await this.battle!.write(`>${player.slot} ${choiceCmd}`);
@@ -991,7 +1015,7 @@ export class ConcurrentGame {
         if (inspected.forfeitedInvalidChoice) {
           this.forceLose(player.slot, 'invalid-choice');
         }
-        if (inspected.actionableReqJson) {
+        if (inspected.actionableReqJson || inspected.resendLastRequest) {
           player.relay.reqSeq++;
           player.io.lineQueue.length = 0;
           player.io.lineSeqQueue!.length = 0;
@@ -1035,6 +1059,7 @@ export class ConcurrentGame {
     this.preemptedSlot = undefined;
     this.endReason = 'normal';
     this.infoCoalescer.reset();
+    this.aiLogByTurn.clear();
 
     for (const p of [this.p1, this.p2]) {
       p.io.lineQueue.length = 0;
@@ -1229,24 +1254,10 @@ export class ConcurrentGame {
     this.p2 = this.spawnRemotePlayer('p2', this.p2Spec);
 
     try {
-      let p1Res: Awaited<ReturnType<typeof this.resolvePlayerTeam>>;
-      let p2Res: Awaited<ReturnType<typeof this.resolvePlayerTeam>>;
-
-      if (
-        this.p1TeamPacked === undefined &&
-        this.p2TeamPacked === undefined &&
-        this.p2Spec.agentId === '_baseline'
-      ) {
-        p1Res = await this.resolvePlayerTeam(this.p1, undefined, this.p1SendUtm);
-        p2Res = p1Res.ok
-          ? await this.resolvePlayerTeam(this.p2, p1Res.team, this.p2SendUtm)
-          : {ok: true, team: ''};
-      } else {
-        [p1Res, p2Res] = await Promise.all([
-          this.resolvePlayerTeam(this.p1, this.p1TeamPacked, this.p1SendUtm),
-          this.resolvePlayerTeam(this.p2, this.p2TeamPacked, this.p2SendUtm),
-        ]);
-      }
+      const [p1Res, p2Res] = await Promise.all([
+        this.resolvePlayerTeam(this.p1, this.p1TeamPacked, this.p1SendUtm),
+        this.resolvePlayerTeam(this.p2, this.p2TeamPacked, this.p2SendUtm),
+      ]);
 
       const p1Team = p1Res.ok ? p1Res.team : '';
       const p2Team = p2Res.ok ? p2Res.team : '';
@@ -1994,7 +2005,6 @@ export interface MountedEntrant {
 
 export interface Options {
   client: arena.Client;
-  baselineSpec: AgentSpec;
   rootDir?: string;
   tables?: readonly TableBinding[];
   superfinalPoints?: number;
@@ -2019,7 +2029,6 @@ export interface Options {
 //      `parallelTables` with live table broadcasts and immediate `.log.json` replay publication.
 export class Coordinator {
   readonly client: arena.Client;
-  private readonly baselineSpec: AgentSpec;
   private readonly rootDir?: string;
   private readonly agentsDir: string;
   private readonly tables: readonly TableBinding[];
@@ -2033,7 +2042,6 @@ export class Coordinator {
 
   constructor(options: Options) {
     this.client = options.client;
-    this.baselineSpec = options.baselineSpec;
     this.rootDir = options.rootDir;
     this.agentsDir = options.rootDir ? path.join(options.rootDir, 'agents') : '/opt/arena/agents';
     this.tables = options.tables ?? [];
@@ -2162,7 +2170,12 @@ export class Coordinator {
                 );
               }
               [p1TeamPacked, p2TeamPacked] = meta.smokeTeams;
-            } else if (meta?.team === 'pools' && pool.length >= 2) {
+            } else if (meta?.team === 'pools') {
+              if (pool.length < 2) {
+                throw new Error(
+                  `missing pools team pool for ${smokeFormat} (requires >= 2 teams)`
+                );
+              }
               p1TeamPacked = pool[0];
               p2TeamPacked = pool.find(t => t !== p1TeamPacked) ?? pool[1];
             } else if (
@@ -2245,14 +2258,22 @@ export class Coordinator {
           const isRandom =
             meta?.team === 'random' ||
             (meta?.team === undefined && toID(format).includes('random'));
-          const sendUtm = engine.shouldSendUtm(isRandom, sub.versionId);
+          const sendUtm = engine.shouldSendUtm(isRandom, sub.agentSlug, sub.version);
+          const p1SmokeSpec: AgentSpec = {
+            ...candidateSpec,
+            displayName: `${sub.agentName} (P1)`,
+          };
+          const p2SmokeSpec: AgentSpec = {
+            ...candidateSpec,
+            displayName: `${sub.agentName} (P2)`,
+          };
           const smokeGame = new ConcurrentGame({
             format: smokeFormat,
             version: meta?.version,
             bestOf: 1,
             seed: '1,2,3,4',
-            p1: {spec: candidateSpec, teamPacked: p1TeamPacked, sendUtm},
-            p2: {spec: candidateSpec, teamPacked: p2TeamPacked, sendUtm},
+            p1: {spec: p1SmokeSpec, teamPacked: p1TeamPacked, sendUtm},
+            p2: {spec: p2SmokeSpec, teamPacked: p2TeamPacked, sendUtm},
             maxTurns: this.maxTurns,
             maxWallMillis:
               this.diagnosticWallCapMillis ?? engine.diagnosticWallCapMillis(smokeFormat),
@@ -2676,12 +2697,12 @@ export class Coordinator {
           p1: {
             spec: p1Spec,
             teamPacked: sampled.p1Team,
-            sendUtm: engine.shouldSendUtm(isRandom, p1Ent.versionId),
+            sendUtm: engine.shouldSendUtm(isRandom, p1Ent.agentSlug, p1Ent.version),
           },
           p2: {
             spec: p2Spec,
             teamPacked: sampled.p2Team,
-            sendUtm: engine.shouldSendUtm(isRandom, p2Ent.versionId),
+            sendUtm: engine.shouldSendUtm(isRandom, p2Ent.agentSlug, p2Ent.version),
           },
           maxTurns: this.maxTurns,
           callbacks: {
@@ -2735,46 +2756,20 @@ export class Coordinator {
         const completedAt = Math.floor(Date.now() / 1000);
         const gameLogs = res.games.map((gm, idx) => {
           const roomid = res.games.length === 1 ? params.gameId : `${params.gameId}-g${idx + 1}`;
-          const logLines = gm.omniscientLog
-            ? gm.omniscientLog.replace(/\n$/, '').split('\n')
-            : [];
-          const p1team = gm.endData?.p1team ??
-            (res.p1.teamPacked ? Teams.unpackTeam(res.p1.teamPacked)?.team ?? [] : []);
-          const p2team = gm.endData?.p2team ??
-            (res.p2.teamPacked ? Teams.unpackTeam(res.p2.teamPacked)?.team ?? [] : []);
-          const score: [number, number] = gm.endData?.score ??
-            computeBattleScoreFromLog(logLines, p1team.length, p2team.length);
-          const inputLog = gm.endData
-            ? rewriteInputLogPlayerNames(
-              gm.endData.inputLog,
-              p1Spec.displayName,
-              p2Spec.displayName
-            )
-            : undefined;
-          const winnerName = gm.outcome === 'W'
-            ? p1Spec.displayName
-            : gm.outcome === 'L'
-              ? p2Spec.displayName
-              : '';
-          return serializeBattleLogJson(
-            buildBattleLogJson({
-              roomid,
-              format: matchFormat,
-              simVersion: tourney.version,
-              seed: gm.endData?.seed ?? String(gm.seed),
-              p1: p1Spec.displayName,
-              p2: p2Spec.displayName,
-              winner: winnerName,
-              turns: gm.endData?.turns ?? gm.turns,
-              p1team,
-              p2team,
-              score,
-              inputLog,
-              log: logLines,
-              endReason: gm.endReason,
-              timestamp: completedAt * 1000,
-            })
-          );
+          return engine.formatArchivedGameLogJson({
+            roomid,
+            format: matchFormat,
+            simVersion: tourney.version,
+            seed: gm.seed,
+            p1: {name: p1Spec.displayName, teamPacked: res.p1.teamPacked},
+            p2: {name: p2Spec.displayName, teamPacked: res.p2.teamPacked},
+            winner: gm.outcome === 'W' ? 'p1' : gm.outcome === 'L' ? 'p2' : 'tie',
+            turns: gm.turns,
+            endReason: gm.endReason,
+            rewrittenLog: gm.omniscientLog,
+            endData: gm.endData,
+            completedAtSeconds: completedAt,
+          });
         });
         await this.completeGameWithRetry(tournamentId, {
           table: params.tableNum,
