@@ -447,43 +447,12 @@ export async function syncProjectsFromYamlWithSmogon(
           ? developers.getDeveloperBySmogonId(db, owner.smogonId)
           : undefined);
 
-      if (owner.smogonId !== undefined) {
-        if (!unreachable && refreshNames && (smogonToken || options.lookupSmogon)) {
-          try {
-            const profile = await lookup(owner.smogonId, smogonToken);
-            if (profile.banned) {
-              bannedDescriptions.push(`"${profile.username}" (${profile.id})`);
-            }
-            owners.push({
-              github: owner.github,
-              smogonId: profile.id,
-              smogonUsername: profile.username,
-              smogonStanding: profile.banned ? 'bad' : 'good',
-            });
-          } catch (err) {
-            recordLookupError(err);
-            const smogonUsername = owner.smogonUsername ??
-              (existing?.smogonId === owner.smogonId ? existing.smogonUsername : undefined) ??
-              String(owner.smogonId);
-            owners.push({github: owner.github, smogonId: owner.smogonId, smogonUsername});
-          }
-        } else {
-          const smogonUsername = owner.smogonUsername ??
-            (existing?.smogonId === owner.smogonId ? existing.smogonUsername : undefined) ??
-            String(owner.smogonId);
-          owners.push({github: owner.github, smogonId: owner.smogonId, smogonUsername});
-        }
-        continue;
-      }
-
-      if (
-        existing?.smogonId !== undefined &&
-        !unreachable &&
-        refreshNames &&
-        (smogonToken || options.lookupSmogon)
-      ) {
+      const resolveAndPushOwner = async (
+        query: number | string,
+        fallback?: {smogonId: number; smogonUsername: string}
+      ) => {
         try {
-          const profile = await lookup(existing.smogonId, smogonToken);
+          const profile = await lookup(query, smogonToken);
           if (profile.banned) {
             bannedDescriptions.push(`"${profile.username}" (${profile.id})`);
           }
@@ -495,25 +464,40 @@ export async function syncProjectsFromYamlWithSmogon(
           });
         } catch (err) {
           recordLookupError(err);
-          owners.push({
-            github: owner.github,
-            smogonId: existing.smogonId,
-            smogonUsername: existing.smogonUsername ?? String(existing.smogonId),
-          });
+          if (fallback) {
+            owners.push({github: owner.github, ...fallback});
+          }
+        }
+      };
+
+      const canQuery = !unreachable && refreshNames && Boolean(smogonToken || options.lookupSmogon);
+
+      if (owner.smogonId !== undefined) {
+        const smogonUsername = owner.smogonUsername ??
+          (existing?.smogonId === owner.smogonId ? existing.smogonUsername : undefined) ??
+          String(owner.smogonId);
+        const fallback = {smogonId: owner.smogonId, smogonUsername};
+        if (canQuery) {
+          await resolveAndPushOwner(owner.smogonId, fallback);
+        } else {
+          owners.push({github: owner.github, ...fallback});
         }
         continue;
       }
 
-      if (
-        existing?.smogonId !== undefined &&
-        (unreachable || (!smogonToken && !options.lookupSmogon))
-      ) {
-        owners.push({
-          github: owner.github,
+      if (existing?.smogonId !== undefined) {
+        const fallback = {
           smogonId: existing.smogonId,
           smogonUsername: existing.smogonUsername ?? String(existing.smogonId),
-        });
-        continue;
+        };
+        if (canQuery) {
+          await resolveAndPushOwner(existing.smogonId, fallback);
+          continue;
+        }
+        if (unreachable || (!smogonToken && !options.lookupSmogon)) {
+          owners.push({github: owner.github, ...fallback});
+          continue;
+        }
       }
 
       if (unreachable) {
@@ -523,20 +507,7 @@ export async function syncProjectsFromYamlWithSmogon(
         continue;
       }
 
-      try {
-        const profile = await lookup(owner.rawSmogon, smogonToken);
-        if (profile.banned) {
-          bannedDescriptions.push(`"${profile.username}" (${profile.id})`);
-        }
-        owners.push({
-          github: owner.github,
-          smogonId: profile.id,
-          smogonUsername: profile.username,
-          smogonStanding: profile.banned ? 'bad' : 'good',
-        });
-      } catch (err) {
-        recordLookupError(err);
-      }
+      await resolveAndPushOwner(owner.rawSmogon);
     }
 
     resolved.push({

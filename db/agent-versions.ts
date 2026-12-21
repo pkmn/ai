@@ -14,6 +14,7 @@ import {
   getCurrentLadders,
   getLadder,
   resetLadderAgentWeightEpoch,
+  slotOrderSql,
 } from './ladders';
 import type {TransactionRunner} from './ops/tx';
 import {snapshotBucketAt} from './rating-snapshots';
@@ -343,14 +344,7 @@ export function getVersionsForAgent(db: DatabaseSync, agentId: number): VersionH
       AND le.role IN ('champion', 'challenger')
       AND l.status IN ('upcoming', 'active', 'settling')
     ORDER BY
-      CASE l.slot
-        WHEN 'rby' THEN 0
-        WHEN 'adv' THEN 1
-        WHEN 'sv' THEN 2
-        WHEN 'rand' THEN 3
-        WHEN 'vgc' THEN 4
-        ELSE 5
-      END ASC
+      ${slotOrderSql('l.slot')} ASC
   `).all(agentId) as Array<{version_id: number; name: string}>;
 
   const activeByVersion = new Map<number, string[]>();

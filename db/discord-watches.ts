@@ -251,53 +251,26 @@ export function consumeMatchingWatches(
   const high = Math.max(target.p1AgentId, target.p2AgentId);
 
   return inTransaction(() => {
-    let rows: RawWatchViewRow[];
+    let scopeSql: string;
+    const scopeParams: Array<number | string> = [target.p1AgentId, target.p2AgentId, low, high];
     if (target.ladderId) {
-      rows = db.prepare(`
-        ${SELECT_WATCH_VIEW}
-        WHERE (
-          (w.opponent_id IS NULL AND (w.agent_id = ? OR w.agent_id = ?))
-          OR (w.opponent_id IS NOT NULL AND w.agent_id = ? AND w.opponent_id = ?)
-        )
-          AND w.tournament_id IS NULL
-          AND (w.ladder_id IS NULL OR w.ladder_id = ?)
-        ORDER BY w.created_at ASC, w.id ASC
-      `).all(
-        target.p1AgentId,
-        target.p2AgentId,
-        low,
-        high,
-        target.ladderId
-      ) as unknown as RawWatchViewRow[];
+      scopeSql = 'AND w.tournament_id IS NULL AND (w.ladder_id IS NULL OR w.ladder_id = ?)';
+      scopeParams.push(target.ladderId);
     } else if (target.tournamentId) {
-      rows = db.prepare(`
-        ${SELECT_WATCH_VIEW}
-        WHERE (
-          (w.opponent_id IS NULL AND (w.agent_id = ? OR w.agent_id = ?))
-          OR (w.opponent_id IS NOT NULL AND w.agent_id = ? AND w.opponent_id = ?)
-        )
-          AND w.ladder_id IS NULL
-          AND (w.tournament_id IS NULL OR w.tournament_id = ?)
-        ORDER BY w.created_at ASC, w.id ASC
-      `).all(
-        target.p1AgentId,
-        target.p2AgentId,
-        low,
-        high,
-        target.tournamentId
-      ) as unknown as RawWatchViewRow[];
+      scopeSql = 'AND w.ladder_id IS NULL AND (w.tournament_id IS NULL OR w.tournament_id = ?)';
+      scopeParams.push(target.tournamentId);
     } else {
-      rows = db.prepare(`
-        ${SELECT_WATCH_VIEW}
-        WHERE (
-          (w.opponent_id IS NULL AND (w.agent_id = ? OR w.agent_id = ?))
-          OR (w.opponent_id IS NOT NULL AND w.agent_id = ? AND w.opponent_id = ?)
-        )
-          AND w.ladder_id IS NULL
-          AND w.tournament_id IS NULL
-        ORDER BY w.created_at ASC, w.id ASC
-      `).all(target.p1AgentId, target.p2AgentId, low, high) as unknown as RawWatchViewRow[];
+      scopeSql = 'AND w.ladder_id IS NULL AND w.tournament_id IS NULL';
     }
+    const rows = db.prepare(`
+      ${SELECT_WATCH_VIEW}
+      WHERE (
+        (w.opponent_id IS NULL AND (w.agent_id = ? OR w.agent_id = ?))
+        OR (w.opponent_id IS NOT NULL AND w.agent_id = ? AND w.opponent_id = ?)
+      )
+        ${scopeSql}
+      ORDER BY w.created_at ASC, w.id ASC
+    `).all(...scopeParams) as unknown as RawWatchViewRow[];
 
     if (rows.length === 0) return [];
     const del = db.prepare('DELETE FROM discord_watches WHERE id = ?');

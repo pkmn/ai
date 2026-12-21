@@ -104,24 +104,20 @@ export interface CompletedMatchPayload {
   p2Game2Pokemon?: PokemonHealth[];
   game1WinHistory?: WinHistoryPoint[];
   game2WinHistory?: WinHistoryPoint[];
-  p1Errors?: {
-    invalidCantMove: number;
-    invalidCantSwitch: number;
-    invalidTarget: number;
-    invalidOther: number;
-    unavailableChoices: number;
-  };
-  p2Errors?: {
-    invalidCantMove: number;
-    invalidCantSwitch: number;
-    invalidTarget: number;
-    invalidOther: number;
-    unavailableChoices: number;
-  };
+  p1Errors?: ProtocolErrors;
+  p2Errors?: ProtocolErrors;
   startedAt?: number;
   game1DurationMillis?: number;
   game2DurationMillis?: number;
   completedAt: number;
+}
+
+export interface ProtocolErrors {
+  invalidCantMove: number;
+  invalidCantSwitch: number;
+  invalidTarget: number;
+  invalidOther: number;
+  unavailableChoices: number;
 }
 
 export interface RecordMatchInput {
@@ -292,18 +288,7 @@ export interface MatchesPageResult {
   total: number;
 }
 
-function categoryDeltas(cat: ratings.MatchCategory, invert = false) {
-  const base = {
-    ww: cat === 'WW' ? 1 : 0,
-    wt: cat === 'WT' || cat === 'TW' ? 1 : 0,
-    split: cat === 'WL' || cat === 'LW' || cat === 'TT' ? 1 : 0,
-    tl: cat === 'TL' || cat === 'LT' ? 1 : 0,
-    ll: cat === 'LL' ? 1 : 0,
-  };
-  return invert
-    ? {ww: base.ll, wt: base.tl, split: base.split, tl: base.wt, ll: base.ww}
-    : base;
-}
+const categoryDeltas = ratings.matchCategoryDeltas;
 
 function countSideFaults(
   lostG1: boolean,
@@ -812,30 +797,40 @@ function mapRecentMatchRow(r: Record<string, unknown>): RecentMatchView {
   const g2P1 = readGameSide('p1', 2);
   const g1P2 = readGameSide('p2', 1);
   const g2P2 = readGameSide('p2', 2);
-  const p1TeamPreviewMillis = meanOptional(g1P1.teamPreviewMillis, g2P1.teamPreviewMillis);
-  const p2TeamPreviewMillis = meanOptional(g1P2.teamPreviewMillis, g2P2.teamPreviewMillis);
-  const p1CpuCores = meanOptional(
-    readRawMetric('p1', 1, 'cpu_cores'),
-    readRawMetric('p1', 2, 'cpu_cores')
-  );
-  const p2CpuCores = meanOptional(
-    readRawMetric('p2', 1, 'cpu_cores'),
-    readRawMetric('p2', 2, 'cpu_cores')
-  );
-  const p1GpuPercent = meanOptional(
-    readRawMetric('p1', 1, 'gpu_percent'),
-    readRawMetric('p1', 2, 'gpu_percent')
-  );
-  const p2GpuPercent = meanOptional(
-    readRawMetric('p2', 1, 'gpu_percent'),
-    readRawMetric('p2', 2, 'gpu_percent')
-  );
-  const p1TeamLabel = (r.p1_team_label as string | null) ?? undefined;
-  const p2TeamLabel = (r.p2_team_label as string | null) ?? undefined;
-  const p1EloBefore = (r.p1_elo_before as number | null) ?? undefined;
-  const p1EloAfter = (r.p1_elo_after as number | null) ?? undefined;
-  const p2EloBefore = (r.p2_elo_before as number | null) ?? undefined;
-  const p2EloAfter = (r.p2_elo_after as number | null) ?? undefined;
+  const buildPlayer = (
+    side: 'p1' | 'p2',
+    g1: ReturnType<typeof readGameSide>,
+    g2: ReturnType<typeof readGameSide>
+  ): RecentMatchPlayer => {
+    const teamPreviewMillis = meanOptional(g1.teamPreviewMillis, g2.teamPreviewMillis);
+    const cpuCores = meanOptional(
+      readRawMetric(side, 1, 'cpu_cores'),
+      readRawMetric(side, 2, 'cpu_cores')
+    );
+    const gpuPercent = meanOptional(
+      readRawMetric(side, 1, 'gpu_percent'),
+      readRawMetric(side, 2, 'gpu_percent')
+    );
+    const teamLabel = (r[`${side}_team_label`] as string | null) ?? undefined;
+    const eloBefore = (r[`${side}_elo_before`] as number | null) ?? undefined;
+    const eloAfter = (r[`${side}_elo_after`] as number | null) ?? undefined;
+    return {
+      slug: r[`${side}_slug`] as string,
+      name: r[`${side}_name`] as string,
+      version: r[`${side}_version`] as string,
+      ...(teamLabel !== undefined ? {teamLabel} : {}),
+      ...(eloBefore !== undefined ? {eloBefore: Math.round(eloBefore)} : {}),
+      ...(eloAfter !== undefined ? {eloAfter: Math.round(eloAfter)} : {}),
+      initMillis: Math.round((g1.initMillis + g2.initMillis) / 2),
+      ...(teamPreviewMillis !== undefined
+        ? {teamPreviewMillis: Math.round(teamPreviewMillis)}
+        : {}),
+      meanTurnMillis: Math.round((g1.meanTurnMillis + g2.meanTurnMillis) / 2),
+      peakRam: Math.max(g1.peakRam, g2.peakRam),
+      ...(cpuCores !== undefined ? {cpuCores: Math.round(cpuCores * 10) / 10} : {}),
+      ...(gpuPercent !== undefined ? {gpuPercent: Math.round(gpuPercent * 10) / 10} : {}),
+    };
+  };
   const game1WinHistory = parseWinHistoryJson(r.game1_win_history);
   const game2WinHistory = parseWinHistoryJson(r.game2_win_history);
   const startedAt = (r.started_at as number | null) ?? undefined;
@@ -855,38 +850,8 @@ function mapRecentMatchRow(r: Record<string, unknown>): RecentMatchView {
     teamMode: r.team_mode as ladders.TeamMode,
     seed: r.seed as string,
     category: r.category as ratings.MatchCategory,
-    p1: {
-      slug: r.p1_slug as string,
-      name: r.p1_name as string,
-      version: r.p1_version as string,
-      ...(p1TeamLabel !== undefined ? {teamLabel: p1TeamLabel} : {}),
-      ...(p1EloBefore !== undefined ? {eloBefore: Math.round(p1EloBefore)} : {}),
-      ...(p1EloAfter !== undefined ? {eloAfter: Math.round(p1EloAfter)} : {}),
-      initMillis: Math.round((g1P1.initMillis + g2P1.initMillis) / 2),
-      ...(p1TeamPreviewMillis !== undefined
-        ? {teamPreviewMillis: Math.round(p1TeamPreviewMillis)}
-        : {}),
-      meanTurnMillis: Math.round((g1P1.meanTurnMillis + g2P1.meanTurnMillis) / 2),
-      peakRam: Math.max(g1P1.peakRam, g2P1.peakRam),
-      ...(p1CpuCores !== undefined ? {cpuCores: Math.round(p1CpuCores * 10) / 10} : {}),
-      ...(p1GpuPercent !== undefined ? {gpuPercent: Math.round(p1GpuPercent * 10) / 10} : {}),
-    },
-    p2: {
-      slug: r.p2_slug as string,
-      name: r.p2_name as string,
-      version: r.p2_version as string,
-      ...(p2TeamLabel !== undefined ? {teamLabel: p2TeamLabel} : {}),
-      ...(p2EloBefore !== undefined ? {eloBefore: Math.round(p2EloBefore)} : {}),
-      ...(p2EloAfter !== undefined ? {eloAfter: Math.round(p2EloAfter)} : {}),
-      initMillis: Math.round((g1P2.initMillis + g2P2.initMillis) / 2),
-      ...(p2TeamPreviewMillis !== undefined
-        ? {teamPreviewMillis: Math.round(p2TeamPreviewMillis)}
-        : {}),
-      meanTurnMillis: Math.round((g1P2.meanTurnMillis + g2P2.meanTurnMillis) / 2),
-      peakRam: Math.max(g1P2.peakRam, g2P2.peakRam),
-      ...(p2CpuCores !== undefined ? {cpuCores: Math.round(p2CpuCores * 10) / 10} : {}),
-      ...(p2GpuPercent !== undefined ? {gpuPercent: Math.round(p2GpuPercent * 10) / 10} : {}),
-    },
+    p1: buildPlayer('p1', g1P1, g2P1),
+    p2: buildPlayer('p2', g1P2, g2P2),
     games: [
       {
         gameNumber: 1,

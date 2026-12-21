@@ -21,6 +21,20 @@ export const LADDERS_FILE = process.env.MOCK === '1'
   : root('config', 'ladders.yml');
 
 export const SLOTS = new Set<LadderSlot>(['rby', 'adv', 'sv', 'rand', 'vgc']);
+export const SLOT_ORDER: Record<LadderSlot, number> = {
+  rby: 0,
+  adv: 1,
+  sv: 2,
+  rand: 3,
+  vgc: 4,
+};
+export const SLOT_LABELS: Record<LadderSlot, string> = {
+  rby: 'RBY',
+  adv: 'ADV',
+  sv: 'SV',
+  rand: 'RAND',
+  vgc: 'VGC',
+};
 export const TEAM_MODES = new Set<TeamMode>(['harvested', 'random', 'pools']);
 export const LADDER_STATUSES = new Set<LadderStatus>([
   'upcoming', 'active', 'settling', 'archived',
@@ -44,8 +58,9 @@ export function minAgentsForTeamMode(team: TeamMode): number {
   return team === 'pools' ? 4 : 2;
 }
 
-export const SLOT_ORDER_SQL = `
-  CASE slot
+export function slotOrderSql(col = 'slot'): string {
+  return `
+  CASE ${col}
     WHEN 'rby' THEN 0
     WHEN 'adv' THEN 1
     WHEN 'sv' THEN 2
@@ -54,6 +69,9 @@ export const SLOT_ORDER_SQL = `
     ELSE 5
   END
 `;
+}
+
+export const SLOT_ORDER_SQL = slotOrderSql('slot');
 
 // Canonical field order mirrors config/ladders.yml.
 export interface LadderConfig {
@@ -120,7 +138,8 @@ interface RawLadderRow {
   agent_weight_epoch: number;
 }
 
-function mapLadderRow(raw: RawLadderRow): LadderRow {
+export function mapLadderRow(row: unknown): LadderRow {
+  const raw = row as RawLadderRow;
   return {
     id: raw.id,
     slot: raw.slot,

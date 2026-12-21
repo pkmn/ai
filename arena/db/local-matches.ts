@@ -3,6 +3,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {SIM_VERSION, TeamMode} from '../../db/ladders';
 import {
   PokemonHealth,
+  ProtocolErrors,
   WinHistoryPoint,
   parsePokemonHealthJson,
   parseWinHistoryJson,
@@ -28,13 +29,7 @@ export interface CheckpointPlayer {
   teamLabel?: string;
 }
 
-export interface CheckpointProtocolErrors {
-  invalidCantMove: number;
-  invalidCantSwitch: number;
-  invalidTarget: number;
-  invalidOther: number;
-  unavailableChoices: number;
-}
+export type CheckpointProtocolErrors = ProtocolErrors;
 
 export interface CheckpointGameStats {
   bankSeconds: number;

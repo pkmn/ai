@@ -8,6 +8,25 @@ export const MIN_INFO_STATUS_SQL =
   "CASE MIN(CASE sd.info_status WHEN 'full' THEN 2 WHEN 'partial' THEN 1 ELSE 0 END) " +
   "WHEN 2 THEN 'full' WHEN 1 THEN 'partial' WHEN 0 THEN 'none' END";
 
+export function infoStatusSubquerySql(
+  versionExpr: string,
+  scopeCol: 'ladder_id' | 'tournament_id',
+  scopeExpr: string
+): string {
+  return `COALESCE(
+        (
+          SELECT ${MIN_INFO_STATUS_SQL}
+          FROM smoke_diagnostics sd
+          WHERE sd.version_id = ${versionExpr} AND sd.${scopeCol} = ${scopeExpr}
+        ),
+        (
+          SELECT ${MIN_INFO_STATUS_SQL}
+          FROM smoke_diagnostics sd
+          WHERE sd.version_id = ${versionExpr}
+        )
+      )`;
+}
+
 export function combineInfoStatus(statuses: readonly InfoStatus[]): InfoStatus | undefined {
   if (statuses.length === 0) return undefined;
   if (statuses.some(s => s === 'none')) return 'none';

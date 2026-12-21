@@ -187,18 +187,8 @@ const AGENT_TOURNAMENT_ENTRY_COLS = `
   t.starts_at,
   t.completed_at,
   av.version,
-  COALESCE(
-    (
-      SELECT ${smokeDiagnostics.MIN_INFO_STATUS_SQL}
-      FROM smoke_diagnostics sd
-      WHERE sd.version_id = te.version_id AND sd.tournament_id = te.tournament_id
-    ),
-    (
-      SELECT ${smokeDiagnostics.MIN_INFO_STATUS_SQL}
-      FROM smoke_diagnostics sd
-      WHERE sd.version_id = te.version_id
-    )
-  ) AS smoke_info_status,
+  ${smokeDiagnostics.infoStatusSubquerySql('te.version_id', 'tournament_id', 'te.tournament_id')}
+    AS smoke_info_status,
   te.seed,
   te.points,
   te.sonneborn_berger,

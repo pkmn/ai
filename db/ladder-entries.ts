@@ -9,9 +9,11 @@ import {
   LadderRow,
   LadderSlot,
   LadderStatus,
-  SLOT_ORDER_SQL,
+  SLOT_ORDER,
   getLadder,
+  mapLadderRow,
   resetLadderAgentWeightEpoch,
+  slotOrderSql,
 } from './ladders';
 import type {TransactionRunner} from './ops/tx';
 import {loadPairAggregates, updatePairAggregateLos} from './pair-aggregates';
@@ -20,7 +22,7 @@ import {
   snapshotBucketAt,
   upsertRatingSnapshots,
 } from './rating-snapshots';
-import {InfoStatus, MIN_INFO_STATUS_SQL} from './smoke-diagnostics';
+import {InfoStatus, infoStatusSubquerySql} from './smoke-diagnostics';
 
 export type EntryRole = 'champion' | 'challenger' | 'retired' | 'quarantined';
 
@@ -246,14 +248,6 @@ interface EditableLadderEntry {
   rankedAt?: number;
 }
 
-const SLOT_ORDER: Record<LadderSlot, number> = {
-  rby: 0,
-  adv: 1,
-  sv: 2,
-  rand: 3,
-  vgc: 4,
-};
-
 export function getActiveEntriesForAgent(db: DatabaseSync, agentId: number): ActiveEntryView[] {
   const rows = db.prepare(`
     SELECT
@@ -275,18 +269,7 @@ export function getActiveEntriesForAgent(db: DatabaseSync, agentId: number): Act
       le.tl,
       le.ll,
       le.ranked_at,
-      COALESCE(
-        (
-          SELECT ${MIN_INFO_STATUS_SQL}
-          FROM smoke_diagnostics sd
-          WHERE sd.version_id = le.version_id AND sd.ladder_id = le.ladder_id
-        ),
-        (
-          SELECT ${MIN_INFO_STATUS_SQL}
-          FROM smoke_diagnostics sd
-          WHERE sd.version_id = le.version_id
-        )
-      ) AS smoke_info_status
+      ${infoStatusSubquerySql('le.version_id', 'ladder_id', 'le.ladder_id')} AS smoke_info_status
     FROM ladder_entries le
     JOIN agent_versions av ON av.id = le.version_id
     JOIN ladders l ON l.id = le.ladder_id
@@ -295,14 +278,7 @@ export function getActiveEntriesForAgent(db: DatabaseSync, agentId: number): Act
       AND le.role IN ('champion', 'challenger')
       AND l.status IN ('upcoming', 'active', 'settling')
     ORDER BY
-      CASE l.slot
-        WHEN 'rby' THEN 0
-        WHEN 'adv' THEN 1
-        WHEN 'sv' THEN 2
-        WHEN 'rand' THEN 3
-        WHEN 'vgc' THEN 4
-        ELSE 5
-      END ASC,
+      ${slotOrderSql('l.slot')} ASC,
       CASE le.role WHEN 'champion' THEN 0 ELSE 1 END ASC,
       le.elo DESC
   `).all(agentId) as Array<Record<string, unknown>>;
@@ -457,33 +433,11 @@ export function getAgentParticipatedLadders(db: DatabaseSync, agentId: number): 
         WHEN 'upcoming' THEN 2
         ELSE 3
       END ASC,
-      CASE l.slot
-        WHEN 'rby' THEN 0
-        WHEN 'adv' THEN 1
-        WHEN 'sv' THEN 2
-        WHEN 'rand' THEN 3
-        WHEN 'vgc' THEN 4
-        ELSE 5
-      END ASC,
+      ${slotOrderSql('l.slot')} ASC,
       l.created_at DESC
-  `).all(agentId) as Array<Record<string, unknown>>;
+  `).all(agentId);
 
-  return rows.map(r => ({
-    id: r.id as string,
-    slot: r.slot as LadderSlot,
-    name: r.name as string,
-    format: r.format as string,
-    version: r.version as string,
-    team: r.team as LadderRow['team'],
-    min: r.min as number,
-    teams: (r.teams as number | null) ?? undefined,
-    discord: (r.discord as string | null) ?? undefined,
-    status: r.status as LadderRow['status'],
-    createdAt: r.created_at as number,
-    archivedAt: (r.archived_at as number | null) ?? undefined,
-    matchmakingWeight: (r.matchmaking_weight as number | null) ?? undefined,
-    agentWeightEpoch: (r.agent_weight_epoch as number | null) ?? 0,
-  }));
+  return rows.map(mapLadderRow);
 }
 
 export function getAgentLadderProfileEntries(
@@ -558,18 +512,7 @@ export function getAgentLadderProfileEntries(
       le.invalid_other,
       le.unavailable_choices,
       le.ranked_at,
-      COALESCE(
-        (
-          SELECT ${MIN_INFO_STATUS_SQL}
-          FROM smoke_diagnostics sd
-          WHERE sd.version_id = le.version_id AND sd.ladder_id = le.ladder_id
-        ),
-        (
-          SELECT ${MIN_INFO_STATUS_SQL}
-          FROM smoke_diagnostics sd
-          WHERE sd.version_id = le.version_id
-        )
-      ) AS info_status
+      ${infoStatusSubquerySql('le.version_id', 'ladder_id', 'le.ladder_id')} AS info_status
     FROM ladder_entries le
     JOIN agent_versions av ON av.id = le.version_id
     WHERE av.agent_id = ?
@@ -1771,18 +1714,12 @@ export function replayLadderRatings(
         pairsList.push(pair);
       }
 
-      const cat = m.category;
-      if (cat === 'WW') {
-        if (p1IsLow) pair.ww++; else pair.ll++;
-      } else if (cat === 'LL') {
-        if (p1IsLow) pair.ll++; else pair.ww++;
-      } else if (cat === 'WT' || cat === 'TW') {
-        if (p1IsLow) pair.wt++; else pair.tl++;
-      } else if (cat === 'TL' || cat === 'LT') {
-        if (p1IsLow) pair.tl++; else pair.wt++;
-      } else {
-        pair.split++;
-      }
+      const d = ratings.matchCategoryDeltas(m.category, !p1IsLow);
+      pair.ww += d.ww;
+      pair.wt += d.wt;
+      pair.split += d.split;
+      pair.tl += d.tl;
+      pair.ll += d.ll;
 
       for (let eIdx = 0; eIdx < entries.length; eIdx++) {
         if (
@@ -2105,14 +2042,7 @@ export function getArenaLadderRoleTargets(db: DatabaseSync): ArenaLadderRoleTarg
         WHEN 'upcoming' THEN 2
         ELSE 3
       END ASC,
-      CASE slot
-        WHEN 'rby' THEN 0
-        WHEN 'adv' THEN 1
-        WHEN 'sv' THEN 2
-        WHEN 'rand' THEN 3
-        WHEN 'vgc' THEN 4
-        ELSE 5
-      END ASC,
+      ${slotOrderSql('slot')} ASC,
       created_at DESC,
       id ASC
   `).all() as Array<{
@@ -2263,18 +2193,7 @@ export function getAdminEntriesByAgent(db: DatabaseSync): Map<number, AdminEntry
       l.status AS ladder_status,
       le.version_id,
       av.version,
-      COALESCE(
-        (
-          SELECT ${MIN_INFO_STATUS_SQL}
-          FROM smoke_diagnostics sd
-          WHERE sd.version_id = le.version_id AND sd.ladder_id = le.ladder_id
-        ),
-        (
-          SELECT ${MIN_INFO_STATUS_SQL}
-          FROM smoke_diagnostics sd
-          WHERE sd.version_id = le.version_id
-        )
-      ) AS smoke_info_status,
+      ${infoStatusSubquerySql('le.version_id', 'ladder_id', 'le.ladder_id')} AS smoke_info_status,
       le.role,
       le.is_anchor,
       le.elo,
@@ -2311,7 +2230,7 @@ export function getAdminEntriesByAgent(db: DatabaseSync): Map<number, AdminEntry
       AND l.status != 'archived'
     ORDER BY
       av.agent_id ASC,
-      ${SLOT_ORDER_SQL.replace(/slot/g, 'l.slot')} ASC,
+      ${slotOrderSql('l.slot')} ASC,
       CASE le.role WHEN 'champion' THEN 0 WHEN 'challenger' THEN 1 ELSE 2 END ASC,
       ${RANKED_FIRST_SQL} ASC,
       le.elo DESC,

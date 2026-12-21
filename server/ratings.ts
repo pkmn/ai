@@ -1279,6 +1279,30 @@ export function toTernaryMatchOutcome(
   return {p1: 'T', p2: 'T'};
 }
 
+export interface MatchCategoryDeltas {
+  ww: number;
+  wt: number;
+  split: number;
+  tl: number;
+  ll: number;
+}
+
+export function matchCategoryDeltas(
+  cat: MatchCategory,
+  invert = false
+): MatchCategoryDeltas {
+  const base = {
+    ww: cat === 'WW' ? 1 : 0,
+    wt: cat === 'WT' || cat === 'TW' ? 1 : 0,
+    split: cat === 'WL' || cat === 'LW' || cat === 'TT' ? 1 : 0,
+    tl: cat === 'TL' || cat === 'LT' ? 1 : 0,
+    ll: cat === 'LL' ? 1 : 0,
+  };
+  return invert
+    ? {ww: base.ll, wt: base.tl, split: base.split, tl: base.wt, ll: base.ww}
+    : base;
+}
+
 export function applyMatchOutcomeToStreaks(
   row: StreakState,
   outcome: TernaryMatchOutcome
