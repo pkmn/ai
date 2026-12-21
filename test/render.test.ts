@@ -1755,10 +1755,9 @@ describe('tournament SSR views', () => {
     );
     expect(viewerHtml).toContain('.trainersprite');
     expect(viewerHtml).toContain('play.pokemonshowdown.com');
-    expect(viewerHtml).toContain('const ownPokemon = (requested, side) => {');
-    expect(viewerHtml).toContain('installViewerTooltips()');
-    expect(viewerHtml).toContain('battle.setViewpoint(currentSide)');
-    expect(viewerHtml).toContain('state: playbackState()');
+    expect(viewerHtml).toContain('showPokemonTooltip');
+    expect(viewerHtml).toContain('setViewpoint');
+    expect(viewerHtml).toContain('data-randbats=');
     expect(viewerHtml).toContain('class="icon-play"');
     expect(viewerHtml).toContain('class="icon-pause"');
     expect(viewerHtml).toContain('id="toggle" aria-label="Play" title="Play" data-playing="false"');
@@ -1782,7 +1781,7 @@ describe('tournament SSR views', () => {
     expect(metaCsp).not.toContain('frame-ancestors');
     expect(metaCsp).not.toContain('sandbox');
     expect(viewerHtml).toContain('<link rel="preconnect" href="https://play.pokemonshowdown.com">');
-    expect(viewerHtml).toContain('renderActiveMoveList');
+    expect(viewerHtml).toContain('tooltip-section');
     expect(viewerHtml).toContain('.randbats-tooltip');
     expect(viewerHtml).not.toContain('pkmn.github.io');
     expect(viewerHtml).not.toContain('data.pkmn.cc');
@@ -6570,9 +6569,9 @@ describe('JSON route parity & retired pool archives', () => {
       path.join(viewerDir, 'arena', 'viewer', 'index.html'),
       'utf8'
     );
-    expect(html).toContain("!line.startsWith('|ai|')");
-    expect(html).toContain("msg.type === 'seek'");
-    expect(html).toContain('turn: battle.turn');
+    expect(html).toContain('|ai|');
+    expect(html).toContain('"seek"');
+    expect(html).toContain('seekTurn');
   });
 
   test('Time component emits date-only UTC fallback with localized full-timestamp title', () => {

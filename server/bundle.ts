@@ -24,10 +24,10 @@ export function escapeInlineScript(code: string): string {
     .replace(/<!--/g, '<\\!--');
 }
 
-function compileClientEntry(entryName: string): string {
+function compileEntryPath(entryPath: string): string {
   const result = esbuild.buildSync({
     absWorkingDir: util.ROOT,
-    entryPoints: [util.root('static', 'ui', `${entryName}.ts`)],
+    entryPoints: [entryPath],
     bundle: true,
     platform: 'browser',
     format: 'iife',
@@ -40,6 +40,18 @@ function compileClientEntry(entryName: string): string {
     inject: [util.root('static', 'dom.ts')],
   });
   return result.outputFiles[0]?.text ?? '';
+}
+
+function compileClientEntry(entryName: string): string {
+  return compileEntryPath(util.root('static', 'ui', `${entryName}.ts`));
+}
+
+export function bundleInlineFile(entryPath: string): string {
+  const existing = BUNDLES.get(entryPath);
+  if (existing !== undefined) return existing;
+  const bundled = escapeInlineScript(compileEntryPath(entryPath));
+  BUNDLES.set(entryPath, bundled);
+  return bundled;
 }
 
 export function bundleClient(entryName: string): string {
