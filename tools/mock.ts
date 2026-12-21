@@ -6327,7 +6327,7 @@ interface GlobalCliFlags {
 // Extracts global CLI flags without hijacking subcommand-scoped flags like `wiki --file` or
 // `reset --now`: `-f`/`--file` is only global before the first command token, and `--now` is only
 // global before a command or for `mock seed`.
-function extractGlobalCliFlags(argv: string[]): GlobalCliFlags {
+export function extractGlobalCliFlags(argv: string[]): GlobalCliFlags {
   const out: GlobalCliFlags = {help: false, remaining: []};
   const globalTokens: string[] = [];
   let commandToken: string | undefined;
@@ -6349,9 +6349,12 @@ function extractGlobalCliFlags(argv: string[]): GlobalCliFlags {
     if (isLeadingHelp) {
       globalTokens.push(arg);
     } else if (isAlwaysGlobalValue || isLeadingFile || isGlobalNow) {
-      globalTokens.push(arg);
       if (eq < 0 && i + 1 < argv.length) {
-        globalTokens.push(argv[++i]);
+        // Inline value so negative durations like `--now -2d` are not misread as short flags.
+        const canonical = arg === '-f' ? '--file' : arg;
+        globalTokens.push(`${canonical}=${argv[++i]}`);
+      } else {
+        globalTokens.push(arg);
       }
     } else {
       if (!commandToken && !arg.startsWith('-')) commandToken = arg;

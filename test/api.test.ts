@@ -14,7 +14,7 @@ import * as auth from '../server/auth';
 import * as sim from '../server/sim';
 import {renderMaintenancePage} from '../static/build';
 import {hashTeam, root} from '../static/util';
-import {generateValidHarvestedTeams} from '../tools/mock';
+import {extractGlobalCliFlags, generateValidHarvestedTeams} from '../tools/mock';
 import {parseArgs, runPkmnCli} from '../tools/pkmn';
 
 import {RBY_TEAM_ONE, RBY_TEAM_TWO, seedSampleTeams} from './arena-helpers';
@@ -2236,6 +2236,23 @@ describe('pkmn CLI commands', () => {
     expect(parsedCli.positional).toEqual(['reassign-developer', 'pre']);
     expect(parsedCli.flags.get('offline')).toBe('true');
     expect(parsedCli.flags.get('none')).toBe('true');
+  });
+
+  test('parseArgs preserves multi-digit negative numbers as single positionals', () => {
+    const parsedCli = parseArgs(['set-smoke-cadence', '-10']);
+    expect(parsedCli.positional).toEqual(['set-smoke-cadence', '-10']);
+  });
+
+  test('parseArgs honors explicit false values on inline boolean flags', () => {
+    const parsedCli = parseArgs(['replay-ratings', '--dry-run=false']);
+    expect(parsedCli.flags.has('dry-run')).toBe(false);
+    expect(() => parseArgs(['replay-ratings', '--dry-run=maybe'])).toThrow(/Invalid boolean/);
+  });
+
+  test('extractGlobalCliFlags accepts negative relative durations after --now', () => {
+    const extracted = extractGlobalCliFlags(['seed', '--now', '-2d', 'vgc']);
+    expect(extracted.now).toBe('-2d');
+    expect(extracted.remaining).toEqual(['seed', 'vgc']);
   });
 
   test('create-tournament rejects unsafe IDs or unknown Showdown formats', async () => {

@@ -166,12 +166,16 @@ export function parseArgs(argv: string[]): {positional: string[]; flags: Map<str
   });
   const positional: string[] = [];
   const flags = new Map<string, string>();
+  const seenNegIndices = new Set<number>();
   for (const token of parsed.tokens) {
     if (token.kind === 'positional') {
       positional.push(token.value);
     } else if (token.kind === 'option') {
       if (/^-\d/.test(token.rawName)) {
-        positional.push(token.rawName);
+        if (!seenNegIndices.has(token.index)) {
+          seenNegIndices.add(token.index);
+          positional.push(argv[token.index]);
+        }
         continue;
       }
       if (!token.rawName.startsWith('--') || !(token.name in OPTION_SPECS)) {
@@ -179,7 +183,17 @@ export function parseArgs(argv: string[]): {positional: string[]; flags: Map<str
       }
       const spec = OPTION_SPECS[token.name];
       if (spec.type === 'boolean') {
-        flags.set(token.name, 'true');
+        if (token.inlineValue) {
+          if (token.value === 'true') {
+            flags.set(token.name, 'true');
+          } else if (token.value === 'false') {
+            flags.delete(token.name);
+          } else {
+            throw new Error(`Invalid boolean value for ${token.rawName}: "${String(token.value)}"`);
+          }
+        } else {
+          flags.set(token.name, 'true');
+        }
       } else {
         if (typeof token.value !== 'string') {
           throw new Error(`Missing value for ${token.rawName}`);

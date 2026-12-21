@@ -184,13 +184,18 @@ function parseArgs(argv: string[]): {cmd: string; flags: Map<string, string>} {
   return {cmd: positionals[0] || '', flags};
 }
 
-function resolveSimValidator(format: ID, explicitVersion?: string): sim.TeamValidator {
+function resolveSimValidator(
+  format: ID,
+  explicitVersion?: string
+): {validator: sim.TeamValidator; version: string} {
   let version = explicitVersion?.trim();
   if (!version && fs.existsSync(LADDERS_FILE)) {
     const ladders = parseLaddersYaml(fs.readFileSync(LADDERS_FILE, 'utf8'));
-    const match = ladders.find(l => toID(l.format) === format);
+    const matching = ladders.filter(l => toID(l.format) === format);
+    const match = matching.find(l => l.status !== 'archived') ?? matching[0];
     if (match?.version) version = match.version;
   }
+  const resolvedVersion = version || SIM_VERSION;
   if (version) {
     const versionDir = root('sim', version);
     const versionSimPkg = path.join(versionDir, 'node_modules', '@pkmn', 'sim', 'package.json');
@@ -199,7 +204,7 @@ function resolveSimValidator(format: ID, explicitVersion?: string): sim.TeamVali
         ? path.join(versionDir, 'package.json')
         : versionSimPkg;
       const simMod = createRequire(anchor)('@pkmn/sim') as typeof sim;
-      return new simMod.TeamValidator(format);
+      return {validator: new simMod.TeamValidator(format), version: resolvedVersion};
     }
     if (version !== SIM_VERSION) {
       throw new Error(
@@ -208,7 +213,7 @@ function resolveSimValidator(format: ID, explicitVersion?: string): sim.TeamVali
       );
     }
   }
-  return new sim.TeamValidator(format);
+  return {validator: new sim.TeamValidator(format), version: resolvedVersion};
 }
 
 function numFlag(flags: Map<string, string>, key: string, fallback: number): number {
@@ -400,6 +405,9 @@ async function runPass1(flags: Map<string, string>) {
   const archive = flags.get('archive');
   const outDir = flags.get('out');
   const numWorkers = numFlag(flags, 'workers', 5);
+  if (!Number.isInteger(numWorkers) || numWorkers < 1) {
+    throw new Error(`--workers must be a positive integer (got ${numWorkers})`);
+  }
   const batchSize = numFlag(flags, 'batch', 1000);
 
   const defaults = FORMAT_DEFAULTS[format];
@@ -1028,7 +1036,7 @@ async function runPass2(flags: Map<string, string>) {
   const pass1 = JSON.parse(fs.readFileSync(pilotsPath, 'utf8')) as Pass1PilotsFile;
   const dex = teams.getDex(format);
   const defaultLevel = teams.defaultLevelForFormat(format);
-  const validator = resolveSimValidator(format, flags.get('version'));
+  const {validator, version: simVersion} = resolveSimValidator(format, flags.get('version'));
 
   // Empirical defaults tuned per format from Pass 1 distributions, all overridable via CLI flags.
   const minPilotGames = numFlag(flags, 'pilot-min-games', 15);
@@ -1097,107 +1105,114 @@ async function runPass2(flags: Map<string, string>) {
       }
     });
   });
+  readerExit.catch(() => {});
   const rl = readline.createInterface({input: reader.stdout, crlfDelay: Infinity});
 
-  for await (const line of rl) {
-    if (!line) continue;
-    sidecarRead++;
-    const rec = JSON.parse(line) as SidecarRecord;
-    if (rec.t < 5) continue;
+  try {
+    for await (const line of rl) {
+      if (!line) continue;
+      sidecarRead++;
+      const rec = JSON.parse(line) as SidecarRecord;
+      if (rec.t < 5) continue;
 
-    const sides: Array<{
-      pilot: string;
-      r: number[];
-      oppR: number[];
-      team: Array<Partial<PokemonSet>>;
-      outcome: 'win' | 'loss' | 'tie';
-    }> = [
-      {
-        pilot: rec.p1,
-        r: rec.r1,
-        oppR: rec.r2,
-        team: rec.t1,
-        outcome: rec.w === 1 ? 'win' : rec.w === 2 ? 'loss' : 'tie',
-      },
-      {
-        pilot: rec.p2,
-        r: rec.r2,
-        oppR: rec.r1,
-        team: rec.t2,
-        outcome: rec.w === 2 ? 'win' : rec.w === 1 ? 'loss' : 'tie',
-      },
-    ];
+      const sides: Array<{
+        pilot: string;
+        r: number[];
+        oppR: number[];
+        team: Array<Partial<PokemonSet>>;
+        outcome: 'win' | 'loss' | 'tie';
+      }> = [
+        {
+          pilot: rec.p1,
+          r: rec.r1,
+          oppR: rec.r2,
+          team: rec.t1,
+          outcome: rec.w === 1 ? 'win' : rec.w === 2 ? 'loss' : 'tie',
+        },
+        {
+          pilot: rec.p2,
+          r: rec.r2,
+          oppR: rec.r1,
+          team: rec.t2,
+          outcome: rec.w === 2 ? 'win' : rec.w === 1 ? 'loss' : 'tie',
+        },
+      ];
 
-    for (const side of sides) {
-      if (!provenPilots.has(side.pilot)) continue;
-      const [oldElo, elo, preR, preRd] = side.r;
-      const [oppOldElo, , oppPreR, oppPreRd] = side.oppR;
-      if (oldElo < gameEloFloor || oppOldElo < oppEloFloor) continue;
-      if (preR <= 0 || preRd <= 0 || oppPreR <= 0 || oppPreRd <= 0) continue;
+      for (const side of sides) {
+        if (!provenPilots.has(side.pilot)) continue;
+        const [oldElo, elo, preR, preRd] = side.r;
+        const [oppOldElo, , oppPreR, oppPreRd] = side.oppR;
+        if (oldElo < gameEloFloor || oppOldElo < oppEloFloor) continue;
+        if (preR <= 0 || preRd <= 0 || oppPreR <= 0 || oppPreRd <= 0) continue;
 
-      eligibleSides++;
-      const rawKey = JSON.stringify(side.team);
-      let validated = validationCache.get(rawKey);
-      if (validated === undefined) {
-        validated = validateAndCanonicalizeRaw(
-          format,
-          dex,
-          validator,
-          side.team,
-          defaultLevel
-        ) ?? false;
-        if (validationCache.size < 250_000) validationCache.set(rawKey, validated);
+        eligibleSides++;
+        const rawKey = JSON.stringify(side.team);
+        let validated = validationCache.get(rawKey);
+        if (validated === undefined) {
+          validated = validateAndCanonicalizeRaw(
+            format,
+            dex,
+            validator,
+            side.team,
+            defaultLevel
+          ) ?? false;
+          if (validationCache.size < 250_000) validationCache.set(rawKey, validated);
+        }
+        if (!validated) {
+          illegalSides++;
+          continue;
+        }
+        validSides++;
+
+        const trajKey = `${side.pilot}\t${validated.dedupeKey}`;
+        let traj = trajectories.get(trajKey);
+        if (!traj) {
+          traj = {
+            pilotId: side.pilot,
+            dedupeKey: validated.dedupeKey,
+            canonicalPacked: validated.canonicalPacked,
+            uniquenessSets: validated.sets,
+            speciesSet: validated.speciesSet,
+            variantCounts: new Map(),
+            wins: 0,
+            losses: 0,
+            ties: 0,
+            expectedWins: 0,
+            oppRatingSum: 0,
+            oppEloSum: 0,
+            netEloDelta: 0,
+            maxEloWon: 0,
+            maxOppEloBeaten: 0,
+            lastTs: 0,
+          };
+          trajectories.set(trajKey, traj);
+        }
+
+        if (side.outcome === 'win') {
+          traj.wins++;
+          if (oldElo > traj.maxEloWon) traj.maxEloWon = oldElo;
+          if (oppOldElo > traj.maxOppEloBeaten) traj.maxOppEloBeaten = oppOldElo;
+        } else if (side.outcome === 'loss') {
+          traj.losses++;
+        } else {
+          traj.ties++;
+        }
+
+        traj.expectedWins += victoryChance(preR, preRd, oppPreR, oppPreRd);
+        traj.oppRatingSum += oppPreR;
+        traj.oppEloSum += oppOldElo;
+        if (elo > 0 && oldElo > 0) traj.netEloDelta += elo - oldElo;
+        if (rec.ts > traj.lastTs) traj.lastTs = rec.ts;
+        traj.variantCounts.set(
+          validated.canonicalPacked,
+          (traj.variantCounts.get(validated.canonicalPacked) || 0) + 1,
+        );
       }
-      if (!validated) {
-        illegalSides++;
-        continue;
-      }
-      validSides++;
-
-      const trajKey = `${side.pilot}\t${validated.dedupeKey}`;
-      let traj = trajectories.get(trajKey);
-      if (!traj) {
-        traj = {
-          pilotId: side.pilot,
-          dedupeKey: validated.dedupeKey,
-          canonicalPacked: validated.canonicalPacked,
-          uniquenessSets: validated.sets,
-          speciesSet: validated.speciesSet,
-          variantCounts: new Map(),
-          wins: 0,
-          losses: 0,
-          ties: 0,
-          expectedWins: 0,
-          oppRatingSum: 0,
-          oppEloSum: 0,
-          netEloDelta: 0,
-          maxEloWon: 0,
-          maxOppEloBeaten: 0,
-          lastTs: 0,
-        };
-        trajectories.set(trajKey, traj);
-      }
-
-      if (side.outcome === 'win') {
-        traj.wins++;
-        if (oldElo > traj.maxEloWon) traj.maxEloWon = oldElo;
-        if (oppOldElo > traj.maxOppEloBeaten) traj.maxOppEloBeaten = oppOldElo;
-      } else if (side.outcome === 'loss') {
-        traj.losses++;
-      } else {
-        traj.ties++;
-      }
-
-      traj.expectedWins += victoryChance(preR, preRd, oppPreR, oppPreRd);
-      traj.oppRatingSum += oppPreR;
-      traj.oppEloSum += oppOldElo;
-      if (elo > 0 && oldElo > 0) traj.netEloDelta += elo - oldElo;
-      if (rec.ts > traj.lastTs) traj.lastTs = rec.ts;
-      traj.variantCounts.set(
-        validated.canonicalPacked,
-        (traj.variantCounts.get(validated.canonicalPacked) || 0) + 1,
-      );
     }
+  } catch (err) {
+    rl.close();
+    reader.kill();
+    throw err;
   }
 
   await readerExit;
@@ -1433,20 +1448,24 @@ async function runPass2(flags: Map<string, string>) {
   const selectedExcludePublic = selectDistinct(true);
 
   // Verify 100% of final selected teams pass the exact `upload-ladder-teams` validator!
-  const verifyPool = (label: string, list: ScoredTeam[]) => {
+  const verifyPool = async (label: string, list: ScoredTeam[]) => {
     if (list.length < 2) {
       throw new Error(`${format} (${label}) produced fewer than 2 teams (${list.length})`);
     }
     const rawLines = list.map(t => t.canonicalPacked).join('\n');
-    const validated = serverTeams.validateHarvestedTeams(rawLines, format);
+    const validated = await serverTeams.validateHarvestedTeamsForVersion(
+      rawLines,
+      format,
+      simVersion
+    );
     if (validated.length !== list.length) {
       throw new Error(
         `${format} (${label}) validation mismatch: ${validated.length} !== ${list.length}`,
       );
     }
   };
-  verifyPool('with-public', selectedWithPublic);
-  verifyPool('exclude-public', selectedExcludePublic);
+  await verifyPool('with-public', selectedWithPublic);
+  await verifyPool('exclude-public', selectedExcludePublic);
 
   // Public pool overlap report!
   const exactPublicMatches = scored.filter(
