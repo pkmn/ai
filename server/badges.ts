@@ -6,7 +6,7 @@ import {ALL_SLOTS, AVATARS_DIR, isEntryRanked} from '../db';
 import type * as db from '../db';
 import * as util from '../static/util';
 
-import * as profile from './profile';
+import * as ui from './ui';
 
 export type Style = 'card' | 'pill';
 export type Theme = 'light' | 'dark';
@@ -76,7 +76,7 @@ async function loadNormalizedLogo(
   theme: Theme,
   avatarsDir = AVATARS_DIR
 ): Promise<Logo | undefined> {
-  const resolved = profile.resolveAgentLogo(agent, avatarsDir);
+  const resolved = ui.resolveAgentLogo(agent, avatarsDir);
   if (!resolved) return undefined;
   let mtimeMs: number;
   try {

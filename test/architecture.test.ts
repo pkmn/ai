@@ -511,7 +511,7 @@ describe('repository architecture invariants', () => {
     expect(violations).toEqual([]);
   });
 
-  test('db/ and arena/ module graphs contain zero runtime circular imports', () => {
+  test('db/, arena/, and server/ module graphs contain zero runtime circular imports', () => {
     const findCycles = (dir: string): string[] => {
       const files = walkFiles(root(dir), f => /\.(?:ts|tsx)$/.test(f));
       const dirAbs = root(dir);
@@ -567,7 +567,7 @@ describe('repository architecture invariants', () => {
       }
       return cycles;
     };
-    expect([...findCycles('db'), ...findCycles('arena')]).toEqual([]);
+    expect([...findCycles('db'), ...findCycles('arena'), ...findCycles('server')]).toEqual([]);
   });
 
   test('non-E2E unit tests avoid multi-clause grab-bag descriptions with repeated "and"', () => {

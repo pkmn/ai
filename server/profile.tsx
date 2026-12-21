@@ -1,6 +1,4 @@
-import * as crypto from 'crypto';
 import * as fs from 'fs';
-import * as path from 'path';
 
 import {
   AVATARS_DIR,
@@ -18,8 +16,11 @@ import * as util from '../static/util';
 import * as arena from './arena';
 import {renderClientScript} from './bundle';
 import * as ratings from './ratings';
-import * as render from './render';
 import * as arenaStats from './stats';
+import * as render from './ui';
+
+export type {ResolvedAgentLogo} from './ui';
+export const resolveAgentLogo = render.resolveAgentLogo;
 
 const PROFILE_STYLE = fs.readFileSync(util.root('static', 'style', 'profile.css'), 'utf8');
 
@@ -1869,71 +1870,6 @@ export interface AgentProfileDocument {
   metadata?: render.ProjectMeta;
   ladders: unknown[];
   tournaments: unknown[];
-}
-
-const LOGO_CONTENT_TYPES: Record<string, string> = {
-  '.svg': 'image/svg+xml',
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.webp': 'image/webp',
-  '.gif': 'image/gif',
-};
-
-const logoMetaCache = new Map<
-  string,
-  {mtimeMs: number; size: number; hash: string; themedSvg: boolean}
->();
-
-function getLogoMeta(filePath: string) {
-  let st: fs.Stats;
-  try {
-    st = fs.statSync(filePath);
-  } catch {
-    return undefined;
-  }
-  const hit = logoMetaCache.get(filePath);
-  if (hit?.mtimeMs === st.mtimeMs && hit.size === st.size) return hit;
-  const buf = fs.readFileSync(filePath);
-  const hash = crypto.createHash('sha256').update(buf).digest('hex').slice(0, 8);
-  const themedSvg =
-    filePath.toLowerCase().endsWith('.svg') && util.hasSvgColorScheme(buf.toString('utf8'));
-  const meta = {mtimeMs: st.mtimeMs, size: st.size, hash, themedSvg};
-  logoMetaCache.set(filePath, meta);
-  return meta;
-}
-
-export interface ResolvedAgentLogo {
-  filePath: string;
-  fileName: string;
-  hash: string;
-  href: string;
-  lightHref?: string;
-  darkHref?: string;
-  contentType: string;
-}
-
-export function resolveAgentLogo(
-  agent: Pick<db.AgentRow, 'slug' | 'logo'>,
-  avatarsDir = AVATARS_DIR
-): ResolvedAgentLogo | undefined {
-  if (!agent.logo) return undefined;
-  const filePath = path.join(avatarsDir, agent.logo);
-  const meta = getLogoMeta(filePath);
-  if (!meta) return undefined;
-  const ext = (path.extname(agent.logo) || '.png').toLowerCase();
-  const fileName = `${agent.slug}${ext}`;
-  return {
-    filePath,
-    fileName,
-    hash: meta.hash,
-    href: `/projects/${encodeURIComponent(fileName)}?v=${meta.hash}`,
-    ...(meta.themedSvg ? {
-      lightHref: `/projects/${encodeURIComponent(`${agent.slug}.light.svg`)}?v=${meta.hash}`,
-      darkHref: `/projects/${encodeURIComponent(`${agent.slug}.dark.svg`)}?v=${meta.hash}`,
-    } : {}),
-    contentType: LOGO_CONTENT_TYPES[ext] ?? 'application/octet-stream',
-  };
 }
 
 function computeLadderKeys(ladders: db.LadderRow[]): string[] {

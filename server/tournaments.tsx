@@ -13,8 +13,8 @@ import {getDex} from '../teams';
 
 import * as arena from './arena';
 import {renderClientScript} from './bundle';
-import * as render from './render';
 import {humanizePackedTeam} from './teams';
+import * as render from './ui';
 
 export type LiveBroadcast = arena.LiveBroadcast;
 

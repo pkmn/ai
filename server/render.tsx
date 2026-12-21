@@ -11,14 +11,12 @@ import * as yaml from 'yaml';
 import {
   AVATARS_DIR,
   RANKED_MAX_SE,
-  SNAPSHOT_BUCKET_SECONDS,
   isEntryRanked,
   snapshotBucketAt,
 } from '../db';
 import type * as db from '../db';
 import * as build from '../static/build';
 import * as projects from '../static/projects';
-import * as aiUi from '../static/ui/ai-panel';
 import * as battlesUi from '../static/ui/battles';
 import * as fmt from '../static/ui/format';
 import * as historyChart from '../static/ui/history-chart';
@@ -30,27 +28,20 @@ import * as badges from './badges';
 import {renderClientScript} from './bundle';
 import * as matchmaking from './matchmaking';
 import * as profile from './profile';
-import * as ratings from './ratings';
+import type * as ratings from './ratings';
 import * as stats from './stats';
 import * as teams from './teams';
 import * as tournaments from './tournaments';
+import * as ui from './ui';
 import type * as wiki from './wiki';
 
 export const PUBLIC_DIR = util.root('public');
 export const STATIC_DIR =
   process.env.MOCK === '1' ? util.root('.mock', 'static') : util.root('static');
 
-export const AI_PANEL_STYLE = fs.readFileSync(
-  util.root('static', 'style', 'ai-panel.css'),
-  'utf8'
-);
-export const LIVE_PANEL_STYLE = fs.readFileSync(
-  util.root('static', 'style', 'live-panel.css'),
-  'utf8'
-);
-export const ARENA_STYLE =
-  `${AI_PANEL_STYLE}\n${LIVE_PANEL_STYLE}\n` +
-  fs.readFileSync(util.root('static', 'style', 'arena.css'), 'utf8');
+export const AI_PANEL_STYLE = ui.AI_PANEL_STYLE;
+export const LIVE_PANEL_STYLE = ui.LIVE_PANEL_STYLE;
+export const ARENA_STYLE = ui.ARENA_STYLE;
 
 const SERIES_COLORS = [
   'var(--hl-symbol)',
@@ -69,9 +60,9 @@ type LadderVersionMode = 'active' | 'best' | 'all';
 const LADDER_VERSION_MODES: readonly LadderVersionMode[] = ['active', 'best', 'all'];
 const LADDER_VISUAL_LIMIT = SERIES_COLORS.length;
 
-export const FORMAT_TITLES = fmt.FORMAT_TITLES;
-export const renderAiWinChartHtml = aiUi.renderAiWinChartHtml;
-export const renderAiPanelHtml = aiUi.renderAiPanelHtml;
+export const FORMAT_TITLES = ui.FORMAT_TITLES;
+export const renderAiWinChartHtml = ui.renderAiWinChartHtml;
+export const renderAiPanelHtml = ui.renderAiPanelHtml;
 export const formatGamePlayerTelemetryNode = fmt.formatGamePlayerTelemetryNode;
 export const liveDisplaySeats = battlesUi.liveDisplaySeats;
 export const battleInlineDetailHtml = battlesUi.battleInlineDetailHtml;
@@ -240,16 +231,30 @@ export interface Options {
   now?: () => number;
 }
 
-export interface ProjectMeta {
-  id: string;
-  site?: string;
-  company?: projects.Project['company'];
-  active?: number | [number, number];
-  license?: string;
-  source?: string;
-  engine?: projects.Project['engine'];
-  language?: string | string[];
-}
+export type ProjectMeta = ui.ProjectMeta;
+export type LogoSize = ui.LogoSize;
+export type AgentLinkContext = ui.AgentLinkContext;
+export type StreakDisplayInput = ui.StreakDisplayInput;
+export type AdjacentLosOptions = ui.AdjacentLosOptions;
+export type MatchRecordCounts = ui.MatchRecordCounts;
+export type EloAxis = ui.EloAxis;
+export type ConfidenceBandPoint = ui.ConfidenceBandPoint;
+
+export const resolveAgentHref = ui.resolveAgentHref;
+export const formatShortDay = ui.formatShortDay;
+export const formatStreakTooltip = ui.formatStreakTooltip;
+export const computeStreakDisplay = ui.computeStreakDisplay;
+export const STREAK_HEADER_TITLE = ui.STREAK_HEADER_TITLE;
+export const computeAdjacentLosMap = ui.computeAdjacentLosMap;
+export const WTL_HEADER_TITLE = ui.WTL_HEADER_TITLE;
+export const perspectiveMatchCounts = ui.perspectiveMatchCounts;
+export const formatMatchRecordTooltip = ui.formatMatchRecordTooltip;
+export const computeEloAxis = ui.computeEloAxis;
+export const renderConfidenceBand = ui.renderConfidenceBand;
+export const renderSeasonDividers = ui.renderSeasonDividers;
+export const HISTORY_PLOT_MAX_SE = ui.HISTORY_PLOT_MAX_SE;
+export const isPlottableHistorySe = ui.isPlottableHistorySe;
+export const downsampleHistorySeries = ui.downsampleHistorySeries;
 
 function buildLadderTeamsDocument(
   db: db.Database,
@@ -274,11 +279,6 @@ function buildLadderTeamsDocument(
       })),
     })),
   };
-}
-
-export interface LogoSize {
-  width: number;
-  height: number;
 }
 
 const projectMetaCache = new Map<
@@ -350,269 +350,9 @@ function loadArenaBlurbHtml(staticDir: string): string {
   return html;
 }
 
-export interface AgentLinkContext {
-  publicDir: string;
-  projectMeta: ReadonlyMap<string, ProjectMeta>;
-  logoSizes?: ReadonlyMap<string, LogoSize>;
-  profileSlugs?: ReadonlySet<string>;
-  ladderHash?: string;
-}
-
-export function resolveAgentHref(
-  links: AgentLinkContext,
-  slug: string,
-  name: string,
-  ladderHash?: string,
-  version?: string
-): string | undefined {
-  const {projectMeta, profileSlugs} = links;
-  if (profileSlugs?.has(slug)) {
-    const query = version ? `?v=${encodeURIComponent(version)}` : '';
-    const hash = ladderHash ?? links.ladderHash;
-    const suffix = hash ? `#${encodeURIComponent(hash.toLowerCase())}` : '';
-    return `/projects/${encodeURIComponent(slug)}/${query}${suffix}`;
-  }
-  const meta = projectMeta.get(name);
-  if (meta) {
-    return `/projects/#${meta.id}`;
-  }
-  return undefined;
-}
-
 const renderAgentLink = fmt.renderAgentLink;
 
 export const formatRelativeTime = fmt.formatRelativeTime;
-
-export const formatShortDay = historyChart.formatShortDay;
-
-export interface StreakDisplayInput {
-  matches: number;
-  currentWinStreak: number;
-  currentLossStreak: number;
-  maxWinStreak: number;
-  maxLossStreak: number;
-  currentUnbeatenStreak: number;
-  currentWinlessStreak: number;
-  maxUnbeatenStreak: number;
-  maxWinlessStreak: number;
-}
-
-export function formatStreakTooltip(s: StreakDisplayInput): string | undefined {
-  if (s.matches <= 0) return undefined;
-  const longest =
-    `Longest: ${s.maxUnbeatenStreak} unbeaten / ${s.maxWinlessStreak} winless · ` +
-    `${s.maxWinStreak}W / ${s.maxLossStreak}L`;
-  if (
-    s.currentWinStreak === 0 &&
-    s.currentLossStreak === 0 &&
-    s.currentUnbeatenStreak === 0 &&
-    s.currentWinlessStreak === 0
-  ) {
-    return longest;
-  }
-  let cur: string;
-  if (s.currentWinStreak > 0) {
-    cur = `${s.currentWinStreak} consecutive ${s.currentWinStreak === 1 ? 'win' : 'wins'}`;
-  } else if (s.currentLossStreak > 0) {
-    cur = `${s.currentLossStreak} consecutive ${s.currentLossStreak === 1 ? 'loss' : 'losses'}`;
-  } else {
-    const ties = Math.max(1, Math.min(s.currentUnbeatenStreak, s.currentWinlessStreak));
-    cur = `${ties} consecutive ${ties === 1 ? 'tie' : 'ties'}`;
-  }
-  let run = '';
-  if (
-    s.currentUnbeatenStreak > s.currentWinlessStreak &&
-    s.currentUnbeatenStreak > s.currentWinStreak &&
-    s.currentUnbeatenStreak > 1
-  ) {
-    run = ` (${s.currentUnbeatenStreak} unbeaten)`;
-  } else if (
-    s.currentWinlessStreak > s.currentUnbeatenStreak &&
-    s.currentWinlessStreak > s.currentLossStreak &&
-    s.currentWinlessStreak > 1
-  ) {
-    run = ` (${s.currentWinlessStreak} winless)`;
-  }
-  return `Current: ${cur}${run}\n${longest}`;
-}
-
-// Relative display and sort weight of an outright win/loss streak vs. an unbeaten/winless run:
-// in 2-game matches an even matchup has P(W)=1/4 vs. P(U)=3/4 (ln 4 / ln(4/3) ≈ 4.82), so U/S
-// overtakes W/L once the unbeaten/winless run reaches 4x the outright streak (e.g. U20 over W5).
-const WIN_STREAK_WEIGHT = 4;
-
-export function computeStreakDisplay(s: StreakDisplayInput): {
-  text: string;
-  node: util.Child;
-  title?: string;
-  sortVal: number;
-} {
-  const title = formatStreakTooltip(s);
-  if (s.currentWinStreak >= 1) {
-    if (s.currentUnbeatenStreak >= WIN_STREAK_WEIGHT * s.currentWinStreak) {
-      const t = `U${s.currentUnbeatenStreak}`;
-      return {
-        text: t,
-        node: <span className='yes'>{t}</span>,
-        title,
-        sortVal: 2 * s.currentUnbeatenStreak,
-      };
-    }
-    const t = `W${s.currentWinStreak}`;
-    const sortVal = 2 * WIN_STREAK_WEIGHT * s.currentWinStreak - 1;
-    return {
-      text: t,
-      node: s.currentWinStreak >= 3 ? <span className='yes'>{t}</span> : t,
-      title,
-      sortVal,
-    };
-  }
-  if (s.currentLossStreak >= 1) {
-    if (s.currentWinlessStreak >= WIN_STREAK_WEIGHT * s.currentLossStreak) {
-      const t = `S${s.currentWinlessStreak}`;
-      return {
-        text: t,
-        node: <span className='no'>{t}</span>,
-        title,
-        sortVal: -2 * s.currentWinlessStreak,
-      };
-    }
-    const t = `L${s.currentLossStreak}`;
-    const sortVal = -(2 * WIN_STREAK_WEIGHT * s.currentLossStreak - 1);
-    return {
-      text: t,
-      node: s.currentLossStreak >= 3 ? <span className='no'>{t}</span> : t,
-      title,
-      sortVal,
-    };
-  }
-  if (s.currentUnbeatenStreak > s.currentWinlessStreak) {
-    const t = `U${s.currentUnbeatenStreak}`;
-    return {
-      text: t,
-      node: s.currentUnbeatenStreak >= 3 ? <span className='yes'>{t}</span> : t,
-      title,
-      sortVal: 2 * s.currentUnbeatenStreak,
-    };
-  }
-  if (s.currentWinlessStreak > s.currentUnbeatenStreak) {
-    const t = `S${s.currentWinlessStreak}`;
-    return {
-      text: t,
-      node: s.currentWinlessStreak >= 3 ? <span className='no'>{t}</span> : t,
-      title,
-      sortVal: -2 * s.currentWinlessStreak,
-    };
-  }
-  if (s.currentUnbeatenStreak > 0) {
-    const t = `T${s.currentUnbeatenStreak}`;
-    return {text: t, node: t, title, sortVal: 0};
-  }
-  if (s.matches > 0) {
-    return {text: 'T1', node: 'T1', title, sortVal: 0};
-  }
-  return {text: '—', node: <span className='muted'>—</span>, sortVal: 0};
-}
-
-export const STREAK_HEADER_TITLE =
-  'Current match streak: W = wins, L = losses, U = unbeaten (W/T), S = slump (winless, L/T), ' +
-  'T = pure ties';
-
-export interface AdjacentLosOptions {
-  targetVersionIds?: ReadonlySet<number>;
-  loadAllPairs?: () => db.PairAggregateRow[];
-}
-
-// Computes pairwise Likelihood of Superiority (LOS) for each ranked entrant against the entrant
-// ranked immediately below them (`#r` vs `#(r+1)`). Uses precomputed `pair_aggregates.low_los`
-// when the two versions have already faced each other, falling back to a single warm-started
-// Full-ladder covariance solve when an adjacent pair has 0 direct games.
-export function computeAdjacentLosMap(
-  entries: db.LeaderboardEntryView[],
-  pairs: db.PairAggregateRow[],
-  ladderStatus?: db.LadderStatus,
-  opts?: AdjacentLosOptions
-): Map<number, number> {
-  const ranked = entries
-    .filter(e => (
-      ladderStatus === 'archived'
-        ? e.rankCurrent !== undefined
-        : (e.role === 'champion' || e.role === 'challenger') && e.rankCurrent !== undefined
-    ))
-    .sort((a, b) => a.rankCurrent! - b.rankCurrent!);
-
-  const result = new Map<number, number>();
-  if (ranked.length < 2) return result;
-
-  const pairMap = new Map<string, db.PairAggregateRow>();
-  for (const p of pairs) {
-    pairMap.set(`${p.lowVersionId}:${p.highVersionId}`, p);
-  }
-
-  let fallbackSolve: ReturnType<typeof ratings.solveIndexedRatings> | undefined;
-
-  for (let r = 0; r < ranked.length - 1; r++) {
-    const cur = ranked[r];
-    if (opts?.targetVersionIds && !opts.targetVersionIds.has(cur.versionId)) continue;
-    const next = ranked[r + 1];
-    const lowId = Math.min(cur.versionId, next.versionId);
-    const highId = Math.max(cur.versionId, next.versionId);
-    const pair = pairMap.get(`${lowId}:${highId}`);
-    if (pair?.lowLos !== undefined) {
-      const los = cur.versionId === lowId ? pair.lowLos : 1 - pair.lowLos;
-      result.set(cur.versionId, los);
-    } else {
-      fallbackSolve ??= ratings.solveIndexedRatings(
-        entries,
-        opts?.loadAllPairs ? opts.loadAllPairs() : pairs
-      );
-      const idxCur = fallbackSolve.indexByVer.get(cur.versionId);
-      const idxNext = fallbackSolve.indexByVer.get(next.versionId);
-      if (idxCur !== undefined && idxNext !== undefined) {
-        const los = ratings.computeLOS(
-          fallbackSolve.theta,
-          fallbackSolve.covariance,
-          fallbackSolve.indexByVer.size,
-          idxCur,
-          idxNext
-        );
-        result.set(cur.versionId, los);
-      }
-    }
-  }
-
-  return result;
-}
-
-export interface MatchRecordCounts {
-  ww: number;
-  wt: number;
-  split: number;
-  tl: number;
-  ll: number;
-}
-
-export const WTL_HEADER_TITLE =
-  '2-game blind-pair Match Wins (WW, WT/TW) – Ties (WL/LW/TT) – Losses (LL, TL/LT)';
-
-export function perspectiveMatchCounts(
-  pair: MatchRecordCounts,
-  isLow: boolean
-): MatchRecordCounts {
-  return isLow
-    ? {ww: pair.ww, wt: pair.wt, split: pair.split, tl: pair.tl, ll: pair.ll}
-    : {ww: pair.ll, wt: pair.tl, split: pair.split, tl: pair.wt, ll: pair.ww};
-}
-
-export function formatMatchRecordTooltip(counts: MatchRecordCounts): string {
-  const total = counts.ww + counts.wt + counts.split + counts.tl + counts.ll;
-  return (
-    `${total} ${total === 1 ? 'match' : 'matches'} (` +
-    `W: ${counts.ww} WW, ${counts.wt} WT/TW · ` +
-    `T: ${counts.split} WL/LW/TT · ` +
-    `L: ${counts.ll} LL, ${counts.tl} TL/LT)`
-  );
-}
 
 function selectLadderEntriesForMode(
   classified: readonly arena.ClassifiedLadderEntry[],
@@ -635,73 +375,6 @@ function truncateHistoryLabel(name: string, maxChars: number): string {
 }
 
 export const estimateHistoryLabelWidth = historyChart.estimateLabelWidth;
-export type EloAxis = historyChart.EloAxis;
-export const computeEloAxis = historyChart.computeEloAxis;
-export type ConfidenceBandPoint = historyChart.ConfidenceBandPoint;
-export const renderConfidenceBand = historyChart.renderConfidenceBand;
-export const renderSeasonDividers = historyChart.renderSeasonDividers;
-
-const DAY_SECONDS = 86_400;
-const MAX_CHART_POINTS = 96;
-// Hide early low-match, high-uncertainty snapshots (~1–15 matches) from rating history charts so
-// noisy initial spikes do not distort the Y-axis or curves before ratings stabilize (SE <= 60).
-export const HISTORY_PLOT_MAX_SE = 60;
-
-export function isPlottableHistorySe(se: number, rankCurrent?: number): boolean {
-  return rankCurrent !== undefined || se <= HISTORY_PLOT_MAX_SE;
-}
-
-export function downsampleHistorySeries<
-  T extends {bucketAt: number; versionId?: number; provisional?: boolean}
->(
-  pts: readonly T[],
-  spanSeconds: number
-): T[] {
-  if (pts.length <= 2) return [...pts];
-  // Preserve full 4-hourly resolution up to 14 days (~84 points); above that, step cleanly to
-  // daily or multi-day display buckets while keeping endpoints, version-change markers, and
-  // provisional-to-ranked transitions intact.
-  let stride = SNAPSHOT_BUCKET_SECONDS;
-  if (spanSeconds > 14 * DAY_SECONDS) {
-    const days = Math.max(1, Math.ceil(spanSeconds / (MAX_CHART_POINTS * DAY_SECONDS)));
-    stride = days * DAY_SECONDS;
-  }
-  if (stride <= SNAPSHOT_BUCKET_SECONDS) return [...pts];
-
-  const out: T[] = [];
-  let currentBucket = -1;
-  for (let i = 0; i < pts.length; i++) {
-    const pt = pts[i];
-    const isEdge = i === 0 || i === pts.length - 1;
-    const isTransition =
-      i > 0 && (
-        (pt.versionId !== undefined && pt.versionId !== pts[i - 1].versionId) ||
-        (pt.provisional !== undefined && pt.provisional !== pts[i - 1].provisional)
-      );
-    const bucket = Math.floor(pt.bucketAt / stride);
-    if (isEdge || isTransition || out.length === 0) {
-      out.push(pt);
-      currentBucket = bucket;
-    } else if (bucket === currentBucket) {
-      const prev = out[out.length - 1];
-      const prevIsStart = out.length === 1;
-      const prevIsTransition =
-        out.length >= 2 && (
-          (prev.versionId !== undefined && prev.versionId !== out[out.length - 2].versionId) ||
-          (prev.provisional !== undefined && prev.provisional !== out[out.length - 2].provisional)
-        );
-      if (prevIsStart || prevIsTransition) {
-        out.push(pt);
-      } else {
-        out[out.length - 1] = pt;
-      }
-    } else {
-      out.push(pt);
-      currentBucket = bucket;
-    }
-  }
-  return out;
-}
 
 function isLadderSettledWithEta(
   db: db.Database,

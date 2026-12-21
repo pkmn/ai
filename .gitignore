@@ -16,7 +16,7 @@ build/
 *npm-debug.log
 .eslintcache
 .stylelintcache
-.tsbuildinfo
+.tsbuildinfo*
 
 # Project
 .env
