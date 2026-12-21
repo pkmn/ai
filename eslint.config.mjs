@@ -20,7 +20,8 @@ const pkmnLocalPlugin = {
         schema: [],
       },
       create(context) {
-        const isDiscord = context.filename.replace(/\\/g, "/").endsWith("/server/discord.ts");
+        const isDiscord =
+          /\/server\/discord(?:\.ts|\/.*\.ts)$/.test(context.filename.replace(/\\/g, "/"));
         return {
           Identifier(node) {
             if (isDiscord && DISCORD_ALLOWED_BOT_IDENTS.has(node.name)) return;
