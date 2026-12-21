@@ -369,6 +369,46 @@ export function parseTeam(dex: ModdedDex, text: string): Partial<PokemonSet>[] {
   return sets;
 }
 
+export interface PoolCandidate {
+  id: string;
+  sets: Partial<PokemonSet>[];
+  speciesSet: ReadonlySet<string>;
+}
+
+export function minDistanceToPool(
+  dex: ModdedDex,
+  candidate: {sets: Partial<PokemonSet>[]; speciesSet: ReadonlySet<string>},
+  pool: readonly PoolCandidate[],
+  defaultLevel: number,
+  thresholdHint?: number
+): {minD: number; closestId: string} {
+  let minD = Infinity;
+  let closestId = '';
+  for (const entry of pool) {
+    let unshared = 0;
+    for (const sp of candidate.speciesSet) {
+      if (!entry.speciesSet.has(sp)) unshared++;
+    }
+    const lowerBound = Math.max(
+      unshared,
+      entry.speciesSet.size - (candidate.speciesSet.size - unshared)
+    );
+    if (lowerBound >= minD) continue;
+    if (thresholdHint !== undefined && lowerBound >= thresholdHint && minD <= thresholdHint) {
+      continue;
+    }
+    const d = teamDistance(dex, candidate.sets, entry.sets, defaultLevel);
+    if (d < minD) {
+      minD = d;
+      closestId = entry.id;
+      if (thresholdHint !== undefined && minD < thresholdHint) {
+        return {minD, closestId};
+      }
+    }
+  }
+  return {minD, closestId};
+}
+
 if (require.main === module) {
   let values: {format?: string};
   let positionals: string[];
@@ -395,14 +435,17 @@ if (require.main === module) {
   const dex = getDex(format);
   const defaultLevel = defaultLevelForFormat(format);
 
-  const candidate = parseTeam(dex, fs.readFileSync(teamFile, 'utf8'));
-  if (candidate.length === 0) {
+  const candidateSets = parseTeam(dex, fs.readFileSync(teamFile, 'utf8'));
+  if (candidateSets.length === 0) {
     console.error(`ERROR ${path.basename(teamFile)}: empty or unparseable team file`);
     process.exit(1);
   }
+  const candidate = {
+    sets: candidateSets,
+    speciesSet: new Set(candidateSets.map(s => String(s.species ?? ''))),
+  };
 
-  let minD = Infinity;
-  let closestId = '';
+  const pool: PoolCandidate[] = [];
   for (const blocklistDir of blocklistDirs) {
     const blocklistFiles = fs
       .readdirSync(blocklistDir)
@@ -410,15 +453,12 @@ if (require.main === module) {
     for (const id of blocklistFiles) {
       const fullPath = path.join(blocklistDir, id);
       if (!fs.statSync(fullPath, {throwIfNoEntry: false})?.isFile()) continue;
-      const poolTeam = parseTeam(dex, fs.readFileSync(fullPath, 'utf8'));
-      if (poolTeam.length === 0) continue;
-      const d = teamDistance(dex, candidate, poolTeam, defaultLevel);
-      if (d < minD) {
-        minD = d;
-        closestId = id;
-      }
+      const sets = parseTeam(dex, fs.readFileSync(fullPath, 'utf8'));
+      if (sets.length === 0) continue;
+      pool.push({id, sets, speciesSet: new Set(sets.map(s => String(s.species ?? '')))});
     }
   }
+  const {minD, closestId} = minDistanceToPool(dex, candidate, pool, defaultLevel);
 
   const pass = minD >= THRESHOLD;
   const status = pass ? 'PASS' : 'FAIL';

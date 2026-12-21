@@ -885,38 +885,6 @@ function validateAndCanonicalizeRaw(
   return {canonicalPacked, dedupeKey, sets, speciesSet};
 }
 
-function minDistanceToPool(
-  dex: ModdedDex,
-  candSets: Array<Partial<PokemonSet>>,
-  candSpecies: Set<string>,
-  pool: Array<{id: string; sets: Array<Partial<PokemonSet>>; speciesSet: Set<string>}>,
-  defaultLevel: number,
-  thresholdHint?: number,
-): {minD: number; closestId?: string} {
-  let minD = Infinity;
-  let closestId: string | undefined;
-  for (const entry of pool) {
-    let unshared = 0;
-    for (const sp of candSpecies) {
-      if (!entry.speciesSet.has(sp)) unshared++;
-    }
-    const lowerBound = Math.max(unshared, entry.speciesSet.size - (candSpecies.size - unshared));
-    if (lowerBound >= minD) continue;
-    if (thresholdHint !== undefined && lowerBound >= thresholdHint && minD <= thresholdHint) {
-      continue;
-    }
-    const d = teams.teamDistance(dex, candSets, entry.sets, defaultLevel);
-    if (d < minD) {
-      minD = d;
-      closestId = entry.id;
-      if (thresholdHint !== undefined && minD < thresholdHint) {
-        return {minD, closestId};
-      }
-    }
-  }
-  return {minD, closestId};
-}
-
 function loadPublicSamplePool(
   format: ID,
   dex: ModdedDex,
@@ -1349,8 +1317,13 @@ async function runPass2(flags: Map<string, string>) {
       e.wins, e.losses, e.ties, e.oppRatingSum, priorR, priorK, e.pilots.size,
     );
     const pubDist = publicPool.entries.length > 0
-      ? minDistanceToPool(dex, e.uniquenessSets, e.speciesSet, publicPool.entries, defaultLevel)
-      : {minD: Infinity, closestId: undefined};
+      ? teams.minDistanceToPool(
+        dex,
+        {sets: e.uniquenessSets, speciesSet: e.speciesSet},
+        publicPool.entries,
+        defaultLevel
+      )
+      : {minD: Infinity, closestId: ''};
     scored.push({
       dedupeKey: e.dedupeKey,
       canonicalPacked: bestPacked,
@@ -1371,7 +1344,7 @@ async function runPass2(flags: Map<string, string>) {
       conservativeTpr: Math.round(conservativeTpr * 10) / 10,
       finalScore: Math.round(finalScore * 10) / 10,
       lastTs: e.lastTs,
-      nearestPublicId: pubDist.closestId,
+      nearestPublicId: pubDist.closestId || undefined,
       nearestPublicDist: Number.isFinite(pubDist.minD)
         ? Math.round(pubDist.minD * 1000) / 1000
         : undefined,
@@ -1393,8 +1366,12 @@ async function runPass2(flags: Map<string, string>) {
         cand.nearestPublicDist < distThreshold) {
         continue;
       }
-      const {minD} = minDistanceToPool(
-        dex, cand.uniquenessSets, cand.speciesSet, selectedPool, defaultLevel, distThreshold,
+      const {minD} = teams.minDistanceToPool(
+        dex,
+        {sets: cand.uniquenessSets, speciesSet: cand.speciesSet},
+        selectedPool,
+        defaultLevel,
+        distThreshold
       );
       if (minD < distThreshold) continue;
       selected.push(cand);

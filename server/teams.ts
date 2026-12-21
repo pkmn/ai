@@ -955,34 +955,6 @@ export function toUniquenessEntry(
   return {id, sets: uniquenessSets, speciesSet};
 }
 
-function minDistanceAgainstPool(
-  dex: ModdedDex,
-  candidate: {sets: Partial<PokemonSet>[]; speciesSet: Set<string>},
-  pool: PoolEntry[],
-  defaultLevel: number
-): {minD: number; closestId: string} {
-  let minD = Infinity;
-  let closestId = '';
-
-  for (const entry of pool) {
-    // Lower bound: each species in `candidate` absent from `entry` contributes +1.0 to
-    // `teamDistance`, allowing us to prune pairs that cannot beat the running `minD`.
-    let unshared = 0;
-    for (const sp of candidate.speciesSet) {
-      if (!entry.speciesSet.has(sp)) unshared++;
-    }
-    if (unshared >= minD) continue;
-
-    const d = teams.teamDistance(dex, candidate.sets, entry.sets, defaultLevel);
-    if (d < minD) {
-      minD = d;
-      closestId = entry.id;
-    }
-  }
-
-  return {minD, closestId};
-}
-
 export interface Options {
   format: string;
   pools: string[];
@@ -1077,7 +1049,7 @@ class IncrementalTeamValidator {
     }
 
     if (this.workingPool.length > 0) {
-      const {minD, closestId} = minDistanceAgainstPool(
+      const {minD, closestId} = teams.minDistanceToPool(
         this.dex,
         {sets: entry.sets, speciesSet: entry.speciesSet},
         this.workingPool,
