@@ -72,13 +72,8 @@ git diff --quiet "$HEAD" -- package.json teams/package.json ||
 npm run compile
 node build/tools/setup --submodules-only --update
 
-# Ensure default pinned @pkmn/sim 0.11.0 worker directory is installed
-if [ ! -f sim/0.11.0/node_modules/@pkmn/sim/package.json ]; then
-    node build/tools/pkmn install-sim 0.11.0 \
-        --dex @pkmn/dex@0.11.0 \
-        --mods @pkmn/mods@0.11.0 \
-        --randoms @pkmn/randoms@0.11.0
-fi
+# Ensure every @pkmn/sim version pinned in config/ladders.yml is installed
+node build/tools/pkmn ensure-sims
 
 # Reload unit files if any changes have been made to them
 git diff --quiet "$HEAD" config/*.{service,timer} ||
@@ -91,7 +86,8 @@ mkdir -p public wiki chat/logs
 npm run build
 
 # Restart server if there have been changes (serving nginx's 503 maintenance page while down)
-if [ "${command}" = "restart" ] || ! git diff --quiet "$HEAD" server/ db/ teams/ config/ static/; then
+if [ "${command}" = "restart" ] || ! git diff --quiet "$HEAD" -- \
+    server/ db/ teams/ config/ static/ package.json teams/package.json tsconfig.build.json; then
     enable_maintenance
     sudo service pkmn.ai-server restart
 fi

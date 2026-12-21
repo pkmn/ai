@@ -1564,16 +1564,20 @@ describe('Coordinator', () => {
     }
   });
 
-  test('archive.sh merges monthly .tar.zst archives atomically via arena/archive CLI', () => {
+  test('archive.sh merges completed prior-month .tar.zst archives via arena/archive CLI', () => {
     const script = fs.readFileSync(root('arena', 'scripts', 'archive.sh'), 'utf8');
-    const monthIdx = script.search(/MONTH_ARCHIVE=".*LADDER_DIR.*PREV_MONTH.*\.tar\.zst"/);
+    const curIdx = script.indexOf('CURRENT_MONTH="$(date -u +%Y-%m)"');
+    const cmpIdx = script.indexOf('[[ "$MONTH_NAME" < "$CURRENT_MONTH" ]] || continue');
+    const monthIdx = script.search(/MONTH_ARCHIVE=".*LADDER_DIR.*MONTH_NAME.*\.tar\.zst"/);
     const guardIdx = script.search(/if \(\( \$\{#DAY_ARCHIVES\[@\]\} > 0 \)\); then/);
     const mergeIdx = script.search(
       /node \/opt\/arena\/repo\/build\/arena\/archive merge --preset=solid "\$MONTH_ARCHIVE"/
     );
-    const rmIdx = script.search(/rm -rf ".*LADDER_DIR.*PREV_MONTH.*"/);
+    const rmIdx = script.search(/rm -rf ".*LADDER_DIR.*MONTH_NAME.*"/);
     const closeGuardIdx = script.indexOf('\n      fi', guardIdx);
-    expect(monthIdx).toBeGreaterThan(0);
+    expect(curIdx).toBeGreaterThan(0);
+    expect(cmpIdx).toBeGreaterThan(curIdx);
+    expect(monthIdx).toBeGreaterThan(cmpIdx);
     expect(guardIdx).toBeGreaterThan(monthIdx);
     expect(mergeIdx).toBeGreaterThan(guardIdx);
     expect(rmIdx).toBeGreaterThan(mergeIdx);
@@ -1735,18 +1739,20 @@ describe('Coordinator', () => {
     const script = fs.readFileSync(root('arena', 'scripts', 'archive.sh'), 'utf8');
     expect(script).toContain('MATCH_LOCK="/opt/arena/state/match.lock"');
     expect(script).toContain('refusing to run archive.sh while rated match');
-    expect(script.indexOf('ACTIVE_MATCH_PID')).toBeLessThan(script.indexOf('trap on_exit EXIT'));
+    expect(script.indexOf('trap on_exit EXIT')).toBeLessThan(script.indexOf('ACTIVE_MATCH_PID'));
   });
 
-  test('maintenance.sh coordinates maintenance.lock against match.lock before archiving', () => {
+  test('maintenance.sh waits for active match or deploy locks before archiving', () => {
     const script = fs.readFileSync(root('arena', 'scripts', 'maintenance.sh'), 'utf8');
     const maintIdx = script.search(/mv -f ".*MAINT_LOCK.*\.tmp\.\$\$" "\$MAINT_LOCK"/);
-    const waitIdx = script.indexOf('while [[ -f "$MATCH_LOCK" ]]; do');
+    const matchWaitIdx = script.indexOf('if [[ -f "$MATCH_LOCK" ]]; then');
+    const deployWaitIdx = script.indexOf('if [[ -z "$BLOCKER" && -f "$DEPLOY_LOCK" ]]; then');
     const archiveIdx = script.search(/".*SCRIPT_DIR.*\/archive\.sh"/);
     const swIdx = script.indexOf('"/usr/sbin/softwareupdate"');
     expect(maintIdx).toBeGreaterThan(0);
-    expect(waitIdx).toBeGreaterThan(maintIdx);
-    expect(archiveIdx).toBeGreaterThan(waitIdx);
+    expect(matchWaitIdx).toBeGreaterThan(maintIdx);
+    expect(deployWaitIdx).toBeGreaterThan(matchWaitIdx);
+    expect(archiveIdx).toBeGreaterThan(deployWaitIdx);
     expect(swIdx).toBeGreaterThan(archiveIdx);
     expect(script).toContain('timeout: 120_000');
     expect(script).toContain("trap 'exit 143' TERM");
@@ -1955,7 +1961,7 @@ describe('Coordinator', () => {
     const matchWaitIdx = script.indexOf('if [[ -f "$MATCH_LOCK" ]]; then');
     const maintWaitIdx = script.indexOf('if [[ -z "$BLOCKER" && -f "$MAINT_LOCK" ]]; then');
     const mergeIdx = script.indexOf('git merge --ff-only origin/main');
-    const compileIdx = script.indexOf('npm run compile');
+    const compileIdx = script.indexOf('npm run compile', mergeIdx);
     const sigIdx = script.indexOf('launchctl kill SIGUSR1 system/ai.pkmn.arena');
     expect(fetchIdx).toBeGreaterThan(0);
     expect(lockIdx).toBeGreaterThan(fetchIdx);
@@ -1976,11 +1982,18 @@ describe('Coordinator', () => {
     const restartBlockStart = script.indexOf('NEEDS_RESTART=0');
     const compileCheckIdx = script.indexOf('NEEDS_COMPILE=0');
     const restartBlock = script.slice(restartBlockStart, compileCheckIdx);
-    expect(restartBlock).toContain('static/dom.ts');
-    expect(restartBlock).toContain('static/build.tsx');
+    expect(restartBlock).toContain('static/');
     expect(restartBlock).toContain('tsconfig.json');
+    expect(restartBlock).toContain('tsconfig.build.json');
+    expect(script).toContain('npm install --omit=dev --silent');
+    expect(script).toContain('trap rollback ERR');
+    expect(script).toContain('[ ! -x /opt/arena/bin/limit ] ||');
+    expect(script).toContain('arena/config/pf.anchor:/etc/pf.anchors/ai.pkmn.arena');
+    expect(script).toContain(
+      'arena/config/sshd-arena.conf:/etc/ssh/sshd_config.d/100-arena-hardening.conf'
+    );
     const compileGateIdx = script.lastIndexOf('if [ "$NEEDS_COMPILE" -ne 0 ]; then');
-    const compileIdx = script.indexOf('npm run compile');
+    const compileIdx = script.indexOf('npm run compile', compileGateIdx);
     expect(compileGateIdx).toBeGreaterThan(compileCheckIdx);
     expect(compileIdx).toBeGreaterThan(compileGateIdx);
   });

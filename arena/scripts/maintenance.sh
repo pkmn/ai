@@ -22,6 +22,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 STATE_DIR="/opt/arena/state"
 MAINT_LOCK="${STATE_DIR}/maintenance.lock"
 MATCH_LOCK="${STATE_DIR}/match.lock"
+DEPLOY_LOCK="${STATE_DIR}/deploy.lock"
 UPDATES_FILE="${STATE_DIR}/updates-status.json"
 MAX_WAIT_SECONDS=900
 CHILD_PID=""
@@ -54,16 +55,32 @@ trap 'exit 130' INT
 printf '%s\n' "$$" > "${MAINT_LOCK}.tmp.$$"
 mv -f "${MAINT_LOCK}.tmp.$$" "$MAINT_LOCK"
 
-# Wait for any in-flight match to finish (clearing stale locks whose PID is no longer alive).
+# Wait for any in-flight match or deploy to finish (clearing stale locks whose PID is gone).
 WAITED=0
-while [[ -f "$MATCH_LOCK" ]]; do
-  MATCH_PID="$(cat "$MATCH_LOCK" 2>/dev/null || true)"
-  if ! pid_alive "$MATCH_PID"; then
-    rm -f "$MATCH_LOCK"
-    break
+while true; do
+  BLOCKER=""
+  BLOCKER_PID=""
+  if [[ -f "$MATCH_LOCK" ]]; then
+    MATCH_PID="$(cat "$MATCH_LOCK" 2>/dev/null || true)"
+    if pid_alive "$MATCH_PID"; then
+      BLOCKER="match.lock"
+      BLOCKER_PID="$MATCH_PID"
+    else
+      rm -f "$MATCH_LOCK"
+    fi
   fi
+  if [[ -z "$BLOCKER" && -f "$DEPLOY_LOCK" ]]; then
+    DEPLOY_PID="$(cat "$DEPLOY_LOCK" 2>/dev/null || true)"
+    if pid_alive "$DEPLOY_PID"; then
+      BLOCKER="deploy.lock"
+      BLOCKER_PID="$DEPLOY_PID"
+    else
+      rm -f "$DEPLOY_LOCK"
+    fi
+  fi
+  [[ -z "$BLOCKER" ]] && break
   if (( WAITED >= MAX_WAIT_SECONDS )); then
-    echo "WARNING: match.lock (PID ${MATCH_PID}) still held after ${MAX_WAIT_SECONDS}s; proceeding" >&2
+    echo "WARNING: ${BLOCKER} (PID ${BLOCKER_PID}) still held after ${MAX_WAIT_SECONDS}s; proceeding" >&2
     break
   fi
   sleep 2

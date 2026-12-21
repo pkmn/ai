@@ -53,6 +53,7 @@ const USAGE = [
     '[--new-name "..."] [--format <format>] [--version <sim_version>] [--team <mode>] ' +
     '[--teams <n>] [--discord <role_id>]',
   '  install-sim <version> [--sim <spec>] [--dex <spec>] [--mods <spec>] [--randoms <spec>]',
+  '  ensure-sims',
   '  reassign-developer <github-login> <target-agent-slug|--none> ' +
     '[--smogon <username.id|id|username>] [--projects <path>] [--offline]',
   '  sync-projects [--projects <path>] [--offline]',
@@ -102,6 +103,7 @@ const ALLOWED_FLAGS_BY_CMD: Record<string, ReadonlySet<string>> = {
     'discord',
   ]),
   'install-sim': new Set(['sim', 'dex', 'mods', 'randoms']),
+  'ensure-sims': new Set(),
   'reassign-developer': new Set(['none', 'smogon', 'projects', 'offline']),
   'sync-projects': new Set(['projects', 'offline']),
   'sync-pools': new Set(['format', 'dir', 'live-only', 'no-live', 'keep-archives', 'force']),
@@ -439,14 +441,10 @@ export async function runPkmnCli(argv: string[], options: Options = {}): Promise
     return;
   }
 
-  if (cmd === 'install-sim') {
-    const [version] = positional.slice(1);
-    if (!version) {
-      throw new Error(
-        'Usage: pkmn install-sim <version> [--sim <spec>] [--dex <spec>] ' +
-        '[--mods <spec>] [--randoms <spec>]'
-      );
-    }
+  const installSimVersion = async (
+    version: string,
+    specs: {sim?: string; dex?: string; mods?: string; randoms?: string} = {}
+  ): Promise<{simDir: string; resolvedVersion: string}> => {
     const simDir = root('sim', version);
     fs.mkdirSync(simDir, {recursive: true});
     const pkgPath = path.join(simDir, 'package.json');
@@ -456,21 +454,69 @@ export async function runPkmnCli(argv: string[], options: Options = {}): Promise
         `${JSON.stringify({name: `pkmn-sim-${version}`, private: true}, null, 2)}\n`
       );
     }
-    const simSpec = flags.get('sim') ?? `@pkmn/sim@${version}`;
-    const pkgs = [simSpec];
-    const dexSpec = flags.get('dex');
-    const modsSpec = flags.get('mods');
-    const randomsSpec = flags.get('randoms');
-    if (dexSpec) pkgs.push(dexSpec);
-    if (modsSpec) pkgs.push(modsSpec);
-    if (randomsSpec) pkgs.push(randomsSpec);
+    const pkgs = [specs.sim ?? `@pkmn/sim@${version}`];
+    if (specs.dex) pkgs.push(specs.dex);
+    if (specs.mods) pkgs.push(specs.mods);
+    if (specs.randoms) pkgs.push(specs.randoms);
     execFileSync('npm', ['install', '--prefix', simDir, '--no-save', ...pkgs], {
       stdio: 'inherit',
       env: {...process.env, npm_config_allow_git: 'all'},
     });
     const resolvedVersion = await sim.getWorkerSimVersion(version);
     await sim.closeAllWorkers();
+    return {simDir, resolvedVersion};
+  };
+
+  if (cmd === 'install-sim') {
+    const [version] = positional.slice(1);
+    if (!version) {
+      throw new Error(
+        'Usage: pkmn install-sim <version> [--sim <spec>] [--dex <spec>] ' +
+        '[--mods <spec>] [--randoms <spec>]'
+      );
+    }
+    const {simDir, resolvedVersion} = await installSimVersion(version, {
+      sim: flags.get('sim'),
+      dex: flags.get('dex'),
+      mods: flags.get('mods'),
+      randoms: flags.get('randoms'),
+    });
     log(`Installed @pkmn/sim ${resolvedVersion} in ${simDir} (key="${version}")`);
+    return;
+  }
+
+  if (cmd === 'ensure-sims') {
+    if (positional.length > 1) {
+      throw new Error('Usage: pkmn ensure-sims');
+    }
+    const versions = Array.from(
+      new Set(
+        db
+          .parseLaddersYaml(fs.readFileSync(db.LADDERS_FILE, 'utf8'))
+          .map(l => l.version ?? db.SIM_VERSION)
+          .filter(Boolean)
+      )
+    ).sort();
+    for (const version of versions) {
+      const simPkgPath = root('sim', version, 'node_modules', '@pkmn', 'sim', 'package.json');
+      if (fs.existsSync(simPkgPath)) {
+        log(`Sim ${version} already installed in ${root('sim', version)}`);
+        continue;
+      }
+      if (version === db.SIM_VERSION) {
+        const rootSimPkg = root('node_modules', '@pkmn', 'sim', 'package.json');
+        if (fs.existsSync(rootSimPkg)) {
+          log(`Sim ${version} satisfied by root @pkmn/sim`);
+          continue;
+        }
+      }
+      const {simDir, resolvedVersion} = await installSimVersion(version, {
+        dex: `@pkmn/dex@${version}`,
+        mods: `@pkmn/mods@${version}`,
+        randoms: `@pkmn/randoms@${version}`,
+      });
+      log(`Installed @pkmn/sim ${resolvedVersion} in ${simDir} (key="${version}")`);
+    }
     return;
   }
 

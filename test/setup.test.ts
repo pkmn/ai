@@ -245,13 +245,15 @@ describe('setup', () => {
       expect(arenaDeploy).not.toContain('build/tools/setup');
     });
 
-  test('deploy scripts install pinned sim/0.11.0 worker directory', () => {
+  test('deploy scripts ensure all pinned sim versions from config/ladders.yml', () => {
     const vpsDeploy = fs.readFileSync(path.join(__dirname, '..', 'deploy'), 'utf8');
     const arenaDeploy = fs.readFileSync(
       path.join(__dirname, '..', 'arena', 'scripts', 'deploy.sh'),
       'utf8'
     );
-    expect(vpsDeploy).toContain('node build/tools/pkmn install-sim 0.11.0');
-    expect(arenaDeploy).toContain('node build/tools/pkmn install-sim 0.11.0');
+    expect(vpsDeploy).toContain('node build/tools/pkmn ensure-sims');
+    expect(arenaDeploy).toContain('node build/tools/pkmn ensure-sims');
+    expect(vpsDeploy).not.toContain('install-sim 0.11.0');
+    expect(arenaDeploy).not.toContain('install-sim 0.11.0');
   });
 });

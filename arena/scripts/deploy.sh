@@ -46,8 +46,8 @@ git merge-base --is-ancestor "$HEAD" origin/main
 
 NEEDS_RESTART=0
 if [ "${command}" = "restart" ] || ! git diff --quiet "$HEAD" origin/main -- \
-    arena/ server/ db/ teams/ static/util.tsx static/dom.ts static/build.tsx \
-    package.json teams/package.json tsconfig.json; then
+    arena/ server/ db/ teams/ static/ \
+    package.json teams/package.json tsconfig.json tsconfig.build.json; then
     NEEDS_RESTART=1
 fi
 
@@ -103,6 +103,19 @@ if [ "$NEEDS_COMPILE" -ne 0 ]; then
     set -x
 fi
 
+rollback() {
+    echo "Arena deploy failed; rolling back to $HEAD" >&2
+    trap - ERR
+    FAILED_HEAD=$(git rev-parse HEAD)
+    if [ "$FAILED_HEAD" != "$HEAD" ]; then
+        git reset --hard "$HEAD"
+        git diff --quiet "$FAILED_HEAD" -- package.json teams/package.json ||
+            npm_config_allow_git=all npm install --omit=dev --silent
+        npm run compile
+    fi
+}
+trap rollback ERR
+
 git merge --ff-only origin/main
 
 # Pull private ops/audit repo if cloned into gitignored `private/`
@@ -112,8 +125,8 @@ fi
 
 if [ "$NEEDS_COMPILE" -ne 0 ]; then
     # Update dependencies if package.json has changed (`npm_config_allow_git=all` for npm 12+)
-    git diff --quiet "$HEAD" package.json teams/package.json >/dev/null ||
-        npm_config_allow_git=all npm install --silent
+    git diff --quiet "$HEAD" -- package.json teams/package.json ||
+        npm_config_allow_git=all npm install --omit=dev --silent
 
     # Compile TypeScript
     npm run compile
@@ -124,23 +137,15 @@ if [ "$NEEDS_COMPILE" -ne 0 ]; then
         node -e "const a = require('./build/arena'); if (typeof a.runDaemon !== 'function') process.exit(1);"
     }
 
-    if ! verify_arena; then
-        echo "Post-deploy Arena build check failed; rolling back to $HEAD" >&2
-        if [ "$(git rev-parse HEAD)" != "$HEAD" ]; then
-            git reset --hard "$HEAD"
-            npm run compile
-        fi
-        exit 1
-    fi
+    verify_arena
 fi
 
-# Ensure default pinned @pkmn/sim 0.11.0 worker directory is installed
-if [ ! -f sim/0.11.0/node_modules/@pkmn/sim/package.json ]; then
-    node build/tools/pkmn install-sim 0.11.0 \
-        --dex @pkmn/dex@0.11.0 \
-        --mods @pkmn/mods@0.11.0 \
-        --randoms @pkmn/randoms@0.11.0
-fi
+# Ensure every @pkmn/sim version pinned in config/ladders.yml is installed
+node build/tools/pkmn ensure-sims
+
+# Disarm rollback before checking privileged-helper drift so the new checkout remains on disk
+# for an interactive `./arena/scripts/setup-arena.sh` run.
+trap - ERR
 
 # Refuse to restart the daemon if Mac mini privileged helpers or system configs changed or
 # drifted from their installed copies (`setup-arena.sh` requires interactive `sudo`).
@@ -154,6 +159,8 @@ for pair in \
     "arena/bin/arena:/opt/arena/bin/arena" \
     "arena/bin/baseline:/opt/arena/agents/_baseline/run" \
     "arena/config/sandbox.sb:/opt/arena/etc/sandbox.sb" \
+    "arena/config/pf.anchor:/etc/pf.anchors/ai.pkmn.arena" \
+    "arena/config/sshd-arena.conf:/etc/ssh/sshd_config.d/100-arena-hardening.conf" \
     "arena/config/ai.pkmn.pf.plist:/Library/LaunchDaemons/ai.pkmn.pf.plist" \
     "arena/config/ai.pkmn.podman.plist:/Library/LaunchDaemons/ai.pkmn.podman.plist" \
     "arena/config/ai.pkmn.arena.plist:/Library/LaunchDaemons/ai.pkmn.arena.plist" \
@@ -164,7 +171,7 @@ for pair in \
         NEEDS_SETUP=1
     fi
 done
-if [ -x /opt/arena/bin/limit ] && [ arena/bin/limit.c -nt /opt/arena/bin/limit ]; then
+if [ ! -x /opt/arena/bin/limit ] || [ arena/bin/limit.c -nt /opt/arena/bin/limit ]; then
     NEEDS_SETUP=1
 fi
 if [ "$NEEDS_SETUP" -ne 0 ]; then

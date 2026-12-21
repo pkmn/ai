@@ -24,17 +24,6 @@ GCS_BUCKET="gs://pkmn-arena"
 STAGE_DIR="/Volumes/Staging"
 [[ -d "$STAGE_DIR" ]] || STAGE_DIR="${TMPDIR:-/tmp}"
 
-# Fail closed if a rated match is actively running so manual/direct invocations never contend with
-# live battles; always coordinate through `maintenance.sh` (which acquires `maintenance.lock` and
-# waits for `match.lock` to clear first).
-if [[ -f "$MATCH_LOCK" ]]; then
-  ACTIVE_MATCH_PID="$(cat "$MATCH_LOCK" 2>/dev/null || true)"
-  if [[ "$ACTIVE_MATCH_PID" =~ ^[0-9]+$ ]] && kill -0 "$ACTIVE_MATCH_PID" 2>/dev/null; then
-    echo "ERROR: refusing to run archive.sh while rated match (PID ${ACTIVE_MATCH_PID}) holds ${MATCH_LOCK}; run maintenance.sh instead" >&2
-    exit 1
-  fi
-fi
-
 umask 077
 ERR_LOG="${STAGE_DIR}/archive-err.$$.log"
 VPS_ERR_LOG="${STAGE_DIR}/vps-archive-err.$$.log"
@@ -176,6 +165,17 @@ trap on_exit EXIT
 trap 'exit 143' TERM
 trap 'exit 130' INT
 
+# Fail closed if a rated match is actively running so manual/direct invocations (or a wedged
+# match that outlasted `maintenance.sh`'s wait) never contend with live battles and still record
+# status + fire the staff alert via `on_exit`.
+if [[ -f "$MATCH_LOCK" ]]; then
+  ACTIVE_MATCH_PID="$(cat "$MATCH_LOCK" 2>/dev/null || true)"
+  if [[ "$ACTIVE_MATCH_PID" =~ ^[0-9]+$ ]] && kill -0 "$ACTIVE_MATCH_PID" 2>/dev/null; then
+    echo "ERROR: refusing to run archive.sh while rated match (PID ${ACTIVE_MATCH_PID}) holds ${MATCH_LOCK}; run maintenance.sh instead" >&2
+    exit 1
+  fi
+fi
+
 # Guard against silently writing into the internal rootfs if the external APFS drive is unmounted
 if [[ "$(uname -s)" == "Darwin" ]]; then
   if ! mount | grep -q " on /Volumes/Archive "; then
@@ -312,24 +312,29 @@ if [[ -x "/opt/arena/repo/private/audit" ]]; then
     --alert || true
 fi
 
-# 2. On the 1st of each month, stream-merge the previous month's daily `.tar.zst` files into one
-# solid `<YYYY-MM>.tar.zst` via Node's built-in libzstd (TCC-safe on `/Volumes/Archive`).
-if [[ "$(date -u +%d)" == "01" ]]; then
-  PREV_MONTH="$(date -u -v-1m +%Y-%m 2>/dev/null || date -u -d 'last month' +%Y-%m)"
-  for LADDER_DIR in "$LOG_ROOT"/*; do
-    [[ -d "${LADDER_DIR}/${PREV_MONTH}" ]] || continue
-    MONTH_ARCHIVE="${LADDER_DIR}/${PREV_MONTH}.tar.zst"
+# 2. Stream-merge any completed prior month's daily `.tar.zst` files into one solid
+# `<YYYY-MM>.tar.zst` via Node's built-in libzstd (TCC-safe on `/Volumes/Archive`). Scanning all
+# `YYYY-MM` directories strictly older than the current UTC month ensures a missed or failed
+# 1st-of-month run automatically catches up on the next nightly run.
+CURRENT_MONTH="$(date -u +%Y-%m)"
+for LADDER_DIR in "$LOG_ROOT"/*; do
+  [[ -d "$LADDER_DIR" ]] || continue
+  for MONTH_DIR in "$LADDER_DIR"/[0-9][0-9][0-9][0-9]-[0-9][0-9]; do
+    [[ -d "$MONTH_DIR" ]] || continue
+    MONTH_NAME="$(basename "$MONTH_DIR")"
+    [[ "$MONTH_NAME" < "$CURRENT_MONTH" ]] || continue
+    MONTH_ARCHIVE="${LADDER_DIR}/${MONTH_NAME}.tar.zst"
     if [[ ! -f "$MONTH_ARCHIVE" ]]; then
-      DAY_ARCHIVES=("${LADDER_DIR}/${PREV_MONTH}"/*.tar.zst)
+      DAY_ARCHIVES=("${MONTH_DIR}"/*.tar.zst)
       if (( ${#DAY_ARCHIVES[@]} > 0 )); then
         node /opt/arena/repo/build/arena/archive merge --preset=solid "$MONTH_ARCHIVE" "${DAY_ARCHIVES[@]}"
         if [[ -f "$MONTH_ARCHIVE" ]]; then
-          rm -rf "${LADDER_DIR:?}/${PREV_MONTH}"
+          rm -rf "${LADDER_DIR:?}/${MONTH_NAME}"
         fi
       fi
     fi
   done
-fi
+done
 
 # 3. Sync archives, cold agent bundles, and database backups to Google Cloud Storage
 if [[ "$GCS_SYNC_ENABLED" -eq 1 ]]; then
