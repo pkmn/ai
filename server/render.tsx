@@ -2182,24 +2182,7 @@ function renderArenaHubHtml(opts: {
   });
 }
 
-export function renderLivePanelInner(
-  liveDoc: arena.LiveDocument | undefined,
-  nowSec: number,
-  links: AgentLinkContext,
-  ladderMeta: Readonly<Record<string, {name: string; href: string; key?: string}>> = {},
-  opts: {matchIdHref?: string; hidePickReason?: boolean; hidePickAging?: boolean} = {}
-): util.Child {
-  return battlesUi.renderLivePanelInnerNode({
-    liveDoc,
-    nowSeconds: nowSec,
-    resolveHref: (slug, name, ladderHash, version) =>
-      resolveAgentHref(links, slug, name, ladderHash, version),
-    ladderMeta,
-    matchIdHref: opts.matchIdHref,
-    hidePickReason: opts.hidePickReason,
-    hidePickAging: opts.hidePickAging,
-  });
-}
+export const renderLivePanelInner = ui.renderLivePanelInner;
 
 function renderBattlesPage(opts: {
   db: db.Database;

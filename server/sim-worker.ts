@@ -179,6 +179,19 @@ function flushPendingChunks(battleId: string, active: ActiveBattle) {
   post({type: 'battle:chunks', battleId, chunks});
 }
 
+function failBattle(battleId: string, active: ActiveBattle, err: unknown) {
+  if (active.ended) return;
+  flushPendingChunks(battleId, active);
+  active.ended = true;
+  post({
+    type: 'battle:error',
+    battleId,
+    error: err instanceof Error ? err.message : String(err),
+  });
+  void Promise.resolve(active.stream.destroy()).catch(() => undefined);
+  battles.delete(battleId);
+}
+
 function startBattle(battleId: string) {
   const stream = new simMod.BattleStreams.BattleStream();
   const streams = simMod.BattleStreams.getPlayerStreams(stream);
@@ -253,14 +266,7 @@ function startBattle(battleId: string) {
         }
       }
     } catch (err) {
-      if (!active.ended) {
-        flushPendingChunks(battleId, active);
-        active.ended = true;
-        const msg = err instanceof Error ? err.message : String(err);
-        post({type: 'battle:error', battleId, error: msg});
-        void Promise.resolve(stream.destroy()).catch(() => undefined);
-        battles.delete(battleId);
-      }
+      failBattle(battleId, active, err);
     }
   };
 
@@ -316,17 +322,7 @@ function writeBattle(battleId: string, chunk: string, writeId?: number) {
       flushPendingChunks(battleId, active);
     })
     .catch(err => {
-      if (!active.ended) {
-        flushPendingChunks(battleId, active);
-        active.ended = true;
-        post({
-          type: 'battle:error',
-          battleId,
-          error: err instanceof Error ? err.message : String(err),
-        });
-        void Promise.resolve(active.stream.destroy()).catch(() => undefined);
-        battles.delete(battleId);
-      }
+      failBattle(battleId, active, err);
     })
     .finally(() => {
       if (writeId !== undefined) {

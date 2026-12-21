@@ -217,6 +217,29 @@ export interface MatchmakingSnapshot {
   nextGlobalLadderId?: string;
 }
 
+export function loadPlayablePoolsRoster(
+  database: db.Database,
+  ladder: Pick<db.LadderRow, 'id' | 'status' | 'team'>,
+  entries: ReadonlyArray<{role: db.EntryRole; agentId: number}>
+): db.LadderRosterEntry[] | undefined {
+  if (ladder.team !== 'pools') return undefined;
+  const playableAgents = new Set(entries.filter(e => e.role !== 'retired').map(e => e.agentId));
+  return database.getPlayableRosterForLadder(ladder.id, ladder.status, playableAgents);
+}
+
+function summarizeLadderWeights(
+  candidateLadders: ReadonlyArray<{matchmakingWeight?: number}>
+): {configuredLadderWeightTotal: number; hasAnyLadderWeight: boolean} {
+  const configuredLadderWeightTotal = candidateLadders.reduce(
+    (sum, l) => sum + (l.matchmakingWeight ?? 0),
+    0
+  );
+  const hasAnyLadderWeight =
+    configuredLadderWeightTotal > 0 ||
+    candidateLadders.some(l => l.matchmakingWeight !== undefined);
+  return {configuredLadderWeightTotal, hasAnyLadderWeight};
+}
+
 export function buildMatchmakingSnapshot(
   database: db.Database,
   opts: {
@@ -262,15 +285,8 @@ export function buildMatchmakingSnapshot(
     const cached = preloaded?.get(ladder.id);
     const entries = cached?.entries ?? database.getLeaderboardEntries(ladder.id);
     const pairAggs = cached?.pairs ?? database.getPairAggregatesForLadder(ladder.id);
-    const playableAgents = ladder.team === 'pools'
-      ? new Set(entries.filter(e => e.role !== 'retired').map(e => e.agentId))
-      : undefined;
-    const rosterIds = ladder.team === 'pools'
-      ? new Set(
-        database.getPlayableRosterForLadder(ladder.id, ladder.status, playableAgents)
-          .map(r => r.agentId)
-      )
-      : undefined;
+    const roster = loadPlayablePoolsRoster(database, ladder, entries);
+    const rosterIds = roster ? new Set(roster.map(r => r.agentId)) : undefined;
 
     const indexByVersion = new Map<number, number>();
     let anchorIndex = -1;
@@ -372,13 +388,8 @@ export function buildMatchmakingSnapshot(
     });
   }
 
-  const configuredLadderWeightTotal = candidateLadders.reduce(
-    (sum, l) => sum + (l.matchmakingWeight ?? 0),
-    0
-  );
-  const hasAnyLadderWeight =
-    configuredLadderWeightTotal > 0 ||
-    candidateLadders.some(l => l.matchmakingWeight !== undefined);
+  const {configuredLadderWeightTotal, hasAnyLadderWeight} =
+    summarizeLadderWeights(candidateLadders);
   const playableLadders = ladders.filter(l => l.matchState && l.evaluation);
   const schedule = ratings.resolveCrossLadderSchedule(
     playableLadders.filter(l => l.matchmakingWeight !== 0),
@@ -510,13 +521,8 @@ export function projectArenaPrecision(
   }
 
   const ladderWeightEpoch = database.getLadderWeightEpoch();
-  const configuredLadderWeightTotal = candidateLadders.reduce(
-    (sum, l) => sum + (l.matchmakingWeight ?? 0),
-    0
-  );
-  const hasAnyLadderWeight =
-    configuredLadderWeightTotal > 0 ||
-    candidateLadders.some(l => l.matchmakingWeight !== undefined);
+  const {configuredLadderWeightTotal, hasAnyLadderWeight} =
+    summarizeLadderWeights(candidateLadders);
 
   const candidateIds = candidateLadders.map(l => l.id);
   const seqSummary = database.getLadderMatchSequenceSummary(candidateIds);
@@ -527,15 +533,8 @@ export function projectArenaPrecision(
     const cached = preloaded?.get(ladder.id);
     const entries = cached?.entries ?? database.getLeaderboardEntries(ladder.id);
     const pairAggs = cached?.pairs ?? database.getPairAggregatesForLadder(ladder.id);
-    const playableAgents = ladder.team === 'pools'
-      ? new Set(entries.filter(e => e.role !== 'retired').map(e => e.agentId))
-      : undefined;
-    const rosterIds = ladder.team === 'pools'
-      ? new Set(
-        database.getPlayableRosterForLadder(ladder.id, ladder.status, playableAgents)
-          .map(r => r.agentId)
-      )
-      : undefined;
+    const roster = loadPlayablePoolsRoster(database, ladder, entries);
+    const rosterIds = roster ? new Set(roster.map(r => r.agentId)) : undefined;
 
     const secondsByVersion = throughput.secondsPerMatchByVersion.get(ladder.id);
     const indexByVersion = new Map<number, number>();

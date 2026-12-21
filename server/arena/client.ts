@@ -143,6 +143,30 @@ export class Client {
     this.heartbeatObserver = cb;
   }
 
+  private async parseJsonResponse<T>(
+    method: string,
+    endpoint: string,
+    res: Response
+  ): Promise<T> {
+    const text = await res.text();
+    let parsed: unknown;
+    try {
+      parsed = text ? (JSON.parse(text) as unknown) : {};
+    } catch {
+      parsed = {error: text};
+    }
+    if (!res.ok) {
+      const errMsg = parsed && typeof parsed === 'object' && 'error' in parsed
+        ? String(parsed.error)
+        : text;
+      throw Object.assign(
+        new Error(`${method} ${endpoint} failed (${res.status}): ${errMsg}`),
+        {status: res.status}
+      );
+    }
+    return parsed as T;
+  }
+
   private async requestJson<T>(
     method: 'GET' | 'POST' | 'PUT',
     endpoint: string,
@@ -162,23 +186,7 @@ export class Client {
       body: serialized,
       signal: AbortSignal.timeout(CLIENT_TIMEOUT_MILLIS),
     });
-    const text = await res.text();
-    let parsed: unknown;
-    try {
-      parsed = text ? (JSON.parse(text) as unknown) : {};
-    } catch {
-      parsed = {error: text};
-    }
-    if (!res.ok) {
-      const errMsg = parsed && typeof parsed === 'object' && 'error' in parsed
-        ? String(parsed.error)
-        : text;
-      throw Object.assign(
-        new Error(`${method} ${endpoint} failed (${res.status}): ${errMsg}`),
-        {status: res.status}
-      );
-    }
-    return parsed as T;
+    return this.parseJsonResponse<T>(method, endpoint, res);
   }
 
   private async uploadArchive<T>(
@@ -201,23 +209,7 @@ export class Client {
       body: bodyView as unknown as BodyInit,
       signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MILLIS),
     });
-    const text = await res.text();
-    let parsed: unknown;
-    try {
-      parsed = text ? (JSON.parse(text) as unknown) : {};
-    } catch {
-      parsed = {error: text};
-    }
-    if (!res.ok) {
-      const errMsg = parsed && typeof parsed === 'object' && 'error' in parsed
-        ? String(parsed.error)
-        : text;
-      throw Object.assign(
-        new Error(`PUT ${endpoint} failed (${res.status}): ${errMsg}`),
-        {status: res.status}
-      );
-    }
-    return parsed as T;
+    return this.parseJsonResponse<T>('PUT', endpoint, res);
   }
 
   getPendingSubmissions(opts?: {
@@ -321,23 +313,7 @@ export class Client {
       await res.body?.cancel().catch(() => {});
       return {ladderId, format: '', count: 0, sha256: '', teams: [], notModified: true};
     }
-    const text = await res.text();
-    let parsed: unknown;
-    try {
-      parsed = text ? (JSON.parse(text) as unknown) : {};
-    } catch {
-      parsed = {error: text};
-    }
-    if (!res.ok) {
-      const errMsg = parsed && typeof parsed === 'object' && 'error' in parsed
-        ? String(parsed.error)
-        : text;
-      throw Object.assign(
-        new Error(`GET ${endpoint} failed (${res.status}): ${errMsg}`),
-        {status: res.status}
-      );
-    }
-    return parsed as LadderTeamsResponse;
+    return this.parseJsonResponse<LadderTeamsResponse>('GET', endpoint, res);
   }
 
   getTournamentState(tournamentId: string): Promise<TournamentStateResponse> {

@@ -361,28 +361,11 @@ export function parseAgentStdoutLine(rawLine: string): ParsedAgentStdout | undef
     }
     return {kind: 'choice', choice};
   }
-  if (lowerBody.startsWith('/team ')) {
-    const rest = body.slice(6).trim();
+  const slashCmd = /^\/(team|switch|move)\s+(.+)$/i.exec(body);
+  if (slashCmd) {
+    const rest = slashCmd[2].trim();
     if (!rest) return undefined;
-    const choice = `team ${rest}`;
-    if (containsUndoSubchoice(choice) || !isBareSimulatorChoice(choice)) {
-      return {kind: 'chat', message: body};
-    }
-    return {kind: 'choice', choice};
-  }
-  if (lowerBody.startsWith('/switch ')) {
-    const rest = body.slice(8).trim();
-    if (!rest) return undefined;
-    const choice = `switch ${rest}`;
-    if (containsUndoSubchoice(choice) || !isBareSimulatorChoice(choice)) {
-      return {kind: 'chat', message: body};
-    }
-    return {kind: 'choice', choice};
-  }
-  if (lowerBody.startsWith('/move ')) {
-    const rest = body.slice(6).trim();
-    if (!rest) return undefined;
-    const choice = `move ${rest}`;
+    const choice = `${slashCmd[1].toLowerCase()} ${rest}`;
     if (containsUndoSubchoice(choice) || !isBareSimulatorChoice(choice)) {
       return {kind: 'chat', message: body};
     }
@@ -530,26 +513,17 @@ export function rewriteInputLogPlayerNames(
   p1Name: string,
   p2Name: string
 ): string[] {
+  const names: Record<string, string> = {p1: p1Name, p2: p2Name};
   return inputLog.map(line => {
-    if (line.startsWith('>player p1 ')) {
-      try {
-        const spec = JSON.parse(line.slice('>player p1 '.length)) as Record<string, unknown>;
-        spec.name = p1Name;
-        return `>player p1 ${JSON.stringify(spec)}`;
-      } catch {
-        return line;
-      }
+    const m = /^>player (p[12]) (.+)$/.exec(line);
+    if (!m) return line;
+    try {
+      const spec = JSON.parse(m[2]) as Record<string, unknown>;
+      spec.name = names[m[1]];
+      return `>player ${m[1]} ${JSON.stringify(spec)}`;
+    } catch {
+      return line;
     }
-    if (line.startsWith('>player p2 ')) {
-      try {
-        const spec = JSON.parse(line.slice('>player p2 '.length)) as Record<string, unknown>;
-        spec.name = p2Name;
-        return `>player p2 ${JSON.stringify(spec)}`;
-      } catch {
-        return line;
-      }
-    }
-    return line;
   });
 }
 

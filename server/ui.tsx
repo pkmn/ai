@@ -6,10 +6,12 @@ import {AVATARS_DIR, SNAPSHOT_BUCKET_SECONDS} from '../db';
 import type * as db from '../db';
 import type * as projects from '../static/projects';
 import * as aiUi from '../static/ui/ai-panel';
+import * as battlesUi from '../static/ui/battles';
 import * as fmt from '../static/ui/format';
 import * as historyChart from '../static/ui/history-chart';
 import * as util from '../static/util';
 
+import type {LiveDocument} from './arena/types';
 import * as ratings from './ratings';
 
 export const AI_PANEL_STYLE = fs.readFileSync(
@@ -25,6 +27,7 @@ export const ARENA_STYLE =
   fs.readFileSync(util.root('static', 'style', 'arena.css'), 'utf8');
 
 export const FORMAT_TITLES = fmt.FORMAT_TITLES;
+export const liveDisplaySeats = battlesUi.liveDisplaySeats;
 export const renderAiWinChartHtml = aiUi.renderAiWinChartHtml;
 export const renderAiPanelHtml = aiUi.renderAiPanelHtml;
 export const formatShortDay = historyChart.formatShortDay;
@@ -56,6 +59,25 @@ export interface AgentLinkContext {
   logoSizes?: ReadonlyMap<string, LogoSize>;
   profileSlugs?: ReadonlySet<string>;
   ladderHash?: string;
+}
+
+export function renderLivePanelInner(
+  liveDoc: LiveDocument | undefined,
+  nowSec: number,
+  links: AgentLinkContext,
+  ladderMeta: Readonly<Record<string, {name: string; href: string; key?: string}>> = {},
+  opts: {matchIdHref?: string; hidePickReason?: boolean; hidePickAging?: boolean} = {}
+): util.Child {
+  return battlesUi.renderLivePanelInnerNode({
+    liveDoc,
+    nowSeconds: nowSec,
+    resolveHref: (slug, name, ladderHash, version) =>
+      resolveAgentHref(links, slug, name, ladderHash, version),
+    ladderMeta,
+    matchIdHref: opts.matchIdHref,
+    hidePickReason: opts.hidePickReason,
+    hidePickAging: opts.hidePickAging,
+  });
 }
 
 export function resolveAgentHref(

@@ -24,9 +24,9 @@ import {renderClientScript} from './bundle';
 import * as httpUtil from './http';
 import {extractPerspectiveLogs} from './protocol';
 import * as ratings from './ratings';
-import * as render from './render';
 import * as sse from './sse';
 import * as serverTeams from './teams';
+import * as ui from './ui';
 
 export const isGitHubReleaseAssetApiUrl = arena.isGitHubReleaseAssetApiUrl;
 export const isAllowedBundleHost = arena.isAllowedBundleHost;
@@ -116,7 +116,7 @@ export function sanitizePrefillUrl(url: string): string {
 }
 
 const ACCOUNT_CSS = fs.readFileSync(util.root('static', 'style', 'account.css'), 'utf8');
-const STYLE = `${render.AI_PANEL_STYLE}\n${ACCOUNT_CSS}`;
+const STYLE = `${ui.AI_PANEL_STYLE}\n${ACCOUNT_CSS}`;
 
 export interface Options {
   db: db.Database;
@@ -172,7 +172,7 @@ function renderActiveSection(
               <th>Version</th>
               <th className='num'>Rank</th>
               <th className='num'>Elo</th>
-              <th className='num' title={render.WTL_HEADER_TITLE}>W–T–L</th>
+              <th className='num' title={ui.WTL_HEADER_TITLE}>W–T–L</th>
               <th>Status</th>
             </tr>
           </thead>
@@ -182,7 +182,7 @@ function renderActiveSection(
               const w = e.ww + e.wt;
               const l = e.ll + e.tl;
               const t = e.split;
-              const wtlTip = render.formatMatchRecordTooltip(e);
+              const wtlTip = ui.formatMatchRecordTooltip(e);
               const elo = Math.round(e.elo);
               const ci = Math.round(1.96 * e.se);
               const ranked = isEntryRanked(e);
@@ -294,7 +294,7 @@ function renderLiveDiagnosticSection(
 ): util.Child {
   if (!liveDiagnostic && !hasPending) return undefined;
   const aiHtml = liveDiagnostic
-    ? render.renderAiPanelHtml(
+    ? ui.renderAiPanelHtml(
       liveDiagnostic.p1.name,
       liveDiagnostic.p2.name,
       liveDiagnostic.p1.info,

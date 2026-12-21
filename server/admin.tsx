@@ -54,10 +54,10 @@ import type {AgentDiscordMember} from './discord';
 import * as httpUtil from './http';
 import * as matchmaking from './matchmaking';
 import * as ratings from './ratings';
-import * as render from './render';
 import * as sse from './sse';
 import * as system from './system';
 import {formatTournamentName} from './tournaments';
+import * as ui from './ui';
 import * as wiki from './wiki';
 
 export {
@@ -127,7 +127,7 @@ const SWAP_WARN_BYTES = 1024 ** 3;
 const REPO_COMMIT_URL = 'https://github.com/pkmn/ai/commit/';
 
 const STYLE =
-  `${render.AI_PANEL_STYLE}\n${render.LIVE_PANEL_STYLE}\n` +
+  `${ui.AI_PANEL_STYLE}\n${ui.LIVE_PANEL_STYLE}\n` +
   fs.readFileSync(util.root('static', 'style', 'admin.css'), 'utf8');
 
 const {decodeParam, parsePositiveIntParam, redirect, sendHtml, sendJson} = httpUtil;
@@ -1044,7 +1044,7 @@ function renderAdminLivePanel(
   };
   return (
     <div className='live-panel'>
-      {render.renderLivePanelInner(liveDoc, now, links, {}, {
+      {ui.renderLivePanelInner(liveDoc, now, links, {}, {
         matchIdHref: '/arena/battles/',
         hidePickReason: true,
       })}
@@ -1149,7 +1149,7 @@ function renderLadderRows(
           : undefined;
         const isLive = liveBattle?.ladderId === ladder.id;
         const updatedAt = liveUpdatedAt ?? now;
-        const liveSeats = isLive && liveBattle ? render.liveDisplaySeats(liveBattle) : undefined;
+        const liveSeats = isLive && liveBattle ? ui.liveDisplaySeats(liveBattle) : undefined;
         const liveMetaJson = liveSeats && liveBattle
           ? JSON.stringify({
             updatedAt,

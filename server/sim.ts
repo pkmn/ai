@@ -154,20 +154,30 @@ function updateWorkerRef(entry: WorkerEntry) {
   }
 }
 
-function failEntry(entry: WorkerEntry, err: Error) {
-  workers.delete(entry.key);
+function drainWorkerEntry(entry: WorkerEntry, rpcErr: Error, battleErr?: Error) {
   for (const rpc of entry.rpcs.values()) {
     clearTimeout(rpc.timer);
-    rpc.reject(err);
+    rpc.reject(rpcErr);
   }
   entry.rpcs.clear();
   for (const battle of entry.battles.values()) {
     resolvePendingWrites(battle);
-    battle.p1.fail(err);
-    battle.p2.fail(err);
-    battle.omniscient.fail(err);
+    if (battleErr) {
+      battle.p1.fail(battleErr);
+      battle.p2.fail(battleErr);
+      battle.omniscient.fail(battleErr);
+    } else {
+      battle.p1.end();
+      battle.p2.end();
+      battle.omniscient.end();
+    }
   }
   entry.battles.clear();
+}
+
+function failEntry(entry: WorkerEntry, err: Error) {
+  workers.delete(entry.key);
+  drainWorkerEntry(entry, err, err);
 }
 
 function getWorker(version: string): WorkerEntry {
@@ -424,18 +434,7 @@ export function getActiveBattleCount(version?: string): number {
 }
 
 async function terminateWorkerEntry(entry: WorkerEntry): Promise<void> {
-  for (const rpc of entry.rpcs.values()) {
-    clearTimeout(rpc.timer);
-    rpc.reject(new Error('sim workers closed'));
-  }
-  entry.rpcs.clear();
-  for (const battle of entry.battles.values()) {
-    resolvePendingWrites(battle);
-    battle.p1.end();
-    battle.p2.end();
-    battle.omniscient.end();
-  }
-  entry.battles.clear();
+  drainWorkerEntry(entry, new Error('sim workers closed'));
   await entry.worker.terminate();
 }
 
