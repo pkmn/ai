@@ -23,8 +23,10 @@ import {toID} from '../static/util';
 import * as teams from '../teams';
 
 import * as engine from './engine';
+import * as oci from './oci';
 import * as packages from './packages';
-import * as unpack from './unpack';
+
+export {finalizeUnpackedOciRootfs, unpackOciRootfs} from './oci';
 
 type PlayerSlot = engine.PlayerSlot;
 
@@ -451,9 +453,7 @@ export class ConcurrentGame {
   }
 
   private spawnRemotePlayer(slot: PlayerSlot, spec: AgentSpec): RemoteTournamentPlayer {
-    if (!/^[A-Za-z0-9_][A-Za-z0-9._-]*$/.test(spec.agentId) || spec.agentId.includes('..')) {
-      throw new Error(`Invalid tournament agentId: ${spec.agentId}`);
-    }
+    oci.assertValidAgentTargetId(spec.agentId, {kind: 'tournament', label: 'tournament agentId'});
     const proc = spec.localCommand
       ? spawn(spec.localCommand, spec.localArgs ?? [], {stdio: ['pipe', 'pipe', 'pipe']})
       : spawn(
@@ -1730,267 +1730,6 @@ export function provisionSpotWorkerVM(
   );
 }
 
-function shellQuote(arg: string): string {
-  return `'${arg.replace(/'/g, "'\\''")}'`;
-}
-
-const RESERVED_TOURNEY_ENV_PREFIXES = [
-  'HOME=',
-  'TMPDIR=',
-  'XDG_CACHE_HOME=',
-  'PKMN_STATS_DIR=',
-  'ARENA_PONDER=',
-];
-
-function lstatIfExists(targetPath: string): fs.Stats | undefined {
-  try {
-    return fs.lstatSync(targetPath);
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
-    throw err;
-  }
-}
-
-function ensureSafeRootfsDir(rootfsDir: string, relDir: string) {
-  let cur = rootfsDir;
-  for (const part of relDir.split('/')) {
-    if (!part) continue;
-    cur = path.join(cur, part);
-    const st = lstatIfExists(cur);
-    if (!st) {
-      fs.mkdirSync(cur, {mode: 0o755});
-    } else if (st.isSymbolicLink() || !st.isDirectory()) {
-      throw new Error(`OCI rootfs contains unsafe symlink or non-directory at /${relDir}`);
-    }
-  }
-}
-
-function ensureSafeEmptyRootfsFile(rootfsDir: string, relFile: string) {
-  const dirRel = path.posix.dirname(relFile);
-  if (dirRel && dirRel !== '.') {
-    ensureSafeRootfsDir(rootfsDir, dirRel);
-  }
-  const fullPath = path.join(rootfsDir, relFile);
-  const st = lstatIfExists(fullPath);
-  if (!st) {
-    const fd = fs.openSync(
-      fullPath,
-      fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW,
-      0o644
-    );
-    fs.closeSync(fd);
-    return;
-  }
-  if (st.isSymbolicLink() || !st.isFile()) {
-    throw new Error(`OCI rootfs contains unsafe symlink or non-regular file at /${relFile}`);
-  }
-}
-
-// Walks `dir` without following symlinks and sums apparent regular-file bytes (deduplicating
-// hardlinks by `(dev, ino)`), failing closed on unreadable directories or entry-count bombs.
-// Measuring apparent size closes sparse-file bypasses where `du -sk` reports 0 allocated blocks
-// for multi-gigabyte sparse files.
-function computeApparentDirectoryBytes(dir: string, maxFiles = unpack.MAX_FILES): number {
-  let total = 0;
-  let files = 0;
-  const seenInodes = new Set<string>();
-  const stack = [dir];
-  while (stack.length > 0) {
-    const cur = stack.pop()!;
-    const entries = fs.readdirSync(cur);
-    for (const name of entries) {
-      if (++files > maxFiles) {
-        throw new Error(`Unpacked tournament rootfs exceeds ${maxFiles} file limit`);
-      }
-      const full = path.join(cur, name);
-      const st = lstatIfExists(full);
-      if (!st || st.isSymbolicLink()) continue;
-      if (st.isDirectory()) {
-        stack.push(full);
-      } else if (st.isFile()) {
-        if (st.nlink > 1) {
-          const key = `${st.dev}:${st.ino}`;
-          if (seenInodes.has(key)) continue;
-          seenInodes.add(key);
-        }
-        total += st.size;
-      }
-    }
-  }
-  return total;
-}
-
-export function finalizeUnpackedOciRootfs(
-  bundleDir: string,
-  maxFiles = unpack.MAX_FILES
-): number {
-  const rootfsDir = path.join(bundleDir, 'rootfs');
-  const rootStat = lstatIfExists(rootfsDir);
-  if (!rootStat || rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
-    throw new Error('Unpacked OCI bundle rootfs is missing or not a directory');
-  }
-
-  const runPath = path.join(rootfsDir, 'run');
-  const runStat = lstatIfExists(runPath);
-  let hasRegularRun = false;
-  if (runStat && !runStat.isSymbolicLink() && runStat.isFile()) {
-    fs.chmodSync(runPath, 0o755);
-    hasRegularRun = true;
-  }
-
-  const arenaRunPath = path.join(rootfsDir, '.arena-run');
-  if (!hasRegularRun) {
-    if (lstatIfExists(arenaRunPath)) {
-      throw new Error('OCI rootfs contains colliding /.arena-run entry');
-    }
-    const cfgPath = path.join(bundleDir, 'config.json');
-    const cfgStat = lstatIfExists(cfgPath);
-    if (cfgStat && !cfgStat.isSymbolicLink() && cfgStat.isFile()) {
-      const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as {
-        process?: {cwd?: string; env?: string[]; args?: string[]};
-      };
-      const procArgs = cfg.process?.args ?? [];
-      if (procArgs.length > 0) {
-        const lines = ['#!/bin/sh'];
-        for (const envEntry of cfg.process?.env ?? []) {
-          if (RESERVED_TOURNEY_ENV_PREFIXES.some(prefix => envEntry.startsWith(prefix))) {
-            continue;
-          }
-          lines.push(`export ${shellQuote(envEntry)}`);
-        }
-        lines.push(`cd ${shellQuote(cfg.process?.cwd || '/')}`);
-        lines.push(`exec ${procArgs.map(shellQuote).join(' ')} "$@"`);
-        const fd = fs.openSync(
-          arenaRunPath,
-          fs.constants.O_WRONLY |
-            fs.constants.O_CREAT |
-            fs.constants.O_EXCL |
-            fs.constants.O_NOFOLLOW,
-          0o755
-        );
-        try {
-          fs.writeFileSync(fd, `${lines.join('\n')}\n`, 'utf8');
-        } finally {
-          fs.closeSync(fd);
-        }
-      }
-    }
-  }
-
-  const arenaRunStat = lstatIfExists(arenaRunPath);
-  const hasLauncher = Boolean(
-    arenaRunStat && !arenaRunStat.isSymbolicLink() && arenaRunStat.isFile()
-  );
-  if (!hasRegularRun && !hasLauncher) {
-    throw new Error('OCI rootfs is missing executable /run and has no OCI Entrypoint/Cmd');
-  }
-
-  const unpackedBytes = computeApparentDirectoryBytes(rootfsDir, maxFiles);
-  if (unpackedBytes <= 0 || unpackedBytes > packages.MAX_IMAGE_BYTES) {
-    throw new Error(
-      `Unpacked tournament rootfs size (${unpackedBytes} B) exceeds 500 MiB cap`
-    );
-  }
-
-  for (const subDir of [
-    'tmp',
-    'scratch',
-    'proc',
-    'dev',
-    'opt/arena/stats',
-    'usr/lib/x86_64-linux-gnu',
-  ]) {
-    ensureSafeRootfsDir(rootfsDir, subDir);
-  }
-  for (const nvLib of [
-    'libcuda.so.1',
-    'libnvidia-ml.so.1',
-    'libnvidia-ptxjitcompiler.so.1',
-  ]) {
-    ensureSafeEmptyRootfsFile(rootfsDir, `usr/lib/x86_64-linux-gnu/${nvLib}`);
-  }
-
-  return unpackedBytes;
-}
-
-// Unpacks and verifies a `linux/amd64` tournament OCI image into `/opt/arena/agents/<targetId>` on
-// GCP using `skopeo` + `umoci` (without requiring a rootful container daemon).
-export function unpackOciRootfs(opts: {
-  imageRef: string;
-  targetId: string;
-  expectedSha256?: string;
-  authToken?: string;
-  keepLayoutDir?: string;
-  rootDir?: string;
-}): packages.UnpackResult {
-  if (!/^[A-Za-z0-9_][A-Za-z0-9._-]*$/.test(opts.targetId) || opts.targetId.includes('..')) {
-    throw new Error(`Invalid tournament agent targetId: ${opts.targetId}`);
-  }
-  const agentsDir = opts.rootDir ? path.join(opts.rootDir, 'agents') : '/opt/arena/agents';
-  const stagingDir = opts.rootDir ? path.join(opts.rootDir, 'staging') : '/tmp';
-  fs.mkdirSync(stagingDir, {recursive: true});
-  fs.mkdirSync(agentsDir, {recursive: true});
-
-  const cleanRef = opts.imageRef.replace(/^docker:\/\//, '').trim();
-  const repoRef = packages.stripOciTagOrDigest(cleanRef);
-  const inspected = packages.inspectRemoteOciSize({
-    imageRef: cleanRef,
-    creds: opts.authToken,
-    expectedSha256: opts.expectedSha256?.trim() || undefined,
-    platform: {os: 'linux', arch: 'amd64'},
-    stagingDir,
-  });
-  const workDir = fs.mkdtempSync(path.join(stagingDir, `tourney-oci-${opts.targetId}-`));
-  fs.chmodSync(workDir, 0o700);
-
-  try {
-    const skopeoAuthArgs: string[] = [];
-    if (opts.authToken) {
-      const authFile = packages.writePrivateSkopeoAuthfile(workDir, cleanRef, opts.authToken);
-      skopeoAuthArgs.push('--authfile', authFile);
-    }
-
-    const layoutRef = `oci:${path.join(workDir, 'layout')}:latest`;
-    execFileSync(
-      'skopeo',
-      [
-        'copy',
-        '--override-os', 'linux',
-        '--override-arch', 'amd64',
-        ...skopeoAuthArgs,
-        `docker://${repoRef}@sha256:${inspected.manifestSha256}`,
-        layoutRef,
-      ],
-      {timeout: 180_000}
-    );
-
-    const bundleDir = path.join(workDir, 'bundle');
-    execFileSync(
-      'umoci',
-      ['unpack', '--rootless', '--image', `${path.join(workDir, 'layout')}:latest`, bundleDir],
-      {timeout: 180_000}
-    );
-
-    const unpackedBytes = finalizeUnpackedOciRootfs(bundleDir);
-    const rootfsDir = path.join(bundleDir, 'rootfs');
-    const destDir = path.join(agentsDir, opts.targetId);
-    fs.rmSync(destDir, {recursive: true, force: true});
-    fs.renameSync(rootfsDir, destDir);
-    if (opts.keepLayoutDir) {
-      fs.rmSync(opts.keepLayoutDir, {recursive: true, force: true});
-      fs.renameSync(path.join(workDir, 'layout'), opts.keepLayoutDir);
-    }
-    return {
-      unpackedBytes,
-      sha256: inspected.indexSha256 ?? inspected.manifestSha256,
-    };
-  } catch (err) {
-    throw packages.scrubError(err, opts.authToken);
-  } finally {
-    fs.rmSync(workDir, {recursive: true, force: true});
-  }
-}
-
 export interface WorkerVmBinding {
   host: string;
   controlSocket: string;
@@ -2120,7 +1859,7 @@ export class Coordinator {
       try {
         const prepared = this.prepareSubmissionRootfs
           ? await this.prepareSubmissionRootfs(sub, targetId)
-          : unpackOciRootfs({
+          : oci.unpackOciRootfs({
             imageRef: sub.url,
             targetId,
             expectedSha256: sub.sha256 || undefined,

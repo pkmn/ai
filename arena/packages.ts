@@ -7,18 +7,26 @@ import * as arena from '../server/arena';
 import * as ratings from '../server/ratings';
 
 import * as db from './db';
+import * as oci from './oci';
+import {MAX_IMAGE_BYTES, scrubError} from './oci';
 import * as unpack from './unpack';
 
-export const MAX_IMAGE_BYTES = unpack.MAX_BYTES; // 500 MiB hard cap
-export const MAX_OCI_LAYERS = 32;
+export {
+  MAX_IMAGE_BYTES,
+  MAX_OCI_LAYERS,
+  assertValidAgentTargetId,
+  inspectRemoteOciSize,
+  scrubAuthSecret,
+  scrubError,
+  stripOciTagOrDigest,
+  validateOciRegistryRef,
+  verifyOciManifestDigest,
+  writePrivateSkopeoAuthfile,
+} from './oci';
+export type {InspectOciOptions, OciManifestInspection, UnpackResult} from './oci';
+
 const MAX_REDIRECT_HOPS = 5;
 const DOWNLOAD_TIMEOUT_MILLIS = 180_000;
-const TARGET_ID_RE = /^[a-z0-9][a-z0-9._-]{0,127}$/;
-const ALLOWED_OCI_LAYER_MEDIATYPE_RE = new RegExp(
-  '^(?:application/vnd\\.(?:oci\\.image\\.layer\\.v1\\.tar|' +
-  'docker\\.image\\.rootfs\\.diff\\.tar)(?:\\+(?:gzip|zstd)|\\.gzip|\\.zstd)?|' +
-  'application/x-tar)$'
-);
 
 // Hot-agent disk-usage watermarks sized for the 256 GB Mac mini internal SSD (cold `.tar.zst`
 // archives evict to the external 1 TB `/Volumes/Archive/cold-agents` SSD).
@@ -60,12 +68,6 @@ export function dirsForRoot(rootDir: string): Dirs {
   };
 }
 
-export interface OciManifestInspection {
-  layerCount: number;
-  manifestSha256: string;
-  indexSha256?: string;
-}
-
 // Headless macOS holds external USB/Thunderbolt volumes unmounted at the login window until
 // `AutomountDisksWithoutUserLogin` is enabled or `root` runs `diskutil mount` (`diskarbitrationd`
 // denies non-root `diskutil mount` from `LaunchDaemon`s without an interactive audit session).
@@ -103,298 +105,6 @@ export function assertArchiveVolumeMounted(targetPath: string): void {
   }
 }
 
-export function validateOciRegistryRef(cleanRef: string): void {
-  if (!cleanRef || cleanRef.startsWith('http://') || cleanRef.startsWith('https://')) {
-    throw new Error(`Invalid OCI image reference: ${cleanRef}`);
-  }
-  const slash = cleanRef.indexOf('/');
-  if (slash <= 0) return;
-  const authority = cleanRef.slice(0, slash);
-  const isExplicitRegistry =
-    authority.includes('.') ||
-    authority.includes(':') ||
-    authority.toLowerCase() === 'localhost';
-  if (!isExplicitRegistry) return;
-
-  let parsedAuthority: URL;
-  try {
-    parsedAuthority = new URL(`https://${authority}`);
-  } catch {
-    throw new Error(`Invalid OCI registry authority: ${authority}`);
-  }
-  if (parsedAuthority.port !== '' || !arena.isAllowedOciRegistryHost(parsedAuthority.hostname)) {
-    throw new Error(`Disallowed OCI registry host: ${parsedAuthority.hostname}`);
-  }
-}
-
-export function stripOciTagOrDigest(imageRef: string): string {
-  const withoutDigest = imageRef.split('@')[0];
-  const slashIdx = withoutDigest.lastIndexOf('/');
-  const tail = slashIdx >= 0 ? withoutDigest.slice(slashIdx + 1) : withoutDigest;
-  const colonIdx = tail.indexOf(':');
-  if (colonIdx < 0) return withoutDigest;
-  const repoTail = tail.slice(0, colonIdx);
-  return slashIdx >= 0 ? `${withoutDigest.slice(0, slashIdx)}/${repoTail}` : repoTail;
-}
-
-const OCI_USERNAMES = [
-  'oauth2',
-  'oauth2accesstoken',
-  'AWS',
-  '$oauthtoken',
-  'x-access-token',
-] as const;
-
-function defaultOciUsername(host: string): string {
-  if (host === 'gcr.io' || host.endsWith('.gcr.io') || host.endsWith('-docker.pkg.dev')) {
-    return 'oauth2accesstoken';
-  }
-  if (host.endsWith('.amazonaws.com')) {
-    return 'AWS';
-  }
-  if (host === 'quay.io') {
-    return '$oauthtoken';
-  }
-  return 'oauth2';
-}
-
-export function scrubAuthSecret(message: string, rawToken?: string): string {
-  if (!rawToken) return message;
-  let out = message;
-  const candidates = new Set<string>();
-  const trimmed = rawToken.trim();
-  if (trimmed.length >= 4) candidates.add(trimmed);
-  const noHeader = trimmed.replace(/^authorization:\s*/i, '').trim();
-  const isBasic = /^basic\s+/i.test(noHeader);
-  const bare = noHeader.replace(/^(?:bearer|basic|token)\s+/i, '').trim();
-  if (bare.length >= 4) {
-    candidates.add(bare);
-    candidates.add(Buffer.from(bare, 'utf8').toString('base64'));
-    if (!bare.includes(':')) {
-      for (const user of OCI_USERNAMES) {
-        candidates.add(Buffer.from(`${user}:${bare}`, 'utf8').toString('base64'));
-      }
-      if (isBasic && /^[A-Za-z0-9+/]+=*$/.test(bare)) {
-        const decoded = Buffer.from(bare, 'base64').toString('utf8');
-        const colon = decoded.indexOf(':');
-        if (colon >= 0) {
-          if (decoded.length >= 4) candidates.add(decoded);
-          const decodedPass = decoded.slice(colon + 1);
-          if (decodedPass.length >= 4) candidates.add(decodedPass);
-        }
-      }
-    }
-  }
-  if (bare.includes(':')) {
-    const pass = bare.slice(bare.indexOf(':') + 1);
-    if (pass.length >= 4) candidates.add(pass);
-  }
-  for (const secret of candidates) {
-    if (secret.length >= 4) {
-      out = out.split(secret).join('[REDACTED]');
-    }
-  }
-  return out;
-}
-
-export function scrubError(err: unknown, rawToken?: string): Error {
-  if (err instanceof Error) {
-    err.message = scrubAuthSecret(err.message, rawToken);
-    const execErr = err as Error & {stderr?: string | Buffer; stdout?: string | Buffer};
-    if (typeof execErr.stderr === 'string') {
-      execErr.stderr = scrubAuthSecret(execErr.stderr, rawToken);
-    } else if (Buffer.isBuffer(execErr.stderr)) {
-      execErr.stderr = Buffer.from(scrubAuthSecret(execErr.stderr.toString('utf8'), rawToken));
-    }
-    if (typeof execErr.stdout === 'string') {
-      execErr.stdout = scrubAuthSecret(execErr.stdout, rawToken);
-    } else if (Buffer.isBuffer(execErr.stdout)) {
-      execErr.stdout = Buffer.from(scrubAuthSecret(execErr.stdout.toString('utf8'), rawToken));
-    }
-    return err;
-  }
-  return new Error(scrubAuthSecret(String(err), rawToken));
-}
-
-export function writePrivateSkopeoAuthfile(
-  workDir: string,
-  imageRef: string,
-  rawToken: string
-): string {
-  const firstSeg = imageRef.split('/')[0];
-  const host =
-    firstSeg.includes('.') || firstSeg.includes(':') || firstSeg === 'localhost'
-      ? firstSeg.toLowerCase()
-      : 'docker.io';
-  const noHeader = rawToken.replace(/^authorization:\s*/i, '').trim();
-  let authBase64: string;
-  if (/^basic\s+/i.test(noHeader)) {
-    const rest = noHeader.replace(/^basic\s+/i, '').trim();
-    authBase64 = rest.includes(':') ? Buffer.from(rest, 'utf8').toString('base64') : rest;
-  } else {
-    const clean = noHeader.replace(/^(?:bearer|token)\s+/i, '').trim();
-    const creds = clean.includes(':') ? clean : `${defaultOciUsername(host)}:${clean}`;
-    authBase64 = Buffer.from(creds, 'utf8').toString('base64');
-  }
-
-  const auths: Record<string, {auth: string}> = {[host]: {auth: authBase64}};
-  if (host === 'docker.io') {
-    auths['https://index.docker.io/v1/'] = {auth: authBase64};
-  }
-  const authPath = path.join(workDir, 'auth.json');
-  fs.writeFileSync(authPath, JSON.stringify({auths}), {mode: 0o600});
-  return authPath;
-}
-
-export function verifyOciManifestDigest(
-  rawManifestJson: string,
-  expectedSha256?: string
-): OciManifestInspection {
-  const manifest = JSON.parse(rawManifestJson) as {
-    config?: {digest?: string; urls?: unknown};
-    layers?: Array<{size?: unknown; urls?: unknown; mediaType?: unknown}>;
-    manifests?: unknown[];
-  };
-
-  if (!Array.isArray(manifest.layers)) {
-    throw new Error(
-      'Manifest is not a single-arch OCI/Docker image (multi-arch index must be resolved first)'
-    );
-  }
-  if (manifest.layers.length === 0 || manifest.layers.length > MAX_OCI_LAYERS) {
-    throw new Error(
-      `Invalid OCI layer count: ${manifest.layers.length} (max ${MAX_OCI_LAYERS})`
-    );
-  }
-  if (manifest.config?.urls !== undefined) {
-    throw new Error('OCI config descriptor must not contain external URLs');
-  }
-
-  let compressedBytes = 0;
-  for (const layer of manifest.layers) {
-    if (layer.urls !== undefined) {
-      throw new Error('OCI foreign layers with external URLs are disallowed');
-    }
-    if (
-      layer.mediaType !== undefined &&
-      (typeof layer.mediaType !== 'string' || !ALLOWED_OCI_LAYER_MEDIATYPE_RE.test(layer.mediaType))
-    ) {
-      const mediaDesc = typeof layer.mediaType === 'string'
-        ? layer.mediaType
-        : typeof layer.mediaType;
-      throw new Error(`Unsupported OCI layer mediaType: ${mediaDesc}`);
-    }
-    if (
-      typeof layer.size !== 'number' ||
-      !Number.isSafeInteger(layer.size) ||
-      layer.size < 0
-    ) {
-      throw new Error('Invalid OCI layer size');
-    }
-    compressedBytes += layer.size;
-  }
-  if (compressedBytes > MAX_IMAGE_BYTES) {
-    throw new Error(
-      `Compressed OCI layers (${compressedBytes} B) exceed 500 MiB limit (${MAX_IMAGE_BYTES} B)`
-    );
-  }
-
-  const manifestSha256 = crypto.createHash('sha256').update(rawManifestJson).digest('hex');
-
-  if (expectedSha256) {
-    const cleanExpected = expectedSha256.trim().toLowerCase().replace(/^sha256:/, '');
-    if (cleanExpected !== manifestSha256) {
-      throw new Error(
-        `OCI digest mismatch: expected ${cleanExpected}, got manifest=${manifestSha256}`
-      );
-    }
-  }
-
-  return {
-    layerCount: manifest.layers.length,
-    manifestSha256,
-  };
-}
-
-export interface InspectOciOptions {
-  imageRef: string;
-  creds?: string;
-  expectedSha256?: string;
-  platform?: {os: string; arch: string};
-  stagingDir?: string;
-}
-
-export function inspectRemoteOciSize(opts: InspectOciOptions): OciManifestInspection {
-  const {
-    imageRef,
-    creds,
-    expectedSha256,
-    platform = {os: 'linux', arch: 'arm64'},
-    stagingDir = PROD_DIRS.staging,
-  } = opts;
-  const cleanRef = imageRef.replace(/^docker:\/\//, '').trim();
-  validateOciRegistryRef(cleanRef);
-  const repoRef = stripOciTagOrDigest(cleanRef);
-  let authWorkDir: string | undefined;
-  try {
-    const authArgs: string[] = [];
-    if (creds) {
-      fs.mkdirSync(stagingDir, {recursive: true});
-      authWorkDir = fs.mkdtempSync(path.join(stagingDir, 'oci-auth-'));
-      fs.chmodSync(authWorkDir, 0o700);
-      authArgs.push('--authfile', writePrivateSkopeoAuthfile(authWorkDir, cleanRef, creds));
-    }
-
-    const outerRaw = execFileSync(
-      'skopeo',
-      ['inspect', '--raw', ...authArgs, `docker://${cleanRef}`],
-      {encoding: 'utf8', timeout: 30_000}
-    );
-    const parsedOuter = JSON.parse(outerRaw) as {
-      manifests?: Array<{digest?: string; platform?: {os?: string; architecture?: string}}>;
-    };
-    if (Array.isArray(parsedOuter.manifests)) {
-      const outerSha = crypto.createHash('sha256').update(outerRaw).digest('hex');
-      const cleanExpected = expectedSha256?.trim().toLowerCase().replace(/^sha256:/, '');
-      if (cleanExpected && cleanExpected !== outerSha) {
-        throw new Error(`OCI digest mismatch: expected ${cleanExpected}, got manifest=${outerSha}`);
-      }
-      const target = parsedOuter.manifests.find(
-        m => m.platform?.os === platform.os && m.platform?.architecture === platform.arch
-      );
-      if (!target?.digest) {
-        throw new Error(
-          `Multi-arch OCI index has no ${platform.os}/${platform.arch} manifest`
-        );
-      }
-      const targetSha = target.digest.toLowerCase().replace(/^sha256:/, '');
-      if (!/^[0-9a-f]{64}$/.test(targetSha)) {
-        throw new Error(`Invalid platform manifest digest in OCI index: ${target.digest}`);
-      }
-      const innerRaw = execFileSync(
-        'skopeo',
-        ['inspect', '--raw', ...authArgs, `docker://${repoRef}@sha256:${targetSha}`],
-        {encoding: 'utf8', timeout: 30_000}
-      );
-      return {
-        ...verifyOciManifestDigest(innerRaw, targetSha),
-        indexSha256: outerSha,
-      };
-    }
-
-    return verifyOciManifestDigest(outerRaw, expectedSha256);
-  } catch (err) {
-    throw scrubError(err, creds);
-  } finally {
-    if (authWorkDir) fs.rmSync(authWorkDir, {recursive: true, force: true});
-  }
-}
-
-export interface UnpackResult {
-  unpackedBytes: number;
-  sha256: string;
-}
-
 export interface PullOciOptions {
   imageRef: string;
   agentTargetId: string;
@@ -403,90 +113,14 @@ export interface PullOciOptions {
   dirs?: Dirs;
 }
 
-export function pullAndVerifyOciImage(opts: PullOciOptions): UnpackResult {
-  const {
-    imageRef,
-    agentTargetId,
-    expectedSha256,
-    creds,
-    dirs = PROD_DIRS,
-  } = opts;
-  if (!TARGET_ID_RE.test(agentTargetId) || agentTargetId.includes('..')) {
-    throw new Error(`Invalid OCI agent target ID: ${agentTargetId}`);
-  }
-  const cleanExpected = expectedSha256?.trim() || undefined;
-  if (cleanExpected && !/^(?:sha256:)?[0-9a-fA-F]{64}$/.test(cleanExpected)) {
-    throw new Error('Expected 64-hex SHA-256 manifest digest for OCI pull');
-  }
-  const cleanRef = imageRef.replace(/^docker:\/\//, '').trim();
-  const repoRef = stripOciTagOrDigest(cleanRef);
-  const inspected = inspectRemoteOciSize({
-    imageRef: cleanRef,
-    creds,
-    expectedSha256: cleanExpected,
-    platform: {os: 'linux', arch: 'arm64'},
-    stagingDir: dirs.staging,
+export function pullAndVerifyOciImage(opts: PullOciOptions): oci.UnpackResult {
+  return oci.pullAndVerifyOciImage({
+    imageRef: opts.imageRef,
+    agentTargetId: opts.agentTargetId,
+    expectedSha256: opts.expectedSha256,
+    creds: opts.creds,
+    stagingDir: (opts.dirs ?? PROD_DIRS).staging,
   });
-
-  fs.mkdirSync(dirs.staging, {recursive: true});
-  const stagingTar = path.join(dirs.staging, `oci-${agentTargetId}.tar`);
-  fs.rmSync(stagingTar, {force: true});
-  let authWorkDir: string | undefined;
-  let imageLoaded = false;
-
-  try {
-    const authArgs: string[] = [];
-    if (creds) {
-      authWorkDir = fs.mkdtempSync(path.join(dirs.staging, 'oci-auth-'));
-      fs.chmodSync(authWorkDir, 0o700);
-      authArgs.push('--authfile', writePrivateSkopeoAuthfile(authWorkDir, cleanRef, creds));
-    }
-
-    execFileSync(
-      'skopeo',
-      [
-        'copy',
-        '--override-os', 'linux',
-        '--override-arch', 'arm64',
-        ...authArgs,
-        `docker://${repoRef}@sha256:${inspected.manifestSha256}`,
-        `docker-archive:${stagingTar}:${agentTargetId}:latest`,
-      ],
-      {env: {...process.env, TMPDIR: dirs.staging}, timeout: 180_000}
-    );
-
-    execFileSync('podman', ['load', '-i', stagingTar], {timeout: 120_000});
-    imageLoaded = true;
-
-    const uncompressedStr = execFileSync(
-      'podman',
-      ['image', 'inspect', '--format', '{{.Size}}', agentTargetId],
-      {encoding: 'utf8', timeout: 15_000}
-    ).trim();
-    const uncompressedBytes = Number(uncompressedStr);
-
-    if (!Number.isFinite(uncompressedBytes) || uncompressedBytes > MAX_IMAGE_BYTES) {
-      throw new Error(
-        `Uncompressed OCI image size (${uncompressedBytes} B) ` +
-        `exceeds 500 MiB cap (${MAX_IMAGE_BYTES} B)`
-      );
-    }
-
-    return {
-      unpackedBytes: uncompressedBytes,
-      sha256: inspected.indexSha256 ?? inspected.manifestSha256,
-    };
-  } catch (err) {
-    if (imageLoaded) {
-      try {
-        execFileSync('podman', ['rmi', '-f', agentTargetId], {timeout: 30_000});
-      } catch {}
-    }
-    throw scrubError(err, creds);
-  } finally {
-    if (authWorkDir) fs.rmSync(authWorkDir, {recursive: true, force: true});
-    fs.rmSync(stagingTar, {force: true});
-  }
 }
 
 const GITHUB_CONTENTS_API_RE = /^\/repos\/([^/]+)\/([^/]+)\/contents\/.+$/;
@@ -828,11 +462,11 @@ export async function downloadAndUnpackBundle(opts: {
   authToken?: string;
   dirs?: Dirs;
   allowPrivateUrls?: boolean;
-}): Promise<UnpackResult> {
-  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(opts.agentTargetId) ||
-      opts.agentTargetId.includes('..')) {
-    throw new Error(`Invalid bundle agent target ID: ${opts.agentTargetId}`);
-  }
+}): Promise<oci.UnpackResult> {
+  oci.assertValidAgentTargetId(opts.agentTargetId, {
+    kind: 'bundle',
+    label: 'bundle agent target ID',
+  });
   const cleanExpected = opts.expectedSha256?.trim().toLowerCase().replace(/^sha256:/, '') ||
     undefined;
   const dirs = opts.dirs ?? PROD_DIRS;

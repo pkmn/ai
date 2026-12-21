@@ -1,11 +1,11 @@
-// CLI wrapper around `tournament.unpackOciRootfs` used by `arena/scripts/bake-image.sh` so GCP
+// CLI wrapper around `oci.unpackOciRootfs` used by `arena/scripts/bake-image.sh` so GCP
 // tournament image baking shares the exact same OCI allowlist, manifest/layer validation, registry
 // auth, entrypoint synthesis, apparent-size cap, and symlink-safe mountpoint checks as Node.
 
 import * as fs from 'fs';
 import {parseArgs} from 'util';
 
-import * as tournament from './tournament';
+import * as oci from './oci';
 
 function main(): void {
   const {values} = parseArgs({
@@ -35,7 +35,7 @@ function main(): void {
     ? fs.readFileSync(values['auth-token-file'], 'utf8').trim() || undefined
     : undefined;
 
-  const result = tournament.unpackOciRootfs({
+  const result = oci.unpackOciRootfs({
     targetId: agentId,
     imageRef: image,
     expectedSha256: values.sha256?.trim() || undefined,
