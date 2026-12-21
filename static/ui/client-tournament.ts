@@ -813,14 +813,13 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     }
 
-    const copyPasteBtn = target.closest('.copy-pokepaste-btn');
+    const copyPasteBtn = target.closest<HTMLElement>('.copy-pokepaste-btn');
     if (copyPasteBtn) {
       ev.preventDefault();
       const txt = copyPasteBtn.getAttribute('data-pokepaste') || '';
-      client.copyToClipboard(txt).then(ok => {
-        if (!ok) return;
-        copyPasteBtn.textContent = 'Copied ✓';
-        setTimeout(() => { copyPasteBtn.textContent = 'Copy Team'; }, 1200);
+      client.flashCopyButton(copyPasteBtn, txt, {
+        copiedLabel: 'Copied ✓',
+        durationMillis: 1200,
       }).catch(() => {});
       return;
     }

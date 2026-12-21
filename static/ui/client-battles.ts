@@ -49,9 +49,9 @@ document.addEventListener('DOMContentLoaded', () => {
   let currentLadderTotal = init.initialLadderTotal;
   let currentPage = 1;
   let fetchSeq = 0;
-  let liveViewerReady = false;
   let viewerPlaybackState = 'waiting';
   let viewerLoaded = false;
+  const liveViewer = viewer.createLiveViewerController(liveViewerFrame, battleViewerWrap);
 
   const hasViewerLines = (l: arena.LiveMatch | undefined): boolean =>
     Boolean(l?.viewer && Array.isArray(l.viewer.lines) && l.viewer.lines.length > 0);
@@ -64,98 +64,48 @@ document.addEventListener('DOMContentLoaded', () => {
       : undefined;
   let replayLocked = false;
   let deferredMatches: arena.BattleHistoryEntry[] = [];
-  let sentLineCount = 0;
-  let sentP1Count = 0;
-  let sentP2Count = 0;
-  let sentEnd = false;
 
-  const ensureLiveViewer = () => {
-    if (liveViewerFrame && !liveViewerFrame.getAttribute('src')) {
-      liveViewerFrame.setAttribute('src', '/arena/viewer/');
-    }
+  const shownToPayload = (m: ShownLiveMatch): viewer.LiveViewerPayload | undefined => {
+    const v = m.viewer;
+    if (!v) return undefined;
+    return {
+      lines: Array.isArray(v.lines) ? v.lines : [],
+      p1Lines: Array.isArray(v.p1?.lines) ? v.p1.lines : undefined,
+      p2Lines: Array.isArray(v.p2?.lines) ? v.p2.lines : undefined,
+      p1Pokemon: v.p1?.pokemon,
+      p2Pokemon: v.p2?.pokemon,
+      seekEnd: m.seekEnd !== false,
+      ended: m.ended,
+    };
   };
 
   const loadShownIntoViewer = () => {
-    if (!shownLive?.viewer) return;
-    if (battleViewerWrap) battleViewerWrap.classList.remove('hide');
-    ensureLiveViewer();
-    const v = shownLive.viewer;
-    const lines = Array.isArray(v.lines) ? v.lines : [];
-    const p1Lines = Array.isArray(v.p1?.lines) ? v.p1.lines : undefined;
-    const p2Lines = Array.isArray(v.p2?.lines) ? v.p2.lines : undefined;
+    if (!shownLive) return;
+    const payload = shownToPayload(shownLive);
+    if (!payload) return;
     viewerPlaybackState = 'waiting';
     viewerLoaded = false;
-    sentLineCount = lines.length;
-    sentP1Count = p1Lines ? p1Lines.length : 0;
-    sentP2Count = p2Lines ? p2Lines.length : 0;
-    sentEnd = false;
-    if (!liveViewerReady) return;
-    viewer.postToFrame(liveViewerFrame, {
-      type: 'load',
-      lines,
-      p1Lines,
-      p2Lines,
-      p1Pokemon: v.p1?.pokemon,
-      p2Pokemon: v.p2?.pokemon,
-      live: true,
-      seekEnd: shownLive.seekEnd !== false,
-      side: 'p1',
-    });
-    if (shownLive.ended) {
-      viewer.postToFrame(liveViewerFrame, {type: 'end'});
-      sentEnd = true;
-    }
+    liveViewer.load(payload);
   };
 
   const appendShownToViewer = () => {
-    if (!shownLive?.viewer) return;
-    if (battleViewerWrap) battleViewerWrap.classList.remove('hide');
-    ensureLiveViewer();
-    const v = shownLive.viewer;
-    const lines = Array.isArray(v.lines) ? v.lines : [];
-    const p1Lines = Array.isArray(v.p1?.lines) ? v.p1.lines : undefined;
-    const p2Lines = Array.isArray(v.p2?.lines) ? v.p2.lines : undefined;
-    if (liveViewerReady && lines.length > sentLineCount) {
-      viewer.postToFrame(liveViewerFrame, {
-        type: 'append',
-        lines: lines.slice(sentLineCount),
-        p1Lines: p1Lines ? p1Lines.slice(sentP1Count) : undefined,
-        p2Lines: p2Lines ? p2Lines.slice(sentP2Count) : undefined,
-        p1Pokemon: v.p1?.pokemon,
-        p2Pokemon: v.p2?.pokemon,
-      });
-    }
-    sentLineCount = lines.length;
-    sentP1Count = p1Lines ? p1Lines.length : 0;
-    sentP2Count = p2Lines ? p2Lines.length : 0;
-    if (shownLive.ended && liveViewerReady && !sentEnd) {
-      viewer.postToFrame(liveViewerFrame, {type: 'end'});
-      sentEnd = true;
-    }
+    if (!shownLive) return;
+    const payload = shownToPayload(shownLive);
+    if (!payload) return;
+    liveViewer.append(payload);
   };
 
   const endShownViewer = () => {
     if (!shownLive) return;
     shownLive.ended = true;
-    if (liveViewerReady && !sentEnd) {
-      viewer.postToFrame(liveViewerFrame, {type: 'end'});
-      sentEnd = true;
-    }
+    liveViewer.end();
   };
 
   const clearLiveViewer = () => {
-    const hadBattle = sentLineCount > 0 || Boolean(shownLive);
     shownLive = undefined;
     viewerPlaybackState = 'waiting';
     viewerLoaded = false;
-    sentLineCount = 0;
-    sentP1Count = 0;
-    sentP2Count = 0;
-    sentEnd = false;
-    if (battleViewerWrap) battleViewerWrap.classList.add('hide');
-    if (liveViewerReady && hadBattle) {
-      viewer.postToFrame(liveViewerFrame, {type: 'load', lines: []});
-    }
+    liveViewer.clear();
   };
 
   const renderMatchPairElements = (
@@ -429,9 +379,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     if (!shownLive) return;
     shownLive.seekEnd = true;
-    if (liveViewerReady) {
-      viewer.postToFrame(liveViewerFrame, {type: 'seekEnd'});
-    }
+    if (liveViewer.isReady()) liveViewer.seekEnd();
   };
 
   viewer.installViewerMessageBridge({
@@ -450,8 +398,7 @@ document.addEventListener('DOMContentLoaded', () => {
         return true;
       }
       if (data.type === 'ready') {
-        liveViewerReady = true;
-        viewer.syncFramePrefs(liveViewerFrame);
+        liveViewer.onReady();
         if (shownLive) loadShownIntoViewer();
         return true;
       }
@@ -660,31 +607,22 @@ document.addEventListener('DOMContentLoaded', () => {
   setInterval(() => {
     tickCount++;
     const nowSeconds = Math.floor(Date.now() / 1000);
-    const hbEl = document.getElementById('hb-age');
-    if (hbEl) hbEl.textContent = `${Math.max(0, nowSeconds - state.updatedAt)}s`;
-    const elEl = document.getElementById('live-elapsed');
-    if (
-      elEl && !replayLocked && state.live && !state.stale &&
-      typeof state.live.startedAt === 'number' && state.live.startedAt > 0
-    ) {
-      elEl.textContent = fmt.formatElapsedSeconds(Math.max(0, nowSeconds - state.live.startedAt));
-    }
-    if (!replayLocked && state.live && !state.stale && state.live.activeSlot) {
-      const seats = battles.liveDisplaySeats(state.live);
-      const key = seats.activeSlot;
-      const slot = key ? seats[key] : undefined;
-      if (slot && key) {
-        const dt = Math.max(0, nowSeconds - state.live.turnStartedAt);
-        const turnEl = document.getElementById(`turn-${key}`);
-        const bankEl = document.getElementById(`bank-${key}`);
-        const timer = fmt.timerSettingsForFormat(state.live.format);
-        const isVgcPreview = state.live.phase === 'preview' && timer.timeoutAutoChoose;
-        if (turnEl) turnEl.textContent = `${dt}s`;
-        if (bankEl && state.live.phase !== 'init' && !isVgcPreview) {
-          bankEl.textContent = `${Math.max(0, Math.round(slot.bankSeconds - dt))}s`;
-        }
-      }
-    }
+    const activeLive = !replayLocked && !state.stale ? state.live : undefined;
+    const seats = activeLive ? battles.liveDisplaySeats(activeLive) : undefined;
+    battles.tickLivePanelClocks(
+      document,
+      {
+        updatedAt: state.updatedAt,
+        startedAt: activeLive?.startedAt,
+        turnStartedAt: activeLive?.turnStartedAt,
+        activeSlot: seats?.activeSlot,
+        phase: activeLive?.phase,
+        format: activeLive?.format,
+        p1Bank: seats?.p1.bankSeconds,
+        p2Bank: seats?.p2.bankSeconds,
+      },
+      nowSeconds
+    );
     if (tickCount % 15 === 0) refreshTimestamps(nowSeconds);
   }, 1000);
 
@@ -734,6 +672,19 @@ document.addEventListener('DOMContentLoaded', () => {
     refreshTimestamps(nowSeconds);
   };
 
+  const applyLivePatch = (data: Partial<arena.LiveDocument>, nowSeconds: number) => {
+    state.updatedAt = data.updatedAt || nowSeconds;
+    state.stale = Boolean(data.stale);
+    state.restarting = !state.stale && Boolean(data.restarting);
+    state.smokeTesting = state.stale ? undefined : data.smokeTesting;
+    state.live = state.stale ? undefined : data.live;
+    state.runningTournament = data.runningTournament;
+    if (data.totalMatches !== undefined) state.totalMatches = data.totalMatches;
+    if (data.countsBySlot) state.countsBySlot = data.countsBySlot;
+    syncRestartBanner();
+    renderLive(nowSeconds);
+  };
+
   if (typeof EventSource !== 'undefined') {
     es = new EventSource('/api/battles/stream');
     es.addEventListener('error', () => {
@@ -743,31 +694,14 @@ document.addEventListener('DOMContentLoaded', () => {
     });
     client.onJsonEvent<arena.LiveDocument>(es, 'snapshot', applySnapshot);
     client.onJsonEvent<Partial<arena.LiveDocument>>(es, 'live', data => {
-      const nowSeconds = Math.floor(Date.now() / 1000);
-      state.updatedAt = data.updatedAt || nowSeconds;
-      state.stale = Boolean(data.stale);
-      state.restarting = !state.stale && Boolean(data.restarting);
-      state.smokeTesting = state.stale ? undefined : data.smokeTesting;
-      state.live = state.stale ? undefined : data.live;
-      state.runningTournament = data.runningTournament;
-      syncRestartBanner();
-      renderLive(nowSeconds);
+      applyLivePatch(data, Math.floor(Date.now() / 1000));
     });
     client.onJsonEvent<Partial<arena.LiveDocument> & {match?: arena.BattleHistoryEntry}>(
       es,
       'match',
       data => {
         const nowSeconds = Math.floor(Date.now() / 1000);
-        state.updatedAt = data.updatedAt || nowSeconds;
-        state.stale = Boolean(data.stale);
-        state.restarting = !state.stale && Boolean(data.restarting);
-        state.smokeTesting = state.stale ? undefined : data.smokeTesting;
-        state.live = state.stale ? undefined : data.live;
-        state.runningTournament = data.runningTournament;
-        if (data.totalMatches !== undefined) state.totalMatches = data.totalMatches;
-        if (data.countsBySlot) state.countsBySlot = data.countsBySlot;
-        syncRestartBanner();
-        renderLive(nowSeconds);
+        applyLivePatch(data, nowSeconds);
         if (data.match) prependMatchIfVisible(data.match, nowSeconds);
         refreshCurrentPagerCount();
         refreshTimestamps(nowSeconds);

@@ -6,12 +6,6 @@ import * as diag from './diagnostic';
 import * as fmt from './format';
 import * as viewer from './viewer-bridge';
 
-interface LiveLinesPayload {
-  lines: string[];
-  p1Lines?: string[];
-  p2Lines?: string[];
-}
-
 document.addEventListener('DOMContentLoaded', () => {
   const unlinkBtn = document.getElementById('discord-unlink-btn');
   if (unlinkBtn) {
@@ -102,10 +96,9 @@ document.addEventListener('DOMContentLoaded', () => {
               copyBtn.className = 'btn';
               copyBtn.textContent = 'Copy';
               copyBtn.addEventListener('click', () => {
-                client.copyToClipboard(tokenStr).then(ok => {
-                  if (!ok) return;
-                  copyBtn.textContent = 'Copied';
-                  setTimeout(() => { copyBtn.textContent = 'Copy'; }, 2000);
+                client.flashCopyButton(copyBtn, tokenStr, {
+                  copiedLabel: 'Copied',
+                  durationMillis: 2000,
                 }).catch(() => {});
               });
               const dismissBtn = document.createElement('button');
@@ -196,25 +189,9 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  const detectPkg = (rawUrl: string): '' | 'bundle' | 'oci' => {
-    const trimmed = (rawUrl || '').trim();
-    if (!trimmed) return '';
-    const clean = trimmed.split(/[?#]/)[0].toLowerCase();
-    const ghAssetRe =
-      /^https:\/\/api\.github\.com\/repos\/[^/]+\/[^/]+\/releases\/assets\/\d+$/;
-    if (/\.(tar\.gz|tgz|tar\.xz|txz|tar\.zst|tzst)$/.test(clean) || ghAssetRe.test(clean)) {
-      return 'bundle';
-    }
-    if (!clean.startsWith('http://') && !clean.startsWith('https://') && clean.includes('/')) {
-      return 'oci';
-    }
-    return '';
-  };
-
-  const extractOciSha = (rawUrl: string): string => {
-    const m = /@sha256:([0-9a-fA-F]{64})$/.exec((rawUrl || '').trim());
-    return m ? m[1].toLowerCase() : '';
-  };
+  const detectPkg = (rawUrl: string): '' | 'bundle' | 'oci' =>
+    fmt.detectPackageFormat(rawUrl) ?? '';
+  const extractOciSha = (rawUrl: string): string => fmt.extractOciSha256(rawUrl) ?? '';
 
   const getActivePoolCheckbox = (): HTMLInputElement | undefined => {
     let found: HTMLInputElement | undefined;
@@ -621,68 +598,18 @@ document.addEventListener('DOMContentLoaded', () => {
     p1Lines?: string[];
     p2Lines?: string[];
   }
-  let initialLiveData: InitialLiveDiagnosticData | undefined;
-  const initialLiveScript = document.getElementById('live-diagnostic-data');
-  if (initialLiveScript?.textContent) {
-    try {
-      initialLiveData = JSON.parse(initialLiveScript.textContent) as InitialLiveDiagnosticData;
-    } catch {}
+  const initialLiveData = client.readJsonScript<InitialLiveDiagnosticData>('live-diagnostic-data');
+  const liveViewer = viewer.createLiveViewerController(liveFrame);
+  if (Array.isArray(initialLiveData?.lines) && initialLiveData.lines.length > 0) {
+    liveViewer.sync(
+      {
+        lines: initialLiveData.lines,
+        p1Lines: Array.isArray(initialLiveData.p1Lines) ? initialLiveData.p1Lines : undefined,
+        p2Lines: Array.isArray(initialLiveData.p2Lines) ? initialLiveData.p2Lines : undefined,
+      },
+      initialLiveData.key || ''
+    );
   }
-
-  let liveReady = false;
-  let liveLinesSent = 0;
-  let liveP1Sent = 0;
-  let liveP2Sent = 0;
-  let liveKey = initialLiveData?.key || '';
-  let livePending: LiveLinesPayload = {
-    lines: Array.isArray(initialLiveData?.lines) ? initialLiveData.lines : [],
-    ...(Array.isArray(initialLiveData?.p1Lines) ? {p1Lines: initialLiveData.p1Lines} : {}),
-    ...(Array.isArray(initialLiveData?.p2Lines) ? {p2Lines: initialLiveData.p2Lines} : {}),
-  };
-
-  const flushLiveLines = (payload: LiveLinesPayload, key?: string) => {
-    const lines = Array.isArray(payload.lines) ? payload.lines : [];
-    if (!liveFrame || lines.length === 0) return;
-    const p1Lines = Array.isArray(payload.p1Lines) ? payload.p1Lines : undefined;
-    const p2Lines = Array.isArray(payload.p2Lines) ? payload.p2Lines : undefined;
-    if (key && key !== liveKey) {
-      liveKey = key;
-      liveLinesSent = 0;
-      liveP1Sent = 0;
-      liveP2Sent = 0;
-    }
-    livePending = {lines, p1Lines, p2Lines};
-    if (!liveFrame.getAttribute('src')) {
-      liveFrame.setAttribute('src', '/arena/viewer/');
-      return;
-    }
-    if (!liveReady) return;
-    const resetNeeded =
-      liveLinesSent === 0 ||
-      lines.length < liveLinesSent ||
-      (p1Lines && p1Lines.length < liveP1Sent) ||
-      (p2Lines && p2Lines.length < liveP2Sent);
-    if (resetNeeded) {
-      viewer.postToFrame(liveFrame, {
-        type: 'load',
-        lines,
-        p1Lines,
-        p2Lines,
-        live: true,
-        side: 'p1',
-      });
-    } else if (lines.length > liveLinesSent) {
-      viewer.postToFrame(liveFrame, {
-        type: 'append',
-        lines: lines.slice(liveLinesSent),
-        p1Lines: p1Lines ? p1Lines.slice(liveP1Sent) : undefined,
-        p2Lines: p2Lines ? p2Lines.slice(liveP2Sent) : undefined,
-      });
-    }
-    liveLinesSent = lines.length;
-    liveP1Sent = p1Lines ? p1Lines.length : 0;
-    liveP2Sent = p2Lines ? p2Lines.length : 0;
-  };
 
   viewer.mountDiagnosticReplayController({
     apiPrefix: '/api/account/diagnostics',
@@ -690,12 +617,7 @@ document.addEventListener('DOMContentLoaded', () => {
     frameSelector: 'iframe.viewer-frame',
     onLiveFrameMessage: (matchedFrame, data) => {
       if (liveFrame && matchedFrame === liveFrame && data.type === 'ready') {
-        liveReady = true;
-        liveLinesSent = 0;
-        liveP1Sent = 0;
-        liveP2Sent = 0;
-        viewer.syncFramePrefs(liveFrame);
-        if (livePending.lines.length > 0) flushLiveLines(livePending);
+        liveViewer.onReady();
         return true;
       }
       return false;
@@ -755,7 +677,7 @@ document.addEventListener('DOMContentLoaded', () => {
       }
       if (Array.isArray(snap.lines) && snap.lines.length > 0) {
         const snapKey = `${snap.versionId || ''}:${snap.format || ''}`;
-        flushLiveLines(
+        liveViewer.sync(
           {lines: snap.lines, p1Lines: snap.p1Lines, p2Lines: snap.p2Lines},
           snapKey
         );
@@ -987,10 +909,10 @@ document.addEventListener('DOMContentLoaded', () => {
         const targetId = btn.dataset.copyTarget;
         const inp = targetId ? document.getElementById(targetId) as HTMLInputElement | null : null;
         if (!inp) return;
-        client.copyToClipboard(inp.value, inp).then(ok => {
-          if (!ok) return;
-          btn.textContent = 'Copied!';
-          setTimeout(() => { btn.textContent = 'Copy'; }, 1200);
+        client.flashCopyButton(btn, inp.value, {
+          copiedLabel: 'Copied!',
+          durationMillis: 1200,
+          fallbackInput: inp,
         }).catch(() => {});
       });
     });

@@ -1,3 +1,5 @@
+import type * as arena from '../../server/arena';
+
 import {
   EligibilityLadderInfo,
   buildChipTitle,
@@ -9,26 +11,18 @@ import {
   serializeRefundTargets,
 } from './admin-format';
 import * as ai from './ai-panel';
+import * as battles from './battles';
 import * as client from './client';
 import * as fmt from './format';
 import * as viewer from './viewer-bridge';
 
-interface AdminLiveMeta {
-  updatedAt?: number;
-  format?: string;
-  phase?: string;
-  activeSlot?: 'p1' | 'p2';
-  startedAt?: number;
-  turnStartedAt: number;
-  p1Bank?: number;
-  p2Bank?: number;
-}
+type AdminLiveMeta = battles.LivePanelClockState;
 
 interface AdminLiveBattlePayload {
   ladderId: string;
   game?: number;
   format?: string;
-  phase?: string;
+  phase?: arena.LivePhase;
   activeSlot?: 'p1' | 'p2';
   startedAt?: number;
   turnStartedAt: number;
@@ -943,37 +937,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const livePanel = laddersTbody.querySelector(
         'tr.ladder-live-detail:not(.hide) .live-panel'
       );
-      if (livePanel) {
-        const liveHbEl = livePanel.querySelector('#hb-age');
-        if (liveHbEl && typeof liveMeta.updatedAt === 'number') {
-          liveHbEl.textContent = `${Math.max(0, nowSeconds - liveMeta.updatedAt)}s`;
-        }
-        const liveElapsedEl = livePanel.querySelector('#live-elapsed');
-        if (liveElapsedEl && typeof liveMeta.startedAt === 'number' && liveMeta.startedAt > 0) {
-          liveElapsedEl.textContent = fmt.formatElapsedSeconds(
-            Math.max(0, nowSeconds - liveMeta.startedAt)
-          );
-        }
-        if (liveMeta.activeSlot) {
-          const key = liveMeta.activeSlot;
-          const dt = Math.max(0, nowSeconds - liveMeta.turnStartedAt);
-          const turnEl = livePanel.querySelector(`#turn-${key}`);
-          const bankEl = livePanel.querySelector(`#bank-${key}`);
-          const isVgcPreview =
-            liveMeta.phase === 'preview' &&
-            fmt.timerSettingsForFormat(liveMeta.format || '').timeoutAutoChoose;
-          if (turnEl) turnEl.textContent = `${dt}s`;
-          const bankBase = key === 'p1' ? liveMeta.p1Bank : liveMeta.p2Bank;
-          if (
-            bankEl &&
-            liveMeta.phase !== 'init' &&
-            !isVgcPreview &&
-            typeof bankBase === 'number'
-          ) {
-            bankEl.textContent = `${Math.max(0, Math.round(bankBase - dt))}s`;
-          }
-        }
-      }
+      if (livePanel) battles.tickLivePanelClocks(livePanel, liveMeta, nowSeconds);
     }
     if (smokeSection) {
       smokeSection.querySelectorAll<HTMLElement>('[data-age-epoch]').forEach(el => {
@@ -1295,26 +1259,21 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     if (!laddersTbody) return;
     const activeLadderId = liveBattle && liveBattleHtml ? liveBattle.ladderId : '';
-    const swapped = liveBattle?.game === 2;
-    const seatActive = swapped
-      ? (liveBattle.activeSlot === 'p1'
-        ? 'p2'
-        : liveBattle.activeSlot === 'p2'
-          ? 'p1'
-          : liveBattle.activeSlot)
-      : liveBattle?.activeSlot;
-    liveMeta = activeLadderId && liveBattle
+    const seats = liveBattle
+      ? battles.liveDisplaySeats(liveBattle as unknown as arena.LiveMatch)
+      : undefined;
+    liveMeta = activeLadderId && liveBattle && seats
       ? {
         updatedAt: typeof liveUpdatedAt === 'number'
           ? liveUpdatedAt
           : Math.floor(Date.now() / 1000) + clockOffsetSeconds,
         format: liveBattle.format,
         phase: liveBattle.phase,
-        activeSlot: seatActive,
+        activeSlot: seats.activeSlot,
         startedAt: liveBattle.startedAt,
         turnStartedAt: liveBattle.turnStartedAt,
-        p1Bank: swapped ? liveBattle.p2.bankSeconds : liveBattle.p1.bankSeconds,
-        p2Bank: swapped ? liveBattle.p1.bankSeconds : liveBattle.p2.bankSeconds,
+        p1Bank: seats.p1.bankSeconds,
+        p2Bank: seats.p2.bankSeconds,
       }
       : undefined;
     if (typeof laddersRowsHtml === 'string') {
