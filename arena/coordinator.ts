@@ -354,7 +354,7 @@ export class Coordinator {
   private readonly quarantinedVersions = new Set<number>();
   private readonly brokenUntilByVersion = new Map<number, number>();
   private readonly lastUnavailableVersions = new Set<number>();
-  private heartbeatSeq = 0;
+  private heartbeatSeq = Date.now();
   private draining = false;
   private podmanRecycleAlerted = false;
   private archiveLogWriteAlerted: boolean;

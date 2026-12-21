@@ -691,6 +691,28 @@ describe('Arena live heartbeats & match completion', () => {
     expect((await fetchLive()).doc.live?.startedAt).toBe(1_760_000_950);
   });
 
+  test('accepts a higher game number even when heartbeatSeq resets after restart', async () => {
+    await apiJson(srv.baseUrl, 'POST', '/api/arena/heartbeat', ARENA_SECRET, {
+      ...baseHeartbeat,
+      matchId: 'match-resumed',
+      game: 1,
+      heartbeatSeq: 45,
+      turn: 12,
+    });
+    expect((await fetchLive()).doc.live?.game).toBe(1);
+
+    await apiJson(srv.baseUrl, 'POST', '/api/arena/heartbeat', ARENA_SECRET, {
+      ...baseHeartbeat,
+      matchId: 'match-resumed',
+      game: 2,
+      heartbeatSeq: 1,
+      turn: 1,
+    });
+    const live = (await fetchLive()).doc.live;
+    expect(live?.game).toBe(2);
+    expect(live?.turn).toBe(1);
+  });
+
   test('persists scheduler snapshot without leaking to /api/live.json', async () => {
     const scheduler = {
       globalMatchCount: 42,

@@ -1746,7 +1746,9 @@ export function register(app: polka.Polka, options: Options): Handle {
       delete frame.restarting;
       if (
         latestReceivedLive?.matchId === frame.matchId &&
-        frame.heartbeatSeq < latestReceivedLive.heartbeatSeq
+        (frame.game < latestReceivedLive.game ||
+          (frame.game === latestReceivedLive.game &&
+            frame.heartbeatSeq < latestReceivedLive.heartbeatSeq))
       ) {
         armWatchdog(nowSec);
         options.onHeartbeat?.({at: nowSec, system: lastArenaSystem, live: latestReceivedLive});
