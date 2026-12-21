@@ -6161,6 +6161,62 @@ describe('mock scenarios & E2E lifecycle', () => {
     }
   }, 15_000);
 
+  test('pool team indices stay single-line in wide proportional fonts', async () => {
+    const arenaCss = fs.readFileSync(root('static', 'style', 'arena.css'), 'utf8');
+    const browser = await chromium.launch();
+    try {
+      const page = await browser.newPage({viewport: {width: 1280, height: 800}});
+      const items = [1, 10, 17, 20, 100].map((idx, i) => `
+        <div class="pool-team-item">
+          <span class="pool-team-idx">#${idx}</span>
+          <button type="button" class="pool-team-btn">sprites</button>
+          <strong class="pool-team-pct num">${i === 0 ? '100.0%' : '70.0%'}</strong>
+          <span class="pool-team-meta muted">(6–5 · 30 games)</span>
+        </div>
+      `).join('');
+      await page.setContent(`
+        <!doctype html>
+        <html>
+          <head>
+            <style>
+              body { font-family: "DejaVu Sans", sans-serif; overflow-wrap: break-word; }
+              ${arenaCss}
+            </style>
+          </head>
+          <body><div class="pool-teams-list">${items}</div></body>
+        </html>
+      `);
+      const results = await page.evaluate(() => (
+        Array.from(document.querySelectorAll('.pool-team-item')).map(row => {
+          const idx = row.querySelector<HTMLElement>('.pool-team-idx')!;
+          const btn = row.querySelector<HTMLElement>('.pool-team-btn')!;
+          const pct = row.querySelector<HTMLElement>('.pool-team-pct')!;
+          const meta = row.querySelector<HTMLElement>('.pool-team-meta')!;
+          const textLines = (el: HTMLElement) => {
+            const range = document.createRange();
+            range.selectNodeContents(el);
+            return range.getClientRects().length;
+          };
+          return {
+            label: idx.textContent,
+            idxLines: textLines(idx),
+            pctLines: textLines(pct),
+            idxOverlapsBtn: idx.getBoundingClientRect().right > btn.getBoundingClientRect().left,
+            pctOverlapsMeta: pct.getBoundingClientRect().right > meta.getBoundingClientRect().left,
+          };
+        })
+      ));
+      for (const r of results) {
+        expect(r.idxLines).toBe(1);
+        expect(r.pctLines).toBe(1);
+        expect(r.idxOverlapsBtn).toBe(false);
+        expect(r.pctOverlapsMeta).toBe(false);
+      }
+    } finally {
+      await browser.close();
+    }
+  }, 15_000);
+
   test('inline #anchor-elo popover recalculates ladder page and resets on Escape', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-e2e-anchor-'));
     const nowSeconds = 1_760_000_000;
