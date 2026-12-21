@@ -1423,4 +1423,55 @@ describe('TimeSlicedArenaGame', () => {
     });
     expect(cleaned).toEqual(['p1']);
   });
+
+  test('container pause timeout voids the game with arena-error', () => {
+    const game = new arbiter.TimeSlicedArenaGame({
+      format: 'gen9customgame',
+      seed: '1,2,3,4',
+      p1: {spec: {mode: 'container', target: 'localhost/p1'}, teamPacked: TEAM_ONE},
+      p2: {spec: {mode: 'container', target: 'localhost/p2'}, teamPacked: TEAM_TWO},
+      devMode: false,
+    });
+    const internal = game as unknown as {
+      ended: boolean;
+      winner: 'p1' | 'p2' | 'tie';
+      endReason: string;
+      cleanupSlot(player: unknown): void;
+      handlePauseError(
+        player: {
+          slot: 'p1' | 'p2';
+          spec: {mode: 'container' | 'native'};
+          lifecycle: {exited: boolean};
+          io: {stderrBuf: {append(chunk: string): void}};
+        },
+        err: unknown
+      ): void;
+    };
+    const origError = console.error;
+    console.error = () => {};
+    internal.cleanupSlot = () => {};
+    try {
+      internal.handlePauseError(
+        {
+          slot: 'p1',
+          spec: {mode: 'container'},
+          lifecycle: {exited: false},
+          io: {stderrBuf: {append() {}}},
+        },
+        Object.assign(new Error('pause timed out'), {code: 'ETIMEDOUT'})
+      );
+    } finally {
+      console.error = origError;
+    }
+    expect(internal.ended).toBe(true);
+    expect(internal.winner).toBe('tie');
+    expect(internal.endReason).toBe('arena-error');
+    expect(engine.INFRA_VOID_REASONS.has(internal.endReason)).toBe(true);
+    expect(
+      engine.classifySmokeGame(
+        {winner: internal.winner, endReason: internal.endReason},
+        {label: 'smoke', format: 'gen9ou'}
+      ).kind
+    ).toBe('infra');
+  });
 });

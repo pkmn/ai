@@ -435,38 +435,42 @@ export class TimeSlicedArenaGame {
         timeout: 15_000,
       });
     } catch (err) {
-      const execErr = err as {
-        stderr?: Buffer | string;
-        signal?: string | null;
-        code?: string;
-        message?: string;
-      };
-      const stderrText = Buffer.isBuffer(execErr.stderr)
-        ? execErr.stderr.toString('utf8').trim()
-        : typeof execErr.stderr === 'string'
-          ? execErr.stderr.trim()
-          : '';
-      const detail =
-        stderrText || execErr.code || execErr.signal || execErr.message || 'unknown error';
-      console.error(`[arena] pause ${player.slot} (${player.spec.mode}) failed: ${detail}`);
-      if (!player.lifecycle.exited) {
-        player.io.stderrBuf.append(`[arena] pause failed: ${detail}\n`);
-        this.cleanupSlot(player);
-        const isContainerPauseTimeout =
-          player.spec.mode === 'container' &&
-          (execErr.code === 'ETIMEDOUT' || detail.includes('Timed out waiting to pause container'));
-        if (isContainerPauseTimeout) {
-          this.ended = true;
-          this.winner = 'tie';
-          this.endReason = 'infra-error';
-          engine.wakeLineResolver(this.p1?.io);
-          engine.wakeLineResolver(this.p2?.io);
-          if (this.battle) {
-            void this.battle.write('>forcetie').catch(() => undefined);
-          }
-        } else {
-          this.forceLose(player.slot, 'crash');
+      this.handlePauseError(player, err);
+    }
+  }
+
+  private handlePauseError(player: SandboxedPlayer, err: unknown) {
+    const execErr = err as {
+      stderr?: Buffer | string;
+      signal?: string | null;
+      code?: string;
+      message?: string;
+    };
+    const stderrText = Buffer.isBuffer(execErr.stderr)
+      ? execErr.stderr.toString('utf8').trim()
+      : typeof execErr.stderr === 'string'
+        ? execErr.stderr.trim()
+        : '';
+    const detail =
+      stderrText || execErr.code || execErr.signal || execErr.message || 'unknown error';
+    console.error(`[arena] pause ${player.slot} (${player.spec.mode}) failed: ${detail}`);
+    if (!player.lifecycle.exited) {
+      player.io.stderrBuf.append(`[arena] pause failed: ${detail}\n`);
+      this.cleanupSlot(player);
+      const isContainerPauseTimeout =
+        player.spec.mode === 'container' &&
+        (execErr.code === 'ETIMEDOUT' || detail.includes('Timed out waiting to pause container'));
+      if (isContainerPauseTimeout) {
+        this.ended = true;
+        this.winner = 'tie';
+        this.endReason = 'arena-error';
+        engine.wakeLineResolver(this.p1?.io);
+        engine.wakeLineResolver(this.p2?.io);
+        if (this.battle) {
+          void this.battle.write('>forcetie').catch(() => undefined);
         }
+      } else {
+        this.forceLose(player.slot, 'crash');
       }
     }
   }

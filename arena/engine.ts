@@ -218,8 +218,13 @@ export function classifyInvalidChoiceError(line: string): InvalidChoiceCategory 
   return 'other';
 }
 
+export type InfraVoidReason = 'arbiter-stall' | 'sim-error' | 'arena-error';
 export const FAULT_REASONS = new Set(['crash', 'oom', 'timeout', 'invalid-choice']);
-export const INFRA_VOID_REASONS = new Set(['arbiter-stall', 'sim-error', 'arena-error']);
+export const INFRA_VOID_REASONS: ReadonlySet<string> = new Set<InfraVoidReason>([
+  'arbiter-stall',
+  'sim-error',
+  'arena-error',
+]);
 
 export interface TimerOverrides {
   startingBankSeconds?: number;
