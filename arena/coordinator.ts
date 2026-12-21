@@ -347,7 +347,10 @@ export class Coordinator {
   private readonly teamModeByLadderId = new Map<string, db.TeamMode>();
   private readonly statusByLadderId = new Map<string, LadderSnapshot['status']>();
   private readonly settlingPoolsLadders = new Set<string>();
-  private readonly harvestedCache = new Map<string, teams.HarvestedPoolEntry[]>();
+  private readonly harvestedCache = new Map<
+    string,
+    {etag: string; entries: teams.HarvestedPoolEntry[]}
+  >();
   private readonly lastArchivedDayByLadder = new Map<string, string>();
   private readonly archivePublishCooldownByLadder = new Map<string, number>();
   private readonly faultCounters = new Map<number, LadderFaultCounter>();
@@ -1225,12 +1228,10 @@ export class Coordinator {
     format: string
   ): Promise<teams.HarvestedPoolEntry[]> {
     const cached = this.harvestedCache.get(ladderId);
-    if (cached && cached.length >= 2) return cached;
-
     const localFile = path.join(this.dirs.teams, `${ladderId}.txt`);
     let localLines: string[] | undefined;
-    let localEtag: string | undefined;
-    if (fs.existsSync(localFile)) {
+    let localEtag = cached?.etag;
+    if (!cached && fs.existsSync(localFile)) {
       const lines = fs.readFileSync(localFile, 'utf8')
         .split(/\r?\n/)
         .map(l => l.trim())
@@ -1246,10 +1247,13 @@ export class Coordinator {
 
     try {
       const remote = await this.client.getLadderTeams(ladderId, localEtag);
-      if (remote.notModified && localLines) {
-        const entries = this.toHarvestedEntries(localLines, format);
-        this.harvestedCache.set(ladderId, entries);
-        return entries;
+      if (remote.notModified) {
+        if (cached) return cached.entries;
+        if (localLines && localEtag) {
+          const entries = this.toHarvestedEntries(localLines, format);
+          this.harvestedCache.set(ladderId, {etag: localEtag, entries});
+          return entries;
+        }
       }
       const cleanTeams = remote.teams.map(t => t.trim()).filter(Boolean);
       if (cleanTeams.length < 2) {
@@ -1258,13 +1262,15 @@ export class Coordinator {
       fs.mkdirSync(this.dirs.teams, {recursive: true, mode: 0o700});
       writeFileAtomic(localFile, `${cleanTeams.join('\n')}\n`);
       fs.chmodSync(localFile, 0o600);
+      const digest = crypto.createHash('sha256').update(cleanTeams.join('\n')).digest('hex');
       const entries = this.toHarvestedEntries(cleanTeams, format);
-      this.harvestedCache.set(ladderId, entries);
+      this.harvestedCache.set(ladderId, {etag: `"${digest}"`, entries});
       return entries;
     } catch (err) {
-      if (localLines) {
+      if (cached) return cached.entries;
+      if (localLines && localEtag) {
         const entries = this.toHarvestedEntries(localLines, format);
-        this.harvestedCache.set(ladderId, entries);
+        this.harvestedCache.set(ladderId, {etag: localEtag, entries});
         return entries;
       }
       throw err;
@@ -2286,10 +2292,14 @@ export class Coordinator {
           }
         }
       }
-      packages.evictColdAgentsIfNeeded(this.stateDb, {
-        dirs: this.dirs,
-        activeVersionIds,
-      });
+      try {
+        packages.evictColdAgentsIfNeeded(this.stateDb, {
+          dirs: this.dirs,
+          activeVersionIds,
+        });
+      } catch (err) {
+        console.warn(`[arena] cold agent cache eviction failed: ${String(err)}`);
+      }
     }
 
     this.lastUnavailableVersions.clear();

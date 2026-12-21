@@ -3398,4 +3398,65 @@ describe('Coordinator', () => {
       {turn: 2, p2Depth: 8, p1Nodes: 11000},
     ]);
   });
+
+  test('loadHarvestedTeamsForLadder revalidates via ETag to pick up updated pools', async () => {
+    const h = createMockCoordHarness('harvested-etag');
+    try {
+      const seenEtags: Array<string | undefined> = [];
+      let currentTeams = [TEAM_ONE, TEAM_TWO];
+      const teamThree = 'Gengar|||CursedBody|ShadowBall|||||||50|';
+      const internal = h.coord as unknown as {
+        client: {
+          getLadderTeams: (ladderId: string, ifNoneMatch?: string) => Promise<{
+            ladderId: string;
+            format: string;
+            count: number;
+            sha256: string;
+            teams: string[];
+            notModified?: boolean;
+          }>;
+        };
+        loadHarvestedTeamsForLadder(
+          ladderId: string,
+          format: string
+        ): Promise<Array<{packed: string}>>;
+      };
+      internal.client.getLadderTeams = (ladderId, ifNoneMatch) => {
+        seenEtags.push(ifNoneMatch);
+        const digest = crypto.createHash('sha256').update(currentTeams.join('\n')).digest('hex');
+        if (ifNoneMatch === `"${digest}"`) {
+          return Promise.resolve({
+            ladderId,
+            format: '',
+            count: 0,
+            sha256: '',
+            teams: [],
+            notModified: true,
+          });
+        }
+        return Promise.resolve({
+          ladderId,
+          format: 'gen9customgame',
+          count: currentTeams.length,
+          sha256: digest,
+          teams: currentTeams,
+        });
+      };
+
+      const first = await internal.loadHarvestedTeamsForLadder('gen9customgame', 'gen9customgame');
+      expect(first).toHaveLength(2);
+      expect(seenEtags[0]).toBeUndefined();
+
+      const second = await internal.loadHarvestedTeamsForLadder('gen9customgame', 'gen9customgame');
+      expect(second).toBe(first);
+      expect(seenEtags[1]).toMatch(/^"[a-f0-9]{64}"$/);
+
+      currentTeams = [TEAM_ONE, TEAM_TWO, teamThree];
+      const third = await internal.loadHarvestedTeamsForLadder('gen9customgame', 'gen9customgame');
+      expect(third).toHaveLength(3);
+      expect(seenEtags[2]).toBe(seenEtags[1]);
+    } finally {
+      h.stateDb.close();
+    }
+  });
 });
