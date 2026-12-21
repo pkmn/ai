@@ -994,6 +994,40 @@ describe('TimeSlicedArenaGame', () => {
     ).toBe(5);
   });
 
+  test('countLegalChoices counts bench switches when only maybeTrapped is set', () => {
+    expect(
+      arbiter.countLegalChoices({
+        active: [{moves: [{disabled: false}, {disabled: true}], maybeTrapped: true}],
+        side: {
+          pokemon: [
+            {active: true, condition: '100/100'},
+            {active: false, condition: '100/100'},
+            {active: false, condition: '50/100'},
+          ],
+        },
+      })
+    ).toBe(3);
+  });
+
+  test('countLegalChoices counts gimmick move variants when single move is available', () => {
+    expect(
+      arbiter.countLegalChoices({
+        active: [{moves: [{disabled: false}], trapped: true, canTerastallize: 'Steel'}],
+        side: {
+          pokemon: [{active: true, condition: '100/100'}],
+        },
+      })
+    ).toBe(2);
+    expect(
+      arbiter.countLegalChoices({
+        active: [{moves: [{disabled: false}], trapped: true, canMegaEvo: true}],
+        side: {
+          pokemon: [{active: true, condition: '100/100'}],
+        },
+      })
+    ).toBe(2);
+  });
+
   test('InfoCoalescer classifies full, partial, and none per-choice compliance', () => {
     const coalescer = new engine.InfoCoalescer();
     const p1 = engine.createInfoLineInterceptor('p1', coalescer);

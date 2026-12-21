@@ -157,6 +157,13 @@ interface ShowdownRequestLike {
     moves?: Array<{disabled?: boolean | string}>;
     trapped?: boolean;
     maybeTrapped?: boolean;
+    canMegaEvo?: boolean;
+    canMegaEvoX?: boolean;
+    canMegaEvoY?: boolean;
+    canUltraBurst?: boolean;
+    canZMove?: Array<unknown> | null;
+    canDynamax?: boolean;
+    canTerastallize?: string;
   } | null>;
   forceSwitch?: boolean[];
   side?: {
@@ -184,8 +191,20 @@ export function countLegalChoices(req: ShowdownRequestLike): number | undefined 
       const moves = Array.isArray(slot.moves)
         ? slot.moves.filter(m => !m.disabled).length
         : 0;
-      const switches = slot.trapped || slot.maybeTrapped ? 0 : aliveBench;
-      const slotChoices = Math.max(1, moves + switches);
+      const hasGimmick = Boolean(
+        slot.canMegaEvo ||
+        slot.canMegaEvoX ||
+        slot.canMegaEvoY ||
+        slot.canUltraBurst ||
+        slot.canDynamax ||
+        slot.canTerastallize
+      );
+      const zMoves = Array.isArray(slot.canZMove) ? slot.canZMove.filter(Boolean).length : 0;
+      const moveChoices = moves * (hasGimmick ? 2 : 1) + zMoves;
+      // Intentionally ignore `maybeTrapped`: unconfirmed trapping abilities (e.g. Magnet Pull,
+      // Arena Trap) still permit switch attempts until Showdown refuses one and sets `trapped`.
+      const switches = slot.trapped ? 0 : aliveBench;
+      const slotChoices = Math.max(1, moveChoices + switches);
       total *= slotChoices;
       counted = true;
     }
