@@ -2,6 +2,7 @@ import {DatabaseSync} from 'node:sqlite';
 
 import {getAgentBySlug} from './agents';
 import {LadderStatus, getLadder} from './ladders';
+import {httpError} from './ops/sqlite';
 import type {TransactionRunner} from './ops/tx';
 
 export type TeamPoolStatus = 'saved' | 'pending' | 'active';
@@ -410,34 +411,32 @@ export function wipeSavedTeams(
   return inTransaction(() => {
     const agent = getAgentBySlug(db, agentSlug);
     if (!agent) {
-      throw Object.assign(new Error(`Agent "${agentSlug}" not found.`), {status: 404});
+      throw httpError(404, `Agent "${agentSlug}" not found.`);
     }
     const ladder = getLadder(db, ladderId);
     if (!ladder) {
-      throw Object.assign(new Error(`Unknown ladder "${ladderId}".`), {status: 404});
+      throw httpError(404, `Unknown ladder "${ladderId}".`);
     }
     if (ladder.team !== 'pools') {
-      throw Object.assign(
-        new Error(`Ladder "${ladder.name}" does not use competitor team pools.`),
-        {status: 400}
+      throw httpError(
+        400,
+        `Ladder "${ladder.name}" does not use competitor team pools.`
       );
     }
     if (ladder.status !== 'upcoming') {
-      throw Object.assign(
-        new Error(
-          `Ladder "${ladder.name}" is ${ladder.status}; ` +
+      throw httpError(
+        409,
+        `Ladder "${ladder.name}" is ${ladder.status}; ` +
           'saved teams can only be wiped on an upcoming ladder.'
-        ),
-        {status: 409}
       );
     }
     const hasMatch = db.prepare(
       'SELECT 1 FROM matches WHERE ladder_id = ? LIMIT 1'
     ).get(ladder.id);
     if (hasMatch) {
-      throw Object.assign(
-        new Error(`Ladder "${ladder.name}" has played matches and teams cannot be wiped.`),
-        {status: 409}
+      throw httpError(
+        409,
+        `Ladder "${ladder.name}" has played matches and teams cannot be wiped.`
       );
     }
 
@@ -451,21 +450,17 @@ export function wipeSavedTeams(
     for (const r of countRows) counts[r.status] = r.count;
 
     if (counts.active > 0) {
-      throw Object.assign(
-        new Error(
-          `${agent.name} has an active team pool on ${ladder.name}; ` +
+      throw httpError(
+        409,
+        `${agent.name} has an active team pool on ${ladder.name}; ` +
           'wipe its unplayed version first.'
-        ),
-        {status: 409}
       );
     }
     if (counts.pending > 0) {
-      throw Object.assign(
-        new Error(
-          `${agent.name} has a pending team pool on ${ladder.name}; ` +
+      throw httpError(
+        409,
+        `${agent.name} has a pending team pool on ${ladder.name}; ` +
           'discard or wipe the in-flight version first.'
-        ),
-        {status: 409}
       );
     }
     const hasEntry = db.prepare(`
@@ -475,11 +470,9 @@ export function wipeSavedTeams(
       LIMIT 1
     `).get(ladder.id, agent.id);
     if (hasEntry) {
-      throw Object.assign(
-        new Error(
-          `${agent.name} is enrolled on ${ladder.name}; wipe its unplayed version first.`
-        ),
-        {status: 409}
+      throw httpError(
+        409,
+        `${agent.name} is enrolled on ${ladder.name}; wipe its unplayed version first.`
       );
     }
     const inFlightRows = db.prepare(`
@@ -488,20 +481,15 @@ export function wipeSavedTeams(
     `).all(agent.id) as Array<{ladders_json: string}>;
     for (const r of inFlightRows) {
       if ((JSON.parse(r.ladders_json) as string[]).includes(ladder.id)) {
-        throw Object.assign(
-          new Error(
-            `${agent.name} has a pending or staged submission for ${ladder.name}; ` +
+        throw httpError(
+          409,
+          `${agent.name} has a pending or staged submission for ${ladder.name}; ` +
             'discard or wipe it first.'
-          ),
-          {status: 409}
         );
       }
     }
     if (counts.saved === 0) {
-      throw Object.assign(
-        new Error(`No saved teams for "${agent.slug}" on ${ladder.name}.`),
-        {status: 404}
-      );
+      throw httpError(404, `No saved teams for "${agent.slug}" on ${ladder.name}.`);
     }
 
     db.prepare(`

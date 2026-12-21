@@ -2,6 +2,7 @@ import {DatabaseSync} from 'node:sqlite';
 
 import {getLadder} from '../ladders';
 
+import {httpError} from './sqlite';
 import type {TransactionRunner} from './tx';
 
 export function replaceLadderTeams(
@@ -12,23 +13,21 @@ export function replaceLadderTeams(
   now = Math.floor(Date.now() / 1000)
 ): number {
   if (packedTeams.length < 2) {
-    throw Object.assign(
-      new Error(`Harvested ladder "${ladderId}" requires at least 2 validated teams.`),
-      {status: 400}
+    throw httpError(
+      400,
+      `Harvested ladder "${ladderId}" requires at least 2 validated teams.`
     );
   }
   return inTransaction(() => {
     const ladder = getLadder(db, ladderId);
     if (!ladder) {
-      throw Object.assign(new Error(`Unknown ladder "${ladderId}".`), {status: 404});
+      throw httpError(404, `Unknown ladder "${ladderId}".`);
     }
     if (ladder.team !== 'harvested') {
-      throw Object.assign(
-        new Error(
-          'Harvested teams can only be uploaded to harvested ladders ' +
+      throw httpError(
+        400,
+        'Harvested teams can only be uploaded to harvested ladders ' +
           `("${ladder.id}" has team="${ladder.team}").`
-        ),
-        {status: 400}
       );
     }
 

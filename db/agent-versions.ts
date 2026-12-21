@@ -17,6 +17,7 @@ import {
   resetLadderAgentWeightEpoch,
   slotOrderSql,
 } from './ladders';
+import {httpError} from './ops/sqlite';
 import type {TransactionRunner} from './ops/tx';
 import {snapshotBucketAt} from './rating-snapshots';
 import * as smokeDiagnostics from './smoke-diagnostics';
@@ -1066,42 +1067,31 @@ export function createSubmission(
   try {
     version = validateVersion(input.version);
   } catch (err: any) {
-    throw Object.assign(new Error(err.message), {status: 400});
+    throw httpError(400, err.message);
   }
   return inTransaction(() => {
     // Only 'disabled' projects are blocked at the top level; 'pending' projects are intentionally
     // permitted to submit tournament-only OCI entries while gated from ladders below.
     const agent = getAgentById(db, input.agentId);
     if (!agent || agent.status === 'disabled') {
-      throw Object.assign(new Error('Project is disabled.'), {status: 403});
+      throw httpError(403, 'Project is disabled.');
     }
     if (hasBadSmogonStanding(db, input.agentId)) {
-      throw Object.assign(
-        new Error('Smogon account for this project is not in good standing.'),
-        {status: 403}
-      );
+      throw httpError(403, 'Smogon account for this project is not in good standing.');
     }
     if (!input.ladderIds.length && !tournamentIds.length) {
-      throw Object.assign(
-        new Error('Select at least one active ladder or open tournament.'),
-        {status: 400}
-      );
+      throw httpError(400, 'Select at least one active ladder or open tournament.');
     }
 
     if (isVersionClaimed(db, input.agentId, version)) {
-      throw Object.assign(
-        new Error(`Version "${version}" already exists for this project.`),
-        {status: 409}
-      );
+      throw httpError(409, `Version "${version}" already exists for this project.`);
     }
 
     if (input.ladderIds.length > 0 && tournamentIds.length > 0) {
-      throw Object.assign(
-        new Error(
-          'Ladder (arm64) and tournament (linux/amd64) submissions validate on separate ' +
+      throw httpError(
+        400,
+        'Ladder (arm64) and tournament (linux/amd64) submissions validate on separate ' +
           'hosts; submit them as separate versions.'
-        ),
-        {status: 400}
       );
     }
 
@@ -1113,9 +1103,9 @@ export function createSubmission(
       );
       if (!status.canSubmit) {
         const code = status.label === 'Pending' || status.label === 'Qualified' ? 403 : 429;
-        throw Object.assign(
-          new Error(status.reason ?? 'Project is not currently eligible to submit to ladders.'),
-          {status: code}
+        throw httpError(
+          code,
+          status.reason ?? 'Project is not currently eligible to submit to ladders.'
         );
       }
       const qualifiedSlots = new Set(getAgentLadders(db, input.agentId));
@@ -1123,28 +1113,26 @@ export function createSubmission(
       for (const ladderId of input.ladderIds) {
         const ladder = getLadder(db, ladderId);
         if (!ladder) {
-          throw Object.assign(new Error(`Unknown ladder "${ladderId}".`), {status: 400});
+          throw httpError(400, `Unknown ladder "${ladderId}".`);
         }
         if (ladder.status !== 'upcoming' && ladder.status !== 'active') {
-          throw Object.assign(
-            new Error(`Ladder "${ladderId}" is ${ladder.status} and closed to submissions.`),
-            {status: 400}
+          throw httpError(
+            400,
+            `Ladder "${ladderId}" is ${ladder.status} and closed to submissions.`
           );
         }
         if (!qualifiedSlots.has(ladder.slot)) {
-          throw Object.assign(
-            new Error(`${agent.name} is not qualified for the ${ladder.name} ladder.`),
-            {status: 403}
+          throw httpError(
+            403,
+            `${agent.name} is not qualified for the ${ladder.name} ladder.`
           );
         }
         const ladderStatus = ladderStatusById.get(ladderId);
         if (!ladderStatus?.canSubmit) {
-          throw Object.assign(
-            new Error(
-              ladderStatus?.reason ??
+          throw httpError(
+            429,
+            ladderStatus?.reason ??
                 `Project is not currently eligible to submit to ${ladder.name}.`
-            ),
-            {status: 429}
           );
         }
       }
@@ -1152,10 +1140,7 @@ export function createSubmission(
 
     if (tournamentIds.length > 0) {
       if (input.package !== 'oci') {
-        throw Object.assign(
-          new Error('Tournament submissions only support OCI container images.'),
-          {status: 400}
-        );
+        throw httpError(400, 'Tournament submissions only support OCI container images.');
       }
       const tourneyStatuses = new Map(
         computeAgentTournamentStatuses(db, input.agentId, now).map(s => [s.tournamentId, s])
@@ -1163,17 +1148,11 @@ export function createSubmission(
       for (const tid of tournamentIds) {
         const ts = tourneyStatuses.get(tid);
         if (!ts) {
-          throw Object.assign(
-            new Error(`Tournament "${tid}" is not open for submissions.`),
-            {status: 400}
-          );
+          throw httpError(400, `Tournament "${tid}" is not open for submissions.`);
         }
         if (!ts.canSubmit) {
           const code = now >= ts.closesAt ? 400 : ts.nextEligibleAt !== undefined ? 429 : 409;
-          throw Object.assign(
-            new Error(ts.reason ?? `Already entered in ${ts.name}.`),
-            {status: code}
-          );
+          throw httpError(code, ts.reason ?? `Already entered in ${ts.name}.`);
         }
       }
     }
@@ -1428,9 +1407,9 @@ function enrollActivatedVersion(
   if (retireByLadder) {
     for (const lid of Object.keys(retireByLadder)) {
       if (!targetLadderSet.has(lid)) {
-        throw Object.assign(
-          new Error(`Cannot specify a replacement target for untargeted ladder "${lid}".`),
-          {status: 400}
+        throw httpError(
+          400,
+          `Cannot specify a replacement target for untargeted ladder "${lid}".`
         );
       }
     }
@@ -1577,7 +1556,7 @@ export function applySubmissionStatus(
     if (!prev) {
       // Return 409 (not 404) so the runner's FIFO outbox drops stale status reports for wiped
       // versions instead of wedging behind transient proxy-404 retries.
-      throw Object.assign(new Error(`Unknown versionId ${input.versionId}`), {status: 409});
+      throw httpError(409, `Unknown versionId ${input.versionId}`);
     }
     const agent = getAgentById(db, prev.agentId)!;
     // Ladder submissions stay locally staged on the Mac mini after diagnostic fetch, so their
@@ -1593,12 +1572,10 @@ export function applySubmissionStatus(
       : null;
     const isSameStatus = prev.smokeStatus === input.smokeStatus;
     if (!isSameStatus && !VALID_TRANSITIONS[prev.smokeStatus].has(input.smokeStatus)) {
-      throw Object.assign(
-        new Error(
-          `Invalid submission status transition from "${prev.smokeStatus}" ` +
+      throw httpError(
+        409,
+        `Invalid submission status transition from "${prev.smokeStatus}" ` +
           `to "${input.smokeStatus}"`
-        ),
-        {status: 409}
       );
     }
     const activatedAt = !isSameStatus && input.smokeStatus === 'passed'
@@ -1726,38 +1703,30 @@ export function activateStagedVersion(
   return inTransaction(() => {
     const prev = getVersionById(db, input.versionId);
     if (!prev) {
-      throw Object.assign(new Error(`Unknown versionId ${input.versionId}`), {status: 404});
+      throw httpError(404, `Unknown versionId ${input.versionId}`);
     }
     if (prev.agentId !== input.agentId) {
-      throw Object.assign(new Error('Forbidden.'), {status: 403});
+      throw httpError(403, 'Forbidden.');
     }
     if (prev.smokeStatus !== 'staged') {
-      throw Object.assign(
-        new Error(
-          `Version "${prev.version}" is "${prev.smokeStatus}" and cannot be activated.`
-        ),
-        {status: 409}
+      throw httpError(
+        409,
+        `Version "${prev.version}" is "${prev.smokeStatus}" and cannot be activated.`
       );
     }
     const agent = getAgentById(db, prev.agentId);
     if (!agent || agent.status === 'disabled') {
-      throw Object.assign(new Error('Project is disabled.'), {status: 403});
+      throw httpError(403, 'Project is disabled.');
     }
     if (hasBadSmogonStanding(db, prev.agentId)) {
-      throw Object.assign(
-        new Error('Smogon account for this project is not in good standing.'),
-        {status: 403}
-      );
+      throw httpError(403, 'Smogon account for this project is not in good standing.');
     }
 
     const openLadderIds: string[] = [];
     const droppedLadderIds: string[] = [];
     if (prev.ladders.length > 0) {
       if (agent.status !== 'qualified') {
-        throw Object.assign(
-          new Error('Project qualification is pending staff review.'),
-          {status: 403}
-        );
+        throw httpError(403, 'Project qualification is pending staff review.');
       }
       const qualifiedSlots = new Set(getAgentLadders(db, prev.agentId));
       let hadQualifiedTarget = false;
@@ -1772,13 +1741,11 @@ export function activateStagedVersion(
         }
       }
       if (!openLadderIds.length) {
-        throw Object.assign(
-          new Error(
-            hadQualifiedTarget
-              ? 'All target ladders for this version have closed to new entries.'
-              : `${agent.name} is no longer qualified for any target ladders of this version.`
-          ),
-          {status: hadQualifiedTarget ? 400 : 403}
+        throw httpError(
+          hadQualifiedTarget ? 400 : 403,
+          hadQualifiedTarget
+            ? 'All target ladders for this version have closed to new entries.'
+            : `${agent.name} is no longer qualified for any target ladders of this version.`
         );
       }
       const blocks = loadPerLadderBlocks(db, prev.agentId, now);
@@ -1786,7 +1753,7 @@ export function activateStagedVersion(
         const ladder = getLadder(db, ladderId)!;
         const block = getPerLadderBlockReason(ladderId, ladder.name, blocks, now);
         if (block) {
-          throw Object.assign(new Error(block.reason), {status: 429});
+          throw httpError(429, block.reason);
         }
       }
     }
@@ -1796,40 +1763,33 @@ export function activateStagedVersion(
       for (const tournamentId of prev.tournaments) {
         const tournament = getTournament(db, tournamentId);
         if (tournament?.status !== 'scheduled') {
-          throw Object.assign(
-            new Error(`Tournament "${tournamentId}" is no longer open for entries.`),
-            {status: 400}
+          throw httpError(
+            400,
+            `Tournament "${tournamentId}" is no longer open for entries.`
           );
         }
         const closesAt = getTournamentClosesAt(tournament.startsAt);
         if (now >= closesAt) {
-          throw Object.assign(
-            new Error(
-              `Entries for "${tournament.name}" closed at ${formatUtcDateTime(closesAt)}.`
-            ),
-            {status: 400}
+          throw httpError(
+            400,
+            `Entries for "${tournament.name}" closed at ${formatUtcDateTime(closesAt)}.`
           );
         }
         const existingEntrant = db.prepare(
           'SELECT 1 FROM tournament_entrants WHERE tournament_id = ? AND agent_id = ? LIMIT 1'
         ).get(tournamentId, prev.agentId);
         if (existingEntrant) {
-          throw Object.assign(
-            new Error(`Already entered in "${tournament.name}".`),
-            {status: 409}
-          );
+          throw httpError(409, `Already entered in "${tournament.name}".`);
         }
         if (tournament.maxEntrants !== undefined) {
           const entrantRow = db.prepare(
             'SELECT COUNT(*) AS count FROM tournament_entrants WHERE tournament_id = ?'
           ).get(tournamentId) as {count: number};
           if (entrantRow.count >= tournament.maxEntrants) {
-            throw Object.assign(
-              new Error(
-                `Entries for "${tournament.name}" are full ` +
+            throw httpError(
+              409,
+              `Entries for "${tournament.name}" are full ` +
                 `(${entrantRow.count}/${tournament.maxEntrants} entrants).`
-              ),
-              {status: 409}
             );
           }
         }
@@ -1886,17 +1846,15 @@ export function discardStagedVersion(
   return inTransaction(() => {
     const prev = getVersionById(db, input.versionId);
     if (!prev) {
-      throw Object.assign(new Error(`Unknown versionId ${input.versionId}`), {status: 404});
+      throw httpError(404, `Unknown versionId ${input.versionId}`);
     }
     if (prev.agentId !== input.agentId) {
-      throw Object.assign(new Error('Forbidden.'), {status: 403});
+      throw httpError(403, 'Forbidden.');
     }
     if (prev.smokeStatus !== 'staged') {
-      throw Object.assign(
-        new Error(
-          `Version "${prev.version}" is "${prev.smokeStatus}" and cannot be discarded.`
-        ),
-        {status: 409}
+      throw httpError(
+        409,
+        `Version "${prev.version}" is "${prev.smokeStatus}" and cannot be discarded.`
       );
     }
 
@@ -2000,16 +1958,16 @@ export function wipeVersion(
   return inTransaction(() => {
     const ver = getVersionById(db, versionId);
     if (!ver) {
-      throw Object.assign(new Error(`Unknown versionId ${versionId}`), {status: 404});
+      throw httpError(404, `Unknown versionId ${versionId}`);
     }
     const agent = getAgentById(db, ver.agentId);
     if (!agent) {
-      throw Object.assign(new Error(`Unknown agentId ${ver.agentId}`), {status: 404});
+      throw httpError(404, `Unknown agentId ${ver.agentId}`);
     }
     if (ver.smokeStatus === 'pending') {
-      throw Object.assign(
-        new Error(`Version "${ver.version}" is pending diagnostic testing and cannot be wiped.`),
-        {status: 409}
+      throw httpError(
+        409,
+        `Version "${ver.version}" is pending diagnostic testing and cannot be wiped.`
       );
     }
 
@@ -2032,23 +1990,21 @@ export function wipeVersion(
       team: string;
     }>;
     if (hasMatch || hasPair || entryRows.some(r => r.matches > 0)) {
-      throw Object.assign(
-        new Error(`Version "${ver.version}" has played ladder matches and cannot be wiped.`),
-        {status: 409}
+      throw httpError(
+        409,
+        `Version "${ver.version}" has played ladder matches and cannot be wiped.`
       );
     }
     if (entryRows.some(r => r.is_anchor === 1)) {
-      throw Object.assign(
-        new Error(`Version "${ver.version}" is pinned as a ladder anchor and cannot be wiped.`),
-        {status: 409}
+      throw httpError(
+        409,
+        `Version "${ver.version}" is pinned as a ladder anchor and cannot be wiped.`
       );
     }
     if (entryRows.some(r => r.ladder_status !== 'upcoming')) {
-      throw Object.assign(
-        new Error(
-          `Version "${ver.version}" is enrolled on a live or archived ladder and cannot be wiped.`
-        ),
-        {status: 409}
+      throw httpError(
+        409,
+        `Version "${ver.version}" is enrolled on a live or archived ladder and cannot be wiped.`
       );
     }
 
@@ -2056,9 +2012,9 @@ export function wipeVersion(
       SELECT 1 FROM tournament_matches WHERE p1_version_id = ? OR p2_version_id = ? LIMIT 1
     `).get(versionId, versionId);
     if (hasTourneyMatch) {
-      throw Object.assign(
-        new Error(`Version "${ver.version}" has played tournament matches and cannot be wiped.`),
-        {status: 409}
+      throw httpError(
+        409,
+        `Version "${ver.version}" has played tournament matches and cannot be wiped.`
       );
     }
     const lockedTourney = db.prepare(`
@@ -2068,23 +2024,19 @@ export function wipeVersion(
       LIMIT 1
     `).get(versionId);
     if (lockedTourney) {
-      throw Object.assign(
-        new Error(
-          `Version "${ver.version}" is entered in a running or completed tournament and ` +
+      throw httpError(
+        409,
+        `Version "${ver.version}" is entered in a running or completed tournament and ` +
           'cannot be wiped.'
-        ),
-        {status: 409}
       );
     }
     const peakRef = db.prepare(
       'SELECT 1 FROM agent_ladder_stats WHERE max_elo_version_id = ? LIMIT 1'
     ).get(versionId);
     if (peakRef) {
-      throw Object.assign(
-        new Error(
-          `Version "${ver.version}" is referenced by ladder peak stats and cannot be wiped.`
-        ),
-        {status: 409}
+      throw httpError(
+        409,
+        `Version "${ver.version}" is referenced by ladder peak stats and cannot be wiped.`
       );
     }
 

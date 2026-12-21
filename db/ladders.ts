@@ -10,6 +10,7 @@ import {root} from '../static/util';
 import * as config from './config';
 import * as entryEvents from './ladder-entry-events';
 import {countLadderTeams} from './ladder-teams';
+import {httpError} from './ops/sqlite';
 import type {TransactionRunner} from './ops/tx';
 
 export type LadderSlot = 'rby' | 'adv' | 'sv' | 'rand' | 'vgc';
@@ -854,24 +855,20 @@ export function setLadderWeights(
       const ladderId = rawId.trim();
       const ladder = getLadder(db, ladderId);
       if (!ladder) {
-        throw Object.assign(new Error(`Ladder "${ladderId}" not found.`), {status: 404});
+        throw httpError(404, `Ladder "${ladderId}" not found.`);
       }
       if (rawWeight !== undefined) {
         if (!Number.isInteger(rawWeight) || rawWeight < 0 || rawWeight > 100) {
-          throw Object.assign(
-            new Error(
-              `Ladder weight for "${ladder.id}" must be an integer between 0 and 100 (or auto).`
-            ),
-            {status: 400}
+          throw httpError(
+            400,
+            `Ladder weight for "${ladder.id}" must be an integer between 0 and 100 (or auto).`
           );
         }
         if (ladder.status !== 'active' && ladder.status !== 'settling') {
-          throw Object.assign(
-            new Error(
-              `Only active or settling ladders can be weighted (ladder "${ladder.id}" is ` +
+          throw httpError(
+            400,
+            `Only active or settling ladders can be weighted (ladder "${ladder.id}" is ` +
               `${ladder.status}).`
-            ),
-            {status: 400}
           );
         }
       }
@@ -885,10 +882,7 @@ export function setLadderWeights(
         AND matchmaking_weight IS NOT NULL
     `).get() as {total: number};
     if (total > 100) {
-      throw Object.assign(
-        new Error(`Total ladder weights would be ${total}% (max 100%).`),
-        {status: 400}
-      );
+      throw httpError(400, `Total ladder weights would be ${total}% (max 100%).`);
     }
 
     if (entries.length > 0) {

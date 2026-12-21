@@ -2,6 +2,7 @@ import {DatabaseSync} from 'node:sqlite';
 
 import * as ratings from '../server/ratings';
 
+import {httpError} from './ops/sqlite';
 import type {TransactionRunner} from './ops/tx';
 import {recomputeTournamentStandings} from './tournament-entrants';
 import * as tournamentGames from './tournament-games';
@@ -196,7 +197,7 @@ export function recordCompletedTournamentGame(
   return inTransaction(() => {
     const tournament = getTournament(db, match.tournamentId);
     if (!tournament) {
-      throw Object.assign(new Error(`Unknown tournament "${match.tournamentId}".`), {status: 404});
+      throw httpError(404, `Unknown tournament "${match.tournamentId}".`);
     }
     const existing = getTournamentGame(db, match.id);
     if (existing?.status === 'completed') {
@@ -215,11 +216,9 @@ export function recordCompletedTournamentGame(
       version_id: number;
     }>;
     if (match.p1.versionId === match.p2.versionId || entrantRows.length !== 2) {
-      throw Object.assign(
-        new Error(
-          'Both p1VersionId and p2VersionId must be distinct registered tournament entrants.'
-        ),
-        {status: 400}
+      throw httpError(
+        400,
+        'Both p1VersionId and p2VersionId must be distinct registered tournament entrants.'
       );
     }
 

@@ -15,6 +15,7 @@ import {
   resetLadderAgentWeightEpoch,
   slotOrderSql,
 } from './ladders';
+import {httpError} from './ops/sqlite';
 import type {TransactionRunner} from './ops/tx';
 import {loadPairAggregates, updatePairAggregateLos} from './pair-aggregates';
 import {
@@ -2005,16 +2006,13 @@ export function trimExcessNonAnchorEntries(
   if (retireVersionId !== undefined) {
     const label = ladderName ?? ladderId;
     if (rows.length <= maxActive) {
-      throw Object.assign(
-        new Error(`No active version needs to be retired on ${label}.`),
-        {status: 400}
-      );
+      throw httpError(400, `No active version needs to be retired on ${label}.`);
     }
     const chosenIdx = rows.findIndex(r => r.version_id === retireVersionId);
     if (chosenIdx === -1) {
-      throw Object.assign(
-        new Error(`Version ${retireVersionId} is not an active non-anchor version on ${label}.`),
-        {status: 400}
+      throw httpError(
+        400,
+        `Version ${retireVersionId} is not an active non-anchor version on ${label}.`
       );
     }
     const [chosen] = rows.splice(chosenIdx, 1);
@@ -2445,7 +2443,7 @@ export function retireLadderEntry(
   inTransaction(() => {
     const ladder = getLadder(db, ladderId);
     if (!ladder) {
-      throw Object.assign(new Error(`Unknown ladder "${ladderId}"`), {status: 404});
+      throw httpError(404, `Unknown ladder "${ladderId}"`);
     }
     const row = db.prepare(`
       SELECT role, is_anchor, matchmaking_weight
@@ -2457,23 +2455,21 @@ export function retireLadderEntry(
       matchmaking_weight: number | null;
     } | undefined;
     if (!row) {
-      throw Object.assign(
-        new Error(`No ladder entry found on "${ladderId}" for versionId ${versionId}`),
-        {status: 404}
+      throw httpError(
+        404,
+        `No ladder entry found on "${ladderId}" for versionId ${versionId}`
       );
     }
     if (row.is_anchor === 1) {
-      throw Object.assign(
-        new Error(
-          `Cannot retire the 1500 Elo anchor on "${ladderId}" — assign a new anchor first.`
-        ),
-        {status: 400}
+      throw httpError(
+        400,
+        `Cannot retire the 1500 Elo anchor on "${ladderId}" — assign a new anchor first.`
       );
     }
     if (row.role !== 'champion' && row.role !== 'challenger') {
-      throw Object.assign(
-        new Error(`Entry on "${ladderId}" is not active (current role: ${row.role})`),
-        {status: 409}
+      throw httpError(
+        409,
+        `Entry on "${ladderId}" is not active (current role: ${row.role})`
       );
     }
 
@@ -2512,15 +2508,13 @@ export function setLadderAgentWeights(
     const cleanLadderId = ladderId.trim();
     const ladder = getLadder(db, cleanLadderId);
     if (!ladder) {
-      throw Object.assign(new Error(`Ladder "${cleanLadderId}" not found.`), {status: 404});
+      throw httpError(404, `Ladder "${cleanLadderId}" not found.`);
     }
     if (ladder.status !== 'active' && ladder.status !== 'settling') {
-      throw Object.assign(
-        new Error(
-          `Only active or settling ladders support entrant weights (ladder "${ladder.id}" is ` +
+      throw httpError(
+        400,
+        `Only active or settling ladders support entrant weights (ladder "${ladder.id}" is ` +
           `${ladder.status}).`
-        ),
-        {status: 400}
       );
     }
 
@@ -2539,31 +2533,27 @@ export function setLadderAgentWeights(
     for (const [rawVer, rawWeight] of items) {
       const versionId = Number(rawVer);
       if (!Number.isInteger(versionId) || versionId <= 0) {
-        throw Object.assign(new Error(`Invalid versionId "${rawVer}".`), {status: 400});
+        throw httpError(400, `Invalid versionId "${rawVer}".`);
       }
       const entry = selectEntry.get(ladder.id, versionId) as {role: EntryRole} | undefined;
       if (!entry) {
-        throw Object.assign(
-          new Error(`No ladder entry found on "${ladder.id}" for versionId ${versionId}.`),
-          {status: 404}
+        throw httpError(
+          404,
+          `No ladder entry found on "${ladder.id}" for versionId ${versionId}.`
         );
       }
       if (rawWeight !== undefined) {
         if (!Number.isInteger(rawWeight) || rawWeight < 0 || rawWeight > 100) {
-          throw Object.assign(
-            new Error(
-              'Entrant weight must be an integer between 0 and 100 (or auto to clear).'
-            ),
-            {status: 400}
+          throw httpError(
+            400,
+            'Entrant weight must be an integer between 0 and 100 (or auto to clear).'
           );
         }
         if (entry.role !== 'champion' && entry.role !== 'challenger') {
-          throw Object.assign(
-            new Error(
-              `Only active entries can be weighted (versionId ${versionId} on "${ladder.id}" is ` +
+          throw httpError(
+            400,
+            `Only active entries can be weighted (versionId ${versionId} on "${ladder.id}" is ` +
               `${entry.role}).`
-            ),
-            {status: 400}
           );
         }
       }
@@ -2578,9 +2568,9 @@ export function setLadderAgentWeights(
         AND matchmaking_weight IS NOT NULL
     `).get(ladder.id) as {total: number};
     if (total > 100) {
-      throw Object.assign(
-        new Error(`Total entrant weights on "${ladder.id}" would be ${total}% (max 100%).`),
-        {status: 400}
+      throw httpError(
+        400,
+        `Total entrant weights on "${ladder.id}" would be ${total}% (max 100%).`
       );
     }
 
@@ -2598,7 +2588,7 @@ export function clearLadderAgentWeights(
     const cleanLadderId = ladderId.trim();
     const ladder = getLadder(db, cleanLadderId);
     if (!ladder) {
-      throw Object.assign(new Error(`Ladder "${cleanLadderId}" not found.`), {status: 404});
+      throw httpError(404, `Ladder "${cleanLadderId}" not found.`);
     }
     db.prepare(
       'UPDATE ladder_entries SET matchmaking_weight = NULL ' +

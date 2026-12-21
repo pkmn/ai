@@ -7,6 +7,7 @@ import {ensureAgentLadderStats} from './agent-ladder-stats';
 import {getVersionById} from './agent-versions';
 import {recomputeLadderRatings} from './ladder-entries';
 import * as ladders from './ladders';
+import {httpError} from './ops/sqlite';
 import type {TransactionRunner} from './ops/tx';
 import {upsertPairAggregateForMatch} from './pair-aggregates';
 import * as poolExposure from './pool-roster-exposure';
@@ -381,12 +382,12 @@ export function recordCompletedMatch(
 
     const ladder = ladders.getLadder(db, m.ladderId);
     if (!ladder) {
-      throw Object.assign(new Error(`Unknown ladderId "${m.ladderId}"`), {status: 404});
+      throw httpError(404, `Unknown ladderId "${m.ladderId}"`);
     }
     if (ladder.status === 'archived') {
-      throw Object.assign(
-        new Error(`Ladder "${m.ladderId}" is archived and no longer accepts matches.`),
-        {status: 409}
+      throw httpError(
+        409,
+        `Ladder "${m.ladderId}" is archived and no longer accepts matches.`
       );
     }
     const v1 = getVersionById(db, m.p1VersionId);
@@ -394,9 +395,9 @@ export function recordCompletedMatch(
     if (!v1 || !v2) {
       // Return 409 (not 404) so the runner's FIFO outbox treats matches for wiped versions as
       // permanently rejected instead of retrying them forever behind transient proxy-404 logic.
-      throw Object.assign(
-        new Error(`Unknown versionId in match (${m.p1VersionId} vs ${m.p2VersionId})`),
-        {status: 409}
+      throw httpError(
+        409,
+        `Unknown versionId in match (${m.p1VersionId} vs ${m.p2VersionId})`
       );
     }
 
