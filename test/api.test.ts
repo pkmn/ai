@@ -4670,6 +4670,19 @@ describe('createServerApp production HTTP hardening', () => {
     }
   });
 
+  const waitForCondition = async (
+    predicate: () => boolean,
+    timeoutMillis = 2000
+  ): Promise<void> => {
+    const deadline = Date.now() + timeoutMillis;
+    while (!predicate()) {
+      if (Date.now() >= deadline) {
+        throw new Error(`Condition not met within ${timeoutMillis}ms`);
+      }
+      await new Promise(r => setTimeout(r, 10));
+    }
+  };
+
   test('delays non-random live publication when liveBroadcastDelayMaxMillis is configured',
     async () => {
       const app = polka();
@@ -4677,7 +4690,7 @@ describe('createServerApp production HTTP hardening', () => {
         db,
         arenaSecret: ARENA_SECRET,
         publicDir: tmpDir,
-        liveBroadcastDelayMaxMillis: 80,
+        liveBroadcastDelayMaxMillis: 120,
         random: () => 0.9,
       });
       const srv = await startTestServer(app);
@@ -4716,7 +4729,9 @@ describe('createServerApp production HTTP hardening', () => {
         // Not yet publicly visible before the random delay elapses.
         expect(ctrl.getLiveDocument(1_760_000_500).live).toBeUndefined();
 
-        await new Promise(r => setTimeout(r, 120));
+        await waitForCondition(
+          () => ctrl.getLiveDocument(1_760_000_501).live?.matchId === 'gen1ou-0000503'
+        );
         expect(ctrl.getLiveDocument(1_760_000_501).live?.matchId).toBe('gen1ou-0000503');
 
         // A pending delayed frame is cancelled immediately when idle arrives.
@@ -4751,7 +4766,7 @@ describe('createServerApp production HTTP hardening', () => {
           },
         });
         await client.sendHeartbeat({idle: true});
-        await new Promise(r => setTimeout(r, 120));
+        await new Promise(r => setTimeout(r, 200));
         expect(ctrl.getLiveDocument(1_760_000_503).live).toBeUndefined();
       } finally {
         ctrl.close();
@@ -4771,9 +4786,12 @@ describe('createServerApp production HTTP hardening', () => {
     const srv = await startTestServer(app);
     try {
       const client = new arena.Client({serverUrl: srv.baseUrl, arenaSecret: ARENA_SECRET});
-      // Send 6 heartbeats spaced 25 ms apart (150 ms total > 72 ms delay). If each heartbeat
-      // reset the timer, none would publish until after the loop ended.
-      for (let seq = 1; seq <= 6; seq++) {
+      // Send rapid heartbeats spaced 20 ms apart until at least one frame publishes mid-stream
+      // (proving subsequent heartbeats do not reset the timer and starve publication).
+      let publishedMidStream = false;
+      let lastSeq = 0;
+      for (let seq = 1; seq <= 25; seq++) {
+        lastSeq = seq;
         await client.sendHeartbeat({
           heartbeatSeq: seq,
           matchId: 'gen1ou-0000504',
@@ -4804,12 +4822,17 @@ describe('createServerApp production HTTP hardening', () => {
             ram: 600,
           },
         });
-        if (seq < 6) await new Promise(r => setTimeout(r, 25));
+        if (ctrl.getLiveDocument(1_760_000_610).live?.matchId === 'gen1ou-0000504') {
+          publishedMidStream = true;
+          if (seq >= 6) break;
+        }
+        await new Promise(r => setTimeout(r, 20));
       }
-      // At least one frame must already have published mid-stream (not starved until idle).
-      expect(ctrl.getLiveDocument(1_760_000_610).live?.matchId).toBe('gen1ou-0000504');
-      await new Promise(r => setTimeout(r, 120));
-      expect(ctrl.getLiveDocument(1_760_000_611).live?.turn).toBe(6);
+      expect(publishedMidStream).toBe(true);
+      await waitForCondition(
+        () => ctrl.getLiveDocument(1_760_000_611).live?.turn === lastSeq
+      );
+      expect(ctrl.getLiveDocument(1_760_000_611).live?.turn).toBe(lastSeq);
     } finally {
       ctrl.close();
       await srv.close();

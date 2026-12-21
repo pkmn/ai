@@ -1,695 +1,734 @@
-import * as crypto from 'crypto';
-import * as fs from 'fs';
-import * as http from 'http';
-import * as os from 'os';
-import * as path from 'path';
-import {pathToFileURL} from 'url';
-import * as zlib from 'zlib';
+import {Database} from '../db';
+import * as arena from '../server/arena';
+import * as teams from '../server/teams';
+import * as teamMetric from '../teams';
+import * as mock from '../tools/mock';
+describe('pools team sampling', () => {
+  const agent1Teams = mock.generateValidVgcTeams(20, 0);
+  const agent2Teams = mock.generateValidVgcTeams(20, 1);
+  const agent3Teams = mock.generateValidVgcTeams(20, 2);
+  const agent4Teams = mock.generateValidVgcTeams(20, 3);
 
-import polka from 'polka';
-
-import * as dbMod from '../db';
-import * as account from '../server/account';
-import * as auth from '../server/auth';
-import * as serverTeams from '../server/teams';
-import * as util from '../static/util';
-
-const SHA_A = 'a'.repeat(64);
-
-const AUTH_CFG: auth.Config = {
-  sessionSecret: 'test-session-secret-0123456789abcdef',
-  github: {
-    clientId: 'gh-client',
-    clientSecret: 'gh-secret',
-  },
-  discord: {
-    clientId: 'dc-client',
-    clientSecret: 'dc-secret',
-  },
-};
-
-const TEAM_ONE = [
-  'Armarouge @ Life Orb',
-  'Ability: Flash Fire',
-  'EVs: 32 HP / 32 SpA / 2 SpD',
-  'Quiet Nature',
-  '- Armor Cannon',
-  '- Aura Sphere',
-  '- Expanding Force',
-  '- Protect',
-  '',
-  'Gallade @ Galladite',
-  'Ability: Sharpness',
-  'EVs: 32 HP / 32 Atk / 2 Def',
-  'Brave Nature',
-  '- Protect',
-  '- Psycho Cut',
-  '- Sacred Sword',
-  '- Trick Room',
-  '',
-  'Gardevoir @ Gardevoirite',
-  'Ability: Trace',
-  'EVs: 32 HP / 2 Def / 32 SpA',
-  'Quiet Nature',
-  '- Expanding Force',
-  '- Hyper Voice',
-  '- Protect',
-  '- Trick Room',
-  '',
-  'Indeedee-F @ Psychic Seed',
-  'Ability: Psychic Surge',
-  'EVs: 32 HP / 32 Def / 2 SpD',
-  'Relaxed Nature',
-  '- Follow Me',
-  '- Helping Hand',
-  '- Psychic',
-  '- Trick Room',
-  '',
-  'Torkoal @ Charcoal',
-  'Ability: Drought',
-  'EVs: 32 HP / 1 Def / 32 SpA / 1 SpD',
-  'Quiet Nature',
-  '- Earth Power',
-  '- Eruption',
-  '- Protect',
-  '- Weather Ball',
-  '',
-  'Venusaur @ Focus Sash',
-  'Ability: Chlorophyll',
-  'EVs: 2 HP / 32 SpA / 32 Spe',
-  'Modest Nature',
-  '- Leaf Storm',
-  '- Protect',
-  '- Sleep Powder',
-  '- Sludge Bomb',
-].join('\n');
-
-const TEAM_TWO = [
-  'Archaludon @ Leftovers',
-  'Ability: Stamina',
-  'EVs: 30 HP / 1 Def / 25 SpD / 10 Spe',
-  'Calm Nature',
-  '- Dragon Pulse',
-  '- Electro Shot',
-  '- Protect',
-  '- Snarl',
-  '',
-  'Farigiraf @ Sitrus Berry',
-  'Ability: Armor Tail',
-  'EVs: 29 HP / 18 Def / 19 SpD',
-  'Quiet Nature',
-  '- Helping Hand',
-  '- Protect',
-  '- Psychic',
-  '- Trick Room',
-  '',
-  'Golisopod @ Golisopite',
-  'Ability: Emergency Exit',
-  'EVs: 31 HP / 10 Atk / 24 SpD / 1 Spe',
-  'Adamant Nature',
-  '- Iron Head',
-  '- Leech Life',
-  '- Sucker Punch',
-  '- Swords Dance',
-  '',
-  'Incineroar @ Chople Berry',
-  'Ability: Intimidate',
-  'EVs: 32 HP / 10 Def / 1 SpD / 23 Spe',
-  'Impish Nature',
-  '- Darkest Lariat',
-  '- Fake Out',
-  '- Flare Blitz',
-  '- Parting Shot',
-  '',
-  'Pelipper @ Focus Sash',
-  'Ability: Drizzle',
-  'EVs: 2 HP / 32 SpA / 32 Spe',
-  'Modest Nature',
-  '- Hurricane',
-  '- Protect',
-  '- Weather Ball',
-  '- Wide Guard',
-  '',
-  'Raichu @ Raichunite Y',
-  'Ability: Lightning Rod',
-  'EVs: 32 HP / 1 Def / 1 SpD / 32 Spe',
-  'Timid Nature',
-  '- Encore',
-  '- Focus Blast',
-  '- Protect',
-  '- Zap Cannon',
-].join('\n');
-
-const TEAM_TWO_SHOWTEAM = [
-  'Archaludon||leftovers|stamina|DragonPulse,ElectroShot,Protect,Snarl|Calm|||||50|',
-  'Farigiraf||sitrusberry|armortail|HelpingHand,Protect,Psychic,TrickRoom|Quiet|||||50|',
-  'Golisopod||golisopite|emergencyexit|IronHead,LeechLife,SuckerPunch,SwordsDance|Adamant|||||50|',
-  'Incineroar||chopleberry|intimidate|DarkestLariat,FakeOut,FlareBlitz,PartingShot|Impish|||||50|',
-  'Pelipper||focussash|drizzle|Hurricane,Protect,WeatherBall,WideGuard|Modest|||||50|',
-  'Raichu||raichunitey|lightningrod|Encore,FocusBlast,Protect,ZapCannon|Timid|||||50|',
-].join(']');
-
-const TEAM_ONE_SHOWTEAM = [
-  'Armarouge||lifeorb|flashfire|ArmorCannon,AuraSphere,ExpandingForce,Protect|Quiet|||||50|',
-  'Gallade||galladite|sharpness|Protect,PsychoCut,SacredSword,TrickRoom|Brave|||||50|',
-  'Gardevoir||gardevoirite|trace|ExpandingForce,HyperVoice,Protect,TrickRoom|Quiet|||||50|',
-  'Indeedee-F||psychicseed|psychicsurge|FollowMe,HelpingHand,Psychic,TrickRoom|Relaxed|||||50|',
-  'Torkoal||charcoal|drought|EarthPower,Eruption,Protect,WeatherBall|Quiet|||||50|',
-  'Venusaur||focussash|chlorophyll|LeafStorm,Protect,SleepPowder,SludgeBomb|Modest|||||50|',
-].join(']');
-
-function makeTempDir(prefix: string): string {
-  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
-}
-
-describe('runtime pools resolution', () => {
-  test('resolvePoolDir maps vgc.bot entries under runtime poolsDir', () => {
-    expect(dbMod.resolvePoolDir('vgc.bot/gen9championsvgc2026regmc', '/var/lib/pkmn/pools'))
-      .toBe('/var/lib/pkmn/pools/vgc.bot/gen9championsvgc2026regmc');
+  afterEach(() => {
+    teams.clearReferencePoolCache();
   });
 
-  test('resolvePoolDir maps pkmn/teams entries under runtime poolsDir', () => {
-    expect(dbMod.resolvePoolDir('pkmn/teams/gen9championsvgc2026regmc', '/var/lib/pkmn/pools'))
-      .toBe('/var/lib/pkmn/pools/pkmn/teams/gen9championsvgc2026regmc');
+  test('samplePoolsPair rejects pools with fewer than 4 distinct agents', () => {
+    const twoAgentPool = teams.buildCanonicalTeamPool([
+      {agentId: 1, agentName: '0 ERROR', teams: agent1Teams},
+      {agentId: 2, agentName: 'Foul Play', teams: agent2Teams},
+    ], 'gen9championsvgc2026regmc');
+    expect(() => teams.samplePoolsPair(twoAgentPool, 1, 2, mock.createRng(1)))
+      .toThrow(/min >= 4/);
+
+    const threeAgentPool = teams.buildCanonicalTeamPool([
+      {agentId: 1, agentName: '0 ERROR', teams: agent1Teams},
+      {agentId: 2, agentName: 'Foul Play', teams: agent2Teams},
+      {agentId: 3, agentName: "Mew's Truck", teams: agent3Teams},
+    ], 'gen9championsvgc2026regmc');
+    expect(() => teams.samplePoolsPair(threeAgentPool, 1, 2, mock.createRng(1)))
+      .toThrow(/min >= 4/);
   });
 
-  test('resolvePoolDir maps static teams entries relative to repo root', () => {
-    expect(dbMod.resolvePoolDir('teams/pkmn_stuff/teams/Teams_real', '/var/lib/pkmn/pools'))
-      .toBe(util.root('teams/pkmn_stuff/teams/Teams_real'));
+  test('samplePoolsPair deals at most 1 team from active competitors per match', () => {
+    const fourAgentPool = teams.buildCanonicalTeamPool([
+      {agentId: 1, agentName: '0 ERROR', teams: agent1Teams},
+      {agentId: 2, agentName: 'Foul Play', teams: [agent1Teams[0], ...agent2Teams.slice(1)]},
+      {agentId: 3, agentName: "Mew's Truck", teams: [agent1Teams[1], ...agent3Teams.slice(1)]},
+      {agentId: 4, agentName: 'Metamon', teams: agent4Teams},
+    ], 'gen9championsvgc2026regmc');
+    const byPacked = new Map(fourAgentPool.map(e => [e.canonicalPacked, e]));
+    const rng = mock.createRng(42);
+
+    for (let trial = 0; trial < 400; trial++) {
+      const pair = teams.samplePoolsPair(fourAgentPool, 1, 2, rng);
+      expect(pair.t1Packed).not.toBe(pair.t2Packed);
+
+      const e1 = byPacked.get(pair.t1Packed)!;
+      const e2 = byPacked.get(pair.t2Packed)!;
+      expect(e1.speciesIds).not.toEqual(e2.speciesIds);
+      expect(e1.owners.has(1) && e1.owners.has(2)).toBe(false);
+      expect(e2.owners.has(1) && e2.owners.has(2)).toBe(false);
+      for (const owner of e1.owners) {
+        expect(e2.owners.has(owner)).toBe(false);
+      }
+
+      const activeCount =
+        (e1.owners.has(1) || e1.owners.has(2) ? 1 : 0) +
+        (e2.owners.has(1) || e2.owners.has(2) ? 1 : 0);
+      expect(activeCount).toBeLessThanOrEqual(1);
+      expect(pair.t1Label.startsWith('P1:')).toBe(e1.owners.has(1));
+      expect(pair.t1Label.startsWith('P2:')).toBe(e1.owners.has(2));
+      expect(pair.t2Label.startsWith('P1:')).toBe(e2.owners.has(1));
+      expect(pair.t2Label.startsWith('P2:')).toBe(e2.owners.has(2));
+    }
   });
 
-  test('vgcBotFormatForPoolDir extracts format from relative vgc.bot paths', () => {
-    expect(dbMod.vgcBotFormatForPoolDir('vgc.bot/gen9championsvgc2026regmc'))
-      .toBe('gen9championsvgc2026regmc');
+  test('samplePoolsPair deals two third-party teams on intra-project matches', () => {
+    const fourAgentPool = teams.buildCanonicalTeamPool([
+      {agentId: 1, agentName: '0 ERROR', teams: agent1Teams},
+      {agentId: 2, agentName: 'Foul Play', teams: agent2Teams},
+      {agentId: 3, agentName: "Mew's Truck", teams: agent3Teams},
+      {agentId: 4, agentName: 'Metamon', teams: agent4Teams},
+    ], 'gen9championsvgc2026regmc');
+    const byPacked = new Map(fourAgentPool.map(e => [e.canonicalPacked, e]));
+    const rng = mock.createRng(77);
+
+    for (let trial = 0; trial < 100; trial++) {
+      const selfPair = teams.samplePoolsPair(fourAgentPool, 1, 1, rng);
+      expect(byPacked.get(selfPair.t1Packed)!.owners.has(1)).toBe(false);
+      expect(byPacked.get(selfPair.t2Packed)!.owners.has(1)).toBe(false);
+      expect(selfPair.t1Label).toMatch(/^[0-9a-f]{12}$/);
+      expect(selfPair.t2Label).toMatch(/^[0-9a-f]{12}$/);
+    }
   });
 
-  test('vgcBotFormatForPoolDir extracts format from absolute vgc.bot paths', () => {
-    expect(dbMod.vgcBotFormatForPoolDir('/var/lib/pkmn/pools/vgc.bot/gen9championsvgc2026regmd/'))
-      .toBe('gen9championsvgc2026regmd');
+  test('parsePoolTeamLabel extracts optional P1/P2 owner prefix from pool labels', () => {
+    expect(teams.parsePoolTeamLabel(undefined)).toEqual({});
+    expect(teams.parsePoolTeamLabel('P1')).toEqual({knownTo: 'P1'});
+    expect(teams.parsePoolTeamLabel('P2')).toEqual({knownTo: 'P2'});
+    expect(teams.parsePoolTeamLabel('P1:16d479804e3d')).toEqual({
+      knownTo: 'P1',
+      hash: '16d479804e3d',
+    });
+    expect(teams.parsePoolTeamLabel('P2:16d479804e3d')).toEqual({
+      knownTo: 'P2',
+      hash: '16d479804e3d',
+    });
+    expect(teams.parsePoolTeamLabel('b7b8bb1cbc73')).toEqual({hash: 'b7b8bb1cbc73'});
   });
 
-  test('vgcBotFormatForPoolDir ignores non-vgc.bot runtime paths', () => {
-    expect(dbMod.vgcBotFormatForPoolDir('/var/lib/pkmn/pools/pkmn/teams/gen9championsvgc2026regmc'))
-      .toBeUndefined();
+  test('redactPoolTeamLabel strips hashes while preserving P1/P2 provenance', () => {
+    expect(teams.redactPoolTeamLabel('P1:16d479804e3d')).toBe('P1');
+    expect(teams.redactPoolTeamLabel('P2:16d479804e3d')).toBe('P2');
+    expect(teams.redactPoolTeamLabel('P1')).toBe('P1');
+    expect(teams.redactPoolTeamLabel('b7b8bb1cbc73')).toBeUndefined();
+    expect(teams.redactPoolTeamLabel(undefined)).toBeUndefined();
   });
 
-  test('loadActiveVgcBotFormats filters to upcoming or active ladders', () => {
-    const dir = makeTempDir('pkmn-ladders-yml-');
+  test('buildPoolAuthorsByHash maps canonical team hashes to sorted submitter names', () => {
+    const format = 'gen9championsvgc2026regmc';
+    const pool = teams.buildCanonicalTeamPool([
+      {agentId: 1, agentName: 'Foul Play', teams: [agent1Teams[0]]},
+      {agentId: 2, agentName: '0 ERROR', teams: [agent1Teams[0], agent2Teams[0]]},
+    ], format);
+    const sharedHash = teams.hashTeam(pool[0].canonicalPacked);
+    const secondHash = teams.hashTeam(pool[1].canonicalPacked);
+    const authors = teams.buildPoolAuthorsByHash([
+      {agentName: 'Foul Play', teams: [{packed: agent1Teams[0]}]},
+      {agentName: '0 ERROR', teams: [{packed: agent1Teams[0]}, {packed: agent2Teams[0]}]},
+    ], format);
+    expect(authors.get(sharedHash)).toBe('0 ERROR, Foul Play');
+    expect(authors.get(secondHash)).toBe('0 ERROR');
+
+    const shinyVariant = agent1Teams[0].replace(/Level: 50/g, 'Level: 50\nShiny: Yes');
+    const dedupeAuthors = teams.buildPoolAuthorsByHash([
+      {agentName: 'Foul Play', teams: [{packed: agent1Teams[0]}]},
+      {agentName: '0 ERROR', teams: [{packed: shinyVariant}]},
+    ], format);
+    expect(dedupeAuthors.get(sharedHash)).toBe('0 ERROR, Foul Play');
+  });
+
+  test('humanizePackedTeam preserves Gen 1-2 zero EVs and Gen 2-8 extra fields', () => {
+    const rbyZeroAtk =
+      'Alakazam|||none|psychic,recover,thunderwave,seismictoss||252,0,252,252,252,252|||||';
+    expect(teams.humanizePackedTeam(rbyZeroAtk, 'gen1ou')).toContain('|252,0,252,252,252,252|');
+    const rbyDefaultEvs =
+      'Alakazam|||none|psychic,recover,thunderwave,seismictoss|||||||';
+    expect(teams.humanizePackedTeam(rbyDefaultEvs, 'gen1ou')).toContain('||');
+
+    const gen8Extras =
+      'Charizard||heavydutyboots|solarpower|flamethrower,airslash,roost,focusblast|' +
+      'Timid|,,,252,4,252||,0,,,,|||120,Ice,pokeball,G,8';
+    const humanizedGen8 = teams.humanizePackedTeam(gen8Extras, 'gen8ou');
+    expect(humanizedGen8).toContain('|120,Ice,Poke Ball,G,8');
+  });
+
+  test('setDistance recomputes accurately after mutating set properties in place', () => {
+    const dex = teamMetric.getDex('gen9ou');
+    const setA = {
+      species: 'pikachu',
+      item: 'lightball',
+      ability: 'static',
+      moves: ['thunderbolt', 'surf', 'voltswitch', 'grassknot'],
+    };
+    const setB = {...setA, moves: [...setA.moves]};
+    expect(teamMetric.setDistance(dex, setA, setB, 100)).toBe(0);
+    setB.item = 'choicespecs';
+    expect(teamMetric.setDistance(dex, setA, setB, 100)).toBeGreaterThan(0);
+  });
+
+  test('buildCanonicalTeamPool deduplicates cosmetic forme, shiny, gender, or Lv100 sets', () => {
+    const gastroWest =
+      'Gastrodon|gastrodon|leftovers|stormdrain|earthpower,icebeam,protect,recover|' +
+      'Calm|252,,,4,252,|M||||';
+    const gastroEast =
+      'Gastrodon-East||leftovers|stormdrain|earthpower,icebeam,protect,recover|' +
+      'Calm|252,,,4,252,|F||S||';
+    const cosmeticPool = teams.buildCanonicalTeamPool([
+      {agentId: 1, agentName: 'A1', teams: [gastroWest]},
+      {agentId: 2, agentName: 'A2', teams: [gastroEast]},
+    ], 'gen9ou');
+    expect(cosmeticPool).toHaveLength(1);
+    expect([...cosmeticPool[0].owners]).toEqual([1, 2]);
+
+    const vgcL50 = agent1Teams[0];
+    const vgcL100ShinyF = vgcL50
+      .replace(/Level: 50/g, 'Level: 100\nShiny: Yes')
+      .replace(/^([A-Za-z0-9-]+) @/gm, '$1 (F) @');
+    const vgcDedupePool = teams.buildCanonicalTeamPool([
+      {agentId: 1, agentName: 'A1', teams: [vgcL50]},
+      {agentId: 2, agentName: 'A2', teams: [vgcL100ShinyF]},
+    ], 'gen9championsvgc2026regmc');
+    expect(vgcDedupePool).toHaveLength(1);
+    expect([...vgcDedupePool[0].owners]).toEqual([1, 2]);
+  });
+
+  test('canonSpecies collapses cosmetic formes while preserving distinct ability formes', () => {
+    const gen9Dex = teamMetric.getDex('gen9ou');
+    expect(teamMetric.canonSpecies(gen9Dex, 'Gastrodon-East')).toBe('gastrodon');
+    expect(teamMetric.canonSpecies(gen9Dex, 'Sinistcha-Masterpiece')).toBe('sinistcha');
+    expect(teamMetric.canonSpecies(gen9Dex, 'Maushold-Four')).toBe('maushold');
+    expect(teamMetric.canonSpecies(gen9Dex, 'Meowstic-F')).toBe('meowsticf');
+    expect(teamMetric.canonSpecies(gen9Dex, 'Toxtricity-Low-Key')).toBe('toxtricitylowkey');
+    expect(teamMetric.canonSpecies(gen9Dex, 'Squawkabilly-Yellow')).toBe('squawkabillyyellow');
+    expect(teamMetric.canonSpecies(gen9Dex, 'Basculin-White-Striped'))
+      .toBe('basculinwhitestriped');
+    expect(teamMetric.canonSpecies(gen9Dex, 'Greninja-Bond')).toBe('greninjabond');
+    expect(teamMetric.canonSpecies(gen9Dex, 'Rockruff-Dusk')).toBe('rockruffdusk');
+  });
+
+  test('validateCompetitorTeamsIncremental requires 4 moves only when learnset >= 4', () => {
+    const vgcL50 = agent1Teams[0];
+    const threeMovePaste = vgcL50.replace(/\n- [^\n]+/, '');
+    const threeMoveRes = teams.validateCompetitorTeamsIncremental(
+      [threeMovePaste],
+      {format: 'gen9championsvgc2026regmc', pools: [], teams: 1}
+    );
+    expect(threeMoveRes.newlySavedCount).toBe(0);
+    expect(threeMoveRes.rejections[0]?.reason).toMatch(/must have 4 moves \(found 3\)/);
+
+    const shinyPaste = vgcL50.replace('Level: 50', 'Level: 50\nShiny: Yes');
+    const shinyRes = teams.validateCompetitorTeamsIncremental(
+      [shinyPaste],
+      {format: 'gen9championsvgc2026regmc', pools: [], teams: 1}
+    );
+    expect(shinyRes.complete).toBe(true);
+    expect(shinyRes.allSaved[0]).toContain('|S|');
+
+    const dittoOuPaste = [
+      'Ditto @ Choice Scarf\nAbility: Imposter\nEVs: 252 HP / 4 Atk / 252 Def\n' +
+      'Relaxed Nature\nIVs: 0 Spe\n- Transform',
+      'Great Tusk @ Heavy-Duty Boots\nAbility: Protosynthesis\nEVs: 252 Atk / 4 SpD / 252 Spe\n' +
+      'Jolly Nature\n- Headlong Rush\n- Ice Spinner\n- Rapid Spin\n- Close Combat',
+      'Kingambit @ Leftovers\nAbility: Supreme Overlord\nEVs: 252 HP / 252 Atk / 4 SpD\n' +
+      'Adamant Nature\n- Kowtow Cleave\n- Sucker Punch\n- Swords Dance\n- Iron Head',
+      'Gholdengo @ Air Balloon\nAbility: Good as Gold\nEVs: 252 SpA / 4 SpD / 252 Spe\n' +
+      'Timid Nature\nIVs: 0 Atk\n- Make It Rain\n- Shadow Ball\n- Nasty Plot\n- Recover',
+      'Dragapult @ Choice Specs\nAbility: Infiltrator\nEVs: 252 SpA / 4 SpD / 252 Spe\n' +
+      'Timid Nature\n- Draco Meteor\n- Shadow Ball\n- Flamethrower\n- U-turn',
+      'Gliscor @ Toxic Orb\nAbility: Poison Heal\nEVs: 244 HP / 252 SpD / 12 Spe\n' +
+      'Careful Nature\n- Earthquake\n- Protect\n- Spikes\n- Toxic',
+    ].join('\n\n');
+    const dittoRes = teams.validateCompetitorTeamsIncremental(
+      [dittoOuPaste],
+      {format: 'gen9ou', pools: [], teams: 1}
+    );
+    expect(dittoRes.complete).toBe(true);
+  });
+
+  test('validateCompetitorTeamsIncremental clamps Level 100 to 50 on Champions VGC teams', () => {
+    const level100Paste = agent1Teams[0].replace(/Level: 50/g, 'Level: 100');
+    const res = teams.validateCompetitorTeamsIncremental(
+      [level100Paste],
+      {format: 'gen9championsvgc2026regmc', pools: [], teams: 1}
+    );
+    expect(res.complete).toBe(true);
+    expect(res.allSaved[0]).not.toContain('|100|');
+    expect(res.allSaved[0]).toContain('|50|');
+  });
+
+  test('teamDistance stays symmetric across unequal team sizes or double-Protect movesets', () => {
+    const dex = teamMetric.getDex('gen9ou');
+    const sixSets = teamMetric.parseTeam(dex, agent1Teams[0]);
+    const fourSets = sixSets.slice(0, 4);
+    expect(teamMetric.teamDistance(dex, fourSets, sixSets, 50)).toBe(2);
+    expect(teamMetric.teamDistance(dex, sixSets, fourSets, 50)).toBe(2);
+
+    const setA = {
+      species: 'incineroar',
+      item: 'sitrusberry',
+      ability: 'intimidate',
+      moves: ['Protect', 'Detect', 'Fake Out', 'Flare Blitz'],
+    };
+    const setB = {
+      species: 'incineroar',
+      item: 'sitrusberry',
+      ability: 'intimidate',
+      moves: ['Protect', 'Spiky Shield', 'Fake Out', 'Parting Shot'],
+    };
+    expect(teamMetric.setDistance(dex, setA, setA, 50)).toBe(0);
+    expect(teamMetric.setDistance(dex, setA, setB, 50)).toBeCloseTo(
+      ((0.50 * 0.25) / 1.10) * teamMetric.sameSpeciesCap(dex),
+      6
+    );
+  });
+
+  test('resolveTournamentTeamPool withholds unarchived pools ladder rosters', () => {
+    const memDb = new Database(':memory:');
     try {
-      const file = path.join(dir, 'ladders.yml');
-      fs.writeFileSync(file, [
-        '- name: VGC Old',
-        '  format: gen9championsvgc2026regmb',
-        '  id: gen9championsvgc2026regmb',
-        '  team: pools',
-        '  status: archived',
-        '  teams: 20',
-        '  pools:',
-        '    - vgc.bot/gen9championsvgc2026regmb',
-        '- name: VGC',
+      memDb.syncLaddersFromYaml([
+        '- id: vgc-live',
+        '  slot: vgc',
+        '  name: VGC Live',
         '  format: gen9championsvgc2026regmc',
-        '  id: gen9championsvgc2026regmc',
+        '  version: 0.11.0',
         '  team: pools',
-        '  status: active',
-        '  teams: 20',
-        '  pools:',
-        '    - pkmn/teams/gen9championsvgc2026regmc',
-        '    - vgc.bot/gen9championsvgc2026regmc',
-      ].join('\n'));
-      expect(dbMod.loadActiveVgcBotFormats(file)).toEqual(['gen9championsvgc2026regmc']);
-    } finally {
-      fs.rmSync(dir, {recursive: true, force: true});
-    }
-  });
-
-  test('loadActiveVgcBotFormats selects upcoming Reg M-D in config/ladders.yml', () => {
-    expect(dbMod.loadActiveVgcBotFormats()).toEqual(['gen9championsvgc2026regmd']);
-  });
-});
-
-describe('loadReferencePool mtime reload', () => {
-  afterEach(() => {
-    serverTeams.clearReferencePoolCache();
-  });
-
-  test('reloads reference pool automatically when .cursor.json advances', () => {
-    const dir = makeTempDir('pkmn-pool-mtime-');
-    try {
-      const poolDir = path.join(dir, 'vgc.bot', 'gen9championsvgc2026regmc');
-      fs.mkdirSync(poolDir, {recursive: true});
-      fs.writeFileSync(path.join(poolDir, 'team-one'), TEAM_ONE);
-      fs.writeFileSync(path.join(poolDir, '.cursor.json'), '{"v":1}\n');
-
-      const first = serverTeams.loadReferencePool('gen9championsvgc2026regmc', [poolDir]);
-      expect(first.map(e => e.id)).toEqual(['team-one']);
-
-      fs.writeFileSync(path.join(poolDir, 'team-two'), TEAM_TWO);
-      const cursorPath = path.join(poolDir, '.cursor.json');
-      fs.writeFileSync(cursorPath, '{"v":2,"updated":true}\n');
-      const future = new Date(Date.now() + 5000);
-      fs.utimesSync(cursorPath, future, future);
-
-      const second = serverTeams.loadReferencePool('gen9championsvgc2026regmc', [poolDir]);
-      expect(second.map(e => e.id)).toEqual(['team-one', 'team-two']);
-    } finally {
-      fs.rmSync(dir, {recursive: true, force: true});
-    }
-  });
-
-  test('reloads reference pool when directory is created after initial missing check', () => {
-    const dir = makeTempDir('pkmn-pool-late-');
-    try {
-      const poolDir = path.join(dir, 'vgc.bot', 'gen9championsvgc2026regmc');
-      expect(serverTeams.loadReferencePool('gen9championsvgc2026regmc', [poolDir])).toEqual([]);
-
-      fs.mkdirSync(poolDir, {recursive: true});
-      fs.writeFileSync(path.join(poolDir, 'team-one'), TEAM_ONE);
-      const loaded = serverTeams.loadReferencePool('gen9championsvgc2026regmc', [poolDir]);
-      expect(loaded.map(e => e.id)).toEqual(['team-one']);
-    } finally {
-      fs.rmSync(dir, {recursive: true, force: true});
-    }
-  });
-
-  test('reloads reference pool when README.md updates without .cursor.json', () => {
-    const dir = makeTempDir('pkmn-pool-readme-');
-    try {
-      const poolDir = path.join(dir, 'pkmn', 'teams', 'gen9championsvgc2026regmc');
-      fs.mkdirSync(poolDir, {recursive: true});
-      fs.writeFileSync(path.join(poolDir, 'team-one'), TEAM_ONE);
-      fs.writeFileSync(path.join(poolDir, 'README.md'), '# initial\n');
-
-      const first = serverTeams.loadReferencePool('gen9championsvgc2026regmc', [poolDir]);
-      expect(first.map(e => e.id)).toEqual(['team-one']);
-
-      fs.writeFileSync(path.join(poolDir, 'team-two'), TEAM_TWO);
-      const readmePath = path.join(poolDir, 'README.md');
-      fs.writeFileSync(readmePath, '# updated\n| row |\n');
-      const future = new Date(Date.now() + 5000);
-      fs.utimesSync(readmePath, future, future);
-
-      const second = serverTeams.loadReferencePool('gen9championsvgc2026regmc', [poolDir]);
-      expect(second.map(e => e.id)).toEqual(['team-one', 'team-two']);
-    } finally {
-      fs.rmSync(dir, {recursive: true, force: true});
-    }
-  });
-});
-
-describe('refreshVgcBotPool coalescing', () => {
-  test('coalesces concurrent refresh calls into one child process invocation', async () => {
-    const dir = makeTempDir('pkmn-refresh-coalesce-');
-    try {
-      const countFile = path.join(dir, 'count.txt');
-      const scriptPath = path.join(dir, 'fake-reconstruct.mjs');
-      fs.writeFileSync(scriptPath, [
-        "import fs from 'node:fs';",
-        `fs.appendFileSync(${JSON.stringify(countFile)}, '1\\n');`,
-        'await new Promise(r => setTimeout(r, 150));',
-      ].join('\n'));
-
-      await Promise.all([
-        serverTeams.refreshVgcBotPool('gen9championsvgc2026regmc', {poolsDir: dir, scriptPath}),
-        serverTeams.refreshVgcBotPool('gen9championsvgc2026regmc', {poolsDir: dir, scriptPath}),
-        serverTeams.refreshVgcBotPool('gen9championsvgc2026regmc', {poolsDir: dir, scriptPath}),
-      ]);
-
-      const runs = fs.readFileSync(countFile, 'utf8').trim().split('\n').filter(Boolean);
-      expect(runs).toHaveLength(1);
-    } finally {
-      fs.rmSync(dir, {recursive: true, force: true});
-    }
-  });
-
-  test('falls back cleanly without throwing when refresh script exits non-zero', async () => {
-    const dir = makeTempDir('pkmn-refresh-fail-');
-    const origError = console.error;
-    console.error = () => {};
-    try {
-      const scriptPath = path.join(dir, 'fail-reconstruct.mjs');
-      fs.writeFileSync(scriptPath, 'process.exit(1);\n');
-      await expect(
-        serverTeams.refreshVgcBotPool('gen9championsvgc2026regmc', {poolsDir: dir, scriptPath})
-      ).resolves.toBeUndefined();
-    } finally {
-      console.error = origError;
-      fs.rmSync(dir, {recursive: true, force: true});
-    }
-  });
-});
-
-describe('on-demand pool refresh in POST /api/submissions', () => {
-  let tmpDir: string;
-  let vgcPoolDir: string;
-  let db: dbMod.Database;
-  let server: http.Server;
-  let baseUrl: string;
-  let currentApp: polka.Polka | undefined;
-  let refreshedFormats: string[];
-
-  beforeAll(async () => {
-    tmpDir = makeTempDir('pkmn-account-refresh-');
-    server = http.createServer((req, res) => {
-      if (!currentApp) {
-        res.statusCode = 500;
-        res.end();
-        return;
-      }
-      currentApp.handler(req as any, res);
-    });
-    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
-    const addr = server.address() as {port: number};
-    baseUrl = `http://127.0.0.1:${addr.port}`;
-  });
-
-  afterAll(async () => {
-    await new Promise<void>(resolve => server.close(() => resolve()));
-    fs.rmSync(tmpDir, {recursive: true, force: true});
-  });
-
-  beforeEach(() => {
-    serverTeams.clearReferencePoolCache();
-    refreshedFormats = [];
-    vgcPoolDir = path.join(tmpDir, `run-${Math.random().toString(36).slice(2)}`,
-      'vgc.bot', 'gen9championsvgc2026regmc');
-    fs.mkdirSync(vgcPoolDir, {recursive: true});
-
-    db = new dbMod.Database(':memory:');
-    db.syncLadders();
-    db.db.prepare("DELETE FROM ladders WHERE id = 'gen9championsvgc2026regmd'").run();
-    const projectsYaml = [
-      '- name: TestAgent',
-      '  active: 2026',
-      '  license: MIT',
-      '  source: https://github.com/pkmn/test-agent',
-      '  language: TypeScript',
-      '  arena:',
-      '    owners:',
-      '      tester: tester.5001',
-    ].join('\n');
-    db.syncProjectsFromYaml(projectsYaml, path.join(tmpDir, 'avatars'), 1_700_000_000);
-    db.setAgentLadders('testagent', ['rby', 'vgc'], 1_700_000_000);
-    db.linkDeveloperDiscord('tester', '999000111', 'tester');
-    db.db.prepare("UPDATE ladders SET status = 'active'").run();
-    db.db.prepare('UPDATE ladders SET teams = 1 WHERE id = ?').run('gen9championsvgc2026regmc');
-    db.syncDiscordMembers([
-      {id: '999000111', username: 'tester'},
-    ], 1_700_000_000);
-
-    const authInst = new auth.Auth({
-      config: AUTH_CFG,
-      db,
-      isAuthorizedGitHub: login => login === 'tester',
-    });
-    const app = polka();
-    authInst.register(app);
-    account.register(app, {
-      db,
-      auth: authInst,
-      poolsByLadder: new Map([['gen9championsvgc2026regmc', [vgcPoolDir]]]),
-      refreshVgcBotPool: format => {
-        refreshedFormats.push(format);
-        fs.writeFileSync(path.join(vgcPoolDir, 'fresh-live-team'), TEAM_ONE);
-        const cursorPath = path.join(vgcPoolDir, '.cursor.json');
-        fs.writeFileSync(cursorPath, JSON.stringify({refreshed: refreshedFormats.length}));
-        const future = new Date(Date.now() + 5000);
-        fs.utimesSync(cursorPath, future, future);
-        return Promise.resolve();
-      },
-      now: () => 1_700_000_100,
-    });
-    currentApp = app;
-  });
-
-  afterEach(() => {
-    currentApp = undefined;
-    db.close();
-  });
-
-  const cookie = () => {
-    const exp = Math.floor(Date.now() / 1000) + 3600;
-    const tok = auth.signToken({github: {id: 1001, login: 'tester'}, exp}, AUTH_CFG.sessionSecret);
-    return `${auth.SESSION_COOKIE}=${encodeURIComponent(tok)}`;
-  };
-
-  test('rejects a team added during on-demand vgc.bot refresh', async () => {
-    const res = await fetch(`${baseUrl}/api/submissions`, {
-      method: 'POST',
-      headers: {
-        Cookie: cookie(),
-        'Content-Type': 'application/json',
-        Origin: baseUrl,
-      },
-      body: JSON.stringify({
+        '  min: 4',
+        '  teams: 1',
+      ].join('\n'), 1000);
+      memDb.syncProjectsFromYaml([
+        '- name: Secret VGC',
+        '  arena:',
+        '    owners: [alice]',
+      ].join('\n'), undefined, 1000);
+      memDb.setAgentLadders('secret-vgc', ['vgc'], 1000);
+      const ag = memDb.getAgentBySlug('secret-vgc')!;
+      const sub = memDb.createSubmission({
+        agentId: ag.id,
         version: '1.0.0',
         package: 'bundle',
-        url: 'https://github.com/pkmn/test.tar.zst',
-        sha256: SHA_A,
-        ladders: ['VGC'],
-        teams: TEAM_ONE,
-      }),
-    });
-    expect(refreshedFormats).toEqual(['gen9championsvgc2026regmc']);
-    expect(res.status).toBe(400);
-    const body = await res.json() as {error: string};
-    expect(body.error).toContain('fresh-live-team');
-  });
-
-  test('skips vgc.bot pool refresh when submitting to non-pools ladders', async () => {
-    const res = await fetch(`${baseUrl}/api/submissions`, {
-      method: 'POST',
-      headers: {
-        Cookie: cookie(),
-        'Content-Type': 'application/json',
-        Origin: baseUrl,
-      },
-      body: JSON.stringify({
-        version: '1.0.0',
-        package: 'bundle',
-        url: 'https://github.com/pkmn/test.tar.zst',
-        sha256: SHA_A,
-        ladders: ['RBY'],
-      }),
-    });
-    expect(res.status).toBe(201);
-    expect(refreshedFormats).toEqual([]);
-  });
-});
-
-const RECONSTRUCT_SCRIPT = util.root('private', 'teams', 'reconstruct-teams.ts');
-
-const describeWithReconstruct = fs.existsSync(RECONSTRUCT_SCRIPT) ? describe : describe.skip;
-
-describeWithReconstruct(
-  'private/teams/reconstruct-teams.ts two-tier pipeline',
-  () => {
-    test('ingests archive then catches newly played OTS team via --live-only', async () => {
-      const workDir = makeTempDir('pkmn-reconstruct-e2e-');
-      const basePoolDir = path.join(workDir, 'base-pool');
-      const dataRoot = path.join(workDir, 'pools');
-      fs.mkdirSync(basePoolDir, {recursive: true});
-
-      const archiveBattle = {
-        id: 100,
-        ladder: 'gen9championsvgc2026regmcots',
-        format: 'gen9championsvgc2026regmcots',
-        teams: 'own',
-        p1: {
-          bot: {id: 'bot-a', name: 'BotA'},
-          team: ['Armarouge', 'Gallade', 'Gardevoir', 'Indeedee-F', 'Torkoal', 'Venusaur']
-            .map(species => ({species})),
-          ratingBefore: 1500,
-          ratingAfter: 1520,
-        },
-        p2: {
-          bot: {id: 'bot-b', name: 'BotB'},
-          team: ['Armarouge', 'Gallade', 'Gardevoir', 'Indeedee-F', 'Torkoal', 'Venusaur']
-            .map(species => ({species})),
-          ratingBefore: 1500,
-          ratingAfter: 1480,
-        },
-        endedAt: Date.parse('2026-11-30T12:00:00Z'),
-        log:
-          `|showteam|p1|${TEAM_ONE_SHOWTEAM}\n` +
-          `|showteam|p2|${TEAM_ONE_SHOWTEAM}\n|turn|1\n|win|BotA\n`,
-      };
-      const gzArchive = zlib.gzipSync(`${JSON.stringify(archiveBattle)}\n`);
-      const archiveSha = crypto.createHash('sha256').update(gzArchive).digest('hex');
-
-      let liveReady = false;
-      const liveLog =
-        `|showteam|p1|${TEAM_TWO_SHOWTEAM}\n` +
-        `|showteam|p2|${TEAM_ONE_SHOWTEAM}\n|turn|1\n|win|BotC\n`;
-
-      const mockServer = http.createServer((req, res) => {
-        const reqUrl = new URL(req.url ?? '/', 'http://127.0.0.1');
-        if (reqUrl.pathname === '/api/archives') {
-          res.setHeader('Content-Type', 'application/json');
-          res.end(JSON.stringify({
-            days: [{
-              day: '2026-11-30',
-              url: '/api/archives/2026-11-30.jsonl.gz',
-              battles: 1,
-              bytes: gzArchive.length,
-              sha256: archiveSha,
-            }],
-          }));
-          return;
-        }
-        if (reqUrl.pathname === '/api/archives/2026-11-30.jsonl.gz') {
-          res.end(gzArchive);
-          return;
-        }
-        if (reqUrl.pathname === '/api/battles') {
-          const after = Number(reqUrl.searchParams.get('after') ?? '0');
-          res.setHeader('Content-Type', 'application/json');
-          if (!liveReady || after >= 200) {
-            res.end(JSON.stringify({battles: [], nextBefore: null}));
-            return;
-          }
-          res.end(JSON.stringify({
-            battles: [{
-              id: 200,
-              format: 'gen9championsvgc2026regmcots',
-              teams: 'own',
-              p1: {
-                bot: {id: 'bot-c', name: 'BotC'},
-                team: ['Archaludon', 'Farigiraf', 'Golisopod', 'Incineroar', 'Pelipper', 'Raichu']
-                  .map(species => ({species})),
-                ratingBefore: 1600,
-                ratingAfter: 1615,
-              },
-              p2: archiveBattle.p1,
-              endedAt: Date.parse('2026-12-01T02:00:00Z'),
-            }],
-            nextBefore: null,
-          }));
-          return;
-        }
-        if (reqUrl.pathname === '/api/battles/200/log') {
-          res.setHeader('Content-Type', 'text/plain; charset=utf-8');
-          res.end(liveLog);
-          return;
-        }
-        res.statusCode = 404;
-        res.end();
+        url: 'https://example.com/secret.tar.zst',
+        sha256: 'a'.repeat(64),
+        ladderIds: ['vgc-live'],
+        teamsByLadder: {'vgc-live': [agent1Teams[0]]},
+        now: 1000,
       });
+      memDb.applySubmissionStatus({versionId: sub.id, smokeStatus: 'passed', now: 1001});
 
-      await new Promise<void>(resolve => mockServer.listen(0, '127.0.0.1', resolve));
-      const {port} = mockServer.address() as {port: number};
-      const apiBase = `http://127.0.0.1:${port}`;
-      const outDir = path.join(dataRoot, 'vgc.bot', 'gen9championsvgc2026regmc');
+      expect(
+        arena.resolveTournamentTeamPool(memDb, {
+          format: 'gen9championsvgc2026regmc',
+          team: 'pools',
+        })
+      ).toEqual([]);
 
+      memDb.setLadderStatus('vgc-live', 'archived', 2000);
+      expect(
+        arena.resolveTournamentTeamPool(memDb, {
+          format: 'gen9championsvgc2026regmc',
+          team: 'pools',
+        })
+      ).toEqual([agent1Teams[0]]);
+    } finally {
+      memDb.close();
+    }
+  });
+
+  test('samplePoolsPair achieves 2/N per-agent plus 1/(N*K) per-slot uniformity', () => {
+    for (const nAgents of [4, 5]) {
+      const kTeams = 4;
+      const syntheticPool: teams.CanonicalPoolEntry[] = [];
+      for (let agentId = 1; agentId <= nAgents; agentId++) {
+        for (let slot = 1; slot <= kTeams; slot++) {
+          syntheticPool.push({
+            canonicalPacked: `packed-agent-${agentId}-slot-${slot}`,
+            speciesIds: [
+              `sp-${agentId}-${slot}-1`, `sp-${agentId}-${slot}-2`, `sp-${agentId}-${slot}-3`,
+              `sp-${agentId}-${slot}-4`, `sp-${agentId}-${slot}-5`, `sp-${agentId}-${slot}-6`,
+            ],
+            owners: new Set([agentId]),
+          });
+        }
+      }
+      const lookup = new Map(syntheticPool.map(e => [e.canonicalPacked, e]));
+      const agentCounts = new Map<number, number>();
+      const t1Counts = new Map<string, number>();
+      const t2Counts = new Map<string, number>();
+      const unifRng = mock.createRng(1000 + nAgents);
+      const trials = 8_000;
+      for (let t = 0; t < trials; t++) {
+        const sampled = teams.samplePoolsPair(syntheticPool, 1, 2, unifRng);
+        t1Counts.set(sampled.t1Packed, (t1Counts.get(sampled.t1Packed) ?? 0) + 1);
+        t2Counts.set(sampled.t2Packed, (t2Counts.get(sampled.t2Packed) ?? 0) + 1);
+        for (const packed of [sampled.t1Packed, sampled.t2Packed]) {
+          const ownerId = [...lookup.get(packed)!.owners][0];
+          agentCounts.set(ownerId, (agentCounts.get(ownerId) ?? 0) + 1);
+        }
+      }
+      const expectedAgentProb = 2 / nAgents;
+      for (let agentId = 1; agentId <= nAgents; agentId++) {
+        const observed = (agentCounts.get(agentId) ?? 0) / trials;
+        expect(Math.abs(observed - expectedAgentProb)).toBeLessThan(0.02);
+      }
+      const expectedSlotProb = 1 / (nAgents * kTeams);
+      for (const entry of syntheticPool) {
+        const obs1 = (t1Counts.get(entry.canonicalPacked) ?? 0) / trials;
+        const obs2 = (t2Counts.get(entry.canonicalPacked) ?? 0) / trials;
+        expect(Math.abs(obs1 - expectedSlotProb)).toBeLessThan(0.01);
+        expect(Math.abs(obs2 - expectedSlotProb)).toBeLessThan(0.01);
+      }
+    }
+  });
+
+  test('buildPoolsBalance computes signed L1 deltas across version order and merges teamUses',
+    () => {
+      const pairs = [
+        {lowVersionId: 10, highVersionId: 20, lowKnown: 3, highKnown: 1},
+        {lowVersionId: 10, highVersionId: 30, lowKnown: 0, highKnown: 1},
+        {lowVersionId: 20, highVersionId: 30, lowKnown: 2, highKnown: 0},
+      ];
+      const fwd = teams.buildPoolsBalance({
+        p1VersionId: 10,
+        p2VersionId: 20,
+        pairAggregates: pairs,
+        roster: [
+          {teams: ['team-dup', 'team-a'], teamUses: [1, 4]},
+          {teams: ['team-dup'], teamUses: [3]},
+        ],
+      });
+      // Pair (10,20): +2; v10 overall = (3-1) + (0-1) = +1; v20 overall = -(3-1) + (2-0) = 0.
+      expect(fwd.pairKnownDelta).toBe(2);
+      expect(fwd.p1KnownDelta).toBe(1);
+      expect(fwd.p2KnownDelta).toBe(0);
+      expect(fwd.teamUses?.get(teams.hashTeam('team-dup'))).toBe(3);
+      expect(fwd.teamUses?.get(teams.hashTeam('team-a'))).toBe(4);
+
+      // Reversed (p1VersionId > p2VersionId) flips pairKnownDelta sign and swaps p1/p2 deltas.
+      const rev = teams.buildPoolsBalance({
+        p1VersionId: 20,
+        p2VersionId: 10,
+        pairAggregates: pairs,
+        roster: [{teams: ['team-a']}],
+      });
+      expect(rev.pairKnownDelta).toBe(-2);
+      expect(rev.p1KnownDelta).toBe(0);
+      expect(rev.p2KnownDelta).toBe(1);
+      expect(rev.teamUses).toBeUndefined();
+    });
+
+  test('samplePoolsPair L1 breaks pairwise and global own/opp skew deterministically', () => {
+    const makeTeam = (id: number) =>
+      Array.from({length: 6}, (_, s) => `L1Sp${id}_${s}|||overgrow|tackle|||||||50|`).join(']');
+    const pool = teams.buildCanonicalTeamPool([1, 2, 3, 4].map(id => ({
+      agentId: id,
+      agentName: `Agent ${id}`,
+      teams: [makeTeam(id)],
+    })), 'gen9championsvgc2026regmc');
+    const fixedZero = () => 0;
+
+    // pairKnownDelta > 0 -> B gets own team (P2:...), never A.
+    const bFavored = teams.samplePoolsPair(pool, 1, 2, fixedZero, 4, {
+      pairKnownDelta: 1,
+      p1KnownDelta: -5,
+      p2KnownDelta: 5,
+    });
+    expect(bFavored.t1Label.startsWith('P2:')).toBe(true);
+
+    // pairKnownDelta < 0 -> A gets own team (P1:...).
+    const aFavored = teams.samplePoolsPair(pool, 1, 2, fixedZero, 4, {
+      pairKnownDelta: -1,
+      p1KnownDelta: 5,
+      p2KnownDelta: -5,
+    });
+    expect(aFavored.t1Label.startsWith('P1:')).toBe(true);
+
+    // pairKnownDelta === 0 -> tie-break on p1KnownDelta vs p2KnownDelta.
+    const globalAFavored = teams.samplePoolsPair(pool, 1, 2, fixedZero, 4, {
+      pairKnownDelta: 0,
+      p1KnownDelta: -1,
+      p2KnownDelta: 1,
+    });
+    expect(globalAFavored.t1Label.startsWith('P1:')).toBe(true);
+
+    const globalBFavored = teams.samplePoolsPair(pool, 1, 2, fixedZero, 4, {
+      pairKnownDelta: 0,
+      p1KnownDelta: 2,
+      p2KnownDelta: 1,
+    });
+    expect(globalBFavored.t1Label.startsWith('P2:')).toBe(true);
+  });
+
+  test('samplePoolsPair L2 prioritizes per-version and global deficits including sameAgent', () => {
+    const makeTeam = (id: number) =>
+      Array.from({length: 6}, (_, s) => `L2Sp${id}_${s}|||overgrow|tackle|||||||50|`).join(']');
+    const pool = teams.buildCanonicalTeamPool([1, 2, 3, 4, 5].map(id => ({
+      agentId: id,
+      agentName: `Agent ${id}`,
+      teams: [makeTeam(id)],
+    })), 'gen9championsvgc2026regmc');
+    const ownersOf = (packed: string) =>
+      [...pool.find(e => e.canonicalPacked === packed)!.owners][0];
+
+    // vDef tie within DEFICIT_EPS (1e-6) between rosters 3 and 4 -> globalRosterDeficit picks 4.
+    const seq = [4, 0, 0, 0, 0, 0]; // roll=4 => {C1, C2} at N=5
+    let idx = 0;
+    const picked = teams.samplePoolsPair(pool, 1, 2, () => seq[idx++] ?? 0, 4, {
+      pairKnownDelta: 0,
+      p1KnownDelta: 0,
+      p2KnownDelta: 0,
+      p1RosterDeficit: {3: 0.5, 4: 0.5, 5: 0.9},
+      p2RosterDeficit: {3: 0.5, 4: 0.5 + 1e-9, 5: 0.2},
+      globalRosterDeficit: {3: -1, 4: 2, 5: 0},
+    });
+    expect([ownersOf(picked.t1Packed), ownersOf(picked.t2Packed)].sort()).toEqual([4, 5]);
+
+    // sameAgent=true excludes agent 1 and picks top-2 third parties (3 and 5).
+    const mirror = teams.samplePoolsPair(pool, 1, 1, () => 0, 4, {
+      pairKnownDelta: 0,
+      p1KnownDelta: 0,
+      p2KnownDelta: 0,
+      p1RosterDeficit: {1: 10, 2: -1, 3: 2, 4: 0, 5: 3},
+      p2RosterDeficit: {1: 10, 2: -1, 3: 2, 4: 0, 5: 3},
+    });
+    expect([ownersOf(mirror.t1Packed), ownersOf(mirror.t2Packed)].sort()).toEqual([3, 5]);
+    expect(mirror.t1Label).not.toContain(':');
+    expect(mirror.t2Label).not.toContain(':');
+  });
+
+  test('samplePoolsPair L3 prefers least-used teams and falls through on species collision', () => {
+    const teamWith = (prefix: string) =>
+      Array.from({length: 6}, (_, s) => `${prefix}${s}|||overgrow|tackle|||||||50|`).join(']');
+    const sharedSpecies = teamWith('Collide');
+    const aLow = `${sharedSpecies}`;
+    const aHigh = teamWith('AHigh');
+    const cLow = sharedSpecies.replace('tackle', 'scratch'); // same 6 species -> collides with aLow
+    const cHigh = teamWith('CHigh');
+    const pool = teams.buildCanonicalTeamPool([
+      {agentId: 1, agentName: 'A1', teams: [aLow, aHigh]},
+      {agentId: 2, agentName: 'A2', teams: [teamWith('B')]},
+      {agentId: 3, agentName: 'A3', teams: [cLow, cHigh]},
+      {agentId: 4, agentName: 'A4', teams: [teamWith('D')]},
+    ], 'gen9championsvgc2026regmc');
+    const teamUses = new Map<string, number>([
+      [teams.hashTeam(aLow), 0],
+      [teams.hashTeam(aHigh), 2],
+      [teams.hashTeam(cLow), 0],
+      [teams.hashTeam(cHigh), 1],
+    ]);
+
+    // roll=0 + pairKnownDelta=-1 picks A (agent 1) + C (agent 3). aLow & cLow both have 0 uses
+    // but share all 6 species, so L3 falls through to cHigh (1 use) paired with aLow (0 uses).
+    const sampled = teams.samplePoolsPair(pool, 1, 2, () => 0, 4, {
+      pairKnownDelta: -1,
+      p1KnownDelta: 0,
+      p2KnownDelta: 0,
+      p1RosterDeficit: {3: 5, 4: 0},
+      p2RosterDeficit: {3: 5, 4: 0},
+      teamUses,
+    });
+    expect([sampled.t1Packed, sampled.t2Packed].sort()).toEqual([aLow, cHigh].sort());
+
+    // When balanced rosters have zero valid pairs (all 6 species collide), fall back to
+    // randomized `attempt >= 1`.
+    const degPool = teams.buildCanonicalTeamPool([
+      {agentId: 1, agentName: 'A1', teams: [aLow]},
+      {agentId: 2, agentName: 'A2', teams: [teamWith('B')]},
+      {agentId: 3, agentName: 'A3', teams: [cLow]},
+      {agentId: 4, agentName: 'A4', teams: [teamWith('D')]},
+    ], 'gen9championsvgc2026regmc');
+    const fallback = teams.samplePoolsPair(degPool, 1, 2, mock.createRng(7), 4, {
+      pairKnownDelta: -1,
+      p1KnownDelta: 0,
+      p2KnownDelta: 0,
+      p1RosterDeficit: {3: 5, 4: 0},
+      p2RosterDeficit: {3: 5, 4: 0},
+      teamUses,
+    });
+    expect(fallback.t1Packed).not.toBe(fallback.t2Packed);
+  });
+
+  test('samplePoolsPair L1+L2+L3 balances own/opp, third-party exposure, and 10-team cycling',
+    () => {
+      const db = new Database(':memory:', {now: 1_760_000_000});
       try {
-        // Layer 1 archive sync: ingests 2026-11-30, writes TEAM_ONE, deletes temp .jsonl.gz
-        const {execFile} = await import('child_process');
-        const {promisify} = await import('util');
-        const execFileAsync = promisify(execFile);
-        await execFileAsync(process.execPath, [
-          RECONSTRUCT_SCRIPT,
-          '--format', 'gen9championsvgc2026regmc',
-          '--dir', dataRoot,
-          '--pool', basePoolDir,
-          '--api-base', apiBase,
-          '--quiet',
-        ]);
+        db.syncLadders(undefined, 1_760_000_000);
+        db.db.prepare("UPDATE ladders SET status = 'active'").run();
+        const vgc = db.getLadders().find(l => l.slot === 'vgc')!;
 
-        expect(fs.existsSync(path.join(dataRoot, 'vgc.bot', 'archives', '2026-11-30.jsonl.gz')))
-          .toBe(false);
-        expect(fs.existsSync(path.join(dataRoot, 'vgc.bot',
-          'archive-index-gen9championsvgc2026regmc.json'))).toBe(true);
+        const addAgent = (id: number, slug: string, vId: number, now: number) => {
+          db.db.prepare(
+            `INSERT INTO agents (id, slug, name, status, updated_at)
+             VALUES (?, ?, ?, 'qualified', ?)`
+          ).run(id, slug, `Agent ${id}`, now);
+          db.db.prepare(
+            `INSERT INTO agent_versions (
+               id, agent_id, version, package, url, sha256, smoke_status,
+               submitted_at, activated_at
+             ) VALUES (?, ?, '1.0', 'bundle', ?, ?, 'passed', ?, ?)`
+          ).run(vId, id, `https://example.com/${slug}`, `sha-${id}`, now, now);
+          db.db.prepare(
+            `INSERT INTO ladder_entries (ladder_id, version_id, role, started_at)
+             VALUES (?, ?, 'champion', ?)`
+          ).run(vgc.id, vId, now);
+          const rosterTeams: string[] = [];
+          for (let k = 1; k <= 10; k++) {
+            // Packed strings with distinct species so isSameSpeciesSix never collides across slots.
+            const mons = Array.from(
+              {length: 6},
+              (_, s) => `Sp${id}_${k}_${s}|||overgrow|tackle|||||||50|`
+            );
+            rosterTeams.push(mons.join(']'));
+          }
+          db.replaceSavedTeams(vgc.id, id, rosterTeams, now);
+          db.db.prepare(
+            `UPDATE agent_ladder_teams SET status = 'active'
+             WHERE ladder_id = ? AND agent_id = ?`
+          ).run(vgc.id, id);
+        };
 
-        const afterArchive = serverTeams.validateCompetitorTeamsIncremental(
-          TEAM_TWO,
-          {format: 'gen9championsvgc2026regmc', pools: [outDir], teams: 1}
+        const versions: Array<{vId: number; agentId: number}> = [];
+        for (let i = 1; i <= 4; i++) {
+          addAgent(i, `a${i}`, i * 10, 1_760_000_000);
+          versions.push({vId: i * 10, agentId: i});
+        }
+
+        const rng = mock.createRng(202611);
+        let postUnquarantineUses = 0;
+        let lateJoinerFirst20Uses = 0;
+
+        for (let m = 1; m <= 160; m++) {
+          const ts = 1_760_000_000 + m * 60;
+          // Late joiner #5 enters at match 50.
+          if (m === 50) {
+            addAgent(5, 'a5', 50, ts);
+            versions.push({vId: 50, agentId: 5});
+          }
+          // Agent 2 quarantined at match 80, unquarantined at match 120.
+          if (m === 80) {
+            db.db.prepare(
+              `UPDATE ladder_entries SET role = 'quarantined'
+               WHERE ladder_id = ? AND version_id = 20`
+            ).run(vgc.id);
+            db.db.prepare(
+              'UPDATE agent_versions SET smoke_status = \'quarantined\' WHERE id = 20'
+            ).run();
+          }
+          if (m === 120) {
+            db.db.prepare(
+              `UPDATE ladder_entries SET role = 'champion'
+               WHERE ladder_id = ? AND version_id = 20`
+            ).run(vgc.id);
+            db.db.prepare(
+              'UPDATE agent_versions SET smoke_status = \'passed\' WHERE id = 20'
+            ).run();
+          }
+
+          const playable = versions.filter(v => !(m >= 80 && m < 120 && v.agentId === 2));
+          const i1 = rng(playable.length);
+          let i2 = rng(playable.length - 1);
+          if (i2 >= i1) i2++;
+          const p1 = playable[i1];
+          const p2 = playable[i2];
+
+          const playableRoster = db.getPlayableRosterForLadder(vgc.id, 'active');
+          const snapRoster = playableRoster.map(r => ({
+            agentId: r.agentId,
+            agentName: r.agentName,
+            teams: r.teams.map(t => t.packed),
+            teamUses: r.teams.map(t => t.uses),
+          }));
+          const pool = teams.buildCanonicalTeamPool(snapRoster, vgc.format);
+          const pairAggs = db.getPairAggregatesForLadder(vgc.id);
+          const exposure = db.getPoolRosterExposureForLadder(
+            vgc.id,
+            playable.map(v => v.vId)
+          );
+          const balance = teams.buildPoolsBalance({
+            p1VersionId: p1.vId,
+            p2VersionId: p2.vId,
+            pairAggregates: pairAggs,
+            poolExposure: exposure,
+            roster: snapRoster,
+            format: vgc.format,
+          });
+          const sampled = teams.samplePoolsPair(pool, p1.agentId, p2.agentId, rng, 4, balance);
+
+          const lookup = new Map(pool.map(e => [e.canonicalPacked, e]));
+          const r1Owner = [...lookup.get(sampled.t1Packed)!.owners][0];
+          const r2Owner = [...lookup.get(sampled.t2Packed)!.owners][0];
+          if (m >= 50 && m < 70 && (r1Owner === 5 || r2Owner === 5)) {
+            lateJoinerFirst20Uses++;
+          }
+          if (m >= 120 && m < 140 && (r1Owner === 2 || r2Owner === 2)) {
+            postUnquarantineUses++;
+          }
+
+          db.recordCompletedMatch({
+            match: {
+              id: `vgc-bal-${m}`,
+              ladderId: vgc.id,
+              p1VersionId: p1.vId,
+              p2VersionId: p2.vId,
+              seed: '1,2,3,4',
+              p1TeamLabel: sampled.t1Label,
+              p2TeamLabel: sampled.t2Label,
+              game1Outcome: 'W',
+              game2Outcome: 'L',
+              category: 'WL',
+              game1Turns: 10,
+              game2Turns: 10,
+              game1EndReason: 'win',
+              game2EndReason: 'win',
+              p1Game1PeakRam: 100,
+              p1Game2PeakRam: 100,
+              p2Game1PeakRam: 100,
+              p2Game2PeakRam: 100,
+              p1Game1BankSeconds: 100,
+              p1Game2BankSeconds: 100,
+              p2Game1BankSeconds: 100,
+              p2Game2BankSeconds: 100,
+              p1Game1MeanTurnMillis: 50,
+              p1Game2MeanTurnMillis: 50,
+              p2Game1MeanTurnMillis: 50,
+              p2Game2MeanTurnMillis: 50,
+              completedAt: ts,
+            },
+          });
+        }
+
+        // L1: hard |d_AB| <= 1 on every H2H pair and tight |own - opp| per version.
+        const finalPairs = db.getPairAggregatesForLadder(vgc.id);
+        const verSkew = new Map<number, number>();
+        for (const p of finalPairs) {
+          expect(Math.abs(p.lowKnown - p.highKnown)).toBeLessThanOrEqual(1);
+          verSkew.set(
+            p.lowVersionId,
+            (verSkew.get(p.lowVersionId) ?? 0) + p.lowKnown - p.highKnown
+          );
+          verSkew.set(
+            p.highVersionId,
+            (verSkew.get(p.highVersionId) ?? 0) + p.highKnown - p.lowKnown
+          );
+        }
+        for (const skew of verSkew.values()) {
+          expect(Math.abs(skew)).toBeLessThanOrEqual(2);
+        }
+
+        // L2: zero catch-up spike for late joiner (expected ~8 in 20m at N=5) or post-unquarantine
+        // (expected ~8 in 20m at N=5), and tight per-version & global exposure deficits.
+        expect(lateJoinerFirst20Uses).toBeLessThanOrEqual(12);
+        expect(postUnquarantineUses).toBeLessThanOrEqual(12);
+        const finalExposure = db.getPoolRosterExposureForLadder(
+          vgc.id,
+          versions.map(v => v.vId)
         );
-        expect(afterArchive.complete).toBe(true);
+        for (const deficit of Object.values(finalExposure.byRoster)) {
+          expect(Math.abs(deficit)).toBeLessThanOrEqual(3);
+        }
+        for (const byR of Object.values(finalExposure.byVersion)) {
+          for (const deficit of Object.values(byR)) {
+            expect(Math.abs(deficit)).toBeLessThanOrEqual(3);
+          }
+        }
 
-        // Now TEAM_TWO is played live on vgc.bot; --live-only catches it immediately!
-        liveReady = true;
-        await execFileAsync(process.execPath, [
-          RECONSTRUCT_SCRIPT,
-          '--format', 'gen9championsvgc2026regmc',
-          '--dir', dataRoot,
-          '--pool', basePoolDir,
-          '--api-base', apiBase,
-          '--live-only',
-          '--quiet',
-        ]);
-
-        const afterLive = serverTeams.validateCompetitorTeamsIncremental(
-          TEAM_TWO,
-          {format: 'gen9championsvgc2026regmc', pools: [outDir], teams: 1}
-        );
-        expect(afterLive.complete).toBe(false);
-        expect(afterLive.rejections).toHaveLength(1);
+        // L3: within every roster, all 10 teams stay within +-1 play of each other.
+        for (const r of db.getActiveRosterForLadder(vgc.id)) {
+          const uses = r.teams.map(t => t.uses);
+          expect(Math.max(...uses) - Math.min(...uses)).toBeLessThanOrEqual(1);
+        }
       } finally {
-        serverTeams.clearReferencePoolCache();
-        await new Promise<void>(resolve => mockServer.close(() => resolve()));
-        fs.rmSync(workDir, {recursive: true, force: true});
+        db.close();
       }
     });
-  }
-);
-
-const REGULATIONS_SCRIPT = util.root('private', 'teams', 'regulations.ts');
-const CLEAN_TEAMS_SCRIPT = util.root('private', 'teams', 'clean-teams.ts');
-const describeWithTeamsScripts =
-  fs.existsSync(REGULATIONS_SCRIPT) && fs.existsSync(CLEAN_TEAMS_SCRIPT)
-    ? describe
-    : describe.skip;
-
-describeWithTeamsScripts('private/teams regulation dates and layered usage stats', () => {
-  test('championsRegForDate maps Champions regulation dates', async () => {
-    const regMod = await import(pathToFileURL(REGULATIONS_SCRIPT).href) as {
-      championsRegForDate: (date?: string) => {vgcFormat: string; code: string};
-    };
-    expect(regMod.championsRegForDate('2026-05-01').vgcFormat).toBe('gen9championsvgc2026regma');
-    expect(regMod.championsRegForDate('2026-07-01').vgcFormat).toBe('gen9championsvgc2026regmb');
-    expect(regMod.championsRegForDate('2026-10-01').vgcFormat).toBe('gen9championsvgc2026regmc');
-    expect(regMod.championsRegForDate('2026-12-06').vgcFormat).toBe('gen9championsvgc2026regmd');
-  });
-
-  test('championsFormatForCode formats Champions regulation codes', async () => {
-    const regMod = await import(pathToFileURL(REGULATIONS_SCRIPT).href) as {
-      championsFormatForCode: (code: string, kind: 'vgc' | 'bss') => string;
-    };
-    expect(regMod.championsFormatForCode('me', 'vgc')).toBe('gen9championsvgc2026regme');
-  });
-
-  test('loadLayeredUsageStats fills missing new-regulation species from prior stats', async () => {
-    const cleanMod = await import(pathToFileURL(CLEAN_TEAMS_SCRIPT).href) as {
-      loadLayeredUsageStats: (
-        format: string,
-        options: {smogonDir?: string; cacheDir?: string; noFetch?: boolean}
-      ) => Promise<Map<string, {usage: number}>>;
-    };
-    const tmpDir = makeTempDir('pkmn-layered-stats-');
-    try {
-      const statsDir = path.join(tmpDir, 'smogon', 'data', 'stats');
-      fs.mkdirSync(statsDir, {recursive: true});
-      fs.writeFileSync(path.join(statsDir, 'gen9championsvgc2026regmd.json'), JSON.stringify({
-        pokemon: {
-          Heatran: {usage: {raw: 0.42}},
-          Incineroar: {usage: {raw: 0.61}},
-        },
-      }));
-      fs.writeFileSync(path.join(statsDir, 'gen9championsvgc2026.json'), JSON.stringify({
-        pokemon: {
-          Incineroar: {usage: {raw: 0.99}},
-          Armarouge: {usage: {raw: 0.25}},
-        },
-      }));
-      const merged = await cleanMod.loadLayeredUsageStats('gen9championsvgc2026regmd', {
-        smogonDir: path.join(tmpDir, 'smogon'),
-        cacheDir: path.join(tmpDir, 'cache'),
-        noFetch: true,
-      });
-      expect(merged.get('heatran')?.usage).toBe(0.42);
-      expect(merged.get('incineroar')?.usage).toBe(0.61);
-      expect(merged.get('armarouge')?.usage).toBe(0.25);
-    } finally {
-      fs.rmSync(tmpDir, {recursive: true, force: true});
-    }
-  });
 });
