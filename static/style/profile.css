@@ -144,6 +144,10 @@ header h1 svg {
   margin-top: 1.25rem;
 }
 
+.profile-career-grid.hide {
+  display: none;
+}
+
 .profile-career-grid.two-col {
   grid-template-columns: 1fr 1fr;
 }
