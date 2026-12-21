@@ -12,6 +12,7 @@ import favicons from 'favicons';
 import * as site from 'site';
 
 import {ALL_SLOTS, DB_PATH, Database, parseArenaProjects} from '../db';
+import {bundleClient} from '../server/bundle';
 import * as viewer from '../server/viewer';
 
 import * as glossary from './glossary';
@@ -20,7 +21,6 @@ import {ARENA_RESTART_BANNER_TEXT} from './ui/format';
 import {
   Html,
   applySvgColorScheme,
-  copyFileAtomic,
   escapeHtml,
   hasSvgColorScheme,
   raw,
@@ -33,286 +33,10 @@ export {ARENA_RESTART_BANNER_TEXT};
 
 const fs = site.fs;
 
-// `site.fs` stages temp files in `${process.cwd()}/build/.tmp-*` before `fs.renameSync`ing into
-// `public/`. Under systemd `ReadWritePaths=/var/lib/pkmn -/home/pkmn/ai/public`, those paths live
-// on separate Linux VFS bind mounts (`EXDEV` on `rename`). Staging adjacent to the target file
-// keeps every atomic rename on the destination mount.
-(fs as {write: typeof fs.write; copy: typeof fs.copy}).write = (file, data) => {
-  const content = typeof data === 'string' || Buffer.isBuffer(data)
-    ? data
-    : Buffer.from(data.buffer, data.byteOffset, data.byteLength);
-  writeFileAtomic(file, content);
-};
-(fs as {write: typeof fs.write; copy: typeof fs.copy}).copy = (src, dst) => {
-  copyFileAtomic(src, dst);
-};
-
 const PUBLIC = root('public');
 const STATIC = root('static');
 const IS_PRODUCTION =
   process.env.NODE_ENV === 'production' || nodeFs.existsSync('/var/lib/pkmn');
-const GTAG_RE = new RegExp(
-  '\\s*<script async src="https://www\\.googletagmanager\\.com/gtag/js\\?id=[^"]*"></script>' +
-  "\\s*<script>[\\s\\S]*?gtag\\('config',\\s*'[^']*'\\);\\s*</script>"
-);
-
-// Applied in `<head>` before first paint so a saved `localStorage` theme choice never flashes the
-// OS default. Defaults to `'system'` (tracking `prefers-color-scheme`) when unset or unavailable.
-export const EARLY_THEME_SCRIPT =
-  '(function(){try{' +
-  "var t=localStorage.getItem('theme');" +
-  "var m=t==='light'||t==='dark'?t:'system';" +
-  "var d=m==='dark'||(m==='system'&&window.matchMedia('(prefers-color-scheme: dark)').matches);" +
-  "document.documentElement.setAttribute('data-theme',d?'dark':'light');" +
-  "document.documentElement.setAttribute('data-theme-mode',m);" +
-  '}catch(e){}})();';
-
-// `site`'s `layout.html` registers `pref.addEventListener('change', e => setTheme(...))` in its
-// outer `<script>` block without defining `setTheme`, expecting each page's `{{{ script }}}`
-// payload to supply it. Injecting `SET_THEME` inside `Renderer.render` wires up manual
-// switching (persisted in `localStorage`, starting opposite the current OS theme so the first
-// click always produces a visible change), live OS updates when in `system` mode, cross-tab sync,
-// battle viewer iframe theme updates, and SSR account avatar error fallback across every page in
-// one place.
-export const SET_THEME = [
-  "var THEME_KEY='theme';",
-  "var THEME_LABELS={system:'Theme: System',light:'Theme: Light',dark:'Theme: Dark'};",
-  'var readThemeMode=function(){try{var v=localStorage.getItem(THEME_KEY);',
-  "return v==='light'||v==='dark'?v:'system';}catch(e){return 'system';}};",
-  'var applyThemeMode=function(mode){',
-  "var m=mode==='light'||mode==='dark'?mode:'system';",
-  "var dark=m==='dark'||(m==='system'&&pref.matches);",
-  "document.documentElement.setAttribute('data-theme',dark?'dark':'light');",
-  "document.documentElement.setAttribute('data-theme-mode',m);",
-  "var btn=document.getElementById('theme-toggle');",
-  'if(btn){var lbl=THEME_LABELS[m];',
-  "btn.setAttribute('title',lbl);btn.setAttribute('aria-label',lbl);}",
-  "var frames=document.querySelectorAll('iframe.viewer-frame');",
-  'for(var i=0;i<frames.length;i++){',
-  "if(frames[i].contentWindow)frames[i].contentWindow.postMessage({type:'theme',dark:dark},'*');",
-  '}',
-  '};',
-  "var setTheme=function(){if(readThemeMode()==='system')applyThemeMode('system');};",
-  'applyThemeMode(readThemeMode());',
-  '(function(){',
-  "var btn=document.getElementById('theme-toggle');",
-  "if(btn){btn.addEventListener('click',function(){",
-  'var cur=readThemeMode();',
-  "var order=pref.matches?['system','light','dark']:['system','dark','light'];",
-  'var next=order[(order.indexOf(cur)+1)%order.length];',
-  "try{if(next==='system')localStorage.removeItem(THEME_KEY);",
-  'else localStorage.setItem(THEME_KEY,next);}catch(e){}',
-  'applyThemeMode(next);',
-  '});}',
-  "window.addEventListener('storage',function(ev){",
-  'if(ev.key===THEME_KEY||ev.key===null)applyThemeMode(readThemeMode());',
-  '});',
-  "var img=document.querySelector('#account-link img');",
-  'if(img){',
-  'var onErr=function(){',
-  'if(img.parentNode)img.parentNode.removeChild(img);',
-  "var a=document.getElementById('account-link');",
-  "if(a)a.classList.remove('has-avatar');",
-  '};',
-  "img.addEventListener('error',onErr);",
-  'if(img.complete&&img.naturalWidth===0)onErr();',
-  '}',
-  "var menu=document.getElementById('site-menu');",
-  'if(menu){',
-  "document.addEventListener('click',function(ev){",
-  'if(menu.open&&!menu.contains(ev.target))menu.open=false;',
-  '});',
-  "document.addEventListener('keydown',function(ev){",
-  "if(ev.key==='Escape'&&menu.open){",
-  'menu.open=false;',
-  "var sum=menu.querySelector('summary');",
-  'if(sum)sum.focus();',
-  '}',
-  '});',
-  '}',
-  '})();',
-].join('');
-
-// Converts SSR UTC `<time data-epoch>` elements and `[data-title-tmpl][data-title-epochs]`
-// tooltips into the viewer's local timezone immediately after `<body>`, and exposes `pkmnTime`
-// for dynamic client-rendered rows and API messages. Written in ES5 for `html-minifier`/UglifyJS.
-export const LOCALIZE_TIME = [
-  'var pkmnTime=(function(){',
-  "var pad=function(n){return n<10?'0'+n:String(n);};",
-  "var ymd=function(d){return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());};",
-  'var tzFmt=null;',
-  'try{if(typeof Intl!=="undefined"&&Intl.DateTimeFormat)',
-  "tzFmt=new Intl.DateTimeFormat(undefined,{timeZoneName:'short'});}catch(e){}",
-  'var tzOf=function(d){if(!tzFmt)return "";try{',
-  'var ps=tzFmt.formatToParts(d);',
-  "for(var i=0;i<ps.length;i++)if(ps[i].type==='timeZoneName')return ps[i].value;",
-  "}catch(e){}return '';};",
-  'var date=function(s){return ymd(new Date(s*1000));};',
-  'var dateTime=function(s){var d=new Date(s*1000);var z=tzOf(d);',
-  "return ymd(d)+' '+pad(d.getHours())+':'+pad(d.getMinutes())+(z?' '+z:'');};",
-  'var timestamp=function(s){var d=new Date(s*1000);var z=tzOf(d);',
-  "return ymd(d)+' '+pad(d.getHours())+':'+pad(d.getMinutes())+':'+pad(d.getSeconds())",
-  "+(z?' '+z:'');};",
-  'var fmtBy=function(s,f){',
-  "return f==='date'?date(s):f==='datetime'?dateTime(s):timestamp(s);};",
-  'var text=function(str){if(!str)return str;',
-  'return String(str).replace(',
-  '/\\b(\\d{4})-(\\d{2})-(\\d{2}) (\\d{2}):(\\d{2})(?::(\\d{2}))? UTC\\b/g,',
-  'function(_,y,mo,da,h,mi,sc){',
-  'var s=Math.floor(Date.UTC(',
-  'Number(y),Number(mo)-1,Number(da),Number(h),Number(mi),sc?Number(sc):0)/1000);',
-  'return sc?timestamp(s):dateTime(s);});};',
-  "var applyTime=function(el){var raw=el.getAttribute('data-epoch');",
-  'if(!raw)return;var s=Number(raw);',
-  "if(isFinite(s))el.textContent=fmtBy(s,el.getAttribute('data-fmt'));};",
-  'var applyTitle=function(el){',
-  "var tmpl=el.getAttribute('data-title-tmpl');",
-  "var raw=el.getAttribute('data-title-epochs');",
-  'if(!tmpl||!raw)return;',
-  "var eps=raw.split(',');",
-  'el.title=tmpl.replace(/\\{(\\d+)(?::(date|datetime))?\\}/g,function(_,i,f){',
-  "var r=eps[Number(i)];var s=r?Number(r):NaN;return isFinite(s)?fmtBy(s,f):'';});};",
-  'var localize=function(root){var sc=root||document;',
-  "if(sc!==document&&sc.getAttribute){if(sc.tagName==='TIME'&&sc.hasAttribute('data-epoch'))",
-  'applyTime(sc);',
-  "if(sc.hasAttribute('data-title-tmpl'))applyTitle(sc);}",
-  "var ts=sc.querySelectorAll('time[data-epoch]');for(var i=0;i<ts.length;i++)applyTime(ts[i]);",
-  "var tt=sc.querySelectorAll('[data-title-tmpl][data-title-epochs]');",
-  'for(var j=0;j<tt.length;j++)applyTitle(tt[j]);};',
-  'return {date:date,dateTime:dateTime,timestamp:timestamp,text:text,localize:localize};',
-  '})();',
-  'window.pkmnTime=pkmnTime;',
-  'pkmnTime.localize(document);',
-].join('');
-
-// Touch-only anchored popover for native `title` attributes (which mobile browsers never surface).
-// Leaves desktop mouse hover 100% native, never hijacks links/buttons/controls (including
-// `.hp-orbs`, whose tap already toggles inline HP %), and lets sortable headers run their sort
-// alongside showing the tooltip.
-export const TOUCH_TOOLTIPS = [
-  '(function(){',
-  'if(window.__pkmnTouchTip)return;',
-  'window.__pkmnTouchTip=1;',
-  "var lastPtr='';",
-  'var tip=null;',
-  'var textEl=null;',
-  'var arrow=null;',
-  'var activeEl=null;',
-  "var activeText='';",
-  'var open=false;',
-  'var tapX=0;',
-  "var INTERACTIVE='a,button,summary,input,select,textarea,label,iframe,.hp-orbs';",
-  "var CUSTOM_TIP='.tp-bar,.sc-dot,.ai-chart-plot';",
-  'var ensureTip=function(){',
-  'if(tip)return;',
-  "tip=document.createElement('div');",
-  "tip.id='pkmn-tooltip';",
-  "tip.className='pkmn-tooltip hide';",
-  "tip.setAttribute('role','tooltip');",
-  "textEl=document.createElement('div');",
-  "textEl.className='pkmn-tooltip-text';",
-  "arrow=document.createElement('span');",
-  "arrow.className='pkmn-tooltip-arrow';",
-  "arrow.setAttribute('aria-hidden','true');",
-  'tip.appendChild(textEl);',
-  'tip.appendChild(arrow);',
-  'document.body.appendChild(tip);',
-  '};',
-  'var hide=function(){',
-  'if(activeEl){',
-  "activeEl.removeAttribute('data-tip-active');",
-  'activeEl=null;',
-  '}',
-  "activeText='';",
-  "if(tip)tip.classList.add('hide');",
-  'open=false;',
-  '};',
-  'var place=function(){',
-  'if(!open||!tip)return;',
-  'if(!activeEl||!activeEl.isConnected){hide();return;}',
-  'var r=activeEl.getBoundingClientRect();',
-  'if(r.width===0&&r.height===0){hide();return;}',
-  "tip.style.left='0px';",
-  "tip.style.top='0px';",
-  'var pr=tip.getBoundingClientRect();',
-  'var vw=window.innerWidth;',
-  'var vh=window.innerHeight;',
-  'var pad=8;',
-  'var gap=9;',
-  'var ax=r.width>160&&tapX>0',
-  '?Math.max(r.left+pad,Math.min(r.right-pad,tapX))',
-  ':r.left+r.width/2;',
-  'var left=Math.max(pad,Math.min(vw-pr.width-pad,ax-pr.width/2));',
-  "var bar=document.getElementById('topbar');",
-  'var minTop=bar?Math.max(pad,bar.getBoundingClientRect().bottom+4):pad;',
-  'var top=r.top-pr.height-gap;',
-  "var side='top';",
-  "if(top<minTop){top=r.bottom+gap;side='bottom';}",
-  'if(top+pr.height>vh-pad){top=Math.max(minTop,vh-pr.height-pad);}',
-  "tip.setAttribute('data-side',side);",
-  "tip.style.left=Math.round(left)+'px';",
-  "tip.style.top=Math.round(top)+'px';",
-  'var arrowX=Math.max(10,Math.min(pr.width-18,ax-left-4));',
-  "arrow.style.left=Math.round(arrowX)+'px';",
-  '};',
-  'var findTip=function(node){',
-  'var cur=node;',
-  'while(cur&&cur.nodeType===1&&cur!==document.documentElement){',
-  "var t=cur.getAttribute&&cur.getAttribute('title');",
-  'if(t&&t.trim())return {el:cur,text:t.trim()};',
-  "if(cur.namespaceURI==='http://www.w3.org/2000/svg'){",
-  'for(var c=cur.firstChild;c;c=c.nextSibling){',
-  "if(c.nodeType===1&&c.tagName&&c.tagName.toLowerCase()==='title'",
-  '&&c.textContent&&c.textContent.trim()){',
-  'return {el:cur,text:c.textContent.trim()};',
-  '}',
-  '}',
-  '}',
-  'cur=cur.parentElement||cur.parentNode;',
-  '}',
-  'return null;',
-  '};',
-  "document.addEventListener('pointerdown',function(ev){",
-  "lastPtr=ev.pointerType||'';",
-  'if(open){',
-  'var t=ev.target;',
-  'if(t&&t.nodeType===3)t=t.parentElement;',
-  'if(t&&t.closest&&(t.closest(CUSTOM_TIP)||t.closest(INTERACTIVE)))hide();',
-  '}',
-  '},true);',
-  "if(!('PointerEvent' in window)){",
-  "document.addEventListener('touchstart',function(){lastPtr='touch';},",
-  '{capture:true,passive:true});',
-  '}',
-  "document.addEventListener('click',function(ev){",
-  "if(lastPtr!=='touch'&&lastPtr!=='pen'){if(open)hide();return;}",
-  'var el=ev.target;',
-  'if(el&&el.nodeType===3)el=el.parentElement;',
-  'if(!el||!el.closest){hide();return;}',
-  'if(el.closest(CUSTOM_TIP)||el.closest(INTERACTIVE)){hide();return;}',
-  'var found=findTip(el);',
-  'if(!found){hide();return;}',
-  'var same=found.el===activeEl||',
-  '(activeEl&&!activeEl.isConnected&&found.text===activeText);',
-  'if(same&&open){hide();return;}',
-  'hide();',
-  'ensureTip();',
-  'activeEl=found.el;',
-  'activeText=found.text;',
-  "if(activeEl.tagName!=='TR')activeEl.setAttribute('data-tip-active','true');",
-  'textEl.textContent=found.text;',
-  "tip.classList.remove('hide');",
-  'open=true;',
-  'tapX=ev.clientX||0;',
-  'place();',
-  'if(window.requestAnimationFrame)window.requestAnimationFrame(place);',
-  '});',
-  "window.addEventListener('scroll',hide,{capture:true,passive:true});",
-  "window.addEventListener('resize',hide,{passive:true});",
-  "document.addEventListener('keydown',function(ev){if(ev.key==='Escape')hide();});",
-  'window.pkmnTooltip={hide:hide};',
-  '})();',
-].join('');
 
 export interface AccountProfile {
   authenticated: boolean;
@@ -336,7 +60,7 @@ export function applyAccountProfile(html: string, account?: AccountProfile): str
     const preload =
       `<link rel="preload" as="image" href="${escapeHtml(avatarUrl)}"` +
       ' referrerpolicy="no-referrer">';
-    out = out.replace('</head>', `${preload}</head>`);
+    out = out.replace('</head>', () => `${preload}</head>`);
   }
   return out.replace(ACCOUNT_LINK_RE, (_, svg: string) => {
     const cls = avatarUrl ? 'subtle has-avatar' : 'subtle';
@@ -597,7 +321,7 @@ export function syncStaticLiveBanner(
 
       const stripped = rawHtml.replace(LIVE_TOPBAR_RE, '');
       const updated = banner
-        ? stripped.replace('<header>', `<header>${banner}\n  `)
+        ? stripped.replace('<header>', () => `<header>${banner}\n  `)
         : stripped;
       if (updated !== rawHtml) {
         writeFileAtomic(full, updated);
@@ -620,52 +344,16 @@ export interface Page extends Omit<site.page.Page, 'content' | 'header'> {
   jsonLd?: Record<string, unknown>;
 }
 
-const BUILT_STYLESHEET_RE = /^index\.[0-9a-f]{8}\.css$/;
-
-function findBuiltStylesheet(publicDir: string, stylesheetPath: string): string | undefined {
-  if (!nodeFs.existsSync(publicDir)) return undefined;
-  const styleMtime = nodeFs.statSync(stylesheetPath).mtimeMs;
-  let newestFile: string | undefined;
-  let newestMtime = -1;
-  for (const entry of nodeFs.readdirSync(publicDir)) {
-    if (!BUILT_STYLESHEET_RE.test(entry)) continue;
-    const mtime = nodeFs.statSync(path.join(publicDir, entry)).mtimeMs;
-    if (mtime >= styleMtime && mtime > newestMtime) {
-      newestMtime = mtime;
-      newestFile = entry;
-    }
-  }
-  return newestFile ? `/${newestFile}` : undefined;
-}
-
 export class Renderer extends site.page.Renderer {
   private readonly siteConfig: site.page.Site;
-  private stylesheetHref: string | undefined;
   liveBannerProvider?: () => string;
   minify: boolean;
 
   constructor(options: site.page.Site) {
     super(options);
     this.siteConfig = options;
-    this.stylesheetHref = undefined;
     this.liveBannerProvider = undefined;
     this.minify = false;
-  }
-
-  private ensureStylesheetHref(): string {
-    if (!this.stylesheetHref) {
-      this.stylesheetHref = findBuiltStylesheet(
-        this.siteConfig.public,
-        this.siteConfig.stylesheet
-      );
-      if (!this.stylesheetHref) {
-        const shell = super.render({title: '', path: '', content: ''});
-        const match = /href="(\/index\.[^"]+\.css)"/.exec(shell);
-        if (!match) throw new Error('Failed to initialize site base stylesheet');
-        this.stylesheetHref = match[1];
-      }
-    }
-    return this.stylesheetHref;
   }
 
   override create(name: string, page: Page, replace?: (s: string) => string) {
@@ -673,12 +361,10 @@ export class Renderer extends site.page.Renderer {
     super.create(name, {...page, header: headerStr, content: String(page.content)}, replace);
   }
 
-  // `site.page.Renderer.render` runs `html-minifier` (`minifyJS` / UglifyJS + `minifyCSS` /
-  // CleanCSS) synchronously on every call, which is fine for build-time static output
-  // (`minify = true`) but blocks the event loop for >1s per cache miss on large dynamic SSR pages.
   override render(page: Page, replace?: (s: string) => string) {
-    const baseScript = `${SET_THEME}\n${LOCALIZE_TIME}\n${TOUCH_TOOLTIPS}`;
-    const script = page.script ? `${baseScript}\n${page.script}` : baseScript;
+    const chromeScript = bundleClient('client-chrome');
+    const earlyThemeScript = bundleClient('client-early-theme');
+    const script = page.script ? `${chromeScript}\n${page.script}` : chromeScript;
     const banner = this.liveBannerProvider?.() ?? '';
     const rawHeader = page.header !== undefined ? String(page.header) : undefined;
     const withBanner = banner && !rawHeader?.includes('id="topbar"')
@@ -709,68 +395,26 @@ export class Renderer extends site.page.Renderer {
       )
       .join('');
     const headScriptTag = page.headScript ? `<script>${page.headScript}</script>` : '';
+    const head =
+      `${robotsTag}${jsonLdTag}${preconnectTags}${preloadTags}` +
+      `<script>${earlyThemeScript}</script>${headScriptTag}`;
 
-    if (this.minify) {
-      const transform = (s: string) => {
-        const cleaned = IS_PRODUCTION ? s : s.replace(GTAG_RE, '');
-        const withHead = cleaned.replace(
-          '</head>',
-          () =>
-            `${robotsTag}${jsonLdTag}${preconnectTags}${preloadTags}` +
-            `<script>${EARLY_THEME_SCRIPT}</script>${headScriptTag}</head>`
-        );
-        return replace ? replace(withHead) : withHead;
-      };
-      return super.render({
+    const rendered = super.render(
+      {
         ...page,
+        path: escapeHtml(page.path),
         description: pageDescription,
         header: headerHtml,
         content: String(page.content),
+        head,
         script,
-      } as site.page.Page, transform);
-    }
-
-    const stylesheetHref = this.ensureStylesheetHref();
-    const id = this.siteConfig.analytics;
-    const analytics = IS_PRODUCTION && id
-      ? `<script async src="https://www.googletagmanager.com/gtag/js?id=${id}"></script>` +
-        '<script>window.dataLayer=window.dataLayer||[];' +
-        'function gtag(){dataLayer.push(arguments)}' +
-        `gtag('js',new Date());gtag('config','${id}');</script>`
-      : '';
-    const styleTag = page.style ? `<style>${page.style}</style>` : '';
-    const bodyTag = page.id ? `<body id="${escapeHtml(page.id)}">` : '<body>';
-    const headerTag = headerHtml ? `<header>${headerHtml}</header>` : '';
-    const rendered = [
-      '<!doctype html><html lang="en"><head>',
-      '<meta charset="utf-8">',
-      '<meta name="viewport" content="width=device-width, initial-scale=1">',
-      `<title>${escapeHtml(page.title)}</title>`,
-      robotsTag,
-      `<meta name="description" content="${pageDescription}">`,
-      '<link rel="icon" type="image/svg+xml" href="/favicon.svg">',
-      '<link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png">',
-      '<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png">',
-      `<link rel="canonical" href="${this.siteConfig.url}${page.path}">`,
-      jsonLdTag,
-      preconnectTags,
-      preloadTags,
-      analytics,
-      `<link rel="stylesheet" href="${stylesheetHref}">`,
-      styleTag,
-      `<script>${EARLY_THEME_SCRIPT}</script>`,
-      headScriptTag,
-      `</head>${bodyTag}`,
-      `${headerTag}<main>${String(page.content)}</main>`,
-      '<footer><a href="https://creativecommons.org/licenses/by-sa/4.0/">',
-      '<img src="/cc.svg" alt="CC"><img src="/by.svg" alt="BY">',
-      '<img src="/sa.svg" alt="SA"></a></footer>',
-      '</body><script>',
-      "const pref=window.matchMedia('(prefers-color-scheme: dark)');",
-      "pref.addEventListener('change',e=>setTheme(e.matches?'dark':'light'));",
-      `\n${script}\n</script></html>`,
-    ].join('');
-    const withAccount = applyAccountProfile(rendered, accountContext.getStore());
+      },
+      undefined,
+      {minify: this.minify, analytics: IS_PRODUCTION}
+    );
+    const withAccount = this.minify
+      ? rendered
+      : applyAccountProfile(rendered, accountContext.getStore());
     return replace ? replace(withAccount) : withAccount;
   }
 }
@@ -822,6 +466,7 @@ export function renderErrorPage(
     title: `${code} | pkmn.ai`,
     header: injectLiveBanner(header(`${code}`), liveTournament),
     path: '',
+    canonical: false,
     id: 'error',
     content: <p>{http.STATUS_CODES[code] ?? 'Error'}</p>,
     style: `
@@ -835,7 +480,7 @@ export function renderErrorPage(
         position: relative;
         top: -6vh;
       }`,
-  }).replace(/<link\b[^>]*rel="canonical"[^>]*>/, '');
+  });
 }
 
 export function renderMaintenancePage(): string {
@@ -850,6 +495,7 @@ export function renderMaintenancePage(): string {
       </>
     ),
     path: '',
+    canonical: false,
     id: 'maintenance',
     topControls: false,
     content: (
@@ -871,7 +517,7 @@ export function renderMaintenancePage(): string {
         color: rgb(var(--fg-base) / 60%);
         font-size: 0.9em;
       }`,
-  }).replace(/<link\b[^>]*rel="canonical"[^>]*>/, '');
+  });
 }
 
 const build = async (rebuild?: boolean) => {

@@ -335,12 +335,7 @@ export function createServerApp(options: ServerAppOptions): ServerAppHandle {
     }
     staticWare(req, res, next);
   };
-  const wares = (app as unknown as {wares?: Middleware[]}).wares;
-  if (options.app && wares?.[1]) {
-    wares[1] = gatedStaticWare;
-  } else {
-    app.use(gatedStaticWare);
-  }
+  app.use(gatedStaticWare);
 
   util.installHeadSupport(app);
   const wikiInstance = new wiki.Wiki({
@@ -566,6 +561,7 @@ if (require.main === module) {
       out: util.root('build', 'static'),
       static: util.root('static'),
       extra: util.root('private'),
+      staticMiddleware: false,
     };
     serve(PORT, dirs, app => {
       syncBannerFor(db, render.PUBLIC_DIR);
