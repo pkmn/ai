@@ -1597,6 +1597,28 @@ describe('Arena SSE streams', () => {
     expect((await fetch(`${srv.baseUrl}/api/tournaments/2/games.json?offset=-1`)).status).toBe(400);
   });
 
+  test('emits minisprites for paginated /api/tournaments/:id/games.json pages', async () => {
+    db.upsertTournamentGame({
+      id: 't2-mini-1',
+      tournamentId: '2',
+      stage: 'Round Robin',
+      cycle: 1,
+      matchupGame: 1,
+      status: 'completed',
+      outcome: 'W',
+      p1: {versionId: vZeroId, team: 'Pikachu|||Static|Thunderbolt|||||||50|'},
+      p2: {versionId: vFpId, team: 'Garchomp|||RoughSkin|Earthquake|||||||50|'},
+      games: [{gameNumber: 1, seed: '1,2,3,4', outcome: 'W', turns: 10}],
+      completedAt: 1_760_000_500,
+    });
+    const res = await fetch(`${srv.baseUrl}/api/tournaments/2/games.json?page=1&limit=10`);
+    expect(res.status).toBe(200);
+    const body = await res.json() as {minisprites?: Record<string, [number, number]>};
+    expect(body.minisprites).toBeDefined();
+    expect(body.minisprites!.pikachu).toBeDefined();
+    expect(body.minisprites!.garchomp).toBeDefined();
+  });
+
   test('streams heartbeat smokeTesting transitions over /api/battles/stream', async () => {
     const stream = await openPersistentSse(srv.baseUrl, '/api/battles/stream');
     try {

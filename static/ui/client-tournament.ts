@@ -621,8 +621,13 @@ document.addEventListener('DOMContentLoaded', () => {
         {cache: 'no-cache', headers: {Accept: 'application/json'}}
       );
       if (!res.ok) return;
-      const data = await res.json() as {total?: number; games?: tour.TournamentGameDisplay[]};
+      const data = await res.json() as {
+        total?: number;
+        games?: tour.TournamentGameDisplay[];
+        minisprites?: Record<string, [number, number]>;
+      };
       if (seq !== gamesFetchSeq) return;
+      fmt.registerMinispriteCoords(data.minisprites);
       if (typeof data.total === 'number') {
         completedGames = data.total;
         renderArchiveMeta();

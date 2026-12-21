@@ -2823,6 +2823,8 @@ export function register(app: polka.Polka, options: Options): Handle {
     const rows = db.getTournamentGames(tournament.id, parsedLimit, resolvedOffset);
     const logFiles = listTournamentLogFiles(publicDir, tournament.id);
     const totalPages = Math.max(1, Math.ceil(total / parsedLimit));
+    const games = rows.map(g =>
+      enrichTournamentGame(publicDir, tournament.id, g, logFiles, tournament.format));
     const payload = JSON.stringify({
       updatedAt: rows[0]?.completedAt ?? 0,
       tournamentId: tournament.id,
@@ -2834,8 +2836,10 @@ export function register(app: polka.Polka, options: Options): Handle {
       totalPages,
       hasPrev: resolvedOffset > 0,
       hasNext: resolvedOffset + rows.length < total,
-      games: rows.map(g =>
-        enrichTournamentGame(publicDir, tournament.id, g, logFiles, tournament.format)),
+      games,
+      minisprites: util.collectTeamMinispriteCoords(
+        games.flatMap(g => [g.p1.team, g.p2.team])
+      ),
     });
     sendJsonWithEtag(req, res, payload);
   });
