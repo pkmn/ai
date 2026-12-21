@@ -169,3 +169,59 @@ export function compareDatabaseSchemas(dbA: DatabaseSync, dbB: DatabaseSync): st
   }
   return diffs;
 }
+
+export function restoreLegacyAgentStreakCols(sql: string, includeUnbeaten = false): string {
+  const winLoss = [
+    '  current_win_streak INTEGER NOT NULL DEFAULT 0,',
+    '  current_loss_streak INTEGER NOT NULL DEFAULT 0,',
+    '  max_win_streak INTEGER NOT NULL DEFAULT 0,',
+    '  max_loss_streak INTEGER NOT NULL DEFAULT 0,',
+  ].join('\n');
+  let out = sql.replace('  max_gxe_at INTEGER,', `  max_gxe_at INTEGER,\n${winLoss}`);
+  if (includeUnbeaten) {
+    const unbeaten = [
+      '  current_unbeaten_streak INTEGER NOT NULL DEFAULT 0,',
+      '  current_winless_streak INTEGER NOT NULL DEFAULT 0,',
+      '  max_unbeaten_streak INTEGER NOT NULL DEFAULT 0,',
+      '  max_winless_streak INTEGER NOT NULL DEFAULT 0,',
+    ].join('\n');
+    out = out.replace(
+      '  top100_total_seconds INTEGER NOT NULL DEFAULT 0,',
+      `  top100_total_seconds INTEGER NOT NULL DEFAULT 0,\n${unbeaten}`
+    );
+  }
+  return out;
+}
+
+export function restorePreWeightSchema(
+  file: string,
+  sql: string,
+  includePinned = true
+): string {
+  if (file === 'ladders.sql') {
+    const re = new RegExp(
+      ',\\n(?:\\s*--[^\\n]*\\n)*\\s*matchmaking_weight INTEGER' +
+      '[\\s\\S]*?agent_weight_epoch INTEGER NOT NULL DEFAULT 0'
+    );
+    return sql.replace(re, '');
+  }
+  if (file === 'ladder-entries.sql') {
+    return sql.replace(
+      /[ \t]*matchmaking_weight INTEGER\n[ \t]*CHECK \([^\n]+\),\n/,
+      ''
+    );
+  }
+  if (file === 'config.sql') {
+    if (includePinned) {
+      return sql.replace(
+        /ladder_weight_epoch INTEGER NOT NULL DEFAULT 0/,
+        'pinned_ladder_id TEXT REFERENCES ladders(id) ON DELETE SET NULL'
+      );
+    }
+    return sql.replace(
+      /,\n(?:\s*--[^\n]*\n)*\s*ladder_weight_epoch INTEGER NOT NULL DEFAULT 0/,
+      ''
+    );
+  }
+  return sql;
+}
