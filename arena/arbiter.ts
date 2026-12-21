@@ -530,11 +530,19 @@ export class TimeSlicedArenaGame {
   }
 
   private async stopPlayerForRamRead(player: SandboxedPlayer | undefined) {
-    if (!player || player.lifecycle.closed || !player.proc.pid) return;
+    if (!player) return;
     if (!player.lifecycle.exited) {
       try {
         player.proc.stdin.end();
       } catch {}
+    }
+    if (!this.devMode && player.spec.mode === 'container' && !player.lifecycle.cleanedUp) {
+      // Even when a container already exited or OOM'd, `arena cleanup` must run before
+      // `readPeakRam`/`readCpuMillis` so `record_container_peak_ram` persists cgroup telemetry.
+      this.cleanupSlot(player);
+    }
+    if (player.lifecycle.closed || !player.proc.pid) return;
+    if (!player.lifecycle.exited) {
       if (!this.devMode && player.spec.mode === 'native') {
         try {
           execFileSync('sudo', ['-n', '/usr/bin/killall', '-9', '-u', player.slot], {
@@ -542,9 +550,8 @@ export class TimeSlicedArenaGame {
             timeout: 5_000,
           });
         } catch {}
-      } else {
-        // Queue SIGKILL before SIGCONT (dev native) or force-remove container so paused processes
-        // terminate immediately instead of waiting out the fallback close timeout.
+      } else if (!player.lifecycle.cleanedUp) {
+        // Queue SIGKILL before SIGCONT (dev native) so paused processes terminate immediately.
         this.cleanupSlot(player);
       }
     }

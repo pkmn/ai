@@ -1392,4 +1392,35 @@ describe('TimeSlicedArenaGame', () => {
     expect(res.p1.stderr).toContain('[arena] spawn failed:');
     expect(res.p1.stderr).toContain('ENOENT');
   });
+
+  test('stopPlayerForRamRead invokes cleanupSlot on already-closed container slots', async () => {
+    const game = new arbiter.TimeSlicedArenaGame({
+      format: 'gen9customgame',
+      seed: '1,2,3,4',
+      p1: {spec: {mode: 'container', target: 'localhost/p1'}, teamPacked: TEAM_ONE},
+      p2: {spec: {mode: 'container', target: 'localhost/p2'}, teamPacked: TEAM_TWO},
+      devMode: false,
+    });
+    const cleaned: string[] = [];
+    const internal = game as unknown as {
+      cleanupSlot(player: {slot: string; lifecycle: {cleanedUp: boolean}}): void;
+      stopPlayerForRamRead(player: {
+        slot: string;
+        spec: {mode: 'container' | 'native'};
+        proc: {pid?: number; stdin: {end(): void}};
+        lifecycle: {exited: boolean; closed: boolean; cleanedUp: boolean};
+      }): Promise<void>;
+    };
+    internal.cleanupSlot = player => {
+      cleaned.push(player.slot);
+      player.lifecycle.cleanedUp = true;
+    };
+    await internal.stopPlayerForRamRead({
+      slot: 'p1',
+      spec: {mode: 'container'},
+      proc: {pid: 99999, stdin: {end() {}}},
+      lifecycle: {exited: true, closed: true, cleanedUp: false},
+    });
+    expect(cleaned).toEqual(['p1']);
+  });
 });
