@@ -5,7 +5,6 @@ import * as os from 'os';
 import * as path from 'path';
 
 import polka from 'polka';
-import serveStatic from 'serve-static';
 
 import {ALL_SLOTS, Database} from '../db';
 import {HEADERS_TIMEOUT_MILLIS, KEEP_ALIVE_TIMEOUT_MILLIS, createServerApp} from '../server';
@@ -3326,9 +3325,10 @@ describe('createServerApp production HTTP hardening', () => {
     }
   });
 
-  test('replaces pre-mounted static middleware on an existing Polka app', async () => {
+  test('mounts gated static middleware on an existing Polka app', async () => {
     fs.mkdirSync(path.join(tmpDir, 'arena'), {recursive: true});
     fs.writeFileSync(path.join(tmpDir, 'arena', 'index.html'), '', 'utf8');
+    fs.writeFileSync(path.join(tmpDir, 'static.txt'), 'ok', 'utf8');
 
     const logged: string[] = [];
     const preApp = polka();
@@ -3336,7 +3336,6 @@ describe('createServerApp production HTTP hardening', () => {
       logged.push(req.url ?? '');
       next();
     });
-    preApp.use(serveStatic(tmpDir) as unknown as polka.Middleware);
 
     const handle = createServerApp({
       app: preApp,
@@ -3350,7 +3349,10 @@ describe('createServerApp production HTTP hardening', () => {
       expect(res.status).toBe(200);
       const html = await res.text();
       expect(html).toContain('Arena');
-      expect(logged).toEqual(['/arena/']);
+      const staticRes = await fetch(`${srv.baseUrl}/static.txt`);
+      expect(staticRes.status).toBe(200);
+      expect(await staticRes.text()).toBe('ok');
+      expect(logged).toEqual(['/arena/', '/static.txt']);
     } finally {
       handle.close();
       await srv.close();

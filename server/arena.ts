@@ -11,168 +11,270 @@ import {isEntryRanked} from '../db/ladder-entries';
 import {SLOTS} from '../db/ladders';
 import * as util from '../static/util';
 
-import {Auth} from './auth';
+import {
+  ActivatedArtifact,
+  ActiveRosterEntry,
+  Client,
+  ClientOptions,
+  PlayableLadderSnapshot,
+  PlayableLaddersResponse,
+} from './arena/client';
+import {
+  LivePrivacyState,
+  computePokemonHealth,
+  createLivePrivacyState,
+  extractBattlePokemonHealth,
+  jitterLiveGpuPercent,
+  jitterLiveTurnMillis,
+  jitterLiveWinProbability,
+  normalizeLiveBroadcast,
+  normalizeLiveViewer,
+  parseHealthCondition,
+  quantizeLivePeakRam,
+  roundLiveCpuCores,
+  sanitizeLiveMatch,
+  sanitizeWinHistory,
+} from './arena/live';
+import {
+  LadderMatchStateInput,
+  MatchmakingAgentData,
+  MatchmakingLadderAging,
+  MatchmakingLadderResidency,
+  MatchmakingLadderSummary,
+  MatchmakingSnapshot,
+  PreloadedLadderData,
+  buildLadderMatchState,
+  buildMatchmakingSnapshot,
+  projectArenaLadderPrecision,
+  projectArenaPrecision,
+  projectArenaSettlingEtas,
+} from './arena/matchmaking';
+import {
+  decryptSecret,
+  encryptSecret,
+  isAllowedBundleHost,
+  isAllowedOciRegistryHost,
+  isGitHubReleaseAssetApiUrl,
+} from './arena/security';
+import {
+  BattleHistoryEntry,
+  BattleHistoryGameEntry,
+  BattleHistoryPlayer,
+  BroadcastClock,
+  BroadcastPlayer,
+  BroadcastTable,
+  DOUBLES_INCREMENT_SECONDS,
+  DiagnosticLivePayload,
+  Handle,
+  HeartbeatPayload,
+  HeartbeatResponse,
+  LIVE_BROADCAST_DELAY_MAX_MILLIS,
+  LadderArchiveResponse,
+  LadderTeamsResponse,
+  LiveBroadcast,
+  LiveDiagnostic,
+  LiveDiagnosticSlot,
+  LiveDocument,
+  LiveGameSummary,
+  LiveGameSummaryInput,
+  LiveGameSummarySide,
+  LiveMatch,
+  LiveMatchInput,
+  LivePhase,
+  LiveSlot,
+  LiveSmokeTest,
+  LiveStatusDocument,
+  LiveStatusLadder,
+  LiveStatusMatch,
+  LiveTournamentGame,
+  LiveViewerInput,
+  LiveViewerSide,
+  LiveViewerState,
+  MAX_BATTLE_TURNS,
+  MAX_TURN_SECONDS,
+  MID_TURN_INCREMENT_SECONDS,
+  MatchCompletePayload,
+  MatchCompleteResponse,
+  Options,
+  PUBLIC_DIR,
+  PendingLadder,
+  PendingSubmission,
+  PendingSubmissionsResponse,
+  PendingTournament,
+  PokemonColor,
+  PokemonHealth,
+  READY_GRACE_SECONDS,
+  SINGLES_INCREMENT_SECONDS,
+  STARTING_BANK_SECONDS,
+  STARTING_GRACE_SECONDS,
+  SchedulerSnapshot,
+  SeriesGameSummary,
+  StaffAlertPayload,
+  SubmissionStatusPayload,
+  SubmissionStatusResponse,
+  TimerSettings,
+  TournamentBroadcastPayload,
+  TournamentCrosstableEntry,
+  TournamentCrosstableSide,
+  TournamentDocument,
+  TournamentGameCompletePayload,
+  TournamentGameCompleteResponse,
+  TournamentGameDetailEntry,
+  TournamentGameEntry,
+  TournamentStandingEntry,
+  TournamentStateResponse,
+  VGC_GRACE_SECONDS,
+  VGC_MAX_FIRST_TURN_SECONDS,
+  VGC_MAX_TURN_SECONDS,
+  VGC_STARTING_BANK_SECONDS,
+  WATCHDOG_TIMEOUT_MILLIS,
+  WatchdogAlert,
+  WinHistoryPoint,
+  formatLadderFullName,
+  formatToLadderSlot,
+  isLadderPublic,
+  isPoolsLadderPublic,
+  ladderHref,
+  ladderKey,
+  timerSettingsForFormat,
+  turnIncrementSeconds,
+} from './arena/types';
 import {
   PublicAgentInfo,
   extractBattleLogLines,
   extractBattleLogPayload,
   extractPerspectiveLogs,
 } from './protocol';
-import * as ratings from './ratings';
 import * as simOps from './sim-ops';
 import * as system from './system';
 import * as teams from './teams';
 
-export {extractBattleLogLines, extractBattleLogPayload, extractPerspectiveLogs};
-export type {PublicAgentInfo};
-
-const GITHUB_RELEASE_ASSET_API_RE = /^\/repos\/[^/]+\/[^/]+\/releases\/assets\/\d+$/;
-
-export function isGitHubReleaseAssetApiUrl(url: string): boolean {
-  try {
-    const parsed = new URL(url);
-    return (
-      parsed.protocol === 'https:' &&
-      parsed.port === '' &&
-      !parsed.username &&
-      !parsed.password &&
-      parsed.hostname.toLowerCase() === 'api.github.com' &&
-      GITHUB_RELEASE_ASSET_API_RE.test(parsed.pathname)
-    );
-  } catch {
-    return false;
-  }
-}
-
-// Strict allowlists of public artifact hosts and container registries (matching `static/rules.dj`).
-// Allowlisting known providers eliminates raw IP literals, arbitrary ports, DNS rebinding, and
-// attacker-controlled redirect/tarpit origins without complex IPv4/IPv6 CIDR munging.
-const ALLOWED_BUNDLE_HOSTS = new Set([
-  'github.com',
-  'api.github.com',
-  'codeload.github.com',
-  'raw.githubusercontent.com',
-  'media.githubusercontent.com',
-  'objects.githubusercontent.com',
-  'objects-origin.githubusercontent.com',
-  'github-cloud.githubusercontent.com',
-  'release-assets.githubusercontent.com',
-  'huggingface.co',
-  's3.amazonaws.com',
-  'storage.googleapis.com',
-]);
-
-const ALLOWED_BUNDLE_HOST_RES = [
-  /^(?:[a-z0-9-]+\.)+hf\.co$/,
-  /^[a-z0-9.-]+\.r2\.cloudflarestorage\.com$/,
-  /^[a-z0-9-]+\.r2\.dev$/,
-  /^(?:[a-z0-9-]+\.)*s3(?:(?:\.dualstack)?\.[a-z0-9-]+|-[a-z0-9-]+)?\.amazonaws\.com$/,
-  /^[a-z0-9.-]+\.storage\.googleapis\.com$/,
-  /^[a-z0-9.-]+\.backblazeb2\.com$/,
-];
-
-const ALLOWED_OCI_HOSTS = new Set([
-  'ghcr.io',
-  'docker.io',
-  'index.docker.io',
-  'registry-1.docker.io',
-  'quay.io',
-  'gcr.io',
-  'public.ecr.aws',
-]);
-
-const ALLOWED_OCI_HOST_RES = [
-  /^[a-z0-9-]+\.gcr\.io$/,
-  /^[a-z0-9-]+-docker\.pkg\.dev$/,
-  /^[0-9]{12}\.dkr\.ecr\.[a-z0-9-]+\.amazonaws\.com$/,
-];
-
-export function isAllowedBundleHost(hostname: string): boolean {
-  const host = hostname.trim().toLowerCase();
-  if (!host || host.startsWith('[') || host.endsWith('.')) return false;
-  return ALLOWED_BUNDLE_HOSTS.has(host) || ALLOWED_BUNDLE_HOST_RES.some(re => re.test(host));
-}
-
-export function isAllowedOciRegistryHost(hostname: string): boolean {
-  const host = hostname.trim().toLowerCase();
-  if (!host || host.startsWith('[') || host.endsWith('.')) return false;
-  return ALLOWED_OCI_HOSTS.has(host) || ALLOWED_OCI_HOST_RES.some(re => re.test(host));
-}
-
-// One-time private artifact pull tokens (e.g. scoped GitHub Release / R2 / GHCR headers) are
-// encrypted at rest in SQLite with AES-256-GCM under an HKDF-derived subkey of `SESSION_SECRET`.
-// The Mac mini runner decrypts the header once via `/api/arena/pending-submissions` and the server
-// wipes `auth_token_encoding = NULL` as soon as `/api/arena/submission-status` reports back.
-function deriveSecretKey(secret: string): Buffer {
-  return Buffer.from(
-    crypto.hkdfSync('sha256', secret, '', 'pkmn-arena-auth-token-v1', 32)
-  );
-}
-
-export function encryptSecret(plaintext: string, secret: string): string {
-  const key = deriveSecretKey(secret);
-  const iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
-  const encrypted = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
-  const tag = cipher.getAuthTag();
-  return [
-    iv.toString('base64url'),
-    tag.toString('base64url'),
-    encrypted.toString('base64url'),
-  ].join('.');
-}
-
-export function decryptSecret(encoded: string, secret: string): string {
-  const parts = encoded.split('.');
-  if (parts.length !== 3) throw new Error('Invalid encrypted secret format');
-  const key = deriveSecretKey(secret);
-  const iv = Buffer.from(parts[0], 'base64url');
-  const tag = Buffer.from(parts[1], 'base64url');
-  if (iv.length !== 12 || tag.length !== 16) {
-    throw new Error('Invalid encrypted secret IV or authentication tag length');
-  }
-  const data = Buffer.from(parts[2], 'base64url');
-  const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv, {authTagLength: 16});
-  decipher.setAuthTag(tag);
-  return Buffer.concat([decipher.update(data), decipher.final()]).toString('utf8');
-}
-
-export type WinHistoryPoint = db.WinHistoryPoint;
-
-export const PUBLIC_DIR = util.root('public');
-// If the Mac Mini Arena worker stops heartbeating for 15 minutes (network drop, power loss,
-// or wedged supervisor), mark public/api/live.json stale so spectators aren't shown a frozen
-// turn clock and alert staff on Discord.
-export const WATCHDOG_TIMEOUT_MILLIS = 15 * 60 * 1000;
-export const STARTING_BANK_SECONDS = simOps.STARTING_BANK_SECONDS;
-export const STARTING_GRACE_SECONDS = simOps.STARTING_GRACE_SECONDS;
-export const READY_GRACE_SECONDS = 60;
-export const MAX_TURN_SECONDS = simOps.MAX_TURN_SECONDS;
-export const MID_TURN_INCREMENT_SECONDS = simOps.MID_TURN_INCREMENT_SECONDS;
-export const SINGLES_INCREMENT_SECONDS = simOps.SINGLES_INCREMENT_SECONDS;
-export const DOUBLES_INCREMENT_SECONDS = simOps.DOUBLES_INCREMENT_SECONDS;
-export const VGC_STARTING_BANK_SECONDS = simOps.VGC_STARTING_BANK_SECONDS;
-export const VGC_GRACE_SECONDS = simOps.VGC_GRACE_SECONDS;
-export const VGC_MAX_TURN_SECONDS = simOps.VGC_MAX_TURN_SECONDS;
-export const VGC_MAX_FIRST_TURN_SECONDS = simOps.VGC_MAX_FIRST_TURN_SECONDS;
-export const MAX_BATTLE_TURNS = 1000;
-
-export type TimerSettings = simOps.TimerSettings;
-
-function decodeRouteParam(param: string | string[] | undefined): string {
-  if (typeof param !== 'string' || !param) return '';
-  try {
-    return decodeURIComponent(param).trim();
-  } catch {
-    return param.trim();
-  }
-}
-
-export {timerSettingsForFormat} from '../static/ui/format';
-
-export function turnIncrementSeconds(format: string, rules?: readonly string[]): number {
-  return simOps.timerSettingsForFormat(format, rules).addPerTurnSeconds;
-}
+export {
+  Client,
+  DOUBLES_INCREMENT_SECONDS,
+  MAX_BATTLE_TURNS,
+  MAX_TURN_SECONDS,
+  MID_TURN_INCREMENT_SECONDS,
+  PUBLIC_DIR,
+  READY_GRACE_SECONDS,
+  SINGLES_INCREMENT_SECONDS,
+  STARTING_BANK_SECONDS,
+  STARTING_GRACE_SECONDS,
+  VGC_GRACE_SECONDS,
+  VGC_MAX_FIRST_TURN_SECONDS,
+  VGC_MAX_TURN_SECONDS,
+  VGC_STARTING_BANK_SECONDS,
+  WATCHDOG_TIMEOUT_MILLIS,
+  buildLadderMatchState,
+  buildMatchmakingSnapshot,
+  computePokemonHealth,
+  createLivePrivacyState,
+  decryptSecret,
+  encryptSecret,
+  extractBattleLogLines,
+  extractBattleLogPayload,
+  extractBattlePokemonHealth,
+  extractPerspectiveLogs,
+  formatLadderFullName,
+  formatToLadderSlot,
+  isAllowedBundleHost,
+  isAllowedOciRegistryHost,
+  isGitHubReleaseAssetApiUrl,
+  isLadderPublic,
+  isPoolsLadderPublic,
+  jitterLiveGpuPercent,
+  jitterLiveTurnMillis,
+  jitterLiveWinProbability,
+  ladderHref,
+  ladderKey,
+  normalizeLiveBroadcast,
+  normalizeLiveViewer,
+  parseHealthCondition,
+  projectArenaLadderPrecision,
+  projectArenaPrecision,
+  projectArenaSettlingEtas,
+  quantizeLivePeakRam,
+  roundLiveCpuCores,
+  sanitizeLiveMatch,
+  sanitizeWinHistory,
+  timerSettingsForFormat,
+  turnIncrementSeconds,
+};
+export type {
+  ActiveRosterEntry,
+  ActivatedArtifact,
+  BattleHistoryEntry,
+  BattleHistoryGameEntry,
+  BattleHistoryPlayer,
+  BroadcastClock,
+  BroadcastPlayer,
+  BroadcastTable,
+  ClientOptions,
+  DiagnosticLivePayload,
+  Handle,
+  HeartbeatPayload,
+  HeartbeatResponse,
+  LIVE_BROADCAST_DELAY_MAX_MILLIS,
+  LadderArchiveResponse,
+  LadderMatchStateInput,
+  LadderTeamsResponse,
+  LiveBroadcast,
+  LiveDiagnostic,
+  LiveDiagnosticSlot,
+  LiveDocument,
+  LiveGameSummary,
+  LiveGameSummaryInput,
+  LiveGameSummarySide,
+  LiveMatch,
+  LiveMatchInput,
+  LivePhase,
+  LivePrivacyState,
+  LiveSlot,
+  LiveSmokeTest,
+  LiveStatusDocument,
+  LiveStatusLadder,
+  LiveStatusMatch,
+  LiveTournamentGame,
+  LiveViewerInput,
+  LiveViewerSide,
+  LiveViewerState,
+  MatchCompletePayload,
+  MatchCompleteResponse,
+  MatchmakingAgentData,
+  MatchmakingLadderAging,
+  MatchmakingLadderResidency,
+  MatchmakingLadderSummary,
+  MatchmakingSnapshot,
+  Options,
+  PendingLadder,
+  PendingSubmission,
+  PendingSubmissionsResponse,
+  PendingTournament,
+  PlayableLadderSnapshot,
+  PlayableLaddersResponse,
+  PokemonColor,
+  PokemonHealth,
+  PreloadedLadderData,
+  PublicAgentInfo,
+  SchedulerSnapshot,
+  SeriesGameSummary,
+  StaffAlertPayload,
+  SubmissionStatusPayload,
+  SubmissionStatusResponse,
+  TimerSettings,
+  TournamentBroadcastPayload,
+  TournamentCrosstableEntry,
+  TournamentCrosstableSide,
+  TournamentDocument,
+  TournamentGameCompletePayload,
+  TournamentGameCompleteResponse,
+  TournamentGameDetailEntry,
+  TournamentGameEntry,
+  TournamentStandingEntry,
+  TournamentStateResponse,
+  WatchdogAlert,
+  WinHistoryPoint,
+};
 
 const MAX_BODY_BYTES = 1024 * 1024;
 const MAX_MATCH_COMPLETE_BODY_BYTES = 4 * 1024 * 1024;
@@ -180,301 +282,13 @@ const MAX_GAME_COMPLETE_BODY_BYTES = 8 * 1024 * 1024;
 const MAX_ARCHIVE_BYTES = 512 * 1024 * 1024;
 const RECENT_MATCHES_LIMIT = 25;
 
-const VALID_POKEMON_COLORS = new Set<db.PokemonColor>(['green', 'yellow', 'red', 'fainted']);
-
-export type PokemonColor = db.PokemonColor;
-export type PokemonHealth = db.PokemonHealth;
-
-export type LivePhase = 'init' | 'preview' | 'battle';
-
-export interface LiveSlot {
-  slug: string;
-  name: string;
-  version: string;
-  bankSeconds: number;
-  initMillis?: number;
-  teamPreviewMillis?: number;
-  lastTurnMillis: number;
-  meanTurnMillis: number;
-  ram: number;
-  cpuCores?: number;
-  gpuPercent?: number;
-  team?: string;
-  teamAuthor?: string;
-  pokemon?: PokemonHealth[];
-  info?: PublicAgentInfo;
-}
-
-export interface LiveGameSummarySide {
-  bankSeconds: number;
-  initMillis?: number;
-  teamPreviewMillis?: number;
-  meanTurnMillis: number;
-  ram: number;
-  cpuCores?: number;
-  gpuPercent?: number;
-  team?: string;
-  teamAuthor?: string;
-  pokemon?: PokemonHealth[];
-}
-
-export interface LiveGameSummary {
-  winnerSlot?: 'p1' | 'p2';
-  turns: number;
-  endReason?: string;
-  p1?: LiveGameSummarySide;
-  p2?: LiveGameSummarySide;
-}
-
-export interface LiveGameSummaryInput extends LiveGameSummary {
-  viewer?: LiveViewerInput;
-}
-
-export interface LiveViewerSide {
-  lines: string[];
-  pokemon?: unknown[];
-}
-
-export interface LiveViewerState {
-  lines: string[];
-  p1: LiveViewerSide;
-  p2: LiveViewerSide;
-}
-
-export interface LiveViewerInput {
-  lines?: string[];
-  p1?: {lines?: string[]; pokemon?: unknown[]};
-  p2?: {lines?: string[]; pokemon?: unknown[]};
-}
-
-// Live telemetry enforces a strict zero-log anti-scouting policy on `harvested` and open `pools`
-// ladders (spectators see turn numbers, Showdown chess clocks, SIGSTOP/SIGCONT slot state,
-// XNU physical footprint RAM, and sanitized per-Pokémon HP% + bar color — never teams, Pokémon
-// species, move choices, raw max HP, or battle logs). On `random` ladders and closed (`settling`)
-// `pools` ladders, `viewer` streams the live Showdown battle log because no further submissions
-// or roster changes are accepted and agents execute in an airgapped sandbox without network access.
-export interface LiveMatch {
-  heartbeatSeq: number;
-  matchId: string;
-  ladderId: string;
-  slot?: db.LadderSlot;
-  format: string;
-  game: 1 | 2;
-  phase?: LivePhase;
-  turn: number;
-  activeSlot?: 'p1' | 'p2';
-  startedAt?: number;
-  turnStartedAt: number;
-  turnBudgetSeconds: number;
-  incrementSeconds: number;
-  coarseTelemetry?: boolean;
-  game1Summary?: LiveGameSummary;
-  p1: LiveSlot;
-  p2: LiveSlot;
-  viewer?: LiveViewerState;
-  winHistory?: WinHistoryPoint[];
-  pick?: ratings.MatchPickBreakdown;
-}
-
-export interface SchedulerSnapshot {
-  globalMatchCount: number;
-  lastMatchByLadder: Record<string, number>;
-  hotVersionIds: number[];
-  unavailableVersionIds: number[];
-}
-
-export type LiveMatchInput = Omit<LiveMatch, 'viewer' | 'game1Summary'> & {
-  game1Summary?: LiveGameSummaryInput;
-  viewer?: LiveViewerInput;
-};
-
-export interface BattleHistoryGameEntry extends db.RecentMatchGame {
-  logHref?: string;
-}
-
-export interface BattleHistoryPlayer extends db.RecentMatchPlayer {
-  teamAuthor?: string;
-}
-
-export interface BattleHistoryEntry extends Omit<db.RecentMatchView, 'p1' | 'p2' | 'games'> {
-  p1: BattleHistoryPlayer;
-  p2: BattleHistoryPlayer;
-  ladderHref: string;
-  games: [BattleHistoryGameEntry, BattleHistoryGameEntry];
-}
-
-export interface LiveSmokeTest {
-  slug: string;
-  name: string;
-}
-
-export interface LiveDocument {
-  updatedAt: number;
-  stale: boolean;
-  restarting?: boolean;
-  smokeTesting?: LiveSmokeTest;
-  live?: LiveMatch;
-  runningTournament?: {id: string; name: string; href: string};
-  pageSize?: number;
-  totalMatches?: number;
-  countsBySlot?: Record<string, number>;
-  historyEndpoint?: string;
-  recentMatches: BattleHistoryEntry[];
-}
-
-export interface LiveStatusMatch {
-  matchId: string;
-  ladderId: string;
-  slot?: db.LadderSlot;
-  p1Name: string;
-  p2Name: string;
-}
-
-export interface LiveStatusLadder {
-  matches: number;
-  lastAt?: number;
-}
-
-export interface LiveStatusDocument {
-  updatedAt: number;
-  stale: boolean;
-  restarting?: boolean;
-  live?: LiveStatusMatch;
-  runningTournament?: {id: string; name: string; href: string};
-  ladders: Record<string, LiveStatusLadder>;
-}
-
-export interface BroadcastClock {
-  name: string;
-  bankSeconds: number;
-  thinking: boolean;
-  incrementSeconds: number;
-}
-
-export interface BroadcastPlayer extends BroadcastClock {
-  slug?: string;
-  version?: string;
-  team?: string;
-  pokemon?: unknown[];
-  info?: PublicAgentInfo;
-}
-
-export interface SeriesGameSummary {
-  winnerSlot?: 'p1' | 'p2';
-  turns: number;
-}
-
-export interface BroadcastTable {
-  table: number;
-  label: string;
-  idle?: boolean;
-  gameId?: string;
-  stage?: db.TournamentGameStage;
-  cycle?: number;
-  matchupGame?: number;
-  game?: number;
-  bestOf?: number;
-  summaries?: SeriesGameSummary[];
-  seriesLeftHtml?: string;
-  seriesRightHtml?: string;
-  p1?: BroadcastPlayer;
-  p2?: BroadcastPlayer;
-  lines?: string[];
-  p1Lines?: string[];
-  p2Lines?: string[];
-  winHistory?: WinHistoryPoint[];
-  live?: boolean;
-  updatedAt?: number;
-}
-
-// Unlike the 24/7 continuous ladders (which enforce a zero-log anti-scouting policy), scheduled
-// Tournaments use locked submitted binaries and open team sheets, so full Showdown
-// battle logs and live multi-table spectator broadcasts are streamed in real time.
-export interface LiveBroadcast {
-  tournamentId: string;
-  updatedAt?: number;
-  tables: BroadcastTable[];
-  seriesLeftHtml: string;
-  seriesRightHtml: string;
-  p1: BroadcastClock;
-  p2: BroadcastClock;
-  lines: string[];
-  p1Lines?: string[];
-  p2Lines?: string[];
-  live?: boolean;
-}
-
-export interface TournamentStandingEntry {
-  rank: number;
-  versionId: number;
-  slug: string;
-  name: string;
-  version: string;
-  elo: number;
-  ci95: number;
-  wins: number;
-  losses: number;
-  ties: number;
-  points: number;
-  sonnebornBerger: number;
-  submittedAt?: number;
-}
-
-export interface TournamentCrosstableSide {
-  versionId: number;
-  slug?: string;
-  name?: string;
-  version?: string;
-  wins: number;
-}
-
-export interface TournamentCrosstableEntry {
-  stage: db.TournamentGameStage;
-  low: TournamentCrosstableSide;
-  high: TournamentCrosstableSide;
-  ties: number;
-}
-
-export interface TournamentGameDetailEntry extends db.TournamentGameRow {
-  logHref?: string;
-}
-
-export interface TournamentGameEntry {
-  id: string;
-  stage: db.TournamentGameStage;
-  cycle: number;
-  matchupGame: number;
-  preemptions?: number;
-  outcome?: ratings.GameOutcome;
-  completedAt?: number;
-  logHref?: string;
-  p1: db.TournamentGamePlayerView;
-  p2: db.TournamentGamePlayerView;
-  games: TournamentGameDetailEntry[];
-}
-
-export interface TournamentDocument {
-  id: string;
-  name: string;
-  format: string;
-  bestOf: number;
-  team?: db.TeamMode;
-  rules: string[];
-  status: db.TournamentStatus;
-  gamesPerMatchup: number;
-  batchSize: number;
-  superfinalPoints?: number;
-  maxEntrants?: number;
-  parallelTables: number;
-  hardware: string;
-  startsAt: number;
-  closesAt: number;
-  completedAt?: number;
-  completedGames: number;
-  archiveHref?: string;
-  standings: TournamentStandingEntry[];
-  crosstable: TournamentCrosstableEntry[];
-  games: TournamentGameEntry[];
+function decodeRouteParam(param: string | string[] | undefined): string {
+  const raw = Array.isArray(param) ? param[0] : (param ?? '');
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
 }
 
 export interface ClassifiedLadderEntry {
@@ -543,24 +357,6 @@ export function classifyLadderEntries(
   });
 }
 
-export function isPoolsLadderPublic(
-  ladder: Pick<db.LadderRow, 'team' | 'status'> | undefined
-): boolean {
-  return ladder?.team === 'pools' &&
-    (ladder.status === 'settling' || ladder.status === 'archived');
-}
-
-export function isLadderPublic(
-  ladder: Pick<db.LadderRow, 'team' | 'status'> | undefined
-): boolean {
-  return Boolean(ladder && (ladder.team === 'random' || isPoolsLadderPublic(ladder)));
-}
-
-// Full battle logs (containing unpacked team sheets, real agent identities, and telemetry) are
-// published as flat `<ladder_id>-logs.tar.zst` archives (streamable without unpacking) for
-// random-battle (`random`) ladders (updated daily, as there are no proprietary team rosters)
-// and for competitor team-pool (`pools`) ladders once closed to new entries (`settling` daily
-// rolling archive, finalized on `archived`).
 export function resolveLadderArchive(
   publicDir: string,
   ladder: Pick<db.LadderRow, 'id' | 'team' | 'status'>
@@ -785,303 +581,6 @@ export function buildTournamentDocument(
 // without exposing exact `maxhp`, species, or moves. Color carries exact-ratio boundary information
 // (`hp * 2 > maxhp` green, `hp * 5 > maxhp` yellow, `<= 1/5` red) that integer rounding alone
 // loses (e.g. `101/201` -> `50%` green vs `100/200` -> `50%` yellow).
-export function computePokemonHealth(
-  hp: number,
-  maxhp: number,
-  format = '',
-  explicitColor?: 'g' | 'y' | 'r'
-): PokemonHealth {
-  if (!Number.isFinite(hp) || !Number.isFinite(maxhp) || hp <= 0 || maxhp <= 0) {
-    return {percent: 0, color: 'fainted'};
-  }
-  if (hp >= maxhp) {
-    return {percent: 100, color: 'green'};
-  }
-  const color: PokemonColor = explicitColor === 'g'
-    ? 'green'
-    : explicitColor === 'y'
-      ? 'yellow'
-      : explicitColor === 'r'
-        ? 'red'
-        : hp * 2 > maxhp
-          ? 'green'
-          : hp * 5 > maxhp
-            ? 'yellow'
-            : 'red';
-
-  const lowerFmt = format.toLowerCase();
-  let percent: number;
-  if (lowerFmt.includes('champions')) {
-    percent = Math.max(1, Math.min(99, Math.floor((100 * hp) / maxhp) || 1));
-  } else {
-    const genMatch = /^gen(\d+)/.exec(lowerFmt);
-    const gen = genMatch ? Number(genMatch[1]) : 9;
-    if (gen >= 7) {
-      const ceil = Math.ceil((100 * hp) / maxhp);
-      percent = ceil >= 100 ? 99 : Math.max(1, ceil);
-    } else {
-      const rounded = Math.round((100 * hp) / maxhp) || 1;
-      percent = rounded >= 100 ? 99 : Math.max(1, rounded);
-    }
-  }
-  return {percent, color};
-}
-
-export function parseHealthCondition(condition: string, format = ''): PokemonHealth | undefined {
-  const trimmed = condition.trim();
-  if (!trimmed) return undefined;
-  const token = trimmed.split(/\s+/)[0];
-  if (token === '0' || token === '0.0' || trimmed.endsWith(' fnt') || trimmed === 'fnt') {
-    return {percent: 0, color: 'fainted'};
-  }
-  const slash = token.indexOf('/');
-  if (slash > 0) {
-    const curStr = token.slice(0, slash);
-    let maxStr = token.slice(slash + 1);
-    const tail = maxStr.slice(-1);
-    let explicitColor: 'g' | 'y' | 'r' | undefined;
-    if (tail === 'g' || tail === 'y' || tail === 'r') {
-      explicitColor = tail;
-      maxStr = maxStr.slice(0, -1);
-    }
-    const hp = Number(curStr);
-    const maxhp = Number(maxStr);
-    if (!Number.isFinite(hp) || !Number.isFinite(maxhp) || maxhp <= 0) return undefined;
-    return computePokemonHealth(hp, maxhp, format, explicitColor);
-  }
-  const pct = Number(token.endsWith('%') ? token.slice(0, -1) : token);
-  if (Number.isFinite(pct)) {
-    return computePokemonHealth(pct, 100, format);
-  }
-  return undefined;
-}
-
-function isSanitizedPokemonHealth(item: unknown): item is PokemonHealth {
-  if (!item || typeof item !== 'object' || Array.isArray(item)) return false;
-  const obj = item as Record<string, unknown>;
-  return (
-    typeof obj.percent === 'number' &&
-    Number.isInteger(obj.percent) &&
-    obj.percent >= 0 &&
-    obj.percent <= 100 &&
-    typeof obj.color === 'string' &&
-    VALID_POKEMON_COLORS.has(obj.color as PokemonColor)
-  );
-}
-
-function extractRequestPokemonFromLines(
-  lines: readonly string[] | undefined
-): {p1?: unknown[]; p2?: unknown[]} {
-  if (!lines || lines.length === 0) return {};
-  let p1: unknown[] | undefined;
-  let p2: unknown[] | undefined;
-  for (const line of lines) {
-    if (!line.startsWith('|request|')) continue;
-    const rawJson = line.slice('|request|'.length).trim();
-    if (!rawJson || rawJson === 'null') continue;
-    try {
-      const parsed = JSON.parse(rawJson) as {
-        side?: {id?: string; pokemon?: unknown[]};
-      };
-      const sideId = parsed.side?.id;
-      const mons = parsed.side?.pokemon;
-      if (Array.isArray(mons) && (sideId === 'p1' || sideId === 'p2')) {
-        if (sideId === 'p1') p1 = mons;
-        else p2 = mons;
-      }
-    } catch {}
-  }
-  return {p1, p2};
-}
-
-function projectPokemonHealthOrder(
-  entries: ReadonlyArray<{health: PokemonHealth; active: boolean}>,
-  finished = false
-): PokemonHealth[] {
-  const activeSlots = entries.filter(e => e.active).map(e => e.health);
-  const benchSlots = entries.filter(e => !e.active).map(e => e.health);
-  const aliveBench = benchSlots.filter(m => m.color !== 'fainted');
-  const faintedBench = benchSlots.filter(m => m.color === 'fainted');
-  if (!finished && aliveBench.length > 0) {
-    return [...activeSlots, ...aliveBench, ...faintedBench];
-  }
-  const aliveActives = activeSlots.filter(m => m.color !== 'fainted');
-  const faintedActives = activeSlots.filter(m => m.color === 'fainted');
-  return [...aliveActives, ...aliveBench, ...faintedActives, ...faintedBench];
-}
-
-// Sanitizes `@pkmn/sim` `side.getRequestData().pokemon` (`|request|<json>` `side.pokemon`) into
-// `{percent, color}` health indicators without battle-log replay. Keeps `active` slot(s) in front
-// (so a newly fainted active stays grey in-place during `forceSwitch`), swaps active and alive
-// bench circles 1-for-1 across switches, and excludes fainted bench Pokémon (plus unreplaceable
-// fainted actives when the bench is empty or `finished` is set) to the rightmost slots.
-export function extractBattlePokemonHealth(opts: {
-  lines?: readonly string[];
-  format?: string;
-  p1Pokemon?: readonly unknown[];
-  p2Pokemon?: readonly unknown[];
-  finished?: boolean;
-}): {p1: PokemonHealth[]; p2: PokemonHealth[]} {
-  const format = opts.format ?? '';
-  const lowerFmt = format.toLowerCase();
-  const defaultActiveCount = lowerFmt.includes('doubles') || lowerFmt.includes('vgc') ? 2 : 1;
-  const fromLines = (!opts.p1Pokemon || !opts.p2Pokemon)
-    ? extractRequestPokemonFromLines(opts.lines)
-    : {};
-
-  const buildSide = (rawMonList: readonly unknown[] | undefined): PokemonHealth[] => {
-    if (!rawMonList || rawMonList.length === 0) return [];
-    const entries: Array<{health: PokemonHealth; active: boolean}> = [];
-    rawMonList.slice(0, 6).forEach((raw, idx) => {
-      if (isSanitizedPokemonHealth(raw)) {
-        entries.push({
-          health: {percent: raw.percent, color: raw.color},
-          active: idx < defaultActiveCount,
-        });
-        return;
-      }
-      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return;
-      const obj = raw as Record<string, unknown>;
-      const cond = obj.condition;
-      const health: PokemonHealth = typeof cond === 'string'
-        ? (parseHealthCondition(cond, format) ?? {percent: 100, color: 'green'})
-        : {percent: 100, color: 'green'};
-      const active = typeof obj.active === 'boolean' ? obj.active : idx < defaultActiveCount;
-      entries.push({health, active});
-    });
-    if (entries.length === 0) return [];
-    return projectPokemonHealthOrder(entries, opts.finished);
-  };
-
-  return {
-    p1: buildSide(opts.p1Pokemon ?? fromLines.p1),
-    p2: buildSide(opts.p2Pokemon ?? fromLines.p2),
-  };
-}
-
-function isViewerSeatSwapped(
-  lines: readonly string[],
-  game: 1 | 2,
-  matchP1Name: string,
-  matchP2Name: string
-): boolean {
-  let logP1: string | undefined;
-  let logP2: string | undefined;
-  for (const line of lines) {
-    if (line.startsWith('|player|p1|')) {
-      logP1 = line.split('|')[3]?.trim() || undefined;
-    } else if (line.startsWith('|player|p2|')) {
-      logP2 = line.split('|')[3]?.trim() || undefined;
-    }
-    if (logP1 && logP2) break;
-  }
-  if (logP1 && logP2 && logP1 !== logP2 && matchP1Name !== matchP2Name) {
-    if (logP1 === matchP2Name && logP2 === matchP1Name) return true;
-    if (logP1 === matchP1Name && logP2 === matchP2Name) return false;
-  }
-  return game === 2;
-}
-
-export function normalizeLiveBroadcast(
-  raw: LiveBroadcast,
-  nowSec = Math.floor(Date.now() / 1000)
-): LiveBroadcast {
-  const updatedAt = raw.updatedAt ?? nowSec;
-  const tables: BroadcastTable[] = raw.tables.map((tb, idx) => {
-    const tableNum = tb.table ?? idx + 1;
-    const isPrimaryFallback = idx === 0 && !tb.p1 && !tb.lines;
-    const lines = tb.lines ? tb.lines.slice() : (isPrimaryFallback ? raw.lines.slice() : []);
-    const persp = tb.p1Lines && tb.p2Lines && (tb.lines === undefined || lines.length > 0)
-      ? {p1Lines: tb.p1Lines.slice(), p2Lines: tb.p2Lines.slice()}
-      : extractPerspectiveLogs(lines);
-    return {
-      table: tableNum,
-      label: tb.label || `Table ${tableNum}`,
-      idle: Boolean(tb.idle),
-      gameId: tb.gameId,
-      stage: tb.stage,
-      cycle: tb.cycle,
-      matchupGame: tb.matchupGame,
-      ...(tb.game !== undefined ? {game: tb.game} : {}),
-      ...(tb.bestOf !== undefined ? {bestOf: tb.bestOf} : {}),
-      ...(tb.summaries !== undefined ? {summaries: tb.summaries.slice()} : {}),
-      seriesLeftHtml: tb.seriesLeftHtml ?? (isPrimaryFallback ? raw.seriesLeftHtml : undefined),
-      seriesRightHtml: tb.seriesRightHtml ?? (isPrimaryFallback ? raw.seriesRightHtml : undefined),
-      p1: tb.p1 ?? (isPrimaryFallback ? {...raw.p1} : undefined),
-      p2: tb.p2 ?? (isPrimaryFallback ? {...raw.p2} : undefined),
-      lines,
-      p1Lines: persp.p1Lines,
-      p2Lines: persp.p2Lines,
-      ...(tb.winHistory && tb.winHistory.length > 0 ? {winHistory: tb.winHistory.slice()} : {}),
-      live: tb.idle ? false : (tb.live ?? (isPrimaryFallback ? raw.live !== false : true)),
-      updatedAt: tb.updatedAt ?? updatedAt,
-    };
-  });
-  const primary = tables.find(tb => !tb.idle && tb.p1 && tb.p2) ??
-    tables.find(tb => tb.p1 && tb.p2) ??
-    undefined;
-  const primaryLines = primary?.lines ?? raw.lines;
-  const primaryPersp = primary?.p1Lines && primary?.p2Lines
-    ? {p1Lines: primary.p1Lines, p2Lines: primary.p2Lines}
-    : extractPerspectiveLogs(primaryLines);
-  return {
-    tournamentId: raw.tournamentId,
-    updatedAt,
-    tables,
-    seriesLeftHtml: primary?.seriesLeftHtml ?? raw.seriesLeftHtml,
-    seriesRightHtml: primary?.seriesRightHtml ?? raw.seriesRightHtml,
-    p1: primary?.p1 ?? raw.p1,
-    p2: primary?.p2 ?? raw.p2,
-    lines: primaryLines,
-    p1Lines: primaryPersp.p1Lines,
-    p2Lines: primaryPersp.p2Lines,
-    live: primary ? primary.live !== false : raw.live,
-  };
-}
-
-export function normalizeLiveViewer(input?: LiveViewerInput): LiveViewerState | undefined {
-  if (!input || !Array.isArray(input.lines)) return undefined;
-  const lines = input.lines.slice();
-  const hasPersp = Array.isArray(input.p1?.lines) && Array.isArray(input.p2?.lines);
-  const persp = hasPersp
-    ? {p1Lines: input.p1!.lines!.slice(), p2Lines: input.p2!.lines!.slice()}
-    : extractPerspectiveLogs(lines);
-  const p1Pokemon = Array.isArray(input.p1?.pokemon) ? input.p1.pokemon.slice(0, 6) : undefined;
-  const p2Pokemon = Array.isArray(input.p2?.pokemon) ? input.p2.pokemon.slice(0, 6) : undefined;
-  return {
-    lines,
-    p1: {
-      lines: persp.p1Lines,
-      ...(p1Pokemon !== undefined ? {pokemon: p1Pokemon} : {}),
-    },
-    p2: {
-      lines: persp.p2Lines,
-      ...(p2Pokemon !== undefined ? {pokemon: p2Pokemon} : {}),
-    },
-  };
-}
-
-export {formatLadderFullName} from '../db';
-
-export function ladderKey(ladder: {id: string; slot: string; status: db.LadderStatus}): string {
-  return ladder.status === 'archived' || ladder.status === 'settling'
-    ? ladder.id
-    : ladder.slot;
-}
-
-export function ladderHref(ladder: {id: string; slot: string; status: db.LadderStatus}): string {
-  return `/arena/ladders/${encodeURIComponent(ladderKey(ladder))}/`;
-}
-
-export function formatToLadderSlot(format: string): db.LadderSlot | undefined {
-  const f = format.toLowerCase();
-  if (f.startsWith('gen1ou')) return 'rby';
-  if (f.startsWith('gen3ou')) return 'adv';
-  if (f.startsWith('gen9ou')) return 'sv';
-  if (f.startsWith('gen9randombattle')) return 'rand';
-  if (f.includes('vgc')) return 'vgc';
-  return undefined;
-}
 
 function sanitizeMatchPlayer(
   player: db.RecentMatchPlayer,
@@ -1179,1284 +678,6 @@ export function enrichMatchViews(
     }
   }
   return matches.map(m => enrichMatchView(publicDir, m, authorsByLadder?.get(m.ladderId)));
-}
-
-export interface WatchdogAlert {
-  lastSeenAt: number;
-  lastMatchId?: string;
-}
-
-export interface StaffAlertPayload {
-  key: string;
-  message: string;
-  detail?: string;
-  cooldownSeconds?: number;
-  resolved?: boolean;
-}
-
-export interface LiveTournamentGame {
-  tournamentId: string;
-  tournamentName: string;
-  table: number;
-  label: string;
-  gameId?: string;
-  stage?: db.TournamentGameStage;
-  p1: {slug: string; name: string; version?: string};
-  p2: {slug: string; name: string; version?: string};
-}
-
-export interface Options {
-  db: db.Database;
-  auth?: Auth;
-  arenaSecret?: string;
-  sessionSecret?: string;
-  publicDir?: string;
-  samplesDir?: string;
-  backupDir?: string;
-  watchdogTimeoutMillis?: number;
-  armWatchdogOnStart?: boolean;
-  liveBroadcastDelayMaxMillis?: number;
-  random?: () => number;
-  now?: () => number;
-  onSubmissionStatus?: (result: db.ApplySubmissionStatusResult) => void | Promise<void>;
-  onWatchdogTimeout?: (alert: WatchdogAlert) => void | Promise<void>;
-  onStaffAlert?: (alert: StaffAlertPayload) => void | Promise<void>;
-  onLiveMatch?: (match: LiveMatch) => void | Promise<void>;
-  onLiveTournamentGame?: (game: LiveTournamentGame) => void | Promise<void>;
-  onDiagnosticLive?: (payload: DiagnosticLivePayload, transition: boolean) => void;
-  onHeartbeat?: (info: {
-    at: number;
-    system?: system.ArenaSystemInfo;
-    live?: LiveMatch;
-    transition?: boolean;
-  }) => void;
-  onUpdate?: (
-    reason:
-      'submission-status' |
-      'match-complete' |
-      'archive-published' |
-      'tournament-game-complete' |
-      'tournament-status'
-  ) => void | Promise<void>;
-}
-
-export interface LiveDiagnosticSlot {
-  name: string;
-  version: string;
-  bankSeconds: number;
-  thinking: boolean;
-  peakRam?: number;
-  info?: PublicAgentInfo;
-}
-
-export interface LiveDiagnostic {
-  versionId: number;
-  agentId: number;
-  agentSlug: string;
-  agentName: string;
-  version: string;
-  format: string;
-  targetName: string;
-  tournament?: boolean;
-  phase?: LivePhase;
-  turn: number;
-  activeSlot?: 'p1' | 'p2';
-  turnStartedAt: number;
-  turnBudgetSeconds: number;
-  incrementSeconds: number;
-  p1: LiveDiagnosticSlot;
-  p2: LiveDiagnosticSlot;
-  lines: string[];
-  p1Lines?: string[];
-  p2Lines?: string[];
-  winHistory?: WinHistoryPoint[];
-  startedAt: number;
-  updatedAt: number;
-}
-
-export type DiagnosticLivePayload =
-  (Omit<LiveDiagnostic, 'startedAt' | 'updatedAt'> & {startedAt?: number}) |
-  {done: true; agentId: number; versionId: number; tournament?: boolean};
-
-export interface Handle {
-  close: () => void;
-  getLiveDocument: (nowSeconds?: number) => LiveDocument;
-  setLiveState: (state: {
-    live?: LiveMatchInput;
-    stale?: boolean;
-    restarting?: boolean;
-    smokeTesting?: LiveSmokeTest;
-    updatedAt?: number;
-  }) => void;
-  setArenaSystem: (info?: system.ArenaSystemInfo, at?: number) => void;
-  setSchedulerSnapshot: (snapshot?: SchedulerSnapshot) => void;
-  getTournamentBroadcast: (tournamentId?: string) => LiveBroadcast | undefined;
-  getActiveTournamentGames: () => LiveTournamentGame[];
-  setTournamentBroadcast: (broadcast?: LiveBroadcast, tournamentId?: string) => void;
-  getLiveDiagnostic: (agentId: number) => LiveDiagnostic | undefined;
-  getLiveDiagnostics: () => LiveDiagnostic[];
-  setLiveDiagnostic: (payload: DiagnosticLivePayload) => void;
-  subscribeDiagnostic: (
-    agentId: number,
-    req: http.IncomingMessage,
-    res: http.ServerResponse
-  ) => void;
-  getState: () => {
-    lastSeenAt?: number;
-    lastContactAt?: number;
-    lastHeartbeatAt?: number;
-    liveUpdatedAt?: number;
-    arenaSystem?: system.ArenaSystemInfo;
-    scheduler?: SchedulerSnapshot;
-    sseViewers: {battles: number; tournaments: number};
-    watchdogTriggered: boolean;
-    stale: boolean;
-    restarting: boolean;
-    smokeTesting?: LiveSmokeTest;
-    live?: LiveMatch;
-  };
-}
-
-export interface PendingLadder {
-  id: string;
-  slot: db.LadderSlot;
-  name: string;
-  format: string;
-  version?: string;
-  team: db.TeamMode;
-  min: number;
-  teams?: number;
-  status: db.LadderStatus;
-  smokeTeams?: [string, string];
-}
-
-export interface PendingSubmission {
-  versionId: number;
-  agentId: number;
-  agentSlug: string;
-  agentName: string;
-  version: string;
-  package: db.PackageFormat;
-  url: string;
-  sha256: string;
-  authToken?: string;
-  ladders: string[];
-  tournaments: string[];
-  teamsByLadder: Record<string, string[]>;
-}
-
-export interface PendingTournament {
-  id: string;
-  name: string;
-  format: string;
-  version?: string;
-  team?: db.TeamMode;
-  teamPool?: string[];
-  smokeTeams?: [string, string];
-  customRules: string[];
-  status: db.TournamentStatus;
-  startsAt: number;
-}
-
-export interface PendingSubmissionsResponse {
-  ladders: PendingLadder[];
-  tournaments?: PendingTournament[];
-  submissions: PendingSubmission[];
-}
-
-export interface SubmissionStatusPayload {
-  versionId: number;
-  smokeStatus: Exclude<db.SmokeStatus, 'pending'>;
-  sha256?: string;
-  unpackedBytes?: number;
-  smokeDurationMillis?: number;
-  smokeInitMillis?: number;
-  smokeTeamPreviewMillis?: number;
-  smokeTurnMillis?: number;
-  smokePeakRam?: number;
-  smokeError?: string;
-  diagnostics?: db.SmokeDiagnosticInput[];
-}
-
-export interface SubmissionStatusResponse {
-  ok: true;
-  versionId: number;
-  smokeStatus: db.SmokeStatus;
-  retiredByLadder: Record<string, number>;
-}
-
-export type HeartbeatPayload = (
-  (LiveMatchInput & {
-    system?: system.ArenaSystemInfo;
-    scheduler?: SchedulerSnapshot;
-    restarting?: boolean;
-  }) |
-  {
-    idle: true;
-    system?: system.ArenaSystemInfo;
-    scheduler?: SchedulerSnapshot;
-    restarting?: boolean;
-    smokeTesting?: LiveSmokeTest & {versionId?: number};
-  }
-);
-
-export interface HeartbeatResponse {
-  ok: true;
-  updatedAt: number;
-}
-
-export interface MatchCompletePayload {
-  match: db.CompletedMatchPayload;
-  game1Log?: string;
-  game2Log?: string;
-}
-
-export interface MatchCompleteResponse {
-  ok: true;
-  duplicate: boolean;
-  archivedLadder: boolean;
-}
-
-export interface LadderArchiveResponse {
-  ok: true;
-  ladderId: string;
-  archiveHref: string;
-  teamsHref?: string;
-  bytes: number;
-  sha256: string;
-}
-
-export interface LadderTeamsResponse {
-  ladderId: string;
-  format: string;
-  count: number;
-  sha256: string;
-  teams: string[];
-}
-
-export type TournamentBroadcastPayload =
-  {off: true; tournamentStatus?: 'completed'} |
-  {table: number; idle: true; label?: string} |
-  {
-    table: number;
-    mode?: 'load' | 'append';
-    label?: string;
-    gameId?: string;
-    stage?: db.TournamentGameStage;
-    cycle?: number;
-    matchupGame?: number;
-    game?: number;
-    bestOf?: number;
-    summaries?: SeriesGameSummary[];
-    seriesLeftHtml?: string;
-    seriesRightHtml?: string;
-    p1?: BroadcastPlayer;
-    p2?: BroadcastPlayer;
-    lines?: string[];
-    winHistory?: WinHistoryPoint[];
-    live?: boolean;
-  };
-
-export interface TournamentGameCompletePayload {
-  game: Omit<db.CompletedTournamentGamePayload, 'tournamentId'>;
-  table?: number;
-  logs?: string[];
-  tournamentStatus?: db.TournamentStatus;
-}
-
-export interface TournamentGameCompleteResponse {
-  ok: true;
-  duplicate: boolean;
-  gameId: string;
-  logHref?: string;
-  gameLogHrefs?: Array<string | undefined>;
-}
-
-export interface TournamentStateResponse {
-  tournament: {
-    id: string;
-    name: string;
-    format: string;
-    version?: string;
-    bestOf: number;
-    team?: db.TeamMode;
-    customRules: string[];
-    gamesPerMatchup: number;
-    batchSize: number;
-    superfinalPoints?: number;
-    maxEntrants?: number;
-    parallelTables: number;
-    hardware: string;
-    status: db.TournamentStatus;
-    startsAt: number;
-    completedAt?: number;
-  };
-  entrants: Array<{
-    versionId: number;
-    agentId: number;
-    agentSlug: string;
-    agentName: string;
-    version: string;
-    seed?: number;
-    finalRank?: number;
-    points: number;
-    sonnebornBerger: number;
-    url: string;
-    sha256: string;
-  }>;
-  games: Array<{
-    id: string;
-    stage: db.TournamentGameStage;
-    cycle: number;
-    matchupGame: number;
-    p1: db.TournamentGamePlayer;
-    p2: db.TournamentGamePlayer;
-    outcome?: 'W' | 'L' | 'T';
-    games: db.TournamentGameRow[];
-  }>;
-  teamPool: string[];
-}
-
-export interface ClientOptions {
-  serverUrl: string;
-  arenaSecret: string;
-}
-
-export interface LadderMatchStateInput {
-  ladder: Pick<db.LadderRow, 'id' | 'status' | 'min'> & {
-    matchmakingWeight?: number;
-    agentWeightEpoch?: number;
-  };
-  entries: ReadonlyArray<{
-    versionId: number;
-    agentId: number;
-    role: string;
-    elo: number;
-    se: number;
-    matches: number;
-    rankedAt?: number;
-    matchmakingWeight?: number;
-  }>;
-  pairs: ReadonlyArray<{
-    lowVersionId: number;
-    highVersionId: number;
-    ww: number;
-    wt: number;
-    split: number;
-    tl: number;
-    ll: number;
-  }>;
-  lastMatchNumber?: number;
-  rosterAgentIds?: ReadonlySet<number>;
-  unavailableVersionIds?: ReadonlySet<number>;
-  residencyMultipliers?: Float64Array;
-}
-
-export function buildLadderMatchState(
-  input: LadderMatchStateInput
-): ratings.LadderMatchState | undefined {
-  const {
-    ladder,
-    entries,
-    pairs,
-    lastMatchNumber = 0,
-    rosterAgentIds,
-    unavailableVersionIds,
-    residencyMultipliers,
-  } = input;
-  if (ladder.status !== 'active' && ladder.status !== 'settling') return undefined;
-  const isPlayableEntry = (e: (typeof entries)[number]) =>
-    e.role !== 'retired' && e.role !== 'quarantined' &&
-    e.matchmakingWeight !== 0 &&
-    (!rosterAgentIds || rosterAgentIds.has(e.agentId)) &&
-    !unavailableVersionIds?.has(e.versionId);
-  const activeEntries = entries.filter(isPlayableEntry);
-  const distinctAgents = new Set(activeEntries.map(e => e.agentId));
-  const minActiveAgents = ladder.status === 'settling' ? 2 : Math.max(2, ladder.min);
-  if (distinctAgents.size < minActiveAgents) return undefined;
-  if (rosterAgentIds && rosterAgentIds.size < Math.max(2, ladder.min)) return undefined;
-
-  const M = entries.length;
-  const indexByVersion = new Map<number, number>();
-  const activeIndices: number[] = [];
-  const agentIds = new Int32Array(M);
-  const versionIds = new Int32Array(M);
-  const theta = new Float64Array(M);
-  const sigma = new Float64Array(M);
-  const agentMatches = new Int32Array(M);
-  const pairMatches = new Int32Array(M * M);
-
-  // Guard ranked-vs-ranked pairs while provisional entries remain on a settling ladder; once all
-  // active entries are ranked (settled), lift the guard so close top races keep playing out until
-  // an admin manually archives the season.
-  const isSettling = ladder.status === 'settling' && activeEntries.some(e => !isEntryRanked(e));
-  const rankedAgents = isSettling ? new Uint8Array(M) : undefined;
-  let agentWeights: Uint8Array | undefined;
-
-  for (let i = 0; i < M; i++) {
-    const e = entries[i];
-    indexByVersion.set(e.versionId, i);
-    if (isPlayableEntry(e)) activeIndices.push(i);
-    agentIds[i] = e.agentId;
-    versionIds[i] = e.versionId;
-    theta[i] = (e.elo - 1500) / ratings.ELO_SCALE;
-    sigma[i] = e.se / ratings.ELO_SCALE;
-    agentMatches[i] = e.matches;
-    if (rankedAgents && isEntryRanked(e)) {
-      rankedAgents[i] = 1;
-    }
-    if (e.matchmakingWeight !== undefined && e.matchmakingWeight > 0) {
-      if (!agentWeights) agentWeights = new Uint8Array(M);
-      agentWeights[i] = e.matchmakingWeight;
-    }
-  }
-
-  const pairCounts: ratings.PairMatchCounts[] = [];
-  let ladderMatchCount = 0;
-  for (const pair of pairs) {
-    const count = pair.ww + pair.wt + pair.split + pair.tl + pair.ll;
-    ladderMatchCount += count;
-    const i = indexByVersion.get(pair.lowVersionId);
-    const j = indexByVersion.get(pair.highVersionId);
-    if (i !== undefined && j !== undefined) {
-      pairMatches[i * M + j] = count;
-      pairMatches[j * M + i] = count;
-      if (count > 0) {
-        pairCounts.push({
-          i,
-          j,
-          ww: pair.ww,
-          wt: pair.wt,
-          split: pair.split,
-          tl: pair.tl,
-          ll: pair.ll,
-        });
-      }
-    }
-  }
-
-  const solved = pairCounts.length > 0
-    ? ratings.computeLadderRatings(M, pairCounts, {warmStartTheta: theta})
-    : undefined;
-
-  return {
-    id: ladder.id,
-    activeAgentIndices: activeIndices,
-    agentIds,
-    minAgents: minActiveAgents,
-    theta,
-    sigma,
-    covariance: solved?.covariance,
-    degree: solved?.degree,
-    sigmaTau: solved?.sigmaTau,
-    tieKappa: solved?.tieKappa,
-    agentMatches,
-    pairMatches,
-    lastMatchNumber,
-    residencyMultipliers,
-    ...(isSettling ? {settling: true, rankedAgents} : {}),
-    ...(ladder.matchmakingWeight !== undefined
-      ? {matchmakingWeight: ladder.matchmakingWeight}
-      : {}),
-    ...(agentWeights ? {agentWeights, versionIds} : {}),
-    ...(ladder.agentWeightEpoch !== undefined ? {agentWeightEpoch: ladder.agentWeightEpoch} : {}),
-    ladderMatchCount,
-  };
-}
-
-export interface MatchmakingAgentData {
-  versionId: number;
-  name: string;
-  version: string;
-  href?: string;
-  elo: number;
-  se: number;
-  matches: number;
-  hot: boolean;
-  playable: boolean;
-  pausedByWeight?: boolean;
-  unavailable?: boolean;
-  ranked: boolean;
-  matchmakingWeight?: number;
-}
-
-export interface MatchmakingLadderAging {
-  lastMatchNumber: number;
-  wait: number;
-  maxWait: number;
-  multiplier: number;
-  starved: boolean;
-}
-
-export interface MatchmakingLadderResidency {
-  hotCount: number;
-  coldCount: number;
-  unavailableAgents: Array<{name: string; version: string}>;
-}
-
-export interface MatchmakingLadderSummary {
-  id: string;
-  slot: db.LadderSlot;
-  name: string;
-  status: db.LadderStatus;
-  activeCount: number;
-  matchmakingWeight?: number;
-  agentWeightEpoch: number;
-  ladderMatchCount: number;
-  pausedByWeight?: boolean;
-  aging: MatchmakingLadderAging;
-  residency: MatchmakingLadderResidency;
-  anchorIndex: number;
-  agents: MatchmakingAgentData[];
-  pairs: ratings.PairMatchCounts[];
-  matchState?: ratings.LadderMatchState;
-  evaluation?: ratings.LadderPairEvaluation;
-  topPair?: {
-    agentI: number;
-    agentJ: number;
-    breakdown: ratings.MatchPickBreakdown;
-  };
-}
-
-export interface MatchmakingSnapshot {
-  globalMatchCount: number;
-  ladderWeightEpoch: number;
-  ladderWeightStep: number;
-  configuredLadderWeightTotal: number;
-  hasAnyLadderWeight: boolean;
-  configuredNormalBudget: number;
-  effectiveNormalWeight: number;
-  exploit: number;
-  agingRate: number;
-  maxWaitCycles: number;
-  hasResidency: boolean;
-  ladders: MatchmakingLadderSummary[];
-  playableLadders: MatchmakingLadderSummary[];
-  nextGlobalLadderId?: string;
-}
-
-export function buildMatchmakingSnapshot(
-  database: db.Database,
-  opts: {
-    scheduler?: SchedulerSnapshot;
-    resolveHref?: (
-      slug: string,
-      name: string,
-      ladder: db.LadderRow,
-      version?: string
-    ) => string | undefined;
-    ladders?: readonly db.LadderRow[];
-    includeAging?: boolean;
-    preloaded?: ReadonlyMap<string, {
-      entries: db.LeaderboardEntryView[];
-      pairs: db.PairAggregateRow[];
-    }>;
-  } = {}
-): MatchmakingSnapshot {
-  const {scheduler, resolveHref, preloaded} = opts;
-  const includeAging = opts.includeAging ?? true;
-  const ladderWeightEpoch = database.getLadderWeightEpoch();
-  const currentLadders = opts.ladders ?? database.getPlayableLadders();
-  const candidateLadders = currentLadders.filter(
-    l => l.status === 'active' || l.status === 'settling'
-  );
-  const seqFallback = includeAging && !scheduler && candidateLadders.length > 0
-    ? database.getLadderMatchSequenceSummary(candidateLadders.map(l => l.id))
-    : undefined;
-  const globalMatchCount = includeAging
-    ? (scheduler?.globalMatchCount ?? seqFallback?.globalMatchCount ?? 0)
-    : 0;
-  const vpsGlobalMatchCount = seqFallback?.globalMatchCount ?? database.getTotalMatchCount();
-  const ladderWeightStep = Math.max(0, vpsGlobalMatchCount - ladderWeightEpoch);
-  const lastMatchByLadder = includeAging
-    ? (scheduler?.lastMatchByLadder ?? seqFallback?.lastMatchByLadder ?? {})
-    : {};
-  const hotSet = scheduler ? new Set(scheduler.hotVersionIds) : undefined;
-  const unavailSet = scheduler ? new Set(scheduler.unavailableVersionIds) : undefined;
-
-  const ladders: MatchmakingLadderSummary[] = [];
-
-  for (const ladder of candidateLadders) {
-    const cached = preloaded?.get(ladder.id);
-    const entries = cached?.entries ?? database.getLeaderboardEntries(ladder.id);
-    const pairAggs = cached?.pairs ?? database.getPairAggregatesForLadder(ladder.id);
-    const playableAgents = ladder.team === 'pools'
-      ? new Set(entries.filter(e => e.role !== 'retired').map(e => e.agentId))
-      : undefined;
-    const rosterIds = ladder.team === 'pools'
-      ? new Set(
-        database.getPlayableRosterForLadder(ladder.id, ladder.status, playableAgents)
-          .map(r => r.agentId)
-      )
-      : undefined;
-
-    const indexByVersion = new Map<number, number>();
-    let anchorIndex = -1;
-    let hotCount = 0;
-    let coldCount = 0;
-    const unavailableAgents: Array<{name: string; version: string}> = [];
-
-    const agents: MatchmakingAgentData[] = entries.map((e, idx) => {
-      indexByVersion.set(e.versionId, idx);
-      if (e.isAnchor) anchorIndex = idx;
-      const inRoster = !rosterIds || rosterIds.has(e.agentId);
-      const roleActive = e.role === 'champion' || e.role === 'challenger';
-      const available = !unavailSet?.has(e.versionId);
-      const pausedByWeight = roleActive && inRoster && available && e.matchmakingWeight === 0;
-      const playable = roleActive && inRoster && available && !pausedByWeight;
-      const hot = hotSet ? hotSet.has(e.versionId) : true;
-      if (roleActive && inRoster) {
-        if (!available) {
-          unavailableAgents.push({name: e.agentName, version: e.version});
-        } else if (hotSet !== undefined) {
-          if (hot) hotCount++;
-          else coldCount++;
-        }
-      }
-      return {
-        versionId: e.versionId,
-        name: e.agentName,
-        version: e.version,
-        ...(resolveHref ? {href: resolveHref(e.agentSlug, e.agentName, ladder, e.version)} : {}),
-        elo: e.elo,
-        se: e.se,
-        matches: e.matches,
-        hot,
-        playable,
-        ...(pausedByWeight ? {pausedByWeight: true} : {}),
-        ...(roleActive && inRoster && !available ? {unavailable: true} : {}),
-        ranked: isEntryRanked(e),
-        ...(e.matchmakingWeight !== undefined ? {matchmakingWeight: e.matchmakingWeight} : {}),
-      };
-    });
-
-    const pairs: ratings.PairMatchCounts[] = [];
-    let ladderMatchCount = 0;
-    for (const p of pairAggs) {
-      const n = p.ww + p.wt + p.split + p.tl + p.ll;
-      if (n === 0) continue;
-      ladderMatchCount += n;
-      const i = indexByVersion.get(p.lowVersionId);
-      const j = indexByVersion.get(p.highVersionId);
-      if (i === undefined || j === undefined) continue;
-      pairs.push({i, j, ww: p.ww, wt: p.wt, split: p.split, tl: p.tl, ll: p.ll});
-    }
-
-    const lastMatchNumber = lastMatchByLadder[ladder.id] ?? 0;
-    const residencyMultipliers = hotSet
-      ? ratings.computeResidencyMatrix(agents.map(a => a.hot))
-      : undefined;
-    const matchState = buildLadderMatchState({
-      ladder,
-      entries,
-      pairs: pairAggs,
-      lastMatchNumber,
-      rosterAgentIds: rosterIds,
-      unavailableVersionIds: unavailSet,
-      residencyMultipliers,
-    });
-    const evaluation = matchState
-      ? ratings.evaluateLadderMatchmaking(matchState, ratings.MATCHMAKING_EXPLOIT)
-      : undefined;
-
-    ladders.push({
-      id: ladder.id,
-      slot: ladder.slot,
-      name: ladder.name,
-      status: ladder.status,
-      activeCount: matchState ? matchState.activeAgentIndices.length : 0,
-      ...(ladder.matchmakingWeight !== undefined
-        ? {matchmakingWeight: ladder.matchmakingWeight}
-        : {}),
-      agentWeightEpoch: ladder.agentWeightEpoch,
-      ladderMatchCount,
-      aging: {
-        lastMatchNumber,
-        wait: 0,
-        maxWait: 0,
-        multiplier: 1.0,
-        starved: false,
-      },
-      residency: {
-        hotCount,
-        coldCount,
-        unavailableAgents,
-      },
-      anchorIndex,
-      agents,
-      pairs,
-      matchState,
-      evaluation,
-    });
-  }
-
-  const configuredLadderWeightTotal = candidateLadders.reduce(
-    (sum, l) => sum + (l.matchmakingWeight ?? 0),
-    0
-  );
-  const hasAnyLadderWeight =
-    configuredLadderWeightTotal > 0 ||
-    candidateLadders.some(l => l.matchmakingWeight !== undefined);
-  const playableLadders = ladders.filter(l => l.matchState && l.evaluation);
-  const schedule = ratings.resolveCrossLadderSchedule(
-    playableLadders.filter(l => l.matchmakingWeight !== 0),
-    {ladderWeightEpoch, configuredLadderWeightTotal, hasAnyLadderWeight}
-  );
-  const normalK = schedule.hasWeights ? schedule.unweighted.length : playableLadders.length;
-  const normalScale = schedule.hasWeights ? schedule.effectiveNormalWeight / 100 : 1.0;
-  const maxWait = normalK > 0 && normalScale > 0
-    ? Math.ceil((ratings.MATCHMAKING_MAX_WAIT_CYCLES * normalK) / normalScale)
-    : 0;
-
-  for (const l of ladders) {
-    if (
-      l.matchmakingWeight === 0 ||
-      (schedule.hasWeights &&
-        l.matchmakingWeight === undefined &&
-        schedule.configuredNormalBudget === 0)
-    ) {
-      l.pausedByWeight = true;
-    }
-  }
-
-  for (const l of playableLadders) {
-    const isNormalPool = !schedule.hasWeights || (
-      l.matchmakingWeight === undefined && schedule.effectiveNormalWeight > 0
-    );
-    const wait = Math.max(0, globalMatchCount - l.aging.lastMatchNumber);
-    const aging = isNormalPool && normalK > 0 && normalScale > 0
-      ? 1 + ratings.MATCHMAKING_AGING_RATE * ((wait * normalScale) / normalK)
-      : 1.0;
-    l.aging.wait = wait;
-    l.aging.maxWait = isNormalPool ? maxWait : 0;
-    l.aging.multiplier = aging;
-    l.aging.starved = isNormalPool && maxWait > 0 && wait >= maxWait;
-
-    const featured = l.evaluation!.featuredAgent;
-    const bestPair = featured
-      ? l.evaluation!.pairs.find(
-        p => !p.guarded && (p.agentI === featured.index || p.agentJ === featured.index)
-      )
-      : l.evaluation!.pairs.find(p => !p.guarded);
-    if (bestPair) {
-      l.topPair = {
-        agentI: bestPair.agentI,
-        agentJ: bestPair.agentJ,
-        breakdown: ratings.toPickBreakdown(
-          bestPair,
-          aging,
-          l.matchmakingWeight !== undefined && l.matchmakingWeight > 0
-            ? l.matchmakingWeight
-            : undefined
-        ),
-      };
-    }
-  }
-
-  let nextGlobalLadderId: string | undefined;
-  if (includeAging && playableLadders.length > 0) {
-    let pickNormal = !schedule.hasWeights;
-    if (schedule.hasWeights && schedule.weightedBuckets.length > 0) {
-      const picked = ratings.selectWeightedBucket(
-        schedule.weightedBuckets,
-        ladderWeightStep
-      );
-      if (picked?.value) {
-        if (picked.value.topPair) nextGlobalLadderId = picked.value.id;
-      } else if (picked) {
-        pickNormal = true;
-      }
-    }
-    if (pickNormal) {
-      const normalLadders = schedule.hasWeights ? schedule.unweighted : playableLadders;
-      const starved = normalLadders.filter(l => l.aging.starved);
-      const pool = starved.length > 0 ? starved : normalLadders;
-      let bestScore = -1;
-      for (const l of pool) {
-        if (!l.topPair) continue;
-        if (l.topPair.breakdown.score > bestScore) {
-          bestScore = l.topPair.breakdown.score;
-          nextGlobalLadderId = l.id;
-        }
-      }
-    }
-  }
-
-  return {
-    globalMatchCount,
-    ladderWeightEpoch,
-    ladderWeightStep,
-    configuredLadderWeightTotal,
-    hasAnyLadderWeight: schedule.hasWeights,
-    configuredNormalBudget: schedule.configuredNormalBudget,
-    effectiveNormalWeight: schedule.effectiveNormalWeight,
-    exploit: ratings.MATCHMAKING_EXPLOIT,
-    agingRate: ratings.MATCHMAKING_AGING_RATE,
-    maxWaitCycles: ratings.MATCHMAKING_MAX_WAIT_CYCLES,
-    hasResidency: hotSet !== undefined,
-    ladders,
-    playableLadders,
-    nextGlobalLadderId,
-  };
-}
-
-export interface PreloadedLadderData {
-  entries: db.LeaderboardEntryView[];
-  pairs: db.PairAggregateRow[];
-  params?: {sigmaTau: number; tieKappa: number};
-}
-
-export function projectArenaPrecision(
-  database: db.Database,
-  opts: {
-    targetLadderIds?: ReadonlySet<string>;
-    nowSeconds: number;
-    mode?: 'full' | 'settling';
-    preloaded?: ReadonlyMap<string, PreloadedLadderData>;
-  }
-): ratings.ArenaPrecisionReport {
-  const {targetLadderIds, nowSeconds, mode = 'full', preloaded} = opts;
-  const allPlayable = database.getPlayableLadders().filter(
-    l => l.status === 'active' || l.status === 'settling'
-  );
-  const candidateLadders = allPlayable;
-  if (candidateLadders.length === 0) {
-    return {versions: new Map(), settling: new Map()};
-  }
-  if (targetLadderIds && !candidateLadders.some(l => targetLadderIds.has(l.id))) {
-    return {versions: new Map(), settling: new Map()};
-  }
-
-  const ladderWeightEpoch = database.getLadderWeightEpoch();
-  const configuredLadderWeightTotal = candidateLadders.reduce(
-    (sum, l) => sum + (l.matchmakingWeight ?? 0),
-    0
-  );
-  const hasAnyLadderWeight =
-    configuredLadderWeightTotal > 0 ||
-    candidateLadders.some(l => l.matchmakingWeight !== undefined);
-
-  const candidateIds = candidateLadders.map(l => l.id);
-  const seqSummary = database.getLadderMatchSequenceSummary(candidateIds);
-  const throughput = database.getArenaThroughputStats(candidateIds, nowSeconds);
-  const rolloutLadders: ratings.PrecisionRolloutLadder[] = [];
-
-  for (const ladder of candidateLadders) {
-    const cached = preloaded?.get(ladder.id);
-    const entries = cached?.entries ?? database.getLeaderboardEntries(ladder.id);
-    const pairAggs = cached?.pairs ?? database.getPairAggregatesForLadder(ladder.id);
-    const playableAgents = ladder.team === 'pools'
-      ? new Set(entries.filter(e => e.role !== 'retired').map(e => e.agentId))
-      : undefined;
-    const rosterIds = ladder.team === 'pools'
-      ? new Set(
-        database.getPlayableRosterForLadder(ladder.id, ladder.status, playableAgents)
-          .map(r => r.agentId)
-      )
-      : undefined;
-
-    const secondsByVersion = throughput.secondsPerMatchByVersion.get(ladder.id);
-    const indexByVersion = new Map<number, number>();
-    const agents: ratings.PrecisionRolloutAgent[] = [];
-    for (const e of entries) {
-      const active =
-        (e.role === 'champion' || e.role === 'challenger') &&
-        (!rosterIds || rosterIds.has(e.agentId));
-      const versionSeconds = secondsByVersion?.get(e.versionId);
-      indexByVersion.set(e.versionId, agents.length);
-      agents.push({
-        versionId: e.versionId,
-        agentId: e.agentId,
-        elo: e.elo,
-        se: e.se,
-        matches: e.matches,
-        ...(e.rankedAt !== undefined ? {rankedAt: e.rankedAt} : {}),
-        isAnchor: e.isAnchor,
-        ...(!active ? {retired: true} : {}),
-        ...(versionSeconds !== undefined ? {secondsPerMatch: versionSeconds} : {}),
-        ...(e.matchmakingWeight !== undefined ? {matchmakingWeight: e.matchmakingWeight} : {}),
-      });
-    }
-
-    const pairMatches: Array<{i: number; j: number; matches: number}> = [];
-    let ladderMatchCount = 0;
-    for (const p of pairAggs) {
-      const n = p.ww + p.wt + p.split + p.tl + p.ll;
-      if (n <= 0) continue;
-      ladderMatchCount += n;
-      const i = indexByVersion.get(p.lowVersionId);
-      const j = indexByVersion.get(p.highVersionId);
-      if (i === undefined || j === undefined || i === j) continue;
-      pairMatches.push({i, j, matches: n});
-    }
-
-    const {covariance, degree, sigmaTau, tieKappa} = ratings.computeIndexedCovariance(
-      entries,
-      pairAggs,
-      cached?.params
-    );
-    const secondsPerMatch = throughput.secondsPerMatchByLadder.get(ladder.id);
-
-    const unplayable = rosterIds !== undefined && rosterIds.size < Math.max(2, ladder.min);
-    rolloutLadders.push({
-      id: ladder.id,
-      status: ladder.status as 'active' | 'settling',
-      minAgents: ladder.min,
-      lastMatchNumber: seqSummary.lastMatchByLadder[ladder.id] ?? 0,
-      ...(secondsPerMatch !== undefined ? {secondsPerMatch} : {}),
-      ...(unplayable ? {unplayable: true} : {}),
-      ...(ladder.matchmakingWeight !== undefined
-        ? {matchmakingWeight: ladder.matchmakingWeight}
-        : {}),
-      agentWeightEpoch: ladder.agentWeightEpoch,
-      ladderMatchCount,
-      sigmaTau,
-      tieKappa,
-      agents,
-      pairMatches,
-      covariance,
-      degree,
-    });
-  }
-
-  return ratings.projectArenaPrecisionReport({
-    ladders: rolloutLadders,
-    globalMatchCount: seqSummary.globalMatchCount,
-    nowSeconds,
-    targetLadderIds,
-    mode,
-    ladderWeightEpoch,
-    configuredLadderWeightTotal,
-    hasAnyLadderWeight,
-  });
-}
-
-export function projectArenaLadderPrecision(
-  database: db.Database,
-  opts: {
-    targetLadderIds?: ReadonlySet<string>;
-    nowSeconds: number;
-    preloaded?: ReadonlyMap<string, PreloadedLadderData>;
-  }
-): Map<string, Map<number, ratings.EloPrecisionProjection>> {
-  return projectArenaPrecision(database, opts).versions;
-}
-
-export function projectArenaSettlingEtas(
-  database: db.Database,
-  opts: {
-    targetLadderIds?: ReadonlySet<string>;
-    nowSeconds: number;
-    preloaded?: ReadonlyMap<string, PreloadedLadderData>;
-  }
-): Map<string, ratings.LadderSettlingEta> {
-  return projectArenaPrecision(database, {...opts, mode: 'settling'}).settling;
-}
-
-function validateControlPlaneServerUrl(rawUrl: string): string {
-  const trimmed = rawUrl.replace(/\/+$/, '');
-  const parsed = new URL(trimmed);
-  if (parsed.protocol === 'https:') return trimmed;
-  if (parsed.protocol !== 'http:') {
-    throw new Error(`Unsupported control-plane URL scheme "${parsed.protocol}"`);
-  }
-  const host = parsed.hostname.toLowerCase();
-  const isLoopback =
-    host === 'localhost' ||
-    host === '127.0.0.1' ||
-    host === '::1' ||
-    host === '[::1]';
-  if (!isLoopback && process.env.ARENA_DEV !== '1') {
-    throw new Error(
-      `Refusing cleartext HTTP control-plane URL "${trimmed}" (use https:// or loopback tunnel)`
-    );
-  }
-  return trimmed;
-}
-
-const CLIENT_TIMEOUT_MILLIS = 30_000;
-const UPLOAD_TIMEOUT_MILLIS = 300_000;
-
-// Outbound worker control-plane HTTP client used by the Mac Mini Arena coordinator (and `--server`
-// mock scenarios) to communicate with `/api/arena/*` using `Bearer $ARENA_SECRET`.
-export interface ActiveRosterEntry {
-  agentId: number;
-  agentName: string;
-  teams: string[];
-  teamUses?: number[];
-}
-
-export interface PlayableLadderSnapshot {
-  id: string;
-  slot: string;
-  format: string;
-  version?: string;
-  team: db.TeamMode;
-  status: db.LadderStatus;
-  min: number;
-  matchmakingWeight?: number;
-  agentWeightEpoch?: number;
-  entries: Array<{
-    versionId: number;
-    agentId: number;
-    agentSlug: string;
-    agentName: string;
-    version: string;
-    elo: number;
-    se: number;
-    matches: number;
-    rankedAt?: number;
-    role: db.EntryRole;
-    matchmakingWeight?: number;
-  }>;
-  pairAggregates: Array<{
-    lowVersionId: number;
-    highVersionId: number;
-    ww: number;
-    wt: number;
-    split: number;
-    tl: number;
-    ll: number;
-    lowKnown?: number;
-    highKnown?: number;
-  }>;
-  roster?: ActiveRosterEntry[];
-  poolExposure?: db.PoolRosterExposureSnapshot;
-}
-
-export interface ActivatedArtifact {
-  versionId: number;
-  agentId: number;
-  agentSlug: string;
-  agentName: string;
-  version: string;
-  package: db.PackageFormat;
-  url: string;
-  sha256: string;
-  authToken?: string;
-}
-
-export interface PlayableLaddersResponse {
-  ladders: PlayableLadderSnapshot[];
-  unpublishedPoolsLadders?: string[];
-  archivedPoolsLadders?: string[];
-  quarantinedVersionIds?: number[];
-  activatedVersionIds?: number[];
-  stagedVersionIds?: number[];
-  knownVersionIds?: number[];
-  smokeCadence?: db.SmokeCadence;
-  globalMatchCount?: number;
-  ladderWeightEpoch?: number;
-}
-
-export class Client {
-  readonly serverUrl: string;
-  private readonly arenaSecret: string;
-  private heartbeatObserver: ((rttMillis: number, ok: boolean, error?: string) => void) | undefined;
-
-  constructor(options: ClientOptions) {
-    this.serverUrl = validateControlPlaneServerUrl(options.serverUrl);
-    this.arenaSecret = options.arenaSecret;
-    this.heartbeatObserver = undefined;
-  }
-
-  setHeartbeatObserver(cb?: (rttMillis: number, ok: boolean, error?: string) => void): void {
-    this.heartbeatObserver = cb;
-  }
-
-  private async requestJson<T>(
-    method: 'GET' | 'POST' | 'PUT',
-    endpoint: string,
-    body?: unknown
-  ): Promise<T> {
-    const headers: Record<string, string> = {
-      authorization: `Bearer ${this.arenaSecret}`,
-    };
-    let serialized: string | undefined;
-    if (body !== undefined) {
-      headers['content-type'] = 'application/json';
-      serialized = JSON.stringify(body);
-    }
-    const res = await fetch(`${this.serverUrl}${endpoint}`, {
-      method,
-      headers,
-      body: serialized,
-      signal: AbortSignal.timeout(CLIENT_TIMEOUT_MILLIS),
-    });
-    const text = await res.text();
-    let parsed: unknown;
-    try {
-      parsed = text ? (JSON.parse(text) as unknown) : {};
-    } catch {
-      parsed = {error: text};
-    }
-    if (!res.ok) {
-      const errMsg = parsed && typeof parsed === 'object' && 'error' in parsed
-        ? String(parsed.error)
-        : text;
-      throw Object.assign(
-        new Error(`${method} ${endpoint} failed (${res.status}): ${errMsg}`),
-        {status: res.status}
-      );
-    }
-    return parsed as T;
-  }
-
-  private async uploadArchive<T>(
-    endpoint: string,
-    archive: Uint8Array,
-    sha256?: string,
-    contentType = 'application/octet-stream'
-  ): Promise<T> {
-    const digest = sha256 ?? crypto.createHash('sha256').update(archive).digest('hex');
-    const bodyView = Buffer.isBuffer(archive)
-      ? archive
-      : Buffer.from(archive.buffer, archive.byteOffset, archive.byteLength);
-    const res = await fetch(`${this.serverUrl}${endpoint}`, {
-      method: 'PUT',
-      headers: {
-        authorization: `Bearer ${this.arenaSecret}`,
-        'content-type': contentType,
-        'x-content-sha256': digest,
-      },
-      body: bodyView as unknown as BodyInit,
-      signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MILLIS),
-    });
-    const text = await res.text();
-    let parsed: unknown;
-    try {
-      parsed = text ? (JSON.parse(text) as unknown) : {};
-    } catch {
-      parsed = {error: text};
-    }
-    if (!res.ok) {
-      const errMsg = parsed && typeof parsed === 'object' && 'error' in parsed
-        ? String(parsed.error)
-        : text;
-      throw Object.assign(
-        new Error(`PUT ${endpoint} failed (${res.status}): ${errMsg}`),
-        {status: res.status}
-      );
-    }
-    return parsed as T;
-  }
-
-  getPendingSubmissions(opts?: {
-    target?: 'ladder' | 'tournament';
-    tournamentId?: string;
-  }): Promise<PendingSubmissionsResponse> {
-    const params = new URLSearchParams();
-    if (opts?.target) params.set('target', opts.target);
-    if (opts?.tournamentId) params.set('tournament', opts.tournamentId);
-    const qs = params.toString();
-    return this.requestJson<PendingSubmissionsResponse>(
-      'GET',
-      `/api/arena/pending-submissions${qs ? `?${qs}` : ''}`
-    );
-  }
-
-  getPlayableLadders(): Promise<PlayableLaddersResponse> {
-    return this.requestJson('GET', '/api/arena/ladders');
-  }
-
-  getActivatedArtifact(versionId: number): Promise<ActivatedArtifact> {
-    return this.requestJson<ActivatedArtifact>(
-      'GET',
-      `/api/arena/artifacts/${encodeURIComponent(String(versionId))}`
-    );
-  }
-
-  markArtifactArchived(versionId: number): Promise<{ok: true}> {
-    return this.requestJson<{ok: true}>(
-      'POST',
-      `/api/arena/artifacts/${encodeURIComponent(String(versionId))}/archived`
-    );
-  }
-
-  reportSubmissionStatus(payload: SubmissionStatusPayload): Promise<SubmissionStatusResponse> {
-    return this.requestJson<SubmissionStatusResponse>(
-      'POST',
-      '/api/arena/submission-status',
-      payload
-    );
-  }
-
-  async sendHeartbeat(payload: HeartbeatPayload): Promise<HeartbeatResponse> {
-    const start = Date.now();
-    try {
-      const res = await this.requestJson<HeartbeatResponse>(
-        'POST',
-        '/api/arena/heartbeat',
-        payload
-      );
-      this.heartbeatObserver?.(Date.now() - start, true);
-      return res;
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      this.heartbeatObserver?.(Date.now() - start, false, msg);
-      throw err;
-    }
-  }
-
-  sendDiagnosticLive(payload: DiagnosticLivePayload): Promise<{ok: true}> {
-    return this.requestJson<{ok: true}>('POST', '/api/arena/diagnostic-live', payload);
-  }
-
-  sendAlert(payload: StaffAlertPayload): Promise<{ok: true}> {
-    return this.requestJson<{ok: true}>('POST', '/api/arena/alert', payload);
-  }
-
-  completeMatch(payload: MatchCompletePayload): Promise<MatchCompleteResponse> {
-    return this.requestJson<MatchCompleteResponse>('POST', '/api/arena/match-complete', payload);
-  }
-
-  uploadLadderArchive(
-    ladderId: string,
-    archive: Uint8Array,
-    sha256?: string
-  ): Promise<LadderArchiveResponse> {
-    return this.uploadArchive<LadderArchiveResponse>(
-      `/api/arena/ladders/${encodeURIComponent(ladderId)}/archive`,
-      archive,
-      sha256
-    );
-  }
-
-  getLadderTeams(ladderId: string): Promise<LadderTeamsResponse> {
-    return this.requestJson<LadderTeamsResponse>(
-      'GET',
-      `/api/arena/ladders/${encodeURIComponent(ladderId)}/teams`
-    );
-  }
-
-  getTournamentState(tournamentId: string): Promise<TournamentStateResponse> {
-    return this.requestJson<TournamentStateResponse>(
-      'GET',
-      `/api/arena/tournaments/${encodeURIComponent(tournamentId)}/state`
-    );
-  }
-
-  sendTournamentBroadcast(
-    tournamentId: string,
-    payload: TournamentBroadcastPayload
-  ): Promise<{ok: true; updatedAt: number}> {
-    return this.requestJson<{ok: true; updatedAt: number}>(
-      'POST',
-      `/api/arena/tournaments/${encodeURIComponent(tournamentId)}/broadcast`,
-      payload
-    );
-  }
-
-  completeTournamentGame(
-    tournamentId: string,
-    payload: TournamentGameCompletePayload
-  ): Promise<TournamentGameCompleteResponse> {
-    return this.requestJson<TournamentGameCompleteResponse>(
-      'POST',
-      `/api/arena/tournaments/${encodeURIComponent(tournamentId)}/game-complete`,
-      payload
-    );
-  }
 }
 
 function sendJson(res: http.ServerResponse, status: number, data: unknown) {
@@ -2692,423 +913,6 @@ function buildDefaultTableHeaders(
   return {left, right: parts.join(' · ')};
 }
 
-function sanitizeLiveTeam<T extends {team?: string; teamAuthor?: string}>(
-  side: T,
-  revealed: boolean,
-  p1Name: string,
-  p2Name: string,
-  authorsByHash?: ReadonlyMap<string, string>
-): T {
-  const next = {...side};
-  if (next.team === undefined) {
-    delete next.teamAuthor;
-    return next;
-  }
-  if (!revealed) {
-    const redacted = teams.redactPoolTeamLabel(next.team);
-    if (redacted !== undefined) {
-      next.team = redacted;
-    } else {
-      delete next.team;
-    }
-    delete next.teamAuthor;
-    return next;
-  }
-  const parsed = teams.parsePoolTeamLabel(next.team);
-  const author = (parsed.hash ? authorsByHash?.get(parsed.hash) : undefined) ??
-    (parsed.knownTo === 'P1' ? p1Name : parsed.knownTo === 'P2' ? p2Name : undefined);
-  if (author !== undefined) {
-    next.teamAuthor = author;
-  } else {
-    delete next.teamAuthor;
-  }
-  return next;
-}
-
-const LIVE_WIN_JITTER_SIGMA = 0.03;
-const LIVE_WIN_JITTER_LIMIT = 0.08;
-const LIVE_TURN_JITTER_SIGMA = 0.06;
-const LIVE_TURN_JITTER_LIMIT = 0.10;
-const LIVE_RAM_STEP_MIB = 16;
-const LIVE_RAM_LIMIT_MIB = 14_336;
-const LIVE_GPU_JITTER_SIGMA = 2.5;
-const LIVE_GPU_JITTER_LIMIT = 5;
-const LIVE_GPU_STEP_PERCENT = 5;
-const LIVE_BROADCAST_DELAY_MAX_MILLIS = 500;
-
-interface LivePrivacySlotState {
-  ramOffset: number;
-  lastRawTurnMillis?: number;
-  lastJitteredTurnMillis?: number;
-  lastRawMeanMillis?: number;
-  lastJitteredMeanMillis?: number;
-  lastRawGpuPercent?: number;
-  lastJitteredGpuPercent?: number;
-  lastTurnKey?: string;
-}
-
-export interface LivePrivacyState {
-  key: string;
-  p1: LivePrivacySlotState;
-  p2: LivePrivacySlotState;
-  // Keyed by `${turn}:${slot}` so each committed win% is jittered once and cannot be averaged
-  // across subsequent heartbeats of the same game.
-  winByTurnSlot: Map<string, number>;
-}
-
-function sampleTruncatedNormal(random: () => number, sigma: number, limit: number): number {
-  const u1 = Math.max(1e-12, random());
-  const u2 = random();
-  const z = Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
-  return Math.max(-limit, Math.min(limit, z * sigma));
-}
-
-export function jitterLiveWinProbability(rawWin: number, random: () => number): number {
-  const delta = sampleTruncatedNormal(random, LIVE_WIN_JITTER_SIGMA, LIVE_WIN_JITTER_LIMIT);
-  const noisy = Math.max(0, Math.min(1, rawWin + delta));
-  return Math.round(noisy * 100) / 100;
-}
-
-function getOrJitterWin(
-  cache: Map<string, number> | undefined,
-  turn: number,
-  side: 'p1' | 'p2',
-  rawWin: number,
-  random: () => number
-): number {
-  const key = `${turn}:${side}`;
-  const cached = cache?.get(key);
-  if (cached !== undefined) return cached;
-  const jittered = jitterLiveWinProbability(rawWin, random);
-  cache?.set(key, jittered);
-  return jittered;
-}
-
-export function sanitizeWinHistory(
-  rawWinHistory: readonly WinHistoryPoint[] | undefined,
-  privacyState?: LivePrivacyState,
-  random: () => number = Math.random
-): WinHistoryPoint[] | undefined {
-  if (!rawWinHistory || rawWinHistory.length === 0) return undefined;
-  const cache = privacyState?.winByTurnSlot;
-  const nextHistory: WinHistoryPoint[] = [];
-  for (const pt of rawWinHistory) {
-    const j1 = pt.p1 !== undefined
-      ? getOrJitterWin(cache, pt.turn, 'p1', pt.p1, random)
-      : undefined;
-    const j2 = pt.p2 !== undefined
-      ? getOrJitterWin(cache, pt.turn, 'p2', pt.p2, random)
-      : undefined;
-    if (j1 === undefined && j2 === undefined) continue;
-    nextHistory.push({
-      turn: pt.turn,
-      ...(j1 !== undefined ? {p1: j1} : {}),
-      ...(j2 !== undefined ? {p2: j2} : {}),
-    });
-  }
-  return nextHistory.length > 0 ? nextHistory : undefined;
-}
-
-// Relative truncated Gaussian jitter (`±10%`, with a small absolute floor for sub-50 ms agents)
-// that strictly preserves timeout boundaries so jitter never makes a valid turn look timed out or
-// masks an actual turn-budget expiration.
-export function jitterLiveTurnMillis(
-  rawMillis: number,
-  budgetSeconds: number,
-  random: () => number
-): number {
-  if (rawMillis <= 0) return 0;
-  const sigma = Math.max(rawMillis * LIVE_TURN_JITTER_SIGMA, 1.5);
-  const limit = Math.max(rawMillis * LIVE_TURN_JITTER_LIMIT, 3);
-  const noisy = Math.max(1, rawMillis + sampleTruncatedNormal(random, sigma, limit));
-  const step = rawMillis < 50 ? 1 : rawMillis < 1000 ? 10 : 50;
-  let rounded = Math.max(1, Math.round(noisy / step) * step);
-  if (budgetSeconds > 0) {
-    const budgetMillis = budgetSeconds * 1000;
-    if (rawMillis < budgetMillis) {
-      rounded = Math.min(rounded, Math.max(1, budgetMillis - 100));
-    } else {
-      rounded = Math.max(rounded, budgetMillis);
-    }
-  }
-  return rounded;
-}
-
-// Monotonic per-game `16 MiB` randomized quantization that preserves the 14 GiB OOM boundary.
-export function quantizeLivePeakRam(rawRam: number, phaseOffsetMib: number): number {
-  if (rawRam <= 0) return 0;
-  let quantized = Math.max(
-    LIVE_RAM_STEP_MIB,
-    Math.floor((rawRam + phaseOffsetMib) / LIVE_RAM_STEP_MIB) * LIVE_RAM_STEP_MIB
-  );
-  if (rawRam < LIVE_RAM_LIMIT_MIB) {
-    quantized = Math.min(quantized, LIVE_RAM_LIMIT_MIB - LIVE_RAM_STEP_MIB);
-  } else {
-    quantized = Math.max(quantized, LIVE_RAM_LIMIT_MIB);
-  }
-  return quantized;
-}
-
-export function roundLiveCpuCores(rawCores: number | undefined): number | undefined {
-  if (rawCores === undefined) return undefined;
-  if (rawCores <= 0) return 0;
-  return Math.max(0.5, Math.round(rawCores * 2) / 2);
-}
-
-// Truncated Gaussian jitter (`±5%`) plus 5% quantization on non-`random` ladders so live GPU
-// telemetry reflects utilization without providing an exact per-turn side channel.
-export function jitterLiveGpuPercent(
-  rawPercent: number | undefined,
-  random: () => number
-): number | undefined {
-  if (rawPercent === undefined) return undefined;
-  if (rawPercent <= 0) return 0;
-  const noisy = rawPercent + sampleTruncatedNormal(
-    random,
-    LIVE_GPU_JITTER_SIGMA,
-    LIVE_GPU_JITTER_LIMIT
-  );
-  const rounded = Math.round(noisy / LIVE_GPU_STEP_PERCENT) * LIVE_GPU_STEP_PERCENT;
-  return Math.max(LIVE_GPU_STEP_PERCENT, Math.min(100, rounded));
-}
-
-export function createLivePrivacyState(
-  matchId: string,
-  game: 1 | 2,
-  random: () => number
-): LivePrivacyState {
-  return {
-    key: `${matchId}:${game}`,
-    p1: {ramOffset: random() * LIVE_RAM_STEP_MIB},
-    p2: {ramOffset: random() * LIVE_RAM_STEP_MIB},
-    winByTurnSlot: new Map(),
-  };
-}
-
-// Projects raw `@pkmn/sim` party telemetry into anti-scouting `{percent, color}` health pips,
-// redacts `pools` team hashes while ladders are open (keeping only `'P1'`/`'P2'` provenance),
-// and strips spectator log lines on private ladders so private/harvested sets stay hidden.
-// On private ladders (`harvested` and open `pools`), live per-turn telemetry (`lastTurnMillis`,
-// `meanTurnMillis`, `ram`, `cpuCores`, `gpuPercent`) and committed `win%` are also rounded/jittered
-// once per decision to shrink covert exfiltration channels while leaving `random` ladders,
-// closed (`settling`) `pools` ladders, tournaments, and post-game records exact.
-export function sanitizeLiveMatch(
-  input: LiveMatchInput,
-  allowViewer: boolean,
-  opts: {
-    slot?: db.LadderSlot;
-    privacyState?: LivePrivacyState;
-    random?: () => number;
-    revealTeams?: boolean;
-    authorsByHash?: ReadonlyMap<string, string>;
-  } = {}
-): LiveMatch {
-  const {slot, privacyState, random = Math.random, authorsByHash} = opts;
-  const {viewer: rawViewer, game1Summary: rawG1, winHistory: rawWinHistory, ...rest} = input;
-  delete (rest as {system?: unknown}).system;
-  delete (rest as {scheduler?: unknown}).scheduler;
-  const revealTeams = opts.revealTeams ?? (allowViewer && !rest.coarseTelemetry);
-  let p1: LiveSlot = sanitizeLiveTeam(
-    {...rest.p1},
-    revealTeams,
-    rest.p1.name,
-    rest.p2.name,
-    authorsByHash
-  );
-  let p2: LiveSlot = sanitizeLiveTeam(
-    {...rest.p2},
-    revealTeams,
-    rest.p1.name,
-    rest.p2.name,
-    authorsByHash
-  );
-  if (p1.pokemon || p2.pokemon) {
-    const projected = extractBattlePokemonHealth({
-      format: rest.format,
-      p1Pokemon: p1.pokemon,
-      p2Pokemon: p2.pokemon,
-    });
-    if (p1.pokemon) p1 = {...p1, pokemon: projected.p1};
-    if (p2.pokemon) p2 = {...p2, pokemon: projected.p2};
-  }
-
-  let game1Summary: LiveGameSummary | undefined;
-  if (rawG1) {
-    const {viewer: g1Viewer, ...g1Rest} = rawG1;
-    let g1P1 = g1Rest.p1
-      ? sanitizeLiveTeam(g1Rest.p1, revealTeams, rest.p1.name, rest.p2.name, authorsByHash)
-      : undefined;
-    let g1P2 = g1Rest.p2
-      ? sanitizeLiveTeam(g1Rest.p2, revealTeams, rest.p1.name, rest.p2.name, authorsByHash)
-      : undefined;
-    if (g1Viewer) {
-      const g1Health = extractBattlePokemonHealth({
-        lines: g1Viewer.lines ?? [],
-        format: rest.format,
-        p1Pokemon: g1Viewer.p1?.pokemon,
-        p2Pokemon: g1Viewer.p2?.pokemon,
-        finished: true,
-      });
-      if (g1P1 && !g1P1.pokemon && g1Health.p1.length > 0) g1P1 = {...g1P1, pokemon: g1Health.p1};
-      if (g1P2 && !g1P2.pokemon && g1Health.p2.length > 0) g1P2 = {...g1P2, pokemon: g1Health.p2};
-    } else if (g1P1?.pokemon || g1P2?.pokemon) {
-      const projected = extractBattlePokemonHealth({
-        format: rest.format,
-        p1Pokemon: g1P1?.pokemon,
-        p2Pokemon: g1P2?.pokemon,
-        finished: true,
-      });
-      if (g1P1?.pokemon) g1P1 = {...g1P1, pokemon: projected.p1};
-      if (g1P2?.pokemon) g1P2 = {...g1P2, pokemon: projected.p2};
-    }
-    game1Summary = {
-      ...g1Rest,
-      ...(g1P1 !== undefined ? {p1: g1P1} : {}),
-      ...(g1P2 !== undefined ? {p2: g1P2} : {}),
-    };
-  }
-
-  let viewer: LiveViewerState | undefined;
-  if (rawViewer) {
-    const lines = rawViewer.lines?.slice(-MAX_TABLE_LINES) ?? [];
-    const health = extractBattlePokemonHealth({
-      lines,
-      format: rest.format,
-      p1Pokemon: rawViewer.p1?.pokemon,
-      p2Pokemon: rawViewer.p2?.pokemon,
-    });
-    const swapped = isViewerSeatSwapped(lines, rest.game, p1.name, p2.name);
-    const matchP1Health = swapped ? health.p2 : health.p1;
-    const matchP2Health = swapped ? health.p1 : health.p2;
-    if (!p1.pokemon && matchP1Health.length > 0) p1 = {...p1, pokemon: matchP1Health};
-    if (!p2.pokemon && matchP2Health.length > 0) p2 = {...p2, pokemon: matchP2Health};
-    if (allowViewer && lines.length > 0) {
-      viewer = normalizeLiveViewer({
-        lines,
-        p1: rawViewer.p1?.pokemon ? {pokemon: rawViewer.p1.pokemon} : undefined,
-        p2: rawViewer.p2?.pokemon ? {pokemon: rawViewer.p2.pokemon} : undefined,
-      });
-    }
-  }
-
-  let winHistory: WinHistoryPoint[] | undefined;
-  if (allowViewer) {
-    winHistory = rawWinHistory && rawWinHistory.length > 0 ? rawWinHistory : undefined;
-  } else {
-    const state = privacyState ?? createLivePrivacyState(rest.matchId, rest.game, random);
-    winHistory = sanitizeWinHistory(rawWinHistory, state, random);
-    let latestP1Win: number | undefined;
-    let latestP2Win: number | undefined;
-    if (winHistory) {
-      for (const pt of winHistory) {
-        if (pt.p1 !== undefined) latestP1Win = pt.p1;
-        if (pt.p2 !== undefined) latestP2Win = pt.p2;
-      }
-    }
-
-    const sanitizeSlotTelemetry = (
-      side: 'p1' | 'p2',
-      slotData: LiveSlot,
-      latestHistoryWin: number | undefined
-    ): LiveSlot => {
-      const slotState = state[side];
-      const turnKey = `${rest.phase ?? 'battle'}:${rest.turn}`;
-      // Only resample a slot's timing when its decision counter advances (value changed or turn
-      // advanced while this slot is no longer active) so unchanged slots never leak extra draws.
-      const shouldResampleTurn =
-        slotState.lastJitteredTurnMillis === undefined ||
-        slotState.lastRawTurnMillis !== slotData.lastTurnMillis ||
-        (slotState.lastTurnKey !== turnKey && rest.activeSlot !== side);
-      let lastTurnMillis: number;
-      if (shouldResampleTurn) {
-        lastTurnMillis = jitterLiveTurnMillis(
-          slotData.lastTurnMillis,
-          rest.turnBudgetSeconds,
-          random
-        );
-        slotState.lastRawTurnMillis = slotData.lastTurnMillis;
-        slotState.lastJitteredTurnMillis = lastTurnMillis;
-      } else {
-        lastTurnMillis = slotState.lastJitteredTurnMillis!;
-      }
-
-      const shouldResampleMean =
-        slotState.lastJitteredMeanMillis === undefined ||
-        slotState.lastRawMeanMillis !== slotData.meanTurnMillis ||
-        (slotState.lastTurnKey !== turnKey && rest.activeSlot !== side);
-      let meanTurnMillis: number;
-      if (shouldResampleMean) {
-        meanTurnMillis = jitterLiveTurnMillis(
-          slotData.meanTurnMillis,
-          rest.turnBudgetSeconds,
-          random
-        );
-        slotState.lastRawMeanMillis = slotData.meanTurnMillis;
-        slotState.lastJitteredMeanMillis = meanTurnMillis;
-      } else {
-        meanTurnMillis = slotState.lastJitteredMeanMillis!;
-      }
-      const shouldResampleGpu =
-        slotData.gpuPercent !== undefined && (
-          slotState.lastJitteredGpuPercent === undefined ||
-          slotState.lastRawGpuPercent !== slotData.gpuPercent ||
-          (slotState.lastTurnKey !== turnKey && rest.activeSlot !== side)
-        );
-      let gpuPercent: number | undefined;
-      if (slotData.gpuPercent === undefined) {
-        gpuPercent = undefined;
-      } else if (shouldResampleGpu) {
-        gpuPercent = jitterLiveGpuPercent(slotData.gpuPercent, random);
-        slotState.lastRawGpuPercent = slotData.gpuPercent;
-        slotState.lastJitteredGpuPercent = gpuPercent;
-      } else {
-        gpuPercent = slotState.lastJitteredGpuPercent;
-      }
-      slotState.lastTurnKey = turnKey;
-
-      const ram = quantizeLivePeakRam(slotData.ram, slotState.ramOffset);
-      const cpuCores = roundLiveCpuCores(slotData.cpuCores);
-      const win = latestHistoryWin ?? (
-        slotData.info?.win !== undefined
-          ? getOrJitterWin(state.winByTurnSlot, rest.turn, side, slotData.info.win, random)
-          : undefined
-      );
-      const next: LiveSlot = {
-        ...slotData,
-        lastTurnMillis,
-        meanTurnMillis,
-        ram,
-        ...(cpuCores !== undefined ? {cpuCores} : {}),
-        ...(gpuPercent !== undefined ? {gpuPercent} : {}),
-      };
-      if (win !== undefined) {
-        next.info = {win};
-      } else {
-        delete next.info;
-      }
-      return next;
-    };
-
-    p1 = sanitizeSlotTelemetry('p1', p1, latestP1Win);
-    p2 = sanitizeSlotTelemetry('p2', p2, latestP2Win);
-  }
-
-  return {
-    ...rest,
-    slot: slot ?? rest.slot,
-    ...(!allowViewer || rest.coarseTelemetry ? {coarseTelemetry: true} : {}),
-    ...(game1Summary !== undefined ? {game1Summary} : {}),
-    p1,
-    p2,
-    ...(viewer !== undefined ? {viewer} : {}),
-    ...(winHistory !== undefined ? {winHistory} : {}),
-  };
-}
-
-// Registers the outbound-only Arena worker control-plane endpoints (/api/arena/*) and live
-// spectator SSE / JSON feeds (/api/live.json, /api/battles/stream, /api/tournaments/:id/stream).
-// The Mac Mini Arena host initiates all connections to the Linode web server authenticated by
-// Bearer $ARENA_SECRET, so the public VPS holds zero inbound credentials to the execution host.
 export function register(app: polka.Polka, options: Options): Handle {
   util.installHeadSupport(app);
   const {db} = options;
