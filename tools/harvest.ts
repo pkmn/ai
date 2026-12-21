@@ -24,6 +24,7 @@ import {
   readTarEntryName,
 } from '../arena/tar';
 import {LADDERS_FILE, SIM_VERSION, parseLaddersYaml} from '../db/ladders';
+import {resolveSimPackagePath} from '../server/sim-ops';
 import * as serverTeams from '../server/teams';
 import {root} from '../static/util';
 import * as teams from '../teams';
@@ -205,19 +206,15 @@ function resolveSimValidator(
   }
   const resolvedVersion = version || SIM_VERSION;
   if (version) {
-    const versionDir = root('sim', version);
-    const versionSimPkg = path.join(versionDir, 'node_modules', '@pkmn', 'sim', 'package.json');
-    if (fs.existsSync(versionSimPkg)) {
-      const anchor = fs.existsSync(path.join(versionDir, 'package.json'))
-        ? path.join(versionDir, 'package.json')
-        : versionSimPkg;
-      const simMod = createRequire(anchor)('@pkmn/sim') as typeof sim;
+    const resolved = resolveSimPackagePath(version);
+    if (resolved?.source === 'pinned') {
+      const simMod = createRequire(resolved.anchor)('@pkmn/sim') as typeof sim;
       return {validator: new simMod.TeamValidator(format), version: resolvedVersion};
     }
-    if (version !== SIM_VERSION) {
+    if (!resolved) {
       throw new Error(
-        `Pinned @pkmn/sim version "${version}" for ${format} not installed in ${versionDir}; ` +
-        'run `npm run pkmn -- ensure-sims` first.'
+        `Pinned @pkmn/sim version "${version}" for ${format} not installed in ` +
+        `${root('sim', version)}; run \`npm run pkmn -- ensure-sims\` first.`
       );
     }
   }

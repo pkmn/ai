@@ -544,31 +544,6 @@ function parseBytesSpec(spec: string): number {
   return Math.round(val * mult);
 }
 
-// Berger round-robin circle method: partitions all K*(K-1)/2 unordered pairs into rounds where
-// each entrant plays at most once per round.
-function buildBergerPairings(count: number): Array<[number, number]> {
-  if (count < 2) return [];
-  const indices: number[] = [];
-  for (let i = 0; i < count; i++) indices.push(i);
-  if (count % 2 === 1) indices.push(-1);
-  const n = indices.length;
-  const half = n / 2;
-  const out: Array<[number, number]> = [];
-  const rot = indices.slice(1);
-  for (let round = 0; round < n - 1; round++) {
-    const circle = [indices[0], ...rot];
-    for (let k = 0; k < half; k++) {
-      const a = circle[k];
-      const b = circle[n - 1 - k];
-      if (a >= 0 && b >= 0) {
-        out.push(round % 2 === 0 ? [a, b] : [b, a]);
-      }
-    }
-    rot.unshift(rot.pop()!);
-  }
-  return out;
-}
-
 const PACKED_FORMAT_TEAMS: Record<string, string[][]> = {
   gen9ou: [
     ['Great Tusk', 'Kingambit', 'Gholdengo', 'Dragapult', 'Ogerpon-Wellspring', 'Gliscor'],
@@ -4453,7 +4428,7 @@ export class Runner {
         .sort((a, b) => a.seed - b.seed || a.versionId - b.versionId);
       if (entrants.length < 2) return;
 
-      const bergerPairs = buildBergerPairings(entrants.length);
+      const bergerPairs = tournaments.buildBergerPairs(entrants.length, true);
       const totalCycles = tour.gamesPerMatchup;
       const fullSchedule: Array<{
         seq: number;

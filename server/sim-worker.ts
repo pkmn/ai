@@ -106,26 +106,23 @@ function resolveRequireAnchor(version: string): {
   req: NodeJS.Require;
   pkgVersion: string;
 } {
-  const versionDir = root('sim', version);
-  const versionSimPkgPath = path.join(versionDir, 'node_modules', '@pkmn', 'sim', 'package.json');
-  const versionPkgPath = path.join(versionDir, 'package.json');
-  if (fs.existsSync(versionSimPkgPath)) {
-    const anchor = fs.existsSync(versionPkgPath) ? versionPkgPath : versionSimPkgPath;
-    const req = createRequire(anchor);
-    const pkg = JSON.parse(fs.readFileSync(versionSimPkgPath, 'utf8')) as {version: string};
-    return {req, pkgVersion: pkg.version};
+  const resolved = simOps.resolveSimPackagePath(version);
+  if (resolved) {
+    return {req: createRequire(resolved.anchor), pkgVersion: resolved.pkgVersion};
   }
-
+  const versionSimPkgPath = path.join(
+    root('sim', version),
+    'node_modules',
+    '@pkmn',
+    'sim',
+    'package.json'
+  );
   const rootSimPkgPath = root('node_modules', '@pkmn', 'sim', 'package.json');
   let rootPkgVersion: string | undefined;
   if (fs.existsSync(rootSimPkgPath)) {
-    const pkg = JSON.parse(fs.readFileSync(rootSimPkgPath, 'utf8')) as {version: string};
-    rootPkgVersion = pkg.version;
-    if (pkg.version === version) {
-      return {req: createRequire(root('package.json')), pkgVersion: pkg.version};
-    }
+    rootPkgVersion = (JSON.parse(fs.readFileSync(rootSimPkgPath, 'utf8')) as {version: string})
+      .version;
   }
-
   const foundSuffix = rootPkgVersion ? ` (found ${rootPkgVersion})` : '';
   throw new Error(
     `Cannot find @pkmn/sim version "${version}" (checked ${versionSimPkgPath} and ` +

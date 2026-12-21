@@ -14,6 +14,7 @@ import * as auth from '../server/auth';
 import * as discordApi from '../server/discord';
 import * as render from '../server/render';
 import * as sim from '../server/sim';
+import {resolveSimPackagePath} from '../server/sim-ops';
 import * as smogon from '../server/smogon';
 import {
   runPkmnTeamsSync,
@@ -495,17 +496,14 @@ export async function runPkmnCli(argv: string[], options: Options = {}): Promise
       )
     ).sort();
     for (const version of versions) {
-      const simPkgPath = root('sim', version, 'node_modules', '@pkmn', 'sim', 'package.json');
-      if (fs.existsSync(simPkgPath)) {
+      const resolved = resolveSimPackagePath(version);
+      if (resolved?.source === 'pinned') {
         log(`Sim ${version} already installed in ${root('sim', version)}`);
         continue;
       }
-      if (version === db.SIM_VERSION) {
-        const rootSimPkg = root('node_modules', '@pkmn', 'sim', 'package.json');
-        if (fs.existsSync(rootSimPkg)) {
-          log(`Sim ${version} satisfied by root @pkmn/sim`);
-          continue;
-        }
+      if (resolved?.source === 'root') {
+        log(`Sim ${version} satisfied by root @pkmn/sim`);
+        continue;
       }
       const {simDir, resolvedVersion} = await installSimVersion(version, {
         dex: `@pkmn/dex@${version}`,

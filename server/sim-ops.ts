@@ -1,7 +1,11 @@
+import * as fs from 'fs';
+import * as path from 'path';
+
 import {Data, PokemonSet, Team} from '@pkmn/sets';
 import type * as sim from '@pkmn/sim';
 
 import * as fmt from '../static/ui/format';
+import {root} from '../static/util';
 
 export type {TimerSettings} from '../static/ui/format';
 export {
@@ -296,4 +300,36 @@ export function validateTeamWithSim(
     packed: simMod.Teams.pack(team),
     formatName: validator.format.name,
   };
+}
+
+export interface ResolvedSimPackage {
+  anchor: string;
+  pkgPath: string;
+  pkgVersion: string;
+  source: 'pinned' | 'root';
+}
+
+export function resolveSimPackagePath(version: string): ResolvedSimPackage | undefined {
+  const versionDir = root('sim', version);
+  const versionSimPkgPath = path.join(versionDir, 'node_modules', '@pkmn', 'sim', 'package.json');
+  const versionPkgPath = path.join(versionDir, 'package.json');
+  if (fs.existsSync(versionSimPkgPath)) {
+    const anchor = fs.existsSync(versionPkgPath) ? versionPkgPath : versionSimPkgPath;
+    const pkg = JSON.parse(fs.readFileSync(versionSimPkgPath, 'utf8')) as {version: string};
+    return {anchor, pkgPath: versionSimPkgPath, pkgVersion: pkg.version, source: 'pinned'};
+  }
+
+  const rootSimPkgPath = root('node_modules', '@pkmn', 'sim', 'package.json');
+  if (fs.existsSync(rootSimPkgPath)) {
+    const pkg = JSON.parse(fs.readFileSync(rootSimPkgPath, 'utf8')) as {version: string};
+    if (pkg.version === version) {
+      return {
+        anchor: root('package.json'),
+        pkgPath: rootSimPkgPath,
+        pkgVersion: pkg.version,
+        source: 'root',
+      };
+    }
+  }
+  return undefined;
 }

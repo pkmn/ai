@@ -213,7 +213,10 @@ export interface UpcomingTournamentMatch {
   etaSeconds?: number;
 }
 
-function buildBergerPairs(count: number): Array<[number, number]> {
+export function buildBergerPairs(
+  count: number,
+  alternateSeats = false
+): Array<[number, number]> {
   if (count < 2) return [];
   const list: number[] = [];
   for (let i = 0; i < count; i++) list.push(i);
@@ -224,7 +227,9 @@ function buildBergerPairs(count: number): Array<[number, number]> {
     for (let i = 0; i < n / 2; i++) {
       const a = list[i];
       const b = list[n - 1 - i];
-      if (a >= 0 && b >= 0) pairs.push([a, b]);
+      if (a >= 0 && b >= 0) {
+        pairs.push(alternateSeats && r % 2 === 1 ? [b, a] : [a, b]);
+      }
     }
     const last = list.pop()!;
     list.splice(1, 0, last);

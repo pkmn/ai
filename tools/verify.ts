@@ -14,7 +14,6 @@ import {DatabaseSync} from 'node:sqlite';
 import * as os from 'os';
 import * as path from 'path';
 import * as stream from 'stream';
-import * as zlib from 'zlib';
 
 import * as archive from '../arena/archive';
 import * as coordinator from '../arena/coordinator';
@@ -256,14 +255,52 @@ export function parseBackupTimestampSeconds(filePath: string): number {
 }
 
 async function decompressZstdFile(srcPath: string, destPath: string): Promise<void> {
-  const src = fs.createReadStream(srcPath);
-  const dec = zlib.createZstdDecompress();
   const dst = fs.createWriteStream(destPath, {mode: 0o600});
-  await stream.promises.pipeline(src, dec, dst);
+  await stream.promises.pipeline(archive.openZstdStream(srcPath), dst);
   const st = fs.statSync(destPath);
   if (st.size === 0) {
     throw new Error(`Decompressed file is empty: ${destPath}`);
   }
+}
+
+async function runBackupCheck<T>(opts: {
+  backupPath: string;
+  workDir: string;
+  restoredFilename: string;
+  label: string;
+  requiredTables: readonly string[];
+  maxAgeHours?: number;
+  now?: number;
+  backupAt?: number;
+  source?: string;
+  inspect: (rawDb: DatabaseSync, sqlitePath: string) => T;
+}): Promise<{
+  source: string;
+  backupAt: number;
+  ageHours: number;
+  sqlitePath: string;
+  data: T;
+}> {
+  if (!fs.existsSync(opts.backupPath)) {
+    throw new Error(`${opts.label} not found: ${opts.backupPath}`);
+  }
+  const nowSeconds = opts.now ?? Math.floor(Date.now() / 1000);
+  const maxAgeHours = opts.maxAgeHours ?? MAX_AGE_HOURS;
+  const backupAt = opts.backupAt ?? parseBackupTimestampSeconds(opts.backupPath);
+  const ageHours = assertFreshness(backupAt, maxAgeHours, nowSeconds, opts.label);
+
+  const sqlitePath = path.join(opts.workDir, opts.restoredFilename);
+  await decompressZstdFile(opts.backupPath, sqlitePath);
+
+  const rawDb = new DatabaseSync(sqlitePath, {readOnly: true});
+  let data: T;
+  try {
+    assertIntegrityAndTables(rawDb, opts.requiredTables, opts.label);
+    data = opts.inspect(rawDb, sqlitePath);
+  } finally {
+    rawDb.close();
+  }
+  return {source: opts.source ?? opts.backupPath, backupAt, ageHours, sqlitePath, data};
 }
 
 function assertIntegrityAndTables(
@@ -403,48 +440,41 @@ export async function verifyVpsBackup(
     source?: string;
   } = {}
 ): Promise<VpsVerifyResult> {
-  if (!fs.existsSync(backupPath)) {
-    throw new Error(`VPS backup not found: ${backupPath}`);
-  }
-  const nowSeconds = opts.now ?? Math.floor(Date.now() / 1000);
-  const maxAgeHours = opts.maxAgeHours ?? MAX_AGE_HOURS;
-  const backupAt = opts.backupAt ?? parseBackupTimestampSeconds(backupPath);
-  const ageHours = assertFreshness(backupAt, maxAgeHours, nowSeconds, 'VPS backup');
-
-  const sqlitePath = path.join(workDir, 'vps-restored.sqlite');
-  await decompressZstdFile(backupPath, sqlitePath);
-
-  let ladders: number;
-  let agents: number;
-  let versions: number;
-  let matches: number;
-  let latestMatchAt: number | undefined;
-
-  const rawDb = new DatabaseSync(sqlitePath, {readOnly: true});
-  try {
-    assertIntegrityAndTables(rawDb, VPS_REQUIRED_TABLES, 'VPS backup');
-    ladders = (rawDb.prepare('SELECT COUNT(*) AS n FROM ladders').get() as {n: number}).n;
-    agents = (rawDb.prepare('SELECT COUNT(*) AS n FROM agents').get() as {n: number}).n;
-    versions = (rawDb.prepare('SELECT COUNT(*) AS n FROM agent_versions').get() as {n: number}).n;
-    matches = (rawDb.prepare('SELECT COUNT(*) AS n FROM matches').get() as {n: number}).n;
-    const latestRow = rawDb
-      .prepare('SELECT MAX(completed_at) AS latest FROM matches')
-      .get() as {latest: number | null};
-    latestMatchAt = latestRow.latest ?? undefined;
-  } finally {
-    rawDb.close();
-  }
+  const check = await runBackupCheck({
+    backupPath,
+    workDir,
+    restoredFilename: 'vps-restored.sqlite',
+    label: 'VPS backup',
+    requiredTables: VPS_REQUIRED_TABLES,
+    maxAgeHours: opts.maxAgeHours,
+    now: opts.now,
+    backupAt: opts.backupAt,
+    source: opts.source,
+    inspect: rawDb => {
+      const ladders = (rawDb.prepare('SELECT COUNT(*) AS n FROM ladders').get() as {n: number}).n;
+      const agents = (rawDb.prepare('SELECT COUNT(*) AS n FROM agents').get() as {n: number}).n;
+      const versions = (
+        rawDb.prepare('SELECT COUNT(*) AS n FROM agent_versions').get() as {n: number}
+      ).n;
+      const matches = (rawDb.prepare('SELECT COUNT(*) AS n FROM matches').get() as {n: number}).n;
+      const latestRow = rawDb
+        .prepare('SELECT MAX(completed_at) AS latest FROM matches')
+        .get() as {latest: number | null};
+      return {ladders, agents, versions, matches, latestMatchAt: latestRow.latest ?? undefined};
+    },
+  });
 
   let smokeLadderId: string | undefined;
   const serverSmokeChecked = !opts.skipServer;
   if (serverSmokeChecked) {
-    smokeLadderId = await smokeTestServer(sqlitePath, path.join(workDir, 'public'));
+    smokeLadderId = await smokeTestServer(check.sqlitePath, path.join(workDir, 'public'));
   }
 
+  const {ladders, agents, versions, matches, latestMatchAt} = check.data;
   return {
-    source: opts.source ?? backupPath,
-    backupAt,
-    ageHours,
+    source: check.source,
+    backupAt: check.backupAt,
+    ageHours: check.ageHours,
     ladders,
     agents,
     versions,
@@ -460,45 +490,35 @@ export async function verifyArenaBackup(
   workDir: string,
   opts: {maxAgeHours?: number; now?: number; backupAt?: number; source?: string} = {}
 ): Promise<ArenaVerifyResult> {
-  if (!fs.existsSync(backupPath)) {
-    throw new Error(`Arena backup not found: ${backupPath}`);
-  }
-  const nowSeconds = opts.now ?? Math.floor(Date.now() / 1000);
-  const maxAgeHours = opts.maxAgeHours ?? MAX_AGE_HOURS;
-  const backupAt = opts.backupAt ?? parseBackupTimestampSeconds(backupPath);
-  const ageHours = assertFreshness(backupAt, maxAgeHours, nowSeconds, 'Arena state backup');
+  const check = await runBackupCheck({
+    backupPath,
+    workDir,
+    restoredFilename: 'arena-restored.sqlite',
+    label: 'Arena state backup',
+    requiredTables: ARENA_REQUIRED_TABLES,
+    maxAgeHours: opts.maxAgeHours,
+    now: opts.now,
+    backupAt: opts.backupAt,
+    source: opts.source,
+    inspect: rawDb => {
+      const counters = (
+        rawDb.prepare('SELECT COUNT(*) AS n FROM ladder_counters').get() as {n: number}
+      ).n;
+      const localAgents = (
+        rawDb.prepare('SELECT COUNT(*) AS n FROM local_agents').get() as {n: number}
+      ).n;
+      const localMatches = (
+        rawDb.prepare('SELECT COUNT(*) AS n FROM local_matches').get() as {n: number}
+      ).n;
+      const outbox = (rawDb.prepare('SELECT COUNT(*) AS n FROM outbox').get() as {n: number}).n;
+      const seqRow = rawDb
+        .prepare('SELECT MAX(last_global_match_seq) AS seq FROM ladder_counters')
+        .get() as {seq: number | null};
+      return {counters, localAgents, localMatches, outbox, maxGlobalMatchSeq: seqRow.seq ?? 0};
+    },
+  });
 
-  const sqlitePath = path.join(workDir, 'arena-restored.sqlite');
-  await decompressZstdFile(backupPath, sqlitePath);
-
-  let counters: number;
-  let localAgents: number;
-  let localMatches: number;
-  let outbox: number;
-  let maxGlobalMatchSeq: number;
-
-  const rawDb = new DatabaseSync(sqlitePath, {readOnly: true});
-  try {
-    assertIntegrityAndTables(rawDb, ARENA_REQUIRED_TABLES, 'Arena state backup');
-    counters = (
-      rawDb.prepare('SELECT COUNT(*) AS n FROM ladder_counters').get() as {n: number}
-    ).n;
-    localAgents = (
-      rawDb.prepare('SELECT COUNT(*) AS n FROM local_agents').get() as {n: number}
-    ).n;
-    localMatches = (
-      rawDb.prepare('SELECT COUNT(*) AS n FROM local_matches').get() as {n: number}
-    ).n;
-    outbox = (rawDb.prepare('SELECT COUNT(*) AS n FROM outbox').get() as {n: number}).n;
-    const seqRow = rawDb
-      .prepare('SELECT MAX(last_global_match_seq) AS seq FROM ladder_counters')
-      .get() as {seq: number | null};
-    maxGlobalMatchSeq = seqRow.seq ?? 0;
-  } finally {
-    rawDb.close();
-  }
-
-  const opened = new arenaDb.Database(sqlitePath, {readOnly: true});
+  const opened = new arenaDb.Database(check.sqlitePath, {readOnly: true});
   try {
     opened.listLocalAgents();
     opened.listOutbox();
@@ -508,14 +528,10 @@ export async function verifyArenaBackup(
   }
 
   return {
-    source: opts.source ?? backupPath,
-    backupAt,
-    ageHours,
-    counters,
-    localAgents,
-    localMatches,
-    outbox,
-    maxGlobalMatchSeq,
+    source: check.source,
+    backupAt: check.backupAt,
+    ageHours: check.ageHours,
+    ...check.data,
   };
 }
 
