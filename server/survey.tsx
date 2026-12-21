@@ -465,7 +465,14 @@ function renderResultsPane(results: ResultsSummary) {
               ))}
             </tr>
           </thead>
-          <tbody id='results-tbody' />
+          <tbody id='results-tbody'>
+            {surveyUi.renderSurveyResultsRows({
+              results,
+              formats: ALL_FORMATS,
+              modifiers: MODIFIERS,
+              sort: 'demand',
+            })}
+          </tbody>
         </table>
       </div>
       <p className='legend-line muted'>
@@ -505,7 +512,14 @@ function renderResponsesPane(responses: readonly AdminResponseItem[]) {
               <th>Response</th>
             </tr>
           </thead>
-          <tbody id='responses-tbody' />
+          <tbody id='responses-tbody'>
+            {surveyUi.renderSurveyResponsesRows({
+              responses,
+              formats: ALL_FORMATS,
+              modifiers: MODIFIERS,
+              filter: 'all',
+            })}
+          </tbody>
         </table>
       </div>
     </section>

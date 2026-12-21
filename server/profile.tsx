@@ -3312,35 +3312,9 @@ export function renderAgentProfileHtml(opts: {
 
   if (ladders.length === 0) {
     const statusNote = agent.status === 'pending' ? 'Pending qualification' : 'No active entries';
-    const emptyReign = buildReignRowsHtml(
-      {
-        top1MaxStreakSeconds: 0,
-        top1TotalSeconds: 0,
-        top10MaxStreakSeconds: 0,
-        top10TotalSeconds: 0,
-        top100MaxStreakSeconds: 0,
-        top100TotalSeconds: 0,
-      },
-      nowSec
-    );
     const content = (
       <>
         {logoNode}
-        <div className='controls-bar hide'>
-          <nav aria-label='Format'>
-            <ul>
-              <li><span className='muted'>—</span></li>
-            </ul>
-          </nav>
-          <div className='controls-pickers hide'>
-            <div className='ver-picker'>
-              <label htmlFor='ver-select' className='muted'>Version</label>
-              <select id='ver-select' className='min-select' aria-label='Version'>
-                <option value='all'>All (0)</option>
-              </select>
-            </div>
-          </div>
-        </div>
 
         <section id='overview'>
           <div className='grid-2'>
@@ -3378,91 +3352,11 @@ export function renderAgentProfileHtml(opts: {
               </tr>
             </table>
           </div>
-
-          <div id='profile-peak' className='table-wrap peak-wrap hide'>
-            <table>
-              <thead>
-                <tr>
-                  <th>Best Rank</th>
-                  <th className='center'>Peak Elo</th>
-                  <th className='num'>Peak GXE</th>
-                </tr>
-              </thead>
-              <tbody id='peak-tbody' />
-            </table>
-          </div>
-
-          <div id='profile-career-grid' className='profile-career-grid hide'>
-            <div id='profile-streaks' className='table-wrap streaks hide'>
-              <table>
-                <thead>
-                  <tr>
-                    <th>Streaks</th>
-                    <th className='num' title='Consecutive matches without a loss (W or T)'>
-                      Unbeaten
-                    </th>
-                    <th className='num' title='Consecutive matches without a win (L or T)'>
-                      Winless
-                    </th>
-                    <th className='num' title='Consecutive outright wins (2–0 or 1.5–0.5)'>Win</th>
-                    <th className='num' title='Consecutive outright losses (0–2 or 0.5–1.5)'>
-                      Loss
-                    </th>
-                  </tr>
-                </thead>
-                <tbody id='streaks-tbody' />
-              </table>
-            </div>
-
-            <div className='table-wrap reign hide'>
-              <table>
-                <thead>
-                  <tr>
-                    <th>Reign</th>
-                    <th className='num'>Current</th>
-                    <th className='num'>Longest</th>
-                    <th className='num'>Total</th>
-                  </tr>
-                </thead>
-                <tbody id='reign-tbody'>
-                  {util.raw(emptyReign)}
-                </tbody>
-              </table>
-            </div>
-          </div>
         </section>
 
         {tournamentsSection}
 
         <p className='empty-state muted'>No <a href='/arena/'>Arena</a> ladder entries yet.</p>
-
-        <section id='versions' className='hide'>
-          <h2><a href='#versions' className='subtle'>Versions</a></h2>
-          <p className='empty-state muted'>No versions yet.</p>
-        </section>
-
-        <section id='pool' className='hide'>
-          <h2><a href='#pool' className='subtle'>Team Pool</a></h2>
-          <div id='profile-pool' />
-        </section>
-
-        <section id='matchups' className='hide'>
-          <h2><a href='#matchups' className='subtle'>Head-to-Head</a></h2>
-          <p className='empty-state muted'>No head-to-head matches yet.</p>
-        </section>
-
-        <section id='matches' className='hide'>
-          <div className='matches-header'>
-            <h2><a href='#matches' className='subtle'>Matches</a></h2>
-            <div className='ver-picker'>
-              <label htmlFor='opp-select' className='muted'>Opponent</label>
-              <select id='opp-select' className='min-select' aria-label='Opponent'>
-                <option value='all'>All (0)</option>
-              </select>
-            </div>
-          </div>
-          <p className='empty-state muted'>No completed matches yet.</p>
-        </section>
 
         {tournamentEntries.length > util.TABLE_PAGE_SIZE &&
           renderClientScript('client-pager')}

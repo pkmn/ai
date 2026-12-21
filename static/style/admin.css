@@ -354,6 +354,11 @@ tr.ladder-live-row.expanded .ladder-live-pill {
   font-family: var(--monospace);
 }
 
+.sys-waiting {
+  margin: 0.25rem 0 0.55rem;
+  font-size: 0.88em;
+}
+
 .sys-dl {
   display: grid;
   grid-template-columns: 8ch minmax(0, 1fr);

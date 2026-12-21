@@ -612,30 +612,31 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const liveBox = document.getElementById('live-diagnostic');
   const liveFrame = document.getElementById('diag-live-frame') as HTMLIFrameElement | null;
+  interface InitialLiveDiagnosticData {
+    key?: string;
+    meta?: arena.LiveDiagnostic;
+    lines?: string[];
+    p1Lines?: string[];
+    p2Lines?: string[];
+  }
+  let initialLiveData: InitialLiveDiagnosticData | undefined;
+  const initialLiveScript = document.getElementById('live-diagnostic-data');
+  if (initialLiveScript?.textContent) {
+    try {
+      initialLiveData = JSON.parse(initialLiveScript.textContent) as InitialLiveDiagnosticData;
+    } catch {}
+  }
+
   let liveReady = false;
   let liveLinesSent = 0;
   let liveP1Sent = 0;
   let liveP2Sent = 0;
-  let liveKey = liveBox?.dataset.initialKey || '';
-  let livePending: LiveLinesPayload = {lines: []};
-  if (liveBox?.dataset.initialLines) {
-    try {
-      const parsed = JSON.parse(liveBox.dataset.initialLines) as unknown;
-      if (Array.isArray(parsed)) livePending.lines = parsed as string[];
-    } catch {}
-  }
-  if (liveBox?.dataset.initialP1Lines) {
-    try {
-      const parsed = JSON.parse(liveBox.dataset.initialP1Lines) as unknown;
-      if (Array.isArray(parsed)) livePending.p1Lines = parsed as string[];
-    } catch {}
-  }
-  if (liveBox?.dataset.initialP2Lines) {
-    try {
-      const parsed = JSON.parse(liveBox.dataset.initialP2Lines) as unknown;
-      if (Array.isArray(parsed)) livePending.p2Lines = parsed as string[];
-    } catch {}
-  }
+  let liveKey = initialLiveData?.key || '';
+  let livePending: LiveLinesPayload = {
+    lines: Array.isArray(initialLiveData?.lines) ? initialLiveData.lines : [],
+    ...(Array.isArray(initialLiveData?.p1Lines) ? {p1Lines: initialLiveData.p1Lines} : {}),
+    ...(Array.isArray(initialLiveData?.p2Lines) ? {p2Lines: initialLiveData.p2Lines} : {}),
+  };
 
   const flushLiveLines = (payload: LiveLinesPayload, key?: string) => {
     const lines = Array.isArray(payload.lines) ? payload.lines : [];
@@ -706,12 +707,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const serverNow = Number(liveBox.dataset.serverNow || 0);
     const clockOffsetSeconds = serverNow > 0 ? serverNow - Math.floor(Date.now() / 1000) : 0;
     const diagNowSeconds = () => Math.floor(Date.now() / 1000) + clockOffsetSeconds;
-    let liveSnap: arena.LiveDiagnostic | undefined;
-    if (liveBox.dataset.initialMeta) {
-      try {
-        liveSnap = JSON.parse(liveBox.dataset.initialMeta) as arena.LiveDiagnostic;
-      } catch {}
-    }
+    let liveSnap: arena.LiveDiagnostic | undefined = initialLiveData?.meta;
 
     const tickDiagClocks = () => {
       if (!liveSnap || !metaEl) return;

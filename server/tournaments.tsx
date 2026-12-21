@@ -422,27 +422,6 @@ export function formatEtaCompact(seconds: number): string {
   return `~${mins}m`;
 }
 
-const parseLatestTurnFromLines = tourUi.parseLatestTurnFromLines;
-
-function renderPartyMinisprites(
-  packed?: string,
-  opts?: {
-    ownerName?: string;
-    scope?: 'live' | 'row';
-    slot?: 'p1' | 'p2';
-    format?: string;
-    table?: number;
-  }
-): util.Child {
-  return tourUi.renderPartyMinisprites(packed, {
-    ownerName: opts?.ownerName,
-    scope: opts?.scope,
-    slot: opts?.slot,
-    table: opts?.table,
-    humanize: raw => humanizePackedTeam(raw, opts?.format),
-  });
-}
-
 function renderClockSide(
   slot: 'p1' | 'p2',
   clock: arena.BroadcastClock & {team?: string},
@@ -937,25 +916,6 @@ function renderTournamentCrosstableNode(opts: {
   };
 }
 
-function renderTournamentResultNode(
-  g: db.TournamentGameView,
-  bestOf = 1
-): {
-  p1Won: boolean;
-  p2Won: boolean;
-  node: util.Child;
-} {
-  return tourUi.renderTournamentResultNode(g, bestOf);
-}
-
-function renderTournamentGameDetailNode(
-  g: db.TournamentGameView,
-  bestOf: number,
-  gameLogUrls: ReadonlyArray<string | undefined>
-): util.Html {
-  return tourUi.renderTournamentGameDetailNode(g, bestOf, gameLogUrls);
-}
-
 function renderTournamentScheduleNode(
   upcoming: readonly UpcomingTournamentMatch[],
   liveTables: readonly arena.BroadcastTable[],
@@ -1118,59 +1078,18 @@ function renderTournamentGamesNode(opts: {
   const resolvedLogs = logFiles ?? arena.listTournamentLogFiles(publicDir, tournament.id);
   const tourPrefix = `/arena/tournaments/${encodeURIComponent(tournament.id)}/`;
 
-  const liveRows = liveTables.map((tb, idx) => {
-    const p1 = tb.p1!;
-    const p2 = tb.p2!;
-    const codePrefix = tb.stage === 'Superfinal' ? 'SF' : 'RR';
-    const codeNum = tb.stage === 'Superfinal' ? (tb.matchupGame ?? 1) : (tb.cycle ?? 1);
-    const gameCode = `${codePrefix}${codeNum}`;
-    const p1Href = p1.slug
-      ? render.resolveAgentHref(links, p1.slug, p1.name, undefined, p1.version)
-      : undefined;
-    const p2Href = p2.slug
-      ? render.resolveAgentHref(links, p2.slug, p2.name, undefined, p2.version)
-      : undefined;
-    const turn = parseLatestTurnFromLines(tb.lines);
-    const tip = turn !== undefined
-      ? `Spectate live on ${tb.label} (Turn ${turn})`
-      : `Spectate live on ${tb.label}`;
-    const rowCls = idx >= util.TABLE_PAGE_SIZE ? 'live-game-row hide' : 'live-game-row';
+  const resolveHref: fmt.AgentHrefResolver = (slug, name, hash, version) =>
+    render.resolveAgentHref(links, slug, name, hash, version);
+  const humanize = (packed: string) => humanizePackedTeam(packed, tournament.format);
 
-    return (
-      <tr className={rowCls} data-live-game-table={tb.table}>
-        <td>
-          <a href='#live' className='subtle' data-live-table={tb.table} title={tip}>
-            <code>{gameCode}</code>
-          </a>
-        </td>
-        <td>{fmt.renderAgentLink(p1.name, p1Href, false)}</td>
-        <td>
-          {renderPartyMinisprites(p1.team, {
-            ownerName: p1.name, scope: 'live', slot: 'p1', format: tournament.format,
-            table: tb.table,
-          }) ?? '\u00a0'}
-        </td>
-        <td>{fmt.renderAgentLink(p2.name, p2Href, false)}</td>
-        <td>
-          {renderPartyMinisprites(p2.team, {
-            ownerName: p2.name, scope: 'live', slot: 'p2', format: tournament.format,
-            table: tb.table,
-          }) ?? '\u00a0'}
-        </td>
-        <td className='center'>
-          <a href='#live' className='live-pill' data-live-table={tb.table} title={tip}>
-            {'\u25cf'} T{tb.table}
-          </a>
-        </td>
-        <td className='num muted'>—</td>
-      </tr>
-    );
-  });
+  const liveRows = liveTables.map((tb, idx) => tourUi.renderTournamentLiveGameRow({
+    tb,
+    resolveHref,
+    hidden: idx >= util.TABLE_PAGE_SIZE,
+    humanize,
+  }));
 
   const completedRows = games.map((g, idx) => {
-    const codePrefix = g.stage === 'Superfinal' ? 'SF' : 'RR';
-    const codeNum = g.stage === 'Superfinal' ? g.matchupGame : g.cycle;
-    const gameCode = `${codePrefix}${codeNum}`;
     const singleLogRel = `${g.id}.log.json`;
     const singleLogUrl = resolvedLogs.has(singleLogRel)
       ? `${tourPrefix}${encodeURIComponent(singleLogRel)}`
@@ -1180,62 +1099,18 @@ function renderTournamentGamesNode(opts: {
       if (resolvedLogs.has(gRel)) return `${tourPrefix}${encodeURIComponent(gRel)}`;
       return gm.gameNumber === 1 && g.games.length === 1 ? singleLogUrl : undefined;
     });
-
-    const {p1Won, p2Won, node: resNode} = renderTournamentResultNode(g, tournament.bestOf);
-
-    const p1Href = render.resolveAgentHref(links, g.p1.slug, g.p1.name, undefined, g.p1.version);
-    const p2Href = render.resolveAgentHref(links, g.p2.slug, g.p2.name, undefined, g.p2.version);
-    const completedAt = g.completedAt ?? 0;
-    const rel = fmt.formatRelativeTime(nowSec, completedAt);
-    const rowCls = liveTables.length + idx >= util.TABLE_PAGE_SIZE
-      ? 'battle-row hide'
-      : 'battle-row';
-
-    return (
-      <>
-        <tr
-          className={rowCls}
-          data-game-id={g.id}
-          tabIndex={0}
-          aria-expanded='false'
-        >
-          <td>
-            <span className='battle-toggle' aria-hidden='true'>{'\u25b8'}</span>
-            <code title={g.id}>{gameCode}</code>
-          </td>
-          <td>{fmt.renderAgentLink(g.p1.name, p1Href, p1Won)}</td>
-          <td>
-            {renderPartyMinisprites(g.p1.team, {
-              ownerName: g.p1.name, scope: 'row', slot: 'p1', format: tournament.format,
-            }) ?? '\u00a0'}
-          </td>
-          <td>{fmt.renderAgentLink(g.p2.name, p2Href, p2Won)}</td>
-          <td>
-            {renderPartyMinisprites(g.p2.team, {
-              ownerName: g.p2.name, scope: 'row', slot: 'p2', format: tournament.format,
-            }) ?? '\u00a0'}
-          </td>
-          <td className='center'>{resNode}</td>
-          <td
-            className='num muted'
-            data-ts={g.completedAt}
-            {...util.localizedTitle([{epoch: completedAt}])}
-          >
-            {rel}
-          </td>
-        </tr>
-        <tr className='battle-detail-row hide' data-detail-for={g.id}>
-          <td colSpan={7}>
-            <div className='team-sheet-drawer hide' data-row-team-sheet={g.id} />
-            {renderTournamentGameDetailNode(g, tournament.bestOf, gameLogUrls)}
-          </td>
-        </tr>
-      </>
-    );
+    return tourUi.renderTournamentCompletedGameRowPair({
+      game: g,
+      bestOf: tournament.bestOf,
+      nowSeconds: nowSec,
+      resolveHref,
+      gameLogUrls,
+      hidden: liveTables.length + idx >= util.TABLE_PAGE_SIZE,
+      humanize,
+    });
   });
 
   const archive = arena.resolveTournamentArchive(publicDir, tournament.id);
-  const jsonHref = `/arena/tournaments/${encodeURIComponent(tournament.id)}/index.json`;
   const countStr = totalCompletedCount.toLocaleString('en-US');
   const totalGameRows = liveTables.length + Math.max(totalCompletedCount, games.length);
   const hasUpcoming = upcoming.length > 0;
@@ -1327,20 +1202,13 @@ function renderTournamentGamesNode(opts: {
           )}
         </util.PaginatedTable>
         <p className='meta meta-archive' id='games-archive-meta'>
-          {archive ? (
-            <>
-              Archive: <a href={archive.href}><code>{archive.name}</code></a> (
-              <span id='games-count'>{countStr}</span> {unitPlural}) ·{' '}
-              <a href={jsonHref}><code>index.json</code></a>
-            </>
-          ) : (
-            <>
-              Data: <a href={jsonHref}><code>index.json</code></a> (
-              <span id='games-count'>{countStr}</span> {unitPlural}
-              {tournament.status !== 'completed' && '; replay archive published upon completion'}
-              )
-            </>
-          )}
+          {tourUi.renderTournamentArchiveMetaInner({
+            tournamentId: tournament.id,
+            status: tournament.status,
+            completedGames: totalCompletedCount,
+            unitPlural,
+            archive,
+          })}
         </p>
       </div>
       {hasUpcoming && renderTournamentScheduleNode(upcoming, liveTables, links)}

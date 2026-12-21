@@ -370,7 +370,7 @@ function renderPoolStrengthTable(
         <table className='standings-table stats-table'>
           <thead>
             <tr>
-              <th className='num sortable' data-col='0' data-type='num'>#</th>
+              <th className='num sortable' data-col='0' data-type='num' data-asc='1'>#</th>
               <th className='sortable' data-col='1' data-type='str'>Pool</th>
               <th
                 className='num sortable'

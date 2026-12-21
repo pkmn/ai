@@ -2905,7 +2905,7 @@ describe('account routes', () => {
           `data-title-tmpl="Started {0}" data-title-epochs="${currentNow - 125}"`
         );
         expect(html).toContain(`data-server-now="${currentNow}"`);
-        expect(html).toContain('data-initial-meta="');
+        expect(html).toContain('id="live-diagnostic-data" type="application/json"');
         expect(html).toMatch(
           /<script defer src="\/assets\/client-account\.[0-9a-f]{8}\.js"><\/script>/
         );

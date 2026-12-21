@@ -323,47 +323,45 @@ function renderLiveDiagnosticSection(
       {interactive: false}
     )
     : '';
-  const initialMeta = liveDiagnostic
-    ? JSON.stringify({
-      format: liveDiagnostic.format,
-      phase: liveDiagnostic.phase,
-      turn: liveDiagnostic.turn,
-      activeSlot: liveDiagnostic.activeSlot,
-      turnStartedAt: liveDiagnostic.turnStartedAt,
-      turnBudgetSeconds: liveDiagnostic.turnBudgetSeconds,
-      incrementSeconds: liveDiagnostic.incrementSeconds,
-      startedAt: liveDiagnostic.startedAt,
-      p1: {
-        bankSeconds: liveDiagnostic.p1.bankSeconds,
-        thinking: liveDiagnostic.p1.thinking,
-        peakRam: liveDiagnostic.p1.peakRam,
+  const initialPayload = liveDiagnostic
+    ? {
+      key: `${liveDiagnostic.versionId}:${liveDiagnostic.format}`,
+      meta: {
+        format: liveDiagnostic.format,
+        phase: liveDiagnostic.phase,
+        turn: liveDiagnostic.turn,
+        activeSlot: liveDiagnostic.activeSlot,
+        turnStartedAt: liveDiagnostic.turnStartedAt,
+        turnBudgetSeconds: liveDiagnostic.turnBudgetSeconds,
+        incrementSeconds: liveDiagnostic.incrementSeconds,
+        startedAt: liveDiagnostic.startedAt,
+        p1: {
+          bankSeconds: liveDiagnostic.p1.bankSeconds,
+          thinking: liveDiagnostic.p1.thinking,
+          peakRam: liveDiagnostic.p1.peakRam,
+        },
+        p2: {
+          bankSeconds: liveDiagnostic.p2.bankSeconds,
+          thinking: liveDiagnostic.p2.thinking,
+          peakRam: liveDiagnostic.p2.peakRam,
+        },
       },
-      p2: {
-        bankSeconds: liveDiagnostic.p2.bankSeconds,
-        thinking: liveDiagnostic.p2.thinking,
-        peakRam: liveDiagnostic.p2.peakRam,
-      },
-    })
+      ...(liveDiagnostic.lines?.length ? {lines: liveDiagnostic.lines} : {}),
+      ...(liveDiagnostic.p1Lines?.length ? {p1Lines: liveDiagnostic.p1Lines} : {}),
+      ...(liveDiagnostic.p2Lines?.length ? {p2Lines: liveDiagnostic.p2Lines} : {}),
+    }
     : undefined;
   return (
     <section
       id='live-diagnostic'
       className={liveDiagnostic ? 'live-diag-box' : 'live-diag-box hide'}
       data-server-now={String(now)}
-      data-initial-meta={initialMeta}
-      data-initial-key={liveDiagnostic
-        ? `${liveDiagnostic.versionId}:${liveDiagnostic.format}`
-        : undefined}
-      data-initial-lines={liveDiagnostic?.lines?.length
-        ? JSON.stringify(liveDiagnostic.lines)
-        : undefined}
-      data-initial-p1-lines={liveDiagnostic?.p1Lines?.length
-        ? JSON.stringify(liveDiagnostic.p1Lines)
-        : undefined}
-      data-initial-p2-lines={liveDiagnostic?.p2Lines?.length
-        ? JSON.stringify(liveDiagnostic.p2Lines)
-        : undefined}
     >
+      {initialPayload && (
+        <script id='live-diagnostic-data' type='application/json'>
+          {util.raw(util.safeJson(initialPayload))}
+        </script>
+      )}
       <div className='live-diag-head'>
         <strong id='diag-live-title'>
           {liveDiagnostic

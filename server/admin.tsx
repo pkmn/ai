@@ -857,7 +857,7 @@ function renderSystemCards(
         </div>
         {!arenaSys ? (
           <>
-            <p className='muted' style={{margin: '0.25rem 0 0.55rem', fontSize: '0.88em'}}>
+            <p className='muted sys-waiting'>
               Waiting for Arena host telemetry on the next heartbeat.
             </p>
             <dl className='sys-dl'>
