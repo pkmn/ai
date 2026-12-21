@@ -1,6 +1,7 @@
 import {execFileSync} from 'child_process';
 import * as fs from 'fs';
 import * as http from 'http';
+import {builtinModules} from 'module';
 import * as path from 'path';
 
 import * as ts from 'typescript';
@@ -43,51 +44,76 @@ function listTrackedFiles(): string[] {
   return stdout.split('\n').map(l => l.trim()).filter(Boolean);
 }
 
-describe('repository architecture invariants', () => {
-  test('tsconfig-included TypeScript files never import package.json devDependencies', () => {
-    const pkg = JSON.parse(fs.readFileSync(root('package.json'), 'utf8')) as {
-      devDependencies?: Record<string, string>;
-    };
-    const devDeps = new Set(Object.keys(pkg.devDependencies ?? {}));
-    const violations: string[] = [];
-    const checkSpec = (file: string, spec: string) => {
-      if (spec.startsWith('.') || spec.startsWith('/')) return;
-      const pkgName = spec.startsWith('@')
-        ? spec.split('/').slice(0, 2).join('/')
-        : spec.split('/')[0];
-      if (devDeps.has(pkgName)) {
-        violations.push(`${path.relative(ROOT, file)} imports devDependency '${spec}'`);
-      }
-    };
-    for (const file of listTsFiles(TSCONFIG_DIRS)) {
-      const src = ts.createSourceFile(
-        file,
-        fs.readFileSync(file, 'utf8'),
-        ts.ScriptTarget.Latest,
-        true
-      );
-      const visit = (node: ts.Node) => {
-        if (
-          (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
-          node.moduleSpecifier &&
-          ts.isStringLiteral(node.moduleSpecifier)
-        ) {
-          checkSpec(file, node.moduleSpecifier.text);
-        } else if (
-          ts.isCallExpression(node) &&
-          node.arguments.length >= 1 &&
-          ts.isStringLiteral(node.arguments[0]) &&
-          ((ts.isIdentifier(node.expression) && node.expression.text === 'require') ||
-            node.expression.kind === ts.SyntaxKind.ImportKeyword)
-        ) {
-          checkSpec(file, node.arguments[0].text);
-        }
-        ts.forEachChild(node, visit);
-      };
-      visit(src);
+const PROD_SOURCE_DIRS = ['arena', 'db', 'server', 'static', 'teams'];
+const PROD_TOOL_FILES = [root('tools', 'pkmn.ts'), root('tools', 'setup.ts')];
+
+function listProdTsFiles(): string[] {
+  return [...listTsFiles(PROD_SOURCE_DIRS), ...PROD_TOOL_FILES].sort();
+}
+
+function collectModuleSpecifiers(file: string): string[] {
+  const specs: string[] = [];
+  const src = ts.createSourceFile(
+    file,
+    fs.readFileSync(file, 'utf8'),
+    ts.ScriptTarget.Latest,
+    true
+  );
+  const visit = (node: ts.Node) => {
+    if (
+      (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
+      node.moduleSpecifier &&
+      ts.isStringLiteral(node.moduleSpecifier)
+    ) {
+      specs.push(node.moduleSpecifier.text);
+    } else if (
+      ts.isCallExpression(node) &&
+      node.arguments.length >= 1 &&
+      ts.isStringLiteral(node.arguments[0]) &&
+      ((ts.isIdentifier(node.expression) && node.expression.text === 'require') ||
+        node.expression.kind === ts.SyntaxKind.ImportKeyword)
+    ) {
+      specs.push(node.arguments[0].text);
     }
-    expect(violations).toEqual([]);
-  });
+    ts.forEachChild(node, visit);
+  };
+  visit(src);
+  return specs;
+}
+
+describe('repository architecture invariants', () => {
+  test('production tsconfig.build.json files never import devDependencies or undeclared packages',
+    () => {
+      const pkg = JSON.parse(fs.readFileSync(root('package.json'), 'utf8')) as {
+        dependencies?: Record<string, string>;
+        devDependencies?: Record<string, string>;
+      };
+      const teamsPkg = JSON.parse(
+        fs.readFileSync(root('teams', 'package.json'), 'utf8')
+      ) as {dependencies?: Record<string, string>};
+      const builtins = new Set(builtinModules);
+      const prodDeps = new Set([
+        ...Object.keys(pkg.dependencies ?? {}),
+        ...Object.keys(teamsPkg.dependencies ?? {}),
+      ]);
+      const devDeps = new Set(Object.keys(pkg.devDependencies ?? {}));
+      const violations: string[] = [];
+      for (const file of listProdTsFiles()) {
+        for (const spec of collectModuleSpecifiers(file)) {
+          if (spec.startsWith('.') || spec.startsWith('/') || spec.startsWith('node:')) continue;
+          const pkgName = spec.startsWith('@')
+            ? spec.split('/').slice(0, 2).join('/')
+            : spec.split('/')[0];
+          if (builtins.has(spec) || builtins.has(pkgName)) continue;
+          if (devDeps.has(pkgName)) {
+            violations.push(`${path.relative(ROOT, file)} imports devDependency '${spec}'`);
+          } else if (!prodDeps.has(pkgName)) {
+            violations.push(`${path.relative(ROOT, file)} imports undeclared package '${spec}'`);
+          }
+        }
+      }
+      expect(violations).toEqual([]);
+    });
 
   test('no TypeScript file disables no-shadow, no-floating-promises, or no-misused-promises',
     () => {

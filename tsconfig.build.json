@@ -1,0 +1,16 @@
+{
+  "extends": "./tsconfig.json",
+  "include": [
+    "arena",
+    "db",
+    "server",
+    "static",
+    "teams",
+    "tools/pkmn.ts",
+    "tools/setup.ts"
+  ],
+  "compilerOptions": {
+    "tsBuildInfoFile": ".tsbuildinfo.build",
+    "types": ["node"]
+  }
+}

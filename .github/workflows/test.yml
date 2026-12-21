@@ -16,6 +16,8 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24
+      - if: runner.os == 'Linux'
+        run: npm install --omit=dev && npm run compile
       - run: npm install
       - run: npm run compile && node build/tools/pkmn install-sim 0.11.0 --dex @pkmn/dex@0.11.0 --mods @pkmn/mods@0.11.0 --randoms @pkmn/randoms@0.11.0
       - run: npx playwright-core install --with-deps --only-shell chromium
