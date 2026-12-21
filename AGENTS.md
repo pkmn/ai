@@ -9,9 +9,13 @@ Extends [../AGENTS.md](../AGENTS.md) with rules specific to `pkmn/ai`.
   validators from `static/util.tsx` (which re-exports the React-free TSX runtime from
   `static/dom.ts`).
 - **TypeScript-only tooling & prod compilation:** Keep repo tooling in TypeScript (no ad-hoc Python
-  scripts). Never import from `devDependencies` (such as `'vitest'`) in any file covered by
-  `tsconfig.json` (including `test/*.test.ts`); rely on Vitest globals typed by `@types/jest` so
-  production `npm install --omit=dev && npm run compile` succeeds.
+  scripts). Keep `tsconfig.build.json` (`npm run compile`) strictly free of `devDependencies` and
+  test/dev-only tools so production `npm install --omit=dev && npm run compile` succeeds; in
+  `test/*.test.ts`, rely on Vitest globals typed by `@types/jest`. Pre-bundle browser scripts into
+  content-hashed `public/assets/<name>.<hash>.js` via `server/bundle.ts` (never hand-written JS
+  string arrays in `.tsx`).
+- **Fix `scheibo/static` upstream:** Never regex-patch or post-process `site`'s HTML output in
+  `static/build.tsx`; add first-class options upstream in `../scheibo/static` instead.
 - **Persisted SQL/wire reason tokens:** Persisted game/match reason tokens (`'invalid-choice'`,
   `'arbiter-stall'`) use `'kebab-case'` (no underscores outside SQL column/table names).
 - **Series & player substructs:** Group per-player fields into `p1`/`p2` substructs and
@@ -37,12 +41,14 @@ Extends [../AGENTS.md](../AGENTS.md) with rules specific to `pkmn/ai`.
 
 ## Architecture & Conventions
 
-- **`db/` boundaries:** Contains only `db/index.ts` (connection + migrations) and 1-to-1
-  `db/<table>.ts` owning both TS interfaces and SQL queries for `db/schema/<table>.sql` (migrations
-  in `db/migration/NNNN-*.sql`, tracked in `schema_migrations`). Pure math (`server/ratings.ts`),
-  API clients (`server/smogon.ts`, `server/showdown.ts`), auth (`server/auth.ts`,
-  `server/account.tsx`), and protocol
-  (`server/protocol.ts`) live in `server/` — never a catch-all `db/types.ts`.
+- **`db/` & `server/` module boundaries:** `db/` contains `db/index.ts` (connection + migrations),
+  1-to-1 `db/<table>.ts` owning both TS interfaces and SQL queries for `db/schema/<table>.sql`
+  (migrations in `db/migration/NNNN-*.sql`, tracked in `schema_migrations`), and `db/ops/` for
+  cross-table orchestration. Pure math (`server/ratings.ts`), API clients (`server/smogon.ts`,
+  `server/showdown.ts`), auth (`server/auth.ts`, `server/account.tsx`), shared chrome
+  (`server/ui.tsx`), protocol (`server/protocol.ts`), and split feature subsystems
+  (`server/{stats,admin,discord,arena}/`) live in `server/` — never a catch-all `db/types.ts`. Keep
+  `db/`, `arena/`, and `server/` strictly acyclic (enforced by `test/architecture.test.ts`).
 - **SQLite & side-effect isolation:** Dev SQLite lives in gitignored `db/data/` (never `private/`,
   watched by `site.serve`); prod auto-opens `/var/lib/pkmn/arena.sqlite` when `/var/lib/pkmn` exists
   or `NODE_ENV=production` (no `ARENA_DB_PATH`). Gate prod side effects (`server/discord.ts` 60s
@@ -69,16 +75,19 @@ Extends [../AGENTS.md](../AGENTS.md) with rules specific to `pkmn/ai`.
     `gs://pkmn-arena`); isolate tests via one `rootDir` (`packages.dirsForRoot(rootDir)`). Note
     `private/` is a gitignored nested repo (`pkmn/private`) containing `private/audit` — search it
     explicitly (`rg ... private/`).
-  - One pathway per op: admin mutations (`upload-ladder-teams`, `publish-tournament-archive`) via
-    `npm run pkmn` only; `arena/coordinator.ts` owns daily `.tar.zst` log compression +
-    `<ladderId>-logs.tar.zst` upload while `arena/scripts/archive.sh` owns mount checks, daily
-    SQLite `.backup`/zstd, 1st-of-month `.tar.zst` rollups, and `gcloud storage rsync`;
-    `arena/bin/limit.c` is Darwin-only (gate tests on `process.platform === 'darwin'`, no Linux
-    `#ifdef` shims) and strictly root-only fail-closed (`exit 126`). Preserve one-command
-    `npm run deploy` ergonomics (isolate `pkmn.ai-server` via systemd sandboxing, not manual root
-    steps).
-  - Explicit CLI flags in `teams/` and `tools/` (no magic inference). Never canonicalize static
-    human team files on disk; canonicalize at runtime.
+  - One pathway per op: admin mutations (`upload-ladder-teams`, `publish-tournament-archive`,
+    `ensure-sims`) via `npm run pkmn` only; `arena/coordinator.ts` owns daily `.tar.zst` log
+    compression + `<ladderId>-logs.tar.zst` upload while `arena/scripts/archive.sh` owns mount
+    checks, daily SQLite `.backup`/zstd, completed-month `.tar.zst` catch-up rollups, and
+    `gcloud storage rsync`; `arena/bin/limit.c` is Darwin-only (gate tests on
+    `process.platform === 'darwin'`, no Linux `#ifdef` shims) and strictly root-only fail-closed
+    (`exit 126`). Preserve one-command `npm run deploy` ergonomics (isolate `pkmn.ai-server` via
+    systemd sandboxing, not manual root steps).
+  - Declarative config & explicit CLI flags: keep project policies (`arena.versioning` in
+    `static/projects.yml`) and pinned sim versions (`config/ladders.yml` + `pkmn ensure-sims`)
+    declarative rather than hardcoded slugs/IDs. Use `util.parseArgs` and explicit CLI flags in
+    `teams/` and `tools/` (no magic inference). Never canonicalize static human team files on disk;
+    canonicalize at runtime.
 - **Trusted control plane vs. untrusted boundaries:**
   - **We own both ends** (`pkmn.ai`, `tools/pkmn.ts`, `config/*.yml`, `arena/` coordinators). Never
     add defensive validation/coercion/path-traversal guards/legacy fallbacks for
@@ -94,7 +103,8 @@ Extends [../AGENTS.md](../AGENTS.md) with rules specific to `pkmn/ai`.
     Ed25519 (`server/auth.ts`, `server/discord.ts`), wiki Djot/slug/git (`server/wiki.tsx`), Smogon
     redirect hosts (`server/smogon.ts`), viewer `postMessage` origins, outbound fetches (strict
     `https://` hostname allowlists, zero IP literals — no custom IP/CIDR blocklists), and `pools`
-    publication gates.
+    publication gates (use explicit field allowlists — never spread-and-omit blocklists — on
+    `sanitizeLiveMatch` and privacy boundaries).
 - **Protocol & tournaments:** Never invent non-standard Pokémon Showdown protocol messages or mask
   invalid inputs with silent fallbacks (fallback teams, default PRNG seeds). In self-provided-team
   tournaments, send zero pre-game lines on `stdin`, keep entrants anonymous (`Agent A` / `Agent B`),

@@ -9,6 +9,8 @@ import * as yaml from 'yaml';
 
 import {Database} from '../db';
 import {createServerApp} from '../server';
+import * as ratings from '../server/ratings';
+import * as fmt from '../static/ui/format';
 import {ROOT, root} from '../static/util';
 
 const SOURCE_DIRS = ['arena', 'db', 'server', 'static', 'teams', 'tools'];
@@ -568,6 +570,56 @@ describe('repository architecture invariants', () => {
       return cycles;
     };
     expect([...findCycles('db'), ...findCycles('arena'), ...findCycles('server')]).toEqual([]);
+  });
+
+  test('static TSX style attributes avoid static object literals', () => {
+    const isStaticValue = (node: ts.Expression): boolean => {
+      if (
+        ts.isStringLiteral(node) ||
+        ts.isNoSubstitutionTemplateLiteral(node) ||
+        ts.isNumericLiteral(node)
+      ) {
+        return true;
+      }
+      return ts.isPrefixUnaryExpression(node) && ts.isNumericLiteral(node.operand);
+    };
+    const violations: string[] = [];
+    for (const file of listTsFiles(['server', 'static'])) {
+      if (!file.endsWith('.tsx')) continue;
+      const src = ts.createSourceFile(
+        file,
+        fs.readFileSync(file, 'utf8'),
+        ts.ScriptTarget.Latest,
+        true,
+        ts.ScriptKind.TSX
+      );
+      const visit = (node: ts.Node) => {
+        if (
+          ts.isJsxAttribute(node) &&
+          node.name.getText() === 'style' &&
+          node.initializer &&
+          ts.isJsxExpression(node.initializer) &&
+          node.initializer.expression &&
+          ts.isObjectLiteralExpression(node.initializer.expression)
+        ) {
+          const props = node.initializer.expression.properties;
+          if (
+            props.length > 0 &&
+            props.every(p => ts.isPropertyAssignment(p) && isStaticValue(p.initializer))
+          ) {
+            const line = src.getLineAndCharacterOfPosition(node.getStart()).line + 1;
+            violations.push(`${path.relative(ROOT, file)}:${line}`);
+          }
+        }
+        ts.forEachChild(node, visit);
+      };
+      visit(src);
+    }
+    expect(violations).toEqual([]);
+  });
+
+  test('client and server RANKED_MAX_SE constants match exactly', () => {
+    expect(fmt.RANKED_MAX_SE).toBe(ratings.RANKED_MAX_SE);
   });
 
   test('non-E2E unit tests avoid multi-clause grab-bag descriptions with repeated "and"', () => {
