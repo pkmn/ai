@@ -218,7 +218,7 @@ export interface MacIostatSample {
 }
 
 export const VPS_BACKUP_DIR = '/var/lib/pkmn/backups';
-export const VPS_BACKUP_FILE_RE = /^arena-.*.sqlite.zst$/;
+export const VPS_BACKUP_FILE_RE = /^arena-.*\.sqlite\.zst$/;
 export const PROBE_TIMEOUT_MILLIS = 5000;
 export const FAST_SAMPLE_SECONDS = 60;
 export const SLOW_PROBE_SECONDS = 15 * 60;
