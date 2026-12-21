@@ -26,20 +26,6 @@ main {
   font-size: 0.88em;
 }
 
-.muted {
-  color: rgb(var(--fg-base) / 50%);
-}
-
-.yes {
-  color: var(--hl-string);
-  font-weight: bold;
-}
-
-.no {
-  color: var(--hl-name);
-  font-weight: bold;
-}
-
 .req {
   margin-left: 0.2ch;
   color: var(--hl-name);
@@ -77,10 +63,6 @@ td.wrap {
 
 tr.secondary td {
   color: rgb(var(--fg-base) / 55%);
-}
-
-.table-wrap {
-  overflow-x: auto;
 }
 
 .account-bar {
@@ -306,10 +288,6 @@ textarea.input-text {
   font-size: 0.85em;
   line-height: 1.38;
   white-space: pre-wrap;
-}
-
-.hide {
-  display: none;
 }
 
 .staged-box,

@@ -421,6 +421,33 @@ dfn {
   appearance: none;
 }
 
+.muted {
+  color: rgb(var(--fg-base) / 50%);
+}
+
+.yes {
+  color: var(--hl-string);
+  font-weight: bold;
+}
+
+.no {
+  color: var(--hl-name);
+  font-weight: bold;
+}
+
+.warn {
+  color: var(--hl-number);
+  font-weight: bold;
+}
+
+.hide {
+  display: none;
+}
+
+.table-wrap {
+  overflow-x: auto;
+}
+
 .pkmn-tooltip {
   position: fixed;
   z-index: 60;

@@ -110,14 +110,6 @@ main img {
   font-size: 0.9em;
 }
 
-.muted {
-  color: rgb(var(--fg-base) / 50%);
-}
-
-.table-wrap {
-  overflow-x: auto;
-}
-
 .task-list {
   padding-left: 1.5ch;
   list-style: none;

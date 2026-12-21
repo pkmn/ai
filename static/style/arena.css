@@ -196,23 +196,8 @@ main {
   text-align: center;
 }
 
-.muted {
-  color: rgb(var(--fg-base) / 50%);
-}
-
-.yes {
-  color: var(--hl-string);
-  font-weight: bold;
-}
-
-.no {
-  color: var(--hl-name);
-  font-weight: bold;
-}
-
 .warn {
   color: var(--ai-p2);
-  font-weight: bold;
 }
 
 .guard-tag {
@@ -316,10 +301,6 @@ td.season-name-cell {
   height: 0.7em;
   margin-left: 0.25em;
   vertical-align: middle;
-}
-
-.table-wrap {
-  overflow-x: auto;
 }
 
 .empty-state {
@@ -1447,17 +1428,9 @@ td.num .mini-bar-wrap > .mini-bar-val {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .ai-strip,
   .battle-detail-grid,
   .battle-detail-grid.bo3-grid {
     grid-template-columns: 1fr;
-  }
-
-  .ai-strip-side + .ai-strip-side {
-    padding-top: 0.3rem;
-    padding-left: 0;
-    border-top: 1px dashed rgb(var(--fg-base) / 12%);
-    border-left: none;
   }
 
   table.hub-ladders col.col-ladder {

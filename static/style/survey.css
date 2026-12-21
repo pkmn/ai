@@ -37,37 +37,10 @@ main {
   font-size: 0.95em;
 }
 
-.hide {
-  display: none;
-}
-
-.muted {
-  color: rgb(var(--fg-base) / 50%);
-}
-
-.yes {
-  color: var(--hl-string);
-  font-weight: bold;
-}
-
-.no {
-  color: var(--hl-name);
-  font-weight: bold;
-}
-
-.warn {
-  color: var(--hl-number);
-  font-weight: bold;
-}
-
 .num,
 th.num {
   font-variant-numeric: tabular-nums;
   text-align: right;
-}
-
-.table-wrap {
-  overflow-x: auto;
 }
 
 table {
