@@ -7,10 +7,6 @@ export function countLadderTeams(db: DatabaseSync, ladderId: string): number {
   return row.cnt;
 }
 
-export function hasLadderTeams(db: DatabaseSync, ladderId: string): boolean {
-  return countLadderTeams(db, ladderId) >= 2;
-}
-
 export function getLadderTeams(db: DatabaseSync, ladderId: string): string[] {
   const rows = db.prepare(
     'SELECT packed_team FROM ladder_teams WHERE ladder_id = ? ORDER BY team_index ASC'

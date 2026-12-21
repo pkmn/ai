@@ -68,21 +68,6 @@ export function getAgentLaddersByAgent(db: DatabaseSync): Map<number, LadderSlot
   return out;
 }
 
-export function isAgentQualifiedForSlot(
-  db: DatabaseSync,
-  agentId: number,
-  slot: LadderSlot
-): boolean {
-  const row = db.prepare(`
-    SELECT 1
-    FROM agent_ladders al
-    JOIN agents a ON a.id = al.agent_id
-    WHERE al.agent_id = ? AND al.slot = ? AND a.status != 'disabled'
-    LIMIT 1
-  `).get(agentId, slot);
-  return Boolean(row);
-}
-
 export function deleteAgentLadders(db: DatabaseSync, agentId: number): void {
   db.prepare('DELETE FROM agent_ladders WHERE agent_id = ?').run(agentId);
 }

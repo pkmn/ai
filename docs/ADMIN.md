@@ -45,18 +45,21 @@ concurrent use alongside `pkmn.ai-server`, which auto-invalidates its ETag cache
 | `set-smoke-cadence <n> [--every <k>]` | Set max ladder smoke tests per coordinator cycle (`0` pauses) and cycle interval `k` (default `1`). |
 | `weight-ladder [ladder_id\|slot <0..100\|auto> ... \| clear]` | Assign target match shares (`0` pauses, `100` focuses exclusively, sum ≤ `100%`) across active/settling ladders. |
 | `weight-agent <ladder_id\|slot> [<slug>@<ver> <0..100\|auto> ... \| clear]` | Assign featured-match shares (`0` pauses on that ladder, `1..100%` reserved floor, sum ≤ `100%`) to active versions on a single ladder. |
+| `set-ladders <slug> <slot...\|all\|none>` | Grant or revoke per-slot ladder eligibility (`rby`, `adv`, `sv`, `rand`, `vgc`, `all`, or `none`) for `<slug>`. |
 | `set-anchor <ladder_id> <slug> <ver>` | Pin `<slug>@<ver>` to `1500` Elo on `<ladder_id>`, waive its owner's cooldown on that slot, and recompute ratings. |
 | `set-ladder-status <ladder_id> <status>` | Set `<ladder_id>` to `upcoming`, `active`, `settling`, or `archived`. |
 | `replay-ratings [ladder_id]` | Rebuild derived ratings, ranks, peaks, Top-K reigns, LOS, and 4-hourly snapshots chronologically. |
 | `upload-ladder-teams <ladder_id> <file>` | Validate and atomically replace `harvested` teams in `ladder_teams`. |
 | `rotate-ladder <old_id> --name "..." [--new <id> ...]` | Transition `<old_id>` to `settling` and optionally stage `<new_id>` as `upcoming`. |
 | `install-sim <ver> [--sim <spec> ...]` | Install isolated `@pkmn/sim` under `sim/<ver>/` and verify worker boot. |
+| `ensure-sims` | Ensure every `@pkmn/sim` version pinned in `config/ladders.yml` is installed (invoked by deploy scripts). |
 | `publish-ladder-archive <ladder_id> <file>` | Publish `<ladder_id>-logs.tar.zst` (`random` or `settling`/`archived` `pools` ladders). |
 | `create-tournament <id> --name "..." --format <fmt> --version <ver> ...` | Create/update a tournament (`scheduled`/`running`/`completed`). |
 | `seed-tournament <id>` | Lock entrants and assign 1-based Berger seeds by continuous ladder Elo. |
 | `set-tournament-status <id> <status>` | Set tournament to `scheduled`, `running` (`#topbar` `● LIVE`), or `completed`. |
 | `publish-tournament-archive <id> <archive.tar.zst>` | Publish `<id>-replays.tar.zst` for a `completed` tournament. |
 | `announce [--dry-run] [--channel <id>]` | Validate/resolve `@` mentions and post a stdin announcement to Discord (`--dry-run` DMs `staff:`). |
+| `notify-staff <msg> [--key <k>] [--detail <t>\|--detail-file <p>]` | Send a cooldown-deduplicated Discord DM alert to configured `staff:` users. |
 | `session [--github <login>] [--discord <id>:<name>]` | Mint a signed `pkmn_session` cookie using `SESSION_SECRET`. |
 
 ## 2. Project Onboarding & Ownership (`static/projects.yml`)

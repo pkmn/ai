@@ -1382,24 +1382,6 @@ export function getPendingSubmissions(
   });
 }
 
-function scrubInactiveAuthToken(db: DatabaseSync, versionId: number) {
-  db.prepare(`
-    UPDATE agent_versions
-    SET auth_token_encoding = NULL
-    WHERE id = ?
-      AND auth_token_encoding IS NOT NULL
-      AND smoke_status = 'passed'
-      AND NOT EXISTS (
-        SELECT 1
-        FROM ladder_entries le
-        JOIN ladders l ON l.id = le.ladder_id
-        WHERE le.version_id = agent_versions.id
-          AND le.role IN ('champion', 'challenger')
-          AND l.status IN ('upcoming', 'active', 'settling')
-      )
-  `).run(versionId);
-}
-
 function retireExcessNonAnchorEntries(
   db: DatabaseSync,
   opts: {
@@ -1448,7 +1430,6 @@ function retireExcessNonAnchorEntries(
     retireEntry.run(now, ladderId, versionId);
     if (hadWeight) resetLadderAgentWeightEpoch(db, ladderId);
     entryEvents.recordLadderEntryEvent(db, ladderId, versionId, 'retired', now);
-    scrubInactiveAuthToken(db, versionId);
     retiredVersionId = versionId;
   };
 
@@ -1631,9 +1612,10 @@ function pruneFailedDiagnosticVersions(
 }
 
 // Applies smoke-test or quarantine outcomes from the Arena runner:
-//   - Scrubs `auth_token_encoding = NULL` on every terminal/failed/quarantined/discarded status
-//     and on tournament-only `'staged'` builds; ladder `'staged'` builds retain the encrypted token
-//     only until `POST /api/arena/artifacts/:id/archived` (or retirement/disablement/archival).
+//   - Scrubs `auth_token_encoding = NULL` immediately on every ladder build and on every
+//     terminal/failed/quarantined/discarded status; tournament-only `'staged'`/`'passed'` OCI
+//     builds retain their encrypted token until `POST /api/arena/artifacts/:id/archived` or
+//     tournament completion (when ephemeral GCP workers no longer need to pull the image).
 //   - Persists any attached private diagnostic replays/stderr into `smoke_diagnostics`.
 //   - On `'staged'`: records diagnostic results and resets `notified = 0` so `server/discord.ts`
 //     notifies the developer to review and explicitly activate or discard the build on `/account/`.

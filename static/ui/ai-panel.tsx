@@ -156,16 +156,6 @@ function renderAiWinBarNode(
   );
 }
 
-export function renderAiWinBarHtml(
-  p1Name: string,
-  p2Name: string,
-  p1Info: arena.PublicAgentInfo | undefined,
-  p2Info: arena.PublicAgentInfo | undefined,
-  opts?: {integerWinPct?: boolean}
-): string {
-  return String(renderAiWinBarNode(p1Name, p2Name, p1Info, p2Info, opts));
-}
-
 export function swapWinHistory(
   points: readonly arena.WinHistoryPoint[] | undefined
 ): arena.WinHistoryPoint[] | undefined {

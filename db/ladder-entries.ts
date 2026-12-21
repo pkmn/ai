@@ -2572,22 +2572,6 @@ export function retireLadderEntry(
     if (row.matchmaking_weight !== null) resetLadderAgentWeightEpoch(db, ladderId);
     entryEvents.recordLadderEntryEvent(db, ladderId, versionId, 'retired', now);
 
-    db.prepare(`
-      UPDATE agent_versions
-      SET auth_token_encoding = NULL
-      WHERE id = ?
-        AND auth_token_encoding IS NOT NULL
-        AND smoke_status = 'passed'
-        AND NOT EXISTS (
-          SELECT 1
-          FROM ladder_entries le
-          JOIN ladders l ON l.id = le.ladder_id
-          WHERE le.version_id = agent_versions.id
-            AND le.role IN ('champion', 'challenger')
-            AND l.status IN ('upcoming', 'active', 'settling')
-        )
-    `).run(versionId);
-
     if (ladder.status !== 'archived') {
       recomputeLadderRatings(db, ladderId, now, undefined, snapshotBucketAt(now));
     }

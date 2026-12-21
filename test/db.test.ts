@@ -2698,7 +2698,7 @@ describe('ladder activation invariants', () => {
   test('setLadderStatus activates harvested ladders once prerequisites pass', () => {
     const packedRby = validateHarvestedTeams(generateValidHarvestedTeams('gen1ou', 4), 'gen1ou');
     expect(db.replaceLadderTeams('gen1ou20261109', packedRby, 1_760_000_020)).toBe(4);
-    expect(db.hasLadderTeams('gen1ou20261109')).toBe(true);
+    expect(db.countLadderTeams('gen1ou20261109')).toBe(4);
     expect(db.getLadderTeams('gen1ou20261109')).toEqual(packedRby);
 
     for (const [idx, slug] of ['alpha', 'beta'].entries()) {
@@ -5016,7 +5016,6 @@ describe('per-ladder qualification & migrations', () => {
       db.db.prepare("UPDATE agents SET status = 'disabled' WHERE id = ?").run(magpie.id);
       expect(db.getAgentLadders(magpie.id)).toEqual([]);
       expect(db.getAgentLaddersByAgent().has(magpie.id)).toBe(false);
-      expect(db.isAgentQualifiedForSlot(magpie.id, 'rby')).toBe(false);
     } finally {
       db.close();
     }
@@ -7684,58 +7683,6 @@ describe('discord watches', () => {
       db.activateStagedVersion({versionId: ver.id, agentId: alpha.id, now: 1_700_000_020});
       expect(db.getVersionById(ver.id)?.authTokenEncoding).toBe('enc:secret-token');
       db.setTournamentStatus('t-scrub', 'completed', 1_700_200_000);
-      expect(db.getVersionById(ver.id)?.authTokenEncoding).toBeUndefined();
-    } finally {
-      db.close();
-    }
-  });
-
-  test('scrubs auth_token_encoding when retiring last active ladder entry', () => {
-    const db = new database.Database(':memory:', {now: 1_700_000_000});
-    try {
-      db.syncLaddersFromYaml(sampleLadders, 1_700_000_000);
-      db.syncProjectsFromYaml(sampleProjects, undefined, 1_700_000_000);
-      const alpha = db.getAgentBySlug('alpha')!;
-      db.setAgentLadders(alpha.id, ['rby'], 1_700_000_000);
-      const ver = db.createSubmission({
-        agentId: alpha.id,
-        version: '1.0',
-        package: 'bundle',
-        url: 'https://example.com/alpha-1.0.tar.zst',
-        sha256: 'b'.repeat(64),
-        ladderIds: ['gen1ou20261109'],
-        now: 1_700_000_000,
-      });
-      db.applySubmissionStatus({versionId: ver.id, smokeStatus: 'passed', now: 1_700_000_010});
-      db.db.prepare('UPDATE agent_versions SET auth_token_encoding = ? WHERE id = ?')
-        .run('enc:legacy-token', ver.id);
-      db.retireLadderEntry('gen1ou20261109', alpha.slug, '1.0', 1_700_000_030);
-      expect(db.getVersionById(ver.id)?.authTokenEncoding).toBeUndefined();
-    } finally {
-      db.close();
-    }
-  });
-
-  test('scrubs auth_token_encoding when archiving last active ladder', () => {
-    const db = new database.Database(':memory:', {now: 1_700_000_000});
-    try {
-      db.syncLaddersFromYaml(sampleLadders, 1_700_000_000);
-      db.syncProjectsFromYaml(sampleProjects, undefined, 1_700_000_000);
-      const alpha = db.getAgentBySlug('alpha')!;
-      db.setAgentLadders(alpha.id, ['rby'], 1_700_000_000);
-      const ver = db.createSubmission({
-        agentId: alpha.id,
-        version: '1.0',
-        package: 'bundle',
-        url: 'https://example.com/alpha-1.0.tar.zst',
-        sha256: 'c'.repeat(64),
-        ladderIds: ['gen1ou20261109'],
-        now: 1_700_000_000,
-      });
-      db.applySubmissionStatus({versionId: ver.id, smokeStatus: 'passed', now: 1_700_000_010});
-      db.db.prepare('UPDATE agent_versions SET auth_token_encoding = ? WHERE id = ?')
-        .run('enc:archive-token', ver.id);
-      db.setLadderStatus('gen1ou20261109', 'archived', 1_700_000_030);
       expect(db.getVersionById(ver.id)?.authTokenEncoding).toBeUndefined();
     } finally {
       db.close();
@@ -10623,144 +10570,6 @@ describe('ranked gate and Top-K reign invariants', () => {
     }
   });
 
-  test('getLadderThroughputStats returns zero rates on an empty ladder', () => {
-    const db = new database.Database(':memory:', {now: 1_762_800_000});
-    try {
-      db.syncLadders(undefined, 1_762_800_000);
-      const rby = db.getActiveLadderBySlot('rby')!;
-      const tp = db.getLadderThroughputStats(rby.id, 1_762_800_000);
-      expect(tp.ladderMatchesPerDay).toBe(0);
-      expect(tp.versionMatchesPerDay.size).toBe(0);
-    } finally {
-      db.close();
-    }
-  });
-
-  test('getLadderThroughputStats divides veteran version rate by full 7-day window', () => {
-    const t0 = 1_760_000_000;
-    const now = t0 + 30 * 86400;
-    const db = new database.Database(':memory:', {now: t0});
-    try {
-      db.syncLadders(undefined, t0);
-      db.syncProjectsFromYaml(
-        '- name: Alpha\n  active: 2026\n  arena: {qualified: true, owners: {alice: alice.1}}\n' +
-        '- name: Beta\n  active: 2026\n  arena: {qualified: true, owners: {bob: bob.2}}\n',
-        undefined,
-        t0
-      );
-      const rby = db.getActiveLadderBySlot('rby')!;
-      db.db.prepare("UPDATE ladders SET status = 'active' WHERE id = ?").run(rby.id);
-      const alpha = db.getAgentBySlug('alpha')!;
-      const beta = db.getAgentBySlug('beta')!;
-      db.setAgentLadders('alpha', ['rby'], t0);
-      db.setAgentLadders('beta', ['rby'], t0);
-      const v1 = db.createSubmission({
-        agentId: alpha.id, version: '1.0', package: 'bundle',
-        url: 'https://example.com/a1.tar.gz', sha256: 'a'.repeat(64),
-        ladderIds: [rby.id], now: t0,
-      });
-      const v2 = db.createSubmission({
-        agentId: beta.id, version: '1.0', package: 'bundle',
-        url: 'https://example.com/b1.tar.gz', sha256: 'b'.repeat(64),
-        ladderIds: [rby.id], now: t0,
-      });
-      db.applySubmissionStatus({versionId: v1.id, smokeStatus: 'passed', now: t0 + 10});
-      db.applySubmissionStatus({versionId: v2.id, smokeStatus: 'passed', now: t0 + 10});
-      const rec = (id: string, completedAt: number) => {
-        db.recordCompletedMatch({
-          match: {
-            id, ladderId: rby.id, p1VersionId: v1.id, p2VersionId: v2.id, seed: '1,2,3,4',
-            game1Outcome: 'W', game2Outcome: 'L', category: 'WL',
-            game1Turns: 10, game2Turns: 10, game1EndReason: 'win', game2EndReason: 'win',
-            p1Game1PeakRam: 128, p1Game2PeakRam: 128, p2Game1PeakRam: 128, p2Game2PeakRam: 128,
-            p1Game1BankSeconds: 100, p1Game2BankSeconds: 100,
-            p2Game1BankSeconds: 100, p2Game2BankSeconds: 100,
-            p1Game1MeanTurnMillis: 10, p1Game2MeanTurnMillis: 10,
-            p2Game1MeanTurnMillis: 10, p2Game2MeanTurnMillis: 10,
-            completedAt,
-          },
-        });
-      };
-      // Earlier match establishes 30-day ladder tenure; single recent match 12h ago.
-      rec('m-old', t0 + 100);
-      rec('m-recent', now - 12 * 3600);
-      const tp = db.getLadderThroughputStats(rby.id, now);
-      expect(tp.ladderMatchesPerDay).toBeCloseTo(1 / 7, 5);
-      expect(tp.versionMatchesPerDay.get(v1.id)).toBeCloseTo(1 / 7, 5);
-      expect(tp.versionMatchesPerDay.get(v2.id)).toBeCloseTo(1 / 7, 5);
-    } finally {
-      db.close();
-    }
-  });
-
-  test('getLadderThroughputStats uses active tenure for newcomer versions under 7 days old', () => {
-    const t0 = 1_760_000_000;
-    const now = t0 + 30 * 86400;
-    const db = new database.Database(':memory:', {now: t0});
-    try {
-      db.syncLadders(undefined, t0);
-      db.syncProjectsFromYaml(
-        '- name: Alpha\n  active: 2026\n  arena: {qualified: true, owners: {alice: alice.1}}\n' +
-        '- name: Beta\n  active: 2026\n  arena: {qualified: true, owners: {bob: bob.2}}\n',
-        undefined,
-        t0
-      );
-      const rby = db.getActiveLadderBySlot('rby')!;
-      db.db.prepare("UPDATE ladders SET status = 'active' WHERE id = ?").run(rby.id);
-      const alpha = db.getAgentBySlug('alpha')!;
-      const beta = db.getAgentBySlug('beta')!;
-      db.setAgentLadders('alpha', ['rby'], t0);
-      db.setAgentLadders('beta', ['rby'], t0);
-      const v1 = db.createSubmission({
-        agentId: alpha.id, version: '1.0', package: 'bundle',
-        url: 'https://example.com/a1.tar.gz', sha256: 'a'.repeat(64),
-        ladderIds: [rby.id], now: t0,
-      });
-      const v2 = db.createSubmission({
-        agentId: beta.id, version: '1.0', package: 'bundle',
-        url: 'https://example.com/b1.tar.gz', sha256: 'b'.repeat(64),
-        ladderIds: [rby.id], now: t0,
-      });
-      db.applySubmissionStatus({versionId: v1.id, smokeStatus: 'passed', now: t0 + 10});
-      db.applySubmissionStatus({versionId: v2.id, smokeStatus: 'passed', now: t0 + 10});
-      db.db.prepare(
-        'UPDATE ladder_entries SET matches = 25, se = 25, ranked_at = ? ' +
-        'WHERE ladder_id = ? AND version_id = ?'
-      ).run(t0 + 100, rby.id, v1.id);
-      // Newcomer version activated 2 days before `now`.
-      const v1b = db.createSubmission({
-        agentId: alpha.id, version: '2.0', package: 'bundle',
-        url: 'https://example.com/a2.tar.gz', sha256: 'c'.repeat(64),
-        ladderIds: [rby.id], now: now - 2 * 86400,
-      });
-      db.applySubmissionStatus({versionId: v1b.id, smokeStatus: 'passed', now: now - 2 * 86400});
-      const rec = (id: string, p1: number, p2: number, completedAt: number) => {
-        db.recordCompletedMatch({
-          match: {
-            id, ladderId: rby.id, p1VersionId: p1, p2VersionId: p2, seed: '1,2,3,4',
-            game1Outcome: 'W', game2Outcome: 'L', category: 'WL',
-            game1Turns: 10, game2Turns: 10, game1EndReason: 'win', game2EndReason: 'win',
-            p1Game1PeakRam: 128, p1Game2PeakRam: 128, p2Game1PeakRam: 128, p2Game2PeakRam: 128,
-            p1Game1BankSeconds: 100, p1Game2BankSeconds: 100,
-            p2Game1BankSeconds: 100, p2Game2BankSeconds: 100,
-            p1Game1MeanTurnMillis: 10, p1Game2MeanTurnMillis: 10,
-            p2Game1MeanTurnMillis: 10, p2Game2MeanTurnMillis: 10,
-            completedAt,
-          },
-        });
-      };
-      rec('m-old', v1.id, v2.id, t0 + 100);
-      for (let i = 0; i < 4; i++) {
-        rec(`m-new-${i}`, v1b.id, v2.id, now - (i + 1) * 3600);
-      }
-      const tp = db.getLadderThroughputStats(rby.id, now);
-      expect(tp.versionMatchesPerDay.get(v1b.id)).toBeCloseTo(4 / 2, 5);
-      expect(tp.versionMatchesPerDay.get(v2.id)).toBeCloseTo(4 / 7, 5);
-    } finally {
-      db.close();
-    }
-  });
-
   test('getArenaThroughputStats scales per-ladder calendar seconds by wall duration', () => {
     const t0 = 1_760_000_000;
     const now = t0 + 100 + 7 * 86400;
@@ -11977,7 +11786,7 @@ describe('ps_ladders', () => {
         username: 'UpdatedPlayer',
         fetchedAt: 1_760_003_600,
       });
-      expect(db.getAllPsLadders()).toEqual([
+      expect(db.getPsLadders(rby.id)).toEqual([
         expect.objectContaining({
           ladderId: rby.id,
           rank: 1,

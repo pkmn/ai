@@ -49,14 +49,6 @@ export function get(db: DatabaseSync, ladderId: string): Row[] {
   return rows.map(toRow);
 }
 
-export function getAll(db: DatabaseSync): Row[] {
-  const rows = db.prepare(
-    'SELECT ladder_id, rank, format, elo, rpr, rprd, gxe, username, fetched_at ' +
-    'FROM ps_ladders ORDER BY ladder_id ASC, rank ASC'
-  ).all() as unknown as RawRow[];
-  return rows.map(toRow);
-}
-
 export function upsert(db: DatabaseSync, input: Row): void {
   db.prepare(`
     INSERT INTO ps_ladders (ladder_id, rank, format, elo, rpr, rprd, gxe, username, fetched_at)

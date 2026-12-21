@@ -342,11 +342,11 @@ EOF
 chmod 0755 "${TEST_DIR}/run"
 OUT="$(printf "|request|{\"active\":[{\"moves\":[{\"id\":\"tackle\"}]}]}\n" | /opt/arena/bin/arena run p1 native _verify_native)"
 PEAK_MIB="$(cat /opt/arena/state/peak_ram_p1)"
-sudo -n /opt/arena/bin/arena cleanup p1 native
+/opt/arena/bin/arena cleanup p1 native
 REMAINING="$(sudo find /Volumes/P1/scratch -mindepth 1 | wc -l | tr -d " ")"
 rm -rf "$TEST_DIR"
 BASE_OUT="$(printf "|request|{\"teamPreview\":true,\"maxChosenTeamSize\":4}\n|request|{\"active\":[{\"moves\":[{\"id\":\"tackle\"}]}]}\n" | /opt/arena/bin/arena run p2 native _baseline | tr "\n" " ")"
-sudo -n /opt/arena/bin/arena cleanup p2 native
+/opt/arena/bin/arena cleanup p2 native
 echo "Out: ${OUT} | Base: ${BASE_OUT}| Peak MiB: ${PEAK_MIB} | Remaining: ${REMAINING}"
 [[ "$OUT" == "default" && "$BASE_OUT" == "/ready /team 1234 default " && "$REMAINING" == "0" ]] && echo "PASS: 5C"
 '
@@ -371,13 +371,13 @@ CTX="$(mktemp -d /Volumes/Staging/podman-verify-XXXXXX)"
 printf "FROM docker.io/library/alpine:latest\nENTRYPOINT [\"/bin/sh\",\"-c\",\"echo ok > /scratch/m && read -r l && echo default\"]\n" > "$CTX/Containerfile"
 podman build --platform linux/arm64 -t arena-verify-oci:latest "$CTX" >/dev/null; rm -rf "$CTX"
 OUT="$(printf "|request|{\"active\":[{\"moves\":[{\"id\":\"tackle\"}]}]}\n" | /opt/arena/bin/arena run p1 container arena-verify-oci:latest)"
-sudo -n /opt/arena/bin/arena cleanup p1 container; podman rmi -f arena-verify-oci:latest >/dev/null
+/opt/arena/bin/arena cleanup p1 container; podman rmi -f arena-verify-oci:latest >/dev/null
 REMAINING="$(sudo find /Volumes/P1/scratch -mindepth 1 | wc -l | tr -d " ")"
 [[ "$OUT" == "default" && "$REMAINING" == "0" ]] && echo "PASS: 5E"
 '
 
 # 5F: Arena test suite
-ssh arena 'export PATH="/opt/homebrew/bin:$PATH" && cd /opt/arena/repo && npx vitest run test/arena.test.ts'
+ssh arena 'export PATH="/opt/homebrew/bin:$PATH" && cd /opt/arena/repo && npx vitest run test/arena-*.test.ts'
 ```
 
 ---
@@ -516,7 +516,7 @@ cp stats/stats/gen9randombattle.json static/randbats/gen9randombattle.json
 | Local agent cache | `ssh arena 'sqlite3 -header -column /opt/arena/state/arena.sqlite "SELECT version_id, slug, version, mode, residency, total_games, total_faults, consecutive_faults FROM local_agents;"'` |
 | Recent matches | `ssh arena 'sqlite3 -header -column /opt/arena/state/arena.sqlite "SELECT id, ladder_id, p1_slug, p2_slug, status, g1_outcome, started_at, completed_at FROM local_matches ORDER BY started_at DESC LIMIT 10;"'` |
 | Pending RPC outbox | `ssh arena 'sqlite3 -header -column /opt/arena/state/arena.sqlite "SELECT id, endpoint, created_at FROM outbox;"'` |
-| Emergency slot cleanup | `ssh arena 'for s in p1 p2; do for m in native container; do sudo -n /opt/arena/bin/arena cleanup $s $m; done; done'` |
+| Emergency slot cleanup | `ssh arena 'for s in p1 p2; do for m in native container; do /opt/arena/bin/arena cleanup $s $m; done; done'` |
 | Podman VM health | `ssh arena '/opt/homebrew/bin/podman machine list && /opt/homebrew/bin/podman ps -a'` |
 | Pause headless `audiomxd` spin | `ssh -t arena 'sudo killall -STOP audiomxd'` *(if spinning before next reboot)* |
 

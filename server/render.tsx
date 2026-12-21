@@ -374,8 +374,6 @@ function truncateHistoryLabel(name: string, maxChars: number): string {
   return name.length > maxChars ? `${name.slice(0, maxChars - 1)}…` : name;
 }
 
-export const estimateHistoryLabelWidth = historyChart.estimateLabelWidth;
-
 function isLadderSettledWithEta(
   db: db.Database,
   ladder: db.LadderRow,

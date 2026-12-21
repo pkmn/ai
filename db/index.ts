@@ -473,10 +473,6 @@ export class Database extends SqliteDatabase {
     return ladderTeams.countLadderTeams(this.db, ladderId);
   }
 
-  hasLadderTeams(ladderId: string): boolean {
-    return ladderTeams.hasLadderTeams(this.db, ladderId);
-  }
-
   getLadderTeams(ladderId: string): string[] {
     return ladderTeams.getLadderTeams(this.db, ladderId);
   }
@@ -540,10 +536,6 @@ export class Database extends SqliteDatabase {
 
   getAgentLaddersByAgent(): Map<number, ladders.LadderSlot[]> {
     return agentLadders.getAgentLaddersByAgent(this.db);
-  }
-
-  isAgentQualifiedForSlot(agentId: number, slot: ladders.LadderSlot): boolean {
-    return agentLadders.isAgentQualifiedForSlot(this.db, agentId, slot);
   }
 
   setAgentLadders(
@@ -999,13 +991,6 @@ export class Database extends SqliteDatabase {
     return matches.getRecentUtilizationSummary(this.db, now, windowSeconds);
   }
 
-  getLadderThroughputStats(
-    ladderId: string,
-    nowSeconds?: number
-  ): matches.LadderThroughputStats {
-    return matches.getLadderThroughputStats(this.db, ladderId, nowSeconds);
-  }
-
   getArenaThroughputStats(
     ladderIds: readonly string[],
     nowSeconds?: number
@@ -1234,10 +1219,6 @@ export class Database extends SqliteDatabase {
 
   getPsLadders(ladderId: string): psLadders.Row[] {
     return psLadders.get(this.db, ladderId);
-  }
-
-  getAllPsLadders(): psLadders.Row[] {
-    return psLadders.getAll(this.db);
   }
 
   upsertPsLadder(input: psLadders.Row): void {

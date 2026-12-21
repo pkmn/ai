@@ -42,6 +42,7 @@ erDiagram
 
     developers ||--o{ agent_versions : "submitted by"
 
+    ladders ||--o{ ladder_teams : "stores harvested pool"
     ladders ||--o{ agent_ladder_teams : "scopes pool"
     ladders ||--o{ ladder_entries : "ranks versions"
     ladder_entries ||--o{ ladder_entry_events : "logs active/retired"
@@ -77,7 +78,7 @@ erDiagram
 | `schema_migrations` | [`schema-migrations.sql`](schema-migrations.sql) | Applied `db/migration/NNNN-*.sql` scripts. |
 | `config` | [`config.sql`](config.sql) | Singleton operator-tunable Arena coordinator settings (smoke-test cadence). |
 | `ladders` | [`ladders.sql`](ladders.sql) | Permanent/seasonal epochs (`id` decoupled from URL `slot` for rotation). |
-| `agents` | [`agents.sql`](agents.sql) | Registered `projects.yml` Arena projects, derived qualification status, 24h smoke-limit waiver/override. |
+| `agents` | [`agents.sql`](agents.sql) | Registered `projects.yml` Arena projects, derived qualification status, optional declarative `versioning`, 24h smoke-limit waiver/override. |
 | `agent_ladders` | [`agent-ladders.sql`](agent-ladders.sql) | Per-slot ladder qualification grants (`rby`/`adv`/`sv`/`rand`/`vgc`) and 14-day cooldown waivers in SQLite. |
 | `developers` | [`developers.sql`](developers.sql) | Co-owners with globally `UNIQUE` GitHub, Smogon, and Discord IDs (1 project/human). |
 | `discord_members` | [`discord-members.sql`](discord-members.sql) | Guild cache backing sub-ms `/auth/discord/validate` for `/chat/logs/`. |
@@ -86,9 +87,10 @@ erDiagram
 | `survey_responses` | [`survey-responses.sql`](survey-responses.sql) | Editable per-Discord-member format-interest survey responses for `/arena/survey/`. |
 | `agent_versions` | [`agent-versions.sql`](agent-versions.sql) | Bundles/OCI images, one-time encrypted pull tokens, diagnostic/staged/activation lifecycle, DM state. |
 | `smoke_diagnostics` | [`smoke-diagnostics.sql`](smoke-diagnostics.sql) | Private per-format self-play diagnostic replays (with `|ai|`), bounded 64 KiB `p1`/`p2` `stderr`, and CPU/GPU/RAM metrics. |
+| `ladder_teams` | [`ladder-teams.sql`](ladder-teams.sql) | Private `harvested` team pools uploaded via `pkmn upload-ladder-teams` for fixed ladders (`RBY`/`ADV`/`SV`). |
 | `agent_ladder_teams` | [`agent-ladder-teams.sql`](agent-ladder-teams.sql) | Saved/pending/active 20-team rosters and per-team play counts per `(agent_id, ladder_id)` for `pools` ladders. |
 | `ladder_entries` | [`ladder-entries.sql`](ladder-entries.sql) | Per-version MAP ratings, roles (`champion`/`challenger`/`retired`/`quarantined`), 1500 anchors, CPU/GPU/fault aggregates, streaks, reigns. |
-| `ladder_entry_events` | [`ladder-entry-events.sql`](ladder-entry-events.sql) | Append-only active/retired/restored transition log for exact Top-$K$ clock replay. |
+| `ladder_entry_events` | [`ladder-entry-events.sql`](ladder-entry-events.sql) | Append-only active/retired/quarantined/restored transition log for exact Top-$K$ clock replay. |
 | `agent_ladder_stats` | [`agent-ladder-stats.sql`](agent-ladder-stats.sql) | Cross-version career peaks and unbroken Top-$K$ reigns per ladder. |
 | `matches` | [`matches.sql`](matches.sql) | Append-only ledger of 2-game swapped-team blind-pair matches and telemetry. |
 | `pair_aggregates` | [`pair-aggregates.sql`](pair-aggregates.sql) | Canonical `low < high` 5-category blind-pair counts (`ww/wt/split/tl/ll`), H2H streaks, LOS, and `pools` own-team counts (`low_known`/`high_known`). |

@@ -23,6 +23,7 @@ Install headless Chromium once if missing: `npx playwright-core install chromium
 | `test/{auth,account,admin,wiki,discord,api,render,projects,system}.test.ts` | OAuth cookies, submission gating & 1-NN uniqueness, `/admin` dashboard & telemetry, Git wiki revisions/visibility, Discord sync & `/watch`, `/api/arena/*`, dynamic SSR HTML/`.json`, VPS/Arena telemetry parsers. |
 | `test/{architecture,log-json}.test.ts` | Repo style/architecture invariants (`AGENTS.md`, SQL, nginx, systemd, `llms.txt`) and PS `.log.json` / `inputLog` replay. |
 | `test/{arena-*,sim,setup}.test.ts` | Mac mini & GCP unpacking/sandbox/time-slicing/tournaments/coordinator, multi-version `@pkmn/sim` worker isolation, repo setup/submodules. |
+| `test/pools.test.ts` | `pools` team-pool sampling (`samplePoolsPair` L1/L2/L3 balance, 2/N fairness, canonicalization, and tournament pool selection). |
 | `test/e2e.test.ts` | Runs [`tools/scenarios/e2e.mock`](../tools/scenarios/e2e.mock) in Live HTTP Server Mode + Playwright live SSE flows (plus 900-match Elo convergence under `CI` / `RUN_SLOW_TESTS=1`). |
 
 **Test a candidate team against 1-NN blocklists ($d_{\text{1-NN}} \ge 1.30$):**
