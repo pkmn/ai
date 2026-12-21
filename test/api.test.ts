@@ -4437,6 +4437,112 @@ describe('createServerApp production HTTP hardening', () => {
     }
   });
 
+  test('jitters private live timings including game1Summary without resampling', () => {
+    let drawIdx = 0;
+    const draws = [0.25, 0.75, 1e-9, 0.5, 1e-9, 0.5, 1e-9, 0.5, 1e-9, 0.5, 1e-9, 0.5];
+    const seededRandom = () => draws[drawIdx++ % draws.length];
+    const privacy = arena.createLivePrivacyState('gen9ou-900', 2, seededRandom);
+
+    const rawInput = {
+      heartbeatSeq: 1,
+      matchId: 'gen9ou-900',
+      ladderId: 'gen9ou20261109',
+      format: 'gen9ou',
+      game: 2 as const,
+      turn: 3,
+      activeSlot: 'p1' as const,
+      turnStartedAt: 1_760_000_400,
+      turnBudgetSeconds: 150,
+      incrementSeconds: 10,
+      leakedTopField: 'secret',
+      game1Summary: {
+        winnerSlot: 'p1' as const,
+        turns: 22,
+        leakedG1Field: 'secret',
+        p1: {
+          bankSeconds: 112,
+          initMillis: 1234,
+          teamPreviewMillis: 2345,
+          meanTurnMillis: 456,
+          ram: 777,
+          cpuCores: 2.3,
+          gpuPercent: 61.4,
+          leakedSideField: 'secret',
+        },
+        p2: {
+          bankSeconds: 98,
+          initMillis: 567,
+          teamPreviewMillis: 890,
+          meanTurnMillis: 222,
+          ram: 511,
+          cpuCores: 0.7,
+          gpuPercent: 0,
+        },
+      },
+      p1: {
+        slug: '0-error',
+        name: '0 ERROR',
+        version: '1.0.0',
+        bankSeconds: 140,
+        initMillis: 1234,
+        teamPreviewMillis: 2345,
+        lastTurnMillis: 412,
+        meanTurnMillis: 398,
+        ram: 812,
+        cpuCores: 2.3,
+        gpuPercent: 72.1,
+        leakedSlotField: 'secret',
+      },
+      p2: {
+        slug: 'foul-play',
+        name: 'Foul Play',
+        version: '1.0.0',
+        bankSeconds: 145,
+        initMillis: 567,
+        teamPreviewMillis: 890,
+        lastTurnMillis: 25,
+        meanTurnMillis: 25,
+        ram: 519,
+        cpuCores: 0.8,
+        gpuPercent: 33.3,
+      },
+    } as unknown as arena.LiveMatchInput;
+
+    const first = arena.sanitizeLiveMatch(rawInput, false, {
+      privacyState: privacy,
+      random: seededRandom,
+    });
+    expect((first as unknown as Record<string, unknown>).leakedTopField).toBeUndefined();
+    expect((first.p1 as unknown as Record<string, unknown>).leakedSlotField).toBeUndefined();
+    expect(
+      (first.game1Summary as unknown as Record<string, unknown>).leakedG1Field
+    ).toBeUndefined();
+    expect(
+      (first.game1Summary?.p1 as unknown as Record<string, unknown>).leakedSideField
+    ).toBeUndefined();
+    expect(first.p1.initMillis).not.toBe(1234);
+    expect(first.p1.teamPreviewMillis).not.toBe(2345);
+    expect(first.game1Summary?.p1?.initMillis).not.toBe(1234);
+    expect(first.game1Summary?.p1?.teamPreviewMillis).not.toBe(2345);
+    expect(first.game1Summary?.p1?.meanTurnMillis).not.toBe(456);
+    expect(first.game1Summary!.p1!.ram % 16).toBe(0);
+    expect(first.game1Summary?.p1?.cpuCores).toBe(2.5);
+    expect(first.game1Summary!.p1!.gpuPercent! % 5).toBe(0);
+
+    // Turn advances while p2's raw values remain unchanged: p2 and game1Summary must not resample.
+    const second = arena.sanitizeLiveMatch(
+      {...rawInput, heartbeatSeq: 2, turn: 4, activeSlot: 'p1'},
+      false,
+      {privacyState: privacy, random: () => 0.999999}
+    );
+    expect(second.p2.initMillis).toBe(first.p2.initMillis);
+    expect(second.p2.teamPreviewMillis).toBe(first.p2.teamPreviewMillis);
+    expect(second.p2.lastTurnMillis).toBe(first.p2.lastTurnMillis);
+    expect(second.p2.meanTurnMillis).toBe(first.p2.meanTurnMillis);
+    expect(second.p2.gpuPercent).toBe(first.p2.gpuPercent);
+    expect(second.game1Summary).toEqual(first.game1Summary);
+  });
+
   test('preserves timeout boundaries in jitterLiveTurnMillis', () => {
     // Force extreme positive and negative Box-Muller draws.
     const positiveExtreme = () => 1e-9; // cos(2*pi*1e-9) ~= +1 -> +limit

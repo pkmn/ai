@@ -6,6 +6,7 @@ import {
   BroadcastTable,
   LiveBroadcast,
   LiveGameSummary,
+  LiveGameSummarySide,
   LiveMatch,
   LiveMatchInput,
   LiveSlot,
@@ -340,13 +341,16 @@ const LIVE_GPU_STEP_PERCENT = 5;
 
 interface LivePrivacySlotState {
   ramOffset: number;
+  lastRawInitMillis?: number;
+  lastJitteredInitMillis?: number;
+  lastRawTeamPreviewMillis?: number;
+  lastJitteredTeamPreviewMillis?: number;
   lastRawTurnMillis?: number;
   lastJitteredTurnMillis?: number;
   lastRawMeanMillis?: number;
   lastJitteredMeanMillis?: number;
   lastRawGpuPercent?: number;
   lastJitteredGpuPercent?: number;
-  lastTurnKey?: string;
 }
 
 export interface LivePrivacyState {
@@ -356,6 +360,8 @@ export interface LivePrivacyState {
   // Keyed by `${turn}:${slot}` so each committed win% is jittered once and cannot be averaged
   // across subsequent heartbeats of the same game.
   winByTurnSlot: Map<string, number>;
+  // Cached once per match Game 2 so repeated heartbeats never redraw jitter for Game 1's summary.
+  game1Summary?: LiveGameSummary;
 }
 
 function sampleTruncatedNormal(random: () => number, sigma: number, limit: number): number {
@@ -487,13 +493,51 @@ export function createLivePrivacyState(
   };
 }
 
+function projectPublicLiveSlot(slotData: LiveSlot): LiveSlot {
+  return {
+    slug: slotData.slug,
+    name: slotData.name,
+    version: slotData.version,
+    bankSeconds: slotData.bankSeconds,
+    ...(slotData.initMillis !== undefined ? {initMillis: slotData.initMillis} : {}),
+    ...(slotData.teamPreviewMillis !== undefined
+      ? {teamPreviewMillis: slotData.teamPreviewMillis}
+      : {}),
+    lastTurnMillis: slotData.lastTurnMillis,
+    meanTurnMillis: slotData.meanTurnMillis,
+    ram: slotData.ram,
+    ...(slotData.cpuCores !== undefined ? {cpuCores: slotData.cpuCores} : {}),
+    ...(slotData.gpuPercent !== undefined ? {gpuPercent: slotData.gpuPercent} : {}),
+    ...(slotData.team !== undefined ? {team: slotData.team} : {}),
+    ...(slotData.teamAuthor !== undefined ? {teamAuthor: slotData.teamAuthor} : {}),
+    ...(slotData.pokemon !== undefined ? {pokemon: slotData.pokemon} : {}),
+    ...(slotData.info !== undefined ? {info: slotData.info} : {}),
+  };
+}
+
+function projectPublicGame1Side(side: LiveGameSummarySide): LiveGameSummarySide {
+  return {
+    bankSeconds: side.bankSeconds,
+    ...(side.initMillis !== undefined ? {initMillis: side.initMillis} : {}),
+    ...(side.teamPreviewMillis !== undefined ? {teamPreviewMillis: side.teamPreviewMillis} : {}),
+    meanTurnMillis: side.meanTurnMillis,
+    ram: side.ram,
+    ...(side.cpuCores !== undefined ? {cpuCores: side.cpuCores} : {}),
+    ...(side.gpuPercent !== undefined ? {gpuPercent: side.gpuPercent} : {}),
+    ...(side.team !== undefined ? {team: side.team} : {}),
+    ...(side.teamAuthor !== undefined ? {teamAuthor: side.teamAuthor} : {}),
+    ...(side.pokemon !== undefined ? {pokemon: side.pokemon} : {}),
+  };
+}
+
 // Projects raw `@pkmn/sim` party telemetry into anti-scouting `{percent, color}` health pips,
 // redacts `pools` team hashes while ladders are open (keeping only `'P1'`/`'P2'` provenance),
 // and strips spectator log lines on private ladders so private/harvested sets stay hidden.
-// On private ladders (`harvested` and open `pools`), live per-turn telemetry (`lastTurnMillis`,
-// `meanTurnMillis`, `ram`, `cpuCores`, `gpuPercent`) and committed `win%` are also rounded/jittered
-// once per decision to shrink covert exfiltration channels while leaving `random` ladders,
-// closed (`settling`) `pools` ladders, tournaments, and post-game records exact.
+// On private ladders (`harvested` and open `pools`), live per-turn telemetry (`initMillis`,
+// `teamPreviewMillis`, `lastTurnMillis`, `meanTurnMillis`, `ram`, `cpuCores`, `gpuPercent`),
+// `game1Summary`, and committed `win%` are rounded/jittered once per value via explicit field
+// allowlists to shrink covert exfiltration channels while leaving `random` ladders, closed
+// (`settling`) `pools` ladders, tournaments, and post-game records exact.
 export function sanitizeLiveMatch(
   input: LiveMatchInput,
   allowViewer: boolean,
@@ -506,27 +550,27 @@ export function sanitizeLiveMatch(
   } = {}
 ): LiveMatch {
   const {slot, privacyState, random = Math.random, authorsByHash} = opts;
-  const {viewer: rawViewer, game1Summary: rawG1, winHistory: rawWinHistory, ...rest} = input;
-  delete (rest as {system?: unknown}).system;
-  delete (rest as {scheduler?: unknown}).scheduler;
-  const revealTeams = opts.revealTeams ?? (allowViewer && !rest.coarseTelemetry);
+  const rawViewer = input.viewer;
+  const rawG1 = input.game1Summary;
+  const rawWinHistory = input.winHistory;
+  const revealTeams = opts.revealTeams ?? (allowViewer && !input.coarseTelemetry);
   let p1: LiveSlot = sanitizeLiveTeam(
-    {...rest.p1},
+    projectPublicLiveSlot(input.p1),
     revealTeams,
-    rest.p1.name,
-    rest.p2.name,
+    input.p1.name,
+    input.p2.name,
     authorsByHash
   );
   let p2: LiveSlot = sanitizeLiveTeam(
-    {...rest.p2},
+    projectPublicLiveSlot(input.p2),
     revealTeams,
-    rest.p1.name,
-    rest.p2.name,
+    input.p1.name,
+    input.p2.name,
     authorsByHash
   );
   if (p1.pokemon || p2.pokemon) {
     const projected = extractBattlePokemonHealth({
-      format: rest.format,
+      format: input.format,
       p1Pokemon: p1.pokemon,
       p2Pokemon: p2.pokemon,
     });
@@ -536,17 +580,29 @@ export function sanitizeLiveMatch(
 
   let game1Summary: LiveGameSummary | undefined;
   if (rawG1) {
-    const {viewer: g1Viewer, ...g1Rest} = rawG1;
-    let g1P1 = g1Rest.p1
-      ? sanitizeLiveTeam(g1Rest.p1, revealTeams, rest.p1.name, rest.p2.name, authorsByHash)
+    const g1Viewer = rawG1.viewer;
+    let g1P1 = rawG1.p1
+      ? sanitizeLiveTeam(
+        projectPublicGame1Side(rawG1.p1),
+        revealTeams,
+        input.p1.name,
+        input.p2.name,
+        authorsByHash
+      )
       : undefined;
-    let g1P2 = g1Rest.p2
-      ? sanitizeLiveTeam(g1Rest.p2, revealTeams, rest.p1.name, rest.p2.name, authorsByHash)
+    let g1P2 = rawG1.p2
+      ? sanitizeLiveTeam(
+        projectPublicGame1Side(rawG1.p2),
+        revealTeams,
+        input.p1.name,
+        input.p2.name,
+        authorsByHash
+      )
       : undefined;
     if (g1Viewer) {
       const g1Health = extractBattlePokemonHealth({
         lines: g1Viewer.lines ?? [],
-        format: rest.format,
+        format: input.format,
         p1Pokemon: g1Viewer.p1?.pokemon,
         p2Pokemon: g1Viewer.p2?.pokemon,
         finished: true,
@@ -555,7 +611,7 @@ export function sanitizeLiveMatch(
       if (g1P2 && !g1P2.pokemon && g1Health.p2.length > 0) g1P2 = {...g1P2, pokemon: g1Health.p2};
     } else if (g1P1?.pokemon || g1P2?.pokemon) {
       const projected = extractBattlePokemonHealth({
-        format: rest.format,
+        format: input.format,
         p1Pokemon: g1P1?.pokemon,
         p2Pokemon: g1P2?.pokemon,
         finished: true,
@@ -564,7 +620,9 @@ export function sanitizeLiveMatch(
       if (g1P2?.pokemon) g1P2 = {...g1P2, pokemon: projected.p2};
     }
     game1Summary = {
-      ...g1Rest,
+      ...(rawG1.winnerSlot !== undefined ? {winnerSlot: rawG1.winnerSlot} : {}),
+      turns: rawG1.turns,
+      ...(rawG1.endReason !== undefined ? {endReason: rawG1.endReason} : {}),
       ...(g1P1 !== undefined ? {p1: g1P1} : {}),
       ...(g1P2 !== undefined ? {p2: g1P2} : {}),
     };
@@ -575,11 +633,11 @@ export function sanitizeLiveMatch(
     const lines = rawViewer.lines?.slice(-MAX_TABLE_LINES) ?? [];
     const health = extractBattlePokemonHealth({
       lines,
-      format: rest.format,
+      format: input.format,
       p1Pokemon: rawViewer.p1?.pokemon,
       p2Pokemon: rawViewer.p2?.pokemon,
     });
-    const swapped = isViewerSeatSwapped(lines, rest.game, p1.name, p2.name);
+    const swapped = isViewerSeatSwapped(lines, input.game, p1.name, p2.name);
     const matchP1Health = swapped ? health.p2 : health.p1;
     const matchP2Health = swapped ? health.p1 : health.p2;
     if (!p1.pokemon && matchP1Health.length > 0) p1 = {...p1, pokemon: matchP1Health};
@@ -597,7 +655,7 @@ export function sanitizeLiveMatch(
   if (allowViewer) {
     winHistory = rawWinHistory && rawWinHistory.length > 0 ? rawWinHistory : undefined;
   } else {
-    const state = privacyState ?? createLivePrivacyState(rest.matchId, rest.game, random);
+    const state = privacyState ?? createLivePrivacyState(input.matchId, input.game, random);
     winHistory = sanitizeWinHistory(rawWinHistory, state, random);
     let latestP1Win: number | undefined;
     let latestP2Win: number | undefined;
@@ -614,96 +672,183 @@ export function sanitizeLiveMatch(
       latestHistoryWin: number | undefined
     ): LiveSlot => {
       const slotState = state[side];
-      const turnKey = `${rest.phase ?? 'battle'}:${rest.turn}`;
-      // Only resample a slot's timing when its decision counter advances (value changed or turn
-      // advanced while this slot is no longer active) so unchanged slots never leak extra draws.
-      const shouldResampleTurn =
-        slotState.lastJitteredTurnMillis === undefined ||
-        slotState.lastRawTurnMillis !== slotData.lastTurnMillis ||
-        (slotState.lastTurnKey !== turnKey && rest.activeSlot !== side);
+      // Only resample a metric when its raw value actually changes so unchanged slots never leak
+      // extra noise draws across heartbeats or turn transitions.
+      let initMillis: number | undefined;
+      if (slotData.initMillis !== undefined) {
+        if (
+          slotState.lastJitteredInitMillis === undefined ||
+          slotState.lastRawInitMillis !== slotData.initMillis
+        ) {
+          initMillis = jitterLiveTurnMillis(slotData.initMillis, 0, random);
+          slotState.lastRawInitMillis = slotData.initMillis;
+          slotState.lastJitteredInitMillis = initMillis;
+        } else {
+          initMillis = slotState.lastJitteredInitMillis;
+        }
+      }
+
+      let teamPreviewMillis: number | undefined;
+      if (slotData.teamPreviewMillis !== undefined) {
+        if (
+          slotState.lastJitteredTeamPreviewMillis === undefined ||
+          slotState.lastRawTeamPreviewMillis !== slotData.teamPreviewMillis
+        ) {
+          teamPreviewMillis = jitterLiveTurnMillis(
+            slotData.teamPreviewMillis,
+            input.turnBudgetSeconds,
+            random
+          );
+          slotState.lastRawTeamPreviewMillis = slotData.teamPreviewMillis;
+          slotState.lastJitteredTeamPreviewMillis = teamPreviewMillis;
+        } else {
+          teamPreviewMillis = slotState.lastJitteredTeamPreviewMillis;
+        }
+      }
+
       let lastTurnMillis: number;
-      if (shouldResampleTurn) {
+      if (
+        slotState.lastJitteredTurnMillis === undefined ||
+        slotState.lastRawTurnMillis !== slotData.lastTurnMillis
+      ) {
         lastTurnMillis = jitterLiveTurnMillis(
           slotData.lastTurnMillis,
-          rest.turnBudgetSeconds,
+          input.turnBudgetSeconds,
           random
         );
         slotState.lastRawTurnMillis = slotData.lastTurnMillis;
         slotState.lastJitteredTurnMillis = lastTurnMillis;
       } else {
-        lastTurnMillis = slotState.lastJitteredTurnMillis!;
+        lastTurnMillis = slotState.lastJitteredTurnMillis;
       }
 
-      const shouldResampleMean =
-        slotState.lastJitteredMeanMillis === undefined ||
-        slotState.lastRawMeanMillis !== slotData.meanTurnMillis ||
-        (slotState.lastTurnKey !== turnKey && rest.activeSlot !== side);
       let meanTurnMillis: number;
-      if (shouldResampleMean) {
+      if (
+        slotState.lastJitteredMeanMillis === undefined ||
+        slotState.lastRawMeanMillis !== slotData.meanTurnMillis
+      ) {
         meanTurnMillis = jitterLiveTurnMillis(
           slotData.meanTurnMillis,
-          rest.turnBudgetSeconds,
+          input.turnBudgetSeconds,
           random
         );
         slotState.lastRawMeanMillis = slotData.meanTurnMillis;
         slotState.lastJitteredMeanMillis = meanTurnMillis;
       } else {
-        meanTurnMillis = slotState.lastJitteredMeanMillis!;
+        meanTurnMillis = slotState.lastJitteredMeanMillis;
       }
-      const shouldResampleGpu =
-        slotData.gpuPercent !== undefined && (
-          slotState.lastJitteredGpuPercent === undefined ||
-          slotState.lastRawGpuPercent !== slotData.gpuPercent ||
-          (slotState.lastTurnKey !== turnKey && rest.activeSlot !== side)
-        );
+
       let gpuPercent: number | undefined;
-      if (slotData.gpuPercent === undefined) {
-        gpuPercent = undefined;
-      } else if (shouldResampleGpu) {
-        gpuPercent = jitterLiveGpuPercent(slotData.gpuPercent, random);
-        slotState.lastRawGpuPercent = slotData.gpuPercent;
-        slotState.lastJitteredGpuPercent = gpuPercent;
-      } else {
-        gpuPercent = slotState.lastJitteredGpuPercent;
+      if (slotData.gpuPercent !== undefined) {
+        if (
+          slotState.lastJitteredGpuPercent === undefined ||
+          slotState.lastRawGpuPercent !== slotData.gpuPercent
+        ) {
+          gpuPercent = jitterLiveGpuPercent(slotData.gpuPercent, random);
+          slotState.lastRawGpuPercent = slotData.gpuPercent;
+          slotState.lastJitteredGpuPercent = gpuPercent;
+        } else {
+          gpuPercent = slotState.lastJitteredGpuPercent;
+        }
       }
-      slotState.lastTurnKey = turnKey;
 
       const ram = quantizeLivePeakRam(slotData.ram, slotState.ramOffset);
       const cpuCores = roundLiveCpuCores(slotData.cpuCores);
       const win = latestHistoryWin ?? (
         slotData.info?.win !== undefined
-          ? getOrJitterWin(state.winByTurnSlot, rest.turn, side, slotData.info.win, random)
+          ? getOrJitterWin(state.winByTurnSlot, input.turn, side, slotData.info.win, random)
           : undefined
       );
-      const next: LiveSlot = {
-        ...slotData,
+      return {
+        slug: slotData.slug,
+        name: slotData.name,
+        version: slotData.version,
+        bankSeconds: slotData.bankSeconds,
+        ...(initMillis !== undefined ? {initMillis} : {}),
+        ...(teamPreviewMillis !== undefined ? {teamPreviewMillis} : {}),
         lastTurnMillis,
         meanTurnMillis,
         ram,
         ...(cpuCores !== undefined ? {cpuCores} : {}),
         ...(gpuPercent !== undefined ? {gpuPercent} : {}),
+        ...(slotData.team !== undefined ? {team: slotData.team} : {}),
+        ...(slotData.teamAuthor !== undefined ? {teamAuthor: slotData.teamAuthor} : {}),
+        ...(slotData.pokemon !== undefined ? {pokemon: slotData.pokemon} : {}),
+        ...(win !== undefined ? {info: {win}} : {}),
       };
-      if (win !== undefined) {
-        next.info = {win};
-      } else {
-        delete next.info;
-      }
-      return next;
+    };
+
+    const sanitizeGame1Side = (
+      side: 'p1' | 'p2',
+      rawSide: LiveGameSummarySide
+    ): LiveGameSummarySide => {
+      const initMillis = rawSide.initMillis !== undefined
+        ? jitterLiveTurnMillis(rawSide.initMillis, 0, random)
+        : undefined;
+      const teamPreviewMillis = rawSide.teamPreviewMillis !== undefined
+        ? jitterLiveTurnMillis(rawSide.teamPreviewMillis, input.turnBudgetSeconds, random)
+        : undefined;
+      const meanTurnMillis = jitterLiveTurnMillis(
+        rawSide.meanTurnMillis,
+        input.turnBudgetSeconds,
+        random
+      );
+      const ram = quantizeLivePeakRam(rawSide.ram, state[side].ramOffset);
+      const cpuCores = roundLiveCpuCores(rawSide.cpuCores);
+      const gpuPercent = jitterLiveGpuPercent(rawSide.gpuPercent, random);
+      return {
+        bankSeconds: rawSide.bankSeconds,
+        ...(initMillis !== undefined ? {initMillis} : {}),
+        ...(teamPreviewMillis !== undefined ? {teamPreviewMillis} : {}),
+        meanTurnMillis,
+        ram,
+        ...(cpuCores !== undefined ? {cpuCores} : {}),
+        ...(gpuPercent !== undefined ? {gpuPercent} : {}),
+        ...(rawSide.team !== undefined ? {team: rawSide.team} : {}),
+        ...(rawSide.teamAuthor !== undefined ? {teamAuthor: rawSide.teamAuthor} : {}),
+        ...(rawSide.pokemon !== undefined ? {pokemon: rawSide.pokemon} : {}),
+      };
     };
 
     p1 = sanitizeSlotTelemetry('p1', p1, latestP1Win);
     p2 = sanitizeSlotTelemetry('p2', p2, latestP2Win);
+    if (game1Summary) {
+      if (!state.game1Summary) {
+        state.game1Summary = {
+          ...(game1Summary.winnerSlot !== undefined
+            ? {winnerSlot: game1Summary.winnerSlot}
+            : {}),
+          turns: game1Summary.turns,
+          ...(game1Summary.endReason !== undefined ? {endReason: game1Summary.endReason} : {}),
+          ...(game1Summary.p1 !== undefined ? {p1: sanitizeGame1Side('p1', game1Summary.p1)} : {}),
+          ...(game1Summary.p2 !== undefined ? {p2: sanitizeGame1Side('p2', game1Summary.p2)} : {}),
+        };
+      }
+      game1Summary = state.game1Summary;
+    }
   }
 
   return {
-    ...rest,
-    slot: slot ?? rest.slot,
-    ...(!allowViewer || rest.coarseTelemetry ? {coarseTelemetry: true} : {}),
+    heartbeatSeq: input.heartbeatSeq,
+    matchId: input.matchId,
+    ladderId: input.ladderId,
+    ...(slot ?? input.slot ? {slot: slot ?? input.slot} : {}),
+    format: input.format,
+    game: input.game,
+    ...(input.phase !== undefined ? {phase: input.phase} : {}),
+    turn: input.turn,
+    ...(input.activeSlot !== undefined ? {activeSlot: input.activeSlot} : {}),
+    ...(input.startedAt !== undefined ? {startedAt: input.startedAt} : {}),
+    turnStartedAt: input.turnStartedAt,
+    turnBudgetSeconds: input.turnBudgetSeconds,
+    incrementSeconds: input.incrementSeconds,
+    ...(!allowViewer || input.coarseTelemetry ? {coarseTelemetry: true} : {}),
     ...(game1Summary !== undefined ? {game1Summary} : {}),
     p1,
     p2,
     ...(viewer !== undefined ? {viewer} : {}),
     ...(winHistory !== undefined ? {winHistory} : {}),
+    ...(input.pick !== undefined ? {pick: input.pick} : {}),
   };
 }
 
