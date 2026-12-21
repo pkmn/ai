@@ -904,12 +904,6 @@ export function formatTournamentEventDescription(
   return lines.join('\n').slice(0, MAX_EVENT_DESCRIPTION_LEN);
 }
 
-function parseIsoSeconds(iso?: string | null): number | undefined {
-  if (!iso) return undefined;
-  const millis = Date.parse(iso);
-  return Number.isFinite(millis) ? Math.floor(millis / 1000) : undefined;
-}
-
 // Reconciles Discord Guild Scheduled Events (`entity_type = 3`, External) with SQLite
 // `tournaments`. Events are matched idempotently by canonical `entity_metadata.location` URL so no
 // extra DB state is required, non-tournament server events are untouched, and steady-state 60s
@@ -1007,8 +1001,8 @@ export async function syncTournamentEvents(
       continue;
     }
 
-    const existingStart = parseIsoSeconds(existing.scheduled_start_time);
-    const existingEnd = parseIsoSeconds(existing.scheduled_end_time);
+    const existingStart = util.parseIsoEpochSeconds(existing.scheduled_start_time);
+    const existingEnd = util.parseIsoEpochSeconds(existing.scheduled_end_time);
     const patch: Record<string, unknown> = {};
 
     if (tournament.status === 'scheduled') {

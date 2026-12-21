@@ -239,6 +239,19 @@ function solveCholesky(
   }
 }
 
+export function solveSPDLinearSystem(
+  A: Float64Array,
+  b: Float64Array,
+  n: number
+): Float64Array {
+  const L = new Float64Array(n * n);
+  const scratch = new Float64Array(n);
+  const out = new Float64Array(n);
+  choleskyDecompose(A, n, L);
+  solveCholesky(L, b, n, out, scratch);
+  return out;
+}
+
 function invertSPDMatrix(A: Float64Array, M: number): Float64Array {
   const L = new Float64Array(M * M);
   choleskyDecompose(A, M, L);

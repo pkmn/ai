@@ -285,10 +285,6 @@ function outcomeScore(o: ratings.GameOutcome): number {
   return o === 'W' ? 1 : o === 'T' ? 0.5 : 0;
 }
 
-function eloExpected(aElo: number, bElo: number): number {
-  return 1 / (1 + Math.pow(10, (bElo - aElo) / 400));
-}
-
 function gameBrier(
   history: readonly db.WinHistoryPoint[] | undefined,
   side: 'p1' | 'p2',
@@ -412,26 +408,7 @@ function solvePairedBrierDeltas(graph: PairedBrierGraph): Map<number, number> {
       b[i] = rhs;
     }
 
-    const L = new Float64Array(k * k);
-    for (let i = 0; i < k; i++) {
-      for (let j = 0; j <= i; j++) {
-        let sum = A[i * k + j];
-        for (let m = 0; m < j; m++) sum -= L[i * k + m] * L[j * k + m];
-        L[i * k + j] = i === j ? Math.sqrt(Math.max(sum, 1e-12)) : sum / L[j * k + j];
-      }
-    }
-    const y = new Float64Array(k);
-    for (let i = 0; i < k; i++) {
-      let sum = b[i];
-      for (let m = 0; m < i; m++) sum -= L[i * k + m] * y[m];
-      y[i] = sum / L[i * k + i];
-    }
-    const x = new Float64Array(k);
-    for (let i = k - 1; i >= 0; i--) {
-      let sum = y[i];
-      for (let m = i + 1; m < k; m++) sum -= L[m * k + i] * x[m];
-      x[i] = sum / L[i * k + i];
-    }
+    const x = ratings.solveSPDLinearSystem(A, b, k);
     for (let i = 0; i < k; i++) result.set(nodes[i], x[i]);
   }
   return result;
@@ -1148,7 +1125,7 @@ export function computePoolsAnalytics(opts: {
 
       const isNeutral = g1PilotAgentId !== authorId && g1OppAgentId !== authorId;
       const isAuthorCivilWar = g1PilotAgentId === authorId && g1OppAgentId === authorId;
-      const g1Exp = eloExpected(g1PilotElo, g1OppElo);
+      const g1Exp = ratings.expectedMatchScore((g1PilotElo - g1OppElo) / ratings.ELO_SCALE);
       const g2Exp = 1 - g1Exp;
       if (isNeutral) {
         pool.neutralGames += 2;
@@ -2172,6 +2149,87 @@ function mergeClassifiedVersion(
   }
 }
 
+interface SeasonSlotInput {
+  ladder: db.LadderRow;
+  entries: readonly db.LeaderboardEntryView[];
+  entryMap: Map<number, db.LeaderboardEntryView>;
+  classifiedByVersion: Map<number, arena.ClassifiedLadderEntry>;
+  pairs: readonly db.PairAggregateRow[];
+}
+
+function aggregateSlotSeasons(opts: {
+  db: db.Database;
+  primaryLadder: db.LadderRow;
+  seasons: readonly SeasonSlotInput[];
+  matches: readonly db.MatchMetricRow[];
+  wallSeconds: number;
+  resolveHref?: AgentHrefResolver;
+  ladderResolveHref?: AgentHrefResolver;
+  nowSeconds: number;
+}): {
+  agents: AgentComputeRow[];
+  records: statsUi.AgentRecordRow[];
+  highlights: statsUi.MatchRecordHighlight[];
+} {
+  const {
+    db: database,
+    primaryLadder,
+    seasons,
+    matches,
+    wallSeconds,
+    resolveHref,
+    ladderResolveHref,
+    nowSeconds,
+  } = opts;
+  const slotEntries = new Map<number, db.LeaderboardEntryView>();
+  const slotClassified = new Map<number, arena.ClassifiedLadderEntry>();
+  const slotPairsByLadder = new Map<string, db.PairAggregateRow[]>();
+  const slotEntriesByLadder = new Map<string, Map<number, db.LeaderboardEntryView>>();
+  const slotLadderById = new Map<string, db.LadderRow>();
+  const perSeasonRecords: Array<{ladder: db.LadderRow; rows: statsUi.AgentRecordRow[]}> = [];
+
+  for (const season of seasons) {
+    slotPairsByLadder.set(season.ladder.id, [...season.pairs]);
+    slotEntriesByLadder.set(season.ladder.id, season.entryMap);
+    slotLadderById.set(season.ladder.id, season.ladder);
+    for (const cls of season.classifiedByVersion.values()) {
+      mergeClassifiedVersion(slotEntries, slotClassified, cls);
+    }
+    perSeasonRecords.push({
+      ladder: season.ladder,
+      rows: computeLadderAgentRecords({
+        ladder: season.ladder,
+        entries: season.entries,
+        familyStatsMap: database.getAgentLadderStatsMap(season.ladder.id),
+        classifiedByVersion: season.classifiedByVersion,
+        resolveHref,
+        nowSeconds,
+      }),
+    });
+  }
+
+  return {
+    agents: aggregateAgents(
+      matches,
+      slotEntries,
+      ladderResolveHref,
+      wallSeconds,
+      undefined,
+      slotClassified
+    ),
+    records: perSeasonRecords.length === 1
+      ? perSeasonRecords[0].rows
+      : mergeSlotAgentRecords({perSeason: perSeasonRecords, primaryLadder, resolveHref}),
+    highlights: computeMatchRecords({
+      matches,
+      pairsByLadder: slotPairsByLadder,
+      entriesByLadder: slotEntriesByLadder,
+      ladderById: slotLadderById,
+      resolveHref,
+    }),
+  };
+}
+
 export function computeArena(opts: {
   db: db.Database;
   resolveHref?: AgentHrefResolver;
@@ -2338,51 +2396,26 @@ export function computeArena(opts: {
       ? (slug: string, name: string, _ladder?: db.LadderRow, version?: string) =>
         resolveHref(slug, name, l, version)
       : undefined;
-    const slotEntries = new Map<number, db.LeaderboardEntryView>();
-    const slotClassified = new Map<number, arena.ClassifiedLadderEntry>();
-    const slotPairsByLadder = new Map<string, db.PairAggregateRow[]>();
-    const slotEntriesByLadder = new Map<string, Map<number, db.LeaderboardEntryView>>();
-    const slotLadderById = new Map<string, db.LadderRow>();
-    const perSeasonRecords: Array<{ladder: db.LadderRow; rows: statsUi.AgentRecordRow[]}> = [];
-    for (const season of g.ladders) {
-      slotPairsByLadder.set(season.id, pairsByLadder.get(season.id) ?? []);
-      slotEntriesByLadder.set(season.id, entriesByLadder.get(season.id) ?? new Map());
-      slotLadderById.set(season.id, season);
-      for (const cls of (classifiedByLadder.get(season.id)?.values() ?? [])) {
-        mergeClassifiedVersion(slotEntries, slotClassified, cls);
-      }
-      perSeasonRecords.push({
+    const slotAgg = aggregateSlotSeasons({
+      db: database,
+      primaryLadder: l,
+      seasons: g.ladders.map(season => ({
         ladder: season,
-        rows: computeLadderAgentRecords({
-          ladder: season,
-          entries: entriesListByLadder.get(season.id) ?? [],
-          familyStatsMap: database.getAgentLadderStatsMap(season.id),
-          classifiedByVersion: classifiedByLadder.get(season.id) ?? new Map(),
-          resolveHref,
-          nowSeconds,
-        }),
-      });
-    }
-    agentsByScope[g.slot] = aggregateAgents(
-      slotMatches,
-      slotEntries,
-      ladderResolveHref,
-      slotWall,
-      undefined,
-      slotClassified
-    ).filter(r => r.active);
-    const slotRecords = perSeasonRecords.length === 1
-      ? perSeasonRecords[0].rows
-      : mergeSlotAgentRecords({perSeason: perSeasonRecords, primaryLadder: l, resolveHref});
-    perLadderRecords.push({ladder: l, rows: slotRecords});
-    recordsByScope[g.slot] = slotRecords.filter(r => r.active);
-    highlightsByScope[g.slot] = computeMatchRecords({
+        entries: entriesListByLadder.get(season.id) ?? [],
+        entryMap: entriesByLadder.get(season.id) ?? new Map(),
+        classifiedByVersion: classifiedByLadder.get(season.id) ?? new Map(),
+        pairs: pairsByLadder.get(season.id) ?? [],
+      })),
       matches: slotMatches,
-      pairsByLadder: slotPairsByLadder,
-      entriesByLadder: slotEntriesByLadder,
-      ladderById: slotLadderById,
+      wallSeconds: slotWall,
       resolveHref,
+      ladderResolveHref,
+      nowSeconds,
     });
+    agentsByScope[g.slot] = slotAgg.agents.filter(r => r.active);
+    perLadderRecords.push({ladder: l, rows: slotAgg.records});
+    recordsByScope[g.slot] = slotAgg.records.filter(r => r.active);
+    highlightsByScope[g.slot] = slotAgg.highlights;
   }
   recordsByScope.all = aggregateArenaAgentRecords(perLadderRecords, resolveHref);
 
@@ -2463,100 +2496,37 @@ export function computeLadder(opts: {
     : undefined;
   const pairs = opts.pairs ?? database.getPairAggregatesForLadder(ladder.id);
   const multiSeasonSlot = slotLadders && slotLadders.length > 1 ? slotLadders : undefined;
-
-  let summary: LadderSummary;
-  let agents: AgentComputeRow[];
-  let records: statsUi.AgentRecordRow[];
-  let highlights: statsUi.MatchRecordHighlight[];
-  if (multiSeasonSlot) {
-    const perSeasonRecords: Array<{ladder: db.LadderRow; rows: statsUi.AgentRecordRow[]}> = [];
-    const slotMatches = database.getMatchMetrics({
-      ladderIds: multiSeasonSlot.map(s => s.id),
-    });
-    const slotPairsByLadder = new Map<string, db.PairAggregateRow[]>();
-    const slotEntriesByLadder = new Map<string, Map<number, db.LeaderboardEntryView>>();
-    const slotLadderById = new Map<string, db.LadderRow>();
-    const slotEntryMap = new Map<number, db.LeaderboardEntryView>();
-    const slotClassifiedByVersion = new Map<number, arena.ClassifiedLadderEntry>();
-    for (const season of multiSeasonSlot) {
-      const sEntries = season.id === ladder.id
-        ? entries
-        : database.getLeaderboardEntries(season.id);
-      const sPairs = season.id === ladder.id
-        ? pairs
-        : database.getPairAggregatesForLadder(season.id);
-      const sEntryMap = season.id === ladder.id
-        ? entryMap
-        : new Map(sEntries.map(e => [e.versionId, e]));
-      const sClsList = arena.classifyLadderEntries(sEntries, season.status);
-      const sClsMap = season.id === ladder.id
-        ? classifiedByVersion
-        : new Map(sClsList.map(c => [c.entry.versionId, c]));
-      slotPairsByLadder.set(season.id, [...sPairs]);
-      slotEntriesByLadder.set(season.id, sEntryMap);
-      slotLadderById.set(season.id, season);
-      for (const cls of sClsList) {
-        mergeClassifiedVersion(slotEntryMap, slotClassifiedByVersion, cls);
+  const scopeMatches = multiSeasonSlot
+    ? database.getMatchMetrics({ladderIds: multiSeasonSlot.map(s => s.id)})
+    : matches;
+  const summary = summarizeLadderMatches(ladder, scopeMatches, totalArenaWall, nowSeconds);
+  const seasons: SeasonSlotInput[] = multiSeasonSlot
+    ? multiSeasonSlot.map(season => {
+      if (season.id === ladder.id) {
+        return {ladder: season, entries, entryMap, classifiedByVersion, pairs};
       }
-      perSeasonRecords.push({
+      const sEntries = database.getLeaderboardEntries(season.id);
+      return {
         ladder: season,
-        rows: computeLadderAgentRecords({
-          ladder: season,
-          entries: sEntries,
-          familyStatsMap: database.getAgentLadderStatsMap(season.id),
-          classifiedByVersion: sClsMap,
-          resolveHref,
-          nowSeconds,
-        }),
-      });
-    }
-    summary = summarizeLadderMatches(ladder, slotMatches, totalArenaWall, nowSeconds);
-    agents = aggregateAgents(
-      slotMatches,
-      slotEntryMap,
-      ladderResolveHref,
-      summary.wallSeconds,
-      undefined,
-      slotClassifiedByVersion
-    );
-    records = mergeSlotAgentRecords({
-      perSeason: perSeasonRecords,
-      primaryLadder: ladder,
-      resolveHref,
-    });
-    highlights = computeMatchRecords({
-      matches: slotMatches,
-      pairsByLadder: slotPairsByLadder,
-      entriesByLadder: slotEntriesByLadder,
-      ladderById: slotLadderById,
-      resolveHref,
-    });
-  } else {
-    summary = summarizeLadderMatches(ladder, matches, totalArenaWall, nowSeconds);
-    agents = aggregateAgents(
-      matches,
-      entryMap,
-      ladderResolveHref,
-      summary.wallSeconds,
-      undefined,
-      classifiedByVersion
-    );
-    records = computeLadderAgentRecords({
-      ladder,
-      entries,
-      familyStatsMap: database.getAgentLadderStatsMap(ladder.id),
-      classifiedByVersion,
-      resolveHref,
-      nowSeconds,
-    });
-    highlights = computeMatchRecords({
-      matches,
-      pairsByLadder: new Map([[ladder.id, pairs]]),
-      entriesByLadder: new Map([[ladder.id, entryMap]]),
-      ladderById: new Map([[ladder.id, ladder]]),
-      resolveHref,
-    });
-  }
+        entries: sEntries,
+        entryMap: new Map(sEntries.map(e => [e.versionId, e])),
+        classifiedByVersion: new Map(
+          arena.classifyLadderEntries(sEntries, season.status).map(c => [c.entry.versionId, c])
+        ),
+        pairs: database.getPairAggregatesForLadder(season.id),
+      };
+    })
+    : [{ladder, entries, entryMap, classifiedByVersion, pairs}];
+  const {agents, records, highlights} = aggregateSlotSeasons({
+    db: database,
+    primaryLadder: ladder,
+    seasons,
+    matches: scopeMatches,
+    wallSeconds: summary.wallSeconds,
+    resolveHref,
+    ladderResolveHref,
+    nowSeconds,
+  });
 
   const pools = ladder.team === 'pools'
     ? computePoolsAnalytics({

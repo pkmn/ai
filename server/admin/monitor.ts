@@ -34,12 +34,6 @@ export interface RegistrationMonitorOptions {
   now?: () => number;
 }
 
-function parseIsoEpochSeconds(raw: unknown): number | undefined {
-  if (typeof raw !== 'string' || !raw.trim()) return undefined;
-  const millis = Date.parse(raw);
-  return Number.isFinite(millis) ? Math.floor(millis / 1000) : undefined;
-}
-
 export function parseRegistrationIssues(
   raw: unknown,
   repo = REGISTRATION_REPO
@@ -54,8 +48,8 @@ export function parseRegistrationIssues(
     if (item.pull_request !== undefined && item.pull_request !== null) continue;
     const num = item.number;
     const title = typeof item.title === 'string' ? item.title.trim() : '';
-    const createdAt = parseIsoEpochSeconds(item.created_at);
-    const updatedAt = parseIsoEpochSeconds(item.updated_at) ?? createdAt;
+    const createdAt = util.parseIsoEpochSeconds(item.created_at);
+    const updatedAt = util.parseIsoEpochSeconds(item.updated_at) ?? createdAt;
     if (
       typeof num !== 'number' ||
       !Number.isSafeInteger(num) ||

@@ -4,6 +4,7 @@ import sharp from 'sharp';
 
 import {ALL_SLOTS, AVATARS_DIR, isEntryRanked} from '../db';
 import type * as db from '../db';
+import {SLOT_LABELS} from '../db/ladders';
 import * as util from '../static/util';
 
 import * as ui from './ui';
@@ -56,13 +57,7 @@ export const CACHE_CONTROL = 'public, max-age=300, stale-while-revalidate=60';
 export const SVG_CSP =
   "default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox";
 
-export const SLOT_LABELS: Record<db.LadderSlot, string> = {
-  rby: 'RBY',
-  adv: 'ADV',
-  sv: 'SV',
-  rand: 'RAND',
-  vgc: 'VGC',
-};
+export {SLOT_LABELS};
 
 const LOGO_MAX_H = 22;
 const LOGO_MAX_W = 82;

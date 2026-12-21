@@ -1,8 +1,7 @@
 import * as fs from 'fs';
-import * as path from 'path';
 
 import * as util from '../../static/util';
-import {VPS_BACKUP_DIR, VPS_BACKUP_FILE_RE} from '../system';
+import {VPS_BACKUP_DIR, VPS_BACKUP_FILE_RE, scanLatestBackup} from '../system';
 
 import {Config, notifyStaffAlert, resolveStaffAlert} from './client';
 
@@ -40,10 +39,6 @@ function statDiskDefault(dir: string): DiskStat | undefined {
   } catch {
     return undefined;
   }
-}
-
-function formatUtcTimestamp(epochSeconds: number): string {
-  return new Date(epochSeconds * 1000).toISOString().slice(0, 19).replace('T', ' ');
 }
 
 function formatGiB(bytes: number): string {
@@ -98,16 +93,7 @@ export async function checkSystemHealth(
     (fs.existsSync(VPS_BACKUP_DIR) ? VPS_BACKUP_DIR : undefined);
   const maxBackupAge = opts.maxBackupAgeSeconds ?? BACKUP_MAX_AGE_SECONDS;
   if (backupDir && fs.existsSync(backupDir)) {
-    let newestMtimeSec: number | undefined;
-    try {
-      for (const name of fs.readdirSync(backupDir)) {
-        if (!VPS_BACKUP_FILE_RE.test(name)) continue;
-        const mtimeSec = Math.floor(fs.statSync(path.join(backupDir, name)).mtimeMs / 1000);
-        if (newestMtimeSec === undefined || mtimeSec > newestMtimeSec) {
-          newestMtimeSec = mtimeSec;
-        }
-      }
-    } catch {}
+    const {lastBackupAt: newestMtimeSec} = scanLatestBackup(backupDir, VPS_BACKUP_FILE_RE);
 
     if (newestMtimeSec !== undefined) {
       const ageSec = Math.max(0, now - newestMtimeSec);
@@ -161,7 +147,7 @@ export async function checkSystemHealth(
           {
             key: 'arena-offline',
             message:
-              `Arena has not checked in since \`${formatUtcTimestamp(lastContact)} UTC\` ` +
+              `Arena has not checked in since \`${util.formatUtcTimestamp(lastContact)}\` ` +
               `(${mins}m ago).`,
           },
           state,

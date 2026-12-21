@@ -83,6 +83,12 @@ export function safeJson(value: unknown): string {
   return JSON.stringify(value).replace(/</g, '\\u003c').replace(/-->/g, '--\\u003e');
 }
 
+export function parseIsoEpochSeconds(value: unknown): number | undefined {
+  if (typeof value !== 'string' || !value.trim()) return undefined;
+  const millis = Date.parse(value);
+  return Number.isFinite(millis) ? Math.floor(millis / 1000) : undefined;
+}
+
 // Matches `pkmn/teams` content-addressed filenames (`[0-9a-f]{12}`, 48-bit SHA-256 prefix over the
 // canonical packed team string).
 export const TEAM_HASH_LEN = 12;

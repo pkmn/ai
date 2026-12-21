@@ -5,6 +5,7 @@ import polka from 'polka';
 
 import {ALL_SLOTS, isEntryRanked, parseCooldownRefundTarget} from '../db';
 import type * as db from '../db';
+import {SLOT_LABELS} from '../db/ladders';
 import {header, injectLiveBanner, renderErrorPage, renderer} from '../static/build';
 import {
   buildChipTitle,
@@ -124,13 +125,6 @@ const FAULT_RATE_CRIT_PCT = 15;
 const RATE_LIMIT_WARN_COUNT = 10;
 const SWAP_WARN_BYTES = 1024 ** 3;
 const REPO_COMMIT_URL = 'https://github.com/pkmn/ai/commit/';
-const SLOT_LABELS: Record<db.LadderSlot, string> = {
-  rby: 'RBY',
-  adv: 'ADV',
-  sv: 'SV',
-  rand: 'RAND',
-  vgc: 'VGC',
-};
 
 const STYLE =
   `${render.AI_PANEL_STYLE}\n${render.LIVE_PANEL_STYLE}\n` +
