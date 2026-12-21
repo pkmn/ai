@@ -388,7 +388,14 @@ static int slot_launcher_alive(const char *slot) {
   int found = read_state_u64(dir_fd, file_name, &raw_pid);
   close(dir_fd);
   if (!found || raw_pid == 0 || raw_pid > (unsigned long long)INT32_MAX) return 0;
-  return kill((pid_t)raw_pid, 0) == 0;
+  pid_t launcher_pid = (pid_t)raw_pid;
+  if (kill(launcher_pid, 0) != 0) return 0;
+  char path[PROC_PIDPATHINFO_MAXSIZE];
+  int path_len = proc_pidpath(launcher_pid, path, (uint32_t)sizeof(path));
+  if (path_len <= 0) return 0;
+  if ((size_t)path_len >= sizeof(path)) path_len = (int)sizeof(path) - 1;
+  path[path_len] = '\0';
+  return strcmp(path, "/opt/arena/bin/limit") == 0;
 }
 
 static void write_peak_ram(const char *slot, uint64_t peak_bytes) {
@@ -470,7 +477,7 @@ static int list_non_xpc_uid_procs(
   if (!procs) return -1;
 
   size_t count = buf_size / sizeof(struct kinfo_proc);
-  slot_proc_entry *entries = count > 0 ? malloc(count * sizeof(slot_proc_entry)) : NULL;
+  slot_proc_entry *entries = count > 0 ? calloc(count, sizeof(slot_proc_entry)) : NULL;
   if (count > 0 && !entries) {
     free(procs);
     return -1;
@@ -557,9 +564,16 @@ static int pause_uid_slot(const char *slot, uid_t target_uid) {
       }
     }
     if (all_stopped) {
-      int same = prev_entries != NULL &&
-                 prev_count == count &&
-                 memcmp(prev_entries, entries, count * sizeof(slot_proc_entry)) == 0;
+      int same = prev_entries != NULL && prev_count == count;
+      if (same) {
+        for (size_t j = 0; j < count; j++) {
+          if (prev_entries[j].pid != entries[j].pid ||
+              prev_entries[j].state != entries[j].state) {
+            same = 0;
+            break;
+          }
+        }
+      }
       free(prev_entries);
       prev_entries = entries;
       prev_count = count;
