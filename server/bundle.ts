@@ -15,6 +15,7 @@ export interface ClientAssetManifest {
 }
 
 const INLINE_ENTRIES = new Set(['client-early-theme', 'client-chrome']);
+const ASSET_RETAIN_MILLIS = 14 * 86_400 * 1000;
 const BUNDLES = new Map<string, string>();
 const manifestCache = new Map<string, {mtimeMs: number; manifest: ClientAssetManifest}>();
 
@@ -62,7 +63,10 @@ export function bundleClient(entryName: string): string {
   return bundled;
 }
 
-export function buildClientAssets(publicDir = util.root('public')): ClientAssetManifest {
+export function buildClientAssets(
+  publicDir = util.root('public'),
+  nowMillis = Date.now()
+): ClientAssetManifest {
   const uiDir = util.root('static', 'ui');
   const assetsDir = path.join(publicDir, 'assets');
   fs.mkdirSync(assetsDir, {recursive: true});
@@ -76,6 +80,7 @@ export function buildClientAssets(publicDir = util.root('public')): ClientAssetM
   const keepFiles = new Set<string>(['manifest.json']);
   let earlyTheme = '';
   let chrome = '';
+  const nowDate = new Date(nowMillis);
 
   for (const entry of entries) {
     const code = compileClientEntry(entry);
@@ -93,15 +98,23 @@ export function buildClientAssets(publicDir = util.root('public')): ClientAssetM
     const filePath = path.join(assetsDir, fileName);
     if (!fs.existsSync(filePath)) {
       util.writeFileAtomic(filePath, code);
+    } else {
+      fs.utimesSync(filePath, nowDate, nowDate);
     }
     keepFiles.add(fileName);
     files[entry] = `/assets/${fileName}`;
   }
 
+  const cutoffMillis = nowMillis - ASSET_RETAIN_MILLIS;
   for (const existing of fs.readdirSync(assetsDir)) {
-    if (!keepFiles.has(existing)) {
-      fs.rmSync(path.join(assetsDir, existing), {force: true});
+    if (keepFiles.has(existing)) continue;
+    const fullPath = path.join(assetsDir, existing);
+    if (/^client-[a-z0-9-]+\.[0-9a-f]{8}\.js$/.test(existing)) {
+      try {
+        if (fs.statSync(fullPath).mtimeMs >= cutoffMillis) continue;
+      } catch {}
     }
+    fs.rmSync(fullPath, {force: true});
   }
 
   const manifest: ClientAssetManifest = {

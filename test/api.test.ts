@@ -5317,6 +5317,10 @@ describe('createServerApp production HTTP hardening', () => {
     expect(genericIdx).toBeGreaterThan(hashedIdx);
     const hashedBlock = conf.slice(hashedIdx, conf.indexOf('}', hashedIdx) + 1);
     expect(hashedBlock).toContain('Cache-Control "public, max-age=31536000, immutable"');
+    const manifestIdx = conf.indexOf('location = /assets/manifest.json {');
+    expect(manifestIdx).toBeGreaterThan(0);
+    const manifestBlock = conf.slice(manifestIdx, conf.indexOf('}', manifestIdx) + 1);
+    expect(manifestBlock).toContain('return 404;');
   });
 
   test('nginx serves project logos statically inside ^~ /projects/ with immutable cache', () => {

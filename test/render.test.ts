@@ -13,7 +13,7 @@ import type * as db from '../db';
 import * as arena from '../server/arena';
 import * as auth from '../server/auth';
 import * as badges from '../server/badges';
-import {bundleClient, escapeInlineScript} from '../server/bundle';
+import {buildClientAssets, bundleClient, escapeInlineScript} from '../server/bundle';
 import * as profile from '../server/profile';
 import * as ratings from '../server/ratings';
 import * as render from '../server/render';
@@ -10225,6 +10225,29 @@ describe('isomorphic UI bundles and battle components', () => {
     const escaped = escapeInlineScript('const c = "<!--comment";');
     expect(escaped).not.toContain('<!--');
     expect(() => new vm.Script(escaped)).not.toThrow();
+  });
+
+  test('buildClientAssets retains prior hashed JS assets for 14 days before pruning', () => {
+    const tmpPub = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-assets-retain-'));
+    try {
+      const assetsDir = path.join(tmpPub, 'assets');
+      fs.mkdirSync(assetsDir, {recursive: true});
+      const nowMillis = Date.UTC(2026, 6, 20);
+      const freshOld = path.join(assetsDir, 'client-hub.1111aaaa.js');
+      const expiredOld = path.join(assetsDir, 'client-hub.2222bbbb.js');
+      fs.writeFileSync(freshOld, '/* recent */');
+      fs.writeFileSync(expiredOld, '/* expired */');
+      const freshTime = new Date(nowMillis - 3 * 86_400 * 1000);
+      const expiredTime = new Date(nowMillis - 15 * 86_400 * 1000);
+      fs.utimesSync(freshOld, freshTime, freshTime);
+      fs.utimesSync(expiredOld, expiredTime, expiredTime);
+
+      buildClientAssets(tmpPub, nowMillis);
+      expect(fs.existsSync(freshOld)).toBe(true);
+      expect(fs.existsSync(expiredOld)).toBe(false);
+    } finally {
+      fs.rmSync(tmpPub, {recursive: true, force: true});
+    }
   });
 
   test('renders BattleGameHeader consistently without any swap icon', () => {
