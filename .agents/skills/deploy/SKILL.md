@@ -58,6 +58,13 @@ echo "local HEAD: $(git rev-parse --short HEAD) $(git log -1 --format=%s)"
 echo "origin/main: $(git rev-parse --short origin/main) $(git log -1 --format=%s origin/main)"
 ssh pkmn@pkmn.ai 'cd /home/pkmn/ai && echo "pkmn.ai HEAD: $(git rev-parse --short HEAD) $(git log -1 --format=%s)" && git status -sb'
 ssh arena 'cd /opt/arena/repo && echo "arena HEAD: $(git rev-parse --short HEAD) $(git log -1 --format=%s)" && git status -sb'
+if [ -d ../scheibo/static/.git ]; then
+  git -C ../scheibo/static fetch origin main
+  echo "scheibo/static HEAD: $(git -C ../scheibo/static rev-parse HEAD)"
+  git -C ../scheibo/static status -sb
+  git -C ../scheibo/static log --reverse --oneline origin/main..HEAD
+  grep '"site"' package.json
+fi
 ```
 
 3. Compute the exact un-deployed commit ranges (let `VPS_HEAD` = `pkmn.ai` SHA,
@@ -274,7 +281,24 @@ Structure the deploy instructions with exact copy-pasteable commands:
    `arena` HEADs and whether a match is currently active on `arena`
    (`/opt/arena/state/match.lock`).
 2. **Exact Deployment Order & Why:**
-   - **Push:** `git push origin main`
+   - **Upstream `scheibo/static` prerequisite (whenever `../scheibo/static` changed):**
+     - `scheibo/static` is installed via GitHub URL (`"site": "github:scheibo/static#<sha>"`), so
+       **compiled `build/` is tracked in git** alongside `src/`. Verify every `src/` edit in
+       `../scheibo/static` has its compiled `build/*.{js,d.ts,js.map}` committed (compile via
+       `node_modules/site` if `../scheibo/static` has no local `node_modules`).
+     - **Pin the exact full 40-char SHA** in `pkmn/ai`'s `package.json`
+       (`"site": "github:scheibo/static#<full-sha>"`) — never leave it unpinned as
+       `"github:scheibo/static"`. Fresh CI runners resolve unpinned GitHub deps to `HEAD` and
+       pass, while `pkmn.ai` and `arena` carry untracked `package-lock.json` files that silently
+       keep the old `site` revision during `npm install --omit=dev` (breaking production
+       `npm run compile` and triggering rollback). Pinning `#<sha>` also guarantees
+       `git diff --quiet "$HEAD" -- package.json` triggers `npm install --omit=dev` on both hosts
+       and restores cleanly on rollback.
+     - **Push `scheibo/static` BEFORE `pkmn/ai`:**
+       ```sh
+       git -C ../scheibo/static push origin main
+       ```
+   - **Push `pkmn/ai`:** `git push origin main`
    - **Wait for CI to be green (MANDATORY GATE):** after pushing, wait for the GitHub
      Actions `Tests` workflow on the pushed `HEAD` SHA before touching production:
      - **Arena-impacting changes:** wait for **both** `build (ubuntu-latest)` and
