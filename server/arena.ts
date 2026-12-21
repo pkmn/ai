@@ -578,12 +578,6 @@ export function buildTournamentDocument(
   };
 }
 
-// Computes integer HP percentage (`0..100`) and HP bar color matching Pokémon Showdown
-// (`@pkmn/sim` `Pokemon#getHealth` and `pokemon-showdown-client` `Pokemon#getHPColor` / `hpWidth`)
-// without exposing exact `maxhp`, species, or moves. Color carries exact-ratio boundary information
-// (`hp * 2 > maxhp` green, `hp * 5 > maxhp` yellow, `<= 1/5` red) that integer rounding alone
-// loses (e.g. `101/201` -> `50%` green vs `100/200` -> `50%` yellow).
-
 function sanitizeMatchPlayer(
   player: db.RecentMatchPlayer,
   revealed: boolean,

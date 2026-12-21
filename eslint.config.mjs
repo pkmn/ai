@@ -82,6 +82,11 @@ const SOURCE_RESTRICTED_SYNTAX = [
   },
 ];
 
+const VITEST_RESTRICTED_IMPORT = {
+  name: "vitest",
+  message: "Do not import devDependency 'vitest'; use Vitest globals typed by @types/jest so production `npm install --omit=dev && tsc` succeeds.",
+};
+
 export default [...pkmn, {
   ignores: ["eslint.config.mjs", ".shots/", "build/", "public/", "private/", "teams/*/", "wiki/"]
 }, {
@@ -91,10 +96,7 @@ export default [...pkmn, {
     "no-restricted-syntax": ["error", ...TS_RESTRICTED_SYNTAX],
     "no-restricted-imports": "off",
     "@typescript-eslint/no-restricted-imports": ["error", {
-      paths: [{
-        name: "vitest",
-        message: "Do not import devDependency 'vitest'; use Vitest globals typed by @types/jest so production `npm install --omit=dev && tsc` succeeds.",
-      }],
+      paths: [VITEST_RESTRICTED_IMPORT],
     }],
   },
 }, {
@@ -122,10 +124,7 @@ export default [...pkmn, {
     "no-restricted-imports": "off",
     "@typescript-eslint/no-restricted-imports": ["error", {
       paths: [
-        {
-          name: "vitest",
-          message: "Do not import devDependency 'vitest'; use Vitest globals typed by @types/jest.",
-        },
+        VITEST_RESTRICTED_IMPORT,
         {
           name: "@pkmn/sim",
           message: "Use server/sim.ts (versioned worker pool) for @pkmn/sim runtime calls, or use `import type`.",

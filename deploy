@@ -55,7 +55,6 @@ rollback() {
         git diff --quiet "$FAILED_HEAD" -- package.json teams/package.json ||
             npm_config_allow_git=all npm install --omit=dev --silent
         sudo systemctl daemon-reload || true
-        npm run compile
         npm run build
         sudo service pkmn.ai-server restart
         verify_server || true
@@ -82,8 +81,8 @@ git diff --quiet "$HEAD" config/*.{service,timer} ||
 # Ensure runtime writable directories exist before build/restart
 mkdir -p public wiki chat/logs
 
-# Always do a rebuild to regenerate the static pages
-npm run build
+# Always regenerate the static pages (`npm run compile` already ran above)
+node --env-file-if-exists=.env build/static/build
 
 # Restart server if there have been changes (serving nginx's 503 maintenance page while down)
 if [ "${command}" = "restart" ] || ! git diff --quiet "$HEAD" -- \

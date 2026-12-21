@@ -187,6 +187,8 @@ function mapLocalMatchRow(raw: RawLocalMatchRow): LocalMatchCheckpoint {
   const hasG1 = raw.g1_outcome !== null;
   const g1P1Pokemon = parsePokemonHealthJson(raw.g1_p1_pokemon);
   const g1P2Pokemon = parsePokemonHealthJson(raw.g1_p2_pokemon);
+  const g1P1Errors = parseErrorsJson(raw.g1_p1_errors_json);
+  const g1P2Errors = parseErrorsJson(raw.g1_p2_errors_json);
   const g1WinHistory = parseWinHistoryJson(raw.g1_win_history);
   return {
     id: raw.id,
@@ -233,9 +235,7 @@ function mapLocalMatchRow(raw: RawLocalMatchRow): LocalMatchCheckpoint {
             turnMillis: raw.g1_p1_turn_millis!,
             ...(raw.g1_p1_cpu_cores !== null ? {cpuCores: raw.g1_p1_cpu_cores} : {}),
             ...(raw.g1_p1_gpu_percent !== null ? {gpuPercent: raw.g1_p1_gpu_percent} : {}),
-            ...(parseErrorsJson(raw.g1_p1_errors_json)
-              ? {errors: parseErrorsJson(raw.g1_p1_errors_json)}
-              : {}),
+            ...(g1P1Errors !== undefined ? {errors: g1P1Errors} : {}),
             ...(g1P1Pokemon !== undefined ? {pokemon: g1P1Pokemon} : {}),
           },
           p2: {
@@ -246,9 +246,7 @@ function mapLocalMatchRow(raw: RawLocalMatchRow): LocalMatchCheckpoint {
             turnMillis: raw.g1_p2_turn_millis!,
             ...(raw.g1_p2_cpu_cores !== null ? {cpuCores: raw.g1_p2_cpu_cores} : {}),
             ...(raw.g1_p2_gpu_percent !== null ? {gpuPercent: raw.g1_p2_gpu_percent} : {}),
-            ...(parseErrorsJson(raw.g1_p2_errors_json)
-              ? {errors: parseErrorsJson(raw.g1_p2_errors_json)}
-              : {}),
+            ...(g1P2Errors !== undefined ? {errors: g1P2Errors} : {}),
             ...(g1P2Pokemon !== undefined ? {pokemon: g1P2Pokemon} : {}),
           },
           ...(g1WinHistory !== undefined ? {winHistory: g1WinHistory} : {}),

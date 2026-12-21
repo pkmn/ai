@@ -26,6 +26,15 @@ if [[ "$CURRENT_USER" != "root" && "$CURRENT_USER" != "p1" && "$CURRENT_USER" !=
   LAUNCHER_USERS="root,${CURRENT_USER}"
 fi
 
+write_state_file() {
+  local path="$1"
+  local value="$2"
+  local tmp="${path}.tmp.$$"
+  if printf '%s\n' "$value" > "$tmp" 2>/dev/null; then
+    mv -f "$tmp" "$path" 2>/dev/null || rm -f "$tmp"
+  fi
+}
+
 # Read cgroup peak memory and CPU time from the Podman VM host WITHOUT executing any binary inside
 # the untrusted container (`podman exec`), so a malicious `/bin/cat` can neither hang the daemon nor
 # spoof telemetry.
@@ -41,16 +50,10 @@ record_container_peak_ram() {
   peak_bytes="$(printf '%s\n' "$stats" | sed -n 's/^RAM //p' | head -n 1)"
   cpu_usec="$(printf '%s\n' "$stats" | sed -n 's/^usage_usec //p' | head -n 1)"
   if [[ "$peak_bytes" =~ ^[0-9]+$ ]] && (( peak_bytes > 0 )); then
-    local tmp_ram="/opt/arena/state/peak_ram_${SLOT}.tmp.$$"
-    if printf '%s\n' "$(( (peak_bytes + 1048575) / 1048576 ))" > "$tmp_ram" 2>/dev/null; then
-      mv -f "$tmp_ram" "/opt/arena/state/peak_ram_${SLOT}" 2>/dev/null || rm -f "$tmp_ram"
-    fi
+    write_state_file "/opt/arena/state/peak_ram_${SLOT}" "$(( (peak_bytes + 1048575) / 1048576 ))"
   fi
   if [[ "$cpu_usec" =~ ^[0-9]+$ ]] && (( cpu_usec > 0 )); then
-    local tmp_cpu="/opt/arena/state/cpu_millis_${SLOT}.tmp.$$"
-    if printf '%s\n' "$(( cpu_usec / 1000 ))" > "$tmp_cpu" 2>/dev/null; then
-      mv -f "$tmp_cpu" "/opt/arena/state/cpu_millis_${SLOT}" 2>/dev/null || rm -f "$tmp_cpu"
-    fi
+    write_state_file "/opt/arena/state/cpu_millis_${SLOT}" "$(( cpu_usec / 1000 ))"
   fi
 }
 
@@ -73,13 +76,6 @@ native_agent_procs() {
 
 # Drain `ps` completely before exiting so `set -o pipefail` never observes SIGPIPE (141).
 # Scope to launcher owners (`root` + invoking non-slot user) so `p1`/`p2` cannot spoof argv.
-native_slot_launcher_alive() {
-  /bin/ps -U "$LAUNCHER_USERS" -o command= 2>/dev/null | awk -v slot="$SLOT" '
-    $0 ~ ("(^|/)limit " slot " ") || $0 ~ ("(^|/)arena run " slot " native ") { found = 1 }
-    END { exit (found ? 0 : 1) }
-  '
-}
-
 container_launcher_alive() {
   /bin/ps -U "$LAUNCHER_USERS" -o command= 2>/dev/null | awk -v slot="$SLOT" -v cname="$CONTAINER_NAME" '
     $0 ~ ("(^|/)arena run " slot " container ") || ($0 ~ /(^|\/)podman run / && index($0, cname) > 0) { found = 1 }

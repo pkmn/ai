@@ -14,7 +14,6 @@ export interface ClientAssetManifest {
   };
 }
 
-const INLINE_ENTRIES = new Set(['client-early-theme', 'client-chrome']);
 const ASSET_RETAIN_MILLIS = 14 * 86_400 * 1000;
 const BUNDLES = new Map<string, {mtimeMs: number; code: string}>();
 const manifestCache = new Map<string, {mtimeMs: number; manifest: ClientAssetManifest}>();
@@ -89,7 +88,6 @@ export function buildClientAssets(
       chrome = escapeInlineScript(code);
       continue;
     }
-    if (INLINE_ENTRIES.has(entry)) continue;
     const hash = crypto.createHash('sha256').update(code).digest('hex').slice(0, 8);
     const fileName = `${entry}.${hash}.js`;
     const filePath = path.join(assetsDir, fileName);
