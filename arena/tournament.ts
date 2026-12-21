@@ -24,6 +24,7 @@ import * as teams from '../teams';
 
 import * as engine from './engine';
 import * as packages from './packages';
+import * as unpack from './unpack';
 
 type PlayerSlot = engine.PlayerSlot;
 
@@ -1786,21 +1787,21 @@ function ensureSafeEmptyRootfsFile(rootfsDir: string, relFile: string) {
 }
 
 // Walks `dir` without following symlinks and sums apparent regular-file bytes (deduplicating
-// hardlinks by `(dev, ino)`). Measuring apparent size closes sparse-file bypasses where `du -sk`
-// reports 0 allocated blocks for multi-gigabyte sparse files.
-function computeApparentDirectoryBytes(dir: string): number {
+// hardlinks by `(dev, ino)`), failing closed on unreadable directories or entry-count bombs.
+// Measuring apparent size closes sparse-file bypasses where `du -sk` reports 0 allocated blocks
+// for multi-gigabyte sparse files.
+function computeApparentDirectoryBytes(dir: string, maxFiles = unpack.MAX_FILES): number {
   let total = 0;
+  let files = 0;
   const seenInodes = new Set<string>();
   const stack = [dir];
   while (stack.length > 0) {
     const cur = stack.pop()!;
-    let entries: string[];
-    try {
-      entries = fs.readdirSync(cur);
-    } catch {
-      continue;
-    }
+    const entries = fs.readdirSync(cur);
     for (const name of entries) {
+      if (++files > maxFiles) {
+        throw new Error(`Unpacked tournament rootfs exceeds ${maxFiles} file limit`);
+      }
       const full = path.join(cur, name);
       const st = lstatIfExists(full);
       if (!st || st.isSymbolicLink()) continue;
@@ -1819,7 +1820,10 @@ function computeApparentDirectoryBytes(dir: string): number {
   return total;
 }
 
-export function finalizeUnpackedOciRootfs(bundleDir: string): number {
+export function finalizeUnpackedOciRootfs(
+  bundleDir: string,
+  maxFiles = unpack.MAX_FILES
+): number {
   const rootfsDir = path.join(bundleDir, 'rootfs');
   const rootStat = lstatIfExists(rootfsDir);
   if (!rootStat || rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
@@ -1881,7 +1885,7 @@ export function finalizeUnpackedOciRootfs(bundleDir: string): number {
     throw new Error('OCI rootfs is missing executable /run and has no OCI Entrypoint/Cmd');
   }
 
-  const unpackedBytes = computeApparentDirectoryBytes(rootfsDir);
+  const unpackedBytes = computeApparentDirectoryBytes(rootfsDir, maxFiles);
   if (unpackedBytes <= 0 || unpackedBytes > packages.MAX_IMAGE_BYTES) {
     throw new Error(
       `Unpacked tournament rootfs size (${unpackedBytes} B) exceeds 500 MiB cap`

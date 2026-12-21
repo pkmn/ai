@@ -1057,4 +1057,35 @@ describe('ConcurrentTournamentGame', () => {
       fs.rmSync(dir, {recursive: true, force: true});
     }
   });
+
+  test('finalizeUnpackedOciRootfs fails closed on unreadable directories', () => {
+    if (process.getuid?.() === 0) return;
+    const bundleDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-oci-perm-'));
+    const hiddenDir = path.join(bundleDir, 'rootfs', 'hidden');
+    try {
+      fs.mkdirSync(hiddenDir, {recursive: true});
+      fs.writeFileSync(path.join(bundleDir, 'rootfs', 'run'), '#!/bin/sh\nexit 0\n', {mode: 0o755});
+      fs.writeFileSync(path.join(hiddenDir, 'payload.bin'), 'secret');
+      fs.chmodSync(hiddenDir, 0o111);
+      expect(() => tournament.finalizeUnpackedOciRootfs(bundleDir)).toThrow();
+    } finally {
+      fs.chmodSync(hiddenDir, 0o755);
+      fs.rmSync(bundleDir, {recursive: true, force: true});
+    }
+  });
+
+  test('finalizeUnpackedOciRootfs enforces the maximum file count limit', () => {
+    const bundleDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-oci-files-'));
+    try {
+      const rootfs = path.join(bundleDir, 'rootfs');
+      fs.mkdirSync(rootfs, {recursive: true});
+      fs.writeFileSync(path.join(rootfs, 'run'), '#!/bin/sh\nexit 0\n', {mode: 0o755});
+      for (let i = 0; i < 4; i++) {
+        fs.writeFileSync(path.join(rootfs, `f${i}.txt`), 'x');
+      }
+      expect(() => tournament.finalizeUnpackedOciRootfs(bundleDir, 3)).toThrow(/file limit/);
+    } finally {
+      fs.rmSync(bundleDir, {recursive: true, force: true});
+    }
+  });
 });
