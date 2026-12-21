@@ -179,6 +179,8 @@ interface RemoteTournamentPlayer {
     thinking: boolean;
     exited: boolean;
     closed: boolean;
+    exitCode: number | undefined;
+    spawnError: boolean;
   };
 }
 
@@ -511,12 +513,17 @@ export class ConcurrentGame {
         thinking: false,
         exited: false,
         closed: false,
+        exitCode: undefined,
+        spawnError: false,
       },
     };
 
     const onDisconnect = (code?: number | null) => {
       player.state.exited = true;
-      if (!spec.localCommand && code === 255) {
+      if (code !== undefined && code !== null) {
+        player.state.exitCode = code;
+      }
+      if (!spec.localCommand && !player.state.spawnError && code === 255) {
         player.state.sshDisconnected = true;
       }
       if (player.relay.turnMillisWaiter) {
@@ -620,8 +627,9 @@ export class ConcurrentGame {
       onDisconnect(code);
     });
     proc.on('error', err => {
+      player.state.spawnError = true;
       player.io.stderrBuf.append(`[arena] spawn failed: ${err.message}\n`);
-      onDisconnect(spec.localCommand ? 1 : 255);
+      onDisconnect(1);
     });
     proc.stdin.on('error', () => undefined);
 
@@ -733,9 +741,14 @@ export class ConcurrentGame {
     return res.packed;
   }
 
+  private classifyExitFailure(player: RemoteTournamentPlayer): 'oom' | 'crash' {
+    if (player.state.exitCode === 137) return 'oom';
+    return 'crash';
+  }
+
   private async waitForPlayerReady(
     player: RemoteTournamentPlayer
-  ): Promise<{ok: true} | {ok: false; reason: 'spot-preemption' | 'timeout' | 'crash'}> {
+  ): Promise<{ok: true} | {ok: false; reason: 'spot-preemption' | 'timeout' | 'oom' | 'crash'}> {
     let remaining = this.readyGraceMillis;
     const startNs = process.hrtime.bigint();
     let linesRead = 0;
@@ -750,7 +763,7 @@ export class ConcurrentGame {
         return {ok: false, reason: 'timeout'};
       }
       if (line === undefined) {
-        return {ok: false, reason: 'crash'};
+        return {ok: false, reason: this.classifyExitFailure(player)};
       }
       linesRead++;
       if (linesRead > MAX_LINES_PER_DECISION) {
@@ -770,7 +783,7 @@ export class ConcurrentGame {
     player: RemoteTournamentPlayer
   ): Promise<
     {ok: true; team: string} |
-    {ok: false; reason: 'spot-preemption' | 'timeout' | 'crash' | 'invalid-choice'}
+    {ok: false; reason: 'spot-preemption' | 'timeout' | 'oom' | 'crash' | 'invalid-choice'}
   > {
     let remaining = this.readyGraceMillis;
     const startNs = process.hrtime.bigint();
@@ -786,7 +799,7 @@ export class ConcurrentGame {
         return {ok: false, reason: 'timeout'};
       }
       if (line === undefined) {
-        return {ok: false, reason: 'crash'};
+        return {ok: false, reason: this.classifyExitFailure(player)};
       }
       linesRead++;
       if (linesRead > MAX_LINES_PER_DECISION) {
@@ -813,7 +826,7 @@ export class ConcurrentGame {
     sendUtm = true
   ): Promise<
     {ok: true; team: string} |
-    {ok: false; reason: 'spot-preemption' | 'timeout' | 'crash' | 'invalid-choice'}
+    {ok: false; reason: 'spot-preemption' | 'timeout' | 'oom' | 'crash' | 'invalid-choice'}
   > {
     if (assignedTeam === undefined) {
       // In BYOT tournaments, `/utm <packed_team>` directly signals readiness within the
@@ -969,7 +982,7 @@ export class ConcurrentGame {
           return;
         }
         if (line === undefined) {
-          this.forceLose(player.slot, 'crash');
+          this.forceLose(player.slot, this.classifyExitFailure(player));
           return;
         }
 
@@ -1227,7 +1240,7 @@ export class ConcurrentGame {
         })
     );
     await Promise.all([this.p1, this.p2].map(p => (
-      waitForClose(p, p.relay.usesRelay ? 250 : 50)
+      waitForClose(p, p.relay.usesRelay ? 1500 : 50)
     )));
     for (const p of [this.p1, this.p2]) {
       if (!p.state.exited) {

@@ -284,6 +284,10 @@ int main(int argc, char **argv) {
 
   if (pid == 0) {
     (void)setsid();
+    signal(SIGINT, SIG_DFL);
+    signal(SIGTERM, SIG_DFL);
+    signal(SIGHUP, SIG_DFL);
+    signal(SIGPIPE, SIG_DFL);
     dup2(in_pipe[0], STDIN_FILENO);
     dup2(out_pipe[1], STDOUT_FILENO);
     dup2(err_pipe[1], STDERR_FILENO);
@@ -462,15 +466,37 @@ int main(int argc, char **argv) {
   }
 
   int status = 0;
+  int reaped = 0;
 done:
   if (in_pipe[1] >= 0) {
     close(in_pipe[1]);
   }
   if (child_pgid > 0) {
-    kill(-child_pgid, SIGKILL);
-    kill(child_pgid, SIGKILL);
+    // Send SIGTERM first and allow a brief reap window so bubblewrap waits on its child and folds
+    // grandchild `ru_maxrss` into our `RUSAGE_CHILDREN` before escalating to SIGKILL.
+    kill(-child_pgid, SIGTERM);
+    kill(child_pgid, SIGTERM);
+    for (int i = 0; i < 15; i++) {
+      pid_t w = waitpid(pid, &status, WNOHANG);
+      if (w == pid) {
+        reaped = 1;
+        break;
+      }
+      if (w < 0 && errno != EINTR) {
+        reaped = 1;
+        break;
+      }
+      struct timespec ts = {0, 10000000};
+      nanosleep(&ts, NULL);
+    }
+    if (!reaped) {
+      kill(-child_pgid, SIGKILL);
+      kill(child_pgid, SIGKILL);
+    }
   }
-  waitpid(pid, &status, 0);
+  if (!reaped) {
+    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+  }
   if (err_pipe[0] >= 0) {
     int err_flags = fcntl(err_pipe[0], F_GETFL, 0);
     if (err_flags >= 0) {

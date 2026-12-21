@@ -95,34 +95,38 @@ WATCHER_PID=$!
 
 # Run `tourney-relay` outside `bwrap` with FD 3/4 closed so the sandboxed agent process in its
 # unshared PID namespace and session cannot see `tourney-relay` or spoof `ARENA_SPOT_PREEMPTED`,
-# while keeping bash alive to run `cleanup_runner` on normal game exit.
-/usr/local/bin/tourney-relay \
-  bwrap \
-    --unshare-all \
-    --new-session \
-    --die-with-parent \
-    --clearenv \
-    --ro-bind "$ROOTFS" / \
-    --proc /proc \
-    --dev /dev \
-    --dev-bind-try /dev/nvidia0 /dev/nvidia0 \
-    --dev-bind-try /dev/nvidiactl /dev/nvidiactl \
-    --dev-bind-try /dev/nvidia-uvm /dev/nvidia-uvm \
-    --dev-bind-try /dev/nvidia-uvm-tools /dev/nvidia-uvm-tools \
-    --dev-bind-try /dev/nvidia-modeset /dev/nvidia-modeset \
-    --ro-bind-try /usr/lib/x86_64-linux-gnu/libcuda.so.1 /usr/lib/x86_64-linux-gnu/libcuda.so.1 \
-    --ro-bind-try /usr/lib/x86_64-linux-gnu/libnvidia-ml.so.1 /usr/lib/x86_64-linux-gnu/libnvidia-ml.so.1 \
-    --ro-bind-try /usr/lib/x86_64-linux-gnu/libnvidia-ptxjitcompiler.so.1 /usr/lib/x86_64-linux-gnu/libnvidia-ptxjitcompiler.so.1 \
-    --ro-bind-try /opt/arena/stats /opt/arena/stats \
-    --size 4294967296 --tmpfs /tmp \
-    --size 4294967296 --tmpfs /scratch \
-    --setenv HOME /scratch \
-    --setenv TMPDIR /scratch \
-    --setenv PKMN_STATS_DIR /opt/arena/stats \
-    --setenv ARENA_PONDER 1 \
-    --setenv PATH "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
-    --chdir / \
-    "$ENTRYPOINT" <&4 3>&- 4<&- &
+# while keeping bash alive to run `cleanup_runner` on normal game exit. Apply process/FD/core
+# limits inside the child subshell so `watch_preemption` and cleanup remain unaffected.
+(
+  ulimit -u 256 -n 1024 -c 0 2>/dev/null || true
+  exec /usr/local/bin/tourney-relay \
+    bwrap \
+      --unshare-all \
+      --new-session \
+      --die-with-parent \
+      --clearenv \
+      --ro-bind "$ROOTFS" / \
+      --proc /proc \
+      --dev /dev \
+      --dev-bind-try /dev/nvidia0 /dev/nvidia0 \
+      --dev-bind-try /dev/nvidiactl /dev/nvidiactl \
+      --dev-bind-try /dev/nvidia-uvm /dev/nvidia-uvm \
+      --dev-bind-try /dev/nvidia-uvm-tools /dev/nvidia-uvm-tools \
+      --dev-bind-try /dev/nvidia-modeset /dev/nvidia-modeset \
+      --ro-bind-try /usr/lib/x86_64-linux-gnu/libcuda.so.1 /usr/lib/x86_64-linux-gnu/libcuda.so.1 \
+      --ro-bind-try /usr/lib/x86_64-linux-gnu/libnvidia-ml.so.1 /usr/lib/x86_64-linux-gnu/libnvidia-ml.so.1 \
+      --ro-bind-try /usr/lib/x86_64-linux-gnu/libnvidia-ptxjitcompiler.so.1 /usr/lib/x86_64-linux-gnu/libnvidia-ptxjitcompiler.so.1 \
+      --ro-bind-try /opt/arena/stats /opt/arena/stats \
+      --size 4294967296 --tmpfs /tmp \
+      --size 4294967296 --tmpfs /scratch \
+      --setenv HOME /scratch \
+      --setenv TMPDIR /scratch \
+      --setenv PKMN_STATS_DIR /opt/arena/stats \
+      --setenv ARENA_PONDER 1 \
+      --setenv PATH "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
+      --chdir / \
+      "$ENTRYPOINT"
+) <&4 3>&- 4<&- &
 RELAY_PID=$!
 exec 4<&-
 
