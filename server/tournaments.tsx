@@ -705,6 +705,7 @@ function renderTournamentStandingsNode(opts: {
             total: ordered.length,
             singular: 'entrant',
             plural: 'entrants',
+            manual: true,
           }}
         >
           {ordered.map((e, idx) => {

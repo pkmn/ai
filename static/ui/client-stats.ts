@@ -5,7 +5,7 @@ import * as statsUi from './stats';
   const data = fmt.readJsonScript<statsUi.ArenaStatsPayload>('arena-stats-data');
   if (!data) return;
 
-  const rankedMaxSe = data.rankedMaxSe || 35;
+  const rankedMaxSe = data.rankedMaxSe || fmt.RANKED_MAX_SE;
   const tip = document.getElementById('stats-tooltip');
   let activeTipEl: Element | undefined;
   let hoverTipEl: Element | undefined;
@@ -74,32 +74,51 @@ import * as statsUi from './stats';
     if (!target?.closest('.tp-bar, .sc-dot')) hideTip();
   });
 
-  const bindTooltipTrigger = (el: Element, renderHtml: () => string | undefined) => {
-    el.addEventListener('pointermove', ev => {
-      const pe = ev as PointerEvent;
-      if (pe.pointerType !== 'mouse') return;
-      showTipAt(pe.clientX, pe.clientY, el, renderHtml);
+  const bindDelegatedTooltips = (
+    container: HTMLElement | null,
+    selector: string,
+    renderFor: (el: Element) => string | undefined
+  ) => {
+    if (!container) return;
+    container.addEventListener('pointermove', ev => {
+      if (ev.pointerType !== 'mouse') return;
+      const target = (ev.target as Element | null)?.closest(selector);
+      if (!target || !container.contains(target)) {
+        if (hoverTipEl && container.contains(hoverTipEl)) hideTip();
+        return;
+      }
+      showTipAt(ev.clientX, ev.clientY, target, () => renderFor(target));
     });
-    el.addEventListener('click', () => {
+    container.addEventListener('pointerleave', ev => {
+      if (ev.pointerType === 'mouse') hideTip();
+    });
+    container.addEventListener('click', ev => {
       if (lastPtr === 'mouse') return;
-      if (activeTipEl === el && tip && !tip.classList.contains('hide')) {
+      const target = (ev.target as Element | null)?.closest(selector);
+      if (!target || !container.contains(target)) return;
+      if (activeTipEl === target && tip && !tip.classList.contains('hide')) {
         hideTip();
         return;
       }
-      const html = renderHtml();
-      if (html) showTipForEl(el, html);
-    });
-    el.addEventListener('pointerleave', ev => {
-      if ((ev as PointerEvent).pointerType === 'mouse') hideTip();
+      const html = renderFor(target);
+      if (html) showTipForEl(target, html);
     });
   };
 
   let tpMetric: 'matches' | 'hours' = 'matches';
   let tpRange = 30;
+  let tpSlice: statsUi.StatsDailyPoint[] = (data.daily || []).slice(-tpRange);
+  const tpContainer = document.getElementById('throughput-svg');
+  bindDelegatedTooltips(tpContainer, '.tp-bar', bar => {
+    const d = tpSlice[Number(bar.getAttribute('data-day'))];
+    return d
+      ? String(statsUi.renderThroughputTooltipNode(d, data.ladders || [], tpMetric))
+      : undefined;
+  });
+
   const renderThroughput = () => {
     hideTip();
-    const el = document.getElementById('throughput-svg');
-    if (!el) return;
+    if (!tpContainer) return;
     const ladders = data.ladders || [];
     const {node, slice} = statsUi.renderThroughputChartNode({
       daily: data.daily || [],
@@ -107,13 +126,8 @@ import * as statsUi from './stats';
       metric: tpMetric,
       range: tpRange,
     });
-    el.innerHTML = String(node);
-    el.querySelectorAll('.tp-bar').forEach(bar => {
-      bindTooltipTrigger(bar, () => {
-        const d = slice[Number(bar.getAttribute('data-day'))];
-        return d ? String(statsUi.renderThroughputTooltipNode(d, ladders, tpMetric)) : undefined;
-      });
-    });
+    tpSlice = slice;
+    tpContainer.innerHTML = String(node);
   };
 
   document.querySelectorAll<HTMLInputElement>('input[name="tp-metric"]').forEach(r => {
@@ -148,12 +162,18 @@ import * as statsUi from './stats';
     tbody.innerHTML = String(statsUi.renderMatchRecordsRowsNode({highlights, showLadder}));
   };
 
+  let scatterPoints: statsUi.ScatterPoint[] = [];
+  const scatterContainer = document.getElementById('scatter-svg');
+  bindDelegatedTooltips(scatterContainer, '.sc-dot', dot => {
+    const p = scatterPoints[Number(dot.getAttribute('data-idx'))];
+    return p ? String(statsUi.renderScatterTooltipNode(p)) : undefined;
+  });
+
   const renderScatter = (rows: statsUi.StatsAgentRow[]) => {
     hideTip();
-    const el = document.getElementById('scatter-svg');
-    if (!el) return;
+    if (!scatterContainer) return;
     if (agentView !== 'compute') {
-      el.classList.add('hide');
+      scatterContainer.classList.add('hide');
       return;
     }
     const {node, points} = statsUi.renderScatterChartNode({
@@ -161,19 +181,14 @@ import * as statsUi from './stats';
       ladders: data.ladders || [],
       scope,
     });
+    scatterPoints = points;
     if (!node) {
-      el.innerHTML = '';
-      el.classList.add('hide');
+      scatterContainer.innerHTML = '';
+      scatterContainer.classList.add('hide');
       return;
     }
-    el.classList.remove('hide');
-    el.innerHTML = String(node);
-    el.querySelectorAll('.sc-dot').forEach(dot => {
-      bindTooltipTrigger(dot, () => {
-        const p = points[Number(dot.getAttribute('data-idx'))];
-        return p ? String(statsUi.renderScatterTooltipNode(p)) : undefined;
-      });
-    });
+    scatterContainer.classList.remove('hide');
+    scatterContainer.innerHTML = String(node);
   };
 
   const renderAgentsTable = () => {
@@ -259,7 +274,4 @@ import * as statsUi from './stats';
 
   const laddersTable = document.getElementById('stats-ladders-table') as HTMLTableElement | null;
   if (laddersTable) fmt.bindSortableTable(laddersTable);
-
-  renderThroughput();
-  renderAgents();
 })();

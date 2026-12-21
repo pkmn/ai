@@ -101,7 +101,8 @@ document.addEventListener('DOMContentLoaded', () => {
               copyBtn.className = 'btn';
               copyBtn.textContent = 'Copy';
               copyBtn.addEventListener('click', () => {
-                navigator.clipboard.writeText(tokenStr).then(() => {
+                fmt.copyToClipboard(tokenStr).then(ok => {
+                  if (!ok) return;
                   copyBtn.textContent = 'Copied';
                   setTimeout(() => { copyBtn.textContent = 'Copy'; }, 2000);
                 }).catch(() => {});
@@ -985,22 +986,11 @@ document.addEventListener('DOMContentLoaded', () => {
         const targetId = btn.dataset.copyTarget;
         const inp = targetId ? document.getElementById(targetId) as HTMLInputElement | null : null;
         if (!inp) return;
-        const text = inp.value;
-        const finish = () => {
+        fmt.copyToClipboard(inp.value, inp).then(ok => {
+          if (!ok) return;
           btn.textContent = 'Copied!';
           setTimeout(() => { btn.textContent = 'Copy'; }, 1200);
-        };
-        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-          navigator.clipboard.writeText(text).then(finish).catch(() => {
-            inp.select();
-            document.execCommand('copy');
-            finish();
-          });
-        } else {
-          inp.select();
-          document.execCommand('copy');
-          finish();
-        }
+        }).catch(() => {});
       });
     });
 

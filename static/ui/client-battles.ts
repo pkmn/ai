@@ -9,7 +9,6 @@ interface BattlesBootstrap {
   state: arena.LiveDocument;
   agentLinks: Record<string, string>;
   ladderMeta: Record<string, battles.LadderMetaEntry>;
-  restartBannerText: string;
   hidePickAging?: boolean;
   initialLadderId?: string;
   initialLadderTotal?: number;
@@ -29,7 +28,6 @@ document.addEventListener('DOMContentLoaded', () => {
   let state: arena.LiveDocument = init.state;
   const agentLinks = init.agentLinks;
   const ladderMeta = init.ladderMeta;
-  const restartBannerText = init.restartBannerText;
   const hidePickAging = Boolean(init.hidePickAging);
   const resolveHref = fmt.makeMapHrefResolver(agentLinks);
 
@@ -690,22 +688,11 @@ document.addEventListener('DOMContentLoaded', () => {
   }, 1000);
 
   const syncRestartBanner = () => {
-    const show = Boolean(state.restarting && !state.stale && !state.runningTournament?.id);
-    const existing = document.getElementById('topbar');
-    if (show) {
-      if (!existing) {
-        const hdr = document.querySelector('header');
-        if (hdr) {
-          const bar = document.createElement('div');
-          bar.id = 'topbar';
-          bar.className = 'restarting';
-          bar.textContent = restartBannerText;
-          hdr.insertBefore(bar, hdr.firstChild);
-        }
-      }
-    } else if (existing?.classList.contains('restarting')) {
-      existing.remove();
-    }
+    fmt.syncTopbarBanner({
+      stale: state.stale,
+      restarting: state.restarting,
+      runningTournament: state.runningTournament,
+    });
   };
 
   const liveKey = (doc: arena.LiveDocument | undefined): string => {

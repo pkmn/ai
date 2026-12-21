@@ -1179,6 +1179,7 @@ function renderLadderHtml(opts: {
           total: activeEntrants.length,
           singular: 'entrant',
           plural: 'entrants',
+          manual: true,
         }}
       >
         {activeEntrants.map((e, idx) => {
@@ -1381,6 +1382,7 @@ function renderLadderHtml(opts: {
           total: activeCount,
           singular: 'entry',
           plural: 'entries',
+          manual: true,
         }}
       >
         {rows}
@@ -2461,7 +2463,6 @@ function renderBattlesPage(opts: {
           state: initialState,
           agentLinks,
           ladderMeta,
-          restartBannerText: build.ARENA_RESTART_BANNER_TEXT,
           ...(matchmakingSnapshot.hasAnyLadderWeight &&
             matchmakingSnapshot.effectiveNormalWeight === 0
             ? {hidePickAging: true}

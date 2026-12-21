@@ -789,6 +789,8 @@ export function renderSpeciesMinisprites(speciesList: readonly string[]): Child 
   return <span className='party-minisprites'>{renderSpeciesMinispriteNodes(speciesList)}</span>;
 }
 
+export const RANKED_MAX_SE = 30;
+
 export interface TablePagerProps {
   id?: string;
   label: string;
@@ -799,6 +801,7 @@ export interface TablePagerProps {
   prevLabel?: string;
   nextLabel?: string;
   server?: boolean;
+  manual?: boolean;
 }
 
 export const TablePager = (opts: TablePagerProps) => {
@@ -816,6 +819,7 @@ export const TablePager = (opts: TablePagerProps) => {
       aria-label={opts.label}
       data-table-pager={true}
       data-server-pager={opts.server ? true : undefined}
+      data-manual-pager={opts.manual ? true : undefined}
       data-page-size={pageSize}
       data-singular={opts.singular}
       data-plural={opts.plural}
@@ -967,10 +971,39 @@ export function bindClientTablePager(
 
 export function bindAllClientTablePagers(rootEl: ParentNode = document): void {
   rootEl
-    .querySelectorAll<HTMLElement>('.pager[data-table-pager]:not([data-server-pager])')
+    .querySelectorAll<HTMLElement>(
+      '.pager[data-table-pager]:not([data-server-pager]):not([data-manual-pager])'
+    )
     .forEach(pager => {
       bindClientTablePager(pager);
     });
+}
+
+export function escapeAttr(value: string): string {
+  if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
+    return CSS.escape(value);
+  }
+  return value.replace(/["\\]/g, '\\$&');
+}
+
+export async function copyToClipboard(
+  text: string,
+  fallbackInput?: HTMLInputElement | HTMLTextAreaElement | null
+): Promise<boolean> {
+  if (!text) return false;
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {}
+  }
+  if (fallbackInput) {
+    try {
+      fallbackInput.select();
+      return document.execCommand('copy');
+    } catch {}
+  }
+  return false;
 }
 
 export function bindSortableTable(
@@ -1037,9 +1070,10 @@ export function bindSortableTable(
   });
 }
 
-export function installMinispriteFallback(): (rootEl?: ParentNode) => void {
-  const win = window as unknown as {__sweepMinisprites?: (rootEl?: ParentNode) => void};
-  if (win.__sweepMinisprites) return win.__sweepMinisprites;
+export function installMinispriteFallback(): void {
+  const win = window as unknown as {__pkmnMinispriteFallback?: boolean};
+  if (win.__pkmnMinispriteFallback) return;
+  win.__pkmnMinispriteFallback = true;
   const applyFallback = () => {
     document.documentElement.classList.add('sprites-offline');
   };
@@ -1056,9 +1090,6 @@ export function installMinispriteFallback(): (rootEl?: ParentNode) => void {
   setTimeout(() => {
     if (!settled) applyFallback();
   }, 4000);
-  const sweep = () => {};
-  win.__sweepMinisprites = sweep;
-  return sweep;
 }
 
 const HP_PCT_KEY = 'pkmn-live-hp-percent';

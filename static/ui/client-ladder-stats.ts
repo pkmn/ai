@@ -3,7 +3,7 @@ import * as fmt from './format';
 (() => {
   const root = document.getElementById('ladder-stats') as HTMLDetailsElement | null;
   if (!root) return;
-  const sweep = fmt.installMinispriteFallback();
+  fmt.installMinispriteFallback();
 
   const radios = root.querySelectorAll<HTMLInputElement>('input[name="ladder-stats-tab"]');
   const panes = root.querySelectorAll<HTMLElement>('[data-stats-pane]');
@@ -13,13 +13,9 @@ import * as fmt from './format';
     panes.forEach(p => {
       const show = p.getAttribute('data-stats-pane') === val;
       p.classList.toggle('hide', !show);
-      if (show) sweep(p);
     });
   };
   radios.forEach(r => r.addEventListener('change', sync));
-  root.addEventListener('toggle', () => {
-    if (root.open) sweep(root);
-  });
   sync();
 
   fmt.bindExpandableRows(root, {
@@ -28,13 +24,14 @@ import * as fmt from './format';
     onToggle: tr => {
       const id = tr.getAttribute('data-pool-id');
       if (!id) return;
-      const detail = root.querySelector<HTMLElement>(`tr[data-pool-detail="${id}"]`);
+      const detail = root.querySelector<HTMLElement>(
+        `tr[data-pool-detail="${fmt.escapeAttr(id)}"]`
+      );
       if (!detail) return;
       const open = detail.classList.toggle('hide') === false;
       tr.setAttribute('aria-expanded', open ? 'true' : 'false');
       const arrow = tr.querySelector('.battle-toggle');
       if (arrow) arrow.textContent = open ? '\u25be' : '\u25b8';
-      if (open) sweep(detail);
     },
   });
 
@@ -47,7 +44,9 @@ import * as fmt from './format';
       const key = teamBtn.getAttribute('data-pool-team');
       const detail = teamBtn.closest('tr[data-pool-detail]');
       if (!key || !detail) return;
-      const panel = detail.querySelector<HTMLElement>(`.pool-team-paste[data-pool-paste="${key}"]`);
+      const panel = detail.querySelector<HTMLElement>(
+        `.pool-team-paste[data-pool-paste="${fmt.escapeAttr(key)}"]`
+      );
       if (!panel) return;
       const willOpen = panel.classList.contains('hide');
       detail.querySelectorAll<HTMLElement>('.pool-team-paste').forEach(el => {
@@ -69,8 +68,8 @@ import * as fmt from './format';
     if (copyBtn) {
       const panel = copyBtn.closest('.pool-team-paste');
       const text = panel?.querySelector('pre')?.textContent ?? '';
-      if (!text || !navigator.clipboard?.writeText) return;
-      navigator.clipboard.writeText(text).then(() => {
+      fmt.copyToClipboard(text).then(ok => {
+        if (!ok) return;
         const prev = copyTimers.get(copyBtn);
         if (prev !== undefined) window.clearTimeout(prev);
         copyBtn.textContent = 'Copied';

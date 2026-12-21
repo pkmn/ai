@@ -555,6 +555,7 @@ export function renderStandingsBodyInner(opts: {
           singular: 'entrant',
           plural: 'entrants',
           pageSize,
+          manual: true,
         }}
       >
         {ordered.map((e, idx) => {
@@ -617,6 +618,7 @@ export function renderStandingsBodyInner(opts: {
         singular: 'entrant',
         plural: 'entrants',
         pageSize,
+        manual: true,
       }}
     >
       {standings.map((e, idx) => {

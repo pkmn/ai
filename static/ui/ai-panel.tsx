@@ -1,4 +1,5 @@
 import type * as arena from '../../server/arena';
+import {parseAiLogLine} from '../../server/protocol';
 import {Child} from '../dom';
 
 export type AiChartMetric = 'win' | 'depth' | 'nodes' | 'nps';
@@ -708,28 +709,14 @@ export function extractAiTelemetryFromLines(lines: readonly string[]): AiTurnSna
       if (Number.isInteger(n) && n >= 0) curTurn = n;
       continue;
     }
-    if (!line.startsWith('|ai|')) continue;
-    const slot = line.slice(4, 6);
-    if ((slot !== 'p1' && slot !== 'p2') || line[6] !== '|') continue;
-    try {
-      const parsed = JSON.parse(line.slice(7)) as Record<string, unknown>;
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) continue;
-      const info: arena.PublicAgentInfo = {};
-      let hasDisplayField = false;
-      for (const k of ['win', 'depth', 'seldepth', 'nodes', 'nps'] as const) {
-        if (typeof parsed[k] === 'number') {
-          info[k] = parsed[k];
-          hasDisplayField = true;
-        }
-      }
-      if (!hasDisplayField) continue;
-      let entry = byTurn.get(curTurn);
-      if (!entry) {
-        entry = {turn: curTurn};
-        byTurn.set(curTurn, entry);
-      }
-      entry[slot] = info;
-    } catch {}
+    const parsed = parseAiLogLine(line);
+    if (!parsed) continue;
+    let entry = byTurn.get(curTurn);
+    if (!entry) {
+      entry = {turn: curTurn};
+      byTurn.set(curTurn, entry);
+    }
+    entry[parsed.slot] = parsed.info;
   }
   return Array.from(byTurn.values()).sort((a, b) => a.turn - b.turn);
 }

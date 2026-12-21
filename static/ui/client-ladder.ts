@@ -93,7 +93,9 @@ interface LadderHistoryPayload {
         } else {
           const poolId = tr.getAttribute('data-pool-id');
           if (poolId) {
-            const detail = tbody.querySelector(`tr[data-pool-detail="${poolId}"]`);
+            const detail = tbody.querySelector(
+              `tr[data-pool-detail="${fmt.escapeAttr(poolId)}"]`
+            );
             if (detail) detail.classList.add('hide');
             tr.setAttribute('aria-expanded', 'false');
             const arrow = tr.querySelector('.battle-toggle');

@@ -188,7 +188,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const captureDefaultH2h = (ladKey: string) => {
     if (initialH2hHtml[ladKey] || !matchupsSec) return;
-    const tbl = matchupsSec.querySelector(`.profile-pane[data-ladder="${ladKey}"] .h2h-table`);
+    const tbl = matchupsSec.querySelector(
+      `.profile-pane[data-ladder="${fmt.escapeAttr(ladKey)}"] .h2h-table`
+    );
     if (tbl) initialH2hHtml[ladKey] = tbl.innerHTML;
   };
   captureDefaultH2h(curLad);
@@ -198,7 +200,9 @@ document.addEventListener('DOMContentLoaded', () => {
     const seq = ++compareFetchSeq;
     const fetchLad = curLad;
     const ladData = profileData[curLad];
-    const pane = matchupsSec?.querySelector(`.profile-pane[data-ladder="${curLad}"]`);
+    const pane = matchupsSec?.querySelector(
+      `.profile-pane[data-ladder="${fmt.escapeAttr(curLad)}"]`
+    );
     const tbl = pane?.querySelector<HTMLTableElement>('.h2h-table');
     if (!tbl || !ladData) {
       if (cmpSummary) {
@@ -252,7 +256,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const applyMatchesPager = async (scrollMatches: boolean) => {
     const ladData = profileData[curLad];
     const activeMatchPane = document.querySelector(
-      `#matches .profile-pane[data-ladder="${curLad}"]`
+      `#matches .profile-pane[data-ladder="${fmt.escapeAttr(curLad)}"]`
     );
     if (!ladData || !activeMatchPane) return;
     const tbody = activeMatchPane.querySelector<HTMLElement>('tbody');
@@ -494,7 +498,9 @@ document.addEventListener('DOMContentLoaded', () => {
       if (isCurrent) panePagers.get(p)?.reset();
     });
     if (matchupsSec) {
-      const mp = matchupsSec.querySelector<HTMLElement>(`.profile-pane[data-ladder="${ladKey}"]`);
+      const mp = matchupsSec.querySelector<HTMLElement>(
+        `.profile-pane[data-ladder="${fmt.escapeAttr(ladKey)}"]`
+      );
       matchupsSec.classList.toggle('hide', !mp || mp.dataset.empty === 'true');
     }
     if (verSelect) {

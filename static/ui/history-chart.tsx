@@ -12,7 +12,7 @@ export const MIN_ANCHOR_ELO = 1000;
 export const MAX_ANCHOR_ELO = 3500;
 // Same logistic-normal constant as `server/ratings.ts` and Pokémon Showdown's `api/src/ladder.ts`.
 export const GXE_C = (3 * Math.LN10 * Math.LN10) / (400 * 400 * Math.PI * Math.PI);
-export const RANKED_MAX_SE = 30;
+export const RANKED_MAX_SE = fmt.RANKED_MAX_SE;
 
 export interface PsLadderReference {
   rank: number;

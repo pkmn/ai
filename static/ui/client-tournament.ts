@@ -56,11 +56,10 @@ interface TableClockState {
   p2?: {bankSeconds: number; syncMillis: number};
 }
 
-const sweepMinisprites = fmt.installMinispriteFallback();
+fmt.installMinispriteFallback();
 fmt.initHpPercentToggle();
 
 document.addEventListener('DOMContentLoaded', () => {
-  sweepMinisprites(document);
   const init = fmt.readJsonScript<TournamentClientInit>('tournament-init');
   if (!init) return;
 
@@ -512,7 +511,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const applyPage1Visibility = () => {
     if (!gamesTbody) return;
-    sweepMinisprites(gamesTbody);
     const rows = Array.from(
       gamesTbody.querySelectorAll('tr:not(.empty-row):not(.battle-detail-row)')
     );
@@ -609,7 +607,6 @@ document.addEventListener('DOMContentLoaded', () => {
           '<tr class="empty-row"><td colspan="7" class="center muted">' +
           `No completed ${unitPlural} yet.</td></tr>`;
       }
-      sweepMinisprites(gamesTbody);
       updateGamesPagerControls();
       if (scrollGames && gamesSec) gamesSec.scrollIntoView();
       return;
@@ -654,7 +651,6 @@ document.addEventListener('DOMContentLoaded', () => {
         savedPage1CompletedHtml = fetchedParts.join('');
         applyPage1Visibility();
       } else {
-        sweepMinisprites(gamesTbody);
         updateGamesPagerControls();
       }
       if (scrollGames && gamesSec) gamesSec.scrollIntoView();
@@ -815,11 +811,11 @@ document.addEventListener('DOMContentLoaded', () => {
     if (copyPasteBtn) {
       ev.preventDefault();
       const txt = copyPasteBtn.getAttribute('data-pokepaste') || '';
-      if (navigator.clipboard?.writeText) {
-        void navigator.clipboard.writeText(txt).catch(() => {});
-      }
-      copyPasteBtn.textContent = 'Copied ✓';
-      setTimeout(() => { copyPasteBtn.textContent = 'Copy Team'; }, 1200);
+      fmt.copyToClipboard(txt).then(ok => {
+        if (!ok) return;
+        copyPasteBtn.textContent = 'Copied ✓';
+        setTimeout(() => { copyPasteBtn.textContent = 'Copy Team'; }, 1200);
+      }).catch(() => {});
       return;
     }
 
@@ -943,7 +939,6 @@ document.addEventListener('DOMContentLoaded', () => {
         if (pane) {
           const show = k === val;
           pane.classList.toggle('hide', !show);
-          if (show) sweepMinisprites(pane);
         }
       }
     }
@@ -1032,6 +1027,7 @@ document.addEventListener('DOMContentLoaded', () => {
       } else if (liveSec) {
         liveSec.classList.add('hide');
         renderClocks(undefined);
+        renderBroadcastAi(undefined);
       }
 
       if (status === 'completed' && !broadcast) es.close();
@@ -1180,6 +1176,7 @@ document.addEventListener('DOMContentLoaded', () => {
       renderTableNav();
       if (data.table === selectedTable) {
         renderClocks(undefined);
+        renderBroadcastAi(undefined);
         const tb = getTable(selectedTable);
         if (seriesRightEl && tb) {
           seriesRightEl.innerHTML = tour.renderSeriesRightHtml(tb, getLiveTables());
@@ -1195,6 +1192,8 @@ document.addEventListener('DOMContentLoaded', () => {
       broadcast = undefined;
       clockStateByTable.clear();
       renderClocks(undefined);
+      renderBroadcastAi(undefined);
+      if (liveSec) liveSec.classList.add('hide');
       syncLiveGameRows();
       renderArchiveMeta();
       renderStandings();
@@ -1234,11 +1233,13 @@ document.addEventListener('DOMContentLoaded', () => {
       const tb = getTable(selectedTable);
       if (tb?.p1 && tb.p2 && !tb.idle) {
         renderClocks(tb, nowMillis);
+        renderBroadcastAi(tb);
         if (seriesRightEl) {
           seriesRightEl.innerHTML = tour.renderSeriesRightHtml(tb, getLiveTables());
         }
       } else {
         renderClocks(undefined);
+        renderBroadcastAi(undefined);
       }
 
       if (status === 'completed' && !broadcast) es.close();

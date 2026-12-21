@@ -252,5 +252,5 @@ const STEPS = 10;
     });
   });
 
-  fmt.bindAllClientTablePagers();
+  fmt.bindAllClientTablePagers(matchmakingRoot ?? document);
 })();

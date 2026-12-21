@@ -401,7 +401,9 @@ document.addEventListener('DOMContentLoaded', () => {
         const resolveAgentName = (btn: HTMLButtonElement, slug: string): string => {
           if (btn.dataset.agentName) return btn.dataset.agentName;
           const row = btn.closest<HTMLTableRowElement>('tr[data-agent-row]') ??
-            projectsTbody.querySelector<HTMLTableRowElement>(`tr[data-agent-row="${slug}"]`);
+            projectsTbody.querySelector<HTMLTableRowElement>(
+              `tr[data-agent-row="${fmt.escapeAttr(slug)}"]`
+            );
           return row?.dataset.agentName || slug;
         };
         if (action === 'refund') {
@@ -986,7 +988,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const id = row.dataset.ladderId;
     if (!id || !laddersTbody || !row.classList.contains('ladder-row')) return;
     const detailRow = laddersTbody.querySelector<HTMLTableRowElement>(
-      `tr[data-ladder-detail="${id}"]`
+      `tr[data-ladder-detail="${fmt.escapeAttr(id)}"]`
     );
     if (!detailRow) return;
     const open = detailRow.classList.contains('hide');
@@ -1345,8 +1347,9 @@ document.addEventListener('DOMContentLoaded', () => {
             }
             if (ct.innerHTML !== nt.innerHTML) ct.innerHTML = nt.innerHTML;
           }
-          const curDetail = laddersTbody.querySelector(`tr[data-ladder-detail="${id}"]`);
-          const nextDetail = tmp.querySelector(`tr[data-ladder-detail="${id}"]`);
+          const escId = fmt.escapeAttr(id);
+          const curDetail = laddersTbody.querySelector(`tr[data-ladder-detail="${escId}"]`);
+          const nextDetail = tmp.querySelector(`tr[data-ladder-detail="${escId}"]`);
           if (curDetail && nextDetail) {
             const activeEl = document.activeElement;
             const curMeta = curDetail.querySelector('.ladder-meta-slot');
@@ -1403,8 +1406,9 @@ document.addEventListener('DOMContentLoaded', () => {
         laddersTbody.innerHTML = laddersRowsHtml;
         expandedIds.forEach(id => {
           if (!id) return;
-          const r = laddersTbody.querySelector(`tr[data-ladder-id="${id}"]`);
-          const d = laddersTbody.querySelector(`tr[data-ladder-detail="${id}"]`);
+          const escId = fmt.escapeAttr(id);
+          const r = laddersTbody.querySelector(`tr[data-ladder-id="${escId}"]`);
+          const d = laddersTbody.querySelector(`tr[data-ladder-detail="${escId}"]`);
           if (r && d) {
             r.classList.add('expanded');
             r.setAttribute('aria-expanded', 'true');
@@ -1416,13 +1420,24 @@ document.addEventListener('DOMContentLoaded', () => {
     laddersTbody.querySelectorAll<HTMLTableRowElement>('tr[data-ladder-id]').forEach(row => {
       const id = row.dataset.ladderId || '';
       const isLive = Boolean(activeLadderId && id === activeLadderId);
-      const detailRow = laddersTbody.querySelector(`tr[data-ladder-detail="${id}"]`);
+      const detailRow = laddersTbody.querySelector(
+        `tr[data-ladder-detail="${fmt.escapeAttr(id)}"]`
+      );
       const liveSlot = detailRow?.querySelector('.ladder-live-slot');
       if (liveSlot) {
         const nextLive = isLive ? (liveBattleHtml || '') : '';
         if (liveSlot.innerHTML !== nextLive) {
+          const activeMetric = liveSlot.querySelector<HTMLElement>('.ai-panel')?.dataset.aiMetric;
           liveSlot.innerHTML = nextLive;
-          if (isLive) localizeNode(liveSlot);
+          if (isLive) {
+            localizeNode(liveSlot);
+            if (activeMetric) {
+              const btn = liveSlot.querySelector<HTMLButtonElement>(
+                `.ai-metric-btn[data-ai-metric="${fmt.escapeAttr(activeMetric)}"]`
+              );
+              btn?.click();
+            }
+          }
         }
         if (isLive && row.classList.contains('expanded')) tickAges();
       }
@@ -1432,8 +1447,10 @@ document.addEventListener('DOMContentLoaded', () => {
   setInterval(tickAges, 1000);
   fmt.bindAllClientTablePagers();
 
+  let lastSmokeQueueHtml = smokeSection?.innerHTML ?? '';
   const applySmokeQueue = (innerHtml?: string, queueLineHtml?: string) => {
-    if (smokeSection && typeof innerHtml === 'string') {
+    if (smokeSection && typeof innerHtml === 'string' && innerHtml !== lastSmokeQueueHtml) {
+      lastSmokeQueueHtml = innerHtml;
       smokeSection.innerHTML = innerHtml;
       localizeNode(smokeSection);
       fmt.bindAllClientTablePagers(smokeSection);
@@ -1463,50 +1480,51 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   };
 
-  if (typeof EventSource !== 'undefined' && sysCards) {
-    const es = new EventSource('/api/admin/stream');
-    fmt.onJsonEvent<AdminSystemEventPayload>(es, 'system', payload => {
-      if (typeof payload.generatedAt === 'number') {
-        clockOffsetSeconds = payload.generatedAt - Math.floor(Date.now() / 1000);
-      }
-      if (typeof payload.lastHeartbeatAt === 'number') {
-        lastHbAt = payload.lastHeartbeatAt;
-        sysCards.dataset.heartbeatAt = String(lastHbAt);
-      }
-      const auditAt = payload.arena?.audit?.completedAt;
-      if (typeof auditAt === 'number') {
-        lastAuditAt = auditAt;
-        sysCards.dataset.auditAt = String(lastAuditAt);
-      } else {
-        lastAuditAt = NaN;
-        sysCards.dataset.auditAt = '';
-      }
-      if (typeof payload.cardsHtml === 'string') {
-        sysCards.innerHTML = payload.cardsHtml;
-        localizeNode(sysCards);
-      }
-      if (typeof payload.liveBattleHtml === 'string') {
-        applyLadders(
-          payload.liveBattle,
-          payload.liveUpdatedAt,
-          payload.liveBattleHtml,
-          payload.laddersRowsHtml,
-          payload.laddersMetaHtml
-        );
-      }
-      if (typeof payload.smokeQueueHtml === 'string') {
-        applySmokeQueue(payload.smokeQueueHtml);
-      }
-    });
-    fmt.onJsonEvent<AdminSmokeQueuePayload>(es, 'smoke-queue', payload => {
-      if (typeof payload.generatedAt === 'number') {
-        clockOffsetSeconds = payload.generatedAt - Math.floor(Date.now() / 1000);
-      }
-      applySmokeQueue(payload.innerHtml, payload.queueLineHtml);
-    });
-    fmt.onJsonEvent<AdminRegistrationsPayload>(es, 'registrations', applyRegistrations);
-    es.addEventListener('projects', () => {
-      if (projectsPager) projectsPager.refresh().catch(() => {});
+  if (sysCards) {
+    fmt.connectVisibilitySse('/api/admin/stream', es => {
+      fmt.onJsonEvent<AdminSystemEventPayload>(es, 'system', payload => {
+        if (typeof payload.generatedAt === 'number') {
+          clockOffsetSeconds = payload.generatedAt - Math.floor(Date.now() / 1000);
+        }
+        if (typeof payload.lastHeartbeatAt === 'number') {
+          lastHbAt = payload.lastHeartbeatAt;
+          sysCards.dataset.heartbeatAt = String(lastHbAt);
+        }
+        const auditAt = payload.arena?.audit?.completedAt;
+        if (typeof auditAt === 'number') {
+          lastAuditAt = auditAt;
+          sysCards.dataset.auditAt = String(lastAuditAt);
+        } else {
+          lastAuditAt = NaN;
+          sysCards.dataset.auditAt = '';
+        }
+        if (typeof payload.cardsHtml === 'string') {
+          sysCards.innerHTML = payload.cardsHtml;
+          localizeNode(sysCards);
+        }
+        if (typeof payload.liveBattleHtml === 'string') {
+          applyLadders(
+            payload.liveBattle,
+            payload.liveUpdatedAt,
+            payload.liveBattleHtml,
+            payload.laddersRowsHtml,
+            payload.laddersMetaHtml
+          );
+        }
+        if (typeof payload.smokeQueueHtml === 'string') {
+          applySmokeQueue(payload.smokeQueueHtml);
+        }
+      });
+      fmt.onJsonEvent<AdminSmokeQueuePayload>(es, 'smoke-queue', payload => {
+        if (typeof payload.generatedAt === 'number') {
+          clockOffsetSeconds = payload.generatedAt - Math.floor(Date.now() / 1000);
+        }
+        applySmokeQueue(payload.innerHtml, payload.queueLineHtml);
+      });
+      fmt.onJsonEvent<AdminRegistrationsPayload>(es, 'registrations', applyRegistrations);
+      es.addEventListener('projects', () => {
+        if (projectsPager) projectsPager.refresh().catch(() => {});
+      });
     });
   }
 });
