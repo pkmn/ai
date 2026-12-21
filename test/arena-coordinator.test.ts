@@ -1755,6 +1755,7 @@ describe('Coordinator', () => {
     expect(archiveIdx).toBeGreaterThan(deployWaitIdx);
     expect(swIdx).toBeGreaterThan(archiveIdx);
     expect(script).toContain('timeout: 120_000');
+    expect(script).toContain('release_maint_lock');
     expect(script).toContain("trap 'exit 143' TERM");
     expect(script).not.toContain('ARENA_STATE_DIR');
     expect(script).not.toContain('ARENA_MAINT_WAIT_SECONDS');
@@ -1971,6 +1972,7 @@ describe('Coordinator', () => {
     expect(compileIdx).toBeGreaterThan(mergeIdx);
     expect(sigIdx).toBeGreaterThan(compileIdx);
     expect(script).toContain('trap cleanup EXIT');
+    expect(script).toContain('config/ladders.yml');
     expect(script).toContain("trap 'exit 143' TERM");
     expect(script).toContain("trap 'exit 130' INT");
     expect(script).toContain("trap 'exit 129' HUP");

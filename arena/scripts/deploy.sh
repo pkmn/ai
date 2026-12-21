@@ -56,9 +56,14 @@ if [ "$NEEDS_RESTART" -ne 0 ] || [ ! -s build/arena/index.js ]; then
     NEEDS_COMPILE=1
 fi
 
+NEEDS_LOCK=0
+if [ "$NEEDS_COMPILE" -ne 0 ] || ! git diff --quiet "$HEAD" origin/main -- config/ladders.yml; then
+    NEEDS_LOCK=1
+fi
+
 # Pause scheduling and wait for any in-flight match or nightly maintenance to finish before
-# mutating repo/node_modules/build.
-if [ "$NEEDS_COMPILE" -ne 0 ]; then
+# mutating repo/node_modules/build or installing pinned sim versions.
+if [ "$NEEDS_LOCK" -ne 0 ]; then
     mkdir -p "$STATE_DIR"
     if [[ -f "$DEPLOY_LOCK" ]]; then
         EXISTING_PID="$(cat "$DEPLOY_LOCK" 2>/dev/null || true)"

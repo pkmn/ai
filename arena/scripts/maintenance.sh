@@ -35,10 +35,7 @@ pid_alive() {
   [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null
 }
 
-cleanup() {
-  if [[ -n "$CHILD_PID" ]] && pid_alive "$CHILD_PID"; then
-    kill -TERM "$CHILD_PID" 2>/dev/null || true
-  fi
+release_maint_lock() {
   if [[ -f "$MAINT_LOCK" ]]; then
     local owner=""
     owner="$(cat "$MAINT_LOCK" 2>/dev/null || true)"
@@ -47,15 +44,28 @@ cleanup() {
     fi
   fi
 }
+
+acquire_maint_lock() {
+  printf '%s\n' "$$" > "${MAINT_LOCK}.tmp.$$"
+  mv -f "${MAINT_LOCK}.tmp.$$" "$MAINT_LOCK"
+}
+
+cleanup() {
+  if [[ -n "$CHILD_PID" ]] && pid_alive "$CHILD_PID"; then
+    kill -TERM "$CHILD_PID" 2>/dev/null || true
+  fi
+  release_maint_lock
+}
 trap cleanup EXIT
 trap 'exit 143' TERM
 trap 'exit 130' INT
 
 # Signal `ai.pkmn.arena` to pause scheduling new matches until this maintenance window finishes.
-printf '%s\n' "$$" > "${MAINT_LOCK}.tmp.$$"
-mv -f "${MAINT_LOCK}.tmp.$$" "$MAINT_LOCK"
+acquire_maint_lock
 
 # Wait for any in-flight match or deploy to finish (clearing stale locks whose PID is gone).
+# Yield `maintenance.lock` while a live `deploy.lock` is present so `deploy.sh` (which waits on
+# `maintenance.lock`) cannot AB-BA deadlock; `deploy.lock` itself keeps scheduling paused.
 WAITED=0
 while true; do
   BLOCKER=""
@@ -72,14 +82,22 @@ while true; do
   if [[ -z "$BLOCKER" && -f "$DEPLOY_LOCK" ]]; then
     DEPLOY_PID="$(cat "$DEPLOY_LOCK" 2>/dev/null || true)"
     if pid_alive "$DEPLOY_PID"; then
+      release_maint_lock
       BLOCKER="deploy.lock"
       BLOCKER_PID="$DEPLOY_PID"
     else
       rm -f "$DEPLOY_LOCK"
     fi
   fi
-  [[ -z "$BLOCKER" ]] && break
+  if [[ -z "$BLOCKER" ]]; then
+    if [[ ! -f "$MAINT_LOCK" ]]; then
+      acquire_maint_lock
+      continue
+    fi
+    break
+  fi
   if (( WAITED >= MAX_WAIT_SECONDS )); then
+    acquire_maint_lock
     echo "WARNING: ${BLOCKER} (PID ${BLOCKER_PID}) still held after ${MAX_WAIT_SECONDS}s; proceeding" >&2
     break
   fi
