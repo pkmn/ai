@@ -860,6 +860,24 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
     expect(605_800 - clk.enteredAt!).toBe(3600);
   });
 
+  test('preserves Top-K streak when entering inside a long idle gap', () => {
+    // Previous match was at t=0; entrant became #1 via admin event at t=8000; next match at t=10000
+    // (raw interval 10000s -> 3600s credited, 6400s uncounted across the ladder).
+    let clk = ratings.advanceTopKClock(
+      {maxStreakSeconds: 0, totalSeconds: 0},
+      true,
+      {nowSeconds: 8000, deltaSeconds: 0, credit: false}
+    );
+    clk = ratings.advanceTopKClock(clk, true, {
+      nowSeconds: 10_000,
+      deltaSeconds: 3600,
+      uncountedSeconds: 6400,
+    });
+    expect(clk.totalSeconds).toBe(2000);
+    expect(clk.maxStreakSeconds).toBe(2000);
+    expect(clk.enteredAt).toBe(8000);
+  });
+
   test('preserves Top-K enteredAt across zero-credit recomputes before next match', () => {
     let clk = ratings.advanceTopKClock(
       {maxStreakSeconds: 0, totalSeconds: 0},

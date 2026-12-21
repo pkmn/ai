@@ -1769,6 +1769,7 @@ export function replayLadderRatings(
     };
 
     let transitionPtr = 0;
+    let lastTransitionAt: number | undefined;
     const isDeactivatingEvent = (ev: (typeof transitions)[number]) =>
       ev.event === 'retired' || ev.event === 'quarantined';
     const applyTransitionsUpTo = (cutoffAt: number, includeDeactivateAtCutoff: boolean) => {
@@ -1796,6 +1797,7 @@ export function replayLadderRatings(
           transitionPtr++;
         }
         if (anyChanged && prevMatchSec !== undefined) {
+          lastTransitionAt = groupAt;
           lastRes = applyRatingsToEntriesAndFamilies({
             entries,
             pairs: pairsList,
@@ -1912,17 +1914,20 @@ export function replayLadderRatings(
     }
 
     if (!lastRes || roleChanged) {
+      const finalNowSec = Math.max(prevMatchSec ?? 0, lastTransitionAt ?? 0) ||
+        Math.floor(Date.now() / 1000);
       lastRes = applyRatingsToEntriesAndFamilies({
         entries,
         pairs: pairsList,
         anchorIndex,
-        nowSec: prevMatchSec ?? Math.floor(Date.now() / 1000),
+        nowSec: finalNowSec,
         prevMatchSec: undefined,
+        creditClock: false,
         families,
         warmStartTheta,
       });
       if (roleChanged && prevMatchSec !== undefined) {
-        recordActiveSnapshots(snapshotBucketAt(prevMatchSec));
+        recordActiveSnapshots(snapshotBucketAt(finalNowSec));
       }
     }
 

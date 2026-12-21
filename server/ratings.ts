@@ -1387,10 +1387,15 @@ export function advanceTopKClock(
   }
 
   if (enteredAt !== undefined) {
-    const creditedDelta = Math.min(deltaSeconds, Math.max(0, nowSeconds - enteredAt));
+    const elapsedSinceEntry = Math.max(0, nowSeconds - enteredAt);
+    const creditedDelta = Math.min(deltaSeconds, elapsedSinceEntry);
     nextTotal += creditedDelta;
+    const entryUncounted = Math.min(
+      Math.max(0, uncountedSeconds),
+      elapsedSinceEntry - creditedDelta
+    );
     const effectiveEntered = Math.max(
-      Math.min(nowSeconds, enteredAt + Math.max(0, uncountedSeconds)),
+      Math.min(nowSeconds, enteredAt + entryUncounted),
       nowSeconds - nextTotal
     );
     const currentRunSeconds = Math.max(0, nowSeconds - effectiveEntered);

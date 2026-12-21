@@ -11347,6 +11347,48 @@ describe('ranked gate and Top-K reign invariants', () => {
     }
   });
 
+  test('replayLadderRatings does not rewind enteredAt on legacy post-match retirement', () => {
+    const {db, versionIds, now} = createRankedField(3);
+    try {
+      const ladderId = 'gen9randombattle';
+      db.setLadderAnchor(ladderId, 'agent03', '1.0.0', now + 50);
+      let ts = now + 100;
+      let seq = 1;
+      for (let round = 0; round < 35; round++) {
+        for (const [i, j, cat] of [
+          [versionIds[0], versionIds[1], round % 4 === 0 ? 'LL' : round % 4 === 1 ? 'WL' : 'WW'],
+          [versionIds[0], versionIds[2], round % 5 === 0 ? 'LL' : round % 3 === 0 ? 'WL' : 'WW'],
+          [versionIds[1], versionIds[2], round % 3 === 0 ? 'WW' : round % 3 === 1 ? 'LL' : 'WL'],
+        ] as const) {
+          ts += 1800;
+          recordPair(db, `legacy-ret-${seq++}`, i, j, cat, ts);
+        }
+      }
+
+      // Simulate a legacy row retired after the last match without a ladder_entry_events record.
+      db.db.prepare(
+        `UPDATE ladder_entries SET role = 'retired', retired_at = ?
+         WHERE ladder_id = ? AND version_id = ?`
+      ).run(ts + 500, ladderId, versionIds[0]);
+
+      const beforeReplay = db.replayLadderRatings(ladderId);
+      expect(beforeReplay.matchesReplayed).toBeGreaterThan(0);
+
+      const v1Row = db.db.prepare(
+        `SELECT top1_entered_at, top1_max_streak_seconds, top1_total_seconds
+         FROM ladder_entries WHERE ladder_id = ? AND version_id = ?`
+      ).get(ladderId, versionIds[1]) as {
+        top1_entered_at: number | null;
+        top1_max_streak_seconds: number;
+        top1_total_seconds: number;
+      };
+      expect(v1Row.top1_entered_at).toBe(ts);
+      expect(v1Row.top1_max_streak_seconds).toBeLessThanOrEqual(v1Row.top1_total_seconds);
+    } finally {
+      db.close();
+    }
+  });
+
   test('archiving a ladder records retired lifecycle events for active entries', () => {
     const {db, versionIds, now} = createRankedField(2);
     try {
