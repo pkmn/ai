@@ -27,7 +27,7 @@ import {getDex, hashTeam} from '../teams';
 
 import * as arena from './arena';
 import * as badges from './badges';
-import {bundleClient} from './bundle';
+import {renderClientScript} from './bundle';
 import * as matchmaking from './matchmaking';
 import * as profile from './profile';
 import * as ratings from './ratings';
@@ -2110,7 +2110,7 @@ function renderLadderHtml(opts: {
           {util.raw(util.safeJson(historyPayload))}
         </script>
       )}
-      <script>{util.raw(bundleClient('client-ladder'))}</script>
+      {renderClientScript('client-ladder')}
     </>
   );
 
@@ -2478,7 +2478,7 @@ function renderArenaHubHtml(opts: {
         <h2><a href='#tournaments' className='subtle'>Tournaments</a></h2>
         {util.raw(tournamentsSummaryHtml)}
       </section>
-      <script>{util.raw(bundleClient('client-hub'))}</script>
+      {renderClientScript('client-hub')}
     </>
   );
 
@@ -2798,7 +2798,7 @@ function renderBattlesPage(opts: {
             : {}),
         }))}
       </script>
-      <script>{util.raw(bundleClient('client-battles'))}</script>
+      {renderClientScript('client-battles')}
     </>
   );
 
@@ -3375,8 +3375,8 @@ export function register(app: polka.Polka, options: Options) {
       body: renderer.render({
         id: 'projects',
         ...projectsPage,
+        content: `${String(projectsPage.content)}${String(renderClientScript('client-projects'))}`,
         header: build.injectLiveBanner(projectsPage.header, db.getRunningTournament()),
-        script: bundleClient('client-projects'),
       }),
       contentType: 'text/html; charset=utf-8',
     });

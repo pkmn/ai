@@ -82,7 +82,7 @@ const SOURCE_RESTRICTED_SYNTAX = [
 ];
 
 export default [...pkmn, {
-  ignores: ["eslint.config.mjs", ".shots/", "build/", "private/", "teams/*/", "wiki/"]
+  ignores: ["eslint.config.mjs", ".shots/", "build/", "public/", "private/", "teams/*/", "wiki/"]
 }, {
   files: ["**/*.{ts,tsx}"],
   rules: {

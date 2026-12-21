@@ -12,7 +12,7 @@ import * as util from '../static/util';
 import {getDex} from '../teams';
 
 import * as arena from './arena';
-import {bundleClient} from './bundle';
+import {renderClientScript} from './bundle';
 import * as render from './render';
 import {humanizePackedTeam} from './teams';
 
@@ -1829,7 +1829,7 @@ export function renderTournamentPage(opts: {
       <script id='tournament-init' type='application/json'>
         {util.raw(util.safeJson({viewerInit: broadcastRes.viewerInit, pageInit}))}
       </script>
-      <script>{util.raw(bundleClient('client-tournament'))}</script>
+      {renderClientScript('client-tournament')}
     </>
   );
 

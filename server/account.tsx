@@ -20,7 +20,7 @@ import * as util from '../static/util';
 import * as arena from './arena';
 import {Auth, REGISTER_ISSUE_URL, isAdmin, isCrossSiteRequest} from './auth';
 import * as badges from './badges';
-import {bundleClient} from './bundle';
+import {renderClientScript} from './bundle';
 import {extractPerspectiveLogs} from './protocol';
 import * as ratings from './ratings';
 import * as render from './render';
@@ -1708,7 +1708,7 @@ export function renderAccountPage(opts: {
         }
       )}
 
-      <script>{bundleClient('client-account')}</script>
+      {renderClientScript('client-account')}
     </>
   );
 

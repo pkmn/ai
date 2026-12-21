@@ -18,7 +18,7 @@ import {Project} from '../static/projects';
 import * as util from '../static/util';
 
 import * as auth from './auth';
-import {bundleClient} from './bundle';
+import {renderClientScript} from './bundle';
 
 const execFileAsync = promisify(execFile);
 
@@ -2034,7 +2034,7 @@ export function register(app: polka.Polka, wiki: Wiki): Wiki {
               );
             })}
           </util.PaginatedTable>
-          <script>{util.raw(bundleClient('client-pager'))}</script>
+          {renderClientScript('client-pager')}
         </>
       ) : (
         <p>No history for this page yet.</p>

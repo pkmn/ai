@@ -9,7 +9,7 @@ import * as util from '../static/util';
 import {getDex} from '../teams';
 
 import * as arena from './arena';
-import {bundleClient} from './bundle';
+import {renderClientScript} from './bundle';
 import * as ratings from './ratings';
 import {normalizeCanonicalPacked, parsePoolTeamLabel} from './teams';
 
@@ -3758,7 +3758,7 @@ export function renderLadderSection(data: LadderData): util.Child {
           <div data-stats-pane='records' className='hide'>
             {renderLadderRecordsPane(data.records, data.highlights)}
           </div>
-          <script>{util.raw(bundleClient('client-ladder-stats'))}</script>
+          {renderClientScript('client-ladder-stats')}
         </div>
       </details>
     </section>
@@ -4426,7 +4426,7 @@ export function renderArenaPage(opts: {
 
       <div id='stats-tooltip' className='stats-tooltip hide' />
       <script id='arena-stats-data' type='application/json'>{util.raw(safeJson)}</script>
-      <script>{util.raw(bundleClient('client-stats'))}</script>
+      {renderClientScript('client-stats')}
     </>
   );
 

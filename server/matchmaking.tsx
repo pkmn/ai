@@ -6,7 +6,7 @@ import * as mmUi from '../static/ui/matchmaking';
 import * as util from '../static/util';
 
 import * as arena from './arena';
-import {bundleClient} from './bundle';
+import {renderClientScript} from './bundle';
 import * as ratings from './ratings';
 
 const QUEUE_STEPS = 10;
@@ -284,7 +284,7 @@ function renderDisclosureShell(opts: {
         </div>
       </details>
       <script type='application/json' id='mm-data'>{util.raw(util.safeJson(opts.payload))}</script>
-      <script>{util.raw(bundleClient('client-matchmaking'))}</script>
+      {renderClientScript('client-matchmaking')}
     </section>
   );
 }

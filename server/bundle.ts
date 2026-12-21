@@ -1,11 +1,22 @@
+import * as crypto from 'crypto';
+import * as fs from 'fs';
+import * as path from 'path';
+
 import * as esbuild from 'esbuild';
 
 import * as util from '../static/util';
 
-// Bundles a browser entrypoint under `static/ui/` once per process into a minified IIFE string
-// safe for inline `<script>` embedding. Injects `static/dom.ts` so shared `.tsx` UI components
-// compile with the exact same `h`/`Fragment` runtime in both Node SSR and the browser.
+export interface ClientAssetManifest {
+  files: Record<string, string>;
+  inline: {
+    earlyTheme: string;
+    chrome: string;
+  };
+}
+
+const INLINE_ENTRIES = new Set(['client-early-theme', 'client-chrome']);
 const BUNDLES = new Map<string, string>();
+const manifestCache = new Map<string, {mtimeMs: number; manifest: ClientAssetManifest}>();
 
 export function escapeInlineScript(code: string): string {
   return code
@@ -13,9 +24,7 @@ export function escapeInlineScript(code: string): string {
     .replace(/<!--/g, '<\\!--');
 }
 
-export function bundleClient(entryName: string): string {
-  const existing = BUNDLES.get(entryName);
-  if (existing !== undefined) return existing;
+function compileClientEntry(entryName: string): string {
   const result = esbuild.buildSync({
     absWorkingDir: util.ROOT,
     entryPoints: [util.root('static', 'ui', `${entryName}.ts`)],
@@ -30,7 +39,109 @@ export function bundleClient(entryName: string): string {
     jsxFragment: 'Fragment',
     inject: [util.root('static', 'dom.ts')],
   });
-  const bundled = escapeInlineScript(result.outputFiles[0]?.text ?? '');
+  return result.outputFiles[0]?.text ?? '';
+}
+
+export function bundleClient(entryName: string): string {
+  const existing = BUNDLES.get(entryName);
+  if (existing !== undefined) return existing;
+  const bundled = escapeInlineScript(compileClientEntry(entryName));
   BUNDLES.set(entryName, bundled);
   return bundled;
+}
+
+export function buildClientAssets(publicDir = util.root('public')): ClientAssetManifest {
+  const uiDir = util.root('static', 'ui');
+  const assetsDir = path.join(publicDir, 'assets');
+  fs.mkdirSync(assetsDir, {recursive: true});
+
+  const entries = fs.readdirSync(uiDir)
+    .filter(f => f.startsWith('client-') && f.endsWith('.ts'))
+    .map(f => f.slice(0, -'.ts'.length))
+    .sort();
+
+  const files: Record<string, string> = {};
+  const keepFiles = new Set<string>(['manifest.json']);
+  let earlyTheme = '';
+  let chrome = '';
+
+  for (const entry of entries) {
+    const code = compileClientEntry(entry);
+    if (entry === 'client-early-theme') {
+      earlyTheme = escapeInlineScript(code);
+      continue;
+    }
+    if (entry === 'client-chrome') {
+      chrome = escapeInlineScript(code);
+      continue;
+    }
+    if (INLINE_ENTRIES.has(entry)) continue;
+    const hash = crypto.createHash('sha256').update(code).digest('hex').slice(0, 8);
+    const fileName = `${entry}.${hash}.js`;
+    const filePath = path.join(assetsDir, fileName);
+    if (!fs.existsSync(filePath)) {
+      util.writeFileAtomic(filePath, code);
+    }
+    keepFiles.add(fileName);
+    files[entry] = `/assets/${fileName}`;
+  }
+
+  for (const existing of fs.readdirSync(assetsDir)) {
+    if (!keepFiles.has(existing)) {
+      fs.rmSync(path.join(assetsDir, existing), {force: true});
+    }
+  }
+
+  const manifest: ClientAssetManifest = {
+    files,
+    inline: {earlyTheme, chrome},
+  };
+  util.writeFileAtomic(
+    path.join(assetsDir, 'manifest.json'),
+    `${JSON.stringify(manifest, null, 2)}\n`
+  );
+  return manifest;
+}
+
+function loadManifest(publicDir: string): ClientAssetManifest | undefined {
+  const manifestPath = path.join(publicDir, 'assets', 'manifest.json');
+  let mtimeMs: number;
+  try {
+    mtimeMs = fs.statSync(manifestPath).mtimeMs;
+  } catch {
+    return undefined;
+  }
+  const cached = manifestCache.get(manifestPath);
+  if (cached?.mtimeMs === mtimeMs) return cached.manifest;
+  try {
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as ClientAssetManifest;
+    manifestCache.set(manifestPath, {mtimeMs, manifest});
+    return manifest;
+  } catch {
+    return undefined;
+  }
+}
+
+export function getInlineChromeScripts(
+  publicDir = util.root('public')
+): {earlyTheme: string; chrome: string} {
+  const manifest = loadManifest(publicDir);
+  if (manifest?.inline?.earlyTheme && manifest.inline.chrome) {
+    return manifest.inline;
+  }
+  return {
+    earlyTheme: bundleClient('client-early-theme'),
+    chrome: bundleClient('client-chrome'),
+  };
+}
+
+export function renderClientScript(
+  entryName: string,
+  publicDir = util.root('public')
+): util.Html {
+  const href = loadManifest(publicDir)?.files[entryName];
+  if (href) {
+    return util.raw(`<script defer src="${util.escapeHtml(href)}"></script>`);
+  }
+  return util.raw(`<script>${bundleClient(entryName)}</script>`);
 }

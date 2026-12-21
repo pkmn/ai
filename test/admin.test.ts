@@ -10,6 +10,7 @@ import {ALL_SLOTS, COOLDOWN_SECONDS, Database, FAILED_SMOKE_WINDOW_SECONDS} from
 import * as admin from '../server/admin';
 import * as arena from '../server/arena';
 import * as auth from '../server/auth';
+import {bundleClient} from '../server/bundle';
 import type * as discord from '../server/discord';
 import * as ratings from '../server/ratings';
 import * as system from '../server/system';
@@ -217,7 +218,8 @@ describe('/admin dashboard & API', () => {
     });
     expect(htmlRes.status).toBe(200);
     const html = await htmlRes.text();
-    expect(html).toContain('__pkmnAiChartHover');
+    expect(html).toMatch(/<script defer src="\/assets\/client-admin\.[0-9a-f]{8}\.js"><\/script>/);
+    expect(bundleClient('client-admin')).toContain('__pkmnAiChartHover');
   });
 
   test('renders role-inferred Discord links distinctly and deduplicates linked ones', async () => {
@@ -2287,8 +2289,10 @@ describe('/admin dashboard & API', () => {
   test('renders non-error admin feedback banners in regular text style', () => {
     const snap = admin.buildAdminSnapshot(db, 'scheibo', arenaHandle, now);
     const html = admin.renderAdminPage({snapshot: snap, allLadders: db.getLadders()});
-    expect(html).toContain('"admin-feedback no":"admin-feedback"');
-    expect(html).not.toContain('"admin-feedback yes"');
+    expect(html).toMatch(/<script defer src="\/assets\/client-admin\.[0-9a-f]{8}\.js"><\/script>/);
+    const js = bundleClient('client-admin');
+    expect(js).toContain('"admin-feedback no":"admin-feedback"');
+    expect(js).not.toContain('"admin-feedback yes"');
   });
 
   test('renders empty smoke queue section with link from Arena system card', async () => {
@@ -3496,7 +3500,8 @@ describe('/admin dashboard & API', () => {
     const html = await (await fetch(`${baseUrl}/admin/`, {
       headers: {Cookie: cookieFor('scheibo')},
     })).text();
-    expect(html).toContain('tr.ladder-live-detail:not(.hide) .live-panel');
+    expect(html).toMatch(/<script defer src="\/assets\/client-admin\.[0-9a-f]{8}\.js"><\/script>/);
+    expect(bundleClient('client-admin')).toContain('tr.ladder-live-detail:not(.hide) .live-panel');
   });
 
   test('renders typed confirmation dialog outside projects tbody for all destructive actions',
@@ -3506,11 +3511,12 @@ describe('/admin dashboard & API', () => {
       })).text();
       expect(html).toContain('id="admin-confirm-dialog"');
       expect(html).toContain('id="admin-confirm-reason"');
-      expect(html).toContain('Confirm retire');
-      expect(html).toContain('Confirm discard');
-      expect(html).toContain('Confirm wipe');
-      expect(html).toContain('Confirm quarantine');
-      expect(html).toContain('Confirm unquarantine');
+      const js = bundleClient('client-admin');
+      expect(js).toContain('Confirm retire');
+      expect(js).toContain('Confirm discard');
+      expect(js).toContain('Confirm wipe');
+      expect(js).toContain('Confirm quarantine');
+      expect(js).toContain('Confirm unquarantine');
       expect(html).not.toContain('inline-confirm');
     });
 
@@ -3518,8 +3524,10 @@ describe('/admin dashboard & API', () => {
     const html = await (await fetch(`${baseUrl}/admin/`, {
       headers: {Cookie: cookieFor('scheibo')},
     })).text();
-    expect(html).toContain('.dataset.pending="1"');
-    expect(html).toContain('.dataset.pending)');
+    expect(html).toMatch(/<script defer src="\/assets\/client-admin\.[0-9a-f]{8}\.js"><\/script>/);
+    const js = bundleClient('client-admin');
+    expect(js).toContain('.dataset.pending="1"');
+    expect(js).toContain('.dataset.pending)');
   });
 
   test('weights a settled ladder to 100% via /api/admin/ladders/weights using slot IDs',
@@ -3558,7 +3566,7 @@ describe('/admin dashboard & API', () => {
       expect(html).toContain(`data-ladder-weight-save="${rby.id}"`);
       expect(html).toContain('data-ladder-status-action="archived"');
       // 100% preset uses typed confirmation dialog.
-      expect(html).toContain('Confirm 100%');
+      expect(bundleClient('client-admin')).toContain('Confirm 100%');
       // Aging does not factor into pick breakdowns when normal pool is 0%.
       expect(html).not.toContain('class="c-age"');
     });

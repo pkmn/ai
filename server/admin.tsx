@@ -20,7 +20,7 @@ import * as util from '../static/util';
 import * as account from './account';
 import * as arena from './arena';
 import {Auth, isAdmin, isCrossSiteRequest} from './auth';
-import {bundleClient} from './bundle';
+import {renderClientScript} from './bundle';
 import type {AgentDiscordMember} from './discord';
 import * as matchmaking from './matchmaking';
 import * as ratings from './ratings';
@@ -3748,7 +3748,7 @@ export function renderAdminPage(opts: {
         </form>
       </dialog>
 
-      <script>{bundleClient('client-admin')}</script>
+      {renderClientScript('client-admin')}
     </>
   );
 

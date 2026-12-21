@@ -9,7 +9,7 @@ import * as surveyUi from '../static/ui/survey';
 import * as util from '../static/util';
 
 import {Auth, isAdmin, isCrossSiteRequest} from './auth';
-import {bundleClient} from './bundle';
+import {renderClientScript} from './bundle';
 import * as discord from './discord';
 
 const SURVEY_STYLE = fs.readFileSync(util.root('static', 'style', 'survey.css'), 'utf8');
@@ -790,7 +790,7 @@ function renderSurveyPage(params: RenderSurveyPageParams): string {
       <script id='survey-data' type='application/json'>
         {util.raw(util.safeJson(clientPayload))}
       </script>
-      <script>{util.raw(bundleClient('client-survey'))}</script>
+      {renderClientScript('client-survey')}
     </>
   );
 

@@ -302,8 +302,21 @@ export function createServerApp(options: ServerAppOptions): ServerAppHandle {
     next: (err?: unknown) => void
   ) => void;
   const staticWare = serveStatic(publicDir) as unknown as Middleware;
+  const fallbackAssetsWare = path.resolve(publicDir) !== path.resolve(util.root('public'))
+    ? (serveStatic(util.root('public')) as unknown as Middleware)
+    : undefined;
   const gatedStaticWare: Middleware = (req, res, next) => {
     const [pathname, query] = (req.url ?? '/').split('?');
+    if (pathname.startsWith('/assets/') && fallbackAssetsWare) {
+      staticWare(req, res, err => {
+        if (err) {
+          next(err);
+          return;
+        }
+        fallbackAssetsWare(req, res, next);
+      });
+      return;
+    }
     const ladderAssetMatch = /^\/arena\/ladders\/([^/]+)\/([^/]+)$/.exec(pathname);
     if (ladderAssetMatch && /(?:\.tar\.zst|\.log\.json)$/i.test(ladderAssetMatch[2])) {
       let ladderId = ladderAssetMatch[1];

@@ -12,6 +12,7 @@ import type * as db from '../db';
 import * as account from '../server/account';
 import * as arena from '../server/arena';
 import * as auth from '../server/auth';
+import {bundleClient} from '../server/bundle';
 import {clearReferencePoolCache, splitSubmittedTeams} from '../server/teams';
 import * as wiki from '../server/wiki';
 import {generateValidVgcTeams} from '../tools/mock';
@@ -2905,7 +2906,10 @@ describe('account routes', () => {
         );
         expect(html).toContain(`data-server-now="${currentNow}"`);
         expect(html).toContain('data-initial-meta="');
-        expect(html).toContain('addEventListener("idle"');
+        expect(html).toMatch(
+          /<script defer src="\/assets\/client-account\.[0-9a-f]{8}\.js"><\/script>/
+        );
+        expect(bundleClient('client-account')).toContain('addEventListener("idle"');
       });
 
     test('renders live init diagnostic without deducting bank clocks', async () => {

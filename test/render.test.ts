@@ -1071,7 +1071,10 @@ describe('populated Arena leaderboard views', () => {
     );
     expect(metaProfileHtml).toContain('class="h2h-table"');
     expect(metaProfileHtml).toContain('data-col="0" data-type="str">Opponent</th>');
-    expect(metaProfileHtml).toContain('Shared Opponent');
+    expect(metaProfileHtml).toMatch(
+      /<script defer src="\/assets\/client-profile\.[0-9a-f]{8}\.js"><\/script>/
+    );
+    expect(bundleClient('client-profile')).toContain('Shared Opponent');
     expect(metaProfileHtml).toContain('Top 1');
     expect(metaProfileHtml).toContain(
       '<link rel="preconnect" href="https://play.pokemonshowdown.com">'
@@ -2529,15 +2532,19 @@ describe('ladder match Elo deltas and stats routes', () => {
 
   test('scopes ladder standings rows strictly to #standings in client script', async () => {
     const html = await h.getText('/arena/ladders/rby/');
-    expect(html).toContain('#standings .standings-table tbody tr');
-    expect(html).toContain('table.stats-table tbody');
+    expect(html).toMatch(/<script defer src="\/assets\/client-ladder\.[0-9a-f]{8}\.js"><\/script>/);
+    const js = bundleClient('client-ladder');
+    expect(js).toContain('#standings .standings-table tbody tr');
+    expect(js).toContain('table.stats-table tbody');
   });
 
   test('persists ladder version filter selection in localStorage', async () => {
     const html = await h.getText('/arena/ladders/rby/');
-    expect(html).toContain('pkmn-ladder-versions');
-    expect(html).toContain('localStorage.setItem');
-    expect(html).toContain('localStorage.getItem');
+    expect(html).toMatch(/<script defer src="\/assets\/client-ladder\.[0-9a-f]{8}\.js"><\/script>/);
+    const js = bundleClient('client-ladder');
+    expect(js).toContain('pkmn-ladder-versions');
+    expect(js).toContain('localStorage.setItem');
+    expect(js).toContain('localStorage.getItem');
   });
 });
 
@@ -5026,7 +5033,10 @@ describe('JSON route parity & retired pool archives', () => {
       expect(html).not.toContain('id="live-hp-pct"');
       expect(html).toContain('id="live-panel-wrap"');
       expect(html).not.toContain('Show HP %');
-      expect(html).toContain('pkmn-live-hp-percent');
+      expect(html).toMatch(
+        /<script defer src="\/assets\/client-battles\.[0-9a-f]{8}\.js"><\/script>/
+      );
+      expect(bundleClient('client-battles')).toContain('pkmn-live-hp-percent');
       expect(html).toContain('<span class="hp-pct" aria-hidden="true">98%</span>');
       expect(html).toContain('<span class="hp-pct" aria-hidden="true">0%</span>');
       expect(html).not.toContain('orb-svg');
@@ -5084,7 +5094,10 @@ describe('JSON route parity & retired pool archives', () => {
       const profileHtml = await h.getText('/projects/foul-play/');
       expect(profileHtml).toContain('data-detail-for="gen1ou-0000991"');
       expect(profileHtml).toContain('<span class="hp-pct" aria-hidden="true">87%</span>');
-      expect(profileHtml).toContain('pkmn-live-hp-percent');
+      expect(profileHtml).toMatch(
+        /<script defer src="\/assets\/client-profile\.[0-9a-f]{8}\.js"><\/script>/
+      );
+      expect(bundleClient('client-profile')).toContain('pkmn-live-hp-percent');
     } finally {
       await h.close();
     }
@@ -5230,8 +5243,12 @@ describe('JSON route parity & retired pool archives', () => {
     const h = await startRenderHarness({db, publicDir: tmpPublic, now: NOW});
     try {
       const html = await h.getText('/projects/foul-play/');
-      expect(html).toContain('.table-wrap.reign');
-      expect(html).toContain('createElement("tbody")');
+      expect(html).toMatch(
+        /<script defer src="\/assets\/client-profile\.[0-9a-f]{8}\.js"><\/script>/
+      );
+      const js = bundleClient('client-profile');
+      expect(js).toContain('.table-wrap.reign');
+      expect(js).toContain('createElement("tbody")');
     } finally {
       await h.close();
     }
@@ -5241,7 +5258,10 @@ describe('JSON route parity & retired pool archives', () => {
     const h = await startRenderHarness({db, publicDir: tmpPublic, now: NOW});
     try {
       const html = await h.getText('/projects/foul-play/');
-      expect(html).toContain('hasOwnProperty');
+      expect(html).toMatch(
+        /<script defer src="\/assets\/client-profile\.[0-9a-f]{8}\.js"><\/script>/
+      );
+      expect(bundleClient('client-profile')).toContain('hasOwnProperty');
     } finally {
       await h.close();
     }
@@ -6659,7 +6679,10 @@ describe('JSON route parity & retired pool archives', () => {
       expect(doc.ladders[0].versions[0].infoStatus).toBe('partial');
       const html = await (await fetch(`${base}/projects/alpha/`)).text();
       expect(html).toContain('class="info-dot partial yes"');
-      expect(html).toContain('searchParams.set("v"');
+      expect(html).toMatch(
+        /<script defer src="\/assets\/client-profile\.[0-9a-f]{8}\.js"><\/script>/
+      );
+      expect(bundleClient('client-profile')).toContain('searchParams.set("v"');
       expect(html).toContain('tabindex="0"');
     } finally {
       arenaHandle.close();
@@ -8821,7 +8844,11 @@ describe('CCRL/TCEC parity features', () => {
         expect(html).toContain('data-curve="');
         expect(html).toContain('max="350"');
         expect(html).toContain('id="cmp-select"');
-        expect(html).toContain('/compare.json?ladder=');
+        expect(html).toMatch(
+          /<script defer src="\/assets\/client-profile\.[0-9a-f]{8}\.js"><\/script>/
+        );
+        const js = bundleClient('client-profile');
+        expect(js).toContain('/compare.json?ladder=');
         expect(html).toContain('.h2h-table th .muted');
 
         const cmpRes = await h.getRaw(
@@ -8921,6 +8948,9 @@ describe('CCRL/TCEC parity features', () => {
         expect(html).toContain('gtab-upcoming');
         expect(html).toContain('gtab-usage');
         expect(html).toContain('id="live-team-sheet"');
+        expect(html).toMatch(
+          /<script defer src="\/assets\/client-tournament\.[0-9a-f]{8}\.js"><\/script>/
+        );
       } finally {
         await h.close();
       }

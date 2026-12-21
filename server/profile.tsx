@@ -16,7 +16,7 @@ import * as profileUi from '../static/ui/profile';
 import * as util from '../static/util';
 
 import * as arena from './arena';
-import {bundleClient} from './bundle';
+import {renderClientScript} from './bundle';
 import * as ratings from './ratings';
 import * as render from './render';
 import * as arenaStats from './stats';
@@ -3528,9 +3528,8 @@ export function renderAgentProfileHtml(opts: {
           <p className='empty-state muted'>No completed matches yet.</p>
         </section>
 
-        {tournamentEntries.length > util.TABLE_PAGE_SIZE && (
-          <script>{util.raw(bundleClient('client-pager'))}</script>
-        )}
+        {tournamentEntries.length > util.TABLE_PAGE_SIZE &&
+          renderClientScript('client-pager')}
       </>
     );
     return renderer.render({
@@ -3824,7 +3823,7 @@ export function renderAgentProfileHtml(opts: {
           agentLinks: defaultBundle.agentLinks,
         }))}
       </script>
-      <script>{util.raw(bundleClient('client-profile'))}</script>
+      {renderClientScript('client-profile')}
     </>
   );
 

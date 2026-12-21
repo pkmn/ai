@@ -12,7 +12,7 @@ import favicons from 'favicons';
 import * as site from 'site';
 
 import {ALL_SLOTS, DB_PATH, Database, parseArenaProjects} from '../db';
-import {bundleClient} from '../server/bundle';
+import {buildClientAssets, getInlineChromeScripts} from '../server/bundle';
 import * as viewer from '../server/viewer';
 
 import * as glossary from './glossary';
@@ -304,6 +304,7 @@ export function syncStaticLiveBanner(
         }
         if (
           rel === 'api' ||
+          rel === 'assets' ||
           rel === 'chat' ||
           rel === 'account' ||
           rel === 'projects' ||
@@ -362,8 +363,9 @@ export class Renderer extends site.page.Renderer {
   }
 
   override render(page: Page, replace?: (s: string) => string) {
-    const chromeScript = bundleClient('client-chrome');
-    const earlyThemeScript = bundleClient('client-early-theme');
+    const {earlyTheme: earlyThemeScript, chrome: chromeScript} = getInlineChromeScripts(
+      this.siteConfig.public
+    );
     const script = page.script ? `${chromeScript}\n${page.script}` : chromeScript;
     const banner = this.liveBannerProvider?.() ?? '';
     const rawHeader = page.header !== undefined ? String(page.header) : undefined;
@@ -525,10 +527,11 @@ const build = async (rebuild?: boolean) => {
 
   let actual = fs.list(PUBLIC);
   let expected = new Set([
-    'projects', 'research', 'concepts', 'glossary', 'release', 'chat', 'arena',
+    'assets', 'projects', 'research', 'concepts', 'glossary', 'release', 'chat', 'arena',
     'account', 'wiki', 'background', 'index.html', 'favicon.svg',
     'cc.svg', 'by.svg', 'sa.svg', 'projects.bib', 'research.bib', 'llms.txt', 'robots.txt',
   ]);
+  buildClientAssets(PUBLIC);
   if (!rebuild) {
     const icons = await favicons(path.join(STATIC, 'favicon.svg'), {path: PUBLIC});
     for (const icon of icons.images) {
