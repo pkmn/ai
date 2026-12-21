@@ -607,7 +607,6 @@ export interface MatchCompletePayload {
 export interface MatchCompleteResponse {
   ok: true;
   duplicate: boolean;
-  archivedLadder: boolean;
 }
 
 export interface LadderArchiveResponse {

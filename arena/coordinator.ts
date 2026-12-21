@@ -646,11 +646,9 @@ export class Coordinator {
     return {mode, target};
   }
 
-  private async sendMatchComplete(
-    payload: arena.MatchCompletePayload
-  ): Promise<{archivedLadder: boolean}> {
+  private async sendMatchComplete(payload: arena.MatchCompletePayload): Promise<void> {
     try {
-      return await this.client.completeMatch(payload);
+      await this.client.completeMatch(payload);
     } catch (err) {
       // If oversized replay logs hit `413 Payload Too Large`, retry once with logs stripped so the
       // authoritative match rating result is still recorded.
@@ -658,7 +656,8 @@ export class Coordinator {
         getHttpErrorStatus(err) === 413 &&
         (payload.game1Log !== undefined || payload.game2Log !== undefined)
       ) {
-        return this.client.completeMatch({match: payload.match});
+        await this.client.completeMatch({match: payload.match});
+        return;
       }
       throw err;
     }
@@ -685,33 +684,15 @@ export class Coordinator {
     let flushed = 0;
     for (const entry of entries) {
       try {
-        let publishArchivedLadderId: string | undefined;
         if (entry.endpoint === 'match-complete') {
           const payload = JSON.parse(entry.payloadJson) as arena.MatchCompletePayload;
-          const res = await this.sendMatchComplete(payload);
-          if (res.archivedLadder) {
-            const mode = this.teamModeByLadderId.get(payload.match.ladderId);
-            if (
-              mode === 'random' ||
-              mode === 'pools' ||
-              (mode === undefined && payload.game2Log !== undefined)
-            ) {
-              publishArchivedLadderId = payload.match.ladderId;
-            }
-          }
+          await this.sendMatchComplete(payload);
         } else {
           const payload = JSON.parse(entry.payloadJson) as arena.SubmissionStatusPayload;
           await this.sendSubmissionStatus(payload);
         }
         this.stateDb.deleteOutbox(entry.id);
         flushed++;
-        if (publishArchivedLadderId) {
-          await this.finalizeArchivedLadder(
-            publishArchivedLadderId,
-            Math.floor(Date.now() / 1000),
-            true
-          );
-        }
       } catch (err) {
         if (isPermanentClientError(err)) {
           console.error(`Dropping permanently rejected outbox entry #${entry.id}:`, err);
@@ -1181,25 +1162,22 @@ export class Coordinator {
     }
   }
 
-  private async completeMatchOrOutbox(
-    payload: arena.MatchCompletePayload
-  ): Promise<{archivedLadder: boolean}> {
+  private async completeMatchOrOutbox(payload: arena.MatchCompletePayload): Promise<void> {
     if (this.stateDb.listOutbox(1).length > 0) {
       await this.flushOutbox();
       if (this.stateDb.listOutbox(1).length > 0) {
         this.stateDb.enqueueOutbox('match-complete', payload);
-        return {archivedLadder: false};
+        return;
       }
     }
     try {
-      return await this.sendMatchComplete(payload);
+      await this.sendMatchComplete(payload);
     } catch (err) {
       if (isPermanentClientError(err)) {
         console.error('Match completion permanently rejected by server:', err);
-        return {archivedLadder: false};
+        return;
       }
       this.stateDb.enqueueOutbox('match-complete', payload);
-      return {archivedLadder: false};
     }
   }
 
@@ -1833,7 +1811,7 @@ export class Coordinator {
   private async runGame2AndFinalize(
     match: MirrorMatchContext,
     game1: MirrorGame1Summary
-  ): Promise<{archivedLadder: boolean; aborted: boolean}> {
+  ): Promise<{aborted: boolean}> {
     const g1WinnerSlot = game1.outcome === 'W'
       ? ('p1' as const)
       : game1.outcome === 'L'
@@ -1954,7 +1932,7 @@ export class Coordinator {
     const g2DurationMillis = Math.max(0, Math.round(performance.now() - g2StartedMillis));
     if (INFRA_VOID_REASONS.has(g2Res.endReason)) {
       this.stateDb.markMatchCheckpointStatus(match.id, 'aborted');
-      return {archivedLadder: false, aborted: true};
+      return {aborted: true};
     }
 
     const g2OutcomeForP1: ratings.GameOutcome =
@@ -2115,21 +2093,17 @@ export class Coordinator {
         : {}),
     };
 
-    const {archivedLadder} = await this.completeMatchOrOutbox(payload);
+    await this.completeMatchOrOutbox(payload);
     // Mark checkpoint complete BEFORE archive compression/upload so an archive hiccup never
     // replays Game 2 on restart.
     this.stateDb.markMatchCheckpointStatus(match.id, 'complete', completedAt);
 
-    if (archivedLadder && sendLogs) {
-      await this.finalizeArchivedLadder(match.ladderId, completedAt, true);
-    } else {
-      await this.maybeArchiveOnDayRollover(
-        match.ladderId,
-        match.teamMode,
-        ladderStatus,
-        completedAt
-      );
-    }
+    await this.maybeArchiveOnDayRollover(
+      match.ladderId,
+      match.teamMode,
+      ladderStatus,
+      completedAt
+    );
 
     const g1Fault = FAULT_REASONS.has(game1.endReason);
     const p1FaultG1 = g1Fault && game1.outcome === 'L';
@@ -2157,7 +2131,7 @@ export class Coordinator {
       );
     }
 
-    return {archivedLadder, aborted: false};
+    return {aborted: false};
   }
 
   private async resumeAndCompleteGame2(
@@ -2255,7 +2229,7 @@ export class Coordinator {
     ladders: readonly LadderSnapshot[],
     quarantinedVersionIds: readonly number[] = [],
     scheduleOpts: {globalMatchCount?: number; ladderWeightEpoch?: number} = {}
-  ): Promise<{matchId: string; ladderId: string; archivedLadder: boolean} | undefined> {
+  ): Promise<{matchId: string; ladderId: string} | undefined> {
     const currentSettlingPools = new Set<string>();
     for (const ladder of ladders) {
       if (ladder.version) this.versionByLadderId.set(ladder.id, ladder.version);
@@ -2271,9 +2245,9 @@ export class Coordinator {
     this.syncQuarantineResets(ladders, quarantinedVersionIds);
     const nowSeconds = Math.floor(Date.now() / 1000);
 
-    // If a `settling` `pools` ladder disappeared from playable ladders without a local
-    // `archivedLadder` trigger (e.g. archived via admin CLI or quarantine), finalize its solid
-    // archive now so any remaining same-day settling logs are included.
+    // When a `settling` `pools` ladder disappears from playable ladders (archived via admin CLI or
+    // quarantine), finalize its solid archive now so any remaining same-day settling logs are
+    // included.
     for (const prevSettlingId of [...this.settlingPoolsLadders]) {
       if (currentSettlingPools.has(prevSettlingId)) continue;
       if (this.draining) break;
@@ -2398,7 +2372,7 @@ export class Coordinator {
     e1: LadderSnapshot['entries'][number],
     e2: LadderSnapshot['entries'][number],
     pick?: ratings.MatchPickBreakdown
-  ): Promise<{matchId: string; ladderId: string; archivedLadder: boolean}> {
+  ): Promise<{matchId: string; ladderId: string}> {
     const now = Math.floor(Date.now() / 1000);
     let a1: db.LocalAgentRow | undefined;
     try {
@@ -2593,7 +2567,7 @@ export class Coordinator {
       const g1DurationMillis = Math.max(0, Math.round(performance.now() - g1StartedMillis));
       if (INFRA_VOID_REASONS.has(g1Res.endReason)) {
         this.stateDb.markMatchCheckpointStatus(matchId, 'aborted');
-        return {matchId, ladderId: ladder.id, archivedLadder: false};
+        return {matchId, ladderId: ladder.id};
       }
 
       const g1CompletedAt = Math.floor(Date.now() / 1000);
@@ -2697,7 +2671,7 @@ export class Coordinator {
       });
       g1Checkpointed = true;
 
-      const {archivedLadder} = await this.runGame2AndFinalize(match, {
+      await this.runGame2AndFinalize(match, {
         outcome: g1Res.outcome,
         turns: g1Res.turns,
         endReason: g1Res.endReason,
@@ -2727,7 +2701,7 @@ export class Coordinator {
         ...(g1Res.winHistory?.length ? {winHistory: g1Res.winHistory} : {}),
         log: g1LogJson,
       });
-      return {matchId, ladderId: ladder.id, archivedLadder};
+      return {matchId, ladderId: ladder.id};
     } catch (err) {
       if (!g1Checkpointed) {
         this.stateDb.markMatchCheckpointStatus(matchId, 'aborted');

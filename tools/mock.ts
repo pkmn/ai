@@ -3113,7 +3113,7 @@ export class Runner {
     g2Reason?: string;
     emitHeartbeats?: boolean;
     writeLogs?: boolean;
-  }): Promise<{matchId: string; archivedLadder: boolean}> {
+  }): Promise<{matchId: string}> {
     const {ladder, p1, p2} = opts;
     let p1TeamLabel: string | undefined;
     let p2TeamLabel: string | undefined;
@@ -3529,7 +3529,7 @@ export class Runner {
     game1Log?: string;
     game2Log?: string;
     shouldEmitLogs: boolean;
-  }): Promise<{matchId: string; archivedLadder: boolean}> {
+  }): Promise<{matchId: string}> {
     const {ladder, matchPayload, game1Log, game2Log, shouldEmitLogs} = opts;
     const toMockLogJson = (
       rawLog: string | undefined,
@@ -3579,13 +3579,15 @@ export class Runner {
       matchPayload.game2Turns,
       matchPayload.game2EndReason
     );
-    const archivedLadder = this.serverUrl
-      ? (await this.getArenaClient().completeMatch({
+    if (this.serverUrl) {
+      await this.getArenaClient().completeMatch({
         match: matchPayload,
         ...(serializedG1Log ? {game1Log: serializedG1Log} : {}),
         ...(serializedG2Log ? {game2Log: serializedG2Log} : {}),
-      })).archivedLadder
-      : this.db.recordCompletedMatch({match: matchPayload}).archivedLadder;
+      });
+    } else {
+      this.db.recordCompletedMatch({match: matchPayload});
+    }
     if (
       !this.serverUrl &&
       shouldEmitLogs &&
@@ -3593,7 +3595,7 @@ export class Runner {
       serializedG1Log &&
       serializedG2Log
     ) {
-      const isPublic = archivedLadder || arena.isLadderPublic(ladder);
+      const isPublic = arena.isLadderPublic(ladder);
       if (ladder.team === 'pools' && isPublic) {
         arena.promotePoolsLogs(this.publicDir, ladder.id);
       }
@@ -3612,11 +3614,8 @@ export class Runner {
         'utf8'
       );
     }
-    if (archivedLadder) {
-      this.syncLadderFileStatuses();
-    }
     this.state.featuredBattleId = matchPayload.id;
-    return {matchId: matchPayload.id, archivedLadder};
+    return {matchId: matchPayload.id};
   }
 
   private selectScheduledCandidate(
@@ -3686,7 +3685,7 @@ export class Runner {
     tieRate?: number;
     faultRate?: number;
     emitHeartbeats?: boolean;
-  } = {}): Promise<{matchId: string; ladderId: string; archivedLadder: boolean} | undefined> {
+  } = {}): Promise<{matchId: string; ladderId: string} | undefined> {
     const selected = this.selectScheduledCandidate(opts.ladders, opts.exploit ?? 0.45);
     if (!selected) return undefined;
     const {ladder: chosenLadder, entries, choice} = selected;
@@ -3718,7 +3717,6 @@ export class Runner {
     return {
       matchId: res.matchId,
       ladderId: chosenLadder.id,
-      archivedLadder: res.archivedLadder,
     };
   }
 

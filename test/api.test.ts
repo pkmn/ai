@@ -2147,7 +2147,7 @@ describe('pkmn CLI commands', () => {
           completedAt: 1_760_000_600 + i,
         },
       });
-      expect(res.archivedLadder).toBe(false);
+      expect(res.duplicate).toBe(false);
       settled = db.isLadderSettled(db.getLadder('gen1ou20261109')!);
     }
     expect(settled).toBe(true);

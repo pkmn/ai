@@ -935,7 +935,7 @@ export class Database extends SqliteDatabase {
 
   recordCompletedMatch(
     input: matches.RecordMatchInput
-  ): {duplicate: boolean; archivedLadder: boolean} {
+  ): {duplicate: boolean} {
     return matches.recordCompletedMatch(this.db, this.txRunner, input);
   }
 

@@ -386,12 +386,12 @@ export function recordCompletedMatch(
   db: DatabaseSync,
   inTransaction: TransactionRunner,
   input: RecordMatchInput
-): {duplicate: boolean; archivedLadder: boolean} {
+): {duplicate: boolean} {
   const m = input.match;
   return inTransaction(() => {
     const dup = db.prepare('SELECT 1 FROM matches WHERE id = ?').get(m.id);
     if (dup !== undefined) {
-      return {duplicate: true, archivedLadder: false};
+      return {duplicate: true};
     }
 
     const ladder = ladders.getLadder(db, m.ladderId);
@@ -778,7 +778,7 @@ export function recordCompletedMatch(
       WHERE id = ?
     `).run(p1EloBefore, p1EloAfter, p2EloBefore, p2EloAfter, m.id);
 
-    return {duplicate: false, archivedLadder: false};
+    return {duplicate: false};
   });
 }
 

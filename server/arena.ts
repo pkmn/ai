@@ -1896,7 +1896,7 @@ export function register(app: polka.Polka, options: Options): Handle {
         game2WinHistory,
       };
 
-      const {duplicate, archivedLadder} = db.recordCompletedMatch({match: sanitizedMatch});
+      const {duplicate} = db.recordCompletedMatch({match: sanitizedMatch});
       livePrivacyByMatch.delete(match.id);
 
       const ladderRow = db.getLadder(match.ladderId);
@@ -1951,7 +1951,7 @@ export function register(app: polka.Polka, options: Options): Handle {
         options.onHeartbeat?.({at: nowSec, system: lastArenaSystem, transition: true});
       }
 
-      sendJson(res, 200, {ok: true, duplicate, archivedLadder});
+      sendJson(res, 200, {ok: true, duplicate});
     } catch (err) {
       const status = (err as {status?: number}).status ?? 500;
       const message = err instanceof Error ? err.message : 'Match completion failed.';

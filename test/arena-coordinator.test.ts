@@ -104,7 +104,7 @@ describe('Coordinator', () => {
       },
       completeMatch: (payload: serverArena.MatchCompletePayload) => {
         completedMatches.push(payload);
-        return Promise.resolve({ok: true as const, duplicate: false, archivedLadder: false});
+        return Promise.resolve({ok: true as const, duplicate: false});
       },
       sendHeartbeat: (payload: serverArena.HeartbeatPayload) => {
         heartbeats.push(payload);
@@ -1138,7 +1138,7 @@ describe('Coordinator', () => {
           submittedCount++;
           return Promise.resolve();
         },
-        completeMatch: () => Promise.resolve({archivedLadder: false}),
+        completeMatch: () => Promise.resolve({ok: true, duplicate: false}),
         sendHeartbeat: () => Promise.resolve(undefined),
       } as unknown as serverArena.Client;
 
@@ -1500,72 +1500,6 @@ describe('Coordinator', () => {
         h.stateDb.close();
       }
     });
-
-  test('flushOutbox publishes ladder archive when match-complete archives ladder', async () => {
-    const h = createMockCoordHarness('outbox-archive');
-    const uploaded: string[] = [];
-    try {
-      const dayDir = path.join(h.archiveLogsDir, 'gen9rand', '2026-11-18');
-      fs.mkdirSync(dayDir, {recursive: true});
-      fs.writeFileSync(path.join(dayDir, 'gen9rand-0000001a.log.json'), '{"log":["|win|A"]}\n');
-
-      (h.coord.client as unknown as {
-        completeMatch: () => Promise<{ok: true; duplicate: false; archivedLadder: boolean}>;
-        uploadLadderArchive: (id: string, bytes: Buffer) => Promise<{ok: true}>;
-      }).completeMatch = () => Promise.resolve({
-        ok: true,
-        duplicate: false,
-        archivedLadder: true,
-      });
-      (h.coord.client as unknown as {
-        uploadLadderArchive: (id: string, bytes: Buffer) => Promise<{ok: true}>;
-      }).uploadLadderArchive = (id: string) => {
-        uploaded.push(id);
-        return Promise.resolve({ok: true});
-      };
-
-      h.stateDb.enqueueOutbox('match-complete', {
-        match: {
-          id: 'gen9rand-0000001',
-          ladderId: 'gen9rand',
-          p1VersionId: 30,
-          p2VersionId: 25,
-          seed: '1,2,3,4',
-          game1Outcome: 'W',
-          game2Outcome: 'W',
-          category: 'WW',
-          game1Turns: 5,
-          game2Turns: 5,
-          game1EndReason: 'win',
-          game2EndReason: 'win',
-          p1Game1PeakRam: 64,
-          p1Game2PeakRam: 64,
-          p2Game1PeakRam: 64,
-          p2Game2PeakRam: 64,
-          p1Game1BankSeconds: 140,
-          p1Game2BankSeconds: 140,
-          p2Game1BankSeconds: 140,
-          p2Game2BankSeconds: 140,
-          p1Game1InitMillis: 10,
-          p1Game2InitMillis: 10,
-          p2Game1InitMillis: 10,
-          p2Game2InitMillis: 10,
-          p1Game1MeanTurnMillis: 10,
-          p1Game2MeanTurnMillis: 10,
-          p2Game1MeanTurnMillis: 10,
-          p2Game2MeanTurnMillis: 10,
-          completedAt: 1_760_000_000,
-        },
-        game1Log: '{"log":["|start","|win|A"]}\n',
-        game2Log: '{"log":["|start","|win|A"]}\n',
-      });
-
-      expect(await h.coord.flushOutbox()).toBe(1);
-      expect(uploaded).toEqual(['gen9rand']);
-    } finally {
-      h.stateDb.close();
-    }
-  });
 
   test('playNextScheduledMatch compresses completed days on idle active ladders', async () => {
     const h = createMockCoordHarness('idle-day-rollover');
@@ -2296,7 +2230,7 @@ describe('Coordinator', () => {
               );
             }
             delivered.push(payload.match.id);
-            return Promise.resolve({ok: true, duplicate: false, archivedLadder: false});
+            return Promise.resolve({ok: true, duplicate: false});
           },
         } as unknown as serverArena.Client;
         const coord = new coordinator.Coordinator({
