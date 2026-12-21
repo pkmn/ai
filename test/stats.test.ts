@@ -933,7 +933,7 @@ describe('stats computation', () => {
         nowSeconds: NOW,
       });
       const html = String(stats.renderLadderSection(data));
-      const runPane = /data-stats-pane="run"[^>]*>([\s\S]*?)<\/div>\s*<script>/.exec(html)![1];
+      const runPane = /data-stats-pane="run"[^>]*>([\s\S]*?)<\/div>\s*<script\b/.exec(html)![1];
       const trs = Array.from(runPane.matchAll(/<tr\b[^>]*>[\s\S]*?<\/tr>/g), m => m[0]);
       const tr10 = trs.find(r => r.includes('<code class="muted">1.0.0</code>') &&
         r.includes('Alpha'))!;
@@ -969,7 +969,7 @@ describe('stats computation', () => {
       const alpha = data.agents.find(a => a.agentId === f.agents.a1)!;
       expect(alpha.provisional).toBe(true);
       const html = String(stats.renderLadderSection(data));
-      const runPane = /data-stats-pane="run"[^>]*>([\s\S]*?)<\/div>\s*<script>/.exec(html)![1];
+      const runPane = /data-stats-pane="run"[^>]*>([\s\S]*?)<\/div>\s*<script\b/.exec(html)![1];
       const trAlpha = Array.from(
         runPane.matchAll(/<tr\b[^>]*>[\s\S]*?<\/tr>/g),
         m => m[0]
