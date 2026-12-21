@@ -1008,6 +1008,7 @@
       url: https://github.com/smogon/pokemon-showdown
   arena:
     logo: {width: 336, height: 336}
+    versioning: canonical
     owners:
       pkmnbotguy: BotMakerGuy.765140
 - name: openvgc

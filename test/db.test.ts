@@ -4471,7 +4471,7 @@ describe('per-ladder qualification & migrations', () => {
       if (file === 'agents.sql') {
         sql = sql
           .split('\n')
-          .filter(line => !/^\s*unlimited_smoke_tests\b/.test(line))
+          .filter(line => !/^\s*(unlimited_smoke_tests|versioning)\b/.test(line))
           .join('\n')
           .replace(/updated_at INTEGER NOT NULL,/, 'updated_at INTEGER NOT NULL');
       }
@@ -4691,6 +4691,7 @@ describe('per-ladder qualification & migrations', () => {
         '0037-drop-pinned-ladder.sql',
         '0038-ladder-entry-events-quarantined.sql',
         '0039-drop-redundant-tournament-index.sql',
+        '0040-agents-versioning.sql',
       ]);
       expect(migratedDb.getRatingSnapshotsForLadder('gen1ou20261109')).toEqual([
         expect.objectContaining({
@@ -6127,14 +6128,16 @@ describe('discord watches', () => {
         if (file === 'agents.sql') {
           schemaSql = schemaSql
             .split('\n')
-            .filter(line => !/^\s*unlimited_smoke_tests\b/.test(line))
+            .filter(line => !/^\s*(unlimited_smoke_tests|versioning)\b/.test(line))
             .join('\n')
             .replace(/updated_at INTEGER NOT NULL,/, 'updated_at INTEGER NOT NULL');
         }
         fs.writeFileSync(path.join(preSchemaDir, file), schemaSql);
       }
       for (const file of fs.readdirSync(database.MIGRATION_DIR)) {
-        if (file === '0010-unlimited-smoke-tests.sql') continue;
+        if (file === '0010-unlimited-smoke-tests.sql' || file === '0040-agents-versioning.sql') {
+          continue;
+        }
         fs.copyFileSync(
           path.join(database.MIGRATION_DIR, file),
           path.join(preMigrationDir, file)

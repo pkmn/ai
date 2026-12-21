@@ -3855,7 +3855,8 @@ describe('account routes', () => {
 
     beforeEach(() => {
       db.syncProjectsFromYaml(
-        `${PROJECTS_YAML}- name: mewstruck\n  active: 2026\n  arena:\n    owners:\n` +
+        `${PROJECTS_YAML}- name: mewstruck\n  active: 2026\n  arena:\n` +
+          '    versioning: canonical\n    owners:\n' +
           `      ${MEW_LOGIN}: ${MEW_LOGIN}.610002\n`,
         path.join(tmpDir, 'avatars'),
         currentNow
@@ -4068,6 +4069,22 @@ describe('account routes', () => {
       });
       expect(ok.status).toBe(201);
       expect((await ok.json() as {version: string}).version).toBe('1.2.3');
+    });
+
+    test('applies canonical versioning to any project declaring canonical', async () => {
+      db.syncProjectsFromYaml(
+        `${PROJECTS_YAML}- name: CanonAgent\n  active: 2026\n  arena:\n` +
+          '    versioning: canonical\n    owners:\n      canondev: canondev.610003\n',
+        path.join(tmpDir, 'avatars'),
+        currentNow
+      );
+      const res = await postSubmission('canondev', {
+        version: 'ignored!',
+        url: `ghcr.io/canondev/canonagent@sha256:${SHA_A}`,
+        tournaments: ['1'],
+      });
+      expect(res.status).toBe(201);
+      expect((await res.json() as {version: string}).version).toBe('T1');
     });
 
     test('leaves other projects version strings unchanged on VGC ladders', async () => {

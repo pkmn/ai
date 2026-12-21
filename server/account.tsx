@@ -1722,11 +1722,10 @@ export function renderAccountPage(opts: {
   });
 }
 
-const MEWSTRUCK_SLUG = 'mewstruck';
-
-// Owner-requested canonical versioning for `mewstruck`: ignore user-supplied version labels on
-// tournaments (`T<num>`) and VGC `Reg M-<letter>` ladders (`M<LETTER>-<n>`).
-function resolveMewstruckVersion(
+// Declarative canonical versioning (`arena.versioning: canonical` in `static/projects.yml`):
+// ignore user-supplied version labels on tournaments (`T<num>`) and VGC `Reg <X>-<Y>` ladders
+// (`<XY>-<n>`).
+function resolveCanonicalVersion(
   database: db.Database,
   agentId: number,
   selectedLadders: readonly db.LadderRow[],
@@ -2496,8 +2495,8 @@ export function register(app: polka.Polka, options: Options) {
       return;
     }
 
-    const isMewstruck = agent.slug === MEWSTRUCK_SLUG;
-    if (!isMewstruck && !util.VERSION_RE.test(payload.version)) {
+    const useCanonicalVersioning = agent.versioning === 'canonical';
+    if (!useCanonicalVersioning && !util.VERSION_RE.test(payload.version)) {
       sendJson(res, 400, {
         error:
           'Invalid version string (must be 1–12 chars matching ^[A-Za-z0-9][A-Za-z0-9._-]{0,11}$).',
@@ -2552,7 +2551,7 @@ export function register(app: polka.Polka, options: Options) {
       sendJson(res, 400, {error: 'Invalid Auth Header value.'});
       return;
     }
-    if (!isMewstruck && db.isVersionClaimed(agent.id, payload.version)) {
+    if (!useCanonicalVersioning && db.isVersionClaimed(agent.id, payload.version)) {
       sendJson(res, 409, {
         error: `Version "${payload.version}" already exists for ${agent.name}.`,
       });
@@ -2640,24 +2639,23 @@ export function register(app: polka.Polka, options: Options) {
       }
     }
 
-    if (
-      isMewstruck &&
-      !resolveMewstruckVersion(db, agent.id, selectedLadders, selectedTournamentIds)
-    ) {
-      if (!util.VERSION_RE.test(payload.version)) {
-        sendJson(res, 400, {
-          error:
-            'Invalid version string (must be 1–12 chars matching ' +
-            '^[A-Za-z0-9][A-Za-z0-9._-]{0,11}$).',
-        });
-        return;
-      }
-      if (db.isVersionClaimed(agent.id, payload.version)) {
-        sendJson(res, 409, {
-          error: `Version "${payload.version}" already exists for ${agent.name}.`,
-        });
-        return;
-      }
+    const canonicalVersion = useCanonicalVersioning
+      ? resolveCanonicalVersion(db, agent.id, selectedLadders, selectedTournamentIds)
+      : undefined;
+    const submissionVersion = canonicalVersion ?? payload.version;
+    if (useCanonicalVersioning && !canonicalVersion && !util.VERSION_RE.test(submissionVersion)) {
+      sendJson(res, 400, {
+        error:
+          'Invalid version string (must be 1–12 chars matching ' +
+          '^[A-Za-z0-9][A-Za-z0-9._-]{0,11}$).',
+      });
+      return;
+    }
+    if (useCanonicalVersioning && db.isVersionClaimed(agent.id, submissionVersion)) {
+      sendJson(res, 409, {
+        error: `Version "${submissionVersion}" already exists for ${agent.name}.`,
+      });
+      return;
     }
 
     const poolsMap = getPools();
@@ -2764,11 +2762,6 @@ export function register(app: polka.Polka, options: Options) {
       }
       authTokenEncoding = encryptSecret(payload.authToken, secret);
     }
-
-    const submissionVersion = isMewstruck
-      ? (resolveMewstruckVersion(db, agent.id, selectedLadders, selectedTournamentIds) ??
-        payload.version)
-      : payload.version;
 
     try {
       const created = db.createSubmission({

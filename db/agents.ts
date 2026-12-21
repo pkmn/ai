@@ -17,6 +17,7 @@ import type {TransactionRunner} from './ops/tx';
 import {snapshotBucketAt} from './rating-snapshots';
 
 export type AgentStatus = 'pending' | 'qualified' | 'disabled';
+export type AgentVersioning = 'canonical';
 export type CooldownRefundTarget = ladders.LadderSlot | 'smoke';
 
 export const PROJECTS_FILE = process.env.MOCK === '1'
@@ -34,6 +35,7 @@ export interface AgentRow {
   status: AgentStatus;
   cooldownRefundedAt?: number;
   unlimitedSmokeTests: boolean;
+  versioning?: AgentVersioning;
   updatedAt: number;
 }
 
@@ -48,6 +50,7 @@ export interface ParsedArenaProject<Owner = RawProjectOwner> {
   slug: string;
   name: string;
   logo?: string;
+  versioning?: AgentVersioning;
   owners: Owner[];
 }
 
@@ -67,6 +70,7 @@ interface RawAgentRow {
   status: AgentStatus;
   cooldown_refunded_at: number | null;
   unlimited_smoke_tests: number;
+  versioning: AgentVersioning | null;
   updated_at: number;
 }
 
@@ -79,6 +83,7 @@ function mapAgentRow(raw: RawAgentRow): AgentRow {
     status: raw.status,
     cooldownRefundedAt: raw.cooldown_refunded_at ?? undefined,
     unlimitedSmokeTests: raw.unlimited_smoke_tests === 1,
+    versioning: raw.versioning ?? undefined,
     updatedAt: raw.updated_at,
   };
 }
@@ -202,10 +207,22 @@ export function parseArenaProjects(
       }
     }
 
+    const rawVersioning = entry.arena.versioning;
+    let versioning: AgentVersioning | undefined;
+    if (rawVersioning !== undefined) {
+      if (rawVersioning !== 'canonical') {
+        throw new Error(
+          `Invalid arena.versioning "${String(rawVersioning)}" for "${name}" (expected "canonical")`
+        );
+      }
+      versioning = rawVersioning;
+    }
+
     parsed.push({
       slug,
       name,
       logo,
+      versioning,
       owners,
     });
   }
@@ -240,11 +257,12 @@ function applyResolvedProjects(
   validateUniqueSmogonIds(projects);
 
   const upsertAgent = db.prepare(`
-    INSERT INTO agents (slug, name, logo, status, updated_at)
-    VALUES (?, ?, ?, 'pending', ?)
+    INSERT INTO agents (slug, name, logo, versioning, status, updated_at)
+    VALUES (?, ?, ?, ?, 'pending', ?)
     ON CONFLICT(slug) DO UPDATE SET
       name = excluded.name,
       logo = excluded.logo,
+      versioning = excluded.versioning,
       status = CASE
         WHEN EXISTS (SELECT 1 FROM agent_ladders WHERE agent_id = agents.id) THEN 'qualified'
         ELSE 'pending'
@@ -273,7 +291,7 @@ function applyResolvedProjects(
     developers.pruneInactiveDevelopers(db, activeGitHubs, activeSmogonIds);
 
     for (const proj of projects) {
-      upsertAgent.run(proj.slug, proj.name, proj.logo ?? null, now);
+      upsertAgent.run(proj.slug, proj.name, proj.logo ?? null, proj.versioning ?? null, now);
       const agent = selectAgentId.get(proj.slug) as {id: number};
       developers.upsertProjectDevelopers(db, agent.id, proj.owners, now);
     }
@@ -367,6 +385,7 @@ export function syncProjectsFromYaml(
       slug: proj.slug,
       name: proj.name,
       logo: proj.logo,
+      versioning: proj.versioning,
       owners: proj.owners.map(owner => {
         const existing = developers.getDeveloperByGitHub(db, owner.github) ??
           (owner.smogonId !== undefined
@@ -539,6 +558,7 @@ export async function syncProjectsFromYamlWithSmogon(
       slug: proj.slug,
       name: proj.name,
       logo: proj.logo,
+      versioning: proj.versioning,
       owners,
     });
   }

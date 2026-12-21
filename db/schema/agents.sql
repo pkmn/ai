@@ -33,5 +33,9 @@ CREATE TABLE IF NOT EXISTS agents (
   -- When 1, bypasses the rolling 24h failed/discarded smoke-test budget (`MAX_FAILED_SMOKE_TESTS`)
   -- on both ladders and tournaments so staff can let specific projects test freely (e.g. before
   -- ladders open). Reset to 0 if the project is disabled.
-  unlimited_smoke_tests INTEGER NOT NULL DEFAULT 0 CHECK (unlimited_smoke_tests IN (0, 1))
+  unlimited_smoke_tests INTEGER NOT NULL DEFAULT 0 CHECK (unlimited_smoke_tests IN (0, 1)),
+  -- Optional declarative versioning policy synced from `arena.versioning` in static/projects.yml.
+  -- When 'canonical', ignores user-supplied version labels on tournaments (`T<num>`) and VGC
+  -- `Reg <X>-<Y>` ladders (`<XY>-<n>`).
+  versioning TEXT CHECK (versioning IS NULL OR versioning IN ('canonical'))
 );

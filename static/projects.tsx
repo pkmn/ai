@@ -44,6 +44,7 @@ export interface Project {
   arena?: {
     owners: {[github: string]: string | number};
     logo?: Logo;
+    versioning?: 'canonical';
   };
 }
 
