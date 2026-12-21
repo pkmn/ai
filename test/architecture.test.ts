@@ -47,7 +47,11 @@ function listTrackedFiles(): string[] {
 }
 
 const PROD_SOURCE_DIRS = ['arena', 'db', 'server', 'static', 'teams'];
-const PROD_TOOL_FILES = [root('tools', 'pkmn.ts'), root('tools', 'setup.ts')];
+const PROD_TOOL_FILES = [
+  root('tools', 'cli.ts'),
+  root('tools', 'pkmn.ts'),
+  root('tools', 'setup.ts'),
+];
 
 function listProdTsFiles(): string[] {
   return [...listTsFiles(PROD_SOURCE_DIRS), ...PROD_TOOL_FILES].sort();

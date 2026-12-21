@@ -28,6 +28,8 @@ import * as serverTeams from '../server/teams';
 import {root} from '../static/util';
 import * as teams from '../teams';
 
+import {parseNumberFlag} from './cli';
+
 type ParserLog = Parameters<typeof Parser.parse>[2];
 
 interface WorkerConfig {
@@ -223,11 +225,7 @@ function resolveSimValidator(
 }
 
 function numFlag(flags: Map<string, string>, key: string, fallback: number): number {
-  const raw = flags.get(key);
-  if (raw === undefined) return fallback;
-  const val = Number(raw);
-  if (!Number.isFinite(val)) throw new Error(`Invalid numeric flag --${key}=${raw}`);
-  return val;
+  return parseNumberFlag(flags.get(key), key, {fallback})!;
 }
 
 function histPercentile(hist: number[], offset: number, scale: number, p: number): number {

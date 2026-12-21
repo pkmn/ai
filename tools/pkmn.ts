@@ -7,7 +7,6 @@ require('source-map-support').install();
 import {execFileSync} from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
-import {parseArgs as parseNodeArgs} from 'util';
 
 import * as db from '../db';
 import * as arena from '../server/arena';
@@ -24,6 +23,8 @@ import {
 import {syncStaticLiveBanner} from '../static/build';
 import {reassignDeveloperInProjectsYaml} from '../static/projects';
 import {copyFileAtomic, root, writeFileAtomic} from '../static/util';
+
+import {parseLongFlags} from './cli';
 
 export interface Options {
   db?: db.Database;
@@ -145,64 +146,22 @@ function assertAllowedFlags(cmd: string, flags: ReadonlyMap<string, string>) {
 }
 const TOURNAMENT_ID_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
 
-const OPTION_SPECS: Record<string, {type: 'boolean' | 'string'}> = (() => {
-  const specs: Record<string, {type: 'boolean' | 'string'}> = {};
-  for (const name of BOOLEAN_FLAGS) specs[name] = {type: 'boolean'};
+const VALUE_FLAGS = (() => {
+  const names = new Set<string>();
   for (const allowed of Object.values(ALLOWED_FLAGS_BY_CMD)) {
     for (const name of allowed) {
-      if (!(name in specs)) specs[name] = {type: 'string'};
+      if (!BOOLEAN_FLAGS.has(name)) names.add(name);
     }
   }
-  return specs;
+  return names;
 })();
 
 export function parseArgs(argv: string[]): {positional: string[]; flags: Map<string, string>} {
-  const parsed = parseNodeArgs({
-    args: argv,
-    options: OPTION_SPECS,
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
+  return parseLongFlags(argv, {
+    booleanFlags: BOOLEAN_FLAGS,
+    valueFlags: VALUE_FLAGS,
+    allowNegativePositionals: true,
   });
-  const positional: string[] = [];
-  const flags = new Map<string, string>();
-  const seenNegIndices = new Set<number>();
-  for (const token of parsed.tokens) {
-    if (token.kind === 'positional') {
-      positional.push(token.value);
-    } else if (token.kind === 'option') {
-      if (/^-\d/.test(token.rawName)) {
-        if (!seenNegIndices.has(token.index)) {
-          seenNegIndices.add(token.index);
-          positional.push(argv[token.index]);
-        }
-        continue;
-      }
-      if (!token.rawName.startsWith('--') || !(token.name in OPTION_SPECS)) {
-        throw new Error(`Unknown flag "${token.rawName}"`);
-      }
-      const spec = OPTION_SPECS[token.name];
-      if (spec.type === 'boolean') {
-        if (token.inlineValue) {
-          if (token.value === 'true') {
-            flags.set(token.name, 'true');
-          } else if (token.value === 'false') {
-            flags.delete(token.name);
-          } else {
-            throw new Error(`Invalid boolean value for ${token.rawName}: "${String(token.value)}"`);
-          }
-        } else {
-          flags.set(token.name, 'true');
-        }
-      } else {
-        if (typeof token.value !== 'string') {
-          throw new Error(`Missing value for ${token.rawName}`);
-        }
-        flags.set(token.name, token.value);
-      }
-    }
-  }
-  return {positional, flags};
 }
 
 async function readStdin(): Promise<string> {

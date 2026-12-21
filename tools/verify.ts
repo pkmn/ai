@@ -14,7 +14,6 @@ import {DatabaseSync} from 'node:sqlite';
 import * as os from 'os';
 import * as path from 'path';
 import * as stream from 'stream';
-import {parseArgs as parseNodeArgs} from 'util';
 import * as zlib from 'zlib';
 
 import * as archive from '../arena/archive';
@@ -25,6 +24,8 @@ import * as db from '../db';
 import {createServerApp} from '../server';
 import * as serverArena from '../server/arena';
 import {root} from '../static/util';
+
+import {parseIntFlag, parseLongFlags, parseNumberFlag} from './cli';
 
 const GCS_BUCKET = 'gs://pkmn-arena';
 const MAX_AGE_HOURS = 36;
@@ -161,87 +162,28 @@ export interface VerifyOptions {
   listGcs?: (prefix: string, recursive?: boolean) => string;
 }
 
-const CLI_OPTIONS: Record<string, {type: 'boolean' | 'string'}> = {};
-for (const name of BOOLEAN_FLAGS) CLI_OPTIONS[name] = {type: 'boolean'};
-for (const name of VALUE_FLAGS) CLI_OPTIONS[name] = {type: 'string'};
-
 export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
-  // Normalize `--bool=true`/`--bool=false` before handing off to `util.parseArgs`, which rejects
-  // `=value` on boolean options.
-  const normalized: string[] = [];
-  const boolOverrides = new Map<string, boolean>();
-  for (const arg of argv) {
-    if (arg.startsWith('--') && arg.includes('=')) {
-      const eq = arg.indexOf('=');
-      const key = arg.slice(2, eq);
-      const val = arg.slice(eq + 1);
-      if (BOOLEAN_FLAGS.has(key)) {
-        if (val !== 'true' && val !== 'false') {
-          throw new Error(`Invalid boolean value for --${key}: ${val}`);
-        }
-        boolOverrides.set(key, val === 'true');
-        continue;
-      }
-      if (VALUE_FLAGS.has(key) && !val) {
-        throw new Error(`Missing value for --${key}`);
-      }
-    }
-    normalized.push(arg);
+  const {positional, flags} = parseLongFlags(argv, {
+    booleanFlags: BOOLEAN_FLAGS,
+    valueFlags: VALUE_FLAGS,
+    rejectEmptyValue: true,
+  });
+  if (positional.length > 0) {
+    throw new Error(`Unexpected positional argument: ${positional[0]}`);
   }
 
-  let parsed: ReturnType<typeof parseNodeArgs>;
-  try {
-    parsed = parseNodeArgs({
-      args: normalized,
-      options: CLI_OPTIONS,
-      allowPositionals: true,
-      strict: true,
-    });
-  } catch (err) {
-    const e = err as NodeJS.ErrnoException;
-    if (e.code === 'ERR_PARSE_ARGS_UNKNOWN_OPTION') {
-      const match = /Unknown option '([^']+)'/.exec(e.message);
-      if (match) {
-        e.message = `Unknown flag "${match[1]}"`;
-      }
-    } else if (e.code === 'ERR_PARSE_ARGS_INVALID_OPTION_VALUE') {
-      const match = /Option '([^']+)' argument is missing/.exec(e.message);
-      if (match) {
-        e.message = `Missing value for ${match[1]}`;
-      }
-    }
-    throw e;
-  }
-  if (parsed.positionals.length > 0) {
-    throw new Error(`Unexpected positional argument: ${parsed.positionals[0]}`);
-  }
+  const getStr = (k: string): string | undefined => flags.get(k);
+  const getBool = (k: string): boolean => flags.get(k) === 'true';
 
-  const getStr = (k: string): string | undefined => {
-    const v = parsed.values[k];
-    return typeof v === 'string' ? v : undefined;
-  };
-  const getBool = (k: string): boolean => {
-    if (boolOverrides.has(k)) return boolOverrides.get(k)!;
-    return parsed.values[k] === true;
-  };
-
-  const maxAgeRaw = getStr('max-age-hours');
-  const maxAgeHours = maxAgeRaw !== undefined ? Number(maxAgeRaw) : MAX_AGE_HOURS;
-  if (!Number.isFinite(maxAgeHours) || maxAgeHours < 0) {
-    throw new Error(`Invalid --max-age-hours value: ${maxAgeRaw}`);
-  }
-  const matchesRaw = getStr('matches');
-  const matches = matchesRaw !== undefined ? Number(matchesRaw) : 0;
-  if (!Number.isInteger(matches) || matches < 0) {
-    throw new Error(`Invalid --matches value: ${matchesRaw}`);
-  }
-  const turnDelayRaw = getStr('turn-delay-millis');
-  const turnDelayMillis = turnDelayRaw !== undefined
-    ? Number(turnDelayRaw)
-    : SERVE_TURN_DELAY_MILLIS;
-  if (!Number.isFinite(turnDelayMillis) || turnDelayMillis < 0) {
-    throw new Error(`Invalid --turn-delay-millis value: ${turnDelayRaw}`);
-  }
+  const maxAgeHours = parseNumberFlag(getStr('max-age-hours'), 'max-age-hours', {
+    fallback: MAX_AGE_HOURS,
+    min: 0,
+  })!;
+  const matches = parseIntFlag(getStr('matches'), 'matches', {fallback: 0, min: 0})!;
+  const turnDelayMillis = parseNumberFlag(getStr('turn-delay-millis'), 'turn-delay-millis', {
+    fallback: SERVE_TURN_DELAY_MILLIS,
+    min: 0,
+  })!;
 
   return {
     bucket: (getStr('bucket') ?? GCS_BUCKET).replace(/\/+$/, ''),

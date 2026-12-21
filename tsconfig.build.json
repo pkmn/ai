@@ -6,6 +6,7 @@
     "server",
     "static",
     "teams",
+    "tools/cli.ts",
     "tools/pkmn.ts",
     "tools/setup.ts"
   ],
