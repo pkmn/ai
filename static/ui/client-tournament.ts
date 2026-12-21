@@ -25,6 +25,7 @@ interface TournamentClientInit {
     isVgcTimer: boolean;
     ladderHash?: string;
     agentLinks: Record<string, string>;
+    minisprites?: Record<string, [number, number]>;
     status: db.TournamentStatus;
     hasSuperfinal: boolean;
     completedGames: number;
@@ -64,6 +65,7 @@ document.addEventListener('DOMContentLoaded', () => {
   if (!init) return;
 
   const {pageInit} = init;
+  fmt.registerMinispriteCoords(pageInit.minisprites);
   const eventSelect = document.getElementById('event-select') as HTMLSelectElement | null;
   const liveSec = document.getElementById('live');
   let tableNavWrap = document.getElementById('table-nav-wrap');
@@ -992,7 +994,9 @@ document.addEventListener('DOMContentLoaded', () => {
       crosstable?: typeof crosstable;
       broadcast?: arena.LiveBroadcast;
       games?: tour.TournamentGameDisplay[];
+      minisprites?: Record<string, [number, number]>;
     }>(es, 'snapshot', doc => {
+      fmt.registerMinispriteCoords(doc.minisprites);
       status = doc.status || status;
       completedGames = Number(doc.completedGames) || 0;
       archiveHref = doc.archiveHref;
@@ -1033,7 +1037,10 @@ document.addEventListener('DOMContentLoaded', () => {
       if (status === 'completed' && !broadcast) es.close();
     });
 
-    fmt.onJsonEvent<arena.LiveBroadcast>(es, 'broadcast', nextBroadcast => {
+    fmt.onJsonEvent<arena.LiveBroadcast & {
+      minisprites?: Record<string, [number, number]>;
+    }>(es, 'broadcast', nextBroadcast => {
+      fmt.registerMinispriteCoords(nextBroadcast.minisprites);
       broadcast = nextBroadcast;
       syncAllTableClocks(Date.now(), false);
       if (getLiveTables().some(tb => tb.stage === 'Superfinal')) hasSuperfinal = true;
@@ -1052,7 +1059,9 @@ document.addEventListener('DOMContentLoaded', () => {
     fmt.onJsonEvent<{
       broadcast?: arena.LiveBroadcast;
       table?: arena.BroadcastTable;
+      minisprites?: Record<string, [number, number]>;
     }>(es, 'table-load', data => {
+      fmt.registerMinispriteCoords(data.minisprites);
       if (data.broadcast) broadcast = data.broadcast;
       const loaded = data.table;
       const nowMillis = Date.now();
@@ -1202,7 +1211,9 @@ document.addEventListener('DOMContentLoaded', () => {
       crosstable?: typeof crosstable;
       broadcast?: arena.LiveBroadcast;
       game?: tour.TournamentGameDisplay;
+      minisprites?: Record<string, [number, number]>;
     }>(es, 'game-complete', data => {
+      fmt.registerMinispriteCoords(data.minisprites);
       if (data.status) status = data.status;
       if (data.completedGames !== undefined) completedGames = Number(data.completedGames) || 0;
       if (data.archiveHref !== undefined) archiveHref = data.archiveHref;

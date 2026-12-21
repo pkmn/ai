@@ -3,13 +3,32 @@ import * as fs from 'fs';
 import * as http from 'http';
 import * as path from 'path';
 
+import {Icons} from '@pkmn/img';
+
 import {Child, Component, Fragment, Html, escapeHtml, h, raw} from './dom';
 import * as fmt from './ui/format';
 
-// Install JSX globals for Node SSR/build/tests while keeping `static/dom.ts` side-effect-free so
-// esbuild tree-shakes it out of zero-JSX browser bundles (`server/bundle.ts` injects `dom.ts`).
+// Install JSX globals and server-side `@pkmn/img` minisprite lookup for Node SSR/build/tests
+// while keeping `static/dom.ts` and `static/ui/format.tsx` free of Node/141 KB icon-table imports
+// so esbuild never pulls `@pkmn/img` into browser bundles.
 (globalThis as unknown as {h: typeof h; Fragment: typeof Fragment}).h = h;
 (globalThis as unknown as {h: typeof h; Fragment: typeof Fragment}).Fragment = Fragment;
+fmt.setMinispriteLookup(name => Icons.getPokemon(name));
+
+export function collectTeamMinispriteCoords(
+  packedTeams: Iterable<string | undefined>
+): Record<string, [number, number]> {
+  const out: Record<string, [number, number]> = {};
+  for (const packed of packedTeams) {
+    for (const species of fmt.parsePackedTeamSpecies(packed)) {
+      const id = fmt.toID(species);
+      if (!id || out[id]) continue;
+      const icon = Icons.getPokemon(species);
+      out[id] = [icon.left, icon.top];
+    }
+  }
+  return out;
+}
 
 export type {Child, Component};
 export type {

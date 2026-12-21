@@ -4319,6 +4319,7 @@ export function register(app: polka.Polka, options: Options): Handle {
         pushTournamentEvent(tournament.id, 'table-load', {
           table: nextTable,
           broadcast: normalized,
+          minisprites: util.collectTeamMinispriteCoords([nextTable.p1?.team, nextTable.p2?.team]),
         });
         if (nextTable.live !== false && nextTable.p1?.slug && nextTable.p2?.slug) {
           const tableKey = `${tournament.id}:${tableNum}`;
@@ -4502,6 +4503,10 @@ export function register(app: polka.Polka, options: Options): Handle {
         standings: doc.standings,
         crosstable: doc.crosstable,
         broadcast: broadcastsByTournament.get(tournament.id),
+        minisprites: util.collectTeamMinispriteCoords([
+          enrichedGame?.p1.team,
+          enrichedGame?.p2.team,
+        ]),
       });
 
       if (statusChanged) {
@@ -4897,9 +4902,18 @@ export function register(app: polka.Polka, options: Options): Handle {
       return;
     }
     const doc = buildTournamentDocument(db, publicDir, tournament, util.TABLE_PAGE_SIZE);
+    const liveBroadcast = broadcastsByTournament.get(tournament.id);
+    const packedTeams: Array<string | undefined> = [];
+    for (const g of doc.games ?? []) {
+      packedTeams.push(g.p1.team, g.p2.team);
+    }
+    for (const tb of liveBroadcast?.tables ?? []) {
+      packedTeams.push(tb.p1?.team, tb.p2?.team);
+    }
     sendSse(res, 'snapshot', {
       ...doc,
-      broadcast: broadcastsByTournament.get(tournament.id),
+      broadcast: liveBroadcast,
+      minisprites: util.collectTeamMinispriteCoords(packedTeams),
     });
     if (once === '1' || once === 'true') {
       res.end();
@@ -5126,7 +5140,10 @@ export function register(app: polka.Polka, options: Options): Handle {
       }
       const normalized = normalizeLiveBroadcast(broadcast, getNowSec());
       broadcastsByTournament.set(id, normalized);
-      pushTournamentEvent(id, 'broadcast', normalized);
+      const minisprites = util.collectTeamMinispriteCoords(
+        normalized.tables.flatMap(tb => [tb.p1?.team, tb.p2?.team])
+      );
+      pushTournamentEvent(id, 'broadcast', {...normalized, minisprites});
     },
     getLiveDiagnostic,
     getLiveDiagnostics,

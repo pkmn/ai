@@ -1714,6 +1714,15 @@ export function renderTournamentPage(opts: {
     includeGames: false,
   });
 
+  const packedTeams: Array<string | undefined> = [];
+  for (const g of games) {
+    packedTeams.push(g.p1.team, g.p2.team);
+  }
+  for (const tb of broadcastRes.normalized?.tables ?? []) {
+    packedTeams.push(tb.p1?.team, tb.p2?.team);
+  }
+  const minisprites = util.collectTeamMinispriteCoords(packedTeams);
+
   const pageInit = {
     tournamentId: t.id,
     format: t.format,
@@ -1738,6 +1747,7 @@ export function renderTournamentPage(opts: {
     standings: json.standings,
     crosstable: json.crosstable,
     agentLinks,
+    minisprites,
     broadcast: broadcastRes.normalized,
   };
 

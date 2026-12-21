@@ -1,5 +1,3 @@
-import {Icons} from '@pkmn/img';
-
 import type * as db from '../../db';
 import type * as arena from '../../server/arena';
 import type * as ratings from '../../server/ratings';
@@ -731,18 +729,55 @@ export function speciesToMinispriteAbbr(species: string): string {
 
 export const POKEMON_ICONS_URL = 'https://play.pokemonshowdown.com/sprites/pokemonicons-sheet.png';
 
+export type MinispriteLookup = (species: string) => {left: number; top: number};
+
+let minispriteLookup: MinispriteLookup | undefined;
+const minispriteCoords = new Map<string, readonly [number, number]>();
+
+export function setMinispriteLookup(fn: MinispriteLookup): void {
+  minispriteLookup = fn;
+}
+
+export function registerMinispriteCoords(
+  coords: Readonly<Record<string, readonly [number, number]>> | undefined
+): void {
+  if (!coords) return;
+  for (const [species, pos] of Object.entries(coords)) {
+    const id = toID(species);
+    if (id && Array.isArray(pos) && pos.length >= 2) {
+      minispriteCoords.set(id, [Number(pos[0]) || 0, Number(pos[1]) || 0]);
+    }
+  }
+}
+
+export function parsePackedTeamSpecies(packed: string | undefined): string[] {
+  if (!packed) return [];
+  const out: string[] = [];
+  for (const rawSet of packed.split(']')) {
+    const trimmed = rawSet.trim();
+    if (!trimmed) continue;
+    const fields = trimmed.split('|');
+    const species = (fields[1] || fields[0] || '').trim();
+    if (species) out.push(species);
+  }
+  return out;
+}
+
 export function renderSpeciesMinispriteNodes(speciesList: readonly string[]): Child[] {
   return speciesList.slice(0, 6).map(sp => {
     const name = sp.trim();
     if (!name) return undefined;
     const abbr = speciesToMinispriteAbbr(name);
-    const icon = Icons.getPokemon(name);
+    const lookedUp = minispriteLookup?.(name);
+    const cached = lookedUp ? undefined : minispriteCoords.get(toID(name));
+    const left = lookedUp ? lookedUp.left : (cached ? cached[0] : 0);
+    const top = lookedUp ? lookedUp.top : (cached ? cached[1] : 0);
     return (
       <span title={name} data-mon={abbr} role='img' aria-label={name}>
         <i
           className='picon'
           aria-hidden='true'
-          style={`background-position:${icon.left}px ${icon.top}px`}
+          style={`background-position:${left}px ${top}px`}
         />
       </span>
     );
