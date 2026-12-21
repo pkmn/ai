@@ -191,12 +191,51 @@ export function formatElapsedSeconds(seconds: number): string {
   return `${rem}s`;
 }
 
+export const SHORT_MONTHS = [
+  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+] as const;
+
+export function formatShortDay(dayUtc: string): string {
+  const parts = dayUtc.split('-');
+  if (parts.length !== 3) return dayUtc;
+  const m = SHORT_MONTHS[Number(parts[1]) - 1];
+  const d = Number(parts[2]);
+  return m && Number.isFinite(d) ? `${m} ${d}` : dayUtc;
+}
+
+export function formatAge(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
+  if (s < 60) return `${s}s`;
+  if (s < 3600) return `${Math.floor(s / 60)}m`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h`;
+  return `${Math.floor(s / 86400)}d`;
+}
+
 export function formatRelativeTime(nowSeconds: number, completedAt: number): string {
-  const diff = Math.max(0, nowSeconds - completedAt);
-  if (diff < 60) return `${diff}s ago`;
-  if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
-  if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
-  return `${Math.floor(diff / 86400)}d ago`;
+  return `${formatAge(nowSeconds - completedAt)} ago`;
+}
+
+const GH_RELEASE_ASSET_API_RE =
+  /^https:\/\/api\.github\.com\/repos\/[^/]+\/[^/]+\/releases\/assets\/\d+$/;
+const ARCHIVE_EXT_RE = /\.(?:tar\.gz|tgz|tar\.xz|txz|tar\.zst|tzst)$/;
+const OCI_DIGEST_SUFFIX_RE = /@sha256:([0-9a-fA-F]{64})$/;
+
+export function detectPackageFormat(url: string): 'bundle' | 'oci' | undefined {
+  const trimmed = (url || '').trim();
+  if (!trimmed) return undefined;
+  const clean = trimmed.split(/[?#]/)[0].toLowerCase();
+  if (ARCHIVE_EXT_RE.test(clean) || GH_RELEASE_ASSET_API_RE.test(clean)) {
+    return 'bundle';
+  }
+  if (!clean.startsWith('http://') && !clean.startsWith('https://') && clean.includes('/')) {
+    return 'oci';
+  }
+  return undefined;
+}
+
+export function extractOciSha256(url: string): string | undefined {
+  const m = OCI_DIGEST_SUFFIX_RE.exec((url || '').trim());
+  return m ? m[1].toLowerCase() : undefined;
 }
 
 export function formatHours(seconds: number): string {
@@ -605,7 +644,16 @@ export interface GamePlayerTelemetry {
   teamPreviewMillis?: number;
 }
 
-export function formatGamePlayerTelemetryNode(p: GamePlayerTelemetry): Child {
+export function formatGamePlayerTelemetryNode(
+  p: GamePlayerTelemetry,
+  opts?: {
+    className?: string;
+    metricClass?: string;
+    labelSeparator?: string;
+    ramTitle?: string;
+    suffix?: Child;
+  }
+): Child {
   const meanMillis = Math.round(p.meanTurnMillis ?? 0);
   const bankSeconds = Math.round(p.bankSeconds ?? 0);
   const ramStr = `${Math.round(p.peakRam ?? 0).toLocaleString('en-US')} MiB`;
@@ -613,39 +661,52 @@ export function formatGamePlayerTelemetryNode(p: GamePlayerTelemetry): Child {
   const hasTp = p.teamPreviewMillis !== undefined;
   const hasCpu = p.cpuCores !== undefined && p.cpuCores > 0;
   const hasGpu = p.gpuPercent !== undefined && Math.round(p.gpuPercent) > 0;
+  const metricClass = opts?.metricClass === undefined ? 'battle-detail-metric' : opts.metricClass;
+  const sep = opts?.labelSeparator ?? ' ';
+  const Tag = opts?.className === 'live-g1-telemetry' ? 'div' : 'span';
   return (
-    <span className='battle-detail-telemetry'>
+    <Tag className={opts?.className ?? 'battle-detail-telemetry'}>
       <span className='telemetry-group'>
         <span>
-          <span className='battle-detail-metric'>{meanMillis} ms/turn</span>
+          {metricClass ? (
+            <span className={metricClass}>{meanMillis} ms/turn</span>
+          ) : (
+            <>{meanMillis} ms/turn</>
+          )}
           {(hasInit || hasTp) && (
             <>
               {' '}
               <span className='muted'>
                 (
                 {hasInit && (
-                  <span className='battle-detail-metric'>
-                    {Math.round(p.initMillis!)} ms init
-                  </span>
+                  metricClass
+                    ? <span className={metricClass}>{Math.round(p.initMillis!)} ms init</span>
+                    : <>{Math.round(p.initMillis!)} ms init</>
                 )}
                 {hasInit && hasTp && ' · '}
                 {hasTp && (
-                  <span className='battle-detail-metric'>
-                    {Math.round(p.teamPreviewMillis!)} ms preview
-                  </span>
+                  metricClass
+                    ? (
+                      <span className={metricClass}>
+                        {Math.round(p.teamPreviewMillis!)} ms preview
+                      </span>
+                    )
+                    : <>{Math.round(p.teamPreviewMillis!)} ms preview</>
                 )}
                 )
               </span>
             </>
           )}
         </span>
-        <span className='battle-detail-metric'>Bank {bankSeconds}s</span>
+        <span className={metricClass || undefined}>Bank{sep}{bankSeconds}s</span>
       </span>
       <span className='telemetry-group'>
-        <span className='battle-detail-metric'>RAM {ramStr}</span>
+        <span className={metricClass || undefined} title={opts?.ramTitle}>
+          RAM{sep}{ramStr}
+        </span>
         {hasCpu && (
           <span
-            className='battle-detail-metric'
+            className={metricClass || undefined}
             title='CPU utilization (effective cores)'
           >
             {p.cpuCores!.toFixed(1)} CPU
@@ -653,14 +714,15 @@ export function formatGamePlayerTelemetryNode(p: GamePlayerTelemetry): Child {
         )}
         {hasGpu && (
           <span
-            className='battle-detail-metric'
+            className={metricClass || undefined}
             title='GPU utilization'
           >
             {Math.round(p.gpuPercent!)}% GPU
           </span>
         )}
       </span>
-    </span>
+      {opts?.suffix}
+    </Tag>
   );
 }
 

@@ -547,3 +547,164 @@ export function mountDiagnosticReplayController(opts: DiagnosticReplayOptions): 
     onToggle: toggleDiagRow,
   });
 }
+
+export interface LiveViewerPayload {
+  lines: string[];
+  p1Lines?: string[];
+  p2Lines?: string[];
+  p1Pokemon?: unknown[];
+  p2Pokemon?: unknown[];
+  seekEnd?: boolean;
+  ended?: boolean;
+}
+
+export interface LiveViewerController {
+  isReady(): boolean;
+  onReady(): void;
+  load(payload: LiveViewerPayload, key?: string): void;
+  append(payload: LiveViewerPayload): void;
+  sync(payload: LiveViewerPayload, key?: string): void;
+  end(): void;
+  clear(): void;
+  seekEnd(): void;
+}
+
+export function createLiveViewerController(
+  frame: HTMLIFrameElement | null,
+  wrap?: HTMLElement | null
+): LiveViewerController {
+  let ready = false;
+  let currentKey = '';
+  let sentLines = 0;
+  let sentP1 = 0;
+  let sentP2 = 0;
+  let sentEnd = false;
+  let pending: LiveViewerPayload | undefined;
+
+  const ensureSrc = () => {
+    if (frame && !frame.getAttribute('src')) {
+      frame.setAttribute('src', '/arena/viewer/');
+    }
+  };
+
+  const sendLoad = (payload: LiveViewerPayload) => {
+    const lines = Array.isArray(payload.lines) ? payload.lines : [];
+    const p1Lines = Array.isArray(payload.p1Lines) ? payload.p1Lines : undefined;
+    const p2Lines = Array.isArray(payload.p2Lines) ? payload.p2Lines : undefined;
+    sentLines = lines.length;
+    sentP1 = p1Lines ? p1Lines.length : 0;
+    sentP2 = p2Lines ? p2Lines.length : 0;
+    sentEnd = false;
+    if (!ready) return;
+    postToFrame(frame, {
+      type: 'load',
+      lines,
+      p1Lines,
+      p2Lines,
+      p1Pokemon: payload.p1Pokemon,
+      p2Pokemon: payload.p2Pokemon,
+      live: true,
+      ...(payload.seekEnd !== undefined ? {seekEnd: payload.seekEnd} : {}),
+      side: 'p1',
+    });
+    if (payload.ended) {
+      postToFrame(frame, {type: 'end'});
+      sentEnd = true;
+    }
+  };
+
+  const sendAppend = (payload: LiveViewerPayload) => {
+    const lines = Array.isArray(payload.lines) ? payload.lines : [];
+    const p1Lines = Array.isArray(payload.p1Lines) ? payload.p1Lines : undefined;
+    const p2Lines = Array.isArray(payload.p2Lines) ? payload.p2Lines : undefined;
+    if (ready && lines.length > sentLines) {
+      postToFrame(frame, {
+        type: 'append',
+        lines: lines.slice(sentLines),
+        p1Lines: p1Lines ? p1Lines.slice(sentP1) : undefined,
+        p2Lines: p2Lines ? p2Lines.slice(sentP2) : undefined,
+        p1Pokemon: payload.p1Pokemon,
+        p2Pokemon: payload.p2Pokemon,
+      });
+    }
+    sentLines = lines.length;
+    sentP1 = p1Lines ? p1Lines.length : 0;
+    sentP2 = p2Lines ? p2Lines.length : 0;
+    if (payload.ended && ready && !sentEnd) {
+      postToFrame(frame, {type: 'end'});
+      sentEnd = true;
+    }
+  };
+
+  return {
+    isReady: () => ready,
+    onReady() {
+      ready = true;
+      sentLines = 0;
+      sentP1 = 0;
+      sentP2 = 0;
+      sentEnd = false;
+      syncFramePrefs(frame);
+      if (pending && pending.lines.length > 0) sendLoad(pending);
+    },
+    load(payload, key) {
+      if (key !== undefined) currentKey = key;
+      pending = payload;
+      wrap?.classList.remove('hide');
+      ensureSrc();
+      sendLoad(payload);
+    },
+    append(payload) {
+      pending = payload;
+      wrap?.classList.remove('hide');
+      ensureSrc();
+      sendAppend(payload);
+    },
+    sync(payload, key) {
+      const lines = Array.isArray(payload.lines) ? payload.lines : [];
+      if (!frame || lines.length === 0) return;
+      const p1Lines = Array.isArray(payload.p1Lines) ? payload.p1Lines : undefined;
+      const p2Lines = Array.isArray(payload.p2Lines) ? payload.p2Lines : undefined;
+      const keyChanged = key !== undefined && key !== currentKey;
+      if (keyChanged) {
+        currentKey = key;
+        sentLines = 0;
+        sentP1 = 0;
+        sentP2 = 0;
+        sentEnd = false;
+      }
+      pending = payload;
+      wrap?.classList.remove('hide');
+      ensureSrc();
+      if (!ready) return;
+      const resetNeeded =
+        sentLines === 0 ||
+        lines.length < sentLines ||
+        (p1Lines !== undefined && p1Lines.length < sentP1) ||
+        (p2Lines !== undefined && p2Lines.length < sentP2);
+      if (resetNeeded) sendLoad(payload);
+      else sendAppend(payload);
+    },
+    end() {
+      if (pending) pending = {...pending, ended: true};
+      if (ready && !sentEnd) {
+        postToFrame(frame, {type: 'end'});
+        sentEnd = true;
+      }
+    },
+    clear() {
+      const had = sentLines > 0 || Boolean(pending);
+      pending = undefined;
+      currentKey = '';
+      sentLines = 0;
+      sentP1 = 0;
+      sentP2 = 0;
+      sentEnd = false;
+      wrap?.classList.add('hide');
+      if (ready && had) postToFrame(frame, {type: 'load', lines: []});
+    },
+    seekEnd() {
+      postToFrame(frame, {type: 'seekEnd'});
+    },
+  };
+}

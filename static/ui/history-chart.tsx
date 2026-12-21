@@ -124,15 +124,7 @@ export function computeScaledGxe(
   return 100 / (1 + Math.pow(10, (ARENA_ANCHOR_ELO - r) / denom));
 }
 
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-
-export function formatShortDay(dayUtc: string): string {
-  const parts = dayUtc.split('-');
-  if (parts.length !== 3) return dayUtc;
-  const m = MONTHS[Number(parts[1]) - 1];
-  const d = Number(parts[2]);
-  return m && Number.isFinite(d) ? `${m} ${d}` : dayUtc;
-}
+export const formatShortDay = fmt.formatShortDay;
 
 function formatHistoryTick(epochSeconds: number, showTime: boolean): string {
   const day = formatShortDay(fmt.formatUtcDate(epochSeconds));

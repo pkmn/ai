@@ -22,17 +22,7 @@ export interface PackedTeamSet {
 
 const EV_STAT_NAMES = ['HP', 'Atk', 'Def', 'SpA', 'SpD', 'Spe'] as const;
 
-export function parsePackedTeamSpecies(packed?: string): string[] {
-  if (!packed?.trim()) return [];
-  const out: string[] = [];
-  for (const chunk of packed.split(']')) {
-    if (!chunk.trim()) continue;
-    const fields = chunk.split('|');
-    const species = fields[1]?.trim() || fields[0]?.trim() || '';
-    if (species) out.push(species);
-  }
-  return out;
-}
+export const parsePackedTeamSpecies = fmt.parsePackedTeamSpecies;
 
 export function parsePackedSpread(
   rawSpread: string | undefined,

@@ -109,11 +109,9 @@ export interface ArenaStatsPayload {
   highlightsByScope: Record<string, MatchRecordHighlight[]>;
 }
 
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-
 export function formatStatsDay(seconds: number): string {
   const d = new Date(seconds * 1000);
-  return `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}`;
+  return `${fmt.SHORT_MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}`;
 }
 
 export function dailyMetricValue(

@@ -20,13 +20,7 @@ export interface RefundTarget {
   version?: string;
 }
 
-export function formatAge(seconds: number): string {
-  const s = Math.max(0, Math.floor(seconds));
-  if (s < 60) return `${s}s`;
-  if (s < 3600) return `${Math.floor(s / 60)}m`;
-  if (s < 86400) return `${Math.floor(s / 3600)}h`;
-  return `${Math.floor(s / 86400)}d`;
-}
+export const formatAge = fmt.formatAge;
 
 export function formatAdminReasonPart(part: string): string {
   let m = /^14-day cooldown active on (.+) \((\d+d) remaining after .+\)\.$/.exec(part);

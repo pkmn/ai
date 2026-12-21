@@ -408,10 +408,7 @@ function renderLiveGame1Side(opts: {
 }): Child {
   const {key, live, matchLabels, side, won, ladderKey, resolveHref} = opts;
   const slotMeta = live[key];
-  const ramText = `${Math.round(side.ram).toLocaleString('en-US')} MiB`;
   const href = resolveHref(slotMeta.slug, slotMeta.name, ladderKey, slotMeta.version);
-  const hasInit = side.initMillis !== undefined;
-  const hasTp = side.teamPreviewMillis !== undefined;
   return (
     <div className='live-g1-side'>
       <div className='live-g1-top'>
@@ -421,49 +418,31 @@ function renderLiveGame1Side(opts: {
         </span>
         {fmt.renderPokemonOrbsNode(side.pokemon)}
       </div>
-      <div className='live-g1-telemetry'>
-        <span className='telemetry-group'>
-          <span>
-            {Math.round(side.meanTurnMillis)} ms/turn
-            {(hasInit || hasTp) && (
-              <>
-                {' '}
-                <span className='muted'>
-                  (
-                  {hasInit && <>{Math.round(side.initMillis!)} ms init</>}
-                  {hasInit && hasTp && ' · '}
-                  {hasTp && <>{Math.round(side.teamPreviewMillis!)} ms preview</>}
-                  )
-                </span>
-              </>
-            )}
-          </span>
-          <span>Bank: {Math.round(side.bankSeconds)}s</span>
-        </span>
-        <span className='telemetry-group'>
-          <span title='Physical memory (14 GiB limit)'>
-            RAM: {ramText}
-          </span>
-          {side.cpuCores !== undefined && side.cpuCores > 0 && (
-            <span title='CPU utilization (effective cores)'>
-              {side.cpuCores.toFixed(1)} CPU
-            </span>
-          )}
-          {side.gpuPercent !== undefined && Math.round(side.gpuPercent) > 0 && (
-            <span title='GPU utilization'>
-              {Math.round(side.gpuPercent)}% GPU
-            </span>
-          )}
-        </span>
-        {fmt.formatPoolTeamCode(
-          side.team,
-          side.teamAuthor,
-          fmt.sideLabelText(matchLabels.p1),
-          fmt.sideLabelText(matchLabels.p2),
-          undefined,
-          false
-        )}
-      </div>
+      {fmt.formatGamePlayerTelemetryNode(
+        {
+          meanTurnMillis: side.meanTurnMillis,
+          bankSeconds: side.bankSeconds,
+          peakRam: side.ram,
+          cpuCores: side.cpuCores,
+          gpuPercent: side.gpuPercent,
+          initMillis: side.initMillis,
+          teamPreviewMillis: side.teamPreviewMillis,
+        },
+        {
+          className: 'live-g1-telemetry',
+          metricClass: '',
+          labelSeparator: ': ',
+          ramTitle: 'Physical memory (14 GiB limit)',
+          suffix: fmt.formatPoolTeamCode(
+            side.team,
+            side.teamAuthor,
+            fmt.sideLabelText(matchLabels.p1),
+            fmt.sideLabelText(matchLabels.p2),
+            undefined,
+            false
+          ),
+        }
+      )}
     </div>
   );
 }
@@ -813,4 +792,44 @@ export function renderFocusLockedParts(opts: {
     </span>
   );
   return {tickerInfoHtml, btnLabel, replayHeadHtml};
+}
+
+export interface LivePanelClockState {
+  updatedAt?: number;
+  startedAt?: number;
+  turnStartedAt?: number;
+  activeSlot?: 'p1' | 'p2';
+  phase?: arena.LivePhase;
+  format?: string;
+  p1Bank?: number;
+  p2Bank?: number;
+}
+
+export function tickLivePanelClocks(
+  root: ParentNode,
+  meta: LivePanelClockState,
+  nowSeconds: number
+): void {
+  const hbEl = root.querySelector('#hb-age');
+  if (hbEl && typeof meta.updatedAt === 'number') {
+    hbEl.textContent = `${Math.max(0, nowSeconds - meta.updatedAt)}s`;
+  }
+  const elapsedEl = root.querySelector('#live-elapsed');
+  if (elapsedEl && typeof meta.startedAt === 'number' && meta.startedAt > 0) {
+    elapsedEl.textContent = fmt.formatElapsedSeconds(Math.max(0, nowSeconds - meta.startedAt));
+  }
+  if (meta.activeSlot && typeof meta.turnStartedAt === 'number') {
+    const key = meta.activeSlot;
+    const dt = Math.max(0, nowSeconds - meta.turnStartedAt);
+    const turnEl = root.querySelector(`#turn-${key}`);
+    const bankEl = root.querySelector(`#bank-${key}`);
+    const isVgcPreview =
+      meta.phase === 'preview' &&
+      fmt.timerSettingsForFormat(meta.format || '').timeoutAutoChoose;
+    if (turnEl) turnEl.textContent = `${dt}s`;
+    const bankBase = key === 'p1' ? meta.p1Bank : meta.p2Bank;
+    if (bankEl && meta.phase !== 'init' && !isVgcPreview && typeof bankBase === 'number') {
+      bankEl.textContent = `${Math.max(0, Math.round(bankBase - dt))}s`;
+    }
+  }
 }

@@ -1,3 +1,5 @@
+import {escapeHtml} from '../dom';
+
 interface ViewerPokemon {
   ident?: string;
   details?: string;
@@ -250,11 +252,7 @@ let sideInitialItems: Record<Side, Record<string, string>> = {
 };
 let currentSide: Side = 'p1';
 
-const escLog = (str?: string): string => String(str || '')
-  .replace(/&/g, '&amp;')
-  .replace(/</g, '&lt;')
-  .replace(/>/g, '&gt;')
-  .replace(/"/g, '&quot;');
+const escLog = (str?: string): string => escapeHtml(str || '');
 
 const formatIdent = (rawIdent?: string): string => {
   const s = String(rawIdent || '').trim();

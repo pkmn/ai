@@ -15,6 +15,7 @@ import {
 import type * as db from '../db';
 import {header, injectLiveBanner, renderErrorPage, renderer} from '../static/build';
 import {renderLiveDiagnosticMeta} from '../static/ui/diagnostic';
+import * as fmt from '../static/ui/format';
 import * as util from '../static/util';
 
 import * as arena from './arena';
@@ -35,23 +36,10 @@ export const encryptSecret = arena.encryptSecret;
 export const decryptSecret = arena.decryptSecret;
 
 export function deducePackageFormat(url: string): db.PackageFormat {
-  const cleanPath = url.split(/[?#]/)[0].toLowerCase();
-  if (
-    cleanPath.endsWith('.tar.gz') ||
-    cleanPath.endsWith('.tgz') ||
-    cleanPath.endsWith('.tar.xz') ||
-    cleanPath.endsWith('.txz') ||
-    cleanPath.endsWith('.tar.zst') ||
-    cleanPath.endsWith('.tzst') ||
-    arena.isGitHubReleaseAssetApiUrl(url)
-  ) {
-    return 'bundle';
-  }
-  return 'oci';
+  return fmt.detectPackageFormat(url) === 'bundle' ? 'bundle' : 'oci';
 }
 
 const SHA256_INPUT_RE = /^(?:sha256:)?([0-9a-fA-F]{64})(?:\s+\*?\S.*)?$/;
-const OCI_DIGEST_SUFFIX_RE = /@sha256:([0-9a-fA-F]{64})$/;
 const OCI_REF_RE = new RegExp(
   '^[A-Za-z0-9._-]+(?::\\d{1,5})?/[A-Za-z0-9._/-]+' +
   '(?::[A-Za-z0-9._-]+)?(?:@sha256:[0-9a-fA-F]{64})?$'
@@ -89,10 +77,7 @@ export function normalizeSha256(raw: string): string | undefined {
   return m ? m[1].toLowerCase() : undefined;
 }
 
-export function extractOciSha256(url: string): string | undefined {
-  const m = OCI_DIGEST_SUFFIX_RE.exec(url.trim());
-  return m ? m[1].toLowerCase() : undefined;
-}
+export const extractOciSha256 = fmt.extractOciSha256;
 
 // Strips query parameters (which may contain presigned S3/R2/B2/GCS signatures) before echoing
 // a previous artifact URL back into HTML prefill or History reuse attributes.
