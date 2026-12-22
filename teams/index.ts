@@ -375,6 +375,9 @@ export interface PoolCandidate {
   speciesSet: ReadonlySet<string>;
 }
 
+// Computes the nearest-neighbor distance from `candidate` to `pool`. When `thresholdHint` is
+// provided, entries whose species-set lower bound is `>= thresholdHint` are skipped and search
+// terminates early once `minD < thresholdHint` (so callers only rely on `minD < thresholdHint`).
 export function minDistanceToPool(
   dex: ModdedDex,
   candidate: {sets: Partial<PokemonSet>[]; speciesSet: ReadonlySet<string>},
@@ -394,9 +397,7 @@ export function minDistanceToPool(
       entry.speciesSet.size - (candidate.speciesSet.size - unshared)
     );
     if (lowerBound >= minD) continue;
-    if (thresholdHint !== undefined && lowerBound >= thresholdHint && minD <= thresholdHint) {
-      continue;
-    }
+    if (thresholdHint !== undefined && lowerBound >= thresholdHint) continue;
     const d = teamDistance(dex, candidate.sets, entry.sets, defaultLevel);
     if (d < minD) {
       minD = d;
