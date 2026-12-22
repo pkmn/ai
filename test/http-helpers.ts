@@ -4,8 +4,6 @@ import * as http from 'http';
 import * as net from 'net';
 import * as path from 'path';
 
-import * as auth from '../server/auth';
-
 export interface LoopbackServerHandle {
   server: http.Server;
   baseUrl: string;
@@ -48,10 +46,6 @@ export function extractCookieMap(res: Response): Record<string, string> {
     }
   }
   return out;
-}
-
-export function mintSessionCookie(secret: string, session: auth.Session): string {
-  return `${auth.SESSION_COOKIE}=${encodeURIComponent(auth.signToken(session, secret))}`;
 }
 
 export function createTemplateWikiRepo(

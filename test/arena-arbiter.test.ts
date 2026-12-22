@@ -17,6 +17,7 @@ import {
   TEAM_TWO,
   getArenaTestBins,
 } from './arena-helpers';
+import {silenceConsole} from './setup';
 
 describe('TimeSlicedArenaGame', () => {
   let tmpDir: string;
@@ -1447,22 +1448,17 @@ describe('TimeSlicedArenaGame', () => {
         err: unknown
       ): void;
     };
-    const origError = console.error;
-    console.error = () => {};
+    silenceConsole('error');
     internal.cleanupSlot = () => {};
-    try {
-      internal.handlePauseError(
-        {
-          slot: 'p1',
-          spec: {mode: 'container'},
-          lifecycle: {exited: false},
-          io: {stderrBuf: {append() {}}},
-        },
-        Object.assign(new Error('pause timed out'), {code: 'ETIMEDOUT'})
-      );
-    } finally {
-      console.error = origError;
-    }
+    internal.handlePauseError(
+      {
+        slot: 'p1',
+        spec: {mode: 'container'},
+        lifecycle: {exited: false},
+        io: {stderrBuf: {append() {}}},
+      },
+      Object.assign(new Error('pause timed out'), {code: 'ETIMEDOUT'})
+    );
     expect(internal.ended).toBe(true);
     expect(internal.winner).toBe('tie');
     expect(internal.endReason).toBe('arena-error');
