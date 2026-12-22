@@ -1033,6 +1033,36 @@ describe('Coordinator', () => {
     }
   });
 
+  test('mergeTarZst streams rolling archives past 32 MiB without premature EOF', async () => {
+    const dir = fs.mkdtempSync(path.join(tmpDir, 'large-rolling-'));
+    // Unaligned >32 MiB tar stream crosses libzstd's MT job boundary at level 12 + LDM.
+    const line =
+      '{"turn":1,"p1":"Pikachu","p2":"Charizard","move":"Thunderbolt","hp":"100/100"}\n';
+    const payload = Buffer.from(
+      line.repeat(Math.ceil((17 * 1024 * 1024) / line.length))
+    ).subarray(0, 17 * 1024 * 1024 + 123);
+    const in1 = path.join(dir, '2026-12-01.tar.zst');
+    const in2 = path.join(dir, '2026-12-02.tar.zst');
+    const out = path.join(dir, 'merged.tar.zst');
+    archive.packTarEntries(
+      [{name: '2026-12-01/m1a.log.json', data: payload, mtimeSeconds: 1700000000}],
+      in1,
+      {preset: 'fast'}
+    );
+    archive.packTarEntries(
+      [{name: '2026-12-02/m2a.log.json', data: payload, mtimeSeconds: 1700000000}],
+      in2,
+      {preset: 'fast'}
+    );
+
+    expect(await archive.mergeTarZst([in1, in2], out, {preset: 'rolling'})).toBe(2);
+    expect(await archive.verifyTarZstEntries(out)).toEqual({
+      entries: 2,
+      logEntries: 2,
+      uncompressedBytes: payload.length * 2,
+    });
+  });
+
   test('retains 401 outbox items while skipping unregistered local agents', async () => {
     const stateDb = new arenaDb.Database(':memory:');
     try {

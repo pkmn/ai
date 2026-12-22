@@ -1,5 +1,4 @@
 import * as fs from 'fs';
-import * as os from 'os';
 import * as path from 'path';
 import * as stream from 'stream';
 import * as zlib from 'zlib';
@@ -20,13 +19,15 @@ export function zstdParams(preset: CompressionPreset): Record<number, number> {
       [c.ZSTD_c_checksumFlag]: 1,
     };
   }
-  const workers = Math.max(1, Math.min(4, os.availableParallelism()));
+  // Keep streaming zstd single-threaded (omit `ZSTD_c_nbWorkers`): Node's `node:zlib`
+  // `processCallback` treats libzstd's non-blocking MT `ZSTD_e_continue` return
+  // (`availInAfter > 0 && availOutAfter > 0` across a job boundary) as premature EOF, calling
+  // `push(null)` before flushing and producing 0-byte archives or `ERR_STREAM_PUSH_AFTER_EOF`.
   return {
     [c.ZSTD_c_compressionLevel]: preset === 'solid' ? 19 : 12,
     [c.ZSTD_c_enableLongDistanceMatching]: 1,
     [c.ZSTD_c_windowLog]: ZSTD_LONG_WINDOW_LOG,
     [c.ZSTD_c_checksumFlag]: 1,
-    [c.ZSTD_c_nbWorkers]: workers,
   };
 }
 
