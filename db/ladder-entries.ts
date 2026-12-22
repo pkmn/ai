@@ -1090,9 +1090,10 @@ export function retireActiveLadderEntry(
   now: number,
   opts: {nonAnchorOnly?: boolean} = {}
 ): boolean {
+  const anchorClause = opts.nonAnchorOnly ? ' AND is_anchor = 0' : '';
   const row = db.prepare(
-    'SELECT matchmaking_weight FROM ladder_entries WHERE ladder_id = ? AND version_id = ?' +
-    (opts.nonAnchorOnly ? ' AND is_anchor = 0' : '')
+    'SELECT matchmaking_weight FROM ladder_entries ' +
+    `WHERE ladder_id = ? AND version_id = ? AND role IN ('champion', 'challenger')${anchorClause}`
   ).get(ladderId, versionId) as {matchmaking_weight: number | null} | undefined;
   const info = db.prepare(`
     UPDATE ladder_entries
@@ -1102,7 +1103,7 @@ export function retireActiveLadderEntry(
         rank_min = NULL,
         rank_max = NULL,
         matchmaking_weight = NULL
-    WHERE ladder_id = ? AND version_id = ?${opts.nonAnchorOnly ? ' AND is_anchor = 0' : ''}
+    WHERE ladder_id = ? AND version_id = ? AND role IN ('champion', 'challenger')${anchorClause}
   `).run(now, ladderId, versionId);
   if (Number(info.changes) === 0) return false;
   if (row?.matchmaking_weight !== null && row?.matchmaking_weight !== undefined) {

@@ -659,6 +659,25 @@ describe('ladders configuration', () => {
     });
   });
 
+  test('retireActiveLadderEntry ignores already-retired entries without duplicate events', () => {
+    withTwoActiveRbyEntrants(({db, vaId}) => {
+      expect(database.retireActiveLadderEntry(db.db, 'gen1ou20261109', vaId, 1_760_000_030))
+        .toBe(true);
+      expect(database.retireActiveLadderEntry(db.db, 'gen1ou20261109', vaId, 1_760_000_099))
+        .toBe(false);
+
+      const entry = db.db.prepare(
+        'SELECT retired_at FROM ladder_entries WHERE ladder_id = ? AND version_id = ?'
+      ).get('gen1ou20261109', vaId) as {retired_at: number | null};
+      expect(entry.retired_at).toBe(1_760_000_030);
+      const events = db.db.prepare(
+        'SELECT COUNT(*) AS n FROM ladder_entry_events ' +
+        "WHERE ladder_id = ? AND version_id = ? AND event = 'retired'"
+      ).get('gen1ou20261109', vaId) as {n: number};
+      expect(events.n).toBe(1);
+    });
+  });
+
   test('quarantineVersion clears entrant matchmaking weight', () => {
     withTwoActiveRbyEntrants(({db, vaId, vbId}) => {
       db.setLadderAgentWeights('gen1ou20261109', {[vaId]: 60, [vbId]: 40});
