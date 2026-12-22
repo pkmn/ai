@@ -87,6 +87,7 @@ document.addEventListener('DOMContentLoaded', () => {
     viewerLoaded = false;
     liveViewer.load(payload);
   };
+  if (shownLive) loadShownIntoViewer();
 
   const appendShownToViewer = () => {
     if (!shownLive) return;
@@ -398,8 +399,11 @@ document.addEventListener('DOMContentLoaded', () => {
         return true;
       }
       if (data.type === 'ready') {
+        if (shownLive) {
+          viewerPlaybackState = 'waiting';
+          viewerLoaded = false;
+        }
         liveViewer.onReady();
-        if (shownLive) loadShownIntoViewer();
         return true;
       }
       return false;
