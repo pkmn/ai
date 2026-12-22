@@ -583,8 +583,8 @@ export function connectVisibilitySse(
   };
   const onVis = () => {
     if (disposed) return;
-    if (pauseWhenHidden && document.hidden) {
-      closeConn();
+    if (document.hidden) {
+      if (pauseWhenHidden) closeConn();
     } else {
       open();
       opts?.onForeground?.();
