@@ -17,8 +17,7 @@ import * as poolExposure from '../pool-roster-exposure';
 import {snapshotBucketAt} from '../rating-snapshots';
 
 import {recomputeLadderRatings} from './ratings';
-import {httpError} from './sqlite';
-import type {TransactionRunner} from './tx';
+import {TransactionRunner, httpError} from './sqlite';
 
 const categoryDeltas = ratings.matchCategoryDeltas;
 

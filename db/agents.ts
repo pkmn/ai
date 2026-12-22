@@ -13,7 +13,7 @@ import * as developers from './developers';
 import {retireActiveLadderEntry} from './ladder-entries';
 import * as ladders from './ladders';
 import {recomputeLadderRatings} from './ops/ratings';
-import type {TransactionRunner} from './ops/tx';
+import type {TransactionRunner} from './ops/sqlite';
 import {snapshotBucketAt} from './rating-snapshots';
 
 export type AgentStatus = 'pending' | 'qualified' | 'disabled';

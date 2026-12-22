@@ -13,8 +13,7 @@ import {
   resetLadderAgentWeightEpoch,
   slotOrderSql,
 } from './ladders';
-import {httpError} from './ops/sqlite';
-import type {TransactionRunner} from './ops/tx';
+import {TransactionRunner, httpError} from './ops/sqlite';
 import {InfoStatus, infoStatusSubquerySql} from './smoke-diagnostics';
 
 export type EntryRole = 'champion' | 'challenger' | 'retired' | 'quarantined';

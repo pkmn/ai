@@ -19,8 +19,7 @@ import {
   upsertRatingSnapshots,
 } from '../rating-snapshots';
 
-import {httpError} from './sqlite';
-import type {TransactionRunner} from './tx';
+import {TransactionRunner, httpError} from './sqlite';
 
 interface EditableLadderEntry {
   versionId: number;

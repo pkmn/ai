@@ -2,7 +2,7 @@ import {DatabaseSync} from 'node:sqlite';
 
 import * as ratings from '../server/ratings';
 
-import type {TransactionRunner} from './ops/tx';
+import type {TransactionRunner} from './ops/sqlite';
 import * as smokeDiagnostics from './smoke-diagnostics';
 import {getTournamentBestOf} from './tournaments';
 

@@ -4,7 +4,7 @@ import * as ratings from '../server/ratings';
 import {toID} from '../static/util';
 
 import {TeamMode} from './ladders';
-import type {TransactionRunner} from './ops/tx';
+import type {TransactionRunner} from './ops/sqlite';
 
 export type TournamentStatus = 'scheduled' | 'running' | 'completed';
 

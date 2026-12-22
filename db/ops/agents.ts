@@ -4,7 +4,7 @@ import {getAgentLadders, normalizeLadderSlot} from '../agent-ladders';
 import {AgentRow, getAgentById, getAgentBySlug} from '../agents';
 import {LadderSlot} from '../ladders';
 
-import type {TransactionRunner} from './tx';
+import type {TransactionRunner} from './sqlite';
 
 export interface SetAgentLaddersResult {
   agent: AgentRow;

@@ -2,8 +2,7 @@ import {DatabaseSync} from 'node:sqlite';
 
 import * as ratings from '../server/ratings';
 
-import {httpError} from './ops/sqlite';
-import type {TransactionRunner} from './ops/tx';
+import {TransactionRunner, httpError} from './ops/sqlite';
 import {recomputeTournamentStandings} from './tournament-entrants';
 import * as tournamentGames from './tournament-games';
 import {getTournament} from './tournaments';

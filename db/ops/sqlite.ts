@@ -2,9 +2,7 @@ import * as fs from 'fs';
 import {DatabaseSync} from 'node:sqlite';
 import * as path from 'path';
 
-import type {TransactionRunner} from './tx';
-
-export type {TransactionRunner};
+export type TransactionRunner = <T>(fn: () => T) => T;
 
 export interface Options {
   schemaDir?: string;

@@ -9,7 +9,6 @@ import * as arena from '../../server/arena';
 import {GameOutcome} from '../../server/ratings';
 import * as sim from '../../server/sim';
 import * as simOps from '../../server/sim/ops';
-import {toID} from '../../static/util';
 import * as diag from '../diagnostics';
 import * as engine from '../engine';
 import * as oci from '../oci';
@@ -234,10 +233,7 @@ export class Coordinator {
               }
               p1TeamPacked = pool[0];
               p2TeamPacked = pool.find(t => t !== p1TeamPacked) ?? pool[1];
-            } else if (
-              meta?.team === 'random' ||
-              (meta?.team === undefined && toID(format).includes('random'))
-            ) {
+            } else if (diag.isRandomTeamMode(format, meta?.team)) {
               const pair = await sim.sampleRandomPair(format, '1,2,3,4', '5,6,7,8', meta?.version);
               p1TeamPacked = pair.t1Packed;
               p2TeamPacked = pair.t2Packed;
@@ -559,10 +555,7 @@ export class Coordinator {
         tourney.format,
         tourney.id
       );
-    } else if (
-      tourney.team === 'random' ||
-      (tourney.team === undefined && toID(tourney.format).includes('random'))
-    ) {
+    } else if (diag.isRandomTeamMode(tourney.format, tourney.team)) {
       lockedBook = await Promise.all(Array.from({length: totalPairs}, async (_, idx) => {
         const s1 = this.derivePairSeed(`${tourney.id}:team1`, idx);
         const s2 = this.derivePairSeed(`${tourney.id}:team2`, idx);

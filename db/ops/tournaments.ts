@@ -3,7 +3,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {recomputeTournamentStandings} from '../tournament-entrants';
 import {TournamentRow, TournamentStatus, getTournament} from '../tournaments';
 
-import type {TransactionRunner} from './tx';
+import type {TransactionRunner} from './sqlite';
 
 export function setTournamentStatus(
   db: DatabaseSync,

@@ -2,8 +2,7 @@ import {DatabaseSync} from 'node:sqlite';
 
 import {getLadder} from '../ladders';
 
-import {httpError} from './sqlite';
-import type {TransactionRunner} from './tx';
+import {TransactionRunner, httpError} from './sqlite';
 
 export function replaceLadderTeams(
   db: DatabaseSync,

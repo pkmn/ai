@@ -10,8 +10,7 @@ import {root} from '../static/util';
 import * as config from './config';
 import * as entryEvents from './ladder-entry-events';
 import {countLadderTeams} from './ladder-teams';
-import {httpError} from './ops/sqlite';
-import type {TransactionRunner} from './ops/tx';
+import {TransactionRunner, httpError} from './ops/sqlite';
 
 export type LadderSlot = 'rby' | 'adv' | 'sv' | 'rand' | 'vgc';
 export type TeamMode = 'harvested' | 'random' | 'pools';

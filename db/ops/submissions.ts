@@ -34,8 +34,7 @@ import {upsertTournamentEntrant} from '../tournament-entrants';
 import {getTournament, getTournamentClosesAt} from '../tournaments';
 
 import * as ratingOps from './ratings';
-import {httpError} from './sqlite';
-import type {TransactionRunner} from './tx';
+import {TransactionRunner, httpError} from './sqlite';
 
 export function createSubmission(
   db: DatabaseSync,

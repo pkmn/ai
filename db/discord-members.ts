@@ -1,6 +1,6 @@
 import {DatabaseSync} from 'node:sqlite';
 
-import type {TransactionRunner} from './ops/tx';
+import type {TransactionRunner} from './ops/sqlite';
 
 // Atomically replaces the cached Discord guild member roster used by `/auth/discord/validate`
 // (Nginx `auth_request` for `/chat/logs/*`). Full-snapshot replacement ensures departed or kicked

@@ -1,6 +1,6 @@
 import {DatabaseSync} from 'node:sqlite';
 
-import type {TransactionRunner} from './ops/tx';
+import type {TransactionRunner} from './ops/sqlite';
 
 export interface Target {
   ladderId: string;
