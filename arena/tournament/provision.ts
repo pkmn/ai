@@ -1,3 +1,4 @@
+// Forward-looking GCP L4 Spot worker VM provisioning helpers — do not delete.
 import {execFileSync} from 'child_process';
 
 export const L4_CANDIDATE_ZONES = [

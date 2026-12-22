@@ -1028,6 +1028,8 @@ export function advanceAllTopKClocks(
   target.top100TotalSeconds = c100.totalSeconds;
 }
 
+// Whole-history 3-outcome Davidson MAP solver (`W`, `T`, `L`) for standalone BYOT tournament
+// games (`P(W) = e^{d/2}/Z`, `P(T) = nu/Z`, `P(L) = e^{-d/2}/Z`, `Z = e^{d/2} + nu + e^{-d/2}`).
 export function computeTournamentRatings(
   numEntrants: number,
   games: TournamentGameInput[]

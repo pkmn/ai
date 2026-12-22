@@ -46,7 +46,7 @@ export function verifyHeaderChecksum(block: Buffer): void {
 // PAX record lengths (`<len> <key>=<value>\n`) count UTF-8 bytes rather than UTF-16 code units,
 // so slice on the raw Buffer before decoding multi-byte paths/linkpaths.
 export function parsePaxRecords(data: Buffer): Record<string, string> {
-  const out: Record<string, string> = {};
+  const out = Object.create(null) as Record<string, string>;
   let offset = 0;
   while (offset < data.length) {
     const spaceIdx = data.indexOf(0x20, offset);
