@@ -1,4 +1,5 @@
 import * as crypto from 'crypto';
+import {EventEmitter} from 'events';
 import * as fs from 'fs';
 import * as http from 'http';
 import * as os from 'os';
@@ -12,6 +13,7 @@ import {encryptSecret} from '../server/account';
 import * as arena from '../server/arena';
 import * as auth from '../server/auth';
 import * as sim from '../server/sim';
+import {MAX_SSE_BUFFER_BYTES, SseChannel} from '../server/sse';
 import {renderMaintenancePage} from '../static/build';
 import {hashTeam, root} from '../static/util';
 import {generateValidHarvestedTeams} from '../tools/mock';
@@ -6184,5 +6186,30 @@ describe('sanitizeWinHistory telemetry privacy', () => {
       db.close();
       fs.rmSync(tmpDir, {recursive: true, force: true});
     }
+  });
+});
+
+describe('SseChannel', () => {
+  test('invokes onEmpty when broadcast evicts the last over-buffered client', () => {
+    let emptied = 0;
+    const channel = new SseChannel(() => { emptied++; });
+    const req = new EventEmitter() as unknown as http.IncomingMessage;
+    const resEmitter = new EventEmitter();
+    const res = Object.assign(resEmitter, {
+      writableEnded: false,
+      destroyed: false,
+      writableLength: MAX_SSE_BUFFER_BYTES + 1,
+      write() { return true; },
+      destroy() {
+        res.destroyed = true;
+        resEmitter.emit('close');
+      },
+    }) as unknown as http.ServerResponse;
+
+    channel.add(req, res);
+    expect(channel.size).toBe(1);
+    channel.broadcast('status', {ok: true});
+    expect(channel.size).toBe(0);
+    expect(emptied).toBe(1);
   });
 });

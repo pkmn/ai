@@ -24,53 +24,70 @@ export function sendSse(res: http.ServerResponse, event: string, data: unknown):
   res.write(formatSseFrame(event, data));
 }
 
-function writeToSet(clients: Set<http.ServerResponse>, frame: string): void {
+function writeToSet(clients: Set<http.ServerResponse>, frame: string): boolean {
+  let removed = false;
   for (const client of clients) {
     if (client.writableEnded || client.destroyed) {
       clients.delete(client);
+      removed = true;
       continue;
     }
     if (client.writableLength > MAX_SSE_BUFFER_BYTES) {
-      client.destroy();
       clients.delete(client);
+      removed = true;
+      client.destroy();
       continue;
     }
     client.write(frame);
   }
+  return removed;
 }
 
 export class SseChannel {
   private readonly clients = new Set<http.ServerResponse>();
+  private readonly onEmpty?: () => void;
+
+  constructor(onEmpty?: () => void) {
+    this.onEmpty = onEmpty;
+  }
 
   get size(): number {
     return this.clients.size;
   }
 
-  add(req: http.IncomingMessage, res: http.ServerResponse, onEmpty?: () => void): void {
+  add(req: http.IncomingMessage, res: http.ServerResponse): void {
     const cleanup = () => {
       if (!this.clients.delete(res)) return;
-      if (this.clients.size === 0) onEmpty?.();
+      if (this.clients.size === 0) this.onEmpty?.();
     };
     req.on('close', cleanup);
     res.on('close', cleanup);
     this.clients.add(res);
   }
 
+  private write(frame: string): void {
+    if (this.clients.size === 0) return;
+    if (writeToSet(this.clients, frame) && this.clients.size === 0) {
+      this.onEmpty?.();
+    }
+  }
+
   broadcast(event: string, data: unknown): void {
     if (this.clients.size === 0) return;
-    writeToSet(this.clients, formatSseFrame(event, data));
+    this.write(formatSseFrame(event, data));
   }
 
   writeKeepalive(): void {
-    if (this.clients.size === 0) return;
-    writeToSet(this.clients, ': keepalive\n\n');
+    this.write(': keepalive\n\n');
   }
 
   close(): void {
+    if (this.clients.size === 0) return;
     for (const client of this.clients) {
       if (!client.writableEnded && !client.destroyed) client.end();
     }
     this.clients.clear();
+    this.onEmpty?.();
   }
 }
 

@@ -178,8 +178,10 @@ export function register(app: polka.Polka, options: Options): Handle {
   const broadcastsByTournament = new Map<string, LiveBroadcast>();
   const lastNotifiedGameByTable = new Map<string, string>();
   const battleStream = new sse.SseChannel();
-  const statusStream = new sse.SseChannel();
   let lastStatusKey: string | undefined;
+  const statusStream = new sse.SseChannel(() => {
+    lastStatusKey = undefined;
+  });
   const tournamentStream = new sse.KeyedSseChannel<string>();
   const liveDiagnosticsByAgent = new Map<number, LiveDiagnostic>();
   const completedDiagnosticVersions = new Map<number, number>();
@@ -1850,9 +1852,7 @@ export function register(app: polka.Polka, options: Options): Handle {
         return;
       }
       if (statusStream.size === 0) lastStatusKey = statusKeyOf(core);
-      statusStream.add(req, res, () => {
-        lastStatusKey = undefined;
-      });
+      statusStream.add(req, res);
       return;
     }
     sendSse(res, 'snapshot', getLiveDocument());
