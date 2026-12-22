@@ -11,11 +11,6 @@ import * as unpack from './unpack';
 
 const MAX_REDIRECT_HOPS = 5;
 const DOWNLOAD_TIMEOUT_MILLIS = 180_000;
-const PROD_BUNDLE_DIRS: Pick<Dirs, 'staging' | 'agents' | 'cas'> = {
-  staging: '/Volumes/Staging',
-  agents: '/opt/arena/agents',
-  cas: '/opt/arena/cas',
-};
 
 const GITHUB_CONTENTS_API_RE = /^\/repos\/([^/]+)\/([^/]+)\/contents\/.+$/;
 const GITHUB_SLUG_RE = /^[A-Za-z0-9._-]+$/;
@@ -349,21 +344,25 @@ async function resolveGitHubReleaseAssetUrl(
   return new URL(asset.url);
 }
 
-export async function downloadAndUnpackBundle(opts: {
+export interface DownloadBundleOptions {
   url: string;
   expectedSha256?: string;
   agentTargetId: string;
   authToken?: string;
-  dirs?: Dirs;
+  dirs: Pick<Dirs, 'staging' | 'agents' | 'cas'>;
   allowPrivateUrls?: boolean;
-}): Promise<oci.UnpackResult> {
+}
+
+export async function downloadAndUnpackBundle(
+  opts: DownloadBundleOptions
+): Promise<oci.UnpackResult> {
   oci.assertValidAgentTargetId(opts.agentTargetId, {
     kind: 'bundle',
     label: 'bundle agent target ID',
   });
   const cleanExpected = opts.expectedSha256?.trim().toLowerCase().replace(/^sha256:/, '') ||
     undefined;
-  const dirs = opts.dirs ?? PROD_BUNDLE_DIRS;
+  const {dirs} = opts;
 
   fs.mkdirSync(dirs.staging, {recursive: true});
   fs.mkdirSync(dirs.agents, {recursive: true});

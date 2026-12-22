@@ -4,6 +4,7 @@ import * as path from 'path';
 
 import * as ratings from '../server/ratings';
 
+import * as bundleFetch from './bundle-fetch';
 import * as db from './db';
 import * as oci from './oci';
 import * as unpack from './unpack';
@@ -20,7 +21,6 @@ export {
   verifyOciManifestDigest,
   writePrivateSkopeoAuthfile,
 } from './oci';
-export {downloadAndUnpackBundle} from './bundle-fetch';
 export type {InspectOciOptions, OciManifestInspection, UnpackResult} from './oci';
 
 // Hot-agent disk-usage watermarks sized for the 256 GB Mac mini internal SSD (cold `.tar.zst`
@@ -98,6 +98,18 @@ export function assertArchiveVolumeMounted(targetPath: string): void {
   if (fs.statSync('/Volumes/Archive').dev === fs.statSync('/').dev) {
     throw new Error('/Volumes/Archive resolves to the root SSD instead of an external volume');
   }
+}
+
+export interface DownloadBundleOptions
+  extends Omit<bundleFetch.DownloadBundleOptions, 'dirs'> {
+  dirs?: Pick<Dirs, 'staging' | 'agents' | 'cas'>;
+}
+
+export function downloadAndUnpackBundle(opts: DownloadBundleOptions): Promise<oci.UnpackResult> {
+  return bundleFetch.downloadAndUnpackBundle({
+    ...opts,
+    dirs: opts.dirs ?? PROD_DIRS,
+  });
 }
 
 export interface PullOciOptions {
