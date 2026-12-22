@@ -88,9 +88,6 @@ document.addEventListener('DOMContentLoaded', () => {
     return pt ? pt.text(text) : text;
   };
 
-  const errorMessage = (err: unknown, fallback: string): string =>
-    (err instanceof Error && err.message ? err.message : fallback);
-
   const confirmDialog = document.getElementById('admin-confirm-dialog') as HTMLDialogElement | null;
   const confirmForm = confirmDialog?.querySelector<HTMLFormElement>('.admin-confirm-form') ?? null;
   const confirmTitleEl = document.getElementById('admin-confirm-title');
@@ -167,7 +164,7 @@ document.addEventListener('DOMContentLoaded', () => {
       };
       pending.onConfirm(matched, reason).then(finish, err => {
         finish();
-        showFeedback(errorMessage(err, pending.fallbackError), true);
+        showFeedback(client.errorMessage(err, pending.fallbackError), true);
       });
     });
   }

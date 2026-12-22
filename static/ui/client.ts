@@ -16,14 +16,6 @@ export function errorMessage(err: unknown, fallback = 'Request failed.'): string
   return err instanceof Error && err.message ? err.message : fallback;
 }
 
-export function onReady(fn: () => void): void {
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', fn, {once: true});
-  } else {
-    fn();
-  }
-}
-
 export function readJsonScript<T>(id: string): T | undefined {
   const el = document.getElementById(id);
   if (!el) return undefined;
@@ -138,68 +130,6 @@ export function bindAllClientTablePagers(rootEl: ParentNode = document): void {
     .forEach(pager => {
       bindClientTablePager(pager);
     });
-}
-
-export interface ServerPagerHandle {
-  getPage: () => number;
-  loadPage: (targetPage: number, opts?: {scroll?: boolean}) => Promise<void>;
-}
-
-export function wireServerPager<T extends {page: number; total: number; pageSize?: number}>(opts: {
-  pager: HTMLElement | null | undefined;
-  initialPage?: number;
-  pageSize?: number;
-  scrollTarget?: Element | null;
-  fetchPage: (page: number, limit: number) => Promise<T>;
-  onData: (data: T) => void;
-  onError?: (err: unknown) => void;
-}): ServerPagerHandle {
-  let page = opts.initialPage ?? 1;
-  let seq = 0;
-  const pageSize =
-    opts.pageSize ?? (Number(opts.pager?.dataset.pageSize) || fmt.TABLE_PAGE_SIZE);
-
-  const loadPage = async (targetPage: number, loadOpts?: {scroll?: boolean}) => {
-    const mySeq = ++seq;
-    const prevBtn = opts.pager?.querySelector<HTMLButtonElement>('[data-pager-prev]');
-    const nextBtn = opts.pager?.querySelector<HTMLButtonElement>('[data-pager-next]');
-    if (prevBtn) prevBtn.disabled = true;
-    if (nextBtn) nextBtn.disabled = true;
-    try {
-      const data = await opts.fetchPage(targetPage, pageSize);
-      if (mySeq !== seq) return;
-      page = data.page;
-      opts.onData(data);
-      updateTablePager(opts.pager, data.page, data.total, data.pageSize ?? pageSize);
-      if (loadOpts?.scroll && opts.scrollTarget) {
-        opts.scrollTarget.scrollIntoView({behavior: 'smooth', block: 'start'});
-      }
-    } catch (err) {
-      if (mySeq !== seq) return;
-      opts.onError?.(err);
-    }
-  };
-
-  if (opts.pager && !opts.pager.dataset.pagerBound) {
-    opts.pager.dataset.pagerBound = '1';
-    const prevBtn = opts.pager.querySelector<HTMLButtonElement>('[data-pager-prev]');
-    const nextBtn = opts.pager.querySelector<HTMLButtonElement>('[data-pager-next]');
-    if (prevBtn) {
-      prevBtn.addEventListener('click', () => {
-        if (page > 1) loadPage(page - 1, {scroll: true}).catch(() => {});
-      });
-    }
-    if (nextBtn) {
-      nextBtn.addEventListener('click', () => {
-        loadPage(page + 1, {scroll: true}).catch(() => {});
-      });
-    }
-  }
-
-  return {
-    getPage: () => page,
-    loadPage,
-  };
 }
 
 export function escapeAttr(value: string): string {
@@ -382,22 +312,6 @@ export function initHpPercentToggle(): void {
       }
     });
   }
-}
-
-export async function getJson<T = Record<string, unknown>>(
-  url: string,
-  opts?: {cache?: RequestCache}
-): Promise<T> {
-  const res = await fetch(url, {
-    cache: opts?.cache ?? 'no-cache',
-    headers: {Accept: 'application/json'},
-  });
-  const data = await res.json().catch(() => ({})) as T & {error?: string};
-  if (!res.ok) {
-    const msg = typeof data.error === 'string' ? data.error : `Request failed (${res.status})`;
-    throw new HttpError(msg, res.status, data);
-  }
-  return data;
 }
 
 export async function postJson<T extends Record<string, unknown> = Record<string, unknown>>(
