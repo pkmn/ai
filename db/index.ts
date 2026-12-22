@@ -581,7 +581,7 @@ export class Database extends sqlite.SqliteDatabase {
     return ratingOps.recomputeLadderRatings(this.db, ladderId, nowSec, prevMatchSec, bucketAt);
   }
 
-  replayLadderRatings(ladderId: string): entries.ReplayLadderRatingsResult {
+  replayLadderRatings(ladderId: string): ratingOps.ReplayLadderRatingsResult {
     return ratingOps.replayLadderRatings(this.db, this.txRunner, ladderId);
   }
 
@@ -591,7 +591,7 @@ export class Database extends sqlite.SqliteDatabase {
       if (!ver) {
         throw sqlite.httpError(404, `Version "${version}" not found for agent "${agentSlug}"`);
       }
-      entries.setLadderAnchor(this.db, this.txRunner, ladderId, ver.id, now);
+      ratingOps.setLadderAnchor(this.db, this.txRunner, ladderId, ver.id, now);
     });
   }
 
@@ -601,7 +601,7 @@ export class Database extends sqlite.SqliteDatabase {
       if (!ver) {
         throw sqlite.httpError(404, `Version "${version}" not found for agent "${agentSlug}"`);
       }
-      entries.retireLadderEntry(this.db, this.txRunner, ladderId, ver.id, now);
+      ratingOps.retireLadderEntry(this.db, this.txRunner, ladderId, ver.id, now);
     });
   }
 
@@ -936,6 +936,7 @@ export {
 } from './ops/submissions';
 export * from './ops/agents';
 export * from './ops/ladders';
+export * from './ops/ratings';
 export * from './ops/tournaments';
 export * from './pair-aggregates';
 export type PoolRosterExposureSnapshot = poolExposure.Snapshot;

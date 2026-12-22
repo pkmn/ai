@@ -10,8 +10,9 @@ import * as util from '../static/util';
 
 import * as agentLadders from './agent-ladders';
 import * as developers from './developers';
-import {recomputeLadderRatings, retireActiveLadderEntry} from './ladder-entries';
+import {retireActiveLadderEntry} from './ladder-entries';
 import * as ladders from './ladders';
+import {recomputeLadderRatings} from './ops/ratings';
 import type {TransactionRunner} from './ops/tx';
 import {snapshotBucketAt} from './rating-snapshots';
 

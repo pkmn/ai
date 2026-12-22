@@ -2,7 +2,6 @@ import {DatabaseSync} from 'node:sqlite';
 
 import * as ratings from '../server/ratings';
 
-import {refundAgentLadderCooldown} from './agent-ladders';
 import * as entryEvents from './ladder-entry-events';
 import {
   LadderRow,
@@ -14,18 +13,9 @@ import {
   resetLadderAgentWeightEpoch,
   slotOrderSql,
 } from './ladders';
-import {
-  ReplayLadderRatingsResult,
-  recomputeLadderRatings,
-  replayLadderRatings,
-} from './ops/ratings';
 import {httpError} from './ops/sqlite';
 import type {TransactionRunner} from './ops/tx';
-import {snapshotBucketAt} from './rating-snapshots';
 import {InfoStatus, infoStatusSubquerySql} from './smoke-diagnostics';
-
-export {recomputeLadderRatings, replayLadderRatings};
-export type {ReplayLadderRatingsResult};
 
 export type EntryRole = 'champion' | 'challenger' | 'retired' | 'quarantined';
 
@@ -1012,77 +1002,6 @@ export function promoteRemainingActiveToChampion(
   }
 }
 
-export function setLadderAnchor(
-  db: DatabaseSync,
-  inTransaction: TransactionRunner,
-  ladderId: string,
-  versionId: number,
-  now = Math.floor(Date.now() / 1000)
-) {
-  inTransaction(() => {
-    const ladder = getLadder(db, ladderId);
-    if (!ladder) throw new Error(`Ladder "${ladderId}" not found`);
-    if (ladder.status === 'archived') {
-      throw new Error(`Cannot change anchor on archived ladder "${ladderId}"`);
-    }
-    const entry = db.prepare(`
-      SELECT le.role, le.is_anchor, av.agent_id, av.smoke_status, a.status AS agent_status
-      FROM ladder_entries le
-      JOIN agent_versions av ON av.id = le.version_id
-      JOIN agents a ON a.id = av.agent_id
-      WHERE le.ladder_id = ? AND le.version_id = ?
-    `).get(ladderId, versionId) as {
-      role: EntryRole;
-      is_anchor: number;
-      agent_id: number;
-      smoke_status: string;
-      agent_status: string;
-    } | undefined;
-    if (!entry) {
-      throw new Error(`Version ${versionId} has no entry on ladder "${ladderId}"`);
-    }
-
-    const prevAnchors = db.prepare(`
-      SELECT DISTINCT av.agent_id
-      FROM ladder_entries le
-      JOIN agent_versions av ON av.id = le.version_id
-      WHERE le.ladder_id = ? AND le.is_anchor = 1
-    `).all(ladderId) as Array<{agent_id: number}>;
-
-    db.prepare('UPDATE ladder_entries SET is_anchor = 0 WHERE ladder_id = ?').run(ladderId);
-    if (
-      entry.role === 'retired' &&
-      entry.smoke_status === 'passed' &&
-      entry.agent_status !== 'disabled'
-    ) {
-      db.prepare(`
-        UPDATE ladder_entries
-        SET is_anchor = 1, role = 'challenger', retired_at = NULL
-        WHERE ladder_id = ? AND version_id = ?
-      `).run(ladderId, versionId);
-      entryEvents.recordLadderEntryEvent(db, ladderId, versionId, 'restored', now);
-    } else {
-      db.prepare(
-        'UPDATE ladder_entries SET is_anchor = 1 WHERE ladder_id = ? AND version_id = ?'
-      ).run(ladderId, versionId);
-    }
-
-    // Waive the 14-day cooldown on this ladder slot when a version is newly marked as the anchor
-    // so its owner can immediately upload a competitive entry alongside the fixed anchor slot.
-    if (entry.is_anchor === 0) {
-      refundAgentLadderCooldown(db, entry.agent_id, ladder.slot, now);
-    }
-
-    // If an agent previously held the anchor alongside 2 other active versions, clearing
-    // `is_anchor = 0` leaves 3 non-anchor active versions—trim excess back to the 2-version cap.
-    for (const prev of prevAnchors) {
-      trimExcessNonAnchorEntries(db, {ladderId, agentId: prev.agent_id, maxActive: 2, now});
-    }
-
-    recomputeLadderRatings(db, ladderId, now, undefined, snapshotBucketAt(now));
-  });
-}
-
 export function retireActiveLadderEntry(
   db: DatabaseSync,
   ladderId: string,
@@ -1588,57 +1507,6 @@ export function getLadderAdminSummaries(
     });
   }
   return out;
-}
-
-// Retires a single active version on one specific ladder without affecting the project's
-// per-ladder qualification grants or entries on other ladders. Historical match edges stay intact
-// in the Davidson graph while any remaining challenger is promoted to champion on recompute.
-export function retireLadderEntry(
-  db: DatabaseSync,
-  inTransaction: TransactionRunner,
-  ladderId: string,
-  versionId: number,
-  now = Math.floor(Date.now() / 1000)
-) {
-  inTransaction(() => {
-    const ladder = getLadder(db, ladderId);
-    if (!ladder) {
-      throw httpError(404, `Unknown ladder "${ladderId}"`);
-    }
-    const row = db.prepare(`
-      SELECT role, is_anchor, matchmaking_weight
-      FROM ladder_entries
-      WHERE ladder_id = ? AND version_id = ?
-    `).get(ladderId, versionId) as {
-      role: EntryRole;
-      is_anchor: number;
-      matchmaking_weight: number | null;
-    } | undefined;
-    if (!row) {
-      throw httpError(
-        404,
-        `No ladder entry found on "${ladderId}" for versionId ${versionId}`
-      );
-    }
-    if (row.is_anchor === 1) {
-      throw httpError(
-        400,
-        `Cannot retire the 1500 Elo anchor on "${ladderId}" — assign a new anchor first.`
-      );
-    }
-    if (row.role !== 'champion' && row.role !== 'challenger') {
-      throw httpError(
-        409,
-        `Entry on "${ladderId}" is not active (current role: ${row.role})`
-      );
-    }
-
-    retireActiveLadderEntry(db, ladderId, versionId, now);
-
-    if (ladder.status !== 'archived') {
-      recomputeLadderRatings(db, ladderId, now, undefined, snapshotBucketAt(now));
-    }
-  });
 }
 
 export function getLadderAgentWeights(

@@ -33,6 +33,7 @@ import * as smokeDiagnostics from '../smoke-diagnostics';
 import {upsertTournamentEntrant} from '../tournament-entrants';
 import {getTournament, getTournamentClosesAt} from '../tournaments';
 
+import * as ratingOps from './ratings';
 import {httpError} from './sqlite';
 import type {TransactionRunner} from './tx';
 
@@ -294,7 +295,7 @@ function enrollActivatedVersion(
       ladder.status !== 'archived' &&
       ladder.status !== 'upcoming'
     ) {
-      entries.recomputeLadderRatings(db, ladderId, now, undefined, snapshotBucketAt(now));
+      ratingOps.recomputeLadderRatings(db, ladderId, now, undefined, snapshotBucketAt(now));
     }
   }
 
@@ -502,7 +503,7 @@ export function applySubmissionStatus(
         entries.promoteRemainingActiveToChampion(db, row.ladder_id, prev.agentId);
         const l = getLadder(db, row.ladder_id);
         if (l && l.status !== 'archived') {
-          entries.recomputeLadderRatings(db, row.ladder_id, now, undefined, bucketAt);
+          ratingOps.recomputeLadderRatings(db, row.ladder_id, now, undefined, bucketAt);
         }
       }
     }
@@ -835,7 +836,7 @@ export function wipeVersion(
       const ladder = getLadder(db, row.ladder_id);
       if (ladder && ladder.status !== 'archived') {
         entries.promoteRemainingActiveToChampion(db, row.ladder_id, ver.agentId);
-        entries.recomputeLadderRatings(db, row.ladder_id, now, undefined, bucketAt);
+        ratingOps.recomputeLadderRatings(db, row.ladder_id, now, undefined, bucketAt);
       }
       const remainingEntries = db.prepare(`
         SELECT 1 FROM ladder_entries le
@@ -1007,7 +1008,7 @@ export function unquarantineVersion(
       ensureAgentLadderStats(db, ladderId, ver.agentId);
 
       if (nextRole !== 'retired') {
-        entries.recomputeLadderRatings(db, ladderId, now, undefined, bucketAt);
+        ratingOps.recomputeLadderRatings(db, ladderId, now, undefined, bucketAt);
       }
     }
 
