@@ -41,7 +41,7 @@ export function parseLongFlags(
     if (token.kind === 'positional') {
       positional.push(token.value);
     } else if (token.kind === 'option') {
-      if (spec.allowNegativePositionals && /^-\d/.test(token.rawName)) {
+      if (spec.allowNegativePositionals && /^-\d/.test(argv[token.index])) {
         if (!seenNegIndices.has(token.index)) {
           seenNegIndices.add(token.index);
           positional.push(argv[token.index]);
@@ -81,8 +81,10 @@ export function parseIntFlag(
   opts: {fallback?: number; min?: number; max?: number} = {}
 ): number | undefined {
   if (raw === undefined) return opts.fallback;
-  const val = Number(raw);
+  const trimmed = raw.trim();
+  const val = Number(trimmed);
   if (
+    !trimmed ||
     !Number.isInteger(val) ||
     (opts.min !== undefined && val < opts.min) ||
     (opts.max !== undefined && val > opts.max)
@@ -98,8 +100,10 @@ export function parseNumberFlag(
   opts: {fallback?: number; min?: number; max?: number} = {}
 ): number | undefined {
   if (raw === undefined) return opts.fallback;
-  const val = Number(raw);
+  const trimmed = raw.trim();
+  const val = Number(trimmed);
   if (
+    !trimmed ||
     !Number.isFinite(val) ||
     (opts.min !== undefined && val < opts.min) ||
     (opts.max !== undefined && val > opts.max)
