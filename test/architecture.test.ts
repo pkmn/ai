@@ -242,8 +242,8 @@ describe('repository architecture invariants', () => {
   test('exported db/ and arena/db/ interfaces translate SQLite NULL to undefined', () => {
     const violations: string[] = [];
     for (const dir of ['db', 'arena/db']) {
-      for (const file of fs.readdirSync(root(dir)).filter(f => f.endsWith('.ts'))) {
-        const full = root(dir, file);
+      for (const full of walkFiles(root(dir), f => f.endsWith('.ts'))) {
+        const rel = path.relative(ROOT, full);
         const src = ts.createSourceFile(
           full,
           fs.readFileSync(full, 'utf8'),
@@ -261,7 +261,7 @@ describe('repository architecture invariants', () => {
           };
           visit(stmt);
           if (hasNull) {
-            violations.push(`${dir}/${file}: export ${stmt.name.text}`);
+            violations.push(`${rel}: export ${stmt.name.text}`);
           }
         }
       }
@@ -465,8 +465,8 @@ describe('repository architecture invariants', () => {
     const allowedServerModules = new Set(['ratings', 'smogon']);
     const violations: string[] = [];
     for (const dir of ['db', 'arena/db']) {
-      for (const file of fs.readdirSync(root(dir)).filter(f => f.endsWith('.ts'))) {
-        const full = root(dir, file);
+      for (const full of walkFiles(root(dir), f => f.endsWith('.ts'))) {
+        const rel = path.relative(ROOT, full);
         const src = ts.createSourceFile(
           full,
           fs.readFileSync(full, 'utf8'),
@@ -476,12 +476,12 @@ describe('repository architecture invariants', () => {
         for (const stmt of src.statements) {
           if (ts.isImportDeclaration(stmt) && ts.isStringLiteral(stmt.moduleSpecifier)) {
             const spec = stmt.moduleSpecifier.text;
-            const m = /\/server(?:\/([^/]+))?$/.exec(spec);
+            const m = /\/server(?:\/([^/]+)(?:\/.*)?)?$/.exec(spec);
             if (!m) continue;
             const target = m[1];
-            if (dir === 'arena/db' && file === 'outbox.ts' && target === 'arena') continue;
+            if (rel === 'arena/db/outbox.ts' && target === 'arena') continue;
             if (!target || !allowedServerModules.has(target)) {
-              violations.push(`${dir}/${file} imports '${spec}'`);
+              violations.push(`${rel} imports '${spec}'`);
             }
           }
         }
