@@ -33,7 +33,8 @@ import {generateValidVgcTeams} from '../tools/mock';
 import {runPkmnCli} from '../tools/pkmn';
 
 function forceLadderActive(database: Database, id: string) {
-  database.db.prepare("UPDATE ladders SET status = 'active' WHERE id = ?").run(id);
+  database.db.prepare("UPDATE ladders SET status = 'active', archived_at = NULL WHERE id = ?")
+    .run(id);
 }
 
 const NOW = 1_762_800_000;

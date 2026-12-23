@@ -91,7 +91,7 @@ describe('ladders configuration', () => {
     const db = new database.Database(':memory:');
     try {
       db.syncLadders(database.LADDERS_FILE, 1_760_000_000);
-      expect(db.getActiveLadders()).toHaveLength(4);
+      expect(db.getActiveLadders()).toHaveLength(5);
       expect(db.getLadder('gen9championsvgc2026regmc')).toMatchObject({
         id: 'gen9championsvgc2026regmc',
         slot: 'vgc',
@@ -101,7 +101,7 @@ describe('ladders configuration', () => {
         team: 'pools',
         min: 4,
         discord: '1564121375558340768',
-        status: 'settling',
+        status: 'archived',
       });
       expect(db.getCurrentLadders().map(l => ({
         id: l.id,
@@ -167,7 +167,7 @@ describe('ladders configuration', () => {
           team: 'pools',
           min: 4,
           discord: '1564121375558340768',
-          status: 'upcoming',
+          status: 'active',
         },
       ]);
     } finally {

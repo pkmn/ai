@@ -476,7 +476,7 @@ describe('mock scenarios & E2E lifecycle', () => {
 
       const discordState = new Map<string, string | undefined>();
       const poolsByLadder = new Map<string, string[]>([
-        ['gen9championsvgc2026regmc', [poolDir]],
+        ['gen9championsvgc2026regmd', [poolDir]],
         ['gen9championsvgc2027regma', [poolDir]],
       ]);
 
@@ -615,11 +615,11 @@ describe('mock scenarios & E2E lifecycle', () => {
             expect(db.getVersionBySlugAndLabel('0-error', '1.0.0')?.authTokenEncoding)
               .toBeUndefined();
             // With only 2 agents on VGC (min = 4), VGC refuses activation and scheduling
-            expect(() => db.setLadderStatus('gen9championsvgc2026regmc', 'active')).toThrow(
+            expect(() => db.setLadderStatus('gen9championsvgc2026regmd', 'active')).toThrow(
               /requires at least 4 distinct active entries/
             );
             expect(await r.playNextScheduledMatch({
-              ladders: [db.getLadder('gen9championsvgc2026regmc')!],
+              ladders: [db.getLadder('gen9championsvgc2026regmd')!],
             })).toBeUndefined();
             const rbyStep = await r.playNextScheduledMatch({
               ladders: [db.getLadder('gen1ou20261109')!],
@@ -628,16 +628,16 @@ describe('mock scenarios & E2E lifecycle', () => {
           },
           'three-vgc-agents': async r => {
             // With 3 agents on VGC (min = 4), VGC still refuses activation and scheduling
-            expect(() => db.setLadderStatus('gen9championsvgc2026regmc', 'active')).toThrow(
+            expect(() => db.setLadderStatus('gen9championsvgc2026regmd', 'active')).toThrow(
               /requires at least 4 distinct active entries/
             );
             expect(await r.playNextScheduledMatch({
-              ladders: [db.getLadder('gen9championsvgc2026regmc')!],
+              ladders: [db.getLadder('gen9championsvgc2026regmd')!],
             })).toBeUndefined();
           },
           'four-vgc-agents': () => {
             const recentVgc = db.getRecentMatches(5)
-              .find(m => m.ladderId === 'gen9championsvgc2026regmc');
+              .find(m => m.ladderId === 'gen9championsvgc2026regmd');
             expect(recentVgc).toBeDefined();
             expect(recentVgc?.p1.teamLabel).toMatch(/^(?:P[12]:)?[0-9a-f]{12}$/);
             expect(recentVgc?.p2.teamLabel).toMatch(/^(?:P[12]:)?[0-9a-f]{12}$/);
@@ -661,12 +661,12 @@ describe('mock scenarios & E2E lifecycle', () => {
             }
           },
           'vgc-rotated': async () => {
-            expect(db.getLadder('gen9championsvgc2026regmc')?.status).toBe('settling');
+            expect(db.getLadder('gen9championsvgc2026regmd')?.status).toBe('settling');
             expect(db.getLadder('gen9championsvgc2027regma')?.status).toBe('upcoming');
             expect(db.getLadder('gen9championsvgc2027regma')?.discord)
               .toBe('1564121375558340768');
             const settlingBattlesRes = await realFetch(
-              `${baseUrl}/api/battles.json?ladder=gen9championsvgc2026regmc&limit=5`
+              `${baseUrl}/api/battles.json?ladder=gen9championsvgc2026regmd&limit=5`
             );
             const settlingBattles = await settlingBattlesRes.json() as {
               matches: Array<{id: string; games: Array<{logHref?: string}>}>;
@@ -674,20 +674,20 @@ describe('mock scenarios & E2E lifecycle', () => {
             expect(settlingBattles.matches.length).toBeGreaterThan(0);
             const firstSettling = settlingBattles.matches[0];
             expect(firstSettling.games[0].logHref).toBe(
-              `/arena/ladders/gen9championsvgc2026regmc/${firstSettling.id}a.log.json`
+              `/arena/ladders/gen9championsvgc2026regmd/${firstSettling.id}a.log.json`
             );
             const settlingTeamsRes = await realFetch(
-              `${baseUrl}/arena/ladders/gen9championsvgc2026regmc/teams.json`
+              `${baseUrl}/arena/ladders/gen9championsvgc2026regmd/teams.json`
             );
             expect(settlingTeamsRes.status).toBe(200);
           },
           'vgc-archived': async () => {
-            expect(db.getLadder('gen9championsvgc2026regmc')?.status).toBe('archived');
-            const oldVgcDir = path.join(publicDir, 'arena', 'ladders', 'gen9championsvgc2026regmc');
-            expect(fs.existsSync(path.join(oldVgcDir, 'gen9championsvgc2026regmc-logs.tar.zst')))
+            expect(db.getLadder('gen9championsvgc2026regmd')?.status).toBe('archived');
+            const oldVgcDir = path.join(publicDir, 'arena', 'ladders', 'gen9championsvgc2026regmd');
+            expect(fs.existsSync(path.join(oldVgcDir, 'gen9championsvgc2026regmd-logs.tar.zst')))
               .toBe(true);
             const archivedBattlesRes = await realFetch(
-              `${baseUrl}/api/battles.json?ladder=gen9championsvgc2026regmc&limit=5`
+              `${baseUrl}/api/battles.json?ladder=gen9championsvgc2026regmd&limit=5`
             );
             const archivedBattles = await archivedBattlesRes.json() as {
               matches: Array<{id: string; games: Array<{logHref?: string}>}>;
@@ -695,10 +695,10 @@ describe('mock scenarios & E2E lifecycle', () => {
             expect(archivedBattles.matches.length).toBeGreaterThan(0);
             const firstArchived = archivedBattles.matches[0];
             expect(firstArchived.games[0].logHref).toBe(
-              `/arena/ladders/gen9championsvgc2026regmc/${firstArchived.id}a.log.json`
+              `/arena/ladders/gen9championsvgc2026regmd/${firstArchived.id}a.log.json`
             );
             expect(firstArchived.games[1].logHref).toBe(
-              `/arena/ladders/gen9championsvgc2026regmc/${firstArchived.id}b.log.json`
+              `/arena/ladders/gen9championsvgc2026regmd/${firstArchived.id}b.log.json`
             );
             const replayBothRes = await realFetch(
               `${baseUrl}${firstArchived.games[0].logHref}?side=both`
@@ -707,7 +707,7 @@ describe('mock scenarios & E2E lifecycle', () => {
             const replayBoth = await replayBothRes.json() as {lines: string[]};
             expect(replayBoth.lines.some(l => l.startsWith('|player|p1|'))).toBe(true);
             const oldTeamsRes = await realFetch(
-              `${baseUrl}/arena/ladders/gen9championsvgc2026regmc/teams.json`
+              `${baseUrl}/arena/ladders/gen9championsvgc2026regmd/teams.json`
             );
             expect(oldTeamsRes.status).toBe(200);
             const newTeamsRes = await realFetch(
@@ -4687,6 +4687,13 @@ describe('mock scenarios & E2E lifecycle', () => {
     const db = new Database(':memory:', {now: nowSeconds});
     try {
       db.syncLadders(undefined, nowSeconds);
+      db.db.prepare(
+        "UPDATE ladders SET status = 'settling', archived_at = NULL " +
+        "WHERE id = 'gen9championsvgc2026regmc'"
+      ).run();
+      db.db.prepare(
+        "UPDATE ladders SET status = 'upcoming' WHERE id = 'gen9championsvgc2026regmd'"
+      ).run();
       const vgcSettling = db.getLadder('gen9championsvgc2026regmc')!;
       const vgcUpcoming = db.getLadder('gen9championsvgc2026regmd')!;
       expect(vgcSettling.status).toBe('settling');
