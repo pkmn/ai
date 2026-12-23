@@ -1210,6 +1210,18 @@
   arena:
     owners:
       DimK19: pkmnmasterjim.503649
+- name: Mewtodo
+  active: 2026 # November 18
+  engine:
+    - name: poke-env
+      url: https://github.com/hsahovic/poke-env
+  language: [Rust, Python]
+  platform:
+    - name: Pokémon Showdown!
+      url: https://github.com/smogon/pokemon-showdown
+  arena:
+    owners:
+      ctodo1: todo1.767855
 - identifier: Mamun
   paper:
     - Mamun:2026
