@@ -78,16 +78,14 @@ function applyRatingsToEntriesAndFamilies(opts: {
     warmStartTheta,
   } = opts;
   const M = entries.length;
-  // Cap per-match wall-clock increments at 3600s so runner maintenance or downtime never inflates
-  // an incumbent's Top-K reign duration. Zero-credit admin recomputes (`creditClock = false`)
-  // leave active `enteredAt` untouched so the next match credits the full interval accurately.
-  const rawElapsed = prevMatchSec !== undefined ? Math.max(0, nowSec - prevMatchSec) : 0;
-  const deltaSeconds = creditClock ? Math.min(3600, rawElapsed) : 0;
-  const uncountedSeconds = creditClock ? rawElapsed - deltaSeconds : 0;
+  // Credit full wall-clock time between consecutive ladder matches. Zero-credit admin recomputes
+  // (`creditClock = false`) leave active `enteredAt` untouched so the next match credits the full
+  // interval accurately.
+  const deltaSeconds =
+    creditClock && prevMatchSec !== undefined ? Math.max(0, nowSec - prevMatchSec) : 0;
   const tick: ratings.ClockTick = {
     nowSeconds: nowSec,
     deltaSeconds,
-    uncountedSeconds,
     credit: creditClock,
   };
   const activeGxePool: number[] = [];

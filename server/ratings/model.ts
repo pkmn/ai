@@ -925,7 +925,6 @@ export interface TopKClock {
 export interface ClockTick {
   nowSeconds: number;
   deltaSeconds: number;
-  uncountedSeconds?: number;
   credit?: boolean;
 }
 
@@ -935,7 +934,7 @@ export function advanceTopKClock(
   tick: ClockTick
 ): TopKClock {
   const {enteredAt} = clock;
-  const {nowSeconds, deltaSeconds, uncountedSeconds = 0, credit = true} = tick;
+  const {nowSeconds, deltaSeconds, credit = true} = tick;
   let nextEntered = enteredAt;
   let nextMax = clock.maxStreakSeconds;
   let nextTotal = clock.totalSeconds;
@@ -953,17 +952,8 @@ export function advanceTopKClock(
     const elapsedSinceEntry = Math.max(0, nowSeconds - enteredAt);
     const creditedDelta = Math.min(deltaSeconds, elapsedSinceEntry);
     nextTotal += creditedDelta;
-    const entryUncounted = Math.min(
-      Math.max(0, uncountedSeconds),
-      elapsedSinceEntry - creditedDelta
-    );
-    const effectiveEntered = Math.max(
-      Math.min(nowSeconds, enteredAt + entryUncounted),
-      nowSeconds - nextTotal
-    );
-    const currentRunSeconds = Math.max(0, nowSeconds - effectiveEntered);
-    if (currentRunSeconds > nextMax) nextMax = currentRunSeconds;
-    nextEntered = qualifiesNow ? effectiveEntered : undefined;
+    if (elapsedSinceEntry > nextMax) nextMax = elapsedSinceEntry;
+    nextEntered = qualifiesNow ? enteredAt : undefined;
   } else if (qualifiesNow) {
     nextEntered = nowSeconds;
   }

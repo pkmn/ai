@@ -699,6 +699,26 @@ describe('quarantine invariants', () => {
     expect(afterRow.top1_entered_at).toBeNull();
   });
 
+  test('archiving a ladder credits full wall-clock reign since last match', () => {
+    const lastRand = (db.db.prepare(
+      'SELECT MAX(completed_at) AS ts FROM matches WHERE ladder_id = ?'
+    ).get('gen9randombattle') as {ts: number}).ts;
+    const beforeRow = db.db.prepare(
+      'SELECT top1_total_seconds FROM ladder_entries WHERE ladder_id = ? AND version_id = ?'
+    ).get('gen9randombattle', versionIds[0]) as {top1_total_seconds: number};
+
+    db.setLadderStatus('gen9randombattle', 'archived', lastRand + 14_400);
+    const afterRow = db.db.prepare(
+      'SELECT top1_entered_at, top1_total_seconds ' +
+      'FROM ladder_entries WHERE ladder_id = ? AND version_id = ?'
+    ).get('gen9randombattle', versionIds[0]) as {
+      top1_entered_at: number | null;
+      top1_total_seconds: number;
+    };
+    expect(afterRow.top1_entered_at).toBeNull();
+    expect(afterRow.top1_total_seconds).toBe(beforeRow.top1_total_seconds + 14_400);
+  });
+
   test('unquarantineVersion restores quarantined ladder ranks', () => {
     db.quarantineVersion('beta', '1.0.0', 'Timeout loop', 1_760_002_000);
     db.unquarantineVersion('beta', '1.0.0', 1_760_002_040);

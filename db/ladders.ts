@@ -527,11 +527,9 @@ function finalizeArchivedLadderEntries(db: DatabaseSync, ladderId: string, now: 
     'SELECT MAX(completed_at) AS prev FROM matches WHERE ladder_id = ?'
   ).get(ladderId) as {prev: number | null} | undefined;
   const prevSec = prevRow?.prev ?? undefined;
-  const rawElapsed = prevSec !== undefined ? Math.max(0, now - prevSec) : 0;
-  const deltaSeconds = Math.min(3600, rawElapsed);
-  const uncountedSeconds = rawElapsed - deltaSeconds;
+  const deltaSeconds = prevSec !== undefined ? Math.max(0, now - prevSec) : 0;
 
-  const tick: ratings.ClockTick = {nowSeconds: now, deltaSeconds, uncountedSeconds};
+  const tick: ratings.ClockTick = {nowSeconds: now, deltaSeconds};
   closeOpenTopKClocks(db, 'ladder_entries', 'version_id', ladderId, tick);
   closeOpenTopKClocks(db, 'agent_ladder_stats', 'agent_id', ladderId, tick);
 }

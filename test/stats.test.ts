@@ -4,6 +4,7 @@ import * as os from 'os';
 import * as path from 'path';
 
 import {Database, estimateSideGameThinkSeconds, resolveMatchDuration} from '../db';
+import {buildReignRowsHtml} from '../server/profile/stats';
 import type * as ratings from '../server/ratings';
 import * as render from '../server/render';
 import * as stats from '../server/stats';
@@ -2232,6 +2233,22 @@ describe('stats computation', () => {
     } finally {
       f.close();
     }
+  });
+
+  test('clamps profile reign total to at least the live ongoing reign', () => {
+    const html = buildReignRowsHtml(
+      {
+        top1EnteredAt: NOW - 10 * 86400,
+        top1MaxStreakSeconds: 8 * 86400,
+        top1TotalSeconds: 8 * 86400,
+        top10MaxStreakSeconds: 0,
+        top10TotalSeconds: 0,
+        top100MaxStreakSeconds: 0,
+        top100TotalSeconds: 0,
+      },
+      NOW
+    );
+    expect(html.match(/10\.0d/g)?.length).toBe(6);
   });
 
   test('highlights #1 reign live only when current reign reaches the record', () => {

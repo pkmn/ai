@@ -843,26 +843,23 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
     expect(clk).toEqual({enteredAt: 4000, maxStreakSeconds: 1800, totalSeconds: 2300});
   });
 
-  test('caps Top-K maxStreakSeconds across multi-day runner downtime gaps', () => {
+  test('credits full wall-clock Top-K reign across multi-day intervals', () => {
     let clk = ratings.advanceTopKClock(
       {maxStreakSeconds: 0, totalSeconds: 0},
       true,
       {nowSeconds: 1000, deltaSeconds: 0}
     );
-    // 7 days elapsed (604,800s), capped to 3600s credited interval (601,200s uncounted).
     clk = ratings.advanceTopKClock(clk, true, {
       nowSeconds: 605_800,
-      deltaSeconds: 3600,
-      uncountedSeconds: 601_200,
+      deltaSeconds: 604_800,
     });
-    expect(clk.totalSeconds).toBe(3600);
-    expect(clk.maxStreakSeconds).toBe(3600);
-    expect(605_800 - clk.enteredAt!).toBe(3600);
+    expect(clk.totalSeconds).toBe(604_800);
+    expect(clk.maxStreakSeconds).toBe(604_800);
+    expect(clk.enteredAt).toBe(1000);
   });
 
   test('preserves Top-K streak when entering inside a long idle gap', () => {
-    // Previous match was at t=0; entrant became #1 via admin event at t=8000; next match at t=10000
-    // (raw interval 10000s -> 3600s credited, 6400s uncounted across the ladder).
+    // Previous match was at t=0; entrant became #1 via admin event at t=8000; next match at 10000.
     let clk = ratings.advanceTopKClock(
       {maxStreakSeconds: 0, totalSeconds: 0},
       true,
@@ -870,8 +867,7 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
     );
     clk = ratings.advanceTopKClock(clk, true, {
       nowSeconds: 10_000,
-      deltaSeconds: 3600,
-      uncountedSeconds: 6400,
+      deltaSeconds: 10_000,
     });
     expect(clk.totalSeconds).toBe(2000);
     expect(clk.maxStreakSeconds).toBe(2000);
@@ -888,7 +884,6 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
     clk = ratings.advanceTopKClock(clk, true, {
       nowSeconds: 1500,
       deltaSeconds: 0,
-      uncountedSeconds: 0,
       credit: false,
     });
     expect(clk).toEqual({enteredAt: 1000, maxStreakSeconds: 0, totalSeconds: 0});
@@ -896,7 +891,6 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
     clk = ratings.advanceTopKClock(clk, true, {
       nowSeconds: 2000,
       deltaSeconds: 1000,
-      uncountedSeconds: 0,
     });
     expect(clk).toEqual({enteredAt: 1000, maxStreakSeconds: 1000, totalSeconds: 1000});
   });

@@ -1845,9 +1845,9 @@ describe('ranked gate and Top-K reign invariants', () => {
       // Zero-credit admin recompute must not shift entered_at forward before the next match.
       expect(row.top1_entered_at).toBe(lastMatchAt - 600);
 
-      // A subsequent match after the outage credits the capped 3600s interval without wiping
-      // the pre-outage 600s streak (600 + 3600 = 4200s active run).
-      recordPair(db, 'reign-post-outage', versionIds[0], versionIds[1], 'WW', lastMatchAt + 55_600);
+      // A subsequent match 55,600s later credits the full wall-clock interval without shifting
+      // entered_at (600 + 55,600 = 56,200s active run).
+      recordPair(db, 'reign-post-gap', versionIds[0], versionIds[1], 'WW', lastMatchAt + 55_600);
       const after = db.db.prepare(`
         SELECT top1_entered_at, top1_max_streak_seconds, top1_total_seconds
         FROM ladder_entries
@@ -1857,9 +1857,49 @@ describe('ranked gate and Top-K reign invariants', () => {
         top1_max_streak_seconds: number;
         top1_total_seconds: number;
       };
-      expect(after.top1_max_streak_seconds).toBe(50000);
-      expect(after.top1_total_seconds).toBe(54200);
-      expect(lastMatchAt + 55_600 - after.top1_entered_at!).toBe(4200);
+      expect(after.top1_max_streak_seconds).toBe(56_200);
+      expect(after.top1_total_seconds).toBe(106_200);
+      expect(after.top1_entered_at).toBe(lastMatchAt - 600);
+    } finally {
+      db.close();
+    }
+  });
+
+  test('credits full wall-clock Top-1 reign across multi-hour gaps on replay', () => {
+    const {db, versionIds, now} = createRankedField(3);
+    try {
+      let ts = now + 1000;
+      for (let round = 0; round < 35; round++) {
+        for (const [i, j] of [[0, 1], [0, 2], [1, 2]] as const) {
+          const cat = i === 0
+            ? (round % 4 === 0 ? 'LL' : round % 4 === 1 ? 'WL' : 'WW')
+            : round % 3 === 0 ? 'WW' : round % 3 === 1 ? 'LL' : 'WL';
+          ts += 600;
+          recordPair(db, `gap-seed-${round}-${i}-${j}`, versionIds[i], versionIds[j], cat, ts);
+        }
+      }
+      const queryClocks = () =>
+        db.db.prepare(`
+          SELECT top1_entered_at, top1_max_streak_seconds, top1_total_seconds
+          FROM ladder_entries
+          WHERE ladder_id = 'gen9randombattle' AND version_id = ?
+        `).get(versionIds[0]) as {
+          top1_entered_at: number | null;
+          top1_max_streak_seconds: number;
+          top1_total_seconds: number;
+        };
+      const before = queryClocks();
+      expect(before.top1_entered_at).not.toBeNull();
+
+      // Next match lands 18,000s (5h) later; full wall-clock duration is credited cleanly.
+      recordPair(db, 'gap-after-5h', versionIds[0], versionIds[1], 'WW', ts + 18_000);
+      const liveClocks = queryClocks();
+      expect(liveClocks.top1_entered_at).toBe(before.top1_entered_at);
+      expect(liveClocks.top1_total_seconds).toBe(before.top1_total_seconds + 18_000);
+      expect(liveClocks.top1_max_streak_seconds).toBe(before.top1_max_streak_seconds + 18_000);
+
+      db.replayLadderRatings('gen9randombattle');
+      expect(queryClocks()).toEqual(liveClocks);
     } finally {
       db.close();
     }

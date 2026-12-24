@@ -71,9 +71,8 @@ CREATE TABLE IF NOT EXISTS ladder_entries (
   -- provisional status (preventing border flickering), unlocking new submissions (after 14d
   -- cooldown), and allowing `'settling'` ladders to archive.
   ranked_at INTEGER,
-  -- Cumulative and longest continuous wall-clock reign durations (in seconds, capped at 3600s per
-  -- match interval so runner downtime never inflates reigns). All Top-K reigns require non-provisional
-  -- rank (`ranked_at IS NOT NULL` / `se <= 30`) and strictly more than K ranked projects on the ladder;
+  -- Cumulative and longest continuous wall-clock reign durations (in seconds). All Top-K reigns
+  -- require non-provisional rank (`ranked_at IS NOT NULL` / `se <= 30`) and strictly more than K ranked projects on the ladder;
   -- Top-1 checks `rank_current = 1`, while Top-10 / Top-100 require guaranteed 95% confidence (`rank_max <= K`).
   top1_entered_at INTEGER,
   top1_max_streak_seconds INTEGER NOT NULL DEFAULT 0,

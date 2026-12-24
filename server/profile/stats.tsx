@@ -125,7 +125,8 @@ export function buildReignRowsHtml(stats: ReignStats, nowSec: number): string {
   ].map(t => {
     const cur = t.enteredAt !== undefined ? Math.max(0, nowSec - t.enteredAt) : 0;
     const max = Math.max(t.maxStreak, cur);
-    return {label: t.label, tip: t.tip, cur, max, total: t.total};
+    const total = Math.max(t.total, max);
+    return {label: t.label, tip: t.tip, cur, max, total};
   }).filter(t => t.cur > 0 || t.max > 0 || t.total > 0);
 
   if (!tiers.length) return '';
