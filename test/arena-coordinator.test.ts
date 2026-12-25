@@ -3852,4 +3852,73 @@ describe('Coordinator', () => {
         stateDb.close();
       }
     });
+
+  test('defers Bo3 archive log writes so infra-void aborts leave no orphaned logs', async () => {
+    const h = createMockCoordHarness('byot-bo3-void-no-orphan');
+    const bo3Ladder: coordinator.LadderSnapshot = {
+      ...h.ladderSnap,
+      id: 'gen9championsvgc2026regmdbo3',
+      slot: 'vgc',
+      format: 'gen9championsvgc2026regmdbo3',
+      team: 'byot',
+      status: 'active',
+      min: 2,
+    };
+    const g1: arbiter.ArenaSeriesGameResult = {
+      gameNumber: 1,
+      seed: '1,2,3,4',
+      winner: 'p1',
+      outcome: 'W',
+      turns: 7,
+      endReason: 'win',
+      durationMillis: 12_000,
+      omniscientLog: '|turn|1\n|win|Agent A\n',
+      p1: {teamPacked: TEAM_ONE, bankSeconds: 120, peakRam: 256, initMillis: 500,
+        lastTurnMillis: 80, meanTurnMillis: 90},
+      p2: {teamPacked: TEAM_TWO, bankSeconds: 115, peakRam: 280, initMillis: 450,
+        lastTurnMillis: 90, meanTurnMillis: 100},
+    };
+    const g2Void: arbiter.ArenaSeriesGameResult = {
+      ...g1,
+      gameNumber: 2,
+      winner: 'tie',
+      outcome: 'T',
+      endReason: 'arena-error',
+    };
+    const origRunDesc = Object.getOwnPropertyDescriptor(
+      arbiter.TimeSlicedArenaGame.prototype,
+      'run'
+    )!;
+    Object.defineProperty(arbiter.TimeSlicedArenaGame.prototype, 'run', {
+      ...origRunDesc,
+      async value(this: {
+        onGameEnd?: (game: arbiter.ArenaSeriesGameResult) => Promise<void> | void;
+      }) {
+        await this.onGameEnd?.(g1);
+        await this.onGameEnd?.(g2Void);
+        return {
+          winner: 'tie',
+          outcome: 'T',
+          turns: 14,
+          endReason: 'arena-error',
+          omniscientLog: g1.omniscientLog,
+          p1: g1.p1,
+          p2: g1.p2,
+          games: [g1, g2Void],
+        };
+      },
+    });
+    try {
+      installLocalAgent(h, {versionId: 30, agentId: 1, slug: 'foul-play', version: '3.0.0'});
+      installLocalAgent(h, {versionId: 25, agentId: 2, slug: 'pokechamp', version: '1.0.0'});
+
+      await h.coord.playNextScheduledMatch([bo3Ladder]);
+      expect(h.completedMatches).toHaveLength(0);
+      const logsLadderDir = path.join(h.dirs.logs, bo3Ladder.id);
+      expect(fs.existsSync(logsLadderDir)).toBe(false);
+    } finally {
+      Object.defineProperty(arbiter.TimeSlicedArenaGame.prototype, 'run', origRunDesc);
+      h.stateDb.close();
+    }
+  });
 });

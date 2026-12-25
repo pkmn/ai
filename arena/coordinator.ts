@@ -2423,12 +2423,13 @@ export class Coordinator {
       const isPublicLive = arena.isLadderPublic(ladder);
       const ladderTimers = await sim.getTimerSettings(ladder.format, ladder.version);
       const completedSummaries: arena.LiveGameSummaryInput[] = [];
+      const gameCompletedAtByNumber = new Map<number, number>();
       const archivedLogs: string[] = [];
 
       const archiveSeriesGame = (
         g: arbiter.ArenaSeriesGameResult,
-        completedAtSec: number
-      ): {rewrittenLog: string; logJson: string} => {
+        completedAtSeconds: number
+      ): void => {
         const rewrittenLog = arbiter.rewriteBlindPlayerNames(
           g.omniscientLog,
           e1.agentName,
@@ -2447,11 +2448,10 @@ export class Coordinator {
           endReason: g.endReason,
           rewrittenLog,
           endData: g.endData,
-          completedAtSeconds: completedAtSec,
+          completedAtSeconds,
         });
         this.writeArchivedGameLog(ladder.id, matchId, suffix, logJson, now);
         archivedLogs[g.gameNumber - 1] = logJson;
-        return {rewrittenLog, logJson};
       };
 
       const seriesGame = new arbiter.TimeSlicedArenaGame({
@@ -2522,7 +2522,10 @@ export class Coordinator {
         onGameEnd: async g => {
           if (INFRA_VOID_REASONS.has(g.endReason)) return;
           const gameCompletedAt = Math.floor(Date.now() / 1000);
-          const {rewrittenLog} = archiveSeriesGame(g, gameCompletedAt);
+          gameCompletedAtByNumber.set(g.gameNumber, gameCompletedAt);
+          const rewrittenLog = isPublicLive
+            ? arbiter.rewriteBlindPlayerNames(g.omniscientLog, e1.agentName, e2.agentName)
+            : '';
           const p1Info = heartbeatSlotInfo(g.p1.info, isPublicLive);
           const p2Info = heartbeatSlotInfo(g.p2.info, isPublicLive);
           await this.sendMatchHeartbeat(match, {
@@ -2613,9 +2616,7 @@ export class Coordinator {
 
       const completedAt = Math.floor(Date.now() / 1000);
       for (const g of res.games) {
-        if (archivedLogs[g.gameNumber - 1] === undefined) {
-          archiveSeriesGame(g, completedAt);
-        }
+        archiveSeriesGame(g, gameCompletedAtByNumber.get(g.gameNumber) ?? completedAt);
       }
 
       const category = res.games.map(g => g.outcome).join('');
