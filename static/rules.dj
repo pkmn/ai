@@ -69,7 +69,8 @@ once approved and eligible --- submit an agent with:
 
 Ladder submissions will run on an *Apple M6 Mac mini* (macOS 27) with access to *10 cores* (2 Super,
 4 Performance, and 4 Efficiency), *14 GiB* of dedicated RAM, and 4 GB of scratch `$TMPDIR` storage
-wiped between games. The *network is disabled* and opponents are anonymous. Ladder submissions may
+wiped between games (or between matches in Best-of-N series). The *network is disabled* and
+opponents are anonymous. Ladder submissions may
 be an OCI `linux/arm64` container (virtual *GPU* via Vulkan passthrough) or a native bundle (direct
 GPU/ANE via Metal 4.1/CoreML). Tournaments specify their own hardware and accept only `linux/amd64`
 OCI containers.
@@ -374,10 +375,11 @@ Superfinal between the top two entrants.
     immediately after making your choice in case your language runtime buffers `stdout` when
     connected to a pipe.
   - the bundle/container root filesystem is mounted read-only; `$TMPDIR`, `$HOME`, and (on ladders)
-    `$XDG_CACHE_HOME` all point to the per-game scratch directory (wiped between games; native
-    bundles cannot write to `/tmp`), which also holds CoreML/Metal shader caches and runtime temp
-    files. Run a dummy forward pass before printing `/ready` (60-second startup budget) so cold
-    shader/ANE compilation does not burn your turn clock.
+    `$XDG_CACHE_HOME` all point to the scratch directory (wiped between games on blind-pair ladders,
+    or between matches in Best-of-N series; native bundles cannot write to `/tmp`), which also holds
+    CoreML/Metal shader caches and runtime temp files. Run a dummy forward pass before printing
+    `/ready` (60-second startup budget) so cold shader/ANE compilation does not burn your turn
+    clock.
   - ladder processes are capped at 256 (`RLIMIT_NPROC=256` on native bundles; `--pids-limit=256`
     including threads in containers), and `stderr` is drained during regular matches (during
     diagnostic tests, up to 64 KiB per side --- 16 KiB head + 48 KiB tail --- is captured and
