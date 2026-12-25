@@ -1509,6 +1509,8 @@ function computeMatchRecords(opts: {
     const entryMap = entriesByLadder.get(ladderId);
     if (!entryMap) continue;
     const ladder = ladderById.get(ladderId);
+    const model = ratings.ratingModelForTeamMode(ladder?.team);
+    const params = ratings.estimateIndexedParams([...entryMap.values()], pairs, {model});
     for (const p of pairs) {
       const total = p.ww + p.wt + p.split + p.tl + p.ll;
       if (total < 10) continue;
@@ -1520,9 +1522,10 @@ function computeMatchRecords(opts: {
       const lowActual = ((lowWins + 0.5 * p.split) / total) * 100;
       const lowExp = ratings.expectedMatchScore(
         (low.elo - high.elo) / ratings.ELO_SCALE,
-        0,
-        0,
-        ratings.ratingModelForTeamMode(ladder?.team)
+        params.sigmaTau,
+        params.tieKappa,
+        model,
+        params.tieNu
       ) * 100;
       const lowResid = lowActual - lowExp;
       const resid = Math.abs(lowResid);
