@@ -29,7 +29,8 @@ import * as admin from '../server/admin';
 import * as arena from '../server/arena';
 import * as auth from '../server/auth';
 import {bundleInlineFile, escapeInlineScript} from '../server/bundle';
-import type * as discord from '../server/discord';
+import * as discord from '../server/discord';
+import * as protocol from '../server/protocol';
 import * as render from '../server/render';
 import * as survey from '../server/survey';
 import type * as system from '../server/system';
@@ -40,6 +41,7 @@ import {accountContext, applyAccountProfile, syncStaticLiveBanner} from '../stat
 import {ROOT, isConnectivityError, raw as rawHtml, root, writeFileAtomic} from '../static/util';
 
 import * as mock from './mock';
+import {buildShowdownTournamentLog, samplePackedTournamentTeam} from './mock-sim';
 
 const PUBLIC = root('public');
 const SHOTS_DIR = root('.shots');
@@ -448,22 +450,26 @@ async function setupDiscordWikiPage(fixture: Fixture): Promise<() => void> {
   };
 }
 
-function setupAgentBo3Ladder(
+function setupByotBo3Ladder(
   fixture: Fixture,
   opts: {status?: 'active' | 'settling'; withReplays?: boolean} = {}
 ): () => void {
   const status = opts.status ?? 'settling';
+  const bo3Format = 'gen9championsvgc2026regmdbo3';
+  const bo3Version = '0.11.3';
   const bo3Dir = path.join(fixture.publicDir, 'arena', 'ladders', BO3_VGC_LADDER_ID);
   return withSavepoint(
     fixture,
     raw => {
       const createdAt = NOW_SECONDS - 86400 * 5;
+      if (status === 'active') {
+        raw.prepare('UPDATE ladders SET status = \'settling\' WHERE id = ?').run(VGC_LADDER_ID);
+      }
       raw.prepare(
         `INSERT INTO ladders (
           id, slot, name, format, version, team, status, min, created_at
-        ) VALUES (?, 'vgc', 'Reg M-E Bo3', 'gen9championsvgc2026regmdbo3', '0.11.3', 'byot',
-          ?, 2, ?)`
-      ).run(BO3_VGC_LADDER_ID, status, createdAt);
+        ) VALUES (?, 'vgc', 'Reg M-E Bo3', ?, ?, 'byot', ?, 2, ?)`
+      ).run(BO3_VGC_LADDER_ID, bo3Format, bo3Version, status, createdAt);
       raw.prepare(
         `INSERT INTO ladder_entries (
           ladder_id, version_id, role, is_anchor, started_at, elo, se, gxe, matches
@@ -476,19 +482,23 @@ function setupAgentBo3Ladder(
         LIMIT 4`
       ).run(BO3_VGC_LADDER_ID, createdAt, VGC_LADDER_ID);
       const entries = raw.prepare(
-        `SELECT version_id FROM ladder_entries
-         WHERE ladder_id = ?
-         ORDER BY is_anchor DESC, version_id ASC`
-      ).all(BO3_VGC_LADDER_ID) as Array<{version_id: number}>;
+        `SELECT le.version_id, a.name AS agent_name
+         FROM ladder_entries le
+         JOIN agent_versions av ON av.id = le.version_id
+         JOIN agents a ON a.id = av.agent_id
+         WHERE le.ladder_id = ?
+         ORDER BY le.is_anchor DESC, le.version_id ASC`
+      ).all(BO3_VGC_LADDER_ID) as Array<{version_id: number; agent_name: string}>;
       const vIds = entries.map(r => r.version_id);
+      const names = entries.map(r => r.agent_name);
       if (vIds.length >= 4) {
-        const seriesPattern: Array<[number, number, Array<'W' | 'L'>]> = [
+        const seriesPattern: Array<[number, number, Array<'W' | 'L' | 'T'>]> = [
           [1, 0, ['W', 'W']],
           [2, 3, ['W', 'L', 'W']],
           [1, 2, ['L', 'W', 'W']],
           [3, 0, ['L', 'L']],
           [1, 3, ['W', 'W']],
-          [2, 0, ['W', 'L', 'W']],
+          [2, 0, ['W', 'T', 'L']],
           [0, 1, ['L', 'W', 'L']],
           [3, 2, ['L', 'W', 'W']],
           [1, 2, ['W', 'L', 'W']],
@@ -517,8 +527,8 @@ function setupAgentBo3Ladder(
                 gameNumber: idx + 1,
                 seed: idx === 0 ? baseSeed : `${baseSeed}:g${idx + 1}`,
                 outcome: gOut,
-                turns: 7 + ((i + idx) % 6),
-                endReason: 'win',
+                turns: gOut === 'T' ? 18 : 7 + ((i + idx) % 6),
+                endReason: gOut === 'T' ? 'tie' : 'win',
                 durationMillis: 9500 + idx * 1200,
                 p1: {
                   peakRam: 860 + idx * 18,
@@ -530,17 +540,24 @@ function setupAgentBo3Ladder(
                   gpuPercent: 78,
                   pokemon: gOut === 'W'
                     ? [
-                      {percent: 72, color: 'green'},
                       {percent: 38, color: 'yellow'},
+                      {percent: 72, color: 'green'},
                       {percent: 0, color: 'fainted'},
                       {percent: 0, color: 'fainted'},
                     ]
-                    : [
-                      {percent: 0, color: 'fainted'},
-                      {percent: 0, color: 'fainted'},
-                      {percent: 0, color: 'fainted'},
-                      {percent: 0, color: 'fainted'},
-                    ],
+                    : gOut === 'T'
+                      ? [
+                        {percent: 29, color: 'yellow'},
+                        {percent: 0, color: 'fainted'},
+                        {percent: 0, color: 'fainted'},
+                        {percent: 0, color: 'fainted'},
+                      ]
+                      : [
+                        {percent: 0, color: 'fainted'},
+                        {percent: 0, color: 'fainted'},
+                        {percent: 0, color: 'fainted'},
+                        {percent: 0, color: 'fainted'},
+                      ],
                 },
                 p2: {
                   peakRam: 790 + idx * 12,
@@ -551,22 +568,37 @@ function setupAgentBo3Ladder(
                   cpuCores: 2.2,
                   pokemon: gOut === 'L'
                     ? [
-                      {percent: 64, color: 'green'},
                       {percent: 18, color: 'red'},
+                      {percent: 64, color: 'green'},
                       {percent: 0, color: 'fainted'},
                       {percent: 0, color: 'fainted'},
                     ]
-                    : [
-                      {percent: 0, color: 'fainted'},
-                      {percent: 0, color: 'fainted'},
-                      {percent: 0, color: 'fainted'},
-                      {percent: 0, color: 'fainted'},
-                    ],
+                    : gOut === 'T'
+                      ? [
+                        {percent: 41, color: 'yellow'},
+                        {percent: 0, color: 'fainted'},
+                        {percent: 0, color: 'fainted'},
+                        {percent: 0, color: 'fainted'},
+                      ]
+                      : [
+                        {percent: 0, color: 'fainted'},
+                        {percent: 0, color: 'fainted'},
+                        {percent: 0, color: 'fainted'},
+                        {percent: 0, color: 'fainted'},
+                      ],
                 },
                 winHistory: [
                   {turn: 0, p1: 0.51, p2: 0.49},
-                  {turn: 2, p1: gOut === 'W' ? 0.62 : 0.37, p2: gOut === 'W' ? 0.39 : 0.61},
-                  {turn: 5, p1: gOut === 'W' ? 0.84 : 0.16, p2: gOut === 'W' ? 0.18 : 0.82},
+                  {
+                    turn: 2,
+                    p1: gOut === 'W' ? 0.62 : gOut === 'L' ? 0.37 : 0.48,
+                    p2: gOut === 'W' ? 0.39 : gOut === 'L' ? 0.61 : 0.52,
+                  },
+                  {
+                    turn: 5,
+                    p1: gOut === 'W' ? 0.84 : gOut === 'L' ? 0.16 : 0.50,
+                    p2: gOut === 'W' ? 0.18 : gOut === 'L' ? 0.82 : 0.50,
+                  },
                 ],
               })),
               startedAt: completedAt - 36,
@@ -575,29 +607,41 @@ function setupAgentBo3Ladder(
           });
           if (opts.withReplays && i === totalMatches - 1) {
             fs.mkdirSync(bo3Dir, {recursive: true});
-            const randDir = path.join(
-              fixture.publicDir, 'arena', 'ladders', 'gen9randombattle20261109'
-            );
-            const sampleLog = fs.existsSync(randDir)
-              ? fs.readdirSync(randDir).find(f => f.endsWith('.log.json'))
-              : undefined;
-            const logText = sampleLog
-              ? fs.readFileSync(path.join(randDir, sampleLog), 'utf8')
-              : JSON.stringify({
-                format: 'gen9championsvgc2026regmdbo3',
-                p1: '0 ERROR',
-                p2: 'Foul Play',
-                log: [
-                  '|gametype|doubles',
-                  '|player|p1|0 ERROR|',
-                  '|player|p2|Foul Play|',
-                  '|turn|1',
-                  '|win|0 ERROR',
-                ],
-              });
+            const p1Name = names[a];
+            const p2Name = names[b];
+            const t1Packed = samplePackedTournamentTeam(bo3Format, a);
+            const t2Packed = samplePackedTournamentTeam(bo3Format, b + 1);
             for (let gIdx = 0; gIdx < seq.length; gIdx++) {
+              const gOut = seq[gIdx];
               const suffix = arena.gameLogSuffix(gIdx + 1);
-              fs.writeFileSync(path.join(bo3Dir, `${matchId}${suffix}.log.json`), logText, 'utf8');
+              const rawLog = buildShowdownTournamentLog({
+                format: bo3Format,
+                p1Name,
+                p2Name,
+                p1TeamPacked: t1Packed,
+                p2TeamPacked: t2Packed,
+                outcome: gOut,
+              });
+              const lines = rawLog.replace(/\n$/, '').split('\n');
+              const logJson = protocol.serializeBattleLogJson(
+                protocol.buildBattleLogJson({
+                  roomid: `${matchId}${suffix}`,
+                  format: bo3Format,
+                  simVersion: bo3Version,
+                  seed: gIdx === 0 ? baseSeed : `${baseSeed}:g${gIdx + 1}`,
+                  p1: p1Name,
+                  p2: p2Name,
+                  winner: gOut === 'W' ? p1Name : gOut === 'L' ? p2Name : '',
+                  turns: gOut === 'T' ? 18 : 7 + ((i + gIdx) % 6),
+                  p1team: [],
+                  p2team: [],
+                  score: protocol.computeBattleScoreFromLog(lines, 0, 0),
+                  log: lines,
+                  endReason: gOut === 'T' ? 'tie' : 'win',
+                  timestamp: completedAt * 1000,
+                })
+              );
+              fs.writeFileSync(path.join(bo3Dir, `${matchId}${suffix}.log.json`), logJson, 'utf8');
             }
           }
         }
@@ -1510,7 +1554,7 @@ export function buildScenarios(wikiSha: string): Scenario[] {
       section: 'ladders',
       title: 'VGC (OTS Bo3 Series)',
       path: `/arena/ladders/${BO3_VGC_LADDER_ID}/`,
-      setup: fixture => setupAgentBo3Ladder(fixture, {status: 'settling'}),
+      setup: fixture => setupByotBo3Ladder(fixture, {status: 'settling'}),
     },
     {
       name: 'arena-ladder-rand',
@@ -1906,7 +1950,7 @@ export function buildScenarios(wikiSha: string): Scenario[] {
       title: 'Live (VGC OTS Bo3 Game 3)',
       path: '/arena/battles/',
       setup: fixture => {
-        const teardownLadder = setupAgentBo3Ladder(fixture, {status: 'active'});
+        const teardownLadder = setupByotBo3Ladder(fixture, {status: 'active'});
         fixture.arenaHandle.setLiveState({
           stale: false,
           updatedAt: NOW_SECONDS,
@@ -1941,8 +1985,8 @@ export function buildScenarios(wikiSha: string): Scenario[] {
                   cpuCores: 2.5,
                   gpuPercent: 80,
                   pokemon: [
-                    {percent: 78, color: 'green'},
                     {percent: 42, color: 'yellow'},
+                    {percent: 78, color: 'green'},
                     {percent: 0, color: 'fainted'},
                     {percent: 0, color: 'fainted'},
                   ],
@@ -1987,8 +2031,8 @@ export function buildScenarios(wikiSha: string): Scenario[] {
                   ram: 800,
                   cpuCores: 2.0,
                   pokemon: [
-                    {percent: 61, color: 'green'},
                     {percent: 16, color: 'red'},
+                    {percent: 61, color: 'green'},
                     {percent: 0, color: 'fainted'},
                     {percent: 0, color: 'fainted'},
                   ],
@@ -2024,9 +2068,9 @@ export function buildScenarios(wikiSha: string): Scenario[] {
               cpuCores: 2.0,
               info: {win: 0.39},
               pokemon: [
-                {percent: 44, color: 'yellow'},
                 {percent: 19, color: 'red'},
                 {percent: 0, color: 'fainted'},
+                {percent: 44, color: 'yellow'},
                 {percent: 0, color: 'fainted'},
               ],
             },
@@ -2049,7 +2093,7 @@ export function buildScenarios(wikiSha: string): Scenario[] {
       section: 'battles',
       title: 'History (VGC OTS Bo3 3-Game Detail)',
       path: `/arena/battles/?ladder=${BO3_VGC_LADDER_ID}#history`,
-      setup: fixture => setupAgentBo3Ladder(fixture, {status: 'settling', withReplays: true}),
+      setup: fixture => setupByotBo3Ladder(fixture, {status: 'settling', withReplays: true}),
       act: async page => {
         const row = page.locator(`tr.battle-row[id^="${BO3_VGC_LADDER_ID}-"] td:first-child`)
           .first();
