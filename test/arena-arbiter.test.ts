@@ -1732,4 +1732,44 @@ describe('TimeSlicedArenaGame', () => {
       fs.rmSync(dir, {recursive: true, force: true});
     }
   });
+
+  test('omits Game 1 initMillis from Games 2+ Bo3 heartbeats', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-bo3-init-omit-'));
+    try {
+      const p1Spec = writeUtmBo3Agent(dir, 'p1-init', {
+        team: BO3_LEGAL_TEAM,
+        movesByGame: ['move 1', 'move 2', 'move 1'],
+      });
+      const p2Spec = writeUtmBo3Agent(dir, 'p2-init', {
+        team: BO3_LEGAL_TEAM,
+        movesByGame: ['move 2', 'move 1', 'move 2'],
+      });
+      const seenInitByGame = new Map<number, Array<number | undefined>>();
+      const res = await new arbiter.TimeSlicedArenaGame({
+        format: 'gen9ou',
+        bestOf: 3,
+        selfProvidedTeam: true,
+        seed: '7,8,9,10',
+        p1: {spec: p1Spec},
+        p2: {spec: p2Spec},
+        devMode: true,
+        onTurn: info => {
+          const list = seenInitByGame.get(info.game) ?? [];
+          list.push(info.p1.initMillis, info.p2.initMillis);
+          seenInitByGame.set(info.game, list);
+        },
+      }).run();
+
+      expect(res.games).toHaveLength(3);
+      expect(res.games[0].p1.initMillis).toBeGreaterThan(0);
+      expect(res.games[1].p1.initMillis).toBe(0);
+      expect(res.games[1].p2.initMillis).toBe(0);
+      expect(res.games[2].p1.initMillis).toBe(0);
+      expect(res.games[2].p2.initMillis).toBe(0);
+      expect(seenInitByGame.get(2)?.every(v => v === undefined)).toBe(true);
+      expect(seenInitByGame.get(3)?.every(v => v === undefined)).toBe(true);
+    } finally {
+      fs.rmSync(dir, {recursive: true, force: true});
+    }
+  });
 });

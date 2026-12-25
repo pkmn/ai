@@ -1487,6 +1487,9 @@ export class TimeSlicedArenaGame {
       : undefined;
     const cpuCores = this.computeCpuCores(player);
     const gpuPercent = this.computeGpuPercent(player);
+    const initMillis = player.telemetry.gameIncludesInitWall
+      ? Math.round(player.telemetry.initMillis)
+      : undefined;
     return {
       bankSeconds: Math.max(
         0,
@@ -1495,7 +1498,7 @@ export class TimeSlicedArenaGame {
       ram: this.readPeakRam(player),
       ...(cpuCores !== undefined ? {cpuCores} : {}),
       ...(gpuPercent !== undefined ? {gpuPercent} : {}),
-      initMillis: Math.round(player.telemetry.initMillis),
+      ...(initMillis !== undefined ? {initMillis} : {}),
       ...(teamPreviewMillis !== undefined ? {teamPreviewMillis} : {}),
       lastTurnMillis: Math.round(player.telemetry.lastDecisionMillis),
       meanTurnMillis: player.telemetry.turnDecisionCount > 0
@@ -1542,6 +1545,7 @@ export class TimeSlicedArenaGame {
     const stderr = player.io.stderrBuf.format();
     return {
       ...telemetry,
+      initMillis: telemetry.initMillis ?? 0,
       ...(player.teamPacked !== undefined ? {teamPacked: player.teamPacked} : {}),
       peakRam: ram,
       infoCompliance: this.infoCoalescer.getCompliance(slot),
