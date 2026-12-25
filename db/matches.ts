@@ -818,24 +818,30 @@ const sqlCleanGameExpr = (col: string) =>
   `(CASE WHEN LOWER(TRIM(${col})) IN ('win', 'normal', 'turn-limit', 'tie') ` +
   `OR LOWER(TRIM(${col})) GLOB 'tie-[0-9]*-turns' THEN 1 ELSE 0 END)`;
 
-const SQL_MATCH_WALL_SECONDS_EXPR = `
-  CASE
-    WHEN COUNT(mg.game_number) > 0
-      AND COUNT(mg.duration_millis) = COUNT(mg.game_number)
-      AND MIN(mg.duration_millis) >= 0
-      THEN SUM(mg.duration_millis) / 1000.0
-    WHEN m.started_at IS NOT NULL
-      AND m.completed_at > m.started_at
-      AND m.completed_at - m.started_at <= 7200
-      THEN CAST(m.completed_at - m.started_at AS REAL)
-    ELSE COALESCE(SUM(
-      MAX(0.0, (mg.p1_init_millis + COALESCE(mg.p1_team_preview_millis, 0) +
-        MAX(0, mg.turns) * mg.p1_mean_turn_millis) / 1000.0) +
-      MAX(0.0, (mg.p2_init_millis + COALESCE(mg.p2_team_preview_millis, 0) +
-        MAX(0, mg.turns) * mg.p2_mean_turn_millis) / 1000.0)
-    ), 0.0)
-  END
-`;
+// Correlated scalar subquery so callers filtering on `m.completed_at >= ?` or `m.ladder_id` seek
+// `idx_matches_completed` / `idx_matches_ladder_completed` without `GROUP BY m.id` scanning the
+// full `matches` table.
+const SQL_MATCH_WALL_SECONDS_SUBQUERY = `(
+  SELECT
+    CASE
+      WHEN COUNT(mg.game_number) > 0
+        AND COUNT(mg.duration_millis) = COUNT(mg.game_number)
+        AND MIN(mg.duration_millis) >= 0
+        THEN SUM(mg.duration_millis) / 1000.0
+      WHEN m.started_at IS NOT NULL
+        AND m.completed_at > m.started_at
+        AND m.completed_at - m.started_at <= 7200
+        THEN CAST(m.completed_at - m.started_at AS REAL)
+      ELSE COALESCE(SUM(
+        MAX(0.0, (mg.p1_init_millis + COALESCE(mg.p1_team_preview_millis, 0) +
+          MAX(0, mg.turns) * mg.p1_mean_turn_millis) / 1000.0) +
+        MAX(0.0, (mg.p2_init_millis + COALESCE(mg.p2_team_preview_millis, 0) +
+          MAX(0, mg.turns) * mg.p2_mean_turn_millis) / 1000.0)
+      ), 0.0)
+    END
+  FROM match_games mg
+  WHERE mg.match_id = m.id
+)`;
 
 export interface ArenaHubMetrics {
   totalMatches: number;
@@ -853,14 +859,9 @@ export function getTotalWallSeconds(
   if (ladderIds.length === 0) return 0;
   const placeholders = ladderIds.map(() => '?').join(', ');
   const row = db.prepare(`
-    SELECT COALESCE(SUM(wall_s), 0) AS total_seconds
-    FROM (
-      SELECT ${SQL_MATCH_WALL_SECONDS_EXPR} AS wall_s
-      FROM matches m
-      LEFT JOIN match_games mg ON mg.match_id = m.id
-      WHERE m.ladder_id IN (${placeholders})
-      GROUP BY m.id
-    )
+    SELECT COALESCE(SUM(${SQL_MATCH_WALL_SECONDS_SUBQUERY}), 0) AS total_seconds
+    FROM matches m
+    WHERE m.ladder_id IN (${placeholders})
   `).get(...ladderIds) as {total_seconds: number} | undefined;
   return Number(row?.total_seconds ?? 0);
 }
@@ -878,22 +879,18 @@ export function getArenaHubMetrics(
   const row = db.prepare(`
     SELECT
       COUNT(*) AS total_matches,
-      COALESCE(SUM(game_count), 0) AS total_games,
-      COALESCE(SUM(CASE WHEN completed_at >= ? THEN 1 ELSE 0 END), 0) AS matches_7d,
-      MIN(completed_at) AS first_completed_at,
-      COALESCE(SUM(wall_s), 0) AS total_wall_seconds,
-      COALESCE(SUM(clean_games), 0) AS clean_games
-    FROM (
-      SELECT
-        m.completed_at,
-        COUNT(mg.game_number) AS game_count,
-        COALESCE(SUM(${sqlCleanGameExpr('mg.end_reason')}), 0) AS clean_games,
-        ${SQL_MATCH_WALL_SECONDS_EXPR} AS wall_s
-      FROM matches m
-      LEFT JOIN match_games mg ON mg.match_id = m.id
-      WHERE m.ladder_id IN (${placeholders})
-      GROUP BY m.id
-    )
+      COALESCE(SUM((
+        SELECT COUNT(*) FROM match_games mg WHERE mg.match_id = m.id
+      )), 0) AS total_games,
+      COALESCE(SUM(CASE WHEN m.completed_at >= ? THEN 1 ELSE 0 END), 0) AS matches_7d,
+      MIN(m.completed_at) AS first_completed_at,
+      COALESCE(SUM(${SQL_MATCH_WALL_SECONDS_SUBQUERY}), 0) AS total_wall_seconds,
+      COALESCE(SUM((
+        SELECT COALESCE(SUM(${sqlCleanGameExpr('mg.end_reason')}), 0)
+        FROM match_games mg WHERE mg.match_id = m.id
+      )), 0) AS clean_games
+    FROM matches m
+    WHERE m.ladder_id IN (${placeholders})
   `).get(cutoff7d, ...ladderIds) as {
         total_matches: number;
         total_games: number;
@@ -926,14 +923,9 @@ export function getRecentUtilizationSummary(
 ): RecentUtilizationSummary {
   const cutoff = now - windowSeconds;
   const matchRow = db.prepare(`
-    SELECT COALESCE(SUM(wall_s), 0) AS total_seconds
-    FROM (
-      SELECT ${SQL_MATCH_WALL_SECONDS_EXPR} AS wall_s
-      FROM matches m
-      LEFT JOIN match_games mg ON mg.match_id = m.id
-      WHERE m.completed_at >= ?
-      GROUP BY m.id
-    )
+    SELECT COALESCE(SUM(${SQL_MATCH_WALL_SECONDS_SUBQUERY}), 0) AS total_seconds
+    FROM matches m
+    WHERE m.completed_at >= ?
   `).get(cutoff) as {total_seconds: number} | undefined;
   const matchSeconds = Number(matchRow?.total_seconds ?? 0);
 
@@ -979,6 +971,15 @@ export function getArenaThroughputStats(
 ): ArenaThroughputStats {
   const cutoff7d = nowSeconds - 7 * 86400;
   const rows = db.prepare(`
+    WITH recent AS MATERIALIZED (
+      SELECT
+        m.ladder_id,
+        m.started_at,
+        m.completed_at,
+        ${SQL_MATCH_WALL_SECONDS_SUBQUERY} AS wall_s
+      FROM matches m
+      WHERE m.completed_at >= ?
+    )
     SELECT
       ladder_id,
       COUNT(*) AS cnt,
@@ -990,17 +991,7 @@ export function getArenaThroughputStats(
           ELSE completed_at - wall_s
         END
       ) AS first_started_at
-    FROM (
-      SELECT
-        m.ladder_id,
-        m.started_at,
-        m.completed_at,
-        ${SQL_MATCH_WALL_SECONDS_EXPR} AS wall_s
-      FROM matches m
-      LEFT JOIN match_games mg ON mg.match_id = m.id
-      WHERE m.completed_at >= ?
-      GROUP BY m.id
-    )
+    FROM recent
     GROUP BY ladder_id
   `).all(cutoff7d) as Array<{
     ladder_id: string;
@@ -1071,16 +1062,14 @@ export function getArenaThroughputStats(
   if (hasWall && ladderIds.length > 0) {
     const placeholders = ladderIds.map(() => '?').join(', ');
     const verRows = db.prepare(`
-      WITH recent_walls AS (
+      WITH recent_walls AS MATERIALIZED (
         SELECT
           m.ladder_id,
           m.p1_version_id,
           m.p2_version_id,
-          ${SQL_MATCH_WALL_SECONDS_EXPR} AS wall_s
+          ${SQL_MATCH_WALL_SECONDS_SUBQUERY} AS wall_s
         FROM matches m
-        LEFT JOIN match_games mg ON mg.match_id = m.id
         WHERE m.completed_at >= ? AND m.ladder_id IN (${placeholders})
-        GROUP BY m.id
       )
       SELECT ladder_id, version_id, COUNT(*) AS cnt, COALESCE(SUM(wall_s), 0) AS wall_seconds
       FROM (

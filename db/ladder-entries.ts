@@ -1480,8 +1480,8 @@ export function getLadderAdminSummaries(
         END
       ), 0.0) AS slot_p1_score
     FROM ladders l
-    JOIN matches m ON m.ladder_id = l.id
-    JOIN match_games mg ON mg.match_id = m.id
+    LEFT JOIN matches m ON m.ladder_id = l.id
+    LEFT JOIN match_games mg ON mg.match_id = m.id
     WHERE l.status != 'archived'
     GROUP BY l.id
   `).all() as Array<{
