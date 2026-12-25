@@ -2426,10 +2426,11 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
       name: string,
       pairs: ratings.PairMatchCounts[],
       anchorIndex: number,
-      lastMatchNumber: number
+      lastMatchNumber: number,
+      ratingModel: ratings.RatingModel = 'pair'
     ) => {
       const M = 4;
-      const solved = ratings.computeLadderRatings(M, pairs, {anchorIndex});
+      const solved = ratings.computeLadderRatings(M, pairs, {anchorIndex, model: ratingModel});
       const agentMatches = new Int32Array(M);
       const pairMatches = new Int32Array(M * M);
       for (const p of pairs) {
@@ -2450,8 +2451,10 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
         sigma,
         covariance: solved.covariance,
         degree: solved.degree,
+        ratingModel: solved.model,
         sigmaTau: solved.sigmaTau,
         tieKappa: solved.tieKappa,
+        tieNu: solved.tieNu,
         agentMatches,
         pairMatches,
         lastMatchNumber,
@@ -2463,7 +2466,7 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
         state,
         data: {
           id,
-          slot: id as 'rby' | 'vgc' | 'adv',
+          slot: (id === 'byot' ? 'vgc' : id) as 'rby' | 'vgc' | 'adv',
           name,
           status: 'active' as const,
           activeCount: M,
@@ -2516,10 +2519,18 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
       {i: 1, j: 2, ww: 6, wt: 1, split: 14, tl: 2, ll: 4},
       {i: 0, j: 2, ww: 12, wt: 1, split: 10, tl: 0, ll: 1},
     ], 1, 120);
+    const byot = mkLadder('byot', 'VGC', [
+      {i: 0, j: 1, ww: 10, wt: 0, split: 2, tl: 0, ll: 6},
+      {i: 1, j: 2, ww: 7, wt: 0, split: 1, tl: 0, ll: 5},
+      {i: 0, j: 2, ww: 12, wt: 0, split: 1, tl: 0, ll: 3},
+      {i: 2, j: 3, ww: 5, wt: 0, split: 1, tl: 0, ll: 4},
+    ], 1, 117, 'series');
 
     expect(rby.solved.sigmaTau).toBe(0);
     expect(vgc.solved.sigmaTau).toBeGreaterThan(0.5);
     expect(adv.solved.tieKappa).toBeGreaterThan(0);
+    expect(byot.solved.model).toBe('series');
+    expect(byot.solved.tieNu).toBeGreaterThan(0);
 
     const html = String(matchmaking.renderBattlesSection({
       globalMatchCount: 120,
@@ -2530,8 +2541,8 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
       configuredNormalBudget: 100,
       effectiveNormalWeight: 100,
       hasResidency: false,
-      ladders: [rby.data, vgc.data, adv.data],
-      playableLadders: [rby.data, vgc.data, adv.data],
+      ladders: [rby.data, vgc.data, adv.data, byot.data],
+      playableLadders: [rby.data, vgc.data, adv.data, byot.data],
       exploit: ratings.MATCHMAKING_EXPLOIT,
       agingRate: ratings.MATCHMAKING_AGING_RATE,
       maxWaitCycles: ratings.MATCHMAKING_MAX_WAIT_CYCLES,
@@ -2545,8 +2556,9 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
     const payload = JSON.parse(
       dataMatch![1].replace(/\\u003c/g, '<')
     ) as mmUi.MatchmakingClientPayload;
+    expect(payload.ladders.find(l => l.id === 'byot')?.ratingModel).toBe('series');
     const serverQueue = ratings.projectExpectedMatchQueue(
-      [rby.state, vgc.state, adv.state],
+      [rby.state, vgc.state, adv.state, byot.state],
       120,
       10
     );

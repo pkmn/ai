@@ -17,6 +17,7 @@ export interface SerializedMatchmakingAgent {
 export interface SerializedMatchmakingLadder {
   id: string;
   name: string;
+  ratingModel?: ratings.RatingModel;
   lastMatchNumber: number;
   anchorIndex: number;
   settling?: boolean;
@@ -115,6 +116,7 @@ export interface QueueRowRenderItem {
   step: number;
   ladderId?: string;
   ladderName: string;
+  ratingModel?: ratings.RatingModel;
   p1: QueueRowPlayer;
   p2: QueueRowPlayer;
   mode: QueueOutcomeMode;
@@ -135,6 +137,10 @@ export function renderQueueRowPair(opts: {
   const diffElo = Math.abs(Math.round(r.p1.preElo - r.p2.preElo));
   const p1Win = r.mode === 'W';
   const p2Win = r.mode === 'L';
+  const isSeries = r.ratingModel === 'series';
+  const wTitle = isSeries ? `${r.p1.agent.name} wins series` : `${r.p1.agent.name} 2–0`;
+  const tTitle = isSeries ? 'Series tie' : '1–1 split';
+  const lTitle = isSeries ? `${r.p2.agent.name} wins series` : `${r.p2.agent.name} 2–0`;
   const showDelta = r.mode !== 'E' && r.p1.postElo !== undefined && r.p2.postElo !== undefined;
 
   return (
@@ -192,7 +198,7 @@ export function renderQueueRowPair(opts: {
               className={r.mode === 'W' ? 'wtl-btn active-w' : 'wtl-btn'}
               data-wtl-step={String(r.step)}
               data-wtl='W'
-              title={`${r.p1.agent.name} 2–0`}
+              title={wTitle}
             >
               W
             </button>
@@ -201,7 +207,7 @@ export function renderQueueRowPair(opts: {
               className={r.mode === 'T' ? 'wtl-btn active-t' : 'wtl-btn'}
               data-wtl-step={String(r.step)}
               data-wtl='T'
-              title='1–1 split'
+              title={tTitle}
             >
               T
             </button>
@@ -210,7 +216,7 @@ export function renderQueueRowPair(opts: {
               className={r.mode === 'L' ? 'wtl-btn active-l' : 'wtl-btn'}
               data-wtl-step={String(r.step)}
               data-wtl='L'
-              title={`${r.p2.agent.name} 2–0`}
+              title={lTitle}
             >
               L
             </button>
@@ -357,7 +363,10 @@ export function buildClientProjectionEntry(opts: {
 } {
   const {spec, pairs, lastMatchNumber, exploit, hasResidency, rankedAgents} = opts;
   const M = spec.agents.length;
-  const solved = ratings.computeLadderRatings(M, pairs, {anchorIndex: spec.anchorIndex});
+  const solved = ratings.computeLadderRatings(M, pairs, {
+    anchorIndex: spec.anchorIndex,
+    model: spec.ratingModel,
+  });
   const agentMatches = new Int32Array(M);
   const pairMatches = new Int32Array(M * M);
   let visibleMatches = 0;
@@ -413,8 +422,10 @@ export function buildClientProjectionEntry(opts: {
     sigma,
     covariance: solved.covariance,
     degree: solved.degree,
+    ratingModel: solved.model,
     sigmaTau: solved.sigmaTau,
     tieKappa: solved.tieKappa,
+    tieNu: solved.tieNu,
     agentMatches,
     pairMatches,
     activeAgentIndices,
@@ -633,6 +644,7 @@ export function projectClientMatchmakingQueue(
       step: s,
       ladderId: st.spec.id,
       ladderName: st.spec.name,
+      ...(st.spec.ratingModel ? {ratingModel: st.spec.ratingModel} : {}),
       p1: {index: i, agent: st.spec.agents[i], preElo: preEloA, postElo: postEloA},
       p2: {index: j, agent: st.spec.agents[j], preElo: preEloB, postElo: postEloB},
       mode,

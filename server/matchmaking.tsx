@@ -48,7 +48,7 @@ export const renderMatchupInline = mmUi.renderMatchupInline;
 export const formatMillinats = fmt.formatMillinats;
 export const renderPickFactors = fmt.renderPickFactors;
 
-function renderFormulaBox(includeAging: boolean): util.Child {
+function renderFormulaBox(includeAging: boolean, seriesOnly = false): util.Child {
   return (
     <details className='mm-formula-box'>
       <summary className='mm-formula-summary'>
@@ -122,8 +122,19 @@ function renderFormulaBox(includeAging: boolean): util.Child {
       </ul>
       <p className='mm-def-note'>
         <strong>Outcome projection:</strong> <strong>E</strong> updates expected Fisher variance
-        (fixed ratings); <strong>W</strong> (2–0 P1), <strong>T</strong> (1–1), and{' '}
-        <strong>L</strong> (0–2 P2) re-solve MAP ratings and re-project downstream matchups.
+        (fixed ratings);{' '}
+        {seriesOnly ? (
+          <>
+            <strong>W</strong> (P1 win), <strong>T</strong> (tie), and{' '}
+            <strong>L</strong> (P2 win)
+          </>
+        ) : (
+          <>
+            <strong>W</strong> (2–0 P1), <strong>T</strong> (1–1), and{' '}
+            <strong>L</strong> (0–2 P2)
+          </>
+        )}{' '}
+        re-solve MAP ratings and re-project downstream matchups.
       </p>
     </details>
   );
@@ -134,6 +145,7 @@ function serializeLadder(l: arena.MatchmakingLadderSummary): mmUi.SerializedMatc
   return {
     id: l.id,
     name: l.slot.toUpperCase(),
+    ...(l.matchState?.ratingModel === 'series' ? {ratingModel: 'series' as const} : {}),
     lastMatchNumber: l.aging.lastMatchNumber,
     anchorIndex: l.anchorIndex,
     ...(settling ? {settling: true} : {}),
@@ -170,6 +182,7 @@ function renderSsrQueueRows(
       row: {
         step: idx,
         ladderName: ladder.slot.toUpperCase(),
+        ...(ladder.matchState?.ratingModel === 'series' ? {ratingModel: 'series' as const} : {}),
         p1: {index: row.agentI, agent: a, preElo: a.elo},
         p2: {index: row.agentJ, agent: b, preElo: b.elo},
         mode: 'E',
@@ -191,9 +204,19 @@ function renderQueueTable(
     showCross: boolean;
     showAging?: boolean;
     weightedNormal?: boolean;
+    seriesOnly?: boolean;
   }
 ): util.Child {
-  const {hasCrossColumns, showCross, showAging = showCross, weightedNormal = false} = opts;
+  const {
+    hasCrossColumns,
+    showCross,
+    showAging = showCross,
+    weightedNormal = false,
+    seriesOnly = false,
+  } = opts;
+  const outcomeTitle = seriesOnly
+    ? 'E: Expected outcome · W: P1 win · T: Tie · L: P2 win'
+    : 'E: Expected outcome · W: 2–0 P1 · T: 1–1 · L: 0–2 P2';
   return (
     <div className='table-wrap'>
       <table className='mm-table' id='mm-queue-table'>
@@ -212,7 +235,7 @@ function renderQueueTable(
             <th>Player 2</th>
             <th
               className='center'
-              title='E: Expected outcome · W: 2–0 P1 · T: 1–1 · L: 0–2 P2'
+              title={outcomeTitle}
             >
               Outcome
             </th>
@@ -265,6 +288,7 @@ function renderQueueTable(
 function renderDisclosureShell(opts: {
   summary: util.Child;
   includeAging: boolean;
+  seriesOnly?: boolean;
   payload: mmUi.MatchmakingClientPayload;
   children: util.Child;
 }): util.Child {
@@ -279,7 +303,7 @@ function renderDisclosureShell(opts: {
           <span id='mm-summary' className='mm-summary-meta'>{opts.summary}</span>
         </summary>
         <div className='mm-disclosure-body'>
-          {renderFormulaBox(opts.includeAging)}
+          {renderFormulaBox(opts.includeAging, opts.seriesOnly)}
           {opts.children}
         </div>
       </details>
@@ -633,9 +657,11 @@ export function renderLadderSection(
     ladders: [serializeLadder(ladder)],
   };
 
+  const isSeries = ladder.matchState.ratingModel === 'series';
   return renderDisclosureShell({
     summary: summaryNode,
     includeAging: false,
+    seriesOnly: isSeries,
     payload,
     children: (
       <>
@@ -661,7 +687,11 @@ export function renderLadderSection(
           <button id='mm-reset' type='button' className='link-btn hide'>Reset</button>
         </div>
         <div id='mm-pane-queue'>
-          {renderQueueTable(queueSteps, laddersById, {hasCrossColumns: false, showCross: false})}
+          {renderQueueTable(queueSteps, laddersById, {
+            hasCrossColumns: false,
+            showCross: false,
+            seriesOnly: isSeries,
+          })}
         </div>
         <div id='mm-pane-entrants' className='hide'>
           <util.PaginatedTable
