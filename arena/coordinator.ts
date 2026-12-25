@@ -830,7 +830,9 @@ export class Coordinator {
           const format = meta?.format ?? lid;
           const version = meta?.version;
           const team = meta?.team ?? 'random';
-          const formatKey = `${format}::${version ?? ''}`;
+          const formatKey = team === 'pools'
+            ? `pools::${lid}`
+            : `${format}::${version ?? ''}::${team}`;
           if (!seenFormats.has(formatKey)) {
             seenFormats.add(formatKey);
             targetsToTest.push({

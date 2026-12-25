@@ -3685,4 +3685,171 @@ describe('Coordinator', () => {
       h.stateDb.close();
     }
   });
+
+  test('runs separate smoke tests for ladders sharing format with different team modes',
+    async () => {
+      const rootDir = path.join(tmpDir, 'team-mode-dedup-smoke');
+      const stateDb = new arenaDb.Database(':memory:');
+      const agentSrcDir = path.join(tmpDir, 'team-mode-dedup-src');
+      fs.mkdirSync(agentSrcDir, {recursive: true});
+      const runPath = path.join(agentSrcDir, 'run');
+      // Only speaks `/ready` (valid for harvested, illegal for byot).
+      fs.writeFileSync(
+        runPath,
+        [
+          `#!${process.execPath}`,
+          'const rl = require("readline").createInterface({input: process.stdin});',
+          'process.stdout.write("/ready\\n");',
+          'rl.on("line", line => {',
+          '  if (!line.startsWith("|request|")) return;',
+          '  const req = JSON.parse(line.slice(9));',
+          '  if (req.wait) return;',
+          '  process.stdout.write((req.teamPreview ? "team 1" : "move 1") + "\\n");',
+          '});',
+        ].join('\n'),
+        {mode: 0o755}
+      );
+      const tarPath = path.join(tmpDir, 'team-mode-dedup.tar.gz');
+      execFileSync('tar', ['-czf', tarPath, '-C', agentSrcDir, 'run']);
+      const sha = crypto.createHash('sha256').update(fs.readFileSync(tarPath)).digest('hex');
+
+      const statuses: serverArena.SubmissionStatusPayload[] = [];
+      const seenSelfProvided: boolean[] = [];
+      const origDownloadDesc = Object.getOwnPropertyDescriptor(
+        packages,
+        'downloadAndUnpackBundle'
+      )!;
+      const origRunDesc = Object.getOwnPropertyDescriptor(
+        arbiter.TimeSlicedArenaGame.prototype,
+        'run'
+      )!;
+      Object.defineProperty(packages, 'downloadAndUnpackBundle', {
+        configurable: true,
+        enumerable: true,
+        get: () => (opts: {agentTargetId: string; dirs: packages.Dirs}) => {
+          const dest = path.join(opts.dirs.agents, opts.agentTargetId);
+          fs.mkdirSync(dest, {recursive: true});
+          fs.copyFileSync(runPath, path.join(dest, 'run'));
+          fs.chmodSync(path.join(dest, 'run'), 0o755);
+          return Promise.resolve({sha256: sha, unpackedBytes: 1024});
+        },
+      });
+      Object.defineProperty(arbiter.TimeSlicedArenaGame.prototype, 'run', {
+        ...origRunDesc,
+        async value(this: {selfProvidedTeam: boolean}) {
+          seenSelfProvided.push(this.selfProvidedTeam);
+          const game: arbiter.ArenaSeriesGameResult = {
+            gameNumber: 1,
+            seed: '1,2,3,4',
+            winner: 'p1',
+            outcome: 'W',
+            turns: 2,
+            endReason: 'win',
+            durationMillis: 100,
+            omniscientLog: '|turn|1\n|win|Agent A\n',
+            p1: {bankSeconds: 150, peakRam: 128, initMillis: 50, meanTurnMillis: 10,
+              lastTurnMillis: 10},
+            p2: {bankSeconds: 150, peakRam: 128, initMillis: 50, meanTurnMillis: 10,
+              lastTurnMillis: 10},
+          };
+          return {
+            winner: game.winner,
+            outcome: game.outcome,
+            turns: game.turns,
+            endReason: game.endReason,
+            omniscientLog: game.omniscientLog,
+            p1: game.p1,
+            p2: game.p2,
+            games: [game],
+          };
+        },
+      });
+      const harvestedLadder: coordinator.LadderSnapshot = {
+        id: 'gen9ou-harvested',
+        slot: 'sv',
+        format: 'gen9ou',
+        team: 'harvested',
+        status: 'active',
+        min: 2,
+        entries: [],
+        pairAggregates: [],
+      };
+      const byotLadder: coordinator.LadderSnapshot = {
+        id: 'gen9ou-byot',
+        slot: 'sv',
+        format: 'gen9ou',
+        team: 'byot',
+        status: 'active',
+        min: 2,
+        entries: [],
+        pairAggregates: [],
+      };
+      const fakeClient = {
+        getPendingSubmissions: () => Promise.resolve({
+          ladders: [
+            {
+              id: harvestedLadder.id,
+              slot: 'sv' as const,
+              name: 'SV',
+              format: 'gen9ou',
+              team: 'harvested' as const,
+              min: 2,
+              status: 'active' as const,
+              smokeTeams: [TEAM_ONE, TEAM_TWO] as [string, string],
+            },
+            {
+              id: byotLadder.id,
+              slot: 'sv' as const,
+              name: 'SV BYOT',
+              format: 'gen9ou',
+              team: 'byot' as const,
+              min: 2,
+              status: 'active' as const,
+            },
+          ],
+          submissions: [{
+            versionId: 502,
+            agentId: 11,
+            agentSlug: 'dual-agent',
+            agentName: 'Dual Agent',
+            version: '1.0.0',
+            package: 'bundle' as const,
+            url: 'https://github.com/pkmn/dual-agent.tar.gz',
+            sha256: sha,
+            ladders: [harvestedLadder.id, byotLadder.id],
+            tournaments: [],
+            teamsByLadder: {},
+          }],
+        }),
+        reportSubmissionStatus: (payload: serverArena.SubmissionStatusPayload) => {
+          statuses.push(payload);
+          return Promise.resolve({
+            ok: true as const,
+            versionId: payload.versionId,
+            smokeStatus: payload.smokeStatus,
+            retiredByLadder: {},
+          });
+        },
+        sendHeartbeat: () => Promise.resolve({ok: true as const, updatedAt: 0}),
+      } as unknown as serverArena.Client;
+      const coord = new coordinator.Coordinator({
+        client: fakeClient,
+        stateDb,
+        rootDir,
+        devMode: true,
+        maxTurns: 20,
+      });
+      try {
+        await coord.processPendingSubmissions(new Map([
+          [harvestedLadder.id, harvestedLadder],
+          [byotLadder.id, byotLadder],
+        ]));
+        expect(seenSelfProvided).toEqual([false, true]);
+        expect(statuses[0].diagnostics).toHaveLength(2);
+      } finally {
+        Object.defineProperty(packages, 'downloadAndUnpackBundle', origDownloadDesc);
+        Object.defineProperty(arbiter.TimeSlicedArenaGame.prototype, 'run', origRunDesc);
+        stateDb.close();
+      }
+    });
 });
