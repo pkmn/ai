@@ -10,7 +10,7 @@ import {getDex, hashTeam} from '../../teams';
 import * as arena from '../arena';
 import {renderClientScript} from '../bundle';
 import * as matchmaking from '../matchmaking';
-import type * as ratings from '../ratings';
+import * as ratings from '../ratings';
 import * as stats from '../stats';
 import * as ui from '../ui';
 
@@ -19,7 +19,6 @@ const {
   FORMAT_TITLES,
   HISTORY_PLOT_MAX_SE,
   STREAK_HEADER_TITLE,
-  WTL_HEADER_TITLE,
   computeAdjacentLosMap,
   computeStreakDisplay,
   downsampleHistorySeries,
@@ -27,6 +26,7 @@ const {
   isPlottableHistorySe,
   perspectiveMatchCounts,
   resolveAgentHref,
+  wtlHeaderTitle,
 } = ui;
 type AgentLinkContext = ui.AgentLinkContext;
 
@@ -509,7 +509,8 @@ function renderHistorySection(
 function renderMatchupsSection(
   selected: readonly arena.ClassifiedLadderEntry[],
   pairMap: ReadonlyMap<string, db.PairAggregateRow>,
-  links: AgentLinkContext
+  links: AgentLinkContext,
+  recordOpts?: ui.MatchRecordTooltipOptions
 ): {node: util.Child; isEmpty: boolean} {
   if (selected.length < 2) {
     return {
@@ -575,7 +576,7 @@ function renderMatchupsSection(
       const losPart = pair.lowLos !== undefined
         ? ` · LOS ${((isLow ? pair.lowLos : 1 - pair.lowLos) * 100).toFixed(1)}%`
         : '';
-      const tip = `${formatMatchRecordTooltip(counts)}${losPart}`;
+      const tip = `${formatMatchRecordTooltip(counts, recordOpts)}${losPart}`;
       return (
         <td className={cls || undefined} title={tip}>
           {scorePct > 50 ? <strong>{scoreStr}</strong> : scoreStr}
@@ -622,7 +623,12 @@ export function buildStandingsLadder(
   urlKey: string,
   publicDir: string
 ): StandingsLadder {
-  const adjacentLos = computeAdjacentLosMap(entries, pairs, l.status);
+  const adjacentLos = computeAdjacentLosMap(
+    entries,
+    pairs,
+    l.status,
+    {model: ratings.ratingModelForTeamMode(l.team)}
+  );
   const jsonRows: StandingsEntry[] = [];
 
   if (l.status === 'upcoming') {
@@ -1005,7 +1011,16 @@ export function renderLadderHtml(opts: {
       ? db.getRatingSnapshotsForLadders(slotSeasons.map(s => s.id), [...historyAgentIds])
       : db.getRatingSnapshotsForLadder(l.id, [...historyAgentIds]))
     : [];
-  const adjacentLos = computeAdjacentLosMap(entries, pairs, l.status);
+  const adjacentLos = computeAdjacentLosMap(
+    entries,
+    pairs,
+    l.status,
+    {model: ratings.ratingModelForTeamMode(l.team)}
+  );
+  const recordOpts: ui.MatchRecordTooltipOptions = {
+    series: l.team === 'byot',
+    bestOf: l.bestOf,
+  };
   const isArchived = l.status === 'archived';
 
   const formatNavItems: util.Child[] = [];
@@ -1196,7 +1211,7 @@ export function renderLadderHtml(opts: {
       const losses = e.ll + e.tl;
       const ties = e.split;
       const wtlCell = (
-        <td className='num' title={formatMatchRecordTooltip(e)}>
+        <td className='num' title={formatMatchRecordTooltip(e, recordOpts)}>
           {wins}–{ties}–{losses}
         </td>
       );
@@ -1234,7 +1249,7 @@ export function renderLadderHtml(opts: {
     });
 
     const thGxe = 'Expected win percentage against active ladder field (RD 130)';
-    const thWtl = WTL_HEADER_TITLE;
+    const thWtl = wtlHeaderTitle(l);
     const thStreak = STREAK_HEADER_TITLE;
     const thLos = 'Pairwise Likelihood of Superiority over the next-ranked agent';
     standingsPane = (
@@ -1470,9 +1485,9 @@ export function renderLadderHtml(opts: {
     pairMap.set(`${p.lowVersionId}:${p.highVersionId}`, p);
   }
   const matchupsByMode = {
-    active: renderMatchupsSection(selectedByMode.active, pairMap, links),
-    best: renderMatchupsSection(selectedByMode.best, pairMap, links),
-    all: renderMatchupsSection(selectedByMode.all, pairMap, links),
+    active: renderMatchupsSection(selectedByMode.active, pairMap, links, recordOpts),
+    best: renderMatchupsSection(selectedByMode.best, pairMap, links, recordOpts),
+    all: renderMatchupsSection(selectedByMode.all, pairMap, links, recordOpts),
   };
 
   const hasAnchor = !isUpcoming && entries.some(e => e.isAnchor && e.matches > 0);

@@ -378,6 +378,7 @@ export function collectAdminLadders(
   });
   const mmByLadder = new Map(mmSnap.ladders.map(l => [l.id, l]));
   let slotP1Matches = 0;
+  let slotP1Games = 0;
   let slotP1Score = 0;
   let slotP1Wl = 0;
   let slotP1Lw = 0;
@@ -443,6 +444,7 @@ export function collectAdminLadders(
     const slotP1 = ratings.computeSlotP1Stats(summary.slotP1);
     if (summary.slotP1) {
       slotP1Matches += summary.slotP1.matches;
+      slotP1Games += summary.slotP1.games ?? summary.slotP1.matches * 2;
       slotP1Score += summary.slotP1.score;
       slotP1Wl += summary.slotP1.wl;
       slotP1Lw += summary.slotP1.lw;
@@ -463,7 +465,7 @@ export function collectAdminLadders(
   const totalMatches = ladders.reduce((acc, item) => acc + item.summary.totalMatches, 0);
   const slotP1 = ratings.computeSlotP1Stats(
     slotP1Matches > 0
-      ? {matches: slotP1Matches, score: slotP1Score, wl: slotP1Wl, lw: slotP1Lw}
+      ? {matches: slotP1Matches, games: slotP1Games, score: slotP1Score, wl: slotP1Wl, lw: slotP1Lw}
       : undefined
   );
   return {

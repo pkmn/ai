@@ -1,4 +1,3 @@
-import type * as db from '../../db';
 import type * as arena from '../../server/arena';
 import type * as ratings from '../../server/ratings';
 import {Child} from '../dom';
@@ -34,6 +33,7 @@ export const FORMAT_TITLES: Record<string, string> = {
   gen9ou: '[Gen 9] OU',
   gen9randombattle: '[Gen 9] Random Battle',
   gen9championsvgc2026regmc: '[Gen 9 Champions] VGC 2026 Reg M-C',
+  gen9championsvgc2026regmcbo3: '[Gen 9 Champions] VGC 2026 Reg M-C (Bo3)',
   gen9championsvgc2026regmd: '[Gen 9 Champions] VGC 2026 Reg M-D',
   gen9championsvgc2026regmdbo3: '[Gen 9 Champions] VGC 2026 Reg M-D (Bo3)',
 };
@@ -95,7 +95,38 @@ export function timerSettingsForFormat(format: string, rules?: readonly string[]
   };
 }
 
-export function hasOpenTeamSheets(format: string, rules: readonly string[]): boolean {
+export function getFormatBestOf(
+  format: string,
+  rulesOrJson: readonly string[] | string = []
+): number {
+  const [baseFormat, inlineRaw] = format.split('@@@');
+  const baseMatch = /bo(\d+)$/.exec(toID(baseFormat));
+  if (baseMatch) {
+    const n = Number(baseMatch[1]);
+    if (Number.isInteger(n) && n >= 1) return n;
+  }
+  const inlineRules = inlineRaw ? inlineRaw.split(',') : [];
+  let rules: readonly string[] = [];
+  if (typeof rulesOrJson === 'string') {
+    try {
+      const parsed = JSON.parse(rulesOrJson) as unknown;
+      if (Array.isArray(parsed)) rules = parsed.map(String);
+    } catch {}
+  } else {
+    rules = rulesOrJson;
+  }
+  for (const r of [...inlineRules, ...rules]) {
+    if (r.trim().startsWith('!')) continue;
+    const m = /^(?:bestof|bo)(\d+)$/.exec(toID(r));
+    if (m) {
+      const n = Number(m[1]);
+      if (Number.isInteger(n) && n >= 1) return n;
+    }
+  }
+  return 1;
+}
+
+export function hasOpenTeamSheets(format: string, rules: readonly string[] = []): boolean {
   const [baseFormat, inlineRaw] = format.split('@@@');
   const allRules = [
     ...(inlineRaw ? inlineRaw.split(',') : []),
@@ -364,18 +395,29 @@ export function heatmapClass(scorePct: number): string {
   return '';
 }
 
-export function invertCategory(
-  cat: db.RecentMatchView['category']
-): db.RecentMatchView['category'] {
-  if (cat === 'WW') return 'LL';
-  if (cat === 'LL') return 'WW';
-  if (cat === 'WT') return 'LT';
-  if (cat === 'TW') return 'TL';
-  if (cat === 'TL') return 'TW';
-  if (cat === 'LT') return 'WT';
-  if (cat === 'WL') return 'LW';
-  if (cat === 'LW') return 'WL';
-  return 'TT';
+export function invertCategory(cat: string): string {
+  let out = '';
+  for (const ch of cat) {
+    out += ch === 'W' ? 'L' : ch === 'L' ? 'W' : ch;
+  }
+  return out;
+}
+
+export function scoreFromCategory(
+  cat: string
+): {p1Score: number; p2Score: number; outcome: 'W' | 'L' | 'T'} {
+  let p1Score = 0;
+  for (const ch of cat) {
+    if (ch === 'W') p1Score += 1;
+    else if (ch === 'T') p1Score += 0.5;
+  }
+  const p2Score = cat.length - p1Score;
+  const outcome = p1Score > p2Score ? 'W' : p2Score > p1Score ? 'L' : 'T';
+  return {p1Score, p2Score, outcome};
+}
+
+export function formatScoreValue(n: number): string {
+  return Number.isInteger(n) ? String(n) : n.toFixed(1);
 }
 
 export type AgentHrefResolver = (
@@ -482,20 +524,21 @@ export function renderPokemonOrbsNode(
   );
 }
 
-export function renderMatchOutcomeDisplay(cat: db.RecentMatchView['category']): {
+export function renderMatchOutcomeDisplay(cat: string): {
   p1Win: boolean;
   p2Win: boolean;
   node: Child;
 } {
-  if (cat === 'WW') return {p1Win: true, p2Win: false, node: <><strong>2</strong>–0</>};
-  if (cat === 'WT' || cat === 'TW') {
-    return {p1Win: true, p2Win: false, node: <><strong>1.5</strong>–0.5</>};
+  const {p1Score, p2Score, outcome} = scoreFromCategory(cat);
+  const s1 = formatScoreValue(p1Score);
+  const s2 = formatScoreValue(p2Score);
+  if (outcome === 'W') {
+    return {p1Win: true, p2Win: false, node: <><strong>{s1}</strong>–{s2}</>};
   }
-  if (cat === 'LL') return {p1Win: false, p2Win: true, node: <>0–<strong>2</strong></>};
-  if (cat === 'LT' || cat === 'TL') {
-    return {p1Win: false, p2Win: true, node: <>0.5–<strong>1.5</strong></>};
+  if (outcome === 'L') {
+    return {p1Win: false, p2Win: true, node: <>{s1}–<strong>{s2}</strong></>};
   }
-  return {p1Win: false, p2Win: false, node: '1–1'};
+  return {p1Win: false, p2Win: false, node: `${s1}–${s2}`};
 }
 
 export function isAbnormalEndReason(reason: string): boolean {
@@ -657,7 +700,7 @@ export function formatGamePlayerTelemetryNode(
   const meanMillis = Math.round(p.meanTurnMillis ?? 0);
   const bankSeconds = Math.round(p.bankSeconds ?? 0);
   const ramStr = `${Math.round(p.peakRam ?? 0).toLocaleString('en-US')} MiB`;
-  const hasInit = p.initMillis !== undefined;
+  const hasInit = p.initMillis !== undefined && Math.round(p.initMillis) > 0;
   const hasTp = p.teamPreviewMillis !== undefined;
   const hasCpu = p.cpuCores !== undefined && p.cpuCores > 0;
   const hasGpu = p.gpuPercent !== undefined && Math.round(p.gpuPercent) > 0;

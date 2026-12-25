@@ -779,7 +779,7 @@ describe('Arena live heartbeats & match completion', () => {
       {
         ...baseHeartbeat,
         game: 2,
-        game1Summary: {
+        summaries: [{
           winnerSlot: 'p1',
           turns: 9,
           p1: {
@@ -794,7 +794,7 @@ describe('Arena live heartbeats & match completion', () => {
             ram: 1100,
             team: 'b7b8bb1cbc73',
           },
-        },
+        }],
         p1: {...baseHeartbeat.p1, team: 'b7b8bb1cbc73'},
         p2: {...baseHeartbeat.p2, team: 'P1:16d479804e3d'},
       }
@@ -803,8 +803,8 @@ describe('Arena live heartbeats & match completion', () => {
     const {doc} = await fetchLive();
     expect(doc.live?.p1.team).toBeUndefined();
     expect(doc.live?.p2.team).toBe('P1');
-    expect(doc.live?.game1Summary?.p1?.team).toBe('P1');
-    expect(doc.live?.game1Summary?.p2?.team).toBeUndefined();
+    expect(doc.live?.summaries?.[0]?.p1?.team).toBe('P1');
+    expect(doc.live?.summaries?.[0]?.p2?.team).toBeUndefined();
     expect(JSON.stringify(doc)).not.toContain('b7b8bb1cbc73');
     expect(JSON.stringify(doc)).not.toContain('16d479804e3d');
   });
@@ -907,25 +907,23 @@ describe('Arena live heartbeats & match completion', () => {
             p1VersionId: vZeroId,
             p2VersionId: vFpId,
             seed: `sodium,${mIdx}`,
-            game1Outcome: isLoss ? 'L' : 'W',
-            game2Outcome: isLoss || isSplit ? 'L' : 'W',
             category: isLoss ? 'LL' : isSplit ? 'WL' : 'WW',
-            game1Turns: 28,
-            game2Turns: 31,
-            game1EndReason: 'normal',
-            game2EndReason: mIdx === 5 ? 'timeout' : 'normal',
-            p1Game1PeakRam: 950,
-            p1Game2PeakRam: 950,
-            p2Game1PeakRam: 1120,
-            p2Game2PeakRam: 1120,
-            p1Game1BankSeconds: 145,
-            p1Game2BankSeconds: 140,
-            p2Game1BankSeconds: 138,
-            p2Game2BankSeconds: 120,
-            p1Game1MeanTurnMillis: 310,
-            p1Game2MeanTurnMillis: 310,
-            p2Game1MeanTurnMillis: 420,
-            p2Game2MeanTurnMillis: 420,
+            games: [
+              {
+                outcome: isLoss ? 'L' : 'W',
+                turns: 28,
+                endReason: 'normal',
+                p1: {peakRam: 950, bankSeconds: 145, meanTurnMillis: 310},
+                p2: {peakRam: 1120, bankSeconds: 138, meanTurnMillis: 420},
+              },
+              {
+                outcome: isLoss || isSplit ? 'L' : 'W',
+                turns: 31,
+                endReason: mIdx === 5 ? 'timeout' : 'normal',
+                p1: {peakRam: 950, bankSeconds: 140, meanTurnMillis: 310},
+                p2: {peakRam: 1120, bankSeconds: 120, meanTurnMillis: 420},
+              },
+            ],
             completedAt: fakeNow,
           },
         }
@@ -978,25 +976,23 @@ describe('Arena live heartbeats & match completion', () => {
         p1VersionId: vZeroId,
         p2VersionId: vFpId,
         seed: 'sodium,1',
-        game1Outcome: 'W',
-        game2Outcome: 'L',
         category: 'WL',
-        game1Turns: 28,
-        game2Turns: 31,
-        game1EndReason: 'normal',
-        game2EndReason: 'normal',
-        p1Game1PeakRam: 950,
-        p1Game2PeakRam: 950,
-        p2Game1PeakRam: 1120,
-        p2Game2PeakRam: 1120,
-        p1Game1BankSeconds: 145,
-        p1Game2BankSeconds: 140,
-        p2Game1BankSeconds: 138,
-        p2Game2BankSeconds: 120,
-        p1Game1MeanTurnMillis: 310,
-        p1Game2MeanTurnMillis: 310,
-        p2Game1MeanTurnMillis: 420,
-        p2Game2MeanTurnMillis: 420,
+        games: [
+          {
+            outcome: 'W',
+            turns: 28,
+            endReason: 'normal',
+            p1: {peakRam: 950, bankSeconds: 145, meanTurnMillis: 310},
+            p2: {peakRam: 1120, bankSeconds: 138, meanTurnMillis: 420},
+          },
+          {
+            outcome: 'L',
+            turns: 31,
+            endReason: 'normal',
+            p1: {peakRam: 950, bankSeconds: 140, meanTurnMillis: 310},
+            p2: {peakRam: 1120, bankSeconds: 120, meanTurnMillis: 420},
+          },
+        ],
         completedAt: fakeNow,
       },
     };
@@ -1199,25 +1195,23 @@ describe('Arena SSE streams', () => {
           p1VersionId: vZeroId,
           p2VersionId: vFpId,
           seed: '1,2,3,4',
-          game1Outcome: 'W',
-          game2Outcome: 'W',
           category: 'WW',
-          game1Turns: 20,
-          game2Turns: 24,
-          game1EndReason: 'normal',
-          game2EndReason: 'normal',
-          p1Game1PeakRam: 820,
-          p1Game2PeakRam: 820,
-          p2Game1PeakRam: 960,
-          p2Game2PeakRam: 960,
-          p1Game1BankSeconds: 145,
-          p1Game2BankSeconds: 142,
-          p2Game1BankSeconds: 138,
-          p2Game2BankSeconds: 130,
-          p1Game1MeanTurnMillis: 260,
-          p1Game2MeanTurnMillis: 260,
-          p2Game1MeanTurnMillis: 310,
-          p2Game2MeanTurnMillis: 310,
+          games: [
+            {
+              outcome: 'W',
+              turns: 20,
+              endReason: 'normal',
+              p1: {peakRam: 820, bankSeconds: 145, meanTurnMillis: 260},
+              p2: {peakRam: 960, bankSeconds: 138, meanTurnMillis: 310},
+            },
+            {
+              outcome: 'W',
+              turns: 24,
+              endReason: 'normal',
+              p1: {peakRam: 820, bankSeconds: 142, meanTurnMillis: 260},
+              p2: {peakRam: 960, bankSeconds: 130, meanTurnMillis: 310},
+            },
+          ],
           completedAt: 1_760_000_500,
         },
       });
@@ -1886,7 +1880,8 @@ describe('Arena SSE streams', () => {
       .toBe('/arena/ladders/gen1ou20261109/');
 
     const game = {
-      gameNumber: 1 as const,
+      gameNumber: 1,
+      seed: '1,2,3,4',
       outcome: 'W' as const,
       turns: 20,
       endReason: 'normal',
@@ -1900,8 +1895,10 @@ describe('Arena SSE streams', () => {
       slot: 'rby',
       format: 'gen1ou',
       teamMode: 'harvested',
+      bestOf: 1,
       ladderStatus: 'settling',
       seed: '1,2,3,4',
+      outcome: 'W',
       p1: {
         slug: 'a',
         name: 'A',
@@ -2050,33 +2047,33 @@ describe('Arena binary archive uploads', () => {
         seed: '1,2,3,77',
         p1TeamLabel: 'P1:aabbccddeeff',
         p2TeamLabel: '112233445566',
-        game1Outcome: 'W',
-        game2Outcome: 'L',
         category: 'WL',
-        game1Turns: 8,
-        game2Turns: 10,
-        game1EndReason: 'win',
-        game2EndReason: 'win',
-        p1Game1PeakRam: 900,
-        p1Game2PeakRam: 900,
-        p2Game1PeakRam: 920,
-        p2Game2PeakRam: 920,
-        p1Game1BankSeconds: 140,
-        p1Game2BankSeconds: 138,
-        p2Game1BankSeconds: 135,
-        p2Game2BankSeconds: 130,
-        p1Game1MeanTurnMillis: 210,
-        p1Game2MeanTurnMillis: 210,
-        p2Game1MeanTurnMillis: 220,
-        p2Game2MeanTurnMillis: 220,
+        games: [
+          {
+            outcome: 'W',
+            turns: 8,
+            endReason: 'win',
+            p1: {peakRam: 900, bankSeconds: 140, meanTurnMillis: 210},
+            p2: {peakRam: 920, bankSeconds: 135, meanTurnMillis: 220},
+          },
+          {
+            outcome: 'L',
+            turns: 10,
+            endReason: 'win',
+            p1: {peakRam: 900, bankSeconds: 138, meanTurnMillis: 210},
+            p2: {peakRam: 920, bankSeconds: 130, meanTurnMillis: 220},
+          },
+        ],
         completedAt: 1_700_000_750,
       },
-      game1Log: JSON.stringify({
-        log: ['|player|p1|Foul Play|1', '|player|p2|0 ERROR|2', '|win|Foul Play'],
-      }),
-      game2Log: JSON.stringify({
-        log: ['|player|p1|0 ERROR|1', '|player|p2|Foul Play|2', '|win|0 ERROR'],
-      }),
+      logs: [
+        JSON.stringify({
+          log: ['|player|p1|Foul Play|1', '|player|p2|0 ERROR|2', '|win|Foul Play'],
+        }),
+        JSON.stringify({
+          log: ['|player|p1|0 ERROR|1', '|player|p2|Foul Play|2', '|win|0 ERROR'],
+        }),
+      ],
     });
 
     const pubDir = path.join(tmpDir, 'arena', 'ladders', 'gen9championsvgc2026regmc');
@@ -2219,29 +2216,29 @@ describe('Arena binary archive uploads', () => {
         p1VersionId: vFp.id,
         p2VersionId: vZero.id,
         seed: '1,2,3,88',
-        game1Outcome: 'W',
-        game2Outcome: 'L',
         category: 'WL',
-        game1Turns: 8,
-        game2Turns: 9,
-        game1EndReason: 'win',
-        game2EndReason: 'win',
-        p1Game1PeakRam: 200,
-        p1Game2PeakRam: 200,
-        p2Game1PeakRam: 200,
-        p2Game2PeakRam: 200,
-        p1Game1BankSeconds: 140,
-        p1Game2BankSeconds: 140,
-        p2Game1BankSeconds: 140,
-        p2Game2BankSeconds: 140,
-        p1Game1MeanTurnMillis: 100,
-        p1Game2MeanTurnMillis: 100,
-        p2Game1MeanTurnMillis: 100,
-        p2Game2MeanTurnMillis: 100,
+        games: [
+          {
+            outcome: 'W',
+            turns: 8,
+            endReason: 'win',
+            p1: {peakRam: 200, bankSeconds: 140, meanTurnMillis: 100},
+            p2: {peakRam: 200, bankSeconds: 140, meanTurnMillis: 100},
+          },
+          {
+            outcome: 'L',
+            turns: 9,
+            endReason: 'win',
+            p1: {peakRam: 200, bankSeconds: 140, meanTurnMillis: 100},
+            p2: {peakRam: 200, bankSeconds: 140, meanTurnMillis: 100},
+          },
+        ],
         completedAt: 1_700_000_740,
       },
-      game1Log: JSON.stringify({log: ['|win|Foul Play']}),
-      game2Log: JSON.stringify({log: ['|win|0 ERROR']}),
+      logs: [
+        JSON.stringify({log: ['|win|Foul Play']}),
+        JSON.stringify({log: ['|win|0 ERROR']}),
+      ],
     });
 
     const before = await client.getPlayableLadders();
@@ -2394,33 +2391,33 @@ describe('Arena binary archive uploads', () => {
         p1VersionId: vFp.id,
         p2VersionId: vZero.id,
         seed: '1,2,3,42',
-        game1Outcome: 'W',
-        game2Outcome: 'L',
         category: 'WL',
-        game1Turns: 18,
-        game2Turns: 21,
-        game1EndReason: 'win',
-        game2EndReason: 'win',
-        p1Game1PeakRam: 800,
-        p1Game2PeakRam: 800,
-        p2Game1PeakRam: 820,
-        p2Game2PeakRam: 820,
-        p1Game1BankSeconds: 130,
-        p1Game2BankSeconds: 128,
-        p2Game1BankSeconds: 125,
-        p2Game2BankSeconds: 120,
-        p1Game1MeanTurnMillis: 240,
-        p1Game2MeanTurnMillis: 240,
-        p2Game1MeanTurnMillis: 250,
-        p2Game2MeanTurnMillis: 250,
+        games: [
+          {
+            outcome: 'W',
+            turns: 18,
+            endReason: 'win',
+            p1: {peakRam: 800, bankSeconds: 130, meanTurnMillis: 240},
+            p2: {peakRam: 820, bankSeconds: 125, meanTurnMillis: 250},
+          },
+          {
+            outcome: 'L',
+            turns: 21,
+            endReason: 'win',
+            p1: {peakRam: 800, bankSeconds: 128, meanTurnMillis: 240},
+            p2: {peakRam: 820, bankSeconds: 120, meanTurnMillis: 250},
+          },
+        ],
         completedAt: 1_700_000_950,
       },
-      game1Log: JSON.stringify({
-        log: ['|player|p1|Foul Play|1', '|player|p2|0 ERROR|2', '|win|Foul Play'],
-      }),
-      game2Log: JSON.stringify({
-        log: ['|player|p1|0 ERROR|1', '|player|p2|Foul Play|2', '|win|0 ERROR'],
-      }),
+      logs: [
+        JSON.stringify({
+          log: ['|player|p1|Foul Play|1', '|player|p2|0 ERROR|2', '|win|Foul Play'],
+        }),
+        JSON.stringify({
+          log: ['|player|p1|0 ERROR|1', '|player|p2|Foul Play|2', '|win|0 ERROR'],
+        }),
+      ],
     });
 
     const doc = ctrl.getLiveDocument(1_700_000_960);
@@ -2476,25 +2473,23 @@ describe('GET /api/battles.json pagination', () => {
           p1VersionId: vFp.id,
           p2VersionId: vZero.id,
           seed: `1,2,3,${i}`,
-          game1Outcome: 'W',
-          game2Outcome: 'L',
           category: 'WL',
-          game1Turns: 20 + i,
-          game2Turns: 22 + i,
-          game1EndReason: 'normal',
-          game2EndReason: 'normal',
-          p1Game1PeakRam: 900,
-          p1Game2PeakRam: 900,
-          p2Game1PeakRam: 950,
-          p2Game2PeakRam: 950,
-          p1Game1BankSeconds: 140,
-          p1Game2BankSeconds: 138,
-          p2Game1BankSeconds: 136,
-          p2Game2BankSeconds: 132,
-          p1Game1MeanTurnMillis: 300,
-          p1Game2MeanTurnMillis: 300,
-          p2Game1MeanTurnMillis: 320,
-          p2Game2MeanTurnMillis: 320,
+          games: [
+            {
+              outcome: 'W',
+              turns: 20 + i,
+              endReason: 'normal',
+              p1: {peakRam: 900, bankSeconds: 140, meanTurnMillis: 300},
+              p2: {peakRam: 950, bankSeconds: 136, meanTurnMillis: 320},
+            },
+            {
+              outcome: 'L',
+              turns: 22 + i,
+              endReason: 'normal',
+              p1: {peakRam: 900, bankSeconds: 138, meanTurnMillis: 300},
+              p2: {peakRam: 950, bankSeconds: 132, meanTurnMillis: 320},
+            },
+          ],
           completedAt: 1_700_000_100 + i * 10,
         },
       });
@@ -2598,25 +2593,23 @@ describe('GET /api/battles.json pagination', () => {
           p1VersionId,
           p2VersionId,
           seed: `1,2,3,${ts}`,
-          game1Outcome: 'W',
-          game2Outcome: 'L',
           category: 'WL',
-          game1Turns: 20,
-          game2Turns: 22,
-          game1EndReason: 'normal',
-          game2EndReason: 'normal',
-          p1Game1PeakRam: 900,
-          p1Game2PeakRam: 900,
-          p2Game1PeakRam: 900,
-          p2Game2PeakRam: 900,
-          p1Game1BankSeconds: 140,
-          p1Game2BankSeconds: 140,
-          p2Game1BankSeconds: 140,
-          p2Game2BankSeconds: 140,
-          p1Game1MeanTurnMillis: 250,
-          p1Game2MeanTurnMillis: 250,
-          p2Game1MeanTurnMillis: 250,
-          p2Game2MeanTurnMillis: 250,
+          games: [
+            {
+              outcome: 'W',
+              turns: 20,
+              endReason: 'normal',
+              p1: {peakRam: 900, bankSeconds: 140, meanTurnMillis: 250},
+              p2: {peakRam: 900, bankSeconds: 140, meanTurnMillis: 250},
+            },
+            {
+              outcome: 'L',
+              turns: 22,
+              endReason: 'normal',
+              p1: {peakRam: 900, bankSeconds: 140, meanTurnMillis: 250},
+              p2: {peakRam: 900, bankSeconds: 140, meanTurnMillis: 250},
+            },
+          ],
           completedAt: ts,
         },
       });
@@ -2691,25 +2684,23 @@ describe('GET /api/battles.json pagination', () => {
         p1VersionId: vFp.id,
         p2VersionId: vZero.id,
         seed: '9,9,9,9',
-        game1Outcome: 'W',
-        game2Outcome: 'W',
         category: 'WW',
-        game1Turns: 18,
-        game2Turns: 19,
-        game1EndReason: 'normal',
-        game2EndReason: 'normal',
-        p1Game1PeakRam: 900,
-        p1Game2PeakRam: 900,
-        p2Game1PeakRam: 950,
-        p2Game2PeakRam: 950,
-        p1Game1BankSeconds: 140,
-        p1Game2BankSeconds: 140,
-        p2Game1BankSeconds: 140,
-        p2Game2BankSeconds: 140,
-        p1Game1MeanTurnMillis: 250,
-        p1Game2MeanTurnMillis: 250,
-        p2Game1MeanTurnMillis: 250,
-        p2Game2MeanTurnMillis: 250,
+        games: [
+          {
+            outcome: 'W',
+            turns: 18,
+            endReason: 'normal',
+            p1: {peakRam: 900, bankSeconds: 140, meanTurnMillis: 250},
+            p2: {peakRam: 950, bankSeconds: 140, meanTurnMillis: 250},
+          },
+          {
+            outcome: 'W',
+            turns: 19,
+            endReason: 'normal',
+            p1: {peakRam: 900, bankSeconds: 140, meanTurnMillis: 250},
+            p2: {peakRam: 950, bankSeconds: 140, meanTurnMillis: 250},
+          },
+        ],
         completedAt: 1_700_000_200,
       },
     });
@@ -3312,25 +3303,23 @@ describe('createServerApp production HTTP hardening', () => {
             p1VersionId: v1.id,
             p2VersionId: v2.id,
             seed: 'sodium,1',
-            game1Outcome: 'W',
-            game2Outcome: 'W',
             category: 'WW',
-            game1Turns: 10,
-            game2Turns: 10,
-            game1EndReason: 'win',
-            game2EndReason: 'win',
-            p1Game1PeakRam: 256,
-            p1Game2PeakRam: 256,
-            p2Game1PeakRam: 256,
-            p2Game2PeakRam: 256,
-            p1Game1BankSeconds: 120,
-            p1Game2BankSeconds: 120,
-            p2Game1BankSeconds: 120,
-            p2Game2BankSeconds: 120,
-            p1Game1MeanTurnMillis: 100,
-            p1Game2MeanTurnMillis: 100,
-            p2Game1MeanTurnMillis: 100,
-            p2Game2MeanTurnMillis: 100,
+            games: [
+              {
+                outcome: 'W',
+                turns: 10,
+                endReason: 'win',
+                p1: {peakRam: 256, bankSeconds: 120, meanTurnMillis: 100},
+                p2: {peakRam: 256, bankSeconds: 120, meanTurnMillis: 100},
+              },
+              {
+                outcome: 'W',
+                turns: 10,
+                endReason: 'win',
+                p1: {peakRam: 256, bankSeconds: 120, meanTurnMillis: 100},
+                p2: {peakRam: 256, bankSeconds: 120, meanTurnMillis: 100},
+              },
+            ],
             completedAt: 1_760_000_100,
           },
         }
@@ -3597,7 +3586,7 @@ describe('createServerApp production HTTP hardening', () => {
         turnStartedAt: 1_760_000_200,
         turnBudgetSeconds: 140,
         incrementSeconds: 25,
-        game1Summary: {
+        summaries: [{
           winnerSlot: 'p1',
           turns: 9,
           endReason: 'win',
@@ -3621,7 +3610,7 @@ describe('createServerApp production HTTP hardening', () => {
               ],
             },
           },
-        },
+        }],
         // Game 2 swaps seats: Showdown p1 is Foul Play (Match P2), p2 is 0 ERROR (Match P1)
         viewer: {
           p1: {
@@ -3669,7 +3658,7 @@ describe('createServerApp production HTTP hardening', () => {
       expect(serialized).not.toContain('Incineroar');
       expect(serialized).not.toContain('Flutter Mane');
       expect(serialized).not.toContain('Calyrex');
-      expect((doc.live?.game1Summary as Record<string, unknown> | undefined)?.viewer)
+      expect((doc.live?.summaries?.[0] as Record<string, unknown> | undefined)?.viewer)
         .toBeUndefined();
 
       // Match P1 (0 ERROR) was Showdown p2 in Game 2 (`196/200` -> 98% green)
@@ -3679,13 +3668,13 @@ describe('createServerApp production HTTP hardening', () => {
       expect(doc.live?.p2.pokemon?.[0]).toEqual({percent: 20, color: 'red'});
       expect(doc.live?.p2.pokemon).toHaveLength(4);
       // Game 1 summary retains Game 1 stats and sanitized final HP orbs
-      expect(doc.live?.game1Summary?.p1?.pokemon).toEqual([
+      expect(doc.live?.summaries?.[0]?.p1?.pokemon).toEqual([
         {percent: 100, color: 'green'},
         {percent: 98, color: 'green'},
         {percent: 100, color: 'green'},
         {percent: 100, color: 'green'},
       ]);
-      expect(doc.live?.game1Summary?.p2?.pokemon?.[0]).toEqual({percent: 0, color: 'fainted'});
+      expect(doc.live?.summaries?.[0]?.p2?.pokemon?.[0]).toEqual({percent: 0, color: 'fainted'});
     } finally {
       ctrl.close();
       await srv.close();
@@ -3767,37 +3756,39 @@ describe('createServerApp production HTTP hardening', () => {
               p1VersionId: v1.id,
               p2VersionId: v2.id,
               seed: '7,8,9,10',
-              game1Outcome: 'W',
-              game2Outcome: 'L',
               category: 'WL',
-              game1Turns: 11,
-              game2Turns: 12,
-              game1EndReason: 'win',
-              game2EndReason: 'win',
-              p1Game1PeakRam: 900,
-              p1Game2PeakRam: 920,
-              p2Game1PeakRam: 880,
-              p2Game2PeakRam: 870,
-              p1Game1BankSeconds: 390,
-              p1Game2BankSeconds: 380,
-              p2Game1BankSeconds: 375,
-              p2Game2BankSeconds: 385,
-              p1Game1MeanTurnMillis: 240,
-              p1Game2MeanTurnMillis: 260,
-              p2Game1MeanTurnMillis: 280,
-              p2Game2MeanTurnMillis: 250,
-              // Raw sim party entries should be sanitized to `{percent, color}` with alive first
-              p1Game1Pokemon: [
-                {ident: 'p1: Incineroar', condition: '0 fnt', active: true},
-                {ident: 'p1: Flutter Mane', condition: '101/201', active: false},
-                {ident: 'p1: Rillaboom', condition: '200/200', active: false},
-                {ident: 'p1: Urshifu', condition: '0 fnt', active: false},
-              ],
-              p2Game1Pokemon: [
-                {percent: 0, color: 'fainted'},
-                {percent: 0, color: 'fainted'},
-                {percent: 0, color: 'fainted'},
-                {percent: 0, color: 'fainted'},
+              games: [
+                {
+                  outcome: 'W',
+                  turns: 11,
+                  endReason: 'win',
+                  p1: {
+                    peakRam: 900, bankSeconds: 390, meanTurnMillis: 240,
+                    // Raw sim party entries should be sanitized to `{percent, color}`, alive first
+                    pokemon: [
+                      {ident: 'p1: Incineroar', condition: '0 fnt', active: true},
+                      {ident: 'p1: Flutter Mane', condition: '101/201', active: false},
+                      {ident: 'p1: Rillaboom', condition: '200/200', active: false},
+                      {ident: 'p1: Urshifu', condition: '0 fnt', active: false},
+                    ],
+                  },
+                  p2: {
+                    peakRam: 880, bankSeconds: 375, meanTurnMillis: 280,
+                    pokemon: [
+                      {percent: 0, color: 'fainted'},
+                      {percent: 0, color: 'fainted'},
+                      {percent: 0, color: 'fainted'},
+                      {percent: 0, color: 'fainted'},
+                    ],
+                  },
+                },
+                {
+                  outcome: 'L',
+                  turns: 12,
+                  endReason: 'win',
+                  p1: {peakRam: 920, bankSeconds: 380, meanTurnMillis: 260},
+                  p2: {peakRam: 870, bankSeconds: 385, meanTurnMillis: 250},
+                },
               ],
               completedAt: 1_760_000_250,
             },
@@ -4088,7 +4079,7 @@ describe('createServerApp production HTTP hardening', () => {
       turnBudgetSeconds: 150,
       incrementSeconds: 10,
       leakedTopField: 'secret',
-      game1Summary: {
+      summaries: [{
         winnerSlot: 'p1' as const,
         turns: 22,
         leakedG1Field: 'secret',
@@ -4111,7 +4102,7 @@ describe('createServerApp production HTTP hardening', () => {
           cpuCores: 0.7,
           gpuPercent: 0,
         },
-      },
+      }],
       p1: {
         slug: '0-error',
         name: '0 ERROR',
@@ -4148,21 +4139,21 @@ describe('createServerApp production HTTP hardening', () => {
     expect((first as unknown as Record<string, unknown>).leakedTopField).toBeUndefined();
     expect((first.p1 as unknown as Record<string, unknown>).leakedSlotField).toBeUndefined();
     expect(
-      (first.game1Summary as unknown as Record<string, unknown>).leakedG1Field
+      (first.summaries?.[0] as unknown as Record<string, unknown>).leakedG1Field
     ).toBeUndefined();
     expect(
-      (first.game1Summary?.p1 as unknown as Record<string, unknown>).leakedSideField
+      (first.summaries?.[0]?.p1 as unknown as Record<string, unknown>).leakedSideField
     ).toBeUndefined();
     expect(first.p1.initMillis).not.toBe(1234);
     expect(first.p1.teamPreviewMillis).not.toBe(2345);
-    expect(first.game1Summary?.p1?.initMillis).not.toBe(1234);
-    expect(first.game1Summary?.p1?.teamPreviewMillis).not.toBe(2345);
-    expect(first.game1Summary?.p1?.meanTurnMillis).not.toBe(456);
-    expect(first.game1Summary!.p1!.ram % 16).toBe(0);
-    expect(first.game1Summary?.p1?.cpuCores).toBe(2.5);
-    expect(first.game1Summary!.p1!.gpuPercent! % 5).toBe(0);
+    expect(first.summaries?.[0]?.p1?.initMillis).not.toBe(1234);
+    expect(first.summaries?.[0]?.p1?.teamPreviewMillis).not.toBe(2345);
+    expect(first.summaries?.[0]?.p1?.meanTurnMillis).not.toBe(456);
+    expect(first.summaries![0].p1!.ram % 16).toBe(0);
+    expect(first.summaries?.[0]?.p1?.cpuCores).toBe(2.5);
+    expect(first.summaries![0].p1!.gpuPercent! % 5).toBe(0);
 
-    // Turn advances while p2's raw values remain unchanged: p2 and game1Summary must not resample.
+    // Turn advances while p2's raw values remain unchanged: p2 and summary must not resample.
     const second = arena.sanitizeLiveMatch(
       {...rawInput, heartbeatSeq: 2, turn: 4, activeSlot: 'p1'},
       false,
@@ -4173,7 +4164,7 @@ describe('createServerApp production HTTP hardening', () => {
     expect(second.p2.lastTurnMillis).toBe(first.p2.lastTurnMillis);
     expect(second.p2.meanTurnMillis).toBe(first.p2.meanTurnMillis);
     expect(second.p2.gpuPercent).toBe(first.p2.gpuPercent);
-    expect(second.game1Summary).toEqual(first.game1Summary);
+    expect(second.summaries).toEqual(first.summaries);
   });
 
   test('preserves timeout boundaries in jitterLiveTurnMillis', () => {
@@ -4635,27 +4626,25 @@ describe('createServerApp production HTTP hardening', () => {
           p1VersionId: v1.id,
           p2VersionId: v2.id,
           seed: '1,2,3,4',
-          game1Outcome: 'W',
-          game2Outcome: 'L',
           category: 'WL',
-          game1Turns: 2,
-          game2Turns: 3,
-          game1EndReason: 'win',
-          game2EndReason: 'win',
-          p1Game1PeakRam: 600,
-          p1Game2PeakRam: 600,
-          p2Game1PeakRam: 600,
-          p2Game2PeakRam: 600,
-          p1Game1BankSeconds: 140,
-          p1Game2BankSeconds: 135,
-          p2Game1BankSeconds: 138,
-          p2Game2BankSeconds: 132,
-          p1Game1MeanTurnMillis: 120,
-          p1Game2MeanTurnMillis: 120,
-          p2Game1MeanTurnMillis: 120,
-          p2Game2MeanTurnMillis: 120,
-          game1WinHistory: rawG1History,
-          game2WinHistory: [...rawG2History, {turn: 3, p1: 0.114, p2: 0.892}],
+          games: [
+            {
+              outcome: 'W',
+              turns: 2,
+              endReason: 'win',
+              winHistory: rawG1History,
+              p1: {peakRam: 600, bankSeconds: 140, meanTurnMillis: 120},
+              p2: {peakRam: 600, bankSeconds: 138, meanTurnMillis: 120},
+            },
+            {
+              outcome: 'L',
+              turns: 3,
+              endReason: 'win',
+              winHistory: [...rawG2History, {turn: 3, p1: 0.114, p2: 0.892}],
+              p1: {peakRam: 600, bankSeconds: 135, meanTurnMillis: 120},
+              p2: {peakRam: 600, bankSeconds: 132, meanTurnMillis: 120},
+            },
+          ],
           completedAt: 1_760_000_830,
         },
       });
@@ -4739,27 +4728,25 @@ describe('createServerApp production HTTP hardening', () => {
           p1VersionId: v1.id,
           p2VersionId: v2.id,
           seed: '5,6,7,8',
-          game1Outcome: 'W',
-          game2Outcome: 'W',
           category: 'WW',
-          game1Turns: 2,
-          game2Turns: 2,
-          game1EndReason: 'win',
-          game2EndReason: 'win',
-          p1Game1PeakRam: 600,
-          p1Game2PeakRam: 600,
-          p2Game1PeakRam: 600,
-          p2Game2PeakRam: 600,
-          p1Game1BankSeconds: 140,
-          p1Game2BankSeconds: 135,
-          p2Game1BankSeconds: 138,
-          p2Game2BankSeconds: 132,
-          p1Game1MeanTurnMillis: 120,
-          p1Game2MeanTurnMillis: 120,
-          p2Game1MeanTurnMillis: 120,
-          p2Game2MeanTurnMillis: 120,
-          game1WinHistory: rawG1History,
-          game2WinHistory: rawG2History,
+          games: [
+            {
+              outcome: 'W',
+              turns: 2,
+              endReason: 'win',
+              winHistory: rawG1History,
+              p1: {peakRam: 600, bankSeconds: 140, meanTurnMillis: 120},
+              p2: {peakRam: 600, bankSeconds: 138, meanTurnMillis: 120},
+            },
+            {
+              outcome: 'W',
+              turns: 2,
+              endReason: 'win',
+              winHistory: rawG2History,
+              p1: {peakRam: 600, bankSeconds: 135, meanTurnMillis: 120},
+              p2: {peakRam: 600, bankSeconds: 132, meanTurnMillis: 120},
+            },
+          ],
           completedAt: 1_760_000_840,
         },
       });
@@ -5129,25 +5116,23 @@ describe('createServerApp production HTTP hardening', () => {
         seed: '1,2,3,4',
         p1TeamLabel: `P1:${hashTeam('vgc-team-1-1')}`,
         p2TeamLabel: hashTeam('vgc-team-3-2'),
-        game1Outcome: 'W',
-        game2Outcome: 'L',
         category: 'WL',
-        game1Turns: 10,
-        game2Turns: 10,
-        game1EndReason: 'win',
-        game2EndReason: 'win',
-        p1Game1PeakRam: 100,
-        p1Game2PeakRam: 100,
-        p2Game1PeakRam: 100,
-        p2Game2PeakRam: 100,
-        p1Game1BankSeconds: 100,
-        p1Game2BankSeconds: 100,
-        p2Game1BankSeconds: 100,
-        p2Game2BankSeconds: 100,
-        p1Game1MeanTurnMillis: 50,
-        p1Game2MeanTurnMillis: 50,
-        p2Game1MeanTurnMillis: 50,
-        p2Game2MeanTurnMillis: 50,
+        games: [
+          {
+            outcome: 'W',
+            turns: 10,
+            endReason: 'win',
+            p1: {peakRam: 100, bankSeconds: 100, meanTurnMillis: 50},
+            p2: {peakRam: 100, bankSeconds: 100, meanTurnMillis: 50},
+          },
+          {
+            outcome: 'L',
+            turns: 10,
+            endReason: 'win',
+            p1: {peakRam: 100, bankSeconds: 100, meanTurnMillis: 50},
+            p2: {peakRam: 100, bankSeconds: 100, meanTurnMillis: 50},
+          },
+        ],
         completedAt: now + 60,
       },
     });
@@ -6211,5 +6196,180 @@ describe('SseChannel', () => {
     channel.broadcast('status', {ok: true});
     expect(channel.size).toBe(0);
     expect(emptied).toBe(1);
+  });
+});
+
+describe('byot Bo3 ladder privacy and deferred promotion', () => {
+  const BYOT_LADDER_YAML = `
+- name: VGC
+  format: gen9championsvgc2026regmdbo3
+  version: '0.11.0'
+  id: gen9championsvgc2026regmdbo3
+  team: byot
+  status: active
+`;
+
+  test('keeps active byot ladder heartbeats, summaries, and logs private', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-agent-priv-'));
+    const db = new Database(':memory:', {now: 1_760_000_000});
+    try {
+      db.syncLaddersFromYaml(BYOT_LADDER_YAML, 1_760_000_000);
+      syncQualifiedProjects(db, tmpDir, 1_760_000_000);
+      const a1 = db.getAgentBySlug('0-error')!;
+      const a2 = db.getAgentBySlug('foul-play')!;
+      const lid = 'gen9championsvgc2026regmdbo3';
+      const v1 = db.createSubmission({
+        agentId: a1.id, version: '1.0.0', package: 'bundle',
+        url: 'https://github.com/pkmn/zero.tar.zst', sha256: 'a'.repeat(64),
+        ladderIds: [lid], now: 1_760_000_010,
+      });
+      const v2 = db.createSubmission({
+        agentId: a2.id, version: '1.0.0', package: 'bundle',
+        url: 'https://github.com/pkmn/fp.tar.zst', sha256: 'b'.repeat(64),
+        ladderIds: [lid], now: 1_760_000_010,
+      });
+      db.applySubmissionStatus({versionId: v1.id, smokeStatus: 'passed', now: 1_760_000_020});
+      db.applySubmissionStatus({versionId: v2.id, smokeStatus: 'passed', now: 1_760_000_020});
+
+      const app = polka();
+      const ctrl = arena.register(app, {
+        db,
+        arenaSecret: ARENA_SECRET,
+        publicDir: tmpDir,
+        liveBroadcastDelayMaxMillis: 0,
+        now: () => 1_760_000_500,
+      });
+      const srv = await startTestServer(app);
+      try {
+        const client = new arena.Client({serverUrl: srv.baseUrl, arenaSecret: ARENA_SECRET});
+        const g1Summary: arena.LiveGameSummary = {
+          winnerSlot: 'p1',
+          turns: 8,
+          endReason: 'win',
+          p1: {bankSeconds: 130, initMillis: 812, meanTurnMillis: 247, ram: 777},
+          p2: {bankSeconds: 120, initMillis: 643, meanTurnMillis: 318, ram: 889},
+        };
+        const baseSlot = (slug: string, name: string) => ({
+          slug, name, version: '1.0.0', bankSeconds: 120, lastTurnMillis: 241,
+          meanTurnMillis: 255, ram: 803,
+        });
+        await client.sendHeartbeat({
+          heartbeatSeq: 1,
+          matchId: 'vgc-bo3-priv-1',
+          ladderId: lid,
+          format: lid,
+          game: 2,
+          bestOf: 3,
+          swapped: false,
+          turn: 3,
+          activeSlot: 'p1',
+          turnStartedAt: 1_760_000_495,
+          turnBudgetSeconds: 55,
+          incrementSeconds: 0,
+          summaries: [g1Summary],
+          viewer: {lines: ['|player|p1|0 ERROR|1', '|turn|3']},
+          p1: baseSlot('0-error', '0 ERROR'),
+          p2: baseSlot('foul-play', 'Foul Play'),
+        });
+        const g2Doc = ctrl.getLiveDocument(1_760_000_500);
+        expect(g2Doc.live?.viewer).toBeUndefined();
+        expect(g2Doc.live?.coarseTelemetry).toBe(true);
+        const frozenG1 = g2Doc.live?.summaries?.[0];
+        expect(frozenG1).toBeDefined();
+
+        // Advance to Game 3: Game 1 summary must remain bit-for-bit identical (no resampling).
+        await client.sendHeartbeat({
+          heartbeatSeq: 2,
+          matchId: 'vgc-bo3-priv-1',
+          ladderId: lid,
+          format: lid,
+          game: 3,
+          bestOf: 3,
+          swapped: false,
+          turn: 1,
+          activeSlot: 'p2',
+          turnStartedAt: 1_760_000_500,
+          turnBudgetSeconds: 55,
+          incrementSeconds: 0,
+          summaries: [g1Summary, {...g1Summary, winnerSlot: 'p2', turns: 9}],
+          p1: baseSlot('0-error', '0 ERROR'),
+          p2: baseSlot('foul-play', 'Foul Play'),
+        });
+        const g3Doc = ctrl.getLiveDocument(1_760_000_501);
+        expect(g3Doc.live?.summaries).toHaveLength(2);
+        expect(g3Doc.live?.summaries?.[0]).toEqual(frozenG1);
+
+        // Completing match while active writes a/b/c logs under `.private/` and rejects archive.
+        await client.completeMatch({
+          match: {
+            id: 'vgc-bo3-priv-1',
+            ladderId: lid,
+            p1VersionId: v1.id,
+            p2VersionId: v2.id,
+            seed: '1,2,3,4',
+            outcome: 'W',
+            category: 'WLW',
+            games: [
+              {gameNumber: 1, seed: '1,2,3,4', outcome: 'W', turns: 8, endReason: 'win',
+                p1: {peakRam: 800, bankSeconds: 130, meanTurnMillis: 240},
+                p2: {peakRam: 850, bankSeconds: 120, meanTurnMillis: 300}},
+              {gameNumber: 2, seed: '5,6,7,8', outcome: 'L', turns: 9, endReason: 'win',
+                p1: {peakRam: 800, bankSeconds: 125, meanTurnMillis: 250},
+                p2: {peakRam: 850, bankSeconds: 118, meanTurnMillis: 310}},
+              {gameNumber: 3, seed: '9,10,11,12', outcome: 'W', turns: 7, endReason: 'win',
+                p1: {peakRam: 800, bankSeconds: 122, meanTurnMillis: 245},
+                p2: {peakRam: 850, bankSeconds: 115, meanTurnMillis: 305}},
+            ],
+            completedAt: 1_760_000_510,
+          },
+          logs: [
+            JSON.stringify({log: ['|win|0 ERROR']}),
+            JSON.stringify({log: ['|win|Foul Play']}),
+            JSON.stringify({log: ['|win|0 ERROR']}),
+          ],
+        });
+        const privDir = path.join(tmpDir, 'arena', 'ladders', '.private', lid);
+        expect(fs.existsSync(path.join(privDir, 'vgc-bo3-priv-1a.log.json'))).toBe(true);
+        expect(fs.existsSync(path.join(privDir, 'vgc-bo3-priv-1b.log.json'))).toBe(true);
+        expect(fs.existsSync(path.join(privDir, 'vgc-bo3-priv-1c.log.json'))).toBe(true);
+        expect(ctrl.getLiveDocument(1_760_000_520).recentMatches[0].games[0].logHref)
+          .toBeUndefined();
+
+        const bytes = Buffer.from('mock-agent-bo3-archive', 'utf8');
+        const sha = crypto.createHash('sha256').update(bytes).digest('hex');
+        const activePut = await fetch(`${srv.baseUrl}/api/arena/ladders/${lid}/archive`, {
+          method: 'PUT',
+          headers: {authorization: `Bearer ${ARENA_SECRET}`, 'x-content-sha256': sha},
+          body: bytes,
+        });
+        expect(activePut.status).toBe(409);
+
+        // Transition to settling: logs promote to public, unpublishedPoolsLadders lists it,
+        // archive upload succeeds with no teamsHref.
+        db.setLadderStatus(lid, 'settling', 1_760_000_600);
+        expect((await client.getPlayableLadders()).unpublishedPoolsLadders).toEqual([lid]);
+        const settlingDoc = ctrl.getLiveDocument(1_760_000_610);
+        expect(settlingDoc.recentMatches[0].games.map(g => g.logHref)).toEqual([
+          `/arena/ladders/${lid}/vgc-bo3-priv-1a.log.json`,
+          `/arena/ladders/${lid}/vgc-bo3-priv-1b.log.json`,
+          `/arena/ladders/${lid}/vgc-bo3-priv-1c.log.json`,
+        ]);
+        expect(fs.existsSync(privDir)).toBe(false);
+
+        const settlingPut = await fetch(`${srv.baseUrl}/api/arena/ladders/${lid}/archive`, {
+          method: 'PUT',
+          headers: {authorization: `Bearer ${ARENA_SECRET}`, 'x-content-sha256': sha},
+          body: bytes,
+        });
+        expect(settlingPut.status).toBe(200);
+        expect((await client.getPlayableLadders()).unpublishedPoolsLadders).toEqual([]);
+      } finally {
+        ctrl.close();
+        await srv.close();
+      }
+    } finally {
+      db.close();
+      fs.rmSync(tmpDir, {recursive: true, force: true});
+    }
   });
 });

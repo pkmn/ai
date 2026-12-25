@@ -18,7 +18,7 @@ import {
   enrichMatchViews,
   enrichTournamentGame,
   listTournamentLogFiles,
-  promotePoolsLogs,
+  promotePrivateLadderLogs,
   resolveLadderArchive,
   resolveTournamentTeamPool,
   safeSecretEquals,
@@ -43,6 +43,7 @@ import {
   LiveBroadcast,
   LiveDiagnostic,
   LiveDocument,
+  LiveGameSummary,
   LiveMatch,
   LiveMatchInput,
   LiveSmokeTest,
@@ -60,8 +61,9 @@ import {
   TournamentBroadcastPayload,
   TournamentGameCompletePayload,
   WATCHDOG_TIMEOUT_MILLIS,
+  gameLogSuffix,
+  isDeferredPublicLadder,
   isLadderPublic,
-  isPoolsLadderPublic,
   turnIncrementSeconds,
 } from './arena/types';
 import * as httpUtil from './http';
@@ -123,9 +125,13 @@ export function register(app: polka.Polka, options: Options): Handle {
   const MAX_LIVE_PRIVACY_MATCHES = 16;
   let currentLive: LiveMatch | undefined;
   let latestReceivedLive: LiveMatch | undefined;
-  // Retain per-match Game 1 and Game 2 live privacy states until `match-complete` consumes them so
-  // persisted post-match win% charts match the exact jittered charts spectators saw live.
-  const livePrivacyByMatch = new Map<string, {g1?: LivePrivacyState; g2?: LivePrivacyState}>();
+  // Retain per-match live privacy states across all games of a match until `match-complete`
+  // consumes them so persisted post-match win% charts match the exact jittered charts spectators
+  // saw live and completed-game summaries are never resampled across Game 2 -> Game 3.
+  const livePrivacyByMatch = new Map<
+    string,
+    {games: Map<number, LivePrivacyState>; summariesByIndex: Map<number, LiveGameSummary>}
+  >();
   let liveAuthorsCache: {key: string; authorsByHash: ReadonlyMap<string, string>} | undefined;
   const getMatchAuthorsByHash = (
     matchId: string,
@@ -141,21 +147,20 @@ export function register(app: polka.Polka, options: Options): Handle {
     liveAuthorsCache = {key, authorsByHash};
     return authorsByHash;
   };
-  const getOrCreateLivePrivacyState = (matchId: string, game: 1 | 2): LivePrivacyState => {
+  const getOrCreateLivePrivacyState = (matchId: string, game: number): LivePrivacyState => {
     let entry = livePrivacyByMatch.get(matchId);
     if (!entry) {
       if (livePrivacyByMatch.size >= MAX_LIVE_PRIVACY_MATCHES) {
         const oldest = livePrivacyByMatch.keys().next().value;
         if (oldest !== undefined) livePrivacyByMatch.delete(oldest);
       }
-      entry = {};
+      entry = {games: new Map(), summariesByIndex: new Map()};
       livePrivacyByMatch.set(matchId, entry);
     }
-    const slot = game === 1 ? 'g1' : 'g2';
-    let state = entry[slot];
+    let state = entry.games.get(game);
     if (!state) {
-      state = createLivePrivacyState(matchId, game, random);
-      entry[slot] = state;
+      state = createLivePrivacyState(matchId, game, random, entry.summariesByIndex);
+      entry.games.set(game, state);
     }
     return state;
   };
@@ -973,7 +978,9 @@ export function register(app: polka.Polka, options: Options): Handle {
     try {
       const body = await readJsonBody<MatchCompletePayload>(req, MAX_MATCH_COMPLETE_BODY_BYTES);
       const match = body.match;
-      if (!match?.id || !match.ladderId) {
+      if (
+        !match?.id || !match.ladderId || !Array.isArray(match.games) || match.games.length === 0
+      ) {
         sendJson(res, 400, {error: 'Invalid match payload.'});
         return;
       }
@@ -986,7 +993,7 @@ export function register(app: polka.Polka, options: Options): Handle {
       }
 
       const checkLog = (key: string, val?: string) => {
-        if (val === undefined) return undefined;
+        if (!val) return undefined;
         if (Buffer.byteLength(val, 'utf8') > MAX_TOURNAMENT_LOG_BYTES) {
           console.warn(
             `Skipping oversized ${key} on match "${match.id}" (> 1 MiB) while preserving rating`
@@ -995,65 +1002,65 @@ export function register(app: polka.Polka, options: Options): Handle {
         }
         return val;
       };
-      const rawG1Log = checkLog('game1Log', body.game1Log);
-      const rawG2Log = checkLog('game2Log', body.game2Log);
+      const rawLogs = (body.logs ?? []).map((val, idx) => checkLog(`logs[${idx}]`, val));
 
-      const g1Health = match.p1Game1Pokemon || match.p2Game1Pokemon
-        ? extractBattlePokemonHealth({
-          format: targetLadder?.format,
-          p1Pokemon: match.p1Game1Pokemon,
-          p2Pokemon: match.p2Game1Pokemon,
-          finished: true,
-        })
-        : undefined;
-      const g2Health = match.p1Game2Pokemon || match.p2Game2Pokemon
-        ? extractBattlePokemonHealth({
-          format: targetLadder?.format,
-          p1Pokemon: match.p1Game2Pokemon,
-          p2Pokemon: match.p2Game2Pokemon,
-          finished: true,
-        })
-        : undefined;
       const allowExactWinHistory = isLadderPublic(targetLadder);
       const matchPrivacy = livePrivacyByMatch.get(match.id);
-      const game1WinHistory = allowExactWinHistory
-        ? (match.game1WinHistory?.length ? match.game1WinHistory : undefined)
-        : sanitizeWinHistory(match.game1WinHistory, matchPrivacy?.g1, random);
-      const game2WinHistory = allowExactWinHistory
-        ? (match.game2WinHistory?.length ? match.game2WinHistory : undefined)
-        : sanitizeWinHistory(match.game2WinHistory, matchPrivacy?.g2, random);
+      const sanitizedGames: db.MatchGameInput[] = match.games.map((g, idx) => {
+        const gameNumber = g.gameNumber ?? idx + 1;
+        const health = g.p1.pokemon || g.p2.pokemon
+          ? extractBattlePokemonHealth({
+            format: targetLadder?.format,
+            p1Pokemon: g.p1.pokemon,
+            p2Pokemon: g.p2.pokemon,
+            finished: true,
+          })
+          : undefined;
+        const winHistory = allowExactWinHistory
+          ? (g.winHistory?.length ? g.winHistory : undefined)
+          : sanitizeWinHistory(g.winHistory, matchPrivacy?.games.get(gameNumber), random);
+        return {
+          ...g,
+          p1: {
+            ...g.p1,
+            pokemon: health && health.p1.length > 0 ? health.p1 : undefined,
+          },
+          p2: {
+            ...g.p2,
+            pokemon: health && health.p2.length > 0 ? health.p2 : undefined,
+          },
+          winHistory,
+        };
+      });
       const sanitizedMatch: db.CompletedMatchPayload = {
         ...match,
-        p1Game1Pokemon: g1Health && g1Health.p1.length > 0 ? g1Health.p1 : undefined,
-        p2Game1Pokemon: g1Health && g1Health.p2.length > 0 ? g1Health.p2 : undefined,
-        p1Game2Pokemon: g2Health && g2Health.p1.length > 0 ? g2Health.p1 : undefined,
-        p2Game2Pokemon: g2Health && g2Health.p2.length > 0 ? g2Health.p2 : undefined,
-        game1WinHistory,
-        game2WinHistory,
+        games: sanitizedGames,
       };
 
       const {duplicate} = db.recordCompletedMatch({match: sanitizedMatch});
       livePrivacyByMatch.delete(match.id);
 
       const ladderRow = db.getLadder(match.ladderId);
-      if (
-        (ladderRow?.team === 'random' || ladderRow?.team === 'pools') &&
-        SAFE_ID_RE.test(match.id)
-      ) {
+      const persistLogs =
+        ladderRow?.team === 'random' ||
+        ladderRow?.team === 'pools' ||
+        ladderRow?.team === 'byot';
+      if (persistLogs && SAFE_ID_RE.test(match.id)) {
         const isPublic = isLadderPublic(ladderRow);
-        if (ladderRow.team === 'pools' && isPublic) {
-          promotePoolsLogs(publicDir, ladderRow.id);
+        if (isDeferredPublicLadder(ladderRow)) {
+          promotePrivateLadderLogs(publicDir, ladderRow.id);
         }
         const ladderDir = isPublic
           ? path.join(publicDir, 'arena', 'ladders', ladderRow.id)
           : path.join(publicDir, 'arena', 'ladders', '.private', ladderRow.id);
-        const g1Path = path.join(ladderDir, `${match.id}a.log.json`);
-        const g2Path = path.join(ladderDir, `${match.id}b.log.json`);
-        if (rawG1Log !== undefined && (!duplicate || !fs.existsSync(g1Path))) {
-          util.writeFileAtomic(g1Path, rawG1Log.endsWith('\n') ? rawG1Log : `${rawG1Log}\n`);
-        }
-        if (rawG2Log !== undefined && (!duplicate || !fs.existsSync(g2Path))) {
-          util.writeFileAtomic(g2Path, rawG2Log.endsWith('\n') ? rawG2Log : `${rawG2Log}\n`);
+        for (let i = 0; i < rawLogs.length; i++) {
+          const rawLog = rawLogs[i];
+          if (rawLog === undefined) continue;
+          const gameNumber = sanitizedGames[i]?.gameNumber ?? i + 1;
+          const logPath = path.join(ladderDir, `${match.id}${gameLogSuffix(gameNumber)}.log.json`);
+          if (!duplicate || !fs.existsSync(logPath)) {
+            util.writeFileAtomic(logPath, rawLog.endsWith('\n') ? rawLog : `${rawLog}\n`);
+          }
         }
       }
 
@@ -1533,15 +1540,16 @@ export function register(app: polka.Polka, options: Options): Handle {
       sendJson(res, 404, {error: `Unknown ladder "${rawId}".`});
       return;
     }
-    if (ladder.team !== 'pools' && ladder.team !== 'random') {
+    if (ladder.team !== 'pools' && ladder.team !== 'byot' && ladder.team !== 'random') {
       req.resume();
       sendJson(res, 400, {
         error:
-          'Full battle log archives are only published for random or team-pool (pools) ladders.',
+          'Full battle log archives are only published for random, team-pool (pools), ' +
+          'or self-provided-team (byot) ladders.',
       });
       return;
     }
-    if (ladder.team === 'pools' && !isPoolsLadderPublic(ladder)) {
+    if ((ladder.team === 'pools' || ladder.team === 'byot') && !isDeferredPublicLadder(ladder)) {
       req.resume();
       sendJson(res, 409, {
         error:
@@ -1562,8 +1570,8 @@ export function register(app: polka.Polka, options: Options): Handle {
     const fileName = `${ladder.id}-logs.tar.zst`;
     const destPath = path.join(publicDir, 'arena', 'ladders', ladder.id, fileName);
     try {
-      if (ladder.team === 'pools') {
-        promotePoolsLogs(publicDir, ladder.id);
+      if (isDeferredPublicLadder(ladder)) {
+        promotePrivateLadderLogs(publicDir, ladder.id);
       }
       const {bytes, sha256} = await streamBinaryArchive(req, destPath, expectedSha);
       await Promise.resolve(options.onUpdate?.('archive-published'));
@@ -1641,15 +1649,16 @@ export function register(app: polka.Polka, options: Options): Handle {
     });
 
     const allLadders = db.getLadders();
+    // Covers all deferred-public ladders (`pools` and `byot`) once `settling` or `archived`.
     const unpublishedPoolsLadders = allLadders
       .filter(l => {
-        if (!isPoolsLadderPublic(l)) return false;
-        promotePoolsLogs(publicDir, l.id);
+        if (!isDeferredPublicLadder(l)) return false;
+        promotePrivateLadderLogs(publicDir, l.id);
         return !resolveLadderArchive(publicDir, l);
       })
       .map(l => l.id);
     const archivedPoolsLadders = allLadders
-      .filter(l => l.team === 'pools' && l.status === 'archived')
+      .filter(l => (l.team === 'pools' || l.team === 'byot') && l.status === 'archived')
       .map(l => l.id);
 
     const quarantinedVersionIds = db.getQuarantinedVersionIds();

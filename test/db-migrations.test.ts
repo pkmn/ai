@@ -7,8 +7,10 @@ import {root} from '../static/util';
 import {runPkmnCli} from '../tools/pkmn';
 
 import {
+  PRE_0041_MATCHES_SQL,
   compareDatabaseSchemas,
   restoreLegacyAgentStreakCols,
+  restorePre0041LaddersSchema,
   restorePreWeightSchema,
 } from './schema-helpers';
 
@@ -98,6 +100,7 @@ describe('schema migrations', () => {
       'ladder-entry-events.sql',
       'ladder-teams.sql',
       'ladders.sql',
+      'match-games.sql',
       'matches.sql',
       'pair-aggregates.sql',
       'pool-roster-exposure.sql',
@@ -740,8 +743,11 @@ describe('schema migrations', () => {
       return s.replace(re, '');
     };
     for (const file of fs.readdirSync(database.SCHEMA_DIR)) {
-      if (!file.endsWith('.sql')) continue;
-      let content = fs.readFileSync(path.join(database.SCHEMA_DIR, file), 'utf8');
+      if (!file.endsWith('.sql') || file === 'match-games.sql') continue;
+      let content = file === 'matches.sql'
+        ? PRE_0041_MATCHES_SQL
+        : fs.readFileSync(path.join(database.SCHEMA_DIR, file), 'utf8');
+      if (file === 'ladders.sql') content = restorePre0041LaddersSchema(content);
       if (file === 'agent-ladder-stats.sql') content = restoreLegacyAgentStreakCols(content);
       content = restorePreWeightSchema(file, content, true);
       fs.writeFileSync(path.join(preSchemaDir, file), stripNewCols(content));
@@ -752,7 +758,9 @@ describe('schema migrations', () => {
         file === '0027-backfill-unbeaten-winless-streaks.sql' ||
         file === '0033-drop-agent-ladder-stats-streaks.sql' ||
         file === '0036-matchmaking-weights.sql' ||
-        file === '0037-drop-pinned-ladder.sql'
+        file === '0037-drop-pinned-ladder.sql' ||
+        file === '0041-match-games.sql' ||
+        file === '0042-byot-ladders-and-normalized-matches.sql'
       ) continue;
       fs.copyFileSync(
         path.join(database.MIGRATION_DIR, file),
@@ -913,12 +921,16 @@ describe('per-ladder qualification & migrations', () => {
         file === 'smoke-diagnostics.sql' ||
         file === 'discord-watches.sql' ||
         file === 'eligibility-notifications.sql' ||
+        file === 'match-games.sql' ||
         file === 'pool-roster-exposure.sql' ||
         !file.endsWith('.sql')
       ) {
         continue;
       }
-      let sql = fs.readFileSync(path.join(database.SCHEMA_DIR, file), 'utf8');
+      let sql = file === 'matches.sql'
+        ? PRE_0041_MATCHES_SQL
+        : fs.readFileSync(path.join(database.SCHEMA_DIR, file), 'utf8');
+      if (file === 'ladders.sql') sql = restorePre0041LaddersSchema(sql);
       if (file === 'agents.sql') {
         sql = sql
           .split('\n')
@@ -1143,6 +1155,8 @@ describe('per-ladder qualification & migrations', () => {
         '0038-ladder-entry-events-quarantined.sql',
         '0039-drop-redundant-tournament-index.sql',
         '0040-agents-versioning.sql',
+        '0041-match-games.sql',
+        '0042-byot-ladders-and-normalized-matches.sql',
       ]);
       expect(migratedDb.getRatingSnapshotsForLadder('gen1ou20261109')).toEqual([
         expect.objectContaining({
@@ -2079,29 +2093,27 @@ describe('per-ladder qualification & migrations', () => {
             p1VersionId: va.id,
             p2VersionId: vb.id,
             seed: '1,2,3,4',
-            game1Outcome: 'L',
-            game2Outcome: 'W',
             category: 'LW',
-            game1Turns: 12,
-            game2Turns: 20,
-            game1EndReason: 'invalid-choice',
-            game2EndReason: 'win',
-            p1Game1PeakRam: 200,
-            p1Game2PeakRam: 220,
-            p2Game1PeakRam: 150,
-            p2Game2PeakRam: 160,
-            p1Game1BankSeconds: 100,
-            p1Game2BankSeconds: 110,
-            p2Game1BankSeconds: 120,
-            p2Game2BankSeconds: 130,
-            p1Game1MeanTurnMillis: 50,
-            p1Game2MeanTurnMillis: 60,
-            p2Game1MeanTurnMillis: 40,
-            p2Game2MeanTurnMillis: 45,
-            p1Game1CpuCores: 6.1,
-            p1Game2CpuCores: 6.7,
-            p2Game1CpuCores: 1.1,
-            p2Game2CpuCores: 1.3,
+            games: [
+              {
+                gameNumber: 1,
+                seed: '1,2,3,4',
+                outcome: 'L',
+                turns: 12,
+                endReason: 'invalid-choice',
+                p1: {peakRam: 200, bankSeconds: 100, meanTurnMillis: 50, cpuCores: 6.1},
+                p2: {peakRam: 150, bankSeconds: 120, meanTurnMillis: 40, cpuCores: 1.1},
+              },
+              {
+                gameNumber: 2,
+                seed: '1,2,3,4',
+                outcome: 'W',
+                turns: 20,
+                endReason: 'win',
+                p1: {peakRam: 220, bankSeconds: 110, meanTurnMillis: 60, cpuCores: 6.7},
+                p2: {peakRam: 160, bankSeconds: 130, meanTurnMillis: 45, cpuCores: 1.3},
+              },
+            ],
             p1Errors: {
               invalidCantMove: 2,
               invalidCantSwitch: 1,
@@ -2338,4 +2350,250 @@ describe('per-ladder qualification & migrations', () => {
       }
     }
   );
+
+  test('migrations 0041 plus 0042 normalize matches into match_games preserving telemetry', () => {
+    const sql41 = fs.readFileSync(root('db', 'migration', '0041-match-games.sql'), 'utf8');
+    const sql42 = fs.readFileSync(
+      root('db', 'migration', '0042-byot-ladders-and-normalized-matches.sql'),
+      'utf8'
+    );
+    expect(database.classifyMigrationSql(sql41)).toBe('additive');
+    expect(database.classifyMigrationSql(sql42)).toBe('destructive');
+
+    const preSchemaDir = path.join(tmpDir, 'pre-schema-0041');
+    const preMigrationDir = path.join(tmpDir, 'pre-migration-0041');
+    fs.mkdirSync(preSchemaDir, {recursive: true});
+    fs.mkdirSync(preMigrationDir, {recursive: true});
+    for (const file of fs.readdirSync(database.SCHEMA_DIR)) {
+      if (!file.endsWith('.sql') || file === 'match-games.sql') continue;
+      let content = file === 'matches.sql'
+        ? PRE_0041_MATCHES_SQL
+        : fs.readFileSync(path.join(database.SCHEMA_DIR, file), 'utf8');
+      if (file === 'ladders.sql') content = restorePre0041LaddersSchema(content);
+      fs.writeFileSync(path.join(preSchemaDir, file), content);
+    }
+    for (const file of fs.readdirSync(database.MIGRATION_DIR)) {
+      if (
+        file === '0041-match-games.sql' ||
+        file === '0042-byot-ladders-and-normalized-matches.sql'
+      ) continue;
+      fs.copyFileSync(
+        path.join(database.MIGRATION_DIR, file),
+        path.join(preMigrationDir, file)
+      );
+    }
+
+    const now = 1_760_000_000;
+    const dbFile = path.join(tmpDir, 'norm-0041.sqlite');
+    const preDb = new database.Database(dbFile, {
+      schemaDir: preSchemaDir,
+      migrationDir: preMigrationDir,
+      now,
+    });
+    preDb.syncLadders(database.LADDERS_FILE, now - 1000);
+    preDb.syncProjectsFromYaml(`
+      - name: Alpha
+        active: 2026
+        arena: {owners: {alice: alice.1001}}
+      - name: Beta
+        active: 2026
+        arena: {owners: {bob: bob.1002}}
+    `, undefined, now - 1000);
+    const alpha = preDb.getAgentBySlug('alpha')!;
+    const beta = preDb.getAgentBySlug('beta')!;
+    const lid = 'gen1ou20261109';
+    preDb.db.prepare(`
+      INSERT INTO agent_versions (
+        id, agent_id, version, package, url, sha256, ladders_json, tournaments_json,
+        smoke_status, submitted_at, activated_at, notified
+      ) VALUES
+        (1, ?, '1.0', 'bundle', 'https://example.com/a.tar.zst', ?, ?, '[]', 'passed', ?, ?, 1),
+        (2, ?, '1.0', 'bundle', 'https://example.com/b.tar.zst', ?, ?, '[]', 'passed', ?, ?, 1)
+    `).run(
+      alpha.id, 'a'.repeat(64), JSON.stringify([lid]), now - 900, now - 900,
+      beta.id, 'b'.repeat(64), JSON.stringify([lid]), now - 900, now - 900
+    );
+    const g1P1Mon = JSON.stringify([{percent: 82, color: 'green'}]);
+    const g1Hist = JSON.stringify([{turn: 1, p1: 0.65, p2: 0.35}]);
+    preDb.db.prepare(`
+      INSERT INTO matches (
+        id, ladder_id, p1_version_id, p2_version_id, seed,
+        game1_outcome, game2_outcome, category,
+        game1_turns, game2_turns, game1_end_reason, game2_end_reason,
+        p1_game1_peak_ram, p1_game2_peak_ram, p2_game1_peak_ram, p2_game2_peak_ram,
+        p1_game1_bank_seconds, p1_game2_bank_seconds,
+        p2_game1_bank_seconds, p2_game2_bank_seconds,
+        p1_game1_init_millis, p1_game2_init_millis,
+        p2_game1_init_millis, p2_game2_init_millis,
+        p1_game1_team_preview_millis, p1_game2_team_preview_millis,
+        p2_game1_team_preview_millis, p2_game2_team_preview_millis,
+        p1_game1_mean_turn_millis, p1_game2_mean_turn_millis,
+        p2_game1_mean_turn_millis, p2_game2_mean_turn_millis,
+        p1_game1_cpu_cores, p1_game2_cpu_cores, p2_game1_cpu_cores, p2_game2_cpu_cores,
+        p1_game1_gpu_percent, p1_game2_gpu_percent, p2_game1_gpu_percent, p2_game2_gpu_percent,
+        p1_game1_pokemon, game1_win_history,
+        p1_elo_before, p1_elo_after, p2_elo_before, p2_elo_after,
+        started_at, game1_duration_millis, game2_duration_millis, completed_at
+      ) VALUES (
+        'm-norm-1', ?, 1, 2, '1,2,3,4',
+        'W', 'W', 'WW',
+        21, 19, 'win', 'timeout',
+        512, 520, 400, 410,
+        140, 130, 120, 0,
+        250, 260, 180, 190,
+        300, 310, 200, 210,
+        45, 55, 65, 75,
+        2.1, 2.3, 1.2, 1.4,
+        80, 82, 0, 0,
+        ?, ?,
+        1500, 1520, 1500, 1480,
+        ?, 45000, 55000, ?
+      )
+    `).run(lid, g1P1Mon, g1Hist, now - 100, now);
+    preDb.close();
+
+    const migrated = new database.Database(dbFile, {now});
+    const fresh = new database.Database(':memory:', {now});
+    try {
+      expect(compareDatabaseSchemas(migrated.db, fresh.db)).toEqual([]);
+      expect(migrated.db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+      const m = migrated.getMatch('m-norm-1')!;
+      expect(m.outcome).toBe('W');
+      expect(m.category).toBe('WW');
+      expect(m.games).toHaveLength(2);
+      expect(m.games[0].seed).toBe('1,2,3,4');
+      expect(m.games[0].durationMillis).toBe(45_000);
+      expect(m.games[0].p1.pokemon).toEqual([{percent: 82, color: 'green'}]);
+      expect(m.games[0].winHistory).toEqual([{turn: 1, p1: 0.65, p2: 0.35}]);
+      expect(m.games[0].p1.cpuCores).toBe(2.1);
+      expect(m.games[0].p1.gpuPercent).toBe(80);
+      expect(m.games[1].endReason).toBe('timeout');
+      expect(m.games[1].durationMillis).toBe(55_000);
+      expect(m.p1.eloAfter).toBe(1520);
+
+      // Post-0042 ladders table accepts `team = 'byot'`.
+      migrated.syncLaddersFromYaml(`
+- name: VGC
+  format: gen9championsvgc2026regmdbo3
+  id: gen9championsvgc2026regmdbo3
+  team: byot
+  status: active
+`, now + 10);
+      const bo3 = migrated.getLadder('gen9championsvgc2026regmdbo3')!;
+      expect(bo3.team).toBe('byot');
+      expect(bo3.bestOf).toBe(3);
+      expect(bo3.min).toBe(2);
+    } finally {
+      migrated.close();
+      fresh.close();
+    }
+  });
+
+  test('records 3-game Bo3 byot matches with 3-outcome series tallies', () => {
+    const now = 1_760_000_000;
+    const db = new database.Database(':memory:', {now});
+    try {
+      db.syncLaddersFromYaml(`
+- name: VGC
+  format: gen9championsvgc2026regmdbo3
+  id: vgc-bo3-test
+  team: byot
+  status: active
+`, now);
+      db.syncProjectsFromYaml(`
+- name: Alpha
+  active: 2026
+  arena: {qualified: true, owners: {a: a.1}}
+- name: Beta
+  active: 2026
+  arena: {qualified: true, owners: {b: b.2}}
+`, undefined, now);
+      const a = db.getAgentBySlug('alpha')!;
+      const b = db.getAgentBySlug('beta')!;
+      db.setAgentLadders('alpha', ['vgc'], now);
+      db.setAgentLadders('beta', ['vgc'], now);
+      const vA = db.createSubmission({
+        agentId: a.id, version: '1.0', package: 'bundle',
+        url: 'https://example.com/a.tar.zst', sha256: 'a'.repeat(64),
+        ladderIds: ['vgc-bo3-test'], now,
+      });
+      const vB = db.createSubmission({
+        agentId: b.id, version: '1.0', package: 'bundle',
+        url: 'https://example.com/b.tar.zst', sha256: 'b'.repeat(64),
+        ladderIds: ['vgc-bo3-test'], now,
+      });
+      db.applySubmissionStatus({versionId: vA.id, smokeStatus: 'passed', now: now + 5});
+      db.applySubmissionStatus({versionId: vB.id, smokeStatus: 'passed', now: now + 5});
+      db.setLadderAnchor('vgc-bo3-test', 'beta', '1.0', now + 10);
+
+      const side = (initMillis: number) => ({
+        peakRam: 256, bankSeconds: 120, initMillis, teamPreviewMillis: 300, meanTurnMillis: 150,
+      });
+      db.recordCompletedMatch({
+        match: {
+          id: 'vgc-bo3-1',
+          ladderId: 'vgc-bo3-test',
+          p1VersionId: vA.id,
+          p2VersionId: vB.id,
+          seed: '1,2,3,4',
+          outcome: 'W',
+          category: 'WLW',
+          games: [
+            {gameNumber: 1, seed: '1,2,3,4', outcome: 'W', turns: 8, endReason: 'win',
+              p1: side(1200), p2: side(900)},
+            {gameNumber: 2, seed: '5,6,7,8', outcome: 'L', turns: 9, endReason: 'win',
+              p1: side(0), p2: side(0)},
+            {gameNumber: 3, seed: '9,10,11,12', outcome: 'W', turns: 7, endReason: 'win',
+              p1: side(0), p2: side(0)},
+          ],
+          completedAt: now + 100,
+        },
+      });
+      db.recordCompletedMatch({
+        match: {
+          id: 'vgc-bo3-2',
+          ladderId: 'vgc-bo3-test',
+          p1VersionId: vA.id,
+          p2VersionId: vB.id,
+          seed: '2,2,2,2',
+          outcome: 'L',
+          category: 'LL',
+          games: [
+            {gameNumber: 1, seed: '2,2,2,2', outcome: 'L', turns: 6, endReason: 'win',
+              p1: side(1000), p2: side(800)},
+            {gameNumber: 2, seed: '3,3,3,3', outcome: 'L', turns: 7, endReason: 'win',
+              p1: side(0), p2: side(0)},
+          ],
+          completedAt: now + 200,
+        },
+      });
+
+      const saved = db.getMatch('vgc-bo3-1')!;
+      expect(saved.bestOf).toBe(3);
+      expect(saved.outcome).toBe('W');
+      expect(saved.category).toBe('WLW');
+      expect(saved.games).toHaveLength(3);
+      expect(saved.p1.initMillis).toBe(1200);
+      expect(saved.p2.initMillis).toBe(900);
+
+      const entries = db.getLeaderboardEntries('vgc-bo3-test');
+      const alphaEntry = entries.find(e => e.versionId === vA.id)!;
+      expect(alphaEntry.matches).toBe(2);
+      expect(alphaEntry.ww).toBe(1);
+      expect(alphaEntry.wt).toBe(0);
+      expect(alphaEntry.split).toBe(0);
+      expect(alphaEntry.tl).toBe(0);
+      expect(alphaEntry.ll).toBe(1);
+      const profileEntry = db.getAgentLadderProfileEntries(a.id, 'vgc-bo3-test')[0];
+      expect(profileEntry.meanInitMillis).toBe(1100);
+
+      const preReplayElo = alphaEntry.elo;
+      db.replayLadderRatings('vgc-bo3-test');
+      const postReplay = db.getLeaderboardEntries('vgc-bo3-test')
+        .find(e => e.versionId === vA.id)!;
+      expect(postReplay.elo).toBeCloseTo(preReplayElo, 8);
+    } finally {
+      db.close();
+    }
+  });
 });

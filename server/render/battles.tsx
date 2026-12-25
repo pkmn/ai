@@ -242,7 +242,7 @@ export function renderBattlesPage(opts: {
               <th>Battle</th>
               <th>Player 1</th>
               <th>Player 2</th>
-              <th className='center' title='2-game blind-pair outcome (Game 1 / Game 2)'>
+              <th className='center' title='Match outcome (series or 2-game blind-pair score)'>
                 Result
               </th>
               <th className='num'>Completed</th>

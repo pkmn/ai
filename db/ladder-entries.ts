@@ -351,7 +351,11 @@ export function getReplacementOptionsByLadder(
         const theta = new Float64Array(
           indexedEntries.map(e => (e.elo - 1500) / ratings.ELO_SCALE)
         );
-        const {covariance} = ratings.computeIndexedCovariance(indexedEntries, indexedPairs);
+        const ladderRow = db.prepare('SELECT team FROM ladders WHERE id = ?')
+          .get(ladderId) as {team: string} | undefined;
+        const {covariance} = ratings.computeIndexedCovariance(indexedEntries, indexedPairs, {
+          model: ratings.ratingModelForTeamMode(ladderRow?.team),
+        });
         los = ratings.computeLOS(theta, covariance, indexedEntries.length, hiIdx, loIdx);
       }
     }
@@ -1368,6 +1372,7 @@ export function getAdminEntriesByAgent(db: DatabaseSync): Map<number, AdminEntry
 
 export interface LadderAdminSlotP1 {
   matches: number;
+  games?: number;
   score: number;
   wl: number;
   lw: number;
@@ -1445,12 +1450,10 @@ export function getLadderAdminSummaries(
       l.id AS ladder_id,
       COUNT(m.id) AS match_count,
       COALESCE(SUM(CASE WHEN m.completed_at >= ? THEN 1 ELSE 0 END), 0) AS matches_24h,
-      COALESCE(SUM(CASE WHEN m.category = 'WL' THEN 1 ELSE 0 END), 0) AS slot_p1_wl,
-      COALESCE(SUM(CASE WHEN m.category = 'LW' THEN 1 ELSE 0 END), 0) AS slot_p1_lw,
-      COALESCE(SUM(
-        CASE m.game1_outcome WHEN 'W' THEN 1.0 WHEN 'T' THEN 0.5 ELSE 0.0 END +
-        CASE m.game2_outcome WHEN 'L' THEN 1.0 WHEN 'T' THEN 0.5 ELSE 0.0 END
-      ), 0.0) AS slot_p1_score
+      COALESCE(SUM(CASE WHEN l.team != 'byot' AND m.category = 'WL' THEN 1 ELSE 0 END), 0)
+        AS slot_p1_wl,
+      COALESCE(SUM(CASE WHEN l.team != 'byot' AND m.category = 'LW' THEN 1 ELSE 0 END), 0)
+        AS slot_p1_lw
     FROM ladders l
     LEFT JOIN matches m ON m.ladder_id = l.id
     WHERE l.status != 'archived'
@@ -1461,9 +1464,32 @@ export function getLadderAdminSummaries(
     matches_24h: number;
     slot_p1_wl: number;
     slot_p1_lw: number;
-    slot_p1_score: number;
   }>;
   const matchStatsByLadder = new Map(matchStatRows.map(r => [r.ladder_id, r]));
+
+  const gameStatRows = db.prepare(`
+    SELECT
+      l.id AS ladder_id,
+      COUNT(mg.game_number) AS game_count,
+      COALESCE(SUM(
+        CASE
+          WHEN l.team != 'byot' AND mg.game_number = 2 THEN
+            CASE mg.outcome WHEN 'L' THEN 1.0 WHEN 'T' THEN 0.5 ELSE 0.0 END
+          ELSE
+            CASE mg.outcome WHEN 'W' THEN 1.0 WHEN 'T' THEN 0.5 ELSE 0.0 END
+        END
+      ), 0.0) AS slot_p1_score
+    FROM ladders l
+    JOIN matches m ON m.ladder_id = l.id
+    JOIN match_games mg ON mg.match_id = m.id
+    WHERE l.status != 'archived'
+    GROUP BY l.id
+  `).all() as Array<{
+    ladder_id: string;
+    game_count: number;
+    slot_p1_score: number;
+  }>;
+  const gameStatsByLadder = new Map(gameStatRows.map(r => [r.ladder_id, r]));
 
   const eligibleRows = db.prepare(`
     SELECT al.slot, COUNT(DISTINCT al.agent_id) AS count
@@ -1486,10 +1512,12 @@ export function getLadderAdminSummaries(
   for (const {id, slot} of ladders) {
     const e = entriesByLadder.get(id);
     const ms = matchStatsByLadder.get(id);
+    const gs = gameStatsByLadder.get(id);
     const slotP1: LadderAdminSlotP1 | undefined = ms && ms.match_count > 0
       ? {
         matches: ms.match_count,
-        score: ms.slot_p1_score,
+        games: gs?.game_count ?? ms.match_count * 2,
+        score: gs?.slot_p1_score ?? 0,
         wl: ms.slot_p1_wl,
         lw: ms.slot_p1_lw,
       }

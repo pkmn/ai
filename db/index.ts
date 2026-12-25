@@ -923,6 +923,7 @@ export * from './ladder-entries';
 export * from './ladder-entry-events';
 export * from './ladder-teams';
 export * from './ladders';
+export * from './match-games';
 export * from './matches';
 export {recordCompletedMatch} from './ops/matches';
 export {

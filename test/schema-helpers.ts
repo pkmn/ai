@@ -225,3 +225,85 @@ export function restorePreWeightSchema(
   }
   return sql;
 }
+
+export const PRE_0041_MATCHES_SQL = `
+CREATE TABLE IF NOT EXISTS matches (
+  id TEXT PRIMARY KEY,
+  ladder_id TEXT NOT NULL REFERENCES ladders(id),
+  p1_version_id INTEGER NOT NULL REFERENCES agent_versions(id),
+  p2_version_id INTEGER NOT NULL REFERENCES agent_versions(id),
+  seed TEXT NOT NULL,
+  p1_team_label TEXT,
+  p2_team_label TEXT,
+  game1_outcome TEXT NOT NULL CHECK (game1_outcome IN ('W', 'L', 'T')),
+  game2_outcome TEXT NOT NULL CHECK (game2_outcome IN ('W', 'L', 'T')),
+  category TEXT NOT NULL
+    CHECK (category IN ('WW', 'WT', 'TW', 'WL', 'LW', 'TT', 'TL', 'LT', 'LL')),
+  game1_turns INTEGER NOT NULL,
+  game2_turns INTEGER NOT NULL,
+  game1_end_reason TEXT NOT NULL,
+  game2_end_reason TEXT NOT NULL,
+  p1_game1_peak_ram REAL NOT NULL,
+  p1_game2_peak_ram REAL NOT NULL,
+  p2_game1_peak_ram REAL NOT NULL,
+  p2_game2_peak_ram REAL NOT NULL,
+  p1_game1_bank_seconds REAL NOT NULL,
+  p1_game2_bank_seconds REAL NOT NULL,
+  p2_game1_bank_seconds REAL NOT NULL,
+  p2_game2_bank_seconds REAL NOT NULL,
+  p1_game1_init_millis REAL NOT NULL DEFAULT 0.0,
+  p1_game2_init_millis REAL NOT NULL DEFAULT 0.0,
+  p2_game1_init_millis REAL NOT NULL DEFAULT 0.0,
+  p2_game2_init_millis REAL NOT NULL DEFAULT 0.0,
+  p1_game1_team_preview_millis REAL,
+  p1_game2_team_preview_millis REAL,
+  p2_game1_team_preview_millis REAL,
+  p2_game2_team_preview_millis REAL,
+  p1_game1_mean_turn_millis REAL NOT NULL,
+  p1_game2_mean_turn_millis REAL NOT NULL,
+  p2_game1_mean_turn_millis REAL NOT NULL,
+  p2_game2_mean_turn_millis REAL NOT NULL,
+  completed_at INTEGER NOT NULL,
+  p1_game1_cpu_cores REAL,
+  p1_game2_cpu_cores REAL,
+  p2_game1_cpu_cores REAL,
+  p2_game2_cpu_cores REAL,
+  p1_game1_pokemon TEXT,
+  p1_game2_pokemon TEXT,
+  p2_game1_pokemon TEXT,
+  p2_game2_pokemon TEXT,
+  game1_win_history TEXT,
+  game2_win_history TEXT,
+  p1_game1_gpu_percent REAL,
+  p1_game2_gpu_percent REAL,
+  p2_game1_gpu_percent REAL,
+  p2_game2_gpu_percent REAL,
+  p1_elo_before REAL,
+  p1_elo_after REAL,
+  p2_elo_before REAL,
+  p2_elo_after REAL,
+  started_at INTEGER,
+  game1_duration_millis INTEGER,
+  game2_duration_millis INTEGER
+);
+
+CREATE INDEX IF NOT EXISTS idx_matches_ladder_completed
+  ON matches(ladder_id, completed_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_matches_completed
+  ON matches(completed_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_matches_p1_completed
+  ON matches(ladder_id, p1_version_id, completed_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_matches_p2_completed
+  ON matches(ladder_id, p2_version_id, completed_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_matches_p1_version
+  ON matches(p1_version_id, completed_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_matches_p2_version
+  ON matches(p2_version_id, completed_at DESC, id DESC);
+`;
+
+export function restorePre0041LaddersSchema(sql: string): string {
+  return sql.replace(
+    "CHECK (team IN ('harvested', 'random', 'pools', 'byot'))",
+    "CHECK (team IN ('harvested', 'random', 'pools'))"
+  );
+}

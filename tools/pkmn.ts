@@ -569,15 +569,15 @@ export async function runPkmnCli(argv: string[], options: Options = {}): Promise
           throw new Error('Usage: pkmn quarantine <agent-slug> <version> [--reason "..."]');
         }
         const reason = flags.get('reason');
-        const activePoolsIds = database
+        const activeDeferredIds = database
           .getLadders()
-          .filter(l => l.team === 'pools' && l.status !== 'archived')
+          .filter(l => (l.team === 'pools' || l.team === 'byot') && l.status !== 'archived')
           .map(l => l.id);
         const res = database.quarantineVersion(slug, version, reason, now);
         const pub = options.publicDir ?? render.PUBLIC_DIR;
-        for (const id of activePoolsIds) {
-          if (arena.isPoolsLadderPublic(database.getLadder(id))) {
-            arena.promotePoolsLogs(pub, id);
+        for (const id of activeDeferredIds) {
+          if (arena.isDeferredPublicLadder(database.getLadder(id))) {
+            arena.promotePrivateLadderLogs(pub, id);
           }
         }
         const suffix = reason ? `: ${reason}` : '';
@@ -603,10 +603,13 @@ export async function runPkmnCli(argv: string[], options: Options = {}): Promise
         }
         const before = database.getLadder(ladderId);
         database.retireLadderEntry(ladderId, slug, version, now);
-        if (before?.team === 'pools' && before.status !== 'archived') {
+        if (
+          (before?.team === 'pools' || before?.team === 'byot') &&
+          before.status !== 'archived'
+        ) {
           const after = database.getLadder(ladderId);
-          if (arena.isPoolsLadderPublic(after)) {
-            arena.promotePoolsLogs(options.publicDir ?? render.PUBLIC_DIR, ladderId);
+          if (arena.isDeferredPublicLadder(after)) {
+            arena.promotePrivateLadderLogs(options.publicDir ?? render.PUBLIC_DIR, ladderId);
           }
         }
         log(`Retired ${slug} version ${version} on ${ladderId}`);
@@ -812,8 +815,8 @@ export async function runPkmnCli(argv: string[], options: Options = {}): Promise
           );
         }
         const updated = database.setLadderStatus(ladderId, status as db.LadderStatus, now);
-        if (arena.isPoolsLadderPublic(updated)) {
-          arena.promotePoolsLogs(options.publicDir ?? render.PUBLIC_DIR, updated.id);
+        if (arena.isDeferredPublicLadder(updated)) {
+          arena.promotePrivateLadderLogs(options.publicDir ?? render.PUBLIC_DIR, updated.id);
         }
         log(`Ladder ${updated.id} (${updated.name}) -> status=${updated.status}`);
         return;
@@ -899,8 +902,8 @@ export async function runPkmnCli(argv: string[], options: Options = {}): Promise
             : {}),
           now,
         });
-        if (arena.isPoolsLadderPublic(rotated.oldLadder)) {
-          arena.promotePoolsLogs(
+        if (arena.isDeferredPublicLadder(rotated.oldLadder)) {
+          arena.promotePrivateLadderLogs(
             options.publicDir ?? render.PUBLIC_DIR,
             rotated.oldLadder.id
           );
@@ -986,12 +989,12 @@ export async function runPkmnCli(argv: string[], options: Options = {}): Promise
           );
         }
         const rawTeam = flags.get('team');
-        let team: db.TeamMode | undefined;
+        let team: db.TournamentTeamMode | undefined;
         if (rawTeam !== undefined && rawTeam !== 'custom') {
-          if (!db.TEAM_MODES.has(rawTeam as db.TeamMode)) {
+          if (rawTeam !== 'harvested' && rawTeam !== 'random' && rawTeam !== 'pools') {
             throw new Error('--team must be harvested, random, pools, or custom');
           }
-          team = rawTeam as db.TeamMode;
+          team = rawTeam;
         }
         try {
           if (!(await sim.hasFormat(format, simVersion))) {
@@ -1128,13 +1131,16 @@ export async function runPkmnCli(argv: string[], options: Options = {}): Promise
         if (!ladder) {
           throw new Error(`Unknown ladder "${ladderId}"`);
         }
-        if (ladder.team !== 'pools' && ladder.team !== 'random') {
+        if (ladder.team !== 'pools' && ladder.team !== 'byot' && ladder.team !== 'random') {
           throw new Error(
-            'Full battle log archives are only published for random or team-pool (pools) ladders ' +
-            `("${ladder.id}" has team="${ladder.team}")`
+            'Full battle log archives are only published for random, team-pool (pools), ' +
+            `or self-provided-team (byot) ladders ("${ladder.id}" has team="${ladder.team}")`
           );
         }
-        if (ladder.team === 'pools' && !arena.isPoolsLadderPublic(ladder)) {
+        if (
+          (ladder.team === 'pools' || ladder.team === 'byot') &&
+          !arena.isDeferredPublicLadder(ladder)
+        ) {
           throw new Error(
             `Ladder "${ladder.id}" must be settling or archived before publishing full battle ` +
             `logs (current status="${ladder.status}")`
@@ -1143,8 +1149,8 @@ export async function runPkmnCli(argv: string[], options: Options = {}): Promise
         const pub = options.publicDir ?? render.PUBLIC_DIR;
         const fileName = `${ladder.id}-logs.tar.zst`;
         const dest = path.join(pub, 'arena', 'ladders', ladder.id, fileName);
-        if (ladder.team === 'pools') {
-          arena.promotePoolsLogs(pub, ladder.id);
+        if (arena.isDeferredPublicLadder(ladder)) {
+          arena.promotePrivateLadderLogs(pub, ladder.id);
         }
         copyFileAtomic(srcFile, dest);
         log(`Published ladder archive -> /arena/ladders/${ladder.id}/${fileName}`);

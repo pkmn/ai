@@ -267,18 +267,15 @@ function quantile(sorted: readonly number[], p: number): number {
   return sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo);
 }
 
-function matchScoreForP1(cat: ratings.MatchCategory): number {
-  switch (cat) {
-    case 'WW': return 1;
-    case 'WT':
-    case 'TW': return 0.75;
-    case 'WL':
-    case 'LW':
-    case 'TT': return 0.5;
-    case 'TL':
-    case 'LT': return 0.25;
-    case 'LL': return 0;
-  }
+function matchScoreForP1(cat: string): number {
+  const {p1Score} = util.scoreFromCategory(cat);
+  return cat.length > 0 ? p1Score / cat.length : 0.5;
+}
+
+function formatUpsetScoreText(cat: string, invert = false): string {
+  const effective = invert ? util.invertCategory(cat) : cat;
+  const {p1Score, p2Score} = util.scoreFromCategory(effective);
+  return `${util.formatScoreValue(p1Score)}–${util.formatScoreValue(p2Score)}`;
 }
 
 function outcomeScore(o: ratings.GameOutcome): number {
@@ -557,33 +554,20 @@ function aggregateAgents(
   };
 
   for (const m of matches) {
-    const [g1, g2] = m.games;
     const k1 = pairKey(m.p1);
     const k2 = pairKey(m.p2);
     if (k1 !== k2) {
-      const d1 = gamePairedBrierDelta(g1.winHistory, g1.outcome);
-      if (d1 !== undefined) addPairedBrierEdge(pairedGraph, k1, k2, d1);
-      const d2 = gamePairedBrierDelta(g2.winHistory, g2.outcome);
-      if (d2 !== undefined) addPairedBrierEdge(pairedGraph, k1, k2, d2);
+      for (const g of m.games) {
+        const d = gamePairedBrierDelta(g.winHistory, g.outcome);
+        if (d !== undefined) addPairedBrierEdge(pairedGraph, k1, k2, d);
+      }
     }
     const sides: Array<{
       side: 'p1' | 'p2';
       player: db.MatchMetricPlayer;
-      g1Outcome: ratings.GameOutcome;
-      g2Outcome: ratings.GameOutcome;
     }> = [
-      {
-        side: 'p1',
-        player: m.p1,
-        g1Outcome: g1.outcome,
-        g2Outcome: g2.outcome,
-      },
-      {
-        side: 'p2',
-        player: m.p2,
-        g1Outcome: g1.outcome === 'W' ? 'L' : g1.outcome === 'L' ? 'W' : 'T',
-        g2Outcome: g2.outcome === 'W' ? 'L' : g2.outcome === 'L' ? 'W' : 'T',
-      },
+      {side: 'p1', player: m.p1},
+      {side: 'p2', player: m.p2},
     ];
     for (const s of sides) {
       const p = s.player;
@@ -605,26 +589,22 @@ function aggregateAgents(
         acc.previewMatches++;
       }
       acc.turnMillisSum += p.meanTurnMillis;
-      acc.turnsSum += (g1.turns + g2.turns) / 2;
-      if (m.category === 'WL' || m.category === 'LW' || m.category === 'TT') acc.splits++;
+      if (m.outcome === 'T') acc.splits++;
 
-      const g1Clean = CLEAN_REASONS.has(normalizeEndReason(g1.endReason)) ||
-        s.g1Outcome !== 'L';
-      const g2Clean = CLEAN_REASONS.has(normalizeEndReason(g2.endReason)) ||
-        s.g2Outcome !== 'L';
-      acc.totalGames += 2;
-      if (g1Clean) acc.cleanGames++;
-      if (g2Clean) acc.cleanGames++;
-
-      const b1 = gameBrier(g1.winHistory, s.side, outcomeScore(s.g1Outcome));
-      if (b1 !== undefined) {
-        acc.brierSum += b1;
-        acc.brierGames++;
-      }
-      const b2 = gameBrier(g2.winHistory, s.side, outcomeScore(s.g2Outcome));
-      if (b2 !== undefined) {
-        acc.brierSum += b2;
-        acc.brierGames++;
+      for (const g of m.games) {
+        const sideOutcome: ratings.GameOutcome = s.side === 'p1'
+          ? g.outcome
+          : g.outcome === 'W' ? 'L' : g.outcome === 'L' ? 'W' : 'T';
+        acc.turnsSum += g.turns;
+        acc.totalGames++;
+        if (CLEAN_REASONS.has(normalizeEndReason(g.endReason)) || sideOutcome !== 'L') {
+          acc.cleanGames++;
+        }
+        const b = gameBrier(g.winHistory, s.side, outcomeScore(sideOutcome));
+        if (b !== undefined) {
+          acc.brierSum += b;
+          acc.brierGames++;
+        }
       }
     }
   }
@@ -691,7 +671,7 @@ function aggregateAgents(
         ? {teamPreviewMillis: Math.round(teamPreviewMillis)}
         : {}),
       meanTurnMillis: Math.round(meanTurnMillis),
-      avgTurns: acc.matches > 0 ? acc.turnsSum / acc.matches : 0,
+      avgTurns: acc.totalGames > 0 ? acc.turnsSum / acc.totalGames : 0,
       decisivePercent: acc.matches > 0 ? ((acc.matches - acc.splits) / acc.matches) * 100 : 0,
       ...(acc.brierGames > 0 ? {brier: acc.brierSum / acc.brierGames} : {}),
       ...(brierDelta !== undefined ? {brierDelta} : {}),
@@ -722,17 +702,20 @@ function summarizeLadderMatches(
   let matches7d = 0;
   let wallSeconds = 0;
   let turnsSum = 0;
+  let gameCount = 0;
   let splits = 0;
   const durations: number[] = [];
 
   for (const m of matches) {
-    const [g1, g2] = m.games;
     if (m.completedAt >= cutoff24) matches24h++;
     if (m.completedAt >= cutoff7d) matches7d++;
     wallSeconds += m.wallSeconds;
     durations.push(m.wallSeconds);
-    turnsSum += (g1.turns + g2.turns) / 2;
-    if (m.category === 'WL' || m.category === 'LW' || m.category === 'TT') splits++;
+    for (const g of m.games) {
+      turnsSum += g.turns;
+      gameCount++;
+    }
+    if (m.outcome === 'T') splits++;
   }
 
   durations.sort((a, b) => a - b);
@@ -756,7 +739,7 @@ function summarizeLadderMatches(
     avgMatchSeconds: total > 0 ? wallSeconds / total : 0,
     medianMatchSeconds: quantile(durations, 0.5),
     p95MatchSeconds: quantile(durations, 0.95),
-    avgTurns: total > 0 ? turnsSum / total : 0,
+    avgTurns: gameCount > 0 ? turnsSum / gameCount : 0,
     decisivePercent: total > 0 ? ((total - splits) / total) * 100 : 0,
     wallSeconds,
     arenaSharePercent: denom > 0 ? (wallSeconds / denom) * 100 : 0,
@@ -1017,7 +1000,10 @@ export function computePoolsAnalytics(opts: {
 
     const p1Score = matchScoreForP1(m.category);
     const p2Score = 1 - p1Score;
-    const ternary = ratings.toTernaryMatchOutcome(m.category);
+    const ternary = {
+      p1: m.outcome,
+      p2: m.outcome === 'W' ? 'L' : m.outcome === 'L' ? 'W' : 'T',
+    };
     const l1 = parsePoolTeamLabel(m.p1.teamLabel).knownTo;
     const l2 = parsePoolTeamLabel(m.p2.teamLabel).knownTo;
     const civilWar = m.p1.agentId === m.p2.agentId;
@@ -1424,8 +1410,9 @@ function computeMatchRecords(opts: {
       wasNonProvisionalBefore(ladderEntries?.get(m.p1.versionId), m.completedAt) &&
       wasNonProvisionalBefore(ladderEntries?.get(m.p2.versionId), m.completedAt)
     ) {
-      const t = ratings.toTernaryMatchOutcome(m.category);
-      if (t.p1 === 'W' && m.p2.eloBefore > m.p1.eloBefore) {
+      const p1Won = m.outcome === 'W';
+      const p2Won = m.outcome === 'L';
+      if (p1Won && m.p2.eloBefore > m.p1.eloBefore) {
         const gap = m.p2.eloBefore - m.p1.eloBefore;
         if (
           gap >= 1 &&
@@ -1439,12 +1426,12 @@ function computeMatchRecords(opts: {
             loser: m.p2,
             winnerElo: m.p1.eloBefore,
             loserElo: m.p2.eloBefore,
-            scoreText: m.category === 'WW' ? '2–0' : '1.5–0.5',
+            scoreText: formatUpsetScoreText(m.category, false),
             completedAt: m.completedAt,
             ladder,
           };
         }
-      } else if (t.p2 === 'W' && m.p1.eloBefore > m.p2.eloBefore) {
+      } else if (p2Won && m.p1.eloBefore > m.p2.eloBefore) {
         const gap = m.p1.eloBefore - m.p2.eloBefore;
         if (
           gap >= 1 &&
@@ -1458,7 +1445,7 @@ function computeMatchRecords(opts: {
             loser: m.p1,
             winnerElo: m.p2.eloBefore,
             loserElo: m.p1.eloBefore,
-            scoreText: m.category === 'LL' ? '2–0' : '1.5–0.5',
+            scoreText: formatUpsetScoreText(m.category, true),
             completedAt: m.completedAt,
             ladder,
           };
@@ -1531,7 +1518,12 @@ function computeMatchRecords(opts: {
       const lowWins = p.ww + p.wt;
       const highWins = p.ll + p.tl;
       const lowActual = ((lowWins + 0.5 * p.split) / total) * 100;
-      const lowExp = ratings.expectedMatchScore((low.elo - high.elo) / ratings.ELO_SCALE) * 100;
+      const lowExp = ratings.expectedMatchScore(
+        (low.elo - high.elo) / ratings.ELO_SCALE,
+        0,
+        0,
+        ratings.ratingModelForTeamMode(ladder?.team)
+      ) * 100;
       const lowResid = lowActual - lowExp;
       const resid = Math.abs(lowResid);
       if (resid < 0.5) continue;
@@ -2299,10 +2291,14 @@ export function computeArena(opts: {
     return bucket[slot] ?? (bucket[slot] = {matches: 0, wallSeconds: 0});
   };
 
+  let totalGames = 0;
   for (const m of allMatches) {
     matchesByLadder.get(m.ladderId)?.push(m);
     totalWallSeconds += m.wallSeconds;
-    totalTurns += m.games[0].turns + m.games[1].turns;
+    for (const g of m.games) {
+      totalTurns += g.turns;
+      totalGames++;
+    }
     durations.push(m.wallSeconds);
     if (m.completedAt >= cutoff24) matches24h++;
     if (m.completedAt >= cutoff7d) {
@@ -2422,7 +2418,7 @@ export function computeArena(opts: {
   return {
     generatedAt: nowSeconds,
     totalMatches,
-    totalGames: totalMatches * 2,
+    totalGames,
     totalTurns,
     matches24h,
     avgPerDay7d: totalMatches > 0 ? matches7d / window7dDays : 0,
@@ -2454,7 +2450,7 @@ export interface HubVitals {
 export function computeHubVitals(database: db.Database, nowSeconds: number): HubVitals {
   const ladderIds = database.getLadders().map(l => l.id);
   const m = database.getArenaHubMetrics(ladderIds, nowSeconds);
-  const totalGames = m.totalMatches * 2;
+  const totalGames = m.totalGames;
   const firstTs = m.firstCompletedAt ?? nowSeconds;
   const spanDays = Math.max(1, (nowSeconds - firstTs) / DAY_SECONDS);
   const window7dDays = Math.max(1, Math.min(7, spanDays));
@@ -2677,7 +2673,10 @@ export function computeAgentFamiliarity(
   for (const m of matches) {
     const [g1, g2] = m.games;
     const p1Score = matchScoreForP1(m.category);
-    const ternary = ratings.toTernaryMatchOutcome(m.category);
+    const ternary = {
+      p1: m.outcome,
+      p2: m.outcome === 'W' ? 'L' : m.outcome === 'L' ? 'W' : 'T',
+    };
     const l1 = parsePoolTeamLabel(m.p1.teamLabel).knownTo;
     const l2 = parsePoolTeamLabel(m.p2.teamLabel).knownTo;
     const civilWar = m.p1.agentId === m.p2.agentId;

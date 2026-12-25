@@ -624,21 +624,21 @@ describe('Coordinator', () => {
       expect(g1BattleBeats[0].viewer?.p1?.pokemon).toHaveLength(6);
       expect(g2BattleBeats[0].viewer?.lines).toBeUndefined();
       expect(g2BattleBeats[0].viewer?.p1?.pokemon).toHaveLength(6);
-      expect(g2Beats[0].game1Summary?.endReason).toBeDefined();
-      expect(g2Beats[0].game1Summary?.p1?.bankSeconds).toBeGreaterThanOrEqual(0);
-      expect(g2Beats[0].game1Summary?.p1?.initMillis).toBeGreaterThan(0);
-      expect(g2Beats[0].game1Summary?.p2?.bankSeconds).toBeGreaterThanOrEqual(0);
-      expect(g2Beats[0].game1Summary?.viewer).toBeUndefined();
-      expect(g2Beats[0].game1Summary?.p1?.pokemon).toHaveLength(6);
-      expect(g2Beats[0].game1Summary?.p2?.pokemon).toHaveLength(6);
-      for (const mon of g2Beats[0].game1Summary?.p1?.pokemon ?? []) {
+      expect(g2Beats[0].summaries?.[0]?.endReason).toBeDefined();
+      expect(g2Beats[0].summaries?.[0]?.p1?.bankSeconds).toBeGreaterThanOrEqual(0);
+      expect(g2Beats[0].summaries?.[0]?.p1?.initMillis).toBeGreaterThan(0);
+      expect(g2Beats[0].summaries?.[0]?.p2?.bankSeconds).toBeGreaterThanOrEqual(0);
+      expect(g2Beats[0].summaries?.[0]?.viewer).toBeUndefined();
+      expect(g2Beats[0].summaries?.[0]?.p1?.pokemon).toHaveLength(6);
+      expect(g2Beats[0].summaries?.[0]?.p2?.pokemon).toHaveLength(6);
+      for (const mon of g2Beats[0].summaries?.[0]?.p1?.pokemon ?? []) {
         expect(Object.keys(mon).sort()).toEqual(['color', 'percent']);
       }
-      expect(h.completedMatches[0].match.p1Game1Pokemon).toHaveLength(6);
-      expect(h.completedMatches[0].match.p2Game1Pokemon).toHaveLength(6);
-      expect(h.completedMatches[0].match.p1Game2Pokemon).toHaveLength(6);
-      expect(h.completedMatches[0].match.p2Game2Pokemon).toHaveLength(6);
-      for (const mon of h.completedMatches[0].match.p1Game1Pokemon!) {
+      expect(h.completedMatches[0].match.games[0].p1.pokemon).toHaveLength(6);
+      expect(h.completedMatches[0].match.games[0].p2.pokemon).toHaveLength(6);
+      expect(h.completedMatches[0].match.games[1].p1.pokemon).toHaveLength(6);
+      expect(h.completedMatches[0].match.games[1].p2.pokemon).toHaveLength(6);
+      for (const mon of h.completedMatches[0].match.games[0].p1.pokemon!) {
         expect(Object.keys(mon).sort()).toEqual(['color', 'percent']);
       }
 
@@ -875,18 +875,20 @@ describe('Coordinator', () => {
         expect(recovered.aborted).toEqual(['gen9customgame-0000098']);
         expect(recovered.resumed).toEqual(['gen9customgame-0000099']);
         expect(h.completedMatches).toHaveLength(1);
-        expect(h.completedMatches[0].match.p1Game1Pokemon).toEqual([{percent: 75, color: 'green'}]);
-        expect(h.completedMatches[0].match.p2Game1Pokemon).toEqual([
+        expect(h.completedMatches[0].match.games[0].p1.pokemon).toEqual([
+          {percent: 75, color: 'green'},
+        ]);
+        expect(h.completedMatches[0].match.games[0].p2.pokemon).toEqual([
           {percent: 0, color: 'fainted'},
         ]);
-        expect(h.completedMatches[0].match.game1WinHistory).toEqual([
+        expect(h.completedMatches[0].match.games[0].winHistory).toEqual([
           {turn: 1, p1: 0.54, p2: 0.46},
           {turn: 2, p1: 0.88, p2: 0.14},
         ]);
-        expect(h.completedMatches[0].match.p1Game1InitMillis).toBe(345);
-        expect(h.completedMatches[0].match.p1Game1TeamPreviewMillis).toBe(812);
-        expect(h.completedMatches[0].match.p2Game1InitMillis).toBe(456);
-        expect(h.completedMatches[0].match.p2Game1TeamPreviewMillis).toBe(923);
+        expect(h.completedMatches[0].match.games[0].p1.initMillis).toBe(345);
+        expect(h.completedMatches[0].match.games[0].p1.teamPreviewMillis).toBe(812);
+        expect(h.completedMatches[0].match.games[0].p2.initMillis).toBe(456);
+        expect(h.completedMatches[0].match.games[0].p2.teamPreviewMillis).toBe(923);
         expect(h.heartbeats.length).toBeGreaterThan(0);
         expect(
           fs.existsSync(path.join(
@@ -2481,6 +2483,7 @@ describe('Coordinator', () => {
         lastTurnMillis: 10,
         meanTurnMillis: 10,
       },
+      games: [],
     };
     const origRunDesc = Object.getOwnPropertyDescriptor(
       arbiter.TimeSlicedArenaGame.prototype,
@@ -2586,6 +2589,7 @@ describe('Coordinator', () => {
         lastTurnMillis: 10,
         meanTurnMillis: 10,
       },
+      games: [],
     };
     const origPullDesc = Object.getOwnPropertyDescriptor(packages, 'pullAndVerifyOciImage')!;
     const origRunDesc = Object.getOwnPropertyDescriptor(
@@ -2686,6 +2690,7 @@ describe('Coordinator', () => {
           lastTurnMillis: 10,
           meanTurnMillis: 10,
         },
+        games: [],
       };
       const origPullDesc = Object.getOwnPropertyDescriptor(packages, 'pullAndVerifyOciImage')!;
       const origRunDesc = Object.getOwnPropertyDescriptor(
@@ -2773,6 +2778,7 @@ describe('Coordinator', () => {
       omniscientLog: '|turn|1\n|win|Agent A\n',
       p1: {bankSeconds: 120, peakRam: 128, initMillis: 50, lastTurnMillis: 10, meanTurnMillis: 10},
       p2: {bankSeconds: 120, peakRam: 64, initMillis: 40, lastTurnMillis: 10, meanTurnMillis: 10},
+      games: [],
     };
     const origPullDesc = Object.getOwnPropertyDescriptor(packages, 'pullAndVerifyOciImage')!;
     const origRunDesc = Object.getOwnPropertyDescriptor(
@@ -2916,6 +2922,7 @@ describe('Coordinator', () => {
         lastTurnMillis: 10,
         meanTurnMillis: 10,
       },
+      games: [],
     };
     const origRunDesc = Object.getOwnPropertyDescriptor(
       arbiter.TimeSlicedArenaGame.prototype,
@@ -2988,6 +2995,7 @@ describe('Coordinator', () => {
         lastTurnMillis: 10,
         meanTurnMillis: 10,
       },
+      games: [],
     };
     const origRunDesc = Object.getOwnPropertyDescriptor(
       arbiter.TimeSlicedArenaGame.prototype,
@@ -3084,6 +3092,7 @@ describe('Coordinator', () => {
         lastTurnMillis: 10,
         meanTurnMillis: 10,
       },
+      games: [],
     };
     const origRunDesc = Object.getOwnPropertyDescriptor(
       arbiter.TimeSlicedArenaGame.prototype,
@@ -3224,6 +3233,7 @@ describe('Coordinator', () => {
         lastTurnMillis: 10,
         meanTurnMillis: 10,
       },
+      games: [],
     };
     Object.defineProperty(arbiter.TimeSlicedArenaGame.prototype, 'run', {
       configurable: true,
@@ -3302,6 +3312,7 @@ describe('Coordinator', () => {
         lastTurnMillis: 10,
         meanTurnMillis: 10,
       },
+      games: [],
     };
     Object.defineProperty(arbiter.TimeSlicedArenaGame.prototype, 'run', {
       configurable: true,
@@ -3418,6 +3429,258 @@ describe('Coordinator', () => {
       const third = await internal.loadHarvestedTeamsForLadder('gen9customgame', 'gen9customgame');
       expect(third).toHaveLength(3);
       expect(seenEtags[2]).toBe(seenEtags[1]);
+    } finally {
+      h.stateDb.close();
+    }
+  });
+
+  test('smoke-tests byot ladders with single-game /utm self-play', async () => {
+    const rootDir = path.join(tmpDir, 'agent-smoke');
+    const stateDb = new arenaDb.Database(':memory:');
+    const agentSrcDir = path.join(tmpDir, 'agent-smoke-src');
+    fs.mkdirSync(agentSrcDir, {recursive: true});
+    const runPath = path.join(agentSrcDir, 'run');
+    const legalTeam = 'Garchomp|||RoughSkin|Outrage,SwordsDance|Adamant|,252,,,,252|||||';
+    fs.writeFileSync(
+      runPath,
+      [
+        `#!${process.execPath}`,
+        'const rl = require("readline").createInterface({input: process.stdin});',
+        `process.stdout.write("/utm ${legalTeam}\\n");`,
+        'rl.on("line", line => {',
+        '  if (!line.startsWith("|request|")) return;',
+        '  const req = JSON.parse(line.slice(9));',
+        '  if (req.wait) return;',
+        '  process.stdout.write((req.teamPreview ? "team 1" : "move 1") + "\\n");',
+        '});',
+      ].join('\n'),
+      {mode: 0o755}
+    );
+    const tarPath = path.join(tmpDir, 'agent-smoke.tar.gz');
+    execFileSync('tar', ['-czf', tarPath, '-C', agentSrcDir, 'run']);
+    const sha = crypto.createHash('sha256').update(fs.readFileSync(tarPath)).digest('hex');
+
+    const statuses: serverArena.SubmissionStatusPayload[] = [];
+    const origDownloadDesc = Object.getOwnPropertyDescriptor(packages, 'downloadAndUnpackBundle')!;
+    Object.defineProperty(packages, 'downloadAndUnpackBundle', {
+      configurable: true,
+      enumerable: true,
+      get: () => (opts: {agentTargetId: string; dirs: packages.Dirs}) => {
+        const dest = path.join(opts.dirs.agents, opts.agentTargetId);
+        fs.mkdirSync(dest, {recursive: true});
+        fs.copyFileSync(runPath, path.join(dest, 'run'));
+        fs.chmodSync(path.join(dest, 'run'), 0o755);
+        return Promise.resolve({sha256: sha, unpackedBytes: 1024});
+      },
+    });
+    const agentLadder: coordinator.LadderSnapshot = {
+      id: 'gen9ou-agent-bo3',
+      slot: 'vgc',
+      format: 'gen9ou',
+      team: 'byot',
+      status: 'active',
+      min: 2,
+      entries: [],
+      pairAggregates: [],
+    };
+    const fakeClient = {
+      getPendingSubmissions: () => Promise.resolve({
+        ladders: [{
+          id: agentLadder.id,
+          slot: 'vgc' as const,
+          name: 'VGC',
+          format: agentLadder.format,
+          team: 'byot' as const,
+          min: 2,
+          status: 'active' as const,
+        }],
+        submissions: [{
+          versionId: 501,
+          agentId: 10,
+          agentSlug: 'bo3-agent',
+          agentName: 'Bo3 Agent',
+          version: '1.0.0',
+          package: 'bundle' as const,
+          url: 'https://github.com/pkmn/bo3-agent.tar.gz',
+          sha256: sha,
+          ladders: [agentLadder.id],
+          tournaments: [],
+          teamsByLadder: {},
+        }],
+      }),
+      reportSubmissionStatus: (payload: serverArena.SubmissionStatusPayload) => {
+        statuses.push(payload);
+        return Promise.resolve({
+          ok: true as const,
+          versionId: payload.versionId,
+          smokeStatus: payload.smokeStatus,
+          retiredByLadder: {},
+        });
+      },
+      sendHeartbeat: () => Promise.resolve({ok: true as const, updatedAt: 0}),
+    } as unknown as serverArena.Client;
+    const coord = new coordinator.Coordinator({
+      client: fakeClient,
+      stateDb,
+      rootDir,
+      devMode: true,
+    });
+    try {
+      expect(await coord.processPendingSubmissions(new Map([[agentLadder.id, agentLadder]])))
+        .toBe(1);
+      expect(statuses).toHaveLength(1);
+      expect(statuses[0].smokeStatus).toBe('staged');
+      expect(statuses[0].diagnostics?.[0].battleLog).toContain('|win|');
+    } finally {
+      Object.defineProperty(packages, 'downloadAndUnpackBundle', origDownloadDesc);
+      stateDb.close();
+    }
+  });
+
+  test('plays scheduled byot Bo3 match with stacked summaries plus archived a/b/c logs',
+    async () => {
+      const h = createMockCoordHarness('agent-bo3-match');
+      const bo3Ladder: coordinator.LadderSnapshot = {
+        ...h.ladderSnap,
+        id: 'gen9championsvgc2026regmdbo3',
+        slot: 'vgc',
+        format: 'gen9championsvgc2026regmdbo3',
+        team: 'byot',
+        status: 'active',
+        min: 2,
+      };
+      const mkGameRes = (
+        gameNumber: number,
+        outcome: 'W' | 'L'
+      ): arbiter.ArenaSeriesGameResult => ({
+        gameNumber,
+        seed: engine.deriveGameSeed('1,2,3,4', gameNumber),
+        winner: outcome === 'W' ? 'p1' : 'p2',
+        outcome,
+        turns: 6 + gameNumber,
+        endReason: 'win',
+        durationMillis: 15_000,
+        omniscientLog: `|turn|1\n|win|${outcome === 'W' ? 'Agent A' : 'Agent B'}\n`,
+        p1: {
+          teamPacked: TEAM_ONE,
+          bankSeconds: 120,
+          peakRam: 256,
+          initMillis: gameNumber === 1 ? 800 : 0,
+          teamPreviewMillis: 250,
+          lastTurnMillis: 90,
+          meanTurnMillis: 100,
+        },
+        p2: {
+          teamPacked: TEAM_TWO,
+          bankSeconds: 115,
+          peakRam: 300,
+          initMillis: gameNumber === 1 ? 700 : 0,
+          teamPreviewMillis: 220,
+          lastTurnMillis: 110,
+          meanTurnMillis: 120,
+        },
+      });
+      const seriesGames = [mkGameRes(1, 'W'), mkGameRes(2, 'L'), mkGameRes(3, 'W')];
+      const fakeSeriesResult: arbiter.ArenaGameResult = {
+        winner: 'p1',
+        outcome: 'W',
+        turns: 24,
+        endReason: 'win',
+        omniscientLog: seriesGames[0].omniscientLog,
+        p1: seriesGames[0].p1,
+        p2: seriesGames[0].p2,
+        games: seriesGames,
+      };
+      const origRunDesc = Object.getOwnPropertyDescriptor(
+        arbiter.TimeSlicedArenaGame.prototype,
+        'run'
+      )!;
+      Object.defineProperty(arbiter.TimeSlicedArenaGame.prototype, 'run', {
+        ...origRunDesc,
+        async value(this: {
+          onTurn?: (info: arbiter.TurnHeartbeatInfo) => Promise<void> | void;
+          onGameEnd?: (game: arbiter.ArenaSeriesGameResult) => Promise<void> | void;
+        }) {
+          for (const g of seriesGames) {
+            await this.onTurn?.({
+              game: g.gameNumber,
+              bestOf: 3,
+              phase: 'battle',
+              turn: 1,
+              activeSlot: 'p1',
+              turnStartedAt: 1_760_000_000 + g.gameNumber * 30,
+              turnBudgetSeconds: 55,
+              incrementSeconds: 0,
+              omniscientLog: '|turn|1\n',
+              p1: {bankSeconds: 120, lastTurnMillis: 90, meanTurnMillis: 100, ram: 256},
+              p2: {bankSeconds: 115, lastTurnMillis: 110, meanTurnMillis: 120, ram: 300},
+            });
+            await this.onGameEnd?.(g);
+          }
+          return fakeSeriesResult;
+        },
+      });
+      try {
+        installLocalAgent(h, {versionId: 30, agentId: 1, slug: 'foul-play', version: '3.0.0'});
+        installLocalAgent(h, {versionId: 25, agentId: 2, slug: 'pokechamp', version: '1.0.0'});
+
+        const played = await h.coord.playNextScheduledMatch([bo3Ladder]);
+        expect(played?.ladderId).toBe(bo3Ladder.id);
+        expect(h.completedMatches).toHaveLength(1);
+        const sent = h.completedMatches[0];
+        expect(sent.match.outcome).toBe('W');
+        expect(sent.match.category).toBe('WLW');
+        expect(sent.match.games).toHaveLength(3);
+        expect(sent.logs).toHaveLength(3);
+
+        const g3Beat = h.heartbeats.find(
+          (hb): hb is serverArena.LiveMatchInput => !('idle' in hb) && hb.game === 3
+        );
+        expect(g3Beat?.bestOf).toBe(3);
+        expect(g3Beat?.swapped).toBe(false);
+        expect(g3Beat?.summaries).toHaveLength(2);
+        expect(g3Beat?.summaries?.[0].winnerSlot).toBe('p1');
+        expect(g3Beat?.summaries?.[1].winnerSlot).toBe('p2');
+
+        const logsLadderDir = path.join(h.dirs.logs, bo3Ladder.id);
+        const dayDir = fs.readdirSync(logsLadderDir).find(d => /^\d{4}-\d{2}-\d{2}$/.test(d))!;
+        const files = fs.readdirSync(path.join(logsLadderDir, dayDir))
+          .filter(f => f.endsWith('.log.json'))
+          .sort();
+        expect(files).toHaveLength(3);
+        expect(files.map(f => f.slice(-10))).toEqual(['a.log.json', 'b.log.json', 'c.log.json']);
+      } finally {
+        Object.defineProperty(arbiter.TimeSlicedArenaGame.prototype, 'run', origRunDesc);
+        h.stateDb.close();
+      }
+    });
+
+  test('aborts interrupted byot Bo3 match checkpoint on daemon restart', async () => {
+    const h = createMockCoordHarness('agent-bo3-abort');
+    try {
+      h.stateDb.createMatchCheckpoint({
+        id: 'gen9championsvgc2026regmdbo3-0000001',
+        ladderId: 'gen9championsvgc2026regmdbo3',
+        format: 'gen9championsvgc2026regmdbo3',
+        version: '0.11.0',
+        teamMode: 'byot',
+        p1: {
+          versionId: 30, agentId: 1, slug: 'foul-play', name: 'Foul Play',
+          version: '3.0.0', mode: 'native', target: 'foul-play-3.0.0-v30', teamPacked: '',
+        },
+        p2: {
+          versionId: 25, agentId: 2, slug: 'pokechamp', name: 'PokeChamp',
+          version: '1.0.0', mode: 'native', target: 'pokechamp-1.0.0-v25', teamPacked: '',
+        },
+        seed: '1,2,3,4',
+        startedAt: 1000,
+      });
+
+      const recovered = await h.coord.recoverIncompleteMatches();
+      expect(recovered.aborted).toEqual(['gen9championsvgc2026regmdbo3-0000001']);
+      expect(recovered.resumed).toEqual([]);
+      expect(h.stateDb.getMatchCheckpoint('gen9championsvgc2026regmdbo3-0000001')?.status)
+        .toBe('aborted');
     } finally {
       h.stateDb.close();
     }

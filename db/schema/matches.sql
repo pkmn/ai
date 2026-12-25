@@ -1,107 +1,52 @@
--- Append-only ledger of completed 2-game blind-pair ladder matches and per-match runtime telemetry.
+-- Append-only ledger of completed ladder matches (2-game blind pairs and `byot` Best-of-N series).
+-- Individual games and per-game telemetry live in `match_games`.
 --
 -- Features: Recent match feeds (`/arena/battles`, `/api/live.json`, `/projects/<slug>#matches`),
 --   idempotent match ingestion (`POST /api/arena/match-complete` deduplicates on `id`), and audit
 --   verification of sufficient statistics in `ladder_entries` and `pair_aggregates`.
 -- Relationships: References `ladders` and the two competing `agent_versions` (`p1_version_id`,
---   `p2_version_id`).
--- Why standalone: Every ladder match consists of two games played on the same PRNG seed with swapped
---   teams (`(T1, T2)` in Game 1, `(T2, T1)` in Game 2) to cancel team matchup bias to first order.
---   Storing the 2-game blind pair as a single atomic row reflects the atomic statistical observation
---   modeled by Generalized Davidson ratings while intentionally omitting full battle logs or team
---   sheets so competitors cannot harvest ladder replays to counter-style opponents.
+--   `p2_version_id`). Parent of `match_games`.
+-- Why standalone: Blind-pair ladders play 2 games with swapped teams (`(T1, T2)` then `(T2, T1)`
+--   on the same PRNG seed) while `byot` ladders play a single Best-of-N series where each agent
+--   supplies its own team via `/utm <packed_team>`. Storing one row per rated match in `matches`
+--   and 1..N per-game rows in `match_games` avoids fixed column duplication while keeping battle
+--   logs and team sheets out of SQLite so competitors cannot scout active private ladders.
 CREATE TABLE IF NOT EXISTS matches (
   -- Globally unique match identifier assigned by the Arena runner (e.g. 'gen1ou-0000999').
   id TEXT PRIMARY KEY,
   -- Ladder epoch on which this match was played.
   ladder_id TEXT NOT NULL REFERENCES ladders(id),
-  -- Agent version assigned to slot P1 in Game 1 (and P2 in Game 2). All `game1_outcome` / `game2_outcome`
-  -- and `category` values are recorded from `p1_version_id`'s perspective.
+  -- Agent version assigned to Match P1 (Showdown P1 in blind-pair Game 1 and P2 in Game 2;
+  -- Showdown P1 across all games of an `byot` Best-of-N series). `outcome` and `category` are
+  -- recorded from `p1_version_id`'s perspective.
   p1_version_id INTEGER NOT NULL REFERENCES agent_versions(id),
-  -- Agent version assigned to slot P2 in Game 1 (and P1 in Game 2).
+  -- Agent version assigned to Match P2.
   p2_version_id INTEGER NOT NULL REFERENCES agent_versions(id),
-  -- Deterministic @pkmn/sim PRNG seed shared across both games of the blind pair.
+  -- Base deterministic @pkmn/sim PRNG seed for this match (shared across Games 1 & 2 for
+  -- blind pairs; per-game seeds in `match_games` derive from this seed for Best-of-N series).
   seed TEXT NOT NULL,
   -- Optional anonymized team short-hash labels on `pools` ladders (e.g. 'b7b8bb1cbc73' when drawn
   -- from a third-party competitor's pool, or 'P1:16d479804e3d' / 'P2:16d479804e3d' when drawn from
   -- Match Player 1's or Match Player 2's submitted pool; at most one team in a match can belong to
-  -- either active player), or NULL on `random` / `harvested` ladders. Never reveals species/sets.
+  -- either active player), or NULL on `random` / `harvested` / `byot` ladders.
   p1_team_label TEXT,
   p2_team_label TEXT,
-  -- Individual game outcomes from `p1_version_id`'s perspective ('W', 'L', or 'T').
-  game1_outcome TEXT NOT NULL CHECK (game1_outcome IN ('W', 'L', 'T')),
-  game2_outcome TEXT NOT NULL CHECK (game2_outcome IN ('W', 'L', 'T')),
-  -- Combined 2-game category from `p1_version_id`'s perspective:
-  --   'WW' (2-0), 'WT'/'TW' (1.5-0.5), 'WL'/'LW'/'TT' (1-1 split), 'TL'/'LT' (0.5-1.5), 'LL' (0-2).
-  category TEXT NOT NULL
-    CHECK (category IN ('WW', 'WT', 'TW', 'WL', 'LW', 'TT', 'TL', 'LT', 'LL')),
-  -- Turn counts for Game 1 and Game 2.
-  game1_turns INTEGER NOT NULL,
-  game2_turns INTEGER NOT NULL,
-  -- Termination reason for each game (e.g. 'win', 'tie', 'turn-limit', 'timeout', 'crash', 'oom',
-  -- 'invalid-choice').
-  game1_end_reason TEXT NOT NULL,
-  game2_end_reason TEXT NOT NULL,
-  -- Peak XNU physical memory footprint (MiB) observed for each agent in Game 1 and Game 2.
-  p1_game1_peak_ram REAL NOT NULL,
-  p1_game2_peak_ram REAL NOT NULL,
-  p2_game1_peak_ram REAL NOT NULL,
-  p2_game2_peak_ram REAL NOT NULL,
-  -- Remaining Showdown chess-clock bank (in seconds) at the end of Game 1 and Game 2 for each agent.
-  p1_game1_bank_seconds REAL NOT NULL,
-  p1_game2_bank_seconds REAL NOT NULL,
-  p2_game1_bank_seconds REAL NOT NULL,
-  p2_game2_bank_seconds REAL NOT NULL,
-  -- Initialization latency before `/ready` (in milliseconds) in Game 1 and Game 2 for each agent.
-  p1_game1_init_millis REAL NOT NULL DEFAULT 0.0,
-  p1_game2_init_millis REAL NOT NULL DEFAULT 0.0,
-  p2_game1_init_millis REAL NOT NULL DEFAULT 0.0,
-  p2_game2_init_millis REAL NOT NULL DEFAULT 0.0,
-  -- Team preview decision latency (in milliseconds) in Game 1 and Game 2, or NULL when format has no team preview.
-  p1_game1_team_preview_millis REAL,
-  p1_game2_team_preview_millis REAL,
-  p2_game1_team_preview_millis REAL,
-  p2_game2_team_preview_millis REAL,
-  -- Mean decision latency per regular turn (in milliseconds) in Game 1 and Game 2 for each agent.
-  p1_game1_mean_turn_millis REAL NOT NULL,
-  p1_game2_mean_turn_millis REAL NOT NULL,
-  p2_game1_mean_turn_millis REAL NOT NULL,
-  p2_game2_mean_turn_millis REAL NOT NULL,
-  -- Unix timestamp (seconds) when Game 2 finished.
-  completed_at INTEGER NOT NULL,
-  -- Mean host-measured CPU utilization (effective cores) in Game 1 and Game 2, or NULL when unavailable.
-  p1_game1_cpu_cores REAL,
-  p1_game2_cpu_cores REAL,
-  p2_game1_cpu_cores REAL,
-  p2_game2_cpu_cores REAL,
-  -- Sanitized final party health (`[{"percent":0..100,"color":"green"|"yellow"|"red"|"fainted"}]`,
-  -- alive first, fainted last) at the end of Game 1 and Game 2 for each player, or NULL when unavailable.
-  p1_game1_pokemon TEXT,
-  p1_game2_pokemon TEXT,
-  p2_game1_pokemon TEXT,
-  p2_game2_pokemon TEXT,
-  -- Per-turn win probability history (`[{"turn":0,"p1":0.52,"p2":0.48},...]`, Match P1/P2
-  -- perspective; jittered and integer-rounded on non-`random` ladders so post-match expanded
-  -- charts match the final live chart without exposing exact private-team search evaluations),
-  -- or NULL when neither agent emitted `/info` win probabilities.
-  game1_win_history TEXT,
-  game2_win_history TEXT,
-  -- Mean host-measured Metal GPU utilization (0..100%) in Game 1 and Game 2, or NULL when unused.
-  p1_game1_gpu_percent REAL,
-  p1_game2_gpu_percent REAL,
-  p2_game1_gpu_percent REAL,
-  p2_game2_gpu_percent REAL,
-  -- Point-in-time MAP Generalized Davidson Elo ratings for Player 1 and Player 2 immediately before
-  -- and after this match was ingested into the ladder graph, or NULL prior to replay/backfill.
+  -- Authoritative match-level outcome from `p1_version_id`'s perspective ('W', 'L', or 'T').
+  outcome TEXT NOT NULL CHECK (outcome IN ('W', 'L', 'T')),
+  -- Per-game outcome sequence from `p1_version_id`'s perspective:
+  --   2-game blind-pair ladders: 'WW', 'WT', 'TW', 'WL', 'LW', 'TT', 'TL', 'LT', 'LL'
+  --   `byot` Best-of-N series: e.g. 'WW', 'WLW', 'LWW', 'WLL', 'LWL', 'LL', 'W', 'L', 'T'
+  category TEXT NOT NULL CHECK (category != '' AND category NOT GLOB '*[^WLT]*'),
+  -- Point-in-time MAP Elo ratings for Player 1 and Player 2 immediately before and after this
+  -- match was ingested into the ladder graph, or NULL prior to replay/backfill.
   p1_elo_before REAL,
   p1_elo_after REAL,
   p2_elo_before REAL,
   p2_elo_after REAL,
-  -- Unix timestamp (seconds) when Game 1 started, and wall-clock durations (ms) of Games 1 and 2,
-  -- or NULL for matches recorded before duration tracking.
+  -- Unix timestamp (seconds) when Game 1 started (or NULL for pre-duration matches) and when
+  -- the final game completed.
   started_at INTEGER,
-  game1_duration_millis INTEGER,
-  game2_duration_millis INTEGER
+  completed_at INTEGER NOT NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_matches_ladder_completed

@@ -470,63 +470,41 @@ describe('system telemetry parsers & TrafficTracker', () => {
       });
       db.applySubmissionStatus({versionId: va.id, smokeStatus: 'passed', now: now + 1});
       db.applySubmissionStatus({versionId: vb.id, smokeStatus: 'passed', now: now + 1});
-      const baseMatch = {
+      const makeFaultMatch = (id: string, g1EndReason: string, completedAt: number) => ({
+        id,
         ladderId: 'gen1ou20261109',
         p1VersionId: va.id,
         p2VersionId: vb.id,
         seed: '1,2,3,4',
-        game1Outcome: 'W' as const,
-        game2Outcome: 'L' as const,
         category: 'WL' as const,
-        game1Turns: 10,
-        game2Turns: 10,
-        p1Game1PeakRam: 20,
-        p1Game2PeakRam: 20,
-        p2Game1PeakRam: 20,
-        p2Game2PeakRam: 20,
-        p1Game1InitMillis: 10,
-        p1Game2InitMillis: 10,
-        p2Game1InitMillis: 10,
-        p2Game2InitMillis: 10,
-        p1Game1MeanTurnMillis: 10,
-        p1Game2MeanTurnMillis: 10,
-        p2Game1MeanTurnMillis: 10,
-        p2Game2MeanTurnMillis: 10,
-        p1Game1BankSeconds: 100,
-        p1Game2BankSeconds: 100,
-        p2Game1BankSeconds: 100,
-        p2Game2BankSeconds: 100,
-      };
+        games: [
+          {
+            gameNumber: 1,
+            seed: '1,2,3,4',
+            outcome: 'W' as const,
+            turns: 10,
+            endReason: g1EndReason,
+            p1: {peakRam: 20, bankSeconds: 100, initMillis: 10, meanTurnMillis: 10},
+            p2: {peakRam: 20, bankSeconds: 100, initMillis: 10, meanTurnMillis: 10},
+          },
+          {
+            gameNumber: 2,
+            seed: '1,2,3,4',
+            outcome: 'L' as const,
+            turns: 10,
+            endReason: 'normal',
+            p1: {peakRam: 20, bankSeconds: 100, initMillis: 10, meanTurnMillis: 10},
+            p2: {peakRam: 20, bankSeconds: 100, initMillis: 10, meanTurnMillis: 10},
+          },
+        ],
+        completedAt,
+      });
       // 1. Clean match inside 24h window.
-      db.recordCompletedMatch({
-        match: {
-          ...baseMatch,
-          id: 'm-clean',
-          game1EndReason: 'normal',
-          game2EndReason: 'normal',
-          completedAt: now - 3600,
-        },
-      });
+      db.recordCompletedMatch({match: makeFaultMatch('m-clean', 'normal', now - 3600)});
       // 2. Faulted match (timeout) inside 24h window.
-      db.recordCompletedMatch({
-        match: {
-          ...baseMatch,
-          id: 'm-fault',
-          game1EndReason: 'timeout',
-          game2EndReason: 'normal',
-          completedAt: now - 1800,
-        },
-      });
+      db.recordCompletedMatch({match: makeFaultMatch('m-fault', 'timeout', now - 1800)});
       // 3. Faulted match (crash) outside 24h window (25h ago) must be excluded.
-      db.recordCompletedMatch({
-        match: {
-          ...baseMatch,
-          id: 'm-old-fault',
-          game1EndReason: 'crash',
-          game2EndReason: 'normal',
-          completedAt: now - 25 * 3600,
-        },
-      });
+      db.recordCompletedMatch({match: makeFaultMatch('m-old-fault', 'crash', now - 25 * 3600)});
       expect(db.getRecentFaultSummary(now)).toEqual({matches: 2, faults: 1});
     } finally {
       db.close();

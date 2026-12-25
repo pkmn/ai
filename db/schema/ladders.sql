@@ -21,14 +21,15 @@ CREATE TABLE IF NOT EXISTS ladders (
   format TEXT NOT NULL,
   -- @pkmn/sim version (e.g. '0.11.0') used to simulate battles and validate teams on this ladder.
   version TEXT NOT NULL,
-  -- How teams are supplied before each blind-pair match:
+  -- How teams are supplied before each match:
   --   'harvested': sampled from curated public tournament/high-ladder pools on the Arena runner
   --   'random': generated per seed by @pkmn/sim (e.g. gen9randombattle)
   --   'pools': sampled from competitor-submitted team rosters (e.g. 20 unique VGC teams per agent)
-  team TEXT NOT NULL CHECK (team IN ('harvested', 'random', 'pools')),
+  --   'byot': supplied by each agent via `/utm <packed_team>` (single BoN series, no team swap)
+  team TEXT NOT NULL CHECK (team IN ('harvested', 'random', 'pools', 'byot')),
   -- Minimum distinct active agents required before the matchmaker schedules games on this ladder
-  -- (2 for 'harvested'/'random'; >= 4 for 'pools' so every agent's roster has uniform 2/N weight
-  -- while enforcing at most one active-player team per match).
+  -- (2 for 'harvested'/'random'/'byot'; >= 4 for 'pools' so every agent's roster has uniform 2/N
+  -- weight while enforcing at most one active-player team per match).
   min INTEGER NOT NULL,
   -- Required number of unique teams each competitor must submit when `team = 'pools'` (e.g. 20);
   -- NULL for 'harvested' and 'random' ladders.

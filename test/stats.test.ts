@@ -4,6 +4,7 @@ import * as os from 'os';
 import * as path from 'path';
 
 import {Database, estimateSideGameThinkSeconds, resolveMatchDuration} from '../db';
+import type * as dbTypes from '../db';
 import {buildReignRowsHtml} from '../server/profile/stats';
 import type * as ratings from '../server/ratings';
 import * as render from '../server/render';
@@ -26,18 +27,34 @@ const TEAM_D =
   'Urshifu||mysticwater|unseenfist|' +
   'surgingstrikes,closecombat,aquajet,detect|Adamant||||||50|';
 
-const BASE_SIDE = {
-  p1Game1PeakRam: 400, p1Game2PeakRam: 400,
-  p2Game1PeakRam: 400, p2Game2PeakRam: 400,
-  p1Game1BankSeconds: 380, p1Game2BankSeconds: 380,
-  p2Game1BankSeconds: 380, p2Game2BankSeconds: 380,
-  p1Game1InitMillis: 200, p1Game2InitMillis: 200,
-  p2Game1InitMillis: 200, p2Game2InitMillis: 200,
-  p1Game1TeamPreviewMillis: 300, p1Game2TeamPreviewMillis: 300,
-  p2Game1TeamPreviewMillis: 300, p2Game2TeamPreviewMillis: 300,
-  p1Game1MeanTurnMillis: 200, p1Game2MeanTurnMillis: 200,
-  p2Game1MeanTurnMillis: 100, p2Game2MeanTurnMillis: 100,
+const BASE_P1 = {
+  peakRam: 400, bankSeconds: 380, initMillis: 200, teamPreviewMillis: 300, meanTurnMillis: 200,
 };
+const BASE_P2 = {
+  peakRam: 400, bankSeconds: 380, initMillis: 200, teamPreviewMillis: 300, meanTurnMillis: 100,
+};
+
+function mkGame(
+  outcome: ratings.GameOutcome,
+  turns: number,
+  endReason = 'win',
+  opts?: {
+    durationMillis?: number;
+    winHistory?: dbTypes.WinHistoryPoint[];
+    p1?: Partial<dbTypes.MatchGameSideInput>;
+    p2?: Partial<dbTypes.MatchGameSideInput>;
+  }
+): dbTypes.MatchGameInput {
+  return {
+    outcome,
+    turns,
+    endReason,
+    ...(opts?.durationMillis !== undefined ? {durationMillis: opts.durationMillis} : {}),
+    ...(opts?.winHistory ? {winHistory: opts.winHistory} : {}),
+    p1: {...BASE_P1, ...opts?.p1},
+    p2: {...BASE_P2, ...opts?.p2},
+  };
+}
 
 interface PoolsFixture {
   dir: string;
@@ -126,7 +143,6 @@ function createPoolsFixture(seedDefaultMatches = true): PoolsFixture {
     // Alpha wins G1 (piloting own), loses G2 (facing own) -> WL split (Team A wins mirror 2-0).
     db.recordCompletedMatch({
       match: {
-        ...BASE_SIDE,
         id: 'vgc-1',
         ladderId: 'vgc2026',
         p1VersionId: v1,
@@ -134,24 +150,26 @@ function createPoolsFixture(seedDefaultMatches = true): PoolsFixture {
         seed: '1,2,3,4',
         p1TeamLabel: `P1:${hA}`,
         p2TeamLabel: hC,
-        game1Outcome: 'W',
-        game2Outcome: 'L',
         category: 'WL',
-        game1Turns: 10,
-        game2Turns: 12,
-        game1EndReason: 'win',
-        game2EndReason: 'win',
-        p1Game1Pokemon: [
-          {percent: 80, color: 'green'},
-          {percent: 50, color: 'yellow'},
-          {percent: 0, color: 'fainted'},
+        games: [
+          mkGame('W', 10, 'win', {
+            durationMillis: 120_000,
+            winHistory: [{turn: 1, p1: 0.8, p2: 0.2}],
+            p1: {
+              pokemon: [
+                {percent: 80, color: 'green'},
+                {percent: 50, color: 'yellow'},
+                {percent: 0, color: 'fainted'},
+              ],
+            },
+          }),
+          mkGame('L', 12, 'win', {
+            durationMillis: 180_000,
+            winHistory: [{turn: 1, p1: 0.2, p2: 0.8}],
+            p2: {pokemon: [{percent: 40, color: 'yellow'}, {percent: 0, color: 'fainted'}]},
+          }),
         ],
-        p2Game2Pokemon: [{percent: 40, color: 'yellow'}, {percent: 0, color: 'fainted'}],
-        game1WinHistory: [{turn: 1, p1: 0.8, p2: 0.2}],
-        game2WinHistory: [{turn: 1, p1: 0.2, p2: 0.8}],
         startedAt: NOW - 3600,
-        game1DurationMillis: 120_000,
-        game2DurationMillis: 180_000,
         completedAt: NOW - 3300,
       },
     });
@@ -160,7 +178,6 @@ function createPoolsFixture(seedDefaultMatches = true): PoolsFixture {
     // Neutral pilots for both Alpha and Beta; WL split means Alpha's team wins mirror 2-0.
     db.recordCompletedMatch({
       match: {
-        ...BASE_SIDE,
         id: 'vgc-2',
         ladderId: 'vgc2026',
         p1VersionId: v3,
@@ -168,16 +185,12 @@ function createPoolsFixture(seedDefaultMatches = true): PoolsFixture {
         seed: '1,2,3,5',
         p1TeamLabel: hA,
         p2TeamLabel: hB,
-        game1Outcome: 'W',
-        game2Outcome: 'L',
         category: 'WL',
-        game1Turns: 8,
-        game2Turns: 10,
-        game1EndReason: 'win',
-        game2EndReason: 'timeout',
+        games: [
+          mkGame('W', 8, 'win', {durationMillis: 90_000}),
+          mkGame('L', 10, 'timeout', {durationMillis: 150_000}),
+        ],
         startedAt: NOW - 1800,
-        game1DurationMillis: 90_000,
-        game2DurationMillis: 150_000,
         completedAt: NOW - 1560,
       },
     });
@@ -203,8 +216,7 @@ describe('match duration helpers', () => {
     expect(resolveMatchDuration({
       startedAt: 1000,
       completedAt: 1500,
-      game1DurationMillis: 120_000,
-      game2DurationMillis: 180_000,
+      gameDurationsMillis: [120_000, 180_000],
       estimatedSeconds: 200,
     })).toEqual({seconds: 300, estimated: false});
   });
@@ -306,7 +318,6 @@ describe('stats computation', () => {
         const cat = `${g1}${g2}` as ratings.MatchCategory;
         f.db.recordCompletedMatch({
           match: {
-            ...BASE_SIDE,
             id: `vgc-b-${idx}`,
             ladderId: 'vgc2026',
             p1VersionId: f.versions.v3,
@@ -314,16 +325,12 @@ describe('stats computation', () => {
             seed: `1,2,3,${idx}`,
             p1TeamLabel: f.hashes.hA,
             p2TeamLabel: f.hashes.hB,
-            game1Outcome: g1,
-            game2Outcome: g2,
             category: cat,
-            game1Turns: 8,
-            game2Turns: 8,
-            game1EndReason: 'win',
-            game2EndReason: 'win',
+            games: [
+              mkGame(g1, 8, 'win', {durationMillis: 60_000}),
+              mkGame(g2, 8, 'win', {durationMillis: 60_000}),
+            ],
             startedAt: NOW - 5000 + idx * 10,
-            game1DurationMillis: 60_000,
-            game2DurationMillis: 60_000,
             completedAt: NOW - 4900 + idx * 10,
           },
         });
@@ -394,7 +401,6 @@ describe('stats computation', () => {
     try {
       f.db.recordCompletedMatch({
         match: {
-          ...BASE_SIDE,
           id: 'vgc-tie-win',
           ladderId: 'vgc2026',
           p1VersionId: f.versions.v3,
@@ -402,13 +408,8 @@ describe('stats computation', () => {
           seed: '1,2,3,9',
           p1TeamLabel: f.hashes.hA,
           p2TeamLabel: f.hashes.hB,
-          game1Outcome: 'W',
-          game2Outcome: 'T',
           category: 'WT',
-          game1Turns: 10,
-          game2Turns: 10,
-          game1EndReason: 'win',
-          game2EndReason: 'tie',
+          games: [mkGame('W', 10, 'win'), mkGame('T', 10, 'tie')],
           completedAt: NOW - 1000,
         },
       });
@@ -466,7 +467,6 @@ describe('stats computation', () => {
       f.db.applySubmissionStatus({versionId: v1b, smokeStatus: 'passed', now: later + 100});
       f.db.recordCompletedMatch({
         match: {
-          ...BASE_SIDE,
           id: 'vgc-cw',
           ladderId: 'vgc2026',
           p1VersionId: f.versions.v1,
@@ -474,13 +474,8 @@ describe('stats computation', () => {
           seed: '1,2,3,7',
           p1TeamLabel: `P1:${f.hashes.hA}`,
           p2TeamLabel: f.hashes.hC,
-          game1Outcome: 'W',
-          game2Outcome: 'L',
           category: 'WL',
-          game1Turns: 8,
-          game2Turns: 8,
-          game1EndReason: 'win',
-          game2EndReason: 'win',
+          games: [mkGame('W', 8), mkGame('L', 8)],
           completedAt: NOW - 1000,
         },
       });
@@ -544,7 +539,6 @@ describe('stats computation', () => {
       // rosters (`hC`, `hD`), which always count as Unknown (0/0/100%).
       f.db.recordCompletedMatch({
         match: {
-          ...BASE_SIDE,
           id: 'vgc-anchor-cw',
           ladderId: 'vgc2026',
           p1VersionId: f.versions.v1,
@@ -552,13 +546,8 @@ describe('stats computation', () => {
           seed: '1,2,3,9',
           p1TeamLabel: f.hashes.hC,
           p2TeamLabel: f.hashes.hD,
-          game1Outcome: 'W',
-          game2Outcome: 'L',
           category: 'WL',
-          game1Turns: 8,
-          game2Turns: 8,
-          game1EndReason: 'win',
-          game2EndReason: 'win',
+          games: [mkGame('W', 8), mkGame('L', 8)],
           completedAt: NOW - 1000,
         },
       });
@@ -813,7 +802,6 @@ describe('stats computation', () => {
     ) => {
       f.db.recordCompletedMatch({
         match: {
-          ...BASE_SIDE,
           id,
           ladderId: 'vgc2026',
           p1VersionId,
@@ -821,15 +809,11 @@ describe('stats computation', () => {
           seed: '1,2,3,4',
           p1TeamLabel: `P1:${f.hashes.hA}`,
           p2TeamLabel: f.hashes.hC,
-          game1Outcome: g1,
-          game2Outcome: g2,
           category: `${g1}${g2}` as ratings.MatchCategory,
-          game1Turns: 10,
-          game2Turns: 10,
-          game1EndReason: 'win',
-          game2EndReason: 'win',
-          p1Game1MeanTurnMillis: turnMillis,
-          p1Game2MeanTurnMillis: turnMillis,
+          games: [
+            mkGame(g1, 10, 'win', {p1: {meanTurnMillis: turnMillis}}),
+            mkGame(g2, 10, 'win', {p1: {meanTurnMillis: turnMillis}}),
+          ],
           completedAt: NOW - 1000,
         },
       });
@@ -990,7 +974,6 @@ describe('stats computation', () => {
       // Turn 2 has only Alpha (BS = 0.25) and must be excluded from paired ΔBrier.
       f.db.recordCompletedMatch({
         match: {
-          ...BASE_SIDE,
           id: 'vgc-paired-1',
           ladderId: 'vgc2026',
           p1VersionId: f.versions.v1,
@@ -998,15 +981,11 @@ describe('stats computation', () => {
           seed: '1,2,3,10',
           p1TeamLabel: `P1:${f.hashes.hA}`,
           p2TeamLabel: f.hashes.hC,
-          game1Outcome: 'W',
-          game2Outcome: 'W',
           category: 'WW',
-          game1Turns: 6,
-          game2Turns: 6,
-          game1EndReason: 'win',
-          game2EndReason: 'win',
-          game1WinHistory: [{turn: 1, p1: 0.9, p2: 0.4}, {turn: 2, p1: 0.5}],
-          game2WinHistory: [{turn: 1, p1: 0.9, p2: 0.4}],
+          games: [
+            mkGame('W', 6, 'win', {winHistory: [{turn: 1, p1: 0.9, p2: 0.4}, {turn: 2, p1: 0.5}]}),
+            mkGame('W', 6, 'win', {winHistory: [{turn: 1, p1: 0.9, p2: 0.4}]}),
+          ],
           completedAt: NOW - 1000,
         },
       });
@@ -1041,7 +1020,6 @@ describe('stats computation', () => {
       ) => {
         f.db.recordCompletedMatch({
           match: {
-            ...BASE_SIDE,
             id,
             ladderId: 'vgc2026',
             p1VersionId,
@@ -1049,15 +1027,11 @@ describe('stats computation', () => {
             seed: `1,2,3,${20 + idx}`,
             p1TeamLabel: f.hashes.hA,
             p2TeamLabel: f.hashes.hB,
-            game1Outcome: 'W',
-            game2Outcome: 'W',
             category: 'WW',
-            game1Turns: 8,
-            game2Turns: 8,
-            game1EndReason: 'win',
-            game2EndReason: 'win',
-            game1WinHistory: [{turn: 1, p1: p1Win, p2: p2Win}],
-            game2WinHistory: [{turn: 1, p1: p1Win, p2: p2Win}],
+            games: [
+              mkGame('W', 8, 'win', {winHistory: [{turn: 1, p1: p1Win, p2: p2Win}]}),
+              mkGame('W', 8, 'win', {winHistory: [{turn: 1, p1: p1Win, p2: p2Win}]}),
+            ],
             completedAt: NOW - 1000 + idx,
           },
         });
@@ -1092,7 +1066,6 @@ describe('stats computation', () => {
     try {
       f.db.recordCompletedMatch({
         match: {
-          ...BASE_SIDE,
           id: 'vgc-solo-brier',
           ladderId: 'vgc2026',
           p1VersionId: f.versions.v1,
@@ -1100,15 +1073,11 @@ describe('stats computation', () => {
           seed: '1,2,3,30',
           p1TeamLabel: `P1:${f.hashes.hA}`,
           p2TeamLabel: f.hashes.hC,
-          game1Outcome: 'W',
-          game2Outcome: 'L',
           category: 'WL',
-          game1Turns: 6,
-          game2Turns: 6,
-          game1EndReason: 'win',
-          game2EndReason: 'win',
-          game1WinHistory: [{turn: 1, p1: 0.8}],
-          game2WinHistory: [{turn: 1, p1: 0.2}],
+          games: [
+            mkGame('W', 6, 'win', {winHistory: [{turn: 1, p1: 0.8}]}),
+            mkGame('L', 6, 'win', {winHistory: [{turn: 1, p1: 0.2}]}),
+          ],
           completedAt: NOW - 500,
         },
       });
@@ -1150,7 +1119,6 @@ describe('stats computation', () => {
     try {
       f.db.recordCompletedMatch({
         match: {
-          ...BASE_SIDE,
           id: 'vgc-ver-paired',
           ladderId: 'vgc2026',
           p1VersionId: f.versions.v1,
@@ -1158,15 +1126,11 @@ describe('stats computation', () => {
           seed: '1,2,3,40',
           p1TeamLabel: `P1:${f.hashes.hA}`,
           p2TeamLabel: f.hashes.hC,
-          game1Outcome: 'W',
-          game2Outcome: 'W',
           category: 'WW',
-          game1Turns: 6,
-          game2Turns: 6,
-          game1EndReason: 'win',
-          game2EndReason: 'win',
-          game1WinHistory: [{turn: 1, p1: 0.9, p2: 0.4}],
-          game2WinHistory: [{turn: 1, p1: 0.9, p2: 0.4}],
+          games: [
+            mkGame('W', 6, 'win', {winHistory: [{turn: 1, p1: 0.9, p2: 0.4}]}),
+            mkGame('W', 6, 'win', {winHistory: [{turn: 1, p1: 0.9, p2: 0.4}]}),
+          ],
           completedAt: NOW - 500,
         },
       });
@@ -1272,37 +1236,25 @@ describe('stats computation', () => {
 
       f.db.recordCompletedMatch({
         match: {
-          ...BASE_SIDE,
           id: 'rby-1',
           ladderId: 'rby2026',
           p1VersionId: alphaRby,
           p2VersionId: betaAll,
           seed: '1,2,3,1',
-          game1Outcome: 'W',
-          game2Outcome: 'W',
           category: 'WW',
-          game1Turns: 40,
-          game2Turns: 40,
-          game1EndReason: 'win',
-          game2EndReason: 'win',
+          games: [mkGame('W', 40), mkGame('W', 40)],
           completedAt: NOW - 2000,
         },
       });
       f.db.recordCompletedMatch({
         match: {
-          ...BASE_SIDE,
           id: 'vgc-1',
           ladderId: 'vgc2026',
           p1VersionId: alphaVgc,
           p2VersionId: betaAll,
           seed: '1,2,3,2',
-          game1Outcome: 'L',
-          game2Outcome: 'W',
           category: 'LW',
-          game1Turns: 8,
-          game2Turns: 8,
-          game1EndReason: 'oom',
-          game2EndReason: 'win',
+          games: [mkGame('L', 8, 'oom'), mkGame('W', 8, 'win')],
           completedAt: NOW - 1000,
         },
       });
@@ -1336,19 +1288,13 @@ describe('stats computation', () => {
 
       f.db.recordCompletedMatch({
         match: {
-          ...BASE_SIDE,
           id: 'vgc-old',
           ladderId: 'vgc2026',
           p1VersionId: alphaOld,
           p2VersionId: beta,
           seed: '1,2,3,3',
-          game1Outcome: 'L',
-          game2Outcome: 'L',
           category: 'LL',
-          game1Turns: 6,
-          game2Turns: 6,
-          game1EndReason: 'oom',
-          game2EndReason: 'oom',
+          games: [mkGame('L', 6, 'oom'), mkGame('L', 6, 'oom')],
           completedAt: NOW - 2000,
         },
       });
@@ -1356,19 +1302,13 @@ describe('stats computation', () => {
         .run(alphaOld);
       f.db.recordCompletedMatch({
         match: {
-          ...BASE_SIDE,
           id: 'vgc-new',
           ladderId: 'vgc2026',
           p1VersionId: alphaNew,
           p2VersionId: beta,
           seed: '1,2,3,4',
-          game1Outcome: 'W',
-          game2Outcome: 'W',
           category: 'WW',
-          game1Turns: 10,
-          game2Turns: 10,
-          game1EndReason: 'win',
-          game2EndReason: 'win',
+          games: [mkGame('W', 10), mkGame('W', 10)],
           completedAt: NOW - 1000,
         },
       });
@@ -1394,37 +1334,25 @@ describe('stats computation', () => {
 
       f.db.recordCompletedMatch({
         match: {
-          ...BASE_SIDE,
           id: 'rby-shared',
           ladderId: 'rby2026',
           p1VersionId: beta,
           p2VersionId: alpha,
           seed: '1,2,3,5',
-          game1Outcome: 'W',
-          game2Outcome: 'W',
           category: 'WW',
-          game1Turns: 30,
-          game2Turns: 30,
-          game1EndReason: 'win',
-          game2EndReason: 'win',
+          games: [mkGame('W', 30), mkGame('W', 30)],
           completedAt: NOW - 2000,
         },
       });
       f.db.recordCompletedMatch({
         match: {
-          ...BASE_SIDE,
           id: 'vgc-shared',
           ladderId: 'vgc2026',
           p1VersionId: beta,
           p2VersionId: alpha,
           seed: '1,2,3,6',
-          game1Outcome: 'L',
-          game2Outcome: 'L',
           category: 'LL',
-          game1Turns: 10,
-          game2Turns: 10,
-          game1EndReason: 'win',
-          game2EndReason: 'win',
+          games: [mkGame('L', 10), mkGame('L', 10)],
           completedAt: NOW - 1000,
         },
       });
@@ -1450,37 +1378,25 @@ describe('stats computation', () => {
 
       f.db.recordCompletedMatch({
         match: {
-          ...BASE_SIDE,
           id: 'rby-ret',
           ladderId: 'rby2026',
           p1VersionId: beta,
           p2VersionId: alpha,
           seed: '1,2,3,7',
-          game1Outcome: 'W',
-          game2Outcome: 'W',
           category: 'WW',
-          game1Turns: 30,
-          game2Turns: 30,
-          game1EndReason: 'win',
-          game2EndReason: 'win',
+          games: [mkGame('W', 30), mkGame('W', 30)],
           completedAt: NOW - 2000,
         },
       });
       f.db.recordCompletedMatch({
         match: {
-          ...BASE_SIDE,
           id: 'vgc-act',
           ladderId: 'vgc2026',
           p1VersionId: beta,
           p2VersionId: alpha,
           seed: '1,2,3,8',
-          game1Outcome: 'L',
-          game2Outcome: 'L',
           category: 'LL',
-          game1Turns: 10,
-          game2Turns: 10,
-          game1EndReason: 'win',
-          game2EndReason: 'win',
+          games: [mkGame('L', 10), mkGame('L', 10)],
           completedAt: NOW - 1000,
         },
       });
@@ -1510,37 +1426,25 @@ describe('stats computation', () => {
 
       f.db.recordCompletedMatch({
         match: {
-          ...BASE_SIDE,
           id: 'rby-champ',
           ladderId: 'rby2026',
           p1VersionId: alphaChamp,
           p2VersionId: beta,
           seed: '1,2,3,9',
-          game1Outcome: 'W',
-          game2Outcome: 'W',
           category: 'WW',
-          game1Turns: 30,
-          game2Turns: 30,
-          game1EndReason: 'win',
-          game2EndReason: 'win',
+          games: [mkGame('W', 30), mkGame('W', 30)],
           completedAt: NOW - 2000,
         },
       });
       f.db.recordCompletedMatch({
         match: {
-          ...BASE_SIDE,
           id: 'rby-chal',
           ladderId: 'rby2026',
           p1VersionId: alphaChal,
           p2VersionId: beta,
           seed: '1,2,3,10',
-          game1Outcome: 'L',
-          game2Outcome: 'L',
           category: 'LL',
-          game1Turns: 30,
-          game2Turns: 30,
-          game1EndReason: 'win',
-          game2EndReason: 'win',
+          games: [mkGame('L', 30), mkGame('L', 30)],
           completedAt: NOW - 1000,
         },
       });
@@ -1569,55 +1473,37 @@ describe('stats computation', () => {
 
       f.db.recordCompletedMatch({
         match: {
-          ...BASE_SIDE,
           id: 'rby-v1',
           ladderId: 'rby2026',
           p1VersionId: alphaV1,
           p2VersionId: beta,
           seed: '1,2,3,11',
-          game1Outcome: 'L',
-          game2Outcome: 'L',
           category: 'LL',
-          game1Turns: 30,
-          game2Turns: 30,
-          game1EndReason: 'win',
-          game2EndReason: 'win',
+          games: [mkGame('L', 30), mkGame('L', 30)],
           completedAt: NOW - 3000,
         },
       });
       f.db.recordCompletedMatch({
         match: {
-          ...BASE_SIDE,
           id: 'vgc-v1',
           ladderId: 'vgc2026',
           p1VersionId: alphaV1,
           p2VersionId: beta,
           seed: '1,2,3,12',
-          game1Outcome: 'W',
-          game2Outcome: 'W',
           category: 'WW',
-          game1Turns: 10,
-          game2Turns: 10,
-          game1EndReason: 'win',
-          game2EndReason: 'win',
+          games: [mkGame('W', 10), mkGame('W', 10)],
           completedAt: NOW - 2000,
         },
       });
       f.db.recordCompletedMatch({
         match: {
-          ...BASE_SIDE,
           id: 'vgc-v2',
           ladderId: 'vgc2026',
           p1VersionId: alphaV2,
           p2VersionId: beta,
           seed: '1,2,3,13',
-          game1Outcome: 'W',
-          game2Outcome: 'W',
           category: 'WW',
-          game1Turns: 10,
-          game2Turns: 10,
-          game1EndReason: 'win',
-          game2EndReason: 'win',
+          games: [mkGame('W', 10), mkGame('W', 10)],
           completedAt: NOW - 1000,
         },
       });
@@ -1654,37 +1540,25 @@ describe('stats computation', () => {
 
       f.db.recordCompletedMatch({
         match: {
-          ...BASE_SIDE,
           id: 'rby-prov',
           ladderId: 'rby2026',
           p1VersionId: alpha,
           p2VersionId: beta,
           seed: '1,2,3,14',
-          game1Outcome: 'W',
-          game2Outcome: 'W',
           category: 'WW',
-          game1Turns: 20,
-          game2Turns: 20,
-          game1EndReason: 'win',
-          game2EndReason: 'win',
+          games: [mkGame('W', 20), mkGame('W', 20)],
           completedAt: NOW - 2000,
         },
       });
       f.db.recordCompletedMatch({
         match: {
-          ...BASE_SIDE,
           id: 'vgc-prov',
           ladderId: 'vgc2026',
           p1VersionId: alpha,
           p2VersionId: beta,
           seed: '1,2,3,15',
-          game1Outcome: 'W',
-          game2Outcome: 'L',
           category: 'WL',
-          game1Turns: 8,
-          game2Turns: 8,
-          game1EndReason: 'win',
-          game2EndReason: 'win',
+          games: [mkGame('W', 8), mkGame('L', 8)],
           completedAt: NOW - 1000,
         },
       });
@@ -1714,19 +1588,13 @@ describe('stats computation', () => {
     const beta = f.seed(f.beta.id, '1.0.0', 'b', ['rby2026'], undefined);
     f.db.recordCompletedMatch({
       match: {
-        ...BASE_SIDE,
         id: 'rby-no-p1',
         ladderId: 'rby2026',
         p1VersionId: alpha,
         p2VersionId: beta,
         seed: '1,2,3,99',
-        game1Outcome: 'W',
-        game2Outcome: 'L',
         category: 'WL',
-        game1Turns: 20,
-        game2Turns: 20,
-        game1EndReason: 'win',
-        game2EndReason: 'win',
+        games: [mkGame('W', 20), mkGame('L', 20)],
         completedAt: NOW - 500,
       },
     });
@@ -1779,21 +1647,16 @@ describe('stats computation', () => {
       const day1Start = day2Start - 86400;
       f.db.recordCompletedMatch({
         match: {
-          ...BASE_SIDE,
           id: 'rby-midnight',
           ladderId: 'rby2026',
           p1VersionId: alpha,
           p2VersionId: beta,
           seed: '1,2,3,101',
-          game1Outcome: 'W',
-          game2Outcome: 'L',
           category: 'WL',
-          game1Turns: 20,
-          game2Turns: 20,
-          game1EndReason: 'win',
-          game2EndReason: 'win',
-          game1DurationMillis: 600_000,
-          game2DurationMillis: 600_000,
+          games: [
+            mkGame('W', 20, 'win', {durationMillis: 600_000}),
+            mkGame('L', 20, 'win', {durationMillis: 600_000}),
+          ],
           completedAt: day2Start + 300,
         },
       });
@@ -1816,21 +1679,16 @@ describe('stats computation', () => {
       const day1Start = day2Start - 86400;
       f.db.recordCompletedMatch({
         match: {
-          ...BASE_SIDE,
           id: 'rby-exact-midnight',
           ladderId: 'rby2026',
           p1VersionId: alpha,
           p2VersionId: beta,
           seed: '1,2,3,102',
-          game1Outcome: 'W',
-          game2Outcome: 'W',
           category: 'WW',
-          game1Turns: 18,
-          game2Turns: 18,
-          game1EndReason: 'win',
-          game2EndReason: 'win',
-          game1DurationMillis: 300_000,
-          game2DurationMillis: 300_000,
+          games: [
+            mkGame('W', 18, 'win', {durationMillis: 300_000}),
+            mkGame('W', 18, 'win', {durationMillis: 300_000}),
+          ],
           completedAt: day2Start,
         },
       });
@@ -1930,19 +1788,16 @@ describe('stats computation', () => {
     for (let i = 0; i < 10; i++) {
       f.db.recordCompletedMatch({
         match: {
-          ...BASE_SIDE,
           id: `rby-rec-${i}`,
           ladderId: 'rby2026',
           p1VersionId: alpha,
           p2VersionId: beta,
           seed: `1,2,3,${200 + i}`,
-          game1Outcome: 'W',
-          game2Outcome: i === 2 ? 'L' : 'W',
           category: i === 2 ? 'WL' : 'WW',
-          game1Turns: i === 0 ? 6 : 22,
-          game2Turns: i === 1 ? 85 : 20,
-          game1EndReason: 'win',
-          game2EndReason: 'win',
+          games: [
+            mkGame('W', i === 0 ? 6 : 22),
+            mkGame(i === 2 ? 'L' : 'W', i === 1 ? 85 : 20),
+          ],
           completedAt: baseTs + i * 60,
         },
       });
@@ -1955,19 +1810,13 @@ describe('stats computation', () => {
     ).run(baseTs, 'rby2026', beta);
     f.db.recordCompletedMatch({
       match: {
-        ...BASE_SIDE,
         id: 'rby-upset',
         ladderId: 'rby2026',
         p1VersionId: alpha,
         p2VersionId: beta,
         seed: '1,2,3,299',
-        game1Outcome: 'L',
-        game2Outcome: 'L',
         category: 'LL',
-        game1Turns: 18,
-        game2Turns: 15,
-        game1EndReason: 'win',
-        game2EndReason: 'win',
+        games: [mkGame('L', 18), mkGame('L', 15)],
         completedAt: baseTs + 900,
       },
     });
@@ -2085,19 +1934,13 @@ describe('stats computation', () => {
       const beta = f.seed(f.beta.id, '1.0.0', 'b', ['rby2026'], undefined);
       f.db.recordCompletedMatch({
         match: {
-          ...BASE_SIDE,
           id: 'arch-rec-1',
           ladderId: 'rby2026',
           p1VersionId: alpha,
           p2VersionId: beta,
           seed: '1,2,3,401',
-          game1Outcome: 'W',
-          game2Outcome: 'W',
           category: 'WW',
-          game1Turns: 15,
-          game2Turns: 18,
-          game1EndReason: 'win',
-          game2EndReason: 'win',
+          games: [mkGame('W', 15), mkGame('W', 18)],
           completedAt: NOW - 1200,
         },
       });
@@ -2132,19 +1975,13 @@ describe('stats computation', () => {
       const beta = f.seed(f.beta.id, '1.0.0', 'b', ['rby2026'], undefined);
       f.db.recordCompletedMatch({
         match: {
-          ...BASE_SIDE,
           id: 'ret-rec-1',
           ladderId: 'rby2026',
           p1VersionId: alpha,
           p2VersionId: beta,
           seed: '1,2,3,402',
-          game1Outcome: 'W',
-          game2Outcome: 'W',
           category: 'WW',
-          game1Turns: 15,
-          game2Turns: 18,
-          game1EndReason: 'win',
-          game2EndReason: 'win',
+          games: [mkGame('W', 15), mkGame('W', 18)],
           completedAt: NOW - 1200,
         },
       });
@@ -2198,19 +2035,13 @@ describe('stats computation', () => {
       const beta = f.seed(f.beta.id, '1.0.0', 'b', ['rby2026'], undefined);
       f.db.recordCompletedMatch({
         match: {
-          ...BASE_SIDE,
           id: 'reign-rec-1',
           ladderId: 'rby2026',
           p1VersionId: alpha,
           p2VersionId: beta,
           seed: '1,2,3,403',
-          game1Outcome: 'W',
-          game2Outcome: 'W',
           category: 'WW',
-          game1Turns: 15,
-          game2Turns: 18,
-          game1EndReason: 'win',
-          game2EndReason: 'win',
+          games: [mkGame('W', 15), mkGame('W', 18)],
           completedAt: NOW - 3600,
         },
       });
@@ -2258,19 +2089,13 @@ describe('stats computation', () => {
       const beta = f.seed(f.beta.id, '1.0.0', 'b', ['rby2026'], undefined);
       f.db.recordCompletedMatch({
         match: {
-          ...BASE_SIDE,
           id: 'reign-rec-2',
           ladderId: 'rby2026',
           p1VersionId: alpha,
           p2VersionId: beta,
           seed: '1,2,3,404',
-          game1Outcome: 'W',
-          game2Outcome: 'W',
           category: 'WW',
-          game1Turns: 15,
-          game2Turns: 18,
-          game1EndReason: 'win',
-          game2EndReason: 'win',
+          games: [mkGame('W', 15), mkGame('W', 18)],
           completedAt: NOW - 3600,
         },
       });
@@ -2316,19 +2141,13 @@ describe('stats computation', () => {
       const beta = f.seed(f.beta.id, '1.0.0', 'b', ['rby2026'], undefined);
       f.db.recordCompletedMatch({
         match: {
-          ...BASE_SIDE,
           id: 'unb-live-1',
           ladderId: 'rby2026',
           p1VersionId: alpha,
           p2VersionId: beta,
           seed: '1,2,3,405',
-          game1Outcome: 'W',
-          game2Outcome: 'W',
           category: 'WW',
-          game1Turns: 15,
-          game2Turns: 18,
-          game1EndReason: 'win',
-          game2EndReason: 'win',
+          games: [mkGame('W', 15), mkGame('W', 18)],
           completedAt: NOW - 1200,
         },
       });
@@ -2354,19 +2173,13 @@ describe('stats computation', () => {
       const beta = f.seed(f.beta.id, '1.0.0', 'b', ['vgc2026'], TEAM_B);
       f.db.recordCompletedMatch({
         match: {
-          ...BASE_SIDE,
           id: 'vgc-s1-m1',
           ladderId: 'vgc2026',
           p1VersionId: alpha,
           p2VersionId: beta,
           seed: '1,2,3,501',
-          game1Outcome: 'W',
-          game2Outcome: 'W',
           category: 'WW',
-          game1Turns: 12,
-          game2Turns: 14,
-          game1EndReason: 'win',
-          game2EndReason: 'win',
+          games: [mkGame('W', 12), mkGame('W', 14)],
           completedAt: NOW - 86_400 * 3,
         },
       });
@@ -2462,19 +2275,13 @@ describe('stats computation', () => {
       const beta = f.seed(f.beta.id, '1.0.0', 'b', ['vgc2026'], TEAM_B);
       f.db.recordCompletedMatch({
         match: {
-          ...BASE_SIDE,
           id: 'vgc-priv-s1',
           ladderId: 'vgc2026',
           p1VersionId: alpha,
           p2VersionId: beta,
           seed: '1,2,3,502',
-          game1Outcome: 'W',
-          game2Outcome: 'W',
           category: 'WW',
-          game1Turns: 10,
-          game2Turns: 10,
-          game1EndReason: 'win',
-          game2EndReason: 'win',
+          games: [mkGame('W', 10), mkGame('W', 10)],
           completedAt: NOW - 86_400 * 3,
         },
       });
@@ -2603,37 +2410,25 @@ describe('stats computation', () => {
       const beta = f.seed(f.beta.id, '1.0.0', 'b1', ['rby2026'], undefined);
       f.db.recordCompletedMatch({
         match: {
-          ...BASE_SIDE,
           id: 'self-u-1',
           ladderId: 'rby2026',
           p1VersionId: v2,
           p2VersionId: beta,
           seed: '1,2,3,601',
-          game1Outcome: 'W',
-          game2Outcome: 'W',
           category: 'WW',
-          game1Turns: 10,
-          game2Turns: 10,
-          game1EndReason: 'win',
-          game2EndReason: 'win',
+          games: [mkGame('W', 10), mkGame('W', 10)],
           completedAt: NOW - 120,
         },
       });
       f.db.recordCompletedMatch({
         match: {
-          ...BASE_SIDE,
           id: 'self-u-2',
           ladderId: 'rby2026',
           p1VersionId: v2,
           p2VersionId: v1,
           seed: '1,2,3,602',
-          game1Outcome: 'W',
-          game2Outcome: 'L',
           category: 'WL',
-          game1Turns: 10,
-          game2Turns: 10,
-          game1EndReason: 'win',
-          game2EndReason: 'win',
+          games: [mkGame('W', 10), mkGame('L', 10)],
           completedAt: NOW - 60,
         },
       });

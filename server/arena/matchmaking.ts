@@ -6,6 +6,7 @@ import {SchedulerSnapshot} from './types';
 
 export interface LadderMatchStateInput {
   ladder: Pick<db.LadderRow, 'id' | 'status' | 'min'> & {
+    team?: db.TeamMode;
     matchmakingWeight?: number;
     agentWeightEpoch?: number;
   };
@@ -117,8 +118,9 @@ export function buildLadderMatchState(
     }
   }
 
+  const ratingModel = ratings.ratingModelForTeamMode(ladder.team);
   const solved = pairCounts.length > 0
-    ? ratings.computeIndexedCovariance(entries, pairs)
+    ? ratings.computeIndexedCovariance(entries, pairs, {model: ratingModel})
     : undefined;
 
   return {
@@ -130,8 +132,10 @@ export function buildLadderMatchState(
     sigma,
     covariance: solved?.covariance,
     degree: solved?.degree,
+    ratingModel,
     sigmaTau: solved?.sigmaTau,
     tieKappa: solved?.tieKappa,
+    tieNu: solved?.tieNu,
     agentMatches,
     pairMatches,
     lastMatchNumber,
@@ -496,7 +500,7 @@ export function buildMatchmakingSnapshot(
 export interface PreloadedLadderData {
   entries: db.LeaderboardEntryView[];
   pairs: db.PairAggregateRow[];
-  params?: {sigmaTau: number; tieKappa: number};
+  params?: ratings.RatingModelParams;
 }
 
 export function projectArenaPrecision(
@@ -571,10 +575,13 @@ export function projectArenaPrecision(
       pairMatches.push({i, j, matches: n});
     }
 
-    const {covariance, degree, sigmaTau, tieKappa} = ratings.computeIndexedCovariance(
+    const ratingModel = ratings.ratingModelForTeamMode(ladder.team);
+    const {covariance, degree, sigmaTau, tieKappa, tieNu} = ratings.computeIndexedCovariance(
       entries,
       pairAggs,
       cached?.params
+        ? {...cached.params, model: cached.params.model ?? ratingModel}
+        : {model: ratingModel}
     );
     const secondsPerMatch = throughput.secondsPerMatchByLadder.get(ladder.id);
 
@@ -591,8 +598,10 @@ export function projectArenaPrecision(
         : {}),
       agentWeightEpoch: ladder.agentWeightEpoch,
       ladderMatchCount,
+      ratingModel,
       sigmaTau,
       tieKappa,
+      tieNu,
       agents,
       pairMatches,
       covariance,

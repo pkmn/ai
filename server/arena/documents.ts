@@ -17,6 +17,8 @@ import {
   TournamentDocument,
   TournamentGameDetailEntry,
   TournamentGameEntry,
+  gameLogSuffix,
+  isDeferredPublicLadder,
   isLadderPublic,
   isPoolsLadderPublic,
   ladderHref,
@@ -347,42 +349,38 @@ export function enrichMatchView(
   authorsByHash?: ReadonlyMap<string, string>
 ): BattleHistoryEntry {
   const href = ladderHref({id: m.ladderId, slot: m.slot, status: m.ladderStatus});
-  const [g1, g2] = m.games;
-  const publicPools = isPoolsLadderPublic({team: m.teamMode, status: m.ladderStatus});
+  const ladderMeta = {team: m.teamMode, status: m.ladderStatus};
+  const publicPools = isPoolsLadderPublic(ladderMeta);
   const p1 = sanitizeMatchPlayer(m.p1, publicPools, m.p1.name, m.p2.name, authorsByHash);
   const p2 = sanitizeMatchPlayer(m.p2, publicPools, m.p1.name, m.p2.name, authorsByHash);
-  const canExposeLogs = m.teamMode === 'random' || publicPools;
+  const canExposeLogs = isLadderPublic(ladderMeta);
   if (!canExposeLogs) {
     return {
       ...m,
       p1,
       p2,
       ladderHref: href,
-      games: [{...g1}, {...g2}],
+      games: m.games.map(g => ({...g})),
     };
   }
-  if (m.teamMode === 'pools') {
-    promotePoolsLogs(publicDir, m.ladderId);
+  if (isDeferredPublicLadder(ladderMeta)) {
+    promotePrivateLadderLogs(publicDir, m.ladderId);
   }
   const idEnc = encodeURIComponent(m.ladderId);
   const ladderDir = path.join(publicDir, 'arena', 'ladders', m.ladderId);
-  const g1Rel = `${m.id}a.log.json`;
-  const g2Rel = `${m.id}b.log.json`;
-  const game1LogHref = fs.existsSync(path.join(ladderDir, g1Rel))
-    ? `/arena/ladders/${idEnc}/${encodeURIComponent(g1Rel)}`
-    : undefined;
-  const game2LogHref = fs.existsSync(path.join(ladderDir, g2Rel))
-    ? `/arena/ladders/${idEnc}/${encodeURIComponent(g2Rel)}`
-    : undefined;
+  const games = m.games.map(g => {
+    const rel = `${m.id}${gameLogSuffix(g.gameNumber)}.log.json`;
+    const logHref = fs.existsSync(path.join(ladderDir, rel))
+      ? `/arena/ladders/${idEnc}/${encodeURIComponent(rel)}`
+      : undefined;
+    return {...g, ...(logHref !== undefined ? {logHref} : {})};
+  });
   return {
     ...m,
     p1,
     p2,
     ladderHref: href,
-    games: [
-      {...g1, ...(game1LogHref !== undefined ? {logHref: game1LogHref} : {})},
-      {...g2, ...(game2LogHref !== undefined ? {logHref: game2LogHref} : {})},
-    ],
+    games,
   };
 }
 
@@ -494,7 +492,7 @@ export function safeSecretEquals(provided: string, expected: string): boolean {
   return crypto.timingSafeEqual(a, b);
 }
 
-export function promotePoolsLogs(publicDir: string, ladderId: string): boolean {
+export function promotePrivateLadderLogs(publicDir: string, ladderId: string): boolean {
   if (!SAFE_ID_RE.test(ladderId)) return false;
   const privateRoot = path.join(publicDir, 'arena', 'ladders', '.private');
   const stagedDir = path.join(privateRoot, ladderId);

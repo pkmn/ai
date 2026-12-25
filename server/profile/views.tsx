@@ -777,7 +777,7 @@ export function renderHeadToHeadPane(opts: {
   allEntries: db.LeaderboardEntryView[];
   pairs: db.PairAggregateRow[];
   loadAllPairs: () => db.PairAggregateRow[];
-  getLadderParams: () => {sigmaTau: number; tieKappa: number};
+  getLadderParams: () => ratings.RatingModelParams;
   links: render.AgentLinkContext;
 }): {
   pane: util.Html;
@@ -825,7 +825,10 @@ export function renderHeadToHeadPane(opts: {
   const h2hRows: util.Html[] = [];
 
   let fallbackSolve: ReturnType<typeof ratings.solveIndexedRatings> | undefined;
-  const ladderParams = pairs.length > 0 ? getLadderParams() : {sigmaTau: 0, tieKappa: 0};
+  const ladderParams: ratings.RatingModelParams = pairs.length > 0
+    ? getLadderParams()
+    : {model: 'pair', sigmaTau: 0, tieKappa: 0, tieNu: 0};
+  const ratingModel = ladderParams.model ?? 'pair';
 
   for (const opp of oppCandidates) {
     if (seenOppAgents.has(opp.agentId)) continue;
@@ -859,8 +862,10 @@ export function renderHeadToHeadPane(opts: {
     const deltaTheta = (rep.elo - opp.elo) / ratings.ELO_SCALE;
     const expPct = ratings.expectedMatchScore(
       deltaTheta,
-      ladderParams.sigmaTau,
-      ladderParams.tieKappa
+      ladderParams.sigmaTau ?? 0,
+      ladderParams.tieKappa ?? 0,
+      ratingModel,
+      ladderParams.tieNu ?? 0
     ) * 100;
     const resid = scorePct - expPct;
     const residSign = resid > 0 ? '+' : '';
@@ -900,7 +905,9 @@ export function renderHeadToHeadPane(opts: {
       ? (isLow ? pair.lowLos : 1 - pair.lowLos)
       : undefined;
     if (losVal === undefined) {
-      fallbackSolve ??= ratings.solveIndexedRatings(allEntries, loadAllPairs());
+      fallbackSolve ??= ratings.solveIndexedRatings(allEntries, loadAllPairs(), {
+        model: ratingModel,
+      });
       const idxUs = fallbackSolve.indexByVer.get(rep.versionId);
       const idxOpp = fallbackSolve.indexByVer.get(opp.versionId);
       if (idxUs !== undefined && idxOpp !== undefined) {
@@ -915,7 +922,7 @@ export function renderHeadToHeadPane(opts: {
     }
     const losPct = losVal !== undefined ? losVal * 100 : 50;
 
-    const wtlTip = render.formatMatchRecordTooltip(counts);
+    const wtlTip = render.formatMatchRecordTooltip(counts, {series: ratingModel === 'series'});
     const rowCls = h2hRows.length >= util.TABLE_PAGE_SIZE ? 'opp-row hide' : 'opp-row';
 
     h2hRows.push(
@@ -1060,7 +1067,7 @@ export function renderRecentMatchesPane(opts: {
             <th>Match</th>
             <th>Version</th>
             <th>Opponent</th>
-            <th className='center' title='Match Outcome (Game 1 / Game 2 Outcomes)'>Result</th>
+            <th className='center' title='Match outcome (per-game outcomes)'>Result</th>
             <th className='num'>Completed</th>
           </tr>
         )}

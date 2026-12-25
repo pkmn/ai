@@ -1,17 +1,12 @@
 import {DatabaseSync} from 'node:sqlite';
 
 import * as ratings from '../../server/ratings';
-import {parsePoolTeamLabel} from '../../static/util';
+import {parsePoolTeamLabel, scoreFromCategory} from '../../static/util';
 import {ensureAgentLadderStats} from '../agent-ladder-stats';
 import {getVersionById} from '../agent-versions';
 import * as ladders from '../ladders';
-import {
-  CompletedMatchPayload,
-  RecordMatchInput,
-  meanOptional,
-  serializePokemonHealth,
-  serializeWinHistory,
-} from '../matches';
+import * as matchGames from '../match-games';
+import {CompletedMatchPayload, RecordMatchInput, meanDefined} from '../matches';
 import {upsertPairAggregateForMatch} from '../pair-aggregates';
 import * as poolExposure from '../pool-roster-exposure';
 import {snapshotBucketAt} from '../rating-snapshots';
@@ -19,80 +14,81 @@ import {snapshotBucketAt} from '../rating-snapshots';
 import {recomputeLadderRatings} from './ratings';
 import {TransactionRunner, httpError} from './sqlite';
 
-const categoryDeltas = ratings.matchCategoryDeltas;
-
 function countSideFaults(
-  lostG1: boolean,
-  lostG2: boolean,
-  g1Reason: string,
-  g2Reason: string
+  games: readonly matchGames.MatchGameInput[],
+  side: 'p1' | 'p2'
 ) {
   let crashes = 0;
   let timeouts = 0;
   let ooms = 0;
   let invalidChoices = 0;
-  if (lostG1) {
-    if (g1Reason === 'crash') crashes++;
-    else if (g1Reason === 'timeout') timeouts++;
-    else if (g1Reason === 'oom') ooms++;
-    else if (g1Reason === 'invalid-choice') invalidChoices++;
-  }
-  if (lostG2) {
-    if (g2Reason === 'crash') crashes++;
-    else if (g2Reason === 'timeout') timeouts++;
-    else if (g2Reason === 'oom') ooms++;
-    else if (g2Reason === 'invalid-choice') invalidChoices++;
+  const losingOutcome: ratings.GameOutcome = side === 'p1' ? 'L' : 'W';
+  for (const g of games) {
+    if (g.outcome !== losingOutcome) continue;
+    if (g.endReason === 'crash') crashes++;
+    else if (g.endReason === 'timeout') timeouts++;
+    else if (g.endReason === 'oom') ooms++;
+    else if (g.endReason === 'invalid-choice') invalidChoices++;
   }
   return {crashes, timeouts, ooms, invalidChoices};
 }
 
-function resolvePayloadSideTelemetry(m: CompletedMatchPayload, side: 'p1' | 'p2') {
-  const g1Ram = side === 'p1' ? m.p1Game1PeakRam : m.p2Game1PeakRam;
-  const g2Ram = side === 'p1' ? m.p1Game2PeakRam : m.p2Game2PeakRam;
-  const g1Init = (side === 'p1' ? m.p1Game1InitMillis : m.p2Game1InitMillis) ?? 0;
-  const g2Init = (side === 'p1' ? m.p1Game2InitMillis : m.p2Game2InitMillis) ?? 0;
-  const g1Tp = side === 'p1' ? m.p1Game1TeamPreviewMillis : m.p2Game1TeamPreviewMillis;
-  const g2Tp = side === 'p1' ? m.p1Game2TeamPreviewMillis : m.p2Game2TeamPreviewMillis;
-  const g1Turn = side === 'p1' ? m.p1Game1MeanTurnMillis : m.p2Game1MeanTurnMillis;
-  const g2Turn = side === 'p1' ? m.p1Game2MeanTurnMillis : m.p2Game2MeanTurnMillis;
-  const positiveMetric = (v?: number) =>
-    (v !== undefined && Number.isFinite(v) && v > 0 ? v : undefined);
-  const g1Cpu = positiveMetric(side === 'p1' ? m.p1Game1CpuCores : m.p2Game1CpuCores);
-  const g2Cpu = positiveMetric(side === 'p1' ? m.p1Game2CpuCores : m.p2Game2CpuCores);
-  const g1Gpu = positiveMetric(side === 'p1' ? m.p1Game1GpuPercent : m.p2Game1GpuPercent);
-  const g2Gpu = positiveMetric(side === 'p1' ? m.p1Game2GpuPercent : m.p2Game2GpuPercent);
+function positiveMetric(v: number | undefined): number | undefined {
+  return v !== undefined && Number.isFinite(v) && v > 0 ? v : undefined;
+}
+
+function resolvePayloadSideTelemetry(
+  games: readonly matchGames.MatchGameInput[],
+  side: 'p1' | 'p2',
+  teamMode: ladders.TeamMode
+) {
+  const sides = games.map(g => g[side]);
+  const rams = sides.map(s => s.peakRam);
+  const inits = sides.map(s => s.initMillis ?? 0);
+  const tps = sides.map(s => s.teamPreviewMillis);
+  const turns = sides.map(s => s.meanTurnMillis);
+  const cpus = sides.map(s => positiveMetric(s.cpuCores));
+  const gpus = sides.map(s => positiveMetric(s.gpuPercent));
   return {
-    g1: {
-      ram: g1Ram,
-      initMillis: g1Init,
-      teamPreviewMillis: g1Tp,
-      meanTurnMillis: g1Turn,
-      cpuCores: g1Cpu,
-      gpuPercent: g1Gpu,
-    },
-    g2: {
-      ram: g2Ram,
-      initMillis: g2Init,
-      teamPreviewMillis: g2Tp,
-      meanTurnMillis: g2Turn,
-      cpuCores: g2Cpu,
-      gpuPercent: g2Gpu,
-    },
-    peakRam: Math.max(g1Ram, g2Ram),
-    meanRam: (g1Ram + g2Ram) / 2,
-    initMillis: Math.round((g1Init + g2Init) / 2),
-    teamPreviewMillis: meanOptional(g1Tp, g2Tp),
-    meanTurnMillis: Math.round((g1Turn + g2Turn) / 2),
-    cpuCores: meanOptional(g1Cpu, g2Cpu),
-    gpuPercent: meanOptional(g1Gpu, g2Gpu),
+    peakRam: rams.reduce((max, v) => Math.max(max, v), 0),
+    meanRam: meanDefined(rams) ?? 0,
+    // `byot` BoN series spawn processes once before Game 1 (Games 2+ have initMillis = 0).
+    initMillis: teamMode === 'byot'
+      ? Math.round(inits[0] ?? 0)
+      : Math.round(meanDefined(inits) ?? 0),
+    teamPreviewMillis: meanDefined(tps),
+    meanTurnMillis: Math.round(meanDefined(turns) ?? 0),
+    cpuCores: meanDefined(cpus),
+    gpuPercent: meanDefined(gpus),
   };
 }
 
-// Atomically ingests a completed 2-game blind-pair match in a single `BEGIN IMMEDIATE` SQLite
-// transaction: deduplicates by `match.id` (so runner outbox retries after tunnel reconnects are
-// idempotent), updates per-version and pairwise sufficient statistics, and runs the warm-started
-// Newton-Raphson random-effects logistic rating solve. Settling seasons remain `'settling'` until
-// an admin explicitly archives them via `setLadderStatus`.
+function matchDeltasForLadder(
+  teamMode: ladders.TeamMode,
+  outcome: ratings.GameOutcome,
+  category: string,
+  invert: boolean
+): ratings.MatchCategoryDeltas {
+  if (teamMode === 'byot') {
+    const eff: ratings.GameOutcome = !invert
+      ? outcome
+      : outcome === 'W' ? 'L' : outcome === 'L' ? 'W' : 'T';
+    return {
+      ww: eff === 'W' ? 1 : 0,
+      wt: 0,
+      split: eff === 'T' ? 1 : 0,
+      tl: 0,
+      ll: eff === 'L' ? 1 : 0,
+    };
+  }
+  return ratings.matchCategoryDeltas(category as ratings.MatchCategory, invert);
+}
+
+// Atomically ingests a completed ladder match (2-game blind pair or `byot` Best-of-N series)
+// in a single `BEGIN IMMEDIATE` SQLite transaction: deduplicates by `match.id`, persists per-game
+// rows in `match_games`, updates per-version and pairwise sufficient statistics, and runs the
+// warm-started Newton-Raphson MAP rating solve. Settling seasons remain `'settling'` until an
+// admin explicitly archives them via `setLadderStatus`.
 export function recordCompletedMatch(
   db: DatabaseSync,
   inTransaction: TransactionRunner,
@@ -115,6 +111,15 @@ export function recordCompletedMatch(
         `Ladder "${m.ladderId}" is archived and no longer accepts matches.`
       );
     }
+    if (!m.games || m.games.length === 0) {
+      throw httpError(400, `Match "${m.id}" must contain at least 1 game.`);
+    }
+    if (ladder.team !== 'byot' && m.games.length !== 2) {
+      throw httpError(
+        400,
+        `Blind-pair ladder "${m.ladderId}" requires exactly 2 games (got ${m.games.length}).`
+      );
+    }
     const v1 = getVersionById(db, m.p1VersionId);
     const v2 = getVersionById(db, m.p2VersionId);
     if (!v1 || !v2) {
@@ -126,40 +131,23 @@ export function recordCompletedMatch(
       );
     }
 
+    const category = m.category || m.games.map(g => g.outcome).join('');
+    const outcome = m.outcome ?? scoreFromCategory(category).outcome;
+
     const prevRow = db.prepare(
       'SELECT MAX(completed_at) AS prev FROM matches WHERE ladder_id = ?'
     ).get(m.ladderId) as {prev: number | null} | undefined;
     const prevMatchSeconds = prevRow?.prev ?? undefined;
 
-    const p1 = resolvePayloadSideTelemetry(m, 'p1');
-    const p2 = resolvePayloadSideTelemetry(m, 'p2');
+    const p1 = resolvePayloadSideTelemetry(m.games, 'p1', ladder.team);
+    const p2 = resolvePayloadSideTelemetry(m.games, 'p2', ladder.team);
 
     db.prepare(`
       INSERT INTO matches (
         id, ladder_id, p1_version_id, p2_version_id, seed, p1_team_label, p2_team_label,
-        game1_outcome, game2_outcome, category, game1_turns, game2_turns,
-        game1_end_reason, game2_end_reason,
-        p1_game1_peak_ram, p1_game2_peak_ram, p2_game1_peak_ram, p2_game2_peak_ram,
-        p1_game1_bank_seconds, p1_game2_bank_seconds, p2_game1_bank_seconds, p2_game2_bank_seconds,
-        p1_game1_init_millis, p1_game2_init_millis, p2_game1_init_millis, p2_game2_init_millis,
-        p1_game1_team_preview_millis, p1_game2_team_preview_millis,
-        p2_game1_team_preview_millis, p2_game2_team_preview_millis,
-        p1_game1_mean_turn_millis, p1_game2_mean_turn_millis,
-        p2_game1_mean_turn_millis, p2_game2_mean_turn_millis,
-        p1_game1_cpu_cores, p1_game2_cpu_cores,
-        p2_game1_cpu_cores, p2_game2_cpu_cores,
-        p1_game1_gpu_percent, p1_game2_gpu_percent,
-        p2_game1_gpu_percent, p2_game2_gpu_percent,
-        p1_game1_pokemon, p1_game2_pokemon,
-        p2_game1_pokemon, p2_game2_pokemon,
-        game1_win_history, game2_win_history,
-        started_at, game1_duration_millis, game2_duration_millis,
-        completed_at
+        outcome, category, started_at, completed_at
       )
-      VALUES (
-        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
-      )
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       m.id,
       m.ladderId,
@@ -168,52 +156,13 @@ export function recordCompletedMatch(
       m.seed,
       m.p1TeamLabel ?? null,
       m.p2TeamLabel ?? null,
-      m.game1Outcome,
-      m.game2Outcome,
-      m.category,
-      m.game1Turns,
-      m.game2Turns,
-      m.game1EndReason,
-      m.game2EndReason,
-      p1.g1.ram,
-      p1.g2.ram,
-      p2.g1.ram,
-      p2.g2.ram,
-      m.p1Game1BankSeconds,
-      m.p1Game2BankSeconds,
-      m.p2Game1BankSeconds,
-      m.p2Game2BankSeconds,
-      p1.g1.initMillis,
-      p1.g2.initMillis,
-      p2.g1.initMillis,
-      p2.g2.initMillis,
-      p1.g1.teamPreviewMillis ?? null,
-      p1.g2.teamPreviewMillis ?? null,
-      p2.g1.teamPreviewMillis ?? null,
-      p2.g2.teamPreviewMillis ?? null,
-      p1.g1.meanTurnMillis,
-      p1.g2.meanTurnMillis,
-      p2.g1.meanTurnMillis,
-      p2.g2.meanTurnMillis,
-      p1.g1.cpuCores ?? null,
-      p1.g2.cpuCores ?? null,
-      p2.g1.cpuCores ?? null,
-      p2.g2.cpuCores ?? null,
-      p1.g1.gpuPercent ?? null,
-      p1.g2.gpuPercent ?? null,
-      p2.g1.gpuPercent ?? null,
-      p2.g2.gpuPercent ?? null,
-      serializePokemonHealth(m.p1Game1Pokemon),
-      serializePokemonHealth(m.p1Game2Pokemon),
-      serializePokemonHealth(m.p2Game1Pokemon),
-      serializePokemonHealth(m.p2Game2Pokemon),
-      serializeWinHistory(m.game1WinHistory),
-      serializeWinHistory(m.game2WinHistory),
+      outcome,
+      category,
       m.startedAt ?? null,
-      m.game1DurationMillis ?? null,
-      m.game2DurationMillis ?? null,
       m.completedAt
     );
+
+    matchGames.insertMatchGames(db, m.id, m.seed, m.games);
 
     const ensureEntry = db.prepare(`
       INSERT OR IGNORE INTO ladder_entries (ladder_id, version_id, role, started_at)
@@ -225,7 +174,10 @@ export function recordCompletedMatch(
     ensureAgentLadderStats(db, m.ladderId, v1.agentId);
     ensureAgentLadderStats(db, m.ladderId, v2.agentId);
 
-    const ternary = ratings.toTernaryMatchOutcome(m.category);
+    const ternary: {p1: ratings.TernaryMatchOutcome; p2: ratings.TernaryMatchOutcome} = {
+      p1: outcome,
+      p2: outcome === 'W' ? 'L' : outcome === 'L' ? 'W' : 'T',
+    };
     const selectEntryCounters = db.prepare(`
       SELECT matches, current_win_streak, current_loss_streak,
              max_win_streak, max_loss_streak,
@@ -292,7 +244,7 @@ export function recordCompletedMatch(
       const {
         versionId,
         invert,
-        outcome,
+        outcome: sideOutcome,
         initMillis,
         teamPreviewMillis,
         meanTurnMillis,
@@ -334,8 +286,8 @@ export function recordCompletedMatch(
         maxUnbeatenStreak: cur.max_unbeaten_streak,
         maxWinlessStreak: cur.max_winless_streak,
       };
-      ratings.applyMatchOutcomeToStreaks(streaks, outcome);
-      const d = categoryDeltas(m.category, invert);
+      ratings.applyMatchOutcomeToStreaks(streaks, sideOutcome);
+      const d = matchDeltasForLadder(ladder.team, outcome, category, invert);
       const nextPlayed = cur.matches + 1;
       const nextMeanInit = (cur.mean_init_millis * cur.matches + initMillis) / nextPlayed;
       const nextTpMatches = teamPreviewMillis !== undefined
@@ -409,12 +361,7 @@ export function recordCompletedMatch(
       peakRam: p1.peakRam,
       cpuCores: p1.cpuCores,
       gpuPercent: p1.gpuPercent,
-      faults: countSideFaults(
-        m.game1Outcome === 'L',
-        m.game2Outcome === 'L',
-        m.game1EndReason,
-        m.game2EndReason
-      ),
+      faults: countSideFaults(m.games, 'p1'),
       errors: m.p1Errors,
     });
     applySide({
@@ -428,19 +375,14 @@ export function recordCompletedMatch(
       peakRam: p2.peakRam,
       cpuCores: p2.cpuCores,
       gpuPercent: p2.gpuPercent,
-      faults: countSideFaults(
-        m.game1Outcome === 'W',
-        m.game2Outcome === 'W',
-        m.game1EndReason,
-        m.game2EndReason
-      ),
+      faults: countSideFaults(m.games, 'p2'),
       errors: m.p2Errors,
     });
 
     const lowVersionId = Math.min(m.p1VersionId, m.p2VersionId);
     const highVersionId = Math.max(m.p1VersionId, m.p2VersionId);
     const p1IsLow = m.p1VersionId === lowVersionId;
-    const pairDelta = categoryDeltas(m.category, !p1IsLow);
+    const pairDelta = matchDeltasForLadder(ladder.team, outcome, category, !p1IsLow);
     const lowOutcome = p1IsLow ? ternary.p1 : ternary.p2;
     const label1Known = parsePoolTeamLabel(m.p1TeamLabel).knownTo;
     const label2Known = parsePoolTeamLabel(m.p2TeamLabel).knownTo;

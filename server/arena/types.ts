@@ -105,19 +105,22 @@ export interface LiveViewerInput {
   p2?: {lines?: string[]; pokemon?: unknown[]};
 }
 
-// Live telemetry enforces a strict zero-log anti-scouting policy on `harvested` and open `pools`
-// ladders (spectators see turn numbers, Showdown chess clocks, SIGSTOP/SIGCONT slot state,
+// Live telemetry enforces a strict zero-log anti-scouting policy on `harvested` and open `pools` /
+// `byot` ladders (spectators see turn numbers, Showdown chess clocks, SIGSTOP/SIGCONT slot state,
 // XNU physical footprint RAM, and sanitized per-Pokémon HP% + bar color — never teams, Pokémon
 // species, move choices, raw max HP, or battle logs). On `random` ladders and closed (`settling`)
-// `pools` ladders, `viewer` streams the live Showdown battle log because no further submissions
-// or roster changes are accepted and agents execute in an airgapped sandbox without network access.
+// `pools` / `byot` ladders, `viewer` streams the live Showdown battle log because no further
+// submissions or roster changes are accepted and agents execute in an airgapped sandbox without
+// network access.
 export interface LiveMatch {
   heartbeatSeq: number;
   matchId: string;
   ladderId: string;
   slot?: db.LadderSlot;
   format: string;
-  game: 1 | 2;
+  game: number;
+  bestOf?: number;
+  swapped?: boolean;
   phase?: LivePhase;
   turn: number;
   activeSlot?: 'p1' | 'p2';
@@ -126,7 +129,7 @@ export interface LiveMatch {
   turnBudgetSeconds: number;
   incrementSeconds: number;
   coarseTelemetry?: boolean;
-  game1Summary?: LiveGameSummary;
+  summaries?: LiveGameSummary[];
   p1: LiveSlot;
   p2: LiveSlot;
   viewer?: LiveViewerState;
@@ -141,8 +144,8 @@ export interface SchedulerSnapshot {
   unavailableVersionIds: number[];
 }
 
-export type LiveMatchInput = Omit<LiveMatch, 'viewer' | 'game1Summary'> & {
-  game1Summary?: LiveGameSummaryInput;
+export type LiveMatchInput = Omit<LiveMatch, 'viewer' | 'summaries'> & {
+  summaries?: LiveGameSummaryInput[];
   viewer?: LiveViewerInput;
 };
 
@@ -158,7 +161,7 @@ export interface BattleHistoryEntry extends Omit<db.RecentMatchView, 'p1' | 'p2'
   p1: BattleHistoryPlayer;
   p2: BattleHistoryPlayer;
   ladderHref: string;
-  games: [BattleHistoryGameEntry, BattleHistoryGameEntry];
+  games: BattleHistoryGameEntry[];
 }
 
 export interface LiveSmokeTest {
@@ -335,6 +338,19 @@ export interface TournamentDocument {
   games: TournamentGameEntry[];
 }
 
+export function gameLogSuffix(gameNumber: number): string {
+  return gameNumber >= 1 && gameNumber <= 26
+    ? String.fromCharCode(96 + gameNumber)
+    : `-g${gameNumber}`;
+}
+
+export function isDeferredPublicLadder(
+  ladder: Pick<db.LadderRow, 'team' | 'status'> | undefined
+): boolean {
+  return (ladder?.team === 'pools' || ladder?.team === 'byot') &&
+    (ladder.status === 'settling' || ladder.status === 'archived');
+}
+
 export function isPoolsLadderPublic(
   ladder: Pick<db.LadderRow, 'team' | 'status'> | undefined
 ): boolean {
@@ -345,14 +361,14 @@ export function isPoolsLadderPublic(
 export function isLadderPublic(
   ladder: Pick<db.LadderRow, 'team' | 'status'> | undefined
 ): boolean {
-  return Boolean(ladder && (ladder.team === 'random' || isPoolsLadderPublic(ladder)));
+  return Boolean(ladder && (ladder.team === 'random' || isDeferredPublicLadder(ladder)));
 }
 
 // Full battle logs (containing unpacked team sheets, real agent identities, and telemetry) are
 // published as flat `<ladder_id>-logs.tar.zst` archives (streamable without unpacking) for
 // random-battle (`random`) ladders (updated daily, as there are no proprietary team rosters)
-// and for competitor team-pool (`pools`) ladders once closed to new entries (`settling` daily
-// rolling archive, finalized on `archived`).
+// and for competitor team-pool (`pools`) or self-provided-team (`byot`) ladders once closed
+// to new entries (`settling` daily rolling archive, finalized on `archived`).
 
 export function ladderKey(ladder: {id: string; slot: string; status: db.LadderStatus}): string {
   return ladder.status === 'archived' || ladder.status === 'settling'
@@ -600,8 +616,7 @@ export interface HeartbeatResponse {
 
 export interface MatchCompletePayload {
   match: db.CompletedMatchPayload;
-  game1Log?: string;
-  game2Log?: string;
+  logs?: string[];
 }
 
 export interface MatchCompleteResponse {

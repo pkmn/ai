@@ -241,12 +241,9 @@ export function normalizeMatchCategory(
 }
 
 export function parseExplicitOutcome(raw: string): ratings.MatchCategory {
-  const valid = new Set<ratings.MatchCategory>([
-    'WW', 'WT', 'TW', 'WL', 'LW', 'TT', 'TL', 'LT', 'LL',
-  ]);
-  if (!valid.has(raw as ratings.MatchCategory)) {
+  if (!/^[WLT]+$/.test(raw)) {
     throw new Error(
-      `Invalid match --outcome "${raw}" (expected WW, WT, TW, WL, LW, TT, TL, LT, or LL)`
+      `Invalid match --outcome "${raw}" (expected sequence of W, L, T such as WW, WL, LL, or WLW)`
     );
   }
   return raw as ratings.MatchCategory;

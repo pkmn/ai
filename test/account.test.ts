@@ -3536,25 +3536,35 @@ describe('account routes', () => {
         now: currentNow - 3 * 86400 + 5,
       });
       for (let i = 0; i < 6; i++) {
+        const seed = `1,2,3,${i}`;
         db.recordCompletedMatch({
           match: {
             id: `eta-m-${i}`,
             ladderId: 'gen1ou20261109',
             p1VersionId: fpVer.id,
             p2VersionId: oppVer.id,
-            seed: `1,2,3,${i}`,
-            game1Outcome: 'W',
-            game2Outcome: 'L',
+            seed,
             category: 'WL',
-            game1Turns: 12,
-            game2Turns: 12,
-            game1EndReason: 'win',
-            game2EndReason: 'win',
-            p1Game1PeakRam: 128, p1Game2PeakRam: 128, p2Game1PeakRam: 128, p2Game2PeakRam: 128,
-            p1Game1BankSeconds: 100, p1Game2BankSeconds: 100,
-            p2Game1BankSeconds: 100, p2Game2BankSeconds: 100,
-            p1Game1MeanTurnMillis: 10, p1Game2MeanTurnMillis: 10,
-            p2Game1MeanTurnMillis: 10, p2Game2MeanTurnMillis: 10,
+            games: [
+              {
+                gameNumber: 1,
+                seed,
+                outcome: 'W',
+                turns: 12,
+                endReason: 'win',
+                p1: {peakRam: 128, bankSeconds: 100, meanTurnMillis: 10},
+                p2: {peakRam: 128, bankSeconds: 100, meanTurnMillis: 10},
+              },
+              {
+                gameNumber: 2,
+                seed,
+                outcome: 'L',
+                turns: 12,
+                endReason: 'win',
+                p1: {peakRam: 128, bankSeconds: 100, meanTurnMillis: 10},
+                p2: {peakRam: 128, bankSeconds: 100, meanTurnMillis: 10},
+              },
+            ],
             completedAt: currentNow - (i + 1) * 3600,
           },
         });

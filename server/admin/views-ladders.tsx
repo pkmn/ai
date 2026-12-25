@@ -34,11 +34,13 @@ function slotP1Class(p: number | undefined): string {
 }
 
 function formatSlotP1Title(stats: ratings.SlotP1Stats): string {
-  const games = stats.matches * 2;
+  const games = stats.games ?? stats.matches * 2;
+  const splits = stats.wl + stats.lw > 0
+    ? `: ${stats.wl.toLocaleString('en-US')} WL vs. ${stats.lw.toLocaleString('en-US')} LW splits`
+    : '';
   const base =
     `Showdown slot P1 win rate across ${stats.matches.toLocaleString('en-US')} matches ` +
-    `(${games.toLocaleString('en-US')} games): ` +
-    `${stats.wl.toLocaleString('en-US')} WL vs. ${stats.lw.toLocaleString('en-US')} LW splits`;
+    `(${games.toLocaleString('en-US')} games)${splits}`;
   if (stats.pValue === undefined) return base;
   const odds = formatSlotP1ChanceOdds(stats.pValue);
   const pText = formatSlotP1PValueLabel(stats.pValue);
@@ -307,12 +309,18 @@ export function renderLadderRows(
                       <span className='muted'>Slot P1:</span>{' '}
                       {slotP1.winPercent.toFixed(1)}%{' '}
                       <span className={slotP1Class(slotP1.pValue)}>
-                        ({slotP1.wl.toLocaleString('en-US')} WL /{' '}
-                        {slotP1.lw.toLocaleString('en-US')} LW
-                        {slotP1.pValue !== undefined
-                          ? ` · ${formatSlotP1PValueLabel(slotP1.pValue)}` +
-                            (slotP1Odds ? `, ${slotP1Odds}` : '')
-                          : ''})
+                        {slotP1.wl + slotP1.lw > 0 ? (
+                          <>
+                            ({slotP1.wl.toLocaleString('en-US')} WL /{' '}
+                            {slotP1.lw.toLocaleString('en-US')} LW
+                            {slotP1.pValue !== undefined
+                              ? ` · ${formatSlotP1PValueLabel(slotP1.pValue)}` +
+                                (slotP1Odds ? `, ${slotP1Odds}` : '')
+                              : ''})
+                          </>
+                        ) : (
+                          `(${(slotP1.games ?? slotP1.matches * 2).toLocaleString('en-US')} games)`
+                        )}
                       </span>
                     </span>
                   )}

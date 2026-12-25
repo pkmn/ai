@@ -476,8 +476,8 @@ export function register(app: polka.Polka, options: Options) {
         return;
       }
       fallbackFormat = ladder?.format ?? '';
-      if (ladder?.team === 'pools') {
-        arena.promotePoolsLogs(publicDir, ladder.id);
+      if (arena.isDeferredPublicLadder(ladder)) {
+        arena.promotePrivateLadderLogs(publicDir, ladder!.id);
       }
     } else {
       const tournament = db.getTournament(rawId);

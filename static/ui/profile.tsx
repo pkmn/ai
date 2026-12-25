@@ -74,13 +74,15 @@ export function renderProfileMatchRowPair(opts: {
   const oppSide = weAreP1 ? m.p2 : m.p1;
   const ourCat = weAreP1 ? m.category : fmt.invertCategory(m.category);
 
+  const {outcome: ourOutcome} = fmt.scoreFromCategory(ourCat);
+  const detail = ourCat.length > 1 ? <> <span className='muted'>({ourCat})</span></> : undefined;
   let resNode: Html;
-  if (ourCat === 'WW' || ourCat === 'WT' || ourCat === 'TW') {
-    resNode = <><span className='yes'>W</span> <span className='muted'>({ourCat})</span></>;
-  } else if (ourCat === 'LL' || ourCat === 'LT' || ourCat === 'TL') {
-    resNode = <><span className='no'>L</span> <span className='muted'>({ourCat})</span></>;
+  if (ourOutcome === 'W') {
+    resNode = <><span className='yes'>W</span>{detail}</>;
+  } else if (ourOutcome === 'L') {
+    resNode = <><span className='no'>L</span>{detail}</>;
   } else {
-    resNode = <>T <span className='muted'>({ourCat})</span></>;
+    resNode = <>T{detail}</>;
   }
 
   const oppHref = resolveHref(oppSide.slug, oppSide.name, ladderHash, oppSide.version);

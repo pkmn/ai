@@ -143,25 +143,23 @@ function playMatch(
       p1VersionId,
       p2VersionId,
       seed: `1,2,3,${matchSeq}`,
-      game1Outcome: g1,
-      game2Outcome: g2,
       category: cat,
-      game1Turns: 28,
-      game2Turns: 32,
-      game1EndReason: 'normal',
-      game2EndReason: 'normal',
-      p1Game1PeakRam: 1180,
-      p1Game2PeakRam: 1180,
-      p2Game1PeakRam: 1420,
-      p2Game2PeakRam: 1420,
-      p1Game1BankSeconds: 150,
-      p1Game2BankSeconds: 142,
-      p2Game1BankSeconds: 148,
-      p2Game2BankSeconds: 136,
-      p1Game1MeanTurnMillis: 390,
-      p1Game2MeanTurnMillis: 390,
-      p2Game1MeanTurnMillis: 480,
-      p2Game2MeanTurnMillis: 480,
+      games: [
+        {
+          outcome: g1,
+          turns: 28,
+          endReason: 'normal',
+          p1: {peakRam: 1180, bankSeconds: 150, meanTurnMillis: 390},
+          p2: {peakRam: 1420, bankSeconds: 148, meanTurnMillis: 480},
+        },
+        {
+          outcome: g2,
+          turns: 32,
+          endReason: 'normal',
+          p1: {peakRam: 1180, bankSeconds: 142, meanTurnMillis: 390},
+          p2: {peakRam: 1420, bankSeconds: 136, meanTurnMillis: 480},
+        },
+      ],
       completedAt,
     },
   });
@@ -779,7 +777,7 @@ describe('populated Arena leaderboard views', () => {
         turnStartedAt: NOW - 3,
         turnBudgetSeconds: 135,
         incrementSeconds: 10,
-        game1Summary: {winnerSlot: 'p1', turns: 31},
+        summaries: [{winnerSlot: 'p1', turns: 31}],
         p1: {
           slug: 'jaxcalibur',
           name: 'Jaxcalibur',
@@ -1298,31 +1296,35 @@ describe('project de-registration', () => {
         p1VersionId: v1.id,
         p2VersionId: v2.id,
         seed: '1,2,3,4',
-        game1Outcome: 'L',
-        game2Outcome: 'W',
         category: 'LW',
-        game1Turns: 5,
-        game2Turns: 25,
-        game1EndReason: 'invalid-choice',
-        game2EndReason: 'win',
-        p1Game1PeakRam: 512,
-        p1Game2PeakRam: 768,
-        p2Game1PeakRam: 256,
-        p2Game2PeakRam: 300,
-        p1Game1BankSeconds: 100,
-        p1Game2BankSeconds: 110,
-        p2Game1BankSeconds: 120,
-        p2Game2BankSeconds: 130,
-        p1Game1MeanTurnMillis: 50,
-        p1Game2MeanTurnMillis: 60,
-        p2Game1MeanTurnMillis: 40,
-        p2Game2MeanTurnMillis: 45,
-        p1Game1CpuCores: 6.1,
-        p1Game2CpuCores: 6.7,
-        p2Game1CpuCores: 1.1,
-        p2Game2CpuCores: 1.3,
-        p1Game1GpuPercent: 92.1,
-        p1Game2GpuPercent: 94.7,
+        games: [
+          {
+            outcome: 'L',
+            turns: 5,
+            endReason: 'invalid-choice',
+            p1: {
+              peakRam: 512, bankSeconds: 100, meanTurnMillis: 50,
+              cpuCores: 6.1, gpuPercent: 92.1,
+            },
+            p2: {
+              peakRam: 256, bankSeconds: 120, meanTurnMillis: 40,
+              cpuCores: 1.1,
+            },
+          },
+          {
+            outcome: 'W',
+            turns: 25,
+            endReason: 'win',
+            p1: {
+              peakRam: 768, bankSeconds: 110, meanTurnMillis: 60,
+              cpuCores: 6.7, gpuPercent: 94.7,
+            },
+            p2: {
+              peakRam: 300, bankSeconds: 130, meanTurnMillis: 45,
+              cpuCores: 1.3,
+            },
+          },
+        ],
         p1Errors: {
           invalidCantMove: 2,
           invalidCantSwitch: 1,
@@ -1387,7 +1389,7 @@ describe('project de-registration', () => {
           turnStartedAt: NOW - 2,
           turnBudgetSeconds: 60,
           incrementSeconds: 10,
-          game1Summary: {
+          summaries: [{
             winnerSlot: 'p1',
             turns: 20,
             endReason: 'win',
@@ -1399,7 +1401,7 @@ describe('project de-registration', () => {
               gpuPercent: 91,
             },
             p2: {bankSeconds: 120, meanTurnMillis: 42, ram: 256, cpuCores: 1.4},
-          },
+          }],
           p1: {
             slug: 'metamon',
             name: 'Metamon',
@@ -2596,25 +2598,23 @@ describe('SSR cache invalidation', () => {
               p1VersionId: v1,
               p2VersionId: v2,
               seed: '1,2,3,4',
-              game1Outcome: 'W',
-              game2Outcome: 'W',
               category: 'WW',
-              game1Turns: 25,
-              game2Turns: 30,
-              game1EndReason: 'normal',
-              game2EndReason: 'normal',
-              p1Game1PeakRam: 900,
-              p1Game2PeakRam: 900,
-              p2Game1PeakRam: 1100,
-              p2Game2PeakRam: 1100,
-              p1Game1BankSeconds: 150,
-              p1Game2BankSeconds: 150,
-              p2Game1BankSeconds: 140,
-              p2Game2BankSeconds: 135,
-              p1Game1MeanTurnMillis: 300,
-              p1Game2MeanTurnMillis: 300,
-              p2Game1MeanTurnMillis: 420,
-              p2Game2MeanTurnMillis: 420,
+              games: [
+                {
+                  outcome: 'W',
+                  turns: 25,
+                  endReason: 'normal',
+                  p1: {peakRam: 900, bankSeconds: 150, meanTurnMillis: 300},
+                  p2: {peakRam: 1100, bankSeconds: 140, meanTurnMillis: 420},
+                },
+                {
+                  outcome: 'W',
+                  turns: 30,
+                  endReason: 'normal',
+                  p1: {peakRam: 900, bankSeconds: 150, meanTurnMillis: 300},
+                  p2: {peakRam: 1100, bankSeconds: 135, meanTurnMillis: 420},
+                },
+              ],
               completedAt: NOW,
             },
           }),
@@ -3123,25 +3123,23 @@ describe('SSR cache invalidation', () => {
         seed: '99,88,77,66',
         p1TeamLabel: unknownHash,
         p2TeamLabel: p1OwnedHash,
-        game1Outcome: 'W',
-        game2Outcome: 'L',
         category: 'WL',
-        game1Turns: 11,
-        game2Turns: 14,
-        game1EndReason: 'normal',
-        game2EndReason: 'timeout',
-        p1Game1PeakRam: 1180,
-        p1Game2PeakRam: 1240,
-        p2Game1PeakRam: 2050,
-        p2Game2PeakRam: 2150,
-        p1Game1BankSeconds: 132,
-        p1Game2BankSeconds: 118,
-        p2Game1BankSeconds: 104,
-        p2Game2BankSeconds: 0,
-        p1Game1MeanTurnMillis: 295,
-        p1Game2MeanTurnMillis: 325,
-        p2Game1MeanTurnMillis: 590,
-        p2Game2MeanTurnMillis: 690,
+        games: [
+          {
+            outcome: 'W',
+            turns: 11,
+            endReason: 'normal',
+            p1: {peakRam: 1180, bankSeconds: 132, meanTurnMillis: 295},
+            p2: {peakRam: 2050, bankSeconds: 104, meanTurnMillis: 590},
+          },
+          {
+            outcome: 'L',
+            turns: 14,
+            endReason: 'timeout',
+            p1: {peakRam: 1240, bankSeconds: 118, meanTurnMillis: 325},
+            p2: {peakRam: 2150, bankSeconds: 0, meanTurnMillis: 690},
+          },
+        ],
         completedAt: NOW - 60,
       },
     });
@@ -3381,25 +3379,23 @@ describe('JSON route parity & retired pool archives', () => {
         p1VersionId: fpSub.id,
         p2VersionId: jaxSub.id,
         seed: '1,2,3,4',
-        game1Outcome: 'W',
-        game2Outcome: 'W',
         category: 'WW',
-        game1Turns: 12,
-        game2Turns: 14,
-        game1EndReason: 'normal',
-        game2EndReason: 'normal',
-        p1Game1PeakRam: 900,
-        p1Game2PeakRam: 900,
-        p2Game1PeakRam: 950,
-        p2Game2PeakRam: 950,
-        p1Game1BankSeconds: 150,
-        p1Game2BankSeconds: 148,
-        p2Game1BankSeconds: 144,
-        p2Game2BankSeconds: 140,
-        p1Game1MeanTurnMillis: 300,
-        p1Game2MeanTurnMillis: 300,
-        p2Game1MeanTurnMillis: 340,
-        p2Game2MeanTurnMillis: 340,
+        games: [
+          {
+            outcome: 'W',
+            turns: 12,
+            endReason: 'normal',
+            p1: {peakRam: 900, bankSeconds: 150, meanTurnMillis: 300},
+            p2: {peakRam: 950, bankSeconds: 144, meanTurnMillis: 340},
+          },
+          {
+            outcome: 'W',
+            turns: 14,
+            endReason: 'normal',
+            p1: {peakRam: 900, bankSeconds: 148, meanTurnMillis: 300},
+            p2: {peakRam: 950, bankSeconds: 140, meanTurnMillis: 340},
+          },
+        ],
         p1TeamLabel: VGC_FP_LABEL,
         p2TeamLabel: VGC_JAX_LABEL,
         completedAt: DAY_2,
@@ -4636,7 +4632,7 @@ describe('JSON route parity & retired pool archives', () => {
           turnStartedAt: NOW - 2,
           turnBudgetSeconds: 140,
           incrementSeconds: 25,
-          game1Summary: {
+          summaries: [{
             winnerSlot: 'p2',
             turns: 12,
             endReason: 'timeout',
@@ -4664,7 +4660,7 @@ describe('JSON route parity & retired pool archives', () => {
                 {percent: 0, color: 'fainted'},
               ],
             },
-          },
+          }],
           p1: {
             slug: 'foul-play',
             name: 'Foul Play',
@@ -4744,34 +4740,36 @@ describe('JSON route parity & retired pool archives', () => {
           p1VersionId: v1,
           p2VersionId: v2,
           seed: '9,8,7,6',
-          game1Outcome: 'W',
-          game2Outcome: 'L',
           category: 'WL',
-          game1Turns: 41,
-          game2Turns: 37,
-          game1EndReason: 'win',
-          game2EndReason: 'win',
-          p1Game1PeakRam: 500,
-          p1Game2PeakRam: 510,
-          p2Game1PeakRam: 480,
-          p2Game2PeakRam: 490,
-          p1Game1BankSeconds: 140,
-          p1Game2BankSeconds: 135,
-          p2Game1BankSeconds: 130,
-          p2Game2BankSeconds: 138,
-          p1Game1MeanTurnMillis: 150,
-          p1Game2MeanTurnMillis: 160,
-          p2Game1MeanTurnMillis: 170,
-          p2Game2MeanTurnMillis: 155,
-          p1Game1Pokemon: [
-            {percent: 87, color: 'green'},
-            {percent: 14, color: 'red'},
-            {percent: 0, color: 'fainted'},
-          ],
-          p2Game1Pokemon: [
-            {percent: 0, color: 'fainted'},
-            {percent: 0, color: 'fainted'},
-            {percent: 0, color: 'fainted'},
+          games: [
+            {
+              outcome: 'W',
+              turns: 41,
+              endReason: 'win',
+              p1: {
+                peakRam: 500, bankSeconds: 140, meanTurnMillis: 150,
+                pokemon: [
+                  {percent: 87, color: 'green'},
+                  {percent: 14, color: 'red'},
+                  {percent: 0, color: 'fainted'},
+                ],
+              },
+              p2: {
+                peakRam: 480, bankSeconds: 130, meanTurnMillis: 170,
+                pokemon: [
+                  {percent: 0, color: 'fainted'},
+                  {percent: 0, color: 'fainted'},
+                  {percent: 0, color: 'fainted'},
+                ],
+              },
+            },
+            {
+              outcome: 'L',
+              turns: 37,
+              endReason: 'win',
+              p1: {peakRam: 510, bankSeconds: 135, meanTurnMillis: 160},
+              p2: {peakRam: 490, bankSeconds: 138, meanTurnMillis: 155},
+            },
           ],
           completedAt: NOW + 10,
         },
@@ -5074,25 +5072,23 @@ describe('JSON route parity & retired pool archives', () => {
           p1VersionId: fpVer.id,
           p2VersionId: jaxVer.id,
           seed: '5,6,7,8',
-          game1Outcome: 'L',
-          game2Outcome: 'L',
           category: 'LL',
-          game1Turns: 10,
-          game2Turns: 11,
-          game1EndReason: 'normal',
-          game2EndReason: 'normal',
-          p1Game1PeakRam: 900,
-          p1Game2PeakRam: 900,
-          p2Game1PeakRam: 950,
-          p2Game2PeakRam: 950,
-          p1Game1BankSeconds: 150,
-          p1Game2BankSeconds: 150,
-          p2Game1BankSeconds: 140,
-          p2Game2BankSeconds: 140,
-          p1Game1MeanTurnMillis: 120,
-          p1Game2MeanTurnMillis: 120,
-          p2Game1MeanTurnMillis: 130,
-          p2Game2MeanTurnMillis: 130,
+          games: [
+            {
+              outcome: 'L',
+              turns: 10,
+              endReason: 'normal',
+              p1: {peakRam: 900, bankSeconds: 150, meanTurnMillis: 120},
+              p2: {peakRam: 950, bankSeconds: 140, meanTurnMillis: 130},
+            },
+            {
+              outcome: 'L',
+              turns: 11,
+              endReason: 'normal',
+              p1: {peakRam: 900, bankSeconds: 150, meanTurnMillis: 120},
+              p2: {peakRam: 950, bankSeconds: 140, meanTurnMillis: 130},
+            },
+          ],
           completedAt: NOW - 10,
         },
       });
@@ -5172,25 +5168,23 @@ describe('JSON route parity & retired pool archives', () => {
           p1VersionId: fpSub.id,
           p2VersionId: jaxSub.id,
           seed: '1,2,3,4',
-          game1Outcome: 'W',
-          game2Outcome: 'W',
           category: 'WW',
-          game1Turns: 15,
-          game2Turns: 15,
-          game1EndReason: 'normal',
-          game2EndReason: 'normal',
-          p1Game1PeakRam: 400,
-          p1Game2PeakRam: 400,
-          p2Game1PeakRam: 400,
-          p2Game2PeakRam: 400,
-          p1Game1BankSeconds: 140,
-          p1Game2BankSeconds: 140,
-          p2Game1BankSeconds: 140,
-          p2Game2BankSeconds: 140,
-          p1Game1MeanTurnMillis: 90,
-          p1Game2MeanTurnMillis: 90,
-          p2Game1MeanTurnMillis: 90,
-          p2Game2MeanTurnMillis: 90,
+          games: [
+            {
+              outcome: 'W',
+              turns: 15,
+              endReason: 'normal',
+              p1: {peakRam: 400, bankSeconds: 140, meanTurnMillis: 90},
+              p2: {peakRam: 400, bankSeconds: 140, meanTurnMillis: 90},
+            },
+            {
+              outcome: 'W',
+              turns: 15,
+              endReason: 'normal',
+              p1: {peakRam: 400, bankSeconds: 140, meanTurnMillis: 90},
+              p2: {peakRam: 400, bankSeconds: 140, meanTurnMillis: 90},
+            },
+          ],
           completedAt: DAY_1 + 60,
         },
       });
@@ -7137,7 +7131,9 @@ describe('project profile wiki visibility gating', () => {
       ladderStatus: 'active',
       format: 'gen1ou',
       teamMode: 'harvested',
+      bestOf: 1,
       seed: '1,2,3,4',
+      outcome: 'W',
       p1: {
         slug: 'alpha',
         name: 'Alpha',
@@ -7159,6 +7155,7 @@ describe('project profile wiki visibility gating', () => {
       games: [
         {
           gameNumber: 1,
+          seed: '1,2,3,4',
           outcome: 'W',
           turns: 20,
           endReason: 'win',
@@ -7167,6 +7164,7 @@ describe('project profile wiki visibility gating', () => {
         },
         {
           gameNumber: 2,
+          seed: '1,2,3,4',
           outcome: 'W',
           turns: 25,
           endReason: 'win',
@@ -7190,7 +7188,9 @@ describe('project profile wiki visibility gating', () => {
       ladderStatus: 'active',
       format: 'gen1ou',
       teamMode: 'harvested',
+      bestOf: 1,
       seed: '1,2,3,4',
+      outcome: 'T',
       p1: {
         slug: 'alpha',
         name: 'Alpha',
@@ -7212,6 +7212,7 @@ describe('project profile wiki visibility gating', () => {
       games: [
         {
           gameNumber: 1,
+          seed: '1,2,3,4',
           outcome: 'W',
           turns: 20,
           endReason: 'win',
@@ -7221,6 +7222,7 @@ describe('project profile wiki visibility gating', () => {
         },
         {
           gameNumber: 2,
+          seed: '1,2,3,4',
           outcome: 'L',
           turns: 25,
           endReason: 'win',
@@ -7293,25 +7295,23 @@ describe('intra-project self-match labels', () => {
           p1VersionId: vNew,
           p2VersionId: vOld,
           seed: '1,2,3,4',
-          game1Outcome: 'W',
-          game2Outcome: 'W',
           category: 'WW',
-          game1Turns: 20,
-          game2Turns: 18,
-          game1EndReason: 'normal',
-          game2EndReason: 'normal',
-          p1Game1PeakRam: 400,
-          p1Game2PeakRam: 410,
-          p2Game1PeakRam: 390,
-          p2Game2PeakRam: 395,
-          p1Game1BankSeconds: 120,
-          p1Game2BankSeconds: 118,
-          p2Game1BankSeconds: 115,
-          p2Game2BankSeconds: 112,
-          p1Game1MeanTurnMillis: 150,
-          p1Game2MeanTurnMillis: 145,
-          p2Game1MeanTurnMillis: 160,
-          p2Game2MeanTurnMillis: 155,
+          games: [
+            {
+              outcome: 'W',
+              turns: 20,
+              endReason: 'normal',
+              p1: {peakRam: 400, bankSeconds: 120, meanTurnMillis: 150},
+              p2: {peakRam: 390, bankSeconds: 115, meanTurnMillis: 160},
+            },
+            {
+              outcome: 'W',
+              turns: 18,
+              endReason: 'normal',
+              p1: {peakRam: 410, bankSeconds: 118, meanTurnMillis: 145},
+              p2: {peakRam: 395, bankSeconds: 112, meanTurnMillis: 155},
+            },
+          ],
           completedAt: NOW - 30,
         },
       });
@@ -7339,7 +7339,9 @@ describe('intra-project self-match labels', () => {
     format: 'gen9ou',
     seed: '1,2,3,4',
     teamMode: 'harvested',
+    bestOf: 1,
     ladderStatus: 'active',
+    outcome: 'W',
     p1: {
       slug: 'mocca',
       name: 'Mocca',
@@ -7361,6 +7363,7 @@ describe('intra-project self-match labels', () => {
     games: [
       {
         gameNumber: 1,
+        seed: '1,2,3,4',
         outcome: 'W',
         turns: 18,
         endReason: 'win',
@@ -7370,6 +7373,7 @@ describe('intra-project self-match labels', () => {
       },
       {
         gameNumber: 2,
+        seed: '1,2,3,4',
         outcome: 'W',
         turns: 22,
         endReason: 'win',
@@ -7495,13 +7499,13 @@ describe('live Game 2 seat swapping', () => {
       turnStartedAt: NOW - 5,
       turnBudgetSeconds: 111,
       incrementSeconds: 10,
-      game1Summary: {
+      summaries: [{
         winnerSlot: 'p2',
         turns: 28,
         endReason: 'win',
         p1: {bankSeconds: 48, meanTurnMillis: 13666, ram: 7906},
         p2: {bankSeconds: 150, meanTurnMillis: 5873, ram: 7619},
-      },
+      }],
       p1: {
         slug: 'eevenator',
         name: 'Eevenator',
@@ -7836,25 +7840,23 @@ describe('non-provisional profile peaks and Top-1 reign', () => {
           p1VersionId: v1.id,
           p2VersionId: v2.id,
           seed: `1,2,3,${k}`,
-          game1Outcome: outcome,
-          game2Outcome: outcome,
           category: `${outcome}${outcome}`,
-          game1Turns: 20,
-          game2Turns: 20,
-          game1EndReason: 'normal',
-          game2EndReason: 'normal',
-          p1Game1PeakRam: 256,
-          p1Game2PeakRam: 256,
-          p2Game1PeakRam: 256,
-          p2Game2PeakRam: 256,
-          p1Game1BankSeconds: 120,
-          p1Game2BankSeconds: 120,
-          p2Game1BankSeconds: 120,
-          p2Game2BankSeconds: 120,
-          p1Game1MeanTurnMillis: 50,
-          p1Game2MeanTurnMillis: 50,
-          p2Game1MeanTurnMillis: 50,
-          p2Game2MeanTurnMillis: 50,
+          games: [
+            {
+              outcome,
+              turns: 20,
+              endReason: 'normal',
+              p1: {peakRam: 256, bankSeconds: 120, meanTurnMillis: 50},
+              p2: {peakRam: 256, bankSeconds: 120, meanTurnMillis: 50},
+            },
+            {
+              outcome,
+              turns: 20,
+              endReason: 'normal',
+              p1: {peakRam: 256, bankSeconds: 120, meanTurnMillis: 50},
+              p2: {peakRam: 256, bankSeconds: 120, meanTurnMillis: 50},
+            },
+          ],
           completedAt: DAY_1 + 100 + k * 120,
         },
       });
@@ -8444,13 +8446,19 @@ describe('CCRL/TCEC parity features', () => {
         d.recordCompletedMatch({
           match: {
             id: `cmp-${++seq}`, ladderId: rby.id, p1VersionId: p1, p2VersionId: p2,
-            seed: `1,2,3,${seq}`, game1Outcome: g1, game2Outcome: g2, category: `${g1}${g2}`,
-            game1Turns: 10, game2Turns: 10, game1EndReason: 'win', game2EndReason: 'win',
-            p1Game1PeakRam: 128, p1Game2PeakRam: 128, p2Game1PeakRam: 128, p2Game2PeakRam: 128,
-            p1Game1BankSeconds: 100, p1Game2BankSeconds: 100,
-            p2Game1BankSeconds: 100, p2Game2BankSeconds: 100,
-            p1Game1MeanTurnMillis: 10, p1Game2MeanTurnMillis: 10,
-            p2Game1MeanTurnMillis: 10, p2Game2MeanTurnMillis: 10,
+            seed: `1,2,3,${seq}`, category: `${g1}${g2}`,
+            games: [
+              {
+                outcome: g1, turns: 10, endReason: 'win',
+                p1: {peakRam: 128, bankSeconds: 100, meanTurnMillis: 10},
+                p2: {peakRam: 128, bankSeconds: 100, meanTurnMillis: 10},
+              },
+              {
+                outcome: g2, turns: 10, endReason: 'win',
+                p1: {peakRam: 128, bankSeconds: 100, meanTurnMillis: 10},
+                p2: {peakRam: 128, bankSeconds: 100, meanTurnMillis: 10},
+              },
+            ],
             completedAt: t0 + 100 + seq,
           },
         });
@@ -8518,13 +8526,19 @@ describe('CCRL/TCEC parity features', () => {
       d.recordCompletedMatch({
         match: {
           id: 'eta-p-1', ladderId: rby.id, p1VersionId: vA.id, p2VersionId: vB.id,
-          seed: '1,2,3,4', game1Outcome: 'W', game2Outcome: 'L', category: 'WL',
-          game1Turns: 10, game2Turns: 10, game1EndReason: 'win', game2EndReason: 'win',
-          p1Game1PeakRam: 128, p1Game2PeakRam: 128, p2Game1PeakRam: 128, p2Game2PeakRam: 128,
-          p1Game1BankSeconds: 100, p1Game2BankSeconds: 100,
-          p2Game1BankSeconds: 100, p2Game2BankSeconds: 100,
-          p1Game1MeanTurnMillis: 10, p1Game2MeanTurnMillis: 10,
-          p2Game1MeanTurnMillis: 10, p2Game2MeanTurnMillis: 10,
+          seed: '1,2,3,4', category: 'WL',
+          games: [
+            {
+              outcome: 'W', turns: 10, endReason: 'win',
+              p1: {peakRam: 128, bankSeconds: 100, meanTurnMillis: 10},
+              p2: {peakRam: 128, bankSeconds: 100, meanTurnMillis: 10},
+            },
+            {
+              outcome: 'L', turns: 10, endReason: 'win',
+              p1: {peakRam: 128, bankSeconds: 100, meanTurnMillis: 10},
+              p2: {peakRam: 128, bankSeconds: 100, meanTurnMillis: 10},
+            },
+          ],
           completedAt: t0 + 100,
         },
       });
@@ -8732,25 +8746,23 @@ describe('context-aware profile ladder deep links', () => {
           p1VersionId,
           p2VersionId,
           seed: '1,2,3,4',
-          game1Outcome: 'W',
-          game2Outcome: 'W',
           category: 'WW',
-          game1Turns: 20,
-          game2Turns: 22,
-          game1EndReason: 'normal',
-          game2EndReason: 'normal',
-          p1Game1PeakRam: 256,
-          p1Game2PeakRam: 256,
-          p2Game1PeakRam: 256,
-          p2Game2PeakRam: 256,
-          p1Game1BankSeconds: 140,
-          p1Game2BankSeconds: 138,
-          p2Game1BankSeconds: 130,
-          p2Game2BankSeconds: 128,
-          p1Game1MeanTurnMillis: 40,
-          p1Game2MeanTurnMillis: 42,
-          p2Game1MeanTurnMillis: 50,
-          p2Game2MeanTurnMillis: 48,
+          games: [
+            {
+              outcome: 'W',
+              turns: 20,
+              endReason: 'normal',
+              p1: {peakRam: 256, bankSeconds: 140, meanTurnMillis: 40},
+              p2: {peakRam: 256, bankSeconds: 130, meanTurnMillis: 50},
+            },
+            {
+              outcome: 'W',
+              turns: 22,
+              endReason: 'normal',
+              p1: {peakRam: 256, bankSeconds: 138, meanTurnMillis: 42},
+              p2: {peakRam: 256, bankSeconds: 128, meanTurnMillis: 48},
+            },
+          ],
           completedAt,
         },
       });
@@ -9021,13 +9033,19 @@ describe('context-aware profile ladder deep links', () => {
         d.recordCompletedMatch({
           match: {
             id: `settle-m-${i}`, ladderId: rby.id, p1VersionId: vA.id, p2VersionId: vB.id,
-            seed: '1,2,3,4', game1Outcome: 'W', game2Outcome: 'L', category: 'WL',
-            game1Turns: 10, game2Turns: 10, game1EndReason: 'win', game2EndReason: 'win',
-            p1Game1PeakRam: 128, p1Game2PeakRam: 128, p2Game1PeakRam: 128, p2Game2PeakRam: 128,
-            p1Game1BankSeconds: 100, p1Game2BankSeconds: 100,
-            p2Game1BankSeconds: 100, p2Game2BankSeconds: 100,
-            p1Game1MeanTurnMillis: 10, p1Game2MeanTurnMillis: 10,
-            p2Game1MeanTurnMillis: 10, p2Game2MeanTurnMillis: 10,
+            seed: '1,2,3,4', category: 'WL',
+            games: [
+              {
+                outcome: 'W', turns: 10, endReason: 'win',
+                p1: {peakRam: 128, bankSeconds: 100, meanTurnMillis: 10},
+                p2: {peakRam: 128, bankSeconds: 100, meanTurnMillis: 10},
+              },
+              {
+                outcome: 'L', turns: 10, endReason: 'win',
+                p1: {peakRam: 128, bankSeconds: 100, meanTurnMillis: 10},
+                p2: {peakRam: 128, bankSeconds: 100, meanTurnMillis: 10},
+              },
+            ],
             completedAt: t0 + 1000 + i * 3600,
           },
         });
@@ -9335,13 +9353,19 @@ describe('context-aware profile ladder deep links', () => {
         d.recordCompletedMatch({
           match: {
             id, ladderId: rby.id, p1VersionId: va.id, p2VersionId: vb.id, seed: '1,2,3,4',
-            game1Outcome: 'W', game2Outcome: 'L', category: 'WL',
-            game1Turns: 10, game2Turns: 10, game1EndReason: 'win', game2EndReason: 'win',
-            p1Game1PeakRam: 128, p1Game2PeakRam: 128, p2Game1PeakRam: 128, p2Game2PeakRam: 128,
-            p1Game1BankSeconds: 100, p1Game2BankSeconds: 100,
-            p2Game1BankSeconds: 100, p2Game2BankSeconds: 100,
-            p1Game1MeanTurnMillis: 10, p1Game2MeanTurnMillis: 10,
-            p2Game1MeanTurnMillis: 10, p2Game2MeanTurnMillis: 10,
+            category: 'WL',
+            games: [
+              {
+                outcome: 'W', turns: 10, endReason: 'win',
+                p1: {peakRam: 128, bankSeconds: 100, meanTurnMillis: 10},
+                p2: {peakRam: 128, bankSeconds: 100, meanTurnMillis: 10},
+              },
+              {
+                outcome: 'L', turns: 10, endReason: 'win',
+                p1: {peakRam: 128, bankSeconds: 100, meanTurnMillis: 10},
+                p2: {peakRam: 128, bankSeconds: 100, meanTurnMillis: 10},
+              },
+            ],
             completedAt: ts,
           },
         });
@@ -10004,7 +10028,9 @@ describe('isomorphic UI bundles and battle components', () => {
     ladderName: 'VGC (Reg M-D)',
     ladderHref: '/arena/ladders/vgc/',
     teamMode: 'pools',
+    bestOf: 1,
     ladderStatus: 'active',
+    outcome: 'W',
     category: 'WW',
     completedAt: NOW - 240,
     durationSeconds: 185,
@@ -10035,6 +10061,7 @@ describe('isomorphic UI bundles and battle components', () => {
     games: [
       {
         gameNumber: 1,
+        seed: '1,2,3,4',
         outcome: 'W',
         turns: 9,
         endReason: 'normal',
@@ -10043,6 +10070,7 @@ describe('isomorphic UI bundles and battle components', () => {
       },
       {
         gameNumber: 2,
+        seed: '1,2,3,4',
         outcome: 'W',
         turns: 11,
         endReason: 'normal',
@@ -10553,5 +10581,149 @@ describe('dynamic rating badges (/projects/:slug/badge.{svg,png})', () => {
     const svg = badges.renderSvg(sampleData, {style: 'pill', ladder: 'spoofed-text'});
     expect(svg).toContain('pkmn.ai · Arena');
     expect(svg).not.toContain('SPOOFED-TEXT');
+  });
+});
+
+describe('Bo3 byot ladder rendering', () => {
+  test('renders Bo3 live Game 3 with stacked prior game summaries without seat swap', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-render-bo3-live-'));
+    const tmpPublic = path.join(tmpDir, 'public');
+    fs.mkdirSync(tmpPublic, {recursive: true});
+    const db = new Database(':memory:', {now: NOW});
+    try {
+      db.syncLaddersFromYaml(`
+- name: VGC
+  format: gen9championsvgc2026regmdbo3
+  id: gen9championsvgc2026regmdbo3
+  team: byot
+  status: active
+`, NOW);
+      const h = await startRenderHarness({db, publicDir: tmpPublic, now: NOW});
+      try {
+        h.arenaHandle.setLiveState({
+          stale: false,
+          updatedAt: NOW,
+          live: {
+            heartbeatSeq: 31,
+            matchId: 'vgc-bo3-live-1',
+            ladderId: 'gen9championsvgc2026regmdbo3',
+            slot: 'vgc',
+            format: 'gen9championsvgc2026regmdbo3',
+            game: 3,
+            bestOf: 3,
+            swapped: false,
+            turn: 4,
+            activeSlot: 'p1',
+            turnStartedAt: NOW - 2,
+            turnBudgetSeconds: 55,
+            incrementSeconds: 0,
+            summaries: [
+              {
+                winnerSlot: 'p1',
+                turns: 8,
+                endReason: 'win',
+                p1: {bankSeconds: 140, meanTurnMillis: 240, ram: 800},
+                p2: {bankSeconds: 130, meanTurnMillis: 310, ram: 900},
+              },
+              {
+                winnerSlot: 'p2',
+                turns: 11,
+                endReason: 'win',
+                p1: {bankSeconds: 120, meanTurnMillis: 280, ram: 820},
+                p2: {bankSeconds: 135, meanTurnMillis: 290, ram: 910},
+              },
+            ],
+            p1: {
+              slug: 'foul-play',
+              name: 'Foul Play',
+              version: '1.0.0',
+              bankSeconds: 115,
+              lastTurnMillis: 260,
+              meanTurnMillis: 255,
+              ram: 830,
+            },
+            p2: {
+              slug: 'jaxcalibur',
+              name: 'Jaxcalibur',
+              version: '1.0.0',
+              bankSeconds: 128,
+              lastTurnMillis: 300,
+              meanTurnMillis: 295,
+              ram: 920,
+            },
+          },
+        });
+        const html = await h.getText('/arena/battles/');
+        expect(html).toContain('Game 3 / 3');
+        expect(html).toContain('id="live-g1"');
+        expect(html).toContain('id="live-g2"');
+        // Fixed P1/P2 seats (no Game 2 swap): slot-p1 remains Foul Play, slot-p2 Jaxcalibur.
+        const p1Start = html.indexOf('id="slot-p1"');
+        const p2Start = html.indexOf('id="slot-p2"');
+        expect(html.slice(p1Start, p2Start)).toContain('Foul Play');
+        expect(html.slice(p2Start, p2Start + 400)).toContain('Jaxcalibur');
+      } finally {
+        await h.close();
+      }
+    } finally {
+      db.close();
+      fs.rmSync(tmpDir, {recursive: true, force: true});
+    }
+  });
+
+  test('renders 3-game Bo3 history detail with bo3-grid plus fixed-seat replay attributes', () => {
+    const bo3Match: arena.BattleHistoryEntry = {
+      id: 'vgc-bo3-hist-1',
+      ladderId: 'gen9championsvgc2026regmdbo3',
+      slot: 'vgc',
+      ladderName: 'VGC',
+      ladderHref: '/arena/ladders/vgc/',
+      ladderStatus: 'settling',
+      format: 'gen9championsvgc2026regmdbo3',
+      teamMode: 'byot',
+      bestOf: 3,
+      seed: '1,2,3,4',
+      outcome: 'W',
+      category: 'WLW',
+      completedAt: NOW,
+      p1: {slug: 'alpha', name: 'Alpha', version: '1.0', initMillis: 800, meanTurnMillis: 240,
+        peakRam: 800},
+      p2: {slug: 'beta', name: 'Beta', version: '1.0', initMillis: 700, meanTurnMillis: 290,
+        peakRam: 900},
+      games: [
+        {
+          gameNumber: 1, seed: '1,2,3,4', outcome: 'W', turns: 8, endReason: 'win',
+          logHref: '/arena/ladders/gen9championsvgc2026regmdbo3/vgc-bo3-hist-1a.log.json',
+          p1: {bankSeconds: 140, peakRam: 800, initMillis: 800, meanTurnMillis: 240},
+          p2: {bankSeconds: 130, peakRam: 900, initMillis: 700, meanTurnMillis: 290},
+        },
+        {
+          gameNumber: 2, seed: '5,6,7,8', outcome: 'L', turns: 10, endReason: 'win',
+          logHref: '/arena/ladders/gen9championsvgc2026regmdbo3/vgc-bo3-hist-1b.log.json',
+          p1: {bankSeconds: 135, peakRam: 800, initMillis: 0, meanTurnMillis: 250},
+          p2: {bankSeconds: 132, peakRam: 900, initMillis: 0, meanTurnMillis: 280},
+        },
+        {
+          gameNumber: 3, seed: '9,10,11,12', outcome: 'W', turns: 7, endReason: 'win',
+          logHref: '/arena/ladders/gen9championsvgc2026regmdbo3/vgc-bo3-hist-1c.log.json',
+          p1: {bankSeconds: 138, peakRam: 800, initMillis: 0, meanTurnMillis: 230},
+          p2: {bankSeconds: 128, peakRam: 900, initMillis: 0, meanTurnMillis: 300},
+        },
+      ],
+    };
+
+    const html = render.battleInlineDetailHtml(bo3Match);
+    expect(html).toContain('battle-detail-grid bo3-grid');
+    expect(html).toContain('data-total-games="3"');
+    expect(html).toContain('data-same-seats="1"');
+    expect(html).toContain('data-g1-log="');
+    expect(html).toContain('data-g2-log="');
+    expect(html).toContain('data-g3-log="');
+    expect(html).toContain('<span>Game 3</span>');
+    // Game 2 keeps Alpha in P1 (no seat swap).
+    const g2Start = html.indexOf('<span>Game 2</span>');
+    const g3Start = html.indexOf('<span>Game 3</span>');
+    expect(html.slice(g2Start, g3Start)).toContain('<span>P1 Alpha</span>');
+    expect(html.slice(g2Start, g3Start)).toContain('<span>P2 <strong>Beta</strong></span>');
   });
 });

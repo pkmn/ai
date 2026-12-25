@@ -661,7 +661,8 @@ export interface LiveGameSeatSim {
 }
 
 export interface LiveGameSim {
-  game: 1 | 2;
+  game: number;
+  swapped: boolean;
   format: string;
   isDoubles: boolean;
   isRandom: boolean;
@@ -688,6 +689,7 @@ export interface LiveGameSim {
 }
 
 export interface CompletedSimGame {
+  gameNumber: number;
   outcome: ratings.GameOutcome;
   turns: number;
   endReason: string;
@@ -713,6 +715,12 @@ export interface ActiveLivePlayerSim {
   teamLabel?: string;
 }
 
+export interface PlannedSimGame {
+  outcome: ratings.GameOutcome;
+  endReason: string;
+  totalTurns: number;
+}
+
 export interface ActiveLiveSim {
   ladder: db.LadderRow;
   matchSeq: number;
@@ -721,13 +729,9 @@ export interface ActiveLiveSim {
   pick?: ratings.MatchPickBreakdown;
   p1: ActiveLivePlayerSim;
   p2: ActiveLivePlayerSim;
-  game2: {
-    outcome: ratings.GameOutcome;
-    endReason: string;
-    totalTurns: number;
-  };
-  game1Summary?: arena.LiveGameSummary;
-  game1Result?: CompletedSimGame;
+  plannedGames: PlannedSimGame[];
+  summaries: arena.LiveGameSummary[];
+  completedGames: CompletedSimGame[];
   current: LiveGameSim;
 }
 

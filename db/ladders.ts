@@ -5,7 +5,7 @@ import * as path from 'path';
 import * as yaml from 'yaml';
 
 import * as ratings from '../server/ratings';
-import {root} from '../static/util';
+import {getFormatBestOf, root} from '../static/util';
 
 import * as config from './config';
 import * as entryEvents from './ladder-entry-events';
@@ -13,7 +13,7 @@ import {countLadderTeams} from './ladder-teams';
 import {TransactionRunner, httpError} from './ops/sqlite';
 
 export type LadderSlot = 'rby' | 'adv' | 'sv' | 'rand' | 'vgc';
-export type TeamMode = 'harvested' | 'random' | 'pools';
+export type TeamMode = 'harvested' | 'random' | 'pools' | 'byot';
 export type LadderStatus = 'upcoming' | 'active' | 'settling' | 'archived';
 
 export const LADDERS_FILE = process.env.MOCK === '1'
@@ -35,7 +35,7 @@ export const SLOT_LABELS: Record<LadderSlot, string> = {
   rand: 'RAND',
   vgc: 'VGC',
 };
-export const TEAM_MODES = new Set<TeamMode>(['harvested', 'random', 'pools']);
+export const TEAM_MODES = new Set<TeamMode>(['harvested', 'random', 'pools', 'byot']);
 export const LADDER_STATUSES = new Set<LadderStatus>([
   'upcoming', 'active', 'settling', 'archived',
 ]);
@@ -94,6 +94,7 @@ export interface LadderRow {
   format: string;
   version: string;
   team: TeamMode;
+  bestOf: number;
   min: number;
   teams?: number;
   discord?: string;
@@ -147,6 +148,7 @@ export function mapLadderRow(row: unknown): LadderRow {
     format: raw.format,
     version: raw.version,
     team: raw.team,
+    bestOf: getFormatBestOf(raw.format),
     min: raw.min,
     teams: raw.teams ?? undefined,
     discord: raw.discord ?? undefined,

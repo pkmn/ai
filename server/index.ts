@@ -341,8 +341,8 @@ export function createServerApp(options: ServerAppOptions): ServerAppHandle {
         next();
         return;
       }
-      if (ladder?.team === 'pools') {
-        arena.promotePoolsLogs(publicDir, ladder.id);
+      if (arena.isDeferredPublicLadder(ladder)) {
+        arena.promotePrivateLadderLogs(publicDir, ladder!.id);
       }
       staticWare(req, res, next);
       return;

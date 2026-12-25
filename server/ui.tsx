@@ -302,6 +302,7 @@ export const STREAK_HEADER_TITLE =
 export interface AdjacentLosOptions {
   targetVersionIds?: ReadonlySet<number>;
   loadAllPairs?: () => db.PairAggregateRow[];
+  model?: ratings.RatingModel;
 }
 
 export function computeAdjacentLosMap(
@@ -341,7 +342,8 @@ export function computeAdjacentLosMap(
     } else {
       fallbackSolve ??= ratings.solveIndexedRatings(
         entries,
-        opts?.loadAllPairs ? opts.loadAllPairs() : pairs
+        opts?.loadAllPairs ? opts.loadAllPairs() : pairs,
+        opts?.model ? {model: opts.model} : undefined
       );
       const idxCur = fallbackSolve.indexByVer.get(cur.versionId);
       const idxNext = fallbackSolve.indexByVer.get(next.versionId);
@@ -381,14 +383,38 @@ export function perspectiveMatchCounts(
     : {ww: pair.ll, wt: pair.tl, split: pair.split, tl: pair.wt, ll: pair.ww};
 }
 
-export function formatMatchRecordTooltip(counts: MatchRecordCounts): string {
+export interface MatchRecordTooltipOptions {
+  series?: boolean;
+  bestOf?: number;
+}
+
+export function formatMatchRecordTooltip(
+  counts: MatchRecordCounts,
+  opts?: MatchRecordTooltipOptions
+): string {
   const total = counts.ww + counts.wt + counts.split + counts.tl + counts.ll;
+  const noun = total === 1 ? 'match' : 'matches';
+  if (opts?.series) {
+    const wins = counts.ww + counts.wt;
+    const losses = counts.ll + counts.tl;
+    const prefix = opts.bestOf && opts.bestOf > 1 ? `Best-of-${opts.bestOf} ` : '';
+    return `${total} ${prefix}${noun} (${wins} W · ${counts.split} T · ${losses} L)`;
+  }
   return (
-    `${total} ${total === 1 ? 'match' : 'matches'} (` +
+    `${total} ${noun} (` +
     `W: ${counts.ww} WW, ${counts.wt} WT/TW · ` +
     `T: ${counts.split} WL/LW/TT · ` +
     `L: ${counts.ll} LL, ${counts.tl} TL/LT)`
   );
+}
+
+export function wtlHeaderTitle(ladder?: Pick<db.LadderRow, 'team' | 'bestOf'>): string {
+  if (ladder?.team === 'byot') {
+    return ladder.bestOf > 1
+      ? `Best-of-${ladder.bestOf} match Wins – Ties – Losses`
+      : 'Match Wins – Ties – Losses';
+  }
+  return WTL_HEADER_TITLE;
 }
 
 const DAY_SECONDS = 86_400;

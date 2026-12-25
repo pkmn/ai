@@ -66,6 +66,7 @@ function applyRatingsToEntriesAndFamilies(opts: {
   creditClock?: boolean;
   families: Map<number, stats.AgentLadderStatsRow>;
   warmStartTheta: Float64Array;
+  model?: ratings.RatingModel;
 }): ratings.RatingResult {
   const {
     entries,
@@ -76,6 +77,7 @@ function applyRatingsToEntriesAndFamilies(opts: {
     creditClock = true,
     families,
     warmStartTheta,
+    model = 'pair',
   } = opts;
   const M = entries.length;
   // Credit full wall-clock time between consecutive ladder matches. Zero-credit admin recomputes
@@ -98,6 +100,7 @@ function applyRatingsToEntriesAndFamilies(opts: {
     anchorIndex,
     warmStartTheta,
     gxePoolIndices: activeGxePool,
+    model,
   });
 
   const activeIndicesByAgent = new Map<number, number[]>();
@@ -351,6 +354,7 @@ export function recomputeLadderRatings(
       .get(ladderId) as {ts: number | null} | undefined
   )?.ts ?? undefined;
 
+  const model = ratings.ratingModelForTeamMode(ladder?.team);
   const res = applyRatingsToEntriesAndFamilies({
     entries,
     pairs,
@@ -360,6 +364,7 @@ export function recomputeLadderRatings(
     creditClock: !isArchived && prevMatchSec !== undefined,
     families,
     warmStartTheta: warmStart,
+    model,
   });
 
   if (frozenStandings) {
@@ -501,7 +506,7 @@ export function replayLadderRatings(
       retired_at: number | null;
     }>;
     const matchRows = db.prepare(`
-      SELECT id, p1_version_id, p2_version_id, category, completed_at
+      SELECT id, p1_version_id, p2_version_id, outcome, category, completed_at
       FROM matches
       WHERE ladder_id = ?
       ORDER BY completed_at ASC, id ASC
@@ -509,7 +514,8 @@ export function replayLadderRatings(
       id: string;
       p1_version_id: number;
       p2_version_id: number;
-      category: ratings.MatchCategory;
+      outcome: ratings.GameOutcome;
+      category: string;
       completed_at: number;
     }>;
     const existingFamilies = stats.loadAgentLadderStatsMap(db, ladderId);
@@ -523,6 +529,7 @@ export function replayLadderRatings(
     const fingerprint = `${entryFingerprint}|${eventFingerprint}`;
     const lastMatch = matchRows[matchRows.length - 1];
     return {
+      ladderTeam: ladder.team,
       rawEntries,
       matchRows,
       existingFamilies,
@@ -534,7 +541,8 @@ export function replayLadderRatings(
   };
 
   const computeReplay = (snap: ReturnType<typeof readSnapshot>) => {
-    const {rawEntries, matchRows, existingFamilies, events} = snap;
+    const {ladderTeam, rawEntries, matchRows, existingFamilies, events} = snap;
+    const model = ratings.ratingModelForTeamMode(ladderTeam);
     const entries: EditableLadderEntry[] = [];
     const finalRoles: EntryRole[] = [];
     const retiredAtByIdx: Array<number | undefined> = [];
@@ -684,6 +692,7 @@ export function replayLadderRatings(
             creditClock: false,
             families,
             warmStartTheta,
+            model,
           });
           warmStartTheta.set(lastRes.theta);
           recordActiveSnapshots(snapshotBucketAt(groupAt));
@@ -724,7 +733,20 @@ export function replayLadderRatings(
         pairsList.push(pair);
       }
 
-      const d = ratings.matchCategoryDeltas(m.category, !p1IsLow);
+      const d: ratings.MatchCategoryDeltas = model === 'series'
+        ? (() => {
+          const eff: ratings.GameOutcome = p1IsLow
+            ? m.outcome
+            : m.outcome === 'W' ? 'L' : m.outcome === 'L' ? 'W' : 'T';
+          return {
+            ww: eff === 'W' ? 1 : 0,
+            wt: 0,
+            split: eff === 'T' ? 1 : 0,
+            tl: 0,
+            ll: eff === 'L' ? 1 : 0,
+          };
+        })()
+        : ratings.matchCategoryDeltas(m.category as ratings.MatchCategory, !p1IsLow);
       pair.ww += d.ww;
       pair.wt += d.wt;
       pair.split += d.split;
@@ -757,6 +779,7 @@ export function replayLadderRatings(
         prevMatchSec,
         families,
         warmStartTheta,
+        model,
       });
       matchEloUpdates.push({
         id: m.id,
@@ -796,6 +819,7 @@ export function replayLadderRatings(
         creditClock: false,
         families,
         warmStartTheta,
+        model,
       });
       if (roleChanged && prevMatchSec !== undefined) {
         recordActiveSnapshots(snapshotBucketAt(finalNowSec));

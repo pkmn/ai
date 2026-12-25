@@ -1,43 +1,15 @@
 import {DatabaseSync} from 'node:sqlite';
 
 import * as ratings from '../server/ratings';
-import {toID} from '../static/util';
+import {getFormatBestOf, toID} from '../static/util';
 
 import {TeamMode} from './ladders';
 import type {TransactionRunner} from './ops/sqlite';
 
 export type TournamentStatus = 'scheduled' | 'running' | 'completed';
+export type TournamentTeamMode = Exclude<TeamMode, 'byot'>;
 
-export function getTournamentBestOf(
-  format: string,
-  rulesOrJson: readonly string[] | string = []
-): number {
-  const [baseFormat, inlineRaw] = format.split('@@@');
-  const baseMatch = /bo(\d+)$/.exec(toID(baseFormat));
-  if (baseMatch) {
-    const n = Number(baseMatch[1]);
-    if (Number.isInteger(n) && n >= 1) return n;
-  }
-  const inlineRules = inlineRaw ? inlineRaw.split(',') : [];
-  let rules: readonly string[] = [];
-  if (typeof rulesOrJson === 'string') {
-    try {
-      const parsed = JSON.parse(rulesOrJson) as unknown;
-      if (Array.isArray(parsed)) rules = parsed.map(String);
-    } catch {}
-  } else {
-    rules = rulesOrJson;
-  }
-  for (const r of [...inlineRules, ...rules]) {
-    if (r.trim().startsWith('!')) continue;
-    const m = /^(?:bestof|bo)(\d+)$/.exec(toID(r));
-    if (m) {
-      const n = Number(m[1]);
-      if (Number.isInteger(n) && n >= 1) return n;
-    }
-  }
-  return 1;
-}
+export const getTournamentBestOf = getFormatBestOf;
 
 // Entries close at 00:00:00 UTC strictly before `startsAt`
 // (e.g. 2026-11-15T18:00:00Z -> 2026-11-15T00:00:00Z;
@@ -51,7 +23,7 @@ export interface TournamentRow {
   name: string;
   format: string;
   version: string;
-  team?: TeamMode;
+  team?: TournamentTeamMode;
   rules: string[];
   bestOf: number;
   gamesPerMatchup: number;
@@ -70,7 +42,7 @@ export interface UpsertTournamentInput {
   name: string;
   format: string;
   version: string;
-  team?: TeamMode;
+  team?: TournamentTeamMode;
   rulesJson?: string;
   gamesPerMatchup: number;
   batchSize?: number;
@@ -88,7 +60,7 @@ interface RawTournamentRow {
   name: string;
   format: string;
   version: string;
-  team: TeamMode | null;
+  team: TournamentTeamMode | null;
   rules_json: string;
   games_per_matchup: number;
   batch_size: number;

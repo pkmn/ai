@@ -865,15 +865,15 @@ export function register(app: polka.Polka, options: Options): Handle {
 
     const now = getNow();
     try {
-      const activePoolsIds = db
+      const activeDeferredIds = db
         .getLadders()
-        .filter(l => l.team === 'pools' && l.status !== 'archived')
+        .filter(l => (l.team === 'pools' || l.team === 'byot') && l.status !== 'archived')
         .map(l => l.id);
       const result = db.quarantineVersion(slug, version, reason, now);
       const pubDir = options.publicDir ?? arena.PUBLIC_DIR;
-      for (const id of activePoolsIds) {
-        if (arena.isPoolsLadderPublic(db.getLadder(id))) {
-          arena.promotePoolsLogs(pubDir, id);
+      for (const id of activeDeferredIds) {
+        if (arena.isDeferredPublicLadder(db.getLadder(id))) {
+          arena.promotePrivateLadderLogs(pubDir, id);
         }
       }
       notifyHeartbeat(true);
@@ -1004,8 +1004,8 @@ export function register(app: polka.Polka, options: Options): Handle {
     const now = getNow();
     try {
       const updated = db.setLadderStatus(ladderId, statusVal, now);
-      if (arena.isPoolsLadderPublic(updated)) {
-        arena.promotePoolsLogs(options.publicDir ?? arena.PUBLIC_DIR, updated.id);
+      if (arena.isDeferredPublicLadder(updated)) {
+        arena.promotePrivateLadderLogs(options.publicDir ?? arena.PUBLIC_DIR, updated.id);
       }
       notifyHeartbeat(true);
       notifyProjects(true);
@@ -1027,10 +1027,13 @@ export function register(app: polka.Polka, options: Options): Handle {
     try {
       const before = db.getLadder(ladderId);
       db.retireLadderEntry(ladderId, slug, version, now);
-      if (before?.team === 'pools' && before.status !== 'archived') {
+      if (
+        (before?.team === 'pools' || before?.team === 'byot') &&
+        before.status !== 'archived'
+      ) {
         const after = db.getLadder(ladderId);
-        if (arena.isPoolsLadderPublic(after)) {
-          arena.promotePoolsLogs(options.publicDir ?? arena.PUBLIC_DIR, ladderId);
+        if (arena.isDeferredPublicLadder(after)) {
+          arena.promotePrivateLadderLogs(options.publicDir ?? arena.PUBLIC_DIR, ladderId);
         }
       }
       notifyHeartbeat(true);

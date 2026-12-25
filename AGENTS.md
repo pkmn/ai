@@ -23,10 +23,10 @@ Extends [../AGENTS.md](../AGENTS.md) with rules specific to `pkmn/ai`.
 
 ## Terminology & Naming
 
-- **Never `"bot"` or `"byot"` in code:** Always use **`agent`** or **`project`** everywhere
-  (identifiers, types, files, SQL, config, UI), except upstream names (`vgc.bot`,
-  `PokemonShowdownBot`) in `static/projects.yml` or citations. Never use `"byot"` in code
-  identifiers or protocols (human prose/comments only).
+- **Never `"bot"` in code:** Always use **`agent`** or **`project`** everywhere (identifiers,
+  types, files, SQL, config, UI), except upstream names (`vgc.bot`, `PokemonShowdownBot`) in
+  `static/projects.yml` or citations. Reserve **`byot`** for the `team: byot` ladder mode (and
+  human prose/comments).
 - **Uppercase `P1`/`P2` in UI:** Always render player slot labels in uppercase (`P1`, `P2`) across
   every site UI surface (tags, badges, legends, tooltips, live slot cards, clock headers, and replay
   headers). Leave Pokémon Showdown battle log output (including offline viewer log entries like

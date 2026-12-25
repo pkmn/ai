@@ -2325,33 +2325,36 @@ describe('Arena Discord roles', () => {
     db.setLadderAnchor('gen1ou20261109', 'metamon', '1.0.0', 1_760_000_140);
 
     for (let idx = 1; idx <= count; idx++) {
-      const g = idx % 3 === 0 ? 'L' : 'W';
+      const g: 'W' | 'L' = idx % 3 === 0 ? 'L' : 'W';
+      const seed = `1,2,3,${idx}`;
       db.recordCompletedMatch({
         match: {
           id: `gen1ou-${String(idx).padStart(6, '0')}`,
           ladderId: 'gen1ou20261109',
           p1VersionId: v1.id,
           p2VersionId: v2.id,
-          seed: `1,2,3,${idx}`,
-          game1Outcome: g,
-          game2Outcome: g,
+          seed,
           category: `${g}${g}`,
-          game1Turns: 30,
-          game2Turns: 28,
-          game1EndReason: 'win',
-          game2EndReason: 'win',
-          p1Game1PeakRam: 512,
-          p1Game2PeakRam: 512,
-          p2Game1PeakRam: 512,
-          p2Game2PeakRam: 512,
-          p1Game1BankSeconds: 140,
-          p1Game2BankSeconds: 140,
-          p2Game1BankSeconds: 120,
-          p2Game2BankSeconds: 120,
-          p1Game1MeanTurnMillis: 200,
-          p1Game2MeanTurnMillis: 200,
-          p2Game1MeanTurnMillis: 200,
-          p2Game2MeanTurnMillis: 200,
+          games: [
+            {
+              gameNumber: 1,
+              seed,
+              outcome: g,
+              turns: 30,
+              endReason: 'win',
+              p1: {peakRam: 512, bankSeconds: 140, meanTurnMillis: 200},
+              p2: {peakRam: 512, bankSeconds: 120, meanTurnMillis: 200},
+            },
+            {
+              gameNumber: 2,
+              seed,
+              outcome: g,
+              turns: 28,
+              endReason: 'win',
+              p1: {peakRam: 512, bankSeconds: 140, meanTurnMillis: 200},
+              p2: {peakRam: 512, bankSeconds: 120, meanTurnMillis: 200},
+            },
+          ],
           completedAt: 1_760_001_000 + idx * 60,
         },
       });
@@ -2528,33 +2531,36 @@ describe('Arena Discord roles', () => {
       db.applySubmissionStatus({versionId: v2.id, smokeStatus: 'passed', now: 1_760_000_130});
       db.setLadderAnchor('gen1ou20261109', 'metamon', '1.0.0', 1_760_000_140);
       for (let idx = 1; idx <= 50; idx++) {
-        const g = idx % 3 === 0 ? 'L' : 'W';
+        const g: 'W' | 'L' = idx % 3 === 0 ? 'L' : 'W';
+        const seed = `2,3,4,${idx}`;
         db.recordCompletedMatch({
           match: {
             id: `gen1ou-role-${String(idx).padStart(6, '0')}`,
             ladderId: 'gen1ou20261109',
             p1VersionId: v1.id,
             p2VersionId: v2.id,
-            seed: `2,3,4,${idx}`,
-            game1Outcome: g,
-            game2Outcome: g,
+            seed,
             category: `${g}${g}`,
-            game1Turns: 25,
-            game2Turns: 25,
-            game1EndReason: 'win',
-            game2EndReason: 'win',
-            p1Game1PeakRam: 256,
-            p1Game2PeakRam: 256,
-            p2Game1PeakRam: 256,
-            p2Game2PeakRam: 256,
-            p1Game1BankSeconds: 140,
-            p1Game2BankSeconds: 140,
-            p2Game1BankSeconds: 130,
-            p2Game2BankSeconds: 130,
-            p1Game1MeanTurnMillis: 100,
-            p1Game2MeanTurnMillis: 100,
-            p2Game1MeanTurnMillis: 100,
-            p2Game2MeanTurnMillis: 100,
+            games: [
+              {
+                gameNumber: 1,
+                seed,
+                outcome: g,
+                turns: 25,
+                endReason: 'win',
+                p1: {peakRam: 256, bankSeconds: 140, meanTurnMillis: 100},
+                p2: {peakRam: 256, bankSeconds: 130, meanTurnMillis: 100},
+              },
+              {
+                gameNumber: 2,
+                seed,
+                outcome: g,
+                turns: 25,
+                endReason: 'win',
+                p1: {peakRam: 256, bankSeconds: 140, meanTurnMillis: 100},
+                p2: {peakRam: 256, bankSeconds: 130, meanTurnMillis: 100},
+              },
+            ],
             completedAt: 1_760_001_000 + idx * 60,
           },
         });

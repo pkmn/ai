@@ -267,7 +267,7 @@ export function computeActiveProjections(opts: {
   agentEntries: readonly db.AgentLadderProfileEntry[];
   allEntries: db.LeaderboardEntryView[];
   loadAllPairs: () => db.PairAggregateRow[];
-  params?: {sigmaTau: number; tieKappa: number};
+  params?: ratings.RatingModelParams;
   nowSeconds: number;
 }): Map<string, ratings.EloPrecisionProjection> {
   const {db, ladder, agentEntries, allEntries, loadAllPairs, params, nowSeconds} = opts;
@@ -491,9 +491,14 @@ export function buildLadderProfileBundle(opts: {
     version?: string
   ) => render.resolveAgentHref(ladderLinks, slug, name, undefined, version);
 
-  let cachedLadderParams: {sigmaTau: number; tieKappa: number} | undefined;
+  const ratingModel = ratings.ratingModelForTeamMode(l.team);
+  let cachedLadderParams: ratings.RatingModelParams | undefined;
   const getLadderParams = () =>
-    (cachedLadderParams ??= ratings.estimateIndexedParams(allEntries, loadAllPairs()));
+    (cachedLadderParams ??= ratings.estimateIndexedParams(
+      allEntries,
+      loadAllPairs(),
+      {model: ratingModel}
+    ));
 
   const projections = computeActiveProjections({
     db,
@@ -1199,7 +1204,9 @@ export function buildAgentProfileComparePayload(opts: {
   const dHigh = Math.max(rep.versionId, target.versionId);
   const dPair = fullPairMap.get(`${dLow}:${dHigh}`);
   const direct = recordFor(rep.versionId, target.versionId);
-  const solved = ratings.solveIndexedRatings(allEntries, allPairsList);
+  const solved = ratings.solveIndexedRatings(allEntries, allPairsList, {
+    model: ratings.ratingModelForTeamMode(l.team),
+  });
   const idxUs = solved.indexByVer.get(rep.versionId);
   const idxThem = solved.indexByVer.get(target.versionId);
   let diffSe: number | undefined;

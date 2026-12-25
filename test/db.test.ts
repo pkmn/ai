@@ -10,8 +10,10 @@ import {hashTeam} from '../server/teams';
 import {root, validateAgentName, validateVersion} from '../static/util';
 
 import {
+  PRE_0041_MATCHES_SQL,
   compareDatabaseSchemas,
   restoreLegacyAgentStreakCols,
+  restorePre0041LaddersSchema,
   restorePreWeightSchema,
 } from './schema-helpers';
 
@@ -745,25 +747,23 @@ describe('ladders configuration', () => {
             p1VersionId: vA.id,
             p2VersionId: vB.id,
             seed: '1,2,3,4',
-            game1Outcome: 'W',
-            game2Outcome: 'W',
             category: 'WW',
-            game1Turns: 10,
-            game2Turns: 10,
-            game1EndReason: 'win',
-            game2EndReason: 'win',
-            p1Game1PeakRam: 100,
-            p1Game2PeakRam: 100,
-            p2Game1PeakRam: 100,
-            p2Game2PeakRam: 100,
-            p1Game1BankSeconds: 100,
-            p1Game2BankSeconds: 100,
-            p2Game1BankSeconds: 100,
-            p2Game2BankSeconds: 100,
-            p1Game1MeanTurnMillis: 10,
-            p1Game2MeanTurnMillis: 10,
-            p2Game1MeanTurnMillis: 10,
-            p2Game2MeanTurnMillis: 10,
+            games: [
+              {
+                outcome: 'W',
+                turns: 10,
+                endReason: 'win',
+                p1: {peakRam: 100, bankSeconds: 100, meanTurnMillis: 10},
+                p2: {peakRam: 100, bankSeconds: 100, meanTurnMillis: 10},
+              },
+              {
+                outcome: 'W',
+                turns: 10,
+                endReason: 'win',
+                p1: {peakRam: 100, bankSeconds: 100, meanTurnMillis: 10},
+                p2: {peakRam: 100, bankSeconds: 100, meanTurnMillis: 10},
+              },
+            ],
             completedAt,
           },
         });
@@ -1792,8 +1792,11 @@ describe('discord watches', () => {
       fs.mkdirSync(preSchemaDir, {recursive: true});
       fs.mkdirSync(preMigrationDir, {recursive: true});
       for (const file of fs.readdirSync(database.SCHEMA_DIR)) {
-        if (file === 'smoke-diagnostics.sql') continue;
-        let schemaSql = fs.readFileSync(path.join(database.SCHEMA_DIR, file), 'utf8');
+        if (file === 'smoke-diagnostics.sql' || file === 'match-games.sql') continue;
+        let schemaSql = file === 'matches.sql'
+          ? PRE_0041_MATCHES_SQL
+          : fs.readFileSync(path.join(database.SCHEMA_DIR, file), 'utf8');
+        if (file === 'ladders.sql') schemaSql = restorePre0041LaddersSchema(schemaSql);
         if (file === 'ladder-entries.sql') {
           const addedCols = new RegExp(
             '^\\s*(mean_gpu_percent|gpu_matches|current_unbeaten_streak|' +
@@ -1854,7 +1857,9 @@ describe('discord watches', () => {
           file === '0027-backfill-unbeaten-winless-streaks.sql' ||
           file === '0033-drop-agent-ladder-stats-streaks.sql' ||
           file === '0036-matchmaking-weights.sql' ||
-          file === '0037-drop-pinned-ladder.sql'
+          file === '0037-drop-pinned-ladder.sql' ||
+          file === '0041-match-games.sql' ||
+          file === '0042-byot-ladders-and-normalized-matches.sql'
         ) {
           continue;
         }
@@ -2083,8 +2088,15 @@ describe('discord watches', () => {
       fs.mkdirSync(preSchemaDir, {recursive: true});
       fs.mkdirSync(preMigrationDir, {recursive: true});
       for (const file of fs.readdirSync(database.SCHEMA_DIR)) {
-        if (!file.endsWith('.sql') || file === 'pool-roster-exposure.sql') continue;
-        let schemaSql = fs.readFileSync(path.join(database.SCHEMA_DIR, file), 'utf8');
+        if (
+          !file.endsWith('.sql') ||
+          file === 'pool-roster-exposure.sql' ||
+          file === 'match-games.sql'
+        ) continue;
+        let schemaSql = file === 'matches.sql'
+          ? PRE_0041_MATCHES_SQL
+          : fs.readFileSync(path.join(database.SCHEMA_DIR, file), 'utf8');
+        if (file === 'ladders.sql') schemaSql = restorePre0041LaddersSchema(schemaSql);
         if (file === 'matches.sql') {
           const addedCols = new RegExp(
             '^\\s*(p[12]_game[12]_(pokemon|gpu_percent)|' +
@@ -2148,7 +2160,9 @@ describe('discord watches', () => {
           file === '0027-backfill-unbeaten-winless-streaks.sql' ||
           file === '0033-drop-agent-ladder-stats-streaks.sql' ||
           file === '0036-matchmaking-weights.sql' ||
-          file === '0037-drop-pinned-ladder.sql'
+          file === '0037-drop-pinned-ladder.sql' ||
+          file === '0041-match-games.sql' ||
+          file === '0042-byot-ladders-and-normalized-matches.sql'
         ) {
           continue;
         }
@@ -2214,27 +2228,23 @@ describe('discord watches', () => {
             p1VersionId: v1.id,
             p2VersionId: v2.id,
             seed: '1,2,3,4',
-            game1Outcome: 'W',
-            game2Outcome: 'L',
             category: 'WL',
-            game1Turns: 30,
-            game2Turns: 28,
-            game1EndReason: 'win',
-            game2EndReason: 'win',
-            p1Game1PeakRam: 256,
-            p1Game2PeakRam: 256,
-            p2Game1PeakRam: 256,
-            p2Game2PeakRam: 256,
-            p1Game1BankSeconds: 140,
-            p1Game2BankSeconds: 135,
-            p2Game1BankSeconds: 130,
-            p2Game2BankSeconds: 142,
-            p1Game1MeanTurnMillis: 120,
-            p1Game2MeanTurnMillis: 125,
-            p2Game1MeanTurnMillis: 130,
-            p2Game2MeanTurnMillis: 115,
-            p1Game1Pokemon: g1P1,
-            p2Game1Pokemon: g1P2,
+            games: [
+              {
+                outcome: 'W',
+                turns: 30,
+                endReason: 'win',
+                p1: {peakRam: 256, bankSeconds: 140, meanTurnMillis: 120, pokemon: g1P1},
+                p2: {peakRam: 256, bankSeconds: 130, meanTurnMillis: 130, pokemon: g1P2},
+              },
+              {
+                outcome: 'L',
+                turns: 28,
+                endReason: 'win',
+                p1: {peakRam: 256, bankSeconds: 135, meanTurnMillis: 125},
+                p2: {peakRam: 256, bankSeconds: 142, meanTurnMillis: 115},
+              },
+            ],
             completedAt: 2100,
           },
         });
@@ -2266,8 +2276,15 @@ describe('discord watches', () => {
       fs.mkdirSync(preSchemaDir);
       fs.mkdirSync(preMigrationDir);
       for (const file of fs.readdirSync(database.SCHEMA_DIR)) {
-        if (!file.endsWith('.sql') || file === 'pool-roster-exposure.sql') continue;
-        let schemaSql = fs.readFileSync(path.join(database.SCHEMA_DIR, file), 'utf8');
+        if (
+          !file.endsWith('.sql') ||
+          file === 'pool-roster-exposure.sql' ||
+          file === 'match-games.sql'
+        ) continue;
+        let schemaSql = file === 'matches.sql'
+          ? PRE_0041_MATCHES_SQL
+          : fs.readFileSync(path.join(database.SCHEMA_DIR, file), 'utf8');
+        if (file === 'ladders.sql') schemaSql = restorePre0041LaddersSchema(schemaSql);
         if (file === 'matches.sql') {
           const addedCols = new RegExp(
             '^\\s*(game[12]_(?:win_history|duration_millis)|started_at|' +
@@ -2325,7 +2342,9 @@ describe('discord watches', () => {
           file === '0027-backfill-unbeaten-winless-streaks.sql' ||
           file === '0033-drop-agent-ladder-stats-streaks.sql' ||
           file === '0036-matchmaking-weights.sql' ||
-          file === '0037-drop-pinned-ladder.sql'
+          file === '0037-drop-pinned-ladder.sql' ||
+          file === '0041-match-games.sql' ||
+          file === '0042-byot-ladders-and-normalized-matches.sql'
         ) {
           continue;
         }
@@ -2388,27 +2407,25 @@ describe('discord watches', () => {
             p1VersionId: v1.id,
             p2VersionId: v2.id,
             seed: '1,2,3,4',
-            game1Outcome: 'W',
-            game2Outcome: 'L',
             category: 'WL',
-            game1Turns: 20,
-            game2Turns: 15,
-            game1EndReason: 'win',
-            game2EndReason: 'win',
-            p1Game1PeakRam: 256,
-            p1Game2PeakRam: 256,
-            p2Game1PeakRam: 256,
-            p2Game2PeakRam: 256,
-            p1Game1BankSeconds: 140,
-            p1Game2BankSeconds: 135,
-            p2Game1BankSeconds: 130,
-            p2Game2BankSeconds: 142,
-            p1Game1MeanTurnMillis: 120,
-            p1Game2MeanTurnMillis: 125,
-            p2Game1MeanTurnMillis: 130,
-            p2Game2MeanTurnMillis: 115,
-            game1WinHistory: g1History,
-            game2WinHistory: g2History,
+            games: [
+              {
+                outcome: 'W',
+                turns: 20,
+                endReason: 'win',
+                winHistory: g1History,
+                p1: {peakRam: 256, bankSeconds: 140, meanTurnMillis: 120},
+                p2: {peakRam: 256, bankSeconds: 130, meanTurnMillis: 130},
+              },
+              {
+                outcome: 'L',
+                turns: 15,
+                endReason: 'win',
+                winHistory: g2History,
+                p1: {peakRam: 256, bankSeconds: 135, meanTurnMillis: 125},
+                p2: {peakRam: 256, bankSeconds: 142, meanTurnMillis: 115},
+              },
+            ],
             completedAt: 2100,
           },
         });
@@ -2443,8 +2460,15 @@ describe('discord watches', () => {
       fs.mkdirSync(preSchemaDir);
       fs.mkdirSync(preMigrationDir);
       for (const file of fs.readdirSync(database.SCHEMA_DIR)) {
-        if (!file.endsWith('.sql') || file === 'pool-roster-exposure.sql') continue;
-        let schemaSql = fs.readFileSync(path.join(database.SCHEMA_DIR, file), 'utf8');
+        if (
+          !file.endsWith('.sql') ||
+          file === 'pool-roster-exposure.sql' ||
+          file === 'match-games.sql'
+        ) continue;
+        let schemaSql = file === 'matches.sql'
+          ? PRE_0041_MATCHES_SQL
+          : fs.readFileSync(path.join(database.SCHEMA_DIR, file), 'utf8');
+        if (file === 'ladders.sql') schemaSql = restorePre0041LaddersSchema(schemaSql);
         if (file === 'pair-aggregates.sql') {
           const addedCols = new RegExp(
             '^\\s*(low_known|high_known|low_unbeaten_streak|high_unbeaten_streak|' +
@@ -2501,7 +2525,9 @@ describe('discord watches', () => {
           file === '0027-backfill-unbeaten-winless-streaks.sql' ||
           file === '0033-drop-agent-ladder-stats-streaks.sql' ||
           file === '0036-matchmaking-weights.sql' ||
-          file === '0037-drop-pinned-ladder.sql'
+          file === '0037-drop-pinned-ladder.sql' ||
+          file === '0041-match-games.sql' ||
+          file === '0042-byot-ladders-and-normalized-matches.sql'
         ) {
           continue;
         }
@@ -2631,25 +2657,23 @@ describe('discord watches', () => {
           seed: '1,2,3,4',
           p1TeamLabel: `P1:${hashTeam('team-1-1')}`,
           p2TeamLabel: hashTeam('team-3-2'),
-          game1Outcome: 'W',
-          game2Outcome: 'L',
           category: 'WL',
-          game1Turns: 10,
-          game2Turns: 10,
-          game1EndReason: 'win',
-          game2EndReason: 'win',
-          p1Game1PeakRam: 100,
-          p1Game2PeakRam: 100,
-          p2Game1PeakRam: 100,
-          p2Game2PeakRam: 100,
-          p1Game1BankSeconds: 100,
-          p1Game2BankSeconds: 100,
-          p2Game1BankSeconds: 100,
-          p2Game2BankSeconds: 100,
-          p1Game1MeanTurnMillis: 50,
-          p1Game2MeanTurnMillis: 50,
-          p2Game1MeanTurnMillis: 50,
-          p2Game2MeanTurnMillis: 50,
+          games: [
+            {
+              outcome: 'W',
+              turns: 10,
+              endReason: 'win',
+              p1: {peakRam: 100, bankSeconds: 100, meanTurnMillis: 50},
+              p2: {peakRam: 100, bankSeconds: 100, meanTurnMillis: 50},
+            },
+            {
+              outcome: 'L',
+              turns: 10,
+              endReason: 'win',
+              p1: {peakRam: 100, bankSeconds: 100, meanTurnMillis: 50},
+              p2: {peakRam: 100, bankSeconds: 100, meanTurnMillis: 50},
+            },
+          ],
           completedAt: 1_760_000_100,
         },
       });
@@ -2698,25 +2722,23 @@ describe('discord watches', () => {
           seed: '1,2,3,4',
           p1TeamLabel: hashTeam('team-2-1'),
           p2TeamLabel: hashTeam('team-4-1'),
-          game1Outcome: 'W',
-          game2Outcome: 'L',
           category: 'WL',
-          game1Turns: 10,
-          game2Turns: 10,
-          game1EndReason: 'win',
-          game2EndReason: 'win',
-          p1Game1PeakRam: 100,
-          p1Game2PeakRam: 100,
-          p2Game1PeakRam: 100,
-          p2Game2PeakRam: 100,
-          p1Game1BankSeconds: 100,
-          p1Game2BankSeconds: 100,
-          p2Game1BankSeconds: 100,
-          p2Game2BankSeconds: 100,
-          p1Game1MeanTurnMillis: 50,
-          p1Game2MeanTurnMillis: 50,
-          p2Game1MeanTurnMillis: 50,
-          p2Game2MeanTurnMillis: 50,
+          games: [
+            {
+              outcome: 'W',
+              turns: 10,
+              endReason: 'win',
+              p1: {peakRam: 100, bankSeconds: 100, meanTurnMillis: 50},
+              p2: {peakRam: 100, bankSeconds: 100, meanTurnMillis: 50},
+            },
+            {
+              outcome: 'L',
+              turns: 10,
+              endReason: 'win',
+              p1: {peakRam: 100, bankSeconds: 100, meanTurnMillis: 50},
+              p2: {peakRam: 100, bankSeconds: 100, meanTurnMillis: 50},
+            },
+          ],
           completedAt: 1_760_000_200,
         },
       });
@@ -2814,25 +2836,23 @@ describe('discord watches', () => {
       const baseMatch = {
         ladderId: vgc.id,
         seed: '1,2,3,4',
-        game1Outcome: 'W' as const,
-        game2Outcome: 'L' as const,
         category: 'WL' as const,
-        game1Turns: 10,
-        game2Turns: 10,
-        game1EndReason: 'normal',
-        game2EndReason: 'normal',
-        p1Game1PeakRam: 100,
-        p1Game2PeakRam: 100,
-        p2Game1PeakRam: 100,
-        p2Game2PeakRam: 100,
-        p1Game1BankSeconds: 100,
-        p1Game2BankSeconds: 100,
-        p2Game1BankSeconds: 100,
-        p2Game2BankSeconds: 100,
-        p1Game1MeanTurnMillis: 50,
-        p1Game2MeanTurnMillis: 50,
-        p2Game1MeanTurnMillis: 50,
-        p2Game2MeanTurnMillis: 50,
+        games: [
+          {
+            outcome: 'W' as const,
+            turns: 10,
+            endReason: 'normal',
+            p1: {peakRam: 100, bankSeconds: 100, meanTurnMillis: 50},
+            p2: {peakRam: 100, bankSeconds: 100, meanTurnMillis: 50},
+          },
+          {
+            outcome: 'L' as const,
+            turns: 10,
+            endReason: 'normal',
+            p1: {peakRam: 100, bankSeconds: 100, meanTurnMillis: 50},
+            p2: {peakRam: 100, bankSeconds: 100, meanTurnMillis: 50},
+          },
+        ],
       };
 
       // 1. Mid-match quarantine of third-party agent 3: uses still increments and
@@ -3844,38 +3864,36 @@ describe('discord watches', () => {
           p2VersionId: vb.id,
           seed: '1,2,3,4',
           category: 'WL',
-          game1Outcome: 'W',
-          game2Outcome: 'L',
-          game1Turns: 10,
-          game2Turns: 10,
-          game1EndReason: 'normal',
-          game2EndReason: 'normal',
-          p1Game1PeakRam: 10,
-          p1Game2PeakRam: 10,
-          p2Game1PeakRam: 10,
-          p2Game2PeakRam: 10,
-          p1Game1InitMillis: 10,
-          p1Game2InitMillis: 10,
-          p2Game1InitMillis: 10,
-          p2Game2InitMillis: 10,
-          p1Game1MeanTurnMillis: 10,
-          p1Game2MeanTurnMillis: 10,
-          p2Game1MeanTurnMillis: 10,
-          p2Game2MeanTurnMillis: 10,
-          p1Game1BankSeconds: 100,
-          p1Game2BankSeconds: 100,
-          p2Game1BankSeconds: 100,
-          p2Game2BankSeconds: 100,
-          // Zero/missing game2 cpuCores/gpuPercent must be ignored instead of halving.
-          p1Game1CpuCores: 2.0,
-          p1Game2CpuCores: 0,
-          // Raw mean (1.06 + 1.16) / 2 = 1.11 -> 1.1 (double-rounding would yield 1.2).
-          p2Game1CpuCores: 1.06,
-          p2Game2CpuCores: 1.16,
-          p1Game1GpuPercent: 92.4,
-          p1Game2GpuPercent: 0,
-          p2Game1GpuPercent: 40.06,
-          p2Game2GpuPercent: 40.16,
+          games: [
+            {
+              outcome: 'W',
+              turns: 10,
+              endReason: 'normal',
+              p1: {
+                peakRam: 10, initMillis: 10, meanTurnMillis: 10, bankSeconds: 100,
+                cpuCores: 2.0, gpuPercent: 92.4,
+              },
+              p2: {
+                peakRam: 10, initMillis: 10, meanTurnMillis: 10, bankSeconds: 100,
+                // Raw mean (1.06 + 1.16) / 2 = 1.11 -> 1.1 (double-rounding would yield 1.2).
+                cpuCores: 1.06, gpuPercent: 40.06,
+              },
+            },
+            {
+              outcome: 'L',
+              turns: 10,
+              endReason: 'normal',
+              p1: {
+                peakRam: 10, initMillis: 10, meanTurnMillis: 10, bankSeconds: 100,
+                // Zero/missing game2 cpuCores/gpuPercent must be ignored instead of halving.
+                cpuCores: 0, gpuPercent: 0,
+              },
+              p2: {
+                peakRam: 10, initMillis: 10, meanTurnMillis: 10, bankSeconds: 100,
+                cpuCores: 1.16, gpuPercent: 40.16,
+              },
+            },
+          ],
           completedAt: 1_700_000_020,
         },
       });
@@ -4016,28 +4034,22 @@ describe('discord watches', () => {
           p2VersionId: vb.id,
           seed: '1,2,3,4',
           category: 'WW',
-          game1Outcome: 'W',
-          game2Outcome: 'W',
-          game1Turns: 10,
-          game2Turns: 10,
-          game1EndReason: 'normal',
-          game2EndReason: 'normal',
-          p1Game1PeakRam: 10,
-          p1Game2PeakRam: 10,
-          p2Game1PeakRam: 10,
-          p2Game2PeakRam: 10,
-          p1Game1InitMillis: 10,
-          p1Game2InitMillis: 10,
-          p2Game1InitMillis: 10,
-          p2Game2InitMillis: 10,
-          p1Game1MeanTurnMillis: 10,
-          p1Game2MeanTurnMillis: 10,
-          p2Game1MeanTurnMillis: 10,
-          p2Game2MeanTurnMillis: 10,
-          p1Game1BankSeconds: 100,
-          p1Game2BankSeconds: 100,
-          p2Game1BankSeconds: 100,
-          p2Game2BankSeconds: 100,
+          games: [
+            {
+              outcome: 'W',
+              turns: 10,
+              endReason: 'normal',
+              p1: {peakRam: 10, initMillis: 10, meanTurnMillis: 10, bankSeconds: 100},
+              p2: {peakRam: 10, initMillis: 10, meanTurnMillis: 10, bankSeconds: 100},
+            },
+            {
+              outcome: 'W',
+              turns: 10,
+              endReason: 'normal',
+              p1: {peakRam: 10, initMillis: 10, meanTurnMillis: 10, bankSeconds: 100},
+              p2: {peakRam: 10, initMillis: 10, meanTurnMillis: 10, bankSeconds: 100},
+            },
+          ],
           completedAt: 1_700_000_020,
         },
       });
@@ -4316,28 +4328,22 @@ describe('discord watches', () => {
             p2VersionId: vb.id,
             seed: '1,2,3,4',
             category: 'WW',
-            game1Outcome: 'W',
-            game2Outcome: 'W',
-            game1Turns: 8,
-            game2Turns: 8,
-            game1EndReason: 'normal',
-            game2EndReason: 'normal',
-            p1Game1PeakRam: 10,
-            p1Game2PeakRam: 10,
-            p2Game1PeakRam: 10,
-            p2Game2PeakRam: 10,
-            p1Game1InitMillis: 10,
-            p1Game2InitMillis: 10,
-            p2Game1InitMillis: 10,
-            p2Game2InitMillis: 10,
-            p1Game1MeanTurnMillis: 10,
-            p1Game2MeanTurnMillis: 10,
-            p2Game1MeanTurnMillis: 10,
-            p2Game2MeanTurnMillis: 10,
-            p1Game1BankSeconds: 100,
-            p1Game2BankSeconds: 100,
-            p2Game1BankSeconds: 100,
-            p2Game2BankSeconds: 100,
+            games: [
+              {
+                outcome: 'W',
+                turns: 8,
+                endReason: 'normal',
+                p1: {peakRam: 10, initMillis: 10, meanTurnMillis: 10, bankSeconds: 100},
+                p2: {peakRam: 10, initMillis: 10, meanTurnMillis: 10, bankSeconds: 100},
+              },
+              {
+                outcome: 'W',
+                turns: 8,
+                endReason: 'normal',
+                p1: {peakRam: 10, initMillis: 10, meanTurnMillis: 10, bankSeconds: 100},
+                p2: {peakRam: 10, initMillis: 10, meanTurnMillis: 10, bankSeconds: 100},
+              },
+            ],
             completedAt: 1_700_000_030,
           },
         });

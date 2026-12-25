@@ -18,7 +18,7 @@ import * as ratings from '../server/ratings';
 import * as sim from '../server/sim';
 import type * as system from '../server/system';
 import * as teams from '../server/teams';
-import {formatUtcDate, toID, writeFileAtomic} from '../static/util';
+import {formatUtcDate, getFormatBestOf, toID, writeFileAtomic} from '../static/util';
 
 import * as arbiter from './arbiter';
 import * as archive from './archive';
@@ -151,7 +151,9 @@ interface MirrorHeartbeatSide {
 }
 
 interface MirrorHeartbeatFrame {
-  game: 1 | 2;
+  game: number;
+  bestOf?: number;
+  swapped?: boolean;
   phase?: arena.LivePhase;
   turn: number;
   activeSlot: 'p1' | 'p2';
@@ -159,7 +161,7 @@ interface MirrorHeartbeatFrame {
   turnBudgetSeconds: number;
   incrementSeconds: number;
   midTurnInfo?: boolean;
-  game1Summary?: arena.LiveGameSummaryInput;
+  summaries?: arena.LiveGameSummaryInput[];
   p1: MirrorHeartbeatSide;
   p2: MirrorHeartbeatSide;
   viewer?: {
@@ -342,7 +344,7 @@ export class Coordinator {
   private readonly versionByLadderId = new Map<string, string>();
   private readonly teamModeByLadderId = new Map<string, db.TeamMode>();
   private readonly statusByLadderId = new Map<string, LadderSnapshot['status']>();
-  private readonly settlingPoolsLadders = new Set<string>();
+  private readonly settlingDeferredLadders = new Set<string>();
   private readonly harvestedCache = new Map<
     string,
     {etag: string; entries: teams.HarvestedPoolEntry[]}
@@ -646,7 +648,7 @@ export class Coordinator {
     await diag.with413StrippedRetry(
       p => this.client.completeMatch(p),
       payload,
-      p => (p.game1Log !== undefined || p.game2Log !== undefined ? {match: p.match} : undefined)
+      p => (p.logs?.length ? {match: p.match} : undefined)
     );
   }
 
@@ -859,10 +861,13 @@ export class Coordinator {
         let reportedStatus = false;
         try {
           for (const item of targetsToTest) {
-            let t1Packed: string;
-            let t2Packed: string;
+            let t1Packed: string | undefined;
+            let t2Packed: string | undefined;
             const subTeams = sub.teamsByLadder?.[item.ladderId];
-            if (item.team === 'pools') {
+            if (item.team === 'byot') {
+              // Self-provided-team ladders omit `teamPacked` so both slots provide `/utm` teams
+              // and play a single Bo1 diagnostic self-play game (`bestOf: 1`).
+            } else if (item.team === 'pools') {
               if (!subTeams || subTeams.length < 2) {
                 smokeError =
                   `Diagnostic test failed in ${item.format}: missing validated team roster for ` +
@@ -912,6 +917,8 @@ export class Coordinator {
             const game = new arbiter.TimeSlicedArenaGame({
               format: item.format,
               version: item.version,
+              bestOf: 1,
+              selfProvidedTeam: item.team === 'byot',
               seed: '1,2,3,4',
               p1: {spec: candidateSpec, teamPacked: t1Packed, sendUtm},
               p2: {spec: candidateSpec, teamPacked: t2Packed, sendUtm},
@@ -1299,7 +1306,7 @@ export class Coordinator {
   private writeArchivedGameLog(
     ladderId: string,
     matchId: string,
-    suffix: 'a' | 'b',
+    suffix: string,
     log: string,
     daySeconds: number
   ) {
@@ -1331,16 +1338,16 @@ export class Coordinator {
   private readArchivedGameLog(
     ladderId: string,
     matchId: string,
-    suffix: 'a' | 'b',
+    suffix: string,
     daySeconds: number
   ): string | undefined {
     return logArchive.readArchivedGameLog(this.dirs.logs, ladderId, matchId, suffix, daySeconds);
   }
 
   // The coordinator owns daily `.tar.zst` log compression for all ladders on UTC day rollover
-  // (plus flat `<ladderId>-logs.tar.zst` assembly/upload for `random`, `settling` `pools`, and
-  // `archived` `pools`). `archive.sh` owns `/Volumes/Archive` mount checks, SQLite `.backup`/zstd,
-  // monthly `.tar.zst` rollups, and GCS.
+  // (plus flat `<ladderId>-logs.tar.zst` assembly/upload for `random` and `settling`/`archived`
+  // `pools` / `byot` ladders). `archive.sh` owns `/Volumes/Archive` mount checks, SQLite
+  // `.backup`/zstd, monthly `.tar.zst` rollups, and GCS.
   compressCompletedDays(ladderId: string, excludeDay?: string): boolean {
     return logArchive.compressCompletedDaysInDir(this.dirs.logs, ladderId, {
       excludeDay,
@@ -1376,7 +1383,7 @@ export class Coordinator {
     }
     const ok = await this.publishLadderArchive(ladderId);
     if (ok || !this.hasLocalArchiveMembers(ladderId)) {
-      this.settlingPoolsLadders.delete(ladderId);
+      this.settlingDeferredLadders.delete(ladderId);
       return ok;
     }
     this.archivePublishCooldownByLadder.set(
@@ -1457,7 +1464,7 @@ export class Coordinator {
         if (isSettling) {
           this.lastArchivedDayByLadder.set(ladderId, today);
         } else {
-          this.settlingPoolsLadders.delete(ladderId);
+          this.settlingDeferredLadders.delete(ladderId);
         }
       } else {
         this.archivePublishCooldownByLadder.set(
@@ -1481,7 +1488,8 @@ export class Coordinator {
     this.lastArchivedDayByLadder.set(ladderId, today);
     const compressed = this.compressCompletedDays(ladderId, today);
     const isRollingPublic =
-      teamMode === 'random' || (teamMode === 'pools' && ladderStatus === 'settling');
+      teamMode === 'random' ||
+      ((teamMode === 'pools' || teamMode === 'byot') && ladderStatus === 'settling');
     if (isRollingPublic && (compressed || prev !== undefined)) {
       await this.publishLadderArchive(ladderId, today, this.devMode ? 'fast' : 'rolling');
     }
@@ -1649,6 +1657,8 @@ export class Coordinator {
       ladderId: match.ladderId,
       format: match.format,
       game: frame.game,
+      ...(frame.bestOf !== undefined ? {bestOf: frame.bestOf} : {}),
+      ...(frame.swapped !== undefined ? {swapped: frame.swapped} : {}),
       ...(frame.phase ? {phase: frame.phase} : {}),
       turn: frame.turn,
       activeSlot: frame.activeSlot,
@@ -1656,7 +1666,7 @@ export class Coordinator {
       turnStartedAt: frame.turnStartedAt,
       turnBudgetSeconds: frame.turnBudgetSeconds,
       incrementSeconds: frame.incrementSeconds,
-      ...(frame.game1Summary ? {game1Summary: frame.game1Summary} : {}),
+      ...(frame.summaries?.length ? {summaries: frame.summaries} : {}),
       ...(match.pick ? {pick: match.pick} : {}),
       p1: {
         slug: match.p1.slug,
@@ -1789,7 +1799,7 @@ export class Coordinator {
           turnBudgetSeconds: info.turnBudgetSeconds,
           incrementSeconds: info.incrementSeconds,
           ...(info.midTurnInfo ? {midTurnInfo: true} : {}),
-          game1Summary,
+          summaries: [game1Summary],
           p1: {
             bankSeconds: info.p2.bankSeconds,
             initMillis: info.p2.initMillis,
@@ -1871,7 +1881,7 @@ export class Coordinator {
       turnStartedAt: completedAt,
       turnBudgetSeconds: matchTimers.maxPerTurnSeconds,
       incrementSeconds: matchTimers.addPerTurnSeconds,
-      game1Summary,
+      summaries: [game1Summary],
       p1: {
         bankSeconds: g2Res.p2.bankSeconds,
         lastTurnMillis: g2Res.p2.lastTurnMillis,
@@ -1929,68 +1939,81 @@ export class Coordinator {
         seed: String(match.seed),
         ...(match.p1.teamLabel ? {p1TeamLabel: match.p1.teamLabel} : {}),
         ...(match.p2.teamLabel ? {p2TeamLabel: match.p2.teamLabel} : {}),
-        game1Outcome: game1.outcome,
-        game2Outcome: g2OutcomeForP1,
         category,
-        game1Turns: game1.turns,
-        game2Turns: g2Res.turns,
-        game1EndReason: game1.endReason,
-        game2EndReason: g2Res.endReason,
-        p1Game1PeakRam: p1.g1.peakRam,
-        p1Game2PeakRam: p1.g2.peakRam,
-        p2Game1PeakRam: p2.g1.peakRam,
-        p2Game2PeakRam: p2.g2.peakRam,
-        p1Game1BankSeconds: p1.g1.bankSeconds,
-        p1Game2BankSeconds: p1.g2.bankSeconds,
-        p2Game1BankSeconds: p2.g1.bankSeconds,
-        p2Game2BankSeconds: p2.g2.bankSeconds,
-        p1Game1InitMillis: p1.g1.initMillis,
-        p1Game2InitMillis: p1.g2.initMillis,
-        p2Game1InitMillis: p2.g1.initMillis,
-        p2Game2InitMillis: p2.g2.initMillis,
-        ...(p1.g1.teamPreviewMillis !== undefined
-          ? {p1Game1TeamPreviewMillis: p1.g1.teamPreviewMillis}
-          : {}),
-        ...(p1.g2.teamPreviewMillis !== undefined
-          ? {p1Game2TeamPreviewMillis: p1.g2.teamPreviewMillis}
-          : {}),
-        ...(p2.g1.teamPreviewMillis !== undefined
-          ? {p2Game1TeamPreviewMillis: p2.g1.teamPreviewMillis}
-          : {}),
-        ...(p2.g2.teamPreviewMillis !== undefined
-          ? {p2Game2TeamPreviewMillis: p2.g2.teamPreviewMillis}
-          : {}),
-        p1Game1MeanTurnMillis: p1.g1.meanTurnMillis,
-        p1Game2MeanTurnMillis: p1.g2.meanTurnMillis,
-        p2Game1MeanTurnMillis: p2.g1.meanTurnMillis,
-        p2Game2MeanTurnMillis: p2.g2.meanTurnMillis,
-        ...(p1.g1.cpuCores !== undefined ? {p1Game1CpuCores: p1.g1.cpuCores} : {}),
-        ...(p1.g2.cpuCores !== undefined ? {p1Game2CpuCores: p1.g2.cpuCores} : {}),
-        ...(p2.g1.cpuCores !== undefined ? {p2Game1CpuCores: p2.g1.cpuCores} : {}),
-        ...(p2.g2.cpuCores !== undefined ? {p2Game2CpuCores: p2.g2.cpuCores} : {}),
-        ...(p1.g1.gpuPercent !== undefined ? {p1Game1GpuPercent: p1.g1.gpuPercent} : {}),
-        ...(p1.g2.gpuPercent !== undefined ? {p1Game2GpuPercent: p1.g2.gpuPercent} : {}),
-        ...(p2.g1.gpuPercent !== undefined ? {p2Game1GpuPercent: p2.g1.gpuPercent} : {}),
-        ...(p2.g2.gpuPercent !== undefined ? {p2Game2GpuPercent: p2.g2.gpuPercent} : {}),
-        ...(game1.p1.pokemon?.length ? {p1Game1Pokemon: game1.p1.pokemon} : {}),
-        ...(g2Health.p1.length > 0 ? {p1Game2Pokemon: g2Health.p1} : {}),
-        ...(game1.p2.pokemon?.length ? {p2Game1Pokemon: game1.p2.pokemon} : {}),
-        ...(g2Health.p2.length > 0 ? {p2Game2Pokemon: g2Health.p2} : {}),
-        ...(game1.winHistory?.length ? {game1WinHistory: game1.winHistory} : {}),
-        ...(g2WinHistory?.length ? {game2WinHistory: g2WinHistory} : {}),
+        games: [
+          {
+            gameNumber: 1,
+            seed: String(match.seed),
+            outcome: game1.outcome,
+            turns: game1.turns,
+            endReason: game1.endReason,
+            ...(game1.durationMillis !== undefined ? {durationMillis: game1.durationMillis} : {}),
+            p1: {
+              peakRam: p1.g1.peakRam,
+              bankSeconds: p1.g1.bankSeconds,
+              initMillis: p1.g1.initMillis,
+              ...(p1.g1.teamPreviewMillis !== undefined
+                ? {teamPreviewMillis: p1.g1.teamPreviewMillis}
+                : {}),
+              meanTurnMillis: p1.g1.meanTurnMillis,
+              ...(p1.g1.cpuCores !== undefined ? {cpuCores: p1.g1.cpuCores} : {}),
+              ...(p1.g1.gpuPercent !== undefined ? {gpuPercent: p1.g1.gpuPercent} : {}),
+              ...(game1.p1.pokemon?.length ? {pokemon: game1.p1.pokemon} : {}),
+            },
+            p2: {
+              peakRam: p2.g1.peakRam,
+              bankSeconds: p2.g1.bankSeconds,
+              initMillis: p2.g1.initMillis,
+              ...(p2.g1.teamPreviewMillis !== undefined
+                ? {teamPreviewMillis: p2.g1.teamPreviewMillis}
+                : {}),
+              meanTurnMillis: p2.g1.meanTurnMillis,
+              ...(p2.g1.cpuCores !== undefined ? {cpuCores: p2.g1.cpuCores} : {}),
+              ...(p2.g1.gpuPercent !== undefined ? {gpuPercent: p2.g1.gpuPercent} : {}),
+              ...(game1.p2.pokemon?.length ? {pokemon: game1.p2.pokemon} : {}),
+            },
+            ...(game1.winHistory?.length ? {winHistory: game1.winHistory} : {}),
+          },
+          {
+            gameNumber: 2,
+            seed: String(match.seed),
+            outcome: g2OutcomeForP1,
+            turns: g2Res.turns,
+            endReason: g2Res.endReason,
+            durationMillis: g2DurationMillis,
+            p1: {
+              peakRam: p1.g2.peakRam,
+              bankSeconds: p1.g2.bankSeconds,
+              initMillis: p1.g2.initMillis,
+              ...(p1.g2.teamPreviewMillis !== undefined
+                ? {teamPreviewMillis: p1.g2.teamPreviewMillis}
+                : {}),
+              meanTurnMillis: p1.g2.meanTurnMillis,
+              ...(p1.g2.cpuCores !== undefined ? {cpuCores: p1.g2.cpuCores} : {}),
+              ...(p1.g2.gpuPercent !== undefined ? {gpuPercent: p1.g2.gpuPercent} : {}),
+              ...(g2Health.p1.length > 0 ? {pokemon: g2Health.p1} : {}),
+            },
+            p2: {
+              peakRam: p2.g2.peakRam,
+              bankSeconds: p2.g2.bankSeconds,
+              initMillis: p2.g2.initMillis,
+              ...(p2.g2.teamPreviewMillis !== undefined
+                ? {teamPreviewMillis: p2.g2.teamPreviewMillis}
+                : {}),
+              meanTurnMillis: p2.g2.meanTurnMillis,
+              ...(p2.g2.cpuCores !== undefined ? {cpuCores: p2.g2.cpuCores} : {}),
+              ...(p2.g2.gpuPercent !== undefined ? {gpuPercent: p2.g2.gpuPercent} : {}),
+              ...(g2Health.p2.length > 0 ? {pokemon: g2Health.p2} : {}),
+            },
+            ...(g2WinHistory?.length ? {winHistory: g2WinHistory} : {}),
+          },
+        ],
         ...(p1Errors ? {p1Errors} : {}),
         ...(p2Errors ? {p2Errors} : {}),
         ...(match.startedAt > 0 ? {startedAt: match.startedAt} : {}),
-        ...(game1.durationMillis !== undefined ? {game1DurationMillis: game1.durationMillis} : {}),
-        game2DurationMillis: g2DurationMillis,
         completedAt,
       },
-      ...(sendLogs
-        ? {
-          ...(g1Log !== undefined ? {game1Log: g1Log} : {}),
-          game2Log: g2LogJson,
-        }
-        : {}),
+      ...(sendLogs ? {logs: [g1Log ?? '', g2LogJson]} : {}),
     };
 
     await this.completeMatchOrOutbox(payload);
@@ -2130,13 +2153,16 @@ export class Coordinator {
     quarantinedVersionIds: readonly number[] = [],
     scheduleOpts: {globalMatchCount?: number; ladderWeightEpoch?: number} = {}
   ): Promise<{matchId: string; ladderId: string} | undefined> {
-    const currentSettlingPools = new Set<string>();
+    const currentSettlingDeferred = new Set<string>();
     for (const ladder of ladders) {
       if (ladder.version) this.versionByLadderId.set(ladder.id, ladder.version);
       this.teamModeByLadderId.set(ladder.id, ladder.team);
       this.statusByLadderId.set(ladder.id, ladder.status);
-      if (ladder.team === 'pools' && ladder.status === 'settling') {
-        currentSettlingPools.add(ladder.id);
+      if (
+        (ladder.team === 'pools' || ladder.team === 'byot') &&
+        ladder.status === 'settling'
+      ) {
+        currentSettlingDeferred.add(ladder.id);
       }
     }
     await this.flushOutbox();
@@ -2145,15 +2171,15 @@ export class Coordinator {
     this.syncQuarantineResets(ladders, quarantinedVersionIds);
     const nowSeconds = Math.floor(Date.now() / 1000);
 
-    // When a `settling` `pools` ladder disappears from playable ladders (archived via admin CLI or
-    // quarantine), finalize its solid archive now so any remaining same-day settling logs are
-    // included.
-    for (const prevSettlingId of [...this.settlingPoolsLadders]) {
-      if (currentSettlingPools.has(prevSettlingId)) continue;
+    // When a `settling` `pools` or `byot` ladder disappears from playable ladders (archived via
+    // admin CLI or quarantine), finalize its solid archive now so any remaining same-day settling
+    // logs are included.
+    for (const prevSettlingId of [...this.settlingDeferredLadders]) {
+      if (currentSettlingDeferred.has(prevSettlingId)) continue;
       if (this.draining) break;
       await this.finalizeArchivedLadder(prevSettlingId, nowSeconds);
     }
-    for (const id of currentSettlingPools) this.settlingPoolsLadders.add(id);
+    for (const id of currentSettlingDeferred) this.settlingDeferredLadders.add(id);
 
     if (ladders.some(l => l.status === 'active' || l.status === 'settling')) {
       const activeVersionIds = new Set<number>();
@@ -2264,16 +2290,20 @@ export class Coordinator {
     const e1 = chosen.entries[choice.agentI];
     const e2 = chosen.entries[choice.agentJ];
 
+    if (chosen.ladder.team === 'byot') {
+      const swapSeats = randomInt(2) === 1;
+      const [first, second] = swapSeats ? [e2, e1] : [e1, e2];
+      return this.executeSeriesMatch(chosen.ladder, first, second, choice.breakdown);
+    }
     return this.executeMirrorPair(chosen.ladder, e1, e2, choice.breakdown);
   }
 
-  async executeMirrorPair(
-    ladder: LadderSnapshot,
+  private prepareResidentPlayers(
+    ladderId: string,
     e1: LadderSnapshot['entries'][number],
     e2: LadderSnapshot['entries'][number],
-    pick?: ratings.MatchPickBreakdown
-  ): Promise<{matchId: string; ladderId: string}> {
-    const now = Math.floor(Date.now() / 1000);
+    now: number
+  ): {a1: db.LocalAgentRow; a2: db.LocalAgentRow} {
     let a1: db.LocalAgentRow | undefined;
     try {
       a1 = packages.ensureAgentResident(this.stateDb, e1.versionId, {dirs: this.dirs});
@@ -2301,8 +2331,396 @@ export class Coordinator {
         pinnedVersionIds: new Set([e1.versionId, e2.versionId]),
       });
     } catch (err) {
-      console.warn(`Non-fatal cold-agent eviction error before match on ${ladder.id}:`, err);
+      console.warn(`Non-fatal cold-agent eviction error before match on ${ladderId}:`, err);
     }
+    return {a1, a2};
+  }
+
+  async executeSeriesMatch(
+    ladder: LadderSnapshot,
+    e1: LadderSnapshot['entries'][number],
+    e2: LadderSnapshot['entries'][number],
+    pick?: ratings.MatchPickBreakdown
+  ): Promise<{matchId: string; ladderId: string}> {
+    const now = Math.floor(Date.now() / 1000);
+    const {a1, a2} = this.prepareResidentPlayers(ladder.id, e1, e2, now);
+    const seq = this.stateDb.nextMatchSequence(ladder.id);
+    const matchId = `${ladder.id}-${String(seq).padStart(7, '0')}`;
+    const seedStr = this.randomPrngSeed();
+    const bestOf = getFormatBestOf(ladder.format);
+
+    const p1Spec = this.resolveLaunchSpec(a1.mode, a1.target);
+    const p2Spec = this.resolveLaunchSpec(a2.mode, a2.target);
+    const match: MirrorMatchContext = {
+      id: matchId,
+      ladderId: ladder.id,
+      format: ladder.format,
+      version: ladder.version,
+      teamMode: ladder.team,
+      ladderStatus: ladder.status,
+      seed: seedStr,
+      startedAt: now,
+      p1: {
+        versionId: e1.versionId,
+        agentId: e1.agentId,
+        slug: e1.agentSlug,
+        name: e1.agentName,
+        version: e1.version,
+        spec: p1Spec,
+        teamPacked: '',
+        rating: {elo: e1.elo, se: e1.se, games: e1.matches},
+      },
+      p2: {
+        versionId: e2.versionId,
+        agentId: e2.agentId,
+        slug: e2.agentSlug,
+        name: e2.agentName,
+        version: e2.version,
+        spec: p2Spec,
+        teamPacked: '',
+        rating: {elo: e2.elo, se: e2.se, games: e2.matches},
+      },
+      ...(pick ? {pick} : {}),
+      scheduler: this.getSchedulerSnapshot(now),
+    };
+
+    this.stateDb.createMatchCheckpoint({
+      id: matchId,
+      ladderId: ladder.id,
+      format: ladder.format,
+      version: ladder.version,
+      teamMode: ladder.team,
+      seed: seedStr,
+      p1: {
+        versionId: e1.versionId,
+        agentId: e1.agentId,
+        slug: e1.agentSlug,
+        name: e1.agentName,
+        version: e1.version,
+        mode: a1.mode,
+        target: a1.target,
+        teamPacked: '',
+      },
+      p2: {
+        versionId: e2.versionId,
+        agentId: e2.agentId,
+        slug: e2.agentSlug,
+        name: e2.agentName,
+        version: e2.version,
+        mode: a2.mode,
+        target: a2.target,
+        teamPacked: '',
+      },
+      startedAt: now,
+    });
+
+    let completed = false;
+    const usedContainer = a1.mode === 'container' || a2.mode === 'container';
+
+    try {
+      const isPublicLive = arena.isLadderPublic(ladder);
+      const ladderTimers = await sim.getTimerSettings(ladder.format, ladder.version);
+      const completedSummaries: arena.LiveGameSummaryInput[] = [];
+      const archivedLogs: string[] = [];
+
+      const archiveSeriesGame = (
+        g: arbiter.ArenaSeriesGameResult,
+        completedAtSec: number
+      ): {rewrittenLog: string; logJson: string} => {
+        const rewrittenLog = arbiter.rewriteBlindPlayerNames(
+          g.omniscientLog,
+          e1.agentName,
+          e2.agentName
+        );
+        const suffix = arena.gameLogSuffix(g.gameNumber);
+        const logJson = engine.formatArchivedGameLogJson({
+          roomid: `${matchId}${suffix}`,
+          format: ladder.format,
+          simVersion: ladder.version,
+          seed: g.seed,
+          p1: {name: e1.agentName, teamPacked: g.p1.teamPacked, rating: match.p1.rating},
+          p2: {name: e2.agentName, teamPacked: g.p2.teamPacked, rating: match.p2.rating},
+          winner: g.winner,
+          turns: g.turns,
+          endReason: g.endReason,
+          rewrittenLog,
+          endData: g.endData,
+          completedAtSeconds: completedAtSec,
+        });
+        this.writeArchivedGameLog(ladder.id, matchId, suffix, logJson, now);
+        archivedLogs[g.gameNumber - 1] = logJson;
+        return {rewrittenLog, logJson};
+      };
+
+      const seriesGame = new arbiter.TimeSlicedArenaGame({
+        format: ladder.format,
+        version: ladder.version,
+        bestOf,
+        selfProvidedTeam: true,
+        seed: seedStr,
+        p1: {spec: p1Spec},
+        p2: {spec: p2Spec},
+        recordAiLogs: true,
+        liveInfo: isPublicLive,
+        maxTurns: this.maxTurns,
+        devMode: this.devMode,
+        onTurn: async info => {
+          const lines = isPublicLive && info.omniscientLog
+            ? arbiter.rewriteBlindPlayerNames(info.omniscientLog, e1.agentName, e2.agentName)
+              .split('\n')
+            : undefined;
+          const p1Info = heartbeatSlotInfo(info.p1.info, isPublicLive);
+          const p2Info = heartbeatSlotInfo(info.p2.info, isPublicLive);
+          await this.sendMatchHeartbeat(match, {
+            game: info.game,
+            bestOf,
+            swapped: false,
+            phase: info.phase,
+            turn: info.turn,
+            activeSlot: info.activeSlot,
+            turnStartedAt: info.turnStartedAt,
+            turnBudgetSeconds: info.turnBudgetSeconds,
+            incrementSeconds: info.incrementSeconds,
+            ...(info.midTurnInfo ? {midTurnInfo: true} : {}),
+            ...(completedSummaries.length > 0 ? {summaries: [...completedSummaries]} : {}),
+            p1: {
+              bankSeconds: info.p1.bankSeconds,
+              initMillis: info.p1.initMillis,
+              teamPreviewMillis: info.p1.teamPreviewMillis,
+              lastTurnMillis: info.p1.lastTurnMillis,
+              meanTurnMillis: info.p1.meanTurnMillis,
+              ram: info.p1.ram,
+              ...(info.p1.cpuCores !== undefined ? {cpuCores: info.p1.cpuCores} : {}),
+              ...(info.p1.gpuPercent !== undefined ? {gpuPercent: info.p1.gpuPercent} : {}),
+              ...(p1Info ? {info: p1Info} : {}),
+            },
+            p2: {
+              bankSeconds: info.p2.bankSeconds,
+              initMillis: info.p2.initMillis,
+              teamPreviewMillis: info.p2.teamPreviewMillis,
+              lastTurnMillis: info.p2.lastTurnMillis,
+              meanTurnMillis: info.p2.meanTurnMillis,
+              ram: info.p2.ram,
+              ...(info.p2.cpuCores !== undefined ? {cpuCores: info.p2.cpuCores} : {}),
+              ...(info.p2.gpuPercent !== undefined ? {gpuPercent: info.p2.gpuPercent} : {}),
+              ...(p2Info ? {info: p2Info} : {}),
+            },
+            ...(lines || info.p1.pokemon || info.p2.pokemon
+              ? {
+                viewer: {
+                  ...(lines ? {lines} : {}),
+                  p1Pokemon: info.p1.pokemon,
+                  p2Pokemon: info.p2.pokemon,
+                },
+              }
+              : {}),
+            ...(info.winHistory ? {winHistory: info.winHistory} : {}),
+          });
+        },
+        onGameEnd: async g => {
+          if (INFRA_VOID_REASONS.has(g.endReason)) return;
+          const gameCompletedAt = Math.floor(Date.now() / 1000);
+          const {rewrittenLog} = archiveSeriesGame(g, gameCompletedAt);
+          const p1Info = heartbeatSlotInfo(g.p1.info, isPublicLive);
+          const p2Info = heartbeatSlotInfo(g.p2.info, isPublicLive);
+          await this.sendMatchHeartbeat(match, {
+            game: g.gameNumber,
+            bestOf,
+            swapped: false,
+            turn: g.turns,
+            activeSlot: 'p1',
+            turnStartedAt: gameCompletedAt,
+            turnBudgetSeconds: ladderTimers.maxPerTurnSeconds,
+            incrementSeconds: ladderTimers.addPerTurnSeconds,
+            ...(completedSummaries.length > 0 ? {summaries: [...completedSummaries]} : {}),
+            p1: {
+              bankSeconds: g.p1.bankSeconds,
+              lastTurnMillis: g.p1.lastTurnMillis,
+              meanTurnMillis: g.p1.meanTurnMillis,
+              ram: g.p1.peakRam,
+              ...(g.p1.cpuCores !== undefined ? {cpuCores: g.p1.cpuCores} : {}),
+              ...(g.p1.gpuPercent !== undefined ? {gpuPercent: g.p1.gpuPercent} : {}),
+              ...(p1Info ? {info: p1Info} : {}),
+            },
+            p2: {
+              bankSeconds: g.p2.bankSeconds,
+              lastTurnMillis: g.p2.lastTurnMillis,
+              meanTurnMillis: g.p2.meanTurnMillis,
+              ram: g.p2.peakRam,
+              ...(g.p2.cpuCores !== undefined ? {cpuCores: g.p2.cpuCores} : {}),
+              ...(g.p2.gpuPercent !== undefined ? {gpuPercent: g.p2.gpuPercent} : {}),
+              ...(p2Info ? {info: p2Info} : {}),
+            },
+            ...(isPublicLive || g.p1.pokemon || g.p2.pokemon
+              ? {
+                viewer: {
+                  ...(isPublicLive ? {lines: rewrittenLog.split('\n')} : {}),
+                  p1Pokemon: g.p1.pokemon,
+                  p2Pokemon: g.p2.pokemon,
+                },
+              }
+              : {}),
+            ...(g.winHistory ? {winHistory: g.winHistory} : {}),
+          });
+
+          const finalHealth = arena.extractBattlePokemonHealth({
+            format: ladder.format,
+            p1Pokemon: g.p1.pokemon,
+            p2Pokemon: g.p2.pokemon,
+            finished: true,
+          });
+          const winnerSlot = g.winner === 'p1' || g.winner === 'p2' ? g.winner : undefined;
+          completedSummaries.push({
+            ...(winnerSlot ? {winnerSlot} : {}),
+            turns: g.turns,
+            endReason: g.endReason,
+            p1: {
+              bankSeconds: g.p1.bankSeconds,
+              ...(g.gameNumber === 1 ? {initMillis: Math.round(g.p1.initMillis)} : {}),
+              ...(g.p1.teamPreviewMillis !== undefined
+                ? {teamPreviewMillis: Math.round(g.p1.teamPreviewMillis)}
+                : {}),
+              meanTurnMillis: Math.round(g.p1.meanTurnMillis),
+              ram: g.p1.peakRam,
+              ...(g.p1.cpuCores !== undefined ? {cpuCores: g.p1.cpuCores} : {}),
+              ...(g.p1.gpuPercent !== undefined ? {gpuPercent: g.p1.gpuPercent} : {}),
+              ...(finalHealth.p1.length > 0 ? {pokemon: finalHealth.p1} : {}),
+            },
+            p2: {
+              bankSeconds: g.p2.bankSeconds,
+              ...(g.gameNumber === 1 ? {initMillis: Math.round(g.p2.initMillis)} : {}),
+              ...(g.p2.teamPreviewMillis !== undefined
+                ? {teamPreviewMillis: Math.round(g.p2.teamPreviewMillis)}
+                : {}),
+              meanTurnMillis: Math.round(g.p2.meanTurnMillis),
+              ram: g.p2.peakRam,
+              ...(g.p2.cpuCores !== undefined ? {cpuCores: g.p2.cpuCores} : {}),
+              ...(g.p2.gpuPercent !== undefined ? {gpuPercent: g.p2.gpuPercent} : {}),
+              ...(finalHealth.p2.length > 0 ? {pokemon: finalHealth.p2} : {}),
+            },
+          });
+        },
+      });
+
+      const res = await seriesGame.run();
+      if (INFRA_VOID_REASONS.has(res.endReason) || res.games.length === 0) {
+        this.stateDb.markMatchCheckpointStatus(matchId, 'aborted');
+        completed = true;
+        return {matchId, ladderId: ladder.id};
+      }
+
+      const completedAt = Math.floor(Date.now() / 1000);
+      for (const g of res.games) {
+        if (archivedLogs[g.gameNumber - 1] === undefined) {
+          archiveSeriesGame(g, completedAt);
+        }
+      }
+
+      const category = res.games.map(g => g.outcome).join('');
+      const p1Errors = sumProtocolErrors(res.p1.errors);
+      const p2Errors = sumProtocolErrors(res.p2.errors);
+      const payload: arena.MatchCompletePayload = {
+        match: {
+          id: matchId,
+          ladderId: ladder.id,
+          p1VersionId: e1.versionId,
+          p2VersionId: e2.versionId,
+          seed: String(seedStr),
+          outcome: res.outcome,
+          category,
+          games: res.games.map(g => {
+            const health = arena.extractBattlePokemonHealth({
+              format: ladder.format,
+              p1Pokemon: g.p1.pokemon,
+              p2Pokemon: g.p2.pokemon,
+              finished: true,
+            });
+            return {
+              gameNumber: g.gameNumber,
+              seed: String(g.seed),
+              outcome: g.outcome,
+              turns: g.turns,
+              endReason: g.endReason,
+              durationMillis: g.durationMillis,
+              p1: {
+                peakRam: g.p1.peakRam,
+                bankSeconds: g.p1.bankSeconds,
+                initMillis: g.gameNumber === 1 ? Math.round(g.p1.initMillis) : 0,
+                ...(g.p1.teamPreviewMillis !== undefined
+                  ? {teamPreviewMillis: Math.round(g.p1.teamPreviewMillis)}
+                  : {}),
+                meanTurnMillis: Math.round(g.p1.meanTurnMillis),
+                ...(g.p1.cpuCores !== undefined ? {cpuCores: g.p1.cpuCores} : {}),
+                ...(g.p1.gpuPercent !== undefined ? {gpuPercent: g.p1.gpuPercent} : {}),
+                ...(health.p1.length > 0 ? {pokemon: health.p1} : {}),
+              },
+              p2: {
+                peakRam: g.p2.peakRam,
+                bankSeconds: g.p2.bankSeconds,
+                initMillis: g.gameNumber === 1 ? Math.round(g.p2.initMillis) : 0,
+                ...(g.p2.teamPreviewMillis !== undefined
+                  ? {teamPreviewMillis: Math.round(g.p2.teamPreviewMillis)}
+                  : {}),
+                meanTurnMillis: Math.round(g.p2.meanTurnMillis),
+                ...(g.p2.cpuCores !== undefined ? {cpuCores: g.p2.cpuCores} : {}),
+                ...(g.p2.gpuPercent !== undefined ? {gpuPercent: g.p2.gpuPercent} : {}),
+                ...(health.p2.length > 0 ? {pokemon: health.p2} : {}),
+              },
+              ...(g.winHistory?.length ? {winHistory: g.winHistory} : {}),
+            };
+          }),
+          ...(p1Errors ? {p1Errors} : {}),
+          ...(p2Errors ? {p2Errors} : {}),
+          startedAt: now,
+          completedAt,
+        },
+        logs: archivedLogs,
+      };
+
+      await this.completeMatchOrOutbox(payload);
+      this.stateDb.markMatchCheckpointStatus(matchId, 'complete', completedAt);
+      completed = true;
+
+      await this.maybeArchiveOnDayRollover(ladder.id, ladder.team, ladder.status, completedAt);
+
+      let p1FaultReason: string | undefined;
+      let p2FaultReason: string | undefined;
+      for (const g of res.games) {
+        const p1Fault = FAULT_REASONS.has(g.endReason) && g.winner === 'p2';
+        const p2Fault = FAULT_REASONS.has(g.endReason) && g.winner === 'p1';
+        this.recordAgentGameFault(e1.versionId, p1Fault, completedAt);
+        this.recordAgentGameFault(e2.versionId, p2Fault, completedAt);
+        if (p1Fault) p1FaultReason = g.endReason;
+        if (p2Fault) p2FaultReason = g.endReason;
+      }
+      if (p1FaultReason) {
+        await this.checkAndQuarantineIfFaulty(ladder.id, e1.versionId, p1FaultReason);
+      }
+      if (p2FaultReason) {
+        await this.checkAndQuarantineIfFaulty(ladder.id, e2.versionId, p2FaultReason);
+      }
+
+      return {matchId, ladderId: ladder.id};
+    } catch (err) {
+      if (!completed) {
+        this.stateDb.markMatchCheckpointStatus(matchId, 'aborted');
+      }
+      throw err;
+    } finally {
+      if (usedContainer) {
+        await this.maybeRecyclePodmanVm();
+      }
+    }
+  }
+
+  async executeMirrorPair(
+    ladder: LadderSnapshot,
+    e1: LadderSnapshot['entries'][number],
+    e2: LadderSnapshot['entries'][number],
+    pick?: ratings.MatchPickBreakdown
+  ): Promise<{matchId: string; ladderId: string}> {
+    const now = Math.floor(Date.now() / 1000);
+    const {a1, a2} = this.prepareResidentPlayers(ladder.id, e1, e2, now);
 
     const seq = this.stateDb.nextMatchSequence(ladder.id);
     const matchId = `${ladder.id}-${String(seq).padStart(7, '0')}`;
