@@ -98,15 +98,16 @@ function positiveMetric(v: number | null | undefined): number | undefined {
 
 export function mapMatchGameRow(
   r: Record<string, unknown>,
-  opts?: {includeWinHistory?: boolean; roundTelemetry?: boolean}
+  opts?: {includeWinHistory?: boolean; includePokemon?: boolean; roundTelemetry?: boolean}
 ): MatchGameRow {
   const includeWinHistory = opts?.includeWinHistory !== false;
+  const includePokemon = opts?.includePokemon !== false;
   const roundTelemetry = opts?.roundTelemetry !== false;
   const readSide = (side: 'p1' | 'p2'): MatchGameSideStats => {
     const teamPreviewMillis = (r[`${side}_team_preview_millis`] as number | null) ?? undefined;
     const rawCpu = positiveMetric(r[`${side}_cpu_cores`] as number | null);
     const rawGpu = positiveMetric(r[`${side}_gpu_percent`] as number | null);
-    const pokemon = parsePokemonHealthJson(r[`${side}_pokemon`]);
+    const pokemon = includePokemon ? parsePokemonHealthJson(r[`${side}_pokemon`]) : undefined;
     return {
       initMillis: r[`${side}_init_millis`] as number,
       ...(teamPreviewMillis !== undefined ? {teamPreviewMillis} : {}),
@@ -193,11 +194,12 @@ export function insertMatchGames(
 export function getMatchGamesForMatches(
   db: DatabaseSync,
   matchIds: readonly string[],
-  opts?: {includeWinHistory?: boolean; roundTelemetry?: boolean}
+  opts?: {includeWinHistory?: boolean; includePokemon?: boolean; roundTelemetry?: boolean}
 ): Map<string, MatchGameRow[]> {
   const byMatch = new Map<string, MatchGameRow[]>();
   if (matchIds.length === 0) return byMatch;
   const winCol = opts?.includeWinHistory === false ? '' : ', win_history';
+  const pokemonCols = opts?.includePokemon === false ? '' : ', p1_pokemon, p2_pokemon';
 
   for (let start = 0; start < matchIds.length; start += 500) {
     const chunk = matchIds.slice(start, start + 500);
@@ -211,7 +213,7 @@ export function getMatchGamesForMatches(
         p1_mean_turn_millis, p2_mean_turn_millis,
         p1_cpu_cores, p2_cpu_cores,
         p1_gpu_percent, p2_gpu_percent,
-        p1_pokemon, p2_pokemon, duration_millis${winCol}
+        duration_millis${pokemonCols}${winCol}
       FROM match_games
       WHERE match_id IN (${placeholders})
       ORDER BY match_id ASC, game_number ASC

@@ -346,7 +346,8 @@ function sanitizeMatchPlayer(
 export function enrichMatchView(
   publicDir: string,
   m: db.RecentMatchView,
-  authorsByHash?: ReadonlyMap<string, string>
+  authorsByHash?: ReadonlyMap<string, string>,
+  skipPromote = false
 ): BattleHistoryEntry {
   const href = ladderHref({id: m.ladderId, slot: m.slot, status: m.ladderStatus});
   const ladderMeta = {team: m.teamMode, status: m.ladderStatus};
@@ -363,7 +364,7 @@ export function enrichMatchView(
       games: m.games.map(g => ({...g})),
     };
   }
-  if (isDeferredPublicLadder(ladderMeta)) {
+  if (!skipPromote && isDeferredPublicLadder(ladderMeta)) {
     promotePrivateLadderLogs(publicDir, m.ladderId);
   }
   const idEnc = encodeURIComponent(m.ladderId);
@@ -385,16 +386,25 @@ export function enrichMatchView(
 }
 
 // Enriches a batch of match rows while querying each public (`settling` or `archived`) `pools`
-// ladder's roster at most once to resolve team hashes to submitting project names.
+// ladder's roster and checking deferred log promotion at most once per ladder.
 export function enrichMatchViews(
   publicDir: string,
   database: db.Database,
   matches: readonly db.RecentMatchView[]
 ): BattleHistoryEntry[] {
   let authorsByLadder: Map<string, Map<string, string>> | undefined;
+  let promotedLadders: Set<string> | undefined;
   for (const m of matches) {
+    const ladderMeta = {team: m.teamMode, status: m.ladderStatus};
+    if (isDeferredPublicLadder(ladderMeta)) {
+      if (!promotedLadders) promotedLadders = new Set();
+      if (!promotedLadders.has(m.ladderId)) {
+        promotedLadders.add(m.ladderId);
+        promotePrivateLadderLogs(publicDir, m.ladderId);
+      }
+    }
     if (
-      !isPoolsLadderPublic({team: m.teamMode, status: m.ladderStatus}) ||
+      !isPoolsLadderPublic(ladderMeta) ||
       (m.p1.teamLabel === undefined && m.p2.teamLabel === undefined)
     ) {
       continue;
@@ -407,7 +417,7 @@ export function enrichMatchViews(
       );
     }
   }
-  return matches.map(m => enrichMatchView(publicDir, m, authorsByLadder?.get(m.ladderId)));
+  return matches.map(m => enrichMatchView(publicDir, m, authorsByLadder?.get(m.ladderId), true));
 }
 
 export function streamBinaryArchive(

@@ -755,7 +755,7 @@ export function getMatchMetrics(
   const gamesByMatch = matchGames.getMatchGamesForMatches(
     db,
     rows.map(r => r.id as string),
-    {includeWinHistory, roundTelemetry: false}
+    {includeWinHistory, includePokemon: false, roundTelemetry: false}
   );
 
   return rows.map(r => {
