@@ -41,6 +41,11 @@ export interface ProfileCompareData {
   shared: ProfileCompareSharedOpponent[];
 }
 
+function shortMatchId(id: string, slot: string): string {
+  const match = /-0*(\d+)$/.exec(id);
+  return match ? `#${match[1]}` : slot.toUpperCase();
+}
+
 export function renderProfileMatchRowPair(opts: {
   match: arena.BattleHistoryEntry;
   agentSlug: string;
@@ -93,9 +98,10 @@ export function renderProfileMatchRowPair(opts: {
         tabIndex={0}
         aria-expanded={expanded ? 'true' : 'false'}
       >
-        <td>
+        <td title={m.id}>
           <span className='battle-toggle' aria-hidden='true'>{'\u25b8'}</span>
-          <code>{m.id}</code>
+          <code className='battle-id-full'>{m.id}</code>
+          <code className='battle-id-short'>{shortMatchId(m.id, m.slot)}</code>
         </td>
         <td>
           <code>{ourSide.version}</code>

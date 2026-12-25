@@ -26,6 +26,7 @@ import * as battlesUi from '../static/ui/battles';
 import * as fmt from '../static/ui/format';
 import * as historyChart from '../static/ui/history-chart';
 import * as matchmakingUi from '../static/ui/matchmaking';
+import * as profileUi from '../static/ui/profile';
 import * as util from '../static/util';
 import {Fragment, h as jsx, raw, root} from '../static/util';
 import {hashTeam} from '../teams';
@@ -6815,7 +6816,8 @@ describe('navigation cross-links', () => {
   test('links expanded battle history metadata to the ladder on /arena/battles/', async () => {
     const battlesHtml = await h.getText('/arena/battles/');
     expect(battlesHtml).toContain(
-      '<a href="/arena/ladders/rby/" class="subtle"><tt><strong>RBY</strong></tt></a> · <time'
+      '<a href="/arena/ladders/rby/" class="subtle"><tt><strong>RBY</strong></tt></a>' +
+      ' · <span class="battle-detail-id"><code>'
     );
   });
 
@@ -9990,6 +9992,91 @@ describe('isomorphic UI bundles and battle components', () => {
     }, {showAging: true}));
     expect(html).not.toContain('c-age');
     expect(html).toContain('c-info');
+  });
+
+  const sampleBattleEntry: arena.BattleHistoryEntry = {
+    id: 'gen9championsvgc2026regmd-0000207',
+    ladderId: 'gen9championsvgc2026regmd',
+    slot: 'vgc',
+    format: 'gen9championsvgc2026regmd',
+    seed: '1,2,3,4',
+    ladderName: 'VGC (Reg M-D)',
+    ladderHref: '/arena/ladders/vgc/',
+    teamMode: 'pools',
+    ladderStatus: 'active',
+    category: 'WW',
+    completedAt: NOW - 240,
+    durationSeconds: 185,
+    p1: {
+      slug: 'loxias',
+      name: 'Loxias',
+      version: '0.1.1-vgc',
+      eloBefore: 1560,
+      eloAfter: 1562,
+      initMillis: 14563,
+      meanTurnMillis: 261,
+      peakRam: 3299,
+      cpuCores: 0.9,
+      gpuPercent: 15,
+    },
+    p2: {
+      slug: 'mocca',
+      name: 'Mocca',
+      version: '0.1.2-md',
+      eloBefore: 1504,
+      eloAfter: 1500,
+      initMillis: 12318,
+      meanTurnMillis: 195,
+      peakRam: 2517,
+      cpuCores: 1.1,
+      gpuPercent: 8,
+    },
+    games: [
+      {
+        gameNumber: 1,
+        outcome: 'W',
+        turns: 9,
+        endReason: 'normal',
+        p1: {initMillis: 14500, meanTurnMillis: 250, bankSeconds: 400, peakRam: 3200},
+        p2: {initMillis: 12300, meanTurnMillis: 190, bankSeconds: 405, peakRam: 2500},
+      },
+      {
+        gameNumber: 2,
+        outcome: 'W',
+        turns: 11,
+        endReason: 'normal',
+        p1: {initMillis: 14626, meanTurnMillis: 272, bankSeconds: 392, peakRam: 3299},
+        p2: {initMillis: 12336, meanTurnMillis: 200, bankSeconds: 398, peakRam: 2517},
+      },
+    ],
+  };
+
+  test('renderBattleHistoryRowPair emits responsive slot label alongside full match ID', () => {
+    const html = String(battlesUi.renderBattleHistoryRowPair({
+      match: sampleBattleEntry,
+      nowSeconds: NOW,
+      ladderMeta: {vgc: {name: 'VGC (Reg M-D)', href: '/arena/ladders/vgc/', key: 'vgc'}},
+      resolveHref: slug => `/projects/${slug}/`,
+    }));
+    expect(html).toContain('<code class="battle-id-full">gen9championsvgc2026regmd-0000207</code>');
+    expect(html).toContain('<tt class="battle-id-short">VGC</tt>');
+    expect(html).not.toContain('class="agent-ver"');
+    expect(html).toContain(
+      '<span class="battle-detail-id"><code>gen9championsvgc2026regmd-0000207</code> · </span>'
+    );
+  });
+
+  test('renderProfileMatchRowPair emits compact match number for narrow viewports', () => {
+    const html = String(profileUi.renderProfileMatchRowPair({
+      match: sampleBattleEntry,
+      agentSlug: 'loxias',
+      ladderHash: 'vgc',
+      resolveHref: slug => `/projects/${slug}/`,
+      nowSeconds: NOW,
+    }));
+    expect(html).toContain('<code class="battle-id-full">gen9championsvgc2026regmd-0000207</code>');
+    expect(html).toContain('<code class="battle-id-short">#207</code>');
+    expect(html).not.toContain('class="agent-ver"');
   });
 });
 

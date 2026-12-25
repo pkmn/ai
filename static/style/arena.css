@@ -466,6 +466,11 @@ tr.battle-row.expanded .battle-toggle {
   transform: rotate(90deg);
 }
 
+.battle-id-short,
+.battle-detail-id {
+  display: none;
+}
+
 .battle-detail {
   position: sticky;
   left: 0;
@@ -1317,6 +1322,15 @@ td.num .mini-bar-wrap > .mini-bar-val {
     grid-template-columns: 1fr;
   }
 
+  .battle-id-full {
+    display: none;
+  }
+
+  .battle-id-short,
+  .battle-detail-id {
+    display: inline;
+  }
+
   table.hub-ladders col.col-ladder {
     width: 15%;
   }
@@ -1447,7 +1461,7 @@ td.num .mini-bar-wrap > .mini-bar-val {
 
   #battles-table th,
   #battles-table td {
-    padding: 0.3rem 0.38rem;
+    padding: 0.3rem 0.34rem;
     font-size: 0.84em;
   }
 }

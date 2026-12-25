@@ -248,6 +248,10 @@ export function renderBattleDetailNode(
               {' · '}
             </>
           )}
+          <span className='battle-detail-id'>
+            <code>{m.id}</code>
+            {' · '}
+          </span>
           <fmt.Time epoch={m.completedAt} className='muted' />
           {m.durationSeconds !== undefined && m.durationSeconds > 0 && (
             <>
@@ -364,9 +368,10 @@ export function renderBattleHistoryRowPair(opts: {
         tabIndex={0}
         aria-expanded={expanded ? 'true' : 'false'}
       >
-        <td>
+        <td title={m.id}>
           <span className='battle-toggle' aria-hidden='true'>{'\u25b8'}</span>
-          <code>{m.id}</code>
+          <code className='battle-id-full'>{m.id}</code>
+          <tt className='battle-id-short'>{m.slot.toUpperCase()}</tt>
         </td>
         <td>
           {fmt.renderAgentLink(m.p1.name, p1Href, r.p1Win)}{' '}
