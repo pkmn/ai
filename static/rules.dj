@@ -128,8 +128,9 @@ submission may target a given ladder once both hold *for that ladder*:
     $`\approx \pm 59\text{ Elo}`).
 
 Before going live, every submission undergoes a full-game self-play *diagnostic test* (`vX` vs `vX`
-using two distinct public sample teams, own roster teams on `pools`, or generated random teams on
-`random`) in each unique format it targets, under real format timers plus a wall-clock ceiling (10m
+using two distinct public sample teams, own roster teams on `pools`, generated random teams on
+`random`, or self-provided `/utm <packed_team>` teams in a single Bo1 game on BYOT ladders) in each
+unique format it targets, under real format timers plus a wall-clock ceiling (10m
 RBY, 8m ADV, 6m SV/RAND/VGC, excluding `/ready` grace; reaching the ceiling after at least one clean
 turn passes). While running, the submitting project can watch live `/info` stats and the Showdown
 viewer privately on [account](/account); afterward, the full replay (with `/info` telemetry and an
@@ -205,23 +206,25 @@ disabled on ladders and enabled by default in tournaments.
 
 Logs or team information from the ladders using harvested human team data will never be made public.
 *RAND* ladder games and tournament matches (logs and teams) are broadcast live --- with full
-tournament replay archives (`.tar.zst`) published upon completion --- and *VGC* ladder logs and teams
-will be made available after the ladder is retired and rotated out for a new season.
+tournament replay archives (`.tar.zst`) published upon completion --- and *VGC* (`pools` or BYOT)
+ladder live details, logs, and (for `pools`) submitted teams are made available once the ladder
+stops accepting entries (`settling` / `archived`).
 
 ## Protocol
 
 All ladder and tournament matches on the *pkmn.ai* arena take place in a sandbox: your submission
 is launched as a local subprocess for *one single game* (or one complete *Best-of-N series* in
-multi-game tournaments, where initialization occurs once and scratch state persists across games of
-the series) and communicates strictly over *standard input (`stdin`)* and *standard output
-(`stdout`)* with no room-ID prefix lines.
+multi-game tournaments and Best-of-N ladders, where initialization occurs once and scratch state
+persists across games of the series) and communicates strictly over *standard input (`stdin`)* and
+*standard output (`stdout`)* with no room-ID prefix lines.
 
   - there is no login protocol; an agent must write *`/ready`* to `stdout` --- or
-    *`/utm <packed_team>`* with a legal team in bring-your-own-team (BYOT) tournaments --- once it
-    has initialized and loaded any data or weights it needs to begin playing. Agents that fail to
-    do so within *60 seconds* (or submit an illegal team in BYOT) will forfeit the game (or match,
-    in Best-of-N tournaments).
-  - after `/ready` is received, the very first line sent to your agent's `stdin` is:
+    *`/utm <packed_team>`* with a legal team in bring-your-own-team (BYOT) ladders or tournaments
+    --- once it has initialized and loaded any data or weights it needs to begin playing. Agents
+    that fail to do so within *60 seconds* (or submit an illegal team in BYOT) will forfeit the
+    game (or match, in Best-of-N series).
+  - after `/ready` is received (on arena-assigned ladders and tournaments), the very first line sent
+    to your agent's `stdin` is:
 
     ```text
     |utm|<packed_team>
@@ -288,18 +291,22 @@ the series) and communicates strictly over *standard input (`stdin`)* and *stand
 
 ## Matchmaking
 
-Ladder battles are played as *blind-pair matches*: two successive sandboxed games with teams
-swapped, eliminating team-matchup variance since neither agent sees Game 1 during Game 2.
+Arena-assigned ladder battles are played as *blind-pair matches*: two successive sandboxed games
+with teams swapped, eliminating team-matchup variance since neither agent sees Game 1 during Game 2.
+Bring-your-own-team (BYOT) ladders instead play a single *Best-of-N series* per match (with P1/P2
+seats randomized per match and fixed across games of the series, still time-sliced without
+pondering).
 
 Ratings are modeled using batch [Maximum a posteriori (MAP)
 estimation](https://en.wikipedia.org/wiki/Maximum_a_posteriori_estimation) over a 5-category
 random-effects logistic extension of the [Bradley–Terry
 model](https://en.wikipedia.org/wiki/Bradley%E2%80%93Terry_model) that treats each 2-game blind-pair
 match as a unit, integrating out a latent per-match team-matchup advantage
-($`\tau \sim \mathcal{N}(0, \sigma_\tau^2)`) alongside explicit single-game ties. The ratings are
-mapped to the [Elo scale](https://en.wikipedia.org/wiki/Elo_rating_system), and one specific agent
-chosen to represent *the top of the Pokémon Showdown human ladder is defined to be 1500 on the
-scale* (the "anchor"). This anchor will always be eligible for matchmaking and prevents the rating
+($`\tau \sim \mathcal{N}(0, \sigma_\tau^2)`) alongside explicit single-game ties (or, on BYOT
+series ladders, a 3-outcome Davidson MAP model over each series outcome `W`/`T`/`L`). The ratings
+are mapped to the [Elo scale](https://en.wikipedia.org/wiki/Elo_rating_system), and one specific
+agent chosen to represent *the top of the Pokémon Showdown human ladder is defined to be 1500 on
+the scale* (the "anchor"). This anchor will always be eligible for matchmaking and prevents the rating
 scale from drifting over time. Leaderboards order entries by Elo, assigning an official rank to at
 most one active version per project once it is no longer provisional ($`\text{SE} \le 30\text{
 Elo}`) while displaying provisional entries inline without an official rank.
