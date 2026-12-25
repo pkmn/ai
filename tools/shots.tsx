@@ -58,6 +58,7 @@ const NOW_SECONDS = Math.floor(NOW / 1000);
 const VGC_LADDER_ID = 'gen9championsvgc2026regmd';
 const NEXT_VGC_LADDER_ID = 'gen9championsvgc2026regme';
 const PREV_VGC_LADDER_ID = 'gen9championsvgc2026regmc';
+const BO3_VGC_LADDER_ID = 'gen9championsvgc2026regmebo3';
 const RBY_LADDER_ID = 'gen1ou20261109';
 const SV_LADDER_ID = 'gen9ou20261109';
 const VIEWPORTS = {
@@ -165,7 +166,7 @@ function setupRotatedSeasons(
   const archiveDir = path.join(fixture.publicDir, 'arena', 'ladders', VGC_LADDER_ID);
   const privateDir = path.join(fixture.publicDir, 'arena', 'ladders', '.private', VGC_LADDER_ID);
   const archiveFile = path.join(archiveDir, `${VGC_LADDER_ID}-logs.tar.zst`);
-  arena.promotePoolsLogs(fixture.publicDir, VGC_LADDER_ID);
+  arena.promotePrivateLadderLogs(fixture.publicDir, VGC_LADDER_ID);
   fs.mkdirSync(archiveDir, {recursive: true});
   fs.writeFileSync(archiveFile, zlib.zstdCompressSync(Buffer.alloc(1024)));
   return withSavepoint(
@@ -256,32 +257,35 @@ function setupRotatedSeasons(
               : g1 === 'L' && g2 === 'L'
                 ? 'LL'
                 : 'WL';
+            const seed = `1,2,3,${900 + i}`;
             dbMatches.recordCompletedMatch(raw, fn => fn(), {
               match: {
                 id: `${NEXT_VGC_LADDER_ID}-${String(i + 1).padStart(7, '0')}`,
                 ladderId: NEXT_VGC_LADDER_ID,
                 p1VersionId: vIds[a],
                 p2VersionId: vIds[b],
-                seed: `1,2,3,${900 + i}`,
-                game1Outcome: g1,
-                game2Outcome: g2,
+                seed,
                 category,
-                game1Turns: 8 + (i % 5),
-                game2Turns: 9 + (i % 4),
-                game1EndReason: 'win',
-                game2EndReason: 'win',
-                p1Game1PeakRam: 780,
-                p1Game2PeakRam: 810,
-                p2Game1PeakRam: 720,
-                p2Game2PeakRam: 740,
-                p1Game1BankSeconds: 410,
-                p1Game2BankSeconds: 405,
-                p2Game1BankSeconds: 415,
-                p2Game2BankSeconds: 400,
-                p1Game1MeanTurnMillis: 260,
-                p1Game2MeanTurnMillis: 280,
-                p2Game1MeanTurnMillis: 240,
-                p2Game2MeanTurnMillis: 255,
+                games: [
+                  {
+                    gameNumber: 1,
+                    seed,
+                    outcome: g1,
+                    turns: 8 + (i % 5),
+                    endReason: 'win',
+                    p1: {peakRam: 780, bankSeconds: 410, meanTurnMillis: 260},
+                    p2: {peakRam: 720, bankSeconds: 415, meanTurnMillis: 240},
+                  },
+                  {
+                    gameNumber: 2,
+                    seed,
+                    outcome: g2,
+                    turns: 9 + (i % 4),
+                    endReason: 'win',
+                    p1: {peakRam: 810, bankSeconds: 405, meanTurnMillis: 280},
+                    p2: {peakRam: 740, bankSeconds: 400, meanTurnMillis: 255},
+                  },
+                ],
                 completedAt,
               },
             });
@@ -294,10 +298,14 @@ function setupRotatedSeasons(
           `INSERT INTO ladders (
             id, slot, name, format, version, team, status, min, teams, created_at, archived_at
           ) VALUES (?, 'vgc', 'Reg M-C', ?, '0.11.0', 'pools',
-            'archived', 4, 20, ?, ?)`
+            'archived', 4, 20, ?, ?)
+          ON CONFLICT(id) DO UPDATE SET
+            status = 'archived', created_at = excluded.created_at,
+            archived_at = excluded.archived_at`
         ).run(
           PREV_VGC_LADDER_ID, PREV_VGC_LADDER_ID, NOW_SECONDS - 86400 * 14, NOW_SECONDS - 86400 * 7
         );
+        raw.prepare('DELETE FROM ladder_entries WHERE ladder_id = ?').run(PREV_VGC_LADDER_ID);
         raw.prepare(
           `INSERT INTO ladder_entries (
             ladder_id, version_id, role, is_anchor, retired_at, elo, se, gxe,
@@ -440,6 +448,167 @@ async function setupDiscordWikiPage(fixture: Fixture): Promise<() => void> {
   };
 }
 
+function setupAgentBo3Ladder(
+  fixture: Fixture,
+  opts: {status?: 'active' | 'settling'; withReplays?: boolean} = {}
+): () => void {
+  const status = opts.status ?? 'settling';
+  const bo3Dir = path.join(fixture.publicDir, 'arena', 'ladders', BO3_VGC_LADDER_ID);
+  return withSavepoint(
+    fixture,
+    raw => {
+      const createdAt = NOW_SECONDS - 86400 * 5;
+      raw.prepare(
+        `INSERT INTO ladders (
+          id, slot, name, format, version, team, status, min, created_at
+        ) VALUES (?, 'vgc', 'Reg M-E Bo3', 'gen9championsvgc2026regmdbo3', '0.11.3', 'byot',
+          ?, 2, ?)`
+      ).run(BO3_VGC_LADDER_ID, status, createdAt);
+      raw.prepare(
+        `INSERT INTO ladder_entries (
+          ladder_id, version_id, role, is_anchor, started_at, elo, se, gxe, matches
+        )
+        SELECT
+          ?, version_id, 'champion', is_anchor, ?, 1500, 350, 50, 0
+        FROM ladder_entries
+        WHERE ladder_id = ? AND role = 'champion'
+        ORDER BY is_anchor DESC, elo DESC
+        LIMIT 4`
+      ).run(BO3_VGC_LADDER_ID, createdAt, VGC_LADDER_ID);
+      const entries = raw.prepare(
+        `SELECT version_id FROM ladder_entries
+         WHERE ladder_id = ?
+         ORDER BY is_anchor DESC, version_id ASC`
+      ).all(BO3_VGC_LADDER_ID) as Array<{version_id: number}>;
+      const vIds = entries.map(r => r.version_id);
+      if (vIds.length >= 4) {
+        const seriesPattern: Array<[number, number, Array<'W' | 'L'>]> = [
+          [1, 0, ['W', 'W']],
+          [2, 3, ['W', 'L', 'W']],
+          [1, 2, ['L', 'W', 'W']],
+          [3, 0, ['L', 'L']],
+          [1, 3, ['W', 'W']],
+          [2, 0, ['W', 'L', 'W']],
+          [0, 1, ['L', 'W', 'L']],
+          [3, 2, ['L', 'W', 'W']],
+          [1, 2, ['W', 'L', 'W']],
+        ];
+        const totalMatches = 36;
+        const spanSeconds = Math.max(3600, NOW_SECONDS - 300 - createdAt);
+        for (let i = 0; i < totalMatches; i++) {
+          const [a, b, seq] = seriesPattern[i % seriesPattern.length];
+          const completedAt = Math.round(createdAt + ((i + 1) / totalMatches) * spanSeconds);
+          const category = seq.join('');
+          const wins = seq.filter(o => o === 'W').length;
+          const losses = seq.filter(o => o === 'L').length;
+          const outcome: 'W' | 'L' | 'T' = wins > losses ? 'W' : losses > wins ? 'L' : 'T';
+          const baseSeed = `7,8,9,${100 + i}`;
+          const matchId = `${BO3_VGC_LADDER_ID}-${String(i + 1).padStart(7, '0')}`;
+          dbMatches.recordCompletedMatch(raw, fn => fn(), {
+            match: {
+              id: matchId,
+              ladderId: BO3_VGC_LADDER_ID,
+              p1VersionId: vIds[a],
+              p2VersionId: vIds[b],
+              seed: baseSeed,
+              outcome,
+              category,
+              games: seq.map((gOut, idx) => ({
+                gameNumber: idx + 1,
+                seed: idx === 0 ? baseSeed : `${baseSeed}:g${idx + 1}`,
+                outcome: gOut,
+                turns: 7 + ((i + idx) % 6),
+                endReason: 'win',
+                durationMillis: 9500 + idx * 1200,
+                p1: {
+                  peakRam: 860 + idx * 18,
+                  bankSeconds: 405 - idx * 8,
+                  initMillis: idx === 0 ? 520 : 0,
+                  teamPreviewMillis: 380 + idx * 20,
+                  meanTurnMillis: 245 + idx * 15,
+                  cpuCores: 2.6,
+                  gpuPercent: 78,
+                  pokemon: gOut === 'W'
+                    ? [
+                      {percent: 72, color: 'green'},
+                      {percent: 38, color: 'yellow'},
+                      {percent: 0, color: 'fainted'},
+                      {percent: 0, color: 'fainted'},
+                    ]
+                    : [
+                      {percent: 0, color: 'fainted'},
+                      {percent: 0, color: 'fainted'},
+                      {percent: 0, color: 'fainted'},
+                      {percent: 0, color: 'fainted'},
+                    ],
+                },
+                p2: {
+                  peakRam: 790 + idx * 12,
+                  bankSeconds: 398 - idx * 6,
+                  initMillis: idx === 0 ? 490 : 0,
+                  teamPreviewMillis: 350 + idx * 15,
+                  meanTurnMillis: 230 + idx * 10,
+                  cpuCores: 2.2,
+                  pokemon: gOut === 'L'
+                    ? [
+                      {percent: 64, color: 'green'},
+                      {percent: 18, color: 'red'},
+                      {percent: 0, color: 'fainted'},
+                      {percent: 0, color: 'fainted'},
+                    ]
+                    : [
+                      {percent: 0, color: 'fainted'},
+                      {percent: 0, color: 'fainted'},
+                      {percent: 0, color: 'fainted'},
+                      {percent: 0, color: 'fainted'},
+                    ],
+                },
+                winHistory: [
+                  {turn: 0, p1: 0.51, p2: 0.49},
+                  {turn: 2, p1: gOut === 'W' ? 0.62 : 0.37, p2: gOut === 'W' ? 0.39 : 0.61},
+                  {turn: 5, p1: gOut === 'W' ? 0.84 : 0.16, p2: gOut === 'W' ? 0.18 : 0.82},
+                ],
+              })),
+              startedAt: completedAt - 36,
+              completedAt,
+            },
+          });
+          if (opts.withReplays && i === totalMatches - 1) {
+            fs.mkdirSync(bo3Dir, {recursive: true});
+            const randDir = path.join(
+              fixture.publicDir, 'arena', 'ladders', 'gen9randombattle20261109'
+            );
+            const sampleLog = fs.existsSync(randDir)
+              ? fs.readdirSync(randDir).find(f => f.endsWith('.log.json'))
+              : undefined;
+            const logText = sampleLog
+              ? fs.readFileSync(path.join(randDir, sampleLog), 'utf8')
+              : JSON.stringify({
+                format: 'gen9championsvgc2026regmdbo3',
+                p1: '0 ERROR',
+                p2: 'Foul Play',
+                log: [
+                  '|gametype|doubles',
+                  '|player|p1|0 ERROR|',
+                  '|player|p2|Foul Play|',
+                  '|turn|1',
+                  '|win|0 ERROR',
+                ],
+              });
+            for (let gIdx = 0; gIdx < seq.length; gIdx++) {
+              const suffix = arena.gameLogSuffix(gIdx + 1);
+              fs.writeFileSync(path.join(bo3Dir, `${matchId}${suffix}.log.json`), logText, 'utf8');
+            }
+          }
+        }
+      }
+    },
+    () => {
+      fs.rmSync(bo3Dir, {recursive: true, force: true});
+    }
+  );
+}
+
 function singlesLiveState(
   p1Pokemon: arena.PokemonHealth[]
 ): Parameters<arena.Handle['setLiveState']>[0] {
@@ -460,7 +629,7 @@ function singlesLiveState(
       turnBudgetSeconds: 132,
       incrementSeconds: 10,
       coarseTelemetry: true,
-      game1Summary: {
+      summaries: [{
         winnerSlot: 'p2',
         turns: 34,
         endReason: 'timeout',
@@ -497,7 +666,7 @@ function singlesLiveState(
             {percent: 0, color: 'fainted'},
           ],
         },
-      },
+      }],
       p1: {
         slug: 'foul-play',
         name: 'Foul Play',
@@ -1337,6 +1506,13 @@ export function buildScenarios(wikiSha: string): Scenario[] {
       },
     },
     {
+      name: 'arena-ladder-bo3',
+      section: 'ladders',
+      title: 'VGC (OTS Bo3 Series)',
+      path: `/arena/ladders/${BO3_VGC_LADDER_ID}/`,
+      setup: fixture => setupAgentBo3Ladder(fixture, {status: 'settling'}),
+    },
+    {
       name: 'arena-ladder-rand',
       section: 'ladders',
       title: 'RAND',
@@ -1678,7 +1854,7 @@ export function buildScenarios(wikiSha: string): Scenario[] {
           live: {
             ...base,
             game: 1,
-            game1Summary: undefined,
+            summaries: undefined,
             turn: 5,
             coarseTelemetry: true,
             p1: {...base.p1, info: {win: 0.64}},
@@ -1722,6 +1898,163 @@ export function buildScenarios(wikiSha: string): Scenario[] {
         return () => {
           fixture.arenaHandle.setLiveState(fixture.defaultLiveState);
         };
+      },
+    },
+    {
+      name: 'arena-battles-bo3-live',
+      section: 'battles',
+      title: 'Live (VGC OTS Bo3 Game 3)',
+      path: '/arena/battles/',
+      setup: fixture => {
+        const teardownLadder = setupAgentBo3Ladder(fixture, {status: 'active'});
+        fixture.arenaHandle.setLiveState({
+          stale: false,
+          updatedAt: NOW_SECONDS,
+          live: {
+            heartbeatSeq: 120,
+            matchId: `${BO3_VGC_LADDER_ID}-0000037`,
+            ladderId: BO3_VGC_LADDER_ID,
+            slot: 'vgc',
+            format: 'gen9championsvgc2026regmdbo3',
+            game: 3,
+            bestOf: 3,
+            swapped: false,
+            phase: 'battle',
+            turn: 6,
+            activeSlot: 'p1',
+            startedAt: NOW_SECONDS - 188,
+            turnStartedAt: NOW_SECONDS - 3,
+            turnBudgetSeconds: 45,
+            incrementSeconds: 0,
+            coarseTelemetry: true,
+            summaries: [
+              {
+                winnerSlot: 'p1',
+                turns: 9,
+                endReason: 'win',
+                p1: {
+                  bankSeconds: 404,
+                  initMillis: 510,
+                  teamPreviewMillis: 390,
+                  meanTurnMillis: 240,
+                  ram: 864,
+                  cpuCores: 2.5,
+                  gpuPercent: 80,
+                  pokemon: [
+                    {percent: 78, color: 'green'},
+                    {percent: 42, color: 'yellow'},
+                    {percent: 0, color: 'fainted'},
+                    {percent: 0, color: 'fainted'},
+                  ],
+                },
+                p2: {
+                  bankSeconds: 396,
+                  initMillis: 470,
+                  teamPreviewMillis: 360,
+                  meanTurnMillis: 220,
+                  ram: 784,
+                  cpuCores: 2.0,
+                  pokemon: [
+                    {percent: 0, color: 'fainted'},
+                    {percent: 0, color: 'fainted'},
+                    {percent: 0, color: 'fainted'},
+                    {percent: 0, color: 'fainted'},
+                  ],
+                },
+              },
+              {
+                winnerSlot: 'p2',
+                turns: 11,
+                endReason: 'win',
+                p1: {
+                  bankSeconds: 388,
+                  teamPreviewMillis: 410,
+                  meanTurnMillis: 270,
+                  ram: 896,
+                  cpuCores: 2.5,
+                  gpuPercent: 80,
+                  pokemon: [
+                    {percent: 0, color: 'fainted'},
+                    {percent: 0, color: 'fainted'},
+                    {percent: 0, color: 'fainted'},
+                    {percent: 0, color: 'fainted'},
+                  ],
+                },
+                p2: {
+                  bankSeconds: 391,
+                  teamPreviewMillis: 350,
+                  meanTurnMillis: 230,
+                  ram: 800,
+                  cpuCores: 2.0,
+                  pokemon: [
+                    {percent: 61, color: 'green'},
+                    {percent: 16, color: 'red'},
+                    {percent: 0, color: 'fainted'},
+                    {percent: 0, color: 'fainted'},
+                  ],
+                },
+              },
+            ],
+            p1: {
+              slug: '0-error',
+              name: '0 ERROR',
+              version: '1.0.0',
+              bankSeconds: 398,
+              lastTurnMillis: 250,
+              meanTurnMillis: 260,
+              ram: 896,
+              cpuCores: 2.5,
+              gpuPercent: 80,
+              info: {win: 0.63},
+              pokemon: [
+                {percent: 84, color: 'green'},
+                {percent: 55, color: 'green'},
+                {percent: 100, color: 'green'},
+                {percent: 0, color: 'fainted'},
+              ],
+            },
+            p2: {
+              slug: 'foul-play',
+              name: 'Foul Play',
+              version: '1.4.0',
+              bankSeconds: 392,
+              lastTurnMillis: 230,
+              meanTurnMillis: 240,
+              ram: 800,
+              cpuCores: 2.0,
+              info: {win: 0.39},
+              pokemon: [
+                {percent: 44, color: 'yellow'},
+                {percent: 19, color: 'red'},
+                {percent: 0, color: 'fainted'},
+                {percent: 0, color: 'fainted'},
+              ],
+            },
+            winHistory: [
+              {turn: 0, p1: 0.50, p2: 0.50},
+              {turn: 1, p1: 0.54, p2: 0.47},
+              {turn: 3, p1: 0.58, p2: 0.43},
+              {turn: 6, p1: 0.63, p2: 0.39},
+            ],
+          },
+        });
+        return () => {
+          fixture.arenaHandle.setLiveState(fixture.defaultLiveState);
+          teardownLadder();
+        };
+      },
+    },
+    {
+      name: 'arena-battles-bo3-history',
+      section: 'battles',
+      title: 'History (VGC OTS Bo3 3-Game Detail)',
+      path: `/arena/battles/?ladder=${BO3_VGC_LADDER_ID}#history`,
+      setup: fixture => setupAgentBo3Ladder(fixture, {status: 'settling', withReplays: true}),
+      act: async page => {
+        const row = page.locator(`tr.battle-row[id^="${BO3_VGC_LADDER_ID}-"] td:first-child`)
+          .first();
+        await row.click();
+        await page.waitForSelector('.battle-detail-grid.bo3-grid', {timeout: 5000});
       },
     },
     {

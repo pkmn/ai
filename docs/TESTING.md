@@ -44,10 +44,10 @@ Run [`tools/shots.tsx`](../tools/shots.tsx) whenever editing TSX views, CSS, Djo
 scripts:
 
 ```sh
-npm run shots -- --list                          # list all 7 sections and 165 scenario names
+npm run shots -- --list                          # list all 7 sections and 168 scenario names
 npm run shots -- --baseline --only ladders,battles  # snapshot only affected states before edits
 npm run build && npm run shots -- --only ladders,battles # capture & diff targeted states (4 viewports x 2 themes)
-npm run shots -- --baseline && npm run shots     # full 165-state capture (for shared layout/global CSS)
+npm run shots -- --baseline && npm run shots     # full 168-state capture (for shared layout/global CSS)
 open .shots/index.html                           # inspect Visual Atlas
 npm run clean && npm test                        # remove mock artifacts from public/ afterward
 ```
@@ -66,7 +66,7 @@ substrings) to capture only affected states, and `--tolerance <px>` to relax pix
   is strict `0`-pixel outside viewers (unless `--tolerance` is passed) and tolerates up to `25%`
   sprite/animation variance inside unchanged viewer frames.
 
-**7 Atlas Sections (165 states):**
+**7 Atlas Sections (168 states):**
 1. **`static`:** Home (normal, signed-out default profile icon, manual Light/Dark theme overrides,
    `● LIVE` `#topbar`, and opened `#site-menu` dropdown), Background (`Under Construction`),
    Concepts + 5 subpages (`baselines`, `complexity`, `engines`, `protocol`, `variants`), Glossary,
@@ -95,7 +95,8 @@ substrings) to capture only affected states, and `--tolerance <px>` to relax pix
    ranked, awaiting archive), `upcoming` rotating season (expected open ETA linked to sibling
    `settling` season), active multi-ruleset slot (`arena-ladder-vgc-seasons`), `archived` season
    (`<id>-logs.tar.zst` + first-to-last battle date range + expandable published individual team
-   stats with clickable Showdown export paste), `upcoming` ladder,
+   stats with clickable Showdown export paste), self-provided-team OTS Bo3 series ladder
+   (`arena-ladder-bo3`), `upcoming` ladder,
    and `/arena/survey/` (signed-out Discord gate, non-guild `403`, competitor form with locked
    `Already Entered` formats, community `Results`, and admin `Responses`).
 4. **`battles`:** Live VGC (`Initializing`, `Team Preview` 6 HP circles, mid-battle 4
@@ -104,7 +105,9 @@ substrings) to capture only affected states, and `--tolerance <px>` to relax pix
    formula definitions, weighted-ladder Matchmaking showing `Share` (`50%` VGC, `0%` paused RAND) while dimming paused
    ladders (`arena-battles-matchmaking-weighted`), and format-scoped `VGC` `W/T/L` projection), live Singles
    `Game 2 / 2` w/ Game 1 `[Timeout]` & coarse live win% (default minimal orbs & orb-click HP % toggle across live +
-   expanded history), live `RAND` + Showdown viewer (default `Win %`, switched `Depth` multi-metric `/info` chart, hovered opponent randbats tooltip, & hovered watched-side full-details tooltip), `RAND` focus-lock replay w/ 1-line `● LIVE`
+   expanded history), live VGC OTS Bo3 `Game 3 / 3` w/ stacked Game 1 + Game 2 summaries
+   (`arena-battles-bo3-live`), expanded 3-game Bo3 replay detail (`arena-battles-bo3-history` w/
+   `.bo3-grid` & `Game 1`/`2`/`3` switcher), live `RAND` + Showdown viewer (default `Win %`, switched `Depth` multi-metric `/info` chart, hovered opponent randbats tooltip, & hovered watched-side full-details tooltip), `RAND` focus-lock replay w/ 1-line `● LIVE`
    ticker & `Return to live` button, expanded `RAND` & archived `VGC` replay rows
    (`Game 1`/`2`, revealed project authors + hashes), expanded `[Timeout]`/`[Crash]`/clean rows,
    format filter, Page 2, `Idle`, `Smoke Testing`, `Stale`, empty history.
@@ -245,7 +248,7 @@ discord link <github> [<id>:<user>] [--no-guild] | discord unlink <github> | dis
 # Ladders
 ladder open [<ladders|all>]
 ladder status <ladders|all> <upcoming|active|settling|archived>
-ladder add <id> --name <title> --format <ps-fmt> [--team <harvested|pools|random>] [--teams <n>] [--status <s>] [--discord <role>]
+ladder add <id> --name <title> --format <ps-fmt> [--team <harvested|pools|random|byot>] [--teams <n>] [--status <s>] [--discord <role>]
 ladder rotate <old> --archive-name <title> [--new <id>] [--new-name <title>] [--format <fmt>] [--team <mode>] [--teams <n>] [--discord <role>]
 ladder anchor <ladders|all> <agent>[@<ver>]
 ladder archive <ladder> [--file <path>]
