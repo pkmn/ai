@@ -228,6 +228,48 @@ export function renderBattleDetailNode(
   const gridClass = gameSpecs.length >= 3
     ? 'battle-detail-grid bo3-grid'
     : 'battle-detail-grid';
+  const cards = gameSpecs.map(spec => {
+    const t1Code = fmt.formatPoolTeamCode(
+      m.p1.teamLabel, m.p1.teamAuthor, p1Text, p2Text, 'battle-detail-metric', spec.swapped
+    );
+    const t2Code = fmt.formatPoolTeamCode(
+      m.p2.teamLabel, m.p2.teamAuthor, p1Text, p2Text, 'battle-detail-metric', spec.swapped
+    );
+    const chartHtml = !spec.game.logHref
+      ? ai.renderAiWinChartHtml(spec.winHistory, {
+        integerWinPct: coarseChart,
+        compact: true,
+        title: chartTitle,
+        p1Name: spec.chartP1Name,
+        p2Name: spec.chartP2Name,
+      })
+      : '';
+    return (
+      <BattleGameCard
+        title={spec.title}
+        outcome={spec.game.outcome}
+        turns={spec.game.turns}
+        endReason={spec.game.endReason}
+        winnerLabels={{p1: p1Side, p2: p2Side}}
+        perspectiveSlot={perspectiveSlot}
+        p1={{
+          label: spec.seatP1Label,
+          won: spec.seatP1Won,
+          teamCode: t1Code,
+          pokemon: spec.seatP1Stats.pokemon,
+          telemetry: spec.seatP1Stats,
+        }}
+        p2={{
+          label: spec.seatP2Label,
+          won: spec.seatP2Won,
+          teamCode: t2Code,
+          pokemon: spec.seatP2Stats.pokemon,
+          telemetry: spec.seatP2Stats,
+        }}
+        chartHtml={chartHtml}
+      />
+    );
+  });
 
   return (
     <div
@@ -271,50 +313,7 @@ export function renderBattleDetailNode(
           )}
         </span>
       </div>
-      <div className={gridClass}>
-        {gameSpecs.map(spec => {
-          const t1Code = fmt.formatPoolTeamCode(
-            m.p1.teamLabel, m.p1.teamAuthor, p1Text, p2Text, 'battle-detail-metric', spec.swapped
-          );
-          const t2Code = fmt.formatPoolTeamCode(
-            m.p2.teamLabel, m.p2.teamAuthor, p1Text, p2Text, 'battle-detail-metric', spec.swapped
-          );
-          const chartHtml = !spec.game.logHref
-            ? ai.renderAiWinChartHtml(spec.winHistory, {
-              integerWinPct: coarseChart,
-              compact: true,
-              title: chartTitle,
-              p1Name: spec.chartP1Name,
-              p2Name: spec.chartP2Name,
-            })
-            : '';
-          return (
-            <BattleGameCard
-              title={spec.title}
-              outcome={spec.game.outcome}
-              turns={spec.game.turns}
-              endReason={spec.game.endReason}
-              winnerLabels={{p1: p1Side, p2: p2Side}}
-              perspectiveSlot={perspectiveSlot}
-              p1={{
-                label: spec.seatP1Label,
-                won: spec.seatP1Won,
-                teamCode: t1Code,
-                pokemon: spec.seatP1Stats.pokemon,
-                telemetry: spec.seatP1Stats,
-              }}
-              p2={{
-                label: spec.seatP2Label,
-                won: spec.seatP2Won,
-                teamCode: t2Code,
-                pokemon: spec.seatP2Stats.pokemon,
-                telemetry: spec.seatP2Stats,
-              }}
-              chartHtml={chartHtml}
-            />
-          );
-        })}
-      </div>
+      {gameSpecs.length === 1 ? cards : <div className={gridClass}>{cards}</div>}
     </div>
   );
 }

@@ -199,7 +199,8 @@ function isViewerSeatSwapped(
   game: number,
   matchP1Name: string,
   matchP2Name: string,
-  explicitSwapped?: boolean
+  explicitSwapped?: boolean,
+  bestOf?: number
 ): boolean {
   if (explicitSwapped !== undefined) return explicitSwapped;
   let logP1: string | undefined;
@@ -216,7 +217,7 @@ function isViewerSeatSwapped(
     if (logP1 === matchP2Name && logP2 === matchP1Name) return true;
     if (logP1 === matchP1Name && logP2 === matchP2Name) return false;
   }
-  return game === 2;
+  return bestOf === undefined && game === 2;
 }
 
 export function normalizeLiveBroadcast(
@@ -649,7 +650,9 @@ export function sanitizeLiveMatch(
       p1Pokemon: rawViewer.p1?.pokemon,
       p2Pokemon: rawViewer.p2?.pokemon,
     });
-    const swapped = isViewerSeatSwapped(lines, input.game, p1.name, p2.name, input.swapped);
+    const swapped = isViewerSeatSwapped(
+      lines, input.game, p1.name, p2.name, input.swapped, input.bestOf
+    );
     const matchP1Health = swapped ? health.p2 : health.p1;
     const matchP2Health = swapped ? health.p1 : health.p2;
     if (!p1.pokemon && matchP1Health.length > 0) p1 = {...p1, pokemon: matchP1Health};
