@@ -310,8 +310,8 @@ describe('Random-Effects Logistic MAP rating solver', () => {
         ll: p.ll,
       }))
     );
-    expect(Math.abs(indexed.sigmaTau - resTied.sigmaTau)).toBeLessThan(0.01);
-    expect(Math.abs(indexed.tieKappa - resTied.tieKappa)).toBeLessThan(0.002);
+    expect(Math.abs(indexed.sigmaTau! - resTied.sigmaTau)).toBeLessThan(0.01);
+    expect(Math.abs(indexed.tieKappa! - resTied.tieKappa)).toBeLessThan(0.002);
   });
 
   test('resists pools sabotage / auto-split inflation on polarizing team matchups', () => {
@@ -3090,5 +3090,122 @@ describe('streaks, Top-K reign clocks, and active matchmaker', () => {
     });
     expect(report.versions.get('rby')?.has(1)).toBe(false);
     expect(report.versions.get('rby')?.has(2)).toBe(true);
+  });
+});
+
+describe('3-outcome Davidson series ladder ratings', () => {
+  function seriesLogPosterior(
+    theta: Float64Array,
+    pairs: ratings.PairMatchCounts[],
+    tieNu: number,
+    priorEloStd = 350
+  ): number {
+    const priorSigma = priorEloStd / ratings.ELO_SCALE;
+    const priorPrec = 1 / (priorSigma * priorSigma);
+    let val = 0;
+    for (const t of theta) val -= 0.5 * priorPrec * t * t;
+    for (const p of pairs) {
+      const n = p.ww + p.split + p.ll;
+      if (n === 0) continue;
+      const d = theta[p.i] - theta[p.j];
+      const eHalf = Math.exp(0.5 * d);
+      const eNegHalf = 1 / eHalf;
+      const denom = eHalf + eNegHalf + tieNu;
+      if (p.ww > 0) val += p.ww * Math.log(eHalf / denom);
+      if (p.split > 0) val += p.split * Math.log(tieNu / denom);
+      if (p.ll > 0) val += p.ll * Math.log(eNegHalf / denom);
+    }
+    return val;
+  }
+
+  test('maps byot team mode to series rating model', () => {
+    expect(ratings.ratingModelForTeamMode('byot')).toBe('series');
+    expect(ratings.ratingModelForTeamMode('pools')).toBe('pair');
+    expect(ratings.ratingModelForTeamMode('harvested')).toBe('pair');
+    expect(ratings.ratingModelForTeamMode('random')).toBe('pair');
+  });
+
+  test('verifies series Davidson gradient parity via finite differences', () => {
+    const pairs: ratings.PairMatchCounts[] = [
+      {i: 0, j: 1, ww: 18, wt: 0, split: 4, tl: 0, ll: 6},
+      {i: 0, j: 2, ww: 24, wt: 0, split: 2, tl: 0, ll: 2},
+      {i: 1, j: 2, ww: 12, wt: 0, split: 6, tl: 0, ll: 10},
+    ];
+    const res = ratings.computeLadderRatings(3, pairs, {model: 'series'});
+    expect(res.tieNu).toBeGreaterThan(0);
+    expect(res.sigmaTau).toBe(0);
+    expect(res.tieKappa).toBe(0);
+
+    const eps = 1e-6;
+    for (let k = 0; k < 3; k++) {
+      const plus = new Float64Array(res.theta);
+      const minus = new Float64Array(res.theta);
+      plus[k] += eps;
+      minus[k] -= eps;
+      const grad =
+        (seriesLogPosterior(plus, pairs, res.tieNu) -
+          seriesLogPosterior(minus, pairs, res.tieNu)) / (2 * eps);
+      expect(Math.abs(grad)).toBeLessThan(1e-5);
+    }
+  });
+
+  test('estimates zero tieNu on tie-free series ladders', () => {
+    const pairs: ratings.PairMatchCounts[] = [
+      {i: 0, j: 1, ww: 20, wt: 0, split: 0, tl: 0, ll: 10},
+      {i: 1, j: 2, ww: 15, wt: 0, split: 0, tl: 0, ll: 5},
+    ];
+    const res = ratings.computeLadderRatings(3, pairs, {model: 'series', anchorIndex: 1});
+    expect(res.tieNu).toBe(0);
+    expect(res.elo[1]).toBeCloseTo(1500, 6);
+    expect(res.elo[0]).toBeGreaterThan(1500);
+    expect(res.elo[2]).toBeLessThan(1500);
+  });
+
+  test('keeps unplayed series entrants at 350 SE prior with 50% GXE', () => {
+    const pairs: ratings.PairMatchCounts[] = [
+      {i: 0, j: 1, ww: 15, wt: 0, split: 2, tl: 0, ll: 5},
+    ];
+    const res = ratings.computeLadderRatings(3, pairs, {model: 'series', anchorIndex: 1});
+    expect(res.elo[1]).toBeCloseTo(1500, 6);
+    expect(res.eloStd[2]).toBeCloseTo(350, 5);
+    expect(res.gxe[2]).toBeCloseTo(50, 6);
+  });
+
+  test('computes symmetric series expected scores with tieNu-shrunk variance', () => {
+    expect(ratings.expectedMatchScore(0, 0, 0, 'series', 0)).toBeCloseTo(0.5, 10);
+    expect(ratings.expectedMatchScore(0, 0, 0, 'series', 0.4)).toBeCloseTo(0.5, 10);
+    expect(
+      ratings.expectedMatchScore(1.2, 0, 0, 'series', 0.4) +
+        ratings.expectedMatchScore(-1.2, 0, 0, 'series', 0.4)
+    ).toBeCloseTo(1, 10);
+    expect(ratings.matchScoreVariance(0, 0, 0, 'series', 0)).toBeCloseTo(0.25, 10);
+    expect(ratings.matchScoreVariance(0, 0, 0, 'series', 0.4)).toBeLessThan(0.25);
+    expect(ratings.matchScoreVariance(0, 0, 0, 'series', 0.4)).toBeGreaterThan(0);
+  });
+
+  test('projects series precision rollouts with Davidson Fisher information', () => {
+    const now = 1_760_000_000;
+    const report = ratings.projectArenaPrecisionReport({
+      ladders: [{
+        id: 'vgc-bo3',
+        status: 'active',
+        ratingModel: 'series',
+        tieNu: 0.1,
+        minAgents: 2,
+        lastMatchNumber: 10,
+        secondsPerMatch: 300,
+        agents: [
+          {versionId: 1, agentId: 1, elo: 1500, se: 45, matches: 10, isAnchor: true},
+          {versionId: 2, agentId: 2, elo: 1540, se: 55, matches: 8, isAnchor: false},
+        ],
+        pairMatches: [{i: 0, j: 1, matches: 8}],
+      }],
+      globalMatchCount: 10,
+      nowSeconds: now,
+      maxSteps: 60,
+    });
+    const curve = report.versions.get('vgc-bo3')?.get(2);
+    expect(curve).toBeDefined();
+    expect(curve!.targets[0].matchesNeeded).toBeGreaterThan(0);
   });
 });

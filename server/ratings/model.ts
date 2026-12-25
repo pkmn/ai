@@ -8,6 +8,8 @@ import {
   PRIOR_PRECISION,
   PairMatchCounts,
   PairwiseStreakState,
+  RatingModel,
+  RatingModelParams,
   RatingResult,
   StreakState,
   TernaryMatchOutcome,
@@ -22,6 +24,7 @@ import {
 const PRIOR_TEAM_STD = 1.25;
 const MAX_SIGMA_TAU = 3.0;
 const MAX_TIE_KAPPA = 2.5;
+const MAX_TIE_NU = 4.0;
 const SIGMA_TAU_GRID = [0, 0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 2.5, 3.0];
 const GOLDEN_RATIO = (Math.sqrt(5) - 1) / 2;
 
@@ -61,6 +64,7 @@ export interface RatingOptions {
   // Indices defining the reference opponent pool whose played Elo mean centers GXE.
   // Defaults to all played entries (and falls back to all played entries if empty, e.g. archived).
   gxePoolIndices?: readonly number[];
+  model?: RatingModel;
 }
 
 export interface MatchCategoryMoments {
@@ -470,6 +474,63 @@ function estimateParamsAtTheta(
   return {sigmaTau, tieKappa};
 }
 
+function evalSeriesTerm(
+  p: PairMatchCounts,
+  delta: number,
+  tieNu: number,
+  logNu: number
+): {ll: number; g: number; w: number} {
+  const wins = p.ww + p.wt;
+  const ties = p.split;
+  const losses = p.ll + p.tl;
+  const n = wins + ties + losses;
+  const y = 0.5 * (wins - losses);
+  const u = Math.abs(delta);
+  const eh = Math.exp(-0.5 * u);
+  const eu = eh * eh;
+  const D = 1 + eu + tieNu * eh;
+  const pW = Math.exp(0.5 * (delta - u)) / D;
+  const pL = Math.exp(0.5 * (-delta - u)) / D;
+  const mu = 0.5 * (pW - pL);
+  const v = 0.25 * (pW + pL) - mu * mu;
+  const ll = y * delta - n * (0.5 * u + Math.log(D)) + (ties > 0 && tieNu > 0 ? ties * logNu : 0);
+  return {ll, g: y - n * mu, w: n * v};
+}
+
+function optimizeDavidsonNu(pairs: PairMatchCounts[], theta: Float64Array): number {
+  let totalTies = 0;
+  let totalMatches = 0;
+  for (const p of pairs) {
+    totalTies += p.split;
+    totalMatches += p.ww + p.wt + p.split + p.tl + p.ll;
+  }
+  if (totalTies <= 0 || totalMatches <= 0) return 0;
+  if (totalTies >= totalMatches) return MAX_TIE_NU;
+
+  const expectedTiesAt = (nu: number): number => {
+    let sum = 0;
+    for (const p of pairs) {
+      const n = p.ww + p.wt + p.split + p.tl + p.ll;
+      if (n <= 0) continue;
+      const u = Math.abs(theta[p.i] - theta[p.j]);
+      const eh = Math.exp(-0.5 * u);
+      const D = 1 + eh * eh + nu * eh;
+      sum += n * ((nu * eh) / D);
+    }
+    return sum;
+  };
+
+  if (expectedTiesAt(MAX_TIE_NU) <= totalTies) return MAX_TIE_NU;
+  let lo = 0;
+  let hi = MAX_TIE_NU;
+  for (let iter = 0; iter < 48; iter++) {
+    const mid = 0.5 * (lo + hi);
+    if (expectedTiesAt(mid) < totalTies) lo = mid;
+    else hi = mid;
+  }
+  return 0.5 * (lo + hi);
+}
+
 export function computeLadderRatings(
   numAgents: number,
   pairs: PairMatchCounts[],
@@ -479,6 +540,7 @@ export function computeLadderRatings(
     anchorIndex = -1,
     warmStartTheta,
     gxePoolIndices,
+    model = 'pair',
   } = options;
   const anchorElo = 1500;
   const M = numAgents;
@@ -491,8 +553,10 @@ export function computeLadderRatings(
       gxe: new Float64Array(0),
       covariance: new Float64Array(0),
       degree: new Float64Array(0),
+      model,
       sigmaTau: 0,
       tieKappa: 0,
+      tieNu: 0,
     };
   }
 
@@ -520,52 +584,95 @@ export function computeLadderRatings(
 
   let sigmaTau = 0;
   let tieKappa = 0;
-  const cTau = new Float64Array(QUAD_HALF_POINTS);
-  const cHalf = new Float64Array(QUAD_HALF_POINTS);
+  let tieNu = 0;
+  let covariance: Float64Array;
+  let hasPlayed: Uint8Array;
+  let degree: Float64Array;
 
-  if (activePairs.length > 0) {
-    const buf: NewtonScratch = {
-      grad: new Float64Array(M),
-      H: new Float64Array(M * M),
-      L: new Float64Array(M * M),
-      step: new Float64Array(M),
-      scratch: new Float64Array(M),
-      cand: new Float64Array(M),
-    };
-    if (totalHalf > 0) {
-      tieKappa = Math.min(
-        2.0,
-        Math.max(1e-4, totalHalf / Math.max(1, 2 * (totalSweeps + totalSplits)))
-      );
-    }
-    const pass1 = optimizeSigmaTauProfile(M, activePairs, theta, tieKappa, cTau, cHalf, buf);
-    sigmaTau = pass1.sigmaTau;
-    theta.set(pass1.theta);
-
-    if (totalHalf > 0) {
-      for (let cycle = 0; cycle < 2; cycle++) {
-        const loops = fillQuadratureNodes(sigmaTau, cTau, cHalf);
-        const nextKappa = optimizeTieKappa(activePairs, theta, loops, cTau, cHalf);
-        const changed = Math.abs(nextKappa - tieKappa) > 1e-4 * Math.max(1, tieKappa);
-        tieKappa = nextKappa;
+  if (model === 'series') {
+    if (activePairs.length > 0 && totalSplits > 0) {
+      const buf: NewtonScratch = {
+        grad: new Float64Array(M),
+        H: new Float64Array(M * M),
+        L: new Float64Array(M * M),
+        step: new Float64Array(M),
+        scratch: new Float64Array(M),
+        cand: new Float64Array(M),
+      };
+      tieNu = optimizeDavidsonNu(activePairs, theta);
+      for (let cycle = 0; cycle < 4; cycle++) {
+        const logNu = tieNu > 0 ? Math.log(tieNu) : -Infinity;
+        runPairwiseNewton({
+          count: M,
+          priorPrecision: PRIOR_PRECISION,
+          theta,
+          pairs: activePairs,
+          evalTerm: (p, delta) => evalSeriesTerm(p, delta, tieNu, logNu),
+          tol: 1e-10,
+          buf,
+        });
+        const nextNu = optimizeDavidsonNu(activePairs, theta);
+        const changed = Math.abs(nextNu - tieNu) > 1e-5 * Math.max(1, tieNu);
+        tieNu = nextNu;
         if (!changed) break;
-        const pass2 = optimizeSigmaTauProfile(M, activePairs, theta, tieKappa, cTau, cHalf, buf);
-        sigmaTau = pass2.sigmaTau;
-        theta.set(pass2.theta);
       }
     }
-  }
+    const finalLogNu = tieNu > 0 ? Math.log(tieNu) : -Infinity;
+    ({covariance, hasPlayed, degree} = solvePairwiseLaplace({
+      count: M,
+      priorPrecision: PRIOR_PRECISION,
+      theta,
+      pairs: activePairs,
+      evalTerm: (p, delta) => evalSeriesTerm(p, delta, tieNu, finalLogNu),
+    }));
+  } else {
+    const cTau = new Float64Array(QUAD_HALF_POINTS);
+    const cHalf = new Float64Array(QUAD_HALF_POINTS);
 
-  const finalLoops = fillQuadratureNodes(sigmaTau, cTau, cHalf);
-  const finalLogKappa = tieKappa > 0 ? Math.log(tieKappa) : -Infinity;
-  const {covariance, hasPlayed, degree} = solvePairwiseLaplace({
-    count: M,
-    priorPrecision: PRIOR_PRECISION,
-    theta,
-    pairs: activePairs,
-    evalTerm: (p, delta) =>
-      evalPairTerm(p, delta, finalLoops, cTau, cHalf, tieKappa, finalLogKappa),
-  });
+    if (activePairs.length > 0) {
+      const buf: NewtonScratch = {
+        grad: new Float64Array(M),
+        H: new Float64Array(M * M),
+        L: new Float64Array(M * M),
+        step: new Float64Array(M),
+        scratch: new Float64Array(M),
+        cand: new Float64Array(M),
+      };
+      if (totalHalf > 0) {
+        tieKappa = Math.min(
+          2.0,
+          Math.max(1e-4, totalHalf / Math.max(1, 2 * (totalSweeps + totalSplits)))
+        );
+      }
+      const pass1 = optimizeSigmaTauProfile(M, activePairs, theta, tieKappa, cTau, cHalf, buf);
+      sigmaTau = pass1.sigmaTau;
+      theta.set(pass1.theta);
+
+      if (totalHalf > 0) {
+        for (let cycle = 0; cycle < 2; cycle++) {
+          const loops = fillQuadratureNodes(sigmaTau, cTau, cHalf);
+          const nextKappa = optimizeTieKappa(activePairs, theta, loops, cTau, cHalf);
+          const changed = Math.abs(nextKappa - tieKappa) > 1e-4 * Math.max(1, tieKappa);
+          tieKappa = nextKappa;
+          if (!changed) break;
+          const pass2 = optimizeSigmaTauProfile(M, activePairs, theta, tieKappa, cTau, cHalf, buf);
+          sigmaTau = pass2.sigmaTau;
+          theta.set(pass2.theta);
+        }
+      }
+    }
+
+    const finalLoops = fillQuadratureNodes(sigmaTau, cTau, cHalf);
+    const finalLogKappa = tieKappa > 0 ? Math.log(tieKappa) : -Infinity;
+    ({covariance, hasPlayed, degree} = solvePairwiseLaplace({
+      count: M,
+      priorPrecision: PRIOR_PRECISION,
+      theta,
+      pairs: activePairs,
+      evalTerm: (p, delta) =>
+        evalPairTerm(p, delta, finalLoops, cTau, cHalf, tieKappa, finalLogKappa),
+    }));
+  }
   const anchorOffset = anchorIndex >= 0 && anchorIndex < M ? theta[anchorIndex] : 0;
 
   const elo = new Float64Array(M);
@@ -613,7 +720,7 @@ export function computeLadderRatings(
     gxe[i] = 100 / (1 + Math.pow(10, -(elo[i] - gxeMeanElo) / denom));
   }
 
-  return {theta, elo, eloStd, ci95, gxe, covariance, degree, sigmaTau, tieKappa};
+  return {theta, elo, eloStd, ci95, gxe, covariance, degree, model, sigmaTau, tieKappa, tieNu};
 }
 
 export function matchCategoryMoments(
@@ -717,13 +824,40 @@ export function matchCategoryMoments(
   };
 }
 
-export function expectedMatchScore(delta: number, sigmaTau = 0, tieKappa = 0): number {
+function seriesMoments(delta: number, tieNu = 0): {expectedScore: number; variance: number} {
+  const u = Math.abs(delta);
+  const eh = Math.exp(-0.5 * u);
+  const D = 1 + eh * eh + tieNu * eh;
+  const pW = Math.exp(0.5 * (delta - u)) / D;
+  const pL = Math.exp(0.5 * (-delta - u)) / D;
+  const mu = 0.5 * (pW - pL);
+  return {
+    expectedScore: 0.5 + mu,
+    variance: 0.25 * (pW + pL) - mu * mu,
+  };
+}
+
+export function expectedMatchScore(
+  delta: number,
+  sigmaTau = 0,
+  tieKappa = 0,
+  model: RatingModel = 'pair',
+  tieNu = 0
+): number {
+  if (model === 'series') return seriesMoments(delta, tieNu).expectedScore;
   const m = matchCategoryMoments(delta, sigmaTau, tieKappa);
   return 0.5 + 0.5 * (m.pWW - m.pLL) + 0.25 * (m.pWT - m.pTL);
 }
 
 // Expected Fisher information per match `E[-d^2 log P / d delta^2] = sum_c P_c * g_c^2`.
-export function matchScoreVariance(delta: number, sigmaTau = 0, tieKappa = 0): number {
+export function matchScoreVariance(
+  delta: number,
+  sigmaTau = 0,
+  tieKappa = 0,
+  model: RatingModel = 'pair',
+  tieNu = 0
+): number {
+  if (model === 'series') return seriesMoments(delta, tieNu).variance;
   const m = matchCategoryMoments(delta, sigmaTau, tieKappa);
   return (
     m.pWW * m.gWW * m.gWW +
@@ -1118,13 +1252,16 @@ export interface IndexedPairAggregate {
 
 export function solveIndexedRatings(
   entries: ReadonlyArray<{versionId: number; isAnchor: boolean; elo: number}>,
-  pairs: readonly IndexedPairAggregate[]
+  pairs: readonly IndexedPairAggregate[],
+  options?: {model?: RatingModel}
 ): {
   indexByVer: Map<number, number>;
   theta: Float64Array;
   covariance: Float64Array;
+  model: RatingModel;
   sigmaTau: number;
   tieKappa: number;
+  tieNu: number;
 } {
   const indexByVer = new Map<number, number>();
   let anchorIdx = -1;
@@ -1151,13 +1288,16 @@ export function solveIndexedRatings(
   const solved = computeLadderRatings(entries.length, indexedPairs, {
     anchorIndex: anchorIdx,
     warmStartTheta: warm,
+    model: options?.model,
   });
   return {
     indexByVer,
     theta: solved.theta,
     covariance: solved.covariance,
+    model: solved.model,
     sigmaTau: solved.sigmaTau,
     tieKappa: solved.tieKappa,
+    tieNu: solved.tieNu,
   };
 }
 
@@ -1190,14 +1330,22 @@ function indexEntriesAndPairs(
   return {theta, indexedPairs};
 }
 
-// Fast fixed-theta MAP estimation of `(sigmaTau, tieKappa)` from DB-stored ratings + pair counts.
+// Fast fixed-theta MAP estimation of rating nuisance parameters from DB-stored ratings + pairs.
 export function estimateIndexedParams(
   entries: ReadonlyArray<{versionId: number; elo: number}>,
-  pairs: readonly IndexedPairAggregate[]
-): {sigmaTau: number; tieKappa: number} {
-  if (entries.length === 0 || pairs.length === 0) return {sigmaTau: 0, tieKappa: 0};
+  pairs: readonly IndexedPairAggregate[],
+  options?: {model?: RatingModel}
+): RatingModelParams & {model: RatingModel; tieNu: number} {
+  const model = options?.model ?? 'pair';
+  if (entries.length === 0 || pairs.length === 0) {
+    return {model, sigmaTau: 0, tieKappa: 0, tieNu: 0};
+  }
   const {theta, indexedPairs} = indexEntriesAndPairs(entries, pairs);
-  return estimateParamsAtTheta(indexedPairs, theta);
+  if (model === 'series') {
+    return {model, sigmaTau: 0, tieKappa: 0, tieNu: optimizeDavidsonNu(indexedPairs, theta)};
+  }
+  const {sigmaTau, tieKappa} = estimateParamsAtTheta(indexedPairs, theta);
+  return {model, sigmaTau, tieKappa, tieNu: 0};
 }
 
 // Fast single-inversion Laplace covariance & Fisher degree at DB-stored MAP ratings (`theta`),
@@ -1205,19 +1353,44 @@ export function estimateIndexedParams(
 export function computeIndexedCovariance(
   entries: ReadonlyArray<{versionId: number; elo: number}>,
   pairs: readonly IndexedPairAggregate[],
-  params?: {sigmaTau: number; tieKappa: number}
-): {covariance: Float64Array; degree: Float64Array; sigmaTau: number; tieKappa: number} {
+  params?: RatingModelParams
+): {
+  covariance: Float64Array;
+  degree: Float64Array;
+  model: RatingModel;
+  sigmaTau: number;
+  tieKappa: number;
+  tieNu: number;
+} {
+  const model = params?.model ?? 'pair';
   const M = entries.length;
   if (M === 0) {
     return {
       covariance: new Float64Array(0),
       degree: new Float64Array(0),
+      model,
       sigmaTau: 0,
       tieKappa: 0,
+      tieNu: 0,
     };
   }
   const {theta, indexedPairs} = indexEntriesAndPairs(entries, pairs);
-  const {sigmaTau, tieKappa} = params ?? estimateParamsAtTheta(indexedPairs, theta);
+  if (model === 'series') {
+    const tieNu = params?.tieNu ?? optimizeDavidsonNu(indexedPairs, theta);
+    const logNu = tieNu > 0 ? Math.log(tieNu) : -Infinity;
+    const {covariance, degree} = assembleLaplaceCovariance(
+      M,
+      PRIOR_PRECISION,
+      theta,
+      indexedPairs,
+      (p, delta) => evalSeriesTerm(p, delta, tieNu, logNu)
+    );
+    return {covariance, degree, model, sigmaTau: 0, tieKappa: 0, tieNu};
+  }
+  const resolved = params?.sigmaTau !== undefined && params.tieKappa !== undefined
+    ? {sigmaTau: params.sigmaTau, tieKappa: params.tieKappa}
+    : estimateParamsAtTheta(indexedPairs, theta);
+  const {sigmaTau, tieKappa} = resolved;
   const cTau = new Float64Array(QUAD_HALF_POINTS);
   const cHalf = new Float64Array(QUAD_HALF_POINTS);
   const loops = fillQuadratureNodes(sigmaTau, cTau, cHalf);
@@ -1229,7 +1402,7 @@ export function computeIndexedCovariance(
     indexedPairs,
     (p, delta) => evalPairTerm(p, delta, loops, cTau, cHalf, tieKappa, logKappa)
   );
-  return {covariance, degree, sigmaTau, tieKappa};
+  return {covariance, degree, model, sigmaTau, tieKappa, tieNu: 0};
 }
 
 // Baseline per-match Elo precision gain (~1 / 154^2 Elo^-2) used to stabilize small-sample
@@ -1237,6 +1410,7 @@ export function computeIndexedCovariance(
 
 export interface SlotP1Counts {
   matches: number;
+  games?: number;
   score: number;
   wl: number;
   lw: number;
@@ -1292,10 +1466,12 @@ export function exactSlotP1PValue(wl: number, lw: number): number | undefined {
 
 export function computeSlotP1Stats(counts: SlotP1Counts | undefined): SlotP1Stats | undefined {
   if (!counts || counts.matches <= 0) return undefined;
+  const games = counts.games && counts.games > 0 ? counts.games : counts.matches * 2;
   const pValue = exactSlotP1PValue(counts.wl, counts.lw);
   return {
     ...counts,
-    winPercent: (counts.score / (counts.matches * 2)) * 100,
+    games,
+    winPercent: (counts.score / games) * 100,
     ...(pValue !== undefined ? {pValue} : {}),
   };
 }

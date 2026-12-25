@@ -26,6 +26,18 @@ export const RANKED_MAX_SE = 30;
 export type GameOutcome = 'W' | 'L' | 'T';
 export type MatchCategory = 'WW' | 'WT' | 'TW' | 'WL' | 'LW' | 'TT' | 'TL' | 'LT' | 'LL';
 export type TernaryMatchOutcome = 'W' | 'L' | 'T';
+export type RatingModel = 'pair' | 'series';
+
+export interface RatingModelParams {
+  model?: RatingModel;
+  sigmaTau?: number;
+  tieKappa?: number;
+  tieNu?: number;
+}
+
+export function ratingModelForTeamMode(teamMode?: string): RatingModel {
+  return teamMode === 'byot' ? 'series' : 'pair';
+}
 
 export interface PairMatchCounts {
   i: number;
@@ -45,8 +57,10 @@ export interface RatingResult {
   gxe: Float64Array;
   covariance: Float64Array;
   degree: Float64Array;
+  model: RatingModel;
   sigmaTau: number;
   tieKappa: number;
+  tieNu: number;
 }
 
 export interface StreakState {

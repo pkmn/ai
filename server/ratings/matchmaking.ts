@@ -2,6 +2,7 @@ import {
   ELO_SCALE,
   PRIOR_PRECISION,
   RANKED_MAX_SE,
+  RatingModel,
   computeEffectiveEloStd,
 } from './linalg';
 import {matchScoreVariance} from './model';
@@ -15,8 +16,10 @@ export interface LadderMatchState {
   sigma: Float64Array;
   covariance?: Float64Array;
   degree?: Float64Array;
+  ratingModel?: RatingModel;
   sigmaTau?: number;
   tieKappa?: number;
+  tieNu?: number;
   agentMatches: Int32Array;
   pairMatches: Int32Array;
   lastMatchNumber: number;
@@ -203,8 +206,10 @@ function scoreMatchmakingPair(
 ): ScoredPair {
   const M = ladder.theta.length;
   const {theta, sigma, covariance, pairMatches} = ladder;
+  const model = ladder.ratingModel ?? 'pair';
   const sigmaTau = ladder.sigmaTau ?? 0;
   const tieKappa = ladder.tieKappa ?? 0;
+  const tieNu = ladder.tieNu ?? 0;
   const diff = theta[i] - theta[j];
   const varDiff = covariance
     ? Math.max(
@@ -212,7 +217,7 @@ function scoreMatchmakingPair(
       covariance[i * M + i] + covariance[j * M + j] - 2 * covariance[i * M + j]
     )
     : sigma[i] * sigma[i] + sigma[j] * sigma[j];
-  const variance = matchScoreVariance(diff, sigmaTau, tieKappa);
+  const variance = matchScoreVariance(diff, sigmaTau, tieKappa, model, tieNu);
   const info = 0.5 * Math.log(1 + variance * varDiff);
   const focus = Math.sqrt(topWeight[i] * topWeight[j]);
   const mij = pairMatches[i * M + j];
@@ -678,13 +683,15 @@ function initialFisherDegree(l: LadderMatchState): Float64Array {
   if (l.degree) return new Float64Array(l.degree);
   const M = l.theta.length;
   const deg = new Float64Array(M);
+  const model = l.ratingModel ?? 'pair';
   const sigmaTau = l.sigmaTau ?? 0;
   const tieKappa = l.tieKappa ?? 0;
+  const tieNu = l.tieNu ?? 0;
   for (let i = 0; i < M; i++) {
     for (let j = i + 1; j < M; j++) {
       const n = l.pairMatches[i * M + j];
       if (n <= 0) continue;
-      const w = n * matchScoreVariance(l.theta[i] - l.theta[j], sigmaTau, tieKappa);
+      const w = n * matchScoreVariance(l.theta[i] - l.theta[j], sigmaTau, tieKappa, model, tieNu);
       deg[i] += w;
       deg[j] += w;
     }

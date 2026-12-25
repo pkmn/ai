@@ -2,6 +2,7 @@ import {
   ELO_SCALE,
   PRIOR_ELO_STD,
   RANKED_MAX_SE,
+  RatingModel,
   computeEffectiveEloStd,
 } from './linalg';
 import {
@@ -76,8 +77,10 @@ export interface PrecisionRolloutLadder {
   minAgents: number;
   lastMatchNumber: number;
   secondsPerMatch?: number;
+  ratingModel?: RatingModel;
   sigmaTau?: number;
   tieKappa?: number;
+  tieNu?: number;
   unplayable?: boolean;
   agents: readonly PrecisionRolloutAgent[];
   pairMatches: ReadonlyArray<{i: number; j: number; matches: number}>;
@@ -380,16 +383,18 @@ export function expectedMatchScoreVariance(
   varDiff: number,
   sigmaTau = 0,
   tieKappa = 0,
-  vCenter?: number
+  vCenter?: number,
+  model: RatingModel = 'pair',
+  tieNu = 0
 ): number {
-  const v0 = vCenter ?? matchScoreVariance(delta, sigmaTau, tieKappa);
+  const v0 = vCenter ?? matchScoreVariance(delta, sigmaTau, tieKappa, model, tieNu);
   if (varDiff <= 1e-3) return v0;
   const sd = Math.sqrt(varDiff) * SQRT3;
   return (
     (2 / 3) * v0 +
     (1 / 6) * (
-      matchScoreVariance(delta - sd, sigmaTau, tieKappa) +
-      matchScoreVariance(delta + sd, sigmaTau, tieKappa)
+      matchScoreVariance(delta - sd, sigmaTau, tieKappa, model, tieNu) +
+      matchScoreVariance(delta + sd, sigmaTau, tieKappa, model, tieNu)
     )
   );
 }
@@ -399,8 +404,10 @@ interface SimRolloutLadder {
   tracked: boolean;
   k: number;
   activeIndices: number[];
+  ratingModel: RatingModel;
   sigmaTau: number;
   tieKappa: number;
+  tieNu: number;
   theta: Float64Array;
   sigma: Float64Array;
   varArr: Float64Array;
@@ -648,8 +655,10 @@ export function projectArenaPrecisionReport(
       continue;
     }
 
+    const ratingModel: RatingModel = ladder.ratingModel ?? 'pair';
     const sigmaTau = ladder.sigmaTau ?? 0;
     const tieKappa = ladder.tieKappa ?? 0;
+    const tieNu = ladder.tieNu ?? 0;
     const theta = new Float64Array(k);
     const sigma = new Float64Array(k);
     const varArr = new Float64Array(k);
@@ -718,7 +727,7 @@ export function projectArenaPrecisionReport(
     const vMat = new Float64Array(k * k);
     for (let i = 0; i < k; i++) {
       for (let j = i + 1; j < k; j++) {
-        const v = matchScoreVariance(theta[i] - theta[j], sigmaTau, tieKappa);
+        const v = matchScoreVariance(theta[i] - theta[j], sigmaTau, tieKappa, ratingModel, tieNu);
         vMat[i * k + j] = v;
         vMat[j * k + i] = v;
       }
@@ -766,8 +775,10 @@ export function projectArenaPrecisionReport(
       tracked: isTarget,
       k,
       activeIndices,
+      ratingModel,
       sigmaTau,
       tieKappa,
+      tieNu,
       theta,
       sigma,
       varArr,
@@ -886,7 +897,9 @@ export function projectArenaPrecisionReport(
       varDiff,
       chosen.sigmaTau,
       chosen.tieKappa,
-      v0
+      v0,
+      chosen.ratingModel,
+      chosen.tieNu
     );
 
     if (chosen.cov && chosen.unpinnedCov && chosen.degree && chosen.hasPlayed) {

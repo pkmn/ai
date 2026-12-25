@@ -3,6 +3,7 @@ export {
   GXE_C,
   GXE_PRIOR_ELO_STD,
   RANKED_MAX_SE,
+  ratingModelForTeamMode,
   solveSPDLinearSystem,
 } from './ratings/linalg';
 export type {
@@ -10,6 +11,8 @@ export type {
   MatchCategory,
   PairMatchCounts,
   PairwiseStreakState,
+  RatingModel,
+  RatingModelParams,
   RatingResult,
   StreakState,
   TernaryMatchOutcome,
