@@ -10591,7 +10591,7 @@ describe('dynamic rating badges (/projects/:slug/badge.{svg,png})', () => {
 });
 
 describe('Bo3 byot ladder rendering', () => {
-  test('renders Bo3 live Game 3 with stacked prior game summaries without seat swap', async () => {
+  const renderBo3LiveHtml = async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-render-bo3-live-'));
     const tmpPublic = path.join(tmpDir, 'public');
     fs.mkdirSync(tmpPublic, {recursive: true});
@@ -10659,15 +10659,7 @@ describe('Bo3 byot ladder rendering', () => {
             },
           },
         });
-        const html = await h.getText('/arena/battles/');
-        expect(html).toContain('Game 3 / 3');
-        expect(html).toContain('id="live-g1"');
-        expect(html).toContain('id="live-g2"');
-        // Fixed P1/P2 seats (no Game 2 swap): slot-p1 remains Foul Play, slot-p2 Jaxcalibur.
-        const p1Start = html.indexOf('id="slot-p1"');
-        const p2Start = html.indexOf('id="slot-p2"');
-        expect(html.slice(p1Start, p2Start)).toContain('Foul Play');
-        expect(html.slice(p2Start, p2Start + 400)).toContain('Jaxcalibur');
+        return await h.getText('/arena/battles/');
       } finally {
         await h.close();
       }
@@ -10675,50 +10667,69 @@ describe('Bo3 byot ladder rendering', () => {
       db.close();
       fs.rmSync(tmpDir, {recursive: true, force: true});
     }
+  };
+
+  const sampleBo3HistoryMatch = (): arena.BattleHistoryEntry => ({
+    id: 'vgc-bo3-hist-1',
+    ladderId: 'gen9championsvgc2026regmdbo3',
+    slot: 'vgc',
+    ladderName: 'VGC',
+    ladderHref: '/arena/ladders/vgc/',
+    ladderStatus: 'settling',
+    format: 'gen9championsvgc2026regmdbo3',
+    teamMode: 'byot',
+    bestOf: 3,
+    seed: '1,2,3,4',
+    outcome: 'W',
+    category: 'WLW',
+    completedAt: NOW,
+    p1: {slug: 'alpha', name: 'Alpha', version: '1.0', initMillis: 800, meanTurnMillis: 240,
+      peakRam: 800},
+    p2: {slug: 'beta', name: 'Beta', version: '1.0', initMillis: 700, meanTurnMillis: 290,
+      peakRam: 900},
+    games: [
+      {
+        gameNumber: 1, seed: '1,2,3,4', outcome: 'W', turns: 8, endReason: 'win',
+        logHref: '/arena/ladders/gen9championsvgc2026regmdbo3/vgc-bo3-hist-1a.log.json',
+        p1: {bankSeconds: 140, peakRam: 800, initMillis: 800, meanTurnMillis: 240},
+        p2: {bankSeconds: 130, peakRam: 900, initMillis: 700, meanTurnMillis: 290},
+      },
+      {
+        gameNumber: 2, seed: '5,6,7,8', outcome: 'L', turns: 10, endReason: 'win',
+        logHref: '/arena/ladders/gen9championsvgc2026regmdbo3/vgc-bo3-hist-1b.log.json',
+        p1: {bankSeconds: 135, peakRam: 800, initMillis: 0, meanTurnMillis: 250},
+        p2: {bankSeconds: 132, peakRam: 900, initMillis: 0, meanTurnMillis: 280},
+      },
+      {
+        gameNumber: 3, seed: '9,10,11,12', outcome: 'W', turns: 7, endReason: 'win',
+        logHref: '/arena/ladders/gen9championsvgc2026regmdbo3/vgc-bo3-hist-1c.log.json',
+        p1: {bankSeconds: 138, peakRam: 800, initMillis: 0, meanTurnMillis: 230},
+        p2: {bankSeconds: 128, peakRam: 900, initMillis: 0, meanTurnMillis: 300},
+      },
+    ],
   });
 
-  test('renders 3-game Bo3 history detail with bo3-grid plus fixed-seat replay attributes', () => {
-    const bo3Match: arena.BattleHistoryEntry = {
-      id: 'vgc-bo3-hist-1',
-      ladderId: 'gen9championsvgc2026regmdbo3',
-      slot: 'vgc',
-      ladderName: 'VGC',
-      ladderHref: '/arena/ladders/vgc/',
-      ladderStatus: 'settling',
-      format: 'gen9championsvgc2026regmdbo3',
-      teamMode: 'byot',
-      bestOf: 3,
-      seed: '1,2,3,4',
-      outcome: 'W',
-      category: 'WLW',
-      completedAt: NOW,
-      p1: {slug: 'alpha', name: 'Alpha', version: '1.0', initMillis: 800, meanTurnMillis: 240,
-        peakRam: 800},
-      p2: {slug: 'beta', name: 'Beta', version: '1.0', initMillis: 700, meanTurnMillis: 290,
-        peakRam: 900},
-      games: [
-        {
-          gameNumber: 1, seed: '1,2,3,4', outcome: 'W', turns: 8, endReason: 'win',
-          logHref: '/arena/ladders/gen9championsvgc2026regmdbo3/vgc-bo3-hist-1a.log.json',
-          p1: {bankSeconds: 140, peakRam: 800, initMillis: 800, meanTurnMillis: 240},
-          p2: {bankSeconds: 130, peakRam: 900, initMillis: 700, meanTurnMillis: 290},
-        },
-        {
-          gameNumber: 2, seed: '5,6,7,8', outcome: 'L', turns: 10, endReason: 'win',
-          logHref: '/arena/ladders/gen9championsvgc2026regmdbo3/vgc-bo3-hist-1b.log.json',
-          p1: {bankSeconds: 135, peakRam: 800, initMillis: 0, meanTurnMillis: 250},
-          p2: {bankSeconds: 132, peakRam: 900, initMillis: 0, meanTurnMillis: 280},
-        },
-        {
-          gameNumber: 3, seed: '9,10,11,12', outcome: 'W', turns: 7, endReason: 'win',
-          logHref: '/arena/ladders/gen9championsvgc2026regmdbo3/vgc-bo3-hist-1c.log.json',
-          p1: {bankSeconds: 138, peakRam: 800, initMillis: 0, meanTurnMillis: 230},
-          p2: {bankSeconds: 128, peakRam: 900, initMillis: 0, meanTurnMillis: 300},
-        },
-      ],
-    };
+  test('renders Bo3 live Game 3 stacked prior game summaries', async () => {
+    const html = await renderBo3LiveHtml();
+    expect(html).toContain('Game 3 / 3');
+    expect(html).toContain('id="live-g1"');
+    expect(html).toContain('id="live-g2"');
+  });
 
-    const html = render.battleInlineDetailHtml(bo3Match);
+  test('keeps fixed P1/P2 seats on Bo3 live Game 3', async () => {
+    const html = await renderBo3LiveHtml();
+    const p1Start = html.indexOf('id="slot-p1"');
+    const p2Start = html.indexOf('id="slot-p2"');
+    const p2Timers = html.indexOf('class="slot-timers"', p2Start);
+    expect(p1Start).toBeGreaterThan(-1);
+    expect(p2Start).toBeGreaterThan(p1Start);
+    expect(p2Timers).toBeGreaterThan(p2Start);
+    expect(html.slice(p1Start, p2Start)).toContain('Foul Play');
+    expect(html.slice(p2Start, p2Timers)).toContain('Jaxcalibur');
+  });
+
+  test('renders 3-game Bo3 history detail with bo3-grid replay attributes', () => {
+    const html = render.battleInlineDetailHtml(sampleBo3HistoryMatch());
     expect(html).toContain('battle-detail-grid bo3-grid');
     expect(html).toContain('data-total-games="3"');
     expect(html).toContain('data-same-seats="1"');
@@ -10726,9 +10737,14 @@ describe('Bo3 byot ladder rendering', () => {
     expect(html).toContain('data-g2-log="');
     expect(html).toContain('data-g3-log="');
     expect(html).toContain('<span>Game 3</span>');
-    // Game 2 keeps Alpha in P1 (no seat swap).
+  });
+
+  test('keeps fixed P1/P2 seats in Bo3 history Game 2 detail', () => {
+    const html = render.battleInlineDetailHtml(sampleBo3HistoryMatch());
     const g2Start = html.indexOf('<span>Game 2</span>');
     const g3Start = html.indexOf('<span>Game 3</span>');
+    expect(g2Start).toBeGreaterThan(-1);
+    expect(g3Start).toBeGreaterThan(g2Start);
     expect(html.slice(g2Start, g3Start)).toContain('<span>P1 Alpha</span>');
     expect(html.slice(g2Start, g3Start)).toContain('<span>P2 <strong>Beta</strong></span>');
   });

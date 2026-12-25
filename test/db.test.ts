@@ -4536,3 +4536,132 @@ describe('ps_ladders', () => {
     }
   });
 });
+
+describe('byot Bo3 match persistence', () => {
+  const NOW = 1_760_000_000;
+  const LID = 'vgc-bo3-test';
+  const side = (initMillis: number) => ({
+    peakRam: 256, bankSeconds: 120, initMillis, teamPreviewMillis: 300, meanTurnMillis: 150,
+  });
+
+  let db: database.Database;
+  let alphaId: number;
+  let vAId: number;
+  let vBId: number;
+
+  const recordSampleMatches = () => {
+    db.recordCompletedMatch({
+      match: {
+        id: 'vgc-bo3-1',
+        ladderId: LID,
+        p1VersionId: vAId,
+        p2VersionId: vBId,
+        seed: '1,2,3,4',
+        outcome: 'W',
+        category: 'WLW',
+        games: [
+          {gameNumber: 1, seed: '1,2,3,4', outcome: 'W', turns: 8, endReason: 'win',
+            p1: side(1200), p2: side(900)},
+          {gameNumber: 2, seed: '5,6,7,8', outcome: 'L', turns: 9, endReason: 'win',
+            p1: side(0), p2: side(0)},
+          {gameNumber: 3, seed: '9,10,11,12', outcome: 'W', turns: 7, endReason: 'win',
+            p1: side(0), p2: side(0)},
+        ],
+        completedAt: NOW + 100,
+      },
+    });
+    db.recordCompletedMatch({
+      match: {
+        id: 'vgc-bo3-2',
+        ladderId: LID,
+        p1VersionId: vAId,
+        p2VersionId: vBId,
+        seed: '2,2,2,2',
+        outcome: 'L',
+        category: 'LL',
+        games: [
+          {gameNumber: 1, seed: '2,2,2,2', outcome: 'L', turns: 6, endReason: 'win',
+            p1: side(1000), p2: side(800)},
+          {gameNumber: 2, seed: '3,3,3,3', outcome: 'L', turns: 7, endReason: 'win',
+            p1: side(0), p2: side(0)},
+        ],
+        completedAt: NOW + 200,
+      },
+    });
+  };
+
+  beforeEach(() => {
+    db = new database.Database(':memory:', {now: NOW});
+    db.syncLaddersFromYaml(`
+- name: VGC
+  format: gen9championsvgc2026regmdbo3
+  id: ${LID}
+  team: byot
+  status: active
+`, NOW);
+    db.syncProjectsFromYaml(`
+- name: Alpha
+  active: 2026
+  arena: {qualified: true, owners: {a: a.1}}
+- name: Beta
+  active: 2026
+  arena: {qualified: true, owners: {b: b.2}}
+`, undefined, NOW);
+    const a = db.getAgentBySlug('alpha')!;
+    const b = db.getAgentBySlug('beta')!;
+    alphaId = a.id;
+    db.setAgentLadders('alpha', ['vgc'], NOW);
+    db.setAgentLadders('beta', ['vgc'], NOW);
+    const vA = db.createSubmission({
+      agentId: a.id, version: '1.0', package: 'bundle',
+      url: 'https://example.com/a.tar.zst', sha256: 'a'.repeat(64),
+      ladderIds: [LID], now: NOW,
+    });
+    const vB = db.createSubmission({
+      agentId: b.id, version: '1.0', package: 'bundle',
+      url: 'https://example.com/b.tar.zst', sha256: 'b'.repeat(64),
+      ladderIds: [LID], now: NOW,
+    });
+    db.applySubmissionStatus({versionId: vA.id, smokeStatus: 'passed', now: NOW + 5});
+    db.applySubmissionStatus({versionId: vB.id, smokeStatus: 'passed', now: NOW + 5});
+    db.setLadderAnchor(LID, 'beta', '1.0', NOW + 10);
+    vAId = vA.id;
+    vBId = vB.id;
+  });
+
+  afterEach(() => {
+    db.close();
+  });
+
+  test('persists 3-game Bo3 match rows using Game 1 initMillis', () => {
+    recordSampleMatches();
+    const saved = db.getMatch('vgc-bo3-1')!;
+    expect(saved.bestOf).toBe(3);
+    expect(saved.outcome).toBe('W');
+    expect(saved.category).toBe('WLW');
+    expect(saved.games).toHaveLength(3);
+    expect(saved.p1.initMillis).toBe(1200);
+    expect(saved.p2.initMillis).toBe(900);
+    const profileEntry = db.getAgentLadderProfileEntries(alphaId, LID)[0];
+    expect(profileEntry.meanInitMillis).toBe(1100);
+  });
+
+  test('records 3-outcome series tallies on byot leaderboard entries', () => {
+    recordSampleMatches();
+    const alphaEntry = db.getLeaderboardEntries(LID).find(e => e.versionId === vAId)!;
+    expect(alphaEntry.matches).toBe(2);
+    expect(alphaEntry.ww).toBe(1);
+    expect(alphaEntry.wt).toBe(0);
+    expect(alphaEntry.split).toBe(0);
+    expect(alphaEntry.tl).toBe(0);
+    expect(alphaEntry.ll).toBe(1);
+  });
+
+  test('replays byot Bo3 ladder ratings identically to incremental ingestion', () => {
+    recordSampleMatches();
+    const preReplayElo = db.getLeaderboardEntries(LID).find(e => e.versionId === vAId)!.elo;
+    db.replayLadderRatings(LID);
+    const postReplayElo = db.getLeaderboardEntries(LID).find(e => e.versionId === vAId)!.elo;
+    expect(postReplayElo).toBeCloseTo(preReplayElo, 8);
+  });
+});

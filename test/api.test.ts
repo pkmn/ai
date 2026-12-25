@@ -6199,177 +6199,225 @@ describe('SseChannel', () => {
   });
 });
 
-describe('byot Bo3 ladder privacy and deferred promotion', () => {
+describe('byot Bo3 ladder privacy', () => {
+  const LID = 'gen9championsvgc2026regmdbo3';
   const BYOT_LADDER_YAML = `
 - name: VGC
-  format: gen9championsvgc2026regmdbo3
+  format: ${LID}
   version: '0.11.0'
-  id: gen9championsvgc2026regmdbo3
+  id: ${LID}
   team: byot
   status: active
 `;
+  const G1_SUMMARY: arena.LiveGameSummary = {
+    winnerSlot: 'p1',
+    turns: 8,
+    endReason: 'win',
+    p1: {bankSeconds: 130, initMillis: 812, meanTurnMillis: 247, ram: 777},
+    p2: {bankSeconds: 120, initMillis: 643, meanTurnMillis: 318, ram: 889},
+  };
+  const baseSlot = (slug: string, name: string) => ({
+    slug, name, version: '1.0.0', bankSeconds: 120, lastTurnMillis: 241,
+    meanTurnMillis: 255, ram: 803,
+  });
 
-  test('keeps active byot ladder heartbeats, summaries, and logs private', async () => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-agent-priv-'));
-    const db = new Database(':memory:', {now: 1_760_000_000});
-    try {
-      db.syncLaddersFromYaml(BYOT_LADDER_YAML, 1_760_000_000);
-      syncQualifiedProjects(db, tmpDir, 1_760_000_000);
-      const a1 = db.getAgentBySlug('0-error')!;
-      const a2 = db.getAgentBySlug('foul-play')!;
-      const lid = 'gen9championsvgc2026regmdbo3';
-      const v1 = db.createSubmission({
-        agentId: a1.id, version: '1.0.0', package: 'bundle',
-        url: 'https://github.com/pkmn/zero.tar.zst', sha256: 'a'.repeat(64),
-        ladderIds: [lid], now: 1_760_000_010,
-      });
-      const v2 = db.createSubmission({
-        agentId: a2.id, version: '1.0.0', package: 'bundle',
-        url: 'https://github.com/pkmn/fp.tar.zst', sha256: 'b'.repeat(64),
-        ladderIds: [lid], now: 1_760_000_010,
-      });
-      db.applySubmissionStatus({versionId: v1.id, smokeStatus: 'passed', now: 1_760_000_020});
-      db.applySubmissionStatus({versionId: v2.id, smokeStatus: 'passed', now: 1_760_000_020});
+  let tmpDir: string;
+  let db: Database;
+  let ctrl: arena.Handle;
+  let srv: Awaited<ReturnType<typeof startTestServer>>;
+  let client: arena.Client;
+  let v1Id: number;
+  let v2Id: number;
 
-      const app = polka();
-      const ctrl = arena.register(app, {
-        db,
-        arenaSecret: ARENA_SECRET,
-        publicDir: tmpDir,
-        liveBroadcastDelayMaxMillis: 0,
-        now: () => 1_760_000_500,
-      });
-      const srv = await startTestServer(app);
-      try {
-        const client = new arena.Client({serverUrl: srv.baseUrl, arenaSecret: ARENA_SECRET});
-        const g1Summary: arena.LiveGameSummary = {
-          winnerSlot: 'p1',
-          turns: 8,
-          endReason: 'win',
-          p1: {bankSeconds: 130, initMillis: 812, meanTurnMillis: 247, ram: 777},
-          p2: {bankSeconds: 120, initMillis: 643, meanTurnMillis: 318, ram: 889},
-        };
-        const baseSlot = (slug: string, name: string) => ({
-          slug, name, version: '1.0.0', bankSeconds: 120, lastTurnMillis: 241,
-          meanTurnMillis: 255, ram: 803,
-        });
-        await client.sendHeartbeat({
-          heartbeatSeq: 1,
-          matchId: 'vgc-bo3-priv-1',
-          ladderId: lid,
-          format: lid,
-          game: 2,
-          bestOf: 3,
-          swapped: false,
-          turn: 3,
-          activeSlot: 'p1',
-          turnStartedAt: 1_760_000_495,
-          turnBudgetSeconds: 55,
-          incrementSeconds: 0,
-          summaries: [g1Summary],
-          viewer: {lines: ['|player|p1|0 ERROR|1', '|turn|3']},
-          p1: baseSlot('0-error', '0 ERROR'),
-          p2: baseSlot('foul-play', 'Foul Play'),
-        });
-        const g2Doc = ctrl.getLiveDocument(1_760_000_500);
-        expect(g2Doc.live?.viewer).toBeUndefined();
-        expect(g2Doc.live?.coarseTelemetry).toBe(true);
-        const frozenG1 = g2Doc.live?.summaries?.[0];
-        expect(frozenG1).toBeDefined();
+  const completeBo3Match = async () => {
+    await client.completeMatch({
+      match: {
+        id: 'vgc-bo3-priv-1',
+        ladderId: LID,
+        p1VersionId: v1Id,
+        p2VersionId: v2Id,
+        seed: '1,2,3,4',
+        outcome: 'W',
+        category: 'WLW',
+        games: [
+          {gameNumber: 1, seed: '1,2,3,4', outcome: 'W', turns: 8, endReason: 'win',
+            p1: {peakRam: 800, bankSeconds: 130, meanTurnMillis: 240},
+            p2: {peakRam: 850, bankSeconds: 120, meanTurnMillis: 300}},
+          {gameNumber: 2, seed: '5,6,7,8', outcome: 'L', turns: 9, endReason: 'win',
+            p1: {peakRam: 800, bankSeconds: 125, meanTurnMillis: 250},
+            p2: {peakRam: 850, bankSeconds: 118, meanTurnMillis: 310}},
+          {gameNumber: 3, seed: '9,10,11,12', outcome: 'W', turns: 7, endReason: 'win',
+            p1: {peakRam: 800, bankSeconds: 122, meanTurnMillis: 245},
+            p2: {peakRam: 850, bankSeconds: 115, meanTurnMillis: 305}},
+        ],
+        completedAt: 1_760_000_510,
+      },
+      logs: [
+        JSON.stringify({log: ['|win|0 ERROR']}),
+        JSON.stringify({log: ['|win|Foul Play']}),
+        JSON.stringify({log: ['|win|0 ERROR']}),
+      ],
+    });
+  };
 
-        // Advance to Game 3: Game 1 summary must remain bit-for-bit identical (no resampling).
-        await client.sendHeartbeat({
-          heartbeatSeq: 2,
-          matchId: 'vgc-bo3-priv-1',
-          ladderId: lid,
-          format: lid,
-          game: 3,
-          bestOf: 3,
-          swapped: false,
-          turn: 1,
-          activeSlot: 'p2',
-          turnStartedAt: 1_760_000_500,
-          turnBudgetSeconds: 55,
-          incrementSeconds: 0,
-          summaries: [g1Summary, {...g1Summary, winnerSlot: 'p2', turns: 9}],
-          p1: baseSlot('0-error', '0 ERROR'),
-          p2: baseSlot('foul-play', 'Foul Play'),
-        });
-        const g3Doc = ctrl.getLiveDocument(1_760_000_501);
-        expect(g3Doc.live?.summaries).toHaveLength(2);
-        expect(g3Doc.live?.summaries?.[0]).toEqual(frozenG1);
+  beforeEach(async () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-byot-priv-'));
+    db = new Database(':memory:', {now: 1_760_000_000});
+    db.syncLaddersFromYaml(BYOT_LADDER_YAML, 1_760_000_000);
+    syncQualifiedProjects(db, tmpDir, 1_760_000_000);
+    const a1 = db.getAgentBySlug('0-error')!;
+    const a2 = db.getAgentBySlug('foul-play')!;
+    const v1 = db.createSubmission({
+      agentId: a1.id, version: '1.0.0', package: 'bundle',
+      url: 'https://github.com/pkmn/zero.tar.zst', sha256: 'a'.repeat(64),
+      ladderIds: [LID], now: 1_760_000_010,
+    });
+    const v2 = db.createSubmission({
+      agentId: a2.id, version: '1.0.0', package: 'bundle',
+      url: 'https://github.com/pkmn/fp.tar.zst', sha256: 'b'.repeat(64),
+      ladderIds: [LID], now: 1_760_000_010,
+    });
+    db.applySubmissionStatus({versionId: v1.id, smokeStatus: 'passed', now: 1_760_000_020});
+    db.applySubmissionStatus({versionId: v2.id, smokeStatus: 'passed', now: 1_760_000_020});
+    v1Id = v1.id;
+    v2Id = v2.id;
 
-        // Completing match while active writes a/b/c logs under `.private/` and rejects archive.
-        await client.completeMatch({
-          match: {
-            id: 'vgc-bo3-priv-1',
-            ladderId: lid,
-            p1VersionId: v1.id,
-            p2VersionId: v2.id,
-            seed: '1,2,3,4',
-            outcome: 'W',
-            category: 'WLW',
-            games: [
-              {gameNumber: 1, seed: '1,2,3,4', outcome: 'W', turns: 8, endReason: 'win',
-                p1: {peakRam: 800, bankSeconds: 130, meanTurnMillis: 240},
-                p2: {peakRam: 850, bankSeconds: 120, meanTurnMillis: 300}},
-              {gameNumber: 2, seed: '5,6,7,8', outcome: 'L', turns: 9, endReason: 'win',
-                p1: {peakRam: 800, bankSeconds: 125, meanTurnMillis: 250},
-                p2: {peakRam: 850, bankSeconds: 118, meanTurnMillis: 310}},
-              {gameNumber: 3, seed: '9,10,11,12', outcome: 'W', turns: 7, endReason: 'win',
-                p1: {peakRam: 800, bankSeconds: 122, meanTurnMillis: 245},
-                p2: {peakRam: 850, bankSeconds: 115, meanTurnMillis: 305}},
-            ],
-            completedAt: 1_760_000_510,
-          },
-          logs: [
-            JSON.stringify({log: ['|win|0 ERROR']}),
-            JSON.stringify({log: ['|win|Foul Play']}),
-            JSON.stringify({log: ['|win|0 ERROR']}),
-          ],
-        });
-        const privDir = path.join(tmpDir, 'arena', 'ladders', '.private', lid);
-        expect(fs.existsSync(path.join(privDir, 'vgc-bo3-priv-1a.log.json'))).toBe(true);
-        expect(fs.existsSync(path.join(privDir, 'vgc-bo3-priv-1b.log.json'))).toBe(true);
-        expect(fs.existsSync(path.join(privDir, 'vgc-bo3-priv-1c.log.json'))).toBe(true);
-        expect(ctrl.getLiveDocument(1_760_000_520).recentMatches[0].games[0].logHref)
-          .toBeUndefined();
+    const app = polka();
+    ctrl = arena.register(app, {
+      db,
+      arenaSecret: ARENA_SECRET,
+      publicDir: tmpDir,
+      liveBroadcastDelayMaxMillis: 0,
+      now: () => 1_760_000_500,
+    });
+    srv = await startTestServer(app);
+    client = new arena.Client({serverUrl: srv.baseUrl, arenaSecret: ARENA_SECRET});
+  });
 
-        const bytes = Buffer.from('mock-agent-bo3-archive', 'utf8');
-        const sha = crypto.createHash('sha256').update(bytes).digest('hex');
-        const activePut = await fetch(`${srv.baseUrl}/api/arena/ladders/${lid}/archive`, {
-          method: 'PUT',
-          headers: {authorization: `Bearer ${ARENA_SECRET}`, 'x-content-sha256': sha},
-          body: bytes,
-        });
-        expect(activePut.status).toBe(409);
+  afterEach(async () => {
+    ctrl.close();
+    await srv.close();
+    db.close();
+    fs.rmSync(tmpDir, {recursive: true, force: true});
+  });
 
-        // Transition to settling: logs promote to public, unpublishedPoolsLadders lists it,
-        // archive upload succeeds with no teamsHref.
-        db.setLadderStatus(lid, 'settling', 1_760_000_600);
-        expect((await client.getPlayableLadders()).unpublishedPoolsLadders).toEqual([lid]);
-        const settlingDoc = ctrl.getLiveDocument(1_760_000_610);
-        expect(settlingDoc.recentMatches[0].games.map(g => g.logHref)).toEqual([
-          `/arena/ladders/${lid}/vgc-bo3-priv-1a.log.json`,
-          `/arena/ladders/${lid}/vgc-bo3-priv-1b.log.json`,
-          `/arena/ladders/${lid}/vgc-bo3-priv-1c.log.json`,
-        ]);
-        expect(fs.existsSync(privDir)).toBe(false);
+  test('strips viewer on active byot heartbeat with coarseTelemetry set', async () => {
+    await client.sendHeartbeat({
+      heartbeatSeq: 1,
+      matchId: 'vgc-bo3-priv-1',
+      ladderId: LID,
+      format: LID,
+      game: 2,
+      bestOf: 3,
+      swapped: false,
+      turn: 3,
+      activeSlot: 'p1',
+      turnStartedAt: 1_760_000_495,
+      turnBudgetSeconds: 55,
+      incrementSeconds: 0,
+      summaries: [G1_SUMMARY],
+      viewer: {lines: ['|player|p1|0 ERROR|1', '|turn|3']},
+      p1: baseSlot('0-error', '0 ERROR'),
+      p2: baseSlot('foul-play', 'Foul Play'),
+    });
+    const doc = ctrl.getLiveDocument(1_760_000_500);
+    expect(doc.live?.viewer).toBeUndefined();
+    expect(doc.live?.coarseTelemetry).toBe(true);
+    expect(doc.live?.summaries).toHaveLength(1);
+  });
 
-        const settlingPut = await fetch(`${srv.baseUrl}/api/arena/ladders/${lid}/archive`, {
-          method: 'PUT',
-          headers: {authorization: `Bearer ${ARENA_SECRET}`, 'x-content-sha256': sha},
-          body: bytes,
-        });
-        expect(settlingPut.status).toBe(200);
-        expect((await client.getPlayableLadders()).unpublishedPoolsLadders).toEqual([]);
-      } finally {
-        ctrl.close();
-        await srv.close();
-      }
-    } finally {
-      db.close();
-      fs.rmSync(tmpDir, {recursive: true, force: true});
-    }
+  test('preserves frozen Game 1 jittered summary when advancing to Game 3', async () => {
+    await client.sendHeartbeat({
+      heartbeatSeq: 1,
+      matchId: 'vgc-bo3-priv-1',
+      ladderId: LID,
+      format: LID,
+      game: 2,
+      bestOf: 3,
+      swapped: false,
+      turn: 3,
+      activeSlot: 'p1',
+      turnStartedAt: 1_760_000_495,
+      turnBudgetSeconds: 55,
+      incrementSeconds: 0,
+      summaries: [G1_SUMMARY],
+      p1: baseSlot('0-error', '0 ERROR'),
+      p2: baseSlot('foul-play', 'Foul Play'),
+    });
+    const frozenG1 = ctrl.getLiveDocument(1_760_000_500).live?.summaries?.[0];
+    expect(frozenG1).toBeDefined();
+
+    await client.sendHeartbeat({
+      heartbeatSeq: 2,
+      matchId: 'vgc-bo3-priv-1',
+      ladderId: LID,
+      format: LID,
+      game: 3,
+      bestOf: 3,
+      swapped: false,
+      turn: 1,
+      activeSlot: 'p2',
+      turnStartedAt: 1_760_000_500,
+      turnBudgetSeconds: 55,
+      incrementSeconds: 0,
+      summaries: [G1_SUMMARY, {...G1_SUMMARY, winnerSlot: 'p2', turns: 9}],
+      p1: baseSlot('0-error', '0 ERROR'),
+      p2: baseSlot('foul-play', 'Foul Play'),
+    });
+    const g3Doc = ctrl.getLiveDocument(1_760_000_501);
+    expect(g3Doc.live?.summaries).toHaveLength(2);
+    expect(g3Doc.live?.summaries?.[0]).toEqual(frozenG1);
+  });
+
+  test('writes active 3-game logs under .private omitting logHref', async () => {
+    await completeBo3Match();
+    const privDir = path.join(tmpDir, 'arena', 'ladders', '.private', LID);
+    expect(fs.existsSync(path.join(privDir, 'vgc-bo3-priv-1a.log.json'))).toBe(true);
+    expect(fs.existsSync(path.join(privDir, 'vgc-bo3-priv-1b.log.json'))).toBe(true);
+    expect(fs.existsSync(path.join(privDir, 'vgc-bo3-priv-1c.log.json'))).toBe(true);
+    expect(ctrl.getLiveDocument(1_760_000_520).recentMatches[0].games[0].logHref).toBeUndefined();
+  });
+
+  test('rejects archive upload with 409 while byot ladder is active', async () => {
+    await completeBo3Match();
+    const bytes = Buffer.from('mock-byot-bo3-archive', 'utf8');
+    const sha = crypto.createHash('sha256').update(bytes).digest('hex');
+    const res = await fetch(`${srv.baseUrl}/api/arena/ladders/${LID}/archive`, {
+      method: 'PUT',
+      headers: {authorization: `Bearer ${ARENA_SECRET}`, 'x-content-sha256': sha},
+      body: bytes,
+    });
+    expect(res.status).toBe(409);
+  });
+
+  test('promotes private a/b/c logs when byot ladder enters settling', async () => {
+    await completeBo3Match();
+    const privDir = path.join(tmpDir, 'arena', 'ladders', '.private', LID);
+    db.setLadderStatus(LID, 'settling', 1_760_000_600);
+    expect((await client.getPlayableLadders()).unpublishedPoolsLadders).toEqual([LID]);
+    const settlingDoc = ctrl.getLiveDocument(1_760_000_610);
+    expect(settlingDoc.recentMatches[0].games.map(g => g.logHref)).toEqual([
+      `/arena/ladders/${LID}/vgc-bo3-priv-1a.log.json`,
+      `/arena/ladders/${LID}/vgc-bo3-priv-1b.log.json`,
+      `/arena/ladders/${LID}/vgc-bo3-priv-1c.log.json`,
+    ]);
+    expect(fs.existsSync(privDir)).toBe(false);
+  });
+
+  test('accepts archive upload omitting teamsHref once byot ladder is settling', async () => {
+    await completeBo3Match();
+    db.setLadderStatus(LID, 'settling', 1_760_000_600);
+    const bytes = Buffer.from('mock-byot-bo3-archive', 'utf8');
+    const sha = crypto.createHash('sha256').update(bytes).digest('hex');
+    const res = await fetch(`${srv.baseUrl}/api/arena/ladders/${LID}/archive`, {
+      method: 'PUT',
+      headers: {authorization: `Bearer ${ARENA_SECRET}`, 'x-content-sha256': sha},
+      body: bytes,
+    });
+    expect(res.status).toBe(200);
+    const body = await res.json() as {archiveHref?: string; teamsHref?: string};
+    expect(body.archiveHref).toContain(`${LID}-logs.tar.zst`);
+    expect(body.teamsHref).toBeUndefined();
+    expect((await client.getPlayableLadders()).unpublishedPoolsLadders).toEqual([]);
   });
 });
