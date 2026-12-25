@@ -10061,6 +10061,7 @@ describe('isomorphic UI bundles and battle components', () => {
     }));
     expect(html).toContain('<code class="battle-id-full">gen9championsvgc2026regmd-0000207</code>');
     expect(html).toContain('<tt class="battle-id-short">VGC</tt>');
+    expect(html).not.toContain('title="gen9championsvgc2026regmd-0000207"');
     expect(html).not.toContain('class="agent-ver"');
     expect(html).toContain(
       '<span class="battle-detail-id"><code>gen9championsvgc2026regmd-0000207</code> · </span>'
@@ -10077,6 +10078,7 @@ describe('isomorphic UI bundles and battle components', () => {
     }));
     expect(html).toContain('<code class="battle-id-full">gen9championsvgc2026regmd-0000207</code>');
     expect(html).toContain('<code class="battle-id-short">#207</code>');
+    expect(html).not.toContain('title="gen9championsvgc2026regmd-0000207"');
     expect(html).not.toContain('class="agent-ver"');
   });
 

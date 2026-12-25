@@ -368,7 +368,7 @@ export function renderBattleHistoryRowPair(opts: {
         tabIndex={0}
         aria-expanded={expanded ? 'true' : 'false'}
       >
-        <td title={m.id}>
+        <td>
           <span className='battle-toggle' aria-hidden='true'>{'\u25b8'}</span>
           <code className='battle-id-full'>{m.id}</code>
           <tt className='battle-id-short'>{m.slot.toUpperCase()}</tt>
