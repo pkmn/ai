@@ -96,13 +96,12 @@ function positiveMetric(v: number | null | undefined): number | undefined {
   return v !== null && v !== undefined && Number.isFinite(v) && v > 0 ? v : undefined;
 }
 
-export function mapMatchGameRow(
+function mapMatchGameRow(
   r: Record<string, unknown>,
-  opts?: {includeWinHistory?: boolean; includePokemon?: boolean; roundTelemetry?: boolean}
+  opts?: {includeWinHistory?: boolean; includePokemon?: boolean}
 ): MatchGameRow {
   const includeWinHistory = opts?.includeWinHistory !== false;
   const includePokemon = opts?.includePokemon !== false;
-  const roundTelemetry = opts?.roundTelemetry !== false;
   const readSide = (side: 'p1' | 'p2'): MatchGameSideStats => {
     const teamPreviewMillis = (r[`${side}_team_preview_millis`] as number | null) ?? undefined;
     const rawCpu = positiveMetric(r[`${side}_cpu_cores`] as number | null);
@@ -114,12 +113,8 @@ export function mapMatchGameRow(
       meanTurnMillis: r[`${side}_mean_turn_millis`] as number,
       bankSeconds: r[`${side}_bank_seconds`] as number,
       peakRam: r[`${side}_peak_ram`] as number,
-      ...(rawCpu !== undefined
-        ? {cpuCores: roundTelemetry ? Math.round(rawCpu * 10) / 10 : rawCpu}
-        : {}),
-      ...(rawGpu !== undefined
-        ? {gpuPercent: roundTelemetry ? Math.round(rawGpu * 10) / 10 : rawGpu}
-        : {}),
+      ...(rawCpu !== undefined ? {cpuCores: rawCpu} : {}),
+      ...(rawGpu !== undefined ? {gpuPercent: rawGpu} : {}),
       ...(pokemon !== undefined ? {pokemon} : {}),
     };
   };
@@ -194,7 +189,7 @@ export function insertMatchGames(
 export function getMatchGamesForMatches(
   db: DatabaseSync,
   matchIds: readonly string[],
-  opts?: {includeWinHistory?: boolean; includePokemon?: boolean; roundTelemetry?: boolean}
+  opts?: {includeWinHistory?: boolean; includePokemon?: boolean}
 ): Map<string, MatchGameRow[]> {
   const byMatch = new Map<string, MatchGameRow[]>();
   if (matchIds.length === 0) return byMatch;

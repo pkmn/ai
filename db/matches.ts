@@ -1,13 +1,12 @@
 import {DatabaseSync} from 'node:sqlite';
 
 import * as ratings from '../server/ratings';
-import {getFormatBestOf, scoreFromCategory} from '../static/util';
+import {getFormatBestOf} from '../static/util';
 
 import * as ladders from './ladders';
 import * as matchGames from './match-games';
 
 export {
-  mapMatchGameRow,
   parsePokemonHealthJson,
   parseWinHistoryJson,
   serializePokemonHealth,
@@ -138,11 +137,6 @@ export function resolveMatchDuration(input: {
   return {seconds: Math.max(0, input.estimatedSeconds), estimated: true};
 }
 
-export function meanOptional(a: number | undefined, b: number | undefined): number | undefined {
-  if (a !== undefined && b !== undefined) return (a + b) / 2;
-  return a ?? b;
-}
-
 export function meanDefined(values: ReadonlyArray<number | undefined>): number | undefined {
   let sum = 0;
   let count = 0;
@@ -252,8 +246,7 @@ function mapRecentMatchRow(
   const completedAt = r.completed_at as number;
   const timing = resolveGamesTiming(rawGames, startedAt, completedAt);
   const category = r.category as string;
-  const outcome = (r.outcome as ratings.GameOutcome | undefined) ??
-    scoreFromCategory(category).outcome;
+  const outcome = r.outcome as ratings.GameOutcome;
   const roundGameSide = (s: matchGames.MatchGameSideStats): RecentMatchGameStats => ({
     ...s,
     ...(s.cpuCores !== undefined ? {cpuCores: Math.round(s.cpuCores * 10) / 10} : {}),
@@ -331,7 +324,7 @@ function hydrateRecentMatches(
 ): RecentMatchView[] {
   if (rows.length === 0) return [];
   const ids = rows.map(r => r.id as string);
-  const gamesByMatch = matchGames.getMatchGamesForMatches(db, ids, {roundTelemetry: false});
+  const gamesByMatch = matchGames.getMatchGamesForMatches(db, ids);
   return rows.map(r => mapRecentMatchRow(r, gamesByMatch.get(r.id as string) ?? []));
 }
 
@@ -755,7 +748,7 @@ export function getMatchMetrics(
   const gamesByMatch = matchGames.getMatchGamesForMatches(
     db,
     rows.map(r => r.id as string),
-    {includeWinHistory, includePokemon: false, roundTelemetry: false}
+    {includeWinHistory, includePokemon: false}
   );
 
   return rows.map(r => {
@@ -768,8 +761,7 @@ export function getMatchMetrics(
     const p1MeanTurnMillis = meanDefined(rawGames.map(g => g.p1.meanTurnMillis)) ?? 0;
     const p2MeanTurnMillis = meanDefined(rawGames.map(g => g.p2.meanTurnMillis)) ?? 0;
     const category = r.category as string;
-    const outcome = (r.outcome as ratings.GameOutcome | undefined) ??
-      scoreFromCategory(category).outcome;
+    const outcome = r.outcome as ratings.GameOutcome;
     return {
       id: r.id as string,
       ladderId: r.ladder_id as string,
@@ -892,13 +884,13 @@ export function getArenaHubMetrics(
     FROM matches m
     WHERE m.ladder_id IN (${placeholders})
   `).get(cutoff7d, ...ladderIds) as {
-        total_matches: number;
-        total_games: number;
-        matches_7d: number;
-        first_completed_at: number | null;
-        total_wall_seconds: number;
-        clean_games: number;
-      } | undefined;
+      total_matches: number;
+      total_games: number;
+      matches_7d: number;
+      first_completed_at: number | null;
+      total_wall_seconds: number;
+      clean_games: number;
+    } | undefined;
   return {
     totalMatches: Number(row?.total_matches ?? 0),
     totalGames: Number(row?.total_games ?? 0),

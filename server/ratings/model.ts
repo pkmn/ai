@@ -942,18 +942,6 @@ export function computeGuaranteedRankBounds(
   return {rankMin, rankMax};
 }
 
-export function toTernaryMatchOutcome(
-  matchCategory: MatchCategory
-): {p1: TernaryMatchOutcome; p2: TernaryMatchOutcome} {
-  if (matchCategory === 'WW' || matchCategory === 'WT' || matchCategory === 'TW') {
-    return {p1: 'W', p2: 'L'};
-  }
-  if (matchCategory === 'LL' || matchCategory === 'LT' || matchCategory === 'TL') {
-    return {p1: 'L', p2: 'W'};
-  }
-  return {p1: 'T', p2: 'T'};
-}
-
 export interface MatchCategoryDeltas {
   ww: number;
   wt: number;

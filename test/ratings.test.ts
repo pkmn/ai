@@ -742,18 +742,6 @@ describe('normalCdf, LOS, expectedMatchScore, and rank bounds', () => {
 });
 
 describe('streaks, Top-K reign clocks, and active matchmaker', () => {
-  test('maps all 9 blind-pair categories to ternary match outcomes', () => {
-    for (const c of ['WW', 'WT', 'TW'] as const) {
-      expect(ratings.toTernaryMatchOutcome(c)).toEqual({p1: 'W', p2: 'L'});
-    }
-    for (const c of ['WL', 'LW', 'TT'] as const) {
-      expect(ratings.toTernaryMatchOutcome(c)).toEqual({p1: 'T', p2: 'T'});
-    }
-    for (const c of ['TL', 'LT', 'LL'] as const) {
-      expect(ratings.toTernaryMatchOutcome(c)).toEqual({p1: 'L', p2: 'W'});
-    }
-  });
-
   test('updates version consecutive win, loss, unbeaten, winless streaks in O(1)', () => {
     const streaks: ratings.StreakState = {
       currentWinStreak: 0,
