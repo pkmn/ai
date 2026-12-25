@@ -35,6 +35,8 @@ function renderActiveSection(
     );
   }
 
+  const hasSeries = entries.some(e => e.teamMode === 'byot');
+  const wtlHeaderTitle = hasSeries ? 'Match Wins – Ties – Losses' : ui.WTL_HEADER_TITLE;
   return (
     <section id='active'>
       <h2><a href='#active' className='subtle'>Active</a></h2>
@@ -46,7 +48,7 @@ function renderActiveSection(
               <th>Version</th>
               <th className='num'>Rank</th>
               <th className='num'>Elo</th>
-              <th className='num' title={ui.WTL_HEADER_TITLE}>W–T–L</th>
+              <th className='num' title={wtlHeaderTitle}>W–T–L</th>
               <th>Status</th>
             </tr>
           </thead>
@@ -56,7 +58,10 @@ function renderActiveSection(
               const w = e.ww + e.wt;
               const l = e.ll + e.tl;
               const t = e.split;
-              const wtlTip = ui.formatMatchRecordTooltip(e);
+              const wtlTip = ui.formatMatchRecordTooltip(e, {
+                series: e.teamMode === 'byot',
+                bestOf: e.bestOf,
+              });
               const elo = Math.round(e.elo);
               const ci = Math.round(1.96 * e.se);
               const ranked = isEntryRanked(e);

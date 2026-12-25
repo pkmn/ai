@@ -28,6 +28,8 @@ export interface SeasonMeta {
   name: string;
   createdAt: number;
   archivedAt?: number;
+  team?: db.TeamMode;
+  bestOf?: number;
 }
 
 export function renderVersionsLineageSvg(
@@ -401,6 +403,7 @@ export function renderVersionsPane(opts: {
   nowSec: number;
   archivedAt?: number;
   seasonMeta?: ReadonlyMap<string, SeasonMeta>;
+  ladder?: Pick<db.LadderRow, 'team' | 'bestOf'>;
 }): util.Html {
   const {
     agentName,
@@ -412,7 +415,17 @@ export function renderVersionsPane(opts: {
     nowSec,
     archivedAt,
     seasonMeta,
+    ladder,
   } = opts;
+  const hasMixedModes = Boolean(
+    seasonMeta &&
+    seasonMeta.size > 1 &&
+    [...seasonMeta.values()].some(s => s.team === 'byot') &&
+    [...seasonMeta.values()].some(s => s.team !== 'byot')
+  );
+  const versionsWtlHeader = hasMixedModes
+    ? 'Match Wins – Ties – Losses'
+    : render.wtlHeaderTitle(ladder);
   const endRefSeconds = archivedAt ?? nowSec;
   const isMultiSeason = Boolean(seasonMeta && seasonMeta.size > 1);
   const entriesChron = [...entriesDesc].reverse();
@@ -454,7 +467,7 @@ export function renderVersionsPane(opts: {
               {'\u0394'} Elo
             </th>
             <th className='num'>GXE</th>
-            <th className='num' title={render.WTL_HEADER_TITLE}>W–T–L</th>
+            <th className='num' title={versionsWtlHeader}>W–T–L</th>
             <th className='num' title='Mean startup initialization time'>Init</th>
             {hasTeamPreview && (
               <th className='num' title='Mean team preview selection time'>Preview</th>
@@ -598,7 +611,13 @@ export function renderVersionsPane(opts: {
               </td>
               {deltaCell}
               <td className='num'>{e.gxe.toFixed(1)}%</td>
-              <td className='num' title={render.formatMatchRecordTooltip(e)}>
+              <td
+                className='num'
+                title={render.formatMatchRecordTooltip(e, {
+                  series: (sInfo?.team ?? ladder?.team) === 'byot',
+                  bestOf: sInfo?.bestOf ?? ladder?.bestOf,
+                })}
+              >
                 {wins}–{ties}–{losses}
               </td>
               <td className='num' title={initDisp.title}>{initDisp.text}</td>
@@ -779,6 +798,7 @@ export function renderHeadToHeadPane(opts: {
   loadAllPairs: () => db.PairAggregateRow[];
   getLadderParams: () => ratings.RatingModelParams;
   links: render.AgentLinkContext;
+  ladder?: Pick<db.LadderRow, 'team' | 'bestOf'>;
 }): {
   pane: util.Html;
   empty: boolean;
@@ -796,6 +816,7 @@ export function renderHeadToHeadPane(opts: {
     loadAllPairs,
     getLadderParams,
     links,
+    ladder,
   } = opts;
   const noneOpt = String(<option value='none' selected={true}>None</option>);
   const emptyPane = (
@@ -922,7 +943,10 @@ export function renderHeadToHeadPane(opts: {
     }
     const losPct = losVal !== undefined ? losVal * 100 : 50;
 
-    const wtlTip = render.formatMatchRecordTooltip(counts, {series: ratingModel === 'series'});
+    const wtlTip = render.formatMatchRecordTooltip(counts, {
+      series: ratingModel === 'series',
+      bestOf: ladder?.bestOf,
+    });
     const rowCls = h2hRows.length >= util.TABLE_PAGE_SIZE ? 'opp-row hide' : 'opp-row';
 
     h2hRows.push(
@@ -986,7 +1010,7 @@ export function renderHeadToHeadPane(opts: {
   const compareOptionsHtml = String(<>{cmpOptNodes}</>);
   const hasCompare = cmpOptNodes.length > 1;
 
-  const thWtl = render.WTL_HEADER_TITLE;
+  const thWtl = render.wtlHeaderTitle(ladder);
   const thExp = 'Expected score from Elo difference';
   const thDelta = 'Actual Score % - Expected Score %';
   const thStr = render.STREAK_HEADER_TITLE;

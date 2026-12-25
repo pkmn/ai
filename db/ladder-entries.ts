@@ -1,6 +1,7 @@
 import {DatabaseSync} from 'node:sqlite';
 
 import * as ratings from '../server/ratings';
+import {getFormatBestOf} from '../static/util';
 
 import * as entryEvents from './ladder-entry-events';
 import {
@@ -8,6 +9,7 @@ import {
   LadderSlot,
   LadderStatus,
   SLOT_ORDER,
+  TeamMode,
   getLadder,
   mapLadderRow,
   resetLadderAgentWeightEpoch,
@@ -34,6 +36,8 @@ export interface ActiveEntryView {
   slot: LadderSlot;
   ladderName: string;
   ladderStatus: LadderStatus;
+  teamMode: TeamMode;
+  bestOf: number;
   versionId: number;
   version: string;
   role: 'champion' | 'challenger';
@@ -216,6 +220,8 @@ export function getActiveEntriesForAgent(db: DatabaseSync, agentId: number): Act
       l.slot,
       l.name AS ladder_name,
       l.status AS ladder_status,
+      l.team AS team_mode,
+      l.format AS format,
       le.version_id,
       av.version,
       le.role,
@@ -249,6 +255,8 @@ export function getActiveEntriesForAgent(db: DatabaseSync, agentId: number): Act
     slot: r.slot as LadderSlot,
     ladderName: r.ladder_name as string,
     ladderStatus: r.ladder_status as LadderStatus,
+    teamMode: r.team_mode as TeamMode,
+    bestOf: getFormatBestOf(r.format as string),
     versionId: r.version_id as number,
     version: r.version as string,
     role: r.role as 'champion' | 'challenger',
@@ -1271,6 +1279,8 @@ export function getAdminEntriesByAgent(db: DatabaseSync): Map<number, AdminEntry
       l.slot,
       l.name AS ladder_name,
       l.status AS ladder_status,
+      l.team AS team_mode,
+      l.format AS format,
       le.version_id,
       av.version,
       ${infoStatusSubquerySql('le.version_id', 'ladder_id', 'le.ladder_id')} AS smoke_info_status,

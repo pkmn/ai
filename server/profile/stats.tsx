@@ -263,6 +263,8 @@ export function buildStreaksRowsHtml(
 export interface LadderLink {
   href: string;
   name: string;
+  team?: db.TeamMode;
+  bestOf?: number;
 }
 
 function peakTip(
@@ -448,8 +450,11 @@ export function buildVersionDynamicStats(
   const wins = entry.ww + entry.wt;
   const losses = entry.ll + entry.tl;
   const ties = entry.split;
+  const recordOpts: render.MatchRecordTooltipOptions | undefined = ladder.team === 'byot'
+    ? {series: true, bestOf: ladder.bestOf}
+    : undefined;
   const record = String(
-    <span title={render.formatMatchRecordTooltip(entry)}>
+    <span title={render.formatMatchRecordTooltip(entry, recordOpts)}>
       {wins}–{ties}–{losses}
     </span>
   );
@@ -585,13 +590,16 @@ export function buildAllVersionsDynamicStats(
     }
   );
 
+  const recordOpts: render.MatchRecordTooltipOptions | undefined = ladder.team === 'byot'
+    ? {series: true, bestOf: ladder.bestOf}
+    : undefined;
   return {
     rank: base.rank,
     elo: base.elo,
     gxe: base.gxe,
     peak,
     record: String(
-      <span title={render.formatMatchRecordTooltip(totals)}>
+      <span title={render.formatMatchRecordTooltip(totals, recordOpts)}>
         {totalW}–{totalT}–{totalL}
       </span>
     ),

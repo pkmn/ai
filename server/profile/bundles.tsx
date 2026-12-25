@@ -482,7 +482,12 @@ export function buildLadderProfileBundle(opts: {
 
   const oppOptNodes = renderOpponentOptions(oppMap, oppCounts.all.all);
 
-  const ladderLink: LadderLink = {href: arena.ladderHref(l), name: l.name};
+  const ladderLink: LadderLink = {
+    href: arena.ladderHref(l),
+    name: l.name,
+    team: l.team,
+    bestOf: l.bestOf,
+  };
   const ladderHash = arena.ladderKey(l).toLowerCase();
   const ladderLinks: render.AgentLinkContext = {...links, ladderHash};
   const resolveHref = (
@@ -556,6 +561,7 @@ export function buildLadderProfileBundle(opts: {
     projections,
     nowSec,
     archivedAt: l.status === 'archived' ? l.archivedAt : undefined,
+    ladder: l,
   });
   const h2hRes = renderHeadToHeadPane({
     agentId: agent.id,
@@ -568,6 +574,7 @@ export function buildLadderProfileBundle(opts: {
     loadAllPairs,
     getLadderParams,
     links: ladderLinks,
+    ladder: l,
   });
 
   const clientData: LadderProfileClientData = {
@@ -685,6 +692,8 @@ export function buildSlotProfileBundle(opts: {
         name: s.name,
         createdAt: s.createdAt,
         archivedAt: s.status === 'archived' ? s.archivedAt : undefined,
+        team: s.team,
+        bestOf: s.bestOf,
       },
     ])
   );
@@ -836,9 +845,23 @@ export function buildSlotProfileBundle(opts: {
 
   const oppOptNodes = renderOpponentOptions(oppMap, oppCounts.all.all);
 
+  const allSeriesSeasons = seasons.every(s => s.team === 'byot');
+  const anySeriesSeason = seasons.some(s => s.team === 'byot');
+  const slotRecordOpts: render.MatchRecordTooltipOptions | undefined = anySeriesSeason
+    ? {series: true, bestOf: allSeriesSeasons ? primaryLadder.bestOf : undefined}
+    : undefined;
+  const slotWtlHeader = allSeriesSeasons
+    ? render.wtlHeaderTitle(primaryLadder)
+    : anySeriesSeason
+      ? 'Match Wins – Ties – Losses'
+      : render.WTL_HEADER_TITLE;
+
   const ladderLink: LadderLink = {
     href: `/arena/ladders/${encodeURIComponent(slot)}/`,
     name: primaryLadder.name,
+    ...(anySeriesSeason
+      ? {team: 'byot' as const, bestOf: allSeriesSeasons ? primaryLadder.bestOf : undefined}
+      : {}),
   };
   const ladderHash = slot;
   const ladderLinks: render.AgentLinkContext = {...links, ladderHash};
@@ -898,7 +921,7 @@ export function buildSlotProfileBundle(opts: {
     vstats[ver] = {
       ...baseVer,
       record: String(
-        <span title={render.formatMatchRecordTooltip(totals)}>
+        <span title={render.formatMatchRecordTooltip(totals, slotRecordOpts)}>
           {totalW}–{totalT}–{totalL}
         </span>
       ),
@@ -926,6 +949,7 @@ export function buildSlotProfileBundle(opts: {
     projections,
     nowSec,
     seasonMeta,
+    ladder: primaryLadder,
   });
 
   const h2hList = [...aggH2hByOpp.values()].sort(
@@ -954,7 +978,7 @@ export function buildSlotProfileBundle(opts: {
               className='num sortable'
               data-col='2'
               data-type='num'
-              title={render.WTL_HEADER_TITLE}
+              title={slotWtlHeader}
             >
               W–T–L
             </th>
@@ -1010,7 +1034,11 @@ export function buildSlotProfileBundle(opts: {
                   <span className='muted'>—</span>
                 )}
               </td>
-              <td className='num' data-val={wins} title={render.formatMatchRecordTooltip(o)}>
+              <td
+                className='num'
+                data-val={wins}
+                title={render.formatMatchRecordTooltip(o, slotRecordOpts)}
+              >
                 {wins}–{ties}–{losses}
               </td>
               <td className='num' data-val={scorePercent.toFixed(1)}>

@@ -10286,6 +10286,8 @@ describe('dynamic rating badges (/projects/:slug/badge.{svg,png})', () => {
     const base = {
       ladderId: 'gen9ou20261109',
       slot: 'sv' as const,
+      teamMode: 'harvested' as const,
+      bestOf: 1,
       ladderName: 'SV',
       ladderStatus: 'active' as const,
       isAnchor: false,
@@ -10331,6 +10333,8 @@ describe('dynamic rating badges (/projects/:slug/badge.{svg,png})', () => {
       {
         ladderId: 'gen9championsvgc2026regmd',
         slot: 'vgc',
+        teamMode: 'pools',
+        bestOf: 1,
         ladderName: 'Reg M-D',
         ladderStatus: 'upcoming',
         versionId: 2,
@@ -10351,6 +10355,8 @@ describe('dynamic rating badges (/projects/:slug/badge.{svg,png})', () => {
       {
         ladderId: 'gen9championsvgc2026regmc',
         slot: 'vgc',
+        teamMode: 'pools',
+        bestOf: 1,
         ladderName: 'Reg M-C',
         ladderStatus: 'settling',
         versionId: 1,

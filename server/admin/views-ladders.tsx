@@ -591,8 +591,8 @@ export function renderLaddersSection(opts: {
               <th
                 className='num'
                 title={
-                  'Showdown slot P1 win rate across swapped games and exact two-sided ' +
-                  'McNemar p-value on WL vs. LW splits'
+                  'Showdown slot P1 win rate across games (and exact two-sided ' +
+                  'McNemar p-value on blind-pair WL vs. LW splits)'
                 }
               >
                 P1

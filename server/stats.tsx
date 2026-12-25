@@ -654,7 +654,7 @@ function renderLadderRuntimeTable(agents: readonly AgentComputeRow[]): util.Chil
               className='num sortable'
               data-col={String(cDecisive)}
               data-type='num'
-              title='Share of 2-game matches with a decisive winner (not 1–1 split)'
+              title='Share of matches with a decisive winner'
             >
               Decisive
             </th>
@@ -932,7 +932,9 @@ export function renderLadderSection(data: LadderData): util.Child {
             </div>
             <div
               className='stats-mini-cell'
-              title='Share of 2-game matches with a decisive winner (not 1–1 split)'
+              title={s.teamMode === 'byot'
+                ? 'Share of series matches with a decisive winner'
+                : 'Share of 2-game matches with a decisive winner (not 1–1 split)'}
             >
               <span className='muted'>Decisive</span>
               <strong>{s.decisivePercent.toFixed(1)}%</strong>
@@ -1225,7 +1227,7 @@ export function renderArenaPage(opts: {
           </div>
           <div
             className='stats-kpi-card'
-            title='Average, median, and 95th percentile 2-game match wall-clock duration'
+            title='Average, median, and 95th percentile match wall-clock duration'
           >
             <div className='muted stats-kpi-label'>Avg Match</div>
             <div className='stats-kpi-val num'>{formatDuration(data.avgMatchSeconds)}</div>
@@ -1344,7 +1346,7 @@ export function renderArenaPage(opts: {
                   className='num sortable'
                   data-col='4'
                   data-type='num'
-                  title='Average 2-game match duration'
+                  title='Average match duration'
                 >
                   Avg
                 </th>
@@ -1360,7 +1362,7 @@ export function renderArenaPage(opts: {
                   className='num sortable'
                   data-col='6'
                   data-type='num'
-                  title='Share of 2-game matches with a decisive winner (not 1–1 split)'
+                  title='Share of matches with a decisive winner'
                 >
                   Decisive
                 </th>
