@@ -1923,5 +1923,80 @@ describe('arena packages & static assets', () => {
         stateDb.close();
       }
     });
+
+    test('migration 0007-local-matches-byot-team-mode.sql enables byot checkpoints', () => {
+      const preSchemaDir = path.join(tmpDir, 'arena-pre-0007-schema');
+      const preMigDir = path.join(tmpDir, 'arena-pre-0007-mig');
+      fs.mkdirSync(preSchemaDir, {recursive: true});
+      fs.mkdirSync(preMigDir, {recursive: true});
+      for (const file of fs.readdirSync(arenaDb.SCHEMA_DIR)) {
+        if (!file.endsWith('.sql')) continue;
+        let sql = fs.readFileSync(path.join(arenaDb.SCHEMA_DIR, file), 'utf8');
+        if (file === 'local-matches.sql') {
+          sql = sql.replace(
+            "CHECK (team_mode IN ('random', 'harvested', 'pools', 'byot'))",
+            "CHECK (team_mode IN ('random', 'harvested', 'pools'))"
+          );
+        }
+        fs.writeFileSync(path.join(preSchemaDir, file), sql);
+      }
+      for (const file of fs.readdirSync(arenaDb.MIGRATION_DIR)) {
+        if (file === '0007-local-matches-byot-team-mode.sql') continue;
+        fs.copyFileSync(path.join(arenaDb.MIGRATION_DIR, file), path.join(preMigDir, file));
+      }
+
+      const dbPath = path.join(tmpDir, 'arena-pre-0007.sqlite');
+      const preDb = new arenaDb.Database(dbPath, {
+        schemaDir: preSchemaDir,
+        migrationDir: preMigDir,
+        now: 1000,
+      });
+      preDb.createMatchCheckpoint({
+        id: 'rby-0001',
+        ladderId: 'gen1ou20261109',
+        format: 'gen1ou',
+        version: '0.11.0',
+        teamMode: 'harvested',
+        p1: {
+          versionId: 1, agentId: 1, slug: 'alpha', name: 'Alpha',
+          version: '1.0', mode: 'native', target: 'alpha-1', teamPacked: TEAM_ONE,
+        },
+        p2: {
+          versionId: 2, agentId: 2, slug: 'beta', name: 'Beta',
+          version: '1.0', mode: 'native', target: 'beta-1', teamPacked: TEAM_TWO,
+        },
+        seed: '1,2,3,4',
+        startedAt: 1000,
+      });
+      preDb.close();
+
+      const migrated = new arenaDb.Database(dbPath, {now: 2000});
+      const fresh = new arenaDb.Database(':memory:', {now: 2000});
+      try {
+        expect(compareDatabaseSchemas(migrated.db, fresh.db)).toEqual([]);
+        expect(migrated.getMatchCheckpoint('rby-0001')?.teamMode).toBe('harvested');
+        migrated.createMatchCheckpoint({
+          id: 'vgc-bo3-0001',
+          ladderId: 'gen9championsvgc2026regmdbo3',
+          format: 'gen9championsvgc2026regmdbo3',
+          version: '0.11.0',
+          teamMode: 'byot',
+          p1: {
+            versionId: 1, agentId: 1, slug: 'alpha', name: 'Alpha',
+            version: '1.0', mode: 'native', target: 'alpha-1', teamPacked: '',
+          },
+          p2: {
+            versionId: 2, agentId: 2, slug: 'beta', name: 'Beta',
+            version: '1.0', mode: 'native', target: 'beta-1', teamPacked: '',
+          },
+          seed: '5,6,7,8',
+          startedAt: 2000,
+        });
+        expect(migrated.getMatchCheckpoint('vgc-bo3-0001')?.teamMode).toBe('byot');
+      } finally {
+        migrated.close();
+        fresh.close();
+      }
+    });
   });
 });

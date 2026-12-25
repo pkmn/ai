@@ -1,14 +1,44 @@
 import {ChildProcessWithoutNullStreams} from 'child_process';
+import * as crypto from 'crypto';
 
 import {Teams} from '@pkmn/sets';
 import type {PRNGSeed} from '@pkmn/sim';
 
 import * as arena from '../server/arena';
 import * as protocol from '../server/protocol';
+import type {GameOutcome} from '../server/ratings';
 import * as sim from '../server/sim';
 import {InfoStatus, toID} from '../static/util';
 
 export type PlayerSlot = 'p1' | 'p2';
+
+export function deriveGameSeed(baseSeed: PRNGSeed, gameNumber: number): PRNGSeed {
+  if (gameNumber <= 1) return baseSeed;
+  const digest = crypto
+    .createHash('sha256')
+    .update(`${baseSeed}:g${gameNumber}`)
+    .digest();
+  if (baseSeed.startsWith('sodium,')) {
+    return `sodium,${digest.toString('hex')}`;
+  }
+  const s0 = digest.readUInt16BE(0);
+  const s1 = digest.readUInt16BE(2);
+  const s2 = digest.readUInt16BE(4);
+  const s3 = digest.readUInt16BE(6);
+  return `${s0},${s1},${s2},${s3}`;
+}
+
+export function computeSeriesOutcome(
+  outcomes: readonly GameOutcome[]
+): {outcome: GameOutcome; p1Score: number; p2Score: number} {
+  let p1Score = 0;
+  for (const o of outcomes) {
+    p1Score += o === 'W' ? 1 : o === 'T' ? 0.5 : 0;
+  }
+  const p2Score = outcomes.length - p1Score;
+  const outcome: GameOutcome = p1Score > p2Score ? 'W' : p2Score > p1Score ? 'L' : 'T';
+  return {outcome, p1Score, p2Score};
+}
 
 export const MAX_INVALID_STRIKES = 3;
 export const MAX_STDOUT_LINE_CHARS = 65_536;

@@ -23,33 +23,7 @@ import * as oci from '../oci';
 
 type PlayerSlot = engine.PlayerSlot;
 
-export function deriveGameSeed(baseSeed: PRNGSeed, gameNumber: number): PRNGSeed {
-  if (gameNumber <= 1) return baseSeed;
-  const digest = crypto
-    .createHash('sha256')
-    .update(`${baseSeed}:g${gameNumber}`)
-    .digest();
-  if (baseSeed.startsWith('sodium,')) {
-    return `sodium,${digest.toString('hex')}`;
-  }
-  const s0 = digest.readUInt16BE(0);
-  const s1 = digest.readUInt16BE(2);
-  const s2 = digest.readUInt16BE(4);
-  const s3 = digest.readUInt16BE(6);
-  return `${s0},${s1},${s2},${s3}`;
-}
-
-export function computeSeriesOutcome(
-  outcomes: readonly GameOutcome[]
-): {outcome: GameOutcome; p1Score: number; p2Score: number} {
-  let p1Score = 0;
-  for (const o of outcomes) {
-    p1Score += o === 'W' ? 1 : o === 'T' ? 0.5 : 0;
-  }
-  const p2Score = outcomes.length - p1Score;
-  const outcome: GameOutcome = p1Score > p2Score ? 'W' : p2Score > p1Score ? 'L' : 'T';
-  return {outcome, p1Score, p2Score};
-}
+export const {computeSeriesOutcome, deriveGameSeed} = engine;
 
 export interface AgentSpec {
   agentId: string;

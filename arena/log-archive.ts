@@ -12,7 +12,7 @@ export function writeArchivedGameLog(
   logsDir: string,
   ladderId: string,
   matchId: string,
-  suffix: 'a' | 'b',
+  suffix: string,
   log: string,
   daySeconds: number
 ) {
@@ -30,7 +30,7 @@ export function readArchivedGameLog(
   logsDir: string,
   ladderId: string,
   matchId: string,
-  suffix: 'a' | 'b',
+  suffix: string,
   daySeconds: number
 ): string | undefined {
   try {

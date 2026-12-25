@@ -15,8 +15,8 @@ CREATE TABLE IF NOT EXISTS local_matches (
   ladder_id TEXT NOT NULL,
   -- `@pkmn/sim` format ID (e.g. 'gen9ou').
   format TEXT NOT NULL,
-  -- Ladder team assignment mode ('random', 'harvested', or 'pools').
-  team_mode TEXT NOT NULL CHECK (team_mode IN ('random', 'harvested', 'pools')),
+  -- Ladder team assignment mode ('random', 'harvested', 'pools', or 'byot').
+  team_mode TEXT NOT NULL CHECK (team_mode IN ('random', 'harvested', 'pools', 'byot')),
   -- Player 1 version, agent metadata, and local execution target for Game 1 (swapped to P2 in Game 2).
   p1_version_id INTEGER NOT NULL,
   p1_agent_id INTEGER NOT NULL,
