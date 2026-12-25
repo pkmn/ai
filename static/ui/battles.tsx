@@ -188,7 +188,7 @@ export function renderBattleDetailNode(
   const p1Text = fmt.sideLabelText(p1Side);
   const p2Text = fmt.sideLabelText(p2Side);
 
-  const isByotSeries = m.teamMode === 'byot';
+  const isSeries = m.teamMode === 'byot';
   const hasReplay = m.games.some(g => Boolean(g.logHref));
   const coarseChart = m.teamMode !== 'random';
   const isDeferredPrivate =
@@ -203,7 +203,7 @@ export function renderBattleDetailNode(
     : undefined;
 
   const gameSpecs = m.games.map(g => {
-    const swapped = !isByotSeries && g.gameNumber === 2;
+    const swapped = !isSeries && g.gameNumber === 2;
     return {
       title: `Game ${g.gameNumber}`,
       game: g,
@@ -224,7 +224,7 @@ export function renderBattleDetailNode(
   for (const g of m.games) {
     if (g.logHref) logAttrs[`data-g${g.gameNumber}-log`] = g.logHref;
   }
-  const singleGame = isByotSeries && m.games.length === 1;
+  const singleGame = isSeries && m.games.length === 1;
   const gridClass = gameSpecs.length >= 3
     ? 'battle-detail-grid bo3-grid'
     : 'battle-detail-grid';
@@ -280,7 +280,7 @@ export function renderBattleDetailNode(
       data-p1-version={hasReplay ? p1Side.version : undefined}
       data-p2-version={hasReplay ? p2Side.version : undefined}
       data-total-games={hasReplay && m.games.length !== 2 ? String(m.games.length) : undefined}
-      data-same-seats={hasReplay && isByotSeries ? '1' : undefined}
+      data-same-seats={hasReplay && isSeries ? '1' : undefined}
       data-single-game={hasReplay && singleGame ? '1' : undefined}
       {...logAttrs}
     >

@@ -310,8 +310,8 @@ describe('Random-Effects Logistic MAP rating solver', () => {
         ll: p.ll,
       }))
     );
-    expect(Math.abs(indexed.sigmaTau! - resTied.sigmaTau)).toBeLessThan(0.01);
-    expect(Math.abs(indexed.tieKappa! - resTied.tieKappa)).toBeLessThan(0.002);
+    expect(Math.abs(indexed.sigmaTau - resTied.sigmaTau)).toBeLessThan(0.01);
+    expect(Math.abs(indexed.tieKappa - resTied.tieKappa)).toBeLessThan(0.002);
   });
 
   test('resists pools sabotage / auto-split inflation on polarizing team matchups', () => {

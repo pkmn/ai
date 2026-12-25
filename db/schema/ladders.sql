@@ -32,7 +32,7 @@ CREATE TABLE IF NOT EXISTS ladders (
   -- weight while enforcing at most one active-player team per match).
   min INTEGER NOT NULL,
   -- Required number of unique teams each competitor must submit when `team = 'pools'` (e.g. 20);
-  -- NULL for 'harvested' and 'random' ladders.
+  -- NULL for 'harvested', 'random', and 'byot' ladders.
   teams INTEGER,
   -- Discord role Snowflake granted to owners of the #1-ranked active agent on this ladder, or NULL.
   discord TEXT,

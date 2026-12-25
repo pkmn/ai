@@ -1,13 +1,15 @@
--- Crash-recovery checkpoints for in-flight 2-game mirror matches on the Mac mini runner.
+-- Crash-recovery checkpoints for in-flight ladder matches on the Mac mini runner.
 --
--- Features: Power-loss / daemon-restart recovery (`recoverIncompleteMatches`): matches interrupted
---   during Game 1 ('in-progress') are cleanly aborted, while matches that finished Game 1
---   ('g1-complete') resume directly at Game 2 using the persisted PRNG seed, packed teams, and
---   Game 1 telemetry.
+-- Features: Power-loss / daemon-restart recovery (`recoverIncompleteMatches`): 2-game blind-pair
+--   matches interrupted during Game 1 ('in-progress') are cleanly aborted while matches that
+--   finished Game 1 ('g1-complete') resume directly at Game 2 using the persisted PRNG seed,
+--   packed teams, and Game 1 telemetry. Persistent `byot` Best-of-N series stay 'in-progress'
+--   across games (live agent processes cannot be checkpointed across restarts) and abort cleanly
+--   on restart.
 -- Relationships: References local agent versions (`p1_version_id`, `p2_version_id`) and produces a
---   `match-complete` payload enqueued in `outbox` upon Game 2 completion.
--- Why standalone: The central `pkmn.ai` `matches` table only records completed 2-game mirror pairs;
---   half-completed match state after Game 1 is transient worker state on the Mac mini.
+--   `match-complete` payload enqueued in `outbox` upon match completion.
+-- Why standalone: The central `pkmn.ai` `matches` table only records completed matches; in-flight
+--   match checkpoints are transient worker state on the Mac mini.
 CREATE TABLE IF NOT EXISTS local_matches (
   -- Globally unique match identifier (`<format>-<zero_padded_seq>`, e.g. 'gen9ou-0000042').
   id TEXT PRIMARY KEY,

@@ -17,7 +17,7 @@ CREATE TABLE IF NOT EXISTS matches (
   -- Ladder epoch on which this match was played.
   ladder_id TEXT NOT NULL REFERENCES ladders(id),
   -- Agent version assigned to Match P1 (Showdown P1 in blind-pair Game 1 and P2 in Game 2;
-  -- Showdown P1 across all games of an `byot` Best-of-N series). `outcome` and `category` are
+  -- Showdown P1 across all games of a `byot` Best-of-N series). `outcome` and `category` are
   -- recorded from `p1_version_id`'s perspective.
   p1_version_id INTEGER NOT NULL REFERENCES agent_versions(id),
   -- Agent version assigned to Match P2.

@@ -966,6 +966,27 @@ export function matchCategoryDeltas(
     : base;
 }
 
+export function matchOutcomeDeltas(
+  model: RatingModel,
+  outcome: GameOutcome,
+  category: string,
+  invert = false
+): MatchCategoryDeltas {
+  if (model === 'series') {
+    const eff: GameOutcome = !invert
+      ? outcome
+      : outcome === 'W' ? 'L' : outcome === 'L' ? 'W' : 'T';
+    return {
+      ww: eff === 'W' ? 1 : 0,
+      wt: 0,
+      split: eff === 'T' ? 1 : 0,
+      tl: 0,
+      ll: eff === 'L' ? 1 : 0,
+    };
+  }
+  return matchCategoryDeltas(category as MatchCategory, invert);
+}
+
 export function applyMatchOutcomeToStreaks(
   row: StreakState,
   outcome: TernaryMatchOutcome
@@ -1325,7 +1346,7 @@ export function estimateIndexedParams(
   entries: ReadonlyArray<{versionId: number; elo: number}>,
   pairs: readonly IndexedPairAggregate[],
   options?: {model?: RatingModel}
-): RatingModelParams & {model: RatingModel; tieNu: number} {
+): Required<RatingModelParams> {
   const model = options?.model ?? 'pair';
   if (entries.length === 0 || pairs.length === 0) {
     return {model, sigmaTau: 0, tieKappa: 0, tieNu: 0};

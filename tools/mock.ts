@@ -1870,6 +1870,38 @@ export class Runner {
     return state ? {state, entries} : undefined;
   }
 
+  private sampleMatchOutcomes(
+    ladder: db.LadderRow,
+    e1: number,
+    e2: number,
+    bias: number,
+    tieRate: number
+  ): ratings.GameOutcome[] {
+    if (ladder.team !== 'byot') {
+      return [
+        this.sampleDavidsonSingleGame(e1, e2, bias, tieRate),
+        this.sampleDavidsonSingleGame(e1, e2, bias, tieRate),
+      ];
+    }
+    const outcomes: ratings.GameOutcome[] = [];
+    let p1Score = 0;
+    let p2Score = 0;
+    for (let g = 1; g <= ladder.bestOf; g++) {
+      const out = this.sampleDavidsonSingleGame(e1, e2, bias, tieRate);
+      outcomes.push(out);
+      if (out === 'W') {
+        p1Score += 1;
+      } else if (out === 'L') {
+        p2Score += 1;
+      } else {
+        p1Score += 0.5;
+        p2Score += 0.5;
+      }
+      if (p1Score > ladder.bestOf / 2 || p2Score > ladder.bestOf / 2) break;
+    }
+    return outcomes;
+  }
+
   private async executeMatchPair(opts: {
     ladder: db.LadderRow;
     p1: {
@@ -1924,33 +1956,9 @@ export class Runner {
     const e2 = this.getExpectedRating(p2.versionId, p2.slug, ladder.id);
     const bias = this.getMatchupBiasElo(p1, p2);
 
-    const gameOutcomes: ratings.GameOutcome[] = [];
-    if (opts.forcedOutcome) {
-      for (const ch of opts.forcedOutcome) {
-        gameOutcomes.push(ch as ratings.GameOutcome);
-      }
-    } else if (isByotSeries) {
-      let p1Score = 0;
-      let p2Score = 0;
-      for (let g = 1; g <= ladder.bestOf; g++) {
-        const out = this.sampleDavidsonSingleGame(e1, e2, bias, tieRate);
-        gameOutcomes.push(out);
-        if (out === 'W') {
-          p1Score += 1;
-        } else if (out === 'L') {
-          p2Score += 1;
-        } else {
-          p1Score += 0.5;
-          p2Score += 0.5;
-        }
-        if (p1Score > ladder.bestOf / 2 || p2Score > ladder.bestOf / 2) break;
-      }
-    } else {
-      gameOutcomes.push(
-        this.sampleDavidsonSingleGame(e1, e2, bias, tieRate),
-        this.sampleDavidsonSingleGame(e1, e2, bias, tieRate)
-      );
-    }
+    const gameOutcomes: ratings.GameOutcome[] = opts.forcedOutcome
+      ? Array.from(opts.forcedOutcome, ch => ch as ratings.GameOutcome)
+      : this.sampleMatchOutcomes(ladder, e1, e2, bias, tieRate);
     const category = isByotSeries
       ? gameOutcomes.join('')
       : normalizeMatchCategory(gameOutcomes[0], gameOutcomes[1]);
@@ -4187,41 +4195,13 @@ export class Runner {
       {versionId: e1.versionId, slug: e1.agentSlug},
       {versionId: e2.versionId, slug: e2.agentSlug, version: e2.version}
     );
-    const plannedGames: Array<{
-      outcome: ratings.GameOutcome;
-      endReason: string;
-      totalTurns: number;
-    }> = [];
-    if (ladder.team === 'byot') {
-      let p1Score = 0;
-      let p2Score = 0;
-      for (let g = 1; g <= ladder.bestOf; g++) {
-        const outcome = this.sampleDavidsonSingleGame(rating1, rating2, bias, tieRate);
-        plannedGames.push({
-          outcome,
-          endReason: outcome === 'T' ? 'tie-100-turns' : 'win',
-          totalTurns: sampleRealisticGameTurns(ladder.format, outcome, this.nextInt),
-        });
-        if (outcome === 'W') {
-          p1Score += 1;
-        } else if (outcome === 'L') {
-          p2Score += 1;
-        } else {
-          p1Score += 0.5;
-          p2Score += 0.5;
-        }
-        if (p1Score > ladder.bestOf / 2 || p2Score > ladder.bestOf / 2) break;
-      }
-    } else {
-      for (let g = 1; g <= 2; g++) {
-        const outcome = this.sampleDavidsonSingleGame(rating1, rating2, bias, tieRate);
-        plannedGames.push({
-          outcome,
-          endReason: outcome === 'T' ? 'tie-100-turns' : 'win',
-          totalTurns: sampleRealisticGameTurns(ladder.format, outcome, this.nextInt),
-        });
-      }
-    }
+    const plannedGames = this.sampleMatchOutcomes(ladder, rating1, rating2, bias, tieRate).map(
+      outcome => ({
+        outcome,
+        endReason: outcome === 'T' ? 'tie-100-turns' : 'win',
+        totalTurns: sampleRealisticGameTurns(ladder.format, outcome, this.nextInt),
+      })
+    );
 
     const gpuPercentFor = (slug: string, versionId: number): number | undefined => {
       if (slug !== '0-error' && slug !== 'metamon' && slug !== 'pokechamp' && slug !== 'magpie') {

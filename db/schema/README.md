@@ -12,8 +12,9 @@ synchronously via Node's `node:sqlite` (`DatabaseSync`) in WAL mode.
    state (OAuth links, encrypted pull tokens, smoke tests, matches, Davidson ratings, reigns, Discord
    flags) lives only in SQLite.
 2. **Bounded $O(M^3)$ Reads:** Completed ladder matches write to [`matches`](matches.sql) and
-   atomically update materialized summaries in [`ladder_entries`](ladder-entries.sql),
-   [`pair_aggregates`](pair-aggregates.sql), [`agent_ladder_stats`](agent-ladder-stats.sql),
+   [`match_games`](match-games.sql), and atomically update materialized summaries in
+   [`ladder_entries`](ladder-entries.sql), [`pair_aggregates`](pair-aggregates.sql),
+   [`agent_ladder_stats`](agent-ladder-stats.sql),
    [`pool_roster_exposure`](pool-roster-exposure.sql), and
    [`rating_snapshots`](rating-snapshots.sql). Rating solves, match scheduling, and page renders
    read only those compact tables ($M$ entries, $\le \binom{M}{2}$ pairs), never scanning `matches`.
@@ -47,7 +48,8 @@ erDiagram
     ladders ||--o{ ladder_entries : "ranks versions"
     ladder_entries ||--o{ ladder_entry_events : "logs active/retired"
     ladders ||--o{ agent_ladder_stats : "scopes career"
-    ladders ||--o{ matches : "records blind pairs"
+    ladders ||--o{ matches : "records matches"
+    matches ||--o{ match_games : "contains games"
     ladders ||--o{ pair_aggregates : "aggregates H2H"
     ladders ||--o{ pool_roster_exposure : "tracks pools exposure"
     ladders ||--o{ rating_snapshots : "tracks 4h Elo"
@@ -92,8 +94,9 @@ erDiagram
 | `ladder_entries` | [`ladder-entries.sql`](ladder-entries.sql) | Per-version MAP ratings, roles (`champion`/`challenger`/`retired`/`quarantined`), 1500 anchors, CPU/GPU/fault aggregates, streaks, reigns. |
 | `ladder_entry_events` | [`ladder-entry-events.sql`](ladder-entry-events.sql) | Append-only active/retired/quarantined/restored transition log for exact Top-$K$ clock replay. |
 | `agent_ladder_stats` | [`agent-ladder-stats.sql`](agent-ladder-stats.sql) | Cross-version career peaks and unbroken Top-$K$ reigns per ladder. |
-| `matches` | [`matches.sql`](matches.sql) | Append-only ledger of 2-game swapped-team blind-pair matches and telemetry. |
-| `pair_aggregates` | [`pair-aggregates.sql`](pair-aggregates.sql) | Canonical `low < high` 5-category blind-pair counts (`ww/wt/split/tl/ll`), H2H streaks, LOS, and `pools` own-team counts (`low_known`/`high_known`). |
+| `matches` | [`matches.sql`](matches.sql) | Append-only ledger of completed 2-game blind-pair and `byot` Best-of-$N$ series matches. |
+| `match_games` | [`match-games.sql`](match-games.sql) | Normalized per-game outcomes, turns, telemetry, health bars, and win-probability curves for each `matches` row. |
+| `pair_aggregates` | [`pair-aggregates.sql`](pair-aggregates.sql) | Canonical `low < high` 5-category pair counts (`ww/wt/split/tl/ll`; `ww/split/ll` for `byot` series), H2H streaks, LOS, and `pools` own-team counts (`low_known`/`high_known`). |
 | `pool_roster_exposure` | [`pool-roster-exposure.sql`](pool-roster-exposure.sql) | Per-`(version_id, roster_agent_id)` expected vs. actual roster exposure counts for balanced `pools` team selection. |
 | `rating_snapshots` | [`rating-snapshots.sql`](rating-snapshots.sql) | 4-hourly UTC Elo/SE/GXE/rank snapshots for rating charts. |
 | `ps_ladders` | [`ps-ladders.sql`](ps-ladders.sql) | Cached Pokémon Showdown #1/#10/#100 human-ladder reference snapshots (Elo, Glicko `rpr`/`rprd`, GXE) per ladder, frozen on archival. |

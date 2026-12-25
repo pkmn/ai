@@ -3,8 +3,14 @@ import {DatabaseSync} from 'node:sqlite';
 import * as os from 'os';
 import * as path from 'path';
 
-import {Database, estimateSideGameThinkSeconds, resolveMatchDuration} from '../db';
-import type * as dbTypes from '../db';
+import {
+  Database,
+  MatchGameInput,
+  MatchGameSideInput,
+  WinHistoryPoint,
+  estimateSideGameThinkSeconds,
+  resolveMatchDuration,
+} from '../db';
 import {buildReignRowsHtml} from '../server/profile/stats';
 import type * as ratings from '../server/ratings';
 import * as render from '../server/render';
@@ -40,11 +46,11 @@ function mkGame(
   endReason = 'win',
   opts?: {
     durationMillis?: number;
-    winHistory?: dbTypes.WinHistoryPoint[];
-    p1?: Partial<dbTypes.MatchGameSideInput>;
-    p2?: Partial<dbTypes.MatchGameSideInput>;
+    winHistory?: WinHistoryPoint[];
+    p1?: Partial<MatchGameSideInput>;
+    p2?: Partial<MatchGameSideInput>;
   }
-): dbTypes.MatchGameInput {
+): MatchGameInput {
   return {
     outcome,
     turns,

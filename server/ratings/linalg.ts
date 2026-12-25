@@ -1,13 +1,17 @@
-// Whole-history Random-Effects Logistic rating engine, Likelihood of Superiority (LOS) rank
-// intervals, streak/top-K clock helpers, and active-learning match scheduler.
+// Whole-history MAP rating engine (Random-Effects Logistic for 2-game blind pairs and 3-outcome
+// Davidson for `byot` Best-of-N series), Likelihood of Superiority (LOS) rank intervals,
+// streak/top-K clock helpers, and active-learning match scheduler.
 //
-// Why Random-Effects Logistic instead of sequential Elo/Glicko or fixed-nu0 Davidson:
-//   1. Every Arena match is a 2-game seat-swapped mirror/pool series (`WW`, `WT`/`TW`,
-//      split `WL`/`LW`/`TT`, `TL`/`LT`, `LL`). Integrating a per-match latent team-matchup
+// Why whole-history MAP over sequential Elo/Glicko:
+//   1. On 2-game seat-swapped mirror/pool ladders (`model = 'pair'`, categories `WW`, `WT`/`TW`,
+//      split `WL`/`LW`/`TT`, `TL`/`LT`, `LL`), integrating a per-match latent team-matchup
 //      advantage `tau ~ N(0, sigmaTau^2)` over 2 swapped games models heterogeneous team pools
 //      without compressing wide rating spans, reduces identically to independent Bradley-Terry
 //      when `sigmaTau = 0`, and models rare single-game ties via `tieKappa >= 0`.
-//   2. Whole-history MAP estimation over all `(version_i, version_j)` pair counts eliminates
+//   2. On `byot` Best-of-N series ladders (`model = 'series'`), agents bring their own teams with
+//      no team swap, so each series yields a single 3-outcome result (`W`, `T`, `L`) modeled by a
+//      whole-history Davidson likelihood with learned tie parameter `tieNu >= 0`.
+//   3. Whole-history MAP estimation over all `(version_i, version_j)` pair counts eliminates
 //      path dependence (match order never changes ratings) and yields the exact joint Laplace
 //      covariance matrix `Sigma = H^{-1}`, which is required for correlated pairwise LOS
 //      `Var(theta_i - theta_j) = Sigma_ii + Sigma_jj - 2 Sigma_ij`.

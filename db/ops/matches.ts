@@ -63,27 +63,6 @@ function resolvePayloadSideTelemetry(
   };
 }
 
-function matchDeltasForLadder(
-  teamMode: ladders.TeamMode,
-  outcome: ratings.GameOutcome,
-  category: string,
-  invert: boolean
-): ratings.MatchCategoryDeltas {
-  if (teamMode === 'byot') {
-    const eff: ratings.GameOutcome = !invert
-      ? outcome
-      : outcome === 'W' ? 'L' : outcome === 'L' ? 'W' : 'T';
-    return {
-      ww: eff === 'W' ? 1 : 0,
-      wt: 0,
-      split: eff === 'T' ? 1 : 0,
-      tl: 0,
-      ll: eff === 'L' ? 1 : 0,
-    };
-  }
-  return ratings.matchCategoryDeltas(category as ratings.MatchCategory, invert);
-}
-
 // Atomically ingests a completed ladder match (2-game blind pair or `byot` Best-of-N series)
 // in a single `BEGIN IMMEDIATE` SQLite transaction: deduplicates by `match.id`, persists per-game
 // rows in `match_games`, updates per-version and pairwise sufficient statistics, and runs the
@@ -162,7 +141,7 @@ export function recordCompletedMatch(
       m.completedAt
     );
 
-    matchGames.insertMatchGames(db, m.id, m.seed, m.games);
+    matchGames.insert(db, m.id, m.seed, m.games);
 
     const ensureEntry = db.prepare(`
       INSERT OR IGNORE INTO ladder_entries (ladder_id, version_id, role, started_at)
@@ -174,6 +153,7 @@ export function recordCompletedMatch(
     ensureAgentLadderStats(db, m.ladderId, v1.agentId);
     ensureAgentLadderStats(db, m.ladderId, v2.agentId);
 
+    const model = ratings.ratingModelForTeamMode(ladder.team);
     const ternary: {p1: ratings.TernaryMatchOutcome; p2: ratings.TernaryMatchOutcome} = {
       p1: outcome,
       p2: outcome === 'W' ? 'L' : outcome === 'L' ? 'W' : 'T',
@@ -287,7 +267,7 @@ export function recordCompletedMatch(
         maxWinlessStreak: cur.max_winless_streak,
       };
       ratings.applyMatchOutcomeToStreaks(streaks, sideOutcome);
-      const d = matchDeltasForLadder(ladder.team, outcome, category, invert);
+      const d = ratings.matchOutcomeDeltas(model, outcome, category, invert);
       const nextPlayed = cur.matches + 1;
       const nextMeanInit = (cur.mean_init_millis * cur.matches + initMillis) / nextPlayed;
       const nextTpMatches = teamPreviewMillis !== undefined
@@ -382,7 +362,7 @@ export function recordCompletedMatch(
     const lowVersionId = Math.min(m.p1VersionId, m.p2VersionId);
     const highVersionId = Math.max(m.p1VersionId, m.p2VersionId);
     const p1IsLow = m.p1VersionId === lowVersionId;
-    const pairDelta = matchDeltasForLadder(ladder.team, outcome, category, !p1IsLow);
+    const pairDelta = ratings.matchOutcomeDeltas(model, outcome, category, !p1IsLow);
     const lowOutcome = p1IsLow ? ternary.p1 : ternary.p2;
     const label1Known = parsePoolTeamLabel(m.p1TeamLabel).knownTo;
     const label2Known = parsePoolTeamLabel(m.p2TeamLabel).knownTo;

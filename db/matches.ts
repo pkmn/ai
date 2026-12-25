@@ -324,7 +324,7 @@ function hydrateRecentMatches(
 ): RecentMatchView[] {
   if (rows.length === 0) return [];
   const ids = rows.map(r => r.id as string);
-  const gamesByMatch = matchGames.getMatchGamesForMatches(db, ids);
+  const gamesByMatch = matchGames.getForMatches(db, ids);
   return rows.map(r => mapRecentMatchRow(r, gamesByMatch.get(r.id as string) ?? []));
 }
 
@@ -745,7 +745,7 @@ export function getMatchMetrics(
   `).all(...params) as Array<Record<string, unknown>>;
 
   if (rows.length === 0) return [];
-  const gamesByMatch = matchGames.getMatchGamesForMatches(
+  const gamesByMatch = matchGames.getForMatches(
     db,
     rows.map(r => r.id as string),
     {includeWinHistory, includePokemon: false}

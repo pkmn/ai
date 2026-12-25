@@ -52,11 +52,13 @@ interface EditableLadderEntry {
   rankedAt?: number;
 }
 
-// Applies a single Random-Effects Logistic MAP solve across all entries on a ladder (active AND
-// retired—retired entries remain in the graph so cross-version calibration and retired 1500-Elo
-// anchors never drift), then updates Champion/Challenger roles, official Elo ranks among
-// non-provisional entries (`SE <= 30`, latched via `ranked_at`), 95% confidence rank intervals,
-// peak stats, and Top-1 / Top-10 / Top-100 reign clocks.
+// Applies a single whole-history MAP solve across all entries on a ladder — Random-Effects
+// Logistic on 2-game blind-pair ladders (`model = 'pair'`) or 3-outcome Davidson on `byot`
+// Best-of-N series ladders (`model = 'series'`) — over active AND retired entries (retired entries
+// remain in the graph so cross-version calibration and retired 1500-Elo anchors never drift), then
+// updates Champion/Challenger roles, official Elo ranks among non-provisional entries (`SE <= 30`,
+// latched via `ranked_at`), 95% confidence rank intervals, peak stats, and Top-1 / Top-10 /
+// Top-100 reign clocks.
 function applyRatingsToEntriesAndFamilies(opts: {
   entries: EditableLadderEntry[];
   pairs: ratings.PairMatchCounts[];
@@ -733,20 +735,7 @@ export function replayLadderRatings(
         pairsList.push(pair);
       }
 
-      const d: ratings.MatchCategoryDeltas = model === 'series'
-        ? (() => {
-          const eff: ratings.GameOutcome = p1IsLow
-            ? m.outcome
-            : m.outcome === 'W' ? 'L' : m.outcome === 'L' ? 'W' : 'T';
-          return {
-            ww: eff === 'W' ? 1 : 0,
-            wt: 0,
-            split: eff === 'T' ? 1 : 0,
-            tl: 0,
-            ll: eff === 'L' ? 1 : 0,
-          };
-        })()
-        : ratings.matchCategoryDeltas(m.category as ratings.MatchCategory, !p1IsLow);
+      const d = ratings.matchOutcomeDeltas(model, m.outcome, m.category, !p1IsLow);
       pair.ww += d.ww;
       pair.wt += d.wt;
       pair.split += d.split;

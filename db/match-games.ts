@@ -134,13 +134,13 @@ function mapMatchGameRow(
   };
 }
 
-export function insertMatchGames(
+export function insert(
   db: DatabaseSync,
   matchId: string,
   defaultSeed: string,
   games: readonly MatchGameInput[]
 ) {
-  const insert = db.prepare(`
+  const stmt = db.prepare(`
     INSERT INTO match_games (
       match_id, game_number, seed, outcome, turns, end_reason,
       p1_peak_ram, p2_peak_ram, p1_bank_seconds, p2_bank_seconds,
@@ -157,7 +157,7 @@ export function insertMatchGames(
   for (let i = 0; i < games.length; i++) {
     const g = games[i];
     const gameNumber = g.gameNumber ?? i + 1;
-    insert.run(
+    stmt.run(
       matchId,
       gameNumber,
       g.seed ?? defaultSeed,
@@ -186,7 +186,7 @@ export function insertMatchGames(
   }
 }
 
-export function getMatchGamesForMatches(
+export function getForMatches(
   db: DatabaseSync,
   matchIds: readonly string[],
   opts?: {includeWinHistory?: boolean; includePokemon?: boolean}
