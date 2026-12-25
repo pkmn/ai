@@ -55,7 +55,9 @@ const SHOTS_CSS = fs.readFileSync(root('tools', 'shots.css'), 'utf8');
 
 const NOW = Date.parse('2026-10-20T12:00:00Z');
 const NOW_SECONDS = Math.floor(NOW / 1000);
-const VGC_LADDER_ID = 'gen9championsvgc2026regmc';
+const VGC_LADDER_ID = 'gen9championsvgc2026regmd';
+const NEXT_VGC_LADDER_ID = 'gen9championsvgc2026regme';
+const PREV_VGC_LADDER_ID = 'gen9championsvgc2026regmc';
 const RBY_LADDER_ID = 'gen1ou20261109';
 const SV_LADDER_ID = 'gen9ou20261109';
 const VIEWPORTS = {
@@ -172,10 +174,10 @@ function setupRotatedSeasons(
       const isNextUpcoming = mode !== 'archived';
       const nextStatus = isNextUpcoming ? 'upcoming' : 'active';
       const shiftSeconds = 86400 * 6;
-      const regMcArchivedAt = NOW_SECONDS - shiftSeconds;
-      const regMdCreatedAt = isNextUpcoming ? NOW_SECONDS - 600 : regMcArchivedAt + 3600;
+      const prevArchivedAt = NOW_SECONDS - shiftSeconds;
+      const nextCreatedAt = isNextUpcoming ? NOW_SECONDS - 600 : prevArchivedAt + 3600;
       if (mode === 'archived') {
-        // Shift Reg M-C history back so Reg M-C cleanly precedes Reg M-D with zero overlap.
+        // Shift Reg M-D history back so Reg M-D cleanly precedes Reg M-E with zero overlap.
         raw.prepare(
           'UPDATE matches SET completed_at = completed_at - ? WHERE ladder_id = ?'
         ).run(shiftSeconds, VGC_LADDER_ID);
@@ -189,42 +191,42 @@ function setupRotatedSeasons(
       raw.prepare(
         `INSERT INTO ladders (
           id, slot, name, format, version, team, status, min, teams, created_at
-        ) VALUES (?, 'vgc', 'Reg M-D', 'gen9championsvgc2026regmd', '0.11.0', 'pools', ?,
+        ) VALUES (?, 'vgc', 'Reg M-E', ?, '0.11.3', 'pools', ?,
           4, 20, ?)`
-      ).run('gen9championsvgc2026regmd', nextStatus, regMdCreatedAt);
+      ).run(NEXT_VGC_LADDER_ID, VGC_LADDER_ID, nextStatus, nextCreatedAt);
       if (isNextUpcoming) {
         raw.prepare(
           `INSERT INTO ladder_entries (
             ladder_id, version_id, role, is_anchor, started_at, elo, se, gxe, matches
           )
           SELECT
-            'gen9championsvgc2026regmd', version_id, 'champion', 0, ?, 1500, 350, 50, 0
+            ?, version_id, 'champion', 0, ?, 1500, 350, 50, 0
           FROM ladder_entries
           WHERE ladder_id = ? AND role = 'champion'
           ORDER BY elo DESC
           LIMIT 2`
-        ).run(regMdCreatedAt, VGC_LADDER_ID);
+        ).run(NEXT_VGC_LADDER_ID, nextCreatedAt, VGC_LADDER_ID);
       } else {
-        // Seed top 4 entrants into Reg M-D with 5 days of matches so entrants clear the
-        // HISTORY_PLOT_MAX_SE gate and Standings, Matchups, History (with Reg M-C | Reg M-D
+        // Seed top 4 entrants into Reg M-E with 5 days of matches so entrants clear the
+        // HISTORY_PLOT_MAX_SE gate and Standings, Matchups, History (with Reg M-D | Reg M-E
         // divider), and Profile Versions lineage are all mathematically consistent.
         raw.prepare(
           `INSERT INTO ladder_entries (
             ladder_id, version_id, role, is_anchor, started_at, elo, se, gxe, matches
           )
           SELECT
-            'gen9championsvgc2026regmd', version_id, 'champion', is_anchor, ?, 1500, 350, 50, 0
+            ?, version_id, 'champion', is_anchor, ?, 1500, 350, 50, 0
           FROM ladder_entries
           WHERE ladder_id = ? AND role = 'champion'
           ORDER BY is_anchor DESC, elo DESC
           LIMIT 4`
-        ).run(regMdCreatedAt, VGC_LADDER_ID);
-        const regMdEntries = raw.prepare(
+        ).run(NEXT_VGC_LADDER_ID, nextCreatedAt, VGC_LADDER_ID);
+        const nextEntries = raw.prepare(
           `SELECT version_id FROM ladder_entries
-           WHERE ladder_id = 'gen9championsvgc2026regmd'
+           WHERE ladder_id = ?
            ORDER BY is_anchor DESC, version_id ASC`
-        ).all() as Array<{version_id: number}>;
-        const vIds = regMdEntries.map(r => r.version_id);
+        ).all(NEXT_VGC_LADDER_ID) as Array<{version_id: number}>;
+        const vIds = nextEntries.map(r => r.version_id);
         if (vIds.length >= 4) {
           // Round-robin pairs with varied outcomes so ratings separate realistically and reach
           // SE <= 65 (plottable provisional/settled) over 5 days.
@@ -243,11 +245,11 @@ function setupRotatedSeasons(
             [1, 3, 'W', 'L'],
           ];
           const totalMatches = 72;
-          const spanSeconds = Math.max(3600, NOW_SECONDS - 1800 - regMdCreatedAt);
+          const spanSeconds = Math.max(3600, NOW_SECONDS - 1800 - nextCreatedAt);
           for (let i = 0; i < totalMatches; i++) {
             const [a, b, g1, g2] = pairPattern[i % pairPattern.length];
             const completedAt = Math.round(
-              regMdCreatedAt + ((i + 1) / totalMatches) * spanSeconds
+              nextCreatedAt + ((i + 1) / totalMatches) * spanSeconds
             );
             const category = g1 === 'W' && g2 === 'W'
               ? 'WW'
@@ -256,8 +258,8 @@ function setupRotatedSeasons(
                 : 'WL';
             dbMatches.recordCompletedMatch(raw, fn => fn(), {
               match: {
-                id: `regmd-shot-${String(i + 1).padStart(4, '0')}`,
-                ladderId: 'gen9championsvgc2026regmd',
+                id: `${NEXT_VGC_LADDER_ID}-${String(i + 1).padStart(7, '0')}`,
+                ladderId: NEXT_VGC_LADDER_ID,
                 p1VersionId: vIds[a],
                 p2VersionId: vIds[b],
                 seed: `1,2,3,${900 + i}`,
@@ -291,9 +293,11 @@ function setupRotatedSeasons(
         raw.prepare(
           `INSERT INTO ladders (
             id, slot, name, format, version, team, status, min, teams, created_at, archived_at
-          ) VALUES (?, 'vgc', 'Reg M-B', 'gen9championsvgc2026regmb', '0.11.0', 'pools',
+          ) VALUES (?, 'vgc', 'Reg M-C', ?, '0.11.0', 'pools',
             'archived', 4, 20, ?, ?)`
-        ).run('gen9championsvgc2026regmb', NOW_SECONDS - 86400 * 14, NOW_SECONDS - 86400 * 7);
+        ).run(
+          PREV_VGC_LADDER_ID, PREV_VGC_LADDER_ID, NOW_SECONDS - 86400 * 14, NOW_SECONDS - 86400 * 7
+        );
         raw.prepare(
           `INSERT INTO ladder_entries (
             ladder_id, version_id, role, is_anchor, retired_at, elo, se, gxe,
@@ -309,7 +313,7 @@ function setupRotatedSeasons(
             mean_turn_millis, mean_ram, peak_ram, ranked_at
           )
           SELECT
-            'gen9championsvgc2026regmb', version_id, 'retired', is_anchor, ?, elo, se, gxe,
+            ?, version_id, 'retired', is_anchor, ?, elo, se, gxe,
             rank_current, rank_min, rank_max, matches, ww, wt, split, tl, ll,
             current_win_streak, current_loss_streak, max_win_streak, max_loss_streak,
             current_unbeaten_streak, current_winless_streak, max_unbeaten_streak,
@@ -322,21 +326,21 @@ function setupRotatedSeasons(
             mean_turn_millis, mean_ram, peak_ram, ranked_at
           FROM ladder_entries
           WHERE ladder_id = ?`
-        ).run(NOW_SECONDS - 86400 * 7, VGC_LADDER_ID);
+        ).run(PREV_VGC_LADDER_ID, NOW_SECONDS - 86400 * 7, VGC_LADDER_ID);
       }
 
       const targetStatus = mode === 'archived' ? 'archived' : 'settling';
       raw.prepare(
         `UPDATE ladders
-         SET name = 'Reg M-C', status = ?, archived_at = ?
+         SET name = 'Reg M-D', status = ?, archived_at = ?
          WHERE id = ?`
-      ).run(targetStatus, mode === 'archived' ? regMcArchivedAt : null, VGC_LADDER_ID);
+      ).run(targetStatus, mode === 'archived' ? prevArchivedAt : null, VGC_LADDER_ID);
       if (mode === 'archived') {
         raw.prepare(
           `UPDATE ladder_entries
            SET role = 'retired', retired_at = ?
            WHERE ladder_id = ? AND role IN ('champion', 'challenger')`
-        ).run(regMcArchivedAt, VGC_LADDER_ID);
+        ).run(prevArchivedAt, VGC_LADDER_ID);
       } else if (mode === 'settled') {
         raw.prepare(
           `UPDATE ladder_entries
@@ -1467,10 +1471,10 @@ export function buildScenarios(wikiSha: string): Scenario[] {
           updatedAt: NOW_SECONDS,
           live: {
             heartbeatSeq: 1,
-            matchId: 'gen9championsvgc2026regmc-0009999',
-            ladderId: 'gen9championsvgc2026regmc',
+            matchId: `${VGC_LADDER_ID}-0009999`,
+            ladderId: VGC_LADDER_ID,
             slot: 'vgc',
-            format: 'gen9championsvgc2026regmc',
+            format: VGC_LADDER_ID,
             game: 1,
             phase: 'init',
             turn: 0,
@@ -2184,10 +2188,10 @@ export function buildScenarios(wikiSha: string): Scenario[] {
         const t3Dup = fixture.rawVgcTeams[0];
         const t4Short = fixture.rawVgcTeams[2].replace(/\n- [^\n]+$/, '');
         const paste = [
-          `=== [gen9championsvgc2026regmc] Team 1 ===\n${t1}`,
-          `=== [gen9championsvgc2026regmc] Team 2 ===\n${t2}`,
-          `=== [gen9championsvgc2026regmc] Team 3 (Duplicate) ===\n${t3Dup}`,
-          `=== [gen9championsvgc2026regmc] Team 4 (Short Moves) ===\n${t4Short}`,
+          `=== [${VGC_LADDER_ID}] Team 1 ===\n${t1}`,
+          `=== [${VGC_LADDER_ID}] Team 2 ===\n${t2}`,
+          `=== [${VGC_LADDER_ID}] Team 3 (Duplicate) ===\n${t3Dup}`,
+          `=== [${VGC_LADDER_ID}] Team 4 (Short Moves) ===\n${t4Short}`,
         ].join('\n\n');
         await page.fill('#sub-teams', paste);
         await page.click('#sub-btn');
@@ -2223,7 +2227,7 @@ export function buildScenarios(wikiSha: string): Scenario[] {
         await page.fill('#sub-sha', 'a'.repeat(64));
         await page.fill(
           '#sub-teams',
-          `=== [gen9championsvgc2026regmc] Team 10 ===\n${fixture.rawVgcTeams[9]}`
+          `=== [${VGC_LADDER_ID}] Team 10 ===\n${fixture.rawVgcTeams[9]}`
         );
         await page.click('#sub-btn');
         await page.waitForSelector('#teams-feedback:not(.hide)');
@@ -2635,14 +2639,14 @@ export function buildScenarios(wikiSha: string): Scenario[] {
             null,
             null,
             null,
-            'Diagnostic test failed in gen9championsvgc2026regmc: exit code 1',
+            `Diagnostic test failed in ${VGC_LADDER_ID}: exit code 1`,
             NOW_SECONDS - (3 - i) * 1800
           );
           insertDiag.run(
             Number(r2.lastInsertRowid),
             null,
             '3',
-            'gen9championsvgc2026regmc',
+            VGC_LADDER_ID,
             'crash',
             'none',
             NOW_SECONDS - (3 - i) * 1800 + 30
