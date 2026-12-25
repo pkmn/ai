@@ -446,6 +446,7 @@ export function buildLadderProfileBundle(opts: {
   const adjacentLos = render.computeAdjacentLosMap(allEntries, pairs, l.status, {
     targetVersionIds: new Set(agentEntries.map(e => e.versionId)),
     loadAllPairs,
+    model: ratings.ratingModelForTeamMode(l.team),
   });
 
   for (const e of allEntries) {
@@ -723,6 +724,7 @@ export function buildSlotProfileBundle(opts: {
     {
       targetVersionIds: new Set(primarySeason.agentEntries.map(e => e.versionId)),
       loadAllPairs: () => db.getPairAggregatesForLadder(primarySeason.ladder.id),
+      model: ratings.ratingModelForTeamMode(primarySeason.ladder.team),
     }
   );
 
