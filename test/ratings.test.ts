@@ -3185,28 +3185,240 @@ describe('3-outcome Davidson series ladder ratings', () => {
 
   test('projects series precision rollouts with Davidson Fisher information', () => {
     const now = 1_760_000_000;
-    const report = ratings.projectArenaPrecisionReport({
-      ladders: [{
-        id: 'vgc-bo3',
-        status: 'active',
-        ratingModel: 'series',
-        tieNu: 0.1,
-        minAgents: 2,
-        lastMatchNumber: 10,
-        secondsPerMatch: 300,
-        agents: [
-          {versionId: 1, agentId: 1, elo: 1500, se: 45, matches: 10, isAnchor: true},
-          {versionId: 2, agentId: 2, elo: 1540, se: 55, matches: 8, isAnchor: false},
-        ],
-        pairMatches: [{i: 0, j: 1, matches: 8}],
-      }],
-      globalMatchCount: 10,
-      nowSeconds: now,
-      maxSteps: 60,
+    const run = (ratingModel: ratings.RatingModel, tieNu = 0) => {
+      const report = ratings.projectArenaPrecisionReport({
+        ladders: [{
+          id: 'vgc-bo3',
+          status: 'active',
+          ratingModel,
+          tieNu,
+          minAgents: 2,
+          lastMatchNumber: 10,
+          secondsPerMatch: 300,
+          agents: [
+            {versionId: 1, agentId: 1, elo: 1500, se: 45, matches: 10, isAnchor: true},
+            {versionId: 2, agentId: 2, elo: 1540, se: 55, matches: 8, isAnchor: false},
+          ],
+          pairMatches: [{i: 0, j: 1, matches: 8}],
+        }],
+        globalMatchCount: 10,
+        nowSeconds: now,
+        maxSteps: 120,
+      });
+      return report.versions.get('vgc-bo3')?.get(2)?.targets[0].matchesNeeded ?? 0;
+    };
+    const pairMatches = run('pair', 0);
+    const seriesZeroTie = run('series', 0);
+    const seriesHighTie = run('series', 0.8);
+    expect(pairMatches).toBeGreaterThan(0);
+    expect(seriesZeroTie).toBeGreaterThan(pairMatches);
+    expect(seriesHighTie).toBeGreaterThan(seriesZeroTie);
+  });
+
+  test('matches finite-difference inverse Hessian on zero-sum contrast vectors', () => {
+    const pairs: ratings.PairMatchCounts[] = [
+      {i: 0, j: 1, ww: 18, wt: 0, split: 4, tl: 0, ll: 6},
+      {i: 0, j: 2, ww: 24, wt: 0, split: 2, tl: 0, ll: 2},
+      {i: 1, j: 2, ww: 12, wt: 0, split: 6, tl: 0, ll: 10},
+    ];
+    const M = 3;
+    const res = ratings.computeLadderRatings(M, pairs, {model: 'series', anchorIndex: 1});
+    const eps = 1e-4;
+    const H = new Float64Array(M * M);
+    for (let a = 0; a < M; a++) {
+      for (let b = a; b < M; b++) {
+        const pp = new Float64Array(res.theta);
+        const pm = new Float64Array(res.theta);
+        const mp = new Float64Array(res.theta);
+        const mm = new Float64Array(res.theta);
+        pp[a] += eps;
+        pp[b] += eps;
+        pm[a] += eps;
+        pm[b] -= eps;
+        mp[a] -= eps;
+        mp[b] += eps;
+        mm[a] -= eps;
+        mm[b] -= eps;
+        const hij = -(
+          seriesLogPosterior(pp, pairs, res.tieNu) -
+          seriesLogPosterior(pm, pairs, res.tieNu) -
+          seriesLogPosterior(mp, pairs, res.tieNu) +
+          seriesLogPosterior(mm, pairs, res.tieNu)
+        ) / (4 * eps * eps);
+        H[a * M + b] = hij;
+        H[b * M + a] = hij;
+      }
+    }
+    for (const c of [[1, -1, 0], [1, 0, -1], [0, 1, -1]]) {
+      const x = ratings.solveSPDLinearSystem(H, new Float64Array(c), M);
+      let fdVar = 0;
+      let modelVar = 0;
+      for (let a = 0; a < M; a++) {
+        fdVar += c[a] * x[a];
+        for (let b = 0; b < M; b++) {
+          modelVar += c[a] * res.covariance[a * M + b] * c[b];
+        }
+      }
+      expect(modelVar).toBeCloseTo(fdVar, 4);
+    }
+  });
+
+  test('is invariant to agent index permutation on series ladders', () => {
+    const pairs: ratings.PairMatchCounts[] = [
+      {i: 0, j: 1, ww: 20, wt: 0, split: 3, tl: 0, ll: 5},
+      {i: 0, j: 2, ww: 14, wt: 0, split: 4, tl: 0, ll: 10},
+      {i: 1, j: 3, ww: 8, wt: 0, split: 5, tl: 0, ll: 15},
+      {i: 2, j: 3, ww: 11, wt: 0, split: 2, tl: 0, ll: 9},
+    ];
+    const perm = [2, 0, 3, 1];
+    const permuted: ratings.PairMatchCounts[] = pairs.map(p => {
+      const pi = perm[p.i];
+      const pj = perm[p.j];
+      return pi < pj
+        ? {i: pi, j: pj, ww: p.ww, wt: 0, split: p.split, tl: 0, ll: p.ll}
+        : {i: pj, j: pi, ww: p.ll, wt: 0, split: p.split, tl: 0, ll: p.ww};
     });
-    const curve = report.versions.get('vgc-bo3')?.get(2);
-    expect(curve).toBeDefined();
-    expect(curve!.targets[0].matchesNeeded).toBeGreaterThan(0);
+    const base = ratings.computeLadderRatings(4, pairs, {model: 'series', anchorIndex: 1});
+    const next = ratings.computeLadderRatings(4, permuted, {model: 'series', anchorIndex: perm[1]});
+    expect(next.tieNu).toBeCloseTo(base.tieNu, 6);
+    for (let i = 0; i < 4; i++) {
+      expect(next.elo[perm[i]]).toBeCloseTo(base.elo[i], 5);
+      expect(next.eloStd[perm[i]]).toBeCloseTo(base.eloStd[i], 5);
+      expect(next.gxe[perm[i]]).toBeCloseTo(base.gxe[i], 5);
+    }
+  });
+
+  test('converges on bipartite series graphs', () => {
+    const pairs: ratings.PairMatchCounts[] = [
+      {i: 0, j: 2, ww: 15, wt: 0, split: 2, tl: 0, ll: 5},
+      {i: 0, j: 3, ww: 18, wt: 0, split: 1, tl: 0, ll: 3},
+      {i: 1, j: 2, ww: 10, wt: 0, split: 3, tl: 0, ll: 9},
+      {i: 1, j: 3, ww: 13, wt: 0, split: 2, tl: 0, ll: 7},
+    ];
+    const res = ratings.computeLadderRatings(4, pairs, {model: 'series', anchorIndex: 2});
+    expect(res.elo[2]).toBeCloseTo(1500, 6);
+    expect(res.elo[0]).toBeGreaterThan(res.elo[1]);
+    expect(res.elo[1]).toBeGreaterThan(res.elo[3]);
+    for (let k = 0; k < 4; k++) {
+      expect(Number.isFinite(res.elo[k])).toBe(true);
+      expect(res.eloStd[k]).toBeGreaterThan(0);
+    }
+  });
+
+  test('converges on disconnected series components', () => {
+    const pairs: ratings.PairMatchCounts[] = [
+      {i: 0, j: 1, ww: 16, wt: 0, split: 2, tl: 0, ll: 4},
+      {i: 2, j: 3, ww: 5, wt: 0, split: 3, tl: 0, ll: 14},
+    ];
+    const res = ratings.computeLadderRatings(4, pairs, {model: 'series', anchorIndex: 1});
+    expect(res.elo[1]).toBeCloseTo(1500, 6);
+    expect(res.elo[0]).toBeGreaterThan(res.elo[1]);
+    expect(res.elo[3]).toBeGreaterThan(res.elo[2]);
+    for (let k = 0; k < 4; k++) {
+      expect(Number.isFinite(res.elo[k])).toBe(true);
+      expect(res.eloStd[k]).toBeGreaterThan(0);
+    }
+  });
+
+  test('recovers ground-truth Elo with tieNu from deterministic Monte Carlo series', () => {
+    let state = 0x12345678;
+    const rand = () => {
+      state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+      return state / 0x100000000;
+    };
+    const trueElos = [1350, 1500, 1620, 1740];
+    const trueNu = 0.5;
+    const pairs: ratings.PairMatchCounts[] = [];
+    for (let i = 0; i < trueElos.length; i++) {
+      for (let j = i + 1; j < trueElos.length; j++) {
+        const d = (trueElos[i] - trueElos[j]) / ratings.ELO_SCALE;
+        const eHalf = Math.exp(0.5 * d);
+        const eNeg = 1 / eHalf;
+        const denom = eHalf + eNeg + trueNu;
+        const pW = eHalf / denom;
+        const pT = trueNu / denom;
+        let ww = 0;
+        let split = 0;
+        let ll = 0;
+        for (let m = 0; m < 800; m++) {
+          const u = rand();
+          if (u < pW) ww++;
+          else if (u < pW + pT) split++;
+          else ll++;
+        }
+        pairs.push({i, j, ww, wt: 0, split, tl: 0, ll});
+      }
+    }
+    const res = ratings.computeLadderRatings(4, pairs, {model: 'series', anchorIndex: 1});
+    expect(Math.abs(res.tieNu - trueNu)).toBeLessThan(0.12);
+    for (let i = 0; i < trueElos.length; i++) {
+      expect(Math.abs(res.elo[i] - trueElos[i])).toBeLessThan(35);
+    }
+  });
+
+  test('handles all-ties series pairs without NaN or divergence', () => {
+    const res = ratings.computeLadderRatings(
+      2,
+      [{i: 0, j: 1, ww: 0, wt: 0, split: 20, tl: 0, ll: 0}],
+      {model: 'series', anchorIndex: 0}
+    );
+    expect(res.elo[0]).toBeCloseTo(1500, 6);
+    expect(res.elo[1]).toBeCloseTo(1500, 6);
+    expect(Number.isFinite(res.eloStd[1])).toBe(true);
+    expect(res.tieNu).toBeGreaterThan(0);
+  });
+
+  test('handles empty or single-agent series ladders gracefully', () => {
+    const empty = ratings.computeLadderRatings(0, [], {model: 'series'});
+    expect(empty.elo).toHaveLength(0);
+    expect(empty.tieNu).toBe(0);
+    const single = ratings.computeLadderRatings(1, [], {model: 'series'});
+    expect(single.elo[0]).toBeCloseTo(1500, 6);
+    expect(single.eloStd[0]).toBeCloseTo(350, 6);
+    expect(single.gxe[0]).toBeCloseTo(50, 6);
+    expect(single.tieNu).toBe(0);
+  });
+
+  test('matches indexed param, covariance, solver helpers for series model', () => {
+    const pairs: ratings.PairMatchCounts[] = [
+      {i: 0, j: 1, ww: 18, wt: 0, split: 4, tl: 0, ll: 6},
+      {i: 0, j: 2, ww: 22, wt: 0, split: 2, tl: 0, ll: 4},
+      {i: 1, j: 2, ww: 10, wt: 0, split: 5, tl: 0, ll: 11},
+    ];
+    const direct = ratings.computeLadderRatings(3, pairs, {model: 'series', anchorIndex: 1});
+    const indexedPairs = pairs.map(p => ({
+      lowVersionId: p.i + 10,
+      highVersionId: p.j + 10,
+      ww: p.ww,
+      wt: 0,
+      split: p.split,
+      tl: 0,
+      ll: p.ll,
+    }));
+    const entries = [0, 1, 2].map(i => ({
+      versionId: i + 10,
+      isAnchor: i === 1,
+      elo: direct.elo[i],
+    }));
+    const params = ratings.estimateIndexedParams(entries, indexedPairs, {model: 'series'});
+    expect(params.model).toBe('series');
+    expect(params.tieNu).toBeCloseTo(direct.tieNu, 5);
+    expect(params.sigmaTau).toBe(0);
+    expect(params.tieKappa).toBe(0);
+
+    const cov = ratings.computeIndexedCovariance(entries, indexedPairs, params);
+    expect(cov.tieNu).toBeCloseTo(direct.tieNu, 5);
+    for (let k = 0; k < direct.covariance.length; k++) {
+      expect(cov.covariance[k]).toBeCloseTo(direct.covariance[k], 5);
+    }
+
+    const solved = ratings.solveIndexedRatings(entries, indexedPairs, {
+      model: 'series',
+    });
+    expect(solved.tieNu).toBeCloseTo(direct.tieNu, 6);
+    for (let i = 0; i < 3; i++) {
+      expect(solved.theta[i]).toBeCloseTo(direct.theta[i], 5);
+    }
   });
 
   test('converges jointly on wide-spread tied series independent of warm start', () => {

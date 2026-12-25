@@ -2527,3 +2527,184 @@ describe('stats computation', () => {
     }
   });
 });
+
+describe('byot Bo3 variable-length series stats', () => {
+  const LID = 'gen9championsvgc2026regmdbo3';
+
+  function createByotStatsFixture() {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-stats-bo3-'));
+    const dbPath = path.join(dir, 'arena.sqlite');
+    const db = new Database(dbPath, {now: NOW - 86_400});
+    db.syncLaddersFromYaml(`
+- name: VGC Bo3
+  id: ${LID}
+  format: gen9championsvgc2026regmdbo3
+  version: 0.11.3
+  team: byot
+  status: active
+`, NOW - 86_400);
+    db.syncProjectsFromYaml(`
+- name: Alpha
+  active: 2026
+  arena: {qualified: true, owners: {a: a.1}}
+- name: Beta
+  active: 2026
+  arena: {qualified: true, owners: {b: b.2}}
+`, undefined, NOW - 86_400);
+    db.setAgentLadders('alpha', ['vgc'], NOW - 86_400);
+    db.setAgentLadders('beta', ['vgc'], NOW - 86_400);
+    const a1 = db.getAgentBySlug('alpha')!;
+    const a2 = db.getAgentBySlug('beta')!;
+    const v1 = db.createSubmission({
+      agentId: a1.id, version: '1.0', package: 'bundle',
+      url: 'https://example.com/a.tar.zst', sha256: 'a'.repeat(64),
+      ladderIds: [LID], now: NOW - 86_400,
+    });
+    const v2 = db.createSubmission({
+      agentId: a2.id, version: '1.0', package: 'bundle',
+      url: 'https://example.com/b.tar.zst', sha256: 'b'.repeat(64),
+      ladderIds: [LID], now: NOW - 86_400,
+    });
+    db.applySubmissionStatus({versionId: v1.id, smokeStatus: 'passed', now: NOW - 86_300});
+    db.applySubmissionStatus({versionId: v2.id, smokeStatus: 'passed', now: NOW - 86_300});
+    db.setLadderAnchor(LID, 'beta', '1.0', NOW - 86_200);
+    return {
+      db,
+      v1: v1.id,
+      v2: v2.id,
+      close: () => {
+        db.close();
+        fs.rmSync(dir, {recursive: true, force: true});
+      },
+    };
+  }
+
+  test('counts exact variable-length Bo3 games in computeArena', () => {
+    const f = createByotStatsFixture();
+    try {
+      f.db.recordCompletedMatch({
+        match: {
+          id: 'bo3-arena-1', ladderId: LID, p1VersionId: f.v1, p2VersionId: f.v2,
+          seed: '1,2,3,4', outcome: 'W', category: 'WW',
+          games: [mkGame('W', 8), mkGame('W', 10)],
+          completedAt: NOW - 200,
+        },
+      });
+      f.db.recordCompletedMatch({
+        match: {
+          id: 'bo3-arena-2', ladderId: LID, p1VersionId: f.v1, p2VersionId: f.v2,
+          seed: '2,3,4,5', outcome: 'W', category: 'WLW',
+          games: [mkGame('W', 7), mkGame('L', 9), mkGame('W', 11)],
+          completedAt: NOW - 100,
+        },
+      });
+      const arenaStats = stats.computeArena({db: f.db, nowSeconds: NOW});
+      expect(arenaStats.totalMatches).toBe(2);
+      expect(arenaStats.totalGames).toBe(5);
+    } finally {
+      f.close();
+    }
+  });
+
+  test('computes cleanPercent over exact variable-length Bo3 games in computeHubVitals', () => {
+    const f = createByotStatsFixture();
+    try {
+      f.db.recordCompletedMatch({
+        match: {
+          id: 'bo3-hub-1', ladderId: LID, p1VersionId: f.v1, p2VersionId: f.v2,
+          seed: '1,2,3,4', outcome: 'W', category: 'WW',
+          games: [mkGame('W', 8), mkGame('W', 10)],
+          completedAt: NOW - 200,
+        },
+      });
+      f.db.recordCompletedMatch({
+        match: {
+          id: 'bo3-hub-2', ladderId: LID, p1VersionId: f.v1, p2VersionId: f.v2,
+          seed: '2,3,4,5', outcome: 'W', category: 'WLW',
+          games: [mkGame('W', 7), mkGame('L', 9, 'timeout'), mkGame('W', 11)],
+          completedAt: NOW - 100,
+        },
+      });
+      const vitals = stats.computeHubVitals(f.db, NOW);
+      expect(vitals.totalMatches).toBe(2);
+      expect(vitals.cleanPercent).toBeCloseTo(80, 6);
+    } finally {
+      f.close();
+    }
+  });
+
+  test('computes avgTurns, decisivePercent, cleanPercent, Brier across 3-game Bo3 series', () => {
+    const f = createByotStatsFixture();
+    try {
+      f.db.recordCompletedMatch({
+        match: {
+          id: 'bo3-met-1', ladderId: LID, p1VersionId: f.v1, p2VersionId: f.v2,
+          seed: '1,2,3,4', outcome: 'W', category: 'WLW',
+          games: [
+            mkGame('W', 6, 'win', {winHistory: [{turn: 3, p1: 0.9, p2: 0.1}]}),
+            mkGame('L', 9, 'timeout', {winHistory: [{turn: 4, p1: 0.2, p2: 0.8}]}),
+            mkGame('W', 12, 'win', {winHistory: [{turn: 6, p1: 0.8, p2: 0.2}]}),
+          ],
+          completedAt: NOW - 200,
+        },
+      });
+      f.db.recordCompletedMatch({
+        match: {
+          id: 'bo3-met-2', ladderId: LID, p1VersionId: f.v1, p2VersionId: f.v2,
+          seed: '2,3,4,5', outcome: 'T', category: 'WTL',
+          games: [
+            mkGame('W', 9, 'win'),
+            mkGame('T', 18, 'tie'),
+            mkGame('L', 6, 'win'),
+          ],
+          completedAt: NOW - 100,
+        },
+      });
+      const data = stats.computeLadder({
+        db: f.db,
+        ladder: f.db.getLadder(LID)!,
+        entries: f.db.getLeaderboardEntries(LID),
+        nowSeconds: NOW,
+      });
+      expect(data.summary.avgTurns).toBeCloseTo(10, 6);
+      expect(data.summary.decisivePercent).toBeCloseTo(50, 6);
+      expect(data.summary.cleanPercent).toBeCloseTo((5 / 6) * 100, 4);
+      const alphaRow = data.agents.find(a => a.slug === 'alpha')!;
+      expect(alphaRow.brier).toBeDefined();
+      expect(alphaRow.brier).toBeCloseTo((0.01 + 0.04 + 0.04) / 3, 6);
+      expect(alphaRow.brierDelta).toBeDefined();
+    } finally {
+      f.close();
+    }
+  });
+
+  test('formats 3-game Bo3 biggest upset score as 2–1 in match records', () => {
+    const f = createByotStatsFixture();
+    try {
+      f.db.recordCompletedMatch({
+        match: {
+          id: 'bo3-upset-1', ladderId: LID, p1VersionId: f.v1, p2VersionId: f.v2,
+          seed: '1,2,3,4', outcome: 'L', category: 'WLL',
+          games: [mkGame('W', 8), mkGame('L', 9), mkGame('L', 10)],
+          completedAt: NOW - 100,
+        },
+      });
+      f.db.db.prepare(
+        'UPDATE ladder_entries SET se = 20, ranked_at = ? WHERE ladder_id = ?'
+      ).run(NOW - 86_000, LID);
+      f.db.db.prepare(
+        'UPDATE matches SET p1_elo_before = 1800, p2_elo_before = 1400 WHERE id = ?'
+      ).run('bo3-upset-1');
+      const data = stats.computeLadder({
+        db: f.db,
+        ladder: f.db.getLadder(LID)!,
+        entries: f.db.getLeaderboardEntries(LID),
+        nowSeconds: NOW,
+      });
+      const upset = data.highlights.find(h => h.label === 'Biggest Upset');
+      expect(upset?.title).toContain('(2–1)');
+    } finally {
+      f.close();
+    }
+  });
+});

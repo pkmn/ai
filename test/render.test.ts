@@ -20,6 +20,7 @@ import * as ratings from '../server/ratings';
 import * as render from '../server/render';
 import {formatPoolTeamLabel} from '../server/teams';
 import * as tournaments from '../server/tournaments';
+import * as ui from '../server/ui';
 import * as viewer from '../server/viewer';
 import * as wiki from '../server/wiki';
 import {renderer, syncStaticLiveBanner} from '../static/build';
@@ -10747,5 +10748,134 @@ describe('Bo3 byot ladder rendering', () => {
     expect(g3Start).toBeGreaterThan(g2Start);
     expect(html.slice(g2Start, g3Start)).toContain('<span>P1 Alpha</span>');
     expect(html.slice(g2Start, g3Start)).toContain('<span>P2 <strong>Beta</strong></span>');
+  });
+
+  test('renders series-aware W-T-L header tooltip for byot ladders', () => {
+    expect(ui.wtlHeaderTitle({team: 'byot', bestOf: 3})).toBe(
+      'Best-of-3 match Wins – Ties – Losses'
+    );
+    expect(ui.wtlHeaderTitle({team: 'byot', bestOf: 1})).toBe(
+      'Match Wins – Ties – Losses'
+    );
+    expect(render.formatMatchRecordTooltip(
+      {ww: 6, wt: 0, split: 1, tl: 0, ll: 3},
+      {series: true, bestOf: 3}
+    )).toBe('10 Best-of-3 matches (6 W · 1 T · 3 L)');
+  });
+
+  test('formats Bo3, Bo1, tied series outcomes in renderMatchOutcomeDisplay', () => {
+    expect(String(fmt.renderMatchOutcomeDisplay('WLW').node)).toBe('<strong>2</strong>–1');
+    expect(String(fmt.renderMatchOutcomeDisplay('WTL').node)).toBe('1.5–1.5');
+    expect(String(fmt.renderMatchOutcomeDisplay('W').node)).toBe('<strong>1</strong>–0');
+    expect(String(fmt.renderMatchOutcomeDisplay('L').node)).toBe('0–<strong>1</strong>');
+  });
+
+  test('formats Bo1 profile match row without redundant parenthesized sequence', () => {
+    const bo1Match: arena.BattleHistoryEntry = {
+      ...sampleBo3HistoryMatch(),
+      bestOf: 1,
+      category: 'W',
+      games: [sampleBo3HistoryMatch().games[0]],
+    };
+    const bo1Html = String(profileUi.renderProfileMatchRowPair({
+      match: bo1Match,
+      agentSlug: 'alpha',
+      activeVersion: 'all',
+      nowSeconds: NOW,
+      resolveHref: () => undefined,
+      ladderHash: 'vgc',
+    }));
+    expect(bo1Html).toContain('<span class="yes">W</span></td>');
+    expect(bo1Html).not.toContain('(W)');
+
+    const bo3Html = String(profileUi.renderProfileMatchRowPair({
+      match: sampleBo3HistoryMatch(),
+      agentSlug: 'alpha',
+      activeVersion: 'all',
+      nowSeconds: NOW,
+      resolveHref: () => undefined,
+      ladderHash: 'vgc',
+    }));
+    expect(bo3Html).toContain('(WLW)');
+  });
+
+  test('omits bo3-grid on 2-0 clinch detail while suppressing zero Game 2 initMillis', () => {
+    const base = sampleBo3HistoryMatch();
+    const sweep: arena.BattleHistoryEntry = {
+      ...base,
+      category: 'WW',
+      games: [base.games[0], {...base.games[1], outcome: 'W'}],
+    };
+    const html = render.battleInlineDetailHtml(sweep);
+    expect(html).toContain('class="battle-detail-grid"');
+    expect(html).not.toContain('bo3-grid');
+    const g2Start = html.indexOf('<span>Game 2</span>');
+    expect(g2Start).toBeGreaterThan(-1);
+    expect(html.slice(g2Start)).not.toContain('Init:');
+  });
+
+  test('omits 2-column battle-detail-grid on single-game Bo1 byot detail', () => {
+    const base = sampleBo3HistoryMatch();
+    const bo1: arena.BattleHistoryEntry = {
+      ...base,
+      bestOf: 1,
+      category: 'W',
+      games: [base.games[0]],
+    };
+    const html = render.battleInlineDetailHtml(bo1);
+    expect(html).toContain('data-single-game="1"');
+    expect(html).not.toContain('battle-detail-grid');
+  });
+
+  test('omits Game 1 / 1 counter on live Bo1 byot panel header', () => {
+    const html = String(battlesUi.renderLivePanelInnerNode({
+      liveDoc: {
+        stale: false,
+        updatedAt: NOW,
+        live: {
+          heartbeatSeq: 1,
+          matchId: 'vgc-bo1-1',
+          ladderId: 'gen9championsvgc2026regmd',
+          slot: 'vgc',
+          format: 'gen9championsvgc2026regmd',
+          game: 1,
+          bestOf: 1,
+          swapped: false,
+          turn: 3,
+          activeSlot: 'p1',
+          turnStartedAt: NOW - 1,
+          turnBudgetSeconds: 55,
+          incrementSeconds: 0,
+          p1: {
+            slug: 'alpha', name: 'Alpha', version: '1.0',
+            bankSeconds: 120, lastTurnMillis: 200, meanTurnMillis: 200, ram: 800,
+          },
+          p2: {
+            slug: 'beta', name: 'Beta', version: '1.0',
+            bankSeconds: 120, lastTurnMillis: 200, meanTurnMillis: 200, ram: 800,
+          },
+        },
+        recentMatches: [],
+      },
+      nowSeconds: NOW,
+      resolveHref: () => undefined,
+    }));
+    expect(html).not.toContain('Game 1 / 1');
+    expect(html).toContain('Turn 3');
+  });
+
+  test('renders deferred-privacy chart tooltip on active byot win-probability chart', () => {
+    const base = sampleBo3HistoryMatch();
+    const activeByot: arena.BattleHistoryEntry = {
+      ...base,
+      ladderStatus: 'active',
+      games: base.games.map(g => ({
+        ...g,
+        logHref: undefined,
+        winHistory: [{turn: 1, p1: 0.6, p2: 0.4}, {turn: 3, p1: 0.8, p2: 0.2}],
+      })),
+    };
+    const html = render.battleInlineDetailHtml(activeByot);
+    expect(html).toContain('exact replays are published once the ladder stops accepting entries');
   });
 });

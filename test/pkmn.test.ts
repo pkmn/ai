@@ -1,3 +1,7 @@
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+
 import {ALL_SLOTS, Database} from '../db';
 import * as auth from '../server/auth';
 import {extractGlobalCliFlags} from '../tools/mock';
@@ -494,5 +498,80 @@ describe('pkmn CLI commands', () => {
     await runPkmnCli(['set-tournament-status', '3', 'completed'], {db, now: 1_760_000_700, log});
     expect(db.getRunningTournament()).toBeUndefined();
     expect(db.getTournament('3')?.completedAt).toBe(1_760_000_700);
+  });
+
+  test('set-ladder-status settling promotes private byot logs', async () => {
+    const pubDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-cli-byot-'));
+    try {
+      const lid = 'gen9championsvgc2026regmdbo3';
+      db.setLadderStatus('gen9championsvgc2026regmc', 'archived', 1_760_000_790);
+      db.syncLaddersFromYaml(`
+- name: VGC Bo3
+  id: ${lid}
+  format: gen9championsvgc2026regmdbo3
+  version: '0.11.0'
+  team: byot
+  status: active
+`, 1_760_000_800);
+      const privDir = path.join(pubDir, 'arena', 'ladders', '.private', lid);
+      fs.mkdirSync(privDir, {recursive: true});
+      fs.writeFileSync(path.join(privDir, 'm1a.log.json'), '{"log":[]}\n');
+      fs.writeFileSync(path.join(privDir, 'm1b.log.json'), '{"log":[]}\n');
+
+      await runPkmnCli(
+        ['set-ladder-status', lid, 'settling'],
+        {db, publicDir: pubDir, now: 1_760_000_810, log}
+      );
+      expect(db.getLadder(lid)?.status).toBe('settling');
+      expect(fs.existsSync(path.join(pubDir, 'arena', 'ladders', lid, 'm1a.log.json'))).toBe(true);
+      expect(fs.existsSync(path.join(pubDir, 'arena', 'ladders', lid, 'm1b.log.json'))).toBe(true);
+      expect(fs.existsSync(privDir)).toBe(false);
+    } finally {
+      fs.rmSync(pubDir, {recursive: true, force: true});
+    }
+  });
+
+  test('publish-ladder-archive rejects active byot ladders while accepting settling', async () => {
+    const pubDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-cli-byot-arch-'));
+    try {
+      const lid = 'gen9championsvgc2026regmdbo3';
+      db.setLadderStatus('gen9championsvgc2026regmc', 'archived', 1_760_000_790);
+      db.syncLaddersFromYaml(`
+- name: VGC Bo3
+  id: ${lid}
+  format: gen9championsvgc2026regmdbo3
+  version: '0.11.0'
+  team: byot
+  status: active
+`, 1_760_000_800);
+      const src = path.join(pubDir, 'src.tar.zst');
+      fs.writeFileSync(src, 'archive-bytes');
+
+      await expect(runPkmnCli(
+        ['publish-ladder-archive', lid, src],
+        {db, publicDir: pubDir, now: 1_760_000_810, log}
+      )).rejects.toThrow(/must be settling or archived/);
+
+      db.setLadderStatus(lid, 'settling', 1_760_000_820);
+      await runPkmnCli(
+        ['publish-ladder-archive', lid, src],
+        {db, publicDir: pubDir, now: 1_760_000_830, log}
+      );
+      expect(
+        fs.existsSync(path.join(pubDir, 'arena', 'ladders', lid, `${lid}-logs.tar.zst`))
+      ).toBe(true);
+    } finally {
+      fs.rmSync(pubDir, {recursive: true, force: true});
+    }
+  });
+
+  test('create-tournament rejects --team byot', async () => {
+    await expect(runPkmnCli(
+      [
+        'create-tournament', '9', '--name', 'Bad Team Mode', '--format', 'gen1ou',
+        '--version', '0.11.0', '--team', 'byot', '--starts', '2026-12-01T00:00:00Z',
+      ],
+      {db, now: 1_760_000_840, log}
+    )).rejects.toThrow(/--team must be harvested, random, pools, or custom/);
   });
 });

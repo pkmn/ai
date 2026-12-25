@@ -3736,7 +3736,7 @@ describe('Coordinator', () => {
       });
       Object.defineProperty(arbiter.TimeSlicedArenaGame.prototype, 'run', {
         ...origRunDesc,
-        async value(this: {selfProvidedTeam: boolean}) {
+        value(this: {selfProvidedTeam: boolean}) {
           seenSelfProvided.push(this.selfProvidedTeam);
           const game: arbiter.ArenaSeriesGameResult = {
             gameNumber: 1,
@@ -3752,7 +3752,7 @@ describe('Coordinator', () => {
             p2: {bankSeconds: 150, peakRam: 128, initMillis: 50, meanTurnMillis: 10,
               lastTurnMillis: 10},
           };
-          return {
+          return Promise.resolve({
             winner: game.winner,
             outcome: game.outcome,
             turns: game.turns,
@@ -3761,7 +3761,7 @@ describe('Coordinator', () => {
             p1: game.p1,
             p2: game.p2,
             games: [game],
-          };
+          });
         },
       });
       const harvestedLadder: coordinator.LadderSnapshot = {
@@ -3918,6 +3918,133 @@ describe('Coordinator', () => {
       expect(fs.existsSync(logsLadderDir)).toBe(false);
     } finally {
       Object.defineProperty(arbiter.TimeSlicedArenaGame.prototype, 'run', origRunDesc);
+      h.stateDb.close();
+    }
+  });
+
+  test('completes byot Bo3 writing a/b/c logs with fixed-seat heartbeats', async () => {
+    const h = createMockCoordHarness('byot-bo3-complete');
+    const bo3Ladder: coordinator.LadderSnapshot = {
+      ...h.ladderSnap,
+      id: 'gen9championsvgc2026regmdbo3',
+      slot: 'vgc',
+      format: 'gen9championsvgc2026regmdbo3',
+      team: 'byot',
+      status: 'active',
+      min: 2,
+    };
+    const mkGame = (
+      gameNumber: number,
+      outcome: 'W' | 'L',
+      initMillis: number
+    ): arbiter.ArenaSeriesGameResult => ({
+      gameNumber,
+      seed: `1,2,3,${gameNumber}`,
+      winner: outcome === 'W' ? 'p1' : 'p2',
+      outcome,
+      turns: 7,
+      endReason: 'win',
+      durationMillis: 10_000,
+      omniscientLog: `|turn|1\n|win|${outcome === 'W' ? 'Agent A' : 'Agent B'}\n`,
+      p1: {teamPacked: TEAM_ONE, bankSeconds: 120, peakRam: 256, initMillis,
+        lastTurnMillis: 80, meanTurnMillis: 90},
+      p2: {teamPacked: TEAM_TWO, bankSeconds: 115, peakRam: 280, initMillis,
+        lastTurnMillis: 90, meanTurnMillis: 100},
+    });
+    const g1 = mkGame(1, 'W', 500);
+    const g2 = mkGame(2, 'L', 0);
+    const g3 = mkGame(3, 'W', 0);
+    const origRunDesc = Object.getOwnPropertyDescriptor(
+      arbiter.TimeSlicedArenaGame.prototype,
+      'run'
+    )!;
+    Object.defineProperty(arbiter.TimeSlicedArenaGame.prototype, 'run', {
+      ...origRunDesc,
+      async value(this: {
+        onTurn?: (info: arbiter.TurnHeartbeatInfo) => Promise<void> | void;
+        onGameEnd?: (game: arbiter.ArenaSeriesGameResult) => Promise<void> | void;
+      }) {
+        await this.onGameEnd?.(g1);
+        await this.onTurn?.({
+          game: 2,
+          bestOf: 3,
+          phase: 'battle',
+          turn: 3,
+          activeSlot: 'p1',
+          turnStartedAt: 1000,
+          turnBudgetSeconds: 55,
+          incrementSeconds: 0,
+          omniscientLog: '|turn|3\n',
+          p1: {bankSeconds: 120, lastTurnMillis: 80, meanTurnMillis: 90, ram: 256},
+          p2: {bankSeconds: 115, lastTurnMillis: 90, meanTurnMillis: 100, ram: 280},
+        });
+        await this.onGameEnd?.(g2);
+        await this.onGameEnd?.(g3);
+        return {
+          winner: 'p1',
+          outcome: 'W',
+          turns: 21,
+          endReason: 'win',
+          omniscientLog: g3.omniscientLog,
+          p1: g1.p1,
+          p2: g1.p2,
+          games: [g1, g2, g3],
+        };
+      },
+    });
+    try {
+      installLocalAgent(h, {versionId: 30, agentId: 1, slug: 'foul-play', version: '3.0.0'});
+      installLocalAgent(h, {versionId: 25, agentId: 2, slug: 'pokechamp', version: '1.0.0'});
+
+      await h.coord.playNextScheduledMatch([bo3Ladder]);
+      expect(h.completedMatches).toHaveLength(1);
+      const completed = h.completedMatches[0];
+      expect(completed.match.outcome).toBe('W');
+      expect(completed.match.category).toBe('WLW');
+      expect(completed.match.games).toHaveLength(3);
+      expect(completed.logs).toHaveLength(3);
+      const g2Hb = h.heartbeats.find(hb => !('idle' in hb) && hb.game === 2);
+      expect(g2Hb && !('idle' in g2Hb) ? g2Hb.bestOf : undefined).toBe(3);
+      expect(g2Hb && !('idle' in g2Hb) ? g2Hb.swapped : undefined).toBe(false);
+
+      const dayDir = path.join(h.dirs.logs, bo3Ladder.id, new Date().toISOString().slice(0, 10));
+      const files = fs.readdirSync(dayDir).sort();
+      expect(files.map(f => f.slice(-10))).toEqual(['a.log.json', 'b.log.json', 'c.log.json']);
+    } finally {
+      Object.defineProperty(arbiter.TimeSlicedArenaGame.prototype, 'run', origRunDesc);
+      h.stateDb.close();
+    }
+  });
+
+  test('publishes byot archive only after settling ladder archives out-of-band', async () => {
+    const h = createMockCoordHarness('byot-archive-lifecycle');
+    try {
+      const ladderId = 'gen9championsvgc2026regmebo3';
+      const ladderDir = path.join(h.dirs.logs, ladderId);
+      const today = new Date().toISOString().slice(0, 10);
+      const todayDir = path.join(ladderDir, today);
+      fs.mkdirSync(todayDir, {recursive: true});
+      fs.writeFileSync(path.join(todayDir, 'bo3-1a.log.json'), '{"log":["|turn|1"]}\n');
+
+      const activeSnap: coordinator.LadderSnapshot = {
+        id: ladderId,
+        slot: 'vgc',
+        format: 'gen9championsvgc2026regmdbo3',
+        team: 'byot',
+        status: 'active',
+        min: 2,
+        entries: [],
+        pairAggregates: [],
+      };
+      await h.coord.playNextScheduledMatch([activeSnap]);
+      expect(h.uploadedArchives).toEqual([]);
+
+      await h.coord.playNextScheduledMatch([{...activeSnap, status: 'settling'}]);
+      expect(h.uploadedArchives).toEqual([]);
+
+      await h.coord.playNextScheduledMatch([]);
+      expect(h.uploadedArchives.map(u => u.ladderId)).toEqual([ladderId]);
+    } finally {
       h.stateDb.close();
     }
   });

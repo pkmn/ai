@@ -3444,3 +3444,138 @@ describe('ranked gate and Top-K reign invariants', () => {
     }
   });
 });
+
+describe('byot Bo3 ladder ratings replay', () => {
+  const NOW = 1_760_000_000;
+  const LID = 'gen9championsvgc2026regmdbo3';
+
+  function createByotFixture() {
+    const db = new database.Database(':memory:', {now: NOW});
+    db.syncLaddersFromYaml(`
+- name: VGC
+  id: ${LID}
+  format: gen9championsvgc2026regmdbo3
+  version: 0.11.3
+  team: byot
+  status: active
+`, NOW);
+    db.syncProjectsFromYaml(`
+- name: Alpha
+  active: 2026
+  arena: {qualified: true, owners: {a: a.1}}
+- name: Beta
+  active: 2026
+  arena: {qualified: true, owners: {b: b.2}}
+- name: Gamma
+  active: 2026
+  arena: {qualified: true, owners: {c: c.3}}
+`, undefined, NOW);
+    const versions: number[] = [];
+    for (const [slug, hashChar] of [['alpha', 'a'], ['beta', 'b'], ['gamma', 'c']] as const) {
+      db.setAgentLadders(slug, ['vgc'], NOW);
+      const ag = db.getAgentBySlug(slug)!;
+      const v = db.createSubmission({
+        agentId: ag.id,
+        version: '1.0',
+        package: 'bundle',
+        url: `https://example.com/${slug}.tar.zst`,
+        sha256: hashChar.repeat(64),
+        ladderIds: [LID],
+        now: NOW,
+      });
+      db.applySubmissionStatus({versionId: v.id, smokeStatus: 'passed', now: NOW + 10});
+      versions.push(v.id);
+    }
+    db.setLadderAnchor(LID, 'beta', '1.0', NOW + 20);
+    const side = {peakRam: 256, bankSeconds: 120, initMillis: 300, meanTurnMillis: 100};
+    const play = (
+      id: string,
+      p1Idx: number,
+      p2Idx: number,
+      seq: Array<'W' | 'L' | 'T'>,
+      completedAt: number
+    ) => {
+      const wins = seq.filter(x => x === 'W').length;
+      const losses = seq.filter(x => x === 'L').length;
+      const outcome: 'W' | 'L' | 'T' = wins > losses ? 'W' : losses > wins ? 'L' : 'T';
+      db.recordCompletedMatch({
+        match: {
+          id,
+          ladderId: LID,
+          p1VersionId: versions[p1Idx],
+          p2VersionId: versions[p2Idx],
+          seed: '1,2,3,4',
+          outcome,
+          category: seq.join(''),
+          games: seq.map((gOut, idx) => ({
+            gameNumber: idx + 1,
+            seed: idx === 0 ? '1,2,3,4' : `1,2,3,4:g${idx + 1}`,
+            outcome: gOut,
+            turns: 8,
+            endReason: gOut === 'T' ? 'tie' : 'win',
+            p1: idx === 0 ? side : {...side, initMillis: 0},
+            p2: idx === 0 ? side : {...side, initMillis: 0},
+          })),
+          completedAt,
+        },
+      });
+    };
+    return {db, versions, play};
+  }
+
+  test('replays byot Bo3 sweeps, 3-game series, ties identically to live ingestion', () => {
+    const {db, versions, play} = createByotFixture();
+    try {
+      play('bo3-1', 0, 1, ['W', 'W'], NOW + 100);
+      play('bo3-2', 0, 2, ['W', 'L', 'W'], NOW + 200);
+      play('bo3-3', 1, 2, ['W', 'T', 'L'], NOW + 300);
+      play('bo3-4', 2, 0, ['L', 'W', 'L'], NOW + 400);
+      play('bo3-5', 2, 1, ['L', 'L'], NOW + 500);
+
+      const beforeEntries = db.getLeaderboardEntries(LID);
+      const beforePairs = db.getPairAggregatesForLadder(LID);
+      expect(beforeEntries.find(e => e.versionId === versions[0])!.elo)
+        .toBeGreaterThan(beforeEntries.find(e => e.versionId === versions[1])!.elo);
+      expect(beforeEntries.find(e => e.versionId === versions[1])!.split).toBe(1);
+
+      db.replayLadderRatings(LID);
+      const afterEntries = db.getLeaderboardEntries(LID);
+      const afterPairs = db.getPairAggregatesForLadder(LID);
+      expect(afterPairs).toEqual(beforePairs);
+      for (const b of beforeEntries) {
+        const a = afterEntries.find(e => e.versionId === b.versionId)!;
+        expect(a.elo).toBeCloseTo(b.elo, 8);
+        expect(a.se).toBeCloseTo(b.se, 8);
+        expect(a.gxe).toBeCloseTo(b.gxe, 8);
+        expect([a.matches, a.ww, a.split, a.ll]).toEqual([b.matches, b.ww, b.split, b.ll]);
+      }
+    } finally {
+      db.close();
+    }
+  });
+
+  test('preserves quarantined entry replay parity on byot Bo3 ladders', () => {
+    const {db, versions, play} = createByotFixture();
+    try {
+      play('bo3-q1', 0, 1, ['W', 'W'], NOW + 100);
+      play('bo3-q2', 1, 2, ['W', 'L', 'W'], NOW + 200);
+      db.quarantineVersion('gamma', '1.0', 'broken /utm', NOW + 250);
+      play('bo3-q3', 0, 1, ['L', 'W', 'W'], NOW + 300);
+
+      const queryRows = () => db.db.prepare(
+        'SELECT version_id, role, elo FROM ladder_entries WHERE ladder_id = ? ORDER BY version_id'
+      ).all(LID) as Array<{version_id: number; role: string; elo: number}>;
+      const before = queryRows();
+      db.replayLadderRatings(LID);
+      const after = queryRows();
+      for (const b of before) {
+        const a = after.find(e => e.version_id === b.version_id)!;
+        expect(a.role).toBe(b.role);
+        expect(a.elo).toBeCloseTo(b.elo, 8);
+      }
+      expect(after.find(e => e.version_id === versions[2])!.role).toBe('quarantined');
+    } finally {
+      db.close();
+    }
+  });
+});

@@ -2982,6 +2982,23 @@ describe('/admin dashboard & API', () => {
     expect(html).not.toContain('&gt;1 in 1,000,000');
   });
 
+  test('renders actual game count in /admin slot P1 tooltip when games differs from 2x', () => {
+    const snap = admin.buildAdminSnapshot(db, 'scheibo', arenaHandle, now);
+    const bo3SlotP1: ratings.SlotP1Stats = {
+      matches: 10,
+      games: 27,
+      score: 15,
+      winPercent: 55.6,
+      wl: 0,
+      lw: 0,
+    };
+    snap.slotP1 = bo3SlotP1;
+    snap.ladders[0] = {...snap.ladders[0], slotP1: bo3SlotP1};
+    const html = admin.renderAdminPage({snapshot: snap, allLadders: db.getLadders()});
+    expect(html).toContain('(27 games)');
+    expect(html).not.toContain('(20 games)');
+  });
+
   test('rounds provisional SE up to avoid displaying SE 30 on /admin', () => {
     const rby = db.getCurrentLadders().find(l => l.slot === 'rby')!;
     const zero = db.getAgentBySlug('0-error')!;

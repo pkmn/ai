@@ -1772,4 +1772,98 @@ describe('TimeSlicedArenaGame', () => {
       fs.rmSync(dir, {recursive: true, force: true});
     }
   });
+
+  test('continues Bo3 through Game 3 after a Game 1 turn-limit tie', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-bo3-tie-'));
+    try {
+      const p1Spec = writeUtmBo3Agent(dir, 'p1-tie', {
+        team: BO3_LEGAL_TEAM,
+        movesByGame: ['move 2', 'move 1', 'move 2'],
+      });
+      const p2Spec = writeUtmBo3Agent(dir, 'p2-tie', {
+        team: BO3_LEGAL_TEAM,
+        movesByGame: ['move 2', 'move 2', 'move 1'],
+      });
+      const res = await new arbiter.TimeSlicedArenaGame({
+        format: 'gen9ou',
+        bestOf: 3,
+        selfProvidedTeam: true,
+        seed: '8,9,10,11',
+        p1: {spec: p1Spec},
+        p2: {spec: p2Spec},
+        devMode: true,
+        maxTurns: 1,
+      }).run();
+
+      expect(res.games.map(g => g.outcome)).toEqual(['T', 'W', 'L']);
+      expect(res.games[0].endReason).toBe('tie-1-turns');
+      expect(res.outcome).toBe('T');
+      expect(res.winner).toBe('tie');
+    } finally {
+      fs.rmSync(dir, {recursive: true, force: true});
+    }
+  });
+
+  test('resets invalid-choice strikes across Bo3 games after a Game 1 forfeit', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-bo3-strikes-'));
+    try {
+      const p1Spec = writeUtmBo3Agent(dir, 'p1-strikes', {
+        team: BO3_LEGAL_TEAM,
+        movesByGame: ['move 99', 'move 1', 'move 1'],
+      });
+      const p2Spec = writeUtmBo3Agent(dir, 'p2-strikes', {
+        team: BO3_LEGAL_TEAM,
+        movesByGame: ['move 2', 'move 2', 'move 2'],
+      });
+      const res = await new arbiter.TimeSlicedArenaGame({
+        format: 'gen9ou',
+        bestOf: 3,
+        selfProvidedTeam: true,
+        seed: '9,10,11,12',
+        p1: {spec: p1Spec},
+        p2: {spec: p2Spec},
+        devMode: true,
+      }).run();
+
+      expect(res.games.map(g => g.outcome)).toEqual(['L', 'W', 'W']);
+      expect(res.games[0].endReason).toBe('invalid-choice');
+      expect(res.outcome).toBe('W');
+      expect(res.winner).toBe('p1');
+    } finally {
+      fs.rmSync(dir, {recursive: true, force: true});
+    }
+  });
+
+  test('awards Bo3 forfeit win to P1 when P2 /utm team is illegal', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-bo3-p2-illegal-'));
+    try {
+      const p1Spec = writeUtmBo3Agent(dir, 'p1-ok', {
+        team: BO3_LEGAL_TEAM,
+        movesByGame: ['move 1'],
+      });
+      const p2Spec = writeUtmBo3Agent(dir, 'p2-bad', {
+        team: 'Mewtwo|||Pressure|Psystrike|||||||',
+        movesByGame: ['move 1'],
+      });
+      const res = await new arbiter.TimeSlicedArenaGame({
+        format: 'gen9ou',
+        bestOf: 3,
+        selfProvidedTeam: true,
+        seed: '10,11,12,13',
+        p1: {spec: p1Spec},
+        p2: {spec: p2Spec},
+        devMode: true,
+      }).run();
+
+      expect(res.outcome).toBe('W');
+      expect(res.winner).toBe('p1');
+      expect(res.endReason).toBe('invalid-choice');
+      expect(res.games).toHaveLength(2);
+      expect(
+        res.games.every(g => g.outcome === 'W' && g.endReason === 'invalid-choice')
+      ).toBe(true);
+    } finally {
+      fs.rmSync(dir, {recursive: true, force: true});
+    }
+  });
 });

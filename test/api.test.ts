@@ -6420,4 +6420,131 @@ describe('byot Bo3 ladder privacy', () => {
     expect(body.teamsHref).toBeUndefined();
     expect((await client.getPlayableLadders()).unpublishedPoolsLadders).toEqual([]);
   });
+
+  test('extracts unswapped Game 2 viewer pokemon omitting species on active byot', async () => {
+    await client.sendHeartbeat({
+      heartbeatSeq: 1,
+      matchId: 'vgc-bo3-priv-2',
+      ladderId: LID,
+      format: LID,
+      game: 2,
+      bestOf: 3,
+      swapped: false,
+      turn: 4,
+      activeSlot: 'p1',
+      turnStartedAt: 1_760_000_495,
+      turnBudgetSeconds: 55,
+      incrementSeconds: 0,
+      summaries: [{
+        ...G1_SUMMARY,
+        viewer: {lines: ['|switch|p1a: Miraidon|Miraidon, L50|100/100']},
+      }],
+      viewer: {
+        lines: ['|player|p1|0 ERROR|1', '|player|p2|Foul Play|2', '|turn|4'],
+        p1: {
+          lines: [],
+          pokemon: [
+            {ident: 'p1: Incineroar', condition: '120/200'},
+            {ident: 'p1: Rillaboom', condition: '200/200'},
+          ],
+        },
+        p2: {
+          lines: [],
+          pokemon: [
+            {ident: 'p2: Flutter Mane', condition: '0 fnt'},
+            {ident: 'p2: Urshifu', condition: '40/200'},
+          ],
+        },
+      },
+      p1: baseSlot('0-error', '0 ERROR'),
+      p2: baseSlot('foul-play', 'Foul Play'),
+    });
+    const doc = ctrl.getLiveDocument(1_760_000_500);
+    expect(doc.live?.viewer).toBeUndefined();
+    expect('viewer' in (doc.live?.summaries?.[0] ?? {})).toBe(false);
+    expect(doc.live?.p1.pokemon?.map(m => m.percent)).toEqual([60, 100]);
+    expect(doc.live?.p2.pokemon?.map(m => m.color)).toEqual(['red', 'fainted']);
+    const serialized = JSON.stringify(doc.live);
+    expect(serialized).not.toContain('Incineroar');
+    expect(serialized).not.toContain('Flutter Mane');
+    expect(serialized).not.toContain('Miraidon');
+  });
+
+  test('keeps persisted Game 3 winHistory continuous with live jittered curve', async () => {
+    const rawHistory = [
+      {turn: 1, p1: 0.62, p2: 0.38},
+      {turn: 3, p1: 0.74, p2: 0.26},
+    ];
+    await client.sendHeartbeat({
+      heartbeatSeq: 1,
+      matchId: 'vgc-bo3-priv-3',
+      ladderId: LID,
+      format: LID,
+      game: 3,
+      bestOf: 3,
+      swapped: false,
+      turn: 3,
+      activeSlot: 'p1',
+      turnStartedAt: 1_760_000_495,
+      turnBudgetSeconds: 55,
+      incrementSeconds: 0,
+      summaries: [G1_SUMMARY, {...G1_SUMMARY, winnerSlot: 'p2', turns: 9}],
+      winHistory: rawHistory,
+      p1: baseSlot('0-error', '0 ERROR'),
+      p2: baseSlot('foul-play', 'Foul Play'),
+    });
+    const liveCurve = ctrl.getLiveDocument(1_760_000_500).live?.winHistory;
+    expect(liveCurve).toHaveLength(2);
+
+    await client.completeMatch({
+      match: {
+        id: 'vgc-bo3-priv-3',
+        ladderId: LID,
+        p1VersionId: v1Id,
+        p2VersionId: v2Id,
+        seed: '1,2,3,4',
+        outcome: 'W',
+        category: 'WLW',
+        games: [
+          {gameNumber: 1, seed: '1,2,3,4', outcome: 'W', turns: 8, endReason: 'win',
+            p1: {peakRam: 800, bankSeconds: 130, meanTurnMillis: 240},
+            p2: {peakRam: 850, bankSeconds: 120, meanTurnMillis: 300}},
+          {gameNumber: 2, seed: '5,6,7,8', outcome: 'L', turns: 9, endReason: 'win',
+            p1: {peakRam: 800, bankSeconds: 125, meanTurnMillis: 250},
+            p2: {peakRam: 850, bankSeconds: 118, meanTurnMillis: 310}},
+          {gameNumber: 3, seed: '9,10,11,12', outcome: 'W', turns: 3, endReason: 'win',
+            p1: {peakRam: 800, bankSeconds: 122, meanTurnMillis: 245},
+            p2: {peakRam: 850, bankSeconds: 115, meanTurnMillis: 305},
+            winHistory: rawHistory},
+        ],
+        completedAt: 1_760_000_510,
+      },
+    });
+    const savedCurve = ctrl.getLiveDocument(1_760_000_520).recentMatches[0].games[2].winHistory;
+    expect(savedCurve).toEqual(liveCurve);
+  });
+
+  test('exposes viewer omitting coarseTelemetry on settling byot heartbeat', async () => {
+    db.setLadderStatus(LID, 'settling', 1_760_000_400);
+    await client.sendHeartbeat({
+      heartbeatSeq: 1,
+      matchId: 'vgc-bo3-settle-1',
+      ladderId: LID,
+      format: LID,
+      game: 1,
+      bestOf: 3,
+      swapped: false,
+      turn: 2,
+      activeSlot: 'p1',
+      turnStartedAt: 1_760_000_495,
+      turnBudgetSeconds: 55,
+      incrementSeconds: 0,
+      viewer: {lines: ['|player|p1|0 ERROR|1', '|turn|2']},
+      p1: baseSlot('0-error', '0 ERROR'),
+      p2: baseSlot('foul-play', 'Foul Play'),
+    });
+    const doc = ctrl.getLiveDocument(1_760_000_500);
+    expect(doc.live?.viewer?.lines).toEqual(['|player|p1|0 ERROR|1', '|turn|2']);
+    expect(doc.live?.coarseTelemetry).toBeUndefined();
+  });
 });
