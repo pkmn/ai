@@ -388,7 +388,7 @@ function formatCompactRam(meanRam: number, peakRam: number): {text: string; titl
       title: `Mean: ${mean.toLocaleString('en-US')} MiB · ${peakTip}`,
     };
   }
-  return {text: `${mean} MiB`, title: peakTip};
+  return {text: `${mean.toLocaleString('en-US')} MiB`, title: peakTip};
 }
 
 export function renderVersionsPane(opts: {

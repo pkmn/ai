@@ -10170,11 +10170,11 @@ describe('isomorphic UI bundles and battle components', () => {
   });
 
   test('renderVersionsPane formats RAM in GiB above 1024 MiB with MiB tooltips', () => {
-    const html = renderSampleVersions([3299, 806]);
+    const html = renderSampleVersions([3299, 1000]);
     expect(html).toContain(
       '<td class="num" title="Mean: 3,299 MiB · Peak: 3,500 MiB">3.2 GiB</td>'
     );
-    expect(html).toContain('<td class="num" title="Peak: 1,007 MiB">806 MiB</td>');
+    expect(html).toContain('<td class="num" title="Peak: 1,201 MiB">1,000 MiB</td>');
   });
 });
 
