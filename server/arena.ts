@@ -92,7 +92,7 @@ export {
 export type {PublicAgentInfo};
 
 const MAX_BODY_BYTES = 1024 * 1024;
-const MAX_MATCH_COMPLETE_BODY_BYTES = 4 * 1024 * 1024;
+const MAX_MATCH_COMPLETE_BODY_BYTES = 8 * 1024 * 1024;
 const MAX_GAME_COMPLETE_BODY_BYTES = 8 * 1024 * 1024;
 const RECENT_MATCHES_LIMIT = 25;
 
