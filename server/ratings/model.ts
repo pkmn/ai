@@ -491,10 +491,12 @@ function evalSeriesTerm(
   const D = 1 + eu + tieNu * eh;
   const pW = Math.exp(0.5 * (delta - u)) / D;
   const pL = Math.exp(0.5 * (-delta - u)) / D;
+  const pT = (tieNu * eh) / D;
   const mu = 0.5 * (pW - pL);
-  const v = 0.25 * (pW + pL) - mu * mu;
+  // Cancellation-free variance: `0.25*(pW+pL) - 0.25*(pW-pL)^2 = pW*pL + 0.25*(pW+pL)*pT`.
+  const v = pW * pL + 0.25 * (pW + pL) * pT;
   const ll = y * delta - n * (0.5 * u + Math.log(D)) + (ties > 0 && tieNu > 0 ? ties * logNu : 0);
-  return {ll, g: y - n * mu, w: n * v};
+  return {ll, g: y - n * mu, w: Math.max(1e-12 * n, n * v)};
 }
 
 function optimizeDavidsonNu(pairs: PairMatchCounts[], theta: Float64Array): number {
@@ -830,10 +832,10 @@ function seriesMoments(delta: number, tieNu = 0): {expectedScore: number; varian
   const D = 1 + eh * eh + tieNu * eh;
   const pW = Math.exp(0.5 * (delta - u)) / D;
   const pL = Math.exp(0.5 * (-delta - u)) / D;
-  const mu = 0.5 * (pW - pL);
+  const pT = (tieNu * eh) / D;
   return {
-    expectedScore: 0.5 + mu,
-    variance: 0.25 * (pW + pL) - mu * mu,
+    expectedScore: 0.5 + 0.5 * (pW - pL),
+    variance: pW * pL + 0.25 * (pW + pL) * pT,
   };
 }
 

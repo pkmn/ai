@@ -3254,4 +3254,18 @@ describe('3-outcome Davidson series ladder ratings', () => {
         seriesLogPosterior(cold.theta, pairs, cold.tieNu - eps)) / (2 * eps);
     expect(Math.abs(dNu)).toBeLessThan(1e-4);
   });
+
+  test('preserves positive series variance without cancellation at extreme delta', () => {
+    const vNoTie = ratings.matchScoreVariance(50, 0, 0, 'series', 0);
+    const vWithTie = ratings.matchScoreVariance(50, 0, 0, 'series', 0.5);
+    expect(vNoTie).toBeGreaterThan(0);
+    expect(vWithTie).toBeGreaterThan(vNoTie);
+    const cov = ratings.computeIndexedCovariance(
+      [{versionId: 1, elo: 1500}, {versionId: 2, elo: 1500 + 50 * ratings.ELO_SCALE}],
+      [{lowVersionId: 1, highVersionId: 2, ww: 10, wt: 0, split: 0, tl: 0, ll: 0}],
+      {model: 'series', tieNu: 0}
+    );
+    expect(cov.degree[0]).toBeGreaterThan(0);
+    expect(cov.degree[1]).toBeGreaterThan(0);
+  });
 });
