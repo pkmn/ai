@@ -3515,7 +3515,7 @@ async function startFixture(): Promise<Fixture> {
     },
     pools: {
       vgcBot: {
-        format: 'gen9championsvgc2026regmc',
+        format: VGC_LADDER_ID,
         updatedAt: NOW_SECONDS - 18 * 60,
         teams: 2853,
         liveTeams: 12,
