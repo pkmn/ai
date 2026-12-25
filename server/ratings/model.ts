@@ -600,7 +600,7 @@ export function computeLadderRatings(
         cand: new Float64Array(M),
       };
       tieNu = optimizeDavidsonNu(activePairs, theta);
-      for (let cycle = 0; cycle < 4; cycle++) {
+      for (let cycle = 0; cycle < 48; cycle++) {
         const logNu = tieNu > 0 ? Math.log(tieNu) : -Infinity;
         runPairwiseNewton({
           count: M,
@@ -612,7 +612,7 @@ export function computeLadderRatings(
           buf,
         });
         const nextNu = optimizeDavidsonNu(activePairs, theta);
-        const changed = Math.abs(nextNu - tieNu) > 1e-5 * Math.max(1, tieNu);
+        const changed = Math.abs(nextNu - tieNu) > 1e-7 * Math.max(1, tieNu);
         tieNu = nextNu;
         if (!changed) break;
       }

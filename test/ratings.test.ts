@@ -3220,4 +3220,38 @@ describe('3-outcome Davidson series ladder ratings', () => {
     expect(curve).toBeDefined();
     expect(curve!.targets[0].matchesNeeded).toBeGreaterThan(0);
   });
+
+  test('converges jointly on wide-spread tied series independent of warm start', () => {
+    const trueTheta = new Float64Array([-4, -2, 0, 2, 4]);
+    const trueNu = 3.0;
+    const pairs: ratings.PairMatchCounts[] = [];
+    for (let i = 0; i < 5; i++) {
+      for (let j = i + 1; j < 5; j++) {
+        const d = trueTheta[i] - trueTheta[j];
+        const eHalf = Math.exp(0.5 * d);
+        const eNegHalf = 1 / eHalf;
+        const denom = eHalf + eNegHalf + trueNu;
+        const n = 200;
+        const ww = Math.round((n * eHalf) / denom);
+        const ll = Math.round((n * eNegHalf) / denom);
+        const split = Math.max(0, n - ww - ll);
+        pairs.push({i, j, ww, wt: 0, split, tl: 0, ll});
+      }
+    }
+    const cold = ratings.computeLadderRatings(5, pairs, {model: 'series', anchorIndex: 2});
+    const warm = ratings.computeLadderRatings(5, pairs, {
+      model: 'series',
+      anchorIndex: 2,
+      warmStartTheta: trueTheta,
+    });
+    expect(Math.abs(cold.tieNu - warm.tieNu)).toBeLessThan(1e-5);
+    for (let i = 0; i < 5; i++) {
+      expect(Math.abs(cold.elo[i] - warm.elo[i])).toBeLessThan(1e-3);
+    }
+    const eps = 1e-6;
+    const dNu =
+      (seriesLogPosterior(cold.theta, pairs, cold.tieNu + eps) -
+        seriesLogPosterior(cold.theta, pairs, cold.tieNu - eps)) / (2 * eps);
+    expect(Math.abs(dNu)).toBeLessThan(1e-4);
+  });
 });
