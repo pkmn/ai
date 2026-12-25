@@ -15,6 +15,7 @@ import * as auth from '../server/auth';
 import * as badges from '../server/badges';
 import {buildClientAssets, bundleClient, escapeInlineScript} from '../server/bundle';
 import * as profile from '../server/profile';
+import * as profileViews from '../server/profile/views';
 import * as ratings from '../server/ratings';
 import * as render from '../server/render';
 import {formatPoolTeamLabel} from '../server/teams';
@@ -10077,6 +10078,92 @@ describe('isomorphic UI bundles and battle components', () => {
     expect(html).toContain('<code class="battle-id-full">gen9championsvgc2026regmd-0000207</code>');
     expect(html).toContain('<code class="battle-id-short">#207</code>');
     expect(html).not.toContain('class="agent-ver"');
+  });
+
+  test('renderVersionsPane formats large timings and RAM in compact units with tooltips', () => {
+    const makeEntry = (
+      ladderId: string,
+      versionId: number,
+      version: string,
+      role: db.AgentLadderProfileEntry['role'],
+      meanRam: number
+    ): db.AgentLadderProfileEntry => ({
+      ladderId,
+      versionId,
+      version,
+      package: 'bundle',
+      role,
+      isAnchor: false,
+      elo: 1562,
+      se: 49,
+      gxe: 53.8,
+      matches: 26,
+      ww: 7,
+      wt: 0,
+      split: 14,
+      tl: 0,
+      ll: 5,
+      currentWinStreak: 0,
+      currentLossStreak: 0,
+      maxWinStreak: 3,
+      maxLossStreak: 2,
+      currentUnbeatenStreak: 0,
+      currentWinlessStreak: 0,
+      maxUnbeatenStreak: 4,
+      maxWinlessStreak: 3,
+      crashes: 0,
+      timeouts: 0,
+      ooms: 0,
+      invalidChoices: 0,
+      invalidCantMove: 0,
+      invalidCantSwitch: 0,
+      invalidTarget: 0,
+      invalidOther: 0,
+      unavailableChoices: 0,
+      meanInitMillis: 14563,
+      meanTeamPreviewMillis: 676,
+      meanTurnMillis: 261,
+      meanRam,
+      peakRam: meanRam + 201,
+      meanCpuCores: 0.9,
+      cpuMatches: 26,
+      meanGpuPercent: 15,
+      gpuMatches: 26,
+      top1MaxStreakSeconds: 0,
+      top1TotalSeconds: 0,
+      top10MaxStreakSeconds: 0,
+      top10TotalSeconds: 0,
+      top100MaxStreakSeconds: 0,
+      top100TotalSeconds: 0,
+      startedAt: DAY_1,
+      submittedAt: DAY_1,
+    });
+    const html = String(profileViews.renderVersionsPane({
+      agentName: 'Loxias',
+      ladderKey: 'vgc',
+      isDefault: true,
+      entriesDesc: [
+        makeEntry('gen9championsvgc2026regmd', 2, '0.1.1-vgc', 'champion', 3299),
+        makeEntry('gen9championsvgc2026regmc', 1, '0.0.1-vgc', 'retired', 806),
+      ],
+      snapshots: [],
+      projections: new Map(),
+      nowSec: NOW,
+      seasonMeta: new Map([
+        ['gen9championsvgc2026regmd', {name: 'Reg M-D', createdAt: DAY_2}],
+        ['gen9championsvgc2026regmc', {name: 'Reg M-C', createdAt: DAY_1, archivedAt: DAY_2}],
+      ]),
+    }));
+    expect(html).toContain('<table class="versions-table">');
+    expect(html).toContain('(Reg M-D)');
+    expect(html).toContain('(Reg M-C)');
+    expect(html).toContain('<td class="num" title="14,563 ms">14.6s</td>');
+    expect(html).toContain('<td class="num">676ms</td>');
+    expect(html).toContain('<td class="num">261ms</td>');
+    expect(html).toContain(
+      '<td class="num" title="Mean: 3,299 MiB · Peak: 3,500 MiB">3.2 GiB</td>'
+    );
+    expect(html).toContain('<td class="num" title="Peak: 1,007 MiB">806 MiB</td>');
   });
 });
 

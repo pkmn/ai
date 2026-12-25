@@ -6361,4 +6361,325 @@ describe('mock scenarios & E2E lifecycle', () => {
       fs.rmSync(tmpDir, {recursive: true, force: true});
     }
   }, 30_000);
+
+  test('fits battles history on 375px mobile and versions on 1280px desktop', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-e2e-tables-fit-'));
+    const nowSeconds = 1_766_000_000;
+    const db = new Database(':memory:', {now: nowSeconds});
+    try {
+      db.syncLadders(undefined, nowSeconds - 86400 * 30);
+      const regMd = db.getLadder('gen9championsvgc2026regmd')!;
+      const regMc = db.getLadder('gen9championsvgc2026regmc')!;
+      db.db.prepare("UPDATE ladders SET status = 'active', archived_at = NULL WHERE id = ?")
+        .run(regMd.id);
+      db.db.prepare("UPDATE ladders SET status = 'archived', archived_at = ? WHERE id = ?")
+        .run(nowSeconds - 86400 * 7, regMc.id);
+
+      db.syncProjectsFromYaml(
+        [
+          '- name: Loxias',
+          '  active: 2026',
+          '  arena:',
+          '    owners:',
+          '      loxdev: loxdev.9101',
+          '- name: Mocca',
+          '  active: 2026',
+          '  arena:',
+          '    owners:',
+          '      moccadev: moccadev.9102',
+        ].join('\n'),
+        undefined,
+        nowSeconds - 86400 * 30
+      );
+      const agentA = db.getAgentBySlug('loxias')!;
+      const agentB = db.getAgentBySlug('mocca')!;
+      db.setAgentLadders(agentA.slug, ['vgc'], nowSeconds - 86400 * 30);
+      db.setAgentLadders(agentB.slug, ['vgc'], nowSeconds - 86400 * 30);
+
+      const addVersion = (
+        agentId: number,
+        ladderId: string,
+        version: string,
+        role: 'champion' | 'challenger' | 'retired',
+        stats: {
+          elo: number;
+          se: number;
+          ww: number;
+          split: number;
+          ll: number;
+          init: number;
+          preview: number;
+          turn: number;
+          ram: number;
+          cpu: number;
+          gpu: number;
+          submittedAt: number;
+        }
+      ): number => {
+        const res = db.db.prepare(
+          `INSERT INTO agent_versions (
+            agent_id, version, package, url, sha256, ladders_json, smoke_status, submitted_at
+          ) VALUES (?, ?, 'bundle', ?, ?, ?, 'passed', ?)`
+        ).run(
+          agentId,
+          version,
+          `https://example.com/${agentId}-${version}.tar.zst`,
+          'a'.repeat(64),
+          JSON.stringify([ladderId]),
+          stats.submittedAt
+        );
+        const verId = Number(res.lastInsertRowid);
+        db.db.prepare(
+          `INSERT INTO ladder_entries (
+            ladder_id, version_id, role, is_anchor, started_at, retired_at,
+            elo, se, gxe, matches, ww, wt, split, tl, ll,
+            mean_init_millis, mean_team_preview_millis, team_preview_matches,
+            mean_turn_millis, mean_ram, peak_ram,
+            mean_cpu_cores, cpu_matches, mean_gpu_percent, gpu_matches
+          ) VALUES (?, ?, ?, 0, ?, ?, ?, ?, 53.8, ?, ?, 0, ?, 0, ?, ?, ?, 26,
+            ?, ?, ?, ?, 26, ?, 26)`
+        ).run(
+          ladderId,
+          verId,
+          role,
+          stats.submittedAt,
+          role === 'retired' ? stats.submittedAt + 86400 : null,
+          stats.elo,
+          stats.se,
+          stats.ww + stats.split + stats.ll,
+          stats.ww,
+          stats.split,
+          stats.ll,
+          stats.init,
+          stats.preview,
+          stats.turn,
+          stats.ram,
+          stats.ram + 150,
+          stats.cpu,
+          stats.gpu
+        );
+        return verId;
+      };
+
+      const primaryVerA = addVersion(agentA.id, regMd.id, '0.1.1-vgc', 'champion', {
+        elo: 1562,
+        se: 49,
+        ww: 7,
+        split: 14,
+        ll: 5,
+        init: 14563,
+        preview: 676,
+        turn: 261,
+        ram: 3299,
+        cpu: 0.9,
+        gpu: 15,
+        submittedAt: nowSeconds - 86400,
+      });
+      addVersion(agentA.id, regMd.id, '0.1.0-vgc', 'challenger', {
+        elo: 1500,
+        se: 54,
+        ww: 2,
+        split: 16,
+        ll: 4,
+        init: 12318,
+        preview: 334,
+        turn: 110,
+        ram: 2517,
+        cpu: 1.1,
+        gpu: 8,
+        submittedAt: nowSeconds - 86400 * 3,
+      });
+      addVersion(agentA.id, regMc.id, '0.0.1-vgc', 'retired', {
+        elo: 1576,
+        se: 22,
+        ww: 28,
+        split: 80,
+        ll: 26,
+        init: 14630,
+        preview: 55,
+        turn: 196,
+        ram: 3127,
+        cpu: 1.1,
+        gpu: 9,
+        submittedAt: nowSeconds - 86400 * 10,
+      });
+      addVersion(agentA.id, regMc.id, '0.0.0-vgc', 'retired', {
+        elo: 1555,
+        se: 19,
+        ww: 37,
+        split: 111,
+        ll: 39,
+        init: 15968,
+        preview: 504,
+        turn: 109,
+        ram: 3352,
+        cpu: 0.9,
+        gpu: 15,
+        submittedAt: nowSeconds - 86400 * 15,
+      });
+      const primaryVerB = addVersion(agentB.id, regMd.id, '0.1.2-md', 'champion', {
+        elo: 1500,
+        se: 40,
+        ww: 10,
+        split: 8,
+        ll: 10,
+        init: 12318,
+        preview: 334,
+        turn: 110,
+        ram: 2517,
+        cpu: 0.9,
+        gpu: 8,
+        submittedAt: nowSeconds - 86400 * 2,
+      });
+      db.recordCompletedMatch({
+        match: {
+          id: `${regMd.id}-0000207`,
+          ladderId: regMd.id,
+          p1VersionId: primaryVerA,
+          p2VersionId: primaryVerB,
+          seed: '1,2,3,4',
+          game1Outcome: 'W',
+          game2Outcome: 'W',
+          category: 'WW',
+          game1Turns: 9,
+          game2Turns: 11,
+          game1EndReason: 'normal',
+          game2EndReason: 'normal',
+          p1Game1PeakRam: 3200,
+          p1Game2PeakRam: 3299,
+          p2Game1PeakRam: 2500,
+          p2Game2PeakRam: 2517,
+          p1Game1BankSeconds: 400,
+          p1Game2BankSeconds: 392,
+          p2Game1BankSeconds: 405,
+          p2Game2BankSeconds: 398,
+          p1Game1MeanTurnMillis: 250,
+          p1Game2MeanTurnMillis: 272,
+          p2Game1MeanTurnMillis: 190,
+          p2Game2MeanTurnMillis: 200,
+          completedAt: nowSeconds - 240,
+        },
+      });
+      db.db.prepare(
+        `UPDATE matches
+         SET p1_elo_before = 1560, p1_elo_after = 1562, p2_elo_before = 1504, p2_elo_after = 1500
+         WHERE id = ?`
+      ).run(`${regMd.id}-0000207`);
+
+      const app = createTestPolkaApp();
+      const pubDir = path.join(tmpDir, 'public');
+      fs.mkdirSync(pubDir, {recursive: true});
+      const arenaHandle = arena.register(app, {
+        db, arenaSecret: E2E_ARENA_SECRET, publicDir: pubDir, now: () => nowSeconds,
+      });
+      render.register(app, {
+        db, arena: arenaHandle, publicDir: pubDir, now: () => nowSeconds,
+      });
+      const server = http.createServer((req, res) => {
+        if (req.url && /^\/index\.[^/]+\.css$/.test(req.url)) {
+          const cssPath = root('public', req.url.slice(1));
+          if (fs.existsSync(cssPath)) {
+            res.writeHead(200, {'Content-Type': 'text/css; charset=utf-8'});
+            res.end(fs.readFileSync(cssPath));
+            return;
+          }
+        }
+        void app.handler(req as polka.Request, res);
+      });
+      await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+      const baseUrl = `http://127.0.0.1:${(server.address() as {port: number}).port}`;
+
+      let browser: TestBrowser | undefined;
+      try {
+        browser = await launchTestBrowser();
+        const mobileCtx = await browser.newContext({viewport: {width: 375, height: 667}});
+        const mobilePage = await mobileCtx.newPage();
+        await mobilePage.goto(`${baseUrl}/arena/battles/`, {waitUntil: 'domcontentloaded'});
+
+        const battlesFit = await mobilePage.evaluate(() => {
+          const table = document.getElementById('battles-table') as HTMLElement;
+          const wrap = table.closest('.table-wrap') as HTMLElement;
+          const full = table.querySelector('.battle-id-full') as HTMLElement;
+          const short = table.querySelector('.battle-id-short') as HTMLElement;
+          const row = table.querySelector('tbody tr.battle-row') as HTMLElement;
+          return {
+            tableScroll: wrap.scrollWidth,
+            tableClient: wrap.clientWidth,
+            pageOverflow: document.documentElement.scrollWidth - window.innerWidth,
+            fullDisplay: getComputedStyle(full).display,
+            shortDisplay: getComputedStyle(short).display,
+            shortText: short.textContent?.trim(),
+            rowHeight: row.getBoundingClientRect().height,
+          };
+        });
+        expect(battlesFit.tableScroll).toBeLessThanOrEqual(battlesFit.tableClient);
+        expect(battlesFit.pageOverflow).toBeLessThanOrEqual(0);
+        expect(battlesFit.fullDisplay).toBe('none');
+        expect(battlesFit.shortDisplay).toBe('inline');
+        expect(battlesFit.shortText).toBe('VGC');
+        expect(battlesFit.rowHeight).toBeLessThan(36);
+
+        await mobilePage.locator('#battles-table tr.battle-row td').first().click();
+        const expandedId = await mobilePage.evaluate(() => {
+          const el = document.querySelector<HTMLElement>(
+            '#battles-table tr.battle-detail-row:not(.hide) .battle-detail-id'
+          );
+          return el ? {display: getComputedStyle(el).display, text: el.textContent?.trim()} : null;
+        });
+        expect(expandedId?.display).toBe('inline');
+        expect(expandedId?.text).toContain(`${regMd.id}-0000207`);
+
+        await mobilePage.goto(`${baseUrl}/projects/${agentA.slug}/`, {
+          waitUntil: 'domcontentloaded',
+        });
+        const profileMatchesFit = await mobilePage.evaluate(() => {
+          const table = document.querySelector('.matches-table') as HTMLElement;
+          const wrap = table.closest('.table-wrap') as HTMLElement;
+          const short = table.querySelector('.battle-id-short') as HTMLElement;
+          const row = table.querySelector('tbody tr.battle-row') as HTMLElement;
+          return {
+            tableScroll: wrap.scrollWidth,
+            tableClient: wrap.clientWidth,
+            shortText: short.textContent?.trim(),
+            rowHeight: row.getBoundingClientRect().height,
+          };
+        });
+        expect(profileMatchesFit.tableScroll).toBeLessThanOrEqual(profileMatchesFit.tableClient);
+        expect(profileMatchesFit.shortText).toBe('#207');
+        expect(profileMatchesFit.rowHeight).toBeLessThan(36);
+        await mobileCtx.close();
+
+        const desktopCtx = await browser.newContext({viewport: {width: 1280, height: 900}});
+        const desktopPage = await desktopCtx.newPage();
+        await desktopPage.goto(`${baseUrl}/projects/${agentA.slug}/`, {
+          waitUntil: 'domcontentloaded',
+        });
+        const versionsFit = await desktopPage.evaluate(() => {
+          const table = document.querySelector('#versions .versions-table') as HTMLElement;
+          const wrap = table.closest('.table-wrap') as HTMLElement;
+          return {
+            tableScroll: wrap.scrollWidth,
+            tableClient: wrap.clientWidth,
+            pageOverflow: document.documentElement.scrollWidth - window.innerWidth,
+            text: table.textContent ?? '',
+          };
+        });
+        expect(versionsFit.tableScroll).toBeLessThanOrEqual(versionsFit.tableClient);
+        expect(versionsFit.pageOverflow).toBeLessThanOrEqual(0);
+        expect(versionsFit.text).toContain('(Reg M-D)');
+        expect(versionsFit.text).toContain('(Reg M-C)');
+        expect(versionsFit.text).toContain('14.6s');
+        expect(versionsFit.text).toContain('3.2 GiB');
+        await desktopCtx.close();
+      } finally {
+        await browser?.close();
+        arenaHandle.close();
+        server.closeAllConnections();
+        await new Promise<void>(resolve => server.close(() => resolve()));
+      }
+    } finally {
+      db.close();
+      fs.rmSync(tmpDir, {recursive: true, force: true});
+    }
+  }, 30_000);
 });

@@ -367,6 +367,30 @@ export function renderVersionsLineageSvg(
   );
 }
 
+function formatCompactMillis(millis: number): {text: string; title?: string} {
+  const rounded = Math.round(millis);
+  if (rounded >= 1000) {
+    return {
+      text: `${(rounded / 1000).toFixed(1)}s`,
+      title: `${rounded.toLocaleString('en-US')} ms`,
+    };
+  }
+  return {text: `${rounded}ms`};
+}
+
+function formatCompactRam(meanRam: number, peakRam: number): {text: string; title: string} {
+  const mean = Math.round(meanRam);
+  const peak = Math.round(peakRam);
+  const peakTip = `Peak: ${peak.toLocaleString('en-US')} MiB`;
+  if (mean >= 1024) {
+    return {
+      text: `${(mean / 1024).toFixed(1)} GiB`,
+      title: `Mean: ${mean.toLocaleString('en-US')} MiB · ${peakTip}`,
+    };
+  }
+  return {text: `${mean} MiB`, title: peakTip};
+}
+
 export function renderVersionsPane(opts: {
   agentName: string;
   ladderKey: string;
@@ -421,6 +445,7 @@ export function renderVersionsPane(opts: {
         agentName, ladderKey, entriesDesc, snapshots, endRefSeconds, seasonMeta
       )}
       <util.PaginatedTable
+        className='versions-table'
         head={(
           <tr>
             <th>Version</th>
@@ -485,13 +510,12 @@ export function renderVersionsPane(opts: {
           const wins = e.ww + e.wt;
           const losses = e.ll + e.tl;
           const ties = e.split;
-          const initText = `${Math.round(e.meanInitMillis)} ms`;
-          const tpText = e.meanTeamPreviewMillis !== undefined
-            ? `${Math.round(e.meanTeamPreviewMillis)} ms`
-            : '—';
-          const turnText = `${Math.round(e.meanTurnMillis)} ms`;
-          const meanRamText = `${Math.round(e.meanRam).toLocaleString('en-US')} MiB`;
-          const peakRamTip = `Peak: ${Math.round(e.peakRam).toLocaleString('en-US')} MiB`;
+          const initDisp = formatCompactMillis(e.meanInitMillis);
+          const tpDisp = e.meanTeamPreviewMillis !== undefined
+            ? formatCompactMillis(e.meanTeamPreviewMillis)
+            : {text: '—'};
+          const turnDisp = formatCompactMillis(e.meanTurnMillis);
+          const ramDisp = formatCompactRam(e.meanRam, e.peakRam);
           const hasRowCpu = e.cpuMatches > 0 && e.meanCpuCores > 0;
           const hasRowGpu = e.gpuMatches > 0 && Math.round(e.meanGpuPercent) > 0;
           const cpuText = hasRowCpu ? e.meanCpuCores.toFixed(1) : '—';
@@ -577,10 +601,10 @@ export function renderVersionsPane(opts: {
               <td className='num' title={render.formatMatchRecordTooltip(e)}>
                 {wins}–{ties}–{losses}
               </td>
-              <td className='num'>{initText}</td>
-              {hasTeamPreview && <td className='num'>{tpText}</td>}
-              <td className='num'>{turnText}</td>
-              <td className='num' title={peakRamTip}>{meanRamText}</td>
+              <td className='num' title={initDisp.title}>{initDisp.text}</td>
+              {hasTeamPreview && <td className='num' title={tpDisp.title}>{tpDisp.text}</td>}
+              <td className='num' title={turnDisp.title}>{turnDisp.text}</td>
+              <td className='num' title={ramDisp.title}>{ramDisp.text}</td>
               {hasCpu && (
                 <td className={hasRowCpu ? 'num' : 'num muted'}>{cpuText}</td>
               )}

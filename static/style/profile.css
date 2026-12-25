@@ -97,6 +97,11 @@ header h1 svg {
   white-space: normal;
 }
 
+.versions-table th,
+.versions-table td {
+  padding-inline: 0.24rem;
+}
+
 .h2h-mean-row .muted,
 .h2h-table th .muted {
   font-weight: normal;
@@ -109,6 +114,16 @@ header h1 svg {
 
 .kv td:first-child {
   width: 11ch;
+}
+
+.versions-table th:first-child,
+.versions-table td:first-child {
+  padding-left: 0.33rem;
+}
+
+.versions-table th:last-child,
+.versions-table td:last-child {
+  padding-right: 0.33rem;
 }
 
 .telemetry-summary {
