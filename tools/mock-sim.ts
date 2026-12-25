@@ -663,6 +663,7 @@ export interface LiveGameSeatSim {
 export interface LiveGameSim {
   game: number;
   swapped: boolean;
+  includesInit: boolean;
   format: string;
   isDoubles: boolean;
   isRandom: boolean;
@@ -690,6 +691,7 @@ export interface LiveGameSim {
 
 export interface CompletedSimGame {
   gameNumber: number;
+  includesInit: boolean;
   outcome: ratings.GameOutcome;
   turns: number;
   endReason: string;
@@ -882,14 +884,14 @@ export function buildSimLogStartLines(game: LiveGameSim): string[] {
 export function buildSimAiLogLines(game: LiveGameSim, turn: number): string[] {
   const pt = game.fullWinHistory?.find(p => p.turn === turn);
   if (!pt) return [];
-  const seat1Win = game.game === 2 ? pt.p2 : pt.p1;
-  const seat2Win = game.game === 2 ? pt.p1 : pt.p2;
-  const seat1Depth = game.game === 2 ? pt.p2Depth : pt.p1Depth;
-  const seat2Depth = game.game === 2 ? pt.p1Depth : pt.p2Depth;
-  const seat1Nodes = game.game === 2 ? pt.p2Nodes : pt.p1Nodes;
-  const seat2Nodes = game.game === 2 ? pt.p1Nodes : pt.p2Nodes;
-  const seat1Nps = game.game === 2 ? pt.p2Nps : pt.p1Nps;
-  const seat2Nps = game.game === 2 ? pt.p1Nps : pt.p2Nps;
+  const seat1Win = game.swapped ? pt.p2 : pt.p1;
+  const seat2Win = game.swapped ? pt.p1 : pt.p2;
+  const seat1Depth = game.swapped ? pt.p2Depth : pt.p1Depth;
+  const seat2Depth = game.swapped ? pt.p1Depth : pt.p2Depth;
+  const seat1Nodes = game.swapped ? pt.p2Nodes : pt.p1Nodes;
+  const seat2Nodes = game.swapped ? pt.p1Nodes : pt.p2Nodes;
+  const seat1Nps = game.swapped ? pt.p2Nps : pt.p1Nps;
+  const seat2Nps = game.swapped ? pt.p1Nps : pt.p2Nps;
   const out: string[] = [];
   if (seat1Win !== undefined) {
     const info: arena.PublicAgentInfo = {
@@ -1023,7 +1025,7 @@ export function resolveSimTurn(
   if (turn < game.totalTurns) {
     turnLines.push(`|turn|${turn + 1}`);
   } else {
-    const seat1Outcome: ratings.GameOutcome = game.game === 2
+    const seat1Outcome: ratings.GameOutcome = game.swapped
       ? (game.outcome === 'W' ? 'L' : game.outcome === 'L' ? 'W' : 'T')
       : game.outcome;
     if (seat1Outcome === 'T') {

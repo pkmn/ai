@@ -2763,7 +2763,11 @@ export class Runner {
       const ladder = this.resolveLadders(ladderSpec)[0];
       const p1 = this.resolveAgentVersion(p1Spec, ladder.id);
       const p2 = this.resolveAgentVersion(p2Spec, ladder.id);
-      const game: 1 | 2 = Number(getFlag(cmd, 'game') ?? 1) === 2 ? 2 : 1;
+      const maxGames = ladder.team === 'byot' ? ladder.bestOf : 2;
+      const rawGame = Number(getFlag(cmd, 'game') ?? 1);
+      const game = Number.isInteger(rawGame)
+        ? Math.max(1, Math.min(maxGames, rawGame))
+        : 1;
       const turn = Number(getFlag(cmd, 'turn') ?? 9);
       const activeSlot: 'p1' | 'p2' = getFlag(cmd, 'active') === 'p2' ? 'p2' : 'p1';
       const g1WinnerRaw = getFlag(cmd, 'g1-winner') ?? 'p1';
@@ -2872,9 +2876,10 @@ export class Runner {
       let p1Pokemon: unknown[] | undefined;
       let p2Pokemon: unknown[] | undefined;
       const isPublicLive = arena.isLadderPublic(ladder);
+      const swapped = ladder.team !== 'byot' && game === 2;
       if (isPublicLive) {
-        const seat1Name = game === 2 ? p2.agentName : p1.agentName;
-        const seat2Name = game === 2 ? p1.agentName : p2.agentName;
+        const seat1Name = swapped ? p2.agentName : p1.agentName;
+        const seat2Name = swapped ? p1.agentName : p2.agentName;
         const t1Packed = samplePackedTournamentTeam(ladder.format, p1.agentId);
         const t2Packed = samplePackedTournamentTeam(ladder.format, p2.agentId + 1);
         const p1Mons = tournaments.parsePackedTeamSpecies(t1Packed);
@@ -2947,6 +2952,56 @@ export class Runner {
         }
         : undefined;
 
+      const summaries: arena.LiveGameSummary[] = [];
+      for (let priorGame = 1; priorGame < game; priorGame++) {
+        const priorWinner: 'p1' | 'p2' | undefined = priorGame === 1
+          ? g1Winner
+          : g1Winner === 'p1'
+            ? (priorGame % 2 === 0 ? 'p2' : 'p1')
+            : g1Winner === 'p2'
+              ? (priorGame % 2 === 0 ? 'p1' : 'p2')
+              : (priorGame % 2 === 0 ? 'p1' : 'p2');
+        const priorTurns = priorGame === 1
+          ? g1Turns
+          : Math.max(1, g1Turns + (priorGame % 2 === 0 ? 2 : -1));
+        const priorReason = priorGame === 1 ? g1Reason : (priorWinner ? 'win' : 'tie');
+        const includeInit = !(ladder.team === 'byot' && priorGame > 1);
+        summaries.push({
+          ...(priorWinner ? {winnerSlot: priorWinner} : {}),
+          turns: priorTurns,
+          endReason: priorReason,
+          p1: {
+            bankSeconds: Math.max(0, timer.startingSeconds - 6 - (priorGame - 1) * 4),
+            ...(includeInit ? {initMillis: 740} : {}),
+            ...(ladder.slot === 'sv' || ladder.slot === 'vgc'
+              ? {teamPreviewMillis: 410 + (priorGame - 1) * 35}
+              : {}),
+            meanTurnMillis: 268 + (priorGame - 1) * 18,
+            ram: Math.max(64, p1Ram - 32 + (priorGame - 1) * 16),
+            cpuCores: 2.8,
+            gpuPercent: 91,
+            ...(p2Team ? {team: p2Team} : {}),
+            pokemon: buildFinishedPokemon(
+              priorWinner === 'p1' ? 'win' : priorWinner === 'p2' ? 'loss' : 'tie'
+            ),
+          },
+          p2: {
+            bankSeconds: Math.max(0, timer.startingSeconds - 19 - (priorGame - 1) * 5),
+            ...(includeInit ? {initMillis: 790} : {}),
+            ...(ladder.slot === 'sv' || ladder.slot === 'vgc'
+              ? {teamPreviewMillis: 460 + (priorGame - 1) * 30}
+              : {}),
+            meanTurnMillis: 304 + (priorGame - 1) * 15,
+            ram: Math.max(64, p2Ram - 64 + (priorGame - 1) * 20),
+            cpuCores: 3.4,
+            ...(p1Team ? {team: p1Team} : {}),
+            pokemon: buildFinishedPokemon(
+              priorWinner === 'p2' ? 'win' : priorWinner === 'p1' ? 'loss' : 'tie'
+            ),
+          },
+        });
+      }
+
       const liveMatch: arena.LiveMatch = {
         heartbeatSeq: this.state.heartbeatSeq,
         matchId,
@@ -2958,50 +3013,13 @@ export class Runner {
         turn,
         activeSlot,
         ...(pick ? {pick} : {}),
-        startedAt: this.state.now - (game === 2 ? 195 : 75),
+        startedAt: this.state.now - (75 + (game - 1) * 120),
         turnStartedAt: this.state.now - 4,
         turnBudgetSeconds: Math.min(timer.maxPerTurnSeconds, activeBank),
         incrementSeconds: inc,
         ...(!isPublicLive ? {coarseTelemetry: true} : {}),
         ...(liveWinHistory ? {winHistory: liveWinHistory} : {}),
-        ...(game >= 2
-          ? {
-            summaries: [{
-              winnerSlot: g1Winner,
-              turns: g1Turns,
-              endReason: g1Reason,
-              p1: {
-                bankSeconds: Math.max(0, timer.startingSeconds - 6),
-                initMillis: 740,
-                ...(ladder.slot === 'sv' || ladder.slot === 'vgc'
-                  ? {teamPreviewMillis: 410}
-                  : {}),
-                meanTurnMillis: 268,
-                ram: Math.max(64, p1Ram - 32),
-                cpuCores: 2.8,
-                gpuPercent: 91,
-                ...(p2Team ? {team: p2Team} : {}),
-                pokemon: buildFinishedPokemon(
-                  g1Winner === 'p1' ? 'win' : g1Winner === 'p2' ? 'loss' : 'tie'
-                ),
-              },
-              p2: {
-                bankSeconds: Math.max(0, timer.startingSeconds - 19),
-                initMillis: 790,
-                ...(ladder.slot === 'sv' || ladder.slot === 'vgc'
-                  ? {teamPreviewMillis: 460}
-                  : {}),
-                meanTurnMillis: 304,
-                ram: Math.max(64, p2Ram - 64),
-                cpuCores: 3.4,
-                ...(p1Team ? {team: p1Team} : {}),
-                pokemon: buildFinishedPokemon(
-                  g1Winner === 'p2' ? 'win' : g1Winner === 'p1' ? 'loss' : 'tie'
-                ),
-              },
-            }],
-          }
-          : {}),
+        ...(summaries.length > 0 ? {summaries} : {}),
         ...(liveLines && perspective
           ? {
             viewer: {
@@ -4063,9 +4081,14 @@ export class Runner {
       )
       : undefined;
 
-    return {
+    const isPersistentReuse = ladder.team === 'byot' && game > 1;
+    const initialPhase: arena.LivePhase = isPersistentReuse
+      ? (hasPreview ? 'preview' : 'battle')
+      : 'init';
+    const liveGame: LiveGameSim = {
       game,
       swapped,
+      includesInit: !isPersistentReuse,
       format: ladder.format,
       isDoubles,
       isRandom,
@@ -4075,8 +4098,8 @@ export class Runner {
       outcome,
       endReason,
       totalTurns,
-      phase: 'init',
-      turn: 0,
+      phase: initialPhase,
+      turn: initialPhase === 'battle' ? 1 : 0,
       stepInTurn: 0,
       resolvedTurn: -1,
       finished: false,
@@ -4096,7 +4119,7 @@ export class Runner {
         lastTurnMillis: 0,
         totalTurnMillis: 0,
         turnCount: 0,
-        ram: 64,
+        ram: isPersistentReuse ? matchSim.p1.ram : 64,
         targetRam: matchSim.p1.ram,
         cpuCores: p1Cpu,
         ...(p1Gpu !== undefined ? {gpuPercent: p1Gpu} : {}),
@@ -4110,7 +4133,7 @@ export class Runner {
         lastTurnMillis: 0,
         totalTurnMillis: 0,
         turnCount: 0,
-        ram: 64,
+        ram: isPersistentReuse ? matchSim.p2.ram : 64,
         targetRam: matchSim.p2.ram,
         cpuCores: p2Cpu,
         ...(p2Gpu !== undefined ? {gpuPercent: p2Gpu} : {}),
@@ -4119,6 +4142,13 @@ export class Runner {
           : (matchSim.p1.teamLabel !== undefined ? {teamLabel: matchSim.p1.teamLabel} : {})),
       },
     };
+    if (isPersistentReuse) {
+      liveGame.lines.push(...buildSimLogPreamble(liveGame));
+      if (!hasPreview) {
+        liveGame.lines.push(...buildSimLogStartLines(liveGame));
+      }
+    }
+    return liveGame;
   }
 
   private startActiveLiveSim(
@@ -4353,7 +4383,7 @@ export class Runner {
         name: matchSim.p1.name,
         version: matchSim.p1.version,
         bankSeconds: Math.max(0, Math.round(game.p1.bankSeconds)),
-        initMillis: game.p1.initMillis,
+        ...(game.includesInit ? {initMillis: game.p1.initMillis} : {}),
         ...(game.p1.teamPreviewMillis !== undefined
           ? {teamPreviewMillis: game.p1.teamPreviewMillis}
           : {}),
@@ -4373,7 +4403,7 @@ export class Runner {
         name: matchSim.p2.name,
         version: matchSim.p2.version,
         bankSeconds: Math.max(0, Math.round(game.p2.bankSeconds)),
-        initMillis: game.p2.initMillis,
+        ...(game.includesInit ? {initMillis: game.p2.initMillis} : {}),
         ...(game.p2.teamPreviewMillis !== undefined
           ? {teamPreviewMillis: game.p2.teamPreviewMillis}
           : {}),
@@ -4396,6 +4426,7 @@ export class Runner {
     const matchP2Mons = game.swapped ? game.seats.p1.mons : game.seats.p2.mons;
     return {
       gameNumber: game.game,
+      includesInit: game.includesInit,
       outcome: game.outcome,
       turns: game.totalTurns,
       endReason: game.endReason,
@@ -4424,7 +4455,7 @@ export class Runner {
       endReason: gm.endReason,
       p1: {
         bankSeconds: Math.max(0, Math.round(gm.p1.bankSeconds)),
-        initMillis: gm.p1.initMillis,
+        ...(gm.includesInit ? {initMillis: gm.p1.initMillis} : {}),
         ...(gm.p1.teamPreviewMillis !== undefined
           ? {teamPreviewMillis: gm.p1.teamPreviewMillis}
           : {}),
@@ -4437,7 +4468,7 @@ export class Runner {
       },
       p2: {
         bankSeconds: Math.max(0, Math.round(gm.p2.bankSeconds)),
-        initMillis: gm.p2.initMillis,
+        ...(gm.includesInit ? {initMillis: gm.p2.initMillis} : {}),
         ...(gm.p2.teamPreviewMillis !== undefined
           ? {teamPreviewMillis: gm.p2.teamPreviewMillis}
           : {}),
@@ -4710,7 +4741,7 @@ export class Runner {
         if (!isBounded && activeLive) {
           const game = activeLive.current;
           const timer = arena.timerSettingsForFormat(activeLive.ladder.format);
-          const activeSlot: 'p1' | 'p2' = game.game === 1
+          const activeSlot: 'p1' | 'p2' = !game.swapped
             ? (game.stepInTurn === 0 ? 'p1' : 'p2')
             : (game.stepInTurn === 0 ? 'p2' : 'p1');
           const activePlayer = activeSlot === 'p1' ? game.p1 : game.p2;
