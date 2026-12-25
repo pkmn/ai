@@ -40,6 +40,21 @@ export function computeSeriesOutcome(
   return {outcome, p1Score, p2Score};
 }
 
+export async function validateUntrustedUtmTeam(
+  format: string,
+  rawTeam: string | undefined,
+  version?: string
+): Promise<string | undefined> {
+  if (!rawTeam) return undefined;
+  try {
+    const res = await sim.validateTeam(format, rawTeam.trim(), version);
+    if (res.problems && res.problems.length > 0) return undefined;
+    return res.packed;
+  } catch {
+    return undefined;
+  }
+}
+
 export const MAX_INVALID_STRIKES = 3;
 export const MAX_STDOUT_LINE_CHARS = 65_536;
 export const MAX_LINE_QUEUE = 256;

@@ -11,6 +11,7 @@ import {
   filterPlayerProtocolChunk,
   injectAiLogLines,
   parseAgentStdoutLine,
+  parseAgentUtmLine,
 } from '../server/protocol';
 import {GameOutcome} from '../server/ratings';
 import * as sim from '../server/sim';
@@ -681,13 +682,6 @@ export class TimeSlicedArenaGame {
     }
   }
 
-  private async validatePackedTeam(rawTeam: string | undefined): Promise<string | undefined> {
-    if (!rawTeam) return undefined;
-    const res = await sim.validateTeam(this.format, rawTeam.trim(), this.version);
-    if (res.problems && res.problems.length > 0) return undefined;
-    return res.packed;
-  }
-
   private async waitForPlayerStartup(
     slot: PlayerSlot,
     opts: GamePlayerOptions
@@ -743,14 +737,16 @@ export class TimeSlicedArenaGame {
         }
 
         if (selfProvidedTeam) {
-          const trimmed = line.trim();
-          if (trimmed === '/utm' || trimmed.startsWith('/utm ')) {
-            // Pause BEFORE awaiting `sim.validateTeam` so the agent gets zero free CPU while its
-            // submitted team is validated.
+          const utm = parseAgentUtmLine(line);
+          if (utm) {
+            // Pause BEFORE awaiting `validateUntrustedUtmTeam` so the agent gets zero free CPU
+            // while its submitted team is validated.
             this.pauseSlot(player);
             slotPaused = true;
             if (this.ended) return false;
-            const valid = await this.validatePackedTeam(trimmed.slice(5));
+            const valid = utm.ok
+              ? await engine.validateUntrustedUtmTeam(this.format, utm.team, this.version)
+              : undefined;
             if (!valid) {
               this.forceLose(player.slot, 'invalid-choice');
               return false;

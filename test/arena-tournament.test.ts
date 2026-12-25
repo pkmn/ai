@@ -238,6 +238,46 @@ describe('ConcurrentTournamentGame', () => {
     expect(sim.getActiveBattleCount()).toBe(0);
   });
 
+  test('forfeits BYOT entrant cleanly when /utm carries malformed JSON', async () => {
+    const badJsonScript = path.join(tmpDir, 'bad-json-utm-agent.js');
+    fs.writeFileSync(
+      badJsonScript,
+      '#!/usr/bin/env node\n' +
+      'process.stdout.write("/utm [bad-json]\\n");\n',
+      {mode: 0o755}
+    );
+
+    const badRes = await new tournament.ConcurrentGame({
+      format: 'gen9ou',
+      seed: '1,2,3,4',
+      p1: {
+        spec: {
+          agentId: 'bad-json-agent',
+          displayName: 'Bad Json Agent',
+          vmHost: 'localhost',
+          controlSocket: '/tmp/unused',
+          localCommand: relayBin,
+          localArgs: [process.execPath, badJsonScript],
+        },
+      },
+      p2: {
+        spec: {
+          agentId: 'pokechamp',
+          displayName: 'PokeChamp',
+          vmHost: 'localhost',
+          controlSocket: '/tmp/unused',
+          localCommand: relayBin,
+          localArgs: [defaultAgentScript, '--utm', OU_TEAM_ONE],
+        },
+      },
+      maxTurns: 1,
+    }).run();
+    expect(badRes.winner).toBe('p2');
+    expect(badRes.outcome).toBe('L');
+    expect(badRes.endReason).toBe('invalid-choice');
+    expect(sim.getActiveBattleCount()).toBe(0);
+  });
+
   test('times out BYOT entrant that never sends /utm within ready grace', async () => {
     const timeoutRes = await new tournament.ConcurrentGame({
       format: 'gen9ou',

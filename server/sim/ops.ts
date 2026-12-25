@@ -221,21 +221,34 @@ function importRawTeam(
   preferSetsImport: boolean
 ): sim.PokemonSet[] | undefined {
   const trimmed = rawTeam.trim();
+  if (!trimmed) return undefined;
   let team: sim.PokemonSet[] | undefined = undefined;
   if (preferSetsImport) {
-    const imported = Team.import(trimmed, dexAdapter);
-    const filtered = (imported?.team ?? []).filter(s => s && (s.species || s.name));
-    if (filtered.length > 0) {
-      team = filtered as sim.PokemonSet[];
+    try {
+      const imported = Team.import(trimmed, dexAdapter);
+      const filtered = (imported?.team ?? []).filter(s => s && (s.species || s.name));
+      if (filtered.length > 0) {
+        team = filtered as sim.PokemonSet[];
+      }
+    } catch {
+      return undefined;
     }
   }
   if (!team) {
-    team = (simMod.Teams.unpack(trimmed) ?? simMod.Teams.import(trimmed)) ?? undefined;
+    try {
+      team = (simMod.Teams.unpack(trimmed) ?? simMod.Teams.import(trimmed)) ?? undefined;
+    } catch {
+      return undefined;
+    }
   }
-  if (!team || team.length === 0) return undefined;
+  if (!Array.isArray(team) || team.length === 0) return undefined;
   for (const s of team) {
+    if (typeof s !== 'object' || s === null || Array.isArray(s)) return undefined;
     if (!s.species && s.name) s.species = s.name;
     s.name = '';
+    // Strip cosmetic `pokeball` so untrusted `/utm` payloads cannot smuggle arbitrary data
+    // past `TeamValidator` into battle logs and protocol streams.
+    s.pokeball = '';
   }
   return team;
 }

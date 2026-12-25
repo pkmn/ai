@@ -8,6 +8,7 @@
 
 export const MAX_INFO_LINE_CHARS = 2048;
 export const MAX_INFO_POLICY_ENTRIES = 8;
+export const MAX_UTM_TEAM_CHARS = 8192;
 
 export interface PublicAgentInfo {
   win?: number;
@@ -311,6 +312,18 @@ function stripOptionalRoomPrefix(trimmed: string): string {
   return secondPipe >= 0 && trimmed.slice(1, secondPipe).startsWith('battle-')
     ? trimmed.slice(secondPipe + 1).trim()
     : trimmed.slice(1).trim();
+}
+
+export function parseAgentUtmLine(
+  rawLine: string
+): {ok: true; team: string} | {ok: false} | undefined {
+  const withoutCr = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
+  const trimmed = withoutCr.trim();
+  if (trimmed !== '/utm' && !trimmed.startsWith('/utm ')) return undefined;
+  if (hasEmbeddedControlChars(withoutCr)) return {ok: false};
+  const team = trimmed.slice(5).trim();
+  if (!team || team.length > MAX_UTM_TEAM_CHARS) return {ok: false};
+  return {ok: true, team};
 }
 
 export function parseAgentInfoLine(rawLine: string): AgentInfo | undefined {

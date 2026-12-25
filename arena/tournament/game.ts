@@ -13,6 +13,7 @@ import {
   filterPlayerProtocolChunk,
   injectAiLogLines,
   parseAgentStdoutLine,
+  parseAgentUtmLine,
 } from '../../server/protocol';
 import {GameOutcome} from '../../server/ratings';
 import * as sim from '../../server/sim';
@@ -694,17 +695,6 @@ export class ConcurrentGame {
     return {line: raw.line, elapsedMillis, timedOut: false};
   }
 
-  private async validatePackedTeam(rawTeam: string | undefined): Promise<string | undefined> {
-    if (!rawTeam) return undefined;
-    const res = await sim.validateTeam(
-      this.format,
-      rawTeam.trim(),
-      this.version
-    );
-    if (res.problems && res.problems.length > 0) return undefined;
-    return res.packed;
-  }
-
   private classifyExitFailure(player: RemoteTournamentPlayer): 'oom' | 'crash' {
     if (player.state.exitCode === 137) return 'oom';
     return 'crash';
@@ -769,9 +759,11 @@ export class ConcurrentGame {
       if (linesRead > MAX_LINES_PER_DECISION) {
         return {ok: false, reason: 'crash'};
       }
-      const trimmed = line.trim();
-      if (trimmed === '/utm' || trimmed.startsWith('/utm ')) {
-        const valid = await this.validatePackedTeam(trimmed.slice(5));
+      const utm = parseAgentUtmLine(line);
+      if (utm) {
+        const valid = utm.ok
+          ? await engine.validateUntrustedUtmTeam(this.format, utm.team, this.version)
+          : undefined;
         if (!valid) {
           return {ok: false, reason: 'invalid-choice'};
         }

@@ -1663,4 +1663,73 @@ describe('TimeSlicedArenaGame', () => {
       fs.rmSync(dir, {recursive: true, force: true});
     }
   });
+
+  for (const [label, badTeam] of [
+    ['malformed JSON /utm payload', '[bad-json]'],
+    ['null-element JSON /utm payload', '[null]'],
+    ['primitive-element JSON /utm payload', '[1]'],
+    ['bare empty /utm line', ''],
+    ['control-char /utm payload', `${BO3_LEGAL_TEAM}\x1b[31m`],
+    ['oversized /utm payload', `${BO3_LEGAL_TEAM}${'x'.repeat(9000)}`],
+  ] as const) {
+    test(`forfeits Bo3 cleanly on ${label}`, async () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-bo3-malformed-utm-'));
+      try {
+        const p1Spec = writeUtmBo3Agent(dir, 'p1-bad', {
+          team: badTeam,
+          movesByGame: ['move 1'],
+        });
+        const p2Spec = writeUtmBo3Agent(dir, 'p2-ok', {
+          team: BO3_LEGAL_TEAM,
+          movesByGame: ['move 1'],
+        });
+        const res = await new arbiter.TimeSlicedArenaGame({
+          format: 'gen9ou',
+          bestOf: 3,
+          selfProvidedTeam: true,
+          seed: '5,6,7,8',
+          p1: {spec: p1Spec},
+          p2: {spec: p2Spec},
+          devMode: true,
+        }).run();
+
+        expect(res.outcome).toBe('L');
+        expect(res.winner).toBe('p2');
+        expect(res.endReason).toBe('invalid-choice');
+        expect(res.games).toHaveLength(2);
+      } finally {
+        fs.rmSync(dir, {recursive: true, force: true});
+      }
+    });
+  }
+
+  test('strips cosmetic pokeball payload from /utm team', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkmn-bo3-pokeball-'));
+    try {
+      const bloatedTeam = `${BO3_LEGAL_TEAM},,${'x'.repeat(512)}`;
+      const p1Spec = writeUtmBo3Agent(dir, 'p1-ball', {
+        team: bloatedTeam,
+        movesByGame: ['move 1'],
+      });
+      const p2Spec = writeUtmBo3Agent(dir, 'p2-clean', {
+        team: BO3_LEGAL_TEAM,
+        movesByGame: ['move 2'],
+      });
+      const res = await new arbiter.TimeSlicedArenaGame({
+        format: 'gen9ou',
+        bestOf: 1,
+        selfProvidedTeam: true,
+        seed: '6,7,8,9',
+        p1: {spec: p1Spec},
+        p2: {spec: p2Spec},
+        devMode: true,
+      }).run();
+
+      expect(res.outcome).toBe('W');
+      expect(res.p1.teamPacked).toBeDefined();
+      expect(res.p1.teamPacked).not.toContain('xxxx');
+    } finally {
+      fs.rmSync(dir, {recursive: true, force: true});
+    }
+  });
 });
