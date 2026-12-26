@@ -340,6 +340,47 @@ describe('arena sandbox & tourney-relay', () => {
       expect(res.status).toBe(137);
     });
 
+    test('bake-image smoke_test_agent ignores /info lines before Turn-1 choice', () => {
+      const infoAgent = path.join(tmpDir, 'info-bake-agent.js');
+      fs.writeFileSync(
+        infoAgent,
+        [
+          '#!/usr/bin/env node',
+          'const readline = require("readline");',
+          'process.stdout.write("/utm testteam\\n");',
+          'const rl = readline.createInterface({input: process.stdin});',
+          'rl.on("line", line => {',
+          '  if (line.startsWith("|request|")) {',
+          '    process.stdout.write("/info {\\"win\\":0.5}\\n");',
+          '    process.stdout.write("default\\n");',
+          '  }',
+          '});',
+        ].join('\n'),
+        {mode: 0o755}
+      );
+      const wrapperBin = path.join(tmpDir, 'mock-tourney-agent-info.sh');
+      fs.writeFileSync(
+        wrapperBin,
+        `#!/usr/bin/env bash\nexec ${JSON.stringify(relayBin)} ` +
+          `${JSON.stringify(process.execPath)} ${JSON.stringify(infoAgent)}\n`,
+        {mode: 0o755}
+      );
+      const bakeScript = fs.readFileSync(root('arena', 'scripts', 'bake-image.sh'), 'utf8');
+      const fnMatch = /smoke_test_agent\(\) \{[\s\S]*?\n\}/.exec(bakeScript);
+      expect(fnMatch).not.toBeNull();
+      const adaptedFn = fnMatch![0].replace('/usr/local/bin/tourney-agent', wrapperBin);
+      const driver = [
+        'set -euo pipefail',
+        'timeout() { shift; "$@"; }',
+        adaptedFn,
+        'SMOKE_OUT=""',
+        'smoke_test_agent info-agent \'|request|{"rqid":1}\'',
+        'printf "%s" "$SMOKE_OUT"',
+      ].join('\n');
+      const output = execFileSync('bash', ['-c', driver], {encoding: 'utf8', timeout: 10_000});
+      expect(output).toBe('/utm testteam -> default');
+    });
+
     test('captures Linux /proc descendant VmHWM for forked worker processes', async () => {
       if (process.platform !== 'linux') return;
       const workerScript = path.join(tmpDir, 'ram-worker.js');

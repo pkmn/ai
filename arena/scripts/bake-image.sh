@@ -144,7 +144,7 @@ smoke_test_agent() {
       trimmed="${line#"${line%%[![:space:]]*}"}"
       trimmed="${trimmed%"${trimmed##*[![:space:]]}"}"
       lines=$(( lines + 1 ))
-      if [[ -n "$trimmed" && "$trimmed" != "/ready" && "$trimmed" != "|c|"* && "$trimmed" != "/c "* ]]; then
+      if [[ -n "$trimmed" && "$trimmed" != "/ready" && "$trimmed" != "/info "* && "$trimmed" != "|c|"* && "$trimmed" != "/c "* ]]; then
         reply_line="$trimmed"
         break
       fi
