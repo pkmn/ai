@@ -1128,4 +1128,20 @@ describe('ConcurrentTournamentGame', () => {
       fs.rmSync(bundleDir, {recursive: true, force: true});
     }
   });
+
+  test('L4_CANDIDATE_ZONES prioritizes cheapest Spot regions first', () => {
+    expect(tournament.L4_CANDIDATE_ZONES[0]).toBe('asia-northeast3-a');
+    expect(tournament.L4_CANDIDATE_ZONES.indexOf('asia-south1-a')).toBeLessThan(
+      tournament.L4_CANDIDATE_ZONES.indexOf('us-central1-a')
+    );
+  });
+
+  test('L4_ON_DEMAND_ZONES covers the same zones with US ahead of Seoul', () => {
+    expect([...tournament.L4_ON_DEMAND_ZONES].sort()).toEqual(
+      [...tournament.L4_CANDIDATE_ZONES].sort()
+    );
+    expect(tournament.L4_ON_DEMAND_ZONES.indexOf('us-east4-a')).toBeLessThan(
+      tournament.L4_ON_DEMAND_ZONES.indexOf('asia-northeast3-a')
+    );
+  });
 });

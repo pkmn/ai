@@ -164,7 +164,7 @@ gcloud compute instances create pkmn-test-vm \
   --instance-termination-action=DELETE \
   --image-project=pkmn-ai \
   --image=pkmn-tourney-base \
-  --boot-disk-type=pd-ssd \
+  --boot-disk-type=pd-balanced \
   --boot-disk-size=50GB
 ```
 

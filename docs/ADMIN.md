@@ -366,61 +366,79 @@ sqlite3 /var/lib/pkmn/arena.sqlite \
   "SELECT seed, agent_id, version_id FROM tournament_entrants WHERE tournament_id = '1' ORDER BY seed"
 ```
 
-Create a staging VM from the reusable `pkmn-tourney-base` image (`30 GB` source image pre-baked
-with Ubuntu 24.04, NVIDIA L4 drivers + `nvidia-persistenced` / `nvidia-modprobe -u -c=0` boot
-oneshot, `bwrap`, `skopeo`, `umoci`, SSH `MaxSessions`, and `/usr/local/bin/tourney-{relay,agent}`,
-resized to `300GB pd-ssd` for tournaments or `50GB` for dummy rehearsals), bake entrants via
+Create a staging VM in `scheibo-com` from the reusable `projects/pkmn-ai/global/images/pkmn-tourney-base`
+image (`30 GB` source image pre-baked with Ubuntu 24.04, NVIDIA L4 drivers + `nvidia-persistenced`
+/ `nvidia-modprobe -u -c=0` boot oneshot, Node.js 26, `bwrap`, `skopeo`, `umoci`, SSH `MaxSessions`,
+and `/usr/local/bin/tourney-{relay,agent}`, resized to `50GB pd-balanced`), bake entrants via
 `arena/scripts/bake-image.sh` (pulls pinned `sha256` OCI images, unpacks rootless, verifies 500 MiB
 cap, `/utm`, and Turn-1 `bwrap --unshare-all` smoke game, and archives each verified OCI layout to
 GCS via `--archive`), then snapshot and delete the staging VM:
 
 ```sh
-gcloud compute instances create pkmn-tourney-bake --zone=us-central1-a \
-  --machine-type=g2-standard-16 \
-  --maintenance-policy=TERMINATE --image=pkmn-tourney-base \
-  --boot-disk-type=pd-ssd --boot-disk-size=300GB
+gcloud compute instances create pkmn-tourney-bake --project=scheibo-com --zone=asia-northeast3-a \
+  --machine-type=g2-standard-16 --provisioning-model=SPOT --instance-termination-action=DELETE \
+  --maintenance-policy=TERMINATE --image=projects/pkmn-ai/global/images/pkmn-tourney-base \
+  --boot-disk-type=pd-balanced --boot-disk-size=50GB
 
 # On pkmn-tourney-bake (archive verified entrant OCI layouts to GCS for historical preservation):
 ./arena/scripts/bake-image.sh /tmp/tournament-1-entrants.tsv \
   --archive gs://pkmn-arena/tournaments/1/agents
 
 # Snapshot & clean up staging VM:
-gcloud compute instances stop pkmn-tourney-bake --zone=us-central1-a
-gcloud compute images create pkmn-tourney-1 --source-disk=pkmn-tourney-bake \
-  --source-disk-zone=us-central1-a --storage-location=us
-gcloud compute instances delete pkmn-tourney-bake --zone=us-central1-a --quiet
+gcloud compute instances stop pkmn-tourney-bake --project=scheibo-com --zone=asia-northeast3-a
+gcloud compute images create pkmn-tourney-1 --project=scheibo-com --source-disk=pkmn-tourney-bake \
+  --source-disk-zone=asia-northeast3-a --storage-location=us
+gcloud compute instances delete pkmn-tourney-bake --project=scheibo-com --zone=asia-northeast3-a --quiet
 ```
 
 ### 7.3 Provision Spot Tables & Go Live (`running`)
 
-Provision $2K$ Spot VMs (`pkmn-t1-table-<1..K>-<a|b>`, TCP `22` restricted to coordinator IP) across
-global L4 zones (`us-central1-{a,b,c}`, `us-east1-{b,c,d}`, `us-east4-{a,c}`, `us-west1-{a,b,c}`,
-`us-west4-{a,c}`, `northamerica-northeast1-{b,c}`, `northamerica-northeast2-{a,b}`,
-`europe-west{1,2,3,4,6}-*`, `asia-{east1,northeast1,northeast3,south1,southeast1}-*` — booting
+Provision $2K$ Spot VMs (`pkmn-t1-table-<1..K>-<a|b>`, TCP `22` restricted to `pkmn.ai` + operator
+IPs) from your laptop/devbox across global L4 zones ordered cheapest-Spot-first
+(`asia-northeast3-{a,b}`, `asia-south1-{a,b,c}`, `us-east4-{a,c}`, `us-central1-{a,b,c}`,
+`us-east1-{b,c,d}`, `us-west1-{a,b,c}`, `europe-west{1,2,3,4,6}-*`,
+`northamerica-northeast{1,2}-*`, `us-west4-*`, `asia-{east1,northeast1,southeast1}-*` — booting
 from the single `us` custom image incurs zero cross-region image egress fees, and `tourney-relay`
-measures turn clocks locally so EU/Asia SSH RTT does not affect agent clocks):
+measures turn clocks locally so remote SSH RTT does not affect agent clocks; On-Demand fallback
+prioritizes US regions first).
+
+Coordinate the tournament directly from **`pkmn.ai`** (`127.0.0.1:1234` loopback, zero `gcloud`
+credentials on the VPS; project-level `ssh-keys` in `scheibo-com` authorize `pkmn@pkmn.ai`'s
+dedicated `~/.ssh/id_ed25519_tourney` key on every Spot VM). Always keep SSH `ControlMaster`
+sockets in a short path such as `/tmp/pkmn-t1/*.sock` (Linux caps Unix domain socket `sun_path` at
+107 bytes):
 
 ```sh
-gcloud compute instances create pkmn-t1-table-1-a --zone=us-central1-a \
+# From laptop/devbox:
+gcloud compute instances create pkmn-t1-table-1-a --project=scheibo-com --zone=asia-northeast3-a \
   --machine-type=g2-standard-16 \
   --maintenance-policy=TERMINATE --provisioning-model=SPOT \
-  --instance-termination-action=DELETE --image=pkmn-tourney-1 --boot-disk-type=pd-ssd
+  --instance-termination-action=DELETE --image=pkmn-tourney-1 \
+  --boot-disk-type=pd-balanced --boot-disk-size=50GB
+
+# On pkmn@pkmn.ai — open short-path ControlMaster sockets to each Spot VM:
+mkdir -p /tmp/pkmn-t1
+ssh -i ~/.ssh/id_ed25519_tourney -o StrictHostKeyChecking=accept-new -o BatchMode=yes \
+  -o ServerAliveInterval=5 -o ServerAliveCountMax=2 \
+  -M -S /tmp/pkmn-t1/t1a.sock -f -N pkmn@<vm1a-ip>
 
 npm run pkmn -- set-tournament-status 1 running
 
 # Saturday (Stage 1 RR only — pauses cleanly overnight keeping status='running' & turning off live broadcast):
 npm run arena -- tournament 1 \
-  --table=<vm1a>,<sock1a>,<vm1b>,<sock1b> ... --rr-only
+  --table=<vm1a-ip>,/tmp/pkmn-t1/t1a.sock,<vm1b-ip>,/tmp/pkmn-t1/t1b.sock ... --rr-only
 
-# Overnight: delete extra RR Spot VMs (tables 2..K), keeping only Table 1 (2 VMs) for Sunday.
+# Overnight: close sockets & delete extra RR Spot VMs (tables 2..K), keeping only Table 1 (2 VMs) for Sunday.
 # Sunday (Stage 2 Superfinal — automatically skips completed RR matches and runs configured --superfinal):
 npm run arena -- tournament 1 \
-  --table=<vm1a>,<sock1a>,<vm1b>,<sock1b>
+  --table=<vm1a-ip>,/tmp/pkmn-t1/t1a.sock,<vm1b-ip>,/tmp/pkmn-t1/t1b.sock
 ```
 
 Going `running` closes registration, activates the `#topbar` `● LIVE` banner, and streams live frames
-to `/api/tournaments/1/stream`. Spot preemptions retry only the interrupted match with its original
-PRNG `seed` (no forfeit) on a replacement VM.
+to `/api/tournaments/1/stream`. Spot preemptions record zero forfeits and exit crash-resumably after
+5 retries; provision a replacement Spot VM, open its `ControlMaster` socket, and re-run
+`npm run arena -- tournament 1 ...` to replay only the interrupted match with its original PRNG
+`seed`.
 
 ### 7.4 Complete, Publish Replays & Tear Down (`completed`)
 

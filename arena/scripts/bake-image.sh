@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # arena/scripts/bake-image.sh
-# Runs on a temporary GCP Staging VM (`n2-standard-8` with 300 GB SSD) to unpack all
+# Runs on a temporary GCP Staging VM (`g2-standard-16` with 50 GB `pd-balanced`) to unpack all
 # qualified tournament `linux/amd64` OCI images into `/opt/arena/agents/<id>` via `skopeo` + `umoci`,
 # compile `tourney-relay`, install `tourney-agent`, and smoke-test every entrant inside `bwrap`.
 #
