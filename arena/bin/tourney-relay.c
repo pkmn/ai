@@ -19,6 +19,10 @@
 //      terminates `-child_pgid` with `SIGKILL` immediately if stdout breaks (`POLLHUP`/`POLLERR`)
 //      or within 100ms of stdin EOF so SSH disconnects never orphan GPU processes.
 #define _GNU_SOURCE
+#ifdef __linux__
+#include <ctype.h>
+#include <dirent.h>
+#endif
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -261,6 +265,100 @@ static void queue_to_agent(
 static volatile pid_t child_pgid = 0;
 static volatile sig_atomic_t term_requested = 0;
 
+#ifdef __linux__
+#define PROC_SCAN_MAX 4096
+
+struct proc_entry {
+  pid_t pid;
+  pid_t ppid;
+  unsigned long long hwm_kib;
+  int is_bwrap;
+  int visited;
+};
+
+// `bwrap --unshare-all` spawns an inner PID-namespace init stub whose exit does not fold
+// grandchild `ru_maxrss` back into `tourney-relay`'s `RUSAGE_CHILDREN`. Walk host `/proc`
+// descendants of `root_pid` to capture exact kernel `VmHWM` across the sandboxed agent tree.
+static unsigned long long sample_tree_peak_kib(pid_t root_pid, int skip_bwrap_stubs) {
+  static struct proc_entry procs[PROC_SCAN_MAX];
+  static int queue[PROC_SCAN_MAX];
+  DIR *dir = opendir("/proc");
+  if (!dir) return 0;
+
+  size_t count = 0;
+  struct dirent *ent;
+  while ((ent = readdir(dir)) != NULL && count < PROC_SCAN_MAX) {
+    if (!isdigit((unsigned char)ent->d_name[0])) continue;
+    char *endp = NULL;
+    long v = strtol(ent->d_name, &endp, 10);
+    if (!endp || *endp != '\0' || v <= 0) continue;
+
+    char path[64];
+    snprintf(path, sizeof(path), "/proc/%ld/status", v);
+    FILE *f = fopen(path, "r");
+    if (!f) continue;
+
+    pid_t ppid = 0;
+    unsigned long long hwm = 0;
+    int is_bwrap = 0;
+    int got = 0;
+    char line[256];
+    while (fgets(line, sizeof(line), f)) {
+      if (strncmp(line, "Name:\t", 6) == 0) {
+        is_bwrap = (strncmp(line + 6, "bwrap", 5) == 0 &&
+          (line[11] == '\n' || line[11] == '\0'));
+        got |= 1;
+      } else if (strncmp(line, "PPid:\t", 6) == 0) {
+        ppid = (pid_t)strtol(line + 6, NULL, 10);
+        got |= 2;
+      } else if (strncmp(line, "VmHWM:", 6) == 0) {
+        hwm = strtoull(line + 6, NULL, 10);
+        got |= 4;
+      }
+      if (got == 7) break;
+    }
+    fclose(f);
+    if (got & 2) {
+      procs[count].pid = (pid_t)v;
+      procs[count].ppid = ppid;
+      procs[count].hwm_kib = hwm;
+      procs[count].is_bwrap = is_bwrap;
+      procs[count].visited = 0;
+      count++;
+    }
+  }
+  closedir(dir);
+
+  int qhead = 0, qtail = 0;
+  for (size_t i = 0; i < count; i++) {
+    if (procs[i].pid == root_pid) {
+      procs[i].visited = 1;
+      queue[qtail++] = (int)i;
+      break;
+    }
+  }
+  if (qtail == 0) return 0;
+
+  unsigned long long total_kib = 0;
+  while (qhead < qtail) {
+    int idx = queue[qhead++];
+    pid_t cur_pid = procs[idx].pid;
+    int is_stub = skip_bwrap_stubs &&
+      (cur_pid == root_pid || (procs[idx].ppid == root_pid && procs[idx].is_bwrap));
+    if (!is_stub) {
+      total_kib += procs[idx].hwm_kib;
+    }
+    for (size_t i = 0; i < count; i++) {
+      if (!procs[i].visited && procs[i].ppid == cur_pid) {
+        procs[i].visited = 1;
+        if (qtail < PROC_SCAN_MAX) queue[qtail++] = (int)i;
+      }
+    }
+  }
+  return total_kib;
+}
+#endif
+
 static int wait_child_grace(pid_t pid, int *status, int max_iters) {
   for (int i = 0; i < max_iters; i++) {
     pid_t w = waitpid(pid, status, WNOHANG);
@@ -345,6 +443,12 @@ int main(int argc, char **argv) {
   uint64_t stdout_seq = 0;
   uint64_t turn_start_ns = 0;
   uint64_t eof_deadline_ns = 0;
+#ifdef __linux__
+  const char *prog_base = strrchr(argv[1], '/');
+  int is_bwrap_child = strcmp(prog_base ? prog_base + 1 : argv[1], "bwrap") == 0;
+  unsigned long long proc_peak_kib = 0;
+  uint64_t last_ram_sample_ns = 0;
+#endif
 
   struct pollfd fds[5];
   fds[0].fd = STDIN_FILENO;
@@ -477,6 +581,16 @@ int main(int argc, char **argv) {
           }
         }
         if (write_all(STDOUT_FILENO, out_buf.data, line_len) < 0) goto done;
+#ifdef __linux__
+        {
+          uint64_t now_ns = monotonic_ns();
+          if (stdout_seq == 1 || now_ns - last_ram_sample_ns >= 250000000ULL) {
+            unsigned long long cur_kib = sample_tree_peak_kib(pid, is_bwrap_child);
+            if (cur_kib > proc_peak_kib) proc_peak_kib = cur_kib;
+            last_ram_sample_ns = now_ns;
+          }
+        }
+#endif
         memmove(out_buf.data, out_buf.data + line_len, out_buf.len - line_len);
         out_buf.len -= line_len;
       }
@@ -498,6 +612,12 @@ int main(int argc, char **argv) {
   int status = 0;
   int reaped = 0;
 done:
+#ifdef __linux__
+  {
+    unsigned long long final_kib = sample_tree_peak_kib(pid, is_bwrap_child);
+    if (final_kib > proc_peak_kib) proc_peak_kib = final_kib;
+  }
+#endif
   if (in_pipe[1] >= 0) {
     close(in_pipe[1]);
   }
@@ -539,14 +659,20 @@ done:
     err_pipe[0] = -1;
     finish_err_capture(&err_cap);
   }
+  unsigned long long peak_kib = 0;
   struct rusage ru;
   if (getrusage(RUSAGE_CHILDREN, &ru) == 0 && ru.ru_maxrss > 0) {
 #ifdef __APPLE__
-    unsigned long long peak_mib =
-      (unsigned long long)((ru.ru_maxrss + (1024ULL * 1024ULL - 1ULL)) / (1024ULL * 1024ULL));
+    peak_kib = ((unsigned long long)ru.ru_maxrss + 1023ULL) / 1024ULL;
 #else
-    unsigned long long peak_mib = (unsigned long long)((ru.ru_maxrss + 1023ULL) / 1024ULL);
+    peak_kib = (unsigned long long)ru.ru_maxrss;
 #endif
+  }
+#ifdef __linux__
+  if (proc_peak_kib > peak_kib) peak_kib = proc_peak_kib;
+#endif
+  if (peak_kib > 0) {
+    unsigned long long peak_mib = (peak_kib + 1023ULL) / 1024ULL;
     if (peak_mib < 1ULL) peak_mib = 1ULL;
     char ram_line[64];
     int rn = snprintf(ram_line, sizeof(ram_line), "ARENA_PEAK_RAM=%llu\n", peak_mib);

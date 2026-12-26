@@ -339,6 +339,55 @@ describe('arena sandbox & tourney-relay', () => {
       );
       expect(res.status).toBe(137);
     });
+
+    test('captures Linux /proc descendant VmHWM for forked worker processes', async () => {
+      if (process.platform !== 'linux') return;
+      const workerScript = path.join(tmpDir, 'ram-worker.js');
+      const parentScript = path.join(tmpDir, 'ram-parent.js');
+      fs.writeFileSync(
+        workerScript,
+        'const b = Buffer.alloc(32 * 1024 * 1024, 7);' +
+          'process.stdout.write("WORKER_READY\\n");' +
+          'setInterval(() => b[0], 10000);\n',
+        {mode: 0o755}
+      );
+      fs.writeFileSync(
+        parentScript,
+        'const {spawn} = require(\'child_process\');' +
+          `const c = spawn(${JSON.stringify(process.execPath)}, ` +
+          `[${JSON.stringify(workerScript)}], {stdio: 'inherit'});` +
+          'c.on(\'exit\', code => process.exit(code ?? 0));\n',
+        {mode: 0o755}
+      );
+      const relay = spawn(relayBin, [process.execPath, parentScript], {
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+      let stderrOut = '';
+      relay.stderr.setEncoding('utf8');
+      relay.stderr.on('data', chunk => {
+        stderrOut += String(chunk);
+      });
+      await new Promise<void>((resolve, reject) => {
+        let out = '';
+        relay.stdout.setEncoding('utf8');
+        relay.stdout.on('data', chunk => {
+          out += String(chunk);
+          if (out.includes('WORKER_READY')) resolve();
+        });
+        relay.once('error', reject);
+        relay.once('close', code => {
+          if (!out.includes('WORKER_READY')) {
+            reject(new Error(`relay exited before WORKER_READY (code=${code}): ${stderrOut}`));
+          }
+        });
+      });
+      const closed = new Promise<void>(resolve => relay.once('close', () => resolve()));
+      relay.stdin.end();
+      await closed;
+      const ramMatch = /ARENA_PEAK_RAM=(\d+)/.exec(stderrOut);
+      expect(ramMatch).toBeTruthy();
+      expect(Number(ramMatch![1])).toBeGreaterThanOrEqual(32);
+    });
   });
 
   describe('Darwin sandbox enforcement', () => {
